@@ -1,24 +1,49 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import fs from "node:fs";
-import os from "node:os";
+import os, { availableParallelism } from "node:os";
 import path from "node:path";
-import test from "node:test";
+import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
+
+
+const execFileAsync = promisify(execFile);
+
+function spawnAsync(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      resolve({ status: code, signal, stdout, stderr });
+    });
+  });
+}
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DETECTOR_SCRIPT = path.join(REPO_ROOT, "runtime", "scripts", "detect-controlled-access-v2.py");
 const BUILD_SCRIPT = path.join(REPO_ROOT, "scripts", "build-runtime-multiarch.sh");
 const DOCKERFILE = path.join(REPO_ROOT, "runtime", "Dockerfile");
 
-function runDetector(args) {
-  return execFileSync("python3", [DETECTOR_SCRIPT, ...args], {
+async function runDetector(args) {
+  const { stdout } = await execFileAsync("python3", [DETECTOR_SCRIPT, ...args], {
     encoding: "utf8",
-  }).trim();
+  });
+  return stdout.trim();
 }
 
-function makeTarGz(archivePath, files) {
-  execFileSync(
+async function makeTarGz(archivePath, files) {
+  await execFileAsync(
     "python3",
     [
       "-c",
@@ -40,8 +65,9 @@ with tarfile.open(out, "w:gz") as tf:
   );
 }
 
-test("detect-controlled-access-v2.py compiles cleanly and enforces fail-closed matrix across archives and unpacked dirs", () => {
-  execFileSync(
+describe("build-runtime-multiarch", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
+test("detect-controlled-access-v2.py compiles cleanly and enforces fail-closed matrix across archives and unpacked dirs", async () => {
+  await execFileAsync(
     "python3",
     [
       "-B",
@@ -85,46 +111,46 @@ test("detect-controlled-access-v2.py compiles cleanly and enforces fail-closed m
     const headerOnlyArchive = path.join(tmp, "t3-0.0.4-linux-x64.tar.gz");
     const missingArchive = path.join(tmp, "does-not-exist.tar.gz");
 
-    makeTarGz(legacyArchive, {
+    await makeTarGz(legacyArchive, {
       "dist/server.mjs": 'router.post("/api/opengent/sessions/revoke", handleRevoke);',
     });
-    makeTarGz(v2ArchiveX64, {
+    await makeTarGz(v2ArchiveX64, {
       "dist/server.mjs":
         'router.post("/api/opengent/pairing/abort", h); const g = req.headers["x-opengent-expected-grant"];',
     });
-    makeTarGz(v2ArchiveArm64, {
+    await makeTarGz(v2ArchiveArm64, {
       "dist/a.cjs": 'const route = "/api/opengent/pairing/abort";',
       "dist/b.js": 'const hdr = "X-OpenGent-Expected-Grant";',
     });
-    makeTarGz(abortOnlyArchive, {
+    await makeTarGz(abortOnlyArchive, {
       "dist/server.mjs": 'router.post("/api/opengent/pairing/abort", h);',
     });
-    makeTarGz(headerOnlyArchive, {
+    await makeTarGz(headerOnlyArchive, {
       "dist/server.mjs": 'const hdr = "X-OpenGent-Expected-Grant";',
     });
 
-    assert.equal(runDetector(["--archive", legacyArchive]), "false", "legacy archive => false");
-    assert.equal(runDetector(["--archive", v2ArchiveX64]), "true", "single v2 archive => true");
+    assert.equal(await runDetector(["--archive", legacyArchive]), "false", "legacy archive => false");
+    assert.equal(await runDetector(["--archive", v2ArchiveX64]), "true", "single v2 archive => true");
     assert.equal(
-      runDetector(["--archive", v2ArchiveX64, "--archive", v2ArchiveArm64]),
+      await runDetector(["--archive", v2ArchiveX64, "--archive", v2ArchiveArm64]),
       "true",
       "dual-arch both v2 => true",
     );
     assert.equal(
-      runDetector(["--archive", v2ArchiveX64, "--archive", legacyArchive]),
+      await runDetector(["--archive", v2ArchiveX64, "--archive", legacyArchive]),
       "false",
       "mixed dual-arch (v2 + legacy) => false",
     );
-    assert.equal(runDetector(["--archive", abortOnlyArchive]), "false", "abort-only marker => false");
-    assert.equal(runDetector(["--archive", headerOnlyArchive]), "false", "header-only marker => false");
-    assert.equal(runDetector(["--archive", missingArchive]), "false", "missing archive => false");
+    assert.equal(await runDetector(["--archive", abortOnlyArchive]), "false", "abort-only marker => false");
+    assert.equal(await runDetector(["--archive", headerOnlyArchive]), "false", "header-only marker => false");
+    assert.equal(await runDetector(["--archive", missingArchive]), "false", "missing archive => false");
 
     const seaV2Archive = path.join(tmp, "t3-0.0.5-linux-x64.tar.gz");
-    makeTarGz(seaV2Archive, {
+    await makeTarGz(seaV2Archive, {
       "t3-0.0.5-linux-x64/t3":
         '\x7fELF...router.post("/api/opengent/pairing/abort")...headers["X-OpenGent-Expected-Grant"]',
     });
-    assert.equal(runDetector(["--archive", seaV2Archive]), "true", "SEA t3 binary v2 => true");
+    assert.equal(await runDetector(["--archive", seaV2Archive]), "true", "SEA t3 binary v2 => true");
 
     const v2Dir = path.join(tmp, "opt-t3-v2");
     fs.mkdirSync(path.join(v2Dir, "dist"), { recursive: true });
@@ -132,7 +158,7 @@ test("detect-controlled-access-v2.py compiles cleanly and enforces fail-closed m
       path.join(v2Dir, "t3"),
       '\x7fELF...const r = "/api/opengent/pairing/abort"; const h = "x-opengent-expected-grant";',
     );
-    assert.equal(runDetector(["--dir", v2Dir]), "true", "unpacked v2 SEA binary dir => true");
+    assert.equal(await runDetector(["--dir", v2Dir]), "true", "unpacked v2 SEA binary dir => true");
 
     const legacyDir = path.join(tmp, "opt-t3-legacy");
     fs.mkdirSync(path.join(legacyDir, "dist"), { recursive: true });
@@ -140,19 +166,19 @@ test("detect-controlled-access-v2.py compiles cleanly and enforces fail-closed m
       path.join(legacyDir, "dist", "server.mjs"),
       'const r = "/api/opengent/sessions/revoke";',
     );
-    assert.equal(runDetector(["--dir", legacyDir]), "false", "unpacked legacy dir => false");
+    assert.equal(await runDetector(["--dir", legacyDir]), "false", "unpacked legacy dir => false");
 
     const symlinkDir = path.join(tmp, "opt-t3-symlink");
     fs.mkdirSync(symlinkDir, { recursive: true });
     fs.symlinkSync(path.join(v2Dir, "t3"), path.join(symlinkDir, "t3"));
-    assert.equal(runDetector(["--dir", symlinkDir]), "false", "symlinked t3 binary is ignored => false");
+    assert.equal(await runDetector(["--dir", symlinkDir]), "false", "symlinked t3 binary is ignored => false");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
 
 // Run the actual Make/shell entry points with isolated, executable build stubs.
-function runtimeFixture(t) {
+async function runtimeFixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "og-runtime-build-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const archives = path.join(root, "runtime/.build/t3-archive");
@@ -166,7 +192,7 @@ function runtimeFixture(t) {
   const version = "1.2.3-og-" + rev;
   for (const arch of ["amd64", "arm64"]) {
     const key = arch === "amd64" ? "x64" : arch;
-    makeTarGz(path.join(archives, 't3-' + version + '-linux-' + key + '.tar.gz'), {
+    await makeTarGz(path.join(archives, 't3-' + version + '-linux-' + key + '.tar.gz'), {
       "pkg/t3": "/api/opengent/pairing/abort x-opengent-expected-grant",
       "pkg/client/index.html": "ok",
     });
@@ -235,23 +261,22 @@ if platform == "linux/arm64":
     '  rev-parse) echo 0123456789012345678901234567890123456789 ;;\n' +
     '  ls-tree) echo "160000 commit 0123456789012345678901234567890123456789 t3code" ;;\n' +
     '  *) exit 1 ;;\nesac\n', { mode: 0o755 });
-  return function run(env = {}, target = "", extra = []) {
+  return async function run(env = {}, target = "", extra = []) {
     fs.rmSync(path.join(root, "calls"), { force: true });
     const cmd = target ? ["make", target, "RUNTIME_ARCH=arm64"] : ["bash", "scripts/build-runtime-multiarch.sh", "--image", "og/runtime:v1"];
-    const result = spawnSync(cmd[0], [...cmd.slice(1), ...extra], {
+    const result = await spawnAsync(cmd[0], [...cmd.slice(1), ...extra], {
       cwd: root,
       env: { PATH: path.join(root, "bin") + ":" + process.env.PATH, TMPDIR: root, T3_REV: rev, VERSION: "v1", SKIP_T3: "1", ...env },
-      encoding: "utf8",
     });
     const calls = fs.existsSync(path.join(root, "calls")) ? fs.readFileSync(path.join(root, "calls"), "utf8").trim().split("\n").map(JSON.parse) : [];
     return { ...result, calls, archives };
   };
 }
 
-test("both runtime entry points export real metadata for each platform before building", (t) => {
-  const run = runtimeFixture(t);
+test("both runtime entry points export real metadata for each platform before building", async (t) => {
+  const run = await runtimeFixture(t);
   for (const target of ["runtime-image", "runtime-image-multiarch"]) {
-    const { status, stderr, calls } = run({ RUNTIME_BUILD_ARGS: '--build-arg "EXAMPLE=a b" --no-cache', LONG: "1" }, target);
+    const { status, stderr, calls } = await run({ RUNTIME_BUILD_ARGS: '--build-arg "EXAMPLE=a b" --no-cache', LONG: "1" }, target);
     assert.equal(status, 0, stderr);
     assert.deepEqual(calls.slice(0, -1).map((args) => args[args.indexOf("--platform") + 1]),
       target === "runtime-image" ? ["linux/arm64"] : ["linux/amd64", "linux/arm64"]);
@@ -264,13 +289,13 @@ test("both runtime entry points export real metadata for each platform before bu
   }
 });
 
-test("publish-changed forwards literal Runtime arguments and checks assertions", (t) => {
-  const run = runtimeFixture(t);
+test("publish-changed forwards literal Runtime arguments and checks assertions", async (t) => {
+  const run = await runtimeFixture(t);
   const literal = "EXAMPLE=$(error premature expansion) $(shell printf expanded) $(printf expanded) `printf expanded`";
   const args = "--target=base --build-arg MIN_CLIENT_VERSION=0.9 --build-arg RUNTIME_FEATURES=run_verify --build-arg '" + literal + "'";
   for (const result of [
-    run({ RUNTIME_BUILD_ARGS: args }, "publish-changed"),
-    run({}, "publish-changed", ["RUNTIME_BUILD_ARGS=" + args]),
+    await run({ RUNTIME_BUILD_ARGS: args }, "publish-changed"),
+    await run({}, "publish-changed", ["RUNTIME_BUILD_ARGS=" + args]),
   ]) {
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.calls.length, 3);
@@ -281,20 +306,20 @@ test("publish-changed forwards literal Runtime arguments and checks assertions",
     }
     assert.ok(result.calls.at(-1).includes("base"));
   }
-  const conflict = run({ RUNTIME_BUILD_ARGS: "--build-arg CONTROLLED_ACCESS_V2=false" }, "publish-changed");
+  const conflict = await run({ RUNTIME_BUILD_ARGS: "--build-arg CONTROLLED_ACCESS_V2=false" }, "publish-changed");
   assert.notEqual(conflict.status, 0);
   assert.match(conflict.stderr, /CONTROLLED_ACCESS_V2 differs/);
   assert.equal(conflict.calls.length, 0);
 });
 
-test("Runtime features preserve first occurrence and empty sets across seed and final", (t) => {
-  const run = runtimeFixture(t);
+test("Runtime features preserve first occurrence and empty sets across seed and final", async (t) => {
+  const run = await runtimeFixture(t);
   for (const [raw, want] of [
     ["", ""], [" , , ", ""],
     [" run_verify, managed_policy,run_verify, ", "run_verify,managed_policy"],
     [Array(33).fill("managed_policy").join(","), "managed_policy"],
   ]) {
-    const result = run({
+    const result = await run({
       RUNTIME_BUILD_ARGS: '--build-arg="RUNTIME_FEATURES=' + raw + '" --build-arg "MIN_CLIENT_VERSION= 0.9 "',
       RUNTIME_AGENT_VERSION: " v2 ", SETTINGS_DEFAULTS_DIGEST: " sha256:abc ",
     }, "runtime-image");
@@ -305,13 +330,13 @@ test("Runtime features preserve first occurrence and empty sets across seed and 
       }
     }
   }
-  const unknown = run({ RUNTIME_BUILD_ARGS: "--build-arg RUNTIME_FEATURES=unknown" }, "runtime-image");
+  const unknown = await run({ RUNTIME_BUILD_ARGS: "--build-arg RUNTIME_FEATURES=unknown" }, "runtime-image");
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.stderr, /unknown RUNTIME_FEATURES/);
 });
 
-test("bare metadata arguments read the caller environment before defaults and assertions", (t) => {
-  const run = runtimeFixture(t);
+test("bare metadata arguments read the caller environment before defaults and assertions", async (t) => {
+  const run = await runtimeFixture(t);
   const inputs = {
     RUNTIME_VERSION: "v1", T3_VERSION: "1.2.3-og-0123456789", RUNTIME_AGENT_VERSION: "",
     MIN_CLIENT_VERSION: "0.9", SETTINGS_DEFAULTS_DIGEST: "sha256:abc", RUNTIME_FEATURES: "",
@@ -322,11 +347,11 @@ test("bare metadata arguments read the caller environment before defaults and as
   };
   const keys = [...Object.keys(inputs), ...Object.keys(evidence), "RUNTIME_MANIFEST_SHA256"];
   const args = keys.map((key, i) => (i % 2 ? "--build-arg=" : "--build-arg ") + key).join(" ");
-  const defaults = run({ RUNTIME_BUILD_ARGS: args }, "runtime-image");
+  const defaults = await run({ RUNTIME_BUILD_ARGS: args }, "runtime-image");
   assert.equal(defaults.status, 0, defaults.stderr);
   assert.ok(defaults.calls.at(-1).includes("RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy"));
   const env = { ...inputs, ...evidence, RUNTIME_BUILD_ARGS: args };
-  const result = run(env, "runtime-image");
+  const result = await run(env, "runtime-image");
   assert.equal(result.status, 0, result.stderr);
   for (const call of result.calls) {
     for (const [key, value] of Object.entries(inputs)) assert.ok(call.includes(key + "=" + value), key);
@@ -336,41 +361,41 @@ test("bare metadata arguments read the caller environment before defaults and as
     assert.ok(!result.calls[0].some((arg) => arg.startsWith(key + "=")));
   }
   const hash = result.calls.at(-1).find((arg) => arg.startsWith("RUNTIME_MANIFEST_SHA256=")).split("=")[1];
-  assert.equal(run({ ...env, RUNTIME_MANIFEST_SHA256: hash }, "runtime-image").status, 0);
+  assert.equal((await run({ ...env, RUNTIME_MANIFEST_SHA256: hash }, "runtime-image")).status, 0);
   for (const [key, value] of Object.entries({
     RUNTIME_VERSION: "other", T3_VERSION: "other", T3_V2_MIGRATIONS: "1,2",
     CONTROLLED_ACCESS_V2: "false", T3_V2_MIGRATIONS_KNOWN: "false", CONTROLLED_ACCESS_V2_KNOWN: "false",
     RUNTIME_MANIFEST_SHA256: "bad",
   })) {
-    const conflict = run({ ...env, [key]: value }, "runtime-image");
+    const conflict = await run({ ...env, [key]: value }, "runtime-image");
     assert.notEqual(conflict.status, 0, key);
     assert.ok(conflict.stderr.includes(key + " differs"), conflict.stderr);
     assert.ok(conflict.calls.every((call) => call.includes("runtime-metadata")));
   }
 });
 
-test("inspect drains long output, uses the first driver, and preserves producer errors", (t) => {
-  const run = runtimeFixture(t);
+test("inspect drains long output, uses the first driver, and preserves producer errors", async (t) => {
+  const run = await runtimeFixture(t);
   for (const env of [{}, { LONG: "1" }, { DRIVER_TEXT: "Driver: docker-container\nDriver: docker" }]) {
-    const result = run(env);
+    const result = await run(env);
     assert.equal(result.status, 0, result.stderr);
   }
   for (const env of [{ DRIVER_TEXT: "" }, { DRIVER_TEXT: "Name: local" }, { INSPECT_EXIT: "73", LONG: "1" }]) {
-    const result = run(env);
+    const result = await run(env);
     assert.equal(result.status, env.INSPECT_EXIT ? 73 : 1, result.stderr);
     assert.match(result.stderr, /inspect|Driver/i);
     assert.equal(result.calls.length, 0);
   }
 });
 
-test("legacy target and build arguments, dry-run and local npm fallback", (t) => {
-  const run = runtimeFixture(t);
-  const preview = run({ DRY_RUN: "1" }, "runtime-image-multiarch");
+test("legacy target and build arguments, dry-run and local npm fallback", async (t) => {
+  const run = await runtimeFixture(t);
+  const preview = await run({ DRY_RUN: "1" }, "runtime-image-multiarch");
   assert.equal(preview.status, 0, preview.stderr);
   assert.match(preview.stdout, /--target runtime-metadata/);
   assert.match(preview.stdout, /--target full/);
   assert.equal(preview.calls.length, 0);
-  const legacy = run({
+  const legacy = await run({
     RUNTIME_BUILD_ARGS: '--target=base --output type=oci,dest=runtime.tar --cache-to=type=local,dest=out --build-arg T3_V2_MIGRATIONS="[1,2,178]" --build-arg=CONTROLLED_ACCESS_V2=true --label "description=local build"',
     MIN_CLIENT_VERSION: "0.1.0", SETTINGS_DEFAULTS_DIGEST: "sha256:abc",
   });
@@ -387,14 +412,14 @@ test("legacy target and build arguments, dry-run and local npm fallback", (t) =>
   assert.ok(final.includes("type=oci,dest=runtime.tar"));
   assert.ok(final.includes("T3_V2_MIGRATIONS=1,2,178"));
   fs.rmSync(legacy.archives, { recursive: true });
-  const npm = run({ DRIVER_TEXT: "Driver: docker" }, "runtime-image");
+  const npm = await run({ DRIVER_TEXT: "Driver: docker" }, "runtime-image");
   assert.equal(npm.status, 0, npm.stderr);
   assert.ok(npm.calls.at(-1).includes("CONTROLLED_ACCESS_V2=false"));
   assert.ok(!npm.calls.at(-1).some((arg) => arg.includes("trusted_issuer")));
 });
 
-test("platform or explicit metadata conflicts stop before final build", (t) => {
-  const run = runtimeFixture(t);
+test("platform or explicit metadata conflicts stop before final build", async (t) => {
+  const run = await runtimeFixture(t);
   for (const env of [
     { MUTATION: '{"controlled_access_v2":false}' },
     { MUTATION: '{"t3_v2_migrations":[1,3]}', RAW_MIGRATIONS: "[1,3]" },
@@ -405,13 +430,13 @@ test("platform or explicit metadata conflicts stop before final build", (t) => {
     { RUNTIME_BUILD_ARGS: "--label io.opengent.runtime.controlled_access_v2=false" },
     { RUNTIME_BUILD_ARGS: "--push" },
   ]) {
-    const result = run(env);
+    const result = await run(env);
     assert.notEqual(result.status, 0, JSON.stringify(env));
     assert.ok(result.calls.every((args) => args.includes("runtime-metadata")), JSON.stringify(env));
   }
 });
 
-test("bounded migration evidence, required metadata and final-stage checks", (t) => {
+test("bounded migration evidence, required metadata and final-stage checks", async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "og-runtime-evidence-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const manifest = path.join(tmp, "runtime.json");
@@ -421,71 +446,71 @@ test("bounded migration evidence, required metadata and final-stage checks", (t)
   const doc = { schema: 1, version: "v1", t3_version: "1.0.0", runtime_agent_version: "v1", min_client_version: "", settings_defaults_digest: "",
     features: ["managed_policy"], clis: {}, t3_v2_migrations: [1, 2], controlled_access_v2: false };
   function verify(args = ["--export", tmp], extra = {}) {
-    return spawnSync("python3", [script, ...args], { env: { ...env, ...extra }, encoding: "utf8" });
+    return spawnAsync("python3", [script, ...args], { env: { ...env, ...extra } });
   }
   fs.writeFileSync(migrations, "[1,2]");
   fs.writeFileSync(manifest, JSON.stringify(doc));
-  const valid = verify();
+  const valid = await verify();
   assert.equal(valid.status, 0, valid.stderr);
   const labels = Object.fromEntries(valid.stdout.trim().split("\n").map((line) => line.split("=")));
   assert.equal(labels.CONTROLLED_ACCESS_V2, "false");
   const finalArgs = ["--final", "--manifest", manifest, "--migrations-file", migrations];
-  assert.equal(verify(finalArgs, labels).status, 0);
-  assert.match(verify(finalArgs).stderr, /make runtime-image/);
+  assert.equal((await verify(finalArgs, labels)).status, 0);
+  assert.match((await verify(finalArgs)).stderr, /make runtime-image/);
   fs.writeFileSync(manifest, JSON.stringify({ ...doc, version: doc.t3_version }));
   const fallback = { RUNTIME_VERSION: "", RUNTIME_FEATURES: " managed_policy,managed_policy, " };
-  const exported = verify(undefined, fallback);
+  const exported = await verify(undefined, fallback);
   assert.equal(exported.status, 0, exported.stderr);
   const fallbackLabels = Object.fromEntries(exported.stdout.trim().split("\n").map((line) => line.split("=")));
-  assert.equal(verify(finalArgs, { ...fallback, ...fallbackLabels }).status, 0);
+  assert.equal((await verify(finalArgs, { ...fallback, ...fallbackLabels })).status, 0);
   fs.writeFileSync(manifest, JSON.stringify(doc));
   for (const key of Object.keys(labels)) {
-    assert.notEqual(verify(finalArgs, { ...labels, [key]: "wrong" }).status, 0, key);
+    assert.notEqual((await verify(finalArgs, { ...labels, [key]: "wrong" })).status, 0, key);
   }
   for (const value of ["0", "TRUE", "1", "False", "yes", " false"]) {
-    assert.notEqual(verify(undefined, { CONTROLLED_ACCESS_V2: value }).status, 0, value);
+    assert.notEqual((await verify(undefined, { CONTROLLED_ACCESS_V2: value })).status, 0, value);
   }
   for (const key of Object.keys(doc)) {
     fs.writeFileSync(manifest, JSON.stringify({ ...doc, [key]: undefined }));
-    assert.notEqual(verify().status, 0, key);
+    assert.notEqual((await verify()).status, 0, key);
   }
   for (const value of [1, 0, null, "true", "false"]) {
     fs.writeFileSync(manifest, JSON.stringify({ ...doc, controlled_access_v2: value }));
-    assert.notEqual(verify().status, 0, String(value));
+    assert.notEqual((await verify()).status, 0, String(value));
   }
   for (const value of [[], [0], [true], [1.25], [1, 1], [2, 1], [-1], ["1"], Array.from({ length: 513 }, (_, i) => i + 1),
     Array.from({ length: 512 }, (_, i) => 10000000 + i)]) {
     fs.writeFileSync(manifest, JSON.stringify({ ...doc, t3_v2_migrations: value }));
     fs.writeFileSync(migrations, JSON.stringify(value));
-    assert.notEqual(verify().status, 0, String(value.slice(0, 3)));
+    assert.notEqual((await verify()).status, 0, String(value.slice(0, 3)));
   }
   fs.writeFileSync(manifest, JSON.stringify(doc));
   for (const value of ["[1]", "[true,2]", "[1,2]" + " ".repeat(65536)]) {
     fs.writeFileSync(migrations, value);
-    assert.notEqual(verify().status, 0);
+    assert.notEqual((await verify()).status, 0);
   }
   fs.writeFileSync(migrations, "[1,2]");
   const serialized = JSON.stringify(doc);
   const duplicateSchema = `{"schema":1,${serialized.slice(1)}`;
   for (const raw of [serialized + " ".repeat(65536), duplicateSchema]) {
     fs.writeFileSync(manifest, raw);
-    assert.notEqual(verify().status, 0);
+    assert.notEqual((await verify()).status, 0);
   }
 });
 
-test("seed reads applied SQLite IDs and rejects empty, duplicate or invalid entries", (t) => {
+test("seed reads applied SQLite IDs and rejects empty, duplicate or invalid entries", async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "og-runtime-sqlite-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const db = path.join(tmp, "statev2.sqlite");
   const script = path.join(REPO_ROOT, "runtime/scripts/read-t3-migration-ids.py");
   for (const ids of [[178, 2, 1], [], [1, 1], [0], [-1], [1.5], ["1"], Array.from({ length: 513 }, (_, i) => i + 1)]) {
-    execFileSync("python3", ["-c", String.raw`import json, sqlite3, sys
+    await execFileAsync("python3", ["-c", String.raw`import json, sqlite3, sys
 with sqlite3.connect(sys.argv[1]) as db:
     db.execute("CREATE TABLE IF NOT EXISTS effect_sql_migrations (migration_id)")
     db.execute("DELETE FROM effect_sql_migrations")
     db.executemany("INSERT INTO effect_sql_migrations VALUES (?)", [(i,) for i in json.loads(sys.argv[2])])
 `, db, JSON.stringify(ids)]);
-    const result = spawnSync("python3", [script, db], { encoding: "utf8" });
+    const result = await spawnAsync("python3", [script, db]);
     if (ids[0] === 178) {
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(JSON.parse(result.stdout), [1, 2, 178]);
@@ -513,41 +538,42 @@ test("scratch metadata stays small and base/full retain the identity helper and 
   assert.ok(full.includes('io.opengent.runtime.cli_order="' + keys.join(",") + '"'));
 });
 
-test("dry-run never tags or pushes and mixed archives fail before building", (t) => {
-  const run = runtimeFixture(t);
-  const preview = run({ DRY_RUN: "1" }, "runtime-image-push");
+test("dry-run never tags or pushes and mixed archives fail before building", async (t) => {
+  const run = await runtimeFixture(t);
+  const preview = await run({ DRY_RUN: "1" }, "runtime-image-push");
   assert.equal(preview.status, 0, preview.stderr);
   assert.equal(preview.calls.length, 0);
   const arm = fs.readdirSync(preview.archives).find((name) => name.endsWith("-arm64.tar.gz"));
-  makeTarGz(path.join(preview.archives, arm), { "pkg/t3": "legacy", "pkg/client/index.html": "ok" });
-  const mixed = run();
+  await makeTarGz(path.join(preview.archives, arm), { "pkg/t3": "legacy", "pkg/client/index.html": "ok" });
+  const mixed = await run();
   assert.notEqual(mixed.status, 0);
   assert.match(mixed.stderr, /controlled_access_v2 differs/);
   assert.equal(mixed.calls.length, 0);
 });
 
-test("offline writer distinguishes omitted evidence from explicit false and rejects invalid flags", (t) => {
+test("offline writer distinguishes omitted evidence from explicit false and rejects invalid flags", async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "og-runtime-writer-"));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const source = path.join(tmp, "SOURCE");
   const output = path.join(tmp, "runtime.json");
   fs.writeFileSync(source, "archive t3-1.0.0-linux-x64.tar.gz");
   function write(...args) {
-    return spawnSync("python3", [path.join(REPO_ROOT, "runtime/scripts/write-runtime-manifest.py"),
+    return spawnAsync("python3", [path.join(REPO_ROOT, "runtime/scripts/write-runtime-manifest.py"),
       "v1", "1.0.0", "", "managed_policy", ...args], {
       encoding: "utf8", env: { PATH: process.env.PATH, OPENGENT_T3_SOURCE_PATH: source, OPENGENT_MANIFEST_OUTPUT_PATH: output },
     });
   }
-  assert.equal(write().status, 0);
+  assert.equal((await write()).status, 0);
   const legacy = JSON.parse(fs.readFileSync(output, "utf8"));
   assert.equal(legacy.controlled_access_v2, undefined);
   assert.equal(legacy.t3_v2_migrations, undefined);
-  assert.equal(write("--controlled-access-v2=false", "--t3-v2-migrations=1,2").status, 0);
+  assert.equal((await write("--controlled-access-v2=false", "--t3-v2-migrations=1,2")).status, 0);
   const current = JSON.parse(fs.readFileSync(output, "utf8"));
   assert.equal(current.controlled_access_v2, false);
   assert.deepEqual(current.t3_v2_migrations, [1, 2]);
   for (const arg of ["--controlled-access-v2=1", "--controlled-access-v2=TRUE", "--t3-v2-migrations=2,1",
     "--t3-v2-migrations=1,1", "--t3-v2-migrations=1,,2", "--t3-v2-migrations=[]", "--t3-v2-migrations="]) {
-    assert.notEqual(write(arg).status, 0, arg);
+    assert.notEqual((await write(arg)).status, 0, arg);
   }
+});
 });

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import test from "node:test";
+import { describe, test } from "node:test";
 
 import { GIT_HOOK_ENV_VARS, sanitizedGitEnv } from "./harness-audit.mjs";
 
@@ -11,13 +11,56 @@ for (const key of GIT_HOOK_ENV_VARS) {
   delete process.env[key];
 }
 const cleanBaseEnv = sanitizedGitEnv(process.env);
+
+function execFileAsync(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const child = execFile(cmd, args, { maxBuffer: 64 * 1024 * 1024, ...opts }, (err, stdout, stderr) => {
+      if (err) {
+        err.status = typeof err.code === "number" ? err.code : 1;
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+        return;
+      }
+      resolve(stdout);
+    });
+    if (opts.input !== undefined) {
+      child.stdin.end(opts.input);
+    }
+  });
+}
+
+function spawnAsync(cmd, args, opts = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, args, { ...opts, stdio: opts.input !== undefined ? ["pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", reject);
+    child.on("close", (code, signal) => {
+      resolve({ status: code, signal, stdout, stderr });
+    });
+    if (opts.input !== undefined) {
+      child.stdin.end(opts.input);
+    }
+  });
+}
+
 const root = join(dirname(new URL(import.meta.url).pathname), "..");
 
-test("build-offline-bundle includes all default non-profiled compose images (including mailpit)", () => {
-  const defaultImgs = execFileSync("bash", ["scripts/build-offline-bundle.sh", "--list-third-party"], {
+describe("offline-and-publish", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
+test("build-offline-bundle includes all default non-profiled compose images (including mailpit)", async () => {
+  const defaultImgs = (await execFileAsync("bash", ["scripts/build-offline-bundle.sh", "--list-third-party"], {
     cwd: root,
     encoding: "utf8",
-  })
+  }))
     .trim()
     .split("\n")
     .filter(Boolean);
@@ -28,11 +71,11 @@ test("build-offline-bundle includes all default non-profiled compose images (inc
   assert.ok(!defaultImgs.some((i) => i.includes("sub2api")), `unexpected optional sub2api in default list`);
   assert.ok(!defaultImgs.some((i) => i.includes("silo")), `unexpected optional silo in default list`);
 
-  const allImgs = execFileSync(
+  const allImgs = (await execFileAsync(
     "bash",
     ["scripts/build-offline-bundle.sh", "--include-optional", "--list-third-party"],
     { cwd: root, encoding: "utf8" },
-  )
+  ))
     .trim()
     .split("\n")
     .filter(Boolean);
@@ -42,7 +85,7 @@ test("build-offline-bundle includes all default non-profiled compose images (inc
   assert.ok(allImgs.some((i) => i.includes("valkey")), "missing valkey with --include-optional");
 });
 
-test("offline install.sh render-values remaps all Helm third-party and runtime images", () => {
+test("offline install.sh render-values remaps all Helm third-party and runtime images", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-offline-values-"));
   try {
     const manifest = {
@@ -61,7 +104,7 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
     writeFileSync(scriptCopy, readFileSync(join(root, "deploy/offline/install.sh"), "utf8"), { mode: 0o755 });
     const outFile = join(work, "values-offline.yaml");
 
-    execFileSync(
+    await execFileAsync(
       "bash",
       [
         scriptCopy,
@@ -91,13 +134,13 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
     // If helm is installed, also render the real chart and verify every rendered image uses harbor.internal/opengent.
     let hasHelm = false;
     try {
-      execFileSync("helm", ["version", "--short"], { stdio: "ignore" });
+      await execFileAsync("helm", ["version", "--short"], { stdio: "ignore" });
       hasHelm = true;
     } catch {
       hasHelm = false;
     }
     if (hasHelm) {
-      const rendered = execFileSync(
+      const rendered = await execFileAsync(
         "helm",
         [
           "template",
@@ -133,7 +176,7 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
       assert.match(rendered, /name:\s+OPENGENT_TUNNEL__K8S_EGRESS_IMAGE\n\s+value:\s+"harbor\.internal\/opengent\/egress:v0\.1\.15"/);
 
       // Verify P2 #22 (objectstore.existingSecret in registry.yaml) and P2 #23 (gateway.plugins.enabled / pluginsEnabled / plugins=null / seccomp).
-      const extras = execFileSync(
+      const extras = await execFileAsync(
         "helm",
         [
           "template",
@@ -160,7 +203,7 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
       assert.match(extras, /fsGroup:\s+65532/);
       assert.match(extras, /seccompProfile:\n\s+type:\s+Unconfined/);
 
-      const pluginsShorthand = execFileSync(
+      const pluginsShorthand = await execFileAsync(
         "helm",
         ["template", "opengent", join(root, "deploy/helm/opengent"), "--set", "gateway.pluginsEnabled=true"],
         { cwd: root, encoding: "utf8" },
@@ -168,7 +211,7 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
       assert.match(pluginsShorthand, /gateway-plugins:/);
       assert.match(pluginsShorthand, /mountPath:\s+\/var\/lib\/opengent-plugins/);
 
-      const pluginsNull = execFileSync(
+      const pluginsNull = await execFileAsync(
         "helm",
         ["template", "opengent", join(root, "deploy/helm/opengent"), "--set", "gateway.plugins=null"],
         { cwd: root, encoding: "utf8" },
@@ -176,9 +219,9 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
       assert.ok(!pluginsNull.includes("gateway-plugins:"), "gateway.plugins=null must select standard gateway image");
 
       for (const badFlag of ["gateway.pluginsEnabled=false", "gateway.plugins.enabled=false"]) {
-        assert.throws(
-          () =>
-            execFileSync(
+        await assert.rejects(
+          async () =>
+            await execFileAsync(
               "helm",
               ["template", "opengent", join(root, "deploy/helm/opengent"), "--set-string", badFlag],
               { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
@@ -189,7 +232,7 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
       }
 
       // Verify P2 #21 (opengent-operator Service has no updateStrategy; DaemonSet keeps it).
-      const opRendered = execFileSync(
+      const opRendered = await execFileAsync(
         "helm",
         [
           "template",
@@ -209,7 +252,7 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
       assert.match(egressDs, /updateStrategy:/);
 
       // Verify P3 #10 (explicit pdb.minAvailable=0 must not be overwritten with default 1).
-      const pdbZero = execFileSync(
+      const pdbZero = await execFileAsync(
         "helm",
         [
           "template",
@@ -231,7 +274,7 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
       const pdbMatches = [...pdbZero.matchAll(/kind:\s+PodDisruptionBudget[\s\S]*?minAvailable:\s+(\d+)/g)].map((m) => m[1]);
       assert.deepEqual(pdbMatches, ["0", "0"], `expected server & gateway PDB minAvailable=0, got ${pdbMatches}`);
 
-      const opPdbZero = execFileSync(
+      const opPdbZero = await execFileAsync(
         "helm",
         [
           "template",
@@ -253,9 +296,9 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
   }
 });
 
-test("Helm charts remain nil-safe under --reuse-values upgrades from older releases", (t) => {
+test("Helm charts remain nil-safe under --reuse-values upgrades from older releases", async (t) => {
   try {
-    execFileSync("helm", ["version", "--short"], { stdio: "ignore" });
+    await execFileAsync("helm", ["version", "--short"], { stdio: "ignore" });
   } catch {
     t.skip("helm binary not available");
     return;
@@ -270,7 +313,7 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
     docs.find((doc) => new RegExp(`^kind:\\s+${kind}$`, "m").test(doc) && new RegExp(`^  name:\\s+${name}$`, "m").test(doc));
 
   // 1. opengent-operator: simulate --reuse-values from v0.1.7 / v0.1.15 where newly added sections are absent (nil).
-  const opReuse = execFileSync(
+  const opReuse = await execFileAsync(
     "helm",
     [
       "template",
@@ -316,7 +359,7 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
   assert.ok(!opReuseDocs.some((d) => /^kind:\s+ValidatingAdmissionPolicy$/m.test(d)), "admissionPolicies=null must not render policies");
 
   // Explicit opt-out and egress=null must suppress their respective resources without crashing.
-  const opDisabled = execFileSync(
+  const opDisabled = await execFileAsync(
     "helm",
     [
       "template",
@@ -340,7 +383,7 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
   assert.ok(!findDoc(opDisabledDocs, "Service", "opengent-egress"), "egress=null must suppress opengent-egress Service");
 
   // Admission policies must include opengent-builds when builds.enabled=true and exclude it when builds=null.
-  const opPoliciesWithBuilds = execFileSync(
+  const opPoliciesWithBuilds = await execFileAsync(
     "helm",
     [
       "template",
@@ -359,7 +402,7 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
   assert.ok(scopePolicyWithBuilds, "missing opengent-operator-scope ValidatingAdmissionPolicy");
   assert.match(scopePolicyWithBuilds, /'opengent-builds'/);
 
-  const opPoliciesNoBuilds = execFileSync(
+  const opPoliciesNoBuilds = await execFileAsync(
     "helm",
     [
       "template",
@@ -393,9 +436,9 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
     ["--set-string", "builds.enabled=false", /builds\.enabled must be a boolean/],
     ["--set-string", "builds.javaDB=false", /builds\.javaDB must be a boolean/],
   ]) {
-    assert.throws(
-      () =>
-        execFileSync(
+    await assert.rejects(
+      async () =>
+        await execFileAsync(
           "helm",
           [
             "template",
@@ -414,7 +457,7 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
   }
 
   // 2. opengent platform chart: simulate --reuse-values from v0.1.7 / v0.1.15.
-  const platformReuse = execFileSync(
+  const platformReuse = await execFileAsync(
     "helm",
     [
       "template",
@@ -505,7 +548,7 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
   assert.match(siloStsDoc, /^\s{10}resources:\n\s{12}\{\}$/m, "objectstore.silo.resources=null must render {} on Silo container");
 
   // Explicit opt-out of private-range blocking must preserve boolean false on both Server and Gateway.
-  const platformPrivateOptOut = execFileSync(
+  const platformPrivateOptOut = await execFileAsync(
     "helm",
     [
       "template",
@@ -527,7 +570,7 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
   assert.match(optOutGw, /name:\s+OPENGENT_MODEL_GATEWAY__BLOCK_PRIVATE_UPSTREAMS\n\s+value:\s+"false"/);
 
   // Nullifying whole modelGateway and gateway.relay maps must render typed defaults and never "<nil>".
-  const platformNullSections = execFileSync(
+  const platformNullSections = await execFileAsync(
     "helm",
     [
       "template",
@@ -549,7 +592,7 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
     assert.match(dep, /name:\s+OPENGENT_MODEL_GATEWAY__ATTEMPT_UNKNOWN_AFTER\n\s+value:\s+"1h"/);
   }
 
-  const platformPdbDisabled = execFileSync(
+  const platformPdbDisabled = await execFileAsync(
     "helm",
     [
       "template",
@@ -585,9 +628,9 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
     ["--set", "targets=false", /targets must be a map or null/],
     ["--set-string", "targets.blockPrivateTargets=false", /targets\.blockPrivateTargets must be a boolean/],
   ]) {
-    assert.throws(
-      () =>
-        execFileSync("helm", ["template", "opengent", join(root, "deploy/helm/opengent"), flag, value], {
+    await assert.rejects(
+      async () =>
+        await execFileAsync("helm", ["template", "opengent", join(root, "deploy/helm/opengent"), flag, value], {
           cwd: root,
           encoding: "utf8",
           stdio: ["ignore", "pipe", "pipe"],
@@ -598,8 +641,8 @@ test("Helm charts remain nil-safe under --reuse-values upgrades from older relea
   }
 });
 
-test("publish-changed warns on same-commit base and formal-tag alias reuse", () => {
-  const res = execFileSync(
+test("publish-changed warns on same-commit base and formal-tag alias reuse", async () => {
+  const res = await execFileAsync(
     "bash",
     [
       "-c",
@@ -609,7 +652,7 @@ test("publish-changed warns on same-commit base and formal-tag alias reuse", () 
   );
   assert.match(res, /WARNING: --base 'HEAD' resolves to the same commit as --head 'HEAD'/);
 
-  const aliasRes = execFileSync(
+  const aliasRes = await execFileAsync(
     "bash",
     [
       "-c",
@@ -620,24 +663,24 @@ test("publish-changed warns on same-commit base and formal-tag alias reuse", () 
   assert.match(aliasRes, /WARNING: --alias-from 'v0\.1\.15' on formal release tag 'v0\.1\.16'/);
 });
 
-test("publish-changed rejects historical --head outside dry-run (shallow-clone safe), promotes egress for explicit --targets node, and propagates custom namespace T3_ARTIFACT_REPO", () => {
+test("publish-changed rejects historical --head outside dry-run (shallow-clone safe), promotes egress for explicit --targets node, and propagates custom namespace T3_ARTIFACT_REPO", async () => {
   // Run historical --head test inside a self-contained 2-commit repo so it succeeds even in depth=1 CI checkouts.
   const shallowWork = mkdtempSync(join(tmpdir(), "og-publish-hist-"));
   try {
-    execFileSync("git", ["init", "-q", shallowWork], { env: cleanBaseEnv });
-    execFileSync("git", ["-C", shallowWork, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
-    execFileSync("git", ["-C", shallowWork, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
-    execFileSync("cp", ["-R", join(root, "scripts"), join(shallowWork, "scripts")], { env: cleanBaseEnv });
+    await execFileAsync("git", ["init", "-q", shallowWork], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", shallowWork, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", shallowWork, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
+    await execFileAsync("cp", ["-R", join(root, "scripts"), join(shallowWork, "scripts")], { env: cleanBaseEnv });
     writeFileSync(join(shallowWork, "README.md"), "v1\n");
-    execFileSync("git", ["-C", shallowWork, "add", "."], { env: cleanBaseEnv });
-    execFileSync("git", ["-C", shallowWork, "commit", "-q", "-m", "c1"], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", shallowWork, "add", "."], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c1"], { env: cleanBaseEnv });
     writeFileSync(join(shallowWork, "README.md"), "v2\n");
-    execFileSync("git", ["-C", shallowWork, "add", "README.md"], { env: cleanBaseEnv });
-    execFileSync("git", ["-C", shallowWork, "commit", "-q", "-m", "c2"], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", shallowWork, "add", "README.md"], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c2"], { env: cleanBaseEnv });
 
     let errOutput = "";
     try {
-      execFileSync(
+      await execFileAsync(
         "bash",
         ["scripts/publish-changed.sh", "--head", "HEAD~1", "--targets", "server"],
         { cwd: shallowWork, env: cleanBaseEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
@@ -653,7 +696,7 @@ test("publish-changed rejects historical --head outside dry-run (shallow-clone s
   }
 
   // Explicit --targets node must still promote egress when matching egress:<version> is absent (P2 #27).
-  const nodeRes = execFileSync(
+  const nodeRes = await execFileAsync(
     "bash",
     ["scripts/publish-changed.sh", "--targets", "node", "--push", "--dry-run"],
     { cwd: root, env: cleanBaseEnv, encoding: "utf8" },
@@ -661,7 +704,7 @@ test("publish-changed rejects historical --head outside dry-run (shallow-clone s
   assert.match(nodeRes, /promoting egress to build list/);
   assert.match(nodeRes, /built=\[node egress\]/);
 
-  const nsRes = execFileSync(
+  const nsRes = await execFileAsync(
     "bash",
     [
       "scripts/publish-changed.sh",
@@ -677,7 +720,7 @@ test("publish-changed rejects historical --head outside dry-run (shallow-clone s
   assert.match(nsRes, /T3_ARTIFACT=registry\.example\.test\/custom\/t3code:/);
 });
 
-test("build-offline-bundle manifest label extractor parses labels without stdin collision (P2 #26)", () => {
+test("build-offline-bundle manifest label extractor parses labels without stdin collision (P2 #26)", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-manifest-extract-"));
   try {
     const scriptText = readFileSync(join(root, "scripts/build-offline-bundle.sh"), "utf8");
@@ -694,7 +737,7 @@ test("build-offline-bundle manifest label extractor parses labels without stdin 
       "io.opengent.runtime.cli.claude-code": "2.1.300",
     });
     const outFile = join(work, "runtime-manifest.json");
-    execFileSync("bash", ["-euo", "pipefail", "-c", match[0]], {
+    await execFileAsync("bash", ["-euo", "pipefail", "-c", match[0]], {
       cwd: root,
       env: { ...cleanBaseEnv, runtime_labels: labels, OUT: work },
       encoding: "utf8",
@@ -710,12 +753,12 @@ test("build-offline-bundle manifest label extractor parses labels without stdin 
   }
 });
 
-test("verify_t3_archive_contents fails inside if-condition when CLI archive is corrupt even if web archive passes", () => {
+test("verify_t3_archive_contents fails inside if-condition when CLI archive is corrupt even if web archive passes", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-t3-verify-"));
   try {
     // Create a valid web archive with index.html and a corrupt x64/arm64 CLI archive.
     writeFileSync(join(work, "index.html"), "<html>ok</html>");
-    execFileSync("tar", ["-czf", join(work, "t3-web-opengent-0.1.15-og-deadbeef01.tar.gz"), "-C", work, "index.html"]);
+    await execFileAsync("tar", ["-czf", join(work, "t3-web-opengent-0.1.15-og-deadbeef01.tar.gz"), "-C", work, "index.html"]);
     writeFileSync(join(work, "t3-0.1.15-og-deadbeef01-linux-x64.tar.gz"), "not-a-tar");
     writeFileSync(join(work, "t3-0.1.15-og-deadbeef01-linux-arm64.tar.gz"), "not-a-tar");
 
@@ -728,14 +771,14 @@ test("verify_t3_archive_contents fails inside if-condition when CLI archive is c
       fi
       echo "EXPECTED_FAIL"
     `;
-    const out = execFileSync("bash", ["-c", script], { cwd: root, encoding: "utf8" }).trim();
+    const out = (await execFileAsync("bash", ["-c", script], { cwd: root, encoding: "utf8" })).trim();
     assert.equal(out, "EXPECTED_FAIL");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
 });
 
-test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) and Makefile leaves RUNTIME_BUILD_ARGS unexpanded", () => {
+test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) and Makefile leaves RUNTIME_BUILD_ARGS unexpanded", async () => {
   for (const args of [
     ["--image", "registry.example.test/opengent/runtime:latest", "--dry-run"],
     ["--image", "registry.example.test/opengent/runtime:main", "--dry-run"],
@@ -743,7 +786,7 @@ test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) a
   ]) {
     let status = 0;
     try {
-      execFileSync("bash", ["scripts/build-runtime-multiarch.sh", ...args], {
+      await execFileAsync("bash", ["scripts/build-runtime-multiarch.sh", ...args], {
         cwd: root,
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -756,7 +799,7 @@ test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) a
 
   let envStatus = 0;
   try {
-    execFileSync(
+    await execFileAsync(
       "bash",
       ["scripts/build-runtime-multiarch.sh", "--image", "registry.example.test/opengent/runtime:v0.2.0", "--dry-run"],
       {
@@ -772,7 +815,7 @@ test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) a
   assert.equal(envStatus, 2, "expected exit 2 when VERSION=main is supplied via env");
 
   // Makefile must NOT expand Make $(shell ...) or shell $(...) inside RUNTIME_BUILD_ARGS (P2 #33).
-  const makeDryRun = execFileSync("make", ["-n", "runtime-image-multiarch", "VERSION=v0.2.0"], {
+  const makeDryRun = await execFileAsync("make", ["-n", "runtime-image-multiarch", "VERSION=v0.2.0"], {
     cwd: root,
     env: {
       ...cleanBaseEnv,
@@ -783,16 +826,16 @@ test("build-runtime-multiarch rejects reserved tags (CLI args and VERSION env) a
   assert.ok(!makeDryRun.includes("name=probe_confirmed") && makeDryRun.includes("$(shell printf probe_confirmed)"), `Make expanded RUNTIME_BUILD_ARGS: ${makeDryRun}`);
 });
 
-test("publish-changed warns when explicit --targets omits diff-affected sibling binaries (shallow-clone safe)", () => {
+test("publish-changed warns when explicit --targets omits diff-affected sibling binaries (shallow-clone safe)", async () => {
   if (cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL) {
     appendFileSync(cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL, "offline-publish-omit\n");
   }
   const work = mkdtempSync(join(tmpdir(), "og-publish-omit-warn-"));
   try {
-    execFileSync("git", ["init", "-q", work], { env: cleanBaseEnv });
-    execFileSync("git", ["-C", work, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
-    execFileSync("git", ["-C", work, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
-    execFileSync("cp", ["-R", join(root, "scripts"), join(work, "scripts")], { env: cleanBaseEnv });
+    await execFileAsync("git", ["init", "-q", work], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", work, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", work, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
+    await execFileAsync("cp", ["-R", join(root, "scripts"), join(work, "scripts")], { env: cleanBaseEnv });
 
     mkdirSync(join(work, "server/cmd/server"), { recursive: true });
     mkdirSync(join(work, "server/cmd/gateway"), { recursive: true });
@@ -808,14 +851,14 @@ test("publish-changed warns when explicit --targets omits diff-affected sibling 
     );
     writeFileSync(join(work, "server/internal/shared/shared.go"), "package shared\nconst V = 1\n");
 
-    execFileSync("git", ["-C", work, "add", "."], { env: cleanBaseEnv });
-    execFileSync("git", ["-C", work, "commit", "-q", "-m", "base"], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", work, "add", "."], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", work, "commit", "-q", "-m", "base"], { env: cleanBaseEnv });
 
     writeFileSync(join(work, "server/internal/shared/shared.go"), "package shared\nconst V = 2\n");
-    execFileSync("git", ["-C", work, "add", "server/internal/shared/shared.go"], { env: cleanBaseEnv });
-    execFileSync("git", ["-C", work, "commit", "-q", "-m", "shared change affecting server and gateway"], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", work, "add", "server/internal/shared/shared.go"], { env: cleanBaseEnv });
+    await execFileAsync("git", ["-C", work, "commit", "-q", "-m", "shared change affecting server and gateway"], { env: cleanBaseEnv });
 
-    const res = spawnSync(
+    const res = await spawnAsync(
       "bash",
       ["scripts/publish-changed.sh", "--base", "HEAD~1", "--head", "HEAD", "--targets", "server", "--skip-t3", "--dry-run"],
       { cwd: work, env: cleanBaseEnv, encoding: "utf8" },
@@ -827,7 +870,7 @@ test("publish-changed warns when explicit --targets omits diff-affected sibling 
   }
 });
 
-test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment across sync, follow-up, stale, pre-merge, and offline cases", () => {
+test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment across sync, follow-up, stale, pre-merge, and offline cases", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-t3-ledger-"));
   const gitEnv = {
     ...cleanBaseEnv,
@@ -836,11 +879,11 @@ test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment ac
     GIT_COMMITTER_NAME: "Test",
     GIT_COMMITTER_EMAIL: "test@example.com",
   };
-  const git = (cwd, ...args) =>
-    execFileSync("git", ["-C", cwd, ...args], { env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const runPreflight = (repoDir, extraArgs = []) => {
+  const git = async (cwd, ...args) =>
+    (await execFileAsync("git", ["-C", cwd, ...args], { env: gitEnv, encoding: "utf8" })).trim();
+  const runPreflight = async (repoDir, extraArgs = []) => {
     try {
-      const stdout = execFileSync("bash", ["scripts/t3code-preflight.sh", "--require-sync-ledger", ...extraArgs], {
+      const stdout = await execFileAsync("bash", ["scripts/t3code-preflight.sh", "--require-sync-ledger", ...extraArgs], {
         cwd: repoDir,
         env: gitEnv,
         encoding: "utf8",
@@ -874,62 +917,62 @@ test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment ac
   try {
     // 1. Set up a bare origin remote for t3code with upstream/main and main histories.
     const originBare = join(work, "t3code-origin.git");
-    execFileSync("git", ["init", "--bare", originBare], { env: gitEnv, stdio: "ignore" });
+    await execFileAsync("git", ["init", "--bare", originBare], { env: gitEnv, stdio: "ignore" });
 
     const seed = join(work, "t3code-seed");
     mkdirSync(seed);
-    git(seed, "init", "-b", "main");
+    await git(seed, "init", "-b", "main");
     writeFileSync(join(seed, "a.txt"), "base\n");
-    git(seed, "add", ".");
-    git(seed, "commit", "-m", "initial upstream");
-    const up1 = git(seed, "rev-parse", "HEAD");
-    git(seed, "branch", "upstream/main", up1);
+    await git(seed, "add", ".");
+    await git(seed, "commit", "-m", "initial upstream");
+    const up1 = await git(seed, "rev-parse", "HEAD");
+    await git(seed, "branch", "upstream/main", up1);
 
     // OpenGent patch on main
     writeFileSync(join(seed, "opengent.txt"), "og1\n");
-    git(seed, "add", ".");
-    git(seed, "commit", "-m", "feat(opengent): initial patch");
+    await git(seed, "add", ".");
+    await git(seed, "commit", "-m", "feat(opengent): initial patch");
 
     // Advance upstream/main to up2, then merge via a PR branch + merge commit (simulating GitHub --merge)
-    git(seed, "checkout", "upstream/main");
+    await git(seed, "checkout", "upstream/main");
     writeFileSync(join(seed, "a.txt"), "up2\n");
-    git(seed, "add", ".");
-    git(seed, "commit", "-m", "upstream commit 2");
-    const up2 = git(seed, "rev-parse", "HEAD");
+    await git(seed, "add", ".");
+    await git(seed, "commit", "-m", "upstream commit 2");
+    const up2 = await git(seed, "rev-parse", "HEAD");
 
-    git(seed, "checkout", "-b", "chore/merge-upstream-20261214", "main");
-    git(seed, "merge", "--no-ff", up2, "-m", "chore(t3code): merge upstream main");
-    const pr1Tip = git(seed, "rev-parse", "HEAD");
-    git(seed, "checkout", "main");
-    git(seed, "merge", "--no-ff", pr1Tip, "-m", "Merge pull request #120 from opengent7/chore/merge-upstream-20261214");
-    const sync1Merge = git(seed, "rev-parse", "HEAD");
+    await git(seed, "checkout", "-b", "chore/merge-upstream-20261214", "main");
+    await git(seed, "merge", "--no-ff", up2, "-m", "chore(t3code): merge upstream main");
+    const pr1Tip = await git(seed, "rev-parse", "HEAD");
+    await git(seed, "checkout", "main");
+    await git(seed, "merge", "--no-ff", pr1Tip, "-m", "Merge pull request #120 from opengent7/chore/merge-upstream-20261214");
+    const sync1Merge = await git(seed, "rev-parse", "HEAD");
 
     // Non-sync OpenGent follow-up PR merge commit on top of sync1Merge (matches real PR --merge shape)
-    git(seed, "checkout", "-b", "fix/opengent-followup", "main");
+    await git(seed, "checkout", "-b", "fix/opengent-followup", "main");
     writeFileSync(join(seed, "opengent.txt"), "og2\n");
-    git(seed, "add", ".");
-    git(seed, "commit", "-m", "fix(opengent): non-sync follow-up");
-    const followupPrTip = git(seed, "rev-parse", "HEAD");
-    git(seed, "checkout", "main");
-    git(seed, "merge", "--no-ff", followupPrTip, "-m", "Merge pull request #122 from opengent7/fix/opengent-followup");
-    const followup1 = git(seed, "rev-parse", "HEAD");
+    await git(seed, "add", ".");
+    await git(seed, "commit", "-m", "fix(opengent): non-sync follow-up");
+    const followupPrTip = await git(seed, "rev-parse", "HEAD");
+    await git(seed, "checkout", "main");
+    await git(seed, "merge", "--no-ff", followupPrTip, "-m", "Merge pull request #122 from opengent7/fix/opengent-followup");
+    const followup1 = await git(seed, "rev-parse", "HEAD");
 
     // Second upstream advance + merge
-    git(seed, "checkout", "upstream/main");
+    await git(seed, "checkout", "upstream/main");
     writeFileSync(join(seed, "a.txt"), "up3\n");
-    git(seed, "add", ".");
-    git(seed, "commit", "-m", "upstream commit 3");
-    const up3 = git(seed, "rev-parse", "HEAD");
+    await git(seed, "add", ".");
+    await git(seed, "commit", "-m", "upstream commit 3");
+    const up3 = await git(seed, "rev-parse", "HEAD");
 
-    git(seed, "checkout", "-b", "chore/merge-upstream-20261215", "main");
-    git(seed, "merge", "--no-ff", up3, "-m", "chore(t3code): merge upstream main");
-    const pr2Tip = git(seed, "rev-parse", "HEAD");
-    git(seed, "checkout", "main");
-    git(seed, "merge", "--no-ff", pr2Tip, "-m", "Merge pull request #121 from opengent7/chore/merge-upstream-20261215");
-    const sync2Merge = git(seed, "rev-parse", "HEAD");
+    await git(seed, "checkout", "-b", "chore/merge-upstream-20261215", "main");
+    await git(seed, "merge", "--no-ff", up3, "-m", "chore(t3code): merge upstream main");
+    const pr2Tip = await git(seed, "rev-parse", "HEAD");
+    await git(seed, "checkout", "main");
+    await git(seed, "merge", "--no-ff", pr2Tip, "-m", "Merge pull request #121 from opengent7/chore/merge-upstream-20261215");
+    const sync2Merge = await git(seed, "rev-parse", "HEAD");
 
-    git(seed, "remote", "add", "origin", originBare);
-    git(seed, "push", "origin", "main", "upstream/main");
+    await git(seed, "remote", "add", "origin", originBare);
+    await git(seed, "push", "origin", "main", "upstream/main");
 
     // 2. Set up main repo fixture with scripts/t3code-preflight.sh and initialized t3code clone.
     const mainRepo = join(work, "opengent");
@@ -939,72 +982,72 @@ test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment ac
       readFileSync(join(root, "scripts/t3code-preflight.sh"), "utf8"),
       { mode: 0o755 },
     );
-    git(mainRepo, "init", "-b", "main");
-    execFileSync("git", ["clone", originBare, join(mainRepo, "t3code")], { env: gitEnv, stdio: "ignore" });
-    git(join(mainRepo, "t3code"), "fetch", "origin", "+refs/heads/upstream/main:refs/remotes/origin/upstream/main");
+    await git(mainRepo, "init", "-b", "main");
+    await execFileAsync("git", ["clone", originBare, join(mainRepo, "t3code")], { env: gitEnv, stdio: "ignore" });
+    await git(join(mainRepo, "t3code"), "fetch", "origin", "+refs/heads/upstream/main:refs/remotes/origin/upstream/main");
 
     // Case A: Exact sync1Merge matches ledger (up2 / sync1Merge) -> PASS
-    git(join(mainRepo, "t3code"), "checkout", "--detach", sync1Merge);
+    await git(join(mainRepo, "t3code"), "checkout", "--detach", sync1Merge);
     writeLedger(mainRepo, { summaryUp: up2.slice(0, 10), rowUp: up2.slice(0, 10), rowGl: sync1Merge.slice(0, 10) });
-    let res = runPreflight(mainRepo);
+    let res = await runPreflight(mainRepo);
     assert.equal(res.status, 0, `expected PASS on exact sync merge, got: ${res.output}`);
 
     // Case B: Non-sync OpenGent follow-up commit on top of sync1Merge -> PASS (zero false positive)
-    git(join(mainRepo, "t3code"), "checkout", "--detach", followup1);
-    res = runPreflight(mainRepo);
+    await git(join(mainRepo, "t3code"), "checkout", "--detach", followup1);
+    res = await runPreflight(mainRepo);
     assert.equal(res.status, 0, `expected PASS on non-sync follow-up commit, got: ${res.output}`);
 
     // Case C: Newer upstream sync (sync2Merge) while ledger still lists sync1Merge -> FAIL
-    git(join(mainRepo, "t3code"), "checkout", "--detach", sync2Merge);
-    res = runPreflight(mainRepo);
+    await git(join(mainRepo, "t3code"), "checkout", "--detach", sync2Merge);
+    res = await runPreflight(mainRepo);
     assert.notEqual(res.status, 0, "expected FAIL when ledger is stale after newer upstream merge");
     assert.match(res.output, /top ledger upstream baseline/);
 
     // Case D: Ledger updates upstream SHA to up3 but records pre-merge pr2Tip instead of sync2Merge -> FAIL
     writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: pr2Tip.slice(0, 10) });
-    res = runPreflight(mainRepo);
+    res = await runPreflight(mainRepo);
     assert.notEqual(res.status, 0, "expected FAIL when ledger gitlink records pre-merge PR tip");
     assert.match(res.output, /top ledger gitlink/);
 
     // Case E: Ledger table updated to up3/sync2Merge, but summary paragraph still shows up2 -> FAIL
     writeLedger(mainRepo, { summaryUp: up2.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: sync2Merge.slice(0, 10) });
-    res = runPreflight(mainRepo);
+    res = await runPreflight(mainRepo);
     assert.notEqual(res.status, 0, "expected FAIL when summary paragraph disagrees with top ledger row");
     assert.match(res.output, /当前上游基线/);
 
     // Case F: Both table and summary updated to up3/sync2Merge -> PASS
     writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: sync2Merge.slice(0, 10) });
-    res = runPreflight(mainRepo);
+    res = await runPreflight(mainRepo);
     assert.equal(res.status, 0, `expected PASS when table and summary match sync2Merge, got: ${res.output}`);
 
     // Case G: Offline fallback (no origin/upstream/main ref):
     //   G1: matching ledger on sync2Merge -> PASS
     //   G2: unrecorded merge-upstream commit after ledger gitlink -> FAIL
     //   G3: upstream baseline not an ancestor of ledger gitlink -> FAIL
-    git(join(mainRepo, "t3code"), "update-ref", "-d", "refs/remotes/origin/upstream/main");
-    res = runPreflight(mainRepo);
+    await git(join(mainRepo, "t3code"), "update-ref", "-d", "refs/remotes/origin/upstream/main");
+    res = await runPreflight(mainRepo);
     assert.equal(res.status, 0, `expected PASS in offline mode when ledger matches sync2Merge, got: ${res.output}`);
     assert.match(res.output, /verified sync ledger \(offline\)/);
 
     writeLedger(mainRepo, { summaryUp: up2.slice(0, 10), rowUp: up2.slice(0, 10), rowGl: sync1Merge.slice(0, 10) });
-    res = runPreflight(mainRepo);
+    res = await runPreflight(mainRepo);
     assert.notEqual(res.status, 0, "expected FAIL in offline mode on unrecorded merge-upstream commit");
     assert.match(res.output, /unrecorded upstream sync merge/);
 
     writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: sync1Merge.slice(0, 10) });
-    res = runPreflight(mainRepo);
+    res = await runPreflight(mainRepo);
     assert.notEqual(res.status, 0, "expected FAIL when ledger upstream baseline is not an ancestor of ledger gitlink");
     assert.match(res.output, /not an ancestor of ledger gitlink/);
 
     // Case H: Online --require-pushed --require-sync-ledger automatically fetches origin/upstream/main
     writeLedger(mainRepo, { summaryUp: up3.slice(0, 10), rowUp: up3.slice(0, 10), rowGl: sync2Merge.slice(0, 10) });
-    res = runPreflight(mainRepo, ["--require-pushed"]);
+    res = await runPreflight(mainRepo, ["--require-pushed"]);
     assert.equal(res.status, 0, `expected PASS with --require-pushed fetching origin/upstream/main, got: ${res.output}`);
     assert.match(res.output, /verified sync ledger baseline=/);
 
     // Case I: --require-pushed fails closed if origin/upstream/main cannot be fetched
-    git(originBare, "branch", "-D", "upstream/main");
-    res = runPreflight(mainRepo, ["--require-pushed"]);
+    await git(originBare, "branch", "-D", "upstream/main");
+    res = await runPreflight(mainRepo, ["--require-pushed"]);
     assert.notEqual(res.status, 0, "expected fail-closed when --require-pushed cannot fetch origin/upstream/main");
     assert.match(res.output, /failed to fetch origin\/upstream\/main/);
   } finally {
@@ -1012,14 +1055,14 @@ test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment ac
   }
 });
 
-test("offline bundle copies sub2api-init-db.sh and Helm sub2api escapes redis password", () => {
+test("offline bundle copies sub2api-init-db.sh and Helm sub2api escapes redis password", async () => {
   const buildScript = readFileSync(join(root, "scripts/build-offline-bundle.sh"), "utf8");
   assert.match(buildScript, /deploy\/helm\/opengent\/files\/sub2api-init-db\.sh.*\$OUT\/compose\//);
 
   const installScript = readFileSync(join(root, "deploy/offline/install.sh"), "utf8");
   const sedMatch = installScript.match(/sed '([^']+sub2api-init-db[^']+)'/);
   assert.ok(sedMatch, "expected sub2api-init-db sed rewrite in deploy/offline/install.sh");
-  const rewrittenCompose = execFileSync(
+  const rewrittenCompose = await execFileAsync(
     "sed",
     [sedMatch[1], join(root, "deploy/compose/docker-compose.yml")],
     { cwd: root, encoding: "utf8" },
@@ -1035,13 +1078,13 @@ test("offline bundle copies sub2api-init-db.sh and Helm sub2api escapes redis pa
 
   let hasHelm = false;
   try {
-    execFileSync("helm", ["version", "--short"], { stdio: "ignore" });
+    await execFileAsync("helm", ["version", "--short"], { stdio: "ignore" });
     hasHelm = true;
   } catch {
     hasHelm = false;
   }
   if (hasHelm) {
-    const rendered = execFileSync(
+    const rendered = await execFileAsync(
       "helm",
       [
         "template",
@@ -1070,15 +1113,15 @@ test("offline bundle copies sub2api-init-db.sh and Helm sub2api escapes redis pa
     }
     assert.equal(valkeyScripts.length, 2, "expected both sub2api and bundled redis valkey scripts");
     for (const script of valkeyScripts) {
-      const okOut = execFileSync("sh", ["-c", script], {
+      const okOut = await execFileAsync("sh", ["-c", script], {
         env: { ...cleanBaseEnv, REDIS_PASSWORD: 'p"a\\s$1' },
         encoding: "utf8",
       });
       assert.match(okOut, /requirepass "p\\"a\\\\s\$1"/);
       for (const badPw of ["bad\npass", "bad\rpass", "trailing\n"]) {
-        assert.throws(
-          () =>
-            execFileSync("sh", ["-c", script], {
+        await assert.rejects(
+          async () =>
+            await execFileAsync("sh", ["-c", script], {
               env: { ...cleanBaseEnv, REDIS_PASSWORD: badPw },
               encoding: "utf8",
               stdio: ["ignore", "pipe", "pipe"],
@@ -1090,18 +1133,18 @@ test("offline bundle copies sub2api-init-db.sh and Helm sub2api escapes redis pa
   }
 });
 
-test("Makefile runtime-image recipe avoids Bash 3.2 $(case ... in pat) hazard and parses under /bin/bash", () => {
+test("Makefile runtime-image recipe avoids Bash 3.2 $(case ... in pat) hazard and parses under /bin/bash", async () => {
   const makefileRaw = readFileSync(join(root, "Makefile"), "utf8");
   assert.equal(
     /\$\$\(\s*case\b[^\n]*?\bin\s+[^(\n]/.test(makefileRaw),
     false,
     "Makefile must not embed unparenthesized 'case ... in pat)' inside $$(...) command substitution (breaks macOS /bin/bash 3.2)",
   );
-  const dryMake = execFileSync("make", ["-n", "runtime-image", "RUNTIME_ARCH=amd64", "VERSION=v0.1.16-test"], {
+  const dryMake = await execFileAsync("make", ["-n", "runtime-image", "RUNTIME_ARCH=amd64", "VERSION=v0.1.16-test"], {
     cwd: root,
     encoding: "utf8",
   });
-  const syntaxRes = spawnSync("/bin/bash", ["-n"], {
+  const syntaxRes = await spawnAsync("/bin/bash", ["-n"], {
     cwd: root,
     input: dryMake,
     encoding: "utf8",
@@ -1109,7 +1152,7 @@ test("Makefile runtime-image recipe avoids Bash 3.2 $(case ... in pat) hazard an
   assert.equal(syntaxRes.status, 0, `/bin/bash -n rejected runtime-image recipe:\n${syntaxRes.stderr}`);
 });
 
-test("stream-images-ssh.sh enforces remote arch vs --platform, RootFS.Layers parity, credential redaction, and multi-platform guards", () => {
+test("stream-images-ssh.sh enforces remote arch vs --platform, RootFS.Layers parity, credential redaction, and multi-platform guards", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-stream-ssh-"));
   try {
     const binDir = join(work, "bin");
@@ -1364,7 +1407,7 @@ exit 1
     const env = { ...cleanBaseEnv, PATH: `${binDir}:${cleanBaseEnv.PATH || ""}` };
 
     const probeMarkerInput = "DUMMY_SENTINEL_MARKER_987654";
-    const badImg = spawnSync(
+    const badImg = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", `user:${probeMarkerInput}@registry.example/repo:v1`],
       { cwd: root, env, encoding: "utf8" },
@@ -1373,7 +1416,7 @@ exit 1
     assert.equal(badImg.stdout.includes(probeMarkerInput), false, "stdout leaked credential sentinel");
     assert.equal(badImg.stderr.includes(probeMarkerInput), false, "stderr leaked credential sentinel");
 
-    const badHost = spawnSync(
+    const badHost = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", `ops:${probeMarkerInput}@stream-host.example.invalid`, "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1382,7 +1425,7 @@ exit 1
     assert.equal(badHost.stdout.includes(probeMarkerInput), false);
     assert.equal(badHost.stderr.includes(probeMarkerInput), false);
 
-    const bracketIpv6Host = spawnSync(
+    const bracketIpv6Host = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "[::1]", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1390,7 +1433,7 @@ exit 1
     assert.equal(bracketIpv6Host.status, 2, "bracketed IPv6 host syntax must be rejected");
 
     // Digest-only references (@sha256:...) must be rejected upfront because docker save | docker load drops digest refs on classic stores.
-    const digestOnlyRef = spawnSync(
+    const digestOnlyRef = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", `opengent/gateway@${layerA}`],
       { cwd: root, env, encoding: "utf8" },
@@ -1398,7 +1441,7 @@ exit 1
     assert.equal(digestOnlyRef.status, 2);
     assert.match(digestOnlyRef.stderr, /digest-only/);
 
-    const conflictPlat = spawnSync(
+    const conflictPlat = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--platform", "linux/arm64", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1411,7 +1454,7 @@ exit 1
     const noDockerBin = join(work, "no-docker-bin");
     mkdirSync(noDockerBin, { recursive: true });
     writeFileSync(join(noDockerBin, "ssh"), "#!/bin/bash\necho x86_64\nexit 0\n", { mode: 0o755 });
-    const missingDockerRes = spawnSync(
+    const missingDockerRes = await spawnAsync(
       "/bin/bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
       { cwd: root, env: { ...cleanBaseEnv, PATH: noDockerBin }, encoding: "utf8" },
@@ -1425,7 +1468,7 @@ exit 1
     const proxySentinel = "DUMMY_SSH_PROXY_MARKER_111";
     writeFileSync(join(stateDir, "remote_info_rc"), "255\n");
     writeFileSync(join(stateDir, "remote_info_err_msg"), `ssh proxy Permission denied (Authorization: Bearer ${proxySentinel})\n`);
-    const sshProbeFail = spawnSync(
+    const sshProbeFail = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1442,7 +1485,7 @@ exit 1
       join(stateDir, "remote_info_err_msg"),
       `permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock (Bearer ${proxySentinel})\n`,
     );
-    const socketDeniedProbe = spawnSync(
+    const socketDeniedProbe = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1453,7 +1496,7 @@ exit 1
 
     writeFileSync(join(stateDir, "remote_info_rc"), "127\n");
     writeFileSync(join(stateDir, "remote_info_err_msg"), "zsh:1: command not found: docker\n");
-    const zshMissingDockerProbe = spawnSync(
+    const zshMissingDockerProbe = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1464,7 +1507,7 @@ exit 1
 
     const stdoutSentinel = "Bearer_DUMMY_REMOTE_STDOUT_222";
     writeFileSync(join(stateDir, "remote_arch"), `${stdoutSentinel}\n`);
-    const badRemoteStdout = spawnSync(
+    const badRemoteStdout = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1492,7 +1535,7 @@ exit 1
       writeFileSync(join(stateDir, "local_inspect_force_err"), "1\n");
       writeFileSync(join(stateDir, "local_inspect_err_msg"), `${errMsg}\n`);
       writeFileSync(join(stateDir, "log.txt"), "");
-      const unexpectedQualInspectDry = spawnSync(
+      const unexpectedQualInspectDry = await spawnAsync(
         "bash",
         ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
         { cwd: root, env, encoding: "utf8" },
@@ -1501,7 +1544,7 @@ exit 1
       assert.match(unexpectedQualInspectDry.stderr, /inspect failed unexpectedly/);
       assert.equal(unexpectedQualInspectDry.stdout.includes("planned pull"), false);
 
-      const unexpectedQualInspectLive = spawnSync(
+      const unexpectedQualInspectLive = await spawnAsync(
         "bash",
         ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
         { cwd: root, env, encoding: "utf8" },
@@ -1529,7 +1572,7 @@ exit 1
       writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "1\n");
       writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), `${badInspectOk}\n`);
       writeFileSync(join(stateDir, "log.txt"), "");
-      const malformedInspectDry = spawnSync(
+      const malformedInspectDry = await spawnAsync(
         "bash",
         ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
         { cwd: root, env, encoding: "utf8" },
@@ -1539,7 +1582,7 @@ exit 1
       assert.equal(malformedInspectDry.stdout.includes(inspectStdoutSentinel), false);
       assert.equal(malformedInspectDry.stderr.includes(inspectStdoutSentinel), false);
 
-      const malformedInspectLive = spawnSync(
+      const malformedInspectLive = await spawnAsync(
         "bash",
         ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
         { cwd: root, env, encoding: "utf8" },
@@ -1554,7 +1597,7 @@ exit 1
     writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "0\n");
     writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), "\n");
 
-    const missingVariant = spawnSync(
+    const missingVariant = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1562,7 +1605,7 @@ exit 1
     assert.equal(missingVariant.status, 1, "missing linux/amd64 variant must not fall back to default arm64");
     assert.match(missingVariant.stderr, /refusing to stream/);
 
-    const dryPlanned = spawnSync(
+    const dryPlanned = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1578,7 +1621,7 @@ exit 1
     writeFileSync(join(stateDir, "local_pull_out_msg"), `registry helper banner ${pullOutSentinel}\n`);
     writeFileSync(join(stateDir, "local_pull_err_msg"), `Error response from daemon: unauthorized: authentication required (${pullErrSentinel})\n`);
     writeFileSync(join(stateDir, "log.txt"), "");
-    const failedPull = spawnSync(
+    const failedPull = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1597,7 +1640,7 @@ exit 1
     writeFileSync(join(stateDir, "local_pull_err_msg"), "\n");
 
     writeFileSync(join(stateDir, "ssh_argv.txt"), "");
-    const pulled = spawnSync(
+    const pulled = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1615,7 +1658,7 @@ exit 1
 
     // Explicit --ssh-opt overrides must appear BEFORE '-o BatchMode=yes' so OpenSSH first-match-wins honors user overrides.
     writeFileSync(join(stateDir, "ssh_argv.txt"), "");
-    const overrideBatchMode = spawnSync(
+    const overrideBatchMode = await spawnAsync(
       "bash",
       [
         "scripts/stream-images-ssh.sh",
@@ -1642,7 +1685,7 @@ exit 1
     writeFileSync(join(stateDir, "local_save_rc"), "42\n");
     writeFileSync(join(stateDir, "local_save_err_msg"), `local save daemon error (${saveErrSentinel})\n`);
     writeFileSync(join(stateDir, "ssh_argv.txt"), "");
-    const failedLocalSave = spawnSync(
+    const failedLocalSave = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1660,7 +1703,7 @@ exit 1
     writeFileSync(join(stateDir, "local_save_err_msg"), "\n");
 
     // (2) Local gzip compression failing must classify as local_gzip_failed, redact gzip stderr, clean RUN_TMPDIR, and skip post-load inspect.
-    const realGzip = execFileSync("bash", ["-c", "command -v gzip"], { env: cleanBaseEnv, encoding: "utf8" }).trim();
+    const realGzip = (await execFileAsync("bash", ["-c", "command -v gzip"], { env: cleanBaseEnv, encoding: "utf8" })).trim();
     const localGzipSentinel = "SYNTHETIC_LOCAL_GZIP_MARKER_706";
     const isolatedGzipTmp = mkdtempSync(join(work, "isolated-gzip-tmp-"));
     const badGzipBin = join(work, "bad-gzip-bin");
@@ -1678,7 +1721,7 @@ exec "${realGzip}" "$@"
       { mode: 0o755 },
     );
     writeFileSync(join(stateDir, "ssh_argv.txt"), "");
-    const failedLocalGzip = spawnSync(
+    const failedLocalGzip = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env: { ...env, PATH: `${badGzipBin}:${env.PATH}`, TMPDIR: isolatedGzipTmp }, encoding: "utf8" },
@@ -1715,7 +1758,7 @@ exit 1
     );
     writeFileSync(join(stateDir, "exec_real_remote_load"), "1\n");
     writeFileSync(join(stateDir, "ssh_argv.txt"), "");
-    const failedRemoteDecompress = spawnSync(
+    const failedRemoteDecompress = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1729,7 +1772,7 @@ exit 1
 
     // Real remote POSIX sh pipeline with real gzip -dc and mock docker load exiting 0 must succeed end-to-end.
     rmSync(join(remoteMockBin, "gzip"), { force: true });
-    const okRealRemotePipeline = spawnSync(
+    const okRealRemotePipeline = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1742,7 +1785,7 @@ exit 1
     writeFileSync(join(stateDir, "remote_load_rc"), "127\n");
     writeFileSync(join(stateDir, "remote_load_stderr"), "bash: line 1: gzip: command not found\n");
     writeFileSync(join(stateDir, "ssh_argv.txt"), "");
-    const missingRemoteGzip = spawnSync(
+    const missingRemoteGzip = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1759,7 +1802,7 @@ exit 1
       const interruptSentinel = `SYNTHETIC_INTERRUPT_${stage.toUpperCase()}_MARKER_704`;
       writeFileSync(join(stateDir, "interrupt_stage"), `${stage}\n`);
       writeFileSync(join(stateDir, "interrupt_marker"), `proxy diagnostic ${interruptSentinel}\n`);
-      const interrupted = spawnSync(
+      const interrupted = await spawnAsync(
         "/bin/bash",
         [
           "-c",
@@ -1791,7 +1834,7 @@ exit 1
 
     // Bare untagged repositories (including registry:port/repo) must normalize to :latest so docker save never exports all tags.
     writeFileSync(join(stateDir, "log.txt"), "");
-    const bareRepoOk = spawnSync(
+    const bareRepoOk = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway", "localhost:5000/opengent/server"],
       { cwd: root, env, encoding: "utf8" },
@@ -1805,7 +1848,7 @@ exit 1
     );
 
     writeFileSync(join(stateDir, "remote_loaded_layers"), "\n");
-    const emptyRemoteLayers = spawnSync(
+    const emptyRemoteLayers = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1819,7 +1862,7 @@ exit 1
     writeFileSync(join(stateDir, "remote_load_rc"), "255\n");
     writeFileSync(join(stateDir, "remote_load_stdout"), `proxy banner ${loadOutSentinel}\n`);
     writeFileSync(join(stateDir, "remote_load_stderr"), `ssh proxy Permission denied (${loadErrSentinel})\n`);
-    const failedLoadStream = spawnSync(
+    const failedLoadStream = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1833,7 +1876,7 @@ exit 1
 
     // Even when docker load exits 0, noisy SSH load stdout/stderr must never leak to terminal output.
     writeFileSync(join(stateDir, "remote_load_rc"), "0\n");
-    const quietLoadOk = spawnSync(
+    const quietLoadOk = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1847,7 +1890,7 @@ exit 1
     const postInspectSentinel = "SYNTHETIC_POST_INSPECT_MARKER_555";
     writeFileSync(join(stateDir, "remote_inspect_rc"), "255\n");
     writeFileSync(join(stateDir, "remote_inspect_err_msg"), `Permission denied (${postInspectSentinel})\n`);
-    const remoteInspectFail = spawnSync(
+    const remoteInspectFail = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1862,7 +1905,7 @@ exit 1
     // Malformed / banner post-load stdout must be rejected as 'unrecognized' without interpolating the raw banner!
     const bannerSentinel = "SYNTHETIC_BANNER_MARKER_666";
     writeFileSync(join(stateDir, "remote_loaded_arch"), `${bannerSentinel}\n`);
-    const bannerPostLoad = spawnSync(
+    const bannerPostLoad = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1875,7 +1918,7 @@ exit 1
     // Multi-line or embedded-whitespace remote post-load inspect output must fail closed rather than truncating via head -n 1.
     for (const badRemoteLoadedArch of [`amd64|${layerA},${layerB}\nextra-line`, "amd 64"]) {
       writeFileSync(join(stateDir, "remote_loaded_arch"), `${badRemoteLoadedArch}\n`);
-      const multilinePostLoad = spawnSync(
+      const multilinePostLoad = await spawnAsync(
         "bash",
         ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
         { cwd: root, env, encoding: "utf8" },
@@ -1886,7 +1929,7 @@ exit 1
     writeFileSync(join(stateDir, "remote_loaded_arch"), "amd64\n");
 
     writeFileSync(join(stateDir, "local_amd64_layers"), "\n");
-    const emptyLocalLayers = spawnSync(
+    const emptyLocalLayers = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1896,7 +1939,7 @@ exit 1
     writeFileSync(join(stateDir, "local_amd64_layers"), `${layerA},${layerB}\n`);
 
     writeFileSync(join(stateDir, "remote_loaded_layers"), `${staleLayer}\n`);
-    const mismatchedLayers = spawnSync(
+    const mismatchedLayers = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1912,7 +1955,7 @@ exit 1
     writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
     writeFileSync(join(stateDir, "local_default_layers"), `${staleLayer}\n`);
     writeFileSync(join(stateDir, "log.txt"), "");
-    const mismatchedArchIndexPullDry = spawnSync(
+    const mismatchedArchIndexPullDry = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1921,7 +1964,7 @@ exit 1
     assert.match(mismatchedArchIndexPullDry.stderr, /refusing unverified multi-platform index image/);
     assert.equal(mismatchedArchIndexPullDry.stdout.includes("planned pull"), false);
 
-    const mismatchedArchIndexPullLive = spawnSync(
+    const mismatchedArchIndexPullLive = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1935,7 +1978,7 @@ exit 1
 
     writeFileSync(join(stateDir, "local_default_arch"), "amd64\n");
     writeFileSync(join(stateDir, "local_default_layers"), `${layerA},${layerB}\n`);
-    const multiIndexDryNoInspectPlat = spawnSync(
+    const multiIndexDryNoInspectPlat = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--dry-run", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1943,7 +1986,7 @@ exit 1
     assert.equal(multiIndexDryNoInspectPlat.status, 1, "unqualified inspect of multi-platform index must fail even in --dry-run");
     assert.match(multiIndexDryNoInspectPlat.stderr, /refusing unverified multi-platform index image/);
 
-    const multiIndexLiveNoInspectPlat = spawnSync(
+    const multiIndexLiveNoInspectPlat = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1956,7 +1999,7 @@ exit 1
     writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
     writeFileSync(join(stateDir, "daemon_api_version"), "1.48\n");
     writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
-    const api148MismatchIndex = spawnSync(
+    const api148MismatchIndex = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1966,7 +2009,7 @@ exit 1
 
     writeFileSync(join(stateDir, "local_default_arch"), "amd64\n");
     writeFileSync(join(stateDir, "local_mediatype"), "application/vnd.oci.image.manifest.v1+json\n");
-    const api148SingleManifest = spawnSync(
+    const api148SingleManifest = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1980,7 +2023,7 @@ exit 1
     writeFileSync(join(stateDir, "local_driver_info"), 'overlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n');
     writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
     writeFileSync(join(stateDir, "log.txt"), "");
-    const api143ContainerdRefused = spawnSync(
+    const api143ContainerdRefused = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -1991,7 +2034,7 @@ exit 1
     writeFileSync(join(stateDir, "local_driver_info"), 'overlay2|[["Backing Filesystem","extfs"]]\n');
     writeFileSync(join(stateDir, "local_default_arch"), "amd64\n");
     writeFileSync(join(stateDir, "log.txt"), "");
-    const api143ClassicOk = spawnSync(
+    const api143ClassicOk = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2003,7 +2046,7 @@ exit 1
     // Failed, partial-stdout+nonzero, or empty local docker info must mark storage backend 'unknown' and fail closed on API 1.43!
     writeFileSync(join(stateDir, "local_info_rc"), "1\n");
     writeFileSync(join(stateDir, "log.txt"), "");
-    const api143PartialFailedInfo = spawnSync(
+    const api143PartialFailedInfo = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2033,7 +2076,7 @@ exit 1
     ]) {
       writeFileSync(join(stateDir, "local_driver_info"), `${badStoreInfo}\n`);
       writeFileSync(join(stateDir, "log.txt"), "");
-      const api143BadStore = spawnSync(
+      const api143BadStore = await spawnAsync(
         "bash",
         ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
         { cwd: root, env, encoding: "utf8" },
@@ -2055,7 +2098,7 @@ exit 1
       writeFileSync(join(stateDir, "local_inspect_force_err"), "1\n");
       writeFileSync(join(stateDir, "local_inspect_err_msg"), `${unqualErr}\n`);
       writeFileSync(join(stateDir, "log.txt"), "");
-      const api143UnexpectedInspectDry = spawnSync(
+      const api143UnexpectedInspectDry = await spawnAsync(
         "bash",
         ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
         { cwd: root, env, encoding: "utf8" },
@@ -2064,7 +2107,7 @@ exit 1
       assert.match(api143UnexpectedInspectDry.stderr, /inspect failed unexpectedly/);
       assert.equal(api143UnexpectedInspectDry.stdout.includes("planned pull"), false);
 
-      const api143UnexpectedInspectLive = spawnSync(
+      const api143UnexpectedInspectLive = await spawnAsync(
         "bash",
         ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
         { cwd: root, env, encoding: "utf8" },
@@ -2080,14 +2123,14 @@ exit 1
     writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "1\n");
     writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), `arm64|${staleLayer}|\nextra-corrupt-line\n`);
     writeFileSync(join(stateDir, "log.txt"), "");
-    const api143MultilineInspectDry = spawnSync(
+    const api143MultilineInspectDry = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
     );
     assert.equal(api143MultilineInspectDry.status, 1);
     assert.equal(api143MultilineInspectDry.stdout.includes("planned pull"), false);
-    const api143MultilineInspectLive = spawnSync(
+    const api143MultilineInspectLive = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2103,7 +2146,7 @@ exit 1
     writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
     writeFileSync(join(stateDir, "save_supports_platform"), "1\n");
     writeFileSync(join(stateDir, "local_info_rc"), "1\n");
-    const modernQualifiedUnknownStoreOk = spawnSync(
+    const modernQualifiedUnknownStoreOk = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2120,7 +2163,7 @@ exit 1
     writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
     writeFileSync(join(stateDir, "save_supports_platform"), "0\n");
     writeFileSync(join(stateDir, "local_mediatype"), "application/vnd.oci.image.index.v1+json\n");
-    const multiIndexNoSavePlat = spawnSync(
+    const multiIndexNoSavePlat = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2136,7 +2179,7 @@ exit 1
     writeFileSync(join(stateDir, "local_default_layers"), `${layerA},${layerB}\n`);
     writeFileSync(join(stateDir, "local_version_rc"), "1\n");
     writeFileSync(join(stateDir, "log.txt"), "");
-    const failedVersionProbe = spawnSync(
+    const failedVersionProbe = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2149,7 +2192,7 @@ exit 1
       writeFileSync(join(stateDir, "local_version_raw_override"), "1\n");
       writeFileSync(join(stateDir, "local_version_raw_msg"), badVerRaw);
       writeFileSync(join(stateDir, "log.txt"), "");
-      const malformedVersionProbe = spawnSync(
+      const malformedVersionProbe = await spawnAsync(
         "bash",
         ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
         { cwd: root, env, encoding: "utf8" },
@@ -2167,7 +2210,7 @@ exit 1
       'overlay2|[["Backing Filesystem","extfs"]]\noverlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n',
     );
     writeFileSync(join(stateDir, "log.txt"), "");
-    const multilineDriverInfo = spawnSync(
+    const multilineDriverInfo = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2186,7 +2229,7 @@ exit 1
     writeFileSync(join(stateDir, "local_default_layers"), `${staleLayer}\n`);
     writeFileSync(join(stateDir, "local_mediatype"), "garbage\n");
     writeFileSync(join(stateDir, "log.txt"), "");
-    const garbageDescriptorDry = spawnSync(
+    const garbageDescriptorDry = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "--dry-run", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2195,7 +2238,7 @@ exit 1
     assert.match(garbageDescriptorDry.stderr, /unrecognized descriptor media type/);
     assert.equal(garbageDescriptorDry.stdout.includes("planned pull"), false);
 
-    const garbageDescriptorLive = spawnSync(
+    const garbageDescriptorLive = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2214,7 +2257,7 @@ exit 1
 
     // (a) Remote architecture probe with trailing blank record ("x86_64\n\n") -> exit 1
     writeFileSync(join(stateDir, "remote_arch"), "x86_64\n\n");
-    const trailingBlankRemoteArch = spawnSync(
+    const trailingBlankRemoteArch = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2226,7 +2269,7 @@ exit 1
     writeFileSync(join(stateDir, "local_version_raw_override"), "1\n");
     writeFileSync(join(stateDir, "local_version_raw_msg"), "1.51\n\n");
     writeFileSync(join(stateDir, "log.txt"), "");
-    const trailingBlankVersion = spawnSync(
+    const trailingBlankVersion = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2239,7 +2282,7 @@ exit 1
     writeFileSync(join(stateDir, "daemon_api_version"), "1.47\n");
     writeFileSync(join(stateDir, "local_driver_info"), 'overlay2|[["Backing Filesystem","extfs"]]\n\n');
     writeFileSync(join(stateDir, "log.txt"), "");
-    const trailingBlankDriverInfo = spawnSync(
+    const trailingBlankDriverInfo = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2253,7 +2296,7 @@ exit 1
     writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "1\n");
     writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), `arm64|${staleLayer}|application/vnd.oci.image.manifest.v1+json\n\n`);
     writeFileSync(join(stateDir, "log.txt"), "");
-    const trailingBlankLocalInspect = spawnSync(
+    const trailingBlankLocalInspect = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2266,7 +2309,7 @@ exit 1
     writeFileSync(join(stateDir, "local_inspect_force_err"), "1\n");
     writeFileSync(join(stateDir, "local_inspect_err_msg"), "Error response from daemon: No such image: opengent/gateway:v0.1.16\n\n");
     writeFileSync(join(stateDir, "log.txt"), "");
-    const trailingBlankMissingErr = spawnSync(
+    const trailingBlankMissingErr = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "--pull-missing", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2278,7 +2321,7 @@ exit 1
     // (f) Post-load remote inspect stdout with trailing blank record -> exit 1!
     writeFileSync(join(stateDir, "remote_inspect_raw_override"), "1\n");
     writeFileSync(join(stateDir, "remote_inspect_raw_msg"), `amd64|${layerA},${layerB}\n\n`);
-    const trailingBlankPostInspect = spawnSync(
+    const trailingBlankPostInspect = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
       { cwd: root, env, encoding: "utf8" },
@@ -2289,4 +2332,5 @@ exit 1
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+});
 });

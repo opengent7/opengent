@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -12,9 +12,9 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import test from "node:test";
+import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -52,7 +52,36 @@ for (const key of GIT_HOOK_ENV_VARS) {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cleanBaseEnv = sanitizedGitEnv(process.env);
 
-test("parseGitDiffNameStatusZ parses NUL-delimited add/modify/delete/rename entries", () => {
+function spawnAsync(cmd, args, opts = {}) {
+  return new Promise((resolvePromise) => {
+    const child = spawn(cmd, args, {
+      ...opts,
+      stdio: opts.input !== undefined ? ["pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    child.on("error", (error) => {
+      resolvePromise({ status: null, signal: null, stdout, stderr, error });
+    });
+    child.on("close", (code, signal) => {
+      resolvePromise({ status: code, signal, stdout, stderr });
+    });
+    if (opts.input !== undefined) {
+      child.stdin.end(opts.input);
+    }
+  });
+}
+
+describe("harness-audit", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
+test("parseGitDiffNameStatusZ parses NUL-delimited add/modify/delete/rename entries", async () => {
   const raw = [
     "A",
     "server/internal/store/migrations/20261213000000_new.sql",
@@ -78,7 +107,7 @@ test("parseGitDiffNameStatusZ parses NUL-delimited add/modify/delete/rename entr
   });
 });
 
-test("verifyAllowlistedTests rejects zero-match false greens and skipped tests", () => {
+test("verifyAllowlistedTests rejects zero-match false greens and skipped tests", async () => {
   const allowlist = [
     { name: "TestAuthzMatrix", kind: "real-pg" },
     { name: "TestSecretRedLines", kind: "real-pg" },
@@ -138,7 +167,7 @@ test("verifyAllowlistedTests rejects zero-match false greens and skipped tests",
   assert.deepEqual(allowedSubSkipRes.results[0].allowedSkippedSubtests, ["snapshot_and_restore"]);
 });
 
-test("classifyChangedFiles maps dual-loop product and codebase surfaces", () => {
+test("classifyChangedFiles maps dual-loop product and codebase surfaces", async () => {
   const res = classifyChangedFiles([
     "server/internal/gateway/preview.go",
     "server/internal/oginit/selfcheck.go",
@@ -151,7 +180,7 @@ test("classifyChangedFiles maps dual-loop product and codebase surfaces", () => 
   assert.deepEqual(res.unmatched, []);
 });
 
-test("collectInventory extracts real dual-track facts from OpenGent repo", () => {
+test("collectInventory extracts real dual-track facts from OpenGent repo", async () => {
   const inv = collectInventory(repoRoot);
   assert.ok(inv.codeTrack.serviceProdFiles > 100);
   assert.equal(inv.codeTrack.migrationsSumParity, true);
@@ -170,8 +199,8 @@ test("collectInventory extracts real dual-track facts from OpenGent repo", () =>
   assert.deepEqual(inv.productTrack.prdOpenItems, []);
 });
 
-test("CLI returns BLOCKED (exit 2) when --base ref is missing (no silent HEAD~1 fallback)", () => {
-  const res = spawnSync(
+test("CLI returns BLOCKED (exit 2) when --base ref is missing (no silent HEAD~1 fallback)", async () => {
+  const res = await spawnAsync(
     process.execPath,
     ["scripts/harness-audit.mjs", "--mode", "changed", "--base", "nonexistent-ref-999999", "--json"],
     { cwd: repoRoot, encoding: "utf8" },
@@ -181,9 +210,9 @@ test("CLI returns BLOCKED (exit 2) when --base ref is missing (no silent HEAD~1 
   assert.equal(parsed.status, "BLOCKED");
 });
 
-test("CLI --mode int --dry-run prints exact allowlist and Fake/Real markers", () => {
+test("CLI --mode int --dry-run prints exact allowlist and Fake/Real markers", async () => {
   for (const name of Object.keys(INT_PROFILES)) {
-    const res = spawnSync(
+    const res = await spawnAsync(
       process.execPath,
       ["scripts/harness-audit.mjs", "--mode", "int", "--profile", name, "--dry-run", "--json"],
       { cwd: repoRoot, encoding: "utf8" },
@@ -195,7 +224,7 @@ test("CLI --mode int --dry-run prints exact allowlist and Fake/Real markers", ()
   }
 });
 
-test("buildPreflightPlan routes OpenAPI and Admin Web changes to focused checks", () => {
+test("buildPreflightPlan routes OpenAPI and Admin Web changes to focused checks", async () => {
   const plan = buildPreflightPlan(repoRoot, [
     "admin-web/src/features/audit/auditResourceLink.ts",
     "server/api/openapi.yaml",
@@ -212,7 +241,7 @@ test("buildPreflightPlan routes OpenAPI and Admin Web changes to focused checks"
   assert.equal(checks.get("admin-web-preflight").command.includes("pnpm -C admin-web test"), false);
 });
 
-test("buildPreflightPlan ignores deleted Admin Web files in file-level commands", () => {
+test("buildPreflightPlan ignores deleted Admin Web files in file-level commands", async () => {
   const deletedPath = "admin-web/src/features/audit/DeletedWidget.tsx";
   const plan = buildPreflightPlan(repoRoot, [deletedPath]);
   const adminCheck = plan.find((check) => check.id === "admin-web-preflight");
@@ -221,12 +250,12 @@ test("buildPreflightPlan ignores deleted Admin Web files in file-level commands"
   assert.equal(adminCheck.command.includes("src/conventions.test.ts"), true);
 });
 
-test("buildPreflightPlan returns no checks for an empty change set", () => {
+test("buildPreflightPlan returns no checks for an empty change set", async () => {
   assert.deepEqual(buildPreflightPlan(repoRoot, []), []);
 });
 
-test("CLI --mode preflight returns BLOCKED (exit 2) when --base ref is missing", () => {
-  const res = spawnSync(
+test("CLI --mode preflight returns BLOCKED (exit 2) when --base ref is missing", async () => {
+  const res = await spawnAsync(
     process.execPath,
     ["scripts/harness-audit.mjs", "--mode", "preflight", "--base", "nonexistent-ref-999999", "--json"],
     { cwd: repoRoot, encoding: "utf8" },
@@ -236,7 +265,7 @@ test("CLI --mode preflight returns BLOCKED (exit 2) when --base ref is missing",
   assert.equal(parsed.status, "BLOCKED");
 });
 
-test("buildPreflightPlan preserves repo-root-guards alongside subpackage Go checks", () => {
+test("buildPreflightPlan preserves repo-root-guards alongside subpackage Go checks", async () => {
   const plan = buildPreflightPlan(repoRoot, ["Makefile", "server/internal/gateway/preview.go"]);
   const ids = plan.map((check) => check.id);
   assert.ok(ids.includes("go-changed-packages"));
@@ -245,7 +274,7 @@ test("buildPreflightPlan preserves repo-root-guards alongside subpackage Go chec
   assert.equal(goCmd.split("cd server &&").length - 1, 1);
 });
 
-test("buildPreflightPlan compiles server/test with -c (no TestMain Postgres startup) and falls back to go build on deleted Go packages", () => {
+test("buildPreflightPlan compiles server/test with -c (no TestMain Postgres startup) and falls back to go build on deleted Go packages", async () => {
   const intPlan = buildPreflightPlan(repoRoot, ["server/test/auth_integration_test.go"]);
   const intCheck = intPlan.find((check) => check.id === "go-changed-packages");
   assert.ok(intCheck);
@@ -258,7 +287,7 @@ test("buildPreflightPlan compiles server/test with -c (no TestMain Postgres star
   assert.equal(deletedPkgCheck.command.includes("go build ./..."), true);
 });
 
-test("buildPreflightPlan routes script changes to colocated or full scripts/*.test.mjs suite", () => {
+test("buildPreflightPlan routes script changes to colocated or full scripts/*.test.mjs suite", async () => {
   const colocatedPlan = buildPreflightPlan(repoRoot, ["scripts/harness-audit.mjs"]);
   const colocatedCheck = colocatedPlan.find((check) => check.id === "scripts-node-tests");
   assert.ok(colocatedCheck);
@@ -270,7 +299,7 @@ test("buildPreflightPlan routes script changes to colocated or full scripts/*.te
   assert.equal(fallbackCheck.command.includes("scripts/offline-and-publish.test.mjs"), true);
 });
 
-test("preflight runners report BLOCKED when go/pnpm toolchains or v* release tags are missing", () => {
+test("preflight runners report BLOCKED when go/pnpm toolchains or v* release tags are missing", async () => {
   const plan = buildPreflightPlan(repoRoot, [
     "AGENTS.md",
     "Makefile",
@@ -288,7 +317,7 @@ test("preflight runners report BLOCKED when go/pnpm toolchains or v* release tag
 
   const tmpRepo = mkdtempSync(join(tmpdir(), "harness-no-tags-"));
   try {
-    assert.equal(spawnSync("git", ["init", "-q"], { cwd: tmpRepo, env: cleanBaseEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q"], { cwd: tmpRepo, env: cleanBaseEnv })).status, 0);
     const stubGoBin = join(tmpRepo, "stub-go-bin");
     mkdirSync(stubGoBin, { recursive: true });
     writeFileSync(join(stubGoBin, "go"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
@@ -305,9 +334,9 @@ test("preflight runners report BLOCKED when go/pnpm toolchains or v* release tag
   }
 });
 
-test("CLI --mode preflight --dry-run returns structured NOT RUN checks on both clean and diffed trees", () => {
+test("CLI --mode preflight --dry-run returns structured NOT RUN checks on both clean and diffed trees", async () => {
   for (const extraArgs of [[], ["--base", "HEAD~1"]]) {
-    const res = spawnSync(
+    const res = await spawnAsync(
       process.execPath,
       ["scripts/harness-audit.mjs", "--mode", "preflight", ...extraArgs, "--dry-run", "--json"],
       { cwd: repoRoot, encoding: "utf8" },
@@ -321,7 +350,7 @@ test("CLI --mode preflight --dry-run returns structured NOT RUN checks on both c
   }
 });
 
-test("analyzeGoCommandWiring verifies real repo cmd reachability and catches orphaned production packages", () => {
+test("analyzeGoCommandWiring verifies real repo cmd reachability and catches orphaned production packages", async () => {
   const realWiring = analyzeGoCommandWiring(repoRoot);
   assert.equal(realWiring.available, true);
   assert.deepEqual(realWiring.unwiredPackages, []);
@@ -436,7 +465,7 @@ test("analyzeGoCommandWiring verifies real repo cmd reachability and catches orp
   }
 });
 
-test("computePublishImpact surfaces multi-binary deploy targets for shared service files and skillscan routing", () => {
+test("computePublishImpact surfaces multi-binary deploy targets for shared service files and skillscan routing", async () => {
   const impact = computePublishImpact(repoRoot, ["server/internal/service/custom_image.go"]);
   assert.equal(impact.available, true);
   assert.ok(impact.platformTargets.includes("server"));
@@ -453,7 +482,7 @@ test("computePublishImpact surfaces multi-binary deploy targets for shared servi
   );
 });
 
-test("buildPreflightPlan schedules comment-hygiene (skipping testdata/gen and blocking when TS missing), audit parity, and preCloseoutSuites", () => {
+test("buildPreflightPlan schedules comment-hygiene (skipping testdata/gen and blocking when TS missing), audit parity, and preCloseoutSuites", async () => {
   const backendOnlyPlan = buildPreflightPlan(repoRoot, [
     "server/internal/service/custom_image.go",
     "server/test/testdata/faket3/main.go",
@@ -574,7 +603,7 @@ test("buildPreflightPlan schedules comment-hygiene (skipping testdata/gen and bl
   assert.equal(broadSuites.find((s) => s.id === "pre-closeout-go-integration")?.command, "make test-int");
 });
 
-test("t3code-fast-check.sh verifies colocated discovery on committed tests, Node 24 MISE_DATA_DIR fallback, outer gitlink union, cap->NOT_RUN, and vp exit 2->FAIL", () => {
+test("t3code-fast-check.sh verifies colocated discovery on committed tests, Node 24 MISE_DATA_DIR fallback, outer gitlink union, cap->NOT_RUN, and vp exit 2->FAIL", async () => {
   if (cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL) {
     appendFileSync(cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL, "harness-t3-fast-check\n");
   }
@@ -623,23 +652,23 @@ exec "${process.execPath}" "$@"
       GIT_COMMITTER_NAME: "test",
       GIT_COMMITTER_EMAIL: "test@example.com",
     };
-    assert.equal(spawnSync("git", ["init", "-q"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["init", "-q"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/foo.ts"), "export const x = 1;\n");
     writeFileSync(join(t3Dir, "apps/server/src/foo.test.ts"), "export {};\n");
     writeFileSync(join(t3Dir, "apps/server/src/bar.ts"), "export const y = 1;\n");
     writeFileSync(join(t3Dir, "apps/server/src/bar.test.ts"), "export {};\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "base"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const baseSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "base"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const baseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
-    assert.equal(spawnSync("git", ["init", "-q"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q"], { cwd: outerRepo, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync("git", ["update-index", "--add", "--cacheinfo", `160000,${baseSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--add", "--cacheinfo", `160000,${baseSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-base"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    const outerBaseSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-base"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    const outerBaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     const sysPathOnly = "/usr/bin:/bin";
     const envNode22WithMise24 = {
@@ -652,7 +681,7 @@ exec "${process.execPath}" "$@"
     };
 
     // With zero changed files in t3code, exit 3 (NOT_RUN) wins even before checking Node>=24 or vp!
-    const cleanNoVp = spawnSync("bash", ["scripts/t3code-fast-check.sh"], {
+    const cleanNoVp = await spawnAsync("bash", ["scripts/t3code-fast-check.sh"], {
       cwd: outerRepo,
       env: { ...envNode22WithMise24, MISE_DATA_DIR: join(work, "empty-mise") },
       encoding: "utf8",
@@ -660,7 +689,7 @@ exec "${process.execPath}" "$@"
     assert.equal(cleanNoVp.status, 3, "zero changed files must return NOT_RUN (3) even without Node>=24 or vp");
 
     // When a checkable t3code file IS targeted/changed and vp is missing, both script and harness preflight return BLOCKED (2).
-    const missingVp = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--", "apps/server/src/foo.ts"], {
+    const missingVp = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--", "apps/server/src/foo.ts"], {
       cwd: outerRepo,
       env: envNode22WithMise24,
       encoding: "utf8",
@@ -709,14 +738,14 @@ exit "$(tr -d '\\n' < "${vpExitFile}")"
     // Commit an edit ONLY to foo.ts (leaving foo.test.ts untouched in git) + bump outer gitlink on HEAD,
     // and also modify bar.ts in working tree + untracked browser test & SDK build artifact.
     writeFileSync(join(t3Dir, "apps/server/src/foo.ts"), "export const x = 2;\n");
-    assert.equal(spawnSync("git", ["add", "apps/server/src/foo.ts"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "edit-foo"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const newT3Sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "apps/server/src/foo.ts"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "edit-foo"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const newT3Sha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${newT3Sha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${newT3Sha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "bump-gitlink"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "bump-gitlink"], { cwd: outerRepo, env: gitEnv })).status, 0);
 
     writeFileSync(join(t3Dir, "apps/server/src/bar.ts"), "export const y = 2;\n");
     writeFileSync(join(t3Dir, "apps/server/src/foo.browser.test.ts"), "export {};\n");
@@ -784,7 +813,7 @@ exec ${JSON.stringify(process.execPath)} "$@"
     writeFileSync(vpLog, "");
     writeFileSync(vpTestEnvLog, "");
     writeFileSync(tsgoLog, "");
-    const tsgoDryRun = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--dry-run", "--", "--config=custom.ts"], {
+    const tsgoDryRun = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--dry-run", "--", "--config=custom.ts"], {
       cwd: outerRepo,
       env: tsgoEnv,
       encoding: "utf8",
@@ -832,28 +861,28 @@ exec ${JSON.stringify(process.execPath)} "$@"
       MISE_DATA_DIR: join(work, "empty-mise"),
       T3_NODE26_BIN: "",
     };
-    const explicitRunNvm = spawnSync("bash", ["scripts/t3code-fast-check.sh", "apps/server/src/foo.ts"], {
+    const explicitRunNvm = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "apps/server/src/foo.ts"], {
       cwd: outerRepo,
       env: envNode22WithNvm24,
       encoding: "utf8",
     });
     assert.equal(explicitRunNvm.status, EXIT_PASS, `expected NVM_DIR Node 24 fallback to succeed: ${explicitRunNvm.stderr}`);
 
-    const badBaseRun = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--base", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"], {
+    const badBaseRun = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--base", "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"], {
       cwd: outerRepo,
       env: envNode22WithNvm24,
       encoding: "utf8",
     });
     assert.equal(badBaseRun.status, EXIT_BLOCKED, "unavailable base commit must return BLOCKED (exit 2)");
 
-    const traversalRun = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--", "../outside.ts"], {
+    const traversalRun = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--", "../outside.ts"], {
       cwd: outerRepo,
       env: envNode22WithNvm24,
       encoding: "utf8",
     });
     assert.equal(traversalRun.status, EXIT_BLOCKED, "parent-traversal explicit file path must return BLOCKED (exit 2)");
 
-    const dashBaseRun = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--base", "--output=/tmp/nope"], {
+    const dashBaseRun = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--base", "--output=/tmp/nope"], {
       cwd: outerRepo,
       env: envNode22WithNvm24,
       encoding: "utf8",
@@ -878,15 +907,15 @@ exit 0
 `,
         { mode: 0o755 },
       );
-      assert.equal(spawnSync("git", ["init", "-q"], { cwd: t3SymRepo, env: gitEnv }).status, 0);
+      assert.equal((await spawnAsync("git", ["init", "-q"], { cwd: t3SymRepo, env: gitEnv })).status, 0);
       writeFileSync(join(t3SymRepo, "src/inside.ts"), "export const inside = 1;\n");
       writeFileSync(join(t3SymRepo, "src/inside.test.ts"), "export {};\n");
-      assert.equal(spawnSync("git", ["add", "."], { cwd: t3SymRepo, env: gitEnv }).status, 0);
-      assert.equal(spawnSync("git", ["commit", "-q", "-m", "sym-init"], { cwd: t3SymRepo, env: gitEnv }).status, 0);
+      assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3SymRepo, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "sym-init"], { cwd: t3SymRepo, env: gitEnv })).status, 0);
 
       // Internal symlink staying within T3_DIR is permitted.
       symlinkSync("./inside.ts", join(t3SymRepo, "src/internal_alias.ts"));
-      const internalSymOk = spawnSync(
+      const internalSymOk = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo, "--", "src/internal_alias.ts"],
         { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -897,7 +926,7 @@ exit 0
 
       // (a) Explicit path traversing a directory symlink pointing outside T3_DIR -> BLOCKED (2), zero vp invocations.
       symlinkSync(outsideSymDir, join(t3SymRepo, "linked"));
-      const explicitDirSymEsc = spawnSync(
+      const explicitDirSymEsc = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo, "--", "linked/outside.test.ts"],
         { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -909,7 +938,7 @@ exit 0
 
       // (b) Git-discovered untracked file symlink pointing outside T3_DIR -> BLOCKED (2), zero vp invocations.
       symlinkSync(join(outsideSymDir, "outside.ts"), join(t3SymRepo, "src/discovered_escape.ts"));
-      const discoveredSymEsc = spawnSync(
+      const discoveredSymEsc = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo],
         { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -922,7 +951,7 @@ exit 0
       // (c) Colocated .test.ts symlink escaping T3_DIR when checking an in-repo .ts file -> BLOCKED (2), zero vp invocations.
       rmSync(join(t3SymRepo, "src/inside.test.ts"), { force: true });
       symlinkSync(join(outsideSymDir, "outside.test.ts"), join(t3SymRepo, "src/inside.test.ts"));
-      const colocatedSymEsc = spawnSync(
+      const colocatedSymEsc = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo, "--", "src/inside.ts"],
         { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -936,14 +965,14 @@ exit 0
       // (d) Trailing-LF symlink hop chain (a.ts -> "./decoy\n" -> outside, while "./decoy" is a safe in-repo file)
       // must preserve exact readlink bytes and return BLOCKED (2) with zero vp invocations across explicit, discovered, and colocated modes!
       writeFileSync(join(t3SymRepo, "src/decoy"), "export const safeDecoy = 1;\n");
-      assert.equal(spawnSync("git", ["add", "src/decoy", "src/inside.test.ts"], { cwd: t3SymRepo, env: gitEnv }).status, 0);
-      assert.equal(spawnSync("git", ["commit", "-q", "-m", "add-decoy"], { cwd: t3SymRepo, env: gitEnv }).status, 0);
+      assert.equal((await spawnAsync("git", ["add", "src/decoy", "src/inside.test.ts"], { cwd: t3SymRepo, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "add-decoy"], { cwd: t3SymRepo, env: gitEnv })).status, 0);
 
       const lfHopName = "decoy\n";
       symlinkSync(join(outsideSymDir, "outside.ts"), join(t3SymRepo, "src", lfHopName));
       symlinkSync(`./${lfHopName}`, join(t3SymRepo, "src/lf_chain.ts"));
 
-      const explicitLfEsc = spawnSync(
+      const explicitLfEsc = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo, "--", "src/lf_chain.ts"],
         { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -952,7 +981,7 @@ exit 0
       assert.match(explicitLfEsc.stderr, /escaping .* via symlink/);
       assert.equal(readFileSync(symVpLog, "utf8"), "", "vp must not execute on explicit trailing-LF symlink escape");
 
-      const discoveredLfEsc = spawnSync(
+      const discoveredLfEsc = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo],
         { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -963,7 +992,7 @@ exit 0
 
       writeFileSync(join(t3SymRepo, "src/lf_coloc.ts"), "export const c = 1;\n");
       symlinkSync(`./${lfHopName}`, join(t3SymRepo, "src/lf_coloc.test.ts"));
-      const colocatedLfEsc = spawnSync(
+      const colocatedLfEsc = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo, "--", "src/lf_coloc.ts"],
         { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -979,19 +1008,19 @@ exit 0
       // replacing a tracked internal symlink with a regular file -> discovered and checked by vp (PASS 0).
       writeFileSync(join(t3SymRepo, "src/other_runnable.ts"), "export const run = 1;\n");
       symlinkSync("./inside.ts", join(t3SymRepo, "src/sym_to_reg.ts"));
-      assert.equal(spawnSync("git", ["add", "."], { cwd: t3SymRepo, env: gitEnv }).status, 0);
-      assert.equal(spawnSync("git", ["commit", "-q", "-m", "before-typechange"], { cwd: t3SymRepo, env: gitEnv }).status, 0);
-      const beforeTypechangeSha = spawnSync("git", ["rev-parse", "HEAD"], {
+      assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3SymRepo, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "before-typechange"], { cwd: t3SymRepo, env: gitEnv })).status, 0);
+      const beforeTypechangeSha = (await spawnAsync("git", ["rev-parse", "HEAD"], {
         cwd: t3SymRepo,
         env: gitEnv,
         encoding: "utf8",
-      }).stdout.trim();
+      })).stdout.trim();
 
       // Working-tree typechange (regular -> external symlink) + mixed edit to other_runnable.ts -> BLOCKED (2), zero vp calls.
       rmSync(join(t3SymRepo, "src/inside.ts"), { force: true });
       symlinkSync(join(outsideSymDir, "outside.ts"), join(t3SymRepo, "src/inside.ts"));
       writeFileSync(join(t3SymRepo, "src/other_runnable.ts"), "export const run = 2;\n");
-      const wtTypechangeEsc = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo], {
+      const wtTypechangeEsc = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo], {
         cwd: outerRepo,
         env: envNode22WithNvm24,
         encoding: "utf8",
@@ -1000,8 +1029,8 @@ exit 0
       assert.equal(readFileSync(symVpLog, "utf8"), "");
 
       // Staged (--cached) and committed (--base) regular->symlink typechange -> BLOCKED (2), zero vp calls.
-      assert.equal(spawnSync("git", ["add", "src/inside.ts", "src/other_runnable.ts"], { cwd: t3SymRepo, env: gitEnv }).status, 0);
-      const stagedTypechangeEsc = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo], {
+      assert.equal((await spawnAsync("git", ["add", "src/inside.ts", "src/other_runnable.ts"], { cwd: t3SymRepo, env: gitEnv })).status, 0);
+      const stagedTypechangeEsc = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo], {
         cwd: outerRepo,
         env: envNode22WithNvm24,
         encoding: "utf8",
@@ -1009,8 +1038,8 @@ exit 0
       assert.equal(stagedTypechangeEsc.status, EXIT_BLOCKED, "staged regular->symlink escape must return BLOCKED (2)");
       assert.equal(readFileSync(symVpLog, "utf8"), "");
 
-      assert.equal(spawnSync("git", ["commit", "-q", "-m", "commit-typechange"], { cwd: t3SymRepo, env: gitEnv }).status, 0);
-      const committedTypechangeEsc = spawnSync(
+      assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "commit-typechange"], { cwd: t3SymRepo, env: gitEnv })).status, 0);
+      const committedTypechangeEsc = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo, "--base", beforeTypechangeSha],
         { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -1019,10 +1048,10 @@ exit 0
       assert.equal(readFileSync(symVpLog, "utf8"), "");
 
       // Restore inside.ts and test symlink -> regular file transition (T status) -> PASS (0) and checked by vp!
-      assert.equal(spawnSync("git", ["reset", "--hard", "-q", beforeTypechangeSha], { cwd: t3SymRepo, env: gitEnv }).status, 0);
+      assert.equal((await spawnAsync("git", ["reset", "--hard", "-q", beforeTypechangeSha], { cwd: t3SymRepo, env: gitEnv })).status, 0);
       rmSync(join(t3SymRepo, "src/sym_to_reg.ts"), { force: true });
       writeFileSync(join(t3SymRepo, "src/sym_to_reg.ts"), "export const nowRegular = 1;\n");
-      const symToRegOk = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo], {
+      const symToRegOk = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3SymRepo], {
         cwd: outerRepo,
         env: envNode22WithNvm24,
         encoding: "utf8",
@@ -1034,7 +1063,7 @@ exit 0
     const nonGitDir = join(work, "not-a-git-repo");
     mkdirSync(join(nonGitDir, "node_modules/.bin"), { recursive: true });
     writeFileSync(join(nonGitDir, "node_modules/.bin/vp"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
-    const nonGitRun = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", nonGitDir], {
+    const nonGitRun = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", nonGitDir], {
       cwd: outerRepo,
       env: envNode22WithNvm24,
       encoding: "utf8",
@@ -1058,27 +1087,27 @@ exit 0
 `,
       { mode: 0o755 },
     );
-    assert.equal(spawnSync("git", ["init", "-q"], { cwd: t3Diverged, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q"], { cwd: t3Diverged, env: gitEnv })).status, 0);
     writeFileSync(join(t3Diverged, "apps/server/src/dev_only.ts"), "export const dev = 1;\n");
     writeFileSync(join(t3Diverged, "apps/server/src/dev_only.test.ts"), "export {};\n");
     writeFileSync(join(t3Diverged, "apps/server/src/shared.ts"), "export const shared = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Diverged, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "common-base"], { cwd: t3Diverged, env: gitEnv }).status, 0);
-    const commonBaseSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Diverged, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Diverged, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "common-base"], { cwd: t3Diverged, env: gitEnv })).status, 0);
+    const commonBaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Diverged, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     for (const idx of [1, 2, 3]) {
       writeFileSync(join(t3Diverged, `apps/server/src/upstream_${idx}.ts`), `export const up${idx} = ${idx};\n`);
     }
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Diverged, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "upstream-sync-ahead"], { cwd: t3Diverged, env: gitEnv }).status, 0);
-    const aheadBaseSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Diverged, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Diverged, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "upstream-sync-ahead"], { cwd: t3Diverged, env: gitEnv })).status, 0);
+    const aheadBaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Diverged, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "dev-branch", commonBaseSha], { cwd: t3Diverged, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "dev-branch", commonBaseSha], { cwd: t3Diverged, env: gitEnv })).status, 0);
     writeFileSync(join(t3Diverged, "apps/server/src/dev_only.ts"), "export const dev = 2;\n");
-    assert.equal(spawnSync("git", ["add", "apps/server/src/dev_only.ts"], { cwd: t3Diverged, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "dev-edit"], { cwd: t3Diverged, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "apps/server/src/dev_only.ts"], { cwd: t3Diverged, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "dev-edit"], { cwd: t3Diverged, env: gitEnv })).status, 0);
 
-    const aheadBaseRun = spawnSync(
+    const aheadBaseRun = await spawnAsync(
       "bash",
       ["scripts/t3code-fast-check.sh", "--t3-dir", t3Diverged, "--base", aheadBaseSha],
       { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -1091,12 +1120,12 @@ exit 0
     assert.equal(divergedLogged.includes("upstream_"), false, `three-dot diff must exclude base-only files:\n${divergedLogged}`);
 
     // Unrelated orphan history without a merge-base must fail closed as BLOCKED (exit 2).
-    assert.equal(spawnSync("git", ["checkout", "-q", "--orphan", "unrelated-root"], { cwd: t3Diverged, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["rm", "-rf", "-q", "."], { cwd: t3Diverged, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--orphan", "unrelated-root"], { cwd: t3Diverged, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["rm", "-rf", "-q", "."], { cwd: t3Diverged, env: gitEnv })).status, 0);
     writeFileSync(join(t3Diverged, "orphan.ts"), "export const o = 1;\n");
-    assert.equal(spawnSync("git", ["add", "orphan.ts"], { cwd: t3Diverged, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "orphan-commit"], { cwd: t3Diverged, env: gitEnv }).status, 0);
-    const noMergeBaseRun = spawnSync(
+    assert.equal((await spawnAsync("git", ["add", "orphan.ts"], { cwd: t3Diverged, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "orphan-commit"], { cwd: t3Diverged, env: gitEnv })).status, 0);
+    const noMergeBaseRun = await spawnAsync(
       "bash",
       ["scripts/t3code-fast-check.sh", "--t3-dir", t3Diverged, "--base", aheadBaseSha],
       { cwd: outerRepo, env: envNode22WithNvm24, encoding: "utf8" },
@@ -1108,7 +1137,7 @@ exit 0
   }
 });
 
-test("runPreflight and t3code-fast-check.sh propagate git discovery failures as BLOCKED (exit 2) while supporting unborn repos", () => {
+test("runPreflight and t3code-fast-check.sh propagate git discovery failures as BLOCKED (exit 2) while supporting unborn repos", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-git-discovery-"));
   try {
     const nonGitDir = join(work, "not-a-repo");
@@ -1118,7 +1147,7 @@ test("runPreflight and t3code-fast-check.sh propagate git discovery failures as 
     assert.equal(outsideGitRes.exitCode, EXIT_BLOCKED);
     assert.match(outsideGitRes.reason, /git working tree discovery failed/);
 
-    const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+    const realGit = (await spawnAsync("which", ["git"], { encoding: "utf8" })).stdout.trim();
     assert.ok(realGit, "real git binary required for test");
 
     const outerRepo = join(work, "outer");
@@ -1145,10 +1174,10 @@ test("runPreflight and t3code-fast-check.sh propagate git discovery failures as 
     };
 
     // Unborn t3code repository (symbolic HEAD, zero commits) with untracked TS files must succeed.
-    assert.equal(spawnSync(realGit, ["init", "-q"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync(realGit, ["init", "-q"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "src/unborn.ts"), "export const u = 1;\n");
     writeFileSync(join(t3Dir, "src/unborn.test.ts"), "export {};\n");
-    const unbornRun = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir], {
+    const unbornRun = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir], {
       cwd: outerRepo,
       env: cleanBaseEnv,
       encoding: "utf8",
@@ -1156,27 +1185,27 @@ test("runPreflight and t3code-fast-check.sh propagate git discovery failures as 
     assert.equal(unbornRun.status, EXIT_PASS, `unborn git repo with untracked files should pass: ${unbornRun.stderr}`);
 
     // Now commit inside t3code and outerRepo to exercise failed diff, ls-files, ls-tree, and corrupt HEAD.
-    assert.equal(spawnSync(realGit, ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync(realGit, ["commit", "-q", "-m", "t3-init"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const t3Sha1 = spawnSync(realGit, ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync(realGit, ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync(realGit, ["commit", "-q", "-m", "t3-init"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const t3Sha1 = (await spawnAsync(realGit, ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
-    assert.equal(spawnSync(realGit, ["init", "-q"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync(realGit, ["init", "-q"], { cwd: outerRepo, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync(realGit, ["update-index", "--add", "--cacheinfo", `160000,${t3Sha1},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync(realGit, ["update-index", "--add", "--cacheinfo", `160000,${t3Sha1},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync(realGit, ["commit", "-q", "-m", "outer-1"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    const outerSha1 = spawnSync(realGit, ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync(realGit, ["commit", "-q", "-m", "outer-1"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    const outerSha1 = (await spawnAsync(realGit, ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     writeFileSync(join(t3Dir, "src/unborn.ts"), "export const u = 2;\n");
-    assert.equal(spawnSync(realGit, ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync(realGit, ["commit", "-q", "-m", "t3-2"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const t3Sha2 = spawnSync(realGit, ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync(realGit, ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync(realGit, ["commit", "-q", "-m", "t3-2"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const t3Sha2 = (await spawnAsync(realGit, ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
     assert.equal(
-      spawnSync(realGit, ["update-index", "--cacheinfo", `160000,${t3Sha2},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync(realGit, ["update-index", "--cacheinfo", `160000,${t3Sha2},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync(realGit, ["commit", "-q", "-m", "outer-2"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync(realGit, ["commit", "-q", "-m", "outer-2"], { cwd: outerRepo, env: gitEnv })).status, 0);
 
     const failModeFile = join(work, "git-fail-subcmd");
     const headFailExitFile = join(work, "git-head-fail-rc");
@@ -1216,7 +1245,7 @@ exec "${realGit}" "$@"
     writeFileSync(failModeFile, "head-verify\n");
     for (const injectedRc of ["128", "1"]) {
       writeFileSync(headFailExitFile, `${injectedRc}\n`);
-      const scriptHeadFail = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir], {
+      const scriptHeadFail = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir], {
         cwd: outerRepo,
         env: mockEnv,
         encoding: "utf8",
@@ -1227,7 +1256,7 @@ exec "${realGit}" "$@"
         `populated symbolic branch with selective HEAD^{commit} exit ${injectedRc} must return BLOCKED (2), got ${scriptHeadFail.status}`,
       );
 
-      const outerScriptHeadFail = spawnSync("bash", ["scripts/t3code-fast-check.sh"], {
+      const outerScriptHeadFail = await spawnAsync("bash", ["scripts/t3code-fast-check.sh"], {
         cwd: outerRepo,
         env: mockEnv,
         encoding: "utf8",
@@ -1254,7 +1283,7 @@ exec "${realGit}" "$@"
     assert.equal(dryLsTreeFail.exitCode, EXIT_BLOCKED);
 
     // Direct t3code-fast-check.sh invocation must exit 2 (BLOCKED) when outer git ls-tree fails.
-    const directLsTreeFail = spawnSync("bash", ["scripts/t3code-fast-check.sh"], {
+    const directLsTreeFail = await spawnAsync("bash", ["scripts/t3code-fast-check.sh"], {
       cwd: outerRepo,
       env: mockEnv,
       encoding: "utf8",
@@ -1265,7 +1294,7 @@ exec "${realGit}" "$@"
     // Corrupted inner .git/HEAD (neither valid commit nor symbolic ref) must also exit 2 (BLOCKED).
     writeFileSync(failModeFile, "");
     writeFileSync(join(t3Dir, ".git/HEAD"), "corrupt-head-not-a-ref\n");
-    const corruptHeadRun = spawnSync("bash", ["scripts/t3code-fast-check.sh"], {
+    const corruptHeadRun = await spawnAsync("bash", ["scripts/t3code-fast-check.sh"], {
       cwd: outerRepo,
       env: cleanBaseEnv,
       encoding: "utf8",
@@ -1276,7 +1305,7 @@ exec "${realGit}" "$@"
     // for both default and --base invocations rather than silently walking up to the outer repository!
     rmSync(t3Dir, { recursive: true, force: true });
     mkdirSync(t3Dir, { recursive: true });
-    const uninitDefault = spawnSync("bash", ["scripts/t3code-fast-check.sh"], {
+    const uninitDefault = await spawnAsync("bash", ["scripts/t3code-fast-check.sh"], {
       cwd: outerRepo,
       env: cleanBaseEnv,
       encoding: "utf8",
@@ -1284,7 +1313,7 @@ exec "${realGit}" "$@"
     assert.equal(uninitDefault.status, EXIT_BLOCKED);
     assert.match(uninitDefault.stderr, /not an initialized git repository\/submodule/);
 
-    const uninitWithBase = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--base", "HEAD"], {
+    const uninitWithBase = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--base", "HEAD"], {
       cwd: outerRepo,
       env: cleanBaseEnv,
       encoding: "utf8",
@@ -1292,7 +1321,7 @@ exec "${realGit}" "$@"
     assert.equal(uninitWithBase.status, EXIT_BLOCKED);
     assert.match(uninitWithBase.stderr, /not an initialized git repository\/submodule/);
 
-    const uninitExplicitFile = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--", "foo.ts"], {
+    const uninitExplicitFile = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--", "foo.ts"], {
       cwd: outerRepo,
       env: cleanBaseEnv,
       encoding: "utf8",
@@ -1312,7 +1341,7 @@ exec "${realGit}" "$@"
       GIT_DIR: join(outerRepo, ".git"),
       GIT_WORK_TREE: t3Dir,
     };
-    const hookScriptRes = spawnSync("bash", ["scripts/t3code-fast-check.sh"], {
+    const hookScriptRes = await spawnAsync("bash", ["scripts/t3code-fast-check.sh"], {
       cwd: outerRepo,
       env: hookEnv,
       encoding: "utf8",
@@ -1337,17 +1366,17 @@ fs.appendFileSync(${JSON.stringify(vpJsonLog)}, JSON.stringify(process.argv.slic
 `,
         { mode: 0o755 },
       );
-      assert.equal(spawnSync(realGit, ["init", "-q"], { cwd: specialDir, env: gitEnv }).status, 0);
+      assert.equal((await spawnAsync(realGit, ["init", "-q"], { cwd: specialDir, env: gitEnv })).status, 0);
       writeFileSync(join(specialDir, "plain.ts"), "export const p = 1;\n");
       writeFileSync(join(specialDir, "a|b.ts"), "export const p1 = 1;\n");
-      assert.equal(spawnSync(realGit, ["add", "."], { cwd: specialDir, env: gitEnv }).status, 0);
-      assert.equal(spawnSync(realGit, ["commit", "-q", "-m", "special-init"], { cwd: specialDir, env: gitEnv }).status, 0);
+      assert.equal((await spawnAsync(realGit, ["add", "."], { cwd: specialDir, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync(realGit, ["commit", "-q", "-m", "special-init"], { cwd: specialDir, env: gitEnv })).status, 0);
 
       // Modify tracked plain.ts and a|b.ts (so they show up in git diff HEAD) AND stage a|b.ts (testing exact deduplication without '|' collision),
       // plus create untracked quote, backslash, tab, newline, and second pipe files.
       writeFileSync(join(specialDir, "plain.ts"), "export const p = 2;\n");
       writeFileSync(join(specialDir, "a|b.ts"), "export const p1 = 2;\n");
-      assert.equal(spawnSync(realGit, ["add", "a|b.ts"], { cwd: specialDir, env: gitEnv }).status, 0);
+      assert.equal((await spawnAsync(realGit, ["add", "a|b.ts"], { cwd: specialDir, env: gitEnv })).status, 0);
       writeFileSync(join(specialDir, "a|b.ts"), "export const p1 = 3;\n");
 
       const specialNames = ['a"b.ts', "a\\b.ts", "a\tb.ts", "a\nb.ts", "a|b|c.ts"];
@@ -1355,7 +1384,7 @@ fs.appendFileSync(${JSON.stringify(vpJsonLog)}, JSON.stringify(process.argv.slic
         writeFileSync(join(specialDir, name), "export const s = 1;\n");
       }
 
-      const specialRun = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", specialDir], {
+      const specialRun = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", specialDir], {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -1381,7 +1410,7 @@ fs.appendFileSync(${JSON.stringify(vpJsonLog)}, JSON.stringify(process.argv.slic
       }
 
       writeFileSync(failModeFile, "ls-files\n");
-      const specialFailRun = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", specialDir], {
+      const specialFailRun = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--t3-dir", specialDir], {
         cwd: outerRepo,
         env: mockEnv,
         encoding: "utf8",
@@ -1393,24 +1422,7 @@ fs.appendFileSync(${JSON.stringify(vpJsonLog)}, JSON.stringify(process.argv.slic
   }
 });
 
-function spawnAsync(cmd, args, opts) {
-  return new Promise((resolvePromise) => {
-    const child = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
-    child.on("close", (code, signal) => {
-      resolvePromise({ status: code, signal, stdout, stderr });
-    });
-  });
-}
+
 
 test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_FILE, GIT_DIR, and GIT_WORK_TREE", async () => {
   if (process.env.OG_CALLER_GIT_ISOLATION_PROBE === "1") {
@@ -1430,33 +1442,33 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
       GIT_COMMITTER_NAME: "caller",
       GIT_COMMITTER_EMAIL: "caller@example.com",
     };
-    assert.equal(spawnSync("git", ["init", "-q"], { cwd: callerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q"], { cwd: callerRepo, env: gitEnv })).status, 0);
     writeFileSync(join(callerRepo, "caller-tracked.txt"), "caller baseline\n");
     assert.equal(
-      spawnSync("git", ["add", "caller-tracked.txt"], {
+      (await spawnAsync("git", ["add", "caller-tracked.txt"], {
         cwd: callerRepo,
         env: { ...gitEnv, GIT_INDEX_FILE: callerIndex },
-      }).status,
+      })).status,
       0,
     );
-    const treeSha = spawnSync("git", ["write-tree"], {
+    const treeSha = (await spawnAsync("git", ["write-tree"], {
       cwd: callerRepo,
       env: { ...gitEnv, GIT_INDEX_FILE: callerIndex },
       encoding: "utf8",
-    }).stdout.trim();
-    const commitSha = spawnSync("git", ["commit-tree", treeSha, "-m", "caller-init"], {
+    })).stdout.trim();
+    const commitSha = (await spawnAsync("git", ["commit-tree", treeSha, "-m", "caller-init"], {
       cwd: callerRepo,
       env: gitEnv,
       encoding: "utf8",
-    }).stdout.trim();
-    assert.equal(spawnSync("git", ["update-ref", "HEAD", commitSha], { cwd: callerRepo, env: gitEnv }).status, 0);
+    })).stdout.trim();
+    assert.equal((await spawnAsync("git", ["update-ref", "HEAD", commitSha], { cwd: callerRepo, env: gitEnv })).status, 0);
 
-    const beforeHead = spawnSync("git", ["rev-parse", "HEAD"], { cwd: callerRepo, env: gitEnv, encoding: "utf8" }).stdout.trim();
-    const beforeIndex = spawnSync("git", ["ls-files", "--stage"], {
+    const beforeHead = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: callerRepo, env: gitEnv, encoding: "utf8" })).stdout.trim();
+    const beforeIndex = (await spawnAsync("git", ["ls-files", "--stage"], {
       cwd: callerRepo,
       env: { ...gitEnv, GIT_INDEX_FILE: callerIndex },
       encoding: "utf8",
-    }).stdout;
+    })).stdout;
     const beforeIndexBytes = readFileSync(callerIndex);
 
     // Strip NODE_TEST_CONTEXT / NODE_TEST_WORKER_ID so Node 26 does not skip nested node --test execution!
@@ -1526,12 +1538,12 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
     assert.match(sentinelLog, /^harness-t3-closeout-parity$/m);
     assert.match(sentinelLog, /^offline-publish-omit$/m);
 
-    const afterDirectHead = spawnSync("git", ["rev-parse", "HEAD"], { cwd: callerRepo, env: gitEnv, encoding: "utf8" }).stdout.trim();
-    const afterDirectIndex = spawnSync("git", ["ls-files", "--stage"], {
+    const afterDirectHead = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: callerRepo, env: gitEnv, encoding: "utf8" })).stdout.trim();
+    const afterDirectIndex = (await spawnAsync("git", ["ls-files", "--stage"], {
       cwd: callerRepo,
       env: { ...gitEnv, GIT_INDEX_FILE: callerIndex },
       encoding: "utf8",
-    }).stdout;
+    })).stdout;
     assert.equal(afterDirectHead, beforeHead, "fixture tests mutated caller HEAD");
     assert.equal(afterDirectIndex, beforeIndex, `fixture tests mutated caller GIT_INDEX_FILE:\n${afterDirectIndex}`);
     assert.equal(Buffer.compare(readFileSync(callerIndex), beforeIndexBytes), 0, "caller index bytes changed");
@@ -1548,7 +1560,7 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
       [
         'import assert from "node:assert/strict";',
         'import { writeFileSync } from "node:fs";',
-        'import test from "node:test";',
+        'import { describe, test } from "node:test";',
         'test("GIT_* and NODE_TEST_CONTEXT stripped by scripts-node-tests", () => {',
         '  assert.equal(process.env.GIT_INDEX_FILE, undefined);',
         '  assert.equal(process.env.GIT_DIR, undefined);',
@@ -1570,7 +1582,7 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
   }
 });
 
-test("t3code-fast-check.sh supports --fix, literal sibling <stem>.*.test.ts(x) discovery, --browser opt-in, per-file React Compiler checks, and symlink guards", () => {
+test("t3code-fast-check.sh supports --fix, literal sibling <stem>.*.test.ts(x) discovery, --browser opt-in, per-file React Compiler checks, and symlink guards", async () => {
   if (cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL) {
     appendFileSync(cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL, "harness-t3-fast-check-ext\n");
   }
@@ -1638,8 +1650,8 @@ exit 0
       GIT_COMMITTER_NAME: "test",
       GIT_COMMITTER_EMAIL: "test@example.com",
     };
-    assert.equal(spawnSync("git", ["init", "-q"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["init", "-q"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/web/src/reactCompilerCoverage.test.ts"), "export {};\n");
     writeFileSync(join(t3Dir, "apps/mobile/src/reactCompilerCoverage.test.ts"), "export {};\n");
     writeFileSync(join(t3Dir, "apps/web/src/routes/[id].tsx"), "export const Page = () => null;\n");
@@ -1652,12 +1664,12 @@ exit 0
     writeFileSync(join(t3Dir, "apps/mobile/src/state/threadOutbox.permissions.test.ts"), "export {};\n");
     writeFileSync(join(t3Dir, "apps/mobile/src/state/.hidden.ts"), "export const h = 1;\n");
     writeFileSync(join(t3Dir, "apps/mobile/src/state/.hidden.unit.test.ts"), "export {};\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "init"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "init"], { cwd: t3Dir, env: gitEnv })).status, 0);
 
     // 1) Default --check failure prints actionable --fix / make t3-fast-fix remediation hint.
     writeFileSync(fmtCheckExitFile, "1\n");
-    const fmtFailRun = spawnSync(
+    const fmtFailRun = await spawnAsync(
       "bash",
       ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir, "--", "apps/web/src/routes/[id].tsx"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -1669,7 +1681,7 @@ exit 0
     // 2) --fix runs vp fmt --write, literal sibling [id].logic.test.ts (skipping i.logic.test.ts and browser test),
     // reports browser_skipped=1, and runs regex-escaped React Compiler coverage for Web + Mobile!
     writeFileSync(vpLog, "");
-    const fixDryRun = spawnSync(
+    const fixDryRun = await spawnAsync(
       "bash",
       [
         "scripts/t3code-fast-check.sh",
@@ -1690,7 +1702,7 @@ exit 0
     assert.match(fixDryRun.stdout, /\[dry-run\] vp fmt --write /);
     assert.equal(readFileSyncSafe(vpLog), "");
 
-    const fixRealRun = spawnSync(
+    const fixRealRun = await spawnAsync(
       "bash",
       [
         "scripts/t3code-fast-check.sh",
@@ -1721,7 +1733,7 @@ exit 0
     // 3) --browser includes sibling *.browser.test.tsx and --no-react-compiler skips compiler step.
     writeFileSync(fmtCheckExitFile, "0\n");
     writeFileSync(vpLog, "");
-    const browserRun = spawnSync(
+    const browserRun = await spawnAsync(
       "bash",
       [
         "scripts/t3code-fast-check.sh",
@@ -1743,7 +1755,7 @@ exit 0
     // 4) When reactCompilerCoverage.test.ts itself is changed/selected, it runs once unfiltered without duplicate -t step.
     writeFileSync(vpLog, "");
     writeFileSync(vpEnvLog, "");
-    const directCompilerTestRun = spawnSync(
+    const directCompilerTestRun = await spawnAsync(
       "bash",
       [
         "scripts/t3code-fast-check.sh",
@@ -1772,16 +1784,16 @@ exit 0
     mkdirSync(join(t3Dir, "packages/shared/src"), { recursive: true });
     writeFileSync(join(t3Dir, "apps/mobile/src/state/bailoutOnly.tsx"), "export const Bail = () => null;\n");
     writeFileSync(join(t3Dir, "apps/mobile/src/state/renameMe.tsx"), "export const Ren = () => null;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "add-mobile-deletion-targets"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const preDeleteSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "add-mobile-deletion-targets"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const preDeleteSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     // 5a) Deletion-only mobile file with zero surviving sibling tests -> runs mobile non-per-file invariants under /bin/bash!
-    assert.equal(spawnSync("git", ["rm", "-q", "apps/mobile/src/state/bailoutOnly.tsx"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["rm", "-q", "apps/mobile/src/state/bailoutOnly.tsx"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(vpLog, "");
     writeFileSync(vpEnvLog, "");
     const bash32Bin = existsSync("/bin/bash") ? "/bin/bash" : "bash";
-    const mobileDeleteOnlyRun = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir], {
+    const mobileDeleteOnlyRun = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
@@ -1797,16 +1809,16 @@ exit 0
 
     // 5b) Committed rename of mobile file outside apps/mobile/src/ + deletion of mobile file WITH surviving sibling test:
     assert.equal(
-      spawnSync("git", ["mv", "apps/mobile/src/state/renameMe.tsx", "packages/shared/src/movedOut.tsx"], {
+      (await spawnAsync("git", ["mv", "apps/mobile/src/state/renameMe.tsx", "packages/shared/src/movedOut.tsx"], {
         cwd: t3Dir,
         env: gitEnv,
-      }).status,
+      })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["rm", "-q", "apps/mobile/src/state/threadOutbox.ts"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "delete-and-move-mobile"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["rm", "-q", "apps/mobile/src/state/threadOutbox.ts"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "delete-and-move-mobile"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(vpLog, "");
-    const mixedMoveDeleteRun = spawnSync(
+    const mixedMoveDeleteRun = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir, "--base", preDeleteSha],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -1831,7 +1843,7 @@ exit 0
       rmSync(join(t3Dir, "apps/web/src/routes/[id].browser.test.tsx"), { force: true });
       symlinkSync(join(outsideDir, "evil.test.ts"), join(t3Dir, "apps/web/src/routes/[id].browser.test.tsx"));
       writeFileSync(vpLog, "");
-      const escBrowserSym = spawnSync(
+      const escBrowserSym = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir, "--", "apps/web/src/routes/[id].tsx"],
         { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -1843,7 +1855,7 @@ exit 0
       rmSync(join(t3Dir, "apps/web/src/reactCompilerCoverage.test.ts"), { force: true });
       symlinkSync(join(outsideDir, "evil.test.ts"), join(t3Dir, "apps/web/src/reactCompilerCoverage.test.ts"));
       writeFileSync(vpLog, "");
-      const escCompilerSym = spawnSync(
+      const escCompilerSym = await spawnAsync(
         "bash",
         ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir, "--", "apps/web/src/routes/$threadId.tsx"],
         { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -1856,7 +1868,7 @@ exit 0
   }
 });
 
-test("classifyChangedFiles routes t3code submodule and harness-audit emits baseline-pinned post-review t3code suite, phase-ordered Markdown, and normalized JSON across preflight and changed modes", () => {
+test("classifyChangedFiles routes t3code submodule and harness-audit emits baseline-pinned post-review t3code suite, phase-ordered Markdown, and normalized JSON across preflight and changed modes", async () => {
   if (cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL) {
     appendFileSync(cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL, "harness-t3-closeout-parity\n");
   }
@@ -1914,7 +1926,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
 
     // 0) Blocked-tree JSON + Markdown parity across preflight and changed: normalized fields & clean Markdown diagnostics.
     for (const mode of ["preflight", "changed"]) {
-      const blockedRun = spawnSync(process.execPath, [auditCliPath, "--root", nonGitDir, "--mode", mode, "--json"], {
+      const blockedRun = await spawnAsync(process.execPath, [auditCliPath, "--root", nonGitDir, "--mode", mode, "--json"], {
         cwd: nonGitDir,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -1929,7 +1941,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.deepEqual(blockedReport.preCloseoutSuites, []);
       assert.equal(blockedReport.reviewSequencing, null);
 
-      const blockedMdRun = spawnSync(process.execPath, [auditCliPath, "--root", nonGitDir, "--mode", mode], {
+      const blockedMdRun = await spawnAsync(process.execPath, [auditCliPath, "--root", nonGitDir, "--mode", mode], {
         cwd: nonGitDir,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -1949,34 +1961,34 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       GIT_COMMITTER_NAME: "test",
       GIT_COMMITTER_EMAIL: "test@example.com",
     };
-    assert.equal(spawnSync("git", ["init", "--bare", "-q", "-b", "main"], { cwd: t3BareOrigin, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["remote", "add", "origin", t3BareOrigin], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "--bare", "-q", "-b", "main"], { cwd: t3BareOrigin, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["remote", "add", "origin", t3BareOrigin], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/web/src/feature.ts"), "export const v = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-base"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const t3BaseSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
-    assert.equal(spawnSync("git", ["push", "-q", "-u", "origin", "main"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-base"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const t3BaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
+    assert.equal((await spawnAsync("git", ["push", "-q", "-u", "origin", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
 
-    assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: outerRepo, env: gitEnv })).status, 0);
     writeFileSync(join(outerRepo, "admin-web/src/routes/index.tsx"), "export const Home = () => null;\n");
     assert.equal(
-      spawnSync("git", ["add", "admin-web/src/routes/index.tsx", "scripts/t3code-fast-check.sh"], {
+      (await spawnAsync("git", ["add", "admin-web/src/routes/index.tsx", "scripts/t3code-fast-check.sh"], {
         cwd: outerRepo,
         env: gitEnv,
-      }).status,
+      })).status,
       0,
     );
     assert.equal(
-      spawnSync("git", ["update-index", "--add", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--add", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-base"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    const outerBaseSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-base"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    const outerBaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     // 1) Clean-tree JSON + Markdown parity across preflight and changed: normalized fields & zero suite/review sections.
     for (const mode of ["preflight", "changed"]) {
-      const cleanJsonRun = spawnSync(process.execPath, [auditCliPath, "--root", outerRepo, "--mode", mode, "--json"], {
+      const cleanJsonRun = await spawnAsync(process.execPath, [auditCliPath, "--root", outerRepo, "--mode", mode, "--json"], {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -1990,7 +2002,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.deepEqual(cleanReport.preCloseoutSuites, []);
       assert.equal(cleanReport.reviewSequencing, null);
 
-      const cleanMdRun = spawnSync(process.execPath, [auditCliPath, "--root", outerRepo, "--mode", mode], {
+      const cleanMdRun = await spawnAsync(process.execPath, [auditCliPath, "--root", outerRepo, "--mode", mode], {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2009,7 +2021,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
       if (mode === "preflight") modeArgs.push("--dry-run");
-      const untrackedJsonRun = spawnSync(process.execPath, [...modeArgs, "--json"], {
+      const untrackedJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2036,20 +2048,20 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     writeFileSync(join(t3Dir, "apps/web/src/feature.ts"), "export const v = 2;\n");
     writeFileSync(join(t3Dir, "apps/web/src/opengent/trustDomain.ts"), "export const td = 'v2';\n");
     writeFileSync(join(t3Dir, "packages/client-runtime/src/mcpServerForm.ts"), "export const form = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-merged-leg1"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const t3MergedSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
-    assert.equal(spawnSync("git", ["push", "-q", "origin", "main"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const t3MergeBaseWithOrigin = spawnSync("git", ["merge-base", "HEAD", "origin/main"], {
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-merged-leg1"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const t3MergedSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
+    assert.equal((await spawnAsync("git", ["push", "-q", "origin", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const t3MergeBaseWithOrigin = (await spawnAsync("git", ["merge-base", "HEAD", "origin/main"], {
       cwd: t3Dir,
       env: gitEnv,
       encoding: "utf8",
-    }).stdout.trim();
+    })).stdout.trim();
     assert.equal(t3MergeBaseWithOrigin, t3MergedSha, "fixture precondition: t3code HEAD must equal t3code origin/main");
 
     // Verify over-cap fallback in t3code-fast-check.sh (both outer-gitlink auto-resolution and explicit --base)
     // preserves the verified baseline t3BaseSha and labels it as post-review closeout!
-    const autoBaseOverCap = spawnSync("bash", ["scripts/t3code-fast-check.sh", "--max-files", "1", "--dry-run"], {
+    const autoBaseOverCap = await spawnAsync("bash", ["scripts/t3code-fast-check.sh", "--max-files", "1", "--dry-run"], {
       cwd: outerRepo,
       env: cleanBaseEnv,
       encoding: "utf8",
@@ -2062,14 +2074,14 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
 
     // Advance parent repo gitlink + edit Admin Web route so both pre-review and post-review suites emit together.
     writeFileSync(join(outerRepo, "admin-web/src/routes/index.tsx"), "export const Home = () => 'v2';\n");
-    assert.equal(spawnSync("git", ["add", "admin-web/src/routes/index.tsx"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "admin-web/src/routes/index.tsx"], { cwd: outerRepo, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3MergedSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3MergedSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-bump-gitlink"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-bump-gitlink"], { cwd: outerRepo, env: gitEnv })).status, 0);
 
-    const explicitBaseOverCap = spawnSync(
+    const explicitBaseOverCap = await spawnAsync(
       "bash",
       ["scripts/t3code-fast-check.sh", "--base", t3BaseSha, "--max-files", "1", "--dry-run"],
       { cwd: outerRepo, env: cleanBaseEnv, encoding: "utf8" },
@@ -2081,7 +2093,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     );
 
     writeFileSync(join(t3Dir, "apps/server/src/mcpServerSecrets.ts"), "export const sec = 1;\n");
-    assert.equal(spawnSync("git", ["add", "apps/server/src/mcpServerSecrets.ts"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "apps/server/src/mcpServerSecrets.ts"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "packages/client-runtime/src/mcpServerForm.ts"), "export const form = 2;\n");
     writeFileSync(join(t3Dir, "apps/mobile-nitro/src/state/threadOutbox.logic.ts"), "export const outbox = 1;\n");
 
@@ -2100,7 +2112,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
 
-      const jsonRun = spawnSync(process.execPath, [...modeArgs, "--json"], {
+      const jsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2148,7 +2160,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         assert.equal(t3PreflightCheck.command, `./scripts/t3code-fast-check.sh --base ${t3BaseSha}`);
       }
 
-      const mdRun = spawnSync(process.execPath, modeArgs, {
+      const mdRun = await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2174,21 +2186,21 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       );
     }
 
-    assert.equal(spawnSync("git", ["reset", "-q", "HEAD"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["checkout", "-q", "--", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["clean", "-fdq"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "staged-target-branch", t3MergedSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["reset", "-q", "HEAD"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["clean", "-fdq"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "staged-target-branch", t3MergedSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     mkdirSync(join(t3Dir, "packages/shared/src"), { recursive: true });
     writeFileSync(join(t3Dir, "packages/shared/src/cloneUrl.ts"), "export const cloneUrl = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-staged-only-commit"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const t3IndexOnlySha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-staged-only-commit"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const t3IndexOnlySha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
-      const staleJsonRun = spawnSync(process.execPath, [...modeArgs, "--json"], {
+      const staleJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2210,7 +2222,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         ],
       );
 
-      const staleMdRun = spawnSync(process.execPath, modeArgs, {
+      const staleMdRun = await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2221,13 +2233,13 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     }
 
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3IndexOnlySha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3IndexOnlySha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
-      const idxJsonRun = spawnSync(process.execPath, [...modeArgs, "--json"], {
+      const idxJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2256,11 +2268,11 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       const idxNoBaseArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
       if (mode === "preflight") idxNoBaseArgs.push("--dry-run");
       const idxNoBaseJson = JSON.parse(
-        spawnSync(process.execPath, [...idxNoBaseArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...idxNoBaseArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.equal(idxNoBaseJson.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
       assert.deepEqual(
@@ -2276,44 +2288,44 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
 
     const missingTargetSha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${missingTargetSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${missingTargetSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const missJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.equal(missJson.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
       assert.match(missJson.reviewSequencing.t3BoundaryDiscovery.reason, /outer index gitlink.*not present in t3code submodule/);
-      const missMd = spawnSync(process.execPath, modeArgs, {
+      const missMd = (await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
-      }).stdout;
+      })).stdout;
       assert.match(missMd, /Submodule boundary-matrix discovery unavailable.*outer index gitlink/);
     }
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3MergedSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3MergedSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
 
-    const outerAdvancedMainSha = spawnSync("git", ["rev-parse", "HEAD"], {
+    const outerAdvancedMainSha = (await spawnAsync("git", ["rev-parse", "HEAD"], {
       cwd: outerRepo,
       env: gitEnv,
       encoding: "utf8",
-    }).stdout.trim();
+    })).stdout.trim();
 
     assert.equal(
-      spawnSync("git", ["checkout", "-q", "-b", "feat/behind-advanced-main", outerBaseSha], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["checkout", "-q", "-b", "feat/behind-advanced-main", outerBaseSha], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     assert.deepEqual(collectT3SubmoduleChangedFiles(outerRepo, { baseRef: outerAdvancedMainSha, env: cleanBaseEnv }), {
       status: "resolved",
       baselineRef: t3BaseSha,
@@ -2324,90 +2336,90 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerAdvancedMainSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const behindCleanJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.deepEqual(behindCleanJson.changedFiles, []);
       assert.deepEqual(behindCleanJson.preCloseoutSuites, []);
       assert.equal(behindCleanJson.reviewSequencing, null);
-      const behindCleanMd = spawnSync(process.execPath, modeArgs, {
+      const behindCleanMd = (await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
-      }).stdout;
+      })).stdout;
       assert.match(behindCleanMd, /^Changed files \(0\): <none>$/m);
       assert.equal(behindCleanMd.includes("Review & closeout sequencing"), false);
       assert.equal(behindCleanMd.includes("Post-review closeout suites"), false);
     }
 
     writeFileSync(join(outerRepo, "README.md"), "# behind advanced main\n");
-    assert.equal(spawnSync("git", ["add", "README.md"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "docs-only-on-behind-branch"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "README.md"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "docs-only-on-behind-branch"], { cwd: outerRepo, env: gitEnv })).status, 0);
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerAdvancedMainSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const behindDivergedJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.deepEqual(behindDivergedJson.changedFiles, ["README.md"]);
       assert.deepEqual(behindDivergedJson.preCloseoutSuites, []);
       assert.equal(behindDivergedJson.reviewSequencing, null);
-      const behindDivergedMd = spawnSync(process.execPath, modeArgs, {
+      const behindDivergedMd = (await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
-      }).stdout;
+      })).stdout;
       assert.match(behindDivergedMd, /^Changed files \(1\): README\.md$/m);
       assert.equal(behindDivergedMd.includes("Review & closeout sequencing"), false);
       assert.equal(behindDivergedMd.includes("Post-review closeout suites"), false);
     }
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "diverge-a", t3BaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "diverge-a", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     mkdirSync(join(t3Dir, "apps/server/src/opengent"), { recursive: true });
     writeFileSync(join(t3Dir, "apps/server/src/opengent/filesystem.ts"), "export const fsGuard = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-diverge-a"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const t3DivergedASha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-diverge-a"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const t3DivergedASha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "diverge-b", t3BaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "diverge-b", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     mkdirSync(join(t3Dir, "apps/server/src/auth"), { recursive: true });
     writeFileSync(join(t3Dir, "apps/server/src/auth/PairingGrantStore.ts"), "export const pg = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-diverge-b"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const t3DivergedBSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-diverge-b"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const t3DivergedBSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     assert.equal(
-      spawnSync("git", ["checkout", "-q", "-b", "chore/diverged-gitlink", outerBaseSha], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["checkout", "-q", "-b", "chore/diverged-gitlink", outerBaseSha], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedASha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedASha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "pin-diverge-a"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    const outerDivergedBaseSha = spawnSync("git", ["rev-parse", "HEAD"], {
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "pin-diverge-a"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    const outerDivergedBaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], {
       cwd: outerRepo,
       env: gitEnv,
       encoding: "utf8",
-    }).stdout.trim();
+    })).stdout.trim();
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3DivergedBSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3DivergedBSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const unstagedDivergedJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.deepEqual(
         unstagedDivergedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
@@ -2421,7 +2433,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     }
 
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedBSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedBSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
     const expectedDivergedMatrices = [
@@ -2438,45 +2450,45 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const stagedDivergedJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.deepEqual(
         stagedDivergedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
         expectedDivergedMatrices,
       );
-      const stagedDivergedMd = spawnSync(process.execPath, modeArgs, {
+      const stagedDivergedMd = (await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
-      }).stdout;
+      })).stdout;
       assert.match(stagedDivergedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
       assert.match(stagedDivergedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
     }
 
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "switch-to-diverge-b"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "switch-to-diverge-b"], { cwd: outerRepo, env: gitEnv })).status, 0);
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerDivergedBaseSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const committedDivergedJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.deepEqual(
         committedDivergedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
         expectedDivergedMatrices,
       );
-      const committedDivergedMd = spawnSync(process.execPath, modeArgs, {
+      const committedDivergedMd = (await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
-      }).stdout;
+      })).stdout;
       assert.match(committedDivergedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
       assert.match(committedDivergedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
     }
@@ -2484,7 +2496,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     const t3ShallowFile = join(t3Dir, ".git/shallow");
     writeFileSync(t3ShallowFile, `${t3DivergedASha}\n${t3DivergedBSha}\n`);
     assert.notEqual(
-      spawnSync("git", ["merge-base", t3DivergedASha, t3DivergedBSha], { cwd: t3Dir, env: gitEnv }).status,
+      (await spawnAsync("git", ["merge-base", t3DivergedASha, t3DivergedBSha], { cwd: t3Dir, env: gitEnv })).status,
       0,
       "shallow boundary precondition: common ancestor between diverged endpoints must be unavailable",
     );
@@ -2493,119 +2505,119 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerDivergedBaseSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const shallowCommittedJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.equal(shallowCommittedJson.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
       assert.deepEqual(
         shallowCommittedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
         expectedDivergedMatrices,
       );
-      const shallowCommittedMd = spawnSync(process.execPath, modeArgs, {
+      const shallowCommittedMd = (await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
-      }).stdout;
+      })).stdout;
       assert.equal(shallowCommittedMd.includes("Submodule boundary-matrix discovery unavailable"), false);
       assert.match(shallowCommittedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
       assert.match(shallowCommittedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
     }
 
     assert.equal(
-      spawnSync("git", ["checkout", "-q", "-b", "chore/shallow-staged-gitlink", outerDivergedBaseSha], {
+      (await spawnAsync("git", ["checkout", "-q", "-b", "chore/shallow-staged-gitlink", outerDivergedBaseSha], {
         cwd: outerRepo,
         env: gitEnv,
-      }).status,
+      })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3DivergedBSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3DivergedBSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const shallowImplicitJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.equal(shallowImplicitJson.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
       assert.match(shallowImplicitJson.reviewSequencing.t3BoundaryDiscovery.reason, /cannot compute merge-base/);
     }
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3DivergedASha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3DivergedASha], { cwd: t3Dir, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedBSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedBSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const shallowStagedJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.equal(shallowStagedJson.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
       assert.deepEqual(
         shallowStagedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
         expectedDivergedMatrices,
       );
-      const shallowStagedMd = spawnSync(process.execPath, modeArgs, {
+      const shallowStagedMd = (await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
-      }).stdout;
+      })).stdout;
       assert.equal(shallowStagedMd.includes("Submodule boundary-matrix discovery unavailable"), false);
       assert.match(shallowStagedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
       assert.match(shallowStagedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
     }
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedASha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedASha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
     rmSync(t3ShallowFile, { force: true });
 
     assert.equal(
-      spawnSync("git", ["checkout", "-q", "-b", "chore/explicit-rollback", outerAdvancedMainSha], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["checkout", "-q", "-b", "chore/explicit-rollback", outerAdvancedMainSha], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3MergedSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3MergedSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const stagedRollbackJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.deepEqual(
         stagedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
         ["secret-scrubbing-and-destination-binding", "trust-domain-draft-and-session-epoch"],
       );
     }
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "explicit-t3-rollback"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "explicit-t3-rollback"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerAdvancedMainSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
       const committedRollbackJson = JSON.parse(
-        spawnSync(process.execPath, [...modeArgs, "--json"], {
+        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
           cwd: outerRepo,
           env: cleanBaseEnv,
           encoding: "utf8",
-        }).stdout,
+        })).stdout,
       );
       assert.deepEqual(
         committedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
@@ -2613,20 +2625,20 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       );
     }
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "main"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "main"], { cwd: outerRepo, env: gitEnv })).status, 0);
 
     rmSync(t3Dir, { recursive: true, force: true });
     mkdirSync(join(t3Dir, "apps/server/src/workspace"), { recursive: true });
-    assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/shallow.ts"), "export const s = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "unfetched-shallow-head"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "unfetched-shallow-head"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/workspace/WorkspaceFolders.ts"), "export const wf = 1;\n");
 
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
-      const shallowJsonRun = spawnSync(process.execPath, [...modeArgs, "--json"], {
+      const shallowJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2641,7 +2653,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         ["parser-config-grammar", "path-symlink-cleanup-containment"],
       );
 
-      const shallowMdRun = spawnSync(process.execPath, modeArgs, {
+      const shallowMdRun = await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2657,7 +2669,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     for (const mode of ["preflight", "changed"]) {
       const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
       if (mode === "preflight") modeArgs.push("--dry-run");
-      const uninitJsonRun = spawnSync(process.execPath, [...modeArgs, "--json"], {
+      const uninitJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2673,7 +2685,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.equal(uninitReport.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
       assert.match(uninitReport.reviewSequencing.t3BoundaryDiscovery.reason, /not a valid git working tree|not initialized/);
 
-      const uninitMdRun = spawnSync(process.execPath, modeArgs, {
+      const uninitMdRun = await spawnAsync(process.execPath, modeArgs, {
         cwd: outerRepo,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2686,7 +2698,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
   }
 });
 
-test("computeBoundaryMatrixClasses and computeReviewSequencingHint classify parser, containment, secret-binding, and trust-domain matrices", () => {
+test("computeBoundaryMatrixClasses and computeReviewSequencingHint classify parser, containment, secret-binding, and trust-domain matrices", async () => {
   assert.deepEqual(computeBoundaryMatrixClasses([]), []);
   assert.deepEqual(computeBoundaryMatrixClasses(null), []);
   assert.deepEqual(computeBoundaryMatrixClasses(["docs/README.md"]), []);
@@ -2754,7 +2766,7 @@ test("computeBoundaryMatrixClasses and computeReviewSequencingHint classify pars
   const liveT3Dir = join(repoRoot, "t3code");
   let t3Initialized = false;
   if (existsSync(liveT3Dir)) {
-    const t3Top = spawnSync("git", ["-C", liveT3Dir, "rev-parse", "--show-toplevel"], {
+    const t3Top = await spawnAsync("git", ["-C", liveT3Dir, "rev-parse", "--show-toplevel"], {
       cwd: liveT3Dir,
       env: cleanBaseEnv,
       encoding: "utf8",
@@ -2772,7 +2784,7 @@ test("computeBoundaryMatrixClasses and computeReviewSequencingHint classify pars
       if (!t3Initialized) continue;
       const innerRel = relPath.slice("t3code/".length);
       assert.equal(existsSync(join(repoRoot, relPath)), true, `stale t3code literal path in BOUNDARY_MATRIX_RULES: ${relPath}`);
-      const tracked = spawnSync("git", ["-C", liveT3Dir, "ls-files", "--error-unmatch", "--", innerRel], {
+      const tracked = await spawnAsync("git", ["-C", liveT3Dir, "ls-files", "--error-unmatch", "--", innerRel], {
         cwd: liveT3Dir,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2780,7 +2792,7 @@ test("computeBoundaryMatrixClasses and computeReviewSequencingHint classify pars
       assert.equal(tracked.status, 0, `untracked t3code literal path in BOUNDARY_MATRIX_RULES: ${relPath}`);
     } else {
       assert.equal(existsSync(join(repoRoot, relPath)), true, `stale repo literal path in BOUNDARY_MATRIX_RULES: ${relPath}`);
-      const tracked = spawnSync("git", ["-C", repoRoot, "ls-files", "--error-unmatch", "--", relPath], {
+      const tracked = await spawnAsync("git", ["-C", repoRoot, "ls-files", "--error-unmatch", "--", relPath], {
         cwd: repoRoot,
         env: cleanBaseEnv,
         encoding: "utf8",
@@ -2790,7 +2802,7 @@ test("computeBoundaryMatrixClasses and computeReviewSequencingHint classify pars
   }
 });
 
-test("t3code-fast-check.sh narrows over-cap upstream-merge and large-branch diffs via --scope and runs calibrated Node i18n-check.ts", () => {
+test("t3code-fast-check.sh narrows over-cap upstream-merge and large-branch diffs via --scope and runs calibrated Node i18n-check.ts", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-t3-scope-i18n-"));
   const bash32Bin = existsSync("/bin/bash") ? "/bin/bash" : "bash";
   try {
@@ -2884,7 +2896,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
       ["--scope", "post-merge", "--", "apps/server/src/fork.ts"],
       ["--scope", "full", "--", "apps/server/src/fork.ts"],
     ]) {
-      const badRes = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir, ...badArgs], {
+      const badRes = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir, ...badArgs], {
         cwd: outerRepo,
         env: testEnv,
         encoding: "utf8",
@@ -2892,67 +2904,67 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
       assert.equal(badRes.status, EXIT_BLOCKED, `bad args ${JSON.stringify(badArgs)} must return BLOCKED (2): ${badRes.stderr}`);
     }
 
-    assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/fork.ts"), "export const fork = 1;\n");
     writeFileSync(join(t3Dir, "apps/server/src/fork.test.ts"), "export {};\n");
     writeFileSync(join(t3Dir, "apps/mobile/src/i18n/translations/zh.json"), "{\"ok\":\"1\"}\n");
     writeFileSync(join(t3Dir, "apps/mobile/src/i18n/translations/de.json"), "{\"ok\":\"1\"}\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "common-ancestor"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "common-ancestor"], { cwd: t3Dir, env: gitEnv })).status, 0);
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "upstream-main"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "upstream-main"], { cwd: t3Dir, env: gitEnv })).status, 0);
     for (let i = 0; i < 3; i++) {
       writeFileSync(join(t3Dir, `apps/server/src/up_a_${i}.ts`), `export const a${i} = ${i};\n`);
     }
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "upstream-a"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const upASha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "upstream-a"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const upASha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "upstream-pr", "HEAD~1"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "upstream-pr", "HEAD~1"], { cwd: t3Dir, env: gitEnv })).status, 0);
     for (let i = 0; i < 3; i++) {
       writeFileSync(join(t3Dir, `apps/server/src/up_b_${i}.ts`), `export const b${i} = ${i};\n`);
     }
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "upstream-b"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["checkout", "-q", "upstream-main"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "upstream-b"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "upstream-main"], { cwd: t3Dir, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync("git", ["merge", "-q", "--no-ff", "upstream-pr", "-m", "upstream-internal-merge"], { cwd: t3Dir, env: gitEnv }).status,
+      (await spawnAsync("git", ["merge", "-q", "--no-ff", "upstream-pr", "-m", "upstream-internal-merge"], { cwd: t3Dir, env: gitEnv })).status,
       0,
     );
     writeFileSync(join(t3Dir, "apps/server/src/up_post_u.ts"), "export const postU = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "upstream-head"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const upstreamHeadSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "upstream-head"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const upstreamHeadSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
     assert.notEqual(upASha, upstreamHeadSha);
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "main"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/fork_only.ts"), "export const forkOnly = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "fork-base"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const forkBaseSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "fork-base"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const forkBaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
-    assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["add", "scripts/t3code-fast-check.sh"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "scripts/t3code-fast-check.sh"], { cwd: outerRepo, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync("git", ["update-index", "--add", "--cacheinfo", `160000,${forkBaseSha},t3code`], { cwd: outerRepo, env: gitEnv }).status,
+      (await spawnAsync("git", ["update-index", "--add", "--cacheinfo", `160000,${forkBaseSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-init"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-init"], { cwd: outerRepo, env: gitEnv })).status, 0);
 
-    const postMergeNoBase = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--scope", "post-merge"], {
+    const postMergeNoBase = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--scope", "post-merge"], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
     });
     assert.equal(postMergeNoBase.status, 3, "post-merge without diverged base must return NOT_RUN (3)");
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "chore/merge-upstream", forkBaseSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "chore/merge-upstream", forkBaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync("git", ["merge", "-q", "--no-ff", upstreamHeadSha, "-m", "merge-upstream"], { cwd: t3Dir, env: gitEnv }).status,
+      (await spawnAsync("git", ["merge", "-q", "--no-ff", upstreamHeadSha, "-m", "merge-upstream"], { cwd: t3Dir, env: gitEnv })).status,
       0,
     );
 
-    const cleanMergeRes = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4"], {
+    const cleanMergeRes = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4"], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
@@ -2965,7 +2977,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     writeFileSync(join(t3Dir, "apps/server/src/fork.ts"), "export const fork = 2;\n");
     writeFileSync(join(t3Dir, "packages/opengent-i18n/src/errorCodes.ts"), "export const code = 'E1';\n");
 
-    const dryNarrowed = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4", "--dry-run"], {
+    const dryNarrowed = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4", "--dry-run"], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
@@ -2975,10 +2987,10 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     assert.match(dryNarrowed.stdout, /scope=post-merge\([0-9a-f]{10},2\/9\) i18n=1/);
     assert.match(dryNarrowed.stdout, /\[dry-run\] node \.\/scripts\/i18n-check\.ts/);
 
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "rev1-fix"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "rev1-fix"], { cwd: t3Dir, env: gitEnv })).status, 0);
 
-    const rev1Run = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4"], {
+    const rev1Run = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4"], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
@@ -2994,7 +3006,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     assert.equal(i18nEntry.opengentRemote, null, "OPENGENT_REMOTE must be cleared for i18n-check.ts");
 
     writeFileSync(i18nLog, "");
-    const noI18nRun = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4", "--no-i18n-check"], {
+    const noI18nRun = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4", "--no-i18n-check"], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
@@ -3003,7 +3015,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     assert.equal(readFileSyncSafe(i18nLog), "", "--no-i18n-check must skip i18n-check.ts");
 
     writeFileSync(i18nExitFile, "2\n");
-    const i18nFailRun = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4"], {
+    const i18nFailRun = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4"], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
@@ -3011,7 +3023,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     assert.equal(i18nFailRun.status, 1, "i18n-check.ts exit 2 must map to FAIL (1), not BLOCKED (2)");
     writeFileSync(i18nExitFile, "0\n");
 
-    const fullScopeRun = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4", "--scope", "full"], {
+    const fullScopeRun = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--max-files", "4", "--scope", "full"], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
@@ -3021,7 +3033,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     writeFileSync(vpLog, "");
     writeFileSync(i18nLog, "");
     rmSync(join(t3Dir, "apps/mobile/src/i18n/translations/de.json"));
-    const deletedI18nRun = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--scope", "worktree"], {
+    const deletedI18nRun = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--scope", "worktree"], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
@@ -3029,17 +3041,17 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     assert.equal(deletedI18nRun.status, 0, `deleted translation JSON must run i18n-check.ts: ${deletedI18nRun.stderr}`);
     assert.equal(readFileSyncSafe(vpLog), "", "no fmt/lint/test files on deleted JSON");
     assert.notEqual(readFileSyncSafe(i18nLog), "", "deleted translation JSON must invoke i18n-check.ts");
-    assert.equal(spawnSync("git", ["checkout", "-q", "--", "apps/mobile/src/i18n/translations/de.json"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--", "apps/mobile/src/i18n/translations/de.json"], { cwd: t3Dir, env: gitEnv })).status, 0);
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "main"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/main_advance.ts"), "export const mainAdv = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "main-advance"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const forkBase2Sha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "main-advance"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const forkBase2Sha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "chore/merge-upstream"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "chore/merge-upstream"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(vpLog, "");
-    const divergedMainRun = spawnSync(
+    const divergedMainRun = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--base", forkBase2Sha, "--max-files", "4"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3052,17 +3064,17 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     assert.match(readFileSyncSafe(vpLog), /\[\.\/apps\/server\/src\/fork\.ts\]/);
     assert.equal(readFileSyncSafe(vpLog).includes("up_a_0.ts"), false);
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "topic/local-helper"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "topic/local-helper"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/topic_only.ts"), "export const topic = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "topic-commit"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "topic-commit"], { cwd: t3Dir, env: gitEnv })).status, 0);
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "chore/merge-upstream"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "chore/merge-upstream"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/pre_topic_mainline.ts"), "export const preTopic = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "pre-topic-mainline"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "pre-topic-mainline"], { cwd: t3Dir, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync("git", ["merge", "-q", "--no-ff", "topic/local-helper", "-m", "local-topic-merge"], { cwd: t3Dir, env: gitEnv }).status,
+      (await spawnAsync("git", ["merge", "-q", "--no-ff", "topic/local-helper", "-m", "local-topic-merge"], { cwd: t3Dir, env: gitEnv })).status,
       0,
     );
 
@@ -3073,7 +3085,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
       ["--base", forkBaseSha, "--max-files", "5"],
     ]) {
       writeFileSync(vpLog, "");
-      const topicMergeRun = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", ...extraArgs], {
+      const topicMergeRun = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", ...extraArgs], {
         cwd: outerRepo,
         env: testEnv,
         encoding: "utf8",
@@ -3092,15 +3104,15 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     }
 
     assert.equal(
-      spawnSync("git", ["merge", "-q", "--no-ff", forkBase2Sha, "-m", "merge-updated-main"], { cwd: t3Dir, env: gitEnv }).status,
+      (await spawnAsync("git", ["merge", "-q", "--no-ff", forkBase2Sha, "-m", "merge-updated-main"], { cwd: t3Dir, env: gitEnv })).status,
       0,
     );
     writeFileSync(join(t3Dir, "apps/server/src/rev3_only.ts"), "export const rev3 = 1;\n");
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "rev3-fix"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "rev3-fix"], { cwd: t3Dir, env: gitEnv })).status, 0);
 
     writeFileSync(vpLog, "");
-    const secondParentRun = spawnSync(
+    const secondParentRun = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--base", forkBase2Sha, "--max-files", "4"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3112,10 +3124,10 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     for (let i = 0; i < 5; i++) {
       writeFileSync(join(t3Dir, `apps/server/src/pm_over_${i}.ts`), `export const pm${i} = ${i};\n`);
     }
-    assert.equal(spawnSync("git", ["add", "."], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "post-merge-over-cap"], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "post-merge-over-cap"], { cwd: t3Dir, env: gitEnv })).status, 0);
 
-    const overPostMergeClean = spawnSync(
+    const overPostMergeClean = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--base", forkBase2Sha, "--max-files", "4"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3124,7 +3136,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
 
     writeFileSync(vpLog, "");
     writeFileSync(join(t3Dir, "apps/server/src/active_edit.ts"), "export const active = 1;\n");
-    const tier2CascadeRun = spawnSync(
+    const tier2CascadeRun = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--base", forkBase2Sha, "--max-files", "4"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3135,20 +3147,20 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     assert.equal(readFileSyncSafe(vpLog).includes("pm_over_0.ts"), false);
     rmSync(join(t3Dir, "apps/server/src/active_edit.ts"));
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "reverse-merge", upstreamHeadSha], { cwd: t3Dir, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "reverse-merge", upstreamHeadSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     assert.equal(
-      spawnSync("git", ["merge", "-q", "--no-ff", forkBaseSha, "-m", "reverse-parent-merge"], { cwd: t3Dir, env: gitEnv }).status,
+      (await spawnAsync("git", ["merge", "-q", "--no-ff", forkBaseSha, "-m", "reverse-parent-merge"], { cwd: t3Dir, env: gitEnv })).status,
       0,
     );
-    const reverseCleanRes = spawnSync(
+    const reverseCleanRes = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--base", forkBaseSha, "--max-files", "4"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
     );
     assert.equal(reverseCleanRes.status, 3, "clean reverse-parent merge must return NOT_RUN (3)");
 
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "upstream-only-branch", upstreamHeadSha], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const upstreamOnlyRes = spawnSync(
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "upstream-only-branch", upstreamHeadSha], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const upstreamOnlyRes = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--base", forkBaseSha, "--max-files", "4"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3161,7 +3173,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     rmSync(checkerPath, { force: true });
     writeFileSync(vpLog, "");
     writeFileSync(i18nLog, "");
-    const missingCheckerRes = spawnSync(
+    const missingCheckerRes = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--", "apps/mobile/src/i18n/translations/zh.json"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3170,7 +3182,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     assert.match(missingCheckerRes.stderr, /required i18n checker .* is missing or not a regular file/);
     assert.equal(readFileSyncSafe(vpLog), "", "missing checker must block before vp fmt runs");
 
-    const deletedCheckerWorktreeRes = spawnSync(bash32Bin, ["scripts/t3code-fast-check.sh", "--scope", "worktree"], {
+    const deletedCheckerWorktreeRes = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--scope", "worktree"], {
       cwd: outerRepo,
       env: testEnv,
       encoding: "utf8",
@@ -3178,7 +3190,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     assert.equal(deletedCheckerWorktreeRes.status, EXIT_BLOCKED);
     assert.equal(readFileSyncSafe(vpLog), "");
 
-    const optOutMissingCheckerRes = spawnSync(
+    const optOutMissingCheckerRes = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--no-i18n-check", "--", "apps/mobile/src/i18n/translations/zh.json"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3188,7 +3200,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
 
     mkdirSync(checkerPath, { recursive: true });
     writeFileSync(vpLog, "");
-    const dirCheckerRes = spawnSync(
+    const dirCheckerRes = await spawnAsync(
       bash32Bin,
       ["scripts/t3code-fast-check.sh", "--", "apps/mobile/src/i18n/translations/zh.json"],
       { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3200,7 +3212,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
     if (process.platform !== "win32") {
       symlinkSync("./nonexistent-in-tree-checker.ts", checkerPath);
       writeFileSync(vpLog, "");
-      const danglingInTreeRes = spawnSync(
+      const danglingInTreeRes = await spawnAsync(
         bash32Bin,
         ["scripts/t3code-fast-check.sh", "--", "apps/mobile/src/i18n/translations/zh.json"],
         { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3217,7 +3229,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
       symlinkSync("./i18n-hop.ts", checkerPath);
       writeFileSync(vpLog, "");
       writeFileSync(i18nLog, "");
-      const chainedEscRes = spawnSync(
+      const chainedEscRes = await spawnAsync(
         bash32Bin,
         ["scripts/t3code-fast-check.sh", "--", "apps/mobile/src/i18n/translations/zh.json"],
         { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3239,7 +3251,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
       symlinkSync(outsideScriptsDir, join(t3Dir, "scripts"));
       writeFileSync(vpLog, "");
       writeFileSync(i18nLog, "");
-      const parentEscRes = spawnSync(
+      const parentEscRes = await spawnAsync(
         bash32Bin,
         ["scripts/t3code-fast-check.sh", "--", "apps/mobile/src/i18n/translations/zh.json"],
         { cwd: outerRepo, env: testEnv, encoding: "utf8" },
@@ -3265,7 +3277,7 @@ function readFileSyncSafe(p) {
   }
 }
 
-test("buildT3codePreflightCheck and resolveT3CloseoutBaseline resolve baseRef gitlink via outer merge-base", () => {
+test("buildT3codePreflightCheck and resolveT3CloseoutBaseline resolve baseRef gitlink via outer merge-base", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-t3-mb-baseline-"));
   const gitEnv = sanitizedGitEnv(process.env);
   try {
@@ -3275,45 +3287,45 @@ test("buildT3codePreflightCheck and resolveT3CloseoutBaseline resolve baseRef gi
     mkdirSync(t3Dir, { recursive: true });
     mkdirSync(remoteT3, { recursive: true });
 
-    const initRepo = (dir) => {
-      assert.equal(spawnSync("git", ["init", "-q", "-b", "main"], { cwd: dir, env: gitEnv }).status, 0);
-      assert.equal(spawnSync("git", ["config", "user.email", "t@og.local"], { cwd: dir, env: gitEnv }).status, 0);
-      assert.equal(spawnSync("git", ["config", "user.name", "Test"], { cwd: dir, env: gitEnv }).status, 0);
+    const initRepo = async (dir) => {
+      assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: dir, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync("git", ["config", "user.email", "t@og.local"], { cwd: dir, env: gitEnv })).status, 0);
+      assert.equal((await spawnAsync("git", ["config", "user.name", "Test"], { cwd: dir, env: gitEnv })).status, 0);
     };
 
-    initRepo(t3Dir);
+    await initRepo(t3Dir);
     writeFileSync(join(t3Dir, "a.ts"), "export const a = 1;\n");
-    assert.equal(spawnSync("git", ["add", "a.ts"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-mb"], { cwd: t3Dir, env: gitEnv }).status, 0);
-    const t3MbSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "a.ts"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-mb"], { cwd: t3Dir, env: gitEnv })).status, 0);
+    const t3MbSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     // Create an unfetched t3code commit strictly in remoteT3 so outer baseRef points to a gitlink missing locally.
-    initRepo(remoteT3);
+    await initRepo(remoteT3);
     writeFileSync(join(remoteT3, "b.ts"), "export const b = 2;\n");
-    assert.equal(spawnSync("git", ["add", "b.ts"], { cwd: remoteT3, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "t3-remote-new"], { cwd: remoteT3, env: gitEnv }).status, 0);
-    const t3NewSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: remoteT3, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "b.ts"], { cwd: remoteT3, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "t3-remote-new"], { cwd: remoteT3, env: gitEnv })).status, 0);
+    const t3NewSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: remoteT3, env: gitEnv, encoding: "utf8" })).stdout.trim();
     assert.notEqual(t3NewSha, t3MbSha);
 
-    initRepo(outerRepo);
+    await initRepo(outerRepo);
     mkdirSync(join(outerRepo, "scripts"), { recursive: true });
     writeFileSync(join(outerRepo, "scripts/t3code-fast-check.sh"), readFileSync(join(repoRoot, "scripts/t3code-fast-check.sh")), { mode: 0o755 });
     writeFileSync(join(outerRepo, "README.md"), "base\n");
-    assert.equal(spawnSync("git", ["add", "scripts/t3code-fast-check.sh", "README.md"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["update-index", "--add", "--cacheinfo", `160000,${t3MbSha},t3code`], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-mb"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    const outerMbSha = spawnSync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" }).stdout.trim();
+    assert.equal((await spawnAsync("git", ["add", "scripts/t3code-fast-check.sh", "README.md"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["update-index", "--add", "--cacheinfo", `160000,${t3MbSha},t3code`], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-mb"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    const outerMbSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     // Advance divergent base branch to point at unfetched t3NewSha.
-    assert.equal(spawnSync("git", ["checkout", "-q", "-b", "upstream-main"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["update-index", "--cacheinfo", `160000,${t3NewSha},t3code`], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-base-advanced"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "upstream-main"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3NewSha},t3code`], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-base-advanced"], { cwd: outerRepo, env: gitEnv })).status, 0);
 
     // Move feature branch off outerMbSha with a local commit.
-    assert.equal(spawnSync("git", ["checkout", "-q", "main"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "main"], { cwd: outerRepo, env: gitEnv })).status, 0);
     writeFileSync(join(outerRepo, "README.md"), "feature\n");
-    assert.equal(spawnSync("git", ["add", "README.md"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "outer-feature"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "README.md"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "outer-feature"], { cwd: outerRepo, env: gitEnv })).status, 0);
 
     const closeout = resolveT3CloseoutBaseline(outerRepo, { baseRef: "upstream-main", env: gitEnv });
     assert.equal(closeout.status, "resolved", `expected resolved via merge-base ${outerMbSha}: ${closeout.reason}`);
@@ -3325,10 +3337,10 @@ test("buildT3codePreflightCheck and resolveT3CloseoutBaseline resolve baseRef gi
     assert.equal(preflightRes.status, "NOT RUN", `expected clean NOT RUN (not BLOCKED on unfetched baseRef gitlink): ${preflightRes.reason}`);
 
     // Unrelated history (no merge-base) must report unavailable with null sha rather than diverged baseRef gitlink.
-    assert.equal(spawnSync("git", ["checkout", "-q", "--orphan", "unrelated"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["checkout", "-q", "--orphan", "unrelated"], { cwd: outerRepo, env: gitEnv })).status, 0);
     writeFileSync(join(outerRepo, "orphan.txt"), "x\n");
-    assert.equal(spawnSync("git", ["add", "orphan.txt"], { cwd: outerRepo, env: gitEnv }).status, 0);
-    assert.equal(spawnSync("git", ["commit", "-q", "-m", "orphan"], { cwd: outerRepo, env: gitEnv }).status, 0);
+    assert.equal((await spawnAsync("git", ["add", "orphan.txt"], { cwd: outerRepo, env: gitEnv })).status, 0);
+    assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "orphan"], { cwd: outerRepo, env: gitEnv })).status, 0);
     const unrelatedCloseout = resolveT3CloseoutBaseline(outerRepo, { baseRef: "upstream-main", env: gitEnv });
     assert.equal(unrelatedCloseout.status, "unavailable");
     assert.equal(unrelatedCloseout.sha, null);
@@ -3346,7 +3358,7 @@ function buildT3codePreflightCheckForTest(outerRepo, baseRef, env) {
   return check;
 }
 
-test("buildPreflightPlan forwards caller env to git-migrations-immutable, doc-links-and-headers, and openapi-and-sdk-go-compat", () => {
+test("buildPreflightPlan forwards caller env to git-migrations-immutable, doc-links-and-headers, and openapi-and-sdk-go-compat", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-preflight-env-"));
   try {
     const fakeBin = join(work, "bin");
@@ -3355,7 +3367,7 @@ test("buildPreflightPlan forwards caller env to git-migrations-immutable, doc-li
     const docLog = join(work, "doc.log");
     mkdirSync(fakeBin, { recursive: true });
     mkdirSync(join(repo, "scripts"), { recursive: true });
-    const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+    const realGit = (await spawnAsync("which", ["git"], { encoding: "utf8" })).stdout.trim();
     assert.ok(realGit);
     writeFileSync(
       join(fakeBin, "git"),
@@ -3496,7 +3508,7 @@ exit 0
       PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}`,
       OG_FAST_FAIL_KIND: "migrations",
     };
-    const cliFail = spawnSync(
+    const cliFail = await spawnAsync(
       process.execPath,
       ["scripts/harness-audit.mjs", "--mode", "fast", "--root", repo, "--json"],
       { cwd: repoRoot, env: failEnv, encoding: "utf8" },
@@ -3518,7 +3530,7 @@ exit 0
 
     // 3) Missing `go` in PATH -> BLOCKED (exit 2) for all 3 Go checks in exact order.
     const noGoEnv = { ...cleanBaseEnv, PATH: "" };
-    const cliBlocked = spawnSync(
+    const cliBlocked = await spawnAsync(
       process.execPath,
       ["scripts/harness-audit.mjs", "--mode", "fast", "--root", repo, "--json"],
       { cwd: repoRoot, env: noGoEnv, encoding: "utf8" },
@@ -3761,13 +3773,13 @@ test("runPreflightAsync proves bounded parallelism (concurrency 1, 2, default 3)
     mkdirSync(join(repo, "server/internal/pkg"), { recursive: true });
     mkdirSync(fakeBin, { recursive: true });
 
-    const runGit = (args) => {
-      const r = spawnSync("git", args, { cwd: repo, env: cleanBaseEnv, encoding: "utf8" });
+    const runGit = async (args) => {
+      const r = await spawnAsync("git", args, { cwd: repo, env: cleanBaseEnv, encoding: "utf8" });
       assert.equal(r.status, 0, `git ${args.join(" ")} failed: ${r.stderr}`);
     };
-    runGit(["init", "-q", "-b", "main"]);
-    runGit(["config", "user.email", "t@og.local"]);
-    runGit(["config", "user.name", "Test"]);
+    await runGit(["init", "-q", "-b", "main"]);
+    await runGit(["config", "user.email", "t@og.local"]);
+    await runGit(["config", "user.name", "Test"]);
 
     // Shared tracker helper invoked by all async preflight subprocesses (doc-links, go checks, script tests)
     // to synchronize on a rendezvous barrier and record peak simultaneous active workers.
@@ -3824,10 +3836,10 @@ export async function trackSlot(label) {
     writeFileSync(join(repo, "scripts/demo.mjs"), "export const ok = true;\n");
     writeFileSync(
       join(repo, "scripts/demo.test.mjs"),
-      'import test from "node:test"; import assert from "node:assert/strict"; import { trackSlot } from "./track-concurrency.mjs"; test("ok", async () => { await trackSlot("scripts-test"); assert.equal(1, 1); });\n',
+      'import { describe, test } from "node:test"; import assert from "node:assert/strict"; import { trackSlot } from "./track-concurrency.mjs"; test("ok", async () => { await trackSlot("scripts-test"); assert.equal(1, 1); });\n',
     );
-    runGit(["add", "."]);
-    runGit(["commit", "-q", "-m", "init"]);
+    await runGit(["add", "."]);
+    await runGit(["commit", "-q", "-m", "init"]);
 
     // Modify docs, Makefile, scripts, and Go package so 6 independent async subprocess checks are planned:
     // doc-links-and-headers, doccontract-go-tests, factory-spec-check, go-changed-packages, scripts-node-tests, repo-root-guards.
@@ -3922,4 +3934,5 @@ exit 0
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+});
 });
