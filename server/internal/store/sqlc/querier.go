@@ -420,6 +420,7 @@ type Querier interface {
 	// 当前使用的凭据：最晚过期、未吊销的一个（轮换后旧凭据保留到过期）。
 	GetActiveRegistryRobot(ctx context.Context, arg GetActiveRegistryRobotParams) (RegistryRobotCredential, error)
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
+	GetActiveSessionUserWithExpiry(ctx context.Context, arg GetActiveSessionUserWithExpiryParams) (GetActiveSessionUserWithExpiryRow, error)
 	GetAgentArtifactHold(ctx context.Context, sha256 string) (AgentArtifactHold, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
 	GetAgentDefinitionForUpdate(ctx context.Context, id string) (AgentDefinition, error)

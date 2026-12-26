@@ -131,6 +131,14 @@ type EventStream struct {
 	identity               auth.Identity
 	hasIdentity            bool
 	lastAuthCheck          time.Time
+	now                    func() time.Time
+}
+
+func (st *EventStream) currentTime() time.Time {
+	if st.now != nil {
+		return st.now()
+	}
+	return time.Now()
 }
 
 func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*EventStream, error) {
@@ -702,7 +710,7 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 	}
 	checkCtx, cancel := context.WithTimeout(ctx, eventAuthorizationTimeout)
 	defer cancel()
-	now := time.Now()
+	queryNow := st.currentTime()
 	var (
 		user         sqlc.User
 		tenantRow    sqlc.Tenant
@@ -713,7 +721,7 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 		rolloutState sqlc.GetEnvironmentIDRolloutStateRow
 	)
 	steps := make([]func(q *sqlc.Queries) error, 0, 6)
-	steps = append(steps, streamIdentityBatchSteps(checkCtx, st.identity, now, &user)...)
+	steps = append(steps, streamIdentityBatchSteps(checkCtx, st.identity, queryNow, st.currentTime, &user, true)...)
 	steps = append(steps,
 		func(q *sqlc.Queries) error {
 			t, qErr := q.GetTenant(checkCtx, st.filter.tenantID)
@@ -759,16 +767,67 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 		return false, false, err
 	}
 	next := buildEventFilter(st.filter.tenantID, st.filter.userID, st.scope, user, tenantRow, tenantFound, memberRow, memberFound, projectRoles)
-	st.lastAuthCheck = time.Now()
+	st.lastAuthCheck = st.currentTime()
 	filterChanged = !st.filter.equal(next)
 	rolloutChanged = st.rollout != rolloutState.EnvironmentIDRollout || st.resyncSeq != rolloutState.EnvironmentIDResyncSeq
 	st.filter, st.rollout, st.resyncSeq = next, rolloutState.EnvironmentIDRollout, rolloutState.EnvironmentIDResyncSeq
 	return filterChanged, rolloutChanged, nil
 }
 
-func streamIdentityBatchSteps(ctx context.Context, identity auth.Identity, now time.Time, outUser *sqlc.User) []func(q *sqlc.Queries) error {
-	nowTS := ts(now)
+func userFromActiveSessionExpiryRow(row sqlc.GetActiveSessionUserWithExpiryRow) sqlc.User {
+	return sqlc.User{
+		ID:                   row.ID,
+		Email:                row.Email,
+		Name:                 row.Name,
+		PasswordHash:         row.PasswordHash,
+		Status:               row.Status,
+		IsSuperAdmin:         row.IsSuperAdmin,
+		MustChangePassword:   row.MustChangePassword,
+		Locale:               row.Locale,
+		Timezone:             row.Timezone,
+		Preferences:          row.Preferences,
+		LastTenantID:         row.LastTenantID,
+		LastLoginAt:          row.LastLoginAt,
+		CreatedAt:            row.CreatedAt,
+		UpdatedAt:            row.UpdatedAt,
+		FailedLoginCount:     row.FailedLoginCount,
+		LockedUntil:          row.LockedUntil,
+		PasswordChangedAt:    row.PasswordChangedAt,
+		PreferencesUpdatedAt: row.PreferencesUpdatedAt,
+		Kind:                 row.Kind,
+	}
+}
+
+func streamIdentityBatchSteps(
+	ctx context.Context,
+	identity auth.Identity,
+	queryNow time.Time,
+	nowFn func() time.Time,
+	outUser *sqlc.User,
+	withSessionExpiry bool,
+) []func(q *sqlc.Queries) error {
+	nowTS := ts(queryNow)
 	if identity.TokenID == "" {
+		if withSessionExpiry {
+			return []func(q *sqlc.Queries) error{
+				func(q *sqlc.Queries) error {
+					row, err := q.GetActiveSessionUserWithExpiry(ctx, sqlc.GetActiveSessionUserWithExpiryParams{
+						FamilyID: identity.SessionID, UserID: identity.UserID, Now: nowTS,
+					})
+					if err != nil {
+						return err
+					}
+					if !row.SessionExpiresAt.Valid || !row.SessionExpiresAt.Time.After(nowFn()) {
+						return pgx.ErrNoRows
+					}
+					if row.Status != "active" {
+						return errors.New("stream user is inactive")
+					}
+					*outUser = userFromActiveSessionExpiryRow(row)
+					return nil
+				},
+			}
+		}
 		return []func(q *sqlc.Queries) error{
 			func(q *sqlc.Queries) error {
 				user, err := q.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
@@ -807,7 +866,7 @@ func streamIdentityBatchSteps(ctx context.Context, identity auth.Identity, now t
 			if err != nil {
 				return err
 			}
-			if token.ID != identity.TokenID {
+			if token.ID != identity.TokenID || (token.ExpiresAt.Valid && !token.ExpiresAt.Time.After(nowFn())) {
 				return errors.New("stream API token is no longer active")
 			}
 			if !slices.Equal(token.Scopes, identity.Scopes) {
@@ -823,7 +882,7 @@ func validateStreamIdentity(ctx context.Context, q *sqlc.Queries, identity auth.
 		return sqlc.User{}, errors.New("stream session identity is missing")
 	}
 	var user sqlc.User
-	for _, step := range streamIdentityBatchSteps(ctx, identity, time.Now(), &user) {
+	for _, step := range streamIdentityBatchSteps(ctx, identity, time.Now(), time.Now, &user, false) {
 		if err := step(q); err != nil {
 			return sqlc.User{}, err
 		}

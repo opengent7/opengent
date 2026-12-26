@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -628,8 +629,7 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 			t.Fatal("healthy subscriber missed global broadcast")
 		}
 
-		// Flush hub pump before draining fullSub so map iteration order cannot
-		// let us read from fullSub before the broadcast evicts it.
+		// external: Go map iteration order is randomized, so flush the hub pump before draining fullSub so broadcast eviction completes first.
 		flushCtx, flushCancel := context.WithTimeout(ctx, time.Second)
 		defer flushCancel()
 		healthySubHandle.flush(flushCtx)
@@ -1028,6 +1028,9 @@ func (s *fakeEventAuthStore) WithScope(_ context.Context, _ store.Scope, fn func
 				return funcRow{scan: func(dest ...any) error {
 					*dest[0].(*string) = userID
 					*dest[4].(*string) = status
+					if len(dest) > 19 {
+						*dest[19].(*pgtype.Timestamptz) = ts(time.Now().Add(time.Hour))
+					}
 					return nil
 				}}
 			case strings.Contains(query, "-- name: GetUser"):

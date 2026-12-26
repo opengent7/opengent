@@ -1283,6 +1283,14 @@ type BuildLogReader struct {
 	tenantID, buildID string
 	identity          auth.Identity
 	hasIdentity       bool
+	now               func() time.Time
+}
+
+func (r *BuildLogReader) currentTime() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
 }
 
 func (s *CustomImageService) OpenBuildLogs(ctx context.Context, buildID string, follow bool) (*BuildLogReader, error) {
@@ -1330,9 +1338,9 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 		return page, fmt.Errorf("read logs of build %s: %w", r.buildID, errors.New("stream session identity is missing"))
 	}
 	sc.ReadOnly = true
-	now := time.Now()
 	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
 	err = r.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
+		queryNow := r.currentTime()
 		var (
 			user         sqlc.User
 			build        sqlc.CustomImageBuild
@@ -1350,7 +1358,7 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 				return nil
 			})
 		}
-		phase1 = append(phase1, streamIdentityBatchSteps(ctx, r.identity, now, &user)...)
+		phase1 = append(phase1, streamIdentityBatchSteps(ctx, r.identity, queryNow, r.currentTime, &user, false)...)
 		phase1 = append(phase1, func(bq *sqlc.Queries) error {
 			b, qErr := bq.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: r.tenantID, ID: r.buildID})
 			if qErr != nil {

@@ -32,6 +32,11 @@ type reauthTokenRecord struct {
 	ExpiresAt *time.Time
 }
 
+type reauthSessionRecord struct {
+	UserID    string
+	ExpiresAt time.Time
+}
+
 type reauthBuildLogRecord struct {
 	TenantID string
 	BuildID  string
@@ -43,7 +48,7 @@ type reauthFakeDB struct {
 	mu sync.Mutex
 
 	users        map[string]sqlc.User
-	sessions     map[string]string
+	sessions     map[string][]reauthSessionRecord
 	tokens       map[string]reauthTokenRecord
 	tenants      map[string]sqlc.Tenant
 	memberships  map[string]sqlc.Membership
@@ -59,7 +64,8 @@ type reauthFakeDB struct {
 	rttDelay time.Duration
 
 	queries          []string
-	rtts             int
+	queryRTTs        int
+	txRTTs           int
 	batches          int
 	tokenRowsScanned int
 }
@@ -70,8 +76,8 @@ func newReauthFakeDB(now time.Time) *reauthFakeDB {
 		users: map[string]sqlc.User{
 			"usr_1": {ID: "usr_1", Email: "u1@example.com", Status: "active"},
 		},
-		sessions: map[string]string{
-			"ses_1": "usr_1",
+		sessions: map[string][]reauthSessionRecord{
+			"ses_1": {{UserID: "usr_1", ExpiresAt: exp}},
 		},
 		tokens: map[string]reauthTokenRecord{
 			"tok_1": {ID: "tok_1", UserID: "usr_1", Scopes: []string{ScopeRead, ScopeWrite}, ExpiresAt: &exp},
@@ -107,10 +113,26 @@ func newReauthFakeDB(now time.Time) *reauthFakeDB {
 	}
 }
 
-func (d *reauthFakeDB) snapshotCounters() (queries []string, rtts, batches, tokenRows int) {
+type reauthCounters struct {
+	queries          []string
+	queryRTTs        int
+	txRTTs           int
+	totalRTTs        int
+	batches          int
+	tokenRowsScanned int
+}
+
+func (d *reauthFakeDB) snapshotCounters() reauthCounters {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return append([]string(nil), d.queries...), d.rtts, d.batches, d.tokenRowsScanned
+	return reauthCounters{
+		queries:          append([]string(nil), d.queries...),
+		queryRTTs:        d.queryRTTs,
+		txRTTs:           d.txRTTs,
+		totalRTTs:        d.queryRTTs + d.txRTTs,
+		batches:          d.batches,
+		tokenRowsScanned: d.tokenRowsScanned,
+	}
 }
 
 func (d *reauthFakeDB) sleepRTT(ctx context.Context) {
@@ -122,6 +144,15 @@ func (d *reauthFakeDB) sleepRTT(ctx context.Context) {
 	select {
 	case <-ctx.Done():
 	case <-timer.C:
+	}
+}
+
+func (d *reauthFakeDB) recordTxRTT(ctx context.Context, count int) {
+	for range count {
+		d.sleepRTT(ctx)
+		d.mu.Lock()
+		d.txRTTs++
+		d.mu.Unlock()
 	}
 }
 
@@ -144,7 +175,7 @@ func parseSQLQueryName(query string) string {
 func (d *reauthFakeDB) Exec(ctx context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 	d.sleepRTT(ctx)
 	d.mu.Lock()
-	d.rtts++
+	d.queryRTTs++
 	d.queries = append(d.queries, parseSQLQueryName(sql))
 	d.mu.Unlock()
 	return pgconn.NewCommandTag("OK"), nil
@@ -153,7 +184,7 @@ func (d *reauthFakeDB) Exec(ctx context.Context, sql string, _ ...any) (pgconn.C
 func (d *reauthFakeDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	d.sleepRTT(ctx)
 	d.mu.Lock()
-	d.rtts++
+	d.queryRTTs++
 	d.mu.Unlock()
 	return d.execQueryRow(sql, args...)
 }
@@ -161,9 +192,23 @@ func (d *reauthFakeDB) QueryRow(ctx context.Context, sql string, args ...any) pg
 func (d *reauthFakeDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	d.sleepRTT(ctx)
 	d.mu.Lock()
-	d.rtts++
+	d.queryRTTs++
 	d.mu.Unlock()
 	return d.execQuery(sql, args...)
+}
+
+func (d *reauthFakeDB) findActiveSession(familyID, userID string, now time.Time) (reauthSessionRecord, bool) {
+	var best reauthSessionRecord
+	found := false
+	for _, rec := range d.sessions[familyID] {
+		if rec.UserID != userID || !rec.ExpiresAt.After(now) {
+			continue
+		}
+		if !found || rec.ExpiresAt.After(best.ExpiresAt) {
+			best, found = rec, true
+		}
+	}
+	return best, found
 }
 
 func (d *reauthFakeDB) execQueryRow(sql string, args ...any) pgx.Row {
@@ -176,7 +221,8 @@ func (d *reauthFakeDB) execQueryRow(sql string, args ...any) pgx.Row {
 	case "GetActiveSessionUser":
 		familyID, _ := args[0].(string)
 		userID, _ := args[1].(string)
-		if owner, ok := d.sessions[familyID]; !ok || owner != userID {
+		nowTS, _ := args[2].(pgtype.Timestamptz)
+		if _, ok := d.findActiveSession(familyID, userID, nowTS.Time); !ok {
 			return instanceErrorRow{err: pgx.ErrNoRows}
 		}
 		u, ok := d.users[userID]
@@ -184,6 +230,20 @@ func (d *reauthFakeDB) execQueryRow(sql string, args ...any) pgx.Row {
 			return instanceErrorRow{err: pgx.ErrNoRows}
 		}
 		return rolloutStructRow{vals: rolloutStructValues(u)}
+	case "GetActiveSessionUserWithExpiry":
+		familyID, _ := args[0].(string)
+		userID, _ := args[1].(string)
+		nowTS, _ := args[2].(pgtype.Timestamptz)
+		sess, ok := d.findActiveSession(familyID, userID, nowTS.Time)
+		if !ok {
+			return instanceErrorRow{err: pgx.ErrNoRows}
+		}
+		u, ok := d.users[userID]
+		if !ok {
+			return instanceErrorRow{err: pgx.ErrNoRows}
+		}
+		vals := append(rolloutStructValues(u), ts(sess.ExpiresAt))
+		return rolloutStructRow{vals: vals}
 	case "GetUser":
 		userID, _ := args[0].(string)
 		u, ok := d.users[userID]
@@ -206,13 +266,19 @@ func (d *reauthFakeDB) execQueryRow(sql string, args ...any) pgx.Row {
 			return instanceErrorRow{err: pgx.ErrNoRows}
 		}
 		d.tokenRowsScanned++
+		var exp pgtype.Timestamptz
+		if tok.ExpiresAt != nil {
+			exp = ts(*tok.ExpiresAt)
+		}
 		row := sqlc.GetActiveApiTokenByIDRow{
-			ID:     tok.ID,
-			Scopes: append([]string(nil), tok.Scopes...),
+			ID:        tok.ID,
+			Scopes:    append([]string(nil), tok.Scopes...),
+			ExpiresAt: exp,
 		}
 		return funcRow{scan: func(dest ...any) error {
 			*dest[0].(*string) = row.ID
 			*dest[1].(*[]string) = row.Scopes
+			*dest[2].(*pgtype.Timestamptz) = row.ExpiresAt
 			return nil
 		}}
 	case "GetTenant":
@@ -335,13 +401,17 @@ func (r *reauthBuildLogRows) Scan(dest ...any) error {
 
 type reauthBatchTx struct {
 	pgx.Tx
-	db *reauthFakeDB
+	db          *reauthFakeDB
+	onSendBatch func()
 }
 
 func (t *reauthBatchTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+	if t.onSendBatch != nil {
+		t.onSendBatch()
+	}
 	t.db.sleepRTT(ctx)
 	t.db.mu.Lock()
-	t.db.rtts++
+	t.db.queryRTTs++
 	t.db.batches++
 	t.db.mu.Unlock()
 	return &reauthBatchResults{db: t.db, queries: b.QueuedQueries}
@@ -379,21 +449,46 @@ func (r *reauthBatchResults) Close() error { return nil }
 
 type reauthBatchedStore struct {
 	Store
-	db *reauthFakeDB
+	db          *reauthFakeDB
+	onAcquire   func()
+	onSendBatch func()
 }
 
 func (s *reauthBatchedStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
-func (s *reauthBatchedStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
-	return fn(sqlc.New(s.db))
+func (s *reauthBatchedStore) WithScope(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	if s.onAcquire != nil {
+		s.onAcquire()
+	}
+	s.db.recordTxRTT(ctx, 1)
+	err := fn(sqlc.New(s.db))
+	s.db.recordTxRTT(ctx, 1)
+	return err
 }
 
-func (s *reauthBatchedStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
-	return fn(sqlc.New(s.db), &reauthBatchTx{db: s.db})
+func (s *reauthBatchedStore) WithScopeTx(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	if s.onAcquire != nil {
+		s.onAcquire()
+	}
+	s.db.recordTxRTT(ctx, 2)
+	err := fn(sqlc.New(s.db), &reauthBatchTx{db: s.db, onSendBatch: s.onSendBatch})
+	s.db.recordTxRTT(ctx, 1)
+	return err
 }
 
 func (s *reauthBatchedStore) WithScopeReadBatch(ctx context.Context, _ store.Scope, steps ...func(*sqlc.Queries) error) error {
-	return store.Batch(ctx, &reauthBatchTx{db: s.db}, nil, steps...)
+	tx := &reauthBatchTx{
+		db: s.db,
+		onSendBatch: func() {
+			if s.onAcquire != nil {
+				s.onAcquire()
+			}
+			if s.onSendBatch != nil {
+				s.onSendBatch()
+			}
+		},
+	}
+	return store.Batch(ctx, tx, nil, steps...)
 }
 
 type reauthSequentialStore struct {
@@ -403,12 +498,18 @@ type reauthSequentialStore struct {
 
 func (s *reauthSequentialStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
-func (s *reauthSequentialStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
-	return fn(sqlc.New(s.db))
+func (s *reauthSequentialStore) WithScope(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
+	s.db.recordTxRTT(ctx, 1)
+	err := fn(sqlc.New(s.db))
+	s.db.recordTxRTT(ctx, 1)
+	return err
 }
 
-func (s *reauthSequentialStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
-	return fn(sqlc.New(s.db), nil)
+func (s *reauthSequentialStore) WithScopeTx(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	s.db.recordTxRTT(ctx, 2)
+	err := fn(sqlc.New(s.db), nil)
+	s.db.recordTxRTT(ctx, 1)
+	return err
 }
 
 func TestCheckRouteIdentityAPITokenPointLookup(t *testing.T) {
@@ -538,16 +639,16 @@ func TestCheckRouteIdentityAPITokenPointLookup(t *testing.T) {
 				tc.setup(db)
 			}
 			err := checkRouteIdentity(context.Background(), sqlc.New(db), tc.identity, now)
-			queries, _, _, scanned := db.snapshotCounters()
-			require.Equal(t, tc.wantQueries, queries)
-			require.NotContains(t, queries, "ListUserApiTokens", "point lookup must replace full ListUserApiTokens scan")
+			c := db.snapshotCounters()
+			require.Equal(t, tc.wantQueries, c.queries)
+			require.NotContains(t, c.queries, "ListUserApiTokens", "point lookup must replace full ListUserApiTokens scan")
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 				return
 			}
 			if tc.wantCode == "" {
 				require.NoError(t, err)
-				require.Equal(t, 1, scanned, "point lookup must scan exactly 1 token row")
+				require.Equal(t, 1, c.tokenRowsScanned, "point lookup must scan exactly 1 token row")
 				return
 			}
 			require.Error(t, err)
@@ -666,9 +767,9 @@ func TestValidateStreamIdentityAPITokenPointLookup(t *testing.T) {
 				tc.setup(db)
 			}
 			user, err := validateStreamIdentity(context.Background(), sqlc.New(db), tc.identity)
-			queries, _, _, _ := db.snapshotCounters()
-			require.Equal(t, tc.wantQueries, queries)
-			require.NotContains(t, queries, "ListUserApiTokens")
+			c := db.snapshotCounters()
+			require.Equal(t, tc.wantQueries, c.queries)
+			require.NotContains(t, c.queries, "ListUserApiTokens")
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 				return
@@ -687,7 +788,7 @@ func TestValidateStreamIdentityAPITokenPointLookup(t *testing.T) {
 func TestEventStreamRefreshAuthorizationSQLCountRTTAndSemantics(t *testing.T) {
 	now := time.Now()
 
-	t.Run("session auth executes 5 queries in 1 batched RTT with zero duplicate GetUser", func(t *testing.T) {
+	t.Run("session auth executes 5 queries in 1 total RTT with zero duplicate GetUser", func(t *testing.T) {
 		db := newReauthFakeDB(now)
 		st := &EventStream{
 			store:       &reauthBatchedStore{db: db},
@@ -710,20 +811,21 @@ func TestEventStreamRefreshAuthorizationSQLCountRTTAndSemantics(t *testing.T) {
 		require.False(t, rolloutChanged)
 		require.True(t, st.filter.active)
 
-		queries, rtts, batches, _ := db.snapshotCounters()
+		c := db.snapshotCounters()
 		require.Equal(t, []string{
-			"GetActiveSessionUser",
+			"GetActiveSessionUserWithExpiry",
 			"GetTenant",
 			"GetMembership",
 			"ListProjectRolesOfUser",
 			"GetEnvironmentIDRolloutState",
-		}, queries)
-		require.NotContains(t, queries, "GetUser", "session refresh must not issue duplicate GetUser")
-		require.Equal(t, 1, rtts, "all 5 reads must execute in a single WithScopeReadBatch RTT")
-		require.Equal(t, 1, batches)
+		}, c.queries)
+		require.NotContains(t, c.queries, "GetUser", "session refresh must not issue duplicate GetUser")
+		require.Equal(t, 1, c.queryRTTs, "all 5 reads must execute in a single WithScopeReadBatch RTT")
+		require.Equal(t, 1, c.totalRTTs, "WithScopeReadBatch pipelines BEGIN+set_config+queries+COMMIT into 1 total RTT")
+		require.Equal(t, 1, c.batches)
 	})
 
-	t.Run("API token auth executes 6 queries in 1 batched RTT with single GetUser and point token lookup", func(t *testing.T) {
+	t.Run("API token auth executes 6 queries in 1 total RTT with single GetUser and point token lookup", func(t *testing.T) {
 		db := newReauthFakeDB(now)
 		st := &EventStream{
 			store:       &reauthBatchedStore{db: db},
@@ -745,7 +847,7 @@ func TestEventStreamRefreshAuthorizationSQLCountRTTAndSemantics(t *testing.T) {
 		require.False(t, filterChanged)
 		require.False(t, rolloutChanged)
 
-		queries, rtts, batches, scanned := db.snapshotCounters()
+		c := db.snapshotCounters()
 		require.Equal(t, []string{
 			"GetUser",
 			"GetActiveApiTokenByID",
@@ -753,12 +855,13 @@ func TestEventStreamRefreshAuthorizationSQLCountRTTAndSemantics(t *testing.T) {
 			"GetMembership",
 			"ListProjectRolesOfUser",
 			"GetEnvironmentIDRolloutState",
-		}, queries)
-		require.Equal(t, 1, countString(queries, "GetUser"), "API token refresh must query GetUser exactly once")
-		require.NotContains(t, queries, "ListUserApiTokens")
-		require.Equal(t, 1, rtts, "all 6 reads must execute in a single WithScopeReadBatch RTT")
-		require.Equal(t, 1, batches)
-		require.Equal(t, 1, scanned)
+		}, c.queries)
+		require.Equal(t, 1, countString(c.queries, "GetUser"), "API token refresh must query GetUser exactly once")
+		require.NotContains(t, c.queries, "ListUserApiTokens")
+		require.Equal(t, 1, c.queryRTTs)
+		require.Equal(t, 1, c.totalRTTs)
+		require.Equal(t, 1, c.batches)
+		require.Equal(t, 1, c.tokenRowsScanned)
 	})
 
 	for _, storeMode := range []struct {
@@ -929,10 +1032,195 @@ func TestEventStreamRefreshAuthorizationSQLCountRTTAndSemantics(t *testing.T) {
 	}
 }
 
+func TestReauthRejectsCredentialsExpiringDuringDBPoolWait(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0).UTC()
+	expSoon := t0.Add(500 * time.Millisecond)
+	expLater := t0.Add(time.Hour)
+	afterWait := t0.Add(600 * time.Millisecond)
+
+	t.Run("EventStream refreshAuthorization rejects session expiring during pool wait", func(t *testing.T) {
+		clockNow := t0
+		db := newReauthFakeDB(t0)
+		db.sessions["ses_1"] = []reauthSessionRecord{{UserID: "usr_1", ExpiresAt: expSoon}}
+		store := &reauthBatchedStore{
+			db:        db,
+			onAcquire: func() { clockNow = afterWait },
+		}
+		initialCheck := t0.Add(-eventAuthorizationInterval)
+		st := &EventStream{
+			store:         store,
+			scope:         "tenant",
+			identity:      auth.Identity{UserID: "usr_1", SessionID: "ses_1"},
+			hasIdentity:   true,
+			lastAuthCheck: initialCheck,
+			now:           func() time.Time { return clockNow },
+			filter: eventFilter{
+				tenantID: "tnt_1",
+				userID:   "usr_1",
+				active:   true,
+				member:   map[string]bool{"prj_1": true},
+				projects: map[string]bool{"prj_1": true},
+			},
+			rollout: domain.EnvironmentIDRolloutComplete,
+		}
+
+		_, _, err := st.refreshAuthorization(context.Background())
+		require.ErrorIs(t, err, pgx.ErrNoRows)
+		require.Equal(t, initialCheck, st.lastAuthCheck, "rejected refresh must not advance lastAuthCheck")
+	})
+
+	t.Run("EventStream refreshAuthorization allows rotated session family with newer active row", func(t *testing.T) {
+		clockNow := t0
+		db := newReauthFakeDB(t0)
+		db.sessions["ses_1"] = []reauthSessionRecord{
+			{UserID: "usr_1", ExpiresAt: expSoon},
+			{UserID: "usr_1", ExpiresAt: expLater},
+		}
+		store := &reauthBatchedStore{
+			db:        db,
+			onAcquire: func() { clockNow = afterWait },
+		}
+		st := &EventStream{
+			store:       store,
+			scope:       "tenant",
+			identity:    auth.Identity{UserID: "usr_1", SessionID: "ses_1"},
+			hasIdentity: true,
+			now:         func() time.Time { return clockNow },
+			filter: eventFilter{
+				tenantID: "tnt_1",
+				userID:   "usr_1",
+				active:   true,
+				member:   map[string]bool{"prj_1": true},
+				projects: map[string]bool{"prj_1": true},
+			},
+			rollout: domain.EnvironmentIDRolloutComplete,
+		}
+
+		_, _, err := st.refreshAuthorization(context.Background())
+		require.NoError(t, err)
+		require.Equal(t, afterWait, st.lastAuthCheck)
+	})
+
+	t.Run("EventStream refreshAuthorization rejects API token expiring during pool wait", func(t *testing.T) {
+		clockNow := t0
+		db := newReauthFakeDB(t0)
+		db.tokens["tok_1"] = reauthTokenRecord{
+			ID: "tok_1", UserID: "usr_1", Scopes: []string{ScopeRead, ScopeWrite}, ExpiresAt: &expSoon,
+		}
+		store := &reauthBatchedStore{
+			db:        db,
+			onAcquire: func() { clockNow = afterWait },
+		}
+		initialCheck := t0.Add(-eventAuthorizationInterval)
+		st := &EventStream{
+			store:         store,
+			scope:         "tenant",
+			identity:      auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{ScopeRead, ScopeWrite}},
+			hasIdentity:   true,
+			lastAuthCheck: initialCheck,
+			now:           func() time.Time { return clockNow },
+			filter: eventFilter{
+				tenantID: "tnt_1",
+				userID:   "usr_1",
+				active:   true,
+				member:   map[string]bool{"prj_1": true},
+				projects: map[string]bool{"prj_1": true},
+			},
+			rollout: domain.EnvironmentIDRolloutComplete,
+		}
+
+		_, _, err := st.refreshAuthorization(context.Background())
+		require.ErrorContains(t, err, "stream API token is no longer active")
+		require.Equal(t, initialCheck, st.lastAuthCheck, "rejected refresh must not advance lastAuthCheck")
+	})
+
+	t.Run("BuildLogReader Read rejects session expiring during pool wait", func(t *testing.T) {
+		clockNow := t0
+		db := newReauthFakeDB(t0)
+		db.memberships["tnt_1:usr_1"] = sqlc.Membership{TenantID: "tnt_1", UserID: "usr_1", Role: authz.TenantAdmin, Status: "active"}
+		db.sessions["ses_1"] = []reauthSessionRecord{{UserID: "usr_1", ExpiresAt: expSoon}}
+		store := &reauthBatchedStore{
+			db:        db,
+			onAcquire: func() { clockNow = afterWait },
+		}
+		id := auth.Identity{UserID: "usr_1", SessionID: "ses_1"}
+		reader := &BuildLogReader{
+			store:       store,
+			tenantID:    "tnt_1",
+			buildID:     "cib_1",
+			identity:    id,
+			hasIdentity: true,
+			now:         func() time.Time { return clockNow },
+		}
+		ctx := tenant.With(auth.WithIdentity(context.Background(), id), tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin})
+
+		_, err := reader.Read(ctx, 0, 10)
+		require.ErrorIs(t, err, pgx.ErrNoRows)
+		c := db.snapshotCounters()
+		require.NotContains(t, c.queries, "ListImageBuildLogs")
+	})
+
+	t.Run("BuildLogReader Read rejects API token expiring during pool wait", func(t *testing.T) {
+		clockNow := t0
+		db := newReauthFakeDB(t0)
+		db.memberships["tnt_1:usr_1"] = sqlc.Membership{TenantID: "tnt_1", UserID: "usr_1", Role: authz.TenantAdmin, Status: "active"}
+		db.tokens["tok_1"] = reauthTokenRecord{
+			ID: "tok_1", UserID: "usr_1", Scopes: []string{ScopeRead, ScopeWrite}, ExpiresAt: &expSoon,
+		}
+		store := &reauthBatchedStore{
+			db:        db,
+			onAcquire: func() { clockNow = afterWait },
+		}
+		id := auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{ScopeRead, ScopeWrite}}
+		reader := &BuildLogReader{
+			store:       store,
+			tenantID:    "tnt_1",
+			buildID:     "cib_1",
+			identity:    id,
+			hasIdentity: true,
+			now:         func() time.Time { return clockNow },
+		}
+		ctx := tenant.With(auth.WithIdentity(context.Background(), id), tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin})
+
+		_, err := reader.Read(ctx, 0, 10)
+		require.ErrorContains(t, err, "stream API token is no longer active")
+		c := db.snapshotCounters()
+		require.NotContains(t, c.queries, "ListImageBuildLogs")
+	})
+
+	t.Run("BuildLogReader Read rejects API token expiring during phase 1 batch execution", func(t *testing.T) {
+		clockNow := t0
+		db := newReauthFakeDB(t0)
+		db.memberships["tnt_1:usr_1"] = sqlc.Membership{TenantID: "tnt_1", UserID: "usr_1", Role: authz.TenantAdmin, Status: "active"}
+		db.tokens["tok_1"] = reauthTokenRecord{
+			ID: "tok_1", UserID: "usr_1", Scopes: []string{ScopeRead, ScopeWrite}, ExpiresAt: &expSoon,
+		}
+		store := &reauthBatchedStore{
+			db:          db,
+			onSendBatch: func() { clockNow = afterWait },
+		}
+		id := auth.Identity{UserID: "usr_1", TokenID: "tok_1", Scopes: []string{ScopeRead, ScopeWrite}}
+		reader := &BuildLogReader{
+			store:       store,
+			tenantID:    "tnt_1",
+			buildID:     "cib_1",
+			identity:    id,
+			hasIdentity: true,
+			now:         func() time.Time { return clockNow },
+		}
+		ctx := tenant.With(auth.WithIdentity(context.Background(), id), tenant.Scope{TenantID: "tnt_1", Role: authz.TenantAdmin})
+
+		_, err := reader.Read(ctx, 0, 10)
+		require.ErrorContains(t, err, "stream API token is no longer active")
+		c := db.snapshotCounters()
+		require.NotContains(t, c.queries, "ListImageBuildLogs")
+	})
+}
+
 func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 	now := time.Now()
 
-	t.Run("tenant admin session uses 6 SQL queries in 3 RTTs with zero GetUser and zero ListProjectRolesOfUser", func(t *testing.T) {
+	t.Run("tenant admin session uses 6 SQL queries in 3 query RTTs (6 total logical RTTs)", func(t *testing.T) {
 		db := newReauthFakeDB(now)
 		db.memberships["tnt_1:usr_1"] = sqlc.Membership{TenantID: "tnt_1", UserID: "usr_1", Role: authz.TenantAdmin, Status: "active"}
 
@@ -947,7 +1235,7 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 		require.Equal(t, domain.BuildBuilding, page.Status)
 		require.False(t, page.Complete)
 
-		queries, rtts, batches, _ := db.snapshotCounters()
+		c := db.snapshotCounters()
 		require.Equal(t, []string{
 			"GetActiveSessionUser",
 			"GetCustomImageBuild",
@@ -955,13 +1243,14 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 			"GetTenant",
 			"GetMembership",
 			"ListImageBuildLogs",
-		}, queries)
-		require.Equal(t, 6, len(queries))
-		require.Equal(t, 3, rtts, "Phase 1 batch + Phase 2 batch + ListImageBuildLogs = 3 RTTs")
-		require.Equal(t, 2, batches)
+		}, c.queries)
+		require.Equal(t, 6, len(c.queries))
+		require.Equal(t, 3, c.queryRTTs, "Phase 1 batch + Phase 2 batch + ListImageBuildLogs = 3 business query RTTs")
+		require.Equal(t, 6, c.totalRTTs, "3 business query RTTs + 3 WithScopeTx control RTTs = 6 total logical RTTs")
+		require.Equal(t, 2, c.batches)
 	})
 
-	t.Run("super admin session uses 5 SQL queries in 3 RTTs", func(t *testing.T) {
+	t.Run("super admin session uses 5 SQL queries in 3 query RTTs (6 total logical RTTs)", func(t *testing.T) {
 		db := newReauthFakeDB(now)
 		u := db.users["usr_1"]
 		u.IsSuperAdmin = true
@@ -976,20 +1265,21 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Items, 2)
 
-		queries, rtts, batches, _ := db.snapshotCounters()
+		c := db.snapshotCounters()
 		require.Equal(t, []string{
 			"GetActiveSessionUser",
 			"GetCustomImageBuild",
 			"GetCustomImage",
 			"GetTenant",
 			"ListImageBuildLogs",
-		}, queries)
-		require.Equal(t, 5, len(queries))
-		require.Equal(t, 3, rtts)
-		require.Equal(t, 2, batches)
+		}, c.queries)
+		require.Equal(t, 5, len(c.queries))
+		require.Equal(t, 3, c.queryRTTs)
+		require.Equal(t, 6, c.totalRTTs)
+		require.Equal(t, 2, c.batches)
 	})
 
-	t.Run("project admin session queries ListProjectRolesOfUser once and zero GetUser (7 SQL queries, 3 RTTs)", func(t *testing.T) {
+	t.Run("project admin session queries ListProjectRolesOfUser once and zero GetUser (7 SQL queries, 3 query RTTs)", func(t *testing.T) {
 		db := newReauthFakeDB(now)
 		id := auth.Identity{UserID: "usr_1", SessionID: "ses_1"}
 		reader := &BuildLogReader{store: &reauthBatchedStore{db: db}, tenantID: "tnt_1", buildID: "cib_1", identity: id, hasIdentity: true}
@@ -999,7 +1289,7 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Items, 2)
 
-		queries, rtts, batches, _ := db.snapshotCounters()
+		c := db.snapshotCounters()
 		require.Equal(t, []string{
 			"ListProjectRolesOfUser",
 			"GetActiveSessionUser",
@@ -1008,14 +1298,15 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 			"GetTenant",
 			"GetMembership",
 			"ListImageBuildLogs",
-		}, queries)
-		require.Equal(t, 1, countString(queries, "ListProjectRolesOfUser"), "must not query ListProjectRolesOfUser twice")
-		require.NotContains(t, queries, "GetUser", "must reuse user loaded by GetActiveSessionUser")
-		require.Equal(t, 3, rtts)
-		require.Equal(t, 2, batches)
+		}, c.queries)
+		require.Equal(t, 1, countString(c.queries, "ListProjectRolesOfUser"), "must not query ListProjectRolesOfUser twice")
+		require.NotContains(t, c.queries, "GetUser", "must reuse user loaded by GetActiveSessionUser")
+		require.Equal(t, 3, c.queryRTTs)
+		require.Equal(t, 6, c.totalRTTs)
+		require.Equal(t, 2, c.batches)
 	})
 
-	t.Run("tenant admin API token uses point token lookup, single GetUser, and 3 RTTs (7 SQL queries)", func(t *testing.T) {
+	t.Run("tenant admin API token uses point token lookup, single GetUser, and 3 query RTTs (7 SQL queries)", func(t *testing.T) {
 		db := newReauthFakeDB(now)
 		db.memberships["tnt_1:usr_1"] = sqlc.Membership{TenantID: "tnt_1", UserID: "usr_1", Role: authz.TenantAdmin, Status: "active"}
 
@@ -1027,7 +1318,7 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, page.Items, 2)
 
-		queries, rtts, _, scanned := db.snapshotCounters()
+		c := db.snapshotCounters()
 		require.Equal(t, []string{
 			"GetUser",
 			"GetActiveApiTokenByID",
@@ -1036,11 +1327,12 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 			"GetTenant",
 			"GetMembership",
 			"ListImageBuildLogs",
-		}, queries)
-		require.Equal(t, 1, countString(queries, "GetUser"))
-		require.NotContains(t, queries, "ListUserApiTokens")
-		require.Equal(t, 3, rtts)
-		require.Equal(t, 1, scanned)
+		}, c.queries)
+		require.Equal(t, 1, countString(c.queries, "GetUser"))
+		require.NotContains(t, c.queries, "ListUserApiTokens")
+		require.Equal(t, 3, c.queryRTTs)
+		require.Equal(t, 6, c.totalRTTs)
+		require.Equal(t, 1, c.tokenRowsScanned)
 	})
 
 	t.Run("demoted tenant admin mid-stream falls back to live ListProjectRolesOfUser and denies when not project admin", func(t *testing.T) {
@@ -1057,9 +1349,9 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 		require.Equal(t, errs.CodeNotFound, errs.From(err).Code)
 		require.Equal(t, "custom image build", errs.From(err).Details["resource"])
 
-		queries, _, _, _ := db.snapshotCounters()
-		require.Contains(t, queries, "ListProjectRolesOfUser", "demoted admin must check live project roles")
-		require.NotContains(t, queries, "ListImageBuildLogs", "unauthorized read must never fetch log chunks")
+		c := db.snapshotCounters()
+		require.Contains(t, c.queries, "ListProjectRolesOfUser", "demoted admin must check live project roles")
+		require.NotContains(t, c.queries, "ListImageBuildLogs", "unauthorized read must never fetch log chunks")
 	})
 
 	t.Run("demoted tenant admin who retains project_admin on image project still allowed", func(t *testing.T) {
@@ -1089,9 +1381,9 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 		_, err := reader.Read(ctx, 0, 10)
 		require.ErrorContains(t, err, "stream API token is no longer active")
 
-		queries, _, _, _ := db.snapshotCounters()
-		require.NotContains(t, queries, "GetCustomImage")
-		require.NotContains(t, queries, "ListImageBuildLogs")
+		c := db.snapshotCounters()
+		require.NotContains(t, c.queries, "GetCustomImage")
+		require.NotContains(t, c.queries, "ListImageBuildLogs")
 	})
 
 	t.Run("batched GetCustomImage NotFound remaps to custom image build and preserves DB errors", func(t *testing.T) {
@@ -1132,9 +1424,9 @@ func TestBuildLogReaderReadSQLCountAndAuthSemantics(t *testing.T) {
 
 		_, err := reader.Read(ctx, 0, 10)
 		require.Equal(t, errs.CodeNotFound, errs.From(err).Code)
-		queries, rtts, _, _ := db.snapshotCounters()
-		require.Empty(t, queries)
-		require.Zero(t, rtts)
+		c := db.snapshotCounters()
+		require.Empty(t, c.queries)
+		require.Zero(t, c.totalRTTs)
 	})
 }
 
@@ -1250,6 +1542,15 @@ func legacyBuildLogReaderRead(ctx context.Context, st Store, tenantID, buildID s
 	})
 }
 
+func reportReauthBenchMetrics(b *testing.B, db *reauthFakeDB) {
+	b.Helper()
+	c := db.snapshotCounters()
+	b.ReportMetric(float64(len(c.queries))/float64(b.N), "sql_queries/op")
+	b.ReportMetric(float64(c.queryRTTs)/float64(b.N), "business_query_rtts/op")
+	b.ReportMetric(float64(c.totalRTTs)/float64(b.N), "total_logical_rtts/op")
+	b.ReportMetric(float64(c.tokenRowsScanned)/float64(b.N), "token_rows_scanned/op")
+}
+
 func BenchmarkReauth_APITokenLookup(b *testing.B) {
 	now := time.Unix(1_800_000_000, 0).UTC()
 	future := now.Add(time.Hour)
@@ -1272,10 +1573,7 @@ func BenchmarkReauth_APITokenLookup(b *testing.B) {
 				b.Fatal(err)
 			}
 		}
-		queries, rtts, _, scanned := db.snapshotCounters()
-		b.ReportMetric(float64(len(queries))/float64(b.N), "sql_queries/op")
-		b.ReportMetric(float64(rtts)/float64(b.N), "db_rtts/op")
-		b.ReportMetric(float64(scanned)/float64(b.N), "token_rows_scanned/op")
+		reportReauthBenchMetrics(b, db)
 	})
 
 	b.Run("After_GetActiveApiTokenByID_PointQuery", func(b *testing.B) {
@@ -1287,10 +1585,7 @@ func BenchmarkReauth_APITokenLookup(b *testing.B) {
 				b.Fatal(err)
 			}
 		}
-		queries, rtts, _, scanned := db.snapshotCounters()
-		b.ReportMetric(float64(len(queries))/float64(b.N), "sql_queries/op")
-		b.ReportMetric(float64(rtts)/float64(b.N), "db_rtts/op")
-		b.ReportMetric(float64(scanned)/float64(b.N), "token_rows_scanned/op")
+		reportReauthBenchMetrics(b, db)
 	})
 }
 
@@ -1320,10 +1615,7 @@ func BenchmarkReauth_EventStreamRefreshAuthorization_500usRTT(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			queries, rtts, _, scanned := db.snapshotCounters()
-			b.ReportMetric(float64(len(queries))/float64(b.N), "sql_queries/op")
-			b.ReportMetric(float64(rtts)/float64(b.N), "db_rtts/op")
-			b.ReportMetric(float64(scanned)/float64(b.N), "token_rows_scanned/op")
+			reportReauthBenchMetrics(b, db)
 		})
 
 		b.Run("After_"+mode.name, func(b *testing.B) {
@@ -1353,10 +1645,7 @@ func BenchmarkReauth_EventStreamRefreshAuthorization_500usRTT(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			queries, rtts, _, scanned := db.snapshotCounters()
-			b.ReportMetric(float64(len(queries))/float64(b.N), "sql_queries/op")
-			b.ReportMetric(float64(rtts)/float64(b.N), "db_rtts/op")
-			b.ReportMetric(float64(scanned)/float64(b.N), "token_rows_scanned/op")
+			reportReauthBenchMetrics(b, db)
 		})
 	}
 }
@@ -1396,10 +1685,7 @@ func BenchmarkReauth_BuildLogReaderRead_500usRTT(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			queries, rtts, _, scanned := db.snapshotCounters()
-			b.ReportMetric(float64(len(queries))/float64(b.N), "sql_queries/op")
-			b.ReportMetric(float64(rtts)/float64(b.N), "db_rtts/op")
-			b.ReportMetric(float64(scanned)/float64(b.N), "token_rows_scanned/op")
+			reportReauthBenchMetrics(b, db)
 		})
 
 		b.Run("After_"+mode.name, func(b *testing.B) {
@@ -1417,10 +1703,7 @@ func BenchmarkReauth_BuildLogReaderRead_500usRTT(b *testing.B) {
 					b.Fatal(err)
 				}
 			}
-			queries, rtts, _, scanned := db.snapshotCounters()
-			b.ReportMetric(float64(len(queries))/float64(b.N), "sql_queries/op")
-			b.ReportMetric(float64(rtts)/float64(b.N), "db_rtts/op")
-			b.ReportMetric(float64(scanned)/float64(b.N), "token_rows_scanned/op")
+			reportReauthBenchMetrics(b, db)
 		})
 	}
 }

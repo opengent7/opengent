@@ -313,7 +313,8 @@ func checkRouteIdentity(ctx context.Context, q *sqlc.Queries, identity InstanceR
 	if err != nil {
 		return err
 	}
-	if token.ID != identity.APITokenID || !slices.Equal(token.Scopes, identity.APITokenScopes) {
+	if token.ID != identity.APITokenID || !slices.Equal(token.Scopes, identity.APITokenScopes) ||
+		(token.ExpiresAt.Valid && !token.ExpiresAt.Time.After(now)) {
 		return errInvalidSession
 	}
 	return nil
