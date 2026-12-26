@@ -170,7 +170,97 @@ func lockQuotaUpdate(ctx context.Context, q *sqlc.Queries, tenantID string, desi
 }
 
 func (s *QuotaService) Tenant(ctx context.Context) (*TenantQuota, error) {
-	return s.tenantQuota(ctx, nil)
+	sc, _, err := tenantAuth(ctx, authz.QuotaManage)
+	if err != nil {
+		return nil, err
+	}
+	sc.ReadOnly = true
+	sc.RepeatableRead = true
+
+	monthStart := domain.QuotaMonthStart(s.clock.Now())
+	countedStates := QuotaCountedStates()
+	runningStates := domain.RunningStates()
+
+	var (
+		view         *TenantView
+		admin        domain.Limits
+		instUsage    sqlc.InstanceUsageRow
+		snapUsage    sqlc.SnapshotUsageRow
+		customImages int64
+		storageBytes int64
+		buildSeconds int64
+	)
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			row, err := q.GetTenantWithPlan(ctx, sc.TenantID)
+			if err != nil {
+				return fmt.Errorf("load tenant %s: %w", sc.TenantID, err)
+			}
+			view, err = newTenantView(row.Tenant, row.Plan)
+			if err != nil {
+				return err
+			}
+			admin, err = domain.ParseLimits(view.row.MemberQuotaDefaults)
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			instUsage, err = q.InstanceUsage(ctx, sqlc.InstanceUsageParams{
+				TenantID: sc.TenantID, ProjectID: "", OwnerID: "",
+				CountedStates: countedStates, RunningStates: runningStates,
+			})
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			snapUsage, err = q.SnapshotUsage(ctx, sqlc.SnapshotUsageParams{
+				TenantID: sc.TenantID, ProjectID: "", OwnerID: "",
+			})
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			customImages, err = q.CountCustomImages(ctx, sc.TenantID)
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			storageBytes, err = q.TenantImageStorageBytes(ctx, sc.TenantID)
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			buildSeconds, err = q.TenantImageBuildSeconds(ctx, sqlc.TenantImageBuildSecondsParams{
+				TenantID: sc.TenantID, Since: ts(monthStart),
+			})
+			return err
+		},
+	); err != nil {
+		return nil, fmt.Errorf("quota: %w", err)
+	}
+
+	images := TenantImageQuota{
+		CustomImages:      customImages,
+		CustomImagesLimit: view.Quotas.CustomImages,
+		StorageBytes:      storageBytes,
+		StorageLimitGiB:   view.Quotas.ImageStorageGiB,
+		BuildSeconds:      buildSeconds,
+		BuildMinutesLimit: view.Quotas.ImageBuildMinutes,
+		BuildPeriodStart:  monthStart,
+	}
+	usage := domain.ScopeUsage{
+		Instances:   instUsage.TenantInstances,
+		Running:     instUsage.TenantRunning,
+		CPUMillis:   instUsage.TenantCpuMillis,
+		MemoryBytes: instUsage.TenantMemoryBytes,
+		DiskBytes:   instUsage.TenantDiskBytes + snapUsage.TenantBytes,
+	}
+	return &TenantQuota{
+		Tenant:              ScopeQuota{Limits: view.Quotas.TenantLimits(), Usage: usage, CustomImages: images.CustomImages},
+		MemberDefaults:      view.Quotas.MemberDefaults().Overlay(admin),
+		AdminMemberDefaults: admin,
+		Images:              images,
+	}, nil
 }
 
 func (s *QuotaService) tenantQuota(ctx context.Context, update *domain.Limits) (*TenantQuota, error) {
