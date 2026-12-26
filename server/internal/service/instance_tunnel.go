@@ -288,16 +288,15 @@ func (s *InstanceTunnelService) InstanceReady(ctx context.Context, instanceID st
 }
 
 func (s *InstanceTunnelService) InstanceMessage(ctx context.Context, instanceID string, msg *tunnelv1.AgentMessage) error {
-	if msg.GetHeartbeat() == nil {
-		s.logger.DebugContext(ctx, "instance tunnel message", "instance_id", instanceID, "type", fmt.Sprintf("%T", msg.GetPayload()))
+	if msg.GetHeartbeat() != nil {
+		// external: tunnel agents emit Heartbeat every 15s; InstanceTunnelService
+		// implements tunnel.InstanceSessionValidator, so Hub.watchInstance continuously
+		// validates instance state, tunnel_cert_serial, and the Redis owner lease at
+		// <= 2s cadence while synchronous fences guard non-heartbeat inbound/outbound
+		// messages and streams.
 		return nil
 	}
-	if _, err := s.identity(ctx, instanceID); err != nil {
-		if errors.Is(err, errInstanceTunnelClosed) {
-			return fmt.Errorf("%w: %w", tunnel.ErrNodeRemoved, err)
-		}
-		return err
-	}
+	s.logger.DebugContext(ctx, "instance tunnel message", "instance_id", instanceID, "type", fmt.Sprintf("%T", msg.GetPayload()))
 	return nil
 }
 
