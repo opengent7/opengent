@@ -30,28 +30,42 @@ import (
 const idempotencyWindow = 24 * time.Hour
 
 type InstanceService struct {
-	store           Store
-	audit           *audit.Recorder
-	clock           clock.Clock
-	queue           *lifecycle.Queue
-	conn            ConnectOptions
-	snapshots       bool
-	sessionPolicy   domain.SessionRestartPolicy
-	sandboxWakeKind func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)
-	sandboxCaps     SandboxCapabilities
-	buildEnabled    bool
-	enqueueBuild    func(context.Context) error
-	agentPackages   *AgentPackageDelivery
+	store                Store
+	audit                *audit.Recorder
+	clock                clock.Clock
+	queue                *lifecycle.Queue
+	conn                 ConnectOptions
+	snapshots            bool
+	sessionPolicy        domain.SessionRestartPolicy
+	sandboxWakeKind      func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)
+	sandboxWakeKindBatch SandboxWakeKindBatch
+	sandboxCaps          SandboxCapabilities
+	sandboxCapsBatch     SandboxCapabilitiesBatch
+	buildEnabled         bool
+	enqueueBuild         func(context.Context) error
+	agentPackages        *AgentPackageDelivery
 }
 
 type SandboxCapabilities func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (caps provider.Capabilities, ok bool, err error)
+
+type SandboxCapabilitiesBatch func(ctx context.Context, q *sqlc.Queries, tenantID string, targetIDs []string) (map[string]provider.Capabilities, error)
+
+type SandboxWakeKindBatch func(ctx context.Context, q *sqlc.Queries, tenantID string, targetIDs []string) (map[string]string, error)
 
 func (s *InstanceService) SetSandboxWakeKind(fn func(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (string, error)) {
 	s.sandboxWakeKind = fn
 }
 
+func (s *InstanceService) SetSandboxWakeKindBatch(fn SandboxWakeKindBatch) {
+	s.sandboxWakeKindBatch = fn
+}
+
 func (s *InstanceService) SetSandboxCapabilities(fn SandboxCapabilities) {
 	s.sandboxCaps = fn
+}
+
+func (s *InstanceService) SetSandboxCapabilitiesBatch(fn SandboxCapabilitiesBatch) {
+	s.sandboxCapsBatch = fn
 }
 
 func (s *InstanceService) targetRunsCustomImages(ctx context.Context, q *sqlc.Queries, tenantID, targetID, targetType string) (bool, error) {
@@ -148,22 +162,34 @@ func (s *InstanceService) Stats(ctx context.Context) (*InstanceStats, error) {
 	return out, nil
 }
 
-func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize int, pageToken string) (*InstancePage, error) {
+type InstanceListSnapshot struct {
+	Page  *InstancePage
+	Gate  EnvironmentGate
+	Times map[string]InstanceTimes
+}
+
+type InstanceGetSnapshot struct {
+	Instance InstanceView
+	Gate     EnvironmentGate
+	Times    map[string]InstanceTimes
+}
+
+func (s *InstanceService) prepareListArgs(ctx context.Context, f InstanceFilter, pageSize int, pageToken string) (store.Scope, authz.Principal, int, sqlc.ListInstancesPageParams, error) {
 	scope, projectID := f.Scope, f.ProjectID
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return nil, err
+		return store.Scope{}, authz.Principal{}, 0, sqlc.ListInstancesPageParams{}, err
 	}
 	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
-		return nil, err
+		return store.Scope{}, authz.Principal{}, 0, sqlc.ListInstancesPageParams{}, err
 	}
 	cur, err := pagination.Decode(pageToken)
 	if err != nil {
-		return nil, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
+		return store.Scope{}, authz.Principal{}, 0, sqlc.ListInstancesPageParams{}, errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
 	}
 	afterAt, afterID, err := cursorArgs(cur)
 	if err != nil {
-		return nil, err
+		return store.Scope{}, authz.Principal{}, 0, sqlc.ListInstancesPageParams{}, err
 	}
 	size := pagination.PageSize(pageSize)
 	arg := sqlc.ListInstancesPageParams{
@@ -178,7 +204,7 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 			arg.AdminUserID = text(p.UserID)
 		}
 	default:
-		return nil, invalidArgument("scope", errors.New("scope must be mine or tenant"))
+		return store.Scope{}, authz.Principal{}, 0, sqlc.ListInstancesPageParams{}, invalidArgument("scope", errors.New("scope must be mine or tenant"))
 	}
 	if projectID != "" {
 		arg.ProjectID = text(projectID)
@@ -188,7 +214,7 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 	}
 	for _, st := range f.States {
 		if !slices.Contains(domain.AllInstanceStates, domain.InstanceState(st)) {
-			return nil, invalidArgument("state", fmt.Errorf("unknown state %q", st))
+			return store.Scope{}, authz.Principal{}, 0, sqlc.ListInstancesPageParams{}, invalidArgument("state", fmt.Errorf("unknown state %q", st))
 		}
 	}
 	if len(f.States) > 0 {
@@ -197,35 +223,35 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 	arg.TargetID = optText(f.TargetID)
 	arg.CustomImageID = optText(f.CustomImageID)
 	arg.Q = optText(likeEscape(f.Query))
-	var rows []sqlc.AgentInstance
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
-				return err
-			}
+	return store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, p, size, arg, nil
+}
+
+func (s *InstanceService) listRowsInTx(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal, f InstanceFilter, arg sqlc.ListInstancesPageParams) ([]sqlc.AgentInstance, error) {
+	if f.ProjectID != "" {
+		if err := projectVisible(ctx, q, tenantID, f.ProjectID, p); err != nil {
+			return nil, err
 		}
-		if f.CustomImageID != "" {
-			img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: f.CustomImageID})
-			if err != nil {
-				if errors.Is(err, pgx.ErrNoRows) {
-					return errs.NotFound("custom image")
-				}
-				return err
-			}
-			imgAccess, err := newImageAccess(ctx, q, sc.TenantID, p)
-			if err != nil {
-				return err
-			}
-			if !imgAccess.visible(img) {
-				return errs.NotFound("custom image")
-			}
-		}
-		rows, err = q.ListInstancesPage(ctx, arg)
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list instances in %s: %w", sc.TenantID, err)
 	}
+	if f.CustomImageID != "" {
+		img, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: tenantID, ID: f.CustomImageID})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, errs.NotFound("custom image")
+			}
+			return nil, err
+		}
+		imgAccess, err := newImageAccess(ctx, q, tenantID, p)
+		if err != nil {
+			return nil, err
+		}
+		if !imgAccess.visible(img) {
+			return nil, errs.NotFound("custom image")
+		}
+	}
+	return q.ListInstancesPage(ctx, arg)
+}
+
+func buildInstancePage(rows []sqlc.AgentInstance, size int) (*InstancePage, []sqlc.AgentInstance) {
 	page := &InstancePage{}
 	if len(rows) > size {
 		rows = rows[:size]
@@ -235,7 +261,67 @@ func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize i
 		})
 	}
 	page.Items = newInstanceViews(rows)
+	return page, rows
+}
+
+func (s *InstanceService) List(ctx context.Context, f InstanceFilter, pageSize int, pageToken string) (*InstancePage, error) {
+	sc, p, size, arg, err := s.prepareListArgs(ctx, f, pageSize, pageToken)
+	if err != nil {
+		return nil, err
+	}
+	sc.ReadOnly = true
+	var rows []sqlc.AgentInstance
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = s.listRowsInTx(ctx, q, sc.TenantID, p, f, arg)
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list instances in %s: %w", sc.TenantID, err)
+	}
+	page, _ := buildInstancePage(rows, size)
 	return page, nil
+}
+
+func (s *InstanceService) ListSnapshot(ctx context.Context, f InstanceFilter, pageSize int, pageToken string) (*InstanceListSnapshot, error) {
+	sc, p, size, arg, err := s.prepareListArgs(ctx, f, pageSize, pageToken)
+	if err != nil {
+		return nil, err
+	}
+	sc.ReadOnly = true
+	sc.RepeatableRead = true
+	var (
+		page  *InstancePage
+		gate  EnvironmentGate
+		times map[string]InstanceTimes
+	)
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+		rows, err := s.listRowsInTx(ctx, q, sc.TenantID, p, f, arg)
+		if err != nil {
+			return fmt.Errorf("list instances in %s: %w", sc.TenantID, err)
+		}
+		page, rows = buildInstancePage(rows, size)
+		if len(rows) == 0 {
+			times = map[string]InstanceTimes{}
+			return nil
+		}
+		if gate, err = s.environmentGateInTx(ctx, q); err != nil {
+			return err
+		}
+		var need bool
+		times, need = s.sessionLifecycleTimes(rows)
+		if !need {
+			return nil
+		}
+		if err := s.lifecycleTimesInTx(ctx, q, sc.TenantID, rows, times); err != nil {
+			return fmt.Errorf("lifecycle times: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &InstanceListSnapshot{Page: page, Gate: gate, Times: times}, nil
 }
 
 func instanceAccess(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, p authz.Principal) (bool, error) {
@@ -254,7 +340,7 @@ func (s *InstanceService) Get(ctx context.Context, instanceID string) (InstanceV
 		return InstanceView{}, err
 	}
 	var out sqlc.AgentInstance
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.NotFound("instance")
@@ -272,6 +358,48 @@ func (s *InstanceService) Get(ctx context.Context, instanceID string) (InstanceV
 		return InstanceView{}, fmt.Errorf("get instance %s: %w", instanceID, err)
 	}
 	return newInstanceView(out), nil
+}
+
+func (s *InstanceService) GetSnapshot(ctx context.Context, instanceID string) (*InstanceGetSnapshot, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var (
+		out   sqlc.AgentInstance
+		gate  EnvironmentGate
+		times map[string]InstanceTimes
+	)
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}, func(q *sqlc.Queries) error {
+		inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("get instance %s: %w", instanceID, errs.NotFound("instance"))
+		}
+		if err != nil {
+			return fmt.Errorf("get instance %s: %w", instanceID, err)
+		}
+		if _, err := instanceAccess(ctx, q, inst, p); err != nil {
+			return fmt.Errorf("get instance %s: %w", instanceID, err)
+		}
+		out = inst
+		if gate, err = s.environmentGateInTx(ctx, q); err != nil {
+			return err
+		}
+		insts := []sqlc.AgentInstance{inst}
+		var need bool
+		times, need = s.sessionLifecycleTimes(insts)
+		if !need {
+			return nil
+		}
+		if err := s.lifecycleTimesInTx(ctx, q, sc.TenantID, insts, times); err != nil {
+			return fmt.Errorf("lifecycle times: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &InstanceGetSnapshot{Instance: newInstanceView(out), Gate: gate, Times: times}, nil
 }
 
 func (s *InstanceService) CancelOperation(ctx context.Context, operationID string) (OperationView, error) {
@@ -1091,37 +1219,43 @@ func wakeEstimate(samplesUs []int64) *int {
 
 type wakeGroupKey struct{ targetID, kind string }
 
+func lifecycleRelevant(inst sqlc.AgentInstance) bool {
+	switch domain.InstanceState(inst.State) {
+	case domain.StateRunning:
+		return true
+	case domain.StateHibernated, domain.StateStopped:
+		return !inst.Pinned
+	}
+	return false
+}
+
+func (s *InstanceService) instancePlacedForCaps(inst sqlc.AgentInstance) bool {
+	return s.sandboxCaps != nil && inst.TargetID.Valid && domain.InstanceState(inst.State) != domain.StatePurged
+}
+
+func wakeEstimable(inst sqlc.AgentInstance) bool {
+	st := domain.InstanceState(inst.State)
+	return inst.TargetID.Valid && (st == domain.StateHibernated || st == domain.StateWaking)
+}
+
+func (s *InstanceService) sessionLifecycleTimes(insts []sqlc.AgentInstance) (map[string]InstanceTimes, bool) {
+	out := map[string]InstanceTimes{}
+	need := false
+	for _, inst := range insts {
+		if d, p, f := SessionTimes(inst, s.sessionPolicy); d != nil {
+			out[inst.ID] = InstanceTimes{SessionDeadline: d, PlannedRestart: p, ForcedRestart: f}
+		}
+		need = need || lifecycleRelevant(inst) || s.instancePlacedForCaps(inst) || wakeEstimable(inst)
+	}
+	return out, need
+}
+
 func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceView) (map[string]InstanceTimes, error) {
 	insts := make([]sqlc.AgentInstance, 0, len(views))
 	for _, v := range views {
 		insts = append(insts, v.row)
 	}
-	out := map[string]InstanceTimes{}
-	for _, inst := range insts {
-		if d, p, f := SessionTimes(inst, s.sessionPolicy); d != nil {
-			out[inst.ID] = InstanceTimes{SessionDeadline: d, PlannedRestart: p, ForcedRestart: f}
-		}
-	}
-	relevant := func(inst sqlc.AgentInstance) bool {
-		switch domain.InstanceState(inst.State) {
-		case domain.StateRunning:
-			return true
-		case domain.StateHibernated, domain.StateStopped:
-			return !inst.Pinned
-		}
-		return false
-	}
-	placed := func(inst sqlc.AgentInstance) bool {
-		return s.sandboxCaps != nil && inst.TargetID.Valid && domain.InstanceState(inst.State) != domain.StatePurged
-	}
-	estimable := func(inst sqlc.AgentInstance) bool {
-		st := domain.InstanceState(inst.State)
-		return inst.TargetID.Valid && (st == domain.StateHibernated || st == domain.StateWaking)
-	}
-	need := false
-	for _, inst := range insts {
-		need = need || relevant(inst) || placed(inst) || estimable(inst)
-	}
+	out, need := s.sessionLifecycleTimes(insts)
 	if !need {
 		return out, nil
 	}
@@ -1129,61 +1263,8 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceVi
 	if err != nil {
 		return nil, err
 	}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		classIDs := map[string]string{}
-		wakes := map[string]string{}
-		upgradeApply := ""
-		for _, inst := range insts {
-			if placed(inst) {
-				wake, ok := wakes[inst.TargetID.String]
-				if !ok {
-					caps, sandboxTarget, err := s.sandboxCaps(ctx, q, inst.TenantID, inst.TargetID.String)
-					if err != nil {
-						return err
-					}
-					if sandboxTarget {
-						wake = domain.SandboxWake(caps)
-					}
-					wakes[inst.TargetID.String] = wake
-				}
-				if wake != "" {
-					if upgradeApply == "" {
-						apply, err := tenantSandboxUpgradeApply(ctx, q, inst.TenantID)
-						if err != nil {
-							return err
-						}
-						upgradeApply = apply
-					}
-					t := out[inst.ID]
-					t.SandboxWake, t.SandboxUpgradeApply = wake, upgradeApply
-					if sandboxImageOf(inst).UpgradePending() {
-						t.SandboxUpgrade = &SandboxUpgradeView{Apply: upgradeApply, SandboxRuntimeVersionID: inst.SandboxRuntimeVersionID.String}
-					}
-					out[inst.ID] = t
-				}
-			}
-			if !relevant(inst) {
-				continue
-			}
-			classID, ok := classIDs[inst.InstanceClass]
-			if !ok {
-				c, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{TenantID: inst.TenantID, Key: inst.InstanceClass})
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return err
-				}
-				classID, classIDs[inst.InstanceClass] = c.ID, c.ID
-			}
-			policy, err := effectiveLifecycle(ctx, q, inst.TenantID, PolicyRef{
-				ProjectID: inst.ProjectID, InstanceID: inst.ID, TargetID: inst.TargetID.String, ClassID: classID,
-			})
-			if err != nil {
-				return err
-			}
-			t := out[inst.ID]
-			t.Hibernate, t.Reclaim = HibernateAt(inst, policy), ReclaimAt(inst, policy)
-			out[inst.ID] = t
-		}
-		return s.wakeEstimates(ctx, q, sc.TenantID, insts, wakes, estimable, out)
+	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		return s.lifecycleTimesInTx(ctx, q, sc.TenantID, insts, out)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("lifecycle times: %w", err)
@@ -1191,15 +1272,125 @@ func (s *InstanceService) LifecycleTimes(ctx context.Context, views []InstanceVi
 	return out, nil
 }
 
+func (s *InstanceService) lifecycleTimesInTx(ctx context.Context, q *sqlc.Queries, tenantID string, insts []sqlc.AgentInstance, out map[string]InstanceTimes) error {
+	wakes := map[string]string{}
+	if s.sandboxCapsBatch != nil && len(insts) > 1 {
+		placedTargets := make([]string, 0, len(insts))
+		seenTarget := map[string]struct{}{}
+		for _, inst := range insts {
+			if !s.instancePlacedForCaps(inst) {
+				continue
+			}
+			tid := inst.TargetID.String
+			if _, ok := seenTarget[tid]; ok {
+				continue
+			}
+			seenTarget[tid] = struct{}{}
+			placedTargets = append(placedTargets, tid)
+		}
+		if len(placedTargets) > 1 {
+			capsByTarget, err := s.sandboxCapsBatch(ctx, q, tenantID, placedTargets)
+			if err != nil {
+				return err
+			}
+			for _, tid := range placedTargets {
+				if caps, ok := capsByTarget[tid]; ok {
+					wakes[tid] = domain.SandboxWake(caps)
+				} else {
+					wakes[tid] = ""
+				}
+			}
+		}
+	}
+
+	relevantCount := 0
+	for _, inst := range insts {
+		if lifecycleRelevant(inst) {
+			relevantCount++
+		}
+	}
+	var resolver *tenantLifecycleResolver
+	if relevantCount > 1 {
+		var err error
+		if resolver, err = loadTenantLifecycleResolver(ctx, q, tenantID); err != nil {
+			return err
+		}
+	}
+
+	upgradeApply := ""
+	for _, inst := range insts {
+		if s.instancePlacedForCaps(inst) {
+			wake, ok := wakes[inst.TargetID.String]
+			if !ok {
+				caps, sandboxTarget, err := s.sandboxCaps(ctx, q, inst.TenantID, inst.TargetID.String)
+				if err != nil {
+					return err
+				}
+				if sandboxTarget {
+					wake = domain.SandboxWake(caps)
+				}
+				wakes[inst.TargetID.String] = wake
+			}
+			if wake != "" {
+				if upgradeApply == "" {
+					apply, err := tenantSandboxUpgradeApply(ctx, q, inst.TenantID)
+					if err != nil {
+						return err
+					}
+					upgradeApply = apply
+				}
+				t := out[inst.ID]
+				t.SandboxWake, t.SandboxUpgradeApply = wake, upgradeApply
+				if sandboxImageOf(inst).UpgradePending() {
+					t.SandboxUpgrade = &SandboxUpgradeView{Apply: upgradeApply, SandboxRuntimeVersionID: inst.SandboxRuntimeVersionID.String}
+				}
+				out[inst.ID] = t
+			}
+		}
+		if !lifecycleRelevant(inst) {
+			continue
+		}
+		var (
+			policy domain.Lifecycle
+			err    error
+		)
+		if resolver != nil {
+			policy, err = resolver.forInstance(inst)
+			if err != nil {
+				return err
+			}
+		} else {
+			policy, err = instanceLifecycle(ctx, q, inst)
+			if err != nil {
+				return err
+			}
+		}
+		t := out[inst.ID]
+		t.Hibernate, t.Reclaim = HibernateAt(inst, policy), ReclaimAt(inst, policy)
+		out[inst.ID] = t
+	}
+	return s.wakeEstimates(ctx, q, tenantID, insts, wakes, wakeEstimable, out)
+}
+
 func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, tenantID string, insts []sqlc.AgentInstance,
 	wakes map[string]string, estimable func(sqlc.AgentInstance) bool, out map[string]InstanceTimes,
 ) error {
 	targets := []string{}
 	seen := map[string]bool{}
+	sandboxTargets := []string{}
+	seenSandbox := map[string]bool{}
 	for _, inst := range insts {
-		if estimable(inst) && !seen[inst.TargetID.String] {
-			seen[inst.TargetID.String] = true
-			targets = append(targets, inst.TargetID.String)
+		if !estimable(inst) {
+			continue
+		}
+		tid := inst.TargetID.String
+		if !seen[tid] {
+			seen[tid] = true
+			targets = append(targets, tid)
+		}
+		if (wakes[tid] != "" || !inst.NodeID.Valid) && !seenSandbox[tid] {
+			seenSandbox[tid] = true
+			sandboxTargets = append(sandboxTargets, tid)
 		}
 	}
 	if len(targets) == 0 {
@@ -1210,6 +1401,15 @@ func (s *InstanceService) wakeEstimates(ctx context.Context, q *sqlc.Queries, te
 		return err
 	}
 	verified := map[string]string{}
+	if len(sandboxTargets) > 1 && s.sandboxWakeKindBatch != nil {
+		batched, err := s.sandboxWakeKindBatch(ctx, q, tenantID, sandboxTargets)
+		if err != nil {
+			return err
+		}
+		for _, tid := range sandboxTargets {
+			verified[tid] = batched[tid]
+		}
+	}
 	samples := map[wakeGroupKey][]int64{}
 	for _, r := range rows {
 		k := wakeGroupKey{r.TargetID, r.WakeKind}

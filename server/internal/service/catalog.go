@@ -366,9 +366,28 @@ func (s *CatalogService) ListRuntimes(ctx context.Context) ([]RuntimeVersionView
 	if err != nil {
 		return nil, fmt.Errorf("list runtimes: %w", err)
 	}
+	if len(rows) == 0 {
+		return []RuntimeVersionView{}, nil
+	}
+	ids := make([]string, len(rows))
+	for i, row := range rows {
+		ids[i] = row.ID
+	}
+	vers, err := s.store.Queries().ListLatestRuntimeVerificationsByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list latest runtime verifications: %w", err)
+	}
+	byRuntime := make(map[string]sqlc.RuntimeVerification, len(vers))
+	for _, v := range vers {
+		byRuntime[v.RuntimeVersionID] = v
+	}
 	out := make([]RuntimeVersionView, 0, len(rows))
 	for _, row := range rows {
-		v, err := s.runtimeView(ctx, row, nil)
+		var latest *sqlc.RuntimeVerification
+		if v, ok := byRuntime[row.ID]; ok && v.MetadataRevision == row.MetadataRevision {
+			latest = &v
+		}
+		v, err := newRuntimeVersionView(row, latest)
 		if err != nil {
 			return nil, err
 		}

@@ -9,7 +9,7 @@ import {
   PlugIcon,
   ServerCogIcon,
 } from "~/components/icons";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -29,6 +29,7 @@ import {
 } from "~/features/capabilities/api";
 import { dashboardOperationsQuery } from "~/features/dashboard/api";
 import { useMemberNames } from "~/features/projects/api";
+import { ensureNamespaces, isLocale, type Namespace } from "~/i18n";
 import { formatRelative } from "~/lib/format";
 
 type FeedsProps = { tenant: string };
@@ -37,9 +38,83 @@ type FeedCardProps = {
   more?: ReactNode;
   loading: boolean;
   error: unknown;
+  onRetry?: () => void;
   empty: boolean;
   children: ReactNode;
 };
+
+type I18nBundleSource = ReturnType<typeof useTranslation>["i18n"];
+
+function subscribeI18nBundle(i18n: I18nBundleSource, onStoreChange: () => void) {
+  i18n.on?.("loaded", onStoreChange);
+  i18n.on?.("languageChanged", onStoreChange);
+  i18n.store?.on?.("added", onStoreChange);
+  i18n.store?.on?.("removed", onStoreChange);
+  return () => {
+    i18n.off?.("loaded", onStoreChange);
+    i18n.off?.("languageChanged", onStoreChange);
+    i18n.store?.off?.("added", onStoreChange);
+    i18n.store?.off?.("removed", onStoreChange);
+  };
+}
+
+function readBundleSnapshot(i18n: I18nBundleSource, ns: Namespace): string {
+  const lang = i18n.resolvedLanguage ?? i18n.language;
+  return `${lang}\0${i18n.hasResourceBundle(lang, ns) ? "1" : "0"}`;
+}
+
+async function reloadNamespace(
+  i18n: { loadNamespaces: (ns: Namespace) => Promise<unknown> },
+  ns: Namespace,
+  targetLang: string,
+) {
+  await ensureNamespaces([ns], isLocale(targetLang) ? targetLang : undefined);
+  await i18n.loadNamespaces(ns);
+}
+
+function useDeferredNamespace(ns: Namespace) {
+  const { t, i18n, ready } = useTranslation(["dashboard", ns]);
+  const bundleSnapshot = useSyncExternalStore(
+    (onStoreChange) => subscribeI18nBundle(i18n, onStoreChange),
+    () => readBundleSnapshot(i18n, ns),
+    () => readBundleSnapshot(i18n, ns),
+  );
+  const sep = bundleSnapshot.lastIndexOf("\0");
+  const lang = bundleSnapshot.slice(0, sep);
+  const hasBundle = bundleSnapshot.slice(sep + 1) === "1";
+  const [retryState, setRetryState] = useState<{
+    lang: string;
+    retrying: boolean;
+    error: unknown;
+  }>({ lang, retrying: false, error: null });
+
+  const isCurrentLang = retryState.lang === lang;
+  const retrying = isCurrentLang && retryState.retrying;
+  const retryError = isCurrentLang ? retryState.error : null;
+
+  const retry = () => {
+    const targetLang = i18n.resolvedLanguage ?? i18n.language;
+    setRetryState({ lang: targetLang, retrying: true, error: null });
+    void reloadNamespace(i18n, ns, targetLang).then(
+      () => {
+        setRetryState((prev) =>
+          prev.lang === targetLang ? { lang: targetLang, retrying: false, error: null } : prev,
+        );
+      },
+      (err: unknown) => {
+        setRetryState((prev) =>
+          prev.lang === targetLang ? { lang: targetLang, retrying: false, error: err } : prev,
+        );
+      },
+    );
+  };
+
+  const loading = !hasBundle && (!ready || retrying);
+  const failed = !hasBundle && ready && !retrying;
+  const error = failed ? (retryError ?? new Error(`Failed to load namespace ${ns}`)) : null;
+
+  return { t, i18n, loading, error, retry };
+}
 
 const LIMIT = 6;
 const byUpdated = (a: { updated_at: string }, b: { updated_at: string }) =>
@@ -58,7 +133,7 @@ export function DashboardFeeds({ tenant }: FeedsProps) {
   );
 }
 
-function FeedCard({ title, more, loading, error, empty, children }: FeedCardProps) {
+function FeedCard({ title, more, loading, error, onRetry, empty, children }: FeedCardProps) {
   const { t } = useTranslation("dashboard");
   return (
     <Card className="gap-0 py-0">
@@ -75,7 +150,7 @@ function FeedCard({ title, more, loading, error, empty, children }: FeedCardProp
           </div>
         ) : error ? (
           <div className="p-5">
-            <ErrorAlert error={error} />
+            <ErrorAlert error={error} onRetry={onRetry} />
           </div>
         ) : empty ? (
           <p className="p-5 text-xs text-muted-foreground">{t("feeds.empty")}</p>
@@ -106,7 +181,13 @@ function MoreLink({ to, tenant, children }: MoreLinkProps) {
 }
 
 function RecentTasks({ tenant }: FeedsProps) {
-  const { t, i18n } = useTranslation(["dashboard", "instances"]);
+  const {
+    t,
+    i18n,
+    loading: nsLoading,
+    error: nsError,
+    retry: retryNs,
+  } = useDeferredNamespace("instances");
   const [scope, setScope] = useState<"user" | "all">("user");
   const q = useQuery(dashboardOperationsQuery(tenant, scope === "user" ? "user" : undefined));
   const items = (q.data?.items ?? []).slice(0, LIMIT);
@@ -123,8 +204,18 @@ function RecentTasks({ tenant }: FeedsProps) {
   return (
     <FeedCard
       title={t("dashboard:feeds.tasks")}
-      loading={q.isPending}
-      error={q.error}
+      loading={q.isPending || nsLoading}
+      error={q.error ?? nsError}
+      onRetry={
+        q.error
+          ? () => {
+              void q.refetch();
+              if (nsError) retryNs();
+            }
+          : nsError
+            ? retryNs
+            : undefined
+      }
       empty={items.length === 0}
       more={
         <div className="flex items-center gap-2.5">
@@ -266,7 +357,7 @@ function RecentCapabilities({ tenant }: FeedsProps) {
 }
 
 function RecentActivity({ tenant }: FeedsProps) {
-  const { t } = useTranslation(["dashboard", "audit"]);
+  const { t, loading: nsLoading, error: nsError, retry: retryNs } = useDeferredNamespace("audit");
   const actionLabel = useAuditActionLabel();
   const resourceTypeLabel = useAuditResourceTypeLabel();
   const q = useQuery(auditQuery(tenant, { range: "7d" }));
@@ -278,8 +369,18 @@ function RecentActivity({ tenant }: FeedsProps) {
   return (
     <FeedCard
       title={t("dashboard:feeds.activity")}
-      loading={q.isPending}
-      error={q.error}
+      loading={q.isPending || nsLoading}
+      error={q.error ?? nsError}
+      onRetry={
+        q.error
+          ? () => {
+              void q.refetch();
+              if (nsError) retryNs();
+            }
+          : nsError
+            ? retryNs
+            : undefined
+      }
       empty={items.length === 0}
       more={
         <MoreLink to="/t/$tenantSlug/audit" tenant={tenant}>

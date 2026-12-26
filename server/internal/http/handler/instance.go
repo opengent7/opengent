@@ -212,11 +212,12 @@ func (a *API) OpenInstanceIde(ctx context.Context, req gen.OpenInstanceIdeReques
 	return gen.OpenInstanceIde200JSONResponse{Url: out.URL, Port: out.Port, ExpiresAt: out.ExpiresAt.UTC()}, nil
 }
 
+type instanceSnapshotReader interface {
+	ListSnapshot(ctx context.Context, f service.InstanceFilter, pageSize int, pageToken string) (*service.InstanceListSnapshot, error)
+	GetSnapshot(ctx context.Context, instanceID string) (*service.InstanceGetSnapshot, error)
+}
+
 func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObject) (gen.ListInstancesResponseObject, error) {
-	gate, err := a.Instances.EnvironmentGate(ctx)
-	if err != nil {
-		return nil, err
-	}
 	f := service.InstanceFilter{
 		Scope: enumStr(req.Params.Scope), ProjectID: deref(req.Params.ProjectId), OwnerID: deref(req.Params.OwnerId),
 		TargetID: deref(req.Params.TargetId), CustomImageID: deref(req.Params.CustomImageId), Query: deref(req.Params.Q),
@@ -225,6 +226,26 @@ func (a *API) ListInstances(ctx context.Context, req gen.ListInstancesRequestObj
 		f.States = strs(*req.Params.State)
 	}
 	size, token := pageParams(req.Params.PageSize, req.Params.PageToken)
+	if sr, ok := a.Instances.(instanceSnapshotReader); ok {
+		snap, err := sr.ListSnapshot(ctx, f, size, token)
+		if err != nil {
+			return nil, err
+		}
+		gate := snap.Gate
+		if len(snap.Page.Items) > 0 {
+			gate = a.confirmInstanceGate(ctx, gate)
+		}
+		return gen.ListInstances200JSONResponse{
+			Items: mapSlice(snap.Page.Items, func(inst service.InstanceView) gen.Instance {
+				return withLifecycleTimes(instanceDTO(inst, gate), snap.Times)
+			}),
+			NextPageToken: optStr(snap.Page.NextPageToken),
+		}, nil
+	}
+	gate, err := a.Instances.EnvironmentGate(ctx)
+	if err != nil {
+		return nil, err
+	}
 	page, err := a.Instances.List(ctx, f, size, token)
 	if err != nil {
 		return nil, err
@@ -268,6 +289,14 @@ func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestO
 }
 
 func (a *API) GetInstance(ctx context.Context, req gen.GetInstanceRequestObject) (gen.GetInstanceResponseObject, error) {
+	if sr, ok := a.Instances.(instanceSnapshotReader); ok {
+		snap, err := sr.GetSnapshot(ctx, req.Instance)
+		if err != nil {
+			return nil, err
+		}
+		gate := a.confirmInstanceGate(ctx, snap.Gate)
+		return gen.GetInstance200JSONResponse(withLifecycleTimes(instanceDTO(snap.Instance, gate), snap.Times)), nil
+	}
 	gate, err := a.Instances.EnvironmentGate(ctx)
 	if err != nil {
 		return nil, err

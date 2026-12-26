@@ -100,14 +100,124 @@ type lifecycleScopeKey struct {
 	instanceID string
 }
 
-type tenantLifecycleCache struct {
-	mu           sync.Mutex
-	loaded       bool
+type tenantLifecycleResolver struct {
 	classIDByKey map[string]string
-	policies     map[lifecycleLayerKey]domain.PolicyLayer
+	rawPolicies  map[lifecycleLayerKey]sqlc.LifecyclePolicy
 
-	mergedMu sync.RWMutex
-	merged   map[lifecycleScopeKey]domain.Lifecycle
+	mu     sync.RWMutex
+	parsed map[lifecycleLayerKey]domain.PolicyLayer
+	merged map[lifecycleScopeKey]domain.Lifecycle
+}
+
+func newTenantLifecycleResolver(classes []sqlc.InstanceClass, policies []sqlc.LifecyclePolicy) *tenantLifecycleResolver {
+	classIDByKey := make(map[string]string, len(classes))
+	for _, cls := range classes {
+		classIDByKey[cls.Key] = cls.ID
+	}
+	raw := make(map[lifecycleLayerKey]sqlc.LifecyclePolicy, len(policies))
+	for _, r := range policies {
+		if r.ScopeID == "" {
+			continue
+		}
+		raw[lifecycleLayerKey{level: domain.PolicyLevel(r.Level), scopeID: r.ScopeID}] = r
+	}
+	return &tenantLifecycleResolver{
+		classIDByKey: classIDByKey,
+		rawPolicies:  raw,
+		parsed:       map[lifecycleLayerKey]domain.PolicyLayer{},
+		merged:       map[lifecycleScopeKey]domain.Lifecycle{},
+	}
+}
+
+func loadTenantLifecycleResolver(ctx context.Context, q *sqlc.Queries, tenantID string) (*tenantLifecycleResolver, error) {
+	classes, err := q.ListInstanceClasses(ctx, tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("list instance classes: %w", err)
+	}
+	policies, err := q.ListLifecyclePolicies(ctx, sqlc.ListLifecyclePoliciesParams{TenantID: tenantID})
+	if err != nil {
+		return nil, fmt.Errorf("load lifecycle policies: %w", err)
+	}
+	return newTenantLifecycleResolver(classes, policies), nil
+}
+
+func (r *tenantLifecycleResolver) parsedLayer(key lifecycleLayerKey, row sqlc.LifecyclePolicy) (domain.PolicyLayer, error) {
+	r.mu.RLock()
+	layer, ok := r.parsed[key]
+	r.mu.RUnlock()
+	if ok {
+		return layer, nil
+	}
+	st, err := domain.ParseLifecycleSettings(row.Settings)
+	if err != nil {
+		return domain.PolicyLayer{}, fmt.Errorf("policy %s: %w", row.ID, err)
+	}
+	layer = domain.PolicyLayer{Level: key.level, Settings: st, Bounded: row.Bounded}
+	r.mu.Lock()
+	r.parsed[key] = layer
+	r.mu.Unlock()
+	return layer, nil
+}
+
+func (r *tenantLifecycleResolver) forInstance(inst sqlc.AgentInstance) (domain.Lifecycle, error) {
+	classID := r.classIDByKey[inst.InstanceClass]
+	instScopeID := ""
+	if _, ok := r.rawPolicies[lifecycleLayerKey{level: domain.PolicyInstance, scopeID: inst.ID}]; ok {
+		instScopeID = inst.ID
+	}
+	scopeKey := lifecycleScopeKey{
+		projectID:  inst.ProjectID,
+		targetID:   inst.TargetID.String,
+		classID:    classID,
+		instanceID: instScopeID,
+	}
+	r.mu.RLock()
+	if pol, ok := r.merged[scopeKey]; ok {
+		r.mu.RUnlock()
+		return pol, nil
+	}
+	r.mu.RUnlock()
+
+	layers := make([]domain.PolicyLayer, 0, len(domain.PolicyLevels))
+	for _, lv := range domain.PolicyLevels {
+		var scopeID string
+		switch lv {
+		case domain.PolicyTenant:
+			scopeID = inst.TenantID
+		case domain.PolicyProject:
+			scopeID = inst.ProjectID
+		case domain.PolicyTarget:
+			scopeID = inst.TargetID.String
+		case domain.PolicyInstanceClass:
+			scopeID = classID
+		case domain.PolicyInstance:
+			scopeID = instScopeID
+		}
+		if scopeID == "" {
+			continue
+		}
+		key := lifecycleLayerKey{level: lv, scopeID: scopeID}
+		row, ok := r.rawPolicies[key]
+		if !ok {
+			continue
+		}
+		layer, err := r.parsedLayer(key, row)
+		if err != nil {
+			return domain.Lifecycle{}, err
+		}
+		layers = append(layers, layer)
+	}
+	pol := domain.MergeLifecycle(layers)
+	r.mu.Lock()
+	r.merged[scopeKey] = pol
+	r.mu.Unlock()
+	return pol, nil
+}
+
+type tenantLifecycleCache struct {
+	mu       sync.Mutex
+	loaded   bool
+	resolver *tenantLifecycleResolver
 }
 
 type sweepLifecycleCache struct {
@@ -140,45 +250,15 @@ func (c *sweepLifecycleCache) ensureLoaded(ctx context.Context, tenantID string,
 	if entry.loaded {
 		return nil
 	}
-	var (
-		classes  []sqlc.InstanceClass
-		policies []sqlc.LifecyclePolicy
-	)
-	if err := c.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
+	var resolver *tenantLifecycleResolver
+	if err := c.store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
-		classes, err = q.ListInstanceClasses(ctx, tenantID)
-		if err != nil {
-			return fmt.Errorf("list instance classes: %w", err)
-		}
-		policies, err = q.ListLifecyclePolicies(ctx, sqlc.ListLifecyclePoliciesParams{TenantID: tenantID})
-		if err != nil {
-			return fmt.Errorf("load lifecycle policies: %w", err)
-		}
-		return nil
+		resolver, err = loadTenantLifecycleResolver(ctx, q, tenantID)
+		return err
 	}); err != nil {
 		return err
 	}
-	classIDByKey := make(map[string]string, len(classes))
-	for _, cls := range classes {
-		classIDByKey[cls.Key] = cls.ID
-	}
-	byKey := make(map[lifecycleLayerKey]domain.PolicyLayer, len(policies))
-	for _, r := range policies {
-		if r.ScopeID == "" {
-			continue
-		}
-		st, err := domain.ParseLifecycleSettings(r.Settings)
-		if err != nil {
-			return fmt.Errorf("policy %s: %w", r.ID, err)
-		}
-		lv := domain.PolicyLevel(r.Level)
-		byKey[lifecycleLayerKey{level: lv, scopeID: r.ScopeID}] = domain.PolicyLayer{
-			Level: lv, Settings: st, Bounded: r.Bounded,
-		}
-	}
-	entry.classIDByKey = classIDByKey
-	entry.policies = byKey
-	entry.merged = map[lifecycleScopeKey]domain.Lifecycle{}
+	entry.resolver = resolver
 	entry.loaded = true
 	return nil
 }
@@ -188,51 +268,7 @@ func (c *sweepLifecycleCache) forInstance(ctx context.Context, inst sqlc.AgentIn
 	if err := c.ensureLoaded(ctx, inst.TenantID, entry); err != nil {
 		return domain.Lifecycle{}, err
 	}
-	classID := entry.classIDByKey[inst.InstanceClass]
-	instScopeID := ""
-	if _, ok := entry.policies[lifecycleLayerKey{level: domain.PolicyInstance, scopeID: inst.ID}]; ok {
-		instScopeID = inst.ID
-	}
-	scopeKey := lifecycleScopeKey{
-		projectID:  inst.ProjectID,
-		targetID:   inst.TargetID.String,
-		classID:    classID,
-		instanceID: instScopeID,
-	}
-	entry.mergedMu.RLock()
-	if pol, ok := entry.merged[scopeKey]; ok {
-		entry.mergedMu.RUnlock()
-		return pol, nil
-	}
-	entry.mergedMu.RUnlock()
-
-	layers := make([]domain.PolicyLayer, 0, len(domain.PolicyLevels))
-	for _, lv := range domain.PolicyLevels {
-		var scopeID string
-		switch lv {
-		case domain.PolicyTenant:
-			scopeID = inst.TenantID
-		case domain.PolicyProject:
-			scopeID = inst.ProjectID
-		case domain.PolicyTarget:
-			scopeID = inst.TargetID.String
-		case domain.PolicyInstanceClass:
-			scopeID = classID
-		case domain.PolicyInstance:
-			scopeID = instScopeID
-		}
-		if scopeID == "" {
-			continue
-		}
-		if layer, ok := entry.policies[lifecycleLayerKey{level: lv, scopeID: scopeID}]; ok {
-			layers = append(layers, layer)
-		}
-	}
-	pol := domain.MergeLifecycle(layers)
-	entry.mergedMu.Lock()
-	entry.merged[scopeKey] = pol
-	entry.mergedMu.Unlock()
-	return pol, nil
+	return entry.resolver.forInstance(inst)
 }
 
 type LifecyclePolicyService struct {

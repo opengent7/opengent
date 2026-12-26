@@ -5,8 +5,29 @@ SELECT pg_advisory_xact_lock(hashtext('tenant_model_providers:' || sqlc.arg('ten
 -- name: ListModelProviders :many
 SELECT * FROM model_providers WHERE tenant_id = $1 ORDER BY type;
 
+-- name: ListModelProvidersWithLast4 :many
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.secret_id, p.allowed_project_ids, p.models,
+       p.api_key_last4, p.created_by, p.credential_mode,
+       p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at,
+       p.created_at, p.updated_at,
+       s.last4 AS secret_last4
+FROM model_providers p
+LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+WHERE p.tenant_id = $1
+ORDER BY p.type;
+
 -- name: GetModelProvider :one
 SELECT * FROM model_providers WHERE tenant_id = $1 AND id = $2;
+
+-- name: GetModelProviderWithLast4 :one
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.secret_id, p.allowed_project_ids, p.models,
+       p.api_key_last4, p.created_by, p.credential_mode,
+       p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at,
+       p.created_at, p.updated_at,
+       s.last4 AS secret_last4
+FROM model_providers p
+LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+WHERE p.tenant_id = $1 AND p.id = $2;
 
 -- name: CreateModelProvider :one
 -- 兼容期双写 api_key_enc，保持与上一版本的回退兼容。

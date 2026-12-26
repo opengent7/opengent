@@ -2,125 +2,123 @@ import type { Icon } from "@tabler/icons-react";
 
 export type AppIcon = Icon;
 
-export {
-  IconActivity as ActivityIcon,
-  IconAdjustmentsHorizontal as SlidersHorizontalIcon,
-  IconAlertCircle as CircleAlertIcon,
-  IconAlertOctagon as OctagonAlertIcon,
-  IconAlertTriangle as AlertTriangleIcon,
-  IconAlertTriangle as TriangleAlertIcon,
-  IconArchive as ArchiveIcon,
-  IconBell as BellIcon,
-  IconBellRinging as BellRingIcon,
-  IconBlocks as BlocksIcon,
-  IconBox as BoxIcon,
-  IconBuilding as Building2Icon,
-  IconChartBar as BarChart3Icon,
-  IconChartLine as ChartNoAxesCombinedIcon,
-  IconCheck as CheckIcon,
-  IconChevronDown as ChevronDownIcon,
-  IconChevronLeft as ChevronLeftIcon,
-  IconChevronRight as ChevronRightIcon,
-  IconChevronUp as ChevronUpIcon,
-  IconCircle as CircleIcon,
-  IconCircleCheck as CheckCircle2Icon,
-  IconCircleCheck as CircleCheckIcon,
-  IconCircleDashed as CircleDashedIcon,
-  IconCircleKey as KeyRoundIcon,
-  IconCircleMinus as CircleMinusIcon,
-  IconCirclePause as CirclePauseIcon,
-  IconCirclePlay as CirclePlayIcon,
-  IconCircleX as CircleXIcon,
-  IconCircleX as XCircleIcon,
-  IconClipboardCheck as ClipboardCheckIcon,
-  IconClock as Clock3Icon,
-  IconClock as ClockIcon,
-  IconCloudDownload as CloudDownloadIcon,
-  IconColumns3 as Columns3Icon,
-  IconContainer as ContainerIcon,
-  IconCopy as CopyIcon,
-  IconCpu as CpuIcon,
-  IconDeviceDesktop as MonitorIcon,
-  IconDeviceDesktopDown as MonitorDownIcon,
-  IconDevices as MonitorSmartphoneIcon,
-  IconDots as MoreHorizontalIcon,
-  IconDownload as DownloadIcon,
-  IconExternalLink as ExternalLinkIcon,
-  IconEye as EyeIcon,
-  IconFileCode as FileCode2Icon,
-  IconFileDescription as ScrollTextIcon,
-  IconFileSearch as FileSearchIcon,
-  IconFileText as FileTextIcon,
-  IconFileZip as FileArchiveIcon,
-  IconFlag as FlagIcon,
-  IconFlame as FlameIcon,
-  IconFlask as FlaskConicalIcon,
-  IconGauge as GaugeIcon,
-  IconGitBranch as FolderGit2Icon,
-  IconHammer as HammerIcon,
-  IconHelpCircle as CircleHelpIcon,
-  IconHistory as HistoryIcon,
-  IconHistoryToggle as TimerResetIcon,
-  IconInbox as InboxIcon,
-  IconInfinity as InfinityIcon,
-  IconInfoCircle as InfoIcon,
-  IconKey as KeyIcon,
-  IconLanguage as LanguagesIcon,
-  IconLayoutKanban as FolderKanbanIcon,
-  IconLayoutSidebar as PanelLeftIcon,
-  IconList as ListIcon,
-  IconLoader2 as Loader2Icon,
-  IconLoader2 as LoaderCircleIcon,
-  IconLock as LockIcon,
-  IconLogin as LogInIcon,
-  IconLogout as LogOutIcon,
-  IconMail as MailIcon,
-  IconMailPlus as MailPlusIcon,
-  IconMessageChatbot as BotMessageSquareIcon,
-  IconMoon as MoonIcon,
-  IconNetwork as NetworkIcon,
-  IconOctagonMinus as OctagonXIcon,
-  IconPackage as PackageIcon,
-  IconPackageExport as PackageOpenIcon,
-  IconPackages as BoxesIcon,
-  IconPalette as PaletteIcon,
-  IconPencil as PencilIcon,
-  IconPhotoUp as ImageUpIcon,
-  IconPin as PinIcon,
-  IconPlayerPlay as PlayIcon,
-  IconPlug as PlugIcon,
-  IconPlugConnected as CableIcon,
-  IconPlus as PlusIcon,
-  IconReceipt as ReceiptIcon,
-  IconRefresh as RefreshCwIcon,
-  IconRobot as BotIcon,
-  IconRocket as RocketIcon,
-  IconRotate2 as RotateCcwIcon,
-  IconRoute as RouteIcon,
-  IconSearch as SearchIcon,
-  IconSelector as ChevronsUpDownIcon,
-  IconSend as SendIcon,
-  IconServer as ServerIcon,
-  IconServerCog as ServerCogIcon,
-  IconSettings as SettingsIcon,
-  IconShare as ShareIcon,
-  IconShield as ShieldIcon,
-  IconShieldCheck as ShieldCheckIcon,
-  IconShieldExclamation as ShieldAlertIcon,
-  IconShieldHalf as ShieldHalfIcon,
-  IconShieldOff as ShieldOffIcon,
-  IconSquareCheck as CheckSquareIcon,
-  IconStack2 as LayersIcon,
-  IconStar as StarIcon,
-  IconStethoscope as StethoscopeIcon,
-  IconSun as SunIcon,
-  IconTerminal2 as TerminalIcon,
-  IconTrash as Trash2Icon,
-  IconUserEdit as UserPenIcon,
-  IconUserPlus as UserPlusIcon,
-  IconUsers as UsersIcon,
-  IconWallet as WalletCardsIcon,
-  IconWifiOff as WifiOffIcon,
-  IconWorld as GlobeIcon,
-  IconX as XIcon,
-} from "@tabler/icons-react";
+export { default as ActivityIcon } from "@tabler/icons-react/icons/IconActivity";
+export { default as SlidersHorizontalIcon } from "@tabler/icons-react/icons/IconAdjustmentsHorizontal";
+export { default as CircleAlertIcon } from "@tabler/icons-react/icons/IconAlertCircle";
+export { default as OctagonAlertIcon } from "@tabler/icons-react/icons/IconAlertOctagon";
+export { default as AlertTriangleIcon } from "@tabler/icons-react/icons/IconAlertTriangle";
+export { default as TriangleAlertIcon } from "@tabler/icons-react/icons/IconAlertTriangle";
+export { default as ArchiveIcon } from "@tabler/icons-react/icons/IconArchive";
+export { default as BellIcon } from "@tabler/icons-react/icons/IconBell";
+export { default as BellRingIcon } from "@tabler/icons-react/icons/IconBellRinging";
+export { default as BlocksIcon } from "@tabler/icons-react/icons/IconBlocks";
+export { default as BoxIcon } from "@tabler/icons-react/icons/IconBox";
+export { default as Building2Icon } from "@tabler/icons-react/icons/IconBuilding";
+export { default as BarChart3Icon } from "@tabler/icons-react/icons/IconChartBar";
+export { default as ChartNoAxesCombinedIcon } from "@tabler/icons-react/icons/IconChartLine";
+export { default as CheckIcon } from "@tabler/icons-react/icons/IconCheck";
+export { default as ChevronDownIcon } from "@tabler/icons-react/icons/IconChevronDown";
+export { default as ChevronLeftIcon } from "@tabler/icons-react/icons/IconChevronLeft";
+export { default as ChevronRightIcon } from "@tabler/icons-react/icons/IconChevronRight";
+export { default as ChevronUpIcon } from "@tabler/icons-react/icons/IconChevronUp";
+export { default as CircleIcon } from "@tabler/icons-react/icons/IconCircle";
+export { default as CheckCircle2Icon } from "@tabler/icons-react/icons/IconCircleCheck";
+export { default as CircleCheckIcon } from "@tabler/icons-react/icons/IconCircleCheck";
+export { default as CircleDashedIcon } from "@tabler/icons-react/icons/IconCircleDashed";
+export { default as KeyRoundIcon } from "@tabler/icons-react/icons/IconCircleKey";
+export { default as CircleMinusIcon } from "@tabler/icons-react/icons/IconCircleMinus";
+export { default as CirclePauseIcon } from "@tabler/icons-react/icons/IconCirclePause";
+export { default as CirclePlayIcon } from "@tabler/icons-react/icons/IconCirclePlay";
+export { default as CircleXIcon } from "@tabler/icons-react/icons/IconCircleX";
+export { default as XCircleIcon } from "@tabler/icons-react/icons/IconCircleX";
+export { default as ClipboardCheckIcon } from "@tabler/icons-react/icons/IconClipboardCheck";
+export { default as Clock3Icon } from "@tabler/icons-react/icons/IconClock";
+export { default as ClockIcon } from "@tabler/icons-react/icons/IconClock";
+export { default as CloudDownloadIcon } from "@tabler/icons-react/icons/IconCloudDownload";
+export { default as Columns3Icon } from "@tabler/icons-react/icons/IconColumns3";
+export { default as ContainerIcon } from "@tabler/icons-react/icons/IconContainer";
+export { default as CopyIcon } from "@tabler/icons-react/icons/IconCopy";
+export { default as CpuIcon } from "@tabler/icons-react/icons/IconCpu";
+export { default as MonitorIcon } from "@tabler/icons-react/icons/IconDeviceDesktop";
+export { default as MonitorDownIcon } from "@tabler/icons-react/icons/IconDeviceDesktopDown";
+export { default as MonitorSmartphoneIcon } from "@tabler/icons-react/icons/IconDevices";
+export { default as MoreHorizontalIcon } from "@tabler/icons-react/icons/IconDots";
+export { default as DownloadIcon } from "@tabler/icons-react/icons/IconDownload";
+export { default as ExternalLinkIcon } from "@tabler/icons-react/icons/IconExternalLink";
+export { default as EyeIcon } from "@tabler/icons-react/icons/IconEye";
+export { default as FileCode2Icon } from "@tabler/icons-react/icons/IconFileCode";
+export { default as ScrollTextIcon } from "@tabler/icons-react/icons/IconFileDescription";
+export { default as FileSearchIcon } from "@tabler/icons-react/icons/IconFileSearch";
+export { default as FileTextIcon } from "@tabler/icons-react/icons/IconFileText";
+export { default as FileArchiveIcon } from "@tabler/icons-react/icons/IconFileZip";
+export { default as FlagIcon } from "@tabler/icons-react/icons/IconFlag";
+export { default as FlameIcon } from "@tabler/icons-react/icons/IconFlame";
+export { default as FlaskConicalIcon } from "@tabler/icons-react/icons/IconFlask";
+export { default as GaugeIcon } from "@tabler/icons-react/icons/IconGauge";
+export { default as FolderGit2Icon } from "@tabler/icons-react/icons/IconGitBranch";
+export { default as HammerIcon } from "@tabler/icons-react/icons/IconHammer";
+export { default as CircleHelpIcon } from "@tabler/icons-react/icons/IconHelpCircle";
+export { default as HistoryIcon } from "@tabler/icons-react/icons/IconHistory";
+export { default as TimerResetIcon } from "@tabler/icons-react/icons/IconHistoryToggle";
+export { default as InboxIcon } from "@tabler/icons-react/icons/IconInbox";
+export { default as InfinityIcon } from "@tabler/icons-react/icons/IconInfinity";
+export { default as InfoIcon } from "@tabler/icons-react/icons/IconInfoCircle";
+export { default as KeyIcon } from "@tabler/icons-react/icons/IconKey";
+export { default as LanguagesIcon } from "@tabler/icons-react/icons/IconLanguage";
+export { default as FolderKanbanIcon } from "@tabler/icons-react/icons/IconLayoutKanban";
+export { default as PanelLeftIcon } from "@tabler/icons-react/icons/IconLayoutSidebar";
+export { default as ListIcon } from "@tabler/icons-react/icons/IconList";
+export { default as Loader2Icon } from "@tabler/icons-react/icons/IconLoader2";
+export { default as LoaderCircleIcon } from "@tabler/icons-react/icons/IconLoader2";
+export { default as LockIcon } from "@tabler/icons-react/icons/IconLock";
+export { default as LogInIcon } from "@tabler/icons-react/icons/IconLogin";
+export { default as LogOutIcon } from "@tabler/icons-react/icons/IconLogout";
+export { default as MailIcon } from "@tabler/icons-react/icons/IconMail";
+export { default as MailPlusIcon } from "@tabler/icons-react/icons/IconMailPlus";
+export { default as BotMessageSquareIcon } from "@tabler/icons-react/icons/IconMessageChatbot";
+export { default as MoonIcon } from "@tabler/icons-react/icons/IconMoon";
+export { default as NetworkIcon } from "@tabler/icons-react/icons/IconNetwork";
+export { default as OctagonXIcon } from "@tabler/icons-react/icons/IconOctagonMinus";
+export { default as PackageIcon } from "@tabler/icons-react/icons/IconPackage";
+export { default as PackageOpenIcon } from "@tabler/icons-react/icons/IconPackageExport";
+export { default as BoxesIcon } from "@tabler/icons-react/icons/IconPackages";
+export { default as PaletteIcon } from "@tabler/icons-react/icons/IconPalette";
+export { default as PencilIcon } from "@tabler/icons-react/icons/IconPencil";
+export { default as ImageUpIcon } from "@tabler/icons-react/icons/IconPhotoUp";
+export { default as PinIcon } from "@tabler/icons-react/icons/IconPin";
+export { default as PlayIcon } from "@tabler/icons-react/icons/IconPlayerPlay";
+export { default as PlugIcon } from "@tabler/icons-react/icons/IconPlug";
+export { default as CableIcon } from "@tabler/icons-react/icons/IconPlugConnected";
+export { default as PlusIcon } from "@tabler/icons-react/icons/IconPlus";
+export { default as ReceiptIcon } from "@tabler/icons-react/icons/IconReceipt";
+export { default as RefreshCwIcon } from "@tabler/icons-react/icons/IconRefresh";
+export { default as BotIcon } from "@tabler/icons-react/icons/IconRobot";
+export { default as RocketIcon } from "@tabler/icons-react/icons/IconRocket";
+export { default as RotateCcwIcon } from "@tabler/icons-react/icons/IconRotate2";
+export { default as RouteIcon } from "@tabler/icons-react/icons/IconRoute";
+export { default as SearchIcon } from "@tabler/icons-react/icons/IconSearch";
+export { default as ChevronsUpDownIcon } from "@tabler/icons-react/icons/IconSelector";
+export { default as SendIcon } from "@tabler/icons-react/icons/IconSend";
+export { default as ServerIcon } from "@tabler/icons-react/icons/IconServer";
+export { default as ServerCogIcon } from "@tabler/icons-react/icons/IconServerCog";
+export { default as SettingsIcon } from "@tabler/icons-react/icons/IconSettings";
+export { default as ShareIcon } from "@tabler/icons-react/icons/IconShare";
+export { default as ShieldIcon } from "@tabler/icons-react/icons/IconShield";
+export { default as ShieldCheckIcon } from "@tabler/icons-react/icons/IconShieldCheck";
+export { default as ShieldAlertIcon } from "@tabler/icons-react/icons/IconShieldExclamation";
+export { default as ShieldHalfIcon } from "@tabler/icons-react/icons/IconShieldHalf";
+export { default as ShieldOffIcon } from "@tabler/icons-react/icons/IconShieldOff";
+export { default as CheckSquareIcon } from "@tabler/icons-react/icons/IconSquareCheck";
+export { default as LayersIcon } from "@tabler/icons-react/icons/IconStack2";
+export { default as StarIcon } from "@tabler/icons-react/icons/IconStar";
+export { default as StethoscopeIcon } from "@tabler/icons-react/icons/IconStethoscope";
+export { default as SunIcon } from "@tabler/icons-react/icons/IconSun";
+export { default as TerminalIcon } from "@tabler/icons-react/icons/IconTerminal2";
+export { default as Trash2Icon } from "@tabler/icons-react/icons/IconTrash";
+export { default as UserPenIcon } from "@tabler/icons-react/icons/IconUserEdit";
+export { default as UserPlusIcon } from "@tabler/icons-react/icons/IconUserPlus";
+export { default as UsersIcon } from "@tabler/icons-react/icons/IconUsers";
+export { default as WalletCardsIcon } from "@tabler/icons-react/icons/IconWallet";
+export { default as WifiOffIcon } from "@tabler/icons-react/icons/IconWifiOff";
+export { default as GlobeIcon } from "@tabler/icons-react/icons/IconWorld";
+export { default as XIcon } from "@tabler/icons-react/icons/IconX";

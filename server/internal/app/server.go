@@ -710,7 +710,9 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		TunnelProbe: lc.Controller.ProbeControlPort,
 	})
 	instances.SetSandboxCapabilities(targets.SandboxCapabilities)
+	instances.SetSandboxCapabilitiesBatch(targets.SandboxCapabilitiesByTargets)
 	instances.SetSandboxWakeKind(targets.SandboxWakeKind)
+	instances.SetSandboxWakeKindBatch(targets.SandboxWakeKindsByTargets)
 	lc.Controller.SetSandboxWakeKind(targets.SandboxWakeKind)
 	registrySvc.SetSandboxTemplateCleaner(targets.SweepSandboxTemplates)
 	mcpEndpoints.SetInstances(instances)

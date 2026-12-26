@@ -16,6 +16,7 @@ type Querier interface {
 	// 按实例跨副本租约：仅在无租约、租约已过期或同一持有者续期时获取成功，并递增单调围栏版本号 lease_version。
 	AcquireInstancePlatformEgressLease(ctx context.Context, arg AcquireInstancePlatformEgressLeaseParams) (int64, error)
 	AddInstanceSecretBinding(ctx context.Context, arg AddInstanceSecretBindingParams) error
+	AddInstanceSecretBindings(ctx context.Context, arg AddInstanceSecretBindingsParams) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
 	AdvanceBreakGlassRevokeBackoff(ctx context.Context, arg AdvanceBreakGlassRevokeBackoffParams) error
@@ -541,6 +542,7 @@ type Querier interface {
 	GetModelGatewaySubscriptionSigninForUpdate(ctx context.Context, arg GetModelGatewaySubscriptionSigninForUpdateParams) (ModelGatewaySubscriptionSignin, error)
 	GetModelProvider(ctx context.Context, arg GetModelProviderParams) (ModelProvider, error)
 	GetModelProviderWithKey(ctx context.Context, arg GetModelProviderWithKeyParams) (GetModelProviderWithKeyRow, error)
+	GetModelProviderWithLast4(ctx context.Context, arg GetModelProviderWithLast4Params) (GetModelProviderWithLast4Row, error)
 	GetModelRouteGroup(ctx context.Context, arg GetModelRouteGroupParams) (ModelRouteGroup, error)
 	GetModelRouteGroupForUpdate(ctx context.Context, arg GetModelRouteGroupForUpdateParams) (ModelRouteGroup, error)
 	// Gateway 在施加冷却清理的瞬间以行级共享锁校验当前已发布版本，同时防御控制面丢锁与滚动升级旧副本仅持行锁发布新版本的竞态（D-125a）。
@@ -632,6 +634,8 @@ type Querier interface {
 	GetSchemaInfo(ctx context.Context, key string) (string, error)
 	GetSecret(ctx context.Context, arg GetSecretParams) (Secret, error)
 	GetSecretForUpdate(ctx context.Context, arg GetSecretForUpdateParams) (Secret, error)
+	// 按 id 升序加行锁，防止并发绑定不同顺序的密钥集产生死锁。
+	GetSecretsForUpdateByIDs(ctx context.Context, arg GetSecretsForUpdateByIDsParams) ([]Secret, error)
 	GetServiceAccount(ctx context.Context, arg GetServiceAccountParams) (ServiceAccount, error)
 	GetShadowedTenantMcp(ctx context.Context, arg GetShadowedTenantMcpParams) (string, error)
 	GetSignupRequest(ctx context.Context, id string) (SignupRequest, error)
@@ -748,6 +752,7 @@ type Querier interface {
 	ListActiveBreakGlassGrants(ctx context.Context, arg ListActiveBreakGlassGrantsParams) ([]ListActiveBreakGlassGrantsRow, error)
 	ListActiveModelVirtualKeysWithBindings(ctx context.Context, tenantID string) ([]ModelVirtualKey, error)
 	ListActiveModelVirtualKeysWithBindingsForUpdate(ctx context.Context, tenantID string) ([]ModelVirtualKey, error)
+	ListActiveOperationsByIDs(ctx context.Context, arg ListActiveOperationsByIDsParams) ([]string, error)
 	ListActivePluginEvalApprovalsForTenant(ctx context.Context, tenantID string) ([]PluginEvalApproval, error)
 	ListActiveTenantAdmins(ctx context.Context, tenantID string) ([]ListActiveTenantAdminsRow, error)
 	// scope: platform 平台策略收紧时列出所有活跃非系统租户以便立即触发运行中实例同步。
@@ -863,12 +868,14 @@ type Querier interface {
 	ListInstanceModelRoutes(ctx context.Context, tenantID string) ([]ListInstanceModelRoutesRow, error)
 	ListInstanceNamesByIDs(ctx context.Context, arg ListInstanceNamesByIDsParams) ([]ListInstanceNamesByIDsRow, error)
 	ListInstanceOperationsPage(ctx context.Context, arg ListInstanceOperationsPageParams) ([]Operation, error)
+	ListInstanceRecoveriesByIDs(ctx context.Context, arg ListInstanceRecoveriesByIDsParams) ([]string, error)
 	ListInstanceSecretBindings(ctx context.Context, arg ListInstanceSecretBindingsParams) ([]Secret, error)
 	ListInstanceSnapshotPacks(ctx context.Context, arg ListInstanceSnapshotPacksParams) ([]SnapshotPack, error)
 	ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanceSnapshotsPageParams) ([]Snapshot, error)
 	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
 	// scope: platform 批量加载指定 (tenant_id, instance_id) 对的实例（含已清除状态）。
 	ListInstancesAnyStateByTenantAndIDs(ctx context.Context, arg ListInstancesAnyStateByTenantAndIDsParams) ([]AgentInstance, error)
+	ListInstancesByIDs(ctx context.Context, arg ListInstancesByIDsParams) ([]AgentInstance, error)
 	ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error)
 	// scope: platform 排空资源池节点时需跨租户锁定该节点上的全部使用者实例。
 	// 排空节点时锁定仍可能占用该节点计算资源的实例；过渡中的实例先记录期望状态，当前操作完成后再休眠。
@@ -885,6 +892,7 @@ type Querier interface {
 	// 先在 page CTE 中按过滤条件与游标分页截断到 page_limit 行，再仅对当前页做 llm_attempts / model_providers / LATERAL 聚合。
 	// retried_only=true 走 llm_attempts(attempt_no=2) 局部索引分支，避免扫描全部未重试请求。
 	ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error)
+	ListLatestRuntimeVerificationsByIDs(ctx context.Context, runtimeVersionIds []string) ([]RuntimeVerification, error)
 	// scope: platform 控制面启动时把旧供应商的 Key 迁移为密钥。
 	ListLegacyModelProviderKeys(ctx context.Context) ([]ModelProvider, error)
 	ListLifecyclePolicies(ctx context.Context, arg ListLifecyclePoliciesParams) ([]LifecyclePolicy, error)
@@ -919,6 +927,7 @@ type Querier interface {
 	ListModelProvidersMissingLegacyKeys(ctx context.Context) ([]ListModelProvidersMissingLegacyKeysRow, error)
 	ListModelProvidersUsingSecret(ctx context.Context, arg ListModelProvidersUsingSecretParams) ([]ModelProvider, error)
 	ListModelProvidersWithKeys(ctx context.Context, tenantID string) ([]ListModelProvidersWithKeysRow, error)
+	ListModelProvidersWithLast4(ctx context.Context, tenantID string) ([]ListModelProvidersWithLast4Row, error)
 	ListModelRouteAccounts(ctx context.Context, arg ListModelRouteAccountsParams) ([]ListModelRouteAccountsRow, error)
 	ListModelRouteAccountsForHealth(ctx context.Context, arg ListModelRouteAccountsForHealthParams) ([]ListModelRouteAccountsForHealthRow, error)
 	ListModelRouteCatalogEntries(ctx context.Context, arg ListModelRouteCatalogEntriesParams) ([]ListModelRouteCatalogEntriesRow, error)

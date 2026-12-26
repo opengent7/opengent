@@ -225,6 +225,71 @@ func (q *Queries) GetModelProviderWithKey(ctx context.Context, arg GetModelProvi
 	return i, err
 }
 
+const getModelProviderWithLast4 = `-- name: GetModelProviderWithLast4 :one
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.secret_id, p.allowed_project_ids, p.models,
+       p.api_key_last4, p.created_by, p.credential_mode,
+       p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at,
+       p.created_at, p.updated_at,
+       s.last4 AS secret_last4
+FROM model_providers p
+LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+WHERE p.tenant_id = $1 AND p.id = $2
+`
+
+type GetModelProviderWithLast4Params struct {
+	TenantID string
+	ID       string
+}
+
+type GetModelProviderWithLast4Row struct {
+	ID                 string
+	TenantID           string
+	Type               string
+	Name               string
+	BaseUrl            string
+	SecretID           pgtype.Text
+	AllowedProjectIds  []string
+	Models             []byte
+	ApiKeyLast4        string
+	CreatedBy          pgtype.Text
+	CredentialMode     string
+	LastTestOk         pgtype.Bool
+	LastTestErrorClass string
+	LastTestLatencyMs  int64
+	LastTestAutomatic  bool
+	LastTestedAt       pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	SecretLast4        pgtype.Text
+}
+
+func (q *Queries) GetModelProviderWithLast4(ctx context.Context, arg GetModelProviderWithLast4Params) (GetModelProviderWithLast4Row, error) {
+	row := q.db.QueryRow(ctx, getModelProviderWithLast4, arg.TenantID, arg.ID)
+	var i GetModelProviderWithLast4Row
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Type,
+		&i.Name,
+		&i.BaseUrl,
+		&i.SecretID,
+		&i.AllowedProjectIds,
+		&i.Models,
+		&i.ApiKeyLast4,
+		&i.CreatedBy,
+		&i.CredentialMode,
+		&i.LastTestOk,
+		&i.LastTestErrorClass,
+		&i.LastTestLatencyMs,
+		&i.LastTestAutomatic,
+		&i.LastTestedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SecretLast4,
+	)
+	return i, err
+}
+
 const listDirectModelProviderIDs = `-- name: ListDirectModelProviderIDs :many
 SELECT id FROM model_providers WHERE tenant_id = $1 AND credential_mode = 'direct' ORDER BY id
 `
@@ -615,6 +680,80 @@ func (q *Queries) ListModelProvidersWithKeys(ctx context.Context, tenantID strin
 			&i.KeyAllowedProjectIds,
 			&i.KeyBoundDestination,
 			&i.KeyAadVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listModelProvidersWithLast4 = `-- name: ListModelProvidersWithLast4 :many
+SELECT p.id, p.tenant_id, p.type, p.name, p.base_url, p.secret_id, p.allowed_project_ids, p.models,
+       p.api_key_last4, p.created_by, p.credential_mode,
+       p.last_test_ok, p.last_test_error_class, p.last_test_latency_ms, p.last_test_automatic, p.last_tested_at,
+       p.created_at, p.updated_at,
+       s.last4 AS secret_last4
+FROM model_providers p
+LEFT JOIN secrets s ON s.tenant_id = p.tenant_id AND s.id = p.secret_id
+WHERE p.tenant_id = $1
+ORDER BY p.type
+`
+
+type ListModelProvidersWithLast4Row struct {
+	ID                 string
+	TenantID           string
+	Type               string
+	Name               string
+	BaseUrl            string
+	SecretID           pgtype.Text
+	AllowedProjectIds  []string
+	Models             []byte
+	ApiKeyLast4        string
+	CreatedBy          pgtype.Text
+	CredentialMode     string
+	LastTestOk         pgtype.Bool
+	LastTestErrorClass string
+	LastTestLatencyMs  int64
+	LastTestAutomatic  bool
+	LastTestedAt       pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	SecretLast4        pgtype.Text
+}
+
+func (q *Queries) ListModelProvidersWithLast4(ctx context.Context, tenantID string) ([]ListModelProvidersWithLast4Row, error) {
+	rows, err := q.db.Query(ctx, listModelProvidersWithLast4, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListModelProvidersWithLast4Row{}
+	for rows.Next() {
+		var i ListModelProvidersWithLast4Row
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Type,
+			&i.Name,
+			&i.BaseUrl,
+			&i.SecretID,
+			&i.AllowedProjectIds,
+			&i.Models,
+			&i.ApiKeyLast4,
+			&i.CreatedBy,
+			&i.CredentialMode,
+			&i.LastTestOk,
+			&i.LastTestErrorClass,
+			&i.LastTestLatencyMs,
+			&i.LastTestAutomatic,
+			&i.LastTestedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.SecretLast4,
 		); err != nil {
 			return nil, err
 		}

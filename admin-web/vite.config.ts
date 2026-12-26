@@ -31,12 +31,29 @@ const jsdomTsTests = [
 export default defineConfig({
   base: "/admin/",
   plugins: [
-    tanstackRouter({ autoCodeSplitting: true }),
+    tanstackRouter({
+      autoCodeSplitting: true,
+      codeSplittingOptions: {
+        defaultBehavior: [
+          ["loader", "component"],
+          ["pendingComponent"],
+          ["errorComponent"],
+          ["notFoundComponent"],
+        ],
+        splitBehavior: ({ routeId }) => {
+          if (routeId === "__root__") {
+            return [["component"], ["pendingComponent"], ["errorComponent"], ["notFoundComponent"]];
+          }
+        },
+      },
+    }),
     react(),
     ...(isVitest
       ? []
       : [
           babel({
+            exclude:
+              /[\/\\]node_modules[\/\\]|routeTree\.gen\.ts|sdk[\/\\]typescript[\/\\]src[\/\\]|src[\/\\]components[\/\\]icons\.ts$/,
             parserOpts: { plugins: ["typescript", "jsx"] },
             presets: [reactCompilerPreset()],
           }),
@@ -125,14 +142,27 @@ export default defineConfig({
               priority: 20,
             },
             {
+              name: "vendor-icons-core",
+              test: /node_modules\/@tabler\/icons-react\/dist\/esm\/icons\/Icon(?:AlertCircle|AlertTriangle|Check|ChevronLeft|ChevronRight|CircleCheck|Copy|DeviceDesktop|InfoCircle|Language|Loader2|Moon|OctagonMinus|Sun|X)\.mjs$/,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 19,
+            },
+            {
+              name: "vendor-baseui-nav",
+              test: /node_modules\/@base-ui\/react\/(tabs|menu)\//,
+              includeDependenciesRecursively: false,
+              priority: 18,
+            },
+            {
               name: "vendor-baseui-app",
-              test: /node_modules\/@base-ui\/react\/(dialog|alert-dialog|select|popover|scroll-area|switch|checkbox|avatar|toggle|toggle-group)\//,
+              test: /node_modules\/@base-ui\/react\/(dialog|alert-dialog|select|popover|scroll-area|switch|checkbox|checkbox-group|avatar|toggle|toggle-group)\//,
               includeDependenciesRecursively: false,
               priority: 18,
             },
             {
               name: "vendor-baseui-core",
-              test: /node_modules\/(@base-ui\/utils|@floating-ui)\/|node_modules\/@base-ui\/react\/(utils|internals|floating-ui-react|button|merge-props|use-render|toast|tooltip|separator|input|tabs|menu|direction-provider|csp-provider)\//,
+              test: /node_modules\/(@base-ui\/utils|@floating-ui)\/|node_modules\/@base-ui\/react\/(utils|internals|floating-ui-react|button|merge-props|use-render|toast|tooltip|separator|input|field|toolbar|menubar|context-menu|direction-provider|csp-provider)\//,
               includeDependenciesRecursively: false,
               priority: 17,
             },
@@ -144,21 +174,21 @@ export default defineConfig({
             },
             {
               name: "app-ui",
-              test: /src\/(lib\/status|hooks\/[^/]+)\.ts$|src\/components\/(?!ui\/(chart|command|button|alert|card|empty|field|input|label|separator|skeleton|spinner|tabs|toast|tooltip|dropdown-menu)\.tsx$|DataTable\.tsx$|SearchPicker\.tsx$|ErrorAlert\.tsx$|CopyButton\.tsx$|BrandMark\.tsx$|icons\.ts$)/,
+              test: /src\/(lib\/status|hooks\/(?!useApiMutation\.ts$)[^/]+)\.ts$|src\/components\/(?!ui\/(chart|command|button|alert|card|empty|field|input|label|separator|skeleton|spinner|tabs|toast|tooltip|dropdown-menu)\.tsx$|DataTable\.tsx$|SearchPicker\.tsx$|LocaleTimeZoneFields\.tsx$|ErrorAlert\.tsx$|CopyButton\.tsx$|BrandMark\.tsx$|icons\.ts$)/,
               includeDependenciesRecursively: false,
               minShareCount: 2,
               priority: 14,
             },
             {
               name: "feature-apis",
-              test: /src\/features\/(?!auth\/|tenants\/)[^/]+\/api\.ts$|src\/features\/(shell\/(context|pending)|access\/useCan|custom-images\/useImageAccess|audit\/(auditResourceLink|actionLabels)|instances\/actions|usage\/(format|download))\.ts$/,
+              test: /src\/api\/polling\.ts$|src\/features\/(?!auth\/|tenants\/)[^/]+\/api\.ts$|src\/features\/(shell\/(context|pending)|access\/useCan|custom-images\/useImageAccess|audit\/(auditResourceLink|actionLabels)|instances\/actions|usage\/(format|download))\.ts$/,
               includeDependenciesRecursively: false,
               minShareCount: 2,
               priority: 12,
             },
             {
               name: "entry-core",
-              test: /sdk\/typescript\/src\/|node_modules\/openapi-fetch\/|src\/(api\/(client|errors|queryClient|pagination)|lib\/(format|utils|timezones|zodCsp)|i18n\/(index|routeNamespaces|bundles\/namespaces)|features\/(auth\/(api|crossTab|redirect|session)|tenants\/api|shell\/store|access\/(guard|permissions)|audit\/range|platform\/verification|instances\/operationPollers|custom-images\/constants|[^/]+\/search))\.ts$|src\/components\/(ErrorAlert|CopyButton|ui\/(button|alert|empty|skeleton|toast|tooltip))\.tsx$/,
+              test: /sdk\/typescript\/src\/|node_modules\/openapi-fetch\/|src\/(api\/(client|errors|queryClient|pagination)|hooks\/useApiMutation|lib\/(format|utils|timezones|zodCsp)|i18n\/(index|routeNamespaces|bundles\/namespaces)|features\/(auth\/(api|crossTab|redirect|session)|tenants\/api|shell\/store|access\/(guard|permissions)|audit\/range|platform\/verification|instances\/operationPollers|custom-images\/constants|[^/]+\/search))\.ts$|src\/components\/(ErrorAlert|CopyButton|ui\/(button|alert|empty|skeleton|toast|tooltip))\.tsx$/,
               includeDependenciesRecursively: false,
               priority: 10,
             },
@@ -245,6 +275,7 @@ export default defineConfig({
               group: [
                 "lucide-react",
                 "@tabler/icons-react",
+                "@tabler/icons-react/**",
                 "antd",
                 "@mui/*",
                 "element-plus",

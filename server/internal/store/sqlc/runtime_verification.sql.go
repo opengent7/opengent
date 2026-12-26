@@ -125,6 +125,50 @@ func (q *Queries) GetLatestRuntimeVerification(ctx context.Context, runtimeVersi
 	return i, err
 }
 
+const listLatestRuntimeVerificationsByIDs = `-- name: ListLatestRuntimeVerificationsByIDs :many
+SELECT DISTINCT ON (v.runtime_version_id) v.id, v.runtime_version_id, v.status, v.instance_id, v.tenant_id, v.report, v.error, v.created_by, v.created_at, v.updated_at, v.finished_at, v.custom_image_build_id, v.metadata_revision
+FROM runtime_verifications v
+JOIN runtime_versions r
+    ON r.id = v.runtime_version_id AND r.metadata_revision = v.metadata_revision
+WHERE v.runtime_version_id = ANY($1::text[])
+  AND v.custom_image_build_id IS NULL
+ORDER BY v.runtime_version_id, v.created_at DESC, v.id DESC
+`
+
+func (q *Queries) ListLatestRuntimeVerificationsByIDs(ctx context.Context, runtimeVersionIds []string) ([]RuntimeVerification, error) {
+	rows, err := q.db.Query(ctx, listLatestRuntimeVerificationsByIDs, runtimeVersionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []RuntimeVerification{}
+	for rows.Next() {
+		var i RuntimeVerification
+		if err := rows.Scan(
+			&i.ID,
+			&i.RuntimeVersionID,
+			&i.Status,
+			&i.InstanceID,
+			&i.TenantID,
+			&i.Report,
+			&i.Error,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
+			&i.CustomImageBuildID,
+			&i.MetadataRevision,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRuntimeVerifications = `-- name: ListRuntimeVerifications :many
 SELECT id, runtime_version_id, status, instance_id, tenant_id, report, error, created_by, created_at, updated_at, finished_at, custom_image_build_id, metadata_revision FROM runtime_verifications
 WHERE runtime_version_id = $1 AND custom_image_build_id IS NULL
