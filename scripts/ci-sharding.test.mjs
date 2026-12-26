@@ -15,22 +15,43 @@ import {
 } from "./ci/list-go-tests.mjs";
 
 
+const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
+
 function spawnAsync(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let totalBytes = 0;
+    let overflowed = false;
+    const onData = (chunks) => (chunk) => {
+      if (overflowed) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_CAPTURE_BYTES) {
+        overflowed = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      chunks.push(chunk);
+    };
+    child.stdout.on("data", onData(stdoutChunks));
+    child.stderr.on("data", onData(stderrChunks));
     child.on("error", reject);
     child.on("close", (code, signal) => {
-      resolve({ status: code, signal, stdout, stderr });
+      if (overflowed) {
+        reject(new Error(`${cmd} output exceeded ${MAX_CAPTURE_BYTES} bytes`));
+        return;
+      }
+      resolve({
+        status: code,
+        signal,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+      });
     });
   });
 }
@@ -56,7 +77,7 @@ function makeFailingSortDir(parentDir, name, exitCode) {
   return binDir;
 }
 
-describe("ci-sharding", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
+describe("scripts-suite: ci-sharding", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
 test("list-go-tests.mjs matches Go test/fuzz discovery rules including TestMain(*testing.T), empty results, and local type aliases without false fallbacks on non-test helpers/methods", async () => {
   const standardSrc = `
 package sample_test

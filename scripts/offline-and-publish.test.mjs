@@ -30,22 +30,43 @@ function execFileAsync(cmd, args, opts = {}) {
   });
 }
 
+const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
+
 function spawnAsync(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { ...opts, stdio: opts.input !== undefined ? ["pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let totalBytes = 0;
+    let overflowed = false;
+    const onData = (chunks) => (chunk) => {
+      if (overflowed) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_CAPTURE_BYTES) {
+        overflowed = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      chunks.push(chunk);
+    };
+    child.stdout.on("data", onData(stdoutChunks));
+    child.stderr.on("data", onData(stderrChunks));
     child.on("error", reject);
     child.on("close", (code, signal) => {
-      resolve({ status: code, signal, stdout, stderr });
+      if (overflowed) {
+        reject(new Error(`${cmd} output exceeded ${MAX_CAPTURE_BYTES} bytes`));
+        return;
+      }
+      resolve({
+        status: code,
+        signal,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+      });
     });
     if (opts.input !== undefined) {
       child.stdin.end(opts.input);
@@ -55,7 +76,7 @@ function spawnAsync(cmd, args, opts = {}) {
 
 const root = join(dirname(new URL(import.meta.url).pathname), "..");
 
-describe("offline-and-publish", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
+describe("scripts-suite: offline-and-publish", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
 test("build-offline-bundle includes all default non-profiled compose images (including mailpit)", async () => {
   const defaultImgs = (await execFileAsync("bash", ["scripts/build-offline-bundle.sh", "--list-third-party"], {
     cwd: root,

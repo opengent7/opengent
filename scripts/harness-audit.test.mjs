@@ -52,26 +52,56 @@ for (const key of GIT_HOOK_ENV_VARS) {
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const cleanBaseEnv = sanitizedGitEnv(process.env);
 
+const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
+
 function spawnAsync(cmd, args, opts = {}) {
   return new Promise((resolvePromise) => {
     const child = spawn(cmd, args, {
       ...opts,
       stdio: opts.input !== undefined ? ["pipe", "pipe", "pipe"] : ["ignore", "pipe", "pipe"],
     });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let totalBytes = 0;
+    let overflowed = false;
+    const onData = (chunks) => (chunk) => {
+      if (overflowed) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_CAPTURE_BYTES) {
+        overflowed = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      chunks.push(chunk);
+    };
+    child.stdout.on("data", onData(stdoutChunks));
+    child.stderr.on("data", onData(stderrChunks));
     child.on("error", (error) => {
-      resolvePromise({ status: null, signal: null, stdout, stderr, error });
+      resolvePromise({
+        status: null,
+        signal: null,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        error,
+      });
     });
     child.on("close", (code, signal) => {
+      const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+      const stderr = Buffer.concat(stderrChunks).toString("utf8");
+      if (overflowed) {
+        resolvePromise({
+          status: code,
+          signal,
+          stdout,
+          stderr,
+          error: new Error(`${cmd} output exceeded ${MAX_CAPTURE_BYTES} bytes`),
+        });
+        return;
+      }
       resolvePromise({ status: code, signal, stdout, stderr });
     });
     if (opts.input !== undefined) {
@@ -80,7 +110,7 @@ function spawnAsync(cmd, args, opts = {}) {
   });
 }
 
-describe("harness-audit", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
+describe("scripts-suite: harness-audit", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
 test("parseGitDiffNameStatusZ parses NUL-delimited add/modify/delete/rename entries", async () => {
   const raw = [
     "A",

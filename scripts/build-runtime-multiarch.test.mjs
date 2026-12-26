@@ -10,22 +10,43 @@ import { fileURLToPath } from "node:url";
 
 const execFileAsync = promisify(execFile);
 
+const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
+
 function spawnAsync(cmd, args, opts = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk;
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk;
-    });
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let totalBytes = 0;
+    let overflowed = false;
+    const onData = (chunks) => (chunk) => {
+      if (overflowed) return;
+      totalBytes += chunk.length;
+      if (totalBytes > MAX_CAPTURE_BYTES) {
+        overflowed = true;
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      chunks.push(chunk);
+    };
+    child.stdout.on("data", onData(stdoutChunks));
+    child.stderr.on("data", onData(stderrChunks));
     child.on("error", reject);
     child.on("close", (code, signal) => {
-      resolve({ status: code, signal, stdout, stderr });
+      if (overflowed) {
+        reject(new Error(`${cmd} output exceeded ${MAX_CAPTURE_BYTES} bytes`));
+        return;
+      }
+      resolve({
+        status: code,
+        signal,
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+      });
     });
   });
 }
@@ -65,7 +86,7 @@ with tarfile.open(out, "w:gz") as tf:
   );
 }
 
-describe("build-runtime-multiarch", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
+describe("scripts-suite: build-runtime-multiarch", { concurrency: Math.max(2, Math.min(6, availableParallelism())) }, () => {
 test("detect-controlled-access-v2.py compiles cleanly and enforces fail-closed matrix across archives and unpacked dirs", async () => {
   await execFileAsync(
     "python3",
