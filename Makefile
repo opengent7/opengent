@@ -26,6 +26,8 @@ LDFLAGS := -X github.com/opengent7/opengent/server/internal/version.Version=$(VE
 
 .PHONY: help api-compat dev deps down admin-password node-up build ogctl image-binaries platform-images publish-plan publish-changed gen migrate test test-race test-int fuzz vuln e2e e2e-m1a e2e-m1b e2e-m2 e2e-m3 e2e-m4 sdk pr-prep t3-runtime t3-publish t3-ensure t3-fetch t3code-sdk check-t3-sync sdk-go sdk-python sdk-contract offline-bundle lint fmt factory-check factory-plan factory-migrate factory-report factory-schedule-plan harness-fast harness-preflight harness-inventory harness-changed harness-int eval-fleet eval-fleet-test runtime-image runtime-image-push runtime-image-multiarch
 
+HAS_NODE := $(shell command -v node 2>/dev/null)
+
 # 默认走 server/go.mod tool；CI 覆盖为预编译二进制（scripts/ci/install-go-tools.sh）。
 SQLC ?= go tool sqlc
 BUF ?= go tool buf
@@ -108,20 +110,27 @@ publish-changed: ## 按改动范围增量构建/发布受影响组件（默认�
 		$(if $(OGCTL_TOKEN_FILE),--token-file "$(OGCTL_TOKEN_FILE)") $(if $(RUNTIME_BUILDER),--builder "$(RUNTIME_BUILDER)") \
 		$(if $(filter 1,$(CHARTS)),--charts) $(if $(filter 1,$(ALLOW_DIRTY)),--allow-dirty) $(if $(filter 1,$(DRY_RUN)),--dry-run)
 
-gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要 + 配置参考（server/internal/config/REFERENCE.md）生成；有 pnpm 时同时生成 TypeScript SDK（CI 的 sdk-typescript 任务检查一致性）
+ifneq ($(HAS_NODE),)
+gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要 + 配置参考（server/internal/config/REFERENCE.md）并行 DAG 生成；有 pnpm/uv 时同时生成 TypeScript/Python SDK（传 SERIAL=1 退回串行，无 Node 时自动退回串行）
+	@DRY_RUN='$(subst ','\'',$(DRY_RUN))' SERIAL='$(subst ','\'',$(SERIAL))' JOBS='$(subst ','\'',$(JOBS))' \
+		SQLC='$(subst ','\'',$(SQLC))' BUF='$(subst ','\'',$(BUF))' CONTROLLER_GEN='$(subst ','\'',$(CONTROLLER_GEN))' \
+		node scripts/run-parallel-tasks.mjs gen
+else
+gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要 + 配置参考（server/internal/config/REFERENCE.md）生成；有 pnpm/uv 时同时生成 TypeScript/Python SDK
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config api/oapi-codegen.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config ../sdk/go/oapi-codegen.yaml api/openapi.yaml
 	cd $(SERVER_DIR) && go run ./internal/tools/gensdk api/openapi.yaml ../sdk/go
 	cd $(SERVER_DIR) && $(SQLC) generate
+	cd $(SERVER_DIR)/proto && $(BUF) lint && $(BUF) generate
 	cd $(SERVER_DIR) && go run ./internal/tools/mgdigest internal/modelgateway/catalog/digests_gen.go
 	cd $(SERVER_DIR) && go run ./internal/tools/modelmetagen internal/modelgateway/modelmeta/bundled/api.json.gz internal/modelgateway/modelmeta/bundled/catalog.bin.gz
 	cd $(SERVER_DIR) && go test ./internal/config -run '^TestReference$$' -update
-	cd $(SERVER_DIR)/proto && $(BUF) lint && $(BUF) generate
 	cd $(SERVER_DIR) && $(CONTROLLER_GEN) object paths=./internal/provider/k8s/api/... crd paths=./internal/provider/k8s/api/... output:crd:dir=./internal/provider/k8s/crd
 	cp $(SERVER_DIR)/internal/provider/k8s/crd/*.yaml deploy/helm/opengent-operator/crds/
 	@if command -v pnpm >/dev/null 2>&1; then pnpm -C sdk/typescript gen; else echo "pnpm 不可用，跳过 TypeScript SDK 生成"; fi
 	@if command -v uv >/dev/null 2>&1; then cd sdk/python && uv run --frozen python scripts/generate.py; else echo "uv 不可用，跳过 Python SDK 生成"; fi
+endif
 
 # 基线取最新 v* 标签（不要求祖先关系，适配 CI 浅克隆）。
 API_BASE ?= $(shell git tag --list 'v*' --sort=-v:refname | head -1)
@@ -212,6 +221,12 @@ sdk-python: ## Python SDK：ruff、pyright、注释守卫、pytest（Python 3.10
 	@if command -v node >/dev/null 2>&1; then node scripts/check-comments.mjs sdk/python; fi
 	cd sdk/python && uv sync --frozen --python 3.10 && uv run ruff check && uv run ruff format --check && uv run pyright && uv run pytest -q
 
+ifneq ($(HAS_NODE),)
+lint: ## 并行静态检查：golangci-lint + 注释守卫 + admin-web 类型检查/lint/格式/i18n + 文档链接 + Software Factory 规范校验（装有 actionlint 时一并检查工作流；传 SERIAL=1 退回串行，无 Node 时自动退回串行）
+	@DRY_RUN='$(subst ','\'',$(DRY_RUN))' SERIAL='$(subst ','\'',$(SERIAL))' JOBS='$(subst ','\'',$(JOBS))' \
+		FACTORYCTL='$(subst ','\'',$(FACTORYCTL))' \
+		node scripts/run-parallel-tasks.mjs lint
+else
 lint: ## 静态检查：golangci-lint + 注释守卫 + admin-web 类型检查、vp lint、格式检查与 i18n 键一致性 + 文档链接 + Software Factory 规范校验（装有 actionlint 时一并检查工作流）
 	cd $(SERVER_DIR) && go tool golangci-lint run ./...
 	cd $(SERVER_DIR) && go run ./internal/tools/commentlint . ../sdk/go
@@ -222,6 +237,7 @@ lint: ## 静态检查：golangci-lint + 注释守卫 + admin-web 类型检查、
 	else echo "node 不可用，跳过注释与文档链接检查"; fi
 	$(MAKE) factory-check
 	@if command -v actionlint >/dev/null 2>&1; then actionlint .github/workflows/*.yml; fi
+endif
 
 fmt: ## 格式化：gofumpt / goimports + vp fmt
 	cd $(SERVER_DIR) && go tool golangci-lint fmt ./...
