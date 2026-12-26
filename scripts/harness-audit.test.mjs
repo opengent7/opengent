@@ -574,7 +574,7 @@ test("buildPreflightPlan schedules comment-hygiene (skipping testdata/gen and bl
   assert.equal(broadSuites.find((s) => s.id === "pre-closeout-go-integration")?.command, "make test-int");
 });
 
-test("t3code-fast-check.sh verifies colocated discovery on committed tests, Node 24 MISE_DATA_DIR fallback, outer gitlink union, cap->NOT_RUN, and vp exit 2->FAIL", () => {
+test("t3code-fast-check.sh verifies colocated discovery on committed tests, Node 24 MISE_DATA_DIR fallback, outer gitlink union, cap->NOT_RUN, and vp exit 2->FAIL", async () => {
   if (cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL) {
     appendFileSync(cleanBaseEnv.OG_ISOLATION_CHILD_SENTINEL, "harness-t3-fast-check\n");
   }
@@ -814,6 +814,51 @@ exec ${JSON.stringify(process.execPath)} "$@"
     assert.equal(tsgoSerialRes.status, "FAIL", "effect-tsgo lint exiting 2 in serial mode must map to FAIL, not BLOCKED");
     assert.equal(readFileSyncSafe(vpLog).includes("vp [test]"), false, "test step must not run after effect-tsgo lint fails in serial mode");
     rmSync(join(t3Dir, "node_modules/@effect"), { recursive: true, force: true });
+
+    // Signal cleanup on INT, TERM, HUP in parallel t3code-fast-check.sh must terminate descendant processes.
+    const hangPidFile = join(work, "vp-hang-descendant.pid");
+    const origVp = readFileSyncSafe(join(t3Dir, "node_modules/.bin/vp"));
+    writeFileSync(
+      join(t3Dir, "node_modules/.bin/vp"),
+      `#!/usr/bin/env bash
+if [ "\${1:-}" = "test" ]; then
+  sleep 30 &
+  echo $! > "${hangPidFile}"
+  wait
+fi
+sleep 30 &
+wait
+`,
+      { mode: 0o755 },
+    );
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      rmSync(hangPidFile, { force: true });
+      const child = spawn("bash", ["scripts/t3code-fast-check.sh", "--", "--config=custom.ts"], {
+        cwd: outerRepo,
+        env: envNode22WithMise24,
+        stdio: "ignore",
+      });
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && !existsSync(hangPidFile)) {
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      assert.ok(existsSync(hangPidFile), `${sig}: descendant pid was not written`);
+      const descPid = Number(readFileSyncSafe(hangPidFile).trim());
+      child.kill(sig);
+      await new Promise((r) => child.on("close", r));
+      await new Promise((r) => setTimeout(r, 80));
+      let alive = true;
+      try {
+        process.kill(descPid, 0);
+      } catch {
+        alive = false;
+      }
+      if (alive) {
+        try { process.kill(descPid, "SIGKILL"); } catch {}
+      }
+      assert.equal(alive, false, `${sig}: t3code-fast-check descendant pid ${descPid} survived signal`);
+    }
+    writeFileSync(join(t3Dir, "node_modules/.bin/vp"), origVp, { mode: 0o755 });
 
     // > 50 changed files must return exit 3 -> NOT RUN, never false PASS.
     for (let i = 0; i < 51; i++) {

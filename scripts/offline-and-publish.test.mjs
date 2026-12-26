@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -1029,6 +1029,189 @@ test("t3code-preflight --require-sync-ledger validates D-140 ledger alignment ac
     res = runPreflight(mainRepo, ["--require-pushed"]);
     assert.notEqual(res.status, 0, "expected fail-closed when --require-pushed cannot fetch origin/upstream/main");
     assert.match(res.output, /failed to fetch origin\/upstream\/main/);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("t3code-preflight parallel heavy jobs overlap concurrently, preserve output/failure order, reject shallow parent cutoffs, and clean up descendants on INT/TERM/HUP", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-t3-preflight-par-"));
+  const gitEnv = {
+    ...cleanBaseEnv,
+    GIT_AUTHOR_NAME: "Test",
+    GIT_AUTHOR_EMAIL: "test@example.com",
+    GIT_COMMITTER_NAME: "Test",
+    GIT_COMMITTER_EMAIL: "test@example.com",
+  };
+  const git = (cwd, ...args) =>
+    execFileSync("git", ["-C", cwd, ...args], { env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+  try {
+    const originBare = join(work, "origin.git");
+    execFileSync("git", ["init", "--bare", originBare], { env: gitEnv, stdio: "ignore" });
+    const seed = join(work, "seed");
+    mkdirSync(seed);
+    git(seed, "init", "-b", "main");
+    writeFileSync(join(seed, "a.txt"), "base\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "-m", "root");
+    const c1 = git(seed, "rev-parse", "HEAD");
+    writeFileSync(join(seed, "a.txt"), "v2\n");
+    git(seed, "add", ".");
+    git(seed, "commit", "-m", "second");
+    const c2 = git(seed, "rev-parse", "HEAD");
+    git(seed, "branch", "upstream/main", c2);
+    git(seed, "remote", "add", "origin", originBare);
+    git(seed, "push", "origin", "main", "upstream/main");
+
+    // 1. Shallow clone where ledger_gl_full's parent (c1) is grafted away must fail closed, never misclassify as root.
+    const shallowRepo = join(work, "shallow-main");
+    mkdirSync(join(shallowRepo, "scripts"), { recursive: true });
+    mkdirSync(join(shallowRepo, "docs/runtime"), { recursive: true });
+    writeFileSync(join(shallowRepo, "scripts/t3code-preflight.sh"), readFileSync(join(root, "scripts/t3code-preflight.sh"), "utf8"), { mode: 0o755 });
+    git(shallowRepo, "init", "-b", "main");
+    execFileSync("git", ["clone", "--depth", "1", "--branch", "main", `file://${originBare}`, join(shallowRepo, "t3code")], { env: gitEnv, stdio: "ignore" });
+    git(join(shallowRepo, "t3code"), "fetch", "--depth", "1", "origin", "+refs/heads/upstream/main:refs/remotes/origin/upstream/main");
+    writeFileSync(
+      join(shallowRepo, "docs/runtime/dev-t3code-sync.md"),
+      `# T3\n\n当前上游基线为上游 \`main\` 的 \`${c2.slice(0, 10)}\`。\n\n## 同步基线台账（D-140）\n\n| 日期 | 上游 | gitlink | 备注 |\n| --- | --- | --- | --- |\n| 2026-12-26 | \`${c2.slice(0, 10)}\` | \`${c2.slice(0, 10)}\` | shallow |\n`,
+    );
+    const shallowRes = spawnSync("bash", ["scripts/t3code-preflight.sh", "--require-sync-ledger"], {
+      cwd: shallowRepo,
+      env: gitEnv,
+      encoding: "utf8",
+    });
+    assert.notEqual(shallowRes.status, 0, "shallow clone missing first parent must fail closed");
+    assert.match(shallowRes.stderr, /shallow history missing first parent/);
+    assert.ok(c1.length === 40);
+
+    // 2. Parallel heavy jobs (sdk_sync + artifact): controlled stubs prove overlap, deterministic stdout/stderr order,
+    // first-only / last-only / dual failures, and descendant process-group termination on INT, TERM, HUP.
+    const parRepo = join(work, "par-main");
+    const fakeBin = join(work, "bin");
+    mkdirSync(join(parRepo, "scripts"), { recursive: true });
+    mkdirSync(fakeBin, { recursive: true });
+    writeFileSync(join(parRepo, "scripts/t3code-preflight.sh"), readFileSync(join(root, "scripts/t3code-preflight.sh"), "utf8"), { mode: 0o755 });
+    git(parRepo, "init", "-b", "main");
+    execFileSync("git", ["clone", "--branch", "main", originBare, join(parRepo, "t3code")], { env: gitEnv, stdio: "ignore" });
+    mkdirSync(join(parRepo, "t3code/packages/opengent-sdk"), { recursive: true });
+
+    const sdkPidFile = join(work, "sdk-descendant.pid");
+    const artPidFile = join(work, "art-descendant.pid");
+    const barrierDir = join(work, "barrier");
+    mkdirSync(barrierDir, { recursive: true });
+    writeFileSync(
+      join(parRepo, "scripts/sync-t3code-sdk.sh"),
+      `#!/usr/bin/env bash
+set -euo pipefail
+if [ "\${OG_HANG_SDK:-0}" = "1" ]; then
+  sleep 30 &
+  echo $! > "${sdkPidFile}"
+  wait
+fi
+if [ "\${OG_BARRIER:-0}" = "1" ]; then
+  touch "${barrierDir}/sdk.ready"
+  for _ in $(seq 1 60); do [ -f "${barrierDir}/art.ready" ] && break; sleep 0.05; done
+  [ -f "${barrierDir}/art.ready" ] || { echo "barrier timeout: artifact did not overlap" >&2; exit 99; }
+fi
+sleep "\${OG_SDK_DELAY:-0}"
+echo "sdk-sync-out"
+echo "sdk-sync-err" >&2
+exit "\${OG_SDK_RC:-0}"
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(fakeBin, "docker"),
+      `#!/usr/bin/env bash
+set -euo pipefail
+if [ "\${OG_HANG_ART:-0}" = "1" ]; then
+  sleep 30 &
+  echo $! > "${artPidFile}"
+  wait
+fi
+if [ "\${OG_BARRIER:-0}" = "1" ]; then
+  touch "${barrierDir}/art.ready"
+  for _ in $(seq 1 60); do [ -f "${barrierDir}/sdk.ready" ] && break; sleep 0.05; done
+  [ -f "${barrierDir}/sdk.ready" ] || { echo "barrier timeout: sdk_sync did not overlap" >&2; exit 99; }
+fi
+sleep "\${OG_ART_DELAY:-0}"
+echo "art-out"
+echo "art-err" >&2
+exit "\${OG_ART_RC:-0}"
+`,
+      { mode: 0o755 },
+    );
+
+    const parEnv = { ...gitEnv, PATH: `${fakeBin}:${gitEnv.PATH || ""}` };
+    const okRun = spawnSync("bash", ["scripts/t3code-preflight.sh", "--require-sdk-sync", "--require-artifact"], {
+      cwd: parRepo,
+      env: { ...parEnv, OG_BARRIER: "1" },
+      encoding: "utf8",
+    });
+    assert.equal(okRun.status, 0, okRun.stderr);
+    assert.ok(okRun.stdout.indexOf("sdk-sync-out") < okRun.stdout.indexOf("verified artifact image"));
+
+    // First job fails (rc=3), second passes -> exit 3, both outputs in deterministic order.
+    const firstFail = spawnSync("bash", ["scripts/t3code-preflight.sh", "--require-sdk-sync", "--require-artifact"], {
+      cwd: parRepo,
+      env: { ...parEnv, OG_SDK_RC: "3", OG_ART_RC: "0" },
+      encoding: "utf8",
+    });
+    assert.equal(firstFail.status, 3);
+    assert.match(firstFail.stderr, /sdk-sync-err/);
+
+    // First job passes, second fails -> exit 1, error message preserved.
+    const secondFail = spawnSync("bash", ["scripts/t3code-preflight.sh", "--require-sdk-sync", "--require-artifact"], {
+      cwd: parRepo,
+      env: { ...parEnv, OG_SDK_RC: "0", OG_ART_RC: "1" },
+      encoding: "utf8",
+    });
+    assert.equal(secondFail.status, 1);
+    assert.match(secondFail.stderr, /artifact image .* not found/);
+
+    // Both jobs fail -> first job exit code wins deterministically, both stderr streams emitted in order.
+    const bothFail = spawnSync("bash", ["scripts/t3code-preflight.sh", "--require-sdk-sync", "--require-artifact"], {
+      cwd: parRepo,
+      env: { ...parEnv, OG_SDK_RC: "4", OG_SDK_DELAY: "0.15", OG_ART_RC: "1", OG_ART_DELAY: "0" },
+      encoding: "utf8",
+    });
+    assert.equal(bothFail.status, 4);
+    assert.ok(bothFail.stderr.indexOf("sdk-sync-err") < bothFail.stderr.indexOf("artifact image"));
+
+    // Signal cleanup for INT, TERM, HUP: descendant sleep processes must all terminate (no PPID=1 orphans).
+    const { spawn } = await import("node:child_process");
+    for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      rmSync(sdkPidFile, { force: true });
+      rmSync(artPidFile, { force: true });
+      const child = spawn("bash", ["scripts/t3code-preflight.sh", "--require-sdk-sync", "--require-artifact"], {
+        cwd: parRepo,
+        env: { ...parEnv, OG_HANG_SDK: "1", OG_HANG_ART: "1" },
+        stdio: "ignore",
+      });
+      const deadline = Date.now() + 5000;
+      while (Date.now() < deadline && (!existsSync(sdkPidFile) || !existsSync(artPidFile))) {
+        await new Promise((r) => setTimeout(r, 30));
+      }
+      assert.ok(existsSync(sdkPidFile) && existsSync(artPidFile), `${sig}: descendant pids were not spawned`);
+      const sdkDescPid = Number(readFileSync(sdkPidFile, "utf8").trim());
+      const artDescPid = Number(readFileSync(artPidFile, "utf8").trim());
+      child.kill(sig);
+      await new Promise((r) => child.on("close", r));
+      await new Promise((r) => setTimeout(r, 80));
+      for (const [label, pid] of [["sdk", sdkDescPid], ["artifact", artDescPid]]) {
+        let alive = true;
+        try {
+          process.kill(pid, 0);
+        } catch {
+          alive = false;
+        }
+        if (alive) {
+          try { process.kill(pid, "SIGKILL"); } catch {}
+        }
+        assert.equal(alive, false, `${sig}: ${label} descendant pid ${pid} survived parent signal`);
+      }
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

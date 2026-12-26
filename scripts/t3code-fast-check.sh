@@ -154,12 +154,37 @@ T3_DIR="$PWD_PHYS_VAL"
 
 RUN_TMPDIR=""
 STEP_PIDS=()
-cleanup_run_tmpdir() {
-  local pid
-  for pid in "${STEP_PIDS[@]+"${STEP_PIDS[@]}"}"; do
-    kill "$pid" 2>/dev/null || true
+terminate_step_groups() {
+  local pid tries any_alive
+  if [ "${#STEP_PIDS[@]}" -eq 0 ]; then
+    return 0
+  fi
+  for pid in "${STEP_PIDS[@]}"; do
+    kill -TERM -- -"$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+  done
+  tries=0
+  while [ "$tries" -lt 10 ]; do
+    any_alive=0
+    for pid in "${STEP_PIDS[@]}"; do
+      if kill -0 -- -"$pid" 2>/dev/null || kill -0 "$pid" 2>/dev/null; then
+        any_alive=1
+        break
+      fi
+    done
+    [ "$any_alive" -eq 0 ] && break
+    sleep 0.05
+    tries=$((tries + 1))
+  done
+  for pid in "${STEP_PIDS[@]}"; do
+    kill -KILL -- -"$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+  done
+  for pid in "${STEP_PIDS[@]}"; do
+    wait "$pid" 2>/dev/null || true
   done
   STEP_PIDS=()
+}
+cleanup_run_tmpdir() {
+  terminate_step_groups
   if [ -n "${RUN_TMPDIR:-}" ] && [ -d "$RUN_TMPDIR" ]; then
     rm -rf "$RUN_TMPDIR"
   fi
@@ -1077,10 +1102,12 @@ if [ "${#READ_ONLY_STEPS[@]}" -le 1 ] || [ "${T3_FAST_CHECK_SERIAL:-0}" = "1" ];
   done
 else
   STEP_PIDS=()
+  set -m
   for step in "${READ_ONLY_STEPS[@]}"; do
     (run_fast_step "$step") >"$RUN_TMPDIR/step-${step}.out" 2>"$RUN_TMPDIR/step-${step}.err" &
     STEP_PIDS+=("$!")
   done
+  set +m
   ANY_FAILED=0
   for idx in "${!READ_ONLY_STEPS[@]}"; do
     step="${READ_ONLY_STEPS[$idx]}"
