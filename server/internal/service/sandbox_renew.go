@@ -101,7 +101,7 @@ func (f sandboxRunFence) matches(inst sqlc.AgentInstance) bool {
 
 func (r *SandboxRenewer) RenewOnce(ctx context.Context) error {
 	var rows []sqlc.ListRenewableSandboxInstancesRow
-	err := r.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	err := withScopeReadBatch(ctx, r.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
 		rows, err = q.ListRenewableSandboxInstances(ctx, sqlc.ListRenewableSandboxInstancesParams{
 			States: []string{string(domain.StateRunning)}, Drivers: r.drivers,
@@ -133,15 +133,19 @@ func (r *SandboxRenewer) renewRow(ctx context.Context, row sqlc.ListRenewableSan
 		snap    sqlc.AgentInstance
 		missing bool
 	)
-	if serr := r.store.WithScope(rctx, store.Scope{TenantID: row.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+	if serr := withScopeReadBatch(rctx, r.store, store.Scope{TenantID: row.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var gerr error
 		snap, gerr = q.GetInstance(rctx, sqlc.GetInstanceParams{TenantID: row.TenantID, ID: row.ID})
 		if errors.Is(gerr, pgx.ErrNoRows) {
 			missing = true
 			return nil
 		}
+		missing = false
 		return gerr
 	}); serr != nil {
+		if errors.Is(serr, pgx.ErrNoRows) {
+			return
+		}
 		r.logger.WarnContext(ctx, "load sandbox instance before renew", "instance_id", row.ID, "tenant_id", row.TenantID, "error", serr)
 		return
 	}
