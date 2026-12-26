@@ -587,7 +587,7 @@ jobs:
         with:
           node-version: 26
       - name: offline, publish, harness audit and CI sharding script tests (parallel)
-        run: node --test scripts/offline-and-publish.test.mjs scripts/harness-audit.test.mjs scripts/ci-sharding.test.mjs
+        run: node --test scripts/offline-and-publish.test.mjs scripts/harness-audit.test.mjs scripts/ci-sharding.test.mjs scripts/precompress-static.test.mjs
 
   # 统一 Software Factory 规范校验（Open Factory Spec v0.1 Schema、图连通性与 factoryctl 单元测试）。
   factory-check:

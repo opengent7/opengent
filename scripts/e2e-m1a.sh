@@ -420,6 +420,17 @@ if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
   secret=$(grep '^OPENGENT_OBJECTSTORE__SECRET_KEY=' "$ENV_FILE" | cut -d= -f2-)
   compose exec -T -e MC_HOST_s="http://opengent:$secret@127.0.0.1:9000" objectstore mc mb -p s/opengent >/dev/null
 fi
+if [ -z "${E2E_NO_BUILD:-}" ] && [ "${GO_BINARIES:-}" = go-prebuilt ] && [ -z "${WEB_DIST:-}" ] \
+  && command -v pnpm >/dev/null 2>&1 && [ -d admin-web/node_modules ]; then
+  echo "==> prebuilding Admin Web on the host (WEB_DIST=web-prebuilt)"
+  VITE_SOURCEMAP=false pnpm -C admin-web build
+  find admin-web/dist -name "*.map" -delete
+  node scripts/precompress-static.mjs admin-web/dist
+  rm -rf .build/images/admin-web
+  mkdir -p .build/images/admin-web
+  cp -R admin-web/dist/. .build/images/admin-web/
+  export WEB_DIST=web-prebuilt
+fi
 compose up -d "$BUILD_FLAG" --wait postgres mailpit registry server gateway
 echo "==> enabling environment-id rollout gate (D-118 / D-147)"
 compose exec -T server /usr/local/bin/opengent-server rollout environment-id complete

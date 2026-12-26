@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 
-import babel from "@rolldown/plugin-babel";
+import babel, { defineRolldownBabelPreset } from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
@@ -8,6 +8,23 @@ import { defineConfig } from "vite-plus";
 
 const apiTarget = process.env.OPENGENT_API_URL?.trim() || "http://localhost:8080";
 const isVitest = Boolean(process.env.VITEST);
+const enableSourcemap = process.env.VITE_SOURCEMAP !== "false";
+
+const babelExclude =
+  /[\/\\]node_modules[\/\\]|routeTree\.gen\.ts|sdk[\/\\]typescript[\/\\]src[\/\\]|src[\/\\]components[\/\\]icons\.ts$|\.json(?:$|\?)/;
+const reactTsCodeFilter =
+  /\buse[A-Z0-9]|\buse\s*\(|["']use memo["']|createElement|\bReact\.|\bforwardRef\b|\bmemo\(|\bjsx(?:s|DEV)?\(/;
+const baseReactCompilerPreset = reactCompilerPreset();
+const reactCompilerTsPreset = defineRolldownBabelPreset({
+  ...baseReactCompilerPreset,
+  rolldown: {
+    ...baseReactCompilerPreset.rolldown,
+    filter: {
+      ...baseReactCompilerPreset.rolldown.filter,
+      code: reactTsCodeFilter,
+    },
+  },
+});
 
 const jsdomTsTests = [
   "src/api/errors.test.ts",
@@ -52,10 +69,18 @@ export default defineConfig({
       ? []
       : [
           babel({
-            exclude:
-              /[\/\\]node_modules[\/\\]|routeTree\.gen\.ts|sdk[\/\\]typescript[\/\\]src[\/\\]|src[\/\\]components[\/\\]icons\.ts$/,
+            include: /\.[jt]sx(?:$|\?)/,
+            exclude: babelExclude,
+            sourceMap: enableSourcemap,
             parserOpts: { plugins: ["typescript", "jsx"] },
-            presets: [reactCompilerPreset()],
+            presets: [baseReactCompilerPreset],
+          }),
+          babel({
+            include: /\.[cm]?[jt]s(?:$|\?)/,
+            exclude: babelExclude,
+            sourceMap: enableSourcemap,
+            parserOpts: { plugins: ["typescript"] },
+            presets: [reactCompilerTsPreset],
           }),
         ]),
     tailwindcss(),
@@ -81,7 +106,7 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
-    sourcemap: true,
+    sourcemap: enableSourcemap,
     rolldownOptions: {
       output: {
         codeSplitting: {

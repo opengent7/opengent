@@ -5,6 +5,8 @@
 ARG T3_ARTIFACT=no-t3-artifact
 # go-build 镜像内编译；go-prebuilt 打包 make image-binaries 预编译产物（.build/images/）。
 ARG GO_BINARIES=go-build
+# web 镜像内构建并预压缩；web-prebuilt 打包宿主机预构建静态资产（.build/images/admin-web/）。
+ARG WEB_DIST=web
 
 FROM --platform=$BUILDPLATFORM node:26-bookworm-slim AS web
 ARG NPM_CONFIG_REGISTRY=https://registry.npmjs.org/
@@ -22,7 +24,12 @@ COPY sdk/typescript/ sdk/typescript/
 COPY admin-web/ admin-web/
 COPY scripts/precompress-static.mjs scripts/precompress-static.mjs
 # 不随生产镜像分发 source map，并为静态资产预生成 .br/.gz 副本。
-RUN pnpm -C admin-web build && find admin-web/dist -name "*.map" -delete && node scripts/precompress-static.mjs admin-web/dist
+RUN VITE_SOURCEMAP=false pnpm -C admin-web build && find admin-web/dist -name "*.map" -delete && node scripts/precompress-static.mjs admin-web/dist
+
+FROM scratch AS web-prebuilt
+COPY .build/images/admin-web /src/admin-web/dist
+
+FROM ${WEB_DIST} AS web-dist
 
 # 用户 Web 取自 t3code 制品镜像；默认空制品（Gateway 首页跳 /admin/）。
 FROM scratch AS no-t3-artifact
@@ -163,7 +170,7 @@ ENTRYPOINT ["/usr/local/bin/opengent-server"]
 FROM gcr.io/distroless/static-debian12:nonroot AS gateway
 COPY --from=bin-gateway /out/gateway /usr/local/bin/opengent-gateway
 COPY --from=build-dirs --chown=65532:65532 /out/downloads /srv/opengent/downloads
-COPY --from=web /src/admin-web/dist /opt/opengent/admin
+COPY --from=web-dist /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
 COPY --from=user-web /opt/opengent/web /opt/opengent/web
 ENV OPENGENT_HTTP__WEB_ROOT=/opt/opengent/web
@@ -182,7 +189,7 @@ RUN apt-get update \
  && mkdir -p /var/lib/opengent-plugins /srv/opengent/downloads \
  && chown -R 65532:65532 /var/lib/opengent-plugins /srv/opengent/downloads
 COPY --from=bin-gateway /out/gateway /usr/local/bin/opengent-gateway
-COPY --from=web /src/admin-web/dist /opt/opengent/admin
+COPY --from=web-dist /src/admin-web/dist /opt/opengent/admin
 ENV OPENGENT_HTTP__ADMIN_ROOT=/opt/opengent/admin
 COPY --from=user-web /opt/opengent/web /opt/opengent/web
 ENV OPENGENT_HTTP__WEB_ROOT=/opt/opengent/web
