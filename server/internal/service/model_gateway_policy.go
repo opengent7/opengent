@@ -84,9 +84,9 @@ func (s *ModelGatewayPolicyService) List(ctx context.Context, pageSize int, page
 		afterID = pgtype.Text{String: c.ID, Valid: true}
 	}
 
-	var out *Page[*domain.ModelGatewayPolicy]
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyRead, func(q *sqlc.Queries, tenantID, _ string) error {
-		rows, err := q.ListModelGatewayPolicies(ctx, sqlc.ListModelGatewayPoliciesParams{
+	var rows []sqlc.ModelGatewayPolicy
+	if err := withGatewayReadBatch(ctx, s.store, authz.ModelGatewayPolicyRead, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.ListModelGatewayPolicies(ctx, sqlc.ListModelGatewayPoliciesParams{
 			TenantID:      tenantID,
 			AfterPriority: afterPriority,
 			AfterID:       afterID,
@@ -95,46 +95,50 @@ func (s *ModelGatewayPolicyService) List(ctx context.Context, pageSize int, page
 		if err != nil {
 			return fmt.Errorf("list model gateway policies: %w", err)
 		}
-		var next string
-		if len(rows) > limit {
-			rows = rows[:limit]
-			last := rows[len(rows)-1]
-			next = pagination.Encode(pagination.Cursor{
-				CreatedAt: strconv.Itoa(int(last.Priority)),
-				ID:        last.ID,
-			})
-		}
-		items, err := mapRowsErr(rows, func(r sqlc.ModelGatewayPolicy) (*domain.ModelGatewayPolicy, error) {
-			p, err := decodeModelGatewayPolicy(r)
-			return &p, err
-		})
-		if err != nil {
-			return err
-		}
-		out = &Page[*domain.ModelGatewayPolicy]{Items: items, NextPageToken: next}
+		rows = got
 		return nil
+	}); err != nil {
+		return nil, err
+	}
+	var next string
+	if len(rows) > limit {
+		rows = rows[:limit]
+		last := rows[len(rows)-1]
+		next = pagination.Encode(pagination.Cursor{
+			CreatedAt: strconv.Itoa(int(last.Priority)),
+			ID:        last.ID,
+		})
+	}
+	items, err := mapRowsErr(rows, func(r sqlc.ModelGatewayPolicy) (*domain.ModelGatewayPolicy, error) {
+		p, err := decodeModelGatewayPolicy(r)
+		return &p, err
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return &Page[*domain.ModelGatewayPolicy]{Items: items, NextPageToken: next}, nil
 }
 
 func (s *ModelGatewayPolicyService) Get(ctx context.Context, id string) (*domain.ModelGatewayPolicy, error) {
 	if !ids.Valid(ids.ModelGatewayPolicy, id) {
 		return nil, errs.NotFound("model_gateway_policy")
 	}
-	var out *domain.ModelGatewayPolicy
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayPolicyRead, func(q *sqlc.Queries, tenantID, _ string) error {
-		row, err := q.GetModelGatewayPolicy(ctx, sqlc.GetModelGatewayPolicyParams{TenantID: tenantID, ID: id})
+	var row sqlc.ModelGatewayPolicy
+	if err := withGatewayReadBatch(ctx, s.store, authz.ModelGatewayPolicyRead, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.GetModelGatewayPolicy(ctx, sqlc.GetModelGatewayPolicyParams{TenantID: tenantID, ID: id})
 		if err != nil {
 			return notFoundOrWrap(err, "model_gateway_policy", fmt.Sprintf("get model gateway policy %s", id))
 		}
-		p, err := decodeModelGatewayPolicy(row)
-		if err != nil {
-			return err
-		}
-		out = &p
+		row = got
 		return nil
-	})
-	return out, err
+	}); err != nil {
+		return nil, err
+	}
+	p, err := decodeModelGatewayPolicy(row)
+	if err != nil {
+		return nil, err
+	}
+	return &p, nil
 }
 
 func (s *ModelGatewayPolicyService) Create(ctx context.Context, in ModelGatewayPolicyInput) (*domain.ModelGatewayPolicy, error) {

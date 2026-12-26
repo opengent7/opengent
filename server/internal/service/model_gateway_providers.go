@@ -336,36 +336,100 @@ func (s *ModelGatewayService) ListProviders(ctx context.Context, pageSize int, p
 	if err != nil {
 		return nil, err
 	}
-	var out Page[*GatewayProvider]
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		rows, err := q.ListModelGatewayProviders(ctx, sqlc.ListModelGatewayProvidersParams{
-			TenantID: tenantID, AfterCreatedAt: at, AfterID: after, PageLimit: pageLimit(size),
+	limit := pageLimit(size)
+	var (
+		out  Page[*GatewayProvider]
+		rows []sqlc.ListModelGatewayProvidersRow
+	)
+	if err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.ListModelGatewayProviders(ctx, sqlc.ListModelGatewayProvidersParams{
+			TenantID: tenantID, AfterCreatedAt: at, AfterID: after, PageLimit: limit,
 		})
 		if err != nil {
 			return err
 		}
-		rows, nextToken := paginate(rows, size, func(r sqlc.ListModelGatewayProvidersRow) (time.Time, string) { return r.CreatedAt.Time, r.ID })
-		items, err := gatewayProviderViews(ctx, q, tenantID, rows)
-		if err != nil {
-			return err
-		}
-		out = Page[*GatewayProvider]{Items: items, NextPageToken: nextToken}
+		rows = got
 		return nil
-	})
-	return &out, err
+	}); err != nil {
+		return &out, err
+	}
+	rows, nextToken := paginate(rows, size, func(r sqlc.ListModelGatewayProvidersRow) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+	secretIDs := collectGatewayProviderSecretIDs(rows)
+	var sRows []sqlc.ListModelGatewaySecretLast4ByIDsRow
+	if len(secretIDs) > 0 {
+		if err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListModelGatewaySecretLast4ByIDs(ctx, sqlc.ListModelGatewaySecretLast4ByIDsParams{
+				TenantID: tenantID,
+				Ids:      secretIDs,
+			})
+			if err != nil {
+				return fmt.Errorf("load model gateway secret last4 batch: %w", err)
+			}
+			sRows = got
+			return nil
+		}); err != nil {
+			return &out, err
+		}
+	}
+	items, err := buildGatewayProviderViews(rows, sRows)
+	if err != nil {
+		return &out, fmt.Errorf("model gateway: %w", err)
+	}
+	out = Page[*GatewayProvider]{Items: items, NextPageToken: nextToken}
+	return &out, nil
 }
 
 func (s *ModelGatewayService) GetProvider(ctx context.Context, id string) (*GatewayProvider, error) {
-	var out *GatewayProvider
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		p, err := loadGatewayProvider(ctx, q, tenantID, id, false)
+	var p sqlc.ModelGatewayProvider
+	if err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := loadGatewayProvider(ctx, q, tenantID, id, false)
 		if err != nil {
 			return err
 		}
-		out, err = gatewayProviderView(ctx, q, p)
-		return err
-	})
-	return out, err
+		p = got
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	var (
+		inference  string
+		management string
+		steps      []func(q *sqlc.Queries, tenantID, userID string) error
+	)
+	if p.InferenceSecretID.Valid && p.InferenceSecretID.String != "" {
+		secretID := p.InferenceSecretID.String
+		steps = append(steps, func(q *sqlc.Queries, tenantID, _ string) error {
+			l4, err := q.GetModelGatewaySecretLast4(ctx, sqlc.GetModelGatewaySecretLast4Params{
+				TenantID: tenantID,
+				ID:       secretID,
+			})
+			if err != nil {
+				return fmt.Errorf("load secret %s: %w", secretID, err)
+			}
+			inference = l4
+			return nil
+		})
+	}
+	if p.ManagementSecretID.Valid && p.ManagementSecretID.String != "" {
+		secretID := p.ManagementSecretID.String
+		steps = append(steps, func(q *sqlc.Queries, tenantID, _ string) error {
+			l4, err := q.GetModelGatewaySecretLast4(ctx, sqlc.GetModelGatewaySecretLast4Params{
+				TenantID: tenantID,
+				ID:       secretID,
+			})
+			if err != nil {
+				return fmt.Errorf("load secret %s: %w", secretID, err)
+			}
+			management = l4
+			return nil
+		})
+	}
+	if len(steps) > 0 {
+		if err := s.manageReadBatch(ctx, steps...); err != nil {
+			return nil, err
+		}
+	}
+	return newGatewayProvider(p, inference, management), nil
 }
 
 func resolveMagpieProviderPlugin(ctx context.Context, q *sqlc.Queries, tenantID string, spec *domain.GatewayProviderSpec) error {

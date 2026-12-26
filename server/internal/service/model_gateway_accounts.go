@@ -81,36 +81,50 @@ func (s *ModelGatewayService) ListAccounts(ctx context.Context, providerID strin
 	if err != nil {
 		return nil, err
 	}
-	var out Page[*GatewayAccount]
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
+	limit := pageLimit(size)
+	var (
+		out  Page[*GatewayAccount]
+		rows []sqlc.ListModelGatewayAccountsRow
+	)
+	err = s.manageReadBatch(ctx,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			_, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
 			return err
-		}
-		rows, err := q.ListModelGatewayAccounts(ctx, sqlc.ListModelGatewayAccountsParams{
-			TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: pageLimit(size),
-		})
-		if err != nil {
-			return err
-		}
-		out = buildPage(rows, size,
-			func(r sqlc.ListModelGatewayAccountsRow) (time.Time, string) {
-				return r.ModelGatewayAccount.CreatedAt.Time, r.ModelGatewayAccount.ID
-			},
-			func(r sqlc.ListModelGatewayAccountsRow) *GatewayAccount {
-				return newGatewayAccount(r.ModelGatewayAccount, r.CredentialLast4)
-			},
-		)
-		return nil
-	})
-	return &out, err
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListModelGatewayAccounts(ctx, sqlc.ListModelGatewayAccountsParams{
+				TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: limit,
+			})
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+	)
+	if err != nil {
+		return &out, err
+	}
+	out = buildPage(rows, size,
+		func(r sqlc.ListModelGatewayAccountsRow) (time.Time, string) {
+			return r.ModelGatewayAccount.CreatedAt.Time, r.ModelGatewayAccount.ID
+		},
+		func(r sqlc.ListModelGatewayAccountsRow) *GatewayAccount {
+			return newGatewayAccount(r.ModelGatewayAccount, r.CredentialLast4)
+		},
+	)
+	return &out, nil
 }
 
 func (s *ModelGatewayService) GetAccount(ctx context.Context, providerID, id string) (*GatewayAccount, error) {
 	var out *GatewayAccount
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		var err error
-		out, err = loadGatewayAccount(ctx, q, tenantID, providerID, id)
-		return err
+	err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := loadGatewayAccount(ctx, q, tenantID, providerID, id)
+		if err != nil {
+			return err
+		}
+		out = got
+		return nil
 	})
 	return out, err
 }
