@@ -24,13 +24,12 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	bootDB := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = bootDB.Close() })
 	bootMigrator, err := goose.NewProvider(goose.DialectPostgres, bootDB, mustSub(migrations, "migrations"))
 	if err != nil {
-		_ = bootDB.Close()
 		t.Fatal(err)
 	}
 	if _, err := bootMigrator.UpTo(ctx, previousVersion); err != nil {
-		_ = bootDB.Close()
 		t.Fatal(err)
 	}
 
@@ -96,31 +95,39 @@ func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
 		VALUES ('snp_mig_rb_pre_fail', 'tnt_mig_a', 'prj_mig_a', 'ins_mig_rb_fb', 'usr_mig_a', 'pre_rebuild', 'failed', '\x01020304'::bytea, 'op_mig_rb_fb', 'SNAPSHOT_FAILED: upload failed', NULL);
 		-- 在执行 20261202120000 迁移之前，模拟旧版 restart 的 stopped() 已把 attempts 从 1 清零（触发器尚未安装）。
 		UPDATE operations SET phase = 'ensure', attempts = 0 WHERE id = 'op_mig_reset';
-		CREATE ROLE og_owner LOGIN PASSWORD 'opengent' NOSUPERUSER NOBYPASSRLS;
-		ALTER SCHEMA public OWNER TO og_owner;
-		GRANT ALL ON SCHEMA public TO og_owner;
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	role := uniqueTestRole("og_owner")
+	if _, err := bootDB.ExecContext(ctx, `CREATE ROLE `+role+` LOGIN PASSWORD 'opengent' NOSUPERUSER NOBYPASSRLS`); err != nil {
+		t.Fatal(err)
+	}
+	cleanupTestRole(t, bootDB, role)
+	if _, err := bootDB.ExecContext(ctx, `
+		ALTER SCHEMA public OWNER TO `+role+`;
+		GRANT ALL ON SCHEMA public TO `+role+`;
 		DO $$
 		DECLARE
 			r record;
 		BEGIN
 			FOR r IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-				EXECUTE format('ALTER TABLE public.%I OWNER TO og_owner', r.tablename);
+				EXECUTE format('ALTER TABLE public.%I OWNER TO `+role+`', r.tablename);
 			END LOOP;
 			FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' LOOP
-				EXECUTE format('ALTER SEQUENCE public.%I OWNER TO og_owner', r.sequencename);
+				EXECUTE format('ALTER SEQUENCE public.%I OWNER TO `+role+`', r.sequencename);
 			END LOOP;
 			FOR r IN SELECT oid::regprocedure AS fn FROM pg_proc WHERE pronamespace = 'public'::regnamespace LOOP
-				EXECUTE format('ALTER FUNCTION %s OWNER TO og_owner', r.fn);
+				EXECUTE format('ALTER FUNCTION %s OWNER TO `+role+`', r.fn);
 			END LOOP;
 		END $$;
 	`); err != nil {
-		_ = bootDB.Close()
 		t.Fatal(err)
 	}
-	_ = bootDB.Close()
 
-	ownerCfg := *cfg
-	ownerCfg.User = "og_owner"
+	ownerCfg := *cfg.Copy()
+	ownerCfg.User = role
+	ownerCfg.Password = "opengent"
 	db := stdlib.OpenDB(ownerCfg)
 	defer func() { _ = db.Close() }()
 

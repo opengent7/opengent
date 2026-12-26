@@ -6,11 +6,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,30 +21,61 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/modules/postgres"
-	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
-var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
+var (
+	discard      = slog.New(slog.NewTextHandler(io.Discard, nil))
+	sharedPGPool = storetest.NewPostgresPool(func(ctx context.Context, dbURL string) error {
+		return Migrate(ctx, dbURL, discard)
+	})
+	testRoleSeq atomic.Uint64
+)
 
-func testPostgresImage() string {
-	if v := strings.TrimSpace(os.Getenv("OPENGENT_TEST_PG_IMAGE")); v != "" {
-		return v
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if f := flag.Lookup("test.list"); f != nil && f.Value.String() != "" {
+		os.Exit(m.Run())
 	}
-	return "postgres:18-alpine"
+	code := m.Run()
+	if err := sharedPGPool.Close(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "storetest: close shared postgres pool: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
+func uniqueTestRole(prefix string) string {
+	return fmt.Sprintf("%s_%d_%d", prefix, os.Getpid(), testRoleSeq.Add(1))
+}
+
+func cleanupTestRole(t *testing.T, db *sql.DB, role string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		ident := pgx.Identifier{role}.Sanitize()
+		if _, err := db.ExecContext(ctx, "REASSIGN OWNED BY "+ident+" TO CURRENT_USER"); err != nil {
+			t.Errorf("reassign owned by %s: %v", role, err)
+		}
+		if _, err := db.ExecContext(ctx, "DROP OWNED BY "+ident); err != nil {
+			t.Errorf("drop owned by %s: %v", role, err)
+		}
+		if _, err := db.ExecContext(ctx, "DROP ROLE IF EXISTS "+ident); err != nil {
+			t.Errorf("drop role %s: %v", role, err)
+		}
+	})
 }
 
 func startPostgres(t *testing.T) (*Store, string) {
 	t.Helper()
 	ctx := context.Background()
-	url := startEmptyPostgres(t)
-	if err := Migrate(ctx, url, discard); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	url := sharedPGPool.FreshMigratedDB(t)
 	s, err := Open(ctx, url, 5, "opengent_app")
 	if err != nil {
 		t.Fatal(err)
@@ -431,20 +465,7 @@ func TestRLSInstanceEvents(t *testing.T) {
 
 func startEmptyPostgres(t *testing.T) string {
 	t.Helper()
-	ctx := context.Background()
-	ctr, err := postgres.Run(ctx, testPostgresImage(),
-		postgres.WithDatabase("opengent"), postgres.WithUsername("opengent"), postgres.WithPassword("opengent"),
-		testcontainers.WithWaitStrategy(wait.ForLog("database system is ready to accept connections").
-			WithOccurrence(2).WithStartupTimeout(60*time.Second)))
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(func() { _ = testcontainers.TerminateContainer(ctr) })
-	url, err := ctr.ConnectionString(ctx, "sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return url
+	return sharedPGPool.FreshEmptyDB(t)
 }
 
 func startMigratedPostgresAt(t *testing.T, version int64) (*Store, *sql.DB, *goose.Provider) {

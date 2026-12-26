@@ -24,7 +24,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
-	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
@@ -32,14 +31,7 @@ func startServicePG(t *testing.T) (*store.Store, *slog.Logger) {
 	t.Helper()
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	url, terminate, err := storetest.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(terminate)
-	if err := store.Migrate(ctx, url, logger); err != nil {
-		t.Fatal(err)
-	}
+	url := sharedPGPool.FreshMigratedDB(t)
 	db, err := store.Open(ctx, url, 5, "opengent_app")
 	if err != nil {
 		t.Fatal(err)

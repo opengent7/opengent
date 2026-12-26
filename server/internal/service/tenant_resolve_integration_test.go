@@ -5,9 +5,8 @@ package service
 import (
 	"context"
 	"io"
-	"log/slog"
 	"net"
-	"net/url"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,15 +28,7 @@ import (
 func openIntegrationDB(t *testing.T) (*store.Store, string) {
 	t.Helper()
 	ctx := context.Background()
-	logger := slog.New(slog.DiscardHandler)
-	pgURL, terminate, err := storetest.StartPostgres(ctx)
-	if err != nil {
-		t.Fatalf("start postgres: %v", err)
-	}
-	t.Cleanup(terminate)
-	if err := store.Migrate(ctx, pgURL, logger); err != nil {
-		t.Fatalf("migrate: %v", err)
-	}
+	pgURL := sharedPGPool.FreshMigratedDB(t)
 	db, err := store.Open(ctx, pgURL, 10, "opengent_app")
 	if err != nil {
 		t.Fatalf("open store: %v", err)
@@ -233,15 +224,16 @@ type svcTCPDelayProxy struct {
 
 func startServiceTCPDelayProxy(t *testing.T, pgURL string, rtt time.Duration) (string, *svcTCPDelayProxy) {
 	t.Helper()
-	u, err := url.Parse(pgURL)
+	cfg, err := pgx.ParseConfig(pgURL)
 	if err != nil {
 		t.Fatalf("parse pg url: %v", err)
 	}
+	target := net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port)))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("listen proxy: %v", err)
 	}
-	p := &svcTCPDelayProxy{ln: ln, target: u.Host, rtt: rtt}
+	p := &svcTCPDelayProxy{ln: ln, target: target, rtt: rtt}
 	go func() {
 		for {
 			cli, err := ln.Accept()
@@ -252,8 +244,11 @@ func startServiceTCPDelayProxy(t *testing.T, pgURL string, rtt time.Duration) (s
 		}
 	}()
 	t.Cleanup(func() { _ = ln.Close() })
-	u.Host = ln.Addr().String()
-	return u.String(), p
+	proxiedURL, err := storetest.ReplaceHostPort(pgURL, ln.Addr().String())
+	if err != nil {
+		t.Fatalf("rewrite proxy host/port: %v", err)
+	}
+	return proxiedURL, p
 }
 
 func (p *svcTCPDelayProxy) handle(cli net.Conn) {
