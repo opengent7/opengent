@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,9 +31,11 @@ import (
 )
 
 type healthStubDriver struct {
-	mu      sync.Mutex
-	checked []string
-	results map[string]provider.SandboxCheck
+	mu          sync.Mutex
+	checked     []string
+	results     map[string]provider.SandboxCheck
+	skipHistory bool
+	calls       atomic.Int64
 }
 
 func (d *healthStubDriver) Capabilities() provider.Capabilities {
@@ -40,9 +43,12 @@ func (d *healthStubDriver) Capabilities() provider.Capabilities {
 }
 
 func (d *healthStubDriver) Check(_ context.Context, t sandbox.Target) provider.SandboxCheck {
+	d.calls.Add(1)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.checked = append(d.checked, t.ID)
+	if !d.skipHistory {
+		d.checked = append(d.checked, t.ID)
+	}
 	if r, ok := d.results[t.ID]; ok {
 		return r
 	}
@@ -380,7 +386,8 @@ func (s *fakeSandboxHealthStore) WithScopeTx(_ context.Context, scope store.Scop
 
 type fakeSandboxHealthBatchStore struct {
 	fakeSandboxHealthStore
-	directBatchErr func(scope store.Scope) error
+	directBatchErr   func(scope store.Scope) error
+	beforeReplayStep func(stepIdx int, scope store.Scope) error
 }
 
 func (s *fakeSandboxHealthBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
@@ -431,6 +438,11 @@ func (s *fakeSandboxHealthBatchStore) WithScopeReadBatch(_ context.Context, scop
 	repDB := &healthReplayDBTX{db: s.db, captured: capDB.queries}
 	repQ := sqlc.New(repDB)
 	for i, step := range steps {
+		if s.beforeReplayStep != nil {
+			if err := s.beforeReplayStep(i, scope); err != nil {
+				return err
+			}
+		}
 		usedBefore := repDB.used
 		if err := step(repQ); err != nil {
 			return err
@@ -808,6 +820,55 @@ func TestSandboxTargetHealthSweeperDriverSettingsErrorFallsBackWithoutAbortingSw
 			t.Fatalf("SweepOnce() err = %v, want listHealthRowsErr", err)
 		}
 	})
+
+	t.Run("BatchAbortBeforeStep1ReplayReturnsRealErrorWithoutFallback", func(t *testing.T) {
+		batchAbortErr := errors.New("batch transport aborted before step 1 replay")
+		db := &fakeSandboxHealthDB{
+			driverSettings: []byte(`{}`),
+			tenants: map[string]sqlc.Tenant{
+				"tnt_1": {ID: "tnt_1", Status: domain.TenantActive},
+			},
+			healthRows: []sqlc.ListPlatformTargetHealthRowsRow{
+				{ID: "tgt_1", TenantID: "tnt_1", Type: "sandbox", HasSandboxCfg: true, SandboxKeyLast4: "1111", SandboxDriver: domain.SandboxDriverE2B},
+			},
+			configs: map[string]sqlc.TargetSandboxConfig{
+				"tnt_1/tgt_1": {
+					TargetID: "tgt_1", TenantID: "tnt_1", Driver: domain.SandboxDriverE2B, Hosting: domain.SandboxSelfHosted,
+					Endpoint: "https://e2b.example", CredentialEnc: seal("tnt_1", "tgt_1", "sk-1111"), KeyLast4: "1111",
+				},
+			},
+		}
+		e2bDrv := &healthStubDriver{}
+		st := &fakeSandboxHealthBatchStore{
+			fakeSandboxHealthStore: fakeSandboxHealthStore{db: db},
+			beforeReplayStep: func(stepIdx int, _ store.Scope) error {
+				if stepIdx == 1 {
+					return batchAbortErr
+				}
+				return nil
+			},
+		}
+		targets := NewTargetService(st, nil, fixedClock(now), InstallInfo{}, nil)
+		targets.SetK8sCredentials(box)
+		targets.SetSandboxDrivers(map[string]SandboxDriver{domain.SandboxDriverE2B: e2bDrv})
+
+		var logs bytes.Buffer
+		sweeper := NewSandboxTargetHealthSweeper(st, targets, slog.New(slog.NewTextHandler(&logs, nil)))
+		err := sweeper.SweepOnce(context.Background())
+		if !errors.Is(err, batchAbortErr) {
+			t.Fatalf("SweepOnce() err = %v, want %v", err, batchAbortErr)
+		}
+		if errors.Is(err, errSandboxHealthBatchQueued) {
+			t.Fatalf("SweepOnce() leaked capture sentinel: %v", err)
+		}
+		if bytes.Contains(logs.Bytes(), []byte("falling back")) || bytes.Contains(logs.Bytes(), []byte("queued")) {
+			t.Fatalf("unexpected fallback or sentinel log: %q", logs.String())
+		}
+		if db.listTenantsCalls.Load() != 0 || db.getConfigCalls.Load() != 0 || db.setCheckCalls.Load() != 0 || e2bDrv.calls.Load() != 0 {
+			t.Fatalf("sweep must abort without downstream work: listTenants=%d getConfig=%d setCheck=%d probes=%d",
+				db.listTenantsCalls.Load(), db.getConfigCalls.Load(), db.setCheckCalls.Load(), e2bDrv.calls.Load())
+		}
+	})
 }
 
 func TestSandboxTargetHealthSweeperReverifiesFreshConfigAndChunkedTenants(t *testing.T) {
@@ -1005,6 +1066,7 @@ func runLegacySandboxHealthSweep(ctx context.Context, st Store, targets *TargetS
 				offering domain.SandboxDriverSettings
 				cfg      sqlc.TargetSandboxConfig
 				key      []byte
+				origEnc  []byte
 				skip     bool
 			)
 			if err := st.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
@@ -1023,8 +1085,11 @@ func runLegacySandboxHealthSweep(ctx context.Context, st Store, targets *TargetS
 				got, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{
 					TenantID: ref.tenantID, TargetID: ref.targetID,
 				})
-				if errors.Is(err, pgx.ErrNoRows) || err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
 					skip = true
+					return nil
+				}
+				if err != nil {
 					return err
 				}
 				if len(got.CredentialEnc) == 0 || !offering.Offered(got.Driver) {
@@ -1035,12 +1100,16 @@ func runLegacySandboxHealthSweep(ctx context.Context, st Store, targets *TargetS
 					skip = true
 					return nil
 				}
+				if err := targets.validateStoredSandboxOptions(got); err != nil {
+					return err
+				}
 				decrypted, err := targets.box.Open(got.CredentialEnc, sandboxCredentialPurpose(ref.tenantID, ref.targetID))
 				if err != nil {
 					return err
 				}
 				cfg = got
 				key = decrypted
+				origEnc = bytes.Clone(got.CredentialEnc)
 				return nil
 			}); err != nil || skip {
 				return nil
@@ -1052,10 +1121,14 @@ func runLegacySandboxHealthSweep(ctx context.Context, st Store, targets *TargetS
 				return nil
 			}
 			res := targets.effectiveCheck(cfg, raw)
+			checkBytes, err := json.Marshal(raw)
+			if err != nil {
+				return nil
+			}
 			_ = st.WithScope(ctx, store.Scope{TenantID: ref.tenantID}, func(q *sqlc.Queries) error {
 				_, qerr := q.SetTargetSandboxCheckIfCredentialMatches(ctx, sqlc.SetTargetSandboxCheckIfCredentialMatchesParams{
-					TenantID: ref.tenantID, TargetID: ref.targetID, CheckResult: []byte(`{}`),
-					CheckedAt: ts(res.CheckedAt), Healthy: res.OK(), CredentialEnc: cfg.CredentialEnc,
+					TenantID: ref.tenantID, TargetID: ref.targetID, CheckResult: checkBytes,
+					CheckedAt: ts(res.CheckedAt), Healthy: res.OK(), CredentialEnc: origEnc,
 					Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint,
 					SandboxUrl: cfg.SandboxUrl, PlatformEntry: cfg.PlatformEntry,
 					Options: cfg.Options, Settings: cfg.Settings, ConfigurationRevision: cfg.ConfigurationRevision,
@@ -1125,11 +1198,13 @@ func BenchmarkSandboxHealthSweep(b *testing.B) {
 					b.Run("Before_Legacy_6TPreProbeRTTs", func(b *testing.B) {
 						db, box := makeSandboxHealthBenchFixture(b, scenario.totalTargets, scenario.hiddenTargets)
 						st := &fakeSandboxHealthStore{db: db, rttDelay: rtt.delay, skipHistory: true}
+						e2bDrv := &healthStubDriver{skipHistory: true}
+						vercelDrv := &healthStubDriver{skipHistory: true}
 						targets := NewTargetService(st, nil, fixedClock(now), InstallInfo{}, nil)
 						targets.SetK8sCredentials(box)
 						targets.SetSandboxDrivers(map[string]SandboxDriver{
-							domain.SandboxDriverE2B:    &healthStubDriver{},
-							domain.SandboxDriverVercel: &healthStubDriver{},
+							domain.SandboxDriverE2B:    e2bDrv,
+							domain.SandboxDriverVercel: vercelDrv,
 						})
 						ctx := context.Background()
 
@@ -1140,6 +1215,16 @@ func BenchmarkSandboxHealthSweep(b *testing.B) {
 							}
 						}
 						b.StopTimer()
+						wantProbes := int64(b.N * (scenario.totalTargets - scenario.hiddenTargets))
+						if got := e2bDrv.calls.Load(); got != wantProbes {
+							b.Fatalf("legacy e2b probes = %d, want %d", got, wantProbes)
+						}
+						if got := vercelDrv.calls.Load(); got != 0 {
+							b.Fatalf("legacy hidden vercel probes = %d, want 0", got)
+						}
+						if got := db.setCheckCalls.Load(); got != wantProbes {
+							b.Fatalf("legacy CAS writes = %d, want %d", got, wantProbes)
+						}
 						b.ReportMetric(float64(st.readRTTs.Load())/float64(b.N), "pre_probe_rtts/op")
 						b.ReportMetric(float64(st.totalRTTs())/float64(b.N), "total_rtts/op")
 						b.ReportMetric(float64(db.getDriverSettingsCalls.Load())/float64(b.N), "driver_settings_queries/op")
@@ -1151,11 +1236,13 @@ func BenchmarkSandboxHealthSweep(b *testing.B) {
 						st := &fakeSandboxHealthBatchStore{
 							fakeSandboxHealthStore: fakeSandboxHealthStore{db: db, rttDelay: rtt.delay, skipHistory: true},
 						}
+						e2bDrv := &healthStubDriver{skipHistory: true}
+						vercelDrv := &healthStubDriver{skipHistory: true}
 						targets := NewTargetService(st, nil, fixedClock(now), InstallInfo{}, nil)
 						targets.SetK8sCredentials(box)
 						targets.SetSandboxDrivers(map[string]SandboxDriver{
-							domain.SandboxDriverE2B:    &healthStubDriver{},
-							domain.SandboxDriverVercel: &healthStubDriver{},
+							domain.SandboxDriverE2B:    e2bDrv,
+							domain.SandboxDriverVercel: vercelDrv,
 						})
 						sweeper := NewSandboxTargetHealthSweeper(st, targets, discardLogger)
 						ctx := context.Background()
@@ -1167,6 +1254,16 @@ func BenchmarkSandboxHealthSweep(b *testing.B) {
 							}
 						}
 						b.StopTimer()
+						wantProbes := int64(b.N * (scenario.totalTargets - scenario.hiddenTargets))
+						if got := e2bDrv.calls.Load(); got != wantProbes {
+							b.Fatalf("after e2b probes = %d, want %d", got, wantProbes)
+						}
+						if got := vercelDrv.calls.Load(); got != 0 {
+							b.Fatalf("after hidden vercel probes = %d, want 0", got)
+						}
+						if got := db.setCheckCalls.Load(); got != wantProbes {
+							b.Fatalf("after CAS writes = %d, want %d", got, wantProbes)
+						}
 						b.ReportMetric(float64(st.readRTTs.Load())/float64(b.N), "pre_probe_rtts/op")
 						b.ReportMetric(float64(st.totalRTTs())/float64(b.N), "total_rtts/op")
 						b.ReportMetric(float64(db.getDriverSettingsCalls.Load())/float64(b.N), "driver_settings_queries/op")

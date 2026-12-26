@@ -213,6 +213,8 @@ func (s *SandboxTargetHealthSweeper) discoverTargets(ctx context.Context) ([]san
 			}
 			rows = got
 			rowsLoaded = true
+			driverSettingsOK = false
+			settingsErr = nil
 			return nil
 		},
 		func(q *sqlc.Queries) error {
@@ -236,7 +238,7 @@ func (s *SandboxTargetHealthSweeper) discoverTargets(ctx context.Context) ([]san
 	)
 	var preloadedSettings *domain.SandboxDriverSettings
 	if err != nil {
-		if ctx.Err() == nil && rowsLoaded && !driverSettingsOK && settingsErr != nil {
+		if ctx.Err() == nil && rowsLoaded && !driverSettingsOK && settingsErr != nil && errors.Is(err, settingsErr) {
 			s.log().WarnContext(ctx, "load sandbox driver settings during health sweep; falling back to per-target lookup", "error", settingsErr)
 		} else {
 			return nil, nil, fmt.Errorf("list platform target health rows: %w", err)
