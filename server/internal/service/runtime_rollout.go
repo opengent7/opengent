@@ -2259,6 +2259,76 @@ func rollbackCustomBuildUsable(ctx context.Context, q *sqlc.Queries, inst sqlc.A
 	return false, nil
 }
 
+const rollbackOpStatusBatchSize = 256
+
+func countActiveRollbackOps(ctx context.Context, q *sqlc.Queries, rows []sqlc.RuntimeRolloutInstance) (int64, error) {
+	type opKey struct {
+		tenantID string
+		opID     string
+	}
+	var (
+		eligibleKeys []opKey
+		tenantOrder  []string
+		byTenant     map[string][]string
+		seen         map[opKey]struct{}
+	)
+	for _, row := range rows {
+		if row.Status != "upgrading" || !row.OperationID.Valid || row.OperationID.String == "" {
+			continue
+		}
+		if row.RollbackState == domain.RuntimeRolloutRollbackStateFailed && row.RollbackReason == "operation_timeout_manual_recovery" {
+			continue
+		}
+		key := opKey{tenantID: row.TenantID, opID: row.OperationID.String}
+		eligibleKeys = append(eligibleKeys, key)
+		if seen == nil {
+			seen = make(map[opKey]struct{})
+			byTenant = make(map[string][]string)
+		}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		if _, ok := byTenant[row.TenantID]; !ok {
+			tenantOrder = append(tenantOrder, row.TenantID)
+		}
+		byTenant[row.TenantID] = append(byTenant[row.TenantID], row.OperationID.String)
+	}
+	if len(eligibleKeys) == 0 {
+		return 0, nil
+	}
+
+	statusByKey := make(map[opKey]string, len(seen))
+	for _, tenantID := range tenantOrder {
+		opIDs := byTenant[tenantID]
+		for start := 0; start < len(opIDs); start += rollbackOpStatusBatchSize {
+			end := min(start+rollbackOpStatusBatchSize, len(opIDs))
+			opRows, err := q.ListOperationStatusesByIDs(ctx, sqlc.ListOperationStatusesByIDsParams{
+				TenantID: tenantID,
+				Ids:      opIDs[start:end],
+			})
+			if err != nil {
+				return 0, err
+			}
+			for _, op := range opRows {
+				statusByKey[opKey{tenantID: tenantID, opID: op.ID}] = op.Status
+			}
+		}
+	}
+
+	var activeRolloutOps int64
+	for _, key := range eligibleKeys {
+		status, ok := statusByKey[key]
+		if !ok {
+			continue
+		}
+		if status == lifecycle.OpStatusPending || status == lifecycle.OpStatusRunning {
+			activeRolloutOps++
+		}
+	}
+	return activeRolloutOps, nil
+}
+
 func (s *RuntimeRolloutService) finalizeRollbackProgress(ctx context.Context, rolloutID string) error {
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		r, err := q.LockRuntimeRollout(ctx, rolloutID)
@@ -2272,24 +2342,9 @@ func (s *RuntimeRolloutService) finalizeRollbackProgress(ctx context.Context, ro
 		if err != nil {
 			return err
 		}
-		var activeRolloutOps int64
-		for _, row := range rows {
-			if row.Status != "upgrading" || !row.OperationID.Valid {
-				continue
-			}
-			if row.RollbackState == domain.RuntimeRolloutRollbackStateFailed && row.RollbackReason == "operation_timeout_manual_recovery" {
-				continue
-			}
-			op, oerr := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: row.TenantID, ID: row.OperationID.String})
-			if errors.Is(oerr, pgx.ErrNoRows) {
-				continue
-			}
-			if oerr != nil {
-				return oerr
-			}
-			if op.Status == lifecycle.OpStatusPending || op.Status == lifecycle.OpStatusRunning {
-				activeRolloutOps++
-			}
+		activeRolloutOps, err := countActiveRollbackOps(ctx, q, rows)
+		if err != nil {
+			return err
 		}
 		summary := summarizeRollback(rows)
 		summaryRaw, err := json.Marshal(summary)

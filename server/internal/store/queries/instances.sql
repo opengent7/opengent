@@ -572,6 +572,10 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND rebuild_warn
 -- name: GetOperation :one
 SELECT * FROM operations WHERE tenant_id = $1 AND id = $2;
 
+-- name: ListOperationStatusesByIDs :many
+SELECT id, status FROM operations
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]);
+
 -- name: LockOperation :one
 SELECT * FROM operations WHERE tenant_id = $1 AND id = $2 FOR UPDATE;
 
