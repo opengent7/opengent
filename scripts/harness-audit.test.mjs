@@ -826,9 +826,9 @@ if [ "\${1:-}" = "test" ]; then
   printf '%s\n' "$!" > "${hangPidFile}.tmp"
   mv "${hangPidFile}.tmp" "${hangPidFile}"
   wait
+  exit 0
 fi
-sleep 30 &
-wait
+exit 0
 `,
       { mode: 0o755 },
     );
