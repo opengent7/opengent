@@ -112,6 +112,10 @@ func loadMCPSecretUsage(ctx context.Context, q *sqlc.Queries, tenantID, excludeM
 	if err != nil {
 		return nil, nil, err
 	}
+	return loadMCPSecretUsageFromRows(rows, excludeMCPID)
+}
+
+func loadMCPSecretUsageFromRows(rows []sqlc.McpServer, excludeMCPID string) (gateway map[string]mcpGatewaySecretInfo, direct map[string]bool, err error) {
 	gateway = map[string]mcpGatewaySecretInfo{}
 	direct = map[string]bool{}
 	for _, r := range rows {
@@ -155,7 +159,15 @@ func loadMCPSecretUsage(ctx context.Context, q *sqlc.Queries, tenantID, excludeM
 }
 
 func gatewayMcpSecretSet(ctx context.Context, q *sqlc.Queries, tenantID string) (map[string]bool, error) {
-	gw, _, err := loadMCPSecretUsage(ctx, q, tenantID, "")
+	rows, err := q.ListMcpServers(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return gatewayMcpSecretSetFromRows(rows)
+}
+
+func gatewayMcpSecretSetFromRows(rows []sqlc.McpServer) (map[string]bool, error) {
+	gw, _, err := loadMCPSecretUsageFromRows(rows, "")
 	if err != nil {
 		return nil, err
 	}

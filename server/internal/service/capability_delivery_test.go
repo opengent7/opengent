@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,15 +61,12 @@ func (s *capabilityRevisionStore) WithScope(_ context.Context, scope store.Scope
 					return secretSingleRow{err: pgx.ErrNoRows}
 				}
 				return sandboxRenewInstanceRow{inst: pending}
-			case strings.Contains(query, "-- name: GetSecret "):
-				require.Equal(t, []any{s.secret.TenantID, s.secret.ID}, args)
-				return t3StructRow[sqlc.Secret]{val: s.secret}
 			default:
 				t.Fatal("unexpected lookup")
 				return nil
 			}
 		},
-		query: func(query string, _ ...any) (pgx.Rows, error) {
+		query: func(query string, args ...any) (pgx.Rows, error) {
 			switch {
 			case strings.Contains(query, "-- name: ListMcpServers "):
 				return &t3StructRows[sqlc.McpServer]{rows: s.mcps}, nil
@@ -80,6 +78,14 @@ func (s *capabilityRevisionStore) WithScope(_ context.Context, scope store.Scope
 				}}}, nil
 			case strings.Contains(query, "-- name: ListInstanceCapabilityOverrides "):
 				return &t3StructRows[sqlc.InstanceCapability]{rows: s.overrides}, nil
+			case strings.Contains(query, "-- name: ListSecretsByIDs "):
+				require.Equal(t, scope.TenantID, args[0])
+				ids := args[1].([]string)
+				var matched []sqlc.Secret
+				if s.secret.ID != "" && slices.Contains(ids, s.secret.ID) {
+					matched = append(matched, s.secret)
+				}
+				return &t3StructRows[sqlc.Secret]{rows: matched}, nil
 			}
 			return emptyRows{}, nil
 		},

@@ -1046,6 +1046,11 @@ func projectSelectedMCPs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	return projectSelectedMCPsWithRows(ctx, inst, items, rows, blockHighRiskStdio, gateway, caps, deliver)
 }
 
+func mcpStdioIsHighRisk(r sqlc.McpServer, cfg domain.MCPConfig) bool {
+	return r.ScanStatus == skillscan.StatusHigh ||
+		((r.ScanStatus == "" || r.ScanStatus == skillscan.StatusPending) && cfg.Stdio != nil && scanMcpStdioConfig(cfg.Stdio).Status == skillscan.StatusHigh)
+}
+
 func projectSelectedMCPsWithRows(ctx context.Context, inst sqlc.AgentInstance, items []InstanceCapability, rows []sqlc.McpServer, blockHighRiskStdio, gateway bool, caps *runtimeagent.Capabilities, deliver *delivery) error {
 	visibleMCPs := map[string]InstanceCapability{}
 	for _, it := range items {
@@ -1068,7 +1073,7 @@ func projectSelectedMCPsWithRows(ctx context.Context, inst sqlc.AgentInstance, i
 		}
 		highRisk := false
 		if r.Kind == "stdio" && it.Enabled {
-			highRisk = r.ScanStatus == skillscan.StatusHigh || ((r.ScanStatus == "" || r.ScanStatus == skillscan.StatusPending) && cfg.Stdio != nil && scanMcpStdioConfig(cfg.Stdio).Status == skillscan.StatusHigh)
+			highRisk = mcpStdioIsHighRisk(r, cfg)
 			if highRisk && blockHighRiskStdio {
 				it.Enabled = false
 				if deliver != nil {
