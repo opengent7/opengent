@@ -179,7 +179,8 @@ SELECT et.id, et.tenant_id, et.type, et.access_mode,
        coalesce(kc.healthy, false)::boolean AS k8s_healthy,
        (sc.target_id IS NOT NULL)::boolean AS has_sandbox_cfg,
        coalesce(sc.key_last4, '')::text AS sandbox_key_last4,
-       coalesce(sc.healthy, false)::boolean AS sandbox_healthy
+       coalesce(sc.healthy, false)::boolean AS sandbox_healthy,
+       coalesce(sc.driver, '')::text AS sandbox_driver
 FROM execution_targets et
 LEFT JOIN target_k8s_credentials kc ON kc.tenant_id = et.tenant_id AND kc.target_id = et.id
 LEFT JOIN target_sandbox_configs sc ON sc.tenant_id = et.tenant_id AND sc.target_id = et.id;
