@@ -46,8 +46,8 @@ jobs:
           filters: |
             ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
             js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
-            go: [*ci, "server/**", "sdk/go/**", "deploy/helm/opengent/files/required-migration-version"]
-            go-contracts: [".github/workflows/images.yml", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/bin/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"]
+            go: [*ci, "server/**", "sdk/go/**", "runtime/bin/**", "deploy/helm/opengent/files/required-migration-version"]
+            go-contracts: [".github/workflows/images.yml", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"]
             web: [*ci, *js, "admin-web/**", "sdk/typescript/**"]
             sdk-ts: [*ci, *js, "sdk/typescript/**", "server/api/openapi.yaml"]
             sdk-py: [*ci, "sdk/python/**", "server/api/openapi.yaml"]
@@ -176,9 +176,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            server/.golangci.yml
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
       - name: restore rolling Go build and lint cache
         id: go-lint-cache
         uses: actions/cache/restore@v6
@@ -242,9 +247,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            sdk/go/go.sum
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
       - name: restore rolling Go build cache
         id: go-build-cache
         uses: actions/cache/restore@v6
@@ -277,10 +287,14 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            sdk/go/go.sum
-            scripts/go-fuzz.sh
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
       - name: restore rolling Go build cache
         id: go-build-cache
         uses: actions/cache/restore@v6

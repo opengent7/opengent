@@ -41,7 +41,16 @@ cut -f1 "$tmpdir/pkg_meta.tsv" >"$tmpdir/pkg_list.raw"
 has_fc=0
 if grep -qxF "$fc_pkg" "$tmpdir/pkg_list.raw"; then
   has_fc=1
-  "$NODE_BIN" "$LIST_GO_TESTS" --pkg "$fc_pkg" "$tmpdir/pkg_meta.tsv" >"$tmpdir/fc_list.raw"
+  rc=0
+  "$NODE_BIN" "$LIST_GO_TESTS" --pkg "$fc_pkg" "$tmpdir/pkg_meta.tsv" >"$tmpdir/fc_list.raw" || rc=$?
+  if [ "$rc" -eq 65 ]; then
+    echo "fallback to go test -race -list for ./internal/tools/factoryctl (signature requires Go compiler verification)" >&2
+    "$GO_BIN" test -race -list '.*' ./internal/tools/factoryctl >"$tmpdir/fc_list.raw"
+  elif [ "$rc" -ne 0 ]; then
+    exit "$rc"
+  elif [ ! -s "$tmpdir/fc_list.raw" ]; then
+    "$GO_BIN" test -race -list '.*' ./internal/tools/factoryctl >"$tmpdir/fc_list.raw"
+  fi
 else
   : >"$tmpdir/fc_list.raw"
 fi
@@ -49,6 +58,7 @@ fi
 awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" '
   FILENAME == ARGV[1] {
     if (has_fc == 1 && $0 ~ /^(Test|Fuzz|Example)/) {
+      has_fc_funcs = 1
       w = 18
       if ($0 ~ /^TestRound(1[7-9]|2[0-9])/) w = 30
       else if ($0 ~ /^TestRound/) w = 15
@@ -58,7 +68,7 @@ awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" '
     next
   }
   FILENAME == ARGV[2] {
-    if ($0 == "" || (has_fc == 1 && $0 == fc_pkg)) next
+    if ($0 == "" || (has_fc_funcs == 1 && $0 == fc_pkg)) next
     w = 2
     if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 57
     else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 50

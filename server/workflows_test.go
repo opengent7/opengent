@@ -98,13 +98,19 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 		t.Fatalf("unmarshal paths-filter filters: %v", err)
 	}
 	goFilterText := fmt.Sprintf("%v", filters["go"])
+	if !strings.Contains(goFilterText, "runtime/bin/**") {
+		t.Error(`go filter must retain "runtime/bin/**" because Go integration and adapter tests execute runtime/bin/*`)
+	}
 	for _, nonGoPath := range []string{"docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", ".github/workflows/images.yml"} {
 		if strings.Contains(goFilterText, nonGoPath) {
 			t.Errorf("go filter must not trigger full Go suite on %q (belongs in go-contracts)", nonGoPath)
 		}
 	}
 	contractsFilterText := fmt.Sprintf("%v", filters["go-contracts"])
-	for _, contractPath := range []string{".github/workflows/images.yml", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/bin/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"} {
+	if strings.Contains(contractsFilterText, "runtime/bin/**") {
+		t.Error(`go-contracts filter must not contain "runtime/bin/**" (owned by full go filter)`)
+	}
+	for _, contractPath := range []string{".github/workflows/images.yml", "docs/runtime/**", "docs/design/**", "admin-web/src/i18n/locales/**", "runtime/Dockerfile", "runtime/scripts/**", "scripts/**"} {
 		if !strings.Contains(contractsFilterText, contractPath) {
 			t.Errorf("go-contracts filter missing %q", contractPath)
 		}
@@ -157,6 +163,49 @@ func TestCIWorkflowComputeAndRoutingInvariants(t *testing.T) {
 	}
 	if !strings.Contains(goLintStepsText, "github.event_name == 'push'") {
 		t.Error("go-lint rolling cache save must be scoped to push")
+	}
+
+	for _, tc := range []struct {
+		jobName     string
+		buildPrefix string
+	}{
+		{jobName: "go-test", buildPrefix: "go-build-int-"},
+		{jobName: "go-race", buildPrefix: "go-build-race-"},
+		{jobName: "go-lint", buildPrefix: "go-build-lint-"},
+	} {
+		job := doc.Jobs[tc.jobName]
+		hasSetupGoCacheFalse := false
+		hasGoModCache := false
+		hasRollingBuildCache := false
+		for _, step := range job.Steps {
+			if strings.HasPrefix(step.Uses, "actions/setup-go@") {
+				if v, ok := step.With["cache"].(bool); ok && !v {
+					hasSetupGoCacheFalse = true
+				}
+			}
+			if strings.HasPrefix(step.Uses, "actions/cache@") {
+				pathStr, _ := step.With["path"].(string)
+				keyStr, _ := step.With["key"].(string)
+				if strings.TrimSpace(pathStr) == "~/go/pkg/mod" && strings.HasPrefix(keyStr, "go-mod-") {
+					hasGoModCache = true
+				}
+			}
+			if strings.HasPrefix(step.Uses, "actions/cache/restore@") {
+				keyStr, _ := step.With["key"].(string)
+				if strings.HasPrefix(keyStr, tc.buildPrefix) {
+					hasRollingBuildCache = true
+				}
+			}
+		}
+		if !hasSetupGoCacheFalse {
+			t.Errorf("%s must set cache: false on actions/setup-go to avoid double-caching ~/.cache/go-build", tc.jobName)
+		}
+		if !hasGoModCache {
+			t.Errorf("%s must cache ~/go/pkg/mod with go-mod- key", tc.jobName)
+		}
+		if !hasRollingBuildCache {
+			t.Errorf("%s must restore rolling build cache with prefix %q", tc.jobName, tc.buildPrefix)
+		}
 	}
 
 	e2eStepsText := fmt.Sprintf("%v", doc.Jobs["e2e-m1b"].Steps)

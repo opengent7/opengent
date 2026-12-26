@@ -42,8 +42,24 @@ if [ ! -s "$tmpdir/pkg_meta.tsv" ]; then
 fi
 
 cut -f1 "$tmpdir/pkg_meta.tsv" >"$tmpdir/pkg_list.raw"
-"$NODE_BIN" "$LIST_GO_TESTS" --pkg "$long" "$tmpdir/pkg_meta.tsv" >"$tmpdir/test_list.raw"
-"$NODE_BIN" "$LIST_GO_TESTS" --pkg "$svc" "$tmpdir/pkg_meta.tsv" >"$tmpdir/svc_list.raw"
+
+# 零编译枚举单包测试函数；若遇到 list-go-tests.mjs 无法静态证明的签名（退出码 65）或结果为空，
+# 自动回退到原生 `go test -tags=integration -list '.*'`，既保证健全性也确保畸形测试函数 fail-closed。
+discover_pkg_tests() {
+  local import_path=$1 rel_pkg=$2 out_file=$3 rc=0
+  "$NODE_BIN" "$LIST_GO_TESTS" --pkg "$import_path" "$tmpdir/pkg_meta.tsv" >"$out_file" || rc=$?
+  if [ "$rc" -eq 65 ]; then
+    echo "fallback to go test -list for $rel_pkg (signature requires Go compiler verification)" >&2
+    "$GO_BIN" test -tags=integration -list '.*' "$rel_pkg" >"$out_file"
+  elif [ "$rc" -ne 0 ]; then
+    return "$rc"
+  elif [ ! -s "$out_file" ]; then
+    "$GO_BIN" test -tags=integration -list '.*' "$rel_pkg" >"$out_file"
+  fi
+}
+
+discover_pkg_tests "$long" "./test" "$tmpdir/test_list.raw"
+discover_pkg_tests "$svc" "./internal/service" "$tmpdir/svc_list.raw"
 
 # 2) 用 awk 为每项打权（包含 Test*、Fuzz* 与 Example*，避免遗漏模糊种子语料与可执行示例），
 #    随后使用 sort + awk 做确定性 LPT 分片，全部通过临时文件显式传播退出码。
@@ -55,6 +71,7 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" '
   }
   FILENAME == ARGV[2] {
     if ($0 ~ /^(Test|Fuzz|Example)/) {
+      has_t = 1
       w = ($0 in dur) ? dur[$0] : 1
       printf "%d t %s\n", w, $0
     }
@@ -62,6 +79,7 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" '
   }
   FILENAME == ARGV[3] {
     if ($0 ~ /^(Test|Fuzz|Example)/) {
+      has_s = 1
       if ($0 in dur) {
         w = dur[$0]
       } else if ($0 ~ /[Ii]ntegration/) {
@@ -74,7 +92,7 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" '
     next
   }
   FILENAME == ARGV[4] {
-    if ($0 == "" || $0 == long_pkg || $0 == svc_pkg) next
+    if ($0 == "" || (has_t && $0 == long_pkg) || (has_s && $0 == svc_pkg)) next
     w = 1
     if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 231
     else if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 74
