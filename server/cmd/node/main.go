@@ -15,6 +15,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/app/nodeapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
+	"github.com/opengent7/opengent/server/internal/pkg/memlimit"
 	"github.com/opengent7/opengent/server/internal/version"
 )
 
@@ -108,6 +109,7 @@ func main() {
 			}
 			opts.SubnetPool = p
 		}
+		memlimit.Apply(logger, config.HasExplicitGOMEMLIMIT())
 		if err := nodeapp.RunNode(ctx, opts, logger); err != nil {
 			logger.Error("node agent exited", "error", err)
 			os.Exit(1)
