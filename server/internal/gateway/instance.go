@@ -55,6 +55,8 @@ type Route struct {
 	Run              RunGeneration
 	TunnelGeneration string
 	RefreshCookie    bool
+	// external: Per-request MCP policy verification; must never be serialized, cached, persisted, or copied from cookies, bindings, or prior wake attempts.
+	MCPPolicyChecked bool
 	hasTunnelGen     bool
 }
 
@@ -96,6 +98,7 @@ func RequestAccess(ctx context.Context) AccessRequest {
 }
 
 func WithBinding(ctx context.Context, bound Route) context.Context {
+	bound.MCPPolicyChecked = false
 	a := RequestAccess(ctx)
 	a.Binding = &bound
 	return context.WithValue(ctx, accessRequestKey{}, a)
