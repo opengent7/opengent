@@ -119,10 +119,6 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 			}()
 			synctest.Wait()
 
-			// All 40 streams become due at t=10s with deadline t=15s.
-			// Wave 1 (16 streams) finishes at t=13s (within deadline).
-			// Wave 2 (16 streams) starts at t=13s with 2s left (< 3s delay) and times out at t=15s.
-			// Wave 3 (8 streams) is picked up at t=15s already at/past deadline and fails closed immediately.
 			time.Sleep(interval + routeRecheckTimeout)
 			synctest.Wait()
 
@@ -130,7 +126,6 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 			if peak != streamMonitorMaxWorkers {
 				t.Fatalf("peakConcurrency = %d, want %d", peak, streamMonitorMaxWorkers)
 			}
-			// Wave 3 (8 streams) must fail closed before calling ReauthorizeSession.
 			if calls != 2*streamMonitorMaxWorkers {
 				t.Fatalf("reauthCalls = %d, want %d (waves 1 and 2 only)", calls, 2*streamMonitorMaxWorkers)
 			}
@@ -188,7 +183,6 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 			}()
 			synctest.Wait()
 
-			// All 40 streams must fail closed at exactly interval + routeRecheckTimeout.
 			time.Sleep(interval + routeRecheckTimeout)
 			synctest.Wait()
 
@@ -259,8 +253,6 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 					}()
 					synctest.Wait()
 
-					// Advance to interval + routeRecheckTimeout while the authorizer remains
-					// completely blocked on release (ignoring ctx.Done()).
 					time.Sleep(interval + routeRecheckTimeout)
 					synctest.Wait()
 
@@ -295,8 +287,6 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 						t.Fatalf("monitor not clean after deadline cancel: entries=%d scheduled=%v timer=%v", entries, scheduled, timer)
 					}
 
-					// Unblock the misbehaving authorizer and verify all blocked workers drain cleanly
-					// without calling ReauthorizeSession on queued streams or invoking onSuccess.
 					unblock()
 					synctest.Wait()
 
@@ -343,7 +333,12 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 				n        = 20
 				interval = 10 * time.Second
 			)
-			authz := &slowStreamMonitorAuthorizer{delay: 2 * time.Second}
+			release := make(chan struct{})
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			defer unblock()
+
+			authz := &slowStreamMonitorAuthorizer{blockUntil: release}
 			m := &streamMonitor{
 				interval:   interval,
 				authorizer: authz,
@@ -364,15 +359,12 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 			}
 			synctest.Wait()
 
-			// Advance to tick start; Wave 1 (16 streams) is now in flight, 4 streams are queued.
 			time.Sleep(interval + time.Second)
 			synctest.Wait()
-			// Unregister every stream while Wave 1 is still in flight.
 			for i := range n {
 				unregs[i]()
 			}
-			// Let Wave 1 finish.
-			time.Sleep(2 * time.Second)
+			unblock()
 			synctest.Wait()
 
 			callsAfterUnregister, _ := authz.stats()
@@ -385,7 +377,6 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 				}
 			}
 
-			// Verify zero continued rechecks and empty/stopped monitor state.
 			time.Sleep(3 * interval)
 			synctest.Wait()
 			if calls, _ := authz.stats(); calls != callsAfterUnregister {

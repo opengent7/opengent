@@ -3,10 +3,14 @@ package gateway
 import (
 	"context"
 	"log/slog"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 )
 
@@ -30,14 +34,133 @@ func (e *streamRevokedError) Unwrap() error {
 	return e.err
 }
 
+type routeKeyData struct {
+	instanceID       string
+	tenantID         string
+	nodeID           string
+	userID           string
+	sessionID        string
+	grant            bool
+	grantID          string
+	sessionLabel     string
+	allowedScopes    string
+	accessKind       string
+	version          domain.ClientVersionEvidence
+	requestVersion   domain.ClientVersionEvidence
+	apiTokenID       string
+	apiTokenScopes   string
+	tokenExpires     int64
+	run              RunGeneration
+	tunnelGeneration string
+	refreshCookie    bool
+	hasTunnelGen     bool
+}
+
+type streamGroupKey struct {
+	route       routeKeyData
+	version     domain.ClientVersionEvidence
+	ambiguous   bool
+	previewPort int
+	mcp         bool
+	hasBinding  bool
+	binding     routeKeyData
+}
+
+func encodeStringSlice(items []string) string {
+	if items == nil {
+		return "N"
+	}
+	if len(items) == 0 {
+		return "0"
+	}
+	total := 16
+	for _, s := range items {
+		total += len(s) + 8
+	}
+	var b strings.Builder
+	b.Grow(total)
+	b.WriteString(strconv.Itoa(len(items)))
+	for _, s := range items {
+		b.WriteByte(':')
+		b.WriteString(strconv.Itoa(len(s)))
+		b.WriteByte(':')
+		b.WriteString(s)
+	}
+	return b.String()
+}
+
+func makeRouteKeyData(r Route) routeKeyData {
+	return routeKeyData{
+		instanceID:       r.InstanceID,
+		tenantID:         r.TenantID,
+		nodeID:           r.NodeID,
+		userID:           r.UserID,
+		sessionID:        r.SessionID,
+		grant:            r.Grant,
+		grantID:          r.GrantID,
+		sessionLabel:     r.SessionLabel,
+		allowedScopes:    encodeStringSlice(r.AllowedScopes),
+		accessKind:       r.AccessKind,
+		version:          r.Version,
+		requestVersion:   r.RequestVersion,
+		apiTokenID:       r.APITokenID,
+		apiTokenScopes:   encodeStringSlice(r.APITokenScopes),
+		tokenExpires:     r.TokenExpires,
+		run:              r.Run,
+		tunnelGeneration: r.TunnelGeneration,
+		refreshCookie:    r.RefreshCookie,
+		hasTunnelGen:     r.hasTunnelGen,
+	}
+}
+
+func makeStreamGroupKey(r Route, req AccessRequest) streamGroupKey {
+	key := streamGroupKey{
+		route:       makeRouteKeyData(r),
+		version:     req.Version,
+		ambiguous:   req.Ambiguous,
+		previewPort: req.PreviewPort,
+		mcp:         req.MCP,
+	}
+	if req.Binding != nil {
+		key.hasBinding = true
+		key.binding = makeRouteKeyData(*req.Binding)
+	}
+	return key
+}
+
+func cloneRoute(r Route) Route {
+	r.AllowedScopes = slices.Clone(r.AllowedScopes)
+	r.APITokenScopes = slices.Clone(r.APITokenScopes)
+	return r
+}
+
+func cloneAccessRequest(req AccessRequest) AccessRequest {
+	if req.Binding != nil {
+		bound := cloneRoute(*req.Binding)
+		req.Binding = &bound
+	}
+	return req
+}
+
 type monitoredStream struct {
-	ctx       func() context.Context
-	cancel    context.CancelCauseFunc
-	route     Route
-	nextCheck time.Time
-	deadline  time.Time
-	inFlight  bool
-	removed   bool
+	ctx     func() context.Context
+	cancel  context.CancelCauseFunc
+	group   *streamGroup
+	removed bool
+}
+
+type streamGroup struct {
+	key             streamGroupKey
+	route           Route
+	lifetimeCtx     func() context.Context
+	lifetimeDone    <-chan struct{}
+	lifetimeCancel  context.CancelFunc
+	members         map[*monitoredStream]struct{}
+	nextCheck       time.Time
+	deadline        time.Time
+	inFlight        bool
+	inFlightStarted time.Time
+	dead            bool
 }
 
 type streamMonitor struct {
@@ -50,6 +173,8 @@ type streamMonitor struct {
 
 	mu        sync.Mutex
 	entries   map[*monitoredStream]struct{}
+	groups    map[streamGroupKey]*streamGroup
+	sem       chan struct{}
 	scheduled bool
 	fireAt    time.Time
 	timer     *time.Timer
@@ -68,38 +193,142 @@ func (m *streamMonitor) minStep() time.Duration {
 }
 
 func (m *streamMonitor) register(ctx context.Context, cancel context.CancelCauseFunc, route Route) func() {
-	if m == nil || m.authorizer == nil || m.interval <= 0 {
+	if m == nil || m.authorizer == nil || m.interval <= 0 || ctx == nil || ctx.Err() != nil {
 		return func() {}
 	}
+	clonedRoute := cloneRoute(route)
+	accessReq := cloneAccessRequest(RequestAccess(ctx))
+	key := makeStreamGroupKey(clonedRoute, accessReq)
 	now := time.Now()
 	entry := &monitoredStream{
-		ctx:       func() context.Context { return ctx },
-		cancel:    cancel,
-		route:     route,
-		nextCheck: now.Add(m.interval),
+		ctx:    func() context.Context { return ctx },
+		cancel: cancel,
 	}
+
+	var staleCancel context.CancelFunc
 	m.mu.Lock()
 	if m.entries == nil {
 		m.entries = make(map[*monitoredStream]struct{})
 	}
-	m.entries[entry] = struct{}{}
-	m.ensureScheduledLocked(now, entry.nextCheck)
-	m.mu.Unlock()
-	return func() {
-		m.mu.Lock()
-		if entry.removed {
-			m.mu.Unlock()
-			return
+	if m.groups == nil {
+		m.groups = make(map[streamGroupKey]*streamGroup)
+	}
+	g := m.groups[key]
+	if g != nil {
+		if becameEmpty, cancelGroup := m.pruneCanceledMembersLocked(g); becameEmpty {
+			staleCancel = cancelGroup
+			g = nil
 		}
-		entry.removed = true
-		delete(m.entries, entry)
-		m.stopTimerIfEmptyLocked()
+	}
+	if g == nil {
+		baseCtx := context.WithValue(context.Background(), accessRequestKey{}, accessReq)
+		lifetimeCtx, lifetimeCancel := context.WithCancel(baseCtx) //nolint:gosec // canceled when last group member leaves, group expires/fails, or Stop() runs
+		g = &streamGroup{
+			key:            key,
+			route:          clonedRoute,
+			lifetimeCtx:    func() context.Context { return lifetimeCtx },
+			lifetimeDone:   lifetimeCtx.Done(),
+			lifetimeCancel: lifetimeCancel,
+			members:        make(map[*monitoredStream]struct{}, 1),
+			nextCheck:      now.Add(m.interval),
+		}
+		m.groups[key] = g
+		m.ensureScheduledLocked(now, g.nextCheck)
+	} else if !g.inFlight {
+		m.ensureScheduledLocked(now, g.nextCheck)
+	} else {
+		m.ensureScheduledLocked(now, g.deadline)
+	}
+	entry.group = g
+	g.members[entry] = struct{}{}
+	m.entries[entry] = struct{}{}
+	m.mu.Unlock()
+
+	if staleCancel != nil {
+		staleCancel()
+	}
+
+	return func() {
+		var cancelGroup context.CancelFunc
+		m.mu.Lock()
+		if !entry.removed {
+			entry.removed = true
+			delete(m.entries, entry)
+			if grp := entry.group; grp != nil && !grp.dead {
+				delete(grp.members, entry)
+				if len(grp.members) == 0 {
+					_, cancelGroup = m.killGroupLocked(grp)
+				}
+			}
+		}
 		m.mu.Unlock()
+		if cancelGroup != nil {
+			cancelGroup()
+		}
 	}
 }
 
+func (m *streamMonitor) Stop() {
+	if m == nil {
+		return
+	}
+	var cancels []context.CancelFunc
+	m.mu.Lock()
+	for _, g := range m.groups {
+		_, cancelGroup := m.killGroupLocked(g)
+		if cancelGroup != nil {
+			cancels = append(cancels, cancelGroup)
+		}
+	}
+	m.stopTimerIfEmptyLocked()
+	m.mu.Unlock()
+	for _, cancelGroup := range cancels {
+		cancelGroup()
+	}
+}
+
+func (m *streamMonitor) pruneCanceledMembersLocked(g *streamGroup) (bool, context.CancelFunc) {
+	if g.dead {
+		return true, nil
+	}
+	for member := range g.members {
+		if member.ctx().Err() != nil {
+			member.removed = true
+			delete(g.members, member)
+			delete(m.entries, member)
+		}
+	}
+	if len(g.members) == 0 {
+		_, cancelGroup := m.killGroupLocked(g)
+		return true, cancelGroup
+	}
+	return false, nil
+}
+
+func (m *streamMonitor) killGroupLocked(g *streamGroup) ([]*monitoredStream, context.CancelFunc) {
+	if g.dead {
+		return nil, nil
+	}
+	g.dead = true
+	if m.groups[g.key] == g {
+		delete(m.groups, g.key)
+	}
+	var members []*monitoredStream
+	if len(g.members) > 0 {
+		members = make([]*monitoredStream, 0, len(g.members))
+		for member := range g.members {
+			member.removed = true
+			delete(m.entries, member)
+			members = append(members, member)
+		}
+		clear(g.members)
+	}
+	m.stopTimerIfEmptyLocked()
+	return members, g.lifetimeCancel
+}
+
 func (m *streamMonitor) stopTimerIfEmptyLocked() {
-	if len(m.entries) != 0 {
+	if len(m.groups) != 0 {
 		return
 	}
 	if m.timer != nil {
@@ -111,8 +340,8 @@ func (m *streamMonitor) stopTimerIfEmptyLocked() {
 	m.timerGen++
 }
 
-type dueStream struct {
-	entry    *monitoredStream
+type dueGroup struct {
+	group    *streamGroup
 	deadline time.Time
 }
 
@@ -151,41 +380,56 @@ func (m *streamMonitor) onTick(gen uint64) {
 	m.timer = nil
 	m.fireAt = time.Time{}
 
+	type expiredGroup struct {
+		route   Route
+		members []*monitoredStream
+	}
 	var (
-		due      []dueStream
-		expired  []*monitoredStream
+		due      []dueGroup
+		expired  []expiredGroup
+		cancels  []context.CancelFunc
 		earliest time.Time
 	)
-	for entry := range m.entries {
-		if entry.ctx().Err() != nil {
-			entry.removed = true
-			delete(m.entries, entry)
+	for _, g := range m.groups {
+		if becameEmpty, cancelGroup := m.pruneCanceledMembersLocked(g); becameEmpty {
+			if cancelGroup != nil {
+				cancels = append(cancels, cancelGroup)
+			}
 			continue
 		}
-		if entry.inFlight {
-			if !now.Before(entry.deadline) {
-				entry.removed = true
-				delete(m.entries, entry)
-				expired = append(expired, entry)
+		if g.inFlight {
+			if !now.Before(g.deadline) {
+				members, cancelGroup := m.killGroupLocked(g)
+				if cancelGroup != nil {
+					cancels = append(cancels, cancelGroup)
+				}
+				if len(members) > 0 {
+					expired = append(expired, expiredGroup{route: g.route, members: members})
+				}
 				continue
 			}
-			if earliest.IsZero() || entry.deadline.Before(earliest) {
-				earliest = entry.deadline
+			if earliest.IsZero() || g.deadline.Before(earliest) {
+				earliest = g.deadline
 			}
 			continue
 		}
-		if !now.Before(entry.nextCheck) {
-			deadline := entry.nextCheck.Add(routeRecheckTimeout)
+		if !now.Before(g.nextCheck) {
+			deadline := g.nextCheck.Add(routeRecheckTimeout)
 			if !now.Before(deadline) {
-				entry.removed = true
-				delete(m.entries, entry)
-				expired = append(expired, entry)
+				members, cancelGroup := m.killGroupLocked(g)
+				if cancelGroup != nil {
+					cancels = append(cancels, cancelGroup)
+				}
+				if len(members) > 0 {
+					expired = append(expired, expiredGroup{route: g.route, members: members})
+				}
 				continue
 			}
-			entry.inFlight = true
-			entry.deadline = deadline
-			due = append(due, dueStream{
-				entry:    entry,
+			g.inFlight = true
+			g.inFlightStarted = now
+			g.deadline = deadline
+			due = append(due, dueGroup{
+				group:    g,
 				deadline: deadline,
 			})
 			if earliest.IsZero() || deadline.Before(earliest) {
@@ -193,8 +437,8 @@ func (m *streamMonitor) onTick(gen uint64) {
 			}
 			continue
 		}
-		if earliest.IsZero() || entry.nextCheck.Before(earliest) {
-			earliest = entry.nextCheck
+		if earliest.IsZero() || g.nextCheck.Before(earliest) {
+			earliest = g.nextCheck
 		}
 	}
 	if !earliest.IsZero() {
@@ -204,17 +448,27 @@ func (m *streamMonitor) onTick(gen uint64) {
 		}
 		m.ensureScheduledLocked(now, target)
 	}
+	var sem chan struct{}
+	if len(due) > 0 {
+		if m.sem == nil {
+			m.sem = make(chan struct{}, streamMonitorMaxWorkers)
+		}
+		sem = m.sem
+	}
 	m.mu.Unlock()
 
-	for _, entry := range expired {
-		m.revokeEntry(entry, context.DeadlineExceeded)
+	for _, cancelGroup := range cancels {
+		cancelGroup()
+	}
+	for _, exp := range expired {
+		m.revokeMembers(exp.route, exp.members, context.DeadlineExceeded)
 	}
 
 	if len(due) == 0 {
 		return
 	}
 	if len(due) == 1 {
-		m.recheckEntry(due[0].entry, due[0].deadline)
+		m.runDueGroup(sem, due[0])
 		return
 	}
 	workers := min(len(due), streamMonitorMaxWorkers)
@@ -225,7 +479,7 @@ func (m *streamMonitor) onTick(gen uint64) {
 			if i >= len(due) {
 				return
 			}
-			m.recheckEntry(due[i].entry, due[i].deadline)
+			m.runDueGroup(sem, due[i])
 		}
 	}
 	for range workers - 1 {
@@ -234,65 +488,105 @@ func (m *streamMonitor) onTick(gen uint64) {
 	runWorker()
 }
 
-func (m *streamMonitor) revokeEntry(entry *monitoredStream, err error) {
-	ctx := entry.ctx()
-	if ctx.Err() != nil {
-		return
-	}
-	if m.logger != nil {
-		m.logger.WarnContext(ctx, m.logMsg, "instance_id", entry.route.InstanceID, "user_id", entry.route.UserID, "code", errs.From(err).Code)
-	}
-	entry.cancel(&streamRevokedError{err: err})
+func (m *streamMonitor) isGroupDead(g *streamGroup) bool {
+	m.mu.Lock()
+	dead := g.dead
+	m.mu.Unlock()
+	return dead
 }
 
-func (m *streamMonitor) recheckEntry(entry *monitoredStream, deadline time.Time) {
-	ctx := entry.ctx()
-	m.mu.Lock()
-	removed := entry.removed
-	if !removed && ctx.Err() != nil {
-		entry.removed = true
-		delete(m.entries, entry)
-		m.stopTimerIfEmptyLocked()
-		removed = true
-	}
-	m.mu.Unlock()
-	if removed {
+func (m *streamMonitor) runDueGroup(sem chan struct{}, item dueGroup) {
+	if m.isGroupDead(item.group) {
 		return
 	}
+	select {
+	case sem <- struct{}{}:
+	case <-item.group.lifetimeDone:
+		return
+	}
+	defer func() { <-sem }()
+	m.recheckGroup(item.group, item.deadline)
+}
+
+func (m *streamMonitor) revokeMembers(route Route, members []*monitoredStream, err error) {
+	var logged bool
+	for _, member := range members {
+		ctx := member.ctx()
+		if ctx.Err() != nil {
+			continue
+		}
+		if m.logger != nil && !logged {
+			m.logger.WarnContext(ctx, m.logMsg, "instance_id", route.InstanceID, "user_id", route.UserID, "code", errs.From(err).Code)
+			logged = true
+		}
+		member.cancel(&streamRevokedError{err: err})
+	}
+}
+
+func (m *streamMonitor) recheckGroup(g *streamGroup, deadline time.Time) {
+	m.mu.Lock()
+	if g.dead {
+		m.mu.Unlock()
+		return
+	}
+	if becameEmpty, cancelGroup := m.pruneCanceledMembersLocked(g); becameEmpty {
+		m.mu.Unlock()
+		if cancelGroup != nil {
+			cancelGroup()
+		}
+		return
+	}
+	lifetimeCtx := g.lifetimeCtx()
+	route := g.route
+	m.mu.Unlock()
+
 	var err error
 	if !time.Now().Before(deadline) {
 		err = context.DeadlineExceeded
 	} else {
-		err = recheckRouteWithDeadline(ctx, m.authorizer, m.streams, entry.route, deadline)
+		err = recheckRouteWithDeadline(lifetimeCtx, m.authorizer, m.streams, route, deadline)
 	}
 	if err != nil {
 		m.mu.Lock()
-		removed = entry.removed
-		entry.removed = true
-		delete(m.entries, entry)
-		m.stopTimerIfEmptyLocked()
-		m.mu.Unlock()
-		if removed {
+		if g.dead {
+			m.mu.Unlock()
 			return
 		}
-		m.revokeEntry(entry, err)
+		members, cancelGroup := m.killGroupLocked(g)
+		m.mu.Unlock()
+		if cancelGroup != nil {
+			cancelGroup()
+		}
+		m.revokeMembers(route, members, err)
 		return
 	}
 	now := time.Now()
+	var cancelGroup context.CancelFunc
 	m.mu.Lock()
-	stillActive := !entry.removed && ctx.Err() == nil
+	stillActive := !g.dead
 	if stillActive {
-		entry.inFlight = false
-		entry.deadline = time.Time{}
-		entry.nextCheck = now.Add(m.interval)
-		m.ensureScheduledLocked(now, entry.nextCheck)
-	} else if !entry.removed {
-		entry.removed = true
-		delete(m.entries, entry)
-		m.stopTimerIfEmptyLocked()
+		var becameEmpty bool
+		becameEmpty, cancelGroup = m.pruneCanceledMembersLocked(g)
+		if becameEmpty {
+			stillActive = false
+		}
+	}
+	if stillActive {
+		g.inFlight = false
+		g.deadline = time.Time{}
+		nextCheck := g.inFlightStarted.Add(m.interval)
+		if byNow := now.Add(m.interval); byNow.Before(nextCheck) {
+			nextCheck = byNow
+		}
+		g.nextCheck = nextCheck
+		g.inFlightStarted = time.Time{}
+		m.ensureScheduledLocked(now, g.nextCheck)
 	}
 	m.mu.Unlock()
-	if stillActive && m.onSuccess != nil && ctx.Err() == nil {
-		m.onSuccess(entry.route)
+	if cancelGroup != nil {
+		cancelGroup()
+	}
+	if stillActive && m.onSuccess != nil {
+		m.onSuccess(cloneRoute(route))
 	}
 }
