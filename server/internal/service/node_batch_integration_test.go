@@ -798,7 +798,7 @@ func TestNodeBatchSecurityAndSemanticsIntegration(t *testing.T) {
 		require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
 			Status: &tunnelv1.InstanceStatus{InstanceId: otherInst.id, State: "stopped", Detail: "spoof-status"},
 		}}))
-		require.Equal(t, int64(2), st.tracer.sqlQueries.Load())
+		require.Equal(t, int64(1), st.tracer.sqlQueries.Load())
 		require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			return tx.QueryRow(ctx, `SELECT actual_state FROM agent_instances WHERE id=$1`, otherInst.id).Scan(&otherActual)
 		}))
@@ -823,7 +823,7 @@ func TestNodeBatchSecurityAndSemanticsIntegration(t *testing.T) {
 		st.resetCounters()
 		require.NoError(t, svc.NodeMessage(ctx, f.tenantNodeID, tnMsg))
 		require.Equal(t, int64(1), st.txs.Load())
-		require.Equal(t, int64(4), st.tracer.sqlQueries.Load())
+		require.Equal(t, int64(2), st.tracer.sqlQueries.Load())
 
 		var tnStopActual, tnMissActual, poolZeroActual string
 		require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -866,7 +866,7 @@ func TestNodeBatchSecurityAndSemanticsIntegration(t *testing.T) {
 		}))
 
 		advanceOnActual := func(sql string) {
-			if strings.Contains(sql, "RecordPoolNodeInstancesActualStateBatch") {
+			if strings.Contains(sql, "ReconcileNodeInstances") {
 				fakeClk.Advance(5 * time.Second)
 			}
 		}
@@ -882,7 +882,7 @@ func TestNodeBatchSecurityAndSemanticsIntegration(t *testing.T) {
 		fakeClk = clocktest.New(t0)
 		fakeSvc = NewNodeService(st, audit.NewRecorder(fakeClk), fakeClk, queue, nil, discard)
 		advanceOnActualTenant := func(sql string) {
-			if strings.Contains(sql, "RecordTenantNodeInstancesActualStateBatch") {
+			if strings.Contains(sql, "ReconcileNodeInstances") {
 				fakeClk.Advance(5 * time.Second)
 			}
 		}

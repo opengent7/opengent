@@ -230,6 +230,56 @@ func (q *Queries) ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRec
 	return items, nil
 }
 
+const listNodeRecoveryTenants = `-- name: ListNodeRecoveryTenants :many
+SELECT DISTINCT i.tenant_id
+FROM agent_instances i
+JOIN target_nodes n
+  ON n.id = i.node_id
+ AND (n.tenant_id = app_pool_tenant() OR i.tenant_id = n.tenant_id)
+ AND n.firewall_healthy
+WHERE n.id = $1::text
+  AND i.node_id = n.id
+  AND i.state = 'running'
+  AND i.desired_state = 'running'
+  AND (i.actual_state = 'stopped' OR (i.actual_state = 'running' AND i.actual_detail = 'identity_missing'))
+  AND i.node_recovery_not_before IS NOT NULL
+  AND i.node_recovery_not_before <= $2
+  AND NOT EXISTS (
+      SELECT 1
+      FROM operations o
+      WHERE o.tenant_id = i.tenant_id
+        AND o.instance_id = i.id
+        AND o.status IN ('pending', 'running')
+  )
+ORDER BY i.tenant_id
+`
+
+type ListNodeRecoveryTenantsParams struct {
+	NodeID string
+	AsOf   pgtype.Timestamptz
+}
+
+// scope: platform 节点对账后统一列出本节点上存在到期可恢复实例的租户（资源池节点覆盖多租户，租户专属节点限定本租户）。
+func (q *Queries) ListNodeRecoveryTenants(ctx context.Context, arg ListNodeRecoveryTenantsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listNodeRecoveryTenants, arg.NodeID, arg.AsOf)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var tenant_id string
+		if err := rows.Scan(&tenant_id); err != nil {
+			return nil, err
+		}
+		items = append(items, tenant_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPoolNodeRecoveryTenants = `-- name: ListPoolNodeRecoveryTenants :many
 SELECT DISTINCT i.tenant_id
 FROM agent_instances i
