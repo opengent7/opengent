@@ -211,14 +211,25 @@ func (n *NodeSettingsSyncer) SyncNodeSettings(ctx context.Context, now time.Time
 		rows     []sqlc.ListNodeSettingsNodesRow
 		settings domain.ImageBuildSettings
 	)
-	if err := n.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		if settings, err = imageBuildSettings(ctx, q); err != nil {
-			return err
-		}
-		rows, err = q.ListNodeSettingsNodes(ctx, ts(now.Add(-2*time.Minute)))
-		return err
-	}); err != nil {
+	cutoff := ts(now.Add(-2 * time.Minute))
+	if err := withScopeReadBatch(ctx, n.store, store.Scope{Platform: true, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			got, err := imageBuildSettings(ctx, q)
+			if err != nil {
+				return err
+			}
+			settings = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			got, err := q.ListNodeSettingsNodes(ctx, cutoff)
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+	); err != nil {
 		return fmt.Errorf("list nodes for settings: %w", err)
 	}
 	msg, version, err := nodeSettingsMessage(settings)
