@@ -4681,6 +4681,7 @@ type ledgerReadSnapshot struct {
 	statMatched     bool
 	size            int64
 	fileInfo        os.FileInfo
+	prefixSHA256    [sha256.Size]byte
 	integrity       *replayIntegrityState
 }
 
@@ -4694,6 +4695,7 @@ func readLedgerEventsFromRootWithMeta(root *os.Root, loaded *LoadedFactory) (*le
 			endsWithNewline: true,
 			exists:          false,
 			statMatched:     true,
+			prefixSHA256:    sha256.Sum256(nil),
 			integrity:       newReplayIntegrityState(),
 		}, nil
 	}
@@ -4711,7 +4713,8 @@ func readLedgerEventsFromRootWithMeta(root *os.Root, loaded *LoadedFactory) (*le
 	integrity := newReplayIntegrityState()
 	corrupt := 0
 	endsWithNewline := true
-	reader := bufio.NewReaderSize(f, 64*1024)
+	hasher := sha256.New()
+	reader := bufio.NewReaderSize(io.TeeReader(f, hasher), 64*1024)
 	sawAnyBytes := false
 	var bytesRead int64
 
@@ -4760,6 +4763,8 @@ func readLedgerEventsFromRootWithMeta(root *os.Root, loaded *LoadedFactory) (*le
 	if !sawAnyBytes {
 		endsWithNewline = true
 	}
+	var prefixHash [sha256.Size]byte
+	hasher.Sum(prefixHash[:0])
 	return &ledgerReadSnapshot{
 		events:          events,
 		corrupt:         corrupt,
@@ -4768,6 +4773,7 @@ func readLedgerEventsFromRootWithMeta(root *os.Root, loaded *LoadedFactory) (*le
 		statMatched:     st.Size() == bytesRead,
 		size:            bytesRead,
 		fileInfo:        st,
+		prefixSHA256:    prefixHash,
 		integrity:       integrity,
 	}, nil
 }
@@ -4818,10 +4824,33 @@ func eventsSemanticallyEqual(a, b LedgerEvent) bool {
 }
 
 type appendPlan struct {
+	newEvents  []LedgerEvent
 	toWrite    [][]byte
 	writtenIDs []string
 	effective  []LedgerEvent
 	merged     []LedgerEvent
+}
+
+type ledgerAppendResult struct {
+	appended      int
+	effective     []LedgerEvent
+	allEvents     []LedgerEvent
+	afterCorrupt  int
+	stateDiverged bool
+	usedFallback  bool
+}
+
+func snapshotMatchesOpenedFile(snap *ledgerReadSnapshot, openInfo os.FileInfo) bool {
+	if snap == nil || !snap.statMatched {
+		return false
+	}
+	if !snap.exists {
+		return openInfo.Size() == 0
+	}
+	return snap.fileInfo != nil &&
+		os.SameFile(snap.fileInfo, openInfo) &&
+		openInfo.Size() == snap.size &&
+		openInfo.ModTime().Equal(snap.fileInfo.ModTime())
 }
 
 func planLedgerAppendWithSnapshot(snap *ledgerReadSnapshot, loaded *LoadedFactory, newEvents []LedgerEvent) (*appendPlan, error) {
@@ -4833,6 +4862,7 @@ func planLedgerAppendWithSnapshot(snap *ledgerReadSnapshot, loaded *LoadedFactor
 	}
 
 	integrity := snap.integrity
+	snap.integrity = nil
 	if integrity == nil {
 		integrity = newReplayIntegrityState()
 		for _, ev := range snap.events {
@@ -4845,7 +4875,9 @@ func planLedgerAppendWithSnapshot(snap *ledgerReadSnapshot, loaded *LoadedFactor
 	merged := make([]LedgerEvent, len(snap.events), len(snap.events)+len(newEvents))
 	copy(merged, snap.events)
 
-	plan := &appendPlan{}
+	plan := &appendPlan{
+		newEvents: append([]LedgerEvent(nil), newEvents...),
+	}
 	for _, ev := range newEvents {
 		raw, err := validateLedgerEventStruct(loaded, ev)
 		if err != nil {
@@ -4870,30 +4902,75 @@ func planLedgerAppendWithSnapshot(snap *ledgerReadSnapshot, loaded *LoadedFactor
 	return plan, nil
 }
 
-func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap *ledgerReadSnapshot, plan *appendPlan) (int, []LedgerEvent, []LedgerEvent, int, error) {
+func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap *ledgerReadSnapshot, plan *appendPlan) (*ledgerAppendResult, error) {
 	if len(plan.toWrite) == 0 {
-		return 0, plan.effective, snap.events, snap.corrupt, nil
+		return &ledgerAppendResult{
+			appended:     0,
+			effective:    plan.effective,
+			allEvents:    snap.events,
+			afterCorrupt: snap.corrupt,
+		}, nil
 	}
 
-	if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
-		return 0, nil, nil, 0, err
+	openAppendTarget := func() (*os.File, os.FileInfo, error) {
+		if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
+			return nil, nil, err
+		}
+		f, err := root.OpenFile(eventsV2Name, os.O_CREATE|os.O_APPEND|os.O_WRONLY, ledgerFilePerm)
+		if err != nil {
+			return nil, nil, fmt.Errorf("open %s for append: %w", eventsV2Name, err)
+		}
+		info, _, err := validateOpenedFileSingleLinkStat(f, eventsV2Name)
+		if err != nil {
+			_ = f.Close()
+			return nil, nil, err
+		}
+		return f, info, nil
 	}
-	f, err := root.OpenFile(eventsV2Name, os.O_CREATE|os.O_APPEND|os.O_WRONLY, ledgerFilePerm)
+
+	f, openInfo, err := openAppendTarget()
 	if err != nil {
-		return 0, nil, nil, 0, fmt.Errorf("open %s for append: %w", eventsV2Name, err)
+		return nil, err
 	}
-	openInfo, _, err := validateOpenedFileSingleLinkStat(f, eventsV2Name)
-	if err != nil {
+
+	stateDiverged := false
+	usedFallback := false
+	if !snapshotMatchesOpenedFile(snap, openInfo) {
 		_ = f.Close()
-		return 0, nil, nil, 0, err
+		freshSnap, rerr := readLedgerEventsFromRootWithMeta(root, loaded)
+		if rerr != nil {
+			return nil, rerr
+		}
+		freshPlan, perr := planLedgerAppendWithSnapshot(freshSnap, loaded, plan.newEvents)
+		if perr != nil {
+			return nil, perr
+		}
+		snap = freshSnap
+		plan = freshPlan
+		stateDiverged = true
+		usedFallback = true
+		if len(plan.toWrite) == 0 {
+			return &ledgerAppendResult{
+				appended:      0,
+				effective:     plan.effective,
+				allEvents:     snap.events,
+				afterCorrupt:  snap.corrupt,
+				stateDiverged: true,
+				usedFallback:  true,
+			}, nil
+		}
+		f, openInfo, err = openAppendTarget()
+		if err != nil {
+			return nil, err
+		}
 	}
+
 	preSize := openInfo.Size()
-	sameAsSnapshot := snap != nil && snap.statMatched &&
-		((!snap.exists && preSize == 0) || (snap.exists && snap.fileInfo != nil && os.SameFile(snap.fileInfo, openInfo) && preSize == snap.size))
+	preWriteMatched := snapshotMatchesOpenedFile(snap, openInfo)
 
 	if err := f.Chmod(ledgerFilePerm); err != nil {
 		_ = f.Close()
-		return 0, nil, nil, 0, err
+		return nil, err
 	}
 	var expectedBytes int64
 	for _, line := range plan.toWrite {
@@ -4906,41 +4983,56 @@ func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap
 	}
 	if _, werr := f.Write(writeBuf); werr != nil {
 		_ = f.Close()
-		return 0, nil, nil, 0, werr
+		return nil, werr
 	}
 	if err := f.Sync(); err != nil {
 		_ = f.Close()
-		return 0, nil, nil, 0, err
+		return nil, err
 	}
 	if err := f.Close(); err != nil {
-		return 0, nil, nil, 0, err
+		return nil, err
 	}
 
-	if sameAsSnapshot {
+	if preWriteMatched {
 		if err := ensureNotSymlinkInRoot(root, eventsV2Name); err != nil {
-			return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", err)
+			return nil, fmt.Errorf("post-append verification failed: %w", err)
 		}
 		vf, oerr := root.Open(eventsV2Name)
 		if oerr != nil {
-			return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", oerr)
+			return nil, fmt.Errorf("post-append verification failed: %w", oerr)
 		}
 		postInfo, _, serr := validateOpenedFileSingleLinkStat(vf, eventsV2Name)
 		if serr != nil {
 			_ = vf.Close()
-			return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", serr)
+			return nil, fmt.Errorf("post-append verification failed: %w", serr)
 		}
 		if os.SameFile(openInfo, postInfo) && postInfo.Size() == preSize+expectedBytes {
-			if _, seekErr := vf.Seek(preSize, io.SeekStart); seekErr == nil {
-				tailBytes, rerr := io.ReadAll(io.LimitReader(vf, expectedBytes+1))
-				_ = vf.Close()
-				if rerr != nil {
-					return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", rerr)
-				}
-				if int64(len(tailBytes)) == expectedBytes {
-					if err := verifyAppendedTailBytes(loaded, tailBytes, plan.writtenIDs); err != nil {
-						return 0, nil, nil, 0, err
+			h := sha256.New()
+			nHashed, herr := io.CopyN(h, vf, preSize)
+			if herr == nil && nHashed == preSize {
+				var actualPrefixHash [sha256.Size]byte
+				h.Sum(actualPrefixHash[:0])
+				if actualPrefixHash == snap.prefixSHA256 {
+					tailBytes, rerr := io.ReadAll(io.LimitReader(vf, expectedBytes+1))
+					_ = vf.Close()
+					if rerr != nil {
+						return nil, fmt.Errorf("post-append verification failed: %w", rerr)
 					}
-					return len(plan.toWrite), plan.effective, plan.merged, 0, nil
+					if int64(len(tailBytes)) == expectedBytes {
+						if err := verifyAppendedTailBytes(loaded, tailBytes, plan.writtenIDs); err != nil {
+							return nil, err
+						}
+						return &ledgerAppendResult{
+							appended:      len(plan.toWrite),
+							effective:     plan.effective,
+							allEvents:     plan.merged,
+							afterCorrupt:  0,
+							stateDiverged: stateDiverged,
+							usedFallback:  usedFallback,
+						}, nil
+					}
+				} else {
+					_ = vf.Close()
 				}
 			} else {
 				_ = vf.Close()
@@ -4952,10 +5044,10 @@ func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap
 
 	after, afterCorrupt, afterNL, verr := readLedgerEventsFromRoot(root, loaded)
 	if verr != nil {
-		return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: %w", verr)
+		return nil, fmt.Errorf("post-append verification failed: %w", verr)
 	}
 	if afterCorrupt > 0 || !afterNL {
-		return 0, nil, nil, 0, fmt.Errorf("post-append verification detected corruption (corrupt=%d, trailingNewline=%v)", afterCorrupt, afterNL)
+		return nil, fmt.Errorf("post-append verification detected corruption (corrupt=%d, trailingNewline=%v)", afterCorrupt, afterNL)
 	}
 	afterSet := make(map[string]bool, len(after))
 	for _, ev := range after {
@@ -4963,10 +5055,30 @@ func appendLedgerEventsWithPlanLocked(root *os.Root, loaded *LoadedFactory, snap
 	}
 	for _, id := range plan.writtenIDs {
 		if !afterSet[id] {
-			return 0, nil, nil, 0, fmt.Errorf("post-append verification failed: event %s missing after write", id)
+			return nil, fmt.Errorf("post-append verification failed: event %s missing after write", id)
 		}
 	}
-	return len(plan.toWrite), plan.effective, after, afterCorrupt, nil
+	return &ledgerAppendResult{
+		appended:      len(plan.toWrite),
+		effective:     plan.effective,
+		allEvents:     after,
+		afterCorrupt:  afterCorrupt,
+		stateDiverged: true,
+		usedFallback:  true,
+	}, nil
+}
+
+func commitVerifiedStateLocked(root *os.Root, ledgerDir, tmpState string, loaded *LoadedFactory, res *ledgerAppendResult) error {
+	if res != nil && res.stateDiverged {
+		reStaged, serr := stageAtomicJSONLocked(root, stateV2Name, ComputeLedgerState(loaded, res.allEvents, res.afterCorrupt, "", nil))
+		if serr != nil {
+			_ = root.Remove(tmpState)
+			return serr
+		}
+		_ = root.Remove(tmpState)
+		tmpState = reStaged
+	}
+	return commitAtomicJSONLocked(root, ledgerDir, tmpState, stateV2Name)
 }
 
 func verifyAppendedTailBytes(loaded *LoadedFactory, tailBytes []byte, writtenIDs []string) error {
@@ -5708,14 +5820,15 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 			return errors.New("migration output blocked: backup path matched secret pattern")
 		}
 
-		appended, _, allEvents, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
+		appendRes, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 		if aerr != nil {
 			return aerr
 		}
-		res.AppendedEvents = appended
+		res.AppendedEvents = appendRes.appended
 
-		state := ComputeLedgerState(loaded, allEvents, afterCorrupt, projectID, nil)
-		if werr := commitAtomicJSONLocked(root, ledgerDir, tmpState, stateV2Name); werr != nil {
+		state := ComputeLedgerState(loaded, appendRes.allEvents, appendRes.afterCorrupt, projectID, nil)
+		if werr := commitVerifiedStateLocked(root, ledgerDir, tmpState, loaded, appendRes); werr != nil {
+			tmpState = ""
 			return werr
 		}
 		tmpState = ""
@@ -5950,17 +6063,17 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			if serr != nil {
 				return serr
 			}
-			_, eff, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
+			appendRes, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 			if aerr != nil {
 				_ = root.Remove(tmpState)
 				return aerr
 			}
-			storedEvent = eff[0]
+			storedEvent = appendRes.effective[0]
 			zero := 0
-			state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &zero)
+			state = ComputeLedgerState(loaded, appendRes.allEvents, appendRes.afterCorrupt, in.ProjectID, &zero)
 			state.EffectiveTasksDelta = state.TotalTasksScored - curState.TotalTasksScored
 			state.LastTaskKey = tKey
-			return commitAtomicJSONLocked(root, ledgerDir, tmpState, stateV2Name)
+			return commitVerifiedStateLocked(root, ledgerDir, tmpState, loaded, appendRes)
 		}
 
 		if evComplete {
@@ -6058,16 +6171,16 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			if serr != nil {
 				return serr
 			}
-			_, eff, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
+			appendRes, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 			if aerr != nil {
 				_ = root.Remove(tmpState)
 				return aerr
 			}
-			storedEvent = eff[0]
+			storedEvent = appendRes.effective[0]
 			zero := 0
-			state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &zero)
+			state = ComputeLedgerState(loaded, appendRes.allEvents, appendRes.afterCorrupt, in.ProjectID, &zero)
 			state.LastTaskKey = tKey
-			return commitAtomicJSONLocked(root, ledgerDir, tmpState, stateV2Name)
+			return commitVerifiedStateLocked(root, ledgerDir, tmpState, loaded, appendRes)
 		}
 
 		if prevDismiss, wasDismissed := curState.DismissedTasks[tKey]; wasDismissed {
@@ -6334,22 +6447,22 @@ func RecordJudgeScores(loaded *LoadedFactory, ledgerDir string, in JudgeInput, f
 			return serr
 		}
 
-		appended, eff, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
+		appendRes, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 		if aerr != nil {
 			_ = root.Remove(tmpState)
 			return aerr
 		}
-		storedEvent = eff[len(eff)-1]
+		storedEvent = appendRes.effective[len(appendRes.effective)-1]
 		newTasks := 0
-		if appended > 0 && priorEventCount == 0 {
+		if appendRes.appended > 0 && priorEventCount == 0 {
 			newTasks = 1
 		}
-		state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, &newTasks)
+		state = ComputeLedgerState(loaded, appendRes.allEvents, appendRes.afterCorrupt, in.ProjectID, &newTasks)
 		state.NewTasksDelta = newTasks
 		state.EffectiveTasksDelta = state.TotalTasksScored - curState.TotalTasksScored
-		state.ScoredOpsDelta = appended
+		state.ScoredOpsDelta = appendRes.appended
 		state.LastTaskKey = tKey
-		return commitAtomicJSONLocked(root, ledgerDir, tmpState, stateV2Name)
+		return commitVerifiedStateLocked(root, ledgerDir, tmpState, loaded, appendRes)
 	})
 	if err != nil {
 		return nil, nil, err
@@ -6743,14 +6856,14 @@ func RecordFindingTransition(loaded *LoadedFactory, ledgerDir string, in Finding
 		if serr != nil {
 			return serr
 		}
-		_, eff, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
+		appendRes, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 		if aerr != nil {
 			_ = root.Remove(tmpState)
 			return aerr
 		}
-		storedEvent = eff[0]
-		state = ComputeLedgerState(loaded, all, afterCorrupt, in.ProjectID, nil)
-		return commitAtomicJSONLocked(root, ledgerDir, tmpState, stateV2Name)
+		storedEvent = appendRes.effective[0]
+		state = ComputeLedgerState(loaded, appendRes.allEvents, appendRes.afterCorrupt, in.ProjectID, nil)
+		return commitVerifiedStateLocked(root, ledgerDir, tmpState, loaded, appendRes)
 	})
 	if err != nil {
 		return nil, nil, err

@@ -10365,25 +10365,216 @@ func TestLedgerIncrementalVerifyAndSecretFastPathParity(t *testing.T) {
 			if rerr != nil {
 				return rerr
 			}
-			snap.statMatched = false
-			ev2 := *ev1
-			ev2.EventID = deterministicEventID("live", "task_scored", "proj", "th-inc-2", "r1", "test")
-			ev2.Task = &LedgerTaskRef{RootThreadID: "th-inc-2", RunID: "r1", Status: "completed", FinishedAt: "2026-12-11T10:05:00Z"}
-			plan, perr := planLedgerAppendWithSnapshot(snap, loaded, []LedgerEvent{ev2})
+
+			evExternal := *ev1
+			evExternal.EventID = deterministicEventID("live", "task_scored", "proj", "th-inc-ext", "r1", "ext")
+			evExternal.Task = &LedgerTaskRef{RootThreadID: "th-inc-ext", RunID: "r1", Status: "completed", FinishedAt: "2026-12-11T10:02:00Z"}
+			rawExt, merr := marshalJSONNoEscape(evExternal)
+			if merr != nil {
+				return merr
+			}
+			ef, oerr := root.OpenFile(eventsV2Name, os.O_APPEND|os.O_WRONLY, ledgerFilePerm)
+			if oerr != nil {
+				return oerr
+			}
+			if _, werr := ef.Write(append(rawExt, '\n')); werr != nil {
+				_ = ef.Close()
+				return werr
+			}
+			if cerr := ef.Close(); cerr != nil {
+				return cerr
+			}
+
+			ev3 := *ev1
+			ev3.EventID = deterministicEventID("live", "task_scored", "proj", "th-inc-3", "r1", "test")
+			ev3.Task = &LedgerTaskRef{RootThreadID: "th-inc-3", RunID: "r1", Status: "completed", FinishedAt: "2026-12-11T10:05:00Z"}
+			plan, perr := planLedgerAppendWithSnapshot(snap, loaded, []LedgerEvent{ev3})
 			if perr != nil {
 				return perr
 			}
-			appended, _, all, afterCorrupt, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
+			tmpState, serr := stageAtomicJSONLocked(root, stateV2Name, ComputeLedgerState(loaded, plan.merged, snap.corrupt, "", nil))
+			if serr != nil {
+				return serr
+			}
+			appendRes, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
 			if aerr != nil {
+				_ = root.Remove(tmpState)
 				return aerr
 			}
-			if appended != 1 || afterCorrupt != 0 || len(all) != 2 {
-				t.Fatalf("unexpected fallback result: appended=%d corrupt=%d total=%d", appended, afterCorrupt, len(all))
+			if !appendRes.usedFallback || !appendRes.stateDiverged {
+				t.Fatalf("expected pre-write stale snapshot refresh fallback, got usedFallback=%v stateDiverged=%v", appendRes.usedFallback, appendRes.stateDiverged)
+			}
+			if appendRes.appended != 1 || appendRes.afterCorrupt != 0 || len(appendRes.allEvents) != 3 {
+				t.Fatalf("unexpected pre-write refresh result: appended=%d corrupt=%d total=%d", appendRes.appended, appendRes.afterCorrupt, len(appendRes.allEvents))
+			}
+			if cerr := commitVerifiedStateLocked(root, dir, tmpState, loaded, appendRes); cerr != nil {
+				return cerr
+			}
+
+			conflictSnap, rerr := readLedgerEventsFromRootWithMeta(root, loaded)
+			if rerr != nil {
+				return rerr
+			}
+			evConflict := *ev1
+			evConflict.EventID = deterministicEventID("live", "task_scored", "proj", "th-inc-conflict", "r1", "conflict")
+			evConflict.Task = &LedgerTaskRef{RootThreadID: "th-inc-conflict", RunID: "r1", Status: "completed", FinishedAt: "2026-12-11T10:08:00Z"}
+			rawConflict, merr := marshalJSONNoEscape(evConflict)
+			if merr != nil {
+				return merr
+			}
+			cf, oerr := root.OpenFile(eventsV2Name, os.O_APPEND|os.O_WRONLY, ledgerFilePerm)
+			if oerr != nil {
+				return oerr
+			}
+			if _, werr := cf.Write(append(rawConflict, '\n')); werr != nil {
+				_ = cf.Close()
+				return werr
+			}
+			if cerr := cf.Close(); cerr != nil {
+				return cerr
+			}
+			sizeBeforeReject, serr := os.Stat(filepath.Join(dir, eventsV2Name))
+			if serr != nil {
+				return serr
+			}
+			evBadDup := evConflict
+			evBadDup.Task = &LedgerTaskRef{RootThreadID: "th-inc-conflict", RunID: "r1", Status: "failed", FinishedAt: "2026-12-11T10:08:00Z"}
+			badPlan, perr := planLedgerAppendWithSnapshot(conflictSnap, loaded, []LedgerEvent{evBadDup})
+			if perr != nil {
+				return perr
+			}
+			if _, aerr := appendLedgerEventsWithPlanLocked(root, loaded, conflictSnap, badPlan); aerr == nil {
+				t.Fatalf("expected pre-write stale snapshot refresh to reject conflicting event before writing")
+			}
+			sizeAfterReject, serr := os.Stat(filepath.Join(dir, eventsV2Name))
+			if serr != nil {
+				return serr
+			}
+			if sizeAfterReject.Size() != sizeBeforeReject.Size() {
+				t.Fatalf("pre-write stale rejection mutated events-v2.jsonl: before=%d after=%d", sizeBeforeReject.Size(), sizeAfterReject.Size())
 			}
 			return nil
 		})
 		if err != nil {
-			t.Fatalf("stale snapshot fallback failed: %v", err)
+			t.Fatalf("pre-write stale snapshot refresh failed: %v", err)
+		}
+
+		rawState, err := os.ReadFile(filepath.Join(dir, stateV2Name))
+		if err != nil {
+			t.Fatalf("read committed state-v2.json: %v", err)
+		}
+		var committedState LedgerStateV2
+		if err := json.Unmarshal(rawState, &committedState); err != nil {
+			t.Fatalf("parse committed state-v2.json: %v", err)
+		}
+		if committedState.TotalTasksScored != 3 || committedState.TotalEvents != 3 {
+			t.Fatalf("committed state-v2.json did not match refreshed 3-event ledger: totalEvents=%d totalTasksScored=%d", committedState.TotalEvents, committedState.TotalTasksScored)
+		}
+	})
+
+	t.Run("postWriteSameLengthPrefixMutationTriggersFallbackAndStateSync", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		ev1, _, err := RecordJudgeScores(loaded, dir, JudgeInput{
+			ProjectID: "proj", RootThreadID: "th-sha-1", RunID: "r1", Status: "completed",
+			RecordedAt: "2026-12-11T10:00:00Z", TaskFinishedAt: "2026-12-11T10:00:00Z",
+			Judgments: map[string]JudgeScoreItem{"efficiency": {Label: "mostly_inefficient", Category: "cat-alpha"}},
+		}, "rev1", "drv", "mdl")
+		if err != nil {
+			t.Fatalf("RecordJudgeScores #1: %v", err)
+		}
+
+		eventsPath := filepath.Join(dir, eventsV2Name)
+		err = withLedgerLock(dir, func(root *os.Root) error {
+			snap, rerr := readLedgerEventsFromRootWithMeta(root, loaded)
+			if rerr != nil {
+				return rerr
+			}
+			origBytes, rerr := os.ReadFile(eventsPath)
+			if rerr != nil {
+				return rerr
+			}
+			mutated := bytes.Replace(origBytes, []byte(`"cat-alpha"`), []byte(`"cat-bravo"`), 1)
+			if len(mutated) != len(origBytes) || bytes.Equal(mutated, origBytes) {
+				t.Fatalf("expected same-length in-place category mutation")
+			}
+			mf, oerr := os.OpenFile(eventsPath, os.O_WRONLY, ledgerFilePerm)
+			if oerr != nil {
+				return oerr
+			}
+			if _, werr := mf.WriteAt(mutated, 0); werr != nil {
+				_ = mf.Close()
+				return werr
+			}
+			if cerr := mf.Close(); cerr != nil {
+				return cerr
+			}
+			origMtime := snap.fileInfo.ModTime()
+			if cerr := os.Chtimes(eventsPath, origMtime, origMtime); cerr != nil {
+				return cerr
+			}
+
+			ev2 := *ev1
+			ev2.EventID = deterministicEventID("live", "task_scored", "proj", "th-sha-2", "r1", "sha")
+			ev2.Task = &LedgerTaskRef{RootThreadID: "th-sha-2", RunID: "r1", Status: "completed", FinishedAt: "2026-12-11T10:05:00Z"}
+			ev2.Scores = map[string]LedgerScore{
+				"efficiency": {
+					Version:      ev1.Scores["efficiency"].Version,
+					RubricDigest: ev1.Scores["efficiency"].RubricDigest,
+					Label:        "highly_efficient",
+					Score:        1.0,
+					PassingScore: ev1.Scores["efficiency"].PassingScore,
+					Passed:       true,
+					Applicable:   true,
+					Category:     "pass",
+				},
+			}
+			plan, perr := planLedgerAppendWithSnapshot(snap, loaded, []LedgerEvent{ev2})
+			if perr != nil {
+				return perr
+			}
+			tmpState, serr := stageAtomicJSONLocked(root, stateV2Name, ComputeLedgerState(loaded, plan.merged, snap.corrupt, "", nil))
+			if serr != nil {
+				return serr
+			}
+			appendRes, aerr := appendLedgerEventsWithPlanLocked(root, loaded, snap, plan)
+			if aerr != nil {
+				_ = root.Remove(tmpState)
+				return aerr
+			}
+			if !appendRes.usedFallback || !appendRes.stateDiverged {
+				t.Fatalf("expected prefix SHA-256 mismatch to trigger full replay fallback, got usedFallback=%v stateDiverged=%v", appendRes.usedFallback, appendRes.stateDiverged)
+			}
+			if len(appendRes.allEvents) != 2 || appendRes.allEvents[0].Scores["efficiency"].Category != "cat-bravo" {
+				t.Fatalf("expected fresh disk replay with cat-bravo, got %+v", appendRes.allEvents)
+			}
+			return commitVerifiedStateLocked(root, dir, tmpState, loaded, appendRes)
+		})
+		if err != nil {
+			t.Fatalf("post-write prefix mutation fallback failed: %v", err)
+		}
+
+		rawState, err := os.ReadFile(filepath.Join(dir, stateV2Name))
+		if err != nil {
+			t.Fatalf("read committed state-v2.json: %v", err)
+		}
+		var committedState LedgerStateV2
+		if err := json.Unmarshal(rawState, &committedState); err != nil {
+			t.Fatalf("parse committed state-v2.json: %v", err)
+		}
+		if _, hasOld := committedState.Findings["cat-alpha"]; hasOld {
+			t.Fatalf("committed state-v2.json retained stale cat-alpha finding: %+v", committedState.Findings)
+		}
+		if _, hasNew := committedState.Findings["cat-bravo"]; !hasNew {
+			t.Fatalf("committed state-v2.json missing refreshed cat-bravo finding: %+v", committedState.Findings)
+		}
+		freshEvs, freshCorr, err := readLedgerEvents(dir, loaded)
+		if err != nil || freshCorr != 0 || len(freshEvs) != 2 {
+			t.Fatalf("fresh readLedgerEvents failed: err=%v corr=%d len=%d", err, freshCorr, len(freshEvs))
+		}
+		freshState := ComputeLedgerState(loaded, freshEvs, freshCorr, "", nil)
+		if committedState.TotalEvents != freshState.TotalEvents || committedState.TotalTasksScored != freshState.TotalTasksScored {
+			t.Fatalf("committed state-v2.json diverged from fresh replay: committed=%+v fresh=%+v", committedState, freshState)
 		}
 	})
 
