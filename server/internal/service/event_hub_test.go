@@ -628,8 +628,6 @@ func TestEventHubSlowClientIsolation(t *testing.T) {
 			t.Fatal("healthy subscriber missed global broadcast")
 		}
 
-		// Flush hub pump before draining fullSub so map iteration order cannot
-		// let us read from fullSub before the broadcast evicts it.
 		flushCtx, flushCancel := context.WithTimeout(ctx, time.Second)
 		defer flushCancel()
 		healthySubHandle.flush(flushCtx)

@@ -404,7 +404,6 @@ func TestCodexMarketplacePermissionOnlyTamperingRebuilds(t *testing.T) {
 		t.Fatalf("steady-state sync unexpectedly rebuilt intact marketplace: calls=%v", run.calls)
 	}
 
-	// Permission-only tamper 1: strip exec bit from plugin script (0555 -> 0444).
 	if err := os.Chmod(scriptPath, 0o444); err != nil { //nolint:gosec // test fixture tamper
 		t.Fatal(err)
 	}
@@ -415,7 +414,6 @@ func TestCodexMarketplacePermissionOnlyTamperingRebuilds(t *testing.T) {
 		t.Fatalf("plugin script chmod 0444 was not repaired to 0555: err=%v mode=%04o", err, fi.Mode().Perm())
 	}
 
-	// Permission-only tamper 2: make read-only plugin file writable (0444 -> 0644).
 	if err := os.Chmod(skillFilePath, 0o644); err != nil { //nolint:gosec // test fixture tamper
 		t.Fatal(err)
 	}
@@ -426,7 +424,6 @@ func TestCodexMarketplacePermissionOnlyTamperingRebuilds(t *testing.T) {
 		t.Fatalf("plugin SKILL.md chmod 0644 was not repaired to 0444: err=%v mode=%04o", err, fi.Mode().Perm())
 	}
 
-	// Permission-only tamper 3: make marketplace.json writable (0444 -> 0644).
 	if err := os.Chmod(mpJSONPath, 0o644); err != nil { //nolint:gosec // test fixture tamper
 		t.Fatal(err)
 	}

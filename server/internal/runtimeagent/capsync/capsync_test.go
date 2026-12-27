@@ -418,8 +418,6 @@ func TestSyncSkillsUnverifiedStoreDirectoryNotLinkedAndRemovesManagedSymlink(t *
 			}
 			tc.tamper(t, storeReviewDir, markerPath)
 
-			// Re-sync existing agent (.claude/skills has pre-existing managed symlink)
-			// and sync a fresh agent (.codex/skills has no pre-existing symlink).
 			if err := SyncSkills(e, ".claude/skills", all, all); err != nil {
 				t.Fatal(err)
 			}
@@ -491,7 +489,6 @@ func TestSyncSkillDirsPermissionOnlyTamperingRebuilds(t *testing.T) {
 		t.Fatal("steady-state SyncSkillDirs unexpectedly rebuilt intact skill with exec script")
 	}
 
-	// Permission-only tamper 1: strip exec bit from executable script (0555 -> 0444).
 	if err := os.Chmod(scriptPath, 0o444); err != nil { //nolint:gosec // test fixture tamper
 		t.Fatal(err)
 	}
@@ -502,7 +499,6 @@ func TestSyncSkillDirsPermissionOnlyTamperingRebuilds(t *testing.T) {
 		t.Fatalf("script chmod 0444 was not repaired to 0555: err=%v mode=%04o", err, fi.Mode().Perm())
 	}
 
-	// Permission-only tamper 2: make read-only file writable (0444 -> 0644).
 	if err := os.Chmod(mdPath, 0o644); err != nil { //nolint:gosec // test fixture tamper
 		t.Fatal(err)
 	}
@@ -513,7 +509,6 @@ func TestSyncSkillDirsPermissionOnlyTamperingRebuilds(t *testing.T) {
 		t.Fatalf("SKILL.md chmod 0644 was not repaired to 0444: err=%v mode=%04o", err, fi.Mode().Perm())
 	}
 
-	// Permission-only tamper 3: make executable script writable (0555 -> 0755).
 	if err := os.Chmod(scriptPath, 0o755); err != nil { //nolint:gosec // test fixture tamper
 		t.Fatal(err)
 	}

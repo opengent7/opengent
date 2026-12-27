@@ -779,9 +779,8 @@ func TestMigrationAncestorDirsFullChainFromRoot(t *testing.T) {
 }
 
 func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T) {
-	// Use canonical /tmp (/private/tmp on macOS, /tmp on Linux) so all system
-	// ancestors above our test root are symlink-free and world-traversable (0755/1777)
-	// for distinct non-current (agentUID, agentGID) credentials.
+	// external: macOS maps /tmp to /private/tmp; resolve canonical /tmp so system
+	// ancestors above test root are symlink-free and world-traversable (0755/1777).
 	tmpRoot, err := filepath.EvalSymlinks("/tmp")
 	require.NoError(t, err)
 	baseDir, err := os.MkdirTemp(tmpRoot, "oginit-mig-ancestors-*")
@@ -844,7 +843,6 @@ func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T
 	}
 	ctx := context.Background()
 
-	// 1. Distinct (otherUID, otherGID) with full traversable chain caches and hits.
 	st := srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
 	require.Equal(t, int32(1), ag.migCalls.Load())
@@ -852,8 +850,6 @@ func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T
 	require.True(t, st.OK)
 	require.Equal(t, int32(1), ag.migCalls.Load(), "distinct agent UID/GID with traversable ancestors must hit cache")
 
-	// 2. Revoking traverse permission on /home equivalent (above agentHome) must
-	// invalidate and bypass cache even though agentHome/userdata/db remain 0755/0644.
 	require.NoError(t, os.Chmod(homeParent, 0o750)) //nolint:gosec // revoke other execute bit on /home
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
@@ -862,7 +858,6 @@ func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T
 	require.True(t, st.OK)
 	require.Equal(t, int32(3), ag.migCalls.Load(), "non-traversable /home ancestor must never hit cache")
 
-	// 3. Restoring /home traverse permission re-enables caching.
 	require.NoError(t, os.Chmod(homeParent, 0o755)) //nolint:gosec // restore other execute bit
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
@@ -871,7 +866,6 @@ func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T
 	require.True(t, st.OK)
 	require.Equal(t, int32(4), ag.migCalls.Load())
 
-	// 4. Revoking traverse on agentHome or read on dbPath for otherUID/otherGID bypasses cache.
 	require.NoError(t, os.Chmod(agentHome, 0o750)) //nolint:gosec // revoke other execute bit on /home/agent
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
@@ -887,7 +881,6 @@ func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T
 	require.Equal(t, int32(7), ag.migCalls.Load(), "unreadable DB for agent UID/GID must never hit cache")
 	require.NoError(t, os.Chmod(dbPath, 0o644)) //nolint:gosec // restore
 
-	// 5. Distinct UID with matching GID follows POSIX group-precedence semantics.
 	ag.migGID = homeGID
 	require.NoError(t, os.Chmod(homeParent, 0o750)) //nolint:gosec // group has x, other does not
 	st = srv.Handle(ctx, Request{Op: OpStatus})
@@ -907,7 +900,6 @@ func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T
 	require.NoError(t, os.Chmod(homeParent, 0o755)) //nolint:gosec // restore
 	ag.migGID = otherGID
 
-	// 6. ACL / extended-attribute conservative fallback on /home ancestor and DB file.
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
 	require.Equal(t, int32(11), ag.migCalls.Load())
@@ -936,7 +928,6 @@ func TestOpStatusReadT3MigrationsCacheFullAncestorPermissionsAndACL(t *testing.T
 	require.True(t, st.OK)
 	require.Equal(t, int32(15), ag.migCalls.Load(), "clearing ACL must allow caching again")
 
-	// 7. Symlink on ancestor above agentHome (/home-link -> /home) must never cache.
 	homeLink := filepath.Join(baseDir, "home-link")
 	require.NoError(t, os.Symlink(homeParent, homeLink))
 	ag.migDBPath = filepath.Join(homeLink, "agent", ".t3", "userdata", "statev2.sqlite")

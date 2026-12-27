@@ -428,7 +428,6 @@ func TestLoopGuardPendingAndCurBufBoundedGrowthPrivacy(t *testing.T) {
 			t.Fatal("expected initial pending backing array to contain secret")
 		}
 
-		// Trigger reallocation beyond 256 bytes without newline.
 		g.FeedSSE(bytes.Repeat([]byte("a"), 300))
 		if bytes.Contains(oldBacking, secret) {
 			t.Fatal("abandoned pending backing array retained secret after reallocation")
@@ -437,7 +436,6 @@ func TestLoopGuardPendingAndCurBufBoundedGrowthPrivacy(t *testing.T) {
 			t.Fatalf("pending cap=%d exceeded pendingMost=%d", cap(g.pending), pendingMost)
 		}
 
-		// Exceed pendingMost without newline: drops and zeroes current backing array.
 		secondBacking := g.pending[:cap(g.pending)]
 		if !bytes.Contains(secondBacking, secret) {
 			t.Fatal("expected second pending backing array to contain secret before overflow drop")
@@ -473,7 +471,6 @@ func TestLoopGuardPendingAndCurBufBoundedGrowthPrivacy(t *testing.T) {
 
 	t.Run("exact pendingMost split line and split CRLF are processed cleanly", func(t *testing.T) {
 		g := New()
-		// Split \r and \n across chunks.
 		pair := "data: {\"type\":\"response.output_text.delta\",\"delta\":\"Split crlf line.\\n\"}\r\n\r\n"
 		for range 300 {
 			if g.FeedSSE([]byte(pair[:len(pair)-3])) {
@@ -487,7 +484,6 @@ func TestLoopGuardPendingAndCurBufBoundedGrowthPrivacy(t *testing.T) {
 			t.Fatal("expected split CRLF SSE loop to trip")
 		}
 
-		// Exact pendingMost bytes across two chunks terminated by \n.
 		g2 := New()
 		half := pendingMost / 2
 		g2.FeedSSE(bytes.Repeat([]byte("x"), half))
@@ -513,7 +509,6 @@ func TestLoopGuardPendingAndCurBufBoundedGrowthPrivacy(t *testing.T) {
 		if !bytes.Contains(oldBacking, secret) {
 			t.Fatal("expected curBuf backing array to contain secret")
 		}
-		// Force reallocation past 64 bytes.
 		for range 80 {
 			cb.appendByte('z')
 		}
@@ -524,7 +519,6 @@ func TestLoopGuardPendingAndCurBufBoundedGrowthPrivacy(t *testing.T) {
 			t.Fatalf("curBuf cap=%d exceeded curBufMax=%d", cap(cb.buf), curBufMax)
 		}
 
-		// Overflow / limit guard must panic cleanly instead of wrapping capacity.
 		for _, badExtra := range []int{math.MaxInt, curBufMax + 1} {
 			func(extra int) {
 				defer func() {
