@@ -21,8 +21,6 @@ func TestReadDeadlineStaleTimerAndConcurrentRace(t *testing.T) {
 		defer d.stop()
 
 		for i := range 200 {
-			// Arm a very short deadline so the AfterFunc callback frequently fires
-			// while racing with the subsequent clear/extend under d.mu.
 			d.set(time.Now().Add(time.Duration(10+i%50) * time.Microsecond))
 			if i%3 == 0 {
 				time.Sleep(time.Duration(i%40) * time.Microsecond)
@@ -33,7 +31,6 @@ func TestReadDeadlineStaleTimerAndConcurrentRace(t *testing.T) {
 				d.set(time.Now().Add(time.Hour))
 			}
 			ch := d.wait()
-			// Wait past the old short deadline; any stale callback must be ignored.
 			time.Sleep(500 * time.Microsecond)
 			if isClosedChan(ch) {
 				t.Fatalf("iter %d: stale deadline callback closed active cancel channel", i)
@@ -51,7 +48,6 @@ func TestReadDeadlineStaleTimerAndConcurrentRace(t *testing.T) {
 			d.stop()
 			ch := d.wait()
 			if isClosedChan(ch) {
-				// Timer already completed before stop(); nothing left to guard.
 				continue
 			}
 			time.Sleep(500 * time.Microsecond)
@@ -59,18 +55,15 @@ func TestReadDeadlineStaleTimerAndConcurrentRace(t *testing.T) {
 				t.Fatalf("iter %d: stale callback closed cancel channel after stop()", i)
 			}
 		}
-		// Deterministic check: hold d.mu while timer fires, then increment generation like set/stop.
 		d := newReadDeadline()
 		d.set(time.Now().Add(5 * time.Millisecond))
 		d.mu.Lock()
 		ch := d.cancel
-		// Sleep while holding d.mu so the timer callback starts and blocks on d.mu.
 		time.Sleep(25 * time.Millisecond)
 		d.gen++
 		d.timer = nil
 		d.mu.Unlock()
 
-		// Let the blocked stale callback acquire d.mu and return.
 		time.Sleep(20 * time.Millisecond)
 		if isClosedChan(ch) {
 			t.Fatal("stale callback closed reused cancel channel after generation increment")
@@ -139,7 +132,6 @@ func TestReadDeadlineStaleTimerAndConcurrentRace(t *testing.T) {
 		_ = rc.SetReadDeadline(time.Unix(1, 0))
 		readersWG.Wait()
 
-		// After clearing deadline, stream must remain usable and not spuriously time out.
 		_ = rc.SetReadDeadline(time.Time{})
 		time.Sleep(10 * time.Millisecond)
 		fs.recv <- &tunnelv1.DataFrame{StreamId: "rd-stress", Data: []byte("ok"), Fin: true}
@@ -165,7 +157,6 @@ func TestReadDeadlineStreamConnConcurrentReadsAndControl(t *testing.T) {
 			binary.BigEndian.PutUint32(raw[i*4:(i+1)*4], uint32(i))
 		}
 
-		// Split across uneven frame boundaries (not multiples of 4) so readers cross frames.
 		go func() {
 			chunkSizes := []int{7, 13, 29, 64, 5, 19, 127, 3}
 			offset := 0
@@ -264,7 +255,6 @@ func TestReadDeadlineStreamConnConcurrentReadsAndControl(t *testing.T) {
 			}
 		}
 
-		// Clear deadline, block readers again, and verify Close unblocks all of them promptly.
 		if err := rc.SetReadDeadline(time.Time{}); err != nil {
 			t.Fatalf("clear SetReadDeadline: %v", err)
 		}

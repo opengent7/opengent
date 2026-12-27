@@ -266,7 +266,6 @@ func (db *whenIdleFakeDB) QueryRow(ctx context.Context, query string, args ...an
 			return whenIdleRow{err: err}
 		}
 	}
-	// Returning pgx.ErrNoRows lets restartForImage exit cleanly without invoking downstream restart side effects.
 	return whenIdleRow{err: pgx.ErrNoRows}
 }
 
@@ -1086,7 +1085,6 @@ func TestSweepWhenIdleImages_CaptureReplaySafety(t *testing.T) {
 			t.Fatalf("sweepWhenIdleImages: %v", err)
 		}
 
-		// 2 pages: page 1 (200 rows) + page 2 (trailing empty page).
 		if got := st.capturePasses.Load(); got != 2 {
 			t.Fatalf("capturePasses = %d, want 2", got)
 		}
@@ -1096,7 +1094,6 @@ func TestSweepWhenIdleImages_CaptureReplaySafety(t *testing.T) {
 		if got := st.replayPasses.Load(); got != 2 {
 			t.Fatalf("replayPasses = %d, want 2", got)
 		}
-		// Before page 1 replay: 0 restarts; before page 2 replay: exactly page 1's 200 restarts (zero capture side effects).
 		if !slices.Equal(txCallsAtCapture, []int64{0, runtimeRolloutBatch}) {
 			t.Fatalf("txCallsAtCapture = %v, want [0 %d]", txCallsAtCapture, runtimeRolloutBatch)
 		}

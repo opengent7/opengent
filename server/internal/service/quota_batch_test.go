@@ -486,7 +486,6 @@ func (s *quotaBatchBaseStore) WithScope(ctx context.Context, scope store.Scope, 
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	// 1 RTT for pipelined BEGIN + set_config, 1 RTT per sequential query, 1 RTT for COMMIT.
 	s.addRTT(1)
 	err := fn(sqlc.New(&quotaCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
 	if err != nil {
@@ -557,7 +556,6 @@ func (s *quotaBatchStore) WithScopeReadBatch(ctx context.Context, scope store.Sc
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
 	}
-	// 1 single pipelined RTT: BEGIN READ ONLY REPEATABLE READ + set_config + all steps + COMMIT.
 	s.addRTT(1)
 
 	repDB := &quotaReplayDBTX{db: s.db, captured: capDB.queries}
@@ -735,7 +733,6 @@ func TestQuotaServiceTenant_BatchFallbackAndLegacyParity(t *testing.T) {
 	wantMonthStart := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	ctx := quotaAdminCtx(tenantID, userID)
 
-	// Reference output from the legacy sequential 7-query path (tenantQuota(ctx, nil)).
 	legacyDB := sampleQuotaDB(tenantID)
 	legacyStore := &quotaBatchFallbackStore{quotaBatchBaseStore: quotaBatchBaseStore{db: legacyDB}}
 	legacySvc := NewQuotaService(legacyStore, nil)
@@ -754,26 +751,26 @@ func TestQuotaServiceTenant_BatchFallbackAndLegacyParity(t *testing.T) {
 	wantDTO := &TenantQuota{
 		Tenant: ScopeQuota{
 			Limits: domain.Limits{
-				Instances:        ptrInt64(25), // overridden by tenant quota_overrides
-				RunningInstances: ptrInt64(8),  // inherited from plan
-				CPUCores:         ptrInt64(32), // inherited from plan
+				Instances:        ptrInt64(25),
+				RunningInstances: ptrInt64(8),
+				CPUCores:         ptrInt64(32),
 				MemoryGiB:        ptrInt64(128),
-				StorageGiB:       ptrInt64(400), // overridden by tenant quota_overrides
-				CustomImages:     ptrInt64(12),  // from plan image_quotas
+				StorageGiB:       ptrInt64(400),
+				CustomImages:     ptrInt64(12),
 			},
 			Usage: domain.ScopeUsage{
 				Instances:   7,
 				Running:     4,
 				CPUMillis:   6500,
 				MemoryBytes: 16 << 30,
-				DiskBytes:   (80 << 30) + (15 << 30), // instance disk + snapshot tenant bytes
+				DiskBytes:   (80 << 30) + (15 << 30),
 			},
 			CustomImages: 5,
 		},
 		MemberDefaults: domain.Limits{
-			Instances:        ptrInt64(4), // overridden by tenant member_quota_defaults
-			RunningInstances: ptrInt64(2), // inherited from plan member_running_instances
-			CPUCores:         ptrInt64(8), // set by tenant member_quota_defaults
+			Instances:        ptrInt64(4),
+			RunningInstances: ptrInt64(2),
+			CPUCores:         ptrInt64(8),
 		},
 		AdminMemberDefaults: domain.Limits{
 			Instances: ptrInt64(4),
@@ -785,7 +782,7 @@ func TestQuotaServiceTenant_BatchFallbackAndLegacyParity(t *testing.T) {
 			StorageBytes:      12 << 30,
 			StorageLimitGiB:   ptrInt64(60),
 			BuildSeconds:      4230,
-			BuildMinutesLimit: ptrInt64(900), // overridden by tenant quota_overrides
+			BuildMinutesLimit: ptrInt64(900),
 			BuildPeriodStart:  wantMonthStart,
 		},
 	}
@@ -966,7 +963,6 @@ func TestQuotaServiceTenant_GetTenantErrNoRowsNotMappedToNotFound(t *testing.T) 
 	ctx := quotaAdminCtx(tenantID, userID)
 	downstreamErr := errors.New("instance usage exploded")
 
-	// Verify exact parity with legacy tenantQuota(ctx, nil).
 	legacyDB := sampleQuotaDB(tenantID)
 	legacyDB.getTenantErr = pgx.ErrNoRows
 	legacyStore := &quotaBatchFallbackStore{quotaBatchBaseStore: quotaBatchBaseStore{db: legacyDB}}

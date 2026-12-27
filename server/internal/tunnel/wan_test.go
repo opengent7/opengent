@@ -209,8 +209,6 @@ func TestWANDelayProxyFullQueueMidStreamCloseNoHangOrLeak(t *testing.T) {
 			pumpDelayed(context.Background(), dstProxy, srcProxy, 40*time.Millisecond, 1)
 		}()
 
-		// Packet 1 is dequeued by the slow consumer; packet 2 fills queueSize=1;
-		// packet 3 blocks the producer on ch <- ...
 		payload := []byte("0123456789abcdef")
 		for i := range 3 {
 			if err := srcClient.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
@@ -221,7 +219,6 @@ func TestWANDelayProxyFullQueueMidStreamCloseNoHangOrLeak(t *testing.T) {
 			}
 		}
 
-		// A 4th write blocks because the producer is stuck sending packet 3 into full ch.
 		if err := srcClient.SetWriteDeadline(time.Time{}); err != nil {
 			t.Fatal(err)
 		}
@@ -231,7 +228,6 @@ func TestWANDelayProxyFullQueueMidStreamCloseNoHangOrLeak(t *testing.T) {
 			writeErrCh <- err
 		}()
 
-		// Mid-stream close on dst forces consumer's dst.Write to fail while ch is full.
 		_ = dstServer.Close()
 
 		select {
@@ -293,8 +289,6 @@ func TestWANDelayProxyFullQueueMidStreamCloseNoHangOrLeak(t *testing.T) {
 			t.Fatal("target did not accept proxy connection")
 		}
 
-		// Continuously stream chunks to guarantee the small 2-slot queue fills while
-		// the slow consumer is sleeping on the initial delay.
 		writerDone := make(chan struct{})
 		go func() {
 			defer close(writerDone)
@@ -308,7 +302,6 @@ func TestWANDelayProxyFullQueueMidStreamCloseNoHangOrLeak(t *testing.T) {
 		}()
 
 		time.Sleep(15 * time.Millisecond)
-		// Send TCP RST mid-stream so dst.Write fails promptly while queue is full.
 		_ = targetConn.SetLinger(0)
 		_ = targetConn.Close()
 

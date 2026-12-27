@@ -307,7 +307,6 @@ func TestModelGatewayCacheCrossProcessPostgresListenNotify(t *testing.T) {
 		t.Fatalf("timed out waiting for wildcard pg_notify on %s", service.ModelGatewayCacheChannel)
 	}
 
-	// Verify rolled-back transaction suppresses pg_notify delivery.
 	sentinelErr := errors.New("intentional rollback after pg_notify")
 	err = db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_notify($1, $2)", service.ModelGatewayCacheChannel, "tnt_rolled_back"); err != nil {
@@ -324,7 +323,6 @@ func TestModelGatewayCacheCrossProcessPostgresListenNotify(t *testing.T) {
 	case <-time.After(150 * time.Millisecond):
 	}
 
-	// Verify real mutating service API commits transactional pg_notify and invalidates a second replica cache via PG LISTEN/NOTIFY.
 	c := newClient(t, func(cfg *config.Server) {
 		cfg.Secrets.MasterKey = vkMasterKey
 	})
@@ -341,7 +339,6 @@ func TestModelGatewayCacheCrossProcessPostgresListenNotify(t *testing.T) {
 	expect(t, r, http.StatusCreated, "")
 	provID := r.str("id")
 
-	// Drain notification emitted by CreateModelProvider.
 	drainDeadline := time.After(3 * time.Second)
 	for {
 		select {
@@ -364,7 +361,6 @@ drainedCreate:
 		t.Fatal(err)
 	}
 
-	// Create a running instance bound to w.p1 so replica2 can warm its /p/ provider credential cache.
 	rv := useDefaultRuntime(t, c, w.super, fakeDigestImage())
 	memberID := mustUserID(t, c, w.memberA)
 	instID := ids.New(ids.Instance)
@@ -396,8 +392,6 @@ drainedCreate:
 		t.Fatalf("replica2 initial ResolveCredential = (%+v, %v), want key sk-replica-v1-1234", up, err)
 	}
 
-	// Simulate Replica 1 revoking w.p1 access in an isolated PostgreSQL transaction with transactional pg_notify
-	// (bypassing same-process local invalidation so ONLY PostgreSQL LISTEN/NOTIFY can invalidate replica2!).
 	if err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `UPDATE model_providers SET allowed_project_ids = $1 WHERE tenant_id = $2 AND id = $3`,
 			[]string{w.p2}, w.tenantA, provID); err != nil {
@@ -409,7 +403,6 @@ drainedCreate:
 		t.Fatalf("commit cross-replica revocation tx: %v", err)
 	}
 
-	// Wait for replica2's PG LISTEN subscriber to invalidate its 60s-TTL cache and immediately deny w.p1.
 	revokedDeadline := time.Now().Add(3 * time.Second)
 	for {
 		_, rerr := replica2.ResolveCredential(ctx, instID, certSerial, provID)
@@ -422,7 +415,6 @@ drainedCreate:
 		time.Sleep(25 * time.Millisecond)
 	}
 
-	// Also verify HTTP PATCH /model-providers/{id} emits transactional pg_notify on commit.
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+provID, map[string]any{
 		"allowed_project_ids": []string{w.p1},
 	}, bearer(w.adminA), h), http.StatusOK, "")

@@ -2550,7 +2550,6 @@ func TestSingleflightRejectsExpiredResultForConcurrentCallers(t *testing.T) {
 		}()
 		<-entered
 
-		// Caller 2 joins mid-flight before TTL expires.
 		clk.Advance(2 * time.Second)
 		res2Ch := make(chan gateway.ModelRoute, 1)
 		err2Ch := make(chan error, 1)
@@ -2559,10 +2558,8 @@ func TestSingleflightRejectsExpiredResultForConcurrentCallers(t *testing.T) {
 			res2Ch <- rt
 			err2Ch <- err
 		}()
-		// Give caller 2 time to coalesce into the active singleflight.
 		time.Sleep(25 * time.Millisecond)
 
-		// Flight exceeds TTL (total 6s > 5s) and underlying state updates to v2.
 		clk.Advance(4 * time.Second)
 		st.mu.Lock()
 		st.routeRevisionID = "mrr_fresh_v2"
@@ -2759,7 +2756,6 @@ func TestResolveCredentialAuthBeforeDecryptOnCacheMiss(t *testing.T) {
 					t.Fatalf("unauthorized miss must not populate provCredCache, len=%d", cacheLen)
 				}
 
-				// Also verify key-level project restriction denies before decryption.
 				st.mu.Lock()
 				st.legacyProvAllowed = []string{"prj_auth", "prj_unauth"}
 				st.legacyKeyAllowed = []string{"prj_auth"}
@@ -2768,7 +2764,6 @@ func TestResolveCredentialAuthBeforeDecryptOnCacheMiss(t *testing.T) {
 					t.Fatalf("key-denied project against corrupted ciphertext got err=%v, want gateway.ErrCredentialDenied", err)
 				}
 
-				// Authorized project against corrupted ciphertext still hits decryption error (503).
 				_, err = creds.ResolveCredential(context.Background(), "ins_auth", "abc123", "mdp_1")
 				if err == nil || errors.Is(err, gateway.ErrCredentialDenied) {
 					t.Fatalf("authorized project against corrupted ciphertext should receive decrypt error, got %v", err)

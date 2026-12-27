@@ -180,7 +180,6 @@ type rolloutNotifyFakeDB struct {
 	mu          sync.Mutex
 	skipHistory bool
 
-	// sweepBlocked fixtures
 	blockedCandidates    []sqlc.AgentInstance
 	blockedErrOnPage     map[int]error
 	blockedScanErrOnPage map[int]error
@@ -188,15 +187,13 @@ type rolloutNotifyFakeDB struct {
 	onBlockedPage        func(page int, call blockedListCall)
 	onLockInstance       func(tenantID, instanceID string) error
 
-	// notifyFailedAutoBuilds fixtures
 	failedBuilds        []sqlc.ListUnnotifiedFailedAutoBuildsRow
 	failedBuildsErr     error
 	failedBuildsScanErr error
 	failedBuildsRowsErr error
-	alreadyNotified     map[string]bool // key: tenantID+"/"+buildID -> MarkImageBuildFailureNotified returns 0 rows
+	alreadyNotified     map[string]bool
 	tenantAdmins        map[string][]sqlc.ListTenantAdminContactsRow
 
-	// recorded history
 	blockedListCalls []blockedListCall
 	lockedIDs        []string
 	markedBuilds     []string
@@ -368,7 +365,6 @@ func (db *rolloutNotifyFakeDB) QueryRow(ctx context.Context, query string, args 
 			return rolloutNotifyRow{err: err}
 		}
 	}
-	// Returning pgx.ErrNoRows lets upgradeBlocked exit cleanly after acquiring the per-tenant tx.
 	return rolloutNotifyRow{err: pgx.ErrNoRows}
 }
 
@@ -1216,7 +1212,6 @@ func testSweepBlockedCaptureReplaySafety(t *testing.T) {
 			t.Fatalf("sweepBlocked: %v", err)
 		}
 
-		// 2 pages: page 1 (200 rows) + page 2 (trailing empty page).
 		if got := st.capturePasses.Load(); got != 2 {
 			t.Fatalf("capturePasses = %d, want 2", got)
 		}
@@ -1598,7 +1593,6 @@ func testNotifyFailedAutoBuildsNonEmptyPerTenantWriteTx(t *testing.T) {
 			t.Run(mode.name, func(t *testing.T) {
 				db := &rolloutNotifyFakeDB{
 					failedBuilds: builds,
-					// bld_b1 (only build for tnt_b) and bld_c1 (first build for tnt_c) return 0 affected rows.
 					alreadyNotified: map[string]bool{
 						"tnt_b/bld_b1": true,
 						"tnt_c/bld_c1": true,
@@ -1624,16 +1618,12 @@ func testNotifyFailedAutoBuildsNonEmptyPerTenantWriteTx(t *testing.T) {
 					t.Fatalf("notifyFailedAutoBuilds: %v", err)
 				}
 
-				// Platform read used WithScopeReadBatch (1 RTT) or FallbackWithScope (3 RTTs).
 				assertPlatformReadBatchCalls(t, base, mode, 1, "-- name: ListUnnotifiedFailedAutoBuilds :many", true)
 
-				// Extract subsequent per-tenant write scopes and verify every one is writable (ReadOnly: false).
 				var tenantWriteScopes []store.Scope
 				if mode.usesBatch {
-					// In batch mode, ALL WithScope calls must be the per-tenant write txs.
 					tenantWriteScopes = append([]store.Scope(nil), base.withScopeScopes...)
 				} else {
-					// In fallback mode, index 0 is the platform read and 1..N are the per-tenant write txs.
 					tenantWriteScopes = append([]store.Scope(nil), base.withScopeScopes[1:]...)
 				}
 
@@ -1651,19 +1641,16 @@ func testNotifyFailedAutoBuildsNonEmptyPerTenantWriteTx(t *testing.T) {
 					}
 				}
 
-				// Exact MarkImageBuildFailureNotified order grouped by first-seen tenant order.
 				wantMarked := []string{"tnt_a/bld_a1", "tnt_a/bld_a2", "tnt_b/bld_b1", "tnt_c/bld_c1", "tnt_c/bld_c2"}
 				if got := db.markedBuildsSnapshot(); !slices.Equal(got, wantMarked) {
 					t.Fatalf("markedBuilds = %v, want %v", got, wantMarked)
 				}
 
-				// Lazy admin lookup: tnt_a loaded once for 2 builds, tnt_b skipped (0 rows affected), tnt_c loaded once on bld_c2.
 				wantAdminLookups := []string{"tnt_a", "tnt_c"}
 				if got := db.adminLookupsSnapshot(); !slices.Equal(got, wantAdminLookups) {
 					t.Fatalf("adminLookups = %v, want %v", got, wantAdminLookups)
 				}
 
-				// 2 builds * 2 admins for tnt_a + 0 for tnt_b + 1 build * 1 admin for tnt_c = 5 notifications.
 				gotNotifs := db.notificationsSnapshot()
 				type expectedNotifPayload struct {
 					userID           string
