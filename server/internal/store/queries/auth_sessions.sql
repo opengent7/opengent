@@ -32,6 +32,14 @@ WHERE s.family_id = sqlc.arg('family_id') AND s.user_id = sqlc.arg('user_id')
   AND s.revoked_at IS NULL AND s.expires_at > sqlc.arg('now')::timestamptz
 LIMIT 1;
 
+-- name: GetActiveSessionUserWithExpiry :one
+SELECT u.*, s.expires_at AS session_expires_at
+FROM auth_sessions s JOIN users u ON u.id = s.user_id
+WHERE s.family_id = sqlc.arg('family_id') AND s.user_id = sqlc.arg('user_id')
+  AND s.revoked_at IS NULL AND s.expires_at > sqlc.arg('now')::timestamptz
+ORDER BY s.expires_at DESC
+LIMIT 1;
+
 -- name: ListActiveAuthSessions :many
 SELECT s.family_id, s.device, s.ip, s.user_agent, s.expires_at,
        s.created_at AS last_used_at,

@@ -100,6 +100,72 @@ func (q *Queries) GetActiveSessionUser(ctx context.Context, arg GetActiveSession
 	return i, err
 }
 
+const getActiveSessionUserWithExpiry = `-- name: GetActiveSessionUserWithExpiry :one
+SELECT u.id, u.email, u.name, u.password_hash, u.status, u.is_super_admin, u.must_change_password, u.locale, u.timezone, u.preferences, u.last_tenant_id, u.last_login_at, u.created_at, u.updated_at, u.failed_login_count, u.locked_until, u.password_changed_at, u.preferences_updated_at, u.kind, s.expires_at AS session_expires_at
+FROM auth_sessions s JOIN users u ON u.id = s.user_id
+WHERE s.family_id = $1 AND s.user_id = $2
+  AND s.revoked_at IS NULL AND s.expires_at > $3::timestamptz
+ORDER BY s.expires_at DESC
+LIMIT 1
+`
+
+type GetActiveSessionUserWithExpiryParams struct {
+	FamilyID string
+	UserID   string
+	Now      pgtype.Timestamptz
+}
+
+type GetActiveSessionUserWithExpiryRow struct {
+	ID                   string
+	Email                string
+	Name                 string
+	PasswordHash         pgtype.Text
+	Status               string
+	IsSuperAdmin         bool
+	MustChangePassword   bool
+	Locale               pgtype.Text
+	Timezone             pgtype.Text
+	Preferences          []byte
+	LastTenantID         pgtype.Text
+	LastLoginAt          pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	FailedLoginCount     int32
+	LockedUntil          pgtype.Timestamptz
+	PasswordChangedAt    pgtype.Timestamptz
+	PreferencesUpdatedAt pgtype.Timestamptz
+	Kind                 string
+	SessionExpiresAt     pgtype.Timestamptz
+}
+
+func (q *Queries) GetActiveSessionUserWithExpiry(ctx context.Context, arg GetActiveSessionUserWithExpiryParams) (GetActiveSessionUserWithExpiryRow, error) {
+	row := q.db.QueryRow(ctx, getActiveSessionUserWithExpiry, arg.FamilyID, arg.UserID, arg.Now)
+	var i GetActiveSessionUserWithExpiryRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.Status,
+		&i.IsSuperAdmin,
+		&i.MustChangePassword,
+		&i.Locale,
+		&i.Timezone,
+		&i.Preferences,
+		&i.LastTenantID,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FailedLoginCount,
+		&i.LockedUntil,
+		&i.PasswordChangedAt,
+		&i.PreferencesUpdatedAt,
+		&i.Kind,
+		&i.SessionExpiresAt,
+	)
+	return i, err
+}
+
 const getAuthSessionByTokenHash = `-- name: GetAuthSessionByTokenHash :one
 SELECT id, user_id, refresh_token_hash, rotated_from, device, ip, user_agent, expires_at, revoked_at, created_at, updated_at, family_id FROM auth_sessions WHERE refresh_token_hash = $1 FOR UPDATE
 `

@@ -73,6 +73,32 @@ func (q *Queries) CreateApiToken(ctx context.Context, arg CreateApiTokenParams) 
 	return i, err
 }
 
+const getActiveApiTokenByID = `-- name: GetActiveApiTokenByID :one
+SELECT id, scopes, expires_at
+FROM api_tokens
+WHERE id = $1 AND user_id = $2
+  AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $3::timestamptz)
+`
+
+type GetActiveApiTokenByIDParams struct {
+	ID     string
+	UserID string
+	Now    pgtype.Timestamptz
+}
+
+type GetActiveApiTokenByIDRow struct {
+	ID        string
+	Scopes    []string
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) GetActiveApiTokenByID(ctx context.Context, arg GetActiveApiTokenByIDParams) (GetActiveApiTokenByIDRow, error) {
+	row := q.db.QueryRow(ctx, getActiveApiTokenByID, arg.ID, arg.UserID, arg.Now)
+	var i GetActiveApiTokenByIDRow
+	err := row.Scan(&i.ID, &i.Scopes, &i.ExpiresAt)
+	return i, err
+}
+
 const getActiveApiTokenUser = `-- name: GetActiveApiTokenUser :one
 SELECT t.id AS token_id, t.scopes, t.last_used_at, u.id, u.email, u.status, u.is_super_admin, u.must_change_password
 FROM api_tokens t JOIN users u ON u.id = t.user_id

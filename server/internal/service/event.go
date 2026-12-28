@@ -131,6 +131,14 @@ type EventStream struct {
 	identity               auth.Identity
 	hasIdentity            bool
 	lastAuthCheck          time.Time
+	now                    func() time.Time
+}
+
+func (st *EventStream) currentTime() time.Time {
+	if st.now != nil {
+		return st.now()
+	}
+	return time.Now()
 }
 
 func (s *EventService) Open(ctx context.Context, scope, lastEventID string) (*EventStream, error) {
@@ -697,68 +705,189 @@ func (st *EventStream) refreshAuthorization(ctx context.Context) (filterChanged,
 	if !st.hasIdentity || st.identity.UserID != st.filter.userID {
 		return false, false, errors.New("event stream authorization cannot be revalidated")
 	}
+	if st.identity.TokenID == "" && st.identity.SessionID == "" {
+		return false, false, errors.New("stream session identity is missing")
+	}
 	checkCtx, cancel := context.WithTimeout(ctx, eventAuthorizationTimeout)
 	defer cancel()
-	var next eventFilter
-	var rolloutState sqlc.GetEnvironmentIDRolloutStateRow
-	err = st.store.WithScope(checkCtx, store.Scope{TenantID: st.filter.tenantID, UserID: st.filter.userID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		if qErr := validateStreamIdentity(checkCtx, q, st.identity); qErr != nil {
-			return qErr
-		}
-		var qErr error
-		if next, qErr = loadEventFilter(checkCtx, q, st.filter.tenantID, st.filter.userID, st.scope); qErr != nil {
-			return qErr
-		}
-		rolloutState, qErr = q.GetEnvironmentIDRolloutState(checkCtx)
-		return qErr
-	})
+	queryNow := st.currentTime()
+	var (
+		user         sqlc.User
+		tenantRow    sqlc.Tenant
+		tenantFound  bool
+		memberRow    sqlc.Membership
+		memberFound  bool
+		projectRoles []sqlc.ListProjectRolesOfUserRow
+		rolloutState sqlc.GetEnvironmentIDRolloutStateRow
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 6)
+	steps = append(steps, streamIdentityBatchSteps(checkCtx, st.identity, queryNow, st.currentTime, &user, true)...)
+	steps = append(steps,
+		func(q *sqlc.Queries) error {
+			t, qErr := q.GetTenant(checkCtx, st.filter.tenantID)
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return nil
+			}
+			if qErr != nil {
+				return qErr
+			}
+			tenantRow, tenantFound = t, true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			m, qErr := q.GetMembership(checkCtx, sqlc.GetMembershipParams{TenantID: st.filter.tenantID, UserID: st.filter.userID})
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return nil
+			}
+			if qErr != nil {
+				return qErr
+			}
+			memberRow, memberFound = m, true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			rows, qErr := q.ListProjectRolesOfUser(checkCtx, sqlc.ListProjectRolesOfUserParams{TenantID: st.filter.tenantID, UserID: st.filter.userID})
+			if qErr != nil {
+				return qErr
+			}
+			projectRoles = rows
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			rs, qErr := q.GetEnvironmentIDRolloutState(checkCtx)
+			if qErr != nil {
+				return qErr
+			}
+			rolloutState = rs
+			return nil
+		},
+	)
+	err = withScopeReadBatch(checkCtx, st.store, store.Scope{TenantID: st.filter.tenantID, UserID: st.filter.userID, ReadOnly: true}, steps...)
 	if err != nil {
 		return false, false, err
 	}
-	st.lastAuthCheck = time.Now()
+	next := buildEventFilter(st.filter.tenantID, st.filter.userID, st.scope, user, tenantRow, tenantFound, memberRow, memberFound, projectRoles)
+	st.lastAuthCheck = st.currentTime()
 	filterChanged = !st.filter.equal(next)
 	rolloutChanged = st.rollout != rolloutState.EnvironmentIDRollout || st.resyncSeq != rolloutState.EnvironmentIDResyncSeq
 	st.filter, st.rollout, st.resyncSeq = next, rolloutState.EnvironmentIDRollout, rolloutState.EnvironmentIDResyncSeq
 	return filterChanged, rolloutChanged, nil
 }
 
-func validateStreamIdentity(ctx context.Context, q *sqlc.Queries, identity auth.Identity) error {
-	now := ts(time.Now())
+func userFromActiveSessionExpiryRow(row sqlc.GetActiveSessionUserWithExpiryRow) sqlc.User {
+	return sqlc.User{
+		ID:                   row.ID,
+		Email:                row.Email,
+		Name:                 row.Name,
+		PasswordHash:         row.PasswordHash,
+		Status:               row.Status,
+		IsSuperAdmin:         row.IsSuperAdmin,
+		MustChangePassword:   row.MustChangePassword,
+		Locale:               row.Locale,
+		Timezone:             row.Timezone,
+		Preferences:          row.Preferences,
+		LastTenantID:         row.LastTenantID,
+		LastLoginAt:          row.LastLoginAt,
+		CreatedAt:            row.CreatedAt,
+		UpdatedAt:            row.UpdatedAt,
+		FailedLoginCount:     row.FailedLoginCount,
+		LockedUntil:          row.LockedUntil,
+		PasswordChangedAt:    row.PasswordChangedAt,
+		PreferencesUpdatedAt: row.PreferencesUpdatedAt,
+		Kind:                 row.Kind,
+	}
+}
+
+func streamIdentityBatchSteps(
+	ctx context.Context,
+	identity auth.Identity,
+	queryNow time.Time,
+	nowFn func() time.Time,
+	outUser *sqlc.User,
+	withSessionExpiry bool,
+) []func(q *sqlc.Queries) error {
+	nowTS := ts(queryNow)
 	if identity.TokenID == "" {
-		if identity.SessionID == "" {
-			return errors.New("stream session identity is missing")
+		if withSessionExpiry {
+			return []func(q *sqlc.Queries) error{
+				func(q *sqlc.Queries) error {
+					row, err := q.GetActiveSessionUserWithExpiry(ctx, sqlc.GetActiveSessionUserWithExpiryParams{
+						FamilyID: identity.SessionID, UserID: identity.UserID, Now: nowTS,
+					})
+					if err != nil {
+						return err
+					}
+					if !row.SessionExpiresAt.Valid || !row.SessionExpiresAt.Time.After(nowFn()) {
+						return pgx.ErrNoRows
+					}
+					if row.Status != "active" {
+						return errors.New("stream user is inactive")
+					}
+					*outUser = userFromActiveSessionExpiryRow(row)
+					return nil
+				},
+			}
 		}
-		user, err := q.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
-			FamilyID: identity.SessionID, UserID: identity.UserID, Now: now,
-		})
-		if err != nil {
-			return err
+		return []func(q *sqlc.Queries) error{
+			func(q *sqlc.Queries) error {
+				user, err := q.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
+					FamilyID: identity.SessionID, UserID: identity.UserID, Now: nowTS,
+				})
+				if err != nil {
+					return err
+				}
+				if user.Status != "active" {
+					return errors.New("stream user is inactive")
+				}
+				*outUser = user
+				return nil
+			},
 		}
-		if user.Status != "active" {
-			return errors.New("stream user is inactive")
-		}
-		return nil
 	}
-	user, err := q.GetUser(ctx, identity.UserID)
-	if err != nil {
-		return err
-	}
-	if user.Status != "active" {
-		return errors.New("stream user is inactive")
-	}
-	tokens, err := q.ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: identity.UserID, Now: now})
-	if err != nil {
-		return err
-	}
-	for _, token := range tokens {
-		if token.ID == identity.TokenID {
+	return []func(q *sqlc.Queries) error{
+		func(q *sqlc.Queries) error {
+			user, err := q.GetUser(ctx, identity.UserID)
+			if err != nil {
+				return err
+			}
+			if user.Status != "active" {
+				return errors.New("stream user is inactive")
+			}
+			*outUser = user
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			token, err := q.GetActiveApiTokenByID(ctx, sqlc.GetActiveApiTokenByIDParams{
+				ID: identity.TokenID, UserID: identity.UserID, Now: nowTS,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errors.New("stream API token is no longer active")
+			}
+			if err != nil {
+				return err
+			}
+			if token.ID != identity.TokenID || (token.ExpiresAt.Valid && !token.ExpiresAt.Time.After(nowFn())) {
+				return errors.New("stream API token is no longer active")
+			}
 			if !slices.Equal(token.Scopes, identity.Scopes) {
 				return errors.New("stream API token scopes changed")
 			}
 			return nil
+		},
+	}
+}
+
+func validateStreamIdentity(ctx context.Context, q *sqlc.Queries, identity auth.Identity) (sqlc.User, error) {
+	if identity.TokenID == "" && identity.SessionID == "" {
+		return sqlc.User{}, errors.New("stream session identity is missing")
+	}
+	var user sqlc.User
+	for _, step := range streamIdentityBatchSteps(ctx, identity, time.Now(), time.Now, &user, false) {
+		if err := step(q); err != nil {
+			return sqlc.User{}, err
 		}
 	}
-	return errors.New("stream API token is no longer active")
+	return user, nil
 }
 
 func sanitizeInstanceEventData(eventType string, raw json.RawMessage, seq int64, rollout string, resyncSeq int64) json.RawMessage {
@@ -784,14 +913,18 @@ func sanitizeInstanceEventData(eventType string, raw json.RawMessage, seq int64,
 }
 
 func loadEventFilter(ctx context.Context, q *sqlc.Queries, tenantID, userID, scope string) (eventFilter, error) {
-	f := eventFilter{tenantID: tenantID, userID: userID}
 	user, err := q.GetUser(ctx, userID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return f, nil
+		return eventFilter{tenantID: tenantID, userID: userID}, nil
 	}
 	if err != nil {
-		return f, err
+		return eventFilter{tenantID: tenantID, userID: userID}, err
 	}
+	return loadEventFilterForUser(ctx, q, tenantID, userID, user, scope)
+}
+
+func loadEventFilterForUser(ctx context.Context, q *sqlc.Queries, tenantID, userID string, user sqlc.User, scope string) (eventFilter, error) {
+	f := eventFilter{tenantID: tenantID, userID: userID}
 	if user.Status != "active" {
 		return f, nil
 	}
@@ -803,9 +936,7 @@ func loadEventFilter(ctx context.Context, q *sqlc.Queries, tenantID, userID, sco
 		return f, err
 	}
 	if user.IsSuperAdmin {
-		f.active, f.superAdmin = true, true
-		f.all = scope == "tenant"
-		return f, nil
+		return buildEventFilter(tenantID, userID, scope, user, t, true, sqlc.Membership{}, false, nil), nil
 	}
 	if t.Status != domain.TenantActive {
 		return f, nil
@@ -820,20 +951,42 @@ func loadEventFilter(ctx context.Context, q *sqlc.Queries, tenantID, userID, sco
 	if m.Status != "active" {
 		return f, nil
 	}
-	f.active = true
-	f.all = scope == "tenant" && m.Role == authz.TenantAdmin
 	rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: userID})
 	if err != nil {
 		return f, err
 	}
-	f.member, f.projects = make(map[string]bool, len(rows)), map[string]bool{}
-	for _, r := range rows {
+	return buildEventFilter(tenantID, userID, scope, user, t, true, m, true, rows), nil
+}
+
+func buildEventFilter(
+	tenantID, userID, scope string,
+	user sqlc.User,
+	tenantRow sqlc.Tenant, tenantFound bool,
+	memberRow sqlc.Membership, memberFound bool,
+	projectRoles []sqlc.ListProjectRolesOfUserRow,
+) eventFilter {
+	f := eventFilter{tenantID: tenantID, userID: userID}
+	if user.Status != "active" || !tenantFound {
+		return f
+	}
+	if user.IsSuperAdmin {
+		f.active, f.superAdmin = true, true
+		f.all = scope == "tenant"
+		return f
+	}
+	if tenantRow.Status != domain.TenantActive || !memberFound || memberRow.Status != "active" {
+		return f
+	}
+	f.active = true
+	f.all = scope == "tenant" && memberRow.Role == authz.TenantAdmin
+	f.member, f.projects = make(map[string]bool, len(projectRoles)), map[string]bool{}
+	for _, r := range projectRoles {
 		f.member[r.ProjectID] = true
 		if scope == "tenant" && r.Role == authz.ProjectAdmin {
 			f.projects[r.ProjectID] = true
 		}
 	}
-	return f, nil
+	return f
 }
 
 func PruneEvents(ctx context.Context, s Store, now time.Time) (int64, error) {

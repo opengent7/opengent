@@ -441,6 +441,7 @@ type Querier interface {
 	FinishModelGatewayOperation(ctx context.Context, arg FinishModelGatewayOperationParams) (ModelGatewayOperation, error)
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
 	FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error
+	GetActiveApiTokenByID(ctx context.Context, arg GetActiveApiTokenByIDParams) (GetActiveApiTokenByIDRow, error)
 	GetActiveApiTokenUser(ctx context.Context, arg GetActiveApiTokenUserParams) (GetActiveApiTokenUserRow, error)
 	GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetActiveModelGatewayOperation(ctx context.Context, arg GetActiveModelGatewayOperationParams) (ModelGatewayOperation, error)
@@ -452,6 +453,7 @@ type Querier interface {
 	// scope: identity Gateway/HTTP 凭据校验按实例读取当前活跃 placement ID。
 	GetActiveSandboxPlacementForInstance(ctx context.Context, instanceID string) (GetActiveSandboxPlacementForInstanceRow, error)
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
+	GetActiveSessionUserWithExpiry(ctx context.Context, arg GetActiveSessionUserWithExpiryParams) (GetActiveSessionUserWithExpiryRow, error)
 	GetAgentArtifactHold(ctx context.Context, sha256 string) (AgentArtifactHold, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
 	GetAgentDefinitionForUpdate(ctx context.Context, id string) (AgentDefinition, error)
