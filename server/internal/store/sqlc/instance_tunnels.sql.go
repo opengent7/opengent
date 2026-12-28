@@ -355,6 +355,63 @@ func (q *Queries) ListInstanceCredentialIdentitiesByIDs(ctx context.Context, dol
 	return items, nil
 }
 
+const listInstanceTunnelIdentitiesByIDs = `-- name: ListInstanceTunnelIdentitiesByIDs :many
+SELECT i.id, i.target_id, i.node_id, i.state, i.data_generation,
+       i.tunnel_cert_serial, i.tunnel_cert_v1_serial,
+       p.id AS active_placement_id,
+       p.target_id AS active_placement_target_id,
+       p.data_generation AS active_placement_data_generation
+FROM agent_instances i
+LEFT JOIN sandbox_instance_placements p
+  ON p.tenant_id = i.tenant_id AND p.instance_id = i.id AND p.role = 'active' AND p.finished_at IS NULL
+WHERE i.id = ANY($1::text[])
+`
+
+type ListInstanceTunnelIdentitiesByIDsRow struct {
+	ID                            string
+	TargetID                      pgtype.Text
+	NodeID                        pgtype.Text
+	State                         string
+	DataGeneration                int32
+	TunnelCertSerial              string
+	TunnelCertV1Serial            string
+	ActivePlacementID             pgtype.Text
+	ActivePlacementTargetID       pgtype.Text
+	ActivePlacementDataGeneration pgtype.Int4
+}
+
+// scope: identity 批量校验已连接实例隧道的当前状态、证书序列号与拓扑绑定。
+func (q *Queries) ListInstanceTunnelIdentitiesByIDs(ctx context.Context, ids []string) ([]ListInstanceTunnelIdentitiesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listInstanceTunnelIdentitiesByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInstanceTunnelIdentitiesByIDsRow{}
+	for rows.Next() {
+		var i ListInstanceTunnelIdentitiesByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TargetID,
+			&i.NodeID,
+			&i.State,
+			&i.DataGeneration,
+			&i.TunnelCertSerial,
+			&i.TunnelCertV1Serial,
+			&i.ActivePlacementID,
+			&i.ActivePlacementTargetID,
+			&i.ActivePlacementDataGeneration,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockInstanceTunnelIdentity = `-- name: LockInstanceTunnelIdentity :one
 SELECT id, tenant_id, target_id, node_id, state, data_generation, data_owner_op_id, data_dispatched, data_verified,
        tunnel_cert_serial, tunnel_cert_v1_serial, active_migration_id, winning_create_attempt_seq, creation_closed, updated_at

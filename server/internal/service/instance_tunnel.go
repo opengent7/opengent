@@ -639,6 +639,19 @@ func (s *InstanceTunnelService) ValidateInstanceTunnel(ctx context.Context, inst
 }
 
 func (s *InstanceTunnelService) ValidateInstanceTunnelWithBinding(ctx context.Context, instanceID, serial, bindingClaim string) error {
+	if bindingClaim == "" {
+		inst, err := s.identity(ctx, instanceID)
+		if err != nil {
+			return err
+		}
+		if serial == "" || inst.TunnelCertSerial != serial {
+			return errInstanceTunnelClosed
+		}
+		if inst.TunnelCertV1Serial != "" && inst.TunnelCertV1Serial == serial {
+			return errInstanceTunnelClosed
+		}
+		return nil
+	}
 	return s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		inst, err := q.GetInstanceTunnelIdentity(ctx, instanceID)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -652,12 +665,6 @@ func (s *InstanceTunnelService) ValidateInstanceTunnelWithBinding(ctx context.Co
 		}
 		if serial == "" || inst.TunnelCertSerial != serial {
 			return errInstanceTunnelClosed
-		}
-		if bindingClaim == "" {
-			if inst.TunnelCertV1Serial != "" && inst.TunnelCertV1Serial == serial {
-				return errInstanceTunnelClosed
-			}
-			return nil
 		}
 		return verifyTopologyBindingClaim(ctx, q, inst.ID, inst.TargetID, inst.NodeID, inst.DataGeneration, bindingClaim)
 	})
@@ -706,4 +713,87 @@ func (s *InstanceTunnelService) identity(ctx context.Context, instanceID string)
 		return inst, fmt.Errorf("%w: %s is being deleted", errInstanceTunnelClosed, instanceID)
 	}
 	return inst, nil
+}
+
+const instanceTunnelValidateBatchSize = 256
+
+var _ tunnel.BatchInstanceSessionValidator = (*InstanceTunnelService)(nil)
+
+func instanceTunnelIdentityValid(row sqlc.ListInstanceTunnelIdentitiesByIDsRow, wantSerial, bindingClaim string) bool {
+	if wantSerial == "" || row.TunnelCertSerial != wantSerial || slices.Contains(tunnelClosedStates, row.State) {
+		return false
+	}
+	if bindingClaim == "" {
+		return row.TunnelCertV1Serial == "" || row.TunnelCertV1Serial != wantSerial
+	}
+	hasActivePlm := row.ActivePlacementID.Valid && row.ActivePlacementID.String != ""
+	switch {
+	case strings.HasPrefix(bindingClaim, "plm:"):
+		if !hasActivePlm || bindingClaim != "plm:"+row.ActivePlacementID.String {
+			return false
+		}
+		return row.TargetID.Valid && row.ActivePlacementTargetID.Valid &&
+			row.ActivePlacementTargetID.String == row.TargetID.String &&
+			row.ActivePlacementDataGeneration.Valid &&
+			row.ActivePlacementDataGeneration.Int32 == row.DataGeneration
+	case strings.HasPrefix(bindingClaim, "node:"):
+		if hasActivePlm {
+			return false
+		}
+		if !row.TargetID.Valid || row.TargetID.String == "" || !row.NodeID.Valid || row.NodeID.String == "" {
+			return false
+		}
+		want := "node:" + row.TargetID.String + ":" + row.NodeID.String + ":" + formatInt32(row.DataGeneration)
+		return bindingClaim == want
+	default:
+		return false
+	}
+}
+
+func (s *InstanceTunnelService) ValidateInstanceTunnels(ctx context.Context, checks []tunnel.InstanceTunnelCheck) (map[tunnel.InstanceTunnelCheck]bool, error) {
+	result := make(map[tunnel.InstanceTunnelCheck]bool, len(checks))
+	if len(checks) == 0 {
+		return result, nil
+	}
+
+	uniqueIDs := make([]string, 0, len(checks))
+	seenIDs := make(map[string]struct{}, len(checks))
+	for _, c := range checks {
+		if c.ID == "" {
+			continue
+		}
+		if _, ok := seenIDs[c.ID]; !ok {
+			seenIDs[c.ID] = struct{}{}
+			uniqueIDs = append(uniqueIDs, c.ID)
+		}
+	}
+
+	identities := make(map[string]sqlc.ListInstanceTunnelIdentitiesByIDsRow, len(uniqueIDs))
+	scope := store.Scope{Platform: true, ReadOnly: true}
+	for start := 0; start < len(uniqueIDs); start += instanceTunnelValidateBatchSize {
+		end := min(start+instanceTunnelValidateBatchSize, len(uniqueIDs))
+		chunkIDs := uniqueIDs[start:end]
+		var rows []sqlc.ListInstanceTunnelIdentitiesByIDsRow
+		err := withScopeReadBatch(ctx, s.store, scope, func(q *sqlc.Queries) error {
+			var err error
+			rows, err = q.ListInstanceTunnelIdentitiesByIDs(ctx, chunkIDs)
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			identities[row.ID] = row
+		}
+	}
+
+	for _, c := range checks {
+		if c.ID == "" {
+			result[c] = false
+			continue
+		}
+		row, ok := identities[c.ID]
+		result[c] = ok && instanceTunnelIdentityValid(row, c.Serial, c.BindingClaim)
+	}
+	return result, nil
 }
