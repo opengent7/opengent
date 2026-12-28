@@ -1,0 +1,929 @@
+package lifecycle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/riverqueue/river"
+
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+const QueueTargetMigrationV1 = "target_migration_v1"
+
+const targetMigrationWorkers = 8
+
+const TargetMigrationSweepInterval = time.Minute
+
+type TargetMigrationArgs struct {
+	TenantID    string `json:"tenant_id"`
+	MigrationID string `json:"migration_id"`
+}
+
+func (TargetMigrationArgs) Kind() string { return "target_migration" }
+
+func (TargetMigrationArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       QueueTargetMigrationV1,
+		MaxAttempts: 25,
+		UniqueOpts:  river.UniqueOpts{ByArgs: true, ByQueue: true, ByState: liveOperationJobStates},
+	}
+}
+
+type TargetMigrationSweepArgs struct{}
+
+func (TargetMigrationSweepArgs) Kind() string { return "target_migration_sweep" }
+
+func (TargetMigrationSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       QueuePeriodicFast,
+		MaxAttempts: 1,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:  true,
+			ByQueue: true,
+			ByState: liveOperationJobStates,
+		},
+	}
+}
+
+func (q *Queue) EnqueueTargetMigration(ctx context.Context, tenantID, migrationID string) error {
+	if q == nil || q.client == nil {
+		return nil
+	}
+	_, err := q.client.Insert(ctx, TargetMigrationArgs{TenantID: tenantID, MigrationID: migrationID}, nil)
+	return err
+}
+
+type targetMigrationWorker struct {
+	river.WorkerDefaults[TargetMigrationArgs]
+	c *Controller
+}
+
+func (w *targetMigrationWorker) Work(ctx context.Context, job *river.Job[TargetMigrationArgs]) error {
+	return w.c.DriveTargetMigration(ctx, job.Args.TenantID, job.Args.MigrationID)
+}
+
+type targetMigrationSweepWorker struct {
+	river.WorkerDefaults[TargetMigrationSweepArgs]
+	c *Controller
+}
+
+func (w *targetMigrationSweepWorker) Work(ctx context.Context, _ *river.Job[TargetMigrationSweepArgs]) error {
+	return w.c.SweepOpenTargetMigrations(ctx)
+}
+
+type MigrationCaptureResult struct {
+	SnapshotID      string
+	CleanProofValid bool
+}
+
+type MigrationCandidateProvisionResult struct {
+	DestinationPlacementID string
+	DestinationNodeID      string
+}
+
+type MigrationVerifyResult struct {
+	SourceSealDigest       string
+	SourceModifiedPostSeal bool
+	SourceIdentityMismatch bool
+	VerifyDeadline         time.Time
+}
+
+type MigrationDriver interface {
+	FreezeAndCaptureSource(ctx context.Context, mig sqlc.InstanceTargetMigration) (MigrationCaptureResult, error)
+	ProvisionCandidate(ctx context.Context, mig sqlc.InstanceTargetMigration) (MigrationCandidateProvisionResult, error)
+	RestoreCandidate(ctx context.Context, mig sqlc.InstanceTargetMigration) error
+	VerifyCandidateAndSourceSeal(ctx context.Context, mig sqlc.InstanceTargetMigration) (MigrationVerifyResult, error)
+	ActivateDestination(ctx context.Context, mig sqlc.InstanceTargetMigration) error
+	ParkDestinationOffline(ctx context.Context, mig sqlc.InstanceTargetMigration) (domain.CleanBootWatermark, error)
+	CleanupCandidate(ctx context.Context, mig sqlc.InstanceTargetMigration) error
+	RestoreSourceAfterRollback(ctx context.Context, mig sqlc.InstanceTargetMigration) error
+}
+
+var ErrMigrationDriverNotConfigured = errors.New("target migration driver is not configured")
+
+func (c *Controller) SetMigrationDriver(d MigrationDriver) { c.migrationDriver = d }
+
+func (c *Controller) SweepOpenTargetMigrations(ctx context.Context) error {
+	if c == nil || c.o.Store == nil || c.queue == nil {
+		return nil
+	}
+	afterID := ""
+	for {
+		var batch []sqlc.InstanceTargetMigration
+		err := c.o.Store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var qerr error
+			batch, qerr = q.ListOpenTargetMigrations(ctx, sqlc.ListOpenTargetMigrationsParams{
+				AfterID:   afterID,
+				PageLimit: 100,
+			})
+			return qerr
+		})
+		if err != nil {
+			return err
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		for _, m := range batch {
+			phase := domain.MigrationPhase(m.Phase)
+			if phase.IsTerminal() || phase == domain.MigrationPhaseActivationFailed {
+				continue
+			}
+			_ = c.queue.EnqueueTargetMigration(ctx, m.TenantID, m.ID)
+			afterID = m.ID
+		}
+		if len(batch) < 100 {
+			return nil
+		}
+	}
+}
+
+func (c *Controller) DriveTargetMigration(ctx context.Context, tenantID, migrationID string) error {
+	if c == nil || c.o.Store == nil {
+		return ErrMigrationDriverNotConfigured
+	}
+	for range 16 {
+		done, err := c.stepTargetMigration(ctx, tenantID, migrationID)
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+	}
+	return nil
+}
+
+func (c *Controller) stepTargetMigration(ctx context.Context, tenantID, migrationID string) (bool, error) {
+	var mig sqlc.InstanceTargetMigration
+	var cancelRequested bool
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var qerr error
+		mig, qerr = q.GetInstanceTargetMigration(ctx, sqlc.GetInstanceTargetMigrationParams{
+			TenantID: tenantID,
+			ID:       migrationID,
+		})
+		if qerr != nil {
+			return qerr
+		}
+		if op, oerr := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: tenantID, ID: mig.OperationID}); oerr == nil {
+			cancelRequested = op.CancelRequestedAt.Valid
+		}
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return true, nil
+		}
+		return false, err
+	}
+	phase := domain.MigrationPhase(mig.Phase)
+	if mig.CompletedAt.Valid || phase.IsTerminal() || phase == domain.MigrationPhaseActivationFailed {
+		return true, nil
+	}
+	if cancelRequested && phase.IsPreCutover() && phase != domain.MigrationPhaseRollbackSource {
+		if err := c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CANCELLED", "migration cancelled before cutover"); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	drv := c.migrationDriver
+	if drv == nil {
+		return true, ErrMigrationDriverNotConfigured
+	}
+
+	switch phase {
+	case domain.MigrationPhasePending, domain.MigrationPhaseFreezeAndCapture:
+		return false, c.stepMigrationFreezeAndCapture(ctx, drv, mig)
+	case domain.MigrationPhaseProvisionCandidate:
+		return false, c.stepMigrationProvisionCandidate(ctx, drv, mig)
+	case domain.MigrationPhaseRestoreCandidate:
+		return false, c.stepMigrationRestoreCandidate(ctx, drv, mig)
+	case domain.MigrationPhaseVerifyCandidate:
+		return false, c.stepMigrationVerifyCandidate(ctx, drv, mig)
+	case domain.MigrationPhaseAtomicCutover:
+		return false, c.stepMigrationAtomicCutover(ctx, mig)
+	case domain.MigrationPhaseActivatingDestination:
+		return true, c.stepMigrationActivateDestination(ctx, drv, mig)
+	case domain.MigrationPhaseParkingDestination:
+		return true, c.stepMigrationParkDestination(ctx, drv, mig)
+	case domain.MigrationPhaseRollbackSource:
+		return true, c.stepMigrationRollbackSource(ctx, drv, mig, cancelRequested)
+	default:
+		return true, fmt.Errorf("unknown migration phase %q", mig.Phase)
+	}
+}
+
+func (c *Controller) stepMigrationFreezeAndCapture(ctx context.Context, drv MigrationDriver, mig sqlc.InstanceTargetMigration) error {
+	rpo := domain.MigrationRPOMode(mig.RpoMode)
+	switch rpo {
+	case domain.MigrationRPOVerifiedExistingClean:
+		if !mig.SourceCleanProofValid || !mig.SourceCleanSnapshotID.Valid || mig.SourceCleanSnapshotID.String == "" {
+			return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CLEAN_PROOF_INVALID", "verified clean snapshot proof missing")
+		}
+		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseProvisionCandidate, "", "")
+	case domain.MigrationRPOExplicitSnapshot:
+		if !mig.SourceCleanSnapshotID.Valid || mig.SourceCleanSnapshotID.String == "" {
+			res, err := drv.FreezeAndCaptureSource(ctx, mig)
+			if err != nil {
+				return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CAPTURE_FAILED", err.Error())
+			}
+			return c.recordMigrationCaptureAndAdvance(ctx, mig, res)
+		}
+		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseProvisionCandidate, "", "")
+	default:
+		res, err := drv.FreezeAndCaptureSource(ctx, mig)
+		if err != nil {
+			return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CAPTURE_FAILED", err.Error())
+		}
+		if res.SnapshotID == "" {
+			return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CAPTURE_EMPTY_SNAPSHOT", "capture returned empty snapshot id")
+		}
+		return c.recordMigrationCaptureAndAdvance(ctx, mig, res)
+	}
+}
+
+func (c *Controller) recordMigrationCaptureAndAdvance(ctx context.Context, mig sqlc.InstanceTargetMigration, res MigrationCaptureResult) error {
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		locked, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
+		if err != nil {
+			return err
+		}
+		if locked.CompletedAt.Valid || locked.Phase != mig.Phase {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE instance_target_migrations
+			SET source_clean_snapshot_id = $3,
+			    source_clean_proof_valid = $4,
+			    phase = $5,
+			    last_error_code = '',
+			    last_error_message = '',
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			mig.TenantID, mig.ID, res.SnapshotID, res.CleanProofValid, string(domain.MigrationPhaseProvisionCandidate))
+		return err
+	})
+}
+
+func (c *Controller) stepMigrationProvisionCandidate(ctx context.Context, drv MigrationDriver, mig sqlc.InstanceTargetMigration) error {
+	res, err := drv.ProvisionCandidate(ctx, mig)
+	if err != nil {
+		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CANDIDATE_PROVISION_FAILED", err.Error())
+	}
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		locked, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
+		if err != nil {
+			return err
+		}
+		if locked.CompletedAt.Valid || locked.Phase != string(domain.MigrationPhaseProvisionCandidate) {
+			return nil
+		}
+		var destPlm, destNode pgtype.Text
+		if res.DestinationPlacementID != "" {
+			destPlm = pgtype.Text{String: res.DestinationPlacementID, Valid: true}
+		}
+		if res.DestinationNodeID != "" {
+			destNode = pgtype.Text{String: res.DestinationNodeID, Valid: true}
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE instance_target_migrations
+			SET candidate_placement_id = coalesce($3, candidate_placement_id),
+			    destination_node_id = coalesce($4, destination_node_id),
+			    phase = $5,
+			    last_error_code = '',
+			    last_error_message = '',
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			mig.TenantID, mig.ID, destPlm, destNode, string(domain.MigrationPhaseRestoreCandidate))
+		return err
+	})
+}
+
+func (c *Controller) stepMigrationRestoreCandidate(ctx context.Context, drv MigrationDriver, mig sqlc.InstanceTargetMigration) error {
+	if err := drv.RestoreCandidate(ctx, mig); err != nil {
+		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CANDIDATE_RESTORE_FAILED", err.Error())
+	}
+	return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseVerifyCandidate, "", "")
+}
+
+func (c *Controller) stepMigrationVerifyCandidate(ctx context.Context, drv MigrationDriver, mig sqlc.InstanceTargetMigration) error {
+	res, err := drv.VerifyCandidateAndSourceSeal(ctx, mig)
+	if err != nil {
+		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "VERIFY_CANDIDATE_FAILED", err.Error())
+	}
+	if res.SourceModifiedPostSeal || res.SourceIdentityMismatch {
+		code := "SOURCE_VOLUME_MODIFIED_POST_CUTOVER"
+		if res.SourceIdentityMismatch {
+			code = "SOURCE_IDENTITY_MISMATCH"
+		}
+		if qerr := c.quarantineSourceMigrationLeases(ctx, mig, code); qerr != nil {
+			return qerr
+		}
+		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, code, "source seal integrity violation detected; source lease quarantined")
+	}
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		locked, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
+		if err != nil {
+			return err
+		}
+		if locked.CompletedAt.Valid || locked.Phase != string(domain.MigrationPhaseVerifyCandidate) {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE instance_target_migrations
+			SET source_sealed_volume_digest = CASE WHEN $3 <> '' THEN $3 ELSE source_sealed_volume_digest END,
+			    phase = $4,
+			    last_error_code = '',
+			    last_error_message = '',
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			mig.TenantID, mig.ID, res.SourceSealDigest, string(domain.MigrationPhaseAtomicCutover))
+		return err
+	})
+}
+
+func (c *Controller) quarantineSourceMigrationLeases(ctx context.Context, mig sqlc.InstanceTargetMigration, reason string) error {
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		leases, err := q.LockNodeMigrationLeasesForMigration(ctx, sqlc.LockNodeMigrationLeasesForMigrationParams{
+			TenantID:    mig.TenantID,
+			MigrationID: mig.ID,
+		})
+		if err != nil {
+			return err
+		}
+		for _, l := range leases {
+			if l.FinishedAt.Valid {
+				continue
+			}
+			if l.Role == "SOURCE_TEMP_CAPTURE" || l.Role == "SOURCE_CUTOVER_SEAL_VERIFY" {
+				if _, err := tx.Exec(ctx, `
+					UPDATE node_migration_leases
+					SET state = 'quarantined_post_cutover_modified',
+					    last_error = $3,
+					    updated_at = now()
+					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL`,
+					mig.TenantID, l.ID, reason); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.InstanceTargetMigration) error {
+	nextPhase := domain.MigrationPhaseActivatingDestination
+	if domain.MigrationActivationMode(mig.ActivationMode) == domain.MigrationActivationOfflinePark {
+		nextPhase = domain.MigrationPhaseParkingDestination
+	}
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		ps, err := q.LockPlatformSettingsForShare(ctx)
+		if err != nil {
+			return err
+		}
+		rollout := domain.MultiCloudRollout(ps.MultiCloudV1Rollout)
+		if rollout != domain.MultiCloudRolloutEnabled && rollout != domain.MultiCloudRolloutDraining {
+			return errs.New(errs.CodeConflict, "MULTI_CLOUD_V1_NOT_ENABLED")
+		}
+		if err := q.LockTenantInstances(ctx, mig.TenantID); err != nil {
+			return err
+		}
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: mig.TenantID, ID: mig.InstanceID})
+		if err != nil {
+			return err
+		}
+		if err := q.LockTenantEvents(ctx, mig.TenantID); err != nil {
+			return err
+		}
+		op, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: mig.TenantID, ID: mig.OperationID})
+		if err != nil {
+			return err
+		}
+		lockedMig, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
+		if err != nil {
+			return err
+		}
+		placements, err := q.LockSandboxPlacementsForInstance(ctx, sqlc.LockSandboxPlacementsForInstanceParams{
+			TenantID:   mig.TenantID,
+			InstanceID: mig.InstanceID,
+		})
+		if err != nil {
+			return err
+		}
+		leases, err := q.LockNodeMigrationLeasesForMigration(ctx, sqlc.LockNodeMigrationLeasesForMigrationParams{
+			TenantID:    mig.TenantID,
+			MigrationID: mig.ID,
+		})
+		if err != nil {
+			return err
+		}
+		tokens, err := q.LockInstanceUnconsumedTunnelTokensForUpdate(ctx, sqlc.LockInstanceUnconsumedTunnelTokensForUpdateParams{
+			TenantID:   mig.TenantID,
+			InstanceID: mig.InstanceID,
+		})
+		if err != nil {
+			return err
+		}
+
+		if lockedMig.CompletedAt.Valid || lockedMig.Phase != string(domain.MigrationPhaseAtomicCutover) {
+			return nil
+		}
+		if op.CancelRequestedAt.Valid || op.Status != "running" {
+			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANCELLED", "operation cancelled before cutover commit")
+		}
+		if !inst.ActiveMigrationID.Valid || inst.ActiveMigrationID.String != lockedMig.ID ||
+			inst.State != string(domain.StateRebuilding) ||
+			!inst.TargetID.Valid || inst.TargetID.String != lockedMig.SourceTargetID ||
+			inst.DataGeneration != lockedMig.SourceGeneration {
+			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_PREDICATE_MISMATCH", "instance state or target diverged prior to cutover")
+		}
+		for _, l := range leases {
+			if !l.FinishedAt.Valid && l.State == "quarantined_post_cutover_modified" {
+				return markMigrationRollbackInTx(ctx, tx, lockedMig, "SOURCE_LEASE_QUARANTINED", "quarantined source lease blocks cutover")
+			}
+		}
+
+		staleTokenIDs := make([]string, 0, len(tokens))
+		for _, tok := range tokens {
+			if tok.TargetID.Valid && tok.TargetID.String == lockedMig.DestinationTargetID &&
+				tok.DataGeneration.Valid && tok.DataGeneration.Int32 == lockedMig.DestinationGeneration {
+				continue
+			}
+			staleTokenIDs = append(staleTokenIDs, tok.ID)
+		}
+		if len(staleTokenIDs) > 0 {
+			if _, err := q.RevokeInstanceTunnelTokensByIDs(ctx, sqlc.RevokeInstanceTunnelTokensByIDsParams{
+				TenantID: lockedMig.TenantID,
+				Ids:      staleTokenIDs,
+			}); err != nil {
+				return err
+			}
+		}
+
+		for _, plm := range placements {
+			if plm.FinishedAt.Valid {
+				continue
+			}
+			if plm.Role == "active" && plm.TargetID == lockedMig.SourceTargetID {
+				if _, err := tx.Exec(ctx, `
+					UPDATE sandbox_instance_placements
+					SET role = 'retired_awaiting_recovery_release',
+					    retirement_reason = 'superseded_by_migration',
+					    origin_migration_id = $3,
+					    updated_at = now()
+					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL`,
+					lockedMig.TenantID, plm.ID, lockedMig.ID); err != nil {
+					return err
+				}
+			}
+		}
+		for _, plm := range placements {
+			if plm.FinishedAt.Valid {
+				continue
+			}
+			if lockedMig.CandidatePlacementID.Valid && plm.ID == lockedMig.CandidatePlacementID.String {
+				if _, err := tx.Exec(ctx, `
+					UPDATE sandbox_instance_placements
+					SET role = 'active',
+					    updated_at = now()
+					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL`,
+					lockedMig.TenantID, plm.ID); err != nil {
+					return err
+				}
+			}
+		}
+
+		for _, l := range leases {
+			if l.FinishedAt.Valid {
+				continue
+			}
+			switch l.Role {
+			case "CANDIDATE_RESTORE_ONLY":
+				if _, err := tx.Exec(ctx, `
+					UPDATE node_migration_leases
+					SET role = 'CANDIDATE_ACTIVATE',
+					    updated_at = now()
+					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL`,
+					lockedMig.TenantID, l.ID); err != nil {
+					return err
+				}
+			case "SOURCE_CUTOVER_SEAL_VERIFY":
+				if _, err := tx.Exec(ctx, `
+					UPDATE node_migration_leases
+					SET role = 'RETIRED_SOURCE_CLEANUP',
+					    state = 'deleting',
+					    updated_at = now()
+					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL`,
+					lockedMig.TenantID, l.ID); err != nil {
+					return err
+				}
+			}
+		}
+
+		if _, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET target_id = $3,
+			    node_id = $4,
+			    data_generation = $5,
+			    last_allocated_data_generation = GREATEST(last_allocated_data_generation, $5),
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			lockedMig.TenantID, lockedMig.InstanceID, lockedMig.DestinationTargetID,
+			lockedMig.DestinationNodeID, lockedMig.DestinationGeneration); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE operations
+			SET migration_cancellable = false,
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			lockedMig.TenantID, lockedMig.OperationID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE instance_target_migrations
+			SET phase = $3,
+			    last_error_code = '',
+			    last_error_message = '',
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			lockedMig.TenantID, lockedMig.ID, string(nextPhase)); err != nil {
+			return err
+		}
+		if c.o.Audit != nil {
+			return c.o.Audit.Record(ctx, q, audit.Entry{
+				Action:       "completeInstanceTargetMigration",
+				ResourceType: "instance",
+				ResourceID:   lockedMig.InstanceID,
+				Params: map[string]any{
+					"migration_id":           lockedMig.ID,
+					"operation_id":           lockedMig.OperationID,
+					"source_target_id":       lockedMig.SourceTargetID,
+					"destination_target_id":  lockedMig.DestinationTargetID,
+					"source_generation":      lockedMig.SourceGeneration,
+					"destination_generation": lockedMig.DestinationGeneration,
+					"activation_mode":        lockedMig.ActivationMode,
+				},
+			})
+		}
+		return nil
+	})
+}
+
+func markMigrationRollbackInTx(ctx context.Context, tx pgx.Tx, mig sqlc.InstanceTargetMigration, code, msg string) error {
+	_, err := tx.Exec(ctx, `
+		UPDATE instance_target_migrations
+		SET phase = $3,
+		    last_error_code = $4,
+		    last_error_message = $5,
+		    updated_at = now()
+		WHERE tenant_id = $1 AND id = $2`,
+		mig.TenantID, mig.ID, string(domain.MigrationPhaseRollbackSource), code, msg)
+	return err
+}
+
+func (c *Controller) stepMigrationActivateDestination(ctx context.Context, drv MigrationDriver, mig sqlc.InstanceTargetMigration) error {
+	if err := drv.ActivateDestination(ctx, mig); err != nil {
+		return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if err := q.LockTenantInstances(ctx, mig.TenantID); err != nil {
+				return err
+			}
+			if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: mig.TenantID, ID: mig.InstanceID}); err != nil {
+				return err
+			}
+			if err := q.LockTenantEvents(ctx, mig.TenantID); err != nil {
+				return err
+			}
+			if _, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: mig.TenantID, ID: mig.OperationID}); err != nil {
+				return err
+			}
+			if _, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE agent_instances
+				SET state = 'failed', state_changed_at = now(), updated_at = now()
+				WHERE tenant_id = $1 AND id = $2`, mig.TenantID, mig.InstanceID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE operations
+				SET status = 'failed', error_code = 'ACTIVATION_FAILED', error_message = $3, finished_at = now(), updated_at = now()
+				WHERE tenant_id = $1 AND id = $2`, mig.TenantID, mig.OperationID, err.Error()); err != nil {
+				return err
+			}
+			_, uerr := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+				TenantID:         mig.TenantID,
+				ID:               mig.ID,
+				Phase:            string(domain.MigrationPhaseActivationFailed),
+				LastErrorCode:    "ACTIVATION_FAILED",
+				LastErrorMessage: err.Error(),
+			})
+			return uerr
+		})
+	}
+	return c.completeMigrationSuccess(ctx, mig, domain.StateRunning, domain.CleanBootWatermark{})
+}
+
+func (c *Controller) stepMigrationParkDestination(ctx context.Context, drv MigrationDriver, mig sqlc.InstanceTargetMigration) error {
+	wm, err := drv.ParkDestinationOffline(ctx, mig)
+	if err != nil {
+		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseActivationFailed, "OFFLINE_PARK_FAILED", err.Error())
+	}
+	return c.completeMigrationSuccess(ctx, mig, domain.StateStopped, wm)
+}
+
+func (c *Controller) completeMigrationSuccess(ctx context.Context, mig sqlc.InstanceTargetMigration, finalState domain.InstanceState, wm domain.CleanBootWatermark) error {
+	if finalState == domain.StateStopped && !domain.CanTransitionOnMigrationPark(domain.StateRebuilding, finalState) {
+		return errs.New(errs.CodeConflict, "invalid offline park state transition")
+	}
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if err := q.LockTenantInstances(ctx, mig.TenantID); err != nil {
+			return err
+		}
+		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: mig.TenantID, ID: mig.InstanceID}); err != nil {
+			return err
+		}
+		if err := q.LockTenantEvents(ctx, mig.TenantID); err != nil {
+			return err
+		}
+		if _, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: mig.TenantID, ID: mig.OperationID}); err != nil {
+			return err
+		}
+		if _, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID}); err != nil {
+			return err
+		}
+		now := timeNow()
+		if finalState == domain.StateStopped && wm.Valid() && mig.SourceCleanSnapshotID.Valid && mig.SourceCleanSnapshotID.String != "" {
+			if _, err := tx.Exec(ctx, `
+				UPDATE agent_instances
+				SET active_migration_id = NULL,
+				    state = $3,
+				    desired_state = 'stopped',
+				    state_changed_at = now(),
+				    dirty_since_verified_snapshot = false,
+				    verified_clean_snapshot_id = $4,
+				    verified_clean_data_generation = $5,
+				    verified_clean_at = $6,
+				    verified_clean_boot_marker = $7,
+				    verified_clean_origin_migration_id = $8,
+				    updated_at = now()
+				WHERE tenant_id = $1 AND id = $2`,
+				mig.TenantID, mig.InstanceID, string(finalState),
+				mig.SourceCleanSnapshotID.String, mig.DestinationGeneration,
+				now, wm.Canonical(), mig.ID); err != nil {
+				return err
+			}
+		} else {
+			desired := "running"
+			if finalState == domain.StateStopped {
+				desired = "stopped"
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE agent_instances
+				SET active_migration_id = NULL,
+				    state = $3,
+				    desired_state = $4,
+				    state_changed_at = now(),
+				    updated_at = now()
+				WHERE tenant_id = $1 AND id = $2`,
+				mig.TenantID, mig.InstanceID, string(finalState), desired); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE operations
+			SET status = 'succeeded', finished_at = now(), updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`, mig.TenantID, mig.OperationID); err != nil {
+			return err
+		}
+		_, err := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+			TenantID:    mig.TenantID,
+			ID:          mig.ID,
+			Phase:       string(domain.MigrationPhaseSucceeded),
+			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
+		})
+		return err
+	})
+}
+
+func (c *Controller) stepMigrationRollbackSource(ctx context.Context, drv MigrationDriver, mig sqlc.InstanceTargetMigration, cancelRequested bool) error {
+	var quarantined bool
+	err := c.o.Store.WithScope(ctx, store.Scope{TenantID: mig.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var qerr error
+		quarantined, qerr = q.HasQuarantinedSourceLease(ctx, sqlc.HasQuarantinedSourceLeaseParams{
+			TenantID:    mig.TenantID,
+			MigrationID: mig.ID,
+		})
+		return qerr
+	})
+	if err != nil {
+		return err
+	}
+	if err := drv.CleanupCandidate(ctx, mig); err != nil {
+		return err
+	}
+	if !quarantined {
+		if err := drv.RestoreSourceAfterRollback(ctx, mig); err != nil {
+			return err
+		}
+	}
+	targetState := domain.InstanceState(mig.SourcePriorState)
+	if !domain.CanTransitionOnMigrationRollback(domain.StateRebuilding, targetState) {
+		targetState = domain.StateStopped
+	}
+	if quarantined {
+		targetState = domain.StateFailed
+	}
+	finalPhase := domain.MigrationPhaseFailed
+	opStatus := "failed"
+	if cancelRequested && !quarantined {
+		finalPhase = domain.MigrationPhaseCancelled
+		opStatus = "cancelled"
+	}
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if err := q.LockTenantInstances(ctx, mig.TenantID); err != nil {
+			return err
+		}
+		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: mig.TenantID, ID: mig.InstanceID}); err != nil {
+			return err
+		}
+		if err := q.LockTenantEvents(ctx, mig.TenantID); err != nil {
+			return err
+		}
+		if _, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: mig.TenantID, ID: mig.OperationID}); err != nil {
+			return err
+		}
+		lockedMig, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET active_migration_id = NULL,
+			    state = $3,
+			    state_changed_at = now(),
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			lockedMig.TenantID, lockedMig.InstanceID, string(targetState)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE operations
+			SET status = $3, migration_cancellable = false, finished_at = now(), updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			lockedMig.TenantID, lockedMig.OperationID, opStatus); err != nil {
+			return err
+		}
+		now := pgtype.Timestamptz{Time: timeNow(), Valid: true}
+		_, err = q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+			TenantID:         lockedMig.TenantID,
+			ID:               lockedMig.ID,
+			Phase:            string(finalPhase),
+			LastErrorCode:    lockedMig.LastErrorCode,
+			LastErrorMessage: lockedMig.LastErrorMessage,
+			CompletedAt:      now,
+		})
+		return err
+	})
+}
+
+func (c *Controller) transitionMigrationPhase(ctx context.Context, mig sqlc.InstanceTargetMigration, next domain.MigrationPhase, errCode, errMsg string) error {
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		locked, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
+		if err != nil {
+			return err
+		}
+		if locked.CompletedAt.Valid || locked.Phase != mig.Phase {
+			return nil
+		}
+		_, err = q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+			TenantID:         mig.TenantID,
+			ID:               mig.ID,
+			Phase:            string(next),
+			LastErrorCode:    errCode,
+			LastErrorMessage: errMsg,
+		})
+		return err
+	})
+}
+
+func (c *Controller) RetryFailedMigrationActivation(ctx context.Context, tenantID, instanceID string) (string, error) {
+	var migID string
+	err := c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if err := q.LockTenantInstances(ctx, tenantID); err != nil {
+			return err
+		}
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
+		if err != nil {
+			return err
+		}
+		if !inst.ActiveMigrationID.Valid || inst.ActiveMigrationID.String == "" {
+			return errs.New(errs.CodeConflict, "NO_ACTIVE_MIGRATION_TO_RETRY")
+		}
+		mig, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{
+			TenantID: tenantID,
+			ID:       inst.ActiveMigrationID.String,
+		})
+		if err != nil {
+			return err
+		}
+		if domain.MigrationPhase(mig.Phase) != domain.MigrationPhaseActivationFailed {
+			return errs.New(errs.CodeConflict, "MIGRATION_NOT_IN_ACTIVATION_FAILED")
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET state = 'rebuilding', state_changed_at = now(), updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`, tenantID, instanceID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE operations
+			SET status = 'running', error_code = '', error_message = '', finished_at = NULL, updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`, tenantID, mig.OperationID); err != nil {
+			return err
+		}
+		if _, err := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+			TenantID: tenantID,
+			ID:       mig.ID,
+			Phase:    string(domain.MigrationPhaseActivatingDestination),
+		}); err != nil {
+			return err
+		}
+		migID = mig.ID
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	if c.queue != nil {
+		_ = c.queue.EnqueueTargetMigration(ctx, tenantID, migID)
+	}
+	return migID, nil
+}
+
+func (c *Controller) AbandonFailedMigrationActivation(ctx context.Context, tenantID, instanceID, actorUserID, reason string) error {
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID, UserID: actorUserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if err := q.LockTenantInstances(ctx, tenantID); err != nil {
+			return err
+		}
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
+		if err != nil {
+			return err
+		}
+		if !inst.ActiveMigrationID.Valid || inst.ActiveMigrationID.String == "" {
+			return errs.New(errs.CodeConflict, "NO_ACTIVE_MIGRATION_TO_ABANDON")
+		}
+		mig, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{
+			TenantID: tenantID,
+			ID:       inst.ActiveMigrationID.String,
+		})
+		if err != nil {
+			return err
+		}
+		if domain.MigrationPhase(mig.Phase) != domain.MigrationPhaseActivationFailed {
+			return errs.New(errs.CodeConflict, "MIGRATION_NOT_IN_ACTIVATION_FAILED")
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE agent_instances
+			SET active_migration_id = NULL, updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`, tenantID, instanceID); err != nil {
+			return err
+		}
+		now := pgtype.Timestamptz{Time: timeNow(), Valid: true}
+		if _, err := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+			TenantID:         tenantID,
+			ID:               mig.ID,
+			Phase:            string(domain.MigrationPhaseAbandonedToRebuild),
+			LastErrorCode:    "ABANDONED_TO_REBUILD",
+			LastErrorMessage: strings.TrimSpace(reason),
+			CompletedAt:      now,
+		}); err != nil {
+			return err
+		}
+		if c.o.Audit != nil {
+			return c.o.Audit.Record(ctx, q, audit.Entry{
+				Action:       "abandonInstanceMigrationActivation",
+				ResourceType: "instance",
+				ResourceID:   instanceID,
+				Params: map[string]any{
+					"migration_id": mig.ID,
+					"operation_id": mig.OperationID,
+					"reason":       strings.TrimSpace(reason),
+				},
+			})
+		}
+		return nil
+	})
+}

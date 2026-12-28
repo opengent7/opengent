@@ -3635,6 +3635,59 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/targets/{target}/reclaimable-placements": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        target: string;
+      };
+      cookie?: never;
+    };
+    /**
+     * 列出目标上待人工回收或核销的残留资源
+     * @description 租户管理员。返回当前目标上尚未终结的待回收 placement、孤儿清理、未核销过渡账本与隔离节点迁移租约。
+     */
+    get: operations["listTargetReclaimablePlacements"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/targets/{target}/reclaimable-placements/{resource}": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        target: string;
+        resource: string;
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * 显式销毁或核销目标上的残留资源
+     * @description 租户管理员（需登录会话）。按资源类别与权威核验结论授权物理销毁或执行带外核销并记录审计。
+     */
+    delete: operations["destroyTargetReclaimablePlacement"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/targets/{target}/nodes": {
     parameters: {
       query?: never;
@@ -4292,6 +4345,34 @@ export interface paths {
      *     错误码：`NOT_FOUND`、`PERMISSION_DENIED`、`INVALID_STATE`（含实例没有所在节点）、`OPERATION_IN_PROGRESS`、`QUOTA_EXCEEDED`（存储）、`UNAVAILABLE`（未配置对象存储）。
      */
     post: operations["snapshotInstance"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/instances/{instance}:migrate-target": {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 跨执行目标迁移实例
+     * @description 在 `multi_cloud_v1_rollout=enabled` 时将实例从当前执行目标迁移到另一可用执行目标（无数据丢失或按显式快照迁移）。
+     *     Track 2B 目标不可作为迁移目的地；跨节点迁移需满足物理主机不交集证明。
+     */
+    post: operations["migrateInstanceTarget"];
     delete?: never;
     options?: never;
     head?: never;
@@ -9038,6 +9119,70 @@ export interface paths {
      */
     put: operations["updateRelaySettings"];
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/multi-cloud-rollout": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * 查看多云扩展灰度与熔断状态
+     * @description 超级管理员。返回 `multi_cloud_v1_rollout` 状态、熔断驱动列表及升降级阻断项计数。
+     */
+    get: operations["getMultiCloudRollout"];
+    /**
+     * 更新多云扩展灰度状态或熔断驱动列表
+     * @description 超级管理员（需登录会话）。在 `platform_settings` 排他锁内执行状态机校验、门禁计数核查或更新熔断驱动名单并记审计。
+     */
+    put: operations["updateMultiCloudRollout"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/multi-cloud-rollout/resolve-transition": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 平台管理员人工核销过渡账本记录
+     * @description 超级管理员（需登录会话）。按 `expected_dispatch_revision` CAS 核销 `instance_placement_transitions` 条目并记审计。
+     */
+    post: operations["resolveMultiCloudTransition"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/platform/multi-cloud-rollout/clear-fresh-create-grant": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * 撤销实例一次性新建数据世代授权
+     * @description 超级管理员（需登录会话）。仅清零 `fresh_create_allowed_generation`，保留 `reconciled_awaiting_fresh_generation` 锚点并记审计。
+     */
+    post: operations["clearMultiCloudFreshCreateGrant"];
     delete?: never;
     options?: never;
     head?: never;
@@ -21214,6 +21359,126 @@ export interface components {
       source_kind?: string;
       name: string;
     };
+    MigrateInstanceTargetRequest: {
+      destination_target_id: string;
+      /** @enum {string} */
+      activation_mode?: "online" | "offline_park";
+      source_snapshot_id?: string;
+      allow_point_in_time_snapshot?: boolean;
+    };
+    MigrateInstanceTargetResponse: {
+      migration_id: string;
+      operation_id: string;
+      instance_id: string;
+      source_target_id: string;
+      destination_target_id: string;
+      /** @enum {string} */
+      activation_mode: "online" | "offline_park";
+      /** @enum {string} */
+      rpo_mode: "fresh_capture" | "verified_existing_clean" | "explicit_snapshot";
+      phase: string;
+    };
+    ReclaimablePlacementItem: {
+      /** @enum {string} */
+      resource_kind: "placement" | "transition" | "orphan_cleanup" | "node_migration_lease";
+      resource_id: string;
+      instance_id: string;
+      target_id: string;
+      original_project_id: string;
+      /** @enum {string} */
+      reclaim_kind:
+        | "byoc_vm"
+        | "retained_sandbox_volumes"
+        | "d079_manual_recovery_volumes"
+        | "historical_mismatched_residual"
+        | "active_placement_storage_lost"
+        | "orphan_transition"
+        | "orphan_cleanup"
+        | "destination_drifted_resource"
+        | "credential_scope_drifted_resource"
+        | "purged_residual_resource"
+        | "quarantined_node_lease";
+      state: string;
+      data_generation: number;
+      provider_handle?: string;
+      /** Format: int64 */
+      dispatch_revision?: number;
+      /** Format: date-time */
+      created_at: string;
+    };
+    ReclaimablePlacementList: {
+      items: components["schemas"]["ReclaimablePlacementItem"][];
+    };
+    DestroyTargetReclaimablePlacementRequest: {
+      /** @enum {string} */
+      resource_kind: "placement" | "transition" | "orphan_cleanup" | "node_migration_lease";
+      /** @enum {string} */
+      reclaim_kind:
+        | "byoc_vm"
+        | "retained_sandbox_volumes"
+        | "d079_manual_recovery_volumes"
+        | "historical_mismatched_residual"
+        | "active_placement_storage_lost"
+        | "orphan_transition"
+        | "orphan_cleanup"
+        | "destination_drifted_resource"
+        | "credential_scope_drifted_resource"
+        | "purged_residual_resource"
+        | "quarantined_node_lease";
+      verification_conclusion?: string;
+      verification_note?: string;
+      reason?: string;
+      /** Format: int64 */
+      expected_dispatch_revision?: number;
+    };
+    MultiCloudRolloutBlockers: {
+      /** Format: int64 */
+      open_intents: number;
+      /** Format: int64 */
+      open_placements: number;
+      /** Format: int64 */
+      open_orphan_cleanups: number;
+      /** Format: int64 */
+      open_migrations: number;
+      /** Format: int64 */
+      open_node_leases: number;
+      /** Format: int64 */
+      unreconciled_transitions: number;
+      /** Format: int64 */
+      pending_snapshot_cleanups: number;
+      /** Format: int64 */
+      open_unbound_n1_tokens: number;
+      /** Format: int64 */
+      open_bound_or_revoked_n_tokens: number;
+    };
+    MultiCloudRolloutStatus: {
+      /** @enum {string} */
+      rollout: "disabled" | "upgrading" | "enabled" | "draining";
+      quarantined_drivers: string[];
+      /** Format: date-time */
+      transition_ledger_installed_at: string;
+      blockers: components["schemas"]["MultiCloudRolloutBlockers"];
+    };
+    UpdateMultiCloudRolloutRequest: {
+      /** @enum {string} */
+      rollout?: "disabled" | "upgrading" | "enabled" | "draining";
+      quarantined_drivers?: string[];
+      reason?: string;
+    };
+    ResolveMultiCloudTransitionRequest: {
+      tenant_id: string;
+      transition_id: string;
+      /** Format: int64 */
+      expected_dispatch_revision: number;
+      verification_conclusion: string;
+      verification_note: string;
+    };
+    ClearMultiCloudFreshCreateGrantRequest: {
+      tenant_id: string;
+      instance_id: string;
+      expected_generation: number;
+      reason: string;
+    };
   };
   responses: {
     /** @description 错误。`code` 为稳定的错误码，`message` 按 Accept-Language 本地化。 */
@@ -29657,6 +29922,82 @@ export interface operations {
       404: components["responses"]["Error"];
     };
   };
+  listTargetReclaimablePlacements: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+      };
+      path: {
+        target: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 待回收资源列表 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": []
+           *     }
+           */
+          "application/json": components["schemas"]["ReclaimablePlacementList"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+    };
+  };
+  destroyTargetReclaimablePlacement: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        target: string;
+        resource: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "resource_kind": "placement",
+         *       "reclaim_kind": "d079_manual_recovery_volumes",
+         *       "verification_conclusion": "d079_data_exported_or_disposal_authorized",
+         *       "verification_note": "Verified backup exported before physical destroy"
+         *     }
+         */
+        "application/json": components["schemas"]["DestroyTargetReclaimablePlacementRequest"];
+      };
+    };
+    responses: {
+      /** @description 已受理销毁或完成核销 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
   listTargetNodes: {
     parameters: {
       query?: never;
@@ -30962,6 +31303,60 @@ export interface operations {
       409: components["responses"]["Error"];
       422: components["responses"]["Error"];
       503: components["responses"]["Error"];
+    };
+  };
+  migrateInstanceTarget: {
+    parameters: {
+      query?: never;
+      header: {
+        /** @description 当前租户的 ID 或 slug（需求文档 §15.1） */
+        "X-OpenGent-Tenant": components["parameters"]["TenantHeader"];
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path: {
+        instance: components["parameters"]["InstancePath"];
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "destination_target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i8",
+         *       "activation_mode": "online"
+         *     }
+         */
+        "application/json": components["schemas"]["MigrateInstanceTargetRequest"];
+      };
+    };
+    responses: {
+      /** @description 迁移已受理 */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "migration_id": "mig_01j9z3k6x8q2w5e7r9t1y3u5i9",
+           *       "operation_id": "opr_01j9z3k6x8q2w5e7r9t1y3u5ia",
+           *       "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5ib",
+           *       "source_target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i7",
+           *       "destination_target_id": "tgt_01j9z3k6x8q2w5e7r9t1y3u5i8",
+           *       "activation_mode": "online",
+           *       "rpo_mode": "fresh_capture",
+           *       "phase": "freeze_and_capture"
+           *     }
+           */
+          "application/json": components["schemas"]["MigrateInstanceTargetResponse"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   rebuildInstance: {
@@ -42963,6 +43358,179 @@ export interface operations {
       400: components["responses"]["Error"];
       401: components["responses"]["Error"];
       403: components["responses"]["Error"];
+    };
+  };
+  getMultiCloudRollout: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description 多云灰度状态 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "rollout": "disabled",
+           *       "quarantined_drivers": [],
+           *       "transition_ledger_installed_at": "2026-12-27T12:00:00Z",
+           *       "blockers": {
+           *         "open_intents": 0,
+           *         "open_placements": 0,
+           *         "open_orphan_cleanups": 0,
+           *         "open_migrations": 0,
+           *         "open_node_leases": 0,
+           *         "unreconciled_transitions": 0,
+           *         "pending_snapshot_cleanups": 0,
+           *         "open_unbound_n1_tokens": 0,
+           *         "open_bound_or_revoked_n_tokens": 0
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["MultiCloudRolloutStatus"];
+        };
+      };
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+    };
+  };
+  updateMultiCloudRollout: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "rollout": "upgrading",
+         *       "quarantined_drivers": [],
+         *       "reason": "Begin Phase 1A multi-cloud rollout"
+         *     }
+         */
+        "application/json": components["schemas"]["UpdateMultiCloudRolloutRequest"];
+      };
+    };
+    responses: {
+      /** @description 更新后的多云灰度状态 */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "rollout": "upgrading",
+           *       "quarantined_drivers": [],
+           *       "transition_ledger_installed_at": "2026-12-27T12:00:00Z",
+           *       "blockers": {
+           *         "open_intents": 0,
+           *         "open_placements": 0,
+           *         "open_orphan_cleanups": 0,
+           *         "open_migrations": 0,
+           *         "open_node_leases": 0,
+           *         "unreconciled_transitions": 0,
+           *         "pending_snapshot_cleanups": 0,
+           *         "open_unbound_n1_tokens": 0,
+           *         "open_bound_or_revoked_n_tokens": 0
+           *       }
+           *     }
+           */
+          "application/json": components["schemas"]["MultiCloudRolloutStatus"];
+        };
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  resolveMultiCloudTransition: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "tenant_id": "ten_01j9z3k6x8q2w5e7r9t1y3u5i7",
+         *       "transition_id": "trp_01j9z3k6x8q2w5e7r9t1y3u5i8",
+         *       "expected_dispatch_revision": 1,
+         *       "verification_conclusion": "confirmed_absent_in_cloud_console",
+         *       "verification_note": "Verified no residual container or volume in cloud account"
+         *     }
+         */
+        "application/json": components["schemas"]["ResolveMultiCloudTransitionRequest"];
+      };
+    };
+    responses: {
+      /** @description 已核销 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
+    };
+  };
+  clearMultiCloudFreshCreateGrant: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。 */
+        "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "tenant_id": "ten_01j9z3k6x8q2w5e7r9t1y3u5i7",
+         *       "instance_id": "ins_01j9z3k6x8q2w5e7r9t1y3u5i8",
+         *       "expected_generation": 2,
+         *       "reason": "Revoking fresh create grant prior to manual recovery"
+         *     }
+         */
+        "application/json": components["schemas"]["ClearMultiCloudFreshCreateGrantRequest"];
+      };
+    };
+    responses: {
+      /** @description 已撤销 */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      400: components["responses"]["Error"];
+      401: components["responses"]["Error"];
+      403: components["responses"]["Error"];
+      404: components["responses"]["Error"];
+      409: components["responses"]["Error"];
     };
   };
   getSandboxDriverSettings: {

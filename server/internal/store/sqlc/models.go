@@ -2567,6 +2567,9 @@ type TargetNode struct {
 	External                  []byte
 	DurableStopAck            bool
 	DurableStopAckConnectedAt pgtype.Timestamptz
+	MigrationProtocolVersion  int32
+	LinuxMachineID            string
+	StorageDomainID           string
 }
 
 type TargetPoolGrant struct {

@@ -56,6 +56,61 @@ func (q *Queries) BumpInstanceFenceSeq(ctx context.Context, arg BumpInstanceFenc
 	return revision, err
 }
 
+const clearInstanceFreshCreateGrantCAS = `-- name: ClearInstanceFreshCreateGrantCAS :execrows
+UPDATE agent_instances
+SET fresh_create_allowed_generation = NULL,
+    updated_at = now()
+WHERE tenant_id = $1
+  AND id = $2
+  AND fresh_create_allowed_generation = $3
+`
+
+type ClearInstanceFreshCreateGrantCASParams struct {
+	TenantID           string
+	ID                 string
+	ExpectedGeneration pgtype.Int4
+}
+
+func (q *Queries) ClearInstanceFreshCreateGrantCAS(ctx context.Context, arg ClearInstanceFreshCreateGrantCASParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearInstanceFreshCreateGrantCAS, arg.TenantID, arg.ID, arg.ExpectedGeneration)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const closeNodeMigrationLeaseTerminal = `-- name: CloseNodeMigrationLeaseTerminal :execrows
+UPDATE node_migration_leases
+SET state = $1,
+    compute_released = true,
+    resolution_note = $2,
+    finished_at = now(),
+    updated_at = now()
+WHERE tenant_id = $3
+  AND id = $4
+  AND finished_at IS NULL
+`
+
+type CloseNodeMigrationLeaseTerminalParams struct {
+	State          string
+	ResolutionNote string
+	TenantID       string
+	ID             string
+}
+
+func (q *Queries) CloseNodeMigrationLeaseTerminal(ctx context.Context, arg CloseNodeMigrationLeaseTerminalParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeNodeMigrationLeaseTerminal,
+		arg.State,
+		arg.ResolutionNote,
+		arg.TenantID,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const closeSandboxOrphanCleanupTerminal = `-- name: CloseSandboxOrphanCleanupTerminal :execrows
 UPDATE sandbox_orphan_cleanups
 SET cleanup_state = 'deleted_verified',
@@ -118,7 +173,6 @@ func (q *Queries) CloseSandboxPlacementTerminal(ctx context.Context, arg CloseSa
 }
 
 const countMultiCloudRolloutBlockers = `-- name: CountMultiCloudRolloutBlockers :one
-
 SELECT
     (SELECT count(*) FROM sandbox_creation_intents WHERE finished_at IS NULL)::bigint AS open_intents,
     (SELECT count(*) FROM sandbox_instance_placements
@@ -158,9 +212,6 @@ type CountMultiCloudRolloutBlockersRow struct {
 	OpenBoundOrRevokedNTokens int64
 }
 
-// =============================================================================
-// Rollout precheck counters (enable / downgrade 7-zero checks)
-// =============================================================================
 // scope: platform 升级/降级两阶段门禁只读计数（在 ⓪ platform_settings FOR UPDATE 锁内运行）。
 func (q *Queries) CountMultiCloudRolloutBlockers(ctx context.Context) (CountMultiCloudRolloutBlockersRow, error) {
 	row := q.db.QueryRow(ctx, countMultiCloudRolloutBlockers)
@@ -990,6 +1041,52 @@ func (q *Queries) GetActiveSandboxPlacementForInstance(ctx context.Context, inst
 	return i, err
 }
 
+const getExecutionTargetWithSandboxConfig = `-- name: GetExecutionTargetWithSandboxConfig :one
+SELECT t.id, t.tenant_id, t.name, t.type, t.visibility,
+       coalesce(s.driver, '')::text AS sandbox_driver,
+       coalesce(s.hosting, '')::text AS sandbox_hosting,
+       coalesce(s.configuration_revision, 0)::bigint AS configuration_revision,
+       s.current_credential_version_id
+FROM execution_targets t
+LEFT JOIN target_sandbox_configs s ON s.target_id = t.id AND s.tenant_id = t.tenant_id
+WHERE t.id = $1
+  AND (t.tenant_id = $2 OR t.tenant_id = app_pool_tenant())
+`
+
+type GetExecutionTargetWithSandboxConfigParams struct {
+	TargetID string
+	TenantID string
+}
+
+type GetExecutionTargetWithSandboxConfigRow struct {
+	ID                         string
+	TenantID                   string
+	Name                       string
+	Type                       string
+	Visibility                 string
+	SandboxDriver              string
+	SandboxHosting             string
+	ConfigurationRevision      int64
+	CurrentCredentialVersionID pgtype.Text
+}
+
+func (q *Queries) GetExecutionTargetWithSandboxConfig(ctx context.Context, arg GetExecutionTargetWithSandboxConfigParams) (GetExecutionTargetWithSandboxConfigRow, error) {
+	row := q.db.QueryRow(ctx, getExecutionTargetWithSandboxConfig, arg.TargetID, arg.TenantID)
+	var i GetExecutionTargetWithSandboxConfigRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.Name,
+		&i.Type,
+		&i.Visibility,
+		&i.SandboxDriver,
+		&i.SandboxHosting,
+		&i.ConfigurationRevision,
+		&i.CurrentCredentialVersionID,
+	)
+	return i, err
+}
+
 const getInstanceTargetMigration = `-- name: GetInstanceTargetMigration :one
 SELECT id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at FROM instance_target_migrations
 WHERE tenant_id = $1 AND id = $2
@@ -1050,6 +1147,28 @@ func (q *Queries) GetInstanceTargetMigration(ctx context.Context, arg GetInstanc
 		&i.UpdatedAt,
 		&i.CompletedAt,
 	)
+	return i, err
+}
+
+const getMultiCloudRolloutSettings = `-- name: GetMultiCloudRolloutSettings :one
+
+SELECT multi_cloud_v1_rollout, quarantined_drivers, transition_ledger_installed_at
+FROM platform_settings WHERE id = 'default'
+`
+
+type GetMultiCloudRolloutSettingsRow struct {
+	MultiCloudV1Rollout         string
+	QuarantinedDrivers          []byte
+	TransitionLedgerInstalledAt pgtype.Timestamptz
+}
+
+// =============================================================================
+// Rollout precheck counters (enable / downgrade 7-zero checks)
+// =============================================================================
+func (q *Queries) GetMultiCloudRolloutSettings(ctx context.Context) (GetMultiCloudRolloutSettingsRow, error) {
+	row := q.db.QueryRow(ctx, getMultiCloudRolloutSettings)
+	var i GetMultiCloudRolloutSettingsRow
+	err := row.Scan(&i.MultiCloudV1Rollout, &i.QuarantinedDrivers, &i.TransitionLedgerInstalledAt)
 	return i, err
 }
 
@@ -1268,6 +1387,86 @@ func (q *Queries) ListDeferredDeleteSnapshots(ctx context.Context, arg ListDefer
 	return items, nil
 }
 
+const listOpenTargetMigrations = `-- name: ListOpenTargetMigrations :many
+SELECT id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at FROM instance_target_migrations
+WHERE completed_at IS NULL
+  AND id > $1
+ORDER BY id ASC
+LIMIT $2
+`
+
+type ListOpenTargetMigrationsParams struct {
+	AfterID   string
+	PageLimit int32
+}
+
+// scope: platform 后台巡检扫描未终结跨目标迁移。
+func (q *Queries) ListOpenTargetMigrations(ctx context.Context, arg ListOpenTargetMigrationsParams) ([]InstanceTargetMigration, error) {
+	rows, err := q.db.Query(ctx, listOpenTargetMigrations, arg.AfterID, arg.PageLimit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InstanceTargetMigration{}
+	for rows.Next() {
+		var i InstanceTargetMigration
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.OriginalProjectID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.OperationID,
+			&i.SourceTargetID,
+			&i.SourceNodeID,
+			&i.SourceGeneration,
+			&i.SourcePriorState,
+			&i.DestinationTargetID,
+			&i.DestinationNodeID,
+			&i.DestinationGeneration,
+			&i.ActivationMode,
+			&i.RpoMode,
+			&i.Phase,
+			&i.RecoverySnapshotID,
+			&i.RecoveryPinned,
+			&i.CapturedFinalSnapshotID,
+			&i.CapturedFinalOperationID,
+			&i.SourceFreezeBootEpoch,
+			&i.SourceSealedVolumeDigest,
+			&i.SourceTempCaptureState,
+			&i.SourcePostCaptureStoppedAt,
+			&i.SourceCleanSnapshotID,
+			&i.SourceCleanProofValid,
+			&i.SourceK8sCrUid,
+			&i.CandidatePlacementID,
+			&i.CandidateNodeLeaseID,
+			&i.CandidateAttemptSeq,
+			&i.CandidateFenceSeq,
+			&i.CandidateRestoreSeq,
+			&i.VerifiedRestoreJobID,
+			&i.ParkCleanIneligible,
+			&i.ParkStartRestoreJobID,
+			&i.ParkStartBootMarker,
+			&i.ParkPreStopBootMarker,
+			&i.ParkPostStopBootMarker,
+			&i.LastNodeAttemptSeq,
+			&i.PendingFailedSnapshotCleanupIds,
+			&i.LastErrorCode,
+			&i.LastErrorMessage,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.CompletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPendingFailedSnapshotCleanups = `-- name: ListPendingFailedSnapshotCleanups :many
 SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified FROM snapshots
 WHERE status = 'failed'
@@ -1325,6 +1524,70 @@ func (q *Queries) ListPendingFailedSnapshotCleanups(ctx context.Context, arg Lis
 			&i.SourceTargetID,
 			&i.SourceDataGeneration,
 			&i.QuiescedCaptureVerified,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQuarantinedNodeLeasesForTarget = `-- name: ListQuarantinedNodeLeasesForTarget :many
+SELECT id, tenant_id, original_project_id, project_id, instance_id, migration_id, target_id, node_id, role, state, fence_seq, retired_inst_fence_seq, required_stop_inst_fence_seq, compute_released, ensure_run_op_id, delete_attempt_id, stop_attempt_id, legacy_cr_uid, expected_source_cr_uid, expected_volume_digest, cr_absent_verified, provision_barrier_drained, ensure_dispatched_at, secret_write_dispatched_at, secret_write_outcome, unconverged_secret_write_attempts, legacy_cr_env_clear_outcome, last_error, resolution_note, created_at, updated_at, finished_at FROM node_migration_leases
+WHERE tenant_id = $1 AND target_id = $2 AND finished_at IS NULL
+ORDER BY created_at ASC, id ASC
+`
+
+type ListQuarantinedNodeLeasesForTargetParams struct {
+	TenantID string
+	TargetID string
+}
+
+func (q *Queries) ListQuarantinedNodeLeasesForTarget(ctx context.Context, arg ListQuarantinedNodeLeasesForTargetParams) ([]NodeMigrationLease, error) {
+	rows, err := q.db.Query(ctx, listQuarantinedNodeLeasesForTarget, arg.TenantID, arg.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []NodeMigrationLease{}
+	for rows.Next() {
+		var i NodeMigrationLease
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.OriginalProjectID,
+			&i.ProjectID,
+			&i.InstanceID,
+			&i.MigrationID,
+			&i.TargetID,
+			&i.NodeID,
+			&i.Role,
+			&i.State,
+			&i.FenceSeq,
+			&i.RetiredInstFenceSeq,
+			&i.RequiredStopInstFenceSeq,
+			&i.ComputeReleased,
+			&i.EnsureRunOpID,
+			&i.DeleteAttemptID,
+			&i.StopAttemptID,
+			&i.LegacyCrUid,
+			&i.ExpectedSourceCrUid,
+			&i.ExpectedVolumeDigest,
+			&i.CrAbsentVerified,
+			&i.ProvisionBarrierDrained,
+			&i.EnsureDispatchedAt,
+			&i.SecretWriteDispatchedAt,
+			&i.SecretWriteOutcome,
+			&i.UnconvergedSecretWriteAttempts,
+			&i.LegacyCrEnvClearOutcome,
+			&i.LastError,
+			&i.ResolutionNote,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.FinishedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1535,6 +1798,51 @@ func (q *Queries) ListSandboxOrphanCleanupsForTarget(ctx context.Context, arg Li
 	return items, nil
 }
 
+const listTargetNodeMachineIDs = `-- name: ListTargetNodeMachineIDs :many
+SELECT id, linux_machine_id, storage_domain_id, migration_protocol_version
+FROM target_nodes
+WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant())
+  AND target_id = $2
+ORDER BY id ASC
+`
+
+type ListTargetNodeMachineIDsParams struct {
+	TenantID string
+	TargetID string
+}
+
+type ListTargetNodeMachineIDsRow struct {
+	ID                       string
+	LinuxMachineID           string
+	StorageDomainID          string
+	MigrationProtocolVersion int32
+}
+
+func (q *Queries) ListTargetNodeMachineIDs(ctx context.Context, arg ListTargetNodeMachineIDsParams) ([]ListTargetNodeMachineIDsRow, error) {
+	rows, err := q.db.Query(ctx, listTargetNodeMachineIDs, arg.TenantID, arg.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTargetNodeMachineIDsRow{}
+	for rows.Next() {
+		var i ListTargetNodeMachineIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LinuxMachineID,
+			&i.StorageDomainID,
+			&i.MigrationProtocolVersion,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargetSandboxCredentialVersions = `-- name: ListTargetSandboxCredentialVersions :many
 SELECT id, tenant_id, target_id, destination_fingerprint, account_scope_digest, destination_summary_json, source_credential_revision, previous_credential_revision, credential_enc, key_last4, created_at, retired_at FROM target_sandbox_credential_versions
 WHERE tenant_id = $1 AND target_id = $2
@@ -1568,6 +1876,59 @@ func (q *Queries) ListTargetSandboxCredentialVersions(ctx context.Context, arg L
 			&i.KeyLast4,
 			&i.CreatedAt,
 			&i.RetiredAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnreconciledTransitionsForTarget = `-- name: ListUnreconciledTransitionsForTarget :many
+SELECT id, tenant_id, original_project_id, instance_id, target_id, data_generation, data_class, destination_evidence_state, destination_snapshot_json, credential_revision, first_operation_id, first_phase_attempts, dispatched_at, last_possible_dispatch_at, dispatch_revision, reconciled_dispatch_revision, reconciled_at, reconcile_outcome, created_at, updated_at FROM instance_placement_transitions
+WHERE tenant_id = $1 AND target_id = $2
+  AND (reconciled_at IS NULL OR reconciled_dispatch_revision < dispatch_revision)
+ORDER BY created_at ASC, id ASC
+`
+
+type ListUnreconciledTransitionsForTargetParams struct {
+	TenantID string
+	TargetID string
+}
+
+func (q *Queries) ListUnreconciledTransitionsForTarget(ctx context.Context, arg ListUnreconciledTransitionsForTargetParams) ([]InstancePlacementTransition, error) {
+	rows, err := q.db.Query(ctx, listUnreconciledTransitionsForTarget, arg.TenantID, arg.TargetID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InstancePlacementTransition{}
+	for rows.Next() {
+		var i InstancePlacementTransition
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.OriginalProjectID,
+			&i.InstanceID,
+			&i.TargetID,
+			&i.DataGeneration,
+			&i.DataClass,
+			&i.DestinationEvidenceState,
+			&i.DestinationSnapshotJson,
+			&i.CredentialRevision,
+			&i.FirstOperationID,
+			&i.FirstPhaseAttempts,
+			&i.DispatchedAt,
+			&i.LastPossibleDispatchAt,
+			&i.DispatchRevision,
+			&i.ReconciledDispatchRevision,
+			&i.ReconciledAt,
+			&i.ReconcileOutcome,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1798,6 +2159,45 @@ func (q *Queries) LockInstanceAnyState(ctx context.Context, arg LockInstanceAnyS
 		&i.VerifiedCleanAt,
 		&i.VerifiedCleanBootMarker,
 		&i.VerifiedCleanOriginMigrationID,
+	)
+	return i, err
+}
+
+const lockInstancePlacementTransitionByID = `-- name: LockInstancePlacementTransitionByID :one
+SELECT id, tenant_id, original_project_id, instance_id, target_id, data_generation, data_class, destination_evidence_state, destination_snapshot_json, credential_revision, first_operation_id, first_phase_attempts, dispatched_at, last_possible_dispatch_at, dispatch_revision, reconciled_dispatch_revision, reconciled_at, reconcile_outcome, created_at, updated_at FROM instance_placement_transitions
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE
+`
+
+type LockInstancePlacementTransitionByIDParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) LockInstancePlacementTransitionByID(ctx context.Context, arg LockInstancePlacementTransitionByIDParams) (InstancePlacementTransition, error) {
+	row := q.db.QueryRow(ctx, lockInstancePlacementTransitionByID, arg.TenantID, arg.ID)
+	var i InstancePlacementTransition
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.OriginalProjectID,
+		&i.InstanceID,
+		&i.TargetID,
+		&i.DataGeneration,
+		&i.DataClass,
+		&i.DestinationEvidenceState,
+		&i.DestinationSnapshotJson,
+		&i.CredentialRevision,
+		&i.FirstOperationID,
+		&i.FirstPhaseAttempts,
+		&i.DispatchedAt,
+		&i.LastPossibleDispatchAt,
+		&i.DispatchRevision,
+		&i.ReconciledDispatchRevision,
+		&i.ReconciledAt,
+		&i.ReconcileOutcome,
+		&i.CreatedAt,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
@@ -2585,7 +2985,7 @@ func (q *Queries) LockSandboxPlacementsForInstance(ctx context.Context, arg Lock
 }
 
 const lockSchedulableTargetNode = `-- name: LockSchedulableTargetNode :one
-SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at FROM target_nodes
+SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at, migration_protocol_version, linux_machine_id, storage_domain_id FROM target_nodes
 WHERE (tenant_id = $1 OR tenant_id = app_pool_tenant())
   AND target_id = $2 AND id = $3
 FOR UPDATE
@@ -2633,6 +3033,9 @@ func (q *Queries) LockSchedulableTargetNode(ctx context.Context, arg LockSchedul
 		&i.External,
 		&i.DurableStopAck,
 		&i.DurableStopAckConnectedAt,
+		&i.MigrationProtocolVersion,
+		&i.LinuxMachineID,
+		&i.StorageDomainID,
 	)
 	return i, err
 }
@@ -3153,6 +3556,83 @@ func (q *Queries) UpdateMultiCloudRollout(ctx context.Context, rollout string) (
 	return i, err
 }
 
+const updateNodeMigrationLeaseState = `-- name: UpdateNodeMigrationLeaseState :one
+UPDATE node_migration_leases
+SET state = $1,
+    role = $2,
+    compute_released = $3,
+    expected_source_cr_uid = CASE WHEN $4::text <> '' THEN $4::text ELSE expected_source_cr_uid END,
+    expected_volume_digest = CASE WHEN $5::text <> '' THEN $5::text ELSE expected_volume_digest END,
+    last_error = $6,
+    finished_at = $7,
+    updated_at = now()
+WHERE tenant_id = $8
+  AND id = $9
+RETURNING id, tenant_id, original_project_id, project_id, instance_id, migration_id, target_id, node_id, role, state, fence_seq, retired_inst_fence_seq, required_stop_inst_fence_seq, compute_released, ensure_run_op_id, delete_attempt_id, stop_attempt_id, legacy_cr_uid, expected_source_cr_uid, expected_volume_digest, cr_absent_verified, provision_barrier_drained, ensure_dispatched_at, secret_write_dispatched_at, secret_write_outcome, unconverged_secret_write_attempts, legacy_cr_env_clear_outcome, last_error, resolution_note, created_at, updated_at, finished_at
+`
+
+type UpdateNodeMigrationLeaseStateParams struct {
+	State                string
+	Role                 string
+	ComputeReleased      bool
+	ExpectedSourceCrUid  string
+	ExpectedVolumeDigest string
+	LastError            string
+	FinishedAt           pgtype.Timestamptz
+	TenantID             string
+	ID                   string
+}
+
+func (q *Queries) UpdateNodeMigrationLeaseState(ctx context.Context, arg UpdateNodeMigrationLeaseStateParams) (NodeMigrationLease, error) {
+	row := q.db.QueryRow(ctx, updateNodeMigrationLeaseState,
+		arg.State,
+		arg.Role,
+		arg.ComputeReleased,
+		arg.ExpectedSourceCrUid,
+		arg.ExpectedVolumeDigest,
+		arg.LastError,
+		arg.FinishedAt,
+		arg.TenantID,
+		arg.ID,
+	)
+	var i NodeMigrationLease
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.OriginalProjectID,
+		&i.ProjectID,
+		&i.InstanceID,
+		&i.MigrationID,
+		&i.TargetID,
+		&i.NodeID,
+		&i.Role,
+		&i.State,
+		&i.FenceSeq,
+		&i.RetiredInstFenceSeq,
+		&i.RequiredStopInstFenceSeq,
+		&i.ComputeReleased,
+		&i.EnsureRunOpID,
+		&i.DeleteAttemptID,
+		&i.StopAttemptID,
+		&i.LegacyCrUid,
+		&i.ExpectedSourceCrUid,
+		&i.ExpectedVolumeDigest,
+		&i.CrAbsentVerified,
+		&i.ProvisionBarrierDrained,
+		&i.EnsureDispatchedAt,
+		&i.SecretWriteDispatchedAt,
+		&i.SecretWriteOutcome,
+		&i.UnconvergedSecretWriteAttempts,
+		&i.LegacyCrEnvClearOutcome,
+		&i.LastError,
+		&i.ResolutionNote,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const updateQuarantinedSandboxDrivers = `-- name: UpdateQuarantinedSandboxDrivers :one
 UPDATE platform_settings
 SET quarantined_drivers = $1, updated_at = now()
@@ -3171,4 +3651,31 @@ func (q *Queries) UpdateQuarantinedSandboxDrivers(ctx context.Context, quarantin
 	var i UpdateQuarantinedSandboxDriversRow
 	err := row.Scan(&i.MultiCloudV1Rollout, &i.QuarantinedDrivers, &i.TransitionLedgerInstalledAt)
 	return i, err
+}
+
+const updateTargetNodeMigrationIdentity = `-- name: UpdateTargetNodeMigrationIdentity :exec
+UPDATE target_nodes
+SET migration_protocol_version = $1,
+    linux_machine_id = $2,
+    storage_domain_id = $3,
+    updated_at = now()
+WHERE id = $4
+`
+
+type UpdateTargetNodeMigrationIdentityParams struct {
+	MigrationProtocolVersion int32
+	LinuxMachineID           string
+	StorageDomainID          string
+	ID                       string
+}
+
+// scope: identity NodeService Hello 上报节点迁移协议版本、物理机标识与存储域。
+func (q *Queries) UpdateTargetNodeMigrationIdentity(ctx context.Context, arg UpdateTargetNodeMigrationIdentityParams) error {
+	_, err := q.db.Exec(ctx, updateTargetNodeMigrationIdentity,
+		arg.MigrationProtocolVersion,
+		arg.LinuxMachineID,
+		arg.StorageDomainID,
+		arg.ID,
+	)
+	return err
 }

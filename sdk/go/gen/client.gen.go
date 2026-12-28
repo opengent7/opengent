@@ -2136,6 +2136,75 @@ func (e DesktopReleasePlatform) Valid() bool {
 	}
 }
 
+// Defines values for DestroyTargetReclaimablePlacementRequestReclaimKind.
+const (
+	DestroyTargetReclaimablePlacementRequestReclaimKindActivePlacementStorageLost     DestroyTargetReclaimablePlacementRequestReclaimKind = "active_placement_storage_lost"
+	DestroyTargetReclaimablePlacementRequestReclaimKindByocVm                         DestroyTargetReclaimablePlacementRequestReclaimKind = "byoc_vm"
+	DestroyTargetReclaimablePlacementRequestReclaimKindCredentialScopeDriftedResource DestroyTargetReclaimablePlacementRequestReclaimKind = "credential_scope_drifted_resource"
+	DestroyTargetReclaimablePlacementRequestReclaimKindD079ManualRecoveryVolumes      DestroyTargetReclaimablePlacementRequestReclaimKind = "d079_manual_recovery_volumes"
+	DestroyTargetReclaimablePlacementRequestReclaimKindDestinationDriftedResource     DestroyTargetReclaimablePlacementRequestReclaimKind = "destination_drifted_resource"
+	DestroyTargetReclaimablePlacementRequestReclaimKindHistoricalMismatchedResidual   DestroyTargetReclaimablePlacementRequestReclaimKind = "historical_mismatched_residual"
+	DestroyTargetReclaimablePlacementRequestReclaimKindOrphanCleanup                  DestroyTargetReclaimablePlacementRequestReclaimKind = "orphan_cleanup"
+	DestroyTargetReclaimablePlacementRequestReclaimKindOrphanTransition               DestroyTargetReclaimablePlacementRequestReclaimKind = "orphan_transition"
+	DestroyTargetReclaimablePlacementRequestReclaimKindPurgedResidualResource         DestroyTargetReclaimablePlacementRequestReclaimKind = "purged_residual_resource"
+	DestroyTargetReclaimablePlacementRequestReclaimKindQuarantinedNodeLease           DestroyTargetReclaimablePlacementRequestReclaimKind = "quarantined_node_lease"
+	DestroyTargetReclaimablePlacementRequestReclaimKindRetainedSandboxVolumes         DestroyTargetReclaimablePlacementRequestReclaimKind = "retained_sandbox_volumes"
+)
+
+// Valid indicates whether the value is a known member of the DestroyTargetReclaimablePlacementRequestReclaimKind enum.
+func (e DestroyTargetReclaimablePlacementRequestReclaimKind) Valid() bool {
+	switch e {
+	case DestroyTargetReclaimablePlacementRequestReclaimKindActivePlacementStorageLost:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindByocVm:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindCredentialScopeDriftedResource:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindD079ManualRecoveryVolumes:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindDestinationDriftedResource:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindHistoricalMismatchedResidual:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindOrphanCleanup:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindOrphanTransition:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindPurgedResidualResource:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindQuarantinedNodeLease:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindRetainedSandboxVolumes:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DestroyTargetReclaimablePlacementRequestResourceKind.
+const (
+	DestroyTargetReclaimablePlacementRequestResourceKindNodeMigrationLease DestroyTargetReclaimablePlacementRequestResourceKind = "node_migration_lease"
+	DestroyTargetReclaimablePlacementRequestResourceKindOrphanCleanup      DestroyTargetReclaimablePlacementRequestResourceKind = "orphan_cleanup"
+	DestroyTargetReclaimablePlacementRequestResourceKindPlacement          DestroyTargetReclaimablePlacementRequestResourceKind = "placement"
+	DestroyTargetReclaimablePlacementRequestResourceKindTransition         DestroyTargetReclaimablePlacementRequestResourceKind = "transition"
+)
+
+// Valid indicates whether the value is a known member of the DestroyTargetReclaimablePlacementRequestResourceKind enum.
+func (e DestroyTargetReclaimablePlacementRequestResourceKind) Valid() bool {
+	switch e {
+	case DestroyTargetReclaimablePlacementRequestResourceKindNodeMigrationLease:
+		return true
+	case DestroyTargetReclaimablePlacementRequestResourceKindOrphanCleanup:
+		return true
+	case DestroyTargetReclaimablePlacementRequestResourceKindPlacement:
+		return true
+	case DestroyTargetReclaimablePlacementRequestResourceKindTransition:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DetectModelGatewayProtocolsRequestAuthHeader.
 const (
 	DetectModelGatewayProtocolsRequestAuthHeaderApiKey      DetectModelGatewayProtocolsRequestAuthHeader = "api-key"
@@ -4356,6 +4425,63 @@ func (e McpStdioInstallType) Valid() bool {
 	case Npm:
 		return true
 	case Pypi:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MigrateInstanceTargetRequestActivationMode.
+const (
+	MigrateInstanceTargetRequestActivationModeOfflinePark MigrateInstanceTargetRequestActivationMode = "offline_park"
+	MigrateInstanceTargetRequestActivationModeOnline      MigrateInstanceTargetRequestActivationMode = "online"
+)
+
+// Valid indicates whether the value is a known member of the MigrateInstanceTargetRequestActivationMode enum.
+func (e MigrateInstanceTargetRequestActivationMode) Valid() bool {
+	switch e {
+	case MigrateInstanceTargetRequestActivationModeOfflinePark:
+		return true
+	case MigrateInstanceTargetRequestActivationModeOnline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MigrateInstanceTargetResponseActivationMode.
+const (
+	MigrateInstanceTargetResponseActivationModeOfflinePark MigrateInstanceTargetResponseActivationMode = "offline_park"
+	MigrateInstanceTargetResponseActivationModeOnline      MigrateInstanceTargetResponseActivationMode = "online"
+)
+
+// Valid indicates whether the value is a known member of the MigrateInstanceTargetResponseActivationMode enum.
+func (e MigrateInstanceTargetResponseActivationMode) Valid() bool {
+	switch e {
+	case MigrateInstanceTargetResponseActivationModeOfflinePark:
+		return true
+	case MigrateInstanceTargetResponseActivationModeOnline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MigrateInstanceTargetResponseRpoMode.
+const (
+	ExplicitSnapshot      MigrateInstanceTargetResponseRpoMode = "explicit_snapshot"
+	FreshCapture          MigrateInstanceTargetResponseRpoMode = "fresh_capture"
+	VerifiedExistingClean MigrateInstanceTargetResponseRpoMode = "verified_existing_clean"
+)
+
+// Valid indicates whether the value is a known member of the MigrateInstanceTargetResponseRpoMode enum.
+func (e MigrateInstanceTargetResponseRpoMode) Valid() bool {
+	switch e {
+	case ExplicitSnapshot:
+		return true
+	case FreshCapture:
+		return true
+	case VerifiedExistingClean:
 		return true
 	default:
 		return false
@@ -7464,6 +7590,30 @@ func (e ModelVirtualKeyPolicyIssuers) Valid() bool {
 	}
 }
 
+// Defines values for MultiCloudRolloutStatusRollout.
+const (
+	MultiCloudRolloutStatusRolloutDisabled  MultiCloudRolloutStatusRollout = "disabled"
+	MultiCloudRolloutStatusRolloutDraining  MultiCloudRolloutStatusRollout = "draining"
+	MultiCloudRolloutStatusRolloutEnabled   MultiCloudRolloutStatusRollout = "enabled"
+	MultiCloudRolloutStatusRolloutUpgrading MultiCloudRolloutStatusRollout = "upgrading"
+)
+
+// Valid indicates whether the value is a known member of the MultiCloudRolloutStatusRollout enum.
+func (e MultiCloudRolloutStatusRollout) Valid() bool {
+	switch e {
+	case MultiCloudRolloutStatusRolloutDisabled:
+		return true
+	case MultiCloudRolloutStatusRolloutDraining:
+		return true
+	case MultiCloudRolloutStatusRolloutEnabled:
+		return true
+	case MultiCloudRolloutStatusRolloutUpgrading:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NativeAuthorizationRequestCodeChallengeMethod.
 const (
 	S256 NativeAuthorizationRequestCodeChallengeMethod = "S256"
@@ -8268,6 +8418,75 @@ func (e PublishCustomImageRequestRollout) Valid() bool {
 	case PublishCustomImageRequestRolloutOnNextStart:
 		return true
 	case PublishCustomImageRequestRolloutWhenIdle:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReclaimablePlacementItemReclaimKind.
+const (
+	ReclaimablePlacementItemReclaimKindActivePlacementStorageLost     ReclaimablePlacementItemReclaimKind = "active_placement_storage_lost"
+	ReclaimablePlacementItemReclaimKindByocVm                         ReclaimablePlacementItemReclaimKind = "byoc_vm"
+	ReclaimablePlacementItemReclaimKindCredentialScopeDriftedResource ReclaimablePlacementItemReclaimKind = "credential_scope_drifted_resource"
+	ReclaimablePlacementItemReclaimKindD079ManualRecoveryVolumes      ReclaimablePlacementItemReclaimKind = "d079_manual_recovery_volumes"
+	ReclaimablePlacementItemReclaimKindDestinationDriftedResource     ReclaimablePlacementItemReclaimKind = "destination_drifted_resource"
+	ReclaimablePlacementItemReclaimKindHistoricalMismatchedResidual   ReclaimablePlacementItemReclaimKind = "historical_mismatched_residual"
+	ReclaimablePlacementItemReclaimKindOrphanCleanup                  ReclaimablePlacementItemReclaimKind = "orphan_cleanup"
+	ReclaimablePlacementItemReclaimKindOrphanTransition               ReclaimablePlacementItemReclaimKind = "orphan_transition"
+	ReclaimablePlacementItemReclaimKindPurgedResidualResource         ReclaimablePlacementItemReclaimKind = "purged_residual_resource"
+	ReclaimablePlacementItemReclaimKindQuarantinedNodeLease           ReclaimablePlacementItemReclaimKind = "quarantined_node_lease"
+	ReclaimablePlacementItemReclaimKindRetainedSandboxVolumes         ReclaimablePlacementItemReclaimKind = "retained_sandbox_volumes"
+)
+
+// Valid indicates whether the value is a known member of the ReclaimablePlacementItemReclaimKind enum.
+func (e ReclaimablePlacementItemReclaimKind) Valid() bool {
+	switch e {
+	case ReclaimablePlacementItemReclaimKindActivePlacementStorageLost:
+		return true
+	case ReclaimablePlacementItemReclaimKindByocVm:
+		return true
+	case ReclaimablePlacementItemReclaimKindCredentialScopeDriftedResource:
+		return true
+	case ReclaimablePlacementItemReclaimKindD079ManualRecoveryVolumes:
+		return true
+	case ReclaimablePlacementItemReclaimKindDestinationDriftedResource:
+		return true
+	case ReclaimablePlacementItemReclaimKindHistoricalMismatchedResidual:
+		return true
+	case ReclaimablePlacementItemReclaimKindOrphanCleanup:
+		return true
+	case ReclaimablePlacementItemReclaimKindOrphanTransition:
+		return true
+	case ReclaimablePlacementItemReclaimKindPurgedResidualResource:
+		return true
+	case ReclaimablePlacementItemReclaimKindQuarantinedNodeLease:
+		return true
+	case ReclaimablePlacementItemReclaimKindRetainedSandboxVolumes:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReclaimablePlacementItemResourceKind.
+const (
+	ReclaimablePlacementItemResourceKindNodeMigrationLease ReclaimablePlacementItemResourceKind = "node_migration_lease"
+	ReclaimablePlacementItemResourceKindOrphanCleanup      ReclaimablePlacementItemResourceKind = "orphan_cleanup"
+	ReclaimablePlacementItemResourceKindPlacement          ReclaimablePlacementItemResourceKind = "placement"
+	ReclaimablePlacementItemResourceKindTransition         ReclaimablePlacementItemResourceKind = "transition"
+)
+
+// Valid indicates whether the value is a known member of the ReclaimablePlacementItemResourceKind enum.
+func (e ReclaimablePlacementItemResourceKind) Valid() bool {
+	switch e {
+	case ReclaimablePlacementItemResourceKindNodeMigrationLease:
+		return true
+	case ReclaimablePlacementItemResourceKindOrphanCleanup:
+		return true
+	case ReclaimablePlacementItemResourceKindPlacement:
+		return true
+	case ReclaimablePlacementItemResourceKindTransition:
 		return true
 	default:
 		return false
@@ -11520,6 +11739,30 @@ func (e UpdateModelRouteGroupRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateMultiCloudRolloutRequestRollout.
+const (
+	UpdateMultiCloudRolloutRequestRolloutDisabled  UpdateMultiCloudRolloutRequestRollout = "disabled"
+	UpdateMultiCloudRolloutRequestRolloutDraining  UpdateMultiCloudRolloutRequestRollout = "draining"
+	UpdateMultiCloudRolloutRequestRolloutEnabled   UpdateMultiCloudRolloutRequestRollout = "enabled"
+	UpdateMultiCloudRolloutRequestRolloutUpgrading UpdateMultiCloudRolloutRequestRollout = "upgrading"
+)
+
+// Valid indicates whether the value is a known member of the UpdateMultiCloudRolloutRequestRollout enum.
+func (e UpdateMultiCloudRolloutRequestRollout) Valid() bool {
+	switch e {
+	case UpdateMultiCloudRolloutRequestRolloutDisabled:
+		return true
+	case UpdateMultiCloudRolloutRequestRolloutDraining:
+		return true
+	case UpdateMultiCloudRolloutRequestRolloutEnabled:
+		return true
+	case UpdateMultiCloudRolloutRequestRolloutUpgrading:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateProjectMemberRequestRole.
 const (
 	UpdateProjectMemberRequestRoleProjectAdmin  UpdateProjectMemberRequestRole = "project_admin"
@@ -13876,6 +14119,14 @@ type ClaimEvalTrialRequest struct {
 	TaskRecipe *EvalVerifyRecipe `json:"task_recipe,omitempty"`
 }
 
+// ClearMultiCloudFreshCreateGrantRequest defines model for ClearMultiCloudFreshCreateGrantRequest.
+type ClearMultiCloudFreshCreateGrantRequest struct {
+	ExpectedGeneration int    `json:"expected_generation"`
+	InstanceId         string `json:"instance_id"`
+	Reason             string `json:"reason"`
+	TenantId           string `json:"tenant_id"`
+}
+
 // ClusterInfo K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
 type ClusterInfo struct {
 	// NodeCount 集群总节点数（含因上限未列入 nodes 的节点）。
@@ -15265,6 +15516,22 @@ type DesktopReleaseList struct {
 	Items         []DesktopRelease `json:"items"`
 	NextPageToken *string          `json:"next_page_token,omitempty"`
 }
+
+// DestroyTargetReclaimablePlacementRequest defines model for DestroyTargetReclaimablePlacementRequest.
+type DestroyTargetReclaimablePlacementRequest struct {
+	ExpectedDispatchRevision *int64                                               `json:"expected_dispatch_revision,omitempty"`
+	Reason                   *string                                              `json:"reason,omitempty"`
+	ReclaimKind              DestroyTargetReclaimablePlacementRequestReclaimKind  `json:"reclaim_kind"`
+	ResourceKind             DestroyTargetReclaimablePlacementRequestResourceKind `json:"resource_kind"`
+	VerificationConclusion   *string                                              `json:"verification_conclusion,omitempty"`
+	VerificationNote         *string                                              `json:"verification_note,omitempty"`
+}
+
+// DestroyTargetReclaimablePlacementRequestReclaimKind defines model for DestroyTargetReclaimablePlacementRequest.ReclaimKind.
+type DestroyTargetReclaimablePlacementRequestReclaimKind string
+
+// DestroyTargetReclaimablePlacementRequestResourceKind defines model for DestroyTargetReclaimablePlacementRequest.ResourceKind.
+type DestroyTargetReclaimablePlacementRequestResourceKind string
 
 // DetectModelGatewayProtocolsRequest 探测上游支持的协议（可选对已选模型逐个探测，D-124a）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。
 type DetectModelGatewayProtocolsRequest struct {
@@ -17732,6 +17999,35 @@ type MemberQuota struct {
 	Override QuotaLimits `json:"override"`
 	Usage    QuotaUsage  `json:"usage"`
 }
+
+// MigrateInstanceTargetRequest defines model for MigrateInstanceTargetRequest.
+type MigrateInstanceTargetRequest struct {
+	ActivationMode           *MigrateInstanceTargetRequestActivationMode `json:"activation_mode,omitempty"`
+	AllowPointInTimeSnapshot *bool                                       `json:"allow_point_in_time_snapshot,omitempty"`
+	DestinationTargetId      string                                      `json:"destination_target_id"`
+	SourceSnapshotId         *string                                     `json:"source_snapshot_id,omitempty"`
+}
+
+// MigrateInstanceTargetRequestActivationMode defines model for MigrateInstanceTargetRequest.ActivationMode.
+type MigrateInstanceTargetRequestActivationMode string
+
+// MigrateInstanceTargetResponse defines model for MigrateInstanceTargetResponse.
+type MigrateInstanceTargetResponse struct {
+	ActivationMode      MigrateInstanceTargetResponseActivationMode `json:"activation_mode"`
+	DestinationTargetId string                                      `json:"destination_target_id"`
+	InstanceId          string                                      `json:"instance_id"`
+	MigrationId         string                                      `json:"migration_id"`
+	OperationId         string                                      `json:"operation_id"`
+	Phase               string                                      `json:"phase"`
+	RpoMode             MigrateInstanceTargetResponseRpoMode        `json:"rpo_mode"`
+	SourceTargetId      string                                      `json:"source_target_id"`
+}
+
+// MigrateInstanceTargetResponseActivationMode defines model for MigrateInstanceTargetResponse.ActivationMode.
+type MigrateInstanceTargetResponseActivationMode string
+
+// MigrateInstanceTargetResponseRpoMode defines model for MigrateInstanceTargetResponse.RpoMode.
+type MigrateInstanceTargetResponseRpoMode string
 
 // ModelCatalogEntry defines model for ModelCatalogEntry.
 type ModelCatalogEntry struct {
@@ -20348,6 +20644,30 @@ type ModelVirtualKeyPolicy struct {
 // ModelVirtualKeyPolicyIssuers 租户策略 `model_virtual_key_issuers`（租户默认的签发人范围，项目可以覆盖）
 type ModelVirtualKeyPolicyIssuers string
 
+// MultiCloudRolloutBlockers defines model for MultiCloudRolloutBlockers.
+type MultiCloudRolloutBlockers struct {
+	OpenBoundOrRevokedNTokens int64 `json:"open_bound_or_revoked_n_tokens"`
+	OpenIntents               int64 `json:"open_intents"`
+	OpenMigrations            int64 `json:"open_migrations"`
+	OpenNodeLeases            int64 `json:"open_node_leases"`
+	OpenOrphanCleanups        int64 `json:"open_orphan_cleanups"`
+	OpenPlacements            int64 `json:"open_placements"`
+	OpenUnboundN1Tokens       int64 `json:"open_unbound_n1_tokens"`
+	PendingSnapshotCleanups   int64 `json:"pending_snapshot_cleanups"`
+	UnreconciledTransitions   int64 `json:"unreconciled_transitions"`
+}
+
+// MultiCloudRolloutStatus defines model for MultiCloudRolloutStatus.
+type MultiCloudRolloutStatus struct {
+	Blockers                    MultiCloudRolloutBlockers      `json:"blockers"`
+	QuarantinedDrivers          []string                       `json:"quarantined_drivers"`
+	Rollout                     MultiCloudRolloutStatusRollout `json:"rollout"`
+	TransitionLedgerInstalledAt time.Time                      `json:"transition_ledger_installed_at"`
+}
+
+// MultiCloudRolloutStatusRollout defines model for MultiCloudRolloutStatus.Rollout.
+type MultiCloudRolloutStatusRollout string
+
 // MyProviderConfigsResponse defines model for MyProviderConfigsResponse.
 type MyProviderConfigsResponse struct {
 	AllProvidersDisabled bool `json:"all_providers_disabled"`
@@ -21423,6 +21743,32 @@ type RebuildInstanceRequest struct {
 	TargetId *string `json:"target_id,omitempty"`
 }
 
+// ReclaimablePlacementItem defines model for ReclaimablePlacementItem.
+type ReclaimablePlacementItem struct {
+	CreatedAt         time.Time                            `json:"created_at"`
+	DataGeneration    int                                  `json:"data_generation"`
+	DispatchRevision  *int64                               `json:"dispatch_revision,omitempty"`
+	InstanceId        string                               `json:"instance_id"`
+	OriginalProjectId string                               `json:"original_project_id"`
+	ProviderHandle    *string                              `json:"provider_handle,omitempty"`
+	ReclaimKind       ReclaimablePlacementItemReclaimKind  `json:"reclaim_kind"`
+	ResourceId        string                               `json:"resource_id"`
+	ResourceKind      ReclaimablePlacementItemResourceKind `json:"resource_kind"`
+	State             string                               `json:"state"`
+	TargetId          string                               `json:"target_id"`
+}
+
+// ReclaimablePlacementItemReclaimKind defines model for ReclaimablePlacementItem.ReclaimKind.
+type ReclaimablePlacementItemReclaimKind string
+
+// ReclaimablePlacementItemResourceKind defines model for ReclaimablePlacementItem.ResourceKind.
+type ReclaimablePlacementItemResourceKind string
+
+// ReclaimablePlacementList defines model for ReclaimablePlacementList.
+type ReclaimablePlacementList struct {
+	Items []ReclaimablePlacementItem `json:"items"`
+}
+
 // ReconcileAutoGroupsResponse defines model for ReconcileAutoGroupsResponse.
 type ReconcileAutoGroupsResponse struct {
 	Created         int32 `json:"created"`
@@ -21616,6 +21962,15 @@ type ResetModelRouteGroupCooldownResponse struct {
 	ResetAt           time.Time `json:"reset_at"`
 	RevisionId        string    `json:"revision_id"`
 	RouteGroupId      string    `json:"route_group_id"`
+}
+
+// ResolveMultiCloudTransitionRequest defines model for ResolveMultiCloudTransitionRequest.
+type ResolveMultiCloudTransitionRequest struct {
+	ExpectedDispatchRevision int64  `json:"expected_dispatch_revision"`
+	TenantId                 string `json:"tenant_id"`
+	TransitionId             string `json:"transition_id"`
+	VerificationConclusion   string `json:"verification_conclusion"`
+	VerificationNote         string `json:"verification_note"`
 }
 
 // RestoreInstanceRequest defines model for RestoreInstanceRequest.
@@ -24572,6 +24927,16 @@ type UpdateModelVirtualKeyRequest struct {
 	RouteGroupIds  *[]string `json:"route_group_ids,omitempty"`
 }
 
+// UpdateMultiCloudRolloutRequest defines model for UpdateMultiCloudRolloutRequest.
+type UpdateMultiCloudRolloutRequest struct {
+	QuarantinedDrivers *[]string                              `json:"quarantined_drivers,omitempty"`
+	Reason             *string                                `json:"reason,omitempty"`
+	Rollout            *UpdateMultiCloudRolloutRequestRollout `json:"rollout,omitempty"`
+}
+
+// UpdateMultiCloudRolloutRequestRollout defines model for UpdateMultiCloudRolloutRequest.Rollout.
+type UpdateMultiCloudRolloutRequestRollout string
+
 // UpdatePlatformProviderPolicyRequest 支持局部更新；省略的字段保持当前值。
 type UpdatePlatformProviderPolicyRequest struct {
 	AllowPersonalProviderLogin  *bool                 `json:"allow_personal_provider_login,omitempty"`
@@ -26326,6 +26691,15 @@ type CreateMcpConnectionParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// MigrateInstanceTargetParams defines parameters for MigrateInstanceTarget.
+type MigrateInstanceTargetParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // OpenInstanceIdeParams defines parameters for OpenInstanceIde.
 type OpenInstanceIdeParams struct {
 	// XOpenGentClientVersion 调用方的 T3 Code 版本，供当前实例实际运行的 Runtime 校验最低版本。兼容旧客户端省略。
@@ -27815,6 +28189,24 @@ type SetModelGatewayPluginTenantDefaultParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateMultiCloudRolloutParams defines parameters for UpdateMultiCloudRollout.
+type UpdateMultiCloudRolloutParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ClearMultiCloudFreshCreateGrantParams defines parameters for ClearMultiCloudFreshCreateGrant.
+type ClearMultiCloudFreshCreateGrantParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ResolveMultiCloudTransitionParams defines parameters for ResolveMultiCloudTransition.
+type ResolveMultiCloudTransitionParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // GetPlatformOverviewParams defines parameters for GetPlatformOverview.
 type GetPlatformOverviewParams struct {
 	// Days 每日运行趋势统计的最近自然日数（含今天，按 `tz` 划分）
@@ -28682,6 +29074,21 @@ type UncordonNodeParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListTargetReclaimablePlacementsParams defines parameters for ListTargetReclaimablePlacements.
+type ListTargetReclaimablePlacementsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DestroyTargetReclaimablePlacementParams defines parameters for DestroyTargetReclaimablePlacement.
+type DestroyTargetReclaimablePlacementParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // CreateRegistrationTokenParams defines parameters for CreateRegistrationToken.
 type CreateRegistrationTokenParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
@@ -29448,6 +29855,9 @@ type KeepInstanceAwakeJSONRequestBody = KeepAwakeRequest
 // CreateMcpConnectionJSONRequestBody defines body for CreateMcpConnection for application/json ContentType.
 type CreateMcpConnectionJSONRequestBody = CreateMcpConnectionRequest
 
+// MigrateInstanceTargetJSONRequestBody defines body for MigrateInstanceTarget for application/json ContentType.
+type MigrateInstanceTargetJSONRequestBody = MigrateInstanceTargetRequest
+
 // RebuildInstanceJSONRequestBody defines body for RebuildInstance for application/json ContentType.
 type RebuildInstanceJSONRequestBody = RebuildInstanceRequest
 
@@ -29643,6 +30053,15 @@ type SetModelGatewayPluginDedicatedManagementJSONRequestBody = ModelGatewayPlugi
 // SetModelGatewayPluginTenantDefaultJSONRequestBody defines body for SetModelGatewayPluginTenantDefault for application/json ContentType.
 type SetModelGatewayPluginTenantDefaultJSONRequestBody = ModelGatewayPluginTenantDefaultRequest
 
+// UpdateMultiCloudRolloutJSONRequestBody defines body for UpdateMultiCloudRollout for application/json ContentType.
+type UpdateMultiCloudRolloutJSONRequestBody = UpdateMultiCloudRolloutRequest
+
+// ClearMultiCloudFreshCreateGrantJSONRequestBody defines body for ClearMultiCloudFreshCreateGrant for application/json ContentType.
+type ClearMultiCloudFreshCreateGrantJSONRequestBody = ClearMultiCloudFreshCreateGrantRequest
+
+// ResolveMultiCloudTransitionJSONRequestBody defines body for ResolveMultiCloudTransition for application/json ContentType.
+type ResolveMultiCloudTransitionJSONRequestBody = ResolveMultiCloudTransitionRequest
+
 // UpdatePlatformProviderPolicyJSONRequestBody defines body for UpdatePlatformProviderPolicy for application/json ContentType.
 type UpdatePlatformProviderPolicyJSONRequestBody = UpdatePlatformProviderPolicyRequest
 
@@ -29782,6 +30201,9 @@ type UpdateTargetJSONRequestBody = UpdateTargetRequest
 
 // SetTargetK8sCredentialJSONRequestBody defines body for SetTargetK8sCredential for application/json ContentType.
 type SetTargetK8sCredentialJSONRequestBody = K8sCredentialInput
+
+// DestroyTargetReclaimablePlacementJSONRequestBody defines body for DestroyTargetReclaimablePlacement for application/json ContentType.
+type DestroyTargetReclaimablePlacementJSONRequestBody = DestroyTargetReclaimablePlacementRequest
 
 // SetTargetSandboxCredentialJSONRequestBody defines body for SetTargetSandboxCredential for application/json ContentType.
 type SetTargetSandboxCredentialJSONRequestBody = SandboxCredentialInput
@@ -39572,6 +39994,46 @@ func (c *Client) CreateMcpConnection(ctx context.Context, instance InstancePath,
 	return c.Client.Do(req)
 }
 
+// MigrateInstanceTargetWithBody 跨执行目标迁移实例
+//
+// 在 `multi_cloud_v1_rollout=enabled` 时将实例从当前执行目标迁移到另一可用执行目标（无数据丢失或按显式快照迁移）。
+// Track 2B 目标不可作为迁移目的地；跨节点迁移需满足物理主机不交集证明。
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /instances/{instance}:migrate-target (the `MigrateInstanceTarget` operationId).
+func (c *Client) MigrateInstanceTargetWithBody(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMigrateInstanceTargetRequestWithBody(c.Server, instance, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// MigrateInstanceTarget 跨执行目标迁移实例
+//
+// 在 `multi_cloud_v1_rollout=enabled` 时将实例从当前执行目标迁移到另一可用执行目标（无数据丢失或按显式快照迁移）。
+// Track 2B 目标不可作为迁移目的地；跨节点迁移需满足物理主机不交集证明。
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /instances/{instance}:migrate-target (the `MigrateInstanceTarget` operationId).
+func (c *Client) MigrateInstanceTarget(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, body MigrateInstanceTargetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewMigrateInstanceTargetRequest(c.Server, instance, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // OpenInstanceIde 在浏览器中打开 IDE
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
@@ -44632,6 +45094,137 @@ func (c *Client) SetModelGatewayPluginTenantDefault(ctx context.Context, plugin 
 	return c.Client.Do(req)
 }
 
+// GetMultiCloudRollout 查看多云扩展灰度与熔断状态
+//
+// 超级管理员。返回 `multi_cloud_v1_rollout` 状态、熔断驱动列表及升降级阻断项计数。.
+//
+// Corresponds with GET /platform/multi-cloud-rollout (the `GetMultiCloudRollout` operationId).
+func (c *Client) GetMultiCloudRollout(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetMultiCloudRolloutRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateMultiCloudRolloutWithBody 更新多云扩展灰度状态或熔断驱动列表
+//
+// 超级管理员（需登录会话）。在 `platform_settings` 排他锁内执行状态机校验、门禁计数核查或更新熔断驱动名单并记审计。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with PUT /platform/multi-cloud-rollout (the `UpdateMultiCloudRollout` operationId).
+func (c *Client) UpdateMultiCloudRolloutWithBody(ctx context.Context, params *UpdateMultiCloudRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateMultiCloudRolloutRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// UpdateMultiCloudRollout 更新多云扩展灰度状态或熔断驱动列表
+//
+// 超级管理员（需登录会话）。在 `platform_settings` 排他锁内执行状态机校验、门禁计数核查或更新熔断驱动名单并记审计。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with PUT /platform/multi-cloud-rollout (the `UpdateMultiCloudRollout` operationId).
+func (c *Client) UpdateMultiCloudRollout(ctx context.Context, params *UpdateMultiCloudRolloutParams, body UpdateMultiCloudRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewUpdateMultiCloudRolloutRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ClearMultiCloudFreshCreateGrantWithBody 撤销实例一次性新建数据世代授权
+//
+// 超级管理员（需登录会话）。仅清零 `fresh_create_allowed_generation`，保留 `reconciled_awaiting_fresh_generation` 锚点并记审计。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /platform/multi-cloud-rollout/clear-fresh-create-grant (the `ClearMultiCloudFreshCreateGrant` operationId).
+func (c *Client) ClearMultiCloudFreshCreateGrantWithBody(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClearMultiCloudFreshCreateGrantRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ClearMultiCloudFreshCreateGrant 撤销实例一次性新建数据世代授权
+//
+// 超级管理员（需登录会话）。仅清零 `fresh_create_allowed_generation`，保留 `reconciled_awaiting_fresh_generation` 锚点并记审计。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /platform/multi-cloud-rollout/clear-fresh-create-grant (the `ClearMultiCloudFreshCreateGrant` operationId).
+func (c *Client) ClearMultiCloudFreshCreateGrant(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, body ClearMultiCloudFreshCreateGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewClearMultiCloudFreshCreateGrantRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResolveMultiCloudTransitionWithBody 平台管理员人工核销过渡账本记录
+//
+// 超级管理员（需登录会话）。按 `expected_dispatch_revision` CAS 核销 `instance_placement_transitions` 条目并记审计。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /platform/multi-cloud-rollout/resolve-transition (the `ResolveMultiCloudTransition` operationId).
+func (c *Client) ResolveMultiCloudTransitionWithBody(ctx context.Context, params *ResolveMultiCloudTransitionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResolveMultiCloudTransitionRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ResolveMultiCloudTransition 平台管理员人工核销过渡账本记录
+//
+// 超级管理员（需登录会话）。按 `expected_dispatch_revision` CAS 核销 `instance_placement_transitions` 条目并记审计。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /platform/multi-cloud-rollout/resolve-transition (the `ResolveMultiCloudTransition` operationId).
+func (c *Client) ResolveMultiCloudTransition(ctx context.Context, params *ResolveMultiCloudTransitionParams, body ResolveMultiCloudTransitionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewResolveMultiCloudTransitionRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // GetPlatformOverview 平台概览统计与组件状态
 //
 // 超级管理员跨租户只读聚合统计（PRD §10.2.14）：返回全平台租户、项目、用户、实例状态与运行计算占用、执行目标与资源池就绪数、
@@ -47775,6 +48368,61 @@ func (c *Client) DrainNode(ctx context.Context, target string, node string, para
 // Corresponds with POST /targets/{target}/nodes/{node}:uncordon (the `UncordonNode` operationId).
 func (c *Client) UncordonNode(ctx context.Context, target string, node string, params *UncordonNodeParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUncordonNodeRequest(c.Server, target, node, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ListTargetReclaimablePlacements 列出目标上待人工回收或核销的残留资源
+//
+// 租户管理员。返回当前目标上尚未终结的待回收 placement、孤儿清理、未核销过渡账本与隔离节点迁移租约。.
+//
+// Corresponds with GET /targets/{target}/reclaimable-placements (the `ListTargetReclaimablePlacements` operationId).
+func (c *Client) ListTargetReclaimablePlacements(ctx context.Context, target string, params *ListTargetReclaimablePlacementsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListTargetReclaimablePlacementsRequest(c.Server, target, params)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DestroyTargetReclaimablePlacementWithBody 显式销毁或核销目标上的残留资源
+//
+// 租户管理员（需登录会话）。按资源类别与权威核验结论授权物理销毁或执行带外核销并记录审计。.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with DELETE /targets/{target}/reclaimable-placements/{resource} (the `DestroyTargetReclaimablePlacement` operationId).
+func (c *Client) DestroyTargetReclaimablePlacementWithBody(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDestroyTargetReclaimablePlacementRequestWithBody(c.Server, target, resource, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// DestroyTargetReclaimablePlacement 显式销毁或核销目标上的残留资源
+//
+// 租户管理员（需登录会话）。按资源类别与权威核验结论授权物理销毁或执行带外核销并记录审计。.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with DELETE /targets/{target}/reclaimable-placements/{resource} (the `DestroyTargetReclaimablePlacement` operationId).
+func (c *Client) DestroyTargetReclaimablePlacement(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, body DestroyTargetReclaimablePlacementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDestroyTargetReclaimablePlacementRequest(c.Server, target, resource, params, body)
 	if err != nil {
 		return nil, err
 	}
@@ -58842,6 +59490,77 @@ func NewCreateMcpConnectionRequestWithBody(server string, instance InstancePath,
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewMigrateInstanceTargetRequest calls the generic MigrateInstanceTarget builder with application/json body
+func NewMigrateInstanceTargetRequest(server string, instance InstancePath, params *MigrateInstanceTargetParams, body MigrateInstanceTargetJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewMigrateInstanceTargetRequestWithBody(server, instance, params, "application/json", bodyReader)
+}
+
+// NewMigrateInstanceTargetRequestWithBody constructs an http.Request for the MigrateInstanceTarget method, with any body, and a specified content type
+func NewMigrateInstanceTargetRequestWithBody(server string, instance InstancePath, params *MigrateInstanceTargetParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "instance", instance, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/instances/%s:migrate-target", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+		if params.IdempotencyKey != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam1)
+		}
 
 	}
 
@@ -70104,6 +70823,198 @@ func NewSetModelGatewayPluginTenantDefaultRequestWithBody(server string, plugin 
 	return req, nil
 }
 
+// NewGetMultiCloudRolloutRequest constructs an http.Request for the GetMultiCloudRollout method
+func NewGetMultiCloudRolloutRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/multi-cloud-rollout")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewUpdateMultiCloudRolloutRequest calls the generic UpdateMultiCloudRollout builder with application/json body
+func NewUpdateMultiCloudRolloutRequest(server string, params *UpdateMultiCloudRolloutParams, body UpdateMultiCloudRolloutJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewUpdateMultiCloudRolloutRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewUpdateMultiCloudRolloutRequestWithBody constructs an http.Request for the UpdateMultiCloudRollout method, with any body, and a specified content type
+func NewUpdateMultiCloudRolloutRequestWithBody(server string, params *UpdateMultiCloudRolloutParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/multi-cloud-rollout")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewClearMultiCloudFreshCreateGrantRequest calls the generic ClearMultiCloudFreshCreateGrant builder with application/json body
+func NewClearMultiCloudFreshCreateGrantRequest(server string, params *ClearMultiCloudFreshCreateGrantParams, body ClearMultiCloudFreshCreateGrantJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewClearMultiCloudFreshCreateGrantRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewClearMultiCloudFreshCreateGrantRequestWithBody constructs an http.Request for the ClearMultiCloudFreshCreateGrant method, with any body, and a specified content type
+func NewClearMultiCloudFreshCreateGrantRequestWithBody(server string, params *ClearMultiCloudFreshCreateGrantParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/multi-cloud-rollout/clear-fresh-create-grant")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewResolveMultiCloudTransitionRequest calls the generic ResolveMultiCloudTransition builder with application/json body
+func NewResolveMultiCloudTransitionRequest(server string, params *ResolveMultiCloudTransitionParams, body ResolveMultiCloudTransitionJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewResolveMultiCloudTransitionRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewResolveMultiCloudTransitionRequestWithBody constructs an http.Request for the ResolveMultiCloudTransition method, with any body, and a specified content type
+func NewResolveMultiCloudTransitionRequestWithBody(server string, params *ResolveMultiCloudTransitionParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/platform/multi-cloud-rollout/resolve-transition")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
 // NewGetPlatformOverviewRequest constructs an http.Request for the GetPlatformOverview method
 func NewGetPlatformOverviewRequest(server string, params *GetPlatformOverviewParams) (*http.Request, error) {
 	var err error
@@ -76888,6 +77799,131 @@ func NewUncordonNodeRequest(server string, target string, node string, params *U
 		}
 
 		req.Header.Set("X-OpenGent-Tenant", headerParam1)
+
+	}
+
+	return req, nil
+}
+
+// NewListTargetReclaimablePlacementsRequest constructs an http.Request for the ListTargetReclaimablePlacements method
+func NewListTargetReclaimablePlacementsRequest(server string, target string, params *ListTargetReclaimablePlacementsParams) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "target", target, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/targets/%s/reclaimable-placements", pathParam0)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+	}
+
+	return req, nil
+}
+
+// NewDestroyTargetReclaimablePlacementRequest calls the generic DestroyTargetReclaimablePlacement builder with application/json body
+func NewDestroyTargetReclaimablePlacementRequest(server string, target string, resource string, params *DestroyTargetReclaimablePlacementParams, body DestroyTargetReclaimablePlacementJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewDestroyTargetReclaimablePlacementRequestWithBody(server, target, resource, params, "application/json", bodyReader)
+}
+
+// NewDestroyTargetReclaimablePlacementRequestWithBody constructs an http.Request for the DestroyTargetReclaimablePlacement method, with any body, and a specified content type
+func NewDestroyTargetReclaimablePlacementRequestWithBody(server string, target string, resource string, params *DestroyTargetReclaimablePlacementParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "target", target, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	var pathParam1 string
+
+	pathParam1, err = runtime.StyleParamWithOptions("simple", false, "resource", resource, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/targets/%s/reclaimable-placements/%s", pathParam0, pathParam1)
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		var headerParam0 string
+
+		headerParam0, err = runtime.StyleParamWithOptions("simple", false, "X-OpenGent-Tenant", params.XOpenGentTenant, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+		if err != nil {
+			return nil, err
+		}
+
+		req.Header.Set("X-OpenGent-Tenant", headerParam0)
+
+		if params.IdempotencyKey != nil {
+			var headerParam1 string
+
+			headerParam1, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam1)
+		}
 
 	}
 
@@ -97145,6 +98181,82 @@ func (r CreateMcpConnectionResp) ContentType() string {
 	return ""
 }
 
+type MigrateInstanceTargetResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON202 the response for an HTTP 202 `application/json` response
+	JSON202 *MigrateInstanceTargetResponse
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON202 returns the response for an HTTP 202 `application/json` response
+func (r MigrateInstanceTargetResp) GetJSON202() *MigrateInstanceTargetResponse {
+	return r.JSON202
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r MigrateInstanceTargetResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r MigrateInstanceTargetResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r MigrateInstanceTargetResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r MigrateInstanceTargetResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r MigrateInstanceTargetResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r MigrateInstanceTargetResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r MigrateInstanceTargetResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r MigrateInstanceTargetResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r MigrateInstanceTargetResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type OpenInstanceIdeResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -109521,6 +110633,268 @@ func (r SetModelGatewayPluginTenantDefaultResp) ContentType() string {
 	return ""
 }
 
+type GetMultiCloudRolloutResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MultiCloudRolloutStatus
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetMultiCloudRolloutResp) GetJSON200() *MultiCloudRolloutStatus {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r GetMultiCloudRolloutResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r GetMultiCloudRolloutResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetBody returns the raw response body bytes
+func (r GetMultiCloudRolloutResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetMultiCloudRolloutResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetMultiCloudRolloutResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetMultiCloudRolloutResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type UpdateMultiCloudRolloutResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *MultiCloudRolloutStatus
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r UpdateMultiCloudRolloutResp) GetJSON200() *MultiCloudRolloutStatus {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r UpdateMultiCloudRolloutResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r UpdateMultiCloudRolloutResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r UpdateMultiCloudRolloutResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r UpdateMultiCloudRolloutResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r UpdateMultiCloudRolloutResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r UpdateMultiCloudRolloutResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r UpdateMultiCloudRolloutResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r UpdateMultiCloudRolloutResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ClearMultiCloudFreshCreateGrantResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ClearMultiCloudFreshCreateGrantResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ClearMultiCloudFreshCreateGrantResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ClearMultiCloudFreshCreateGrantResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ClearMultiCloudFreshCreateGrantResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ClearMultiCloudFreshCreateGrantResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ClearMultiCloudFreshCreateGrantResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ClearMultiCloudFreshCreateGrantResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ClearMultiCloudFreshCreateGrantResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ClearMultiCloudFreshCreateGrantResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ResolveMultiCloudTransitionResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ResolveMultiCloudTransitionResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ResolveMultiCloudTransitionResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ResolveMultiCloudTransitionResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ResolveMultiCloudTransitionResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ResolveMultiCloudTransitionResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r ResolveMultiCloudTransitionResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ResolveMultiCloudTransitionResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ResolveMultiCloudTransitionResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ResolveMultiCloudTransitionResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetPlatformOverviewResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -117463,6 +118837,137 @@ func (r UncordonNodeResp) ContentType() string {
 	return ""
 }
 
+type ListTargetReclaimablePlacementsResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ReclaimablePlacementList
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListTargetReclaimablePlacementsResp) GetJSON200() *ReclaimablePlacementList {
+	return r.JSON200
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r ListTargetReclaimablePlacementsResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r ListTargetReclaimablePlacementsResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ListTargetReclaimablePlacementsResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetBody returns the raw response body bytes
+func (r ListTargetReclaimablePlacementsResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListTargetReclaimablePlacementsResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListTargetReclaimablePlacementsResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListTargetReclaimablePlacementsResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type DestroyTargetReclaimablePlacementResp struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Error
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *Error
+	// JSON403 the response for an HTTP 403 `application/json` response
+	JSON403 *Error
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Error
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Error
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r DestroyTargetReclaimablePlacementResp) GetJSON400() *Error {
+	return r.JSON400
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r DestroyTargetReclaimablePlacementResp) GetJSON401() *Error {
+	return r.JSON401
+}
+
+// GetJSON403 returns the response for an HTTP 403 `application/json` response
+func (r DestroyTargetReclaimablePlacementResp) GetJSON403() *Error {
+	return r.JSON403
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r DestroyTargetReclaimablePlacementResp) GetJSON404() *Error {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r DestroyTargetReclaimablePlacementResp) GetJSON409() *Error {
+	return r.JSON409
+}
+
+// GetBody returns the raw response body bytes
+func (r DestroyTargetReclaimablePlacementResp) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r DestroyTargetReclaimablePlacementResp) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r DestroyTargetReclaimablePlacementResp) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r DestroyTargetReclaimablePlacementResp) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type CreateRegistrationTokenResp struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -125369,6 +126874,38 @@ func (c *ClientWithResponses) CreateMcpConnectionWithResponse(ctx context.Contex
 	return ParseCreateMcpConnectionResp(rsp)
 }
 
+// MigrateInstanceTargetWithBodyWithResponse 跨执行目标迁移实例
+//
+// 在 `multi_cloud_v1_rollout=enabled` 时将实例从当前执行目标迁移到另一可用执行目标（无数据丢失或按显式快照迁移）。
+// Track 2B 目标不可作为迁移目的地；跨节点迁移需满足物理主机不交集证明。
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}:migrate-target (the `MigrateInstanceTarget` operationId).
+func (c *ClientWithResponses) MigrateInstanceTargetWithBodyWithResponse(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MigrateInstanceTargetResp, error) {
+	rsp, err := c.MigrateInstanceTargetWithBody(ctx, instance, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMigrateInstanceTargetResp(rsp)
+}
+
+// MigrateInstanceTargetWithResponse 跨执行目标迁移实例
+//
+// 在 `multi_cloud_v1_rollout=enabled` 时将实例从当前执行目标迁移到另一可用执行目标（无数据丢失或按显式快照迁移）。
+// Track 2B 目标不可作为迁移目的地；跨节点迁移需满足物理主机不交集证明。
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /instances/{instance}:migrate-target (the `MigrateInstanceTarget` operationId).
+func (c *ClientWithResponses) MigrateInstanceTargetWithResponse(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, body MigrateInstanceTargetJSONRequestBody, reqEditors ...RequestEditorFn) (*MigrateInstanceTargetResp, error) {
+	rsp, err := c.MigrateInstanceTarget(ctx, instance, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseMigrateInstanceTargetResp(rsp)
+}
+
 // OpenInstanceIdeWithResponse 在浏览器中打开 IDE
 //
 // 本接口返回仅展示一次的凭据，不缓存或重放响应；传入 `Idempotency-Key` 也会重新执行请求。
@@ -129675,6 +131212,111 @@ func (c *ClientWithResponses) SetModelGatewayPluginTenantDefaultWithResponse(ctx
 	return ParseSetModelGatewayPluginTenantDefaultResp(rsp)
 }
 
+// GetMultiCloudRolloutWithResponse 查看多云扩展灰度与熔断状态
+//
+// 超级管理员。返回 `multi_cloud_v1_rollout` 状态、熔断驱动列表及升降级阻断项计数。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /platform/multi-cloud-rollout (the `GetMultiCloudRollout` operationId).
+func (c *ClientWithResponses) GetMultiCloudRolloutWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMultiCloudRolloutResp, error) {
+	rsp, err := c.GetMultiCloudRollout(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetMultiCloudRolloutResp(rsp)
+}
+
+// UpdateMultiCloudRolloutWithBodyWithResponse 更新多云扩展灰度状态或熔断驱动列表
+//
+// 超级管理员（需登录会话）。在 `platform_settings` 排他锁内执行状态机校验、门禁计数核查或更新熔断驱动名单并记审计。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/multi-cloud-rollout (the `UpdateMultiCloudRollout` operationId).
+func (c *ClientWithResponses) UpdateMultiCloudRolloutWithBodyWithResponse(ctx context.Context, params *UpdateMultiCloudRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateMultiCloudRolloutResp, error) {
+	rsp, err := c.UpdateMultiCloudRolloutWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateMultiCloudRolloutResp(rsp)
+}
+
+// UpdateMultiCloudRolloutWithResponse 更新多云扩展灰度状态或熔断驱动列表
+//
+// 超级管理员（需登录会话）。在 `platform_settings` 排他锁内执行状态机校验、门禁计数核查或更新熔断驱动名单并记审计。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with PUT /platform/multi-cloud-rollout (the `UpdateMultiCloudRollout` operationId).
+func (c *ClientWithResponses) UpdateMultiCloudRolloutWithResponse(ctx context.Context, params *UpdateMultiCloudRolloutParams, body UpdateMultiCloudRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMultiCloudRolloutResp, error) {
+	rsp, err := c.UpdateMultiCloudRollout(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseUpdateMultiCloudRolloutResp(rsp)
+}
+
+// ClearMultiCloudFreshCreateGrantWithBodyWithResponse 撤销实例一次性新建数据世代授权
+//
+// 超级管理员（需登录会话）。仅清零 `fresh_create_allowed_generation`，保留 `reconciled_awaiting_fresh_generation` 锚点并记审计。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/multi-cloud-rollout/clear-fresh-create-grant (the `ClearMultiCloudFreshCreateGrant` operationId).
+func (c *ClientWithResponses) ClearMultiCloudFreshCreateGrantWithBodyWithResponse(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClearMultiCloudFreshCreateGrantResp, error) {
+	rsp, err := c.ClearMultiCloudFreshCreateGrantWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseClearMultiCloudFreshCreateGrantResp(rsp)
+}
+
+// ClearMultiCloudFreshCreateGrantWithResponse 撤销实例一次性新建数据世代授权
+//
+// 超级管理员（需登录会话）。仅清零 `fresh_create_allowed_generation`，保留 `reconciled_awaiting_fresh_generation` 锚点并记审计。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/multi-cloud-rollout/clear-fresh-create-grant (the `ClearMultiCloudFreshCreateGrant` operationId).
+func (c *ClientWithResponses) ClearMultiCloudFreshCreateGrantWithResponse(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, body ClearMultiCloudFreshCreateGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*ClearMultiCloudFreshCreateGrantResp, error) {
+	rsp, err := c.ClearMultiCloudFreshCreateGrant(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseClearMultiCloudFreshCreateGrantResp(rsp)
+}
+
+// ResolveMultiCloudTransitionWithBodyWithResponse 平台管理员人工核销过渡账本记录
+//
+// 超级管理员（需登录会话）。按 `expected_dispatch_revision` CAS 核销 `instance_placement_transitions` 条目并记审计。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/multi-cloud-rollout/resolve-transition (the `ResolveMultiCloudTransition` operationId).
+func (c *ClientWithResponses) ResolveMultiCloudTransitionWithBodyWithResponse(ctx context.Context, params *ResolveMultiCloudTransitionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResolveMultiCloudTransitionResp, error) {
+	rsp, err := c.ResolveMultiCloudTransitionWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResolveMultiCloudTransitionResp(rsp)
+}
+
+// ResolveMultiCloudTransitionWithResponse 平台管理员人工核销过渡账本记录
+//
+// 超级管理员（需登录会话）。按 `expected_dispatch_revision` CAS 核销 `instance_placement_transitions` 条目并记审计。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /platform/multi-cloud-rollout/resolve-transition (the `ResolveMultiCloudTransition` operationId).
+func (c *ClientWithResponses) ResolveMultiCloudTransitionWithResponse(ctx context.Context, params *ResolveMultiCloudTransitionParams, body ResolveMultiCloudTransitionJSONRequestBody, reqEditors ...RequestEditorFn) (*ResolveMultiCloudTransitionResp, error) {
+	rsp, err := c.ResolveMultiCloudTransition(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseResolveMultiCloudTransitionResp(rsp)
+}
+
 // GetPlatformOverviewWithResponse 平台概览统计与组件状态
 //
 // 超级管理员跨租户只读聚合统计（PRD §10.2.14）：返回全平台租户、项目、用户、实例状态与运行计算占用、执行目标与资源池就绪数、
@@ -132326,6 +133968,51 @@ func (c *ClientWithResponses) UncordonNodeWithResponse(ctx context.Context, targ
 		return nil, err
 	}
 	return ParseUncordonNodeResp(rsp)
+}
+
+// ListTargetReclaimablePlacementsWithResponse 列出目标上待人工回收或核销的残留资源
+//
+// 租户管理员。返回当前目标上尚未终结的待回收 placement、孤儿清理、未核销过渡账本与隔离节点迁移租约。.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /targets/{target}/reclaimable-placements (the `ListTargetReclaimablePlacements` operationId).
+func (c *ClientWithResponses) ListTargetReclaimablePlacementsWithResponse(ctx context.Context, target string, params *ListTargetReclaimablePlacementsParams, reqEditors ...RequestEditorFn) (*ListTargetReclaimablePlacementsResp, error) {
+	rsp, err := c.ListTargetReclaimablePlacements(ctx, target, params, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListTargetReclaimablePlacementsResp(rsp)
+}
+
+// DestroyTargetReclaimablePlacementWithBodyWithResponse 显式销毁或核销目标上的残留资源
+//
+// 租户管理员（需登录会话）。按资源类别与权威核验结论授权物理销毁或执行带外核销并记录审计。.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /targets/{target}/reclaimable-placements/{resource} (the `DestroyTargetReclaimablePlacement` operationId).
+func (c *ClientWithResponses) DestroyTargetReclaimablePlacementWithBodyWithResponse(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DestroyTargetReclaimablePlacementResp, error) {
+	rsp, err := c.DestroyTargetReclaimablePlacementWithBody(ctx, target, resource, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDestroyTargetReclaimablePlacementResp(rsp)
+}
+
+// DestroyTargetReclaimablePlacementWithResponse 显式销毁或核销目标上的残留资源
+//
+// 租户管理员（需登录会话）。按资源类别与权威核验结论授权物理销毁或执行带外核销并记录审计。.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /targets/{target}/reclaimable-placements/{resource} (the `DestroyTargetReclaimablePlacement` operationId).
+func (c *ClientWithResponses) DestroyTargetReclaimablePlacementWithResponse(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, body DestroyTargetReclaimablePlacementJSONRequestBody, reqEditors ...RequestEditorFn) (*DestroyTargetReclaimablePlacementResp, error) {
+	rsp, err := c.DestroyTargetReclaimablePlacement(ctx, target, resource, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseDestroyTargetReclaimablePlacementResp(rsp)
 }
 
 // CreateRegistrationTokenWithResponse 生成注册令牌与安装命令
@@ -141709,6 +143396,67 @@ func ParseCreateMcpConnectionResp(rsp *http.Response) (*CreateMcpConnectionResp,
 			return nil, err
 		}
 		response.JSON503 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseMigrateInstanceTargetResp parses an HTTP response from a MigrateInstanceTargetWithResponse call
+func ParseMigrateInstanceTargetResp(rsp *http.Response) (*MigrateInstanceTargetResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &MigrateInstanceTargetResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 202:
+		var dest MigrateInstanceTargetResponse
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
 
 	}
 
@@ -151423,6 +153171,214 @@ func ParseSetModelGatewayPluginTenantDefaultResp(rsp *http.Response) (*SetModelG
 	return response, nil
 }
 
+// ParseGetMultiCloudRolloutResp parses an HTTP response from a GetMultiCloudRolloutWithResponse call
+func ParseGetMultiCloudRolloutResp(rsp *http.Response) (*GetMultiCloudRolloutResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetMultiCloudRolloutResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MultiCloudRolloutStatus
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseUpdateMultiCloudRolloutResp parses an HTTP response from a UpdateMultiCloudRolloutWithResponse call
+func ParseUpdateMultiCloudRolloutResp(rsp *http.Response) (*UpdateMultiCloudRolloutResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &UpdateMultiCloudRolloutResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest MultiCloudRolloutStatus
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseClearMultiCloudFreshCreateGrantResp parses an HTTP response from a ClearMultiCloudFreshCreateGrantWithResponse call
+func ParseClearMultiCloudFreshCreateGrantResp(rsp *http.Response) (*ClearMultiCloudFreshCreateGrantResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ClearMultiCloudFreshCreateGrantResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseResolveMultiCloudTransitionResp parses an HTTP response from a ResolveMultiCloudTransitionWithResponse call
+func ParseResolveMultiCloudTransitionResp(rsp *http.Response) (*ResolveMultiCloudTransitionResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ResolveMultiCloudTransitionResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseGetPlatformOverviewResp parses an HTTP response from a GetPlatformOverviewWithResponse call
 func ParseGetPlatformOverviewResp(rsp *http.Response) (*GetPlatformOverviewResp, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -157596,6 +159552,110 @@ func ParseUncordonNodeResp(rsp *http.Response) (*UncordonNodeResp, error) {
 			return nil, err
 		}
 		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseListTargetReclaimablePlacementsResp parses an HTTP response from a ListTargetReclaimablePlacementsWithResponse call
+func ParseListTargetReclaimablePlacementsResp(rsp *http.Response) (*ListTargetReclaimablePlacementsResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListTargetReclaimablePlacementsResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ReclaimablePlacementList
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 403:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON403 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseDestroyTargetReclaimablePlacementResp parses an HTTP response from a DestroyTargetReclaimablePlacementWithResponse call
+func ParseDestroyTargetReclaimablePlacementResp(rsp *http.Response) (*DestroyTargetReclaimablePlacementResp, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &DestroyTargetReclaimablePlacementResp{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Error
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
 		var dest Error

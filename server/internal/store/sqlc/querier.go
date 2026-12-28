@@ -100,6 +100,7 @@ type Querier interface {
 	ClearInstanceCapabilityPlatformRestarted(ctx context.Context, arg ClearInstanceCapabilityPlatformRestartedParams) error
 	ClearInstanceCapabilityRestartRequired(ctx context.Context, arg ClearInstanceCapabilityRestartRequiredParams) error
 	ClearInstanceEgressWarning(ctx context.Context, arg ClearInstanceEgressWarningParams) error
+	ClearInstanceFreshCreateGrantCAS(ctx context.Context, arg ClearInstanceFreshCreateGrantCASParams) (int64, error)
 	ClearInstanceModelPlatformRestarted(ctx context.Context, arg ClearInstanceModelPlatformRestartedParams) error
 	ClearInstanceModelRestartRequired(ctx context.Context, arg ClearInstanceModelRestartRequiredParams) error
 	ClearInstancePlacement(ctx context.Context, arg ClearInstancePlacementParams) error
@@ -116,6 +117,7 @@ type Querier interface {
 	ClearTenantLLMRequestPayloadFields(ctx context.Context, arg ClearTenantLLMRequestPayloadFieldsParams) (int64, error)
 	ClearTenantResolvedAgentVersion(ctx context.Context, arg ClearTenantResolvedAgentVersionParams) (int64, error)
 	ClearTenantSubscriptionAccountCredentials(ctx context.Context, tenantID string) (int64, error)
+	CloseNodeMigrationLeaseTerminal(ctx context.Context, arg CloseNodeMigrationLeaseTerminalParams) (int64, error)
 	CloseRelayCertRenewals(ctx context.Context, arg CloseRelayCertRenewalsParams) (int64, error)
 	CloseSandboxOrphanCleanupTerminal(ctx context.Context, arg CloseSandboxOrphanCleanupTerminalParams) (int64, error)
 	CloseSandboxPlacementTerminal(ctx context.Context, arg CloseSandboxPlacementTerminalParams) (int64, error)
@@ -159,9 +161,6 @@ type Querier interface {
 	CountLiveInstancesOnTarget(ctx context.Context, targetID pgtype.Text) (int64, error)
 	CountModelGatewayAccounts(ctx context.Context, arg CountModelGatewayAccountsParams) (int32, error)
 	CountModelGatewayPolicies(ctx context.Context, tenantID string) (int64, error)
-	// =============================================================================
-	// Rollout precheck counters (enable / downgrade 7-zero checks)
-	// =============================================================================
 	// scope: platform 升级/降级两阶段门禁只读计数（在 ⓪ platform_settings FOR UPDATE 锁内运行）。
 	CountMultiCloudRolloutBlockers(ctx context.Context) (CountMultiCloudRolloutBlockersRow, error)
 	CountProjectCustomImages(ctx context.Context, arg CountProjectCustomImagesParams) (int64, error)
@@ -499,6 +498,7 @@ type Querier interface {
 	GetEvalRun(ctx context.Context, arg GetEvalRunParams) (EvalRun, error)
 	GetEvalSuite(ctx context.Context, arg GetEvalSuiteParams) (EvalSuite, error)
 	GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (EvalTrial, error)
+	GetExecutionTargetWithSandboxConfig(ctx context.Context, arg GetExecutionTargetWithSandboxConfigParams) (GetExecutionTargetWithSandboxConfigRow, error)
 	GetHTTPIdempotency(ctx context.Context, arg GetHTTPIdempotencyParams) (HttpIdempotencyRecord, error)
 	GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error)
 	GetImageBuildPlatform(ctx context.Context, arg GetImageBuildPlatformParams) (string, error)
@@ -590,6 +590,10 @@ type Querier interface {
 	GetModelVirtualKeyAuthByID(ctx context.Context, id string) (GetModelVirtualKeyAuthByIDRow, error)
 	GetModelVirtualKeyForUpdate(ctx context.Context, arg GetModelVirtualKeyForUpdateParams) (ModelVirtualKey, error)
 	GetModelVirtualKeyView(ctx context.Context, arg GetModelVirtualKeyViewParams) (GetModelVirtualKeyViewRow, error)
+	// =============================================================================
+	// Rollout precheck counters (enable / downgrade 7-zero checks)
+	// =============================================================================
+	GetMultiCloudRolloutSettings(ctx context.Context) (GetMultiCloudRolloutSettingsRow, error)
 	GetNativeAuthCodeForUpdate(ctx context.Context, codeHash string) (NativeAuthCode, error)
 	GetNodeArchAndCluster(ctx context.Context, arg GetNodeArchAndClusterParams) (GetNodeArchAndClusterRow, error)
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
@@ -999,6 +1003,8 @@ type Querier interface {
 	ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
+	// scope: platform 后台巡检扫描未终结跨目标迁移。
+	ListOpenTargetMigrations(ctx context.Context, arg ListOpenTargetMigrationsParams) ([]InstanceTargetMigration, error)
 	ListOperationStatusesByIDs(ctx context.Context, arg ListOperationStatusesByIDsParams) ([]ListOperationStatusesByIDsRow, error)
 	ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSnapshotPacksParams) ([]SnapshotPack, error)
 	// scope: platform 构建调度扫描超时的构建。
@@ -1053,6 +1059,7 @@ type Querier interface {
 	// scope: platform 模板清扫任务扫描已回收构建遗留的沙箱模板。
 	ListPrunedSandboxTemplates(ctx context.Context, arg ListPrunedSandboxTemplatesParams) ([]ListPrunedSandboxTemplatesRow, error)
 	ListPublishedModelRouteRevisions(ctx context.Context, tenantID string) ([]ModelRouteRevision, error)
+	ListQuarantinedNodeLeasesForTarget(ctx context.Context, arg ListQuarantinedNodeLeasesForTargetParams) ([]NodeMigrationLease, error)
 	// scope: platform 构建调度扫描排队中的构建（跨租户的构建队列）。
 	// 按创建顺序游标读取，跳过已达并发上限的租户与无空闲构建槽位的架构，避免队头阻塞。
 	ListQueuedImageBuilds(ctx context.Context, arg ListQueuedImageBuildsParams) ([]CustomImageBuild, error)
@@ -1113,6 +1120,7 @@ type Querier interface {
 	ListTargetAssignments(ctx context.Context, arg ListTargetAssignmentsParams) ([]string, error)
 	ListTargetAssignmentsByTargets(ctx context.Context, arg ListTargetAssignmentsByTargetsParams) ([]ListTargetAssignmentsByTargetsRow, error)
 	ListTargetK8sCredentialsByTargets(ctx context.Context, arg ListTargetK8sCredentialsByTargetsParams) ([]TargetK8sCredential, error)
+	ListTargetNodeMachineIDs(ctx context.Context, arg ListTargetNodeMachineIDsParams) ([]ListTargetNodeMachineIDsRow, error)
 	ListTargetNodes(ctx context.Context, arg ListTargetNodesParams) ([]TargetNode, error)
 	ListTargetNodesArchAndCluster(ctx context.Context, arg ListTargetNodesArchAndClusterParams) ([]ListTargetNodesArchAndClusterRow, error)
 	ListTargetNodesArchAndClusterByTargets(ctx context.Context, arg ListTargetNodesArchAndClusterByTargetsParams) ([]ListTargetNodesArchAndClusterByTargetsRow, error)
@@ -1152,6 +1160,7 @@ type Querier interface {
 	// scope: platform 扫描尚未发送失败通知的自动重建记录。
 	ListUnnotifiedFailedAutoBuilds(ctx context.Context) ([]ListUnnotifiedFailedAutoBuildsRow, error)
 	ListUnpurgedTenantInstances(ctx context.Context, tenantID string) ([]AgentInstance, error)
+	ListUnreconciledTransitionsForTarget(ctx context.Context, arg ListUnreconciledTransitionsForTargetParams) ([]InstancePlacementTransition, error)
 	// scope: platform 清扫任务扫描已完成但尚未打排查标签的构建。
 	ListUntaggedImageBuilds(ctx context.Context, arg ListUntaggedImageBuildsParams) ([]ListUntaggedImageBuildsRow, error)
 	ListUserApiTokens(ctx context.Context, arg ListUserApiTokensParams) ([]ApiToken, error)
@@ -1201,6 +1210,7 @@ type Querier interface {
 	LockInstanceAnyState(ctx context.Context, arg LockInstanceAnyStateParams) (AgentInstance, error)
 	// 串行化同一用户同一键的检查与写入，避免并发请求各创建一次操作。
 	LockInstanceIdempotencyKey(ctx context.Context, arg LockInstanceIdempotencyKeyParams) error
+	LockInstancePlacementTransitionByID(ctx context.Context, arg LockInstancePlacementTransitionByIDParams) (InstancePlacementTransition, error)
 	// =============================================================================
 	// Instance placement transitions (③b)
 	// =============================================================================
@@ -1766,6 +1776,7 @@ type Querier interface {
 	// 仅当携带的 session_connected_at 匹配当前在线连接的 connected_at 时才更新 durable_stop_ack，
 	// 防止旧连接迟到的 NodeInfo 覆写新连接（例如 N-1 旧节点重连）已清除的能力位（D-126）。
 	UpdateNodeInfo(ctx context.Context, arg UpdateNodeInfoParams) (int64, error)
+	UpdateNodeMigrationLeaseState(ctx context.Context, arg UpdateNodeMigrationLeaseStateParams) (NodeMigrationLease, error)
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 	UpdateNodeOnConnect(ctx context.Context, arg UpdateNodeOnConnectParams) (int64, error)
 	UpdatePlan(ctx context.Context, arg UpdatePlanParams) (Plan, error)
@@ -1792,6 +1803,8 @@ type Querier interface {
 	UpdateSubscriptionAccountQuota(ctx context.Context, arg UpdateSubscriptionAccountQuotaParams) (ModelGatewayAccount, error)
 	UpdateSubscriptionAccountTokenMeta(ctx context.Context, arg UpdateSubscriptionAccountTokenMetaParams) (ModelGatewayAccount, error)
 	UpdateTarget(ctx context.Context, arg UpdateTargetParams) (ExecutionTarget, error)
+	// scope: identity NodeService Hello 上报节点迁移协议版本、物理机标识与存储域。
+	UpdateTargetNodeMigrationIdentity(ctx context.Context, arg UpdateTargetNodeMigrationIdentityParams) error
 	UpdateTargetSandboxConfig(ctx context.Context, arg UpdateTargetSandboxConfigParams) (TargetSandboxConfig, error)
 	UpdateTenant(ctx context.Context, arg UpdateTenantParams) (Tenant, error)
 	UpdateTenantDomain(ctx context.Context, arg UpdateTenantDomainParams) (TenantDomain, error)

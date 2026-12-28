@@ -482,6 +482,94 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 -- Rollout precheck counters (enable / downgrade 7-zero checks)
 -- =============================================================================
 
+-- name: GetMultiCloudRolloutSettings :one
+SELECT multi_cloud_v1_rollout, quarantined_drivers, transition_ledger_installed_at
+FROM platform_settings WHERE id = 'default';
+
+-- name: ClearInstanceFreshCreateGrantCAS :execrows
+UPDATE agent_instances
+SET fresh_create_allowed_generation = NULL,
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+  AND fresh_create_allowed_generation = sqlc.arg('expected_generation');
+
+-- name: LockInstancePlacementTransitionByID :one
+SELECT * FROM instance_placement_transitions
+WHERE tenant_id = $1 AND id = $2
+FOR UPDATE;
+
+-- name: ListUnreconciledTransitionsForTarget :many
+SELECT * FROM instance_placement_transitions
+WHERE tenant_id = $1 AND target_id = $2
+  AND (reconciled_at IS NULL OR reconciled_dispatch_revision < dispatch_revision)
+ORDER BY created_at ASC, id ASC;
+
+-- name: ListQuarantinedNodeLeasesForTarget :many
+SELECT * FROM node_migration_leases
+WHERE tenant_id = $1 AND target_id = $2 AND finished_at IS NULL
+ORDER BY created_at ASC, id ASC;
+
+-- name: CloseNodeMigrationLeaseTerminal :execrows
+UPDATE node_migration_leases
+SET state = sqlc.arg('state'),
+    compute_released = true,
+    resolution_note = sqlc.arg('resolution_note'),
+    finished_at = now(),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+  AND finished_at IS NULL;
+
+-- name: UpdateNodeMigrationLeaseState :one
+UPDATE node_migration_leases
+SET state = sqlc.arg('state'),
+    role = sqlc.arg('role'),
+    compute_released = sqlc.arg('compute_released'),
+    expected_source_cr_uid = CASE WHEN sqlc.arg('expected_source_cr_uid')::text <> '' THEN sqlc.arg('expected_source_cr_uid')::text ELSE expected_source_cr_uid END,
+    expected_volume_digest = CASE WHEN sqlc.arg('expected_volume_digest')::text <> '' THEN sqlc.arg('expected_volume_digest')::text ELSE expected_volume_digest END,
+    last_error = sqlc.arg('last_error'),
+    finished_at = sqlc.narg('finished_at'),
+    updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = sqlc.arg('id')
+RETURNING *;
+
+-- name: GetExecutionTargetWithSandboxConfig :one
+SELECT t.id, t.tenant_id, t.name, t.type, t.visibility,
+       coalesce(s.driver, '')::text AS sandbox_driver,
+       coalesce(s.hosting, '')::text AS sandbox_hosting,
+       coalesce(s.configuration_revision, 0)::bigint AS configuration_revision,
+       s.current_credential_version_id
+FROM execution_targets t
+LEFT JOIN target_sandbox_configs s ON s.target_id = t.id AND s.tenant_id = t.tenant_id
+WHERE t.id = sqlc.arg('target_id')
+  AND (t.tenant_id = sqlc.arg('tenant_id') OR t.tenant_id = app_pool_tenant());
+
+-- name: ListTargetNodeMachineIDs :many
+SELECT id, linux_machine_id, storage_domain_id, migration_protocol_version
+FROM target_nodes
+WHERE (tenant_id = sqlc.arg('tenant_id') OR tenant_id = app_pool_tenant())
+  AND target_id = sqlc.arg('target_id')
+ORDER BY id ASC;
+
+-- name: UpdateTargetNodeMigrationIdentity :exec
+-- scope: identity NodeService Hello 上报节点迁移协议版本、物理机标识与存储域。
+UPDATE target_nodes
+SET migration_protocol_version = sqlc.arg('migration_protocol_version'),
+    linux_machine_id = sqlc.arg('linux_machine_id'),
+    storage_domain_id = sqlc.arg('storage_domain_id'),
+    updated_at = now()
+WHERE id = sqlc.arg('id');
+
+-- name: ListOpenTargetMigrations :many
+-- scope: platform 后台巡检扫描未终结跨目标迁移。
+SELECT * FROM instance_target_migrations
+WHERE completed_at IS NULL
+  AND id > sqlc.arg('after_id')
+ORDER BY id ASC
+LIMIT sqlc.arg('page_limit');
+
 -- name: CountMultiCloudRolloutBlockers :one
 -- scope: platform 升级/降级两阶段门禁只读计数（在 ⓪ platform_settings FOR UPDATE 锁内运行）。
 SELECT

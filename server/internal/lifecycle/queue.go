@@ -665,6 +665,8 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &ephemeralLeaseSweepWorker{c: c})
 	river.AddWorker(ws, &evalTrialDriveWorker{c: c})
 	river.AddWorker(ws, &evalTrialDriveSweepWorker{c: c})
+	river.AddWorker(ws, &targetMigrationWorker{c: c})
+	river.AddWorker(ws, &targetMigrationSweepWorker{c: c})
 	river.AddWorker(ws, &tenantPurgeWorker{c: c})
 	river.AddWorker(ws, &snapshotScheduleWorker{c: c})
 	river.AddWorker(ws, &runtimeRolloutWorker{c: c})
@@ -711,6 +713,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 				QueueImageBuild:            {MaxWorkers: imageBuildWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueuePlatformEgress:        {MaxWorkers: platformEgressWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueEvalTrial:             {MaxWorkers: evalTrialWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
+				QueueTargetMigrationV1:     {MaxWorkers: targetMigrationWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
 			}
@@ -749,6 +752,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(EvalTrialDriveSweepInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return EvalTrialDriveSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(TargetMigrationSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return TargetMigrationSweepArgs{}, nil },
 				nil,
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(EgressSyncInterval),

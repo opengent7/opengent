@@ -46,6 +46,7 @@ from ._models import (
     ChangeTenantPlanBody,
     CheckSandboxDriverRequest,
     ClaimEvalTrialRequest,
+    ClearMultiCloudFreshCreateGrantRequest,
     CompleteEvalTrialRequest,
     CompleteModelGatewayDeviceSigninCallbackRequest,
     ConnectResponse,
@@ -107,6 +108,7 @@ from ._models import (
     DesktopChannelPolicyUpdate,
     DesktopRelease,
     DesktopReleaseList,
+    DestroyTargetReclaimablePlacementRequest,
     DetectModelGatewayProtocolsRequest,
     DetectModelGatewayProtocolsResponse,
     DriveEvalTrialRequest,
@@ -246,6 +248,8 @@ from ._models import (
     McpServerTestResult,
     Me,
     MemberQuota,
+    MigrateInstanceTargetRequest,
+    MigrateInstanceTargetResponse,
     ModelCatalogEntry,
     ModelCatalogEntryList,
     ModelGatewayAccount,
@@ -297,6 +301,7 @@ from ._models import (
     ModelRouteRevisionList,
     ModelVirtualKey,
     ModelVirtualKeyList,
+    MultiCloudRolloutStatus,
     MyProviderConfigsResponse,
     NativeAuthorization,
     NativeAuthorizationRequest,
@@ -346,6 +351,7 @@ from ._models import (
     PublishModelRouteGroupResponse,
     QuotaLimits,
     RebuildInstanceRequest,
+    ReclaimablePlacementList,
     ReconcileAutoGroupsResponse,
     RefreshRequest,
     RegisterRuntimeFromImageRequest,
@@ -362,6 +368,7 @@ from ._models import (
     RenderCustomImageSpecResult,
     ResetModelRouteGroupCooldownRequest,
     ResetModelRouteGroupCooldownResponse,
+    ResolveMultiCloudTransitionRequest,
     RestoreInstanceRequest,
     RevokeModelGatewayProviderPluginEvalRequest,
     RevokeModelGatewayProviderPluginEvalResponse,
@@ -467,6 +474,7 @@ from ._models import (
     UpdateModelProviderRequest,
     UpdateModelRouteGroupRequest,
     UpdateModelVirtualKeyRequest,
+    UpdateMultiCloudRolloutRequest,
     UpdatePlatformProviderPolicyRequest,
     UpdatePlatformT3PolicyRequest,
     UpdateProjectLlmBudgetRequest,
@@ -1917,6 +1925,18 @@ class InstancesResource:
             f"/instances/{_q(instance)}/operations",
             OperationList,
             params={"page_size": page_size, "page_token": page_token},
+        )
+
+    def migrate_target(
+        self, instance: str, *, body: MigrateInstanceTargetRequest, idempotency_key: Unset | str = UNSET
+    ) -> MigrateInstanceTargetResponse:
+        """migrateInstanceTarget (POST /instances/{instance}:migrate-target)."""
+        return self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}:migrate-target",
+            MigrateInstanceTargetResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     def open_ide(self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET) -> InstanceIde:
@@ -3708,6 +3728,18 @@ class PlatformResource:
             body=body,
         )
 
+    def clear_multi_cloud_fresh_create_grant(
+        self, *, body: ClearMultiCloudFreshCreateGrantRequest, idempotency_key: Unset | str = UNSET
+    ) -> None:
+        """clearMultiCloudFreshCreateGrant (POST /platform/multi-cloud-rollout/clear-fresh-create-grant)."""
+        return self._c._call(
+            "POST",
+            "/platform/multi-cloud-rollout/clear-fresh-create-grant",
+            None,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def create_brand_asset(self, *, body: BrandAssetUpload, idempotency_key: Unset | str = UNSET) -> BrandAsset:
         """createPlatformBrandAsset (POST /platform/brand-assets)."""
         return self._c._call(
@@ -3753,6 +3785,10 @@ class PlatformResource:
     def get_model_gateway_settings(self) -> ModelGatewaySettings:
         """getModelGatewaySettings (GET /platform/model-gateway-settings)."""
         return self._c._call("GET", "/platform/model-gateway-settings", ModelGatewaySettings)
+
+    def get_multi_cloud_rollout(self) -> MultiCloudRolloutStatus:
+        """getMultiCloudRollout (GET /platform/multi-cloud-rollout)."""
+        return self._c._call("GET", "/platform/multi-cloud-rollout", MultiCloudRolloutStatus)
 
     def get_overview(self, *, days: Unset | int = 7, tz: Unset | str = "UTC") -> PlatformOverview:
         """getPlatformOverview (GET /platform/overview)."""
@@ -3904,6 +3940,18 @@ class PlatformResource:
             body=body,
         )
 
+    def resolve_multi_cloud_transition(
+        self, *, body: ResolveMultiCloudTransitionRequest, idempotency_key: Unset | str = UNSET
+    ) -> None:
+        """resolveMultiCloudTransition (POST /platform/multi-cloud-rollout/resolve-transition)."""
+        return self._c._call(
+            "POST",
+            "/platform/multi-cloud-rollout/resolve-transition",
+            None,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def update_agent_package_settings(
         self, *, body: AgentPackageSettings, idempotency_key: Unset | str = UNSET
     ) -> AgentPackageSettings:
@@ -3948,6 +3996,18 @@ class PlatformResource:
             "PATCH",
             "/platform/model-gateway-settings",
             ModelGatewaySettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    def update_multi_cloud_rollout(
+        self, *, body: UpdateMultiCloudRolloutRequest, idempotency_key: Unset | str = UNSET
+    ) -> MultiCloudRolloutStatus:
+        """updateMultiCloudRollout (PUT /platform/multi-cloud-rollout)."""
+        return self._c._call(
+            "PUT",
+            "/platform/multi-cloud-rollout",
+            MultiCloudRolloutStatus,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
         )
@@ -4779,6 +4839,23 @@ class TargetsResource:
             "DELETE", f"/targets/{_q(target)}/nodes/{_q(node)}", None, headers={"Idempotency-Key": idempotency_key}
         )
 
+    def destroy_reclaimable_placement(
+        self,
+        target: str,
+        resource: str,
+        *,
+        body: DestroyTargetReclaimablePlacementRequest,
+        idempotency_key: Unset | str = UNSET,
+    ) -> None:
+        """destroyTargetReclaimablePlacement (DELETE /targets/{target}/reclaimable-placements/{resource})."""
+        return self._c._call(
+            "DELETE",
+            f"/targets/{_q(target)}/reclaimable-placements/{_q(resource)}",
+            None,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     def drain_node(self, target: str, node: str, *, idempotency_key: Unset | str = UNSET) -> Node:
         """drainNode (POST /targets/{target}/nodes/{node}:drain)."""
         return self._c._call(
@@ -4822,6 +4899,10 @@ class TargetsResource:
     def list_nodes(self, target: str) -> ListTargetNodesResponse200:
         """listTargetNodes (GET /targets/{target}/nodes)."""
         return self._c._call("GET", f"/targets/{_q(target)}/nodes", ListTargetNodesResponse200)
+
+    def list_reclaimable_placements(self, target: str) -> ReclaimablePlacementList:
+        """listTargetReclaimablePlacements (GET /targets/{target}/reclaimable-placements)."""
+        return self._c._call("GET", f"/targets/{_q(target)}/reclaimable-placements", ReclaimablePlacementList)
 
     def list_sandbox_drivers(self) -> SandboxDriverList:
         """listSandboxDrivers (GET /sandbox-drivers)."""
@@ -6635,6 +6716,18 @@ class AsyncInstancesResource:
             f"/instances/{_q(instance)}/operations",
             OperationList,
             params={"page_size": page_size, "page_token": page_token},
+        )
+
+    async def migrate_target(
+        self, instance: str, *, body: MigrateInstanceTargetRequest, idempotency_key: Unset | str = UNSET
+    ) -> MigrateInstanceTargetResponse:
+        """migrateInstanceTarget (POST /instances/{instance}:migrate-target)."""
+        return await self._c._call(
+            "POST",
+            f"/instances/{_q(instance)}:migrate-target",
+            MigrateInstanceTargetResponse,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
         )
 
     async def open_ide(self, instance: str, *, x_open_gent_client_version: Unset | str = UNSET) -> InstanceIde:
@@ -8464,6 +8557,18 @@ class AsyncPlatformResource:
             body=body,
         )
 
+    async def clear_multi_cloud_fresh_create_grant(
+        self, *, body: ClearMultiCloudFreshCreateGrantRequest, idempotency_key: Unset | str = UNSET
+    ) -> None:
+        """clearMultiCloudFreshCreateGrant (POST /platform/multi-cloud-rollout/clear-fresh-create-grant)."""
+        return await self._c._call(
+            "POST",
+            "/platform/multi-cloud-rollout/clear-fresh-create-grant",
+            None,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def create_brand_asset(self, *, body: BrandAssetUpload, idempotency_key: Unset | str = UNSET) -> BrandAsset:
         """createPlatformBrandAsset (POST /platform/brand-assets)."""
         return await self._c._call(
@@ -8509,6 +8614,10 @@ class AsyncPlatformResource:
     async def get_model_gateway_settings(self) -> ModelGatewaySettings:
         """getModelGatewaySettings (GET /platform/model-gateway-settings)."""
         return await self._c._call("GET", "/platform/model-gateway-settings", ModelGatewaySettings)
+
+    async def get_multi_cloud_rollout(self) -> MultiCloudRolloutStatus:
+        """getMultiCloudRollout (GET /platform/multi-cloud-rollout)."""
+        return await self._c._call("GET", "/platform/multi-cloud-rollout", MultiCloudRolloutStatus)
 
     async def get_overview(self, *, days: Unset | int = 7, tz: Unset | str = "UTC") -> PlatformOverview:
         """getPlatformOverview (GET /platform/overview)."""
@@ -8662,6 +8771,18 @@ class AsyncPlatformResource:
             body=body,
         )
 
+    async def resolve_multi_cloud_transition(
+        self, *, body: ResolveMultiCloudTransitionRequest, idempotency_key: Unset | str = UNSET
+    ) -> None:
+        """resolveMultiCloudTransition (POST /platform/multi-cloud-rollout/resolve-transition)."""
+        return await self._c._call(
+            "POST",
+            "/platform/multi-cloud-rollout/resolve-transition",
+            None,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def update_agent_package_settings(
         self, *, body: AgentPackageSettings, idempotency_key: Unset | str = UNSET
     ) -> AgentPackageSettings:
@@ -8706,6 +8827,18 @@ class AsyncPlatformResource:
             "PATCH",
             "/platform/model-gateway-settings",
             ModelGatewaySettings,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
+    async def update_multi_cloud_rollout(
+        self, *, body: UpdateMultiCloudRolloutRequest, idempotency_key: Unset | str = UNSET
+    ) -> MultiCloudRolloutStatus:
+        """updateMultiCloudRollout (PUT /platform/multi-cloud-rollout)."""
+        return await self._c._call(
+            "PUT",
+            "/platform/multi-cloud-rollout",
+            MultiCloudRolloutStatus,
             headers={"Idempotency-Key": idempotency_key},
             body=body,
         )
@@ -9565,6 +9698,23 @@ class AsyncTargetsResource:
             "DELETE", f"/targets/{_q(target)}/nodes/{_q(node)}", None, headers={"Idempotency-Key": idempotency_key}
         )
 
+    async def destroy_reclaimable_placement(
+        self,
+        target: str,
+        resource: str,
+        *,
+        body: DestroyTargetReclaimablePlacementRequest,
+        idempotency_key: Unset | str = UNSET,
+    ) -> None:
+        """destroyTargetReclaimablePlacement (DELETE /targets/{target}/reclaimable-placements/{resource})."""
+        return await self._c._call(
+            "DELETE",
+            f"/targets/{_q(target)}/reclaimable-placements/{_q(resource)}",
+            None,
+            headers={"Idempotency-Key": idempotency_key},
+            body=body,
+        )
+
     async def drain_node(self, target: str, node: str, *, idempotency_key: Unset | str = UNSET) -> Node:
         """drainNode (POST /targets/{target}/nodes/{node}:drain)."""
         return await self._c._call(
@@ -9608,6 +9758,10 @@ class AsyncTargetsResource:
     async def list_nodes(self, target: str) -> ListTargetNodesResponse200:
         """listTargetNodes (GET /targets/{target}/nodes)."""
         return await self._c._call("GET", f"/targets/{_q(target)}/nodes", ListTargetNodesResponse200)
+
+    async def list_reclaimable_placements(self, target: str) -> ReclaimablePlacementList:
+        """listTargetReclaimablePlacements (GET /targets/{target}/reclaimable-placements)."""
+        return await self._c._call("GET", f"/targets/{_q(target)}/reclaimable-placements", ReclaimablePlacementList)
 
     async def list_sandbox_drivers(self) -> SandboxDriverList:
         """listSandboxDrivers (GET /sandbox-drivers)."""
@@ -10163,6 +10317,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "createRegistrationToken": ("POST", "/targets/{target}/registration-tokens"),
     "createSSHInstall": ("POST", "/targets/{target}/ssh-installs"),
     "getSSHInstall": ("GET", "/targets/{target}/ssh-installs/{install}"),
+    "listTargetReclaimablePlacements": ("GET", "/targets/{target}/reclaimable-placements"),
+    "destroyTargetReclaimablePlacement": ("DELETE", "/targets/{target}/reclaimable-placements/{resource}"),
     "listTargetNodes": ("GET", "/targets/{target}/nodes"),
     "deleteTargetNode": ("DELETE", "/targets/{target}/nodes/{node}"),
     "cordonNode": ("POST", "/targets/{target}/nodes/{node}:cordon"),
@@ -10191,6 +10347,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "undeleteInstance": ("POST", "/instances/{instance}:undelete"),
     "retryInstance": ("POST", "/instances/{instance}:retry"),
     "snapshotInstance": ("POST", "/instances/{instance}:snapshot"),
+    "migrateInstanceTarget": ("POST", "/instances/{instance}:migrate-target"),
     "rebuildInstance": ("POST", "/instances/{instance}:rebuild"),
     "restoreInstance": ("POST", "/instances/{instance}:restore"),
     "archiveInstance": ("POST", "/instances/{instance}:archive"),
@@ -10424,6 +10581,10 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "updateImageBuildSettings": ("PUT", "/platform/image-build-settings"),
     "getRelaySettings": ("GET", "/platform/relay-settings"),
     "updateRelaySettings": ("PUT", "/platform/relay-settings"),
+    "getMultiCloudRollout": ("GET", "/platform/multi-cloud-rollout"),
+    "updateMultiCloudRollout": ("PUT", "/platform/multi-cloud-rollout"),
+    "resolveMultiCloudTransition": ("POST", "/platform/multi-cloud-rollout/resolve-transition"),
+    "clearMultiCloudFreshCreateGrant": ("POST", "/platform/multi-cloud-rollout/clear-fresh-create-grant"),
     "getSandboxDriverSettings": ("GET", "/platform/sandbox-driver-settings"),
     "updateSandboxDriverSettings": ("PUT", "/platform/sandbox-driver-settings"),
     "listRelayCertRenewals": ("GET", "/platform/relay-cert-renewals"),

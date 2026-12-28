@@ -24,6 +24,8 @@ import (
 
 var ErrInvalidToken = errors.New("invalid registration token")
 
+var ErrHandlePersistPending = errors.New("HANDLE_PERSIST_PENDING")
+
 type TokenRedeemer interface {
 	Redeem(ctx context.Context, token string, node *tunnelv1.NodeInfo) (nodeID, targetID string, err error)
 }
@@ -32,6 +34,10 @@ const InstanceTokenPrefix = "ogi_"
 
 type InstanceRedeemer interface {
 	RedeemInstance(ctx context.Context, token string, sign func(instanceID string) (*x509.Certificate, error)) (instanceID, targetID string, cert *x509.Certificate, err error)
+}
+
+type PlacementRedeemer interface {
+	RedeemPlacement(ctx context.Context, token string, signWithBinding func(instanceID, bindingClaim string) (*x509.Certificate, error)) (instanceID, targetID string, cert *x509.Certificate, err error)
 }
 
 type EnrollmentServer struct {
@@ -74,9 +80,26 @@ func (s *EnrollmentServer) registerInstance(ctx context.Context, req *tunnelv1.R
 	if s.Instances == nil {
 		return nil, status.Error(codes.PermissionDenied, "invalid registration token")
 	}
-	instanceID, targetID, cert, err := s.Instances.RedeemInstance(ctx, req.GetToken(), func(instanceID string) (*x509.Certificate, error) {
-		return s.CA.SignInstance(req.GetCsrDer(), instanceID, s.CertTTL)
-	})
+	var (
+		instanceID, targetID string
+		cert                 *x509.Certificate
+		err                  error
+	)
+	if pr, ok := s.Instances.(PlacementRedeemer); ok {
+		instanceID, targetID, cert, err = pr.RedeemPlacement(ctx, req.GetToken(), func(instanceID, bindingClaim string) (*x509.Certificate, error) {
+			if bindingClaim == "" {
+				return s.CA.SignInstance(req.GetCsrDer(), instanceID, s.CertTTL)
+			}
+			return s.CA.SignInstanceWithPlacement(req.GetCsrDer(), instanceID, bindingClaim, s.CertTTL)
+		})
+	} else {
+		instanceID, targetID, cert, err = s.Instances.RedeemInstance(ctx, req.GetToken(), func(instanceID string) (*x509.Certificate, error) {
+			return s.CA.SignInstance(req.GetCsrDer(), instanceID, s.CertTTL)
+		})
+	}
+	if errors.Is(err, ErrHandlePersistPending) {
+		return nil, status.Error(codes.FailedPrecondition, "HANDLE_PERSIST_PENDING")
+	}
 	if errors.Is(err, ErrInvalidToken) {
 		return nil, status.Error(codes.PermissionDenied, "invalid registration token")
 	}

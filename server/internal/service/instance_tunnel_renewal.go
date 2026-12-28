@@ -121,6 +121,9 @@ func (s *InstanceTunnelService) recoverTunnelCertificate(ctx context.Context, q 
 	if err != nil {
 		return nil, err
 	}
+	if !receipt.IssuedAt.Valid {
+		return nil, errInstanceTunnelClosed
+	}
 	cert, err := x509.ParseCertificate(receipt.CertificateDer)
 	now := s.clock.Now()
 	if err != nil || !now.Before(receipt.RecoverUntil.Time) || cert.SerialNumber.Text(16) != inst.TunnelCertSerial || !matchesTunnelRequest(cert, inst.ID, csr, now) {

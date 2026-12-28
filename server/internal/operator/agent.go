@@ -147,6 +147,9 @@ type Agent struct {
 	storePendingIDs    map[string]struct{}
 	resultOrder        []string
 	maxTracked         int
+	migrationLeases    *MigrationLeaseStore
+	sealProber         StorageSealProber
+	volumeSealer       SourceVolumeSealer
 	wgMu               sync.Mutex
 	wg                 sync.WaitGroup
 	reconcileMu        sync.RWMutex
@@ -524,6 +527,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			return
 		}
 		a.egressPolicy(m.EgressPolicy)
+		return
+	case *tunnelv1.ControlMessage_SyncMigrationLease:
+		a.handleSyncMigrationLease(sessionCtx, m.SyncMigrationLease)
+		return
+	case *tunnelv1.ControlMessage_ProbeInstanceStorageSeal:
+		a.handleProbeInstanceStorageSeal(sessionCtx, m.ProbeInstanceStorageSeal)
+		return
+	case *tunnelv1.ControlMessage_VerifySourceVolumeSeal:
+		a.handleVerifySourceVolumeSeal(sessionCtx, m.VerifySourceVolumeSeal)
 		return
 	default:
 		a.logger.Warn("ignoring unknown control message", "type", fmt.Sprintf("%T", msg.GetPayload()))

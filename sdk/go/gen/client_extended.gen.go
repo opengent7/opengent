@@ -32,6 +32,8 @@ type ClientInterfaceExtended interface {
 	CheckSandboxDriverWithBody(ctx context.Context, params *CheckSandboxDriverParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ClaimEvalTrial(ctx context.Context, run string, params *ClaimEvalTrialParams, body ClaimEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ClaimEvalTrialWithBody(ctx context.Context, run string, params *ClaimEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ClearMultiCloudFreshCreateGrant(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, body ClearMultiCloudFreshCreateGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ClearMultiCloudFreshCreateGrantWithBody(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CompleteEvalTrial(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CompleteEvalTrialWithBody(ctx context.Context, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	CompleteMcpOAuthCallback(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -68,6 +70,8 @@ type ClientInterfaceExtended interface {
 	DeleteRuntimeCliOverride(ctx context.Context, override string, params *DeleteRuntimeCliOverrideParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	DeleteSubagent(ctx context.Context, subagent string, params *DeleteSubagentParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	DeleteTenantOtlpExporter(ctx context.Context, exporter string, params *DeleteTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DestroyTargetReclaimablePlacement(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, body DestroyTargetReclaimablePlacementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	DestroyTargetReclaimablePlacementWithBody(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	DiscoverMcpServerOAuth(ctx context.Context, mcpServer string, params *DiscoverMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	DriveEvalTrial(ctx context.Context, trial string, params *DriveEvalTrialParams, body DriveEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	DriveEvalTrialWithBody(ctx context.Context, trial string, params *DriveEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -88,6 +92,7 @@ type ClientInterfaceExtended interface {
 	GetModelGatewayDeviceSignin(ctx context.Context, signin string, params *GetModelGatewayDeviceSigninParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetModelGatewayPolicy(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetModelGatewayProviderPlugin(ctx context.Context, plugin string, params *GetModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	GetMultiCloudRollout(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetMyProviderConfigs(ctx context.Context, params *GetMyProviderConfigsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetPlatformProviderPolicy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 	GetPlatformT3Policy(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -119,9 +124,12 @@ type ClientInterfaceExtended interface {
 	ListProviderRequests(ctx context.Context, params *ListProviderRequestsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListRuntimeCliOverrides(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListSubagents(ctx context.Context, params *ListSubagentsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ListTargetReclaimablePlacements(ctx context.Context, target string, params *ListTargetReclaimablePlacementsParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListTenantOtlpExporters(ctx context.Context, params *ListTenantOtlpExportersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	ListTenantProviders(ctx context.Context, params *ListTenantProvidersParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	LookupModelGatewayCatalogMetadata(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*http.Response, error)
+	MigrateInstanceTarget(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, body MigrateInstanceTargetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	MigrateInstanceTargetWithBody(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	PreviewAgentVersionResolution(ctx context.Context, agent string, params *PreviewAgentVersionResolutionParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	PreviewDeleteInstances(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	PreviewDeleteInstancesWithBody(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -137,6 +145,8 @@ type ClientInterfaceExtended interface {
 	RegisterRuntimeFromImageWithBody(ctx context.Context, params *RegisterRuntimeFromImageParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RejectProviderRequest(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, body RejectProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RejectProviderRequestWithBody(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ResolveMultiCloudTransition(ctx context.Context, params *ResolveMultiCloudTransitionParams, body ResolveMultiCloudTransitionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	ResolveMultiCloudTransitionWithBody(ctx context.Context, params *ResolveMultiCloudTransitionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RevokeMcpServerOAuthToken(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RevokeModelGatewayProviderPluginEval(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	RevokeModelGatewayProviderPluginEvalWithBody(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -173,6 +183,8 @@ type ClientInterfaceExtended interface {
 	UpdateModelGatewayProviderPluginWithBody(ctx context.Context, plugin string, params *UpdateModelGatewayProviderPluginParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateModelVirtualKey(ctx context.Context, key ModelVirtualKeyPath, params *UpdateModelVirtualKeyParams, body UpdateModelVirtualKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateModelVirtualKeyWithBody(ctx context.Context, key ModelVirtualKeyPath, params *UpdateModelVirtualKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateMultiCloudRollout(ctx context.Context, params *UpdateMultiCloudRolloutParams, body UpdateMultiCloudRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+	UpdateMultiCloudRolloutWithBody(ctx context.Context, params *UpdateMultiCloudRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateMyModelKey(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, body UpdateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdateMyModelKeyWithBody(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
 	UpdatePlatformProviderPolicy(ctx context.Context, params *UpdatePlatformProviderPolicyParams, body UpdatePlatformProviderPolicyJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -219,6 +231,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	CheckSandboxDriverWithResponse(ctx context.Context, params *CheckSandboxDriverParams, body CheckSandboxDriverJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckSandboxDriverResp, error)
 	ClaimEvalTrialWithBodyWithResponse(ctx context.Context, run string, params *ClaimEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClaimEvalTrialResp, error)
 	ClaimEvalTrialWithResponse(ctx context.Context, run string, params *ClaimEvalTrialParams, body ClaimEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*ClaimEvalTrialResp, error)
+	ClearMultiCloudFreshCreateGrantWithBodyWithResponse(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ClearMultiCloudFreshCreateGrantResp, error)
+	ClearMultiCloudFreshCreateGrantWithResponse(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, body ClearMultiCloudFreshCreateGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*ClearMultiCloudFreshCreateGrantResp, error)
 	CompleteEvalTrialWithBodyWithResponse(ctx context.Context, trial string, params *CompleteEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CompleteEvalTrialResp, error)
 	CompleteEvalTrialWithResponse(ctx context.Context, trial string, params *CompleteEvalTrialParams, body CompleteEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*CompleteEvalTrialResp, error)
 	CompleteMcpOAuthCallbackWithResponse(ctx context.Context, params *CompleteMcpOAuthCallbackParams, reqEditors ...RequestEditorFn) (*CompleteMcpOAuthCallbackResp, error)
@@ -255,6 +269,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	DeleteRuntimeCliOverrideWithResponse(ctx context.Context, override string, params *DeleteRuntimeCliOverrideParams, reqEditors ...RequestEditorFn) (*DeleteRuntimeCliOverrideResp, error)
 	DeleteSubagentWithResponse(ctx context.Context, subagent string, params *DeleteSubagentParams, reqEditors ...RequestEditorFn) (*DeleteSubagentResp, error)
 	DeleteTenantOtlpExporterWithResponse(ctx context.Context, exporter string, params *DeleteTenantOtlpExporterParams, reqEditors ...RequestEditorFn) (*DeleteTenantOtlpExporterResp, error)
+	DestroyTargetReclaimablePlacementWithBodyWithResponse(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DestroyTargetReclaimablePlacementResp, error)
+	DestroyTargetReclaimablePlacementWithResponse(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, body DestroyTargetReclaimablePlacementJSONRequestBody, reqEditors ...RequestEditorFn) (*DestroyTargetReclaimablePlacementResp, error)
 	DiscoverMcpServerOAuthWithResponse(ctx context.Context, mcpServer string, params *DiscoverMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*DiscoverMcpServerOAuthResp, error)
 	DriveEvalTrialWithBodyWithResponse(ctx context.Context, trial string, params *DriveEvalTrialParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*DriveEvalTrialResp, error)
 	DriveEvalTrialWithResponse(ctx context.Context, trial string, params *DriveEvalTrialParams, body DriveEvalTrialJSONRequestBody, reqEditors ...RequestEditorFn) (*DriveEvalTrialResp, error)
@@ -275,6 +291,7 @@ type ClientWithResponsesInterfaceExtended interface {
 	GetModelGatewayDeviceSigninWithResponse(ctx context.Context, signin string, params *GetModelGatewayDeviceSigninParams, reqEditors ...RequestEditorFn) (*GetModelGatewayDeviceSigninResp, error)
 	GetModelGatewayPolicyWithResponse(ctx context.Context, policy string, params *GetModelGatewayPolicyParams, reqEditors ...RequestEditorFn) (*GetModelGatewayPolicyResp, error)
 	GetModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *GetModelGatewayProviderPluginParams, reqEditors ...RequestEditorFn) (*GetModelGatewayProviderPluginResp, error)
+	GetMultiCloudRolloutWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetMultiCloudRolloutResp, error)
 	GetMyProviderConfigsWithResponse(ctx context.Context, params *GetMyProviderConfigsParams, reqEditors ...RequestEditorFn) (*GetMyProviderConfigsResp, error)
 	GetPlatformProviderPolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPlatformProviderPolicyResp, error)
 	GetPlatformT3PolicyWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetPlatformT3PolicyResp, error)
@@ -306,9 +323,12 @@ type ClientWithResponsesInterfaceExtended interface {
 	ListProviderRequestsWithResponse(ctx context.Context, params *ListProviderRequestsParams, reqEditors ...RequestEditorFn) (*ListProviderRequestsResp, error)
 	ListRuntimeCliOverridesWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListRuntimeCliOverridesResp, error)
 	ListSubagentsWithResponse(ctx context.Context, params *ListSubagentsParams, reqEditors ...RequestEditorFn) (*ListSubagentsResp, error)
+	ListTargetReclaimablePlacementsWithResponse(ctx context.Context, target string, params *ListTargetReclaimablePlacementsParams, reqEditors ...RequestEditorFn) (*ListTargetReclaimablePlacementsResp, error)
 	ListTenantOtlpExportersWithResponse(ctx context.Context, params *ListTenantOtlpExportersParams, reqEditors ...RequestEditorFn) (*ListTenantOtlpExportersResp, error)
 	ListTenantProvidersWithResponse(ctx context.Context, params *ListTenantProvidersParams, reqEditors ...RequestEditorFn) (*ListTenantProvidersResp, error)
 	LookupModelGatewayCatalogMetadataWithResponse(ctx context.Context, params *LookupModelGatewayCatalogMetadataParams, reqEditors ...RequestEditorFn) (*LookupModelGatewayCatalogMetadataResp, error)
+	MigrateInstanceTargetWithBodyWithResponse(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*MigrateInstanceTargetResp, error)
+	MigrateInstanceTargetWithResponse(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, body MigrateInstanceTargetJSONRequestBody, reqEditors ...RequestEditorFn) (*MigrateInstanceTargetResp, error)
 	PreviewAgentVersionResolutionWithResponse(ctx context.Context, agent string, params *PreviewAgentVersionResolutionParams, reqEditors ...RequestEditorFn) (*PreviewAgentVersionResolutionResp, error)
 	PreviewDeleteInstancesWithBodyWithResponse(ctx context.Context, params *PreviewDeleteInstancesParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*PreviewDeleteInstancesResp, error)
 	PreviewDeleteInstancesWithResponse(ctx context.Context, params *PreviewDeleteInstancesParams, body PreviewDeleteInstancesJSONRequestBody, reqEditors ...RequestEditorFn) (*PreviewDeleteInstancesResp, error)
@@ -324,6 +344,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	RegisterRuntimeFromImageWithResponse(ctx context.Context, params *RegisterRuntimeFromImageParams, body RegisterRuntimeFromImageJSONRequestBody, reqEditors ...RequestEditorFn) (*RegisterRuntimeFromImageResp, error)
 	RejectProviderRequestWithBodyWithResponse(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RejectProviderRequestResp, error)
 	RejectProviderRequestWithResponse(ctx context.Context, providerRequest string, params *RejectProviderRequestParams, body RejectProviderRequestJSONRequestBody, reqEditors ...RequestEditorFn) (*RejectProviderRequestResp, error)
+	ResolveMultiCloudTransitionWithBodyWithResponse(ctx context.Context, params *ResolveMultiCloudTransitionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ResolveMultiCloudTransitionResp, error)
+	ResolveMultiCloudTransitionWithResponse(ctx context.Context, params *ResolveMultiCloudTransitionParams, body ResolveMultiCloudTransitionJSONRequestBody, reqEditors ...RequestEditorFn) (*ResolveMultiCloudTransitionResp, error)
 	RevokeMcpServerOAuthTokenWithResponse(ctx context.Context, mcpServer string, params *RevokeMcpServerOAuthTokenParams, reqEditors ...RequestEditorFn) (*RevokeMcpServerOAuthTokenResp, error)
 	RevokeModelGatewayProviderPluginEvalWithBodyWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
 	RevokeModelGatewayProviderPluginEvalWithResponse(ctx context.Context, plugin string, params *RevokeModelGatewayProviderPluginEvalParams, body RevokeModelGatewayProviderPluginEvalJSONRequestBody, reqEditors ...RequestEditorFn) (*RevokeModelGatewayProviderPluginEvalResp, error)
@@ -360,6 +382,8 @@ type ClientWithResponsesInterfaceExtended interface {
 	UpdateModelGatewayProviderPluginWithResponse(ctx context.Context, plugin string, params *UpdateModelGatewayProviderPluginParams, body UpdateModelGatewayProviderPluginJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelGatewayProviderPluginResp, error)
 	UpdateModelVirtualKeyWithBodyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *UpdateModelVirtualKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateModelVirtualKeyResp, error)
 	UpdateModelVirtualKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *UpdateModelVirtualKeyParams, body UpdateModelVirtualKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateModelVirtualKeyResp, error)
+	UpdateMultiCloudRolloutWithBodyWithResponse(ctx context.Context, params *UpdateMultiCloudRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateMultiCloudRolloutResp, error)
+	UpdateMultiCloudRolloutWithResponse(ctx context.Context, params *UpdateMultiCloudRolloutParams, body UpdateMultiCloudRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMultiCloudRolloutResp, error)
 	UpdateMyModelKeyWithBodyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdateMyModelKeyResp, error)
 	UpdateMyModelKeyWithResponse(ctx context.Context, key ModelVirtualKeyPath, params *UpdateMyModelKeyParams, body UpdateMyModelKeyJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateMyModelKeyResp, error)
 	UpdatePlatformProviderPolicyWithBodyWithResponse(ctx context.Context, params *UpdatePlatformProviderPolicyParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*UpdatePlatformProviderPolicyResp, error)
@@ -552,6 +576,24 @@ func (c *ClientWithResponses) ClaimEvalTrialWithBody(ctx context.Context, run st
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.ClaimEvalTrialWithBody(ctx, run, params, contentType, body, reqEditors...)
+}
+
+// ClearMultiCloudFreshCreateGrant delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ClearMultiCloudFreshCreateGrant(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, body ClearMultiCloudFreshCreateGrantJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ClearMultiCloudFreshCreateGrant(ctx, params, body, reqEditors...)
+}
+
+// ClearMultiCloudFreshCreateGrantWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ClearMultiCloudFreshCreateGrantWithBody(ctx context.Context, params *ClearMultiCloudFreshCreateGrantParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ClearMultiCloudFreshCreateGrantWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
 // CompleteEvalTrial delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -878,6 +920,24 @@ func (c *ClientWithResponses) DeleteTenantOtlpExporter(ctx context.Context, expo
 	return ext.DeleteTenantOtlpExporter(ctx, exporter, params, reqEditors...)
 }
 
+// DestroyTargetReclaimablePlacement delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) DestroyTargetReclaimablePlacement(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, body DestroyTargetReclaimablePlacementJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.DestroyTargetReclaimablePlacement(ctx, target, resource, params, body, reqEditors...)
+}
+
+// DestroyTargetReclaimablePlacementWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) DestroyTargetReclaimablePlacementWithBody(ctx context.Context, target string, resource string, params *DestroyTargetReclaimablePlacementParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.DestroyTargetReclaimablePlacementWithBody(ctx, target, resource, params, contentType, body, reqEditors...)
+}
+
 // DiscoverMcpServerOAuth delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) DiscoverMcpServerOAuth(ctx context.Context, mcpServer string, params *DiscoverMcpServerOAuthParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -1056,6 +1116,15 @@ func (c *ClientWithResponses) GetModelGatewayProviderPlugin(ctx context.Context,
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.GetModelGatewayProviderPlugin(ctx, plugin, params, reqEditors...)
+}
+
+// GetMultiCloudRollout delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) GetMultiCloudRollout(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.GetMultiCloudRollout(ctx, reqEditors...)
 }
 
 // GetMyProviderConfigs delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -1337,6 +1406,15 @@ func (c *ClientWithResponses) ListSubagents(ctx context.Context, params *ListSub
 	return ext.ListSubagents(ctx, params, reqEditors...)
 }
 
+// ListTargetReclaimablePlacements delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ListTargetReclaimablePlacements(ctx context.Context, target string, params *ListTargetReclaimablePlacementsParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ListTargetReclaimablePlacements(ctx, target, params, reqEditors...)
+}
+
 // ListTenantOtlpExporters delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
 func (c *ClientWithResponses) ListTenantOtlpExporters(ctx context.Context, params *ListTenantOtlpExportersParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
@@ -1362,6 +1440,24 @@ func (c *ClientWithResponses) LookupModelGatewayCatalogMetadata(ctx context.Cont
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.LookupModelGatewayCatalogMetadata(ctx, params, reqEditors...)
+}
+
+// MigrateInstanceTarget delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) MigrateInstanceTarget(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, body MigrateInstanceTargetJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.MigrateInstanceTarget(ctx, instance, params, body, reqEditors...)
+}
+
+// MigrateInstanceTargetWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) MigrateInstanceTargetWithBody(ctx context.Context, instance InstancePath, params *MigrateInstanceTargetParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.MigrateInstanceTargetWithBody(ctx, instance, params, contentType, body, reqEditors...)
 }
 
 // PreviewAgentVersionResolution delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -1497,6 +1593,24 @@ func (c *ClientWithResponses) RejectProviderRequestWithBody(ctx context.Context,
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.RejectProviderRequestWithBody(ctx, providerRequest, params, contentType, body, reqEditors...)
+}
+
+// ResolveMultiCloudTransition delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ResolveMultiCloudTransition(ctx context.Context, params *ResolveMultiCloudTransitionParams, body ResolveMultiCloudTransitionJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ResolveMultiCloudTransition(ctx, params, body, reqEditors...)
+}
+
+// ResolveMultiCloudTransitionWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) ResolveMultiCloudTransitionWithBody(ctx context.Context, params *ResolveMultiCloudTransitionParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.ResolveMultiCloudTransitionWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
 // RevokeMcpServerOAuthToken delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
@@ -1821,6 +1935,24 @@ func (c *ClientWithResponses) UpdateModelVirtualKeyWithBody(ctx context.Context,
 		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
 	}
 	return ext.UpdateModelVirtualKeyWithBody(ctx, key, params, contentType, body, reqEditors...)
+}
+
+// UpdateMultiCloudRollout delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateMultiCloudRollout(ctx context.Context, params *UpdateMultiCloudRolloutParams, body UpdateMultiCloudRolloutJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateMultiCloudRollout(ctx, params, body, reqEditors...)
+}
+
+// UpdateMultiCloudRolloutWithBody delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.
+func (c *ClientWithResponses) UpdateMultiCloudRolloutWithBody(ctx context.Context, params *UpdateMultiCloudRolloutParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	ext, ok := c.ClientInterface.(ClientInterfaceExtended)
+	if !ok {
+		return nil, fmt.Errorf("client does not implement ClientInterfaceExtended")
+	}
+	return ext.UpdateMultiCloudRolloutWithBody(ctx, params, contentType, body, reqEditors...)
 }
 
 // UpdateMyModelKey delegates to ClientInterfaceExtended when implemented by the wrapped ClientInterface.

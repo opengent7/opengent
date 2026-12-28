@@ -859,6 +859,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	signups := service.NewSignupService(db, hasher, rec, clk, notifier,
 		limiters.New("signup", cfg.Signup.RateLimit, time.Hour), authSvc, cfg.Signup, logger.With("component", "signup"))
 	signups.SetVerifyLimiter(limiters.New("signup:verify", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow))
+	multiCloud := service.NewMultiCloudService(db, rec)
+	multiCloud.SetMigrationEnqueuer(lc.Queue.EnqueueTargetMigration)
 	api := &handler.API{
 		InstanceClientVersionHeader: cfg.HTTP.InstanceClientVersionHeader,
 		DB:                          db, Auth: authSvc, Me: service.NewMeService(db, rec).SetPortPreviewsEnabled(cfg.HTTP.PreviewDomain != ""), Clock: clk,
@@ -878,6 +880,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		PublicURL:     cfg.HTTP.PublicURL,
 		Translator:    tr,
 		Targets:       targets,
+		MultiCloud:    multiCloud,
 		Instances:     instances,
 		SystemStatus:  service.NewSystemStatusService(db, lc.Runner, targets, service.SystemStatusConfig{ModelGatewayEnabled: cfg.ModelGateway.Enabled, ModelGatewayDegraded: len(pluginIntegrityFailures) > 0}),
 

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -108,7 +109,7 @@ func (s *NodeService) NodeConnected(ctx context.Context, nodeID, _ string, hello
 		if n == 0 {
 			return fmt.Errorf("node %s: %w", nodeID, tunnel.ErrNodeRemoved)
 		}
-		return nil
+		return updateNodeMigrationIdentity(ctx, q, nodeID, hello.GetNode())
 	})
 	if err != nil {
 		return time.Time{}, err
@@ -140,7 +141,26 @@ func (s *NodeService) nodeInfo(ctx context.Context, nodeID string, info *tunnelv
 			}
 			return fmt.Errorf("node %s: %w", nodeID, tunnel.ErrNodeRemoved)
 		}
+		return updateNodeMigrationIdentity(ctx, q, nodeID, info)
+	})
+}
+
+func updateNodeMigrationIdentity(ctx context.Context, q *sqlc.Queries, nodeID string, info *tunnelv1.NodeInfo) error {
+	if info == nil {
 		return nil
+	}
+	if info.GetMigrationProtocolVersion() == 0 && info.GetLinuxMachineId() == "" && info.GetStorageDomainId() == "" {
+		return nil
+	}
+	mid := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(info.GetLinuxMachineId()), "-", ""))
+	if mid != "" && !validLinuxMachineIDRE.MatchString(mid) {
+		mid = ""
+	}
+	return q.UpdateTargetNodeMigrationIdentity(ctx, sqlc.UpdateTargetNodeMigrationIdentityParams{
+		ID:                       nodeID,
+		MigrationProtocolVersion: int32(min(info.GetMigrationProtocolVersion(), math.MaxInt32)), //nolint:gosec // bounded by math.MaxInt32
+		LinuxMachineID:           mid,
+		StorageDomainID:          truncate(strings.TrimSpace(info.GetStorageDomainId()), 128),
 	})
 }
 
@@ -356,6 +376,9 @@ func (s *NodeService) heartbeat(ctx context.Context, nodeID string, hb *tunnelv1
 var errStaleNodeReceipt = errors.New("stale node receipt")
 
 func (s *NodeService) result(ctx context.Context, nodeID string, r *tunnelv1.OperationResult) error {
+	if r.GetMigrationLeaseRole() != tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
+		return s.migrationResult(ctx, nodeID, r)
+	}
 	opID, attemptText, ok := strings.Cut(r.GetOperationId(), ".")
 	attempt, err := strconv.ParseInt(attemptText, 10, 32)
 	if !ok || err != nil || attempt <= 0 || strconv.FormatInt(attempt, 10) != attemptText || !ids.Valid(ids.Operation, opID) {

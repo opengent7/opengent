@@ -2954,7 +2954,7 @@ func (q *Queries) GetOperationByIdempotencyKey(ctx context.Context, arg GetOpera
 }
 
 const getPlacedNodeCapacity = `-- name: GetPlacedNodeCapacity :one
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at,
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at, n.migration_protocol_version, n.linux_machine_id, n.storage_domain_id,
        coalesce(CASE WHEN n.tenant_id = app_pool_tenant() THEN pool_alloc.cpu_millis ELSE tenant_alloc.cpu_millis END, 0)::bigint AS allocated_cpu_millis,
        coalesce(CASE WHEN n.tenant_id = app_pool_tenant() THEN pool_alloc.memory_bytes ELSE tenant_alloc.memory_bytes END, 0)::bigint AS allocated_memory_bytes
 FROM agent_instances me
@@ -3022,6 +3022,9 @@ type GetPlacedNodeCapacityRow struct {
 	External                  []byte
 	DurableStopAck            bool
 	DurableStopAckConnectedAt pgtype.Timestamptz
+	MigrationProtocolVersion  int32
+	LinuxMachineID            string
+	StorageDomainID           string
 	AllocatedCpuMillis        int64
 	AllocatedMemoryBytes      int64
 }
@@ -3062,6 +3065,9 @@ func (q *Queries) GetPlacedNodeCapacity(ctx context.Context, arg GetPlacedNodeCa
 		&i.External,
 		&i.DurableStopAck,
 		&i.DurableStopAckConnectedAt,
+		&i.MigrationProtocolVersion,
+		&i.LinuxMachineID,
+		&i.StorageDomainID,
 		&i.AllocatedCpuMillis,
 		&i.AllocatedMemoryBytes,
 	)
@@ -4631,7 +4637,7 @@ func (q *Queries) ListReclaimCandidates(ctx context.Context, arg ListReclaimCand
 }
 
 const listSchedulableNodes = `-- name: ListSchedulableNodes :many
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at,
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at, n.migration_protocol_version, n.linux_machine_id, n.storage_domain_id,
        coalesce(alloc.cpu_millis, 0)::bigint AS allocated_cpu_millis,
        coalesce(alloc.memory_bytes, 0)::bigint AS allocated_memory_bytes
 FROM target_nodes n
@@ -4705,6 +4711,9 @@ type ListSchedulableNodesRow struct {
 	External                  []byte
 	DurableStopAck            bool
 	DurableStopAckConnectedAt pgtype.Timestamptz
+	MigrationProtocolVersion  int32
+	LinuxMachineID            string
+	StorageDomainID           string
 	AllocatedCpuMillis        int64
 	AllocatedMemoryBytes      int64
 }
@@ -4752,6 +4761,9 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 			&i.External,
 			&i.DurableStopAck,
 			&i.DurableStopAckConnectedAt,
+			&i.MigrationProtocolVersion,
+			&i.LinuxMachineID,
+			&i.StorageDomainID,
 			&i.AllocatedCpuMillis,
 			&i.AllocatedMemoryBytes,
 		); err != nil {
@@ -4766,7 +4778,7 @@ func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableN
 }
 
 const listSchedulablePoolNodes = `-- name: ListSchedulablePoolNodes :many
-SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at, coalesce(a.cpu_millis, 0)::bigint AS allocated_cpu_millis, coalesce(a.memory_bytes, 0)::bigint AS allocated_memory_bytes
+SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at, n.migration_protocol_version, n.linux_machine_id, n.storage_domain_id, coalesce(a.cpu_millis, 0)::bigint AS allocated_cpu_millis, coalesce(a.memory_bytes, 0)::bigint AS allocated_memory_bytes
 FROM target_nodes n
 CROSS JOIN LATERAL app_pool_node_claimed(n.id, $1::text[]) a
 WHERE n.tenant_id = app_pool_tenant() AND $2::text <> app_pool_tenant()
@@ -4814,6 +4826,9 @@ type ListSchedulablePoolNodesRow struct {
 	External                  []byte
 	DurableStopAck            bool
 	DurableStopAckConnectedAt pgtype.Timestamptz
+	MigrationProtocolVersion  int32
+	LinuxMachineID            string
+	StorageDomainID           string
 	AllocatedCpuMillis        int64
 	AllocatedMemoryBytes      int64
 }
@@ -4860,6 +4875,9 @@ func (q *Queries) ListSchedulablePoolNodes(ctx context.Context, arg ListSchedula
 			&i.External,
 			&i.DurableStopAck,
 			&i.DurableStopAckConnectedAt,
+			&i.MigrationProtocolVersion,
+			&i.LinuxMachineID,
+			&i.StorageDomainID,
 			&i.AllocatedCpuMillis,
 			&i.AllocatedMemoryBytes,
 		); err != nil {
