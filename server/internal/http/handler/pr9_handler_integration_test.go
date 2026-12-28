@@ -4,8 +4,11 @@ package handler_test
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -57,13 +60,32 @@ func (h *hookedSnapshotStore) WithScope(ctx context.Context, sc store.Scope, fn 
 	})
 }
 
+var (
+	integrationDiscard = slog.New(slog.NewTextHandler(io.Discard, nil))
+	sharedPGPool       = storetest.NewPostgresPool(func(ctx context.Context, dbURL string) error {
+		return store.Migrate(ctx, dbURL, integrationDiscard)
+	})
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if f := flag.Lookup("test.list"); f != nil && f.Value.String() != "" {
+		os.Exit(m.Run())
+	}
+	code := m.Run()
+	if err := sharedPGPool.Close(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "storetest: close shared postgres pool: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
 func TestPR9HandlerSnapshotRolloutRollbackAndABAIntegration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	url, terminate, err := storetest.StartPostgres(ctx)
-	require.NoError(t, err)
-	t.Cleanup(terminate)
-	require.NoError(t, store.Migrate(ctx, url, logger))
+	url := sharedPGPool.FreshMigratedDB(t)
 	db, err := store.Open(ctx, url, 5, "opengent_app")
 	require.NoError(t, err)
 	t.Cleanup(db.Close)

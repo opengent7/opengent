@@ -27,7 +27,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-func startServicePG(t *testing.T) (*store.Store, *slog.Logger) {
+func startServicePG(t testing.TB) (*store.Store, *slog.Logger) {
 	t.Helper()
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))

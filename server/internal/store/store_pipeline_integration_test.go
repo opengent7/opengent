@@ -21,6 +21,7 @@ import (
 )
 
 func TestWithScopeAndReadBatchConnectionHygiene(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rawURL := sharedPGPool.FreshMigratedDB(t)
 	s, err := Open(ctx, rawURL, 1, "opengent_app")
@@ -303,6 +304,7 @@ func (p *tcpDelayProxy) handle(cli net.Conn) {
 }
 
 func TestWithScopePipelineWireRTTMeasurement(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	rawURL := sharedPGPool.FreshMigratedDB(t)
 	const simRTT = 1 * time.Millisecond

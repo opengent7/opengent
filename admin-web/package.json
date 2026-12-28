@@ -13,6 +13,7 @@
     "lint": "vp lint src e2e e2e-live && node scripts/check-i18n.mjs && node ../scripts/check-comments.mjs .",
     "fmt": "vp fmt src e2e e2e-live scripts vite.config.ts playwright.config.ts playwright.live.config.ts",
     "e2e": "playwright test",
+    "e2e:screenshots": "playwright test -c scripts/playwright.screenshots.config.ts",
     "fmt:check": "vp fmt --check src e2e e2e-live scripts vite.config.ts playwright.config.ts playwright.live.config.ts",
     "e2e:live": "playwright test -c playwright.live.config.ts"
   },

@@ -60,6 +60,9 @@ func runDetectWithFiles(t *testing.T, repoRoot string, files []string, extraArgs
 }
 
 func TestDetectPublishTargetsScenarioMatrix(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("shell-script subprocess contract test runs in non-race go test")
+	}
 	t.Parallel()
 	repoRoot, err := filepath.Abs("../../..")
 	if err != nil {
@@ -293,6 +296,9 @@ func TestDetectPublishTargetsScenarioMatrix(t *testing.T) {
 }
 
 func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("shell-script and go list soundness test runs in non-race go test")
+	}
 	t.Parallel()
 	repoRoot, err := filepath.Abs("../../..")
 	if err != nil {
@@ -393,6 +399,9 @@ func TestDetectPublishTargetsMatchesGoListSoundness(t *testing.T) {
 }
 
 func TestPublishChangedIncrementalExecution(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("shell-script subprocess contract test runs in non-race go test")
+	}
 	t.Parallel()
 	repoRoot, err := filepath.Abs("../../..")
 	if err != nil {
@@ -762,6 +771,9 @@ func TestWorkflowsAndDockerfileContracts(t *testing.T) {
 }
 
 func TestBuildImageBinariesSelectiveTargets(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("shell-script subprocess contract test runs in non-race go test")
+	}
 	t.Parallel()
 	repoRoot, err := filepath.Abs("../../..")
 	if err != nil {

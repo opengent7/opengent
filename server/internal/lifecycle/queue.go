@@ -700,23 +700,33 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 		Workers: ws,
 	}
 	if workers > 0 {
+		fetchCooldown := operationQueueFetchCooldown
+		fetchPoll := operationQueueFetchPollInterval
+		defaultQueueCfg := river.QueueConfig{}
+		if c.o.FetchPollInterval > 0 {
+			fetchPoll = c.o.FetchPollInterval
+			fetchCooldown = min(operationQueueFetchCooldown, fetchPoll)
+			defaultQueueCfg.FetchCooldown = fetchCooldown
+			defaultQueueCfg.FetchPollInterval = fetchPoll
+		}
 		if c.o.DrainV2Only {
 			v2Workers, capWorkers := splitDrainV2Workers(workers)
 			cfg.Queues = map[string]river.QueueConfig{
-				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
-				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
+				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
+				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
 			}
 		} else {
 			defaultWorkers, fastWorkers, imageBuildWorkers, v2Workers, capWorkers := splitLifecycleWorkers(workers)
+			defaultQueueCfg.MaxWorkers = defaultWorkers
 			cfg.Queues = map[string]river.QueueConfig{
-				river.QueueDefault:         {MaxWorkers: defaultWorkers},
-				QueuePeriodicFast:          {MaxWorkers: fastWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
-				QueueImageBuild:            {MaxWorkers: imageBuildWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
-				QueuePlatformEgress:        {MaxWorkers: platformEgressWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
-				QueueEvalTrial:             {MaxWorkers: evalTrialWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
-				QueueTargetMigrationV1:     {MaxWorkers: targetMigrationWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
-				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
-				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: operationQueueFetchCooldown, FetchPollInterval: operationQueueFetchPollInterval},
+				river.QueueDefault:         defaultQueueCfg,
+				QueuePeriodicFast:          {MaxWorkers: fastWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
+				QueueImageBuild:            {MaxWorkers: imageBuildWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
+				QueuePlatformEgress:        {MaxWorkers: platformEgressWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
+				QueueEvalTrial:             {MaxWorkers: evalTrialWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
+				QueueTargetMigrationV1:     {MaxWorkers: targetMigrationWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
+				QueueOperationV2:           {MaxWorkers: v2Workers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
+				QueueCapabilityAutoRestart: {MaxWorkers: capWorkers, FetchCooldown: fetchCooldown, FetchPollInterval: fetchPoll},
 			}
 			cfg.PeriodicJobs = []*river.PeriodicJob{river.NewPeriodicJob(
 				river.PeriodicInterval(c.o.IdleCheckInterval),

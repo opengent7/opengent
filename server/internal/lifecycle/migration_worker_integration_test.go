@@ -259,6 +259,7 @@ func seedMigrationFixture(t *testing.T, db *store.Store, activationMode domain.M
 }
 
 func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
+	t.Parallel()
 	db, logger := startQueueDB(t)
 	ctx := context.Background()
 

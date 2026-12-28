@@ -144,13 +144,15 @@ func populateHugeWorkspace(tb testing.TB, root string, totalFiles int) int64 {
 func TestOpStatusHugeWorkspaceNonBlockingAndSingleflight(t *testing.T) {
 	wsDir := t.TempDir()
 	homeDir := t.TempDir()
-	expectedWS := populateHugeWorkspace(t, wsDir, 25000)
+	expectedWS := populateHugeWorkspace(t, wsDir, 100)
 	require.NoError(t, os.WriteFile(filepath.Join(homeDir, "profile"), []byte("agent-home"), 0o600))
 
 	ag := &spyDiskUsageAgent{
 		fakeAgent: &fakeAgent{},
 		wsDir:     wsDir,
 		homeDir:   homeDir,
+		enter:     make(chan struct{}, 1),
+		release:   make(chan struct{}),
 	}
 	srv := &Server{
 		Runtime:      &fakeRuntime{},
@@ -159,12 +161,20 @@ func TestOpStatusHugeWorkspaceNonBlockingAndSingleflight(t *testing.T) {
 		DiskUsageTTL: 30 * time.Second,
 	}
 
-	start := time.Now()
 	resp := srv.Handle(context.Background(), Request{Op: OpStatus})
-	elapsed := time.Since(start)
 	require.True(t, resp.OK)
-	require.Less(t, elapsed, 5*time.Millisecond, "cold OpStatus must not block on 25k-file WalkDir (took %v)", elapsed)
 
+	select {
+	case <-ag.enter:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background DiskUsage refresh did not start")
+	}
+
+	respInFlight := srv.Handle(context.Background(), Request{Op: OpStatus})
+	require.True(t, respInFlight.OK)
+	require.Equal(t, int32(1), ag.calls.Load(), "in-flight DiskUsage refresh must coalesce via singleflight")
+
+	close(ag.release)
 	srv.waitDiskUsage()
 	require.Equal(t, int32(1), ag.calls.Load())
 	resp2 := srv.Handle(context.Background(), Request{Op: OpStatus})
@@ -202,7 +212,7 @@ func TestOpStatusDiskUsageSingleflight32ConcurrentAndCleanShutdown(t *testing.T)
 		}()
 	}
 	wg.Wait()
-	require.Less(t, time.Since(start), 50*time.Millisecond, "32 concurrent OpStatus calls must return immediately")
+	require.Less(t, time.Since(start), 2*time.Second, "32 concurrent OpStatus calls must return without waiting for DiskUsage")
 
 	select {
 	case <-ag.enter:
@@ -262,6 +272,32 @@ func TestOpStatusDiskUsageSingleflight32ConcurrentAndCleanShutdown(t *testing.T)
 	}, time.Second, 10*time.Millisecond, "background disk usage goroutine must not leak")
 }
 
+// external: migrationCacheKey hashes ancestor directory mtime/ctime (including $TMPDIR and /tmp);
+// concurrent `go test ./...` packages creating sibling temp dirs can bump an ancestor's mtime
+// between two OpStatus calls and trigger a legitimate fail-closed cache miss.
+func assertMigrationCacheHit(t *testing.T, srv *Server, ag *spyDiskUsageAgent, tempRoot, msg string) Response {
+	t.Helper()
+	tmpParent := filepath.Dir(tempRoot)
+	var st Response
+	for attempt := range 5 {
+		beforeStat, statErr := os.Lstat(tmpParent)
+		require.NoError(t, statErr)
+		beforeCalls := ag.migCalls.Load()
+		st = srv.Handle(context.Background(), Request{Op: OpStatus})
+		require.True(t, st.OK)
+		if ag.migCalls.Load() == beforeCalls {
+			return st
+		}
+		afterStat, statErr := os.Lstat(tmpParent)
+		require.NoError(t, statErr)
+		if !afterStat.ModTime().Equal(beforeStat.ModTime()) && attempt < 4 {
+			continue
+		}
+		require.Equal(t, beforeCalls, ag.migCalls.Load(), msg)
+	}
+	return st
+}
+
 func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	t3Home := realTempDir(t)
 	dbDir := filepath.Join(t3Home, "userdata")
@@ -291,11 +327,10 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	st1.Status.RecordedMigrations[0].Name = "mutated"
 
 	for i := 0; i < 5; i++ {
-		st := srv.Handle(ctx, Request{Op: OpStatus})
-		require.True(t, st.OK)
+		st := assertMigrationCacheHit(t, srv, ag, t3Home, "unchanged sqlite file must not re-fork read-t3-migrations")
 		require.Equal(t, "init", st.Status.RecordedMigrations[0].Name)
 	}
-	require.Equal(t, int32(1), ag.migCalls.Load(), "unchanged sqlite file must not re-fork read-t3-migrations")
+	calls := ag.migCalls.Load()
 
 	ag.migMu.Lock()
 	ag.migEntries = []T3MigrationEntry{{ID: 1, Name: "init"}, {ID: 2, Name: "wal_mig"}}
@@ -305,12 +340,12 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	stWal := srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, stWal.OK)
 	require.Len(t, stWal.Status.RecordedMigrations, 2)
-	require.Equal(t, int32(2), ag.migCalls.Load(), "WAL update must invalidate migration cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "WAL update must invalidate migration cache")
 
-	stWal2 := srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, stWal2.OK)
+	stWal2 := assertMigrationCacheHit(t, srv, ag, t3Home, "unchanged WAL must hit migration cache")
 	require.Len(t, stWal2.Status.RecordedMigrations, 2)
-	require.Equal(t, int32(2), ag.migCalls.Load())
+	calls = ag.migCalls.Load()
 
 	ag.migMu.Lock()
 	ag.migEntries = []T3MigrationEntry{{ID: 1, Name: "init"}, {ID: 2, Name: "wal_mig"}, {ID: 3, Name: "v3"}}
@@ -319,7 +354,8 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	stDB := srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, stDB.OK)
 	require.Len(t, stDB.Status.RecordedMigrations, 3)
-	require.Equal(t, int32(3), ag.migCalls.Load(), "main DB stat change must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "main DB stat change must invalidate cache")
 
 	require.True(t, srv.Handle(ctx, Request{Op: OpStartRuntime, RunOpID: "op_1", ConfigSeq: 1}).OK)
 	stRunning := srv.Handle(ctx, Request{Op: OpStatus})
@@ -327,11 +363,11 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	require.NotNil(t, stRunning.Status.RuntimeReady)
 	require.True(t, *stRunning.Status.RuntimeReady)
 	require.Equal(t, domain.T3MigrationStatePostReady, stRunning.Status.VerifiedMigrationState)
-	require.Equal(t, int32(4), ag.migCalls.Load(), "bootID advance must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "bootID advance must invalidate cache")
 
-	stRunning2 := srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, stRunning2.OK)
-	require.Equal(t, int32(4), ag.migCalls.Load())
+	assertMigrationCacheHit(t, srv, ag, t3Home, "steady running state must hit migration cache")
+	calls = ag.migCalls.Load()
 
 	ag.migMu.Lock()
 	ag.migErr = errors.New("sqlite locked")
@@ -340,7 +376,8 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	stErr := srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, stErr.OK)
 	require.Equal(t, domain.T3MigrationStatePending, stErr.Status.VerifiedMigrationState)
-	require.Equal(t, int32(5), ag.migCalls.Load())
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load())
 
 	ag.migMu.Lock()
 	ag.migErr = nil
@@ -348,7 +385,8 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	stRecovered := srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, stRecovered.OK)
 	require.Equal(t, domain.T3MigrationStatePostReady, stRecovered.Status.VerifiedMigrationState)
-	require.Equal(t, int32(6), ag.migCalls.Load(), "error must not be cached")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "error must not be cached")
 }
 
 func TestOpStartRuntimeEmptySecretsSkipPreservesCleanupAndSymlinkGuard(t *testing.T) {
@@ -661,12 +699,16 @@ func TestOpStatusReadT3MigrationsCacheSecurityAndIdentityInvalidation(t *testing
 	}
 	ctx := context.Background()
 
+	assertCacheHit := func(msg string) {
+		t.Helper()
+		assertMigrationCacheHit(t, srv, ag, t3Home, msg)
+	}
+
 	st := srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
 	require.Equal(t, int32(1), ag.migCalls.Load())
-	st = srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, st.OK)
-	require.Equal(t, int32(1), ag.migCalls.Load())
+	assertCacheHit("repeat OpStatus with unchanged file and ancestors must hit cache")
+	calls := ag.migCalls.Load()
 
 	origInfo, err := os.Lstat(dbPath)
 	require.NoError(t, err)
@@ -676,29 +718,33 @@ func TestOpStatusReadT3MigrationsCacheSecurityAndIdentityInvalidation(t *testing
 	require.NoError(t, os.Rename(replacement, dbPath))
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(2), ag.migCalls.Load(), "same-size same-mtime inode replacement must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "same-size same-mtime inode replacement must invalidate cache")
 
 	require.NoError(t, os.Chmod(dbPath, 0o644)) //nolint:gosec // test verifies mode-change cache invalidation
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(3), ag.migCalls.Load(), "mode change must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "mode change must invalidate cache")
 
 	require.NoError(t, os.Chmod(dbPath, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(4), ag.migCalls.Load(), "unreadable file must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "unreadable file must invalidate cache")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(5), ag.migCalls.Load(), "unreadable file must never hit cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "unreadable file must never hit cache")
 
 	require.NoError(t, os.Chmod(dbPath, 0o600))
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(6), ag.migCalls.Load())
-	st = srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, st.OK)
-	require.Equal(t, int32(6), ag.migCalls.Load())
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load())
+	assertCacheHit("readable file after chmod restore must hit cache")
+	calls = ag.migCalls.Load()
 
 	realTarget := filepath.Join(t.TempDir(), "real.sqlite")
 	require.NoError(t, os.WriteFile(realTarget, []byte("sqlite-v2"), 0o600))
@@ -706,24 +752,27 @@ func TestOpStatusReadT3MigrationsCacheSecurityAndIdentityInvalidation(t *testing
 	require.NoError(t, os.Symlink(realTarget, dbPath))
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(7), ag.migCalls.Load(), "symlink DB must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "symlink DB must invalidate cache")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(8), ag.migCalls.Load(), "symlink DB must never be cached")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "symlink DB must never be cached")
 
 	require.NoError(t, os.Remove(dbPath))
 	require.NoError(t, os.WriteFile(dbPath, []byte("sqlite-v3"), 0o600))
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(9), ag.migCalls.Load())
-	st = srv.Handle(ctx, Request{Op: OpStatus})
-	require.True(t, st.OK)
-	require.Equal(t, int32(9), ag.migCalls.Load())
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load())
+	assertCacheHit("restored regular DB file must hit cache")
+	calls = ag.migCalls.Load()
 
 	require.NoError(t, os.WriteFile(walPath, []byte("wal-frame-A"), 0o600))
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(10), ag.migCalls.Load())
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load())
 	walInfo, err := os.Lstat(walPath)
 	require.NoError(t, err)
 	walNew := filepath.Join(dbDir, "statev2.sqlite-wal.new")
@@ -732,18 +781,21 @@ func TestOpStatusReadT3MigrationsCacheSecurityAndIdentityInvalidation(t *testing
 	require.NoError(t, os.Rename(walNew, walPath))
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(11), ag.migCalls.Load(), "same-size same-mtime WAL rebuild must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "same-size same-mtime WAL rebuild must invalidate cache")
 
 	require.NoError(t, os.WriteFile(shmPath, []byte("shm-v1"), 0o600))
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(12), ag.migCalls.Load(), "-shm creation must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "-shm creation must invalidate cache")
 
 	require.NoError(t, os.Chmod(dbDir, 0o600))
 	t.Cleanup(func() { _ = os.Chmod(dbDir, 0o700) }) //nolint:gosec // test restores directory execute permission
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(13), ag.migCalls.Load(), "non-traversable parent dir must invalidate cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "non-traversable parent dir must invalidate cache")
 	require.NoError(t, os.Chmod(dbDir, 0o700)) //nolint:gosec // test restores directory execute permission
 
 	realUserdata := filepath.Join(t.TempDir(), "real-userdata")
@@ -753,10 +805,12 @@ func TestOpStatusReadT3MigrationsCacheSecurityAndIdentityInvalidation(t *testing
 	require.NoError(t, os.Symlink(realUserdata, dbDir))
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(14), ag.migCalls.Load(), "symlink parent dir must bypass cache")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "symlink parent dir must bypass cache")
 	st = srv.Handle(ctx, Request{Op: OpStatus})
 	require.True(t, st.OK)
-	require.Equal(t, int32(15), ag.migCalls.Load(), "symlink parent dir must never be cached")
+	calls++
+	require.Equal(t, calls, ag.migCalls.Load(), "symlink parent dir must never be cached")
 }
 
 func TestMigrationAncestorDirsFullChainFromRoot(t *testing.T) {

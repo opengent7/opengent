@@ -34,6 +34,7 @@ var fastArgon = auth.Argon2Params{MemoryKiB: 1024, Time: 1, Threads: 1, SaltLen:
 
 var (
 	db                  *store.Store
+	sharedPGPool        = storetest.NewPostgresPool(func(ctx context.Context, dbURL string) error { return store.Migrate(ctx, dbURL, discard) })
 	bootstrapLog        bytes.Buffer
 	initialPasswordFile string
 	discard             = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -52,12 +53,19 @@ func TestMain(m *testing.M) {
 
 func run(m *testing.M) int {
 	ctx := context.Background()
-	url, terminate, err := storetest.StartPostgres(ctx)
+	url, dropDB, err := sharedPGPool.OpenMigratedDB(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	defer terminate()
+	defer func() {
+		if err := dropDB(); err != nil {
+			fmt.Fprintln(os.Stderr, "storetest: drop test database:", err)
+		}
+		if err := sharedPGPool.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, "storetest: close shared postgres pool:", err)
+		}
+	}()
 	dbURL = url
 	dir, err := os.MkdirTemp("", "opengent-bootstrap-")
 	if err != nil {
@@ -66,10 +74,6 @@ func run(m *testing.M) int {
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 	initialPasswordFile = dir + "/initial-admin-password"
-	if err := store.Migrate(ctx, url, discard); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
 	if db, err = store.Open(ctx, url, 10, "opengent_app"); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -80,6 +84,17 @@ func run(m *testing.M) int {
 		return 1
 	}
 	return m.Run()
+}
+
+func openIsolatedTestStore(t *testing.T) *store.Store {
+	t.Helper()
+	url := sharedPGPool.FreshMigratedDB(t)
+	isolated, err := store.Open(context.Background(), url, 10, "opengent_app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(isolated.Close)
+	return isolated
 }
 
 func testConfig() *config.Server {
@@ -245,6 +260,11 @@ func expect(t *testing.T, r response, status int, code string) {
 
 func createUser(t *testing.T, email, password string) string {
 	t.Helper()
+	return createUserOn(t, db, email, password)
+}
+
+func createUserOn(t *testing.T, targetDB *store.Store, email, password string) string {
+	t.Helper()
 	h, err := auth.NewHasher(fastArgon)
 	if err != nil {
 		t.Fatal(err)
@@ -254,7 +274,7 @@ func createUser(t *testing.T, email, password string) string {
 		t.Fatal(err)
 	}
 	id := ids.New(ids.User)
-	if err := db.WithTx(context.Background(), func(q *sqlc.Queries) error {
+	if err := targetDB.WithTx(context.Background(), func(q *sqlc.Queries) error {
 		_, err := q.CreateUser(context.Background(), sqlc.CreateUserParams{
 			ID: id, Email: email, Name: email, PasswordHash: pgtype.Text{String: hash, Valid: true},
 		})
@@ -267,6 +287,11 @@ func createUser(t *testing.T, email, password string) string {
 
 func auditCountByColumn(t *testing.T, column, action, value, result string) int {
 	t.Helper()
+	return auditCountByColumnOn(t, db, column, action, value, result)
+}
+
+func auditCountByColumnOn(t *testing.T, targetDB *store.Store, column, action, value, result string) int {
+	t.Helper()
 	var query string
 	switch column {
 	case "resource_id":
@@ -277,7 +302,7 @@ func auditCountByColumn(t *testing.T, column, action, value, result string) int 
 		t.Fatalf("unsupported audit_logs column %q", column)
 	}
 	ctx := context.Background()
-	tx, err := db.DB().BeginTx(ctx, nil)
+	tx, err := targetDB.DB().BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +319,12 @@ func auditCountByColumn(t *testing.T, column, action, value, result string) int 
 
 func auditCount(t *testing.T, action, resourceID, result string) int {
 	t.Helper()
-	return auditCountByColumn(t, "resource_id", action, resourceID, result)
+	return auditCountByColumnOn(t, db, "resource_id", action, resourceID, result)
+}
+
+func auditCountOn(t *testing.T, targetDB *store.Store, action, resourceID, result string) int {
+	t.Helper()
+	return auditCountByColumnOn(t, targetDB, "resource_id", action, resourceID, result)
 }
 
 func auditCountByActor(t *testing.T, action, actorID, result string) int {

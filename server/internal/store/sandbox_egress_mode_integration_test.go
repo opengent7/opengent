@@ -16,6 +16,7 @@ import (
 )
 
 func TestInstancePlatformEgressRLS(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, tenantB, user := seed(t, s)
@@ -166,6 +167,7 @@ func TestInstancePlatformEgressRLS(t *testing.T) {
 }
 
 func TestSandboxEgressModeMigrationDownUp(t *testing.T) {
+	t.Parallel()
 	const version = int64(20261024040000)
 	ctx := context.Background()
 	_, db, migrator := startMigratedPostgresAt(t, version)

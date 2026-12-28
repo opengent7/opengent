@@ -28,6 +28,7 @@ func sandboxTemplateMigrationDB(t *testing.T) (*Store, string, *sql.DB, *goose.P
 }
 
 func TestSandboxTemplateProofDowngrade(t *testing.T) {
+	t.Parallel()
 	const version = 20261224012000
 	ctx := t.Context()
 	s, _, migrator := startMigratedPostgresAt(t, version)
@@ -62,6 +63,7 @@ func TestSandboxTemplateProofDowngrade(t *testing.T) {
 }
 
 func TestSandboxTemplateAccountsMigration(t *testing.T) {
+	t.Parallel()
 	const version = 20261224045000
 	ctx := t.Context()
 	s, db, migrator := startMigratedPostgresAt(t, version-1)

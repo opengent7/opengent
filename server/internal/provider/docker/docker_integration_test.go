@@ -287,8 +287,8 @@ func TestRoutedBridgeWithoutMasqueradePreservesLocalConnectivity(t *testing.T) {
 	createProbe(proxyName, proxyAddr, []string{"sh", "-c", "while true; do nc -l -p 3128 -e cat; done"})
 	createProbe(instanceName, instanceAddr, echoCmd)
 	assertContainerCanConnect(t, p, instanceName, proxyAddr, 3128)
-	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", "nslookup example.com >/dev/null"}); code != 0 {
-		t.Fatalf("Docker embedded DNS failed with exit %d", code)
+	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", fmt.Sprintf("nslookup %s | grep -Fq %s", proxyName, proxyAddr.String())}); code != 0 {
+		t.Fatalf("Docker embedded DNS failed to resolve %s -> %s (exit %d)", proxyName, proxyAddr, code)
 	}
 	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", "nc -w 2 1.1.1.1 443 </dev/null"}); code == 0 {
 		t.Fatal("direct public connection succeeded without bridge masquerade")

@@ -13,6 +13,7 @@ import (
 )
 
 func TestMigrationsRoundTrip(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	url := startEmptyPostgres(t)
 	cfg, err := pgx.ParseConfig(url)

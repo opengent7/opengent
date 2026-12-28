@@ -82,7 +82,7 @@ func setup(t *testing.T) *fixture {
 	d := &Driver{
 		Allow: []string{"enroll.example.net:7445", "hub.example.net:7446"}, ServerName: "gw.example.net",
 		HTTP: &http.Client{}, Registry: verceltest.Host(f.VCR), RegistryInsecure: true, PollInterval: 5 * time.Millisecond,
-		retryBackoff: 5 * time.Millisecond, PurgeWait: 300 * time.Millisecond, Templates: rec,
+		retryBackoff: 5 * time.Millisecond, PurgeWait: 5 * time.Second, Templates: rec,
 	}
 	target := sandbox.Target{
 		ID: "tgt_1", TenantID: "tnt_1", Driver: "vercel", Hosting: "saas", Endpoint: f.API.URL, APIKey: f.Token,

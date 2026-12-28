@@ -5,8 +5,11 @@ package eval
 import (
 	"context"
 	"errors"
+	"flag"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -35,17 +38,32 @@ func (s *stubVerifyExecutor) RunVerify(_ context.Context, _, _ string, req ogini
 	return &cp, nil
 }
 
+var (
+	integrationDiscard = slog.New(slog.NewTextHandler(io.Discard, nil))
+	sharedPGPool       = storetest.NewPostgresPool(func(ctx context.Context, dbURL string) error {
+		return store.Migrate(ctx, dbURL, integrationDiscard)
+	})
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if f := flag.Lookup("test.list"); f != nil && f.Value.String() != "" {
+		os.Exit(m.Run())
+	}
+	code := m.Run()
+	if err := sharedPGPool.Close(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "storetest: close shared postgres pool: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
 func TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	url, terminate, err := storetest.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(terminate)
-	if err := store.Migrate(ctx, url, logger); err != nil {
-		t.Fatal(err)
-	}
+	url := sharedPGPool.FreshMigratedDB(t)
 	db, err := store.Open(ctx, url, 5, "opengent_app")
 	if err != nil {
 		t.Fatal(err)

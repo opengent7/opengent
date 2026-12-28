@@ -12,6 +12,7 @@ import (
 )
 
 func TestLLMAttemptUsageMigration(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261025120000), int64(20261025150000)
 	ctx := context.Background()
 	s, _, migrator := startMigratedPostgresAt(t, previousVersion)

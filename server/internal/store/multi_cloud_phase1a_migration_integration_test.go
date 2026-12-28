@@ -15,6 +15,7 @@ import (
 )
 
 func TestMultiCloudPhase1AMigrationInvariants(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s, _ := startPostgres(t)
 	tenant, tenantB, user := seed(t, s)

@@ -2,7 +2,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test } from "@playwright/test";
 
-import { mockApi } from "./mockApi";
+import { mockApi } from "../e2e/mockApi";
 
 const OUT =
   process.env.README_SCREENSHOTS_DIR ??

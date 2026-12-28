@@ -13,6 +13,7 @@ var platformTables = map[string]string{
 }
 
 func TestTenantTablesHaveRLS(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	rows, err := s.Pool().Query(context.Background(), `
 		SELECT c.relname,

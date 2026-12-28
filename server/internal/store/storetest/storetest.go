@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
@@ -41,6 +42,7 @@ var ephemeralPostgresCmd = []string{
 	"-c", "full_page_writes=off",
 	"-c", "checkpoint_timeout=1h",
 	"-c", "max_wal_size=2GB",
+	"-c", "max_connections=300",
 }
 
 func PostgresImage() string {
@@ -173,6 +175,36 @@ func (p *PostgresPool) ensureServer(ctx context.Context) error {
 	return p.initErr
 }
 
+func isObjectInUseError(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "55006"
+}
+
+func (p *PostgresPool) execCreateDatabase(ctx context.Context, sql string) error {
+	backoff := 20 * time.Millisecond
+	const maxAttempts = 20
+	for attempt := range maxAttempts {
+		p.dbMu.Lock()
+		_, err := p.adminPool.Exec(ctx, sql)
+		p.dbMu.Unlock()
+		if err == nil {
+			return nil
+		}
+		if !isObjectInUseError(err) || attempt == maxAttempts-1 {
+			return err
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+		backoff = min(backoff*2, 200*time.Millisecond)
+	}
+	return nil
+}
+
 func (p *PostgresPool) ensureTemplate(ctx context.Context) error {
 	if err := p.ensureServer(ctx); err != nil {
 		return err
@@ -186,10 +218,7 @@ func (p *PostgresPool) ensureTemplate(ctx context.Context) error {
 			tplName := "og_migrated_template_" + p.runID
 			tplIdent := pgx.Identifier{tplName}.Sanitize()
 
-			p.dbMu.Lock()
-			_, createErr := p.adminPool.Exec(ctx, "CREATE DATABASE "+tplIdent)
-			p.dbMu.Unlock()
-			if createErr != nil {
+			if createErr := p.execCreateDatabase(ctx, "CREATE DATABASE "+tplIdent+" STRATEGY FILE_COPY"); createErr != nil {
 				return fmt.Errorf("create template database %s: %w", tplName, createErr)
 			}
 
@@ -263,10 +292,7 @@ func (p *PostgresPool) freshEmptyDB(ctx context.Context) (string, string, error)
 	dbName := p.nextDBName()
 	dbIdent := pgx.Identifier{dbName}.Sanitize()
 
-	p.dbMu.Lock()
-	_, err := p.adminPool.Exec(ctx, "CREATE DATABASE "+dbIdent)
-	p.dbMu.Unlock()
-	if err != nil {
+	if err := p.execCreateDatabase(ctx, "CREATE DATABASE "+dbIdent+" STRATEGY FILE_COPY"); err != nil {
 		return "", "", fmt.Errorf("create empty database %s: %w", dbName, err)
 	}
 	dbURL, err := replaceDatabase(p.baseURL, dbName)
@@ -287,10 +313,7 @@ func (p *PostgresPool) freshMigratedDB(ctx context.Context) (string, string, err
 	dbIdent := pgx.Identifier{dbName}.Sanitize()
 	tplIdent := pgx.Identifier{p.templateDB}.Sanitize()
 
-	p.dbMu.Lock()
-	_, err := p.adminPool.Exec(ctx, "CREATE DATABASE "+dbIdent+" TEMPLATE "+tplIdent)
-	p.dbMu.Unlock()
-	if err != nil {
+	if err := p.execCreateDatabase(ctx, "CREATE DATABASE "+dbIdent+" TEMPLATE "+tplIdent+" STRATEGY FILE_COPY"); err != nil {
 		return "", "", fmt.Errorf("clone template database %s into %s: %w", p.templateDB, dbName, err)
 	}
 	dbURL, err := replaceDatabase(p.baseURL, dbName)
@@ -320,6 +343,19 @@ func (p *PostgresPool) FreshEmptyDB(t testing.TB) string {
 		}
 	})
 	return dbURL
+}
+
+func (p *PostgresPool) OpenMigratedDB(ctx context.Context) (string, func() error, error) {
+	dbName, dbURL, err := p.freshMigratedDB(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	cleanup := func() error {
+		cleanCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return p.dropDB(cleanCtx, dbName)
+	}
+	return dbURL, cleanup, nil
 }
 
 func (p *PostgresPool) FreshMigratedDB(t testing.TB) string {

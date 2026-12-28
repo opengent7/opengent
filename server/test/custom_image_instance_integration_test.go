@@ -28,7 +28,7 @@ type imageFixture struct {
 
 func (f imageFixture) exec(sql string, args ...any) {
 	f.t.Helper()
-	require.NoError(f.t, db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	require.NoError(f.t, f.lp.built.DB.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(context.Background(), sql, args...)
 		return err
 	}))
@@ -101,7 +101,7 @@ func (f imageFixture) waitDiscarded() {
 			if time.Now().After(deadline) {
 				f.t.Fatalf("discarded instance %s was not purged: %d %v", id, last.status, last.body)
 			}
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
 	*f.discarded = nil
@@ -122,7 +122,7 @@ func (f imageFixture) lastEnsureArch(node *fakeNode) string {
 func (f imageFixture) count(sql string, args ...any) int {
 	f.t.Helper()
 	var n int
-	require.NoError(f.t, db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	require.NoError(f.t, f.lp.built.DB.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(context.Background(), sql, args...).Scan(&n)
 	}))
 	return n

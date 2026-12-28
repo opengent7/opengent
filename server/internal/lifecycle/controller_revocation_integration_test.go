@@ -21,6 +21,7 @@ import (
 )
 
 func TestManagedCapabilityRevocation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 	receipt, load := seedPolicyInstance(t, db)

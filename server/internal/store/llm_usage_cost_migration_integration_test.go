@@ -10,6 +10,7 @@ import (
 )
 
 func TestLLMUsageCostMigration(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261021220000), int64(20261022090000)
 	ctx := context.Background()
 	s, db, migrator := startMigratedPostgresAt(t, previousVersion)

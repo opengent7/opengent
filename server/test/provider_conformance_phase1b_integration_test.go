@@ -351,6 +351,7 @@ func TestPhase1BProviderConformanceFake(t *testing.T) {
 	for _, reg := range allRegs {
 		driverName := reg.Descriptor.Driver
 		t.Run(driverName, func(t *testing.T) {
+			t.Parallel()
 			tgt := sandbox.Target{
 				ID:       ids.New(ids.Target),
 				TenantID: tenantID,

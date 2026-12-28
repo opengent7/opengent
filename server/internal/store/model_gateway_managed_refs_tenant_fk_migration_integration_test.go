@@ -13,6 +13,7 @@ import (
 )
 
 func TestModelGatewayManagedRefsTenantFKMigration(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261025050000), int64(20261025113000)
 	ctx := context.Background()
 	s, _, migrator := startMigratedPostgresAt(t, previousVersion)

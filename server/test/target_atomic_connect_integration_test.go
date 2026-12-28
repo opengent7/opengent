@@ -79,8 +79,13 @@ func (l *fixedProbeLimiter) AllowN(_ context.Context, _ string, cost int) (bool,
 
 func waitForBlockedSQL(t *testing.T, sqlPattern string, want int) {
 	t.Helper()
+	waitForBlockedSQLOn(t, db, sqlPattern, want)
+}
+
+func waitForBlockedSQLOn(t *testing.T, targetDB *store.Store, sqlPattern string, want int) {
+	t.Helper()
 	ctx := t.Context()
-	conn, err := pgx.Connect(ctx, db.Pool().Config().ConnString())
+	conn, err := pgx.Connect(ctx, targetDB.Pool().Config().ConnString())
 	if err != nil {
 		t.Fatalf("connect observer for pg_stat_activity: %v", err)
 	}

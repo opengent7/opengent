@@ -805,7 +805,9 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 				break
 			}
 			if err != nil {
-				if ctxErr := runCtx.Err(); ctxErr != nil {
+				if ctxErr := ctx.Err(); ctxErr != nil {
+					fail(ctxErr)
+				} else if ctxErr := runCtx.Err(); ctxErr != nil {
 					fail(ctxErr)
 				} else {
 					fail(err)

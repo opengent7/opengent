@@ -11,6 +11,7 @@ import (
 )
 
 func TestModelGatewayWeightedLimitsMigration(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261021200000), int64(20261021210000)
 	ctx := context.Background()
 	s, db, migrator := startMigratedPostgresAt(t, previousVersion)

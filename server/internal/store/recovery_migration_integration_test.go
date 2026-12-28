@@ -18,6 +18,7 @@ import (
 )
 
 func TestRecoveryMigrationPreservesHistoricalSources(t *testing.T) {
+	t.Parallel()
 	const previousVersion, recoveryVersion = int64(20261020010000), int64(20261020020000)
 	ctx := context.Background()
 	app, _, migrator := startMigratedPostgresAt(t, previousVersion)

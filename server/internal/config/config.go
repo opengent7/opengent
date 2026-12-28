@@ -275,6 +275,8 @@ type Lifecycle struct {
 	ScheduleTimeout         time.Duration `koanf:"schedule_timeout" desc:"ScheduleTimeout 是等待容量的上限：创建实例时没有节点放得下，或模式 B 集群中的实例 Pod 无法调度时，等待其他实例释放资源或集群扩容的时间，超过后以 NO_CAPACITY 失败。"`
 	StopGrace               time.Duration `koanf:"stop_grace" desc:"StopGrace 是优雅停止的等待时间（需求文档 §5.3.2 graceful_timeout）。"`
 	IdleCheckInterval       time.Duration `koanf:"idle_check_interval" desc:"IdleCheckInterval 是空闲休眠检查的间隔。"`
+	PollInterval            time.Duration `koanf:"-"`
+	FetchPollInterval       time.Duration `koanf:"-"`
 	MetricsListenAddr       string        `koanf:"metrics_listen_addr" desc:"MetricsListenAddr 非空时在该地址（host:port）提供生命周期启动指标的 /metrics（Prometheus），默认关闭，不要对外开放。"`
 	PrewarmSandboxTemplates bool          `koanf:"prewarm_sandbox_templates" desc:"PrewarmSandboxTemplates 默认关闭；开启后，当 Runtime 版本设为平台默认版本（含自动晋升为默认）时，异步在活跃租户的就绪沙箱目标上预热默认规格模板（遵循 D-151：仅预热模板，绝不预建成员实例）。"`
 }

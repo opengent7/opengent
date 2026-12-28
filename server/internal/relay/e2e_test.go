@@ -726,27 +726,33 @@ func TestRelayUnknownStreamAndNoConnector(t *testing.T) {
 }
 
 func TestRelayOpenTimeoutAndConnectorRejection(t *testing.T) {
-	l := defaultLimits()
-	l.OpenTimeout = 500 * time.Millisecond
-	h := newHarness(t, harnessOpts{limits: l})
-	c := h.startConnector("gw-0", func(c *connector) { c.ignore = true })
-	if _, err := h.dialSandbox(relayv1.Service_SERVICE_HUB, testServerName); err == nil {
-		t.Fatal("handshake must fail when the connector never answers")
-	}
-	h.waitResult(relayv1.Service_SERVICE_HUB, resultOpenTimeout, 1)
-	waitFor(t, func() bool { return c.openCount() == 1 && h.relay.activeStreams() == 0 })
+	t.Run("open_timeout", func(t *testing.T) {
+		l := defaultLimits()
+		l.OpenTimeout = 150 * time.Millisecond
+		h := newHarness(t, harnessOpts{limits: l})
+		c := h.startConnector("gw-0", func(c *connector) { c.ignore = true })
+		if _, err := h.dialSandbox(relayv1.Service_SERVICE_HUB, testServerName); err == nil {
+			t.Fatal("handshake must fail when the connector never answers")
+		}
+		h.waitResult(relayv1.Service_SERVICE_HUB, resultOpenTimeout, 1)
+		waitFor(t, func() bool { return c.openCount() == 1 && h.relay.activeStreams() == 0 })
+		if got := h.ups[relayv1.Service_SERVICE_HUB].count(); got != 0 {
+			t.Fatalf("unexpected upstream connections for ignored open: %d", got)
+		}
+	})
 
-	c.mu.Lock()
-	c.ignore, c.reject = false, "upstream unavailable"
-	c.mu.Unlock()
-	if _, err := h.dialSandbox(relayv1.Service_SERVICE_HUB, testServerName); err == nil {
-		t.Fatal("handshake must fail when the connector rejects the stream")
-	}
-	h.waitResult(relayv1.Service_SERVICE_HUB, resultRejectedByConnector, 1)
-	waitFor(t, func() bool { return h.relay.activeStreams() == 0 })
-	if got := h.ups[relayv1.Service_SERVICE_HUB].count(); got != 0 {
-		t.Fatalf("unexpected upstream connections for ignored or rejected opens: %d", got)
-	}
+	t.Run("connector_rejection", func(t *testing.T) {
+		h := newHarness(t, harnessOpts{})
+		h.startConnector("gw-0", func(c *connector) { c.reject = "upstream unavailable" })
+		if _, err := h.dialSandbox(relayv1.Service_SERVICE_HUB, testServerName); err == nil {
+			t.Fatal("handshake must fail when the connector rejects the stream")
+		}
+		h.waitResult(relayv1.Service_SERVICE_HUB, resultRejectedByConnector, 1)
+		waitFor(t, func() bool { return h.relay.activeStreams() == 0 })
+		if got := h.ups[relayv1.Service_SERVICE_HUB].count(); got != 0 {
+			t.Fatalf("unexpected upstream connections for rejected open: %d", got)
+		}
+	})
 }
 
 func (s *Server) activeStreams() int {

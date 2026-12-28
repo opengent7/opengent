@@ -38,6 +38,11 @@ func newNodeClient(t *testing.T) (*client, *app.Server) {
 
 func newNodeClientWith(t *testing.T, mutate func(*config.Server), extensions ...sandbox.Registration) (*client, *app.Server) {
 	t.Helper()
+	return newNodeClientWithDB(t, db, mutate, extensions...)
+}
+
+func newNodeClientWithDB(t *testing.T, targetDB *store.Store, mutate func(*config.Server), extensions ...sandbox.Registration) (*client, *app.Server) {
+	t.Helper()
 	dir := t.TempDir()
 	_, certPEM, keyPEM, err := pki.GenerateCA("Test Platform CA", clock.Real{})
 	if err != nil {
@@ -51,6 +56,9 @@ func newNodeClientWith(t *testing.T, mutate func(*config.Server), extensions ...
 		t.Fatal(err)
 	}
 	cfg := testConfig()
+	if targetDB != db {
+		cfg.Bootstrap.InitialPasswordFile = filepath.Join(dir, "initial-admin-password")
+	}
 	cfg.HTTP.PublicURL = "https://opengent.test"
 	cfg.Tunnel = config.Tunnel{
 		EnrollPublicAddr: "opengent.test:8443", HubPublicAddr: "opengent.test:8444", ServerName: "localhost",
@@ -60,7 +68,7 @@ func newNodeClientWith(t *testing.T, mutate func(*config.Server), extensions ...
 		mutate(cfg)
 	}
 	var logs syncBuffer
-	built, err := app.BuildServer(context.Background(), cfg, db, fastArgon, newTestLogger(&logs), extensions...)
+	built, err := app.BuildServer(context.Background(), cfg, targetDB, fastArgon, newTestLogger(&logs), extensions...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +187,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 		if cond() {
 			return
 		}
-		time.Sleep(100 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", what)
 }

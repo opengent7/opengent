@@ -72,7 +72,7 @@ type tracedPGStore struct {
 	txs    atomic.Int64
 }
 
-func openTracedPGStore(t *testing.T) *tracedPGStore {
+func openTracedPGStore(t testing.TB) *tracedPGStore {
 	t.Helper()
 	ctx := t.Context()
 	url := sharedPGPool.FreshMigratedDB(t)
@@ -178,7 +178,7 @@ type seededInst struct {
 	ownerID   string
 }
 
-func seedPoolNodeFixture(t *testing.T, st *tracedPGStore, numTenants, instsPerTenant int) poolNodeFixture {
+func seedPoolNodeFixture(t testing.TB, st *tracedPGStore, numTenants, instsPerTenant int) poolNodeFixture {
 	t.Helper()
 	ctx := t.Context()
 	f := poolNodeFixture{
@@ -335,14 +335,14 @@ func seedPoolNodeFixture(t *testing.T, st *tracedPGStore, numTenants, instsPerTe
 	return f
 }
 
-func TestNodeBatchBenchmarkLivePG18(t *testing.T) {
-	st := openTracedPGStore(t)
-	f := seedPoolNodeFixture(t, st, 100, 5)
+func BenchmarkNodeBatchLivePG18(b *testing.B) {
+	st := openTracedPGStore(b)
+	f := seedPoolNodeFixture(b, st, 100, 5)
 	clk := clock.Real{}
 	discard := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := NewNodeService(st, audit.NewRecorder(clk), clk, nil, nil, discard)
 	tunnelSvc := NewInstanceTunnelService(st, clk, InstallInfo{}, discard)
-	ctx := t.Context()
+	ctx := b.Context()
 
 	reconcileStatuses := make([]*tunnelv1.InstanceStatus, 0, len(f.poolInstances))
 	for _, inst := range f.poolInstances {
@@ -353,12 +353,16 @@ func TestNodeBatchBenchmarkLivePG18(t *testing.T) {
 	reconcileMsg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Reconcile{
 		Reconcile: &tunnelv1.ReconcileReport{Instances: reconcileStatuses},
 	}}
-	st.resetCounters()
-	start := time.Now()
-	require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, reconcileMsg))
-	reconcileDur := time.Since(start)
-	t.Logf("BENCH reconcile_pool_T100_I500_steady: dur=%v txs=%d sql_queries=%d wire_ops=%d",
-		reconcileDur, st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
+	b.ResetTimer()
+	for range b.N {
+		st.resetCounters()
+		start := time.Now()
+		require.NoError(b, svc.NodeMessage(ctx, f.poolNodeID, reconcileMsg))
+		reconcileDur := time.Since(start)
+		b.Logf("BENCH reconcile_pool_T100_I500_steady: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+			reconcileDur, st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
+	}
+	b.StopTimer()
 
 	changedStatuses := make([]*tunnelv1.InstanceStatus, len(reconcileStatuses))
 	for i, s := range reconcileStatuses {
@@ -372,10 +376,10 @@ func TestNodeBatchBenchmarkLivePG18(t *testing.T) {
 		Reconcile: &tunnelv1.ReconcileReport{Instances: changedStatuses},
 	}}
 	st.resetCounters()
-	start = time.Now()
-	require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, changedMsg))
+	start := time.Now()
+	require.NoError(b, svc.NodeMessage(ctx, f.poolNodeID, changedMsg))
 	reconcileChangedDur := time.Since(start)
-	t.Logf("BENCH reconcile_pool_T100_I500_50changed: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+	b.Logf("BENCH reconcile_pool_T100_I500_50changed: dur=%v txs=%d sql_queries=%d wire_ops=%d",
 		reconcileChangedDur, st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
 
 	statusMsg := &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Status{
@@ -383,9 +387,9 @@ func TestNodeBatchBenchmarkLivePG18(t *testing.T) {
 	}}
 	st.resetCounters()
 	start = time.Now()
-	require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, statusMsg))
+	require.NoError(b, svc.NodeMessage(ctx, f.poolNodeID, statusMsg))
 	statusDur := time.Since(start)
-	t.Logf("BENCH status_pool_T100: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+	b.Logf("BENCH status_pool_T100: dur=%v txs=%d sql_queries=%d wire_ops=%d",
 		statusDur, st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
 
 	usageItems := make([]*tunnelv1.InstanceVolumeUsage, 0, maxUsagePerReport)
@@ -400,9 +404,9 @@ func TestNodeBatchBenchmarkLivePG18(t *testing.T) {
 	}}
 	st.resetCounters()
 	start = time.Now()
-	require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, usageMsg))
+	require.NoError(b, svc.NodeMessage(ctx, f.poolNodeID, usageMsg))
 	usageDur := time.Since(start)
-	t.Logf("BENCH volumeUsage_N2000: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+	b.Logf("BENCH volumeUsage_N2000: dur=%v txs=%d sql_queries=%d wire_ops=%d",
 		usageDur, st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
 
 	nowUnix := time.Now().Unix()
@@ -427,9 +431,9 @@ func TestNodeBatchBenchmarkLivePG18(t *testing.T) {
 	}}
 	st.resetCounters()
 	start = time.Now()
-	require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, blocksMsg))
+	require.NoError(b, svc.NodeMessage(ctx, f.poolNodeID, blocksMsg))
 	blocksDur := time.Since(start)
-	t.Logf("BENCH egressBlocks_N500: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+	b.Logf("BENCH egressBlocks_N500: dur=%v txs=%d sql_queries=%d wire_ops=%d",
 		blocksDur, st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
 
 	tunnelBlocks := make([]*tunnelv1.EgressBlock, 0, maxBlocksPerReport)
@@ -446,9 +450,9 @@ func TestNodeBatchBenchmarkLivePG18(t *testing.T) {
 	}}
 	st.resetCounters()
 	start = time.Now()
-	require.NoError(t, tunnelSvc.RecordEgressBlocks(ctx, tunnelBlocksMsg))
+	require.NoError(b, tunnelSvc.RecordEgressBlocks(ctx, tunnelBlocksMsg))
 	tunnelBlocksDur := time.Since(start)
-	t.Logf("BENCH tunnelEgressBlocks_N500: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+	b.Logf("BENCH tunnelEgressBlocks_N500: dur=%v txs=%d sql_queries=%d wire_ops=%d",
 		tunnelBlocksDur, st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
 
 	for _, rtt := range []time.Duration{1 * time.Millisecond, 5 * time.Millisecond} {
@@ -456,26 +460,26 @@ func TestNodeBatchBenchmarkLivePG18(t *testing.T) {
 
 		st.resetCounters()
 		start = time.Now()
-		require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, reconcileMsg))
-		t.Logf("BENCH_RTT_%s reconcile_pool_T100_I500: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+		require.NoError(b, svc.NodeMessage(ctx, f.poolNodeID, reconcileMsg))
+		b.Logf("BENCH_RTT_%s reconcile_pool_T100_I500: dur=%v txs=%d sql_queries=%d wire_ops=%d",
 			rtt, time.Since(start), st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
 
 		st.resetCounters()
 		start = time.Now()
-		require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, statusMsg))
-		t.Logf("BENCH_RTT_%s status_pool_T100: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+		require.NoError(b, svc.NodeMessage(ctx, f.poolNodeID, statusMsg))
+		b.Logf("BENCH_RTT_%s status_pool_T100: dur=%v txs=%d sql_queries=%d wire_ops=%d",
 			rtt, time.Since(start), st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
 
 		st.resetCounters()
 		start = time.Now()
-		require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, usageMsg))
-		t.Logf("BENCH_RTT_%s volumeUsage_N2000: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+		require.NoError(b, svc.NodeMessage(ctx, f.poolNodeID, usageMsg))
+		b.Logf("BENCH_RTT_%s volumeUsage_N2000: dur=%v txs=%d sql_queries=%d wire_ops=%d",
 			rtt, time.Since(start), st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
 
 		st.resetCounters()
 		start = time.Now()
-		require.NoError(t, svc.NodeMessage(ctx, f.poolNodeID, blocksMsg))
-		t.Logf("BENCH_RTT_%s egressBlocks_N500: dur=%v txs=%d sql_queries=%d wire_ops=%d",
+		require.NoError(b, svc.NodeMessage(ctx, f.poolNodeID, blocksMsg))
+		b.Logf("BENCH_RTT_%s egressBlocks_N500: dur=%v txs=%d sql_queries=%d wire_ops=%d",
 			rtt, time.Since(start), st.txs.Load(), st.tracer.sqlQueries.Load(), st.tracer.wireOps.Load())
 	}
 	st.tracer.rtt.Store(0)

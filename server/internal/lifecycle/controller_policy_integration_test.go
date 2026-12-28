@@ -75,6 +75,7 @@ func seedPolicyInstance(t *testing.T, db *store.Store) (domain.PolicyReceipt, fu
 }
 
 func TestManagedPolicySyncReceiptCAS(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 	receipt, load := seedPolicyInstance(t, db)
@@ -251,6 +252,7 @@ func TestManagedPolicySyncReceiptCAS(t *testing.T) {
 }
 
 func TestManagedPolicyFirstConfiguration(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 	_, load := seedPolicyInstance(t, db)
