@@ -663,6 +663,25 @@ func (c *Controller) recordT3MigrationObservation(ctx context.Context, inst sqlc
 	if c.o.Store == nil || st.OgInitBootEpoch == "" || st.ObservedConfigSeq <= 0 {
 		return nil
 	}
+	// external: PostgreSQL FOR UPDATE monotonicity invariant: BindInstanceT3MigrationConfigHandshake
+	// only binds on a freshly incremented t3_migration_config_seq; within a bound (seq, boot_epoch)
+	// handshake, t3_migration_max_seen_boot_id is non-decreasing via
+	// AdvanceInstanceT3MigrationMaxSeenBootID and GREATEST in CommitInstanceT3RecordedMigrations.
+	// Skipping when sameHandshake && CurrentProcessBootID <= MaxSeenBootID && !mayCommit is
+	// therefore a provable no-op without acquiring FOR UPDATE.
+	sameHandshake := inst.T3MigrationConfigSeq > 0 &&
+		inst.T3MigrationBootEpoch != "" &&
+		st.ObservedConfigSeq == inst.T3MigrationConfigSeq &&
+		st.OgInitBootEpoch == inst.T3MigrationBootEpoch
+	mayCommit := activeRunOpID != "" &&
+		st.ObservedRunOpID == activeRunOpID &&
+		(st.VerifiedMigrationState == domain.T3MigrationStatePostReady ||
+			st.VerifiedMigrationState == domain.T3MigrationStateAtRest) &&
+		st.ObservedProcessBootID == st.CurrentProcessBootID &&
+		st.ObservedProcessBootID >= inst.T3MigrationMaxSeenBootID
+	if sameHandshake && st.CurrentProcessBootID <= inst.T3MigrationMaxSeenBootID && !mayCommit {
+		return nil
+	}
 	expectedRuntimeID := effectiveRuntimeVersionID(inst)
 	expectedDataGen := inst.DataGeneration
 	return c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
