@@ -86,7 +86,7 @@ func (r commandScanRow) Scan(dest ...any) error {
 }
 
 func (s *phaseStore) WithScope(_ context.Context, scope store.Scope, fn func(*sqlc.Queries) error) error {
-	if !scope.ReadOnly {
+	if scope.TenantID == "" || scope.Platform {
 		return errors.New("unexpected scope")
 	}
 	return fn(sqlc.New(s))

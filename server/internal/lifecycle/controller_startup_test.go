@@ -28,6 +28,7 @@ type trackingTxStore struct {
 }
 
 func (s *trackingTxStore) WithScope(context.Context, store.Scope, func(*sqlc.Queries) error) error {
+	s.txCalls++
 	return nil
 }
 
