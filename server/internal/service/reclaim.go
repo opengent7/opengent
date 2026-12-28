@@ -61,11 +61,15 @@ func (s *ReclaimService) SweepReclaim(ctx context.Context, now time.Time) error 
 	cache := newSweepLifecycleCache(s.store)
 	arg := sqlc.ListReclaimCandidatesParams{Cutoff: ts(now.Add(-minReclaimRecent)), MaxRows: reclaimBatch}
 	for {
+		pageArg := arg
 		var candidates []sqlc.AgentInstance
-		err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			candidates, err = q.ListReclaimCandidates(ctx, arg)
-			return err
+		err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			listed, err := q.ListReclaimCandidates(ctx, pageArg)
+			if err != nil {
+				return err
+			}
+			candidates = listed
+			return nil
 		})
 		if err != nil {
 			return fmt.Errorf("list reclaim candidates: %w", err)
@@ -242,11 +246,15 @@ func (s *ReclaimService) begin(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, 
 }
 
 func (s *ReclaimService) expireArchives(ctx context.Context, now time.Time) error {
+	nowTS := ts(now)
 	var rows []sqlc.AgentInstance
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		rows, err = q.ListExpiredArchives(ctx, ts(now))
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		listed, err := q.ListExpiredArchives(ctx, nowTS)
+		if err != nil {
+			return err
+		}
+		rows = listed
+		return nil
 	}); err != nil {
 		return fmt.Errorf("list expired archives: %w", err)
 	}

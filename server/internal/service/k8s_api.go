@@ -197,10 +197,13 @@ func (r *K8sAPIRunner) Run(ctx context.Context) {
 
 func (r *K8sAPIRunner) Sync(ctx context.Context) error {
 	var rows []sqlc.ListK8sAPITargetsRow
-	if err := r.targets.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		rows, err = q.ListK8sAPITargets(ctx)
-		return err
+	if err := withScopeReadBatch(ctx, r.targets.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		listed, err := q.ListK8sAPITargets(ctx)
+		if err != nil {
+			return err
+		}
+		rows = listed
+		return nil
 	}); err != nil {
 		return fmt.Errorf("list kubernetes api targets: %w", err)
 	}

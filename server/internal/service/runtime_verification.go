@@ -245,11 +245,15 @@ func (s *RuntimeVerificationService) SweepVerifications(ctx context.Context, now
 	after := ""
 	var failures []error
 	for {
+		params := sqlc.ListUnfinishedRuntimeVerificationsParams{AfterID: after, MaxRows: 100}
 		var rows []sqlc.RuntimeVerification
-		err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			rows, err = q.ListUnfinishedRuntimeVerifications(ctx, sqlc.ListUnfinishedRuntimeVerificationsParams{AfterID: after, MaxRows: 100})
-			return err
+		err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			listed, err := q.ListUnfinishedRuntimeVerifications(ctx, params)
+			if err != nil {
+				return err
+			}
+			rows = listed
+			return nil
 		})
 		if err != nil {
 			return err

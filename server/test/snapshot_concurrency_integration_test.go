@@ -234,6 +234,16 @@ func (s *snapshotSweepHookStore) WithScope(ctx context.Context, sc store.Scope, 
 	return err
 }
 
+func (s *snapshotSweepHookStore) WithScopeReadBatch(ctx context.Context, sc store.Scope, steps ...func(*sqlc.Queries) error) error {
+	err := s.Store.WithScopeReadBatch(ctx, sc, steps...)
+	if err == nil && sc.Platform && s.hook != nil {
+		h := s.hook
+		s.hook = nil
+		h()
+	}
+	return err
+}
+
 func TestArchiveSweepPreservesConcurrentRestoreSnapshot(t *testing.T) {
 	c := newClient(t, func(cfg *config.Server) {
 		cfg.ObjectStore = config.ObjectStore{Endpoint: "objects.example.test", Secure: true, Bucket: "snapshots", AccessKey: "ak", SecretKey: "sk", Region: "us-east-1", AddressingStyle: config.AddressingVirtual, PresignTTL: time.Hour}
