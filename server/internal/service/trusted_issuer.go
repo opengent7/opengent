@@ -37,10 +37,30 @@ func NewTrustedIssuer(s Store, signer *auth.AssertionSigner, inner RuntimePairin
 	return &TrustedIssuer{store: s, signer: signer, inner: inner}
 }
 
+type preloadedRuntimeFeaturesKey struct{}
+
+type preloadedRuntimeFeatures struct {
+	runtimeID string
+	features  []string
+}
+
+func withPreloadedRuntimeFeatures(ctx context.Context, runtimeID string, features []string) context.Context {
+	if runtimeID == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, preloadedRuntimeFeaturesKey{}, preloadedRuntimeFeatures{
+		runtimeID: runtimeID,
+		features:  slices.Clone(features),
+	})
+}
+
 func (t *TrustedIssuer) supports(ctx context.Context, inst sqlc.AgentInstance) (bool, error) {
 	rtID := effectiveInstanceRuntimeVersionID(inst)
 	if t.signer == nil || rtID == "" {
 		return false, nil
+	}
+	if pre, ok := ctx.Value(preloadedRuntimeFeaturesKey{}).(preloadedRuntimeFeatures); ok && pre.runtimeID == rtID {
+		return slices.Contains(pre.features, domain.RuntimeFeatureTrustedIssuer), nil
 	}
 	features, err := t.store.Queries().GetRuntimeVersionFeatures(ctx, rtID)
 	if errors.Is(err, pgx.ErrNoRows) {

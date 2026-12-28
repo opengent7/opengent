@@ -69,11 +69,7 @@ func wakeRejection(err error) string {
 	return ""
 }
 
-func wakeFailure(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
-	if inst.State != string(domain.StateFailed) {
-		return nil
-	}
-	op, err := q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+func wakeFailureFromOperation(inst sqlc.AgentInstance, op sqlc.Operation, err error) error {
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -86,6 +82,14 @@ func wakeFailure(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) 
 	return errs.New(errs.CodeInstanceWakeFailed, "the instance could not be woken up").WithDetails(map[string]any{
 		"instance_id": inst.ID, "state": inst.State, "reason": op.ErrorCode, "message": op.ErrorMessage,
 	})
+}
+
+func wakeFailure(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
+	if inst.State != string(domain.StateFailed) {
+		return nil
+	}
+	op, err := q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	return wakeFailureFromOperation(inst, op, err)
 }
 
 func (s *InstanceService) WakeForSchedule(ctx context.Context, tenantID, instanceID string) error {
