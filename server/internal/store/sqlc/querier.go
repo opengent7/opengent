@@ -1020,6 +1020,8 @@ type Querier interface {
 	ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error)
 	// 调用方先用 GetNodeByID 解析租户，再在租户作用域事务中执行本查询。
 	ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRecoveryInstancesParams) ([]AgentInstance, error)
+	// scope: platform 节点对账后统一列出本节点上存在到期可恢复实例的租户（资源池节点覆盖多租户，租户专属节点限定本租户）。
+	ListNodeRecoveryTenants(ctx context.Context, arg ListNodeRecoveryTenantsParams) ([]string, error)
 	// scope: platform 节点设置同步任务扫描在线节点。
 	ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error)
 	// scope: platform 出站策略同步任务按节点批次列出承载的实例。
@@ -1503,6 +1505,8 @@ type Querier interface {
 	QueueImageBuild(ctx context.Context, arg QueueImageBuildParams) (CustomImageBuild, error)
 	ReconcileAbandonedEvalTrial(ctx context.Context, arg ReconcileAbandonedEvalTrialParams) (int64, error)
 	ReconcileInstancePlacementTransitionCAS(ctx context.Context, arg ReconcileInstancePlacementTransitionCASParams) (int64, error)
+	// scope: platform 节点对账时合并节点校验、批量状态更新与未上报实例 missing 标记为单条原子 SQL（支持资源池与租户专属节点）。
+	ReconcileNodeInstances(ctx context.Context, arg ReconcileNodeInstancesParams) (ReconcileNodeInstancesRow, error)
 	RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error)
 	RecordEphemeralLeaseVerifiedAttempt(ctx context.Context, arg RecordEphemeralLeaseVerifiedAttemptParams) (int64, error)
 	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
@@ -1525,6 +1529,8 @@ type Querier interface {
 	RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error)
 	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)
 	RecordModelProviderTest(ctx context.Context, arg RecordModelProviderTestParams) (int64, error)
+	// scope: platform 节点上报单个实例状态时合并节点存在性校验与归属更新为单条原子 SQL（支持资源池与租户专属节点）。
+	RecordNodeInstanceActualState(ctx context.Context, arg RecordNodeInstanceActualStateParams) (bool, error)
 	// scope: identity 节点凭隧道身份按操作 ID 与命令序号写回放置在自身上的操作结果。
 	// 按 o.attempts 严格匹配当前等待阶段，且仅在 node_result = '' 时一次性落库，防止重放覆写已确认回执。
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)
