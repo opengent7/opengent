@@ -50,13 +50,10 @@ func clientVersionEvidenceFromContext(ctx context.Context) domain.ClientVersionE
 	return domain.ParseClientVersionEvidence(ClientVersionFromContext(ctx))
 }
 
-func checkClientVersionForInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
-	if err := checkInstanceRemotePolicy(ctx, q, inst.TenantID, inst.PolicyRemotePending); err != nil {
-		return err
-	}
+func prepareClientVersionEvidence(ctx context.Context) (domain.ClientVersionEvidence, domain.ClientVersionEvidence, bool, error) {
 	request := gateway.RequestAccess(ctx)
 	if request.Ambiguous || strings.Contains(ClientVersionFromContext(ctx), ",") {
-		return invalidArgument("client_version", errors.New("expected one client version"))
+		return domain.ClientVersionEvidence{}, domain.ClientVersionEvidence{}, false, invalidArgument("client_version", errors.New("expected one client version"))
 	}
 	current := clientVersionEvidenceFromContext(ctx)
 	original := current
@@ -64,21 +61,20 @@ func checkClientVersionForInstance(ctx context.Context, q *sqlc.Queries, inst sq
 		original = request.Binding.Version
 	}
 	if original.Validate() != nil || current.Validate() != nil {
-		return errs.New(errs.CodeUnauthenticated, "invalid gateway version binding")
+		return domain.ClientVersionEvidence{}, domain.ClientVersionEvidence{}, false, errs.New(errs.CodeUnauthenticated, "invalid gateway version binding")
 	}
-	rtID := effectiveInstanceRuntimeVersionID(inst)
 	if current.State == "absent" && original.State == "absent" {
-		return nil
+		return original, current, false, nil
 	}
-	rv, err := q.GetRuntimeVersionByID(ctx, rtID)
-	if err != nil {
-		return fmt.Errorf("load runtime %s for client version check: %w", rtID, err)
-	}
-	if domain.ParseClientVersionEvidence(rv.MinClientVersion).State != "valid" {
+	return original, current, true, nil
+}
+
+func verifyClientVersionMinimum(minClientVersion string, original, current domain.ClientVersionEvidence) error {
+	if domain.ParseClientVersionEvidence(minClientVersion).State != "valid" {
 		return nil
 	}
 	for _, evidence := range []domain.ClientVersionEvidence{original, current} {
-		ok, err := evidence.MeetsMinimum(rv.MinClientVersion)
+		ok, err := evidence.MeetsMinimum(minClientVersion)
 		if err != nil {
 			return invalidArgument("client_version", errors.New("invalid client version"))
 		}
@@ -88,13 +84,29 @@ func checkClientVersionForInstance(ctx context.Context, q *sqlc.Queries, inst sq
 				version += "-" + evidence.Parts[3]
 			}
 			return errs.New(errs.CodeClientUpgradeRequired, "client version is below the minimum required by this instance's runtime").
-				WithDetails(map[string]any{"client_version": version, "min_client_version": strings.TrimSpace(rv.MinClientVersion)})
+				WithDetails(map[string]any{"client_version": version, "min_client_version": strings.TrimSpace(minClientVersion)})
 		}
 		if original == current {
 			break
 		}
 	}
 	return nil
+}
+
+func checkClientVersionForInstance(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) error {
+	if err := checkInstanceRemotePolicy(ctx, q, inst.TenantID, inst.PolicyRemotePending); err != nil {
+		return err
+	}
+	original, current, needRuntimeVersion, err := prepareClientVersionEvidence(ctx)
+	if err != nil || !needRuntimeVersion {
+		return err
+	}
+	rtID := effectiveInstanceRuntimeVersionID(inst)
+	rv, err := q.GetRuntimeVersionByID(ctx, rtID)
+	if err != nil {
+		return fmt.Errorf("load runtime %s for client version check: %w", rtID, err)
+	}
+	return verifyClientVersionMinimum(rv.MinClientVersion, original, current)
 }
 
 func instanceRunGeneration(inst sqlc.AgentInstance) gateway.RunGeneration {
