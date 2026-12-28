@@ -24,3 +24,18 @@ WHERE tenant_id = sqlc.arg('tenant_id')
     OR (level = 'target' AND scope_id = sqlc.arg('target_id'))
     OR (level = 'instance_class' AND scope_id = sqlc.arg('class_id'))
     OR (level = 'instance' AND scope_id = sqlc.arg('instance_id')));
+
+-- name: ListInstanceLifecyclePolicyLayersByInstanceID :many
+SELECT p.*
+FROM agent_instances i
+LEFT JOIN instance_classes ic
+  ON ic.tenant_id = i.tenant_id AND ic.key = i.instance_class
+JOIN lifecycle_policies p
+  ON p.tenant_id = i.tenant_id
+ AND ((p.level = 'tenant' AND p.scope_id = i.tenant_id)
+   OR (p.level = 'project' AND p.scope_id = i.project_id)
+   OR (p.level = 'target' AND p.scope_id = i.target_id)
+   OR (p.level = 'instance_class' AND p.scope_id = ic.id)
+   OR (p.level = 'instance' AND p.scope_id = i.id))
+WHERE i.tenant_id = sqlc.arg('tenant_id')
+  AND i.id = sqlc.arg('instance_id');
