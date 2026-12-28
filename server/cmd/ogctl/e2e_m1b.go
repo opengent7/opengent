@@ -196,16 +196,34 @@ func (e *m1bEnv) resolvesToProxy(domain string) (bool, error) {
 }
 
 func parseBusyBoxNSLookup(exitCode int, output, wantHost, wantIP string) (bool, error) {
-	outUpper := strings.ToUpper(output)
-	hasServerFailure := strings.Contains(outUpper, "SERVFAIL") ||
-		strings.Contains(outUpper, "REFUSED") ||
-		strings.Contains(strings.ToLower(output), "connection timed out")
-	hasNXDomain := strings.Contains(outUpper, "NXDOMAIN") ||
-		strings.Contains(strings.ToLower(output), "non-existent domain")
+	outLower := strings.ToLower(output)
+	for _, infraMarker := range []string{
+		"error response from daemon",
+		"oci runtime",
+		"no such container",
+		"is not running",
+		"executable file not found",
+	} {
+		if strings.Contains(outLower, infraMarker) {
+			return false, fmt.Errorf("nslookup %s failed with container exec error: %s", wantHost, truncate(strings.TrimSpace(output), 200))
+		}
+	}
+	hasServerFailure := strings.Contains(outLower, "servfail") ||
+		strings.Contains(outLower, "refused") ||
+		strings.Contains(outLower, "connection timed out")
+
+	wantName := strings.TrimSuffix(strings.TrimSpace(wantHost), ".")
+	wantNameLower := strings.ToLower(wantName)
 
 	if exitCode == 1 {
-		if !hasServerFailure && hasNXDomain {
-			return false, nil
+		if !hasServerFailure {
+			for _, rawLine := range strings.Split(output, "\n") {
+				lineLower := strings.ToLower(strings.TrimSpace(rawLine))
+				if (strings.Contains(lineLower, "nxdomain") || strings.Contains(lineLower, "non-existent domain")) &&
+					wantNameLower != "" && strings.Contains(lineLower, wantNameLower) {
+					return false, nil
+				}
+			}
 		}
 		return false, fmt.Errorf("nslookup %s failed (exit 1): %s", wantHost, truncate(strings.TrimSpace(output), 200))
 	}
@@ -216,12 +234,15 @@ func parseBusyBoxNSLookup(exitCode int, output, wantHost, wantIP string) (bool, 
 		return false, fmt.Errorf("nslookup %s returned server error: %s", wantHost, truncate(strings.TrimSpace(output), 200))
 	}
 
-	wantName := strings.TrimSuffix(strings.TrimSpace(wantHost), ".")
 	wantAddr, wantAddrErr := netip.ParseAddr(strings.TrimSpace(wantIP))
 	inMatchingAnswer := false
 	for _, rawLine := range strings.Split(output, "\n") {
 		line := strings.TrimSpace(rawLine)
 		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "Server:") {
+			inMatchingAnswer = false
 			continue
 		}
 		if rest, ok := strings.CutPrefix(line, "Name:"); ok {
@@ -280,10 +301,7 @@ func classifyDirectWgetFailure(target string, exitCode int, output string) error
 			return fmt.Errorf("direct access to %s reached remote endpoint instead of being blocked: %s", target, truncate(strings.TrimSpace(output), 200))
 		}
 	}
-	if !strings.Contains(outLower, "wget:") {
-		return fmt.Errorf("direct egress probe for %s did not execute BusyBox wget cleanly: %s", target, truncate(strings.TrimSpace(output), 200))
-	}
-	for _, blockedMarker := range []string{
+	blockedMarkers := []string{
 		"can't connect to remote host",
 		"download timed out",
 		"connection refused",
@@ -291,10 +309,16 @@ func classifyDirectWgetFailure(target string, exitCode int, output string) error
 		"network is unreachable",
 		"host is unreachable",
 		"operation not permitted",
-		"bad address",
-	} {
-		if strings.Contains(outLower, blockedMarker) {
-			return nil
+	}
+	for _, rawLine := range strings.Split(output, "\n") {
+		lineLower := strings.ToLower(strings.TrimSpace(rawLine))
+		if !strings.HasPrefix(lineLower, "wget:") {
+			continue
+		}
+		for _, marker := range blockedMarkers {
+			if strings.Contains(lineLower, marker) {
+				return nil
+			}
 		}
 	}
 	return fmt.Errorf("direct egress probe for %s failed with unrecognized wget error: %s", target, truncate(strings.TrimSpace(output), 200))

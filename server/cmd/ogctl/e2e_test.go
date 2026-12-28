@@ -96,10 +96,16 @@ func TestClassifyDirectWgetFailure(t *testing.T) {
 			wantErr:  false,
 		},
 		{
-			name:     "bad address",
+			name:     "bad address rejected for direct IP probe",
 			exitCode: 1,
 			output:   "wget: bad address '1.1.1.1'\n",
-			wantErr:  false,
+			wantErr:  true,
+		},
+		{
+			name:     "wget embedded mid-line rejected",
+			exitCode: 1,
+			output:   "OCI runtime exec failed: wget: download timed out\n",
+			wantErr:  true,
 		},
 	}
 
@@ -219,6 +225,35 @@ func TestParseBusyBoxNSLookup(t *testing.T) {
 			output:   "Error response from daemon: No such container: og-ins_1\n",
 			wantOK:   false,
 			wantErr:  true,
+		},
+		{
+			name:     "second Server block containing proxy IP after earlier matching Name block must be false",
+			exitCode: 0,
+			output: "Server:\t\t10.0.0.1\n" +
+				"Address:\t10.0.0.1:53\n\n" +
+				"Name:\trule-abc.e2e.example.net\n" +
+				"Address: 198.51.100.25\n\n" +
+				"Server:\t\t172.30.42.14\n" +
+				"Address:\t172.30.42.14\n",
+			wantOK:  false,
+			wantErr: false,
+		},
+		{
+			name:     "NXDOMAIN for unrelated domain rejected",
+			exitCode: 1,
+			output: "Server:\t\t172.30.42.14\n" +
+				"Address:\t172.30.42.14:53\n\n" +
+				"** server can't find other-host.e2e.example.net: NXDOMAIN\n",
+			wantOK:  false,
+			wantErr: true,
+		},
+		{
+			name:     "mixed docker exec error and NXDOMAIN rejected",
+			exitCode: 1,
+			output: "Error response from daemon: container og-ins_1 is not running\n" +
+				"** server can't find rule-abc.e2e.example.net: NXDOMAIN\n",
+			wantOK:  false,
+			wantErr: true,
 		},
 		{
 			name:     "docker exec exit 125 error",
