@@ -23,6 +23,30 @@ SET request_id = excluded.request_id, attempt_id = excluded.attempt_id, started_
     standard_amount = excluded.standard_amount, actual_usd = excluded.actual_usd, quota_per_unit = excluded.quota_per_unit,
     estimate_amount = excluded.estimate_amount, synced_at = excluded.synced_at, updated_at = now();
 
+-- name: UpsertLLMBackendCostsBatch :exec
+INSERT INTO llm_backend_costs (id, tenant_id, provider_id, request_id, attempt_id, backend_trace_id, started_at, raw_unit, cost_currency,
+                               actual_amount, standard_amount, actual_usd, quota_per_unit, estimate_amount, synced_at)
+SELECT unnest(sqlc.arg('ids')::text[]),
+       sqlc.arg('tenant_id')::text,
+       sqlc.arg('provider_id')::text,
+       unnest(sqlc.arg('request_ids')::text[]),
+       unnest(sqlc.arg('attempt_ids')::text[]),
+       unnest(sqlc.arg('backend_trace_ids')::text[]),
+       unnest(sqlc.arg('started_ats')::timestamptz[]),
+       unnest(sqlc.arg('raw_units')::text[]),
+       unnest(array_replace(sqlc.arg('cost_currencies')::text[], '', NULL)),
+       unnest(sqlc.arg('actual_amounts')::numeric[]),
+       unnest(sqlc.arg('standard_amounts')::numeric[]),
+       unnest(sqlc.arg('actual_usds')::numeric[]),
+       unnest(array_replace(sqlc.arg('quota_per_units')::text[], '', NULL)),
+       unnest(sqlc.arg('estimate_amounts')::numeric[]),
+       sqlc.arg('synced_at')::timestamptz
+ON CONFLICT (tenant_id, provider_id, backend_trace_id) DO UPDATE
+SET request_id = excluded.request_id, attempt_id = excluded.attempt_id, started_at = excluded.started_at,
+    raw_unit = excluded.raw_unit, cost_currency = excluded.cost_currency, actual_amount = excluded.actual_amount,
+    standard_amount = excluded.standard_amount, actual_usd = excluded.actual_usd, quota_per_unit = excluded.quota_per_unit,
+    estimate_amount = excluded.estimate_amount, synced_at = excluded.synced_at, updated_at = now();
+
 -- name: TouchModelGatewayBackendCostsSynced :exec
 UPDATE model_gateway_providers
 SET backend_costs_synced_at = sqlc.arg('synced_at'),

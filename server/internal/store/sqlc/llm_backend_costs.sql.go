@@ -408,3 +408,67 @@ func (q *Queries) UpsertLLMBackendCost(ctx context.Context, arg UpsertLLMBackend
 	)
 	return err
 }
+
+const upsertLLMBackendCostsBatch = `-- name: UpsertLLMBackendCostsBatch :exec
+INSERT INTO llm_backend_costs (id, tenant_id, provider_id, request_id, attempt_id, backend_trace_id, started_at, raw_unit, cost_currency,
+                               actual_amount, standard_amount, actual_usd, quota_per_unit, estimate_amount, synced_at)
+SELECT unnest($1::text[]),
+       $2::text,
+       $3::text,
+       unnest($4::text[]),
+       unnest($5::text[]),
+       unnest($6::text[]),
+       unnest($7::timestamptz[]),
+       unnest($8::text[]),
+       unnest(array_replace($9::text[], '', NULL)),
+       unnest($10::numeric[]),
+       unnest($11::numeric[]),
+       unnest($12::numeric[]),
+       unnest(array_replace($13::text[], '', NULL)),
+       unnest($14::numeric[]),
+       $15::timestamptz
+ON CONFLICT (tenant_id, provider_id, backend_trace_id) DO UPDATE
+SET request_id = excluded.request_id, attempt_id = excluded.attempt_id, started_at = excluded.started_at,
+    raw_unit = excluded.raw_unit, cost_currency = excluded.cost_currency, actual_amount = excluded.actual_amount,
+    standard_amount = excluded.standard_amount, actual_usd = excluded.actual_usd, quota_per_unit = excluded.quota_per_unit,
+    estimate_amount = excluded.estimate_amount, synced_at = excluded.synced_at, updated_at = now()
+`
+
+type UpsertLLMBackendCostsBatchParams struct {
+	Ids             []string
+	TenantID        string
+	ProviderID      string
+	RequestIds      []string
+	AttemptIds      []string
+	BackendTraceIds []string
+	StartedAts      []pgtype.Timestamptz
+	RawUnits        []string
+	CostCurrencies  []string
+	ActualAmounts   []pgtype.Numeric
+	StandardAmounts []pgtype.Numeric
+	ActualUsds      []pgtype.Numeric
+	QuotaPerUnits   []string
+	EstimateAmounts []pgtype.Numeric
+	SyncedAt        pgtype.Timestamptz
+}
+
+func (q *Queries) UpsertLLMBackendCostsBatch(ctx context.Context, arg UpsertLLMBackendCostsBatchParams) error {
+	_, err := q.db.Exec(ctx, upsertLLMBackendCostsBatch,
+		arg.Ids,
+		arg.TenantID,
+		arg.ProviderID,
+		arg.RequestIds,
+		arg.AttemptIds,
+		arg.BackendTraceIds,
+		arg.StartedAts,
+		arg.RawUnits,
+		arg.CostCurrencies,
+		arg.ActualAmounts,
+		arg.StandardAmounts,
+		arg.ActualUsds,
+		arg.QuotaPerUnits,
+		arg.EstimateAmounts,
+		arg.SyncedAt,
+	)
+	return err
+}
