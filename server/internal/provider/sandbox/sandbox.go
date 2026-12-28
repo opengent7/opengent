@@ -396,7 +396,7 @@ func (r *Router) SetRegistry(registry *Registry) error {
 
 func (r *Router) driver(name string) (Driver, bool) {
 	if registry := r.registry.Load(); registry != nil {
-		registration, ok := registry.Lookup(name)
+		registration, ok := registry.lookupEntry(name)
 		return registration.Driver, ok
 	}
 	driver, ok := r.Drivers[name]
@@ -511,11 +511,11 @@ func (r *Router) DeleteEphemeralSync(ctx context.Context, req provider.DeleteReq
 
 func (r *Router) CapabilitiesOf(t Target) provider.Capabilities {
 	if registry := r.registry.Load(); registry != nil {
-		registration, ok := registry.Lookup(t.Driver)
+		registration, ok := registry.lookupEntry(t.Driver)
 		if !ok {
 			return provider.Capabilities{}
 		}
-		return registration.CapabilitiesFor(t)
+		return registration.capabilitiesForTrusted(t)
 	}
 	d, ok := r.Drivers[t.Driver]
 	if !ok {
@@ -708,16 +708,17 @@ func (r *Router) Renew(ctx context.Context, inst provider.Instance) error {
 
 func (r *Router) SessionDrivers() []string {
 	var out []string
-	drivers := r.Drivers
 	if registry := r.registry.Load(); registry != nil {
-		drivers = make(map[string]Driver, len(registry.entries))
 		for name, registration := range registry.entries {
-			drivers[name] = registration.Driver
+			if _, ok := registration.Driver.(SessionLimiter); ok {
+				out = append(out, name)
+			}
 		}
-	}
-	for name, d := range drivers {
-		if _, ok := d.(SessionLimiter); ok {
-			out = append(out, name)
+	} else {
+		for name, d := range r.Drivers {
+			if _, ok := d.(SessionLimiter); ok {
+				out = append(out, name)
+			}
 		}
 	}
 	slices.Sort(out)

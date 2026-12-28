@@ -45,14 +45,16 @@ var (
 )
 
 type Guard struct {
-	pending  []byte
-	unescBuf [512]byte
-	think    unitRun
-	text     unitRun
-	args     blankRun
-	argLoop  *argRepeatRun
-	argLoops map[int]*argRepeatRun
-	tripped  bool
+	pending   []byte
+	unescBuf  [512]byte
+	unescDyn  []byte
+	think     unitRun
+	text      unitRun
+	args      blankRun
+	argLoop   *argRepeatRun
+	argLoops  map[int]*argRepeatRun
+	argActive bool
+	tripped   bool
 }
 
 func New() *Guard { return &Guard{} }
@@ -75,9 +77,9 @@ func (g *Guard) releasePending() {
 
 func (g *Guard) resetArgs() {
 	g.args = blankRun{}
+	g.argActive = false
 	if g.argLoop != nil {
-		g.argLoop.cur.Clear()
-		g.argLoop = nil
+		g.argLoop.reset()
 	}
 	for k, r := range g.argLoops {
 		if r != nil {
@@ -90,9 +92,15 @@ func (g *Guard) resetArgs() {
 func (g *Guard) clearOnTrip() {
 	g.clearPending()
 	clear(g.unescBuf[:])
+	clear(g.unescDyn[:cap(g.unescDyn)])
+	g.unescDyn = nil
 	g.think.cur.Clear()
 	g.text.cur.Clear()
 	g.resetArgs()
+	if g.argLoop != nil {
+		g.argLoop.cur.Clear()
+		g.argLoop = nil
+	}
 }
 
 func (g *Guard) argRun(idx int) *argRepeatRun {
@@ -127,6 +135,7 @@ func (g *Guard) FeedToolArgs(s string, raw bool) bool {
 	if g.tripped || s == "" {
 		return g.tripped
 	}
+	g.argActive = true
 	if g.args.addString(s, !raw) || g.argRun(0).addString(s, !raw) {
 		g.tripped = true
 		g.clearOnTrip()
@@ -134,14 +143,11 @@ func (g *Guard) FeedToolArgs(s string, raw bool) bool {
 	return g.tripped
 }
 
-func (g *Guard) feedToolArgsBytes(b []byte, raw bool) bool {
-	return g.feedToolArgsIndexBytes(0, b, raw)
-}
-
 func (g *Guard) feedToolArgsIndexBytes(idx int, b []byte, raw bool) bool {
 	if g.tripped || len(b) == 0 {
 		return g.tripped
 	}
+	g.argActive = true
 	if g.args.addBytes(b, !raw) || g.argRun(idx).addBytes(b, !raw) {
 		g.tripped = true
 		g.clearOnTrip()
@@ -158,7 +164,22 @@ type blankRun struct {
 
 func (r *blankRun) addString(s string, js bool) bool {
 	for i := 0; i < len(s); i++ {
-		if r.step(s[i], js) {
+		c := s[i]
+		if !r.esc && r.u == 0 {
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				if r.n++; r.n >= argsBlankMost {
+					return true
+				}
+				continue
+			}
+			if js && c == '\\' {
+				r.esc = true
+				continue
+			}
+			r.n = 0
+			continue
+		}
+		if r.step(c, js) {
 			return true
 		}
 	}
@@ -167,7 +188,22 @@ func (r *blankRun) addString(s string, js bool) bool {
 
 func (r *blankRun) addBytes(b []byte, js bool) bool {
 	for i := 0; i < len(b); i++ {
-		if r.step(b[i], js) {
+		c := b[i]
+		if !r.esc && r.u == 0 {
+			if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+				if r.n++; r.n >= argsBlankMost {
+					return true
+				}
+				continue
+			}
+			if js && c == '\\' {
+				r.esc = true
+				continue
+			}
+			r.n = 0
+			continue
+		}
+		if r.step(c, js) {
 			return true
 		}
 	}
@@ -379,27 +415,106 @@ func lookupFieldRaw(src []byte, fields []wire.TopLevelField, lowerTarget string)
 	return alias
 }
 
-func (g *Guard) feedJSONStringBytes(raw []byte, dst func([]byte) bool) bool {
+type feedKind uint8
+
+const (
+	feedKindText feedKind = iota
+	feedKindThink
+	feedKindToolArgs
+	feedKindToolArgsRaw
+)
+
+func (g *Guard) dispatchFeedBytes(kind feedKind, idx int, b []byte) bool {
+	switch kind {
+	case feedKindText:
+		return g.feedTextBytes(b)
+	case feedKindThink:
+		return g.feedThinkBytes(b)
+	case feedKindToolArgs:
+		return g.feedToolArgsIndexBytes(idx, b, false)
+	case feedKindToolArgsRaw:
+		return g.feedToolArgsIndexBytes(idx, b, true)
+	default:
+		return false
+	}
+}
+
+func (g *Guard) unescScratch(need int) []byte {
+	if need <= cap(g.unescDyn) {
+		return g.unescDyn[:0]
+	}
+	newCap := max(1024, cap(g.unescDyn)*2)
+	for newCap < need {
+		if newCap >= pendingRetain/2 {
+			newCap = pendingRetain
+			break
+		}
+		newCap *= 2
+	}
+	if len(g.unescDyn) > 0 || cap(g.unescDyn) > 0 {
+		clear(g.unescDyn[:cap(g.unescDyn)])
+	}
+	g.unescDyn = make([]byte, 0, newCap)
+	return g.unescDyn
+}
+
+func unescapedMaxLen(inner []byte) int {
+	extra := 0
+	for _, c := range inner {
+		if c >= utf8.RuneSelf {
+			extra += 2
+		}
+	}
+	return len(inner) + extra
+}
+
+func scrubPair(orig, out []byte) {
+	clear(orig[:cap(orig)])
+	if cap(out) > 0 && (cap(orig) == 0 || &out[:1][0] != &orig[:1][0]) {
+		clear(out[:cap(out)])
+	}
+}
+
+func (g *Guard) feedJSONString(raw []byte, kind feedKind, idx int) bool {
 	if len(raw) <= 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
 		return false
 	}
 	inner := raw[1 : len(raw)-1]
 	if bytes.IndexByte(inner, '\\') < 0 {
-		return dst(inner)
+		return g.dispatchFeedBytes(kind, idx, inner)
 	}
-	if len(inner) <= len(g.unescBuf) {
-		if unesc, ok := wire.AppendUnescapedJSONString(g.unescBuf[:0], raw, 0); ok {
-			tripped := dst(unesc)
-			clear(unesc)
+	need := unescapedMaxLen(inner)
+	if need <= len(g.unescBuf) {
+		orig := g.unescBuf[:0]
+		unesc, ok := wire.AppendUnescapedJSONString(orig, raw, 0)
+		if ok {
+			tripped := g.dispatchFeedBytes(kind, idx, unesc)
+			scrubPair(orig, unesc)
 			return tripped
 		}
-	} else if unesc, ok := wire.AppendUnescapedJSONString(make([]byte, 0, len(inner)), raw, 0); ok {
-		defer clear(unesc)
-		return dst(unesc)
+		scrubPair(orig, unesc)
+	} else if need <= pendingRetain {
+		orig := g.unescScratch(need)
+		unesc, ok := wire.AppendUnescapedJSONString(orig, raw, 0)
+		if ok {
+			tripped := g.dispatchFeedBytes(kind, idx, unesc)
+			scrubPair(orig, unesc)
+			return tripped
+		}
+		scrubPair(orig, unesc)
+	} else {
+		orig := make([]byte, 0, need)
+		unesc, ok := wire.AppendUnescapedJSONString(orig, raw, 0)
+		if ok {
+			tripped := g.dispatchFeedBytes(kind, idx, unesc)
+			scrubPair(orig, unesc)
+			return tripped
+		}
+		scrubPair(orig, unesc)
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil && s != "" {
-		return dst([]byte(s))
+		return g.dispatchFeedBytes(kind, idx, []byte(s))
 	}
 	return false
 }
@@ -414,14 +529,14 @@ func (g *Guard) feedSSELine(line []byte) bool {
 		return false
 	}
 	hasDelta := bytes.Contains(data, sseDeltaKey)
-	hasArgState := g.argLoop != nil || len(g.argLoops) > 0 || g.args.n > 0
-	maybeArgBoundary := hasArgState &&
-		(bytes.Contains(data, sseArgBoundBlock) ||
-			bytes.Contains(data, sseArgBoundItem) ||
-			bytes.Contains(data, sseArgBoundArgsDone) ||
-			bytes.Contains(data, sseArgBoundInputDone))
-	if !hasDelta && !maybeArgBoundary {
-		return false
+	if !hasDelta {
+		if !g.argActive ||
+			(!bytes.Contains(data, sseArgBoundBlock) &&
+				!bytes.Contains(data, sseArgBoundItem) &&
+				!bytes.Contains(data, sseArgBoundArgsDone) &&
+				!bytes.Contains(data, sseArgBoundInputDone)) {
+			return false
+		}
 	}
 
 	var topBuf [16]wire.TopLevelField
@@ -441,7 +556,7 @@ func (g *Guard) feedSSELine(line []byte) bool {
 	}
 
 	rawType := lookupFieldRaw(data, fields, "type")
-	if maybeArgBoundary && len(rawType) > 2 && rawType[0] == '"' && isArgBoundaryType(rawType) {
+	if g.argActive && len(rawType) > 2 && rawType[0] == '"' && isArgBoundaryType(rawType) {
 		g.resetArgs()
 	}
 	if !hasDelta {
@@ -454,16 +569,16 @@ func (g *Guard) feedSSELine(line []byte) bool {
 		case wire.JSONStringEquals(rawType, "content_block_delta"):
 			return g.feedAnthropicDelta(rawDelta)
 		case wire.JSONStringEquals(rawType, "response.output_text.delta"):
-			return g.feedJSONStringBytes(rawDelta, g.feedTextBytes)
+			return g.feedJSONString(rawDelta, feedKindText, 0)
 		case wire.JSONStringEquals(rawType, "response.reasoning_text.delta"),
 			wire.JSONStringEquals(rawType, "response.reasoning_summary_text.delta"),
 			wire.JSONStringEquals(rawType, "response.reasoning.delta"),
 			wire.JSONStringEquals(rawType, "response.reasoning_summary.delta"):
-			return g.feedJSONStringBytes(rawDelta, g.feedThinkBytes)
+			return g.feedJSONString(rawDelta, feedKindThink, 0)
 		case wire.JSONStringEquals(rawType, "response.function_call_arguments.delta"):
-			return g.feedJSONStringBytes(rawDelta, func(b []byte) bool { return g.feedToolArgsBytes(b, false) })
+			return g.feedJSONString(rawDelta, feedKindToolArgs, 0)
 		case wire.JSONStringEquals(rawType, "response.custom_tool_call_input.delta"):
-			return g.feedJSONStringBytes(rawDelta, func(b []byte) bool { return g.feedToolArgsBytes(b, true) })
+			return g.feedJSONString(rawDelta, feedKindToolArgsRaw, 0)
 		default:
 			return false
 		}
@@ -507,13 +622,11 @@ func (g *Guard) feedAnthropicDelta(rawDelta []byte) bool {
 	dType := lookupFieldRaw(rawDelta, fields, "type")
 	switch {
 	case wire.JSONStringEquals(dType, "text_delta"):
-		return g.feedJSONStringBytes(lookupFieldRaw(rawDelta, fields, "text"), g.feedTextBytes)
+		return g.feedJSONString(lookupFieldRaw(rawDelta, fields, "text"), feedKindText, 0)
 	case wire.JSONStringEquals(dType, "thinking_delta"):
-		return g.feedJSONStringBytes(lookupFieldRaw(rawDelta, fields, "thinking"), g.feedThinkBytes)
+		return g.feedJSONString(lookupFieldRaw(rawDelta, fields, "thinking"), feedKindThink, 0)
 	case wire.JSONStringEquals(dType, "input_json_delta"):
-		return g.feedJSONStringBytes(lookupFieldRaw(rawDelta, fields, "partial_json"), func(b []byte) bool {
-			return g.feedToolArgsBytes(b, false)
-		})
+		return g.feedJSONString(lookupFieldRaw(rawDelta, fields, "partial_json"), feedKindToolArgs, 0)
 	}
 	return false
 }
@@ -624,7 +737,7 @@ func (g *Guard) feedChatChoices(rawChoices []byte) bool {
 					return !f.KeyEquals(fnRaw, "arguments")
 				})
 				tcIdx := parseNonNegJSONInt(idxRaw)
-				if g.feedJSONStringBytes(argsRaw, func(b []byte) bool { return g.feedToolArgsIndexBytes(tcIdx, b, false) }) {
+				if g.feedJSONString(argsRaw, feedKindToolArgs, tcIdx) {
 					tripped = true
 					return false
 				}
@@ -636,14 +749,14 @@ func (g *Guard) feedChatChoices(rawChoices []byte) bool {
 		}
 		thinkRaw := firstNonEmptyJSONString(rcRaw, rRaw, rtRaw)
 		if len(thinkRaw) > 2 {
-			if g.feedJSONStringBytes(thinkRaw, g.feedThinkBytes) {
+			if g.feedJSONString(thinkRaw, feedKindThink, 0) {
 				tripped = true
 				return false
 			}
 		}
 
 		if len(contentRaw) > 2 {
-			if g.feedJSONStringBytes(contentRaw, g.feedTextBytes) {
+			if g.feedJSONString(contentRaw, feedKindText, 0) {
 				tripped = true
 				return false
 			}
@@ -708,6 +821,26 @@ func (b *curBuf) appendByte(c byte) {
 	b.buf = append(b.buf, c)
 }
 
+func (b *curBuf) appendBytes(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	if len(p) > cap(b.buf)-len(b.buf) {
+		b.grow(len(p))
+	}
+	b.buf = append(b.buf, p...)
+}
+
+func (b *curBuf) appendString(s string) {
+	if len(s) == 0 {
+		return
+	}
+	if len(s) > cap(b.buf)-len(b.buf) {
+		b.grow(len(s))
+	}
+	b.buf = append(b.buf, s...)
+}
+
 func (b *curBuf) appendRune(r rune) {
 	if r >= 0 && r < utf8.RuneSelf {
 		b.appendByte(byte(r))
@@ -748,6 +881,40 @@ type unitRun struct {
 
 func (r *unitRun) add(s string) bool {
 	for i := 0; i < len(s); {
+		if !r.stop {
+			if avail := unitMost - r.cur.Len(); avail > 0 {
+				end := min(len(s), i+avail)
+				j := i
+				for j < end {
+					c := s[j]
+					if c >= utf8.RuneSelf || c == '\n' || c == '.' || c == '!' || c == '?' {
+						break
+					}
+					if !r.lettered && isASCIILetter(c) {
+						r.lettered = true
+					}
+					j++
+				}
+				if j > i {
+					r.cur.appendString(s[i:j])
+					i = j
+					if r.cur.Len() >= unitMost {
+						if isRunOnLoopBytes(r.cur.Bytes()) {
+							if r.runOn++; r.runOn >= runOnUnits {
+								r.cur.Clear()
+								return true
+							}
+						} else {
+							r.runOn = 0
+						}
+						if r.end() {
+							return true
+						}
+					}
+					continue
+				}
+			}
+		}
 		c := s[i]
 		if c < utf8.RuneSelf {
 			i++
@@ -812,6 +979,40 @@ func (r *unitRun) add(s string) bool {
 
 func (r *unitRun) addBytes(b []byte) bool {
 	for i := 0; i < len(b); {
+		if !r.stop {
+			if avail := unitMost - r.cur.Len(); avail > 0 {
+				end := min(len(b), i+avail)
+				j := i
+				for j < end {
+					c := b[j]
+					if c >= utf8.RuneSelf || c == '\n' || c == '.' || c == '!' || c == '?' {
+						break
+					}
+					if !r.lettered && isASCIILetter(c) {
+						r.lettered = true
+					}
+					j++
+				}
+				if j > i {
+					r.cur.appendBytes(b[i:j])
+					i = j
+					if r.cur.Len() >= unitMost {
+						if isRunOnLoopBytes(r.cur.Bytes()) {
+							if r.runOn++; r.runOn >= runOnUnits {
+								r.cur.Clear()
+								return true
+							}
+						} else {
+							r.runOn = 0
+						}
+						if r.end() {
+							return true
+						}
+					}
+					continue
+				}
+			}
+		}
 		c := b[i]
 		if c < utf8.RuneSelf {
 			i++
@@ -906,10 +1107,8 @@ func fnv64aString(s string) uint64 {
 
 func (r *unitRun) end() bool {
 	raw := r.cur.Bytes()
-	if len(raw) < unitMost {
-		if len(raw) < unitMost/8 {
-			r.runOn = 0
-		} else if !isRunOnLoopBytes(raw) {
+	if r.runOn > 0 && len(raw) < unitMost {
+		if len(raw) < unitMost/8 || !isRunOnLoopBytes(raw) {
 			r.runOn = 0
 		}
 	}
@@ -1052,20 +1251,73 @@ type argRepeatRun struct {
 	runOn int
 }
 
+func (r *argRepeatRun) reset() {
+	r.cur.Reset()
+	r.esc = false
+	r.u = 0
+	r.hex = 0
+	r.n = 0
+	r.runOn = 0
+}
+
 func (r *argRepeatRun) addString(s string, js bool) bool {
-	for i := 0; i < len(s); i++ {
+	for i := 0; i < len(s); {
+		if !r.esc && r.u == 0 {
+			if avail := unitMost - r.cur.Len(); avail > 0 {
+				end := min(len(s), i+avail)
+				j := i
+				for j < end {
+					c := s[j]
+					if c == '\n' || c == '\r' || (js && c == '\\') {
+						break
+					}
+					j++
+				}
+				if j > i {
+					r.cur.appendString(s[i:j])
+					i = j
+					if r.cur.Len() >= unitMost && r.cutRunOn() {
+						return true
+					}
+					continue
+				}
+			}
+		}
 		if r.step(s[i], js) {
 			return true
 		}
+		i++
 	}
 	return false
 }
 
 func (r *argRepeatRun) addBytes(b []byte, js bool) bool {
-	for i := 0; i < len(b); i++ {
+	for i := 0; i < len(b); {
+		if !r.esc && r.u == 0 {
+			if avail := unitMost - r.cur.Len(); avail > 0 {
+				end := min(len(b), i+avail)
+				j := i
+				for j < end {
+					c := b[j]
+					if c == '\n' || c == '\r' || (js && c == '\\') {
+						break
+					}
+					j++
+				}
+				if j > i {
+					r.cur.appendBytes(b[i:j])
+					i = j
+					if r.cur.Len() >= unitMost && r.cutRunOn() {
+						return true
+					}
+					continue
+				}
+			}
+		}
 		if r.step(b[i], js) {
 			return true
 		}
+		i++
 	}
 	return false
 }
@@ -1148,7 +1400,7 @@ func (r *argRepeatRun) cutRunOn() bool {
 
 func (r *argRepeatRun) endLine(fromCap bool) bool {
 	raw := r.cur.Bytes()
-	if !fromCap {
+	if !fromCap && r.runOn > 0 {
 		if len(raw) < unitMost/8 || !argHasWordBytes(raw) || !isExactBytePeriodic(raw) {
 			r.runOn = 0
 		}
@@ -1280,14 +1532,24 @@ func argHasWordBytes(s []byte) bool {
 }
 
 func (c *unitCycle) hasPeriod() bool {
-	for p := 1; p <= loopWindow/4; p++ {
+	if c.n < loopWindow/2 {
+		return false
+	}
+	const mask = loopWindow - 1
+	last := (c.n - 1) & mask
+	head := c.ring[last]
+	maxP := min(loopWindow/4, c.n/4)
+	for p := 1; p <= maxP; p++ {
+		if c.ring[(last-p)&mask] != head {
+			continue
+		}
 		window := max(loopWindow/2, 4*p)
 		if c.n < window {
 			continue
 		}
 		matched := true
-		for i := 0; i < window-p; i++ {
-			if c.ring[(c.n-1-i)%loopWindow] != c.ring[(c.n-1-i-p)%loopWindow] {
+		for i := 1; i < window-p; i++ {
+			if c.ring[(last-i)&mask] != c.ring[(last-i-p)&mask] {
 				matched = false
 				break
 			}
@@ -1295,7 +1557,7 @@ func (c *unitCycle) hasPeriod() bool {
 		if matched {
 			words := 0
 			for j := 0; j < window; j++ {
-				if c.words[(c.n-1-j)%loopWindow] {
+				if c.words[(last-j)&mask] {
 					words++
 				}
 			}

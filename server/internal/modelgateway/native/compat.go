@@ -6,6 +6,7 @@ package native
 import (
 	"bytes"
 	"encoding/json"
+	"strconv"
 	"strings"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -133,24 +134,44 @@ func ensureAnthropicThinkingBudget(src []byte, fields []wire.TopLevelField) ([]b
 			rawMaxTokens = f.ValRaw(src)
 		}
 	}
-	if len(rawThinking) == 0 || rawThinking[0] != '{' {
+	if len(rawThinking) < 2 || rawThinking[0] != '{' {
 		return nil, false
 	}
-	var th map[string]any
-	if json.Unmarshal(rawThinking, &th) != nil || th["type"] != "enabled" {
+	var thBuf [8]wire.TopLevelField
+	tn, tOver, ok := wire.ScanTopLevelFields(rawThinking, thBuf[:])
+	if !ok {
 		return nil, false
 	}
-	if bt, ok := th["budget_tokens"].(float64); ok && bt > 0 {
+	var thFields []wire.TopLevelField
+	if !tOver {
+		thFields = thBuf[:tn]
+	} else {
+		obj, ok := wire.ParseTopLevelObject(rawThinking)
+		if !ok {
+			return nil, false
+		}
+		thFields = obj.Fields
+	}
+	var rawType, rawBudget []byte
+	for i := range thFields {
+		f := &thFields[i]
+		switch {
+		case f.KeyEquals(rawThinking, "type"):
+			rawType = f.ValRaw(rawThinking)
+		case f.KeyEquals(rawThinking, "budget_tokens"):
+			rawBudget = f.ValRaw(rawThinking)
+		}
+	}
+	if !wire.JSONStringEquals(rawType, "enabled") {
 		return nil, false
 	}
+	if bt, ok := parsePositiveJSONNumber(rawBudget); ok && bt > 0 {
+		return nil, false
+	}
+
 	effort := ""
-	if len(rawOutputConfig) > 0 && rawOutputConfig[0] == '{' {
-		var oc struct {
-			Effort string `json:"effort"`
-		}
-		if json.Unmarshal(rawOutputConfig, &oc) == nil {
-			effort = strings.ToLower(strings.TrimSpace(oc.Effort))
-		}
+	if len(rawOutputConfig) >= 2 && rawOutputConfig[0] == '{' {
+		effort = parseEffortFromOutputConfig(rawOutputConfig)
 	}
 	budget := 10000
 	switch effort {
@@ -164,8 +185,7 @@ func ensureAnthropicThinkingBudget(src []byte, fields []wire.TopLevelField) ([]b
 		budget = 32000
 	}
 	if len(rawMaxTokens) > 0 {
-		var maxTokens int
-		if json.Unmarshal(rawMaxTokens, &maxTokens) == nil && maxTokens > 0 && budget >= maxTokens {
+		if maxTokens, ok := parseJSONInt(rawMaxTokens); ok && maxTokens > 0 && budget >= maxTokens {
 			if maxTokens > 2048 {
 				budget = maxTokens - 1024
 			} else if maxTokens > 1024 {
@@ -175,12 +195,118 @@ func ensureAnthropicThinkingBudget(src []byte, fields []wire.TopLevelField) ([]b
 			}
 		}
 	}
-	th["budget_tokens"] = budget
-	b, err := json.Marshal(th)
-	if err != nil {
-		return nil, false
+	var numBuf [24]byte
+	rawVal := strconv.AppendInt(numBuf[:0], int64(budget), 10)
+	thObj := wire.TopLevelObject{Src: rawThinking, Fields: thFields}
+	return thObj.Splice(wire.SpliceOp{
+		Kind:     wire.SpliceSetExact,
+		Key:      "budget_tokens",
+		RawValue: rawVal,
+	}), true
+}
+
+func parseEffortFromOutputConfig(rawOutputConfig []byte) string {
+	var ocBuf [8]wire.TopLevelField
+	on, oOver, ok := wire.ScanTopLevelFields(rawOutputConfig, ocBuf[:])
+	if !ok {
+		return parseEffortFromOutputConfigSlow(rawOutputConfig)
 	}
-	return b, true
+	var ocFields []wire.TopLevelField
+	if !oOver {
+		ocFields = ocBuf[:on]
+	} else if obj, ok := wire.ParseTopLevelObject(rawOutputConfig); ok {
+		ocFields = obj.Fields
+	} else {
+		return parseEffortFromOutputConfigSlow(rawOutputConfig)
+	}
+	var rawEffort []byte
+	effortCount := 0
+	for i := range ocFields {
+		f := &ocFields[i]
+		if !f.KeyEqualFold(rawOutputConfig, "effort") {
+			continue
+		}
+		if f.HasEscape || f.HasNonASCII || !f.KeyEquals(rawOutputConfig, "effort") {
+			return parseEffortFromOutputConfigSlow(rawOutputConfig)
+		}
+		effortCount++
+		if effortCount > 1 {
+			return parseEffortFromOutputConfigSlow(rawOutputConfig)
+		}
+		rawEffort = f.ValRaw(rawOutputConfig)
+	}
+	if effortCount == 0 {
+		return ""
+	}
+	if len(rawEffort) < 2 || rawEffort[0] != '"' || rawEffort[len(rawEffort)-1] != '"' {
+		return parseEffortFromOutputConfigSlow(rawOutputConfig)
+	}
+	inner := rawEffort[1 : len(rawEffort)-1]
+	if bytes.IndexByte(inner, '\\') >= 0 {
+		return parseEffortFromOutputConfigSlow(rawOutputConfig)
+	}
+	return strings.ToLower(strings.TrimSpace(string(inner)))
+}
+
+func parseEffortFromOutputConfigSlow(rawOutputConfig []byte) string {
+	var oc struct {
+		Effort string `json:"effort"`
+	}
+	if json.Unmarshal(rawOutputConfig, &oc) == nil {
+		return strings.ToLower(strings.TrimSpace(oc.Effort))
+	}
+	return ""
+}
+
+func parsePositiveJSONNumber(raw []byte) (float64, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	c := raw[0]
+	if c < '0' || c > '9' {
+		if c != '-' {
+			return 0, false
+		}
+	}
+	if v, ok := parseJSONInt(raw); ok {
+		return float64(v), true
+	}
+	f, err := strconv.ParseFloat(string(raw), 64)
+	if err != nil {
+		return 0, false
+	}
+	return f, true
+}
+
+func parseJSONInt(raw []byte) (int, bool) {
+	if len(raw) == 0 {
+		return 0, false
+	}
+	neg := false
+	i := 0
+	if raw[0] == '-' {
+		neg = true
+		i = 1
+		if i >= len(raw) {
+			return 0, false
+		}
+	}
+	n := 0
+	for ; i < len(raw); i++ {
+		c := raw[i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		if n > (1<<30)/10 {
+			v, err := strconv.Atoi(string(raw))
+			return v, err == nil
+		}
+		n = n*10 + int(c-'0')
+	}
+	if neg {
+		return -n, true
+	}
+	return n, true
 }
 
 var defaultStreamOptionsRaw = []byte(`{"include_usage":true}`)

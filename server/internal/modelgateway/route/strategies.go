@@ -273,9 +273,9 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 		strategy = StrategyOrder
 	}
 	out := slices.Clone(cs)
-	slices.SortStableFunc(out, func(a, b Candidate) int {
-		return cmp.Or(cmp.Compare(a.Priority, b.Priority), cmp.Compare(a.Member, b.Member), cmp.Compare(a.Rank, b.Rank))
-	})
+	if !slices.IsSortedFunc(out, compareCandidateBaseOrder) {
+		slices.SortStableFunc(out, compareCandidateBaseOrder)
+	}
 
 	var tooSmall []Candidate
 	if policy.RequestTokens > 0 {
@@ -323,7 +323,7 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 	strictPinned := false
 	if sticky != "" {
 		prevFirst := ""
-		if len(out) > 0 {
+		if fastestProbed && len(out) > 0 {
 			prevFirst = out[0].key()
 		}
 		out, strictPinned = s.affineWithPolicy(strategy, group, sticky, out, policy)
@@ -337,14 +337,28 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 	return out
 }
 
+func compareCandidateBaseOrder(a, b Candidate) int {
+	return cmp.Or(cmp.Compare(a.Priority, b.Priority), cmp.Compare(a.Member, b.Member), cmp.Compare(a.Rank, b.Rank))
+}
+
 func FilterStandIns(cs []Candidate) []Candidate {
 	if len(cs) < 2 || cs[0].NoStandIn {
 		return cs
 	}
+	hasStandIn := false
+	for i := range cs {
+		if cs[i].NoStandIn {
+			hasStandIn = true
+			break
+		}
+	}
+	if !hasStandIn {
+		return cs
+	}
 	out := make([]Candidate, 0, len(cs))
-	for _, c := range cs {
-		if !c.NoStandIn {
-			out = append(out, c)
+	for i := range cs {
+		if !cs[i].NoStandIn {
+			out = append(out, cs[i])
 		}
 	}
 	if len(out) == 0 {
@@ -367,18 +381,27 @@ func spentLast(cs []Candidate) []Candidate {
 	if len(cs) < 2 {
 		return cs
 	}
-	var avail, exhausted []Candidate
-	for _, c := range cs {
-		if isQuotaSpentHard(c) {
-			exhausted = append(exhausted, c)
-		} else {
-			avail = append(avail, c)
+	spentCount := 0
+	for i := range cs {
+		if isQuotaSpentHard(cs[i]) {
+			spentCount++
 		}
 	}
-	if len(avail) == 0 || len(exhausted) == 0 {
+	if spentCount == 0 || spentCount == len(cs) {
 		return cs
 	}
-	return append(avail, exhausted...)
+	out := make([]Candidate, 0, len(cs))
+	for i := range cs {
+		if !isQuotaSpentHard(cs[i]) {
+			out = append(out, cs[i])
+		}
+	}
+	for i := range cs {
+		if isQuotaSpentHard(cs[i]) {
+			out = append(out, cs[i])
+		}
+	}
+	return out
 }
 
 func isNearLimit(c Candidate) bool {
@@ -766,16 +789,23 @@ func RoomySplit(cs []Candidate, reqTokens int64) ([]Candidate, []Candidate) {
 	if len(cs) < 2 || reqTokens <= 0 {
 		return cs, nil
 	}
-	var fits, tooSmall []Candidate
-	for _, c := range cs {
-		if c.ContextTokens > 0 && c.ContextTokens < reqTokens {
-			tooSmall = append(tooSmall, c)
-		} else {
-			fits = append(fits, c)
+	smallCount := 0
+	for i := range cs {
+		if cs[i].ContextTokens > 0 && cs[i].ContextTokens < reqTokens {
+			smallCount++
 		}
 	}
-	if len(fits) == 0 || len(tooSmall) == 0 {
+	if smallCount == 0 || smallCount == len(cs) {
 		return cs, nil
+	}
+	fits := make([]Candidate, 0, len(cs)-smallCount)
+	tooSmall := make([]Candidate, 0, smallCount)
+	for i := range cs {
+		if cs[i].ContextTokens > 0 && cs[i].ContextTokens < reqTokens {
+			tooSmall = append(tooSmall, cs[i])
+		} else {
+			fits = append(fits, cs[i])
+		}
 	}
 	return fits, tooSmall
 }

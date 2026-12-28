@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
 func TestLoopGuardDetectsLoops(t *testing.T) {
@@ -530,5 +532,194 @@ func TestLoopGuardPendingAndCurBufBoundedGrowthPrivacy(t *testing.T) {
 			}(badExtra)
 		}
 		cb.Clear()
+	})
+}
+
+func TestFastPathBoundaryEquivalence(t *testing.T) {
+	t.Run("runOn resets on non-periodic medium line for text and tool args", func(t *testing.T) {
+		periodicUnit := strings.Repeat("alpha beta gamma ", 260)
+		var nonPeriodic strings.Builder
+		for i := range 90 {
+			fmt.Fprintf(&nonPeriodic, "tok%d_%d ", i, i*31+7)
+		}
+		medLine := nonPeriodic.String()
+
+		g := New()
+		if g.FeedText(periodicUnit) {
+			t.Fatal("first periodic unit should not trip alone")
+		}
+		if g.text.runOn != 1 {
+			t.Fatalf("expected text.runOn=1, got %d", g.text.runOn)
+		}
+		if g.FeedText(medLine + "\n") {
+			t.Fatal("medium non-periodic line should not trip")
+		}
+		if g.text.runOn != 0 {
+			t.Fatalf("expected text.runOn reset to 0, got %d", g.text.runOn)
+		}
+		if g.FeedText(periodicUnit) {
+			t.Fatal("single periodic unit after reset should not trip")
+		}
+		if !g.FeedText(periodicUnit) {
+			t.Fatal("two consecutive periodic units must trip")
+		}
+
+		g2 := New()
+		for i := range argRunOnUnits - 1 {
+			if g2.FeedToolArgs(periodicUnit, true) {
+				t.Fatalf("tool args tripped too early at unit %d", i)
+			}
+		}
+		if g2.argLoop.runOn != argRunOnUnits-1 {
+			t.Fatalf("expected argLoop.runOn=%d, got %d", argRunOnUnits-1, g2.argLoop.runOn)
+		}
+		if g2.FeedToolArgs(medLine+"\n", true) {
+			t.Fatal("medium non-periodic tool arg line should not trip")
+		}
+		if g2.argLoop.runOn != 0 {
+			t.Fatalf("expected argLoop.runOn reset to 0, got %d", g2.argLoop.runOn)
+		}
+		tripped := false
+		for range argRunOnUnits {
+			if g2.FeedToolArgs(periodicUnit, true) {
+				tripped = true
+				break
+			}
+		}
+		if !tripped {
+			t.Fatal("argRunOnUnits consecutive periodic tool arg units must trip")
+		}
+	})
+
+	t.Run("unescDyn scrubs plaintext immediately after FeedSSE", func(t *testing.T) {
+		g := New()
+		secret := "SUPER_SECRET_PAYLOAD_999"
+		body := strings.Repeat("x", 600) + secret + `\n`
+		ev := []byte(`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + body + `"}}` + "\n\n")
+		if g.FeedSSE(ev) {
+			t.Fatal("unexpected trip")
+		}
+		if cap(g.unescDyn) == 0 {
+			t.Fatal("expected unescDyn to be allocated for >512B escaped delta")
+		}
+		backing := g.unescDyn[:cap(g.unescDyn)]
+		if bytes.Contains(backing, []byte(secret)) {
+			t.Fatal("unescDyn retained plaintext secret after FeedSSE returned")
+		}
+		for i, b := range backing {
+			if b != 0 {
+				t.Fatalf("unescDyn byte %d not zeroed: %d", i, b)
+			}
+		}
+	})
+
+	t.Run("unescDyn and unescBuf preallocate exact invalid-UTF8 upper bound with zero intermediate reallocation", func(t *testing.T) {
+		marker := []byte("SECRET_UTF8_REALLOC_MARKER_42")
+
+		for _, tc := range []struct {
+			name      string
+			ffCount   int
+			tail      string
+			expectOK  bool
+			expectDyn bool
+		}{
+			{name: "medium_valid_tail_480xff", ffCount: 480, tail: `\n`, expectOK: true, expectDyn: true},
+			{name: "medium_error_tail_480xff", ffCount: 480, tail: `\x`, expectOK: false, expectDyn: true},
+			{name: "small_boundary_220xff", ffCount: 220, tail: `\n`, expectOK: true, expectDyn: true},
+			{name: "tiny_stack_buf_40xff", ffCount: 40, tail: `\n`, expectOK: true, expectDyn: false},
+			{name: "huge_over_retain_24000xff", ffCount: 24000, tail: `\n`, expectOK: true, expectDyn: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rawStr := make([]byte, 0, len(marker)+tc.ffCount+8)
+				rawStr = append(rawStr, '"')
+				rawStr = append(rawStr, marker...)
+				rawStr = append(rawStr, bytes.Repeat([]byte{0xff}, tc.ffCount)...)
+				rawStr = append(rawStr, tc.tail...)
+				rawStr = append(rawStr, '"')
+
+				inner := rawStr[1 : len(rawStr)-1]
+				need := unescapedMaxLen(inner)
+				orig := make([]byte, 0, need)
+				unesc, ok := wire.AppendUnescapedJSONString(orig, rawStr, 0)
+				if ok != tc.expectOK {
+					t.Fatalf("AppendUnescapedJSONString ok=%v want %v", ok, tc.expectOK)
+				}
+				if cap(unesc) != cap(orig) || &orig[:1][0] != &unesc[:1][0] {
+					t.Fatalf("unexpected reallocation during invalid UTF-8 unescape: cap(orig)=%d cap(out)=%d", cap(orig), cap(unesc))
+				}
+				scrubPair(orig, unesc)
+				for i, b := range orig[:cap(orig)] {
+					if b != 0 {
+						t.Fatalf("byte %d not zeroed after scrubPair: %d", i, b)
+					}
+				}
+
+				g := New()
+				if tc.expectOK {
+					ev := make([]byte, 0, len(rawStr)+128)
+					ev = append(ev, `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":`...)
+					ev = append(ev, rawStr...)
+					ev = append(ev, "}}\n\n"...)
+					if g.FeedSSE(ev) {
+						t.Fatal("unexpected trip")
+					}
+				} else if g.feedJSONString(rawStr, feedKindText, 0) {
+					t.Fatal("unexpected trip on malformed escape")
+				}
+				if tc.expectDyn && cap(g.unescDyn) < need {
+					t.Fatalf("expected unescDyn cap >= %d, got %d", need, cap(g.unescDyn))
+				}
+				if cap(g.unescDyn) > 0 {
+					dynBacking := g.unescDyn[:cap(g.unescDyn)]
+					if bytes.Contains(dynBacking, marker) {
+						t.Fatal("unescDyn retained plaintext marker after FeedSSE")
+					}
+					for i, b := range dynBacking {
+						if b != 0 {
+							t.Fatalf("unescDyn byte %d not zeroed: %d", i, b)
+						}
+					}
+				}
+				if bytes.Contains(g.unescBuf[:], marker) {
+					t.Fatal("unescBuf retained plaintext marker after FeedSSE")
+				}
+				for i, b := range g.unescBuf {
+					if b != 0 {
+						t.Fatalf("unescBuf byte %d not zeroed: %d", i, b)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("reused argLoop still isolates and detects loops across tool boundaries", func(t *testing.T) {
+		g := New()
+		for call := range 10 {
+			g.FeedSSE([]byte(fmt.Sprintf("data: {\"type\":\"content_block_start\",\"index\":%d,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t_%d\",\"name\":\"write\"}}\n\n", call, call)))
+			for i := range 20 {
+				ev := fmt.Sprintf("data: {\"type\":\"content_block_delta\",\"index\":%d,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"repeated tool line forever\\\\n\"}}\n\n", call)
+				if g.FeedSSE([]byte(ev)) {
+					t.Fatalf("false trip on tool call %d iter %d", call, i)
+				}
+			}
+			g.FeedSSE([]byte(fmt.Sprintf("data: {\"type\":\"content_block_stop\",\"index\":%d}\n\n", call)))
+		}
+		if g.argLoop == nil || g.argLoop.n != 0 || g.argActive {
+			t.Fatalf("expected reused reset argLoop, got argLoop=%v active=%v", g.argLoop != nil, g.argActive)
+		}
+		tripped := false
+		for range 700 {
+			ev := `data: {"type":"content_block_delta","index":10,"delta":{"type":"input_json_delta","partial_json":"repeated tool line forever\\n"}}` + "\n\n"
+			if g.FeedSSE([]byte(ev)) {
+				tripped = true
+				break
+			}
+		}
+		if !tripped {
+			t.Fatal("expected reused argLoop to trip on sustained repeating tool args")
+		}
+		if g.argLoop != nil {
+			t.Fatal("expected argLoop released on trip")
+		}
 	})
 }

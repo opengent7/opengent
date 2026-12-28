@@ -272,6 +272,18 @@ var nativeProfiles = []Profile{
 	},
 }
 
+var (
+	defaultHTTPClient      = &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
+	nativeProfilesByDriver map[string]Profile
+)
+
+func init() {
+	nativeProfilesByDriver = make(map[string]Profile, len(nativeProfiles))
+	for _, p := range nativeProfiles {
+		nativeProfilesByDriver[p.Descriptor.Driver] = p
+	}
+}
+
 func Profiles() []Profile {
 	out := make([]Profile, len(nativeProfiles))
 	for i, p := range nativeProfiles {
@@ -282,13 +294,12 @@ func Profiles() []Profile {
 }
 
 func LookupProfile(driver string) (Profile, bool) {
-	for _, p := range nativeProfiles {
-		if p.Descriptor.Driver == driver {
-			p.Descriptor = p.Descriptor.Clone()
-			return p, true
-		}
+	p, ok := nativeProfilesByDriver[driver]
+	if !ok {
+		return Profile{}, false
 	}
-	return Profile{}, false
+	p.Descriptor = p.Descriptor.Clone()
+	return p, true
 }
 
 type Driver struct {
@@ -422,7 +433,7 @@ func (d *Driver) clientFor(t sandbox.Target) *http.Client {
 		cp.CheckRedirect = noRedirect
 		return &cp
 	}
-	return &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
+	return defaultHTTPClient
 }
 
 func (d *Driver) checkAdmission(ctx context.Context) error {
@@ -437,12 +448,22 @@ func (d *Driver) checkAdmission(ctx context.Context) error {
 	return domain.RequireProductionSchedulable(d.Profile.Descriptor.Driver, d.Production, quarantined)
 }
 
+func redactSecretsError(err error, apiKey string, extraSecrets []string) error {
+	if err == nil {
+		return nil
+	}
+	if len(extraSecrets) == 0 {
+		return sandbox.RedactError(err, apiKey)
+	}
+	secrets := make([]string, 0, 1+len(extraSecrets))
+	secrets = append(secrets, apiKey)
+	secrets = append(secrets, extraSecrets...)
+	return sandbox.RedactError(err, secrets...)
+}
+
 func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any, extraSecrets ...string) (int, error) {
 	cctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	secrets := make([]string, 0, 1+len(extraSecrets))
-	secrets = append(secrets, t.APIKey)
-	secrets = append(secrets, extraSecrets...)
 	var reqBody io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -453,7 +474,7 @@ func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path stri
 	}
 	req, err := http.NewRequestWithContext(cctx, method, d.endpoint(t)+path, reqBody)
 	if err != nil {
-		return 0, sandbox.RedactError(err, secrets...)
+		return 0, redactSecretsError(err, t.APIKey, extraSecrets)
 	}
 	if t.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+t.APIKey)
@@ -464,18 +485,28 @@ func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path stri
 	}
 	resp, err := d.clientFor(t).Do(req)
 	if err != nil {
-		return 0, sandbox.RedactError(err, secrets...)
+		return 0, redactSecretsError(err, t.APIKey, extraSecrets)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if out == nil {
+		if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)); err != nil {
+			return resp.StatusCode, redactSecretsError(err, t.APIKey, extraSecrets)
+		}
+		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+			return resp.StatusCode, redactSecretsError(fmt.Errorf("%s %s %s: status %d",
+				d.Profile.Descriptor.Driver, method, path, resp.StatusCode), t.APIKey, extraSecrets)
+		}
+		return resp.StatusCode, nil
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return resp.StatusCode, sandbox.RedactError(err, secrets...)
+		return resp.StatusCode, redactSecretsError(err, t.APIKey, extraSecrets)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return resp.StatusCode, sandbox.RedactError(fmt.Errorf("%s %s %s: status %d",
-			d.Profile.Descriptor.Driver, method, path, resp.StatusCode), secrets...)
+		return resp.StatusCode, redactSecretsError(fmt.Errorf("%s %s %s: status %d",
+			d.Profile.Descriptor.Driver, method, path, resp.StatusCode), t.APIKey, extraSecrets)
 	}
-	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
+	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
 			return resp.StatusCode, err
 		}

@@ -132,7 +132,7 @@ func ScanTopLevelFields(src []byte, dst []TopLevelField) (count int, overflow bo
 			return 0, false, false
 		}
 		valStart := skipJSONSpace(src, pos+1)
-		valEnd, valid := skipJSONValue(src, valStart)
+		valEnd, valid := skipJSONValueAtDepth(src, valStart, 1)
 		if !valid {
 			return 0, false, false
 		}
@@ -193,7 +193,7 @@ func VisitObjectFields(src []byte, fn func(f TopLevelField) bool) bool {
 			return false
 		}
 		valStart := skipJSONSpace(src, pos+1)
-		valEnd, valid := skipJSONValue(src, valStart)
+		valEnd, valid := skipJSONValueAtDepth(src, valStart, 1)
 		if !valid {
 			return false
 		}
@@ -268,7 +268,7 @@ func VisitArraySpans(src []byte, fn func(start, end int) bool) bool {
 	}
 	for {
 		elStart := pos
-		elEnd, valid := skipJSONValue(src, elStart)
+		elEnd, valid := skipJSONValueAtDepth(src, elStart, 1)
 		if !valid {
 			return false
 		}
@@ -310,7 +310,7 @@ func ScanArraySpans(src []byte, dst []Span) (count int, overflow bool, ok bool) 
 	}
 	for {
 		elStart := pos
-		elEnd, valid := skipJSONValue(src, elStart)
+		elEnd, valid := skipJSONValueAtDepth(src, elStart, 1)
 		if !valid {
 			return 0, false, false
 		}
@@ -370,7 +370,7 @@ func ParseTopLevelObjectBuf(src []byte, backing []TopLevelField) (TopLevelObject
 			return TopLevelObject{}, false
 		}
 		valStart := skipJSONSpace(src, pos+1)
-		valEnd, ok := skipJSONValue(src, valStart)
+		valEnd, ok := skipJSONValueAtDepth(src, valStart, 1)
 		if !ok {
 			return TopLevelObject{}, false
 		}
@@ -515,7 +515,7 @@ func ScanArraySpansBuf(src []byte, backing []Span) ([]Span, bool) {
 	}
 	for {
 		elStart := pos
-		elEnd, ok := skipJSONValue(src, elStart)
+		elEnd, ok := skipJSONValueAtDepth(src, elStart, 1)
 		if !ok {
 			return nil, false
 		}
@@ -1326,6 +1326,10 @@ func skipJSONNumber(b []byte, pos int) (int, bool) {
 }
 
 func skipJSONValue(b []byte, pos int) (int, bool) {
+	return skipJSONValueAtDepth(b, pos, 0)
+}
+
+func skipJSONValueAtDepth(b []byte, pos, baseDepth int) (int, bool) {
 	n := len(b)
 	if pos >= n {
 		return 0, false
@@ -1365,6 +1369,9 @@ func skipJSONValue(b []byte, pos int) (int, bool) {
 		}
 		switch b[pos] {
 		case '{':
+			if baseDepth+depth >= maxJSONDepth {
+				return 0, false
+			}
 			pos = skipJSONSpace(b, pos+1)
 			if pos >= n {
 				return 0, false
@@ -1372,9 +1379,6 @@ func skipJSONValue(b []byte, pos int) (int, bool) {
 			if b[pos] == '}' {
 				pos++
 			} else {
-				if depth >= maxJSONDepth {
-					return 0, false
-				}
 				word := depth >> 6
 				if word >= len(stack) {
 					grown := make([]uint64, len(stack)*2)
@@ -1397,6 +1401,9 @@ func skipJSONValue(b []byte, pos int) (int, bool) {
 				continue
 			}
 		case '[':
+			if baseDepth+depth >= maxJSONDepth {
+				return 0, false
+			}
 			pos = skipJSONSpace(b, pos+1)
 			if pos >= n {
 				return 0, false
@@ -1404,9 +1411,6 @@ func skipJSONValue(b []byte, pos int) (int, bool) {
 			if b[pos] == ']' {
 				pos++
 			} else {
-				if depth >= maxJSONDepth {
-					return 0, false
-				}
 				word := depth >> 6
 				if word >= len(stack) {
 					grown := make([]uint64, len(stack)*2)
