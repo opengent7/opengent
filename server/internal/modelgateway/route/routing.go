@@ -18,6 +18,7 @@ const (
 	longestRateRest = 30 * time.Minute
 	rateForget      = 30 * time.Minute
 	authRest        = 30 * time.Minute
+	restrictedRest  = 2 * time.Hour
 	longestWait     = time.Hour
 	longestQuotaCap = 7 * 24 * time.Hour
 )
@@ -77,6 +78,13 @@ func (s *State) storeRestLocked(now time.Time, key string, r Rest) Rest {
 	}
 	s.rests.m[key] = r
 	return r
+}
+
+func (s *State) failedWithRestricted(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration, modelScoped, restricted bool) Rest {
+	if restricted {
+		return s.RestUntil(c, class, s.now().Add(restrictedRest), "restricted")
+	}
+	return s.failedWithScope(c, class, status, retryAfter, modelScoped)
 }
 
 func (s *State) failedWithScope(c Candidate, class modelgateway.ErrorClass, status int, retryAfter time.Duration, modelScoped bool) Rest {

@@ -9,9 +9,11 @@ import (
 
 const PluginKey = "sub2api"
 
-const Version = "1.2.2"
+const Version = "1.3.0"
 
-const BackendVersion = "0.2.16"
+const BackendVersion = "0.2.33"
+
+var BackendVersions = []string{BackendVersion, "0.2.16"}
 
 var CapabilityTiers = map[string]modelgateway.ManagementTier{
 	modelgateway.CapabilityQuotaRead:      modelgateway.TierInference,
@@ -25,8 +27,8 @@ var CapabilityTiers = map[string]modelgateway.ManagementTier{
 
 func Backend() connector.Backend {
 	return connector.Backend{
-		PluginKey: PluginKey, Version: Version, BackendVersions: []string{BackendVersion},
-		Protocols:        []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses},
+		PluginKey: PluginKey, Version: Version, BackendVersions: BackendVersions,
+		Protocols:        []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini},
 		AuthHeader:       native.HeaderAuthorization,
 		CompatibilityRef: "compatibility/sub2api.json",
 		Capabilities: []string{

@@ -3,7 +3,9 @@ package newapi_test
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,7 +62,7 @@ var napiContract = conntest.Contract{
 	TranslatedOutput: 9,
 	ExpectTraceID:    newapitest.RequestID,
 	CancelStallProto: wire.Chat,
-	HealthProtos:     []wire.Protocol{wire.Chat, wire.Anthropic},
+	HealthProtos:     []wire.Protocol{wire.Chat, wire.Anthropic, wire.Gemini},
 	ProtocolCases: []conntest.ProtocolCase{
 		{Proto: wire.Anthropic, Stream: true, End: "message_stop", Usage: meter.Usage{Input: 31, Output: 9, CacheRead: 4, CacheWrite: 2, ResponseID: "msg_NAPIFAKE"}},
 		{Proto: wire.Anthropic, Stream: false, End: `"end_turn"`, Usage: meter.Usage{Input: 13, Output: 5, ResponseID: "msg_NAPIFAKE"}},
@@ -68,6 +70,8 @@ var napiContract = conntest.Contract{
 		{Proto: wire.Chat, Stream: false, End: `"stop"`, Usage: meter.Usage{Input: 11, Output: 3, ResponseID: "chatcmpl-NAPIFAKE"}},
 		{Proto: wire.Responses, Stream: true, End: "response.completed", Usage: meter.Usage{Input: 33, Output: 6, CacheRead: 8, ResponseID: "resp_NAPIFAKE"}},
 		{Proto: wire.Responses, Stream: false, End: `"completed"`, Usage: meter.Usage{Input: 12, Output: 4, ResponseID: "resp_NAPIFAKE"}},
+		{Proto: wire.Gemini, Stream: true, End: `"finishReason":"STOP"`, Usage: meter.Usage{Input: 20, Output: 8, CacheRead: 5, ResponseID: "resp_NAPIFAKE"}},
+		{Proto: wire.Gemini, Stream: false, End: `"STOP"`, Usage: meter.Usage{Input: 14, Output: 6, ResponseID: "resp_NAPIFAKE"}},
 	},
 }
 
@@ -118,7 +122,7 @@ func TestCallErrors(t *testing.T) {
 func ptr[T any](v T) *T { return &v }
 
 func TestCallStreamCut(t *testing.T) {
-	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses} {
+	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini} {
 		fake, h := newEnv(t)
 		fake.Fail(backendModel, newapitest.Failure{DropAfterFirstEvent: true})
 		_, res, err := h.Env.Call(context.Background(), t, proto, proto, true, inferenceKey)
@@ -134,5 +138,64 @@ func TestCallStreamCut(t *testing.T) {
 			t.Fatalf("%s cut: %+v %v", proto, res, err)
 		}
 		h.Env.AssertNoLeak(t, res, err)
+	}
+}
+
+func TestUpgradeVersionAndNegativeUsageClamping(t *testing.T) {
+	ctx := context.Background()
+	conn := newapi.New(connector.Options{})
+	for _, ver := range []string{newapi.BackendVersion, "v1.0.0-rc.44"} {
+		fake := newapitest.New(t, newapitest.Options{Tokens: []string{inferenceKey}, Version: ver})
+		base, _ := url.Parse(fake.URL)
+		q, err := conn.ReadQuota(ctx, modelgateway.ManagementTarget{
+			BaseURL: base, Tier: modelgateway.TierInference, Credential: modelgateway.Credential{Value: inferenceKey},
+		})
+		if err != nil || q.BackendVersion != ver || len(q.Warnings) != 0 {
+			t.Fatalf("version %s: q=%+v err=%v", ver, q, err)
+		}
+	}
+
+	now := time.Now().UTC().Truncate(time.Hour)
+	fake := newapitest.New(t, newapitest.Options{
+		Version: newapi.BackendVersion,
+		Users:   map[int]newapitest.User{42: {Username: "og-clamp", Role: 1, Group: "default"}},
+		PATs:    map[string]newapitest.PAT{"nap_CLAMP": {UserID: 42, Scopes: []string{"profile:read", "usage:read"}}},
+		QuotaData: []newapitest.QuotaRow{
+			{UserID: 42, Model: "gemini-2.5-pro", CreatedAt: now.Unix(), Count: -3, Quota: -500, TokenUsed: -999},
+			{UserID: 42, Model: "gemini-2.5-pro", CreatedAt: now.Unix(), Count: 2, Quota: 100, TokenUsed: 50},
+		},
+	})
+	base, _ := url.Parse(fake.URL)
+	u, err := conn.ReadUsage(ctx, modelgateway.ManagementTarget{
+		BaseURL: base, Tier: modelgateway.TierSelf, Credential: modelgateway.Credential{Value: "nap_CLAMP"},
+	}, modelgateway.UsageRange{From: now.Add(-time.Hour), To: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatalf("ReadUsage: %v", err)
+	}
+	if len(u.Totals) != 1 || u.Totals[0].Requests != 2 || u.Totals[0].TotalTokens != 50 ||
+		len(u.Totals[0].Costs) != 1 || u.Totals[0].Costs[0].Amount != "100" {
+		t.Fatalf("negative rows were not clamped: %+v", u.Totals)
+	}
+
+	satFake := newapitest.New(t, newapitest.Options{
+		Version: newapi.BackendVersion,
+		Users:   map[int]newapitest.User{42: {Username: "og-sat", Role: 1, Group: "default"}},
+		PATs:    map[string]newapitest.PAT{"nap_SAT": {UserID: 42, Scopes: []string{"profile:read", "usage:read"}}},
+		QuotaData: []newapitest.QuotaRow{
+			{UserID: 42, Model: "gemini-2.5-pro", CreatedAt: now.Unix(), Count: math.MaxInt64 - 1, Quota: math.MaxInt64 - 1, TokenUsed: math.MaxInt64 - 1},
+			{UserID: 42, Model: "gemini-2.5-pro", CreatedAt: now.Unix(), Count: 100, Quota: 100, TokenUsed: 100},
+		},
+	})
+	satBase, _ := url.Parse(satFake.URL)
+	satU, err := conn.ReadUsage(ctx, modelgateway.ManagementTarget{
+		BaseURL: satBase, Tier: modelgateway.TierSelf, Credential: modelgateway.Credential{Value: "nap_SAT"},
+	}, modelgateway.UsageRange{From: now.Add(-time.Hour), To: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatalf("ReadUsage saturation: %v", err)
+	}
+	wantMax := strconv.FormatInt(math.MaxInt64, 10)
+	if len(satU.Totals) != 1 || satU.Totals[0].Requests != math.MaxInt64 || satU.Totals[0].TotalTokens != math.MaxInt64 ||
+		len(satU.Totals[0].Costs) != 1 || satU.Totals[0].Costs[0].Amount != wantMax {
+		t.Fatalf("large multi-row sum did not saturate: %+v", satU.Totals)
 	}
 }

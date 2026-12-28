@@ -172,7 +172,7 @@ func TestModelGatewayPluginCatalog(t *testing.T) {
 	compat := cpa["compatibility"].(map[string]any)
 	if cpa["id"] != cpaPlugin || cpa["status"] != "disabled" || cpa["available"] != false || cpa["unavailable_reason"] != "tenant_disabled" ||
 		!strings.HasPrefix(manifest["sha256"].(string), "sha256:") || manifest["plugin_kind"] != "external_connector" ||
-		compat["locked_versions"].([]any)[0].(map[string]any)["version"] != "v8.0.36" || len(compat["known_issues"].([]any)) == 0 {
+		compat["locked_versions"].([]any)[0].(map[string]any)["version"] != "v8.1.40" || len(compat["known_issues"].([]any)) == 0 {
 		t.Fatalf("cliproxyapi %v", cpa)
 	}
 	for _, it := range cpa["capabilities"].([]any) {

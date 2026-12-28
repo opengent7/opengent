@@ -6,6 +6,11 @@
   },
   "locked_versions": [
     {
+      "version": "v1.83.14",
+      "commit": "3d2b8fed3281",
+      "image": "ghcr.io/berriai/litellm:main-v1.83.14-stable@sha256:c81eb79cd4333c6cfe374c0ec929110fd23f0ee5f7fd198855a6fbddc77b83ba"
+    },
+    {
       "version": "v1.72.2",
       "commit": "3a8c4dabd91a",
       "image": "ghcr.io/berriai/litellm:main-v1.72.2-stable@sha256:992dbd54da68cf911a3eb57dc7d6567dc2a0972f41712aeb08b27bdd89b63f26"
@@ -28,5 +33,5 @@
       "summary": "LiteLLM Proxy routes across configured model deployments per request; OpenGent records no stateful Responses continuation bindings for this plugin, so continuing a reply gets CONTINUATION_EXPIRED and clients send the full input."
     }
   ],
-  "verified_at": "2026-12-07"
+  "verified_at": "2026-12-28"
 }

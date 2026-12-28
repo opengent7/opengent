@@ -256,7 +256,8 @@ func applyRequestHeadersCore(h http.Header, accessToken, accountID string, hasBo
 	if strings.TrimSpace(accountID) != "" {
 		h.Set("chatgpt-account-id", strings.TrimSpace(accountID))
 	}
-	h.Set("OpenAI-Beta", "responses=experimental")
+	// external: Official Codex CLI never sends OpenAI-Beta over HTTP (only on WebSocket handshake; Magpie 6c3d34064).
+	h.Del("OpenAI-Beta")
 
 	inVer := ""
 	if incoming != nil {
@@ -375,7 +376,7 @@ func RewriteResponsesBodyWithMeta(body []byte, modelOverride string) ([]byte, Re
 		}}
 	}
 	input, _ := m["input"].([]any)
-	input = rewriteCodexInput(input)
+	input = rewriteCodexInput(input, codexOwnBody(m))
 	own, _ := m["instructions"].(string)
 	if k, _ := m["prompt_cache_key"].(string); k == "" {
 		if k = conversationKey(own, input); k != "" {
@@ -523,7 +524,16 @@ func BoundCallID(id string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func rewriteCodexInput(input []any) []any {
+func codexOwnBody(m map[string]any) bool {
+	meta, _ := m["client_metadata"].(map[string]any)
+	if len(meta) == 0 {
+		return false
+	}
+	v, _ := meta["x-codex-installation-id"].(string)
+	return strings.TrimSpace(v) != ""
+}
+
+func rewriteCodexInput(input []any, keepIDs bool) []any {
 	calls := map[string]string{}
 	for _, item := range input {
 		it, _ := item.(map[string]any)
@@ -560,9 +570,19 @@ func rewriteCodexInput(input []any) []any {
 			out = append(out, it)
 			continue
 		}
-		delete(it, "id")
-		if t := it["type"]; t == nil || t == "message" || t == "reasoning" {
-			delete(it, "status")
+		if keepIDs {
+			// external: A reasoning item keeps its id only alongside encrypted_content so backend never 404s (Magpie 6c3d34064).
+			if it["type"] == "reasoning" {
+				enc, _ := it["encrypted_content"].(string)
+				if strings.TrimSpace(enc) == "" {
+					delete(it, "id")
+				}
+			}
+		} else {
+			delete(it, "id")
+			if t := it["type"]; t == nil || t == "message" || t == "reasoning" {
+				delete(it, "status")
+			}
 		}
 		switch t, _ := it["type"].(string); t {
 		case "function_call_output", "custom_tool_call_output", "local_shell_call_output":
@@ -1112,7 +1132,7 @@ func ParseRateLimitHeaders(h http.Header, now time.Time) ([]domain.SubscriptionQ
 			continue
 		}
 		mins, err := strconv.ParseInt(strings.TrimSpace(h.Get(pre+"window-minutes")), 10, 64)
-		if err != nil || mins <= 0 {
+		if err != nil || mins <= 0 || mins > 366*24*60 {
 			continue
 		}
 		secs := mins * 60
@@ -1124,9 +1144,14 @@ func ParseRateLimitHeaders(h http.Header, now time.Time) ([]domain.SubscriptionQ
 		if creditsActive != nil {
 			w.HasCredits = *creditsActive
 		}
-		if at, err := strconv.ParseInt(strings.TrimSpace(h.Get(pre+"reset-at")), 10, 64); err == nil && at > 0 {
+		const (
+			minValidResetUnix  = int64(946684800)
+			maxValidResetUnix  = int64(4102444800)
+			maxValidResetAfter = int64(366 * 86400)
+		)
+		if at, err := strconv.ParseInt(strings.TrimSpace(h.Get(pre+"reset-at")), 10, 64); err == nil && at >= minValidResetUnix && at <= maxValidResetUnix {
 			w.ResetsAt = time.Unix(at, 0).UTC().Format(time.RFC3339)
-		} else if after, err := strconv.ParseInt(strings.TrimSpace(h.Get(pre+"reset-after-seconds")), 10, 64); err == nil && after > 0 {
+		} else if after, err := strconv.ParseInt(strings.TrimSpace(h.Get(pre+"reset-after-seconds")), 10, 64); err == nil && after > 0 && after <= maxValidResetAfter {
 			w.ResetsAt = now.UTC().Add(time.Duration(after) * time.Second).Format(time.RFC3339)
 		}
 		windows = append(windows, w)

@@ -9,14 +9,16 @@ import (
 
 const PluginKey = "cliproxyapi"
 
-const Version = "1.3.2"
+const Version = "1.4.0"
 
-const BackendVersion = "v8.0.36"
+const BackendVersion = "v8.1.40"
+
+var BackendVersions = []string{BackendVersion, "v8.0.36"}
 
 func Backend() connector.Backend {
 	return connector.Backend{
-		PluginKey: PluginKey, Version: Version, BackendVersions: []string{BackendVersion},
-		Protocols:        []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic},
+		PluginKey: PluginKey, Version: Version, BackendVersions: BackendVersions,
+		Protocols:        []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini},
 		AuthHeader:       native.HeaderAuthorization,
 		CompatibilityRef: "compatibility/cliproxyapi.json",
 		Capabilities: []string{

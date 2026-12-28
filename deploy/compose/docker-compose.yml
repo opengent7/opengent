@@ -136,7 +136,7 @@ services:
 
   sub2api:
     profiles: [sub2api]
-    image: weishaw/sub2api:0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c
+    image: weishaw/sub2api:0.2.33@sha256:0392930b475559b335a61447f6bdfccbf802c30daa506393a7e9ec8ae3db9569
     depends_on:
       sub2api-db-init:
         condition: service_completed_successfully

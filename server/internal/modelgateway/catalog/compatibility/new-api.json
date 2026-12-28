@@ -6,6 +6,11 @@
   },
   "locked_versions": [
     {
+      "version": "v1.0.0-rc.53",
+      "commit": "014325359117",
+      "image": "calciumion/new-api:v1.0.0-rc.53@sha256:23e75ce025da34f2cbb9e5f232fb5ee8db511e01d9ccc600771cf9e2e53cec3f"
+    },
+    {
       "version": "v1.0.0-rc.44",
       "commit": "633b4c5b190d",
       "image": "calciumion/new-api:v1.0.0-rc.44@sha256:67bf271602177ff31bbb4b34f20d5f33003d3108514bd23412cff66498c05a84"
@@ -37,5 +42,5 @@
       "summary": "New API passes store and previous_response_id through on OpenAI channels but picks the channel per request: with several channels for a model a continuation can reach another channel (channel affinity only by prompt_cache_key, 1 hour, in memory; a disabled channel is replaced). OpenGent records no continuation bindings for this plugin: continuing a reply gets CONTINUATION_EXPIRED; clients send the full input."
     }
   ],
-  "verified_at": "2026-10-25"
+  "verified_at": "2026-12-28"
 }

@@ -23,17 +23,28 @@ var requestBodies = map[wire.Protocol]string{
 	wire.Anthropic: `{"model":"slug","max_tokens":64,"system":"SECRET_SYSTEM","messages":[{"role":"user","content":"SECRET_PROMPT"}]}`,
 	wire.Chat:      `{"model":"slug","messages":[{"role":"system","content":"SECRET_SYSTEM"},{"role":"user","content":"SECRET_PROMPT"}]}`,
 	wire.Responses: `{"model":"slug","instructions":"SECRET_SYSTEM","input":"SECRET_PROMPT"}`,
+	wire.Gemini:    `{"systemInstruction":{"parts":[{"text":"SECRET_SYSTEM"}]},"contents":[{"role":"user","parts":[{"text":"SECRET_PROMPT"}]}]}`,
 }
 
 func RequestBody(proto wire.Protocol, stream bool) []byte {
 	b := requestBodies[proto]
-	if stream {
+	if stream && proto != wire.Gemini {
 		b = strings.Replace(b, `{"model":"slug"`, `{"model":"slug","stream":true`, 1)
 	}
 	return []byte(b)
 }
 
 func ProtocolPath(p wire.Protocol) string {
+	return ProtocolPathFor(p, false)
+}
+
+func ProtocolPathFor(p wire.Protocol, stream bool) string {
+	if p == wire.Gemini {
+		if stream {
+			return "v1beta/models/slug:streamGenerateContent"
+		}
+		return "v1beta/models/slug:generateContent"
+	}
 	return map[wire.Protocol]string{wire.Anthropic: "v1/messages", wire.Chat: "v1/chat/completions", wire.Responses: "v1/responses"}[p]
 }
 
@@ -64,9 +75,17 @@ func (e *Env) Call(ctx context.Context, t *testing.T, client, upstream wire.Prot
 	if err != nil {
 		t.Fatal(err)
 	}
+	query := ""
+	if client == wire.Gemini {
+		meta.Model = "slug"
+		meta.Stream = stream
+		if stream {
+			query = "alt=sse"
+		}
+	}
 	w := httptest.NewRecorder()
 	res, err := e.Conn.Call(ctx, modelgateway.CallRequest{
-		Upstream: e.Upstream(upstream, key), Protocol: client, Path: ProtocolPath(client),
+		Upstream: e.Upstream(upstream, key), Protocol: client, Path: ProtocolPathFor(client, stream), Query: query,
 		Header: http.Header{
 			"X-Api-Key": {"og-ph-placeholder"}, "Authorization": {"Bearer og-ph-placeholder"}, "Cookie": {"SECRET_COOKIE"},
 		},
@@ -143,7 +162,17 @@ func (c Contract) RunCallProtocols(t *testing.T) {
 				t.Fatalf("requests %+v", reqs)
 			}
 			r := reqs[0]
-			if r.Path != "/"+ProtocolPath(tc.Proto) || r.Query != "" || r.Authorization != "Bearer "+c.InferenceKey || r.XAPIKey != "" ||
+			wantPath := "/" + ProtocolPath(tc.Proto)
+			wantQuery := ""
+			if tc.Proto == wire.Gemini {
+				action := "generateContent"
+				if tc.Stream {
+					action = "streamGenerateContent"
+					wantQuery = "alt=sse"
+				}
+				wantPath = "/v1beta/models/" + c.BackendModel + ":" + action
+			}
+			if r.Path != wantPath || r.Query != wantQuery || r.Authorization != "Bearer "+c.InferenceKey || r.XAPIKey != "" ||
 				r.Model != c.BackendModel || r.Stream != tc.Stream || r.RequestID != "lrq_FAKE" || r.AttemptID != "lat_FAKE" ||
 				!strings.HasPrefix(r.UserAgent, "opengent-model-gateway-connector/"+c.PluginKey+"/") {
 				t.Fatalf("backend saw %+v", r)
@@ -242,8 +271,8 @@ func (c Contract) RunCancelAndDeadline(t *testing.T) {
 func (c Contract) RunUnsupported(t *testing.T) {
 	h := c.New(t)
 	w := httptest.NewRecorder()
-	up := h.Env.Upstream("gemini", c.InferenceKey)
-	_, err := h.Env.Conn.Call(context.Background(), modelgateway.CallRequest{Upstream: up, Protocol: "gemini", Path: "v1beta/models/x", Body: []byte(`{}`)}, w)
+	up := h.Env.Upstream("unknown_protocol", c.InferenceKey)
+	_, err := h.Env.Conn.Call(context.Background(), modelgateway.CallRequest{Upstream: up, Protocol: "unknown_protocol", Path: "v1/unknown", Body: []byte(`{}`)}, w)
 	if !errors.Is(err, modelgateway.ErrUnsupported) || len(h.Requests()) != 0 {
 		t.Fatalf("unsupported protocol: %v, %d requests", err, len(h.Requests()))
 	}
@@ -272,8 +301,12 @@ func (c Contract) RunHealthAndValidate(t *testing.T) {
 			t.Fatalf("%s health %+v %v", proto, hl, err)
 		}
 	}
-	for _, r := range h.Requests() {
-		if r.Method != http.MethodGet || r.Path != "/v1/models" || r.Authorization != "Bearer "+c.InferenceKey || r.XAPIKey != "" {
+	for i, r := range h.Requests() {
+		wantPath := "/v1/models"
+		if i > 0 && i-1 < len(protos) && protos[i-1] == wire.Gemini {
+			wantPath = "/v1beta/models"
+		}
+		if r.Method != http.MethodGet || r.Path != wantPath || r.Authorization != "Bearer "+c.InferenceKey || r.XAPIKey != "" {
 			t.Fatalf("probe %+v", r)
 		}
 		if c.CheckProbeRequest != nil {
@@ -298,12 +331,18 @@ func AssertErrorCall(t *testing.T, h Harness, proto wire.Protocol, key, model st
 	t.Helper()
 	b := RequestBody(proto, true)
 	meta, _ := meter.ReadRequestMeta(b)
+	query := ""
+	if proto == wire.Gemini {
+		meta.Model = "slug"
+		meta.Stream = true
+		query = "alt=sse"
+	}
 	up := h.Env.Upstream(proto, key)
 	if model != "" {
 		up.Model = model
 	}
 	w := httptest.NewRecorder()
-	res, err := h.Env.Conn.Call(context.Background(), modelgateway.CallRequest{Upstream: up, Protocol: proto, Path: ProtocolPath(proto), Body: b, Meta: meta}, w)
+	res, err := h.Env.Conn.Call(context.Background(), modelgateway.CallRequest{Upstream: up, Protocol: proto, Path: ProtocolPathFor(proto, true), Query: query, Body: b, Meta: meta}, w)
 	var me *modelgateway.Error
 	if !errors.As(err, &me) || me.Class != class || me.StatusCode != status || me.RetryAfter != retryAfter {
 		t.Fatalf("err %#v, want %s %d %s", err, class, status, retryAfter)

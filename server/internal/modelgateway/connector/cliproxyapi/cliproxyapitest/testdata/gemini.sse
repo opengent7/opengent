@@ -1,0 +1,4 @@
+data: {"responseId":"resp_CPAFAKE","modelVersion":"{{MODEL}}","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"SECRET_ANSWER_TEXT"}]}}]}
+
+data: {"responseId":"resp_CPAFAKE","modelVersion":"{{MODEL}}","candidates":[{"index":0,"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":25,"candidatesTokenCount":8,"cachedContentTokenCount":5,"totalTokenCount":33}}
+

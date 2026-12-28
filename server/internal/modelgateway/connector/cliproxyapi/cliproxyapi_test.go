@@ -57,6 +57,7 @@ var cpaContract = conntest.Contract{
 	BackendModel:     backendModel,
 	TranslatedInput:  31,
 	TranslatedOutput: 9,
+	HealthProtos:     []wire.Protocol{wire.Chat, wire.Gemini},
 	ProtocolCases: []conntest.ProtocolCase{
 		{Proto: wire.Anthropic, Stream: true, End: "message_stop", Usage: meter.Usage{Input: 31, Output: 9, CacheRead: 4, CacheWrite: 2, ResponseID: "msg_CPAFAKE"}},
 		{Proto: wire.Anthropic, Stream: false, End: `"end_turn"`, Usage: meter.Usage{Input: 13, Output: 5, ResponseID: "msg_CPAFAKE"}},
@@ -64,6 +65,8 @@ var cpaContract = conntest.Contract{
 		{Proto: wire.Chat, Stream: false, End: `"stop"`, Usage: meter.Usage{Input: 11, Output: 3, ResponseID: "chatcmpl-CPAFAKE"}},
 		{Proto: wire.Responses, Stream: true, End: "response.completed", Usage: meter.Usage{Input: 33, Output: 6, CacheRead: 8, ResponseID: "resp_CPAFAKE"}},
 		{Proto: wire.Responses, Stream: false, End: `"completed"`, Usage: meter.Usage{Input: 12, Output: 4, ResponseID: "resp_CPAFAKE"}},
+		{Proto: wire.Gemini, Stream: true, End: `"finishReason":"STOP"`, Usage: meter.Usage{Input: 20, Output: 8, CacheRead: 5, ResponseID: "resp_CPAFAKE"}},
+		{Proto: wire.Gemini, Stream: false, End: `"STOP"`, Usage: meter.Usage{Input: 14, Output: 6, ResponseID: "resp_CPAFAKE"}},
 	},
 }
 
@@ -108,7 +111,7 @@ func TestCallErrors(t *testing.T) {
 func ptr[T any](v T) *T { return &v }
 
 func TestCallStreamCut(t *testing.T) {
-	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses} {
+	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini} {
 		for _, f := range []cliproxyapitest.Failure{{CutAfterFirstEvent: true}, {DropAfterFirstEvent: true}} {
 			fake, h := newEnv(t)
 			fake.Fail(backendModel, f)
@@ -117,6 +120,21 @@ func TestCallStreamCut(t *testing.T) {
 				t.Fatalf("%s %+v: %+v %v", proto, f, res, err)
 			}
 			h.Env.AssertNoLeak(t, res, err)
+		}
+	}
+}
+
+func TestUpgradeVersionAcceptance(t *testing.T) {
+	ctx := context.Background()
+	conn := cliproxyapi.New(connector.Options{})
+	for _, ver := range []string{cliproxyapi.BackendVersion, "v8.0.36"} {
+		fake := cliproxyapitest.New(t, cliproxyapitest.Options{ManagementKey: managementKey, Version: ver})
+		base, _ := url.Parse(fake.URL)
+		accts, err := conn.ListAccounts(ctx, modelgateway.ManagementTarget{
+			BaseURL: base, Tier: modelgateway.TierDedicated, Credential: modelgateway.Credential{Value: managementKey},
+		})
+		if err != nil || accts.BackendVersion != ver || len(accts.Warnings) != 0 {
+			t.Fatalf("version %s: meta=%+v err=%v", ver, accts.ReportMeta, err)
 		}
 	}
 }

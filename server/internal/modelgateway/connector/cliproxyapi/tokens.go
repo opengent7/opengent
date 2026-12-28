@@ -62,7 +62,7 @@ func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgat
 	if err != nil {
 		return modelgateway.BackendTokenRef{}, err
 	}
-	if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
+	if err := connector.WriteAllowed(version, BackendVersions); err != nil {
 		return modelgateway.BackendTokenRef{}, err
 	}
 	want := strings.TrimSpace(current.Value)
@@ -104,7 +104,7 @@ func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgatew
 		if err != nil {
 			return ref, modelgateway.Credential{}, err
 		}
-		if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
+		if err := connector.WriteAllowed(version, BackendVersions); err != nil {
 			return ref, modelgateway.Credential{}, err
 		}
 		err = putAPIKeys(ctx, c, t, append(keys, key), etag)
@@ -127,7 +127,7 @@ func revokeToken(ctx context.Context, c *connector.ManagementClient, t modelgate
 		if err != nil {
 			return err
 		}
-		if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
+		if err := connector.WriteAllowed(version, BackendVersions); err != nil {
 			return err
 		}
 		kept := make([]string, 0, len(keys))

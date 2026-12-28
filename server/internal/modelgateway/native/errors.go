@@ -160,14 +160,16 @@ func classifyBodyError(status int, body []byte, retryHdr string, clk clock.Clock
 
 func classifyBodyErrorWithEcho(status int, body []byte, retryHdr string, clk clock.Clock, echo bool, credential string) *modelgateway.Error {
 	defer clear(body)
-	class, modelScoped, quotaExhausted, namedStatus := classifyError(status, body)
+	res := classifyError(status, body)
 	effStatus := status
-	if effStatus < http.StatusBadRequest && namedStatus >= http.StatusBadRequest {
-		effStatus = namedStatus
+	if effStatus < http.StatusBadRequest && res.namedStatus >= http.StatusBadRequest {
+		effStatus = res.namedStatus
 	}
-	e := modelgateway.NewError(class, effStatus, nil)
-	e.ModelScoped = modelScoped
-	e.QuotaExhausted = quotaExhausted
+	e := modelgateway.NewError(res.class, effStatus, nil)
+	e.ModelScoped = res.modelScoped
+	e.QuotaExhausted = res.quotaExhausted
+	e.NoRest = res.noRest
+	e.Restricted = res.restricted
 	e.RetryAfter = retryAfter(retryHdr, clk)
 	if echo {
 		e.Detail = ScrubErrorDetailWithSecrets(body, CredentialSecrets(credential)...)
@@ -175,8 +177,18 @@ func classifyBodyErrorWithEcho(status int, body []byte, retryHdr string, clk clo
 	return e
 }
 
+type classifiedError struct {
+	class          modelgateway.ErrorClass
+	modelScoped    bool
+	quotaExhausted bool
+	noRest         bool
+	restricted     bool
+	namedStatus    int
+}
+
 type decodedUpstreamError struct {
 	types       []string
+	errorType   string
 	message     string
 	namedStatus int
 }
@@ -212,16 +224,25 @@ func parseUpstreamError(body []byte) (decodedUpstreamError, bool) {
 		return out, strErr != ""
 	}
 	var inner struct {
-		Type    string `json:"type"`
-		Code    any    `json:"code"`
-		Status  any    `json:"status"`
-		Message string `json:"message"`
+		Type      string `json:"type"`
+		ErrorType string `json:"error_type"`
+		Code      any    `json:"code"`
+		Status    any    `json:"status"`
+		Message   string `json:"message"`
+		Metadata  struct {
+			ErrorType string `json:"error_type"`
+		} `json:"metadata"`
 	}
 	if json.Unmarshal(rawErr, &inner) != nil {
 		return decodedUpstreamError{}, false
 	}
 	if inner.Type != "" {
 		out.types = append(out.types, inner.Type)
+	}
+	if et := strings.ToLower(strings.TrimSpace(inner.ErrorType)); et != "" {
+		out.errorType = et
+	} else if et := strings.ToLower(strings.TrimSpace(inner.Metadata.ErrorType)); et != "" {
+		out.errorType = et
 	}
 	switch c := inner.Code.(type) {
 	case string:
@@ -255,86 +276,142 @@ func parseUpstreamError(body []byte) (decodedUpstreamError, bool) {
 	return out, true
 }
 
-func classifyError(status int, body []byte) (class modelgateway.ErrorClass, modelScoped, quotaExhausted bool, namedStatus int) {
+func classifyError(status int, body []byte) classifiedError {
 	parsed, hasErr := parseUpstreamError(body)
-	namedStatus = parsed.namedStatus
+	namedStatus := parsed.namedStatus
 	effStatus := status
 	if effStatus < http.StatusBadRequest && namedStatus >= http.StatusBadRequest {
 		effStatus = namedStatus
 	}
-	class = modelgateway.ClassifyStatus(effStatus)
+	class := modelgateway.ClassifyStatus(effStatus)
 	if class == "" {
 		class = modelgateway.ErrorUpstreamHTTP
 	}
+	quotaExhausted := false
 	if effStatus == http.StatusPaymentRequired {
 		class, quotaExhausted = modelgateway.ErrorRateLimited, true
 	}
 	if !hasErr {
-		return class, false, quotaExhausted, namedStatus
+		return classifiedError{class: class, quotaExhausted: quotaExhausted, namedStatus: namedStatus}
+	}
+
+	// external: OpenRouter reports coarse protocol error types and puts canonical reason in error.error_type (Magpie d582d073e).
+	switch parsed.errorType {
+	case "context_length_exceeded", "max_tokens_exceeded", "token_limit_exceeded", "string_too_long",
+		"invalid_request", "invalid_prompt", "not_found":
+		return classifiedError{class: modelgateway.ErrorBadRequest, namedStatus: http.StatusBadRequest}
+	case "authentication":
+		return classifiedError{class: modelgateway.ErrorAuth, namedStatus: http.StatusUnauthorized}
+	case "permission_denied":
+		return classifiedError{class: modelgateway.ErrorAuth, namedStatus: http.StatusForbidden}
+	case "payment_required":
+		return classifiedError{class: modelgateway.ErrorRateLimited, quotaExhausted: true, namedStatus: http.StatusPaymentRequired}
+	case "rate_limit_exceeded":
+		return classifiedError{class: modelgateway.ErrorRateLimited, modelScoped: isModelScopedMessage(parsed.message), namedStatus: http.StatusTooManyRequests}
+	case "provider_overloaded":
+		return classifiedError{class: modelgateway.ErrorUpstreamHTTP, modelScoped: isModelScopedMessage(parsed.message), namedStatus: http.StatusServiceUnavailable}
+	case "provider_unavailable":
+		return classifiedError{class: modelgateway.ErrorUpstreamHTTP, modelScoped: isModelScopedMessage(parsed.message), namedStatus: http.StatusBadGateway}
+	case "content_policy_violation", "refusal":
+		return classifiedError{class: modelgateway.ErrorUpstreamHTTP, noRest: true, namedStatus: effStatus}
 	}
 
 	for _, t := range parsed.types {
 		switch strings.ToLower(strings.TrimSpace(t)) {
-		case "authentication_error", "permission_error", "invalid_api_key", "invalid_authentication", "unauthorized", "account_deactivated", "account_suspended":
-			return modelgateway.ErrorAuth, false, false, namedStatus
-		case "insufficient_quota", "quota_exceeded", "billing_error", "insufficient_balance":
-			return modelgateway.ErrorRateLimited, isModelScopedMessage(parsed.message), true, namedStatus
-		case "rate_limit_error", "rate_limit_exceeded", "resource_exhausted", "1302", "1308", "1310":
-			return modelgateway.ErrorRateLimited, isModelScopedMessage(parsed.message), isQuotaExhaustedMessage(parsed.message), namedStatus
-		case "model_rate_limit":
-			return modelgateway.ErrorRateLimited, true, false, namedStatus
-		case "model_quota_exceeded":
-			return modelgateway.ErrorRateLimited, true, true, namedStatus
-		case "model_overloaded", "model_unavailable", "no_available_channel":
-			return modelgateway.ErrorUpstreamHTTP, true, false, namedStatus
-		case "overloaded_error", "server_error", "api_error", "service_unavailable", "unavailable", "100041":
-			if class == modelgateway.ErrorBadRequest || effStatus < http.StatusBadRequest {
-				return modelgateway.ErrorUpstreamHTTP, isModelScopedMessage(parsed.message), false, namedStatus
+		case "account_inactive":
+			if !isQuotaExhaustedMessage(parsed.message) && !containsAny(strings.ToLower(parsed.message), "rate limit", "billing") {
+				return classifiedError{class: modelgateway.ErrorAuth, restricted: true, namedStatus: namedStatus}
 			}
-			return class, isModelScopedMessage(parsed.message), false, namedStatus
+		case "authentication_error", "permission_error", "invalid_api_key", "api_key_invalid", "invalid_authentication", "unauthorized", "account_deactivated", "account_suspended":
+			return classifiedError{class: modelgateway.ErrorAuth, namedStatus: namedStatus}
+		case "insufficient_quota", "quota_exceeded", "billing_error", "insufficient_balance":
+			return classifiedError{class: modelgateway.ErrorRateLimited, modelScoped: isModelScopedMessage(parsed.message), quotaExhausted: true, namedStatus: namedStatus}
+		case "rate_limit_error", "rate_limit_exceeded", "resource_exhausted", "1302", "1308", "1310":
+			return classifiedError{class: modelgateway.ErrorRateLimited, modelScoped: isModelScopedMessage(parsed.message), quotaExhausted: isQuotaExhaustedMessage(parsed.message), namedStatus: namedStatus}
+		case "model_rate_limit":
+			return classifiedError{class: modelgateway.ErrorRateLimited, modelScoped: true, namedStatus: namedStatus}
+		case "model_quota_exceeded":
+			return classifiedError{class: modelgateway.ErrorRateLimited, modelScoped: true, quotaExhausted: true, namedStatus: namedStatus}
+		case "model_overloaded", "model_unavailable", "no_available_channel":
+			return classifiedError{class: modelgateway.ErrorUpstreamHTTP, modelScoped: true, namedStatus: namedStatus}
+		case "overloaded_error", "server_error", "api_error", "service_unavailable", "unavailable", "100041":
+			if isQuotaExhaustedMessage(parsed.message) {
+				return classifiedError{class: modelgateway.ErrorRateLimited, modelScoped: isModelScopedMessage(parsed.message), quotaExhausted: true, namedStatus: namedStatus}
+			}
+			if class == modelgateway.ErrorBadRequest || effStatus < http.StatusBadRequest {
+				return classifiedError{class: modelgateway.ErrorUpstreamHTTP, modelScoped: isModelScopedMessage(parsed.message), namedStatus: namedStatus}
+			}
+			return classifiedError{class: class, modelScoped: isModelScopedMessage(parsed.message), namedStatus: namedStatus}
 		}
 	}
 
-	msg := strings.ToLower(parsed.message)
+	msg := strings.ToLower(strings.TrimSpace(parsed.message))
 	if msg == "" {
-		return class, false, quotaExhausted, namedStatus
+		return classifiedError{class: class, quotaExhausted: quotaExhausted, namedStatus: namedStatus}
 	}
-	modelScoped = isModelScopedMessage(msg)
+	modelScoped := isModelScopedMessage(msg)
+
+	if effStatus == http.StatusForbidden && isInactiveAccountMessage(msg) {
+		return classifiedError{class: modelgateway.ErrorAuth, restricted: true, namedStatus: namedStatus}
+	}
+	if isBedrockDataRetentionRefusal(effStatus, msg) {
+		return classifiedError{class: modelgateway.ErrorUpstreamHTTP, modelScoped: true, noRest: true, namedStatus: namedStatus}
+	}
 
 	switch {
 	case containsAny(msg,
 		"account suspended", "account has been suspended", "account deactivated",
 		"account disabled", "account restricted", "organization has been disabled",
-		"invalid api key", "incorrect api key", "authentication failed",
+		"invalid api key", "incorrect api key", "api key not valid", "api_key_invalid",
+		"api key expired", "api key has expired", "authentication failed",
 		"token_revoked", "invalidated oauth token", "refresh_token_reused",
 	):
-		return modelgateway.ErrorAuth, false, false, namedStatus
+		return classifiedError{class: modelgateway.ErrorAuth, namedStatus: namedStatus}
 	case isConcurrentLimitMessage(msg):
-		return modelgateway.ErrorRateLimited, modelScoped, false, namedStatus
+		return classifiedError{class: modelgateway.ErrorRateLimited, modelScoped: modelScoped, namedStatus: namedStatus}
 	case isHighDemandMessage(msg) && !isQuotaExhaustedMessage(msg):
-		return modelgateway.ErrorUpstreamHTTP, modelScoped, false, namedStatus
+		return classifiedError{class: modelgateway.ErrorUpstreamHTTP, modelScoped: modelScoped, namedStatus: namedStatus}
 	case isQuotaExhaustedMessage(msg):
-		return modelgateway.ErrorRateLimited, modelScoped, true, namedStatus
+		return classifiedError{class: modelgateway.ErrorRateLimited, modelScoped: modelScoped, quotaExhausted: true, namedStatus: namedStatus}
 	case containsAny(msg,
 		"rate limit", "too many requests", "usage limit", "当前并发过高",
 	):
-		return modelgateway.ErrorRateLimited, modelScoped, false, namedStatus
+		return classifiedError{class: modelgateway.ErrorRateLimited, modelScoped: modelScoped, namedStatus: namedStatus}
 	case containsAny(msg,
 		"no available channel for model", "no available channels for model",
 		"model is currently overloaded", "model overloaded", "model is temporarily unavailable",
 		"当前分组上游负载已饱和", "无可用渠道",
 	):
-		return modelgateway.ErrorUpstreamHTTP, true, false, namedStatus
+		return classifiedError{class: modelgateway.ErrorUpstreamHTTP, modelScoped: true, namedStatus: namedStatus}
 	case containsAny(msg,
 		"overloaded", "temporarily unavailable", "service unavailable",
 		"bad gateway", "try again later", "upstream timed out",
 		"content safety", "safety screening",
 	):
 		if class == modelgateway.ErrorBadRequest || effStatus < http.StatusBadRequest {
-			return modelgateway.ErrorUpstreamHTTP, modelScoped, false, namedStatus
+			return classifiedError{class: modelgateway.ErrorUpstreamHTTP, modelScoped: modelScoped, namedStatus: namedStatus}
 		}
 	}
-	return class, modelScoped, quotaExhausted, namedStatus
+	return classifiedError{class: class, modelScoped: modelScoped, quotaExhausted: quotaExhausted, namedStatus: namedStatus}
+}
+
+func isInactiveAccountMessage(msg string) bool {
+	trimmed := strings.TrimRight(strings.TrimSpace(msg), ".!")
+	if trimmed != "account is not active" && trimmed != "account not active" {
+		return false
+	}
+	return !containsAny(msg, "credit", "quota", "billing", "rate")
+}
+
+func isBedrockDataRetentionRefusal(status int, msg string) bool {
+	if status != http.StatusForbidden && status != http.StatusBadRequest {
+		return false
+	}
+	return containsAny(msg,
+		"data retention",
+		"aws review",
+		"use case details have not been submitted",
+	)
 }
 
 func isConcurrentLimitMessage(msg string) bool {

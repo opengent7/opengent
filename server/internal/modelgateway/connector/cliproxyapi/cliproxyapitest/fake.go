@@ -212,7 +212,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/v8/management") || strings.HasPrefix(path, "/v0/management"):
 		s.management(w, r)
 		return
-	case !strings.HasPrefix(path, "/v1/"):
+	case !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/v1beta/"):
 		http.NotFound(w, r)
 		return
 	}
@@ -223,6 +223,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && path == "/v1/models":
 		s.models(w)
+	case r.Method == http.MethodGet && path == "/v1beta/models":
+		s.geminiModels(w)
 	case r.Method == http.MethodPost && conntest.ProtocolName(path) != "":
 		s.infer(w, r, path, rec.Model, rec.Stream)
 	default:
@@ -389,6 +391,19 @@ func (s *Server) models(w http.ResponseWriter) {
 	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }
 
+func (s *Server) geminiModels(w http.ResponseWriter) {
+	type model struct {
+		Name                       string   `json:"name"`
+		DisplayName                string   `json:"displayName"`
+		SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+	}
+	models := make([]model, 0, len(s.opt.Models))
+	for _, m := range s.opt.Models {
+		models = append(models, model{Name: "models/" + m, DisplayName: m, SupportedGenerationMethods: []string{"generateContent"}})
+	}
+	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{"models": models})
+}
+
 func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model string, stream bool) {
 	if len(s.opt.Models) > 0 && !slices.Contains(s.opt.Models, model) {
 		conntest.WriteJSON(w, http.StatusNotFound, `{"error":{"message":"unknown provider for model SECRET_MODEL","type":"invalid_request_error","code":"model_not_found"}}`)
@@ -408,4 +423,5 @@ var streamError = map[string]string{
 	"messages":  "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"SECRET_UPSTREAM_ERROR upstream stream closed before message_stop\"}}\n\n",
 	"chat":      "data: {\"error\":{\"message\":\"SECRET_UPSTREAM_ERROR stream closed\",\"type\":\"server_error\",\"code\":\"internal_server_error\"}}\n\n",
 	"responses": "event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"SECRET_UPSTREAM_ERROR stream closed\",\"sequence_number\":1}\n\n",
+	"gemini":    "data: {\"error\":{\"code\":500,\"status\":\"INTERNAL\",\"message\":\"SECRET_UPSTREAM_ERROR stream closed\"}}\n\n",
 }

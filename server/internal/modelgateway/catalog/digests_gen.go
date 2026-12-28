@@ -4,10 +4,10 @@ package catalog
 
 // builtDigests 是构建期计算的插件摘要（plugin_key → manifest 与兼容性记录的规范 JSON 的 SHA-256）。
 var builtDigests = map[string]string{
-	"cliproxyapi": "sha256:d55fd15b4add5012e003f290da28899ea3ba75b2e7a6891b2eaa8b66e547d8b5",
-	"litellm":     "sha256:b8a1e7f50ae9a70f9b506e5ea3febfced4eb8cb19778040de17fbaf34f7b74d8",
-	"new-api":     "sha256:ff717dfe9d54a3b15c007681a47f777f48a2b3e90daa05eb767ce8719a58720e",
-	"opengent":    "sha256:3f4348d4582a8ae1027f9ca43940e1cfda6eedcb0b475647ce41191929d3acb5",
+	"cliproxyapi": "sha256:8fa737ba43f0d272933bd5e97286d798acf21c8c797807cb154be5f4279a4dc5",
+	"litellm":     "sha256:735fc4b3a4d235880d07c08429ed74063d9fac83f7e437a59a2256c059d616cc",
+	"new-api":     "sha256:1bfc3c5f951bda868ae58fa42294af11f12517632f53fc794eb5c7cbb7c11fe5",
+	"opengent":    "sha256:ab25fc3ecb2d2cca874c146bb5a949780d9ddd21d964532dd32565612f736392",
 	"replay":      "sha256:57b64de0fbc32f9e62a870c3518c7fb9122b79a37a7b655195e202ef3ec657b2",
-	"sub2api":     "sha256:854ec2904bda3f2f2167a611d1a359a3313158c14fe7a074ac7647be56d86411",
+	"sub2api":     "sha256:19fcb3ffa909c92e8bad6da14f3c8bd6cedbc995763c07be47cbacd2fc4960ae",
 }

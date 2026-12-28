@@ -29,7 +29,7 @@ var (
 	npmScopeWildRE = regexp.MustCompile(`^@[a-z0-9][a-z0-9._-]*/\*$`)
 	ghSpecRE       = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(#[A-Za-z0-9._/-]+)?$`)
 	ghOwnerWildRE  = regexp.MustCompile(`^github:[A-Za-z0-9_.-]+/\*$`)
-	optKeyRE       = regexp.MustCompile(`^[a-z0-9_-]{1,40}$`)
+	optKeyRE       = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 )
 
 const (
@@ -445,19 +445,20 @@ type PluginOptionSchema struct {
 }
 
 type PluginDiscoveredModel struct {
-	ID        string   `json:"id"`
-	Name      string   `json:"name,omitempty"`
-	NPM       string   `json:"npm,omitempty"`
-	URL       string   `json:"url,omitempty"`
-	APIID     string   `json:"api_id,omitempty"`
-	Context   int64    `json:"context,omitempty"`
-	Input     int64    `json:"input,omitempty"`
-	Output    int64    `json:"output,omitempty"`
-	Reasoning bool     `json:"reasoning,omitempty"`
-	Image     bool     `json:"image,omitempty"`
-	Free      bool     `json:"free,omitempty"`
-	Variants  []string `json:"variants,omitempty"`
-	Protocols []string `json:"protocols,omitempty"`
+	ID         string   `json:"id"`
+	Name       string   `json:"name,omitempty"`
+	NPM        string   `json:"npm,omitempty"`
+	URL        string   `json:"url,omitempty"`
+	APIID      string   `json:"api_id,omitempty"`
+	Context    int64    `json:"context,omitempty"`
+	MaxContext int64    `json:"max_context,omitempty"`
+	Input      int64    `json:"input,omitempty"`
+	Output     int64    `json:"output,omitempty"`
+	Reasoning  bool     `json:"reasoning,omitempty"`
+	Image      bool     `json:"image,omitempty"`
+	Free       bool     `json:"free,omitempty"`
+	Variants   []string `json:"variants,omitempty"`
+	Protocols  []string `json:"protocols,omitempty"`
 }
 
 type PluginCapabilities struct {

@@ -80,28 +80,29 @@ type Tool struct {
 }
 
 type Request struct {
-	Model           string
-	System          string
-	Messages        []Message
-	Tools           []Tool
-	ToolChoice      string
-	MaxTokens       int
-	Temp            *float64
-	TopP            *float64
-	Stop            []string
-	Stream          bool
-	Effort          string
-	Thinking        bool
-	ThinkOff        bool
-	EffortRoundDown bool
-	Parallel        *bool
-	CacheKey        string
-	Include         []string
-	ClientMetadata  json.RawMessage
-	Text            json.RawMessage
-	Metadata        json.RawMessage
-	Format          *Format
-	Namespaced      map[string]nsTool
+	Model             string
+	System            string
+	Messages          []Message
+	Tools             []Tool
+	ToolChoice        string
+	MaxTokens         int
+	Temp              *float64
+	TopP              *float64
+	Stop              []string
+	Stream            bool
+	Effort            string
+	Thinking          bool
+	ThinkOff          bool
+	EffortRoundDown   bool
+	Parallel          *bool
+	CacheKey          string
+	Include           []string
+	ClientMetadata    json.RawMessage
+	Text              json.RawMessage
+	Metadata          json.RawMessage
+	Format            *Format
+	Namespaced        map[string]nsTool
+	GeminiServiceTier string
 }
 
 type nsTool struct {
@@ -143,10 +144,37 @@ type Usage struct {
 	CacheWrite   int
 	CacheWrite1h int
 	Reasoning    int
+	restart      bool
+}
+
+func clampTokenCount(n int) int {
+	if n < 0 {
+		return 0
+	}
+	if n > meter.MaxTokenCount {
+		return meter.MaxTokenCount
+	}
+	return n
+}
+
+func satAddToken(a, b int) int {
+	a, b = clampTokenCount(a), clampTokenCount(b)
+	if a > meter.MaxTokenCount-b {
+		return meter.MaxTokenCount
+	}
+	return a + b
+}
+
+func satSubToken(a, b int) int {
+	a, b = clampTokenCount(a), clampTokenCount(b)
+	if a <= b {
+		return 0
+	}
+	return a - b
 }
 
 func (u Usage) prompt() int {
-	return u.Input + u.CacheRead + u.CacheWrite
+	return satAddToken(satAddToken(u.Input, u.CacheRead), u.CacheWrite)
 }
 
 func fromMeterUsage(u meter.Usage) Usage {
@@ -161,6 +189,28 @@ func fromMeterUsage(u meter.Usage) Usage {
 }
 
 func (u *Usage) add(v Usage) {
+	if v.restart {
+		prevWrite := u.CacheWrite
+		prevWrite1h := u.CacheWrite1h
+		u.Input = max(v.Input, 0)
+		u.CacheRead = max(v.CacheRead, 0)
+		u.CacheWrite = max(v.CacheWrite, 0)
+		switch {
+		case v.CacheWrite1h > 0:
+			u.CacheWrite1h = v.CacheWrite1h
+		case v.CacheWrite > 0 && v.CacheWrite == prevWrite:
+			u.CacheWrite1h = prevWrite1h
+		default:
+			u.CacheWrite1h = 0
+		}
+		if v.Output > 0 {
+			u.Output = v.Output
+		}
+		if v.Reasoning > 0 {
+			u.Reasoning = v.Reasoning
+		}
+		return
+	}
 	if v.Input > 0 {
 		u.Input = v.Input
 	}

@@ -559,6 +559,135 @@ type chatDecoder struct {
 	thought      bool
 	thoughtClose string
 	past         bool
+	code         mdCode
+	activeJSON   chatJSONTracker
+	pendingTools map[int]*pendingChatTool
+	pendingOrder []int
+	pendingBytes int
+}
+
+const (
+	maxPendingChatToolIDBytes     = 512
+	maxPendingChatToolNameBytes   = 256
+	maxPendingChatToolBytes       = 64 << 10
+	maxPendingChatToolsTotalBytes = 256 << 10
+	maxPendingChatToolCount       = 64
+)
+
+type pendingChatTool struct {
+	idx  int
+	id   string
+	name string
+	args strings.Builder
+}
+
+type chatJSONTracker struct {
+	started bool
+	depth   int
+	inStr   bool
+	esc     bool
+}
+
+func (t *chatJSONTracker) reset() {
+	*t = chatJSONTracker{}
+}
+
+func (t *chatJSONTracker) feed(s string) {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if t.inStr {
+			if t.esc {
+				t.esc = false
+				continue
+			}
+			switch c {
+			case '\\':
+				t.esc = true
+			case '"':
+				t.inStr = false
+			}
+			continue
+		}
+		switch c {
+		case ' ', '\t', '\r', '\n':
+		case '"':
+			t.started = true
+			t.inStr = true
+		case '{', '[':
+			t.started = true
+			t.depth++
+		case '}', ']':
+			t.started = true
+			if t.depth > 0 {
+				t.depth--
+			}
+		default:
+			t.started = true
+		}
+	}
+}
+
+func (t *chatJSONTracker) incomplete() bool {
+	return !t.started || t.depth > 0 || t.inStr
+}
+
+type mdCode struct {
+	span    int
+	fence   int
+	fenceCh byte
+	mid     bool
+}
+
+func (m *mdCode) find(s, closeTag string, last bool) (at, hold int) {
+	i := 0
+	for i < len(s) {
+		if m.span == 0 && m.fence == 0 && strings.HasPrefix(s[i:], closeTag) {
+			return i, 0
+		}
+		if !last && m.span == 0 && m.fence == 0 && len(s)-i < len(closeTag) && strings.HasPrefix(closeTag, s[i:]) {
+			return -1, len(s) - i
+		}
+		c := s[i]
+		switch {
+		case c == '\n':
+			m.span, m.mid = 0, false
+			i++
+		case c == '`' || (c == '~' && !m.mid && m.span == 0):
+			k := i
+			for k < len(s) && s[k] == c {
+				k++
+			}
+			if !last && k == len(s) {
+				return -1, len(s) - i
+			}
+			n := k - i
+			switch {
+			case m.fence > 0:
+				if !m.mid && c == m.fenceCh && n >= m.fence {
+					m.fence, m.fenceCh = 0, 0
+				}
+				m.mid = true
+			case m.span > 0:
+				if c == '`' && n == m.span {
+					m.span = 0
+				}
+				m.mid = true
+			case !m.mid && n >= 3:
+				m.fence, m.fenceCh, m.mid = n, c, true
+			case c == '`':
+				m.span, m.mid = n, true
+			default:
+				m.mid = true
+			}
+			i = k
+		default:
+			if c != ' ' && c != '\t' && c != '\r' {
+				m.mid = true
+			}
+			i++
+		}
+	}
+	return -1, 0
 }
 
 const leadSpace = " \t\r\n"
@@ -586,30 +715,23 @@ func (d *chatDecoder) text(s string, emit func(Event)) {
 			emit(Event{Kind: KText, Text: s})
 			return
 		}
-		s, d.lead, d.thought, d.thoughtClose = strings.TrimPrefix(lead, open), "", true, thoughtTags[open]
+		s, d.lead, d.thought, d.thoughtClose, d.code = strings.TrimPrefix(lead, open), "", true, thoughtTags[open], mdCode{}
 	}
 	thoughtClose := d.thoughtClose
 	if d.thought {
 		s = d.lead + s
 		d.lead = ""
-		if i := strings.Index(s, thoughtClose); i >= 0 {
-			if i > 0 {
-				emit(Event{Kind: KThink, Text: s[:i]})
+		if at, hold := d.code.find(s, thoughtClose, false); at >= 0 {
+			if at > 0 {
+				emit(Event{Kind: KThink, Text: s[:at]})
 			}
-			d.thought, d.past = false, true
-			s = strings.TrimLeft(s[i+len(thoughtClose):], "\n")
+			d.thought, d.past, d.code = false, true, mdCode{}
+			s = strings.TrimLeft(s[at+len(thoughtClose):], "\n")
 		} else {
-			keep := 0
-			for n := min(len(thoughtClose)-1, len(s)); n > 0; n-- {
-				if strings.HasSuffix(s, thoughtClose[:n]) {
-					keep = n
-					break
-				}
-			}
-			if t := s[:len(s)-keep]; t != "" {
+			if t := s[:len(s)-hold]; t != "" {
 				emit(Event{Kind: KThink, Text: t})
 			}
-			d.lead = s[len(s)-keep:]
+			d.lead = s[len(s)-hold:]
 			return
 		}
 	}
@@ -618,20 +740,164 @@ func (d *chatDecoder) text(s string, emit func(Event)) {
 	}
 }
 
+func (pt *pendingChatTool) byteSize() int {
+	return len(pt.id) + len(pt.name) + pt.args.Len()
+}
+
+func (d *chatDecoder) clearPendingTools() {
+	for idx, pt := range d.pendingTools {
+		pt.args.Reset()
+		delete(d.pendingTools, idx)
+	}
+	d.pendingOrder = nil
+	d.pendingBytes = 0
+}
+
+func (d *chatDecoder) failPending(emit func(Event)) {
+	d.clearPendingTools()
+	emit(Event{Kind: KError})
+}
+
+func (d *chatDecoder) bufferPendingTool(idx int, id, name, args string, emit func(Event)) bool {
+	if len(id) > maxPendingChatToolIDBytes || len(name) > maxPendingChatToolNameBytes {
+		d.failPending(emit)
+		return false
+	}
+	if d.pendingTools == nil {
+		d.pendingTools = map[int]*pendingChatTool{}
+	}
+	pt, exists := d.pendingTools[idx]
+	addBytes := len(args)
+	if !exists {
+		if len(d.pendingTools) >= maxPendingChatToolCount {
+			d.failPending(emit)
+			return false
+		}
+		addBytes += len(id) + len(name)
+		if addBytes > maxPendingChatToolBytes || d.pendingBytes+addBytes > maxPendingChatToolsTotalBytes {
+			d.failPending(emit)
+			return false
+		}
+		pt = &pendingChatTool{idx: idx, id: id, name: name}
+		if args != "" {
+			pt.args.WriteString(args)
+		}
+		d.pendingTools[idx] = pt
+		d.pendingOrder = append(d.pendingOrder, idx)
+		d.pendingBytes += addBytes
+		return true
+	}
+	if id != "" && pt.id != "" && id != pt.id {
+		d.failPending(emit)
+		return false
+	}
+	if name != "" && pt.name != "" && name != pt.name {
+		d.failPending(emit)
+		return false
+	}
+	if pt.id == "" {
+		addBytes += len(id)
+	}
+	if pt.name == "" {
+		addBytes += len(name)
+	}
+	if pt.byteSize()+addBytes > maxPendingChatToolBytes || d.pendingBytes+addBytes > maxPendingChatToolsTotalBytes {
+		d.failPending(emit)
+		return false
+	}
+	if pt.id == "" && id != "" {
+		pt.id = id
+	}
+	if pt.name == "" && name != "" {
+		pt.name = name
+	}
+	if args != "" {
+		pt.args.WriteString(args)
+	}
+	d.pendingBytes += addBytes
+	return true
+}
+
+func (d *chatDecoder) emitPendingTool(pt *pendingChatTool, extraArgs string, emit func(Event)) {
+	buffered := pt.args.String()
+	d.pendingBytes -= pt.byteSize()
+	if d.pendingBytes < 0 {
+		d.pendingBytes = 0
+	}
+	pt.args.Reset()
+	delete(d.pendingTools, pt.idx)
+	for i, idx := range d.pendingOrder {
+		if idx == pt.idx {
+			d.pendingOrder = append(d.pendingOrder[:i], d.pendingOrder[i+1:]...)
+			break
+		}
+	}
+	d.tool, d.toolID, d.toolName = pt.idx, pt.id, pt.name
+	d.activeJSON.reset()
+	emit(Event{Kind: KToolStart, ID: pt.id, Name: pt.name})
+	if buffered != "" {
+		d.activeJSON.feed(buffered)
+		emit(Event{Kind: KToolArgs, Text: buffered})
+	}
+	if extraArgs != "" {
+		d.activeJSON.feed(extraArgs)
+		emit(Event{Kind: KToolArgs, Text: extraArgs})
+	}
+}
+
+func (d *chatDecoder) flushPendingTools(emit func(Event)) bool {
+	if len(d.pendingTools) == 0 {
+		return true
+	}
+	order := append([]int(nil), d.pendingOrder...)
+	for _, idx := range order {
+		pt := d.pendingTools[idx]
+		if pt == nil {
+			continue
+		}
+		if pt.name == "" {
+			d.failPending(emit)
+			return false
+		}
+	}
+	for _, idx := range order {
+		pt := d.pendingTools[idx]
+		if pt == nil {
+			continue
+		}
+		d.emitPendingTool(pt, "", emit)
+	}
+	return true
+}
+
 func (d *chatDecoder) end(emit func(Event)) {
-	if d.lead == "" {
-		return
+	if d.lead != "" {
+		if d.thought {
+			s := d.lead
+			d.lead = ""
+			if at, _ := d.code.find(s, d.thoughtClose, true); at >= 0 {
+				if at > 0 {
+					emit(Event{Kind: KThink, Text: s[:at]})
+				}
+				d.thought, d.past, d.code = false, true, mdCode{}
+				if tail := strings.TrimLeft(s[at+len(d.thoughtClose):], "\n"); tail != "" {
+					emit(Event{Kind: KText, Text: tail})
+				}
+			} else {
+				emit(Event{Kind: KThink, Text: s})
+			}
+		} else {
+			emit(Event{Kind: KText, Text: d.lead})
+			d.lead = ""
+		}
 	}
-	k := KText
-	if d.thought {
-		k = KThink
-	}
-	emit(Event{Kind: k, Text: d.lead})
-	d.lead = ""
 }
 
 func (d *chatDecoder) decode(data string, emit func(Event)) error {
 	if strings.TrimSpace(data) == "[DONE]" {
+		if !d.flushPendingTools(emit) {
+			return nil
+		}
 		d.end(emit)
 		return nil
 	}
@@ -699,17 +965,41 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 			if tc.Index != nil {
 				idx = *tc.Index
 			}
+			if pt, ok := d.pendingTools[idx]; ok {
+				if d.tool < 0 && tc.Function.Name != "" {
+					if !d.bufferPendingTool(idx, tc.ID, tc.Function.Name, "", emit) {
+						return nil
+					}
+					d.emitPendingTool(pt, tc.Function.Arguments, emit)
+					continue
+				}
+				if !d.bufferPendingTool(idx, tc.ID, tc.Function.Name, tc.Function.Arguments, emit) {
+					return nil
+				}
+				continue
+			}
 			if d.tool >= 0 && idx != d.tool && tc.ID != "" && tc.ID == d.toolID && tc.Function.Name == d.toolName {
 				d.tool = idx
 			} else if idx != d.tool || (tc.ID != "" && tc.ID != d.toolID) {
+				if tc.Function.Name == "" || (d.tool >= 0 && d.activeJSON.incomplete()) {
+					if !d.bufferPendingTool(idx, tc.ID, tc.Function.Name, tc.Function.Arguments, emit) {
+						return nil
+					}
+					continue
+				}
 				d.tool, d.toolID, d.toolName = idx, tc.ID, tc.Function.Name
+				d.activeJSON.reset()
 				emit(Event{Kind: KToolStart, ID: tc.ID, Name: tc.Function.Name})
 			}
 			if tc.Function.Arguments != "" {
+				d.activeJSON.feed(tc.Function.Arguments)
 				emit(Event{Kind: KToolArgs, Text: tc.Function.Arguments})
 			}
 		}
 		if c.FinishReason != "" {
+			if !d.flushPendingTools(emit) {
+				return nil
+			}
 			d.end(emit)
 			emit(Event{Kind: KStop, Stop: stopFromChat(c.FinishReason)})
 		}

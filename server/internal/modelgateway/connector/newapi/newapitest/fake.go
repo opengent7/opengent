@@ -256,7 +256,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/api/"):
 		s.management(w, r)
 		return
-	case !strings.HasPrefix(path, "/v1/"):
+	case !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/v1beta/"):
 		http.NotFound(w, r)
 		return
 	}
@@ -267,6 +267,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && path == "/v1/models":
 		s.models(w)
+	case r.Method == http.MethodGet && path == "/v1beta/models":
+		s.geminiModels(w)
 	case r.Method == http.MethodPost && conntest.ProtocolName(path) != "":
 		s.infer(w, r, path, rec.Model, rec.Stream)
 	default:
@@ -461,6 +463,19 @@ func (s *Server) models(w http.ResponseWriter) {
 	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{"data": data, "object": "list", "success": true})
 }
 
+func (s *Server) geminiModels(w http.ResponseWriter) {
+	type model struct {
+		Name                       string   `json:"name"`
+		DisplayName                string   `json:"displayName"`
+		SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+	}
+	models := make([]model, 0, len(s.opt.Models))
+	for _, m := range s.opt.Models {
+		models = append(models, model{Name: "models/" + m, DisplayName: m, SupportedGenerationMethods: []string{"generateContent"}})
+	}
+	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{"models": models})
+}
+
 func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model string, stream bool) {
 	if len(s.opt.Models) > 0 && !slices.Contains(s.opt.Models, model) {
 		writeJSON(w, http.StatusServiceUnavailable, NoAvailableChannel().Body)
@@ -472,13 +487,16 @@ func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model strin
 	if path == "/v1/messages" && f.ClaudeBody != "" {
 		body = f.ClaudeBody
 	}
-	cutBody := UpstreamRequestFailed().Body
-	if name == "messages" {
-		cutBody = UpstreamRequestFailed().ClaudeBody
+	cutBody := strings.Replace(UpstreamRequestFailed().Body, "upstream error", "SECRET_UPSTREAM_ERROR", 1)
+	switch name {
+	case "messages":
+		cutBody = strings.Replace(UpstreamRequestFailed().ClaudeBody, "upstream error", "SECRET_UPSTREAM_ERROR", 1)
+	case "gemini":
+		cutBody = "data: {\"error\":{\"code\":500,\"status\":\"INTERNAL\",\"message\":\"SECRET_UPSTREAM_ERROR do request failed\"}}\n\n"
 	}
 	conntest.ServeInference(w, r, fixtures, name, "NAPIFAKE", model, 11, stream, failing, conntest.StreamFailure{
 		Status: f.Status, Body: body, RetryAfter: f.RetryAfter,
-		StreamError:        strings.Replace(cutBody, "upstream error", "SECRET_UPSTREAM_ERROR", 1),
+		StreamError:        cutBody,
 		CutAfterFirstEvent: f.CutAfterFirstEvent, DropAfterFirstEvent: f.DropAfterFirstEvent,
 		EndWithoutTerminal: f.EndWithoutTerminal, StallAfterFirstEvent: f.StallAfterFirstEvent,
 		StallBeforeHeaders: f.StallBeforeHeaders,

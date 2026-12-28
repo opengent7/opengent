@@ -318,6 +318,7 @@ func (s *State) OrderWithPolicy(group string, cs []Candidate, sticky string, pol
 	if policy.SinkMode != SinkKeep && strategy != StrategyWeighted && strategy != StrategyRotate && strategy != StrategyManual {
 		out = s.sinkLast(out)
 	}
+	out = spentLast(out)
 	out = s.restLast(out)
 	strictPinned := false
 	if sticky != "" {
@@ -356,6 +357,28 @@ const nearLimitShare = 95.0
 
 func isQuotaExhausted(c Candidate) bool {
 	return c.Quota.Known && c.Quota.UsedPercent >= 100
+}
+
+func isQuotaSpentHard(c Candidate) bool {
+	return isQuotaExhausted(c) && !c.Quota.HasCredits
+}
+
+func spentLast(cs []Candidate) []Candidate {
+	if len(cs) < 2 {
+		return cs
+	}
+	var avail, exhausted []Candidate
+	for _, c := range cs {
+		if isQuotaSpentHard(c) {
+			exhausted = append(exhausted, c)
+		} else {
+			avail = append(avail, c)
+		}
+	}
+	if len(avail) == 0 || len(exhausted) == 0 {
+		return cs
+	}
+	return append(avail, exhausted...)
 }
 
 func isNearLimit(c Candidate) bool {

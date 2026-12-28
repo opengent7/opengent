@@ -84,6 +84,7 @@ func (tc *gThinking) effort() string {
 type gRequest struct {
 	Model             string          `json:"model"`
 	Stream            bool            `json:"stream"`
+	ServiceTier       string          `json:"serviceTier,omitempty"`
 	Contents          []gContent      `json:"contents"`
 	SystemInstruction json.RawMessage `json:"systemInstruction,omitempty"`
 	Tools             []struct {
@@ -174,13 +175,21 @@ func snakeToCamel(s string) string {
 	return strings.Join(parts, "")
 }
 
+func geminiServiceTierWord(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "standard", "flex", "priority":
+		return strings.ToLower(strings.TrimSpace(s))
+	}
+	return ""
+}
+
 func parseGemini(body []byte) (*Request, error) {
 	body = GeminiCamel(body)
 	var g gRequest
 	if json.Unmarshal(body, &g) != nil {
 		return nil, ErrInvalidRequest
 	}
-	r := &Request{Model: g.Model, Stream: g.Stream}
+	r := &Request{Model: g.Model, Stream: g.Stream, GeminiServiceTier: geminiServiceTierWord(g.ServiceTier)}
 	r.System = geminiText(g.SystemInstruction)
 	if gc := g.GenerationConfig; gc != nil {
 		r.MaxTokens, r.Temp, r.TopP, r.Stop = gc.MaxOutputTokens, gc.Temperature, gc.TopP, gc.StopSequences
@@ -201,6 +210,31 @@ func parseGemini(body []byte) (*Request, error) {
 
 	names := map[string]string{}
 	open := map[string][]string{}
+	var usedIDs map[string]bool
+	synthSeq := 0
+	nextSynthID := func() string {
+		if usedIDs == nil {
+			usedIDs = map[string]bool{}
+			for _, c := range g.Contents {
+				for _, p := range c.Parts {
+					if p.FunctionCall != nil && p.FunctionCall.ID != "" {
+						usedIDs[p.FunctionCall.ID] = true
+					}
+					if p.FunctionResponse != nil && p.FunctionResponse.ID != "" {
+						usedIDs[p.FunctionResponse.ID] = true
+					}
+				}
+			}
+		}
+		for {
+			synthSeq++
+			cand := "call_g_" + strconv.Itoa(synthSeq)
+			if !usedIDs[cand] {
+				usedIDs[cand] = true
+				return cand
+			}
+		}
+	}
 	for _, c := range g.Contents {
 		role := "user"
 		if c.Role == "model" || c.Role == "assistant" {
@@ -226,7 +260,7 @@ func parseGemini(body []byte) (*Request, error) {
 				fc := p.FunctionCall
 				id := fc.ID
 				if id == "" {
-					id = "call_" + newID()
+					id = nextSynthID()
 				}
 				names[fc.Name] = id
 				open[fc.Name] = append(open[fc.Name], id)
@@ -414,6 +448,9 @@ func buildGemini(r *Request, model string) []byte {
 		contents = append(contents, map[string]any{"role": "user", "parts": []map[string]any{{"text": "Continue."}}})
 	}
 	req := map[string]any{"contents": contents}
+	if r.GeminiServiceTier != "" {
+		req["serviceTier"] = r.GeminiServiceTier
+	}
 	if r.System != "" {
 		req["systemInstruction"] = map[string]any{"parts": []map[string]any{{"text": r.System}}}
 	}
@@ -722,16 +759,30 @@ func firstGeminiSchema(xs ...json.RawMessage) json.RawMessage {
 	return nil
 }
 
+const (
+	maxGeminiSchemaDepth = 64
+	maxGeminiSchemaNodes = 8192
+)
+
 func geminiOpenAPIToJSONSchema(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
 		return nil
 	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
 	var v any
-	if json.Unmarshal(raw, &v) != nil {
+	if dec.Decode(&v) != nil {
 		return raw
 	}
-	var walk func(any) any
-	walk = func(v any) any {
+	nodes := 0
+	exceeded := false
+	var walk func(any, int) any
+	walk = func(v any, depth int) any {
+		nodes++
+		if exceeded || depth > maxGeminiSchemaDepth || nodes > maxGeminiSchemaNodes {
+			exceeded = true
+			return v
+		}
 		switch x := v.(type) {
 		case map[string]any:
 			out := make(map[string]any, len(x))
@@ -765,11 +816,11 @@ func geminiOpenAPIToJSONSchema(raw json.RawMessage) json.RawMessage {
 					}
 					schemas := make(map[string]any, len(named))
 					for name, s := range named {
-						schemas[name] = walk(s)
+						schemas[name] = walk(s, depth+1)
 					}
 					out[k] = schemas
 				default:
-					out[k] = walk(val)
+					out[k] = walk(val, depth+1)
 				}
 			}
 			if x["nullable"] == true {
@@ -783,13 +834,17 @@ func geminiOpenAPIToJSONSchema(raw json.RawMessage) json.RawMessage {
 		case []any:
 			out := make([]any, len(x))
 			for i, e := range x {
-				out[i] = walk(e)
+				out[i] = walk(e, depth+1)
 			}
 			return out
 		}
 		return v
 	}
-	return marshal(walk(v))
+	out := walk(v, 0)
+	if exceeded {
+		return raw
+	}
+	return marshal(out)
 }
 
 func stopToGemini(s string) string {
@@ -909,7 +964,13 @@ func (d *geminiDecoder) decode(data string, emit func(Event)) error {
 	}
 	if c.UsageMetadata != nil {
 		u := c.UsageMetadata
-		fit := fromMeterUsage(d.prompt.Fit(meter.Usage{CacheRead: u.Cached, Output: u.Candidates + u.Thoughts, Reasoning: u.Thoughts}, u.Prompt))
+		cand := clampTokenCount(u.Candidates)
+		thoughts := clampTokenCount(u.Thoughts)
+		fit := fromMeterUsage(d.prompt.Fit(meter.Usage{
+			CacheRead: clampTokenCount(u.Cached),
+			Output:    satAddToken(cand, thoughts),
+			Reasoning: thoughts,
+		}, clampTokenCount(u.Prompt)))
 		d.usage = &fit
 	}
 	if !d.started {

@@ -1,4 +1,4 @@
-// Source: rewritten from yetone/magpie internal/gateway/loop_guard.go@36f6f507ae873249e3bde3d482147e6a5dc80e01
+// Source: rewritten from yetone/magpie internal/gateway/loop_guard.go@2fb19e9dd86bf32e18699211c4e764a539a80f7e
 // (MIT, see ../LICENSE.magpie and ../UPSTREAM.md).
 // Privacy invariant: sliding window stores only 64-bit FNV-1a hashes and counts; never retains, logs, or persists reply text.
 package loopguard
@@ -14,23 +14,34 @@ import (
 )
 
 const (
-	loopWindow    = 256
-	loopDistinct  = 24
-	unitMost      = 4096
-	unitKept      = 256
-	curBufMax     = unitMost * 2
-	pendingMost   = 1 << 20
-	pendingRetain = 64 << 10
-	runOnUnits    = 2
-	runOnDistinct = 8
-	argsBlankMost = 1 << 15
-	fnvOffset64   = uint64(14695981039346656037)
-	fnvPrime64    = uint64(1099511628211)
+	loopWindow       = 256
+	loopDistinct     = 24
+	unitMost         = 4096
+	unitKept         = 256
+	curBufMax        = unitMost * 2
+	pendingMost      = 1 << 20
+	pendingRetain    = 64 << 10
+	runOnUnits       = 2
+	runOnDistinct    = 8
+	argsBlankMost    = 1 << 15
+	argCycleWindow   = 1024
+	argCycleMask     = argCycleWindow - 1
+	argCycleMinLines = 512
+	argCycleMaxP     = 64
+	argRepeatBytes   = 16384
+	argRunOnUnits    = 4
+	maxArgLoopSlots  = 64
+	fnvOffset64      = uint64(14695981039346656037)
+	fnvPrime64       = uint64(1099511628211)
 )
 
 var (
-	sseDataPrefix = []byte("data:")
-	sseDeltaKey   = []byte(`"delta"`)
+	sseDataPrefix        = []byte("data:")
+	sseDeltaKey          = []byte(`"delta"`)
+	sseArgBoundBlock     = []byte("content_block_")
+	sseArgBoundItem      = []byte("output_item.")
+	sseArgBoundArgsDone  = []byte("arguments.done")
+	sseArgBoundInputDone = []byte("input.done")
 )
 
 type Guard struct {
@@ -39,6 +50,8 @@ type Guard struct {
 	think    unitRun
 	text     unitRun
 	args     blankRun
+	argLoop  *argRepeatRun
+	argLoops map[int]*argRepeatRun
 	tripped  bool
 }
 
@@ -60,18 +73,61 @@ func (g *Guard) releasePending() {
 	g.pending = g.pending[:0]
 }
 
+func (g *Guard) resetArgs() {
+	g.args = blankRun{}
+	if g.argLoop != nil {
+		g.argLoop.cur.Clear()
+		g.argLoop = nil
+	}
+	for k, r := range g.argLoops {
+		if r != nil {
+			r.cur.Clear()
+		}
+		delete(g.argLoops, k)
+	}
+}
+
 func (g *Guard) clearOnTrip() {
 	g.clearPending()
 	clear(g.unescBuf[:])
 	g.think.cur.Clear()
 	g.text.cur.Clear()
+	g.resetArgs()
+}
+
+func (g *Guard) argRun(idx int) *argRepeatRun {
+	if idx <= 0 {
+		if g.argLoop == nil {
+			g.argLoop = &argRepeatRun{}
+		}
+		return g.argLoop
+	}
+	if g.argLoops == nil {
+		g.argLoops = map[int]*argRepeatRun{}
+	}
+	if r := g.argLoops[idx]; r != nil {
+		return r
+	}
+	if len(g.argLoops) >= maxArgLoopSlots {
+		return g.argRun(0)
+	}
+	r := &argRepeatRun{}
+	g.argLoops[idx] = r
+	return r
+}
+
+func (g *Guard) ResetTool() {
+	if g.tripped {
+		return
+	}
+	g.resetArgs()
 }
 
 func (g *Guard) FeedToolArgs(s string, raw bool) bool {
 	if g.tripped || s == "" {
 		return g.tripped
 	}
-	if g.args.addString(s, !raw) {
+	if g.args.addString(s, !raw) || g.argRun(0).addString(s, !raw) {
 		g.tripped = true
 		g.clearOnTrip()
 	}
@@ -79,10 +135,14 @@ func (g *Guard) FeedToolArgs(s string, raw bool) bool {
 }
 
 func (g *Guard) feedToolArgsBytes(b []byte, raw bool) bool {
+	return g.feedToolArgsIndexBytes(0, b, raw)
+}
+
+func (g *Guard) feedToolArgsIndexBytes(idx int, b []byte, raw bool) bool {
 	if g.tripped || len(b) == 0 {
 		return g.tripped
 	}
-	if g.args.addBytes(b, !raw) {
+	if g.args.addBytes(b, !raw) || g.argRun(idx).addBytes(b, !raw) {
 		g.tripped = true
 		g.clearOnTrip()
 	}
@@ -350,7 +410,17 @@ func (g *Guard) feedSSELine(line []byte) bool {
 		return false
 	}
 	data := bytes.TrimSpace(rest)
-	if len(data) == 0 || data[0] != '{' || !bytes.Contains(data, sseDeltaKey) {
+	if len(data) == 0 || data[0] != '{' {
+		return false
+	}
+	hasDelta := bytes.Contains(data, sseDeltaKey)
+	hasArgState := g.argLoop != nil || len(g.argLoops) > 0 || g.args.n > 0
+	maybeArgBoundary := hasArgState &&
+		(bytes.Contains(data, sseArgBoundBlock) ||
+			bytes.Contains(data, sseArgBoundItem) ||
+			bytes.Contains(data, sseArgBoundArgsDone) ||
+			bytes.Contains(data, sseArgBoundInputDone))
+	if !hasDelta && !maybeArgBoundary {
 		return false
 	}
 
@@ -371,6 +441,12 @@ func (g *Guard) feedSSELine(line []byte) bool {
 	}
 
 	rawType := lookupFieldRaw(data, fields, "type")
+	if maybeArgBoundary && len(rawType) > 2 && rawType[0] == '"' && isArgBoundaryType(rawType) {
+		g.resetArgs()
+	}
+	if !hasDelta {
+		return false
+	}
 	rawDelta := lookupFieldRaw(data, fields, "delta")
 
 	if len(rawType) > 2 && rawType[0] == '"' {
@@ -380,7 +456,9 @@ func (g *Guard) feedSSELine(line []byte) bool {
 		case wire.JSONStringEquals(rawType, "response.output_text.delta"):
 			return g.feedJSONStringBytes(rawDelta, g.feedTextBytes)
 		case wire.JSONStringEquals(rawType, "response.reasoning_text.delta"),
-			wire.JSONStringEquals(rawType, "response.reasoning_summary_text.delta"):
+			wire.JSONStringEquals(rawType, "response.reasoning_summary_text.delta"),
+			wire.JSONStringEquals(rawType, "response.reasoning.delta"),
+			wire.JSONStringEquals(rawType, "response.reasoning_summary.delta"):
 			return g.feedJSONStringBytes(rawDelta, g.feedThinkBytes)
 		case wire.JSONStringEquals(rawType, "response.function_call_arguments.delta"):
 			return g.feedJSONStringBytes(rawDelta, func(b []byte) bool { return g.feedToolArgsBytes(b, false) })
@@ -396,6 +474,15 @@ func (g *Guard) feedSSELine(line []byte) bool {
 		return false
 	}
 	return g.feedChatChoices(rawChoices)
+}
+
+func isArgBoundaryType(rawType []byte) bool {
+	return wire.JSONStringEquals(rawType, "content_block_start") ||
+		wire.JSONStringEquals(rawType, "content_block_stop") ||
+		wire.JSONStringEquals(rawType, "response.output_item.added") ||
+		wire.JSONStringEquals(rawType, "response.output_item.done") ||
+		wire.JSONStringEquals(rawType, "response.function_call_arguments.done") ||
+		wire.JSONStringEquals(rawType, "response.custom_tool_call_input.done")
 }
 
 func (g *Guard) feedAnthropicDelta(rawDelta []byte) bool {
@@ -515,13 +602,15 @@ func (g *Guard) feedChatChoices(rawChoices []byte) bool {
 				if len(tc) < 2 || tc[0] != '{' {
 					return true
 				}
-				var fnRaw []byte
+				var fnRaw, idxRaw []byte
 				wire.VisitObjectFields(tc, func(f wire.TopLevelField) bool {
-					if !f.KeyEqualFold(tc, "function") {
-						return true
+					switch {
+					case f.KeyEqualFold(tc, "function"):
+						fnRaw = f.ValRaw(tc)
+					case f.KeyEqualFold(tc, "index"):
+						idxRaw = f.ValRaw(tc)
 					}
-					fnRaw = f.ValRaw(tc)
-					return !f.KeyEquals(tc, "function")
+					return true
 				})
 				if len(fnRaw) < 2 || fnRaw[0] != '{' {
 					return true
@@ -534,7 +623,8 @@ func (g *Guard) feedChatChoices(rawChoices []byte) bool {
 					argsRaw = f.ValRaw(fnRaw)
 					return !f.KeyEquals(fnRaw, "arguments")
 				})
-				if g.feedJSONStringBytes(argsRaw, func(b []byte) bool { return g.feedToolArgsBytes(b, false) }) {
+				tcIdx := parseNonNegJSONInt(idxRaw)
+				if g.feedJSONStringBytes(argsRaw, func(b []byte) bool { return g.feedToolArgsIndexBytes(tcIdx, b, false) }) {
 					tripped = true
 					return false
 				}
@@ -825,7 +915,7 @@ func (r *unitRun) end() bool {
 	}
 
 	sum, ok := unitKeyHashBytes(raw)
-	r.cycle.addBytes(raw, ok)
+	r.cycle.addBytes(raw, ok, !ok && hasDigitBytes(raw))
 	r.cur.Reset()
 	r.stop, r.lettered = false, false
 
@@ -850,12 +940,19 @@ func (r *unitRun) end() bool {
 	if len(r.counts) > loopDistinct {
 		return r.cycle.hasPeriod()
 	}
-	return r.n >= loopWindow
+	if r.n < loopWindow {
+		return false
+	}
+	if r.cycle.dataDistinct(loopDistinct - len(r.counts)) {
+		return false
+	}
+	return true
 }
 
 type unitCycle struct {
 	ring  [loopWindow]uint64
 	words [loopWindow]bool
+	data  [loopWindow]bool
 	n     int
 }
 
@@ -865,18 +962,321 @@ func (c *unitCycle) add(raw string, word bool) {
 		return
 	}
 	slot := c.n % loopWindow
-	c.ring[slot], c.words[slot] = fnv64aString(s), word
+	c.ring[slot], c.words[slot], c.data[slot] = fnv64aString(s), word, !word && hasDigitBytes([]byte(s))
 	c.n++
 }
 
-func (c *unitCycle) addBytes(raw []byte, word bool) {
+func (c *unitCycle) addBytes(raw []byte, word, data bool) {
 	s := bytes.TrimSpace(raw)
 	if len(s) == 0 {
 		return
 	}
 	slot := c.n % loopWindow
-	c.ring[slot], c.words[slot] = fnv64aBytes(s), word
+	c.ring[slot], c.words[slot], c.data[slot] = fnv64aBytes(s), word, data
 	c.n++
+}
+
+func (c *unitCycle) dataDistinct(room int) bool {
+	if room < 0 {
+		return true
+	}
+	var seen [loopDistinct + 1]uint64
+	k := 0
+	for j := range min(c.n, loopWindow) {
+		slot := (c.n - 1 - j) % loopWindow
+		if !c.data[slot] {
+			continue
+		}
+		h := c.ring[slot]
+		i := 0
+		for i < k && seen[i] != h {
+			i++
+		}
+		if i < k {
+			continue
+		}
+		if k >= room {
+			return true
+		}
+		seen[k] = h
+		k++
+	}
+	return false
+}
+
+func hasDigitBytes(b []byte) bool {
+	for i := 0; i < len(b); {
+		if c := b[i]; c < utf8.RuneSelf {
+			if c >= '0' && c <= '9' {
+				return true
+			}
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRune(b[i:])
+		if unicode.IsDigit(r) {
+			return true
+		}
+		i += sz
+	}
+	return false
+}
+
+func parseNonNegJSONInt(v []byte) int {
+	v = bytes.TrimSpace(v)
+	if len(v) == 0 {
+		return 0
+	}
+	n := 0
+	for _, c := range v {
+		if c < '0' || c > '9' {
+			return 0
+		}
+		if n > 1_000_000 {
+			return 0
+		}
+		n = n*10 + int(c-'0')
+	}
+	return n
+}
+
+type argRepeatRun struct {
+	cur   curBuf
+	esc   bool
+	u     int
+	hex   rune
+	ring  [argCycleWindow]uint64
+	lens  [argCycleWindow]int
+	words [argCycleWindow]bool
+	n     int
+	runOn int
+}
+
+func (r *argRepeatRun) addString(s string, js bool) bool {
+	for i := 0; i < len(s); i++ {
+		if r.step(s[i], js) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *argRepeatRun) addBytes(b []byte, js bool) bool {
+	for i := 0; i < len(b); i++ {
+		if r.step(b[i], js) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *argRepeatRun) step(c byte, js bool) bool {
+	switch {
+	case r.u > 0:
+		v := hexDigit(c)
+		if v < 0 {
+			r.u = 0
+			return r.pushByte(c)
+		}
+		r.hex = r.hex<<4 | rune(v) //nolint:gosec // v is 0..15
+		if r.u++; r.u <= 4 {
+			return false
+		}
+		r.u = 0
+		return r.pushRune(r.hex)
+	case r.esc:
+		r.esc = false
+		switch c {
+		case 'n':
+			return r.endLine(false)
+		case 'r':
+			return false
+		case 't':
+			return r.pushByte('\t')
+		case 'u':
+			r.u, r.hex = 1, 0
+			return false
+		default:
+			return r.pushByte(c)
+		}
+	case js && c == '\\':
+		r.esc = true
+		return false
+	case c == '\n':
+		return r.endLine(false)
+	case c == '\r':
+		return false
+	default:
+		return r.pushByte(c)
+	}
+}
+
+func (r *argRepeatRun) pushByte(b byte) bool {
+	r.cur.appendByte(b)
+	if r.cur.Len() >= unitMost {
+		return r.cutRunOn()
+	}
+	return false
+}
+
+func (r *argRepeatRun) pushRune(c rune) bool {
+	if c == '\n' {
+		return r.endLine(false)
+	}
+	if c == '\r' {
+		return false
+	}
+	r.cur.appendRune(c)
+	if r.cur.Len() >= unitMost {
+		return r.cutRunOn()
+	}
+	return false
+}
+
+func (r *argRepeatRun) cutRunOn() bool {
+	raw := r.cur.Bytes()
+	if argHasWordBytes(raw) && isExactBytePeriodic(raw) {
+		if r.runOn++; r.runOn >= argRunOnUnits {
+			r.cur.Clear()
+			return true
+		}
+		return r.endLine(true)
+	}
+	r.runOn = 0
+	return r.endLine(true)
+}
+
+func (r *argRepeatRun) endLine(fromCap bool) bool {
+	raw := r.cur.Bytes()
+	if !fromCap {
+		if len(raw) < unitMost/8 || !argHasWordBytes(raw) || !isExactBytePeriodic(raw) {
+			r.runOn = 0
+		}
+	}
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		r.cur.Reset()
+		return false
+	}
+	slot := r.n & argCycleMask
+	r.ring[slot] = fnv64aBytes(trimmed)
+	r.lens[slot] = len(trimmed)
+	r.words[slot] = argHasWordBytes(trimmed)
+	r.n++
+	r.cur.Reset()
+	if r.n < argCycleMinLines {
+		return false
+	}
+	last := (r.n - 1) & argCycleMask
+	head, headLen := r.ring[last], r.lens[last]
+	avail := min(r.n, argCycleWindow)
+	maxP := min(argCycleMaxP, avail/8)
+	for p := 1; p <= maxP; p++ {
+		if r.ring[(last-p)&argCycleMask] != head || r.lens[(last-p)&argCycleMask] != headLen {
+			continue
+		}
+		limit := avail - p
+		match := 1
+		for match < limit &&
+			r.ring[(last-match)&argCycleMask] == r.ring[(last-match-p)&argCycleMask] &&
+			r.lens[(last-match)&argCycleMask] == r.lens[(last-match-p)&argCycleMask] {
+			match++
+		}
+		total := p + match
+		if total < argCycleMinLines || total < 8*p {
+			continue
+		}
+		bytesSum, wordCount := 0, 0
+		for j := range total {
+			idx := (last - j) & argCycleMask
+			bytesSum += r.lens[idx]
+			if r.words[idx] {
+				wordCount++
+			}
+		}
+		if wordCount >= total/2 && (bytesSum >= argRepeatBytes || total >= argCycleWindow) {
+			r.cur.Clear()
+			return true
+		}
+	}
+	return false
+}
+
+func isExactBytePeriodic(b []byte) bool {
+	n := len(b)
+	if n < 4 {
+		return false
+	}
+	var p int
+	if n <= unitMost+utf8.UTFMax {
+		var pi [unitMost + utf8.UTFMax]uint16
+		for i := 1; i < n; i++ {
+			j := int(pi[i-1])
+			for j > 0 && b[i] != b[j] {
+				j = int(pi[j-1])
+			}
+			if b[i] == b[j] {
+				j++
+			}
+			pi[i] = uint16(j) //nolint:gosec // j < n <= unitMost+utf8.UTFMax
+		}
+		p = n - int(pi[n-1])
+	} else {
+		pi := make([]int, n)
+		for i := 1; i < n; i++ {
+			j := pi[i-1]
+			for j > 0 && b[i] != b[j] {
+				j = pi[j-1]
+			}
+			if b[i] == b[j] {
+				j++
+			}
+			pi[i] = j
+		}
+		p = n - pi[n-1]
+	}
+	return p > 0 && 4*p <= n
+}
+
+func argHasWordBytes(s []byte) bool {
+	letters, digits := 0, false
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			i++
+			if isASCIILetter(b) {
+				letters++
+				continue
+			}
+			if isASCIIDigit(b) {
+				digits = true
+				continue
+			}
+			if b == '_' {
+				continue
+			}
+			if letters >= 2 && !digits {
+				return true
+			}
+			letters, digits = 0, false
+			continue
+		}
+		c, size := utf8.DecodeRune(s[i:])
+		i += size
+		if unicode.IsLetter(c) {
+			letters += 2
+			continue
+		}
+		if unicode.IsDigit(c) {
+			digits = true
+			continue
+		}
+		if letters >= 2 && !digits {
+			return true
+		}
+		letters, digits = 0, false
+	}
+	return letters >= 2 && !digits
 }
 
 func (c *unitCycle) hasPeriod() bool {

@@ -139,7 +139,7 @@ func New(t testing.TB, opt Options) *Server {
 func (s *Server) ManagementRequests() []Request {
 	return s.FilterRequests(func(r Request) bool {
 		inference := r.Method == http.MethodPost && conntest.ProtocolName(r.Path) != ""
-		return !inference && (r.Method != http.MethodGet || r.Path != "/v1/models")
+		return !inference && (r.Method != http.MethodGet || (r.Path != "/v1/models" && r.Path != "/v1beta/models"))
 	})
 }
 
@@ -162,7 +162,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/api/v1/admin"):
 		s.admin(w, r)
 		return
-	case !strings.HasPrefix(path, "/v1/"):
+	case !strings.HasPrefix(path, "/v1/") && !strings.HasPrefix(path, "/v1beta/"):
 		http.NotFound(w, r)
 		return
 	}
@@ -173,6 +173,8 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Method == http.MethodGet && path == "/v1/models":
 		s.models(w)
+	case r.Method == http.MethodGet && path == "/v1beta/models":
+		s.geminiModels(w)
 	case r.Method == http.MethodGet && path == UsagePath:
 		s.usage(w, r)
 	case r.Method == http.MethodGet && path == BillingPath:
@@ -339,6 +341,19 @@ func (s *Server) models(w http.ResponseWriter) {
 	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{"object": "list", "data": data})
 }
 
+func (s *Server) geminiModels(w http.ResponseWriter) {
+	type model struct {
+		Name                       string   `json:"name"`
+		DisplayName                string   `json:"displayName"`
+		SupportedGenerationMethods []string `json:"supportedGenerationMethods"`
+	}
+	models := make([]model, 0, len(s.opt.Models))
+	for _, m := range s.opt.Models {
+		models = append(models, model{Name: "models/" + m, DisplayName: m, SupportedGenerationMethods: []string{"generateContent"}})
+	}
+	conntest.WriteJSONValue(w, http.StatusOK, map[string]any{"models": models})
+}
+
 func (s *Server) infer(w http.ResponseWriter, r *http.Request, path, model string, stream bool) {
 	name := conntest.ProtocolName(path)
 	if len(s.opt.Models) > 0 && !slices.Contains(s.opt.Models, model) {
@@ -493,6 +508,7 @@ var ping = map[string]string{
 	"messages":  "data: {\"type\": \"ping\"}\n\n",
 	"chat":      ": ping\n\n",
 	"responses": ": ping\n\n",
+	"gemini":    ": ping\n\n",
 }
 
 func streamError(name, errType string) string {
@@ -504,6 +520,10 @@ func streamError(name, errType string) string {
 			"error": map[string]string{"code": "server_error", "message": msg},
 		}})
 		return "event: response.failed\ndata: " + string(b) + "\n\n"
+	}
+	if name == "gemini" {
+		b, _ = json.Marshal(map[string]any{"error": map[string]any{"code": 500, "status": "INTERNAL", "message": msg}})
+		return "data: " + string(b) + "\n\n"
 	}
 	b, _ = json.Marshal(map[string]any{"type": "error", "error": map[string]string{"type": errType, "message": msg}})
 	return "data: " + string(b) + "\n\n"

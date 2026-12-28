@@ -200,6 +200,13 @@ func readTranslated(upstream wire.Protocol, body io.Reader, opt Options, onEvent
 					looped = true
 					return
 				}
+			case KToolStart:
+				lg.ResetTool()
+			case KToolArgs:
+				if lg.FeedToolArgs(ev.Text, false) {
+					looped = true
+					return
+				}
 			}
 		}
 		switch ev.Kind {
@@ -212,6 +219,7 @@ func readTranslated(upstream wire.Protocol, body io.Reader, opt Options, onEvent
 		}
 		onEvent(ev)
 	}
+	errStopRead := errors.New("stop")
 	onSSE := func(_, data string) error {
 		if upstreamEnds(upstream, data) {
 			out.Ended = true
@@ -222,6 +230,9 @@ func readTranslated(upstream wire.Protocol, body io.Reader, opt Options, onEvent
 		if looped {
 			return ErrLoopDetected
 		}
+		if out.Failed {
+			return errStopRead
+		}
 		return nil
 	}
 	var err error
@@ -229,6 +240,9 @@ func readTranslated(upstream wire.Protocol, body io.Reader, opt Options, onEvent
 		err = wire.ReadSSEAlive(body, onSSE, alive)
 	} else {
 		err = wire.ReadSSE(body, onSSE)
+	}
+	if errors.Is(err, errStopRead) {
+		err = nil
 	}
 	if errors.Is(err, ErrLoopDetected) {
 		out.Failed = true

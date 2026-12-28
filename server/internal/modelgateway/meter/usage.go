@@ -22,6 +22,53 @@ type Usage struct {
 	Stop              string `json:"stop,omitempty"`
 }
 
+const (
+	MaxTokenCount        = 1_000_000_000_000
+	MaxWebSearchRequests = 1_000_000
+)
+
+func clampCount(n, limit int) int {
+	if n < 0 {
+		return 0
+	}
+	if n > limit {
+		return limit
+	}
+	return n
+}
+
+func satAdd(a, b, limit int) int {
+	a = clampCount(a, limit)
+	b = clampCount(b, limit)
+	if a > limit-b {
+		return limit
+	}
+	return a + b
+}
+
+func satSub(a, b, limit int) int {
+	a = clampCount(a, limit)
+	b = clampCount(b, limit)
+	if a <= b {
+		return 0
+	}
+	return a - b
+}
+
+func (u Usage) Believed() Usage {
+	u.Input = clampCount(u.Input, MaxTokenCount)
+	u.Output = clampCount(u.Output, MaxTokenCount)
+	u.CacheRead = clampCount(u.CacheRead, MaxTokenCount)
+	u.CacheWrite = clampCount(u.CacheWrite, MaxTokenCount)
+	u.CacheWrite1h = clampCount(u.CacheWrite1h, MaxTokenCount)
+	if u.CacheWrite1h > u.CacheWrite {
+		u.CacheWrite1h = u.CacheWrite
+	}
+	u.Reasoning = clampCount(u.Reasoning, MaxTokenCount)
+	u.WebSearchRequests = clampCount(u.WebSearchRequests, MaxWebSearchRequests)
+	return u
+}
+
 func (u *Usage) add(v Usage) {
 	if v.Input > 0 {
 		u.Input = v.Input
@@ -55,6 +102,44 @@ func (u *Usage) add(v Usage) {
 	}
 }
 
+func (u *Usage) addAnthropicDelta(v Usage, replacesPrompt bool) {
+	if replacesPrompt {
+		prevWrite := u.CacheWrite
+		prevWrite1h := u.CacheWrite1h
+		u.Input = max(v.Input, 0)
+		u.CacheRead = max(v.CacheRead, 0)
+		u.CacheWrite = max(v.CacheWrite, 0)
+		switch {
+		case v.CacheWrite1h > 0:
+			u.CacheWrite1h = v.CacheWrite1h
+		case v.CacheWrite > 0 && v.CacheWrite == prevWrite:
+			u.CacheWrite1h = prevWrite1h
+		default:
+			u.CacheWrite1h = 0
+		}
+		if v.Output > 0 {
+			u.Output = v.Output
+		}
+		if v.Reasoning > 0 {
+			u.Reasoning = v.Reasoning
+		}
+		if v.WebSearchRequests > 0 {
+			u.WebSearchRequests = max(u.WebSearchRequests, v.WebSearchRequests)
+		}
+		if v.Served != "" {
+			u.Served = v.Served
+		}
+		if v.ResponseID != "" {
+			u.ResponseID = v.ResponseID
+		}
+		if v.Stop != "" {
+			u.Stop = v.Stop
+		}
+		return
+	}
+	u.add(v)
+}
+
 func (u *Usage) addStreamed(v Usage, hasInput bool) {
 	u.add(v)
 	if hasInput {
@@ -63,13 +148,18 @@ func (u *Usage) addStreamed(v Usage, hasInput bool) {
 }
 
 func (u *Usage) Accumulate(v Usage) {
-	u.Input += v.Input
-	u.Output += v.Output
-	u.CacheRead += v.CacheRead
-	u.CacheWrite += v.CacheWrite
-	u.CacheWrite1h += v.CacheWrite1h
-	u.Reasoning += v.Reasoning
-	u.WebSearchRequests += v.WebSearchRequests
+	v = v.Believed()
+	*u = u.Believed()
+	u.Input = satAdd(u.Input, v.Input, MaxTokenCount)
+	u.Output = satAdd(u.Output, v.Output, MaxTokenCount)
+	u.CacheRead = satAdd(u.CacheRead, v.CacheRead, MaxTokenCount)
+	u.CacheWrite = satAdd(u.CacheWrite, v.CacheWrite, MaxTokenCount)
+	u.CacheWrite1h = satAdd(u.CacheWrite1h, v.CacheWrite1h, MaxTokenCount)
+	if u.CacheWrite1h > u.CacheWrite {
+		u.CacheWrite1h = u.CacheWrite
+	}
+	u.Reasoning = satAdd(u.Reasoning, v.Reasoning, MaxTokenCount)
+	u.WebSearchRequests = satAdd(u.WebSearchRequests, v.WebSearchRequests, MaxWebSearchRequests)
 	if v.Served != "" {
 		u.Served = v.Served
 	}
@@ -82,12 +172,20 @@ func (u *Usage) Accumulate(v Usage) {
 }
 
 type aUsage struct {
-	InputTokens              int             `json:"input_tokens"`
+	InputTokens              *int            `json:"input_tokens,omitempty"`
 	OutputTokens             int             `json:"output_tokens"`
 	CacheReadInputTokens     int             `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int             `json:"cache_creation_input_tokens"`
 	CacheCreation            *aCacheCreation `json:"cache_creation,omitempty"`
 	ServerToolUse            *serverToolUse  `json:"server_tool_use,omitempty"`
+}
+
+func (u aUsage) countsPrompt() bool {
+	if u.InputTokens == nil {
+		return false
+	}
+	out := u.usage()
+	return out.Input > 0 || out.CacheRead > 0 || out.CacheWrite > 0
 }
 
 type serverToolUse struct {
@@ -100,13 +198,24 @@ type aCacheCreation struct {
 }
 
 func (u aUsage) usage() Usage {
-	out := Usage{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadInputTokens, CacheWrite: u.CacheCreationInputTokens}
+	in := 0
+	if u.InputTokens != nil {
+		in = clampCount(*u.InputTokens, MaxTokenCount)
+	}
+	out := Usage{
+		Input:      in,
+		Output:     clampCount(u.OutputTokens, MaxTokenCount),
+		CacheRead:  clampCount(u.CacheReadInputTokens, MaxTokenCount),
+		CacheWrite: clampCount(u.CacheCreationInputTokens, MaxTokenCount),
+	}
 	if c := u.CacheCreation; c != nil {
-		out.CacheWrite = max(out.CacheWrite, c.Ephemeral5m+c.Ephemeral1h)
-		out.CacheWrite1h = c.Ephemeral1h
+		e5 := clampCount(c.Ephemeral5m, MaxTokenCount)
+		e1 := clampCount(c.Ephemeral1h, MaxTokenCount)
+		out.CacheWrite = max(out.CacheWrite, satAdd(e5, e1, MaxTokenCount))
+		out.CacheWrite1h = e1
 	}
 	if u.ServerToolUse != nil && u.ServerToolUse.WebSearchRequests > 0 {
-		out.WebSearchRequests = u.ServerToolUse.WebSearchRequests
+		out.WebSearchRequests = clampCount(u.ServerToolUse.WebSearchRequests, MaxWebSearchRequests)
 	}
 	return out
 }
@@ -135,16 +244,16 @@ type ChatUsage struct {
 type PromptCount struct{ prompt, read, write int }
 
 func (p *PromptCount) Fit(u Usage, prompt int) Usage {
-	if prompt > 0 {
-		p.prompt = prompt
+	if clamped := clampCount(prompt, MaxTokenCount); clamped > 0 {
+		p.prompt = clamped
 	}
-	if u.CacheRead > 0 {
-		p.read = u.CacheRead
+	if clamped := clampCount(u.CacheRead, MaxTokenCount); clamped > 0 {
+		p.read = clamped
 	}
-	if u.CacheWrite > 0 {
-		p.write = u.CacheWrite
+	if clamped := clampCount(u.CacheWrite, MaxTokenCount); clamped > 0 {
+		p.write = clamped
 	}
-	u.Input = max(p.prompt-p.read-p.write, 0)
+	u.Input = satSub(p.prompt, satAdd(p.read, p.write, MaxTokenCount), MaxTokenCount)
 	u.CacheRead, u.CacheWrite = p.read, p.write
 	return u
 }
@@ -155,33 +264,36 @@ func (u ChatUsage) usage() Usage {
 }
 
 func (u ChatUsage) Counted() (Usage, bool) {
-	out := Usage{Output: u.CompletionTokens}
+	prompt := clampCount(u.PromptTokens, MaxTokenCount)
+	out := Usage{Output: clampCount(u.CompletionTokens, MaxTokenCount)}
 	if d := u.PromptTokensDetails; d != nil {
-		out.CacheRead, out.CacheWrite = d.CachedTokens, d.CacheWriteTokens
+		out.CacheRead = clampCount(d.CachedTokens, MaxTokenCount)
+		out.CacheWrite = clampCount(d.CacheWriteTokens, MaxTokenCount)
 	}
 	for _, n := range []int{u.PromptCacheHitTokens, u.CachedTokens, u.NumCachedTokens} {
 		if out.CacheRead == 0 {
-			out.CacheRead = n
+			out.CacheRead = clampCount(n, MaxTokenCount)
 		}
 	}
 	whole := true
 	if out.CacheRead == 0 && out.CacheWrite == 0 {
-		out.CacheRead, out.CacheWrite = u.CacheReadInputTokens, u.CacheCreationInputTokens
+		out.CacheRead = clampCount(u.CacheReadInputTokens, MaxTokenCount)
+		out.CacheWrite = clampCount(u.CacheCreationInputTokens, MaxTokenCount)
 		// external: Relays forwarding Anthropic fields exclude cached tokens from prompt_tokens when prompt_tokens < cache_read+cache_write.
-		whole = u.PromptTokens >= out.CacheRead+out.CacheWrite
+		whole = prompt >= satAdd(out.CacheRead, out.CacheWrite, MaxTokenCount)
 	}
-	out.Input = u.PromptTokens
+	out.Input = prompt
 	if whole {
-		out.Input = max(u.PromptTokens-out.CacheRead-out.CacheWrite, 0)
+		out.Input = satSub(prompt, satAdd(out.CacheRead, out.CacheWrite, MaxTokenCount), MaxTokenCount)
 	}
 	if u.CompletionTokensDetails != nil {
-		out.Reasoning = u.CompletionTokensDetails.ReasoningTokens
+		out.Reasoning = clampCount(u.CompletionTokensDetails.ReasoningTokens, MaxTokenCount)
 	}
 	if out.Reasoning == 0 && u.ReasoningTokens > 0 {
-		out.Reasoning = u.ReasoningTokens
+		out.Reasoning = clampCount(u.ReasoningTokens, MaxTokenCount)
 	}
 	if u.ServerToolUse != nil && u.ServerToolUse.WebSearchRequests > 0 {
-		out.WebSearchRequests = u.ServerToolUse.WebSearchRequests
+		out.WebSearchRequests = clampCount(u.ServerToolUse.WebSearchRequests, MaxWebSearchRequests)
 	}
 	return out, whole
 }
@@ -191,7 +303,7 @@ func (u ChatUsage) Streamed(p *PromptCount) (Usage, bool) {
 	if !whole {
 		return out, false
 	}
-	return p.Fit(out, u.PromptTokens), p.prompt > 0
+	return p.Fit(out, clampCount(u.PromptTokens, MaxTokenCount)), p.prompt > 0
 }
 
 type rUsage struct {
@@ -210,12 +322,15 @@ type rUsage struct {
 
 func (u rUsage) usage() Usage {
 	d := u.InputTokensDetails
+	in := clampCount(u.InputTokens, MaxTokenCount)
+	cr := clampCount(d.CachedTokens, MaxTokenCount)
+	cw := clampCount(d.CacheWriteTokens, MaxTokenCount)
 	out := Usage{
-		Input: max(u.InputTokens-d.CachedTokens-d.CacheWriteTokens, 0), Output: u.OutputTokens,
-		CacheRead: d.CachedTokens, CacheWrite: d.CacheWriteTokens, Reasoning: u.OutputTokensDetails.ReasoningTokens,
+		Input: satSub(in, satAdd(cr, cw, MaxTokenCount), MaxTokenCount), Output: clampCount(u.OutputTokens, MaxTokenCount),
+		CacheRead: cr, CacheWrite: cw, Reasoning: clampCount(u.OutputTokensDetails.ReasoningTokens, MaxTokenCount),
 	}
 	if u.ServerToolUse != nil && u.ServerToolUse.WebSearchRequests > 0 {
-		out.WebSearchRequests = u.ServerToolUse.WebSearchRequests
+		out.WebSearchRequests = clampCount(u.ServerToolUse.WebSearchRequests, MaxWebSearchRequests)
 	}
 	return out
 }
@@ -229,20 +344,28 @@ type gUsage struct {
 }
 
 func (u gUsage) usage() Usage {
+	prompt := clampCount(u.PromptTokenCount, MaxTokenCount)
+	cached := clampCount(u.CachedContentTokenCount, MaxTokenCount)
+	cand := clampCount(u.CandidatesTokenCount, MaxTokenCount)
+	thoughts := clampCount(u.ThoughtsTokenCount, MaxTokenCount)
 	return Usage{
-		Input:     max(u.PromptTokenCount-u.CachedContentTokenCount, 0),
-		Output:    u.CandidatesTokenCount + u.ThoughtsTokenCount,
-		CacheRead: u.CachedContentTokenCount,
-		Reasoning: u.ThoughtsTokenCount,
+		Input:     satSub(prompt, cached, MaxTokenCount),
+		Output:    satAdd(cand, thoughts, MaxTokenCount),
+		CacheRead: cached,
+		Reasoning: thoughts,
 	}
 }
 
 func (u gUsage) streamed(p *PromptCount) (Usage, bool) {
+	prompt := clampCount(u.PromptTokenCount, MaxTokenCount)
+	cached := clampCount(u.CachedContentTokenCount, MaxTokenCount)
+	cand := clampCount(u.CandidatesTokenCount, MaxTokenCount)
+	thoughts := clampCount(u.ThoughtsTokenCount, MaxTokenCount)
 	return p.Fit(Usage{
-		Output:    u.CandidatesTokenCount + u.ThoughtsTokenCount,
-		CacheRead: u.CachedContentTokenCount,
-		Reasoning: u.ThoughtsTokenCount,
-	}, u.PromptTokenCount), p.prompt > 0
+		Output:    satAdd(cand, thoughts, MaxTokenCount),
+		CacheRead: cached,
+		Reasoning: thoughts,
+	}, prompt), p.prompt > 0
 }
 
 type responsesOutputType struct {

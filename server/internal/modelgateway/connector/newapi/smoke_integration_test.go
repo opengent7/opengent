@@ -108,7 +108,11 @@ func TestRealNewAPISmoke(t *testing.T) {
 	}
 
 	_, res, err := call(wire.Anthropic, "not-a-channel-model", true)
-	if c := modelgateway.Classify(err); res.Wrote || c != modelgateway.ErrorUpstreamHTTP || res.StatusCode != http.StatusServiceUnavailable {
+	c := modelgateway.Classify(err)
+	// external: New API v1.0.0-rc.53+ returns 404 model_not_found (ErrorBadRequest) for unconfigured models; v1.0.0-rc.44 returned 503.
+	isNotFound := c == modelgateway.ErrorBadRequest && res.StatusCode == http.StatusNotFound
+	isNoChannel := c == modelgateway.ErrorUpstreamHTTP && res.StatusCode == http.StatusServiceUnavailable
+	if res.Wrote || (!isNotFound && !isNoChannel) {
 		t.Fatalf("unknown model: %s %+v %v", c, res, err)
 	}
 	upstream.Fail("*", newapitest.UpstreamRateLimited("7"))

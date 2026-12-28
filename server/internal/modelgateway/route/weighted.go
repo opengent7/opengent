@@ -98,6 +98,27 @@ func (s *State) weightedFirst(group string, cs []Candidate) []Candidate {
 	return append(out, cs[best+1:]...)
 }
 
+const weightSlack = 20
+
+func (s *State) weightedAhead(group string, picked, kept Candidate) bool {
+	pk, kk := memberKey(picked), memberKey(kept)
+	if pk == kk {
+		return false
+	}
+	s.rounds.mu.Lock()
+	defer s.rounds.mu.Unlock()
+	r := s.rounds.m[group]
+	if r == nil || r.total <= 0 {
+		return false
+	}
+	curP, okP := r.cur[pk]
+	curK, okK := r.cur[kk]
+	if !okP || !okK {
+		return false
+	}
+	return (curP-curK)/r.total > weightSlack
+}
+
 func (s *State) weightedKept(group string, picked, kept Candidate) {
 	pk, kk := memberKey(picked), memberKey(kept)
 	if pk == kk {

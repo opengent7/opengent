@@ -205,6 +205,14 @@ func (s *State) affineWithPolicy(strategy, group, key string, cs []Candidate, po
 	if _, resting := s.RestOf(cs[at]); resting {
 		return cs, false
 	}
+	if isQuotaSpentHard(cs[at]) && !isQuotaSpentHard(cs[0]) {
+		return cs, false
+	}
+	if strategy == StrategyWeighted && mode == AffinityAuto && policy.IsNewUserTurn {
+		if _, firstResting := s.RestOf(cs[0]); !firstResting && s.weightedAhead(group, cs[0], cs[at]) {
+			return cs, false
+		}
+	}
 	if strategy == StrategyWeighted {
 		s.weightedKept(group, cs[0], cs[at])
 	}
