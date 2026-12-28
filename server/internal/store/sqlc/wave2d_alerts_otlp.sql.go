@@ -436,6 +436,62 @@ func (q *Queries) ListEnabledTenantOTLPExporters(ctx context.Context, tenantID s
 	return items, nil
 }
 
+const listEnabledTenantOTLPExportersByTenants = `-- name: ListEnabledTenantOTLPExportersByTenants :many
+SELECT
+    e.id,
+    e.tenant_id,
+    e.endpoint,
+    e.headers_enc,
+    e.export_traces,
+    e.export_metrics,
+    e.include_bodies,
+    t.security_policy AS tenant_security_policy
+FROM tenant_otlp_exporters e
+LEFT JOIN tenants t ON t.id = e.tenant_id
+WHERE e.tenant_id = ANY($1::text[]) AND e.enabled = true
+ORDER BY e.tenant_id, e.id
+`
+
+type ListEnabledTenantOTLPExportersByTenantsRow struct {
+	ID                   string
+	TenantID             string
+	Endpoint             string
+	HeadersEnc           []byte
+	ExportTraces         bool
+	ExportMetrics        bool
+	IncludeBodies        bool
+	TenantSecurityPolicy []byte
+}
+
+func (q *Queries) ListEnabledTenantOTLPExportersByTenants(ctx context.Context, dollar_1 []string) ([]ListEnabledTenantOTLPExportersByTenantsRow, error) {
+	rows, err := q.db.Query(ctx, listEnabledTenantOTLPExportersByTenants, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEnabledTenantOTLPExportersByTenantsRow{}
+	for rows.Next() {
+		var i ListEnabledTenantOTLPExportersByTenantsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Endpoint,
+			&i.HeadersEnc,
+			&i.ExportTraces,
+			&i.ExportMetrics,
+			&i.IncludeBodies,
+			&i.TenantSecurityPolicy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTenantOTLPExporters = `-- name: ListTenantOTLPExporters :many
 SELECT id, tenant_id, name, endpoint, protocol, enabled, headers_enc, headers_meta, export_traces, export_metrics, include_bodies, created_by, created_at, updated_at FROM tenant_otlp_exporters
 WHERE tenant_id = $1

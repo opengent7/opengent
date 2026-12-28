@@ -87,6 +87,21 @@ SELECT * FROM tenant_otlp_exporters
 WHERE tenant_id = $1 AND enabled = true
 ORDER BY id;
 
+-- name: ListEnabledTenantOTLPExportersByTenants :many
+SELECT
+    e.id,
+    e.tenant_id,
+    e.endpoint,
+    e.headers_enc,
+    e.export_traces,
+    e.export_metrics,
+    e.include_bodies,
+    t.security_policy AS tenant_security_policy
+FROM tenant_otlp_exporters e
+LEFT JOIN tenants t ON t.id = e.tenant_id
+WHERE e.tenant_id = ANY($1::text[]) AND e.enabled = true
+ORDER BY e.tenant_id, e.id;
+
 -- name: GetTenantOTLPExporter :one
 SELECT * FROM tenant_otlp_exporters
 WHERE tenant_id = $1 AND id = $2;
