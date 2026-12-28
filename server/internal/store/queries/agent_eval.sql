@@ -133,6 +133,20 @@ SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_grou
 FROM eval_trials
 WHERE tenant_id = $1 AND id = $2;
 
+-- name: GetEvalTrialWithInstanceState :one
+SELECT tr.id, tr.tenant_id, tr.run_id, tr.suite_id, tr.run_kind, tr.arm_key, tr.target_id, tr.route_group_id, tr.agent_version,
+       tr.instance_id, tr.eval_approval_id, tr.eval_approval_digest, tr.max_concurrency, tr.status, tr.block_reason,
+       tr.grader_results, tr.ledger_summary, tr.started_at, tr.finished_at, tr.created_at, tr.updated_at,
+       tr.requested_model, tr.seed_status, tr.seed_digest_observed,
+       tr.task_spec, tr.drive_state, tr.drive_attempts, tr.drive_last_error,
+       COALESCE(i.state, '')::text AS instance_state
+FROM eval_trials tr
+LEFT JOIN agent_instances i
+  ON i.tenant_id = tr.tenant_id
+ AND i.id = tr.instance_id
+ AND tr.instance_id <> ''
+WHERE tr.tenant_id = $1 AND tr.id = $2;
+
 -- name: LockEvalTrial :one
 SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
        instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
@@ -152,6 +166,21 @@ SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_grou
 FROM eval_trials
 WHERE tenant_id = $1 AND run_id = $2
 ORDER BY created_at, id;
+
+-- name: ListEvalTrialsWithInstanceStateByRun :many
+SELECT tr.id, tr.tenant_id, tr.run_id, tr.suite_id, tr.run_kind, tr.arm_key, tr.target_id, tr.route_group_id, tr.agent_version,
+       tr.instance_id, tr.eval_approval_id, tr.eval_approval_digest, tr.max_concurrency, tr.status, tr.block_reason,
+       tr.grader_results, tr.ledger_summary, tr.started_at, tr.finished_at, tr.created_at, tr.updated_at,
+       tr.requested_model, tr.seed_status, tr.seed_digest_observed,
+       tr.task_spec, tr.drive_state, tr.drive_attempts, tr.drive_last_error,
+       COALESCE(i.state, '')::text AS instance_state
+FROM eval_trials tr
+LEFT JOIN agent_instances i
+  ON i.tenant_id = tr.tenant_id
+ AND i.id = tr.instance_id
+ AND tr.instance_id <> ''
+WHERE tr.tenant_id = $1 AND tr.run_id = $2
+ORDER BY tr.created_at, tr.id;
 
 -- name: UpdateEvalTrialSeedStatus :one
 UPDATE eval_trials
