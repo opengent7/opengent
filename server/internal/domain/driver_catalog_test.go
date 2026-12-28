@@ -92,4 +92,13 @@ func TestRequireProductionSchedulableAndComputeSDKValidation(t *testing.T) {
 	if err := ValidateComputeSDKSubProvider("daytona", true, []string{SandboxDriverComputeSDK}); !errors.Is(err, ErrDriverQuarantined) {
 		t.Fatalf("quarantined computesdk error = %v, want ErrDriverQuarantined", err)
 	}
+	if err := CheckTargetDriverAdmission("acme", false, []string{"acme"}, true); !errors.Is(err, ErrDriverQuarantined) {
+		t.Fatalf("quarantined extension driver in dev error = %v, want ErrDriverQuarantined", err)
+	}
+	if err := CheckTargetDriverAdmission("acme", true, nil, false); !errors.Is(err, ErrDriverNotRegistered) {
+		t.Fatalf("unregistered extension driver in production error = %v, want ErrDriverNotRegistered", err)
+	}
+	if err := CheckTargetDriverAdmission("acme", false, nil, true); err != nil {
+		t.Fatalf("non-quarantined extension driver in dev rejected: %v", err)
+	}
 }

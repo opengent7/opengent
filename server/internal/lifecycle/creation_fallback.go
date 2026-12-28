@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -53,35 +54,41 @@ func (c *Controller) CreateSandboxHopIntent(ctx context.Context, in SandboxHopIn
 				return fmt.Errorf("decode quarantined_drivers: %w", uerr)
 			}
 		}
-		if tgt, terr := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
+		tgt, terr := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
 			TenantID: in.TenantID,
 			TargetID: in.TargetID,
-		}); terr == nil && tgt.Type == "sandbox" && tgt.SandboxDriver != "" {
-			if _, inCatalog := domain.LookupDriverCatalogEntry(tgt.SandboxDriver); inCatalog {
-				if serr := domain.RequireProductionSchedulable(tgt.SandboxDriver, c.productionMode, quarantined); serr != nil {
+		})
+		if terr != nil {
+			if errors.Is(terr, pgx.ErrNoRows) {
+				return errs.New(errs.CodeNotFound, "TARGET_NOT_FOUND")
+			}
+			return terr
+		}
+		if tgt.Type == "sandbox" {
+			if strings.TrimSpace(tgt.SandboxDriver) == "" {
+				return errs.New(errs.CodeConflict, "SANDBOX_CONFIG_MISSING")
+			}
+			if serr := domain.CheckTargetDriverAdmission(tgt.SandboxDriver, c.productionMode, quarantined, !c.productionMode); serr != nil {
+				return errs.New(errs.CodeConflict, serr.Error())
+			}
+			if tgt.SandboxDriver == domain.SandboxDriverComputeSDK {
+				cfg, cerr := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{
+					TargetID: tgt.ID,
+					TenantID: tgt.TenantID,
+				})
+				if cerr != nil {
+					return cerr
+				}
+				var extra map[string]string
+				if len(cfg.ExtraOptions) > 0 {
+					if uerr := json.Unmarshal(cfg.ExtraOptions, &extra); uerr != nil {
+						return errs.New(errs.CodeConflict, "invalid computesdk extra_options")
+					}
+				}
+				if serr := domain.ValidateComputeSDKSubProvider(extra["sub_provider"], c.productionMode, quarantined); serr != nil {
 					return errs.New(errs.CodeConflict, serr.Error())
 				}
-				if tgt.SandboxDriver == domain.SandboxDriverComputeSDK {
-					cfg, cerr := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{
-						TargetID: tgt.ID,
-						TenantID: tgt.TenantID,
-					})
-					if cerr != nil {
-						return cerr
-					}
-					var extra map[string]string
-					if len(cfg.ExtraOptions) > 0 {
-						if uerr := json.Unmarshal(cfg.ExtraOptions, &extra); uerr != nil {
-							return errs.New(errs.CodeConflict, "invalid computesdk extra_options")
-						}
-					}
-					if serr := domain.ValidateComputeSDKSubProvider(extra["sub_provider"], c.productionMode, quarantined); serr != nil {
-						return errs.New(errs.CodeConflict, serr.Error())
-					}
-				}
 			}
-		} else if terr != nil && !errors.Is(terr, pgx.ErrNoRows) {
-			return terr
 		}
 		if err := q.LockTenantInstances(ctx, in.TenantID); err != nil {
 			return err

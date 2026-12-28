@@ -72,6 +72,8 @@ func (db *sandboxUpdateDB) QueryRow(_ context.Context, query string, _ ...any) p
 		return structSingleRow[sqlc.TargetSandboxConfig]{val: db.cfg}
 	case strings.Contains(query, "-- name: CountTargetLiveInstances "):
 		return funcRow{scan: func(dest ...any) error { *dest[0].(*int64) = db.live; return nil }}
+	case strings.Contains(query, "-- name: GetMultiCloudRolloutSettings"):
+		return structSingleRow[sqlc.GetMultiCloudRolloutSettingsRow]{val: sqlc.GetMultiCloudRolloutSettingsRow{MultiCloudV1Rollout: "disabled", QuarantinedDrivers: []byte("[]")}}
 	default:
 		return errRow{err: errors.New("unexpected query: " + query)}
 	}

@@ -341,9 +341,6 @@ func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriver
 func (s *TargetService) SetProductionMode(production bool) { s.productionMode = production }
 
 func (s *TargetService) checkDriverProductionPolicy(ctx context.Context, q *sqlc.Queries, driver string, extraOpts map[string]string) error {
-	if _, inCatalog := domain.LookupDriverCatalogEntry(driver); !inCatalog {
-		return nil
-	}
 	var quarantined []string
 	if ps, err := q.GetMultiCloudRolloutSettings(ctx); err == nil {
 		if len(ps.QuarantinedDrivers) > 0 {
@@ -354,7 +351,7 @@ func (s *TargetService) checkDriverProductionPolicy(ctx context.Context, q *sqlc
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
-	if err := domain.RequireProductionSchedulable(driver, s.productionMode, quarantined); err != nil {
+	if err := domain.CheckTargetDriverAdmission(driver, s.productionMode, quarantined, !s.productionMode); err != nil {
 		return errs.New(errs.CodeConflict, err.Error())
 	}
 	if driver == domain.SandboxDriverComputeSDK {
@@ -363,6 +360,17 @@ func (s *TargetService) checkDriverProductionPolicy(ctx context.Context, q *sqlc
 		}
 	}
 	return nil
+}
+
+func decodeSandboxExtraOptions(raw []byte) (map[string]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var out map[string]string
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return nil, errs.New(errs.CodeConflict, "invalid sandbox extra_options")
+	}
+	return out, nil
 }
 
 func (s *TargetService) verifySandboxCreationPolicy(ctx context.Context, q *sqlc.Queries, sc tenantScope, in domain.SandboxTarget) error {
@@ -713,6 +721,9 @@ func (s *TargetService) precheckSandboxUpdate(ctx context.Context, targetID stri
 		}
 		plan, err := s.sandboxUpdatePlan(ctx, q, sc, t, cfg, in)
 		if err != nil {
+			return err
+		}
+		if err := s.checkDriverProductionPolicy(ctx, q, plan.Driver, plan.ExtraOptions); err != nil {
 			return err
 		}
 		if !plan.probe {
@@ -1220,6 +1231,13 @@ func (s *TargetService) SetSandboxCredentialWithRevision(ctx context.Context, ta
 		if err := s.validateStoredSandboxOptions(cfg); err != nil {
 			return err
 		}
+		extraOpts, err := decodeSandboxExtraOptions(cfg.ExtraOptions)
+		if err != nil {
+			return err
+		}
+		if err := s.checkDriverProductionPolicy(ctx, q, cfg.Driver, extraOpts); err != nil {
+			return err
+		}
 		tenantID = sc.tenantID
 		return nil
 	}); err != nil {
@@ -1236,6 +1254,13 @@ func (s *TargetService) SetSandboxCredentialWithRevision(ctx context.Context, ta
 			return err
 		}
 		if err := s.checkSandboxWrite(cur, nil, expectedDriver, expectedRevision); err != nil {
+			return err
+		}
+		extraOpts, err := decodeSandboxExtraOptions(cur.ExtraOptions)
+		if err != nil {
+			return err
+		}
+		if err := s.checkDriverProductionPolicy(ctx, q, cur.Driver, extraOpts); err != nil {
 			return err
 		}
 		if !sandboxPrecheckMatches(cfg, cur) {
@@ -1311,6 +1336,13 @@ func (s *TargetService) VerifySandboxCredential(ctx context.Context, targetID st
 			return errs.NotFound("sandbox credential")
 		}
 		if err := s.validateStoredSandboxOptions(cfg); err != nil {
+			return err
+		}
+		extraOpts, err := decodeSandboxExtraOptions(cfg.ExtraOptions)
+		if err != nil {
+			return err
+		}
+		if err := s.checkDriverProductionPolicy(ctx, q, cfg.Driver, extraOpts); err != nil {
 			return err
 		}
 		if s.box == nil || !s.box.Configured() {

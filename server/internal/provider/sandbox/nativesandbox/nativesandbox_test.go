@@ -18,18 +18,27 @@ import (
 
 func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 	var (
-		mu        sync.Mutex
-		sandboxes = map[string]string{}
-		actions   = map[string][]string{}
+		mu              sync.Mutex
+		sandboxes       = map[string]string{}
+		actions         = map[string][]string{}
+		lastPayloads    = map[string]ensurePayload{}
+		deliveredTokens = map[string]string{}
+		forceRedirect   bool
+		forceEmptyID    bool
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sk-native-secret" {
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte("invalid key sk-native-secret"))
+			_, _ = w.Write([]byte("invalid key sk-native-secret leaked-upstream-body"))
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		if forceRedirect {
+			w.Header().Set("Location", "/other")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/health":
 			w.WriteHeader(http.StatusOK)
@@ -39,8 +48,19 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			lastPayloads[req.Driver] = req
+			if forceEmptyID {
+				_ = json.NewEncoder(w).Encode(sandboxWire{ID: "", State: "running"})
+				return
+			}
 			sandboxes[req.Name] = "running"
 			_ = json.NewEncoder(w).Encode(sandboxWire{ID: req.Driver + "_" + req.Name, State: "running"})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/bootstrap-token"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/bootstrap-token")
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			deliveredTokens[id] = body["content"]
+			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/drain"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/drain")
 			actions[id] = append(actions[id], "drain")
@@ -73,7 +93,11 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	regs := Registrations(srv.Client(), srv.Client())
+	noRedirectClient := &http.Client{
+		Transport:     srv.Client().Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	regs := Registrations(noRedirectClient, noRedirectClient)
 	if len(regs) != 11 {
 		t.Fatalf("native sandbox registration count = %d, want 11", len(regs))
 	}
@@ -89,6 +113,9 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 			if !ok {
 				t.Fatalf("driver %q not in registry", name)
 			}
+			if _, ok := any(looked.Driver).(sandbox.EnsureTokenDriver); ok {
+				t.Fatalf("driver %q must not implement EnsureTokenDriver", name)
+			}
 			tgt := sandbox.Target{
 				ID:       "tgt_" + name,
 				TenantID: "tnt_1",
@@ -103,21 +130,37 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 			if name == domain.SandboxDriverRailway {
 				tgt.Options = map[string]string{"project_id": "rw_proj_1"}
 			}
+			if name == domain.SandboxDriverModal {
+				tgt.Options = map[string]string{domain.SandboxOptionSessionCap: "2h"}
+			}
 			if chk := looked.Driver.Check(context.Background(), tgt); !chk.OK() {
 				t.Fatalf("Check(%s): %+v", name, chk)
 			}
 			inst := provider.Instance{ID: "ins_" + name, TenantID: "tnt_1", TargetID: tgt.ID}
 			var gotHandle string
-			etd := looked.Driver.(sandbox.EnsureTokenDriver)
-			if err := etd.EnsureWithToken(context.Background(), tgt, provider.EnsureRequest{
+			if err := looked.Driver.Ensure(context.Background(), tgt, provider.EnsureRequest{
 				Instance:        inst,
 				Image:           "ghcr.io/opengent/rt:v1",
+				Env:             map[string]string{sandbox.TokenEnv: "ogi_must_strip"},
 				OnCreatedHandle: func(h string) { gotHandle = h },
-			}, "ogi_tok"); err != nil {
-				t.Fatalf("EnsureWithToken(%s): %v", name, err)
+			}); err != nil {
+				t.Fatalf("Ensure(%s): %v", name, err)
 			}
 			if gotHandle != name+"_ins_"+name {
 				t.Fatalf("handle = %q, want %s_ins_%s", gotHandle, name, name)
+			}
+			mu.Lock()
+			sent := lastPayloads[name]
+			mu.Unlock()
+			if _, leaked := sent.Env[sandbox.TokenEnv]; leaked {
+				t.Fatalf("driver %s leaked bootstrap token into Ensure env", name)
+			}
+			if name == domain.SandboxDriverModal && sent.MaxRunSecs != 7200 {
+				t.Fatalf("modal max_run_seconds = %d, want 7200 for session_cap=2h", sent.MaxRunSecs)
+			}
+			td := looked.Driver.(sandbox.TokenDeliverer)
+			if err := td.DeliverToken(context.Background(), tgt, inst, "ogi_tok_"+name); err != nil {
+				t.Fatalf("DeliverToken(%s): %v", name, err)
 			}
 			if err := looked.Driver.Stop(context.Background(), tgt, provider.StopRequest{Instance: inst, AttemptID: "op.1", FenceSeq: 1}); err != nil {
 				t.Fatalf("Stop(%s): %v", name, err)
@@ -156,6 +199,31 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 	if got := rl.MaxRunFor(sandbox.Target{Options: map[string]string{domain.SandboxOptionSessionCap: "48h"}}); got != 24*time.Hour {
 		t.Fatalf("modal 48h session_cap must clamp to 24h, got %v", got)
 	}
+
+	modalTgt := sandbox.Target{ID: "tgt_modal", TenantID: "tnt_1", Driver: domain.SandboxDriverModal, Hosting: domain.SandboxSaaS, Endpoint: srv.URL, APIKey: "sk-native-secret"}
+	inst := provider.Instance{ID: "ins_err", TenantID: "tnt_1", TargetID: "tgt_modal"}
+	badKeyTgt := modalTgt
+	badKeyTgt.APIKey = "sk-bad"
+	if err := modalReg.Driver.Ensure(context.Background(), badKeyTgt, provider.EnsureRequest{Instance: inst}); err == nil || strings.Contains(err.Error(), "leaked-upstream-body") {
+		t.Fatalf("expected metadata-only error without upstream body, got %v", err)
+	}
+
+	mu.Lock()
+	forceRedirect = true
+	mu.Unlock()
+	if err := modalReg.Driver.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst}); err == nil {
+		t.Fatal("expected 302 redirect response to fail Ensure")
+	}
+	mu.Lock()
+	forceRedirect = false
+	forceEmptyID = true
+	mu.Unlock()
+	if err := modalReg.Driver.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst}); err == nil {
+		t.Fatal("expected empty handle create response to fail Ensure")
+	}
+	mu.Lock()
+	forceEmptyID = false
+	mu.Unlock()
 
 	cfReg, _ := registry.Lookup(domain.SandboxDriverCloudflare)
 	if chk := cfReg.Driver.Check(context.Background(), sandbox.Target{Driver: domain.SandboxDriverCloudflare, Hosting: domain.SandboxSaaS, Endpoint: srv.URL, APIKey: "sk-native-secret"}); chk.OK() {

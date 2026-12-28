@@ -58,6 +58,12 @@ func TestMultiCloudServiceRolloutMigrationAndReclaimPG(t *testing.T) {
 			srcTgtID, tenantID, dstTgtID); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, sandbox_url, egress_policy, max_concurrency, region, data_processor, extra_options) VALUES
+			($1, $2, 'e2b', 'saas', 'https://api.e2b.dev', 'https://api.e2b.dev', 'sandbox', 10, 'us-east', 'E2B', '{}'::jsonb),
+			($3, $2, 'e2b', 'saas', 'https://api.e2b.dev', 'https://api.e2b.dev', 'sandbox', 10, 'us-east', 'E2B', '{}'::jsonb)`,
+			srcTgtID, tenantID, dstTgtID); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `INSERT INTO agent_instances
 			(id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image)
 			VALUES ($1, $2, $3, $4, 'inst-mc', 'running', 'running', $5, 'small', 2000, 4000000000, 10000000000, $6, 'example.com/rt:mc')`,

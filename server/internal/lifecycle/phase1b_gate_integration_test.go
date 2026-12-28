@@ -165,4 +165,9 @@ func TestPhase1BControllerPickSandboxAndFallbackGatePG(t *testing.T) {
 	}); err == nil || !strings.Contains(err.Error(), "DRIVER_QUARANTINED") {
 		t.Fatalf("expected 4-hop fallback to reject computesdk target with quarantined sub_provider=beam, got %v", err)
 	}
+	if _, err := ctrl.CreateSandboxHopIntent(ctx, SandboxHopIntentInput{
+		TenantID: tenantID, ProjectID: projID, InstanceID: instID, TargetID: ids.New(ids.Target), OperationID: opID, DataGeneration: 1,
+	}); err == nil || !strings.Contains(err.Error(), "TARGET_NOT_FOUND") {
+		t.Fatalf("expected 4-hop fallback to reject nonexistent target, got %v", err)
+	}
 }

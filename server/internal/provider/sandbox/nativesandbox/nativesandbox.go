@@ -305,7 +305,6 @@ var (
 	_ sandbox.DescriptorProvider       = (*Driver)(nil)
 	_ sandbox.StopStateInspector       = (*Driver)(nil)
 	_ sandbox.TokenDeliverer           = (*Driver)(nil)
-	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
 	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
 	_ sandbox.RunLimiter               = (*SessionCappedDriver)(nil)
 )
@@ -360,7 +359,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 
 func (d *Driver) KeepsData() bool { return d.Profile.SupportsKeepData }
 
-func (d *SessionCappedDriver) MaxRunFor(t sandbox.Target) time.Duration {
+func (d *Driver) effectiveMaxRun(t sandbox.Target) time.Duration {
 	limit := d.Profile.Descriptor.DefaultMaxRun
 	if raw := strings.TrimSpace(t.Options[domain.SandboxOptionSessionCap]); raw != "" {
 		if parsed, err := domain.ParseSandboxSessionCap(raw); err == nil && parsed > 0 {
@@ -370,6 +369,10 @@ func (d *SessionCappedDriver) MaxRunFor(t sandbox.Target) time.Duration {
 		}
 	}
 	return limit
+}
+
+func (d *SessionCappedDriver) MaxRunFor(t sandbox.Target) time.Duration {
+	return d.effectiveMaxRun(t)
 }
 
 func (d *Driver) endpoint(t sandbox.Target) string {
@@ -390,9 +393,12 @@ func (d *Driver) clientFor(t sandbox.Target) *http.Client {
 	return &http.Client{Timeout: callTimeout}
 }
 
-func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any) (int, error) {
+func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any, extraSecrets ...string) (int, error) {
 	cctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
+	secrets := make([]string, 0, 1+len(extraSecrets))
+	secrets = append(secrets, t.APIKey)
+	secrets = append(secrets, extraSecrets...)
 	var reqBody io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -403,7 +409,7 @@ func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path stri
 	}
 	req, err := http.NewRequestWithContext(cctx, method, d.endpoint(t)+path, reqBody)
 	if err != nil {
-		return 0, err
+		return 0, sandbox.RedactError(err, secrets...)
 	}
 	if t.APIKey != "" {
 		req.Header.Set("Authorization", "Bearer "+t.APIKey)
@@ -414,16 +420,16 @@ func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path stri
 	}
 	resp, err := d.clientFor(t).Do(req)
 	if err != nil {
-		return 0, sandbox.RedactError(err, t.APIKey)
+		return 0, sandbox.RedactError(err, secrets...)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return resp.StatusCode, sandbox.RedactError(err, t.APIKey)
+		return resp.StatusCode, sandbox.RedactError(err, secrets...)
 	}
-	if resp.StatusCode >= 400 {
-		return resp.StatusCode, sandbox.RedactError(fmt.Errorf("%s %s %s: status %d: %s",
-			d.Profile.Descriptor.Driver, method, path, resp.StatusCode, strings.TrimSpace(string(raw))), t.APIKey)
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return resp.StatusCode, sandbox.RedactError(fmt.Errorf("%s %s %s: status %d",
+			d.Profile.Descriptor.Driver, method, path, resp.StatusCode), secrets...)
 	}
 	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
@@ -473,23 +479,14 @@ type sandboxWire struct {
 }
 
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
-	return d.EnsureWithToken(ctx, t, r, "")
-}
-
-func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
 	if err := d.validateTargetOptions(t); err != nil {
 		return err
 	}
 	env := maps.Clone(r.Env)
-	if env == nil {
-		env = map[string]string{}
-	}
-	if token != "" {
-		env[sandbox.TokenEnv] = token
-	}
+	delete(env, sandbox.TokenEnv)
 	var maxSecs int64
-	if d.Profile.Descriptor.DefaultMaxRun > 0 {
-		maxSecs = int64(d.Profile.Descriptor.DefaultMaxRun / time.Second)
+	if maxRun := d.effectiveMaxRun(t); maxRun > 0 {
+		maxSecs = int64(maxRun / time.Second)
 	}
 	payload := ensurePayload{
 		Name:       r.Instance.ID,
@@ -507,8 +504,12 @@ func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provid
 	if _, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes", payload, &out); err != nil {
 		return err
 	}
-	if out.ID != "" && r.OnCreatedHandle != nil {
-		r.OnCreatedHandle(out.ID)
+	handle := strings.TrimSpace(out.ID)
+	if handle == "" {
+		return errors.New(d.Profile.Descriptor.Driver + ": create response missing sandbox id")
+	}
+	if r.OnCreatedHandle != nil {
+		r.OnCreatedHandle(handle)
 	}
 	return nil
 }
@@ -518,7 +519,7 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 		return errors.New(d.Profile.Descriptor.Driver + ": bootstrap token is empty")
 	}
 	body := map[string]string{"path": sandbox.TokenFile, "content": token}
-	_, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(inst.ID)+"/bootstrap-token", body, nil)
+	_, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(inst.ID)+"/bootstrap-token", body, nil, token)
 	return err
 }
 

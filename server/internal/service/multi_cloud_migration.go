@@ -213,6 +213,48 @@ type StartTargetMigrationResult struct {
 	Operation sqlc.Operation
 }
 
+func (s *MultiCloudService) checkDestinationSandboxAdmission(
+	ctx context.Context,
+	q *sqlc.Queries,
+	dstTarget sqlc.GetExecutionTargetWithSandboxConfigRow,
+	quarantinedRaw []byte,
+) error {
+	if dstTarget.Type != "sandbox" {
+		return nil
+	}
+	if strings.TrimSpace(dstTarget.SandboxDriver) == "" {
+		return errs.New(errs.CodeConflict, "SANDBOX_CONFIG_MISSING")
+	}
+	var quarantined []string
+	if len(quarantinedRaw) > 0 {
+		if uerr := json.Unmarshal(quarantinedRaw, &quarantined); uerr != nil {
+			return fmt.Errorf("decode quarantined_drivers: %w", uerr)
+		}
+	}
+	if serr := domain.CheckTargetDriverAdmission(dstTarget.SandboxDriver, s.productionMode, quarantined, !s.productionMode); serr != nil {
+		return errs.New(errs.CodeConflict, serr.Error())
+	}
+	if dstTarget.SandboxDriver == domain.SandboxDriverComputeSDK {
+		cfg, cerr := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{
+			TargetID: dstTarget.ID,
+			TenantID: dstTarget.TenantID,
+		})
+		if cerr != nil {
+			return cerr
+		}
+		var extra map[string]string
+		if len(cfg.ExtraOptions) > 0 {
+			if uerr := json.Unmarshal(cfg.ExtraOptions, &extra); uerr != nil {
+				return errs.New(errs.CodeConflict, "invalid computesdk extra_options")
+			}
+		}
+		if serr := domain.ValidateComputeSDKSubProvider(extra["sub_provider"], s.productionMode, quarantined); serr != nil {
+			return errs.New(errs.CodeConflict, serr.Error())
+		}
+	}
+	return nil
+}
+
 func (s *MultiCloudService) StartTargetMigration(ctx context.Context, in StartTargetMigrationInput) (StartTargetMigrationResult, error) {
 	if in.DestinationTrack == domain.RuntimeTrack2B {
 		return StartTargetMigrationResult{}, errs.New(errs.CodeConflict, "TRACK2B_MIGRATION_DESTINATION_FORBIDDEN")
@@ -239,6 +281,21 @@ func (s *MultiCloudService) StartTargetMigration(ctx context.Context, in StartTa
 		}
 		if domain.MultiCloudRollout(ps.MultiCloudV1Rollout) != domain.MultiCloudRolloutEnabled {
 			return errs.New(errs.CodeConflict, "MULTI_CLOUD_V1_NOT_ENABLED")
+		}
+		dstTarget, derr := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
+			TenantID: in.TenantID,
+			TargetID: in.DestinationTargetID,
+		})
+		if derr != nil {
+			if errors.Is(derr, pgx.ErrNoRows) {
+				return errs.NotFound("destination target")
+			}
+			return derr
+		}
+		if dstTarget.Type == "sandbox" {
+			if err := s.checkDestinationSandboxAdmission(ctx, q, dstTarget, ps.QuarantinedDrivers); err != nil {
+				return err
+			}
 		}
 		if err := q.LockTenantInstances(ctx, in.TenantID); err != nil {
 			return err
@@ -1167,38 +1224,16 @@ func (s *MultiCloudService) MigrateInstanceTargetFromAPI(ctx context.Context, in
 		}
 		if dstTarget.Type == "sandbox" {
 			dstTrack = domain.RuntimeTrack2A
-			if _, inCatalog := domain.LookupDriverCatalogEntry(dstTarget.SandboxDriver); inCatalog {
-				var quarantined []string
-				ps, perr := q.GetMultiCloudRolloutSettings(ctx)
-				if perr != nil && !errors.Is(perr, pgx.ErrNoRows) {
-					return perr
-				}
-				if perr == nil && len(ps.QuarantinedDrivers) > 0 {
-					if uerr := json.Unmarshal(ps.QuarantinedDrivers, &quarantined); uerr != nil {
-						return fmt.Errorf("decode quarantined_drivers: %w", uerr)
-					}
-				}
-				if serr := domain.RequireProductionSchedulable(dstTarget.SandboxDriver, s.productionMode, quarantined); serr != nil {
-					return errs.New(errs.CodeConflict, serr.Error())
-				}
-				if dstTarget.SandboxDriver == domain.SandboxDriverComputeSDK {
-					cfg, cerr := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{
-						TargetID: dstTarget.ID,
-						TenantID: dstTarget.TenantID,
-					})
-					if cerr != nil {
-						return cerr
-					}
-					var extra map[string]string
-					if len(cfg.ExtraOptions) > 0 {
-						if uerr := json.Unmarshal(cfg.ExtraOptions, &extra); uerr != nil {
-							return errs.New(errs.CodeConflict, "invalid computesdk extra_options")
-						}
-					}
-					if serr := domain.ValidateComputeSDKSubProvider(extra["sub_provider"], s.productionMode, quarantined); serr != nil {
-						return errs.New(errs.CodeConflict, serr.Error())
-					}
-				}
+			ps, perr := q.GetMultiCloudRolloutSettings(ctx)
+			if perr != nil && !errors.Is(perr, pgx.ErrNoRows) {
+				return perr
+			}
+			var qRaw []byte
+			if perr == nil {
+				qRaw = ps.QuarantinedDrivers
+			}
+			if err := s.checkDestinationSandboxAdmission(ctx, q, dstTarget, qRaw); err != nil {
+				return err
 			}
 		} else {
 			dstTrack = domain.RuntimeTrack1

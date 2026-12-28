@@ -136,6 +136,12 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 					return nil
 				}
 			case "SOURCE_CUTOVER_SEAL_VERIFY":
+				if curState == "stopping_reconcile" {
+					nextState = "seal_released_terminal"
+					computeReleased = true
+					finished = ts(s.clock.Now())
+					break
+				}
 				if curState != "provisioning" && curState != "sealed_active" && curState != "sealed_with_digest" {
 					return nil
 				}

@@ -17,18 +17,26 @@ import (
 
 func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	var (
-		mu          sync.Mutex
-		sandboxes   = map[string]string{}
-		lastPayload createSandboxRequest
+		mu              sync.Mutex
+		sandboxes       = map[string]string{}
+		lastPayload     createSandboxRequest
+		deliveredTokens = map[string]string{}
+		forceRedirect   bool
+		forceEmptyID    bool
 	)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer sk-computesdk-secret" {
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte("unauthorized key sk-computesdk-secret"))
+			_, _ = w.Write([]byte("unauthorized key sk-computesdk-secret echoed-body-secret"))
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
+		if forceRedirect {
+			w.Header().Set("Location", "/redirected")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/health":
 			w.WriteHeader(http.StatusOK)
@@ -37,8 +45,18 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			if forceEmptyID {
+				_ = json.NewEncoder(w).Encode(sandboxResponse{ID: "", State: "running"})
+				return
+			}
 			sandboxes[lastPayload.Name] = "running"
 			_ = json.NewEncoder(w).Encode(sandboxResponse{ID: "csdk_" + lastPayload.Name, State: "running"})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/bootstrap-token"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/bootstrap-token")
+			var body map[string]string
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			deliveredTokens[id] = body["content"]
+			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/stop")
 			sandboxes[id] = "stopped"
@@ -61,12 +79,20 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	reg := Registration(srv.Client(), false, nil)
+	noRedirectClient := &http.Client{
+		Transport:     srv.Client().Transport,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	reg := Registration(noRedirectClient, false, nil)
 	if _, err := sandbox.NewRegistry([]sandbox.Registration{reg}); err != nil {
 		t.Fatalf("NewRegistry(computesdk): %v", err)
 	}
 
 	drv := reg.Driver.(*Driver)
+	if _, ok := any(drv).(sandbox.EnsureTokenDriver); ok {
+		t.Fatal("computesdk must not implement EnsureTokenDriver that places bootstrap tokens into env")
+	}
+
 	tgt := sandbox.Target{
 		ID:           "tgt_1",
 		TenantID:     "tnt_1",
@@ -82,13 +108,14 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 
 	var gotHandle string
 	inst := provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"}
-	err := drv.EnsureWithToken(context.Background(), tgt, provider.EnsureRequest{
+	err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{
 		Instance:        inst,
 		Image:           "ghcr.io/opengent/rt:v1",
+		Env:             map[string]string{sandbox.TokenEnv: "ogi_tok_must_be_stripped", "FOO": "bar"},
 		OnCreatedHandle: func(h string) { gotHandle = h },
-	}, "ogi_tok_123")
+	})
 	if err != nil {
-		t.Fatalf("EnsureWithToken: %v", err)
+		t.Fatalf("Ensure: %v", err)
 	}
 	if gotHandle != "csdk_ins_1" {
 		t.Fatalf("handle = %q, want csdk_ins_1", gotHandle)
@@ -96,8 +123,14 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	if len(lastPayload.Only) != 1 || lastPayload.Only[0] != "beam" || lastPayload.BYOK != "off" {
 		t.Fatalf("expected locked only=[beam] byok=off, got %+v", lastPayload)
 	}
-	if lastPayload.Env[sandbox.TokenEnv] != "ogi_tok_123" {
-		t.Fatalf("token not injected into env")
+	if _, leaked := lastPayload.Env[sandbox.TokenEnv]; leaked {
+		t.Fatalf("bootstrap token must never be sent in Ensure env")
+	}
+	if err := drv.DeliverToken(context.Background(), tgt, inst, "ogi_tok_123"); err != nil {
+		t.Fatalf("DeliverToken: %v", err)
+	}
+	if deliveredTokens["ins_1"] != "ogi_tok_123" {
+		t.Fatalf("delivered token = %q, want ogi_tok_123", deliveredTokens["ins_1"])
 	}
 
 	stopped, known, err := drv.IsStopped(context.Background(), tgt, inst)
@@ -119,6 +152,13 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 		t.Fatalf("VerifyEphemeralAbsent: absent=%v err=%v", absent, err)
 	}
 
+	prodDrv := &Driver{HTTP: noRedirectClient, Production: true}
+	stage3SubTgt := tgt
+	stage3SubTgt.ExtraOptions = map[string]string{OptionSubProvider: "e2b"}
+	if err := prodDrv.Ensure(context.Background(), stage3SubTgt, provider.EnsureRequest{Instance: inst}); !errors.Is(err, domain.ErrDriverStageNotProductionReady) {
+		t.Fatalf("production mode must reject Stage 1 computesdk parent even for Stage 3 sub-provider, got %v", err)
+	}
+
 	troubledTgt := tgt
 	troubledTgt.ExtraOptions = map[string]string{OptionSubProvider: "blaxel"}
 	if err := drv.Ensure(context.Background(), troubledTgt, provider.EnsureRequest{Instance: inst}); !errors.Is(err, domain.ErrComputeSDKSubProviderTroubled) {
@@ -127,12 +167,30 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 
 	badKeyTgt := tgt
 	badKeyTgt.APIKey = "sk-wrong-secret"
-	if err := drv.Ensure(context.Background(), badKeyTgt, provider.EnsureRequest{Instance: inst}); err == nil || strings.Contains(err.Error(), "sk-wrong-secret") {
-		t.Fatalf("expected redacted auth error, got %v", err)
+	err = drv.Ensure(context.Background(), badKeyTgt, provider.EnsureRequest{Instance: inst})
+	if err == nil || strings.Contains(err.Error(), "sk-wrong-secret") || strings.Contains(err.Error(), "echoed-body-secret") {
+		t.Fatalf("expected metadata-only redacted auth error, got %v", err)
 	}
 
+	mu.Lock()
+	forceRedirect = true
+	mu.Unlock()
+	if err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{Instance: inst}); err == nil {
+		t.Fatal("expected 302 redirect response to fail Ensure")
+	}
+	mu.Lock()
+	forceRedirect = false
+	forceEmptyID = true
+	mu.Unlock()
+	if err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{Instance: inst}); err == nil {
+		t.Fatal("expected empty handle create response to fail Ensure")
+	}
+	mu.Lock()
+	forceEmptyID = false
+	mu.Unlock()
+
 	quarantinedDrv := &Driver{
-		HTTP: srv.Client(),
+		HTTP: noRedirectClient,
 		Quarantine: func(context.Context) ([]string, error) {
 			return []string{"beam"}, nil
 		},
@@ -151,7 +209,7 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	}
 
 	errDrv := &Driver{
-		HTTP: srv.Client(),
+		HTTP: noRedirectClient,
 		Quarantine: func(context.Context) ([]string, error) {
 			return nil, errors.New("db unavailable")
 		},

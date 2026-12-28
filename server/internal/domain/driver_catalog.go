@@ -210,17 +210,37 @@ var (
 
 func RequireProductionSchedulable(driver string, production bool, quarantined []string) error {
 	key := strings.TrimSpace(driver)
-	entry, ok := LookupDriverCatalogEntry(key)
-	if !ok {
-		return fmt.Errorf("%w: %q", ErrDriverNotRegistered, key)
+	if key == "" {
+		return fmt.Errorf("%w: empty driver name", ErrDriverNotRegistered)
 	}
 	if slices.Contains(quarantined, key) {
 		return fmt.Errorf("%w: %q is quarantined by platform policy", ErrDriverQuarantined, key)
+	}
+	entry, ok := LookupDriverCatalogEntry(key)
+	if !ok {
+		return fmt.Errorf("%w: %q", ErrDriverNotRegistered, key)
 	}
 	if production && entry.Stage < Stage3LiveBillingAndCleanupVerified {
 		return fmt.Errorf("%w: %q is at %s (requires %s)", ErrDriverStageNotProductionReady, key, entry.Stage, Stage3LiveBillingAndCleanupVerified)
 	}
 	return nil
+}
+
+func CheckTargetDriverAdmission(driver string, production bool, quarantined []string, allowUnregisteredInDev bool) error {
+	key := strings.TrimSpace(driver)
+	if key == "" {
+		return fmt.Errorf("%w: empty driver name", ErrDriverNotRegistered)
+	}
+	if slices.Contains(quarantined, key) {
+		return fmt.Errorf("%w: %q is quarantined by platform policy", ErrDriverQuarantined, key)
+	}
+	if _, ok := LookupDriverCatalogEntry(key); !ok {
+		if !production && allowUnregisteredInDev {
+			return nil
+		}
+		return fmt.Errorf("%w: %q", ErrDriverNotRegistered, key)
+	}
+	return RequireProductionSchedulable(key, production, quarantined)
 }
 
 func ValidateComputeSDKSubProvider(subProvider string, production bool, quarantined []string) error {
