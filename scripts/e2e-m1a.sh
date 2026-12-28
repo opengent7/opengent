@@ -420,18 +420,67 @@ if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
   secret=$(grep '^OPENGENT_OBJECTSTORE__SECRET_KEY=' "$ENV_FILE" | cut -d= -f2-)
   compose exec -T -e MC_HOST_s="http://opengent:$secret@127.0.0.1:9000" objectstore mc mb -p s/opengent >/dev/null
 fi
+
+wait_all_pids() {
+  local rc=0 pid
+  for pid in "$@"; do
+    wait "$pid" || { [ "$rc" -eq 0 ] && rc=$?; }
+  done
+  return "$rc"
+}
+
+# 阶段 A：在 Docker 读取构建上下文前并行完成宿主机预编译（Admin Web、runtime-test 二进制与 ogctl），
+# 各子进程写入完全不相交的目录，避免与 docker compose build 并发读上下文产生竞态。
+prebuild_pids=()
+prebuild_web=0
 if [ -z "${E2E_NO_BUILD:-}" ] && [ "${GO_BINARIES:-}" = go-prebuilt ] && [ -z "${WEB_DIST:-}" ] \
   && command -v pnpm >/dev/null 2>&1 && [ -d admin-web/node_modules ]; then
   echo "==> prebuilding Admin Web on the host (WEB_DIST=web-prebuilt)"
-  VITE_SOURCEMAP=false pnpm -C admin-web build
-  find admin-web/dist -name "*.map" -delete
-  node scripts/precompress-static.mjs admin-web/dist
+  prebuild_web=1
+  (
+    VITE_SOURCEMAP=false pnpm -C admin-web build
+    find admin-web/dist -name "*.map" -delete
+    node scripts/precompress-static.mjs admin-web/dist
+  ) &
+  prebuild_pids+=("$!")
+fi
+if [ -z "${E2E_RUNTIME_IMAGE:-}" ] && [ "${GO_BINARIES:-}" = go-prebuilt ]; then
+  # 宿主机预编译复用本地 Go 缓存（deploy/e2e/runtime-test.Dockerfile）。
+  rt_arch=$(docker version -f '{{.Server.Arch}}')
+  mkdir -p .build/images/runtime-test
+  (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/ ./cmd/og-init ./cmd/runtime-agent) &
+  prebuild_pids+=("$!")
+  (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/t3 ./test/testdata/faket3) &
+  prebuild_pids+=("$!")
+fi
+if [ -n "${E2E_OGCTL:-}" ]; then
+  cp "$E2E_OGCTL" "$WORK/ogctl"
+else
+  (cd server && go build -o "$WORK/ogctl" ./cmd/ogctl) &
+  prebuild_pids+=("$!")
+fi
+if [ "${#prebuild_pids[@]}" -gt 0 ]; then
+  wait_all_pids "${prebuild_pids[@]}"
+fi
+if [ "$prebuild_web" -eq 1 ]; then
   rm -rf .build/images/admin-web
   mkdir -p .build/images/admin-web
   cp -R admin-web/dist/. .build/images/admin-web/
   export WEB_DIST=web-prebuilt
 fi
-compose up -d "$BUILD_FLAG" --wait postgres mailpit registry server gateway
+
+# 阶段 B：并行启动平台服务与构建 e2e Runtime 镜像（此时 .build/images/ 已只读冻结）。
+stage_pids=()
+(compose up -d "$BUILD_FLAG" --wait postgres mailpit registry server gateway) &
+stage_pids+=("$!")
+if [ -z "${E2E_RUNTIME_IMAGE:-}" ]; then
+  echo "==> building the e2e Runtime image and pushing it to the local registry"
+  (docker build -q -f deploy/e2e/runtime-test.Dockerfile --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
+    --build-arg GO_BINARIES="${GO_BINARIES:-go-build}" -t opengent/runtime-e2e:local . >/dev/null) &
+  stage_pids+=("$!")
+fi
+wait_all_pids "${stage_pids[@]}"
+
 echo "==> enabling environment-id rollout gate (D-118 / D-147)"
 compose exec -T server /usr/local/bin/opengent-server rollout environment-id complete
 if [ -n "$IMAGE_BUILDS" ]; then
@@ -444,15 +493,6 @@ if [ -n "${E2E_RUNTIME_IMAGE:-}" ]; then
   echo "==> pushing the Runtime image $E2E_RUNTIME_IMAGE to the local registry"
   docker tag "$E2E_RUNTIME_IMAGE" $REGISTRY/opengent/runtime-e2e:latest
 else
-  echo "==> building the e2e Runtime image and pushing it to the local registry"
-  if [ "${GO_BINARIES:-}" = go-prebuilt ]; then
-    # 宿主机预编译复用本地 Go 缓存（deploy/e2e/runtime-test.Dockerfile）。
-    rt_arch=$(docker version -f '{{.Server.Arch}}')
-    (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/ ./cmd/og-init ./cmd/runtime-agent \
-      && CGO_ENABLED=0 GOOS=linux GOARCH=$rt_arch go build -o ../.build/images/runtime-test/t3 ./test/testdata/faket3)
-  fi
-  docker build -q -f deploy/e2e/runtime-test.Dockerfile --build-arg GOPROXY="${GOPROXY:-https://proxy.golang.org,direct}" \
-    --build-arg GO_BINARIES="${GO_BINARIES:-go-build}" -t opengent/runtime-e2e:local . >/dev/null
   docker tag opengent/runtime-e2e:local $REGISTRY/opengent/runtime-e2e:latest
 fi
 docker push -q $REGISTRY/opengent/runtime-e2e:latest >/dev/null
@@ -501,11 +541,6 @@ OSB
   export OPENGENT_E2E_SANDBOX_ENDPOINT="http://$PLATFORM_HOST:${E2E_OPENSANDBOX_PORT:-18090}" OPENGENT_E2E_SANDBOX_KEY="$OSB_KEY"
 fi
 
-if [ -n "${E2E_OGCTL:-}" ]; then
-  cp "$E2E_OGCTL" "$WORK/ogctl"
-else
-  (cd server && go build -o "$WORK/ogctl" ./cmd/ogctl)
-fi
 export OPENGENT_BASE_URL=http://localhost:${E2E_HTTP_PORT:-8080}
 
 echo "==> prepare: tenants, project, member invitation, Runtime version, model provider, machine"

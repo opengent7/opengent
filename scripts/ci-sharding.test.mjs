@@ -431,6 +431,7 @@ test("list-go-tests.mjs parses all real repository test files in sharded package
   const dirs = [
     join(repoRoot, "server/test"),
     join(repoRoot, "server/internal/service"),
+    join(repoRoot, "server/internal/lifecycle"),
     join(repoRoot, "server/internal/tools/factoryctl"),
   ];
   for (const dir of dirs) {
@@ -968,8 +969,314 @@ exit 99
       encoding: "utf8",
     });
     assert.equal(rSortFail.status, 17, `go-race-shard.sh must propagate exact sort exit code 17, got ${rSortFail.status} (${rSortFail.stderr})`);
+
+    // Parallel phase execution in go-race-shard.sh must propagate non-zero exit from factoryctl even when pkgs passes.
+    const failFcRaceGo = makeFakeGo(
+      work,
+      "fake-go-race-fail-fc",
+      `
+if [ "$1" = "list" ] && [ "$2" = "-race" ]; then
+  printf 'github.com/opengent7/opengent/server/internal/tools/factoryctl\\t%s\\tfactoryctl_test.go\\t\\n' ${JSON.stringify(fcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
+  exit 0
+fi
+if [ "$1" = "test" ] && [ "$2" = "-race" ]; then
+  if [[ "$*" == *"./internal/tools/factoryctl"* ]]; then
+    echo "--- FAIL: TestFactoryExtra (0.01s)"
+    exit 9
+  fi
+  echo "ok github.com/opengent7/opengent/server/internal/domain 0.01s"
+  exit 0
+fi
+exit 99
+`,
+    );
+    const rFcFail = await spawnAsync("bash", [raceShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: failFcRaceGo },
+      encoding: "utf8",
+    });
+    assert.equal(rFcFail.status, 9, `go-race-shard.sh must propagate factoryctl phase exit code 9, got ${rFcFail.status}: ${rFcFail.stderr}`);
   } finally {
     rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("go-test-shard.sh shards internal/lifecycle deterministically, isolates per-phase DBs when OPENGENT_TEST_DATABASE_URL is set, and propagates parallel phase failures", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-ci-lifecycle-parallel-"));
+  try {
+    const testDir = join(work, "pkg-test");
+    const svcDir = join(work, "pkg-svc");
+    const lcDir = join(work, "pkg-lc");
+    mkdirSync(testDir, { recursive: true });
+    mkdirSync(svcDir, { recursive: true });
+    mkdirSync(lcDir, { recursive: true });
+
+    writeFileSync(
+      join(testDir, "t_test.go"),
+      'package test\nimport "testing"\nfunc TestOne(t *testing.T) {}\nfunc TestTwo(t *testing.T) {}\n',
+    );
+    writeFileSync(
+      join(svcDir, "s_test.go"),
+      'package service\nimport "testing"\nfunc TestSvcOne(t *testing.T) {}\nfunc TestSvcTwo(t *testing.T) {}\n',
+    );
+    writeFileSync(
+      join(lcDir, "l_test.go"),
+      'package lifecycle\nimport "testing"\nfunc TestCustomImageDispatchEvidence(t *testing.T) {}\nfunc TestNodeRecoveryDataGeneration(t *testing.T) {}\nfunc TestLifecycleUnit(t *testing.T) {}\n',
+    );
+
+    const dbLog = join(work, "created-dbs.log");
+    const envLog = join(work, "phase-envs.log");
+    const fakeCreateDB = makeFakeGo(
+      work,
+      "fake-create-db",
+      `echo "$*" >> ${JSON.stringify(dbLog)}`,
+    );
+
+    const makeShardGo = (failTarget, failCode) =>
+      makeFakeGo(
+        work,
+        `fake-go-${failTarget.replace(/[^a-zA-Z0-9_-]/g, "_")}-${failCode}`,
+        `
+if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ]; then
+  printf 'github.com/opengent7/opengent/server/test\\t%s\\tt_test.go\\t\\n' ${JSON.stringify(testDir)}
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\ts_test.go\\t\\n' ${JSON.stringify(svcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/lifecycle\\t%s\\tl_test.go\\t\\n' ${JSON.stringify(lcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
+  printf 'github.com/opengent7/opengent/server/internal/eval\\t/tmp/eval\\t\\t\\n'
+  printf 'github.com/opengent7/opengent/server/internal/pubsub\\t/tmp/pubsub\\t\\t\\n'
+  exit 0
+fi
+if [ "$1" = "test" ]; then
+  printf 'DB=%s ARGS=%s\\n' "\${OPENGENT_TEST_DATABASE_URL:-UNSET}" "$*" >> ${JSON.stringify(envLog)}
+  if [ -n ${JSON.stringify(failTarget)} ] && [[ "$*" == *${JSON.stringify(failTarget)}* ]]; then
+    echo "--- FAIL: TestForcedFailure (0.02s)"
+    exit ${failCode}
+  fi
+  echo "--- PASS: TestOk (0.01s)"
+  exit 0
+fi
+exit 99
+`,
+      );
+
+    // 1) Dry-run determinism & 100% lifecycle partitioning without drops or duplicates
+    const okGo = makeShardGo("", 0);
+    const runDryPartition = async () => {
+      const seen = { pkg: [], svc: [], lc: [], tst: [], sdk: 0 };
+      for (let i = 0; i < 3; i++) {
+        const res = await spawnAsync("bash", [testShardScript, "3", String(i)], {
+          cwd: repoRoot,
+          env: { ...process.env, GO_BIN: okGo, GO_SHARD_DRY_RUN: "1" },
+          encoding: "utf8",
+        });
+        assert.equal(res.status, 0, `dry-run shard ${i} failed: ${res.stderr}`);
+        for (const line of res.stdout.split(/\r?\n/)) {
+          if (line.startsWith("PKG ")) seen.pkg.push(line.slice(4));
+          else if (line.startsWith("SVC ")) seen.svc.push(line.slice(4));
+          else if (line.startsWith("LC ")) seen.lc.push(line.slice(3));
+          else if (line.startsWith("TST ")) seen.tst.push(line.slice(4));
+          else if (line === "SDK sdk/go") seen.sdk++;
+        }
+      }
+      return seen;
+    };
+    const firstPass = await runDryPartition();
+    const secondPass = await runDryPartition();
+    assert.deepEqual(firstPass, secondPass, "GO_SHARD_DRY_RUN=1 must be deterministic");
+    assert.deepEqual(firstPass.lc.sort(), [
+      "TestCustomImageDispatchEvidence",
+      "TestLifecycleUnit",
+      "TestNodeRecoveryDataGeneration",
+    ]);
+    assert.deepEqual(firstPass.pkg.sort(), [
+      "github.com/opengent7/opengent/server/internal/domain",
+      "github.com/opengent7/opengent/server/internal/eval",
+      "github.com/opengent7/opengent/server/internal/pubsub",
+    ]);
+    assert.equal(firstPass.sdk, 1);
+
+    // 2) Parallel execution with OPENGENT_TEST_DATABASE_URL creates isolated per-phase DBs and unsets DB for pubsub
+    const baseURL = "postgres://opengent:opengent@127.0.0.1:5432/opengent?sslmode=disable";
+    const okExec = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GO_BIN: okGo,
+        OPENGENT_TEST_DATABASE_URL: baseURL,
+        PG_CREATE_DB_CMD: fakeCreateDB,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(okExec.status, 0, `parallel shard execution failed: ${okExec.stderr}`);
+
+    const createdLine = readFileSync(dbLog, "utf8").trim();
+    assert.ok(createdLine.includes("og_phase_pkgs"), `expected og_phase_pkgs in ${createdLine}`);
+    assert.ok(createdLine.includes("og_phase_svc"), `expected og_phase_svc in ${createdLine}`);
+    assert.ok(createdLine.includes("og_phase_test"), `expected og_phase_test in ${createdLine}`);
+    assert.ok(createdLine.includes("og_pkg_eval"), `expected og_pkg_eval in ${createdLine}`);
+
+    const envLines = readFileSync(envLog, "utf8").trim().split(/\r?\n/);
+    assert.ok(
+      envLines.some((l) => l.includes("DB=postgres://opengent:opengent@127.0.0.1:5432/og_phase_pkgs?sslmode=disable") && l.includes("/internal/domain")),
+      `pkgs phase must receive og_phase_pkgs URL: ${envLines.join("\n")}`,
+    );
+    assert.ok(
+      envLines.some((l) => l.includes("DB=postgres://opengent:opengent@127.0.0.1:5432/og_pkg_eval?sslmode=disable") && l.includes("/internal/eval")),
+      `eval package must receive dedicated og_pkg_eval URL: ${envLines.join("\n")}`,
+    );
+    assert.ok(
+      envLines.some((l) => l.includes("DB=UNSET") && l.includes("/internal/pubsub")),
+      `pubsub package must run with OPENGENT_TEST_DATABASE_URL unset: ${envLines.join("\n")}`,
+    );
+    assert.ok(
+      envLines.some((l) => l.includes("DB=postgres://opengent:opengent@127.0.0.1:5432/og_phase_svc?sslmode=disable") && l.includes("./internal/service")),
+      `service phase must receive og_phase_svc URL: ${envLines.join("\n")}`,
+    );
+    assert.ok(
+      envLines.some((l) => l.includes("DB=postgres://opengent:opengent@127.0.0.1:5432/og_phase_test?sslmode=disable") && l.includes("./test")),
+      `server/test phase must receive og_phase_test URL: ${envLines.join("\n")}`,
+    );
+
+    // 3) Parallel failure propagation: failing lifecycle phase (exit 13) must fail shard with exact exit 13
+    const failLcGo = makeShardGo("./internal/lifecycle", 13);
+    const rFailLc = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GO_BIN: failLcGo,
+        OPENGENT_TEST_DATABASE_URL: baseURL,
+        PG_CREATE_DB_CMD: fakeCreateDB,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(rFailLc.status, 13, `must propagate failing lifecycle phase exit code 13, got ${rFailLc.status}: ${rFailLc.stderr}`);
+    assert.ok(rFailLc.stdout.includes("TestForcedFailure"), "failing phase output must be preserved");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("ci.yml dorny/paths-filter uses some-with-excludes so e2e skips docs/test/scripts/t3code-only changes while catching all production paths", () => {
+  const ciYaml = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  assert.match(
+    ciYaml,
+    /uses:\s*dorny\/paths-filter@v4[\s\S]*?predicate-quantifier:\s*some-with-excludes/,
+    "ci.yml changes job must configure dorny/paths-filter@v4 with predicate-quantifier: some-with-excludes",
+  );
+
+  // Extract inline YAML filter block under `filters: |`
+  const blockMatch = ciYaml.match(/filters:\s*\|\n((?:[ \t]+.*\n)+)/);
+  assert.ok(blockMatch, "could not locate filters block in .github/workflows/ci.yml");
+  const lines = blockMatch[1].split("\n");
+  const baseIndent = lines[0].match(/^(\s*)/)[1].length;
+  const dedented = lines.map((l) => l.slice(baseIndent));
+
+  const anchors = {};
+  const parseInlineArray = (raw) =>
+    raw
+      .slice(1, -1)
+      .split(",")
+      .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+      .filter(Boolean);
+
+  for (const line of dedented) {
+    const m = line.match(/^\w+:\s*&(\w+)\s*(\[.*\])$/);
+    if (m) anchors[m[1]] = parseInlineArray(m[2]);
+  }
+
+  const e2eIdx = dedented.findIndex((l) => /^e2e:\s*$/.test(l));
+  assert.ok(e2eIdx >= 0, "e2e filter key not found in ci.yml");
+  const e2ePatterns = [];
+  for (let i = e2eIdx + 1; i < dedented.length; i++) {
+    const line = dedented[i];
+    if (!line.trim()) break;
+    if (!/^\s+-/.test(line)) break;
+    const item = line.replace(/^\s+-\s*/, "").trim();
+    if (item.startsWith("*")) {
+      const ref = anchors[item.slice(1)];
+      assert.ok(ref, `unknown YAML anchor ${item}`);
+      e2ePatterns.push(...ref);
+    } else {
+      e2ePatterns.push(item.replace(/^["']|["']$/g, ""));
+    }
+  }
+  assert.ok(e2ePatterns.length > 0, "e2e filter must have patterns");
+
+  // Compile picomatch-compatible glob regex (dot: true) matching dorny/paths-filter@v4 semantics.
+  const globToRegExp = (glob) => {
+    let re = "^";
+    for (let i = 0; i < glob.length; i++) {
+      if (glob.startsWith("**/", i)) {
+        re += "(?:.*/)?";
+        i += 2;
+      } else if (glob.startsWith("**", i)) {
+        re += ".*";
+        i += 1;
+      } else if (glob[i] === "*") {
+        re += "[^/]*";
+      } else if (glob[i] === "?") {
+        re += "[^/]";
+      } else {
+        re += glob[i].replace(/[.+^${}()|[\]\\]/g, "\\$&");
+      }
+    }
+    return new RegExp(`${re}$`);
+  };
+
+  const includes = e2ePatterns.filter((p) => !p.startsWith("!")).map(globToRegExp);
+  const excludes = e2ePatterns.filter((p) => p.startsWith("!")).map((p) => globToRegExp(p.slice(1)));
+
+  // Exact PredicateQuantifier.SOME_WITH_EXCLUDES evaluation from dorny/paths-filter@v4 src/filter.ts
+  const matchesE2E = (filePath) => {
+    if (excludes.some((re) => re.test(filePath))) return false;
+    return includes.some((re) => re.test(filePath));
+  };
+
+  const mustNotTrigger = [
+    "docs/design/research-corevelos.md",
+    "docs/runtime/ops-deploy-compose.md",
+    "README.md",
+    "server/workflows_test.go",
+    "server/internal/service/egress_test.go",
+    "server/internal/lifecycle/queue_integration_test.go",
+    "server/test/auth_integration_test.go",
+    "server/README.md",
+    "admin-web/e2e/governance.spec.ts",
+    "admin-web/src/pages/DashboardPage.test.tsx",
+    "admin-web/src/components/Foo.spec.ts",
+    "scripts/check-doc-links.mjs",
+    "t3code",
+    ".factory/factory.yaml",
+  ];
+  for (const p of mustNotTrigger) {
+    assert.equal(matchesE2E(p), false, `expected e2e filter NOT to match ${p}`);
+  }
+
+  const mustTrigger = [
+    "server/cmd/server/main.go",
+    "server/internal/service/egress.go",
+    "server/api/openapi.yaml",
+    "admin-web/src/App.tsx",
+    "admin-web/playwright.config.ts",
+    "sdk/go/client.go",
+    "sdk/typescript/src/index.ts",
+    "sdk/python/opengent/client.py",
+    "deploy/compose/docker-compose.yml",
+    "deploy/docker/Dockerfile",
+    "deploy/e2e/runtime-test.Dockerfile",
+    "deploy/scripts/install-node.sh",
+    "scripts/e2e-m1a.sh",
+    "scripts/build-image-binaries.sh",
+    "scripts/precompress-static.mjs",
+    ".github/workflows/ci.yml",
+    "scripts/ci/go-test-shard.sh",
+    "Makefile",
+    "package.json",
+    "pnpm-lock.yaml",
+  ];
+  for (const p of mustTrigger) {
+    assert.equal(matchesE2E(p), true, `expected e2e filter TO match ${p}`);
   }
 });
 });

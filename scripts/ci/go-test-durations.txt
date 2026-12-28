@@ -1,21 +1,20 @@
-# server/test 与 server/internal/service 中较慢测试的 CI 实测耗时（秒），scripts/ci/go-test-shard.sh 用它把测试均匀分到各分片；未列出的（不到 2 秒）按默认值计。
-# 刷新：从 live CI go-test 任务日志末尾的 "test durations" 分组汇总（仅保留 >= 2s 的顶层测试）。
-143 TestRuntimeRolloutSubsequentOperation
-121 TestRuntimeRolloutAutomaticRecovery
-113 TestSandboxTemplateVercelRecovery
-108 TestRuntimeRolloutSnapshotEvidence
+# server/test、server/internal/service 与 server/internal/lifecycle 中较慢测试的 CI 实测耗时（秒），scripts/ci/go-test-shard.sh 用它把测试均匀分到各分片；未列出的（不到 2 秒）按默认值计。
+# 刷新：从 live CI go-test 任务日志末尾的 "test durations" 分组汇总（Run #1719，仅保留 >= 2s 的顶层测试）。
+140 TestRuntimeRolloutSubsequentOperation
+124 TestRuntimeRolloutAutomaticRecovery
+105 TestRuntimeRolloutSnapshotEvidence
 100 TestRuntimeRolloutMemberOverride
-60 TestRuntimeRolloutRecoveredExecution
-56 TestRuntimeRolloutImageRepublish
-52 TestLegacyMCPOrdinaryWithdrawal
+59 TestRuntimeRolloutRecoveredExecution
+52 TestRuntimeRolloutImageRepublish
 49 TestCustomImageScanVerifyPublish
+48 TestPhase1BProviderConformanceFake
 48 TestInstanceSnapshotAndRebuildOnDocker
 43 TestRuntimeRolloutRetainedSandbox
-42 TestLegacyMCPIndirectWithdrawal
 41 TestInstanceLifecycleOnDocker
 40 TestRuntimeRolloutRepublishDuringRestart
 38 TestCapacityWaitAndCancel
 36 TestCustomImageBuildOnKubernetesBuilder
+34 TestCustomImageDispatchEvidence
 31 TestInstanceReclaim
 31 TestRuntimeRollouts
 30 TestRuntimeRolloutReplaceDuringImageBuild
@@ -25,6 +24,7 @@
 27 TestAgentPackageManagedBuildProjection
 26 TestEvalForkSnapshotROMinIOEndToEnd
 26 TestSandboxCustomImageOnVercel
+25 TestCheckRestartOperationPersistedRequiresInstanceRowLock
 25 TestDetectPublishTargetsMatchesGoListSoundness
 23 TestRuntimeRolloutRestartEvidence
 23 TestMixedArchKubernetesClusterSchedulesMatchingCustomImage
@@ -35,8 +35,8 @@
 20 TestInstanceFailureAndRetry
 20 TestMCPCapabilityAutoRestartConditionalDrain
 19 TestRuntimeRolloutPausedMemberProgress
-19 TestCustomImageDispatchEvidence
 19 TestRuntimeRolloutPausedRestart
+18 TestModeBDeleteVerificationUsesNormalRetryFence
 18 TestModelGatewayRestartChangesPolicy
 18 TestRuntimeRolloutBlockedDuringPlan
 18 TestQuotaConcurrentCreateWakeAndPurge
@@ -51,6 +51,7 @@
 15 TestRuntimeRolloutRollbackDuringMemberOperation
 15 TestCustomImageEvidenceMigration
 15 TestMCPCapabilityRestartRequiredLifecycle
+14 TestNodeRecoveryDataGeneration
 14 TestCapabilityDelivery
 14 TestWakeOnAccess
 14 TestLifecyclePausesStartupUntilHostFirewallRecovers
@@ -65,6 +66,7 @@
 13 TestRuntimeRolloutCancelledPendingReplacement
 13 TestDockerIdentityExec
 13 TestAgentPackageMemberVersionChoice
+12 TestCapabilityDrainHolderCompetitionAndPreStopDefer
 12 TestSandboxUpgradeApply
 12 TestRuntimeRolloutCanaryRecoveredBatch
 12 TestCustomImageInstanceResolution
@@ -74,22 +76,24 @@
 11 TestSubscribeReturnsAfterListenIsActive
 11 TestLegacyMCPFirstGrantDoesNotFenceInstance
 11 TestInstanceTunnelEgress
+10 TestTargetMigrationWorkerEndToEndPG
 10 TestSecretRedLines
 10 TestAgentEvalMVPDBInvariantsRLSLedgerAndTrialAB
 10 TestRuntimeVerificationGate
 10 TestOperatorStoreSplitBrainFencingModelCheck
 10 TestMigrationsRoundTrip
 10 TestSandboxTemplateResumeAfterCommit
-10 TestModeBDeleteVerificationUsesNormalRetryFence
 9 TestRound19FinalRegressions
 9 TestModelGatewayRevocation
-9 TestCheckRestartOperationPersistedRequiresInstanceRowLock
 9 TestAgentPackageBlockedAliasDelivery
 9 TestCustomTemplateMissingTag
 9 TestSandboxSchedulingLimits
 9 TestAuthorizationDrivenStopKeepsPendingRevocationWhenRuntimeUnavailable
 9 TestProviderConformanceDockerNode
 9 TestEventStream
+8 TestSandboxTemplateVercelRecovery
+8 TestLegacyMCPOrdinaryWithdrawal
+8 TestPhase1BControllerPickSandboxAndFallbackGatePG
 8 TestSandboxInstanceLifecycle
 8 TestLegacyMCPFirstDeliveryAfterRestriction
 8 TestSandboxPlatformEntryRebuildOnNextWake
@@ -102,8 +106,13 @@
 8 TestRLSCustomImages
 8 TestLocalS3Server
 8 TestAntigravityManifestUpstreamSyncAndBinaryOnlyIntegration
+7 TestManagedCapabilityRevocation
+7 TestManagedPolicySyncReceiptCAS
+7 TestManagedPolicyFirstConfiguration
+7 TestNodeDataDispatchCAS
+7 TestNodeEnsureChecksPolicyBeforeBootstrap
+7 TestOperationQueueV2HandoffAndLegacyIsolation
 7 TestRound20FinalRegressions
-7 TestNodeRecoveryDataGeneration
 7 TestModelGatewayManagementOptions
 7 TestVercelSandboxTarget
 7 TestDaytonaSandboxTarget
@@ -118,6 +127,11 @@
 7 TestInstanceSnapshotAndRebuildStateMachine
 7 TestAgentPackageSwitchesArchitectureAndInvalidation
 7 TestInstanceArchiveAndTransfer
+6 TestEgressSyncDuringARunningSyncRunsAgain
+6 TestEgressSyncIsSerializedAndCoalesced
+6 TestPeriodicCapabilitySyncDeduplicatesOnlyActiveJobs
+6 TestWakeOperationWakesSnoozedJobWithoutRevivingCompletedJob
+6 TestReenqueueOperationClearsLegacyCompletedUniqueMask
 6 TestSandboxTemplateWaitingRecovery
 6 TestMCPGatewayProxyEndToEnd
 6 TestPolicyStopsInstances
@@ -176,7 +190,6 @@
 5 TestSandboxTemplateProofDowngrade
 5 TestEphemeralLeaseCrashSafePurgeAndImmutability
 5 TestRLSLLMAttempts
-5 TestCapabilityDrainHolderCompetitionAndPreStopDefer
 5 TestRLSUserScopeSeesOwnMemberships
 5 TestConcurrentMigrationsFromSeveralReplicas
 5 TestRLSLLMUsage
@@ -270,7 +283,6 @@
 3 TestPlatformPool
 3 TestRuntimeRolloutReplaceStrategy
 3 TestModelGatewayModelSyncOptions
-3 TestOperationQueueV2HandoffAndLegacyIsolation
 3 TestManagedOnlyCapabilities
 3 TestRuntimeRolloutCancelledPendingDuringRestart
 3 TestMCPGatewayMigrationDownGuardAndRollback
@@ -294,26 +306,16 @@
 3 TestSignupApprovalFlow
 3 TestSandboxTemplatePublicationAndSweep
 3 TestCrossInstanceForkGrantAndD058CompositeFK
-3 TestManagedCapabilityRevocation
-3 TestManagedPolicyFirstConfiguration
 3 TestRuntimeMetadataPresence
 3 TestACPAgentInstanceConfig
 3 TestCatalogPolicyRepairConcurrency
-3 TestManagedPolicySyncReceiptCAS
 3 TestRuntimeCLIOverridesIntegration
 3 TestInvitationEmailEndToEnd
 3 TestLegacyMCPProjectOverrideDuringFirstDelivery
-3 TestNodeDataDispatchCAS
 3 TestCatalogOverrideResolutionIntegration
 3 TestRuntimeRolloutReplaceLockedOwner
 3 TestRound7FinalRegressions
-3 TestEgressSyncDuringARunningSyncRunsAgain
-3 TestNodeEnsureChecksPolicyBeforeBootstrap
-3 TestWakeOperationWakesSnoozedJobWithoutRevivingCompletedJob
 3 TestRound11FinalRegressions
-3 TestEgressSyncIsSerializedAndCoalesced
-3 TestPeriodicCapabilitySyncDeduplicatesOnlyActiveJobs
-3 TestReenqueueOperationClearsLegacyCompletedUniqueMask
 3 TestRevokeInstanceSessions
 3 TestNodeEnrollmentAndHeartbeat
 3 TestProjectMemberRemovalRevokesRuntimeSessionsBeforeBackendStops
@@ -329,3 +331,4 @@
 3 TestRuntimeRolloutReplaceDuringStop
 3 TestInstanceCreateRules
 3 TestProductionServerAndGatewayD144Wiring
+2 TestLegacyMCPIndirectWithdrawal

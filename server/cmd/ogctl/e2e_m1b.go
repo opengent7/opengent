@@ -237,11 +237,25 @@ func verifyEgressRequest(e *m1bEnv) error {
 		return err
 	}
 	request := r.str("id")
-	time.Sleep(35 * time.Second)
+	canary := "sync-barrier-" + randHex(3) + ".e2e.example.net"
+	cr := e.c.call(http.MethodPost, "/egress-rules", map[string]any{"domain": canary, "action": "allow", "description": "e2e sync barrier"}, as(e.admin, e.s.Tenant))
+	if err := expect("create sync-barrier rule", cr, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	canaryID := cr.str("id")
+	canaryDeleted := false
+	defer func() {
+		if !canaryDeleted {
+			_ = e.c.call(http.MethodDelete, "/egress-rules/"+canaryID, nil, as(e.admin, e.s.Tenant))
+		}
+	}()
+	if err := wait("sync-barrier rule applied", 60*time.Second, func() (bool, string) { return e.resolvesToProxy(canary), "not resolvable yet" }); err != nil {
+		return err
+	}
 	if e.resolvesToProxy(domain) {
 		return fmt.Errorf("%s is allowed before the request was approved", domain)
 	}
-	step("  ok: the pending request is not in effect")
+	step("  ok: the pending request is not in effect after a completed egress sync")
 	if err := expect("project admin cannot approve", e.c.call(http.MethodPost, "/egress-rule-requests/"+request+":approve", nil, as(e.member, e.s.Tenant)),
 		http.StatusForbidden, "PERMISSION_DENIED"); err != nil {
 		return err
@@ -253,6 +267,10 @@ func verifyEgressRequest(e *m1bEnv) error {
 	if err := wait("approved rule applied", 60*time.Second, func() (bool, string) { return e.resolvesToProxy(domain), "not resolvable yet" }); err != nil {
 		return err
 	}
+	if err := expect("delete sync-barrier rule", e.c.call(http.MethodDelete, "/egress-rules/"+canaryID, nil, as(e.admin, e.s.Tenant)), http.StatusNoContent, ""); err != nil {
+		return err
+	}
+	canaryDeleted = true
 	step("  ok: approved; %s resolves to the proxy after %s", domain, time.Since(start).Round(time.Second))
 	return nil
 }

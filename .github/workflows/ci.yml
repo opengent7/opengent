@@ -43,6 +43,9 @@ jobs:
         id: filter
         if: github.event_name == 'pull_request' || github.event_name == 'push'
         with:
+          # 使用 some-with-excludes：仅当文件命中至少一条正向规则且未命中任何 '!' 排除规则时才算匹配，
+          # 避免默认 'some' 语义下 '!server/**/*_test.go' 对无关文件（如 docs/**）恒为 true 导致误触发 e2e-m1b。
+          predicate-quantifier: some-with-excludes
           filters: |
             ci: &ci [".github/workflows/ci.yml", "scripts/ci/**", "Makefile"]
             js: &js ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches/**"]
@@ -134,16 +137,48 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            server/sqlc.yaml
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore rolling Go build cache
+        id: go-gen-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-gen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-gen-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-gen-${{ runner.os }}-${{ runner.arch }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - uses: actions/setup-node@v7
         with:
           node-version: 26
+      - name: resolve prebuilt generator tool versions
+        id: gen-tools-ver
+        run: |
+          sqlc_v=$(awk '$1 == "github.com/sqlc-dev/sqlc" { print $2; exit }' server/go.mod)
+          buf_v=$(awk '$1 == "github.com/bufbuild/buf" { print $2; exit }' server/go.mod)
+          cg_v=$(awk '$1 == "sigs.k8s.io/controller-tools" { print $2; exit }' server/go.mod)
+          echo "key=${sqlc_v}-${buf_v}-${cg_v}" >> "$GITHUB_OUTPUT"
+      - name: cache prebuilt sqlc, buf and controller-gen
+        id: gen-tools-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/bin
+          key: go-gen-tools-${{ runner.os }}-${{ runner.arch }}-${{ steps.gen-tools-ver.outputs.key }}-${{ hashFiles('scripts/ci/install-go-tools.sh') }}
       - name: prebuilt sqlc, buf and controller-gen (versions from server/go.mod)
         env:
           GH_TOKEN: ${{ github.token }}
-        run: scripts/ci/install-go-tools.sh "$HOME/.local/bin" && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        run: |
+          if [ "${{ steps.gen-tools-cache.outputs.cache-hit }}" != "true" ]; then
+            scripts/ci/install-go-tools.sh "$HOME/.local/bin"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: generated code is up to date
         run: |
           make gen SQLC=sqlc BUF=buf CONTROLLER_GEN=controller-gen
@@ -153,6 +188,12 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin '+refs/tags/v*:refs/tags/v*'
           make api-compat
+      - name: save rolling Go build cache
+        if: github.event_name == 'push' && steps.go-gen-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-gen-cache.outputs.cache-primary-key }}
 
   # 仅改文档、i18n、镜像工作流、Runtime 脚本或普通 scripts 时，跳过全量 Go 矩阵（含 Docker 集成测试与竞态检测），
   # 仅运行无 Docker 依赖的跨仓库契约单测，避免纯前端/文档 PR 消耗完整 Go 算力。
@@ -236,11 +277,29 @@ jobs:
           args: --config ../../server/.golangci.yml --timeout=15m
 
   # Go 单元 + 集成测试（-tags=integration 是单元测试的超集，不再单独跑一遍 go test ./...），
-  # 将 server/test 与 server/internal/service 按测试函数粒度与其余包一起 LPT 均衡分到 8 台 runner（总并发控制在 20 以内，避免自排队）。
+  # 将 server/test、server/internal/service 与 server/internal/lifecycle 按测试函数粒度与其余包一起 LPT 均衡分到 8 台 runner；
+  # 配合同机 tmpfs postgres:18-alpine service 容器与分片内多阶段隔离库并行执行，显著缩短冷启动与串行等待。
   go-test:
     needs: changes
     if: needs.changes.outputs.go == 'true'
     runs-on: ${{ vars.CI_RUNNER_LINUX_LARGE || 'ubuntu-latest' }}
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: opengent
+          POSTGRES_PASSWORD: opengent
+          POSTGRES_DB: opengent
+          PGDATA: /var/lib/postgresql/data
+          POSTGRES_INITDB_ARGS: -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=200 -c checkpoint_timeout=1h -c max_wal_size=2GB
+        ports:
+          - 5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=2g
+          --health-cmd="pg_isready -U opengent -d opengent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     strategy:
       fail-fast: false
       matrix:
@@ -267,6 +326,8 @@ jobs:
           restore-keys: |
             go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - name: tests (shard ${{ matrix.shard }} of 8)
+        env:
+          OPENGENT_TEST_DATABASE_URL: postgres://opengent:opengent@127.0.0.1:5432/opengent?sslmode=disable
         run: scripts/ci/go-test-shard.sh 8 ${{ matrix.shard }}
       - name: save rolling Go build cache
         if: github.event_name == 'push' && matrix.shard == 0 && steps.go-build-cache.outputs.cache-hit != 'true'
@@ -275,8 +336,8 @@ jobs:
           path: ~/.cache/go-build
           key: ${{ steps.go-build-cache.outputs.cache-primary-key }}
 
-  # 竞态检测只跑单元测试：按实测 -race 包耗时 LPT 均分到 4 台 runner；当 factory-check 同轮已跑 factoryctl -race 时自动去重。
-  # 隧道、Gateway 与中继是并发密集的代码；Fuzz 目标的种子语料也随单元测试运行。缓存键多带一个文件，不与 go-test 的非 -race 缓存互相覆盖。
+  # 竞态检测只跑单元测试：按实测 -race 包耗时 LPT 均分到 3 台 runner（释放并发槽位避免触发 20-job 排队，同时保持远低于关键路径）；
+  # 隧道、Gateway 与中继是并发密集的代码；Fuzz 目标的种子语料也随单元测试运行。缓存键不与 go-test 的非 -race 缓存互相覆盖。
   go-race:
     needs: changes
     if: needs.changes.outputs.go == 'true'
@@ -284,7 +345,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -306,8 +367,8 @@ jobs:
           key: go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
           restore-keys: |
             go-build-race-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
-      - name: unit tests with the race detector (shard ${{ matrix.shard }} of 4)
-        run: scripts/ci/go-race-shard.sh 4 ${{ matrix.shard }}
+      - name: unit tests with the race detector (shard ${{ matrix.shard }} of 3)
+        run: scripts/ci/go-race-shard.sh 3 ${{ matrix.shard }}
       - name: save rolling Go build cache
         if: github.event_name == 'push' && matrix.shard == 0 && steps.go-build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
@@ -326,12 +387,50 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            sdk/go/go.sum
-            Makefile
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore rolling Go build cache
+        id: go-vuln-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-vuln-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-vuln-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}-
+            go-build-vuln-${{ runner.os }}-${{ runner.arch }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+      - name: resolve govulncheck version
+        id: govulncheck-ver
+        run: |
+          ver=$(awk '/^GOVULNCHECK[[:space:]]*\?=/ { sub(/.*@/, ""); print $1; exit }' Makefile)
+          test -n "$ver" || { echo "failed to parse GOVULNCHECK version from Makefile" >&2; exit 1; }
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+      - name: cache compiled govulncheck binary
+        id: govulncheck-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/bin/govulncheck
+          key: govulncheck-${{ runner.os }}-${{ runner.arch }}-${{ steps.govulncheck-ver.outputs.version }}-${{ hashFiles('server/go.mod') }}
+      - name: install govulncheck (version from Makefile)
+        run: |
+          if [ "${{ steps.govulncheck-cache.outputs.cache-hit }}" != "true" ]; then
+            scripts/ci/install-go-tools.sh --govulncheck "$HOME/.local/bin"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: known vulnerabilities reachable from the code
-        run: make vuln
+        run: make vuln GOVULNCHECK=govulncheck
+      - name: save rolling Go build cache
+        if: github.event_name == 'push' && steps.go-vuln-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-vuln-cache.outputs.cache-primary-key }}
 
   # Admin Web 构建一次（同时检查路由树），产物交给 Playwright 分片，不在每个分片重复构建。
   web-build:
@@ -373,7 +472,7 @@ jobs:
       - name: dependency security
         run: pnpm test:dependency-security
 
-  # 按 4 片并行、每片自适应 CPU 核数（4 vCPU runner 上用满 4 worker，2 vCPU 自动为 2）。
+  # 按 2 片并行、每片自适应 CPU 核数（4 vCPU runner 上用满 4 worker，释放 2 个并发槽位减少 20-job 排队并省去重复 setup）。
   web-test:
     needs: changes
     if: needs.changes.outputs.web == 'true'
@@ -381,7 +480,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -390,8 +489,8 @@ jobs:
           node-version: 26
           cache: pnpm
       - run: pnpm install --frozen-lockfile --filter "@opengent/admin-web..."
-      - name: unit tests (shard ${{ matrix.shard }} of 4)
-        run: pnpm -C admin-web test --shard=${{ matrix.shard }}/4 --maxWorkers=$(nproc)
+      - name: unit tests (shard ${{ matrix.shard }} of 2)
+        run: pnpm -C admin-web test --shard=${{ matrix.shard }}/2 --maxWorkers=$(nproc)
 
   web-e2e:
     needs: web-build
@@ -399,7 +498,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -421,14 +520,14 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-shell-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright-version.outputs.version }}
-      - name: playwright (shard ${{ matrix.shard }} of 4)
+      - name: playwright (shard ${{ matrix.shard }} of 2)
         env:
           E2E_PREBUILT: "1"
         run: |
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
             pnpm -C admin-web exec playwright install --only-shell chromium
           fi
-          pnpm -C admin-web e2e --shard=${{ matrix.shard }}/4
+          pnpm -C admin-web e2e --shard=${{ matrix.shard }}/2
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -530,7 +629,7 @@ jobs:
           rm -f "$cors_log"
           (cd t3code && pnpm install --frozen-lockfile && env -u OPENGENT_REMOTE pnpm -C packages/opengent-i18n exec vp test run && env -u OPENGENT_REMOTE pnpm -C apps/web exec vp test run src/opengent/ src/i18n/locales.test.ts)
 
-  # 与其他任务并行（不依赖它们的产物）。平台镜像打包 runner 上编译的可执行文件（Go 构建缓存持久），不在镜像内冷编译。
+  # 与其他任务并行（不依赖它们的产物）。平台镜像打包 runner 上编译的可执行文件（复用拆分后的 go-mod 与滚动 go-build 缓存），不在镜像内冷编译。
   e2e-m1b:
     needs: changes
     if: needs.changes.outputs.e2e == 'true'
@@ -540,15 +639,37 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            scripts/build-image-binaries.sh
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore rolling Go build cache
+        id: go-e2e-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: pnpm
       - uses: astral-sh/setup-uv@v10.4.2
+      - name: cache uv Python and wheels
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('sdk/python/uv.lock') }}
+          restore-keys: |
+            uv-${{ runner.os }}-${{ runner.arch }}-
       - run: pnpm install --frozen-lockfile
       - name: resolve playwright version
         id: playwright-version
@@ -562,15 +683,39 @@ jobs:
         env:
           GO_BINARIES: go-prebuilt
         run: |
+          # 并行构建 Go 镜像二进制、Admin Web 静态产物与 Playwright 浏览器壳，避免串行等待 43s+。
+          build_pids=()
+          (make image-binaries IMAGE_ARCHS=amd64 IMAGE_TARGETS="server gateway node egress") &
+          build_pids+=("$!")
+          (
+            VITE_SOURCEMAP=false pnpm -C admin-web build
+            find admin-web/dist -name "*.map" -delete
+            node scripts/precompress-static.mjs admin-web/dist
+          ) &
+          build_pids+=("$!")
           if [ "${{ steps.playwright-cache.outputs.cache-hit }}" != "true" ]; then
-            pnpm -C admin-web exec playwright install --only-shell chromium
+            (pnpm -C admin-web exec playwright install --only-shell chromium) &
+            build_pids+=("$!")
           fi
-          make image-binaries IMAGE_ARCHS=amd64 IMAGE_TARGETS="server gateway node egress"
-          make e2e-m1b
-      # 平台、Runtime 与测试镜像占满 runner 磁盘时，setup-go 在结束后保存 Go 缓存会失败（No space left on device）。
+          build_status=0
+          for pid in "${build_pids[@]}"; do
+            wait "$pid" || build_status=$?
+          done
+          [ "$build_status" -eq 0 ] || exit "$build_status"
+          rm -rf .build/images/admin-web
+          mkdir -p .build/images/admin-web
+          cp -R admin-web/dist/. .build/images/admin-web/
+          WEB_DIST=web-prebuilt make e2e-m1b
+      # 平台、Runtime 与测试镜像占满 runner 磁盘时，保存 Go 缓存可能因磁盘不足失败（No space left on device）。
       - name: free disk for the cache save
         if: always()
         run: docker system prune -af --volumes >/dev/null && df -h / | tail -1
+      - name: save rolling Go build cache
+        if: github.event_name == 'push' && steps.go-e2e-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-e2e-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
