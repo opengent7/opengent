@@ -189,6 +189,17 @@ func (c *MigrationJobCoordinator) StartRestore(ctx context.Context, incoming dom
 	if c.running {
 		return nil, nil, nil, false, errors.New("restore slot busy after preemption drain")
 	}
+	if c.store != nil {
+		cmp, committed, err := c.store.PrepareRestoreFence(incoming)
+		if err != nil {
+			return nil, nil, nil, false, err
+		}
+		if cmp == domain.RestoreIdempotentReplay && committed {
+			st := &JobStatus{SnapshotID: incoming.SnapshotID, State: JobSucceeded}
+			c.last["restore"] = st
+			return nil, nil, nil, true, nil
+		}
+	}
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	idCopy := incoming

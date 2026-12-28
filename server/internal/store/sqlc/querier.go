@@ -719,7 +719,7 @@ type Querier interface {
 	GetUser(ctx context.Context, id string) (User, error)
 	GetUserByEmail(ctx context.Context, lower string) (User, error)
 	GetVirtualKeyLLMUsageBudgetWindow(ctx context.Context, arg GetVirtualKeyLLMUsageBudgetWindowParams) (GetVirtualKeyLLMUsageBudgetWindowRow, error)
-	// ⑥ 级检查快照是否仍被未终结 placement / orphan_cleanup 的双钉选列引用。
+	// ⑥ 级检查快照是否仍被未终结 intent / placement / orphan_cleanup / migration 钉选引用。
 	HasActiveCopyProofPin(ctx context.Context, arg HasActiveCopyProofPinParams) (bool, error)
 	// 校验租户在平台池目标上具备有效实例放置授权且目标角色为 instances。
 	HasActivePoolPlacementGrant(ctx context.Context, arg HasActivePoolPlacementGrantParams) (bool, error)
@@ -1003,7 +1003,7 @@ type Querier interface {
 	ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
-	// scope: platform 后台巡检扫描未终结跨目标迁移。
+	// scope: platform 后台巡检扫描需要继续推进的未终结跨目标迁移。
 	ListOpenTargetMigrations(ctx context.Context, arg ListOpenTargetMigrationsParams) ([]InstanceTargetMigration, error)
 	ListOperationStatusesByIDs(ctx context.Context, arg ListOperationStatusesByIDsParams) ([]ListOperationStatusesByIDsRow, error)
 	ListOrphanSnapshotPacks(ctx context.Context, arg ListOrphanSnapshotPacksParams) ([]SnapshotPack, error)

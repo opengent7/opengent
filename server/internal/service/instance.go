@@ -1661,10 +1661,37 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 			return err
 		}
 	} else {
+		if in.AllowTargetFallback {
+			ps, perr := q.LockPlatformSettingsForShare(ctx)
+			if perr != nil {
+				return perr
+			}
+			if domain.MultiCloudRollout(ps.MultiCloudV1Rollout) != domain.MultiCloudRolloutEnabled {
+				return errs.New(errs.CodeConflict, "MULTI_CLOUD_V1_NOT_ENABLED")
+			}
+			if targetID.Valid && targetID.String != "" {
+				tgt, terr := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
+					TenantID: sc.TenantID, TargetID: targetID.String,
+				})
+				if terr == nil && tgt.Type != "sandbox" {
+					return errs.New(errs.CodeInvalidArgument, "allow_target_fallback is only supported for sandbox targets")
+				}
+			}
+		}
 		op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpCreate, domain.StatePending,
 			actor, in.IdempotencyKey)
 		if err != nil {
 			return err
+		}
+		if in.AllowTargetFallback {
+			if _, ferr := tx.Exec(ctx, `
+				UPDATE operations
+				SET create_fallback_cancellable = true,
+				    requires_v1_placement_ledger = true,
+				    updated_at = now()
+				WHERE tenant_id = $1 AND id = $2`, op.TenantID, op.ID); ferr != nil {
+				return ferr
+			}
 		}
 	}
 	if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {

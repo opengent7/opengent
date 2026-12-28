@@ -6,8 +6,172 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/riverqueue/river"
+
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
+
+const FailedSnapshotCleanupSweepInterval = 2 * time.Minute
+
+type FailedSnapshotCleanupSweepArgs struct{}
+
+func (FailedSnapshotCleanupSweepArgs) Kind() string { return "failed_snapshot_cleanup_sweep" }
+
+func (FailedSnapshotCleanupSweepArgs) InsertOpts() river.InsertOpts {
+	return river.InsertOpts{
+		Queue:       QueuePeriodicFast,
+		MaxAttempts: 1,
+		UniqueOpts: river.UniqueOpts{
+			ByArgs:  true,
+			ByQueue: true,
+			ByState: liveOperationJobStates,
+		},
+	}
+}
+
+type failedSnapshotCleanupSweepWorker struct {
+	river.WorkerDefaults[FailedSnapshotCleanupSweepArgs]
+	c *Controller
+}
+
+func (w *failedSnapshotCleanupSweepWorker) Work(ctx context.Context, _ *river.Job[FailedSnapshotCleanupSweepArgs]) error {
+	return w.c.SweepFailedSnapshotCleanups(ctx)
+}
+
+func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
+	if c == nil || c.o.Store == nil {
+		return nil
+	}
+	now := timeNow()
+	afterID := ""
+	for {
+		var batch []sqlc.Snapshot
+		err := c.o.Store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var qerr error
+			batch, qerr = q.ListPendingFailedSnapshotCleanups(ctx, sqlc.ListPendingFailedSnapshotCleanupsParams{
+				AfterID:   afterID,
+				PageLimit: 100,
+			})
+			return qerr
+		})
+		if err != nil {
+			return err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		for _, snap := range batch {
+			afterID = snap.ID
+			var maxExp *time.Time
+			if snap.MaxUploadUrlExpiresAt.Valid {
+				t := snap.MaxUploadUrlExpiresAt.Time
+				maxExp = &t
+			}
+			verdict := EvaluateSnapshotQuiescence(SnapshotQuiescenceEvidence{
+				Now:                   now,
+				PresignState:          snap.PresignState,
+				MaxUploadURLExpiresAt: maxExp,
+				FallbackAnchorAt:      snap.UpdatedAt.Time,
+				CaptureRuntimeTrack:   domain.RuntimeTrack(snap.CaptureRuntimeTrack),
+				SourceBootEpoch:       snap.SourceBootEpoch,
+				Drain: StorageDrainConfig{
+					EnforcedMaxPutDuration: DefaultStorageCommitDrainWindow,
+					CommitDrainMargin:      DefaultCommitDrainMargin,
+				},
+			})
+			if !verdict.Quiesced {
+				continue
+			}
+			if snap.ObjectKey != "" && c.o.Snapshots != nil {
+				var regPacks map[string]bool
+				isV2 := snap.FormatVersion >= 2
+				if isV2 {
+					regPacks = map[string]bool{}
+					_ = c.o.Store.WithScope(ctx, store.Scope{TenantID: snap.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+						packs, err := q.ListInstanceSnapshotPacks(ctx, sqlc.ListInstanceSnapshotPacksParams{
+							TenantID:   snap.TenantID,
+							InstanceID: snap.InstanceID,
+						})
+						if err != nil {
+							return err
+						}
+						for _, pk := range packs {
+							regPacks[pk.ID] = true
+						}
+						return nil
+					})
+				}
+				absent, _, serr := SweepFailedSnapshotObjects(ctx, c.o.Snapshots, snap.TenantID, isV2, snap.InstanceID, snap.ID, snap.ObjectKey, regPacks)
+				if serr != nil || !absent {
+					continue
+				}
+			} else if snap.ObjectKey != "" && c.o.Snapshots == nil {
+				continue
+			}
+			_ = c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: snap.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+				_, err := q.MarkSnapshotObjectCleanupQuiesced(ctx, sqlc.MarkSnapshotObjectCleanupQuiescedParams{
+					TenantID: snap.TenantID,
+					ID:       snap.ID,
+				})
+				return err
+			})
+		}
+		if len(batch) < 100 {
+			break
+		}
+	}
+
+	delAfterID := ""
+	for {
+		var batch []sqlc.Snapshot
+		err := c.o.Store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var qerr error
+			batch, qerr = q.ListDeferredDeleteSnapshots(ctx, sqlc.ListDeferredDeleteSnapshotsParams{
+				AfterID:   delAfterID,
+				PageLimit: 100,
+			})
+			return qerr
+		})
+		if err != nil {
+			return err
+		}
+		if len(batch) == 0 {
+			return nil
+		}
+		for _, snap := range batch {
+			delAfterID = snap.ID
+			_ = c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: snap.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+				if _, err := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{
+					TenantID: snap.TenantID, ID: snap.InstanceID,
+				}); err != nil {
+					return err
+				}
+				if _, err := q.LockOperationsReferencingSnapshot(ctx, sqlc.LockOperationsReferencingSnapshotParams{
+					TenantID: snap.TenantID, SnapshotID: pgtype.Text{String: snap.ID, Valid: true},
+				}); err != nil {
+					return err
+				}
+				pinned, err := q.HasActiveCopyProofPin(ctx, sqlc.HasActiveCopyProofPinParams{
+					TenantID: snap.TenantID, SnapshotID: pgtype.Text{String: snap.ID, Valid: true},
+				})
+				if err != nil || pinned {
+					return err
+				}
+				_, err = q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{
+					TenantID: snap.TenantID, ID: snap.ID,
+				})
+				return err
+			})
+		}
+		if len(batch) < 100 {
+			return nil
+		}
+	}
+}
 
 const (
 	DefaultCommitDrainMargin          = 60 * time.Second

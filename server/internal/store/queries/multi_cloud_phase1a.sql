@@ -91,9 +91,15 @@ SELECT EXISTS (
 )::boolean AS granted;
 
 -- name: HasActiveCopyProofPin :one
--- ⑥ 级检查快照是否仍被未终结 placement / orphan_cleanup 的双钉选列引用。
+-- ⑥ 级检查快照是否仍被未终结 intent / placement / orphan_cleanup / migration 钉选引用。
 SELECT (
     EXISTS (
+        SELECT 1 FROM sandbox_creation_intents i
+        WHERE i.tenant_id = sqlc.arg('tenant_id') AND i.finished_at IS NULL
+          AND (i.copy_proof_pin_snapshot_id = sqlc.arg('snapshot_id')
+               OR i.p6_copy_proof_snapshot_id = sqlc.arg('snapshot_id'))
+    )
+    OR EXISTS (
         SELECT 1 FROM sandbox_instance_placements p
         WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.finished_at IS NULL
           AND (p.copy_proof_pin_snapshot_id = sqlc.arg('snapshot_id')
@@ -104,6 +110,13 @@ SELECT (
         WHERE o.tenant_id = sqlc.arg('tenant_id') AND o.finished_at IS NULL
           AND (o.copy_proof_pin_snapshot_id = sqlc.arg('snapshot_id')
                OR o.p6_copy_proof_snapshot_id = sqlc.arg('snapshot_id'))
+    )
+    OR EXISTS (
+        SELECT 1 FROM instance_target_migrations m
+        WHERE m.tenant_id = sqlc.arg('tenant_id') AND m.completed_at IS NULL
+          AND (m.recovery_snapshot_id = sqlc.arg('snapshot_id')
+               OR m.captured_final_snapshot_id = sqlc.arg('snapshot_id')
+               OR m.source_clean_snapshot_id = sqlc.arg('snapshot_id'))
     )
 )::boolean AS pinned;
 
@@ -312,6 +325,7 @@ ORDER BY created_at ASC, id ASC;
 UPDATE sandbox_instance_placements
 SET role = 'retired_terminal',
     cleanup_state = 'deleted_verified',
+    byoc_compute_absent_verified = false,
     quota_owner = false,
     reserved_compute = false,
     reserved_instances = 0,
@@ -322,7 +336,11 @@ SET role = 'retired_terminal',
     oob_absent_reconciled_at = coalesce(sqlc.narg('oob_absent_reconciled_at'), oob_absent_reconciled_at),
     finished_at = now(),
     updated_at = now()
-WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL;
+WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL
+  AND role IN (
+      'retired_awaiting_rebuild_verify', 'retired_awaiting_recovery_release',
+      'retired_byoc_pending_confirm', 'abandoned_pending_reconcile'
+  );
 
 -- =============================================================================
 -- Sandbox orphan cleanups
@@ -508,6 +526,7 @@ ORDER BY created_at ASC, id ASC;
 -- name: ListQuarantinedNodeLeasesForTarget :many
 SELECT * FROM node_migration_leases
 WHERE tenant_id = $1 AND target_id = $2 AND finished_at IS NULL
+  AND state = 'quarantined_post_cutover_modified'
 ORDER BY created_at ASC, id ASC;
 
 -- name: CloseNodeMigrationLeaseTerminal :execrows
@@ -519,7 +538,8 @@ SET state = sqlc.arg('state'),
     updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id')
   AND id = sqlc.arg('id')
-  AND finished_at IS NULL;
+  AND finished_at IS NULL
+  AND state = 'quarantined_post_cutover_modified';
 
 -- name: UpdateNodeMigrationLeaseState :one
 UPDATE node_migration_leases
@@ -539,6 +559,7 @@ RETURNING *;
 SELECT t.id, t.tenant_id, t.name, t.type, t.visibility,
        coalesce(s.driver, '')::text AS sandbox_driver,
        coalesce(s.hosting, '')::text AS sandbox_hosting,
+       coalesce(s.endpoint, '')::text AS sandbox_endpoint,
        coalesce(s.configuration_revision, 0)::bigint AS configuration_revision,
        s.current_credential_version_id
 FROM execution_targets t
@@ -563,9 +584,10 @@ SET migration_protocol_version = sqlc.arg('migration_protocol_version'),
 WHERE id = sqlc.arg('id');
 
 -- name: ListOpenTargetMigrations :many
--- scope: platform 后台巡检扫描未终结跨目标迁移。
+-- scope: platform 后台巡检扫描需要继续推进的未终结跨目标迁移。
 SELECT * FROM instance_target_migrations
 WHERE completed_at IS NULL
+  AND phase NOT IN ('succeeded', 'failed', 'cancelled', 'abandoned_to_rebuild', 'activation_failed')
   AND id > sqlc.arg('after_id')
 ORDER BY id ASC
 LIMIT sqlc.arg('page_limit');

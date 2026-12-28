@@ -133,4 +133,52 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 	if sealer.verifyCalls != 1 {
 		t.Fatalf("expected live verify call, got %d", sealer.verifyCalls)
 	}
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:         "req-stale-revoke",
+				InstanceId:        "ins_1",
+				MigrationId:       "mig_1",
+				MigrationLeaseId:  "nml_1",
+				MigrationFenceSeq: 4,
+				Revoke:            true,
+			},
+		},
+	})
+	if sender.msgs[3].GetSyncMigrationLeaseResult().GetOk() {
+		t.Fatalf("expected stale revoke with lower fence to be rejected")
+	}
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:         "req-revoke-ok",
+				InstanceId:        "ins_1",
+				MigrationId:       "mig_1",
+				MigrationLeaseId:  "nml_1",
+				MigrationFenceSeq: 6,
+				Revoke:            true,
+			},
+		},
+	})
+	if !sender.msgs[4].GetSyncMigrationLeaseResult().GetOk() {
+		t.Fatalf("expected valid revoke to succeed")
+	}
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:          "req-resurrect-stale",
+				InstanceId:         "ins_1",
+				MigrationId:        "mig_1",
+				MigrationLeaseId:   "nml_1",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+				MigrationFenceSeq:  6,
+			},
+		},
+	})
+	if sender.msgs[5].GetSyncMigrationLeaseResult().GetOk() {
+		t.Fatalf("expected stale sync at/below revoked fence to be rejected")
+	}
 }

@@ -667,6 +667,7 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 	river.AddWorker(ws, &evalTrialDriveSweepWorker{c: c})
 	river.AddWorker(ws, &targetMigrationWorker{c: c})
 	river.AddWorker(ws, &targetMigrationSweepWorker{c: c})
+	river.AddWorker(ws, &failedSnapshotCleanupSweepWorker{c: c})
 	river.AddWorker(ws, &tenantPurgeWorker{c: c})
 	river.AddWorker(ws, &snapshotScheduleWorker{c: c})
 	river.AddWorker(ws, &runtimeRolloutWorker{c: c})
@@ -756,6 +757,10 @@ func NewQueue(pool *pgxpool.Pool, c *Controller, workers int, logger *slog.Logge
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(TargetMigrationSweepInterval),
 				func() (river.JobArgs, *river.InsertOpts) { return TargetMigrationSweepArgs{}, nil },
+				nil,
+			), river.NewPeriodicJob(
+				river.PeriodicInterval(FailedSnapshotCleanupSweepInterval),
+				func() (river.JobArgs, *river.InsertOpts) { return FailedSnapshotCleanupSweepArgs{}, nil },
 				nil,
 			), river.NewPeriodicJob(
 				river.PeriodicInterval(EgressSyncInterval),

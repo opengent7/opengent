@@ -870,6 +870,9 @@ func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertifica
 			if err := h.allowRenewal(nodeID, interval, true); err != nil {
 				return nil, err
 			}
+			if ident, ierr := pki.InstanceIdentityFromCertificate(leaf); ierr == nil && ident.BindingClaim != "" {
+				return h.cfg.CA.SignInstanceWithPlacement(csr.Raw, nodeID, ident.BindingClaim, h.cfg.CertTTL)
+			}
 			return h.cfg.CA.SignInstance(csr.Raw, nodeID, h.cfg.CertTTL)
 		})
 		if status.Code(err) == codes.ResourceExhausted {

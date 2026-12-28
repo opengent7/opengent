@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,20 +34,31 @@ func (s *InstanceTunnelService) InstanceCertificateRenewed(ctx context.Context, 
 		if err != nil {
 			return err
 		}
-		if err := s.rotateTunnelCertificate(ctx, q, inst, oldSerial, newSerial); err != nil {
+		isV1 := inst.TunnelCertV1Serial != "" && inst.TunnelCertV1Serial == oldSerial
+		if err := s.rotateTunnelCertificate(ctx, q, inst, oldSerial, newSerial, isV1); err != nil {
 			return err
 		}
 		return q.ClearInstanceTunnelRenewal(ctx, sqlc.ClearInstanceTunnelRenewalParams{TenantID: inst.TenantID, InstanceID: id})
 	})
 }
 
-func (s *InstanceTunnelService) rotateTunnelCertificate(ctx context.Context, q *sqlc.Queries, inst sqlc.LockInstanceTunnelIdentityRow, oldSerial, newSerial string) error {
+func (s *InstanceTunnelService) rotateTunnelCertificate(ctx context.Context, q *sqlc.Queries, inst sqlc.LockInstanceTunnelIdentityRow, oldSerial, newSerial string, isV1 bool) error {
 	if inst.TunnelCertSerial != oldSerial || newSerial == "" || oldSerial == newSerial {
 		return errInstanceTunnelClosed
 	}
-	rows, err := q.RenewInstanceTunnelCertSerial(ctx, sqlc.RenewInstanceTunnelCertSerialParams{
-		ID: inst.ID, OldSerial: oldSerial, NewSerial: newSerial, ClosedStates: tunnelClosedStates,
-	})
+	var (
+		rows int64
+		err  error
+	)
+	if isV1 {
+		rows, err = q.RenewInstanceTunnelCertSerialV1(ctx, sqlc.RenewInstanceTunnelCertSerialV1Params{
+			ID: inst.ID, OldSerial: oldSerial, NewSerial: newSerial, ClosedStates: tunnelClosedStates,
+		})
+	} else {
+		rows, err = q.RenewInstanceTunnelCertSerial(ctx, sqlc.RenewInstanceTunnelCertSerialParams{
+			ID: inst.ID, OldSerial: oldSerial, NewSerial: newSerial, ClosedStates: tunnelClosedStates,
+		})
+	}
 	if err != nil {
 		return err
 	}
@@ -63,10 +75,11 @@ func (s *InstanceTunnelService) RenewInstanceCertificate(ctx context.Context, pr
 	if previous == nil || previous.SerialNumber == nil || csr == nil || len(csr.RawSubjectPublicKeyInfo) == 0 || sign == nil {
 		return nil, errInstanceTunnelClosed
 	}
-	id, err := pki.InstanceIDFromCertificate(previous)
+	prevIdent, err := pki.InstanceIdentityFromCertificate(previous)
 	if err != nil {
 		return nil, errInstanceTunnelClosed
 	}
+	id := prevIdent.InstanceID
 	oldSerial := previous.SerialNumber.Text(16)
 	var cert *x509.Certificate
 	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
@@ -78,19 +91,25 @@ func (s *InstanceTunnelService) RenewInstanceCertificate(ctx context.Context, pr
 		if now.Before(previous.NotBefore) || !now.Before(previous.NotAfter) {
 			return errInstanceTunnelClosed
 		}
+		if prevIdent.BindingClaim != "" {
+			if err := verifyBindingMatchesCurrentTopology(ctx, q, inst, prevIdent.BindingClaim); err != nil {
+				return err
+			}
+		}
 		if inst.TunnelCertSerial != oldSerial {
-			cert, err = s.recoverTunnelCertificate(ctx, q, inst, oldSerial, csr)
+			cert, err = s.recoverTunnelCertificate(ctx, q, inst, oldSerial, prevIdent.BindingClaim, csr)
 			return err
 		}
 		cert, err = sign()
 		if err != nil {
 			return err
 		}
-		if !matchesTunnelRequest(cert, id, csr, now) {
+		if !matchesTunnelRequest(cert, id, prevIdent.BindingClaim, csr, now) {
 			return errInstanceTunnelClosed
 		}
 		newSerial := cert.SerialNumber.Text(16)
-		if err := s.rotateTunnelCertificate(ctx, q, inst, oldSerial, newSerial); err != nil {
+		isV1 := prevIdent.BindingClaim != "" || (inst.TunnelCertV1Serial != "" && inst.TunnelCertV1Serial == oldSerial)
+		if err := s.rotateTunnelCertificate(ctx, q, inst, oldSerial, newSerial, isV1); err != nil {
 			return err
 		}
 		until := now.Add(tunnel.InstanceRenewalRecoveryWindow)
@@ -111,7 +130,7 @@ func (s *InstanceTunnelService) RenewInstanceCertificate(ctx context.Context, pr
 	return cert, nil
 }
 
-func (s *InstanceTunnelService) recoverTunnelCertificate(ctx context.Context, q *sqlc.Queries, inst sqlc.LockInstanceTunnelIdentityRow, oldSerial string, csr *x509.CertificateRequest) (*x509.Certificate, error) {
+func (s *InstanceTunnelService) recoverTunnelCertificate(ctx context.Context, q *sqlc.Queries, inst sqlc.LockInstanceTunnelIdentityRow, oldSerial, expectedBinding string, csr *x509.CertificateRequest) (*x509.Certificate, error) {
 	receipt, err := q.GetInstanceTunnelRenewal(ctx, sqlc.GetInstanceTunnelRenewalParams{
 		TenantID: inst.TenantID, InstanceID: inst.ID, PreviousSerial: oldSerial, IssuedSerial: inst.TunnelCertSerial,
 	})
@@ -126,7 +145,7 @@ func (s *InstanceTunnelService) recoverTunnelCertificate(ctx context.Context, q 
 	}
 	cert, err := x509.ParseCertificate(receipt.CertificateDer)
 	now := s.clock.Now()
-	if err != nil || !now.Before(receipt.RecoverUntil.Time) || cert.SerialNumber.Text(16) != inst.TunnelCertSerial || !matchesTunnelRequest(cert, inst.ID, csr, now) {
+	if err != nil || !now.Before(receipt.RecoverUntil.Time) || cert.SerialNumber.Text(16) != inst.TunnelCertSerial || !matchesTunnelRequest(cert, inst.ID, expectedBinding, csr, now) {
 		return nil, errInstanceTunnelClosed
 	}
 	if err := s.audit.Record(ctx, q, audit.Entry{
@@ -138,11 +157,37 @@ func (s *InstanceTunnelService) recoverTunnelCertificate(ctx context.Context, q 
 	return cert, nil
 }
 
-func matchesTunnelRequest(cert *x509.Certificate, id string, csr *x509.CertificateRequest, now time.Time) bool {
+func verifyBindingMatchesCurrentTopology(ctx context.Context, q *sqlc.Queries, inst sqlc.LockInstanceTunnelIdentityRow, claim string) error {
+	if claim == "" {
+		return nil
+	}
+	if activePlm, err := q.GetActiveSandboxPlacementForInstance(ctx, inst.ID); err == nil && activePlm.ID != "" {
+		if claim != "plm:"+activePlm.ID {
+			return errInstanceTunnelClosed
+		}
+		return nil
+	}
+	if inst.TargetID.Valid && inst.NodeID.Valid && inst.NodeID.String != "" {
+		want := "node:" + inst.TargetID.String + ":" + inst.NodeID.String + ":" + formatInt32(inst.DataGeneration)
+		if claim != want {
+			return errInstanceTunnelClosed
+		}
+	}
+	return nil
+}
+
+func formatInt32(v int32) string {
+	return strconv.FormatInt(int64(v), 10)
+}
+
+func matchesTunnelRequest(cert *x509.Certificate, id, expectedBinding string, csr *x509.CertificateRequest, now time.Time) bool {
 	if cert == nil || cert.SerialNumber == nil {
 		return false
 	}
-	certID, err := pki.InstanceIDFromCertificate(cert)
-	return err == nil && certID == id && !now.Before(cert.NotBefore) && now.Before(cert.NotAfter) &&
+	ident, err := pki.InstanceIdentityFromCertificate(cert)
+	if err != nil || ident.InstanceID != id || ident.BindingClaim != expectedBinding {
+		return false
+	}
+	return !now.Before(cert.NotBefore) && now.Before(cert.NotAfter) &&
 		bytes.Equal(cert.RawSubjectPublicKeyInfo, csr.RawSubjectPublicKeyInfo)
 }

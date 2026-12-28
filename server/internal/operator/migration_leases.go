@@ -24,44 +24,63 @@ type MigrationLeaseRecord struct {
 }
 
 type MigrationLeaseStore struct {
-	mu     sync.RWMutex
-	leases map[string]map[string]*MigrationLeaseRecord
+	mu            sync.RWMutex
+	leases        map[string]map[string]*MigrationLeaseRecord
+	revokedFences map[string]map[string]uint64
 }
 
 func NewMigrationLeaseStore() *MigrationLeaseStore {
-	return &MigrationLeaseStore{leases: map[string]map[string]*MigrationLeaseRecord{}}
+	return &MigrationLeaseStore{
+		leases:        map[string]map[string]*MigrationLeaseRecord{},
+		revokedFences: map[string]map[string]uint64{},
+	}
 }
 
 func (s *MigrationLeaseStore) Sync(req *tunnelv1.SyncMigrationLease) error {
-	if req == nil || req.GetInstanceId() == "" || req.GetMigrationLeaseId() == "" {
-		return errors.New("instance_id and migration_lease_id are required")
+	if req == nil || req.GetInstanceId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
+		return errors.New("instance_id, migration_lease_id, and positive migration_fence_seq are required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	instID, leaseID := req.GetInstanceId(), req.GetMigrationLeaseId()
+	instID, leaseID, fenceSeq := req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq()
+	var existingFence uint64
+	if byLease := s.leases[instID]; byLease != nil && byLease[leaseID] != nil {
+		existingFence = byLease[leaseID].FenceSeq
+	}
+	var revokedFence uint64
+	if byRev := s.revokedFences[instID]; byRev != nil {
+		revokedFence = byRev[leaseID]
+	}
 	if req.GetRevoke() {
+		if fenceSeq < existingFence || fenceSeq < revokedFence {
+			return errors.New("STALE_MIGRATION_FENCE_SEQ")
+		}
 		if byLease := s.leases[instID]; byLease != nil {
 			delete(byLease, leaseID)
 			if len(byLease) == 0 {
 				delete(s.leases, instID)
 			}
 		}
+		if s.revokedFences[instID] == nil {
+			s.revokedFences[instID] = map[string]uint64{}
+		}
+		s.revokedFences[instID][leaseID] = fenceSeq
 		return nil
+	}
+	if fenceSeq < existingFence || fenceSeq <= revokedFence {
+		return errors.New("STALE_MIGRATION_FENCE_SEQ")
 	}
 	byLease := s.leases[instID]
 	if byLease == nil {
 		byLease = map[string]*MigrationLeaseRecord{}
 		s.leases[instID] = byLease
 	}
-	if existing := byLease[leaseID]; existing != nil && existing.FenceSeq > req.GetMigrationFenceSeq() {
-		return errors.New("STALE_MIGRATION_FENCE_SEQ")
-	}
 	byLease[leaseID] = &MigrationLeaseRecord{
 		LeaseID:                leaseID,
 		MigrationID:            req.GetMigrationId(),
 		InstanceID:             instID,
 		Role:                   req.GetMigrationLeaseRole(),
-		FenceSeq:               req.GetMigrationFenceSeq(),
+		FenceSeq:               fenceSeq,
 		ExpectedDataGeneration: req.GetExpectedDataGeneration(),
 		ExpectedDataOwnerOpID:  req.GetExpectedDataOwnerOpId(),
 		ExpectedCRUID:          req.GetExpectedCrUid(),

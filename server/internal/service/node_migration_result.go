@@ -32,43 +32,79 @@ func migrationLeaseRoleDB(r tunnelv1.MigrationLeaseRole) string {
 func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tunnelv1.OperationResult) error {
 	migID := strings.TrimSpace(r.GetMigrationId())
 	role := migrationLeaseRoleDB(r.GetMigrationLeaseRole())
-	if migID == "" || role == "" {
+	fenceSeq := r.GetMigrationFenceSeq()
+	if migID == "" || role == "" || fenceSeq == 0 {
 		return nil
 	}
 	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		var leaseID, tenantID, curState string
-		var curFence int64
+		var (
+			leaseID, tenantID, curState               string
+			expectedCRUID, expectedDigest             string
+			ensureRunOpID, deleteAttemptID, stopAttID string
+			curFence                                  int64
+		)
 		err := tx.QueryRow(ctx, `
-			SELECT id, tenant_id, state, fence_seq
+			SELECT id, tenant_id, state, fence_seq, expected_source_cr_uid, expected_volume_digest,
+			       ensure_run_op_id, delete_attempt_id, stop_attempt_id
 			FROM node_migration_leases
-			WHERE migration_id = $1 AND node_id = $2 AND role = $3 AND finished_at IS NULL
+			WHERE migration_id = $1 AND node_id = $2 AND role = $3 AND fence_seq = $4 AND finished_at IS NULL
 			ORDER BY id ASC
 			LIMIT 1
-			FOR UPDATE`, migID, nodeID, role).Scan(&leaseID, &tenantID, &curState, &curFence)
+			FOR UPDATE`, migID, nodeID, role, int64(fenceSeq)).Scan( //nolint:gosec // fence_seq validated positive
+			&leaseID, &tenantID, &curState, &curFence, &expectedCRUID, &expectedDigest,
+			&ensureRunOpID, &deleteAttemptID, &stopAttID,
+		)
 		if err != nil {
 			if err == pgx.ErrNoRows {
 				return nil
 			}
 			return err
 		}
-		if r.GetMigrationFenceSeq() > 0 && int64(r.GetMigrationFenceSeq()) < curFence { //nolint:gosec // fence_seq fits int64
+		if int64(fenceSeq) != curFence { //nolint:gosec // fence_seq matches curFence
 			return nil
 		}
 		if curState == "quarantined_post_cutover_modified" {
 			return nil
 		}
+		opID := strings.TrimSpace(r.GetOperationId())
+		switch role {
+		case "CANDIDATE_RESTORE_ONLY", "CANDIDATE_ACTIVATE":
+			if ensureRunOpID != "" && opID != ensureRunOpID {
+				return nil
+			}
+		case "RETIRED_SOURCE_CLEANUP":
+			if deleteAttemptID != "" && opID != deleteAttemptID {
+				return nil
+			}
+		case "SOURCE_TEMP_CAPTURE":
+			if stopAttID != "" && opID != stopAttID {
+				return nil
+			}
+		}
+
 		errCode := strings.TrimSpace(r.GetErrorCode())
-		if !r.GetOk() && (errCode == "SOURCE_VOLUME_MODIFIED_POST_CUTOVER" || errCode == "SOURCE_IDENTITY_MISMATCH") {
+		incomingCRUID := strings.TrimSpace(r.GetSealedCrUid())
+		incomingDigest := strings.TrimSpace(r.GetVolumeTreeDigest())
+		crMismatch := expectedCRUID != "" && incomingCRUID != "" && incomingCRUID != expectedCRUID
+		digestMismatch := role == "SOURCE_CUTOVER_SEAL_VERIFY" && expectedDigest != "" && incomingDigest != "" && incomingDigest != expectedDigest
+		if crMismatch || digestMismatch || (!r.GetOk() && (errCode == "SOURCE_VOLUME_MODIFIED_POST_CUTOVER" || errCode == "SOURCE_IDENTITY_MISMATCH")) {
+			quarantineReason := errCode
+			if crMismatch {
+				quarantineReason = "SOURCE_IDENTITY_MISMATCH"
+			} else if digestMismatch {
+				quarantineReason = "SOURCE_VOLUME_MODIFIED_POST_CUTOVER"
+			}
 			_, err = q.UpdateNodeMigrationLeaseState(ctx, sqlc.UpdateNodeMigrationLeaseStateParams{
 				TenantID:        tenantID,
 				ID:              leaseID,
 				State:           "quarantined_post_cutover_modified",
 				Role:            role,
 				ComputeReleased: false,
-				LastError:       truncate(errCode+": "+strings.TrimSpace(r.GetMessage()), 500),
+				LastError:       truncate(quarantineReason+": "+strings.TrimSpace(r.GetMessage()), 500),
 			})
 			return err
 		}
+
 		nextState := curState
 		computeReleased := false
 		var finished pgtype.Timestamptz
@@ -82,7 +118,7 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 				nextState = "active_running"
 			}
 		case "SOURCE_CUTOVER_SEAL_VERIFY":
-			if r.GetOk() && r.GetVolumeTreeDigest() != "" {
+			if r.GetOk() && incomingDigest != "" {
 				nextState = "sealed_with_digest"
 			} else if r.GetOk() && r.GetSourceVolumeReadOnlySealed() {
 				nextState = "sealed_active"
@@ -98,14 +134,22 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 		if !r.GetOk() {
 			lastErr = truncate(strings.TrimSpace(errCode+": "+r.GetMessage()), 500)
 		}
+		persistCRUID := ""
+		if expectedCRUID == "" {
+			persistCRUID = incomingCRUID
+		}
+		persistDigest := ""
+		if expectedDigest == "" {
+			persistDigest = incomingDigest
+		}
 		_, err = q.UpdateNodeMigrationLeaseState(ctx, sqlc.UpdateNodeMigrationLeaseStateParams{
 			TenantID:             tenantID,
 			ID:                   leaseID,
 			State:                nextState,
 			Role:                 role,
 			ComputeReleased:      computeReleased,
-			ExpectedSourceCrUid:  strings.TrimSpace(r.GetSealedCrUid()),
-			ExpectedVolumeDigest: strings.TrimSpace(r.GetVolumeTreeDigest()),
+			ExpectedSourceCrUid:  persistCRUID,
+			ExpectedVolumeDigest: persistDigest,
 			LastError:            lastErr,
 			FinishedAt:           finished,
 		})

@@ -157,7 +157,7 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 	require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if _, err := q.CreateBoundInstanceTunnelToken(ctx, sqlc.CreateBoundInstanceTunnelTokenParams{
 			ID: tok1ID, TenantID: tenantID, InstanceID: instID, TokenHash: hashTok1,
-			ExpiresAt: ts(time.Now().UTC().Add(time.Hour)), TokenRole: "instance_active",
+			ExpiresAt: ts(time.Now().UTC().Add(time.Hour)), TokenRole: "instance_create_hop",
 			TargetID: text(tgt1), DataGeneration: pgtype.Int4{Int32: 1, Valid: true},
 			CreateAttemptSeq: pgtype.Int4{Int32: 1, Valid: true}, IntentID: text(hop1.ID),
 		}); err != nil {
@@ -165,7 +165,7 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 		}
 		_, err := q.CreateBoundInstanceTunnelToken(ctx, sqlc.CreateBoundInstanceTunnelTokenParams{
 			ID: tok2ID, TenantID: tenantID, InstanceID: instID, TokenHash: hashTok2,
-			ExpiresAt: ts(time.Now().UTC().Add(time.Hour)), TokenRole: "instance_active",
+			ExpiresAt: ts(time.Now().UTC().Add(time.Hour)), TokenRole: "instance_create_hop",
 			TargetID: text(tgt2), DataGeneration: pgtype.Int4{Int32: 1, Valid: true},
 			CreateAttemptSeq: pgtype.Int4{Int32: 2, Valid: true}, IntentID: text(hop2.ID),
 		})
@@ -176,7 +176,18 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 	require.NoError(t, err)
 	tunSvc := NewInstanceTunnelService(st, clk, InstallInfo{}, logger).WithAudit(rec)
 
-	_, _, _, err = tunSvc.RedeemPlacement(ctx, rawTok2, func(id, claim string) (*x509.Certificate, error) {
+	_, _, _, err = tunSvc.RedeemPlacement(ctx, rawTok1, func(id, claim string, isCand bool) (*x509.Certificate, error) {
+		if isCand {
+			return ca.SignPlacement(csrDER, id, claim, time.Hour)
+		}
+		return ca.SignInstanceWithPlacement(csrDER, id, claim, time.Hour)
+	})
+	require.ErrorIs(t, err, tunnel.ErrInvalidToken)
+
+	_, _, _, err = tunSvc.RedeemPlacement(ctx, rawTok2, func(id, claim string, isCand bool) (*x509.Certificate, error) {
+		if isCand {
+			return ca.SignPlacement(csrDER, id, claim, time.Hour)
+		}
 		return ca.SignInstanceWithPlacement(csrDER, id, claim, time.Hour)
 	})
 	require.ErrorIs(t, err, tunnel.ErrHandlePersistPending)
@@ -184,7 +195,8 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 	_, err = ctrl.RecordSandboxHopProviderHandle(ctx, tenantID, hop2.ID, "sb-handle-2")
 	require.NoError(t, err)
 
-	gotInst, gotTgt, cert, err := tunSvc.RedeemPlacement(ctx, rawTok2, func(id, claim string) (*x509.Certificate, error) {
+	gotInst, gotTgt, cert, err := tunSvc.RedeemPlacement(ctx, rawTok2, func(id, claim string, isCand bool) (*x509.Certificate, error) {
+		require.False(t, isCand)
 		return ca.SignInstanceWithPlacement(csrDER, id, claim, time.Hour)
 	})
 	require.NoError(t, err)
@@ -212,7 +224,7 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 	require.Equal(t, cert.SerialNumber.Text(16), v1Serial)
 	require.Equal(t, hop2.ID, activePlmID)
 
-	_, _, _, err = tunSvc.RedeemPlacement(ctx, rawTok1, func(id, claim string) (*x509.Certificate, error) {
+	_, _, _, err = tunSvc.RedeemPlacement(ctx, rawTok1, func(id, claim string, _ bool) (*x509.Certificate, error) {
 		return ca.SignInstanceWithPlacement(csrDER, id, claim, time.Hour)
 	})
 	require.ErrorIs(t, err, tunnel.ErrInvalidToken)

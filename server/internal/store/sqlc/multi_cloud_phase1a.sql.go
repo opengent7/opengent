@@ -89,6 +89,7 @@ SET state = $1,
 WHERE tenant_id = $3
   AND id = $4
   AND finished_at IS NULL
+  AND state = 'quarantined_post_cutover_modified'
 `
 
 type CloseNodeMigrationLeaseTerminalParams struct {
@@ -145,6 +146,7 @@ const closeSandboxPlacementTerminal = `-- name: CloseSandboxPlacementTerminal :e
 UPDATE sandbox_instance_placements
 SET role = 'retired_terminal',
     cleanup_state = 'deleted_verified',
+    byoc_compute_absent_verified = false,
     quota_owner = false,
     reserved_compute = false,
     reserved_instances = 0,
@@ -156,6 +158,10 @@ SET role = 'retired_terminal',
     finished_at = now(),
     updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL
+  AND role IN (
+      'retired_awaiting_rebuild_verify', 'retired_awaiting_recovery_release',
+      'retired_byoc_pending_confirm', 'abandoned_pending_reconcile'
+  )
 `
 
 type CloseSandboxPlacementTerminalParams struct {
@@ -1045,6 +1051,7 @@ const getExecutionTargetWithSandboxConfig = `-- name: GetExecutionTargetWithSand
 SELECT t.id, t.tenant_id, t.name, t.type, t.visibility,
        coalesce(s.driver, '')::text AS sandbox_driver,
        coalesce(s.hosting, '')::text AS sandbox_hosting,
+       coalesce(s.endpoint, '')::text AS sandbox_endpoint,
        coalesce(s.configuration_revision, 0)::bigint AS configuration_revision,
        s.current_credential_version_id
 FROM execution_targets t
@@ -1066,6 +1073,7 @@ type GetExecutionTargetWithSandboxConfigRow struct {
 	Visibility                 string
 	SandboxDriver              string
 	SandboxHosting             string
+	SandboxEndpoint            string
 	ConfigurationRevision      int64
 	CurrentCredentialVersionID pgtype.Text
 }
@@ -1081,6 +1089,7 @@ func (q *Queries) GetExecutionTargetWithSandboxConfig(ctx context.Context, arg G
 		&i.Visibility,
 		&i.SandboxDriver,
 		&i.SandboxHosting,
+		&i.SandboxEndpoint,
 		&i.ConfigurationRevision,
 		&i.CurrentCredentialVersionID,
 	)
@@ -1205,6 +1214,12 @@ func (q *Queries) GetTargetSandboxCredentialVersion(ctx context.Context, arg Get
 const hasActiveCopyProofPin = `-- name: HasActiveCopyProofPin :one
 SELECT (
     EXISTS (
+        SELECT 1 FROM sandbox_creation_intents i
+        WHERE i.tenant_id = $1 AND i.finished_at IS NULL
+          AND (i.copy_proof_pin_snapshot_id = $2
+               OR i.p6_copy_proof_snapshot_id = $2)
+    )
+    OR EXISTS (
         SELECT 1 FROM sandbox_instance_placements p
         WHERE p.tenant_id = $1 AND p.finished_at IS NULL
           AND (p.copy_proof_pin_snapshot_id = $2
@@ -1216,6 +1231,13 @@ SELECT (
           AND (o.copy_proof_pin_snapshot_id = $2
                OR o.p6_copy_proof_snapshot_id = $2)
     )
+    OR EXISTS (
+        SELECT 1 FROM instance_target_migrations m
+        WHERE m.tenant_id = $1 AND m.completed_at IS NULL
+          AND (m.recovery_snapshot_id = $2
+               OR m.captured_final_snapshot_id = $2
+               OR m.source_clean_snapshot_id = $2)
+    )
 )::boolean AS pinned
 `
 
@@ -1224,7 +1246,7 @@ type HasActiveCopyProofPinParams struct {
 	SnapshotID pgtype.Text
 }
 
-// ⑥ 级检查快照是否仍被未终结 placement / orphan_cleanup 的双钉选列引用。
+// ⑥ 级检查快照是否仍被未终结 intent / placement / orphan_cleanup / migration 钉选引用。
 func (q *Queries) HasActiveCopyProofPin(ctx context.Context, arg HasActiveCopyProofPinParams) (bool, error) {
 	row := q.db.QueryRow(ctx, hasActiveCopyProofPin, arg.TenantID, arg.SnapshotID)
 	var pinned bool
@@ -1390,6 +1412,7 @@ func (q *Queries) ListDeferredDeleteSnapshots(ctx context.Context, arg ListDefer
 const listOpenTargetMigrations = `-- name: ListOpenTargetMigrations :many
 SELECT id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at FROM instance_target_migrations
 WHERE completed_at IS NULL
+  AND phase NOT IN ('succeeded', 'failed', 'cancelled', 'abandoned_to_rebuild', 'activation_failed')
   AND id > $1
 ORDER BY id ASC
 LIMIT $2
@@ -1400,7 +1423,7 @@ type ListOpenTargetMigrationsParams struct {
 	PageLimit int32
 }
 
-// scope: platform 后台巡检扫描未终结跨目标迁移。
+// scope: platform 后台巡检扫描需要继续推进的未终结跨目标迁移。
 func (q *Queries) ListOpenTargetMigrations(ctx context.Context, arg ListOpenTargetMigrationsParams) ([]InstanceTargetMigration, error) {
 	rows, err := q.db.Query(ctx, listOpenTargetMigrations, arg.AfterID, arg.PageLimit)
 	if err != nil {
@@ -1538,6 +1561,7 @@ func (q *Queries) ListPendingFailedSnapshotCleanups(ctx context.Context, arg Lis
 const listQuarantinedNodeLeasesForTarget = `-- name: ListQuarantinedNodeLeasesForTarget :many
 SELECT id, tenant_id, original_project_id, project_id, instance_id, migration_id, target_id, node_id, role, state, fence_seq, retired_inst_fence_seq, required_stop_inst_fence_seq, compute_released, ensure_run_op_id, delete_attempt_id, stop_attempt_id, legacy_cr_uid, expected_source_cr_uid, expected_volume_digest, cr_absent_verified, provision_barrier_drained, ensure_dispatched_at, secret_write_dispatched_at, secret_write_outcome, unconverged_secret_write_attempts, legacy_cr_env_clear_outcome, last_error, resolution_note, created_at, updated_at, finished_at FROM node_migration_leases
 WHERE tenant_id = $1 AND target_id = $2 AND finished_at IS NULL
+  AND state = 'quarantined_post_cutover_modified'
 ORDER BY created_at ASC, id ASC
 `
 

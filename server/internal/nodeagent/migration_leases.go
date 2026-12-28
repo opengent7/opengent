@@ -56,16 +56,21 @@ type MigrationLeaseRecord struct {
 type migrationLeaseWALPayload struct {
 	Version               int                                         `json:"version"`
 	ActiveMigrationLeases map[string]map[string]*MigrationLeaseRecord `json:"active_migration_leases"`
+	RevokedFences         map[string]map[string]uint64                `json:"revoked_fences,omitempty"`
 }
 
 type MigrationLeaseStore struct {
-	mu     sync.RWMutex
-	dir    string
-	leases map[string]map[string]*MigrationLeaseRecord
+	mu            sync.RWMutex
+	dir           string
+	leases        map[string]map[string]*MigrationLeaseRecord
+	revokedFences map[string]map[string]uint64
 }
 
 func NewMigrationLeaseStore() *MigrationLeaseStore {
-	return &MigrationLeaseStore{leases: map[string]map[string]*MigrationLeaseRecord{}}
+	return &MigrationLeaseStore{
+		leases:        map[string]map[string]*MigrationLeaseRecord{},
+		revokedFences: map[string]map[string]uint64{},
+	}
 }
 
 func (s *MigrationLeaseStore) LoadFromDir(dir string) error {
@@ -89,48 +94,102 @@ func (s *MigrationLeaseStore) LoadFromDir(dir string) error {
 	if p.ActiveMigrationLeases == nil {
 		p.ActiveMigrationLeases = map[string]map[string]*MigrationLeaseRecord{}
 	}
+	if p.RevokedFences == nil {
+		p.RevokedFences = map[string]map[string]uint64{}
+	}
 	s.leases = p.ActiveMigrationLeases
+	s.revokedFences = p.RevokedFences
 	return nil
 }
 
+func cloneLeaseMap(in map[string]map[string]*MigrationLeaseRecord) map[string]map[string]*MigrationLeaseRecord {
+	out := make(map[string]map[string]*MigrationLeaseRecord, len(in))
+	for k, v := range in {
+		inner := make(map[string]*MigrationLeaseRecord, len(v))
+		for lk, lv := range v {
+			cp := *lv
+			inner[lk] = &cp
+		}
+		out[k] = inner
+	}
+	return out
+}
+
+func cloneRevokedMap(in map[string]map[string]uint64) map[string]map[string]uint64 {
+	out := make(map[string]map[string]uint64, len(in))
+	for k, v := range in {
+		inner := make(map[string]uint64, len(v))
+		for lk, lv := range v {
+			inner[lk] = lv
+		}
+		out[k] = inner
+	}
+	return out
+}
+
 func (s *MigrationLeaseStore) Sync(req *tunnelv1.SyncMigrationLease) error {
-	if req == nil || req.GetInstanceId() == "" || req.GetMigrationLeaseId() == "" {
-		return errors.New("instance_id and migration_lease_id are required")
+	if req == nil || req.GetInstanceId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
+		return errors.New("instance_id, migration_lease_id, and positive migration_fence_seq are required")
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	instID, leaseID := req.GetInstanceId(), req.GetMigrationLeaseId()
+	instID, leaseID, fenceSeq := req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq()
+	var existingFence uint64
+	if byLease := s.leases[instID]; byLease != nil && byLease[leaseID] != nil {
+		existingFence = byLease[leaseID].FenceSeq
+	}
+	var revokedFence uint64
+	if byRev := s.revokedFences[instID]; byRev != nil {
+		revokedFence = byRev[leaseID]
+	}
+
+	nextLeases := cloneLeaseMap(s.leases)
+	nextRevoked := cloneRevokedMap(s.revokedFences)
 	if req.GetRevoke() {
-		if byLease := s.leases[instID]; byLease != nil {
+		if fenceSeq < existingFence || fenceSeq < revokedFence {
+			return errors.New("STALE_MIGRATION_FENCE_SEQ")
+		}
+		if byLease := nextLeases[instID]; byLease != nil {
 			delete(byLease, leaseID)
 			if len(byLease) == 0 {
-				delete(s.leases, instID)
+				delete(nextLeases, instID)
 			}
 		}
-		return s.persistLocked()
+		if nextRevoked[instID] == nil {
+			nextRevoked[instID] = map[string]uint64{}
+		}
+		nextRevoked[instID][leaseID] = fenceSeq
+	} else {
+		if fenceSeq < existingFence || fenceSeq <= revokedFence {
+			return errors.New("STALE_MIGRATION_FENCE_SEQ")
+		}
+		if nextLeases[instID] == nil {
+			nextLeases[instID] = map[string]*MigrationLeaseRecord{}
+		}
+		nextLeases[instID][leaseID] = &MigrationLeaseRecord{
+			LeaseID:                leaseID,
+			MigrationID:            req.GetMigrationId(),
+			InstanceID:             instID,
+			Role:                   req.GetMigrationLeaseRole(),
+			FenceSeq:               fenceSeq,
+			ExpectedDataGeneration: req.GetExpectedDataGeneration(),
+			ExpectedDataOwnerOpID:  req.GetExpectedDataOwnerOpId(),
+			ExpectedCRUID:          req.GetExpectedCrUid(),
+			ExpectedPVCUID:         req.GetExpectedPvcUid(),
+			ExpectedPodUID:         req.GetExpectedPodUid(),
+			UpdatedAt:              time.Now().UTC(),
+		}
 	}
-	byLease := s.leases[instID]
-	if byLease == nil {
-		byLease = map[string]*MigrationLeaseRecord{}
-		s.leases[instID] = byLease
+	if err := s.persistPayloadLocked(migrationLeaseWALPayload{
+		Version:               1,
+		ActiveMigrationLeases: nextLeases,
+		RevokedFences:         nextRevoked,
+	}); err != nil {
+		return err
 	}
-	if existing := byLease[leaseID]; existing != nil && existing.FenceSeq > req.GetMigrationFenceSeq() {
-		return errors.New("STALE_MIGRATION_FENCE_SEQ")
-	}
-	byLease[leaseID] = &MigrationLeaseRecord{
-		LeaseID:                leaseID,
-		MigrationID:            req.GetMigrationId(),
-		InstanceID:             instID,
-		Role:                   req.GetMigrationLeaseRole(),
-		FenceSeq:               req.GetMigrationFenceSeq(),
-		ExpectedDataGeneration: req.GetExpectedDataGeneration(),
-		ExpectedDataOwnerOpID:  req.GetExpectedDataOwnerOpId(),
-		ExpectedCRUID:          req.GetExpectedCrUid(),
-		ExpectedPVCUID:         req.GetExpectedPvcUid(),
-		ExpectedPodUID:         req.GetExpectedPodUid(),
-		UpdatedAt:              time.Now().UTC(),
-	}
-	return s.persistLocked()
+	s.leases = nextLeases
+	s.revokedFences = nextRevoked
+	return nil
 }
 
 func (s *MigrationLeaseStore) Get(instanceID, leaseID string) (MigrationLeaseRecord, bool) {
@@ -144,17 +203,14 @@ func (s *MigrationLeaseStore) Get(instanceID, leaseID string) (MigrationLeaseRec
 	return MigrationLeaseRecord{}, false
 }
 
-func (s *MigrationLeaseStore) persistLocked() error {
+func (s *MigrationLeaseStore) persistPayloadLocked(payload migrationLeaseWALPayload) error {
 	if s.dir == "" {
 		return nil
 	}
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(migrationLeaseWALPayload{
-		Version:               1,
-		ActiveMigrationLeases: s.leases,
-	}, "", "  ")
+	data, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -77,7 +77,8 @@ func TestArchiveSnapshotDeleteProtection(t *testing.T) {
 					return snapshotRow(targetSnapID, tenantID, "prj_1", "ins_1", "usr_owner", SnapshotDeleting, objKey)
 				case strings.Contains(query, "-- name: SnapshotRecoveryReferenced "),
 					strings.Contains(query, "-- name: SnapshotRestoreGrantReferenced "),
-					strings.Contains(query, "-- name: SnapshotOperationInProgress "):
+					strings.Contains(query, "-- name: SnapshotOperationInProgress "),
+					strings.Contains(query, "-- name: HasActiveCopyProofPin "):
 					return funcRow{scan: func(dest ...any) error { *dest[0].(*bool) = false; return nil }}
 				default:
 					t.Fatalf("unexpected QueryRow: %s", query)

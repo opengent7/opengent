@@ -64,6 +64,9 @@ func (r *Router) ExecutePlacementAction(
 	if disp.FenceSeq < 1 {
 		return fmt.Errorf("%w: fence_seq must be >= 1", ErrPlacementDispatchUnauthorized)
 	}
+	if err := validatePlacementActionRequest(disp, req); err != nil {
+		return err
+	}
 	if verify == nil {
 		return fmt.Errorf("%w: placement dispatch verifier is required", ErrPlacementDispatchUnauthorized)
 	}
@@ -96,6 +99,7 @@ func (r *Router) ExecutePlacementAction(
 			disp.Action, disp.TargetID, disp.InstanceID, disp.AttemptID, disp.FenceSeq)
 	}
 
+	fenceSeq := uint64(disp.FenceSeq) //nolint:gosec // FenceSeq validated >= 1
 	return r.stopGate.DoRetryOnError(cctx, key, func() error {
 		switch disp.Action {
 		case PlacementActionCreateHop, PlacementActionCandidateProvision,
@@ -104,19 +108,51 @@ func (r *Router) ExecutePlacementAction(
 			if req.Ensure == nil {
 				return fmt.Errorf("%w: ensure request required for %s", ErrUnsupportedPlacementAction, disp.Action)
 			}
-			return RedactError(ensureAndDeliver(cctx, d, t, *req.Ensure), t.APIKey)
+			ensureReq := *req.Ensure
+			if err := validatePlacementRequestBinding(disp, ensureReq.Instance, ensureReq.AttemptID, ensureReq.FenceSeq); err != nil {
+				return err
+			}
+			ensureReq.Instance.ID = disp.InstanceID
+			ensureReq.Instance.TenantID = disp.TenantID
+			ensureReq.Instance.TargetID = disp.TargetID
+			if disp.AttemptID != "" {
+				ensureReq.AttemptID = disp.AttemptID
+			}
+			ensureReq.FenceSeq = fenceSeq
+			return RedactError(ensureAndDeliver(cctx, d, t, ensureReq), t.APIKey)
 
 		case PlacementActionStopOrDeallocate:
 			if req.Stop == nil {
 				return fmt.Errorf("%w: stop request required for %s", ErrUnsupportedPlacementAction, disp.Action)
 			}
-			return RedactError(d.Stop(cctx, t, *req.Stop), t.APIKey)
+			stopReq := *req.Stop
+			if err := validatePlacementRequestBinding(disp, stopReq.Instance, stopReq.AttemptID, stopReq.FenceSeq); err != nil {
+				return err
+			}
+			stopReq.Instance.ID = disp.InstanceID
+			stopReq.Instance.TenantID = disp.TenantID
+			stopReq.Instance.TargetID = disp.TargetID
+			if disp.AttemptID != "" {
+				stopReq.AttemptID = disp.AttemptID
+			}
+			stopReq.FenceSeq = fenceSeq
+			return RedactError(d.Stop(cctx, t, stopReq), t.APIKey)
 
 		case PlacementActionComputeResetRetainVols:
 			if req.Delete == nil {
 				return fmt.Errorf("%w: delete request required for %s", ErrUnsupportedPlacementAction, disp.Action)
 			}
 			delReq := *req.Delete
+			if err := validatePlacementRequestBinding(disp, delReq.Instance, delReq.AttemptID, delReq.FenceSeq); err != nil {
+				return err
+			}
+			delReq.Instance.ID = disp.InstanceID
+			delReq.Instance.TenantID = disp.TenantID
+			delReq.Instance.TargetID = disp.TargetID
+			if disp.AttemptID != "" {
+				delReq.AttemptID = disp.AttemptID
+			}
+			delReq.FenceSeq = fenceSeq
 			delReq.KeepData = true
 			if k, has := d.(DataKeeper); !has || !k.KeepsData() {
 				return provider.ErrDataNotProtected
@@ -127,13 +163,67 @@ func (r *Router) ExecutePlacementAction(
 			if req.Delete == nil {
 				return fmt.Errorf("%w: delete request required for %s", ErrUnsupportedPlacementAction, disp.Action)
 			}
-			if k, has := d.(DataKeeper); req.Delete.KeepData && (!has || !k.KeepsData()) {
+			delReq := *req.Delete
+			if err := validatePlacementRequestBinding(disp, delReq.Instance, delReq.AttemptID, delReq.FenceSeq); err != nil {
+				return err
+			}
+			delReq.Instance.ID = disp.InstanceID
+			delReq.Instance.TenantID = disp.TenantID
+			delReq.Instance.TargetID = disp.TargetID
+			if disp.AttemptID != "" {
+				delReq.AttemptID = disp.AttemptID
+			}
+			delReq.FenceSeq = fenceSeq
+			if k, has := d.(DataKeeper); delReq.KeepData && (!has || !k.KeepsData()) {
 				return provider.ErrDataNotProtected
 			}
-			return RedactError(d.Delete(cctx, t, *req.Delete), t.APIKey)
+			return RedactError(d.Delete(cctx, t, delReq), t.APIKey)
 
 		default:
 			return fmt.Errorf("%w: %s", ErrUnsupportedPlacementAction, disp.Action)
 		}
 	})
+}
+
+func validatePlacementActionRequest(disp PlacementDispatch, req PlacementActionRequest) error {
+	switch disp.Action {
+	case PlacementActionCreateHop, PlacementActionCandidateProvision,
+		PlacementActionOfflineTempCapture, PlacementActionActivateOrWake,
+		PlacementActionDrainReleaseCleanFreeze:
+		if req.Ensure == nil {
+			return fmt.Errorf("%w: ensure request required for %s", ErrUnsupportedPlacementAction, disp.Action)
+		}
+		return validatePlacementRequestBinding(disp, req.Ensure.Instance, req.Ensure.AttemptID, req.Ensure.FenceSeq)
+	case PlacementActionStopOrDeallocate:
+		if req.Stop == nil {
+			return fmt.Errorf("%w: stop request required for %s", ErrUnsupportedPlacementAction, disp.Action)
+		}
+		return validatePlacementRequestBinding(disp, req.Stop.Instance, req.Stop.AttemptID, req.Stop.FenceSeq)
+	case PlacementActionComputeResetRetainVols, PlacementActionDeleteOrPurge:
+		if req.Delete == nil {
+			return fmt.Errorf("%w: delete request required for %s", ErrUnsupportedPlacementAction, disp.Action)
+		}
+		return validatePlacementRequestBinding(disp, req.Delete.Instance, req.Delete.AttemptID, req.Delete.FenceSeq)
+	default:
+		return fmt.Errorf("%w: %s", ErrUnsupportedPlacementAction, disp.Action)
+	}
+}
+
+func validatePlacementRequestBinding(disp PlacementDispatch, ref provider.Instance, attemptID string, fenceSeq uint64) error {
+	if ref.ID != "" && ref.ID != disp.InstanceID {
+		return fmt.Errorf("%w: request instance_id %q does not match dispatch %q", ErrPlacementDispatchUnauthorized, ref.ID, disp.InstanceID)
+	}
+	if ref.TenantID != "" && ref.TenantID != disp.TenantID {
+		return fmt.Errorf("%w: request tenant_id %q does not match dispatch %q", ErrPlacementDispatchUnauthorized, ref.TenantID, disp.TenantID)
+	}
+	if ref.TargetID != "" && ref.TargetID != disp.TargetID {
+		return fmt.Errorf("%w: request target_id %q does not match dispatch %q", ErrPlacementDispatchUnauthorized, ref.TargetID, disp.TargetID)
+	}
+	if disp.AttemptID != "" && attemptID != "" && attemptID != disp.AttemptID {
+		return fmt.Errorf("%w: request attempt_id %q does not match dispatch %q", ErrPlacementDispatchUnauthorized, attemptID, disp.AttemptID)
+	}
+	if fenceSeq != 0 && fenceSeq != uint64(disp.FenceSeq) { //nolint:gosec // FenceSeq validated >= 1
+		return fmt.Errorf("%w: request fence_seq %d does not match dispatch %d", ErrPlacementDispatchUnauthorized, fenceSeq, disp.FenceSeq)
+	}
+	return nil
 }

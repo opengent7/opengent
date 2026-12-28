@@ -120,6 +120,14 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 		if err := requireSnapshotDeletionIdle(ctx, q, inst, snap); err != nil {
 			return err
 		}
+		if pinned, perr := q.HasActiveCopyProofPin(ctx, sqlc.HasActiveCopyProofPinParams{
+			TenantID:   sc.TenantID,
+			SnapshotID: text(snap.ID),
+		}); perr != nil {
+			return perr
+		} else if pinned {
+			return errs.New(errs.CodeInvalidState, "SNAPSHOT_PINNED_BY_RECOVERY_OR_MIGRATION")
+		}
 		if snap.Status == SnapshotDeleting {
 			return nil
 		}
@@ -136,7 +144,10 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 					return derr
 				}
 				deferred = true
-				return nil
+				return s.audit.Record(ctx, q, audit.Entry{
+					Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
+					Params: map[string]any{"instance_id": instanceID, "type": snap.Type, "size_bytes": snap.SizeBytes, "deferred": true},
+				})
 			}
 		}
 		snap, err = q.SetSnapshotStatus(ctx, sqlc.SetSnapshotStatusParams{TenantID: sc.TenantID, ID: snap.ID, Status: SnapshotDeleting, Error: snap.Error})
@@ -175,6 +186,14 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 		if err := requireSnapshotDeletionIdle(ctx, q, inst, snap); err != nil {
 			return err
 		}
+		if pinned, perr := q.HasActiveCopyProofPin(ctx, sqlc.HasActiveCopyProofPinParams{
+			TenantID:   tenantID,
+			SnapshotID: text(snap.ID),
+		}); perr != nil {
+			return perr
+		} else if pinned {
+			return errs.New(errs.CodeInvalidState, "SNAPSHOT_PINNED_BY_RECOVERY_OR_MIGRATION")
+		}
 		if snap.Status == SnapshotDeleting {
 			return nil
 		}
@@ -191,7 +210,11 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 					return derr
 				}
 				deferred = true
-				return nil
+				return s.audit.Record(ctx, q, audit.Entry{
+					TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "system",
+					Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
+					Params: map[string]any{"instance_id": snap.InstanceID, "type": snap.Type, "size_bytes": snap.SizeBytes, "reason": reason, "deferred": true},
+				})
 			}
 		}
 		snap, err = q.SetSnapshotStatus(ctx, sqlc.SetSnapshotStatusParams{TenantID: tenantID, ID: snap.ID, Status: SnapshotDeleting, Error: snap.Error})

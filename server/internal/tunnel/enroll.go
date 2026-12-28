@@ -37,7 +37,7 @@ type InstanceRedeemer interface {
 }
 
 type PlacementRedeemer interface {
-	RedeemPlacement(ctx context.Context, token string, signWithBinding func(instanceID, bindingClaim string) (*x509.Certificate, error)) (instanceID, targetID string, cert *x509.Certificate, err error)
+	RedeemPlacement(ctx context.Context, token string, signWithBinding func(instanceID, bindingClaim string, isCandidate bool) (*x509.Certificate, error)) (instanceID, targetID string, cert *x509.Certificate, err error)
 }
 
 type EnrollmentServer struct {
@@ -86,7 +86,10 @@ func (s *EnrollmentServer) registerInstance(ctx context.Context, req *tunnelv1.R
 		err                  error
 	)
 	if pr, ok := s.Instances.(PlacementRedeemer); ok {
-		instanceID, targetID, cert, err = pr.RedeemPlacement(ctx, req.GetToken(), func(instanceID, bindingClaim string) (*x509.Certificate, error) {
+		instanceID, targetID, cert, err = pr.RedeemPlacement(ctx, req.GetToken(), func(instanceID, bindingClaim string, isCandidate bool) (*x509.Certificate, error) {
+			if isCandidate {
+				return s.CA.SignPlacement(req.GetCsrDer(), instanceID, bindingClaim, s.CertTTL)
+			}
 			if bindingClaim == "" {
 				return s.CA.SignInstance(req.GetCsrDer(), instanceID, s.CertTTL)
 			}

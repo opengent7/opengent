@@ -124,4 +124,10 @@ func TestExecutePlacementActionRetryAndRedaction(t *testing.T) {
 	}, func(context.Context, PlacementDispatch) error { return errors.New("fence stale") }); !errors.Is(err, ErrPlacementDispatchUnauthorized) {
 		t.Fatalf("expected ErrPlacementDispatchUnauthorized, got %v", err)
 	}
+
+	if err := r.ExecutePlacementAction(context.Background(), dispP5, PlacementActionRequest{
+		Stop: &provider.StopRequest{Instance: provider.Instance{ID: "ins_other", TenantID: "tnt_1", TargetID: "tgt_1"}},
+	}, func(context.Context, PlacementDispatch) error { return nil }); !errors.Is(err, ErrPlacementDispatchUnauthorized) {
+		t.Fatalf("expected mismatched instance_id rejection, got %v", err)
+	}
 }
