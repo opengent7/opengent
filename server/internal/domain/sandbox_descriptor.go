@@ -6,30 +6,41 @@ import (
 )
 
 type SandboxDriverDescriptor struct {
-	Driver                   string
-	DisplayName              string
-	Hostings                 []string
-	DefaultEgressModes       []string
-	UsesTrafficURL           bool
-	RequiresPublicEntry      bool
-	SaaSRequiresHTTPS        bool
-	PrivateHTTPAllowed       bool
-	AllowsClusterEgress      bool
-	SupportsTemplates        bool
-	SupportsSessionCap       bool
-	SupportsSnapshotSettings bool
-	SupportsResourceShape    bool
-	SupportsEphemeral        bool
-	SupportsFork             bool
-	SupportsWarmPool         bool
-	SupportsExec             bool
-	SupportsPortPreview      bool
-	DefaultCustomImage       bool
-	DefaultMaxRun            time.Duration
-	Persistence              string
-	Hibernate                string
-	UserIsolation            bool
-	OptionSpecs              []SandboxDriverOptionSpec
+	Driver                              string
+	DisplayName                         string
+	Hostings                            []string
+	DefaultEgressModes                  []string
+	UsesTrafficURL                      bool
+	RequiresPublicEntry                 bool
+	SaaSRequiresHTTPS                   bool
+	PrivateHTTPAllowed                  bool
+	AllowsClusterEgress                 bool
+	SupportsTemplates                   bool
+	SupportsSessionCap                  bool
+	SupportsSnapshotSettings            bool
+	SupportsResourceShape               bool
+	SupportsEphemeral                   bool
+	SupportsFork                        bool
+	SupportsWarmPool                    bool
+	SupportsExec                        bool
+	SupportsPortPreview                 bool
+	DefaultCustomImage                  bool
+	DefaultMaxRun                       time.Duration
+	Persistence                         string
+	Hibernate                           string
+	UserIsolation                       bool
+	RuntimeTrack                        RuntimeTrack
+	IsBYOCVM                            bool
+	SupportsVerifiedCleanProof          bool
+	SupportsTrustedExternalWriteFreeze  bool
+	SupportsOfflineTempCapture          bool
+	ExternalOfflineExport               bool
+	HasRetainedBackendVolumes           bool
+	SupportsAutomatedVolumePurge        bool
+	SupportsAtomicConditionalBYOCDelete bool
+	BillingStopMode                     string
+	QuarantinedByDefault                bool
+	OptionSpecs                         []SandboxDriverOptionSpec
 }
 
 var sandboxDriverDescriptors = []SandboxDriverDescriptor{

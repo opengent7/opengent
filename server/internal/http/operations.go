@@ -128,6 +128,8 @@ func auditResourceParam(operationID, fallback string) string {
 		return "service_account"
 	case "ApproveAgentPluginVersion":
 		return "plugin"
+	case "DestroyTargetReclaimablePlacement":
+		return "target"
 	default:
 		return fallback
 	}
@@ -201,7 +203,8 @@ func auditResourceType(tag, operationID string) string {
 		"GetPlatformT3Policy", "UpdatePlatformT3Policy",
 		"UpdateAgentPackageSettings", "UpdateImageBuildSettings", "UpdateInstanceLogSettings",
 		"UpdateModelGatewaySettings", "UpdateRelaySettings", "UpdateRuntimeRegistrationSettings",
-		"UpdateSandboxDriverSettings", "UpdateSandboxInstanceSettings", "UpdateSecretEnvSettings":
+		"UpdateSandboxDriverSettings", "UpdateSandboxInstanceSettings", "UpdateSecretEnvSettings",
+		"GetMultiCloudRollout", "UpdateMultiCloudRollout", "ResolveMultiCloudTransition", "ClearMultiCloudFreshCreateGrant":
 		return "platform_settings"
 	case "GetCustomImageBuild", "CancelCustomImageBuild", "GetCustomImageBuildScan", "WaiveCustomImageBuildScan", "RescanCustomImageBuild", "GetCustomImageBuildLogs":
 		return "custom_image_build"

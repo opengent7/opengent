@@ -15,6 +15,11 @@ type InstanceSessionValidator interface {
 	ClaimInstanceTunnel(ctx context.Context, id, serial string, publish func() error) error
 }
 
+type InstanceBindingSessionValidator interface {
+	ValidateInstanceTunnelWithBinding(ctx context.Context, id, serial, bindingClaim string) error
+	ClaimInstanceTunnelWithBinding(ctx context.Context, id, serial, bindingClaim string, publish func() error) error
+}
+
 type InstanceReadyHandler interface {
 	InstanceReady(ctx context.Context, instanceID string)
 }
@@ -46,7 +51,11 @@ func (h *Hub) activateInstance(ctx context.Context, s *session) error {
 		}
 		return h.cfg.Owners.Set(ctx, ownerKey(s.nodeID), h.cfg.Self, h.cfg.OwnerTTL)
 	}
-	if validator, ok := h.cfg.Instances.(InstanceSessionValidator); ok {
+	if validator, ok := h.cfg.Instances.(InstanceBindingSessionValidator); ok {
+		if err := validator.ClaimInstanceTunnelWithBinding(ctx, s.nodeID, s.certSerial, s.certBinding, publish); err != nil {
+			return err
+		}
+	} else if validator, ok := h.cfg.Instances.(InstanceSessionValidator); ok {
 		if err := validator.ClaimInstanceTunnel(ctx, s.nodeID, s.certSerial, publish); err != nil {
 			return err
 		}
@@ -98,7 +107,13 @@ func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bo
 	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	var err error
-	if validator, ok := h.cfg.Instances.(InstanceSessionValidator); ok {
+	if validator, ok := h.cfg.Instances.(InstanceBindingSessionValidator); ok {
+		serial := s.certSerial
+		if replacement != nil {
+			serial = *replacement
+		}
+		err = validator.ValidateInstanceTunnelWithBinding(checkCtx, s.nodeID, serial, s.certBinding)
+	} else if validator, ok := h.cfg.Instances.(InstanceSessionValidator); ok {
 		serial := s.certSerial
 		if replacement != nil {
 			serial = *replacement

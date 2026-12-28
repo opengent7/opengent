@@ -136,6 +136,7 @@ type API struct {
 	SSO                         *service.SSOService
 	TenantDomains               *service.TenantDomainService
 	Targets                     *service.TargetService
+	MultiCloud                  *service.MultiCloudService
 	Instances                   InstanceService
 	TenantExport                *service.TenantExportService
 	TenantDeletion              *service.TenantDeletionService

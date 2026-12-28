@@ -2138,6 +2138,75 @@ func (e DesktopReleasePlatform) Valid() bool {
 	}
 }
 
+// Defines values for DestroyTargetReclaimablePlacementRequestReclaimKind.
+const (
+	DestroyTargetReclaimablePlacementRequestReclaimKindActivePlacementStorageLost     DestroyTargetReclaimablePlacementRequestReclaimKind = "active_placement_storage_lost"
+	DestroyTargetReclaimablePlacementRequestReclaimKindByocVm                         DestroyTargetReclaimablePlacementRequestReclaimKind = "byoc_vm"
+	DestroyTargetReclaimablePlacementRequestReclaimKindCredentialScopeDriftedResource DestroyTargetReclaimablePlacementRequestReclaimKind = "credential_scope_drifted_resource"
+	DestroyTargetReclaimablePlacementRequestReclaimKindD079ManualRecoveryVolumes      DestroyTargetReclaimablePlacementRequestReclaimKind = "d079_manual_recovery_volumes"
+	DestroyTargetReclaimablePlacementRequestReclaimKindDestinationDriftedResource     DestroyTargetReclaimablePlacementRequestReclaimKind = "destination_drifted_resource"
+	DestroyTargetReclaimablePlacementRequestReclaimKindHistoricalMismatchedResidual   DestroyTargetReclaimablePlacementRequestReclaimKind = "historical_mismatched_residual"
+	DestroyTargetReclaimablePlacementRequestReclaimKindOrphanCleanup                  DestroyTargetReclaimablePlacementRequestReclaimKind = "orphan_cleanup"
+	DestroyTargetReclaimablePlacementRequestReclaimKindOrphanTransition               DestroyTargetReclaimablePlacementRequestReclaimKind = "orphan_transition"
+	DestroyTargetReclaimablePlacementRequestReclaimKindPurgedResidualResource         DestroyTargetReclaimablePlacementRequestReclaimKind = "purged_residual_resource"
+	DestroyTargetReclaimablePlacementRequestReclaimKindQuarantinedNodeLease           DestroyTargetReclaimablePlacementRequestReclaimKind = "quarantined_node_lease"
+	DestroyTargetReclaimablePlacementRequestReclaimKindRetainedSandboxVolumes         DestroyTargetReclaimablePlacementRequestReclaimKind = "retained_sandbox_volumes"
+)
+
+// Valid indicates whether the value is a known member of the DestroyTargetReclaimablePlacementRequestReclaimKind enum.
+func (e DestroyTargetReclaimablePlacementRequestReclaimKind) Valid() bool {
+	switch e {
+	case DestroyTargetReclaimablePlacementRequestReclaimKindActivePlacementStorageLost:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindByocVm:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindCredentialScopeDriftedResource:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindD079ManualRecoveryVolumes:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindDestinationDriftedResource:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindHistoricalMismatchedResidual:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindOrphanCleanup:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindOrphanTransition:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindPurgedResidualResource:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindQuarantinedNodeLease:
+		return true
+	case DestroyTargetReclaimablePlacementRequestReclaimKindRetainedSandboxVolumes:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for DestroyTargetReclaimablePlacementRequestResourceKind.
+const (
+	DestroyTargetReclaimablePlacementRequestResourceKindNodeMigrationLease DestroyTargetReclaimablePlacementRequestResourceKind = "node_migration_lease"
+	DestroyTargetReclaimablePlacementRequestResourceKindOrphanCleanup      DestroyTargetReclaimablePlacementRequestResourceKind = "orphan_cleanup"
+	DestroyTargetReclaimablePlacementRequestResourceKindPlacement          DestroyTargetReclaimablePlacementRequestResourceKind = "placement"
+	DestroyTargetReclaimablePlacementRequestResourceKindTransition         DestroyTargetReclaimablePlacementRequestResourceKind = "transition"
+)
+
+// Valid indicates whether the value is a known member of the DestroyTargetReclaimablePlacementRequestResourceKind enum.
+func (e DestroyTargetReclaimablePlacementRequestResourceKind) Valid() bool {
+	switch e {
+	case DestroyTargetReclaimablePlacementRequestResourceKindNodeMigrationLease:
+		return true
+	case DestroyTargetReclaimablePlacementRequestResourceKindOrphanCleanup:
+		return true
+	case DestroyTargetReclaimablePlacementRequestResourceKindPlacement:
+		return true
+	case DestroyTargetReclaimablePlacementRequestResourceKindTransition:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for DetectModelGatewayProtocolsRequestAuthHeader.
 const (
 	DetectModelGatewayProtocolsRequestAuthHeaderApiKey      DetectModelGatewayProtocolsRequestAuthHeader = "api-key"
@@ -4358,6 +4427,63 @@ func (e McpStdioInstallType) Valid() bool {
 	case Npm:
 		return true
 	case Pypi:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MigrateInstanceTargetRequestActivationMode.
+const (
+	MigrateInstanceTargetRequestActivationModeOfflinePark MigrateInstanceTargetRequestActivationMode = "offline_park"
+	MigrateInstanceTargetRequestActivationModeOnline      MigrateInstanceTargetRequestActivationMode = "online"
+)
+
+// Valid indicates whether the value is a known member of the MigrateInstanceTargetRequestActivationMode enum.
+func (e MigrateInstanceTargetRequestActivationMode) Valid() bool {
+	switch e {
+	case MigrateInstanceTargetRequestActivationModeOfflinePark:
+		return true
+	case MigrateInstanceTargetRequestActivationModeOnline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MigrateInstanceTargetResponseActivationMode.
+const (
+	MigrateInstanceTargetResponseActivationModeOfflinePark MigrateInstanceTargetResponseActivationMode = "offline_park"
+	MigrateInstanceTargetResponseActivationModeOnline      MigrateInstanceTargetResponseActivationMode = "online"
+)
+
+// Valid indicates whether the value is a known member of the MigrateInstanceTargetResponseActivationMode enum.
+func (e MigrateInstanceTargetResponseActivationMode) Valid() bool {
+	switch e {
+	case MigrateInstanceTargetResponseActivationModeOfflinePark:
+		return true
+	case MigrateInstanceTargetResponseActivationModeOnline:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MigrateInstanceTargetResponseRpoMode.
+const (
+	ExplicitSnapshot      MigrateInstanceTargetResponseRpoMode = "explicit_snapshot"
+	FreshCapture          MigrateInstanceTargetResponseRpoMode = "fresh_capture"
+	VerifiedExistingClean MigrateInstanceTargetResponseRpoMode = "verified_existing_clean"
+)
+
+// Valid indicates whether the value is a known member of the MigrateInstanceTargetResponseRpoMode enum.
+func (e MigrateInstanceTargetResponseRpoMode) Valid() bool {
+	switch e {
+	case ExplicitSnapshot:
+		return true
+	case FreshCapture:
+		return true
+	case VerifiedExistingClean:
 		return true
 	default:
 		return false
@@ -7466,6 +7592,30 @@ func (e ModelVirtualKeyPolicyIssuers) Valid() bool {
 	}
 }
 
+// Defines values for MultiCloudRolloutStatusRollout.
+const (
+	MultiCloudRolloutStatusRolloutDisabled  MultiCloudRolloutStatusRollout = "disabled"
+	MultiCloudRolloutStatusRolloutDraining  MultiCloudRolloutStatusRollout = "draining"
+	MultiCloudRolloutStatusRolloutEnabled   MultiCloudRolloutStatusRollout = "enabled"
+	MultiCloudRolloutStatusRolloutUpgrading MultiCloudRolloutStatusRollout = "upgrading"
+)
+
+// Valid indicates whether the value is a known member of the MultiCloudRolloutStatusRollout enum.
+func (e MultiCloudRolloutStatusRollout) Valid() bool {
+	switch e {
+	case MultiCloudRolloutStatusRolloutDisabled:
+		return true
+	case MultiCloudRolloutStatusRolloutDraining:
+		return true
+	case MultiCloudRolloutStatusRolloutEnabled:
+		return true
+	case MultiCloudRolloutStatusRolloutUpgrading:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NativeAuthorizationRequestCodeChallengeMethod.
 const (
 	S256 NativeAuthorizationRequestCodeChallengeMethod = "S256"
@@ -8270,6 +8420,75 @@ func (e PublishCustomImageRequestRollout) Valid() bool {
 	case PublishCustomImageRequestRolloutOnNextStart:
 		return true
 	case PublishCustomImageRequestRolloutWhenIdle:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReclaimablePlacementItemReclaimKind.
+const (
+	ReclaimablePlacementItemReclaimKindActivePlacementStorageLost     ReclaimablePlacementItemReclaimKind = "active_placement_storage_lost"
+	ReclaimablePlacementItemReclaimKindByocVm                         ReclaimablePlacementItemReclaimKind = "byoc_vm"
+	ReclaimablePlacementItemReclaimKindCredentialScopeDriftedResource ReclaimablePlacementItemReclaimKind = "credential_scope_drifted_resource"
+	ReclaimablePlacementItemReclaimKindD079ManualRecoveryVolumes      ReclaimablePlacementItemReclaimKind = "d079_manual_recovery_volumes"
+	ReclaimablePlacementItemReclaimKindDestinationDriftedResource     ReclaimablePlacementItemReclaimKind = "destination_drifted_resource"
+	ReclaimablePlacementItemReclaimKindHistoricalMismatchedResidual   ReclaimablePlacementItemReclaimKind = "historical_mismatched_residual"
+	ReclaimablePlacementItemReclaimKindOrphanCleanup                  ReclaimablePlacementItemReclaimKind = "orphan_cleanup"
+	ReclaimablePlacementItemReclaimKindOrphanTransition               ReclaimablePlacementItemReclaimKind = "orphan_transition"
+	ReclaimablePlacementItemReclaimKindPurgedResidualResource         ReclaimablePlacementItemReclaimKind = "purged_residual_resource"
+	ReclaimablePlacementItemReclaimKindQuarantinedNodeLease           ReclaimablePlacementItemReclaimKind = "quarantined_node_lease"
+	ReclaimablePlacementItemReclaimKindRetainedSandboxVolumes         ReclaimablePlacementItemReclaimKind = "retained_sandbox_volumes"
+)
+
+// Valid indicates whether the value is a known member of the ReclaimablePlacementItemReclaimKind enum.
+func (e ReclaimablePlacementItemReclaimKind) Valid() bool {
+	switch e {
+	case ReclaimablePlacementItemReclaimKindActivePlacementStorageLost:
+		return true
+	case ReclaimablePlacementItemReclaimKindByocVm:
+		return true
+	case ReclaimablePlacementItemReclaimKindCredentialScopeDriftedResource:
+		return true
+	case ReclaimablePlacementItemReclaimKindD079ManualRecoveryVolumes:
+		return true
+	case ReclaimablePlacementItemReclaimKindDestinationDriftedResource:
+		return true
+	case ReclaimablePlacementItemReclaimKindHistoricalMismatchedResidual:
+		return true
+	case ReclaimablePlacementItemReclaimKindOrphanCleanup:
+		return true
+	case ReclaimablePlacementItemReclaimKindOrphanTransition:
+		return true
+	case ReclaimablePlacementItemReclaimKindPurgedResidualResource:
+		return true
+	case ReclaimablePlacementItemReclaimKindQuarantinedNodeLease:
+		return true
+	case ReclaimablePlacementItemReclaimKindRetainedSandboxVolumes:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReclaimablePlacementItemResourceKind.
+const (
+	ReclaimablePlacementItemResourceKindNodeMigrationLease ReclaimablePlacementItemResourceKind = "node_migration_lease"
+	ReclaimablePlacementItemResourceKindOrphanCleanup      ReclaimablePlacementItemResourceKind = "orphan_cleanup"
+	ReclaimablePlacementItemResourceKindPlacement          ReclaimablePlacementItemResourceKind = "placement"
+	ReclaimablePlacementItemResourceKindTransition         ReclaimablePlacementItemResourceKind = "transition"
+)
+
+// Valid indicates whether the value is a known member of the ReclaimablePlacementItemResourceKind enum.
+func (e ReclaimablePlacementItemResourceKind) Valid() bool {
+	switch e {
+	case ReclaimablePlacementItemResourceKindNodeMigrationLease:
+		return true
+	case ReclaimablePlacementItemResourceKindOrphanCleanup:
+		return true
+	case ReclaimablePlacementItemResourceKindPlacement:
+		return true
+	case ReclaimablePlacementItemResourceKindTransition:
 		return true
 	default:
 		return false
@@ -11522,6 +11741,30 @@ func (e UpdateModelRouteGroupRequestStatus) Valid() bool {
 	}
 }
 
+// Defines values for UpdateMultiCloudRolloutRequestRollout.
+const (
+	UpdateMultiCloudRolloutRequestRolloutDisabled  UpdateMultiCloudRolloutRequestRollout = "disabled"
+	UpdateMultiCloudRolloutRequestRolloutDraining  UpdateMultiCloudRolloutRequestRollout = "draining"
+	UpdateMultiCloudRolloutRequestRolloutEnabled   UpdateMultiCloudRolloutRequestRollout = "enabled"
+	UpdateMultiCloudRolloutRequestRolloutUpgrading UpdateMultiCloudRolloutRequestRollout = "upgrading"
+)
+
+// Valid indicates whether the value is a known member of the UpdateMultiCloudRolloutRequestRollout enum.
+func (e UpdateMultiCloudRolloutRequestRollout) Valid() bool {
+	switch e {
+	case UpdateMultiCloudRolloutRequestRolloutDisabled:
+		return true
+	case UpdateMultiCloudRolloutRequestRolloutDraining:
+		return true
+	case UpdateMultiCloudRolloutRequestRolloutEnabled:
+		return true
+	case UpdateMultiCloudRolloutRequestRolloutUpgrading:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UpdateProjectMemberRequestRole.
 const (
 	UpdateProjectMemberRequestRoleProjectAdmin  UpdateProjectMemberRequestRole = "project_admin"
@@ -13878,6 +14121,14 @@ type ClaimEvalTrialRequest struct {
 	TaskRecipe *EvalVerifyRecipe `json:"task_recipe,omitempty"`
 }
 
+// ClearMultiCloudFreshCreateGrantRequest defines model for ClearMultiCloudFreshCreateGrantRequest.
+type ClearMultiCloudFreshCreateGrantRequest struct {
+	ExpectedGeneration int    `json:"expected_generation"`
+	InstanceId         string `json:"instance_id"`
+	Reason             string `json:"reason"`
+	TenantId           string `json:"tenant_id"`
+}
+
 // ClusterInfo K8s / K3s 机器的 Operator 以整个集群为一个节点接入时上报的集群信息（Docker 节点没有此字段）。集群总容量为就绪节点可分配资源之和；成员节点快照完整且非空时（nodes_truncated 不为 true），实例调度校验同架构就绪成员的单节点剩余容量（allocatable − requested），镜像构建槽位按同架构就绪成员的单节点可分配容量（allocatable）折算；快照被截断或未上报成员节点时退回按集群总量计算并交由 Kubernetes 调度器判定。
 type ClusterInfo struct {
 	// NodeCount 集群总节点数（含因上限未列入 nodes 的节点）。
@@ -14104,6 +14355,9 @@ type CreateGatewayMcpServerRequestScope string
 type CreateInstanceRequest struct {
 	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。
 	AgentVersions *InstanceAgentVersions `json:"agent_versions,omitempty"`
+
+	// AllowTargetFallback 省略时为 false。允许首次创建在最多 4 个可用沙箱执行目标间按单赢家回退（仅 sandbox 目标有效）
+	AllowTargetFallback *bool `json:"allow_target_fallback,omitempty"`
 
 	// CustomImageId 选择自定义镜像（项目允许成员选择时；项目管理员与租户管理员总是可以）。省略时依次使用项目默认镜像、租户默认镜像，
 	// 都没有（或已不可选）时使用平台标准镜像（plan-custom-images.md 3.2）。
@@ -15264,6 +15518,22 @@ type DesktopReleaseList struct {
 	Items         []DesktopRelease `json:"items"`
 	NextPageToken *string          `json:"next_page_token,omitempty"`
 }
+
+// DestroyTargetReclaimablePlacementRequest defines model for DestroyTargetReclaimablePlacementRequest.
+type DestroyTargetReclaimablePlacementRequest struct {
+	ExpectedDispatchRevision *int64                                               `json:"expected_dispatch_revision,omitempty"`
+	Reason                   *string                                              `json:"reason,omitempty"`
+	ReclaimKind              DestroyTargetReclaimablePlacementRequestReclaimKind  `json:"reclaim_kind"`
+	ResourceKind             DestroyTargetReclaimablePlacementRequestResourceKind `json:"resource_kind"`
+	VerificationConclusion   *string                                              `json:"verification_conclusion,omitempty"`
+	VerificationNote         *string                                              `json:"verification_note,omitempty"`
+}
+
+// DestroyTargetReclaimablePlacementRequestReclaimKind defines model for DestroyTargetReclaimablePlacementRequest.ReclaimKind.
+type DestroyTargetReclaimablePlacementRequestReclaimKind string
+
+// DestroyTargetReclaimablePlacementRequestResourceKind defines model for DestroyTargetReclaimablePlacementRequest.ResourceKind.
+type DestroyTargetReclaimablePlacementRequestResourceKind string
 
 // DetectModelGatewayProtocolsRequest 探测上游支持的协议（可选对已选模型逐个探测，D-124a）；可提供已保存的 `provider_id` 或保存前的瞬态地址与 `api_key`。
 type DetectModelGatewayProtocolsRequest struct {
@@ -17721,6 +17991,35 @@ type MemberQuota struct {
 	Override QuotaLimits `json:"override"`
 	Usage    QuotaUsage  `json:"usage"`
 }
+
+// MigrateInstanceTargetRequest defines model for MigrateInstanceTargetRequest.
+type MigrateInstanceTargetRequest struct {
+	ActivationMode           *MigrateInstanceTargetRequestActivationMode `json:"activation_mode,omitempty"`
+	AllowPointInTimeSnapshot *bool                                       `json:"allow_point_in_time_snapshot,omitempty"`
+	DestinationTargetId      string                                      `json:"destination_target_id"`
+	SourceSnapshotId         *string                                     `json:"source_snapshot_id,omitempty"`
+}
+
+// MigrateInstanceTargetRequestActivationMode defines model for MigrateInstanceTargetRequest.ActivationMode.
+type MigrateInstanceTargetRequestActivationMode string
+
+// MigrateInstanceTargetResponse defines model for MigrateInstanceTargetResponse.
+type MigrateInstanceTargetResponse struct {
+	ActivationMode      MigrateInstanceTargetResponseActivationMode `json:"activation_mode"`
+	DestinationTargetId string                                      `json:"destination_target_id"`
+	InstanceId          string                                      `json:"instance_id"`
+	MigrationId         string                                      `json:"migration_id"`
+	OperationId         string                                      `json:"operation_id"`
+	Phase               string                                      `json:"phase"`
+	RpoMode             MigrateInstanceTargetResponseRpoMode        `json:"rpo_mode"`
+	SourceTargetId      string                                      `json:"source_target_id"`
+}
+
+// MigrateInstanceTargetResponseActivationMode defines model for MigrateInstanceTargetResponse.ActivationMode.
+type MigrateInstanceTargetResponseActivationMode string
+
+// MigrateInstanceTargetResponseRpoMode defines model for MigrateInstanceTargetResponse.RpoMode.
+type MigrateInstanceTargetResponseRpoMode string
 
 // ModelCatalogEntry defines model for ModelCatalogEntry.
 type ModelCatalogEntry struct {
@@ -20337,6 +20636,30 @@ type ModelVirtualKeyPolicy struct {
 // ModelVirtualKeyPolicyIssuers 租户策略 `model_virtual_key_issuers`（租户默认的签发人范围，项目可以覆盖）
 type ModelVirtualKeyPolicyIssuers string
 
+// MultiCloudRolloutBlockers defines model for MultiCloudRolloutBlockers.
+type MultiCloudRolloutBlockers struct {
+	OpenBoundOrRevokedNTokens int64 `json:"open_bound_or_revoked_n_tokens"`
+	OpenIntents               int64 `json:"open_intents"`
+	OpenMigrations            int64 `json:"open_migrations"`
+	OpenNodeLeases            int64 `json:"open_node_leases"`
+	OpenOrphanCleanups        int64 `json:"open_orphan_cleanups"`
+	OpenPlacements            int64 `json:"open_placements"`
+	OpenUnboundN1Tokens       int64 `json:"open_unbound_n1_tokens"`
+	PendingSnapshotCleanups   int64 `json:"pending_snapshot_cleanups"`
+	UnreconciledTransitions   int64 `json:"unreconciled_transitions"`
+}
+
+// MultiCloudRolloutStatus defines model for MultiCloudRolloutStatus.
+type MultiCloudRolloutStatus struct {
+	Blockers                    MultiCloudRolloutBlockers      `json:"blockers"`
+	QuarantinedDrivers          []string                       `json:"quarantined_drivers"`
+	Rollout                     MultiCloudRolloutStatusRollout `json:"rollout"`
+	TransitionLedgerInstalledAt time.Time                      `json:"transition_ledger_installed_at"`
+}
+
+// MultiCloudRolloutStatusRollout defines model for MultiCloudRolloutStatus.Rollout.
+type MultiCloudRolloutStatusRollout string
+
 // MyProviderConfigsResponse defines model for MyProviderConfigsResponse.
 type MyProviderConfigsResponse struct {
 	AllProvidersDisabled bool `json:"all_providers_disabled"`
@@ -21391,6 +21714,9 @@ type Quotas struct {
 
 // RebuildInstanceRequest defines model for RebuildInstanceRequest.
 type RebuildInstanceRequest struct {
+	// AbandonFailedMigrationActivation 省略时为 false。在跨目标迁移切主后激活失败（`activation_failed`）时，显式确认放弃当前目标激活并改用受保护恢复快照重建。
+	AbandonFailedMigrationActivation *bool `json:"abandon_failed_migration_activation,omitempty"`
+
 	// ConfirmSnapshotFallback 省略时为 false。确认：原为 `failed` 的沙箱做不出重建前快照时，可以从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（快照之后的写入
 	// 留在原卷中）。租户策略 `rebuild_snapshot_fallback=require_confirmation` 时必须带上它才会回退，否则操作以
 	// `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败；`auto_restore_latest`（默认）时不需要。仍会先尝试创建重建前快照。
@@ -21407,6 +21733,32 @@ type RebuildInstanceRequest struct {
 
 	// TargetId 重建到的执行目标（所属项目可用、实例规格允许）；省略时保持原目标
 	TargetId *string `json:"target_id,omitempty"`
+}
+
+// ReclaimablePlacementItem defines model for ReclaimablePlacementItem.
+type ReclaimablePlacementItem struct {
+	CreatedAt         time.Time                            `json:"created_at"`
+	DataGeneration    int                                  `json:"data_generation"`
+	DispatchRevision  *int64                               `json:"dispatch_revision,omitempty"`
+	InstanceId        string                               `json:"instance_id"`
+	OriginalProjectId string                               `json:"original_project_id"`
+	ProviderHandle    *string                              `json:"provider_handle,omitempty"`
+	ReclaimKind       ReclaimablePlacementItemReclaimKind  `json:"reclaim_kind"`
+	ResourceId        string                               `json:"resource_id"`
+	ResourceKind      ReclaimablePlacementItemResourceKind `json:"resource_kind"`
+	State             string                               `json:"state"`
+	TargetId          string                               `json:"target_id"`
+}
+
+// ReclaimablePlacementItemReclaimKind defines model for ReclaimablePlacementItem.ReclaimKind.
+type ReclaimablePlacementItemReclaimKind string
+
+// ReclaimablePlacementItemResourceKind defines model for ReclaimablePlacementItem.ResourceKind.
+type ReclaimablePlacementItemResourceKind string
+
+// ReclaimablePlacementList defines model for ReclaimablePlacementList.
+type ReclaimablePlacementList struct {
+	Items []ReclaimablePlacementItem `json:"items"`
 }
 
 // ReconcileAutoGroupsResponse defines model for ReconcileAutoGroupsResponse.
@@ -21602,6 +21954,15 @@ type ResetModelRouteGroupCooldownResponse struct {
 	ResetAt           time.Time `json:"reset_at"`
 	RevisionId        string    `json:"revision_id"`
 	RouteGroupId      string    `json:"route_group_id"`
+}
+
+// ResolveMultiCloudTransitionRequest defines model for ResolveMultiCloudTransitionRequest.
+type ResolveMultiCloudTransitionRequest struct {
+	ExpectedDispatchRevision int64  `json:"expected_dispatch_revision"`
+	TenantId                 string `json:"tenant_id"`
+	TransitionId             string `json:"transition_id"`
+	VerificationConclusion   string `json:"verification_conclusion"`
+	VerificationNote         string `json:"verification_note"`
 }
 
 // RestoreInstanceRequest defines model for RestoreInstanceRequest.
@@ -24558,6 +24919,16 @@ type UpdateModelVirtualKeyRequest struct {
 	RouteGroupIds  *[]string `json:"route_group_ids,omitempty"`
 }
 
+// UpdateMultiCloudRolloutRequest defines model for UpdateMultiCloudRolloutRequest.
+type UpdateMultiCloudRolloutRequest struct {
+	QuarantinedDrivers *[]string                              `json:"quarantined_drivers,omitempty"`
+	Reason             *string                                `json:"reason,omitempty"`
+	Rollout            *UpdateMultiCloudRolloutRequestRollout `json:"rollout,omitempty"`
+}
+
+// UpdateMultiCloudRolloutRequestRollout defines model for UpdateMultiCloudRolloutRequest.Rollout.
+type UpdateMultiCloudRolloutRequestRollout string
+
 // UpdatePlatformProviderPolicyRequest 支持局部更新；省略的字段保持当前值。
 type UpdatePlatformProviderPolicyRequest struct {
 	AllowPersonalProviderLogin  *bool                 `json:"allow_personal_provider_login,omitempty"`
@@ -26141,6 +26512,15 @@ type CreateMcpConnectionParams struct {
 
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// MigrateInstanceTargetParams defines parameters for MigrateInstanceTarget.
+type MigrateInstanceTargetParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
 // OpenInstanceIdeParams defines parameters for OpenInstanceIde.
@@ -27798,6 +28178,24 @@ type SetModelGatewayPluginTenantDefaultParams struct {
 	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
 }
 
+// UpdateMultiCloudRolloutParams defines parameters for UpdateMultiCloudRollout.
+type UpdateMultiCloudRolloutParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ClearMultiCloudFreshCreateGrantParams defines parameters for ClearMultiCloudFreshCreateGrant.
+type ClearMultiCloudFreshCreateGrantParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
+// ResolveMultiCloudTransitionParams defines parameters for ResolveMultiCloudTransition.
+type ResolveMultiCloudTransitionParams struct {
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // GetPlatformOverviewParams defines parameters for GetPlatformOverview.
 type GetPlatformOverviewParams struct {
 	// Days 每日运行趋势统计的最近自然日数（含今天，按 `tz` 划分）
@@ -28674,6 +29072,21 @@ type UncordonNodeParams struct {
 	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
 }
 
+// ListTargetReclaimablePlacementsParams defines parameters for ListTargetReclaimablePlacements.
+type ListTargetReclaimablePlacementsParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+}
+
+// DestroyTargetReclaimablePlacementParams defines parameters for DestroyTargetReclaimablePlacement.
+type DestroyTargetReclaimablePlacementParams struct {
+	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
+	XOpenGentTenant TenantHeader `json:"X-OpenGent-Tenant"`
+
+	// IdempotencyKey 幂等键（需求文档 §15.1）：返回一次性凭据的接口（创建租户、注册令牌、实例配对、Gateway 票据）不支持响应重放。其余声明此参数的接口，24 小时内同一租户与用户的相同请求重放首次响应（实例生命周期返回原 Operation）；不同方法、路径或请求体复用键返回 409。通用写请求的租户或项目权限变化后，旧键返回 409 authorization_changed。通用写请求执行中或执行后响应未保存时返回 409 pending，须先查询资源结果。
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // CreateRegistrationTokenParams defines parameters for CreateRegistrationToken.
 type CreateRegistrationTokenParams struct {
 	// XOpenGentTenant 当前租户的 ID 或 slug（需求文档 §15.1）
@@ -29411,6 +29824,9 @@ type KeepInstanceAwakeJSONRequestBody = KeepAwakeRequest
 // CreateMcpConnectionJSONRequestBody defines body for CreateMcpConnection for application/json ContentType.
 type CreateMcpConnectionJSONRequestBody = CreateMcpConnectionRequest
 
+// MigrateInstanceTargetJSONRequestBody defines body for MigrateInstanceTarget for application/json ContentType.
+type MigrateInstanceTargetJSONRequestBody = MigrateInstanceTargetRequest
+
 // RebuildInstanceJSONRequestBody defines body for RebuildInstance for application/json ContentType.
 type RebuildInstanceJSONRequestBody = RebuildInstanceRequest
 
@@ -29626,6 +30042,15 @@ type SetModelGatewayPluginDedicatedManagementJSONRequestBody = ModelGatewayPlugi
 // SetModelGatewayPluginTenantDefaultJSONRequestBody defines body for SetModelGatewayPluginTenantDefault for application/json ContentType.
 type SetModelGatewayPluginTenantDefaultJSONRequestBody = ModelGatewayPluginTenantDefaultRequest
 
+// UpdateMultiCloudRolloutJSONRequestBody defines body for UpdateMultiCloudRollout for application/json ContentType.
+type UpdateMultiCloudRolloutJSONRequestBody = UpdateMultiCloudRolloutRequest
+
+// ClearMultiCloudFreshCreateGrantJSONRequestBody defines body for ClearMultiCloudFreshCreateGrant for application/json ContentType.
+type ClearMultiCloudFreshCreateGrantJSONRequestBody = ClearMultiCloudFreshCreateGrantRequest
+
+// ResolveMultiCloudTransitionJSONRequestBody defines body for ResolveMultiCloudTransition for application/json ContentType.
+type ResolveMultiCloudTransitionJSONRequestBody = ResolveMultiCloudTransitionRequest
+
 // UpdatePlatformProviderPolicyJSONRequestBody defines body for UpdatePlatformProviderPolicy for application/json ContentType.
 type UpdatePlatformProviderPolicyJSONRequestBody = UpdatePlatformProviderPolicyRequest
 
@@ -29765,6 +30190,9 @@ type UpdateTargetJSONRequestBody = UpdateTargetRequest
 
 // SetTargetK8sCredentialJSONRequestBody defines body for SetTargetK8sCredential for application/json ContentType.
 type SetTargetK8sCredentialJSONRequestBody = K8sCredentialInput
+
+// DestroyTargetReclaimablePlacementJSONRequestBody defines body for DestroyTargetReclaimablePlacement for application/json ContentType.
+type DestroyTargetReclaimablePlacementJSONRequestBody = DestroyTargetReclaimablePlacementRequest
 
 // SetTargetSandboxCredentialJSONRequestBody defines body for SetTargetSandboxCredential for application/json ContentType.
 type SetTargetSandboxCredentialJSONRequestBody = SandboxCredentialInput
@@ -30232,6 +30660,9 @@ type ServerInterface interface {
 	// CreateMcpConnection 生成 MCP 连接
 	// (POST /instances/{instance}/_actions/mcp-connection)
 	CreateMcpConnection(c *gin.Context, instance InstancePath, params CreateMcpConnectionParams)
+	// MigrateInstanceTarget 跨执行目标迁移实例
+	// (POST /instances/{instance}/_actions/migrate-target)
+	MigrateInstanceTarget(c *gin.Context, instance InstancePath, params MigrateInstanceTargetParams)
 	// OpenInstanceIde 在浏览器中打开 IDE
 	// (POST /instances/{instance}/_actions/open-ide)
 	OpenInstanceIde(c *gin.Context, instance InstancePath, params OpenInstanceIdeParams)
@@ -30833,6 +31264,18 @@ type ServerInterface interface {
 	// SetModelGatewayPluginTenantDefault 设置模型网关插件的租户默认值
 	// (POST /platform/model-gateway/plugins/{plugin}/_actions/set-tenant-default)
 	SetModelGatewayPluginTenantDefault(c *gin.Context, plugin ModelGatewayPluginPath, params SetModelGatewayPluginTenantDefaultParams)
+	// GetMultiCloudRollout 查看多云扩展灰度与熔断状态
+	// (GET /platform/multi-cloud-rollout)
+	GetMultiCloudRollout(c *gin.Context)
+	// UpdateMultiCloudRollout 更新多云扩展灰度状态或熔断驱动列表
+	// (PUT /platform/multi-cloud-rollout)
+	UpdateMultiCloudRollout(c *gin.Context, params UpdateMultiCloudRolloutParams)
+	// ClearMultiCloudFreshCreateGrant 撤销实例一次性新建数据世代授权
+	// (POST /platform/multi-cloud-rollout/clear-fresh-create-grant)
+	ClearMultiCloudFreshCreateGrant(c *gin.Context, params ClearMultiCloudFreshCreateGrantParams)
+	// ResolveMultiCloudTransition 平台管理员人工核销过渡账本记录
+	// (POST /platform/multi-cloud-rollout/resolve-transition)
+	ResolveMultiCloudTransition(c *gin.Context, params ResolveMultiCloudTransitionParams)
 	// GetPlatformOverview 平台概览统计与组件状态
 	// (GET /platform/overview)
 	GetPlatformOverview(c *gin.Context, params GetPlatformOverviewParams)
@@ -31188,6 +31631,12 @@ type ServerInterface interface {
 	// UncordonNode 解除封锁
 	// (POST /targets/{target}/nodes/{node}/_actions/uncordon)
 	UncordonNode(c *gin.Context, target string, node string, params UncordonNodeParams)
+	// ListTargetReclaimablePlacements 列出目标上待人工回收或核销的残留资源
+	// (GET /targets/{target}/reclaimable-placements)
+	ListTargetReclaimablePlacements(c *gin.Context, target string, params ListTargetReclaimablePlacementsParams)
+	// DestroyTargetReclaimablePlacement 显式销毁或核销目标上的残留资源
+	// (DELETE /targets/{target}/reclaimable-placements/{resource})
+	DestroyTargetReclaimablePlacement(c *gin.Context, target string, resource string, params DestroyTargetReclaimablePlacementParams)
 	// CreateRegistrationToken 生成注册令牌与安装命令
 	// (POST /targets/{target}/registration-tokens)
 	CreateRegistrationToken(c *gin.Context, target string, params CreateRegistrationTokenParams)
@@ -38796,6 +39245,77 @@ func (siw *ServerInterfaceWrapper) CreateMcpConnection(c *gin.Context) {
 	}
 
 	siw.Handler.CreateMcpConnection(c, instance, params)
+}
+
+// MigrateInstanceTarget operation middleware
+func (siw *ServerInterfaceWrapper) MigrateInstanceTarget(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "instance" -------------
+	var instance InstancePath
+
+	err = runtime.BindStyledParameterWithOptions("simple", "instance", c.Param("instance"), &instance, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter instance: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params MigrateInstanceTargetParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.MigrateInstanceTarget(c, instance, params)
 }
 
 // OpenInstanceIde operation middleware
@@ -50660,6 +51180,139 @@ func (siw *ServerInterfaceWrapper) SetModelGatewayPluginTenantDefault(c *gin.Con
 	siw.Handler.SetModelGatewayPluginTenantDefault(c, plugin, params)
 }
 
+// GetMultiCloudRollout operation middleware
+func (siw *ServerInterfaceWrapper) GetMultiCloudRollout(c *gin.Context) {
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.GetMultiCloudRollout(c)
+}
+
+// UpdateMultiCloudRollout operation middleware
+func (siw *ServerInterfaceWrapper) UpdateMultiCloudRollout(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params UpdateMultiCloudRolloutParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.UpdateMultiCloudRollout(c, params)
+}
+
+// ClearMultiCloudFreshCreateGrant operation middleware
+func (siw *ServerInterfaceWrapper) ClearMultiCloudFreshCreateGrant(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ClearMultiCloudFreshCreateGrantParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ClearMultiCloudFreshCreateGrant(c, params)
+}
+
+// ResolveMultiCloudTransition operation middleware
+func (siw *ServerInterfaceWrapper) ResolveMultiCloudTransition(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ResolveMultiCloudTransitionParams
+
+	headers := c.Request.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ResolveMultiCloudTransition(c, params)
+}
+
 // GetPlatformOverview operation middleware
 func (siw *ServerInterfaceWrapper) GetPlatformOverview(c *gin.Context) {
 
@@ -56884,6 +57537,138 @@ func (siw *ServerInterfaceWrapper) UncordonNode(c *gin.Context) {
 	siw.Handler.UncordonNode(c, target, node, params)
 }
 
+// ListTargetReclaimablePlacements operation middleware
+func (siw *ServerInterfaceWrapper) ListTargetReclaimablePlacements(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListTargetReclaimablePlacementsParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.ListTargetReclaimablePlacements(c, target, params)
+}
+
+// DestroyTargetReclaimablePlacement operation middleware
+func (siw *ServerInterfaceWrapper) DestroyTargetReclaimablePlacement(c *gin.Context) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "target" -------------
+	var target string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "target", c.Param("target"), &target, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter target: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Path parameter "resource" -------------
+	var resource string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resource", c.Param("resource"), &resource, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter resource: %w", err), http.StatusBadRequest)
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DestroyTargetReclaimablePlacementParams
+
+	headers := c.Request.Header
+
+	// ------------- Required header parameter "X-OpenGent-Tenant" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-OpenGent-Tenant")]; found {
+		var XOpenGentTenant TenantHeader
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for X-OpenGent-Tenant, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-OpenGent-Tenant", valueList[0], &XOpenGentTenant, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter X-OpenGent-Tenant: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.XOpenGentTenant = XOpenGentTenant
+
+	} else {
+		siw.ErrorHandler(c, fmt.Errorf("Header parameter X-OpenGent-Tenant is required, but not found"), http.StatusBadRequest)
+		return
+	}
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandler(c, fmt.Errorf("Expected one value for Idempotency-Key, got %d", n), http.StatusBadRequest)
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandler(c, fmt.Errorf("Invalid format for parameter Idempotency-Key: %w", err), http.StatusBadRequest)
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		middleware(c)
+		if c.IsAborted() {
+			return
+		}
+	}
+
+	siw.Handler.DestroyTargetReclaimablePlacement(c, target, resource, params)
+}
+
 // CreateRegistrationToken operation middleware
 func (siw *ServerInterfaceWrapper) CreateRegistrationToken(c *gin.Context) {
 
@@ -60719,6 +61504,8 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/targets/:target/registration-tokens", wrapper.CreateRegistrationToken)
 	router.POST(options.BaseURL+"/targets/:target/ssh-installs", wrapper.CreateSSHInstall)
 	router.GET(options.BaseURL+"/targets/:target/ssh-installs/:install", wrapper.GetSSHInstall)
+	router.GET(options.BaseURL+"/targets/:target/reclaimable-placements", wrapper.ListTargetReclaimablePlacements)
+	router.DELETE(options.BaseURL+"/targets/:target/reclaimable-placements/:resource", wrapper.DestroyTargetReclaimablePlacement)
 	router.GET(options.BaseURL+"/targets/:target/nodes", wrapper.ListTargetNodes)
 	router.DELETE(options.BaseURL+"/targets/:target/nodes/:node", wrapper.DeleteTargetNode)
 	router.POST(options.BaseURL+"/targets/:target/nodes/:node/_actions/cordon", wrapper.CordonNode)
@@ -60747,6 +61534,7 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.POST(options.BaseURL+"/instances/:instance/_actions/undelete", wrapper.UndeleteInstance)
 	router.POST(options.BaseURL+"/instances/:instance/_actions/retry", wrapper.RetryInstance)
 	router.POST(options.BaseURL+"/instances/:instance/_actions/snapshot", wrapper.SnapshotInstance)
+	router.POST(options.BaseURL+"/instances/:instance/_actions/migrate-target", wrapper.MigrateInstanceTarget)
 	router.POST(options.BaseURL+"/instances/:instance/_actions/rebuild", wrapper.RebuildInstance)
 	router.POST(options.BaseURL+"/instances/:instance/_actions/restore", wrapper.RestoreInstance)
 	router.POST(options.BaseURL+"/instances/:instance/_actions/archive", wrapper.ArchiveInstance)
@@ -60977,6 +61765,10 @@ func RegisterHandlersWithOptions(router gin.IRouter, si ServerInterface, options
 	router.PUT(options.BaseURL+"/platform/image-build-settings", wrapper.UpdateImageBuildSettings)
 	router.GET(options.BaseURL+"/platform/relay-settings", wrapper.GetRelaySettings)
 	router.PUT(options.BaseURL+"/platform/relay-settings", wrapper.UpdateRelaySettings)
+	router.GET(options.BaseURL+"/platform/multi-cloud-rollout", wrapper.GetMultiCloudRollout)
+	router.PUT(options.BaseURL+"/platform/multi-cloud-rollout", wrapper.UpdateMultiCloudRollout)
+	router.POST(options.BaseURL+"/platform/multi-cloud-rollout/resolve-transition", wrapper.ResolveMultiCloudTransition)
+	router.POST(options.BaseURL+"/platform/multi-cloud-rollout/clear-fresh-create-grant", wrapper.ClearMultiCloudFreshCreateGrant)
 	router.GET(options.BaseURL+"/platform/sandbox-driver-settings", wrapper.GetSandboxDriverSettings)
 	router.PUT(options.BaseURL+"/platform/sandbox-driver-settings", wrapper.UpdateSandboxDriverSettings)
 	router.GET(options.BaseURL+"/platform/relay-cert-renewals", wrapper.ListRelayCertRenewals)
@@ -64170,6 +64962,30 @@ func (response CreateMcpConnection200JSONResponse) VisitCreateMcpConnectionRespo
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type MigrateInstanceTargetRequestObject struct {
+	Instance InstancePath `json:"instance"`
+	Params   MigrateInstanceTargetParams
+	Body     *MigrateInstanceTargetJSONRequestBody
+}
+
+type MigrateInstanceTargetResponseObject interface {
+	VisitMigrateInstanceTargetResponse(w http.ResponseWriter) error
+}
+
+type MigrateInstanceTarget202JSONResponse MigrateInstanceTargetResponse
+
+func (response MigrateInstanceTarget202JSONResponse) VisitMigrateInstanceTargetResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -68711,6 +69527,84 @@ func (response SetModelGatewayPluginTenantDefault200JSONResponse) VisitSetModelG
 	return err
 }
 
+type GetMultiCloudRolloutRequestObject struct {
+}
+
+type GetMultiCloudRolloutResponseObject interface {
+	VisitGetMultiCloudRolloutResponse(w http.ResponseWriter) error
+}
+
+type GetMultiCloudRollout200JSONResponse MultiCloudRolloutStatus
+
+func (response GetMultiCloudRollout200JSONResponse) VisitGetMultiCloudRolloutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateMultiCloudRolloutRequestObject struct {
+	Params UpdateMultiCloudRolloutParams
+	Body   *UpdateMultiCloudRolloutJSONRequestBody
+}
+
+type UpdateMultiCloudRolloutResponseObject interface {
+	VisitUpdateMultiCloudRolloutResponse(w http.ResponseWriter) error
+}
+
+type UpdateMultiCloudRollout200JSONResponse MultiCloudRolloutStatus
+
+func (response UpdateMultiCloudRollout200JSONResponse) VisitUpdateMultiCloudRolloutResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClearMultiCloudFreshCreateGrantRequestObject struct {
+	Params ClearMultiCloudFreshCreateGrantParams
+	Body   *ClearMultiCloudFreshCreateGrantJSONRequestBody
+}
+
+type ClearMultiCloudFreshCreateGrantResponseObject interface {
+	VisitClearMultiCloudFreshCreateGrantResponse(w http.ResponseWriter) error
+}
+
+type ClearMultiCloudFreshCreateGrant204Response struct {
+}
+
+func (response ClearMultiCloudFreshCreateGrant204Response) VisitClearMultiCloudFreshCreateGrantResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type ResolveMultiCloudTransitionRequestObject struct {
+	Params ResolveMultiCloudTransitionParams
+	Body   *ResolveMultiCloudTransitionJSONRequestBody
+}
+
+type ResolveMultiCloudTransitionResponseObject interface {
+	VisitResolveMultiCloudTransitionResponse(w http.ResponseWriter) error
+}
+
+type ResolveMultiCloudTransition204Response struct {
+}
+
+func (response ResolveMultiCloudTransition204Response) VisitResolveMultiCloudTransitionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
 type GetPlatformOverviewRequestObject struct {
 	Params GetPlatformOverviewParams
 }
@@ -71357,6 +72251,48 @@ func (response UncordonNode200JSONResponse) VisitUncordonNodeResponse(w http.Res
 	return err
 }
 
+type ListTargetReclaimablePlacementsRequestObject struct {
+	Target string `json:"target"`
+	Params ListTargetReclaimablePlacementsParams
+}
+
+type ListTargetReclaimablePlacementsResponseObject interface {
+	VisitListTargetReclaimablePlacementsResponse(w http.ResponseWriter) error
+}
+
+type ListTargetReclaimablePlacements200JSONResponse ReclaimablePlacementList
+
+func (response ListTargetReclaimablePlacements200JSONResponse) VisitListTargetReclaimablePlacementsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DestroyTargetReclaimablePlacementRequestObject struct {
+	Target   string `json:"target"`
+	Resource string `json:"resource"`
+	Params   DestroyTargetReclaimablePlacementParams
+	Body     *DestroyTargetReclaimablePlacementJSONRequestBody
+}
+
+type DestroyTargetReclaimablePlacementResponseObject interface {
+	VisitDestroyTargetReclaimablePlacementResponse(w http.ResponseWriter) error
+}
+
+type DestroyTargetReclaimablePlacement204Response struct {
+}
+
+func (response DestroyTargetReclaimablePlacement204Response) VisitDestroyTargetReclaimablePlacementResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
 type CreateRegistrationTokenRequestObject struct {
 	Target string `json:"target"`
 	Params CreateRegistrationTokenParams
@@ -73213,6 +74149,9 @@ type StrictServerInterface interface {
 	// CreateMcpConnection 生成 MCP 连接
 	// (POST /instances/{instance}/_actions/mcp-connection)
 	CreateMcpConnection(ctx context.Context, request CreateMcpConnectionRequestObject) (CreateMcpConnectionResponseObject, error)
+	// MigrateInstanceTarget 跨执行目标迁移实例
+	// (POST /instances/{instance}/_actions/migrate-target)
+	MigrateInstanceTarget(ctx context.Context, request MigrateInstanceTargetRequestObject) (MigrateInstanceTargetResponseObject, error)
 	// OpenInstanceIde 在浏览器中打开 IDE
 	// (POST /instances/{instance}/_actions/open-ide)
 	OpenInstanceIde(ctx context.Context, request OpenInstanceIdeRequestObject) (OpenInstanceIdeResponseObject, error)
@@ -73814,6 +74753,18 @@ type StrictServerInterface interface {
 	// SetModelGatewayPluginTenantDefault 设置模型网关插件的租户默认值
 	// (POST /platform/model-gateway/plugins/{plugin}/_actions/set-tenant-default)
 	SetModelGatewayPluginTenantDefault(ctx context.Context, request SetModelGatewayPluginTenantDefaultRequestObject) (SetModelGatewayPluginTenantDefaultResponseObject, error)
+	// GetMultiCloudRollout 查看多云扩展灰度与熔断状态
+	// (GET /platform/multi-cloud-rollout)
+	GetMultiCloudRollout(ctx context.Context, request GetMultiCloudRolloutRequestObject) (GetMultiCloudRolloutResponseObject, error)
+	// UpdateMultiCloudRollout 更新多云扩展灰度状态或熔断驱动列表
+	// (PUT /platform/multi-cloud-rollout)
+	UpdateMultiCloudRollout(ctx context.Context, request UpdateMultiCloudRolloutRequestObject) (UpdateMultiCloudRolloutResponseObject, error)
+	// ClearMultiCloudFreshCreateGrant 撤销实例一次性新建数据世代授权
+	// (POST /platform/multi-cloud-rollout/clear-fresh-create-grant)
+	ClearMultiCloudFreshCreateGrant(ctx context.Context, request ClearMultiCloudFreshCreateGrantRequestObject) (ClearMultiCloudFreshCreateGrantResponseObject, error)
+	// ResolveMultiCloudTransition 平台管理员人工核销过渡账本记录
+	// (POST /platform/multi-cloud-rollout/resolve-transition)
+	ResolveMultiCloudTransition(ctx context.Context, request ResolveMultiCloudTransitionRequestObject) (ResolveMultiCloudTransitionResponseObject, error)
 	// GetPlatformOverview 平台概览统计与组件状态
 	// (GET /platform/overview)
 	GetPlatformOverview(ctx context.Context, request GetPlatformOverviewRequestObject) (GetPlatformOverviewResponseObject, error)
@@ -74169,6 +75120,12 @@ type StrictServerInterface interface {
 	// UncordonNode 解除封锁
 	// (POST /targets/{target}/nodes/{node}/_actions/uncordon)
 	UncordonNode(ctx context.Context, request UncordonNodeRequestObject) (UncordonNodeResponseObject, error)
+	// ListTargetReclaimablePlacements 列出目标上待人工回收或核销的残留资源
+	// (GET /targets/{target}/reclaimable-placements)
+	ListTargetReclaimablePlacements(ctx context.Context, request ListTargetReclaimablePlacementsRequestObject) (ListTargetReclaimablePlacementsResponseObject, error)
+	// DestroyTargetReclaimablePlacement 显式销毁或核销目标上的残留资源
+	// (DELETE /targets/{target}/reclaimable-placements/{resource})
+	DestroyTargetReclaimablePlacement(ctx context.Context, request DestroyTargetReclaimablePlacementRequestObject) (DestroyTargetReclaimablePlacementResponseObject, error)
 	// CreateRegistrationToken 生成注册令牌与安装命令
 	// (POST /targets/{target}/registration-tokens)
 	CreateRegistrationToken(ctx context.Context, request CreateRegistrationTokenRequestObject) (CreateRegistrationTokenResponseObject, error)
@@ -78218,6 +79175,40 @@ func (sh *strictHandler) CreateMcpConnection(ctx *gin.Context, instance Instance
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(CreateMcpConnectionResponseObject); ok {
 		if err := validResponse.VisitCreateMcpConnectionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// MigrateInstanceTarget operation middleware
+func (sh *strictHandler) MigrateInstanceTarget(ctx *gin.Context, instance InstancePath, params MigrateInstanceTargetParams) {
+	var request MigrateInstanceTargetRequestObject
+
+	request.Instance = instance
+	request.Params = params
+
+	var body MigrateInstanceTargetJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.MigrateInstanceTarget(ctx, request.(MigrateInstanceTargetRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "MigrateInstanceTarget")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(MigrateInstanceTargetResponseObject); ok {
+		if err := validResponse.VisitMigrateInstanceTargetResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {
@@ -84041,6 +85032,129 @@ func (sh *strictHandler) SetModelGatewayPluginTenantDefault(ctx *gin.Context, pl
 	}
 }
 
+// GetMultiCloudRollout operation middleware
+func (sh *strictHandler) GetMultiCloudRollout(ctx *gin.Context) {
+	var request GetMultiCloudRolloutRequestObject
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMultiCloudRollout(ctx, request.(GetMultiCloudRolloutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMultiCloudRollout")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(GetMultiCloudRolloutResponseObject); ok {
+		if err := validResponse.VisitGetMultiCloudRolloutResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateMultiCloudRollout operation middleware
+func (sh *strictHandler) UpdateMultiCloudRollout(ctx *gin.Context, params UpdateMultiCloudRolloutParams) {
+	var request UpdateMultiCloudRolloutRequestObject
+
+	request.Params = params
+
+	var body UpdateMultiCloudRolloutJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateMultiCloudRollout(ctx, request.(UpdateMultiCloudRolloutRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateMultiCloudRollout")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(UpdateMultiCloudRolloutResponseObject); ok {
+		if err := validResponse.VisitUpdateMultiCloudRolloutResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ClearMultiCloudFreshCreateGrant operation middleware
+func (sh *strictHandler) ClearMultiCloudFreshCreateGrant(ctx *gin.Context, params ClearMultiCloudFreshCreateGrantParams) {
+	var request ClearMultiCloudFreshCreateGrantRequestObject
+
+	request.Params = params
+
+	var body ClearMultiCloudFreshCreateGrantJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ClearMultiCloudFreshCreateGrant(ctx, request.(ClearMultiCloudFreshCreateGrantRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ClearMultiCloudFreshCreateGrant")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ClearMultiCloudFreshCreateGrantResponseObject); ok {
+		if err := validResponse.VisitClearMultiCloudFreshCreateGrantResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ResolveMultiCloudTransition operation middleware
+func (sh *strictHandler) ResolveMultiCloudTransition(ctx *gin.Context, params ResolveMultiCloudTransitionParams) {
+	var request ResolveMultiCloudTransitionRequestObject
+
+	request.Params = params
+
+	var body ResolveMultiCloudTransitionJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ResolveMultiCloudTransition(ctx, request.(ResolveMultiCloudTransitionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ResolveMultiCloudTransition")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ResolveMultiCloudTransitionResponseObject); ok {
+		if err := validResponse.VisitResolveMultiCloudTransitionResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetPlatformOverview operation middleware
 func (sh *strictHandler) GetPlatformOverview(ctx *gin.Context, params GetPlatformOverviewParams) {
 	var request GetPlatformOverviewRequestObject
@@ -87475,6 +88589,68 @@ func (sh *strictHandler) UncordonNode(ctx *gin.Context, target string, node stri
 		sh.options.HandlerErrorFunc(ctx, err)
 	} else if validResponse, ok := response.(UncordonNodeResponseObject); ok {
 		if err := validResponse.VisitUncordonNodeResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTargetReclaimablePlacements operation middleware
+func (sh *strictHandler) ListTargetReclaimablePlacements(ctx *gin.Context, target string, params ListTargetReclaimablePlacementsParams) {
+	var request ListTargetReclaimablePlacementsRequestObject
+
+	request.Target = target
+	request.Params = params
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTargetReclaimablePlacements(ctx, request.(ListTargetReclaimablePlacementsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTargetReclaimablePlacements")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(ListTargetReclaimablePlacementsResponseObject); ok {
+		if err := validResponse.VisitListTargetReclaimablePlacementsResponse(ctx.Writer); err != nil {
+			sh.options.ResponseErrorHandlerFunc(ctx, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(ctx, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DestroyTargetReclaimablePlacement operation middleware
+func (sh *strictHandler) DestroyTargetReclaimablePlacement(ctx *gin.Context, target string, resource string, params DestroyTargetReclaimablePlacementParams) {
+	var request DestroyTargetReclaimablePlacementRequestObject
+
+	request.Target = target
+	request.Resource = resource
+	request.Params = params
+
+	var body DestroyTargetReclaimablePlacementJSONRequestBody
+	if err := ctx.ShouldBindJSON(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(ctx, err)
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx *gin.Context, request interface{}) (interface{}, error) {
+		return sh.ssi.DestroyTargetReclaimablePlacement(ctx, request.(DestroyTargetReclaimablePlacementRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DestroyTargetReclaimablePlacement")
+	}
+
+	response, err := handler(ctx, request)
+
+	if err != nil {
+		sh.options.HandlerErrorFunc(ctx, err)
+	} else if validResponse, ok := response.(DestroyTargetReclaimablePlacementResponseObject); ok {
+		if err := validResponse.VisitDestroyTargetReclaimablePlacementResponse(ctx.Writer); err != nil {
 			sh.options.ResponseErrorHandlerFunc(ctx, err)
 		}
 	} else if response != nil {

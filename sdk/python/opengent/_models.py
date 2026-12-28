@@ -594,6 +594,27 @@ class DesktopChannel(_StrEnum):
     BETA = "beta"
 
 
+class DestroyTargetReclaimablePlacementRequestReclaimKind(_StrEnum):
+    BYOC_VM = "byoc_vm"
+    RETAINED_SANDBOX_VOLUMES = "retained_sandbox_volumes"
+    D079_MANUAL_RECOVERY_VOLUMES = "d079_manual_recovery_volumes"
+    HISTORICAL_MISMATCHED_RESIDUAL = "historical_mismatched_residual"
+    ACTIVE_PLACEMENT_STORAGE_LOST = "active_placement_storage_lost"
+    ORPHAN_TRANSITION = "orphan_transition"
+    ORPHAN_CLEANUP = "orphan_cleanup"
+    DESTINATION_DRIFTED_RESOURCE = "destination_drifted_resource"
+    CREDENTIAL_SCOPE_DRIFTED_RESOURCE = "credential_scope_drifted_resource"
+    PURGED_RESIDUAL_RESOURCE = "purged_residual_resource"
+    QUARANTINED_NODE_LEASE = "quarantined_node_lease"
+
+
+class DestroyTargetReclaimablePlacementRequestResourceKind(_StrEnum):
+    PLACEMENT = "placement"
+    TRANSITION = "transition"
+    ORPHAN_CLEANUP = "orphan_cleanup"
+    NODE_MIGRATION_LEASE = "node_migration_lease"
+
+
 class DetectModelGatewayProtocolsRequestAuthHeader(_StrEnum):
     VALUE_0 = ""
     X_API_KEY = "x-api-key"
@@ -1548,6 +1569,22 @@ class McpStdioInstallType(_StrEnum):
     PYPI = "pypi"
 
 
+class MigrateInstanceTargetRequestActivationMode(_StrEnum):
+    ONLINE = "online"
+    OFFLINE_PARK = "offline_park"
+
+
+class MigrateInstanceTargetResponseActivationMode(_StrEnum):
+    ONLINE = "online"
+    OFFLINE_PARK = "offline_park"
+
+
+class MigrateInstanceTargetResponseRpoMode(_StrEnum):
+    FRESH_CAPTURE = "fresh_capture"
+    VERIFIED_EXISTING_CLEAN = "verified_existing_clean"
+    EXPLICIT_SNAPSHOT = "explicit_snapshot"
+
+
 class ModelCatalogEntryDisabledReason(_StrEnum):
     UPSTREAM_MISSING = "upstream_missing"
 
@@ -2402,6 +2439,13 @@ class ModelVirtualKeyStatus(_StrEnum):
     REVOKED = "revoked"
 
 
+class MultiCloudRolloutStatusRollout(_StrEnum):
+    DISABLED = "disabled"
+    UPGRADING = "upgrading"
+    ENABLED = "enabled"
+    DRAINING = "draining"
+
+
 class NativeAuthorizationRequestCodeChallengeMethod(_StrEnum):
     S256 = "S256"
 
@@ -2640,6 +2684,27 @@ class PublishAgentVersionRequestChannel(_StrEnum):
 class PublishCustomImageRequestRollout(_StrEnum):
     ON_NEXT_START = "on_next_start"
     WHEN_IDLE = "when_idle"
+
+
+class ReclaimablePlacementItemReclaimKind(_StrEnum):
+    BYOC_VM = "byoc_vm"
+    RETAINED_SANDBOX_VOLUMES = "retained_sandbox_volumes"
+    D079_MANUAL_RECOVERY_VOLUMES = "d079_manual_recovery_volumes"
+    HISTORICAL_MISMATCHED_RESIDUAL = "historical_mismatched_residual"
+    ACTIVE_PLACEMENT_STORAGE_LOST = "active_placement_storage_lost"
+    ORPHAN_TRANSITION = "orphan_transition"
+    ORPHAN_CLEANUP = "orphan_cleanup"
+    DESTINATION_DRIFTED_RESOURCE = "destination_drifted_resource"
+    CREDENTIAL_SCOPE_DRIFTED_RESOURCE = "credential_scope_drifted_resource"
+    PURGED_RESIDUAL_RESOURCE = "purged_residual_resource"
+    QUARANTINED_NODE_LEASE = "quarantined_node_lease"
+
+
+class ReclaimablePlacementItemResourceKind(_StrEnum):
+    PLACEMENT = "placement"
+    TRANSITION = "transition"
+    ORPHAN_CLEANUP = "orphan_cleanup"
+    NODE_MIGRATION_LEASE = "node_migration_lease"
 
 
 class RelayCertRenewalStatus(_StrEnum):
@@ -3610,6 +3675,13 @@ class UpdateModelRouteGroupRequestStatus(_StrEnum):
     DISABLED = "disabled"
 
 
+class UpdateMultiCloudRolloutRequestRollout(_StrEnum):
+    DISABLED = "disabled"
+    UPGRADING = "upgrading"
+    ENABLED = "enabled"
+    DRAINING = "draining"
+
+
 class UpdateProjectMemberRequestRole(_StrEnum):
     PROJECT_ADMIN = "project_admin"
     PROJECT_MEMBER = "project_member"
@@ -4333,6 +4405,14 @@ class ClaimEvalTrialRequest(_ExtraModel[Any]):
 
 
 @define
+class ClearMultiCloudFreshCreateGrantRequest(_ExtraModel[Any]):
+    tenant_id: str
+    instance_id: str
+    expected_generation: int
+    reason: str
+
+
+@define
 class ClusterInfo(_ExtraModel[Any]):
     version: Unset | str = UNSET
     nodes_truncated: Unset | bool = UNSET
@@ -4502,6 +4582,7 @@ class CreateInstanceRequest(_ExtraModel[Any]):
     target_id: Unset | str = UNSET
     custom_image_id: Unset | str = UNSET
     use_standard_image: Unset | bool = UNSET
+    allow_target_fallback: Unset | bool = UNSET
     secret_ids: Unset | list[str] = UNSET
     agent_versions: Unset | InstanceAgentVersions = UNSET
     resolved_agent_versions: Unset | CreateInstanceRequestResolvedAgentVersions = UNSET
@@ -5181,6 +5262,16 @@ class DesktopReleaseFile(_ExtraModel[Any]):
 class DesktopReleaseList(_ExtraModel[Any]):
     items: list[DesktopRelease]
     next_page_token: Unset | str = UNSET
+
+
+@define
+class DestroyTargetReclaimablePlacementRequest(_ExtraModel[Any]):
+    resource_kind: DestroyTargetReclaimablePlacementRequestResourceKind
+    reclaim_kind: DestroyTargetReclaimablePlacementRequestReclaimKind
+    verification_conclusion: Unset | str = UNSET
+    verification_note: Unset | str = UNSET
+    reason: Unset | str = UNSET
+    expected_dispatch_revision: Unset | int = UNSET
 
 
 @define
@@ -6889,6 +6980,26 @@ class MemberQuota(_ExtraModel[Any]):
 
 
 @define
+class MigrateInstanceTargetRequest(_ExtraModel[Any]):
+    destination_target_id: str
+    activation_mode: Unset | MigrateInstanceTargetRequestActivationMode = UNSET
+    source_snapshot_id: Unset | str = UNSET
+    allow_point_in_time_snapshot: Unset | bool = UNSET
+
+
+@define
+class MigrateInstanceTargetResponse(_ExtraModel[Any]):
+    migration_id: str
+    operation_id: str
+    instance_id: str
+    source_target_id: str
+    destination_target_id: str
+    activation_mode: MigrateInstanceTargetResponseActivationMode
+    rpo_mode: MigrateInstanceTargetResponseRpoMode
+    phase: str
+
+
+@define
 class ModelCatalogEntry(_ExtraModel[Any]):
     id: str
     provider_id: str
@@ -8325,6 +8436,27 @@ class ModelVirtualKeyPolicy(_ExtraModel[Any]):
 
 
 @define
+class MultiCloudRolloutBlockers(_ExtraModel[Any]):
+    open_intents: int
+    open_placements: int
+    open_orphan_cleanups: int
+    open_migrations: int
+    open_node_leases: int
+    unreconciled_transitions: int
+    pending_snapshot_cleanups: int
+    open_unbound_n1_tokens: int
+    open_bound_or_revoked_n_tokens: int
+
+
+@define
+class MultiCloudRolloutStatus(_ExtraModel[Any]):
+    rollout: MultiCloudRolloutStatusRollout
+    quarantined_drivers: list[str]
+    transition_ledger_installed_at: datetime.datetime
+    blockers: MultiCloudRolloutBlockers
+
+
+@define
 class MyProviderConfigsResponse(_ExtraModel[Any]):
     project_id: str
     gateway_available: bool
@@ -9110,6 +9242,27 @@ class RebuildInstanceRequest(_ExtraModel[Any]):
     target_id: Unset | str = UNSET
     skip_snapshot: Unset | bool = UNSET
     confirm_snapshot_fallback: Unset | bool = UNSET
+    abandon_failed_migration_activation: Unset | bool = UNSET
+
+
+@define
+class ReclaimablePlacementItem(_ExtraModel[Any]):
+    resource_kind: ReclaimablePlacementItemResourceKind
+    resource_id: str
+    instance_id: str
+    target_id: str
+    original_project_id: str
+    reclaim_kind: ReclaimablePlacementItemReclaimKind
+    state: str
+    data_generation: int
+    created_at: datetime.datetime
+    provider_handle: Unset | str = UNSET
+    dispatch_revision: Unset | int = UNSET
+
+
+@define
+class ReclaimablePlacementList(_ExtraModel[Any]):
+    items: list[ReclaimablePlacementItem]
 
 
 @define
@@ -9249,6 +9402,15 @@ class ResetModelRouteGroupCooldownResponse(_ExtraModel[Any]):
     cleared_slow_starts: int
     drain_reset: bool
     reset_at: datetime.datetime
+
+
+@define
+class ResolveMultiCloudTransitionRequest(_ExtraModel[Any]):
+    tenant_id: str
+    transition_id: str
+    expected_dispatch_revision: int
+    verification_conclusion: str
+    verification_note: str
 
 
 @define
@@ -10870,6 +11032,13 @@ class UpdateModelVirtualKeyRequest(_ExtraModel[Any]):
 
 
 @define
+class UpdateMultiCloudRolloutRequest(_ExtraModel[Any]):
+    rollout: Unset | UpdateMultiCloudRolloutRequestRollout = UNSET
+    quarantined_drivers: Unset | list[str] = UNSET
+    reason: Unset | str = UNSET
+
+
+@define
 class UpdatePlatformProviderPolicyRequest(_ExtraModel[Any]):
     allow_personal_provider_login: Unset | bool = UNSET
     allowed_personal_login_drivers: Unset | list[ProviderDriverKind] = UNSET
@@ -11247,6 +11416,7 @@ __all__ = [
     "ChangeTenantPlanBody",
     "CheckSandboxDriverRequest",
     "ClaimEvalTrialRequest",
+    "ClearMultiCloudFreshCreateGrantRequest",
     "ClusterInfo",
     "ClusterNode",
     "ClusterNodeLabels",
@@ -11386,6 +11556,9 @@ __all__ = [
     "DesktopRelease",
     "DesktopReleaseFile",
     "DesktopReleaseList",
+    "DestroyTargetReclaimablePlacementRequest",
+    "DestroyTargetReclaimablePlacementRequestReclaimKind",
+    "DestroyTargetReclaimablePlacementRequestResourceKind",
     "DetectModelGatewayProtocolsRequest",
     "DetectModelGatewayProtocolsRequestAuthHeader",
     "DetectModelGatewayProtocolsRequestBaseApi",
@@ -11693,6 +11866,11 @@ __all__ = [
     "McpStdioInstallType",
     "Me",
     "MemberQuota",
+    "MigrateInstanceTargetRequest",
+    "MigrateInstanceTargetRequestActivationMode",
+    "MigrateInstanceTargetResponse",
+    "MigrateInstanceTargetResponseActivationMode",
+    "MigrateInstanceTargetResponseRpoMode",
     "ModelCatalogEntry",
     "ModelCatalogEntryDisabledReason",
     "ModelCatalogEntryList",
@@ -11940,6 +12118,9 @@ __all__ = [
     "ModelVirtualKeyPolicyIssuers",
     "ModelVirtualKeyRevokedReason",
     "ModelVirtualKeyStatus",
+    "MultiCloudRolloutBlockers",
+    "MultiCloudRolloutStatus",
+    "MultiCloudRolloutStatusRollout",
     "MyProviderConfigsResponse",
     "NativeAuthorization",
     "NativeAuthorizationRequest",
@@ -12058,6 +12239,10 @@ __all__ = [
     "QuotaUsage",
     "Quotas",
     "RebuildInstanceRequest",
+    "ReclaimablePlacementItem",
+    "ReclaimablePlacementItemReclaimKind",
+    "ReclaimablePlacementItemResourceKind",
+    "ReclaimablePlacementList",
     "ReconcileAutoGroupsResponse",
     "RefreshRequest",
     "RegisterRuntimeFromImageRequest",
@@ -12079,6 +12264,7 @@ __all__ = [
     "ResetModelRouteGroupCooldownRequest",
     "ResetModelRouteGroupCooldownRequestProtocol",
     "ResetModelRouteGroupCooldownResponse",
+    "ResolveMultiCloudTransitionRequest",
     "RestoreInstanceRequest",
     "RevokeModelGatewayProviderPluginEvalRequest",
     "RevokeModelGatewayProviderPluginEvalResponse",
@@ -12391,6 +12577,8 @@ __all__ = [
     "UpdateModelRouteGroupRequestPiiMaskingOverride",
     "UpdateModelRouteGroupRequestStatus",
     "UpdateModelVirtualKeyRequest",
+    "UpdateMultiCloudRolloutRequest",
+    "UpdateMultiCloudRolloutRequestRollout",
     "UpdatePlatformProviderPolicyRequest",
     "UpdatePlatformT3PolicyRequest",
     "UpdatePlatformT3PolicyRequestManagedSettings",

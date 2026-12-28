@@ -106,14 +106,9 @@ func (c *Controller) rebuildCaptureFailed(ctx context.Context, op sqlc.Operation
 				return warnRebuildNotProtected(ctx, q, inst, op, domain.RebuildWarningConfirmationRequired, code+": "+msg, fallback)
 			})
 	}
-	if op.SnapshotID.Valid {
-		if snap, err := c.loadSnapshot(ctx, op.TenantID, op.SnapshotID.String); err == nil && snap.Status != "available" {
-			c.cleanupSnapshotObjects(ctx, inst, snap)
-		}
-	}
 	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
 		if op.SnapshotID.Valid {
-			if err := q.FailSnapshot(ctx, sqlc.FailSnapshotParams{TenantID: op.TenantID, ID: op.SnapshotID.String, Error: code + ": " + msg}); err != nil {
+			if _, err := q.FailSnapshotCAS(ctx, sqlc.FailSnapshotCASParams{TenantID: op.TenantID, ID: op.SnapshotID.String, Error: code + ": " + msg}); err != nil {
 				return err
 			}
 		}

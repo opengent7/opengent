@@ -889,6 +889,11 @@ func (r *InstancesResource) ListOperations(ctx context.Context, instance gen.Ins
 	return doJSON[gen.OperationList](r.c.raw.ListInstanceOperations(ctx, instance, params, reqEditors...))
 }
 
+// MigrateTarget 调用 migrateInstanceTarget（POST /instances/{instance}:migrate-target）。
+func (r *InstancesResource) MigrateTarget(ctx context.Context, instance gen.InstancePath, body gen.MigrateInstanceTargetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.MigrateInstanceTargetResponse, error) {
+	return doJSON[gen.MigrateInstanceTargetResponse](r.c.raw.MigrateInstanceTarget(ctx, instance, nil, body, reqEditors...))
+}
+
 // OpenIde 调用 openInstanceIde（POST /instances/{instance}:open-ide）。
 func (r *InstancesResource) OpenIde(ctx context.Context, instance gen.InstancePath, reqEditors ...gen.RequestEditorFn) (*gen.InstanceIde, error) {
 	return doJSON[gen.InstanceIde](r.c.raw.OpenInstanceIde(ctx, instance, nil, reqEditors...))
@@ -1867,6 +1872,11 @@ func (r *PlatformResource) BlockRuntimeCliOverride(ctx context.Context, override
 	return doJSON[gen.RuntimeCliOverride](r.c.raw.BlockRuntimeCliOverride(ctx, override, nil, body, reqEditors...))
 }
 
+// ClearMultiCloudFreshCreateGrant 调用 clearMultiCloudFreshCreateGrant（POST /platform/multi-cloud-rollout/clear-fresh-create-grant）。
+func (r *PlatformResource) ClearMultiCloudFreshCreateGrant(ctx context.Context, body gen.ClearMultiCloudFreshCreateGrantJSONRequestBody, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.ClearMultiCloudFreshCreateGrant(ctx, nil, body, reqEditors...))
+}
+
 // CreateBrandAsset 调用 createPlatformBrandAsset（POST /platform/brand-assets）。
 func (r *PlatformResource) CreateBrandAsset(ctx context.Context, body gen.CreatePlatformBrandAssetJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.BrandAsset, error) {
 	return doJSON[gen.BrandAsset](r.c.raw.CreatePlatformBrandAsset(ctx, nil, body, reqEditors...))
@@ -1905,6 +1915,11 @@ func (r *PlatformResource) GetInstanceLogSettings(ctx context.Context, reqEditor
 // GetModelGatewaySettings 调用 getModelGatewaySettings（GET /platform/model-gateway-settings）。
 func (r *PlatformResource) GetModelGatewaySettings(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewaySettings, error) {
 	return doJSON[gen.ModelGatewaySettings](r.c.raw.GetModelGatewaySettings(ctx, reqEditors...))
+}
+
+// GetMultiCloudRollout 调用 getMultiCloudRollout（GET /platform/multi-cloud-rollout）。
+func (r *PlatformResource) GetMultiCloudRollout(ctx context.Context, reqEditors ...gen.RequestEditorFn) (*gen.MultiCloudRolloutStatus, error) {
+	return doJSON[gen.MultiCloudRolloutStatus](r.c.raw.GetMultiCloudRollout(ctx, reqEditors...))
 }
 
 // GetOverview 调用 getPlatformOverview（GET /platform/overview）。
@@ -1999,6 +2014,11 @@ func (r *PlatformResource) RejectSignupRequest(ctx context.Context, signupReques
 	return doJSON[gen.SignupRequestRecord](r.c.raw.RejectSignupRequest(ctx, signupRequest, nil, body, reqEditors...))
 }
 
+// ResolveMultiCloudTransition 调用 resolveMultiCloudTransition（POST /platform/multi-cloud-rollout/resolve-transition）。
+func (r *PlatformResource) ResolveMultiCloudTransition(ctx context.Context, body gen.ResolveMultiCloudTransitionJSONRequestBody, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.ResolveMultiCloudTransition(ctx, nil, body, reqEditors...))
+}
+
 // UpdateAgentPackageSettings 调用 updateAgentPackageSettings（PUT /platform/agent-package-settings）。
 func (r *PlatformResource) UpdateAgentPackageSettings(ctx context.Context, body gen.UpdateAgentPackageSettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.AgentPackageSettings, error) {
 	return doJSON[gen.AgentPackageSettings](r.c.raw.UpdateAgentPackageSettings(ctx, nil, body, reqEditors...))
@@ -2017,6 +2037,11 @@ func (r *PlatformResource) UpdateInstanceLogSettings(ctx context.Context, body g
 // UpdateModelGatewaySettings 调用 updateModelGatewaySettings（PATCH /platform/model-gateway-settings）。
 func (r *PlatformResource) UpdateModelGatewaySettings(ctx context.Context, body gen.UpdateModelGatewaySettingsJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.ModelGatewaySettings, error) {
 	return doJSON[gen.ModelGatewaySettings](r.c.raw.UpdateModelGatewaySettings(ctx, nil, body, reqEditors...))
+}
+
+// UpdateMultiCloudRollout 调用 updateMultiCloudRollout（PUT /platform/multi-cloud-rollout）。
+func (r *PlatformResource) UpdateMultiCloudRollout(ctx context.Context, body gen.UpdateMultiCloudRolloutJSONRequestBody, reqEditors ...gen.RequestEditorFn) (*gen.MultiCloudRolloutStatus, error) {
+	return doJSON[gen.MultiCloudRolloutStatus](r.c.raw.UpdateMultiCloudRollout(ctx, nil, body, reqEditors...))
 }
 
 // UpdateProviderPolicy 调用 updatePlatformProviderPolicy（PUT /platform/provider-policy）。
@@ -2571,6 +2596,11 @@ func (r *TargetsResource) DeleteNode(ctx context.Context, target string, node st
 	return doNoContent(r.c.raw.DeleteTargetNode(ctx, target, node, nil, reqEditors...))
 }
 
+// DestroyReclaimablePlacement 调用 destroyTargetReclaimablePlacement（DELETE /targets/{target}/reclaimable-placements/{resource}）。
+func (r *TargetsResource) DestroyReclaimablePlacement(ctx context.Context, target string, resource string, body gen.DestroyTargetReclaimablePlacementJSONRequestBody, reqEditors ...gen.RequestEditorFn) error {
+	return doNoContent(r.c.raw.DestroyTargetReclaimablePlacement(ctx, target, resource, nil, body, reqEditors...))
+}
+
 // DrainNode 调用 drainNode（POST /targets/{target}/nodes/{node}:drain）。
 func (r *TargetsResource) DrainNode(ctx context.Context, target string, node string, reqEditors ...gen.RequestEditorFn) (*gen.Node, error) {
 	return doJSON[gen.Node](r.c.raw.DrainNode(ctx, target, node, nil, reqEditors...))
@@ -2631,6 +2661,11 @@ func (r *TargetsResource) ListNodes(ctx context.Context, target string, reqEdito
 }, err error) {
 	resp, err := r.c.raw.ListTargetNodes(ctx, target, nil, reqEditors...)
 	return doJSONFor(out, resp, err)
+}
+
+// ListReclaimablePlacements 调用 listTargetReclaimablePlacements（GET /targets/{target}/reclaimable-placements）。
+func (r *TargetsResource) ListReclaimablePlacements(ctx context.Context, target string, reqEditors ...gen.RequestEditorFn) (*gen.ReclaimablePlacementList, error) {
+	return doJSON[gen.ReclaimablePlacementList](r.c.raw.ListTargetReclaimablePlacements(ctx, target, nil, reqEditors...))
 }
 
 // ListSandboxDrivers 调用 listSandboxDrivers（GET /sandbox-drivers）。
@@ -2891,6 +2926,7 @@ var operationTable = map[string]struct {
 	"checkModelGatewayProviderManagement":      {"POST", "/model-gateway/providers/{provider}:check-management", true},
 	"checkSandboxDriver":                       {"POST", "/sandbox-drivers:check", true},
 	"claimEvalTrial":                           {"POST", "/eval/runs/{run}/trials", true},
+	"clearMultiCloudFreshCreateGrant":          {"POST", "/platform/multi-cloud-rollout/clear-fresh-create-grant", true},
 	"completeEvalTrial":                        {"POST", "/eval/trials/{trial}:complete", true},
 	"completeMcpOAuthCallback":                 {"GET", "/mcp-oauth/callback", false},
 	"completeModelGatewayDeviceSigninCallback": {"POST", "/model-gateway/device-signins/{signin}:complete-callback", true},
@@ -2981,6 +3017,7 @@ var operationTable = map[string]struct {
 	"deprecateAgentVersion":                    {"POST", "/agents/{agent}/versions/{version}:deprecate", true},
 	"deprecateCustomImage":                     {"POST", "/custom-images/{custom_image}:deprecate", true},
 	"deprecateRuntime":                         {"POST", "/runtimes/{runtime_version}:deprecate", true},
+	"destroyTargetReclaimablePlacement":        {"DELETE", "/targets/{target}/reclaimable-placements/{resource}", true},
 	"detectModelGatewayProtocols":              {"POST", "/model-gateway/providers:detect-protocols", false},
 	"disableModelGatewayPlugin":                {"POST", "/model-gateway/plugins/{plugin}:disable", true},
 	"disableTenantMember":                      {"DELETE", "/tenants/{tenant}/members/{user}", true},
@@ -3057,6 +3094,7 @@ var operationTable = map[string]struct {
 	"getModelRouteGroup":                       {"GET", "/model-route-groups/{route_group}", false},
 	"getModelRouteGroupHealth":                 {"GET", "/model-route-groups/{route_group}/health", false},
 	"getModelRouteGroupRevision":               {"GET", "/model-route-groups/{route_group}/revisions/{revision}", false},
+	"getMultiCloudRollout":                     {"GET", "/platform/multi-cloud-rollout", false},
 	"getMyLlmUsage":                            {"GET", "/me/llm-usage", false},
 	"getMyProviderConfigs":                     {"GET", "/me/provider-configs", false},
 	"getOIDCVerificationInfo":                  {"POST", "/auth/oidc:verification-info", false},
@@ -3189,6 +3227,7 @@ var operationTable = map[string]struct {
 	"listSkills":                               {"GET", "/skills", false},
 	"listSubagents":                            {"GET", "/subagents", false},
 	"listTargetNodes":                          {"GET", "/targets/{target}/nodes", false},
+	"listTargetReclaimablePlacements":          {"GET", "/targets/{target}/reclaimable-placements", false},
 	"listTargets":                              {"GET", "/targets", false},
 	"listTenantAgents":                         {"GET", "/tenant-agents", false},
 	"listTenantDomains":                        {"GET", "/tenant-domains", false},
@@ -3201,6 +3240,7 @@ var operationTable = map[string]struct {
 	"lookupModelGatewayCatalogMetadata":        {"GET", "/model-gateway/catalog-metadata", false},
 	"markAllNotificationsRead":                 {"POST", "/me/notifications:read-all", true},
 	"markNotificationRead":                     {"POST", "/me/notifications/{notification}:read", true},
+	"migrateInstanceTarget":                    {"POST", "/instances/{instance}:migrate-target", true},
 	"oidcAuthorize":                            {"GET", "/auth/oidc/{tenant_slug}/authorize", false},
 	"oidcCallback":                             {"GET", "/auth/oidc/{tenant_slug}/callback", false},
 	"openInstanceIde":                          {"POST", "/instances/{instance}:open-ide", false},
@@ -3235,6 +3275,7 @@ var operationTable = map[string]struct {
 	"renderCustomImageSpec":                    {"POST", "/custom-images:render", true},
 	"rescanCustomImageBuild":                   {"POST", "/custom-image-builds/{build}:rescan", true},
 	"resetModelRouteGroupCooldown":             {"POST", "/model-route-groups/{route_group}:reset-cooldown", true},
+	"resolveMultiCloudTransition":              {"POST", "/platform/multi-cloud-rollout/resolve-transition", true},
 	"restartInstance":                          {"POST", "/instances/{instance}:restart", true},
 	"restoreInstance":                          {"POST", "/instances/{instance}:restore", true},
 	"restoreTenant":                            {"POST", "/tenants/{tenant}:restore", true},
@@ -3325,6 +3366,7 @@ var operationTable = map[string]struct {
 	"updateModelProviderSettings":              {"PUT", "/model-provider-settings", true},
 	"updateModelRouteGroup":                    {"PATCH", "/model-route-groups/{route_group}", true},
 	"updateModelVirtualKey":                    {"PATCH", "/model-gateway/virtual-keys/{key}", true},
+	"updateMultiCloudRollout":                  {"PUT", "/platform/multi-cloud-rollout", true},
 	"updateMyModelKey":                         {"PATCH", "/me/model-keys/{key}", true},
 	"updatePlan":                               {"PATCH", "/plans/{plan}", true},
 	"updatePlatformProviderPolicy":             {"PUT", "/platform/provider-policy", true},

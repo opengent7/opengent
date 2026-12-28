@@ -349,10 +349,11 @@ var TunnelService_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
-	NodeControlService_SendControl_FullMethodName   = "/tunnel.v1.NodeControlService/SendControl"
-	NodeControlService_SendControlV2_FullMethodName = "/tunnel.v1.NodeControlService/SendControlV2"
-	NodeControlService_SendControlV3_FullMethodName = "/tunnel.v1.NodeControlService/SendControlV3"
-	NodeControlService_Dial_FullMethodName          = "/tunnel.v1.NodeControlService/Dial"
+	NodeControlService_SendControl_FullMethodName              = "/tunnel.v1.NodeControlService/SendControl"
+	NodeControlService_SendControlV2_FullMethodName            = "/tunnel.v1.NodeControlService/SendControlV2"
+	NodeControlService_SendControlV3_FullMethodName            = "/tunnel.v1.NodeControlService/SendControlV3"
+	NodeControlService_Dial_FullMethodName                     = "/tunnel.v1.NodeControlService/Dial"
+	NodeControlService_ProbeInstanceStorageSeal_FullMethodName = "/tunnel.v1.NodeControlService/ProbeInstanceStorageSeal"
 )
 
 // NodeControlServiceClient is the client API for NodeControlService service.
@@ -372,6 +373,8 @@ type NodeControlServiceClient interface {
 	// Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
 	// 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
 	Dial(ctx context.Context, opts ...grpc.CallOption) (grpc.BidiStreamingClient[DialFrame, DataFrame], error)
+	// ProbeInstanceStorageSeal 在不写入或修改任何资源的前提下探测节点/集群的存储封存能力与对象存在性。
+	ProbeInstanceStorageSeal(ctx context.Context, in *ProbeInstanceStorageSealRequest, opts ...grpc.CallOption) (*ProbeInstanceStorageSealResponse, error)
 }
 
 type nodeControlServiceClient struct {
@@ -425,6 +428,16 @@ func (c *nodeControlServiceClient) Dial(ctx context.Context, opts ...grpc.CallOp
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NodeControlService_DialClient = grpc.BidiStreamingClient[DialFrame, DataFrame]
 
+func (c *nodeControlServiceClient) ProbeInstanceStorageSeal(ctx context.Context, in *ProbeInstanceStorageSealRequest, opts ...grpc.CallOption) (*ProbeInstanceStorageSealResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProbeInstanceStorageSealResponse)
+	err := c.cc.Invoke(ctx, NodeControlService_ProbeInstanceStorageSeal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // NodeControlServiceServer is the server API for NodeControlService service.
 // All implementations must embed UnimplementedNodeControlServiceServer
 // for forward compatibility.
@@ -442,6 +455,8 @@ type NodeControlServiceServer interface {
 	// Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
 	// 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
 	Dial(grpc.BidiStreamingServer[DialFrame, DataFrame]) error
+	// ProbeInstanceStorageSeal 在不写入或修改任何资源的前提下探测节点/集群的存储封存能力与对象存在性。
+	ProbeInstanceStorageSeal(context.Context, *ProbeInstanceStorageSealRequest) (*ProbeInstanceStorageSealResponse, error)
 	mustEmbedUnimplementedNodeControlServiceServer()
 }
 
@@ -463,6 +478,9 @@ func (UnimplementedNodeControlServiceServer) SendControlV3(context.Context, *Sen
 }
 func (UnimplementedNodeControlServiceServer) Dial(grpc.BidiStreamingServer[DialFrame, DataFrame]) error {
 	return status.Error(codes.Unimplemented, "method Dial not implemented")
+}
+func (UnimplementedNodeControlServiceServer) ProbeInstanceStorageSeal(context.Context, *ProbeInstanceStorageSealRequest) (*ProbeInstanceStorageSealResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ProbeInstanceStorageSeal not implemented")
 }
 func (UnimplementedNodeControlServiceServer) mustEmbedUnimplementedNodeControlServiceServer() {}
 func (UnimplementedNodeControlServiceServer) testEmbeddedByValue()                            {}
@@ -546,6 +564,24 @@ func _NodeControlService_Dial_Handler(srv interface{}, stream grpc.ServerStream)
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type NodeControlService_DialServer = grpc.BidiStreamingServer[DialFrame, DataFrame]
 
+func _NodeControlService_ProbeInstanceStorageSeal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProbeInstanceStorageSealRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(NodeControlServiceServer).ProbeInstanceStorageSeal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: NodeControlService_ProbeInstanceStorageSeal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(NodeControlServiceServer).ProbeInstanceStorageSeal(ctx, req.(*ProbeInstanceStorageSealRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // NodeControlService_ServiceDesc is the grpc.ServiceDesc for NodeControlService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -564,6 +600,10 @@ var NodeControlService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SendControlV3",
 			Handler:    _NodeControlService_SendControlV3_Handler,
+		},
+		{
+			MethodName: "ProbeInstanceStorageSeal",
+			Handler:    _NodeControlService_ProbeInstanceStorageSeal_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

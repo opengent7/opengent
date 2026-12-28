@@ -536,6 +536,11 @@ export const operations = {
       path: "/instances/{instance}/operations",
       operationId: "listInstanceOperations",
     },
+    migrateTarget: {
+      method: "post",
+      path: "/instances/{instance}:migrate-target",
+      operationId: "migrateInstanceTarget",
+    },
     openIde: {
       method: "post",
       path: "/instances/{instance}:open-ide",
@@ -1316,6 +1321,11 @@ export const operations = {
       path: "/platform/cli-overrides/{override}:block",
       operationId: "blockRuntimeCliOverride",
     },
+    clearMultiCloudFreshCreateGrant: {
+      method: "post",
+      path: "/platform/multi-cloud-rollout/clear-fresh-create-grant",
+      operationId: "clearMultiCloudFreshCreateGrant",
+    },
     createBrandAsset: {
       method: "post",
       path: "/platform/brand-assets",
@@ -1355,6 +1365,11 @@ export const operations = {
       method: "get",
       path: "/platform/model-gateway-settings",
       operationId: "getModelGatewaySettings",
+    },
+    getMultiCloudRollout: {
+      method: "get",
+      path: "/platform/multi-cloud-rollout",
+      operationId: "getMultiCloudRollout",
     },
     getOverview: { method: "get", path: "/platform/overview", operationId: "getPlatformOverview" },
     getProviderPolicy: {
@@ -1425,6 +1440,11 @@ export const operations = {
       path: "/signup-requests/{signup_request}:reject",
       operationId: "rejectSignupRequest",
     },
+    resolveMultiCloudTransition: {
+      method: "post",
+      path: "/platform/multi-cloud-rollout/resolve-transition",
+      operationId: "resolveMultiCloudTransition",
+    },
     updateAgentPackageSettings: {
       method: "put",
       path: "/platform/agent-package-settings",
@@ -1444,6 +1464,11 @@ export const operations = {
       method: "patch",
       path: "/platform/model-gateway-settings",
       operationId: "updateModelGatewaySettings",
+    },
+    updateMultiCloudRollout: {
+      method: "put",
+      path: "/platform/multi-cloud-rollout",
+      operationId: "updateMultiCloudRollout",
     },
     updateProviderPolicy: {
       method: "put",
@@ -1796,6 +1821,11 @@ export const operations = {
       path: "/targets/{target}/nodes/{node}",
       operationId: "deleteTargetNode",
     },
+    destroyReclaimablePlacement: {
+      method: "delete",
+      path: "/targets/{target}/reclaimable-placements/{resource}",
+      operationId: "destroyTargetReclaimablePlacement",
+    },
     drainNode: {
       method: "post",
       path: "/targets/{target}/nodes/{node}:drain",
@@ -1830,6 +1860,11 @@ export const operations = {
     },
     list: { method: "get", path: "/targets", operationId: "listTargets" },
     listNodes: { method: "get", path: "/targets/{target}/nodes", operationId: "listTargetNodes" },
+    listReclaimablePlacements: {
+      method: "get",
+      path: "/targets/{target}/reclaimable-placements",
+      operationId: "listTargetReclaimablePlacements",
+    },
     listSandboxDrivers: {
       method: "get",
       path: "/sandbox-drivers",

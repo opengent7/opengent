@@ -29,7 +29,7 @@ func (q *Queries) GetLatestSnapshotCompletedAt(ctx context.Context, arg GetLates
 }
 
 const listExcessScheduledSnapshots = `-- name: ListExcessScheduledSnapshots :many
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes FROM snapshots
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified FROM snapshots
 WHERE tenant_id = $1 AND instance_id = $2 AND type = 'scheduled' AND status = 'available'
 ORDER BY completed_at DESC, id DESC
 OFFSET $3
@@ -73,6 +73,16 @@ func (q *Queries) ListExcessScheduledSnapshots(ctx context.Context, arg ListExce
 			&i.FormatVersion,
 			&i.IndexBytes,
 			&i.ReferencedBytes,
+			&i.PresignState,
+			&i.MaxUploadUrlExpiresAt,
+			&i.ObjectCleanupPending,
+			&i.DeleteAfterCleanup,
+			&i.UploadQuiescedAt,
+			&i.CaptureRuntimeTrack,
+			&i.SourceBootEpoch,
+			&i.SourceTargetID,
+			&i.SourceDataGeneration,
+			&i.QuiescedCaptureVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -85,7 +95,7 @@ func (q *Queries) ListExcessScheduledSnapshots(ctx context.Context, arg ListExce
 }
 
 const listScheduledSnapshotCandidates = `-- name: ListScheduledSnapshotCandidates :many
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id, policy_generation, policy_remote_pending, policy_receipt, policy_receipt_seq, capability_desired_revision, capability_desired_digest, capability_desired_grants, capability_applied_grants, capability_revocation_pending, data_owner_op_id, data_dispatched, data_verified FROM agent_instances
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id, policy_generation, policy_remote_pending, policy_receipt, policy_receipt_seq, capability_desired_revision, capability_desired_digest, capability_desired_grants, capability_applied_grants, capability_revocation_pending, data_owner_op_id, data_dispatched, data_verified, tunnel_cert_v1_serial, active_migration_id, pending_clear_rollback_migration_id, winning_create_attempt_seq, creation_closed, clean_freeze_active, clean_freeze_fence_seq, last_authorized_run_fence_seq, last_allocated_data_generation, preallocated_generation, fresh_create_allowed_generation, fresh_create_prior_target_id, fresh_create_prior_generation, reconciled_awaiting_fresh_generation, dirty_since_verified_snapshot, verified_clean_snapshot_id, verified_clean_data_generation, verified_clean_at, verified_clean_boot_marker, verified_clean_origin_migration_id FROM agent_instances
 WHERE state IN ('running', 'hibernated', 'stopped') AND data_class = 'durable' AND created_at < $1
   AND ($2::text IS NULL OR id > $2)
 ORDER BY id
@@ -203,6 +213,26 @@ func (q *Queries) ListScheduledSnapshotCandidates(ctx context.Context, arg ListS
 			&i.DataOwnerOpID,
 			&i.DataDispatched,
 			&i.DataVerified,
+			&i.TunnelCertV1Serial,
+			&i.ActiveMigrationID,
+			&i.PendingClearRollbackMigrationID,
+			&i.WinningCreateAttemptSeq,
+			&i.CreationClosed,
+			&i.CleanFreezeActive,
+			&i.CleanFreezeFenceSeq,
+			&i.LastAuthorizedRunFenceSeq,
+			&i.LastAllocatedDataGeneration,
+			&i.PreallocatedGeneration,
+			&i.FreshCreateAllowedGeneration,
+			&i.FreshCreatePriorTargetID,
+			&i.FreshCreatePriorGeneration,
+			&i.ReconciledAwaitingFreshGeneration,
+			&i.DirtySinceVerifiedSnapshot,
+			&i.VerifiedCleanSnapshotID,
+			&i.VerifiedCleanDataGeneration,
+			&i.VerifiedCleanAt,
+			&i.VerifiedCleanBootMarker,
+			&i.VerifiedCleanOriginMigrationID,
 		); err != nil {
 			return nil, err
 		}

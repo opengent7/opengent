@@ -618,7 +618,7 @@ func dumpDatabase(t *testing.T) (string, map[string]bool, int) {
 	for _, key := range order {
 		tb := byName[key]
 		names[tb.name] = true
-		q := "SELECT concat_ws(E'\\t', " + strings.Join(tb.exprs, ", ") + ") FROM " + pgx.Identifier{tb.schema, tb.name}.Sanitize()
+		q := "SELECT coalesce(array_to_string(ARRAY[" + strings.Join(tb.exprs, ", ") + "], E'\\t'), '') FROM " + pgx.Identifier{tb.schema, tb.name}.Sanitize()
 		rs, err := conn.Query(ctx, q)
 		if err != nil {
 			t.Fatalf("dump %s: %v", key, err)

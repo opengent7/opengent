@@ -47,7 +47,7 @@ func (q *Queries) ClearInstanceTunnelRenewal(ctx context.Context, arg ClearInsta
 const createInstanceTunnelToken = `-- name: CreateInstanceTunnelToken :one
 INSERT INTO instance_tunnel_tokens (id, tenant_id, instance_id, token_hash, expires_at)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, tenant_id, instance_id, token_hash, expires_at, used_at, created_at, updated_at
+RETURNING id, tenant_id, instance_id, token_hash, expires_at, used_at, created_at, updated_at, token_role, target_id, data_generation, create_attempt_seq, intent_id, placement_id, revoked_at
 `
 
 type CreateInstanceTunnelTokenParams struct {
@@ -76,12 +76,20 @@ func (q *Queries) CreateInstanceTunnelToken(ctx context.Context, arg CreateInsta
 		&i.UsedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TokenRole,
+		&i.TargetID,
+		&i.DataGeneration,
+		&i.CreateAttemptSeq,
+		&i.IntentID,
+		&i.PlacementID,
+		&i.RevokedAt,
 	)
 	return i, err
 }
 
 const getInstanceCredentialIdentity = `-- name: GetInstanceCredentialIdentity :one
-SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.target_id, i.state, i.tunnel_cert_serial, i.capability_revocation_pending,
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.target_id, i.node_id, i.state, i.data_generation,
+       i.tunnel_cert_serial, i.tunnel_cert_v1_serial, i.capability_revocation_pending,
        t.status AS tenant_status,
        p.status AS project_status,
        coalesce(u.status, '')::text AS user_status,
@@ -104,8 +112,11 @@ type GetInstanceCredentialIdentityRow struct {
 	ProjectID                   string
 	OwnerID                     string
 	TargetID                    pgtype.Text
+	NodeID                      pgtype.Text
 	State                       string
+	DataGeneration              int32
 	TunnelCertSerial            string
+	TunnelCertV1Serial          string
 	CapabilityRevocationPending bool
 	TenantStatus                string
 	ProjectStatus               string
@@ -126,8 +137,11 @@ func (q *Queries) GetInstanceCredentialIdentity(ctx context.Context, id string) 
 		&i.ProjectID,
 		&i.OwnerID,
 		&i.TargetID,
+		&i.NodeID,
 		&i.State,
+		&i.DataGeneration,
 		&i.TunnelCertSerial,
+		&i.TunnelCertV1Serial,
 		&i.CapabilityRevocationPending,
 		&i.TenantStatus,
 		&i.ProjectStatus,
@@ -165,15 +179,20 @@ func (q *Queries) GetInstanceEntryMigration(ctx context.Context, arg GetInstance
 }
 
 const getInstanceTunnelIdentity = `-- name: GetInstanceTunnelIdentity :one
-SELECT id, tenant_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1
+SELECT id, tenant_id, target_id, node_id, state, data_generation, tunnel_cert_serial, tunnel_cert_v1_serial, active_migration_id
+FROM agent_instances WHERE id = $1
 `
 
 type GetInstanceTunnelIdentityRow struct {
-	ID               string
-	TenantID         string
-	TargetID         pgtype.Text
-	State            string
-	TunnelCertSerial string
+	ID                 string
+	TenantID           string
+	TargetID           pgtype.Text
+	NodeID             pgtype.Text
+	State              string
+	DataGeneration     int32
+	TunnelCertSerial   string
+	TunnelCertV1Serial string
+	ActiveMigrationID  pgtype.Text
 }
 
 // scope: identity 隧道连接按证书中的实例 ID 校验状态与当前证书序列号。
@@ -184,14 +203,18 @@ func (q *Queries) GetInstanceTunnelIdentity(ctx context.Context, id string) (Get
 		&i.ID,
 		&i.TenantID,
 		&i.TargetID,
+		&i.NodeID,
 		&i.State,
+		&i.DataGeneration,
 		&i.TunnelCertSerial,
+		&i.TunnelCertV1Serial,
+		&i.ActiveMigrationID,
 	)
 	return i, err
 }
 
 const getInstanceTunnelRenewal = `-- name: GetInstanceTunnelRenewal :one
-SELECT certificate_der, recover_until FROM instance_tunnel_renewals
+SELECT certificate_der, recover_until, issued_at FROM instance_tunnel_renewals
 WHERE tenant_id = $1 AND instance_id = $2 AND previous_serial = $3 AND issued_serial = $4
   AND recover_until > clock_timestamp()
 `
@@ -206,6 +229,7 @@ type GetInstanceTunnelRenewalParams struct {
 type GetInstanceTunnelRenewalRow struct {
 	CertificateDer []byte
 	RecoverUntil   pgtype.Timestamptz
+	IssuedAt       pgtype.Timestamptz
 }
 
 func (q *Queries) GetInstanceTunnelRenewal(ctx context.Context, arg GetInstanceTunnelRenewalParams) (GetInstanceTunnelRenewalRow, error) {
@@ -216,7 +240,7 @@ func (q *Queries) GetInstanceTunnelRenewal(ctx context.Context, arg GetInstanceT
 		arg.IssuedSerial,
 	)
 	var i GetInstanceTunnelRenewalRow
-	err := row.Scan(&i.CertificateDer, &i.RecoverUntil)
+	err := row.Scan(&i.CertificateDer, &i.RecoverUntil, &i.IssuedAt)
 	return i, err
 }
 
@@ -253,15 +277,27 @@ func (q *Queries) GetSandboxTargetPlatformEntry(ctx context.Context, arg GetSand
 }
 
 const lockInstanceTunnelIdentity = `-- name: LockInstanceTunnelIdentity :one
-SELECT id, tenant_id, target_id, state, tunnel_cert_serial FROM agent_instances WHERE id = $1 FOR UPDATE
+SELECT id, tenant_id, target_id, node_id, state, data_generation, data_owner_op_id, data_dispatched, data_verified,
+       tunnel_cert_serial, tunnel_cert_v1_serial, active_migration_id, winning_create_attempt_seq, creation_closed, updated_at
+FROM agent_instances WHERE id = $1 FOR UPDATE
 `
 
 type LockInstanceTunnelIdentityRow struct {
-	ID               string
-	TenantID         string
-	TargetID         pgtype.Text
-	State            string
-	TunnelCertSerial string
+	ID                      string
+	TenantID                string
+	TargetID                pgtype.Text
+	NodeID                  pgtype.Text
+	State                   string
+	DataGeneration          int32
+	DataOwnerOpID           string
+	DataDispatched          bool
+	DataVerified            bool
+	TunnelCertSerial        string
+	TunnelCertV1Serial      string
+	ActiveMigrationID       pgtype.Text
+	WinningCreateAttemptSeq pgtype.Int4
+	CreationClosed          bool
+	UpdatedAt               pgtype.Timestamptz
 }
 
 // scope: identity 注册、续期及恢复均按已验证的实例 ID 锁定同一行，再检查当前证书与实例状态。
@@ -272,14 +308,24 @@ func (q *Queries) LockInstanceTunnelIdentity(ctx context.Context, id string) (Lo
 		&i.ID,
 		&i.TenantID,
 		&i.TargetID,
+		&i.NodeID,
 		&i.State,
+		&i.DataGeneration,
+		&i.DataOwnerOpID,
+		&i.DataDispatched,
+		&i.DataVerified,
 		&i.TunnelCertSerial,
+		&i.TunnelCertV1Serial,
+		&i.ActiveMigrationID,
+		&i.WinningCreateAttemptSeq,
+		&i.CreationClosed,
+		&i.UpdatedAt,
 	)
 	return i, err
 }
 
 const lockInstanceTunnelTokenByHash = `-- name: LockInstanceTunnelTokenByHash :one
-SELECT id, tenant_id, instance_id, token_hash, expires_at, used_at, created_at, updated_at FROM instance_tunnel_tokens WHERE token_hash = $1 FOR UPDATE
+SELECT id, tenant_id, instance_id, token_hash, expires_at, used_at, created_at, updated_at, token_role, target_id, data_generation, create_attempt_seq, intent_id, placement_id, revoked_at FROM instance_tunnel_tokens WHERE token_hash = $1 FOR UPDATE
 `
 
 // scope: credential 以一次性引导令牌的摘要定位实例。
@@ -295,6 +341,42 @@ func (q *Queries) LockInstanceTunnelTokenByHash(ctx context.Context, tokenHash s
 		&i.UsedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TokenRole,
+		&i.TargetID,
+		&i.DataGeneration,
+		&i.CreateAttemptSeq,
+		&i.IntentID,
+		&i.PlacementID,
+		&i.RevokedAt,
+	)
+	return i, err
+}
+
+const lookupInstanceTunnelTokenMetaByHash = `-- name: LookupInstanceTunnelTokenMetaByHash :one
+SELECT id, tenant_id, instance_id, token_role, intent_id, placement_id
+FROM instance_tunnel_tokens WHERE token_hash = $1
+`
+
+type LookupInstanceTunnelTokenMetaByHashRow struct {
+	ID          string
+	TenantID    string
+	InstanceID  string
+	TokenRole   string
+	IntentID    pgtype.Text
+	PlacementID pgtype.Text
+}
+
+// scope: credential 无锁预读引导令牌归属实例与角色，供事务按 ② instance -> ③a/⑤ -> ⑦ token 正向加锁。
+func (q *Queries) LookupInstanceTunnelTokenMetaByHash(ctx context.Context, tokenHash string) (LookupInstanceTunnelTokenMetaByHashRow, error) {
+	row := q.db.QueryRow(ctx, lookupInstanceTunnelTokenMetaByHash, tokenHash)
+	var i LookupInstanceTunnelTokenMetaByHashRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.InstanceID,
+		&i.TokenRole,
+		&i.IntentID,
+		&i.PlacementID,
 	)
 	return i, err
 }
@@ -330,6 +412,36 @@ type RenewInstanceTunnelCertSerialParams struct {
 // scope: identity 实例以当前证书续期，按证书中的实例 ID 与序列号定位。
 func (q *Queries) RenewInstanceTunnelCertSerial(ctx context.Context, arg RenewInstanceTunnelCertSerialParams) (int64, error) {
 	result, err := q.db.Exec(ctx, renewInstanceTunnelCertSerial,
+		arg.NewSerial,
+		arg.ID,
+		arg.OldSerial,
+		arg.ClosedStates,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const renewInstanceTunnelCertSerialV1 = `-- name: RenewInstanceTunnelCertSerialV1 :execrows
+UPDATE agent_instances
+SET tunnel_cert_serial = $1,
+    tunnel_cert_v1_serial = $1,
+    updated_at = now()
+WHERE id = $2 AND tunnel_cert_serial = $3 AND tunnel_cert_serial <> ''
+  AND state <> ALL ($4::text[])
+`
+
+type RenewInstanceTunnelCertSerialV1Params struct {
+	NewSerial    string
+	ID           string
+	OldSerial    string
+	ClosedStates []string
+}
+
+// scope: identity N 版续期同步更新 tunnel_cert_serial 与 tunnel_cert_v1_serial。
+func (q *Queries) RenewInstanceTunnelCertSerialV1(ctx context.Context, arg RenewInstanceTunnelCertSerialV1Params) (int64, error) {
+	result, err := q.db.Exec(ctx, renewInstanceTunnelCertSerialV1,
 		arg.NewSerial,
 		arg.ID,
 		arg.OldSerial,
@@ -383,5 +495,22 @@ type SetInstanceTunnelCertSerialParams struct {
 
 func (q *Queries) SetInstanceTunnelCertSerial(ctx context.Context, arg SetInstanceTunnelCertSerialParams) error {
 	_, err := q.db.Exec(ctx, setInstanceTunnelCertSerial, arg.TenantID, arg.ID, arg.TunnelCertSerial)
+	return err
+}
+
+const setInstanceTunnelCertSerialV1 = `-- name: SetInstanceTunnelCertSerialV1 :exec
+UPDATE agent_instances
+SET tunnel_cert_serial = $3, tunnel_cert_v1_serial = $3, updated_at = now()
+WHERE tenant_id = $1 AND id = $2
+`
+
+type SetInstanceTunnelCertSerialV1Params struct {
+	TenantID         string
+	ID               string
+	TunnelCertSerial string
+}
+
+func (q *Queries) SetInstanceTunnelCertSerialV1(ctx context.Context, arg SetInstanceTunnelCertSerialV1Params) error {
+	_, err := q.db.Exec(ctx, setInstanceTunnelCertSerialV1, arg.TenantID, arg.ID, arg.TunnelCertSerial)
 	return err
 }

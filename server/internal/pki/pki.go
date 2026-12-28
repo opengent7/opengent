@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 )
@@ -31,7 +33,6 @@ var ErrNotNodeCertificate = errors.New("certificate does not identify a node")
 var ErrNotInstanceCertificate = errors.New("certificate does not identify an instance")
 
 // external: Enrollment receives only a CA fingerprint and D-020 uses a tunnel-bound
-// self-signed leaf. Both trust anchors are available only during the handshake.
 func PinnedClientTLSConfig(serverName string, selectRoot func([]*x509.Certificate) (*x509.Certificate, error)) *tls.Config {
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, ServerName: serverName}
 	if selectRoot == nil {
@@ -271,6 +272,147 @@ func InstanceIDFromCertificate(cert *x509.Certificate) (string, error) {
 		return "", ErrNotInstanceCertificate
 	}
 	return id, nil
+}
+
+var PlacementBindingOID = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 63522, 1, 1}
+
+const placementV1OU = "placement-v1"
+
+var ErrInvalidPlacementCertificate = errors.New("invalid placement or v1 instance certificate")
+
+type InstanceCertIdentity struct {
+	InstanceID      string
+	IsPlacementCert bool
+	IsCertV1        bool
+	BindingClaim    string
+}
+
+func PlacementURI(instanceID, placementID string) *url.URL {
+	return &url.URL{Scheme: nodeURIScheme, Host: "placement", Path: "/" + instanceID + "/" + placementID}
+}
+
+func (ca *CA) SignPlacement(csrDER []byte, instanceID, placementID string, ttl time.Duration) (*x509.Certificate, error) {
+	if !ids.Valid(ids.Instance, instanceID) {
+		return nil, fmt.Errorf("invalid instance id %q", instanceID)
+	}
+	if !ids.Valid(ids.Placement, placementID) {
+		return nil, fmt.Errorf("invalid placement id %q", placementID)
+	}
+	return ca.signCSR(
+		csrDER,
+		pkix.Name{CommonName: instanceID, Organization: []string{"OpenGent Placement"}},
+		PlacementURI(instanceID, placementID),
+		ttl,
+		x509.ExtKeyUsageClientAuth,
+	)
+}
+
+func (ca *CA) SignInstanceWithPlacement(csrDER []byte, instanceID, certBindingID string, ttl time.Duration) (*x509.Certificate, error) {
+	if !ids.Valid(ids.Instance, instanceID) {
+		return nil, fmt.Errorf("invalid instance id %q", instanceID)
+	}
+	if _, err := domain.ParseCertBindingClaim(certBindingID); err != nil {
+		return nil, fmt.Errorf("invalid cert binding claim: %w", err)
+	}
+	csr, err := x509.ParseCertificateRequest(csrDER)
+	if err != nil {
+		return nil, fmt.Errorf("parse CSR: %w", err)
+	}
+	if err := csr.CheckSignature(); err != nil {
+		return nil, fmt.Errorf("CSR signature: %w", err)
+	}
+	extVal, err := asn1.MarshalWithParams(certBindingID, "utf8")
+	if err != nil {
+		return nil, fmt.Errorf("marshal placement binding extension: %w", err)
+	}
+	now := ca.clock.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: randomSerial(),
+		Subject: pkix.Name{
+			CommonName:         instanceID,
+			Organization:       []string{"OpenGent Instance"},
+			OrganizationalUnit: []string{placementV1OU},
+		},
+		URIs:        []*url.URL{InstanceURI(instanceID)},
+		NotBefore:   now.Add(-clockSkew),
+		NotAfter:    now.Add(ttl),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		ExtraExtensions: []pkix.Extension{{
+			Id:       PlacementBindingOID,
+			Critical: false,
+			Value:    extVal,
+		}},
+	}
+	return ca.sign(tmpl, csr.PublicKey)
+}
+
+func InstanceIdentityFromCertificate(cert *x509.Certificate) (InstanceCertIdentity, error) {
+	if cert == nil || len(cert.URIs) != 1 {
+		return InstanceCertIdentity{}, ErrNotInstanceCertificate
+	}
+	u := cert.URIs[0]
+	if u.Scheme != nodeURIScheme {
+		return InstanceCertIdentity{}, ErrNotInstanceCertificate
+	}
+	switch u.Host {
+	case "placement":
+		parts := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
+		if len(parts) != 2 || !ids.Valid(ids.Instance, parts[0]) || !ids.Valid(ids.Placement, parts[1]) {
+			return InstanceCertIdentity{}, ErrInvalidPlacementCertificate
+		}
+		if cert.Subject.CommonName != parts[0] || u.String() != PlacementURI(parts[0], parts[1]).String() {
+			return InstanceCertIdentity{}, ErrInvalidPlacementCertificate
+		}
+		return InstanceCertIdentity{
+			InstanceID:      parts[0],
+			IsPlacementCert: true,
+			BindingClaim:    parts[1],
+		}, nil
+	case "instance":
+		instID := cert.Subject.CommonName
+		if !ids.Valid(ids.Instance, instID) || u.String() != InstanceURI(instID).String() {
+			return InstanceCertIdentity{}, ErrNotInstanceCertificate
+		}
+		var extValues [][]byte
+		for _, ext := range cert.Extensions {
+			if ext.Id.Equal(PlacementBindingOID) {
+				extValues = append(extValues, ext.Value)
+			}
+		}
+		hasV1OU := false
+		for _, ou := range cert.Subject.OrganizationalUnit {
+			if ou == placementV1OU {
+				hasV1OU = true
+			} else {
+				return InstanceCertIdentity{}, ErrInvalidPlacementCertificate
+			}
+		}
+		if len(extValues) > 1 {
+			return InstanceCertIdentity{}, ErrInvalidPlacementCertificate
+		}
+		if !hasV1OU && len(extValues) == 0 {
+			return InstanceCertIdentity{InstanceID: instID}, nil
+		}
+		if !hasV1OU || len(extValues) != 1 {
+			return InstanceCertIdentity{}, ErrInvalidPlacementCertificate
+		}
+		var claim string
+		rest, err := asn1.Unmarshal(extValues[0], &claim)
+		if err != nil || len(rest) != 0 {
+			return InstanceCertIdentity{}, ErrInvalidPlacementCertificate
+		}
+		if _, err := domain.ParseCertBindingClaim(claim); err != nil {
+			return InstanceCertIdentity{}, fmt.Errorf("%w: %w", ErrInvalidPlacementCertificate, err)
+		}
+		return InstanceCertIdentity{
+			InstanceID:   instID,
+			IsCertV1:     true,
+			BindingClaim: claim,
+		}, nil
+	default:
+		return InstanceCertIdentity{}, ErrNotInstanceCertificate
+	}
 }
 
 func NewKeyAndCSR(hostname string) (*ecdsa.PrivateKey, []byte, error) {

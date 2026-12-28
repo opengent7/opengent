@@ -215,6 +215,7 @@ type Controller struct {
 	breakGlass               BreakGlassSweeper
 	ephemeralLeases          EphemeralLeaseSweeper
 	evalTrialDriver          EvalTrialDriver
+	migrationDriver          MigrationDriver
 	tenantPurger             TenantPurger
 	runtimeVerification      RuntimeVerificationSweeper
 	snapshotSched            SnapshotScheduler

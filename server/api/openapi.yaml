@@ -7643,6 +7643,82 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /targets/{target}/reclaimable-placements:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+    get:
+      operationId: listTargetReclaimablePlacements
+      tags: [targets]
+      summary: 列出目标上待人工回收或核销的残留资源
+      description: 租户管理员。返回当前目标上尚未终结的待回收 placement、孤儿清理、未核销过渡账本与隔离节点迁移租约。
+      responses:
+        "200":
+          description: 待回收资源列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReclaimablePlacementList"
+              example:
+                items: []
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /targets/{target}/reclaimable-placements/{resource}:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - name: target
+        in: path
+        required: true
+        schema:
+          type: string
+          example: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+      - name: resource
+        in: path
+        required: true
+        schema:
+          type: string
+          example: plm_01j9z3k6x8q2w5e7r9t1y3u5i7
+      - $ref: "#/components/parameters/IdempotencyKey"
+    delete:
+      operationId: destroyTargetReclaimablePlacement
+      tags: [targets]
+      summary: 显式销毁或核销目标上的残留资源
+      description: 租户管理员（需登录会话）。按资源类别与权威核验结论授权物理销毁或执行带外核销并记录审计。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DestroyTargetReclaimablePlacementRequest"
+            example:
+              resource_kind: placement
+              reclaim_kind: d079_manual_recovery_volumes
+              verification_conclusion: d079_data_exported_or_disposal_authorized
+              verification_note: Verified backup exported before physical destroy
+      responses:
+        "204":
+          description: 已受理销毁或完成核销
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /targets/{target}/nodes:
     parameters:
       - $ref: "#/components/parameters/TenantHeader"
@@ -8856,6 +8932,54 @@ paths:
         "422":
           $ref: "#/components/responses/Error"
         "503":
+          $ref: "#/components/responses/Error"
+
+  /instances/{instance}:migrate-target:
+    parameters:
+      - $ref: "#/components/parameters/TenantHeader"
+      - $ref: "#/components/parameters/InstancePath"
+      - $ref: "#/components/parameters/IdempotencyKey"
+    post:
+      operationId: migrateInstanceTarget
+      tags: [instances]
+      summary: 跨执行目标迁移实例
+      description: |
+        在 `multi_cloud_v1_rollout=enabled` 时将实例从当前执行目标迁移到另一可用执行目标（无数据丢失或按显式快照迁移）。
+        Track 2B 目标不可作为迁移目的地；跨节点迁移需满足物理主机不交集证明。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MigrateInstanceTargetRequest"
+            example:
+              destination_target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i8
+              activation_mode: online
+      responses:
+        "202":
+          description: 迁移已受理
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MigrateInstanceTargetResponse"
+              example:
+                migration_id: mig_01j9z3k6x8q2w5e7r9t1y3u5i9
+                operation_id: opr_01j9z3k6x8q2w5e7r9t1y3u5ia
+                instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5ib
+                source_target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i7
+                destination_target_id: tgt_01j9z3k6x8q2w5e7r9t1y3u5i8
+                activation_mode: online
+                rpo_mode: fresh_capture
+                phase: freeze_and_capture
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
           $ref: "#/components/responses/Error"
 
   /instances/{instance}:rebuild:
@@ -19273,6 +19397,151 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /platform/multi-cloud-rollout:
+    get:
+      operationId: getMultiCloudRollout
+      tags: [platform]
+      summary: 查看多云扩展灰度与熔断状态
+      description: 超级管理员。返回 `multi_cloud_v1_rollout` 状态、熔断驱动列表及升降级阻断项计数。
+      responses:
+        "200":
+          description: 多云灰度状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MultiCloudRolloutStatus"
+              example:
+                rollout: disabled
+                quarantined_drivers: []
+                transition_ledger_installed_at: "2026-12-27T12:00:00Z"
+                blockers:
+                  open_intents: 0
+                  open_placements: 0
+                  open_orphan_cleanups: 0
+                  open_migrations: 0
+                  open_node_leases: 0
+                  unreconciled_transitions: 0
+                  pending_snapshot_cleanups: 0
+                  open_unbound_n1_tokens: 0
+                  open_bound_or_revoked_n_tokens: 0
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+    put:
+      operationId: updateMultiCloudRollout
+      tags: [platform]
+      summary: 更新多云扩展灰度状态或熔断驱动列表
+      description: 超级管理员（需登录会话）。在 `platform_settings` 排他锁内执行状态机校验、门禁计数核查或更新熔断驱动名单并记审计。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMultiCloudRolloutRequest"
+            example:
+              rollout: upgrading
+              quarantined_drivers: []
+              reason: Begin Phase 1A multi-cloud rollout
+      responses:
+        "200":
+          description: 更新后的多云灰度状态
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MultiCloudRolloutStatus"
+              example:
+                rollout: upgrading
+                quarantined_drivers: []
+                transition_ledger_installed_at: "2026-12-27T12:00:00Z"
+                blockers:
+                  open_intents: 0
+                  open_placements: 0
+                  open_orphan_cleanups: 0
+                  open_migrations: 0
+                  open_node_leases: 0
+                  unreconciled_transitions: 0
+                  pending_snapshot_cleanups: 0
+                  open_unbound_n1_tokens: 0
+                  open_bound_or_revoked_n_tokens: 0
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /platform/multi-cloud-rollout/resolve-transition:
+    post:
+      operationId: resolveMultiCloudTransition
+      tags: [platform]
+      summary: 平台管理员人工核销过渡账本记录
+      description: 超级管理员（需登录会话）。按 `expected_dispatch_revision` CAS 核销 `instance_placement_transitions` 条目并记审计。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResolveMultiCloudTransitionRequest"
+            example:
+              tenant_id: ten_01j9z3k6x8q2w5e7r9t1y3u5i7
+              transition_id: trp_01j9z3k6x8q2w5e7r9t1y3u5i8
+              expected_dispatch_revision: 1
+              verification_conclusion: confirmed_absent_in_cloud_console
+              verification_note: Verified no residual container or volume in cloud account
+      responses:
+        "204":
+          description: 已核销
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
+  /platform/multi-cloud-rollout/clear-fresh-create-grant:
+    post:
+      operationId: clearMultiCloudFreshCreateGrant
+      tags: [platform]
+      summary: 撤销实例一次性新建数据世代授权
+      description: 超级管理员（需登录会话）。仅清零 `fresh_create_allowed_generation`，保留 `reconciled_awaiting_fresh_generation` 锚点并记审计。
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ClearMultiCloudFreshCreateGrantRequest"
+            example:
+              tenant_id: ten_01j9z3k6x8q2w5e7r9t1y3u5i7
+              instance_id: ins_01j9z3k6x8q2w5e7r9t1y3u5i8
+              expected_generation: 2
+              reason: Revoking fresh create grant prior to manual recovery
+      responses:
+        "204":
+          description: 已撤销
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          $ref: "#/components/responses/Error"
+
   /platform/sandbox-driver-settings:
     get:
       operationId: getSandboxDriverSettings
@@ -28628,6 +28897,10 @@ components:
           description: |
             显式选择平台标准镜像、不使用项目 / 租户默认镜像（第 77 项）：项目成员要求项目开启 `standard_image_choice`（与
             `member_image_choice`）；不能与 `custom_image_id` 同时给出
+        allow_target_fallback:
+          type: boolean
+          description: |
+            省略时为 false。允许首次创建在最多 4 个可用沙箱执行目标间按单赢家回退（仅 sandbox 目标有效）
         secret_ids:
           type: array
           maxItems: 50
@@ -28997,6 +29270,10 @@ components:
             省略时为 false。确认：原为 `failed` 的沙箱做不出重建前快照时，可以从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（快照之后的写入
             留在原卷中）。租户策略 `rebuild_snapshot_fallback=require_confirmation` 时必须带上它才会回退，否则操作以
             `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败；`auto_restore_latest`（默认）时不需要。仍会先尝试创建重建前快照。
+        abandon_failed_migration_activation:
+          type: boolean
+          description: |
+            省略时为 false。在跨目标迁移切主后激活失败（`activation_failed`）时，显式确认放弃当前目标激活并改用受保护恢复快照重建。
     ArchiveInstanceRequest:
       type: object
       required: [reason]
@@ -40230,4 +40507,213 @@ components:
         source_kind:
           type: string
         name:
+          type: string
+    MigrateInstanceTargetRequest:
+      type: object
+      required: [destination_target_id]
+      properties:
+        destination_target_id:
+          type: string
+        activation_mode:
+          type: string
+          enum: [online, offline_park]
+        source_snapshot_id:
+          type: string
+        allow_point_in_time_snapshot:
+          type: boolean
+    MigrateInstanceTargetResponse:
+      type: object
+      required: [migration_id, operation_id, instance_id, source_target_id, destination_target_id, activation_mode, rpo_mode, phase]
+      properties:
+        migration_id:
+          type: string
+        operation_id:
+          type: string
+        instance_id:
+          type: string
+        source_target_id:
+          type: string
+        destination_target_id:
+          type: string
+        activation_mode:
+          type: string
+          enum: [online, offline_park]
+        rpo_mode:
+          type: string
+          enum: [fresh_capture, verified_existing_clean, explicit_snapshot]
+        phase:
+          type: string
+    ReclaimablePlacementItem:
+      type: object
+      required: [resource_kind, resource_id, instance_id, target_id, original_project_id, reclaim_kind, state, data_generation, created_at]
+      properties:
+        resource_kind:
+          type: string
+          enum: [placement, transition, orphan_cleanup, node_migration_lease]
+        resource_id:
+          type: string
+        instance_id:
+          type: string
+        target_id:
+          type: string
+        original_project_id:
+          type: string
+        reclaim_kind:
+          type: string
+          enum:
+            - byoc_vm
+            - retained_sandbox_volumes
+            - d079_manual_recovery_volumes
+            - historical_mismatched_residual
+            - active_placement_storage_lost
+            - orphan_transition
+            - orphan_cleanup
+            - destination_drifted_resource
+            - credential_scope_drifted_resource
+            - purged_residual_resource
+            - quarantined_node_lease
+        state:
+          type: string
+        data_generation:
+          type: integer
+        provider_handle:
+          type: string
+        dispatch_revision:
+          type: integer
+          format: int64
+        created_at:
+          type: string
+          format: date-time
+    ReclaimablePlacementList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReclaimablePlacementItem"
+    DestroyTargetReclaimablePlacementRequest:
+      type: object
+      required: [resource_kind, reclaim_kind]
+      properties:
+        resource_kind:
+          type: string
+          enum: [placement, transition, orphan_cleanup, node_migration_lease]
+        reclaim_kind:
+          type: string
+          enum:
+            - byoc_vm
+            - retained_sandbox_volumes
+            - d079_manual_recovery_volumes
+            - historical_mismatched_residual
+            - active_placement_storage_lost
+            - orphan_transition
+            - orphan_cleanup
+            - destination_drifted_resource
+            - credential_scope_drifted_resource
+            - purged_residual_resource
+            - quarantined_node_lease
+        verification_conclusion:
+          type: string
+        verification_note:
+          type: string
+        reason:
+          type: string
+        expected_dispatch_revision:
+          type: integer
+          format: int64
+    MultiCloudRolloutBlockers:
+      type: object
+      required:
+        - open_intents
+        - open_placements
+        - open_orphan_cleanups
+        - open_migrations
+        - open_node_leases
+        - unreconciled_transitions
+        - pending_snapshot_cleanups
+        - open_unbound_n1_tokens
+        - open_bound_or_revoked_n_tokens
+      properties:
+        open_intents:
+          type: integer
+          format: int64
+        open_placements:
+          type: integer
+          format: int64
+        open_orphan_cleanups:
+          type: integer
+          format: int64
+        open_migrations:
+          type: integer
+          format: int64
+        open_node_leases:
+          type: integer
+          format: int64
+        unreconciled_transitions:
+          type: integer
+          format: int64
+        pending_snapshot_cleanups:
+          type: integer
+          format: int64
+        open_unbound_n1_tokens:
+          type: integer
+          format: int64
+        open_bound_or_revoked_n_tokens:
+          type: integer
+          format: int64
+    MultiCloudRolloutStatus:
+      type: object
+      required: [rollout, quarantined_drivers, transition_ledger_installed_at, blockers]
+      properties:
+        rollout:
+          type: string
+          enum: [disabled, upgrading, enabled, draining]
+        quarantined_drivers:
+          type: array
+          items:
+            type: string
+        transition_ledger_installed_at:
+          type: string
+          format: date-time
+        blockers:
+          $ref: "#/components/schemas/MultiCloudRolloutBlockers"
+    UpdateMultiCloudRolloutRequest:
+      type: object
+      properties:
+        rollout:
+          type: string
+          enum: [disabled, upgrading, enabled, draining]
+        quarantined_drivers:
+          type: array
+          items:
+            type: string
+        reason:
+          type: string
+    ResolveMultiCloudTransitionRequest:
+      type: object
+      required: [tenant_id, transition_id, expected_dispatch_revision, verification_conclusion, verification_note]
+      properties:
+        tenant_id:
+          type: string
+        transition_id:
+          type: string
+        expected_dispatch_revision:
+          type: integer
+          format: int64
+        verification_conclusion:
+          type: string
+        verification_note:
+          type: string
+    ClearMultiCloudFreshCreateGrantRequest:
+      type: object
+      required: [tenant_id, instance_id, expected_generation, reason]
+      properties:
+        tenant_id:
+          type: string
+        instance_id:
+          type: string
+        expected_generation:
+          type: integer
+        reason:
           type: string

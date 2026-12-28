@@ -165,6 +165,11 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 	).WithLeaderContext(ctx)); err != nil {
 		return fmt.Errorf("load operator pending results: %w", err)
 	}
+	if err := agent.SetMigrationLeaseStore(ctx, operator.NewConfigMapMigrationLeaseWALStore(
+		t.mgr.GetClient(), t.mgr.GetAPIReader(), t.opts.Namespace, operator.DefaultMigrationLeaseConfigMap,
+	).WithLeaderContext(ctx)); err != nil {
+		return fmt.Errorf("load operator migration leases: %w", err)
+	}
 	proxyIP := func(ctx context.Context) string { return t.egress.ProxyIP(ctx, t.mgr.GetAPIReader()) }
 	agent.SetEgress(t.egress.SetPolicy, proxyIP)
 	if t.opts.Builds != config.OperatorBuildsOff {

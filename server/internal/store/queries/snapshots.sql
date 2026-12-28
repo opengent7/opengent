@@ -36,8 +36,9 @@ UPDATE snapshots SET status = 'uploading', wrapped_key = coalesce(wrapped_key, s
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id') AND status IN ('pending', 'uploading')
 RETURNING *;
 
--- name: FailSnapshot :exec
-UPDATE snapshots SET status = 'failed', error = $3, updated_at = now()
+-- name: FailSnapshotCAS :execrows
+UPDATE snapshots
+SET status = 'failed', error = $3, object_cleanup_pending = true, updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND status IN ('pending', 'uploading');
 
 -- name: LatestAvailableSnapshot :one
@@ -46,8 +47,8 @@ WHERE tenant_id = $1 AND instance_id = $2 AND status = 'available'
 ORDER BY completed_at DESC, id DESC
 LIMIT 1;
 
--- name: DeleteSnapshot :exec
-DELETE FROM snapshots WHERE tenant_id = $1 AND id = $2;
+-- name: DeleteSnapshot :execrows
+DELETE FROM snapshots WHERE tenant_id = $1 AND id = $2 AND object_cleanup_pending = false;
 
 -- name: SnapshotUsage :one
 SELECT

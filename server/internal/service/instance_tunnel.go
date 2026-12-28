@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
@@ -93,10 +94,12 @@ func (s *InstanceTunnelService) WithAudit(rec *audit.Recorder) *InstanceTunnelSe
 }
 
 var (
-	_ tunnel.InstanceRedeemer         = (*InstanceTunnelService)(nil)
-	_ tunnel.InstanceHandler          = (*InstanceTunnelService)(nil)
-	_ tunnel.InstanceReadyHandler     = (*InstanceTunnelService)(nil)
-	_ tunnel.InstanceSessionValidator = (*InstanceTunnelService)(nil)
+	_ tunnel.InstanceRedeemer                = (*InstanceTunnelService)(nil)
+	_ tunnel.PlacementRedeemer               = (*InstanceTunnelService)(nil)
+	_ tunnel.InstanceHandler                 = (*InstanceTunnelService)(nil)
+	_ tunnel.InstanceReadyHandler            = (*InstanceTunnelService)(nil)
+	_ tunnel.InstanceSessionValidator        = (*InstanceTunnelService)(nil)
+	_ tunnel.InstanceBindingSessionValidator = (*InstanceTunnelService)(nil)
 )
 
 func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.AgentInstance, tunneled bool) (map[string]string, error) {
@@ -111,6 +114,10 @@ func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.Agen
 	var addrs PlatformAddrs
 	egressMode := ""
 	err = s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+		ps, err := q.LockPlatformSettingsForShare(ctx)
+		if err != nil {
+			return err
+		}
 		entry, err := instancePlatformEntry(ctx, q, inst)
 		if err != nil {
 			return err
@@ -128,10 +135,35 @@ func (s *InstanceTunnelService) BootstrapEnv(ctx context.Context, inst sqlc.Agen
 		if tunneled && addrs.Hub == "" {
 			return errors.New("instance tunnels need tunnel.hub_public_addr")
 		}
-		_, err = q.CreateInstanceTunnelToken(ctx, sqlc.CreateInstanceTunnelTokenParams{
-			ID: ids.New(ids.InstanceTunnelToken), TenantID: inst.TenantID, InstanceID: inst.ID, TokenHash: hash,
-			ExpiresAt: ts(s.clock.Now().Add(InstanceTunnelTokenTTL)),
-		})
+		if domain.MultiCloudRollout(ps.MultiCloudV1Rollout) == domain.MultiCloudRolloutDisabled {
+			_, err = q.CreateInstanceTunnelToken(ctx, sqlc.CreateInstanceTunnelTokenParams{
+				ID: ids.New(ids.InstanceTunnelToken), TenantID: inst.TenantID, InstanceID: inst.ID, TokenHash: hash,
+				ExpiresAt: ts(s.clock.Now().Add(InstanceTunnelTokenTTL)),
+			})
+		} else {
+			if !inst.TargetID.Valid || inst.TargetID.String == "" {
+				return fmt.Errorf("instance %s has no target_id for v1 bound tunnel token", inst.ID)
+			}
+			var plmID pgtype.Text
+			activePlm, perr := q.GetActiveSandboxPlacementForInstance(ctx, inst.ID)
+			if perr != nil && !errors.Is(perr, pgx.ErrNoRows) {
+				return fmt.Errorf("load active placement for %s: %w", inst.ID, perr)
+			}
+			if perr == nil && activePlm.ID != "" {
+				plmID = pgtype.Text{String: activePlm.ID, Valid: true}
+			}
+			_, err = q.CreateBoundInstanceTunnelToken(ctx, sqlc.CreateBoundInstanceTunnelTokenParams{
+				ID:             ids.New(ids.InstanceTunnelToken),
+				TenantID:       inst.TenantID,
+				InstanceID:     inst.ID,
+				TokenHash:      hash,
+				ExpiresAt:      ts(s.clock.Now().Add(InstanceTunnelTokenTTL)),
+				TokenRole:      "instance_active",
+				TargetID:       inst.TargetID,
+				DataGeneration: pgtype.Int4{Int32: inst.DataGeneration, Valid: true},
+				PlacementID:    plmID,
+			})
+		}
 		if err != nil {
 			return err
 		}
@@ -177,6 +209,12 @@ func instancePlatformEntry(ctx context.Context, q *sqlc.Queries, inst sqlc.Agent
 }
 
 func (s *InstanceTunnelService) RedeemInstance(ctx context.Context, token string, sign func(string) (*x509.Certificate, error)) (string, string, *x509.Certificate, error) {
+	return s.RedeemPlacement(ctx, token, func(instanceID, _ string, _ bool) (*x509.Certificate, error) {
+		return sign(instanceID)
+	})
+}
+
+func (s *InstanceTunnelService) RedeemPlacement(ctx context.Context, token string, signWithBinding func(instanceID, bindingClaim string, isCandidate bool) (*x509.Certificate, error)) (string, string, *x509.Certificate, error) {
 	if !strings.HasPrefix(token, tunnel.InstanceTokenPrefix) || len(token) > 256 {
 		return "", "", nil, tunnel.ErrInvalidToken
 	}
@@ -184,45 +222,336 @@ func (s *InstanceTunnelService) RedeemInstance(ctx context.Context, token string
 		tenantID, instanceID, targetID string
 		cert                           *x509.Certificate
 	)
-	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		t, err := q.LockInstanceTunnelTokenByHash(ctx, auth.HashToken(token))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return tunnel.ErrInvalidToken
-		}
-		if err != nil {
-			return err
-		}
-		if t.UsedAt.Valid || !t.ExpiresAt.Time.After(s.clock.Now()) {
-			return tunnel.ErrInvalidToken
-		}
-		inst, err := q.LockInstanceTunnelIdentity(ctx, t.InstanceID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return tunnel.ErrInvalidToken
-		}
-		if err != nil {
-			return err
-		}
-		if inst.TenantID != t.TenantID || slices.Contains(tunnelClosedStates, inst.State) || !t.ExpiresAt.Time.After(s.clock.Now()) {
-			return tunnel.ErrInvalidToken
-		}
-		if cert, err = sign(inst.ID); err != nil {
-			return err
-		}
-		if err := q.SetInstanceTunnelCertSerial(ctx, sqlc.SetInstanceTunnelCertSerialParams{
-			TenantID: inst.TenantID, ID: inst.ID, TunnelCertSerial: cert.SerialNumber.Text(16),
-		}); err != nil {
-			return err
-		}
-		if err := q.MarkInstanceTunnelTokenUsed(ctx, sqlc.MarkInstanceTunnelTokenUsedParams{ID: t.ID, UsedAt: ts(s.clock.Now())}); err != nil {
-			return err
-		}
-		if err := q.ClearInstanceTunnelRenewal(ctx, sqlc.ClearInstanceTunnelRenewalParams{TenantID: inst.TenantID, InstanceID: inst.ID}); err != nil {
-			return err
-		}
-		tenantID, instanceID, targetID = inst.TenantID, inst.ID, inst.TargetID.String
-		return s.audit.Record(ctx, q, audit.Entry{
-			TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "instance-tunnel",
-			Action: "redeemInstanceTunnelToken", ResourceType: "instance", ResourceID: instanceID,
+	err := withDeadlockRetry(ctx, func() error {
+		return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			ps, err := q.LockPlatformSettingsForShare(ctx)
+			if err != nil {
+				return err
+			}
+			tokenHash := auth.HashToken(token)
+			meta, err := q.LookupInstanceTunnelTokenMetaByHash(ctx, tokenHash)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return tunnel.ErrInvalidToken
+			}
+			if err != nil {
+				return err
+			}
+			inst, err := q.LockInstanceTunnelIdentity(ctx, meta.InstanceID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return tunnel.ErrInvalidToken
+			}
+			if err != nil {
+				return err
+			}
+			if inst.TenantID != meta.TenantID || slices.Contains(tunnelClosedStates, inst.State) {
+				return tunnel.ErrInvalidToken
+			}
+
+			var (
+				lockedOp      sqlc.Operation
+				hasLockedOp   bool
+				lockedIntents []sqlc.SandboxCreationIntent
+				lockedCandPlm sqlc.SandboxInstancePlacement
+				hasCandPlm    bool
+			)
+			switch meta.TokenRole {
+			case "instance_create_hop":
+				if meta.IntentID.Valid && meta.IntentID.String != "" {
+					if opID, oerr := q.GetSandboxCreationIntentOperationID(ctx, sqlc.GetSandboxCreationIntentOperationIDParams{
+						TenantID: inst.TenantID,
+						ID:       meta.IntentID.String,
+					}); oerr == nil && opID != "" {
+						op, lerr := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: inst.TenantID, ID: opID})
+						if lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
+							return lerr
+						}
+						if lerr == nil {
+							lockedOp = op
+							hasLockedOp = true
+						}
+					} else if oerr != nil && !errors.Is(oerr, pgx.ErrNoRows) {
+						return oerr
+					}
+					intents, ierr := q.LockSandboxCreationIntentsForInstance(ctx, sqlc.LockSandboxCreationIntentsForInstanceParams{
+						TenantID:   inst.TenantID,
+						InstanceID: inst.ID,
+					})
+					if ierr != nil {
+						return ierr
+					}
+					lockedIntents = intents
+				}
+			case "placement_candidate":
+				if meta.PlacementID.Valid && meta.PlacementID.String != "" {
+					plm, perr := q.LockSandboxPlacementByID(ctx, sqlc.LockSandboxPlacementByIDParams{
+						TenantID: inst.TenantID,
+						ID:       meta.PlacementID.String,
+					})
+					if perr != nil && !errors.Is(perr, pgx.ErrNoRows) {
+						return perr
+					}
+					if perr == nil {
+						lockedCandPlm = plm
+						hasCandPlm = true
+					}
+				}
+			}
+
+			openTokens, lerr := q.LockInstanceUnconsumedTunnelTokensForUpdate(ctx, sqlc.LockInstanceUnconsumedTunnelTokensForUpdateParams{
+				TenantID:   inst.TenantID,
+				InstanceID: inst.ID,
+			})
+			if lerr != nil {
+				return lerr
+			}
+			var t sqlc.InstanceTunnelToken
+			foundToken := false
+			for idx := range openTokens {
+				if openTokens[idx].ID == meta.ID && openTokens[idx].TokenHash == tokenHash {
+					t = openTokens[idx]
+					foundToken = true
+					break
+				}
+			}
+			if !foundToken {
+				return tunnel.ErrInvalidToken
+			}
+			now := s.clock.Now()
+			if t.UsedAt.Valid || t.RevokedAt.Valid || !t.ExpiresAt.Time.After(now) || t.TenantID != inst.TenantID {
+				return tunnel.ErrInvalidToken
+			}
+			if t.TokenRole != meta.TokenRole || t.IntentID != meta.IntentID || t.PlacementID != meta.PlacementID {
+				return tunnel.ErrInvalidToken
+			}
+
+			var bindingClaim string
+			effectiveTargetID := inst.TargetID.String
+			switch t.TokenRole {
+			case "placement_candidate":
+				if !hasCandPlm || !t.PlacementID.Valid || t.PlacementID.String == "" ||
+					!t.TargetID.Valid || t.TargetID.String == "" ||
+					!t.DataGeneration.Valid {
+					return tunnel.ErrInvalidToken
+				}
+				plm := lockedCandPlm
+				if plm.FinishedAt.Valid || plm.InstanceID != inst.ID || plm.Role != "migration_candidate" {
+					return tunnel.ErrInvalidToken
+				}
+				if t.TargetID.String != plm.TargetID || t.DataGeneration.Int32 != plm.DataGeneration {
+					return tunnel.ErrInvalidToken
+				}
+				claim, cerr := domain.FormatSandboxCertBindingClaim(plm.ID)
+				if cerr != nil {
+					return cerr
+				}
+				if cert, err = signWithBinding(inst.ID, claim, true); err != nil {
+					return err
+				}
+				if _, uerr := tx.Exec(ctx, `
+					UPDATE sandbox_instance_placements
+					SET peer_placement_issued = true, candidate_identity_purged_at = NULL, updated_at = now()
+					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL`,
+					inst.TenantID, plm.ID); uerr != nil {
+					return uerr
+				}
+				if err := q.MarkInstanceTunnelTokenUsed(ctx, sqlc.MarkInstanceTunnelTokenUsedParams{ID: t.ID, UsedAt: ts(now)}); err != nil {
+					return err
+				}
+				tenantID, instanceID, targetID = inst.TenantID, inst.ID, plm.TargetID
+				return s.audit.Record(ctx, q, audit.Entry{
+					TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "instance-tunnel",
+					Action: "redeemInstanceTunnelToken", ResourceType: "instance", ResourceID: instanceID,
+					Params: map[string]any{"token_role": "placement_candidate", "placement_id": plm.ID},
+				})
+
+			case "instance_create_hop":
+				if inst.CreationClosed {
+					return tunnel.ErrInvalidToken
+				}
+				if !t.IntentID.Valid || t.IntentID.String == "" ||
+					!t.TargetID.Valid || t.TargetID.String == "" ||
+					!t.DataGeneration.Valid || !t.CreateAttemptSeq.Valid {
+					return tunnel.ErrInvalidToken
+				}
+				var winner *sqlc.SandboxCreationIntent
+				for idx := range lockedIntents {
+					if lockedIntents[idx].ID == t.IntentID.String {
+						winner = &lockedIntents[idx]
+						break
+					}
+				}
+				if winner == nil || winner.FinishedAt.Valid || (winner.State != "reserved" && winner.State != "dispatched") {
+					return tunnel.ErrInvalidToken
+				}
+				if t.TargetID.String != winner.TargetID ||
+					t.DataGeneration.Int32 != winner.DataGeneration ||
+					t.CreateAttemptSeq.Int32 != winner.AttemptSeq {
+					return tunnel.ErrInvalidToken
+				}
+				if !hasLockedOp || lockedOp.ID != winner.OperationID || lockedOp.Status != lifecycle.OpStatusRunning || lockedOp.CancelRequestedAt.Valid {
+					return tunnel.ErrInvalidToken
+				}
+				if winner.ProviderHandle == "" {
+					return tunnel.ErrHandlePersistPending
+				}
+				if _, perr := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
+					ID:                     winner.ID,
+					TenantID:               winner.TenantID,
+					OriginalProjectID:      winner.OriginalProjectID,
+					ProjectID:              winner.ProjectID,
+					InstanceID:             winner.InstanceID,
+					TargetID:               winner.TargetID,
+					Role:                   "active",
+					CleanupState:           "none",
+					CreateOutcomeState:     "created_verified",
+					DataClass:              winner.DataClass,
+					DataGeneration:         winner.DataGeneration,
+					ProviderHandle:         winner.ProviderHandle,
+					ExpectedSshHostPubkey:  winner.ExpectedSshHostPubkey,
+					DestinationFingerprint: winner.DestinationFingerprint,
+					AccountScopeDigest:     winner.AccountScopeDigest,
+					CredentialVersionID:    winner.CredentialVersionID,
+					QuotaOwner:             winner.QuotaOwner,
+					ReservedCompute:        winner.ReservedCompute,
+					ReservedInstances:      winner.ReservedInstances,
+					ReservedDiskBytes:      winner.ReservedDiskBytes,
+					FenceSeq:               winner.FenceSeq,
+				}); perr != nil {
+					return perr
+				}
+				if _, perr := q.PromoteSandboxCreationIntentTerminal(ctx, sqlc.PromoteSandboxCreationIntentTerminalParams{
+					TenantID: winner.TenantID,
+					ID:       winner.ID,
+				}); perr != nil {
+					return perr
+				}
+				for _, sib := range lockedIntents {
+					if sib.ID == winner.ID || sib.FinishedAt.Valid {
+						continue
+					}
+					if _, aerr := q.AbandonSandboxCreationIntent(ctx, sqlc.AbandonSandboxCreationIntentParams{
+						TenantID:         sib.TenantID,
+						ID:               sib.ID,
+						RetirementReason: "lost_creation_race",
+					}); aerr != nil {
+						return aerr
+					}
+				}
+				if _, uerr := tx.Exec(ctx, `
+					UPDATE agent_instances
+					SET target_id = $3,
+					    winning_create_attempt_seq = $4,
+					    creation_closed = true,
+					    data_generation = GREATEST(data_generation, $5),
+					    updated_at = now()
+					WHERE tenant_id = $1 AND id = $2`,
+					inst.TenantID, inst.ID, winner.TargetID, winner.AttemptSeq, winner.DataGeneration); uerr != nil {
+					return uerr
+				}
+				effectiveTargetID = winner.TargetID
+				claim, cerr := domain.FormatSandboxCertBindingClaim(winner.ID)
+				if cerr != nil {
+					return cerr
+				}
+				bindingClaim = claim
+
+			case "", "instance_active":
+				if (t.IntentID.Valid && t.IntentID.String != "") || t.CreateAttemptSeq.Valid {
+					return tunnel.ErrInvalidToken
+				}
+				activePlm, perr := q.GetActiveSandboxPlacementForInstance(ctx, inst.ID)
+				if perr != nil && !errors.Is(perr, pgx.ErrNoRows) {
+					return perr
+				}
+				hasActivePlm := perr == nil && activePlm.ID != ""
+				hasTarget := t.TargetID.Valid && t.TargetID.String != ""
+				hasGen := t.DataGeneration.Valid
+				hasPlm := t.PlacementID.Valid && t.PlacementID.String != ""
+				rollout := domain.MultiCloudRollout(ps.MultiCloudV1Rollout)
+				legacyUnboundAllowed := (rollout == domain.MultiCloudRolloutDisabled || rollout == domain.MultiCloudRolloutUpgrading) &&
+					inst.TunnelCertV1Serial == "" &&
+					!hasTarget && !hasGen && !hasPlm && !hasActivePlm
+				if !legacyUnboundAllowed {
+					if !hasTarget || !inst.TargetID.Valid || inst.TargetID.String != t.TargetID.String {
+						return tunnel.ErrInvalidToken
+					}
+					if !hasGen || inst.DataGeneration != t.DataGeneration.Int32 {
+						return tunnel.ErrInvalidToken
+					}
+					if hasActivePlm {
+						if !hasPlm || activePlm.ID != t.PlacementID.String ||
+							activePlm.TargetID != inst.TargetID.String ||
+							activePlm.DataGeneration != inst.DataGeneration {
+							return tunnel.ErrInvalidToken
+						}
+						claim, cerr := domain.FormatSandboxCertBindingClaim(activePlm.ID)
+						if cerr != nil {
+							return cerr
+						}
+						bindingClaim = claim
+					} else {
+						if hasPlm {
+							return tunnel.ErrInvalidToken
+						}
+						if !inst.NodeID.Valid || inst.NodeID.String == "" {
+							return tunnel.ErrInvalidToken
+						}
+						claim, cerr := domain.FormatNodeCertBindingClaim(inst.TargetID.String, inst.NodeID.String, inst.DataGeneration)
+						if cerr != nil {
+							return cerr
+						}
+						bindingClaim = claim
+					}
+				}
+
+			default:
+				return tunnel.ErrInvalidToken
+			}
+
+			if cert, err = signWithBinding(inst.ID, bindingClaim, false); err != nil {
+				return err
+			}
+			serialHex := cert.SerialNumber.Text(16)
+			if bindingClaim != "" {
+				if err := q.SetInstanceTunnelCertSerialV1(ctx, sqlc.SetInstanceTunnelCertSerialV1Params{
+					TenantID: inst.TenantID, ID: inst.ID, TunnelCertSerial: serialHex,
+				}); err != nil {
+					return err
+				}
+			} else {
+				if err := q.SetInstanceTunnelCertSerial(ctx, sqlc.SetInstanceTunnelCertSerialParams{
+					TenantID: inst.TenantID, ID: inst.ID, TunnelCertSerial: serialHex,
+				}); err != nil {
+					return err
+				}
+			}
+			if err := q.MarkInstanceTunnelTokenUsed(ctx, sqlc.MarkInstanceTunnelTokenUsedParams{ID: t.ID, UsedAt: ts(now)}); err != nil {
+				return err
+			}
+			if (t.TokenRole == "" || t.TokenRole == "instance_active" || t.TokenRole == "instance_create_hop") && len(openTokens) > 1 {
+				siblingIDs := make([]string, 0, len(openTokens)-1)
+				for _, ot := range openTokens {
+					if ot.ID != t.ID {
+						siblingIDs = append(siblingIDs, ot.ID)
+					}
+				}
+				if len(siblingIDs) > 0 {
+					if _, rerr := q.RevokeInstanceTunnelTokensByIDs(ctx, sqlc.RevokeInstanceTunnelTokensByIDsParams{
+						TenantID: inst.TenantID,
+						Ids:      siblingIDs,
+					}); rerr != nil {
+						return rerr
+					}
+				}
+			}
+			if err := q.ClearInstanceTunnelRenewal(ctx, sqlc.ClearInstanceTunnelRenewalParams{TenantID: inst.TenantID, InstanceID: inst.ID}); err != nil {
+				return err
+			}
+			tenantID, instanceID, targetID = inst.TenantID, inst.ID, effectiveTargetID
+			return s.audit.Record(ctx, q, audit.Entry{
+				TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "instance-tunnel",
+				Action: "redeemInstanceTunnelToken", ResourceType: "instance", ResourceID: instanceID,
+			})
 		})
 	})
 	if err != nil {
@@ -306,24 +635,55 @@ func (s *InstanceTunnelService) InstanceDisconnected(ctx context.Context, instan
 }
 
 func (s *InstanceTunnelService) ValidateInstanceTunnel(ctx context.Context, instanceID, serial string) error {
-	inst, err := s.identity(ctx, instanceID)
-	if err != nil {
-		return err
-	}
-	if serial == "" || inst.TunnelCertSerial != serial {
-		return errInstanceTunnelClosed
-	}
-	return nil
+	return s.ValidateInstanceTunnelWithBinding(ctx, instanceID, serial, "")
+}
+
+func (s *InstanceTunnelService) ValidateInstanceTunnelWithBinding(ctx context.Context, instanceID, serial, bindingClaim string) error {
+	return s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		inst, err := q.GetInstanceTunnelIdentity(ctx, instanceID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: %s does not exist", errInstanceTunnelClosed, instanceID)
+		}
+		if err != nil {
+			return err
+		}
+		if slices.Contains(tunnelClosedStates, inst.State) {
+			return fmt.Errorf("%w: %s is being deleted", errInstanceTunnelClosed, instanceID)
+		}
+		if serial == "" || inst.TunnelCertSerial != serial {
+			return errInstanceTunnelClosed
+		}
+		if bindingClaim == "" {
+			if inst.TunnelCertV1Serial != "" && inst.TunnelCertV1Serial == serial {
+				return errInstanceTunnelClosed
+			}
+			return nil
+		}
+		return verifyTopologyBindingClaim(ctx, q, inst.ID, inst.TargetID, inst.NodeID, inst.DataGeneration, bindingClaim)
+	})
 }
 
 func (s *InstanceTunnelService) ClaimInstanceTunnel(ctx context.Context, id, serial string, publish func() error) error {
+	return s.ClaimInstanceTunnelWithBinding(ctx, id, serial, "", publish)
+}
+
+func (s *InstanceTunnelService) ClaimInstanceTunnelWithBinding(ctx context.Context, id, serial, bindingClaim string, publish func() error) error {
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		inst, err := lockTunnelIdentity(ctx, q, id)
 		if err != nil {
 			return err
 		}
-		if inst.TunnelCertSerial != serial {
+		if serial == "" || inst.TunnelCertSerial != serial {
 			return errInstanceTunnelClosed
+		}
+		if bindingClaim == "" {
+			if inst.TunnelCertV1Serial != "" && inst.TunnelCertV1Serial == serial {
+				return errInstanceTunnelClosed
+			}
+		} else {
+			if err := verifyBindingMatchesCurrentTopology(ctx, q, inst, bindingClaim); err != nil {
+				return err
+			}
 		}
 		return publish()
 	})

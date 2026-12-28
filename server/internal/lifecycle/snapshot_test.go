@@ -214,6 +214,10 @@ func (r snapshotScanRow) Scan(dest ...any) error {
 		r.snap.RuntimeVersionID, r.snap.OperationID, r.snap.Error, r.snap.CreatedBy,
 		r.snap.CreatedAt, r.snap.UpdatedAt, r.snap.CompletedAt, r.snap.ExpiresAt,
 		r.snap.Segments, r.snap.FormatVersion, r.snap.IndexBytes, r.snap.ReferencedBytes,
+		r.snap.PresignState, r.snap.MaxUploadUrlExpiresAt, r.snap.ObjectCleanupPending,
+		r.snap.DeleteAfterCleanup, r.snap.UploadQuiescedAt, r.snap.CaptureRuntimeTrack,
+		r.snap.SourceBootEpoch, r.snap.SourceTargetID, r.snap.SourceDataGeneration,
+		r.snap.QuiescedCaptureVerified,
 	}
 	if len(dest) != len(vals) {
 		return errors.New("unexpected snapshot scan column count")

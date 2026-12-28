@@ -170,12 +170,13 @@ func (s *InstanceService) Snapshot(ctx context.Context, instanceID, idempotencyK
 const reasonDataNotProtected = "data_not_protected"
 
 type RebuildInput struct {
-	SnapshotID              string
-	TargetID                string
-	RuntimeVersionID        string
-	SkipSnapshot            bool
-	IdempotencyKey          string
-	ConfirmSnapshotFallback bool `json:",omitempty"`
+	SnapshotID                       string
+	TargetID                         string
+	RuntimeVersionID                 string
+	SkipSnapshot                     bool
+	IdempotencyKey                   string
+	ConfirmSnapshotFallback          bool `json:",omitempty"`
+	AbandonFailedMigrationActivation bool `json:",omitempty"`
 }
 
 func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in RebuildInput) (*InstanceOp, error) {
@@ -192,7 +193,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		Input      RebuildInput
 	}{instanceID, domain.ActionRebuild, RebuildInput{
 		SnapshotID: in.SnapshotID, TargetID: in.TargetID, RuntimeVersionID: in.RuntimeVersionID, SkipSnapshot: in.SkipSnapshot,
-		ConfirmSnapshotFallback: in.ConfirmSnapshotFallback,
+		ConfirmSnapshotFallback: in.ConfirmSnapshotFallback, AbandonFailedMigrationActivation: in.AbandonFailedMigrationActivation,
 	}})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -205,6 +206,51 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		inst, err := s.lockForAction(ctx, q, sc.TenantID, instanceID, domain.ActionRebuild)
 		if err != nil {
 			return err
+		}
+		if inst.ActiveMigrationID.Valid && inst.ActiveMigrationID.String != "" {
+			if !in.AbandonFailedMigrationActivation {
+				return errs.New(errs.CodeConflict, "ACTIVE_MIGRATION_REQUIRES_ABANDON_FLAG")
+			}
+			mig, merr := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{
+				TenantID: inst.TenantID,
+				ID:       inst.ActiveMigrationID.String,
+			})
+			if merr != nil {
+				return merr
+			}
+			if domain.MigrationPhase(mig.Phase) != domain.MigrationPhaseActivationFailed {
+				return errs.New(errs.CodeConflict, "MIGRATION_NOT_IN_ACTIVATION_FAILED")
+			}
+			if _, uerr := tx.Exec(ctx, `
+				UPDATE agent_instances
+				SET active_migration_id = NULL, updated_at = now()
+				WHERE tenant_id = $1 AND id = $2`, inst.TenantID, inst.ID); uerr != nil {
+				return uerr
+			}
+			inst.ActiveMigrationID = pgtype.Text{}
+			if _, uerr := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+				TenantID:         inst.TenantID,
+				ID:               mig.ID,
+				Phase:            string(domain.MigrationPhaseAbandonedToRebuild),
+				LastErrorCode:    "ABANDONED_TO_REBUILD",
+				LastErrorMessage: "abandoned via rebuild",
+				CompletedAt:      ts(s.clock.Now()),
+			}); uerr != nil {
+				return uerr
+			}
+			if aerr := s.audit.Record(ctx, q, audit.Entry{
+				Action:       "abandonInstanceMigrationActivation",
+				ResourceType: "instance",
+				ResourceID:   inst.ID,
+				Params: map[string]any{
+					"migration_id": mig.ID,
+					"operation_id": mig.OperationID,
+				},
+			}); aerr != nil {
+				return aerr
+			}
+		} else if in.AbandonFailedMigrationActivation {
+			return errs.New(errs.CodeInvalidState, "NO_FAILED_MIGRATION_TO_ABANDON")
 		}
 		if err := s.requireSnapshots(); err != nil {
 			return err

@@ -528,20 +528,21 @@ func (s *InstanceService) GetOperation(ctx context.Context, operationID string) 
 }
 
 type CreateInstanceInput struct {
-	Name             string
-	ProjectID        string
-	InstanceClass    string
-	TargetID         string
-	IdempotencyKey   string
-	SecretIDs        []string
-	OwnerID          string
-	CustomImageID    string
-	UseStandardImage bool
-	AgentVersions    map[string]string
-	customImage      *instanceCustomImage
-	skipQuota        bool
-	ephemeralLease   *ephemeralLeaseSpec
-	forkSnapshotID   string
+	Name                string
+	ProjectID           string
+	InstanceClass       string
+	TargetID            string
+	IdempotencyKey      string
+	SecretIDs           []string
+	OwnerID             string
+	CustomImageID       string
+	UseStandardImage    bool
+	AgentVersions       map[string]string
+	AllowTargetFallback bool
+	customImage         *instanceCustomImage
+	skipQuota           bool
+	ephemeralLease      *ephemeralLeaseSpec
+	forkSnapshotID      string
 }
 
 type ephemeralLeaseSpec struct {
@@ -586,7 +587,8 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		CustomImageID                                     string            `json:",omitempty"`
 		UseStandardImage                                  bool              `json:",omitempty"`
 		AgentVersions                                     map[string]string `json:",omitempty"`
-	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID, in.UseStandardImage, in.AgentVersions})
+		AllowTargetFallback                               bool              `json:",omitempty"`
+	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID, in.UseStandardImage, in.AgentVersions, in.AllowTargetFallback})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		return s.createInTx(ctx, q, tx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, p, in, ownerID, "", lifecycle.Actor{UserID: p.UserID}, name, fingerprint, &out)
@@ -1659,10 +1661,37 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 			return err
 		}
 	} else {
+		if in.AllowTargetFallback {
+			ps, perr := q.LockPlatformSettingsForShare(ctx)
+			if perr != nil {
+				return perr
+			}
+			if domain.MultiCloudRollout(ps.MultiCloudV1Rollout) != domain.MultiCloudRolloutEnabled {
+				return errs.New(errs.CodeConflict, "MULTI_CLOUD_V1_NOT_ENABLED")
+			}
+			if targetID.Valid && targetID.String != "" {
+				tgt, terr := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
+					TenantID: sc.TenantID, TargetID: targetID.String,
+				})
+				if terr == nil && tgt.Type != "sandbox" {
+					return errs.New(errs.CodeInvalidArgument, "allow_target_fallback is only supported for sandbox targets")
+				}
+			}
+		}
 		op, inst, err = lifecycle.Begin(ctx, q, tx, s.queue, inst, lifecycle.OpCreate, domain.StatePending,
 			actor, in.IdempotencyKey)
 		if err != nil {
 			return err
+		}
+		if in.AllowTargetFallback {
+			if _, ferr := tx.Exec(ctx, `
+				UPDATE operations
+				SET create_fallback_cancellable = true,
+				    requires_v1_placement_ledger = true,
+				    updated_at = now()
+				WHERE tenant_id = $1 AND id = $2`, op.TenantID, op.ID); ferr != nil {
+				return ferr
+			}
 		}
 	}
 	if err := s.bindIdempotency(ctx, q, op, fingerprint); err != nil {

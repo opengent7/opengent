@@ -1164,7 +1164,7 @@ func (c *Controller) failWith(ctx context.Context, op sqlc.Operation, inst sqlc.
 			return instErr
 		}
 		if op.SnapshotID.Valid {
-			if err := q.FailSnapshot(ctx, sqlc.FailSnapshotParams{TenantID: op.TenantID, ID: op.SnapshotID.String, Error: msg}); err != nil {
+			if _, err := q.FailSnapshotCAS(ctx, sqlc.FailSnapshotCASParams{TenantID: op.TenantID, ID: op.SnapshotID.String, Error: msg}); err != nil {
 				return err
 			}
 		}

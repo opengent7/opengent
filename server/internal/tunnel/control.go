@@ -121,17 +121,31 @@ func (s *ControlServer) Dial(stream grpc.BidiStreamingServer[tunnelv1.DialFrame,
 		return status.Error(codes.InvalidArgument, "first frame must carry the dial target")
 	}
 	octx, cancel := context.WithTimeout(markForwarded(stream.Context()), dialOpenTimeout)
-	conn, err := s.Nodes.OpenStream(octx, target.GetNodeId(), target.GetInstanceId(), target.GetPort())
+	var conn net.Conn
+	if target.GetMigrationPurpose() != tunnelv1.MigrationStreamPurpose_MIGRATION_STREAM_PURPOSE_UNSPECIFIED {
+		opener, ok := s.Nodes.(MigrationStreamOpener)
+		if !ok {
+			cancel()
+			return stream.Send(&tunnelv1.DataFrame{StreamId: newStreamID(), Error: "migration streams unsupported", ErrorCode: dialErrCodeDialFailed})
+		}
+		conn, err = opener.OpenMigrationStream(octx, target.GetNodeId(), target.GetInstanceId(), target.GetPort(), MigrationStreamTarget{
+			Purpose:           target.GetMigrationPurpose(),
+			MigrationID:       target.GetMigrationId(),
+			MigrationFenceSeq: target.GetMigrationFenceSeq(),
+			LeaseRole:         target.GetMigrationLeaseRole(),
+			LeaseID:           target.GetLeaseId(),
+			PlacementID:       target.GetPlacementId(),
+		})
+	} else {
+		conn, err = s.Nodes.OpenStream(octx, target.GetNodeId(), target.GetInstanceId(), target.GetPort())
+	}
 	cancel()
 	id := newStreamID()
 	if err != nil {
 		s.Logger.WarnContext(stream.Context(), "dial for control plane", "node_id", target.GetNodeId(),
 			"instance_id", target.GetInstanceId(), "port", target.GetPort(), "error", err)
-		msg := "dial failed"
-		if errors.Is(err, ErrNodeOffline) {
-			msg = ErrNodeOffline.Error()
-		}
-		return stream.Send(&tunnelv1.DataFrame{StreamId: id, Error: msg})
+		msg, errCode := classifyDialErrorCode(err)
+		return stream.Send(&tunnelv1.DataFrame{StreamId: id, Error: msg, ErrorCode: errCode})
 	}
 	if err := stream.Send(&tunnelv1.DataFrame{StreamId: id}); err != nil {
 		_ = conn.Close()
@@ -256,11 +270,34 @@ func (c *ControlClient) Send(ctx context.Context, nodeID string, msg *tunnelv1.C
 }
 
 func (c *ControlClient) OpenStream(ctx context.Context, nodeID, instanceID string, port uint32) (net.Conn, error) {
+	return c.openDialTarget(ctx, &tunnelv1.DialTarget{
+		NodeId: nodeID, InstanceId: instanceID, Port: port,
+	})
+}
+
+func (c *ControlClient) OpenMigrationStream(ctx context.Context, nodeID, instanceID string, port uint32, target MigrationStreamTarget) (net.Conn, error) {
+	if err := target.Validate(port); err != nil {
+		return nil, err
+	}
+	return c.openDialTarget(ctx, &tunnelv1.DialTarget{
+		NodeId:             nodeID,
+		InstanceId:         instanceID,
+		Port:               port,
+		MigrationPurpose:   target.Purpose,
+		MigrationId:        target.MigrationID,
+		MigrationFenceSeq:  target.MigrationFenceSeq,
+		MigrationLeaseRole: target.LeaseRole,
+		LeaseId:            target.LeaseID,
+		PlacementId:        target.PlacementID,
+	})
+}
+
+func (c *ControlClient) openDialTarget(ctx context.Context, dt *tunnelv1.DialTarget) (net.Conn, error) {
 	sctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	stream, err := c.client.Dial(sctx)
 	if err != nil {
 		cancel()
-		return nil, fmt.Errorf("dial %s/%s: %w", nodeID, instanceID, err)
+		return nil, fmt.Errorf("dial %s/%s: %w", dt.GetNodeId(), dt.GetInstanceId(), err)
 	}
 	type result struct {
 		f   *tunnelv1.DataFrame
@@ -268,9 +305,7 @@ func (c *ControlClient) OpenStream(ctx context.Context, nodeID, instanceID strin
 	}
 	ch := make(chan result, 1)
 	go func() {
-		if err := stream.Send(&tunnelv1.DialFrame{Payload: &tunnelv1.DialFrame_Target{Target: &tunnelv1.DialTarget{
-			NodeId: nodeID, InstanceId: instanceID, Port: port,
-		}}}); err != nil {
+		if err := stream.Send(&tunnelv1.DialFrame{Payload: &tunnelv1.DialFrame_Target{Target: dt}}); err != nil {
 			ch <- result{err: err}
 			return
 		}
@@ -282,18 +317,15 @@ func (c *ControlClient) OpenStream(ctx context.Context, nodeID, instanceID strin
 	case r = <-ch:
 	case <-ctx.Done():
 		cancel()
-		return nil, fmt.Errorf("dial %s/%s: %w", nodeID, instanceID, ctx.Err())
+		return nil, fmt.Errorf("dial %s/%s: %w", dt.GetNodeId(), dt.GetInstanceId(), ctx.Err())
 	}
 	switch {
 	case r.err != nil:
 		cancel()
-		return nil, fmt.Errorf("dial %s/%s: %w", nodeID, instanceID, r.err)
-	case r.f.GetError() == ErrNodeOffline.Error():
-		cancel()
-		return nil, ErrNodeOffline
+		return nil, fmt.Errorf("dial %s/%s: %w", dt.GetNodeId(), dt.GetInstanceId(), r.err)
 	case r.f.GetError() != "":
 		cancel()
-		return nil, fmt.Errorf("dial %s/%s: %s", nodeID, instanceID, r.f.GetError())
+		return nil, decodeDialFrameError(dt.GetNodeId(), dt.GetInstanceId(), r.f)
 	}
 	return tunnelstream.NewConn(r.f.GetStreamId(), dialClientStream{stream}, cancel, func() { _ = stream.CloseSend() }), nil
 }

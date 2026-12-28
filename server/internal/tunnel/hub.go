@@ -148,6 +148,7 @@ type queuedControl struct {
 type session struct {
 	nodeID                string
 	certSerial            string
+	certBinding           string
 	certExpiresAt         time.Time
 	transport             *peer.Peer
 	replacement           atomic.Pointer[string]
@@ -392,8 +393,14 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	}
 
 	gen := strconv.FormatUint(h.sessionSeq.Add(1), 10)
+	certBinding := ""
+	if instance && leaf != nil {
+		if ident, ierr := pki.InstanceIdentityFromCertificate(leaf); ierr == nil {
+			certBinding = ident.BindingClaim
+		}
+	}
 	s := &session{
-		nodeID: nodeID, certSerial: serial, certExpiresAt: leaf.NotAfter, gen: gen, instance: instance,
+		nodeID: nodeID, certSerial: serial, certBinding: certBinding, certExpiresAt: leaf.NotAfter, gen: gen, instance: instance,
 		send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{}), cancel: cancel,
 	}
 	s.durableStopAck.Store(hello.GetNode().GetDurableStopAck())
@@ -869,6 +876,9 @@ func (h *Hub) RenewCertificate(ctx context.Context, req *tunnelv1.RenewCertifica
 		cert, err = renewer.RenewInstanceCertificate(ctx, leaf, csr, func() (*x509.Certificate, error) {
 			if err := h.allowRenewal(nodeID, interval, true); err != nil {
 				return nil, err
+			}
+			if ident, ierr := pki.InstanceIdentityFromCertificate(leaf); ierr == nil && ident.BindingClaim != "" {
+				return h.cfg.CA.SignInstanceWithPlacement(csr.Raw, nodeID, ident.BindingClaim, h.cfg.CertTTL)
 			}
 			return h.cfg.CA.SignInstance(csr.Raw, nodeID, h.cfg.CertTTL)
 		})

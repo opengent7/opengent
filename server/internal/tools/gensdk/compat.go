@@ -17,6 +17,13 @@ import (
 
 var extendedOperationPrefixes = []string{
 	"CreateGatewayMcpServer",
+	"MigrateInstanceTarget",
+	"ListTargetReclaimablePlacements",
+	"DestroyTargetReclaimablePlacement",
+	"GetMultiCloudRollout",
+	"UpdateMultiCloudRollout",
+	"ResolveMultiCloudTransition",
+	"ClearMultiCloudFreshCreateGrant",
 	"UpdateGatewayMcpServer",
 	"UpdateMcpServerConfig",
 	"TestMcpServer",

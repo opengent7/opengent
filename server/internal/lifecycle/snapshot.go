@@ -484,11 +484,6 @@ func (c *Controller) snapshotFailed(ctx context.Context, op sqlc.Operation, inst
 	}
 	c.o.Logger.WarnContext(ctx, "snapshot failed", "instance_id", inst.ID, "operation_id", op.ID,
 		"snapshot_id", op.SnapshotID.String, "message", msg)
-	if op.SnapshotID.Valid {
-		if snap, err := c.loadSnapshot(ctx, op.TenantID, op.SnapshotID.String); err == nil && snap.Status != "available" {
-			c.cleanupSnapshotObjects(ctx, inst, snap)
-		}
-	}
 	if op.Type != OpSnapshot && op.Type != OpReclaim {
 		return c.fail(ctx, op, inst, ReasonSnapshotFailed, msg)
 	}
@@ -507,7 +502,7 @@ func (c *Controller) snapshotFailed(ctx context.Context, op sqlc.Operation, inst
 			return lerr
 		}
 		if op.SnapshotID.Valid {
-			if err := q.FailSnapshot(ctx, sqlc.FailSnapshotParams{TenantID: op.TenantID, ID: op.SnapshotID.String, Error: msg}); err != nil {
+			if _, err := q.FailSnapshotCAS(ctx, sqlc.FailSnapshotCASParams{TenantID: op.TenantID, ID: op.SnapshotID.String, Error: msg}); err != nil {
 				return err
 			}
 		}
@@ -565,7 +560,7 @@ func snapshotOutcome(ctx context.Context, q *sqlc.Queries, op sqlc.Operation) (s
 		return OpStatusSucceeded, "", "", nil
 	}
 	if snap.Status == "pending" || snap.Status == "uploading" {
-		if err := q.FailSnapshot(ctx, sqlc.FailSnapshotParams{TenantID: op.TenantID, ID: snap.ID, Error: "the snapshot did not complete"}); err != nil {
+		if _, err := q.FailSnapshotCAS(ctx, sqlc.FailSnapshotCASParams{TenantID: op.TenantID, ID: snap.ID, Error: "the snapshot did not complete"}); err != nil {
 			return "", "", "", err
 		}
 		snap.Error = "the snapshot did not complete"
@@ -1022,15 +1017,6 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 }
 
 var errSnapshotResult = errors.New("invalid snapshot result")
-
-func (c *Controller) cleanupSnapshotObjects(ctx context.Context, inst sqlc.AgentInstance, snap sqlc.Snapshot) {
-	if c.o.Snapshots == nil || snap.FormatVersion != snapshot.FormatV2 {
-		return
-	}
-	if err := DeleteUnregisteredSnapshotObjects(ctx, c.o.Snapshots, inst.TenantID, inst.ID, snap, nil); err != nil {
-		c.o.Logger.WarnContext(ctx, "clean up failed snapshot", "instance_id", inst.ID, "snapshot_id", snap.ID, "error", err)
-	}
-}
 
 func DeleteUnregisteredSnapshotObjects(ctx context.Context, st SnapshotStorage, tenantID, instanceID string, snap sqlc.Snapshot, registered map[string]bool) error {
 	prefix, err := packsPrefix(tenantID, instanceID)

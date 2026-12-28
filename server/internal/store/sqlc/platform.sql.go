@@ -24,7 +24,7 @@ func (q *Queries) GetPlatformProviderPolicy(ctx context.Context) ([]byte, error)
 }
 
 const getPlatformSettings = `-- name: GetPlatformSettings :one
-SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision FROM platform_settings WHERE id = 'default'
+SELECT id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision, multi_cloud_v1_rollout, quarantined_drivers, transition_ledger_installed_at FROM platform_settings WHERE id = 'default'
 `
 
 func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, error) {
@@ -55,6 +55,9 @@ func (q *Queries) GetPlatformSettings(ctx context.Context) (PlatformSetting, err
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
 		&i.SandboxDriversRevision,
+		&i.MultiCloudV1Rollout,
+		&i.QuarantinedDrivers,
+		&i.TransitionLedgerInstalledAt,
 	)
 	return i, err
 }
@@ -781,7 +784,7 @@ func (q *Queries) SetImageBuildServiceOn(ctx context.Context, on bool) (int64, e
 }
 
 const setImageBuildSettings = `-- name: SetImageBuildSettings :one
-UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision
+UPDATE platform_settings SET image_build = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision, multi_cloud_v1_rollout, quarantined_drivers, transition_ledger_installed_at
 `
 
 func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) (PlatformSetting, error) {
@@ -812,12 +815,15 @@ func (q *Queries) SetImageBuildSettings(ctx context.Context, imageBuild []byte) 
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
 		&i.SandboxDriversRevision,
+		&i.MultiCloudV1Rollout,
+		&i.QuarantinedDrivers,
+		&i.TransitionLedgerInstalledAt,
 	)
 	return i, err
 }
 
 const setInstanceLogSettings = `-- name: SetInstanceLogSettings :one
-UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision
+UPDATE platform_settings SET instance_logs = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision, multi_cloud_v1_rollout, quarantined_drivers, transition_ledger_installed_at
 `
 
 func (q *Queries) SetInstanceLogSettings(ctx context.Context, instanceLogs []byte) (PlatformSetting, error) {
@@ -848,12 +854,15 @@ func (q *Queries) SetInstanceLogSettings(ctx context.Context, instanceLogs []byt
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
 		&i.SandboxDriversRevision,
+		&i.MultiCloudV1Rollout,
+		&i.QuarantinedDrivers,
+		&i.TransitionLedgerInstalledAt,
 	)
 	return i, err
 }
 
 const setSecretEnvSettings = `-- name: SetSecretEnvSettings :one
-UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision
+UPDATE platform_settings SET secret_env = $1, updated_at = now() WHERE id = 'default' RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision, multi_cloud_v1_rollout, quarantined_drivers, transition_ledger_installed_at
 `
 
 func (q *Queries) SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (PlatformSetting, error) {
@@ -884,6 +893,9 @@ func (q *Queries) SetSecretEnvSettings(ctx context.Context, secretEnv []byte) (P
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
 		&i.SandboxDriversRevision,
+		&i.MultiCloudV1Rollout,
+		&i.QuarantinedDrivers,
+		&i.TransitionLedgerInstalledAt,
 	)
 	return i, err
 }
@@ -961,7 +973,7 @@ const updatePlatformSettings = `-- name: UpdatePlatformSettings :one
 UPDATE platform_settings
 SET branding = $1, default_locale = $2, default_timezone = $3, verification = coalesce($4::jsonb, verification), updated_at = now()
 WHERE id = 'default'
-RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision
+RETURNING id, branding, default_locale, default_timezone, created_at, updated_at, verification, image_build, relay, secret_env, image_build_service_on, sandbox_drivers, sandbox_instance, model_gateway, agent_packages, instance_logs, environment_id_rollout, environment_id_resync_seq, mcp_gateway_writes_frozen, runtime_registration, provider_policy, t3_policy, default_runtime_revision, sandbox_drivers_revision, multi_cloud_v1_rollout, quarantined_drivers, transition_ledger_installed_at
 `
 
 type UpdatePlatformSettingsParams struct {
@@ -1004,6 +1016,9 @@ func (q *Queries) UpdatePlatformSettings(ctx context.Context, arg UpdatePlatform
 		&i.T3Policy,
 		&i.DefaultRuntimeRevision,
 		&i.SandboxDriversRevision,
+		&i.MultiCloudV1Rollout,
+		&i.QuarantinedDrivers,
+		&i.TransitionLedgerInstalledAt,
 	)
 	return i, err
 }

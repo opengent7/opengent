@@ -343,6 +343,7 @@ func newMatrixFixture(t *testing.T) (*client, *matrixFixture) {
 
 	target := createTargetOfType(t, w.tenantA, "docker")
 	f.real["target"] = target
+	f.real["resource"] = ids.New(ids.Placement)
 	node, install := ids.New(ids.Node), ids.New(ids.SSHInstall)
 	f.real["node"], f.real["install"] = node, install
 	if err := db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {

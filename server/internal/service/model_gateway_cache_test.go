@@ -353,7 +353,8 @@ func (m *mockCredStore) QueryRow(ctx context.Context, query string, args ...any)
 		return genericSingleRow{vals: []any{
 			instID, "tnt_1", proj, "usr_1",
 			pgtype.Text{String: "tgt_1", Valid: true},
-			state, serial,
+			pgtype.Text{},
+			state, int32(0), serial, "",
 			m.callerRevoked, "active", "active", "active", "active", true, false,
 		}}
 

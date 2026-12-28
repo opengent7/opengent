@@ -1,0 +1,340 @@
+package operator
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"sync"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
+)
+
+type opCaptureSender struct {
+	mu   sync.Mutex
+	msgs []*tunnelv1.AgentMessage
+}
+
+func (s *opCaptureSender) Send(_ context.Context, msg *tunnelv1.AgentMessage) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.msgs = append(s.msgs, msg)
+	return nil
+}
+
+type fakeOpSealer struct {
+	identityMismatch bool
+	acquireCalls     int
+	verifyCalls      int
+	releaseCalls     int
+}
+
+func (f *fakeOpSealer) AcquireSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error) {
+	f.acquireCalls++
+	return SourceVolumeSealReport{VolumeTreeDigest: "sha256:k8s", ReadOnlySealed: true, SealedCRUID: "cr-uid-1"}, nil
+}
+
+func (f *fakeOpSealer) VerifyDigest(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error) {
+	f.verifyCalls++
+	return SourceVolumeSealReport{IdentityMismatch: f.identityMismatch, ErrorMessage: "CR UID changed"}, nil
+}
+
+func (f *fakeOpSealer) ReleaseSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) error {
+	f.releaseCalls++
+	return nil
+}
+
+func TestOperatorMigrationLeaseAndSealHandlers(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &Agent{logger: logger}
+	sender := &opCaptureSender{}
+	a.SetSender(sender)
+	a.SetMigrationHandlers(nil, &fakeOpSealer{identityMismatch: true})
+
+	ctx := context.Background()
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:          "kreq-1",
+				InstanceId:         "ins_k1",
+				MigrationId:        "mig_k1",
+				MigrationLeaseId:   "nml_k1",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+				MigrationFenceSeq:  2,
+			},
+		},
+	})
+	if len(sender.msgs) != 1 || !sender.msgs[0].GetSyncMigrationLeaseResult().GetOk() {
+		t.Fatalf("expected sync lease ok, got %+v", sender.msgs)
+	}
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+			ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+				RequestId:  "probe-1",
+				InstanceId: "ins_k1",
+			},
+		},
+	})
+	if len(sender.msgs) != 2 || !sender.msgs[1].GetProbeInstanceStorageSealResult().GetOk() {
+		t.Fatalf("expected probe ok, got %+v", sender.msgs)
+	}
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+			VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+				OperationId:        "opr_k1.1",
+				InstanceId:         "ins_k1",
+				MigrationId:        "mig_k1",
+				MigrationLeaseId:   "nml_k1",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+				MigrationFenceSeq:  2,
+				Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_VERIFY_DIGEST,
+			},
+		},
+	})
+	res := sender.msgs[2].GetResult()
+	if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
+		t.Fatalf("expected SOURCE_IDENTITY_MISMATCH, got %+v", res)
+	}
+}
+
+type failingMigrationLeaseWAL struct {
+	err error
+}
+
+func (f *failingMigrationLeaseWAL) Load(context.Context) (MigrationLeaseWALSnapshot, error) {
+	return MigrationLeaseWALSnapshot{}, nil
+}
+
+func (f *failingMigrationLeaseWAL) Save(context.Context, MigrationLeaseWALSnapshot) error {
+	return f.err
+}
+
+func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("file_wal_persists_revoked_fence_across_restart", func(t *testing.T) {
+		dir := t.TempDir()
+		s1 := NewMigrationLeaseStore()
+		if err := s1.LoadFromDir(dir); err != nil {
+			t.Fatalf("LoadFromDir: %v", err)
+		}
+		if err := s1.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_op1",
+			MigrationId:       "mig_op1",
+			MigrationLeaseId:  "nml_op1",
+			MigrationFenceSeq: 2,
+		}); err != nil {
+			t.Fatalf("Sync active: %v", err)
+		}
+		if err := s1.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_op1",
+			MigrationId:       "mig_op1",
+			MigrationLeaseId:  "nml_op1",
+			MigrationFenceSeq: 2,
+			Revoke:            true,
+		}); err != nil {
+			t.Fatalf("Sync revoke: %v", err)
+		}
+
+		s2 := NewMigrationLeaseStore()
+		if err := s2.LoadFromDir(dir); err != nil {
+			t.Fatalf("restart LoadFromDir: %v", err)
+		}
+		if _, ok := s2.Get("ins_op1", "nml_op1"); ok {
+			t.Fatal("revoked lease must remain absent after restart")
+		}
+		err := s2.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_op1",
+			MigrationId:       "mig_op1",
+			MigrationLeaseId:  "nml_op1",
+			MigrationFenceSeq: 2,
+		})
+		if err == nil || !strings.Contains(err.Error(), "STALE_MIGRATION_FENCE_SEQ") {
+			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ after restart for revoked fence 2, got %v", err)
+		}
+		if err := s2.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_op1",
+			MigrationId:       "mig_op1",
+			MigrationLeaseId:  "nml_op1",
+			MigrationFenceSeq: 3,
+		}); err != nil {
+			t.Fatalf("higher fence 3 after restart should succeed: %v", err)
+		}
+	})
+
+	t.Run("configmap_wal_persists_revoked_fence_across_restart", func(t *testing.T) {
+		scheme := runtime.NewScheme()
+		if err := corev1.AddToScheme(scheme); err != nil {
+			t.Fatal(err)
+		}
+		k8sCli := fake.NewClientBuilder().WithScheme(scheme).Build()
+
+		wal1 := NewConfigMapMigrationLeaseWALStore(k8sCli, k8sCli, "opengent-system", DefaultMigrationLeaseConfigMap).WithLeaderContext(ctx)
+		s1 := NewMigrationLeaseStore()
+		if err := s1.LoadFromStore(ctx, wal1); err != nil {
+			t.Fatalf("LoadFromStore: %v", err)
+		}
+		if err := s1.SyncContext(ctx, &tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_cm1",
+			MigrationId:       "mig_cm1",
+			MigrationLeaseId:  "nml_cm1",
+			MigrationFenceSeq: 4,
+			Revoke:            true,
+		}); err != nil {
+			t.Fatalf("SyncContext revoke: %v", err)
+		}
+
+		wal2 := NewConfigMapMigrationLeaseWALStore(k8sCli, k8sCli, "opengent-system", DefaultMigrationLeaseConfigMap).WithLeaderContext(ctx)
+		s2 := NewMigrationLeaseStore()
+		if err := s2.LoadFromStore(ctx, wal2); err != nil {
+			t.Fatalf("restart LoadFromStore: %v", err)
+		}
+		err := s2.SyncContext(ctx, &tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_cm1",
+			MigrationId:       "mig_cm1",
+			MigrationLeaseId:  "nml_cm1",
+			MigrationFenceSeq: 4,
+		})
+		if err == nil || !strings.Contains(err.Error(), "STALE_MIGRATION_FENCE_SEQ") {
+			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ from ConfigMap WAL after restart, got %v", err)
+		}
+	})
+
+	t.Run("wal_save_failure_does_not_mutate_memory", func(t *testing.T) {
+		s := NewMigrationLeaseStore()
+		walErr := errors.New("apiserver unavailable")
+		if err := s.LoadFromStore(ctx, &failingMigrationLeaseWAL{err: walErr}); err != nil {
+			t.Fatal(err)
+		}
+		err := s.SyncContext(ctx, &tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_fail",
+			MigrationId:       "mig_fail",
+			MigrationLeaseId:  "nml_fail",
+			MigrationFenceSeq: 1,
+		})
+		if !errors.Is(err, walErr) {
+			t.Fatalf("expected WAL save error, got %v", err)
+		}
+		if _, ok := s.Get("ins_fail", "nml_fail"); ok {
+			t.Fatal("failed WAL Save must not mutate in-memory leases")
+		}
+	})
+
+	t.Run("revoked_fence_blocks_seal_actions_after_restart", func(t *testing.T) {
+		dir := t.TempDir()
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		a1 := &Agent{logger: logger}
+		if err := a1.SetMigrationLeaseStore(ctx, NewFileMigrationLeaseWALStore(dir)); err != nil {
+			t.Fatal(err)
+		}
+		a1.SetSender(&opCaptureSender{})
+		a1.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:          "rev-7",
+					InstanceId:         "ins_rev",
+					MigrationId:        "mig_rev",
+					MigrationLeaseId:   "nml_rev",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  7,
+					Revoke:             true,
+				},
+			},
+		})
+
+		a2 := &Agent{logger: logger}
+		if err := a2.SetMigrationLeaseStore(ctx, NewFileMigrationLeaseWALStore(dir)); err != nil {
+			t.Fatal(err)
+		}
+		sender := &opCaptureSender{}
+		sealer := &fakeOpSealer{}
+		a2.SetSender(sender)
+		a2.SetMigrationHandlers(nil, sealer)
+		a2.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        "opr_rev.1",
+					InstanceId:         "ins_rev",
+					MigrationId:        "mig_rev",
+					MigrationLeaseId:   "nml_rev",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  7,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE,
+				},
+			},
+		})
+		if len(sender.msgs) != 1 || sender.msgs[0].GetResult().GetOk() || sender.msgs[0].GetResult().GetErrorCode() != "STALE_MIGRATION_FENCE_SEQ" {
+			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ rejection after restart, got %+v", sender.msgs)
+		}
+		if sealer.releaseCalls != 0 || sealer.acquireCalls != 0 || sealer.verifyCalls != 0 {
+			t.Fatalf("revoked fence must never invoke sealer, got acquire=%d verify=%d release=%d", sealer.acquireCalls, sealer.verifyCalls, sealer.releaseCalls)
+		}
+	})
+
+	t.Run("bound_identity_omitted_or_wrong_rejected_across_all_seal_actions", func(t *testing.T) {
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		a := &Agent{logger: logger}
+		sender := &opCaptureSender{}
+		sealer := &fakeOpSealer{}
+		a.SetSender(sender)
+		a.SetMigrationHandlers(nil, sealer)
+
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:              "bind-1",
+					InstanceId:             "ins_bind",
+					MigrationId:            "mig_bind",
+					MigrationLeaseId:       "nml_bind",
+					MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:      3,
+					ExpectedDataGeneration: 7,
+					ExpectedDataOwnerOpId:  "op-A",
+				},
+			},
+		})
+		for _, tc := range []struct {
+			gen    int32
+			owner  string
+			action tunnelv1.SourceSealAction
+		}{
+			{0, "", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_ACQUIRE},
+			{7, "", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_VERIFY_DIGEST},
+			{0, "op-A", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE},
+			{8, "op-A", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_ACQUIRE},
+			{7, "op-B", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE},
+		} {
+			before := len(sender.msgs)
+			a.HandleControl(ctx, &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+					VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+						OperationId:            "opr_bind.1",
+						InstanceId:             "ins_bind",
+						MigrationId:            "mig_bind",
+						MigrationLeaseId:       "nml_bind",
+						MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+						MigrationFenceSeq:      3,
+						ExpectedDataGeneration: tc.gen,
+						ExpectedDataOwnerOpId:  tc.owner,
+						Action:                 tc.action,
+					},
+				},
+			})
+			res := sender.msgs[before].GetResult()
+			if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
+				t.Fatalf("expected SOURCE_IDENTITY_MISMATCH for %+v, got %+v", tc, res)
+			}
+		}
+		if sealer.acquireCalls != 0 || sealer.verifyCalls != 0 || sealer.releaseCalls != 0 {
+			t.Fatalf("omitted/wrong identity must never invoke sealer, got acquire=%d verify=%d release=%d", sealer.acquireCalls, sealer.verifyCalls, sealer.releaseCalls)
+		}
+	})
+}

@@ -92,6 +92,9 @@ type Agent struct {
 	reconcileBudget time.Duration
 
 	ops                 *opTracker
+	migrationLeases     *MigrationLeaseStore
+	sealProber          StorageSealProber
+	volumeSealer        SourceVolumeSealer
 	pendingStopCursor   string
 	confirmedStopCursor string
 }
@@ -102,6 +105,9 @@ func (a *Agent) SetStateDir(dir string) {
 	}
 	if err := a.ops.loadFromDir(dir); err != nil {
 		a.logger.Warn("load node op state", "dir", dir, "error", err)
+	}
+	if err := a.ensureMigrationLeases().LoadFromDir(dir); err != nil {
+		a.logger.Warn("load migration lease WAL", "dir", dir, "error", err)
 	}
 }
 
@@ -358,6 +364,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		return
 	case *tunnelv1.ControlMessage_NodeSettings:
 		a.applyNodeSettings(m.NodeSettings)
+		return
+	case *tunnelv1.ControlMessage_SyncMigrationLease:
+		a.handleSyncMigrationLease(sessionCtx, m.SyncMigrationLease)
+		return
+	case *tunnelv1.ControlMessage_ProbeInstanceStorageSeal:
+		a.handleProbeInstanceStorageSeal(sessionCtx, m.ProbeInstanceStorageSeal)
+		return
+	case *tunnelv1.ControlMessage_VerifySourceVolumeSeal:
+		a.handleVerifySourceVolumeSeal(sessionCtx, m.VerifySourceVolumeSeal)
 		return
 	default:
 		a.logger.Warn("ignoring unknown control message", "type", typeName(msg))
@@ -924,6 +939,7 @@ func (a *Agent) NodeInfo() *tunnelv1.NodeInfo {
 	n := &tunnelv1.NodeInfo{
 		Hostname: host, AgentVersion: a.version, Os: runtime.GOOS, Arch: runtime.GOARCH,
 		FormFactor: DetectFormFactor(), Kvm: kvmAvailable(), DurableStopAck: true,
+		MigrationProtocolVersion: 1, LinuxMachineId: ReadLocalLinuxMachineID(),
 	}
 	n.DataProtection = a.supportsDataProtection()
 	n.InPlaceIdentityRepair = n.DataProtection && a.supportsIdentityRepair()
