@@ -14,6 +14,19 @@ SELECT pg_advisory_xact_lock(hashtext('auth_session_family:' || sqlc.arg('family
 -- 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 SELECT * FROM auth_sessions WHERE refresh_token_hash = $1 FOR UPDATE;
 
+-- name: LockAuthSessionFamilyByTokenHash :one
+-- 严格在任何 auth_sessions 行锁之前按 refresh_token_hash 查出 family_id 并获取事务级咨询锁，避免行锁先于咨询锁引发死锁或登出逃逸。
+SELECT family_id, pg_advisory_xact_lock(hashtext('auth_session_family:' || family_id::text))
+FROM auth_sessions
+WHERE refresh_token_hash = $1;
+
+-- name: GetAuthSessionWithUserByTokenHash :one
+-- 加 FOR UPDATE OF s，仅锁定 auth_sessions 行并同时联查 users，避免刷新路径额外往返。
+SELECT sqlc.embed(s), sqlc.embed(u)
+FROM auth_sessions s JOIN users u ON u.id = s.user_id
+WHERE s.refresh_token_hash = $1
+FOR UPDATE OF s;
+
 -- name: RevokeAuthSession :exec
 UPDATE auth_sessions SET revoked_at = $2, updated_at = now() WHERE id = $1 AND revoked_at IS NULL;
 
