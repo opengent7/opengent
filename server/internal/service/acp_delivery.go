@@ -77,7 +77,7 @@ type acpGatewayOnly struct {
 
 func (d *ACPDelivery) instanceAgents(ctx context.Context, inst sqlc.AgentInstance, providerTypes []string, gw *acpGatewayOnly) ([]adapter.ACPAgent, error) {
 	var out []adapter.ACPAgent
-	err := d.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+	err := d.store.WithScopeTx(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		current, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		hasPersisted := err == nil
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -97,7 +97,7 @@ func (d *ACPDelivery) instanceAgents(ctx context.Context, inst sqlc.AgentInstanc
 		prevResolved := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
 		nextResolved := maps.Clone(prevResolved)
 
-		candidates, err := tenantACPAgentsWithContext(ctx, q, inst.TenantID, rtCtx, prevResolved)
+		candidates, err := tenantACPAgentsWithContextTx(ctx, tx, q, inst.TenantID, rtCtx, prevResolved)
 		if err != nil || len(candidates) == 0 {
 			return err
 		}
@@ -183,13 +183,60 @@ func (c acpCandidate) delivery(features, providerTypes []string) (bool, string) 
 }
 
 func tenantACPAgentsWithContext(ctx context.Context, q *sqlc.Queries, tenantID string, rtCtx runtimeVersionContext, recorded map[string]string) ([]acpCandidate, error) {
-	catalog, err := loadAgentDeliveryCatalog(ctx, q, tenantID, []sqlc.RuntimeCliOverride{})
-	if err != nil {
+	return tenantACPAgentsWithContextTx(ctx, nil, q, tenantID, rtCtx, recorded)
+}
+
+func tenantACPAgentsWithContextTx(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID string, rtCtx runtimeVersionContext, recorded map[string]string) ([]acpCandidate, error) {
+	var (
+		agents    []sqlc.AgentDefinition
+		rows      []sqlc.TenantAgent
+		versions  []sqlc.AgentVersion
+		providers []sqlc.TenantProvider
+	)
+	if err := store.Batch(ctx, tx, q,
+		func(bq *sqlc.Queries) error {
+			got, err := bq.ListAgentDefinitions(ctx)
+			if err != nil {
+				return err
+			}
+			agents = got
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			got, err := bq.ListTenantAgents(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			got, err := bq.ListAllAgentVersions(ctx)
+			if err != nil {
+				return err
+			}
+			versions = got
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			got, err := bq.ListTenantProviders(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			providers = got
+			return nil
+		},
+	); err != nil {
 		return nil, err
 	}
-	providers, err := q.ListTenantProviders(ctx, tenantID)
-	if err != nil {
-		return nil, err
+	catalog := agentDeliveryCatalog{
+		agents:         agents,
+		versions:       versions,
+		byAgent:        make(map[string]sqlc.TenantAgent, len(rows)),
+		overrideBlocks: applyOverrideBlocks(agents, versions, []sqlc.RuntimeCliOverride{}),
+	}
+	for _, row := range rows {
+		catalog.byAgent[row.AgentID] = row
 	}
 	return catalog.resolveACPAgents(providers, rtCtx, recorded)
 }
