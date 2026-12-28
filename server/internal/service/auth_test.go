@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/ratelimit"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -27,6 +28,12 @@ type authTestStore struct {
 
 func (s authTestStore) WithTx(_ context.Context, fn func(*sqlc.Queries) error) error {
 	return fn(s.q)
+}
+
+func (s authTestStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+	return s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		return fn(q, nil)
+	})
 }
 
 func (s authTestStore) Queries() *sqlc.Queries {
@@ -49,6 +56,11 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 						*dest[0].(*string) = "ses_family_B"
 						return nil
 					}}
+				case strings.Contains(query, "-- name: LockAuthSessionFamilyByTokenHash "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "ses_family_B"
+						return nil
+					}}
 				case strings.Contains(query, "-- name: GetAuthSessionByTokenHash "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "ses_1"
@@ -56,6 +68,17 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 						*dest[2].(*string) = auth.HashToken(rt)
 						*dest[7].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true}
 						*dest[11].(*string) = "ses_family_B"
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetAuthSessionWithUserByTokenHash "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = "ses_1"
+						*dest[1].(*string) = "usr_B"
+						*dest[2].(*string) = auth.HashToken(rt)
+						*dest[7].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true}
+						*dest[11].(*string) = "ses_family_B"
+						*dest[12].(*string) = "usr_B"
+						*dest[16].(*string) = "active"
 						return nil
 					}}
 				}
@@ -115,12 +138,12 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 		db := mockQueryDB{
 			queryRow: func(query string, _ ...any) pgx.Row {
 				switch {
-				case strings.Contains(query, "-- name: GetAuthSessionFamilyByTokenHash "):
+				case strings.Contains(query, "-- name: LockAuthSessionFamilyByTokenHash "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "ses_family_B"
 						return nil
 					}}
-				case strings.Contains(query, "-- name: GetAuthSessionByTokenHash "):
+				case strings.Contains(query, "-- name: GetAuthSessionWithUserByTokenHash "):
 					return funcRow{scan: func(dest ...any) error {
 						*dest[0].(*string) = "ses_old"
 						*dest[1].(*string) = "usr_B"
@@ -128,6 +151,8 @@ func TestRefreshAndLogoutExpectedSIDMismatch(t *testing.T) {
 						*dest[7].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true}
 						*dest[8].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(-2 * time.Minute), Valid: true}
 						*dest[11].(*string) = "ses_family_B"
+						*dest[12].(*string) = "usr_B"
+						*dest[16].(*string) = "active"
 						return nil
 					}}
 				}
@@ -208,26 +233,22 @@ func TestRefreshRejectsLockedAccount(t *testing.T) {
 	db := mockQueryDB{
 		queryRow: func(query string, _ ...any) pgx.Row {
 			switch {
-			case strings.Contains(query, "-- name: GetAuthSessionFamilyByTokenHash "):
+			case strings.Contains(query, "-- name: LockAuthSessionFamilyByTokenHash "):
 				return funcRow{scan: func(dest ...any) error {
 					*dest[0].(*string) = "ses_family_1"
 					return nil
 				}}
-			case strings.Contains(query, "-- name: GetAuthSessionByTokenHash "):
+			case strings.Contains(query, "-- name: GetAuthSessionWithUserByTokenHash "):
 				return funcRow{scan: func(dest ...any) error {
 					*dest[0].(*string) = "ses_1"
 					*dest[1].(*string) = "usr_locked"
 					*dest[2].(*string) = auth.HashToken(rt)
 					*dest[7].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(time.Hour), Valid: true}
 					*dest[11].(*string) = "ses_family_1"
-					return nil
-				}}
-			case strings.Contains(query, "-- name: GetUser "):
-				return funcRow{scan: func(dest ...any) error {
-					*dest[0].(*string) = "usr_locked"
-					*dest[1].(*string) = "locked@example.com"
-					*dest[4].(*string) = "active"
-					*dest[15].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true}
+					*dest[12].(*string) = "usr_locked"
+					*dest[13].(*string) = "locked@example.com"
+					*dest[16].(*string) = "active"
+					*dest[27].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true}
 					return nil
 				}}
 			default:

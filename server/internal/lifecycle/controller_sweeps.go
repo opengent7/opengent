@@ -150,14 +150,15 @@ func (c *Controller) sweepStuckDeleting(ctx context.Context, now time.Time) erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
+		listParams := sqlc.ListStuckDeletingInstancesParams{
+			AfterStateChangedAt: afterStateChangedAt,
+			AfterID:             afterID,
+			MaxRows:             int32(stuckDeletingBatch), //nolint:gosec // bounded small batch size
+		}
 		var candidates []sqlc.AgentInstance
-		if err := c.o.Store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+		if err := withScopeReadBatch(ctx, c.o.Store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 			var err error
-			candidates, err = q.ListStuckDeletingInstances(ctx, sqlc.ListStuckDeletingInstancesParams{
-				AfterStateChangedAt: afterStateChangedAt,
-				AfterID:             afterID,
-				MaxRows:             int32(stuckDeletingBatch), //nolint:gosec // bounded small batch size
-			})
+			candidates, err = q.ListStuckDeletingInstances(ctx, listParams)
 			return err
 		}); err != nil {
 			return fmt.Errorf("list stuck deleting instances: %w", err)

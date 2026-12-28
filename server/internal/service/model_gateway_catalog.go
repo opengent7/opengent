@@ -80,32 +80,46 @@ func (s *ModelGatewayService) ListCatalogEntries(ctx context.Context, providerID
 	if err != nil {
 		return nil, err
 	}
-	var out Page[CatalogEntryView]
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
+	limit := pageLimit(size)
+	var (
+		out  Page[CatalogEntryView]
+		rows []sqlc.ModelCatalogEntry
+	)
+	err = s.manageReadBatch(ctx,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			_, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
 			return err
-		}
-		rows, err := q.ListModelCatalogEntries(ctx, sqlc.ListModelCatalogEntriesParams{
-			TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: pageLimit(size),
-		})
-		if err != nil {
-			return err
-		}
-		out = buildPage(rows, size,
-			func(r sqlc.ModelCatalogEntry) (time.Time, string) { return r.CreatedAt.Time, r.ID },
-			newCatalogEntryView,
-		)
-		return nil
-	})
-	return &out, err
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListModelCatalogEntries(ctx, sqlc.ListModelCatalogEntriesParams{
+				TenantID: tenantID, ProviderID: providerID, AfterCreatedAt: at, AfterID: after, PageLimit: limit,
+			})
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+	)
+	if err != nil {
+		return &out, err
+	}
+	out = buildPage(rows, size,
+		func(r sqlc.ModelCatalogEntry) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+		newCatalogEntryView,
+	)
+	return &out, nil
 }
 
 func (s *ModelGatewayService) GetCatalogEntry(ctx context.Context, providerID, id string) (CatalogEntryView, error) {
 	var out sqlc.ModelCatalogEntry
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		var err error
-		out, err = loadCatalogEntry(ctx, q, tenantID, providerID, id)
-		return err
+	err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := loadCatalogEntry(ctx, q, tenantID, providerID, id)
+		if err != nil {
+			return err
+		}
+		out = got
+		return nil
 	})
 	if err != nil {
 		return CatalogEntryView{}, err

@@ -40,6 +40,7 @@ type Querier interface {
 	AllocateInstanceT3MigrationConfigSeq(ctx context.Context, arg AllocateInstanceT3MigrationConfigSeqParams) (AgentInstance, error)
 	// 在当前事务内显式放行把 gateway_v1 远程 MCP 配置切回直连模式（配合数据库触发器防御旧版副本静默覆盖，D-126）。
 	AllowMcpGatewayDowngrade(ctx context.Context) error
+	AppendImageBuildLogChunk(ctx context.Context, arg AppendImageBuildLogChunkParams) (bool, error)
 	// 灰度待生效版本在启动前兑现时保留 last_runtime_rollout_id 与 runtime_version_mutation_seq，供灰度进度核对实际生效版本及归因。
 	ApplyRolloutInstanceRuntimeImage(ctx context.Context, arg ApplyRolloutInstanceRuntimeImageParams) (AgentInstance, error)
 	// 同摘要加锁校验后仅补齐未知值，按读取时的代次提交证据。
@@ -291,6 +292,7 @@ type Querier interface {
 	CreateSnapshotPack(ctx context.Context, arg CreateSnapshotPackParams) error
 	// 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；零行表示 pack 不可引用。
 	CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotPackRefParams) (int64, error)
+	CreateSnapshotPacksBatch(ctx context.Context, arg CreateSnapshotPacksBatchParams) error
 	CreateSnapshotRestoreGrant(ctx context.Context, arg CreateSnapshotRestoreGrantParams) (SnapshotRestoreGrant, error)
 	CreateSubagent(ctx context.Context, arg CreateSubagentParams) (Subagent, error)
 	CreateSubscriptionGatewayAccount(ctx context.Context, arg CreateSubscriptionGatewayAccountParams) (ModelGatewayAccount, error)
@@ -441,7 +443,9 @@ type Querier interface {
 	FinishModelGatewayOperation(ctx context.Context, arg FinishModelGatewayOperationParams) (ModelGatewayOperation, error)
 	FinishOperation(ctx context.Context, arg FinishOperationParams) (Operation, error)
 	FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error
+	GetActiveApiTokenByID(ctx context.Context, arg GetActiveApiTokenByIDParams) (GetActiveApiTokenByIDRow, error)
 	GetActiveApiTokenUser(ctx context.Context, arg GetActiveApiTokenUserParams) (GetActiveApiTokenUserRow, error)
+	GetActiveApiTokenUserWithTenantByID(ctx context.Context, arg GetActiveApiTokenUserWithTenantByIDParams) (GetActiveApiTokenUserWithTenantByIDRow, error)
 	GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetActiveModelGatewayOperation(ctx context.Context, arg GetActiveModelGatewayOperationParams) (ModelGatewayOperation, error)
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
@@ -452,6 +456,7 @@ type Querier interface {
 	// scope: identity Gateway/HTTP 凭据校验按实例读取当前活跃 placement ID。
 	GetActiveSandboxPlacementForInstance(ctx context.Context, instanceID string) (GetActiveSandboxPlacementForInstanceRow, error)
 	GetActiveSessionUser(ctx context.Context, arg GetActiveSessionUserParams) (User, error)
+	GetActiveSessionUserWithExpiry(ctx context.Context, arg GetActiveSessionUserWithExpiryParams) (GetActiveSessionUserWithExpiryRow, error)
 	GetAgentArtifactHold(ctx context.Context, sha256 string) (AgentArtifactHold, error)
 	GetAgentDefinition(ctx context.Context, id string) (AgentDefinition, error)
 	GetAgentDefinitionForUpdate(ctx context.Context, id string) (AgentDefinition, error)
@@ -467,6 +472,8 @@ type Querier interface {
 	// 加 FOR UPDATE，使同一令牌的并发刷新串行化。
 	GetAuthSessionByTokenHash(ctx context.Context, refreshTokenHash string) (AuthSession, error)
 	GetAuthSessionFamilyByTokenHash(ctx context.Context, refreshTokenHash string) (string, error)
+	// 加 FOR UPDATE OF s，仅锁定 auth_sessions 行并同时联查 users，避免刷新路径额外往返。
+	GetAuthSessionWithUserByTokenHash(ctx context.Context, refreshTokenHash string) (GetAuthSessionWithUserByTokenHashRow, error)
 	GetAutoJoinTenantDomain(ctx context.Context, arg GetAutoJoinTenantDomainParams) (TenantDomain, error)
 	GetBlockedRuntimeNoticeTime(ctx context.Context, arg GetBlockedRuntimeNoticeTimeParams) (pgtype.Timestamptz, error)
 	// scope: public 品牌资源按 ID 公开读取（登录页等未登录页面使用）。
@@ -498,6 +505,7 @@ type Querier interface {
 	GetEvalRun(ctx context.Context, arg GetEvalRunParams) (EvalRun, error)
 	GetEvalSuite(ctx context.Context, arg GetEvalSuiteParams) (EvalSuite, error)
 	GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (EvalTrial, error)
+	GetEvalTrialWithInstanceState(ctx context.Context, arg GetEvalTrialWithInstanceStateParams) (GetEvalTrialWithInstanceStateRow, error)
 	GetExecutionTargetWithSandboxConfig(ctx context.Context, arg GetExecutionTargetWithSandboxConfigParams) (GetExecutionTargetWithSandboxConfigRow, error)
 	GetHTTPIdempotency(ctx context.Context, arg GetHTTPIdempotencyParams) (HttpIdempotencyRecord, error)
 	GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error)
@@ -506,6 +514,7 @@ type Querier interface {
 	GetInstanceAccessRow(ctx context.Context, arg GetInstanceAccessRowParams) (GetInstanceAccessRowRow, error)
 	GetInstanceAnyState(ctx context.Context, arg GetInstanceAnyStateParams) (AgentInstance, error)
 	GetInstanceByOperation(ctx context.Context, arg GetInstanceByOperationParams) (AgentInstance, error)
+	GetInstanceCapabilityOverride(ctx context.Context, arg GetInstanceCapabilityOverrideParams) (InstanceCapability, error)
 	GetInstanceClass(ctx context.Context, arg GetInstanceClassParams) (InstanceClass, error)
 	GetInstanceClassByKey(ctx context.Context, arg GetInstanceClassByKeyParams) (InstanceClass, error)
 	// scope: identity 凭据代换与模型网关按实例证书中的实例 ID 校验访问条件。
@@ -555,6 +564,7 @@ type Querier interface {
 	GetMembershipQuota(ctx context.Context, arg GetMembershipQuotaParams) ([]byte, error)
 	GetModelCatalogEntry(ctx context.Context, arg GetModelCatalogEntryParams) (ModelCatalogEntry, error)
 	GetModelContinuationBinding(ctx context.Context, arg GetModelContinuationBindingParams) (GetModelContinuationBindingRow, error)
+	GetModelContinuationWithGroupAndRevision(ctx context.Context, arg GetModelContinuationWithGroupAndRevisionParams) (GetModelContinuationWithGroupAndRevisionRow, error)
 	GetModelGatewayAccount(ctx context.Context, arg GetModelGatewayAccountParams) (GetModelGatewayAccountRow, error)
 	GetModelGatewayAccountByID(ctx context.Context, arg GetModelGatewayAccountByIDParams) (GetModelGatewayAccountByIDRow, error)
 	GetModelGatewayAccountCredential(ctx context.Context, arg GetModelGatewayAccountCredentialParams) (GetModelGatewayAccountCredentialRow, error)
@@ -833,6 +843,7 @@ type Querier interface {
 	// scope: platform Runtime 发布后扫描开启自动重建的已发布镜像。
 	// 不排除 deprecated 镜像：弃用镜像仍可能被已有实例使用，需要继续重建。
 	ListAutoRebuildImages(ctx context.Context) ([]CustomImage, error)
+	ListAvailableScheduledSnapshotIDs(ctx context.Context, arg ListAvailableScheduledSnapshotIDsParams) ([]string, error)
 	ListBackendCostAttempts(ctx context.Context, arg ListBackendCostAttemptsParams) ([]ListBackendCostAttemptsRow, error)
 	// scope: platform Runtime 拉黑处理任务在平台作用域扫描受影响实例。
 	ListBlockedRuntimeInstances(ctx context.Context, arg ListBlockedRuntimeInstancesParams) ([]AgentInstance, error)
@@ -844,6 +855,7 @@ type Querier interface {
 	// scope: platform 批量判定候选实例当前待生效版本是否归属于已取消灰度。
 	ListCancelledRolloutPendingInstances(ctx context.Context, arg ListCancelledRolloutPendingInstancesParams) ([]string, error)
 	ListCapabilityAssignments(ctx context.Context, arg ListCapabilityAssignmentsParams) ([]CapabilityAssignment, error)
+	ListCapabilityAssignmentsForCapability(ctx context.Context, arg ListCapabilityAssignmentsForCapabilityParams) ([]CapabilityAssignment, error)
 	ListCapabilityAssignmentsForProjects(ctx context.Context, arg ListCapabilityAssignmentsForProjectsParams) ([]CapabilityAssignment, error)
 	// scope: platform 周期对账在显式平台作用域扫描运行实例（租户变更调用时传入非空 tenant_id），覆盖节点型与无节点沙箱实例。
 	ListCapabilitySyncInstances(ctx context.Context, tenantID pgtype.Text) ([]ListCapabilitySyncInstancesRow, error)
@@ -856,6 +868,8 @@ type Querier interface {
 	ListDesktopChannelPolicies(ctx context.Context) ([]DesktopChannelPolicy, error)
 	ListDesktopReleases(ctx context.Context, arg ListDesktopReleasesParams) ([]DesktopRelease, error)
 	ListDirectModelProviderIDs(ctx context.Context, tenantID string) ([]string, error)
+	// scope: platform 跨租户发现超时未结束的 dispatching 尝试所属租户，避免对空闲租户逐个开事务。
+	ListDispatchingLLMAttemptTenantsBefore(ctx context.Context, before pgtype.Timestamptz) ([]string, error)
 	// scope: platform 跨租户只读预筛不再满足授权条件的活跃授权（严格保守：任何缺失/空值均返回，写入前仍在租户作用域锁行复核）。
 	ListDisqualifiedActiveBreakGlassGrants(ctx context.Context, arg ListDisqualifiedActiveBreakGlassGrantsParams) ([]ListDisqualifiedActiveBreakGlassGrantsRow, error)
 	// scope: platform 周期任务扫描到期的外部模型后端成本同步连接。
@@ -886,6 +900,7 @@ type Querier interface {
 	ListEnabledCatalogEntriesForAutoGroups(ctx context.Context, tenantID string) ([]ListEnabledCatalogEntriesForAutoGroupsRow, error)
 	ListEnabledModelGatewayPolicies(ctx context.Context, tenantID string) ([]ModelGatewayPolicy, error)
 	ListEnabledTenantOTLPExporters(ctx context.Context, tenantID string) ([]TenantOtlpExporter, error)
+	ListEnabledTenantOTLPExportersByTenants(ctx context.Context, dollar_1 []string) ([]ListEnabledTenantOTLPExportersByTenantsRow, error)
 	// scope: platform 后台补采按 (tenant_id, id) 游标分批扫描全部租户中仍待确认环境 ID 的运行实例。
 	ListEnvironmentConfirmingInstances(ctx context.Context, arg ListEnvironmentConfirmingInstancesParams) ([]ListEnvironmentConfirmingInstancesRow, error)
 	ListEphemeralLeasesByInstances(ctx context.Context, arg ListEphemeralLeasesByInstancesParams) ([]ListEphemeralLeasesByInstancesRow, error)
@@ -897,6 +912,7 @@ type Querier interface {
 	ListEvalTrialPayloadsByTrial(ctx context.Context, arg ListEvalTrialPayloadsByTrialParams) ([]EvalTrialPayload, error)
 	ListEvalTrialsByIDs(ctx context.Context, arg ListEvalTrialsByIDsParams) ([]ListEvalTrialsByIDsRow, error)
 	ListEvalTrialsByRun(ctx context.Context, arg ListEvalTrialsByRunParams) ([]EvalTrial, error)
+	ListEvalTrialsWithInstanceStateByRun(ctx context.Context, arg ListEvalTrialsWithInstanceStateByRunParams) ([]ListEvalTrialsWithInstanceStateByRunRow, error)
 	ListExcessScheduledSnapshots(ctx context.Context, arg ListExcessScheduledSnapshotsParams) ([]Snapshot, error)
 	ListExistingModelGatewayProviderIDs(ctx context.Context, arg ListExistingModelGatewayProviderIDsParams) ([]string, error)
 	ListExistingModelRouteGroupIDs(ctx context.Context, arg ListExistingModelRouteGroupIDsParams) ([]string, error)
@@ -914,8 +930,12 @@ type Querier interface {
 	ListInstanceCapabilityOverrides(ctx context.Context, arg ListInstanceCapabilityOverridesParams) ([]InstanceCapability, error)
 	ListInstanceClasses(ctx context.Context, tenantID string) ([]InstanceClass, error)
 	ListInstanceClassesForProject(ctx context.Context, arg ListInstanceClassesForProjectParams) ([]InstanceClass, error)
+	// scope: identity 凭据代换与模型网关按实例证书中的实例 ID 批量校验访问条件。
+	// 每次轮询实时校验租户、项目与成员状态，成员停用或项目归档立即生效（不等实例停止）。
+	ListInstanceCredentialIdentitiesByIDs(ctx context.Context, dollar_1 []string) ([]ListInstanceCredentialIdentitiesByIDsRow, error)
 	ListInstanceEventsAfter(ctx context.Context, arg ListInstanceEventsAfterParams) ([]InstanceEvent, error)
 	ListInstanceEventsPage(ctx context.Context, arg ListInstanceEventsPageParams) ([]InstanceEvent, error)
+	ListInstanceLifecyclePolicyLayersByInstanceID(ctx context.Context, arg ListInstanceLifecyclePolicyLayersByInstanceIDParams) ([]LifecyclePolicy, error)
 	ListInstanceMCPCapabilityOverrides(ctx context.Context, arg ListInstanceMCPCapabilityOverridesParams) ([]InstanceCapability, error)
 	ListInstanceMCPCapabilityOverridesByInstances(ctx context.Context, arg ListInstanceMCPCapabilityOverridesByInstancesParams) ([]InstanceCapability, error)
 	ListInstanceModelRoutes(ctx context.Context, tenantID string) ([]ListInstanceModelRoutesRow, error)
@@ -925,6 +945,8 @@ type Querier interface {
 	ListInstanceSecretBindings(ctx context.Context, arg ListInstanceSecretBindingsParams) ([]Secret, error)
 	ListInstanceSnapshotPacks(ctx context.Context, arg ListInstanceSnapshotPacksParams) ([]SnapshotPack, error)
 	ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanceSnapshotsPageParams) ([]Snapshot, error)
+	// scope: identity 批量校验已连接实例隧道的当前状态、证书序列号与拓扑绑定。
+	ListInstanceTunnelIdentitiesByIDs(ctx context.Context, ids []string) ([]ListInstanceTunnelIdentitiesByIDsRow, error)
 	ListInstanceUsage(ctx context.Context, arg ListInstanceUsageParams) ([]UsageRecord, error)
 	// scope: platform 批量加载指定 (tenant_id, instance_id) 对的实例（含已清除状态）。
 	ListInstancesAnyStateByTenantAndIDs(ctx context.Context, arg ListInstancesAnyStateByTenantAndIDsParams) ([]AgentInstance, error)
@@ -992,6 +1014,8 @@ type Querier interface {
 	ListModelRouteRevisionsByIDs(ctx context.Context, arg ListModelRouteRevisionsByIDsParams) ([]ModelRouteRevision, error)
 	ListModelUsagePeriods(ctx context.Context, arg ListModelUsagePeriodsParams) ([]pgtype.Timestamptz, error)
 	ListModelUsageRollupMarks(ctx context.Context, arg ListModelUsageRollupMarksParams) ([]pgtype.Timestamptz, error)
+	// scope: platform 跨租户发现需要小时汇总或清理窗口外标记的 (tenant_id, period_start) 工作项，避免对空闲租户逐个开事务。
+	ListModelUsageRollupWorkPlatform(ctx context.Context, arg ListModelUsageRollupWorkPlatformParams) ([]ListModelUsageRollupWorkPlatformRow, error)
 	ListModelUsageTenants(ctx context.Context) ([]string, error)
 	ListModelVirtualKeys(ctx context.Context, arg ListModelVirtualKeysParams) ([]ListModelVirtualKeysRow, error)
 	ListMyProjectRoles(ctx context.Context, arg ListMyProjectRolesParams) ([]ListMyProjectRolesRow, error)
@@ -1000,8 +1024,12 @@ type Querier interface {
 	ListNodeEgressInstances(ctx context.Context, arg ListNodeEgressInstancesParams) ([]ListNodeEgressInstancesRow, error)
 	// 调用方先用 GetNodeByID 解析租户，再在租户作用域事务中执行本查询。
 	ListNodeRecoveryInstances(ctx context.Context, arg ListNodeRecoveryInstancesParams) ([]AgentInstance, error)
+	// scope: platform 节点对账后统一列出本节点上存在到期可恢复实例的租户（资源池节点覆盖多租户，租户专属节点限定本租户）。
+	ListNodeRecoveryTenants(ctx context.Context, arg ListNodeRecoveryTenantsParams) ([]string, error)
 	// scope: platform 节点设置同步任务扫描在线节点。
 	ListNodeSettingsNodes(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListNodeSettingsNodesRow, error)
+	// scope: platform 出站策略同步任务按节点批次列出承载的实例。
+	ListNodesEgressInstances(ctx context.Context, arg ListNodesEgressInstancesParams) ([]ListNodesEgressInstancesRow, error)
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	ListNotificationsPage(ctx context.Context, arg ListNotificationsPageParams) ([]Notification, error)
 	// scope: platform 后台巡检扫描需要继续推进的未终结跨目标迁移。
@@ -1129,6 +1157,7 @@ type Querier interface {
 	ListTargetSandboxConfigsByTargets(ctx context.Context, arg ListTargetSandboxConfigsByTargetsParams) ([]TargetSandboxConfig, error)
 	ListTargetSandboxCredentialVersions(ctx context.Context, arg ListTargetSandboxCredentialVersionsParams) ([]TargetSandboxCredentialVersion, error)
 	ListTargetSandboxInstances(ctx context.Context, arg ListTargetSandboxInstancesParams) ([]AgentInstance, error)
+	ListTargetSandboxReadinessByTargets(ctx context.Context, arg ListTargetSandboxReadinessByTargetsParams) ([]ListTargetSandboxReadinessByTargetsRow, error)
 	ListTargetTypesByIDs(ctx context.Context, arg ListTargetTypesByIDsParams) ([]ListTargetTypesByIDsRow, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
 	ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error)
@@ -1189,6 +1218,8 @@ type Querier interface {
 	LockAgentPackageSettings(ctx context.Context) ([]byte, error)
 	// 严格在任何 auth_sessions 行锁之前按 family_id 获取事务级咨询锁，串行化同一会话族的并发 Refresh 与 Bearer/Cookie Logout，避免死锁或登出逃逸。
 	LockAuthSessionFamily(ctx context.Context, familyID string) error
+	// 严格在任何 auth_sessions 行锁之前按 refresh_token_hash 查出 family_id 并获取事务级咨询锁，避免行锁先于咨询锁引发死锁或登出逃逸。
+	LockAuthSessionFamilyByTokenHash(ctx context.Context, refreshTokenHash string) (LockAuthSessionFamilyByTokenHashRow, error)
 	// 发布时只串行化镜像更新，允许已锁构建的实例通过镜像外键检查。
 	LockCustomImageForPublish(ctx context.Context, arg LockCustomImageForPublishParams) error
 	LockEgressRequest(ctx context.Context, arg LockEgressRequestParams) (EgressRuleRequest, error)
@@ -1478,6 +1509,8 @@ type Querier interface {
 	QueueImageBuild(ctx context.Context, arg QueueImageBuildParams) (CustomImageBuild, error)
 	ReconcileAbandonedEvalTrial(ctx context.Context, arg ReconcileAbandonedEvalTrialParams) (int64, error)
 	ReconcileInstancePlacementTransitionCAS(ctx context.Context, arg ReconcileInstancePlacementTransitionCASParams) (int64, error)
+	// scope: platform 节点对账时合并节点校验、批量状态更新与未上报实例 missing 标记为单条原子 SQL（支持资源池与租户专属节点）。
+	ReconcileNodeInstances(ctx context.Context, arg ReconcileNodeInstancesParams) (ReconcileNodeInstancesRow, error)
 	RecordBlockedRuntimeNotice(ctx context.Context, arg RecordBlockedRuntimeNoticeParams) (int64, error)
 	RecordEphemeralLeaseVerifiedAttempt(ctx context.Context, arg RecordEphemeralLeaseVerifiedAttemptParams) (int64, error)
 	RecordImageBuildLogBytes(ctx context.Context, arg RecordImageBuildLogBytesParams) error
@@ -1500,6 +1533,8 @@ type Querier interface {
 	RecordModelGatewayManagementProbe(ctx context.Context, arg RecordModelGatewayManagementProbeParams) (int64, error)
 	RecordModelGatewayProviderSync(ctx context.Context, arg RecordModelGatewayProviderSyncParams) (ModelGatewayProvider, error)
 	RecordModelProviderTest(ctx context.Context, arg RecordModelProviderTestParams) (int64, error)
+	// scope: platform 节点上报单个实例状态时合并节点存在性校验与归属更新为单条原子 SQL（支持资源池与租户专属节点）。
+	RecordNodeInstanceActualState(ctx context.Context, arg RecordNodeInstanceActualStateParams) (bool, error)
 	// scope: identity 节点凭隧道身份按操作 ID 与命令序号写回放置在自身上的操作结果。
 	// 按 o.attempts 严格匹配当前等待阶段，且仅在 node_result = '' 时一次性落库，防止重放覆写已确认回执。
 	RecordOperationNodeResult(ctx context.Context, arg RecordOperationNodeResultParams) (int64, error)
@@ -1544,6 +1579,9 @@ type Querier interface {
 	ResetIdleClock(ctx context.Context, arg ResetIdleClockParams) error
 	// scope: platform 发布命令 complete：所有实例重置为待确认并更换运行标识，旧版本写下的确认结果因此作废。
 	ResetInstanceEnvironmentRuns(ctx context.Context, runID pgtype.Text) (int64, error)
+	// Server-side mTLS instance -> ephemeral lease + runtime_verification replay session or agent_eval trial/approval/capture lookup in 1 RTT (D-144 M3/M4).
+	// Deliberately does NOT filter l.state or l.expires_at so expired/deleting/purged/cleanup_required leases still return a row and are never cached as durable.
+	ResolveEphemeralLeaseBinding(ctx context.Context, arg ResolveEphemeralLeaseBindingParams) (ResolveEphemeralLeaseBindingRow, error)
 	// Server-side mTLS instance -> ephemeral lease -> eval trial + live #31 approval + Arm route/model pinning + suite capture lookup (D-144 M3/M4).
 	ResolveEvalTrialGatewayBinding(ctx context.Context, arg ResolveEvalTrialGatewayBindingParams) (ResolveEvalTrialGatewayBindingRow, error)
 	ResolveLLMUsageRequestID(ctx context.Context, arg ResolveLLMUsageRequestIDParams) (string, error)
@@ -1774,7 +1812,7 @@ type Querier interface {
 	// 调用方已由认证节点 ID 解析租户，并持有心跳更新取得的节点行锁。
 	UpdateNodeFirewallHealth(ctx context.Context, arg UpdateNodeFirewallHealthParams) error
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
-	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (int64, error)
+	UpdateNodeHeartbeat(ctx context.Context, arg UpdateNodeHeartbeatParams) (UpdateNodeHeartbeatRow, error)
 	// scope: identity 节点隧道按节点证书中的节点 ID 定位。
 	// 仅当携带的 session_connected_at 匹配当前在线连接的 connected_at 时才更新 durable_stop_ack，
 	// 防止旧连接迟到的 NodeInfo 覆写新连接（例如 N-1 旧节点重连）已清除的能力位（D-126）。
@@ -1822,6 +1860,7 @@ type Querier interface {
 	UpsertCapabilityProbeBucket(ctx context.Context, arg UpsertCapabilityProbeBucketParams) error
 	UpsertInstanceCapability(ctx context.Context, arg UpsertInstanceCapabilityParams) error
 	UpsertLLMBackendCost(ctx context.Context, arg UpsertLLMBackendCostParams) error
+	UpsertLLMBackendCostsBatch(ctx context.Context, arg UpsertLLMBackendCostsBatchParams) error
 	UpsertLLMRequestPayload(ctx context.Context, arg UpsertLLMRequestPayloadParams) error
 	UpsertLifecyclePolicy(ctx context.Context, arg UpsertLifecyclePolicyParams) (LifecyclePolicy, error)
 	UpsertMCPOAuthToken(ctx context.Context, arg UpsertMCPOAuthTokenParams) (McpOauthToken, error)

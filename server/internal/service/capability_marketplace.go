@@ -112,62 +112,111 @@ func (s *CapabilityService) ListMarketplace(ctx context.Context, in ListMarketpl
 		}
 	}
 
-	var tenantID string
-	installed := map[string]string{}
-	if err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		tenantID = a.tenantID
-		if in.ProjectID != "" {
-			if err := projectVisible(ctx, q, a.tenantID, in.ProjectID, a.p); err != nil {
-				return err
-			}
-		}
-		projectModes, err := loadMemberProjectModes(ctx, q, a, in.ProjectID)
-		if err != nil {
-			return err
-		}
-		if kind == "" || kind == magpiemarket.KindMCP {
-			rows, err := q.ListMcpServers(ctx, a.tenantID)
-			if err != nil {
-				return err
-			}
-			for _, r := range rows {
-				if !a.capabilityVisible(mcpEntry(r), r.ID, in.ProjectID, projectModes) {
-					continue
-				}
-				if in.ProjectID == "" || r.Scope == "tenant" || r.ProjectID == in.ProjectID {
-					installed[magpiemarket.KindMCP+":"+r.Name] = r.ID
-				}
-			}
-		}
-		if kind == "" || kind == magpiemarket.KindSkill {
-			rows, err := q.ListSkills(ctx, a.tenantID)
-			if err != nil {
-				return err
-			}
-			for _, r := range rows {
-				if !a.capabilityVisible(skillEntry(r), r.ID, in.ProjectID, projectModes) {
-					continue
-				}
-				if in.ProjectID == "" || r.Scope == "tenant" || r.ProjectID == in.ProjectID {
-					installed[magpiemarket.KindSkill+":"+r.Name] = r.ID
-				}
-			}
-		}
-		if kind == "" || kind == magpiemarket.KindPlugin {
-			rows, err := q.ListAgentPlugins(ctx, a.tenantID)
-			if err != nil {
-				return err
-			}
-			for _, r := range rows {
-				if !a.capabilityVisible(pluginEntry(r), r.ID, in.ProjectID, projectModes) {
-					continue
-				}
-				installed[magpiemarket.KindPlugin+":"+r.Name] = r.ID
-			}
-		}
-		return nil
-	}); err != nil {
+	a, readScope, err := capabilityReadAccess(ctx)
+	if err != nil {
 		return MarketplaceListView{}, fmt.Errorf("list capability marketplace: %w", err)
+	}
+
+	var (
+		assignRows []sqlc.CapabilityAssignment
+		mcpRows    []sqlc.McpServer
+		skillRows  []sqlc.Skill
+		pluginRows []sqlc.AgentPlugin
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 7)
+	steps = appendCapabilityReadAuthSteps(ctx, steps, &a, in.ProjectID)
+	if !a.tenantAdmin && in.ProjectID != "" {
+		projectIDs := []string{in.ProjectID}
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListCapabilityAssignmentsForProjects(ctx, sqlc.ListCapabilityAssignmentsForProjectsParams{
+				TenantID: a.tenantID, ProjectIds: projectIDs,
+			})
+			if err != nil {
+				return err
+			}
+			assignRows = r
+			return nil
+		})
+	}
+	if kind == "" || kind == magpiemarket.KindMCP {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListMcpServers(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
+			mcpRows = r
+			return nil
+		})
+	}
+	if kind == "" || kind == magpiemarket.KindSkill {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListSkills(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
+			skillRows = r
+			return nil
+		})
+	}
+	if kind == "" || kind == magpiemarket.KindPlugin {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListAgentPlugins(ctx, a.tenantID)
+			if err != nil {
+				return err
+			}
+			pluginRows = r
+			return nil
+		})
+	}
+	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
+		return MarketplaceListView{}, fmt.Errorf("list capability marketplace: %w", err)
+	}
+
+	projectModes := newEmptyCapProjectModes()
+	if !a.tenantAdmin {
+		if in.ProjectID != "" {
+			projectModes = buildProjectModes(assignRows, []string{in.ProjectID})
+		} else if memberProjects := sortedRoleProjectIDs(a.roles); len(memberProjects) > 0 {
+			var memberAssignRows []sqlc.CapabilityAssignment
+			if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+				r, err := q.ListCapabilityAssignmentsForProjects(ctx, sqlc.ListCapabilityAssignmentsForProjectsParams{
+					TenantID: a.tenantID, ProjectIds: memberProjects,
+				})
+				if err != nil {
+					return err
+				}
+				memberAssignRows = r
+				return nil
+			}); err != nil {
+				return MarketplaceListView{}, fmt.Errorf("list capability marketplace: %w", err)
+			}
+			projectModes = buildProjectModes(memberAssignRows, memberProjects)
+		}
+	}
+
+	tenantID := a.tenantID
+	installed := map[string]string{}
+	for _, r := range mcpRows {
+		if !a.capabilityVisible(mcpEntry(r), r.ID, in.ProjectID, projectModes) {
+			continue
+		}
+		if in.ProjectID == "" || r.Scope == "tenant" || r.ProjectID == in.ProjectID {
+			installed[magpiemarket.KindMCP+":"+r.Name] = r.ID
+		}
+	}
+	for _, r := range skillRows {
+		if !a.capabilityVisible(skillEntry(r), r.ID, in.ProjectID, projectModes) {
+			continue
+		}
+		if in.ProjectID == "" || r.Scope == "tenant" || r.ProjectID == in.ProjectID {
+			installed[magpiemarket.KindSkill+":"+r.Name] = r.ID
+		}
+	}
+	for _, r := range pluginRows {
+		if !a.capabilityVisible(pluginEntry(r), r.ID, in.ProjectID, projectModes) {
+			continue
+		}
+		installed[magpiemarket.KindPlugin+":"+r.Name] = r.ID
 	}
 
 	onlineClient := s.onlineMarketplace

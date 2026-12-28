@@ -100,6 +100,72 @@ func (q *Queries) GetActiveSessionUser(ctx context.Context, arg GetActiveSession
 	return i, err
 }
 
+const getActiveSessionUserWithExpiry = `-- name: GetActiveSessionUserWithExpiry :one
+SELECT u.id, u.email, u.name, u.password_hash, u.status, u.is_super_admin, u.must_change_password, u.locale, u.timezone, u.preferences, u.last_tenant_id, u.last_login_at, u.created_at, u.updated_at, u.failed_login_count, u.locked_until, u.password_changed_at, u.preferences_updated_at, u.kind, s.expires_at AS session_expires_at
+FROM auth_sessions s JOIN users u ON u.id = s.user_id
+WHERE s.family_id = $1 AND s.user_id = $2
+  AND s.revoked_at IS NULL AND s.expires_at > $3::timestamptz
+ORDER BY s.expires_at DESC
+LIMIT 1
+`
+
+type GetActiveSessionUserWithExpiryParams struct {
+	FamilyID string
+	UserID   string
+	Now      pgtype.Timestamptz
+}
+
+type GetActiveSessionUserWithExpiryRow struct {
+	ID                   string
+	Email                string
+	Name                 string
+	PasswordHash         pgtype.Text
+	Status               string
+	IsSuperAdmin         bool
+	MustChangePassword   bool
+	Locale               pgtype.Text
+	Timezone             pgtype.Text
+	Preferences          []byte
+	LastTenantID         pgtype.Text
+	LastLoginAt          pgtype.Timestamptz
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	FailedLoginCount     int32
+	LockedUntil          pgtype.Timestamptz
+	PasswordChangedAt    pgtype.Timestamptz
+	PreferencesUpdatedAt pgtype.Timestamptz
+	Kind                 string
+	SessionExpiresAt     pgtype.Timestamptz
+}
+
+func (q *Queries) GetActiveSessionUserWithExpiry(ctx context.Context, arg GetActiveSessionUserWithExpiryParams) (GetActiveSessionUserWithExpiryRow, error) {
+	row := q.db.QueryRow(ctx, getActiveSessionUserWithExpiry, arg.FamilyID, arg.UserID, arg.Now)
+	var i GetActiveSessionUserWithExpiryRow
+	err := row.Scan(
+		&i.ID,
+		&i.Email,
+		&i.Name,
+		&i.PasswordHash,
+		&i.Status,
+		&i.IsSuperAdmin,
+		&i.MustChangePassword,
+		&i.Locale,
+		&i.Timezone,
+		&i.Preferences,
+		&i.LastTenantID,
+		&i.LastLoginAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.FailedLoginCount,
+		&i.LockedUntil,
+		&i.PasswordChangedAt,
+		&i.PreferencesUpdatedAt,
+		&i.Kind,
+		&i.SessionExpiresAt,
+	)
+	return i, err
+}
+
 const getAuthSessionByTokenHash = `-- name: GetAuthSessionByTokenHash :one
 SELECT id, user_id, refresh_token_hash, rotated_from, device, ip, user_agent, expires_at, revoked_at, created_at, updated_at, family_id FROM auth_sessions WHERE refresh_token_hash = $1 FOR UPDATE
 `
@@ -134,6 +200,58 @@ func (q *Queries) GetAuthSessionFamilyByTokenHash(ctx context.Context, refreshTo
 	var family_id string
 	err := row.Scan(&family_id)
 	return family_id, err
+}
+
+const getAuthSessionWithUserByTokenHash = `-- name: GetAuthSessionWithUserByTokenHash :one
+SELECT s.id, s.user_id, s.refresh_token_hash, s.rotated_from, s.device, s.ip, s.user_agent, s.expires_at, s.revoked_at, s.created_at, s.updated_at, s.family_id, u.id, u.email, u.name, u.password_hash, u.status, u.is_super_admin, u.must_change_password, u.locale, u.timezone, u.preferences, u.last_tenant_id, u.last_login_at, u.created_at, u.updated_at, u.failed_login_count, u.locked_until, u.password_changed_at, u.preferences_updated_at, u.kind
+FROM auth_sessions s JOIN users u ON u.id = s.user_id
+WHERE s.refresh_token_hash = $1
+FOR UPDATE OF s
+`
+
+type GetAuthSessionWithUserByTokenHashRow struct {
+	AuthSession AuthSession
+	User        User
+}
+
+// 加 FOR UPDATE OF s，仅锁定 auth_sessions 行并同时联查 users，避免刷新路径额外往返。
+func (q *Queries) GetAuthSessionWithUserByTokenHash(ctx context.Context, refreshTokenHash string) (GetAuthSessionWithUserByTokenHashRow, error) {
+	row := q.db.QueryRow(ctx, getAuthSessionWithUserByTokenHash, refreshTokenHash)
+	var i GetAuthSessionWithUserByTokenHashRow
+	err := row.Scan(
+		&i.AuthSession.ID,
+		&i.AuthSession.UserID,
+		&i.AuthSession.RefreshTokenHash,
+		&i.AuthSession.RotatedFrom,
+		&i.AuthSession.Device,
+		&i.AuthSession.Ip,
+		&i.AuthSession.UserAgent,
+		&i.AuthSession.ExpiresAt,
+		&i.AuthSession.RevokedAt,
+		&i.AuthSession.CreatedAt,
+		&i.AuthSession.UpdatedAt,
+		&i.AuthSession.FamilyID,
+		&i.User.ID,
+		&i.User.Email,
+		&i.User.Name,
+		&i.User.PasswordHash,
+		&i.User.Status,
+		&i.User.IsSuperAdmin,
+		&i.User.MustChangePassword,
+		&i.User.Locale,
+		&i.User.Timezone,
+		&i.User.Preferences,
+		&i.User.LastTenantID,
+		&i.User.LastLoginAt,
+		&i.User.CreatedAt,
+		&i.User.UpdatedAt,
+		&i.User.FailedLoginCount,
+		&i.User.LockedUntil,
+		&i.User.PasswordChangedAt,
+		&i.User.PreferencesUpdatedAt,
+		&i.User.Kind,
+	)
+	return i, err
 }
 
 const listActiveAuthSessions = `-- name: ListActiveAuthSessions :many
@@ -196,6 +314,25 @@ SELECT pg_advisory_xact_lock(hashtext('auth_session_family:' || $1::text))
 func (q *Queries) LockAuthSessionFamily(ctx context.Context, familyID string) error {
 	_, err := q.db.Exec(ctx, lockAuthSessionFamily, familyID)
 	return err
+}
+
+const lockAuthSessionFamilyByTokenHash = `-- name: LockAuthSessionFamilyByTokenHash :one
+SELECT family_id, pg_advisory_xact_lock(hashtext('auth_session_family:' || family_id::text))
+FROM auth_sessions
+WHERE refresh_token_hash = $1
+`
+
+type LockAuthSessionFamilyByTokenHashRow struct {
+	FamilyID           string
+	PgAdvisoryXactLock interface{}
+}
+
+// 严格在任何 auth_sessions 行锁之前按 refresh_token_hash 查出 family_id 并获取事务级咨询锁，避免行锁先于咨询锁引发死锁或登出逃逸。
+func (q *Queries) LockAuthSessionFamilyByTokenHash(ctx context.Context, refreshTokenHash string) (LockAuthSessionFamilyByTokenHashRow, error) {
+	row := q.db.QueryRow(ctx, lockAuthSessionFamilyByTokenHash, refreshTokenHash)
+	var i LockAuthSessionFamilyByTokenHashRow
+	err := row.Scan(&i.FamilyID, &i.PgAdvisoryXactLock)
+	return i, err
 }
 
 const revokeAuthSession = `-- name: RevokeAuthSession :exec

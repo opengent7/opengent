@@ -102,6 +102,28 @@ func withGatewayAction(ctx context.Context, st Store, action authz.TenantAction,
 	})
 }
 
+func withGatewayReadBatch(ctx context.Context, st Store, action authz.TenantAction, steps ...func(q *sqlc.Queries, tenantID, userID string) error) error {
+	sc, _, err := tenantAuth(ctx, action)
+	if err != nil {
+		return err
+	}
+	sc.ReadOnly = true
+	if len(steps) == 0 {
+		return nil
+	}
+	wrapped := make([]func(q *sqlc.Queries) error, len(steps))
+	for i, step := range steps {
+		if step == nil {
+			continue
+		}
+		fn := step
+		wrapped[i] = func(q *sqlc.Queries) error {
+			return fn(q, sc.TenantID, sc.UserID)
+		}
+	}
+	return withScopeReadBatch(ctx, st, sc, wrapped...)
+}
+
 func withGatewayChange(ctx context.Context, st Store, syncer CapabilitySyncer, action authz.TenantAction, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	var changedTenantID string
 	err := withTenantTx(ctx, st, action, func(q *sqlc.Queries, tx pgx.Tx, sc store.Scope, _ authz.Principal) error {
@@ -124,6 +146,13 @@ func withGatewayChange(ctx context.Context, st Store, syncer CapabilitySyncer, a
 
 func (s *ModelGatewayService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	if err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, fn); err != nil {
+		return fmt.Errorf("model gateway: %w", err)
+	}
+	return nil
+}
+
+func (s *ModelGatewayService) manageReadBatch(ctx context.Context, steps ...func(q *sqlc.Queries, tenantID, userID string) error) error {
+	if err := withGatewayReadBatch(ctx, s.store, authz.ModelGatewayManage, steps...); err != nil {
 		return fmt.Errorf("model gateway: %w", err)
 	}
 	return nil
@@ -230,10 +259,9 @@ func gatewayProviderView(ctx context.Context, q *sqlc.Queries, p sqlc.ModelGatew
 	return newGatewayProvider(p, inference, management), nil
 }
 
-func gatewayProviderViews(ctx context.Context, q *sqlc.Queries, tenantID string, rows []sqlc.ListModelGatewayProvidersRow) ([]*GatewayProvider, error) {
-	out := make([]*GatewayProvider, len(rows))
+func collectGatewayProviderSecretIDs(rows []sqlc.ListModelGatewayProvidersRow) []string {
 	if len(rows) == 0 {
-		return out, nil
+		return nil
 	}
 	secretIDs := make([]string, 0, len(rows)*2)
 	seen := make(map[string]struct{}, len(rows)*2)
@@ -250,18 +278,17 @@ func gatewayProviderViews(ctx context.Context, q *sqlc.Queries, tenantID string,
 		addSecret(p.InferenceSecretID)
 		addSecret(p.ManagementSecretID)
 	}
-	last4ByID := make(map[string]string, len(secretIDs))
-	if len(secretIDs) > 0 {
-		sRows, err := q.ListModelGatewaySecretLast4ByIDs(ctx, sqlc.ListModelGatewaySecretLast4ByIDsParams{
-			TenantID: tenantID,
-			Ids:      secretIDs,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("load model gateway secret last4 batch: %w", err)
-		}
-		for _, s := range sRows {
-			last4ByID[s.ID] = s.Last4
-		}
+	return secretIDs
+}
+
+func buildGatewayProviderViews(rows []sqlc.ListModelGatewayProvidersRow, sRows []sqlc.ListModelGatewaySecretLast4ByIDsRow) ([]*GatewayProvider, error) {
+	out := make([]*GatewayProvider, len(rows))
+	if len(rows) == 0 {
+		return out, nil
+	}
+	last4ByID := make(map[string]string, len(sRows))
+	for _, s := range sRows {
+		last4ByID[s.ID] = s.Last4
 	}
 	resolveLast4 := func(id pgtype.Text) (string, error) {
 		if !id.Valid {

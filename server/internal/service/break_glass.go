@@ -178,6 +178,16 @@ type visibility struct {
 	managed []string
 }
 
+func visibilityFromRoles(roles []sqlc.ListMyProjectRolesRow) visibility {
+	v := visibility{managed: []string{}}
+	for _, r := range roles {
+		if r.Role == authz.ProjectAdmin {
+			v.managed = append(v.managed, r.ProjectID)
+		}
+	}
+	return v
+}
+
 func (s *BreakGlassService) visibility(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (visibility, error) {
 	if authz.CanTenant(p, authz.InstanceListAll) == nil {
 		return visibility{all: true}, nil
@@ -186,13 +196,7 @@ func (s *BreakGlassService) visibility(ctx context.Context, q *sqlc.Queries, ten
 	if err != nil {
 		return visibility{}, err
 	}
-	v := visibility{managed: []string{}}
-	for _, r := range roles {
-		if r.Role == authz.ProjectAdmin {
-			v.managed = append(v.managed, r.ProjectID)
-		}
-	}
-	return v, nil
+	return visibilityFromRoles(roles), nil
 }
 
 func (v visibility) sees(g sqlc.BreakGlassGrant, userID string) bool {
@@ -226,26 +230,34 @@ func (s *BreakGlassService) List(ctx context.Context, f BreakGlassFilter, pageSi
 	if err != nil {
 		return nil, err
 	}
-	var page BreakGlassPage
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		v, err := s.visibility(ctx, q, sc.TenantID, p)
-		if err != nil {
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	v := visibility{all: authz.CanTenant(p, authz.InstanceListAll) == nil}
+	if !v.all {
+		var roles []sqlc.ListMyProjectRolesRow
+		if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var err error
+			roles, err = q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: sc.TenantID, UserID: p.UserID})
 			return err
+		}); err != nil {
+			return nil, fmt.Errorf("list break-glass grants: %w", err)
 		}
-		rows, err := q.ListBreakGlassGrants(ctx, sqlc.ListBreakGlassGrantsParams{
+		v = visibilityFromRoles(roles)
+	}
+	var rows []sqlc.BreakGlassGrant
+	if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		var err error
+		rows, err = q.ListBreakGlassGrants(ctx, sqlc.ListBreakGlassGrantsParams{
 			TenantID: sc.TenantID, All: v.all, UserID: p.UserID, ManagedProjectIds: v.managed,
 			InstanceID: optText(f.InstanceID), Status: optText(f.Status), Kind: optText(f.Kind), BeforeCreatedAt: at, BeforeID: id,
 			PageLimit: pageLimit(size),
 		})
-		if err != nil {
-			return err
-		}
-		page = buildPage(rows, size, func(g sqlc.BreakGlassGrant) (time.Time, string) { return g.CreatedAt.Time, g.ID }, newBreakGlassGrantView)
-		enrichBreakGlassViews(ctx, q, sc.TenantID, page.Items)
-		return nil
-	})
-	if err != nil {
+		return err
+	}); err != nil {
 		return nil, fmt.Errorf("list break-glass grants: %w", err)
+	}
+	page := buildPage(rows, size, func(g sqlc.BreakGlassGrant) (time.Time, string) { return g.CreatedAt.Time, g.ID }, newBreakGlassGrantView)
+	if len(page.Items) > 0 {
+		s.enrichViews(ctx, readScope, page.Items)
 	}
 	return &page, nil
 }
@@ -255,19 +267,46 @@ func (s *BreakGlassService) Get(ctx context.Context, grantID string) (BreakGlass
 	if err != nil {
 		return BreakGlassGrantView{}, err
 	}
-	var view BreakGlassGrantView
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		out, err := s.load(ctx, q, sc.TenantID, grantID, p, false)
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	isAdmin := authz.CanTenant(p, authz.InstanceListAll) == nil
+	var (
+		out         sqlc.BreakGlassGrant
+		grantLoaded bool
+		roles       []sqlc.ListMyProjectRolesRow
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 2)
+	steps = append(steps, func(q *sqlc.Queries) error {
+		g, err := q.GetBreakGlassGrant(ctx, sqlc.GetBreakGlassGrantParams{TenantID: sc.TenantID, ID: grantID})
 		if err != nil {
 			return err
 		}
-		view = enrichBreakGlassView(ctx, q, sc.TenantID, newBreakGlassGrantView(out))
+		out = g
+		grantLoaded = true
 		return nil
 	})
-	if err != nil {
+	if !isAdmin {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			var err error
+			roles, err = q.ListMyProjectRoles(ctx, sqlc.ListMyProjectRolesParams{TenantID: sc.TenantID, UserID: p.UserID})
+			return err
+		})
+	}
+	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
+		if !grantLoaded {
+			return BreakGlassGrantView{}, notFoundOr(err, "break-glass grant")
+		}
 		return BreakGlassGrantView{}, err
 	}
-	return view, nil
+	v := visibility{all: isAdmin}
+	if !isAdmin {
+		v = visibilityFromRoles(roles)
+	}
+	if !v.sees(out, p.UserID) {
+		return BreakGlassGrantView{}, errs.NotFound("break-glass grant")
+	}
+	views := []BreakGlassGrantView{newBreakGlassGrantView(out)}
+	s.enrichViews(ctx, readScope, views)
+	return views[0], nil
 }
 
 func (s *BreakGlassService) load(ctx context.Context, q *sqlc.Queries, tenantID, grantID string, p authz.Principal, lock bool) (sqlc.BreakGlassGrant, error) {
@@ -878,22 +917,60 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 		return fmt.Errorf("expire break-glass grants: %w", err)
 	}
 	s.sendMails(ctx, notices)
-	qualificationErr := s.sweepActiveQualifications(ctx, now)
+
 	var (
+		disqualified     []sqlc.ListDisqualifiedActiveBreakGlassGrantsRow
 		pending          []sqlc.BreakGlassGrant
 		pendingInstByKey map[[2]string]sqlc.AgentInstance
+		qualificationErr error
 	)
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-		var err error
-		pending, err = q.ListBreakGlassSessionsToRevoke(ctx)
-		if err != nil || len(pending) == 0 {
+	prefetchErr := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var err error
+			disqualified, err = q.ListDisqualifiedActiveBreakGlassGrants(ctx, sqlc.ListDisqualifiedActiveBreakGlassGrantsParams{
+				Now: ts(now), AfterID: "", MaxRows: breakGlassQualificationBatchSize,
+			})
 			return err
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			pending, err = q.ListBreakGlassSessionsToRevoke(ctx)
+			return err
+		},
+	)
+	if prefetchErr != nil || len(disqualified) > 0 {
+		pending = nil
+		if prefetchErr != nil {
+			disqualified = nil
+			qualificationErr = s.sweepActiveQualifications(ctx, now)
+		} else {
+			qualificationErr = s.sweepActiveQualificationsFromPage(ctx, now, disqualified)
 		}
-		pendingInstByKey, err = loadInstancesAnyStateMap(ctx, q, pending)
-		return err
-	}); err != nil {
-		return fmt.Errorf("list break-glass sessions to revoke: %w", err)
+		if err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var err error
+			pending, err = q.ListBreakGlassSessionsToRevoke(ctx)
+			if err != nil || len(pending) == 0 {
+				return err
+			}
+			pendingInstByKey, err = loadInstancesAnyStateMap(ctx, q, pending)
+			return err
+		}); err != nil {
+			return fmt.Errorf("list break-glass sessions to revoke: %w", err)
+		}
+	} else if len(pending) > 0 {
+		if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var err error
+			pendingInstByKey, err = loadInstancesAnyStateMap(ctx, q, pending)
+			return err
+		}); err != nil {
+			return fmt.Errorf("list break-glass sessions to revoke: %w", err)
+		}
 	}
+	s.revokePendingSessions(ctx, pending, pendingInstByKey)
+	return qualificationErr
+}
+
+func (s *BreakGlassService) revokePendingSessions(ctx context.Context, pending []sqlc.BreakGlassGrant, pendingInstByKey map[[2]string]sqlc.AgentInstance) {
 	if len(pending) == 1 {
 		g := pending[0]
 		inst, ok := pendingInstByKey[[2]string{g.TenantID, g.InstanceID}]
@@ -923,23 +1000,33 @@ func (s *BreakGlassService) Sweep(ctx context.Context, now time.Time) error {
 		}
 		_ = eg.Wait()
 	}
-	return qualificationErr
 }
 
+const breakGlassQualificationBatchSize = 200
+
 func (s *BreakGlassService) sweepActiveQualifications(ctx context.Context, now time.Time) error {
-	const batchSize = 200
+	return s.sweepActiveQualificationsFromPage(ctx, now, nil)
+}
+
+func (s *BreakGlassService) sweepActiveQualificationsFromPage(ctx context.Context, now time.Time, firstPage []sqlc.ListDisqualifiedActiveBreakGlassGrantsRow) error {
 	afterID := ""
 	var firstErr error
+	useFirstPage := firstPage != nil
 	for {
 		var rows []sqlc.ListDisqualifiedActiveBreakGlassGrantsRow
-		if err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-			var err error
-			rows, err = q.ListDisqualifiedActiveBreakGlassGrants(ctx, sqlc.ListDisqualifiedActiveBreakGlassGrantsParams{
-				Now: ts(now), AfterID: afterID, MaxRows: batchSize,
-			})
-			return err
-		}); err != nil {
-			return err
+		if useFirstPage {
+			rows = firstPage
+			useFirstPage = false
+		} else {
+			if err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				rows, err = q.ListDisqualifiedActiveBreakGlassGrants(ctx, sqlc.ListDisqualifiedActiveBreakGlassGrantsParams{
+					Now: ts(now), AfterID: afterID, MaxRows: breakGlassQualificationBatchSize,
+				})
+				return err
+			}); err != nil {
+				return err
+			}
 		}
 		if len(rows) == 0 {
 			return firstErr
@@ -1012,7 +1099,7 @@ func (s *BreakGlassService) sweepActiveQualifications(ctx context.Context, now t
 		}
 		s.sendMails(ctx, notices)
 		afterID = rows[len(rows)-1].ID
-		if len(rows) < batchSize {
+		if len(rows) < breakGlassQualificationBatchSize {
 			return firstErr
 		}
 	}
@@ -1186,13 +1273,10 @@ func enrichBreakGlassView(ctx context.Context, q *sqlc.Queries, tenantID string,
 	return views[0]
 }
 
-func enrichBreakGlassViews(ctx context.Context, q *sqlc.Queries, tenantID string, views []BreakGlassGrantView) {
-	if len(views) == 0 {
-		return
-	}
-	instIDs := make([]string, 0, len(views))
-	projIDs := make([]string, 0, len(views))
-	userIDs := make([]string, 0, len(views))
+func collectBreakGlassEnrichmentIDs(views []BreakGlassGrantView) (instIDs, projIDs, userIDs []string) {
+	instIDs = make([]string, 0, len(views))
+	projIDs = make([]string, 0, len(views))
+	userIDs = make([]string, 0, len(views))
 	seenInst := make(map[string]struct{}, len(views))
 	seenProj := make(map[string]struct{}, len(views))
 	seenUser := make(map[string]struct{}, len(views))
@@ -1217,6 +1301,25 @@ func enrichBreakGlassViews(ctx context.Context, q *sqlc.Queries, tenantID string
 			}
 		}
 	}
+	return instIDs, projIDs, userIDs
+}
+
+func applyBreakGlassEnrichment(views []BreakGlassGrantView, instances, projects map[string]string, users map[string]sqlc.User) {
+	for i := range views {
+		v := &views[i]
+		v.InstanceName = instances[v.InstanceID]
+		v.ProjectName = projects[v.ProjectID]
+		if u, ok := users[v.RequesterID]; ok {
+			v.RequesterName, v.RequesterEmail = u.Name, u.Email
+		}
+	}
+}
+
+func enrichBreakGlassViews(ctx context.Context, q *sqlc.Queries, tenantID string, views []BreakGlassGrantView) {
+	if len(views) == 0 {
+		return
+	}
+	instIDs, projIDs, userIDs := collectBreakGlassEnrichmentIDs(views)
 	instances := make(map[string]string, len(instIDs))
 	if len(instIDs) > 0 {
 		if rows, err := q.ListInstanceNamesByIDs(ctx, sqlc.ListInstanceNamesByIDsParams{TenantID: tenantID, Ids: instIDs}); err == nil {
@@ -1241,12 +1344,105 @@ func enrichBreakGlassViews(ctx context.Context, q *sqlc.Queries, tenantID string
 			}
 		}
 	}
-	for i := range views {
-		v := &views[i]
-		v.InstanceName = instances[v.InstanceID]
-		v.ProjectName = projects[v.ProjectID]
-		if u, ok := users[v.RequesterID]; ok {
-			v.RequesterName, v.RequesterEmail = u.Name, u.Email
+	applyBreakGlassEnrichment(views, instances, projects, users)
+}
+
+func (s *BreakGlassService) enrichViews(ctx context.Context, scope store.Scope, views []BreakGlassGrantView) {
+	if len(views) == 0 {
+		return
+	}
+	scope.ReadOnly = true
+	instIDs, projIDs, userIDs := collectBreakGlassEnrichmentIDs(views)
+	if len(instIDs) == 0 && len(projIDs) == 0 && len(userIDs) == 0 {
+		return
+	}
+	var (
+		instRows []sqlc.ListInstanceNamesByIDsRow
+		projRows []sqlc.ListProjectNamesByIDsRow
+		userRows []sqlc.User
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 3)
+	if len(instIDs) > 0 {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			rows, err := q.ListInstanceNamesByIDs(ctx, sqlc.ListInstanceNamesByIDsParams{TenantID: scope.TenantID, Ids: instIDs})
+			if err != nil {
+				return err
+			}
+			instRows = rows
+			return nil
+		})
+	}
+	if len(projIDs) > 0 {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			rows, err := q.ListProjectNamesByIDs(ctx, sqlc.ListProjectNamesByIDsParams{TenantID: scope.TenantID, Ids: projIDs})
+			if err != nil {
+				return err
+			}
+			projRows = rows
+			return nil
+		})
+	}
+	if len(userIDs) > 0 {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			rows, err := q.ListUsersByIDs(ctx, userIDs)
+			if err != nil {
+				return err
+			}
+			userRows = rows
+			return nil
+		})
+	}
+
+	instances := make(map[string]string, len(instIDs))
+	projects := make(map[string]string, len(projIDs))
+	users := make(map[string]sqlc.User, len(userIDs))
+	if err := withScopeReadBatch(ctx, s.store, scope, steps...); err == nil {
+		for _, r := range instRows {
+			instances[r.ID] = r.Name
+		}
+		for _, r := range projRows {
+			projects[r.ID] = r.Name
+		}
+		for _, u := range userRows {
+			users[u.ID] = u
+		}
+	} else if ctx.Err() == nil {
+		if len(instIDs) > 0 {
+			_ = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+				rows, err := q.ListInstanceNamesByIDs(ctx, sqlc.ListInstanceNamesByIDsParams{TenantID: scope.TenantID, Ids: instIDs})
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					instances[r.ID] = r.Name
+				}
+				return nil
+			})
+		}
+		if len(projIDs) > 0 {
+			_ = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+				rows, err := q.ListProjectNamesByIDs(ctx, sqlc.ListProjectNamesByIDsParams{TenantID: scope.TenantID, Ids: projIDs})
+				if err != nil {
+					return err
+				}
+				for _, r := range rows {
+					projects[r.ID] = r.Name
+				}
+				return nil
+			})
+		}
+		if len(userIDs) > 0 {
+			_ = s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+				rows, err := q.ListUsersByIDs(ctx, userIDs)
+				if err != nil {
+					return err
+				}
+				for _, u := range rows {
+					users[u.ID] = u
+				}
+				return nil
+			})
 		}
 	}
+	applyBreakGlassEnrichment(views, instances, projects, users)
 }

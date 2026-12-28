@@ -237,40 +237,359 @@ func (a capAccess) canManage(scope, projectID string) error {
 	return authz.CanProject(a.p, a.roles[projectID], authz.ProjectManageCapabilities)
 }
 
-func listCapabilities[Row, View any](
-	ctx context.Context, s *CapabilityService, projectID, op string,
-	fetch func(q *sqlc.Queries, tenantID string) ([]Row, error),
-	keep func(a capAccess, r Row, projectModes capProjectModes) bool,
-	toViews func(q *sqlc.Queries, tenantID string, rows []Row) ([]View, error),
-) ([]View, error) {
-	var out []View
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
+func capabilityReadAccess(ctx context.Context) (capAccess, store.Scope, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return capAccess{}, store.Scope{}, err
+	}
+	if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+		return capAccess{}, store.Scope{}, err
+	}
+	a := capAccess{
+		tenantID:    sc.TenantID,
+		p:           p,
+		actorRole:   sc.ActorRole(),
+		tenantAdmin: authz.CanTenant(p, authz.CapabilityManage) == nil,
+		roles:       map[string]string{},
+	}
+	return a, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, nil
+}
+
+func appendCapabilityReadAuthSteps(
+	ctx context.Context,
+	steps []func(q *sqlc.Queries) error,
+	a *capAccess,
+	projectID string,
+) []func(q *sqlc.Queries) error {
+	if !a.tenantAdmin {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{
+				TenantID: a.tenantID, UserID: a.p.UserID,
+			})
+			if err != nil {
 				return err
 			}
-		}
-		rows, err := fetch(q, a.tenantID)
-		if err != nil {
-			return err
-		}
-		projectModes, err := loadMemberProjectModes(ctx, q, a, projectID)
-		if err != nil {
-			return err
-		}
-		var kept []Row
-		for _, r := range rows {
-			if keep(a, r, projectModes) {
-				kept = append(kept, r)
+			for _, r := range rows {
+				a.roles[r.ProjectID] = r.Role
 			}
+			return nil
+		})
+	}
+	if projectID != "" {
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: a.tenantID, ID: projectID}); err != nil {
+					return notFoundOr(err, "project")
+				}
+				return nil
+			},
+			func(q *sqlc.Queries) error {
+				role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: a.tenantID, ProjectID: projectID, UserID: a.p.UserID,
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				return authz.CanProject(a.p, role, authz.ProjectRead)
+			},
+		)
+	}
+	return steps
+}
+
+func sortedRoleProjectIDs(roles map[string]string) []string {
+	if len(roles) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(roles))
+	for id := range roles {
+		out = append(out, id)
+	}
+	slices.Sort(out)
+	return out
+}
+
+func newEmptyCapProjectModes() capProjectModes {
+	return capProjectModes{tenant: capModes{}, projects: map[string]capModes{}}
+}
+
+func buildProjectModes(rows []sqlc.CapabilityAssignment, projectIDs []string) capProjectModes {
+	out := newEmptyCapProjectModes()
+	for _, id := range projectIDs {
+		out.projects[id] = capModes{}
+	}
+	for _, r := range rows {
+		key := capKey(r.CapabilityType, r.CapabilityID)
+		if r.ProjectID == "" {
+			m := out.tenant[key]
+			m.Tenant = r.Mode
+			out.tenant[key] = m
+			continue
 		}
-		out, err = toViews(q, a.tenantID, kept)
-		return err
+		if pm, ok := out.projects[r.ProjectID]; ok {
+			m := pm[key]
+			m.Project = r.Mode
+			pm[key] = m
+		}
+	}
+	return out
+}
+
+func buildDisplayModes(rows []sqlc.CapabilityAssignment, projectID string) capModes {
+	out := capModes{}
+	for _, r := range rows {
+		m := out[capKey(r.CapabilityType, r.CapabilityID)]
+		switch r.ProjectID {
+		case "":
+			m.Tenant = r.Mode
+		case projectID:
+			m.Project = r.Mode
+		}
+		out[capKey(r.CapabilityType, r.CapabilityID)] = m
+	}
+	return out
+}
+
+func listCapabilitiesBatched[Row, Extra, View any](
+	ctx context.Context, s *CapabilityService, projectID, op string,
+	fetch func(q *sqlc.Queries, tenantID string) ([]Row, error),
+	fetchExtra func(q *sqlc.Queries, tenantID string) (Extra, error),
+	keep func(a capAccess, r Row, projectModes capProjectModes) bool,
+	toViews func(a capAccess, rows []Row, modes capModes, extra Extra) ([]View, error),
+) ([]View, error) {
+	a, readScope, err := capabilityReadAccess(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+
+	var (
+		rows       []Row
+		assignRows []sqlc.CapabilityAssignment
+		extra      Extra
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 6)
+	steps = appendCapabilityReadAuthSteps(ctx, steps, &a, projectID)
+	steps = append(steps, func(q *sqlc.Queries) error {
+		r, err := fetch(q, a.tenantID)
+		if err != nil {
+			return err
+		}
+		rows = r
+		return nil
 	})
+	if !a.tenantAdmin && projectID != "" {
+		projectIDs := []string{projectID}
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListCapabilityAssignmentsForProjects(ctx, sqlc.ListCapabilityAssignmentsForProjectsParams{
+				TenantID: a.tenantID, ProjectIds: projectIDs,
+			})
+			if err != nil {
+				return err
+			}
+			assignRows = r
+			return nil
+		})
+	} else {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListCapabilityAssignments(ctx, sqlc.ListCapabilityAssignmentsParams{
+				TenantID: a.tenantID, ProjectID: projectID,
+			})
+			if err != nil {
+				return err
+			}
+			assignRows = r
+			return nil
+		})
+	}
+	if fetchExtra != nil {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			e, err := fetchExtra(q, a.tenantID)
+			if err != nil {
+				return err
+			}
+			extra = e
+			return nil
+		})
+	}
+
+	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+
+	displayModes := buildDisplayModes(assignRows, projectID)
+	projectModes := newEmptyCapProjectModes()
+	if !a.tenantAdmin {
+		if projectID != "" {
+			projectModes = buildProjectModes(assignRows, []string{projectID})
+		} else if memberProjects := sortedRoleProjectIDs(a.roles); len(memberProjects) > 0 {
+			var memberAssignRows []sqlc.CapabilityAssignment
+			if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+				r, err := q.ListCapabilityAssignmentsForProjects(ctx, sqlc.ListCapabilityAssignmentsForProjectsParams{
+					TenantID: a.tenantID, ProjectIds: memberProjects,
+				})
+				if err != nil {
+					return err
+				}
+				memberAssignRows = r
+				return nil
+			}); err != nil {
+				return nil, fmt.Errorf("%s: %w", op, err)
+			}
+			projectModes = buildProjectModes(memberAssignRows, memberProjects)
+		}
+	}
+
+	var kept []Row
+	for _, r := range rows {
+		if keep(a, r, projectModes) {
+			kept = append(kept, r)
+		}
+	}
+	out, err := toViews(a, kept, displayModes, extra)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", op, err)
 	}
 	return out, nil
+}
+
+func getCapabilityBatched[Row, Extra, View any](
+	ctx context.Context, s *CapabilityService, resource, op string,
+	fetch func(q *sqlc.Queries, tenantID string) (Row, error),
+	meta func(Row) (entry domain.CapabilityEntry, id string),
+	preVisible func(a capAccess, r Row) bool,
+	fetchExtra func(q *sqlc.Queries, tenantID string) (Extra, error),
+	toView func(a capAccess, r Row, modes capModes, extra Extra) (View, error),
+) (View, error) {
+	var zero View
+	a, readScope, err := capabilityReadAccess(ctx)
+	if err != nil {
+		return zero, fmt.Errorf("%s: %w", op, err)
+	}
+
+	var (
+		row        Row
+		assignRows []sqlc.CapabilityAssignment
+		extra      Extra
+	)
+	if a.tenantAdmin {
+		steps := make([]func(q *sqlc.Queries) error, 0, 3)
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := fetch(q, a.tenantID)
+			if err != nil {
+				return notFoundOr(err, resource)
+			}
+			row = r
+			return nil
+		})
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListCapabilityAssignments(ctx, sqlc.ListCapabilityAssignmentsParams{
+				TenantID: a.tenantID, ProjectID: "",
+			})
+			if err != nil {
+				return err
+			}
+			assignRows = r
+			return nil
+		})
+		if fetchExtra != nil {
+			steps = append(steps, func(q *sqlc.Queries) error {
+				e, err := fetchExtra(q, a.tenantID)
+				if err != nil {
+					return err
+				}
+				extra = e
+				return nil
+			})
+		}
+		if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
+			return zero, fmt.Errorf("%s: %w", op, err)
+		}
+		view, err := toView(a, row, buildDisplayModes(assignRows, ""), extra)
+		if err != nil {
+			return zero, fmt.Errorf("%s: %w", op, err)
+		}
+		return view, nil
+	}
+
+	if err := withScopeReadBatch(ctx, s.store, readScope,
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{
+				TenantID: a.tenantID, UserID: a.p.UserID,
+			})
+			if err != nil {
+				return err
+			}
+			for _, r := range rows {
+				a.roles[r.ProjectID] = r.Role
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := fetch(q, a.tenantID)
+			if err != nil {
+				return notFoundOr(err, resource)
+			}
+			if !preVisible(a, r) {
+				return errs.NotFound(resource)
+			}
+			entry, _ := meta(r)
+			if entry.Scope == "tenant" && len(a.roles) == 0 {
+				return errs.NotFound(resource)
+			}
+			row = r
+			return nil
+		},
+	); err != nil {
+		return zero, fmt.Errorf("%s: %w", op, err)
+	}
+
+	entry, id := meta(row)
+	stage2 := make([]func(q *sqlc.Queries) error, 0, 3)
+	if entry.Scope == "tenant" {
+		memberProjects := sortedRoleProjectIDs(a.roles)
+		stage2 = append(stage2, func(q *sqlc.Queries) error {
+			rows, err := q.ListCapabilityAssignmentsForProjects(ctx, sqlc.ListCapabilityAssignmentsForProjectsParams{
+				TenantID: a.tenantID, ProjectIds: memberProjects,
+			})
+			if err != nil {
+				return err
+			}
+			pm := buildProjectModes(rows, memberProjects)
+			if !a.capabilityVisible(entry, id, "", pm) {
+				return errs.NotFound(resource)
+			}
+			return nil
+		})
+	}
+	stage2 = append(stage2, func(q *sqlc.Queries) error {
+		r, err := q.ListCapabilityAssignments(ctx, sqlc.ListCapabilityAssignmentsParams{
+			TenantID: a.tenantID, ProjectID: "",
+		})
+		if err != nil {
+			return err
+		}
+		assignRows = r
+		return nil
+	})
+	if fetchExtra != nil {
+		stage2 = append(stage2, func(q *sqlc.Queries) error {
+			e, err := fetchExtra(q, a.tenantID)
+			if err != nil {
+				return err
+			}
+			extra = e
+			return nil
+		})
+	}
+	if err := withScopeReadBatch(ctx, s.store, readScope, stage2...); err != nil {
+		return zero, fmt.Errorf("%s: %w", op, err)
+	}
+
+	view, err := toView(a, row, buildDisplayModes(assignRows, ""), extra)
+	if err != nil {
+		return zero, fmt.Errorf("%s: %w", op, err)
+	}
+	return view, nil
 }
 
 func loadScopedCapability[Row any](
@@ -630,15 +949,29 @@ type capItem struct {
 	subagent *sqlc.Subagent
 }
 
+type tenantCapabilityRows struct {
+	skills       []sqlc.Skill
+	mcps         []sqlc.McpServer
+	plugins      []sqlc.AgentPlugin
+	instructions []sqlc.Instruction
+}
+
 func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capItem, error) {
+	items, _, err := loadTenantItems(ctx, q, tenantID)
+	return items, err
+}
+
+func loadTenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capItem, tenantCapabilityRows, error) {
 	var out []capItem
+	var rows tenantCapabilityRows
 	skills, err := q.ListSkills(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, rows, err
 	}
+	rows.skills = skills
 	skillVersions, err := versionMap(q.SkillVersionNumbers(ctx, tenantID))
 	if err != nil {
-		return nil, err
+		return nil, rows, err
 	}
 	for _, r := range skills {
 		out = append(out, capItem{id: r.ID, name: r.Name, version: skillVersions[r.ID], entry: domain.CapabilityEntry{
@@ -647,8 +980,9 @@ func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capIt
 	}
 	mcps, err := q.ListMcpServers(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, rows, err
 	}
+	rows.mcps = mcps
 	for _, r := range mcps {
 		out = append(out, capItem{id: r.ID, name: r.Name, version: r.ConfigVersion, entry: domain.CapabilityEntry{
 			Type: domain.CapabilityMCP, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: true,
@@ -656,11 +990,12 @@ func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capIt
 	}
 	plugins, err := q.ListAgentPlugins(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, rows, err
 	}
+	rows.plugins = plugins
 	pluginVersions, err := pluginVersionMap(q.PluginVersionNumbers(ctx, tenantID))
 	if err != nil {
-		return nil, err
+		return nil, rows, err
 	}
 	for _, r := range plugins {
 		out = append(out, capItem{id: r.ID, name: r.Name, version: pluginVersions[r.ID], entry: domain.CapabilityEntry{
@@ -669,8 +1004,9 @@ func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capIt
 	}
 	instructions, err := q.ListInstructions(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, rows, err
 	}
+	rows.instructions = instructions
 	for _, r := range instructions {
 		out = append(out, capItem{id: r.ID, name: r.Name, version: r.Version, entry: domain.CapabilityEntry{
 			Type: domain.CapabilityInstruction, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: true,
@@ -678,13 +1014,13 @@ func tenantItems(ctx context.Context, q *sqlc.Queries, tenantID string) ([]capIt
 	}
 	subagents, err := q.ListSubagents(ctx, tenantID)
 	if err != nil {
-		return nil, err
+		return nil, rows, err
 	}
 	for i := range subagents {
 		r := &subagents[i]
 		out = append(out, capItem{id: r.ID, name: r.Name, version: r.Version, entry: subagentEntry(*r), subagent: r})
 	}
-	return out, nil
+	return out, rows, nil
 }
 
 func versionMap(rows []sqlc.SkillVersionNumbersRow, err error) (map[string]int32, error) {
@@ -870,17 +1206,22 @@ func instanceCapabilities(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentI
 }
 
 func instanceCapabilitiesWithSubagents(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]InstanceCapability, []capsync.Subagent, error) {
-	items, err := tenantItems(ctx, q, inst.TenantID)
+	items, subagents, _, err := instanceCapabilitiesWithRows(ctx, q, inst)
+	return items, subagents, err
+}
+
+func instanceCapabilitiesWithRows(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]InstanceCapability, []capsync.Subagent, tenantCapabilityRows, error) {
+	items, rows, err := loadTenantItems(ctx, q, inst.TenantID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, tenantCapabilityRows{}, err
 	}
 	modes, err := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, tenantCapabilityRows{}, err
 	}
 	overrides, err := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, tenantCapabilityRows{}, err
 	}
 	member := map[string]bool{}
 	for _, o := range overrides {
@@ -910,7 +1251,7 @@ func instanceCapabilitiesWithSubagents(ctx context.Context, q *sqlc.Queries, ins
 		}
 		out = append(out, item)
 	}
-	return out, selectWinningSubagents(out, subagents), nil
+	return out, selectWinningSubagents(out, subagents), rows, nil
 }
 
 type InstanceCapabilityList struct {

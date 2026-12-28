@@ -1039,24 +1039,114 @@ func (s *RuntimeRolloutService) reconcileCancelledInstance(ctx context.Context, 
 	return s.reconcileNonUpgradingRow(ctx, q, r, tr, inst)
 }
 
+type runtimeRolloutSweepPrefetch struct {
+	hasBlocked          bool
+	hasCancelled        bool
+	hasFailedAutoBuilds bool
+	hasWhenIdleImages   bool
+	hasRollingBack      bool
+	hasOpenRollout      bool
+}
+
+func (s *RuntimeRolloutService) prefetchSweepDiscovery(ctx context.Context) (runtimeRolloutSweepPrefetch, bool) {
+	var p runtimeRolloutSweepPrefetch
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListBlockedRuntimeInstances(ctx, sqlc.ListBlockedRuntimeInstancesParams{AfterID: "", MaxRows: runtimeRolloutBatch})
+			if err != nil {
+				return err
+			}
+			p.hasBlocked = len(rows) > 0
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListCancelledRolloutChanges(ctx, sqlc.ListCancelledRolloutChangesParams{MaxRows: runtimeRolloutBatch})
+			if err != nil {
+				return err
+			}
+			p.hasCancelled = len(rows) > 0
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListUnnotifiedFailedAutoBuilds(ctx)
+			if err != nil {
+				return err
+			}
+			p.hasFailedAutoBuilds = len(rows) > 0
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListWhenIdleImageInstances(ctx, sqlc.ListWhenIdleImageInstancesParams{AfterID: "", MaxRows: runtimeRolloutBatch})
+			if err != nil {
+				return err
+			}
+			p.hasWhenIdleImages = len(rows) > 0
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListRollingBackRuntimeRollouts(ctx)
+			if err != nil {
+				return err
+			}
+			p.hasRollingBack = len(rows) > 0
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			_, err := q.GetOpenRuntimeRollout(ctx)
+			if errors.Is(err, pgx.ErrNoRows) {
+				p.hasOpenRollout = false
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			p.hasOpenRollout = true
+			return nil
+		},
+	)
+	if err != nil {
+		return runtimeRolloutSweepPrefetch{}, false
+	}
+	return p, true
+}
+
 func (s *RuntimeRolloutService) Sweep(ctx context.Context, now time.Time) error {
-	if err := s.sweepBlocked(ctx, now); err != nil {
-		return err
+	prefetch, prefetched := s.prefetchSweepDiscovery(ctx)
+	mutated := !prefetched
+	if mutated || prefetch.hasBlocked {
+		mutated = true
+		if err := s.sweepBlocked(ctx, now); err != nil {
+			return err
+		}
 	}
-	if err := s.reconcileCancelledRollouts(ctx, now); err != nil {
-		return err
+	if mutated || prefetch.hasCancelled {
+		mutated = true
+		if err := s.reconcileCancelledRollouts(ctx, now); err != nil {
+			return err
+		}
 	}
-	if err := s.notifyFailedAutoBuilds(ctx, now); err != nil {
-		return err
+	if mutated || prefetch.hasFailedAutoBuilds {
+		mutated = true
+		if err := s.notifyFailedAutoBuilds(ctx, now); err != nil {
+			return err
+		}
 	}
-	if err := s.sweepWhenIdleImages(ctx, now); err != nil {
-		return err
+	if mutated || prefetch.hasWhenIdleImages {
+		mutated = true
+		if err := s.sweepWhenIdleImages(ctx, now); err != nil {
+			return err
+		}
 	}
-	if err := s.sweepRollbacks(ctx, now); err != nil {
-		return err
+	if mutated || prefetch.hasRollingBack {
+		mutated = true
+		if err := s.sweepRollbacks(ctx, now); err != nil {
+			return err
+		}
 	}
-	if err := s.sweepForward(ctx, now); err != nil {
-		return err
+	if mutated || prefetch.hasOpenRollout {
+		if err := s.sweepForward(ctx, now); err != nil {
+			return err
+		}
 	}
 	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
 		rows, err := q.ClearFailedRolloutChanges(ctx, sqlc.ClearFailedRolloutChangesParams{MaxRows: runtimeRolloutBatch})

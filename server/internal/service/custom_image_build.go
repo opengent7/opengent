@@ -19,6 +19,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -552,22 +553,31 @@ func (s *ImageBuildService) sendCancel(ctx context.Context, nodeID, buildID, rea
 }
 
 func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageBuildSettings, now time.Time) error {
-	var (
-		active []sqlc.CountActiveImageBuildsByTenantRow
-		rows   []sqlc.ListImageBuilderNodesRow
-	)
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		if rows, err = q.ListImageBuilderNodes(ctx, ts(now.Add(-nodeHeartbeatGrace))); err != nil || len(rows) == 0 {
+	var rows []sqlc.ListImageBuilderNodesRow
+	heartbeatAfter := ts(now.Add(-nodeHeartbeatGrace))
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.ListImageBuilderNodes(ctx, heartbeatAfter)
+		if err != nil {
 			return err
 		}
-		active, err = q.CountActiveImageBuildsByTenant(ctx)
-		return err
+		rows = got
+		return nil
 	}); err != nil {
 		return fmt.Errorf("load image builders: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
+	}
+	var active []sqlc.CountActiveImageBuildsByTenantRow
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.CountActiveImageBuildsByTenant(ctx)
+		if err != nil {
+			return err
+		}
+		active = got
+		return nil
+	}); err != nil {
+		return fmt.Errorf("load image builders: %w", err)
 	}
 	perTenant := map[string]int{}
 	for _, a := range active {
@@ -622,16 +632,20 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 		}
 		excluded := saturatedTenants()
 		var queued []sqlc.CustomImageBuild
-		if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			queued, err = q.ListQueuedImageBuilds(ctx, sqlc.ListQueuedImageBuildsParams{
-				Platforms:       platforms,
-				ExcludedTenants: excluded,
-				AfterCreatedAt:  afterCreatedAt,
-				AfterID:         afterID,
-				MaxRows:         imageBuildDispatchBatch,
-			})
-			return err
+		params := sqlc.ListQueuedImageBuildsParams{
+			Platforms:       platforms,
+			ExcludedTenants: excluded,
+			AfterCreatedAt:  afterCreatedAt,
+			AfterID:         afterID,
+			MaxRows:         imageBuildDispatchBatch,
+		}
+		if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			got, err := q.ListQueuedImageBuilds(ctx, params)
+			if err != nil {
+				return err
+			}
+			queued = got
+			return nil
 		}); err != nil {
 			return fmt.Errorf("load image build queue: %w", err)
 		}
@@ -1172,11 +1186,15 @@ func appendImageBuildLog(ctx context.Context, st Store, nodeID string, m *tunnel
 			}
 			return nil
 		}
-		n, err := q.InsertImageBuildLog(ctx, sqlc.InsertImageBuildLogParams{TenantID: b.TenantID, BuildID: b.ID, Seq: m.GetSeq(), Chunk: m.GetData()})
-		if err != nil || n == 0 {
-			return err
-		}
-		return q.RecordImageBuildLogBytes(ctx, sqlc.RecordImageBuildLogBytesParams{Bytes: size, Truncated: m.GetTruncated(), TenantID: b.TenantID, ID: b.ID})
+		_, err = q.AppendImageBuildLogChunk(ctx, sqlc.AppendImageBuildLogChunkParams{
+			TenantID:  b.TenantID,
+			BuildID:   b.ID,
+			Seq:       m.GetSeq(),
+			Chunk:     m.GetData(),
+			Bytes:     size,
+			Truncated: m.GetTruncated(),
+		})
+		return err
 	})
 }
 
@@ -1282,6 +1300,14 @@ type BuildLogReader struct {
 	tenantID, buildID string
 	identity          auth.Identity
 	hasIdentity       bool
+	now               func() time.Time
+}
+
+func (r *BuildLogReader) currentTime() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
 }
 
 func (s *CustomImageService) OpenBuildLogs(ctx context.Context, buildID string, follow bool) (*BuildLogReader, error) {
@@ -1318,32 +1344,116 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 	if current, ok := auth.FromContext(ctx); !ok || current.UserID != r.identity.UserID || current.SessionID != r.identity.SessionID || current.TokenID != r.identity.TokenID {
 		return page, errs.New(errs.CodeUnauthenticated, "build log authorization changed")
 	}
-	service := &CustomImageService{store: r.store}
-	err := service.withAccess(ctx, func(q *sqlc.Queries, access imageAccess) error {
-		if access.tenantID != r.tenantID {
-			return errs.NotFound("custom image build")
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return page, fmt.Errorf("read logs of build %s: %w", r.buildID, err)
+	}
+	if sc.TenantID != r.tenantID {
+		return page, fmt.Errorf("read logs of build %s: %w", r.buildID, errs.NotFound("custom image build"))
+	}
+	if r.identity.TokenID == "" && r.identity.SessionID == "" {
+		return page, fmt.Errorf("read logs of build %s: %w", r.buildID, errors.New("stream session identity is missing"))
+	}
+	sc.ReadOnly = true
+	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
+	err = r.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
+		queryNow := r.currentTime()
+		var (
+			user         sqlc.User
+			build        sqlc.CustomImageBuild
+			projectRoles []sqlc.ListProjectRolesOfUserRow
+			rolesLoaded  bool
+		)
+		phase1 := make([]func(q *sqlc.Queries) error, 0, 4)
+		if !tenantAdmin {
+			phase1 = append(phase1, func(bq *sqlc.Queries) error {
+				rows, qErr := bq.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: r.tenantID, UserID: p.UserID})
+				if qErr != nil {
+					return qErr
+				}
+				projectRoles, rolesLoaded = rows, true
+				return nil
+			})
 		}
-		if err := validateStreamIdentity(ctx, q, r.identity); err != nil {
+		phase1 = append(phase1, streamIdentityBatchSteps(ctx, r.identity, queryNow, r.currentTime, &user, true)...)
+		phase1 = append(phase1, func(bq *sqlc.Queries) error {
+			b, qErr := bq.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: r.tenantID, ID: r.buildID})
+			if qErr != nil {
+				return notFoundOr(qErr, "custom image build")
+			}
+			build = b
+			return nil
+		})
+		if err := store.Batch(ctx, tx, q, phase1...); err != nil {
 			return err
 		}
-		b, err := q.GetCustomImageBuild(ctx, sqlc.GetCustomImageBuildParams{TenantID: r.tenantID, ID: r.buildID})
-		if err != nil {
-			return notFoundOr(err, "custom image build")
-		}
-		img, err := service.loadImage(ctx, q, access, b.CustomImageID, false)
-		if err != nil {
-			if errs.From(err).Code == errs.CodeNotFound {
+
+		access := imageAccessFromRoles(sc.TenantID, p, tenantAdmin, projectRoles)
+
+		var (
+			img         sqlc.CustomImage
+			tenantRow   sqlc.Tenant
+			tenantFound bool
+			memberRow   sqlc.Membership
+			memberFound bool
+		)
+		phase2 := make([]func(q *sqlc.Queries) error, 0, 3)
+		phase2 = append(phase2, func(bq *sqlc.Queries) error {
+			loaded, qErr := bq.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: r.tenantID, ID: build.CustomImageID})
+			if qErr != nil {
+				if errors.Is(qErr, pgx.ErrNoRows) {
+					return errs.NotFound("custom image build")
+				}
+				return qErr
+			}
+			if !access.visible(loaded) {
 				return errs.NotFound("custom image build")
 			}
+			img = loaded
+			return nil
+		})
+		phase2 = append(phase2, func(bq *sqlc.Queries) error {
+			t, qErr := bq.GetTenant(ctx, r.tenantID)
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return nil
+			}
+			if qErr != nil {
+				return qErr
+			}
+			tenantRow, tenantFound = t, true
+			return nil
+		})
+		if !user.IsSuperAdmin {
+			phase2 = append(phase2, func(bq *sqlc.Queries) error {
+				m, qErr := bq.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: r.tenantID, UserID: r.identity.UserID})
+				if errors.Is(qErr, pgx.ErrNoRows) {
+					return nil
+				}
+				if qErr != nil {
+					return qErr
+				}
+				memberRow, memberFound = m, true
+				return nil
+			})
+		}
+		if err := store.Batch(ctx, tx, q, phase2...); err != nil {
 			return err
 		}
-		filter, err := loadEventFilter(ctx, q, r.tenantID, r.identity.UserID, "tenant")
-		if err != nil {
-			return err
+
+		if !rolesLoaded && !user.IsSuperAdmin && tenantFound && tenantRow.Status == domain.TenantActive &&
+			memberFound && memberRow.Status == "active" && memberRow.Role != authz.TenantAdmin {
+			rows, qErr := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: r.tenantID, UserID: r.identity.UserID})
+			if qErr != nil {
+				return qErr
+			}
+			projectRoles = rows
 		}
+
+		filter := buildEventFilter(r.tenantID, r.identity.UserID, "tenant", user, tenantRow, tenantFound, memberRow, memberFound, projectRoles)
 		if !filter.active || !canManageImageWithFilter(filter, img) {
 			return errs.NotFound("custom image build")
 		}
+
 		rows, err := q.ListImageBuildLogs(ctx, sqlc.ListImageBuildLogsParams{TenantID: r.tenantID, BuildID: r.buildID, AfterSeq: afterSeq, MaxRows: int32(limit)}) //nolint:gosec // limit <= 64
 		if err != nil {
 			return err
@@ -1352,8 +1462,8 @@ func (r *BuildLogReader) Read(ctx context.Context, afterSeq int32, limit int) (B
 			page.Items = append(page.Items, BuildLogChunk{Seq: row.Seq, Data: row.Chunk})
 			page.NextSeq = row.Seq
 		}
-		page.Status, page.Truncated = b.Status, b.LogTruncated
-		page.Complete = !domain.BuildInProgress(b.Status) && len(rows) < limit
+		page.Status, page.Truncated = build.Status, build.LogTruncated
+		page.Complete = !domain.BuildInProgress(build.Status) && len(rows) < limit
 		return nil
 	})
 	if err != nil {

@@ -49,11 +49,11 @@ func (f AuditLogFilter) params() map[string]any {
 type AuditLogPage = Page[AuditLogView]
 
 type AuditLogService struct {
-	store *store.Store
+	store Store
 	audit *audit.Recorder
 }
 
-func NewAuditLogService(s *store.Store, rec *audit.Recorder) *AuditLogService {
+func NewAuditLogService(s Store, rec *audit.Recorder) *AuditLogService {
 	return &AuditLogService{store: s, audit: rec}
 }
 
@@ -72,24 +72,33 @@ func (s *AuditLogService) List(ctx context.Context, f AuditLogFilter, pageSize i
 	if err != nil {
 		return nil, err
 	}
+	params := sqlc.ListAuditLogsPageParams{
+		TenantID: text(sc.TenantID), Since: optTime(f.Since), Until: optTime(f.Until),
+		ActorID: optText(f.ActorID), Action: optText(f.Action), ResourceType: optText(f.ResourceType),
+		ResourceID: optText(f.ResourceID), Result: optText(f.Result),
+		BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
+	}
 	var rows []sqlc.AuditLog
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		rows, err = q.ListAuditLogsPage(ctx, sqlc.ListAuditLogsPageParams{
-			TenantID: text(sc.TenantID), Since: optTime(f.Since), Until: optTime(f.Until),
-			ActorID: optText(f.ActorID), Action: optText(f.Action), ResourceType: optText(f.ResourceType),
-			ResourceID: optText(f.ResourceID), Result: optText(f.Result),
-			BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
+	if sc.ActorRole() == "super_admin" {
+		err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
+			var qerr error
+			rows, qerr = q.ListAuditLogsPage(ctx, params)
+			if qerr != nil {
+				return qerr
+			}
+			return s.audit.Record(ctx, q, audit.Entry{
+				Action: "listAuditLogs", ResourceType: "tenant", ResourceID: sc.TenantID, Params: f.params(),
+			})
 		})
-		if err != nil {
-			return err
-		}
-		if sc.ActorRole() != "super_admin" {
-			return nil
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			Action: "listAuditLogs", ResourceType: "tenant", ResourceID: sc.TenantID, Params: f.params(),
+	} else {
+		err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			got, qerr := q.ListAuditLogsPage(ctx, params)
+			if qerr == nil {
+				rows = got
+			}
+			return qerr
 		})
-	})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list audit logs in %s: %w", sc.TenantID, err)
 	}

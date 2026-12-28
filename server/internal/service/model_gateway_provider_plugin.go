@@ -373,77 +373,117 @@ func (s *ModelGatewayProviderPluginService) ListCatalog(ctx context.Context, que
 }
 
 func (s *ModelGatewayProviderPluginService) ListInstalled(ctx context.Context) ([]domain.MagpieProviderPlugin, bool, bool, error) {
-	var items []domain.MagpieProviderPlugin
-	var platOn, tenantOn bool
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, _ string) error {
-		plat, err := modelGatewaySettings(ctx, q)
-		if err != nil {
-			return err
-		}
-		pol, err := loadSecurityPolicy(ctx, q, tenantID)
-		if err != nil {
-			return err
-		}
-		platOn = plat.AllowProviderPlugins
-		tenantOn = pol.ModelGatewayProviderPlugins
-		rows, err := q.ListTenantProviderPlugins(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-		approvals, err := q.ListActivePluginEvalApprovalsForTenant(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-		activeByKey := make(map[string]domain.PluginEvalApproval, len(approvals))
-		for _, a := range approvals {
-			key := a.PluginID + "\x00" + a.IntegrityDigest
-			if _, exists := activeByKey[key]; !exists {
-				activeByKey[key] = mapPluginEvalApprovalRow(a)
+	var (
+		plat      domain.ModelGatewaySettings
+		pol       domain.SecurityPolicy
+		rows      []sqlc.ModelGatewayProviderPlugin
+		approvals []sqlc.PluginEvalApproval
+	)
+	err := withGatewayReadBatch(ctx, s.store, authz.ModelGatewayManage,
+		func(q *sqlc.Queries, _, _ string) error {
+			got, err := modelGatewaySettings(ctx, q)
+			if err != nil {
+				return err
 			}
-		}
-		items = make([]domain.MagpieProviderPlugin, 0, len(rows))
-		for _, r := range rows {
-			item := mapProviderPluginRow(r)
-			if item.PackageDigest != "" {
-				if appr, ok := activeByKey[item.ID+"\x00"+item.PackageDigest]; ok {
-					cp := appr
-					item.ActiveEvalApproval = &cp
-				}
+			plat = got
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := loadSecurityPolicy(ctx, q, tenantID)
+			if err != nil {
+				return err
 			}
-			items = append(items, item)
-		}
-		return nil
-	})
+			pol = got
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListTenantProviderPlugins(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListActivePluginEvalApprovalsForTenant(ctx, tenantID)
+			if err != nil {
+				return err
+			}
+			approvals = got
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, false, false, fmt.Errorf("list provider plugins: %w", err)
 	}
-	return items, platOn, tenantOn, nil
+	activeByKey := make(map[string]domain.PluginEvalApproval, len(approvals))
+	for _, a := range approvals {
+		key := a.PluginID + "\x00" + a.IntegrityDigest
+		if _, exists := activeByKey[key]; !exists {
+			activeByKey[key] = mapPluginEvalApprovalRow(a)
+		}
+	}
+	items := make([]domain.MagpieProviderPlugin, 0, len(rows))
+	for _, r := range rows {
+		item := mapProviderPluginRow(r)
+		if item.PackageDigest != "" {
+			if appr, ok := activeByKey[item.ID+"\x00"+item.PackageDigest]; ok {
+				cp := appr
+				item.ActiveEvalApproval = &cp
+			}
+		}
+		items = append(items, item)
+	}
+	return items, plat.AllowProviderPlugins, pol.ModelGatewayProviderPlugins, nil
 }
 
 func (s *ModelGatewayProviderPluginService) GetInstalled(ctx context.Context, id string) (domain.MagpieProviderPlugin, error) {
-	var out domain.MagpieProviderPlugin
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, _ string) error {
-		row, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: id})
-		if err != nil {
-			return notFoundOr(err, "model gateway provider plugin")
-		}
-		out = mapProviderPluginRow(row)
-		if row.PackageDigest != "" {
-			if appr, aerr := q.GetActivePluginEvalApproval(ctx, sqlc.GetActivePluginEvalApprovalParams{
+	var row sqlc.ModelGatewayProviderPlugin
+	err := withGatewayReadBatch(ctx, s.store, authz.ModelGatewayManage,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: id})
+			if err != nil {
+				return notFoundOr(err, "model gateway provider plugin")
+			}
+			row = got
+			return nil
+		},
+	)
+	if err != nil {
+		return domain.MagpieProviderPlugin{}, fmt.Errorf("get provider plugin %s: %w", id, err)
+	}
+	out := mapProviderPluginRow(row)
+	if row.PackageDigest == "" {
+		return out, nil
+	}
+	var (
+		appr    sqlc.PluginEvalApproval
+		hasAppr bool
+	)
+	err = withGatewayReadBatch(ctx, s.store, authz.ModelGatewayManage,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.GetActivePluginEvalApproval(ctx, sqlc.GetActivePluginEvalApprovalParams{
 				TenantID:        tenantID,
 				PluginID:        row.ID,
 				IntegrityDigest: row.PackageDigest,
-			}); aerr == nil {
-				mapped := mapPluginEvalApprovalRow(appr)
-				out.ActiveEvalApproval = &mapped
-			} else if !errors.Is(aerr, pgx.ErrNoRows) {
-				return aerr
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return err
 			}
-		}
-		return nil
-	})
+			appr = got
+			hasAppr = true
+			return nil
+		},
+	)
 	if err != nil {
 		return domain.MagpieProviderPlugin{}, fmt.Errorf("get provider plugin %s: %w", id, err)
+	}
+	if hasAppr {
+		mapped := mapPluginEvalApprovalRow(appr)
+		out.ActiveEvalApproval = &mapped
 	}
 	return out, nil
 }

@@ -260,6 +260,55 @@ func evalPayloadPurpose(tenantID, trialID, requestID, field string) string {
 	return "eval_trial_payload:" + tenantID + ":" + trialID + ":" + requestID + ":" + field
 }
 
+type captureReadBatcher interface {
+	WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error
+}
+
+func runCaptureReadBatch(ctx context.Context, st Store, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	scope.ReadOnly = true
+	if b, ok := st.(captureReadBatcher); ok && b != nil {
+		return b.WithScopeReadBatch(ctx, scope, steps...)
+	}
+	return st.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		for _, step := range steps {
+			if err := step(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func loadPlatformGatewaySettingsStep(ctx context.Context, dst *domain.ModelGatewaySettings) func(q *sqlc.Queries) error {
+	return func(q *sqlc.Queries) error {
+		rawPlat, err := q.GetModelGatewaySettings(ctx)
+		if err != nil {
+			return err
+		}
+		plat, err := domain.ParseModelGatewaySettings(rawPlat)
+		if err != nil {
+			return err
+		}
+		*dst = plat
+		return nil
+	}
+}
+
+func loadTenantSecurityPolicyStep(ctx context.Context, tenantID string, dst *domain.SecurityPolicy) func(q *sqlc.Queries) error {
+	return func(q *sqlc.Queries) error {
+		rawSec, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		sec, err := domain.ParseSecurityPolicy(rawSec)
+		if err != nil {
+			return err
+		}
+		*dst = sec
+		return nil
+	}
+}
+
 func loadGateSettings(ctx context.Context, q *sqlc.Queries, tenantID string) (domain.ModelGatewaySettings, domain.SecurityPolicy, error) {
 	rawPlat, err := q.GetModelGatewaySettings(ctx)
 	if err != nil {
@@ -298,25 +347,36 @@ func (s *Service) SetSuiteCaptureEnabled(ctx context.Context, tenantID, suiteID,
 		purgedCount int64
 	)
 	scope := store.Scope{TenantID: tenantID, UserID: actorID}
-	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if err := q.LockPlatformD129RetentionShared(ctx); err != nil {
-			return err
-		}
-		if err := q.LockTenantD129RetentionShared(ctx, tenantID); err != nil {
-			return err
-		}
-		cur, err := q.LockEvalSuiteForCapture(ctx, sqlc.LockEvalSuiteForCaptureParams{
-			TenantID: tenantID,
-			ID:       suiteID,
-		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errs.New(errs.CodeNotFound, "eval suite not found")
-			}
-			return err
-		}
-		plat, sec, err := loadGateSettings(ctx, q, tenantID)
-		if err != nil {
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+		var (
+			cur  sqlc.EvalSuite
+			plat domain.ModelGatewaySettings
+			sec  domain.SecurityPolicy
+		)
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				return bq.LockPlatformD129RetentionShared(ctx)
+			},
+			func(bq *sqlc.Queries) error {
+				return bq.LockTenantD129RetentionShared(ctx, tenantID)
+			},
+			func(bq *sqlc.Queries) error {
+				row, err := bq.LockEvalSuiteForCapture(ctx, sqlc.LockEvalSuiteForCaptureParams{
+					TenantID: tenantID,
+					ID:       suiteID,
+				})
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						return errs.New(errs.CodeNotFound, "eval suite not found")
+					}
+					return err
+				}
+				cur = row
+				return nil
+			},
+			loadPlatformGatewaySettingsStep(ctx, &plat),
+			loadTenantSecurityPolicyStep(ctx, tenantID, &sec),
+		); err != nil {
 			return err
 		}
 		if enabled && (!plat.AllowBodyCapture || !sec.EvalBodyCapture) {
@@ -354,28 +414,30 @@ func (s *Service) SetSuiteCaptureEnabled(ctx context.Context, tenantID, suiteID,
 
 func (s *Service) SnapshotCaptureEpochs(ctx context.Context, tenantID, suiteID string) (bool, CaptureEpochSnapshot, error) {
 	var (
-		allowed bool
-		snap    CaptureEpochSnapshot
+		plat  domain.ModelGatewaySettings
+		sec   domain.SecurityPolicy
+		suite sqlc.EvalSuite
 	)
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		plat, sec, err := loadGateSettings(ctx, q, tenantID)
-		if err != nil {
-			return err
-		}
-		suite, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tenantID, ID: suiteID})
-		if err != nil {
-			return err
-		}
-		allowed = domain.EffectiveEvalBodyCapture(plat, sec.ModelGatewayD129Switches, suite.CaptureEnabled)
-		snap = CaptureEpochSnapshot{
-			PlatformBodyCaptureEpoch:   plat.BodyCaptureEpoch,
-			TenantEvalBodyCaptureEpoch: sec.EvalBodyCaptureEpoch,
-			SuiteCaptureEpoch:          suite.CaptureEpoch,
-		}
-		return nil
-	})
+	err := runCaptureReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true},
+		loadPlatformGatewaySettingsStep(ctx, &plat),
+		loadTenantSecurityPolicyStep(ctx, tenantID, &sec),
+		func(q *sqlc.Queries) error {
+			row, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tenantID, ID: suiteID})
+			if err != nil {
+				return err
+			}
+			suite = row
+			return nil
+		},
+	)
 	if err != nil {
 		return false, CaptureEpochSnapshot{}, fmt.Errorf("snapshot eval capture epochs: %w", err)
+	}
+	allowed := domain.EffectiveEvalBodyCapture(plat, sec.ModelGatewayD129Switches, suite.CaptureEnabled)
+	snap := CaptureEpochSnapshot{
+		PlatformBodyCaptureEpoch:   plat.BodyCaptureEpoch,
+		TenantEvalBodyCaptureEpoch: sec.EvalBodyCaptureEpoch,
+		SuiteCaptureEpoch:          suite.CaptureEpoch,
 	}
 	return allowed, snap, nil
 }
@@ -396,23 +458,39 @@ func (s *Service) RecordEvalTrialPayload(ctx context.Context, in RecordEvalPaylo
 	}
 
 	recorded := false
-	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: in.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if err := q.LockPlatformD129RetentionShared(ctx); err != nil {
-			return err
-		}
-		if err := q.LockTenantD129RetentionShared(ctx, in.TenantID); err != nil {
-			return err
-		}
-		plat, sec, err := loadGateSettings(ctx, q, in.TenantID)
-		if err != nil {
-			return err
-		}
-		suite, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: in.SuiteID})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
+	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: in.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		var (
+			plat       domain.ModelGatewaySettings
+			sec        domain.SecurityPolicy
+			suite      sqlc.EvalSuite
+			suiteFound bool
+		)
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				return bq.LockPlatformD129RetentionShared(ctx)
+			},
+			func(bq *sqlc.Queries) error {
+				return bq.LockTenantD129RetentionShared(ctx, in.TenantID)
+			},
+			loadPlatformGatewaySettingsStep(ctx, &plat),
+			loadTenantSecurityPolicyStep(ctx, in.TenantID, &sec),
+			func(bq *sqlc.Queries) error {
+				row, err := bq.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: in.SuiteID})
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						return nil
+					}
+					return err
+				}
+				suite = row
+				suiteFound = true
 				return nil
-			}
+			},
+		); err != nil {
 			return err
+		}
+		if !suiteFound {
+			return nil
 		}
 		trial, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
 		if err != nil {
@@ -495,7 +573,7 @@ func (s *Service) ReadTrialPayloads(ctx context.Context, tenantID, trialID, acto
 	}
 	var out []TrialPayloadView
 	scope := store.Scope{TenantID: tenantID, UserID: actorID}
-	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		trial, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tenantID, ID: trialID})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -503,12 +581,23 @@ func (s *Service) ReadTrialPayloads(ctx context.Context, tenantID, trialID, acto
 			}
 			return err
 		}
-		suite, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tenantID, ID: trial.SuiteID})
-		if err != nil {
-			return err
-		}
-		plat, sec, err := loadGateSettings(ctx, q, tenantID)
-		if err != nil {
+		var (
+			suite sqlc.EvalSuite
+			plat  domain.ModelGatewaySettings
+			sec   domain.SecurityPolicy
+		)
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				row, err := bq.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tenantID, ID: trial.SuiteID})
+				if err != nil {
+					return err
+				}
+				suite = row
+				return nil
+			},
+			loadPlatformGatewaySettingsStep(ctx, &plat),
+			loadTenantSecurityPolicyStep(ctx, tenantID, &sec),
+		); err != nil {
 			return err
 		}
 		if !domain.EffectiveEvalBodyCapture(plat, sec.ModelGatewayD129Switches, suite.CaptureEnabled) {

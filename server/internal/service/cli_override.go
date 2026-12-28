@@ -505,6 +505,10 @@ func (r *cliDeliveryResult) checkCLIInventory(catalog agentDeliveryCatalog, rt a
 }
 
 func filterObservedCLIs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, rt agentDeliveryRuntime, cfg *runtimeagent.ConfigRequest, status *runtimeagent.StatusResponse, packages *AgentPackageDelivery) error {
+	return filterObservedCLIsWithPreloaded(ctx, q, inst, rt, cfg, status, packages, nil)
+}
+
+func filterObservedCLIsWithPreloaded(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, rt agentDeliveryRuntime, cfg *runtimeagent.ConfigRequest, status *runtimeagent.StatusResponse, packages *AgentPackageDelivery, preloaded *preloadedAgentCatalogRows) error {
 	settings, tenant, err := loadAgentPackagePolicies(ctx, q, inst.TenantID)
 	if err != nil {
 		return err
@@ -514,7 +518,7 @@ func filterObservedCLIs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 	if err != nil {
 		return err
 	}
-	catalog, err := loadAgentDeliveryCatalog(ctx, q, inst.TenantID, rows)
+	catalog, err := loadAgentDeliveryCatalogWithPreloaded(ctx, q, inst.TenantID, rows, preloaded)
 	if err != nil {
 		return err
 	}

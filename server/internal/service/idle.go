@@ -90,20 +90,54 @@ type ScheduledWaker interface {
 func (s *IdleService) SetScheduledWaker(w ScheduledWaker) { s.waker = w }
 
 func (s *IdleService) SweepIdle(ctx context.Context, now time.Time) error {
-	wakeErr := s.wakeScheduled(ctx, now)
-	cache := newSweepLifecycleCache(s.store)
+	var (
+		wakeErr      error
+		firstPage    []sqlc.AgentInstance
+		hasFirstPage bool
+	)
 	arg := sqlc.ListIdleCandidatesParams{
 		Cutoff: ts(now.Add(-domain.MinIdleTimeoutMinutes * time.Minute)), MaxRows: idleBatch,
 	}
+	if s.waker != nil {
+		wakeBefore := ts(now.Add(scheduledWakeLead))
+		var due []sqlc.ListScheduledWakesRow
+		if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true},
+			func(q *sqlc.Queries) error {
+				var err error
+				due, err = q.ListScheduledWakes(ctx, wakeBefore)
+				return err
+			},
+			func(q *sqlc.Queries) error {
+				var err error
+				firstPage, err = q.ListIdleCandidates(ctx, arg)
+				return err
+			},
+		); err != nil {
+			wakeErr = s.wakeScheduled(ctx, now)
+		} else if len(due) > 0 {
+			s.runScheduledWakes(ctx, due)
+			firstPage = nil
+		} else {
+			hasFirstPage = true
+		}
+	}
+	cache := newSweepLifecycleCache(s.store)
 	for {
 		var candidates []sqlc.AgentInstance
-		err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			candidates, err = q.ListIdleCandidates(ctx, arg)
-			return err
-		})
-		if err != nil {
-			return errors.Join(wakeErr, fmt.Errorf("list idle candidates: %w", err))
+		if hasFirstPage {
+			candidates = firstPage
+			firstPage = nil
+			hasFirstPage = false
+		} else {
+			pageArg := arg
+			err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				candidates, err = q.ListIdleCandidates(ctx, pageArg)
+				return err
+			})
+			if err != nil {
+				return errors.Join(wakeErr, fmt.Errorf("list idle candidates: %w", err))
+			}
 		}
 		var g errgroup.Group
 		g.SetLimit(sweeperConcurrency)
@@ -329,14 +363,20 @@ func (s *IdleService) wakeScheduled(ctx context.Context, now time.Time) error {
 	if s.waker == nil {
 		return nil
 	}
+	wakeBefore := ts(now.Add(scheduledWakeLead))
 	var due []sqlc.ListScheduledWakesRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
-		due, err = q.ListScheduledWakes(ctx, ts(now.Add(scheduledWakeLead)))
+		due, err = q.ListScheduledWakes(ctx, wakeBefore)
 		return err
 	}); err != nil {
 		return fmt.Errorf("list scheduled wakes: %w", err)
 	}
+	s.runScheduledWakes(ctx, due)
+	return nil
+}
+
+func (s *IdleService) runScheduledWakes(ctx context.Context, due []sqlc.ListScheduledWakesRow) {
 	var g errgroup.Group
 	g.SetLimit(sweeperConcurrency)
 	for _, d := range due {
@@ -355,7 +395,6 @@ func (s *IdleService) wakeScheduled(ctx context.Context, now time.Time) error {
 		})
 	}
 	_ = g.Wait()
-	return nil
 }
 
 func optTimePtr(t *time.Time) pgtype.Timestamptz {

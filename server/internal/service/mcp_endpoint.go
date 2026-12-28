@@ -86,12 +86,48 @@ func runtimeSupportsMCP(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 		slices.Contains(features, domain.RuntimeFeatureTrustedIssuer), nil
 }
 
+func tenantAllowsMCPBatch(ctx context.Context, st Store, tenantID string) (bool, error) {
+	var (
+		raw   []byte
+		found bool
+	)
+	err := withScopeReadBatch(ctx, st, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		raw = got
+		found = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
+	p, err := domain.ParseSecurityPolicy(raw)
+	if err != nil {
+		return false, err
+	}
+	return p.AllowMCPEndpoint, nil
+}
+
 func (s *MCPEndpointService) Env(ctx context.Context, inst sqlc.AgentInstance) (map[string]string, error) {
 	if s.signer == nil {
 		return nil, nil
 	}
+	if effectiveInstanceRuntimeVersionID(inst) == "" {
+		if _, err := tenantAllowsMCPBatch(ctx, s.store, inst.TenantID); err != nil {
+			return nil, fmt.Errorf("mcp endpoint env of %s: %w", inst.ID, err)
+		}
+		return nil, nil
+	}
 	var on bool
-	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
+	err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		allowed, err := tenantAllowsMCP(ctx, q, inst.TenantID)
 		if err != nil || !allowed {
 			return err
@@ -109,12 +145,7 @@ func (s *MCPEndpointService) Env(ctx context.Context, inst sqlc.AgentInstance) (
 }
 
 func (s *MCPEndpointService) TenantAllowsMCP(ctx context.Context, tenantID string) (bool, error) {
-	var on bool
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		var err error
-		on, err = tenantAllowsMCP(ctx, q, tenantID)
-		return err
-	})
+	on, err := tenantAllowsMCPBatch(ctx, s.store, tenantID)
 	if err != nil {
 		return false, fmt.Errorf("mcp endpoint policy of %s: %w", tenantID, err)
 	}

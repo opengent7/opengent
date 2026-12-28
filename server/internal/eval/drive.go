@@ -567,10 +567,13 @@ func (s *Service) SweepPendingAsyncDrives(ctx context.Context, now time.Time) er
 	}
 	staleBefore := pgtype.Timestamptz{Time: now.UTC().Add(-staleRunningAsyncDriveThreshold), Valid: true}
 	var rows []sqlc.ListPendingAsyncEvalTrialsRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var qerr error
-		rows, qerr = q.ListPendingAsyncEvalTrials(ctx, staleBefore)
-		return qerr
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		res, qerr := q.ListPendingAsyncEvalTrials(ctx, staleBefore)
+		if qerr != nil {
+			return qerr
+		}
+		rows = res
+		return nil
 	}); err != nil {
 		return fmt.Errorf("list pending async eval trials: %w", err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -339,7 +340,104 @@ func (s *QuotaService) SetMemberDefaults(ctx context.Context, l domain.Limits) (
 }
 
 func (s *QuotaService) Project(ctx context.Context, projectID string) (*ScopeQuota, error) {
-	return s.projectQuota(ctx, projectID, nil)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return nil, err
+	}
+	sc.ReadOnly = true
+	sc.RepeatableRead = true
+
+	countedStates := QuotaCountedStates()
+	runningStates := domain.RunningStates()
+
+	var out *ScopeQuota
+	if err := s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
+		var (
+			project sqlc.Project
+			role    string
+		)
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				row, err := bq.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+				if err != nil {
+					return notFoundOr(err, "project")
+				}
+				project = row
+				return nil
+			},
+			func(bq *sqlc.Queries) error {
+				r, err := bq.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: sc.TenantID, ProjectID: projectID, UserID: p.UserID,
+				})
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						role = ""
+						return nil
+					}
+					return err
+				}
+				role = r
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+		if err := authz.CanProject(p, role, authz.ProjectRead); err != nil {
+			return err
+		}
+		limits, err := domain.ParseLimits(project.QuotaOverrides)
+		if err != nil {
+			return err
+		}
+
+		var (
+			instUsage sqlc.InstanceUsageRow
+			snapUsage sqlc.SnapshotUsageRow
+			images    int64
+		)
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				var err error
+				instUsage, err = bq.InstanceUsage(ctx, sqlc.InstanceUsageParams{
+					TenantID: sc.TenantID, ProjectID: projectID, OwnerID: "",
+					CountedStates: countedStates, RunningStates: runningStates,
+				})
+				return err
+			},
+			func(bq *sqlc.Queries) error {
+				var err error
+				snapUsage, err = bq.SnapshotUsage(ctx, sqlc.SnapshotUsageParams{
+					TenantID: sc.TenantID, ProjectID: projectID, OwnerID: "",
+				})
+				return err
+			},
+			func(bq *sqlc.Queries) error {
+				var err error
+				images, err = bq.CountProjectCustomImages(ctx, sqlc.CountProjectCustomImagesParams{
+					TenantID: sc.TenantID, ProjectID: projectID,
+				})
+				return err
+			},
+		); err != nil {
+			return err
+		}
+
+		out = &ScopeQuota{
+			Limits: limits,
+			Usage: domain.ScopeUsage{
+				Instances:   instUsage.ProjectInstances,
+				Running:     instUsage.ProjectRunning,
+				CPUMillis:   instUsage.ProjectCpuMillis,
+				MemoryBytes: instUsage.ProjectMemoryBytes,
+				DiskBytes:   instUsage.ProjectDiskBytes + snapUsage.ProjectBytes,
+			},
+			CustomImages: images,
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("quota: %w", err)
+	}
+	return out, nil
 }
 
 func (s *QuotaService) projectQuota(ctx context.Context, projectID string, update *domain.Limits) (*ScopeQuota, error) {
@@ -408,7 +506,78 @@ func (s *QuotaService) SetProject(ctx context.Context, projectID string, l domai
 }
 
 func (s *QuotaService) Member(ctx context.Context, userID string) (*MemberQuota, error) {
-	return s.memberQuota(ctx, userID, nil)
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return nil, err
+	}
+	if p.UserID != userID && authz.CanTenant(p, authz.QuotaManage) != nil {
+		return nil, errs.New(errs.CodePermissionDenied, "permission denied").WithDetails(map[string]any{"action": string(authz.QuotaManage)})
+	}
+	sc.ReadOnly = true
+	sc.RepeatableRead = true
+
+	countedStates := QuotaCountedStates()
+	runningStates := domain.RunningStates()
+
+	var (
+		own       domain.Limits
+		view      *TenantView
+		defaults  domain.Limits
+		instUsage sqlc.InstanceUsageRow
+		snapUsage sqlc.SnapshotUsageRow
+	)
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			raw, err := q.GetMembershipQuota(ctx, sqlc.GetMembershipQuotaParams{TenantID: sc.TenantID, UserID: userID})
+			if err != nil {
+				return notFoundOr(err, "member")
+			}
+			own, err = domain.ParseLimits(raw)
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			row, err := q.GetTenantWithPlan(ctx, sc.TenantID)
+			if err != nil {
+				return fmt.Errorf("load tenant %s: %w", sc.TenantID, err)
+			}
+			view, err = newTenantView(row.Tenant, row.Plan)
+			if err != nil {
+				return err
+			}
+			defaults, err = domain.ParseLimits(view.row.MemberQuotaDefaults)
+			if err != nil {
+				return fmt.Errorf("tenant %s member defaults: %w", view.ID, err)
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			instUsage, err = q.InstanceUsage(ctx, sqlc.InstanceUsageParams{
+				TenantID: sc.TenantID, ProjectID: "", OwnerID: userID,
+				CountedStates: countedStates, RunningStates: runningStates,
+			})
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			var err error
+			snapUsage, err = q.SnapshotUsage(ctx, sqlc.SnapshotUsageParams{
+				TenantID: sc.TenantID, ProjectID: "", OwnerID: userID,
+			})
+			return err
+		},
+	); err != nil {
+		return nil, fmt.Errorf("quota: %w", err)
+	}
+
+	effective := domain.EffectiveMemberLimits(view.Quotas, defaults, own)
+	usage := domain.ScopeUsage{
+		Instances:   instUsage.MemberInstances,
+		Running:     instUsage.MemberRunning,
+		CPUMillis:   instUsage.MemberCpuMillis,
+		MemoryBytes: instUsage.MemberMemoryBytes,
+		DiskBytes:   instUsage.MemberDiskBytes + snapUsage.MemberBytes,
+	}
+	return &MemberQuota{Override: own, Effective: effective, Usage: usage}, nil
 }
 
 func (s *QuotaService) memberQuota(ctx context.Context, userID string, update *domain.Limits) (*MemberQuota, error) {

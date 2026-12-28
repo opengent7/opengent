@@ -215,66 +215,134 @@ func (s *EgressService) ListRequests(ctx context.Context, in EgressRequestListIn
 		return nil, err
 	}
 	projectID := in.ProjectID
-	var out []sqlc.EgressRuleRequest
-	page := &EgressRequestPage{}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		if projectID == "" {
-			if err := authz.CanTenant(p, authz.EgressManage); err != nil {
-				return err
-			}
-		} else if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
-			return err
+	canManage := authz.CanTenant(p, authz.EgressManage) == nil
+	if projectID == "" {
+		if err := authz.CanTenant(p, authz.EgressManage); err != nil {
+			return nil, fmt.Errorf("list egress requests: %w", err)
 		}
-		out, err = q.ListEgressRequests(ctx, sqlc.ListEgressRequestsParams{
+	} else {
+		if err := checkProjectVisibleBatch(ctx, s.store, sc.TenantID, projectID, p); err != nil {
+			return nil, fmt.Errorf("list egress requests: %w", err)
+		}
+	}
+
+	var (
+		out        []sqlc.EgressRuleRequest
+		total      int64
+		hideTenant bool
+	)
+	dataSteps := make([]func(q *sqlc.Queries) error, 0, 3)
+	dataSteps = append(dataSteps, func(q *sqlc.Queries) error {
+		var lerr error
+		out, lerr = q.ListEgressRequests(ctx, sqlc.ListEgressRequestsParams{
 			TenantID: sc.TenantID, ProjectID: optText(projectID), Status: optText(in.Status),
 			BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
 		})
-		if err != nil {
-			return err
-		}
-		out, page.NextPageToken = paginate(out, size, func(r sqlc.EgressRuleRequest) (time.Time, string) { return r.CreatedAt.Time, r.ID })
-		if in.IncludeTotal {
-			total, err := q.CountEgressRequests(ctx, sqlc.CountEgressRequestsParams{
+		return lerr
+	})
+	if in.IncludeTotal {
+		dataSteps = append(dataSteps, func(q *sqlc.Queries) error {
+			var cerr error
+			total, cerr = q.CountEgressRequests(ctx, sqlc.CountEgressRequestsParams{
 				TenantID: sc.TenantID, ProjectID: optText(projectID), Status: optText(in.Status),
 			})
-			if err != nil {
-				return err
-			}
-			page.Total = &total
-		}
-		if authz.CanTenant(p, authz.EgressManage) == nil {
-			return nil
-		}
-		return hideTenantRuleIDs(ctx, q, sc.TenantID, out)
-	})
+			return cerr
+		})
+	}
+	if !canManage {
+		dataSteps = append(dataSteps, func(q *sqlc.Queries) error {
+			var herr error
+			hideTenant, herr = hideTenantEgressRules(ctx, q, sc.TenantID)
+			return herr
+		})
+	}
+	err = withScopeReadBatch(ctx, s.store, store.Scope{
+		TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true,
+	}, dataSteps...)
 	if err != nil {
 		return nil, fmt.Errorf("list egress requests: %w", err)
+	}
+
+	page := &EgressRequestPage{}
+	out, page.NextPageToken = paginate(out, size, func(r sqlc.EgressRuleRequest) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+	if in.IncludeTotal {
+		page.Total = &total
+	}
+	if !canManage && hideTenant {
+		if err := s.hideTenantRuleIDs(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, out); err != nil {
+			return nil, fmt.Errorf("list egress requests: %w", err)
+		}
 	}
 	page.Items = newEgressRuleRequestViews(out)
 	return page, nil
 }
 
-func hideTenantRuleIDs(ctx context.Context, q *sqlc.Queries, tenantID string, reqs []sqlc.EgressRuleRequest) error {
-	hide, err := hideTenantEgressRules(ctx, q, tenantID)
-	if err != nil || !hide {
+func checkProjectVisibleBatch(ctx context.Context, st Store, tenantID, projectID string, p authz.Principal) error {
+	var role string
+	err := withScopeReadBatch(ctx, st, store.Scope{TenantID: tenantID, UserID: p.UserID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: projectID}); err != nil {
+				return notFoundOr(err, "project")
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			var rerr error
+			role, rerr = q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: tenantID, ProjectID: projectID, UserID: p.UserID,
+			})
+			if rerr != nil && !errors.Is(rerr, pgx.ErrNoRows) {
+				return rerr
+			}
+			return nil
+		},
+	)
+	if err != nil {
 		return err
 	}
-	project := map[string]bool{}
+	return authz.CanProject(p, role, authz.ProjectRead)
+}
+
+func (s *EgressService) hideTenantRuleIDs(ctx context.Context, sc store.Scope, reqs []sqlc.EgressRuleRequest) error {
+	uniqueRuleIDs := make([]string, 0, len(reqs))
+	seen := make(map[string]struct{}, len(reqs))
 	for i := range reqs {
 		id := reqs[i].RuleID
-		if !id.Valid {
+		if !id.Valid || id.String == "" {
 			continue
 		}
-		keep, seen := project[id.String]
-		if !seen {
-			r, err := q.GetEgressRule(ctx, sqlc.GetEgressRuleParams{TenantID: tenantID, ID: id.String})
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			keep = err == nil && r.ProjectID.Valid
-			project[id.String] = keep
+		if _, ok := seen[id.String]; ok {
+			continue
 		}
-		if !keep {
+		seen[id.String] = struct{}{}
+		uniqueRuleIDs = append(uniqueRuleIDs, id.String)
+	}
+	var keep map[string]bool
+	if len(uniqueRuleIDs) > 0 {
+		keep = make(map[string]bool, len(uniqueRuleIDs))
+		steps := make([]func(q *sqlc.Queries) error, len(uniqueRuleIDs))
+		for i, ruleID := range uniqueRuleIDs {
+			steps[i] = func(q *sqlc.Queries) error {
+				r, err := q.GetEgressRule(ctx, sqlc.GetEgressRuleParams{TenantID: sc.TenantID, ID: ruleID})
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						keep[ruleID] = false
+						return nil
+					}
+					return err
+				}
+				keep[ruleID] = r.ProjectID.Valid
+				return nil
+			}
+		}
+		if err := withScopeReadBatch(ctx, s.store, store.Scope{
+			TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true,
+		}, steps...); err != nil {
+			return err
+		}
+	}
+	for i := range reqs {
+		if reqs[i].RuleID.Valid && !keep[reqs[i].RuleID.String] {
 			reqs[i].RuleID = pgtype.Text{}
 		}
 	}
@@ -448,13 +516,18 @@ func (s *EgressService) NotifyEgressExpiry(ctx context.Context, tenantID, ruleID
 				}
 			}
 		}
+		users, err := q.ListUsersByIDs(ctx, recipients)
+		if err != nil {
+			return err
+		}
+		usersByID := make(map[string]sqlc.User, len(users))
+		for _, u := range users {
+			usersByID[u.ID] = u
+		}
 		for _, uid := range recipients {
-			u, err := q.GetUser(ctx, uid)
-			if errors.Is(err, pgx.ErrNoRows) {
+			u, ok := usersByID[uid]
+			if !ok {
 				continue
-			}
-			if err != nil {
-				return err
 			}
 			locale := i18n.Resolve(u.Locale.String, view.DefaultLocale)
 			tz := view.DefaultTimezone

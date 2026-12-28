@@ -251,6 +251,35 @@ func (s *ProviderPolicyService) CreateProviderRequest(ctx context.Context, in Cr
 	return newProviderEnableRequestView(out), nil
 }
 
+func checkProviderRequestProjectVisible(ctx context.Context, st Store, scope store.Scope, projectID string, p authz.Principal) error {
+	var role string
+	err := withScopeReadBatch(ctx, st, scope,
+		func(q *sqlc.Queries) error {
+			if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: scope.TenantID, ID: projectID}); err != nil {
+				return notFoundOr(err, "project")
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: scope.TenantID, ProjectID: projectID, UserID: p.UserID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			role = r
+			return nil
+		},
+	)
+	if err != nil {
+		return err
+	}
+	return authz.CanProject(p, role, authz.ProjectRead)
+}
+
 func (s *ProviderPolicyService) ListProviderRequests(ctx context.Context, in ProviderRequestListInput) (*ProviderRequestPage, error) {
 	status, err := domain.ValidateProviderRequestStatus(in.Status)
 	if err != nil {
@@ -269,45 +298,61 @@ func (s *ProviderPolicyService) ListProviderRequests(ctx context.Context, in Pro
 	if authz.CanTenant(p, authz.AgentManage) != nil {
 		requestedByFilter = p.UserID
 	}
-	var rows []sqlc.ProviderEnableRequest
-	page := &ProviderRequestPage{Items: []ProviderEnableRequestView{}}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
-				return err
-			}
+	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	if projectID != "" {
+		if err := checkProviderRequestProjectVisible(ctx, s.store, scope, projectID, p); err != nil {
+			return nil, fmt.Errorf("list provider requests: %w", err)
 		}
-		rows, err = q.ListProviderEnableRequests(ctx, sqlc.ListProviderEnableRequestsParams{
-			TenantID:        sc.TenantID,
-			ProjectID:       optText(projectID),
-			RequestedBy:     optText(requestedByFilter),
-			Status:          optText(status),
-			BeforeCreatedAt: beforeAt,
-			BeforeID:        beforeID,
-			PageLimit:       pageLimit(size),
-		})
+	}
+
+	listArg := sqlc.ListProviderEnableRequestsParams{
+		TenantID:        sc.TenantID,
+		ProjectID:       optText(projectID),
+		RequestedBy:     optText(requestedByFilter),
+		Status:          optText(status),
+		BeforeCreatedAt: beforeAt,
+		BeforeID:        beforeID,
+		PageLimit:       pageLimit(size),
+	}
+	var (
+		rows  []sqlc.ProviderEnableRequest
+		total int64
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 2)
+	steps = append(steps, func(q *sqlc.Queries) error {
+		r, err := q.ListProviderEnableRequests(ctx, listArg)
 		if err != nil {
 			return err
 		}
-		rows, page.NextPageToken = paginate(rows, size, func(r sqlc.ProviderEnableRequest) (time.Time, string) {
-			return r.CreatedAt.Time, r.ID
-		})
-		if in.IncludeTotal {
-			total, err := q.CountProviderEnableRequests(ctx, sqlc.CountProviderEnableRequestsParams{
-				TenantID:    sc.TenantID,
-				ProjectID:   optText(projectID),
-				RequestedBy: optText(requestedByFilter),
-				Status:      optText(status),
-			})
+		rows = r
+		return nil
+	})
+	if in.IncludeTotal {
+		countArg := sqlc.CountProviderEnableRequestsParams{
+			TenantID:    sc.TenantID,
+			ProjectID:   optText(projectID),
+			RequestedBy: optText(requestedByFilter),
+			Status:      optText(status),
+		}
+		steps = append(steps, func(q *sqlc.Queries) error {
+			c, err := q.CountProviderEnableRequests(ctx, countArg)
 			if err != nil {
 				return err
 			}
-			page.Total = &total
-		}
-		return nil
-	})
-	if err != nil {
+			total = c
+			return nil
+		})
+	}
+	if err := withScopeReadBatch(ctx, s.store, scope, steps...); err != nil {
 		return nil, fmt.Errorf("list provider requests: %w", err)
+	}
+
+	page := &ProviderRequestPage{Items: []ProviderEnableRequestView{}}
+	rows, page.NextPageToken = paginate(rows, size, func(r sqlc.ProviderEnableRequest) (time.Time, string) {
+		return r.CreatedAt.Time, r.ID
+	})
+	if in.IncludeTotal {
+		page.Total = &total
 	}
 	page.Items = make([]ProviderEnableRequestView, len(rows))
 	for i, r := range rows {

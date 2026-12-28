@@ -41,23 +41,27 @@ func (s *Service) TenantListSuites(ctx context.Context, projectID string) ([]Sui
 	if err != nil {
 		return nil, err
 	}
-	var out []Suite
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
-		rows, qerr := q.ListEvalSuites(ctx, sqlc.ListEvalSuitesParams{
-			TenantID:  tid,
-			ProjectID: strings.TrimSpace(projectID),
-		})
-		if qerr != nil {
-			return qerr
-		}
-		out = make([]Suite, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, mapSuiteRow(r))
-		}
-		return nil
-	})
+	trimmedProjectID := strings.TrimSpace(projectID)
+	var rows []sqlc.EvalSuite
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tid, UserID: uid, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			res, qerr := q.ListEvalSuites(ctx, sqlc.ListEvalSuitesParams{
+				TenantID:  tid,
+				ProjectID: trimmedProjectID,
+			})
+			if qerr != nil {
+				return qerr
+			}
+			rows = res
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list eval suites: %w", err)
+	}
+	out := make([]Suite, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, mapSuiteRow(r))
 	}
 	return out, nil
 }
@@ -77,22 +81,24 @@ func (s *Service) TenantGetSuite(ctx context.Context, suiteID string) (Suite, er
 	if err != nil {
 		return Suite{}, err
 	}
-	var out Suite
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
-		row, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: suiteID})
-		if qerr != nil {
-			if errors.Is(qerr, pgx.ErrNoRows) {
-				return errs.NotFound("eval suite")
+	var row sqlc.EvalSuite
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tid, UserID: uid, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			res, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: suiteID})
+			if qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return errs.NotFound("eval suite")
+				}
+				return qerr
 			}
-			return qerr
-		}
-		out = mapSuiteRow(row)
-		return nil
-	})
+			row = res
+			return nil
+		},
+	)
 	if err != nil {
 		return Suite{}, fmt.Errorf("get eval suite %s: %w", suiteID, err)
 	}
-	return out, nil
+	return mapSuiteRow(row), nil
 }
 
 func (s *Service) TenantSetSuiteCapture(ctx context.Context, suiteID string, enabled bool) (Suite, int64, error) {
@@ -108,26 +114,32 @@ func (s *Service) TenantListRuns(ctx context.Context, suiteID string) ([]Run, er
 	if err != nil {
 		return nil, err
 	}
-	var out []Run
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
-		if _, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: suiteID}); qerr != nil {
-			if errors.Is(qerr, pgx.ErrNoRows) {
-				return errs.NotFound("eval suite")
+	var rows []sqlc.EvalRun
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tid, UserID: uid, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			if _, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: suiteID}); qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return errs.NotFound("eval suite")
+				}
+				return qerr
 			}
-			return qerr
-		}
-		rows, qerr := q.ListEvalRunsBySuite(ctx, sqlc.ListEvalRunsBySuiteParams{TenantID: tid, SuiteID: suiteID})
-		if qerr != nil {
-			return qerr
-		}
-		out = make([]Run, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, mapRunRow(r))
-		}
-		return nil
-	})
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			res, qerr := q.ListEvalRunsBySuite(ctx, sqlc.ListEvalRunsBySuiteParams{TenantID: tid, SuiteID: suiteID})
+			if qerr != nil {
+				return qerr
+			}
+			rows = res
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list eval runs: %w", err)
+	}
+	out := make([]Run, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, mapRunRow(r))
 	}
 	return out, nil
 }
@@ -147,34 +159,43 @@ func (s *Service) TenantGetRun(ctx context.Context, runID string) (RunDetail, er
 	if err != nil {
 		return RunDetail{}, err
 	}
-	var out RunDetail
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
-		row, qerr := q.GetEvalRun(ctx, sqlc.GetEvalRunParams{TenantID: tid, ID: runID})
-		if qerr != nil {
-			if errors.Is(qerr, pgx.ErrNoRows) {
-				return errs.NotFound("eval run")
-			}
-			return qerr
-		}
-		trows, qerr := q.ListEvalTrialsByRun(ctx, sqlc.ListEvalTrialsByRunParams{TenantID: tid, RunID: runID})
-		if qerr != nil {
-			return qerr
-		}
-		out.Run = mapRunRow(row)
-		out.Trials = make([]Trial, 0, len(trows))
-		for _, tr := range trows {
-			m := mapTrialRow(tr)
-			if m.InstanceID != "" {
-				if st, serr := loadTrialInstanceState(ctx, q, tid, m.InstanceID); serr == nil {
-					m.InstanceState = st
+	var (
+		runRow    sqlc.EvalRun
+		trialRows []sqlc.ListEvalTrialsWithInstanceStateByRunRow
+	)
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tid, UserID: uid, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			res, qerr := q.GetEvalRun(ctx, sqlc.GetEvalRunParams{TenantID: tid, ID: runID})
+			if qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return errs.NotFound("eval run")
 				}
+				return qerr
 			}
-			out.Trials = append(out.Trials, m)
-		}
-		return nil
-	})
+			runRow = res
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			res, qerr := q.ListEvalTrialsWithInstanceStateByRun(ctx, sqlc.ListEvalTrialsWithInstanceStateByRunParams{
+				TenantID: tid,
+				RunID:    runID,
+			})
+			if qerr != nil {
+				return qerr
+			}
+			trialRows = res
+			return nil
+		},
+	)
 	if err != nil {
 		return RunDetail{}, fmt.Errorf("get eval run %s: %w", runID, err)
+	}
+	out := RunDetail{
+		Run:    mapRunRow(runRow),
+		Trials: make([]Trial, 0, len(trialRows)),
+	}
+	for _, tr := range trialRows {
+		out.Trials = append(out.Trials, mapListTrialWithInstanceStateRow(tr))
 	}
 	return out, nil
 }
@@ -227,29 +248,27 @@ func (s *Service) TenantGetTrial(ctx context.Context, trialID string) (Trial, er
 	if err != nil {
 		return Trial{}, err
 	}
-	var out Trial
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
-		row, qerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tid, ID: trialID})
-		if qerr != nil {
-			if errors.Is(qerr, pgx.ErrNoRows) {
-				return errs.NotFound("eval trial")
+	var row sqlc.GetEvalTrialWithInstanceStateRow
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tid, UserID: uid, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			res, qerr := q.GetEvalTrialWithInstanceState(ctx, sqlc.GetEvalTrialWithInstanceStateParams{
+				TenantID: tid,
+				ID:       trialID,
+			})
+			if qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return errs.NotFound("eval trial")
+				}
+				return qerr
 			}
-			return qerr
-		}
-		out = mapTrialRow(row)
-		if out.InstanceID != "" {
-			st, serr := loadTrialInstanceState(ctx, q, tid, out.InstanceID)
-			if serr != nil {
-				return serr
-			}
-			out.InstanceState = st
-		}
-		return nil
-	})
+			row = res
+			return nil
+		},
+	)
 	if err != nil {
 		return Trial{}, fmt.Errorf("get eval trial %s: %w", trialID, err)
 	}
-	return out, nil
+	return mapGetTrialWithInstanceStateRow(row), nil
 }
 
 func (s *Service) authorizeTenantTrialProject(ctx context.Context, trialID string) (tenantID, userID, projectID string, err error) {
@@ -315,29 +334,35 @@ func (s *Service) TenantListRecordedFixtures(ctx context.Context, suiteID string
 	if err != nil {
 		return nil, err
 	}
-	var out []RecordedFixture
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tid, UserID: uid}, func(q *sqlc.Queries) error {
-		if _, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: suiteID}); qerr != nil {
-			if errors.Is(qerr, pgx.ErrNoRows) {
-				return errs.NotFound("eval suite")
+	var rows []sqlc.EvalRecordedFixture
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tid, UserID: uid, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			if _, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: suiteID}); qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return errs.NotFound("eval suite")
+				}
+				return qerr
 			}
-			return qerr
-		}
-		rows, qerr := q.ListEvalRecordedFixturesBySuite(ctx, sqlc.ListEvalRecordedFixturesBySuiteParams{
-			TenantID: tid,
-			SuiteID:  suiteID,
-		})
-		if qerr != nil {
-			return qerr
-		}
-		out = make([]RecordedFixture, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, mapRecordedFixtureRow(r))
-		}
-		return nil
-	})
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			res, qerr := q.ListEvalRecordedFixturesBySuite(ctx, sqlc.ListEvalRecordedFixturesBySuiteParams{
+				TenantID: tid,
+				SuiteID:  suiteID,
+			})
+			if qerr != nil {
+				return qerr
+			}
+			rows = res
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list eval recorded fixtures: %w", err)
+	}
+	out := make([]RecordedFixture, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, mapRecordedFixtureRow(r))
 	}
 	return out, nil
 }
@@ -359,4 +384,74 @@ func (s *Service) TenantApproveRecordedFixture(ctx context.Context, fixtureID st
 		return RecordedFixture{}, err
 	}
 	return s.ApproveRecordedFixture(ctx, tid, fixtureID, uid)
+}
+
+func mapListTrialWithInstanceStateRow(r sqlc.ListEvalTrialsWithInstanceStateByRunRow) Trial {
+	out := mapTrialRow(sqlc.EvalTrial{
+		ID:                 r.ID,
+		TenantID:           r.TenantID,
+		RunID:              r.RunID,
+		SuiteID:            r.SuiteID,
+		RunKind:            r.RunKind,
+		ArmKey:             r.ArmKey,
+		TargetID:           r.TargetID,
+		RouteGroupID:       r.RouteGroupID,
+		AgentVersion:       r.AgentVersion,
+		InstanceID:         r.InstanceID,
+		EvalApprovalID:     r.EvalApprovalID,
+		EvalApprovalDigest: r.EvalApprovalDigest,
+		MaxConcurrency:     r.MaxConcurrency,
+		Status:             r.Status,
+		BlockReason:        r.BlockReason,
+		GraderResults:      r.GraderResults,
+		LedgerSummary:      r.LedgerSummary,
+		StartedAt:          r.StartedAt,
+		FinishedAt:         r.FinishedAt,
+		CreatedAt:          r.CreatedAt,
+		UpdatedAt:          r.UpdatedAt,
+		RequestedModel:     r.RequestedModel,
+		SeedStatus:         r.SeedStatus,
+		SeedDigestObserved: r.SeedDigestObserved,
+		TaskSpec:           r.TaskSpec,
+		DriveState:         r.DriveState,
+		DriveAttempts:      r.DriveAttempts,
+		DriveLastError:     r.DriveLastError,
+	})
+	out.InstanceState = r.InstanceState
+	return out
+}
+
+func mapGetTrialWithInstanceStateRow(r sqlc.GetEvalTrialWithInstanceStateRow) Trial {
+	out := mapTrialRow(sqlc.EvalTrial{
+		ID:                 r.ID,
+		TenantID:           r.TenantID,
+		RunID:              r.RunID,
+		SuiteID:            r.SuiteID,
+		RunKind:            r.RunKind,
+		ArmKey:             r.ArmKey,
+		TargetID:           r.TargetID,
+		RouteGroupID:       r.RouteGroupID,
+		AgentVersion:       r.AgentVersion,
+		InstanceID:         r.InstanceID,
+		EvalApprovalID:     r.EvalApprovalID,
+		EvalApprovalDigest: r.EvalApprovalDigest,
+		MaxConcurrency:     r.MaxConcurrency,
+		Status:             r.Status,
+		BlockReason:        r.BlockReason,
+		GraderResults:      r.GraderResults,
+		LedgerSummary:      r.LedgerSummary,
+		StartedAt:          r.StartedAt,
+		FinishedAt:         r.FinishedAt,
+		CreatedAt:          r.CreatedAt,
+		UpdatedAt:          r.UpdatedAt,
+		RequestedModel:     r.RequestedModel,
+		SeedStatus:         r.SeedStatus,
+		SeedDigestObserved: r.SeedDigestObserved,
+		TaskSpec:           r.TaskSpec,
+		DriveState:         r.DriveState,
+		DriveAttempts:      r.DriveAttempts,
+		DriveLastError:     r.DriveLastError,
+	})
+	out.InstanceState = r.InstanceState
+	return out
 }

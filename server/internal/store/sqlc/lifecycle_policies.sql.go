@@ -60,6 +60,61 @@ func (q *Queries) GetLifecyclePolicy(ctx context.Context, arg GetLifecyclePolicy
 	return i, err
 }
 
+const listInstanceLifecyclePolicyLayersByInstanceID = `-- name: ListInstanceLifecyclePolicyLayersByInstanceID :many
+SELECT p.id, p.tenant_id, p.level, p.scope_id, p.settings, p.bounded, p.updated_by, p.created_at, p.updated_at, p.project_id, p.target_id, p.instance_class_id, p.instance_id
+FROM agent_instances i
+LEFT JOIN instance_classes ic
+  ON ic.tenant_id = i.tenant_id AND ic.key = i.instance_class
+JOIN lifecycle_policies p
+  ON p.tenant_id = i.tenant_id
+ AND ((p.level = 'tenant' AND p.scope_id = i.tenant_id)
+   OR (p.level = 'project' AND p.scope_id = i.project_id)
+   OR (p.level = 'target' AND p.scope_id = i.target_id)
+   OR (p.level = 'instance_class' AND p.scope_id = ic.id)
+   OR (p.level = 'instance' AND p.scope_id = i.id))
+WHERE i.tenant_id = $1
+  AND i.id = $2
+`
+
+type ListInstanceLifecyclePolicyLayersByInstanceIDParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+func (q *Queries) ListInstanceLifecyclePolicyLayersByInstanceID(ctx context.Context, arg ListInstanceLifecyclePolicyLayersByInstanceIDParams) ([]LifecyclePolicy, error) {
+	rows, err := q.db.Query(ctx, listInstanceLifecyclePolicyLayersByInstanceID, arg.TenantID, arg.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LifecyclePolicy{}
+	for rows.Next() {
+		var i LifecyclePolicy
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.Level,
+			&i.ScopeID,
+			&i.Settings,
+			&i.Bounded,
+			&i.UpdatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ProjectID,
+			&i.TargetID,
+			&i.InstanceClassID,
+			&i.InstanceID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLifecyclePolicies = `-- name: ListLifecyclePolicies :many
 SELECT id, tenant_id, level, scope_id, settings, bounded, updated_by, created_at, updated_at, project_id, target_id, instance_class_id, instance_id FROM lifecycle_policies
 WHERE tenant_id = $1 AND ($2::text IS NULL OR level = $2)

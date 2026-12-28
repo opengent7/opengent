@@ -29,6 +29,36 @@ type FailureRecorder interface {
 	RecordFailure(ctx context.Context, e audit.Entry) error
 }
 
+type preResolvedTenantKey struct{}
+
+type preResolvedTenant struct {
+	rawRef           string
+	userID           string
+	isServiceAccount bool
+	isSuperAdmin     bool
+	resolution       tenant.Resolution
+}
+
+func withPreResolvedTenant(ctx context.Context, pre preResolvedTenant) context.Context {
+	return context.WithValue(ctx, preResolvedTenantKey{}, pre)
+}
+
+func preResolvedTenantFromContext(ctx context.Context) (preResolvedTenant, bool) {
+	pre, ok := ctx.Value(preResolvedTenantKey{}).(preResolvedTenant)
+	return pre, ok
+}
+
+func rawTenantRef(c *gin.Context, src tenantSource) string {
+	switch src {
+	case tenantFromHeader:
+		return c.GetHeader(TenantHeader)
+	case tenantFromPath:
+		return c.Param("tenant")
+	default:
+		return ""
+	}
+}
+
 func resolveTenant(resolver TenantResolver, ops map[string]operation) gen.StrictMiddlewareFunc {
 	return func(next gen.StrictHandlerFunc, operationID string) gen.StrictHandlerFunc {
 		src := ops[operationID].tenant
@@ -36,18 +66,30 @@ func resolveTenant(resolver TenantResolver, ops map[string]operation) gen.Strict
 			return next
 		}
 		return func(c *gin.Context, req any) (any, error) {
-			ref := c.GetHeader(TenantHeader)
-			if src == tenantFromPath {
-				ref = c.Param("tenant")
-			}
-			id, ok := auth.FromContext(c.Request.Context())
+			ref := rawTenantRef(c, src)
+			ctx := c.Request.Context()
+			id, ok := auth.FromContext(ctx)
 			if !ok || resolver == nil {
 				return nil, errs.New(errs.CodeUnauthenticated, "authentication required")
 			}
 			if ref == "" {
 				return nil, errs.New(errs.CodeInvalidArgument, TenantHeader+" header is required")
 			}
-			sc, err := resolver.Resolve(c.Request.Context(), id, ref)
+			var (
+				sc  tenant.Scope
+				err error
+			)
+			if pre, ok := preResolvedTenantFromContext(ctx); ok &&
+				pre.resolution.Resolved &&
+				pre.rawRef == ref &&
+				pre.userID == id.UserID &&
+				pre.isServiceAccount == id.IsServiceAccount() &&
+				pre.isSuperAdmin == id.IsSuperAdmin &&
+				(pre.resolution.Err != nil || pre.resolution.Scope.TenantID != "") {
+				sc, err = pre.resolution.Scope, pre.resolution.Err
+			} else {
+				sc, err = resolver.Resolve(ctx, id, ref)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -57,7 +99,7 @@ func resolveTenant(resolver TenantResolver, ops map[string]operation) gen.Strict
 			if sc.Status == domain.TenantDeleting && !sc.SuperAdmin && sc.Role == authz.TenantAdmin && !deletionTenantOperations[operationID] {
 				return nil, errs.New(errs.CodeTenantSuspended, "tenant is suspended")
 			}
-			ctx := tenant.With(c.Request.Context(), sc)
+			ctx = tenant.With(ctx, sc)
 			c.Request = c.Request.WithContext(logx.With(ctx, slog.String("tenant_id", sc.TenantID)))
 			return next(c, req)
 		}

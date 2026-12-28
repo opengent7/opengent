@@ -28,6 +28,37 @@ func (q *Queries) GetLatestSnapshotCompletedAt(ctx context.Context, arg GetLates
 	return column_1, err
 }
 
+const listAvailableScheduledSnapshotIDs = `-- name: ListAvailableScheduledSnapshotIDs :many
+SELECT id FROM snapshots
+WHERE tenant_id = $1 AND instance_id = $2 AND type = 'scheduled' AND status = 'available'
+ORDER BY completed_at DESC, id DESC
+`
+
+type ListAvailableScheduledSnapshotIDsParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+func (q *Queries) ListAvailableScheduledSnapshotIDs(ctx context.Context, arg ListAvailableScheduledSnapshotIDsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listAvailableScheduledSnapshotIDs, arg.TenantID, arg.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listExcessScheduledSnapshots = `-- name: ListExcessScheduledSnapshots :many
 SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified FROM snapshots
 WHERE tenant_id = $1 AND instance_id = $2 AND type = 'scheduled' AND status = 'available'

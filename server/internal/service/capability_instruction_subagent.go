@@ -44,11 +44,7 @@ func instructionEntry(r sqlc.Instruction) domain.CapabilityEntry {
 	}
 }
 
-func instructionViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, rows []sqlc.Instruction) ([]InstructionView, error) {
-	modes, err := loadModes(ctx, q, tenantID, projectID)
-	if err != nil {
-		return nil, err
-	}
+func buildInstructionViews(projectID string, rows []sqlc.Instruction, modes capModes) []InstructionView {
 	out := make([]InstructionView, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, InstructionView{
@@ -67,7 +63,15 @@ func instructionViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID 
 			UpdatedAt:        r.UpdatedAt.Time.UTC(),
 		})
 	}
-	return out, nil
+	return out
+}
+
+func instructionViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, rows []sqlc.Instruction) ([]InstructionView, error) {
+	modes, err := loadModes(ctx, q, tenantID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return buildInstructionViews(projectID, rows, modes), nil
 }
 
 func loadInstruction(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manage bool) (sqlc.Instruction, error) {
@@ -77,34 +81,35 @@ func loadInstruction(ctx context.Context, q *sqlc.Queries, a capAccess, id strin
 }
 
 func (s *CapabilityService) ListInstructions(ctx context.Context, projectID string) ([]InstructionView, error) {
-	return listCapabilities(ctx, s, projectID, "list instructions",
+	return listCapabilitiesBatched[sqlc.Instruction, struct{}, InstructionView](
+		ctx, s, projectID, "list instructions",
 		func(q *sqlc.Queries, tid string) ([]sqlc.Instruction, error) { return q.ListInstructions(ctx, tid) },
+		nil,
 		func(a capAccess, r sqlc.Instruction, pm capProjectModes) bool {
 			return a.capabilityVisible(instructionEntry(r), r.ID, projectID, pm) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID)
 		},
-		func(q *sqlc.Queries, tid string, rows []sqlc.Instruction) ([]InstructionView, error) {
-			return instructionViews(ctx, q, tid, projectID, rows)
+		func(_ capAccess, rows []sqlc.Instruction, modes capModes, _ struct{}) ([]InstructionView, error) {
+			return buildInstructionViews(projectID, rows, modes), nil
 		},
 	)
 }
 
 func (s *CapabilityService) GetInstruction(ctx context.Context, id string) (InstructionView, error) {
-	var out InstructionView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		r, err := loadInstruction(ctx, q, a, id, false)
-		if err != nil {
-			return err
-		}
-		views, err := instructionViews(ctx, q, a.tenantID, "", []sqlc.Instruction{r})
-		if err == nil {
-			out = views[0]
-		}
-		return err
-	})
-	if err != nil {
-		return InstructionView{}, fmt.Errorf("get instruction: %w", err)
-	}
-	return out, nil
+	return getCapabilityBatched[sqlc.Instruction, struct{}, InstructionView](
+		ctx, s, "instruction", "get instruction",
+		func(q *sqlc.Queries, tid string) (sqlc.Instruction, error) {
+			return q.GetInstruction(ctx, sqlc.GetInstructionParams{TenantID: tid, ID: id})
+		},
+		func(r sqlc.Instruction) (domain.CapabilityEntry, string) { return instructionEntry(r), r.ID },
+		func(a capAccess, r sqlc.Instruction) bool {
+			e := instructionEntry(r)
+			return a.visible(e.Scope, e.ProjectID, e.Status)
+		},
+		nil,
+		func(_ capAccess, r sqlc.Instruction, modes capModes, _ struct{}) (InstructionView, error) {
+			return buildInstructionViews("", []sqlc.Instruction{r}, modes)[0], nil
+		},
+	)
 }
 
 func (s *CapabilityService) CreateInstruction(ctx context.Context, in InstructionInput) (InstructionView, error) {
@@ -299,11 +304,7 @@ func subagentEntry(r sqlc.Subagent) domain.CapabilityEntry {
 	}
 }
 
-func subagentViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, rows []sqlc.Subagent) ([]SubagentView, error) {
-	modes, err := loadModes(ctx, q, tenantID, projectID)
-	if err != nil {
-		return nil, err
-	}
+func buildSubagentViews(projectID string, rows []sqlc.Subagent, modes capModes) []SubagentView {
 	out := make([]SubagentView, 0, len(rows))
 	for _, r := range rows {
 		tools := r.Tools
@@ -329,7 +330,15 @@ func subagentViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID str
 			UpdatedAt:        r.UpdatedAt.Time.UTC(),
 		})
 	}
-	return out, nil
+	return out
+}
+
+func subagentViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, rows []sqlc.Subagent) ([]SubagentView, error) {
+	modes, err := loadModes(ctx, q, tenantID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	return buildSubagentViews(projectID, rows, modes), nil
 }
 
 func loadSubagent(ctx context.Context, q *sqlc.Queries, a capAccess, id string, manage bool) (sqlc.Subagent, error) {
@@ -339,34 +348,35 @@ func loadSubagent(ctx context.Context, q *sqlc.Queries, a capAccess, id string, 
 }
 
 func (s *CapabilityService) ListSubagents(ctx context.Context, projectID string) ([]SubagentView, error) {
-	return listCapabilities(ctx, s, projectID, "list subagents",
+	return listCapabilitiesBatched[sqlc.Subagent, struct{}, SubagentView](
+		ctx, s, projectID, "list subagents",
 		func(q *sqlc.Queries, tid string) ([]sqlc.Subagent, error) { return q.ListSubagents(ctx, tid) },
+		nil,
 		func(a capAccess, r sqlc.Subagent, pm capProjectModes) bool {
 			return a.capabilityVisible(subagentEntry(r), r.ID, projectID, pm) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID)
 		},
-		func(q *sqlc.Queries, tid string, rows []sqlc.Subagent) ([]SubagentView, error) {
-			return subagentViews(ctx, q, tid, projectID, rows)
+		func(_ capAccess, rows []sqlc.Subagent, modes capModes, _ struct{}) ([]SubagentView, error) {
+			return buildSubagentViews(projectID, rows, modes), nil
 		},
 	)
 }
 
 func (s *CapabilityService) GetSubagent(ctx context.Context, id string) (SubagentView, error) {
-	var out SubagentView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		r, err := loadSubagent(ctx, q, a, id, false)
-		if err != nil {
-			return err
-		}
-		views, err := subagentViews(ctx, q, a.tenantID, "", []sqlc.Subagent{r})
-		if err == nil {
-			out = views[0]
-		}
-		return err
-	})
-	if err != nil {
-		return SubagentView{}, fmt.Errorf("get subagent: %w", err)
-	}
-	return out, nil
+	return getCapabilityBatched[sqlc.Subagent, struct{}, SubagentView](
+		ctx, s, "subagent", "get subagent",
+		func(q *sqlc.Queries, tid string) (sqlc.Subagent, error) {
+			return q.GetSubagent(ctx, sqlc.GetSubagentParams{TenantID: tid, ID: id})
+		},
+		func(r sqlc.Subagent) (domain.CapabilityEntry, string) { return subagentEntry(r), r.ID },
+		func(a capAccess, r sqlc.Subagent) bool {
+			e := subagentEntry(r)
+			return a.visible(e.Scope, e.ProjectID, e.Status)
+		},
+		nil,
+		func(_ capAccess, r sqlc.Subagent, modes capModes, _ struct{}) (SubagentView, error) {
+			return buildSubagentViews("", []sqlc.Subagent{r}, modes)[0], nil
+		},
+	)
 }
 
 func (s *CapabilityService) CreateSubagent(ctx context.Context, in SubagentInput) (SubagentView, error) {

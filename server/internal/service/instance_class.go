@@ -13,6 +13,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -71,24 +72,91 @@ func (s *InstanceClassService) List(ctx context.Context, projectID string) ([]In
 	if err != nil {
 		return nil, err
 	}
-	var rows []sqlc.InstanceClass
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		if err := seedInstanceClasses(ctx, q, sc.TenantID); err != nil {
+	if projectID == "" && authz.CanTenant(p, authz.InstanceClassManage) != nil {
+		return nil, fmt.Errorf("list instance classes: %w", invalidArgument("project_id", errors.New("project_id is required")))
+	}
+
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	var (
+		count       int64
+		countLoaded bool
+		rows        []sqlc.InstanceClass
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 4)
+	steps = append(steps, func(q *sqlc.Queries) error {
+		n, err := q.CountInstanceClasses(ctx, sc.TenantID)
+		if err != nil {
 			return err
 		}
-		if projectID == "" {
-			if authz.CanTenant(p, authz.InstanceClassManage) != nil {
-				return invalidArgument("project_id", errors.New("project_id is required"))
-			}
-			rows, err = q.ListInstanceClasses(ctx, sc.TenantID)
-			return err
-		}
-		if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
-			return err
-		}
-		rows, err = q.ListInstanceClassesForProject(ctx, sqlc.ListInstanceClassesForProjectParams{TenantID: sc.TenantID, ProjectID: projectID})
-		return err
+		count = n
+		countLoaded = true
+		return nil
 	})
+	if projectID == "" {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListInstanceClasses(ctx, sc.TenantID)
+			if err != nil {
+				return err
+			}
+			rows = r
+			return nil
+		})
+	} else {
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				_, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+				return notFoundOr(err, "project")
+			},
+			func(q *sqlc.Queries) error {
+				role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: sc.TenantID, ProjectID: projectID, UserID: p.UserID,
+				})
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						return authz.CanProject(p, "", authz.ProjectRead)
+					}
+					return err
+				}
+				return authz.CanProject(p, role, authz.ProjectRead)
+			},
+			func(q *sqlc.Queries) error {
+				r, err := q.ListInstanceClassesForProject(ctx, sqlc.ListInstanceClassesForProjectParams{
+					TenantID: sc.TenantID, ProjectID: projectID,
+				})
+				if err != nil {
+					return err
+				}
+				rows = r
+				return nil
+			},
+		)
+	}
+
+	err = withScopeReadBatch(ctx, s.store, readScope, steps...)
+	if countLoaded && count == 0 {
+		rows = nil
+		err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+			if err := seedInstanceClasses(ctx, q, sc.TenantID); err != nil {
+				return err
+			}
+			if projectID == "" {
+				if authz.CanTenant(p, authz.InstanceClassManage) != nil {
+					return invalidArgument("project_id", errors.New("project_id is required"))
+				}
+				var listErr error
+				rows, listErr = q.ListInstanceClasses(ctx, sc.TenantID)
+				return listErr
+			}
+			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
+				return err
+			}
+			var listErr error
+			rows, listErr = q.ListInstanceClassesForProject(ctx, sqlc.ListInstanceClassesForProjectParams{
+				TenantID: sc.TenantID, ProjectID: projectID,
+			})
+			return listErr
+		})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list instance classes: %w", err)
 	}

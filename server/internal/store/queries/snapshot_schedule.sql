@@ -15,3 +15,8 @@ SELECT * FROM snapshots
 WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id') AND type = 'scheduled' AND status = 'available'
 ORDER BY completed_at DESC, id DESC
 OFFSET sqlc.arg('keep');
+
+-- name: ListAvailableScheduledSnapshotIDs :many
+SELECT id FROM snapshots
+WHERE tenant_id = sqlc.arg('tenant_id') AND instance_id = sqlc.arg('instance_id') AND type = 'scheduled' AND status = 'available'
+ORDER BY completed_at DESC, id DESC;

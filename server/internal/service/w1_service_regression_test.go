@@ -386,9 +386,13 @@ func TestBuildLogReaderReadRemapsLoadImageNotFoundAndPropagatesOtherErrors(t *te
 			q := sqlc.New(mockQueryDB{
 				queryRow: func(query string, _ ...any) pgx.Row {
 					switch {
-					case strings.Contains(query, "-- name: GetActiveSessionUser "):
-						user := sqlc.User{ID: "usr_1", Status: "active"}
-						return rolloutStructRow{vals: rolloutStructValues(user)}
+					case strings.Contains(query, "-- name: GetActiveSessionUserWithExpiry "):
+						row := sqlc.GetActiveSessionUserWithExpiryRow{
+							ID:               "usr_1",
+							Status:           "active",
+							SessionExpiresAt: ts(time.Now().Add(time.Hour)),
+						}
+						return rolloutStructRow{vals: rolloutStructValues(row)}
 					case strings.Contains(query, "-- name: GetCustomImageBuild "):
 						b := sqlc.CustomImageBuild{ID: "cib_1", TenantID: "tnt_1", CustomImageID: "img_1"}
 						return rolloutStructRow{vals: rolloutStructValues(b)}

@@ -24,6 +24,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/ratelimit"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 type Store interface {
@@ -352,6 +353,10 @@ func (s *AuthService) createSession(ctx context.Context, q *sqlc.Queries, user s
 	}, nil
 }
 
+var issueRefreshAccessToken = func(signer *auth.TokenSigner, userID, familyID string) (string, time.Time, error) {
+	return signer.Issue(userID, familyID)
+}
+
 func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID string) (*Tokens, error) {
 	if refreshToken == "" {
 		if err := s.allowAnonymousRefreshFailure(ctx); err != nil {
@@ -375,33 +380,51 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 		tokens *Tokens
 		result error
 	)
-	err := s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+	err := s.store.WithScopeTx(ctx, store.Scope{}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		hash := auth.HashToken(refreshToken)
-		familyID, err := q.GetAuthSessionFamilyByTokenHash(ctx, hash)
-		if errors.Is(err, pgx.ErrNoRows) {
+		var (
+			lockNotFound bool
+			sessNotFound bool
+			sessUser     sqlc.GetAuthSessionWithUserByTokenHashRow
+		)
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				_, err := bq.LockAuthSessionFamilyByTokenHash(ctx, hash)
+				if errors.Is(err, pgx.ErrNoRows) {
+					lockNotFound = true
+					return nil
+				}
+				return err
+			},
+			func(bq *sqlc.Queries) error {
+				if lockNotFound && tx == nil {
+					return nil
+				}
+				row, err := bq.GetAuthSessionWithUserByTokenHash(ctx, hash)
+				if errors.Is(err, pgx.ErrNoRows) {
+					sessNotFound = true
+					return nil
+				}
+				if err != nil {
+					return err
+				}
+				if !lockNotFound {
+					sessUser = row
+				}
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+		if lockNotFound || sessNotFound {
 			if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
 				return nil
 			}
 			result = errInvalidSession
 			return s.recordRefreshFailure(ctx, q, "", "", "unknown")
 		}
-		if err != nil {
-			return err
-		}
-		if err := q.LockAuthSessionFamily(ctx, familyID); err != nil {
-			return err
-		}
-		sess, err := q.GetAuthSessionByTokenHash(ctx, hash)
-		if errors.Is(err, pgx.ErrNoRows) {
-			if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
-				return nil
-			}
-			result = errInvalidSession
-			return s.recordRefreshFailure(ctx, q, "", "", "unknown")
-		}
-		if err != nil {
-			return err
-		}
+		sess := sessUser.AuthSession
+		user := sessUser.User
 		if sess.RevokedAt.Valid {
 			if !domain.RefreshReuseIsTheft(sess.RevokedAt.Time, now, s.cfg.RefreshReuseGrace) {
 				if result = s.allowAnonymousRefreshFailure(ctx); result != nil {
@@ -441,10 +464,6 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 			result = errInvalidSession
 			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "expired")
 		}
-		user, err := q.GetUser(ctx, sess.UserID)
-		if err != nil {
-			return err
-		}
 		if user.Status != "active" {
 			n, err := q.RevokeAuthSessionFamily(ctx, sqlc.RevokeAuthSessionFamilyParams{
 				FamilyID: sess.FamilyID, UserID: sess.UserID, Now: ts(now),
@@ -464,16 +483,50 @@ func (s *AuthService) Refresh(ctx context.Context, refreshToken, expectedSID str
 			result = accountLocked(d)
 			return s.recordRefreshFailure(ctx, q, sess.UserID, sess.FamilyID, "account_locked")
 		}
-		if err := q.RevokeAuthSession(ctx, sqlc.RevokeAuthSessionParams{ID: sess.ID, RevokedAt: ts(now)}); err != nil {
-			return err
-		}
 		familyExp := sess.ExpiresAt.Time
 		if maxExp := now.Add(s.cfg.RefreshTokenTTL); familyExp.After(maxExp) {
 			familyExp = maxExp
 		}
-		tokens, err = s.createSession(ctx, q, user, ids.New(ids.Session), sess.FamilyID, sess.ID, sess.Device, familyExp)
+		newSessionID := ids.New(ids.Session)
+		newRefresh, newRefreshHash, err := auth.NewRefreshToken()
 		if err != nil {
 			return err
+		}
+		ci := clientinfo.From(ctx)
+		createParams := sqlc.CreateAuthSessionParams{
+			ID:               newSessionID,
+			FamilyID:         sess.FamilyID,
+			UserID:           user.ID,
+			RefreshTokenHash: newRefreshHash,
+			RotatedFrom:      pgtype.Text{String: sess.ID, Valid: sess.ID != ""},
+			Device:           sess.Device,
+			Ip:               ci.IP,
+			UserAgent:        ci.UserAgent,
+			ExpiresAt:        ts(familyExp),
+		}
+		if err := store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error {
+				return bq.RevokeAuthSession(ctx, sqlc.RevokeAuthSessionParams{ID: sess.ID, RevokedAt: ts(now)})
+			},
+			func(bq *sqlc.Queries) error {
+				if _, err := bq.CreateAuthSession(ctx, createParams); err != nil {
+					return fmt.Errorf("create session: %w", err)
+				}
+				return nil
+			},
+		); err != nil {
+			return err
+		}
+		access, accessExp, err := issueRefreshAccessToken(s.signer, user.ID, sess.FamilyID)
+		if err != nil {
+			return err
+		}
+		tokens = &Tokens{
+			AccessToken:        access,
+			AccessExpiresAt:    accessExp,
+			RefreshToken:       newRefresh,
+			RefreshExpiresAt:   familyExp,
+			MustChangePassword: user.MustChangePassword,
 		}
 		return s.audit.Record(ctx, q, audit.Entry{
 			ActorType: audit.ActorUser, ActorID: sess.UserID,
@@ -640,6 +693,120 @@ func (s *AuthService) Authenticate(ctx context.Context, accessToken string) (aut
 		UserID: user.ID, SessionID: claims.SessionID, Email: user.Email,
 		IsSuperAdmin: user.IsSuperAdmin, MustChangePassword: user.MustChangePassword,
 	}, nil
+}
+
+func (s *AuthService) AuthenticateWithTenant(ctx context.Context, accessToken, tenantRef string) (auth.Identity, tenant.Resolution, error) {
+	if tenantRef == "" {
+		id, err := s.Authenticate(ctx, accessToken)
+		return id, tenant.Resolution{}, err
+	}
+	if strings.HasPrefix(accessToken, APITokenPrefix) || strings.HasPrefix(accessToken, ServiceAccountKeyPrefix) {
+		return s.authenticateAPITokenWithTenant(ctx, accessToken, tenantRef)
+	}
+	claims, err := s.signer.Verify(accessToken)
+	if err != nil {
+		return auth.Identity{}, tenant.Resolution{}, errs.Wrap(errs.CodeUnauthenticated, "invalid access token", err)
+	}
+	if ids.IsServiceAccount(claims.Subject) {
+		id, err := s.Authenticate(ctx, accessToken)
+		return id, tenant.Resolution{}, err
+	}
+	now := s.clock.Now()
+	isID := ids.Valid(ids.Tenant, tenantRef)
+	var (
+		user          sqlc.User
+		sessionLoaded bool
+		sessionNoRows bool
+
+		tenantID         string
+		slug             string
+		status           string
+		role             string
+		membershipStatus string
+		tenantLoaded     bool
+		tenantNoRows     bool
+		tenantErr        error
+	)
+	batchErr := withScopeReadBatch(ctx, s.store, store.Scope{UserID: claims.Subject, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			sessionLoaded, sessionNoRows = false, false
+			u, err := q.GetActiveSessionUser(ctx, sqlc.GetActiveSessionUserParams{
+				FamilyID: claims.SessionID, UserID: claims.Subject, Now: ts(now),
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					sessionNoRows = true
+					return errInvalidSession
+				}
+				return err
+			}
+			user = u
+			sessionLoaded = true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			tenantLoaded, tenantNoRows, tenantErr = false, false, nil
+			if isID {
+				row, err := q.ResolveTenantByID(ctx, sqlc.ResolveTenantByIDParams{ID: tenantRef, UserID: claims.Subject})
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						tenantNoRows = true
+						return nil
+					}
+					tenantErr = err
+					return err
+				}
+				tenantID, slug, status, role, membershipStatus = row.ID, row.Slug, row.Status, row.Role, row.MembershipStatus
+				tenantLoaded = true
+				return nil
+			}
+			row, err := q.ResolveTenantBySlug(ctx, sqlc.ResolveTenantBySlugParams{Slug: tenantRef, UserID: claims.Subject})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					tenantNoRows = true
+					return nil
+				}
+				tenantErr = err
+				return err
+			}
+			tenantID, slug, status, role, membershipStatus = row.ID, row.Slug, row.Status, row.Role, row.MembershipStatus
+			tenantLoaded = true
+			return nil
+		},
+	)
+	if sessionNoRows {
+		return auth.Identity{}, tenant.Resolution{}, errInvalidSession
+	}
+	if !sessionLoaded {
+		return auth.Identity{}, tenant.Resolution{}, fmt.Errorf("load session %s: %w", claims.SessionID, batchErr)
+	}
+	if batchErr != nil && (tenantErr == nil || !errors.Is(batchErr, tenantErr)) {
+		return auth.Identity{}, tenant.Resolution{}, fmt.Errorf("load session %s: %w", claims.SessionID, batchErr)
+	}
+	if user.Status != "active" {
+		return auth.Identity{}, tenant.Resolution{}, errAccountDisabled
+	}
+	if d := domain.LockedFor(timePtr(user.LockedUntil), now); d > 0 {
+		return auth.Identity{}, tenant.Resolution{}, accountLocked(d)
+	}
+	id := auth.Identity{
+		UserID: user.ID, SessionID: claims.SessionID, Email: user.Email,
+		IsSuperAdmin: user.IsSuperAdmin, MustChangePassword: user.MustChangePassword,
+	}
+	if batchErr != nil || id.IsServiceAccount() {
+		return id, tenant.Resolution{}, nil
+	}
+	if tenantNoRows {
+		if id.IsSuperAdmin {
+			return id, tenant.Resolution{}, nil
+		}
+		return id, tenant.Resolution{Err: errs.NotFound("tenant"), Resolved: true}, nil
+	}
+	if !tenantLoaded {
+		return id, tenant.Resolution{}, nil
+	}
+	sc, rerr := buildResolvedTenantScope(id, tenantID, slug, status, role, membershipStatus, false)
+	return id, tenant.Resolution{Scope: sc, Err: rerr, Resolved: true}, nil
 }
 
 func (s *AuthService) ChangePassword(ctx context.Context, id auth.Identity, current, next string) error {

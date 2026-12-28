@@ -587,6 +587,95 @@ func (q *Queries) GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (Eva
 	return i, err
 }
 
+const getEvalTrialWithInstanceState = `-- name: GetEvalTrialWithInstanceState :one
+SELECT tr.id, tr.tenant_id, tr.run_id, tr.suite_id, tr.run_kind, tr.arm_key, tr.target_id, tr.route_group_id, tr.agent_version,
+       tr.instance_id, tr.eval_approval_id, tr.eval_approval_digest, tr.max_concurrency, tr.status, tr.block_reason,
+       tr.grader_results, tr.ledger_summary, tr.started_at, tr.finished_at, tr.created_at, tr.updated_at,
+       tr.requested_model, tr.seed_status, tr.seed_digest_observed,
+       tr.task_spec, tr.drive_state, tr.drive_attempts, tr.drive_last_error,
+       COALESCE(i.state, '')::text AS instance_state
+FROM eval_trials tr
+LEFT JOIN agent_instances i
+  ON i.tenant_id = tr.tenant_id
+ AND i.id = tr.instance_id
+ AND tr.instance_id <> ''
+WHERE tr.tenant_id = $1 AND tr.id = $2
+`
+
+type GetEvalTrialWithInstanceStateParams struct {
+	TenantID string
+	ID       string
+}
+
+type GetEvalTrialWithInstanceStateRow struct {
+	ID                 string
+	TenantID           string
+	RunID              string
+	SuiteID            string
+	RunKind            string
+	ArmKey             string
+	TargetID           string
+	RouteGroupID       string
+	AgentVersion       string
+	InstanceID         pgtype.Text
+	EvalApprovalID     pgtype.Text
+	EvalApprovalDigest string
+	MaxConcurrency     int32
+	Status             string
+	BlockReason        string
+	GraderResults      []byte
+	LedgerSummary      []byte
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	RequestedModel     string
+	SeedStatus         string
+	SeedDigestObserved string
+	TaskSpec           []byte
+	DriveState         string
+	DriveAttempts      int32
+	DriveLastError     string
+	InstanceState      string
+}
+
+func (q *Queries) GetEvalTrialWithInstanceState(ctx context.Context, arg GetEvalTrialWithInstanceStateParams) (GetEvalTrialWithInstanceStateRow, error) {
+	row := q.db.QueryRow(ctx, getEvalTrialWithInstanceState, arg.TenantID, arg.ID)
+	var i GetEvalTrialWithInstanceStateRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.RunID,
+		&i.SuiteID,
+		&i.RunKind,
+		&i.ArmKey,
+		&i.TargetID,
+		&i.RouteGroupID,
+		&i.AgentVersion,
+		&i.InstanceID,
+		&i.EvalApprovalID,
+		&i.EvalApprovalDigest,
+		&i.MaxConcurrency,
+		&i.Status,
+		&i.BlockReason,
+		&i.GraderResults,
+		&i.LedgerSummary,
+		&i.StartedAt,
+		&i.FinishedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RequestedModel,
+		&i.SeedStatus,
+		&i.SeedDigestObserved,
+		&i.TaskSpec,
+		&i.DriveState,
+		&i.DriveAttempts,
+		&i.DriveLastError,
+		&i.InstanceState,
+	)
+	return i, err
+}
+
 const getPluginEvalApprovalByID = `-- name: GetPluginEvalApprovalByID :one
 SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
 FROM plugin_eval_approvals
@@ -809,6 +898,109 @@ func (q *Queries) ListEvalTrialsByRun(ctx context.Context, arg ListEvalTrialsByR
 			&i.DriveState,
 			&i.DriveAttempts,
 			&i.DriveLastError,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listEvalTrialsWithInstanceStateByRun = `-- name: ListEvalTrialsWithInstanceStateByRun :many
+SELECT tr.id, tr.tenant_id, tr.run_id, tr.suite_id, tr.run_kind, tr.arm_key, tr.target_id, tr.route_group_id, tr.agent_version,
+       tr.instance_id, tr.eval_approval_id, tr.eval_approval_digest, tr.max_concurrency, tr.status, tr.block_reason,
+       tr.grader_results, tr.ledger_summary, tr.started_at, tr.finished_at, tr.created_at, tr.updated_at,
+       tr.requested_model, tr.seed_status, tr.seed_digest_observed,
+       tr.task_spec, tr.drive_state, tr.drive_attempts, tr.drive_last_error,
+       COALESCE(i.state, '')::text AS instance_state
+FROM eval_trials tr
+LEFT JOIN agent_instances i
+  ON i.tenant_id = tr.tenant_id
+ AND i.id = tr.instance_id
+ AND tr.instance_id <> ''
+WHERE tr.tenant_id = $1 AND tr.run_id = $2
+ORDER BY tr.created_at, tr.id
+`
+
+type ListEvalTrialsWithInstanceStateByRunParams struct {
+	TenantID string
+	RunID    string
+}
+
+type ListEvalTrialsWithInstanceStateByRunRow struct {
+	ID                 string
+	TenantID           string
+	RunID              string
+	SuiteID            string
+	RunKind            string
+	ArmKey             string
+	TargetID           string
+	RouteGroupID       string
+	AgentVersion       string
+	InstanceID         pgtype.Text
+	EvalApprovalID     pgtype.Text
+	EvalApprovalDigest string
+	MaxConcurrency     int32
+	Status             string
+	BlockReason        string
+	GraderResults      []byte
+	LedgerSummary      []byte
+	StartedAt          pgtype.Timestamptz
+	FinishedAt         pgtype.Timestamptz
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+	RequestedModel     string
+	SeedStatus         string
+	SeedDigestObserved string
+	TaskSpec           []byte
+	DriveState         string
+	DriveAttempts      int32
+	DriveLastError     string
+	InstanceState      string
+}
+
+func (q *Queries) ListEvalTrialsWithInstanceStateByRun(ctx context.Context, arg ListEvalTrialsWithInstanceStateByRunParams) ([]ListEvalTrialsWithInstanceStateByRunRow, error) {
+	rows, err := q.db.Query(ctx, listEvalTrialsWithInstanceStateByRun, arg.TenantID, arg.RunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEvalTrialsWithInstanceStateByRunRow{}
+	for rows.Next() {
+		var i ListEvalTrialsWithInstanceStateByRunRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RunID,
+			&i.SuiteID,
+			&i.RunKind,
+			&i.ArmKey,
+			&i.TargetID,
+			&i.RouteGroupID,
+			&i.AgentVersion,
+			&i.InstanceID,
+			&i.EvalApprovalID,
+			&i.EvalApprovalDigest,
+			&i.MaxConcurrency,
+			&i.Status,
+			&i.BlockReason,
+			&i.GraderResults,
+			&i.LedgerSummary,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RequestedModel,
+			&i.SeedStatus,
+			&i.SeedDigestObserved,
+			&i.TaskSpec,
+			&i.DriveState,
+			&i.DriveAttempts,
+			&i.DriveLastError,
+			&i.InstanceState,
 		); err != nil {
 			return nil, err
 		}

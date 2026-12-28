@@ -146,16 +146,31 @@ func (s *CredentialService) ResolveModelRoute(ctx context.Context, caller gatewa
 	}
 }
 
-func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, caller gateway.Upstream, groupID, modelSlug, revisionID string,
-	strategyRaw, membersRaw []byte,
-) (gateway.ModelRoute, error) {
+type decodedModelRouteSpec struct {
+	out         gateway.ModelRoute
+	strategy    domain.RouteStrategySnapshot
+	members     []domain.RouteMember
+	providerIDs []string
+}
+
+type modelRouteSnapshotData struct {
+	providers  []sqlc.ListModelRouteProvidersRow
+	entries    []sqlc.ListModelRouteCatalogEntriesRow
+	accounts   []sqlc.ListModelRouteAccountsRow
+	plugins    map[string]string
+	settings   domain.ModelGatewaySettings
+	policy     domain.SecurityPolicy
+	policyRows []sqlc.ModelGatewayPolicy
+}
+
+func decodeModelRouteSpec(groupID, modelSlug, revisionID string, strategyRaw, membersRaw []byte) (decodedModelRouteSpec, error) {
 	var strategy domain.RouteStrategySnapshot
 	var members []domain.RouteMember
 	if err := json.Unmarshal(strategyRaw, &strategy); err != nil {
-		return gateway.ModelRoute{}, fmt.Errorf("decode strategy of revision %s: %w", revisionID, err)
+		return decodedModelRouteSpec{}, fmt.Errorf("decode strategy of revision %s: %w", revisionID, err)
 	}
 	if err := json.Unmarshal(membersRaw, &members); err != nil {
-		return gateway.ModelRoute{}, fmt.Errorf("decode members of revision %s: %w", revisionID, err)
+		return decodedModelRouteSpec{}, fmt.Errorf("decode members of revision %s: %w", revisionID, err)
 	}
 	out := gateway.ModelRoute{
 		RouteGroupID: groupID, ModelSlug: modelSlug, RevisionID: revisionID, Strategy: strategy.Strategy,
@@ -178,94 +193,110 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			providerIDs = append(providerIDs, dp)
 		}
 	}
-	if len(providerIDs) == 0 {
-		return out, nil
+	return decodedModelRouteSpec{
+		out:         out,
+		strategy:    strategy,
+		members:     members,
+		providerIDs: providerIDs,
+	}, nil
+}
+
+func (s *CredentialService) modelRouteReadSteps(ctx context.Context, tenantID string, providerIDs []string, data *modelRouteSnapshotData) []func(*sqlc.Queries) error {
+	return []func(*sqlc.Queries) error{
+		func(bq *sqlc.Queries) (err error) {
+			data.providers, err = bq.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: providerIDs})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.entries, err = bq.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tenantID, ProviderIds: providerIDs})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.accounts, err = bq.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: providerIDs})
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.plugins, err = gatewayPluginStates(ctx, bq, tenantID, s.failedPlugins)
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.settings, err = modelGatewaySettings(ctx, bq)
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.policy, err = loadSecurityPolicy(ctx, bq, tenantID)
+			return err
+		},
+		func(bq *sqlc.Queries) (err error) {
+			data.policyRows, err = bq.ListEnabledModelGatewayPolicies(ctx, tenantID)
+			return err
+		},
 	}
-	tid, pids := caller.TenantID, providerIDs
-	var (
-		providers  []sqlc.ListModelRouteProvidersRow
-		entries    []sqlc.ListModelRouteCatalogEntriesRow
-		accounts   []sqlc.ListModelRouteAccountsRow
-		plugins    map[string]string
-		settings   domain.ModelGatewaySettings
-		policy     domain.SecurityPolicy
-		policyRows []sqlc.ModelGatewayPolicy
-	)
-	if err := store.Batch(ctx, tx, q,
-		func(bq *sqlc.Queries) (err error) {
-			providers, err = bq.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tid, ProviderIds: pids})
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			entries, err = bq.ListModelRouteCatalogEntries(ctx, sqlc.ListModelRouteCatalogEntriesParams{TenantID: tid, ProviderIds: pids})
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			accounts, err = bq.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tid, ProviderIds: pids})
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			plugins, err = gatewayPluginStates(ctx, bq, tid, s.failedPlugins)
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			settings, err = modelGatewaySettings(ctx, bq)
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			policy, err = loadSecurityPolicy(ctx, bq, tid)
-			return err
-		},
-		func(bq *sqlc.Queries) (err error) {
-			policyRows, err = bq.ListEnabledModelGatewayPolicies(ctx, tid)
-			return err
-		},
-	); err != nil {
-		return out, err
-	}
-	out.LoopGuard = policy.ModelGatewayLoopGuard
-	out.StreamContinuation = policy.ModelGatewayStreamContinuation
-	out.PIIMasking = policy.ModelGatewayPIIMasking
-	out.PIIConfig = policy.ModelGatewayPIIConfig
-	out.ContentRoutingEnabled = policy.ModelGatewayContentRouting
-	out.ContentRouting = strategy.ContentRouting
-	out.D129 = domain.ComputeEffectiveModelGatewayD129(settings, policy.ModelGatewayD129Switches)
-	var err error
-	if out.Policies, err = decodeModelGatewayPolicies(policyRows); err != nil {
-		return out, err
+}
+
+func collectModelRoutePluginIDs(providers []sqlc.ListModelRouteProvidersRow, projectID string, d129 domain.EffectiveModelGatewayD129) []string {
+	if !d129.ProviderPlugins {
+		return nil
 	}
 	var pluginIDs []string
-	if out.D129.ProviderPlugins {
-		for _, p := range providers {
-			if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
-				continue
-			}
-			if !domain.IsMagpiePluginProvider(p.UpstreamProvider) {
-				continue
-			}
-			cfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
-			if cfg.PluginID != "" && !slices.Contains(pluginIDs, cfg.PluginID) {
-				pluginIDs = append(pluginIDs, cfg.PluginID)
-			}
+	for _, p := range providers {
+		if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, projectID) {
+			continue
+		}
+		if !domain.IsMagpiePluginProvider(p.UpstreamProvider) {
+			continue
+		}
+		cfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+		if cfg.PluginID != "" && !slices.Contains(pluginIDs, cfg.PluginID) {
+			pluginIDs = append(pluginIDs, cfg.PluginID)
 		}
 	}
+	return pluginIDs
+}
+
+func loadModelRouteTenantPlugins(
+	pluginIDs []string,
+	fetch func(ids []string) ([]sqlc.ModelGatewayProviderPlugin, error),
+) (map[string]sqlc.ModelGatewayProviderPlugin, error) {
 	tenantPlugins := map[string]sqlc.ModelGatewayProviderPlugin{}
-	if len(pluginIDs) > 0 {
-		rows, perr := q.ListTenantProviderPluginsByIDs(ctx, sqlc.ListTenantProviderPluginsByIDsParams{TenantID: tid, Ids: pluginIDs})
-		if perr != nil {
-			return out, perr
-		}
-		for _, pp := range rows {
-			tenantPlugins[pp.ID] = pp
-		}
+	if len(pluginIDs) == 0 {
+		return tenantPlugins, nil
 	}
+	rows, err := fetch(pluginIDs)
+	if err != nil {
+		return nil, err
+	}
+	for _, pp := range rows {
+		tenantPlugins[pp.ID] = pp
+	}
+	return tenantPlugins, nil
+}
+
+func assembleModelRoute(
+	spec decodedModelRouteSpec,
+	caller gateway.Upstream,
+	data modelRouteSnapshotData,
+	d129 domain.EffectiveModelGatewayD129,
+	policies []domain.ModelGatewayPolicy,
+	tenantPlugins map[string]sqlc.ModelGatewayProviderPlugin,
+) gateway.ModelRoute {
+	out := spec.out
+	out.LoopGuard = data.policy.ModelGatewayLoopGuard
+	out.StreamContinuation = data.policy.ModelGatewayStreamContinuation
+	out.PIIMasking = data.policy.ModelGatewayPIIMasking
+	out.PIIConfig = data.policy.ModelGatewayPIIConfig
+	out.ContentRoutingEnabled = data.policy.ModelGatewayContentRouting
+	out.ContentRouting = spec.strategy.ContentRouting
+	out.D129 = d129
+	out.Policies = policies
+
 	usable := map[string]sqlc.ListModelRouteProvidersRow{}
 	skipped := map[string]gateway.SkippedMember{}
-	for _, p := range providers {
+	for _, p := range data.providers {
 		if p.Status != domain.GatewayStatusActive || !domain.ProjectAllowed(p.AllowedProjectIds, caller.ProjectID) {
 			continue
 		}
-		if reason := gatewayPluginReason(plugins, p.PluginKey); reason != "" {
+		if reason := gatewayPluginReason(data.plugins, p.PluginKey); reason != "" {
 			skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: reason}
 			continue
 		}
@@ -292,7 +323,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 					effSpec = pp.Spec
 				}
 			}
-			if !domain.MagpiePluginSpecAllowed(effSpec, settings.ProviderPluginAllowedSpecs) {
+			if !domain.MagpiePluginSpecAllowed(effSpec, data.settings.ProviderPluginAllowedSpecs) {
 				skipped[p.ID] = gateway.SkippedMember{ProviderID: p.ID, PluginKey: p.PluginKey, Reason: "provider_plugin_not_allowed"}
 				continue
 			}
@@ -320,7 +351,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 	}
 	byProvider := map[string][]string{}
 	quotasByProvider := map[string]map[string]route.AccountQuota{}
-	for _, a := range accounts {
+	for _, a := range data.accounts {
 		byProvider[a.ProviderID] = append(byProvider[a.ProviderID], a.ID)
 		if a.MaxConcurrency.Valid || a.MaxRpm.Valid {
 			out.AccountLimits[a.ID] = domain.AccountLimits{MaxConcurrency: int4Ptr(a.MaxConcurrency), MaxRPM: int4Ptr(a.MaxRpm)}
@@ -346,8 +377,8 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			quotasByProvider[a.ProviderID][a.ID] = route.AccountQuota{IsSubscription: true, FreeQuota: true}
 		}
 	}
-	catalog := newCatalogIndex(entries)
-	for i, m := range members {
+	catalog := newCatalogIndex(data.entries)
+	for i, m := range spec.members {
 		if skip, ok := skipped[m.ProviderID]; ok {
 			out.Skipped = append(out.Skipped, skip)
 			continue
@@ -370,7 +401,7 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			AccountQuotas:   quotasByProvider[m.ProviderID],
 			UseFirst:        p.UseFirst,
 			NoStandIn:       p.NoStandIn,
-			EffortRoundDown: domain.EffectiveEffortRounding(settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,
+			EffortRoundDown: domain.EffectiveEffortRounding(data.settings.EffortRounding, p.EffortRounding) == domain.EffortRoundDown,
 			ContextTokens:   ctxTokens, PricePerMillion: pricePerM, CacheReadPricePerMillion: cacheReadPerM, HasPrice: hasPrice,
 			ReasoningEffort: m.ReasoningEffort,
 		}
@@ -382,8 +413,8 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 		out.MemberIndexes = append(out.MemberIndexes, i)
 		out.Prices = append(out.Prices, priceSnap)
 	}
-	if out.ContentRoutingEnabled && strategy.ContentRouting != nil && strategy.ContentRouting.DecisionModel != nil {
-		dm := strategy.ContentRouting.DecisionModel
+	if out.ContentRoutingEnabled && spec.strategy.ContentRouting != nil && spec.strategy.ContentRouting.DecisionModel != nil {
+		dm := spec.strategy.ContentRouting.DecisionModel
 		if p, ok := usable[dm.ProviderID]; ok && p.ProviderKind == domain.GatewayKindNative && p.PluginKey == domain.GatewayPluginOpenGent {
 			dmURL, hasDMURL := gatewayProtocolURL(p, dm.Protocol)
 			if entry, served := catalog.serves(domain.RouteMember{
@@ -407,6 +438,112 @@ func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries
 			}
 		}
 	}
+	return out
+}
+
+func (s *CredentialService) buildModelRoute(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, caller gateway.Upstream, groupID, modelSlug, revisionID string,
+	strategyRaw, membersRaw []byte,
+) (gateway.ModelRoute, error) {
+	spec, err := decodeModelRouteSpec(groupID, modelSlug, revisionID, strategyRaw, membersRaw)
+	if err != nil || len(spec.providerIDs) == 0 {
+		return spec.out, err
+	}
+	var data modelRouteSnapshotData
+	if err := store.Batch(ctx, tx, q, s.modelRouteReadSteps(ctx, caller.TenantID, spec.providerIDs, &data)...); err != nil {
+		return spec.out, err
+	}
+	d129 := domain.ComputeEffectiveModelGatewayD129(data.settings, data.policy.ModelGatewayD129Switches)
+	policies, err := decodeModelGatewayPolicies(data.policyRows)
+	if err != nil {
+		return spec.out, err
+	}
+	tenantPlugins, err := loadModelRouteTenantPlugins(collectModelRoutePluginIDs(data.providers, caller.ProjectID, d129),
+		func(ids []string) ([]sqlc.ModelGatewayProviderPlugin, error) {
+			return q.ListTenantProviderPluginsByIDs(ctx, sqlc.ListTenantProviderPluginsByIDsParams{TenantID: caller.TenantID, Ids: ids})
+		})
+	if err != nil {
+		return spec.out, err
+	}
+	return assembleModelRoute(spec, caller, data, d129, policies, tenantPlugins), nil
+}
+
+func (s *CredentialService) buildContinuationRouteReadBatch(
+	ctx context.Context,
+	caller gateway.Upstream,
+	requestedModel string,
+	b gateway.ContinuationBinding,
+	strategyRaw, membersRaw []byte,
+	liveNow func() time.Time,
+) (gateway.ModelRoute, error) {
+	spec, err := decodeModelRouteSpec(b.RouteGroupID, "", b.RevisionID, strategyRaw, membersRaw)
+	if err != nil {
+		return spec.out, err
+	}
+	if len(spec.providerIDs) == 0 {
+		if liveNow != nil && !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
+			return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
+		}
+		return spec.out, nil
+	}
+	var (
+		data       modelRouteSnapshotData
+		liveGroup  sqlc.ModelRouteGroup
+		groupFound bool
+	)
+	steps := append(
+		s.modelRouteReadSteps(ctx, caller.TenantID, spec.providerIDs, &data),
+		func(bq *sqlc.Queries) error {
+			var err error
+			liveGroup, err = bq.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: caller.TenantID, ID: b.RouteGroupID})
+			if errors.Is(err, pgx.ErrNoRows) {
+				groupFound = false
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			groupFound = true
+			return nil
+		},
+	)
+	batchScope := store.Scope{TenantID: caller.TenantID, ReadOnly: true, RepeatableRead: true}
+	if err := withScopeReadBatch(ctx, s.store, batchScope, steps...); err != nil {
+		return spec.out, err
+	}
+	if liveNow != nil && !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
+	}
+	if !groupFound || liveGroup.Status != domain.RouteGroupPublished || !domain.ProjectAllowed(liveGroup.AllowedProjectIds, caller.ProjectID) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationRevoked
+	}
+	if liveGroup.ModelSlug != requestedModel && !data.policy.IgnoreContinuationModelMismatch() {
+		return gateway.ModelRoute{}, gateway.ErrContinuationModelMismatch
+	}
+	spec.out.ModelSlug = liveGroup.ModelSlug
+	d129 := domain.ComputeEffectiveModelGatewayD129(data.settings, data.policy.ModelGatewayD129Switches)
+	policies, err := decodeModelGatewayPolicies(data.policyRows)
+	if err != nil {
+		return spec.out, err
+	}
+	pluginIDs := collectModelRoutePluginIDs(data.providers, caller.ProjectID, d129)
+	tenantPlugins, err := loadModelRouteTenantPlugins(pluginIDs,
+		func(ids []string) ([]sqlc.ModelGatewayProviderPlugin, error) {
+			var rows []sqlc.ModelGatewayProviderPlugin
+			err := withScopeReadBatch(ctx, s.store, batchScope, func(q *sqlc.Queries) error {
+				var err error
+				rows, err = q.ListTenantProviderPluginsByIDs(ctx, sqlc.ListTenantProviderPluginsByIDsParams{TenantID: caller.TenantID, Ids: ids})
+				return err
+			})
+			return rows, err
+		})
+	if err != nil {
+		return spec.out, err
+	}
+	if len(pluginIDs) > 0 && liveNow != nil && !b.ExpiresAt.IsZero() && !domain.ContinuationLive(b.ExpiresAt, liveNow()) {
+		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
+	}
+	out := assembleModelRoute(spec, caller, data, d129, policies, tenantPlugins)
+	out.PIIMaskingOverride = domain.NormalizeRoutePIIOverride(liveGroup.PiiMaskingOverride)
 	return out, nil
 }
 
@@ -643,23 +780,29 @@ func (s *CredentialService) ModelCredentialAtVersion(ctx context.Context, tenant
 		ttl := s.effectiveCacheTTL()
 		expiresAt := startedAt.Add(ttl)
 		var row sqlc.GetModelGatewayAccountCredentialRow
-		err := s.store.WithScope(loadCtx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		err := withScopeReadBatch(loadCtx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 			if accountID == "" {
 				c, err := q.GetModelGatewayConnectionCredential(loadCtx, sqlc.GetModelGatewayConnectionCredentialParams{
 					TenantID: tenantID, ProviderID: providerID,
 				})
+				if err != nil {
+					return err
+				}
 				row.SecretID = c.SecretID
 				row.ValueEnc = c.ValueEnc
 				row.BoundDestination = c.BoundDestination
 				row.AadVersion = c.AadVersion
 				row.UpdatedAt = c.UpdatedAt
-				return err
+				return nil
 			}
-			var err error
-			row, err = q.GetModelGatewayAccountCredential(loadCtx, sqlc.GetModelGatewayAccountCredentialParams{
+			got, err := q.GetModelGatewayAccountCredential(loadCtx, sqlc.GetModelGatewayAccountCredentialParams{
 				TenantID: tenantID, ProviderID: providerID, AccountID: accountID,
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			row = got
+			return nil
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return credFlightResult{}, gateway.ErrCredentialDenied
@@ -749,101 +892,180 @@ func (s *CredentialService) ModelConnectionProbe(ctx context.Context, tenantID, 
 	if tenantID == "" || providerID == "" {
 		return out, gateway.ErrModelConnectionNotFound
 	}
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		rows, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{TenantID: tenantID, ProviderIds: []string{providerID}})
+	scope := store.Scope{TenantID: tenantID, ReadOnly: true}
+
+	var rows []sqlc.ListModelRouteProvidersRow
+	if err := withScopeReadBatch(ctx, s.store, scope, func(q *sqlc.Queries) error {
+		got, err := q.ListModelRouteProviders(ctx, sqlc.ListModelRouteProvidersParams{
+			TenantID:    tenantID,
+			ProviderIds: []string{providerID},
+		})
 		if err != nil {
 			return err
 		}
-		if len(rows) == 0 {
-			return gateway.ErrModelConnectionNotFound
-		}
-		p := rows[0]
-		plugins, err := gatewayPluginStates(ctx, q, tenantID, s.failedPlugins)
-		if err != nil {
-			return err
-		}
-		proto := probeProtocol(p)
-		cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
-		active := p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == ""
-		if domain.IsSubscriptionUpstreamProvider(p.UpstreamProvider) {
-			plat, _ := modelGatewaySettings(ctx, q)
-			secPol, _ := loadSecurityPolicy(ctx, q, tenantID)
-			d129 := domain.ComputeEffectiveModelGatewayD129(plat, secPol.ModelGatewayD129Switches)
-			if !d129.SubscriptionProviders {
-				active = false
-			}
-		}
-		var pluginOverride *sqlc.ModelGatewayProviderPlugin
-		if domain.IsMagpiePluginProvider(p.UpstreamProvider) {
-			plat, _ := modelGatewaySettings(ctx, q)
-			secPol, _ := loadSecurityPolicy(ctx, q, tenantID)
-			d129 := domain.ComputeEffectiveModelGatewayD129(plat, secPol.ModelGatewayD129Switches)
-			if !d129.ProviderPlugins {
-				active = false
-			}
-			if cloudCfg.PluginID != "" {
-				pp, perr := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{TenantID: tenantID, ID: cloudCfg.PluginID})
-				if perr != nil || pp.Status == domain.ProviderPluginStatusDisabled {
-					active = false
-				} else {
-					pluginOverride = &pp
-					cloudCfg = mergeMagpiePluginConfig(cloudCfg, &pp)
-				}
-			}
-			if !domain.MagpiePluginSpecAllowed(cloudCfg.PluginSpec, plat.ProviderPluginAllowedSpecs) {
-				active = false
-			}
-		}
-		out = gateway.ModelConnectionProbe{
-			PluginKey: p.PluginKey, External: p.ProviderKind == domain.GatewayKindExternal,
-			Active:              active,
-			ProviderUpdatedAt:   p.UpdatedAt.Time,
-			Protocol:            proto,
-			AuthHeader:          p.AuthHeader,
-			ModelsURL:           p.ModelsUrl,
-			BaseAPI:             p.BaseApi,
-			UpstreamProvider:    p.UpstreamProvider,
-			CloudConfig:         cloudCfg,
-			ChatBaseURL:         p.ChatBaseUrl,
-			ResponsesBaseURL:    p.ResponsesBaseUrl,
-			AnthropicBaseURL:    p.AnthropicBaseUrl,
-			GeminiBaseURL:       p.GeminiBaseUrl,
-			FetchModelsDisabled: !p.FetchModels,
-			ManagementScope: domain.ManagementScopeState{
-				Scope: p.ManagementScope, Result: p.ManagementResult, DedicatedAllowed: p.DedicatedAllowed, Attested: p.DedicatedAttested,
-			}.Effective(),
-		}
-		if p.ManagementScope != domain.GatewayManagementScopeNone {
-			out.RequestedManagementScope = p.ManagementScope
-		}
-		hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
-			(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "" || strings.TrimSpace(p.GeminiBaseUrl) != "")
-		if res, ok := gatewayProtocolURLWithPlugin(p, string(proto), pluginOverride); ok {
-			out.BaseURL, out.PathStyle, out.PluginDefaultURL = res.URL, res.PathStyle, res.PluginDefaultURL
-		} else if !hasPerProto {
-			if base, ok := gatewayBaseURL(p); ok {
-				out.BaseURL = base
-			}
-		}
-		if out.External {
-			return nil
-		}
-		accounts, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{TenantID: tenantID, ProviderIds: []string{providerID}})
-		if err != nil {
-			return err
-		}
-		if len(accounts) > 0 {
-			out.AccountID = accounts[0].ID
-			out.ExternalAccountRef = accounts[0].ExternalAccountRef
-			out.TokenVersion = accounts[0].TokenVersion
-			out.PlanType = accounts[0].PlanType
-		}
+		rows = got
 		return nil
-	})
-	if err != nil && !errors.Is(err, gateway.ErrModelConnectionNotFound) {
+	}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return gateway.ModelConnectionProbe{}, gateway.ErrModelConnectionNotFound
+		}
 		return gateway.ModelConnectionProbe{}, fmt.Errorf("load model gateway connection %s: %w", providerID, err)
 	}
-	return out, err
+	if len(rows) == 0 {
+		return gateway.ModelConnectionProbe{}, gateway.ErrModelConnectionNotFound
+	}
+
+	p := rows[0]
+	proto := probeProtocol(p)
+	cloudCfg, _ := domain.ParseUpstreamCloudConfig(p.UpstreamConfig)
+	isSubscription := domain.IsSubscriptionUpstreamProvider(p.UpstreamProvider)
+	isMagpie := domain.IsMagpiePluginProvider(p.UpstreamProvider)
+	needSwitches := isSubscription || isMagpie
+	needTenantPlugin := isMagpie && cloudCfg.PluginID != ""
+	isExternal := p.ProviderKind == domain.GatewayKindExternal
+
+	var (
+		plugins         map[string]string
+		plat            domain.ModelGatewaySettings
+		secPol          domain.SecurityPolicy
+		tenantPlugin    sqlc.ModelGatewayProviderPlugin
+		hasTenantPlugin bool
+		accounts        []sqlc.ListModelRouteAccountsRow
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 5)
+	steps = append(steps, func(q *sqlc.Queries) error {
+		got, err := gatewayPluginStates(ctx, q, tenantID, s.failedPlugins)
+		if err != nil {
+			return err
+		}
+		plugins = got
+		return nil
+	})
+	if needSwitches {
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				got, err := modelGatewaySettings(ctx, q)
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						return nil
+					}
+					return err
+				}
+				plat = got
+				return nil
+			},
+			func(q *sqlc.Queries) error {
+				got, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						return nil
+					}
+					return fmt.Errorf("load security policy of %s: %w", tenantID, err)
+				}
+				secPol, _ = domain.ParseSecurityPolicy(got)
+				return nil
+			},
+		)
+	}
+	if needTenantPlugin {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			got, err := q.GetTenantProviderPlugin(ctx, sqlc.GetTenantProviderPluginParams{
+				TenantID: tenantID,
+				ID:       cloudCfg.PluginID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return err
+			}
+			tenantPlugin = got
+			hasTenantPlugin = true
+			return nil
+		})
+	}
+	if !isExternal {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			got, err := q.ListModelRouteAccounts(ctx, sqlc.ListModelRouteAccountsParams{
+				TenantID:    tenantID,
+				ProviderIds: []string{providerID},
+			})
+			if err != nil {
+				return err
+			}
+			accounts = got
+			return nil
+		})
+	}
+
+	if err := withScopeReadBatch(ctx, s.store, scope, steps...); err != nil {
+		return gateway.ModelConnectionProbe{}, fmt.Errorf("load model gateway connection %s: %w", providerID, err)
+	}
+
+	active := p.Status == domain.GatewayStatusActive && gatewayPluginReason(plugins, p.PluginKey) == ""
+	if isSubscription {
+		d129 := domain.ComputeEffectiveModelGatewayD129(plat, secPol.ModelGatewayD129Switches)
+		if !d129.SubscriptionProviders {
+			active = false
+		}
+	}
+	var pluginOverride *sqlc.ModelGatewayProviderPlugin
+	if isMagpie {
+		d129 := domain.ComputeEffectiveModelGatewayD129(plat, secPol.ModelGatewayD129Switches)
+		if !d129.ProviderPlugins {
+			active = false
+		}
+		if cloudCfg.PluginID != "" {
+			if !hasTenantPlugin || tenantPlugin.Status == domain.ProviderPluginStatusDisabled {
+				active = false
+			} else {
+				pp := tenantPlugin
+				pluginOverride = &pp
+				cloudCfg = mergeMagpiePluginConfig(cloudCfg, &pp)
+			}
+		}
+		if !domain.MagpiePluginSpecAllowed(cloudCfg.PluginSpec, plat.ProviderPluginAllowedSpecs) {
+			active = false
+		}
+	}
+	out = gateway.ModelConnectionProbe{
+		PluginKey: p.PluginKey, External: isExternal,
+		Active:              active,
+		ProviderUpdatedAt:   p.UpdatedAt.Time,
+		Protocol:            proto,
+		AuthHeader:          p.AuthHeader,
+		ModelsURL:           p.ModelsUrl,
+		BaseAPI:             p.BaseApi,
+		UpstreamProvider:    p.UpstreamProvider,
+		CloudConfig:         cloudCfg,
+		ChatBaseURL:         p.ChatBaseUrl,
+		ResponsesBaseURL:    p.ResponsesBaseUrl,
+		AnthropicBaseURL:    p.AnthropicBaseUrl,
+		GeminiBaseURL:       p.GeminiBaseUrl,
+		FetchModelsDisabled: !p.FetchModels,
+		ManagementScope: domain.ManagementScopeState{
+			Scope: p.ManagementScope, Result: p.ManagementResult, DedicatedAllowed: p.DedicatedAllowed, Attested: p.DedicatedAttested,
+		}.Effective(),
+	}
+	if p.ManagementScope != domain.GatewayManagementScopeNone {
+		out.RequestedManagementScope = p.ManagementScope
+	}
+	hasPerProto := p.ProviderKind == domain.GatewayKindNative &&
+		(strings.TrimSpace(p.ChatBaseUrl) != "" || strings.TrimSpace(p.ResponsesBaseUrl) != "" || strings.TrimSpace(p.AnthropicBaseUrl) != "" || strings.TrimSpace(p.GeminiBaseUrl) != "")
+	if res, ok := gatewayProtocolURLWithPlugin(p, string(proto), pluginOverride); ok {
+		out.BaseURL, out.PathStyle, out.PluginDefaultURL = res.URL, res.PathStyle, res.PluginDefaultURL
+	} else if !hasPerProto {
+		if base, ok := gatewayBaseURL(p); ok {
+			out.BaseURL = base
+		}
+	}
+	if !isExternal && len(accounts) > 0 {
+		out.AccountID = accounts[0].ID
+		out.ExternalAccountRef = accounts[0].ExternalAccountRef
+		out.TokenVersion = accounts[0].TokenVersion
+		out.PlanType = accounts[0].PlanType
+	}
+	return out, nil
 }
 
 func probeProtocol(p sqlc.ListModelRouteProvidersRow) wire.Protocol {

@@ -275,7 +275,7 @@ func (s *AlertService) CreateChannel(ctx context.Context, in AlertChannelInput) 
 		return AlertChannelView{}, err
 	}
 	var out AlertChannelView
-	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		r, err := q.CreateAlertChannel(ctx, sqlc.CreateAlertChannelParams{
 			ID:          id,
 			TenantID:    sc.TenantID,
@@ -319,7 +319,7 @@ func (s *AlertService) UpdateChannel(ctx context.Context, id string, in AlertCha
 		return AlertChannelView{}, err
 	}
 	var out AlertChannelView
-	err = s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		cur, err := q.GetAlertChannel(ctx, sqlc.GetAlertChannelParams{TenantID: sc.TenantID, ID: id})
 		if err != nil {
 			return notFoundOr(err, "alert channel")
@@ -440,7 +440,7 @@ func (s *AlertService) DeleteChannel(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error {
+	return s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		cur, err := q.GetAlertChannel(ctx, sqlc.GetAlertChannelParams{TenantID: sc.TenantID, ID: id})
 		if err != nil {
 			return notFoundOr(err, "alert channel")
@@ -468,26 +468,29 @@ func (s *AlertService) TestChannel(ctx context.Context, id string) (AlertChannel
 	if err := s.allowTest(sc.TenantID); err != nil {
 		return AlertChannelTestResult{}, err
 	}
-	var (
-		ch  sqlc.AlertChannel
-		cfg domain.AlertChannelConfig
-	)
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		var err error
-		ch, err = q.GetAlertChannel(ctx, sqlc.GetAlertChannelParams{TenantID: sc.TenantID, ID: id})
+	params := sqlc.GetAlertChannelParams{TenantID: sc.TenantID, ID: id}
+	var ch sqlc.AlertChannel
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.GetAlertChannel(ctx, params)
 		if err != nil {
-			return notFoundOr(err, "alert channel")
+			return err
 		}
-		plain, err := s.box.Open(ch.ConfigEnc, alertChannelPurpose(sc.TenantID, ch.ID))
-		if err != nil {
-			return fmt.Errorf("decrypt alert channel %s: %w", ch.ID, err)
-		}
-		defer clear(plain)
-		return json.Unmarshal(plain, &cfg)
+		ch = got
+		return nil
 	})
 	if err != nil {
+		return AlertChannelTestResult{}, fmt.Errorf("test alert channel: %w", notFoundOr(err, "alert channel"))
+	}
+	plain, err := s.box.Open(ch.ConfigEnc, alertChannelPurpose(sc.TenantID, ch.ID))
+	if err != nil {
+		return AlertChannelTestResult{}, fmt.Errorf("test alert channel: decrypt alert channel %s: %w", ch.ID, err)
+	}
+	defer clear(plain)
+	var cfg domain.AlertChannelConfig
+	if err := json.Unmarshal(plain, &cfg); err != nil {
 		return AlertChannelTestResult{}, fmt.Errorf("test alert channel: %w", err)
 	}
+	clear(plain)
 
 	start := time.Now()
 	deliveryID := ids.New(ids.AlertDelivery)
@@ -509,7 +512,7 @@ func (s *AlertService) TestChannel(ctx context.Context, id string) (AlertChannel
 	} else {
 		deliveredAt = ts(time.Now().UTC())
 	}
-	if err := s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, _ pgx.Tx) error {
+	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		if _, err := q.InsertAlertDelivery(ctx, sqlc.InsertAlertDeliveryParams{
 			ID:           deliveryID,
 			TenantID:     sc.TenantID,
@@ -671,14 +674,18 @@ func (s *AlertService) emitAlertSync(ctx context.Context, tenantID string, paylo
 			metaJSON = string(raw)
 		}
 	}
+	params := sqlc.ListEnabledAlertChannelsForEventParams{
+		TenantID: tenantID,
+		Column2:  payload.EventType,
+	}
 	var channels []sqlc.AlertChannel
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		var err error
-		channels, err = q.ListEnabledAlertChannelsForEvent(ctx, sqlc.ListEnabledAlertChannelsForEventParams{
-			TenantID: tenantID,
-			Column2:  payload.EventType,
-		})
-		return err
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.ListEnabledAlertChannelsForEvent(ctx, params)
+		if err != nil {
+			return err
+		}
+		channels = got
+		return nil
 	}); err != nil {
 		if s.logger != nil {
 			s.logger.WarnContext(ctx, "query alert channels failed", "tenant_id", tenantID, "event", payload.EventType, "error", err)
@@ -725,39 +732,34 @@ func (s *AlertService) DeliverAlertJob(
 	occurredAt time.Time,
 	attempt int,
 ) error {
-	var (
-		ch         sqlc.AlertChannel
-		cfg        domain.AlertChannelConfig
-		decryptErr bool
-	)
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		var err error
-		ch, err = q.GetAlertChannel(ctx, sqlc.GetAlertChannelParams{TenantID: tenantID, ID: channelID})
+	params := sqlc.GetAlertChannelParams{TenantID: tenantID, ID: channelID}
+	var ch sqlc.AlertChannel
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.GetAlertChannel(ctx, params)
 		if err != nil {
 			return err
 		}
-		plain, err := s.box.Open(ch.ConfigEnc, alertChannelPurpose(tenantID, ch.ID))
-		if err != nil {
-			decryptErr = true
-			return err
-		}
-		defer clear(plain)
-		if uerr := json.Unmarshal(plain, &cfg); uerr != nil {
-			decryptErr = true
-			return uerr
-		}
+		ch = got
 		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
-		if decryptErr {
-			s.recordAlertDeliveryResult(ctx, tenantID, deliveryID, "failed", 0, "decrypt_failed", max(1, attempt), pgtype.Timestamptz{})
-			return fmt.Errorf("%w: decrypt_failed", notify.ErrAlertPermanent)
-		}
 		return err
 	}
+	plain, err := s.box.Open(ch.ConfigEnc, alertChannelPurpose(tenantID, ch.ID))
+	if err != nil {
+		s.recordAlertDeliveryResult(ctx, tenantID, deliveryID, "failed", 0, "decrypt_failed", max(1, attempt), pgtype.Timestamptz{})
+		return fmt.Errorf("%w: decrypt_failed", notify.ErrAlertPermanent)
+	}
+	defer clear(plain)
+	var cfg domain.AlertChannelConfig
+	if uerr := json.Unmarshal(plain, &cfg); uerr != nil {
+		s.recordAlertDeliveryResult(ctx, tenantID, deliveryID, "failed", 0, "decrypt_failed", max(1, attempt), pgtype.Timestamptz{})
+		return fmt.Errorf("%w: decrypt_failed", notify.ErrAlertPermanent)
+	}
+	clear(plain)
 	if !ch.Enabled || (eventType != domain.AlertEventTest && len(ch.Events) > 0 && !slices.Contains(ch.Events, eventType)) {
 		errClass := "channel_disabled"
 		if ch.Enabled {

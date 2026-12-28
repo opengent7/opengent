@@ -60,6 +60,25 @@ type Store interface {
 	WithScopeTx(ctx context.Context, scope store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error
 }
 
+type scopeReadBatcher interface {
+	WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error
+}
+
+func withScopeReadBatch(ctx context.Context, st Store, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	scope.ReadOnly = true
+	if b, ok := st.(scopeReadBatcher); ok && b != nil {
+		return b.WithScopeReadBatch(ctx, scope, steps...)
+	}
+	return st.WithScope(ctx, scope, func(q *sqlc.Queries) error {
+		for _, step := range steps {
+			if err := step(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
 type TenantTarget struct {
 	ID         string
 	TenantID   string

@@ -276,6 +276,142 @@ func (q *Queries) GetSandboxTargetPlatformEntry(ctx context.Context, arg GetSand
 	return platform_entry, err
 }
 
+const listInstanceCredentialIdentitiesByIDs = `-- name: ListInstanceCredentialIdentitiesByIDs :many
+SELECT i.id, i.tenant_id, i.project_id, i.owner_id, i.target_id, i.node_id, i.state, i.data_generation,
+       i.tunnel_cert_serial, i.tunnel_cert_v1_serial, i.capability_revocation_pending,
+       t.status AS tenant_status,
+       p.status AS project_status,
+       coalesce(u.status, '')::text AS user_status,
+       coalesce(m.status, '')::text AS membership_status,
+       (pm.user_id IS NOT NULL)::boolean AS owner_in_project,
+       coalesce(et.tenant_id = app_pool_tenant(), false)::boolean AS on_pool
+FROM agent_instances i
+JOIN tenants t ON t.id = i.tenant_id
+JOIN projects p ON p.tenant_id = i.tenant_id AND p.id = i.project_id
+LEFT JOIN execution_targets et ON et.id = i.target_id
+LEFT JOIN users u ON u.id = i.owner_id
+LEFT JOIN memberships m ON m.tenant_id = i.tenant_id AND m.user_id = i.owner_id
+LEFT JOIN project_members pm ON pm.tenant_id = i.tenant_id AND pm.project_id = i.project_id AND pm.user_id = i.owner_id
+WHERE i.id = ANY($1::text[])
+`
+
+type ListInstanceCredentialIdentitiesByIDsRow struct {
+	ID                          string
+	TenantID                    string
+	ProjectID                   string
+	OwnerID                     string
+	TargetID                    pgtype.Text
+	NodeID                      pgtype.Text
+	State                       string
+	DataGeneration              int32
+	TunnelCertSerial            string
+	TunnelCertV1Serial          string
+	CapabilityRevocationPending bool
+	TenantStatus                string
+	ProjectStatus               string
+	UserStatus                  string
+	MembershipStatus            string
+	OwnerInProject              bool
+	OnPool                      bool
+}
+
+// scope: identity 凭据代换与模型网关按实例证书中的实例 ID 批量校验访问条件。
+// 每次轮询实时校验租户、项目与成员状态，成员停用或项目归档立即生效（不等实例停止）。
+func (q *Queries) ListInstanceCredentialIdentitiesByIDs(ctx context.Context, dollar_1 []string) ([]ListInstanceCredentialIdentitiesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listInstanceCredentialIdentitiesByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInstanceCredentialIdentitiesByIDsRow{}
+	for rows.Next() {
+		var i ListInstanceCredentialIdentitiesByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.TargetID,
+			&i.NodeID,
+			&i.State,
+			&i.DataGeneration,
+			&i.TunnelCertSerial,
+			&i.TunnelCertV1Serial,
+			&i.CapabilityRevocationPending,
+			&i.TenantStatus,
+			&i.ProjectStatus,
+			&i.UserStatus,
+			&i.MembershipStatus,
+			&i.OwnerInProject,
+			&i.OnPool,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listInstanceTunnelIdentitiesByIDs = `-- name: ListInstanceTunnelIdentitiesByIDs :many
+SELECT i.id, i.target_id, i.node_id, i.state, i.data_generation,
+       i.tunnel_cert_serial, i.tunnel_cert_v1_serial,
+       p.id AS active_placement_id,
+       p.target_id AS active_placement_target_id,
+       p.data_generation AS active_placement_data_generation
+FROM agent_instances i
+LEFT JOIN sandbox_instance_placements p
+  ON p.tenant_id = i.tenant_id AND p.instance_id = i.id AND p.role = 'active' AND p.finished_at IS NULL
+WHERE i.id = ANY($1::text[])
+`
+
+type ListInstanceTunnelIdentitiesByIDsRow struct {
+	ID                            string
+	TargetID                      pgtype.Text
+	NodeID                        pgtype.Text
+	State                         string
+	DataGeneration                int32
+	TunnelCertSerial              string
+	TunnelCertV1Serial            string
+	ActivePlacementID             pgtype.Text
+	ActivePlacementTargetID       pgtype.Text
+	ActivePlacementDataGeneration pgtype.Int4
+}
+
+// scope: identity 批量校验已连接实例隧道的当前状态、证书序列号与拓扑绑定。
+func (q *Queries) ListInstanceTunnelIdentitiesByIDs(ctx context.Context, ids []string) ([]ListInstanceTunnelIdentitiesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listInstanceTunnelIdentitiesByIDs, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInstanceTunnelIdentitiesByIDsRow{}
+	for rows.Next() {
+		var i ListInstanceTunnelIdentitiesByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TargetID,
+			&i.NodeID,
+			&i.State,
+			&i.DataGeneration,
+			&i.TunnelCertSerial,
+			&i.TunnelCertV1Serial,
+			&i.ActivePlacementID,
+			&i.ActivePlacementTargetID,
+			&i.ActivePlacementDataGeneration,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockInstanceTunnelIdentity = `-- name: LockInstanceTunnelIdentity :one
 SELECT id, tenant_id, target_id, node_id, state, data_generation, data_owner_op_id, data_dispatched, data_verified,
        tunnel_cert_serial, tunnel_cert_v1_serial, active_migration_id, winning_create_attempt_seq, creation_closed, updated_at

@@ -90,12 +90,14 @@ func (p *instanceProxy) authorizeMCP(w http.ResponseWriter, r *http.Request, id 
 	if route.Grant {
 		return Route{}, notFound
 	}
-	allowed, err := p.o.MCP.TenantAllowsMCP(r.Context(), route.TenantID)
-	if err != nil {
-		return Route{}, err
-	}
-	if !allowed {
-		return Route{}, notFound
+	if !route.MCPPolicyChecked {
+		allowed, err := p.o.MCP.TenantAllowsMCP(r.Context(), route.TenantID)
+		if err != nil {
+			return Route{}, err
+		}
+		if !allowed {
+			return Route{}, notFound
+		}
 	}
 	return route, nil
 }

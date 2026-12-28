@@ -297,15 +297,26 @@ func (s *ModelProviderService) manage(ctx context.Context, fn func(q *sqlc.Queri
 	return nil
 }
 
-func (s *ModelProviderService) manageReadOnly(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
+func (s *ModelProviderService) manageReadBatch(ctx context.Context, steps ...func(q *sqlc.Queries, tenantID, userID string) error) error {
 	sc, p, err := tenantAuth(ctx, authz.ModelProviderManage)
 	if err != nil {
 		return err
 	}
 	sc.ReadOnly = true
-	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		return fn(q, sc.TenantID, p.UserID)
-	}); err != nil {
+	if len(steps) == 0 {
+		return nil
+	}
+	wrapped := make([]func(q *sqlc.Queries) error, len(steps))
+	for i, step := range steps {
+		if step == nil {
+			continue
+		}
+		fn := step
+		wrapped[i] = func(q *sqlc.Queries) error {
+			return fn(q, sc.TenantID, p.UserID)
+		}
+	}
+	if err := withScopeReadBatch(ctx, s.store, sc, wrapped...); err != nil {
 		return fmt.Errorf("model provider: %w", err)
 	}
 	return nil
@@ -339,40 +350,20 @@ func (s *ModelProviderService) change(ctx context.Context, fn func(q *sqlc.Queri
 }
 
 func (s *ModelProviderService) List(ctx context.Context) ([]*ModelProvider, error) {
-	var out []*ModelProvider
-	err := s.manageReadOnly(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		rows, err := q.ListModelProvidersWithLast4(ctx, tenantID)
+	var rows []sqlc.ListModelProvidersWithLast4Row
+	if err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.ListModelProvidersWithLast4(ctx, tenantID)
 		if err != nil {
 			return err
 		}
-		out = make([]*ModelProvider, 0, len(rows))
-		for _, r := range rows {
-			v, err := providerViewWithLast4(sqlc.ModelProvider{
-				ID: r.ID, TenantID: r.TenantID, Type: r.Type, Name: r.Name, BaseUrl: r.BaseUrl,
-				SecretID: r.SecretID, AllowedProjectIds: r.AllowedProjectIds, Models: r.Models,
-				ApiKeyLast4: r.ApiKeyLast4, CreatedBy: r.CreatedBy, CredentialMode: r.CredentialMode,
-				LastTestOk: r.LastTestOk, LastTestErrorClass: r.LastTestErrorClass,
-				LastTestLatencyMs: r.LastTestLatencyMs, LastTestAutomatic: r.LastTestAutomatic,
-				LastTestedAt: r.LastTestedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
-			}, r.SecretLast4)
-			if err != nil {
-				return err
-			}
-			out = append(out, v)
-		}
+		rows = got
 		return nil
-	})
-	return out, err
-}
-
-func (s *ModelProviderService) Get(ctx context.Context, id string) (*ModelProvider, error) {
-	var out *ModelProvider
-	err := s.manageReadOnly(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		r, err := q.GetModelProviderWithLast4(ctx, sqlc.GetModelProviderWithLast4Params{TenantID: tenantID, ID: id})
-		if err != nil {
-			return notFoundOr(err, "model provider")
-		}
-		out, err = providerViewWithLast4(sqlc.ModelProvider{
+	}); err != nil {
+		return nil, err
+	}
+	out := make([]*ModelProvider, 0, len(rows))
+	for _, r := range rows {
+		v, err := providerViewWithLast4(sqlc.ModelProvider{
 			ID: r.ID, TenantID: r.TenantID, Type: r.Type, Name: r.Name, BaseUrl: r.BaseUrl,
 			SecretID: r.SecretID, AllowedProjectIds: r.AllowedProjectIds, Models: r.Models,
 			ApiKeyLast4: r.ApiKeyLast4, CreatedBy: r.CreatedBy, CredentialMode: r.CredentialMode,
@@ -380,9 +371,38 @@ func (s *ModelProviderService) Get(ctx context.Context, id string) (*ModelProvid
 			LastTestLatencyMs: r.LastTestLatencyMs, LastTestAutomatic: r.LastTestAutomatic,
 			LastTestedAt: r.LastTestedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}, r.SecretLast4)
-		return err
-	})
-	return out, err
+		if err != nil {
+			return nil, fmt.Errorf("model provider: %w", err)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (s *ModelProviderService) Get(ctx context.Context, id string) (*ModelProvider, error) {
+	var r sqlc.GetModelProviderWithLast4Row
+	if err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.GetModelProviderWithLast4(ctx, sqlc.GetModelProviderWithLast4Params{TenantID: tenantID, ID: id})
+		if err != nil {
+			return notFoundOr(err, "model provider")
+		}
+		r = got
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	out, err := providerViewWithLast4(sqlc.ModelProvider{
+		ID: r.ID, TenantID: r.TenantID, Type: r.Type, Name: r.Name, BaseUrl: r.BaseUrl,
+		SecretID: r.SecretID, AllowedProjectIds: r.AllowedProjectIds, Models: r.Models,
+		ApiKeyLast4: r.ApiKeyLast4, CreatedBy: r.CreatedBy, CredentialMode: r.CredentialMode,
+		LastTestOk: r.LastTestOk, LastTestErrorClass: r.LastTestErrorClass,
+		LastTestLatencyMs: r.LastTestLatencyMs, LastTestAutomatic: r.LastTestAutomatic,
+		LastTestedAt: r.LastTestedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+	}, r.SecretLast4)
+	if err != nil {
+		return nil, fmt.Errorf("model provider: %w", err)
+	}
+	return out, nil
 }
 
 type ModelProviderInput struct {

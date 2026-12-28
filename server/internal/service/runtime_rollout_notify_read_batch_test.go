@@ -169,7 +169,7 @@ type blockedListCall struct {
 	MaxRows  int32
 }
 
-type recordedNotification struct {
+type rolloutRecordedNotification struct {
 	UserID   string
 	TenantID string
 	Type     string
@@ -198,7 +198,7 @@ type rolloutNotifyFakeDB struct {
 	lockedIDs        []string
 	markedBuilds     []string
 	adminLookupCalls []string
-	notifications    []recordedNotification
+	notifications    []rolloutRecordedNotification
 
 	queries             atomic.Int64
 	blockedListCallsN   atomic.Int64
@@ -245,7 +245,7 @@ func (db *rolloutNotifyFakeDB) Exec(ctx context.Context, query string, args ...a
 		db.notificationsCallsN.Add(1)
 		if !db.skipHistory {
 			db.mu.Lock()
-			db.notifications = append(db.notifications, recordedNotification{
+			db.notifications = append(db.notifications, rolloutRecordedNotification{
 				UserID:   userID,
 				TenantID: tenantText.String,
 				Type:     notifType,
@@ -394,10 +394,10 @@ func (db *rolloutNotifyFakeDB) adminLookupsSnapshot() []string {
 	return append([]string(nil), db.adminLookupCalls...)
 }
 
-func (db *rolloutNotifyFakeDB) notificationsSnapshot() []recordedNotification {
+func (db *rolloutNotifyFakeDB) notificationsSnapshot() []rolloutRecordedNotification {
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	return append([]recordedNotification(nil), db.notifications...)
+	return append([]rolloutRecordedNotification(nil), db.notifications...)
 }
 
 type rolloutNotifyBaseStore struct {
@@ -1585,7 +1585,7 @@ func testNotifyFailedAutoBuildsNonEmptyPerTenantWriteTx(t *testing.T) {
 			tenantScopes  []store.Scope
 			markedBuilds  []string
 			adminLookups  []string
-			notifications []recordedNotification
+			notifications []rolloutRecordedNotification
 		}
 		results := make(map[string]outcome, 2)
 

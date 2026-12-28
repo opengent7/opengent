@@ -438,11 +438,15 @@ func TestHubStreamGenerationValidatesPersistedSerialAndDetectsInvalidation(t *te
 	s := p.hub.sessions[id]
 	p.hub.mu.RUnlock()
 	nextSerial := "deadbeef"
-	s.replacement.Store(&nextSerial)
+	if !s.setReplacement(nextSerial) {
+		t.Fatal("setReplacement returned false unexpectedly")
+	}
 	if gen := p.hub.StreamGeneration(id); gen != "" {
 		t.Fatalf("StreamGeneration with replacement pending = %q, want empty", gen)
 	}
+	s.serialMu.Lock()
 	s.replacement.Store(nil)
+	s.serialMu.Unlock()
 	if gen := p.hub.StreamGeneration(id); gen != firstGen {
 		t.Fatalf("StreamGeneration after clearing replacement = %q, want %q", gen, firstGen)
 	}

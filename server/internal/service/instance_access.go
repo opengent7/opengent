@@ -56,30 +56,29 @@ type instanceAccessDecision struct {
 	Grant  *sqlc.BreakGlassGrant
 }
 
-func evaluateInstanceAccess(
+func evaluateOwnerAccess(r instanceAccessRow) instanceAccessDecision {
+	switch {
+	case r.TenantStatus != "active":
+		return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonTenantSuspended}
+	case r.ProjectStatus != "active":
+		return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonProjectArchived}
+	case r.MembershipStatus != "active" || !r.OwnerInProject:
+		return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonOwnerRevoked}
+	default:
+		return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonAllowed}
+	}
+}
+
+func evaluateInstanceAccessWithGrant(
 	ctx context.Context,
 	q *sqlc.Queries,
 	r instanceAccessRow,
 	userID string,
 	now time.Time,
 	allowBreakGlass bool,
+	g sqlc.BreakGlassGrant,
+	err error,
 ) (instanceAccessDecision, error) {
-	if r.OwnerID == userID {
-		switch {
-		case r.TenantStatus != "active":
-			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonTenantSuspended}, nil
-		case r.ProjectStatus != "active":
-			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonProjectArchived}, nil
-		case r.MembershipStatus != "active" || !r.OwnerInProject:
-			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonOwnerRevoked}, nil
-		default:
-			return instanceAccessDecision{Kind: instanceAccessOwner, Reason: accessReasonAllowed}, nil
-		}
-	}
-
-	g, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
-		TenantID: r.TenantID, InstanceID: r.ID, RequesterID: userID, Now: ts(now),
-	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return instanceAccessDecision{Kind: instanceAccessNone, Reason: accessReasonNotFound}, nil
 	}
@@ -114,6 +113,24 @@ func evaluateInstanceAccess(
 	default:
 		return instanceAccessDecision{Kind: kind, Reason: accessReasonAllowed, Grant: &g}, nil
 	}
+}
+
+func evaluateInstanceAccess(
+	ctx context.Context,
+	q *sqlc.Queries,
+	r instanceAccessRow,
+	userID string,
+	now time.Time,
+	allowBreakGlass bool,
+) (instanceAccessDecision, error) {
+	if r.OwnerID == userID {
+		return evaluateOwnerAccess(r), nil
+	}
+
+	g, err := q.GetActiveBreakGlassGrant(ctx, sqlc.GetActiveBreakGlassGrantParams{
+		TenantID: r.TenantID, InstanceID: r.ID, RequesterID: userID, Now: ts(now),
+	})
+	return evaluateInstanceAccessWithGrant(ctx, q, r, userID, now, allowBreakGlass, g, err)
 }
 
 func validateGrantGrantee(
@@ -302,16 +319,22 @@ func checkRouteIdentity(ctx context.Context, q *sqlc.Queries, identity InstanceR
 	if err := validateSessionUser(user, err, ""); err != nil {
 		return err
 	}
-	tokens, err := q.ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: identity.UserID, Now: ts(now)})
+	token, err := q.GetActiveApiTokenByID(ctx, sqlc.GetActiveApiTokenByIDParams{
+		ID:     identity.APITokenID,
+		UserID: identity.UserID,
+		Now:    ts(now),
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errInvalidSession
+	}
 	if err != nil {
 		return err
 	}
-	for _, token := range tokens {
-		if token.ID == identity.APITokenID && slices.Equal(token.Scopes, identity.APITokenScopes) {
-			return nil
-		}
+	if token.ID != identity.APITokenID || !slices.Equal(token.Scopes, identity.APITokenScopes) ||
+		(token.ExpiresAt.Valid && !token.ExpiresAt.Time.After(now)) {
+		return errInvalidSession
 	}
-	return errInvalidSession
+	return nil
 }
 
 func (s *InstanceAccessService) authorize(ctx context.Context, identity InstanceRoute, instanceID string, wake bool) (InstanceRoute, error) {
@@ -445,6 +468,7 @@ func resolveRoute(ctx context.Context, q *sqlc.Queries, r sqlc.GetInstanceRouteR
 		return InstanceRoute{}, err
 	}
 	route := identity
+	route.MCPPolicyChecked = false
 	route.InstanceID, route.TenantID, route.NodeID = r.ID, r.TenantID, r.NodeID.String
 	route.AccessKind = string(dec.Kind)
 	route.AllowedScopes = accessScopesForDecision(dec)
@@ -472,6 +496,9 @@ func resolveRoute(ctx context.Context, q *sqlc.Queries, r sqlc.GetInstanceRouteR
 		}
 		if !allowed {
 			return InstanceRoute{}, errs.NotFound("endpoint")
+		}
+		if req.MCP && req.PreviewPort == 0 {
+			route.MCPPolicyChecked = true
 		}
 	}
 	inst := sqlc.AgentInstance{ID: r.ID, TenantID: r.TenantID, RuntimeVersionID: r.RuntimeVersionID, SandboxRuntimeVersionID: r.SandboxRuntimeVersionID, PolicyRemotePending: r.PolicyRemotePending}

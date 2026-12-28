@@ -612,6 +612,16 @@ func (s *T3PolicyService) EffectivePolicyForTenant(ctx context.Context, tenantID
 	return out, nil
 }
 
+func checkEffectiveRemotePolicy(effective domain.EffectiveT3Policy) error {
+	if !effective.Runnable {
+		return t3PolicyBlocked("policy_not_runnable", effective.Conflicts)
+	}
+	if !slices.Contains(effective.Clients, domain.T3PolicyClientRemote) {
+		return t3PolicyBlocked("remote_client_disabled", effective.Conflicts)
+	}
+	return nil
+}
+
 func checkInstanceRemotePolicy(ctx context.Context, q *sqlc.Queries, tenantID string, remotePending bool) error {
 	if remotePending {
 		return t3PolicyBlocked("policy_generation_pending", nil)
@@ -620,13 +630,7 @@ func checkInstanceRemotePolicy(ctx context.Context, q *sqlc.Queries, tenantID st
 	if err != nil {
 		return err
 	}
-	if !effective.Runnable {
-		return t3PolicyBlocked("policy_not_runnable", effective.Conflicts)
-	}
-	if !slices.Contains(effective.Clients, domain.T3PolicyClientRemote) {
-		return t3PolicyBlocked("remote_client_disabled", effective.Conflicts)
-	}
-	return nil
+	return checkEffectiveRemotePolicy(effective)
 }
 
 func t3PolicyBlocked(reason string, conflicts []domain.T3PolicyConflict) error {
@@ -1046,6 +1050,11 @@ func projectSelectedMCPs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 	return projectSelectedMCPsWithRows(ctx, inst, items, rows, blockHighRiskStdio, gateway, caps, deliver)
 }
 
+func mcpStdioIsHighRisk(r sqlc.McpServer, cfg domain.MCPConfig) bool {
+	return r.ScanStatus == skillscan.StatusHigh ||
+		((r.ScanStatus == "" || r.ScanStatus == skillscan.StatusPending) && cfg.Stdio != nil && scanMcpStdioConfig(cfg.Stdio).Status == skillscan.StatusHigh)
+}
+
 func projectSelectedMCPsWithRows(ctx context.Context, inst sqlc.AgentInstance, items []InstanceCapability, rows []sqlc.McpServer, blockHighRiskStdio, gateway bool, caps *runtimeagent.Capabilities, deliver *delivery) error {
 	visibleMCPs := map[string]InstanceCapability{}
 	for _, it := range items {
@@ -1068,7 +1077,7 @@ func projectSelectedMCPsWithRows(ctx context.Context, inst sqlc.AgentInstance, i
 		}
 		highRisk := false
 		if r.Kind == "stdio" && it.Enabled {
-			highRisk = r.ScanStatus == skillscan.StatusHigh || ((r.ScanStatus == "" || r.ScanStatus == skillscan.StatusPending) && cfg.Stdio != nil && scanMcpStdioConfig(cfg.Stdio).Status == skillscan.StatusHigh)
+			highRisk = mcpStdioIsHighRisk(r, cfg)
 			if highRisk && blockHighRiskStdio {
 				it.Enabled = false
 				if deliver != nil {

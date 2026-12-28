@@ -251,51 +251,63 @@ func (s *UsageService) Daily(ctx context.Context, days int, tz, projectID string
 		out[i].Date = time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, time.UTC)
 		index[out[i].Date.Format(time.DateOnly)] = i
 	}
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, sc.TenantID, projectID, p); err != nil {
-				return err
-			}
+	if projectID != "" {
+		if err := s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			return projectVisible(ctx, q, sc.TenantID, projectID, p)
+		}); err != nil {
+			return nil, fmt.Errorf("daily usage in %s: %w", sc.TenantID, err)
 		}
-		rows, err := q.DailyUsage(ctx, sqlc.DailyUsageParams{
-			Tz: loc.String(), TenantID: sc.TenantID, Since: ts(first.UTC()), ProjectID: optText(projectID),
-		})
-		if err != nil {
-			return err
-		}
-		for _, r := range rows {
-			i, ok := index[r.Day.Time.Format(time.DateOnly)]
-			if !ok {
-				continue
-			}
-			switch r.Metric {
-			case "instance_running_seconds":
-				out[i].InstanceRunningSeconds = r.Total
-			case "vcpu_seconds":
-				out[i].VCPUSeconds = r.Total
-			case "memory_gib_seconds":
-				out[i].MemoryGiBSeconds = r.Total
-			case "storage_gib_hours":
-				out[i].StorageGiBHours = r.Total
-			case "wake_count":
-				out[i].WakeCount = r.Total
-			}
-		}
-		durations, err := q.DailyWakeDuration(ctx, sqlc.DailyWakeDurationParams{Tz: loc.String(), TenantID: sc.TenantID, Since: ts(first.UTC()), ProjectID: optText(projectID)})
-		if err != nil {
-			return err
-		}
-		for _, d := range durations {
-			if i, ok := index[d.Day.Time.Format(time.DateOnly)]; ok {
-				out[i].WakeDurationMS = d.DurationMs
-				out[i].WakeDurationCount = d.SampleCount
-				out[i].WakeFailedCount = d.FailedCount
-			}
-		}
-		return nil
-	})
+	}
+	since := ts(first.UTC())
+	proj := optText(projectID)
+	batchScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	var (
+		rows      []sqlc.DailyUsageRow
+		durations []sqlc.DailyWakeDurationRow
+	)
+	err = withScopeReadBatch(ctx, s.store, batchScope,
+		func(q *sqlc.Queries) error {
+			var qerr error
+			rows, qerr = q.DailyUsage(ctx, sqlc.DailyUsageParams{
+				Tz: loc.String(), TenantID: sc.TenantID, Since: since, ProjectID: proj,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			durations, qerr = q.DailyWakeDuration(ctx, sqlc.DailyWakeDurationParams{
+				Tz: loc.String(), TenantID: sc.TenantID, Since: since, ProjectID: proj,
+			})
+			return qerr
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("daily usage in %s: %w", sc.TenantID, err)
+	}
+	for _, r := range rows {
+		i, ok := index[r.Day.Time.Format(time.DateOnly)]
+		if !ok {
+			continue
+		}
+		switch r.Metric {
+		case "instance_running_seconds":
+			out[i].InstanceRunningSeconds = r.Total
+		case "vcpu_seconds":
+			out[i].VCPUSeconds = r.Total
+		case "memory_gib_seconds":
+			out[i].MemoryGiBSeconds = r.Total
+		case "storage_gib_hours":
+			out[i].StorageGiBHours = r.Total
+		case "wake_count":
+			out[i].WakeCount = r.Total
+		}
+	}
+	for _, d := range durations {
+		if i, ok := index[d.Day.Time.Format(time.DateOnly)]; ok {
+			out[i].WakeDurationMS = d.DurationMs
+			out[i].WakeDurationCount = d.SampleCount
+			out[i].WakeFailedCount = d.FailedCount
+		}
 	}
 	return out, nil
 }

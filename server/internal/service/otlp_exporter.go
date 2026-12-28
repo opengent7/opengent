@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -81,7 +82,10 @@ func (s *OTLPExporterService) allowTest(tenantID string, now time.Time) bool {
 	return true
 }
 
-var _ telemetry.TenantTargetLoader = (*OTLPExporterService)(nil)
+var (
+	_ telemetry.TenantTargetLoader      = (*OTLPExporterService)(nil)
+	_ telemetry.BatchTenantTargetLoader = (*OTLPExporterService)(nil)
+)
 
 func otlpExporterHeadersPurpose(tenantID, exporterID string) string {
 	return fmt.Sprintf("tenant_otlp_exporter:%s:%s", tenantID, exporterID)
@@ -502,45 +506,193 @@ func (s *OTLPExporterService) Test(ctx context.Context, id string) (TenantOTLPEx
 	}, nil
 }
 
-func (s *OTLPExporterService) LoadTenantOTLPTargets(ctx context.Context, tenantID string) ([]telemetry.Target, error) {
-	var out []telemetry.Target
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		rows, err := q.ListEnabledTenantOTLPExporters(ctx, tenantID)
-		if err != nil {
-			return err
+func (s *OTLPExporterService) decryptOTLPHeaders(ctx context.Context, tenantID, exporterID string, headersEnc []byte) (map[string]string, bool) {
+	if len(headersEnc) == 0 {
+		return nil, true
+	}
+	if s.box == nil {
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "skip tenant otlp exporter due to decrypt error", "tenant_id", tenantID, "exporter_id", exporterID)
 		}
-		if len(rows) == 0 {
-			return nil
+		return nil, false
+	}
+	plain, derr := s.box.Open(headersEnc, otlpExporterHeadersPurpose(tenantID, exporterID))
+	if derr != nil {
+		if s.logger != nil {
+			s.logger.WarnContext(ctx, "skip tenant otlp exporter due to decrypt error", "tenant_id", tenantID, "exporter_id", exporterID)
 		}
-		plat, perr := modelGatewaySettings(ctx, q)
-		pol, serr := loadSecurityPolicy(ctx, q, tenantID)
-		allowBodies := perr == nil && serr == nil && plat.AllowOTLPBodyExport && plat.AllowBodyCapture && pol.ModelGatewayBodyCapture
+		return nil, false
+	}
+	defer clear(plain)
+	var headers map[string]string
+	_ = json.Unmarshal(plain, &headers)
+	return headers, true
+}
 
-		out = make([]telemetry.Target, 0, len(rows))
-		for _, r := range rows {
-			var headers map[string]string
-			if len(r.HeadersEnc) > 0 {
-				plain, derr := s.box.Open(r.HeadersEnc, otlpExporterHeadersPurpose(tenantID, r.ID))
-				if derr != nil {
-					if s.logger != nil {
-						s.logger.WarnContext(ctx, "skip tenant otlp exporter due to decrypt error", "tenant_id", tenantID, "exporter_id", r.ID)
-					}
-					continue
-				}
-				_ = json.Unmarshal(plain, &headers)
-				clear(plain)
+func (s *OTLPExporterService) LoadTenantOTLPTargets(ctx context.Context, tenantID string) ([]telemetry.Target, error) {
+	var (
+		rows        []sqlc.TenantOtlpExporter
+		rawSettings []byte
+		hasSettings bool
+		rawPolicy   []byte
+		hasPolicy   bool
+	)
+	err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			got, err := q.ListEnabledTenantOTLPExporters(ctx, tenantID)
+			if err != nil {
+				return err
 			}
-			out = append(out, telemetry.Target{
-				ID:            r.ID,
-				Endpoint:      r.Endpoint,
-				ServiceName:   "opengent-gateway",
-				Headers:       headers,
-				ExportTraces:  r.ExportTraces,
-				ExportMetrics: r.ExportMetrics,
-				IncludeBodies: r.IncludeBodies && allowBodies,
-			})
+			rows = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			raw, err := q.GetModelGatewaySettings(ctx)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			rawSettings = raw
+			hasSettings = true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			raw, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			rawPolicy = raw
+			hasPolicy = true
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+
+	platAllowBodies := false
+	if hasSettings {
+		plat, perr := domain.ParseModelGatewaySettings(rawSettings)
+		platAllowBodies = perr == nil && plat.AllowOTLPBodyExport && plat.AllowBodyCapture
+	}
+	allowBodies := false
+	if platAllowBodies && hasPolicy {
+		pol, serr := domain.ParseSecurityPolicy(rawPolicy)
+		allowBodies = serr == nil && pol.ModelGatewayBodyCapture
+	}
+
+	out := make([]telemetry.Target, 0, len(rows))
+	for _, r := range rows {
+		headers, ok := s.decryptOTLPHeaders(ctx, tenantID, r.ID, r.HeadersEnc)
+		if !ok {
+			continue
 		}
-		return nil
-	})
-	return out, err
+		out = append(out, telemetry.Target{
+			ID:            r.ID,
+			Endpoint:      r.Endpoint,
+			ServiceName:   "opengent-gateway",
+			Headers:       headers,
+			ExportTraces:  r.ExportTraces,
+			ExportMetrics: r.ExportMetrics,
+			IncludeBodies: r.IncludeBodies && allowBodies,
+		})
+	}
+	return out, nil
+}
+
+func (s *OTLPExporterService) LoadTenantsOTLPTargets(ctx context.Context, tenantIDs []string) (map[string][]telemetry.Target, error) {
+	uniqueTenantIDs := dedupe(tenantIDs)
+	if len(uniqueTenantIDs) == 0 {
+		return map[string][]telemetry.Target{}, nil
+	}
+
+	var (
+		rows        []sqlc.ListEnabledTenantOTLPExportersByTenantsRow
+		rawSettings []byte
+		hasSettings bool
+	)
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			got, err := q.ListEnabledTenantOTLPExportersByTenants(ctx, uniqueTenantIDs)
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			raw, err := q.GetModelGatewaySettings(ctx)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			rawSettings = raw
+			hasSettings = true
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+
+	out := make(map[string][]telemetry.Target, len(uniqueTenantIDs))
+	for _, tid := range uniqueTenantIDs {
+		out[tid] = nil
+	}
+	if len(rows) == 0 {
+		return out, nil
+	}
+
+	platAllowBodies := false
+	if hasSettings {
+		plat, perr := domain.ParseModelGatewaySettings(rawSettings)
+		platAllowBodies = perr == nil && plat.AllowOTLPBodyExport && plat.AllowBodyCapture
+	}
+
+	var tenantBodyAllowed map[string]bool
+	if platAllowBodies {
+		tenantBodyAllowed = make(map[string]bool, len(uniqueTenantIDs))
+	}
+
+	for _, r := range rows {
+		if _, requested := out[r.TenantID]; !requested {
+			continue
+		}
+		allowBodies := false
+		if r.IncludeBodies && platAllowBodies {
+			allowed, cached := tenantBodyAllowed[r.TenantID]
+			if !cached {
+				if len(r.TenantSecurityPolicy) > 0 {
+					pol, serr := domain.ParseSecurityPolicy(r.TenantSecurityPolicy)
+					allowed = serr == nil && pol.ModelGatewayBodyCapture
+				}
+				tenantBodyAllowed[r.TenantID] = allowed
+			}
+			allowBodies = allowed
+		}
+		headers, ok := s.decryptOTLPHeaders(ctx, r.TenantID, r.ID, r.HeadersEnc)
+		if !ok {
+			continue
+		}
+		out[r.TenantID] = append(out[r.TenantID], telemetry.Target{
+			ID:            r.ID,
+			Endpoint:      r.Endpoint,
+			ServiceName:   "opengent-gateway",
+			Headers:       headers,
+			ExportTraces:  r.ExportTraces,
+			ExportMetrics: r.ExportMetrics,
+			IncludeBodies: r.IncludeBodies && allowBodies,
+		})
+	}
+	return out, nil
 }

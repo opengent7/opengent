@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/catalog"
@@ -65,22 +66,23 @@ const (
 )
 
 func (s *ModelGatewayPluginService) ListTenantPlugins(ctx context.Context) ([]TenantGatewayPlugin, error) {
-	var out []TenantGatewayPlugin
-	err := withGatewayAction(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, _ string) error {
-		rows, err := q.ListTenantModelGatewayPlugins(ctx, tenantID)
+	var rows []sqlc.ListTenantModelGatewayPluginsRow
+	err := withGatewayReadBatch(ctx, s.store, authz.ModelGatewayManage, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.ListTenantModelGatewayPlugins(ctx, tenantID)
 		if err != nil {
 			return err
 		}
-		out = make([]TenantGatewayPlugin, 0, len(rows))
-		for _, r := range rows {
-			if v, ok := s.tenantView(r); ok {
-				out = append(out, v)
-			}
-		}
+		rows = got
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("model gateway plugins: %w", err)
+	}
+	out := make([]TenantGatewayPlugin, 0, len(rows))
+	for _, r := range rows {
+		if v, ok := s.tenantView(r); ok {
+			out = append(out, v)
+		}
 	}
 	return out, nil
 }
@@ -179,24 +181,25 @@ func (s *ModelGatewayPluginService) tenantView(r sqlc.ListTenantModelGatewayPlug
 }
 
 func (s *ModelGatewayPluginService) ListPlatformPlugins(ctx context.Context) ([]PlatformGatewayPlugin, error) {
-	var out []PlatformGatewayPlugin
-	err := s.platform(ctx, func(q *sqlc.Queries, _ string) error {
-		rows, err := q.ListPlatformModelGatewayPlugins(ctx)
+	var rows []sqlc.ListPlatformModelGatewayPluginsRow
+	err := s.platformReadBatch(ctx, func(q *sqlc.Queries, _ string) error {
+		got, err := q.ListPlatformModelGatewayPlugins(ctx)
 		if err != nil {
 			return err
 		}
-		out = make([]PlatformGatewayPlugin, 0, len(rows))
-		for _, r := range rows {
-			entry, ok := s.byKey[r.PluginKey]
-			if !ok {
-				continue
-			}
-			out = append(out, platformView(r, entry))
-		}
+		rows = got
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("model gateway plugins: %w", err)
+	}
+	out := make([]PlatformGatewayPlugin, 0, len(rows))
+	for _, r := range rows {
+		entry, ok := s.byKey[r.PluginKey]
+		if !ok {
+			continue
+		}
+		out = append(out, platformView(r, entry))
 	}
 	return out, nil
 }
@@ -360,8 +363,28 @@ func (s *ModelGatewayPluginService) SetPlatformPluginDedicatedManagement(ctx con
 	return out, nil
 }
 
-func (s *ModelGatewayPluginService) platform(ctx context.Context, fn func(*sqlc.Queries, string) error) error {
-	return NewPlatformService(s.store, s.audit, DeploymentInfo{}).platform(ctx, authz.PlatformManageCatalog, fn)
+func (s *ModelGatewayPluginService) platformReadBatch(ctx context.Context, steps ...func(*sqlc.Queries, string) error) error {
+	id, ok := auth.FromContext(ctx)
+	if !ok {
+		return errs.New(errs.CodeUnauthenticated, "authentication required")
+	}
+	if err := authz.CanPlatform(authz.Principal{UserID: id.UserID, SuperAdmin: id.IsSuperAdmin}, authz.PlatformManageCatalog); err != nil {
+		return err
+	}
+	if len(steps) == 0 {
+		return nil
+	}
+	wrapped := make([]func(q *sqlc.Queries) error, len(steps))
+	for i, step := range steps {
+		if step == nil {
+			continue
+		}
+		fn := step
+		wrapped[i] = func(q *sqlc.Queries) error {
+			return fn(q, id.UserID)
+		}
+	}
+	return withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, UserID: id.UserID, ReadOnly: true}, wrapped...)
 }
 
 func (s *ModelGatewayPluginService) platformTx(ctx context.Context, fn func(*sqlc.Queries, pgx.Tx, string) error) error {

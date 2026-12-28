@@ -138,10 +138,13 @@ func (s *ModelGatewayService) rotateInferenceKey(ctx context.Context, id string)
 
 func (s *ModelGatewayService) GetOperation(ctx context.Context, id string) (GatewayOperationView, error) {
 	var op sqlc.ModelGatewayOperation
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		var err error
-		op, err = q.GetModelGatewayOperation(ctx, sqlc.GetModelGatewayOperationParams{TenantID: tenantID, ID: id})
-		return notFoundOr(err, "model gateway operation")
+	err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.GetModelGatewayOperation(ctx, sqlc.GetModelGatewayOperationParams{TenantID: tenantID, ID: id})
+		if err != nil {
+			return notFoundOr(err, "model gateway operation")
+		}
+		op = got
+		return nil
 	})
 	if err != nil {
 		return GatewayOperationView{}, err
@@ -154,24 +157,35 @@ func (s *ModelGatewayService) ListProviderOperations(ctx context.Context, provid
 	if err != nil {
 		return nil, err
 	}
-	var out Page[GatewayOperationView]
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		if _, err := loadGatewayProvider(ctx, q, tenantID, providerID, false); err != nil {
+	limit := pageLimit(size)
+	var (
+		out  Page[GatewayOperationView]
+		rows []sqlc.ModelGatewayOperation
+	)
+	err = s.manageReadBatch(ctx,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			_, err := loadGatewayProvider(ctx, q, tenantID, providerID, false)
 			return err
-		}
-		rows, err := q.ListModelGatewayProviderOperations(ctx, sqlc.ListModelGatewayProviderOperationsParams{
-			TenantID: tenantID, ProviderID: providerID, CursorAt: at, CursorID: after.String, RowLimit: pageLimit(size),
-		})
-		if err != nil {
-			return err
-		}
-		out = buildPage(rows, size,
-			func(r sqlc.ModelGatewayOperation) (time.Time, string) { return r.CreatedAt.Time, r.ID },
-			newGatewayOperationView,
-		)
-		return nil
-	})
-	return &out, err
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListModelGatewayProviderOperations(ctx, sqlc.ListModelGatewayProviderOperationsParams{
+				TenantID: tenantID, ProviderID: providerID, CursorAt: at, CursorID: after.String, RowLimit: limit,
+			})
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+	)
+	if err != nil {
+		return &out, err
+	}
+	out = buildPage(rows, size,
+		func(r sqlc.ModelGatewayOperation) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+		newGatewayOperationView,
+	)
+	return &out, nil
 }
 
 func (s *ModelGatewayService) AdvanceModelGatewayOperation(ctx context.Context, tenantID, operationID string) error {

@@ -624,6 +624,14 @@ func (c *Controller) tx(ctx context.Context, tenantID string, fn func(q *sqlc.Qu
 	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, fn)
 }
 
+func (c *Controller) scope(ctx context.Context, tenantID string, fn func(q *sqlc.Queries) error) error {
+	return c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID}, fn)
+}
+
+func (c *Controller) scopeReadOnly(ctx context.Context, tenantID string, fn func(q *sqlc.Queries) error) error {
+	return c.o.Store.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, fn)
+}
+
 func (c *Controller) handoffOperationToV2(ctx context.Context, job *river.Job[OperationArgs]) error {
 	tenantID, operationID := job.Args.TenantID, job.Args.OperationID
 	if c.queue == nil {
@@ -838,19 +846,16 @@ func (c *Controller) pauseForUnhealthyFirewall(ctx context.Context, op sqlc.Oper
 		return false, next{}, nil
 	}
 
-	var healthy bool
-	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		node, err := q.GetInstanceNode(ctx, sqlc.GetInstanceNodeParams{TenantID: inst.TenantID, InstanceID: inst.ID})
-		if err != nil {
-			return err
-		}
-		healthy = node.FirewallHealthy
-		return nil
+	var targetNode sqlc.TargetNode
+	err := withScopeReadBatch(ctx, c.o.Store, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var err error
+		targetNode, err = q.GetInstanceNode(ctx, sqlc.GetInstanceNodeParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+		return err
 	})
 	if err != nil {
 		return true, next{}, fmt.Errorf("check firewall health of node %s: %w", inst.NodeID.String, err)
 	}
-	if healthy {
+	if targetNode.FirewallHealthy {
 		if c.forgetStartupPause(op.ID) {
 			c.o.Logger.InfoContext(ctx, "instance startup resumed after host firewall recovered",
 				"operation_id", op.ID, "instance_id", inst.ID, "node_id", inst.NodeID.String)
@@ -890,7 +895,7 @@ func (c *Controller) begin(ctx context.Context, op sqlc.Operation, inst sqlc.Age
 	case OpRetry:
 		if !hasNode {
 			var placed bool
-			if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+			if err := c.scopeReadOnly(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 				var err error
 				placed, err = q.InstanceHasPlacementHistory(ctx, sqlc.InstanceHasPlacementHistoryParams{
 					TenantID: inst.TenantID, InstanceID: inst.ID,
@@ -950,7 +955,7 @@ func (c *Controller) setPhase(ctx context.Context, op sqlc.Operation, phase stri
 }
 
 func (c *Controller) setPhaseFor(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, phase string, phaseAttempts int32) (next, error) {
-	err := c.tx(ctx, op.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
 		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
 			TenantID: op.TenantID, ID: op.ID, Phase: phase, PhaseAttempts: phaseAttempts,
 		})

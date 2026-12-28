@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -234,6 +235,30 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 	require.False(t, tok1Expires.After(time.Unix(1, 0).UTC()))
 	require.Equal(t, cert.SerialNumber.Text(16), v1Serial)
 	require.Equal(t, hop2.ID, activePlmID)
+
+	batchChecks := []tunnel.InstanceTunnelCheck{
+		{ID: instID, Serial: v1Serial, BindingClaim: "plm:" + hop2.ID},
+		{ID: instID, Serial: v1Serial, BindingClaim: ""},
+		{ID: instID, Serial: v1Serial, BindingClaim: "plm:" + hop1.ID},
+		{ID: instID, Serial: v1Serial, BindingClaim: "node:" + tgt2 + ":" + nodeID + ":1"},
+		{ID: instID, Serial: "deadbeef", BindingClaim: "plm:" + hop2.ID},
+	}
+	batchRes, err := tunSvc.ValidateInstanceTunnels(ctx, batchChecks)
+	require.NoError(t, err)
+	require.True(t, batchRes[batchChecks[0]])
+	require.False(t, batchRes[batchChecks[1]])
+	require.False(t, batchRes[batchChecks[2]])
+	require.False(t, batchRes[batchChecks[3]])
+	require.False(t, batchRes[batchChecks[4]])
+
+	credSvc := NewCredentialService(st, nil)
+	callerRes, err := credSvc.ResolveCallers(ctx, []gateway.CredentialCaller{
+		{InstanceID: instID, CertSerial: v1Serial},
+		{InstanceID: instID, CertSerial: "deadbeef"},
+	})
+	require.NoError(t, err)
+	require.False(t, callerRes[gateway.CredentialCaller{InstanceID: instID, CertSerial: v1Serial}])
+	require.False(t, callerRes[gateway.CredentialCaller{InstanceID: instID, CertSerial: "deadbeef"}])
 
 	_, _, _, err = tunSvc.RedeemPlacement(ctx, rawTok1, func(id, claim string, _ bool) (*x509.Certificate, error) {
 		return ca.SignInstanceWithPlacement(csrDER, id, claim, time.Hour)
