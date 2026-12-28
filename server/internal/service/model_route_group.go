@@ -41,20 +41,7 @@ func NewModelRouteGroupService(s Store, rec *audit.Recorder, c clock.Clock) *Mod
 	return &ModelRouteGroupService{store: s, audit: rec, clock: c}
 }
 
-func withActiveContinuations(ctx context.Context, q *sqlc.Queries, tenantID, groupID string, now time.Time, revs []*RouteRevision) error {
-	if len(revs) == 0 {
-		return nil
-	}
-	revisionIDs := make([]string, len(revs))
-	for i, r := range revs {
-		revisionIDs[i] = r.ID
-	}
-	rows, err := q.CountActiveModelContinuationsByRevision(ctx, sqlc.CountActiveModelContinuationsByRevisionParams{
-		TenantID: tenantID, RouteGroupID: groupID, RevisionIds: revisionIDs, Now: pgtype.Timestamptz{Time: now.UTC(), Valid: true},
-	})
-	if err != nil {
-		return fmt.Errorf("count continuations of %s: %w", groupID, err)
-	}
+func applyActiveContinuationCounts(revs []*RouteRevision, rows []sqlc.CountActiveModelContinuationsByRevisionRow) {
 	counts := make(map[string]int64, len(rows))
 	for _, r := range rows {
 		counts[r.RevisionID] = r.Active
@@ -63,7 +50,6 @@ func withActiveContinuations(ctx context.Context, q *sqlc.Queries, tenantID, gro
 		n := counts[r.ID]
 		r.ActiveContinuations = &n
 	}
-	return nil
 }
 
 type RouteGroupInput struct {
@@ -82,6 +68,13 @@ type RouteGroupInput struct {
 
 func (s *ModelRouteGroupService) manage(ctx context.Context, fn func(q *sqlc.Queries, tenantID, userID string) error) error {
 	if err := withGatewayAction(ctx, s.store, authz.RouteGroupManage, fn); err != nil {
+		return fmt.Errorf("model route group: %w", err)
+	}
+	return nil
+}
+
+func (s *ModelRouteGroupService) manageReadBatch(ctx context.Context, steps ...func(q *sqlc.Queries, tenantID, userID string) error) error {
+	if err := withGatewayReadBatch(ctx, s.store, authz.RouteGroupManage, steps...); err != nil {
 		return fmt.Errorf("model route group: %w", err)
 	}
 	return nil
@@ -574,54 +567,89 @@ func (s *ModelRouteGroupService) List(ctx context.Context, pageSize int, pageTok
 	if err != nil {
 		return nil, err
 	}
-	var out Page[*RouteGroup]
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		rows, err := q.ListModelRouteGroups(ctx, sqlc.ListModelRouteGroupsParams{
-			TenantID: tenantID, AfterCreatedAt: at, AfterID: after, PageLimit: pageLimit(size),
+	limit := pageLimit(size)
+	var (
+		out  Page[*RouteGroup]
+		rows []sqlc.ModelRouteGroup
+	)
+	if err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.ListModelRouteGroups(ctx, sqlc.ListModelRouteGroupsParams{
+			TenantID: tenantID, AfterCreatedAt: at, AfterID: after, PageLimit: limit,
 		})
 		if err != nil {
 			return err
 		}
-		rows, nextToken := paginate(rows, size, func(r sqlc.ModelRouteGroup) (time.Time, string) { return r.CreatedAt.Time, r.ID })
-		items := make([]*RouteGroup, len(rows))
-		if len(rows) > 0 {
-			groupIDs := make([]string, len(rows))
-			for i, r := range rows {
-				groupIDs[i] = r.ID
-			}
-			memberRows, err := q.ListModelRouteMembersByGroups(ctx, sqlc.ListModelRouteMembersByGroupsParams{
-				TenantID:      tenantID,
-				RouteGroupIds: groupIDs,
-			})
-			if err != nil {
-				return fmt.Errorf("load route members batch: %w", err)
-			}
-			byGroup := groupRouteMembersByGroupID(memberRows)
-			for i, r := range rows {
-				members := byGroup[r.ID]
-				if members == nil {
-					members = []domain.RouteMember{}
-				}
-				items[i] = newRouteGroup(r, members)
-			}
-		}
-		out = Page[*RouteGroup]{Items: items, NextPageToken: nextToken}
+		rows = got
 		return nil
-	})
-	return &out, err
+	}); err != nil {
+		return &out, err
+	}
+	rows, nextToken := paginate(rows, size, func(r sqlc.ModelRouteGroup) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+	items := make([]*RouteGroup, len(rows))
+	if len(rows) == 0 {
+		out = Page[*RouteGroup]{Items: items, NextPageToken: nextToken}
+		return &out, nil
+	}
+	groupIDs := make([]string, len(rows))
+	for i, r := range rows {
+		groupIDs[i] = r.ID
+	}
+	var memberRows []sqlc.ModelRouteMember
+	if err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.ListModelRouteMembersByGroups(ctx, sqlc.ListModelRouteMembersByGroupsParams{
+			TenantID:      tenantID,
+			RouteGroupIds: groupIDs,
+		})
+		if err != nil {
+			return fmt.Errorf("load route members batch: %w", err)
+		}
+		memberRows = got
+		return nil
+	}); err != nil {
+		return &out, err
+	}
+	byGroup := groupRouteMembersByGroupID(memberRows)
+	for i, r := range rows {
+		members := byGroup[r.ID]
+		if members == nil {
+			members = []domain.RouteMember{}
+		}
+		items[i] = newRouteGroup(r, members)
+	}
+	out = Page[*RouteGroup]{Items: items, NextPageToken: nextToken}
+	return &out, nil
 }
 
 func (s *ModelRouteGroupService) Get(ctx context.Context, id string) (*RouteGroup, error) {
-	var out *RouteGroup
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		g, err := loadRouteGroup(ctx, q, tenantID, id, false)
-		if err != nil {
-			return err
-		}
-		out, err = routeGroupView(ctx, q, g)
-		return err
-	})
-	return out, err
+	var (
+		g          sqlc.ModelRouteGroup
+		memberRows []sqlc.ModelRouteMember
+	)
+	err := s.manageReadBatch(ctx,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := loadRouteGroup(ctx, q, tenantID, id, false)
+			if err != nil {
+				return err
+			}
+			g = got
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListModelRouteMembers(ctx, sqlc.ListModelRouteMembersParams{
+				TenantID:     tenantID,
+				RouteGroupID: id,
+			})
+			if err != nil {
+				return fmt.Errorf("load members of %s: %w", id, err)
+			}
+			memberRows = got
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	return newRouteGroup(g, rowsToRouteMembers(memberRows)), nil
 }
 
 func (s *ModelRouteGroupService) Create(ctx context.Context, in RouteGroupInput) (*RouteGroup, error) {
@@ -1193,43 +1221,98 @@ func (s *ModelRouteGroupService) ListRevisions(ctx context.Context, id string, p
 		before = pgtype.Int4{Int32: int32(n), Valid: true}
 	}
 	size := pagination.PageSize(pageSize)
+	limit := pageLimit(size)
 	out := &Page[*RouteRevision]{}
-	err = s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		if _, err := loadRouteGroup(ctx, q, tenantID, id, false); err != nil {
+	var rows []sqlc.ModelRouteRevision
+	if err := s.manageReadBatch(ctx,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			_, err := loadRouteGroup(ctx, q, tenantID, id, false)
 			return err
-		}
-		rows, err := q.ListModelRouteRevisions(ctx, sqlc.ListModelRouteRevisionsParams{
-			TenantID: tenantID, RouteGroupID: id, BeforeRevisionNo: before, PageLimit: pageLimit(size),
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.ListModelRouteRevisions(ctx, sqlc.ListModelRouteRevisionsParams{
+				TenantID: tenantID, RouteGroupID: id, BeforeRevisionNo: before, PageLimit: limit,
+			})
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		},
+	); err != nil {
+		return out, err
+	}
+	if len(rows) > size {
+		rows = rows[:size]
+		last := rows[size-1]
+		out.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: strconv.Itoa(int(last.RevisionNo)), ID: last.ID})
+	}
+	items, err := mapRowsErr(rows, revisionView)
+	if err != nil {
+		return out, fmt.Errorf("model route group: %w", err)
+	}
+	out.Items = items
+	if len(out.Items) == 0 {
+		return out, nil
+	}
+	revisionIDs := make([]string, len(out.Items))
+	for i, r := range out.Items {
+		revisionIDs[i] = r.ID
+	}
+	now := pgtype.Timestamptz{Time: s.clock.Now().UTC(), Valid: true}
+	var countRows []sqlc.CountActiveModelContinuationsByRevisionRow
+	if err := s.manageReadBatch(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+		got, err := q.CountActiveModelContinuationsByRevision(ctx, sqlc.CountActiveModelContinuationsByRevisionParams{
+			TenantID: tenantID, RouteGroupID: id, RevisionIds: revisionIDs, Now: now,
 		})
 		if err != nil {
-			return err
+			return fmt.Errorf("count continuations of %s: %w", id, err)
 		}
-		if len(rows) > size {
-			rows = rows[:size]
-			last := rows[size-1]
-			out.NextPageToken = pagination.Encode(pagination.Cursor{CreatedAt: strconv.Itoa(int(last.RevisionNo)), ID: last.ID})
-		}
-		if out.Items, err = mapRowsErr(rows, revisionView); err != nil {
-			return err
-		}
-		return withActiveContinuations(ctx, q, tenantID, id, s.clock.Now(), out.Items)
-	})
-	return out, err
+		countRows = got
+		return nil
+	}); err != nil {
+		return out, err
+	}
+	applyActiveContinuationCounts(out.Items, countRows)
+	return out, nil
 }
 
 func (s *ModelRouteGroupService) GetRevision(ctx context.Context, id, revisionID string) (*RouteRevision, error) {
-	var out *RouteRevision
-	err := s.manage(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		r, err := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{TenantID: tenantID, RouteGroupID: id, ID: revisionID})
-		if err != nil {
-			return notFoundOr(err, "model route revision")
-		}
-		if out, err = revisionView(r); err != nil {
-			return err
-		}
-		return withActiveContinuations(ctx, q, tenantID, id, s.clock.Now(), []*RouteRevision{out})
-	})
-	return out, err
+	now := pgtype.Timestamptz{Time: s.clock.Now().UTC(), Valid: true}
+	revisionIDs := []string{revisionID}
+	var (
+		out       *RouteRevision
+		countRows []sqlc.CountActiveModelContinuationsByRevisionRow
+	)
+	err := s.manageReadBatch(ctx,
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			r, err := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{TenantID: tenantID, RouteGroupID: id, ID: revisionID})
+			if err != nil {
+				return notFoundOr(err, "model route revision")
+			}
+			rev, err := revisionView(r)
+			if err != nil {
+				return err
+			}
+			out = rev
+			return nil
+		},
+		func(q *sqlc.Queries, tenantID, _ string) error {
+			got, err := q.CountActiveModelContinuationsByRevision(ctx, sqlc.CountActiveModelContinuationsByRevisionParams{
+				TenantID: tenantID, RouteGroupID: id, RevisionIds: revisionIDs, Now: now,
+			})
+			if err != nil {
+				return fmt.Errorf("count continuations of %s: %w", id, err)
+			}
+			countRows = got
+			return nil
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	applyActiveContinuationCounts([]*RouteRevision{out}, countRows)
+	return out, nil
 }
 
 func validateDecisionModelDraft(ctx context.Context, q *sqlc.Queries, tenantID string, cr *domain.ContentRoutingPolicy) error {

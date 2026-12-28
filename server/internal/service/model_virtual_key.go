@@ -214,59 +214,83 @@ func (s *ModelVirtualKeyService) list(ctx context.Context, tenantID, userID stri
 	if err != nil {
 		return nil, err
 	}
-	out := &ModelVirtualKeyPage{}
+	limit := pageLimit(size)
 	now := s.clock.Now()
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID, UserID: userID}, func(q *sqlc.Queries) error {
-		policy, err := loadSecurityPolicy(ctx, q, tenantID)
-		if err != nil {
-			return err
-		}
-		out.Policy = s.policyView(policy)
-		rows, err := q.ListModelVirtualKeys(ctx, sqlc.ListModelVirtualKeysParams{
-			TenantID: tenantID, UserID: optText(f.UserID), ProjectID: optText(f.ProjectID),
-			BeforeCreatedAt: at, BeforeID: before, PageLimit: pageLimit(size),
-		})
-		if err != nil {
-			return err
-		}
-		p := buildPage(rows, size,
-			func(r sqlc.ListModelVirtualKeysRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
-			func(r sqlc.ListModelVirtualKeysRow) ModelVirtualKeyView { return keyView(r, now) },
-		)
-		if len(p.Items) > 0 {
-			ids := make([]string, len(p.Items))
-			for i, it := range p.Items {
-				ids[i] = it.ID
+	dayStart, monthStart := utcBudgetWindowStarts(now)
+	sc := store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: true}
+	listParams := sqlc.ListModelVirtualKeysParams{
+		TenantID: tenantID, UserID: optText(f.UserID), ProjectID: optText(f.ProjectID),
+		BeforeCreatedAt: at, BeforeID: before, PageLimit: limit,
+	}
+	var (
+		policy domain.SecurityPolicy
+		rows   []sqlc.ListModelVirtualKeysRow
+	)
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			got, err := loadSecurityPolicy(ctx, q, tenantID)
+			if err != nil {
+				return err
 			}
-			dayStart, monthStart := utcBudgetWindowStarts(now)
-			usageRows, uerr := q.ListVirtualKeysLLMUsageBudgetWindows(ctx, sqlc.ListVirtualKeysLLMUsageBudgetWindowsParams{
-				DayStart:      dayStart,
-				MonthStart:    monthStart,
-				TenantID:      tenantID,
-				VirtualKeyIds: ids,
-			})
-			if uerr != nil {
-				return uerr
+			policy = got
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			got, err := q.ListModelVirtualKeys(ctx, listParams)
+			if err != nil {
+				return err
 			}
-			byID := make(map[string]sqlc.ListVirtualKeysLLMUsageBudgetWindowsRow, len(usageRows))
-			for _, u := range usageRows {
-				byID[u.VirtualKeyID] = u
-			}
-			for i := range p.Items {
-				u := byID[p.Items[i].ID]
-				usdDaily := u.UsdDaily
-				usdMonthly := u.UsdMonthly
-				tokDaily := u.TokensDaily
-				p.Items[i].UsageUSDDaily = &usdDaily
-				p.Items[i].UsageUSDMonthly = &usdMonthly
-				p.Items[i].UsageTokensDaily = &tokDaily
-			}
-		}
-		out.Items, out.NextPageToken = p.Items, p.NextPageToken
-		return nil
-	})
-	if err != nil {
+			rows = got
+			return nil
+		},
+	); err != nil {
 		return nil, fmt.Errorf("list model virtual keys: %w", err)
+	}
+	p := buildPage(rows, size,
+		func(r sqlc.ListModelVirtualKeysRow) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+		func(r sqlc.ListModelVirtualKeysRow) ModelVirtualKeyView { return keyView(r, now) },
+	)
+	out := &ModelVirtualKeyPage{
+		Items:         p.Items,
+		NextPageToken: p.NextPageToken,
+		Policy:        s.policyView(policy),
+	}
+	if len(out.Items) == 0 {
+		return out, nil
+	}
+	keyIDs := make([]string, len(out.Items))
+	for i, it := range out.Items {
+		keyIDs[i] = it.ID
+	}
+	usageParams := sqlc.ListVirtualKeysLLMUsageBudgetWindowsParams{
+		DayStart:      dayStart,
+		MonthStart:    monthStart,
+		TenantID:      tenantID,
+		VirtualKeyIds: keyIDs,
+	}
+	var usageRows []sqlc.ListVirtualKeysLLMUsageBudgetWindowsRow
+	if err := withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+		got, err := q.ListVirtualKeysLLMUsageBudgetWindows(ctx, usageParams)
+		if err != nil {
+			return err
+		}
+		usageRows = got
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("list model virtual keys: %w", err)
+	}
+	byID := make(map[string]sqlc.ListVirtualKeysLLMUsageBudgetWindowsRow, len(usageRows))
+	for _, u := range usageRows {
+		byID[u.VirtualKeyID] = u
+	}
+	for i := range out.Items {
+		u := byID[out.Items[i].ID]
+		usdDaily := u.UsdDaily
+		usdMonthly := u.UsdMonthly
+		tokDaily := u.TokensDaily
+		out.Items[i].UsageUSDDaily = &usdDaily
+		out.Items[i].UsageUSDMonthly = &usdMonthly
+		out.Items[i].UsageTokensDaily = &tokDaily
 	}
 	return out, nil
 }
