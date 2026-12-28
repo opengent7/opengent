@@ -553,22 +553,31 @@ func (s *ImageBuildService) sendCancel(ctx context.Context, nodeID, buildID, rea
 }
 
 func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageBuildSettings, now time.Time) error {
-	var (
-		active []sqlc.CountActiveImageBuildsByTenantRow
-		rows   []sqlc.ListImageBuilderNodesRow
-	)
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		if rows, err = q.ListImageBuilderNodes(ctx, ts(now.Add(-nodeHeartbeatGrace))); err != nil || len(rows) == 0 {
+	var rows []sqlc.ListImageBuilderNodesRow
+	heartbeatAfter := ts(now.Add(-nodeHeartbeatGrace))
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.ListImageBuilderNodes(ctx, heartbeatAfter)
+		if err != nil {
 			return err
 		}
-		active, err = q.CountActiveImageBuildsByTenant(ctx)
-		return err
+		rows = got
+		return nil
 	}); err != nil {
 		return fmt.Errorf("load image builders: %w", err)
 	}
 	if len(rows) == 0 {
 		return nil
+	}
+	var active []sqlc.CountActiveImageBuildsByTenantRow
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.CountActiveImageBuildsByTenant(ctx)
+		if err != nil {
+			return err
+		}
+		active = got
+		return nil
+	}); err != nil {
+		return fmt.Errorf("load image builders: %w", err)
 	}
 	perTenant := map[string]int{}
 	for _, a := range active {
@@ -623,16 +632,20 @@ func (s *ImageBuildService) dispatch(ctx context.Context, settings domain.ImageB
 		}
 		excluded := saturatedTenants()
 		var queued []sqlc.CustomImageBuild
-		if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			queued, err = q.ListQueuedImageBuilds(ctx, sqlc.ListQueuedImageBuildsParams{
-				Platforms:       platforms,
-				ExcludedTenants: excluded,
-				AfterCreatedAt:  afterCreatedAt,
-				AfterID:         afterID,
-				MaxRows:         imageBuildDispatchBatch,
-			})
-			return err
+		params := sqlc.ListQueuedImageBuildsParams{
+			Platforms:       platforms,
+			ExcludedTenants: excluded,
+			AfterCreatedAt:  afterCreatedAt,
+			AfterID:         afterID,
+			MaxRows:         imageBuildDispatchBatch,
+		}
+		if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			got, err := q.ListQueuedImageBuilds(ctx, params)
+			if err != nil {
+				return err
+			}
+			queued = got
+			return nil
 		}); err != nil {
 			return fmt.Errorf("load image build queue: %w", err)
 		}
@@ -1173,11 +1186,15 @@ func appendImageBuildLog(ctx context.Context, st Store, nodeID string, m *tunnel
 			}
 			return nil
 		}
-		n, err := q.InsertImageBuildLog(ctx, sqlc.InsertImageBuildLogParams{TenantID: b.TenantID, BuildID: b.ID, Seq: m.GetSeq(), Chunk: m.GetData()})
-		if err != nil || n == 0 {
-			return err
-		}
-		return q.RecordImageBuildLogBytes(ctx, sqlc.RecordImageBuildLogBytesParams{Bytes: size, Truncated: m.GetTruncated(), TenantID: b.TenantID, ID: b.ID})
+		_, err = q.AppendImageBuildLogChunk(ctx, sqlc.AppendImageBuildLogChunkParams{
+			TenantID:  b.TenantID,
+			BuildID:   b.ID,
+			Seq:       m.GetSeq(),
+			Chunk:     m.GetData(),
+			Bytes:     size,
+			Truncated: m.GetTruncated(),
+		})
+		return err
 	})
 }
 

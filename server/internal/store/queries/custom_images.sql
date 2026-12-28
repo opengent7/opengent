@@ -273,6 +273,25 @@ SET log_bytes = log_bytes + sqlc.arg('bytes')::bigint, log_truncated = log_trunc
     last_report_at = now(), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('id');
 
+-- name: AppendImageBuildLogChunk :one
+WITH ins AS (
+    INSERT INTO custom_image_build_logs (tenant_id, build_id, seq, chunk)
+    VALUES (sqlc.arg('tenant_id'), sqlc.arg('build_id'), sqlc.arg('seq'), sqlc.arg('chunk'))
+    ON CONFLICT (build_id, seq) DO NOTHING
+    RETURNING 1
+),
+upd AS (
+    UPDATE custom_image_builds
+    SET log_bytes = log_bytes + sqlc.arg('bytes')::bigint,
+        log_truncated = log_truncated OR sqlc.arg('truncated')::boolean,
+        last_report_at = now(),
+        updated_at = now()
+    WHERE tenant_id = sqlc.arg('tenant_id') AND id = sqlc.arg('build_id')
+      AND EXISTS (SELECT 1 FROM ins)
+    RETURNING 1
+)
+SELECT EXISTS (SELECT 1 FROM ins) AS inserted;
+
 -- name: ListImageBuildLogs :many
 SELECT seq, chunk FROM custom_image_build_logs
 WHERE tenant_id = sqlc.arg('tenant_id') AND build_id = sqlc.arg('build_id') AND seq > sqlc.arg('after_seq')
