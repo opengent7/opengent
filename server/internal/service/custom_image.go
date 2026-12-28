@@ -18,6 +18,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -70,6 +71,14 @@ func (s *CustomImageService) withAccess(ctx context.Context, fn func(q *sqlc.Que
 	})
 }
 
+func imageAccessFromRoles(tenantID string, p authz.Principal, tenantAdmin bool, rows []sqlc.ListProjectRolesOfUserRow) imageAccess {
+	roles := make(map[string]string, len(rows))
+	for _, r := range rows {
+		roles[r.ProjectID] = r.Role
+	}
+	return imageAccess{tenantID: tenantID, p: p, tenantAdmin: tenantAdmin, roles: roles}
+}
+
 func newImageAccess(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (imageAccess, error) {
 	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
 	rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: p.UserID})
@@ -77,14 +86,6 @@ func newImageAccess(ctx context.Context, q *sqlc.Queries, tenantID string, p aut
 		return imageAccess{tenantID: tenantID, p: p, tenantAdmin: tenantAdmin, roles: map[string]string{}}, err
 	}
 	return imageAccessFromRoles(tenantID, p, tenantAdmin, rows), nil
-}
-
-func imageAccessFromRoles(tenantID string, p authz.Principal, tenantAdmin bool, rows []sqlc.ListProjectRolesOfUserRow) imageAccess {
-	a := imageAccess{tenantID: tenantID, p: p, tenantAdmin: tenantAdmin, roles: make(map[string]string, len(rows))}
-	for _, r := range rows {
-		a.roles[r.ProjectID] = r.Role
-	}
-	return a
 }
 
 func availableTo(img sqlc.CustomImage, projectID string) bool {
@@ -142,12 +143,8 @@ func (s *CustomImageService) loadImage(ctx context.Context, q *sqlc.Queries, a i
 	return img, nil
 }
 
-func imageViews(ctx context.Context, q *sqlc.Queries, tenantID string, rows []sqlc.CustomImage) ([]CustomImageView, error) {
-	sums, err := q.CustomImageRevisionSummaries(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
-	byID := map[string]sqlc.CustomImageRevisionSummariesRow{}
+func buildImageViews(rows []sqlc.CustomImage, sums []sqlc.CustomImageRevisionSummariesRow) ([]CustomImageView, error) {
+	byID := make(map[string]sqlc.CustomImageRevisionSummariesRow, len(sums))
 	for _, r := range sums {
 		byID[r.CustomImageID] = r
 	}
@@ -162,6 +159,14 @@ func imageViews(ctx context.Context, q *sqlc.Queries, tenantID string, rows []sq
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+func imageViews(ctx context.Context, q *sqlc.Queries, tenantID string, rows []sqlc.CustomImage) ([]CustomImageView, error) {
+	sums, err := q.CustomImageRevisionSummaries(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return buildImageViews(rows, sums)
 }
 
 func imageView(ctx context.Context, q *sqlc.Queries, img sqlc.CustomImage) (CustomImageView, error) {
@@ -243,26 +248,81 @@ func mapValues(m map[string]string) []string {
 }
 
 func (s *CustomImageService) List(ctx context.Context, projectID string) ([]CustomImageView, error) {
-	var out []CustomImageView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return nil, fmt.Errorf("list custom images: %w", err)
+	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
+
+	var (
+		roleRows []sqlc.ListProjectRolesOfUserRow
+		rows     []sqlc.CustomImage
+		sums     []sqlc.CustomImageRevisionSummariesRow
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 5)
+	if !tenantAdmin {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{
+				TenantID: sc.TenantID, UserID: p.UserID,
+			})
+			if err != nil {
 				return err
 			}
-		}
-		rows, err := q.ListCustomImages(ctx, a.tenantID)
-		if err != nil {
-			return err
-		}
-		var keep []sqlc.CustomImage
-		for _, r := range rows {
-			if a.visible(r) && (projectID == "" || availableTo(r, projectID)) {
-				keep = append(keep, r)
+			roleRows = r
+			return nil
+		})
+	}
+	if projectID != "" {
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				_, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+				return notFoundOr(err, "project")
+			},
+			func(q *sqlc.Queries) error {
+				role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: sc.TenantID, ProjectID: projectID, UserID: p.UserID,
+				})
+				if err != nil {
+					if errors.Is(err, pgx.ErrNoRows) {
+						return authz.CanProject(p, "", authz.ProjectRead)
+					}
+					return err
+				}
+				return authz.CanProject(p, role, authz.ProjectRead)
+			},
+		)
+	}
+	steps = append(steps,
+		func(q *sqlc.Queries) error {
+			r, err := q.ListCustomImages(ctx, sc.TenantID)
+			if err != nil {
+				return err
 			}
+			rows = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.CustomImageRevisionSummaries(ctx, sc.TenantID)
+			if err != nil {
+				return err
+			}
+			sums = r
+			return nil
+		},
+	)
+	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
+		return nil, fmt.Errorf("list custom images: %w", err)
+	}
+
+	a := imageAccessFromRoles(sc.TenantID, p, tenantAdmin, roleRows)
+	var keep []sqlc.CustomImage
+	for _, r := range rows {
+		if a.visible(r) && (projectID == "" || availableTo(r, projectID)) {
+			keep = append(keep, r)
 		}
-		out, err = imageViews(ctx, q, a.tenantID, keep)
-		return err
-	})
+	}
+	out, err := buildImageViews(keep, sums)
 	if err != nil {
 		return nil, fmt.Errorf("list custom images: %w", err)
 	}
@@ -270,19 +330,62 @@ func (s *CustomImageService) List(ctx context.Context, projectID string) ([]Cust
 }
 
 func (s *CustomImageService) Get(ctx context.Context, id string) (CustomImageView, error) {
-	var out CustomImageView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		img, err := s.loadImage(ctx, q, a, id, false)
-		if err != nil {
-			return err
-		}
-		out, err = imageView(ctx, q, img)
-		return err
-	})
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return CustomImageView{}, fmt.Errorf("get custom image %s: %w", id, err)
 	}
-	return out, nil
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+	tenantAdmin := authz.CanTenant(p, authz.CustomImageManage) == nil
+
+	var (
+		roleRows []sqlc.ListProjectRolesOfUserRow
+		img      sqlc.CustomImage
+		sums     []sqlc.CustomImageRevisionSummariesRow
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 3)
+	if !tenantAdmin {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			r, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{
+				TenantID: sc.TenantID, UserID: p.UserID,
+			})
+			if err != nil {
+				return err
+			}
+			roleRows = r
+			return nil
+		})
+	}
+	steps = append(steps,
+		func(q *sqlc.Queries) error {
+			r, err := q.GetCustomImage(ctx, sqlc.GetCustomImageParams{TenantID: sc.TenantID, ID: id})
+			if err != nil {
+				return notFoundOr(err, "custom image")
+			}
+			a := imageAccessFromRoles(sc.TenantID, p, tenantAdmin, roleRows)
+			if !a.visible(r) {
+				return errs.NotFound("custom image")
+			}
+			img = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.CustomImageRevisionSummaries(ctx, sc.TenantID)
+			if err != nil {
+				return err
+			}
+			sums = r
+			return nil
+		},
+	)
+	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
+		return CustomImageView{}, fmt.Errorf("get custom image %s: %w", id, err)
+	}
+
+	views, err := buildImageViews([]sqlc.CustomImage{img}, sums)
+	if err != nil {
+		return CustomImageView{}, fmt.Errorf("get custom image %s: %w", id, err)
+	}
+	return views[0], nil
 }
 
 type CreateCustomImageInput struct {

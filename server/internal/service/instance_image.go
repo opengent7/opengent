@@ -384,51 +384,104 @@ type ProjectImages struct {
 	StandardImageChoice, CanChooseStandard bool
 }
 
-func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID string) (ProjectImages, error) {
-	var out ProjectImages
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a imageAccess) error {
-		project, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: a.tenantID, ID: projectID})
-		if err != nil {
-			return notFoundOr(err, "project")
-		}
-		if err := authz.CanProject(a.p, a.roles[project.ID], authz.ProjectRead); err != nil {
-			return err
-		}
-		rows, err := q.ListCustomImages(ctx, a.tenantID)
-		if err != nil {
-			return err
-		}
-		out.Items = []ProjectImageView{}
-		for _, r := range rows {
-			if imageOption(r, project.ID).Unselectable() == "" {
-				out.Items = append(out.Items, newProjectImageView(r))
-			}
-		}
-		defaults, err := q.ListTenantImageDefaults(ctx, sqlc.ListTenantImageDefaultsParams{TenantID: a.tenantID, ProjectID: project.ID})
-		if err != nil {
-			return err
-		}
-		out.ProjectDefault, out.TenantDefault, out.MemberImageChoice = defaults.ProjectDefault.String, defaults.TenantDefault.String, defaults.MemberImageChoice
-		req := domain.ImageRequest{}
-		if req.ProjectDefault, err = optionalImage(ctx, q, a.tenantID, defaults.ProjectDefault, project.ID); err != nil {
-			return err
-		}
-		if req.TenantDefault, err = optionalImage(ctx, q, a.tenantID, defaults.TenantDefault, project.ID); err != nil {
-			return err
-		}
-		sel, err := domain.SelectInstanceImage(req)
-		if err != nil {
-			return err
-		}
-		out.EffectiveDefault, out.EffectiveSource = sel.ImageID, sel.Source
-		out.CanChoose = authz.CanChooseCustomImage(a.p, a.roles[project.ID], defaults.MemberImageChoice) == nil
-		out.StandardImageChoice = defaults.StandardImageChoice
-		out.CanChooseStandard = authz.CanChooseStandardImage(a.p, a.roles[project.ID], defaults.MemberImageChoice, defaults.StandardImageChoice) == nil
+func optionalImageFromMap(byID map[string]sqlc.CustomImage, id pgtype.Text, projectID string) *domain.ImageOption {
+	if !id.Valid || id.String == "" {
 		return nil
-	})
+	}
+	img, ok := byID[id.String]
+	if !ok {
+		return nil
+	}
+	o := imageOption(img, projectID)
+	return &o
+}
+
+func (s *CustomImageService) ListProjectImages(ctx context.Context, projectID string) (ProjectImages, error) {
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return ProjectImages{}, fmt.Errorf("list images of project %s: %w", projectID, err)
 	}
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true, RepeatableRead: true}
+
+	var (
+		project  sqlc.Project
+		role     string
+		rows     []sqlc.CustomImage
+		defaults sqlc.ListTenantImageDefaultsRow
+	)
+	steps := []func(q *sqlc.Queries) error{
+		func(q *sqlc.Queries) error {
+			proj, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID})
+			if err != nil {
+				return notFoundOr(err, "project")
+			}
+			project = proj
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+				TenantID: sc.TenantID, ProjectID: projectID, UserID: p.UserID,
+			})
+			if err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return authz.CanProject(p, "", authz.ProjectRead)
+				}
+				return err
+			}
+			if err := authz.CanProject(p, r, authz.ProjectRead); err != nil {
+				return err
+			}
+			role = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListCustomImages(ctx, sc.TenantID)
+			if err != nil {
+				return err
+			}
+			rows = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			d, err := q.ListTenantImageDefaults(ctx, sqlc.ListTenantImageDefaultsParams{
+				TenantID: sc.TenantID, ProjectID: projectID,
+			})
+			if err != nil {
+				return err
+			}
+			defaults = d
+			return nil
+		},
+	}
+	if err := withScopeReadBatch(ctx, s.store, readScope, steps...); err != nil {
+		return ProjectImages{}, fmt.Errorf("list images of project %s: %w", projectID, err)
+	}
+
+	byID := make(map[string]sqlc.CustomImage, len(rows))
+	out := ProjectImages{
+		Items:               []ProjectImageView{},
+		ProjectDefault:      defaults.ProjectDefault.String,
+		TenantDefault:       defaults.TenantDefault.String,
+		MemberImageChoice:   defaults.MemberImageChoice,
+		StandardImageChoice: defaults.StandardImageChoice,
+	}
+	for _, r := range rows {
+		byID[r.ID] = r
+		if imageOption(r, project.ID).Unselectable() == "" {
+			out.Items = append(out.Items, newProjectImageView(r))
+		}
+	}
+	req := domain.ImageRequest{
+		ProjectDefault: optionalImageFromMap(byID, defaults.ProjectDefault, project.ID),
+		TenantDefault:  optionalImageFromMap(byID, defaults.TenantDefault, project.ID),
+	}
+	sel, err := domain.SelectInstanceImage(req)
+	if err != nil {
+		return ProjectImages{}, fmt.Errorf("list images of project %s: %w", projectID, err)
+	}
+	out.EffectiveDefault, out.EffectiveSource = sel.ImageID, sel.Source
+	out.CanChoose = authz.CanChooseCustomImage(p, role, defaults.MemberImageChoice) == nil
+	out.CanChooseStandard = authz.CanChooseStandardImage(p, role, defaults.MemberImageChoice, defaults.StandardImageChoice) == nil
 	return out, nil
 }
 
