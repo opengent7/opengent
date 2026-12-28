@@ -41,12 +41,12 @@ const (
 var errHumanRequired = errs.New(errs.CodePermissionDenied, "service accounts can only be managed from a signed-in session")
 
 type SAService struct {
-	store *store.Store
+	store Store
 	audit *audit.Recorder
 	clock clock.Clock
 }
 
-func NewSAService(s *store.Store, a *audit.Recorder, c clock.Clock) *SAService {
+func NewSAService(s Store, a *audit.Recorder, c clock.Clock) *SAService {
 	return &SAService{store: s, audit: a, clock: c}
 }
 
@@ -66,6 +66,20 @@ type SAKeyInput struct {
 	OverlapHours  *int
 }
 
+func (s *SAService) manageScope(ctx context.Context, write bool) (store.Scope, error) {
+	sc, p, err := scopeAndPrincipal(ctx)
+	if err != nil {
+		return store.Scope{}, err
+	}
+	if err := authz.CanTenant(p, authz.ServiceAccountManage); err != nil {
+		return store.Scope{}, err
+	}
+	if id, ok := auth.FromContext(ctx); write && (!ok || id.TokenID != "") {
+		return store.Scope{}, errHumanRequired
+	}
+	return store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, nil
+}
+
 func (s *SAService) manage(ctx context.Context, write bool, fn func(q *sqlc.Queries, sc tenantScope) error) error {
 	return s.manageTx(ctx, write, func(q *sqlc.Queries, _ pgx.Tx, sc tenantScope) error {
 		return fn(q, sc)
@@ -73,18 +87,12 @@ func (s *SAService) manage(ctx context.Context, write bool, fn func(q *sqlc.Quer
 }
 
 func (s *SAService) manageTx(ctx context.Context, write bool, fn func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error) error {
-	sc, p, err := scopeAndPrincipal(ctx)
+	sc, err := s.manageScope(ctx, write)
 	if err != nil {
 		return err
 	}
-	if err := authz.CanTenant(p, authz.ServiceAccountManage); err != nil {
-		return err
-	}
-	if id, ok := auth.FromContext(ctx); write && (!ok || id.TokenID != "") {
-		return errHumanRequired
-	}
-	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		return fn(q, tx, tenantScope{tenantID: sc.TenantID, userID: p.UserID})
+	if err := s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
+		return fn(q, tx, tenantScope{tenantID: sc.TenantID, userID: sc.UserID})
 	}); err != nil {
 		return fmt.Errorf("service account: %w", err)
 	}
@@ -92,29 +100,57 @@ func (s *SAService) manageTx(ctx context.Context, write bool, fn func(q *sqlc.Qu
 }
 
 func (s *SAService) List(ctx context.Context) ([]SAView, error) {
-	var out []SAView
-	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {
-		rows, err := q.ListServiceAccounts(ctx, sqlc.ListServiceAccountsParams{Now: ts(s.clock.Now()), TenantID: sc.tenantID})
-		if err != nil {
-			return err
+	sc, err := s.manageScope(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	sc.ReadOnly = true
+	params := sqlc.ListServiceAccountsParams{
+		Now:      ts(s.clock.Now()),
+		TenantID: sc.TenantID,
+	}
+	var rows []sqlc.ListServiceAccountsRow
+	if err := withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+		got, err := q.ListServiceAccounts(ctx, params)
+		if err == nil {
+			rows = got
 		}
-		out = make([]SAView, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, newSAView(r))
-		}
-		return nil
-	})
-	return out, err
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("service account: %w", err)
+	}
+	out := make([]SAView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, newSAView(r))
+	}
+	return out, nil
 }
 
 func (s *SAService) Get(ctx context.Context, id string) (SAView, error) {
-	var out SAView
-	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {
-		var err error
-		out, err = s.view(ctx, q, sc.tenantID, id)
+	sc, err := s.manageScope(ctx, false)
+	if err != nil {
+		return SAView{}, err
+	}
+	sc.ReadOnly = true
+	params := sqlc.ListServiceAccountsParams{
+		Now:      ts(s.clock.Now()),
+		TenantID: sc.TenantID,
+		ID:       text(id),
+	}
+	var rows []sqlc.ListServiceAccountsRow
+	if err := withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+		got, err := q.ListServiceAccounts(ctx, params)
+		if err == nil {
+			rows = got
+		}
 		return err
-	})
-	return out, err
+	}); err != nil {
+		return SAView{}, fmt.Errorf("service account: %w", err)
+	}
+	if len(rows) == 0 {
+		return SAView{}, fmt.Errorf("service account: %w", errs.NotFound("service account"))
+	}
+	return newSAView(rows[0]), nil
 }
 
 func (s *SAService) view(ctx context.Context, q *sqlc.Queries, tenantID, id string) (SAView, error) {
@@ -387,19 +423,32 @@ func setProjects(ctx context.Context, q *sqlc.Queries, sc tenantScope, userID, r
 }
 
 func (s *SAService) ListKeys(ctx context.Context, id string) ([]APITokenView, error) {
-	var out []APITokenView
-	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {
-		if _, err := q.GetServiceAccount(ctx, sqlc.GetServiceAccountParams{TenantID: sc.tenantID, ID: id}); err != nil {
-			return notFoundIfNoRows(err)
+	sc, err := s.manageScope(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	sc.ReadOnly = true
+
+	getParams := sqlc.GetServiceAccountParams{TenantID: sc.TenantID, ID: id}
+	if err := withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+		_, err := q.GetServiceAccount(ctx, getParams)
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("service account: %w", notFoundIfNoRows(err))
+	}
+
+	listParams := sqlc.ListUserApiTokensParams{UserID: id, Now: ts(s.clock.Now())}
+	var rows []sqlc.ApiToken
+	if err := withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+		got, err := q.ListUserApiTokens(ctx, listParams)
+		if err == nil {
+			rows = got
 		}
-		rows, err := q.ListUserApiTokens(ctx, sqlc.ListUserApiTokensParams{UserID: id, Now: ts(s.clock.Now())})
-		if err != nil {
-			return err
-		}
-		out = newAPITokenViews(rows)
-		return nil
-	})
-	return out, err
+		return err
+	}); err != nil {
+		return nil, fmt.Errorf("service account: %w", err)
+	}
+	return newAPITokenViews(rows), nil
 }
 
 func (s *SAService) CreateKey(ctx context.Context, id string, in SAKeyInput) (APITokenView, string, error) {

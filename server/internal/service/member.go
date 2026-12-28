@@ -78,25 +78,32 @@ func (s *MemberService) List(ctx context.Context, query string, userIDs []string
 	if err != nil {
 		return nil, err
 	}
-	var page MemberPage
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		rows, err := q.ListMembersPage(ctx, sqlc.ListMembersPageParams{
-			TenantID: sc.TenantID, Q: optText(likeEscape(query)), UserIds: userIDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
-		})
-		if err != nil {
-			return err
+	sc.ReadOnly = true
+	params := sqlc.ListMembersPageParams{
+		TenantID:       sc.TenantID,
+		Q:              optText(likeEscape(query)),
+		UserIds:        userIDs,
+		AfterCreatedAt: afterAt,
+		AfterID:        afterID,
+		PageLimit:      pageLimit(size),
+	}
+	var rows []sqlc.ListMembersPageRow
+	err = withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+		got, err := q.ListMembersPage(ctx, params)
+		if err == nil {
+			rows = got
 		}
-		page = buildPage(rows, size,
-			func(r sqlc.ListMembersPageRow) (time.Time, string) { return r.CreatedAt.Time, r.UserID },
-			func(r sqlc.ListMembersPageRow) TenantMember {
-				return TenantMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, Status: r.Status, JoinedAt: r.CreatedAt.Time, LastLoginAt: timePtr(r.LastLoginAt)}
-			},
-		)
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list members of %s: %w", sc.TenantID, err)
 	}
+	page := buildPage(rows, size,
+		func(r sqlc.ListMembersPageRow) (time.Time, string) { return r.CreatedAt.Time, r.UserID },
+		func(r sqlc.ListMembersPageRow) TenantMember {
+			return TenantMember{UserID: r.UserID, Email: r.Email, Name: r.Name, Role: r.Role, Status: r.Status, JoinedAt: r.CreatedAt.Time, LastLoginAt: timePtr(r.LastLoginAt)}
+		},
+	)
 	return &page, nil
 }
 
@@ -378,20 +385,25 @@ func (s *MemberService) ListInvitations(ctx context.Context) ([]InvitationView, 
 	if err != nil {
 		return nil, err
 	}
-	var out []InvitationView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		rows, err := q.ListPendingInvitations(ctx, sqlc.ListPendingInvitationsParams{TenantID: sc.TenantID, Now: ts(s.clock.Now())})
-		if err != nil {
-			return err
+	sc.ReadOnly = true
+	params := sqlc.ListPendingInvitationsParams{
+		TenantID: sc.TenantID,
+		Now:      ts(s.clock.Now()),
+	}
+	var rows []sqlc.TenantInvitation
+	err = withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+		got, err := q.ListPendingInvitations(ctx, params)
+		if err == nil {
+			rows = got
 		}
-		out = make([]InvitationView, 0, len(rows))
-		for _, r := range rows {
-			out = append(out, newInvitationView(r))
-		}
-		return nil
+		return err
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list invitations of %s: %w", sc.TenantID, err)
+	}
+	out := make([]InvitationView, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, newInvitationView(r))
 	}
 	return out, nil
 }
