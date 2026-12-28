@@ -28,6 +28,7 @@ type fakeMigrationDriver struct {
 	destNodeID           string
 	destNodeLeaseID      string
 	verifyDeadline       *time.Time
+	verifyDigestOverride *string
 	sourceModifiedPost   bool
 	failActivate         bool
 	parkWatermark        domain.CleanBootWatermark
@@ -56,8 +57,12 @@ func (f *fakeMigrationDriver) VerifyCandidateAndSourceSeal(_ context.Context, _ 
 	if f.verifyDeadline != nil {
 		deadline = *f.verifyDeadline
 	}
+	digest := "sha256:seal-ok"
+	if f.verifyDigestOverride != nil {
+		digest = *f.verifyDigestOverride
+	}
 	return MigrationVerifyResult{
-		SourceSealDigest:       "sha256:seal-ok",
+		SourceSealDigest:       digest,
 		SourceModifiedPostSeal: f.sourceModifiedPost,
 		VerifyDeadline:         deadline,
 	}, nil
@@ -607,6 +612,151 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		}
 		if code2 != "VERIFY_DEADLINE_EXPIRED" {
 			t.Fatalf("expired verify deadline code=%q, want VERIFY_DEADLINE_EXPIRED", code2)
+		}
+	})
+
+	t.Run("explicit_snapshot_preserves_sandbox_and_node_sources_under_manual_protection", func(t *testing.T) {
+		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET rpo_mode = 'explicit_snapshot', source_clean_snapshot_id = $2 WHERE id = $1`, f.migID, f.snapID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		empty := ""
+		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+		c.SetMigrationDriver(&fakeMigrationDriver{destPlacementID: f.dstPlmID, verifyDigestOverride: &empty})
+		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
+			t.Fatalf("DriveTargetMigration explicit_snapshot sandbox: %v", err)
+		}
+		var retained bool
+		var reason, cleanState string
+		var supSnap pgtype.Text
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT retained_for_manual_recovery, retirement_reason, cleanup_state, superseded_backup_snapshot_id
+				FROM sandbox_instance_placements WHERE id = $1`, f.srcPlmID).Scan(&retained, &reason, &cleanState, &supSnap)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !retained || reason != "d079_explicit_snapshot_migration_source" || cleanState != "pending_confirm" || supSnap.Valid {
+			t.Fatalf("explicit_snapshot sandbox source mismatch: retained=%v reason=%q clean=%q supSnap=%v", retained, reason, cleanState, supSnap)
+		}
+
+		f2 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		srcNodeID := ids.New(ids.Node)
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET finished_at = now(), role = 'retired_terminal' WHERE id = $1`, f2.srcPlmID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'n-explicit-src')`, srcNodeID, f2.tenantID, f2.srcTgtID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET rpo_mode = 'explicit_snapshot', source_clean_snapshot_id = $2, source_node_id = $3 WHERE id = $1`, f2.migID, f2.snapID, srcNodeID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		c.SetMigrationDriver(&fakeMigrationDriver{destPlacementID: f2.dstPlmID, verifyDigestOverride: &empty})
+		if err := c.DriveTargetMigration(ctx, f2.tenantID, f2.migID); err != nil {
+			t.Fatalf("DriveTargetMigration explicit_snapshot node: %v", err)
+		}
+		var leaseRole, leaseState string
+		var compRel bool
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f2.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `
+				SELECT role, state, compute_released
+				FROM node_migration_leases WHERE migration_id = $1 AND node_id = $2`, f2.migID, srcNodeID).Scan(&leaseRole, &leaseState, &compRel)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if leaseRole != "RETIRED_SOURCE_CLEANUP" || leaseState != "quarantined_post_cutover_modified" || compRel {
+			t.Fatalf("explicit_snapshot node source mismatch: role=%q state=%q compRel=%v", leaseRole, leaseState, compRel)
+		}
+	})
+
+	t.Run("expired_cutover_clears_stale_digest_blocks_empty_reverify_and_clamps_24h_deadline", func(t *testing.T) {
+		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+		farFuture := time.Now().UTC().Add(24 * time.Hour)
+		drv := &fakeMigrationDriver{captureSnapID: f.snapID, destPlacementID: f.dstPlmID, verifyDeadline: &farFuture}
+		var mig sqlc.InstanceTargetMigration
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `
+				UPDATE instance_target_migrations
+				SET phase = 'verify_candidate', source_clean_snapshot_id = $2, source_clean_proof_valid = true, candidate_placement_id = $3
+				WHERE id = $1`, f.migID, f.snapID, f.dstPlmID); err != nil {
+				return err
+			}
+			var err error
+			mig, err = q.GetInstanceTargetMigration(ctx, sqlc.GetInstanceTargetMigrationParams{TenantID: f.tenantID, ID: f.migID})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.stepMigrationVerifyCandidate(ctx, drv, mig); err != nil {
+			t.Fatalf("stepMigrationVerifyCandidate 24h clamp: %v", err)
+		}
+		var storedDeadline time.Time
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT verify_deadline_at FROM instance_target_migrations WHERE id = $1`, f.migID).Scan(&storedDeadline)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if time.Until(storedDeadline) > MigrationVerifyMaxWindow+5*time.Second {
+			t.Fatalf("24h deadline was not clamped to max window: remaining=%v", time.Until(storedDeadline))
+		}
+
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `
+				UPDATE instance_target_migrations
+				SET verify_deadline_at = clock_timestamp() + interval '500 milliseconds'
+				WHERE id = $1`, f.migID); err != nil {
+				return err
+			}
+			var err error
+			mig, err = q.GetInstanceTargetMigration(ctx, sqlc.GetInstanceTargetMigrationParams{TenantID: f.tenantID, ID: f.migID})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.stepMigrationAtomicCutover(ctx, mig); err != nil {
+			t.Fatalf("stepMigrationAtomicCutover within safety margin: %v", err)
+		}
+		var phase, digest string
+		var instTarget string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if err := tx.QueryRow(ctx, `SELECT phase, source_sealed_volume_digest FROM instance_target_migrations WHERE id = $1`, f.migID).Scan(&phase, &digest); err != nil {
+				return err
+			}
+			return tx.QueryRow(ctx, `SELECT target_id FROM agent_instances WHERE id = $1`, f.instID).Scan(&instTarget)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if phase != string(domain.MigrationPhaseVerifyCandidate) || digest != "" || instTarget != f.srcTgtID {
+			t.Fatalf("expired cutover must rollback and clear stale digest: phase=%q digest=%q instTarget=%q", phase, digest, instTarget)
+		}
+
+		empty := ""
+		drv.verifyDigestOverride = &empty
+		if err := db.WithScope(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			var err error
+			mig, err = q.GetInstanceTargetMigration(ctx, sqlc.GetInstanceTargetMigrationParams{TenantID: f.tenantID, ID: f.migID})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.stepMigrationVerifyCandidate(ctx, drv, mig); err != nil {
+			t.Fatalf("stepMigrationVerifyCandidate empty digest reverify: %v", err)
+		}
+		var reverifyCode string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT last_error_code FROM instance_target_migrations WHERE id = $1`, f.migID).Scan(&reverifyCode)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if reverifyCode != "VERIFY_SEAL_DIGEST_MISSING" {
+			t.Fatalf("empty reverify digest code=%q, want VERIFY_SEAL_DIGEST_MISSING", reverifyCode)
 		}
 	})
 }

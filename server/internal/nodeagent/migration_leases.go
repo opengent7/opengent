@@ -113,11 +113,11 @@ func (s *MigrationLeaseStore) AuthorizeSeal(req *tunnelv1.VerifySourceVolumeSeal
 	if rec.MigrationID != req.GetMigrationId() || rec.Role != req.GetMigrationLeaseRole() || rec.FenceSeq != fenceSeq {
 		return "STALE_MIGRATION_FENCE_SEQ", errors.New("migration lease metadata or fence does not match active lease")
 	}
-	if rec.ExpectedDataGeneration != 0 && req.GetExpectedDataGeneration() != 0 && rec.ExpectedDataGeneration != req.GetExpectedDataGeneration() {
-		return "SOURCE_IDENTITY_MISMATCH", errors.New("expected data_generation does not match active lease")
+	if rec.ExpectedDataGeneration != 0 && req.GetExpectedDataGeneration() != rec.ExpectedDataGeneration {
+		return "SOURCE_IDENTITY_MISMATCH", errors.New("expected data_generation missing or does not match active lease")
 	}
-	if rec.ExpectedDataOwnerOpID != "" && req.GetExpectedDataOwnerOpId() != "" && rec.ExpectedDataOwnerOpID != req.GetExpectedDataOwnerOpId() {
-		return "SOURCE_IDENTITY_MISMATCH", errors.New("expected data_owner_op_id does not match active lease")
+	if rec.ExpectedDataOwnerOpID != "" && req.GetExpectedDataOwnerOpId() != rec.ExpectedDataOwnerOpID {
+		return "SOURCE_IDENTITY_MISMATCH", errors.New("expected data_owner_op_id missing or does not match active lease")
 	}
 	return "", nil
 }

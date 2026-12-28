@@ -204,4 +204,56 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 	if sealer.releaseCalls != 0 {
 		t.Fatalf("revoked lease must not invoke ReleaseSeal, got %d calls", sealer.releaseCalls)
 	}
+
+	sealerBind := &fakeSealer{acquireDigest: "sha256:x", verifyDigest: "sha256:x"}
+	a.SetMigrationHandlers(nil, sealerBind)
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:              "req-bind",
+				InstanceId:             "ins_bind",
+				MigrationId:            "mig_bind",
+				MigrationLeaseId:       "nml_bind",
+				MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+				MigrationFenceSeq:      2,
+				ExpectedDataGeneration: 7,
+				ExpectedDataOwnerOpId:  "op-A",
+			},
+		},
+	})
+	for _, tc := range []struct {
+		gen    int32
+		owner  string
+		action tunnelv1.SourceSealAction
+	}{
+		{0, "", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_ACQUIRE},
+		{7, "", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_VERIFY_DIGEST},
+		{0, "op-A", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE},
+		{8, "op-A", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_VERIFY_DIGEST},
+		{7, "op-B", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE},
+	} {
+		before := len(sender.msgs)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:            "opr_bind.1",
+					InstanceId:             "ins_bind",
+					MigrationId:            "mig_bind",
+					MigrationLeaseId:       "nml_bind",
+					MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:      2,
+					ExpectedDataGeneration: tc.gen,
+					ExpectedDataOwnerOpId:  tc.owner,
+					Action:                 tc.action,
+				},
+			},
+		})
+		res := sender.msgs[before].GetResult()
+		if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
+			t.Fatalf("expected SOURCE_IDENTITY_MISMATCH for %+v, got %+v", tc, res)
+		}
+	}
+	if sealerBind.verifyCalls != 0 || sealerBind.releaseCalls != 0 {
+		t.Fatalf("omitted/wrong identity must never invoke nodeagent sealer, got verify=%d release=%d", sealerBind.verifyCalls, sealerBind.releaseCalls)
+	}
 }

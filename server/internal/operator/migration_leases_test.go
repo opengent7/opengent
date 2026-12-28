@@ -278,4 +278,63 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 			t.Fatalf("revoked fence must never invoke sealer, got acquire=%d verify=%d release=%d", sealer.acquireCalls, sealer.verifyCalls, sealer.releaseCalls)
 		}
 	})
+
+	t.Run("bound_identity_omitted_or_wrong_rejected_across_all_seal_actions", func(t *testing.T) {
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		a := &Agent{logger: logger}
+		sender := &opCaptureSender{}
+		sealer := &fakeOpSealer{}
+		a.SetSender(sender)
+		a.SetMigrationHandlers(nil, sealer)
+
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:              "bind-1",
+					InstanceId:             "ins_bind",
+					MigrationId:            "mig_bind",
+					MigrationLeaseId:       "nml_bind",
+					MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:      3,
+					ExpectedDataGeneration: 7,
+					ExpectedDataOwnerOpId:  "op-A",
+				},
+			},
+		})
+		for _, tc := range []struct {
+			gen    int32
+			owner  string
+			action tunnelv1.SourceSealAction
+		}{
+			{0, "", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_ACQUIRE},
+			{7, "", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_VERIFY_DIGEST},
+			{0, "op-A", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE},
+			{8, "op-A", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_ACQUIRE},
+			{7, "op-B", tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE},
+		} {
+			before := len(sender.msgs)
+			a.HandleControl(ctx, &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+					VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+						OperationId:            "opr_bind.1",
+						InstanceId:             "ins_bind",
+						MigrationId:            "mig_bind",
+						MigrationLeaseId:       "nml_bind",
+						MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+						MigrationFenceSeq:      3,
+						ExpectedDataGeneration: tc.gen,
+						ExpectedDataOwnerOpId:  tc.owner,
+						Action:                 tc.action,
+					},
+				},
+			})
+			res := sender.msgs[before].GetResult()
+			if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
+				t.Fatalf("expected SOURCE_IDENTITY_MISMATCH for %+v, got %+v", tc, res)
+			}
+		}
+		if sealer.acquireCalls != 0 || sealer.verifyCalls != 0 || sealer.releaseCalls != 0 {
+			t.Fatalf("omitted/wrong identity must never invoke sealer, got acquire=%d verify=%d release=%d", sealer.acquireCalls, sealer.verifyCalls, sealer.releaseCalls)
+		}
+	})
 }
