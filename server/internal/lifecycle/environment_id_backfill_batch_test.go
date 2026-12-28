@@ -179,10 +179,6 @@ func (t *envBackfillFakeTx) Query(ctx context.Context, query string, args ...any
 			return nil, err
 		}
 
-		// River's JobInsertFastMany parameter positions:
-		// 0: ID, 1: Args, 2: CreatedAt, 3: Kind, 4: MaxAttempts, 5: Metadata,
-		// 6: Priority, 7: Queue, 8: ScheduledAt, 9: State, 10: Tags,
-		// 11: UniqueKey, 12: UniqueStates.
 		rawArgs, _ := args[1].([][]byte)
 		kinds, _ := args[3].([]string)
 		maxAttempts, _ := args[4].([]int16)
@@ -258,11 +254,10 @@ func (s *envBackfillFakeStore) WithScopeTx(_ context.Context, scope store.Scope,
 	s.tx.scopes = append(s.tx.scopes, scope)
 	s.tx.mu.Unlock()
 
-	// Model the same BEGIN + SET LOCAL + COMMIT/ROLLBACK RTTs as store.WithScopeTx.
-	s.tx.sleepRTT() // BEGIN
-	s.tx.sleepRTT() // SET LOCAL scope
+	s.tx.sleepRTT()
+	s.tx.sleepRTT()
 	err := fn(sqlc.New(s.tx), s.tx)
-	s.tx.sleepRTT() // COMMIT or ROLLBACK
+	s.tx.sleepRTT()
 	if err != nil {
 		s.tx.rollbacks.Add(1)
 		return err
@@ -719,7 +714,6 @@ func TestEnvironmentProbeInsertOptsParityThroughInsertManyTx(t *testing.T) {
 		t.Fatalf("nil queue non-empty slice err = %v, want ErrQueueNotStarted", err)
 	}
 
-	// Verify insertManyTx chunks >500 probes cleanly when called directly.
 	chunkTx := &envBackfillFakeTx{}
 	many := make([]EnvironmentProbeArgs, 502)
 	for i := range many {
@@ -733,8 +727,6 @@ func TestEnvironmentProbeInsertOptsParityThroughInsertManyTx(t *testing.T) {
 	}
 }
 
-// backfillEnvironmentLegacy mirrors the pre-optimization backfillEnvironment loop
-// (per-row InsertTx inside the same WithScopeTx boundary) for symmetric benchmarking.
 func backfillEnvironmentLegacy(ctx context.Context, c *Controller) error {
 	var afterTenant, afterID string
 	for {
@@ -776,7 +768,6 @@ func BenchmarkBackfillEnvironment(b *testing.B) {
 
 		b.Run(fmt.Sprintf("N=%d/before_loop_InsertTx", n), func(b *testing.B) {
 			q := newTestRiverQueue(b)
-			// Warm River driver's one-time PGGetProductAndVersion capability probe.
 			if err := q.EnqueueEnvironmentProbe(context.Background(), &envBackfillFakeTx{}, "t", "i", "r"); err != nil {
 				b.Fatal(err)
 			}

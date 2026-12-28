@@ -585,7 +585,6 @@ func (s *captureTestBaseStore) WithScope(ctx context.Context, scope store.Scope,
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	// Real store.WithScope pipelines BEGIN + set_scope into 1 RTT, then 1 RTT per query, then 1 RTT for COMMIT.
 	s.addRTT(1)
 	err := fn(sqlc.New(&captureDirectDBTX{store: s}))
 	if err != nil {
@@ -605,7 +604,6 @@ func (s *captureTestBaseStore) WithScopeTx(ctx context.Context, scope store.Scop
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	// Real store.WithScopeTx runs BeginTx (1 RTT) + setScope (1 RTT) + fn + Commit (1 RTT).
 	s.addRTT(2)
 	var tx pgx.Tx
 	if s.pipelineTx {
@@ -673,7 +671,6 @@ func (s *captureReadBatchStore) WithScopeReadBatch(ctx context.Context, scope st
 		s.mu.Unlock()
 	}
 
-	// Real store.WithScopeReadBatch pipelines BEGIN + set_scope + all read steps + COMMIT into 1 RTT.
 	s.addRTT(1)
 
 	repDB := &captureReadReplayDBTX{db: s.db, captured: capDB.queries}

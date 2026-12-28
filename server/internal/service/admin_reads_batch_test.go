@@ -297,7 +297,6 @@ func (d *adminReadsFakeDB) Query(ctx context.Context, sql string, args ...any) (
 		return &structRows[sqlc.ListServiceAccountsRow]{rows: out, idx: -1}, nil
 
 	case strings.Contains(sql, "name: ListUserApiTokens :many"):
-		// Mirrors real SQL: filters ONLY by user_id, revoked_at IS NULL, expires_at > now (no tenant_id filter).
 		d.listUserAPITokensCalls.Add(1)
 		if len(args) != 2 {
 			return nil, fmt.Errorf("ListUserApiTokens args=%d, want 2", len(args))
@@ -538,7 +537,6 @@ func (s *adminReadsBaseStore) WithScope(ctx context.Context, scope store.Scope, 
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	// store.WithScope pipelines BEGIN + set_config in 1 RTT, then 1 RTT per query, then 1 RTT for COMMIT.
 	s.addRTT(1)
 	err := fn(sqlc.New(&adminReadsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
 	if err != nil {
@@ -558,7 +556,6 @@ func (s *adminReadsBaseStore) WithScopeTx(ctx context.Context, scope store.Scope
 		s.withScopeTxScope = append(s.withScopeTxScope, scope)
 		s.mu.Unlock()
 	}
-	// store.WithScopeTx runs BeginTx (1 RTT) + set_config (1 RTT) + 1 RTT per query + Commit (1 RTT).
 	s.addRTT(2)
 	err := fn(sqlc.New(&adminReadsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
 	if err != nil {
@@ -817,7 +814,6 @@ func makeAdminReadsFixture(now time.Time) *adminReadsFakeDB {
 				UpdatedAt: ts(t0),
 			},
 			{
-				// Foreign SA token: must NEVER be queried when tenant tnt_1 calls ListKeys("sa_foreign").
 				ID:        "tok_foreign",
 				UserID:    "sa_foreign",
 				Name:      "foreign-key",
@@ -1058,7 +1054,6 @@ func TestAdminReadsBatch_SAServiceList(t *testing.T) {
 		st := &adminReadsBatchStore{adminReadsBaseStore: adminReadsBaseStore{db: db}}
 		svc := NewSAService(st, nil, clocktest.New(now))
 
-		// Member without ServiceAccountManage is denied before touching the store.
 		memberCtx := adminReadsCtx("tnt_1", "usr_2", authz.Member, false, "")
 		if _, err := svc.List(memberCtx); errs.From(err).Code != errs.CodePermissionDenied {
 			t.Fatalf("member List err=%v (code=%s), want permission_denied", err, errs.From(err).Code)
@@ -1067,7 +1062,6 @@ func TestAdminReadsBatch_SAServiceList(t *testing.T) {
 			t.Fatalf("expected 0 DB/batch calls on auth failure, got queries=%d batch=%d", db.queries.Load(), st.batchCalls.Load())
 		}
 
-		// Token-authenticated tenant_admin IS allowed to read (human-only stays write-only).
 		tokenAdminCtx := adminReadsCtx("tnt_1", "sa_admin", authz.TenantAdmin, false, "tok_active_1")
 		got, err := svc.List(tokenAdminCtx)
 		if err != nil {
@@ -1224,8 +1218,6 @@ func TestAdminReadsBatch_SAServiceListKeys(t *testing.T) {
 		}
 	})
 
-	// CRITICAL Red-Team security boundary: missing and cross-tenant SAs must fail in Stage 1
-	// with 0 ListUserApiTokens queries even when api_tokens contains rows for that foreign user_id.
 	for _, tc := range []struct {
 		name string
 		saID string
@@ -1341,7 +1333,6 @@ func TestAdminReadsBatch_MemberServiceList(t *testing.T) {
 				st, base := mode.make(db)
 				svc := NewMemberService(st, nil, nil, clocktest.New(now), nil, nil, nil, nil)
 
-				// Page 1 (size 2 of 3 members) -> should return 2 items + NextPageToken.
 				p1, err := svc.List(memberCtx, "", nil, 2, "")
 				if err != nil {
 					t.Fatalf("MemberService.List page 1: %v", err)
@@ -1351,7 +1342,6 @@ func TestAdminReadsBatch_MemberServiceList(t *testing.T) {
 					t.Fatalf("unexpected page 1: %+v", p1)
 				}
 
-				// Page 2 using NextPageToken.
 				p2, err := svc.List(memberCtx, "", nil, 2, p1.NextPageToken)
 				if err != nil {
 					t.Fatalf("MemberService.List page 2: %v", err)
@@ -1360,7 +1350,6 @@ func TestAdminReadsBatch_MemberServiceList(t *testing.T) {
 					t.Fatalf("unexpected page 2: %+v", p2)
 				}
 
-				// Query with LIKE metacharacters + UserIDs filter.
 				escPage, err := svc.List(memberCtx, `100%_`, []string{"usr_1", "usr_2"}, 10, "")
 				if err != nil {
 					t.Fatalf("MemberService.List likeEscape: %v", err)
@@ -1373,7 +1362,6 @@ func TestAdminReadsBatch_MemberServiceList(t *testing.T) {
 					t.Fatalf("UserIds=%v, want [usr_1 usr_2]", lastParam.UserIds)
 				}
 
-				// Match literal backslash + underscore in bob's email.
 				bobPage, err := svc.List(memberCtx, `bob_ops\1`, []string{"usr_2"}, 10, "")
 				if err != nil {
 					t.Fatalf("MemberService.List bob escape: %v", err)
@@ -1577,7 +1565,6 @@ func TestAdminReadsBatch_AuditLogServiceList_NonSuperAdmin(t *testing.T) {
 			t.Fatalf("expected 0 DB/batch calls on pre-query failures")
 		}
 
-		// Auditor role is permitted and also uses 1-RTT read-only batch.
 		auditorCtx := adminReadsCtx("tnt_1", "usr_3", authz.Auditor, false, "")
 		page, err := svc.List(auditorCtx, AuditLogFilter{}, 10, "")
 		if err != nil {
@@ -1603,8 +1590,6 @@ func TestAdminReadsBatch_AuditLogServiceList_SuperAdminWritableAndAudited(t *tes
 	superCtx := adminReadsCtx("tnt_1", "usr_super", "", true, "")
 	wantWritableScope := store.Scope{TenantID: "tnt_1", UserID: "usr_super", ReadOnly: false}
 
-	// Both store implementations (even when WithScopeReadBatch is available!) MUST keep the
-	// super_admin path on writable WithScope and record listAuditLogs in the same transaction.
 	var results []*AuditLogPage
 	for _, mode := range adminReadsStoreModes() {
 		t.Run(mode.name, func(t *testing.T) {
@@ -1684,8 +1669,6 @@ func TestAdminReadsBatch_AuditLogServiceList_SuperAdminWritableAndAudited(t *tes
 	})
 }
 
-// legacySAServiceList reproduces the pre-batch SAService.List implementation (WithScopeTx: 4 RTTs)
-// with strictly symmetric auth, clock, query, and view-mapping work for apples-to-apples benchmarking.
 func legacySAServiceList(ctx context.Context, s *SAService) ([]SAView, error) {
 	var out []SAView
 	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {
@@ -1702,8 +1685,6 @@ func legacySAServiceList(ctx context.Context, s *SAService) ([]SAView, error) {
 	return out, err
 }
 
-// legacySAServiceListKeys reproduces the pre-batch SAService.ListKeys implementation (WithScopeTx: 5 RTTs)
-// with strictly symmetric auth, clock, query, and view-mapping work for apples-to-apples benchmarking.
 func legacySAServiceListKeys(ctx context.Context, s *SAService, id string) ([]APITokenView, error) {
 	var out []APITokenView
 	err := s.manage(ctx, false, func(q *sqlc.Queries, sc tenantScope) error {

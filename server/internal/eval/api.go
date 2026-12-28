@@ -163,12 +163,6 @@ func (s *Service) TenantGetRun(ctx context.Context, runID string) (RunDetail, er
 		runRow    sqlc.EvalRun
 		trialRows []sqlc.ListEvalTrialsWithInstanceStateByRunRow
 	)
-	// ListEvalTrialsWithInstanceStateByRun LEFT JOINs agent_instances on
-	// (tenant_id, instance_id) with COALESCE(i.state, ''), so NULL, empty,
-	// purged/absent, and cross-tenant instance_ids all cleanly resolve to ""
-	// in a single query without per-trial follow-up lookups. Unlike the prior
-	// best-effort loadTrialInstanceState loop, SQL/scan errors on the joined
-	// query fail closed (matching PostgreSQL's transaction-abort behavior).
 	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tid, UserID: uid, ReadOnly: true},
 		func(q *sqlc.Queries) error {
 			res, qerr := q.GetEvalRun(ctx, sqlc.GetEvalRunParams{TenantID: tid, ID: runID})

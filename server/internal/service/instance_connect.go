@@ -760,7 +760,6 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 	pair.Path = "/pair"
 	pair.Fragment = url.Values{"token": {pairing.Credential}}.Encode()
 	if err := s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		// Acquire the FOR SHARE row lock first so session expiration is evaluated against the post-lock clock.
 		current, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: sc.TenantID, ID: instanceID})
 		if err != nil {
 			return notFoundOr(err, "instance")
@@ -892,8 +891,6 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 	now := s.clock.Now()
 	out := &GatewayTicket{Ticket: token, ExpiresAt: now.Add(GatewayTicketTTL)}
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		// Acquire the FOR SHARE row lock first so session and grant expiration use the post-lock clock
-		// and owners never touch break_glass_grants.
 		inst, err := q.GetInstanceForShare(ctx, sqlc.GetInstanceForShareParams{TenantID: sc.TenantID, ID: instanceID})
 		if err != nil {
 			return notFoundOr(err, "instance")
@@ -951,12 +948,7 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 					return err
 				}
 			} else {
-				// Non-owner access evaluation may execute GetMembership/GetProjectMemberRole on tx; keep
-				// policy/runtime queries in a separate post-access batch so later SQL errors cannot abort
-				// tx before access decision completes or mask higher-precedence auth/session errors.
-				var (
-					accessSnap connectReadSnapshot
-				)
+				var accessSnap connectReadSnapshot
 				accessBatchErr := store.Batch(ctx, tx, q,
 					func(bq *sqlc.Queries) error {
 						var err error

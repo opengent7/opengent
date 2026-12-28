@@ -163,7 +163,6 @@ func TestExporterFlushBatchUsesBatchLoaderFor20Tenants(t *testing.T) {
 
 	now := time.Now().UTC()
 	var events []LLMSpanEvent
-	// Emit 2 events per tenant plus 1 empty-tenant event to verify deduplication.
 	events = append(events, LLMSpanEvent{RequestID: "lrq_empty", TenantID: "", Status: "ok", StatusCode: 200, OccurredAt: now})
 	for _, tid := range tenantIDs {
 		events = append(events,
@@ -172,7 +171,6 @@ func TestExporterFlushBatchUsesBatchLoaderFor20Tenants(t *testing.T) {
 		)
 	}
 
-	// Flush 1: all 20 cache-missed tenants loaded in 1 batch call.
 	exp.flushBatch(events)
 
 	batchCalls, singleCalls := loader.snapshot()
@@ -188,14 +186,12 @@ func TestExporterFlushBatchUsesBatchLoaderFor20Tenants(t *testing.T) {
 	}
 	hitMu.Unlock()
 
-	// Flush 2 within TTL: 0 loader calls, all 20 served from cache.
 	exp.flushBatch(events)
 	batchCalls, singleCalls = loader.snapshot()
 	require.Len(t, batchCalls, 1)
 	require.Empty(t, singleCalls)
 	require.Equal(t, int64(2), platformHits.Load())
 
-	// Invalidate 3 tenants -> Flush 3 only batch-loads those 3 missed tenants.
 	exp.InvalidateTenant("tnt_03")
 	exp.InvalidateTenant("tnt_11")
 	exp.InvalidateTenant("tnt_19")
@@ -219,7 +215,7 @@ func TestExporterFlushBatchCachesConfirmedEmptyTenants(t *testing.T) {
 				if tid == "tnt_active" {
 					out[tid] = []Target{{ID: "exp_1", Endpoint: "https://active.example.com", ExportTraces: true}}
 				} else {
-					out[tid] = nil // Explicitly confirmed empty.
+					out[tid] = nil
 				}
 			}
 			return out, nil
@@ -265,7 +261,6 @@ func TestExporterFlushBatchDoesNotCacheMissingKeysFromIncompleteMap(t *testing.T
 			out := map[string][]Target{}
 			for _, tid := range ids {
 				if tid == "tnt_omitted" && n == 1 {
-					// Intentionally omit tnt_omitted from the map on attempt 1.
 					continue
 				}
 				out[tid] = []Target{{
@@ -288,9 +283,7 @@ func TestExporterFlushBatchDoesNotCacheMissingKeysFromIncompleteMap(t *testing.T
 		{RequestID: "lrq_2", TenantID: "tnt_omitted", Status: "ok", StatusCode: 200, OccurredAt: now},
 	}
 
-	// Flush 1: tnt_present delivered & cached; tnt_omitted omitted from map -> NOT cached as empty.
 	exp.flushBatch(events)
-	// Flush 2: only tnt_omitted retried, now present & delivered.
 	exp.flushBatch(events)
 
 	batchCalls, singleCalls := loader.snapshot()
@@ -362,12 +355,10 @@ func TestExporterFlushBatchErrorFallsBackToPerTenantPreservingHealthy(t *testing
 	})
 	now := time.Now().UTC()
 
-	// Pre-warm tnt_cached before batch errors start.
 	exp.flushBatch([]LLMSpanEvent{
 		{RequestID: "lrq_warm", TenantID: "tnt_cached", Status: "ok", StatusCode: 200, OccurredAt: now},
 	})
 
-	// Trigger batch failure: cached + platform + healthy fallback tenants MUST still flush; failing tenant skipped without caching.
 	failBatch.Store(true)
 	mixed := []LLMSpanEvent{
 		{RequestID: "lrq_c", TenantID: "tnt_cached", Status: "ok", StatusCode: 200, OccurredAt: now},
@@ -385,7 +376,6 @@ func TestExporterFlushBatchErrorFallsBackToPerTenantPreservingHealthy(t *testing
 	hitMu.Unlock()
 	require.Equal(t, int64(2), platformHits.Load())
 
-	// Recover batch loader: ONLY tnt_failing should miss cache and reload; healthy tenants were cached by fallback!
 	failBatch.Store(false)
 	exp.flushBatch(mixed)
 
@@ -467,7 +457,6 @@ func TestExporterFlushBatchConcurrentInvalidateDoesNotCacheStaleResult(t *testin
 	close(release)
 	<-done
 
-	// Next flush must NOT serve stale v1 from cache for tnt_invalidated, while tnt_stable stays cached.
 	exp.flushBatch(events)
 
 	batchCalls, singleCalls := loader.snapshot()

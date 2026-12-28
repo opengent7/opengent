@@ -261,7 +261,7 @@ type registryAuthBatchFakeDB struct {
 	skipHistory bool
 
 	targets          map[string]registryTargetFixture
-	robots           map[string]sqlc.RegistryRobotCredential // keyed by tenantID + ":" + robotID
+	robots           map[string]sqlc.RegistryRobotCredential
 	tenants          map[string]sqlc.Tenant
 	platformSettings *sqlc.PlatformSetting
 
@@ -514,9 +514,9 @@ func (s *registryAuthBatchBaseStore) WithScope(_ context.Context, scope store.Sc
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	s.addRTT(1) // BEGIN + set_scope
+	s.addRTT(1)
 	err := fn(sqlc.New(&registryAuthCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
-	s.addRTT(1) // COMMIT / ROLLBACK
+	s.addRTT(1)
 	return err
 }
 
@@ -572,7 +572,7 @@ func (s *registryAuthBatchStore) WithScopeReadBatch(_ context.Context, scope sto
 	}
 
 	s.txs.Add(1)
-	s.addRTT(1) // Single pipelined BEGIN + set_scope + query(s) + COMMIT
+	s.addRTT(1)
 
 	repDB := &registryAuthReplayDBTX{db: s.db, captured: capDB.queries}
 	repQ := sqlc.New(repDB)
@@ -1051,7 +1051,7 @@ func TestRegistryIssueTokenValidReadBatch(t *testing.T) {
 			auditRegistryTokens: true,
 			wantBatchCalls:      3,
 			wantWithScopeCalls:  1,
-			wantBatchRTTs:       6, // 3 read batch RTTs + 3 audit write WithScope RTTs (BEGIN, INSERT, COMMIT)
+			wantBatchRTTs:       6,
 			wantAuditCount:      1,
 		},
 	} {
@@ -1497,8 +1497,6 @@ func TestRegistryIssueTokenTenantAndSettingsErrors(t *testing.T) {
 	}
 }
 
-// legacySequentialPullAuthForInstance mirrors the pre-change single WithScope read path
-// with strictly symmetric pre- and post-processing for reproducible Before/After benchmarks.
 func legacySequentialPullAuthForInstance(ctx context.Context, s *RegistryService, inst sqlc.AgentInstance) (*provider.RegistryAuth, error) {
 	if !s.Enabled() {
 		return nil, nil
@@ -1549,8 +1547,6 @@ func legacySequentialPullAuthForInstance(ctx context.Context, s *RegistryService
 	}
 }
 
-// legacySequentialIssueToken mirrors the pre-change single WithScope read path
-// with strictly symmetric pre- and post-processing for reproducible Before/After benchmarks.
 func legacySequentialIssueToken(ctx context.Context, s *RegistryService, in RegistryTokenRequest) (*RegistryToken, error) {
 	ip := clientinfo.From(ctx).IP
 	if s.ipLimiter != nil {

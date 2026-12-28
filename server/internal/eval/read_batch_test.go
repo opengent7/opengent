@@ -834,7 +834,6 @@ func TestTenantGetRun_50TrialsEdgeStatesAndParity(t *testing.T) {
 				t.Fatalf("TenantGetRun mismatch:\ngot  = %+v\nwant = %+v", got, want)
 			}
 
-			// Explicitly verify each edge state.
 			if got.Trials[0].InstanceID != "" || got.Trials[0].InstanceState != "" {
 				t.Fatalf("NULL instance_id trial = %+v", got.Trials[0])
 			}
@@ -1593,8 +1592,6 @@ func TestSweepPendingAsyncDrives_BatchAndFallbackParity(t *testing.T) {
 	})
 }
 
-// legacyTenantGetRun reproduces the exact pre-change N+1 WithScope implementation
-// for symmetric Before vs After benchmarking.
 func legacyTenantGetRun(ctx context.Context, st Store, runID string) (RunDetail, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {
@@ -1632,8 +1629,6 @@ func legacyTenantGetRun(ctx context.Context, st Store, runID string) (RunDetail,
 	return out, nil
 }
 
-// legacyTenantGetTrial reproduces the exact pre-change 2-query WithScope implementation
-// for symmetric Before vs After benchmarking.
 func legacyTenantGetTrial(ctx context.Context, st Store, trialID string) (Trial, error) {
 	tid, uid, err := authorizeTenantAdmin(ctx)
 	if err != nil {

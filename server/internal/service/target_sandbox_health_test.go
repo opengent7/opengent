@@ -572,7 +572,6 @@ func TestSandboxTargetHealthSweeperProbesActiveOfferedTargets(t *testing.T) {
 					db.getConfigCalls.Load(), db.getConfigTargets)
 			}
 			if mode.wantBatch {
-				// 1 discovery batch (2 steps: health rows + driver settings) + 1 ListTenants batch + 2 per-target config batches = 4 batch calls.
 				if metrics.batchCalls.Load() != 4 {
 					t.Fatalf("WithScopeReadBatch calls = %d, want 4", metrics.batchCalls.Load())
 				}
@@ -582,7 +581,6 @@ func TestSandboxTargetHealthSweeperProbesActiveOfferedTargets(t *testing.T) {
 				if metrics.readRTTs.Load() != 4 {
 					t.Fatalf("pre-probe read RTTs = %d, want 4 (1 discovery + 1 tenants + 2*1 config)", metrics.readRTTs.Load())
 				}
-				// Only the 2 CAS writes should use WithScope.
 				if metrics.withScopeCalls.Load() != 2 {
 					t.Fatalf("WithScope calls = %d, want 2 (CAS writes only)", metrics.withScopeCalls.Load())
 				}
@@ -594,7 +592,6 @@ func TestSandboxTargetHealthSweeperProbesActiveOfferedTargets(t *testing.T) {
 				t.Fatal("tgt_recover should be recorded healthy")
 			}
 
-			// CAS mismatch still skips write and health-change log.
 			db.casMismatch = map[string]bool{"tgt_recover": true}
 			delete(db.updatedHealthy, "tgt_recover")
 			e2bDrv.results["tgt_recover"] = provider.SandboxCheck{Error: "stale"}
@@ -616,7 +613,7 @@ func TestSandboxTargetHealthSweeperDriverSettingsErrNoRowsAndInvalid(t *testing.
 
 	t.Run("ErrNoRowsUsesZeroDefaults", func(t *testing.T) {
 		db := &fakeSandboxHealthDB{
-			driverSettings: nil, // simulates pgx.ErrNoRows
+			driverSettings: nil,
 			tenants: map[string]sqlc.Tenant{
 				"tnt_1": {ID: "tnt_1", Status: domain.TenantActive},
 			},
@@ -666,7 +663,7 @@ func TestSandboxTargetHealthSweeperDriverSettingsErrNoRowsAndInvalid(t *testing.
 
 	t.Run("InvalidSettingsBlocksAllDriversBeforeTenantReads", func(t *testing.T) {
 		db := &fakeSandboxHealthDB{
-			driverSettings: []byte(`{"hidden_drivers":123}`), // triggers SandboxDriverSettings{Invalid: true}
+			driverSettings: []byte(`{"hidden_drivers":123}`),
 			tenants: map[string]sqlc.Tenant{
 				"tnt_1": {ID: "tnt_1", Status: domain.TenantActive},
 			},
@@ -760,7 +757,6 @@ func TestSandboxTargetHealthSweeperDriverSettingsErrorFallsBackWithoutAbortingSw
 		if len(vercelDrv.checkedSnapshot()) != 0 {
 			t.Fatalf("hidden vercel must not be probed on fallback, got %v", vercelDrv.checkedSnapshot())
 		}
-		// 1 failed discovery settings read + 2 per-target fallback settings reads = 3.
 		if db.getDriverSettingsCalls.Load() != 3 {
 			t.Fatalf("GetSandboxDriverSettings calls = %d, want 3 (1 discovery + 2 per-target fallback)", db.getDriverSettingsCalls.Load())
 		}
@@ -881,12 +877,10 @@ func TestSandboxTargetHealthSweeperReverifiesFreshConfigAndChunkedTenants(t *tes
 			tenants: map[string]sqlc.Tenant{
 				"tnt_1": {ID: "tnt_1", Status: domain.TenantActive},
 			},
-			// Discovery sees offered e2b driver...
 			healthRows: []sqlc.ListPlatformTargetHealthRowsRow{
 				{ID: "tgt_changed", TenantID: "tnt_1", Type: "sandbox", HasSandboxCfg: true, SandboxKeyLast4: "1111", SandboxDriver: domain.SandboxDriverE2B},
 				{ID: "tgt_cleared", TenantID: "tnt_1", Type: "sandbox", HasSandboxCfg: true, SandboxKeyLast4: "2222", SandboxDriver: domain.SandboxDriverE2B},
 			},
-			// ...but authoritative tenant config was mutated before GetTargetSandboxConfig!
 			configs: map[string]sqlc.TargetSandboxConfig{
 				"tnt_1/tgt_changed": {
 					TargetID: "tgt_changed", TenantID: "tnt_1", Driver: domain.SandboxDriverVercel, Hosting: domain.SandboxSaaS,
@@ -936,7 +930,6 @@ func TestSandboxTargetHealthSweeperReverifiesFreshConfigAndChunkedTenants(t *tes
 			}
 			db.healthRows = append(db.healthRows, row)
 			if i == 0 {
-				// Duplicate row to verify dedup.
 				db.healthRows = append(db.healthRows, row)
 			}
 			db.configs[tid+"/"+tgid] = sqlc.TargetSandboxConfig{
@@ -961,11 +954,9 @@ func TestSandboxTargetHealthSweeperReverifiesFreshConfigAndChunkedTenants(t *tes
 		if db.listTenantsCalls.Load() != 2 {
 			t.Fatalf("ListTenants calls = %d, want 2 chunks", db.listTenantsCalls.Load())
 		}
-		// Batch 0: 2 steps (health rows + settings), Batch 1: 2 steps (2 ListTenants chunks pipelined in 1 RTT).
 		if len(st.batchStepCounts) < 2 || st.batchStepCounts[0] != 2 || st.batchStepCounts[1] != 2 {
 			t.Fatalf("batchStepCounts[:2] = %v, want [2 2]", st.batchStepCounts[:min(2, len(st.batchStepCounts))])
 		}
-		// Pre-probe RTTs: 1 (discovery+settings) + 1 (both ListTenants chunks) + totalTenants (config reads).
 		if got, want := st.readRTTs.Load(), int64(2+totalTenants); got != want {
 			t.Fatalf("pre-probe read RTTs = %d, want %d", got, want)
 		}
@@ -1009,7 +1000,6 @@ func TestProbeSandboxHealthStandaloneUsesReadBatch(t *testing.T) {
 	if !bytes.Contains(logs.Bytes(), []byte("sandbox target health changed")) {
 		t.Fatalf("expected health changed log, got %q", logs.String())
 	}
-	// Standalone ProbeSandboxHealth: 1 platform read batch (settings) + 1 tenant read batch (config) = 2 pre-probe RTTs (down from 6).
 	if st.batchCalls.Load() != 2 {
 		t.Fatalf("WithScopeReadBatch calls = %d, want 2", st.batchCalls.Load())
 	}
@@ -1026,7 +1016,6 @@ func TestProbeSandboxHealthStandaloneUsesReadBatch(t *testing.T) {
 		t.Fatalf("second batch scope = %+v, want TenantID=tnt_1+ReadOnly", st.batchScopes[1])
 	}
 
-	// Standalone ProbeSandboxHealth with Invalid settings must deny probing.
 	db.driverSettings = []byte(`{invalid`)
 	e2bDrv.checked = nil
 	if err := targets.ProbeSandboxHealth(context.Background(), "tnt_1", "tgt_1"); err != nil {
@@ -1037,9 +1026,6 @@ func TestProbeSandboxHealthStandaloneUsesReadBatch(t *testing.T) {
 	}
 }
 
-// runLegacySandboxHealthSweep mirrors the pre-optimization SweepOnce + ProbeSandboxHealth
-// execution path (WithScope discovery + per-target WithScope driver settings + WithScope config + CAS write)
-// for honest Before vs After benchmarking.
 func runLegacySandboxHealthSweep(ctx context.Context, st Store, targets *TargetService) error {
 	var discovered []sandboxHealthTarget
 	if err := st.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {

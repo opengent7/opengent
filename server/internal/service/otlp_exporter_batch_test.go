@@ -563,8 +563,6 @@ func sealOTLPHeadersTB(tb testing.TB, box *secret.Box, tenantID, exporterID stri
 	return enc
 }
 
-// assertOTLPTargetsEqualRedacted compares slices of telemetry.Target without
-// ever formatting decrypted header values/tokens into failure output.
 func assertOTLPTargetsEqualRedacted(t *testing.T, label string, got, want []telemetry.Target) {
 	t.Helper()
 	if len(got) != len(want) {
@@ -632,8 +630,6 @@ func TestLoadTenantsOTLPTargetsBatch20TenantsAndParity(t *testing.T) {
 			want[tid] = nil
 		}
 
-		// Tenants 01..12: enabled exporters (multiple per tenant inserted out-of-order to verify ORDER BY e.tenant_id, e.id).
-		// Mix of tenant body-capture policy enabled/disabled/missing/corrupt.
 		for i := range 12 {
 			tid := tenantIDs[i]
 			tenantAllowsBodies := false
@@ -644,7 +640,6 @@ func TestLoadTenantsOTLPTargetsBatch20TenantsAndParity(t *testing.T) {
 			case i < 9:
 				db.tenantPolicies[tid] = []byte(`{"model_gateway_body_capture":false}`)
 			case i == 9:
-				// Missing tenant row (LEFT JOIN NULL security_policy).
 			case i == 10:
 				db.tenantPolicies[tid] = []byte(`{corrupt-json`)
 			default:
@@ -657,7 +652,6 @@ func TestLoadTenantsOTLPTargetsBatch20TenantsAndParity(t *testing.T) {
 			hdrA := map[string]string{"Authorization": fmt.Sprintf("Bearer tok-a-%02d", i+1), "X-Tenant": tid}
 			hdrB := map[string]string{"X-Api-Key": fmt.Sprintf("key-b-%02d", i+1)}
 
-			// Insert B before A so fake DB sorting exercises ORDER BY e.tenant_id, e.id.
 			db.exporters = append(db.exporters,
 				sqlc.TenantOtlpExporter{
 					ID:            expB,
@@ -711,7 +705,6 @@ func TestLoadTenantsOTLPTargetsBatch20TenantsAndParity(t *testing.T) {
 			}
 		}
 
-		// Tenant 13: 1 valid exporter + 1 wrong-AAD exporter (different tenant/exporter ID) + 1 corrupt ciphertext.
 		tid13 := tenantIDs[12]
 		db.tenantPolicies[tid13] = []byte(`{"model_gateway_body_capture":true}`)
 		hdr13Good := map[string]string{"X-Good": "ok-13"}
@@ -755,7 +748,6 @@ func TestLoadTenantsOTLPTargetsBatch20TenantsAndParity(t *testing.T) {
 			IncludeBodies: true,
 		}}
 
-		// Tenant 14: single exporter with no headers (nil HeadersEnc).
 		tid14 := tenantIDs[13]
 		db.tenantPolicies[tid14] = []byte(`{"model_gateway_body_capture":true}`)
 		db.exporters = append(db.exporters, sqlc.TenantOtlpExporter{
@@ -777,7 +769,6 @@ func TestLoadTenantsOTLPTargetsBatch20TenantsAndParity(t *testing.T) {
 			IncludeBodies: true,
 		}}
 
-		// Tenant 15: only disabled exporter -> zero targets, key still present in result map.
 		tid15 := tenantIDs[14]
 		db.exporters = append(db.exporters, sqlc.TenantOtlpExporter{
 			ID:       "exp_15_disabled",
@@ -786,8 +777,6 @@ func TestLoadTenantsOTLPTargetsBatch20TenantsAndParity(t *testing.T) {
 			Enabled:  false,
 		})
 
-		// Tenants 16..20: zero exporters -> explicitly present in result map with nil slice.
-		// Also add an unrequested tenant exporter to ensure filtering works.
 		db.exporters = append(db.exporters, sqlc.TenantOtlpExporter{
 			ID:           "exp_unrequested",
 			TenantID:     "tnt_99_other",
@@ -799,7 +788,6 @@ func TestLoadTenantsOTLPTargetsBatch20TenantsAndParity(t *testing.T) {
 		return db, want
 	}
 
-	// Include duplicates and empty/whitespace entries to verify normalization.
 	inputIDs := make([]string, 0, len(tenantIDs)+4)
 	inputIDs = append(inputIDs, "", "   ")
 	inputIDs = append(inputIDs, tenantIDs...)
@@ -852,7 +840,6 @@ func TestLoadTenantsOTLPTargetsBatch20TenantsAndParity(t *testing.T) {
 				}
 			}
 
-			// Verify parity against single-tenant LoadTenantOTLPTargets for every tenant.
 			for _, tid := range tenantIDs {
 				singleGot, serr := svc.LoadTenantOTLPTargets(t.Context(), tid)
 				if serr != nil {
@@ -1251,7 +1238,6 @@ func TestLoadTenantOTLPTargetsSingleTenantDualMode(t *testing.T) {
 					tenantPolicies:          map[string][]byte{},
 				}
 				st, _ := mode.make(db)
-				// nil box ensures decrypt is never touched when there are 0 rows.
 				svc := NewOTLPExporterService(st, nil, nil, slog.New(slog.DiscardHandler))
 
 				got, err := svc.LoadTenantOTLPTargets(t.Context(), tenantID)
@@ -1322,9 +1308,6 @@ func TestLoadTenantOTLPTargetsSingleTenantDualMode(t *testing.T) {
 	})
 }
 
-// legacyLoadTenantOTLPTargets reproduces the exact pre-change write-mode WithScope
-// implementation (3 RTTs for empty tenants, 5 RTTs for tenants with exporters)
-// so benchmark comparisons keep strictly symmetric pre/post-processing.
 func legacyLoadTenantOTLPTargets(ctx context.Context, svc *OTLPExporterService, tenantID string) ([]telemetry.Target, error) {
 	var out []telemetry.Target
 	err := svc.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
@@ -1376,7 +1359,6 @@ func BenchmarkLoadOTLPTargets(b *testing.B) {
 			tenantPolicies:   make(map[string][]byte, 20),
 			skipHistory:      true,
 		}
-		// 16 tenants with 2 enabled exporters (legacy 5 RTTs each = 80 RTTs) + 4 tenants with 0 exporters (legacy 3 RTTs each = 12 RTTs) => 92 RTTs total.
 		for i := range 16 {
 			tid := tenantIDs[i]
 			db.tenantPolicies[tid] = []byte(`{"model_gateway_body_capture":true}`)

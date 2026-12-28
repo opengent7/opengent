@@ -32,7 +32,7 @@ import (
 
 type acpBatchEvent struct {
 	txID       int64
-	kind       string // "direct" or "batch"
+	kind       string
 	queryNames []string
 }
 
@@ -297,7 +297,6 @@ func (s *acpDeliveryBatchStore) WithScope(_ context.Context, scope store.Scope, 
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	// Matches store.runScopeOnConn: 1 RTT for batched BEGIN+set_config, 1 RTT for COMMIT.
 	s.addRTT(1)
 	err := fn(sqlc.New(&acpDirectDBTX{store: s, txID: txID}))
 	s.addRTT(1)
@@ -312,7 +311,6 @@ func (s *acpDeliveryBatchStore) WithScopeTx(_ context.Context, scope store.Scope
 		s.withScopeTxScope = append(s.withScopeTxScope, scope)
 		s.mu.Unlock()
 	}
-	// Matches store.WithScopeTx: 1 RTT for BEGIN + 1 RTT for set_config + 1 RTT for COMMIT.
 	s.addRTT(2)
 	var err error
 	if s.enableTx {
@@ -557,7 +555,7 @@ func sampleACPDeliveryFixture(tb testing.TB) (*acpDeliveryFakeDB, sqlc.AgentInst
 			{
 				TenantID:      inst.TenantID,
 				AgentID:       "agt_qwen",
-				Enabled:       false, // overridden to enabled by TenantProvider below
+				Enabled:       false,
 				Channel:       "stable",
 				UpgradePolicy: domain.TenantAgentUpgradeKeep,
 				CreatedAt:     now,
@@ -566,7 +564,7 @@ func sampleACPDeliveryFixture(tb testing.TB) (*acpDeliveryFakeDB, sqlc.AgentInst
 			{
 				TenantID:      inst.TenantID,
 				AgentID:       "agt_other_acp",
-				Enabled:       true, // overridden to disabled by TenantProvider below
+				Enabled:       true,
 				Channel:       "stable",
 				UpgradePolicy: domain.TenantAgentUpgradeKeep,
 				CreatedAt:     now,
@@ -670,7 +668,7 @@ func TestACPDeliveryBatch_ZeroCandidates(t *testing.T) {
 	for _, mode := range acpDeliveryBatchModes() {
 		t.Run(mode.name, func(t *testing.T) {
 			db, inst := sampleACPDeliveryFixture(t)
-			db.agents = []sqlc.AgentDefinition{db.agents[0]} // builtin only -> 0 ACP candidates
+			db.agents = []sqlc.AgentDefinition{db.agents[0]}
 			st := &acpDeliveryBatchStore{db: db, enableTx: mode.enableTx}
 			svc := newTestACPDelivery(st)
 
@@ -922,7 +920,6 @@ func TestACPDeliveryBatch_WarningEmittedUnderLock(t *testing.T) {
 						if st.sentBatches.Load() != 1 {
 							t.Fatalf("sentBatches = %d, want 1", st.sentBatches.Load())
 						}
-						// LockInstance (0) -> GetRuntimeVersionByID (1) -> SendBatch (2) -> writes (3+)
 						if len(st.events) < 4 {
 							t.Fatalf("expected >=4 events (lock, runtime, batch, writes), got %+v", st.events)
 						}
@@ -976,7 +973,7 @@ func TestACPDeliveryBatch_UnpersistedInstanceSkipsPersist(t *testing.T) {
 	for _, mode := range acpDeliveryBatchModes() {
 		t.Run(mode.name, func(t *testing.T) {
 			db, inst := sampleACPDeliveryFixture(t)
-			db.persistedInstance = nil // LockInstance returns pgx.ErrNoRows
+			db.persistedInstance = nil
 			st := &acpDeliveryBatchStore{db: db, enableTx: mode.enableTx}
 			svc := newTestACPDelivery(st)
 
@@ -1184,7 +1181,6 @@ func TestACPDeliveryBatch_ErrorPrecedence(t *testing.T) {
 			modeErrs := make(map[string]string, len(cases))
 			for _, tc := range cases {
 				t.Run(tc.name, func(t *testing.T) {
-					// Run legacy baseline to verify verbatim error wrapping parity.
 					legacyDB, legacyInst := sampleACPDeliveryFixture(t)
 					tc.mutate(legacyDB)
 					legacyStore := &acpDeliveryBatchStore{db: legacyDB, enableTx: false}
@@ -1244,7 +1240,6 @@ func BenchmarkACPDelivery(b *testing.B) {
 
 	run := func(b *testing.B, batched bool, wantRTTs int64, wantBatches int64) {
 		db, inst := sampleACPDeliveryFixture(b)
-		// Steady state: resolved version already matches 1.5.0, so 0 writes (R=1 runtime query).
 		inst.ResolvedAgentVersions = []byte(`{"qwen-code":"1.5.0"}`)
 		db.persistedInstance.ResolvedAgentVersions = []byte(`{"qwen-code":"1.5.0"}`)
 		db.skipHistory = true

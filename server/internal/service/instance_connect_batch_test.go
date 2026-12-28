@@ -603,7 +603,6 @@ func (s *connectBatchBaseStore) WithTx(ctx context.Context, fn func(q *sqlc.Quer
 	return s.WithScope(ctx, store.Scope{}, fn)
 }
 
-// WithScope models real Store.WithScope: 1 RTT for batched BEGIN+set_config, 1 RTT per query, 1 RTT for COMMIT (2 tx-overhead RTTs).
 func (s *connectBatchBaseStore) WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -614,13 +613,13 @@ func (s *connectBatchBaseStore) WithScope(ctx context.Context, scope store.Scope
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	s.addRTT(1) // BEGIN + set_config
+	s.addRTT(1)
 	err := fn(sqlc.New(&connectCountingDBTX{db: s.db, readOnly: scope.ReadOnly, onCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		s.txRollbacks.Add(1)
 		return err
 	}
-	s.addRTT(1) // COMMIT
+	s.addRTT(1)
 	s.txCommits.Add(1)
 	return nil
 }
@@ -629,7 +628,6 @@ type connectBatchStore struct {
 	connectBatchBaseStore
 }
 
-// WithScopeTx models real Store.WithScopeTx: BeginTx (1 RTT) + set_config (1 RTT) + fn(q, tx) + Commit (1 RTT) = 3 tx-overhead RTTs.
 func (s *connectBatchStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -640,19 +638,18 @@ func (s *connectBatchStore) WithScopeTx(ctx context.Context, scope store.Scope, 
 		s.withScopeTxScope = append(s.withScopeTxScope, scope)
 		s.mu.Unlock()
 	}
-	s.addRTT(1) // BeginTx
-	s.addRTT(1) // set_config
+	s.addRTT(1)
+	s.addRTT(1)
 	tx := &connectFakeTx{store: &s.connectBatchBaseStore, readOnly: scope.ReadOnly}
 	if err := fn(sqlc.New(tx), tx); err != nil {
 		s.txRollbacks.Add(1)
 		return err
 	}
-	s.addRTT(1) // Commit
+	s.addRTT(1)
 	s.txCommits.Add(1)
 	return nil
 }
 
-// WithScopeReadBatch models real Store.WithScopeReadBatch: 1 total RTT for BEGIN + set_config + steps + COMMIT.
 func (s *connectBatchStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
 	if len(steps) == 0 {
 		return nil
@@ -723,13 +720,13 @@ func (s *connectFallbackStore) WithScopeTx(ctx context.Context, scope store.Scop
 		s.withScopeTxScope = append(s.withScopeTxScope, scope)
 		s.mu.Unlock()
 	}
-	s.addRTT(1) // BEGIN + set_config
+	s.addRTT(1)
 	err := fn(sqlc.New(&connectCountingDBTX{db: s.db, readOnly: scope.ReadOnly, onCall: func() { s.addRTT(1) }}), nil)
 	if err != nil {
 		s.txRollbacks.Add(1)
 		return err
 	}
-	s.addRTT(1) // COMMIT
+	s.addRTT(1)
 	s.txCommits.Add(1)
 	return nil
 }
@@ -850,9 +847,9 @@ func TestInstanceConnect_BatchAndFallbackParity(t *testing.T) {
 						if len(base.withScopeTxScope) != 1 || base.withScopeTxScope[0].ReadOnly {
 							t.Fatalf("Tx 2 must be writable WithScopeTx, got %+v", base.withScopeTxScope)
 						}
-						wantRTTs := int64(7) // Tx 1 (1) + Tx 2 (3 tx + 1 FOR SHARE + 1 post-lock read batch + 1 audit)
+						wantRTTs := int64(7)
 						if withVersion {
-							wantRTTs = 8 // +1 follow-up readBatch in Tx 1; Tx 2 pipelines GetRuntimeVersionByID in post-lock batch
+							wantRTTs = 8
 						}
 						if base.rtts.Load() != wantRTTs {
 							t.Fatalf("batched RTTs = %d, want %d", base.rtts.Load(), wantRTTs)
@@ -1213,7 +1210,7 @@ func TestInstanceConnect_Tx2RecheckAndAbortBreakGlassPairing(t *testing.T) {
 			clientVer: "1.5.0",
 			mutateOnTx2: func(db *connectBatchFakeDB) {
 				changed := db.inst
-				changed.RuntimeVersionID = "rtv_2" // requires min 2.0.0
+				changed.RuntimeVersionID = "rtv_2"
 				db.recheckInst = &changed
 			},
 			wantCode:   errs.CodeClientUpgradeRequired,
@@ -1291,7 +1288,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 			callerID:   "usr_owner",
 			role:       authz.Member,
 			wantAccess: "owner",
-			wantRTTs:   6, // 3 tx overhead + 1 FOR SHARE + 1 post-lock read batch + 1 write batch
+			wantRTTs:   6,
 		},
 		{
 			name:       "owner_with_client_version",
@@ -1299,7 +1296,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 			role:       authz.Member,
 			clientVer:  "1.5.0",
 			wantAccess: "owner",
-			wantRTTs:   6, // GetRuntimeVersionByID pipelined in post-lock read batch
+			wantRTTs:   6,
 		},
 		{
 			name:     "share_project_member_allowed",
@@ -1320,7 +1317,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 				db.projectRole = authz.ProjectMember
 			},
 			wantAccess: "share",
-			wantRTTs:   9, // 3 tx + 1 FOR SHARE + 1 access batch + GetMembership + GetProjectMemberRole + 1 policy batch + 1 write batch
+			wantRTTs:   9,
 		},
 		{
 			name:     "out_of_project_break_glass_tenant_admin_allowed",
@@ -1342,7 +1339,7 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 				db.projectRole = ""
 			},
 			wantAccess: "break_glass",
-			wantRTTs:   8, // 3 tx + 1 FOR SHARE + 1 access batch + GetMembership + 1 policy batch + 1 write batch
+			wantRTTs:   8,
 		},
 	}
 
@@ -1401,9 +1398,9 @@ func TestIssueGatewayTicket_BatchAndFallbackParity(t *testing.T) {
 						t.Fatalf("commits=%d rollbacks=%d, want 1/0", base.txCommits.Load(), base.txRollbacks.Load())
 					}
 					if mode.batched {
-						wantSendBatches := int64(2) // owner: 1 post-lock read batch + 1 write batch
+						wantSendBatches := int64(2)
 						if tc.wantAccess != "owner" {
-							wantSendBatches = 3 // non-owner: 1 access batch + 1 policy batch + 1 write batch
+							wantSendBatches = 3
 						}
 						if base.sendBatchCalls.Load() != wantSendBatches {
 							t.Fatalf("sendBatchCalls = %d, want %d", base.sendBatchCalls.Load(), wantSendBatches)
@@ -1630,7 +1627,6 @@ func TestInstanceConnect_Tx2PostLockSessionExpiration(t *testing.T) {
 			db := defaultConnectFakeDB()
 			db.sessionExpiresAt = start.Add(5 * time.Second)
 			db.onGetInstanceForShare = func() {
-				// Simulate waiting on FOR SHARE row lock until session expires.
 				clk.Advance(10 * time.Second)
 			}
 			st, base := mode.make(db)
@@ -2260,7 +2256,6 @@ func TestCombinedErrorPrecedenceMatrix_BatchAndFallbackParity(t *testing.T) {
 	})
 }
 
-// baselineSequentialConnect mirrors the pre-optimization InstanceService.Connect (two WithScope txs with sequential queries).
 func baselineSequentialConnect(ctx context.Context, s *InstanceService, instanceID string) (*ConnectResult, error) {
 	if err := requireHumanSession(ctx); err != nil {
 		return nil, err
@@ -2314,7 +2309,6 @@ func baselineSequentialConnect(ctx context.Context, s *InstanceService, instance
 	return &ConnectResult{Credential: pairing.Credential}, nil
 }
 
-// baselineSequentialIssueGatewayTicket mirrors the pre-optimization InstanceService.IssueGatewayTicket (one WithScope tx with sequential reads+writes).
 func baselineSequentialIssueGatewayTicket(ctx context.Context, s *InstanceService, instanceID string) (*GatewayTicket, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {

@@ -833,7 +833,6 @@ func TestSSORouteLookupReadBatchParity(t *testing.T) {
 						if got != (sqlc.GetSSORouteRow{}) {
 							t.Fatalf("got = %+v, want zero value", got)
 						}
-						// Fallback WithScope rolls back on error (BEGIN + query = 2 RTTs); batch executes in 1 RTT.
 						wantRTTs := int64(2)
 						if mode.usesBatch {
 							wantRTTs = 1
@@ -1278,7 +1277,6 @@ func TestTenantDomainVerifyReadBatchParity(t *testing.T) {
 					t.Fatalf("unexpected verified view: %+v", got)
 				}
 
-				// DNS lookup MUST run strictly once, outside capture/replay and outside any DB tx/batch.
 				if resolver.calls.Load() != 1 {
 					t.Fatalf("DNS LookupTXT calls = %d, want 1", resolver.calls.Load())
 				}
@@ -1287,7 +1285,6 @@ func TestTenantDomainVerifyReadBatchParity(t *testing.T) {
 					t.Fatalf("DNS queried names = %v, want %v", resolver.names, wantDNSNames)
 				}
 
-				// Verify Phase 1 read scope (ReadOnly: true) vs Phase 2 write scope (ReadOnly: false).
 				wantReadScope := store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: true}
 				wantWriteScope := store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: false}
 				if mode.usesBatch {
@@ -1300,7 +1297,6 @@ func TestTenantDomainVerifyReadBatchParity(t *testing.T) {
 					if !reflect.DeepEqual(base.withScopeScopes, []store.Scope{wantWriteScope}) {
 						t.Fatalf("withScopeScopes = %+v, want [%+v]", base.withScopeScopes, wantWriteScope)
 					}
-					// Phase 1 batch (1 RTT) + Phase 2 writable tx (BEGIN + VerifyTenantDomain + InsertAuditLog + COMMIT = 4 RTTs) = 5 RTTs.
 					if base.rtts.Load() != 5 {
 						t.Fatalf("rtts = %d, want 5 (1 batch + 4 write tx)", base.rtts.Load())
 					}
@@ -1311,13 +1307,11 @@ func TestTenantDomainVerifyReadBatchParity(t *testing.T) {
 					if !reflect.DeepEqual(base.withScopeScopes, []store.Scope{wantReadScope, wantWriteScope}) {
 						t.Fatalf("withScopeScopes = %+v, want [%+v, %+v]", base.withScopeScopes, wantReadScope, wantWriteScope)
 					}
-					// Phase 1 fallback (3 RTTs) + Phase 2 writable tx (4 RTTs) = 7 RTTs.
 					if base.rtts.Load() != 7 {
 						t.Fatalf("rtts = %d, want 7 (3 fallback read + 4 write tx)", base.rtts.Load())
 					}
 				}
 
-				// Verify SQL queries & audit record.
 				wantGet := []sqlc.GetTenantDomainParams{{TenantID: tenantID, ID: "tdm_2"}}
 				if !reflect.DeepEqual(db.getDomainParams, wantGet) {
 					t.Fatalf("getDomainParams = %+v, want %+v", db.getDomainParams, wantGet)

@@ -1081,7 +1081,6 @@ func TestEgressPlatformReadBatch_PlatformEgressFor(t *testing.T) {
 	spec := provider.EgressSpec{Domains: true, PrivateDenied: true}
 	addrs := []string{"https://api.opengent.example"}
 	inst := provider.Instance{ID: "ins_1", TenantID: "tnt_inst", ProjectID: "prj_1", TargetID: "tgt_1"}
-	// Deliberately use a distinct target TenantID (pool target) to prove Scope uses inst.TenantID.
 	nonPlatformTarget := sandbox.Target{ID: "tgt_1", TenantID: "tnt_pool", EgressMode: domain.SandboxEgressModeTunnel}
 	platformTarget := sandbox.Target{ID: "tgt_1", TenantID: "tnt_pool", EgressMode: domain.SandboxEgressModePlatform}
 	dbBoom := errors.New("db get instance platform egress failed")
@@ -1284,7 +1283,6 @@ func TestEgressPlatformReadBatch_PlatformEgressFor(t *testing.T) {
 				}
 				st, base := mode.make(db)
 				clk := &egressPlatformRBClock{t: now}
-				// Advance the clock during WithScope entry (simulating pool wait) past the rule's expiry.
 				base.onWithScopeEnter = func() {
 					clk.advance(10 * time.Second)
 				}

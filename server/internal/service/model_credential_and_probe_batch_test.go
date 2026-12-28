@@ -700,7 +700,6 @@ func TestModelCredentialAtVersionErrorsAndVersionBeforeDecrypt(t *testing.T) {
 	})
 
 	t.Run("ExpectedUpdatedAtCheckedBeforeDecryption", func(t *testing.T) {
-		// Corrupt ciphertext and unsupported AadVersion + nil box guarantee decryption would fail loudly if reached.
 		for _, tc := range []struct {
 			name      string
 			accountID string
@@ -773,7 +772,6 @@ func TestModelCredentialAtVersionCacheHitMissAndInvalidation(t *testing.T) {
 			svc.SetCacheTTL(5 * time.Minute)
 			svc.EnableSingleProcessCache()
 
-			// 1. Cold miss -> 1 DB call.
 			c1, err := svc.ModelCredentialAtVersion(ctx, "tnt_1", "mgw_1", "mga_1", providerUpdated)
 			if err != nil {
 				t.Fatalf("first ModelCredentialAtVersion: %v", err)
@@ -788,7 +786,6 @@ func TestModelCredentialAtVersionCacheHitMissAndInvalidation(t *testing.T) {
 				t.Fatalf("queries after cold miss=%d, want 1", db.queries.Load())
 			}
 
-			// 2. Warm hit -> 0 additional DB calls.
 			c2, err := svc.ModelCredentialAtVersion(ctx, "tnt_1", "mgw_1", "mga_1", providerUpdated)
 			if err != nil {
 				t.Fatalf("cached ModelCredentialAtVersion: %v", err)
@@ -798,7 +795,6 @@ func TestModelCredentialAtVersionCacheHitMissAndInvalidation(t *testing.T) {
 				t.Fatalf("queries after warm hit=%d, want 1", db.queries.Load())
 			}
 
-			// 3. Invalidate -> forces 1 more DB call.
 			svc.InvalidateCredential("tnt_1", "mgw_1", "mga_1")
 			c3, err := svc.ModelCredentialAtVersion(ctx, "tnt_1", "mgw_1", "mga_1", providerUpdated)
 			if err != nil {
@@ -1458,8 +1454,6 @@ func TestModelConnectionProbeFailClosedSQLErrors(t *testing.T) {
 	}
 }
 
-// legacyWithScopeModelConnectionProbe reproduces the pre-batch sequential WithScope path
-// with strictly symmetric post-processing for reproducible before/after benchmarking.
 func legacyWithScopeModelConnectionProbe(ctx context.Context, s *CredentialService, tenantID, providerID string) (gateway.ModelConnectionProbe, error) {
 	var out gateway.ModelConnectionProbe
 	if tenantID == "" || providerID == "" {

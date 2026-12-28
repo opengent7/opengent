@@ -579,9 +579,9 @@ func TestValidateInstanceTunnelsParityWithSingle(t *testing.T) {
 		}
 	}
 	activePlacements := map[string]sqlc.GetActiveSandboxPlacementForInstanceRow{
-		"ins_plm_ok": {ID: "plm_1", TenantID: "tnt_1", InstanceID: "ins_plm_ok", TargetID: "tgt_1", DataGeneration: 2},
+		"ins_plm_ok":    {ID: "plm_1", TenantID: "tnt_1", InstanceID: "ins_plm_ok", TargetID: "tgt_1", DataGeneration: 2},
 		"ins_plm_drift": {ID: "plm_2", TenantID: "tnt_1", InstanceID: "ins_plm_drift", TargetID: "tgt_old", DataGeneration: 2},
-		"ins_plm_gen": {ID: "plm_3", TenantID: "tnt_1", InstanceID: "ins_plm_gen", TargetID: "tgt_1", DataGeneration: 1},
+		"ins_plm_gen":   {ID: "plm_3", TenantID: "tnt_1", InstanceID: "ins_plm_gen", TargetID: "tgt_1", DataGeneration: 1},
 	}
 	instances["ins_v1_node"] = sqlc.GetInstanceTunnelIdentityRow{
 		ID: "ins_v1_node", TenantID: "tnt_1",
@@ -592,19 +592,19 @@ func TestValidateInstanceTunnelsParityWithSingle(t *testing.T) {
 	instances["ins_plm_ok"] = sqlc.GetInstanceTunnelIdentityRow{
 		ID: "ins_plm_ok", TenantID: "tnt_1",
 		TargetID: pgtype.Text{String: "tgt_1", Valid: true},
-		State: string(domain.StateRunning), DataGeneration: 2,
+		State:    string(domain.StateRunning), DataGeneration: 2,
 		TunnelCertSerial: "ser-plm", TunnelCertV1Serial: "ser-plm",
 	}
 	instances["ins_plm_drift"] = sqlc.GetInstanceTunnelIdentityRow{
 		ID: "ins_plm_drift", TenantID: "tnt_1",
 		TargetID: pgtype.Text{String: "tgt_1", Valid: true},
-		State: string(domain.StateRunning), DataGeneration: 2,
+		State:    string(domain.StateRunning), DataGeneration: 2,
 		TunnelCertSerial: "ser-plm", TunnelCertV1Serial: "ser-plm",
 	}
 	instances["ins_plm_gen"] = sqlc.GetInstanceTunnelIdentityRow{
 		ID: "ins_plm_gen", TenantID: "tnt_1",
 		TargetID: pgtype.Text{String: "tgt_1", Valid: true},
-		State: string(domain.StateRunning), DataGeneration: 2,
+		State:    string(domain.StateRunning), DataGeneration: 2,
 		TunnelCertSerial: "ser-plm", TunnelCertV1Serial: "ser-plm",
 	}
 	for _, claim := range []string{"", "node:tgt_1:nod_1:2", "node:tgt_1:nod_old:2", "node:tgt_1:nod_1:1", "plm:plm_1", "unknown:x"} {

@@ -536,7 +536,6 @@ func (s *alertFlowBaseStore) WithScope(ctx context.Context, scope store.Scope, f
 	s.addRTT(beginRTTs)
 	tx := s.db.beginTx(func() { s.addRTT(1) })
 	if err := fn(sqlc.New(tx)); err != nil {
-		// Real store.WithScope rolls back the open tx on error (1 RTT).
 		s.addRTT(1)
 		return err
 	}
@@ -555,7 +554,6 @@ func (s *alertFlowBaseStore) WithScopeTx(ctx context.Context, scope store.Scope,
 		s.withScopeTxScopes = append(s.withScopeTxScopes, scope)
 		s.mu.Unlock()
 	}
-	// WithScopeTx uses BeginTx + set_config as two separate RTTs before fn, plus Commit/Rollback after.
 	s.addRTT(2)
 	tx := s.db.beginTx(func() { s.addRTT(1) })
 	if err := fn(sqlc.New(tx), nil); err != nil {
@@ -892,7 +890,6 @@ func TestAlertServiceEmitAlertSync_ReadBatchAndFallbackParity(t *testing.T) {
 
 				svc.emitAlertSync(context.Background(), tenantID, payload)
 
-				// Read (1 or 3 RTTs) + Insert A (3 RTTs) + Insert B failed+rollback (3 RTTs) + Insert C (3 RTTs).
 				wantRTTs := mode.wantReadRTTs + 3 + 3 + 3
 				if base.rtts.Load() != wantRTTs {
 					t.Fatalf("rtts = %d, want %d", base.rtts.Load(), wantRTTs)
@@ -1081,7 +1078,6 @@ func TestAlertServiceDeliverAlertJob_ReadBatchAndFallbackParity(t *testing.T) {
 			t.Run(mode.name, func(t *testing.T) {
 				db := &alertFlowFakeDB{channels: nil}
 				st, base := mode.make(db)
-				// nil box guarantees any decrypt attempt would panic.
 				svc := NewAlertService(st, nil, nil, nil, nil, nil)
 
 				err := svc.DeliverAlertJob(context.Background(), tenantID, "ach_missing", deliveryID, domain.AlertEventBudgetExceeded, "critical", "Title", "Summary", "", occurredAt, 1)
@@ -1129,7 +1125,6 @@ func TestAlertServiceDeliverAlertJob_ReadBatchAndFallbackParity(t *testing.T) {
 			t.Run(mode.name, func(t *testing.T) {
 				db := &alertFlowFakeDB{getChannelErr: dbErr}
 				st, base := mode.make(db)
-				// nil box guarantees any decrypt attempt would panic.
 				svc := NewAlertService(st, nil, nil, nil, nil, nil)
 
 				err := svc.DeliverAlertJob(context.Background(), tenantID, "ach_1", deliveryID, domain.AlertEventBudgetExceeded, "critical", "Title", "Summary", "", occurredAt, 1)
@@ -1372,7 +1367,6 @@ func TestAlertServiceDeliverAlertJob_ReadBatchAndFallbackParity(t *testing.T) {
 				if mode.usesBatch && !mailerAfterBatch.Load() {
 					t.Fatal("expected WithScopeReadBatch to complete before mailer.Send")
 				}
-				// Read (1 or 3 RTTs) + UpdateAlertDeliveryResult via WithScope (3 RTTs).
 				if wantRTTs := mode.wantReadRTTs + 3; base.rtts.Load() != wantRTTs {
 					t.Fatalf("rtts = %d, want %d", base.rtts.Load(), wantRTTs)
 				}
@@ -1421,7 +1415,6 @@ func TestAlertServiceTestChannel_ReadBatchAndFallbackParity(t *testing.T) {
 			t.Run(mode.name, func(t *testing.T) {
 				db := &alertFlowFakeDB{channels: nil}
 				st, base := mode.make(db)
-				// nil box proves 0 decrypt attempts on missing channel.
 				svc := NewAlertService(st, audit.NewRecorder(alertFlowFixedClock{now: fixedNow}), nil, nil, nil, nil)
 
 				got, err := svc.TestChannel(alertReadCtx(tenantID, userID, authz.TenantAdmin, false), "ach_missing")
@@ -1576,7 +1569,6 @@ func TestAlertServiceTestChannel_ReadBatchAndFallbackParity(t *testing.T) {
 				if base.withScopeTxCalls.Load() != 0 {
 					t.Fatalf("withScopeTxCalls = %d, want 0 (TestChannel write must use WithScope)", base.withScopeTxCalls.Load())
 				}
-				// Read (1 or 3 RTTs) + Write+Audit via WithScope (1 begin+scope + 2 queries + 1 commit = 4 RTTs).
 				if wantRTTs := mode.wantReadRTTs + 4; base.rtts.Load() != wantRTTs {
 					t.Fatalf("rtts = %d, want %d", base.rtts.Load(), wantRTTs)
 				}
@@ -1648,7 +1640,6 @@ func TestAlertServiceTestChannel_ReadBatchAndFallbackParity(t *testing.T) {
 				if base.withScopeTxCalls.Load() != 0 {
 					t.Fatalf("withScopeTxCalls = %d, want 0", base.withScopeTxCalls.Load())
 				}
-				// Transaction rolled back: neither delivery nor audit persisted.
 				if len(db.deliveries) != 0 || len(db.audits) != 0 {
 					t.Fatalf("expected rollback with 0 deliveries/audits, got %d/%d", len(db.deliveries), len(db.audits))
 				}
@@ -1695,7 +1686,6 @@ func TestAlertServiceChannelWriteMethods_UseWithScopeAndAtomicity(t *testing.T) 
 			t.Fatalf("calls: withScope=%d withScopeTx=%d batch=%d, want 1/0/0",
 				st.withScopeCalls.Load(), st.withScopeTxCalls.Load(), st.batchCalls.Load())
 		}
-		// 1 begin+scope + 2 queries (CreateAlertChannel + InsertAuditLog) + 1 commit = 4 RTTs.
 		if st.rtts.Load() != 4 {
 			t.Fatalf("rtts = %d, want 4", st.rtts.Load())
 		}
@@ -1706,7 +1696,6 @@ func TestAlertServiceChannelWriteMethods_UseWithScopeAndAtomicity(t *testing.T) 
 			t.Fatalf("audits = %+v, want createAlertChannel for %s", db.audits, got.ID)
 		}
 
-		// Duplicate name -> Conflict error, no extra channel or audit.
 		_, err = svc.CreateChannel(ctx, AlertChannelInput{
 			Name:        &name,
 			ChannelType: domain.AlertChannelEmail,
@@ -1721,7 +1710,6 @@ func TestAlertServiceChannelWriteMethods_UseWithScopeAndAtomicity(t *testing.T) 
 			t.Fatalf("duplicate should not persist channel or audit: channels=%d audits=%d", len(db.channels), len(db.audits))
 		}
 
-		// Audit failure rolls back channel creation atomically.
 		auditErr := errors.New("audit write failure")
 		db.insertAuditErr = auditErr
 		name2 := "Rolled Back Channel"
@@ -1765,7 +1753,6 @@ func TestAlertServiceChannelWriteMethods_UseWithScopeAndAtomicity(t *testing.T) 
 			t.Fatalf("calls: withScope=%d withScopeTx=%d batch=%d, want 1/0/0",
 				st.withScopeCalls.Load(), st.withScopeTxCalls.Load(), st.batchCalls.Load())
 		}
-		// 1 begin+scope + 3 queries (GetAlertChannel + UpdateAlertChannel + InsertAuditLog) + 1 commit = 5 RTTs.
 		if st.rtts.Load() != 5 {
 			t.Fatalf("rtts = %d, want 5", st.rtts.Load())
 		}
@@ -1776,13 +1763,11 @@ func TestAlertServiceChannelWriteMethods_UseWithScopeAndAtomicity(t *testing.T) 
 			t.Fatalf("audits = %+v, want updateAlertChannel", db.audits)
 		}
 
-		// Missing channel -> NotFound.
 		_, err = svc.UpdateChannel(ctx, "ach_missing", AlertChannelInput{Name: &newName})
 		if errs.From(err).Code != errs.CodeNotFound {
 			t.Fatalf("missing UpdateChannel code = %q, want %q (err=%v)", errs.From(err).Code, errs.CodeNotFound, err)
 		}
 
-		// Audit failure rolls back update atomically.
 		auditErr := errors.New("audit update failure")
 		db.insertAuditErr = auditErr
 		rollbackName := "Should Not Persist"
@@ -1803,7 +1788,6 @@ func TestAlertServiceChannelWriteMethods_UseWithScopeAndAtomicity(t *testing.T) 
 		box := mustAlertTestBox(t)
 		orig := mustSealedEmailChannel(t, box, tenantID, "ach_del_1", "Delete Me", true, nil, []string{"ops@example.com"})
 
-		// Audit failure rolls back deletion atomically.
 		auditErr := errors.New("audit delete failure")
 		db := &alertFlowFakeDB{
 			channels:       []sqlc.AlertChannel{orig},
@@ -1823,7 +1807,6 @@ func TestAlertServiceChannelWriteMethods_UseWithScopeAndAtomicity(t *testing.T) 
 			t.Fatalf("expected rollback on audit failure, channels=%d want 1", len(db.channels))
 		}
 
-		// Succeeding delete uses WithScope (5 RTTs) and records deleteAlertChannel audit.
 		db.insertAuditErr = nil
 		st.rtts.Store(0)
 		if err := svc.DeleteChannel(ctx, orig.ID); err != nil {
@@ -1832,7 +1815,6 @@ func TestAlertServiceChannelWriteMethods_UseWithScopeAndAtomicity(t *testing.T) 
 		if st.withScopeTxCalls.Load() != 0 {
 			t.Fatalf("withScopeTxCalls = %d, want 0", st.withScopeTxCalls.Load())
 		}
-		// 1 begin+scope + 3 queries (GetAlertChannel + DeleteAlertChannel + InsertAuditLog) + 1 commit = 5 RTTs.
 		if st.rtts.Load() != 5 {
 			t.Fatalf("rtts = %d, want 5", st.rtts.Load())
 		}
@@ -1843,7 +1825,6 @@ func TestAlertServiceChannelWriteMethods_UseWithScopeAndAtomicity(t *testing.T) 
 			t.Fatalf("audits = %+v, want deleteAlertChannel", db.audits)
 		}
 
-		// Second delete -> NotFound.
 		if err := svc.DeleteChannel(ctx, orig.ID); errs.From(err).Code != errs.CodeNotFound {
 			t.Fatalf("second DeleteChannel code = %q, want %q (err=%v)", errs.From(err).Code, errs.CodeNotFound, err)
 		}
@@ -1984,7 +1965,7 @@ func BenchmarkAlertTestChannel_ReadAndWrite(b *testing.B) {
 				alertFlowBaseStore: alertFlowBaseStore{
 					db:            db,
 					rttDelay:      rttDelay,
-					extraWriteRTT: 1, // simulates legacy WithScopeTx unbatched BeginTx + set_config (+1 RTT)
+					extraWriteRTT: 1,
 					skipHistory:   true,
 				},
 			}

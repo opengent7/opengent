@@ -141,9 +141,9 @@ type lifecycleBatchFakeDB struct {
 	policiesByTenant map[string][]sqlc.LifecyclePolicy
 	projectsByTenant map[string][]sqlc.Project
 	targetsByTenant  map[string][]sqlc.ExecutionTarget
-	visibleTargets   map[string][]sqlc.ExecutionTarget // key: tenantID + ":" + projectID
+	visibleTargets   map[string][]sqlc.ExecutionTarget
 	instancesByTen   map[string][]sqlc.AgentInstance
-	projectRoles     map[string]string // key: tenantID + ":" + projectID + ":" + userID
+	projectRoles     map[string]string
 
 	listClassesErr        error
 	listPoliciesErr       error
@@ -155,7 +155,7 @@ type lifecycleBatchFakeDB struct {
 	getClassByKeyErr      error
 	getProjectErr         error
 	getProjectRoleErr     error
-	getProjectRoleErrAt   map[int64]error // 1-indexed GetProjectMemberRole call -> injected error (including pgx.ErrNoRows)
+	getProjectRoleErrAt   map[int64]error
 	getInstanceErr        error
 
 	onListClasses  func(tenantID string)
@@ -1192,7 +1192,6 @@ func makeLifecyclePolicyServiceFixture(t testing.TB) *lifecycleBatchFakeDB {
 				IdleTimeoutMinutes: int64Ptr(30),
 			}),
 		},
-		// Empty scope_id row must be ignored by parseLifecycleLayers (matching original lifecycleLayers).
 		{
 			ID: "lp_empty_scope", TenantID: "tnt_1", Level: string(domain.PolicyInstance), ScopeID: "",
 			Settings: []byte(`{invalid-json`),
@@ -1281,8 +1280,6 @@ func cloneLifecycleFixture(src *lifecycleBatchFakeDB) *lifecycleBatchFakeDB {
 	}
 	return cp
 }
-
-// Legacy pre-change sequential implementations kept strictly symmetric for parity & benchmark baselines.
 
 func legacySequentialList(ctx context.Context, s *LifecyclePolicyService, level string) ([]LifecyclePolicyView, error) {
 	var out []LifecyclePolicyView
@@ -1427,7 +1424,6 @@ func TestLifecyclePolicyListBatchParity(t *testing.T) {
 				for _, mode := range lifecycleStoreModes() {
 					t.Run(mode.name, func(t *testing.T) {
 						db := makeLifecyclePolicyServiceFixture(t)
-						// Remove the intentionally malformed empty-scope row for List (List parses all rows).
 						db.policiesByTenant["tnt_1"] = db.policiesByTenant["tnt_1"][:5]
 						st, base := mode.make(db)
 						svc := NewLifecyclePolicyService(st, nil, nil)
@@ -1861,7 +1857,6 @@ func TestLifecyclePolicyEffectiveInstanceBatchParity(t *testing.T) {
 				if !reflect.DeepEqual(got, want) {
 					t.Fatalf("Effective(ins_override) mismatch vs legacy:\n got=%+v\nwant=%+v", got, want)
 				}
-				// Full includes instance override (30); upper stops before instance (class=40).
 				if got.Values.IdleTimeoutMinutes != 30 || got.MemberMaxMinutes != 40 || !got.MemberAdjustable || got.HibernateAt == nil {
 					t.Fatalf("unexpected effective values: %+v", got)
 				}
@@ -1893,7 +1888,6 @@ func TestLifecyclePolicyEffectiveInstanceBatchParity(t *testing.T) {
 		for _, mode := range lifecycleStoreModes() {
 			t.Run(mode.name, func(t *testing.T) {
 				db := makeLifecyclePolicyServiceFixture(t)
-				// Class layer sets IdleTimeoutMinutes=35 and MemberAdjustable=false; NO PolicyInstance row for ins_no_override!
 				db.policiesByTenant["tnt_1"][3].Settings = mustLifecycleJSON(t, domain.LifecycleSettings{
 					IdleTimeoutMinutes: int64Ptr(35),
 					MemberAdjustable:   boolPtr(false),
@@ -1917,7 +1911,6 @@ func TestLifecyclePolicyEffectiveInstanceBatchParity(t *testing.T) {
 				if !reflect.DeepEqual(got, want) {
 					t.Fatalf("Effective(ins_no_override) mismatch vs legacy:\n got=%+v\nwant=%+v", got, want)
 				}
-				// If upper naively sliced off the last layer (class), MemberMaxMinutes would be 45 & MemberAdjustable true!
 				if got.Values.IdleTimeoutMinutes != 35 || got.MemberMaxMinutes != 35 || got.MemberAdjustable {
 					t.Fatalf("upper layer must include class layer when instance layer is absent, got %+v", got)
 				}
@@ -1954,7 +1947,6 @@ func TestLifecyclePolicyEffectiveInstanceBatchParity(t *testing.T) {
 				if !reflect.DeepEqual(got, want) {
 					t.Fatalf("mismatch vs legacy:\n got=%+v\nwant=%+v", got, want)
 				}
-				// Skips class layer (40), retains project layer (45).
 				if got.Values.IdleTimeoutMinutes != 45 || got.MemberMaxMinutes != 45 {
 					t.Fatalf("unexpected effective policy with missing class: %+v", got)
 				}
@@ -2321,7 +2313,6 @@ func TestLifecyclePolicyWriteScopeNotReadOnly(t *testing.T) {
 func BenchmarkLifecyclePolicy(b *testing.B) {
 	const rttDelay = 5 * time.Millisecond
 	baseFixture := makeLifecyclePolicyServiceFixture(b)
-	// Strip intentionally invalid empty-scope row so List benchmark parses all rows identically.
 	listFixture := cloneLifecycleFixture(baseFixture)
 	listFixture.policiesByTenant["tnt_1"] = listFixture.policiesByTenant["tnt_1"][:5]
 

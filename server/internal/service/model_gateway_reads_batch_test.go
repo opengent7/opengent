@@ -1124,7 +1124,7 @@ func mgReadBaseFixture() *mgReadFakeDB {
 		Name:              "Native Two",
 		UpstreamProvider:  domain.UpstreamOpenAI,
 		Status:            domain.GatewayStatusActive,
-		InferenceSecretID: pgtype.Text{String: "sec_inf_1", Valid: true}, // shared to test deduplication
+		InferenceSecretID: pgtype.Text{String: "sec_inf_1", Valid: true},
 		CreatedAt:         mgReadTS(now.Add(-1 * time.Hour)),
 		UpdatedAt:         mgReadTS(now),
 	}

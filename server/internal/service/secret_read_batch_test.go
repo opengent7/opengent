@@ -164,10 +164,9 @@ type secretBatchFakeDB struct {
 	mu          sync.Mutex
 	skipHistory bool
 
-	projects     map[string]sqlc.Project
-	userRoles    map[string][]sqlc.ListProjectRolesOfUserRow
-	projectRoles map[secretRoleKey]string
-	// Optional sequential outcomes for GetProjectMemberRole (popped in FIFO order per call).
+	projects       map[string]sqlc.Project
+	userRoles      map[string][]sqlc.ListProjectRolesOfUserRow
+	projectRoles   map[secretRoleKey]string
 	projectRoleSeq []secretRoleOutcome
 	secrets        []sqlc.Secret
 	mcpServers     []sqlc.McpServer
@@ -456,7 +455,6 @@ func (s *secretBatchBaseStore) WithScope(_ context.Context, scope store.Scope, f
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	// BEGIN + set_config pipelined = 1 RTT; each query = 1 RTT; COMMIT = 1 RTT.
 	s.addRTT(1)
 	err := fn(sqlc.New(&secretCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
@@ -699,7 +697,6 @@ func TestSecretCheckAllowedProjectsBatch(t *testing.T) {
 	t.Run("Valid50And200DeduplicatedSingleCountQuery", func(t *testing.T) {
 		for _, count := range []int{50, 200} {
 			projs, sortedIDs := makeProjects(count)
-			// Build unsorted input with duplicates to verify Clone->Sort->Compact and no input mutation.
 			input := make([]string, 0, count+5)
 			for i := count - 1; i >= 0; i-- {
 				input = append(input, sortedIDs[i])
@@ -728,7 +725,6 @@ func TestSecretCheckAllowedProjectsBatch(t *testing.T) {
 	t.Run("MissingIDFallsBackToExactFirstSortedID", func(t *testing.T) {
 		projs, _ := makeProjects(3)
 		db := &secretBatchFakeDB{projects: projs}
-		// Unsorted with two missing IDs; prj_002_missing sorts before prj_999_missing.
 		in := []string{"prj_999_missing", "prj_003", "prj_002_missing", "prj_001", "prj_002_missing"}
 		_, err := checkAllowedProjects(ctx, sqlc.New(db), tenantID, in)
 		var e *errs.Error
@@ -747,7 +743,6 @@ func TestSecretCheckAllowedProjectsBatch(t *testing.T) {
 		if db.countProjectsCalls.Load() != 1 {
 			t.Fatalf("countProjectsCalls = %d, want 1", db.countProjectsCalls.Load())
 		}
-		// Should stop at first missing sorted ID: prj_001 (hit), prj_002_missing (miss) -> 2 GetProject calls.
 		wantGetIDs := []string{"prj_001", "prj_002_missing"}
 		if !slices.Equal(db.getProjectIDs, wantGetIDs) {
 			t.Fatalf("fallback GetProject IDs = %v, want %v", db.getProjectIDs, wantGetIDs)
@@ -918,7 +913,6 @@ func TestSecretListReadBatchParity(t *testing.T) {
 					}
 					assertReadOnlyDefaultScopes(t, base.withScopeScopes, "tnt_1", "usr_admin")
 				}
-				// Admin sees tenant gateway & API key secrets and project secrets (not other users' user secrets).
 				gotIDs := secretViewIDs(views)
 				if !slices.Contains(gotIDs, "sec_tnt_gw") || !slices.Contains(gotIDs, "sec_tnt_api") || !slices.Contains(gotIDs, "sec_prj1_gw") {
 					t.Fatalf("admin missing expected secret IDs: got %v", gotIDs)
@@ -1111,8 +1105,6 @@ func TestSecretListReadBatchParity(t *testing.T) {
 				results[mode] = listResult{views: views, err: err}
 
 				gotIDs := secretViewIDs(views)
-				// Visible to usr_member: sec_tnt_env, sec_tnt_direct, sec_prj2_gw (project_admin of prj_2), sec_usr_member.
-				// Excluded: sec_tnt_api (non-admin), sec_tnt_gw (gateway), sec_prj1_gw (gateway + member only), sec_usr_other.
 				wantIDs := []string{"sec_tnt_env", "sec_tnt_direct", "sec_prj2_gw", "sec_usr_member"}
 				if !slices.Equal(gotIDs, wantIDs) {
 					t.Fatalf("visible secret IDs = %v, want %v", gotIDs, wantIDs)
@@ -1126,7 +1118,6 @@ func TestSecretListReadBatchParity(t *testing.T) {
 					}
 					assertReadOnlyDefaultScopes(t, base.batchScopes, "tnt_1", "usr_member")
 				} else if base.rtts.Load() != 7 {
-					// Fallback uses 2 sequential WithScope calls (Stage 1: 2 queries + 2 = 4 RTTs, Stage 2: 1 query + 2 = 3 RTTs = 7 RTTs).
 					t.Fatalf("fallback RTTs = %d, want 7", base.rtts.Load())
 				}
 			})
@@ -1306,7 +1297,6 @@ func TestSecretGetReadBatchParity(t *testing.T) {
 				svc := NewSecretService(st, nil, nil)
 				ctx := secretTestCtx("tnt_1", "usr_member", authz.Member)
 
-				// Tenant API key is not base-visible to non-admins.
 				view, err := svc.Get(ctx, "sec_tnt_api")
 				results[mode] = getResult{view: view, err: err}
 				var e *errs.Error
@@ -1336,7 +1326,6 @@ func TestSecretGetReadBatchParity(t *testing.T) {
 				svc := NewSecretService(st, nil, nil)
 				ctx := secretTestCtx("tnt_1", "usr_member", authz.Member)
 
-				// Gateway-proxied tenant secret is base-visible, then excluded by Stage 2 MCP check.
 				view, err := svc.Get(ctx, "sec_tnt_gw")
 				results[mode] = getResult{view: view, err: err}
 				var e *errs.Error
@@ -1366,7 +1355,6 @@ func TestSecretGetReadBatchParity(t *testing.T) {
 				svc := NewSecretService(st, nil, nil)
 				ctx := secretTestCtx("tnt_1", "usr_member", authz.Member)
 
-				// Gateway-proxied project secret in prj_2 where usr_member is project_admin.
 				view, err := svc.Get(ctx, "sec_prj2_gw")
 				if err != nil {
 					t.Fatalf("Get failed: %v", err)
@@ -1563,7 +1551,6 @@ func TestSecretListBindingsReadBatchParity(t *testing.T) {
 		for _, mode := range modes {
 			t.Run(mode, func(t *testing.T) {
 				db := makeListBindingsFixture(t)
-				// Tenant admin owns ins_1 (so CanInstance allows), but has no project_members row (revoked).
 				inst := db.instances["ins_1"]
 				inst.OwnerID = "usr_admin"
 				db.instances["ins_1"] = inst
@@ -1692,7 +1679,6 @@ func TestSecretListBindingsReadBatchParity(t *testing.T) {
 		for _, mode := range modes {
 			t.Run(mode, func(t *testing.T) {
 				db := makeListBindingsFixture(t)
-				// Stage 2 caller role check sees "member", Stage 3 owner role re-check sees ErrNoRows!
 				db.projectRoleSeq = []secretRoleOutcome{
 					{role: authz.ProjectMember},
 					{err: pgx.ErrNoRows},
@@ -1711,7 +1697,6 @@ func TestSecretListBindingsReadBatchParity(t *testing.T) {
 				for _, b := range got {
 					usableByID[b.Secret.ID] = b.Usable
 				}
-				// When ownerIsProjectMember == false, domain.SecretUsable returns false for all scopes.
 				wantUsable := map[string]bool{
 					"sec_usr_owner":  false,
 					"sec_prj1_env":   false,
@@ -1772,7 +1757,6 @@ func TestSecretListBindingsReadBatchParity(t *testing.T) {
 	})
 }
 
-// Legacy sequential implementations kept strictly in tests for symmetric Before vs After RTT benchmarks.
 func legacySecretList(ctx context.Context, s *SecretService, scope, projectID string) ([]SecretView, error) {
 	if scope != "" && scope != domain.SecretScopeTenant && scope != domain.SecretScopeProject && scope != domain.SecretScopeUser {
 		return nil, invalidArgument("scope", errors.New("must be tenant, project or user"))

@@ -189,13 +189,11 @@ type periodicSweeperFakeDB struct {
 	mu          sync.Mutex
 	skipHistory bool
 
-	// K8sAPIRunner.Sync
 	k8sTargets    []sqlc.ListK8sAPITargetsRow
 	k8sListErr    error
 	k8sCheckErr   error
 	k8sCheckCalls atomic.Int64
 
-	// RuntimeVerificationService.SweepVerifications
 	verifications    []sqlc.RuntimeVerification
 	verificationErr  func(call int64, afterID string) error
 	lockVerifErrByID map[string]error
@@ -203,7 +201,6 @@ type periodicSweeperFakeDB struct {
 	verifPages       []periodicSweeperPageArg
 	lockedVerifIDs   []string
 
-	// ModelGatewayService subscription sweepers
 	dueTokenRefreshes []sqlc.ListDueSubscriptionTokenRefreshesRow
 	tokenListErr      error
 	dueQuotaRefreshes []sqlc.ListDueSubscriptionQuotaRefreshesRow
@@ -213,7 +210,6 @@ type periodicSweeperFakeDB struct {
 	tokenLockCalls    []periodicSweeperSubCall
 	quotaCredCalls    []periodicSweeperSubCall
 
-	// ReclaimService.SweepReclaim & expireArchives
 	expiredArchives      []sqlc.AgentInstance
 	expiredArchivesErr   error
 	reclaimCandidates    []sqlc.AgentInstance
@@ -222,7 +218,6 @@ type periodicSweeperFakeDB struct {
 	reclaimPages         []periodicSweeperPageArg
 	lockedSnapshotInstID []string
 
-	// TenantDeletionService.SweepDeletions
 	tenantsToPurge    []sqlc.Tenant
 	tenantsListErr    error
 	tenantsPurgeNow   []time.Time
@@ -273,7 +268,6 @@ func (d *periodicSweeperFakeDB) Exec(_ context.Context, sql string, args ...any)
 			d.events = append(d.events, "lock_token_refresh:"+tid+":"+aid)
 			d.mu.Unlock()
 		}
-		// Return controlled non-secret error so refresh stops cleanly after proving dispatch parity.
 		return pgconn.CommandTag{}, pgx.ErrNoRows
 
 	case strings.Contains(sql, "name: InsertAuditLog"):
@@ -551,7 +545,6 @@ func (d *periodicSweeperFakeDB) QueryRow(_ context.Context, sql string, args ...
 			d.events = append(d.events, "quota_cred:"+tid+":"+pid+":"+aid)
 			d.mu.Unlock()
 		}
-		// Return pgx.ErrNoRows so refreshAccountUsageInternal stops cleanly without touching any token material.
 		return periodicSweeperErrRow{err: pgx.ErrNoRows}
 
 	case strings.Contains(sql, "name: LockSnapshotInstance :one"):
@@ -810,7 +803,6 @@ func newTestPeriodicK8sRunner(tb testing.TB, st Store, box *secret.Box, now time
 
 func makePeriodicSealedK8sTarget(tb testing.TB, box *secret.Box, tenantID, targetID string, checkedAt time.Time, healthy bool) sqlc.ListK8sAPITargetsRow {
 	tb.Helper()
-	// Synthetic non-secret fixture payload; never log or format raw credential contents in diagnostics.
 	raw, err := json.Marshal(K8sCredentialInput{
 		Kind:      "token",
 		APIServer: "https://k8s-" + targetID + ".example.com:6443",
@@ -1140,7 +1132,6 @@ func TestPeriodicSweepersReadBatchK8sAPICandidatesAndErrors(t *testing.T) {
 					if !reflect.DeepEqual(base.batchScopes, []store.Scope{{Platform: true, ReadOnly: true}}) {
 						t.Fatalf("batchScopes = %+v", base.batchScopes)
 					}
-					// RecheckK8sCredential writes via writable Platform WithScope outside the batch.
 					if !reflect.DeepEqual(base.withScopeScopes, []store.Scope{{Platform: true}}) {
 						t.Fatalf("withScopeScopes = %+v, want [{Platform:true}]", base.withScopeScopes)
 					}
@@ -1298,12 +1289,10 @@ func TestPeriodicSweepersReadBatchRuntimeVerificationsMultiPageAndErrors(t *test
 					if !reflect.DeepEqual(base.batchStepCounts, []int{1, 1}) {
 						t.Fatalf("batchStepCounts = %v, want [1 1]", base.batchStepCounts)
 					}
-					// 105 advance() calls use WithScopeTx outside the read batch.
 					if base.withScopeCalls.Load() != 105 {
 						t.Fatalf("withScopeCalls = %d, want 105", base.withScopeCalls.Load())
 					}
 				} else {
-					// 2 list calls + 105 advance() calls.
 					if base.withScopeCalls.Load() != 107 {
 						t.Fatalf("withScopeCalls = %d, want 107", base.withScopeCalls.Load())
 					}
@@ -1435,7 +1424,6 @@ func TestPeriodicSweepersReadBatchSubscriptionsCandidatesAndErrors(t *testing.T)
 					t.Fatalf("SweepSubscriptionQuotaRefreshes failed: %v", err)
 				}
 
-				// Token refresh must only dispatch ChatGPT accounts (skip Copilot).
 				wantTokenLocks := []periodicSweeperSubCall{
 					{tenantID: "tnt_1", accountID: "mga_chatgpt"},
 				}
@@ -1443,7 +1431,6 @@ func TestPeriodicSweepersReadBatchSubscriptionsCandidatesAndErrors(t *testing.T)
 					t.Fatalf("token refresh calls = %+v, want %+v", db.tokenLockCalls, wantTokenLocks)
 				}
 
-				// Quota refresh dispatches both ChatGPT and Copilot accounts.
 				wantQuotaCreds := []periodicSweeperSubCall{
 					{tenantID: "tnt_1", providerID: "mgp_1", accountID: "mga_chatgpt"},
 					{tenantID: "tnt_2", providerID: "mgp_2", accountID: "mga_copilot"},
@@ -1460,7 +1447,6 @@ func TestPeriodicSweepersReadBatchSubscriptionsCandidatesAndErrors(t *testing.T)
 					if !reflect.DeepEqual(base.batchScopes, wantBatchScopes) {
 						t.Fatalf("batchScopes = %+v, want %+v", base.batchScopes, wantBatchScopes)
 					}
-					// Per-account refresh calls remain tenant-scoped WithScope / WithScopeTx outside the batch.
 					wantTenantScopes := []store.Scope{
 						{TenantID: "tnt_1"},
 						{TenantID: "tnt_1"},
@@ -1589,7 +1575,6 @@ func TestPeriodicSweepersReadBatchReclaimMultiPageArchiveOrderAndErrors(t *testi
 					t.Fatalf("lockedSnapshotInstID = %v, want [ins_arch_1]", db.lockedSnapshotInstID)
 				}
 
-				// Verify archive expiration completed BEFORE ListReclaimCandidates ran.
 				events := db.eventSnapshot()
 				idxArchList := slices.Index(events, "list_expired_archives")
 				idxArchPurge := slices.Index(events, "lock_snapshot_instance:ins_arch_1")
@@ -1604,7 +1589,6 @@ func TestPeriodicSweepersReadBatchReclaimMultiPageArchiveOrderAndErrors(t *testi
 				}
 
 				if mode.batch {
-					// 3 platform 1-step batches (expireArchives + 2 reclaim pages) + 1 tenant 2-step batch (sweepLifecycleCache).
 					var platformBatches int
 					for i, sc := range base.batchScopes {
 						if sc.Platform {
@@ -1620,7 +1604,6 @@ func TestPeriodicSweepersReadBatchReclaimMultiPageArchiveOrderAndErrors(t *testi
 					if platformBatches != 3 {
 						t.Fatalf("platform batch count = %d, want 3 (expireArchives + 2 candidate pages)", platformBatches)
 					}
-					// Only purgeArchive uses WithScopeTx directly.
 					if !reflect.DeepEqual(base.withScopeScopes, []store.Scope{{TenantID: "tnt_arch"}}) {
 						t.Fatalf("withScopeScopes = %+v, want [{TenantID:tnt_arch}]", base.withScopeScopes)
 					}

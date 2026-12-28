@@ -221,15 +221,13 @@ type uiReadsFakeDB struct {
 	mu          sync.Mutex
 	skipHistory bool
 
-	// ProjectService.GetLLMBudget fixtures
 	projects      map[string]sqlc.Project
-	memberRoles   map[string]string // key: tenantID + ":" + projectID + ":" + userID
+	memberRoles   map[string]string
 	budgets       map[string]sqlc.ProjectLlmBudget
 	usageByKey    map[string]sqlc.GetProjectLLMUsageBudgetWindowRow
 	budgetQueries []sqlc.GetProjectLLMBudgetParams
 	usageQueries  []sqlc.GetProjectLLMUsageBudgetWindowParams
 
-	// InstanceService.PreviewDelete fixtures
 	instances     []sqlc.AgentInstance
 	userRoles     []sqlc.ListProjectRolesOfUserRow
 	classes       []sqlc.InstanceClass
@@ -238,17 +236,14 @@ type uiReadsFakeDB struct {
 	activeOps     map[string]bool
 	layersQueries []sqlc.ListLifecyclePolicyLayersParams
 
-	// ProviderPolicyService.ListProviderRequests fixtures
 	providerRequests     []sqlc.ProviderEnableRequest
 	providerRequestCount int64
 	listProviderReqArgs  []sqlc.ListProviderEnableRequestsParams
 	countProviderReqArgs []sqlc.CountProviderEnableRequestsParams
 
-	// EgressService.ListBlocks fixtures
 	egressBlocks         []sqlc.EgressBlock
 	listEgressBlocksArgs []sqlc.ListEgressBlocksParams
 
-	// Error injection keyed by sqlc query name (e.g. "GetProject").
 	errByQuery map[string]error
 
 	queries    atomic.Int64
@@ -554,7 +549,6 @@ func (s *uiReadsBaseStore) WithScope(ctx context.Context, scope store.Scope, fn 
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	// 1 RTT for pipelined BEGIN + set_config, 1 RTT per sequential query, 1 RTT for COMMIT.
 	s.addRTT(1)
 	err := fn(sqlc.New(&uiReadsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
 	if err != nil {
@@ -574,7 +568,6 @@ func (s *uiReadsBaseStore) WithScopeTx(ctx context.Context, scope store.Scope, f
 		s.withScopeScopes = append(s.withScopeScopes, scope)
 		s.mu.Unlock()
 	}
-	// store.WithScopeTx executes BEGIN (1 RTT) + set_config (1 RTT) + N queries + COMMIT (1 RTT).
 	s.addRTT(2)
 	err := fn(sqlc.New(&uiReadsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
 	if err != nil {
@@ -1166,7 +1159,6 @@ func TestUIReadsBatch_PreviewDelete_ParityAndShortCircuits(t *testing.T) {
 						st, base := mode.make(db)
 						svc := NewInstanceService(st, nil, clocktest.New(time.Now().UTC()), nil, ConnectOptions{})
 
-						// ins_4 is archived (no policy needed), ins_1 is running (needPolicyCount == 1).
 						got, err := svc.PreviewDelete(
 							uiReadsCtx(tenantID, userID, authz.Member, false),
 							[]string{"ins_4", "ins_1"},
@@ -1228,7 +1220,6 @@ func TestUIReadsBatch_PreviewDelete_ParityAndShortCircuits(t *testing.T) {
 				if len(got.Items) != 4 {
 					t.Fatalf("len(Items) = %d, want 4: %+v", len(got.Items), got.Items)
 				}
-				// Exact deduplicated input order: ins_4, ins_3, ins_2, ins_1 (ins_missing & ins_other omitted).
 				wantOrder := []string{"ins_4", "ins_3", "ins_2", "ins_1"}
 				for i, id := range wantOrder {
 					if got.Items[i].InstanceID != id {
@@ -1336,7 +1327,6 @@ func TestUIReadsBatch_ListProviderRequests_ParityAndShortCircuits(t *testing.T) 
 				st, base := mode.make(db)
 				svc := NewProviderPolicyService(st, nil, true, "https://example.com")
 
-				// 1. status validated before pageToken and TenantRead (missing ctx).
 				_, err := svc.ListProviderRequests(context.Background(), ProviderRequestListInput{
 					Status:    "invalid_status",
 					PageToken: "not-a-valid-token",
@@ -1345,7 +1335,6 @@ func TestUIReadsBatch_ListProviderRequests_ParityAndShortCircuits(t *testing.T) 
 					t.Fatalf("expected invalid status first, got %v", err)
 				}
 
-				// 2. pageToken validated before TenantRead (missing ctx).
 				_, err = svc.ListProviderRequests(context.Background(), ProviderRequestListInput{
 					Status:    domain.ProviderRequestStatusPending,
 					PageToken: "not-a-valid-token",
@@ -1354,7 +1343,6 @@ func TestUIReadsBatch_ListProviderRequests_ParityAndShortCircuits(t *testing.T) 
 					t.Fatalf("expected invalid page_token second, got %v", err)
 				}
 
-				// 3. TenantRead validated before DB.
 				_, err = svc.ListProviderRequests(uiReadsCtx(tenantID, memberID, "", false), ProviderRequestListInput{
 					Status: domain.ProviderRequestStatusPending,
 				})
@@ -1738,8 +1726,6 @@ func TestUIReadsBatch_ListBlocks_ParityAndShortCircuits(t *testing.T) {
 	})
 }
 
-// Legacy pre-batch reference implementations used strictly to benchmark Before vs After
-// with identical pre/post-processing under 5ms simulated RTT.
 func legacyGetLLMBudget(ctx context.Context, s *ProjectService, projectID string) (ProjectLLMBudgetView, error) {
 	var out ProjectLLMBudgetView
 	now := time.Now().UTC()
@@ -1892,7 +1878,6 @@ func BenchmarkUIReadsBatch(b *testing.B) {
 		b.ReportMetric(float64(base.withScopeCalls.Load()+base.batchCalls.Load())/float64(b.N), "txs/op")
 	}
 
-	// 1. ProjectService.GetLLMBudget (7 -> 2 RTTs)
 	b.Run("GetLLMBudget/5msRTT", func(b *testing.B) {
 		newDB := func() *uiReadsFakeDB {
 			return &uiReadsFakeDB{
@@ -1945,7 +1930,6 @@ func BenchmarkUIReadsBatch(b *testing.B) {
 		})
 	})
 
-	// 2. InstanceService.PreviewDelete (multi: 8 -> 4 RTTs, force: 6 -> 3 RTTs)
 	b.Run("PreviewDelete_Multi/5msRTT", func(b *testing.B) {
 		ctx := uiReadsCtx(tenantID, userID, authz.Member, false)
 		ids := []string{"ins_4", "ins_3", "ins_2", "ins_1"}
@@ -2016,7 +2000,6 @@ func BenchmarkUIReadsBatch(b *testing.B) {
 		})
 	})
 
-	// 3. ProviderPolicyService.ListProviderRequests (with project+total: 6 -> 2 RTTs, no project+total: 4 -> 1 RTT)
 	b.Run("ListProviderRequests_WithProjectTotal/5msRTT", func(b *testing.B) {
 		ctx := uiReadsCtx(tenantID, userID, authz.Member, false)
 		in := ProviderRequestListInput{
@@ -2096,7 +2079,6 @@ func BenchmarkUIReadsBatch(b *testing.B) {
 		})
 	})
 
-	// 4. EgressService.ListBlocks (admin: 3 -> 1 RTT, non-admin: 4 -> 2 RTTs)
 	b.Run("ListBlocks_Admin/5msRTT", func(b *testing.B) {
 		ctx := uiReadsCtx(tenantID, userID, authz.TenantAdmin, false)
 
