@@ -958,6 +958,41 @@ func (q *Queries) GetCapabilityProbeBucketForUpdate(ctx context.Context, arg Get
 	return i, err
 }
 
+const getInstanceCapabilityOverride = `-- name: GetInstanceCapabilityOverride :one
+SELECT tenant_id, instance_id, capability_type, capability_id, enabled, created_at, updated_at FROM instance_capabilities
+WHERE tenant_id = $1
+  AND instance_id = $2
+  AND capability_type = $3
+  AND capability_id = $4
+`
+
+type GetInstanceCapabilityOverrideParams struct {
+	TenantID       string
+	InstanceID     string
+	CapabilityType string
+	CapabilityID   string
+}
+
+func (q *Queries) GetInstanceCapabilityOverride(ctx context.Context, arg GetInstanceCapabilityOverrideParams) (InstanceCapability, error) {
+	row := q.db.QueryRow(ctx, getInstanceCapabilityOverride,
+		arg.TenantID,
+		arg.InstanceID,
+		arg.CapabilityType,
+		arg.CapabilityID,
+	)
+	var i InstanceCapability
+	err := row.Scan(
+		&i.TenantID,
+		&i.InstanceID,
+		&i.CapabilityType,
+		&i.CapabilityID,
+		&i.Enabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getMcpServer = `-- name: GetMcpServer :one
 SELECT id, tenant_id, scope, project_id, name, description, kind, config, secret_ids, applicable_agents, config_version, status, created_by, created_at, updated_at, scan_status, scan_report, project_ref_id FROM mcp_servers WHERE tenant_id = $1 AND id = $2
 `
@@ -1485,6 +1520,55 @@ type ListCapabilityAssignmentsParams struct {
 
 func (q *Queries) ListCapabilityAssignments(ctx context.Context, arg ListCapabilityAssignmentsParams) ([]CapabilityAssignment, error) {
 	rows, err := q.db.Query(ctx, listCapabilityAssignments, arg.TenantID, arg.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CapabilityAssignment{}
+	for rows.Next() {
+		var i CapabilityAssignment
+		if err := rows.Scan(
+			&i.TenantID,
+			&i.ProjectID,
+			&i.CapabilityType,
+			&i.CapabilityID,
+			&i.Mode,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.ProjectRefID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCapabilityAssignmentsForCapability = `-- name: ListCapabilityAssignmentsForCapability :many
+SELECT tenant_id, project_id, capability_type, capability_id, mode, created_at, updated_at, project_ref_id FROM capability_assignments
+WHERE tenant_id = $1
+  AND capability_type = $2
+  AND capability_id = $3
+  AND (project_id = '' OR project_id = $4)
+`
+
+type ListCapabilityAssignmentsForCapabilityParams struct {
+	TenantID       string
+	CapabilityType string
+	CapabilityID   string
+	ProjectID      string
+}
+
+func (q *Queries) ListCapabilityAssignmentsForCapability(ctx context.Context, arg ListCapabilityAssignmentsForCapabilityParams) ([]CapabilityAssignment, error) {
+	rows, err := q.db.Query(ctx, listCapabilityAssignmentsForCapability,
+		arg.TenantID,
+		arg.CapabilityType,
+		arg.CapabilityID,
+		arg.ProjectID,
+	)
 	if err != nil {
 		return nil, err
 	}
