@@ -333,7 +333,12 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 				n        = 20
 				interval = 10 * time.Second
 			)
-			authz := &slowStreamMonitorAuthorizer{delay: 2 * time.Second}
+			release := make(chan struct{})
+			var releaseOnce sync.Once
+			unblock := func() { releaseOnce.Do(func() { close(release) }) }
+			defer unblock()
+
+			authz := &slowStreamMonitorAuthorizer{blockUntil: release}
 			m := &streamMonitor{
 				interval:   interval,
 				authorizer: authz,
@@ -359,7 +364,7 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 			for i := range n {
 				unregs[i]()
 			}
-			time.Sleep(2 * time.Second)
+			unblock()
 			synctest.Wait()
 
 			callsAfterUnregister, _ := authz.stats()
