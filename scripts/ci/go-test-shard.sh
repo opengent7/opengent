@@ -31,7 +31,51 @@ svc="github.com/opengent7/opengent/server/internal/service"
 lc="github.com/opengent7/opengent/server/internal/lifecycle"
 
 tmpdir="$(mktemp -d)"
-trap 'rm -rf "$tmpdir"' EXIT
+base_db_url=""
+created_dbs=()
+
+run_pg_admin_sql() {
+  local base_url=$1
+  shift
+  [ "$#" -gt 0 ] || return 0
+  if command -v psql >/dev/null 2>&1; then
+    psql "$base_url" -v ON_ERROR_STOP=1 "$@" >/dev/null
+  elif command -v docker >/dev/null 2>&1; then
+    docker run --rm --network host "${OPENGENT_TEST_PG_IMAGE:-postgres:18-alpine}" \
+      psql "$base_url" -v ON_ERROR_STOP=1 "$@" >/dev/null
+  else
+    echo "go-test-shard.sh: psql or docker is required to manage isolated phase databases when OPENGENT_TEST_DATABASE_URL is set" >&2
+    return 1
+  fi
+}
+
+drop_phase_dbs() {
+  local base_url=$1
+  shift
+  [ "$#" -gt 0 ] || return 0
+  if [ -n "${PG_DROP_DB_CMD:-}" ]; then
+    "$PG_DROP_DB_CMD" "$base_url" "$@"
+    return 0
+  fi
+  if [ -n "${PG_CREATE_DB_CMD:-}" ]; then
+    return 0
+  fi
+  local sql_args=() db
+  for db in "$@"; do
+    sql_args+=(-c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)")
+  done
+  run_pg_admin_sql "$base_url" "${sql_args[@]}"
+}
+
+cleanup_shard() {
+  local exit_rc=$?
+  if [ -n "${base_db_url:-}" ] && [ "${#created_dbs[@]}" -gt 0 ]; then
+    drop_phase_dbs "$base_db_url" "${created_dbs[@]}" || true
+  fi
+  rm -rf "$tmpdir"
+  return "$exit_rc"
+}
+trap cleanup_shard EXIT
 
 # 1) 单次 go list 枚举 -tags=integration 下的全仓包与活跃测试文件，再由 list-go-tests.mjs 零编译提取
 #    重型包的测试函数；任一步失败立即退出（不吞错）。
@@ -218,22 +262,22 @@ create_phase_dbs() {
     "$PG_CREATE_DB_CMD" "$base_url" "$@"
     return 0
   fi
-  local sql_args=() db
+  # Ensure cluster-wide opengent_app role once before launching parallel phases (advisory locks are DB-local).
+  local ensure_role_sql="DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'opengent_app') THEN CREATE ROLE opengent_app NOLOGIN; END IF; END \$\$;"
+  local sql_args=(-c "$ensure_role_sql") db
   for db in "$@"; do
-    sql_args+=(-c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" -c "CREATE DATABASE \"$db\"")
+    sql_args+=(-c "CREATE DATABASE \"$db\"")
   done
-  if command -v psql >/dev/null 2>&1; then
-    psql "$base_url" -v ON_ERROR_STOP=1 "${sql_args[@]}" >/dev/null
-  elif command -v docker >/dev/null 2>&1; then
-    docker run --rm --network host "${OPENGENT_TEST_PG_IMAGE:-postgres:18-alpine}" \
-      psql "$base_url" -v ON_ERROR_STOP=1 "${sql_args[@]}" >/dev/null
-  else
-    echo "go-test-shard.sh: psql or docker is required to create isolated phase databases when OPENGENT_TEST_DATABASE_URL is set" >&2
-    return 1
-  fi
+  run_pg_admin_sql "$base_url" "${sql_args[@]}"
 }
 
 base_db_url="${OPENGENT_TEST_DATABASE_URL:-}"
+db_prefix=""
+if [ -n "$base_db_url" ]; then
+  run_id="$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')"
+  db_prefix="og_s${index}_${run_id}"
+fi
+
 main_pkgs=()
 dedicated_pkgs=()
 dedicated_pkg_dbs=()
@@ -242,23 +286,23 @@ no_ext_pkgs=()
 if [ -n "$base_db_url" ] && [ "${#pkgs[@]}" -gt 0 ]; then
   for p in "${pkgs[@]}"; do
     case "$p" in
-      # pubsub/postgres_integration_test.go executes pg_terminate_backend across all LISTEN sessions server-wide;
-      # keep it on its own isolated container so it never disrupts sibling phases on the shared service.
-      github.com/opengent7/opengent/server/internal/pubsub)
+      # pubsub/postgres_integration_test.go terminates all LISTEN sessions server-wide, and
+      # storetest/storetest_test.go skips TestStartPostgresEphemeralSettings when OPENGENT_TEST_DATABASE_URL is set.
+      github.com/opengent7/opengent/server/internal/pubsub|github.com/opengent7/opengent/server/internal/store/storetest)
         no_ext_pkgs+=("$p")
         ;;
       # Packages that may call storetest.StartPostgres directly get dedicated DBs so concurrent package runs never collide.
       github.com/opengent7/opengent/server/internal/eval)
         dedicated_pkgs+=("$p")
-        dedicated_pkg_dbs+=("og_pkg_eval")
+        dedicated_pkg_dbs+=("${db_prefix}_pkg_eval")
         ;;
       github.com/opengent7/opengent/server/internal/http/handler)
         dedicated_pkgs+=("$p")
-        dedicated_pkg_dbs+=("og_pkg_handler")
+        dedicated_pkg_dbs+=("${db_prefix}_pkg_handler")
         ;;
       github.com/opengent7/opengent/server/internal/modelgateway/replay)
         dedicated_pkgs+=("$p")
-        dedicated_pkg_dbs+=("og_pkg_replay")
+        dedicated_pkg_dbs+=("${db_prefix}_pkg_replay")
         ;;
       *)
         main_pkgs+=("$p")
@@ -278,16 +322,17 @@ fi
 
 dbs_to_create=()
 if [ -n "$base_db_url" ]; then
-  [ "${#main_pkgs[@]}" -gt 0 ] && dbs_to_create+=("og_phase_pkgs")
-  [ "${#svc_tests[@]}" -gt 0 ] && dbs_to_create+=("og_phase_svc")
-  [ "${#lc_tests[@]}" -gt 0 ] && [ "$lc_supports_shared_db" -eq 1 ] && dbs_to_create+=("og_phase_lc")
-  [ "${#tests[@]}" -gt 0 ] && dbs_to_create+=("og_phase_test")
+  [ "${#main_pkgs[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_pkgs")
+  [ "${#svc_tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_svc")
+  [ "${#lc_tests[@]}" -gt 0 ] && [ "$lc_supports_shared_db" -eq 1 ] && dbs_to_create+=("${db_prefix}_lc")
+  [ "${#tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_test")
   if [ "${#dedicated_pkg_dbs[@]}" -gt 0 ]; then
     for d in "${dedicated_pkg_dbs[@]}"; do
       dbs_to_create+=("$d")
     done
   fi
   if [ "${#dbs_to_create[@]}" -gt 0 ]; then
+    created_dbs=("${dbs_to_create[@]}")
     create_phase_dbs "$base_db_url" "${dbs_to_create[@]}"
   fi
 fi
@@ -326,14 +371,16 @@ start_phase() {
 }
 
 run_dedicated_pkgs() {
-  local rc=0 i=0 p d url
+  local rc=0 failure=0 i=0 p d url
   for ((i = 0; i < ${#dedicated_pkgs[@]}; i++)); do
     p="${dedicated_pkgs[$i]}"
     d="${dedicated_pkg_dbs[$i]}"
     url="$(replace_db_url "$base_db_url" "$d")"
-    OPENGENT_TEST_DATABASE_URL="$url" "$GO_BIN" test -tags=integration -timeout 20m -v "$p" || {
-      [ "$rc" -eq 0 ] && rc=$?
-    }
+    failure=0
+    OPENGENT_TEST_DATABASE_URL="$url" "$GO_BIN" test -tags=integration -timeout 20m -v "$p" || failure=$?
+    if [ "$failure" -ne 0 ] && [ "$rc" -eq 0 ]; then
+      rc=$failure
+    fi
   done
   return "$rc"
 }
@@ -344,7 +391,7 @@ run_sdk_go() {
 
 if [ "${#main_pkgs[@]}" -gt 0 ]; then
   if [ -n "$base_db_url" ]; then
-    pkgs_url="$(replace_db_url "$base_db_url" "og_phase_pkgs")"
+    pkgs_url="$(replace_db_url "$base_db_url" "${db_prefix}_pkgs")"
     start_phase "pkgs" env OPENGENT_TEST_DATABASE_URL="$pkgs_url" "$GO_BIN" test -tags=integration "${pkg_parallel_args[@]+"${pkg_parallel_args[@]}"}" -timeout 20m -v "${main_pkgs[@]}"
   else
     start_phase "pkgs" "$GO_BIN" test -tags=integration "${pkg_parallel_args[@]+"${pkg_parallel_args[@]}"}" -timeout 20m -v "${main_pkgs[@]}"
@@ -362,7 +409,7 @@ fi
 if [ "${#svc_tests[@]}" -gt 0 ]; then
   svc_pattern="^($(IFS='|'; echo "${svc_tests[*]}"))\$"
   if [ -n "$base_db_url" ]; then
-    svc_url="$(replace_db_url "$base_db_url" "og_phase_svc")"
+    svc_url="$(replace_db_url "$base_db_url" "${db_prefix}_svc")"
     start_phase "service" env OPENGENT_TEST_DATABASE_URL="$svc_url" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$svc_pattern" ./internal/service
   else
     start_phase "service" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$svc_pattern" ./internal/service
@@ -372,7 +419,7 @@ fi
 if [ "${#lc_tests[@]}" -gt 0 ]; then
   lc_pattern="^($(IFS='|'; echo "${lc_tests[*]}"))\$"
   if [ -n "$base_db_url" ] && [ "$lc_supports_shared_db" -eq 1 ]; then
-    lc_url="$(replace_db_url "$base_db_url" "og_phase_lc")"
+    lc_url="$(replace_db_url "$base_db_url" "${db_prefix}_lc")"
     start_phase "lifecycle" env OPENGENT_TEST_DATABASE_URL="$lc_url" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$lc_pattern" ./internal/lifecycle
   elif [ -n "$base_db_url" ]; then
     start_phase "lifecycle" env -u OPENGENT_TEST_DATABASE_URL "$GO_BIN" test -tags=integration -timeout 20m -v -run "$lc_pattern" ./internal/lifecycle
@@ -384,7 +431,7 @@ fi
 if [ "${#tests[@]}" -gt 0 ]; then
   tst_pattern="^($(IFS='|'; echo "${tests[*]}"))\$"
   if [ -n "$base_db_url" ]; then
-    tst_url="$(replace_db_url "$base_db_url" "og_phase_test")"
+    tst_url="$(replace_db_url "$base_db_url" "${db_prefix}_test")"
     start_phase "server/test" env OPENGENT_TEST_DATABASE_URL="$tst_url" "$GO_BIN" test -tags=integration -timeout 30m -v -run "$tst_pattern" ./test
   else
     start_phase "server/test" "$GO_BIN" test -tags=integration -timeout 30m -v -run "$tst_pattern" ./test

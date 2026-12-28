@@ -32,7 +32,7 @@ jobs:
       t3: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.t3 == 'true' }}
       t3-check: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.t3-check == 'true' }}
       scripts: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.scripts == 'true' }}
-      e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.e2e == 'true' }}
+      e2e: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.e2e == 'true' || steps.filter.outputs.e2e-fixtures == 'true' }}
       factory: ${{ (github.event_name != 'pull_request' && github.event_name != 'push') || steps.filter.outputs.factory == 'true' }}
     steps:
       - uses: actions/checkout@v7
@@ -77,6 +77,8 @@ jobs:
               - "scripts/e2e-m1a.sh"
               - "scripts/build-image-binaries.sh"
               - "scripts/precompress-static.mjs"
+            e2e-fixtures:
+              - "server/test/testdata/faket3/**"
 
   # 文档的相对链接、运行时文档"关联代码"中的路径与文档索引（scripts/check-doc-links.mjs，与 make lint 相同）。代码移动或删除也会
   # 让关联路径失效，所以每个拉取请求都运行；只用 Node 内置模块，不安装依赖。t3code 子模块未检出，其中的路径跳过。
@@ -296,7 +298,7 @@ jobs:
           - 5432:5432
         options: >-
           --tmpfs /var/lib/postgresql/data:rw,size=2g
-          --health-cmd="pg_isready -U opengent -d opengent"
+          --health-cmd="pg_isready -h 127.0.0.1 -p 5432 -U opengent -d opengent"
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
@@ -699,7 +701,11 @@ jobs:
           fi
           build_status=0
           for pid in "${build_pids[@]}"; do
-            wait "$pid" || build_status=$?
+            pid_rc=0
+            wait "$pid" || pid_rc=$?
+            if [ "$pid_rc" -ne 0 ] && [ "$build_status" -eq 0 ]; then
+              build_status=$pid_rc
+            fi
           done
           [ "$build_status" -eq 0 ] || exit "$build_status"
           rm -rf .build/images/admin-web

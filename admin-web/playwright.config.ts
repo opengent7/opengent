@@ -9,7 +9,7 @@ export default defineConfig({
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   // external: GitHub Actions runners provide 2-4 vCPUs, so Playwright's default half-CPU worker count under-utilizes consolidated CI shards.
-  workers: process.env.CI ? Math.max(2, os.cpus().length) : undefined,
+  workers: process.env.CI ? Math.min(4, os.availableParallelism()) : undefined,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: `http://localhost:${port}/admin/`,

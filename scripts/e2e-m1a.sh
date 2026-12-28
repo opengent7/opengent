@@ -422,9 +422,13 @@ if [ "${E2E_M2:-}" = 1 ] || [ "${E2E_OBJECTSTORE:-}" = 1 ]; then
 fi
 
 wait_all_pids() {
-  local rc=0 pid
+  local rc=0 failure=0 pid
   for pid in "$@"; do
-    wait "$pid" || { [ "$rc" -eq 0 ] && rc=$?; }
+    failure=0
+    wait "$pid" || failure=$?
+    if [ "$failure" -ne 0 ] && [ "$rc" -eq 0 ]; then
+      rc=$failure
+    fi
   done
   return "$rc"
 }

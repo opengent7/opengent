@@ -181,15 +181,46 @@ func verifyTenantView(e *m1bEnv) error {
 	return nil
 }
 
-func (e *m1bEnv) resolvesToProxy(domain string) bool {
-	out, err := osexec.Command("docker", "exec", "og-"+e.instanceID, "nslookup", domain).CombinedOutput() //nolint:gosec // 测试工具
-	return err == nil && strings.Contains(string(out), e.proxy)
+func (e *m1bEnv) resolvesToProxy(domain string) (bool, error) {
+	outBytes, err := osexec.Command("docker", "exec", "og-"+e.instanceID, "nslookup", domain).CombinedOutput() //nolint:gosec // 测试工具
+	out := string(outBytes)
+	if err == nil {
+		return strings.Contains(out, e.proxy), nil
+	}
+	var exitErr *osexec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || !isDNSNegativeOutput(out) {
+		return false, fmt.Errorf("docker exec nslookup %s failed (%w): %s", domain, err, truncate(strings.TrimSpace(out), 200))
+	}
+	return false, nil
+}
+
+func isDNSNegativeOutput(out string) bool {
+	for _, marker := range []string{"can't find", "NXDOMAIN", "REFUSED", "SERVFAIL", "Non-existent"} {
+		if strings.Contains(out, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func verifyDirectBlocked(exec func(args ...string) (string, error), target, timeout string) error {
+	out, err := exec("wget", "-T", timeout, "-O", "/dev/null", target)
+	if err == nil {
+		return fmt.Errorf("direct access to %s must be blocked", target)
+	}
+	var exitErr *osexec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || !strings.Contains(out, "wget:") {
+		return fmt.Errorf("direct egress probe for %s failed to execute wget cleanly (%w): %s", target, err, truncate(strings.TrimSpace(out), 200))
+	}
+	return nil
 }
 
 func verifyEgressRules(e *m1bEnv) error {
 	step("egress: a tenant rule takes effect within 60 seconds and is withdrawn on delete")
 	domain := "rule-" + randHex(3) + ".e2e.example.net"
-	if e.resolvesToProxy(domain) {
+	if ok, err := e.resolvesToProxy(domain); err != nil {
+		return err
+	} else if ok {
 		return fmt.Errorf("%s resolves before any rule allows it", domain)
 	}
 	r := e.c.call(http.MethodPost, "/egress-rules", map[string]any{"domain": domain, "action": "allow", "description": "e2e"}, as(e.admin, e.s.Tenant))
@@ -198,14 +229,26 @@ func verifyEgressRules(e *m1bEnv) error {
 	}
 	rule := r.str("id")
 	start := time.Now()
-	if err := wait("tenant rule applied", 60*time.Second, func() (bool, string) { return e.resolvesToProxy(domain), "not resolvable yet" }); err != nil {
+	if err := wait("tenant rule applied", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(domain)
+		if err != nil {
+			return false, err.Error()
+		}
+		return ok, "not resolvable yet"
+	}); err != nil {
 		return err
 	}
 	step("  ok: %s resolves to the proxy after %s", domain, time.Since(start).Round(time.Second))
 	if err := expect("delete tenant rule", e.c.call(http.MethodDelete, "/egress-rules/"+rule, nil, as(e.admin, e.s.Tenant)), http.StatusNoContent, ""); err != nil {
 		return err
 	}
-	if err := wait("tenant rule withdrawn", 60*time.Second, func() (bool, string) { return !e.resolvesToProxy(domain), "still resolvable" }); err != nil {
+	if err := wait("tenant rule withdrawn", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(domain)
+		if err != nil {
+			return false, err.Error()
+		}
+		return !ok, "still resolvable"
+	}); err != nil {
 		return err
 	}
 	step("  ok: the deleted rule is withdrawn")
@@ -219,7 +262,7 @@ func verifyEgressRules(e *m1bEnv) error {
 	return nil
 }
 
-func verifyEgressRequest(e *m1bEnv) error {
+func verifyEgressRequest(e *m1bEnv) (retErr error) {
 	step("egress: a project admin's request is not effective until approved")
 	domain := "request-" + randHex(3) + ".e2e.example.net"
 	if err := expect("project admin adds a rule outside the tenant allowlist",
@@ -246,13 +289,23 @@ func verifyEgressRequest(e *m1bEnv) error {
 	canaryDeleted := false
 	defer func() {
 		if !canaryDeleted {
-			_ = e.c.call(http.MethodDelete, "/egress-rules/"+canaryID, nil, as(e.admin, e.s.Tenant))
+			if derr := expect("delete sync-barrier rule", e.c.call(http.MethodDelete, "/egress-rules/"+canaryID, nil, as(e.admin, e.s.Tenant)), http.StatusNoContent, ""); derr != nil {
+				retErr = errors.Join(retErr, derr)
+			}
 		}
 	}()
-	if err := wait("sync-barrier rule applied", 60*time.Second, func() (bool, string) { return e.resolvesToProxy(canary), "not resolvable yet" }); err != nil {
+	if err := wait("sync-barrier rule applied", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(canary)
+		if err != nil {
+			return false, err.Error()
+		}
+		return ok, "not resolvable yet"
+	}); err != nil {
 		return err
 	}
-	if e.resolvesToProxy(domain) {
+	if ok, err := e.resolvesToProxy(domain); err != nil {
+		return err
+	} else if ok {
 		return fmt.Errorf("%s is allowed before the request was approved", domain)
 	}
 	step("  ok: the pending request is not in effect after a completed egress sync")
@@ -264,14 +317,29 @@ func verifyEgressRequest(e *m1bEnv) error {
 		return err
 	}
 	start := time.Now()
-	if err := wait("approved rule applied", 60*time.Second, func() (bool, string) { return e.resolvesToProxy(domain), "not resolvable yet" }); err != nil {
+	if err := wait("approved rule applied", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(domain)
+		if err != nil {
+			return false, err.Error()
+		}
+		return ok, "not resolvable yet"
+	}); err != nil {
 		return err
 	}
 	if err := expect("delete sync-barrier rule", e.c.call(http.MethodDelete, "/egress-rules/"+canaryID, nil, as(e.admin, e.s.Tenant)), http.StatusNoContent, ""); err != nil {
 		return err
 	}
 	canaryDeleted = true
-	step("  ok: approved; %s resolves to the proxy after %s", domain, time.Since(start).Round(time.Second))
+	if err := wait("sync-barrier rule withdrawn", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(canary)
+		if err != nil {
+			return false, err.Error()
+		}
+		return !ok, "still resolvable"
+	}); err != nil {
+		return err
+	}
+	step("  ok: approved; %s resolves to the proxy after %s (sync-barrier rule withdrawn)", domain, time.Since(start).Round(time.Second))
 	return nil
 }
 

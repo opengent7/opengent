@@ -1019,9 +1019,7 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 	var wg sync.WaitGroup
 	for i, target := range directTargets {
 		wg.Go(func() {
-			if _, err := exec("wget", "-q", "-T", "3", "-O", "/dev/null", target); err == nil {
-				directErrs[i] = fmt.Errorf("direct access to %s must be blocked", target)
-			}
+			directErrs[i] = verifyDirectBlocked(exec, target, "5")
 		})
 	}
 	wg.Wait()
@@ -1032,8 +1030,8 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		step("  ok: %s is unreachable", target)
 	}
 	probeAt := time.Now().UTC().Add(-time.Second)
-	if _, err := exec("wget", "-q", "-T", "2", "-O", "/dev/null", "https://1.1.1.1"); err == nil {
-		return errors.New("direct access to 1.1.1.1:443 must be blocked")
+	if err := verifyDirectBlocked(exec, "https://1.1.1.1", "2"); err != nil {
+		return err
 	}
 	if err := wait("direct-address block record", 90*time.Second, func() (bool, string) {
 		path := "/egress-blocks?instance_id=" + instanceID + "&host=1.1.1.1" +
