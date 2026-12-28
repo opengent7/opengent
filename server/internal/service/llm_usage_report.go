@@ -238,6 +238,93 @@ func (s *LLMUsageService) MyUsage(ctx context.Context, in LLMUsageReportInput, n
 	return s.report(ctx, in, now, true)
 }
 
+func llmUsageGroupNeedsLabels(groupBy string) bool {
+	switch groupBy {
+	case LLMGroupMember, LLMGroupProject, LLMGroupProvider, LLMGroupRouteGroup:
+		return true
+	default:
+		return false
+	}
+}
+
+func (s *LLMUsageService) resolveReportView(
+	ctx context.Context, readScope store.Scope, tenantID, projectID string, p authz.Principal, self bool,
+) (llmView, error) {
+	switch {
+	case self:
+		if err := authz.CanTenant(p, authz.TenantRead); err != nil {
+			return llmView{}, err
+		}
+		if projectID == "" {
+			return llmView{userID: p.UserID, cost: true}, nil
+		}
+	case authz.CanTenant(p, authz.ModelUsageRead) == nil:
+		if projectID == "" {
+			return llmView{cost: true}, nil
+		}
+		var v llmView
+		err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var err error
+			v, err = llmUsageView(ctx, q, tenantID, projectID, p, false)
+			return err
+		})
+		return v, err
+	case projectID == "":
+		var v llmView
+		err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var err error
+			v, err = llmUsageView(ctx, q, tenantID, "", p, false)
+			return err
+		})
+		return v, err
+	}
+	var v llmView
+	err := s.store.WithScope(ctx, readScope, func(q *sqlc.Queries) error {
+		var err error
+		v, err = llmUsageView(ctx, q, tenantID, projectID, p, self)
+		return err
+	})
+	return v, err
+}
+
+func buildLLMUsageHourly(hrows []sqlc.LLMUsageReportRow, win reportWindow, now time.Time, costVisible bool) ([]LLMUsageHourRow, error) {
+	hByKey := map[string]*LLMUsageHourRow{}
+	hCosts := map[string]*costAcc{}
+	for _, r := range hrows {
+		t, err := time.Parse(time.RFC3339, r.Key)
+		if err != nil {
+			continue
+		}
+		row, ok := hByKey[r.Key]
+		if !ok {
+			row = &LLMUsageHourRow{Hour: t.UTC()}
+			hByKey[r.Key], hCosts[r.Key] = row, &costAcc{}
+		}
+		row.Metrics.add(r)
+		if err := hCosts[r.Key].add(r); err != nil {
+			return nil, err
+		}
+	}
+	sinceH, untilH := alignedUTCHourBounds(win.Since, win.Until, now)
+	hourly := make([]LLMUsageHourRow, 0, max(int(untilH.Sub(sinceH)/time.Hour), 0))
+	for h := sinceH; h.Before(untilH); h = h.Add(time.Hour) {
+		k := h.Format(time.RFC3339)
+		if row, ok := hByKey[k]; ok {
+			if costVisible {
+				row.Cost = hCosts[k].costs()
+			}
+			hourly = append(hourly, *row)
+		} else {
+			empty := LLMUsageHourRow{Hour: h}
+			if costVisible {
+				empty.Cost = (&costAcc{}).costs()
+			}
+			hourly = append(hourly, empty)
+		}
+	}
+	return hourly, nil
+}
+
 func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, now time.Time, self bool) (*LLMUsageReport, error) {
 	if !slices.Contains(llmUsageGroups, in.GroupBy) {
 		return nil, invalidArgument("group_by", errors.New("group_by must be member, project, provider, model, route_group or day"))
@@ -259,24 +346,36 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 	if err != nil {
 		return nil, err
 	}
-	out := &LLMUsageReport{GroupBy: in.GroupBy, From: win.From, To: win.To, TZ: win.Loc.String()}
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		v, err := llmUsageView(ctx, q, sc.TenantID, in.ProjectID, p, self)
-		if err != nil {
-			return err
-		}
-		out.CostVisible = v.cost
-		rows, err := q.LLMUsageReport(ctx, sqlc.LLMUsageReportParams{
-			GroupBy: in.GroupBy, Tz: win.Loc.String(), TenantID: sc.TenantID, Since: ts(win.Since), Until: ts(win.Until),
-			ProjectID: optText(in.ProjectID), ProjectIds: v.projects, UserID: optText(v.userID),
-		})
-		if err != nil {
-			return err
-		}
-		byKey := map[string]*LLMUsageReportRow{}
-		costs := map[string]*costAcc{}
-		var keys []string
-		var total costAcc
+	readScope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true}
+	v, err := s.resolveReportView(ctx, readScope, sc.TenantID, in.ProjectID, p, self)
+	if err != nil {
+		return nil, fmt.Errorf("llm usage report: %w", err)
+	}
+
+	out := &LLMUsageReport{GroupBy: in.GroupBy, From: win.From, To: win.To, TZ: win.Loc.String(), CostVisible: v.cost}
+	mainParams := sqlc.LLMUsageReportParams{
+		GroupBy: in.GroupBy, Tz: win.Loc.String(), TenantID: sc.TenantID, Since: ts(win.Since), Until: ts(win.Until),
+		ProjectID: optText(in.ProjectID), ProjectIds: v.projects, UserID: optText(v.userID),
+	}
+	hourlyParams := sqlc.LLMUsageReportParams{
+		GroupBy: LLMGroupHour, Tz: win.Loc.String(), TenantID: sc.TenantID, Since: ts(win.Since), Until: ts(win.Until),
+		ProjectID: optText(in.ProjectID), ProjectIds: v.projects, UserID: optText(v.userID),
+	}
+
+	var (
+		byKey  map[string]*LLMUsageReportRow
+		costs  map[string]*costAcc
+		keys   []string
+		total  costAcc
+		labels map[string]string
+		hrows  []sqlc.LLMUsageReportRow
+	)
+	decodeMain := func(rows []sqlc.LLMUsageReportRow) error {
+		byKey = make(map[string]*LLMUsageReportRow, len(rows))
+		costs = make(map[string]*costAcc, len(rows))
+		keys = nil
+		total = costAcc{}
+		out.Totals = LLMUsageMetrics{}
 		for _, r := range rows {
 			row, ok := byKey[r.Key]
 			if !ok {
@@ -308,71 +407,84 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 				}
 			}
 		}
-		labels, err := llmUsageLabels(ctx, q, sc.TenantID, in.GroupBy, keys)
+		return nil
+	}
+
+	needLabels := llmUsageGroupNeedsLabels(in.GroupBy)
+	wantHourly := in.Granularity == LLMGranularityHour
+
+	if wantHourly && !needLabels {
+		aggScope := readScope
+		aggScope.RepeatableRead = true
+		err = withScopeReadBatch(ctx, s.store, aggScope,
+			func(q *sqlc.Queries) error {
+				rows, err := q.LLMUsageReport(ctx, mainParams)
+				if err != nil {
+					return err
+				}
+				return decodeMain(rows)
+			},
+			func(q *sqlc.Queries) error {
+				var err error
+				hrows, err = q.LLMUsageReport(ctx, hourlyParams)
+				return err
+			},
+		)
 		if err != nil {
-			return err
+			return nil, fmt.Errorf("llm usage report: %w", err)
 		}
-		for _, k := range keys {
-			row := byKey[k]
-			if l, ok := labels[k]; ok && l != "" {
-				row.Label = l
-			}
-			if v.cost {
-				row.Cost = costs[k].costs()
-			}
-			out.Items = append(out.Items, *row)
-		}
-		if v.cost {
-			out.TotalCost = total.costs()
-		}
-		if in.Granularity == LLMGranularityHour {
-			hrows, err := q.LLMUsageReport(ctx, sqlc.LLMUsageReportParams{
-				GroupBy: LLMGroupHour, Tz: win.Loc.String(), TenantID: sc.TenantID, Since: ts(win.Since), Until: ts(win.Until),
-				ProjectID: optText(in.ProjectID), ProjectIds: v.projects, UserID: optText(v.userID),
-			})
+	} else {
+		if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			rows, err := q.LLMUsageReport(ctx, mainParams)
 			if err != nil {
 				return err
 			}
-			hByKey := map[string]*LLMUsageHourRow{}
-			hCosts := map[string]*costAcc{}
-			for _, r := range hrows {
-				t, err := time.Parse(time.RFC3339, r.Key)
-				if err != nil {
-					continue
-				}
-				row, ok := hByKey[r.Key]
-				if !ok {
-					row = &LLMUsageHourRow{Hour: t.UTC()}
-					hByKey[r.Key], hCosts[r.Key] = row, &costAcc{}
-				}
-				row.Metrics.add(r)
-				if err := hCosts[r.Key].add(r); err != nil {
-					return err
-				}
-			}
-			sinceH, untilH := alignedUTCHourBounds(win.Since, win.Until, now)
-			hourly := make([]LLMUsageHourRow, 0, max(int(untilH.Sub(sinceH)/time.Hour), 0))
-			for h := sinceH; h.Before(untilH); h = h.Add(time.Hour) {
-				k := h.Format(time.RFC3339)
-				if row, ok := hByKey[k]; ok {
-					if v.cost {
-						row.Cost = hCosts[k].costs()
-					}
-					hourly = append(hourly, *row)
-				} else {
-					empty := LLMUsageHourRow{Hour: h}
-					if v.cost {
-						empty.Cost = (&costAcc{}).costs()
-					}
-					hourly = append(hourly, empty)
-				}
-			}
-			out.Hourly = hourly
+			return decodeMain(rows)
+		}); err != nil {
+			return nil, fmt.Errorf("llm usage report: %w", err)
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, fmt.Errorf("llm usage report: %w", err)
+
+		var stage2Steps []func(q *sqlc.Queries) error
+		if needLabels && len(keys) > 0 {
+			stage2Steps = append(stage2Steps, func(q *sqlc.Queries) error {
+				var err error
+				labels, err = llmUsageLabels(ctx, q, sc.TenantID, in.GroupBy, keys)
+				return err
+			})
+		}
+		if wantHourly {
+			stage2Steps = append(stage2Steps, func(q *sqlc.Queries) error {
+				var err error
+				hrows, err = q.LLMUsageReport(ctx, hourlyParams)
+				return err
+			})
+		}
+		if len(stage2Steps) > 0 {
+			if err := withScopeReadBatch(ctx, s.store, readScope, stage2Steps...); err != nil {
+				return nil, fmt.Errorf("llm usage report: %w", err)
+			}
+		}
+	}
+
+	for _, k := range keys {
+		row := byKey[k]
+		if l, ok := labels[k]; ok && l != "" {
+			row.Label = l
+		}
+		if v.cost {
+			row.Cost = costs[k].costs()
+		}
+		out.Items = append(out.Items, *row)
+	}
+	if v.cost {
+		out.TotalCost = total.costs()
+	}
+	if wantHourly {
+		hourly, err := buildLLMUsageHourly(hrows, win, now, v.cost)
+		if err != nil {
+			return nil, fmt.Errorf("llm usage report: %w", err)
+		}
+		out.Hourly = hourly
 	}
 	sort.SliceStable(out.Items, func(i, j int) bool {
 		a, b := out.Items[i], out.Items[j]
