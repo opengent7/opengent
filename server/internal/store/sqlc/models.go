@@ -905,6 +905,7 @@ type InstanceTargetMigration struct {
 	CreatedAt                       pgtype.Timestamptz
 	UpdatedAt                       pgtype.Timestamptz
 	CompletedAt                     pgtype.Timestamptz
+	VerifyDeadlineAt                pgtype.Timestamptz
 }
 
 type InstanceTunnelRenewal struct {

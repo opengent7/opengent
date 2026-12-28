@@ -223,6 +223,10 @@ INSERT INTO sandbox_creation_intents (
     $22, $23, $24, $25, $26
 ) RETURNING *;
 
+-- name: GetSandboxCreationIntentOperationID :one
+SELECT operation_id FROM sandbox_creation_intents
+WHERE tenant_id = $1 AND id = $2;
+
 -- name: LockSandboxCreationIntentsForInstance :many
 SELECT * FROM sandbox_creation_intents
 WHERE tenant_id = $1 AND instance_id = $2 AND finished_at IS NULL

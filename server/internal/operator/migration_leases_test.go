@@ -30,17 +30,23 @@ func (s *opCaptureSender) Send(_ context.Context, msg *tunnelv1.AgentMessage) er
 
 type fakeOpSealer struct {
 	identityMismatch bool
+	acquireCalls     int
+	verifyCalls      int
+	releaseCalls     int
 }
 
 func (f *fakeOpSealer) AcquireSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error) {
+	f.acquireCalls++
 	return SourceVolumeSealReport{VolumeTreeDigest: "sha256:k8s", ReadOnlySealed: true, SealedCRUID: "cr-uid-1"}, nil
 }
 
 func (f *fakeOpSealer) VerifyDigest(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error) {
+	f.verifyCalls++
 	return SourceVolumeSealReport{IdentityMismatch: f.identityMismatch, ErrorMessage: "CR UID changed"}, nil
 }
 
 func (f *fakeOpSealer) ReleaseSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) error {
+	f.releaseCalls++
 	return nil
 }
 
@@ -219,6 +225,57 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 		}
 		if _, ok := s.Get("ins_fail", "nml_fail"); ok {
 			t.Fatal("failed WAL Save must not mutate in-memory leases")
+		}
+	})
+
+	t.Run("revoked_fence_blocks_seal_actions_after_restart", func(t *testing.T) {
+		dir := t.TempDir()
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		a1 := &Agent{logger: logger}
+		if err := a1.SetMigrationLeaseStore(ctx, NewFileMigrationLeaseWALStore(dir)); err != nil {
+			t.Fatal(err)
+		}
+		a1.SetSender(&opCaptureSender{})
+		a1.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:          "rev-7",
+					InstanceId:         "ins_rev",
+					MigrationId:        "mig_rev",
+					MigrationLeaseId:   "nml_rev",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  7,
+					Revoke:             true,
+				},
+			},
+		})
+
+		a2 := &Agent{logger: logger}
+		if err := a2.SetMigrationLeaseStore(ctx, NewFileMigrationLeaseWALStore(dir)); err != nil {
+			t.Fatal(err)
+		}
+		sender := &opCaptureSender{}
+		sealer := &fakeOpSealer{}
+		a2.SetSender(sender)
+		a2.SetMigrationHandlers(nil, sealer)
+		a2.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        "opr_rev.1",
+					InstanceId:         "ins_rev",
+					MigrationId:        "mig_rev",
+					MigrationLeaseId:   "nml_rev",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  7,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE,
+				},
+			},
+		})
+		if len(sender.msgs) != 1 || sender.msgs[0].GetResult().GetOk() || sender.msgs[0].GetResult().GetErrorCode() != "STALE_MIGRATION_FENCE_SEQ" {
+			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ rejection after restart, got %+v", sender.msgs)
+		}
+		if sealer.releaseCalls != 0 || sealer.acquireCalls != 0 || sealer.verifyCalls != 0 {
+			t.Fatalf("revoked fence must never invoke sealer, got acquire=%d verify=%d release=%d", sealer.acquireCalls, sealer.verifyCalls, sealer.releaseCalls)
 		}
 	})
 }

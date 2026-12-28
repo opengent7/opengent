@@ -23,7 +23,11 @@ import (
 
 type fakeMigrationDriver struct {
 	captureSnapID        string
+	captureCleanInvalid  bool
 	destPlacementID      string
+	destNodeID           string
+	destNodeLeaseID      string
+	verifyDeadline       *time.Time
 	sourceModifiedPost   bool
 	failActivate         bool
 	parkWatermark        domain.CleanBootWatermark
@@ -32,11 +36,15 @@ type fakeMigrationDriver struct {
 }
 
 func (f *fakeMigrationDriver) FreezeAndCaptureSource(_ context.Context, _ sqlc.InstanceTargetMigration) (MigrationCaptureResult, error) {
-	return MigrationCaptureResult{SnapshotID: f.captureSnapID, CleanProofValid: true}, nil
+	return MigrationCaptureResult{SnapshotID: f.captureSnapID, CleanProofValid: !f.captureCleanInvalid}, nil
 }
 
 func (f *fakeMigrationDriver) ProvisionCandidate(_ context.Context, _ sqlc.InstanceTargetMigration) (MigrationCandidateProvisionResult, error) {
-	return MigrationCandidateProvisionResult{DestinationPlacementID: f.destPlacementID}, nil
+	return MigrationCandidateProvisionResult{
+		DestinationPlacementID: f.destPlacementID,
+		DestinationNodeID:      f.destNodeID,
+		DestinationNodeLeaseID: f.destNodeLeaseID,
+	}, nil
 }
 
 func (f *fakeMigrationDriver) RestoreCandidate(_ context.Context, _ sqlc.InstanceTargetMigration) error {
@@ -44,10 +52,14 @@ func (f *fakeMigrationDriver) RestoreCandidate(_ context.Context, _ sqlc.Instanc
 }
 
 func (f *fakeMigrationDriver) VerifyCandidateAndSourceSeal(_ context.Context, _ sqlc.InstanceTargetMigration) (MigrationVerifyResult, error) {
+	deadline := time.Now().UTC().Add(30 * time.Second)
+	if f.verifyDeadline != nil {
+		deadline = *f.verifyDeadline
+	}
 	return MigrationVerifyResult{
 		SourceSealDigest:       "sha256:seal-ok",
 		SourceModifiedPostSeal: f.sourceModifiedPost,
-		VerifyDeadline:         time.Now().UTC().Add(30 * time.Second),
+		VerifyDeadline:         deadline,
 	}, nil
 }
 
@@ -128,8 +140,8 @@ func seedMigrationFixture(t *testing.T, db *store.Store, activationMode domain.M
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, data_generation, last_allocated_data_generation, active_migration_id)
-			VALUES ($1, $2, $3, $4, 'inst', 'rebuilding', 'running', $5, 'small', 2000, 4000000000, 10000000000, $6, 'example.com/rt:mig', 1, 1, $7)`,
+			INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, data_generation, last_allocated_data_generation, active_migration_id, tunnel_cert_serial, tunnel_cert_v1_serial)
+			VALUES ($1, $2, $3, $4, 'inst', 'rebuilding', 'running', $5, 'small', 2000, 4000000000, 10000000000, $6, 'example.com/rt:mig', 1, 1, $7, 'old-src-serial', 'old-src-serial')`,
 			f.instID, f.tenantID, f.projID, f.userID, f.srcTgtID, rtID, f.migID); err != nil {
 			return err
 		}
@@ -275,7 +287,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		var tokExpires time.Time
-		var srcRole, dstRole string
+		var srcRole, dstRole, certSerial, certV1Serial string
 		err = db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			if err := tx.QueryRow(ctx, `SELECT expires_at FROM instance_tunnel_tokens WHERE id = $1`, f.tokID).Scan(&tokExpires); err != nil {
 				return err
@@ -283,10 +295,16 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 			if err := tx.QueryRow(ctx, `SELECT role FROM sandbox_instance_placements WHERE id = $1`, f.srcPlmID).Scan(&srcRole); err != nil {
 				return err
 			}
+			if err := tx.QueryRow(ctx, `SELECT tunnel_cert_serial, tunnel_cert_v1_serial FROM agent_instances WHERE id = $1`, f.instID).Scan(&certSerial, &certV1Serial); err != nil {
+				return err
+			}
 			return tx.QueryRow(ctx, `SELECT role FROM sandbox_instance_placements WHERE id = $1`, f.dstPlmID).Scan(&dstRole)
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if certSerial != "" || certV1Serial != "" {
+			t.Fatalf("stale source cert serial must be cleared at cutover, got serial=%q v1=%q", certSerial, certV1Serial)
 		}
 		if tokExpires.After(time.Unix(1, 0).UTC()) {
 			t.Fatalf("stale source token expires_at = %v, want <= 1970-01-01", tokExpires)
@@ -398,53 +416,197 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("cutover rejects unverified provisioning candidate node lease and mismatched seal digest", func(t *testing.T) {
-		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, true)
+	t.Run("node_to_node_migration_with_verified_candidate_and_source_seal_succeeds", func(t *testing.T) {
+		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		srcNodeID := ids.New(ids.Node)
 		dstNodeID := ids.New(ids.Node)
+		srcLeaseID := ids.New(ids.NodeMigrationLease)
 		candLeaseID := ids.New(ids.NodeMigrationLease)
 		err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET finished_at = now(), role = 'retired_terminal' WHERE id = $1`, f.dstPlmID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET finished_at = now(), role = 'retired_terminal' WHERE id IN ($1, $2)`, f.srcPlmID, f.dstPlmID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'n-dst')`, dstNodeID, f.tenantID, f.dstTgtID); err != nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'n-src'), ($4, $2, $5, 'n-dst')`,
+				srcNodeID, f.tenantID, f.srcTgtID, dstNodeID, f.dstTgtID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET source_node_id = $2 WHERE id = $1`, f.migID, srcNodeID); err != nil {
+				return err
+			}
+			if _, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+				ID: srcLeaseID, TenantID: f.tenantID, OriginalProjectID: f.projID, ProjectID: pgtype.Text{String: f.projID, Valid: true},
+				InstanceID: f.instID, MigrationID: f.migID, TargetID: f.srcTgtID, NodeID: srcNodeID,
+				Role: "SOURCE_CUTOVER_SEAL_VERIFY", State: "sealed_with_digest", FenceSeq: 1,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE node_migration_leases SET expected_volume_digest = 'sha256:seal-ok' WHERE id = $1`, srcLeaseID); err != nil {
 				return err
 			}
 			_, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
-				ID:                candLeaseID,
-				TenantID:          f.tenantID,
-				OriginalProjectID: f.projID,
-				ProjectID:         pgtype.Text{String: f.projID, Valid: true},
-				InstanceID:        f.instID,
-				MigrationID:       f.migID,
-				TargetID:          f.dstTgtID,
-				NodeID:            dstNodeID,
-				Role:              "CANDIDATE_RESTORE_ONLY",
-				State:             "provisioning",
-				FenceSeq:          1,
+				ID: candLeaseID, TenantID: f.tenantID, OriginalProjectID: f.projID, ProjectID: pgtype.Text{String: f.projID, Valid: true},
+				InstanceID: f.instID, MigrationID: f.migID, TargetID: f.dstTgtID, NodeID: dstNodeID,
+				Role: "CANDIDATE_RESTORE_ONLY", State: "active_restore", FenceSeq: 1,
 			})
 			return err
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		drv := &fakeMigrationDriver{captureSnapID: f.snapID}
+		drv := &fakeMigrationDriver{captureSnapID: f.snapID, destNodeID: dstNodeID, destNodeLeaseID: candLeaseID}
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
 		c.SetMigrationDriver(drv)
 		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
-			t.Fatalf("DriveTargetMigration unverified lease: %v", err)
+			t.Fatalf("DriveTargetMigration node-to-node: %v", err)
 		}
-		err = db.WithScope(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
-			mig, err := q.GetInstanceTargetMigration(ctx, sqlc.GetInstanceTargetMigrationParams{TenantID: f.tenantID, ID: f.migID})
-			if err != nil {
+		var phase, candRole, srcRole string
+		err = db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if err := tx.QueryRow(ctx, `SELECT phase FROM instance_target_migrations WHERE id = $1`, f.migID).Scan(&phase); err != nil {
 				return err
 			}
-			if mig.Phase != string(domain.MigrationPhaseFailed) {
-				t.Fatalf("unverified candidate lease phase=%q, want failed", mig.Phase)
+			if err := tx.QueryRow(ctx, `SELECT role FROM node_migration_leases WHERE id = $1`, candLeaseID).Scan(&candRole); err != nil {
+				return err
 			}
-			return nil
+			return tx.QueryRow(ctx, `SELECT role FROM node_migration_leases WHERE id = $1`, srcLeaseID).Scan(&srcRole)
 		})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if phase != string(domain.MigrationPhaseSucceeded) || candRole != "CANDIDATE_ACTIVATE" || srcRole != "RETIRED_SOURCE_CLEANUP" {
+			t.Fatalf("node-to-node cutover mismatch: phase=%q candRole=%q srcRole=%q", phase, candRole, srcRole)
+		}
+	})
+
+	t.Run("cutover_rejects_provisioning_candidate_node_lease_independently", func(t *testing.T) {
+		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		dstNodeID := ids.New(ids.Node)
+		candLeaseID := ids.New(ids.NodeMigrationLease)
+		err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET finished_at = now(), role = 'retired_terminal' WHERE id = $1`, f.dstPlmID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'n-dst2')`, dstNodeID, f.tenantID, f.dstTgtID); err != nil {
+				return err
+			}
+			_, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+				ID: candLeaseID, TenantID: f.tenantID, OriginalProjectID: f.projID, ProjectID: pgtype.Text{String: f.projID, Valid: true},
+				InstanceID: f.instID, MigrationID: f.migID, TargetID: f.dstTgtID, NodeID: dstNodeID,
+				Role: "CANDIDATE_RESTORE_ONLY", State: "provisioning", FenceSeq: 1,
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f.snapID, destNodeID: dstNodeID, destNodeLeaseID: candLeaseID})
+		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
+			t.Fatalf("DriveTargetMigration: %v", err)
+		}
+		var phase, errCode string
+		err = db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT phase, last_error_code FROM instance_target_migrations WHERE id = $1`, f.migID).Scan(&phase, &errCode)
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if phase != string(domain.MigrationPhaseFailed) || errCode != "CUTOVER_CANDIDATE_MISSING" {
+			t.Fatalf("provisioning candidate lease got phase=%q code=%q, want failed/CUTOVER_CANDIDATE_MISSING", phase, errCode)
+		}
+	})
+
+	t.Run("cutover_rejects_null_candidate_node_lease_id_and_missing_node_source_seal", func(t *testing.T) {
+		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		dstNodeID := ids.New(ids.Node)
+		err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET finished_at = now(), role = 'retired_terminal' WHERE id = $1`, f.dstPlmID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'n-dst3')`, dstNodeID, f.tenantID, f.dstTgtID); err != nil {
+				return err
+			}
+			_, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+				ID: ids.New(ids.NodeMigrationLease), TenantID: f.tenantID, OriginalProjectID: f.projID, ProjectID: pgtype.Text{String: f.projID, Valid: true},
+				InstanceID: f.instID, MigrationID: f.migID, TargetID: f.dstTgtID, NodeID: dstNodeID,
+				Role: "CANDIDATE_RESTORE_ONLY", State: "active_restore", FenceSeq: 1,
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f.snapID, destNodeID: dstNodeID})
+		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
+			t.Fatalf("DriveTargetMigration null lease id: %v", err)
+		}
+		var code1 string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT last_error_code FROM instance_target_migrations WHERE id = $1`, f.migID).Scan(&code1)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code1 != "CUTOVER_CANDIDATE_INVALID" {
+			t.Fatalf("null candidate_node_lease_id got code=%q, want CUTOVER_CANDIDATE_INVALID", code1)
+		}
+
+		f2 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		srcNodeID := ids.New(ids.Node)
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'n-src-missing-seal')`, srcNodeID, f2.tenantID, f2.srcTgtID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET source_node_id = $2 WHERE id = $1`, f2.migID, srcNodeID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f2.snapID, destPlacementID: f2.dstPlmID})
+		if err := c.DriveTargetMigration(ctx, f2.tenantID, f2.migID); err != nil {
+			t.Fatalf("DriveTargetMigration missing source seal: %v", err)
+		}
+		var code2 string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f2.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT last_error_code FROM instance_target_migrations WHERE id = $1`, f2.migID).Scan(&code2)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code2 != "CUTOVER_SOURCE_SEAL_MISSING" {
+			t.Fatalf("missing node source seal got code=%q, want CUTOVER_SOURCE_SEAL_MISSING", code2)
+		}
+	})
+
+	t.Run("fresh_capture_invalid_clean_proof_and_expired_verify_deadline_blocked", func(t *testing.T) {
+		f1 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f1.snapID, captureCleanInvalid: true, destPlacementID: f1.dstPlmID})
+		if err := c.DriveTargetMigration(ctx, f1.tenantID, f1.migID); err != nil {
+			t.Fatalf("DriveTargetMigration invalid clean proof: %v", err)
+		}
+		var code1 string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f1.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT last_error_code FROM instance_target_migrations WHERE id = $1`, f1.migID).Scan(&code1)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code1 != "CAPTURE_CLEAN_PROOF_INVALID" {
+			t.Fatalf("invalid clean proof code=%q, want CAPTURE_CLEAN_PROOF_INVALID", code1)
+		}
+
+		f2 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		past := time.Now().UTC().Add(-5 * time.Second)
+		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f2.snapID, destPlacementID: f2.dstPlmID, verifyDeadline: &past})
+		if err := c.DriveTargetMigration(ctx, f2.tenantID, f2.migID); err != nil {
+			t.Fatalf("DriveTargetMigration expired deadline: %v", err)
+		}
+		var code2 string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f2.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT last_error_code FROM instance_target_migrations WHERE id = $1`, f2.migID).Scan(&code2)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code2 != "VERIFY_DEADLINE_EXPIRED" {
+			t.Fatalf("expired verify deadline code=%q, want VERIFY_DEADLINE_EXPIRED", code2)
 		}
 	})
 }

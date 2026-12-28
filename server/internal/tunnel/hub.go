@@ -148,6 +148,7 @@ type queuedControl struct {
 type session struct {
 	nodeID                string
 	certSerial            string
+	certBinding           string
 	certExpiresAt         time.Time
 	transport             *peer.Peer
 	replacement           atomic.Pointer[string]
@@ -392,8 +393,14 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 	}
 
 	gen := strconv.FormatUint(h.sessionSeq.Add(1), 10)
+	certBinding := ""
+	if instance && leaf != nil {
+		if ident, ierr := pki.InstanceIdentityFromCertificate(leaf); ierr == nil {
+			certBinding = ident.BindingClaim
+		}
+	}
 	s := &session{
-		nodeID: nodeID, certSerial: serial, certExpiresAt: leaf.NotAfter, gen: gen, instance: instance,
+		nodeID: nodeID, certSerial: serial, certBinding: certBinding, certExpiresAt: leaf.NotAfter, gen: gen, instance: instance,
 		send: make(chan queuedControl, sendQueueDepth), done: make(chan struct{}), cancel: cancel,
 	}
 	s.durableStopAck.Store(hello.GetNode().GetDurableStopAck())

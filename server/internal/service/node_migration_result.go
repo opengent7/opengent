@@ -38,21 +38,22 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 	}
 	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var (
-			leaseID, tenantID, curState               string
+			leaseID, tenantID, curState, targetType   string
 			expectedCRUID, expectedDigest             string
 			ensureRunOpID, deleteAttemptID, stopAttID string
 			curFence                                  int64
 		)
 		err := tx.QueryRow(ctx, `
-			SELECT id, tenant_id, state, fence_seq, expected_source_cr_uid, expected_volume_digest,
-			       ensure_run_op_id, delete_attempt_id, stop_attempt_id
-			FROM node_migration_leases
-			WHERE migration_id = $1 AND node_id = $2 AND role = $3 AND fence_seq = $4 AND finished_at IS NULL
-			ORDER BY id ASC
+			SELECT l.id, l.tenant_id, l.state, l.fence_seq, l.expected_source_cr_uid, l.expected_volume_digest,
+			       l.ensure_run_op_id, l.delete_attempt_id, l.stop_attempt_id, coalesce(et.type, '')
+			FROM node_migration_leases l
+			LEFT JOIN execution_targets et ON et.id = l.target_id
+			WHERE l.migration_id = $1 AND l.node_id = $2 AND l.role = $3 AND l.fence_seq = $4 AND l.finished_at IS NULL
+			ORDER BY l.id ASC
 			LIMIT 1
-			FOR UPDATE`, migID, nodeID, role, int64(fenceSeq)).Scan( //nolint:gosec // fence_seq validated positive
+			FOR UPDATE OF l`, migID, nodeID, role, int64(fenceSeq)).Scan( //nolint:gosec // fence_seq validated positive
 			&leaseID, &tenantID, &curState, &curFence, &expectedCRUID, &expectedDigest,
-			&ensureRunOpID, &deleteAttemptID, &stopAttID,
+			&ensureRunOpID, &deleteAttemptID, &stopAttID, &targetType,
 		)
 		if err != nil {
 			if err == pgx.ErrNoRows {
@@ -109,49 +110,69 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 			})
 			return err
 		}
-		if r.GetOk() && expectedCRUID != "" && incomingCRUID == "" {
-			return nil
-		}
-		if r.GetOk() && role == "SOURCE_CUTOVER_SEAL_VERIFY" && expectedDigest != "" && incomingDigest == "" {
-			return nil
-		}
 
 		nextState := curState
 		computeReleased := false
 		var finished pgtype.Timestamptz
-		switch role {
-		case "CANDIDATE_RESTORE_ONLY":
-			if r.GetOk() {
+		persistCRUID := ""
+		persistDigest := ""
+		if r.GetOk() {
+			if expectedCRUID != "" && incomingCRUID == "" {
+				return nil
+			}
+			switch role {
+			case "CANDIDATE_RESTORE_ONLY":
+				if curState != "provisioning" && curState != "active_restore" {
+					return nil
+				}
 				nextState = "active_restore"
-			}
-		case "CANDIDATE_ACTIVATE":
-			if r.GetOk() {
+			case "CANDIDATE_ACTIVATE":
+				if curState != "active_restore" && curState != "active_running" {
+					return nil
+				}
 				nextState = "active_running"
-			}
-		case "SOURCE_CUTOVER_SEAL_VERIFY":
-			if r.GetOk() && incomingDigest != "" {
-				nextState = "sealed_with_digest"
-			} else if r.GetOk() && expectedDigest == "" && r.GetSourceVolumeReadOnlySealed() {
-				nextState = "sealed_active"
-			}
-		case "RETIRED_SOURCE_CLEANUP":
-			if r.GetOk() && r.GetStorageAbsentVerified() {
-				nextState = "deleted_verified"
-				computeReleased = true
-				finished = ts(s.clock.Now())
+			case "SOURCE_TEMP_CAPTURE":
+				if curState != "provisioning" && curState != "active_running" && curState != "stopping_reconcile" {
+					return nil
+				}
+			case "SOURCE_CUTOVER_SEAL_VERIFY":
+				if curState != "provisioning" && curState != "sealed_active" && curState != "sealed_with_digest" {
+					return nil
+				}
+				if !r.GetSourceVolumeReadOnlySealed() {
+					return nil
+				}
+				if targetType == "kubernetes" && incomingCRUID == "" {
+					return nil
+				}
+				if expectedDigest != "" {
+					if incomingDigest == "" || incomingDigest != expectedDigest {
+						return nil
+					}
+					nextState = "sealed_with_digest"
+				} else if incomingDigest != "" {
+					nextState = "sealed_with_digest"
+					persistDigest = incomingDigest
+				} else {
+					nextState = "sealed_active"
+				}
+				if expectedCRUID == "" && incomingCRUID != "" {
+					persistCRUID = incomingCRUID
+				}
+			case "RETIRED_SOURCE_CLEANUP":
+				if curState != "deleting" && curState != "stopping_reconcile" {
+					return nil
+				}
+				if r.GetStorageAbsentVerified() {
+					nextState = "deleted_verified"
+					computeReleased = true
+					finished = ts(s.clock.Now())
+				}
 			}
 		}
 		lastErr := ""
 		if !r.GetOk() {
 			lastErr = truncate(strings.TrimSpace(errCode+": "+r.GetMessage()), 500)
-		}
-		persistCRUID := ""
-		if expectedCRUID == "" {
-			persistCRUID = incomingCRUID
-		}
-		persistDigest := ""
-		if expectedDigest == "" {
-			persistDigest = incomingDigest
 		}
 		_, err = q.UpdateNodeMigrationLeaseState(ctx, sqlc.UpdateNodeMigrationLeaseStateParams{
 			TenantID:             tenantID,

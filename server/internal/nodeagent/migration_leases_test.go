@@ -26,6 +26,7 @@ type fakeSealer struct {
 	acquireDigest string
 	verifyDigest  string
 	verifyCalls   int
+	releaseCalls  int
 }
 
 func (f *fakeSealer) AcquireSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error) {
@@ -47,6 +48,7 @@ func (f *fakeSealer) VerifyDigest(_ context.Context, _ *tunnelv1.VerifySourceVol
 }
 
 func (f *fakeSealer) ReleaseSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) error {
+	f.releaseCalls++
 	return nil
 }
 
@@ -180,5 +182,26 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 	})
 	if sender.msgs[5].GetSyncMigrationLeaseResult().GetOk() {
 		t.Fatalf("expected stale sync at/below revoked fence to be rejected")
+	}
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+			VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+				OperationId:        "opr_rev.1",
+				InstanceId:         "ins_1",
+				MigrationId:        "mig_1",
+				MigrationLeaseId:   "nml_1",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+				MigrationFenceSeq:  6,
+				Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE,
+			},
+		},
+	})
+	revRes := sender.msgs[6].GetResult()
+	if revRes == nil || revRes.GetOk() || revRes.GetErrorCode() != "STALE_MIGRATION_FENCE_SEQ" {
+		t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ for revoked lease release, got %+v", revRes)
+	}
+	if sealer.releaseCalls != 0 {
+		t.Fatalf("revoked lease must not invoke ReleaseSeal, got %d calls", sealer.releaseCalls)
 	}
 }

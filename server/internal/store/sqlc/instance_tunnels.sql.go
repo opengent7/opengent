@@ -352,6 +352,35 @@ func (q *Queries) LockInstanceTunnelTokenByHash(ctx context.Context, tokenHash s
 	return i, err
 }
 
+const lookupInstanceTunnelTokenMetaByHash = `-- name: LookupInstanceTunnelTokenMetaByHash :one
+SELECT id, tenant_id, instance_id, token_role, intent_id, placement_id
+FROM instance_tunnel_tokens WHERE token_hash = $1
+`
+
+type LookupInstanceTunnelTokenMetaByHashRow struct {
+	ID          string
+	TenantID    string
+	InstanceID  string
+	TokenRole   string
+	IntentID    pgtype.Text
+	PlacementID pgtype.Text
+}
+
+// scope: credential 无锁预读引导令牌归属实例与角色，供事务按 ② instance -> ③a/⑤ -> ⑦ token 正向加锁。
+func (q *Queries) LookupInstanceTunnelTokenMetaByHash(ctx context.Context, tokenHash string) (LookupInstanceTunnelTokenMetaByHashRow, error) {
+	row := q.db.QueryRow(ctx, lookupInstanceTunnelTokenMetaByHash, tokenHash)
+	var i LookupInstanceTunnelTokenMetaByHashRow
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.InstanceID,
+		&i.TokenRole,
+		&i.IntentID,
+		&i.PlacementID,
+	)
+	return i, err
+}
+
 const markInstanceTunnelTokenUsed = `-- name: MarkInstanceTunnelTokenUsed :exec
 UPDATE instance_tunnel_tokens SET used_at = $2, updated_at = now() WHERE id = $1
 `

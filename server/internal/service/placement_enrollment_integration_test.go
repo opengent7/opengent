@@ -283,4 +283,87 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 		return tx.QueryRow(ctx, `SELECT state FROM node_migration_leases WHERE id = $1`, leaseID).Scan(&leaseState)
 	}))
 	require.Equal(t, "quarantined_post_cutover_modified", leaseState)
+
+	k8sTgt := ids.New(ids.Target)
+	k8sNode := ids.New(ids.Node)
+	k8sLease := ids.New(ids.NodeMigrationLease)
+	delCandLease := ids.New(ids.NodeMigrationLease)
+	require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type) VALUES ($1, $2, 'k8s-src', 'kubernetes')`, k8sTgt, tenantID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'k8s-op')`, k8sNode, tenantID, k8sTgt); err != nil {
+			return err
+		}
+		if _, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+			ID: k8sLease, TenantID: tenantID, OriginalProjectID: projectID, ProjectID: pgtype.Text{String: projectID, Valid: true},
+			InstanceID: instID, MigrationID: migID, TargetID: k8sTgt, NodeID: k8sNode,
+			Role: "SOURCE_CUTOVER_SEAL_VERIFY", State: "provisioning", FenceSeq: 1,
+		}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE node_migration_leases SET stop_attempt_id = 'seal.1' WHERE id = $1`, k8sLease); err != nil {
+			return err
+		}
+		if _, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+			ID: delCandLease, TenantID: tenantID, OriginalProjectID: projectID, ProjectID: pgtype.Text{String: projectID, Valid: true},
+			InstanceID: instID, MigrationID: migID, TargetID: tgt2, NodeID: nodeID,
+			Role: "CANDIDATE_RESTORE_ONLY", State: "deleting", FenceSeq: 2,
+		}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `UPDATE node_migration_leases SET ensure_run_op_id = 'ens.2' WHERE id = $1`, delCandLease)
+		return err
+	}))
+
+	require.NoError(t, nodeSvc.NodeMessage(ctx, k8sNode, &tunnelv1.AgentMessage{
+		Payload: &tunnelv1.AgentMessage_Result{
+			Result: &tunnelv1.OperationResult{
+				OperationId:                "seal.1",
+				Ok:                         true,
+				VolumeTreeDigest:           "sha256:bad-unsealed",
+				SourceVolumeReadOnlySealed: false,
+				MigrationId:                migID,
+				MigrationLeaseRole:         tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+				MigrationFenceSeq:          1,
+			},
+		},
+	}))
+	require.NoError(t, nodeSvc.NodeMessage(ctx, k8sNode, &tunnelv1.AgentMessage{
+		Payload: &tunnelv1.AgentMessage_Result{
+			Result: &tunnelv1.OperationResult{
+				OperationId:                "seal.1",
+				Ok:                         false,
+				ErrorCode:                  "TRANSIENT",
+				VolumeTreeDigest:           "sha256:failed-baseline",
+				SealedCrUid:                "cr-failed",
+				SourceVolumeReadOnlySealed: true,
+				MigrationId:                migID,
+				MigrationLeaseRole:         tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+				MigrationFenceSeq:          1,
+			},
+		},
+	}))
+	require.NoError(t, nodeSvc.NodeMessage(ctx, nodeID, &tunnelv1.AgentMessage{
+		Payload: &tunnelv1.AgentMessage_Result{
+			Result: &tunnelv1.OperationResult{
+				OperationId:        "ens.2",
+				Ok:                 true,
+				MigrationId:        migID,
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_CANDIDATE_RESTORE_ONLY,
+				MigrationFenceSeq:  2,
+			},
+		},
+	}))
+	var k8sState, k8sDigest, k8sCR, delState string
+	require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `SELECT state, expected_volume_digest, expected_source_cr_uid FROM node_migration_leases WHERE id = $1`, k8sLease).Scan(&k8sState, &k8sDigest, &k8sCR); err != nil {
+			return err
+		}
+		return tx.QueryRow(ctx, `SELECT state FROM node_migration_leases WHERE id = $1`, delCandLease).Scan(&delState)
+	}))
+	require.Equal(t, "provisioning", k8sState)
+	require.Empty(t, k8sDigest)
+	require.Empty(t, k8sCR)
+	require.Equal(t, "deleting", delState)
 }

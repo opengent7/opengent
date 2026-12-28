@@ -258,6 +258,9 @@ func (c *Controller) stepMigrationFreezeAndCapture(ctx context.Context, drv Migr
 		if res.SnapshotID == "" {
 			return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CAPTURE_EMPTY_SNAPSHOT", "capture returned empty snapshot id")
 		}
+		if !res.CleanProofValid {
+			return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CAPTURE_CLEAN_PROOF_INVALID", "fresh capture did not produce a valid clean proof")
+		}
 		return c.recordMigrationCaptureAndAdvance(ctx, mig, res)
 	}
 }
@@ -345,6 +348,9 @@ func (c *Controller) stepMigrationVerifyCandidate(ctx context.Context, drv Migra
 		}
 		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, code, "source seal integrity violation detected; source lease quarantined")
 	}
+	if res.VerifyDeadline.IsZero() {
+		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "VERIFY_DEADLINE_MISSING", "candidate verification did not supply a verify deadline")
+	}
 	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		locked, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
 		if err != nil {
@@ -353,15 +359,23 @@ func (c *Controller) stepMigrationVerifyCandidate(ctx context.Context, drv Migra
 		if locked.CompletedAt.Valid || locked.Phase != string(domain.MigrationPhaseVerifyCandidate) {
 			return nil
 		}
+		var dbNow time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&dbNow); err != nil {
+			return err
+		}
+		if !res.VerifyDeadline.After(dbNow) {
+			return markMigrationRollbackInTx(ctx, tx, locked, "VERIFY_DEADLINE_EXPIRED", "candidate verification deadline already expired")
+		}
 		_, err = tx.Exec(ctx, `
 			UPDATE instance_target_migrations
 			SET source_sealed_volume_digest = CASE WHEN $3 <> '' THEN $3 ELSE source_sealed_volume_digest END,
-			    phase = $4,
+			    verify_deadline_at = $4,
+			    phase = $5,
 			    last_error_code = '',
 			    last_error_message = '',
 			    updated_at = now()
 			WHERE tenant_id = $1 AND id = $2`,
-			mig.TenantID, mig.ID, res.SourceSealDigest, string(domain.MigrationPhaseAtomicCutover))
+			mig.TenantID, mig.ID, res.SourceSealDigest, res.VerifyDeadline.UTC(), string(domain.MigrationPhaseAtomicCutover))
 		return err
 	})
 }
@@ -463,22 +477,48 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			!lockedMig.SourceCleanSnapshotID.Valid || lockedMig.SourceCleanSnapshotID.String == "" {
 			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_PREDICATE_MISMATCH", "instance state, generation, or snapshot proof diverged prior to cutover")
 		}
+		if domain.MigrationRPOMode(lockedMig.RpoMode) != domain.MigrationRPOExplicitSnapshot && !lockedMig.SourceCleanProofValid {
+			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CLEAN_PROOF_INVALID", "source clean proof is invalid prior to cutover")
+		}
+		var dbNow time.Time
+		if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&dbNow); err != nil {
+			return err
+		}
+		if !lockedMig.VerifyDeadlineAt.Valid || dbNow.After(lockedMig.VerifyDeadlineAt.Time) {
+			_, err := tx.Exec(ctx, `
+				UPDATE instance_target_migrations
+				SET phase = $3,
+				    verify_deadline_at = NULL,
+				    last_error_code = 'VERIFY_DEADLINE_EXPIRED',
+				    last_error_message = 'source seal verification deadline expired before cutover; re-verification required',
+				    updated_at = now()
+				WHERE tenant_id = $1 AND id = $2`,
+				lockedMig.TenantID, lockedMig.ID, string(domain.MigrationPhaseVerifyCandidate))
+			return err
+		}
+		hasCandidatePlmRef := lockedMig.CandidatePlacementID.Valid && lockedMig.CandidatePlacementID.String != ""
+		hasCandidateLeaseRef := lockedMig.CandidateNodeLeaseID.Valid && lockedMig.CandidateNodeLeaseID.String != ""
+		if hasCandidatePlmRef == hasCandidateLeaseRef {
+			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_INVALID", "cutover requires exactly one persisted destination candidate reference")
+		}
 		var candidatePlm *sqlc.SandboxInstancePlacement
-		for idx := range placements {
-			plm := &placements[idx]
-			if !plm.FinishedAt.Valid && lockedMig.CandidatePlacementID.Valid &&
-				plm.ID == lockedMig.CandidatePlacementID.String &&
-				plm.Role == "migration_candidate" &&
-				plm.TargetID == lockedMig.DestinationTargetID &&
-				plm.DataGeneration == lockedMig.DestinationGeneration {
-				candidatePlm = plm
-				break
+		if hasCandidatePlmRef {
+			for idx := range placements {
+				plm := &placements[idx]
+				if !plm.FinishedAt.Valid &&
+					plm.ID == lockedMig.CandidatePlacementID.String &&
+					plm.Role == "migration_candidate" &&
+					plm.TargetID == lockedMig.DestinationTargetID &&
+					plm.DataGeneration == lockedMig.DestinationGeneration {
+					candidatePlm = plm
+					break
+				}
+			}
+			if candidatePlm == nil {
+				return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_MISSING", "verified destination candidate placement not found or generation mismatch")
 			}
 		}
-		if lockedMig.CandidatePlacementID.Valid && lockedMig.CandidatePlacementID.String != "" && candidatePlm == nil {
-			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_MISSING", "verified destination candidate placement not found or generation mismatch")
-		}
-		var candidateLeases []*sqlc.NodeMigrationLease
+		var candidateLease *sqlc.NodeMigrationLease
 		var sourceSealLeases []*sqlc.NodeMigrationLease
 		for idx := range leases {
 			l := &leases[idx]
@@ -490,22 +530,25 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			}
 			switch l.Role {
 			case "CANDIDATE_RESTORE_ONLY":
+				if !hasCandidateLeaseRef || l.ID != lockedMig.CandidateNodeLeaseID.String {
+					continue
+				}
 				if l.InstanceID != lockedMig.InstanceID || l.TargetID != lockedMig.DestinationTargetID {
 					continue
 				}
 				if !lockedMig.DestinationNodeID.Valid || lockedMig.DestinationNodeID.String == "" || l.NodeID != lockedMig.DestinationNodeID.String {
 					continue
 				}
-				if lockedMig.CandidateNodeLeaseID.Valid && lockedMig.CandidateNodeLeaseID.String != "" && l.ID != lockedMig.CandidateNodeLeaseID.String {
-					continue
-				}
 				if l.State != "active_restore" {
 					continue
 				}
-				candidateLeases = append(candidateLeases, l)
+				candidateLease = l
 			case "SOURCE_CUTOVER_SEAL_VERIFY":
 				if l.InstanceID != lockedMig.InstanceID || l.TargetID != lockedMig.SourceTargetID {
 					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_LEASE_MISMATCH", "source seal lease does not match migration instance or source target")
+				}
+				if lockedMig.SourceNodeID.Valid && lockedMig.SourceNodeID.String != "" && l.NodeID != lockedMig.SourceNodeID.String {
+					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_LEASE_MISMATCH", "source seal lease node_id does not match migration source_node_id")
 				}
 				if l.State != "sealed_with_digest" || l.ExpectedVolumeDigest == "" || lockedMig.SourceSealedVolumeDigest == "" || l.ExpectedVolumeDigest != lockedMig.SourceSealedVolumeDigest {
 					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_SEAL_MISSING", "source lease seal state or volume digest baseline mismatch prior to cutover")
@@ -513,15 +556,11 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 				sourceSealLeases = append(sourceSealLeases, l)
 			}
 		}
-		if lockedMig.CandidateNodeLeaseID.Valid && lockedMig.CandidateNodeLeaseID.String != "" && len(candidateLeases) != 1 {
+		if hasCandidateLeaseRef && candidateLease == nil {
 			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_MISSING", "verified destination candidate node lease not found")
 		}
-		verifiedCandidates := len(candidateLeases)
-		if candidatePlm != nil {
-			verifiedCandidates++
-		}
-		if verifiedCandidates != 1 {
-			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_INVALID", "cutover requires exactly one verified destination candidate placement or node lease")
+		if lockedMig.SourceNodeID.Valid && lockedMig.SourceNodeID.String != "" && len(sourceSealLeases) != 1 {
+			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_SEAL_MISSING", "node source migration requires exactly one verified source seal lease")
 		}
 
 		staleTokenIDs := make([]string, 0, len(tokens))
@@ -578,15 +617,14 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			}
 			promotedCount++
 		}
-		if len(candidateLeases) == 1 {
-			cand := candidateLeases[0]
+		if candidateLease != nil {
 			tag, err := tx.Exec(ctx, `
 				UPDATE node_migration_leases
 				SET role = 'CANDIDATE_ACTIVATE',
 				    updated_at = now()
 				WHERE tenant_id = $1 AND id = $2 AND instance_id = $3 AND target_id = $4 AND node_id = $5
 				  AND role = 'CANDIDATE_RESTORE_ONLY' AND state = 'active_restore' AND finished_at IS NULL`,
-				lockedMig.TenantID, cand.ID, lockedMig.InstanceID, lockedMig.DestinationTargetID, lockedMig.DestinationNodeID.String)
+				lockedMig.TenantID, candidateLease.ID, lockedMig.InstanceID, lockedMig.DestinationTargetID, lockedMig.DestinationNodeID.String)
 			if err != nil {
 				return err
 			}
@@ -601,9 +639,9 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 				SET role = 'RETIRED_SOURCE_CLEANUP',
 				    state = 'deleting',
 				    updated_at = now()
-				WHERE tenant_id = $1 AND id = $2 AND role = 'SOURCE_CUTOVER_SEAL_VERIFY'
+				WHERE tenant_id = $1 AND id = $2 AND node_id = $4 AND role = 'SOURCE_CUTOVER_SEAL_VERIFY'
 				  AND state = 'sealed_with_digest' AND expected_volume_digest = $3 AND finished_at IS NULL`,
-				lockedMig.TenantID, l.ID, lockedMig.SourceSealedVolumeDigest)
+				lockedMig.TenantID, l.ID, lockedMig.SourceSealedVolumeDigest, l.NodeID)
 			if err != nil {
 				return err
 			}
@@ -621,10 +659,18 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			    node_id = $4,
 			    data_generation = $5,
 			    last_allocated_data_generation = GREATEST(last_allocated_data_generation, $5),
+			    tunnel_cert_serial = '',
+			    tunnel_cert_v1_serial = '',
 			    updated_at = now()
 			WHERE tenant_id = $1 AND id = $2`,
 			lockedMig.TenantID, lockedMig.InstanceID, lockedMig.DestinationTargetID,
 			lockedMig.DestinationNodeID, lockedMig.DestinationGeneration); err != nil {
+			return err
+		}
+		if err := q.ClearInstanceTunnelRenewal(ctx, sqlc.ClearInstanceTunnelRenewalParams{
+			TenantID:   lockedMig.TenantID,
+			InstanceID: lockedMig.InstanceID,
+		}); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `

@@ -395,12 +395,30 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 	return s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
 		switch in.ResourceKind {
 		case domain.ReclaimResourcePlacement:
+			var preInstID string
+			if err := tx.QueryRow(ctx, `SELECT instance_id FROM sandbox_instance_placements WHERE tenant_id = $1 AND id = $2`, in.TenantID, in.ResourceID).Scan(&preInstID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errs.NotFound("placement")
+				}
+				return err
+			}
+			var instState domain.InstanceState
+			hasInst := false
+			if inst, ierr := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{TenantID: in.TenantID, ID: preInstID}); ierr == nil {
+				instState = domain.InstanceState(inst.State)
+				hasInst = true
+			} else if !errors.Is(ierr, pgx.ErrNoRows) {
+				return ierr
+			}
 			plm, err := q.LockSandboxPlacementByID(ctx, sqlc.LockSandboxPlacementByIDParams{TenantID: in.TenantID, ID: in.ResourceID})
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return errs.NotFound("placement")
 				}
 				return err
+			}
+			if plm.InstanceID != preInstID {
+				return errs.New(errs.CodeConflict, "PLACEMENT_INSTANCE_CHANGED")
 			}
 			if in.TargetID != "" && plm.TargetID != in.TargetID {
 				return errs.NotFound("placement")
@@ -417,12 +435,6 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			}
 			if plm.Role == "retired_byoc_pending_confirm" {
 				isBYOC = true
-			}
-			var instState domain.InstanceState
-			hasInst := false
-			if inst, ierr := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{TenantID: in.TenantID, ID: plm.InstanceID}); ierr == nil {
-				instState = domain.InstanceState(inst.State)
-				hasInst = true
 			}
 			actualKind := domain.DeriveAuthoritativeReclaimKind(domain.ReclaimClassificationInput{
 				ResourceKind:              domain.ReclaimResourcePlacement,
@@ -521,12 +533,30 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			}
 			return nil
 		case domain.ReclaimResourceOrphanCleanup:
+			var preInstID string
+			if err := tx.QueryRow(ctx, `SELECT instance_id FROM sandbox_orphan_cleanups WHERE tenant_id = $1 AND id = $2`, in.TenantID, in.ResourceID).Scan(&preInstID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errs.NotFound("orphan_cleanup")
+				}
+				return err
+			}
+			var instState domain.InstanceState
+			hasInst := false
+			if inst, ierr := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{TenantID: in.TenantID, ID: preInstID}); ierr == nil {
+				instState = domain.InstanceState(inst.State)
+				hasInst = true
+			} else if !errors.Is(ierr, pgx.ErrNoRows) {
+				return ierr
+			}
 			oc, err := q.LockSandboxOrphanCleanupByID(ctx, sqlc.LockSandboxOrphanCleanupByIDParams{TenantID: in.TenantID, ID: in.ResourceID})
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return errs.NotFound("orphan_cleanup")
 				}
 				return err
+			}
+			if oc.InstanceID != preInstID {
+				return errs.New(errs.CodeConflict, "ORPHAN_CLEANUP_INSTANCE_CHANGED")
 			}
 			if in.TargetID != "" && oc.TargetID != in.TargetID {
 				return errs.NotFound("orphan_cleanup")
@@ -537,12 +567,6 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			isBYOC, isPlatformOwned, err := resolveReclaimTargetMeta(ctx, q, in.TenantID, oc.TargetID)
 			if err != nil {
 				return err
-			}
-			var instState domain.InstanceState
-			hasInst := false
-			if inst, ierr := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{TenantID: in.TenantID, ID: oc.InstanceID}); ierr == nil {
-				instState = domain.InstanceState(inst.State)
-				hasInst = true
 			}
 			actualKind := domain.DeriveAuthoritativeReclaimKind(domain.ReclaimClassificationInput{
 				ResourceKind:              domain.ReclaimResourceOrphanCleanup,
@@ -637,12 +661,25 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			}
 			return nil
 		case domain.ReclaimResourceTransition:
+			var preInstID string
+			if err := tx.QueryRow(ctx, `SELECT instance_id FROM instance_placement_transitions WHERE tenant_id = $1 AND id = $2`, in.TenantID, in.ResourceID).Scan(&preInstID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errs.NotFound("transition")
+				}
+				return err
+			}
+			if _, ierr := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{TenantID: in.TenantID, ID: preInstID}); ierr != nil && !errors.Is(ierr, pgx.ErrNoRows) {
+				return ierr
+			}
 			tr, err := q.LockInstancePlacementTransitionByID(ctx, sqlc.LockInstancePlacementTransitionByIDParams{TenantID: in.TenantID, ID: in.ResourceID})
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return errs.NotFound("transition")
 				}
 				return err
+			}
+			if tr.InstanceID != preInstID {
+				return errs.New(errs.CodeConflict, "TRANSITION_INSTANCE_CHANGED")
 			}
 			if in.TargetID != "" && tr.TargetID != in.TargetID {
 				return errs.NotFound("transition")
@@ -707,12 +744,25 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			}
 			return nil
 		case domain.ReclaimResourceNodeMigrationLease:
+			var preInstID string
+			if err := tx.QueryRow(ctx, `SELECT instance_id FROM node_migration_leases WHERE tenant_id = $1 AND id = $2`, in.TenantID, in.ResourceID).Scan(&preInstID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return errs.NotFound("node_migration_lease")
+				}
+				return err
+			}
+			if _, ierr := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{TenantID: in.TenantID, ID: preInstID}); ierr != nil && !errors.Is(ierr, pgx.ErrNoRows) {
+				return ierr
+			}
 			lease, err := q.LockNodeMigrationLeaseByID(ctx, sqlc.LockNodeMigrationLeaseByIDParams{TenantID: in.TenantID, ID: in.ResourceID})
 			if err != nil {
 				if errors.Is(err, pgx.ErrNoRows) {
 					return errs.NotFound("node_migration_lease")
 				}
 				return err
+			}
+			if lease.InstanceID != preInstID {
+				return errs.New(errs.CodeConflict, "NODE_LEASE_INSTANCE_CHANGED")
 			}
 			if in.TargetID != "" && lease.TargetID != in.TargetID {
 				return errs.NotFound("node_migration_lease")

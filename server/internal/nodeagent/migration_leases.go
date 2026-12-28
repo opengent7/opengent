@@ -61,6 +61,8 @@ type migrationLeaseWALPayload struct {
 
 type MigrationLeaseStore struct {
 	mu            sync.RWMutex
+	opMu          sync.Mutex
+	opLocks       map[string]*sync.Mutex
 	dir           string
 	leases        map[string]map[string]*MigrationLeaseRecord
 	revokedFences map[string]map[string]uint64
@@ -68,9 +70,56 @@ type MigrationLeaseStore struct {
 
 func NewMigrationLeaseStore() *MigrationLeaseStore {
 	return &MigrationLeaseStore{
+		opLocks:       map[string]*sync.Mutex{},
 		leases:        map[string]map[string]*MigrationLeaseRecord{},
 		revokedFences: map[string]map[string]uint64{},
 	}
+}
+
+func (s *MigrationLeaseStore) lockInstanceOp(instID string) func() {
+	s.opMu.Lock()
+	if s.opLocks == nil {
+		s.opLocks = map[string]*sync.Mutex{}
+	}
+	m := s.opLocks[instID]
+	if m == nil {
+		m = &sync.Mutex{}
+		s.opLocks[instID] = m
+	}
+	s.opMu.Unlock()
+	m.Lock()
+	return m.Unlock
+}
+
+func (s *MigrationLeaseStore) AuthorizeSeal(req *tunnelv1.VerifySourceVolumeSeal) (string, error) {
+	if req == nil || req.GetInstanceId() == "" || req.GetMigrationId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
+		return "INVALID_MIGRATION_LEASE_FENCE", errors.New("instance_id, migration_id, migration_lease_id, and positive migration_fence_seq are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	instID := req.GetInstanceId()
+	leaseID := req.GetMigrationLeaseId()
+	fenceSeq := req.GetMigrationFenceSeq()
+	if byRev := s.revokedFences[instID]; byRev != nil && fenceSeq <= byRev[leaseID] {
+		return "STALE_MIGRATION_FENCE_SEQ", errors.New("migration lease fence was revoked")
+	}
+	var rec *MigrationLeaseRecord
+	if byLease := s.leases[instID]; byLease != nil {
+		rec = byLease[leaseID]
+	}
+	if rec == nil {
+		return "MIGRATION_LEASE_NOT_ACTIVE", errors.New("migration lease is not active on node")
+	}
+	if rec.MigrationID != req.GetMigrationId() || rec.Role != req.GetMigrationLeaseRole() || rec.FenceSeq != fenceSeq {
+		return "STALE_MIGRATION_FENCE_SEQ", errors.New("migration lease metadata or fence does not match active lease")
+	}
+	if rec.ExpectedDataGeneration != 0 && req.GetExpectedDataGeneration() != 0 && rec.ExpectedDataGeneration != req.GetExpectedDataGeneration() {
+		return "SOURCE_IDENTITY_MISMATCH", errors.New("expected data_generation does not match active lease")
+	}
+	if rec.ExpectedDataOwnerOpID != "" && req.GetExpectedDataOwnerOpId() != "" && rec.ExpectedDataOwnerOpID != req.GetExpectedDataOwnerOpId() {
+		return "SOURCE_IDENTITY_MISMATCH", errors.New("expected data_owner_op_id does not match active lease")
+	}
+	return "", nil
 }
 
 func (s *MigrationLeaseStore) LoadFromDir(dir string) error {
@@ -131,6 +180,8 @@ func (s *MigrationLeaseStore) Sync(req *tunnelv1.SyncMigrationLease) error {
 	if req == nil || req.GetInstanceId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
 		return errors.New("instance_id, migration_lease_id, and positive migration_fence_seq are required")
 	}
+	unlockOp := s.lockInstanceOp(req.GetInstanceId())
+	defer unlockOp()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	instID, leaseID, fenceSeq := req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq()
@@ -332,6 +383,9 @@ func (a *Agent) handleVerifySourceVolumeSeal(ctx context.Context, req *tunnelv1.
 	if req == nil {
 		return
 	}
+	leases := a.ensureMigrationLeases()
+	unlockOp := leases.lockInstanceOp(req.GetInstanceId())
+	defer unlockOp()
 	a.mu.Lock()
 	sealer := a.volumeSealer
 	a.mu.Unlock()
@@ -340,6 +394,15 @@ func (a *Agent) handleVerifySourceVolumeSeal(ctx context.Context, req *tunnelv1.
 		MigrationId:        req.GetMigrationId(),
 		MigrationLeaseRole: req.GetMigrationLeaseRole(),
 		MigrationFenceSeq:  req.GetMigrationFenceSeq(),
+	}
+	if code, err := leases.AuthorizeSeal(req); err != nil {
+		out.Ok = false
+		out.ErrorCode = code
+		out.Message = err.Error()
+		_ = a.sendWithErr(ctx, &tunnelv1.AgentMessage{
+			Payload: &tunnelv1.AgentMessage_Result{Result: out},
+		})
+		return
 	}
 	if sealer == nil {
 		out.Ok = false

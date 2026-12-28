@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 	"path"
 	"strings"
 	"time"
@@ -47,6 +48,7 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 		return nil
 	}
 	now := timeNow()
+	var sweepErrs []error
 	afterID := ""
 	for {
 		var batch []sqlc.Snapshot
@@ -59,7 +61,7 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 			return qerr
 		})
 		if err != nil {
-			return err
+			return errors.Join(append(sweepErrs, err)...)
 		}
 		if len(batch) == 0 {
 			break
@@ -104,23 +106,30 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 						}
 						return nil
 					}); perr != nil {
+						sweepErrs = append(sweepErrs, perr)
 						continue
 					}
 				}
 				absent, _, serr := SweepFailedSnapshotObjects(ctx, c.o.Snapshots, snap.TenantID, isV2, snap.InstanceID, snap.ID, snap.ObjectKey, regPacks)
-				if serr != nil || !absent {
+				if serr != nil {
+					sweepErrs = append(sweepErrs, serr)
+					continue
+				}
+				if !absent {
 					continue
 				}
 			} else if snap.ObjectKey != "" && c.o.Snapshots == nil {
 				continue
 			}
-			_ = c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: snap.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			if qerr := c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: snap.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 				_, err := q.MarkSnapshotObjectCleanupQuiesced(ctx, sqlc.MarkSnapshotObjectCleanupQuiescedParams{
 					TenantID: snap.TenantID,
 					ID:       snap.ID,
 				})
 				return err
-			})
+			}); qerr != nil {
+				sweepErrs = append(sweepErrs, qerr)
+			}
 		}
 		if len(batch) < 100 {
 			break
@@ -139,14 +148,14 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 			return qerr
 		})
 		if err != nil {
-			return err
+			return errors.Join(append(sweepErrs, err)...)
 		}
 		if len(batch) == 0 {
-			return nil
+			return errors.Join(sweepErrs...)
 		}
 		for _, snap := range batch {
 			delAfterID = snap.ID
-			_ = c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: snap.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			if derr := c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: snap.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 				if _, err := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{
 					TenantID: snap.TenantID, ID: snap.InstanceID,
 				}); err != nil {
@@ -167,10 +176,12 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 					TenantID: snap.TenantID, ID: snap.ID,
 				})
 				return err
-			})
+			}); derr != nil {
+				sweepErrs = append(sweepErrs, derr)
+			}
 		}
 		if len(batch) < 100 {
-			return nil
+			return errors.Join(sweepErrs...)
 		}
 	}
 }

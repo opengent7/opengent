@@ -3,6 +3,11 @@ INSERT INTO instance_tunnel_tokens (id, tenant_id, instance_id, token_hash, expi
 VALUES ($1, $2, $3, $4, $5)
 RETURNING *;
 
+-- name: LookupInstanceTunnelTokenMetaByHash :one
+-- scope: credential 无锁预读引导令牌归属实例与角色，供事务按 ② instance -> ③a/⑤ -> ⑦ token 正向加锁。
+SELECT id, tenant_id, instance_id, token_role, intent_id, placement_id
+FROM instance_tunnel_tokens WHERE token_hash = $1;
+
 -- name: LockInstanceTunnelTokenByHash :one
 -- scope: credential 以一次性引导令牌的摘要定位实例。
 SELECT * FROM instance_tunnel_tokens WHERE token_hash = $1 FOR UPDATE;

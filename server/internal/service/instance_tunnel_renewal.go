@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/pki"
@@ -159,10 +160,14 @@ func (s *InstanceTunnelService) recoverTunnelCertificate(ctx context.Context, q 
 }
 
 func verifyBindingMatchesCurrentTopology(ctx context.Context, q *sqlc.Queries, inst sqlc.LockInstanceTunnelIdentityRow, claim string) error {
+	return verifyTopologyBindingClaim(ctx, q, inst.ID, inst.TargetID, inst.NodeID, inst.DataGeneration, claim)
+}
+
+func verifyTopologyBindingClaim(ctx context.Context, q *sqlc.Queries, instanceID string, targetID, nodeID pgtype.Text, dataGeneration int32, claim string) error {
 	if claim == "" {
 		return nil
 	}
-	activePlm, err := q.GetActiveSandboxPlacementForInstance(ctx, inst.ID)
+	activePlm, err := q.GetActiveSandboxPlacementForInstance(ctx, instanceID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err
 	}
@@ -172,7 +177,7 @@ func verifyBindingMatchesCurrentTopology(ctx context.Context, q *sqlc.Queries, i
 		if !hasActivePlm || claim != "plm:"+activePlm.ID {
 			return errInstanceTunnelClosed
 		}
-		if !inst.TargetID.Valid || activePlm.TargetID != inst.TargetID.String || activePlm.DataGeneration != inst.DataGeneration {
+		if !targetID.Valid || activePlm.TargetID != targetID.String || activePlm.DataGeneration != dataGeneration {
 			return errInstanceTunnelClosed
 		}
 		return nil
@@ -180,10 +185,10 @@ func verifyBindingMatchesCurrentTopology(ctx context.Context, q *sqlc.Queries, i
 		if hasActivePlm {
 			return errInstanceTunnelClosed
 		}
-		if !inst.TargetID.Valid || inst.TargetID.String == "" || !inst.NodeID.Valid || inst.NodeID.String == "" {
+		if !targetID.Valid || targetID.String == "" || !nodeID.Valid || nodeID.String == "" {
 			return errInstanceTunnelClosed
 		}
-		want := "node:" + inst.TargetID.String + ":" + inst.NodeID.String + ":" + formatInt32(inst.DataGeneration)
+		want := "node:" + targetID.String + ":" + nodeID.String + ":" + formatInt32(dataGeneration)
 		if claim != want {
 			return errInstanceTunnelClosed
 		}

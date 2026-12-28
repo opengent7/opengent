@@ -668,6 +668,7 @@ type Querier interface {
 	GetSSORoute(ctx context.Context, arg GetSSORouteParams) (GetSSORouteRow, error)
 	GetSSOTenantForShare(ctx context.Context, id string) (Tenant, error)
 	GetSSOUserForUpdate(ctx context.Context, id string) (User, error)
+	GetSandboxCreationIntentOperationID(ctx context.Context, arg GetSandboxCreationIntentOperationIDParams) (string, error)
 	GetSandboxDriverSettings(ctx context.Context) ([]byte, error)
 	GetSandboxDriverSettingsRevision(ctx context.Context) (GetSandboxDriverSettingsRevisionRow, error)
 	GetSandboxTargetEgressMode(ctx context.Context, arg GetSandboxTargetEgressModeParams) (string, error)
@@ -1334,6 +1335,8 @@ type Querier interface {
 	LockTenantSettings(ctx context.Context, id string) error
 	LockTenantT3Policy(ctx context.Context, id string) ([]byte, error)
 	LockVerificationRuntime(ctx context.Context, id string) (LockVerificationRuntimeRow, error)
+	// scope: credential 无锁预读引导令牌归属实例与角色，供事务按 ② instance -> ③a/⑤ -> ⑦ token 正向加锁。
+	LookupInstanceTunnelTokenMetaByHash(ctx context.Context, tokenHash string) (LookupInstanceTunnelTokenMetaByHashRow, error)
 	MarkAgentArtifactObjectUnreferenced(ctx context.Context, arg MarkAgentArtifactObjectUnreferencedParams) error
 	// scope: user 站内通知按用户汇总，跨所属租户。
 	MarkAllNotificationsRead(ctx context.Context, arg MarkAllNotificationsReadParams) (int64, error)

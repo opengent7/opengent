@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net/url"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -97,7 +98,18 @@ func (db *fakeInstanceTunnelDB) Exec(_ context.Context, query string, args ...an
 
 func (db *fakeInstanceTunnelDB) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
 	if strings.Contains(query, "-- name: LockInstanceUnconsumedTunnelTokensForUpdate ") {
-		return &fakeTunnelOpRows{idx: -1}, nil
+		tenantID := args[0].(string)
+		instID := args[1].(string)
+		db.mu.Lock()
+		var out []sqlc.InstanceTunnelToken
+		for _, tok := range db.tokens {
+			if tok.TenantID == tenantID && tok.InstanceID == instID && !tok.UsedAt.Valid {
+				out = append(out, *tok)
+			}
+		}
+		db.mu.Unlock()
+		sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+		return &fakeTunnelTokenRows{tokens: out, idx: -1}, nil
 	}
 	if strings.Contains(query, "-- name: ListInstanceOperationsPage ") {
 		tenantID := args[0].(string)
@@ -160,6 +172,22 @@ func (db *fakeInstanceTunnelDB) QueryRow(_ context.Context, query string, args .
 			*dest[8].(*pgtype.Timestamptz) = cp.CandidateIdentityPurgedAt
 			*dest[9].(*pgtype.Timestamptz) = cp.CreatedAt
 			*dest[10].(*pgtype.Timestamptz) = cp.UpdatedAt
+			return nil
+		}}
+	case strings.Contains(query, "-- name: LookupInstanceTunnelTokenMetaByHash "):
+		hash := args[0].(string)
+		tok, ok := db.tokens[hash]
+		if !ok {
+			return errRow{err: pgx.ErrNoRows}
+		}
+		cp := *tok
+		return funcRow{scan: func(dest ...any) error {
+			*dest[0].(*string) = cp.ID
+			*dest[1].(*string) = cp.TenantID
+			*dest[2].(*string) = cp.InstanceID
+			*dest[3].(*string) = cp.TokenRole
+			*dest[4].(*pgtype.Text) = cp.IntentID
+			*dest[5].(*pgtype.Text) = cp.PlacementID
 			return nil
 		}}
 	case strings.Contains(query, "-- name: LockInstanceTunnelTokenByHash "):
@@ -234,6 +262,39 @@ func (db *fakeInstanceTunnelDB) QueryRow(_ context.Context, query string, args .
 	default:
 		return errRow{err: errors.New("unexpected queryrow: " + query)}
 	}
+}
+
+type fakeTunnelTokenRows struct {
+	pgx.Rows
+	tokens []sqlc.InstanceTunnelToken
+	idx    int
+}
+
+func (*fakeTunnelTokenRows) Close()     {}
+func (*fakeTunnelTokenRows) Err() error { return nil }
+func (r *fakeTunnelTokenRows) Next() bool {
+	r.idx++
+	return r.idx < len(r.tokens)
+}
+
+func (r *fakeTunnelTokenRows) Scan(dest ...any) error {
+	cp := r.tokens[r.idx]
+	*dest[0].(*string) = cp.ID
+	*dest[1].(*string) = cp.TenantID
+	*dest[2].(*string) = cp.InstanceID
+	*dest[3].(*string) = cp.TokenHash
+	*dest[4].(*pgtype.Timestamptz) = cp.ExpiresAt
+	*dest[5].(*pgtype.Timestamptz) = cp.UsedAt
+	*dest[6].(*pgtype.Timestamptz) = cp.CreatedAt
+	*dest[7].(*pgtype.Timestamptz) = cp.UpdatedAt
+	*dest[8].(*string) = cp.TokenRole
+	*dest[9].(*pgtype.Text) = cp.TargetID
+	*dest[10].(*pgtype.Int4) = cp.DataGeneration
+	*dest[11].(*pgtype.Int4) = cp.CreateAttemptSeq
+	*dest[12].(*pgtype.Text) = cp.IntentID
+	*dest[13].(*pgtype.Text) = cp.PlacementID
+	*dest[14].(*pgtype.Timestamptz) = cp.RevokedAt
+	return nil
 }
 
 type fakeTunnelOpRows struct {
@@ -809,6 +870,41 @@ func TestRedeemPlacementStrictBindingAndRenewalTopologyGuards(t *testing.T) {
 		db.placementErr = dbErr
 		if err := verifyBindingMatchesCurrentTopology(context.Background(), q, instNoNode, "plm:plm_1"); !errors.Is(err, dbErr) {
 			t.Fatalf("expected DB error propagation, got %v", err)
+		}
+	})
+
+	t.Run("session_claim_and_validate_enforce_topology_binding", func(t *testing.T) {
+		svc, _, db := newTestTunnelSetup(
+			now,
+			tunnel.InstanceTokenPrefix+"sess",
+			sqlc.InstanceTunnelToken{ID: "itt_s", TenantID: "tnt_1", InstanceID: "ins_1"},
+			sqlc.GetInstanceTunnelIdentityRow{
+				ID: "ins_1", TenantID: "tnt_1",
+				TargetID:           pgtype.Text{String: "tgt_new", Valid: true},
+				NodeID:             pgtype.Text{String: "nod_new", Valid: true},
+				State:              string(domain.StateRunning),
+				DataGeneration:     2,
+				TunnelCertSerial:   "ser1",
+				TunnelCertV1Serial: "ser1",
+			},
+			nil,
+		)
+		if err := svc.ValidateInstanceTunnelWithBinding(context.Background(), "ins_1", "ser1", "node:tgt_old:nod_old:1"); !errors.Is(err, errInstanceTunnelClosed) {
+			t.Fatalf("expected stale topology claim rejection on Validate, got %v", err)
+		}
+		if err := svc.ClaimInstanceTunnelWithBinding(context.Background(), "ins_1", "ser1", "", func() error { return nil }); !errors.Is(err, errInstanceTunnelClosed) {
+			t.Fatalf("expected unbound cert rejection against V1 serial on Claim, got %v", err)
+		}
+		published := false
+		if err := svc.ClaimInstanceTunnelWithBinding(context.Background(), "ins_1", "ser1", "node:tgt_new:nod_new:2", func() error {
+			published = true
+			return nil
+		}); err != nil || !published {
+			t.Fatalf("expected matching node topology Claim to succeed, err=%v published=%v", err, published)
+		}
+		db.instances["ins_1"].TunnelCertSerial = ""
+		if err := svc.ValidateInstanceTunnelWithBinding(context.Background(), "ins_1", "ser1", "node:tgt_new:nod_new:2"); !errors.Is(err, errInstanceTunnelClosed) {
+			t.Fatalf("expected cleared serial after cutover to fail Validate, got %v", err)
 		}
 	})
 }

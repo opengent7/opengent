@@ -305,7 +305,7 @@ INSERT INTO instance_target_migrations (
     $7, $8, $9, $10,
     $11, $12, $13,
     $14, $15, $16, $17, $18
-) RETURNING id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at
+) RETURNING id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at, verify_deadline_at
 `
 
 type CreateInstanceTargetMigrationParams struct {
@@ -400,6 +400,7 @@ func (q *Queries) CreateInstanceTargetMigration(ctx context.Context, arg CreateI
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.VerifyDeadlineAt,
 	)
 	return i, err
 }
@@ -1097,7 +1098,7 @@ func (q *Queries) GetExecutionTargetWithSandboxConfig(ctx context.Context, arg G
 }
 
 const getInstanceTargetMigration = `-- name: GetInstanceTargetMigration :one
-SELECT id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at FROM instance_target_migrations
+SELECT id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at, verify_deadline_at FROM instance_target_migrations
 WHERE tenant_id = $1 AND id = $2
 `
 
@@ -1155,6 +1156,7 @@ func (q *Queries) GetInstanceTargetMigration(ctx context.Context, arg GetInstanc
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.VerifyDeadlineAt,
 	)
 	return i, err
 }
@@ -1179,6 +1181,23 @@ func (q *Queries) GetMultiCloudRolloutSettings(ctx context.Context) (GetMultiClo
 	var i GetMultiCloudRolloutSettingsRow
 	err := row.Scan(&i.MultiCloudV1Rollout, &i.QuarantinedDrivers, &i.TransitionLedgerInstalledAt)
 	return i, err
+}
+
+const getSandboxCreationIntentOperationID = `-- name: GetSandboxCreationIntentOperationID :one
+SELECT operation_id FROM sandbox_creation_intents
+WHERE tenant_id = $1 AND id = $2
+`
+
+type GetSandboxCreationIntentOperationIDParams struct {
+	TenantID string
+	ID       string
+}
+
+func (q *Queries) GetSandboxCreationIntentOperationID(ctx context.Context, arg GetSandboxCreationIntentOperationIDParams) (string, error) {
+	row := q.db.QueryRow(ctx, getSandboxCreationIntentOperationID, arg.TenantID, arg.ID)
+	var operation_id string
+	err := row.Scan(&operation_id)
+	return operation_id, err
 }
 
 const getTargetSandboxCredentialVersion = `-- name: GetTargetSandboxCredentialVersion :one
@@ -1410,7 +1429,7 @@ func (q *Queries) ListDeferredDeleteSnapshots(ctx context.Context, arg ListDefer
 }
 
 const listOpenTargetMigrations = `-- name: ListOpenTargetMigrations :many
-SELECT id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at FROM instance_target_migrations
+SELECT id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at, verify_deadline_at FROM instance_target_migrations
 WHERE completed_at IS NULL
   AND phase NOT IN ('succeeded', 'failed', 'cancelled', 'abandoned_to_rebuild', 'activation_failed')
   AND id > $1
@@ -1479,6 +1498,7 @@ func (q *Queries) ListOpenTargetMigrations(ctx context.Context, arg ListOpenTarg
 			&i.CreatedAt,
 			&i.UpdatedAt,
 			&i.CompletedAt,
+			&i.VerifyDeadlineAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2284,7 +2304,7 @@ func (q *Queries) LockInstancePlacementTransitionsForInstance(ctx context.Contex
 }
 
 const lockInstanceTargetMigration = `-- name: LockInstanceTargetMigration :one
-SELECT id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at FROM instance_target_migrations
+SELECT id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at, verify_deadline_at FROM instance_target_migrations
 WHERE tenant_id = $1 AND id = $2
 FOR UPDATE
 `
@@ -2343,6 +2363,7 @@ func (q *Queries) LockInstanceTargetMigration(ctx context.Context, arg LockInsta
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.VerifyDeadlineAt,
 	)
 	return i, err
 }
@@ -3488,7 +3509,7 @@ SET phase = $1,
     completed_at = $4,
     updated_at = now()
 WHERE tenant_id = $5 AND id = $6
-RETURNING id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at
+RETURNING id, tenant_id, original_project_id, project_id, instance_id, operation_id, source_target_id, source_node_id, source_generation, source_prior_state, destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase, recovery_snapshot_id, recovery_pinned, captured_final_snapshot_id, captured_final_operation_id, source_freeze_boot_epoch, source_sealed_volume_digest, source_temp_capture_state, source_post_capture_stopped_at, source_clean_snapshot_id, source_clean_proof_valid, source_k8s_cr_uid, candidate_placement_id, candidate_node_lease_id, candidate_attempt_seq, candidate_fence_seq, candidate_restore_seq, verified_restore_job_id, park_clean_ineligible, park_start_restore_job_id, park_start_boot_marker, park_pre_stop_boot_marker, park_post_stop_boot_marker, last_node_attempt_seq, pending_failed_snapshot_cleanup_ids, last_error_code, last_error_message, created_at, updated_at, completed_at, verify_deadline_at
 `
 
 type UpdateInstanceTargetMigrationPhaseParams struct {
@@ -3556,6 +3577,7 @@ func (q *Queries) UpdateInstanceTargetMigrationPhase(ctx context.Context, arg Up
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.CompletedAt,
+		&i.VerifyDeadlineAt,
 	)
 	return i, err
 }
