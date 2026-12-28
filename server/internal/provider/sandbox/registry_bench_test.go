@@ -147,3 +147,29 @@ func TestRegistryLookupIsolationAndCapabilitiesParity(t *testing.T) {
 		t.Fatal("LookupProfile leaked mutable descriptor slice")
 	}
 }
+
+func TestCapabilitiesEgressProfilesMutationIsolation(t *testing.T) {
+	checkFresh := func(name string, get func() provider.Capabilities) {
+		t.Helper()
+		first := get()
+		if len(first.EgressProfiles) < 2 || first.EgressProfiles[0] != "default" {
+			t.Fatalf("%s: unexpected initial EgressProfiles=%v", name, first.EgressProfiles)
+		}
+		first.EgressProfiles[0] = "mutated"
+		second := get()
+		if len(second.EgressProfiles) < 2 || second.EgressProfiles[0] != "default" {
+			t.Fatalf("%s: EgressProfiles shared across calls: got %v", name, second.EgressProfiles)
+		}
+	}
+
+	router := &sandbox.Router{}
+	checkFresh("Router", router.Capabilities)
+
+	csdk := &computesdk.Driver{}
+	checkFresh("ComputeSDK", csdk.Capabilities)
+
+	for _, p := range nativesandbox.Profiles() {
+		drv := nativesandbox.NewDriver(p, nil, nil)
+		checkFresh("NativeSandbox/"+p.Descriptor.Driver, drv.Capabilities)
+	}
+}

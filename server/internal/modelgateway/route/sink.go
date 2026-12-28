@@ -14,6 +14,8 @@ type sinking struct {
 	n  uint64
 }
 
+const maxSunkEntries = 4096
+
 type sinks struct {
 	mu sync.RWMutex
 	m  map[string]sinking
@@ -25,6 +27,22 @@ func (k *sinks) sink(who string, now time.Time) {
 	defer k.mu.Unlock()
 	if k.m == nil {
 		k.m = map[string]sinking{}
+	}
+	if _, exists := k.m[who]; !exists {
+		for len(k.m) >= maxSunkEntries {
+			var oldestKey string
+			var oldestSeq uint64
+			first := true
+			for key, entry := range k.m {
+				if first || entry.n < oldestSeq {
+					oldestKey, oldestSeq, first = key, entry.n, false
+				}
+			}
+			if first {
+				break
+			}
+			delete(k.m, oldestKey)
+		}
 	}
 	k.n++
 	k.m[who] = sinking{now, k.n}

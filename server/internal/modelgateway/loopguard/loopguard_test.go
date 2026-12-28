@@ -611,6 +611,68 @@ func TestFastPathBoundaryEquivalence(t *testing.T) {
 		}
 	})
 
+	t.Run("unescDyn and unescBuf scrub both old and reallocated backing arrays on invalid UTF-8 expansion", func(t *testing.T) {
+		marker := []byte("SECRET_UTF8_REALLOC_MARKER_42")
+
+		g := New()
+		rawDyn := make([]byte, 0, 1200)
+		rawDyn = append(rawDyn, `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"`...)
+		rawDyn = append(rawDyn, marker...)
+		rawDyn = append(rawDyn, bytes.Repeat([]byte{0xff}, 520)...)
+		rawDyn = append(rawDyn, `\n"}}`...)
+		rawDyn = append(rawDyn, '\n', '\n')
+		if g.FeedSSE(rawDyn) {
+			t.Fatal("unexpected trip")
+		}
+		if cap(g.unescDyn) == 0 {
+			t.Fatal("expected unescDyn to be allocated for >512B escaped delta")
+		}
+		dynBacking := g.unescDyn[:cap(g.unescDyn)]
+		if bytes.Contains(dynBacking, marker) {
+			t.Fatal("unescDyn old backing array retained plaintext marker after invalid UTF-8 reallocation")
+		}
+		for i, b := range dynBacking {
+			if b != 0 {
+				t.Fatalf("unescDyn byte %d not zeroed after reallocation: %d", i, b)
+			}
+		}
+
+		gSmall := New()
+		rawSmall := make([]byte, 0, 512)
+		rawSmall = append(rawSmall, `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"`...)
+		rawSmall = append(rawSmall, marker...)
+		rawSmall = append(rawSmall, bytes.Repeat([]byte{0xff}, 220)...)
+		rawSmall = append(rawSmall, `\n"}}`...)
+		rawSmall = append(rawSmall, '\n', '\n')
+		if gSmall.FeedSSE(rawSmall) {
+			t.Fatal("unexpected trip")
+		}
+		if bytes.Contains(gSmall.unescBuf[:], marker) {
+			t.Fatal("unescBuf retained plaintext marker after invalid UTF-8 reallocation")
+		}
+		for i, b := range gSmall.unescBuf {
+			if b != 0 {
+				t.Fatalf("unescBuf byte %d not zeroed after reallocation: %d", i, b)
+			}
+		}
+
+		orig := make([]byte, 0, 16)
+		orig = append(orig, marker[:12]...)
+		reallocated := make([]byte, 0, 64)
+		reallocated = append(reallocated, marker...)
+		scrubPair(orig, reallocated)
+		for i, b := range orig[:cap(orig)] {
+			if b != 0 {
+				t.Fatalf("scrubPair left orig byte %d non-zero: %d", i, b)
+			}
+		}
+		for i, b := range reallocated[:cap(reallocated)] {
+			if b != 0 {
+				t.Fatalf("scrubPair left reallocated byte %d non-zero: %d", i, b)
+			}
+		}
+	})
+
 	t.Run("reused argLoop still isolates and detects loops across tool boundaries", func(t *testing.T) {
 		g := New()
 		for call := range 10 {

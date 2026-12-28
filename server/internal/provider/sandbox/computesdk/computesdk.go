@@ -78,10 +78,7 @@ func Registration(httpClient *http.Client, production bool, quarantine func(ctx 
 
 func (d *Driver) Descriptor() domain.SandboxDriverDescriptor { return Descriptor() }
 
-var (
-	defaultEgressProfiles = []string{"default", "hermetic"}
-	defaultHTTPClient     = &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
-)
+var defaultHTTPClient = &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
 
 func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
@@ -94,7 +91,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		UserIsolation:  true,
 		CustomImage:    true,
 		Ephemeral:      true,
-		EgressProfiles: defaultEgressProfiles,
+		EgressProfiles: []string{"default", "hermetic"},
 	}
 }
 

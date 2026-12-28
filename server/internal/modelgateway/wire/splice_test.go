@@ -54,6 +54,8 @@ func TestParseTopLevelObjectValidityParity(t *testing.T) {
 		`{"a":1}{"b":2}`,
 		`{"a":1} trailing`,
 		`{"a":` + strings.Repeat("[", maxJSONDepth+2) + strings.Repeat("]", maxJSONDepth+2) + `}`,
+		`{"a":` + strings.Repeat("[", maxJSONDepth) + strings.Repeat("]", maxJSONDepth) + `}`,
+		`{"a":` + strings.Repeat(`{"k":`, maxJSONDepth-1) + `{}` + strings.Repeat("}", maxJSONDepth-1) + `}`,
 	}
 	for _, tc := range invalidCases {
 		if _, ok := ParseTopLevelObject([]byte(tc)); ok {

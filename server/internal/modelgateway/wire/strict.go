@@ -235,7 +235,7 @@ func RejectAmbiguousRequestKeys(proto Protocol, body []byte) error {
 			pos, err = inspectStrictArrayOrObject(body, valPos, 1)
 		default:
 			var validVal bool
-			pos, validVal = skipJSONValue(body, valPos)
+			pos, validVal = skipJSONValueAtDepth(body, valPos, 1)
 			if !validVal {
 				return nil
 			}
@@ -305,7 +305,7 @@ func inspectStrictArrayOrObject(body []byte, pos int, depth int) (int, error) {
 			return 0, errMalformedJSON
 		}
 	default:
-		end, ok := skipJSONValue(body, pos)
+		end, ok := skipJSONValueAtDepth(body, pos, depth)
 		if !ok {
 			return 0, errMalformedJSON
 		}
@@ -322,7 +322,7 @@ func inspectStrictObject(body []byte, pos int, depth int) (int, error) {
 		return 0, errMalformedJSON
 	}
 	if body[pos] != '{' {
-		end, ok := skipJSONValue(body, pos)
+		end, ok := skipJSONValueAtDepth(body, pos, depth)
 		if !ok {
 			return 0, errMalformedJSON
 		}
@@ -365,7 +365,7 @@ func inspectStrictObject(body []byte, pos int, depth int) (int, error) {
 				return 0, err
 			}
 		} else {
-			end, validVal := skipJSONValue(body, valPos)
+			end, validVal := skipJSONValueAtDepth(body, valPos, depth+1)
 			if !validVal {
 				return 0, errMalformedJSON
 			}

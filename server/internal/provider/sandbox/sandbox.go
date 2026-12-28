@@ -394,8 +394,6 @@ func (r *Router) SetRegistry(registry *Registry) error {
 	return nil
 }
 
-var defaultEgressProfiles = []string{"default", "hermetic"}
-
 func (r *Router) driver(name string) (Driver, bool) {
 	if registry := r.registry.Load(); registry != nil {
 		registration, ok := registry.lookupEntry(name)
@@ -435,7 +433,7 @@ func (r *Router) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence: provider.PersistencePause, Hibernate: provider.HibernatePause, Access: provider.AccessInstanceTunnel,
 		Egress: provider.EgressTunnel, Isolation: provider.IsolationProviderManaged, UserIsolation: true, Nodes: false,
-		CustomImage: false, Ephemeral: true, Fork: true, EgressProfiles: defaultEgressProfiles,
+		CustomImage: false, Ephemeral: true, Fork: true, EgressProfiles: []string{"default", "hermetic"},
 	}
 }
 

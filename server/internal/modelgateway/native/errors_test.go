@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -279,6 +280,34 @@ func TestIsEmptyReplyJSONFastSlowParity(t *testing.T) {
 		{name: "gemini text", proto: wire.Gemini, body: `{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`, want: false},
 		{name: "gemini empty parts", proto: wire.Gemini, body: `{"candidates":[{"content":{"parts":[{"text":"   "}]}}]}`, want: true},
 		{name: "gemini functionCall", proto: wire.Gemini, body: `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f"}}]}}]}`, want: false},
+
+		{name: "responses dup output_text case alias clears", proto: wire.Responses, body: `{"output_text":"hello","OUTPUT_TEXT":"","output":[]}`, want: true},
+		{name: "responses dup output_text exact clears", proto: wire.Responses, body: `{"output_text":"hello","output_text":"","output":[]}`, want: true},
+		{name: "responses unicode escaped output_text clears", proto: wire.Responses, body: `{"\u006futput_text":"hello","output_text":"","output":[]}`, want: true},
+		{name: "responses dup output case alias clears", proto: wire.Responses, body: `{"output":[{"type":"message","content":[{"type":"output_text","text":"hi"}]}],"OUTPUT":[]}`, want: true},
+		{name: "responses nested item type alias to message", proto: wire.Responses, body: `{"output":[{"type":"function_call","TYPE":"message","content":[{"type":"output_text","text":""}]}]}`, want: true},
+		{name: "responses nested part text alias clears", proto: wire.Responses, body: `{"output":[{"type":"message","content":[{"type":"output_text","text":"hi","TEXT":""}]}]}`, want: true},
+		{name: "responses nested part type alias to output_text", proto: wire.Responses, body: `{"output":[{"type":"message","content":[{"type":"other","TYPE":"output_text","text":""}]}]}`, want: true},
+
+		{name: "chat dup choices case alias clears", proto: wire.Chat, body: `{"choices":[{"message":{"content":"hello"}}],"CHOICES":[]}`, want: true},
+		{name: "chat dup message case alias clears", proto: wire.Chat, body: `{"choices":[{"message":{"content":"hello"},"MESSAGE":{"content":""}}]}`, want: true},
+		{name: "chat nested content case alias clears", proto: wire.Chat, body: `{"choices":[{"message":{"content":"hello","CONTENT":""}}]}`, want: true},
+		{name: "chat nested content exact dup clears", proto: wire.Chat, body: `{"choices":[{"message":{"content":"hello","content":null}}]}`, want: true},
+		{name: "chat nested content unicode escape clears", proto: wire.Chat, body: `{"choices":[{"message":{"\u0063ontent":"hello","content":""}}]}`, want: true},
+		{name: "chat nested tool_calls case alias clears", proto: wire.Chat, body: `{"choices":[{"message":{"tool_calls":[{"id":"1"}],"TOOL_CALLS":[]}}]}`, want: true},
+		{name: "chat nested reasoning case alias clears", proto: wire.Chat, body: `{"choices":[{"message":{"reasoning":"hi","REASONING":""}}]}`, want: true},
+
+		{name: "anthropic dup content case alias clears", proto: wire.Anthropic, body: `{"content":[{"type":"text","text":"hi"}],"CONTENT":[]}`, want: true},
+		{name: "anthropic block text case alias clears", proto: wire.Anthropic, body: `{"content":[{"type":"text","text":"hello","TEXT":""}]}`, want: true},
+		{name: "anthropic block text unicode escape clears", proto: wire.Anthropic, body: `{"content":[{"type":"text","\u0074ext":"hello","text":""}]}`, want: true},
+		{name: "anthropic block thinking case alias clears", proto: wire.Anthropic, body: `{"content":[{"type":"thinking","thinking":"x","THINKING":""}]}`, want: true},
+		{name: "anthropic block type case alias to text", proto: wire.Anthropic, body: `{"content":[{"type":"tool_use","TYPE":"text","text":""}]}`, want: true},
+
+		{name: "gemini dup candidates case alias clears", proto: wire.Gemini, body: `{"candidates":[{"content":{"parts":[{"text":"hi"}]}}],"CANDIDATES":[]}`, want: true},
+		{name: "gemini dup content case alias clears", proto: wire.Gemini, body: `{"candidates":[{"content":{"parts":[{"text":"hi"}]},"CONTENT":{"parts":[]}}]}`, want: true},
+		{name: "gemini part text case alias clears", proto: wire.Gemini, body: `{"candidates":[{"content":{"parts":[{"text":"hi","TEXT":""}]}}]}`, want: true},
+		{name: "gemini part text unicode escape clears", proto: wire.Gemini, body: `{"candidates":[{"content":{"parts":[{"\u0074ext":"hi","text":""}]}}]}`, want: true},
+		{name: "gemini part functionCall case alias clears", proto: wire.Gemini, body: `{"candidates":[{"content":{"parts":[{"functionCall":{"name":"f"},"FUNCTIONCALL":null}]}}]}`, want: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -291,5 +320,128 @@ func TestIsEmptyReplyJSONFastSlowParity(t *testing.T) {
 				t.Fatalf("fast/slow mismatch: fast=%v slow=%v", got, slow)
 			}
 		})
+	}
+}
+
+func TestCompatBodyEffortBoundaryMatrix(t *testing.T) {
+	cases := []struct {
+		name       string
+		body       string
+		wantBudget int
+	}{
+		{
+			name:       "plain effort low",
+			body:       `{"model":"claude","thinking":{"type":"enabled"},"output_config":{"effort":"low"}}`,
+			wantBudget: 4096,
+		},
+		{
+			name:       "case alias EFFORT overwrites earlier effort",
+			body:       `{"model":"claude","thinking":{"type":"enabled"},"output_config":{"effort":"low","EFFORT":"max"}}`,
+			wantBudget: 32000,
+		},
+		{
+			name:       "trailing null preserves earlier effort",
+			body:       `{"model":"claude","thinking":{"type":"enabled"},"output_config":{"effort":"high","effort":null}}`,
+			wantBudget: 24000,
+		},
+		{
+			name:       "trailing empty string clears earlier effort",
+			body:       `{"model":"claude","thinking":{"type":"enabled"},"output_config":{"effort":"high","effort":""}}`,
+			wantBudget: 10000,
+		},
+		{
+			name:       "single uppercase EFFORT key",
+			body:       `{"model":"claude","thinking":{"type":"enabled"},"output_config":{"EFFORT":"low"}}`,
+			wantBudget: 4096,
+		},
+		{
+			name:       "unicode escaped key",
+			body:       `{"model":"claude","thinking":{"type":"enabled"},"output_config":{"\u0065ffort":"max"}}`,
+			wantBudget: 32000,
+		},
+		{
+			name:       "escaped effort value",
+			body:       `{"model":"claude","thinking":{"type":"enabled"},"output_config":{"effort":"hi\u0067h"}}`,
+			wantBudget: 24000,
+		},
+		{
+			name:       "non-string effort falls back to default",
+			body:       `{"model":"claude","thinking":{"type":"enabled"},"output_config":{"effort":123}}`,
+			wantBudget: 10000,
+		},
+		{
+			name:       "duplicate exact effort last wins",
+			body:       `{"model":"claude","thinking":{"type":"enabled"},"output_config":{"effort":"low","effort":"high"}}`,
+			wantBudget: 24000,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := compatBody(wire.Anthropic, []byte(tc.body), "claude", false)
+			var parsed struct {
+				Thinking struct {
+					BudgetTokens int `json:"budget_tokens"`
+				} `json:"thinking"`
+			}
+			if err := json.Unmarshal(out, &parsed); err != nil {
+				t.Fatalf("unmarshal rewritten body: %v (%s)", err, string(out))
+			}
+			if parsed.Thinking.BudgetTokens != tc.wantBudget {
+				t.Fatalf("budget_tokens=%d want %d (out=%s)", parsed.Thinking.BudgetTokens, tc.wantBudget, string(out))
+			}
+		})
+	}
+}
+
+func TestRewriteThinkingAdaptiveMaxNestingDepthParity(t *testing.T) {
+	buildNested := func(totalDepth int, leaf string, wrapObj bool) []byte {
+		inner := totalDepth - 1
+		var sb strings.Builder
+		sb.WriteString(`{"thinking":{"type":"enabled","budget_tokens":4096},"nested":`)
+		if wrapObj {
+			for range inner - 1 {
+				sb.WriteString(`{"a":`)
+			}
+			sb.WriteString(leaf)
+			for range inner - 1 {
+				sb.WriteByte('}')
+			}
+		} else {
+			for range inner - 1 {
+				sb.WriteByte('[')
+			}
+			sb.WriteString(leaf)
+			for range inner - 1 {
+				sb.WriteByte(']')
+			}
+		}
+		sb.WriteByte('}')
+		return []byte(sb.String())
+	}
+
+	for _, leafCase := range []struct {
+		name    string
+		leaf    string
+		wrapObj bool
+	}{
+		{name: "empty_array", leaf: `[]`, wrapObj: false},
+		{name: "nonempty_array", leaf: `[1]`, wrapObj: false},
+		{name: "empty_object", leaf: `{}`, wrapObj: true},
+		{name: "nonempty_object", leaf: `{"x":1}`, wrapObj: true},
+	} {
+		for _, totalDepth := range []int{9999, 10000, 10001} {
+			name := leafCase.name + "/depth=" + strconv.Itoa(totalDepth)
+			t.Run(name, func(t *testing.T) {
+				body := buildNested(totalDepth, leafCase.leaf, leafCase.wrapObj)
+				var probe map[string]any
+				wantOK := json.NewDecoder(strings.NewReader(string(body))).Decode(&probe) == nil
+				_, gotOK := rewriteThinkingAdaptive(body)
+				if gotOK != wantOK {
+					t.Fatalf("depth=%d (%s): rewriteThinkingAdaptive ok=%v, encoding/json Decode ok=%v",
+						totalDepth, leafCase.name, gotOK, wantOK)
+				}
+			})
+		}
 	}
 }

@@ -273,7 +273,6 @@ var nativeProfiles = []Profile{
 }
 
 var (
-	defaultEgressProfiles  = []string{"default", "hermetic"}
 	defaultHTTPClient      = &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
 	nativeProfilesByDriver map[string]Profile
 )
@@ -389,7 +388,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		CustomImage:    desc.DefaultCustomImage,
 		Ephemeral:      desc.SupportsEphemeral,
 		MaxRun:         desc.DefaultMaxRun,
-		EgressProfiles: defaultEgressProfiles,
+		EgressProfiles: []string{"default", "hermetic"},
 	}
 }
 

@@ -167,4 +167,39 @@ func TestOrderWithPolicyFastPathBoundaryAndConcurrency(t *testing.T) {
 		}
 		wg.Wait()
 	})
+
+	t.Run("sunk map stays bounded under high-cardinality churn and preserves active order", func(t *testing.T) {
+		st := newState(Options{Clock: fixedClock(now)}.withDefaults())
+		total := maxSunkEntries + 128
+		for i := range total {
+			st.sunk.sink(fmt.Sprintf("prv/acc_%05d", i), now.Add(time.Duration(i)*time.Second))
+		}
+		st.sunk.mu.RLock()
+		gotLen := len(st.sunk.m)
+		_, evictedPresent := st.sunk.m["prv/acc_00000"]
+		_, newestPresent := st.sunk.m[fmt.Sprintf("prv/acc_%05d", total-1)]
+		st.sunk.mu.RUnlock()
+		if gotLen != maxSunkEntries {
+			t.Fatalf("sunk map len=%d, want %d", gotLen, maxSunkEntries)
+		}
+		if evictedPresent {
+			t.Fatal("expected oldest sunk entry prv/acc_00000 to be evicted")
+		}
+		if !newestPresent {
+			t.Fatal("expected newest sunk entry to be retained")
+		}
+
+		cOld := Candidate{Member: 0, Rank: 0, ProviderID: "prv", AccountID: fmt.Sprintf("acc_%05d", total-10)}
+		cMid := Candidate{Member: 1, Rank: 1, ProviderID: "prv", AccountID: fmt.Sprintf("acc_%05d", total-5)}
+		cFresh := Candidate{Member: 2, Rank: 2, ProviderID: "prv", AccountID: "acc_unsunk"}
+		out := st.OrderWithPolicy("grp_1", []Candidate{cMid, cOld, cFresh}, "", Policy{
+			Strategy: StrategyOrder,
+			SinkMode: SinkSink,
+		})
+		if out[0].AccountID != cFresh.AccountID || out[1].AccountID != cOld.AccountID || out[2].AccountID != cMid.AccountID {
+			t.Fatalf("unexpected sink order: got [%s, %s, %s], want [%s, %s, %s]",
+				out[0].AccountID, out[1].AccountID, out[2].AccountID,
+				cFresh.AccountID, cOld.AccountID, cMid.AccountID)
+		}
+	})
 }

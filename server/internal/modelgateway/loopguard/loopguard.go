@@ -458,6 +458,13 @@ func (g *Guard) unescScratch(need int) []byte {
 	return g.unescDyn
 }
 
+func scrubPair(orig, out []byte) {
+	clear(orig[:cap(orig)])
+	if cap(out) > 0 && (cap(orig) == 0 || &out[:1][0] != &orig[:1][0]) {
+		clear(out[:cap(out)])
+	}
+}
+
 func (g *Guard) feedJSONString(raw []byte, kind feedKind, idx int) bool {
 	if len(raw) <= 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
 		return false
@@ -467,20 +474,32 @@ func (g *Guard) feedJSONString(raw []byte, kind feedKind, idx int) bool {
 		return g.dispatchFeedBytes(kind, idx, inner)
 	}
 	if len(inner) <= len(g.unescBuf) {
-		if unesc, ok := wire.AppendUnescapedJSONString(g.unescBuf[:0], raw, 0); ok {
+		orig := g.unescBuf[:0]
+		unesc, ok := wire.AppendUnescapedJSONString(orig, raw, 0)
+		if ok {
 			tripped := g.dispatchFeedBytes(kind, idx, unesc)
-			clear(unesc)
+			scrubPair(orig, unesc)
 			return tripped
 		}
+		scrubPair(orig, unesc)
 	} else if len(inner) <= pendingRetain {
-		if unesc, ok := wire.AppendUnescapedJSONString(g.unescScratch(len(inner)), raw, 0); ok {
+		orig := g.unescScratch(len(inner))
+		unesc, ok := wire.AppendUnescapedJSONString(orig, raw, 0)
+		if ok {
 			tripped := g.dispatchFeedBytes(kind, idx, unesc)
-			clear(unesc)
+			scrubPair(orig, unesc)
 			return tripped
 		}
-	} else if unesc, ok := wire.AppendUnescapedJSONString(make([]byte, 0, len(inner)), raw, 0); ok {
-		defer clear(unesc)
-		return g.dispatchFeedBytes(kind, idx, unesc)
+		scrubPair(orig, unesc)
+	} else {
+		orig := make([]byte, 0, len(inner))
+		unesc, ok := wire.AppendUnescapedJSONString(orig, raw, 0)
+		if ok {
+			tripped := g.dispatchFeedBytes(kind, idx, unesc)
+			scrubPair(orig, unesc)
+			return tripped
+		}
+		scrubPair(orig, unesc)
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil && s != "" {

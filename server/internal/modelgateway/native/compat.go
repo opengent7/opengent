@@ -171,43 +171,7 @@ func ensureAnthropicThinkingBudget(src []byte, fields []wire.TopLevelField) ([]b
 
 	effort := ""
 	if len(rawOutputConfig) >= 2 && rawOutputConfig[0] == '{' {
-		var ocBuf [8]wire.TopLevelField
-		on, oOver, ok := wire.ScanTopLevelFields(rawOutputConfig, ocBuf[:])
-		if ok {
-			var ocFields []wire.TopLevelField
-			if !oOver {
-				ocFields = ocBuf[:on]
-			} else if obj, ok := wire.ParseTopLevelObject(rawOutputConfig); ok {
-				ocFields = obj.Fields
-			}
-			var rawEffortExact, rawEffortAlias []byte
-			for i := range ocFields {
-				f := &ocFields[i]
-				if !f.KeyEqualFold(rawOutputConfig, "effort") {
-					continue
-				}
-				if f.KeyEquals(rawOutputConfig, "effort") {
-					rawEffortExact = f.ValRaw(rawOutputConfig)
-				} else {
-					rawEffortAlias = f.ValRaw(rawOutputConfig)
-				}
-			}
-			rawEffort := rawEffortExact
-			if rawEffort == nil {
-				rawEffort = rawEffortAlias
-			}
-			if len(rawEffort) > 2 && rawEffort[0] == '"' && rawEffort[len(rawEffort)-1] == '"' {
-				inner := rawEffort[1 : len(rawEffort)-1]
-				if bytes.IndexByte(inner, '\\') < 0 {
-					effort = strings.ToLower(strings.TrimSpace(string(inner)))
-				} else {
-					var s string
-					if json.Unmarshal(rawEffort, &s) == nil {
-						effort = strings.ToLower(strings.TrimSpace(s))
-					}
-				}
-			}
-		}
+		effort = parseEffortFromOutputConfig(rawOutputConfig)
 	}
 	budget := 10000
 	switch effort {
@@ -239,6 +203,59 @@ func ensureAnthropicThinkingBudget(src []byte, fields []wire.TopLevelField) ([]b
 		Key:      "budget_tokens",
 		RawValue: rawVal,
 	}), true
+}
+
+func parseEffortFromOutputConfig(rawOutputConfig []byte) string {
+	var ocBuf [8]wire.TopLevelField
+	on, oOver, ok := wire.ScanTopLevelFields(rawOutputConfig, ocBuf[:])
+	if !ok {
+		return parseEffortFromOutputConfigSlow(rawOutputConfig)
+	}
+	var ocFields []wire.TopLevelField
+	if !oOver {
+		ocFields = ocBuf[:on]
+	} else if obj, ok := wire.ParseTopLevelObject(rawOutputConfig); ok {
+		ocFields = obj.Fields
+	} else {
+		return parseEffortFromOutputConfigSlow(rawOutputConfig)
+	}
+	var rawEffort []byte
+	effortCount := 0
+	for i := range ocFields {
+		f := &ocFields[i]
+		if !f.KeyEqualFold(rawOutputConfig, "effort") {
+			continue
+		}
+		if f.HasEscape || f.HasNonASCII || !f.KeyEquals(rawOutputConfig, "effort") {
+			return parseEffortFromOutputConfigSlow(rawOutputConfig)
+		}
+		effortCount++
+		if effortCount > 1 {
+			return parseEffortFromOutputConfigSlow(rawOutputConfig)
+		}
+		rawEffort = f.ValRaw(rawOutputConfig)
+	}
+	if effortCount == 0 {
+		return ""
+	}
+	if len(rawEffort) < 2 || rawEffort[0] != '"' || rawEffort[len(rawEffort)-1] != '"' {
+		return parseEffortFromOutputConfigSlow(rawOutputConfig)
+	}
+	inner := rawEffort[1 : len(rawEffort)-1]
+	if bytes.IndexByte(inner, '\\') >= 0 {
+		return parseEffortFromOutputConfigSlow(rawOutputConfig)
+	}
+	return strings.ToLower(strings.TrimSpace(string(inner)))
+}
+
+func parseEffortFromOutputConfigSlow(rawOutputConfig []byte) string {
+	var oc struct {
+		Effort string `json:"effort"`
+	}
+	if json.Unmarshal(rawOutputConfig, &oc) == nil {
+		return strings.ToLower(strings.TrimSpace(oc.Effort))
+	}
+	return ""
 }
 
 func parsePositiveJSONNumber(raw []byte) (float64, bool) {
