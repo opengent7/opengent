@@ -779,7 +779,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     expect(await screen.findByText("新增外部网关连接")).toBeInTheDocument();
   });
 
-  it("allows editing Base URL, probing the new URL with saved credentials, and saving directly", async () => {
+  it("allows editing Base URL, probing same-origin with saved credentials and cross-host without saved credentials, and saving directly", async () => {
     const user = userEvent.setup();
     const update = vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue({
       ...CREATED_PROVIDER,
@@ -789,13 +789,26 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     const urlInput = await screen.findByLabelText("Base URL");
     await user.clear(urlInput);
-    await user.type(urlInput, "https://new-relay.example.com/v2");
+    await user.type(urlInput, "https://tokenrhythm.studio/v1beta");
 
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
     expect(detect.mock.calls[0]![0].body).toEqual(
       expect.objectContaining({
         provider_id: CREATED_PROVIDER.id,
+        chat_base_url: "https://tokenrhythm.studio/v1beta",
+        api_key: undefined,
+      }),
+    );
+
+    await user.clear(urlInput);
+    await user.type(urlInput, "https://new-relay.example.com/v2");
+
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
+    expect(detect.mock.calls[1]![0].body).toEqual(
+      expect.objectContaining({
+        provider_id: undefined,
         chat_base_url: "https://new-relay.example.com/v2",
         api_key: undefined,
       }),
@@ -912,7 +925,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     expect(screen.getByLabelText("模型列表地址")).toHaveValue("");
   });
 
-  it("D-150: keeps same-origin /v1beta edits frictionless, and prompts for rebind/probe keys on cross-host edits", async () => {
+  it("D-150: keeps same-origin /v1beta edits frictionless, and reuses inline account key inputs for probing and saving on cross-host edits", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({
       items: [
@@ -948,24 +961,24 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
     await user.type(urlInput, "https://tokenrhythm.studio/v1beta");
-    expect(screen.queryByText("目标后端已变更，需重新绑定凭据")).toBeNull();
+    expect(screen.queryByPlaceholderText(/输入新 API Key.*09DI/)).toBeNull();
 
     await user.clear(urlInput);
     await user.type(urlInput, "https://new-relay.example.com/v1");
-    expect(await screen.findByText("目标后端已变更，需重新绑定凭据")).toBeVisible();
+    const inlineKeyInput = await screen.findByPlaceholderText(/输入新 API Key.*09DI/);
+    expect(inlineKeyInput).toBeVisible();
 
-    await user.type(screen.getByLabelText("探测用临时 API Key"), "sk-temp-probe-1234");
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detect).toHaveBeenCalledTimes(1));
-    expect(detect.mock.calls[0]![0].body.api_key).toBe("sk-temp-probe-1234");
+    expect(detect.mock.calls[0]![0].body.provider_id).toBeUndefined();
+    expect(detect.mock.calls[0]![0].body.api_key).toBeUndefined();
 
-    await user.click(screen.getByRole("button", { name: "保存" }));
-    expect(update).not.toHaveBeenCalled();
+    await user.type(inlineKeyInput, "sk-rebound-new-9999");
+    await user.click(screen.getByRole("button", { name: "检测协议" }));
+    await waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
+    expect(detect.mock.calls[1]![0].body.provider_id).toBeUndefined();
+    expect(detect.mock.calls[1]![0].body.api_key).toBe("sk-rebound-new-9999");
 
-    await user.type(
-      screen.getByPlaceholderText(/为 Prod Primary Key.*09DI/),
-      "sk-rebound-new-9999",
-    );
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0].body).toEqual(
@@ -974,6 +987,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
         account_keys: [{ account_id: "mga_primary", api_key: "sk-rebound-new-9999" }],
       }),
     );
+    expect(update.mock.calls[0]![0].body.discard_credentials).toBeUndefined();
   });
 
   it("D-150: clears hidden rebind keys when reverting cross-host URL back to original destination", async () => {
@@ -1005,16 +1019,13 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
     await user.type(urlInput, "https://other-relay.example.com/v1");
-    expect(await screen.findByText("目标后端已变更，需重新绑定凭据")).toBeVisible();
+    const inlineKeyInput = await screen.findByPlaceholderText(/输入新 API Key.*09DI/);
 
-    await user.type(
-      screen.getByPlaceholderText(/为 Prod Primary Key.*09DI/),
-      "sk-stale-rebind-1234",
-    );
+    await user.type(inlineKeyInput, "sk-stale-rebind-1234");
 
     await user.clear(urlInput);
     await user.type(urlInput, "https://tokenrhythm.studio/v1");
-    await waitFor(() => expect(screen.queryByText("目标后端已变更，需重新绑定凭据")).toBeNull());
+    await waitFor(() => expect(screen.queryByPlaceholderText(/输入新 API Key.*09DI/)).toBeNull());
 
     const nameInput = screen.getByLabelText("名称");
     await user.clear(nameInput);
@@ -1025,7 +1036,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     expect(update.mock.calls[0]![0].body.discard_credentials).toBeUndefined();
   });
 
-  it("D-150: requires discard_credentials when cross-host editing a provider with OAuth saved accounts", async () => {
+  it("D-150: automatically sends discard_credentials when cross-host saving with blank or OAuth accounts", async () => {
     const user = userEvent.setup();
     vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({
       items: [
@@ -1057,16 +1068,72 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     const urlInput = screen.getByLabelText("Base URL");
     await user.clear(urlInput);
     await user.type(urlInput, "https://oauth-new.example.com/v1");
-    expect(await screen.findByText("目标后端已变更，需重新绑定凭据")).toBeVisible();
+    expect(await screen.findByText("保存时清除旧凭据并停用")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "保存" }));
-    expect(update).not.toHaveBeenCalled();
-
-    const discardSwitch = document.getElementById("mgw-rebind-discard");
-    expect(discardSwitch).not.toBeNull();
-    await user.click(discardSwitch!);
     await user.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
     expect(update.mock.calls[0]![0].body.discard_credentials).toBe(true);
+  });
+
+  it("D-150: allows 1-click cross-host save with blank API key (discarding old credential) and creating an extra key", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({
+      items: [
+        {
+          id: "mga_primary",
+          provider_id: CREATED_PROVIDER.id,
+          external_account_ref: "",
+          account_label: "Key 1",
+          auth_kind: "api_key",
+          credential_last4: "09DI",
+          status: "active",
+          limits: {},
+          created_at: "2026-12-05T08:00:00Z",
+          updated_at: "2026-12-05T08:00:00Z",
+        },
+      ],
+    });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    const update = vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue({
+      ...CREATED_PROVIDER,
+      chat_base_url: "http://163.61.30.153:18000",
+    });
+    const createAccount = vi.spyOn(api.modelGateway, "createAccount").mockResolvedValue({
+      id: "mga_extra",
+      provider_id: CREATED_PROVIDER.id,
+      external_account_ref: "",
+      account_label: "Key 2",
+      auth_kind: "api_key",
+      credential_last4: "8888",
+      status: "active",
+      limits: {},
+      created_at: "2026-12-17T08:00:00Z",
+      updated_at: "2026-12-17T08:00:00Z",
+    });
+
+    renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByText("Key 1")).toBeVisible();
+
+    const urlInput = screen.getByLabelText("Base URL");
+    await user.clear(urlInput);
+    await user.type(urlInput, "http://163.61.30.153:18000");
+    expect(await screen.findByPlaceholderText(/输入新 API Key.*09DI/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
+    await user.type(screen.getByLabelText("API Key 1"), "sk-extra-key-8888");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect(update.mock.calls[0]![0].body.account_keys).toBeUndefined();
+    expect(update.mock.calls[0]![0].body.discard_credentials).toBe(true);
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(1));
+    expect(createAccount.mock.calls[0]![0].body).toEqual(
+      expect.objectContaining({
+        account_label: "Key 2",
+        api_key: "sk-extra-key-8888",
+      }),
+    );
   });
 });

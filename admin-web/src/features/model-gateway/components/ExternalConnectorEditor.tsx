@@ -455,6 +455,11 @@ export function ExternalConnectorEditor({
     blocked: save.isPending,
   });
 
+  const rebindPlaceholder = (last4: string) =>
+    last4
+      ? t("modelGateway:providerEditor.rebindInlineKeyPlaceholder", { last4 })
+      : t("modelGateway:keyPlaceholder");
+
   const keepHint = (last4: string) =>
     last4 ? t("modelGateway:keepKey", { last4 }) : t("modelGateway:keyPlaceholder");
 
@@ -673,7 +678,13 @@ export function ExternalConnectorEditor({
                   id="mgw-inference-key"
                   type="password"
                   autoComplete="off"
-                  placeholder={initial ? keepHint(initial.inference_key_last4) : undefined}
+                  placeholder={
+                    initial
+                      ? inferenceDestChanged || newApiCrossUse
+                        ? rebindPlaceholder(initial.inference_key_last4)
+                        : keepHint(initial.inference_key_last4)
+                      : undefined
+                  }
                   aria-invalid={Boolean(errors.inference_api_key)}
                   {...form.register("inference_api_key")}
                 />
@@ -718,7 +729,9 @@ export function ExternalConnectorEditor({
                       autoComplete="off"
                       placeholder={
                         initial && hadManagement
-                          ? keepHint(initial.management_key_last4)
+                          ? managementDestChanged
+                            ? rebindPlaceholder(initial.management_key_last4)
+                            : keepHint(initial.management_key_last4)
                           : undefined
                       }
                       aria-invalid={Boolean(errors.management_api_key)}

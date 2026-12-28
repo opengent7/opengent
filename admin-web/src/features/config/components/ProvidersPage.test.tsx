@@ -170,9 +170,10 @@ describe("config/ProvidersPage legacy notices", () => {
 
     const saveBtn = dialog.getByRole("button", { name: "保存" });
     expect(saveBtn).toBeDisabled();
-    expect(dialog.getByText(/目标后端地址已变更/)).toBeInTheDocument();
+    expect(dialog.getByText(/目标地址已变更/)).toBeInTheDocument();
 
     const keyInput = dialog.getByLabelText("API Key");
+    expect(keyInput).toHaveAttribute("placeholder", "输入新 API Key（原 ****1234）");
     await user.type(keyInput, "   ");
     expect(saveBtn).toBeDisabled();
 

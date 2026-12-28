@@ -184,6 +184,12 @@ export function useProviderAccounts({
     });
   };
 
+  const resetDraftAccounts = () => {
+    setDraftAccounts([
+      { tempId: "k1", label: "Key 1", apiKey: "", maxConcurrency: "", maxRpm: "" },
+    ]);
+  };
+
   const addExistingAccount = useApiMutation({
     mutationFn: async () => {
       if (!initial) return;
@@ -483,6 +489,7 @@ export function useProviderAccounts({
     firstDraftKey,
     hasDraftKey,
     clearDraftKeysUi,
+    resetDraftAccounts,
     buildCreateAccountsPayload,
     addAccountPending: addExistingAccount.isPending,
     rotatingAccountId,

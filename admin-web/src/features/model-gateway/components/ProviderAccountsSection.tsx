@@ -26,10 +26,26 @@ import { SubscriptionQuotaSummary } from "~/features/model-gateway/components/Su
 import { parseBulkApiKeys } from "~/features/model-gateway/modelFamilies";
 import type { ProviderAccountsController } from "~/features/model-gateway/useProviderAccounts";
 
+export type ProviderRebindAccountsState = {
+  active: boolean;
+  accountKeys: Record<string, string>;
+  extraAccounts: {
+    id: string;
+    account_label: string;
+    credential_last4: string;
+    auth_kind: "api_key";
+  }[];
+  showDraftRows: boolean;
+  onAccountKeyChange: (accountId: string, val: string) => void;
+  onAddDraftRow: () => void;
+  onRemoveDraftRow: (tempId: string) => void;
+};
+
 type ProviderAccountsSectionProps = {
   editing: boolean;
   savePending: boolean;
   accounts: ProviderAccountsController;
+  rebind?: ProviderRebindAccountsState;
   isSubscriptionProvider?: boolean;
   onStartDeviceSignIn?: (initialLabel?: string) => void;
   onRefreshUsage?: (account: GatewayAccount) => void;
@@ -40,6 +56,7 @@ export function ProviderAccountsSection({
   editing,
   savePending,
   accounts,
+  rebind,
   isSubscriptionProvider = false,
   onStartDeviceSignIn,
   onRefreshUsage,
@@ -90,6 +107,78 @@ export function ProviderAccountsSection({
     onAddDraftAccount,
   } = accounts;
   const { t } = useTranslation(["modelGateway", "common"]);
+  const isRebindActive = editing && !isSubscriptionProvider && Boolean(rebind?.active);
+
+  const renderDraftAccountRows = (allowRemoveLast: boolean, onRemove: (tempId: string) => void) =>
+    draftAccounts.map((acc, idx) => (
+      <div key={acc.tempId} className="flex flex-col gap-1.5 px-3 py-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <KeyRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
+          <Input
+            className="h-8 w-28 text-xs"
+            aria-label={`${t("modelGateway:accounts.fields.label")} ${idx + 1}`}
+            placeholder={`Key ${idx + 1}`}
+            value={acc.label}
+            onChange={(e) => onDraftLabelChange(acc.tempId, e.target.value)}
+          />
+          <Input
+            type="password"
+            autoComplete="off"
+            className="h-8 min-w-44 flex-1 font-mono text-xs"
+            aria-label={`${t("modelGateway:accounts.fields.apiKey")} ${idx + 1}`}
+            placeholder={t("modelGateway:providerEditor.keyInputPlaceholder")}
+            value={acc.apiKey}
+            onChange={(e) => onDraftKeyChange(acc.tempId, e.target.value)}
+            onPaste={(e) => {
+              const pasted = e.clipboardData.getData("text");
+              if (!/[\r\n]/.test(pasted)) return;
+              e.preventDefault();
+              const start = e.currentTarget.selectionStart ?? acc.apiKey.length;
+              const end = e.currentTarget.selectionEnd ?? acc.apiKey.length;
+              const combined = acc.apiKey.slice(0, start) + pasted + acc.apiKey.slice(end);
+              const parsed = parseBulkApiKeys(combined);
+              onDraftKeyChange(acc.tempId, parsed.length > 1 ? combined : (parsed[0] ?? ""));
+            }}
+          />
+          {allowRemoveLast || draftAccounts.length > 1 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={t("common:actions.delete")}
+              onClick={() => onRemove(acc.tempId)}
+            >
+              <XIcon className="size-3.5" />
+            </Button>
+          ) : null}
+        </div>
+        {showCreateLimits ? (
+          <div className="flex flex-wrap items-center gap-2 pl-5">
+            <Input
+              type="number"
+              min={0}
+              max={MAX_ACCOUNT_CONCURRENCY}
+              className="h-7 w-32 text-xs"
+              aria-label={`${t("modelGateway:accounts.fields.maxConcurrency")} ${idx + 1}`}
+              placeholder={t("modelGateway:accounts.fields.maxConcurrency")}
+              value={acc.maxConcurrency}
+              onChange={(e) => onDraftConcChange(acc.tempId, e.target.value)}
+            />
+            <Input
+              type="number"
+              min={0}
+              max={MAX_ACCOUNT_RPM}
+              className="h-7 w-32 text-xs"
+              aria-label={`${t("modelGateway:accounts.fields.maxRpm")} ${idx + 1}`}
+              placeholder={t("modelGateway:accounts.fields.maxRpm")}
+              value={acc.maxRpm}
+              onChange={(e) => onDraftRpmChange(acc.tempId, e.target.value)}
+            />
+          </div>
+        ) : null}
+      </div>
+    ));
+
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
       <Label className="text-muted-foreground sm:pt-2">
@@ -97,7 +186,90 @@ export function ProviderAccountsSection({
       </Label>
       <div className="flex flex-col gap-1.5">
         <div className="divide-y rounded-lg border bg-muted/15">
-          {editing ? (
+          {isRebindActive && rebind ? (
+            <>
+              {existingAccounts.map((acc) => {
+                const isOAuth =
+                  acc.auth_kind === "oauth_subscription" || acc.auth_kind === "device_code";
+                return (
+                  <div key={acc.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                    <KeyRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="w-28 shrink-0 truncate text-xs font-medium">
+                      {acc.account_label}
+                    </span>
+                    {isOAuth ? (
+                      <span className="min-w-44 flex-1 text-xs text-muted-foreground">
+                        {t("modelGateway:providerEditor.rebindOAuthDiscardHint")}
+                      </span>
+                    ) : (
+                      <Input
+                        id={`mgw-rebind-acct-${acc.id}`}
+                        type="password"
+                        autoComplete="off"
+                        className="h-8 min-w-44 flex-1 font-mono text-xs"
+                        aria-label={acc.account_label}
+                        placeholder={
+                          acc.credential_last4
+                            ? t("modelGateway:providerEditor.rebindInlineKeyPlaceholder", {
+                                last4: acc.credential_last4,
+                              })
+                            : t("modelGateway:providerEditor.keyInputPlaceholder")
+                        }
+                        value={rebind.accountKeys[acc.id] ?? ""}
+                        onChange={(e) => rebind.onAccountKeyChange(acc.id, e.target.value)}
+                      />
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t("common:actions.delete")}
+                      onClick={() => onRequestDeleteAccount(acc)}
+                    >
+                      <Trash2Icon className="size-3.5 text-muted-foreground hover:text-destructive" />
+                    </Button>
+                  </div>
+                );
+              })}
+              {rebind.extraAccounts.map((acc) => (
+                <div key={acc.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                  <KeyRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="w-28 shrink-0 truncate text-xs font-medium">
+                    {acc.account_label}
+                  </span>
+                  <Input
+                    id={`mgw-rebind-acct-${acc.id}`}
+                    type="password"
+                    autoComplete="off"
+                    className="h-8 min-w-44 flex-1 font-mono text-xs"
+                    aria-label={acc.account_label}
+                    placeholder={t("modelGateway:providerEditor.rebindInlineKeyPlaceholder", {
+                      last4: acc.credential_last4,
+                    })}
+                    value={rebind.accountKeys[acc.id] ?? ""}
+                    onChange={(e) => rebind.onAccountKeyChange(acc.id, e.target.value)}
+                  />
+                </div>
+              ))}
+              {rebind.showDraftRows
+                ? renderDraftAccountRows(
+                    existingAccounts.length > 0 || rebind.extraAccounts.length > 0,
+                    rebind.onRemoveDraftRow,
+                  )
+                : null}
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <button
+                  type="button"
+                  disabled={savePending}
+                  className="inline-flex items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+                  onClick={rebind.onAddDraftRow}
+                >
+                  <PlusIcon className="size-3.5" />
+                  <span>{t("modelGateway:providerEditor.addAnotherKey")}</span>
+                </button>
+              </div>
+            </>
+          ) : editing ? (
             <>
               {existingAccounts.map((acc) => {
                 const active = acc.status === "active";
@@ -383,78 +555,7 @@ export function ProviderAccountsSection({
             </div>
           ) : (
             <>
-              {draftAccounts.map((acc, idx) => (
-                <div key={acc.tempId} className="flex flex-col gap-1.5 px-3 py-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <KeyRoundIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                    <Input
-                      className="h-8 w-28 text-xs"
-                      aria-label={`${t("modelGateway:accounts.fields.label")} ${idx + 1}`}
-                      placeholder={`Key ${idx + 1}`}
-                      value={acc.label}
-                      onChange={(e) => onDraftLabelChange(acc.tempId, e.target.value)}
-                    />
-                    <Input
-                      type="password"
-                      autoComplete="off"
-                      className="h-8 min-w-44 flex-1 font-mono text-xs"
-                      aria-label={`${t("modelGateway:accounts.fields.apiKey")} ${idx + 1}`}
-                      placeholder={t("modelGateway:providerEditor.keyInputPlaceholder")}
-                      value={acc.apiKey}
-                      onChange={(e) => onDraftKeyChange(acc.tempId, e.target.value)}
-                      onPaste={(e) => {
-                        const pasted = e.clipboardData.getData("text");
-                        if (!/[\r\n]/.test(pasted)) return;
-                        e.preventDefault();
-                        const start = e.currentTarget.selectionStart ?? acc.apiKey.length;
-                        const end = e.currentTarget.selectionEnd ?? acc.apiKey.length;
-                        const combined =
-                          acc.apiKey.slice(0, start) + pasted + acc.apiKey.slice(end);
-                        const parsed = parseBulkApiKeys(combined);
-                        onDraftKeyChange(
-                          acc.tempId,
-                          parsed.length > 1 ? combined : (parsed[0] ?? ""),
-                        );
-                      }}
-                    />
-                    {draftAccounts.length > 1 ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={t("common:actions.delete")}
-                        onClick={() => onRemoveDraftAccount(acc.tempId)}
-                      >
-                        <XIcon className="size-3.5" />
-                      </Button>
-                    ) : null}
-                  </div>
-                  {showCreateLimits ? (
-                    <div className="flex flex-wrap items-center gap-2 pl-5">
-                      <Input
-                        type="number"
-                        min={0}
-                        max={MAX_ACCOUNT_CONCURRENCY}
-                        className="h-7 w-32 text-xs"
-                        aria-label={`${t("modelGateway:accounts.fields.maxConcurrency")} ${idx + 1}`}
-                        placeholder={t("modelGateway:accounts.fields.maxConcurrency")}
-                        value={acc.maxConcurrency}
-                        onChange={(e) => onDraftConcChange(acc.tempId, e.target.value)}
-                      />
-                      <Input
-                        type="number"
-                        min={0}
-                        max={MAX_ACCOUNT_RPM}
-                        className="h-7 w-32 text-xs"
-                        aria-label={`${t("modelGateway:accounts.fields.maxRpm")} ${idx + 1}`}
-                        placeholder={t("modelGateway:accounts.fields.maxRpm")}
-                        value={acc.maxRpm}
-                        onChange={(e) => onDraftRpmChange(acc.tempId, e.target.value)}
-                      />
-                    </div>
-                  ) : null}
-                </div>
-              ))}
+              {renderDraftAccountRows(false, onRemoveDraftAccount)}
               <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                 <button
                   type="button"
@@ -478,7 +579,9 @@ export function ProviderAccountsSection({
           )}
         </div>
         <p className="text-xs text-muted-foreground">
-          {t("modelGateway:providerEditor.keyWriteOnlyNote")}
+          {isRebindActive
+            ? t("modelGateway:providerEditor.rebindInlineNote")
+            : t("modelGateway:providerEditor.keyWriteOnlyNote")}
         </p>
       </div>
     </div>

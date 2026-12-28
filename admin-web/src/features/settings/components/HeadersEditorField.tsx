@@ -58,6 +58,7 @@ type HeadersEditorFieldProps = {
   id: string;
   label: string;
   existingNames: readonly string[];
+  originChanged?: boolean;
   value: string;
   onChange: (value: string) => void;
   clearHeaders: boolean;
@@ -72,6 +73,7 @@ export function HeadersEditorField({
   id,
   label,
   existingNames,
+  originChanged = false,
   value,
   onChange,
   clearHeaders,
@@ -84,6 +86,7 @@ export function HeadersEditorField({
   const { t } = useTranslation("settings");
   const hasExisting = existingNames.length > 0;
   const invalid = parsed.invalidLines.length > 0 || parsed.tooMany;
+  const effectiveClearDisabled = !originChanged && clearHeaders;
 
   return (
     <Field data-invalid={invalid}>
@@ -104,7 +107,7 @@ export function HeadersEditorField({
         className="font-mono text-xs"
         aria-invalid={invalid}
         placeholder="Authorization: Bearer ..."
-        disabled={clearHeaders}
+        disabled={effectiveClearDisabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -112,10 +115,14 @@ export function HeadersEditorField({
         <FieldError>{parsed.tooMany ? tooManyMessage : invalidMessage}</FieldError>
       ) : (
         <FieldDescription>
-          {hasExisting ? t("otlp.headersReplaceWarning") : helpMessage}
+          {hasExisting
+            ? originChanged
+              ? t("otlp.headersOriginChangeHint")
+              : t("otlp.headersReplaceWarning")
+            : helpMessage}
         </FieldDescription>
       )}
-      {hasExisting ? (
+      {hasExisting && !originChanged ? (
         <label className="mt-1 flex items-center gap-2 text-xs">
           <Checkbox
             checked={clearHeaders}

@@ -125,7 +125,7 @@ describe("OtlpExportersCard", () => {
     });
   });
 
-  it("blocks saving an endpoint origin change until stored headers are replaced or cleared", async () => {
+  it("auto-clears blank headers on endpoint origin change without blocking save", async () => {
     const exporterWithHeaders: OtlpExporter = {
       ...EXPORTER_A,
       header_names: ["Authorization"],
@@ -138,7 +138,11 @@ describe("OtlpExportersCard", () => {
       status: "active",
       security_policy: {},
     } as never);
-    const updateSpy = vi.spyOn(api.tenants, "updateOtlpExporter");
+    const updateSpy = vi.spyOn(api.tenants, "updateOtlpExporter").mockResolvedValue({
+      ...exporterWithHeaders,
+      endpoint: "https://new-collector.example.org/v1",
+      header_names: [],
+    });
     const user = userEvent.setup();
 
     renderWithQueryClient(<OtlpExportersCard tenant="tenant-a" />);
@@ -149,8 +153,19 @@ describe("OtlpExportersCard", () => {
     await user.clear(endpoint);
     await user.type(endpoint, "https://new-collector.example.org/v1");
 
-    expect(await screen.findByText(i18n.t("settings:otlp.originChangeNotice"))).toBeVisible();
-    expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
-    expect(updateSpy).not.toHaveBeenCalled();
+    expect(await screen.findByText(i18n.t("settings:otlp.headersOriginChangeHint"))).toBeVisible();
+    const saveBtn = screen.getByRole("button", { name: i18n.t("common:actions.save") });
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { exporter: "otlp_a" },
+        body: expect.objectContaining({
+          endpoint: "https://new-collector.example.org/v1",
+          headers: {},
+        }),
+      }),
+    );
   });
 });

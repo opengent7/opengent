@@ -20,7 +20,6 @@ import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { FormDialogFooter } from "~/components/FormDialogFooter";
 import { SearchInput } from "~/components/SearchInput";
-import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -489,10 +488,6 @@ function AlertChannelDialog({
 
   const isEmail = channelType === "email";
   const isWebhook = channelType === "webhook";
-  const parsedHeaders =
-    !isWebhook || clearHeaders
-      ? { headers: undefined, invalidLines: [] as number[], tooMany: false }
-      : parseCustomHeadersInput(headersText, { forbidOpenGentPrefix: true });
   const nameTrimmed = name.trim();
   const nameValid =
     nameTrimmed.length > 0 && Array.from(nameTrimmed).length <= 80 && !/[\r\n\0]/.test(nameTrimmed);
@@ -514,14 +509,10 @@ function AlertChannelDialog({
     Boolean(parsedUrlHost) &&
     Boolean(initial?.url_host) &&
     parsedUrlHost !== initial!.url_host!.toLowerCase();
-  const originNeedsSecretRotation =
-    originChanged && Boolean(initial?.has_secret) && !clearSecret && secret.trim() === "";
-  const originNeedsHeadersReplacement =
-    originChanged &&
-    isWebhook &&
-    (initial?.header_names.length ?? 0) > 0 &&
-    !clearHeaders &&
-    parsedHeaders.headers === undefined;
+  const parsedHeaders =
+    !isWebhook || (!originChanged && clearHeaders)
+      ? { headers: undefined, invalidLines: [] as number[], tooMany: false }
+      : parseCustomHeadersInput(headersText, { forbidOpenGentPrefix: true });
   const recipients = parseRecipients(recipientsText);
   const recipientsValid =
     recipients.length > 0 &&
@@ -529,18 +520,14 @@ function AlertChannelDialog({
     recipients.every((r) => EMAIL_SCHEMA.safeParse(r).success);
   const secretTrimmed = secret.trim();
   const secretValid =
-    clearSecret || (secretTrimmed.length <= 512 && !/[\r\n\0]/.test(secretTrimmed));
+    (!originChanged && clearSecret) ||
+    (secretTrimmed.length <= 512 && !/[\r\n\0]/.test(secretTrimmed));
   const nameInvalid = (nameTouched || name !== "") && !nameValid;
   const recipientsInvalid = (recipientsTouched || recipientsText !== "") && !recipientsValid;
   const urlInvalid = (urlTrimmed !== "" || urlTouched) && !urlValid;
   const headersInvalid = parsedHeaders.invalidLines.length > 0 || parsedHeaders.tooMany;
   const valid =
-    nameValid &&
-    secretValid &&
-    !headersInvalid &&
-    !originNeedsSecretRotation &&
-    !originNeedsHeadersReplacement &&
-    (isEmail ? recipientsValid : urlValid);
+    nameValid && secretValid && !headersInvalid && (isEmail ? recipientsValid : urlValid);
 
   const handleChannelTypeChange = (next: AlertChannelType) => {
     setChannelType(next);
@@ -567,12 +554,23 @@ function AlertChannelDialog({
 
   const save = useApiMutation({
     mutationFn: () => {
-      const headersPayload = isWebhook ? (clearHeaders ? {} : parsedHeaders.headers) : undefined;
+      const headersPayload = isWebhook
+        ? !originChanged && clearHeaders
+          ? {}
+          : parsedHeaders.headers !== undefined
+            ? parsedHeaders.headers
+            : originChanged && (initial?.header_names.length ?? 0) > 0
+              ? {}
+              : undefined
+        : undefined;
+      const shouldClearSecret =
+        (!originChanged && clearSecret) ||
+        (originChanged && Boolean(initial?.has_secret) && secret.trim() === "");
       const config: components["schemas"]["AlertChannelConfigInput"] = isEmail
         ? { recipients: parseRecipients(recipientsText) }
         : {
             ...(urlTrimmed ? { url: urlTrimmed } : {}),
-            ...(clearSecret
+            ...(shouldClearSecret
               ? { clear_secret: true }
               : secret.trim()
                 ? { secret: secret.trim() }
@@ -585,7 +583,7 @@ function AlertChannelDialog({
           isEmail ||
           urlTrimmed !== "" ||
           secret.trim() !== "" ||
-          clearSecret ||
+          shouldClearSecret ||
           headersPayload !== undefined;
         return api.tenants.updateAlertChannel({
           path: { channel: initial.id },
@@ -713,11 +711,6 @@ function AlertChannelDialog({
                     <FieldDescription>{t("settings:alerts.urlKeepHint")}</FieldDescription>
                   ) : null}
                 </Field>
-                {originNeedsSecretRotation || originNeedsHeadersReplacement ? (
-                  <Alert>
-                    <AlertDescription>{t("settings:alerts.originChangeNotice")}</AlertDescription>
-                  </Alert>
-                ) : null}
                 {channelType !== "slack" ? (
                   <Field>
                     <FieldLabel htmlFor="alert-secret">{t("settings:alerts.secret")}</FieldLabel>
@@ -726,14 +719,18 @@ function AlertChannelDialog({
                       type="password"
                       maxLength={512}
                       className="font-mono"
-                      disabled={clearSecret}
+                      disabled={!originChanged && clearSecret}
                       value={secret}
                       onChange={(e) => setSecret(e.target.value)}
                     />
                     {initial ? (
-                      <FieldDescription>{t("settings:alerts.secretKeepHint")}</FieldDescription>
+                      <FieldDescription>
+                        {originChanged && initial.has_secret
+                          ? t("settings:alerts.secretOriginChangeHint")
+                          : t("settings:alerts.secretKeepHint")}
+                      </FieldDescription>
                     ) : null}
-                    {initial?.has_secret ? (
+                    {initial?.has_secret && !originChanged ? (
                       <label className="mt-1 flex items-center gap-2 text-xs">
                         <Checkbox
                           checked={clearSecret}
@@ -753,6 +750,7 @@ function AlertChannelDialog({
                     id="alert-headers"
                     label={t("settings:alerts.headers")}
                     existingNames={initial?.header_names ?? []}
+                    originChanged={originChanged}
                     value={headersText}
                     onChange={setHeadersText}
                     clearHeaders={clearHeaders}

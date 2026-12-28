@@ -7,7 +7,7 @@ import { api } from "~/api/client";
 import { errorRequestId, isApiError } from "~/api/errors";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
+import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
@@ -279,9 +279,8 @@ function NativeProviderEditor({
   const [probeResultSig, setProbeResultSig] = useState<string | null>(null);
   const [probeError, setProbeError] = useState<unknown>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
-  const [rebindProbeKey, setRebindProbeKey] = useState("");
   const [rebindAccountKeys, setRebindAccountKeys] = useState<Record<string, string>>({});
-  const [discardCredentials, setDiscardCredentials] = useState(false);
+  const [showRebindDraftRows, setShowRebindDraftRows] = useState(false);
   const [forceProbeRebind, setForceProbeRebind] = useState(false);
   const [forceSaveRebind, setForceSaveRebind] = useState(false);
   const [serverRequiredAccountIds, setServerRequiredAccountIds] = useState<string[]>([]);
@@ -474,17 +473,18 @@ function NativeProviderEditor({
       ].join("\0")
     : "";
   const prevRebindTargetSigRef = useRef(rebindTargetSig);
+  const { resetDraftAccounts } = accounts;
   useEffect(() => {
     if (!editing) return;
-    if (prevRebindTargetSigRef.current === rebindTargetSig && destinationChanged) return;
+    if (prevRebindTargetSigRef.current === rebindTargetSig) return;
     prevRebindTargetSigRef.current = rebindTargetSig;
-    setRebindProbeKey("");
     setRebindAccountKeys({});
-    setDiscardCredentials(false);
+    setShowRebindDraftRows(false);
+    resetDraftAccounts();
     setForceProbeRebind(false);
     setForceSaveRebind(false);
     setServerRequiredAccountIds([]);
-  }, [editing, rebindTargetSig, destinationChanged]);
+  }, [editing, rebindTargetSig, resetDraftAccounts]);
 
   const savedCredentialAccounts = accounts.existingAccounts.filter((acc) =>
     Boolean(acc.credential_last4),
@@ -492,23 +492,30 @@ function NativeProviderEditor({
   const hasNonApiKeySavedAccounts = savedCredentialAccounts.some(
     (acc) => acc.auth_kind === "oauth_subscription" || acc.auth_kind === "device_code",
   );
-  const rebindDisplayAccounts = [
-    ...savedCredentialAccounts.filter(
-      (acc) => acc.auth_kind !== "oauth_subscription" && acc.auth_kind !== "device_code",
-    ),
-    ...serverRequiredAccountIds
-      .filter((id) => !savedCredentialAccounts.some((acc) => acc.id === id))
-      .map((id) => ({
-        id,
-        account_label: id,
-        credential_last4: "****",
-        auth_kind: "api_key" as const,
-      })),
+  const extraRebindAccounts = serverRequiredAccountIds
+    .filter((id) => !accounts.existingAccounts.some((acc) => acc.id === id))
+    .map((id) => ({
+      id,
+      account_label: id,
+      credential_last4: "****",
+      auth_kind: "api_key" as const,
+    }));
+  const existingApiKeyAccounts = accounts.existingAccounts.filter(
+    (acc) => acc.auth_kind !== "oauth_subscription" && acc.auth_kind !== "device_code",
+  );
+  const rebindApiKeyAccountIds = [
+    ...existingApiKeyAccounts.map((acc) => acc.id),
+    ...extraRebindAccounts.map((acc) => acc.id),
   ];
   const saveRequiresRebind =
     editing && !isSubscriptionProvider && (destinationChanged || forceSaveRebind);
-  const showRebindPanel =
-    editing && !isSubscriptionProvider && (saveRequiresRebind || forceProbeRebind);
+  const rebindMode = editing && !isSubscriptionProvider && (saveRequiresRebind || forceProbeRebind);
+  const effectiveShowRebindDraftRows =
+    rebindMode && (showRebindDraftRows || rebindApiKeyAccountIds.length === 0);
+  const firstRebindKey =
+    rebindApiKeyAccountIds.map((id) => (rebindAccountKeys[id] ?? "").trim()).find(Boolean) ||
+    (effectiveShowRebindDraftRows ? accounts.firstDraftKey : "");
+  const useSavedProviderForProbe = editing && !rebindMode;
 
   const probeConfigSig = buildProbeConfigSig(baseApi, {
     chat: chatBaseUrl,
@@ -523,10 +530,10 @@ function NativeProviderEditor({
     const probeUrlField = (cur: string, orig: string | undefined) => {
       const trimmed = cur.trim();
       if (trimmed !== "") return trimmed;
-      return editing && orig ? "" : undefined;
+      return useSavedProviderForProbe && orig ? "" : undefined;
     };
     return {
-      provider_id: initial?.id,
+      provider_id: useSavedProviderForProbe ? initial?.id : undefined,
       upstream_provider: effectiveCloudProvider || undefined,
       upstream_config: isCloudProvider ? upstreamConfig : undefined,
       base_url: sendProbeUrls ? probeUrlField(baseUrl, initialAnyBaseUrl) : undefined,
@@ -542,11 +549,11 @@ function NativeProviderEditor({
         ? probeUrlField(geminiBaseUrl, initial?.gemini_base_url)
         : undefined,
       models_url: probeUrlField(targetModelsUrl, initial?.models_url),
-      api_key: editing
-        ? showRebindPanel
-          ? rebindProbeKey.trim() || undefined
-          : undefined
-        : accounts.firstDraftKey || undefined,
+      api_key: useSavedProviderForProbe
+        ? undefined
+        : editing
+          ? firstRebindKey || undefined
+          : accounts.firstDraftKey || undefined,
       auth_header: advanced.authHeader || undefined,
     };
   };
@@ -563,7 +570,8 @@ function NativeProviderEditor({
         currentDraftUrls(),
         officialUpstreamForDefaults,
       );
-      const probeBaseUrl = probeTarget.usedOfficialFallback && editing ? "" : probeTarget.baseUrl;
+      const probeBaseUrl =
+        probeTarget.usedOfficialFallback && useSavedProviderForProbe ? "" : probeTarget.baseUrl;
       return api.modelGateway.detectProtocols({
         headers: { "X-OpenGent-Tenant": tenant },
         body: {
@@ -924,26 +932,21 @@ function NativeProviderEditor({
 
       const upstreamChanged =
         editUpstreamProvider !== "" && editUpstreamProvider !== (initial.upstream_provider ?? "");
+      const extraDraftAccountsPayload = effectiveShowRebindDraftRows
+        ? accounts.buildCreateAccountsPayload()
+        : [];
       const accountKeysPayload = saveRequiresRebind
         ? Object.entries(rebindAccountKeys)
             .map(([account_id, api_key]) => ({ account_id, api_key: api_key.trim() }))
             .filter((item) => item.api_key !== "")
         : [];
-      const requiredAccounts =
-        rebindDisplayAccounts.length > 0 ? rebindDisplayAccounts : savedCredentialAccounts;
-      if (
+      const coveredAccountIds = new Set(accountKeysPayload.map((item) => item.account_id));
+      const requiredAccountIds = Array.from(
+        new Set([...savedCredentialAccounts.map((acc) => acc.id), ...serverRequiredAccountIds]),
+      );
+      const shouldDiscardUncovered =
         saveRequiresRebind &&
-        (requiredAccounts.length > 0 || hasNonApiKeySavedAccounts) &&
-        !discardCredentials
-      ) {
-        const covered = new Set(accountKeysPayload.map((item) => item.account_id));
-        const missing =
-          hasNonApiKeySavedAccounts || requiredAccounts.some((acc) => !covered.has(acc.id));
-        if (missing) {
-          setForceSaveRebind(true);
-          throw new Error(t("modelGateway:providerEditor.rebindRequiredError"));
-        }
-      }
+        (hasNonApiKeySavedAccounts || requiredAccountIds.some((id) => !coveredAccountIds.has(id)));
       const updated = await api.modelGateway
         .updateProvider({
           headers: { "X-OpenGent-Tenant": tenant },
@@ -999,13 +1002,39 @@ function NativeProviderEditor({
             notify_email: advanced.autoDisableMissing && advanced.notifyEmail,
             account_keys:
               saveRequiresRebind && accountKeysPayload.length > 0 ? accountKeysPayload : undefined,
-            discard_credentials: (saveRequiresRebind && discardCredentials) || undefined,
+            discard_credentials: shouldDiscardUncovered || undefined,
           },
         })
         .catch((err: unknown) => {
           captureRebindError(err, "save");
           throw err;
         });
+
+      if (extraDraftAccountsPayload.length > 0) {
+        const reservedLabels = new Set(
+          accounts.existingAccounts
+            .map((a) => a.account_label.trim().toLowerCase())
+            .filter(Boolean),
+        );
+        let nextSeq = accounts.existingAccounts.length + 1;
+        for (const item of extraDraftAccountsPayload) {
+          let label = item.account_label.trim() || `Key ${nextSeq}`;
+          while (reservedLabels.has(label.toLowerCase())) {
+            label = `Key ${nextSeq}`;
+            nextSeq += 1;
+          }
+          reservedLabels.add(label.toLowerCase());
+          const idempotencyKey =
+            typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID()
+              : `acc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+          await api.modelGateway.createAccount({
+            path: { provider: initial.id },
+            headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": idempotencyKey },
+            body: { ...item, account_label: label },
+          });
+        }
+      }
 
       await syncProviderCatalogModels({
         tenant,
@@ -1148,6 +1177,7 @@ function NativeProviderEditor({
     JSON.stringify(upstreamConfig) !== JSON.stringify(initial?.upstream_config ?? {}) ||
     accounts.hasDraftKey ||
     accounts.rotateKeyValue.trim() !== "" ||
+    Object.values(rebindAccountKeys).some((v) => v.trim() !== "") ||
     models.isDirty ||
     advanced.isDirty;
   const closeBlocked = saveMutation.isPending || accounts.addAccountPending;
@@ -1383,77 +1413,47 @@ function NativeProviderEditor({
               />
             )}
 
-            {showRebindPanel ? (
-              <Alert className="border-warning/40 bg-warning/10">
-                <AlertTitle>{t("modelGateway:providerEditor.rebindTitle")}</AlertTitle>
-                <AlertDescription className="flex flex-col gap-3 text-xs">
-                  <p>{t("modelGateway:providerEditor.rebindDescription")}</p>
-                  <div className="flex flex-col gap-1.5">
-                    <Label htmlFor="mgw-rebind-probe-key" className="text-xs">
-                      {t("modelGateway:providerEditor.rebindProbeKeyLabel")}
-                    </Label>
-                    <Input
-                      id="mgw-rebind-probe-key"
-                      type="password"
-                      autoComplete="off"
-                      value={rebindProbeKey}
-                      onChange={(e) => setRebindProbeKey(e.target.value)}
-                      placeholder={t("modelGateway:providerEditor.rebindProbeKeyPlaceholder")}
-                    />
-                  </div>
-                  {rebindDisplayAccounts.length > 0 || savedCredentialAccounts.length > 0 ? (
-                    <div className="flex flex-col gap-2">
-                      {rebindDisplayAccounts.map((acc) => (
-                        <div key={acc.id} className="flex flex-col gap-1">
-                          <Label htmlFor={`mgw-rebind-acct-${acc.id}`} className="text-xs">
-                            {acc.account_label}
-                          </Label>
-                          <Input
-                            id={`mgw-rebind-acct-${acc.id}`}
-                            type="password"
-                            autoComplete="off"
-                            value={rebindAccountKeys[acc.id] ?? ""}
-                            onChange={(e) =>
-                              setRebindAccountKeys((prev) => ({
-                                ...prev,
-                                [acc.id]: e.target.value,
-                              }))
-                            }
-                            placeholder={t(
-                              "modelGateway:providerEditor.rebindAccountKeyPlaceholder",
-                              {
-                                name: acc.account_label,
-                                last4: acc.credential_last4,
-                              },
-                            )}
-                          />
-                        </div>
-                      ))}
-                      <div className="flex items-start justify-between gap-3 pt-1">
-                        <div className="flex flex-col gap-0.5">
-                          <Label htmlFor="mgw-rebind-discard" className="text-xs font-medium">
-                            {t("modelGateway:providerEditor.rebindDiscardLabel")}
-                          </Label>
-                          <span className="text-muted-foreground">
-                            {t("modelGateway:providerEditor.rebindDiscardHint")}
-                          </span>
-                        </div>
-                        <Switch
-                          id="mgw-rebind-discard"
-                          checked={discardCredentials}
-                          onCheckedChange={setDiscardCredentials}
-                        />
-                      </div>
-                    </div>
-                  ) : null}
-                </AlertDescription>
-              </Alert>
-            ) : null}
-
             <ProviderAccountsSection
               editing={editing}
               savePending={saveMutation.isPending}
               isSubscriptionProvider={isSubscriptionProvider}
+              rebind={
+                editing && !isSubscriptionProvider
+                  ? {
+                      active: rebindMode,
+                      accountKeys: rebindAccountKeys,
+                      extraAccounts: extraRebindAccounts,
+                      showDraftRows: effectiveShowRebindDraftRows,
+                      onAccountKeyChange: (accountId, val) => {
+                        guard.resetBlurKeyGuard();
+                        invalidateAsyncProbes();
+                        setProbeError(null);
+                        setRebindAccountKeys((prev) => ({
+                          ...prev,
+                          [accountId]: val,
+                        }));
+                      },
+                      onAddDraftRow: () => {
+                        if (!effectiveShowRebindDraftRows) {
+                          setShowRebindDraftRows(true);
+                        } else {
+                          accounts.onAddDraftAccount();
+                        }
+                      },
+                      onRemoveDraftRow: (tempId) => {
+                        if (
+                          accounts.draftAccounts.length <= 1 &&
+                          rebindApiKeyAccountIds.length > 0
+                        ) {
+                          setShowRebindDraftRows(false);
+                          accounts.resetDraftAccounts();
+                        } else {
+                          accounts.onRemoveDraftAccount(tempId);
+                        }
+                      },
+                    }
+                  : undefined
+              }
               onStartDeviceSignIn={
                 editing && isSubscriptionProvider
                   ? (label) => setSubSignInOpen({ label })
@@ -1497,7 +1497,8 @@ function NativeProviderEditor({
                 fetchModelsMutation.mutate({
                   epoch: guard.getEpoch(),
                   protocol: target.protocol,
-                  baseUrl: target.usedOfficialFallback && editing ? "" : target.baseUrl,
+                  baseUrl:
+                    target.usedOfficialFallback && useSavedProviderForProbe ? "" : target.baseUrl,
                   effectiveBaseUrl: target.baseUrl,
                   modelsUrl: modelsUrl.trim(),
                 });

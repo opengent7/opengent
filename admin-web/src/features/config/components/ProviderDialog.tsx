@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/u
 import {
   Field,
   FieldDescription,
+  FieldError,
   FieldGroup,
   FieldLabel,
   FieldLegend,
@@ -195,11 +196,8 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                 value={baseURL}
                 onChange={(e) => setBaseURL(e.target.value.trim())}
               />
-              {destinationChanged ? (
-                <FieldDescription>{t("config:providers.rebindKeyRequired")}</FieldDescription>
-              ) : null}
             </Field>
-            <Field>
+            <Field data-invalid={destinationChanged && !credentialValid}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5">
                   <FieldLabel htmlFor="provider-key">
@@ -230,9 +228,14 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                   id="provider-key"
                   type="password"
                   autoComplete="off"
+                  aria-invalid={destinationChanged && !credentialValid}
                   placeholder={
                     initial
-                      ? t("config:secrets.keepValue", { last4: initial.api_key_last4 })
+                      ? destinationChanged
+                        ? t("config:providers.rebindKeyPlaceholder", {
+                            last4: initial.api_key_last4,
+                          })
+                        : t("config:secrets.keepValue", { last4: initial.api_key_last4 })
                       : undefined
                   }
                   value={apiKey}
@@ -262,6 +265,9 @@ export function ProviderDialog({ tenant, initial, usedTypes, onClose }: Provider
                   </Link>
                 </FieldDescription>
               )}
+              {destinationChanged && !credentialValid ? (
+                <FieldError>{t("config:providers.rebindKeyRequired")}</FieldError>
+              ) : null}
             </Field>
             <Field>
               <div className="flex items-center gap-1.5">

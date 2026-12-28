@@ -165,7 +165,7 @@ describe("AlertChannelsCard", () => {
     });
   });
 
-  it("requires replacing or clearing credentials on webhook host change and expands >10 deliveries", async () => {
+  it("auto-clears blank credentials on webhook host change without blocking save and expands >10 deliveries", async () => {
     const channelWithCreds: AlertChannel = {
       ...CHANNELS[0]!,
       id: "ac_hook",
@@ -186,7 +186,9 @@ describe("AlertChannelsCard", () => {
     }));
     vi.spyOn(api.tenants, "listAlertChannels").mockResolvedValue({ items: [channelWithCreds] });
     vi.spyOn(api.tenants, "listAlertDeliveries").mockResolvedValue({ items: deliveries });
-    const updateSpy = vi.spyOn(api.tenants, "updateAlertChannel");
+    const updateSpy = vi
+      .spyOn(api.tenants, "updateAlertChannel")
+      .mockResolvedValue({ ...channelWithCreds, url_host: "other.example.net", has_secret: false });
     const user = userEvent.setup();
 
     renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
@@ -204,8 +206,24 @@ describe("AlertChannelsCard", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("common:actions.edit") }));
     const urlInput = await screen.findByLabelText(i18n.t("settings:alerts.url"));
     await user.type(urlInput, "https://other.example.net/hook");
-    expect(await screen.findByText(i18n.t("settings:alerts.originChangeNotice"))).toBeVisible();
-    expect(screen.getByRole("button", { name: i18n.t("common:actions.save") })).toBeDisabled();
-    expect(updateSpy).not.toHaveBeenCalled();
+    expect(await screen.findByText(i18n.t("settings:alerts.secretOriginChangeHint"))).toBeVisible();
+    expect(screen.getByText(i18n.t("settings:otlp.headersOriginChangeHint"))).toBeVisible();
+
+    const saveBtn = screen.getByRole("button", { name: i18n.t("common:actions.save") });
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+    await waitFor(() => expect(updateSpy).toHaveBeenCalledTimes(1));
+    expect(updateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { channel: "ac_hook" },
+        body: expect.objectContaining({
+          config: expect.objectContaining({
+            url: "https://other.example.net/hook",
+            clear_secret: true,
+            headers: {},
+          }),
+        }),
+      }),
+    );
   });
 });

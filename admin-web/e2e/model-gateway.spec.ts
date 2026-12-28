@@ -869,12 +869,13 @@ test.describe("model usage", () => {
     const editSheet = page.getByRole("dialog", { name: "Relay One" });
     const urlInput = editSheet.getByLabel("Base URL");
     await urlInput.fill("https://relay-one.example.com/v1beta");
-    await expect(editSheet.getByText("目标后端已变更，需重新绑定凭据")).toHaveCount(0);
+    await expect(editSheet.getByPlaceholder(/输入新 API Key.*1111/)).toHaveCount(0);
 
     await urlInput.fill("https://relay-two.example.com/v1");
-    await expect(editSheet.getByText("目标后端已变更，需重新绑定凭据")).toBeVisible();
+    const inlineKeyInput = editSheet.getByPlaceholder(/输入新 API Key.*1111/);
+    await expect(inlineKeyInput).toBeVisible();
 
-    await editSheet.getByPlaceholder(/为 Key 1.*1111/).fill("sk-relay-new-2222");
+    await inlineKeyInput.fill("sk-relay-new-2222");
     await editSheet.getByRole("button", { name: "保存" }).click();
     await expect(editSheet).toHaveCount(0);
     await expect(row).toContainText("https://relay-two.example.com/v1");

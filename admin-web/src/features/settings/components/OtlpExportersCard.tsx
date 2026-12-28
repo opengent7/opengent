@@ -8,7 +8,6 @@ import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FormDialogFooter } from "~/components/FormDialogFooter";
-import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -256,29 +255,31 @@ function OtlpExporterDialog({
   const [includeBodies, setIncludeBodies] = useState(initial?.include_bodies ?? false);
   const [error, setError] = useState<unknown>(null);
 
-  const parsedHeaders = clearHeaders
-    ? { headers: {}, invalidLines: [] as number[], tooMany: false }
-    : parseCustomHeadersInput(headersText);
+  const endpointTrimmed = endpoint.trim();
+  const endpointValid = isValidOtlpEndpoint(endpointTrimmed);
+  const endpointInvalid = endpointTrimmed !== "" && !endpointValid;
+  const originChanged =
+    Boolean(initial) && endpointValid && !sameOriginUrl(initial!.endpoint, endpointTrimmed);
+  const parsedHeaders =
+    !originChanged && clearHeaders
+      ? { headers: {}, invalidLines: [] as number[], tooMany: false }
+      : parseCustomHeadersInput(headersText);
   const hasInvalidHeaderLines = parsedHeaders.invalidLines.length > 0 || parsedHeaders.tooMany;
   const nameTrimmed = name.trim();
   const nameValid =
     nameTrimmed.length > 0 && Array.from(nameTrimmed).length <= 80 && !/[\r\n\0]/.test(nameTrimmed);
-  const endpointTrimmed = endpoint.trim();
-  const endpointValid = isValidOtlpEndpoint(endpointTrimmed);
-  const endpointInvalid = endpointTrimmed !== "" && !endpointValid;
-  const originNeedsHeadersReplacement =
-    Boolean(initial) &&
-    (initial?.header_names.length ?? 0) > 0 &&
-    endpointValid &&
-    !sameOriginUrl(initial!.endpoint, endpointTrimmed) &&
-    !clearHeaders &&
-    parsedHeaders.headers === undefined;
-  const valid =
-    nameValid && endpointValid && !hasInvalidHeaderLines && !originNeedsHeadersReplacement;
+  const valid = nameValid && endpointValid && !hasInvalidHeaderLines;
 
   const save = useApiMutation({
     mutationFn: () => {
-      const headersPayload = clearHeaders ? {} : parsedHeaders.headers;
+      const headersPayload =
+        !originChanged && clearHeaders
+          ? {}
+          : parsedHeaders.headers !== undefined
+            ? parsedHeaders.headers
+            : originChanged && (initial?.header_names.length ?? 0) > 0
+              ? {}
+              : undefined;
       const tenantHeaders = { "X-OpenGent-Tenant": tenant };
       if (initial) {
         return api.tenants.updateOtlpExporter({
@@ -362,15 +363,11 @@ function OtlpExporterDialog({
                 <FieldDescription>{t("settings:otlp.endpointHelp")}</FieldDescription>
               )}
             </Field>
-            {originNeedsHeadersReplacement ? (
-              <Alert>
-                <AlertDescription>{t("settings:otlp.originChangeNotice")}</AlertDescription>
-              </Alert>
-            ) : null}
             <HeadersEditorField
               id="otlp-headers"
               label={t("settings:otlp.headers")}
               existingNames={initial?.header_names ?? []}
+              originChanged={originChanged}
               value={headersText}
               onChange={setHeadersText}
               clearHeaders={clearHeaders}
