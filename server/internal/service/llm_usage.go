@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,8 +25,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/telemetry"
 )
-
-const llmUsageRecompute = time.Hour
 
 const LLMAttemptUnknownAfter = time.Hour
 
@@ -205,11 +204,16 @@ func llmCallerKind(kind, instanceID, virtualKeyID string) (string, bool) {
 }
 
 func (s *LLMUsageService) MarkUnknownAttempts(ctx context.Context, now time.Time) (int64, error) {
-	tenants, err := s.tenants(ctx)
-	if err != nil {
-		return 0, err
-	}
 	before := ts(now.UTC().Add(-s.attemptUnknownAfter))
+	var tenants []string
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var err error
+		tenants, err = q.ListDispatchingLLMAttemptTenantsBefore(ctx, before)
+		return err
+	})
+	if err != nil {
+		return 0, fmt.Errorf("list tenants with dispatching model attempts: %w", err)
+	}
 	var total int64
 	var errs []error
 	for _, tenantID := range tenants {
@@ -223,7 +227,7 @@ func (s *LLMUsageService) MarkUnknownAttempts(ctx context.Context, now time.Time
 			errs = append(errs, fmt.Errorf("mark model attempts unknown for tenant %s: %w", tenantID, err))
 			continue
 		}
-		if n > 0 {
+		if n > 0 && s.logger != nil {
 			s.logger.WarnContext(ctx, "model attempts left dispatching marked unknown", "tenant_id", tenantID, "count", n)
 		}
 		total += n
@@ -508,51 +512,58 @@ func (s *LLMUsageService) RollupUsage(ctx context.Context, now time.Time) error 
 	}
 	current := now.UTC().Truncate(time.Hour)
 	floor := now.UTC().Add(-UsageEventRetention).Truncate(time.Hour).Add(time.Hour)
-	tenants, err := s.tenants(ctx)
+	var work []sqlc.ListModelUsageRollupWorkPlatformRow
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		var err error
+		work, err = q.ListModelUsageRollupWorkPlatform(ctx, sqlc.ListModelUsageRollupWorkPlatformParams{
+			Floor: ts(floor),
+			Until: ts(current),
+		})
+		return err
+	})
 	if err != nil {
-		return errors.Join(append(errs, err)...)
+		return errors.Join(append(errs, fmt.Errorf("list model usage rollup work: %w", err))...)
 	}
-	for _, tenantID := range tenants {
-		if err := s.rollupTenant(ctx, tenantID, floor, current); err != nil {
+	cmpWork := func(a, b sqlc.ListModelUsageRollupWorkPlatformRow) int {
+		if c := cmp.Compare(a.TenantID, b.TenantID); c != 0 {
+			return c
+		}
+		return a.PeriodStart.Time.UTC().Compare(b.PeriodStart.Time.UTC())
+	}
+	if !slices.IsSortedFunc(work, cmpWork) {
+		work = slices.Clone(work)
+		slices.SortFunc(work, cmpWork)
+	}
+	for i := 0; i < len(work); {
+		tenantID := work[i].TenantID
+		j := i + 1
+		for j < len(work) && work[j].TenantID == tenantID {
+			j++
+		}
+		if err := s.rollupTenantWork(ctx, tenantID, floor, work[i:j]); err != nil {
 			errs = append(errs, fmt.Errorf("roll up model usage for tenant %s: %w", tenantID, err))
 		}
+		i = j
 	}
 	return errors.Join(errs...)
 }
 
-func (s *LLMUsageService) rollupTenant(ctx context.Context, tenantID string, floor, until time.Time) error {
-	var periods, marks []pgtype.Timestamptz
-	err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		latest, err := q.LatestModelUsageHour(ctx, tenantID)
-		if err != nil {
-			return err
-		}
-		since := floor
-		if latest.Valid {
-			if t := latest.Time.UTC().Add(-llmUsageRecompute); t.After(since) {
-				since = t
-			}
-		}
-		periods, err = q.ListModelUsagePeriods(ctx, sqlc.ListModelUsagePeriodsParams{TenantID: tenantID, Since: ts(since), Until: ts(until)})
-		if err != nil {
-			return err
-		}
-		marks, err = q.ListModelUsageRollupMarks(ctx, sqlc.ListModelUsageRollupMarksParams{TenantID: tenantID, Until: ts(until)})
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	hours := make([]time.Time, 0, len(periods)+len(marks))
-	for _, p := range periods {
-		hours = append(hours, p.Time.UTC())
-	}
-	for _, m := range marks {
-		start := m.Time.UTC()
-		if !start.Before(floor) {
-			hours = append(hours, start)
+func (s *LLMUsageService) rollupTenantWork(ctx context.Context, tenantID string, floor time.Time, rows []sqlc.ListModelUsageRollupWorkPlatformRow) error {
+	hours := make([]time.Time, 0, len(rows))
+	var outside []time.Time
+	for _, row := range rows {
+		if !row.PeriodStart.Valid {
 			continue
 		}
+		start := row.PeriodStart.Time.UTC()
+		if start.Before(floor) {
+			outside = append(outside, start)
+			continue
+		}
+		hours = append(hours, start)
+	}
+	slices.SortFunc(outside, func(a, b time.Time) int { return a.Compare(b) })
+	for _, start := range slices.Compact(outside) {
 		if err := s.dropOutsideWindowMark(ctx, tenantID, start); err != nil {
 			return err
 		}
@@ -779,17 +790,4 @@ func (s *LLMUsageService) PruneUsage(ctx context.Context, now time.Time) (int64,
 		}
 	}
 	return total, nil
-}
-
-func (s *LLMUsageService) tenants(ctx context.Context) ([]string, error) {
-	var tenants []string
-	err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		tenants, err = q.ListModelUsageTenants(ctx)
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("list tenants for model usage: %w", err)
-	}
-	return tenants, nil
 }
