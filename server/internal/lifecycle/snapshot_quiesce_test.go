@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -112,17 +113,23 @@ func (m *memS3SnapshotStorage) DeleteKeys(_ context.Context, _ string, keys []st
 
 func TestSweepFailedSnapshotObjectsV2SharedPacksListPrefixSemantics(t *testing.T) {
 	ctx := context.Background()
+	tenantID := ids.New(ids.Tenant)
+	packsDir, err := packsPrefix(tenantID, "ins_1")
+	if err != nil {
+		t.Fatalf("packsPrefix: %v", err)
+	}
+	snapPrefix := "tenants/" + tenantID + "/snapshots/ins_1/snp_fail"
 	st := &memS3SnapshotStorage{
 		objects: map[string]bool{
-			"snapshots/ins_1/snp_fail/index":             true,
-			"instances/ins_1/packs/snp_fail-00001.pack":  true,
-			"instances/ins_1/packs/snp_fail-00002.pack":  true,
-			"instances/ins_1/packs/snp_other-00001.pack": true,
+			snapPrefix + "/index":              true,
+			packsDir + "/snp_fail-00001.pack":  true,
+			packsDir + "/snp_fail-00002.pack":  true,
+			packsDir + "/snp_other-00001.pack": true,
 		},
 	}
 
 	registered := map[string]bool{"snp_fail-00001": true}
-	absent, deleted, err := SweepFailedSnapshotObjects(ctx, st, "tnt_1", true, "ins_1", "snp_fail", "snapshots/ins_1/snp_fail", registered)
+	absent, deleted, err := SweepFailedSnapshotObjects(ctx, st, tenantID, true, "ins_1", "snp_fail", snapPrefix, registered)
 	if err != nil {
 		t.Fatalf("SweepFailedSnapshotObjects: %v", err)
 	}
@@ -132,7 +139,7 @@ func TestSweepFailedSnapshotObjectsV2SharedPacksListPrefixSemantics(t *testing.T
 	if deleted != 2 {
 		t.Fatalf("deleted = %d, want 2 (index + unregistered snp_fail-00002.pack)", deleted)
 	}
-	remaining, err := st.ListKeys(ctx, "tnt_1", "instances/ins_1/packs")
+	remaining, err := st.ListKeys(ctx, tenantID, packsDir)
 	if err != nil {
 		t.Fatal(err)
 	}

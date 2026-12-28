@@ -2,10 +2,16 @@ package operator
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -91,4 +97,128 @@ func TestOperatorMigrationLeaseAndSealHandlers(t *testing.T) {
 	if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
 		t.Fatalf("expected SOURCE_IDENTITY_MISMATCH, got %+v", res)
 	}
+}
+
+type failingMigrationLeaseWAL struct {
+	err error
+}
+
+func (f *failingMigrationLeaseWAL) Load(context.Context) (MigrationLeaseWALSnapshot, error) {
+	return MigrationLeaseWALSnapshot{}, nil
+}
+
+func (f *failingMigrationLeaseWAL) Save(context.Context, MigrationLeaseWALSnapshot) error {
+	return f.err
+}
+
+func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("file_wal_persists_revoked_fence_across_restart", func(t *testing.T) {
+		dir := t.TempDir()
+		s1 := NewMigrationLeaseStore()
+		if err := s1.LoadFromDir(dir); err != nil {
+			t.Fatalf("LoadFromDir: %v", err)
+		}
+		if err := s1.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_op1",
+			MigrationId:       "mig_op1",
+			MigrationLeaseId:  "nml_op1",
+			MigrationFenceSeq: 2,
+		}); err != nil {
+			t.Fatalf("Sync active: %v", err)
+		}
+		if err := s1.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_op1",
+			MigrationId:       "mig_op1",
+			MigrationLeaseId:  "nml_op1",
+			MigrationFenceSeq: 2,
+			Revoke:            true,
+		}); err != nil {
+			t.Fatalf("Sync revoke: %v", err)
+		}
+
+		s2 := NewMigrationLeaseStore()
+		if err := s2.LoadFromDir(dir); err != nil {
+			t.Fatalf("restart LoadFromDir: %v", err)
+		}
+		if _, ok := s2.Get("ins_op1", "nml_op1"); ok {
+			t.Fatal("revoked lease must remain absent after restart")
+		}
+		err := s2.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_op1",
+			MigrationId:       "mig_op1",
+			MigrationLeaseId:  "nml_op1",
+			MigrationFenceSeq: 2,
+		})
+		if err == nil || !strings.Contains(err.Error(), "STALE_MIGRATION_FENCE_SEQ") {
+			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ after restart for revoked fence 2, got %v", err)
+		}
+		if err := s2.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_op1",
+			MigrationId:       "mig_op1",
+			MigrationLeaseId:  "nml_op1",
+			MigrationFenceSeq: 3,
+		}); err != nil {
+			t.Fatalf("higher fence 3 after restart should succeed: %v", err)
+		}
+	})
+
+	t.Run("configmap_wal_persists_revoked_fence_across_restart", func(t *testing.T) {
+		scheme := runtime.NewScheme()
+		if err := corev1.AddToScheme(scheme); err != nil {
+			t.Fatal(err)
+		}
+		k8sCli := fake.NewClientBuilder().WithScheme(scheme).Build()
+
+		wal1 := NewConfigMapMigrationLeaseWALStore(k8sCli, k8sCli, "opengent-system", DefaultMigrationLeaseConfigMap).WithLeaderContext(ctx)
+		s1 := NewMigrationLeaseStore()
+		if err := s1.LoadFromStore(ctx, wal1); err != nil {
+			t.Fatalf("LoadFromStore: %v", err)
+		}
+		if err := s1.SyncContext(ctx, &tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_cm1",
+			MigrationId:       "mig_cm1",
+			MigrationLeaseId:  "nml_cm1",
+			MigrationFenceSeq: 4,
+			Revoke:            true,
+		}); err != nil {
+			t.Fatalf("SyncContext revoke: %v", err)
+		}
+
+		wal2 := NewConfigMapMigrationLeaseWALStore(k8sCli, k8sCli, "opengent-system", DefaultMigrationLeaseConfigMap).WithLeaderContext(ctx)
+		s2 := NewMigrationLeaseStore()
+		if err := s2.LoadFromStore(ctx, wal2); err != nil {
+			t.Fatalf("restart LoadFromStore: %v", err)
+		}
+		err := s2.SyncContext(ctx, &tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_cm1",
+			MigrationId:       "mig_cm1",
+			MigrationLeaseId:  "nml_cm1",
+			MigrationFenceSeq: 4,
+		})
+		if err == nil || !strings.Contains(err.Error(), "STALE_MIGRATION_FENCE_SEQ") {
+			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ from ConfigMap WAL after restart, got %v", err)
+		}
+	})
+
+	t.Run("wal_save_failure_does_not_mutate_memory", func(t *testing.T) {
+		s := NewMigrationLeaseStore()
+		walErr := errors.New("apiserver unavailable")
+		if err := s.LoadFromStore(ctx, &failingMigrationLeaseWAL{err: walErr}); err != nil {
+			t.Fatal(err)
+		}
+		err := s.SyncContext(ctx, &tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_fail",
+			MigrationId:       "mig_fail",
+			MigrationLeaseId:  "nml_fail",
+			MigrationFenceSeq: 1,
+		})
+		if !errors.Is(err, walErr) {
+			t.Fatalf("expected WAL save error, got %v", err)
+		}
+		if _, ok := s.Get("ins_fail", "nml_fail"); ok {
+			t.Fatal("failed WAL Save must not mutate in-memory leases")
+		}
+	})
 }

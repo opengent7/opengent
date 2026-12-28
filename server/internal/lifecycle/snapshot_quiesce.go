@@ -91,7 +91,7 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 				isV2 := snap.FormatVersion >= 2
 				if isV2 {
 					regPacks = map[string]bool{}
-					_ = c.o.Store.WithScope(ctx, store.Scope{TenantID: snap.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+					if perr := c.o.Store.WithScope(ctx, store.Scope{TenantID: snap.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
 						packs, err := q.ListInstanceSnapshotPacks(ctx, sqlc.ListInstanceSnapshotPacksParams{
 							TenantID:   snap.TenantID,
 							InstanceID: snap.InstanceID,
@@ -103,7 +103,9 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 							regPacks[pk.ID] = true
 						}
 						return nil
-					})
+					}); perr != nil {
+						continue
+					}
 				}
 				absent, _, serr := SweepFailedSnapshotObjects(ctx, c.o.Snapshots, snap.TenantID, isV2, snap.InstanceID, snap.ID, snap.ObjectKey, regPacks)
 				if serr != nil || !absent {
@@ -318,7 +320,10 @@ func SweepFailedSnapshotObjects(
 	}
 
 	indexKey := strings.TrimSuffix(objectKey, "/") + "/index"
-	packsDir := "instances/" + instID + "/packs"
+	packsDir, err := packsPrefix(tenantID, instID)
+	if err != nil {
+		return false, 0, err
+	}
 	packKeys, err := st.ListKeys(ctx, tenantID, packsDir)
 	if err != nil {
 		return false, 0, err

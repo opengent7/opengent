@@ -115,9 +115,7 @@ func (r *Router) ExecutePlacementAction(
 			ensureReq.Instance.ID = disp.InstanceID
 			ensureReq.Instance.TenantID = disp.TenantID
 			ensureReq.Instance.TargetID = disp.TargetID
-			if disp.AttemptID != "" {
-				ensureReq.AttemptID = disp.AttemptID
-			}
+			ensureReq.AttemptID = disp.AttemptID
 			ensureReq.FenceSeq = fenceSeq
 			return RedactError(ensureAndDeliver(cctx, d, t, ensureReq), t.APIKey)
 
@@ -132,9 +130,7 @@ func (r *Router) ExecutePlacementAction(
 			stopReq.Instance.ID = disp.InstanceID
 			stopReq.Instance.TenantID = disp.TenantID
 			stopReq.Instance.TargetID = disp.TargetID
-			if disp.AttemptID != "" {
-				stopReq.AttemptID = disp.AttemptID
-			}
+			stopReq.AttemptID = disp.AttemptID
 			stopReq.FenceSeq = fenceSeq
 			return RedactError(d.Stop(cctx, t, stopReq), t.APIKey)
 
@@ -149,9 +145,7 @@ func (r *Router) ExecutePlacementAction(
 			delReq.Instance.ID = disp.InstanceID
 			delReq.Instance.TenantID = disp.TenantID
 			delReq.Instance.TargetID = disp.TargetID
-			if disp.AttemptID != "" {
-				delReq.AttemptID = disp.AttemptID
-			}
+			delReq.AttemptID = disp.AttemptID
 			delReq.FenceSeq = fenceSeq
 			delReq.KeepData = true
 			if k, has := d.(DataKeeper); !has || !k.KeepsData() {
@@ -170,9 +164,7 @@ func (r *Router) ExecutePlacementAction(
 			delReq.Instance.ID = disp.InstanceID
 			delReq.Instance.TenantID = disp.TenantID
 			delReq.Instance.TargetID = disp.TargetID
-			if disp.AttemptID != "" {
-				delReq.AttemptID = disp.AttemptID
-			}
+			delReq.AttemptID = disp.AttemptID
 			delReq.FenceSeq = fenceSeq
 			if k, has := d.(DataKeeper); delReq.KeepData && (!has || !k.KeepsData()) {
 				return provider.ErrDataNotProtected
@@ -219,7 +211,7 @@ func validatePlacementRequestBinding(disp PlacementDispatch, ref provider.Instan
 	if ref.TargetID != "" && ref.TargetID != disp.TargetID {
 		return fmt.Errorf("%w: request target_id %q does not match dispatch %q", ErrPlacementDispatchUnauthorized, ref.TargetID, disp.TargetID)
 	}
-	if disp.AttemptID != "" && attemptID != "" && attemptID != disp.AttemptID {
+	if attemptID != "" && attemptID != disp.AttemptID {
 		return fmt.Errorf("%w: request attempt_id %q does not match dispatch %q", ErrPlacementDispatchUnauthorized, attemptID, disp.AttemptID)
 	}
 	if fenceSeq != 0 && fenceSeq != uint64(disp.FenceSeq) { //nolint:gosec // FenceSeq validated >= 1

@@ -133,4 +133,30 @@ func TestMultiCloudServiceRolloutMigrationAndReclaimPG(t *testing.T) {
 		ActorIsPlatformAdmin: false, ActorUserID: userID, TargetIsBYOCVM: true, TargetIsPlatformOwned: false,
 		RequestedReclaimKind: domain.ReclaimKindBYOCVM, VerificationNote: "tenant admin confirmed",
 	}))
+
+	ghostPlmID := ids.New(ids.Placement)
+	ghostTgtID := ids.New(ids.Target)
+	require.NoError(t, st.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		_, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
+			ID: ghostPlmID, TenantID: tenantID, OriginalProjectID: projectID,
+			ProjectID: pgtype.Text{String: projectID, Valid: true}, InstanceID: instID, TargetID: ghostTgtID,
+			Role: "abandoned_pending_reconcile", CleanupState: "pending_confirm", CreateOutcomeState: "dispatched_unknown",
+			DataClass: "durable", DataGeneration: 1, ProviderHandle: "vm-ghost", DestinationFingerprint: "fp-ghost",
+			FenceSeq: 1,
+		})
+		return err
+	}))
+	err = svc.ResolveReclaimableResource(ctx, ResolveReclaimableResourceInput{
+		TenantID: tenantID, TargetID: ghostTgtID, ResourceKind: domain.ReclaimResourcePlacement, ResourceID: ghostPlmID,
+		ActorIsPlatformAdmin: true, ActorUserID: userID, TargetIsPlatformOwned: true,
+		RequestedReclaimKind: domain.ReclaimKindOrphanCleanup, VerificationNote: "should fail closed when target missing",
+	})
+	require.ErrorContains(t, err, "RECLAIM_TARGET_OWNERSHIP_UNVERIFIED")
+
+	_, err = svc.StartTargetMigration(ctx, StartTargetMigrationInput{
+		TenantID: tenantID, ActorUserID: userID, InstanceID: instID,
+		ExpectedSourceTargetID: ghostTgtID, DestinationTargetID: dstTgtID,
+		SourceTrack: domain.RuntimeTrack1, DestinationTrack: domain.RuntimeTrack1,
+	})
+	require.Error(t, err)
 }

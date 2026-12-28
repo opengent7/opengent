@@ -37,12 +37,15 @@ import (
 )
 
 type fakeInstanceTunnelDB struct {
-	mu           sync.Mutex
-	tokens       map[string]*sqlc.InstanceTunnelToken
-	instances    map[string]*sqlc.GetInstanceTunnelIdentityRow
-	ops          map[string][]sqlc.Operation
-	opQueryCount int
-	opQueried    chan struct{}
+	mu               sync.Mutex
+	rollout          string
+	tokens           map[string]*sqlc.InstanceTunnelToken
+	instances        map[string]*sqlc.GetInstanceTunnelIdentityRow
+	activePlacements map[string]*sqlc.GetActiveSandboxPlacementForInstanceRow
+	placementErr     error
+	ops              map[string][]sqlc.Operation
+	opQueryCount     int
+	opQueried        chan struct{}
 }
 
 func (db *fakeInstanceTunnelDB) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -56,6 +59,17 @@ func (db *fakeInstanceTunnelDB) Exec(_ context.Context, query string, args ...an
 			return pgconn.CommandTag{}, errors.New("unexpected instance enrollment audit")
 		}
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	case strings.Contains(query, "-- name: SetInstanceTunnelCertSerialV1 "):
+		tenantID := args[0].(string)
+		instID := args[1].(string)
+		serial := args[2].(string)
+		inst, ok := db.instances[instID]
+		if !ok || inst.TenantID != tenantID {
+			return pgconn.NewCommandTag("UPDATE 0"), nil
+		}
+		inst.TunnelCertSerial = serial
+		inst.TunnelCertV1Serial = serial
+		return pgconn.NewCommandTag("UPDATE 1"), nil
 	case strings.Contains(query, "-- name: SetInstanceTunnelCertSerial "):
 		tenantID := args[0].(string)
 		instID := args[1].(string)
@@ -82,6 +96,9 @@ func (db *fakeInstanceTunnelDB) Exec(_ context.Context, query string, args ...an
 }
 
 func (db *fakeInstanceTunnelDB) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
+	if strings.Contains(query, "-- name: LockInstanceUnconsumedTunnelTokensForUpdate ") {
+		return &fakeTunnelOpRows{idx: -1}, nil
+	}
 	if strings.Contains(query, "-- name: ListInstanceOperationsPage ") {
 		tenantID := args[0].(string)
 		instanceID := args[1].(string)
@@ -110,6 +127,41 @@ func (db *fakeInstanceTunnelDB) QueryRow(_ context.Context, query string, args .
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	switch {
+	case strings.Contains(query, "-- name: LockPlatformSettingsForShare "):
+		rollout := db.rollout
+		if rollout == "" {
+			rollout = string(domain.MultiCloudRolloutDisabled)
+		}
+		return funcRow{scan: func(dest ...any) error {
+			*dest[0].(*string) = rollout
+			*dest[1].(*[]byte) = []byte("[]")
+			*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{}
+			return nil
+		}}
+	case strings.Contains(query, "-- name: GetActiveSandboxPlacementForInstance "):
+		if db.placementErr != nil {
+			return errRow{err: db.placementErr}
+		}
+		instID := args[0].(string)
+		plm, ok := db.activePlacements[instID]
+		if !ok {
+			return errRow{err: pgx.ErrNoRows}
+		}
+		cp := *plm
+		return funcRow{scan: func(dest ...any) error {
+			*dest[0].(*string) = cp.ID
+			*dest[1].(*string) = cp.TenantID
+			*dest[2].(*string) = cp.InstanceID
+			*dest[3].(*string) = cp.TargetID
+			*dest[4].(*int32) = cp.DataGeneration
+			*dest[5].(*string) = cp.ProviderHandle
+			*dest[6].(*bool) = cp.LegacyUntagged
+			*dest[7].(*bool) = cp.PeerPlacementIssued
+			*dest[8].(*pgtype.Timestamptz) = cp.CandidateIdentityPurgedAt
+			*dest[9].(*pgtype.Timestamptz) = cp.CreatedAt
+			*dest[10].(*pgtype.Timestamptz) = cp.UpdatedAt
+			return nil
+		}}
 	case strings.Contains(query, "-- name: LockInstanceTunnelTokenByHash "):
 		hash := args[0].(string)
 		tok, ok := db.tokens[hash]
@@ -655,4 +707,108 @@ func TestInstanceTunnelEgressSyncOnReady(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRedeemPlacementStrictBindingAndRenewalTopologyGuards(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+	t.Run("create_hop_rejects_null_binding_columns", func(t *testing.T) {
+		rawToken := tunnel.InstanceTokenPrefix + "hop_missing_intent"
+		svc, _, db := newTestTunnelSetup(
+			now,
+			rawToken,
+			sqlc.InstanceTunnelToken{
+				ID: "itt_hop", TenantID: "tnt_1", InstanceID: "ins_1",
+				TokenRole: "instance_create_hop",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			sqlc.GetInstanceTunnelIdentityRow{
+				ID: "ins_1", TenantID: "tnt_1", TargetID: pgtype.Text{String: "tgt_1", Valid: true},
+				State: string(domain.StateProvisioning), DataGeneration: 1,
+			},
+			nil,
+		)
+		db.rollout = string(domain.MultiCloudRolloutEnabled)
+		_, _, _, err := svc.RedeemPlacement(context.Background(), rawToken, func(_ string, _ string, _ bool) (*x509.Certificate, error) {
+			return &x509.Certificate{SerialNumber: big.NewInt(1)}, nil
+		})
+		if !errors.Is(err, tunnel.ErrInvalidToken) {
+			t.Fatalf("expected ErrInvalidToken for create_hop with NULL binding columns, got %v", err)
+		}
+	})
+
+	t.Run("active_token_under_v1_enabled_rejects_unbound_and_missing_placement", func(t *testing.T) {
+		rawUnbound := tunnel.InstanceTokenPrefix + "v1_unbound"
+		svc, _, db := newTestTunnelSetup(
+			now,
+			rawUnbound,
+			sqlc.InstanceTunnelToken{
+				ID: "itt_unb", TenantID: "tnt_1", InstanceID: "ins_1",
+				TokenRole: "instance_active",
+				ExpiresAt: pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			sqlc.GetInstanceTunnelIdentityRow{
+				ID: "ins_1", TenantID: "tnt_1", TargetID: pgtype.Text{String: "tgt_1", Valid: true},
+				NodeID: pgtype.Text{String: "nod_1", Valid: true}, State: string(domain.StateRunning), DataGeneration: 1,
+			},
+			nil,
+		)
+		db.rollout = string(domain.MultiCloudRolloutEnabled)
+		_, _, _, err := svc.RedeemPlacement(context.Background(), rawUnbound, func(_ string, _ string, _ bool) (*x509.Certificate, error) {
+			return &x509.Certificate{SerialNumber: big.NewInt(2)}, nil
+		})
+		if !errors.Is(err, tunnel.ErrInvalidToken) {
+			t.Fatalf("expected ErrInvalidToken for unbound active token when V1 enabled, got %v", err)
+		}
+
+		rawMissingPlm := tunnel.InstanceTokenPrefix + "v1_missing_plm"
+		svc2, _, db2 := newTestTunnelSetup(
+			now,
+			rawMissingPlm,
+			sqlc.InstanceTunnelToken{
+				ID: "itt_noplm", TenantID: "tnt_1", InstanceID: "ins_1",
+				TokenRole:      "instance_active",
+				TargetID:       pgtype.Text{String: "tgt_1", Valid: true},
+				DataGeneration: pgtype.Int4{Int32: 1, Valid: true},
+				ExpiresAt:      pgtype.Timestamptz{Time: now.Add(10 * time.Minute), Valid: true},
+			},
+			sqlc.GetInstanceTunnelIdentityRow{
+				ID: "ins_1", TenantID: "tnt_1", TargetID: pgtype.Text{String: "tgt_1", Valid: true},
+				State: string(domain.StateRunning), DataGeneration: 1,
+			},
+			nil,
+		)
+		db2.rollout = string(domain.MultiCloudRolloutEnabled)
+		db2.activePlacements = map[string]*sqlc.GetActiveSandboxPlacementForInstanceRow{
+			"ins_1": {ID: "plm_active_1", TenantID: "tnt_1", InstanceID: "ins_1", TargetID: "tgt_1", DataGeneration: 1},
+		}
+		_, _, _, err = svc2.RedeemPlacement(context.Background(), rawMissingPlm, func(_ string, _ string, _ bool) (*x509.Certificate, error) {
+			return &x509.Certificate{SerialNumber: big.NewInt(3)}, nil
+		})
+		if !errors.Is(err, tunnel.ErrInvalidToken) {
+			t.Fatalf("expected ErrInvalidToken when active sandbox placement exists but token lacks placement_id, got %v", err)
+		}
+	})
+
+	t.Run("renewal_topology_binding_fails_closed_on_missing_or_db_error", func(t *testing.T) {
+		db := &fakeInstanceTunnelDB{}
+		q := sqlc.New(db)
+		instNoNode := sqlc.LockInstanceTunnelIdentityRow{
+			ID: "ins_1", TenantID: "tnt_1", TargetID: pgtype.Text{String: "tgt_1", Valid: true}, DataGeneration: 1,
+		}
+		if err := verifyBindingMatchesCurrentTopology(context.Background(), q, instNoNode, "plm:plm_missing"); !errors.Is(err, errInstanceTunnelClosed) {
+			t.Fatalf("expected errInstanceTunnelClosed when active placement absent, got %v", err)
+		}
+		if err := verifyBindingMatchesCurrentTopology(context.Background(), q, instNoNode, "node:tgt_1:nod_1:1"); !errors.Is(err, errInstanceTunnelClosed) {
+			t.Fatalf("expected errInstanceTunnelClosed when node_id absent, got %v", err)
+		}
+		if err := verifyBindingMatchesCurrentTopology(context.Background(), q, instNoNode, "unknown:abc"); !errors.Is(err, errInstanceTunnelClosed) {
+			t.Fatalf("expected errInstanceTunnelClosed for unknown claim format, got %v", err)
+		}
+		dbErr := errors.New("connection reset")
+		db.placementErr = dbErr
+		if err := verifyBindingMatchesCurrentTopology(context.Background(), q, instNoNode, "plm:plm_1"); !errors.Is(err, dbErr) {
+			t.Fatalf("expected DB error propagation, got %v", err)
+		}
+	})
 }

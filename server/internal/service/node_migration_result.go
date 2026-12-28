@@ -67,19 +67,24 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 			return nil
 		}
 		opID := strings.TrimSpace(r.GetOperationId())
+		if opID == "" {
+			return nil
+		}
 		switch role {
 		case "CANDIDATE_RESTORE_ONLY", "CANDIDATE_ACTIVATE":
-			if ensureRunOpID != "" && opID != ensureRunOpID {
+			if ensureRunOpID == "" || opID != ensureRunOpID {
 				return nil
 			}
 		case "RETIRED_SOURCE_CLEANUP":
-			if deleteAttemptID != "" && opID != deleteAttemptID {
+			if deleteAttemptID == "" || opID != deleteAttemptID {
 				return nil
 			}
-		case "SOURCE_TEMP_CAPTURE":
-			if stopAttID != "" && opID != stopAttID {
+		case "SOURCE_TEMP_CAPTURE", "SOURCE_CUTOVER_SEAL_VERIFY":
+			if stopAttID == "" || opID != stopAttID {
 				return nil
 			}
+		default:
+			return nil
 		}
 
 		errCode := strings.TrimSpace(r.GetErrorCode())
@@ -104,6 +109,12 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 			})
 			return err
 		}
+		if r.GetOk() && expectedCRUID != "" && incomingCRUID == "" {
+			return nil
+		}
+		if r.GetOk() && role == "SOURCE_CUTOVER_SEAL_VERIFY" && expectedDigest != "" && incomingDigest == "" {
+			return nil
+		}
 
 		nextState := curState
 		computeReleased := false
@@ -120,7 +131,7 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 		case "SOURCE_CUTOVER_SEAL_VERIFY":
 			if r.GetOk() && incomingDigest != "" {
 				nextState = "sealed_with_digest"
-			} else if r.GetOk() && r.GetSourceVolumeReadOnlySealed() {
+			} else if r.GetOk() && expectedDigest == "" && r.GetSourceVolumeReadOnlySealed() {
 				nextState = "sealed_active"
 			}
 		case "RETIRED_SOURCE_CLEANUP":

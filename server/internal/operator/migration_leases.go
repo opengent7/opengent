@@ -2,29 +2,197 @@ package operator
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
+const (
+	DefaultMigrationLeaseConfigMap = "opengent-operator-migration-leases"
+	migrationLeaseWALFileName      = "migration-leases.json"
+)
+
 type MigrationLeaseRecord struct {
-	LeaseID                string
-	MigrationID            string
-	InstanceID             string
-	Role                   tunnelv1.MigrationLeaseRole
-	FenceSeq               uint64
-	ExpectedDataGeneration int32
-	ExpectedDataOwnerOpID  string
-	ExpectedCRUID          string
-	ExpectedPVCUID         string
-	ExpectedPodUID         string
-	UpdatedAt              time.Time
+	LeaseID                string                      `json:"lease_id"`
+	MigrationID            string                      `json:"migration_id"`
+	InstanceID             string                      `json:"instance_id"`
+	Role                   tunnelv1.MigrationLeaseRole `json:"role"`
+	FenceSeq               uint64                      `json:"fence_seq"`
+	ExpectedDataGeneration int32                       `json:"expected_data_generation,omitempty"`
+	ExpectedDataOwnerOpID  string                      `json:"expected_data_owner_op_id,omitempty"`
+	ExpectedCRUID          string                      `json:"expected_cr_uid,omitempty"`
+	ExpectedPVCUID         string                      `json:"expected_pvc_uid,omitempty"`
+	ExpectedPodUID         string                      `json:"expected_pod_uid,omitempty"`
+	UpdatedAt              time.Time                   `json:"updated_at"`
+}
+
+type MigrationLeaseWALSnapshot struct {
+	Version               int                                         `json:"version"`
+	ActiveMigrationLeases map[string]map[string]*MigrationLeaseRecord `json:"active_migration_leases"`
+	RevokedFences         map[string]map[string]uint64                `json:"revoked_fences,omitempty"`
+}
+
+type MigrationLeaseWALStore interface {
+	Load(ctx context.Context) (MigrationLeaseWALSnapshot, error)
+	Save(ctx context.Context, snap MigrationLeaseWALSnapshot) error
+}
+
+type FileMigrationLeaseWALStore struct {
+	dir string
+}
+
+func NewFileMigrationLeaseWALStore(dir string) *FileMigrationLeaseWALStore {
+	return &FileMigrationLeaseWALStore{dir: dir}
+}
+
+func (f *FileMigrationLeaseWALStore) Load(_ context.Context) (MigrationLeaseWALSnapshot, error) {
+	if f == nil || f.dir == "" {
+		return MigrationLeaseWALSnapshot{}, nil
+	}
+	raw, err := os.ReadFile(filepath.Join(f.dir, migrationLeaseWALFileName)) //nolint:gosec // state dir configured by operator
+	if errors.Is(err, os.ErrNotExist) {
+		return MigrationLeaseWALSnapshot{}, nil
+	}
+	if err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
+	var snap MigrationLeaseWALSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
+	return snap, nil
+}
+
+func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLeaseWALSnapshot) error {
+	if f == nil || f.dir == "" {
+		return nil
+	}
+	if err := os.MkdirAll(f.dir, 0o700); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(snap, "", "  ")
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(f.dir, migrationLeaseWALFileName)
+	tmp := target + ".tmp"
+	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // state dir path
+	if err != nil {
+		return err
+	}
+	if _, err := file.Write(data); err != nil {
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, target)
+}
+
+type ConfigMapMigrationLeaseWALStore struct {
+	client    client.Client
+	reader    client.Reader
+	namespace string
+	name      string
+
+	mu        sync.Mutex
+	leaderCtx context.Context //nolint:containedctx // leader-lease lifecycle context bound to active leadership term
+}
+
+func NewConfigMapMigrationLeaseWALStore(c client.Client, reader client.Reader, namespace, name string) *ConfigMapMigrationLeaseWALStore {
+	if reader == nil {
+		reader = c
+	}
+	if name == "" {
+		name = DefaultMigrationLeaseConfigMap
+	}
+	return &ConfigMapMigrationLeaseWALStore{client: c, reader: reader, namespace: namespace, name: name}
+}
+
+func (s *ConfigMapMigrationLeaseWALStore) WithLeaderContext(ctx context.Context) *ConfigMapMigrationLeaseWALStore {
+	s.mu.Lock()
+	s.leaderCtx = ctx
+	s.mu.Unlock()
+	return s
+}
+
+func (s *ConfigMapMigrationLeaseWALStore) Load(ctx context.Context) (MigrationLeaseWALSnapshot, error) {
+	if s == nil || s.reader == nil {
+		return MigrationLeaseWALSnapshot{}, nil
+	}
+	var cm corev1.ConfigMap
+	err := s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
+	if apierrors.IsNotFound(err) {
+		return MigrationLeaseWALSnapshot{}, nil
+	}
+	if err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
+	raw := cm.Data[migrationLeaseWALFileName]
+	if raw == "" {
+		return MigrationLeaseWALSnapshot{}, nil
+	}
+	var snap MigrationLeaseWALSnapshot
+	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
+	return snap, nil
+}
+
+func (s *ConfigMapMigrationLeaseWALStore) Save(ctx context.Context, snap MigrationLeaseWALSnapshot) error {
+	if s == nil || s.client == nil {
+		return nil
+	}
+	s.mu.Lock()
+	lctx := s.leaderCtx
+	s.mu.Unlock()
+	if lctx != nil && lctx.Err() != nil {
+		return lctx.Err()
+	}
+	raw, err := json.Marshal(snap)
+	if err != nil {
+		return err
+	}
+	var cm corev1.ConfigMap
+	err = s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
+	if apierrors.IsNotFound(err) {
+		cm = corev1.ConfigMap{
+			ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: s.name},
+			Data:       map[string]string{migrationLeaseWALFileName: string(raw)},
+		}
+		return s.client.Create(ctx, &cm)
+	}
+	if err != nil {
+		return err
+	}
+	if cm.Data == nil {
+		cm.Data = map[string]string{}
+	}
+	cm.Data[migrationLeaseWALFileName] = string(raw)
+	return s.client.Update(ctx, &cm)
 }
 
 type MigrationLeaseStore struct {
 	mu            sync.RWMutex
+	wal           MigrationLeaseWALStore
 	leases        map[string]map[string]*MigrationLeaseRecord
 	revokedFences map[string]map[string]uint64
 }
@@ -36,7 +204,65 @@ func NewMigrationLeaseStore() *MigrationLeaseStore {
 	}
 }
 
+func (s *MigrationLeaseStore) LoadFromDir(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	return s.LoadFromStore(context.Background(), NewFileMigrationLeaseWALStore(dir))
+}
+
+func (s *MigrationLeaseStore) LoadFromStore(ctx context.Context, wal MigrationLeaseWALStore) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.wal = wal
+	if wal == nil {
+		return nil
+	}
+	snap, err := wal.Load(ctx)
+	if err != nil {
+		return err
+	}
+	if snap.ActiveMigrationLeases == nil {
+		snap.ActiveMigrationLeases = map[string]map[string]*MigrationLeaseRecord{}
+	}
+	if snap.RevokedFences == nil {
+		snap.RevokedFences = map[string]map[string]uint64{}
+	}
+	s.leases = snap.ActiveMigrationLeases
+	s.revokedFences = snap.RevokedFences
+	return nil
+}
+
+func cloneOperatorLeaseMap(in map[string]map[string]*MigrationLeaseRecord) map[string]map[string]*MigrationLeaseRecord {
+	out := make(map[string]map[string]*MigrationLeaseRecord, len(in))
+	for k, v := range in {
+		inner := make(map[string]*MigrationLeaseRecord, len(v))
+		for lk, lv := range v {
+			cp := *lv
+			inner[lk] = &cp
+		}
+		out[k] = inner
+	}
+	return out
+}
+
+func cloneOperatorRevokedMap(in map[string]map[string]uint64) map[string]map[string]uint64 {
+	out := make(map[string]map[string]uint64, len(in))
+	for k, v := range in {
+		inner := make(map[string]uint64, len(v))
+		for lk, lv := range v {
+			inner[lk] = lv
+		}
+		out[k] = inner
+	}
+	return out
+}
+
 func (s *MigrationLeaseStore) Sync(req *tunnelv1.SyncMigrationLease) error {
+	return s.SyncContext(context.Background(), req)
+}
+
+func (s *MigrationLeaseStore) SyncContext(ctx context.Context, req *tunnelv1.SyncMigrationLease) error {
 	if req == nil || req.GetInstanceId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
 		return errors.New("instance_id, migration_lease_id, and positive migration_fence_seq are required")
 	}
@@ -51,43 +277,55 @@ func (s *MigrationLeaseStore) Sync(req *tunnelv1.SyncMigrationLease) error {
 	if byRev := s.revokedFences[instID]; byRev != nil {
 		revokedFence = byRev[leaseID]
 	}
+
+	nextLeases := cloneOperatorLeaseMap(s.leases)
+	nextRevoked := cloneOperatorRevokedMap(s.revokedFences)
 	if req.GetRevoke() {
 		if fenceSeq < existingFence || fenceSeq < revokedFence {
 			return errors.New("STALE_MIGRATION_FENCE_SEQ")
 		}
-		if byLease := s.leases[instID]; byLease != nil {
+		if byLease := nextLeases[instID]; byLease != nil {
 			delete(byLease, leaseID)
 			if len(byLease) == 0 {
-				delete(s.leases, instID)
+				delete(nextLeases, instID)
 			}
 		}
-		if s.revokedFences[instID] == nil {
-			s.revokedFences[instID] = map[string]uint64{}
+		if nextRevoked[instID] == nil {
+			nextRevoked[instID] = map[string]uint64{}
 		}
-		s.revokedFences[instID][leaseID] = fenceSeq
-		return nil
+		nextRevoked[instID][leaseID] = fenceSeq
+	} else {
+		if fenceSeq < existingFence || fenceSeq <= revokedFence {
+			return errors.New("STALE_MIGRATION_FENCE_SEQ")
+		}
+		if nextLeases[instID] == nil {
+			nextLeases[instID] = map[string]*MigrationLeaseRecord{}
+		}
+		nextLeases[instID][leaseID] = &MigrationLeaseRecord{
+			LeaseID:                leaseID,
+			MigrationID:            req.GetMigrationId(),
+			InstanceID:             instID,
+			Role:                   req.GetMigrationLeaseRole(),
+			FenceSeq:               fenceSeq,
+			ExpectedDataGeneration: req.GetExpectedDataGeneration(),
+			ExpectedDataOwnerOpID:  req.GetExpectedDataOwnerOpId(),
+			ExpectedCRUID:          req.GetExpectedCrUid(),
+			ExpectedPVCUID:         req.GetExpectedPvcUid(),
+			ExpectedPodUID:         req.GetExpectedPodUid(),
+			UpdatedAt:              time.Now().UTC(),
+		}
 	}
-	if fenceSeq < existingFence || fenceSeq <= revokedFence {
-		return errors.New("STALE_MIGRATION_FENCE_SEQ")
+	if s.wal != nil {
+		if err := s.wal.Save(ctx, MigrationLeaseWALSnapshot{
+			Version:               1,
+			ActiveMigrationLeases: nextLeases,
+			RevokedFences:         nextRevoked,
+		}); err != nil {
+			return err
+		}
 	}
-	byLease := s.leases[instID]
-	if byLease == nil {
-		byLease = map[string]*MigrationLeaseRecord{}
-		s.leases[instID] = byLease
-	}
-	byLease[leaseID] = &MigrationLeaseRecord{
-		LeaseID:                leaseID,
-		MigrationID:            req.GetMigrationId(),
-		InstanceID:             instID,
-		Role:                   req.GetMigrationLeaseRole(),
-		FenceSeq:               fenceSeq,
-		ExpectedDataGeneration: req.GetExpectedDataGeneration(),
-		ExpectedDataOwnerOpID:  req.GetExpectedDataOwnerOpId(),
-		ExpectedCRUID:          req.GetExpectedCrUid(),
-		ExpectedPVCUID:         req.GetExpectedPvcUid(),
-		ExpectedPodUID:         req.GetExpectedPodUid(),
-		UpdatedAt:              time.Now().UTC(),
-	}
+	s.leases = nextLeases
+	s.revokedFences = nextRevoked
 	return nil
 }
 
@@ -153,11 +391,16 @@ func (a *Agent) sendMigrationMsg(ctx context.Context, msg *tunnelv1.AgentMessage
 	_ = s.Send(sctx, msg)
 }
 
+func (a *Agent) SetMigrationLeaseStore(ctx context.Context, wal MigrationLeaseWALStore) error {
+	store := a.ensureMigrationLeases()
+	return store.LoadFromStore(ctx, wal)
+}
+
 func (a *Agent) handleSyncMigrationLease(ctx context.Context, msg *tunnelv1.SyncMigrationLease) {
 	if msg == nil {
 		return
 	}
-	err := a.ensureMigrationLeases().Sync(msg)
+	err := a.ensureMigrationLeases().SyncContext(ctx, msg)
 	res := &tunnelv1.SyncMigrationLeaseResult{
 		RequestId: msg.GetRequestId(),
 		Ok:        err == nil,

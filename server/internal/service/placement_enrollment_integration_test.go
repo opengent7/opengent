@@ -107,7 +107,7 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		_, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+		if _, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
 			ID:                leaseID,
 			TenantID:          tenantID,
 			OriginalProjectID: projectID,
@@ -117,9 +117,15 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 			TargetID:          tgt1,
 			NodeID:            nodeID,
 			Role:              "SOURCE_CUTOVER_SEAL_VERIFY",
-			State:             "sealed_active",
+			State:             "sealed_with_digest",
 			FenceSeq:          3,
-		})
+		}); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `
+			UPDATE node_migration_leases
+			SET stop_attempt_id = $2, expected_volume_digest = 'sha256:seal-base'
+			WHERE id = $1`, leaseID, opID+".1")
 		return err
 	}))
 
@@ -233,6 +239,36 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 	require.NoError(t, nodeSvc.NodeMessage(ctx, nodeID, &tunnelv1.AgentMessage{
 		Payload: &tunnelv1.AgentMessage_Result{
 			Result: &tunnelv1.OperationResult{
+				OperationId:                opID + ".wrong",
+				Ok:                         true,
+				SourceVolumeReadOnlySealed: true,
+				MigrationId:                migID,
+				MigrationLeaseRole:         tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+				MigrationFenceSeq:          3,
+			},
+		},
+	}))
+	require.NoError(t, nodeSvc.NodeMessage(ctx, nodeID, &tunnelv1.AgentMessage{
+		Payload: &tunnelv1.AgentMessage_Result{
+			Result: &tunnelv1.OperationResult{
+				OperationId:                opID + ".1",
+				Ok:                         true,
+				SourceVolumeReadOnlySealed: true,
+				MigrationId:                migID,
+				MigrationLeaseRole:         tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+				MigrationFenceSeq:          3,
+			},
+		},
+	}))
+	var leaseState string
+	require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT state FROM node_migration_leases WHERE id = $1`, leaseID).Scan(&leaseState)
+	}))
+	require.Equal(t, "sealed_with_digest", leaseState)
+
+	require.NoError(t, nodeSvc.NodeMessage(ctx, nodeID, &tunnelv1.AgentMessage{
+		Payload: &tunnelv1.AgentMessage_Result{
+			Result: &tunnelv1.OperationResult{
 				OperationId:        opID + ".1",
 				Ok:                 false,
 				ErrorCode:          "SOURCE_VOLUME_MODIFIED_POST_CUTOVER",
@@ -243,7 +279,6 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 			},
 		},
 	}))
-	var leaseState string
 	require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT state FROM node_migration_leases WHERE id = $1`, leaseID).Scan(&leaseState)
 	}))

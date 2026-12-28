@@ -14,6 +14,7 @@ type stubPlacementDriver struct {
 	caps            provider.Capabilities
 	ensureTokenCall atomic.Int32
 	stopCalls       atomic.Int32
+	lastStopAttempt string
 	stopErr         error
 	keepsData       bool
 }
@@ -32,7 +33,8 @@ func (d *stubPlacementDriver) EnsureWithToken(context.Context, Target, provider.
 	return nil
 }
 
-func (d *stubPlacementDriver) Stop(context.Context, Target, provider.StopRequest) error {
+func (d *stubPlacementDriver) Stop(_ context.Context, _ Target, req provider.StopRequest) error {
+	d.lastStopAttempt = req.AttemptID
 	n := d.stopCalls.Add(1)
 	if n == 1 && d.stopErr != nil {
 		return d.stopErr
@@ -129,5 +131,26 @@ func TestExecutePlacementActionRetryAndRedaction(t *testing.T) {
 		Stop: &provider.StopRequest{Instance: provider.Instance{ID: "ins_other", TenantID: "tnt_1", TargetID: "tgt_1"}},
 	}, func(context.Context, PlacementDispatch) error { return nil }); !errors.Is(err, ErrPlacementDispatchUnauthorized) {
 		t.Fatalf("expected mismatched instance_id rejection, got %v", err)
+	}
+
+	dispNoAttempt := PlacementDispatch{
+		Action: PlacementActionStopOrDeallocate, TenantID: "tnt_1", TargetID: "tgt_1",
+		InstanceID: "ins_1", PlacementID: "plm_1", AttemptID: "", FenceSeq: 2,
+	}
+	if err := r.ExecutePlacementAction(context.Background(), dispNoAttempt, PlacementActionRequest{
+		Stop: &provider.StopRequest{
+			Instance:  provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"},
+			AttemptID: "forged-attempt",
+		},
+	}, func(context.Context, PlacementDispatch) error { return nil }); !errors.Is(err, ErrPlacementDispatchUnauthorized) {
+		t.Fatalf("expected unauthorized rejection when dispatch AttemptID empty and request AttemptID non-empty, got %v", err)
+	}
+	if err := r.ExecutePlacementAction(context.Background(), dispNoAttempt, PlacementActionRequest{
+		Stop: &provider.StopRequest{Instance: provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"}},
+	}, func(context.Context, PlacementDispatch) error { return nil }); err != nil {
+		t.Fatalf("expected empty dispatch+request AttemptID to succeed, got %v", err)
+	}
+	if drv.lastStopAttempt != "" {
+		t.Fatalf("driver received unexpected AttemptID %q, want empty", drv.lastStopAttempt)
 	}
 }

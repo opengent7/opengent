@@ -89,6 +89,7 @@ type MigrationCaptureResult struct {
 type MigrationCandidateProvisionResult struct {
 	DestinationPlacementID string
 	DestinationNodeID      string
+	DestinationNodeLeaseID string
 }
 
 type MigrationVerifyResult struct {
@@ -297,23 +298,27 @@ func (c *Controller) stepMigrationProvisionCandidate(ctx context.Context, drv Mi
 		if locked.CompletedAt.Valid || locked.Phase != string(domain.MigrationPhaseProvisionCandidate) {
 			return nil
 		}
-		var destPlm, destNode pgtype.Text
+		var destPlm, destNode, destLease pgtype.Text
 		if res.DestinationPlacementID != "" {
 			destPlm = pgtype.Text{String: res.DestinationPlacementID, Valid: true}
 		}
 		if res.DestinationNodeID != "" {
 			destNode = pgtype.Text{String: res.DestinationNodeID, Valid: true}
 		}
+		if res.DestinationNodeLeaseID != "" {
+			destLease = pgtype.Text{String: res.DestinationNodeLeaseID, Valid: true}
+		}
 		_, err = tx.Exec(ctx, `
 			UPDATE instance_target_migrations
 			SET candidate_placement_id = coalesce($3, candidate_placement_id),
 			    destination_node_id = coalesce($4, destination_node_id),
-			    phase = $5,
+			    candidate_node_lease_id = coalesce($5, candidate_node_lease_id),
+			    phase = $6,
 			    last_error_code = '',
 			    last_error_message = '',
 			    updated_at = now()
 			WHERE tenant_id = $1 AND id = $2`,
-			mig.TenantID, mig.ID, destPlm, destNode, string(domain.MigrationPhaseRestoreCandidate))
+			mig.TenantID, mig.ID, destPlm, destNode, destLease, string(domain.MigrationPhaseRestoreCandidate))
 		return err
 	})
 }
@@ -458,37 +463,65 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			!lockedMig.SourceCleanSnapshotID.Valid || lockedMig.SourceCleanSnapshotID.String == "" {
 			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_PREDICATE_MISMATCH", "instance state, generation, or snapshot proof diverged prior to cutover")
 		}
-		hasCandidatePlm := false
-		for _, plm := range placements {
+		var candidatePlm *sqlc.SandboxInstancePlacement
+		for idx := range placements {
+			plm := &placements[idx]
 			if !plm.FinishedAt.Valid && lockedMig.CandidatePlacementID.Valid &&
 				plm.ID == lockedMig.CandidatePlacementID.String &&
 				plm.Role == "migration_candidate" &&
-				plm.TargetID == lockedMig.DestinationTargetID {
-				hasCandidatePlm = true
+				plm.TargetID == lockedMig.DestinationTargetID &&
+				plm.DataGeneration == lockedMig.DestinationGeneration {
+				candidatePlm = plm
 				break
 			}
 		}
-		hasCandidateLease := false
-		hasSourceSealLease := false
-		for _, l := range leases {
+		if lockedMig.CandidatePlacementID.Valid && lockedMig.CandidatePlacementID.String != "" && candidatePlm == nil {
+			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_MISSING", "verified destination candidate placement not found or generation mismatch")
+		}
+		var candidateLeases []*sqlc.NodeMigrationLease
+		var sourceSealLeases []*sqlc.NodeMigrationLease
+		for idx := range leases {
+			l := &leases[idx]
 			if l.FinishedAt.Valid {
 				continue
 			}
 			if l.State == "quarantined_post_cutover_modified" {
 				return markMigrationRollbackInTx(ctx, tx, lockedMig, "SOURCE_LEASE_QUARANTINED", "quarantined source lease blocks cutover")
 			}
-			if l.Role == "CANDIDATE_RESTORE_ONLY" && l.TargetID == lockedMig.DestinationTargetID {
-				hasCandidateLease = true
-			}
-			if l.Role == "SOURCE_CUTOVER_SEAL_VERIFY" {
-				hasSourceSealLease = true
+			switch l.Role {
+			case "CANDIDATE_RESTORE_ONLY":
+				if l.InstanceID != lockedMig.InstanceID || l.TargetID != lockedMig.DestinationTargetID {
+					continue
+				}
+				if !lockedMig.DestinationNodeID.Valid || lockedMig.DestinationNodeID.String == "" || l.NodeID != lockedMig.DestinationNodeID.String {
+					continue
+				}
+				if lockedMig.CandidateNodeLeaseID.Valid && lockedMig.CandidateNodeLeaseID.String != "" && l.ID != lockedMig.CandidateNodeLeaseID.String {
+					continue
+				}
+				if l.State != "active_restore" {
+					continue
+				}
+				candidateLeases = append(candidateLeases, l)
+			case "SOURCE_CUTOVER_SEAL_VERIFY":
+				if l.InstanceID != lockedMig.InstanceID || l.TargetID != lockedMig.SourceTargetID {
+					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_LEASE_MISMATCH", "source seal lease does not match migration instance or source target")
+				}
+				if l.State != "sealed_with_digest" || l.ExpectedVolumeDigest == "" || lockedMig.SourceSealedVolumeDigest == "" || l.ExpectedVolumeDigest != lockedMig.SourceSealedVolumeDigest {
+					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_SEAL_MISSING", "source lease seal state or volume digest baseline mismatch prior to cutover")
+				}
+				sourceSealLeases = append(sourceSealLeases, l)
 			}
 		}
-		if !hasCandidatePlm && !hasCandidateLease {
-			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_MISSING", "verified destination candidate placement or node lease not found")
+		if lockedMig.CandidateNodeLeaseID.Valid && lockedMig.CandidateNodeLeaseID.String != "" && len(candidateLeases) != 1 {
+			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_MISSING", "verified destination candidate node lease not found")
 		}
-		if hasSourceSealLease && lockedMig.SourceSealedVolumeDigest == "" {
-			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_SEAL_MISSING", "source volume seal digest missing prior to cutover")
+		verifiedCandidates := len(candidateLeases)
+		if candidatePlm != nil {
+			verifiedCandidates++
+		}
+		if verifiedCandidates != 1 {
+			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_INVALID", "cutover requires exactly one verified destination candidate placement or node lease")
 		}
 
 		staleTokenIDs := make([]string, 0, len(tokens))
@@ -530,67 +563,56 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			}
 		}
 		promotedCount := 0
-		for _, plm := range placements {
-			if plm.FinishedAt.Valid {
-				continue
+		if candidatePlm != nil {
+			tag, err := tx.Exec(ctx, `
+				UPDATE sandbox_instance_placements
+				SET role = 'active',
+				    updated_at = now()
+				WHERE tenant_id = $1 AND id = $2 AND role = 'migration_candidate' AND target_id = $3 AND data_generation = $4 AND finished_at IS NULL`,
+				lockedMig.TenantID, candidatePlm.ID, lockedMig.DestinationTargetID, lockedMig.DestinationGeneration)
+			if err != nil {
+				return err
 			}
-			if lockedMig.CandidatePlacementID.Valid && plm.ID == lockedMig.CandidatePlacementID.String {
-				tag, err := tx.Exec(ctx, `
-					UPDATE sandbox_instance_placements
-					SET role = 'active',
-					    updated_at = now()
-					WHERE tenant_id = $1 AND id = $2 AND role = 'migration_candidate' AND target_id = $3 AND finished_at IS NULL`,
-					lockedMig.TenantID, plm.ID, lockedMig.DestinationTargetID)
-				if err != nil {
-					return err
-				}
-				if tag.RowsAffected() != 1 {
-					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_PROMOTE_CONFLICT", "candidate placement promotion CAS failed")
-				}
-				promotedCount++
+			if tag.RowsAffected() != 1 {
+				return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_PROMOTE_CONFLICT", "candidate placement promotion CAS failed")
+			}
+			promotedCount++
+		}
+		if len(candidateLeases) == 1 {
+			cand := candidateLeases[0]
+			tag, err := tx.Exec(ctx, `
+				UPDATE node_migration_leases
+				SET role = 'CANDIDATE_ACTIVATE',
+				    updated_at = now()
+				WHERE tenant_id = $1 AND id = $2 AND instance_id = $3 AND target_id = $4 AND node_id = $5
+				  AND role = 'CANDIDATE_RESTORE_ONLY' AND state = 'active_restore' AND finished_at IS NULL`,
+				lockedMig.TenantID, cand.ID, lockedMig.InstanceID, lockedMig.DestinationTargetID, lockedMig.DestinationNodeID.String)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_LEASE_PROMOTE_CONFLICT", "candidate lease promotion CAS failed")
+			}
+			promotedCount++
+		}
+		for _, l := range sourceSealLeases {
+			tag, err := tx.Exec(ctx, `
+				UPDATE node_migration_leases
+				SET role = 'RETIRED_SOURCE_CLEANUP',
+				    state = 'deleting',
+				    updated_at = now()
+				WHERE tenant_id = $1 AND id = $2 AND role = 'SOURCE_CUTOVER_SEAL_VERIFY'
+				  AND state = 'sealed_with_digest' AND expected_volume_digest = $3 AND finished_at IS NULL`,
+				lockedMig.TenantID, l.ID, lockedMig.SourceSealedVolumeDigest)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_LEASE_CONFLICT", "source seal lease changed concurrently")
 			}
 		}
-
-		for _, l := range leases {
-			if l.FinishedAt.Valid {
-				continue
-			}
-			switch l.Role {
-			case "CANDIDATE_RESTORE_ONLY":
-				if l.TargetID != lockedMig.DestinationTargetID {
-					continue
-				}
-				tag, err := tx.Exec(ctx, `
-					UPDATE node_migration_leases
-					SET role = 'CANDIDATE_ACTIVATE',
-					    updated_at = now()
-					WHERE tenant_id = $1 AND id = $2 AND role = 'CANDIDATE_RESTORE_ONLY' AND finished_at IS NULL`,
-					lockedMig.TenantID, l.ID)
-				if err != nil {
-					return err
-				}
-				if tag.RowsAffected() != 1 {
-					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_LEASE_PROMOTE_CONFLICT", "candidate lease promotion CAS failed")
-				}
-				promotedCount++
-			case "SOURCE_CUTOVER_SEAL_VERIFY":
-				tag, err := tx.Exec(ctx, `
-					UPDATE node_migration_leases
-					SET role = 'RETIRED_SOURCE_CLEANUP',
-					    state = 'deleting',
-					    updated_at = now()
-					WHERE tenant_id = $1 AND id = $2 AND role = 'SOURCE_CUTOVER_SEAL_VERIFY' AND state <> 'quarantined_post_cutover_modified' AND finished_at IS NULL`,
-					lockedMig.TenantID, l.ID)
-				if err != nil {
-					return err
-				}
-				if tag.RowsAffected() != 1 {
-					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_LEASE_CONFLICT", "source seal lease changed concurrently")
-				}
-			}
-		}
-		if promotedCount == 0 {
-			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_ZERO_PROMOTED", "no destination placement or lease was promoted")
+		if promotedCount != 1 {
+			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_ZERO_PROMOTED", "cutover did not promote exactly one destination candidate")
 		}
 
 		if _, err := tx.Exec(ctx, `

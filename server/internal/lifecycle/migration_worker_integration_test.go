@@ -397,4 +397,54 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+
+	t.Run("cutover rejects unverified provisioning candidate node lease and mismatched seal digest", func(t *testing.T) {
+		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, true)
+		dstNodeID := ids.New(ids.Node)
+		candLeaseID := ids.New(ids.NodeMigrationLease)
+		err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET finished_at = now(), role = 'retired_terminal' WHERE id = $1`, f.dstPlmID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'n-dst')`, dstNodeID, f.tenantID, f.dstTgtID); err != nil {
+				return err
+			}
+			_, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+				ID:                candLeaseID,
+				TenantID:          f.tenantID,
+				OriginalProjectID: f.projID,
+				ProjectID:         pgtype.Text{String: f.projID, Valid: true},
+				InstanceID:        f.instID,
+				MigrationID:       f.migID,
+				TargetID:          f.dstTgtID,
+				NodeID:            dstNodeID,
+				Role:              "CANDIDATE_RESTORE_ONLY",
+				State:             "provisioning",
+				FenceSeq:          1,
+			})
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		drv := &fakeMigrationDriver{captureSnapID: f.snapID}
+		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+		c.SetMigrationDriver(drv)
+		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
+			t.Fatalf("DriveTargetMigration unverified lease: %v", err)
+		}
+		err = db.WithScope(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+			mig, err := q.GetInstanceTargetMigration(ctx, sqlc.GetInstanceTargetMigrationParams{TenantID: f.tenantID, ID: f.migID})
+			if err != nil {
+				return err
+			}
+			if mig.Phase != string(domain.MigrationPhaseFailed) {
+				t.Fatalf("unverified candidate lease phase=%q, want failed", mig.Phase)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
 }

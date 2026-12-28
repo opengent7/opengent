@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -161,19 +162,35 @@ func verifyBindingMatchesCurrentTopology(ctx context.Context, q *sqlc.Queries, i
 	if claim == "" {
 		return nil
 	}
-	if activePlm, err := q.GetActiveSandboxPlacementForInstance(ctx, inst.ID); err == nil && activePlm.ID != "" {
-		if claim != "plm:"+activePlm.ID {
+	activePlm, err := q.GetActiveSandboxPlacementForInstance(ctx, inst.ID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	hasActivePlm := err == nil && activePlm.ID != ""
+	switch {
+	case strings.HasPrefix(claim, "plm:"):
+		if !hasActivePlm || claim != "plm:"+activePlm.ID {
+			return errInstanceTunnelClosed
+		}
+		if !inst.TargetID.Valid || activePlm.TargetID != inst.TargetID.String || activePlm.DataGeneration != inst.DataGeneration {
 			return errInstanceTunnelClosed
 		}
 		return nil
-	}
-	if inst.TargetID.Valid && inst.NodeID.Valid && inst.NodeID.String != "" {
+	case strings.HasPrefix(claim, "node:"):
+		if hasActivePlm {
+			return errInstanceTunnelClosed
+		}
+		if !inst.TargetID.Valid || inst.TargetID.String == "" || !inst.NodeID.Valid || inst.NodeID.String == "" {
+			return errInstanceTunnelClosed
+		}
 		want := "node:" + inst.TargetID.String + ":" + inst.NodeID.String + ":" + formatInt32(inst.DataGeneration)
 		if claim != want {
 			return errInstanceTunnelClosed
 		}
+		return nil
+	default:
+		return errInstanceTunnelClosed
 	}
-	return nil
 }
 
 func formatInt32(v int32) string {

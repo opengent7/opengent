@@ -188,20 +188,21 @@ func (s *MultiCloudService) UpdateQuarantinedDrivers(ctx context.Context, driver
 }
 
 type StartTargetMigrationInput struct {
-	TenantID              string
-	ActorUserID           string
-	InstanceID            string
-	DestinationTargetID   string
-	ActivationMode        domain.MigrationActivationMode
-	SourceSnapshotID      string
-	AllowPointInTimeSnap  bool
-	SourceTrack           domain.RuntimeTrack
-	DestinationTrack      domain.RuntimeTrack
-	SourceMachineIDs      []string
-	DestinationMachineIDs []string
-	SourceStorageDomains  []string
-	DestStorageDomains    []string
-	VerifyHostDisjoint    bool
+	TenantID               string
+	ActorUserID            string
+	InstanceID             string
+	ExpectedSourceTargetID string
+	DestinationTargetID    string
+	ActivationMode         domain.MigrationActivationMode
+	SourceSnapshotID       string
+	AllowPointInTimeSnap   bool
+	SourceTrack            domain.RuntimeTrack
+	DestinationTrack       domain.RuntimeTrack
+	SourceMachineIDs       []string
+	DestinationMachineIDs  []string
+	SourceStorageDomains   []string
+	DestStorageDomains     []string
+	VerifyHostDisjoint     bool
 }
 
 type StartTargetMigrationResult struct {
@@ -248,6 +249,9 @@ func (s *MultiCloudService) StartTargetMigration(ctx context.Context, in StartTa
 		}
 		if !inst.TargetID.Valid || inst.TargetID.String == "" {
 			return errs.New(errs.CodeConflict, "INSTANCE_NOT_PLACED")
+		}
+		if in.ExpectedSourceTargetID != "" && inst.TargetID.String != in.ExpectedSourceTargetID {
+			return errs.New(errs.CodeConflict, "SOURCE_TARGET_CHANGED_CONCURRENTLY")
 		}
 		if inst.TargetID.String == in.DestinationTargetID {
 			return errs.New(errs.CodeConflict, "SAME_TARGET_USE_REBUILD")
@@ -369,14 +373,18 @@ func isReclaimablePlacementRole(role string) bool {
 	return false
 }
 
-func resolveReclaimTargetMeta(ctx context.Context, q *sqlc.Queries, tenantID, targetID string, fallbackBYOC, fallbackPlatformOwned bool) (isBYOC, isPlatformOwned bool) {
-	if tgt, err := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
+func resolveReclaimTargetMeta(ctx context.Context, q *sqlc.Queries, tenantID, targetID string) (isBYOC, isPlatformOwned bool, err error) {
+	tgt, err := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
 		TenantID: tenantID,
 		TargetID: targetID,
-	}); err == nil {
-		return tgt.SandboxDriver == "cloudvm", tgt.TenantID == ids.PoolTenant
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return false, false, errs.New(errs.CodeConflict, "RECLAIM_TARGET_OWNERSHIP_UNVERIFIED")
+		}
+		return false, false, err
 	}
-	return fallbackBYOC, fallbackPlatformOwned
+	return tgt.SandboxDriver == "cloudvm", tgt.TenantID == ids.PoolTenant, nil
 }
 
 func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in ResolveReclaimableResourceInput) error {
@@ -403,7 +411,10 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			if !isReclaimablePlacementRole(plm.Role) {
 				return errs.New(errs.CodeConflict, "PLACEMENT_NOT_RECLAIMABLE")
 			}
-			isBYOC, isPlatformOwned := resolveReclaimTargetMeta(ctx, q, in.TenantID, plm.TargetID, in.TargetIsBYOCVM, in.TargetIsPlatformOwned)
+			isBYOC, isPlatformOwned, err := resolveReclaimTargetMeta(ctx, q, in.TenantID, plm.TargetID)
+			if err != nil {
+				return err
+			}
 			if plm.Role == "retired_byoc_pending_confirm" {
 				isBYOC = true
 			}
@@ -523,7 +534,10 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			if oc.FinishedAt.Valid {
 				return errs.New(errs.CodeConflict, "ORPHAN_CLEANUP_ALREADY_TERMINAL")
 			}
-			isBYOC, isPlatformOwned := resolveReclaimTargetMeta(ctx, q, in.TenantID, oc.TargetID, in.TargetIsBYOCVM, in.TargetIsPlatformOwned)
+			isBYOC, isPlatformOwned, err := resolveReclaimTargetMeta(ctx, q, in.TenantID, oc.TargetID)
+			if err != nil {
+				return err
+			}
 			var instState domain.InstanceState
 			hasInst := false
 			if inst, ierr := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{TenantID: in.TenantID, ID: oc.InstanceID}); ierr == nil {
@@ -636,7 +650,10 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			if in.ExpectedDispatchRevision <= 0 || tr.DispatchRevision != in.ExpectedDispatchRevision {
 				return errs.New(errs.CodeConflict, "TRANSITION_DISPATCH_REVISION_MISMATCH")
 			}
-			_, isPlatformOwned := resolveReclaimTargetMeta(ctx, q, in.TenantID, tr.TargetID, in.TargetIsBYOCVM, in.TargetIsPlatformOwned)
+			_, isPlatformOwned, err := resolveReclaimTargetMeta(ctx, q, in.TenantID, tr.TargetID)
+			if err != nil {
+				return err
+			}
 			note, _, err := domain.ValidateReclaimResolution(domain.ReclaimResolutionRequest{
 				ActorIsPlatformAdmin:     in.ActorIsPlatformAdmin,
 				TargetIsPlatformOwned:    isPlatformOwned,
@@ -706,7 +723,10 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 			if lease.State != "quarantined_post_cutover_modified" {
 				return errs.New(errs.CodeConflict, "NODE_LEASE_NOT_QUARANTINED")
 			}
-			_, isPlatformOwned := resolveReclaimTargetMeta(ctx, q, in.TenantID, lease.TargetID, in.TargetIsBYOCVM, in.TargetIsPlatformOwned)
+			_, isPlatformOwned, err := resolveReclaimTargetMeta(ctx, q, in.TenantID, lease.TargetID)
+			if err != nil {
+				return err
+			}
 			note, _, err := domain.ValidateReclaimResolution(domain.ReclaimResolutionRequest{
 				ActorIsPlatformAdmin:     in.ActorIsPlatformAdmin,
 				TargetIsPlatformOwned:    isPlatformOwned,
@@ -1058,6 +1078,7 @@ func (s *MultiCloudService) MigrateInstanceTargetFromAPI(ctx context.Context, in
 		return TargetMigrationSummaryView{}, errs.New(errs.CodeInvalidArgument, "destination_target_id is required")
 	}
 	var srcTrack, dstTrack domain.RuntimeTrack
+	var verifiedSourceTargetID string
 	var srcMachineIDs, dstMachineIDs []string
 	var srcStorageDomains, dstStorageDomains []string
 	verifyDisjoint := false
@@ -1078,6 +1099,9 @@ func (s *MultiCloudService) MigrateInstanceTargetFromAPI(ctx context.Context, in
 		if _, err := authz.CanInstance(p, projRole, inst.OwnerID == p.UserID); err != nil {
 			return err
 		}
+		if !inst.TargetID.Valid || inst.TargetID.String == "" {
+			return errs.New(errs.CodeConflict, "INSTANCE_NOT_PLACED")
+		}
 		dstTarget, err := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
 			TenantID: sc.TenantID,
 			TargetID: destID,
@@ -1093,43 +1117,47 @@ func (s *MultiCloudService) MigrateInstanceTargetFromAPI(ctx context.Context, in
 		} else {
 			dstTrack = domain.RuntimeTrack1
 		}
-		if inst.TargetID.Valid && inst.TargetID.String != "" {
-			if srcTarget, serr := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
-				TenantID: sc.TenantID,
-				TargetID: inst.TargetID.String,
-			}); serr == nil {
-				if srcTarget.Type == "sandbox" {
-					srcTrack = domain.RuntimeTrack2A
-				} else {
-					srcTrack = domain.RuntimeTrack1
-				}
-				if srcTarget.Type == "sandbox" && dstTarget.Type == "sandbox" &&
-					srcTarget.SandboxHosting == "self-hosted" && dstTarget.SandboxHosting == "self-hosted" {
-					srcEP := strings.TrimRight(strings.TrimSpace(srcTarget.SandboxEndpoint), "/")
-					dstEP := strings.TrimRight(strings.TrimSpace(dstTarget.SandboxEndpoint), "/")
-					if srcEP == "" || dstEP == "" || strings.EqualFold(srcEP, dstEP) {
-						return errs.New(errs.CodeConflict, "SAME_OR_UNPROVEN_PHYSICAL_HOST_USE_REBUILD")
-					}
-				}
-				if srcTarget.Type != "sandbox" && dstTarget.Type != "sandbox" {
-					verifyDisjoint = true
-					srcNodes, nerr := q.ListTargetNodeMachineIDs(ctx, sqlc.ListTargetNodeMachineIDsParams{TenantID: sc.TenantID, TargetID: srcTarget.ID})
-					if nerr != nil {
-						return nerr
-					}
-					dstNodes, nerr := q.ListTargetNodeMachineIDs(ctx, sqlc.ListTargetNodeMachineIDsParams{TenantID: sc.TenantID, TargetID: dstTarget.ID})
-					if nerr != nil {
-						return nerr
-					}
-					for _, n := range srcNodes {
-						srcMachineIDs = append(srcMachineIDs, n.LinuxMachineID)
-						srcStorageDomains = append(srcStorageDomains, n.StorageDomainID)
-					}
-					for _, n := range dstNodes {
-						dstMachineIDs = append(dstMachineIDs, n.LinuxMachineID)
-						dstStorageDomains = append(dstStorageDomains, n.StorageDomainID)
-					}
-				}
+		srcTarget, serr := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
+			TenantID: sc.TenantID,
+			TargetID: inst.TargetID.String,
+		})
+		if serr != nil {
+			if errors.Is(serr, pgx.ErrNoRows) {
+				return errs.New(errs.CodeConflict, "SOURCE_TARGET_NOT_FOUND")
+			}
+			return serr
+		}
+		verifiedSourceTargetID = srcTarget.ID
+		if srcTarget.Type == "sandbox" {
+			srcTrack = domain.RuntimeTrack2A
+		} else {
+			srcTrack = domain.RuntimeTrack1
+		}
+		if srcTarget.Type == "sandbox" && dstTarget.Type == "sandbox" &&
+			srcTarget.SandboxHosting == "self-hosted" && dstTarget.SandboxHosting == "self-hosted" {
+			srcEP := strings.TrimRight(strings.TrimSpace(srcTarget.SandboxEndpoint), "/")
+			dstEP := strings.TrimRight(strings.TrimSpace(dstTarget.SandboxEndpoint), "/")
+			if srcEP == "" || dstEP == "" || strings.EqualFold(srcEP, dstEP) {
+				return errs.New(errs.CodeConflict, "SAME_OR_UNPROVEN_PHYSICAL_HOST_USE_REBUILD")
+			}
+		}
+		if srcTarget.Type != "sandbox" && dstTarget.Type != "sandbox" {
+			verifyDisjoint = true
+			srcNodes, nerr := q.ListTargetNodeMachineIDs(ctx, sqlc.ListTargetNodeMachineIDsParams{TenantID: sc.TenantID, TargetID: srcTarget.ID})
+			if nerr != nil {
+				return nerr
+			}
+			dstNodes, nerr := q.ListTargetNodeMachineIDs(ctx, sqlc.ListTargetNodeMachineIDsParams{TenantID: sc.TenantID, TargetID: dstTarget.ID})
+			if nerr != nil {
+				return nerr
+			}
+			for _, n := range srcNodes {
+				srcMachineIDs = append(srcMachineIDs, n.LinuxMachineID)
+				srcStorageDomains = append(srcStorageDomains, n.StorageDomainID)
+			}
+			for _, n := range dstNodes {
+				dstMachineIDs = append(dstMachineIDs, n.LinuxMachineID)
+				dstStorageDomains = append(dstStorageDomains, n.StorageDomainID)
 			}
 		}
 		return nil
@@ -1138,20 +1166,21 @@ func (s *MultiCloudService) MigrateInstanceTargetFromAPI(ctx context.Context, in
 		return TargetMigrationSummaryView{}, err
 	}
 	res, err := s.StartTargetMigration(ctx, StartTargetMigrationInput{
-		TenantID:              sc.TenantID,
-		ActorUserID:           p.UserID,
-		InstanceID:            instanceID,
-		DestinationTargetID:   destID,
-		ActivationMode:        in.ActivationMode,
-		SourceSnapshotID:      strings.TrimSpace(in.SourceSnapshotID),
-		AllowPointInTimeSnap:  in.AllowPointInTimeSnap,
-		SourceTrack:           srcTrack,
-		DestinationTrack:      dstTrack,
-		SourceMachineIDs:      srcMachineIDs,
-		DestinationMachineIDs: dstMachineIDs,
-		SourceStorageDomains:  srcStorageDomains,
-		DestStorageDomains:    dstStorageDomains,
-		VerifyHostDisjoint:    verifyDisjoint,
+		TenantID:               sc.TenantID,
+		ActorUserID:            p.UserID,
+		InstanceID:             instanceID,
+		ExpectedSourceTargetID: verifiedSourceTargetID,
+		DestinationTargetID:    destID,
+		ActivationMode:         in.ActivationMode,
+		SourceSnapshotID:       strings.TrimSpace(in.SourceSnapshotID),
+		AllowPointInTimeSnap:   in.AllowPointInTimeSnap,
+		SourceTrack:            srcTrack,
+		DestinationTrack:       dstTrack,
+		SourceMachineIDs:       srcMachineIDs,
+		DestinationMachineIDs:  dstMachineIDs,
+		SourceStorageDomains:   srcStorageDomains,
+		DestStorageDomains:     dstStorageDomains,
+		VerifyHostDisjoint:     verifyDisjoint,
 	})
 	if err != nil {
 		return TargetMigrationSummaryView{}, err
