@@ -3,6 +3,7 @@ package nativesandbox
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -228,5 +229,48 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 	cfReg, _ := registry.Lookup(domain.SandboxDriverCloudflare)
 	if chk := cfReg.Driver.Check(context.Background(), sandbox.Target{Driver: domain.SandboxDriverCloudflare, Hosting: domain.SandboxSaaS, Endpoint: srv.URL, APIKey: "sk-native-secret"}); chk.OK() {
 		t.Fatalf("cloudflare Check without required account_id must fail")
+	}
+
+	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/sandboxes" {
+			http.Redirect(w, r, "/v1/redirected", http.StatusFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(sandboxWire{ID: "modal_redirected", State: "running"})
+	}))
+	defer redirSrv.Close()
+	defaultModal := NewDriver(nativeProfiles[0], nil, nil)
+	redirTgt := modalTgt
+	redirTgt.Endpoint = redirSrv.URL
+	if err := defaultModal.Ensure(context.Background(), redirTgt, provider.EnsureRequest{Instance: inst}); err == nil {
+		t.Fatal("expected default nil HTTP client to reject 302->200 redirect")
+	}
+
+	prodModal := NewDriverWithPolicy(nativeProfiles[0], noRedirectClient, noRedirectClient, true, nil)
+	if err := prodModal.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst}); !errors.Is(err, domain.ErrDriverStageNotProductionReady) {
+		t.Fatalf("expected production Stage 1 modal rejected, got %v", err)
+	}
+
+	quarantinedModal := NewDriverWithPolicy(nativeProfiles[0], noRedirectClient, noRedirectClient, false, func(context.Context) ([]string, error) {
+		return []string{domain.SandboxDriverModal}, nil
+	})
+	if err := quarantinedModal.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst}); !errors.Is(err, domain.ErrDriverQuarantined) {
+		t.Fatalf("expected quarantined modal Ensure rejected, got %v", err)
+	}
+	if chk := quarantinedModal.Check(context.Background(), modalTgt); chk.OK() || !strings.Contains(chk.Error, "DRIVER_QUARANTINED") {
+		t.Fatalf("expected quarantined modal Check rejected, got %+v", chk)
+	}
+	if err := quarantinedModal.Stop(context.Background(), modalTgt, provider.StopRequest{Instance: inst}); err != nil {
+		t.Fatalf("Stop must remain allowed for quarantined native driver teardown, got %v", err)
+	}
+	if err := quarantinedModal.Delete(context.Background(), modalTgt, provider.DeleteRequest{Instance: inst}); err != nil {
+		t.Fatalf("Delete must remain allowed for quarantined native driver teardown, got %v", err)
+	}
+
+	errModal := NewDriverWithPolicy(nativeProfiles[0], noRedirectClient, noRedirectClient, false, func(context.Context) ([]string, error) {
+		return nil, errors.New("policy db unavailable")
+	})
+	if err := errModal.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst}); err == nil {
+		t.Fatal("expected Ensure to fail closed when quarantine lookup fails")
 	}
 }

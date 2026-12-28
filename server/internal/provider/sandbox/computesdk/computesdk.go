@@ -125,11 +125,17 @@ func (d *Driver) endpoint(t sandbox.Target) string {
 	return ep
 }
 
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 func (d *Driver) client() *http.Client {
 	if d.HTTP != nil {
-		return d.HTTP
+		cp := *d.HTTP
+		cp.CheckRedirect = noRedirect
+		return &cp
 	}
-	return &http.Client{Timeout: callTimeout}
+	return &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
 }
 
 func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any, extraSecrets ...string) (int, error) {

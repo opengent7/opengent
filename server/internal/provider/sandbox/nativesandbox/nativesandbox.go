@@ -293,6 +293,8 @@ type Driver struct {
 	Profile        Profile
 	SaaSHTTP       *http.Client
 	SelfHostedHTTP *http.Client
+	Production     bool
+	Quarantine     func(ctx context.Context) ([]string, error)
 	stopGate       sandbox.AttemptGate
 }
 
@@ -310,10 +312,21 @@ var (
 )
 
 func NewDriver(p Profile, saasHTTP, selfHostedHTTP *http.Client) sandbox.Driver {
+	return NewDriverWithPolicy(p, saasHTTP, selfHostedHTTP, false, nil)
+}
+
+func NewDriverWithPolicy(
+	p Profile,
+	saasHTTP, selfHostedHTTP *http.Client,
+	production bool,
+	quarantine func(ctx context.Context) ([]string, error),
+) sandbox.Driver {
 	base := &Driver{
 		Profile:        p,
 		SaaSHTTP:       saasHTTP,
 		SelfHostedHTTP: selfHostedHTTP,
+		Production:     production,
+		Quarantine:     quarantine,
 	}
 	if p.SupportsSessionOp {
 		return &SessionCappedDriver{Driver: base}
@@ -322,12 +335,20 @@ func NewDriver(p Profile, saasHTTP, selfHostedHTTP *http.Client) sandbox.Driver 
 }
 
 func Registrations(saasHTTP, selfHostedHTTP *http.Client) []sandbox.Registration {
+	return RegistrationsWithPolicy(saasHTTP, selfHostedHTTP, false, nil)
+}
+
+func RegistrationsWithPolicy(
+	saasHTTP, selfHostedHTTP *http.Client,
+	production bool,
+	quarantine func(ctx context.Context) ([]string, error),
+) []sandbox.Registration {
 	out := make([]sandbox.Registration, 0, len(nativeProfiles))
 	for _, p := range nativeProfiles {
 		p.Descriptor = p.Descriptor.Clone()
 		out = append(out, sandbox.Registration{
 			Descriptor: p.Descriptor,
-			Driver:     NewDriver(p, saasHTTP, selfHostedHTTP),
+			Driver:     NewDriverWithPolicy(p, saasHTTP, selfHostedHTTP, production, quarantine),
 		})
 	}
 	return out
@@ -383,14 +404,34 @@ func (d *Driver) endpoint(t sandbox.Target) string {
 	return d.Profile.DefaultEndpoint
 }
 
+func noRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
 func (d *Driver) clientFor(t sandbox.Target) *http.Client {
 	if t.Hosting == domain.SandboxSelfHosted && d.SelfHostedHTTP != nil {
-		return d.SelfHostedHTTP
+		cp := *d.SelfHostedHTTP
+		cp.CheckRedirect = noRedirect
+		return &cp
 	}
 	if d.SaaSHTTP != nil {
-		return d.SaaSHTTP
+		cp := *d.SaaSHTTP
+		cp.CheckRedirect = noRedirect
+		return &cp
 	}
-	return &http.Client{Timeout: callTimeout}
+	return &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
+}
+
+func (d *Driver) checkAdmission(ctx context.Context) error {
+	var quarantined []string
+	if d.Quarantine != nil {
+		var err error
+		quarantined, err = d.Quarantine(ctx)
+		if err != nil {
+			return fmt.Errorf("load quarantined drivers policy: %w", err)
+		}
+	}
+	return domain.RequireProductionSchedulable(d.Profile.Descriptor.Driver, d.Production, quarantined)
 }
 
 func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any, extraSecrets ...string) (int, error) {
@@ -447,6 +488,9 @@ func (d *Driver) validateTargetOptions(t sandbox.Target) error {
 }
 
 func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
+	if err := d.checkAdmission(ctx); err != nil {
+		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
+	}
 	if err := d.validateTargetOptions(t); err != nil {
 		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
 	}
@@ -479,6 +523,9 @@ type sandboxWire struct {
 }
 
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
+	if err := d.checkAdmission(ctx); err != nil {
+		return err
+	}
 	if err := d.validateTargetOptions(t); err != nil {
 		return err
 	}
@@ -515,6 +562,9 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 }
 
 func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
+	if err := d.checkAdmission(ctx); err != nil {
+		return err
+	}
 	if token == "" {
 		return errors.New(d.Profile.Descriptor.Driver + ": bootstrap token is empty")
 	}

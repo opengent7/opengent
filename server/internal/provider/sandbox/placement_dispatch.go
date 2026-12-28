@@ -28,20 +28,24 @@ var (
 )
 
 type PlacementDispatch struct {
-	Action              PlacementAction
-	TenantID            string
-	TargetID            string
-	InstanceID          string
-	PlacementID         string
-	IntentID            string
-	OrphanCleanupID     string
-	OperationID         string
-	MigrationID         string
-	AttemptID           string
-	FenceSeq            int64
-	CredentialVersionID string
-	AllowAbsent         bool
-	Timeout             time.Duration
+	Action                 PlacementAction
+	TenantID               string
+	TargetID               string
+	InstanceID             string
+	PlacementID            string
+	IntentID               string
+	OrphanCleanupID        string
+	OperationID            string
+	MigrationID            string
+	AttemptID              string
+	FenceSeq               int64
+	CredentialVersionID    string
+	ExpectedDriver         string
+	ExpectedConfigRevision int64
+	ResolvedDriver         string
+	ResolvedConfigRevision int64
+	AllowAbsent            bool
+	Timeout                time.Duration
 }
 
 type PlacementActionRequest struct {
@@ -70,13 +74,24 @@ func (r *Router) ExecutePlacementAction(
 	if verify == nil {
 		return fmt.Errorf("%w: placement dispatch verifier is required", ErrPlacementDispatchUnauthorized)
 	}
-	if err := verify(ctx, disp); err != nil {
-		return fmt.Errorf("%w: %w", ErrPlacementDispatchUnauthorized, err)
+	if r.Lookup == nil {
+		return fmt.Errorf("%w: sandbox target lookup is not configured", ErrPlacementDispatchUnauthorized)
 	}
 
 	t, err := r.Lookup(ctx, disp.TenantID, disp.TargetID)
 	if err != nil {
 		return fmt.Errorf("load sandbox target %s: %w", disp.TargetID, err)
+	}
+	if disp.ExpectedDriver != "" && t.Driver != disp.ExpectedDriver {
+		return fmt.Errorf("%w: resolved target driver %q does not match expected %q", ErrPlacementDispatchUnauthorized, t.Driver, disp.ExpectedDriver)
+	}
+	if disp.ExpectedConfigRevision > 0 && t.ConfigurationRevision != disp.ExpectedConfigRevision {
+		return fmt.Errorf("%w: resolved target configuration_revision %d does not match expected %d", ErrPlacementDispatchUnauthorized, t.ConfigurationRevision, disp.ExpectedConfigRevision)
+	}
+	disp.ResolvedDriver = t.Driver
+	disp.ResolvedConfigRevision = t.ConfigurationRevision
+	if err := verify(ctx, disp); err != nil {
+		return fmt.Errorf("%w: %w", ErrPlacementDispatchUnauthorized, err)
 	}
 	d, ok := r.driver(t.Driver)
 	if !ok {

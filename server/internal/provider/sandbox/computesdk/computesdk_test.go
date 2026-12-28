@@ -217,4 +217,19 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	if err := errDrv.Ensure(context.Background(), tgt, provider.EnsureRequest{Instance: inst}); err == nil {
 		t.Fatal("expected Ensure to fail closed when quarantine lookup fails")
 	}
+
+	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/sandboxes" {
+			http.Redirect(w, r, "/v1/redirected", http.StatusFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(sandboxResponse{ID: "csdk_redirected", State: "running"})
+	}))
+	defer redirSrv.Close()
+	defaultClientDrv := &Driver{}
+	redirTgt := tgt
+	redirTgt.Endpoint = redirSrv.URL
+	if err := defaultClientDrv.Ensure(context.Background(), redirTgt, provider.EnsureRequest{Instance: inst}); err == nil {
+		t.Fatal("expected default nil HTTP client to reject 302->200 redirect")
+	}
 }

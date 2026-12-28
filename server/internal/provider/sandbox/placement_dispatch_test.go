@@ -153,4 +153,33 @@ func TestExecutePlacementActionRetryAndRedaction(t *testing.T) {
 	if drv.lastStopAttempt != "" {
 		t.Fatalf("driver received unexpected AttemptID %q, want empty", drv.lastStopAttempt)
 	}
+
+	var currentRev int64 = 10
+	rRev := &Router{
+		Drivers: map[string]Driver{"stub": drv},
+		Lookup: func(context.Context, string, string) (Target, error) {
+			return Target{ID: "tgt_1", TenantID: "tnt_1", Driver: "stub", ConfigurationRevision: currentRev, APIKey: "secret-api-key-999"}, nil
+		},
+	}
+	dispBound := PlacementDispatch{
+		Action: PlacementActionCreateHop, TenantID: "tnt_1", TargetID: "tgt_1",
+		InstanceID: "ins_1", IntentID: "plm_1", AttemptID: "op_rev.1", FenceSeq: 1,
+		ExpectedDriver: "stub", ExpectedConfigRevision: 10,
+	}
+	if err := rRev.ExecutePlacementAction(context.Background(), dispBound, PlacementActionRequest{
+		Ensure: &provider.EnsureRequest{Instance: provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"}},
+	}, func(_ context.Context, got PlacementDispatch) error {
+		if got.ResolvedDriver != "stub" || got.ResolvedConfigRevision != 10 {
+			t.Fatalf("verifier got resolved=(%q,%d), want (stub,10)", got.ResolvedDriver, got.ResolvedConfigRevision)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("matching expected revision rejected: %v", err)
+	}
+	currentRev = 11
+	if err := rRev.ExecutePlacementAction(context.Background(), dispBound, PlacementActionRequest{
+		Ensure: &provider.EnsureRequest{Instance: provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"}},
+	}, func(context.Context, PlacementDispatch) error { return nil }); !errors.Is(err, ErrPlacementDispatchUnauthorized) {
+		t.Fatalf("expected ErrPlacementDispatchUnauthorized on configuration revision drift, got %v", err)
+	}
 }
