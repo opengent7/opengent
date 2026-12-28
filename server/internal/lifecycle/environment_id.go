@@ -57,6 +57,21 @@ func (q *Queue) EnqueueEnvironmentProbe(ctx context.Context, tx pgx.Tx, tenantID
 	return nil
 }
 
+func (q *Queue) EnqueueEnvironmentProbes(ctx context.Context, tx pgx.Tx, probes []EnvironmentProbeArgs) error {
+	if len(probes) == 0 {
+		return nil
+	}
+	params := make([]river.InsertManyParams, len(probes))
+	for i, probe := range probes {
+		params[i] = river.InsertManyParams{Args: probe}
+	}
+	label := fmt.Sprintf("enqueue %d environment probes (%s..%s)", len(probes), probes[0].InstanceID, probes[len(probes)-1].InstanceID)
+	if len(probes) == 1 {
+		label = fmt.Sprintf("enqueue environment probe of %s", probes[0].InstanceID)
+	}
+	return q.insertManyTx(ctx, tx, params, label)
+}
+
 func (c *Controller) startEnvironmentRun(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID, instanceID, runID string) (sqlc.AgentInstance, error) {
 	cur, err := q.EnterInstanceRunning(ctx, sqlc.EnterInstanceRunningParams{
 		TenantID: tenantID, ID: instanceID, RunID: text(runID),
@@ -139,7 +154,11 @@ const environmentBackfillBatch = 500
 func (c *Controller) backfillEnvironment(ctx context.Context) error {
 	var afterTenant, afterID string
 	for {
-		var n int
+		var (
+			n          int
+			nextTenant string
+			nextID     string
+		)
 		err := c.o.Store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			rollout, err := q.GetEnvironmentIDRollout(ctx)
 			if err != nil {
@@ -154,18 +173,25 @@ func (c *Controller) backfillEnvironment(ctx context.Context) error {
 			if err != nil {
 				return fmt.Errorf("list instances to confirm environment id: %w", err)
 			}
-			for _, r := range rows {
-				if err := c.queue.EnqueueEnvironmentProbe(ctx, tx, r.TenantID, r.ID, r.RunID); err != nil {
-					return err
-				}
-				afterTenant, afterID = r.TenantID, r.ID
+			if len(rows) == 0 {
+				return nil
 			}
+			probes := make([]EnvironmentProbeArgs, len(rows))
+			for i, r := range rows {
+				probes[i] = EnvironmentProbeArgs{TenantID: r.TenantID, InstanceID: r.ID, RunID: r.RunID}
+			}
+			if err := c.queue.EnqueueEnvironmentProbes(ctx, tx, probes); err != nil {
+				return err
+			}
+			last := rows[len(rows)-1]
+			nextTenant, nextID = last.TenantID, last.ID
 			n = len(rows)
 			return nil
 		})
 		if err != nil || n < environmentBackfillBatch {
 			return err
 		}
+		afterTenant, afterID = nextTenant, nextID
 	}
 }
 
