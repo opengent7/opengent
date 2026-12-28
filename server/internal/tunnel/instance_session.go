@@ -13,6 +13,7 @@ import (
 
 const (
 	instanceWatchBatchChunkSize   = 256
+	instanceWatchDBConcurrency    = 8
 	instanceWatchOwnerConcurrency = 32
 	instanceWatchCheckTimeout     = 2 * time.Second
 )
@@ -379,7 +380,13 @@ func (h *Hub) cancelWatchedSessionIfCurrent(entry *watchedInstanceSession, requi
 
 func (h *Hub) runInstanceWatcher(wCtx context.Context, validator BatchInstanceSessionValidator, watcherDone chan struct{}) {
 	ownerPool := newOwnerCheckPool(h)
+	dbTrigger := make(chan struct{}, 1)
+	var dbWG sync.WaitGroup
+	dbWG.Go(func() {
+		h.runInstanceDBValidator(wCtx, validator, dbTrigger)
+	})
 	defer func() {
+		dbWG.Wait()
 		ownerPool.drainAndWait()
 		close(watcherDone)
 	}()
@@ -398,23 +405,26 @@ func (h *Hub) runInstanceWatcher(wCtx context.Context, validator BatchInstanceSe
 			if wCtx.Err() != nil {
 				return
 			}
-			h.runInstanceWatchTick(wCtx, validator, ownerPool)
+			h.runInstanceFastTick(wCtx, ownerPool)
+			select {
+			case dbTrigger <- struct{}{}:
+			default:
+			}
 		}
 	}
 }
 
-func (h *Hub) runInstanceWatchTick(wCtx context.Context, validator BatchInstanceSessionValidator, ownerPool *ownerCheckPool) {
-	type snapItem struct {
-		entry *watchedInstanceSession
-		check InstanceTunnelCheck
-	}
+type watchedDBSnapItem struct {
+	entry *watchedInstanceSession
+	check InstanceTunnelCheck
+}
 
+func (h *Hub) runInstanceFastTick(wCtx context.Context, ownerPool *ownerCheckPool) {
 	now := time.Now()
 	tracksOwners := h.tracksOwners()
 
 	var (
 		expired []*watchedInstanceSession
-		items   []snapItem
 		toRedis []*watchedInstanceSession
 	)
 
@@ -433,15 +443,6 @@ func (h *Hub) runInstanceWatchTick(wCtx context.Context, validator BatchInstance
 			expired = append(expired, entry)
 			continue
 		}
-		entry.inFlight++
-		items = append(items, snapItem{
-			entry: entry,
-			check: InstanceTunnelCheck{
-				ID:           s.nodeID,
-				Serial:       effectiveSessionSerial(s),
-				BindingClaim: s.certBinding,
-			},
-		})
 		if tracksOwners && entry.ownerCheckInFlight.CompareAndSwap(false, true) {
 			entry.inFlight++
 			toRedis = append(toRedis, entry)
@@ -457,56 +458,137 @@ func (h *Hub) runInstanceWatchTick(wCtx context.Context, validator BatchInstance
 	if len(toRedis) > 0 {
 		ownerPool.enqueue(wCtx, toRedis)
 	}
+}
+
+func (h *Hub) runInstanceDBValidator(wCtx context.Context, validator BatchInstanceSessionValidator, trigger <-chan struct{}) {
+	for {
+		select {
+		case <-wCtx.Done():
+			return
+		default:
+		}
+		select {
+		case <-wCtx.Done():
+			return
+		case <-trigger:
+			if wCtx.Err() != nil {
+				return
+			}
+			h.runInstanceDBSweep(wCtx, validator)
+		}
+	}
+}
+
+func (h *Hub) runInstanceDBSweep(wCtx context.Context, validator BatchInstanceSessionValidator) {
+	now := time.Now()
+
+	var (
+		expired []*watchedInstanceSession
+		items   []watchedDBSnapItem
+	)
+
+	h.watcher.mu.Lock()
+	for s, entry := range h.watcher.watched {
+		if !entry.active || entry.failed.Load() || entry.canceled() {
+			continue
+		}
+		select {
+		case <-s.done:
+			continue
+		default:
+		}
+		if isCertExpired(s, now) {
+			entry.inFlight++
+			expired = append(expired, entry)
+			continue
+		}
+		entry.inFlight++
+		items = append(items, watchedDBSnapItem{
+			entry: entry,
+			check: InstanceTunnelCheck{
+				ID:           s.nodeID,
+				Serial:       effectiveSessionSerial(s),
+				BindingClaim: s.certBinding,
+			},
+		})
+	}
+	h.watcher.mu.Unlock()
+
+	for _, entry := range expired {
+		h.cancelWatchedSessionIfCurrent(entry, "", false)
+		h.releaseWatchedEntry(entry)
+	}
 
 	if len(items) == 0 {
 		return
 	}
 
-	for start := 0; start < len(items); start += instanceWatchBatchChunkSize {
-		end := min(start+instanceWatchBatchChunkSize, len(items))
-		chunk := items[start:end]
+	chunkCount := (len(items) + instanceWatchBatchChunkSize - 1) / instanceWatchBatchChunkSize
+	if chunkCount == 1 {
+		h.validateInstanceChunk(wCtx, validator, items)
+		return
+	}
 
-		if wCtx.Err() != nil {
-			for _, item := range chunk {
-				h.releaseWatchedEntry(item.entry)
-			}
-			continue
-		}
-
-		checks := make([]InstanceTunnelCheck, 0, len(chunk))
-		seen := make(map[InstanceTunnelCheck]struct{}, len(chunk))
-		for _, item := range chunk {
-			if _, ok := seen[item.check]; !ok {
-				seen[item.check] = struct{}{}
-				checks = append(checks, item.check)
-			}
-		}
-
-		chunkCtx, cancel := context.WithTimeout(wCtx, instanceWatchCheckTimeout)
-		results, err := validator.ValidateInstanceTunnels(chunkCtx, checks)
-		cancel()
-
-		if wCtx.Err() != nil {
-			for _, item := range chunk {
-				h.releaseWatchedEntry(item.entry)
-			}
-			continue
-		}
-
-		postNow := time.Now()
-		for _, item := range chunk {
-			if !item.entry.canceled() && !item.entry.failed.Load() {
-				switch {
-				case err != nil:
-					h.cancelWatchedSessionIfCurrent(item.entry, "", false)
-				case isCertExpired(item.entry.session, postNow):
-					h.cancelWatchedSessionIfCurrent(item.entry, "", false)
-				case !results[item.check]:
-					h.cancelWatchedSessionIfCurrent(item.entry, item.check.Serial, true)
+	workers := min(chunkCount, instanceWatchDBConcurrency)
+	var nextChunk atomic.Int64
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for {
+				idx := int(nextChunk.Add(1) - 1)
+				if idx >= chunkCount {
+					return
 				}
+				start := idx * instanceWatchBatchChunkSize
+				end := min(start+instanceWatchBatchChunkSize, len(items))
+				h.validateInstanceChunk(wCtx, validator, items[start:end])
 			}
+		})
+	}
+	wg.Wait()
+}
+
+func (h *Hub) validateInstanceChunk(wCtx context.Context, validator BatchInstanceSessionValidator, chunk []watchedDBSnapItem) {
+	if wCtx.Err() != nil {
+		for _, item := range chunk {
 			h.releaseWatchedEntry(item.entry)
 		}
+		return
+	}
+
+	checks := make([]InstanceTunnelCheck, 0, len(chunk))
+	seen := make(map[InstanceTunnelCheck]struct{}, len(chunk))
+	for _, item := range chunk {
+		if _, ok := seen[item.check]; !ok {
+			seen[item.check] = struct{}{}
+			checks = append(checks, item.check)
+		}
+	}
+
+	chunkCtx, cancel := context.WithTimeout(wCtx, instanceWatchCheckTimeout)
+	results, err := validator.ValidateInstanceTunnels(chunkCtx, checks)
+	cancel()
+
+	if wCtx.Err() != nil {
+		for _, item := range chunk {
+			h.releaseWatchedEntry(item.entry)
+		}
+		return
+	}
+
+	postNow := time.Now()
+	for _, item := range chunk {
+		if !item.entry.canceled() && !item.entry.failed.Load() {
+			switch {
+			case err != nil:
+				h.cancelWatchedSessionIfCurrent(item.entry, "", false)
+			case isCertExpired(item.entry.session, postNow):
+				h.cancelWatchedSessionIfCurrent(item.entry, "", false)
+			case !results[item.check]:
+				h.cancelWatchedSessionIfCurrent(item.entry, item.check.Serial, true)
+			}
+		}
+		h.releaseWatchedEntry(item.entry)
 	}
 }
 

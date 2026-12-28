@@ -144,21 +144,16 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 			return finishStartWake()
 		}
 		placedSandbox := false
-		if !inst.NodeID.Valid && inst.TargetID.Valid {
-			switch op.Type {
-			case OpStart, OpWake:
+		if !inst.NodeID.Valid && inst.TargetID.Valid && op.Type == OpRetry {
+			if inst.SandboxImage.Valid || inst.ActualState != "" {
 				placedSandbox = true
-			case OpRetry:
-				if inst.SandboxImage.Valid || inst.ActualState != "" {
-					placedSandbox = true
-				} else {
-					var perr error
-					placedSandbox, perr = q.InstanceHasPlacementHistory(ctx, sqlc.InstanceHasPlacementHistoryParams{
-						TenantID: inst.TenantID, InstanceID: inst.ID,
-					})
-					if perr != nil {
-						return perr
-					}
+			} else {
+				var perr error
+				placedSandbox, perr = q.InstanceHasPlacementHistory(ctx, sqlc.InstanceHasPlacementHistoryParams{
+					TenantID: inst.TenantID, InstanceID: inst.ID,
+				})
+				if perr != nil {
+					return perr
 				}
 			}
 		}

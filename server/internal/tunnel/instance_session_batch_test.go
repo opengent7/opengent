@@ -1116,3 +1116,172 @@ func TestHubBatchWatchSerialFencingAtomicWithReplacement(t *testing.T) {
 		}
 	}
 }
+
+type countingLeaseOwners struct {
+	*cache.Memory
+	mu   sync.Mutex
+	hits map[string]int
+}
+
+func (o *countingLeaseOwners) CompareAndExpire(ctx context.Context, key, value string, ttl time.Duration) (bool, error) {
+	ok, err := o.Memory.CompareAndExpire(ctx, key, value, ttl)
+	if err == nil && ok {
+		o.mu.Lock()
+		if o.hits == nil {
+			o.hits = make(map[string]int)
+		}
+		o.hits[key]++
+		o.mu.Unlock()
+	}
+	return ok, err
+}
+
+func (o *countingLeaseOwners) renewals(key string) int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.hits[key]
+}
+
+func TestHubBatchWatchSlowMultiChunkDBDoesNotStarveRedisLeaseRenewals(t *testing.T) {
+	runtime.GC()
+	baseline := runtime.NumGoroutine()
+
+	const (
+		total        = 3*instanceWatchBatchChunkSize + 10
+		ownerTTL     = 240 * time.Millisecond
+		dbChunkDelay = 180 * time.Millisecond
+		revokedIdx   = 600
+	)
+
+	var (
+		inFlightDB atomic.Int64
+		peakDB     atomic.Int64
+	)
+
+	v := newBatchTestValidator(nil)
+	v.hookMu.Lock()
+	v.onBatch = func(ctx context.Context, checks []InstanceTunnelCheck) (map[InstanceTunnelCheck]bool, error, bool) {
+		cur := inFlightDB.Add(1)
+		for {
+			prev := peakDB.Load()
+			if cur <= prev || peakDB.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+		defer inFlightDB.Add(-1)
+
+		timer := time.NewTimer(dbChunkDelay)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			return nil, ctx.Err(), true
+		}
+
+		v.mu.Lock()
+		res := make(map[InstanceTunnelCheck]bool, len(checks))
+		for _, c := range checks {
+			res[c] = c.Serial != "" && v.serials[c.ID] == c.Serial
+		}
+		v.mu.Unlock()
+		return res, nil, true
+	}
+	v.hookMu.Unlock()
+
+	owners := &countingLeaseOwners{Memory: cache.NewMemory()}
+	h := NewHub(HubConfig{
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Instances: v,
+		Owners:    owners,
+		Self:      "hub-1",
+		OwnerTTL:  ownerTTL,
+	})
+
+	type rec struct {
+		id     string
+		ctx    context.Context
+		cancel context.CancelFunc
+		done   <-chan struct{}
+	}
+	recs := make([]rec, total)
+	for i := range total {
+		id := fmt.Sprintf("ins_slowdb_%04d", i)
+		ser := fmt.Sprintf("ser_%04d", i)
+		v.mu.Lock()
+		v.serials[id] = ser
+		v.mu.Unlock()
+		if err := owners.Set(t.Context(), ownerKey(id), "hub-1", ownerTTL); err != nil {
+			t.Fatal(err)
+		}
+		_, ctx, cancel, done := newTestWatchedSession(t, h, id, ser, time.Now().Add(time.Hour))
+		recs[i] = rec{id: id, ctx: ctx, cancel: cancel, done: done}
+	}
+
+	cleanupAll := func() {
+		for _, r := range recs {
+			r.cancel()
+		}
+		for _, r := range recs {
+			<-r.done
+		}
+	}
+	cleaned := false
+	t.Cleanup(func() {
+		if !cleaned {
+			cleanupAll()
+		}
+	})
+
+	time.Sleep(2*ownerTTL + 80*time.Millisecond)
+
+	for i, r := range recs {
+		if r.ctx.Err() != nil {
+			t.Fatalf("healthy session %d (%s) was canceled during slow multi-chunk DB ticks: %v", i, r.id, r.ctx.Err())
+		}
+		if got := owners.renewals(ownerKey(r.id)); got < 2 {
+			t.Fatalf("healthy session %d (%s) Redis renewals = %d, want >= 2 across >2*OwnerTTL", i, r.id, got)
+		}
+	}
+	if peak := peakDB.Load(); peak < 2 || peak > instanceWatchDBConcurrency {
+		t.Fatalf("peak concurrent DB chunks = %d, want in [2, %d]", peak, instanceWatchDBConcurrency)
+	}
+
+	v.mu.Lock()
+	delete(v.serials, recs[revokedIdx].id)
+	v.mu.Unlock()
+
+	select {
+	case <-recs[revokedIdx].ctx.Done():
+	case <-time.After(2 * time.Second):
+		t.Fatal("revoked session in later chunk was not canceled promptly")
+	}
+	select {
+	case <-recs[revokedIdx].done:
+	case <-time.After(time.Second):
+		t.Fatal("revoked session ownerDone did not close")
+	}
+
+	for i, r := range recs {
+		if i == revokedIdx {
+			continue
+		}
+		if r.ctx.Err() != nil {
+			t.Fatalf("healthy session %d (%s) was unexpectedly canceled after single revocation", i, r.id)
+		}
+	}
+
+	cleanupAll()
+	cleaned = true
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		runtime.GC()
+		if runtime.NumGoroutine() <= baseline+4 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("goroutine count did not settle after teardown: got=%d baseline=%d", runtime.NumGoroutine(), baseline)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
