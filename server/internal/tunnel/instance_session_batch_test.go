@@ -1147,16 +1147,22 @@ func TestHubBatchWatchSlowMultiChunkDBDoesNotStarveRedisLeaseRenewals(t *testing
 	baseline := runtime.NumGoroutine()
 
 	const (
-		total        = 3*instanceWatchBatchChunkSize + 10
-		ownerTTL     = 240 * time.Millisecond
-		dbChunkDelay = 180 * time.Millisecond
-		revokedIdx   = 600
+		total    = 9*instanceWatchBatchChunkSize + 10
+		ownerTTL = 180 * time.Millisecond
 	)
 
 	var (
-		inFlightDB atomic.Int64
-		peakDB     atomic.Int64
+		armed        atomic.Bool
+		armedCalls   atomic.Int64
+		inFlightDB   atomic.Int64
+		peakDB       atomic.Int64
+		releaseSweep = make(chan struct{})
+		releaseOnce  sync.Once
+		laterMu      sync.Mutex
+		laterChunkID string
 	)
+	unblockSweep := func() { releaseOnce.Do(func() { close(releaseSweep) }) }
+	defer unblockSweep()
 
 	v := newBatchTestValidator(nil)
 	v.hookMu.Lock()
@@ -1170,12 +1176,21 @@ func TestHubBatchWatchSlowMultiChunkDBDoesNotStarveRedisLeaseRenewals(t *testing
 		}
 		defer inFlightDB.Add(-1)
 
-		timer := time.NewTimer(dbChunkDelay)
-		defer timer.Stop()
-		select {
-		case <-timer.C:
-		case <-ctx.Done():
-			return nil, ctx.Err(), true
+		if armed.Load() {
+			seq := armedCalls.Add(1)
+			if seq <= instanceWatchDBConcurrency {
+				select {
+				case <-releaseSweep:
+				case <-ctx.Done():
+					return nil, ctx.Err(), true
+				}
+			} else if len(checks) > 0 {
+				laterMu.Lock()
+				if laterChunkID == "" {
+					laterChunkID = checks[0].ID
+				}
+				laterMu.Unlock()
+			}
 		}
 
 		v.mu.Lock()
@@ -1204,6 +1219,7 @@ func TestHubBatchWatchSlowMultiChunkDBDoesNotStarveRedisLeaseRenewals(t *testing
 		done   <-chan struct{}
 	}
 	recs := make([]rec, total)
+	recByID := make(map[string]rec, total)
 	for i := range total {
 		id := fmt.Sprintf("ins_slowdb_%04d", i)
 		ser := fmt.Sprintf("ser_%04d", i)
@@ -1214,10 +1230,13 @@ func TestHubBatchWatchSlowMultiChunkDBDoesNotStarveRedisLeaseRenewals(t *testing
 			t.Fatal(err)
 		}
 		_, ctx, cancel, done := newTestWatchedSession(t, h, id, ser, time.Now().Add(time.Hour))
-		recs[i] = rec{id: id, ctx: ctx, cancel: cancel, done: done}
+		r := rec{id: id, ctx: ctx, cancel: cancel, done: done}
+		recs[i] = r
+		recByID[id] = r
 	}
 
 	cleanupAll := func() {
+		unblockSweep()
 		for _, r := range recs {
 			r.cancel()
 		}
@@ -1232,37 +1251,89 @@ func TestHubBatchWatchSlowMultiChunkDBDoesNotStarveRedisLeaseRenewals(t *testing
 		}
 	})
 
-	time.Sleep(2*ownerTTL + 80*time.Millisecond)
+	armed.Store(true)
 
+	deadline := time.Now().Add(2 * time.Second)
+	for inFlightDB.Load() < instanceWatchDBConcurrency {
+		if time.Now().After(deadline) {
+			t.Fatalf("expected %d concurrent DB workers at barrier, got inFlight=%d peak=%d",
+				instanceWatchDBConcurrency, inFlightDB.Load(), peakDB.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	beforeRenewals := make([]int, total)
+	for i, r := range recs {
+		beforeRenewals[i] = owners.renewals(ownerKey(r.id))
+	}
+
+	holdEnd := time.Now().Add(2*ownerTTL + 80*time.Millisecond)
+	for time.Now().Before(holdEnd) {
+		if got := inFlightDB.Load(); got != instanceWatchDBConcurrency {
+			t.Fatalf("expected %d DB workers held at barrier, got %d", instanceWatchDBConcurrency, got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if got := armedCalls.Load(); got != instanceWatchDBConcurrency {
+		t.Fatalf("armed DB chunk calls while barrier held = %d, want %d (remaining chunks must stay queued)",
+			got, instanceWatchDBConcurrency)
+	}
+	if peak := peakDB.Load(); peak != instanceWatchDBConcurrency {
+		t.Fatalf("peak concurrent DB chunks = %d, want %d", peak, instanceWatchDBConcurrency)
+	}
 	for i, r := range recs {
 		if r.ctx.Err() != nil {
-			t.Fatalf("healthy session %d (%s) was canceled during slow multi-chunk DB ticks: %v", i, r.id, r.ctx.Err())
+			t.Fatalf("healthy session %d (%s) was canceled while DB sweep was blocked across >2*OwnerTTL: %v",
+				i, r.id, r.ctx.Err())
 		}
-		if got := owners.renewals(ownerKey(r.id)); got < 2 {
-			t.Fatalf("healthy session %d (%s) Redis renewals = %d, want >= 2 across >2*OwnerTTL", i, r.id, got)
+		if delta := owners.renewals(ownerKey(r.id)) - beforeRenewals[i]; delta < 2 {
+			t.Fatalf("healthy session %d (%s) Redis renewals during blocked DB sweep = %d, want >= 2",
+				i, r.id, delta)
 		}
-	}
-	if peak := peakDB.Load(); peak < 2 || peak > instanceWatchDBConcurrency {
-		t.Fatalf("peak concurrent DB chunks = %d, want in [2, %d]", peak, instanceWatchDBConcurrency)
 	}
 
+	unblockSweep()
+
+	var revokedID string
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		laterMu.Lock()
+		revokedID = laterChunkID
+		laterMu.Unlock()
+		if revokedID != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queued later DB chunk did not execute after releasing barrier")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if peak := peakDB.Load(); peak != instanceWatchDBConcurrency {
+		t.Fatalf("peak concurrent DB chunks after barrier release = %d, want <= %d", peak, instanceWatchDBConcurrency)
+	}
+
+	revokedRec, ok := recByID[revokedID]
+	if !ok {
+		t.Fatalf("unknown later-chunk instance ID %q", revokedID)
+	}
 	v.mu.Lock()
-	delete(v.serials, recs[revokedIdx].id)
+	delete(v.serials, revokedID)
 	v.mu.Unlock()
 
 	select {
-	case <-recs[revokedIdx].ctx.Done():
+	case <-revokedRec.ctx.Done():
 	case <-time.After(2 * time.Second):
-		t.Fatal("revoked session in later chunk was not canceled promptly")
+		t.Fatalf("revoked session %s from later chunk was not canceled promptly", revokedID)
 	}
 	select {
-	case <-recs[revokedIdx].done:
+	case <-revokedRec.done:
 	case <-time.After(time.Second):
-		t.Fatal("revoked session ownerDone did not close")
+		t.Fatalf("revoked session %s ownerDone did not close", revokedID)
 	}
 
 	for i, r := range recs {
-		if i == revokedIdx {
+		if r.id == revokedID {
 			continue
 		}
 		if r.ctx.Err() != nil {
@@ -1273,7 +1344,7 @@ func TestHubBatchWatchSlowMultiChunkDBDoesNotStarveRedisLeaseRenewals(t *testing
 	cleanupAll()
 	cleaned = true
 
-	deadline := time.Now().Add(2 * time.Second)
+	deadline = time.Now().Add(2 * time.Second)
 	for {
 		runtime.GC()
 		if runtime.NumGoroutine() <= baseline+4 {
