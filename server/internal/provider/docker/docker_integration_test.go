@@ -11,10 +11,12 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
@@ -287,8 +289,25 @@ func TestRoutedBridgeWithoutMasqueradePreservesLocalConnectivity(t *testing.T) {
 	createProbe(proxyName, proxyAddr, []string{"sh", "-c", "while true; do nc -l -p 3128 -e cat; done"})
 	createProbe(instanceName, instanceAddr, echoCmd)
 	assertContainerCanConnect(t, p, instanceName, proxyAddr, 3128)
-	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", fmt.Sprintf("nslookup %s | grep -Fq %s", proxyName, proxyAddr.String())}); code != 0 {
-		t.Fatalf("Docker embedded DNS failed to resolve %s -> %s (exit %d)", proxyName, proxyAddr, code)
+	dnsDeadline := time.Now().Add(5 * time.Second)
+	var (
+		dnsCode int
+		dnsOut  string
+		dnsOK   bool
+	)
+	for {
+		dnsCode, dnsOut = execOutput(t, p, instanceName, []string{"nslookup", "-type=a", proxyName + ".", "127.0.0.11"})
+		if dnsCode == 0 && strings.Contains(dnsOut, proxyAddr.String()) {
+			dnsOK = true
+			break
+		}
+		if time.Now().After(dnsDeadline) {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !dnsOK {
+		t.Fatalf("Docker embedded DNS failed to resolve %s. -> %s (exit %d, output: %q)", proxyName, proxyAddr, dnsCode, dnsOut)
 	}
 	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", "nc -w 2 1.1.1.1 443 </dev/null"}); code == 0 {
 		t.Fatal("direct public connection succeeded without bridge masquerade")
@@ -410,6 +429,39 @@ func TestEgressGatewayPriorityPreservesProxyInternetAccess(t *testing.T) {
 	if code := execExitCode(t, p, created.ID, []string{"sh", "-c", check}); code != 0 {
 		t.Fatalf("multi-homed proxy did not retain egress-out default route or public access (exit %d)", code)
 	}
+}
+
+func execOutput(t *testing.T, p *Provider, containerName string, cmd []string) (int, string) {
+	t.Helper()
+	ctx := context.Background()
+	exec, err := p.cli.ExecCreate(ctx, containerName, client.ExecCreateOptions{
+		Cmd:          cmd,
+		AttachStdout: true,
+		AttachStderr: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attach, err := p.cli.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer attach.Close()
+	var out bytes.Buffer
+	_, _ = stdcopy.StdCopy(&out, &out, attach.Reader)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		result, err := p.cli.ExecInspect(ctx, exec.ID, client.ExecInspectOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !result.Running {
+			return result.ExitCode, strings.TrimSpace(out.String())
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for exec")
+	return -1, strings.TrimSpace(out.String())
 }
 
 func execExitCode(t *testing.T, p *Provider, containerName string, cmd []string) int {
