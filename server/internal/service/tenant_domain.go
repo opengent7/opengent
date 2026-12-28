@@ -49,6 +49,18 @@ func (s *TenantDomainService) SetTXTResolver(r TXTResolver) {
 	s.resolver = r
 }
 
+func mapTenantDomainError(err error) error {
+	var pe *pgconn.PgError
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return errs.NotFound("tenant_domain")
+	case errors.As(err, &pe) && pe.Code == "23505":
+		return errs.New(errs.CodeConflict, "domain already registered or verified")
+	default:
+		return err
+	}
+}
+
 func (s *TenantDomainService) withAdminSession(ctx context.Context, fn func(*sqlc.Queries, string, string) error) error {
 	if err := requireHumanSession(ctx); err != nil {
 		return err
@@ -64,15 +76,27 @@ func (s *TenantDomainService) withAdmin(ctx context.Context, fn func(*sqlc.Queri
 	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		return fn(q, sc.TenantID, p.UserID)
 	})
-	var pe *pgconn.PgError
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return errs.NotFound("tenant_domain")
-	case errors.As(err, &pe) && pe.Code == "23505":
-		return errs.New(errs.CodeConflict, "domain already registered or verified")
-	default:
+	return mapTenantDomainError(err)
+}
+
+func (s *TenantDomainService) withAdminSessionReadBatch(ctx context.Context, build func(tenantID, userID string) (func(*sqlc.Queries) error, error)) error {
+	if err := requireHumanSession(ctx); err != nil {
 		return err
 	}
+	return s.withAdminReadBatch(ctx, build)
+}
+
+func (s *TenantDomainService) withAdminReadBatch(ctx context.Context, build func(tenantID, userID string) (func(*sqlc.Queries) error, error)) error {
+	sc, p, err := tenantAuth(ctx, authz.SSOManage)
+	if err != nil {
+		return err
+	}
+	step, err := build(sc.TenantID, p.UserID)
+	if err != nil {
+		return err
+	}
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true}, step)
+	return mapTenantDomainError(err)
 }
 
 func (s *TenantDomainService) record(ctx context.Context, q *sqlc.Queries, action string, d sqlc.TenantDomain) error {
@@ -85,30 +109,40 @@ func (s *TenantDomainService) record(ctx context.Context, q *sqlc.Queries, actio
 type TenantDomainPage = Page[TenantDomainView]
 
 func (s *TenantDomainService) List(ctx context.Context, pageSize int, pageToken string) (*TenantDomainPage, error) {
-	var out TenantDomainPage
-	err := s.withAdmin(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	var (
+		out  TenantDomainPage
+		rows []sqlc.TenantDomain
+	)
+	size := pagination.PageSize(pageSize)
+	err := s.withAdminReadBatch(ctx, func(tenantID, _ string) (func(*sqlc.Queries) error, error) {
 		cur, err := pagination.Decode(pageToken)
 		if err != nil {
-			return invalidArgument("page_token", err)
+			return nil, invalidArgument("page_token", err)
 		}
 		at, id, err := cursorArgs(cur)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		size := pagination.PageSize(pageSize)
-		rows, err := q.ListTenantDomains(ctx, sqlc.ListTenantDomainsParams{
+		params := sqlc.ListTenantDomainsParams{
 			TenantID: tenantID, AfterCreatedAt: at, AfterID: id, PageLimit: pageLimit(size),
-		})
-		if err != nil {
-			return err
 		}
-		out = buildPage(rows, size,
-			func(r sqlc.TenantDomain) (time.Time, string) { return r.CreatedAt.Time, r.ID },
-			newTenantDomainView,
-		)
-		return nil
+		return func(q *sqlc.Queries) error {
+			got, err := q.ListTenantDomains(ctx, params)
+			if err != nil {
+				return err
+			}
+			rows = got
+			return nil
+		}, nil
 	})
-	return &out, err
+	if err != nil {
+		return &out, err
+	}
+	out = buildPage(rows, size,
+		func(r sqlc.TenantDomain) (time.Time, string) { return r.CreatedAt.Time, r.ID },
+		newTenantDomainView,
+	)
+	return &out, nil
 }
 
 func (s *TenantDomainService) Create(ctx context.Context, name string) (TenantDomainView, error) {
@@ -140,10 +174,16 @@ func tenantDomainTXT(d sqlc.TenantDomain) (name, value string) {
 
 func (s *TenantDomainService) Verify(ctx context.Context, id string) (TenantDomainView, error) {
 	var out sqlc.TenantDomain
-	err := s.withAdminSession(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
-		var err error
-		out, err = q.GetTenantDomain(ctx, sqlc.GetTenantDomainParams{TenantID: tenantID, ID: id})
-		return err
+	err := s.withAdminSessionReadBatch(ctx, func(tenantID, _ string) (func(*sqlc.Queries) error, error) {
+		params := sqlc.GetTenantDomainParams{TenantID: tenantID, ID: id}
+		return func(q *sqlc.Queries) error {
+			got, err := q.GetTenantDomain(ctx, params)
+			if err != nil {
+				return err
+			}
+			out = got
+			return nil
+		}, nil
 	})
 	if err != nil {
 		return TenantDomainView{}, err
@@ -231,10 +271,14 @@ func lookupSSORoute(ctx context.Context, db Store, email string, requiredOnly bo
 	if !validEmail(domain.NormalizeEmail(email)) || name == "" {
 		return route, pgx.ErrNoRows
 	}
-	err := db.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		route, err = q.GetSSORoute(ctx, sqlc.GetSSORouteParams{Domain: name, RequiredOnly: requiredOnly})
-		return err
+	params := sqlc.GetSSORouteParams{Domain: name, RequiredOnly: requiredOnly}
+	err := withScopeReadBatch(ctx, db, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		row, err := q.GetSSORoute(ctx, params)
+		if err != nil {
+			return err
+		}
+		route = row
+		return nil
 	})
 	return route, err
 }
