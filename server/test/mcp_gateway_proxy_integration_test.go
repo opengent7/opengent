@@ -2386,6 +2386,9 @@ func TestMCPGatewayMigrationDownGuardAndRollback(t *testing.T) {
 			FOR r IN SELECT sequencename FROM pg_sequences WHERE schemaname = 'public' LOOP
 				EXECUTE format('ALTER SEQUENCE public.%I OWNER TO %I', r.sequencename, '`+ownerRole+`');
 			END LOOP;
+			FOR r IN SELECT oid::regprocedure AS sig FROM pg_proc WHERE pronamespace = 'public'::regnamespace AND prokind = 'f' LOOP
+				EXECUTE format('ALTER FUNCTION %s OWNER TO %I', r.sig, '`+ownerRole+`');
+			END LOOP;
 		END $$;
 	`); err != nil {
 		t.Fatal(err)

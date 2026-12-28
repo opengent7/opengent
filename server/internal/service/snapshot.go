@@ -99,7 +99,8 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 	}
 	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
 	var snap sqlc.Snapshot
-	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+	var deferred bool
+	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		inst, err := q.LockSnapshotInstance(ctx, sqlc.LockSnapshotInstanceParams{TenantID: sc.TenantID, ID: instanceID})
 		if err != nil {
 			return notFoundOr(err, "instance")
@@ -122,11 +123,30 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 		if snap.Status == SnapshotDeleting {
 			return nil
 		}
+		if snap.Status == SnapshotFailed && snap.ObjectCleanupPending {
+			if snap.ObjectKey == "" && snap.PresignState != "presigned" && !snap.MaxUploadUrlExpiresAt.Valid {
+				if _, qerr := q.MarkSnapshotObjectCleanupQuiesced(ctx, sqlc.MarkSnapshotObjectCleanupQuiescedParams{
+					TenantID: sc.TenantID, ID: snap.ID,
+				}); qerr != nil {
+					return qerr
+				}
+			} else {
+				if _, derr := tx.Exec(ctx, `UPDATE snapshots SET delete_after_cleanup = true, updated_at = now() WHERE tenant_id = $1 AND id = $2`,
+					sc.TenantID, snap.ID); derr != nil {
+					return derr
+				}
+				deferred = true
+				return nil
+			}
+		}
 		snap, err = q.SetSnapshotStatus(ctx, sqlc.SetSnapshotStatusParams{TenantID: sc.TenantID, ID: snap.ID, Status: SnapshotDeleting, Error: snap.Error})
 		return err
 	})
 	if err != nil {
 		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
+	}
+	if deferred {
+		return nil
 	}
 	return s.remove(ctx, scope, snap, audit.Entry{
 		Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snap.ID,
@@ -137,7 +157,8 @@ func (s *SnapshotService) Delete(ctx context.Context, instanceID, snapshotID str
 func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID, reason string) error {
 	scope := store.Scope{TenantID: tenantID}
 	var snap sqlc.Snapshot
-	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
+	var deferred bool
+	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var err error
 		snap, err = q.GetSnapshotByID(ctx, sqlc.GetSnapshotByIDParams{TenantID: tenantID, ID: snapshotID})
 		if err != nil {
@@ -157,6 +178,22 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 		if snap.Status == SnapshotDeleting {
 			return nil
 		}
+		if snap.Status == SnapshotFailed && snap.ObjectCleanupPending {
+			if snap.ObjectKey == "" && snap.PresignState != "presigned" && !snap.MaxUploadUrlExpiresAt.Valid {
+				if _, qerr := q.MarkSnapshotObjectCleanupQuiesced(ctx, sqlc.MarkSnapshotObjectCleanupQuiescedParams{
+					TenantID: tenantID, ID: snap.ID,
+				}); qerr != nil {
+					return qerr
+				}
+			} else {
+				if _, derr := tx.Exec(ctx, `UPDATE snapshots SET delete_after_cleanup = true, updated_at = now() WHERE tenant_id = $1 AND id = $2`,
+					tenantID, snap.ID); derr != nil {
+					return derr
+				}
+				deferred = true
+				return nil
+			}
+		}
 		snap, err = q.SetSnapshotStatus(ctx, sqlc.SetSnapshotStatusParams{TenantID: tenantID, ID: snap.ID, Status: SnapshotDeleting, Error: snap.Error})
 		return err
 	})
@@ -165,6 +202,9 @@ func (s *SnapshotService) RemoveSystem(ctx context.Context, tenantID, snapshotID
 	}
 	if err != nil {
 		return fmt.Errorf("delete snapshot %s: %w", snapshotID, err)
+	}
+	if deferred {
+		return nil
 	}
 	return s.remove(ctx, scope, snap, audit.Entry{
 		TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "system",
