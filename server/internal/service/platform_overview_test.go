@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -36,18 +39,190 @@ type overviewFixture struct {
 
 type overviewFakeStore struct {
 	Store
-	fixture       overviewFixture
-	scopes        []store.Scope
-	sentBatches   int
-	queuedQueries int
-	resultsClosed bool
+	fixture          overviewFixture
+	scopes           []store.Scope
+	sentBatches      int
+	queuedQueries    int
+	resultsClosed    bool
+	batchCalls       atomic.Int64
+	withScopeTxCalls atomic.Int64
+	withScopeCalls   atomic.Int64
+	rtts             atomic.Int64
+	skipHistory      bool
 }
 
-func (s *overviewFakeStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
-	s.scopes = append(s.scopes, scope)
-	tx := &overviewBatchTx{store: s}
-	return fn(sqlc.New(tx), tx)
+func (s *overviewFakeStore) chargeRTT(ctx context.Context, n int64) {
+	s.rtts.Add(n)
+	if s.fixture.rtt > 0 {
+		timer := time.NewTimer(time.Duration(n) * s.fixture.rtt)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
 }
+
+func (s *overviewFakeStore) WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
+	s.withScopeCalls.Add(1)
+	if !s.skipHistory {
+		s.scopes = append(s.scopes, scope)
+	}
+	s.chargeRTT(ctx, 1)
+	db := &overviewDirectDB{store: s, ctx: ctx}
+	err := fn(sqlc.New(db))
+	s.chargeRTT(ctx, 1)
+	return err
+}
+
+func (s *overviewFakeStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
+	s.withScopeTxCalls.Add(1)
+	if !s.skipHistory {
+		s.scopes = append(s.scopes, scope)
+	}
+	s.chargeRTT(ctx, 2)
+	tx := &overviewBatchTx{store: s}
+	err := fn(sqlc.New(tx), tx)
+	s.chargeRTT(ctx, 1)
+	return err
+}
+
+func (s *overviewFakeStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	if len(steps) == 0 {
+		return nil
+	}
+	scope.ReadOnly = true
+	s.batchCalls.Add(1)
+	if !s.skipHistory {
+		s.scopes = append(s.scopes, scope)
+	}
+
+	batch := &pgx.Batch{}
+	capDB := &overviewCaptureDBTX{batch: batch}
+	capQ := sqlc.New(capDB)
+	captured := make([]int, len(steps))
+	totalQueued := 0
+	for i, step := range steps {
+		if step == nil {
+			return fmt.Errorf("overviewFakeStore.WithScopeReadBatch: step %d is nil", i)
+		}
+		before := batch.Len()
+		err := step(capQ)
+		if err != nil && !errors.Is(err, errTestBatchQueued) {
+			return err
+		}
+		delta := batch.Len() - before
+		if delta > 1 {
+			return fmt.Errorf("overviewFakeStore.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
+		}
+		captured[i] = delta
+		totalQueued += delta
+	}
+	if totalQueued == 0 {
+		return nil
+	}
+
+	s.chargeRTT(ctx, 1)
+	s.sentBatches++
+	s.queuedQueries += batch.Len()
+
+	br := &overviewBatchResults{
+		store:   s,
+		queries: batch.QueuedQueries,
+	}
+	defer func() { _ = br.Close() }()
+
+	repDB := &overviewReplayDBTX{br: br}
+	repQ := sqlc.New(repDB)
+	for i, step := range steps {
+		before := repDB.used
+		if err := step(repQ); err != nil {
+			return err
+		}
+		if consumed := repDB.used - before; consumed != captured[i] {
+			return fmt.Errorf("overviewFakeStore.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, captured[i])
+		}
+	}
+	return br.Close()
+}
+
+type overviewCaptureDBTX struct {
+	batch *pgx.Batch
+}
+
+func (c *overviewCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	c.batch.Queue(sql, args...)
+	return pgconn.CommandTag{}, errTestBatchQueued
+}
+
+func (c *overviewCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+	c.batch.Queue(sql, args...)
+	return nil, errTestBatchQueued
+}
+
+func (c *overviewCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
+	c.batch.Queue(sql, args...)
+	return funcRow{scan: func(...any) error { return errTestBatchQueued }}
+}
+
+type overviewReplayDBTX struct {
+	br   *overviewBatchResults
+	used int
+}
+
+func (r *overviewReplayDBTX) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	r.used++
+	return pgconn.CommandTag{}, errors.New("unexpected Exec in overview replay")
+}
+
+func (r *overviewReplayDBTX) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	r.used++
+	return r.br.Query()
+}
+
+func (r *overviewReplayDBTX) QueryRow(context.Context, string, ...any) pgx.Row {
+	r.used++
+	return r.br.QueryRow()
+}
+
+type overviewDirectDB struct {
+	store *overviewFakeStore
+	ctx   context.Context
+}
+
+func (d *overviewDirectDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.CommandTag{}, errors.New("unexpected Exec in overview direct db")
+}
+
+func (d *overviewDirectDB) Query(_ context.Context, sql string, _ ...any) (pgx.Rows, error) {
+	d.store.chargeRTT(d.ctx, 1)
+	d.store.queuedQueries++
+	return d.store.querySQL(sql)
+}
+
+func (d *overviewDirectDB) QueryRow(_ context.Context, sql string, _ ...any) pgx.Row {
+	d.store.chargeRTT(d.ctx, 1)
+	d.store.queuedQueries++
+	return d.store.queryRowSQL(sql)
+}
+
+type overviewFallbackStore struct {
+	inner *overviewFakeStore
+}
+
+func (s *overviewFallbackStore) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error {
+	return s.inner.WithScope(ctx, store.Scope{}, fn)
+}
+
+func (s *overviewFallbackStore) WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
+	return s.inner.WithScope(ctx, scope, fn)
+}
+
+func (s *overviewFallbackStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
+	return s.inner.WithScopeTx(ctx, scope, fn)
+}
+
+func (s *overviewFallbackStore) Queries() *sqlc.Queries { return nil }
 
 type overviewBatchTx struct {
 	pgx.Tx
@@ -55,14 +230,7 @@ type overviewBatchTx struct {
 }
 
 func (t *overviewBatchTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
-	if t.store.fixture.rtt > 0 {
-		timer := time.NewTimer(t.store.fixture.rtt)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-		case <-timer.C:
-		}
-	}
+	t.store.chargeRTT(ctx, 1)
 	t.store.sentBatches++
 	t.store.queuedQueries += b.Len()
 	return &overviewBatchResults{
@@ -84,9 +252,8 @@ func (r *overviewBatchResults) nextSQL() string {
 	return sql
 }
 
-func (r *overviewBatchResults) QueryRow() pgx.Row {
-	sql := r.nextSQL()
-	f := r.store.fixture
+func (s *overviewFakeStore) queryRowSQL(sql string) pgx.Row {
+	f := s.fixture
 	if f.failQuery != "" && strings.Contains(sql, f.failQuery) {
 		return errRow{err: f.failErr}
 	}
@@ -100,9 +267,8 @@ func (r *overviewBatchResults) QueryRow() pgx.Row {
 	}
 }
 
-func (r *overviewBatchResults) Query() (pgx.Rows, error) {
-	sql := r.nextSQL()
-	f := r.store.fixture
+func (s *overviewFakeStore) querySQL(sql string) (pgx.Rows, error) {
+	f := s.fixture
 	if f.failQuery != "" && strings.Contains(sql, f.failQuery) {
 		return nil, f.failErr
 	}
@@ -122,6 +288,14 @@ func (r *overviewBatchResults) Query() (pgx.Rows, error) {
 	default:
 		return nil, errors.New("unexpected Query: " + sql)
 	}
+}
+
+func (r *overviewBatchResults) QueryRow() pgx.Row {
+	return r.store.queryRowSQL(r.nextSQL())
+}
+
+func (r *overviewBatchResults) Query() (pgx.Rows, error) {
+	return r.store.querySQL(r.nextSQL())
 }
 
 func (r *overviewBatchResults) Close() error {
@@ -200,6 +374,13 @@ func TestPlatformOverviewBatchingAndAggregation(t *testing.T) {
 	if len(st.scopes) != 1 || !st.scopes[0].Platform || !st.scopes[0].ReadOnly || st.scopes[0].UserID != "usr_root" {
 		t.Fatalf("unexpected scopes: %+v", st.scopes)
 	}
+	if st.batchCalls.Load() != 1 || st.withScopeTxCalls.Load() != 0 || st.withScopeCalls.Load() != 0 {
+		t.Fatalf("calls = (batch=%d, scopeTx=%d, scope=%d), want (1, 0, 0)",
+			st.batchCalls.Load(), st.withScopeTxCalls.Load(), st.withScopeCalls.Load())
+	}
+	if st.rtts.Load() != 1 {
+		t.Fatalf("rtts = %d, want 1 (down from 4)", st.rtts.Load())
+	}
 	if st.sentBatches != 1 {
 		t.Fatalf("sentBatches = %d, want 1", st.sentBatches)
 	}
@@ -241,22 +422,80 @@ func TestPlatformOverviewBatchingAndAggregation(t *testing.T) {
 
 func TestPlatformOverviewBatchErrorPropagation(t *testing.T) {
 	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
-	boom := errors.New("image build query failed")
-	st := &overviewFakeStore{
-		fixture: overviewFixture{
-			failQuery: "PlatformImageBuildSummary",
-			failErr:   boom,
+	for _, queryName := range []string{"PlatformOverviewCounts", "PlatformImageBuildSummary", "PlatformTopTenants"} {
+		t.Run(queryName, func(t *testing.T) {
+			boom := errors.New(queryName + " failed")
+			st := &overviewFakeStore{
+				fixture: overviewFixture{
+					failQuery: queryName,
+					failErr:   boom,
+				},
+			}
+			svc := NewPlatformService(st, nil, DeploymentInfo{})
+			ctx := auth.WithIdentity(t.Context(), auth.Identity{UserID: "usr_root", IsSuperAdmin: true})
+
+			_, err := svc.Overview(ctx, 7, "UTC", now)
+			if !errors.Is(err, boom) {
+				t.Fatalf("err = %v, want %v", err, boom)
+			}
+			if !strings.Contains(err.Error(), "get platform overview:") {
+				t.Fatalf("err = %q, want wrapped with 'get platform overview:'", err.Error())
+			}
+			if !st.resultsClosed {
+				t.Fatal("expected BatchResults to be closed on error")
+			}
+			if st.rtts.Load() != 1 {
+				t.Fatalf("rtts = %d, want 1", st.rtts.Load())
+			}
+		})
+	}
+}
+
+func TestPlatformOverviewFallbackWithoutReadBatch(t *testing.T) {
+	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
+	day1 := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	created := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
+	fixture := overviewFixture{
+		counts: sqlc.PlatformOverviewCountsRow{TenantsTotal: 5, TenantsActive: 4, ProjectsTotal: 11, UsersTotal: 22},
+		states: []sqlc.PlatformCountInstancesByStateRow{
+			{State: "running", Count: 3, CpuMillis: 6000, MemoryBytes: 12 << 30},
+		},
+		builds: sqlc.PlatformImageBuildSummaryRow{Active: 1, Failed24h: 2},
+		usage: []sqlc.PlatformDailyUsageRow{
+			{Day: pgtype.Date{Time: day1, Valid: true}, Metric: "wake_count", Total: 7},
+		},
+		topTenants: []sqlc.PlatformTopTenantsRow{
+			{ID: "tnt_1", Slug: "acme", Name: "Acme", Status: "active", ProjectsCount: 2, CreatedAt: pgtype.Timestamptz{Time: created, Valid: true}},
 		},
 	}
-	svc := NewPlatformService(st, nil, DeploymentInfo{})
+
+	inner := &overviewFakeStore{fixture: fixture}
+	fallback := &overviewFallbackStore{inner: inner}
+	svc := NewPlatformService(fallback, nil, DeploymentInfo{})
 	ctx := auth.WithIdentity(t.Context(), auth.Identity{UserID: "usr_root", IsSuperAdmin: true})
 
-	_, err := svc.Overview(ctx, 7, "UTC", now)
-	if !errors.Is(err, boom) {
-		t.Fatalf("err = %v, want %v", err, boom)
+	got, err := svc.Overview(ctx, 2, "UTC", now)
+	if err != nil {
+		t.Fatalf("Overview fallback: %v", err)
 	}
-	if !st.resultsClosed {
-		t.Fatal("expected BatchResults to be closed on error")
+	if inner.batchCalls.Load() != 0 || inner.withScopeCalls.Load() != 1 {
+		t.Fatalf("calls = (batch=%d, scope=%d), want (0, 1)", inner.batchCalls.Load(), inner.withScopeCalls.Load())
+	}
+	if len(inner.scopes) != 1 || !inner.scopes[0].Platform || !inner.scopes[0].ReadOnly || inner.scopes[0].UserID != "usr_root" {
+		t.Fatalf("unexpected fallback scope: %+v", inner.scopes)
+	}
+	if inner.queuedQueries != 8 {
+		t.Fatalf("queuedQueries = %d, want 8", inner.queuedQueries)
+	}
+	if got.Counts.TenantsTotal != 5 || got.Instances.RunningCPUMillis != 6000 || got.ImageBuilds.Failed24h != 2 || got.Daily[0].WakeCount != 7 || len(got.TopTenants) != 1 {
+		t.Fatalf("unexpected fallback overview: %+v", got)
+	}
+
+	boom := errors.New("fallback query failed")
+	errInner := &overviewFakeStore{fixture: overviewFixture{failQuery: "PlatformDailyUsage", failErr: boom}}
+	errSvc := NewPlatformService(&overviewFallbackStore{inner: errInner}, nil, DeploymentInfo{})
+	if _, err := errSvc.Overview(ctx, 2, "UTC", now); !errors.Is(err, boom) {
+		t.Fatalf("fallback error = %v, want %v", err, boom)
 	}
 }
 
@@ -384,12 +623,53 @@ func TestHTTPIdempotencyReserveScopesExpiredDeleteToKey(t *testing.T) {
 	}
 }
 
+func runLegacyPlatformOverview(ctx context.Context, st Store, userID string, failedSince, usageSince pgtype.Timestamptz, tzName string, runningStates []string) error {
+	return st.WithScopeTx(ctx, store.Scope{Platform: true, UserID: userID, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		return store.Batch(ctx, tx, q,
+			func(bq *sqlc.Queries) error { _, err := bq.PlatformOverviewCounts(ctx); return err },
+			func(bq *sqlc.Queries) error { _, err := bq.PlatformCountInstancesByState(ctx); return err },
+			func(bq *sqlc.Queries) error { _, err := bq.ListPlatformTargetHealthRows(ctx); return err },
+			func(bq *sqlc.Queries) error { _, err := bq.ListPlatformNodeHealthRows(ctx); return err },
+			func(bq *sqlc.Queries) error { _, err := bq.PlatformImageBuildSummary(ctx, failedSince); return err },
+			func(bq *sqlc.Queries) error {
+				_, err := bq.PlatformDailyUsage(ctx, sqlc.PlatformDailyUsageParams{Tz: tzName, Since: usageSince})
+				return err
+			},
+			func(bq *sqlc.Queries) error {
+				_, err := bq.PlatformDailyWakeDuration(ctx, sqlc.PlatformDailyWakeDurationParams{Tz: tzName, Since: usageSince})
+				return err
+			},
+			func(bq *sqlc.Queries) error {
+				_, err := bq.PlatformTopTenants(ctx, sqlc.PlatformTopTenantsParams{RunningStates: runningStates, LimitCount: platformTopTenantsLimit})
+				return err
+			},
+		)
+	})
+}
+
 func BenchmarkPlatformOverviewBatch(b *testing.B) {
 	now := time.Date(2026, 12, 26, 10, 0, 0, 0, time.UTC)
 	ctx := auth.WithIdentity(b.Context(), auth.Identity{UserID: "usr_root", IsSuperAdmin: true})
+	failedSince := ts(now.UTC().Add(-24 * time.Hour))
+	usageSince := ts(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC))
+	runningStates := domain.RunningStates()
 
-	b.Run("batched-1rtt-1ms", func(b *testing.B) {
-		st := &overviewFakeStore{fixture: overviewFixture{rtt: time.Millisecond}}
+	b.Run("before-WithScopeTx-4rtt", func(b *testing.B) {
+		st := &overviewFakeStore{skipHistory: true}
+		b.ResetTimer()
+		for b.Loop() {
+			if err := runLegacyPlatformOverview(ctx, st, "usr_root", failedSince, usageSince, "UTC", runningStates); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.StopTimer()
+		b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
+		b.ReportMetric(float64(st.sentBatches)/float64(b.N), "batches/op")
+		b.ReportMetric(float64(st.queuedQueries)/float64(b.N), "queries/op")
+	})
+
+	b.Run("after-WithScopeReadBatch-1rtt", func(b *testing.B) {
+		st := &overviewFakeStore{skipHistory: true}
 		svc := NewPlatformService(st, nil, DeploymentInfo{})
 		b.ResetTimer()
 		for b.Loop() {
@@ -397,6 +677,37 @@ func BenchmarkPlatformOverviewBatch(b *testing.B) {
 				b.Fatal(err)
 			}
 		}
+		b.StopTimer()
+		b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
+		b.ReportMetric(float64(st.sentBatches)/float64(b.N), "batches/op")
+		b.ReportMetric(float64(st.queuedQueries)/float64(b.N), "queries/op")
+	})
+
+	b.Run("before-WithScopeTx-4rtt-1ms", func(b *testing.B) {
+		st := &overviewFakeStore{fixture: overviewFixture{rtt: time.Millisecond}, skipHistory: true}
+		b.ResetTimer()
+		for b.Loop() {
+			if err := runLegacyPlatformOverview(ctx, st, "usr_root", failedSince, usageSince, "UTC", runningStates); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.StopTimer()
+		b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
+		b.ReportMetric(float64(st.sentBatches)/float64(b.N), "batches/op")
+		b.ReportMetric(float64(st.queuedQueries)/float64(b.N), "queries/op")
+	})
+
+	b.Run("after-WithScopeReadBatch-1rtt-1ms", func(b *testing.B) {
+		st := &overviewFakeStore{fixture: overviewFixture{rtt: time.Millisecond}, skipHistory: true}
+		svc := NewPlatformService(st, nil, DeploymentInfo{})
+		b.ResetTimer()
+		for b.Loop() {
+			if _, err := svc.Overview(ctx, 7, "UTC", now); err != nil {
+				b.Fatal(err)
+			}
+		}
+		b.StopTimer()
+		b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
 		b.ReportMetric(float64(st.sentBatches)/float64(b.N), "batches/op")
 		b.ReportMetric(float64(st.queuedQueries)/float64(b.N), "queries/op")
 	})

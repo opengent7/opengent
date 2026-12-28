@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -144,80 +142,78 @@ func (s *PlatformService) Overview(ctx context.Context, days int, tz string, now
 		topRows    []sqlc.PlatformTopTenantsRow
 	)
 
-	err = s.store.WithScopeTx(ctx, store.Scope{Platform: true, UserID: id.UserID, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		return store.Batch(ctx, tx, q,
-			func(bq *sqlc.Queries) error {
-				r, err := bq.PlatformOverviewCounts(ctx)
-				if err != nil {
-					return err
-				}
-				counts = r
-				return nil
-			},
-			func(bq *sqlc.Queries) error {
-				r, err := bq.PlatformCountInstancesByState(ctx)
-				if err != nil {
-					return err
-				}
-				states = r
-				return nil
-			},
-			func(bq *sqlc.Queries) error {
-				r, err := bq.ListPlatformTargetHealthRows(ctx)
-				if err != nil {
-					return err
-				}
-				targetRows = r
-				return nil
-			},
-			func(bq *sqlc.Queries) error {
-				r, err := bq.ListPlatformNodeHealthRows(ctx)
-				if err != nil {
-					return err
-				}
-				nodeRows = r
-				return nil
-			},
-			func(bq *sqlc.Queries) error {
-				r, err := bq.PlatformImageBuildSummary(ctx, failedSince)
-				if err != nil {
-					return err
-				}
-				builds = r
-				return nil
-			},
-			func(bq *sqlc.Queries) error {
-				r, err := bq.PlatformDailyUsage(ctx, sqlc.PlatformDailyUsageParams{
-					Tz: tzName, Since: usageSince,
-				})
-				if err != nil {
-					return err
-				}
-				usageRows = r
-				return nil
-			},
-			func(bq *sqlc.Queries) error {
-				r, err := bq.PlatformDailyWakeDuration(ctx, sqlc.PlatformDailyWakeDurationParams{
-					Tz: tzName, Since: usageSince,
-				})
-				if err != nil {
-					return err
-				}
-				wakeRows = r
-				return nil
-			},
-			func(bq *sqlc.Queries) error {
-				r, err := bq.PlatformTopTenants(ctx, sqlc.PlatformTopTenantsParams{
-					RunningStates: runningStates, LimitCount: platformTopTenantsLimit,
-				})
-				if err != nil {
-					return err
-				}
-				topRows = r
-				return nil
-			},
-		)
-	})
+	err = withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, UserID: id.UserID, ReadOnly: true},
+		func(bq *sqlc.Queries) error {
+			r, err := bq.PlatformOverviewCounts(ctx)
+			if err != nil {
+				return err
+			}
+			counts = r
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			r, err := bq.PlatformCountInstancesByState(ctx)
+			if err != nil {
+				return err
+			}
+			states = r
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			r, err := bq.ListPlatformTargetHealthRows(ctx)
+			if err != nil {
+				return err
+			}
+			targetRows = r
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			r, err := bq.ListPlatformNodeHealthRows(ctx)
+			if err != nil {
+				return err
+			}
+			nodeRows = r
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			r, err := bq.PlatformImageBuildSummary(ctx, failedSince)
+			if err != nil {
+				return err
+			}
+			builds = r
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			r, err := bq.PlatformDailyUsage(ctx, sqlc.PlatformDailyUsageParams{
+				Tz: tzName, Since: usageSince,
+			})
+			if err != nil {
+				return err
+			}
+			usageRows = r
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			r, err := bq.PlatformDailyWakeDuration(ctx, sqlc.PlatformDailyWakeDurationParams{
+				Tz: tzName, Since: usageSince,
+			})
+			if err != nil {
+				return err
+			}
+			wakeRows = r
+			return nil
+		},
+		func(bq *sqlc.Queries) error {
+			r, err := bq.PlatformTopTenants(ctx, sqlc.PlatformTopTenantsParams{
+				RunningStates: runningStates, LimitCount: platformTopTenantsLimit,
+			})
+			if err != nil {
+				return err
+			}
+			topRows = r
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("get platform overview: %w", err)
 	}
