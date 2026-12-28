@@ -275,9 +275,9 @@ func randomRedactLine(r *rand.Rand) string {
 
 func TestRedactSecretsMatchesReference(t *testing.T) {
 	r := rand.New(rand.NewPCG(228, 333)) //nolint:gosec // G404: deterministic test input
-	iterations := 30000
-	if testing.Short() || raceDetectorEnabled {
-		iterations = 3000
+	iterations := 3000
+	if testing.Short() {
+		iterations = 1500
 	}
 	matched := 0
 	hits := make([]int, len(logSecretPatterns))

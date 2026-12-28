@@ -20,6 +20,9 @@ func TestHandlerDoesNotUseStoreTypes(t *testing.T) {
 		t.Skip("static go/packages type check runs in non-race go test")
 	}
 	cfg := &packages.Config{Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo}
+	if integrationBuildTagEnabled {
+		cfg.BuildFlags = []string{"-tags=integration"}
+	}
 	pkgs, err := packages.Load(cfg, ".")
 	if err != nil {
 		t.Fatalf("load handler package: %v", err)

@@ -1920,11 +1920,15 @@ describe("transfer and authentication deadlines", () => {
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
   });
 
-  it("stops a 20ms waiter without cancelling the shared 90ms refresh or replaying it", async () => {
+  it("stops a 20ms waiter without cancelling the shared refresh or replaying it", async () => {
     const token = fakeJwt("same");
     let unlocked = false;
     let refreshes = 0;
     const calls: string[] = [];
+    let releaseLock!: () => void;
+    const lockGate = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
     const client = createClient({
       baseUrl,
       timeoutMs: 20,
@@ -1932,7 +1936,7 @@ describe("transfer and authentication deadlines", () => {
       credentials: "include",
       accessToken: token,
       withRefreshLock: async (run) => {
-        await pause(90);
+        await lockGate;
         unlocked = true;
         return run();
       },
@@ -1950,6 +1954,7 @@ describe("transfer and authentication deadlines", () => {
     const survivor = client.session.send(new Request(baseUrl + "/api/v1/usage/report/export"));
     await expect(first).rejects.toMatchObject({ name: "TimeoutError" });
     expect(unlocked).toBe(false);
+    releaseLock();
     expect((await survivor).status).toBe(200);
     expect(refreshes).toBe(1);
     expect(calls.filter((path) => path.endsWith("/projects"))).toHaveLength(1);

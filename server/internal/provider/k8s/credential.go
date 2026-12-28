@@ -443,7 +443,7 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 		res.Error = "invalid kubernetes client configuration"
 		return res
 	}
-	v, err := cs.Discovery().ServerVersion()
+	v, err := cs.Discovery().ServerVersionWithContext(ctx)
 	if err != nil {
 		res.Error = sanitizeK8sReachError(err)
 		return res

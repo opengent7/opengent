@@ -666,22 +666,6 @@ func (a *gatewayAppMCPAdapter) TenantAllowsMCP(ctx context.Context, tenantID str
 	return a.policy.TenantAllowsMCP(ctx, tenantID)
 }
 
-type legacyStripAuthorizer struct {
-	gateway.Authorizer
-}
-
-func (a legacyStripAuthorizer) AuthorizeToken(ctx context.Context, token, instanceID string, wake bool) (gateway.Route, error) {
-	r, err := a.Authorizer.AuthorizeToken(ctx, token, instanceID, wake)
-	r.MCPPolicyChecked = false
-	return r, err
-}
-
-func (a legacyStripAuthorizer) AuthorizeSession(ctx context.Context, userID, sessionID, instanceID string, wake bool) (gateway.Route, error) {
-	r, err := a.Authorizer.AuthorizeSession(ctx, userID, sessionID, instanceID, wake)
-	r.MCPPolicyChecked = false
-	return r, err
-}
-
 type errStreamOpener struct {
 	calls atomic.Int64
 }
@@ -840,88 +824,4 @@ func TestGatewayMCPFullPipelineDedupsSecondPolicyTX(t *testing.T) {
 			}
 		}
 	})
-}
-
-func BenchmarkGatewayMCPAuthorizePolicyDedup(b *testing.B) {
-	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-
-	for _, rtt := range []struct {
-		name  string
-		delay time.Duration
-	}{
-		{name: "0msRTT", delay: 0},
-		{name: "1msRTT", delay: time.Millisecond},
-	} {
-		b.Run(rtt.name, func(b *testing.B) {
-			for _, sc := range []struct {
-				name string
-				path string
-				auth string
-			}{
-				{name: "MCP_APIToken", path: "/mcp", auth: APITokenPrefix + "valid-token"},
-				{name: "MCP_JWT", path: "/mcp", auth: "owner-jwt"},
-				{name: "Exchange_JWT", path: "/api/opengent/mcp-client-session", auth: "owner-jwt"},
-			} {
-				b.Run(sc.name, func(b *testing.B) {
-					for _, mode := range []struct {
-						name   string
-						before bool
-					}{
-						{name: "Before_DuplicatePolicyTX", before: true},
-						{name: "After_DedupPolicyCheck", before: false},
-					} {
-						b.Run(mode.name, func(b *testing.B) {
-							st := &mcpPolicyMockState{
-								state:      string(domain.StateRunning),
-								allowMCP:   true,
-								instanceID: ids.New(ids.Instance),
-								tenantID:   ids.New(ids.Tenant),
-								userID:     ids.New(ids.User),
-								sessionID:  ids.New(ids.Session),
-								apiTokenID: "tok_1",
-								apiToken:   APITokenPrefix + "valid-token",
-								now:        now,
-								rttDelay:   rtt.delay,
-							}
-							ms := newMCPPolicyMockStore(st)
-							verifier := staticTokenVerifier{userID: st.userID, sessionID: st.sessionID, expiresAt: now.Add(time.Hour)}
-							access := NewInstanceAccessService(ms, verifier, fixedClock(now), nil)
-							mcpSvc := NewMCPEndpointService(ms, nil, nil)
-
-							var authz gateway.Authorizer = gatewayAppAuthorizerAdapter{s: access}
-							mcpAdapter := &gatewayAppMCPAdapter{access: access, policy: mcpSvc, stripPolicyChecked: mode.before}
-							if mode.before {
-								authz = legacyStripAuthorizer{Authorizer: authz}
-							}
-							streams := &errStreamOpener{}
-							proxy := gateway.NewInstanceProxy(gateway.InstanceOptions{
-								EnvDomain:    "env.example",
-								Authorizer:   authz,
-								MCP:          mcpAdapter,
-								Streams:      streams,
-								PublicScheme: "https",
-								Now:          func() time.Time { return now },
-							})
-							url := "https://" + st.instanceID + ".env.example" + sc.path
-
-							b.ResetTimer()
-							for range b.N {
-								req := httptest.NewRequest(http.MethodPost, url, nil)
-								req.Header.Set(gateway.AuthorizationHeader, "Bearer "+sc.auth)
-								rec := httptest.NewRecorder()
-								proxy.ServeHTTP(rec, req)
-							}
-							b.StopTimer()
-							if streams.calls.Load() != int64(b.N) {
-								b.Fatalf("OpenStream calls = %d, want %d", streams.calls.Load(), b.N)
-							}
-							b.ReportMetric(float64(st.txCalls.Load())/float64(b.N), "txs/op")
-							b.ReportMetric(float64(st.policyQueries.Load())/float64(b.N), "policy_queries/op")
-							b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "simulated_rtts/op")
-						})
-					}
-				})
-			}
-		})
-	}
 }

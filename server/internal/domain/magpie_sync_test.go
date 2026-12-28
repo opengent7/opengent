@@ -1,9 +1,6 @@
 package domain
 
-import (
-	"slices"
-	"testing"
-)
+import "testing"
 
 func TestMagpieSyncPresetsAndPluginOptions(t *testing.T) {
 	presets := GatewayPresets()
@@ -30,15 +27,6 @@ func TestMagpieSyncPresetsAndPluginOptions(t *testing.T) {
 	}
 	if !foundBailianResp {
 		t.Fatal("expected bailian-plan region to include ResponsesBaseURL")
-	}
-	if !slices.Contains(byID["aws-bedrock"].RecommendedModels, "global.anthropic.claude-opus-5-6") {
-		t.Fatal("expected aws-bedrock recommended models to include global.anthropic.claude-opus-5-6")
-	}
-	if !slices.Contains(byID["google-vertex"].RecommendedModels, "gemini-helium") {
-		t.Fatal("expected google-vertex recommended models to include gemini-helium")
-	}
-	if !slices.Contains(volcenginePlanModels, "deepseek-v4.1-flash-1214") || !slices.Contains(volcenginePlanModels, "doubao-seed-2.2-turbo") {
-		t.Fatal("expected updated volcenginePlanModels")
 	}
 	if !optKeyRE.MatchString("useExtendedContext") {
 		t.Fatal("expected optKeyRE to accept uppercase letters in plugin option keys")

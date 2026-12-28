@@ -199,7 +199,7 @@ func putSSO(t *testing.T, c *client, token, slug, issuer string, mappings []map[
 }
 
 func TestSSOConfiguration(t *testing.T) {
-	c, _ := ssoClient(t)
+	c := newSSOClient(t, config.Mail{})
 	w := setupWorld(t, c)
 	path := "/tenants/" + w.slugA + "/sso"
 	expect(t, c.do(http.MethodGet, path, nil, bearer(w.adminA)), http.StatusNotFound, "NOT_FOUND")
@@ -393,7 +393,7 @@ func TestSSOFirstLoginWithoutMailExplainsAndStoresNothing(t *testing.T) {
 }
 
 func TestSSOVerificationDoesNotCrossEmail(t *testing.T) {
-	c, _ := ssoClient(t)
+	c := newSSOClient(t, config.Mail{})
 	w := setupWorld(t, c)
 	issuer := "https://login." + w.slugA + ".example.com"
 	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, nil, "member"), http.StatusOK, "")
@@ -497,7 +497,7 @@ func TestSSOVerificationDoesNotCrossEmail(t *testing.T) {
 }
 
 func TestSSOVerificationTransientSessionFailureKeepsTokenRetryable(t *testing.T) {
-	c, _ := ssoClient(t)
+	c := newSSOClient(t, config.Mail{})
 	w := setupWorld(t, c)
 	issuer := "https://login." + w.slugA + ".example.com"
 	expect(t, putSSO(t, c, w.adminA, w.slugA, issuer, nil, "member"), http.StatusOK, "")

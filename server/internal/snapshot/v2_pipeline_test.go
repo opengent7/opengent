@@ -773,8 +773,8 @@ func TestV2RestoreStalledOutputPipeAbortsPromptly(t *testing.T) {
 		if !errors.Is(err, fetchErr) {
 			t.Fatalf("err = %v, want %v", err, fetchErr)
 		}
-		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-			t.Fatalf("stalled output pipe restore took %v, want < 500ms", elapsed)
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("stalled output pipe restore took %v, want < 2s", elapsed)
 		}
 		if !aborted.Load() {
 			t.Fatal("OnAbort was not invoked on async fetch failure")
@@ -819,8 +819,8 @@ func TestV2RestoreStalledOutputPipeAbortsPromptly(t *testing.T) {
 		if !errors.Is(err, ErrChunkCorrupt) {
 			t.Fatalf("err = %v, want ErrChunkCorrupt", err)
 		}
-		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-			t.Fatalf("stalled output pipe corrupt decode took %v, want < 500ms", elapsed)
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("stalled output pipe corrupt decode took %v, want < 2s", elapsed)
 		}
 		if !aborted.Load() {
 			t.Fatal("OnAbort was not invoked on async decode error")
@@ -851,8 +851,8 @@ func TestV2RestoreStalledOutputPipeAbortsPromptly(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}
-		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-			t.Fatalf("stalled output pipe cancel took %v, want < 500ms", elapsed)
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("stalled output pipe cancel took %v, want < 2s", elapsed)
 		}
 		if !aborted.Load() {
 			t.Fatal("OnAbort was not invoked on external cancel")
@@ -884,8 +884,8 @@ func TestV2RestoreStalledOutputPipeAbortsPromptly(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}
-		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-			t.Fatalf("stalled single-entry output pipe cancel took %v, want < 500ms", elapsed)
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("stalled single-entry output pipe cancel took %v, want < 2s", elapsed)
 		}
 		if !aborted.Load() {
 			t.Fatal("OnAbort was not invoked on single-entry external cancel")

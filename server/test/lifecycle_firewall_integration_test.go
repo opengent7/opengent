@@ -33,7 +33,11 @@ func TestLifecyclePausesStartupUntilHostFirewallRecovers(t *testing.T) {
 	r = c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	opID := opOf(r)["id"].(string)
-	time.Sleep(3 * time.Second)
+	eventually(t, "startup reaches paused ensure phase", func() bool {
+		phase, attempts, status := operationProgress(t, w.tenantA, opID)
+		return phase == "ensure" && attempts == 0 && status == "running"
+	})
+	time.Sleep(400 * time.Millisecond)
 	if got := f.count(f.ensures, id); got != baseline {
 		t.Fatalf("unhealthy node received Ensure %d times, baseline %d", got, baseline)
 	}
@@ -49,7 +53,7 @@ func TestLifecyclePausesStartupUntilHostFirewallRecovers(t *testing.T) {
 		t.Fatalf("superseded startup operation status = %q, want succeeded", status)
 	}
 	setNodeFirewallHealthy(t, nodeID, true)
-	time.Sleep(2 * time.Second)
+	time.Sleep(400 * time.Millisecond)
 	if got := f.count(f.ensures, id); got != baseline {
 		t.Fatalf("desired stopped instance restarted after firewall recovery: ensures %d, want %d", got, baseline)
 	}
@@ -74,7 +78,7 @@ func TestLifecyclePausesStartupUntilHostFirewallRecovers(t *testing.T) {
 		phase, attempts, status = operationProgress(t, w.tenantA, opID)
 		return phase == "ensure" && attempts == 0 && status == "running"
 	})
-	time.Sleep(2 * time.Second)
+	time.Sleep(400 * time.Millisecond)
 	if got := f.count(f.ensures, id); got != baseline {
 		t.Fatalf("restart bypassed unhealthy firewall with %d Ensure calls, want %d", got, baseline)
 	}

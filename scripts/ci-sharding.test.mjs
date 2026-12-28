@@ -1002,15 +1002,17 @@ exit 99
   }
 });
 
-test("go-test-shard.sh shards internal/lifecycle deterministically, isolates per-phase DBs with unique prefixes and scoped cleanup, unsets DB for pubsub/storetest, and propagates dedicated and parallel phase failures", async () => {
+test("go-test-shard.sh shards internal/lifecycle and internal/store deterministically, isolates per-phase DBs with unique prefixes and scoped cleanup, unsets DB for pubsub/storetest, and propagates dedicated and parallel phase failures", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-ci-lifecycle-parallel-"));
   try {
     const testDir = join(work, "pkg-test");
     const svcDir = join(work, "pkg-svc");
     const lcDir = join(work, "pkg-lc");
+    const stDir = join(work, "pkg-st");
     mkdirSync(testDir, { recursive: true });
     mkdirSync(svcDir, { recursive: true });
     mkdirSync(lcDir, { recursive: true });
+    mkdirSync(stDir, { recursive: true });
 
     writeFileSync(
       join(testDir, "t_test.go"),
@@ -1023,6 +1025,10 @@ test("go-test-shard.sh shards internal/lifecycle deterministically, isolates per
     writeFileSync(
       join(lcDir, "l_test.go"),
       'package lifecycle\nimport "testing"\nfunc TestCustomImageDispatchEvidence(t *testing.T) {}\nfunc TestNodeRecoveryDataGeneration(t *testing.T) {}\nfunc TestLifecycleUnit(t *testing.T) {}\n',
+    );
+    writeFileSync(
+      join(stDir, "st_test.go"),
+      'package store\nimport "testing"\nfunc TestMigrationsRoundTrip(t *testing.T) {}\nfunc TestStoreUnit(t *testing.T) {}\n',
     );
 
     // S1: verify advisory-locked idempotent cluster-wide opengent_app role initialization before parallel phases
@@ -1066,6 +1072,7 @@ if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ]; then
   printf 'github.com/opengent7/opengent/server/test\\t%s\\tt_test.go\\t\\n' ${JSON.stringify(testDir)}
   printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\ts_test.go\\t\\n' ${JSON.stringify(svcDir)}
   printf 'github.com/opengent7/opengent/server/internal/lifecycle\\t%s\\tl_test.go\\t\\n' ${JSON.stringify(lcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/store\\t%s\\tst_test.go\\t\\n' ${JSON.stringify(stDir)}
   printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
   printf 'github.com/opengent7/opengent/server/internal/eval\\t/tmp/eval\\t\\t\\n'
   printf 'github.com/opengent7/opengent/server/internal/http/handler\\t/tmp/handler\\t\\t\\n'
@@ -1085,10 +1092,10 @@ exit 99
       );
     };
 
-    // 1) Dry-run determinism & 100% lifecycle partitioning without drops or duplicates
+    // 1) Dry-run determinism & 100% lifecycle/store partitioning without drops or duplicates
     const okGo = makeShardGo("fake-go-ok");
     const runDryPartition = async () => {
-      const seen = { pkg: [], svc: [], lc: [], tst: [], sdk: 0 };
+      const seen = { pkg: [], svc: [], lc: [], st: [], tst: [], sdk: 0 };
       for (let i = 0; i < 3; i++) {
         const res = await spawnAsync("bash", [testShardScript, "3", String(i)], {
           cwd: repoRoot,
@@ -1100,6 +1107,7 @@ exit 99
           if (line.startsWith("PKG ")) seen.pkg.push(line.slice(4));
           else if (line.startsWith("SVC ")) seen.svc.push(line.slice(4));
           else if (line.startsWith("LC ")) seen.lc.push(line.slice(3));
+          else if (line.startsWith("ST ")) seen.st.push(line.slice(3));
           else if (line.startsWith("TST ")) seen.tst.push(line.slice(4));
           else if (line === "SDK sdk/go") seen.sdk++;
         }
@@ -1114,6 +1122,7 @@ exit 99
       "TestLifecycleUnit",
       "TestNodeRecoveryDataGeneration",
     ]);
+    assert.deepEqual(firstPass.st.sort(), ["TestMigrationsRoundTrip", "TestStoreUnit"]);
     assert.deepEqual(firstPass.pkg.sort(), [
       "github.com/opengent7/opengent/server/internal/domain",
       "github.com/opengent7/opengent/server/internal/eval",
@@ -1166,6 +1175,8 @@ exit 99
     const expectedDbsA = [
       `${prefixA}_pkgs`,
       `${prefixA}_svc`,
+      `${prefixA}_lc`,
+      `${prefixA}_store`,
       `${prefixA}_test`,
       `${prefixA}_pkg_handler`,
       `${prefixA}_pkg_eval`,
@@ -1203,24 +1214,32 @@ exit 99
       `service phase must receive ${prefixA}_svc URL: ${runA.envLines.join("\n")}`,
     );
     assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_lc?sslmode=disable`) && l.includes("./internal/lifecycle")),
+      `lifecycle phase must receive ${prefixA}_lc URL: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_store?sslmode=disable`) && l.includes("./internal/store")),
+      `store phase must receive ${prefixA}_store URL: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
       runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_test?sslmode=disable`) && l.includes("./test")),
       `server/test phase must receive ${prefixA}_test URL: ${runA.envLines.join("\n")}`,
     );
 
     // 3) B1 failure-injection matrix: failures in first, middle, final, and multiple dedicated packages must NEVER be swallowed
-    //    Note: LPT sorts handler (32) -> eval (22) -> replay (22) alphabetically on ties.
+    //    Note: LPT sorts replay (22) -> eval (15) -> handler (8) by weight descending.
     const dedicatedFailureCases = [
-      { label: "first dedicated pkg (handler)", rules: [["/internal/http/handler", 11]], wantCode: 11 },
+      { label: "first dedicated pkg (replay)", rules: [["/internal/modelgateway/replay", 14]], wantCode: 14 },
       { label: "middle dedicated pkg (eval)", rules: [["/internal/eval", 12]], wantCode: 12 },
-      { label: "final dedicated pkg (replay)", rules: [["/internal/modelgateway/replay", 14]], wantCode: 14 },
+      { label: "final dedicated pkg (handler)", rules: [["/internal/http/handler", 11]], wantCode: 11 },
       {
         label: "multiple simultaneous dedicated pkg failures",
         rules: [
-          ["/internal/http/handler", 11],
-          ["/internal/eval", 12],
           ["/internal/modelgateway/replay", 14],
+          ["/internal/eval", 12],
+          ["/internal/http/handler", 11],
         ],
-        wantCode: 11,
+        wantCode: 14,
       },
     ];
     for (const tc of dedicatedFailureCases) {
@@ -1238,11 +1257,16 @@ exit 99
       assert.deepEqual([...runFail.droppedTokens].sort(), [...runFail.createdTokens].sort());
     }
 
-    // 4) Parallel failure propagation: failing lifecycle phase (exit 13) must fail shard with exact exit 13
+    // 4) Parallel failure propagation: failing lifecycle (exit 13) and store (exit 15) phases must fail shard with exact exit code
     const failLcGo = makeShardGo("fake-go-lc-13", [["./internal/lifecycle", 13]]);
     const runFailLc = await runWithSharedDB(failLcGo);
     assert.equal(runFailLc.res.status, 13, `must propagate failing lifecycle phase exit code 13, got ${runFailLc.res.status}: ${runFailLc.res.stderr}`);
     assert.ok(runFailLc.res.stdout.includes("TestForcedFailure_13"), "failing phase output must be preserved");
+
+    const failStGo = makeShardGo("fake-go-st-15", [["./internal/store", 15]]);
+    const runFailSt = await runWithSharedDB(failStGo);
+    assert.equal(runFailSt.res.status, 15, `must propagate failing store phase exit code 15, got ${runFailSt.res.status}: ${runFailSt.res.stderr}`);
+    assert.ok(runFailSt.res.stdout.includes("TestForcedFailure_15"), "failing store phase output must be preserved");
 
     // 5) R2-B1: CREATE DATABASE failure scoping — only DBs whose CREATE succeeded may be dropped on EXIT
     const makeFailingCreateDB = (name, failOnCallIndex) => {

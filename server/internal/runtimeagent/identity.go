@@ -45,8 +45,9 @@ type IdentityConfig struct {
 	WaitForTokenFile bool
 	Logger           *slog.Logger
 
-	enrollFn      func(ctx context.Context, addr, serverName, caFingerprint, token string, node *tunnelv1.NodeInfo, opts ...grpc.DialOption) (*tunnel.Enrollment, error)
-	tokenPollWait time.Duration
+	enrollFn       func(ctx context.Context, addr, serverName, caFingerprint, token string, node *tunnelv1.NodeInfo, opts ...grpc.DialOption) (*tunnel.Enrollment, error)
+	tokenPollWait  time.Duration
+	onWatcherClose func()
 }
 
 const (
@@ -283,7 +284,12 @@ func LoadOrEnrollIdentity(ctx context.Context, cfg IdentityConfig) (*Identity, e
 	var watcher *tokenDirWatcher
 	if waitForFile {
 		watcher = newTokenDirWatcher(cfg.Dir)
-		defer watcher.Close()
+		defer func() {
+			watcher.Close()
+			if cfg.onWatcherClose != nil {
+				cfg.onWatcherClose()
+			}
+		}()
 	}
 	retryDelay := enrollRetryInitial
 	for {

@@ -30,6 +30,7 @@ func TestTemplateIdentityRejectedBeforeLookup(t *testing.T) {
 }
 
 func TestTemplateIdentitySweep(t *testing.T) {
+	t.Parallel()
 	identity := sandbox.ErrTemplateIdentity
 	for _, tc := range []struct {
 		name, stored, alias string
@@ -59,6 +60,7 @@ func TestTemplateIdentitySweep(t *testing.T) {
 		{"retry same", "a", "a", false, "a", "[]", nil, 2, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var deletes, pages atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
@@ -115,6 +117,7 @@ func (h *templateHistory) RecordSandboxTemplate(_ context.Context, _ sandbox.Tar
 }
 
 func TestTemplateIdentityBuild(t *testing.T) {
+	t.Parallel()
 	for _, driver := range []string{"e2b", "cubesandbox", "space"} {
 		for _, tc := range []struct {
 			name, existing, created, status string
@@ -137,6 +140,7 @@ func TestTemplateIdentityBuild(t *testing.T) {
 				continue
 			}
 			t.Run(driver+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				var reads atomic.Int32
 				var published atomic.Bool
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -220,8 +224,10 @@ func (r failedTemplateWrite) RecordSandboxTemplate(_ context.Context, _ sandbox.
 }
 
 func TestTemplateBuildRegistrationFailure(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"building", "ready"} {
 		t.Run(status, func(t *testing.T) {
+			t.Parallel()
 			var polls atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodGet, r.Method)
@@ -252,8 +258,10 @@ func TestTemplateBuildRegistrationFailure(t *testing.T) {
 }
 
 func TestStartBuildUnconfirmed(t *testing.T) {
+	t.Parallel()
 	for _, code := range []int{400, 401, 403, 404, 408, 409, 422, 429, 500, 502, 503, 504} {
 		t.Run(http.StatusText(code), func(t *testing.T) {
+			t.Parallel()
 			const password = "template-registry-test-password"
 			remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodPost, r.Method)
@@ -284,9 +292,11 @@ func TestStartBuildUnconfirmed(t *testing.T) {
 }
 
 func TestTemplatePublicationBeforeEnsure(t *testing.T) {
+	t.Parallel()
 	for _, driver := range []string{"e2b", "space", "cubesandbox"} {
 		for _, alias := range []string{"", "replacement", "new"} {
 			t.Run(driver+"/"+alias, func(t *testing.T) {
+				t.Parallel()
 				var creates atomic.Int32
 				var ready atomic.Bool
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -341,6 +351,7 @@ func TestTemplatePublicationBeforeEnsure(t *testing.T) {
 }
 
 func TestSpaceLegacyTemplateCleanup(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, build, after string
 		missing, refused   bool
@@ -353,6 +364,7 @@ func TestSpaceLegacyTemplateCleanup(t *testing.T) {
 		{name: "invalid job", build: ".."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var deletes atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.Method + " " + r.URL.Path {
@@ -398,6 +410,7 @@ func TestSpaceLegacyTemplateCleanup(t *testing.T) {
 }
 
 func TestTemplateSweepHiddenAlias(t *testing.T) {
+	t.Parallel()
 	for _, driver := range []string{"e2b", "cubesandbox", "space"} {
 		for _, tc := range []struct {
 			name     string
@@ -417,6 +430,7 @@ func TestTemplateSweepHiddenAlias(t *testing.T) {
 			{"delete no content but present", 204, 200},
 		} {
 			t.Run(driver+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
 				var deletes, lookups atomic.Int32
 				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					switch r.Method + " " + r.URL.Path {
@@ -465,10 +479,12 @@ func TestTemplateSweepHiddenAlias(t *testing.T) {
 }
 
 func TestSpaceSweepBuildAndAlias(t *testing.T) {
+	t.Parallel()
 	for _, deletion := range []int{202, 204, 404} {
 		for _, build := range []int{200, 404, 503} {
 			for _, alias := range []string{"original", "replacement", "missing", "unavailable"} {
 				t.Run(fmt.Sprintf("delete%d/build%d/%s", deletion, build, alias), func(t *testing.T) {
+					t.Parallel()
 					var deletes, checks atomic.Int32
 					srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 						switch r.Method + " " + r.URL.Path {
@@ -527,6 +543,7 @@ func (*retryRegistry) ClaimSandboxTemplateBuild(context.Context, sandbox.Target,
 }
 
 func TestTemplateRetryIdentity(t *testing.T) {
+	t.Parallel()
 	for _, driver := range []string{"e2b", "cubesandbox"} {
 		for _, visible := range []bool{false, true} {
 			for _, old := range []string{
@@ -536,6 +553,7 @@ func TestTemplateRetryIdentity(t *testing.T) {
 			} {
 				for _, next := range []string{"same", "different", "replay"} {
 					t.Run(fmt.Sprintf("%s/visible=%t/%s/%s", driver, visible, old, next), func(t *testing.T) {
+						t.Parallel()
 						testTemplateRetryIdentity(t, driver, visible, old, next)
 					})
 				}
@@ -665,12 +683,14 @@ func testTemplateRetryIdentity(t *testing.T, driver string, visible bool, old, n
 }
 
 func TestE2BBuildOrderBeforeEnsure(t *testing.T) {
+	t.Parallel()
 	for _, prior := range []string{"ready", "building", "failed"} {
 		for _, status := range []string{"ready", "waiting", "building", "failed"} {
 			for _, visible := range []bool{true, false} {
 				for _, reverse := range []bool{true, false} {
 					for _, order := range []string{"equal", "partial", "missing", "foreign", "duplicate", "older", "newer"} {
 						t.Run(fmt.Sprintf("%s/%s/visible=%t/reverse=%t/%s", prior, status, visible, reverse, order), func(t *testing.T) {
+							t.Parallel()
 							testE2BBuildOrder(t, prior, status, order, visible, reverse)
 						})
 					}

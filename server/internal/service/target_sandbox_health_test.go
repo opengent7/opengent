@@ -3,7 +3,6 @@ package service
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -350,10 +348,6 @@ func (s *fakeSandboxHealthStore) addRTT(readOnly bool, n int64) {
 	if s.rttDelay > 0 {
 		time.Sleep(time.Duration(n) * s.rttDelay)
 	}
-}
-
-func (s *fakeSandboxHealthStore) totalRTTs() int64 {
-	return s.readRTTs.Load() + s.writeRTTs.Load()
 }
 
 func (s *fakeSandboxHealthStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -1023,240 +1017,5 @@ func TestProbeSandboxHealthStandaloneUsesReadBatch(t *testing.T) {
 	}
 	if len(e2bDrv.checkedSnapshot()) != 0 {
 		t.Fatalf("invalid settings must block standalone ProbeSandboxHealth, got %v", e2bDrv.checkedSnapshot())
-	}
-}
-
-func runLegacySandboxHealthSweep(ctx context.Context, st Store, targets *TargetService) error {
-	var discovered []sandboxHealthTarget
-	if err := st.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-		activeTenants, byTenant, err := discoverActiveTenantSandboxTargets(ctx, q, "sandbox health sweep", func(row sqlc.ListPlatformTargetHealthRowsRow) bool {
-			return row.SandboxKeyLast4 != ""
-		})
-		if err != nil {
-			return err
-		}
-		for _, tenantID := range activeTenants {
-			for _, targetID := range byTenant[tenantID] {
-				discovered = append(discovered, sandboxHealthTarget{tenantID: tenantID, targetID: targetID})
-			}
-		}
-		return nil
-	}); err != nil {
-		return err
-	}
-	var g errgroup.Group
-	g.SetLimit(defaultSandboxHealthConcurrency)
-	for _, ref := range discovered {
-		g.Go(func() error {
-			var (
-				offering domain.SandboxDriverSettings
-				cfg      sqlc.TargetSandboxConfig
-				key      []byte
-				origEnc  []byte
-				skip     bool
-			)
-			if err := st.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-				raw, err := q.GetSandboxDriverSettings(ctx)
-				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-					return err
-				}
-				if err == nil {
-					offering = domain.StoredSandboxDriverSettings(raw)
-				}
-				return nil
-			}); err != nil {
-				return nil
-			}
-			if err := st.WithScope(ctx, store.Scope{TenantID: ref.tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
-				got, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{
-					TenantID: ref.tenantID, TargetID: ref.targetID,
-				})
-				if errors.Is(err, pgx.ErrNoRows) {
-					skip = true
-					return nil
-				}
-				if err != nil {
-					return err
-				}
-				if len(got.CredentialEnc) == 0 || !offering.Offered(got.Driver) {
-					skip = true
-					return nil
-				}
-				if _, ok := targets.sandboxDriver(got.Driver); !ok {
-					skip = true
-					return nil
-				}
-				if err := targets.validateStoredSandboxOptions(got); err != nil {
-					return err
-				}
-				decrypted, err := targets.box.Open(got.CredentialEnc, sandboxCredentialPurpose(ref.tenantID, ref.targetID))
-				if err != nil {
-					return err
-				}
-				cfg = got
-				key = decrypted
-				origEnc = bytes.Clone(got.CredentialEnc)
-				return nil
-			}); err != nil || skip {
-				return nil
-			}
-			defer clear(key)
-			raw, err := targets.runSandboxProbe(ctx, ref.tenantID, cfg, string(key))
-			clear(key)
-			if err != nil {
-				return nil
-			}
-			res := targets.effectiveCheck(cfg, raw)
-			checkBytes, err := json.Marshal(raw)
-			if err != nil {
-				return nil
-			}
-			_ = st.WithScope(ctx, store.Scope{TenantID: ref.tenantID}, func(q *sqlc.Queries) error {
-				_, qerr := q.SetTargetSandboxCheckIfCredentialMatches(ctx, sqlc.SetTargetSandboxCheckIfCredentialMatchesParams{
-					TenantID: ref.tenantID, TargetID: ref.targetID, CheckResult: checkBytes,
-					CheckedAt: ts(res.CheckedAt), Healthy: res.OK(), CredentialEnc: origEnc,
-					Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint,
-					SandboxUrl: cfg.SandboxUrl, PlatformEntry: cfg.PlatformEntry,
-					Options: cfg.Options, Settings: cfg.Settings, ConfigurationRevision: cfg.ConfigurationRevision,
-				})
-				return qerr
-			})
-			return nil
-		})
-	}
-	_ = g.Wait()
-	return nil
-}
-
-func makeSandboxHealthBenchFixture(b *testing.B, totalTargets, hiddenTargets int) (*fakeSandboxHealthDB, *secret.Box) {
-	b.Helper()
-	box, seal := newHealthTestBox(b)
-	db := &fakeSandboxHealthDB{
-		driverSettings: []byte(`{"hidden_drivers":["vercel"]}`),
-		tenants:        make(map[string]sqlc.Tenant, totalTargets),
-		configs:        make(map[string]sqlc.TargetSandboxConfig, totalTargets),
-		skipHistory:    true,
-	}
-	for i := range totalTargets {
-		tid := fmt.Sprintf("tnt_%03d", i)
-		tgid := fmt.Sprintf("tgt_%03d", i)
-		driver := domain.SandboxDriverE2B
-		hosting := domain.SandboxSelfHosted
-		endpoint := "https://e2b.example"
-		if i < hiddenTargets {
-			driver = domain.SandboxDriverVercel
-			hosting = domain.SandboxSaaS
-			endpoint = "https://api.vercel.com"
-		}
-		db.tenants[tid] = sqlc.Tenant{ID: tid, Status: domain.TenantActive}
-		db.healthRows = append(db.healthRows, sqlc.ListPlatformTargetHealthRowsRow{
-			ID: tgid, TenantID: tid, Type: "sandbox", HasSandboxCfg: true, SandboxKeyLast4: "1111", SandboxHealthy: true, SandboxDriver: driver,
-		})
-		db.configs[tid+"/"+tgid] = sqlc.TargetSandboxConfig{
-			TargetID: tgid, TenantID: tid, Driver: driver, Hosting: hosting,
-			Endpoint: endpoint, CredentialEnc: seal(tid, tgid, "sk-1111"), KeyLast4: "1111", Healthy: true,
-		}
-	}
-	return db, box
-}
-
-func BenchmarkSandboxHealthSweep(b *testing.B) {
-	now := time.Unix(1_800_000_000, 0).UTC()
-	discardLogger := slog.New(slog.NewTextHandler(io.Discard, nil))
-
-	for _, scenario := range []struct {
-		name          string
-		totalTargets  int
-		hiddenTargets int
-	}{
-		{name: "50Targets_AllOffered", totalTargets: 50, hiddenTargets: 0},
-		{name: "50Targets_HalfHidden", totalTargets: 50, hiddenTargets: 25},
-	} {
-		b.Run(scenario.name, func(b *testing.B) {
-			for _, rtt := range []struct {
-				name  string
-				delay time.Duration
-			}{
-				{name: "0msRTT", delay: 0},
-				{name: "1msRTT", delay: time.Millisecond},
-			} {
-				b.Run(rtt.name, func(b *testing.B) {
-					b.Run("Before_Legacy_6TPreProbeRTTs", func(b *testing.B) {
-						db, box := makeSandboxHealthBenchFixture(b, scenario.totalTargets, scenario.hiddenTargets)
-						st := &fakeSandboxHealthStore{db: db, rttDelay: rtt.delay, skipHistory: true}
-						e2bDrv := &healthStubDriver{skipHistory: true}
-						vercelDrv := &healthStubDriver{skipHistory: true}
-						targets := NewTargetService(st, nil, fixedClock(now), InstallInfo{}, nil)
-						targets.SetK8sCredentials(box)
-						targets.SetSandboxDrivers(map[string]SandboxDriver{
-							domain.SandboxDriverE2B:    e2bDrv,
-							domain.SandboxDriverVercel: vercelDrv,
-						})
-						ctx := context.Background()
-
-						b.ResetTimer()
-						for range b.N {
-							if err := runLegacySandboxHealthSweep(ctx, st, targets); err != nil {
-								b.Fatal(err)
-							}
-						}
-						b.StopTimer()
-						wantProbes := int64(b.N * (scenario.totalTargets - scenario.hiddenTargets))
-						if got := e2bDrv.calls.Load(); got != wantProbes {
-							b.Fatalf("legacy e2b probes = %d, want %d", got, wantProbes)
-						}
-						if got := vercelDrv.calls.Load(); got != 0 {
-							b.Fatalf("legacy hidden vercel probes = %d, want 0", got)
-						}
-						if got := db.setCheckCalls.Load(); got != wantProbes {
-							b.Fatalf("legacy CAS writes = %d, want %d", got, wantProbes)
-						}
-						b.ReportMetric(float64(st.readRTTs.Load())/float64(b.N), "pre_probe_rtts/op")
-						b.ReportMetric(float64(st.totalRTTs())/float64(b.N), "total_rtts/op")
-						b.ReportMetric(float64(db.getDriverSettingsCalls.Load())/float64(b.N), "driver_settings_queries/op")
-						b.ReportMetric(float64(db.getConfigCalls.Load())/float64(b.N), "config_queries/op")
-					})
-
-					b.Run("After_ReadBatch_1TPreProbeRTTs", func(b *testing.B) {
-						db, box := makeSandboxHealthBenchFixture(b, scenario.totalTargets, scenario.hiddenTargets)
-						st := &fakeSandboxHealthBatchStore{
-							fakeSandboxHealthStore: fakeSandboxHealthStore{db: db, rttDelay: rtt.delay, skipHistory: true},
-						}
-						e2bDrv := &healthStubDriver{skipHistory: true}
-						vercelDrv := &healthStubDriver{skipHistory: true}
-						targets := NewTargetService(st, nil, fixedClock(now), InstallInfo{}, nil)
-						targets.SetK8sCredentials(box)
-						targets.SetSandboxDrivers(map[string]SandboxDriver{
-							domain.SandboxDriverE2B:    e2bDrv,
-							domain.SandboxDriverVercel: vercelDrv,
-						})
-						sweeper := NewSandboxTargetHealthSweeper(st, targets, discardLogger)
-						ctx := context.Background()
-
-						b.ResetTimer()
-						for range b.N {
-							if err := sweeper.SweepOnce(ctx); err != nil {
-								b.Fatal(err)
-							}
-						}
-						b.StopTimer()
-						wantProbes := int64(b.N * (scenario.totalTargets - scenario.hiddenTargets))
-						if got := e2bDrv.calls.Load(); got != wantProbes {
-							b.Fatalf("after e2b probes = %d, want %d", got, wantProbes)
-						}
-						if got := vercelDrv.calls.Load(); got != 0 {
-							b.Fatalf("after hidden vercel probes = %d, want 0", got)
-						}
-						if got := db.setCheckCalls.Load(); got != wantProbes {
-							b.Fatalf("after CAS writes = %d, want %d", got, wantProbes)
-						}
-						b.ReportMetric(float64(st.readRTTs.Load())/float64(b.N), "pre_probe_rtts/op")
-						b.ReportMetric(float64(st.totalRTTs())/float64(b.N), "total_rtts/op")
-						b.ReportMetric(float64(db.getDriverSettingsCalls.Load())/float64(b.N), "driver_settings_queries/op")
-						b.ReportMetric(float64(db.getConfigCalls.Load())/float64(b.N), "config_queries/op")
-					})
-				})
-			}
-		})
 	}
 }

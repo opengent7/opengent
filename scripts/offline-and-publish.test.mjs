@@ -1410,57 +1410,59 @@ test("Makefile runtime-image recipe avoids Bash 3.2 $(case ... in pat) hazard an
   assert.equal(syntaxRes.status, 0, `/bin/bash -n rejected runtime-image recipe:\n${syntaxRes.stderr}`);
 });
 
-test("stream-images-ssh.sh enforces remote arch vs --platform, RootFS.Layers parity, credential redaction, and multi-platform guards", async () => {
+function createStreamSshFixture({ localAmd64Present = "0" } = {}) {
   const work = mkdtempSync(join(tmpdir(), "og-stream-ssh-"));
-  try {
-    const binDir = join(work, "bin");
-    const stateDir = join(work, "state");
-    mkdirSync(binDir, { recursive: true });
-    mkdirSync(stateDir, { recursive: true });
+  const binDir = join(work, "bin");
+  const stateDir = join(work, "state");
+  const remoteMockBin = join(work, "remote-mock-bin");
+  mkdirSync(binDir, { recursive: true });
+  mkdirSync(stateDir, { recursive: true });
+  mkdirSync(remoteMockBin, { recursive: true });
 
-    const layerA = `sha256:${"a".repeat(64)}`;
-    const layerB = `sha256:${"b".repeat(64)}`;
-    const staleLayer = `sha256:${"9".repeat(64)}`;
+  const layerA = `sha256:${"a".repeat(64)}`;
+  const layerB = `sha256:${"b".repeat(64)}`;
+  const staleLayer = `sha256:${"9".repeat(64)}`;
 
-    writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
-    writeFileSync(join(stateDir, "save_supports_platform"), "1\n");
-    writeFileSync(join(stateDir, "daemon_api_version"), "1.51\n");
-    writeFileSync(join(stateDir, "local_version_rc"), "0\n");
-    writeFileSync(join(stateDir, "local_version_raw_override"), "0\n");
-    writeFileSync(join(stateDir, "local_version_raw_msg"), "\n");
-    writeFileSync(join(stateDir, "local_driver_info"), 'overlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n');
-    writeFileSync(join(stateDir, "local_info_rc"), "0\n");
-    writeFileSync(join(stateDir, "local_inspect_force_err"), "0\n");
-    writeFileSync(join(stateDir, "local_inspect_err_msg"), "Error response from daemon: unexpected inspect error (permission/template)\n");
-    writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "0\n");
-    writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), "\n");
-    writeFileSync(join(stateDir, "local_pull_rc"), "0\n");
-    writeFileSync(join(stateDir, "local_pull_out_msg"), "\n");
-    writeFileSync(join(stateDir, "local_pull_err_msg"), "\n");
-    writeFileSync(join(stateDir, "local_save_rc"), "0\n");
-    writeFileSync(join(stateDir, "local_save_err_msg"), "\n");
-    writeFileSync(join(stateDir, "local_amd64_present"), "0\n");
-    writeFileSync(join(stateDir, "local_amd64_layers"), `${layerA},${layerB}\n`);
-    writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
-    writeFileSync(join(stateDir, "local_default_layers"), `${staleLayer}\n`);
-    writeFileSync(join(stateDir, "local_mediatype"), "application/vnd.oci.image.index.v1+json\n");
-    writeFileSync(join(stateDir, "remote_arch"), "x86_64\n");
-    writeFileSync(join(stateDir, "remote_info_rc"), "0\n");
-    writeFileSync(join(stateDir, "remote_info_err_msg"), "ssh: permission denied or docker daemon unreachable\n");
-    writeFileSync(join(stateDir, "remote_load_rc"), "0\n");
-    writeFileSync(join(stateDir, "remote_load_stdout"), "Loaded image: opengent/gateway:v0.1.16\n");
-    writeFileSync(join(stateDir, "remote_load_stderr"), "\n");
-    writeFileSync(join(stateDir, "remote_inspect_rc"), "0\n");
-    writeFileSync(join(stateDir, "remote_inspect_err_msg"), "\n");
-    writeFileSync(join(stateDir, "remote_inspect_raw_override"), "0\n");
-    writeFileSync(join(stateDir, "remote_inspect_raw_msg"), "\n");
-    writeFileSync(join(stateDir, "remote_loaded_arch"), "amd64\n");
-    writeFileSync(join(stateDir, "remote_loaded_layers"), `${layerA},${layerB}\n`);
-    writeFileSync(join(stateDir, "interrupt_stage"), "none\n");
-    writeFileSync(join(stateDir, "interrupt_marker"), "\n");
-    writeFileSync(join(stateDir, "exec_real_remote_load"), "0\n");
-    const remoteMockBin = join(work, "remote-mock-bin");
-    mkdirSync(remoteMockBin, { recursive: true });
+  writeFileSync(join(stateDir, "inspect_supports_platform"), "1\n");
+  writeFileSync(join(stateDir, "save_supports_platform"), "1\n");
+  writeFileSync(join(stateDir, "daemon_api_version"), "1.51\n");
+  writeFileSync(join(stateDir, "local_version_rc"), "0\n");
+  writeFileSync(join(stateDir, "local_version_raw_override"), "0\n");
+  writeFileSync(join(stateDir, "local_version_raw_msg"), "\n");
+  writeFileSync(join(stateDir, "local_driver_info"), 'overlayfs|[["driver-type","io.containerd.snapshotter.v1"]]\n');
+  writeFileSync(join(stateDir, "local_info_rc"), "0\n");
+  writeFileSync(join(stateDir, "local_inspect_force_err"), "0\n");
+  writeFileSync(join(stateDir, "local_inspect_err_msg"), "Error response from daemon: unexpected inspect error (permission/template)\n");
+  writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "0\n");
+  writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), "\n");
+  writeFileSync(join(stateDir, "local_pull_rc"), "0\n");
+  writeFileSync(join(stateDir, "local_pull_out_msg"), "\n");
+  writeFileSync(join(stateDir, "local_pull_err_msg"), "\n");
+  writeFileSync(join(stateDir, "local_save_rc"), "0\n");
+  writeFileSync(join(stateDir, "local_save_err_msg"), "\n");
+  writeFileSync(join(stateDir, "local_amd64_present"), `${localAmd64Present}\n`);
+  writeFileSync(join(stateDir, "local_amd64_layers"), `${layerA},${layerB}\n`);
+  writeFileSync(join(stateDir, "local_default_arch"), "arm64\n");
+  writeFileSync(join(stateDir, "local_default_layers"), `${staleLayer}\n`);
+  writeFileSync(join(stateDir, "local_mediatype"), "application/vnd.oci.image.index.v1+json\n");
+  writeFileSync(join(stateDir, "remote_arch"), "x86_64\n");
+  writeFileSync(join(stateDir, "remote_info_rc"), "0\n");
+  writeFileSync(join(stateDir, "remote_info_err_msg"), "ssh: permission denied or docker daemon unreachable\n");
+  writeFileSync(join(stateDir, "remote_load_rc"), "0\n");
+  writeFileSync(join(stateDir, "remote_load_stdout"), "Loaded image: opengent/gateway:v0.1.16\n");
+  writeFileSync(join(stateDir, "remote_load_stderr"), "\n");
+  writeFileSync(join(stateDir, "remote_inspect_rc"), "0\n");
+  writeFileSync(join(stateDir, "remote_inspect_err_msg"), "\n");
+  writeFileSync(join(stateDir, "remote_inspect_raw_override"), "0\n");
+  writeFileSync(join(stateDir, "remote_inspect_raw_msg"), "\n");
+  writeFileSync(join(stateDir, "remote_loaded_arch"), "amd64\n");
+  writeFileSync(join(stateDir, "remote_loaded_layers"), `${layerA},${layerB}\n`);
+  writeFileSync(join(stateDir, "interrupt_stage"), "none\n");
+  writeFileSync(join(stateDir, "interrupt_marker"), "\n");
+  writeFileSync(join(stateDir, "exec_real_remote_load"), "0\n");
+  writeFileSync(join(stateDir, "log.txt"), "");
+  writeFileSync(join(stateDir, "ssh_argv.txt"), "");
+  writeFileSync(join(stateDir, "save_env.txt"), "");
 
     writeFileSync(
       join(binDir, "docker"),
@@ -1662,8 +1664,23 @@ exit 1
       { mode: 0o755 },
     );
 
-    const env = { ...cleanBaseEnv, PATH: `${binDir}:${cleanBaseEnv.PATH || ""}` };
+  const env = { ...cleanBaseEnv, PATH: `${binDir}:${cleanBaseEnv.PATH || ""}` };
+  return {
+    work,
+    binDir,
+    stateDir,
+    remoteMockBin,
+    env,
+    layerA,
+    layerB,
+    staleLayer,
+    cleanup: () => rmSync(work, { recursive: true, force: true }),
+  };
+}
 
+test("stream-images-ssh.sh: input validation, credential redaction, and remote arch probe failures", async () => {
+  const { work, stateDir, env, layerA, cleanup } = createStreamSshFixture();
+  try {
     const probeMarkerInput = "DUMMY_SENTINEL_MARKER_987654";
     const badImg = await spawnAsync(
       "bash",
@@ -1775,7 +1792,14 @@ exit 1
     assert.equal(badRemoteStdout.stdout.includes(stdoutSentinel), false);
     assert.equal(badRemoteStdout.stderr.includes(stdoutSentinel), false);
     writeFileSync(join(stateDir, "remote_arch"), "x86_64\n");
+  } finally {
+    cleanup();
+  }
+});
 
+test("stream-images-ssh.sh: unexpected local inspect errors fail closed without pull or save", async () => {
+  const { stateDir, env, cleanup } = createStreamSshFixture();
+  try {
     // Unexpected local inspect errors — INCLUDING ambiguous 'context ... not found' and unrelated daemon resource errors —
     // must fail closed on qualified path without triggering planned or actual docker pull!
     for (const errMsg of [
@@ -1813,7 +1837,14 @@ exit 1
       assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
     }
     writeFileSync(join(stateDir, "local_inspect_force_err"), "0\n");
+  } finally {
+    cleanup();
+  }
+});
 
+test("stream-images-ssh.sh: malformed exit-0 local inspect output fails closed", async () => {
+  const { stateDir, env, layerA, staleLayer, cleanup } = createStreamSshFixture();
+  try {
     // Malformed, empty, unrecognized-architecture, or invalid-layer inspect responses that STILL exit 0
     // must fail closed without planning or executing docker pull or echoing raw unrecognized stdout!
     const inspectStdoutSentinel = "SYNTHETIC_INSPECT_STDOUT_MARKER_705";
@@ -1854,7 +1885,14 @@ exit 1
     }
     writeFileSync(join(stateDir, "local_inspect_force_ok_raw"), "0\n");
     writeFileSync(join(stateDir, "local_inspect_ok_raw_msg"), "\n");
+  } finally {
+    cleanup();
+  }
+});
 
+test("stream-images-ssh.sh: pull-missing dry-run, pull failure redaction, and SSH BatchMode option ordering", async () => {
+  const { stateDir, env, cleanup } = createStreamSshFixture();
+  try {
     const missingVariant = await spawnAsync(
       "bash",
       ["scripts/stream-images-ssh.sh", "--host", "ops@stream-host.example.invalid", "opengent/gateway:v0.1.16"],
@@ -1936,7 +1974,14 @@ exit 1
     for (const line of overrideSshCalls) {
       assert.match(line, /^ssh \[-o\] \[BatchMode=no\] \[-o\] \[BatchMode=yes\] \[ops@stream-host\.example\.invalid\] \[/);
     }
+  } finally {
+    cleanup();
+  }
+});
 
+test("stream-images-ssh.sh: independent pipeline failures and real remote POSIX sh pipeline", async () => {
+  const { work, stateDir, remoteMockBin, env, cleanup } = createStreamSshFixture({ localAmd64Present: "1" });
+  try {
     // Independent pipeline stage failures:
     // (1) Local docker save failing while remote docker load succeeds must classify as local_docker_save_failed (not SSH) and skip post-load inspect.
     const saveErrSentinel = "SYNTHETIC_LOCAL_SAVE_MARKER_703";
@@ -2053,7 +2098,14 @@ exit 1
     assert.equal(readFileSync(join(stateDir, "ssh_argv.txt"), "utf8").includes("docker image inspect"), false);
     writeFileSync(join(stateDir, "remote_load_rc"), "0\n");
     writeFileSync(join(stateDir, "remote_load_stderr"), "\n");
+  } finally {
+    cleanup();
+  }
+});
 
+test("stream-images-ssh.sh: SIGTERM interruption cleanup across probe, load, and post-load inspect", async () => {
+  const { work, stateDir, env, cleanup } = createStreamSshFixture({ localAmd64Present: "1" });
+  try {
     // SIGTERM interruption during probe, streaming load, and post-load inspect must remove RUN_TMPDIR and all secret-bearing temp files!
     for (const stage of ["probe", "load", "post"]) {
       const isolatedTmp = mkdtempSync(join(work, `isolated-tmp-${stage}-`));
@@ -2089,7 +2141,14 @@ exit 1
     }
     writeFileSync(join(stateDir, "interrupt_stage"), "none\n");
     writeFileSync(join(stateDir, "interrupt_marker"), "\n");
+  } finally {
+    cleanup();
+  }
+});
 
+test("stream-images-ssh.sh: bare repo normalization, post-load inspect guards, and RootFS.Layers verification", async () => {
+  const { stateDir, env, layerA, layerB, staleLayer, cleanup } = createStreamSshFixture({ localAmd64Present: "1" });
+  try {
     // Bare untagged repositories (including registry:port/repo) must normalize to :latest so docker save never exports all tags.
     writeFileSync(join(stateDir, "log.txt"), "");
     const bareRepoOk = await spawnAsync(
@@ -2204,7 +2263,14 @@ exit 1
     );
     assert.equal(mismatchedLayers.status, 1, "mismatched remote RootFS.Layers must fail");
     assert.match(mismatchedLayers.stderr, /RootFS\.Layers mismatch/);
+  } finally {
+    cleanup();
+  }
+});
 
+test("stream-images-ssh.sh: legacy Docker API capability guards and storage backend classification", async () => {
+  const { stateDir, env, layerA, layerB, staleLayer, cleanup } = createStreamSshFixture({ localAmd64Present: "1" });
+  try {
     // Inspect --platform unsupported while save --platform IS supported must STILL reject an OCI index at inspect time,
     // INCLUDING when default arch (arm64) mismatches target arch (amd64) under --pull-missing --dry-run and --pull-missing!
     writeFileSync(join(stateDir, "remote_loaded_layers"), `${layerA},${layerB}\n`);
@@ -2343,7 +2409,17 @@ exit 1
       assert.match(api143BadStore.stderr, /refusing unverifiable unknown-store image/);
       assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save opengent"), false);
     }
+  } finally {
+    cleanup();
+  }
+});
 
+test("stream-images-ssh.sh: API 1.43 unqualified inspect errors, version/info parsing, and descriptor guards", async () => {
+  const { stateDir, env, layerA, layerB, staleLayer, cleanup } = createStreamSshFixture({ localAmd64Present: "1" });
+  try {
+    writeFileSync(join(stateDir, "daemon_api_version"), "1.43\n");
+    writeFileSync(join(stateDir, "local_default_arch"), "amd64\n");
+    writeFileSync(join(stateDir, "local_default_layers"), `${layerA},${layerB}\n`);
     // Unexpected unqualified inspect errors — including 'context ... not found' and unrelated object names — on API 1.43 classic store must fail closed without pulling!
     writeFileSync(join(stateDir, "local_driver_info"), 'overlay2|[["Backing Filesystem","extfs"]]\n');
     for (const unqualErr of [
@@ -2505,7 +2581,14 @@ exit 1
     assert.match(garbageDescriptorLive.stderr, /unrecognized descriptor media type/);
     assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker pull"), false);
     assert.equal(readFileSync(join(stateDir, "log.txt"), "utf8").includes("docker save"), false);
+  } finally {
+    cleanup();
+  }
+});
 
+test("stream-images-ssh.sh: trailing blank records fail closed across all probes", async () => {
+  const { stateDir, env, layerA, layerB, staleLayer, cleanup } = createStreamSshFixture({ localAmd64Present: "1" });
+  try {
     // Trailing blank records (\n\n) must NOT be silently stripped by Bash command substitution across
     // remote arch probe, docker version, docker info, local inspect, missing-image stderr, and post-load inspect!
     writeFileSync(join(stateDir, "daemon_api_version"), "1.51\n");
@@ -2588,7 +2671,7 @@ exit 1
     assert.match(trailingBlankPostInspect.stderr, /malformed multi-line or whitespace-containing inspect output/);
     writeFileSync(join(stateDir, "remote_inspect_raw_override"), "0\n");
   } finally {
-    rmSync(work, { recursive: true, force: true });
+    cleanup();
   }
 });
 });

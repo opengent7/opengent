@@ -6,7 +6,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
@@ -231,10 +230,6 @@ func (s *heartbeatTestStore) WithScope(ctx context.Context, _ store.Scope, fn fu
 func (s *heartbeatTestStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.txs.Add(1)
 	return fn(sqlc.New(s.db), nil)
-}
-
-func (s *heartbeatTestStore) totalRTTs() int64 {
-	return s.rtts.Load() + s.db.rtts.Load()
 }
 
 type heartbeatTestStream struct {
@@ -1157,82 +1152,4 @@ func TestInstanceTunnelHubPreservesNodeAndCustomInstanceHeartbeatDelivery(t *tes
 			t.Fatal("timed out waiting for custom instance Connect shutdown")
 		}
 	})
-}
-
-func instanceMessageHeartbeatBeforeBaseline(ctx context.Context, s *InstanceTunnelService, instanceID string, msg *tunnelv1.AgentMessage) error {
-	if msg.GetHeartbeat() == nil {
-		return nil
-	}
-	if _, err := s.identity(ctx, instanceID); err != nil {
-		if errors.Is(err, errInstanceTunnelClosed) {
-			return fmt.Errorf("%w: %w", tunnel.ErrNodeRemoved, err)
-		}
-		return err
-	}
-	return nil
-}
-
-func BenchmarkInstanceTunnelHeartbeatMessage(b *testing.B) {
-	ctx := context.Background()
-	hbMsg := &tunnelv1.AgentMessage{
-		Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}},
-	}
-	const simRTT = time.Millisecond
-
-	for _, fleetSize := range []int{100, 1000} {
-		b.Run(fmt.Sprintf("Fleet_%d", fleetSize), func(b *testing.B) {
-			instanceIDs := make([]string, fleetSize)
-			instances := make(map[string]*sqlc.GetInstanceTunnelIdentityRow, fleetSize)
-			for i := range fleetSize {
-				id := fmt.Sprintf("ins_bench_%04d", i)
-				instanceIDs[i] = id
-				instances[id] = &sqlc.GetInstanceTunnelIdentityRow{
-					ID:               id,
-					TenantID:         "tnt_bench",
-					State:            string(domain.StateRunning),
-					TunnelCertSerial: "1",
-				}
-			}
-
-			run := func(b *testing.B, optimized bool) {
-				db := &heartbeatTestDB{
-					instances: instances,
-					rttDelay:  simRTT,
-				}
-				st := &heartbeatTestStore{
-					db:       db,
-					rttDelay: simRTT,
-				}
-				svc := NewInstanceTunnelService(
-					st,
-					heartbeatTestClock{now: time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)},
-					InstallInfo{},
-					slog.New(slog.NewTextHandler(io.Discard, nil)),
-				)
-
-				b.ResetTimer()
-				for range b.N {
-					for _, id := range instanceIDs {
-						var err error
-						if optimized {
-							err = svc.InstanceMessage(ctx, id, hbMsg)
-						} else {
-							err = instanceMessageHeartbeatBeforeBaseline(ctx, svc, id, hbMsg)
-						}
-						if err != nil {
-							b.Fatalf("heartbeat failed for %s: %v", id, err)
-						}
-					}
-				}
-				b.StopTimer()
-
-				b.ReportMetric(float64(st.txs.Load())/float64(b.N), "txs/op")
-				b.ReportMetric(float64(st.totalRTTs())/float64(b.N), "rtts/op")
-				b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-			}
-
-			b.Run("Before_WithScope_3RTTs_1msRTT", func(b *testing.B) { run(b, false) })
-			b.Run("After_NoDB_0RTTs", func(b *testing.B) { run(b, true) })
-		})
-	}
 }

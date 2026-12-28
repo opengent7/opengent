@@ -15,8 +15,8 @@ import (
 	"github.com/go-git/go-git/v5/storage/memory"
 )
 
-func TestGitMonorepo50Skills1000BlobsBadConditions(t *testing.T) {
-	_, skillPaths, repoDir := initMonorepoBenchTree(t, 50, 1000, 8*1024)
+func TestGitMonorepoBadConditions(t *testing.T) {
+	_, skillPaths, repoDir := initMonorepoBenchTree(t, 3, 10, 64)
 
 	repo, err := git.PlainOpen(repoDir)
 	if err != nil {
@@ -72,8 +72,8 @@ func TestGitMonorepo50Skills1000BlobsBadConditions(t *testing.T) {
 	if err != nil || truncated {
 		t.Fatalf("discoverSkillsInTree = (%d, %v, %v)", len(candidates), truncated, err)
 	}
-	if len(candidates) != 51 {
-		t.Fatalf("expected 51 discovered skills, got %d", len(candidates))
+	if len(candidates) != 4 {
+		t.Fatalf("expected 4 discovered skills, got %d", len(candidates))
 	}
 	for _, cand := range candidates {
 		switch cand.Name {

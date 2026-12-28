@@ -37,7 +37,7 @@ import (
 )
 
 func TestCapacityWaitAndCancel(t *testing.T) {
-	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Lifecycle.ScheduleTimeout = 20 * time.Second })
+	lp := startLifecyclePlatform(t, func(cfg *config.Server) { cfg.Lifecycle.ScheduleTimeout = 4 * time.Second })
 	c, w := lp.c, lp.w
 	h := tenantHeader(w.slugA)
 	useDefaultRuntime(t, c, w.super, fakeDigestImage())

@@ -983,6 +983,7 @@ func (r *lostVercelReply) RecordSandboxTemplate(ctx context.Context, target sand
 }
 
 func TestSandboxTemplateVercelRecovery(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{
 		"cache parallel", "cache runtime", "republish ready", "republish failed", "republish error", "confirmation failed",
 		"hidden tag", "status retry", "legacy retry", "late failure", "late success", "after retry",
@@ -991,6 +992,7 @@ func TestSandboxTemplateVercelRecovery(t *testing.T) {
 		"rotation failed", "rotation building", "rotation settings",
 	} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newSweepFixture(t)
 			cloud := verceltest.New(t.TempDir())
 			t.Cleanup(cloud.Close)

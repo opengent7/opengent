@@ -159,8 +159,15 @@ type dueCredentialWatch struct {
 	watch *credentialWatch
 }
 
+func (p *CredentialProxy) effectiveRecheckInterval() time.Duration {
+	if p.recheckInterval > 0 {
+		return p.recheckInterval
+	}
+	return credentialRecheckInterval
+}
+
 func (p *CredentialProxy) runRevocationLoop(loopCtx context.Context, stopCh <-chan struct{}) {
-	ticker := time.NewTicker(credentialRecheckInterval)
+	ticker := time.NewTicker(p.effectiveRecheckInterval())
 	defer ticker.Stop()
 	for {
 		select {
@@ -265,7 +272,7 @@ func (p *CredentialProxy) dispatchRecheckUnits(
 }
 
 func (p *CredentialProxy) dispatchRevocationTick(loopCtx context.Context) {
-	deadline := time.Now().Add(credentialRecheckInterval)
+	deadline := time.Now().Add(p.effectiveRecheckInterval())
 	p.watchMu.RLock()
 	if p.closed || len(p.watches) == 0 || loopCtx.Err() != nil {
 		p.watchMu.RUnlock()

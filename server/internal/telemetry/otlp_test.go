@@ -167,6 +167,8 @@ func TestExporterSlowTenantDoesNotBlockFastTenant(t *testing.T) {
 	defer fastSrv.Close()
 
 	slowRelease := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseSlow := func() { releaseOnce.Do(func() { close(slowRelease) }) }
 	slowSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-slowRelease:
@@ -175,7 +177,7 @@ func TestExporterSlowTenantDoesNotBlockFastTenant(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer func() {
-		close(slowRelease)
+		releaseSlow()
 		slowSrv.Close()
 	}()
 
@@ -193,9 +195,10 @@ func TestExporterSlowTenantDoesNotBlockFastTenant(t *testing.T) {
 	exp.Emit(LLMSpanEvent{RequestID: "lrq_slow", TenantID: "tnt_slow", Status: "ok", StatusCode: 200, OccurredAt: start})
 	exp.Emit(LLMSpanEvent{RequestID: "lrq_fast", TenantID: "tnt_fast", Status: "ok", StatusCode: 200, OccurredAt: start})
 
-	require.Eventually(t, func() bool { return fastDone.Load() > 0 }, 400*time.Millisecond, 10*time.Millisecond,
+	require.Eventually(t, func() bool { return fastDone.Load() > 0 }, 2*time.Second, 10*time.Millisecond,
 		"fast tenant export must complete concurrently without waiting on slow tenant")
 
+	releaseSlow()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	_ = exp.Close(ctx)

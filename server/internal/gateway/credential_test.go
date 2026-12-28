@@ -220,6 +220,7 @@ func TestCredentialProxyRejects(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
 	defer upstream.Close()
 	e := newCredEnv(t, upstream, true)
+	e.proxy.recheckInterval = 20 * time.Millisecond
 	status := func(c *http.Client, path string) int {
 		t.Helper()
 		resp, err := c.Get(e.srv.URL + path)
@@ -285,6 +286,7 @@ func TestCredentialProxyStreamsWithoutBuffering(t *testing.T) {
 	}))
 	defer upstream.Close()
 	e := newCredEnv(t, upstream, true)
+	e.proxy.recheckInterval = 20 * time.Millisecond
 	resp, err := e.client.Get(e.srv.URL + "/p/mdp_1/messages")
 	if err != nil {
 		t.Fatal(err)
@@ -333,6 +335,7 @@ func TestCredentialProxyUpgradesWebSocket(t *testing.T) {
 	}))
 	defer upstream.Close()
 	e := newCredEnv(t, upstream, true)
+	e.proxy.recheckInterval = 20 * time.Millisecond
 	conn, err := tls.Dial("tcp", e.srv.Listener.Addr().String(), e.client.Transport.(*http.Transport).TLSClientConfig)
 	if err != nil {
 		t.Fatal(err)
@@ -363,6 +366,7 @@ func TestCredentialProxyRenewsInstanceCertificates(t *testing.T) {
 	upstream := httptest.NewTLSServer(http.NotFoundHandler())
 	defer upstream.Close()
 	e := newCredEnv(t, upstream, true)
+	e.proxy.recheckInterval = 20 * time.Millisecond
 	_, csr, _ := pki.NewKeyAndCSR(e.instance)
 	resp, err := e.client.Post(e.srv.URL+"/v1/certificate", "application/pkcs10", bytes.NewReader(csr))
 	if err != nil {

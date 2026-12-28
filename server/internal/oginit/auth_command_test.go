@@ -47,7 +47,7 @@ else
 fi
 if [ -f "$HOME/hold" ]; then
     touch "$HOME/entered"
-    sleep 30
+    exec sleep 30
 fi
 case "$2 $3" in
     "pairing create") echo '{"id":"pair","credential":"fixture"}';;
@@ -189,6 +189,7 @@ func TestT3AuthCommandInvalidation(t *testing.T) {
 	t.Parallel()
 	for _, action := range []string{"stop", "reconfigure", "exit", "deadline"} {
 		t.Run(action, func(t *testing.T) {
+			t.Parallel()
 			rt, spec := authCommandFixture(t, "fixture-stdin-only")
 			a := rt.Agent
 			require.NoError(t, os.WriteFile(filepath.Join(a.Home, "hold"), nil, 0o600))
@@ -218,7 +219,7 @@ func TestT3AuthCommandInvalidation(t *testing.T) {
 			select {
 			case err := <-done:
 				require.Error(t, err)
-			case <-time.After(2 * time.Second):
+			case <-time.After(5 * time.Second):
 				t.Fatal("auth was not cancelled")
 			}
 			require.NoFileExists(t, a.helperPath)

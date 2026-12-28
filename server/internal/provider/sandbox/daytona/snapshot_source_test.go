@@ -15,12 +15,14 @@ import (
 )
 
 func TestEnsureSnapshotSource(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"create", "conflict", "lost", "lost unregistered", "lost recorderless", "restart", "unregistered", "recorderless"} {
 		for _, change := range []string{"valid", "other", "missing", "replaced", "gone", "failed", "removing", "org", "unbound", "version", "before init", "after init", "retry init", "retry token"} {
 			if (strings.HasSuffix(path, "unregistered") || strings.HasSuffix(path, "recorderless")) && (change == "version" || change == "unbound") {
 				continue
 			}
 			t.Run(path+"/"+change, func(t *testing.T) {
+				t.Parallel()
 				f := daytonatest.New()
 				defer f.Close()
 				target, _ := registryFixture(f.Endpoint())
@@ -153,8 +155,10 @@ func TestEnsureSnapshotSource(t *testing.T) {
 }
 
 func TestSnapshotSourceBeforeCreate(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"id", "organization", "registration", "version", "missing", "inactive"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			f := daytonatest.New()
 			defer f.Close()
 			target, auth := registryFixture(f.Endpoint())
@@ -201,8 +205,10 @@ func TestSnapshotSourceBeforeCreate(t *testing.T) {
 }
 
 func TestStandaloneSnapshotSource(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"valid", "missing", "replaced", "removed", "organization", "registration", "label"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			f := daytonatest.New()
 			defer f.Close()
 			target, _ := registryFixture(f.Endpoint())
@@ -250,8 +256,10 @@ func TestStandaloneSnapshotSource(t *testing.T) {
 }
 
 func TestLegacyUnregisteredSnapshotRestart(t *testing.T) {
+	t.Parallel()
 	for _, change := range []string{"active", "inactive", "missing source", "wrong source", "missing resource", "robot"} {
 		t.Run(change, func(t *testing.T) {
+			t.Parallel()
 			f := daytonatest.New()
 			defer f.Close()
 			target, auth := registryFixture(f.Endpoint())
@@ -298,6 +306,7 @@ func TestLegacyUnregisteredSnapshotRestart(t *testing.T) {
 }
 
 func TestStartChecksSourceIdentityOnRefreshedSandbox(t *testing.T) {
+	t.Parallel()
 	f := daytonatest.New()
 	defer f.Close()
 	target, _ := registryFixture(f.Endpoint())

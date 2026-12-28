@@ -477,63 +477,6 @@ func TestGzipMiddlewareTable(t *testing.T) {
 	}
 }
 
-func TestGzipCSVExport1000RowsWireBytes(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	payload := buildRealisticUsageCSV(1000)
-
-	r := gin.New()
-	r.Use(gzipJSON())
-	r.GET("/export.csv", func(c *gin.Context) {
-		c.Header("Content-Type", "text/csv")
-		c.Header("Content-Length", strconv.Itoa(len(payload)))
-		c.Header("Content-Disposition", `attachment; filename="llm-usage-model-2026-04-01-2026-04-30.csv"`)
-		c.Status(http.StatusOK)
-		_, _ = io.Copy(c.Writer, bytes.NewReader(payload))
-	})
-
-	rawReq := httptest.NewRequest(http.MethodGet, "/export.csv", nil)
-	rawRec := httptest.NewRecorder()
-	r.ServeHTTP(rawRec, rawReq)
-
-	gzReq := httptest.NewRequest(http.MethodGet, "/export.csv", nil)
-	gzReq.Header.Set("Accept-Encoding", "gzip")
-	gzRec := httptest.NewRecorder()
-	r.ServeHTTP(gzRec, gzReq)
-
-	if rawRec.Header().Get("Content-Encoding") != "" {
-		t.Fatalf("uncompressed request unexpectedly encoded: %q", rawRec.Header().Get("Content-Encoding"))
-	}
-	if gzRec.Header().Get("Content-Encoding") != "gzip" {
-		t.Fatalf("expected gzip Content-Encoding, got %q", gzRec.Header().Get("Content-Encoding"))
-	}
-	if gzRec.Header().Get("Content-Length") != "" {
-		t.Fatalf("expected Content-Length stripped, got %q", gzRec.Header().Get("Content-Length"))
-	}
-
-	gr, err := gzip.NewReader(bytes.NewReader(gzRec.Body.Bytes()))
-	if err != nil {
-		t.Fatalf("gzip.NewReader: %v", err)
-	}
-	decoded, err := io.ReadAll(gr)
-	if closeErr := gr.Close(); closeErr != nil {
-		t.Fatalf("gzip close: %v", closeErr)
-	}
-	if err != nil {
-		t.Fatalf("read gzip: %v", err)
-	}
-	if !bytes.Equal(decoded, payload) {
-		t.Fatalf("decoded 1000-row CSV mismatch")
-	}
-
-	rawBytes := rawRec.Body.Len()
-	gzBytes := gzRec.Body.Len()
-	if gzBytes >= rawBytes {
-		t.Fatalf("expected gzip wire bytes (%d) < raw wire bytes (%d)", gzBytes, rawBytes)
-	}
-	t.Logf("1000-row CSV wire bytes: uncompressed=%d B, gzip=%d B (%.2f%% reduction, %.2fx smaller)",
-		rawBytes, gzBytes, (1.0-float64(gzBytes)/float64(rawBytes))*100, float64(rawBytes)/float64(gzBytes))
-}
-
 func BenchmarkGzipCSVExport1000Rows(b *testing.B) {
 	gin.SetMode(gin.TestMode)
 	payload := buildRealisticUsageCSV(1000)

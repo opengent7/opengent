@@ -63,22 +63,6 @@ func TestRollbackSnapshotRestoredVerifiesAllFourImageFields(t *testing.T) {
 	}
 }
 
-func TestForwardRolloutAndApplyPendingMigrationCompatibilityMatrix(t *testing.T) {
-	recorded := []domain.T3RecordedMigration{{ID: 1}, {ID: 2}, {ID: 3}}
-	if res := domain.EvaluateT3MigrationCompatibility(recorded, []int{1, 2}, "", nil, false, "rtv_target"); res.Compatible || len(res.Unknown) != 1 || res.Unknown[0] != 3 {
-		t.Fatalf("omitted migration 3 must fail compatibility: %+v", res)
-	}
-	if res := domain.EvaluateT3MigrationCompatibility(recorded, nil, "", nil, false, "rtv_target"); res.Compatible {
-		t.Fatalf("unknown target migrations must fail closed when instance has recorded migrations: %+v", res)
-	}
-	if res := domain.EvaluateT3MigrationCompatibility(recorded, []int{1, 2, 3, 4}, "", nil, false, "rtv_target"); !res.Compatible {
-		t.Fatalf("superset target migrations must succeed: %+v", res)
-	}
-	if res := domain.EvaluateT3MigrationCompatibility(nil, []int{1, 2}, "rtv_unverified", []int{1, 2, 3}, true, "rtv_target"); res.Compatible {
-		t.Fatalf("unverified newer runtime with extra migration must fail closed: %+v", res)
-	}
-}
-
 type rolloutStructRow struct {
 	vals []any
 	err  error

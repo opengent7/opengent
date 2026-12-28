@@ -827,3 +827,80 @@ func TestParseWithOptionsBlockPrivateRejectsPrivateAPIServer(t *testing.T) {
 		t.Fatalf("private k8s check with BlockPrivate=true got %+v, want destination address is not allowed", res)
 	}
 }
+
+func TestCheckVersionValidationAndCancellation(t *testing.T) {
+	t.Run("malformed version payload rejected", func(t *testing.T) {
+		cfg, _ := newCheckTestServer(t, checkServerOpts{
+			version: `{"major":{},"gitVersion":"v1.31.2"}`,
+		})
+		res := Check(context.Background(), cfg, time.Now())
+		if res.Reachable || res.Version != "" || res.Error == "" {
+			t.Fatalf("malformed /version payload must fail Check, got %+v", res)
+		}
+	})
+
+	t.Run("http 500 version response rejected", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/version" {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"message":"internal boom"}`)
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+		caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+		cfg := &rest.Config{Host: srv.URL, BearerToken: "tok", TLSClientConfig: rest.TLSClientConfig{CAData: caPEM}}
+		res := Check(context.Background(), cfg, time.Now())
+		if res.Reachable || res.Error == "" {
+			t.Fatalf("500 /version response must fail Check, got %+v", res)
+		}
+	})
+
+	t.Run("canceled context aborts hanging version check promptly", func(t *testing.T) {
+		started := make(chan struct{}, 1)
+		release := make(chan struct{})
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/version" {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer srv.Close()
+		defer close(release)
+		caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+		cfg := &rest.Config{Host: srv.URL, BearerToken: "tok", TLSClientConfig: rest.TLSClientConfig{CAData: caPEM}}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan CheckResult, 1)
+		start := time.Now()
+		go func() {
+			done <- Check(ctx, cfg, time.Now())
+		}()
+		select {
+		case <-started:
+		case <-time.After(2 * time.Second):
+			cancel()
+			t.Fatal("Check did not reach /version")
+		}
+		cancel()
+		select {
+		case res := <-done:
+			if res.Reachable {
+				t.Fatalf("canceled Check must not report Reachable: %+v", res)
+			}
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Fatalf("canceled Check took too long: %v", elapsed)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("Check ignored context cancellation on /version")
+		}
+	})
+}

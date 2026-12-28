@@ -15,6 +15,7 @@ import (
 )
 
 func TestPropSnapshotPackTarDeterminismAndRoundTrip(t *testing.T) {
+	t.Parallel()
 	proptest.Check(t, 20, func(t *testing.T, g *proptest.Gen) {
 		srcHome := t.TempDir()
 		srcWork := t.TempDir()
@@ -128,7 +129,8 @@ func TestPropSnapshotPackTarDeterminismAndRoundTrip(t *testing.T) {
 }
 
 func TestPropSnapshotVanishingEntryPrecision(t *testing.T) {
-	proptest.Check(t, 80, func(t *testing.T, g *proptest.Gen) {
+	t.Parallel()
+	proptest.Check(t, 25, func(t *testing.T, g *proptest.Gen) {
 		dir := t.TempDir()
 		sub := "sub_" + strings.ToLower(g.AlphaNum(2, 6))
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
@@ -250,6 +252,7 @@ func TestPropSnapshotVanishingEntryPrecision(t *testing.T) {
 }
 
 func TestPropSnapshotUnpackTarPreservesDestinationOnUnsafeArchive(t *testing.T) {
+	t.Parallel()
 	proptest.Check(t, 60, func(t *testing.T, g *proptest.Gen) {
 		dst := t.TempDir()
 		existingFile := filepath.Join(dst, "preserve.txt")

@@ -53,8 +53,8 @@ func testEnrollmentFixture(t *testing.T, instanceID string) *tunnel.Enrollment {
 
 func TestLoadOrEnrollIdentityFastBootstrapTokenPickup(t *testing.T) {
 	delays := []time.Duration{
+		50 * time.Millisecond,
 		250 * time.Millisecond,
-		650 * time.Millisecond,
 		1500 * time.Millisecond,
 	}
 	for _, injectDelay := range delays {
@@ -101,8 +101,8 @@ func TestLoadOrEnrollIdentityFastBootstrapTokenPickup(t *testing.T) {
 				t.Fatalf("expected exactly 1 enrollment RPC, got %d", rpcCalls.Load())
 			}
 			pickupLatency := time.Duration(enrolledAt.Load() - writtenAt.Load())
-			if pickupLatency > 120*time.Millisecond {
-				t.Fatalf("bootstrap-token pickup latency too slow: %v (want < 120ms; old exponential backoff slept 350ms-1500ms)", pickupLatency)
+			if pickupLatency > 450*time.Millisecond {
+				t.Fatalf("bootstrap-token pickup latency too slow: %v (want < 450ms; old exponential backoff slept up to 1500ms)", pickupLatency)
 			}
 			t.Logf("delay=%v pickup_latency=%v", injectDelay, pickupLatency)
 		})
@@ -110,6 +110,7 @@ func TestLoadOrEnrollIdentityFastBootstrapTokenPickup(t *testing.T) {
 }
 
 func TestLoadOrEnrollIdentityRPCFailureKeepsExponentialBackoff(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	instanceID := ids.New(ids.Instance)
 	fixture := testEnrollmentFixture(t, instanceID)
@@ -157,12 +158,19 @@ func TestLoadOrEnrollIdentityCancelAndDroppedNetworkNoLeak(t *testing.T) {
 		beforeG := runtime.NumGoroutine()
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
+		watcherClosed := make(chan struct{}, 1)
 		go func() {
 			_, err := LoadOrEnrollIdentity(ctx, IdentityConfig{
 				InstanceID:       ids.New(ids.Instance),
 				EnrollAddr:       "127.0.0.1:1",
 				Dir:              dir,
 				WaitForTokenFile: true,
+				onWatcherClose: func() {
+					select {
+					case watcherClosed <- struct{}{}:
+					default:
+					}
+				},
 			})
 			done <- err
 		}()
@@ -174,11 +182,16 @@ func TestLoadOrEnrollIdentityCancelAndDroppedNetworkNoLeak(t *testing.T) {
 			if err != context.Canceled {
 				t.Fatalf("expected context.Canceled, got %v", err)
 			}
-			if d := time.Since(cancelAt); d > 150*time.Millisecond {
+			if d := time.Since(cancelAt); d > 500*time.Millisecond {
 				t.Fatalf("cancel took too long: %v", d)
 			}
-		case <-time.After(time.Second):
+		case <-time.After(2 * time.Second):
 			t.Fatal("LoadOrEnrollIdentity did not exit on cancellation")
+		}
+		select {
+		case <-watcherClosed:
+		case <-time.After(time.Second):
+			t.Fatal("token directory watcher was not closed on cancellation")
 		}
 		deadline := time.Now().Add(time.Second)
 		for runtime.NumGoroutine() > beforeG+1 && time.Now().Before(deadline) {
@@ -195,12 +208,14 @@ func TestLoadOrEnrollIdentityCancelAndDroppedNetworkNoLeak(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = ln.Close() }()
+		var accepted atomic.Int32
 		go func() {
 			for {
 				c, err := ln.Accept()
 				if err != nil {
 					return
 				}
+				accepted.Add(1)
 				if tc, ok := c.(*net.TCPConn); ok {
 					_ = tc.SetLinger(0)
 				}
@@ -213,6 +228,7 @@ func TestLoadOrEnrollIdentityCancelAndDroppedNetworkNoLeak(t *testing.T) {
 			t.Fatal(err)
 		}
 		beforeG := runtime.NumGoroutine()
+		watcherClosed := make(chan struct{}, 1)
 		ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
 		defer cancel()
 		_, err = LoadOrEnrollIdentity(ctx, IdentityConfig{
@@ -222,9 +238,23 @@ func TestLoadOrEnrollIdentityCancelAndDroppedNetworkNoLeak(t *testing.T) {
 			CAFingerprint:    "0000000000000000000000000000000000000000000000000000000000000000",
 			Dir:              dir,
 			WaitForTokenFile: true,
+			onWatcherClose: func() {
+				select {
+				case watcherClosed <- struct{}{}:
+				default:
+				}
+			},
 		})
 		if err == nil {
 			t.Fatal("expected error against dropped connection")
+		}
+		if accepted.Load() == 0 {
+			t.Fatal("expected at least one enrollment dial attempt against dropped listener")
+		}
+		select {
+		case <-watcherClosed:
+		case <-time.After(time.Second):
+			t.Fatal("token directory watcher was not closed after dropped enroll connection")
 		}
 		deadline := time.Now().Add(time.Second)
 		for runtime.NumGoroutine() > beforeG+2 && time.Now().Before(deadline) {

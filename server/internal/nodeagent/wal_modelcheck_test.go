@@ -771,11 +771,13 @@ func TestWAL2RecordRollbackEvictionAndNoFalseOkAck(t *testing.T) {
 	ctx := context.Background()
 
 	tr := newOpTracker()
+	const testInstCap, testTombCap = 32, 64
+	tr.maxInstances, tr.maxTombstones = testInstCap, testTombCap
 	fs := newCrashFS()
 	tr.fs = fs
 	tr.statePath = "/wal-rb/" + opStateFileName
 	opBase := ids.New(ids.Operation)
-	for i := 0; i < maxTrackedInstances; i++ {
+	for i := 0; i < testInstCap; i++ {
 		id := fmt.Sprintf("ins_rb_%04d", i)
 		tr.instances[id] = &instanceOpRecord{
 			Deleted:        true,
@@ -786,7 +788,7 @@ func TestWAL2RecordRollbackEvictionAndNoFalseOkAck(t *testing.T) {
 		}
 		tr.order = append(tr.order, id)
 	}
-	for i := 0; i < maxDeletedTombstones; i++ {
+	for i := 0; i < testTombCap; i++ {
 		id := fmt.Sprintf("ins_tomb_%05d", i)
 		tr.deletedTombstones[id] = deletedTombstone{MaxFenceSeq: uint64(i + 1), LastOpBase: opBase, LastAttempt: 1}
 		tr.tombstoneOrder = append(tr.tombstoneOrder, id)
@@ -813,7 +815,7 @@ func TestWAL2RecordRollbackEvictionAndNoFalseOkAck(t *testing.T) {
 	if _, hasPopped := tr.deletedTombstones["ins_tomb_00000"]; !hasPopped {
 		t.Fatal("failed record() did not restore poppedTombID ins_tomb_00000")
 	}
-	if len(tr.order) != maxTrackedInstances || len(tr.tombstoneOrder) != maxDeletedTombstones {
+	if len(tr.order) != testInstCap || len(tr.tombstoneOrder) != testTombCap {
 		t.Fatalf("failed record() corrupted order lengths: order=%d tombOrder=%d", len(tr.order), len(tr.tombstoneOrder))
 	}
 
@@ -874,9 +876,11 @@ func TestWAL2RecordRollbackEvictionAndNoFalseOkAck(t *testing.T) {
 func TestWAL4NoPreDispatchWedgeAndRecencyEvictionOrder(t *testing.T) {
 	t.Parallel()
 
+	const testInstCap = 32
 	tr := newOpTracker()
+	tr.maxInstances = testInstCap
 	opID := ids.New(ids.Operation) + ".1"
-	for i := 0; i < maxTrackedInstances; i++ {
+	for i := 0; i < testInstCap; i++ {
 		id := fmt.Sprintf("ins_unknown_%04d", i)
 		if err := tr.recordPreDispatchStopRejection(id, opID, 1, &tunnelv1.OperationResult{
 			OperationId: opID, Ok: false, ErrorCode: provider.CodeStopNotDispatched, Message: "unknown",
@@ -888,7 +892,7 @@ func TestWAL4NoPreDispatchWedgeAndRecencyEvictionOrder(t *testing.T) {
 		}
 	}
 	if err := tr.begin("ins_live_admitted", "ensure", opID, 1); err != nil {
-		t.Fatalf("live instance wedged by 4096 unknown STOP_NOT_DISPATCHED rejections: %v", err)
+		t.Fatalf("live instance wedged by %d unknown STOP_NOT_DISPATCHED rejections: %v", testInstCap, err)
 	}
 	if tr.instances["ins_live_admitted"] == nil {
 		t.Fatal("ins_live_admitted not admitted after evicting unknown rejection")
@@ -896,11 +900,12 @@ func TestWAL4NoPreDispatchWedgeAndRecencyEvictionOrder(t *testing.T) {
 	if tr.instances["ins_unknown_0000"] != nil {
 		t.Fatal("oldest unknown rejection ins_unknown_0000 should have been evicted")
 	}
-	if len(tr.order) != maxTrackedInstances {
-		t.Fatalf("order len = %d, want %d", len(tr.order), maxTrackedInstances)
+	if len(tr.order) != testInstCap {
+		t.Fatalf("order len = %d, want %d", len(tr.order), testInstCap)
 	}
 
 	trLRU := newOpTracker()
+	trLRU.maxInstances = testInstCap
 	op1 := ids.New(ids.Operation)
 	op2 := ids.New(ids.Operation)
 	if err := trLRU.begin("ins_ancient_created", "ensure", op1+".1", 1); err != nil {
@@ -915,7 +920,7 @@ func TestWAL4NoPreDispatchWedgeAndRecencyEvictionOrder(t *testing.T) {
 	}
 	trLRU.markDelivered("ins_early_deleted", delEarly)
 
-	for i := 0; i < maxTrackedInstances-2; i++ {
+	for i := 0; i < testInstCap-2; i++ {
 		id := fmt.Sprintf("ins_live_%04d", i)
 		trLRU.instances[id] = &instanceOpRecord{
 			LastEnsureOpBase: op1,

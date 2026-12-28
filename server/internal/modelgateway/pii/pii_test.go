@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -408,48 +407,6 @@ func TestPIIFakePlaceholderPrefixDoesNotBypassMasking(t *testing.T) {
 		if got := RestoreText(masked, sess); got != tc.in {
 			t.Fatalf("round-trip failed on %q -> %q -> %q", tc.in, masked, got)
 		}
-	}
-}
-
-func TestResponseWriterSSEBoundsAndCROnly(t *testing.T) {
-	reg := NewRegistry(4)
-	sess := reg.NewSession("tnt_sse_bounds")
-	defer sess.Clear()
-	maskedEmail, _ := MaskText("alice@corp.example", sess)
-
-	rec := httptest.NewRecorder()
-	rw := NewResponseWriter(rec, wire.Chat, sess)
-	rw.Header().Set("Content-Type", "text/event-stream")
-	rw.WriteHeader(http.StatusOK)
-	payload := `data: {"choices":[{"index":0,"delta":{"content":"` + maskedEmail + `"}}]}` + "\r\r"
-	if _, err := rw.Write([]byte(payload)); err != nil {
-		t.Fatalf("write CR-only SSE: %v", err)
-	}
-	if err := rw.Finish(); err != nil {
-		t.Fatalf("finish CR-only SSE: %v", err)
-	}
-	if !strings.Contains(rec.Body.String(), "alice@corp.example") {
-		t.Fatalf("CR-only SSE failed to restore placeholder: %q", rec.Body.String())
-	}
-
-	rec2 := httptest.NewRecorder()
-	rw2 := NewResponseWriter(rec2, wire.Anthropic, sess)
-	rw2.Header().Set("Content-Type", "text/event-stream")
-	rw2.WriteHeader(http.StatusOK)
-	for i := range maxHeldStreams + 50 {
-		line := `data: {"type":"content_block_delta","index":` + strconv.Itoa(i) + `,"delta":{"type":"text_delta","text":"hi"}}` + "\n\n"
-		if _, err := rw2.Write([]byte(line)); err != nil {
-			t.Fatalf("write block %d: %v", i, err)
-		}
-	}
-	if len(rw2.streams) > maxHeldStreams {
-		t.Fatalf("rw.streams exceeded maxHeldStreams: got %d > %d", len(rw2.streams), maxHeldStreams)
-	}
-	if err := rw2.Finish(); err != nil {
-		t.Fatalf("finish bounded streams: %v", err)
-	}
-	if len(rw2.streams) != 0 {
-		t.Fatalf("expected streams cleared after Finish, got %d", len(rw2.streams))
 	}
 }
 

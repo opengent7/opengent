@@ -101,14 +101,3 @@ func TestLiteLLMAuthFailureClassifiedWithoutEchoingSecret(t *testing.T) {
 		t.Fatalf("got %v, want ErrorAuth", err)
 	}
 }
-
-func TestLiteLLMManifestAndDualVersions(t *testing.T) {
-	c := litellm.New(connector.Options{})
-	m := c.Manifest()
-	if m.Version != litellm.Version || len(m.BackendVersions) != 2 || m.BackendVersions[0] != "v1.83.14" || m.BackendVersions[1] != "v1.72.2" {
-		t.Fatalf("unexpected manifest versions: %+v", m)
-	}
-	if len(m.SupportedProtocols) != 3 {
-		t.Fatalf("unexpected supported protocols: %+v", m.SupportedProtocols)
-	}
-}

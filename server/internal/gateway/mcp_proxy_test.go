@@ -183,9 +183,10 @@ func TestMCPProxyStreamableHTTPAndHeaderIsolation(t *testing.T) {
 				},
 			}, nil
 		}},
-		MCPUsage:         sink,
-		MCPTransport:     upstream.Client().Transport,
-		AllowLoopbackMCP: true,
+		MCPUsage:           sink,
+		MCPTransport:       upstream.Client().Transport,
+		AllowLoopbackMCP:   true,
+		mcpSSEProbeTimeout: 100 * time.Millisecond,
 	}
 	mcpLinearID := ids.New(ids.MCPServer)
 	gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
@@ -297,9 +298,10 @@ func TestMCPProxySSERewriteAndCrossOriginProtection(t *testing.T) {
 				BaseURL: u, Headers: []MCPHeader{{Name: "Authorization", Value: "Bearer " + secretVal}},
 			}, nil
 		}},
-		MCPUsage:         sink,
-		MCPTransport:     upstream.Client().Transport,
-		AllowLoopbackMCP: true,
+		MCPUsage:           sink,
+		MCPTransport:       upstream.Client().Transport,
+		AllowLoopbackMCP:   true,
+		mcpSSEProbeTimeout: 100 * time.Millisecond,
 	}
 	gw, instClient, _ := startTestMCPCredentialServer(t, proxy, ca)
 
@@ -503,6 +505,8 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sseRelease := make(chan struct{})
+	sseClosed := make(chan struct{}, 1)
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/ok":
@@ -518,7 +522,14 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
 			}
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-sseRelease:
+			}
+			select {
+			case sseClosed <- struct{}{}:
+			default:
+			}
 		case "/sse-html":
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
@@ -547,6 +558,7 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 		}
 	}))
 	defer upstream.Close()
+	defer close(sseRelease)
 	mkURL := func(p string) *url.URL {
 		u, _ := url.Parse(upstream.URL + p)
 		return u
@@ -578,8 +590,9 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 				return MCPUpstream{}, errors.New("boom")
 			}
 		}},
-		MCPTransport:     upstream.Client().Transport,
-		AllowLoopbackMCP: true,
+		MCPTransport:       upstream.Client().Transport,
+		AllowLoopbackMCP:   true,
+		mcpSSEProbeTimeout: 100 * time.Millisecond,
 	}
 	gw, instClient, cpClient := startTestMCPCredentialServer(t, proxy, ca)
 
@@ -610,8 +623,17 @@ func TestMCPServerProbeEndpoint(t *testing.T) {
 	if st, res, raw := callProbe("mcp_ok"); st != 200 || !res.OK || res.StatusCode != 200 || strings.Contains(raw, "DO_NOT_ECHO") {
 		t.Fatalf("mcp_ok: st=%d res=%+v raw=%s", st, res, raw)
 	}
+	sseStart := time.Now()
 	if st, res, _ := callProbe("mcp_sse"); st != 200 || !res.OK || res.Transport != "sse" || res.StatusCode != 200 {
 		t.Fatalf("mcp_sse: st=%d res=%+v", st, res)
+	}
+	if elapsed := time.Since(sseStart); elapsed > 2*time.Second {
+		t.Fatalf("mcp_sse open stream probe took too long: %v", elapsed)
+	}
+	select {
+	case <-sseClosed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("mcp_sse did not close upstream open SSE stream after probe returned")
 	}
 	if st, res, _ := callProbe("mcp_sse_html"); st != 200 || res.OK || res.Transport != "sse" || res.StatusCode != 200 || res.ErrorClass != domain.MCPProxyErrorUpstreamHTTP {
 		t.Fatalf("mcp_sse_html must reject 200 text/html as non-SSE: st=%d res=%+v", st, res)
@@ -1888,8 +1910,23 @@ func TestMCPProxyStripsUpgradeAndCloses101(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Gateway leaked upstream 101 TLS connection without closing resp.Body")
 	}
-	events := sink.snapshot()
-	if len(events) != 2 || events[1].StatusCode != http.StatusBadGateway || events[1].ErrorClass != "upstream_http" {
+	var events []MCPProxyEvent
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		events = sink.snapshot()
+		if len(events) >= 2 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	var got101 *MCPProxyEvent
+	for i := range events {
+		if events[i].MCPServerID == mcp101ID {
+			got101 = &events[i]
+			break
+		}
+	}
+	if len(events) != 2 || got101 == nil || got101.StatusCode != http.StatusBadGateway || got101.ErrorClass != "upstream_http" {
 		t.Fatalf("unexpected usage events after 101 rejection: %+v", events)
 	}
 }

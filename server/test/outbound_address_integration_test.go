@@ -218,14 +218,12 @@ func TestOutboundAddressRedLine(t *testing.T) {
 		t.Fatalf("name resolving to loopback: %d, upstream hits %d", code, hits.Load())
 	}
 
-	time.Sleep(300 * time.Millisecond)
-	var denied int
-	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM llm_usage_events WHERE instance_id = $1 AND status = 'denied'`, instID).Scan(&denied)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if want := len(forbiddenURLs) + 2; denied != want {
-		t.Fatalf("denied ledger events: %d, want %d", denied, want)
-	}
+	want := len(forbiddenURLs) + 2
+	eventually(t, "denied ledger events recorded", func() bool {
+		var denied int
+		err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM llm_usage_events WHERE instance_id = $1 AND status = 'denied'`, instID).Scan(&denied)
+		})
+		return err == nil && denied == want
+	})
 }

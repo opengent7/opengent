@@ -163,8 +163,15 @@ func (p *CredentialProxy) probeMCPStreamableTools(ctx context.Context, client *h
 	return nil, false
 }
 
+func (p *CredentialProxy) sseProbeToolsTimeout() time.Duration {
+	if p != nil && p.mcpSSEProbeTimeout > 0 {
+		return p.mcpSSEProbeTimeout
+	}
+	return mcpSSEProbeToolsTimeout
+}
+
 func (p *CredentialProxy) probeMCPSSETools(ctx context.Context, client *http.Client, up MCPUpstream, sseBody io.Reader) ([]MCPToolSummary, bool) {
-	subCtx, cancel := context.WithTimeout(ctx, mcpSSEProbeToolsTimeout)
+	subCtx, cancel := context.WithTimeout(ctx, p.sseProbeToolsTimeout())
 	defer cancel()
 
 	type sseEvt struct {

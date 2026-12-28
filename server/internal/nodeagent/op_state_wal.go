@@ -99,7 +99,7 @@ func (t *opTracker) loadFromDir(dir string) error {
 	if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
 		st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
 	}
-	if err := validatePersistedOpState(&st); err != nil {
+	if err := validatePersistedOpStateWithCaps(&st, t.instanceCap(), t.tombstoneCap()); err != nil {
 		t.mu.Lock()
 		t.corrupted = true
 		t.corruptErr = fmt.Errorf("validate node op state %s: %w", p, err)
@@ -271,11 +271,15 @@ func sortTombstoneKeysOldestFirst(tombs map[string]deletedTombstone) []string {
 }
 
 func validatePersistedOpState(st *persistedOpState) error {
+	return validatePersistedOpStateWithCaps(st, maxTrackedInstances, maxDeletedTombstones)
+}
+
+func validatePersistedOpStateWithCaps(st *persistedOpState, instCap, tombCap int) error {
 	if st == nil {
 		return errors.New("nil persisted op state")
 	}
-	if len(st.DeletedTombstones) > maxDeletedTombstones {
-		return fmt.Errorf("deleted tombstones count %d exceeds limit %d", len(st.DeletedTombstones), maxDeletedTombstones)
+	if len(st.DeletedTombstones) > tombCap {
+		return fmt.Errorf("deleted tombstones count %d exceeds limit %d", len(st.DeletedTombstones), tombCap)
 	}
 	if len(st.TombstoneOrder) != len(st.DeletedTombstones) {
 		return fmt.Errorf("tombstone_order length %d does not match deleted_tombstones length %d", len(st.TombstoneOrder), len(st.DeletedTombstones))
@@ -314,8 +318,8 @@ func validatePersistedOpState(st *persistedOpState) error {
 			return fmt.Errorf("deleted tombstone %q has neither max_fence_seq nor last_op_base", id)
 		}
 	}
-	if len(st.Instances) > maxTrackedInstances {
-		return fmt.Errorf("tracked instances count %d exceeds limit %d", len(st.Instances), maxTrackedInstances)
+	if len(st.Instances) > instCap {
+		return fmt.Errorf("tracked instances count %d exceeds limit %d", len(st.Instances), instCap)
 	}
 	if len(st.Order) != len(st.Instances) {
 		return fmt.Errorf("order length %d does not match instances length %d", len(st.Order), len(st.Instances))

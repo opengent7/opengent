@@ -47,7 +47,6 @@ test.describe("sandbox target switches", () => {
     await expect(save).toBeDisabled();
     const reload = card.getByRole("button", { name: /重新加载|刷新/ });
     await expect(reload).toBeVisible();
-    await card.screenshot({ path: test.info().outputPath("driver-revision.png") });
     await reload.click();
     await expect(driver).toBeChecked();
     await driver.click();
@@ -155,10 +154,6 @@ test.describe("sandbox target switches", () => {
     await edit.click();
     await expect(page.getByLabel("Zone")).toBeDisabled();
     await page.getByLabel("Pool").fill("");
-    await page.screenshot({
-      animations: "disabled",
-      path: test.info().outputPath("tenant-extension.png"),
-    });
     await save.click();
     await expect.poll(() => target.extension_sandbox?.configuration_revision).toBe(3);
     expect(target.extension_sandbox?.extra_options).toEqual({ zone: "eu-1" });

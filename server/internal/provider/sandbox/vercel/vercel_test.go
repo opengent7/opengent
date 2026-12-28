@@ -120,6 +120,7 @@ func policyOf(t *testing.T, raw any) networkPolicy {
 }
 
 func TestEnsureSyncsImageCreatesPersistentSandboxAndStartsInit(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.target.Options[OptionRegion] = "fra1"
 	ctx := context.Background()
@@ -158,6 +159,7 @@ func TestEnsureSyncsImageCreatesPersistentSandboxAndStartsInit(t *testing.T) {
 }
 
 func TestEnsureIsIdempotentAndNeverResumesARunningSandbox(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	require.NoError(t, x.d.Ensure(ctx, x.target, x.req("ins_01ABC", "ogi_1")))
@@ -173,6 +175,7 @@ func TestEnsureIsIdempotentAndNeverResumesARunningSandbox(t *testing.T) {
 }
 
 func TestEnsureWithTokenBindsTokenToTheVerifiedSession(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	req := x.req("ins_01ABC", "")
 	require.NoError(t, x.d.EnsureWithToken(context.Background(), x.target, req, "ogi_bound"))
@@ -206,6 +209,7 @@ func (x *fixture) router() (*sandbox.Router, chan error) {
 }
 
 func TestStopAndStartIsAColdStartWithTokenRedelivery(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.f.StoppingPolls = 2
 	ctx := context.Background()
@@ -252,6 +256,7 @@ func writeAsAgent(t *testing.T, x *fixture, sessionID, path, content string) {
 }
 
 func TestObservationAndMaintenanceNeverResume(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	req := x.req("ins_01ABC", "ogi_1")
@@ -275,6 +280,7 @@ func TestObservationAndMaintenanceNeverResume(t *testing.T) {
 }
 
 func TestEnsureRefusesToCreateAnEmptySandboxForExistingData(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	req := x.req("ins_01ABC", "ogi_1")
 	req.AllowCreateData = false
@@ -283,6 +289,7 @@ func TestEnsureRefusesToCreateAnEmptySandboxForExistingData(t *testing.T) {
 }
 
 func TestResumeFailsWhenTheSnapshotIsLost(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	req := x.req("ins_01ABC", "ogi_1")
@@ -294,6 +301,7 @@ func TestResumeFailsWhenTheSnapshotIsLost(t *testing.T) {
 }
 
 func TestEnsureRestoresTheSnapshotRetention(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	req := x.req("ins_01ABC", "ogi_1")
@@ -313,6 +321,7 @@ func TestEnsureRestoresTheSnapshotRetention(t *testing.T) {
 }
 
 func TestDeletePurgesSandboxAndSnapshots(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	req := x.req("ins_01ABC", "ogi_1")
@@ -331,6 +340,7 @@ func TestDeletePurgesSandboxAndSnapshots(t *testing.T) {
 }
 
 func TestDeleteReportsCleanupRequiredWhenSnapshotsRemain(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.d.Proofs = &proofStore{}
 	ctx := context.Background()
@@ -351,6 +361,7 @@ func TestDeleteReportsCleanupRequiredWhenSnapshotsRemain(t *testing.T) {
 }
 
 func TestRenewExtendsUpToTheSessionCap(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	t0 := time.Date(2026, 10, 24, 0, 0, 0, 0, time.UTC)
@@ -386,6 +397,7 @@ func TestRenewExtendsUpToTheSessionCap(t *testing.T) {
 }
 
 func TestCheck(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	exp := time.Now().Add(30 * 24 * time.Hour).UnixMilli()
@@ -437,6 +449,7 @@ func TestCheck(t *testing.T) {
 }
 
 func TestRetriesRateLimitsAndWaitsForImagePreparation(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.f.PreparePolls = 3
 	x.f.Fail(http.MethodGet, "/v2/sandboxes/og-", http.StatusTooManyRequests, "rate_limited", 2)
@@ -447,6 +460,7 @@ func TestRetriesRateLimitsAndWaitsForImagePreparation(t *testing.T) {
 }
 
 func TestEnsureRetriesOneRead503WithoutRepeatingResume(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	req := x.req("ins_01ABC", "ogi_1")
@@ -467,6 +481,7 @@ func TestEnsureRetriesOneRead503WithoutRepeatingResume(t *testing.T) {
 }
 
 func TestImageSyncIsIdempotentByDigest(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	require.NoError(t, x.d.Prepare(ctx, x.target, x.image, provider.Resources{}))
@@ -485,6 +500,7 @@ func TestImageSyncIsIdempotentByDigest(t *testing.T) {
 }
 
 func TestPlatformEgressIsAppliedOnCreateResumeAndAtRuntime(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.d.PlatformEgress = true
 	ctx := context.Background()
@@ -533,6 +549,7 @@ func TestPlatformEgressIsAppliedOnCreateResumeAndAtRuntime(t *testing.T) {
 }
 
 func TestEgressSpecTranslationKeepsRedLines(t *testing.T) {
+	t.Parallel()
 	d := &Driver{}
 	spec := d.EgressSpec()
 	addrs := []string{"hub.example.net:7446"}
@@ -571,6 +588,7 @@ func TestEgressSpecTranslationKeepsRedLines(t *testing.T) {
 }
 
 func TestVCPUs(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		cpu, mem  int64
 		cpus, mib int64
@@ -588,6 +606,7 @@ func TestVCPUs(t *testing.T) {
 }
 
 func TestErrorMapping(t *testing.T) {
+	t.Parallel()
 	e := func(status int, code, msg string) error { return &apiError{Status: status, Code: code, Message: msg} }
 	assert.True(t, isNotFound(e(404, "", "")))
 	assert.True(t, isNotFound(e(400, codeNotFound, "")))
@@ -612,6 +631,7 @@ func TestErrorMapping(t *testing.T) {
 }
 
 func TestSnapshotRetentionFollowsTargetSettings(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	req := x.req("ins_01ABC", "ogi_1")
@@ -637,6 +657,7 @@ func TestSnapshotRetentionFollowsTargetSettings(t *testing.T) {
 }
 
 func TestSnapshotsRejectAmbiguousPagination(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		pages int
@@ -655,6 +676,7 @@ func TestSnapshotsRejectAmbiguousPagination(t *testing.T) {
 		{"last allowed page", 100, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			var pages atomic.Int32
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				page := int(pages.Add(1))
@@ -719,6 +741,7 @@ func TestSnapshotsRejectAmbiguousPagination(t *testing.T) {
 }
 
 func TestShapeMismatch(t *testing.T) {
+	t.Parallel()
 	d := &Driver{}
 	reject := sandbox.Target{Settings: sandbox.Settings{RejectResourceShape: true}}
 	odd := provider.Resources{CPUMillis: 1000, MemoryBytes: 6 << 30}
@@ -743,6 +766,7 @@ func TestShapeMismatch(t *testing.T) {
 }
 
 func TestStrictPlanCheck(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.f.Plan = ""
 	ctx := context.Background()
@@ -759,6 +783,7 @@ func TestStrictPlanCheck(t *testing.T) {
 }
 
 func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
+	t.Parallel()
 	project := func(w http.ResponseWriter) {
 		_, _ = io.WriteString(w, `{"id":"prj_1","accountId":"team_1","name":"opengent"}`)
 	}
@@ -980,6 +1005,7 @@ func TestStopPinsSessionAndRespectsAllowAbsent(t *testing.T) {
 }
 
 func TestVercelEphemeralDescriptorAndFailClosedTmpfs(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := context.Background()
 	assert.Equal(t, "vercel", x.d.Descriptor().Driver)
@@ -1038,6 +1064,7 @@ func (c *captureCmdTransport) RoundTrip(r *http.Request) (*http.Response, error)
 }
 
 func TestEnsureWithNilEnvOmitsEnvField(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	capRT := &captureCmdTransport{base: http.DefaultTransport}
 	x.d.HTTP = &http.Client{Transport: capRT}
