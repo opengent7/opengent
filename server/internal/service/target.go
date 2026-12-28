@@ -63,6 +63,7 @@ type TargetService struct {
 	k8sCheck            K8sChecker
 	sandboxDrivers      map[string]SandboxDriver
 	sandboxRegistry     *sandbox.Registry
+	productionMode      bool
 	notifier            *notify.Notifier
 	logger              *slog.Logger
 	customImages        bool

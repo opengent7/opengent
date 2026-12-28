@@ -24,12 +24,19 @@ func ValidateSandboxDriverContract(driverName string, d sandbox.Driver) error {
 		return fmt.Errorf("sandbox driver %q does not implement sandbox.DescriptorProvider", driverName)
 	}
 	desc := dp.Descriptor()
-	want, found := domain.LookupSandboxDriverDescriptor(driverName)
-	if !found {
-		return fmt.Errorf("sandbox driver %q is not registered in domain.LookupSandboxDriverDescriptor", driverName)
-	}
-	if !reflect.DeepEqual(desc, want) {
-		return fmt.Errorf("sandbox driver %q Descriptor() = %+v, want %+v", driverName, desc, want)
+	if want, found := domain.LookupSandboxDriverDescriptor(driverName); found {
+		if !reflect.DeepEqual(desc, want) {
+			return fmt.Errorf("sandbox driver %q Descriptor() = %+v, want %+v", driverName, desc, want)
+		}
+	} else if _, inCatalog := domain.LookupDriverCatalogEntry(driverName); inCatalog {
+		if desc.Driver != driverName {
+			return fmt.Errorf("sandbox driver %q Descriptor().Driver = %q", driverName, desc.Driver)
+		}
+		if _, err := sandbox.NewRegistry([]sandbox.Registration{{Descriptor: desc, Driver: d}}); err != nil {
+			return fmt.Errorf("sandbox extension driver %q registry validation failed: %w", driverName, err)
+		}
+	} else {
+		return fmt.Errorf("sandbox driver %q is not registered in domain.LookupSandboxDriverDescriptor or driver catalog", driverName)
 	}
 	if _, ok := d.(sandbox.StopStateInspector); !ok {
 		return fmt.Errorf("sandbox driver %q does not implement sandbox.StopStateInspector", driverName)

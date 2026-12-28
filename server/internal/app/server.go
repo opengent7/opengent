@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -62,9 +63,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/computesdk"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/cubesandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/daytona"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/nativesandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/space"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/vercel"
@@ -664,6 +667,30 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 		registrations = append(registrations, sandbox.Registration{Descriptor: desc, Driver: d})
 	}
+	isProduction := cfg.Mode == config.ModeProduction
+	if len(extensions) == 0 {
+		quarantineLookup := func(ctx context.Context) ([]string, error) {
+			qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			var list []string
+			err := db.WithScope(qctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				ps, qerr := q.GetMultiCloudRolloutSettings(qctx)
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return nil
+				}
+				if qerr != nil {
+					return qerr
+				}
+				if len(ps.QuarantinedDrivers) > 0 {
+					return json.Unmarshal(ps.QuarantinedDrivers, &list)
+				}
+				return nil
+			})
+			return list, err
+		}
+		extensions = append(extensions, computesdk.Registration(sandboxPublicHTTP, isProduction, quarantineLookup))
+		extensions = append(extensions, nativesandbox.RegistrationsWithPolicy(sandboxPublicHTTP, sandboxSelfHostedHTTP, isProduction, quarantineLookup)...)
+	}
 	driverRegistry, err := sandbox.NewRegistry(append(registrations, extensions...))
 	if err != nil {
 		return nil, fmt.Errorf("build sandbox registry: %w", err)
@@ -674,6 +701,8 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	if err := targets.SetSandboxRegistry(driverRegistry); err != nil {
 		return nil, fmt.Errorf("configure target sandbox registry: %w", err)
 	}
+	targets.SetProductionMode(isProduction)
+	lc.Controller.SetProductionMode(isProduction)
 	var renewableDrivers []string
 	for _, name := range driverRegistry.Keys() {
 		registration, _ := driverRegistry.Lookup(name)
@@ -860,6 +889,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		limiters.New("signup", cfg.Signup.RateLimit, time.Hour), authSvc, cfg.Signup, logger.With("component", "signup"))
 	signups.SetVerifyLimiter(limiters.New("signup:verify", cfg.Auth.LoginRateLimit, cfg.Auth.LoginRateWindow))
 	multiCloud := service.NewMultiCloudService(db, rec)
+	multiCloud.SetProductionMode(isProduction)
 	multiCloud.SetMigrationEnqueuer(lc.Queue.EnqueueTargetMigration)
 	api := &handler.API{
 		InstanceClientVersionHeader: cfg.HTTP.InstanceClientVersionHeader,

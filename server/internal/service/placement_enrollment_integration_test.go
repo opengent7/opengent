@@ -76,6 +76,11 @@ func TestPlacementEnrollmentPathAAndNodeMigrationResultPG(t *testing.T) {
 		if _, err := tx.Exec(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type) VALUES ($1, $2, 'sb1', 'sandbox'), ($3, $2, 'sb2', 'sandbox')`, tgt1, tenantID, tgt2); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, `INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, sandbox_url, egress_policy, max_concurrency, region, data_processor, extra_options) VALUES
+			($1, $2, 'e2b', 'saas', 'https://api.e2b.dev', 'https://api.e2b.dev', 'sandbox', 10, 'us-east', 'E2B', '{}'::jsonb),
+			($3, $2, 'e2b', 'saas', 'https://api.e2b.dev', 'https://api.e2b.dev', 'sandbox', 10, 'us-east', 'E2B', '{}'::jsonb)`, tgt1, tenantID, tgt2); err != nil {
+			return err
+		}
 		if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'node-mig')`, nodeID, tenantID, tgt1); err != nil {
 			return err
 		}

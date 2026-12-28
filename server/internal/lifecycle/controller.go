@@ -197,6 +197,8 @@ type SandboxSessionSweeper interface {
 
 func (c *Controller) SetSandboxSessionSweeper(s SandboxSessionSweeper) { c.sandboxSessions = s }
 
+func (c *Controller) SetProductionMode(production bool) { c.productionMode = production }
+
 type IdleSweeper interface {
 	SweepIdle(ctx context.Context, now time.Time) error
 }
@@ -216,6 +218,7 @@ type Controller struct {
 	ephemeralLeases          EphemeralLeaseSweeper
 	evalTrialDriver          EvalTrialDriver
 	migrationDriver          MigrationDriver
+	productionMode           bool
 	tenantPurger             TenantPurger
 	runtimeVerification      RuntimeVerificationSweeper
 	snapshotSched            SnapshotScheduler
