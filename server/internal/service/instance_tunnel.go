@@ -691,7 +691,7 @@ func (s *InstanceTunnelService) ClaimInstanceTunnelWithBinding(ctx context.Conte
 
 func (s *InstanceTunnelService) identity(ctx context.Context, instanceID string) (sqlc.GetInstanceTunnelIdentityRow, error) {
 	var inst sqlc.GetInstanceTunnelIdentityRow
-	err := s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+	err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 		var err error
 		inst, err = q.GetInstanceTunnelIdentity(ctx, instanceID)
 		return err
