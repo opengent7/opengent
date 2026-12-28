@@ -78,6 +78,11 @@ func Registration(httpClient *http.Client, production bool, quarantine func(ctx 
 
 func (d *Driver) Descriptor() domain.SandboxDriverDescriptor { return Descriptor() }
 
+var (
+	defaultEgressProfiles = []string{"default", "hermetic"}
+	defaultHTTPClient     = &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
+)
+
 func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
 		Persistence:    provider.PersistenceDisk,
@@ -89,7 +94,7 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		UserIsolation:  true,
 		CustomImage:    true,
 		Ephemeral:      true,
-		EgressProfiles: []string{"default", "hermetic"},
+		EgressProfiles: defaultEgressProfiles,
 	}
 }
 
@@ -138,15 +143,25 @@ func (d *Driver) client() *http.Client {
 		cp.CheckRedirect = noRedirect
 		return &cp
 	}
-	return &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
+	return defaultHTTPClient
+}
+
+func redactSecretsError(err error, apiKey string, extraSecrets []string) error {
+	if err == nil {
+		return nil
+	}
+	if len(extraSecrets) == 0 {
+		return sandbox.RedactError(err, apiKey)
+	}
+	secrets := make([]string, 0, 1+len(extraSecrets))
+	secrets = append(secrets, apiKey)
+	secrets = append(secrets, extraSecrets...)
+	return sandbox.RedactError(err, secrets...)
 }
 
 func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any, extraSecrets ...string) (int, error) {
 	cctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	secrets := make([]string, 0, 1+len(extraSecrets))
-	secrets = append(secrets, t.APIKey)
-	secrets = append(secrets, extraSecrets...)
 	var reqBody io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -157,7 +172,7 @@ func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path stri
 	}
 	req, err := http.NewRequestWithContext(cctx, method, d.endpoint(t)+path, reqBody)
 	if err != nil {
-		return 0, sandbox.RedactError(err, secrets...)
+		return 0, redactSecretsError(err, t.APIKey, extraSecrets)
 	}
 	req.Header.Set("Authorization", "Bearer "+t.APIKey)
 	req.Header.Set("Accept", "application/json")
@@ -166,17 +181,26 @@ func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path stri
 	}
 	resp, err := d.client().Do(req)
 	if err != nil {
-		return 0, sandbox.RedactError(err, secrets...)
+		return 0, redactSecretsError(err, t.APIKey, extraSecrets)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if out == nil {
+		if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)); err != nil {
+			return resp.StatusCode, redactSecretsError(err, t.APIKey, extraSecrets)
+		}
+		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+			return resp.StatusCode, redactSecretsError(fmt.Errorf("computesdk %s %s: status %d", method, path, resp.StatusCode), t.APIKey, extraSecrets)
+		}
+		return resp.StatusCode, nil
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return resp.StatusCode, sandbox.RedactError(err, secrets...)
+		return resp.StatusCode, redactSecretsError(err, t.APIKey, extraSecrets)
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return resp.StatusCode, sandbox.RedactError(fmt.Errorf("computesdk %s %s: status %d", method, path, resp.StatusCode), secrets...)
+		return resp.StatusCode, redactSecretsError(fmt.Errorf("computesdk %s %s: status %d", method, path, resp.StatusCode), t.APIKey, extraSecrets)
 	}
-	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
+	if len(bytes.TrimSpace(raw)) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
 			return resp.StatusCode, err
 		}

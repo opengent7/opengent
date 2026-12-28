@@ -124,3 +124,72 @@ func BenchmarkCopyFlush(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkRewriteThinkingAdaptive(b *testing.B) {
+	for _, sz := range []struct {
+		name  string
+		bytes int
+	}{
+		{"512KB", 512 << 10},
+		{"1MB", 1 << 20},
+	} {
+		payload := buildBenchCodingPayload(sz.bytes, `"thinking":{"type":"enabled","budget_tokens":16000}`)
+		b.Run("Anthropic_"+sz.name, func(b *testing.B) {
+			b.SetBytes(int64(len(payload)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out, ok := rewriteThinkingAdaptive(payload)
+				if !ok || len(out) == 0 {
+					b.Fatal("expected rewrite")
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkEnsureAnthropicThinkingBudget(b *testing.B) {
+	missingBudget := buildBenchCodingPayload(512<<10, `"thinking":{"type":"enabled"},"output_config":{"effort":"high"}`)
+	b.Run("Anthropic_InsertBudget_512KB", func(b *testing.B) {
+		b.SetBytes(int64(len(missingBudget)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			out := compatBody(wire.Anthropic, missingBudget, "claude-sonnet-4-5", true)
+			if len(out) == 0 {
+				b.Fatal("empty output")
+			}
+		}
+	})
+}
+
+func BenchmarkIsEmptyReplyJSON(b *testing.B) {
+	text32K := strings.Repeat("func processItem(id int) error { return handle(id) } ", 600)
+	chatReply := []byte(`{"id":"chatcmpl_1","object":"chat.completion","created":1700000000,"model":"gpt-5","choices":[{"index":0,"message":{"role":"assistant","content":"` + text32K + `"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":8000}}`)
+	antReply := []byte(`{"id":"msg_1","type":"message","role":"assistant","model":"claude-sonnet-4-5","content":[{"type":"thinking","thinking":"` + text32K[:4096] + `"},{"type":"text","text":"` + text32K + `"}],"stop_reason":"end_turn","usage":{"input_tokens":1000,"output_tokens":8000}}`)
+	respReply := []byte(`{"id":"resp_1","object":"response","status":"completed","output":[{"id":"msg_1","type":"message","role":"assistant","content":[{"type":"output_text","text":"` + text32K + `"}]}]}`)
+	gemReply := []byte(`{"candidates":[{"content":{"role":"model","parts":[{"text":"` + text32K + `"}]},"finishReason":"STOP"}]}`)
+
+	cases := []struct {
+		name  string
+		proto wire.Protocol
+		body  []byte
+	}{
+		{"Chat_32KB", wire.Chat, chatReply},
+		{"Anthropic_36KB", wire.Anthropic, antReply},
+		{"Responses_32KB", wire.Responses, respReply},
+		{"Gemini_32KB", wire.Gemini, gemReply},
+	}
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			b.SetBytes(int64(len(tc.body)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				if isEmptyReplyJSON(tc.proto, tc.body) {
+					b.Fatal("expected non-empty reply")
+				}
+			}
+		})
+	}
+}

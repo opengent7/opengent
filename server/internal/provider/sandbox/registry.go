@@ -19,6 +19,10 @@ func (r Registration) CapabilitiesFor(t Target) provider.Capabilities {
 	if driverIsNil(r.Driver) {
 		return provider.Capabilities{}
 	}
+	return r.capabilitiesForTrusted(t)
+}
+
+func (r Registration) capabilitiesForTrusted(t Target) provider.Capabilities {
 	caps := CapabilitiesFor(r.Driver, t)
 	desc := r.Descriptor
 	if desc.Driver == "" {
@@ -184,11 +188,16 @@ func validateDriverCapabilities(desc domain.SandboxDriverDescriptor, caps provid
 	return nil
 }
 
-func (r *Registry) Lookup(key string) (Registration, bool) {
+func (r *Registry) lookupEntry(key string) (Registration, bool) {
 	if r == nil {
 		return Registration{}, false
 	}
 	registration, ok := r.entries[key]
+	return registration, ok
+}
+
+func (r *Registry) Lookup(key string) (Registration, bool) {
+	registration, ok := r.lookupEntry(key)
 	if !ok {
 		return Registration{}, false
 	}

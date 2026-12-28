@@ -33,7 +33,7 @@ type Rest struct {
 }
 
 type rests struct {
-	mu       sync.Mutex
+	mu       sync.RWMutex
 	m        map[string]Rest
 	failures map[string]int
 }
@@ -193,25 +193,39 @@ func (s *State) Served(c Candidate) {
 	}
 }
 
-func (s *State) RestOf(c Candidate) (Rest, bool) {
-	s.rests.mu.Lock()
-	defer s.rests.mu.Unlock()
-	now := s.now()
-	who := c.Who()
-	if r, ok := s.rests.m[who]; ok && now.Before(r.Until) {
+func restOfLocked(m map[string]Rest, now time.Time, c Candidate, keyBuf *[192]byte) (Rest, bool) {
+	who := append(keyBuf[:0], c.ProviderID...)
+	who = append(who, '/')
+	who = append(who, c.AccountID...)
+	if r, ok := m[string(who)]; ok && now.Before(r.Until) {
 		return r, true
 	}
+	whoLen := len(who)
 	if c.ProtocolScope != "" {
-		if r, ok := s.rests.m[scopedKey(who, c.ProtocolScope)]; ok && now.Before(r.Until) {
+		pk := append(who[:whoLen], '\x00')
+		pk = append(pk, c.ProtocolScope...)
+		if r, ok := m[string(pk)]; ok && now.Before(r.Until) {
 			return r, true
 		}
 	}
 	if c.BackendModel != "" {
-		if r, ok := s.rests.m[modelKey(who, c.BackendModel)]; ok && now.Before(r.Until) {
+		mk := append(who[:whoLen], '\x00', 'm', '\x00')
+		mk = append(mk, c.BackendModel...)
+		if r, ok := m[string(mk)]; ok && now.Before(r.Until) {
 			return r, true
 		}
 	}
 	return Rest{}, false
+}
+
+func (s *State) RestOf(c Candidate) (Rest, bool) {
+	s.rests.mu.RLock()
+	defer s.rests.mu.RUnlock()
+	if len(s.rests.m) == 0 {
+		return Rest{}, false
+	}
+	var keyBuf [192]byte
+	return restOfLocked(s.rests.m, s.now(), c, &keyBuf)
 }
 
 func (s *State) Order(strategy, group string, cs []Candidate, sticky string) []Candidate {
@@ -226,14 +240,41 @@ func (s *State) restLast(cs []Candidate) []Candidate {
 	if len(cs) < 2 {
 		return cs
 	}
-	ready := make([]Candidate, 0, len(cs))
-	var resting []Candidate
-	for _, c := range cs {
-		if _, ok := s.RestOf(c); ok {
-			resting = append(resting, c)
-		} else {
-			ready = append(ready, c)
+	s.rests.mu.RLock()
+	if len(s.rests.m) == 0 {
+		s.rests.mu.RUnlock()
+		return cs
+	}
+	now := s.now()
+	var restBuf [64]bool
+	var isRest []bool
+	if len(cs) <= len(restBuf) {
+		isRest = restBuf[:len(cs)]
+	} else {
+		isRest = make([]bool, len(cs))
+	}
+	var keyBuf [192]byte
+	restCount := 0
+	for i := range cs {
+		if _, ok := restOfLocked(s.rests.m, now, cs[i], &keyBuf); ok {
+			isRest[i] = true
+			restCount++
 		}
 	}
-	return append(ready, resting...)
+	s.rests.mu.RUnlock()
+	if restCount == 0 || restCount == len(cs) {
+		return cs
+	}
+	out := make([]Candidate, 0, len(cs))
+	for i := range cs {
+		if !isRest[i] {
+			out = append(out, cs[i])
+		}
+	}
+	for i := range cs {
+		if isRest[i] {
+			out = append(out, cs[i])
+		}
+	}
+	return out
 }

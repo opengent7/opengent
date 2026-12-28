@@ -126,6 +126,22 @@ var registeredDriverCatalog = []DriverCatalogEntry{
 	{Driver: GPUDriverRunPod, DisplayName: "RunPod", Family: DriverFamilyGPUContainer, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack1, BillingStopMode: BillingStopManagedSandbox, IdleSleepSavesCompute: true},
 }
 
+var (
+	driverCatalogByID         map[string]DriverCatalogEntry
+	computeSDKSubProviderByID map[string]ComputeSDKSubProviderEntry
+)
+
+func init() {
+	driverCatalogByID = make(map[string]DriverCatalogEntry, len(registeredDriverCatalog))
+	for _, entry := range registeredDriverCatalog {
+		driverCatalogByID[entry.Driver] = entry
+	}
+	computeSDKSubProviderByID = make(map[string]ComputeSDKSubProviderEntry, len(computeSDKSubProviderCatalog))
+	for _, entry := range computeSDKSubProviderCatalog {
+		computeSDKSubProviderByID[entry.ID] = entry
+	}
+}
+
 func AllDriverCatalogEntries() []DriverCatalogEntry {
 	out := make([]DriverCatalogEntry, len(registeredDriverCatalog))
 	copy(out, registeredDriverCatalog)
@@ -133,13 +149,8 @@ func AllDriverCatalogEntries() []DriverCatalogEntry {
 }
 
 func LookupDriverCatalogEntry(driver string) (DriverCatalogEntry, bool) {
-	key := strings.TrimSpace(driver)
-	for _, entry := range registeredDriverCatalog {
-		if entry.Driver == key {
-			return entry, true
-		}
-	}
-	return DriverCatalogEntry{}, false
+	entry, ok := driverCatalogByID[strings.TrimSpace(driver)]
+	return entry, ok
 }
 
 type ComputeSDKSubProviderEntry struct {
@@ -190,13 +201,8 @@ func ComputeSDKSubProviderCatalog() []ComputeSDKSubProviderEntry {
 }
 
 func LookupComputeSDKSubProvider(id string) (ComputeSDKSubProviderEntry, bool) {
-	key := strings.TrimSpace(id)
-	for _, entry := range computeSDKSubProviderCatalog {
-		if entry.ID == key {
-			return entry, true
-		}
-	}
-	return ComputeSDKSubProviderEntry{}, false
+	entry, ok := computeSDKSubProviderByID[strings.TrimSpace(id)]
+	return entry, ok
 }
 
 var (
@@ -216,7 +222,7 @@ func RequireProductionSchedulable(driver string, production bool, quarantined []
 	if slices.Contains(quarantined, key) {
 		return fmt.Errorf("%w: %q is quarantined by platform policy", ErrDriverQuarantined, key)
 	}
-	entry, ok := LookupDriverCatalogEntry(key)
+	entry, ok := driverCatalogByID[key]
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrDriverNotRegistered, key)
 	}
@@ -234,13 +240,17 @@ func CheckTargetDriverAdmission(driver string, production bool, quarantined []st
 	if slices.Contains(quarantined, key) {
 		return fmt.Errorf("%w: %q is quarantined by platform policy", ErrDriverQuarantined, key)
 	}
-	if _, ok := LookupDriverCatalogEntry(key); !ok {
+	entry, ok := driverCatalogByID[key]
+	if !ok {
 		if !production && allowUnregisteredInDev {
 			return nil
 		}
 		return fmt.Errorf("%w: %q", ErrDriverNotRegistered, key)
 	}
-	return RequireProductionSchedulable(key, production, quarantined)
+	if production && entry.Stage < Stage3LiveBillingAndCleanupVerified {
+		return fmt.Errorf("%w: %q is at %s (requires %s)", ErrDriverStageNotProductionReady, key, entry.Stage, Stage3LiveBillingAndCleanupVerified)
+	}
+	return nil
 }
 
 func ValidateComputeSDKSubProvider(subProvider string, production bool, quarantined []string) error {
@@ -248,7 +258,7 @@ func ValidateComputeSDKSubProvider(subProvider string, production bool, quaranti
 	if key == "" {
 		return fmt.Errorf("%w: sub_provider is required", ErrComputeSDKSubProviderUnknown)
 	}
-	entry, ok := LookupComputeSDKSubProvider(key)
+	entry, ok := computeSDKSubProviderByID[key]
 	if !ok {
 		return fmt.Errorf("%w: %q is not in static ComputeSDK catalog", ErrComputeSDKSubProviderUnknown, key)
 	}

@@ -532,3 +532,113 @@ func TestLoopGuardPendingAndCurBufBoundedGrowthPrivacy(t *testing.T) {
 		cb.Clear()
 	})
 }
+
+func TestFastPathBoundaryEquivalence(t *testing.T) {
+	t.Run("runOn resets on non-periodic medium line for text and tool args", func(t *testing.T) {
+		periodicUnit := strings.Repeat("alpha beta gamma ", 260)
+		var nonPeriodic strings.Builder
+		for i := range 90 {
+			fmt.Fprintf(&nonPeriodic, "tok%d_%d ", i, i*31+7)
+		}
+		medLine := nonPeriodic.String()
+
+		g := New()
+		if g.FeedText(periodicUnit) {
+			t.Fatal("first periodic unit should not trip alone")
+		}
+		if g.text.runOn != 1 {
+			t.Fatalf("expected text.runOn=1, got %d", g.text.runOn)
+		}
+		if g.FeedText(medLine + "\n") {
+			t.Fatal("medium non-periodic line should not trip")
+		}
+		if g.text.runOn != 0 {
+			t.Fatalf("expected text.runOn reset to 0, got %d", g.text.runOn)
+		}
+		if g.FeedText(periodicUnit) {
+			t.Fatal("single periodic unit after reset should not trip")
+		}
+		if !g.FeedText(periodicUnit) {
+			t.Fatal("two consecutive periodic units must trip")
+		}
+
+		g2 := New()
+		for i := range argRunOnUnits - 1 {
+			if g2.FeedToolArgs(periodicUnit, true) {
+				t.Fatalf("tool args tripped too early at unit %d", i)
+			}
+		}
+		if g2.argLoop.runOn != argRunOnUnits-1 {
+			t.Fatalf("expected argLoop.runOn=%d, got %d", argRunOnUnits-1, g2.argLoop.runOn)
+		}
+		if g2.FeedToolArgs(medLine+"\n", true) {
+			t.Fatal("medium non-periodic tool arg line should not trip")
+		}
+		if g2.argLoop.runOn != 0 {
+			t.Fatalf("expected argLoop.runOn reset to 0, got %d", g2.argLoop.runOn)
+		}
+		tripped := false
+		for range argRunOnUnits {
+			if g2.FeedToolArgs(periodicUnit, true) {
+				tripped = true
+				break
+			}
+		}
+		if !tripped {
+			t.Fatal("argRunOnUnits consecutive periodic tool arg units must trip")
+		}
+	})
+
+	t.Run("unescDyn scrubs plaintext immediately after FeedSSE", func(t *testing.T) {
+		g := New()
+		secret := "SUPER_SECRET_PAYLOAD_999"
+		body := strings.Repeat("x", 600) + secret + `\n`
+		ev := []byte(`data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"` + body + `"}}` + "\n\n")
+		if g.FeedSSE(ev) {
+			t.Fatal("unexpected trip")
+		}
+		if cap(g.unescDyn) == 0 {
+			t.Fatal("expected unescDyn to be allocated for >512B escaped delta")
+		}
+		backing := g.unescDyn[:cap(g.unescDyn)]
+		if bytes.Contains(backing, []byte(secret)) {
+			t.Fatal("unescDyn retained plaintext secret after FeedSSE returned")
+		}
+		for i, b := range backing {
+			if b != 0 {
+				t.Fatalf("unescDyn byte %d not zeroed: %d", i, b)
+			}
+		}
+	})
+
+	t.Run("reused argLoop still isolates and detects loops across tool boundaries", func(t *testing.T) {
+		g := New()
+		for call := range 10 {
+			g.FeedSSE([]byte(fmt.Sprintf("data: {\"type\":\"content_block_start\",\"index\":%d,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t_%d\",\"name\":\"write\"}}\n\n", call, call)))
+			for i := range 20 {
+				ev := fmt.Sprintf("data: {\"type\":\"content_block_delta\",\"index\":%d,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"repeated tool line forever\\\\n\"}}\n\n", call)
+				if g.FeedSSE([]byte(ev)) {
+					t.Fatalf("false trip on tool call %d iter %d", call, i)
+				}
+			}
+			g.FeedSSE([]byte(fmt.Sprintf("data: {\"type\":\"content_block_stop\",\"index\":%d}\n\n", call)))
+		}
+		if g.argLoop == nil || g.argLoop.n != 0 || g.argActive {
+			t.Fatalf("expected reused reset argLoop, got argLoop=%v active=%v", g.argLoop != nil, g.argActive)
+		}
+		tripped := false
+		for range 700 {
+			ev := `data: {"type":"content_block_delta","index":10,"delta":{"type":"input_json_delta","partial_json":"repeated tool line forever\\n"}}` + "\n\n"
+			if g.FeedSSE([]byte(ev)) {
+				tripped = true
+				break
+			}
+		}
+		if !tripped {
+			t.Fatal("expected reused argLoop to trip on sustained repeating tool args")
+		}
+		if g.argLoop != nil {
+			t.Fatal("expected argLoop released on trip")
+		}
+	})
+}

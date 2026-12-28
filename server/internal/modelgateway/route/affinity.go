@@ -54,7 +54,7 @@ const autoCacheFreshWindow = 5 * time.Minute
 const autoCacheMinTokens int64 = 1024
 
 type stickies struct {
-	mu sync.Mutex
+	mu sync.RWMutex
 	m  map[string]stick
 }
 
@@ -101,9 +101,21 @@ func (s *State) evict(now time.Time) {
 }
 
 func (s *State) stuckEntry(key string) (stick, bool) {
+	s.sticky.mu.RLock()
+	st, ok := s.sticky.m[key]
+	if !ok {
+		s.sticky.mu.RUnlock()
+		return stick{}, false
+	}
+	if s.now().Before(st.until) {
+		s.sticky.mu.RUnlock()
+		return st, true
+	}
+	s.sticky.mu.RUnlock()
+
 	s.sticky.mu.Lock()
 	defer s.sticky.mu.Unlock()
-	st, ok := s.sticky.m[key]
+	st, ok = s.sticky.m[key]
 	if !ok {
 		return stick{}, false
 	}
@@ -163,9 +175,17 @@ func (s *State) willKeepSticky(key string, policy Policy, cs []Candidate) bool {
 	return !resting
 }
 
+func whoMatches(c Candidate, who string) bool {
+	pLen := len(c.ProviderID)
+	return len(who) == pLen+1+len(c.AccountID) &&
+		who[pLen] == '/' &&
+		who[:pLen] == c.ProviderID &&
+		who[pLen+1:] == c.AccountID
+}
+
 func matchStuckCandidate(cs []Candidate, st stick, strict bool) int {
-	for i, c := range cs {
-		if c.Who() == st.who && c.BackendModel == st.model && c.ReasoningEffort == st.effort {
+	for i := range cs {
+		if cs[i].BackendModel == st.model && cs[i].ReasoningEffort == st.effort && whoMatches(cs[i], st.who) {
 			return i
 		}
 	}
@@ -173,15 +193,15 @@ func matchStuckCandidate(cs []Candidate, st stick, strict bool) int {
 		return -1
 	}
 	if st.model != "" {
-		for i, c := range cs {
-			if c.Who() == st.who && c.BackendModel == st.model {
+		for i := range cs {
+			if cs[i].BackendModel == st.model && whoMatches(cs[i], st.who) {
 				return i
 			}
 		}
 		return -1
 	}
-	for i, c := range cs {
-		if c.Who() == st.who {
+	for i := range cs {
+		if whoMatches(cs[i], st.who) {
 			return i
 		}
 	}
@@ -216,8 +236,8 @@ func (s *State) affineWithPolicy(strategy, group, key string, cs []Candidate, po
 	if strategy == StrategyWeighted {
 		s.weightedKept(group, cs[0], cs[at])
 	}
-	out := make([]Candidate, 0, len(cs))
-	out = append(out, cs[at])
-	out = append(out, cs[:at]...)
-	return append(out, cs[at+1:]...), false
+	picked := cs[at]
+	copy(cs[1:at+1], cs[:at])
+	cs[0] = picked
+	return cs, false
 }

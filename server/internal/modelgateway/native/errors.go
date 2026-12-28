@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -506,6 +507,84 @@ func isInferencePath(proto wire.Protocol, method, path string) bool {
 	return translate.IsInferencePath(proto, path)
 }
 
+func lookupFoldFieldRaw(src []byte, fields []wire.TopLevelField, lowerTarget string) []byte {
+	var exact, alias []byte
+	for i := range fields {
+		f := &fields[i]
+		if !f.KeyEqualFold(src, lowerTarget) {
+			continue
+		}
+		if f.KeyEquals(src, lowerTarget) {
+			exact = f.ValRaw(src)
+		} else {
+			alias = f.ValRaw(src)
+		}
+	}
+	if exact != nil {
+		return exact
+	}
+	return alias
+}
+
+func jsonStringHasNonSpace(raw []byte) bool {
+	if len(raw) <= 2 || raw[0] != '"' || raw[len(raw)-1] != '"' {
+		return false
+	}
+	inner := raw[1 : len(raw)-1]
+	hasEsc := false
+	for i := 0; i < len(inner); {
+		c := inner[i]
+		if c == '\\' {
+			hasEsc = true
+			break
+		}
+		if c < utf8.RuneSelf {
+			if c != ' ' && c != '\t' && c != '\n' && c != '\r' && c != '\v' && c != '\f' {
+				return true
+			}
+			i++
+			continue
+		}
+		r, sz := utf8.DecodeRune(inner[i:])
+		if !unicode.IsSpace(r) {
+			return true
+		}
+		i += sz
+	}
+	if !hasEsc {
+		return false
+	}
+	var s string
+	return json.Unmarshal(raw, &s) == nil && strings.TrimSpace(s) != ""
+}
+
+func jsonArrayHasElements(raw []byte) bool {
+	if len(raw) < 2 || raw[0] != '[' || raw[len(raw)-1] != ']' {
+		return false
+	}
+	for _, c := range raw[1 : len(raw)-1] {
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			return true
+		}
+	}
+	return false
+}
+
+func hasNonEmptyContentFast(raw []byte) bool {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, []byte("null")) {
+		return false
+	}
+	switch b[0] {
+	case '"':
+		return jsonStringHasNonSpace(b)
+	case '[':
+		return jsonArrayHasElements(b)
+	default:
+		return true
+	}
+}
+
 func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -514,6 +593,437 @@ func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 	if trimmed[0] != '{' {
 		return false
 	}
+	var topBuf [16]wire.TopLevelField
+	n, overflow, ok := wire.ScanTopLevelFields(trimmed, topBuf[:])
+	if !ok {
+		return false
+	}
+	var fields []wire.TopLevelField
+	if !overflow {
+		fields = topBuf[:n]
+	} else {
+		obj, ok := wire.ParseTopLevelObject(trimmed)
+		if !ok {
+			return false
+		}
+		fields = obj.Fields
+	}
+
+	switch proto {
+	case wire.Anthropic:
+		rawContent := lookupFoldFieldRaw(trimmed, fields, "content")
+		if len(rawContent) >= 2 && rawContent[0] == '[' {
+			nonEmpty := false
+			wire.VisitArraySpans(rawContent, func(start, end int) bool {
+				blk := rawContent[start:end]
+				if len(blk) < 2 || blk[0] != '{' {
+					nonEmpty = true
+					return false
+				}
+				var typExact, typAlias, txtExact, txtAlias, thkExact, thkAlias []byte
+				wire.VisitObjectFields(blk, func(f wire.TopLevelField) bool {
+					v := f.ValRaw(blk)
+					switch {
+					case f.KeyEqualFold(blk, "type"):
+						if f.KeyEquals(blk, "type") {
+							typExact = v
+						} else {
+							typAlias = v
+						}
+					case f.KeyEqualFold(blk, "text"):
+						if f.KeyEquals(blk, "text") {
+							txtExact = v
+						} else {
+							txtAlias = v
+						}
+					case f.KeyEqualFold(blk, "thinking"):
+						if f.KeyEquals(blk, "thinking") {
+							thkExact = v
+						} else {
+							thkAlias = v
+						}
+					}
+					return true
+				})
+				rawType := typExact
+				if rawType == nil {
+					rawType = typAlias
+				}
+				rawText := txtExact
+				if rawText == nil {
+					rawText = txtAlias
+				}
+				rawThink := thkExact
+				if rawThink == nil {
+					rawThink = thkAlias
+				}
+				switch {
+				case wire.JSONStringEquals(rawType, "text"):
+					if jsonStringHasNonSpace(rawText) {
+						nonEmpty = true
+						return false
+					}
+				case wire.JSONStringEquals(rawType, "thinking"):
+					if jsonStringHasNonSpace(rawThink) {
+						nonEmpty = true
+						return false
+					}
+				default:
+					nonEmpty = true
+					return false
+				}
+				return true
+			})
+			if nonEmpty {
+				return false
+			}
+		}
+	case wire.Chat:
+		rawChoices := lookupFoldFieldRaw(trimmed, fields, "choices")
+		if len(rawChoices) >= 2 && rawChoices[0] == '[' {
+			nonEmpty := false
+			wire.VisitArraySpans(rawChoices, func(start, end int) bool {
+				ch := rawChoices[start:end]
+				if len(ch) < 2 || ch[0] != '{' {
+					return true
+				}
+				var msgExact, msgAlias []byte
+				wire.VisitObjectFields(ch, func(f wire.TopLevelField) bool {
+					if !f.KeyEqualFold(ch, "message") {
+						return true
+					}
+					if f.KeyEquals(ch, "message") {
+						msgExact = f.ValRaw(ch)
+					} else {
+						msgAlias = f.ValRaw(ch)
+					}
+					return true
+				})
+				msg := msgExact
+				if msg == nil {
+					msg = msgAlias
+				}
+				if len(msg) < 2 || msg[0] != '{' {
+					return true
+				}
+				var (
+					cExact, cAlias   []byte
+					tcExact, tcAlias []byte
+					fcExact, fcAlias []byte
+					rcExact, rcAlias []byte
+					rExact, rAlias   []byte
+				)
+				wire.VisitObjectFields(msg, func(f wire.TopLevelField) bool {
+					v := f.ValRaw(msg)
+					switch {
+					case f.KeyEqualFold(msg, "content"):
+						if f.KeyEquals(msg, "content") {
+							cExact = v
+						} else {
+							cAlias = v
+						}
+					case f.KeyEqualFold(msg, "tool_calls"):
+						if f.KeyEquals(msg, "tool_calls") {
+							tcExact = v
+						} else {
+							tcAlias = v
+						}
+					case f.KeyEqualFold(msg, "function_call"):
+						if f.KeyEquals(msg, "function_call") {
+							fcExact = v
+						} else {
+							fcAlias = v
+						}
+					case f.KeyEqualFold(msg, "reasoning_content"):
+						if f.KeyEquals(msg, "reasoning_content") {
+							rcExact = v
+						} else {
+							rcAlias = v
+						}
+					case f.KeyEqualFold(msg, "reasoning"):
+						if f.KeyEquals(msg, "reasoning") {
+							rExact = v
+						} else {
+							rAlias = v
+						}
+					}
+					return true
+				})
+				cRaw := cExact
+				if cRaw == nil {
+					cRaw = cAlias
+				}
+				tcRaw := tcExact
+				if tcRaw == nil {
+					tcRaw = tcAlias
+				}
+				fcRaw := fcExact
+				if fcRaw == nil {
+					fcRaw = fcAlias
+				}
+				rcRaw := rcExact
+				if rcRaw == nil {
+					rcRaw = rcAlias
+				}
+				rRaw := rExact
+				if rRaw == nil {
+					rRaw = rAlias
+				}
+				if jsonArrayHasElements(tcRaw) || hasJSONValue(fcRaw) ||
+					jsonStringHasNonSpace(rcRaw) || jsonStringHasNonSpace(rRaw) ||
+					hasNonEmptyContentFast(cRaw) {
+					nonEmpty = true
+					return false
+				}
+				return true
+			})
+			if nonEmpty {
+				return false
+			}
+		}
+	case wire.Responses:
+		if jsonStringHasNonSpace(lookupFoldFieldRaw(trimmed, fields, "output_text")) {
+			return false
+		}
+		rawOutput := lookupFoldFieldRaw(trimmed, fields, "output")
+		if len(rawOutput) >= 2 && rawOutput[0] == '[' {
+			nonEmpty := false
+			wire.VisitArraySpans(rawOutput, func(start, end int) bool {
+				item := rawOutput[start:end]
+				if len(item) < 2 || item[0] != '{' {
+					nonEmpty = true
+					return false
+				}
+				var typExact, typAlias, cntExact, cntAlias []byte
+				wire.VisitObjectFields(item, func(f wire.TopLevelField) bool {
+					v := f.ValRaw(item)
+					switch {
+					case f.KeyEqualFold(item, "type"):
+						if f.KeyEquals(item, "type") {
+							typExact = v
+						} else {
+							typAlias = v
+						}
+					case f.KeyEqualFold(item, "content"):
+						if f.KeyEquals(item, "content") {
+							cntExact = v
+						} else {
+							cntAlias = v
+						}
+					}
+					return true
+				})
+				rawType := typExact
+				if rawType == nil {
+					rawType = typAlias
+				}
+				if !wire.JSONStringEquals(rawType, "message") {
+					nonEmpty = true
+					return false
+				}
+				rawContent := cntExact
+				if rawContent == nil {
+					rawContent = cntAlias
+				}
+				if len(rawContent) >= 2 && rawContent[0] == '[' {
+					wire.VisitArraySpans(rawContent, func(ps, pe int) bool {
+						part := rawContent[ps:pe]
+						if len(part) < 2 || part[0] != '{' {
+							nonEmpty = true
+							return false
+						}
+						var ptExact, ptAlias, pxExact, pxAlias []byte
+						wire.VisitObjectFields(part, func(f wire.TopLevelField) bool {
+							v := f.ValRaw(part)
+							switch {
+							case f.KeyEqualFold(part, "type"):
+								if f.KeyEquals(part, "type") {
+									ptExact = v
+								} else {
+									ptAlias = v
+								}
+							case f.KeyEqualFold(part, "text"):
+								if f.KeyEquals(part, "text") {
+									pxExact = v
+								} else {
+									pxAlias = v
+								}
+							}
+							return true
+						})
+						pType := ptExact
+						if pType == nil {
+							pType = ptAlias
+						}
+						pText := pxExact
+						if pText == nil {
+							pText = pxAlias
+						}
+						if !wire.JSONStringEquals(pType, "output_text") || jsonStringHasNonSpace(pText) {
+							nonEmpty = true
+							return false
+						}
+						return true
+					})
+					if nonEmpty {
+						return false
+					}
+				}
+				return true
+			})
+			if nonEmpty {
+				return false
+			}
+		}
+	case wire.Gemini:
+		rawCands := lookupFoldFieldRaw(trimmed, fields, "candidates")
+		if len(rawCands) >= 2 && rawCands[0] == '[' {
+			nonEmpty := false
+			wire.VisitArraySpans(rawCands, func(start, end int) bool {
+				cand := rawCands[start:end]
+				if len(cand) < 2 || cand[0] != '{' {
+					return true
+				}
+				var cntExact, cntAlias []byte
+				wire.VisitObjectFields(cand, func(f wire.TopLevelField) bool {
+					if !f.KeyEqualFold(cand, "content") {
+						return true
+					}
+					if f.KeyEquals(cand, "content") {
+						cntExact = f.ValRaw(cand)
+					} else {
+						cntAlias = f.ValRaw(cand)
+					}
+					return true
+				})
+				cnt := cntExact
+				if cnt == nil {
+					cnt = cntAlias
+				}
+				if len(cnt) < 2 || cnt[0] != '{' {
+					return true
+				}
+				var partsExact, partsAlias []byte
+				wire.VisitObjectFields(cnt, func(f wire.TopLevelField) bool {
+					if !f.KeyEqualFold(cnt, "parts") {
+						return true
+					}
+					if f.KeyEquals(cnt, "parts") {
+						partsExact = f.ValRaw(cnt)
+					} else {
+						partsAlias = f.ValRaw(cnt)
+					}
+					return true
+				})
+				rawParts := partsExact
+				if rawParts == nil {
+					rawParts = partsAlias
+				}
+				if len(rawParts) < 2 || rawParts[0] != '[' {
+					return true
+				}
+				wire.VisitArraySpans(rawParts, func(ps, pe int) bool {
+					pt := rawParts[ps:pe]
+					if len(pt) < 2 || pt[0] != '{' {
+						return true
+					}
+					var (
+						tExact, tAlias   []byte
+						fcExact, fcAlias []byte
+						idExact, idAlias []byte
+						fdExact, fdAlias []byte
+						ecExact, ecAlias []byte
+						crExact, crAlias []byte
+					)
+					wire.VisitObjectFields(pt, func(f wire.TopLevelField) bool {
+						v := f.ValRaw(pt)
+						switch {
+						case f.KeyEqualFold(pt, "text"):
+							if f.KeyEquals(pt, "text") {
+								tExact = v
+							} else {
+								tAlias = v
+							}
+						case f.KeyEqualFold(pt, "functionCall"):
+							if f.KeyEquals(pt, "functionCall") {
+								fcExact = v
+							} else {
+								fcAlias = v
+							}
+						case f.KeyEqualFold(pt, "inlineData"):
+							if f.KeyEquals(pt, "inlineData") {
+								idExact = v
+							} else {
+								idAlias = v
+							}
+						case f.KeyEqualFold(pt, "fileData"):
+							if f.KeyEquals(pt, "fileData") {
+								fdExact = v
+							} else {
+								fdAlias = v
+							}
+						case f.KeyEqualFold(pt, "executableCode"):
+							if f.KeyEquals(pt, "executableCode") {
+								ecExact = v
+							} else {
+								ecAlias = v
+							}
+						case f.KeyEqualFold(pt, "codeExecutionResult"):
+							if f.KeyEquals(pt, "codeExecutionResult") {
+								crExact = v
+							} else {
+								crAlias = v
+							}
+						}
+						return true
+					})
+					tRaw := tExact
+					if tRaw == nil {
+						tRaw = tAlias
+					}
+					fcRaw := fcExact
+					if fcRaw == nil {
+						fcRaw = fcAlias
+					}
+					idRaw := idExact
+					if idRaw == nil {
+						idRaw = idAlias
+					}
+					fdRaw := fdExact
+					if fdRaw == nil {
+						fdRaw = fdAlias
+					}
+					ecRaw := ecExact
+					if ecRaw == nil {
+						ecRaw = ecAlias
+					}
+					crRaw := crExact
+					if crRaw == nil {
+						crRaw = crAlias
+					}
+					if jsonStringHasNonSpace(tRaw) ||
+						hasJSONValue(fcRaw) || hasJSONValue(idRaw) ||
+						hasJSONValue(fdRaw) || hasJSONValue(ecRaw) ||
+						hasJSONValue(crRaw) {
+						nonEmpty = true
+						return false
+					}
+					return true
+				})
+				return !nonEmpty
+			})
+			if nonEmpty {
+				return false
+			}
+		}
+	default:
+		return false
+	}
+
+	return isEmptyReplyJSONSlow(proto, trimmed)
+}
+
+func isEmptyReplyJSONSlow(proto wire.Protocol, trimmed []byte) bool {
 	switch proto {
 	case wire.Anthropic:
 		var v struct {
@@ -1093,68 +1603,163 @@ func isAdaptiveThinkingRefusal(status int, body []byte) bool {
 		(strings.Contains(m, "adaptive") && strings.Contains(m, "thinking") && strings.Contains(m, "not supported"))
 }
 
+var (
+	adaptiveThinkingDefaultRaw = []byte(`{"display":"summarized","type":"adaptive"}`)
+	effortLowObjRaw            = []byte(`{"effort":"low"}`)
+	effortMediumObjRaw         = []byte(`{"effort":"medium"}`)
+	effortHighObjRaw           = []byte(`{"effort":"high"}`)
+	effortMaxObjRaw            = []byte(`{"effort":"max"}`)
+	effortLowValRaw            = []byte(`"low"`)
+	effortMediumValRaw         = []byte(`"medium"`)
+	effortHighValRaw           = []byte(`"high"`)
+	effortMaxValRaw            = []byte(`"max"`)
+)
+
 func rewriteThinkingAdaptive(body []byte) ([]byte, bool) {
 	if !bytes.Contains(body, []byte(`"thinking"`)) {
 		return nil, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.UseNumber()
-	var m map[string]any
-	if err := dec.Decode(&m); err != nil || m == nil {
-		return nil, false
-	}
-	th, ok := m["thinking"].(map[string]any)
+	var topBuf [16]wire.TopLevelField
+	n, overflow, ok := wire.ScanTopLevelFields(body, topBuf[:])
 	if !ok {
 		return nil, false
 	}
-	if typ, _ := th["type"].(string); typ != "enabled" {
-		return nil, false
+	var fields []wire.TopLevelField
+	if !overflow {
+		fields = topBuf[:n]
+	} else {
+		obj, ok := wire.ParseTopLevelObject(body)
+		if !ok {
+			return nil, false
+		}
+		fields = obj.Fields
 	}
-	budget := 0
-	if bn, ok := th["budget_tokens"].(json.Number); ok {
-		if n, err := bn.Int64(); err == nil {
-			budget = int(n)
+	var rawThinking, rawOutputConfig []byte
+	for i := range fields {
+		f := &fields[i]
+		switch {
+		case f.KeyEquals(body, "thinking"):
+			rawThinking = f.ValRaw(body)
+		case f.KeyEquals(body, "output_config"):
+			rawOutputConfig = f.ValRaw(body)
 		}
 	}
-	nextThinking := map[string]any{"type": "adaptive", "display": "summarized"}
-	if disp, ok := th["display"].(string); ok && disp != "" {
-		nextThinking["display"] = disp
+	if len(rawThinking) < 2 || rawThinking[0] != '{' {
+		return nil, false
 	}
-	m["thinking"] = nextThinking
+	var thBuf [8]wire.TopLevelField
+	tn, tOver, ok := wire.ScanTopLevelFields(rawThinking, thBuf[:])
+	if !ok {
+		return nil, false
+	}
+	var thFields []wire.TopLevelField
+	if !tOver {
+		thFields = thBuf[:tn]
+	} else {
+		obj, ok := wire.ParseTopLevelObject(rawThinking)
+		if !ok {
+			return nil, false
+		}
+		thFields = obj.Fields
+	}
+	var rawType, rawBudget, rawDisplay []byte
+	for i := range thFields {
+		f := &thFields[i]
+		switch {
+		case f.KeyEquals(rawThinking, "type"):
+			rawType = f.ValRaw(rawThinking)
+		case f.KeyEquals(rawThinking, "budget_tokens"):
+			rawBudget = f.ValRaw(rawThinking)
+		case f.KeyEquals(rawThinking, "display"):
+			rawDisplay = f.ValRaw(rawThinking)
+		}
+	}
+	if !wire.JSONStringEquals(rawType, "enabled") {
+		return nil, false
+	}
+
+	budget := int64(0)
+	if len(rawBudget) > 0 && (rawBudget[0] == '-' || (rawBudget[0] >= '0' && rawBudget[0] <= '9')) {
+		if v, ok := parseJSONInt(rawBudget); ok {
+			budget = int64(v)
+		} else if parsed, err := strconv.ParseInt(string(rawBudget), 10, 64); err == nil {
+			budget = parsed
+		}
+	}
+
+	nextThinking := adaptiveThinkingDefaultRaw
+	if len(rawDisplay) > 2 && rawDisplay[0] == '"' && rawDisplay[len(rawDisplay)-1] == '"' {
+		var dispBuf [96]byte
+		b := append(dispBuf[:0], `{"display":`...)
+		b = append(b, rawDisplay...)
+		b = append(b, `,"type":"adaptive"}`...)
+		nextThinking = b
+	}
+
+	var ops [2]wire.SpliceOp
+	ops[0] = wire.SpliceOp{
+		Kind:     wire.SpliceSetExact,
+		Key:      "thinking",
+		RawValue: nextThinking,
+	}
+	nOps := 1
+
 	if budget > 0 {
-		oc, _ := m["output_config"].(map[string]any)
+		var effortObj, effortVal []byte
+		switch {
+		case budget <= 4096:
+			effortObj, effortVal = effortLowObjRaw, effortLowValRaw
+		case budget <= 12000:
+			effortObj, effortVal = effortMediumObjRaw, effortMediumValRaw
+		case budget <= 24000:
+			effortObj, effortVal = effortHighObjRaw, effortHighValRaw
+		default:
+			effortObj, effortVal = effortMaxObjRaw, effortMaxValRaw
+		}
+
 		hasEffort := false
-		if oc != nil {
-			if e, _ := oc["effort"].(string); e != "" {
-				hasEffort = true
+		var ocFields []wire.TopLevelField
+		ocValidObj := false
+		if len(rawOutputConfig) >= 2 && rawOutputConfig[0] == '{' {
+			var ocBuf [8]wire.TopLevelField
+			on, oOver, ok := wire.ScanTopLevelFields(rawOutputConfig, ocBuf[:])
+			if ok {
+				ocValidObj = true
+				if !oOver {
+					ocFields = ocBuf[:on]
+				} else if obj, ok := wire.ParseTopLevelObject(rawOutputConfig); ok {
+					ocFields = obj.Fields
+				}
+				var rawEffort []byte
+				for i := range ocFields {
+					if ocFields[i].KeyEquals(rawOutputConfig, "effort") {
+						rawEffort = ocFields[i].ValRaw(rawOutputConfig)
+					}
+				}
+				if len(rawEffort) > 2 && rawEffort[0] == '"' && rawEffort[len(rawEffort)-1] == '"' {
+					hasEffort = true
+				}
 			}
 		}
 		if !hasEffort {
-			var effort string
-			switch {
-			case budget <= 4096:
-				effort = "low"
-			case budget <= 12000:
-				effort = "medium"
-			case budget <= 24000:
-				effort = "high"
-			default:
-				effort = "max"
+			nextOC := effortObj
+			if ocValidObj {
+				nextOC = wire.TopLevelObject{Src: rawOutputConfig, Fields: ocFields}.Splice(wire.SpliceOp{
+					Kind:     wire.SpliceSetExact,
+					Key:      "effort",
+					RawValue: effortVal,
+				})
 			}
-			if oc == nil {
-				oc = map[string]any{}
+			ops[nOps] = wire.SpliceOp{
+				Kind:     wire.SpliceSetExact,
+				Key:      "output_config",
+				RawValue: nextOC,
 			}
-			oc["effort"] = effort
-			m["output_config"] = oc
+			nOps++
 		}
 	}
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if enc.Encode(m) != nil {
-		return nil, false
-	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), true
+
+	return wire.TopLevelObject{Src: body, Fields: fields}.Splice(ops[:nOps]...), true
 }
 
 func retryAfter(v string, clk clock.Clock) time.Duration {
