@@ -515,7 +515,7 @@ function ProviderRowActions({ tenant, provider, onEdit, onDelete }: ProviderRowA
             <Button
               variant="ghost"
               size="icon-sm"
-              aria-label={t("common:actions.more")}
+              aria-label={t("modelGateway:actionsFor", { name: provider.name })}
               disabled={test.isPending}
             />
           }

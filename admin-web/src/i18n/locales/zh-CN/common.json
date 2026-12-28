@@ -72,7 +72,7 @@
       "INTERNAL": "服务器内部错误，请稍后重试；问题持续时请把请求 ID 提供给管理员。",
       "PAYLOAD_TOO_LARGE": "请求内容过大，请减小后重试。",
       "SSO_REQUIRED": "请使用所属租户的单点登录。",
-      "TENANT_SUSPENDED": "该租户已停用。",
+      "TENANT_SUSPENDED": "该租户已暂停。",
       "SKILL_SCAN_BLOCKED": "Skill 静态安全扫描检出高危风险，当前租户策略已阻断发布与下发。",
       "MCP_SCAN_BLOCKED": "stdio MCP 静态安全扫描检出高危风险，当前租户策略已阻断保存与下发。",
       "PROVIDER_PLUGIN_NOT_ALLOWED": "该 Magpie 供应商插件未在平台审批白名单中，或平台/租户未开启插件接入开关。",

@@ -880,7 +880,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(officialKey).toHaveValue("");
   });
 
-  it("sends explicit empty base_url on detect and fetch after clearing a legacy upstream_base_url-only provider (v12 P2-3)", async () => {
+  it("omits provider_id and base_url on detect and fetch after clearing a legacy upstream_base_url-only provider (v12 P2-3)", async () => {
     const user = userEvent.setup();
     mockEditDeps();
     const detectSpy = vi.spyOn(api.modelGateway, "detectProtocols").mockResolvedValue({
@@ -912,11 +912,13 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
 
     await user.click(screen.getByRole("button", { name: "检测协议" }));
     await waitFor(() => expect(detectSpy).toHaveBeenCalledTimes(1));
-    expect(detectSpy.mock.calls[0]?.[0]?.body?.base_url).toBe("");
+    expect(detectSpy.mock.calls[0]?.[0]?.body?.provider_id).toBeUndefined();
+    expect(detectSpy.mock.calls[0]?.[0]?.body?.base_url).toBeUndefined();
 
     await user.click(screen.getByRole("button", { name: "获取模型列表" }));
     await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
-    expect(fetchSpy.mock.calls[0]?.[0]?.body?.base_url).toBe("");
+    expect(fetchSpy.mock.calls[0]?.[0]?.body?.provider_id).toBeUndefined();
+    expect(fetchSpy.mock.calls[0]?.[0]?.body?.base_url).toBeUndefined();
   });
 
   it("preserves /api/v1/responses wire path when duplicating a legacy path-prefixed provider (v12 P2-4)", async () => {

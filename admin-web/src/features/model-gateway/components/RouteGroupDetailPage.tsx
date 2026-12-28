@@ -204,7 +204,7 @@ function RouteGroupHeader({ tenant, group: g, onEdit }: GroupProps & { onEdit: (
         headers: { "X-OpenGent-Tenant": tenant },
         signal,
       }),
-    enabled: deleting && deleteOpenSeq > 0,
+    enabled: deleting && deleteOpenSeq > 0 && !remove.isPending && !remove.isSuccess,
     networkMode: "always",
     staleTime: 0,
     gcTime: 0,

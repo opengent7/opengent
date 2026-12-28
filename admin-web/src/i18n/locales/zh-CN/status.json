@@ -9,7 +9,7 @@
   },
   "tenant": {
     "active": "正常",
-    "suspended": "已停用",
+    "suspended": "已暂停",
     "deleting": "删除中"
   },
   "instance": {

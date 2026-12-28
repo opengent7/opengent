@@ -58,6 +58,8 @@ const SENSITIVE_QUERY_KEYS = new Set([
   "auth",
 ]);
 
+const EPHEMERAL_ACTION_QUERY_KEYS = new Set(["create"]);
+
 const INSTANCE_STATE_FILTER_PATH_RE = /^\/t\/[^/]+\/(?:instances|projects\/[^/]+)\/?$/;
 const VALID_INSTANCE_STATES = new Set([
   "pending",
@@ -142,7 +144,7 @@ export function sanitizeSearchStr(searchStr: string, pathname?: string): string 
       kept.append(key, value);
       continue;
     }
-    if (!SENSITIVE_QUERY_KEYS.has(lower)) {
+    if (!SENSITIVE_QUERY_KEYS.has(lower) && !EPHEMERAL_ACTION_QUERY_KEYS.has(lower)) {
       kept.append(key, value);
     }
   }

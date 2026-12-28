@@ -70,40 +70,6 @@ function DeleteProviderDialogContent({
   const [error, setError] = useState<unknown>(null);
   const [deleteKeys, setDeleteKeys] = useState(false);
   const external = provider.provider_kind === "external_connector";
-  const caps = useQuery({
-    ...providerCapabilitiesQuery(tenant, provider.id),
-    enabled: external,
-  });
-
-  const serverPreview = useQuery({
-    queryKey: [...modelGatewayKeys.providers(tenant), provider.id, "delete-preview", openSeq],
-    queryFn: ({ signal }) =>
-      api.modelGateway.previewDeleteProvider({
-        path: { provider: provider.id },
-        headers: { "X-OpenGent-Tenant": tenant },
-        signal,
-      }),
-    networkMode: "always",
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: "always",
-    retry: false,
-  });
-  const previewPending =
-    serverPreview.isPending || serverPreview.isFetching || serverPreview.isPaused;
-  const previewBlocked = previewPending || serverPreview.isError || !serverPreview.data;
-  const affected: AffectedRouteGroup[] = serverPreview.data
-    ? serverPreview.data.affected_route_groups.map((g) => ({
-        id: g.id,
-        name: g.name,
-        modelSlug: g.model_slug,
-        impact: !g.published ? "draft" : g.will_disable ? "disable" : "republish",
-        decisionModelCleared: g.decision_model_cleared,
-      }))
-    : [];
-  const affectedPolicies = serverPreview.data?.affected_policies ?? [];
-  const capability = caps.data?.items.find((c) => c.capability === "tokens.issue");
-  const canDeleteKeys = capability?.status === "supported";
   const managedKeysReason = (code?: string) => {
     for (const key of [`keyRotation.errorCodes.${code}`, `external.classes.${code}`]) {
       if (code && i18n.exists(`modelGateway:${key}`)) return t(`modelGateway:${key}` as never);
@@ -142,6 +108,42 @@ function DeleteProviderDialogContent({
     toastError: false,
     onSuccess: () => onDeleted?.(),
   });
+  const active = !remove.isPending && !remove.isSuccess;
+  const caps = useQuery({
+    ...providerCapabilitiesQuery(tenant, provider.id),
+    enabled: external && active,
+  });
+
+  const serverPreview = useQuery({
+    queryKey: modelGatewayKeys.providerDeletePreview(tenant, provider.id, openSeq),
+    queryFn: ({ signal }) =>
+      api.modelGateway.previewDeleteProvider({
+        path: { provider: provider.id },
+        headers: { "X-OpenGent-Tenant": tenant },
+        signal,
+      }),
+    enabled: active,
+    networkMode: "always",
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnMount: "always",
+    retry: false,
+  });
+  const previewPending =
+    serverPreview.isPending || serverPreview.isFetching || serverPreview.isPaused;
+  const previewBlocked = previewPending || serverPreview.isError || !serverPreview.data;
+  const affected: AffectedRouteGroup[] = serverPreview.data
+    ? serverPreview.data.affected_route_groups.map((g) => ({
+        id: g.id,
+        name: g.name,
+        modelSlug: g.model_slug,
+        impact: !g.published ? "draft" : g.will_disable ? "disable" : "republish",
+        decisionModelCleared: g.decision_model_cleared,
+      }))
+    : [];
+  const affectedPolicies = serverPreview.data?.affected_policies ?? [];
+  const capability = caps.data?.items.find((c) => c.capability === "tokens.issue");
+  const canDeleteKeys = capability?.status === "supported";
   const close = () => {
     setError(null);
     setDeleteKeys(false);

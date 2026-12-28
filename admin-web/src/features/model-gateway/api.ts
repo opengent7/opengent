@@ -213,6 +213,8 @@ export const modelGatewayKeys = {
   providers: (tenant: string) => [...modelGatewayKeys.all(tenant), "providers"] as const,
   provider: (tenant: string, id: string) =>
     [...modelGatewayKeys.all(tenant), "provider", id] as const,
+  providerDeletePreview: (tenant: string, id: string, openSeq: number) =>
+    [...modelGatewayKeys.provider(tenant, id), "delete-preview", openSeq] as const,
   accounts: (tenant: string, provider: string) =>
     [...modelGatewayKeys.all(tenant), "accounts", provider] as const,
   models: (tenant: string, provider: string) =>

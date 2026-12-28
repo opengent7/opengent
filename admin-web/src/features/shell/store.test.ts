@@ -118,6 +118,12 @@ describe("useShellStore navigation history", () => {
       .getState()
       .setLastConsolePath("/t/acme/settings?state=running&og_ticket=tkt_3&tab=general");
     expect(useShellStore.getState().lastConsolePath).toBe("/t/acme/settings?tab=general");
+
+    useShellStore.getState().recordListSearch("/t/acme/instances", "?create=true&state=running");
+    expect(useShellStore.getState().listSearchByPath["/t/acme/instances"]).toBe("?state=running");
+
+    useShellStore.getState().recordListSearch("/t/acme/instances", "?create=true");
+    expect(useShellStore.getState().listSearchByPath["/t/acme/instances"]).toBeUndefined();
   });
 
   it("prunes stale tenant listSearchByPath entries on tenant switch and caps total entries with LRU eviction", () => {

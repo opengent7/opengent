@@ -1,4 +1,5 @@
 {
+  "actionsFor": "Actions for {name}",
   "gate": {
     "title": "Tenant admins only",
     "description": "Model gateway providers, accounts, the model catalog and route groups are available to tenant admins only."

@@ -73,7 +73,7 @@ test.describe("model gateway administration", () => {
     await sheet.getByLabel("Base URL").fill("https://api.anthropic.com");
     await sheet.getByRole("button", { name: "添加", exact: true }).last().click();
     const providerRow = page.getByRole("row", { name: /Anthropic 自有/ });
-    await providerRow.getByRole("button", { name: "更多操作" }).click();
+    await providerRow.getByRole("button", { name: "Anthropic 自有 的操作" }).click();
     await page.getByRole("menuitem", { name: "详情" }).click();
     await expect(page).toHaveURL(/\/config\/model-gateway\/mgw_\d+$/);
     await expect(page.getByRole("heading", { name: "Anthropic 自有" })).toBeVisible();
@@ -577,7 +577,7 @@ test.describe("model gateway administration", () => {
     await sheet.getByRole("button", { name: "添加", exact: true }).click();
 
     await expect(page.getByTestId("provider-preset-picker")).not.toBeVisible();
-    await expect(page.getByRole("button", { name: "Volcengine Ark" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Volcengine Ark", exact: true })).toBeVisible();
     expect(gw.providers).toHaveLength(1);
     expect(gw.providers[0]?.fetch_models).toBe(false);
   });

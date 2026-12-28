@@ -237,3 +237,24 @@ it("blocks delete confirmation while preview fails and allows retry", async () =
   await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(2));
   await waitFor(() => expect(deleteBtn).toBeEnabled());
 });
+
+it("does not refetch delete-preview after provider deletion invalidates the providers list", async () => {
+  const user = userEvent.setup();
+  const previewSpy = vi.spyOn(api.modelGateway, "previewDeleteProvider").mockResolvedValue({
+    provider_id: PROVIDER.id,
+    affected_route_groups: [],
+    affected_policies: [],
+  } as never);
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(false) as never);
+  const del = vi.spyOn(api.modelGateway, "deleteProvider").mockResolvedValue(undefined as never);
+
+  const { onDeleted } = renderDialog();
+  await waitFor(() => expect(previewSpy).toHaveBeenCalledTimes(1));
+
+  await confirm(user);
+  await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(onDeleted).toHaveBeenCalledTimes(1));
+
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(previewSpy).toHaveBeenCalledTimes(1);
+});

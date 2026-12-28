@@ -1,4 +1,5 @@
 {
+  "actionsFor": "{name} 的操作",
   "gate": {
     "title": "仅租户管理员可用",
     "description": "模型网关的供应商、账户、模型目录与路由组只对租户管理员开放。"
