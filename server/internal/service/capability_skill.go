@@ -24,15 +24,7 @@ func skillEntry(r sqlc.Skill) domain.CapabilityEntry {
 	return domain.CapabilityEntry{Type: domain.CapabilitySkill, Scope: r.Scope, ProjectID: r.ProjectID, Status: r.Status, Published: r.CurrentVersionID.Valid}
 }
 
-func skillViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, rows []sqlc.Skill) ([]SkillView, error) {
-	modes, err := loadModes(ctx, q, tenantID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	verRows, err := q.SkillVersionNumbers(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
+func buildSkillViews(projectID string, rows []sqlc.Skill, modes capModes, verRows []sqlc.SkillVersionNumbersRow) []SkillView {
 	type verMeta struct {
 		version  int32
 		status   string
@@ -51,17 +43,33 @@ func skillViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string
 		vm := versions[r.ID]
 		out = append(out, newSkillView(r, ownMode(skillEntry(r), projectID, modes[capKey(domain.CapabilitySkill, r.ID)]), vm.version, vm.status, vm.findings))
 	}
-	return out, nil
+	return out
+}
+
+func skillViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, rows []sqlc.Skill) ([]SkillView, error) {
+	modes, err := loadModes(ctx, q, tenantID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	verRows, err := q.SkillVersionNumbers(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return buildSkillViews(projectID, rows, modes, verRows), nil
 }
 
 func (s *CapabilityService) ListSkills(ctx context.Context, projectID string) ([]SkillView, error) {
-	return listCapabilities(ctx, s, projectID, "list skills",
+	return listCapabilitiesBatched[sqlc.Skill, []sqlc.SkillVersionNumbersRow, SkillView](
+		ctx, s, projectID, "list skills",
 		func(q *sqlc.Queries, tid string) ([]sqlc.Skill, error) { return q.ListSkills(ctx, tid) },
+		func(q *sqlc.Queries, tid string) ([]sqlc.SkillVersionNumbersRow, error) {
+			return q.SkillVersionNumbers(ctx, tid)
+		},
 		func(a capAccess, r sqlc.Skill, pm capProjectModes) bool {
 			return a.capabilityVisible(skillEntry(r), r.ID, projectID, pm) && (projectID == "" || r.Scope == "tenant" || r.ProjectID == projectID)
 		},
-		func(q *sqlc.Queries, tid string, rows []sqlc.Skill) ([]SkillView, error) {
-			return skillViews(ctx, q, tid, projectID, rows)
+		func(_ capAccess, rows []sqlc.Skill, modes capModes, verRows []sqlc.SkillVersionNumbersRow) ([]SkillView, error) {
+			return buildSkillViews(projectID, rows, modes, verRows), nil
 		},
 	)
 }
@@ -254,22 +262,23 @@ func loadSkill(ctx context.Context, q *sqlc.Queries, a capAccess, id string, man
 }
 
 func (s *CapabilityService) GetSkill(ctx context.Context, id string) (SkillView, error) {
-	var out SkillView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		r, err := loadSkill(ctx, q, a, id, false)
-		if err != nil {
-			return err
-		}
-		views, err := skillViews(ctx, q, a.tenantID, "", []sqlc.Skill{r})
-		if err == nil {
-			out = views[0]
-		}
-		return err
-	})
-	if err != nil {
-		return SkillView{}, fmt.Errorf("get skill: %w", err)
-	}
-	return out, nil
+	return getCapabilityBatched[sqlc.Skill, []sqlc.SkillVersionNumbersRow, SkillView](
+		ctx, s, "skill", "get skill",
+		func(q *sqlc.Queries, tid string) (sqlc.Skill, error) {
+			return q.GetSkill(ctx, sqlc.GetSkillParams{TenantID: tid, ID: id})
+		},
+		func(r sqlc.Skill) (domain.CapabilityEntry, string) { return skillEntry(r), r.ID },
+		func(a capAccess, r sqlc.Skill) bool {
+			e := skillEntry(r)
+			return a.visible(e.Scope, e.ProjectID, e.Status)
+		},
+		func(q *sqlc.Queries, tid string) ([]sqlc.SkillVersionNumbersRow, error) {
+			return q.SkillVersionNumbers(ctx, tid)
+		},
+		func(_ capAccess, r sqlc.Skill, modes capModes, verRows []sqlc.SkillVersionNumbersRow) (SkillView, error) {
+			return buildSkillViews("", []sqlc.Skill{r}, modes, verRows)[0], nil
+		},
+	)
 }
 
 func (s *CapabilityService) UpdateSkill(ctx context.Context, id string, in SkillInput) (SkillView, error) {

@@ -28,28 +28,37 @@ func pluginEntry(r sqlc.AgentPlugin) domain.CapabilityEntry {
 	return domain.CapabilityEntry{Type: domain.CapabilityPlugin, Scope: "tenant", Status: r.Status, Published: r.CurrentVersionID.Valid}
 }
 
-func pluginViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, rows []sqlc.AgentPlugin) ([]PluginView, error) {
-	modes, err := loadModes(ctx, q, tenantID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	versions, err := pluginVersionMap(q.PluginVersionNumbers(ctx, tenantID))
-	if err != nil {
-		return nil, err
-	}
+func buildPluginViews(projectID string, rows []sqlc.AgentPlugin, modes capModes, verRows []sqlc.PluginVersionNumbersRow) ([]PluginView, error) {
+	versions, _ := pluginVersionMap(verRows, nil)
 	return mapRowsErr(rows, func(r sqlc.AgentPlugin) (PluginView, error) {
 		return newPluginView(r, ownMode(pluginEntry(r), projectID, modes[capKey(domain.CapabilityPlugin, r.ID)]), versions[r.ID])
 	})
 }
 
+func pluginViews(ctx context.Context, q *sqlc.Queries, tenantID, projectID string, rows []sqlc.AgentPlugin) ([]PluginView, error) {
+	modes, err := loadModes(ctx, q, tenantID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	verRows, err := q.PluginVersionNumbers(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return buildPluginViews(projectID, rows, modes, verRows)
+}
+
 func (s *CapabilityService) ListAgentPlugins(ctx context.Context, projectID string) ([]PluginView, error) {
-	return listCapabilities(ctx, s, projectID, "list agent plugins",
+	return listCapabilitiesBatched[sqlc.AgentPlugin, []sqlc.PluginVersionNumbersRow, PluginView](
+		ctx, s, projectID, "list agent plugins",
 		func(q *sqlc.Queries, tid string) ([]sqlc.AgentPlugin, error) { return q.ListAgentPlugins(ctx, tid) },
+		func(q *sqlc.Queries, tid string) ([]sqlc.PluginVersionNumbersRow, error) {
+			return q.PluginVersionNumbers(ctx, tid)
+		},
 		func(a capAccess, r sqlc.AgentPlugin, pm capProjectModes) bool {
 			return pluginVisible(a, r) && a.capabilityVisible(pluginEntry(r), r.ID, projectID, pm)
 		},
-		func(q *sqlc.Queries, tid string, rows []sqlc.AgentPlugin) ([]PluginView, error) {
-			return pluginViews(ctx, q, tid, projectID, rows)
+		func(_ capAccess, rows []sqlc.AgentPlugin, modes capModes, verRows []sqlc.PluginVersionNumbersRow) ([]PluginView, error) {
+			return buildPluginViews(projectID, rows, modes, verRows)
 		},
 	)
 }
@@ -272,22 +281,24 @@ func loadPlugin(ctx context.Context, q *sqlc.Queries, a capAccess, id string, ma
 }
 
 func (s *CapabilityService) GetAgentPlugin(ctx context.Context, id string) (PluginView, error) {
-	var out PluginView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a capAccess) error {
-		r, err := loadPlugin(ctx, q, a, id, false)
-		if err != nil {
-			return err
-		}
-		views, err := pluginViews(ctx, q, a.tenantID, "", []sqlc.AgentPlugin{r})
-		if err == nil {
-			out = views[0]
-		}
-		return err
-	})
-	if err != nil {
-		return PluginView{}, fmt.Errorf("get agent plugin: %w", err)
-	}
-	return out, nil
+	return getCapabilityBatched[sqlc.AgentPlugin, []sqlc.PluginVersionNumbersRow, PluginView](
+		ctx, s, "agent plugin", "get agent plugin",
+		func(q *sqlc.Queries, tid string) (sqlc.AgentPlugin, error) {
+			return q.GetAgentPlugin(ctx, sqlc.GetAgentPluginParams{TenantID: tid, ID: id})
+		},
+		func(r sqlc.AgentPlugin) (domain.CapabilityEntry, string) { return pluginEntry(r), r.ID },
+		pluginVisible,
+		func(q *sqlc.Queries, tid string) ([]sqlc.PluginVersionNumbersRow, error) {
+			return q.PluginVersionNumbers(ctx, tid)
+		},
+		func(_ capAccess, r sqlc.AgentPlugin, modes capModes, verRows []sqlc.PluginVersionNumbersRow) (PluginView, error) {
+			views, err := buildPluginViews("", []sqlc.AgentPlugin{r}, modes, verRows)
+			if err != nil {
+				return PluginView{}, err
+			}
+			return views[0], nil
+		},
+	)
 }
 
 func checkPluginSecrets(ctx context.Context, q *sqlc.Queries, tenantID string, refs []PluginSecretRef) ([]string, error) {
