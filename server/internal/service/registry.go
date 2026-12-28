@@ -161,44 +161,64 @@ func (s *RegistryService) IssueToken(ctx context.Context, in RegistryTokenReques
 		}
 	}
 	now := s.clk.Now()
-	var (
-		auditIssue bool
-		targetID   string
-	)
-	err = s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		robot, err := q.GetRegistryRobot(ctx, sqlc.GetRegistryRobotParams{TenantID: tenantID, ID: robotID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errRegistryAuth
+	readScope := store.Scope{TenantID: tenantID, ReadOnly: true}
+	recordAuthFail := func() {
+		if s.failLimiter != nil {
+			s.failLimiter.Allow(ipFailKey)
+			s.failLimiter.Allow(credFailKey)
 		}
+	}
+	var robot sqlc.RegistryRobotCredential
+	err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		r, err := q.GetRegistryRobot(ctx, sqlc.GetRegistryRobotParams{TenantID: tenantID, ID: robotID})
 		if err != nil {
 			return err
 		}
-		if robot.Username != user || robot.RevokedAt.Valid || !robot.ExpiresAt.Time.After(now) ||
-			subtle.ConstantTimeCompare([]byte(robot.SecretHash), []byte(auth.HashToken(pass))) != 1 {
-			return errRegistryAuth
-		}
+		robot = r
+		return nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		recordAuthFail()
+		return nil, errRegistryAuth
+	}
+	if err != nil {
+		return nil, err
+	}
+	if robot.Username != user || robot.RevokedAt.Valid || !robot.ExpiresAt.Time.After(now) ||
+		subtle.ConstantTimeCompare([]byte(robot.SecretHash), []byte(auth.HashToken(pass))) != 1 {
+		recordAuthFail()
+		return nil, errRegistryAuth
+	}
+	var tenantRow sqlc.Tenant
+	err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
 		t, err := q.GetTenant(ctx, tenantID)
 		if err != nil {
 			return err
 		}
-		if t.Status != domain.TenantActive {
-			return errRegistryAuth
-		}
-		settings, err := imageBuildSettings(ctx, q)
-		if err != nil {
-			return err
-		}
-		auditIssue = settings.AuditRegistryTokens
-		targetID = robot.TargetID
+		tenantRow = t
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, errRegistryAuth) && s.failLimiter != nil {
-			s.failLimiter.Allow(ipFailKey)
-			s.failLimiter.Allow(credFailKey)
-		}
 		return nil, err
 	}
+	if tenantRow.Status != domain.TenantActive {
+		recordAuthFail()
+		return nil, errRegistryAuth
+	}
+	var settings domain.ImageBuildSettings
+	err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+		cfg, err := imageBuildSettings(ctx, q)
+		if err != nil {
+			return err
+		}
+		settings = cfg
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	auditIssue := settings.AuditRegistryTokens
+	targetID := robot.TargetID
 	granted := domain.GrantRegistryPull(s.cfg.Namespace, tenantID, requested)
 	tok, exp, err := s.signer.Issue(user, granted, s.cfg.RobotTokenTTL)
 	if err != nil {
@@ -261,12 +281,15 @@ func (s *RegistryService) PullAuthForInstance(ctx context.Context, inst sqlc.Age
 		return nil, fmt.Errorf("instance %s has no target", inst.ID)
 	}
 	var targetType string
-	if err := s.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		var err error
-		targetType, err = q.GetRegistryTargetType(ctx, sqlc.GetRegistryTargetTypeParams{
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: inst.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		tt, err := q.GetRegistryTargetType(ctx, sqlc.GetRegistryTargetTypeParams{
 			ID: inst.TargetID.String, TenantID: inst.TenantID, PoolTenantID: ids.PoolTenant,
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		targetType = tt
+		return nil
 	}); err != nil {
 		return nil, fmt.Errorf("load target of %s: %w", inst.ID, err)
 	}
