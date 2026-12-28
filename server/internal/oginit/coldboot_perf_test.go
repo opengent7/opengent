@@ -2,6 +2,7 @@ package oginit
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -272,9 +273,97 @@ func TestOpStatusDiskUsageSingleflight32ConcurrentAndCleanShutdown(t *testing.T)
 	}, time.Second, 10*time.Millisecond, "background disk usage goroutine must not leak")
 }
 
+func sameMigrationKeyExceptAncestors(a, b t3MigrationCacheKey) bool {
+	a.ancestors = [sha256.Size]byte{}
+	b.ancestors = [sha256.Size]byte{}
+	return a == b
+}
+
+func expectedMigrationBootID(srv *Server) int64 {
+	if bootID, quiescent := srv.quiescentStoppedBootID(); quiescent {
+		return bootID
+	}
+	return srv.currentBootID()
+}
+
+type migrationMissOutcome int
+
+const (
+	migrationMissFail migrationMissOutcome = iota
+	migrationMissRetryHit
+	migrationMissRetryRefill
+)
+
+type migrationMissState struct {
+	attempt       int
+	cachedValid   bool
+	cachedKey     t3MigrationCacheKey
+	pendingRefill bool
+	refillBaseKey t3MigrationCacheKey
+	okBefore      bool
+	keyBefore     t3MigrationCacheKey
+	okAfter       bool
+	keyAfter      t3MigrationCacheKey
+	afterValid    bool
+	afterKey      t3MigrationCacheKey
+}
+
+func classifyMigrationCacheMiss(s migrationMissState) migrationMissOutcome {
+	if !s.okBefore || !s.okAfter {
+		return migrationMissFail
+	}
+	if !sameMigrationKeyExceptAncestors(s.keyBefore, s.keyAfter) {
+		return migrationMissFail
+	}
+	if s.afterValid && !sameMigrationKeyExceptAncestors(s.keyAfter, s.afterKey) {
+		return migrationMissFail
+	}
+	midReadAncestorDrift := s.keyAfter.ancestors != s.keyBefore.ancestors
+
+	if s.cachedValid {
+		if !sameMigrationKeyExceptAncestors(s.cachedKey, s.keyBefore) {
+			return migrationMissFail
+		}
+		preCallAncestorDrift := s.keyBefore.ancestors != s.cachedKey.ancestors
+		if !preCallAncestorDrift && !midReadAncestorDrift {
+			return migrationMissFail
+		}
+		if s.afterValid {
+			return migrationMissRetryHit
+		}
+		if midReadAncestorDrift {
+			return migrationMissRetryRefill
+		}
+		return migrationMissFail
+	}
+
+	if s.pendingRefill {
+		if !sameMigrationKeyExceptAncestors(s.refillBaseKey, s.keyBefore) {
+			return migrationMissFail
+		}
+		if s.afterValid {
+			return migrationMissRetryHit
+		}
+		if midReadAncestorDrift {
+			return migrationMissRetryRefill
+		}
+		return migrationMissFail
+	}
+
+	if s.attempt == 0 {
+		if s.afterValid {
+			return migrationMissRetryHit
+		}
+		if midReadAncestorDrift {
+			return migrationMissRetryRefill
+		}
+	}
+	return migrationMissFail
+}
+
 // external: migrationCacheKey hashes ancestor directory mtime/ctime (including $TMPDIR and /tmp);
 // concurrent `go test ./...` packages creating sibling temp dirs can bump an ancestor's mtime
-// between consecutive OpStatus calls and trigger a legitimate fail-closed cache miss.
+// between or during consecutive OpStatus calls and trigger a legitimate fail-closed cache miss or clear.
 func assertMigrationCacheHit(t *testing.T, srv *Server, ag *spyDiskUsageAgent, msg string) Response {
 	t.Helper()
 	uid, gid := ag.T3MigrationCredentials()
@@ -282,32 +371,394 @@ func assertMigrationCacheHit(t *testing.T, srv *Server, ag *spyDiskUsageAgent, m
 	if hasACL == nil {
 		hasACL = pathHasAccessACL
 	}
-	var st Response
-	for attempt := range 5 {
+	const maxAttempts = 6
+	var (
+		st            Response
+		pendingRefill bool
+		refillBaseKey t3MigrationCacheKey
+	)
+	for attempt := range maxAttempts {
 		srv.migMu.Lock()
 		cachedValid := srv.migCache.valid
 		cachedKey := srv.migCache.key
 		srv.migMu.Unlock()
 
-		keyBefore, okBefore := migrationCacheKey(cachedKey.bootID, ag.T3MigrationDBPath(), uid, gid, hasACL)
+		bootBefore := expectedMigrationBootID(srv)
+		keyBefore, okBefore := migrationCacheKey(bootBefore, ag.T3MigrationDBPath(), uid, gid, hasACL)
 		beforeCalls := ag.migCalls.Load()
 		st = srv.Handle(context.Background(), Request{Op: OpStatus})
 		require.True(t, st.OK)
 		if ag.migCalls.Load() == beforeCalls {
+			require.True(t, cachedValid, "%s: expected populated migration cache on cache hit", msg)
 			return st
 		}
-		keyAfter, okAfter := migrationCacheKey(cachedKey.bootID, ag.T3MigrationDBPath(), uid, gid, hasACL)
-		externalAncestorDrift := cachedValid && okBefore && okAfter &&
-			(keyBefore.ancestors != cachedKey.ancestors || keyAfter.ancestors != keyBefore.ancestors) &&
-			keyBefore.db == cachedKey.db && keyAfter.db == keyBefore.db &&
-			keyBefore.wal == cachedKey.wal && keyAfter.wal == keyBefore.wal &&
-			keyBefore.shm == cachedKey.shm && keyAfter.shm == keyBefore.shm
-		if externalAncestorDrift && attempt < 4 {
+
+		srv.migMu.Lock()
+		afterValid := srv.migCache.valid
+		afterKey := srv.migCache.key
+		srv.migMu.Unlock()
+		bootAfter := expectedMigrationBootID(srv)
+		keyAfter, okAfter := migrationCacheKey(bootAfter, ag.T3MigrationDBPath(), uid, gid, hasACL)
+
+		outcome := classifyMigrationCacheMiss(migrationMissState{
+			attempt:       attempt,
+			cachedValid:   cachedValid,
+			cachedKey:     cachedKey,
+			pendingRefill: pendingRefill,
+			refillBaseKey: refillBaseKey,
+			okBefore:      okBefore,
+			keyBefore:     keyBefore,
+			okAfter:       okAfter,
+			keyAfter:      keyAfter,
+			afterValid:    afterValid,
+			afterKey:      afterKey,
+		})
+		switch outcome {
+		case migrationMissRetryHit:
+			pendingRefill = false
 			continue
+		case migrationMissRetryRefill:
+			pendingRefill = true
+			refillBaseKey = keyAfter
+			continue
+		default:
+			require.Equal(t, beforeCalls, ag.migCalls.Load(), msg)
 		}
-		require.Equal(t, beforeCalls, ag.migCalls.Load(), msg)
 	}
+	t.Fatalf("%s: exhausted %d attempts without achieving a stable migration cache hit", msg, maxAttempts)
 	return st
+}
+
+func TestClassifyMigrationCacheMiss(t *testing.T) {
+	base := t3MigrationCacheKey{
+		bootID:    1,
+		dbPath:    "/tmp/t/userdata/statev2.sqlite",
+		uid:       1000,
+		gid:       1000,
+		ancestors: sha256.Sum256([]byte("anc-1")),
+		db:        fileStatKey{exists: true, ino: 10, size: 100},
+		wal:       fileStatKey{exists: false},
+		shm:       fileStatKey{exists: false},
+	}
+	anc2 := base
+	anc2.ancestors = sha256.Sum256([]byte("anc-2"))
+	anc3 := base
+	anc3.ancestors = sha256.Sum256([]byte("anc-3"))
+
+	changedDB := anc2
+	changedDB.db.size = 200
+	changedWAL := anc2
+	changedWAL.wal = fileStatKey{exists: true, ino: 11, size: 16}
+	changedSHM := anc2
+	changedSHM.shm = fileStatKey{exists: true, ino: 12, size: 32}
+	changedBoot := anc2
+	changedBoot.bootID = 2
+	changedPath := anc2
+	changedPath.dbPath = "/tmp/other/userdata/statev2.sqlite"
+	changedUID := anc2
+	changedUID.uid = 1001
+	changedGID := anc2
+	changedGID.gid = 1001
+
+	tests := []struct {
+		name  string
+		state migrationMissState
+		want  migrationMissOutcome
+	}{
+		{
+			name: "pre-call ancestor-only drift refills cache",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: anc2,
+				okAfter: true, keyAfter: anc2,
+				afterValid: true, afterKey: anc2,
+			},
+			want: migrationMissRetryHit,
+		},
+		{
+			name: "mid-read ancestor-only drift clears cache and schedules refill",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: base,
+				okAfter: true, keyAfter: anc2,
+				afterValid: false,
+			},
+			want: migrationMissRetryRefill,
+		},
+		{
+			name: "pre-call drift plus mid-read drift clears cache and schedules refill",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: anc2,
+				okAfter: true, keyAfter: anc3,
+				afterValid: false,
+			},
+			want: migrationMissRetryRefill,
+		},
+		{
+			name: "pre-call drift without mid-read drift but empty cache fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: anc2,
+				okAfter: true, keyAfter: anc2,
+				afterValid: false,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "pending refill populates cache and requires hit next",
+			state: migrationMissState{
+				attempt: 1, cachedValid: false, pendingRefill: true, refillBaseKey: anc2,
+				okBefore: true, keyBefore: anc2,
+				okAfter: true, keyAfter: anc2,
+				afterValid: true, afterKey: anc2,
+			},
+			want: migrationMissRetryHit,
+		},
+		{
+			name: "pending refill fails when cache stays empty without drift",
+			state: migrationMissState{
+				attempt: 1, cachedValid: false, pendingRefill: true, refillBaseKey: anc2,
+				okBefore: true, keyBefore: anc2,
+				okAfter: true, keyAfter: anc2,
+				afterValid: false,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "pending refill experiencing another mid-read ancestor drift stays bounded",
+			state: migrationMissState{
+				attempt: 1, cachedValid: false, pendingRefill: true, refillBaseKey: anc2,
+				okBefore: true, keyBefore: anc2,
+				okAfter: true, keyAfter: anc3,
+				afterValid: false,
+			},
+			want: migrationMissRetryRefill,
+		},
+		{
+			name: "warmup empty cache on attempt 0 refills cleanly",
+			state: migrationMissState{
+				attempt: 0, cachedValid: false,
+				okBefore: true, keyBefore: base,
+				okAfter: true, keyAfter: base,
+				afterValid: true, afterKey: base,
+			},
+			want: migrationMissRetryHit,
+		},
+		{
+			name: "warmup empty cache on attempt 0 fails if still unpopulated without drift",
+			state: migrationMissState{
+				attempt: 0, cachedValid: false,
+				okBefore: true, keyBefore: base,
+				okAfter: true, keyAfter: base,
+				afterValid: false,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "empty cache on attempt > 0 without pendingRefill fails",
+			state: migrationMissState{
+				attempt: 1, cachedValid: false,
+				okBefore: true, keyBefore: base,
+				okAfter: true, keyAfter: base,
+				afterValid: true, afterKey: base,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "persistent miss without any ancestor drift fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: base,
+				okAfter: true, keyAfter: base,
+				afterValid: true, afterKey: base,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "db file stat change fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: changedDB,
+				okAfter: true, keyAfter: changedDB,
+				afterValid: true, afterKey: changedDB,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "wal file stat change fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: changedWAL,
+				okAfter: true, keyAfter: changedWAL,
+				afterValid: true, afterKey: changedWAL,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "shm file stat change fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: changedSHM,
+				okAfter: true, keyAfter: changedSHM,
+				afterValid: true, afterKey: changedSHM,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "bootID change fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: changedBoot,
+				okAfter: true, keyAfter: changedBoot,
+				afterValid: true, afterKey: changedBoot,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "dbPath change fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: changedPath,
+				okAfter: true, keyAfter: changedPath,
+				afterValid: true, afterKey: changedPath,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "uid change fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: changedUID,
+				okAfter: true, keyAfter: changedUID,
+				afterValid: true, afterKey: changedUID,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "gid change fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: changedGID,
+				okAfter: true, keyAfter: changedGID,
+				afterValid: true, afterKey: changedGID,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "uncacheable before fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: false, keyBefore: anc2,
+				okAfter: true, keyAfter: anc2,
+				afterValid: true, afterKey: anc2,
+			},
+			want: migrationMissFail,
+		},
+		{
+			name: "uncacheable after fails",
+			state: migrationMissState{
+				cachedValid: true, cachedKey: base,
+				okBefore: true, keyBefore: anc2,
+				okAfter: false, keyAfter: anc2,
+				afterValid: false,
+			},
+			want: migrationMissFail,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, classifyMigrationCacheMiss(tc.state))
+		})
+	}
+}
+
+func TestOpStatusReadT3MigrationsCacheAncestorDriftRefillAndHit(t *testing.T) {
+	newFixture := func(t *testing.T) (*Server, *spyDiskUsageAgent, func(string)) {
+		t.Helper()
+		t3Home := realTempDir(t)
+		dbDir := filepath.Join(t3Home, "userdata")
+		require.NoError(t, os.MkdirAll(dbDir, 0o700))
+		dbPath := filepath.Join(dbDir, "statev2.sqlite")
+		require.NoError(t, os.WriteFile(dbPath, []byte("sqlite-v1"), 0o600))
+
+		var step atomic.Int64
+		bumpAncestor := func(tag string) {
+			t.Helper()
+			n := step.Add(1)
+			probe := filepath.Join(t3Home, "sibling-"+tag)
+			require.NoError(t, os.WriteFile(probe, []byte(tag), 0o600))
+			require.NoError(t, os.Remove(probe))
+			ts := time.Now().Add(time.Duration(n) * 5 * time.Second)
+			require.NoError(t, os.Chtimes(t3Home, ts, ts))
+		}
+
+		ag := &spyDiskUsageAgent{
+			fakeAgent:  &fakeAgent{},
+			migDBPath:  dbPath,
+			migEntries: []T3MigrationEntry{{ID: 1, Name: "init"}},
+		}
+		srv := &Server{
+			Runtime:      newFakeReservationRuntime(),
+			Agent:        ag,
+			Logger:       quiet,
+			RuntimeReady: func(context.Context) bool { return true },
+		}
+		return srv, ag, bumpAncestor
+	}
+
+	t.Run("mid-read ancestor drift clears cache then refills and hits", func(t *testing.T) {
+		srv, ag, bumpAncestor := newFixture(t)
+		st1 := srv.Handle(context.Background(), Request{Op: OpStatus})
+		require.True(t, st1.OK)
+		require.Equal(t, int32(1), ag.migCalls.Load())
+
+		var drifted atomic.Bool
+		ag.migMu.Lock()
+		ag.onReadMig = func() {
+			if drifted.CompareAndSwap(false, true) {
+				bumpAncestor("midread")
+			}
+		}
+		ag.migMu.Unlock()
+
+		bumpAncestor("precall")
+		st2 := assertMigrationCacheHit(t, srv, ag, "ancestor-only mid-read drift must refill and then hit cache")
+		require.True(t, st2.OK)
+		require.True(t, drifted.Load())
+		require.Len(t, st2.Status.RecordedMigrations, 1)
+		require.Equal(t, "init", st2.Status.RecordedMigrations[0].Name)
+		require.GreaterOrEqual(t, ag.migCalls.Load(), int32(3), "expected at least 1 initial + 1 mid-read drift miss + 1 refill before cache hit")
+	})
+
+	t.Run("warmup mid-read drift leaves empty cache then refills and hits", func(t *testing.T) {
+		srv, ag, bumpAncestor := newFixture(t)
+		var drifted atomic.Bool
+		ag.migMu.Lock()
+		ag.onReadMig = func() {
+			if drifted.CompareAndSwap(false, true) {
+				bumpAncestor("warmup")
+			}
+		}
+		ag.migMu.Unlock()
+
+		st1 := srv.Handle(context.Background(), Request{Op: OpStatus})
+		require.True(t, st1.OK)
+		require.True(t, drifted.Load())
+		require.Equal(t, int32(1), ag.migCalls.Load())
+
+		srv.migMu.Lock()
+		validAfterWarmup := srv.migCache.valid
+		srv.migMu.Unlock()
+		require.False(t, validAfterWarmup, "mid-read ancestor drift during warmup must leave migration cache empty")
+
+		st2 := assertMigrationCacheHit(t, srv, ag, "empty cache after warmup ancestor drift must refill and then hit cache")
+		require.True(t, st2.OK)
+		require.Len(t, st2.Status.RecordedMigrations, 1)
+		require.Equal(t, "init", st2.Status.RecordedMigrations[0].Name)
+		require.GreaterOrEqual(t, ag.migCalls.Load(), int32(2), "expected at least 1 warmup miss + 1 refill before cache hit")
+	})
 }
 
 func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {

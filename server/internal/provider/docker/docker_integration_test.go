@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -289,25 +290,34 @@ func TestRoutedBridgeWithoutMasqueradePreservesLocalConnectivity(t *testing.T) {
 	createProbe(proxyName, proxyAddr, []string{"sh", "-c", "while true; do nc -l -p 3128 -e cat; done"})
 	createProbe(instanceName, instanceAddr, echoCmd)
 	assertContainerCanConnect(t, p, instanceName, proxyAddr, 3128)
-	dnsDeadline := time.Now().Add(5 * time.Second)
+	dnsCtx, dnsCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer dnsCancel()
 	var (
-		dnsCode int
-		dnsOut  string
-		dnsOK   bool
+		dnsCode   int
+		dnsStdout string
+		dnsStderr string
+		dnsErr    error
+		dnsOK     bool
 	)
 	for {
-		dnsCode, dnsOut = execOutput(t, p, instanceName, []string{"nslookup", "-type=a", proxyName + ".", "127.0.0.11"})
-		if dnsCode == 0 && strings.Contains(dnsOut, proxyAddr.String()) {
+		attemptCtx, attemptCancel := context.WithTimeout(dnsCtx, 2*time.Second)
+		dnsCode, dnsStdout, dnsStderr, dnsErr = execOutput(attemptCtx, p, instanceName, []string{"nslookup", "-type=a", proxyName + ".", "127.0.0.11"})
+		attemptCancel()
+		if dnsErr == nil && dnsCode == 0 && busyboxNSLookupHasAddr(dnsStdout, proxyName, proxyAddr) {
 			dnsOK = true
 			break
 		}
-		if time.Now().After(dnsDeadline) {
-			break
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-dnsCtx.Done():
+			timer.Stop()
+		case <-timer.C:
+			continue
 		}
-		time.Sleep(100 * time.Millisecond)
+		break
 	}
 	if !dnsOK {
-		t.Fatalf("Docker embedded DNS failed to resolve %s. -> %s (exit %d, output: %q)", proxyName, proxyAddr, dnsCode, dnsOut)
+		t.Fatalf("Docker embedded DNS failed to resolve %s. -> %s (exit %d, err: %v, stdout: %q, stderr: %q)", proxyName, proxyAddr, dnsCode, dnsErr, dnsStdout, dnsStderr)
 	}
 	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", "nc -w 2 1.1.1.1 443 </dev/null"}); code == 0 {
 		t.Fatal("direct public connection succeeded without bridge masquerade")
@@ -431,37 +441,55 @@ func TestEgressGatewayPriorityPreservesProxyInternetAccess(t *testing.T) {
 	}
 }
 
-func execOutput(t *testing.T, p *Provider, containerName string, cmd []string) (int, string) {
-	t.Helper()
-	ctx := context.Background()
+func execOutput(ctx context.Context, p *Provider, containerName string, cmd []string) (int, string, string, error) {
 	exec, err := p.cli.ExecCreate(ctx, containerName, client.ExecCreateOptions{
 		Cmd:          cmd,
 		AttachStdout: true,
 		AttachStderr: true,
 	})
 	if err != nil {
-		t.Fatal(err)
+		return -1, "", "", fmt.Errorf("exec create: %w", err)
 	}
-	attach, err := p.cli.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{})
+	att, err := p.cli.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{})
 	if err != nil {
-		t.Fatal(err)
+		return -1, "", "", fmt.Errorf("exec attach: %w", err)
 	}
-	defer attach.Close()
-	var out bytes.Buffer
-	_, _ = stdcopy.StdCopy(&out, &out, attach.Reader)
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	var closeOnce sync.Once
+	closeAtt := func() { closeOnce.Do(att.Close) }
+	defer closeAtt()
+	if d, ok := ctx.Deadline(); ok && att.Conn != nil {
+		_ = att.Conn.SetDeadline(d)
+	}
+	stop := context.AfterFunc(ctx, closeAtt)
+	defer stop()
+
+	var stdout, stderr bytes.Buffer
+	_, copyErr := stdcopy.StdCopy(&stdout, &stderr, att.Reader)
+	outStr := strings.TrimSpace(stdout.String())
+	errStr := strings.TrimSpace(stderr.String())
+	if copyErr != nil {
+		if ctx.Err() != nil {
+			return -1, outStr, errStr, fmt.Errorf("exec read: %w", ctx.Err())
+		}
+		return -1, outStr, errStr, fmt.Errorf("exec read: %w", copyErr)
+	}
+
+	for {
 		result, err := p.cli.ExecInspect(ctx, exec.ID, client.ExecInspectOptions{})
 		if err != nil {
-			t.Fatal(err)
+			return -1, outStr, errStr, fmt.Errorf("exec inspect: %w", err)
 		}
 		if !result.Running {
-			return result.ExitCode, strings.TrimSpace(out.String())
+			return result.ExitCode, outStr, errStr, nil
 		}
-		time.Sleep(50 * time.Millisecond)
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return -1, outStr, errStr, fmt.Errorf("wait exec exit: %w", ctx.Err())
+		case <-timer.C:
+		}
 	}
-	t.Fatal("timed out waiting for exec")
-	return -1, strings.TrimSpace(out.String())
 }
 
 func execExitCode(t *testing.T, p *Provider, containerName string, cmd []string) int {

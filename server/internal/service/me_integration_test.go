@@ -228,11 +228,11 @@ func legacyMeServiceGet(ctx context.Context, s *store.Store, userID string, rtt 
 }
 
 func BenchmarkMeServiceGetPerfComparison(b *testing.B) {
-	db, _ := startServicePG(b)
 	ctx := context.Background()
 
 	for _, n := range []int{10, 50, 200} {
 		b.Run(fmt.Sprintf("tenants_%d", n), func(b *testing.B) {
+			db, _ := startServicePG(b)
 			userID, _, _ := seedMeUserWithTenants(b, db, n)
 			if _, err := db.Pool().Exec(ctx, `ANALYZE tenants, memberships, projects, project_members`); err != nil {
 				b.Fatalf("analyze N=%d: %v", n, err)
