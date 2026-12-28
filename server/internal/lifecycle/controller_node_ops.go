@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
@@ -246,29 +247,77 @@ func (c *Controller) sendEnsure(ctx context.Context, op sqlc.Operation, inst sql
 	return c.sendEnsureTo(ctx, op, inst, phaseEnsure, phaseAwaitEnsure)
 }
 
+type ensureHistoryCheckError struct{ err error }
+
+func (e ensureHistoryCheckError) Error() string { return e.err.Error() }
+func (e ensureHistoryCheckError) Unwrap() error { return e.err }
+
+func (c *Controller) readEnsurePrechecks(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase string) (inPlaceRepair, allowCreateData bool, err error) {
+	inPlaceRepair = IsSystemInPlaceIdentityRepair(op)
+	allowCreateData = !inPlaceRepair && op.Type == OpCreate && sendPhase != phaseSnapshotEnsure
+	needEnsureHistory := !inPlaceRepair && !allowCreateData && (op.Type == OpRetry || op.Type == OpStart) && sendPhase != phaseSnapshotEnsure && !inst.SandboxImage.Valid && inst.ActualState == ""
+
+	var (
+		platform domain.PlatformT3Policy
+		ensured  bool
+	)
+	steps := make([]func(*sqlc.Queries) error, 0, 3)
+	steps = append(steps,
+		func(q *sqlc.Queries) error {
+			platformRaw, qerr := q.GetPlatformT3Policy(ctx)
+			if qerr != nil {
+				return fmt.Errorf("read platform T3 policy: %w", qerr)
+			}
+			platform, qerr = parsePlatformRunnablePolicy(platformRaw)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			tenantRaw, qerr := q.GetTenantT3Policy(ctx, inst.TenantID)
+			if qerr != nil {
+				return fmt.Errorf("read tenant T3 policy: %w", qerr)
+			}
+			return checkTenantRunnablePolicy(platform, tenantRaw)
+		},
+	)
+	if needEnsureHistory {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			var qerr error
+			ensured, qerr = q.InstanceHasEnsureHistory(ctx, sqlc.InstanceHasEnsureHistoryParams{
+				TenantID: inst.TenantID, InstanceID: inst.ID, ExcludeOperationID: op.ID,
+			})
+			if qerr != nil {
+				return ensureHistoryCheckError{err: qerr}
+			}
+			return nil
+		})
+	}
+	if berr := withScopeReadBatch(ctx, c.o.Store, store.Scope{
+		TenantID:       inst.TenantID,
+		ReadOnly:       true,
+		RepeatableRead: true,
+	}, steps...); berr != nil {
+		var histErr ensureHistoryCheckError
+		if errors.As(berr, &histErr) {
+			return false, false, fmt.Errorf("check ensure history of %s: %w", inst.ID, histErr.err)
+		}
+		if errors.Is(berr, errManagedPolicyNotRunnable) {
+			return false, false, berr
+		}
+		return false, false, fmt.Errorf("check startup policy of %s: %w", inst.ID, berr)
+	}
+	if needEnsureHistory {
+		allowCreateData = !ensured
+	}
+	return inPlaceRepair, allowCreateData, nil
+}
+
 func (c *Controller) sendEnsureTo(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, sendPhase, awaitPhase string) (next, error) {
-	if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-		return checkRunnablePolicy(ctx, q, inst.TenantID)
-	}); err != nil {
+	inPlaceRepair, allowCreateData, err := c.readEnsurePrechecks(ctx, op, inst, sendPhase)
+	if err != nil {
 		if errors.Is(err, errManagedPolicyNotRunnable) {
 			return c.fail(ctx, op, inst, ReasonRuntimeNotReady, errManagedPolicyNotRunnable.Error())
 		}
-		return next{}, fmt.Errorf("check startup policy of %s: %w", inst.ID, err)
-	}
-	inPlaceRepair := IsSystemInPlaceIdentityRepair(op)
-	allowCreateData := !inPlaceRepair && op.Type == OpCreate && sendPhase != phaseSnapshotEnsure
-	if !inPlaceRepair && !allowCreateData && (op.Type == OpRetry || op.Type == OpStart) && sendPhase != phaseSnapshotEnsure && !inst.SandboxImage.Valid && inst.ActualState == "" {
-		var ensured bool
-		if err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
-			var err error
-			ensured, err = q.InstanceHasEnsureHistory(ctx, sqlc.InstanceHasEnsureHistoryParams{
-				TenantID: inst.TenantID, InstanceID: inst.ID, ExcludeOperationID: op.ID,
-			})
-			return err
-		}); err != nil {
-			return next{}, fmt.Errorf("check ensure history of %s: %w", inst.ID, err)
-		}
-		allowCreateData = !ensured
+		return next{}, err
 	}
 	if sendPhase != phaseSnapshotEnsure && ((op.Type == OpRebuild && inst.State == string(domain.StateRebuilding)) ||
 		(op.Type == OpRestore && inst.State == string(domain.StateProvisioning))) {
