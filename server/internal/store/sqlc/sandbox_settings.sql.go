@@ -66,7 +66,7 @@ func (q *Queries) SetSandboxDriverSettings(ctx context.Context, sandboxDrivers [
 const setTargetSandboxSettings = `-- name: SetTargetSandboxSettings :one
 UPDATE target_sandbox_configs SET settings = $1, healthy = $2, updated_at = now()
 WHERE tenant_id = $3 AND target_id = $4
-RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision
+RETURNING target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision, current_credential_version_id, credential_changed_at
 `
 
 type SetTargetSandboxSettingsParams struct {
@@ -111,6 +111,8 @@ func (q *Queries) SetTargetSandboxSettings(ctx context.Context, arg SetTargetSan
 		&i.ExtraOptions,
 		&i.ConfigurationRevision,
 		&i.CredentialRevision,
+		&i.CurrentCredentialVersionID,
+		&i.CredentialChangedAt,
 	)
 	return i, err
 }

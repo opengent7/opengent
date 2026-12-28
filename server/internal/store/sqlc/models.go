@@ -104,100 +104,120 @@ type AgentDefinition struct {
 }
 
 type AgentInstance struct {
-	ID                             string
-	TenantID                       string
-	ProjectID                      string
-	OwnerID                        string
-	Name                           string
-	State                          string
-	DesiredState                   string
-	TargetID                       pgtype.Text
-	NodeID                         pgtype.Text
-	InstanceClass                  string
-	CpuMillis                      int64
-	MemoryBytes                    int64
-	DiskBytes                      int64
-	RuntimeVersionID               string
-	Image                          string
-	SandboxRuntime                 string
-	ActualState                    string
-	ActualDetail                   string
-	StatusReason                   string
-	StatusMessage                  string
-	DeleteAfter                    pgtype.Timestamptz
-	Pinned                         bool
-	LastActiveAt                   pgtype.Timestamptz
-	StateChangedAt                 pgtype.Timestamptz
-	CreatedAt                      pgtype.Timestamptz
-	UpdatedAt                      pgtype.Timestamptz
-	SandboxLevel                   string
-	KeepAwakeUntil                 pgtype.Timestamptz
-	SessionRevokeVersion           int64
-	ActualStateChangedAt           pgtype.Timestamptz
-	NodeRecoveryAttempts           int32
-	NodeRecoveryNotBefore          pgtype.Timestamptz
-	TunnelCertSerial               string
-	SnapshotKey                    []byte
-	ReclaimNoticeRef               pgtype.Timestamptz
-	ReclaimNoticeDay               pgtype.Int4
-	ReclaimNoticeAt                pgtype.Timestamptz
-	ArchiveSnapshotID              pgtype.Text
-	ArchiveExpiresAt               pgtype.Timestamptz
-	PendingRuntimeVersionID        pgtype.Text
-	NextScheduledRunAt             pgtype.Timestamptz
-	DataGeneration                 int32
-	CustomImageID                  pgtype.Text
-	CustomImageBuildID             pgtype.Text
-	PendingImage                   []byte
-	PlatformEntry                  pgtype.Text
-	ImageWarning                   []byte
-	SessionDeadline                pgtype.Timestamptz
-	SessionCheckedAt               pgtype.Timestamptz
-	SandboxImage                   pgtype.Text
-	SandboxRuntimeVersionID        pgtype.Text
-	EgressWarning                  []byte
-	SessionWarnedAt                pgtype.Timestamptz
-	RebuildWarning                 []byte
-	ModelRestartRequiredAt         pgtype.Timestamptz
-	AgentVersions                  []byte
-	ModelPlatformRestartedAt       pgtype.Timestamptz
-	EnvironmentIDStatus            string
-	EnvironmentIDRunOpID           pgtype.Text
-	Revision                       int64
-	CapabilityRestartRequiredAt    pgtype.Timestamptz
-	CapabilityPlatformRestartedAt  pgtype.Timestamptz
-	DeliveredDirectMcpRunOpID      pgtype.Text
-	DeliveredDirectMcpEnvKeys      []string
-	McpGatewayUnsupportedServers   []string
-	CapabilitySyncRevision         int64
-	RuntimeRunOpID                 pgtype.Text
-	LastEnsureOpID                 pgtype.Text
-	DataClass                      string
-	ResolvedAgentVersions          []byte
-	DesiredManagedPolicyDigest     string
-	AppliedManagedPolicyDigest     string
-	PolicyRestartRequiredAt        pgtype.Timestamptz
-	PolicyPlatformRestartedAt      pgtype.Timestamptz
-	LastRuntimeRolloutID           string
-	RuntimeVersionMutationSeq      int64
-	T3MigrationConfigSeq           int64
-	T3MigrationObservedRunOpID     string
-	T3MigrationBootEpoch           string
-	T3MigrationMaxSeenBootID       int64
-	T3RecordedMigrations           []byte
-	T3MigrationUnverifiedRuntimeID string
-	PolicyGeneration               int64
-	PolicyRemotePending            bool
-	PolicyReceipt                  []byte
-	PolicyReceiptSeq               int64
-	CapabilityDesiredRevision      int64
-	CapabilityDesiredDigest        []byte
-	CapabilityDesiredGrants        []string
-	CapabilityAppliedGrants        []string
-	CapabilityRevocationPending    bool
-	DataOwnerOpID                  string
-	DataDispatched                 bool
-	DataVerified                   bool
+	ID                                string
+	TenantID                          string
+	ProjectID                         string
+	OwnerID                           string
+	Name                              string
+	State                             string
+	DesiredState                      string
+	TargetID                          pgtype.Text
+	NodeID                            pgtype.Text
+	InstanceClass                     string
+	CpuMillis                         int64
+	MemoryBytes                       int64
+	DiskBytes                         int64
+	RuntimeVersionID                  string
+	Image                             string
+	SandboxRuntime                    string
+	ActualState                       string
+	ActualDetail                      string
+	StatusReason                      string
+	StatusMessage                     string
+	DeleteAfter                       pgtype.Timestamptz
+	Pinned                            bool
+	LastActiveAt                      pgtype.Timestamptz
+	StateChangedAt                    pgtype.Timestamptz
+	CreatedAt                         pgtype.Timestamptz
+	UpdatedAt                         pgtype.Timestamptz
+	SandboxLevel                      string
+	KeepAwakeUntil                    pgtype.Timestamptz
+	SessionRevokeVersion              int64
+	ActualStateChangedAt              pgtype.Timestamptz
+	NodeRecoveryAttempts              int32
+	NodeRecoveryNotBefore             pgtype.Timestamptz
+	TunnelCertSerial                  string
+	SnapshotKey                       []byte
+	ReclaimNoticeRef                  pgtype.Timestamptz
+	ReclaimNoticeDay                  pgtype.Int4
+	ReclaimNoticeAt                   pgtype.Timestamptz
+	ArchiveSnapshotID                 pgtype.Text
+	ArchiveExpiresAt                  pgtype.Timestamptz
+	PendingRuntimeVersionID           pgtype.Text
+	NextScheduledRunAt                pgtype.Timestamptz
+	DataGeneration                    int32
+	CustomImageID                     pgtype.Text
+	CustomImageBuildID                pgtype.Text
+	PendingImage                      []byte
+	PlatformEntry                     pgtype.Text
+	ImageWarning                      []byte
+	SessionDeadline                   pgtype.Timestamptz
+	SessionCheckedAt                  pgtype.Timestamptz
+	SandboxImage                      pgtype.Text
+	SandboxRuntimeVersionID           pgtype.Text
+	EgressWarning                     []byte
+	SessionWarnedAt                   pgtype.Timestamptz
+	RebuildWarning                    []byte
+	ModelRestartRequiredAt            pgtype.Timestamptz
+	AgentVersions                     []byte
+	ModelPlatformRestartedAt          pgtype.Timestamptz
+	EnvironmentIDStatus               string
+	EnvironmentIDRunOpID              pgtype.Text
+	Revision                          int64
+	CapabilityRestartRequiredAt       pgtype.Timestamptz
+	CapabilityPlatformRestartedAt     pgtype.Timestamptz
+	DeliveredDirectMcpRunOpID         pgtype.Text
+	DeliveredDirectMcpEnvKeys         []string
+	McpGatewayUnsupportedServers      []string
+	CapabilitySyncRevision            int64
+	RuntimeRunOpID                    pgtype.Text
+	LastEnsureOpID                    pgtype.Text
+	DataClass                         string
+	ResolvedAgentVersions             []byte
+	DesiredManagedPolicyDigest        string
+	AppliedManagedPolicyDigest        string
+	PolicyRestartRequiredAt           pgtype.Timestamptz
+	PolicyPlatformRestartedAt         pgtype.Timestamptz
+	LastRuntimeRolloutID              string
+	RuntimeVersionMutationSeq         int64
+	T3MigrationConfigSeq              int64
+	T3MigrationObservedRunOpID        string
+	T3MigrationBootEpoch              string
+	T3MigrationMaxSeenBootID          int64
+	T3RecordedMigrations              []byte
+	T3MigrationUnverifiedRuntimeID    string
+	PolicyGeneration                  int64
+	PolicyRemotePending               bool
+	PolicyReceipt                     []byte
+	PolicyReceiptSeq                  int64
+	CapabilityDesiredRevision         int64
+	CapabilityDesiredDigest           []byte
+	CapabilityDesiredGrants           []string
+	CapabilityAppliedGrants           []string
+	CapabilityRevocationPending       bool
+	DataOwnerOpID                     string
+	DataDispatched                    bool
+	DataVerified                      bool
+	TunnelCertV1Serial                string
+	ActiveMigrationID                 pgtype.Text
+	PendingClearRollbackMigrationID   pgtype.Text
+	WinningCreateAttemptSeq           pgtype.Int4
+	CreationClosed                    bool
+	CleanFreezeActive                 bool
+	CleanFreezeFenceSeq               int64
+	LastAuthorizedRunFenceSeq         int64
+	LastAllocatedDataGeneration       int32
+	PreallocatedGeneration            pgtype.Int4
+	FreshCreateAllowedGeneration      pgtype.Int4
+	FreshCreatePriorTargetID          pgtype.Text
+	FreshCreatePriorGeneration        pgtype.Int4
+	ReconciledAwaitingFreshGeneration pgtype.Int4
+	DirtySinceVerifiedSnapshot        bool
+	VerifiedCleanSnapshotID           pgtype.Text
+	VerifiedCleanDataGeneration       pgtype.Int4
+	VerifiedCleanAt                   pgtype.Timestamptz
+	VerifiedCleanBootMarker           pgtype.Text
+	VerifiedCleanOriginMigrationID    pgtype.Text
 }
 
 type AgentPlugin struct {
@@ -779,6 +799,29 @@ type InstanceEvent struct {
 	PreviousOwnerID pgtype.Text
 }
 
+type InstancePlacementTransition struct {
+	ID                         string
+	TenantID                   string
+	OriginalProjectID          string
+	InstanceID                 string
+	TargetID                   string
+	DataGeneration             int32
+	DataClass                  string
+	DestinationEvidenceState   string
+	DestinationSnapshotJson    []byte
+	CredentialRevision         int64
+	FirstOperationID           string
+	FirstPhaseAttempts         int32
+	DispatchedAt               pgtype.Timestamptz
+	LastPossibleDispatchAt     pgtype.Timestamptz
+	DispatchRevision           int64
+	ReconciledDispatchRevision int64
+	ReconciledAt               pgtype.Timestamptz
+	ReconcileOutcome           string
+	CreatedAt                  pgtype.Timestamptz
+	UpdatedAt                  pgtype.Timestamptz
+}
+
 type InstancePlatformEgress struct {
 	InstanceID    string
 	TenantID      string
@@ -816,6 +859,54 @@ type InstanceSecretBinding struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
+type InstanceTargetMigration struct {
+	ID                              string
+	TenantID                        string
+	OriginalProjectID               string
+	ProjectID                       pgtype.Text
+	InstanceID                      string
+	OperationID                     string
+	SourceTargetID                  string
+	SourceNodeID                    pgtype.Text
+	SourceGeneration                int32
+	SourcePriorState                string
+	DestinationTargetID             string
+	DestinationNodeID               pgtype.Text
+	DestinationGeneration           int32
+	ActivationMode                  string
+	RpoMode                         string
+	Phase                           string
+	RecoverySnapshotID              pgtype.Text
+	RecoveryPinned                  bool
+	CapturedFinalSnapshotID         pgtype.Text
+	CapturedFinalOperationID        pgtype.Text
+	SourceFreezeBootEpoch           string
+	SourceSealedVolumeDigest        string
+	SourceTempCaptureState          string
+	SourcePostCaptureStoppedAt      pgtype.Timestamptz
+	SourceCleanSnapshotID           pgtype.Text
+	SourceCleanProofValid           bool
+	SourceK8sCrUid                  string
+	CandidatePlacementID            pgtype.Text
+	CandidateNodeLeaseID            pgtype.Text
+	CandidateAttemptSeq             int32
+	CandidateFenceSeq               int64
+	CandidateRestoreSeq             int32
+	VerifiedRestoreJobID            string
+	ParkCleanIneligible             bool
+	ParkStartRestoreJobID           string
+	ParkStartBootMarker             string
+	ParkPreStopBootMarker           string
+	ParkPostStopBootMarker          string
+	LastNodeAttemptSeq              int64
+	PendingFailedSnapshotCleanupIds []string
+	LastErrorCode                   string
+	LastErrorMessage                string
+	CreatedAt                       pgtype.Timestamptz
+	UpdatedAt                       pgtype.Timestamptz
+	CompletedAt                     pgtype.Timestamptz
+}
+
 type InstanceTunnelRenewal struct {
 	TenantID       string
 	InstanceID     string
@@ -823,17 +914,25 @@ type InstanceTunnelRenewal struct {
 	IssuedSerial   string
 	CertificateDer []byte
 	RecoverUntil   pgtype.Timestamptz
+	IssuedAt       pgtype.Timestamptz
 }
 
 type InstanceTunnelToken struct {
-	ID         string
-	TenantID   string
-	InstanceID string
-	TokenHash  string
-	ExpiresAt  pgtype.Timestamptz
-	UsedAt     pgtype.Timestamptz
-	CreatedAt  pgtype.Timestamptz
-	UpdatedAt  pgtype.Timestamptz
+	ID               string
+	TenantID         string
+	InstanceID       string
+	TokenHash        string
+	ExpiresAt        pgtype.Timestamptz
+	UsedAt           pgtype.Timestamptz
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+	TokenRole        string
+	TargetID         pgtype.Text
+	DataGeneration   pgtype.Int4
+	CreateAttemptSeq pgtype.Int4
+	IntentID         pgtype.Text
+	PlacementID      pgtype.Text
+	RevokedAt        pgtype.Timestamptz
 }
 
 type Instruction struct {
@@ -1527,6 +1626,41 @@ type NativeAuthCode struct {
 	UpdatedAt       pgtype.Timestamptz
 }
 
+type NodeMigrationLease struct {
+	ID                             string
+	TenantID                       string
+	OriginalProjectID              string
+	ProjectID                      pgtype.Text
+	InstanceID                     string
+	MigrationID                    string
+	TargetID                       string
+	NodeID                         string
+	Role                           string
+	State                          string
+	FenceSeq                       int64
+	RetiredInstFenceSeq            int64
+	RequiredStopInstFenceSeq       int64
+	ComputeReleased                bool
+	EnsureRunOpID                  string
+	DeleteAttemptID                string
+	StopAttemptID                  string
+	LegacyCrUid                    string
+	ExpectedSourceCrUid            string
+	ExpectedVolumeDigest           string
+	CrAbsentVerified               bool
+	ProvisionBarrierDrained        bool
+	EnsureDispatchedAt             pgtype.Timestamptz
+	SecretWriteDispatchedAt        pgtype.Timestamptz
+	SecretWriteOutcome             string
+	UnconvergedSecretWriteAttempts []string
+	LegacyCrEnvClearOutcome        string
+	LastError                      string
+	ResolutionNote                 string
+	CreatedAt                      pgtype.Timestamptz
+	UpdatedAt                      pgtype.Timestamptz
+	FinishedAt                     pgtype.Timestamptz
+}
+
 type Notification struct {
 	ID        string
 	UserID    string
@@ -1639,6 +1773,16 @@ type Operation struct {
 	NodeDataVerified          bool
 	AppliedRolloutID          pgtype.Text
 	AppliedRolloutSeq         pgtype.Int8
+	MigrationID               pgtype.Text
+	MigrationCancellable      bool
+	CreateFallbackCancellable bool
+	CreationAttemptSeq        int32
+	RequiresV1PlacementLedger bool
+	CleanFreezeFenceSeq       int64
+	CleanStartSnapshotID      pgtype.Text
+	CleanStartBootMarker      pgtype.Text
+	CleanPreStopBootMarker    pgtype.Text
+	CleanProofIneligible      bool
 }
 
 type Plan struct {
@@ -1658,30 +1802,33 @@ type Plan struct {
 }
 
 type PlatformSetting struct {
-	ID                     string
-	Branding               []byte
-	DefaultLocale          string
-	DefaultTimezone        string
-	CreatedAt              pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	Verification           []byte
-	ImageBuild             []byte
-	Relay                  []byte
-	SecretEnv              []byte
-	ImageBuildServiceOn    bool
-	SandboxDrivers         []byte
-	SandboxInstance        []byte
-	ModelGateway           []byte
-	AgentPackages          []byte
-	InstanceLogs           []byte
-	EnvironmentIDRollout   string
-	EnvironmentIDResyncSeq int64
-	McpGatewayWritesFrozen bool
-	RuntimeRegistration    []byte
-	ProviderPolicy         []byte
-	T3Policy               []byte
-	DefaultRuntimeRevision int64
-	SandboxDriversRevision int64
+	ID                          string
+	Branding                    []byte
+	DefaultLocale               string
+	DefaultTimezone             string
+	CreatedAt                   pgtype.Timestamptz
+	UpdatedAt                   pgtype.Timestamptz
+	Verification                []byte
+	ImageBuild                  []byte
+	Relay                       []byte
+	SecretEnv                   []byte
+	ImageBuildServiceOn         bool
+	SandboxDrivers              []byte
+	SandboxInstance             []byte
+	ModelGateway                []byte
+	AgentPackages               []byte
+	InstanceLogs                []byte
+	EnvironmentIDRollout        string
+	EnvironmentIDResyncSeq      int64
+	McpGatewayWritesFrozen      bool
+	RuntimeRegistration         []byte
+	ProviderPolicy              []byte
+	T3Policy                    []byte
+	DefaultRuntimeRevision      int64
+	SandboxDriversRevision      int64
+	MultiCloudV1Rollout         string
+	QuarantinedDrivers          []byte
+	TransitionLedgerInstalledAt pgtype.Timestamptz
 }
 
 type PluginEvalApproval struct {
@@ -1968,6 +2115,202 @@ type RuntimeVersionVariant struct {
 	UpdatedAt        pgtype.Timestamptz
 }
 
+type SandboxCreationIntent struct {
+	ID                            string
+	TenantID                      string
+	OriginalProjectID             string
+	ProjectID                     pgtype.Text
+	InstanceID                    string
+	OperationID                   string
+	TargetID                      string
+	AttemptSeq                    int32
+	DataClass                     string
+	DataGeneration                int32
+	State                         string
+	CreateOutcomeState            string
+	ProviderHandle                string
+	ExpectedSshHostPubkey         string
+	SandboxRuntime                string
+	ResolvedSandboxImage          pgtype.Text
+	ResolvedRuntimeVersionID      pgtype.Text
+	ResolvedPlatformEntry         pgtype.Text
+	DataOwnerOpID                 string
+	DestinationFingerprint        string
+	AccountScopeDigest            string
+	CredentialVersionID           pgtype.Text
+	CoveredDispatchRevision       int64
+	ComputeAbsentVerifiedAt       pgtype.Timestamptz
+	RetiredUnverifiedAtRetirement bool
+	RetirementReason              string
+	OriginResourceKind            string
+	OriginAttemptSeq              pgtype.Int4
+	OriginMigrationID             pgtype.Text
+	OriginSourceTargetID          pgtype.Text
+	OriginSourceGeneration        pgtype.Int4
+	SupersededByOpID              pgtype.Text
+	SupersededByGeneration        pgtype.Int4
+	SupersededBackupSnapshotID    pgtype.Text
+	RetainedForManualRecovery     bool
+	SupersededVerifiedAtAuth      bool
+	SupersededVerifiedAt          pgtype.Timestamptz
+	CopyProofPinSnapshotID        pgtype.Text
+	P6AuthCategory                pgtype.Text
+	P6AuthorizedBy                pgtype.Text
+	P6AuthorizedActorRole         string
+	P6AuthorizedActorTenantID     string
+	P6TargetOwnerTenantID         string
+	P6TargetOwnershipScope        string
+	P6AuditEventID                pgtype.Text
+	P6DisposalConclusion          string
+	P6CopyProofSnapshotID         pgtype.Text
+	QuotaOwner                    bool
+	ReservedCompute               bool
+	ReservedInstances             int32
+	ReservedDiskBytes             int64
+	FenceSeq                      int64
+	CreateDispatchedAt            pgtype.Timestamptz
+	CreatedAt                     pgtype.Timestamptz
+	UpdatedAt                     pgtype.Timestamptz
+	FinishedAt                    pgtype.Timestamptz
+}
+
+type SandboxInstancePlacement struct {
+	ID                                       string
+	TenantID                                 string
+	OriginalProjectID                        string
+	ProjectID                                pgtype.Text
+	InstanceID                               string
+	TargetID                                 string
+	Role                                     string
+	CleanupState                             string
+	CreateOutcomeState                       string
+	DataClass                                string
+	DataGeneration                           int32
+	ProviderHandle                           string
+	ExpectedSshHostPubkey                    string
+	LegacyUntagged                           bool
+	LegacyUntaggedVolumes                    bool
+	PlacementCoupledStorageDetected          bool
+	LegacyCoupledDeleteAuthorizedOpID        string
+	LegacyCoupledDeleteAuthorizedHandle      string
+	LegacyCoupledDeleteAuthorizedAt          pgtype.Timestamptz
+	PeerPlacementIssued                      bool
+	CandidateIdentityPurgedAt                pgtype.Timestamptz
+	DestinationFingerprint                   string
+	AccountScopeDigest                       string
+	CredentialVersionID                      pgtype.Text
+	CoveredDispatchRevision                  int64
+	ComputeAbsentVerifiedAt                  pgtype.Timestamptz
+	RetiredUnverifiedAtRetirement            bool
+	RetirementReason                         string
+	OriginResourceKind                       string
+	OriginAttemptSeq                         pgtype.Int4
+	OriginMigrationID                        pgtype.Text
+	OriginSourceTargetID                     pgtype.Text
+	OriginSourceGeneration                   pgtype.Int4
+	SupersededByOpID                         pgtype.Text
+	SupersededByGeneration                   pgtype.Int4
+	SupersededBackupSnapshotID               pgtype.Text
+	RetainedForManualRecovery                bool
+	SupersededVerifiedAtAuth                 bool
+	SupersededVerifiedAt                     pgtype.Timestamptz
+	CopyProofPinSnapshotID                   pgtype.Text
+	P6AuthCategory                           pgtype.Text
+	P6AuthorizedBy                           pgtype.Text
+	P6AuthorizedActorRole                    string
+	P6AuthorizedActorTenantID                string
+	P6TargetOwnerTenantID                    string
+	P6TargetOwnershipScope                   string
+	P6AuditEventID                           pgtype.Text
+	P6DisposalConclusion                     string
+	P6CopyProofSnapshotID                    pgtype.Text
+	ByocStopVerified                         bool
+	ByocComputeAbsentVerified                bool
+	ByocRetiredBootWatermark                 string
+	ByocRetiredDiskIds                       []string
+	ByocRetiredAttachmentEpoch               string
+	ByocRetiredMultiAttachFalse              bool
+	ByocDeleteVmOpID                         string
+	ByocComputeDeleteConfirmedByPrecondition bool
+	RetiringOperationID                      string
+	SavedDataOwnerOpID                       string
+	SavedDataDispatched                      bool
+	SavedDataVerified                        bool
+	DowngradedOwnershipProjectedAt           pgtype.Timestamptz
+	OobAbsentReconciledAt                    pgtype.Timestamptz
+	QuotaOwner                               bool
+	ReservedCompute                          bool
+	ReservedInstances                        int32
+	ReservedDiskBytes                        int64
+	FenceSeq                                 int64
+	CreateDispatchedAt                       pgtype.Timestamptz
+	CreatedAt                                pgtype.Timestamptz
+	UpdatedAt                                pgtype.Timestamptz
+	FinishedAt                               pgtype.Timestamptz
+}
+
+type SandboxOrphanCleanup struct {
+	ID                                       string
+	TenantID                                 string
+	OriginalProjectID                        string
+	ProjectID                                pgtype.Text
+	InstanceID                               string
+	TargetID                                 string
+	CleanupState                             string
+	DataClass                                string
+	DataGeneration                           int32
+	ProviderHandle                           string
+	LegacyUntaggedVolumes                    bool
+	PlacementCoupledStorageDetected          bool
+	LegacyCoupledDeleteAuthorizedOpID        string
+	LegacyCoupledDeleteAuthorizedHandle      string
+	LegacyCoupledDeleteAuthorizedAt          pgtype.Timestamptz
+	DestinationFingerprint                   string
+	AccountScopeDigest                       string
+	CredentialVersionID                      pgtype.Text
+	CoveredDispatchRevision                  int64
+	ComputeAbsentVerifiedAt                  pgtype.Timestamptz
+	RetiredUnverifiedAtRetirement            bool
+	RetirementReason                         string
+	OriginResourceKind                       string
+	OriginAttemptSeq                         pgtype.Int4
+	OriginMigrationID                        pgtype.Text
+	OriginSourceTargetID                     pgtype.Text
+	OriginSourceGeneration                   pgtype.Int4
+	SupersededByOpID                         pgtype.Text
+	SupersededByGeneration                   pgtype.Int4
+	SupersededBackupSnapshotID               pgtype.Text
+	RetainedForManualRecovery                bool
+	SupersededVerifiedAtAuth                 bool
+	SupersededVerifiedAt                     pgtype.Timestamptz
+	CopyProofPinSnapshotID                   pgtype.Text
+	P6AuthCategory                           pgtype.Text
+	P6AuthorizedBy                           pgtype.Text
+	P6AuthorizedActorRole                    string
+	P6AuthorizedActorTenantID                string
+	P6TargetOwnerTenantID                    string
+	P6TargetOwnershipScope                   string
+	P6AuditEventID                           pgtype.Text
+	P6DisposalConclusion                     string
+	P6CopyProofSnapshotID                    pgtype.Text
+	ByocStopVerified                         bool
+	ByocRetiredBootWatermark                 string
+	ByocRetiredDiskIds                       []string
+	ByocRetiredAttachmentEpoch               string
+	ByocRetiredMultiAttachFalse              bool
+	ByocDeleteVmOpID                         string
+	ByocComputeDeleteConfirmedByPrecondition bool
+	OobAbsentReconciledAt                    pgtype.Timestamptz
+	QuotaOwner                               bool
+	ReservedCompute                          bool
+	ReservedInstances                        int32
+	ReservedDiskBytes                        int64
+	FenceSeq                                 int64
+	CreatedAt                                pgtype.Timestamptz
+	UpdatedAt                                pgtype.Timestamptz
+	FinishedAt                               pgtype.Timestamptz
+}
+
 type SandboxTemplate struct {
 	TargetID           string
 	TenantID           string
@@ -2084,28 +2427,38 @@ type SkillVersion struct {
 }
 
 type Snapshot struct {
-	ID               string
-	TenantID         string
-	ProjectID        string
-	InstanceID       string
-	OwnerID          string
-	Type             string
-	Status           string
-	ObjectKey        string
-	SizeBytes        int64
-	WrappedKey       []byte
-	RuntimeVersionID pgtype.Text
-	OperationID      pgtype.Text
-	Error            string
-	CreatedBy        pgtype.Text
-	CreatedAt        pgtype.Timestamptz
-	UpdatedAt        pgtype.Timestamptz
-	CompletedAt      pgtype.Timestamptz
-	ExpiresAt        pgtype.Timestamptz
-	Segments         int32
-	FormatVersion    int32
-	IndexBytes       int64
-	ReferencedBytes  int64
+	ID                      string
+	TenantID                string
+	ProjectID               string
+	InstanceID              string
+	OwnerID                 string
+	Type                    string
+	Status                  string
+	ObjectKey               string
+	SizeBytes               int64
+	WrappedKey              []byte
+	RuntimeVersionID        pgtype.Text
+	OperationID             pgtype.Text
+	Error                   string
+	CreatedBy               pgtype.Text
+	CreatedAt               pgtype.Timestamptz
+	UpdatedAt               pgtype.Timestamptz
+	CompletedAt             pgtype.Timestamptz
+	ExpiresAt               pgtype.Timestamptz
+	Segments                int32
+	FormatVersion           int32
+	IndexBytes              int64
+	ReferencedBytes         int64
+	PresignState            string
+	MaxUploadUrlExpiresAt   pgtype.Timestamptz
+	ObjectCleanupPending    bool
+	DeleteAfterCleanup      bool
+	UploadQuiescedAt        pgtype.Timestamptz
+	CaptureRuntimeTrack     string
+	SourceBootEpoch         string
+	SourceTargetID          pgtype.Text
+	SourceDataGeneration    pgtype.Int4
+	QuiescedCaptureVerified bool
 }
 
 type SnapshotPack struct {
@@ -2249,32 +2602,49 @@ type TargetProjectAssignment struct {
 }
 
 type TargetSandboxConfig struct {
-	TargetID               string
-	TenantID               string
-	Driver                 string
-	Hosting                string
-	Endpoint               string
-	Region                 string
-	DataProcessor          string
-	MaxConcurrency         int32
-	CredentialEnc          []byte
-	KeyLast4               string
-	CheckResult            []byte
-	CheckedAt              pgtype.Timestamptz
-	Healthy                bool
-	CreatedBy              pgtype.Text
-	CreatedAt              pgtype.Timestamptz
-	UpdatedAt              pgtype.Timestamptz
-	SandboxUrl             string
-	EgressPolicy           string
-	PlatformEntry          string
-	Options                []byte
-	EgressMode             string
-	PlatformEntryMigration string
-	Settings               []byte
-	ExtraOptions           []byte
-	ConfigurationRevision  int64
-	CredentialRevision     int64
+	TargetID                   string
+	TenantID                   string
+	Driver                     string
+	Hosting                    string
+	Endpoint                   string
+	Region                     string
+	DataProcessor              string
+	MaxConcurrency             int32
+	CredentialEnc              []byte
+	KeyLast4                   string
+	CheckResult                []byte
+	CheckedAt                  pgtype.Timestamptz
+	Healthy                    bool
+	CreatedBy                  pgtype.Text
+	CreatedAt                  pgtype.Timestamptz
+	UpdatedAt                  pgtype.Timestamptz
+	SandboxUrl                 string
+	EgressPolicy               string
+	PlatformEntry              string
+	Options                    []byte
+	EgressMode                 string
+	PlatformEntryMigration     string
+	Settings                   []byte
+	ExtraOptions               []byte
+	ConfigurationRevision      int64
+	CredentialRevision         int64
+	CurrentCredentialVersionID pgtype.Text
+	CredentialChangedAt        pgtype.Timestamptz
+}
+
+type TargetSandboxCredentialVersion struct {
+	ID                         string
+	TenantID                   string
+	TargetID                   string
+	DestinationFingerprint     string
+	AccountScopeDigest         string
+	DestinationSummaryJson     []byte
+	SourceCredentialRevision   int64
+	PreviousCredentialRevision pgtype.Int8
+	CredentialEnc              []byte
+	KeyLast4                   string
+	CreatedAt                  pgtype.Timestamptz
+	RetiredAt                  pgtype.Timestamptz
 }
 
 type TargetSshInstall struct {

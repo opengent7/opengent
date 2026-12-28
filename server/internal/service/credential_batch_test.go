@@ -58,15 +58,18 @@ func (r *fakeCredRow) Scan(dest ...any) error {
 	*dest[2].(*string) = r.row.ProjectID
 	*dest[3].(*string) = r.row.OwnerID
 	*dest[4].(*pgtype.Text) = r.row.TargetID
-	*dest[5].(*string) = r.row.State
-	*dest[6].(*string) = r.row.TunnelCertSerial
-	*dest[7].(*bool) = r.row.CapabilityRevocationPending
-	*dest[8].(*string) = r.row.TenantStatus
-	*dest[9].(*string) = r.row.ProjectStatus
-	*dest[10].(*string) = r.row.UserStatus
-	*dest[11].(*string) = r.row.MembershipStatus
-	*dest[12].(*bool) = r.row.OwnerInProject
-	*dest[13].(*bool) = r.row.OnPool
+	*dest[5].(*pgtype.Text) = r.row.NodeID
+	*dest[6].(*string) = r.row.State
+	*dest[7].(*int32) = r.row.DataGeneration
+	*dest[8].(*string) = r.row.TunnelCertSerial
+	*dest[9].(*string) = r.row.TunnelCertV1Serial
+	*dest[10].(*bool) = r.row.CapabilityRevocationPending
+	*dest[11].(*string) = r.row.TenantStatus
+	*dest[12].(*string) = r.row.ProjectStatus
+	*dest[13].(*string) = r.row.UserStatus
+	*dest[14].(*string) = r.row.MembershipStatus
+	*dest[15].(*bool) = r.row.OwnerInProject
+	*dest[16].(*bool) = r.row.OnPool
 	return nil
 }
 

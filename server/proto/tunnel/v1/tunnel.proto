@@ -62,6 +62,70 @@ service NodeControlService {
   // Dial 打开一条到实例端口的数据流。首帧（客户端发送）只带 DialTarget；服务端回一个只带 stream_id 的帧
   // 表示已连通，或带 error 的帧表示失败；之后双方收发数据帧，语义同 OpenData。
   rpc Dial(stream DialFrame) returns (stream DataFrame);
+  // ProbeInstanceStorageSeal 在不写入或修改任何资源的前提下探测节点/集群的存储封存能力与对象存在性。
+  rpc ProbeInstanceStorageSeal(ProbeInstanceStorageSealRequest) returns (ProbeInstanceStorageSealResponse);
+}
+
+enum MigrationLeaseRole {
+  MIGRATION_LEASE_ROLE_UNSPECIFIED = 0;
+  MIGRATION_LEASE_ROLE_CANDIDATE_RESTORE_ONLY = 1;
+  MIGRATION_LEASE_ROLE_CANDIDATE_ACTIVATE = 2;
+  MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP = 3;
+  MIGRATION_LEASE_ROLE_SOURCE_TEMP_CAPTURE = 4;
+  MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY = 5;
+}
+
+enum SourceSealAction {
+  SOURCE_SEAL_ACTION_UNSPECIFIED = 0;
+  SOURCE_SEAL_ACTION_ACQUIRE = 1;
+  SOURCE_SEAL_ACTION_VERIFY_DIGEST = 2;
+  SOURCE_SEAL_ACTION_RELEASE = 3;
+}
+
+enum OperatorCRCreateOutcome {
+  OPERATOR_CR_CREATE_OUTCOME_UNSPECIFIED = 0;
+  OPERATOR_CR_CREATE_OUTCOME_NEVER_SUBMITTED = 1;
+  OPERATOR_CR_CREATE_OUTCOME_DEFINITIVE_REJECTED = 2;
+  OPERATOR_CR_CREATE_OUTCOME_CREATED_COMMITTED = 3;
+  OPERATOR_CR_CREATE_OUTCOME_UNKNOWN_IN_FLIGHT = 4;
+}
+
+enum MigrationStreamPurpose {
+  MIGRATION_STREAM_PURPOSE_UNSPECIFIED = 0;
+  MIGRATION_STREAM_PURPOSE_SANDBOX_CANDIDATE_RESTORE = 1;
+  MIGRATION_STREAM_PURPOSE_NODE_CANDIDATE_RESTORE = 2;
+  MIGRATION_STREAM_PURPOSE_RETIRED_SOURCE_DIGEST_VERIFY = 3;
+  MIGRATION_STREAM_PURPOSE_SANDBOX_PRE_CUTOVER_SOURCE_MANAGE = 4;
+  MIGRATION_STREAM_PURPOSE_NODE_PRE_CUTOVER_SOURCE_MANAGE = 5;
+}
+
+message ProbeInstanceStorageSealRequest {
+  string node_id = 1;
+  string request_id = 2;
+  string tenant_id = 3;
+  string project_id = 4;
+  string instance_id = 5;
+  int32 expected_data_generation = 6;
+  string expected_data_owner_op_id = 7;
+}
+
+message ProbeInstanceStorageSealResponse {
+  string request_id = 1;
+  bool ok = 2;
+  string error_code = 3;
+  string storage_seal_mode = 4;
+  bool secret_delete_permitted = 5;
+  bool cr_exists = 6;
+  bool pvc_exists = 7;
+  bool all_objects_absent = 8;
+  int32 cr_data_generation = 9;
+  string cr_data_owner_op_id = 10;
+  repeated string pvc_access_modes = 11;
+  string pvc_uid = 12;
+  string cr_uid = 13;
+  bool ownership_verified = 14;
+  bool pvc_deleting = 15;
+  string current_pod_uid = 16;
 }
 
 message SendControlRequest {
@@ -75,6 +139,12 @@ message DialTarget {
   string node_id = 1;
   string instance_id = 2;
   uint32 port = 3;
+  MigrationStreamPurpose migration_purpose = 4;
+  string migration_id = 5;
+  uint64 migration_fence_seq = 6;
+  MigrationLeaseRole migration_lease_role = 7;
+  string lease_id = 8;
+  string placement_id = 9;
 }
 
 message DialFrame {
@@ -108,6 +178,9 @@ message NodeInfo {
   bool durable_stop_ack = 13;
   bool data_protection = 14;
   bool in_place_identity_repair = 15;
+  uint32 migration_protocol_version = 16;
+  string linux_machine_id = 17;
+  string storage_domain_id = 18;
 }
 
 // ClusterInfo 是 Operator 上报的集群版本、节点、StorageClass 与 RuntimeClass（需求文档 §8.3、§8.7）。
@@ -118,6 +191,7 @@ message ClusterInfo {
   repeated ClusterNode nodes = 2;
   repeated StorageClass storage_classes = 3;
   repeated RuntimeClass runtime_classes = 4;
+  string cluster_uid = 5;
 }
 
 message ClusterNode {
@@ -131,6 +205,7 @@ message ClusterNode {
   map<string, string> labels = 8;
   // 绑定到该节点、尚未结束的全部 Pod 的资源请求之和（含实例 Pod）；控制面据此判断是否有单个节点放得下实例。
   Resources requested = 9;
+  string linux_machine_id = 10;
 }
 
 message StorageClass {
@@ -169,7 +244,16 @@ message AgentMessage {
     // 节点拒绝打开数据流（例如握手并发已满且拒绝数据流饱和/不可达）时，经既有控制流直接回传失败原因，
     // 避免 Hub 在流控拥塞时无限等待。旧版控制面忽略该消息。
     OpenStreamRejected open_stream_rejected = 11;
+    ProbeInstanceStorageSealResponse probe_instance_storage_seal_result = 12;
+    SyncMigrationLeaseResult sync_migration_lease_result = 13;
   }
+}
+
+message SyncMigrationLeaseResult {
+  string request_id = 1;
+  bool ok = 2;
+  string error_code = 3;
+  string message = 4;
 }
 
 message OpenStreamRejected {
@@ -306,6 +390,11 @@ message InstanceStatus {
   // 节点观测到的状态，例如 running、stopped、missing。
   string state = 2;
   string detail = 3;
+  uint64 applied_instance_fence_seq = 4;
+  bool explicit_probe = 5;
+  string active_pod_uid = 6;
+  string active_cr_uid = 7;
+  string boot_epoch = 8;
 }
 
 message OperationResult {
@@ -318,6 +407,19 @@ message OperationResult {
   int32 data_generation = 6;
   bool data_verified = 7;
   string data_owner_op_id = 8;
+  string migration_id = 9;
+  MigrationLeaseRole migration_lease_role = 10;
+  uint64 migration_fence_seq = 11;
+  string volume_tree_digest = 12;
+  bool source_volume_read_only_sealed = 13;
+  string sealed_pod_uid = 14;
+  string sealed_pvc_uid = 15;
+  string sealed_boot_epoch = 16;
+  string sealed_cr_uid = 17;
+  bool seal_all_volumes_unmodified = 18;
+  string quiesced_cr_rv = 19;
+  bool provision_barrier_drained = 20;
+  OperatorCRCreateOutcome operator_cr_create_outcome = 21;
 }
 
 // ReconcileReport 是节点启动、重连及每个心跳周期上报的全量实例状态（以容器标签为准）。
@@ -335,9 +437,43 @@ message ControlMessage {
     EgressPolicy egress_policy = 6;
     RunImageBuild run_image_build = 7;
     CancelImageBuild cancel_image_build = 8;
+    VerifySourceVolumeSeal verify_source_volume_seal = 9;
+    ProbeInstanceStorageSealRequest probe_instance_storage_seal = 10;
+    SyncMigrationLease sync_migration_lease = 11;
     // 字段号从 20 起留给节点设置类消息，避免与并行开发中的新消息冲突。
     NodeSettings node_settings = 20;
   }
+}
+
+message VerifySourceVolumeSeal {
+  string operation_id = 1;
+  string instance_id = 2;
+  string tenant_id = 3;
+  string project_id = 4;
+  uint64 fence_seq = 5;
+  string migration_id = 6;
+  MigrationLeaseRole migration_lease_role = 7;
+  uint64 migration_fence_seq = 8;
+  int32 expected_data_generation = 9;
+  string expected_data_owner_op_id = 10;
+  string expected_volume_digest = 11;
+  SourceSealAction action = 12;
+  string migration_lease_id = 13;
+}
+
+message SyncMigrationLease {
+  string request_id = 1;
+  string instance_id = 2;
+  string migration_id = 3;
+  string migration_lease_id = 4;
+  MigrationLeaseRole migration_lease_role = 5;
+  uint64 migration_fence_seq = 6;
+  int32 expected_data_generation = 7;
+  string expected_data_owner_op_id = 8;
+  string expected_cr_uid = 9;
+  string expected_pvc_uid = 10;
+  string expected_pod_uid = 11;
+  bool revoke = 12;
 }
 
 // NodeSettings 是平台下发给节点的设置（整体替换，自定义镜像开关第 78 项）。控制面在节点连上后与设置变化时下发（按 version
@@ -457,6 +593,7 @@ message HelloAck {
   int32 heartbeat_interval_seconds = 2;
   // 控制面支持通过控制流接收 OpenStreamRejected 快速拒绝帧，无需新建 OpenData 数据流。
   bool supports_control_reject = 3;
+  bool pre_placement_v1_cert_allowed = 4;
 }
 
 // EnsureInstance 声明实例的期望状态；节点据此幂等地创建或更新资源（B3 扩展规格字段）。
@@ -502,6 +639,12 @@ message EnsureInstance {
   optional bool allow_create_data = 18;
   int32 data_generation = 19;
   string data_owner_op_id = 20;
+  string migration_id = 21;
+  MigrationLeaseRole migration_lease_role = 22;
+  uint64 migration_fence_seq = 23;
+  string expected_source_cr_uid = 24;
+  string expected_source_pvc_uid = 25;
+  string migration_lease_id = 26;
 }
 
 // AgentPackage 是一个 Agent 制品：节点按自己的架构从 files 中选择。
@@ -543,6 +686,11 @@ message StopInstance {
   bool require_durable_stop_ack = 5;
   // 按实例由 PostgreSQL 事务单调递增的因果围栏序号（D-126）。
   uint64 fence_seq = 6;
+  string migration_id = 7;
+  MigrationLeaseRole migration_lease_role = 8;
+  uint64 migration_fence_seq = 9;
+  string expected_source_cr_uid = 10;
+  string migration_lease_id = 11;
 }
 
 message DeleteInstance {
@@ -554,6 +702,17 @@ message DeleteInstance {
   // 实例所属租户与项目（用于 K8s 在 CR 未创建或 Operator 冷启动时确定性推导规范命名空间以完成缺席实证）。
   string tenant_id = 5;
   string project_id = 6;
+  string migration_id = 7;
+  MigrationLeaseRole migration_lease_role = 8;
+  uint64 migration_fence_seq = 9;
+  int32 expected_retired_data_generation = 10;
+  string expected_retired_data_owner_op_id = 11;
+  string expected_retired_volume_digest = 12;
+  string expected_retired_cr_uid = 13;
+  string expected_retired_pvc_uid = 14;
+  bool retired_pvc_absent_expected = 15;
+  string expected_quiesced_cr_rv = 16;
+  string migration_lease_id = 17;
 }
 
 // OpenStream 让节点打开到实例端口的数据流，并以 OpenData 回连。
@@ -561,6 +720,11 @@ message OpenStream {
   string stream_id = 1;
   string instance_id = 2;
   uint32 port = 3;
+  string migration_id = 4;
+  uint64 migration_fence_seq = 5;
+  MigrationLeaseRole migration_lease_role = 6;
+  string lease_id = 7;
+  string placement_id = 8;
 }
 
 message DataFrame {
@@ -570,6 +734,8 @@ message DataFrame {
   bool fin = 3;
   // 节点无法打开目标连接时的原因；非空表示数据流失败。
   string error = 4;
+  // 发前可重试结构化错误码（如 STALE_SESSION、OFFLINE_BEFORE_SEND）。
+  string error_code = 5;
 }
 
 message RenewCertificateRequest {

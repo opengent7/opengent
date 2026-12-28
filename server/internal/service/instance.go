@@ -528,20 +528,21 @@ func (s *InstanceService) GetOperation(ctx context.Context, operationID string) 
 }
 
 type CreateInstanceInput struct {
-	Name             string
-	ProjectID        string
-	InstanceClass    string
-	TargetID         string
-	IdempotencyKey   string
-	SecretIDs        []string
-	OwnerID          string
-	CustomImageID    string
-	UseStandardImage bool
-	AgentVersions    map[string]string
-	customImage      *instanceCustomImage
-	skipQuota        bool
-	ephemeralLease   *ephemeralLeaseSpec
-	forkSnapshotID   string
+	Name                string
+	ProjectID           string
+	InstanceClass       string
+	TargetID            string
+	IdempotencyKey      string
+	SecretIDs           []string
+	OwnerID             string
+	CustomImageID       string
+	UseStandardImage    bool
+	AgentVersions       map[string]string
+	AllowTargetFallback bool
+	customImage         *instanceCustomImage
+	skipQuota           bool
+	ephemeralLease      *ephemeralLeaseSpec
+	forkSnapshotID      string
 }
 
 type ephemeralLeaseSpec struct {
@@ -586,7 +587,8 @@ func (s *InstanceService) Create(ctx context.Context, in CreateInstanceInput) (*
 		CustomImageID                                     string            `json:",omitempty"`
 		UseStandardImage                                  bool              `json:",omitempty"`
 		AgentVersions                                     map[string]string `json:",omitempty"`
-	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID, in.UseStandardImage, in.AgentVersions})
+		AllowTargetFallback                               bool              `json:",omitempty"`
+	}{name, in.ProjectID, in.InstanceClass, in.TargetID, ownerID, in.SecretIDs, in.CustomImageID, in.UseStandardImage, in.AgentVersions, in.AllowTargetFallback})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		return s.createInTx(ctx, q, tx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, p, in, ownerID, "", lifecycle.Actor{UserID: p.UserID}, name, fingerprint, &out)

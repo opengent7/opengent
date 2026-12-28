@@ -124,7 +124,8 @@ func TestRebuildRecoverySurvivesRepeatedFailure(t *testing.T) {
 		t.Fatalf("cross-tenant recovery write was not denied by RLS: %v", err)
 	}
 	err = db.WithScope(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries) error {
-		return q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: w.tenantA, ID: source})
+		_, err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: w.tenantA, ID: source})
+		return err
 	})
 	if !errors.As(err, &pgerr) || pgerr.Code != "23503" {
 		t.Fatalf("recovery source was not protected by a foreign key: %v", err)

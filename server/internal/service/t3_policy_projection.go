@@ -138,7 +138,15 @@ func (s *T3PolicyService) projectInstancePolicy(ctx context.Context, q *sqlc.Que
 		routes, err = listInstanceGatewayRoutes(ctx, q, inst)
 		protocols = routes.availableProtocols()
 	case domain.ModelSourceProviders:
-		direct := status != nil && status.SecretInjectionReady && sec.AllowDirectModelKeys && !pool
+		userIsolation := true
+		if inst.TargetID.Valid && !inst.NodeID.Valid {
+			if cfgRow, cfgErr := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: inst.TenantID, TargetID: inst.TargetID.String}); cfgErr == nil {
+				if desc, ok := domain.LookupSandboxDriverDescriptor(cfgRow.Driver); ok {
+					userIsolation = desc.UserIsolation && domain.TrackAllowsUserIsolation(desc.RuntimeTrack)
+				}
+			}
+		}
+		direct := userIsolation && status != nil && status.SecretInjectionReady && sec.AllowDirectModelKeys && !pool
 		cfg.ModelProviders, err = policyModelProviders(ctx, q, inst, proxy, direct)
 		protocols = protocolsFromProviderTypes(TypesOf(cfg.ModelProviders))
 	}

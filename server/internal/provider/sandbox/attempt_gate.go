@@ -21,6 +21,14 @@ type AttemptGate struct {
 }
 
 func (g *AttemptGate) Do(ctx context.Context, key string, fn func() error) error {
+	return g.do(ctx, key, true, fn)
+}
+
+func (g *AttemptGate) DoRetryOnError(ctx context.Context, key string, fn func() error) error {
+	return g.do(ctx, key, false, fn)
+}
+
+func (g *AttemptGate) do(ctx context.Context, key string, cacheErrors bool, fn func() error) error {
 	if g == nil || key == "" {
 		return fn()
 	}
@@ -52,7 +60,7 @@ func (g *AttemptGate) Do(ctx context.Context, key string, fn func() error) error
 		}
 		g.mu.Lock()
 		delete(g.inFlight, key)
-		if !panicked {
+		if !panicked && (cacheErrors || e.err == nil) {
 			if g.completed == nil {
 				g.completed = make(map[string]error)
 			}

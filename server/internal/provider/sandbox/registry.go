@@ -109,7 +109,9 @@ func validateDescriptor(desc domain.SandboxDriverDescriptor, driver Driver, caps
 	if _, ok := driver.(EphemeralAbsenceVerifier); desc.SupportsEphemeral && !ok {
 		return fmt.Errorf("sandbox driver %q declares ephemeral support without absence verification", name)
 	}
-	if _, ok := driver.(TokenDeliverer); desc.Hibernate == provider.HibernateStop && !ok {
+	_, isDeliverer := driver.(TokenDeliverer)
+	_, isEnsureToken := driver.(EnsureTokenDriver)
+	if desc.Hibernate == provider.HibernateStop && !isDeliverer && !isEnsureToken {
 		return fmt.Errorf("sandbox driver %q declares stop hibernation without token delivery", name)
 	}
 	_, prepares := driver.(TemplatePreparer)
@@ -152,9 +154,18 @@ func validateDriverModes(desc domain.SandboxDriverDescriptor, driver Driver, cap
 }
 
 func validateDriverCapabilities(desc domain.SandboxDriverDescriptor, caps provider.Capabilities) error {
-	if caps.Nodes || caps.Access != provider.AccessInstanceTunnel || caps.Isolation != provider.IsolationProviderManaged ||
-		!desc.UserIsolation || !caps.UserIsolation {
-		return fmt.Errorf("sandbox driver %q must isolate users and use an instance tunnel", desc.Driver)
+	if caps.Nodes || caps.Access != provider.AccessInstanceTunnel || caps.Isolation != provider.IsolationProviderManaged {
+		return fmt.Errorf("sandbox driver %q must use provider-managed isolation and an instance tunnel", desc.Driver)
+	}
+	if desc.RuntimeTrack == domain.RuntimeTrack2B {
+		if desc.UserIsolation || caps.UserIsolation {
+			return fmt.Errorf("sandbox driver %q is Track 2B and must set UserIsolation=false", desc.Driver)
+		}
+	} else if !desc.UserIsolation || !caps.UserIsolation {
+		return fmt.Errorf("sandbox driver %q must isolate users unless declared Track 2B", desc.Driver)
+	}
+	if desc.ExternalOfflineExport || caps.ExternalOfflineExport {
+		return fmt.Errorf("sandbox driver %q cannot enable ExternalOfflineExport in Phase 1", desc.Driver)
 	}
 	if caps.Persistence != desc.Persistence || (caps.Persistence != provider.PersistenceDisk && caps.Persistence != provider.PersistenceSnapshot && caps.Persistence != provider.PersistencePause) {
 		return fmt.Errorf("sandbox driver %q has incompatible persistence", desc.Driver)

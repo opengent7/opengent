@@ -4502,6 +4502,7 @@ class CreateInstanceRequest(_ExtraModel[Any]):
     target_id: Unset | str = UNSET
     custom_image_id: Unset | str = UNSET
     use_standard_image: Unset | bool = UNSET
+    allow_target_fallback: Unset | bool = UNSET
     secret_ids: Unset | list[str] = UNSET
     agent_versions: Unset | InstanceAgentVersions = UNSET
     resolved_agent_versions: Unset | CreateInstanceRequestResolvedAgentVersions = UNSET
@@ -9110,6 +9111,7 @@ class RebuildInstanceRequest(_ExtraModel[Any]):
     target_id: Unset | str = UNSET
     skip_snapshot: Unset | bool = UNSET
     confirm_snapshot_fallback: Unset | bool = UNSET
+    abandon_failed_migration_activation: Unset | bool = UNSET
 
 
 @define

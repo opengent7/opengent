@@ -695,9 +695,10 @@ func (c *Controller) deferIdleSnapshot(ctx context.Context, op sqlc.Operation, i
 			if !curOp.SnapshotID.Valid {
 				return nil
 			}
-			return q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{
+			_, err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{
 				TenantID: op.TenantID, ID: curOp.SnapshotID.String,
 			})
+			return err
 		},
 	})
 }

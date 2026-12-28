@@ -170,12 +170,13 @@ func (s *InstanceService) Snapshot(ctx context.Context, instanceID, idempotencyK
 const reasonDataNotProtected = "data_not_protected"
 
 type RebuildInput struct {
-	SnapshotID              string
-	TargetID                string
-	RuntimeVersionID        string
-	SkipSnapshot            bool
-	IdempotencyKey          string
-	ConfirmSnapshotFallback bool `json:",omitempty"`
+	SnapshotID                       string
+	TargetID                         string
+	RuntimeVersionID                 string
+	SkipSnapshot                     bool
+	IdempotencyKey                   string
+	ConfirmSnapshotFallback          bool `json:",omitempty"`
+	AbandonFailedMigrationActivation bool `json:",omitempty"`
 }
 
 func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in RebuildInput) (*InstanceOp, error) {
@@ -192,7 +193,7 @@ func (s *InstanceService) Rebuild(ctx context.Context, instanceID string, in Reb
 		Input      RebuildInput
 	}{instanceID, domain.ActionRebuild, RebuildInput{
 		SnapshotID: in.SnapshotID, TargetID: in.TargetID, RuntimeVersionID: in.RuntimeVersionID, SkipSnapshot: in.SkipSnapshot,
-		ConfirmSnapshotFallback: in.ConfirmSnapshotFallback,
+		ConfirmSnapshotFallback: in.ConfirmSnapshotFallback, AbandonFailedMigrationActivation: in.AbandonFailedMigrationActivation,
 	}})
 	var out *InstanceOp
 	err = s.store.WithScopeTx(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries, tx pgx.Tx) error {

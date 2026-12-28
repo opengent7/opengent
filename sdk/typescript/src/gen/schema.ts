@@ -14039,6 +14039,8 @@ export interface components {
        *     `member_image_choice`）；不能与 `custom_image_id` 同时给出
        */
       use_standard_image?: boolean;
+      /** @description 省略时为 false。允许首次创建在最多 4 个可用沙箱执行目标间按单赢家回退（仅 sandbox 目标有效） */
+      allow_target_fallback?: boolean;
       /** @description 绑定的密钥（规则同 `setInstanceSecretBindings`） */
       secret_ids?: string[];
       agent_versions?: components["schemas"]["InstanceAgentVersions"];
@@ -14281,6 +14283,8 @@ export interface components {
        *     `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败；`auto_restore_latest`（默认）时不需要。仍会先尝试创建重建前快照。
        */
       confirm_snapshot_fallback?: boolean;
+      /** @description 省略时为 false。在跨目标迁移切主后激活失败（`activation_failed`）时，显式确认放弃当前目标激活并改用受保护恢复快照重建。 */
+      abandon_failed_migration_activation?: boolean;
     };
     ArchiveInstanceRequest: {
       reason: string;

@@ -263,22 +263,32 @@ const (
 )
 
 type Capabilities struct {
-	Persistence    string
-	Hibernate      string
-	Access         string
-	Egress         string
-	Isolation      string
-	Hosting        string
-	UserIsolation  bool
-	Nodes          bool
-	MaxRun         time.Duration
-	Exec           bool
-	PortPreview    bool
-	CustomImage    bool
-	Ephemeral      bool
-	Fork           bool
-	WarmPool       bool
-	EgressProfiles []string
+	Persistence                         string
+	Hibernate                           string
+	Access                              string
+	Egress                              string
+	Isolation                           string
+	Hosting                             string
+	UserIsolation                       bool
+	RuntimeTrack                        string
+	IsBYOCVM                            bool
+	SupportsVerifiedCleanProof          bool
+	SupportsTrustedExternalWriteFreeze  bool
+	SupportsOfflineTempCapture          bool
+	ExternalOfflineExport               bool
+	HasRetainedBackendVolumes           bool
+	SupportsAutomatedVolumePurge        bool
+	SupportsAtomicConditionalBYOCDelete bool
+	BillingStopMode                     string
+	Nodes                               bool
+	MaxRun                              time.Duration
+	Exec                                bool
+	PortPreview                         bool
+	CustomImage                         bool
+	Ephemeral                           bool
+	Fork                                bool
+	WarmPool                            bool
+	EgressProfiles                      []string
 }
 
 type EphemeralAbsenceVerifier interface {

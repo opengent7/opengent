@@ -28628,6 +28628,10 @@ components:
           description: |
             显式选择平台标准镜像、不使用项目 / 租户默认镜像（第 77 项）：项目成员要求项目开启 `standard_image_choice`（与
             `member_image_choice`）；不能与 `custom_image_id` 同时给出
+        allow_target_fallback:
+          type: boolean
+          description: |
+            省略时为 false。允许首次创建在最多 4 个可用沙箱执行目标间按单赢家回退（仅 sandbox 目标有效）
         secret_ids:
           type: array
           maxItems: 50
@@ -28997,6 +29001,10 @@ components:
             省略时为 false。确认：原为 `failed` 的沙箱做不出重建前快照时，可以从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（快照之后的写入
             留在原卷中）。租户策略 `rebuild_snapshot_fallback=require_confirmation` 时必须带上它才会回退，否则操作以
             `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败；`auto_restore_latest`（默认）时不需要。仍会先尝试创建重建前快照。
+        abandon_failed_migration_activation:
+          type: boolean
+          description: |
+            省略时为 false。在跨目标迁移切主后激活失败（`activation_failed`）时，显式确认放弃当前目标激活并改用受保护恢复快照重建。
     ArchiveInstanceRequest:
       type: object
       required: [reason]

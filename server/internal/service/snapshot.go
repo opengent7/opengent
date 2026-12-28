@@ -208,7 +208,7 @@ func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sq
 		}
 	}
 	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: snap.TenantID, ID: snap.ID}); err != nil {
+		if _, err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: snap.TenantID, ID: snap.ID}); err != nil {
 			return err
 		}
 		return s.audit.Record(ctx, q, entry)

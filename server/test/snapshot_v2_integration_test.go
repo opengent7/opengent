@@ -84,7 +84,7 @@ func TestSnapshotV2Accounting(t *testing.T) {
 	}
 
 	if err := db.WithScope(ctx, tenant, func(q *sqlc.Queries) error {
-		if err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: w.tenantA, ID: snaps[0]}); err != nil {
+		if _, err := q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{TenantID: w.tenantA, ID: snaps[0]}); err != nil {
 			return err
 		}
 		orphans, err := q.ListOrphanSnapshotPacks(ctx, sqlc.ListOrphanSnapshotPacksParams{TenantID: w.tenantA, InstanceID: inst})

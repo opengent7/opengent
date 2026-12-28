@@ -170,8 +170,10 @@ func ValidateDriver(name string, d Driver) error {
 		}
 	}
 	if caps.Hibernate == provider.HibernateStop {
-		if _, ok := d.(TokenDeliverer); !ok {
-			return fmt.Errorf("sandbox driver %q declares Hibernate=stop but does not implement TokenDeliverer", name)
+		_, isDeliverer := d.(TokenDeliverer)
+		_, isEnsureToken := d.(EnsureTokenDriver)
+		if !isDeliverer && !isEnsureToken {
+			return fmt.Errorf("sandbox driver %q declares Hibernate=stop but implements neither TokenDeliverer nor EnsureTokenDriver", name)
 		}
 	}
 	return nil
@@ -607,10 +609,11 @@ func (r *Router) ApplyEgress(ctx context.Context, inst provider.Instance, policy
 
 func ensureAndDeliver(ctx context.Context, d Driver, t Target, req provider.EnsureRequest) error {
 	td, isDeliverer := d.(TokenDeliverer)
-	if CapabilitiesFor(d, t).Hibernate == provider.HibernateStop && !isDeliverer {
+	tokenDriver, isEnsureToken := d.(EnsureTokenDriver)
+	if CapabilitiesFor(d, t).Hibernate == provider.HibernateStop && !isDeliverer && !isEnsureToken {
 		return fmt.Errorf("sandbox driver %s hibernates by stopping but cannot deliver bootstrap tokens", t.Driver)
 	}
-	if !isDeliverer {
+	if !isDeliverer && !isEnsureToken {
 		return d.Ensure(ctx, t, req)
 	}
 	token := req.Env[TokenEnv]
@@ -619,15 +622,13 @@ func ensureAndDeliver(ctx context.Context, d Driver, t Target, req provider.Ensu
 		stripped.Env = maps.Clone(req.Env)
 		delete(stripped.Env, TokenEnv)
 	}
-	if token != "" {
-		if tokenDriver, ok := d.(EnsureTokenDriver); ok {
-			return tokenDriver.EnsureWithToken(ctx, t, stripped, token)
-		}
+	if token != "" && isEnsureToken {
+		return tokenDriver.EnsureWithToken(ctx, t, stripped, token)
 	}
 	if err := d.Ensure(ctx, t, stripped); err != nil {
 		return err
 	}
-	if token == "" {
+	if token == "" || !isDeliverer {
 		return nil
 	}
 	if err := td.DeliverToken(ctx, t, req.Instance, token); err != nil {

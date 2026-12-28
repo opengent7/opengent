@@ -14103,6 +14103,9 @@ type CreateInstanceRequest struct {
 	// AgentVersions 成员为实例选择的内置 Agent 版本（第 249 项 / D-146）：键是 Agent 的 key（如 `claude-code`、`codex`、`opencode`、`pi`、`antigravity`），值是已发布的版本号；空字符串表示不选择。
 	AgentVersions *InstanceAgentVersions `json:"agent_versions,omitempty"`
 
+	// AllowTargetFallback 省略时为 false。允许首次创建在最多 4 个可用沙箱执行目标间按单赢家回退（仅 sandbox 目标有效）
+	AllowTargetFallback *bool `json:"allow_target_fallback,omitempty"`
+
 	// CustomImageId 选择自定义镜像（项目允许成员选择时；项目管理员与租户管理员总是可以）。省略时依次使用项目默认镜像、租户默认镜像，
 	// 都没有（或已不可选）时使用平台标准镜像（plan-custom-images.md 3.2）。
 	CustomImageId *string `json:"custom_image_id,omitempty"`
@@ -21399,6 +21402,9 @@ type Quotas struct {
 
 // RebuildInstanceRequest defines model for RebuildInstanceRequest.
 type RebuildInstanceRequest struct {
+	// AbandonFailedMigrationActivation 省略时为 false。在跨目标迁移切主后激活失败（`activation_failed`）时，显式确认放弃当前目标激活并改用受保护恢复快照重建。
+	AbandonFailedMigrationActivation *bool `json:"abandon_failed_migration_activation,omitempty"`
+
 	// ConfirmSnapshotFallback 省略时为 false。确认：原为 `failed` 的沙箱做不出重建前快照时，可以从 `snapshot_id` 或最近一份可用快照恢复到新的一组卷（快照之后的写入
 	// 留在原卷中）。租户策略 `rebuild_snapshot_fallback=require_confirmation` 时必须带上它才会回退，否则操作以
 	// `SNAPSHOT_FALLBACK_NOT_CONFIRMED` 失败；`auto_restore_latest`（默认）时不需要。仍会先尝试创建重建前快照。

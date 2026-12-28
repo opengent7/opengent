@@ -279,6 +279,7 @@ func (a *API) CreateInstance(ctx context.Context, req gen.CreateInstanceRequestO
 				TargetID: deref(b.TargetId), IdempotencyKey: deref(req.Params.IdempotencyKey),
 				SecretIDs: deref(b.SecretIds), OwnerID: deref(b.OwnerId), CustomImageID: deref(b.CustomImageId),
 				UseStandardImage: deref(b.UseStandardImage), AgentVersions: deref(b.AgentVersions),
+				AllowTargetFallback: deref(b.AllowTargetFallback),
 			})
 		})
 	})
@@ -502,6 +503,7 @@ func (a *API) RebuildInstance(ctx context.Context, req gen.RebuildInstanceReques
 		if b := req.Body; b != nil {
 			in.SnapshotID, in.TargetID, in.SkipSnapshot = deref(b.SnapshotId), deref(b.TargetId), deref(b.SkipSnapshot)
 			in.RuntimeVersionID, in.ConfirmSnapshotFallback = deref(b.RuntimeVersionId), deref(b.ConfirmSnapshotFallback)
+			in.AbandonFailedMigrationActivation = deref(b.AbandonFailedMigrationActivation)
 		}
 		return a.Instances.Rebuild(ctx, req.Instance, in)
 	})

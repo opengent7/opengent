@@ -126,9 +126,16 @@ func (db *fakeInstanceTunnelDB) QueryRow(_ context.Context, query string, args .
 			*dest[5].(*pgtype.Timestamptz) = cp.UsedAt
 			*dest[6].(*pgtype.Timestamptz) = cp.CreatedAt
 			*dest[7].(*pgtype.Timestamptz) = cp.UpdatedAt
+			*dest[8].(*string) = cp.TokenRole
+			*dest[9].(*pgtype.Text) = cp.TargetID
+			*dest[10].(*pgtype.Int4) = cp.DataGeneration
+			*dest[11].(*pgtype.Int4) = cp.CreateAttemptSeq
+			*dest[12].(*pgtype.Text) = cp.IntentID
+			*dest[13].(*pgtype.Text) = cp.PlacementID
+			*dest[14].(*pgtype.Timestamptz) = cp.RevokedAt
 			return nil
 		}}
-	case strings.Contains(query, "-- name: GetInstanceTunnelIdentity "), strings.Contains(query, "-- name: LockInstanceTunnelIdentity "):
+	case strings.Contains(query, "-- name: GetInstanceTunnelIdentity "):
 		instID := args[0].(string)
 		inst, ok := db.instances[instID]
 		if !ok {
@@ -139,8 +146,37 @@ func (db *fakeInstanceTunnelDB) QueryRow(_ context.Context, query string, args .
 			*dest[0].(*string) = cp.ID
 			*dest[1].(*string) = cp.TenantID
 			*dest[2].(*pgtype.Text) = cp.TargetID
-			*dest[3].(*string) = cp.State
-			*dest[4].(*string) = cp.TunnelCertSerial
+			*dest[3].(*pgtype.Text) = cp.NodeID
+			*dest[4].(*string) = cp.State
+			*dest[5].(*int32) = cp.DataGeneration
+			*dest[6].(*string) = cp.TunnelCertSerial
+			*dest[7].(*string) = cp.TunnelCertV1Serial
+			*dest[8].(*pgtype.Text) = cp.ActiveMigrationID
+			return nil
+		}}
+	case strings.Contains(query, "-- name: LockInstanceTunnelIdentity "):
+		instID := args[0].(string)
+		inst, ok := db.instances[instID]
+		if !ok {
+			return errRow{err: pgx.ErrNoRows}
+		}
+		cp := *inst
+		return funcRow{scan: func(dest ...any) error {
+			*dest[0].(*string) = cp.ID
+			*dest[1].(*string) = cp.TenantID
+			*dest[2].(*pgtype.Text) = cp.TargetID
+			*dest[3].(*pgtype.Text) = cp.NodeID
+			*dest[4].(*string) = cp.State
+			*dest[5].(*int32) = cp.DataGeneration
+			*dest[6].(*string) = ""
+			*dest[7].(*bool) = false
+			*dest[8].(*bool) = false
+			*dest[9].(*string) = cp.TunnelCertSerial
+			*dest[10].(*string) = cp.TunnelCertV1Serial
+			*dest[11].(*pgtype.Text) = cp.ActiveMigrationID
+			*dest[12].(*pgtype.Int4) = pgtype.Int4{}
+			*dest[13].(*bool) = false
+			*dest[14].(*pgtype.Timestamptz) = pgtype.Timestamptz{}
 			return nil
 		}}
 	default:

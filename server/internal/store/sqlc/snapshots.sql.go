@@ -58,7 +58,7 @@ func (q *Queries) ClaimOrphanSnapshotPacks(ctx context.Context, arg ClaimOrphanS
 const completeSnapshot = `-- name: CompleteSnapshot :one
 UPDATE snapshots SET status = 'available', size_bytes = $3, segments = $4, error = '', completed_at = now(), updated_at = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes
+RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified
 `
 
 type CompleteSnapshotParams struct {
@@ -99,6 +99,16 @@ func (q *Queries) CompleteSnapshot(ctx context.Context, arg CompleteSnapshotPara
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }
@@ -108,7 +118,7 @@ UPDATE snapshots
 SET status = 'available', format_version = 2, size_bytes = $1, index_bytes = $2,
     referenced_bytes = $3, segments = $4, error = '', completed_at = now(), updated_at = now()
 WHERE tenant_id = $5 AND id = $6
-RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes
+RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified
 `
 
 type CompleteSnapshotV2Params struct {
@@ -153,6 +163,16 @@ func (q *Queries) CompleteSnapshotV2(ctx context.Context, arg CompleteSnapshotV2
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }
@@ -160,7 +180,7 @@ func (q *Queries) CompleteSnapshotV2(ctx context.Context, arg CompleteSnapshotV2
 const createSnapshot = `-- name: CreateSnapshot :one
 INSERT INTO snapshots (id, tenant_id, project_id, instance_id, owner_id, type, object_key, runtime_version_id, operation_id, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes
+RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified
 `
 
 type CreateSnapshotParams struct {
@@ -213,6 +233,16 @@ func (q *Queries) CreateSnapshot(ctx context.Context, arg CreateSnapshotParams) 
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }
@@ -269,8 +299,8 @@ func (q *Queries) CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotP
 	return result.RowsAffected(), nil
 }
 
-const deleteSnapshot = `-- name: DeleteSnapshot :exec
-DELETE FROM snapshots WHERE tenant_id = $1 AND id = $2
+const deleteSnapshot = `-- name: DeleteSnapshot :execrows
+DELETE FROM snapshots WHERE tenant_id = $1 AND id = $2 AND object_cleanup_pending = false
 `
 
 type DeleteSnapshotParams struct {
@@ -278,9 +308,12 @@ type DeleteSnapshotParams struct {
 	ID       string
 }
 
-func (q *Queries) DeleteSnapshot(ctx context.Context, arg DeleteSnapshotParams) error {
-	_, err := q.db.Exec(ctx, deleteSnapshot, arg.TenantID, arg.ID)
-	return err
+func (q *Queries) DeleteSnapshot(ctx context.Context, arg DeleteSnapshotParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSnapshot, arg.TenantID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteSnapshotPack = `-- name: DeleteSnapshotPack :exec
@@ -334,24 +367,28 @@ func (q *Queries) DeleteSnapshotPacksBatch(ctx context.Context, arg DeleteSnapsh
 	return err
 }
 
-const failSnapshot = `-- name: FailSnapshot :exec
-UPDATE snapshots SET status = 'failed', error = $3, updated_at = now()
+const failSnapshotCAS = `-- name: FailSnapshotCAS :execrows
+UPDATE snapshots
+SET status = 'failed', error = $3, object_cleanup_pending = true, updated_at = now()
 WHERE tenant_id = $1 AND id = $2 AND status IN ('pending', 'uploading')
 `
 
-type FailSnapshotParams struct {
+type FailSnapshotCASParams struct {
 	TenantID string
 	ID       string
 	Error    string
 }
 
-func (q *Queries) FailSnapshot(ctx context.Context, arg FailSnapshotParams) error {
-	_, err := q.db.Exec(ctx, failSnapshot, arg.TenantID, arg.ID, arg.Error)
-	return err
+func (q *Queries) FailSnapshotCAS(ctx context.Context, arg FailSnapshotCASParams) (int64, error) {
+	result, err := q.db.Exec(ctx, failSnapshotCAS, arg.TenantID, arg.ID, arg.Error)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getSnapshot = `-- name: GetSnapshot :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3
 `
 
 type GetSnapshotParams struct {
@@ -386,12 +423,22 @@ func (q *Queries) GetSnapshot(ctx context.Context, arg GetSnapshotParams) (Snaps
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }
 
 const getSnapshotByID = `-- name: GetSnapshotByID :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes FROM snapshots WHERE tenant_id = $1 AND id = $2
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified FROM snapshots WHERE tenant_id = $1 AND id = $2
 `
 
 type GetSnapshotByIDParams struct {
@@ -425,12 +472,22 @@ func (q *Queries) GetSnapshotByID(ctx context.Context, arg GetSnapshotByIDParams
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }
 
 const latestAvailableSnapshot = `-- name: LatestAvailableSnapshot :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes FROM snapshots
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified FROM snapshots
 WHERE tenant_id = $1 AND instance_id = $2 AND status = 'available'
 ORDER BY completed_at DESC, id DESC
 LIMIT 1
@@ -467,12 +524,22 @@ func (q *Queries) LatestAvailableSnapshot(ctx context.Context, arg LatestAvailab
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }
 
 const latestAvailableSnapshotV2 = `-- name: LatestAvailableSnapshotV2 :one
-SELECT snapshots.id, snapshots.tenant_id, snapshots.project_id, snapshots.instance_id, snapshots.owner_id, snapshots.type, snapshots.status, snapshots.object_key, snapshots.size_bytes, snapshots.wrapped_key, snapshots.runtime_version_id, snapshots.operation_id, snapshots.error, snapshots.created_by, snapshots.created_at, snapshots.updated_at, snapshots.completed_at, snapshots.expires_at, snapshots.segments, snapshots.format_version, snapshots.index_bytes, snapshots.referenced_bytes FROM snapshots
+SELECT snapshots.id, snapshots.tenant_id, snapshots.project_id, snapshots.instance_id, snapshots.owner_id, snapshots.type, snapshots.status, snapshots.object_key, snapshots.size_bytes, snapshots.wrapped_key, snapshots.runtime_version_id, snapshots.operation_id, snapshots.error, snapshots.created_by, snapshots.created_at, snapshots.updated_at, snapshots.completed_at, snapshots.expires_at, snapshots.segments, snapshots.format_version, snapshots.index_bytes, snapshots.referenced_bytes, snapshots.presign_state, snapshots.max_upload_url_expires_at, snapshots.object_cleanup_pending, snapshots.delete_after_cleanup, snapshots.upload_quiesced_at, snapshots.capture_runtime_track, snapshots.source_boot_epoch, snapshots.source_target_id, snapshots.source_data_generation, snapshots.quiesced_capture_verified FROM snapshots
 WHERE snapshots.tenant_id = $1 AND snapshots.instance_id = $2 AND snapshots.status = 'available' AND snapshots.format_version = 2
   AND NOT EXISTS (
       SELECT 1 FROM snapshot_pack_refs r JOIN snapshot_packs p ON p.tenant_id = r.tenant_id AND p.id = r.pack_id
@@ -513,6 +580,16 @@ func (q *Queries) LatestAvailableSnapshotV2(ctx context.Context, arg LatestAvail
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }
@@ -558,7 +635,7 @@ func (q *Queries) ListInstanceSnapshotPacks(ctx context.Context, arg ListInstanc
 }
 
 const listInstanceSnapshotsPage = `-- name: ListInstanceSnapshotsPage :many
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes FROM snapshots
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified FROM snapshots
 WHERE tenant_id = $1 AND instance_id = $2
   AND ($3::timestamptz IS NULL
        OR (created_at, id) < ($3::timestamptz, $4::text))
@@ -612,6 +689,16 @@ func (q *Queries) ListInstanceSnapshotsPage(ctx context.Context, arg ListInstanc
 			&i.FormatVersion,
 			&i.IndexBytes,
 			&i.ReferencedBytes,
+			&i.PresignState,
+			&i.MaxUploadUrlExpiresAt,
+			&i.ObjectCleanupPending,
+			&i.DeleteAfterCleanup,
+			&i.UploadQuiescedAt,
+			&i.CaptureRuntimeTrack,
+			&i.SourceBootEpoch,
+			&i.SourceTargetID,
+			&i.SourceDataGeneration,
+			&i.QuiescedCaptureVerified,
 		); err != nil {
 			return nil, err
 		}
@@ -768,7 +855,7 @@ func (q *Queries) ListSnapshotPacks(ctx context.Context, arg ListSnapshotPacksPa
 }
 
 const lockSnapshot = `-- name: LockSnapshot :one
-SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3 FOR UPDATE
+SELECT id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified FROM snapshots WHERE tenant_id = $1 AND instance_id = $2 AND id = $3 FOR UPDATE
 `
 
 type LockSnapshotParams struct {
@@ -803,12 +890,22 @@ func (q *Queries) LockSnapshot(ctx context.Context, arg LockSnapshotParams) (Sna
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }
 
 const lockSnapshotInstance = `-- name: LockSnapshotInstance :one
-SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id, policy_generation, policy_remote_pending, policy_receipt, policy_receipt_seq, capability_desired_revision, capability_desired_digest, capability_desired_grants, capability_applied_grants, capability_revocation_pending, data_owner_op_id, data_dispatched, data_verified FROM agent_instances WHERE tenant_id = $1 AND id = $2 FOR UPDATE
+SELECT id, tenant_id, project_id, owner_id, name, state, desired_state, target_id, node_id, instance_class, cpu_millis, memory_bytes, disk_bytes, runtime_version_id, image, sandbox_runtime, actual_state, actual_detail, status_reason, status_message, delete_after, pinned, last_active_at, state_changed_at, created_at, updated_at, sandbox_level, keep_awake_until, session_revoke_version, actual_state_changed_at, node_recovery_attempts, node_recovery_not_before, tunnel_cert_serial, snapshot_key, reclaim_notice_ref, reclaim_notice_day, reclaim_notice_at, archive_snapshot_id, archive_expires_at, pending_runtime_version_id, next_scheduled_run_at, data_generation, custom_image_id, custom_image_build_id, pending_image, platform_entry, image_warning, session_deadline, session_checked_at, sandbox_image, sandbox_runtime_version_id, egress_warning, session_warned_at, rebuild_warning, model_restart_required_at, agent_versions, model_platform_restarted_at, environment_id_status, environment_id_run_op_id, revision, capability_restart_required_at, capability_platform_restarted_at, delivered_direct_mcp_run_op_id, delivered_direct_mcp_env_keys, mcp_gateway_unsupported_servers, capability_sync_revision, runtime_run_op_id, last_ensure_op_id, data_class, resolved_agent_versions, desired_managed_policy_digest, applied_managed_policy_digest, policy_restart_required_at, policy_platform_restarted_at, last_runtime_rollout_id, runtime_version_mutation_seq, t3_migration_config_seq, t3_migration_observed_run_op_id, t3_migration_boot_epoch, t3_migration_max_seen_boot_id, t3_recorded_migrations, t3_migration_unverified_runtime_id, policy_generation, policy_remote_pending, policy_receipt, policy_receipt_seq, capability_desired_revision, capability_desired_digest, capability_desired_grants, capability_applied_grants, capability_revocation_pending, data_owner_op_id, data_dispatched, data_verified, tunnel_cert_v1_serial, active_migration_id, pending_clear_rollback_migration_id, winning_create_attempt_seq, creation_closed, clean_freeze_active, clean_freeze_fence_seq, last_authorized_run_fence_seq, last_allocated_data_generation, preallocated_generation, fresh_create_allowed_generation, fresh_create_prior_target_id, fresh_create_prior_generation, reconciled_awaiting_fresh_generation, dirty_since_verified_snapshot, verified_clean_snapshot_id, verified_clean_data_generation, verified_clean_at, verified_clean_boot_marker, verified_clean_origin_migration_id FROM agent_instances WHERE tenant_id = $1 AND id = $2 FOR UPDATE
 `
 
 type LockSnapshotInstanceParams struct {
@@ -915,6 +1012,26 @@ func (q *Queries) LockSnapshotInstance(ctx context.Context, arg LockSnapshotInst
 		&i.DataOwnerOpID,
 		&i.DataDispatched,
 		&i.DataVerified,
+		&i.TunnelCertV1Serial,
+		&i.ActiveMigrationID,
+		&i.PendingClearRollbackMigrationID,
+		&i.WinningCreateAttemptSeq,
+		&i.CreationClosed,
+		&i.CleanFreezeActive,
+		&i.CleanFreezeFenceSeq,
+		&i.LastAuthorizedRunFenceSeq,
+		&i.LastAllocatedDataGeneration,
+		&i.PreallocatedGeneration,
+		&i.FreshCreateAllowedGeneration,
+		&i.FreshCreatePriorTargetID,
+		&i.FreshCreatePriorGeneration,
+		&i.ReconciledAwaitingFreshGeneration,
+		&i.DirtySinceVerifiedSnapshot,
+		&i.VerifiedCleanSnapshotID,
+		&i.VerifiedCleanDataGeneration,
+		&i.VerifiedCleanAt,
+		&i.VerifiedCleanBootMarker,
+		&i.VerifiedCleanOriginMigrationID,
 	)
 	return i, err
 }
@@ -967,7 +1084,7 @@ func (q *Queries) SetSnapshotFormat(ctx context.Context, arg SetSnapshotFormatPa
 const setSnapshotStatus = `-- name: SetSnapshotStatus :one
 UPDATE snapshots SET status = $3, error = $4, updated_at = now()
 WHERE tenant_id = $1 AND id = $2
-RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes
+RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified
 `
 
 type SetSnapshotStatusParams struct {
@@ -1008,6 +1125,16 @@ func (q *Queries) SetSnapshotStatus(ctx context.Context, arg SetSnapshotStatusPa
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }
@@ -1072,7 +1199,7 @@ func (q *Queries) SnapshotUsage(ctx context.Context, arg SnapshotUsageParams) (S
 const startSnapshotUpload = `-- name: StartSnapshotUpload :one
 UPDATE snapshots SET status = 'uploading', wrapped_key = coalesce(wrapped_key, $1), updated_at = now()
 WHERE tenant_id = $2 AND id = $3 AND status IN ('pending', 'uploading')
-RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes
+RETURNING id, tenant_id, project_id, instance_id, owner_id, type, status, object_key, size_bytes, wrapped_key, runtime_version_id, operation_id, error, created_by, created_at, updated_at, completed_at, expires_at, segments, format_version, index_bytes, referenced_bytes, presign_state, max_upload_url_expires_at, object_cleanup_pending, delete_after_cleanup, upload_quiesced_at, capture_runtime_track, source_boot_epoch, source_target_id, source_data_generation, quiesced_capture_verified
 `
 
 type StartSnapshotUploadParams struct {
@@ -1108,6 +1235,16 @@ func (q *Queries) StartSnapshotUpload(ctx context.Context, arg StartSnapshotUplo
 		&i.FormatVersion,
 		&i.IndexBytes,
 		&i.ReferencedBytes,
+		&i.PresignState,
+		&i.MaxUploadUrlExpiresAt,
+		&i.ObjectCleanupPending,
+		&i.DeleteAfterCleanup,
+		&i.UploadQuiescedAt,
+		&i.CaptureRuntimeTrack,
+		&i.SourceBootEpoch,
+		&i.SourceTargetID,
+		&i.SourceDataGeneration,
+		&i.QuiescedCaptureVerified,
 	)
 	return i, err
 }

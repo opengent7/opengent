@@ -31,8 +31,16 @@ func Cancellable(op sqlc.Operation) bool {
 	if op.Status != OpStatusPending && op.Status != OpStatusRunning {
 		return false
 	}
+	if op.MigrationCancellable && !op.CancelRequestedAt.Valid {
+		return true
+	}
 	switch op.Type {
-	case OpCreate, OpRetry, OpStart, OpWake:
+	case OpCreate:
+		if op.CreateFallbackCancellable && !op.CancelRequestedAt.Valid {
+			return true
+		}
+		return op.WaitingReason != ""
+	case OpRetry, OpStart, OpWake:
 		return op.WaitingReason != ""
 	}
 	return false
