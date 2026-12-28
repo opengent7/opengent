@@ -603,6 +603,13 @@ func hasNonEmptyContentFast(raw []byte) bool {
 	}
 }
 
+type emptyReplyFastResult uint8
+
+const (
+	emptyReplyFastFallback emptyReplyFastResult = iota
+	emptyReplyFastNonEmpty
+)
+
 func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 {
@@ -611,10 +618,17 @@ func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 	if trimmed[0] != '{' {
 		return false
 	}
+	if classifyEmptyReplyJSONFast(proto, trimmed) == emptyReplyFastNonEmpty {
+		return false
+	}
+	return isEmptyReplyJSONSlow(proto, trimmed)
+}
+
+func classifyEmptyReplyJSONFast(proto wire.Protocol, trimmed []byte) emptyReplyFastResult {
 	var topBuf [16]wire.TopLevelField
 	n, overflow, ok := wire.ScanTopLevelFields(trimmed, topBuf[:])
 	if !ok {
-		return false
+		return emptyReplyFastFallback
 	}
 	var fields []wire.TopLevelField
 	if !overflow {
@@ -622,7 +636,7 @@ func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 	} else {
 		obj, ok := wire.ParseTopLevelObject(trimmed)
 		if !ok {
-			return false
+			return emptyReplyFastFallback
 		}
 		fields = obj.Fields
 	}
@@ -630,239 +644,287 @@ func isEmptyReplyJSON(proto wire.Protocol, body []byte) bool {
 	switch proto {
 	case wire.Anthropic:
 		rawContent, ok := lookupStrictSingleField(trimmed, fields, "content", "content")
-		if ok && len(rawContent) >= 2 && rawContent[0] == '[' {
-			nonEmpty := false
-			ambiguous := false
-			wire.VisitArraySpans(rawContent, func(start, end int) bool {
-				blk := rawContent[start:end]
-				if len(blk) < 2 || blk[0] != '{' {
-					nonEmpty = true
-					return false
-				}
-				var rawType, rawText, rawThink []byte
-				var nType, nText, nThink int
-				wire.VisitObjectFields(blk, func(f wire.TopLevelField) bool {
-					switch {
-					case recordStrictField(blk, f, "type", "type", &rawType, &nType, &ambiguous):
-					case recordStrictField(blk, f, "text", "text", &rawText, &nText, &ambiguous):
-					case recordStrictField(blk, f, "thinking", "thinking", &rawThink, &nThink, &ambiguous):
-					}
-					return !ambiguous
-				})
-				if ambiguous {
-					return false
-				}
-				switch {
-				case wire.JSONStringEquals(rawType, "text"):
-					if jsonStringHasNonSpace(rawText) {
-						nonEmpty = true
-						return false
-					}
-				case wire.JSONStringEquals(rawType, "thinking"):
-					if jsonStringHasNonSpace(rawThink) {
-						nonEmpty = true
-						return false
-					}
-				default:
-					nonEmpty = true
-					return false
-				}
-				return true
-			})
-			if !ambiguous && nonEmpty {
+		if !ok || len(rawContent) < 2 || rawContent[0] != '[' {
+			return emptyReplyFastFallback
+		}
+		nonEmpty := false
+		ambiguous := false
+		okArr := wire.VisitArraySpans(rawContent, func(start, end int) bool {
+			blk := rawContent[start:end]
+			if len(blk) < 2 || blk[0] != '{' {
+				ambiguous = true
 				return false
 			}
+			var rawType, rawText, rawThink []byte
+			var nType, nText, nThink int
+			okObj := wire.VisitObjectFields(blk, func(f wire.TopLevelField) bool {
+				switch {
+				case recordStrictField(blk, f, "type", "type", &rawType, &nType, &ambiguous):
+				case recordStrictField(blk, f, "text", "text", &rawText, &nText, &ambiguous):
+				case recordStrictField(blk, f, "thinking", "thinking", &rawThink, &nThink, &ambiguous):
+				}
+				return !ambiguous
+			})
+			if !okObj || ambiguous {
+				ambiguous = true
+				return false
+			}
+			switch {
+			case wire.JSONStringEquals(rawType, "text"):
+				if jsonStringHasNonSpace(rawText) {
+					nonEmpty = true
+				}
+			case wire.JSONStringEquals(rawType, "thinking"):
+				if jsonStringHasNonSpace(rawThink) {
+					nonEmpty = true
+				}
+			case len(rawType) >= 2 && rawType[0] == '"' && rawType[len(rawType)-1] == '"':
+				nonEmpty = true
+			default:
+				ambiguous = true
+				return false
+			}
+			return true
+		})
+		if okArr && !ambiguous && nonEmpty {
+			return emptyReplyFastNonEmpty
 		}
 	case wire.Chat:
 		rawChoices, ok := lookupStrictSingleField(trimmed, fields, "choices", "choices")
-		if ok && len(rawChoices) >= 2 && rawChoices[0] == '[' {
-			nonEmpty := false
-			ambiguous := false
-			wire.VisitArraySpans(rawChoices, func(start, end int) bool {
-				ch := rawChoices[start:end]
-				if len(ch) < 2 || ch[0] != '{' {
-					return true
-				}
-				var msg []byte
-				nMsg := 0
-				wire.VisitObjectFields(ch, func(f wire.TopLevelField) bool {
-					recordStrictField(ch, f, "message", "message", &msg, &nMsg, &ambiguous)
-					return !ambiguous
-				})
-				if ambiguous {
-					return false
-				}
-				if len(msg) < 2 || msg[0] != '{' {
-					return true
-				}
-				var cRaw, tcRaw, fcRaw, rcRaw, rRaw []byte
-				var nC, nTC, nFC, nRC, nR int
-				wire.VisitObjectFields(msg, func(f wire.TopLevelField) bool {
-					switch {
-					case recordStrictField(msg, f, "content", "content", &cRaw, &nC, &ambiguous):
-					case recordStrictField(msg, f, "tool_calls", "tool_calls", &tcRaw, &nTC, &ambiguous):
-					case recordStrictField(msg, f, "function_call", "function_call", &fcRaw, &nFC, &ambiguous):
-					case recordStrictField(msg, f, "reasoning_content", "reasoning_content", &rcRaw, &nRC, &ambiguous):
-					case recordStrictField(msg, f, "reasoning", "reasoning", &rRaw, &nR, &ambiguous):
-					}
-					return !ambiguous
-				})
-				if ambiguous {
-					return false
-				}
-				if jsonArrayHasElements(tcRaw) || hasJSONValue(fcRaw) ||
-					jsonStringHasNonSpace(rcRaw) || jsonStringHasNonSpace(rRaw) ||
-					hasNonEmptyContentFast(cRaw) {
-					nonEmpty = true
-					return false
-				}
-				return true
-			})
-			if !ambiguous && nonEmpty {
+		if !ok || len(rawChoices) < 2 || rawChoices[0] != '[' {
+			return emptyReplyFastFallback
+		}
+		nonEmpty := false
+		ambiguous := false
+		okArr := wire.VisitArraySpans(rawChoices, func(start, end int) bool {
+			ch := rawChoices[start:end]
+			if len(ch) < 2 || ch[0] != '{' {
+				ambiguous = true
 				return false
 			}
+			var msg []byte
+			nMsg := 0
+			okChoice := wire.VisitObjectFields(ch, func(f wire.TopLevelField) bool {
+				recordStrictField(ch, f, "message", "message", &msg, &nMsg, &ambiguous)
+				return !ambiguous
+			})
+			if !okChoice || ambiguous {
+				ambiguous = true
+				return false
+			}
+			if len(msg) == 0 || bytes.Equal(msg, []byte("null")) {
+				return true
+			}
+			if len(msg) < 2 || msg[0] != '{' {
+				ambiguous = true
+				return false
+			}
+			var cRaw, tcRaw, fcRaw, rcRaw, rRaw []byte
+			var nC, nTC, nFC, nRC, nR int
+			okMsg := wire.VisitObjectFields(msg, func(f wire.TopLevelField) bool {
+				switch {
+				case recordStrictField(msg, f, "content", "content", &cRaw, &nC, &ambiguous):
+				case recordStrictField(msg, f, "tool_calls", "tool_calls", &tcRaw, &nTC, &ambiguous):
+				case recordStrictField(msg, f, "function_call", "function_call", &fcRaw, &nFC, &ambiguous):
+				case recordStrictField(msg, f, "reasoning_content", "reasoning_content", &rcRaw, &nRC, &ambiguous):
+				case recordStrictField(msg, f, "reasoning", "reasoning", &rRaw, &nR, &ambiguous):
+				}
+				return !ambiguous
+			})
+			if !okMsg || ambiguous {
+				ambiguous = true
+				return false
+			}
+			if jsonArrayHasElements(tcRaw) || hasJSONValue(fcRaw) ||
+				jsonStringHasNonSpace(rcRaw) || jsonStringHasNonSpace(rRaw) ||
+				hasNonEmptyContentFast(cRaw) {
+				nonEmpty = true
+			}
+			return true
+		})
+		if okArr && !ambiguous && nonEmpty {
+			return emptyReplyFastNonEmpty
 		}
 	case wire.Responses:
 		rawOutputText, okOT := lookupStrictSingleField(trimmed, fields, "output_text", "output_text")
-		if okOT && jsonStringHasNonSpace(rawOutputText) {
-			return false
-		}
 		rawOutput, okOut := lookupStrictSingleField(trimmed, fields, "output", "output")
-		if okOT && okOut && len(rawOutput) >= 2 && rawOutput[0] == '[' {
-			nonEmpty := false
+		if !okOT || !okOut {
+			return emptyReplyFastFallback
+		}
+		nonEmpty := jsonStringHasNonSpace(rawOutputText)
+		if len(rawOutput) > 0 && !bytes.Equal(rawOutput, []byte("null")) {
+			if len(rawOutput) < 2 || rawOutput[0] != '[' {
+				return emptyReplyFastFallback
+			}
 			ambiguous := false
-			wire.VisitArraySpans(rawOutput, func(start, end int) bool {
+			okArr := wire.VisitArraySpans(rawOutput, func(start, end int) bool {
 				item := rawOutput[start:end]
 				if len(item) < 2 || item[0] != '{' {
-					nonEmpty = true
+					ambiguous = true
 					return false
 				}
 				var rawType, rawContent []byte
 				var nType, nContent int
-				wire.VisitObjectFields(item, func(f wire.TopLevelField) bool {
+				okItem := wire.VisitObjectFields(item, func(f wire.TopLevelField) bool {
 					switch {
 					case recordStrictField(item, f, "type", "type", &rawType, &nType, &ambiguous):
 					case recordStrictField(item, f, "content", "content", &rawContent, &nContent, &ambiguous):
 					}
 					return !ambiguous
 				})
-				if ambiguous {
+				if !okItem || ambiguous {
+					ambiguous = true
 					return false
 				}
 				if !wire.JSONStringEquals(rawType, "message") {
-					nonEmpty = true
+					if len(rawType) >= 2 && rawType[0] == '"' && rawType[len(rawType)-1] == '"' {
+						nonEmpty = true
+						return true
+					}
+					ambiguous = true
 					return false
 				}
-				if len(rawContent) >= 2 && rawContent[0] == '[' {
-					wire.VisitArraySpans(rawContent, func(ps, pe int) bool {
-						part := rawContent[ps:pe]
-						if len(part) < 2 || part[0] != '{' {
-							nonEmpty = true
-							return false
-						}
-						var pType, pText []byte
-						var nPT, nPX int
-						wire.VisitObjectFields(part, func(f wire.TopLevelField) bool {
-							switch {
-							case recordStrictField(part, f, "type", "type", &pType, &nPT, &ambiguous):
-							case recordStrictField(part, f, "text", "text", &pText, &nPX, &ambiguous):
-							}
-							return !ambiguous
-						})
-						if ambiguous {
-							return false
-						}
-						if !wire.JSONStringEquals(pType, "output_text") || jsonStringHasNonSpace(pText) {
-							nonEmpty = true
-							return false
-						}
-						return true
-					})
-					if ambiguous || nonEmpty {
+				if len(rawContent) == 0 || bytes.Equal(rawContent, []byte("null")) {
+					return true
+				}
+				if len(rawContent) < 2 || rawContent[0] != '[' {
+					ambiguous = true
+					return false
+				}
+				okParts := wire.VisitArraySpans(rawContent, func(ps, pe int) bool {
+					part := rawContent[ps:pe]
+					if len(part) < 2 || part[0] != '{' {
+						ambiguous = true
 						return false
 					}
-				}
-				return true
-			})
-			if !ambiguous && nonEmpty {
-				return false
-			}
-		}
-	case wire.Gemini:
-		rawCands, ok := lookupStrictSingleField(trimmed, fields, "candidates", "candidates")
-		if ok && len(rawCands) >= 2 && rawCands[0] == '[' {
-			nonEmpty := false
-			ambiguous := false
-			wire.VisitArraySpans(rawCands, func(start, end int) bool {
-				cand := rawCands[start:end]
-				if len(cand) < 2 || cand[0] != '{' {
-					return true
-				}
-				var cnt []byte
-				nCnt := 0
-				wire.VisitObjectFields(cand, func(f wire.TopLevelField) bool {
-					recordStrictField(cand, f, "content", "content", &cnt, &nCnt, &ambiguous)
-					return !ambiguous
-				})
-				if ambiguous {
-					return false
-				}
-				if len(cnt) < 2 || cnt[0] != '{' {
-					return true
-				}
-				var rawParts []byte
-				nParts := 0
-				wire.VisitObjectFields(cnt, func(f wire.TopLevelField) bool {
-					recordStrictField(cnt, f, "parts", "parts", &rawParts, &nParts, &ambiguous)
-					return !ambiguous
-				})
-				if ambiguous {
-					return false
-				}
-				if len(rawParts) < 2 || rawParts[0] != '[' {
-					return true
-				}
-				wire.VisitArraySpans(rawParts, func(ps, pe int) bool {
-					pt := rawParts[ps:pe]
-					if len(pt) < 2 || pt[0] != '{' {
-						return true
-					}
-					var tRaw, fcRaw, idRaw, fdRaw, ecRaw, crRaw []byte
-					var nT, nFC, nID, nFD, nEC, nCR int
-					wire.VisitObjectFields(pt, func(f wire.TopLevelField) bool {
+					var pType, pText []byte
+					var nPT, nPX int
+					okPart := wire.VisitObjectFields(part, func(f wire.TopLevelField) bool {
 						switch {
-						case recordStrictField(pt, f, "text", "text", &tRaw, &nT, &ambiguous):
-						case recordStrictField(pt, f, "functioncall", "functionCall", &fcRaw, &nFC, &ambiguous):
-						case recordStrictField(pt, f, "inlinedata", "inlineData", &idRaw, &nID, &ambiguous):
-						case recordStrictField(pt, f, "filedata", "fileData", &fdRaw, &nFD, &ambiguous):
-						case recordStrictField(pt, f, "executablecode", "executableCode", &ecRaw, &nEC, &ambiguous):
-						case recordStrictField(pt, f, "codeexecutionresult", "codeExecutionResult", &crRaw, &nCR, &ambiguous):
+						case recordStrictField(part, f, "type", "type", &pType, &nPT, &ambiguous):
+						case recordStrictField(part, f, "text", "text", &pText, &nPX, &ambiguous):
 						}
 						return !ambiguous
 					})
-					if ambiguous {
+					if !okPart || ambiguous {
+						ambiguous = true
 						return false
 					}
-					if jsonStringHasNonSpace(tRaw) ||
-						hasJSONValue(fcRaw) || hasJSONValue(idRaw) ||
-						hasJSONValue(fdRaw) || hasJSONValue(ecRaw) ||
-						hasJSONValue(crRaw) {
-						nonEmpty = true
+					if !wire.JSONStringEquals(pType, "output_text") {
+						if len(pType) >= 2 && pType[0] == '"' && pType[len(pType)-1] == '"' {
+							nonEmpty = true
+							return true
+						}
+						ambiguous = true
 						return false
+					}
+					if jsonStringHasNonSpace(pText) {
+						nonEmpty = true
 					}
 					return true
 				})
-				return !ambiguous && !nonEmpty
+				if !okParts || ambiguous {
+					ambiguous = true
+					return false
+				}
+				return true
 			})
-			if !ambiguous && nonEmpty {
-				return false
+			if !okArr || ambiguous {
+				return emptyReplyFastFallback
 			}
 		}
-	default:
-		return false
+		if nonEmpty {
+			return emptyReplyFastNonEmpty
+		}
+	case wire.Gemini:
+		rawCands, ok := lookupStrictSingleField(trimmed, fields, "candidates", "candidates")
+		if !ok || len(rawCands) < 2 || rawCands[0] != '[' {
+			return emptyReplyFastFallback
+		}
+		nonEmpty := false
+		ambiguous := false
+		okArr := wire.VisitArraySpans(rawCands, func(start, end int) bool {
+			cand := rawCands[start:end]
+			if len(cand) < 2 || cand[0] != '{' {
+				ambiguous = true
+				return false
+			}
+			var cnt []byte
+			nCnt := 0
+			okCand := wire.VisitObjectFields(cand, func(f wire.TopLevelField) bool {
+				recordStrictField(cand, f, "content", "content", &cnt, &nCnt, &ambiguous)
+				return !ambiguous
+			})
+			if !okCand || ambiguous {
+				ambiguous = true
+				return false
+			}
+			if len(cnt) == 0 || bytes.Equal(cnt, []byte("null")) {
+				return true
+			}
+			if len(cnt) < 2 || cnt[0] != '{' {
+				ambiguous = true
+				return false
+			}
+			var rawParts []byte
+			nParts := 0
+			okCnt := wire.VisitObjectFields(cnt, func(f wire.TopLevelField) bool {
+				recordStrictField(cnt, f, "parts", "parts", &rawParts, &nParts, &ambiguous)
+				return !ambiguous
+			})
+			if !okCnt || ambiguous {
+				ambiguous = true
+				return false
+			}
+			if len(rawParts) == 0 || bytes.Equal(rawParts, []byte("null")) {
+				return true
+			}
+			if len(rawParts) < 2 || rawParts[0] != '[' {
+				ambiguous = true
+				return false
+			}
+			okParts := wire.VisitArraySpans(rawParts, func(ps, pe int) bool {
+				pt := rawParts[ps:pe]
+				if len(pt) < 2 || pt[0] != '{' {
+					ambiguous = true
+					return false
+				}
+				var tRaw, fcRaw, idRaw, fdRaw, ecRaw, crRaw []byte
+				var nT, nFC, nID, nFD, nEC, nCR int
+				okPt := wire.VisitObjectFields(pt, func(f wire.TopLevelField) bool {
+					switch {
+					case recordStrictField(pt, f, "text", "text", &tRaw, &nT, &ambiguous):
+					case recordStrictField(pt, f, "functioncall", "functionCall", &fcRaw, &nFC, &ambiguous):
+					case recordStrictField(pt, f, "inlinedata", "inlineData", &idRaw, &nID, &ambiguous):
+					case recordStrictField(pt, f, "filedata", "fileData", &fdRaw, &nFD, &ambiguous):
+					case recordStrictField(pt, f, "executablecode", "executableCode", &ecRaw, &nEC, &ambiguous):
+					case recordStrictField(pt, f, "codeexecutionresult", "codeExecutionResult", &crRaw, &nCR, &ambiguous):
+					}
+					return !ambiguous
+				})
+				if !okPt || ambiguous {
+					ambiguous = true
+					return false
+				}
+				if jsonStringHasNonSpace(tRaw) ||
+					hasJSONValue(fcRaw) || hasJSONValue(idRaw) ||
+					hasJSONValue(fdRaw) || hasJSONValue(ecRaw) ||
+					hasJSONValue(crRaw) {
+					nonEmpty = true
+				}
+				return true
+			})
+			if !okParts || ambiguous {
+				ambiguous = true
+				return false
+			}
+			return true
+		})
+		if okArr && !ambiguous && nonEmpty {
+			return emptyReplyFastNonEmpty
+		}
 	}
-
-	return isEmptyReplyJSONSlow(proto, trimmed)
+	return emptyReplyFastFallback
 }
 
 func isEmptyReplyJSONSlow(proto wire.Protocol, trimmed []byte) bool {

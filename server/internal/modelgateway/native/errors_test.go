@@ -323,6 +323,106 @@ func TestIsEmptyReplyJSONFastSlowParity(t *testing.T) {
 	}
 }
 
+func TestClassifyEmptyReplyJSONFastExplicitFallbackOnTrailingAmbiguity(t *testing.T) {
+	cases := []struct {
+		name  string
+		proto wire.Protocol
+		body  string
+		want  emptyReplyFastResult
+	}{
+		{
+			name:  "responses non-empty output_text with duplicate OUTPUT falls back",
+			proto: wire.Responses,
+			body:  `{"output_text":"hello","output":[],"OUTPUT":[]}`,
+			want:  emptyReplyFastFallback,
+		},
+		{
+			name:  "responses non-empty output_text with trailing item alias falls back",
+			proto: wire.Responses,
+			body:  `{"output_text":"hello","output":[{"type":"message","content":[{"type":"output_text","text":"a"}]},{"TYPE":"message","content":[]}]}`,
+			want:  emptyReplyFastFallback,
+		},
+		{
+			name:  "responses multi-item elem0 non-empty elem1 duplicate part text falls back",
+			proto: wire.Responses,
+			body:  `{"output":[{"type":"message","content":[{"type":"output_text","text":"hi"}]},{"type":"message","content":[{"type":"output_text","text":"a","TEXT":""}]}]}`,
+			want:  emptyReplyFastFallback,
+		},
+		{
+			name:  "chat multi-choice elem0 non-empty elem1 alias CONTENT falls back",
+			proto: wire.Chat,
+			body:  `{"choices":[{"message":{"content":"hello"}},{"message":{"content":"x","CONTENT":""}}]}`,
+			want:  emptyReplyFastFallback,
+		},
+		{
+			name:  "chat multi-choice elem0 non-empty elem1 duplicate MESSAGE falls back",
+			proto: wire.Chat,
+			body:  `{"choices":[{"message":{"content":"hello"}},{"message":{"content":"x"},"MESSAGE":{"content":""}}]}`,
+			want:  emptyReplyFastFallback,
+		},
+		{
+			name:  "anthropic multi-block elem0 non-empty elem1 alias TEXT falls back",
+			proto: wire.Anthropic,
+			body:  `{"content":[{"type":"text","text":"hello"},{"type":"text","text":"x","TEXT":""}]}`,
+			want:  emptyReplyFastFallback,
+		},
+		{
+			name:  "anthropic multi-block elem0 tool_use elem1 unicode escape key falls back",
+			proto: wire.Anthropic,
+			body:  `{"content":[{"type":"tool_use","id":"t1"},{"type":"text","\u0074ext":"x"}]}`,
+			want:  emptyReplyFastFallback,
+		},
+		{
+			name:  "gemini multi-candidate elem0 non-empty elem1 alias TEXT falls back",
+			proto: wire.Gemini,
+			body:  `{"candidates":[{"content":{"parts":[{"text":"hi"}]}},{"content":{"parts":[{"text":"x","TEXT":""}]}}]}`,
+			want:  emptyReplyFastFallback,
+		},
+		{
+			name:  "gemini multi-part elem0 non-empty elem1 alias FUNCTIONCALL falls back",
+			proto: wire.Gemini,
+			body:  `{"candidates":[{"content":{"parts":[{"text":"hi"},{"functionCall":{"name":"f"},"FUNCTIONCALL":null}]}}]}`,
+			want:  emptyReplyFastFallback,
+		},
+		{
+			name:  "clean non-empty responses takes fast path",
+			proto: wire.Responses,
+			body:  `{"output_text":"hello","output":[]}`,
+			want:  emptyReplyFastNonEmpty,
+		},
+		{
+			name:  "clean non-empty chat takes fast path",
+			proto: wire.Chat,
+			body:  `{"choices":[{"message":{"content":"hello"}}]}`,
+			want:  emptyReplyFastNonEmpty,
+		},
+		{
+			name:  "clean non-empty anthropic takes fast path",
+			proto: wire.Anthropic,
+			body:  `{"content":[{"type":"text","text":"hello"}]}`,
+			want:  emptyReplyFastNonEmpty,
+		},
+		{
+			name:  "clean non-empty gemini takes fast path",
+			proto: wire.Gemini,
+			body:  `{"candidates":[{"content":{"parts":[{"text":"hi"}]}}]}`,
+			want:  emptyReplyFastNonEmpty,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := classifyEmptyReplyJSONFast(tc.proto, []byte(tc.body))
+			if got != tc.want {
+				t.Fatalf("classifyEmptyReplyJSONFast=%v want %v", got, tc.want)
+			}
+			if fast, slow := isEmptyReplyJSON(tc.proto, []byte(tc.body)), isEmptyReplyJSONSlow(tc.proto, []byte(tc.body)); fast != slow {
+				t.Fatalf("isEmptyReplyJSON=%v slow=%v mismatch", fast, slow)
+			}
+		})
+	}
+}
+
 func TestCompatBodyEffortBoundaryMatrix(t *testing.T) {
 	cases := []struct {
 		name       string

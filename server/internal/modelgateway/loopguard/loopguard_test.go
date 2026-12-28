@@ -6,6 +6,8 @@ import (
 	"math"
 	"strings"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
 func TestLoopGuardDetectsLoops(t *testing.T) {
@@ -611,65 +613,82 @@ func TestFastPathBoundaryEquivalence(t *testing.T) {
 		}
 	})
 
-	t.Run("unescDyn and unescBuf scrub both old and reallocated backing arrays on invalid UTF-8 expansion", func(t *testing.T) {
+	t.Run("unescDyn and unescBuf preallocate exact invalid-UTF8 upper bound with zero intermediate reallocation", func(t *testing.T) {
 		marker := []byte("SECRET_UTF8_REALLOC_MARKER_42")
 
-		g := New()
-		rawDyn := make([]byte, 0, 1200)
-		rawDyn = append(rawDyn, `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"`...)
-		rawDyn = append(rawDyn, marker...)
-		rawDyn = append(rawDyn, bytes.Repeat([]byte{0xff}, 520)...)
-		rawDyn = append(rawDyn, `\n"}}`...)
-		rawDyn = append(rawDyn, '\n', '\n')
-		if g.FeedSSE(rawDyn) {
-			t.Fatal("unexpected trip")
-		}
-		if cap(g.unescDyn) == 0 {
-			t.Fatal("expected unescDyn to be allocated for >512B escaped delta")
-		}
-		dynBacking := g.unescDyn[:cap(g.unescDyn)]
-		if bytes.Contains(dynBacking, marker) {
-			t.Fatal("unescDyn old backing array retained plaintext marker after invalid UTF-8 reallocation")
-		}
-		for i, b := range dynBacking {
-			if b != 0 {
-				t.Fatalf("unescDyn byte %d not zeroed after reallocation: %d", i, b)
-			}
-		}
+		for _, tc := range []struct {
+			name      string
+			ffCount   int
+			tail      string
+			expectOK  bool
+			expectDyn bool
+		}{
+			{name: "medium_valid_tail_480xff", ffCount: 480, tail: `\n`, expectOK: true, expectDyn: true},
+			{name: "medium_error_tail_480xff", ffCount: 480, tail: `\x`, expectOK: false, expectDyn: true},
+			{name: "small_boundary_220xff", ffCount: 220, tail: `\n`, expectOK: true, expectDyn: true},
+			{name: "tiny_stack_buf_40xff", ffCount: 40, tail: `\n`, expectOK: true, expectDyn: false},
+			{name: "huge_over_retain_24000xff", ffCount: 24000, tail: `\n`, expectOK: true, expectDyn: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rawStr := make([]byte, 0, len(marker)+tc.ffCount+8)
+				rawStr = append(rawStr, '"')
+				rawStr = append(rawStr, marker...)
+				rawStr = append(rawStr, bytes.Repeat([]byte{0xff}, tc.ffCount)...)
+				rawStr = append(rawStr, tc.tail...)
+				rawStr = append(rawStr, '"')
 
-		gSmall := New()
-		rawSmall := make([]byte, 0, 512)
-		rawSmall = append(rawSmall, `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"`...)
-		rawSmall = append(rawSmall, marker...)
-		rawSmall = append(rawSmall, bytes.Repeat([]byte{0xff}, 220)...)
-		rawSmall = append(rawSmall, `\n"}}`...)
-		rawSmall = append(rawSmall, '\n', '\n')
-		if gSmall.FeedSSE(rawSmall) {
-			t.Fatal("unexpected trip")
-		}
-		if bytes.Contains(gSmall.unescBuf[:], marker) {
-			t.Fatal("unescBuf retained plaintext marker after invalid UTF-8 reallocation")
-		}
-		for i, b := range gSmall.unescBuf {
-			if b != 0 {
-				t.Fatalf("unescBuf byte %d not zeroed after reallocation: %d", i, b)
-			}
-		}
+				inner := rawStr[1 : len(rawStr)-1]
+				need := unescapedMaxLen(inner)
+				orig := make([]byte, 0, need)
+				unesc, ok := wire.AppendUnescapedJSONString(orig, rawStr, 0)
+				if ok != tc.expectOK {
+					t.Fatalf("AppendUnescapedJSONString ok=%v want %v", ok, tc.expectOK)
+				}
+				if cap(unesc) != cap(orig) || &orig[:1][0] != &unesc[:1][0] {
+					t.Fatalf("unexpected reallocation during invalid UTF-8 unescape: cap(orig)=%d cap(out)=%d", cap(orig), cap(unesc))
+				}
+				scrubPair(orig, unesc)
+				for i, b := range orig[:cap(orig)] {
+					if b != 0 {
+						t.Fatalf("byte %d not zeroed after scrubPair: %d", i, b)
+					}
+				}
 
-		orig := make([]byte, 0, 16)
-		orig = append(orig, marker[:12]...)
-		reallocated := make([]byte, 0, 64)
-		reallocated = append(reallocated, marker...)
-		scrubPair(orig, reallocated)
-		for i, b := range orig[:cap(orig)] {
-			if b != 0 {
-				t.Fatalf("scrubPair left orig byte %d non-zero: %d", i, b)
-			}
-		}
-		for i, b := range reallocated[:cap(reallocated)] {
-			if b != 0 {
-				t.Fatalf("scrubPair left reallocated byte %d non-zero: %d", i, b)
-			}
+				g := New()
+				if tc.expectOK {
+					ev := make([]byte, 0, len(rawStr)+128)
+					ev = append(ev, `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":`...)
+					ev = append(ev, rawStr...)
+					ev = append(ev, "}}\n\n"...)
+					if g.FeedSSE(ev) {
+						t.Fatal("unexpected trip")
+					}
+				} else if g.feedJSONString(rawStr, feedKindText, 0) {
+					t.Fatal("unexpected trip on malformed escape")
+				}
+				if tc.expectDyn && cap(g.unescDyn) < need {
+					t.Fatalf("expected unescDyn cap >= %d, got %d", need, cap(g.unescDyn))
+				}
+				if cap(g.unescDyn) > 0 {
+					dynBacking := g.unescDyn[:cap(g.unescDyn)]
+					if bytes.Contains(dynBacking, marker) {
+						t.Fatal("unescDyn retained plaintext marker after FeedSSE")
+					}
+					for i, b := range dynBacking {
+						if b != 0 {
+							t.Fatalf("unescDyn byte %d not zeroed: %d", i, b)
+						}
+					}
+				}
+				if bytes.Contains(g.unescBuf[:], marker) {
+					t.Fatal("unescBuf retained plaintext marker after FeedSSE")
+				}
+				for i, b := range g.unescBuf {
+					if b != 0 {
+						t.Fatalf("unescBuf byte %d not zeroed: %d", i, b)
+					}
+				}
+			})
 		}
 	})
 

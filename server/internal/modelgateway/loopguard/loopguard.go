@@ -458,6 +458,16 @@ func (g *Guard) unescScratch(need int) []byte {
 	return g.unescDyn
 }
 
+func unescapedMaxLen(inner []byte) int {
+	extra := 0
+	for _, c := range inner {
+		if c >= utf8.RuneSelf {
+			extra += 2
+		}
+	}
+	return len(inner) + extra
+}
+
 func scrubPair(orig, out []byte) {
 	clear(orig[:cap(orig)])
 	if cap(out) > 0 && (cap(orig) == 0 || &out[:1][0] != &orig[:1][0]) {
@@ -473,7 +483,8 @@ func (g *Guard) feedJSONString(raw []byte, kind feedKind, idx int) bool {
 	if bytes.IndexByte(inner, '\\') < 0 {
 		return g.dispatchFeedBytes(kind, idx, inner)
 	}
-	if len(inner) <= len(g.unescBuf) {
+	need := unescapedMaxLen(inner)
+	if need <= len(g.unescBuf) {
 		orig := g.unescBuf[:0]
 		unesc, ok := wire.AppendUnescapedJSONString(orig, raw, 0)
 		if ok {
@@ -482,8 +493,8 @@ func (g *Guard) feedJSONString(raw []byte, kind feedKind, idx int) bool {
 			return tripped
 		}
 		scrubPair(orig, unesc)
-	} else if len(inner) <= pendingRetain {
-		orig := g.unescScratch(len(inner))
+	} else if need <= pendingRetain {
+		orig := g.unescScratch(need)
 		unesc, ok := wire.AppendUnescapedJSONString(orig, raw, 0)
 		if ok {
 			tripped := g.dispatchFeedBytes(kind, idx, unesc)
@@ -492,7 +503,7 @@ func (g *Guard) feedJSONString(raw []byte, kind feedKind, idx int) bool {
 		}
 		scrubPair(orig, unesc)
 	} else {
-		orig := make([]byte, 0, len(inner))
+		orig := make([]byte, 0, need)
 		unesc, ok := wire.AppendUnescapedJSONString(orig, raw, 0)
 		if ok {
 			tripped := g.dispatchFeedBytes(kind, idx, unesc)
