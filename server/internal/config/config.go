@@ -509,6 +509,8 @@ func LoadServer(configFile string) (*Server, error) {
 	if err := load(serverDefaults, configFile, &cfg); err != nil {
 		return nil, err
 	}
+	cfg.Lifecycle.PollInterval = 0
+	cfg.Lifecycle.FetchPollInterval = 0
 	return &cfg, cfg.Validate()
 }
 

@@ -441,16 +441,17 @@ func TestModelVirtualKeyAuthLivePGPubSubInvalidationAndFailClosed(t *testing.T) 
 	}
 }
 
-func BenchmarkModelVirtualKeyAuthLivePG1msRTTWire(b *testing.B) {
+func seedModelVirtualKeyWireFixture(tb testing.TB, simRTT time.Duration) (*store.Store, *svcTCPDelayProxy, *ModelVirtualKeyAuthService, string, string) {
+	tb.Helper()
 	ctx := context.Background()
-	_, rawURL := openIntegrationDB(b)
-	proxiedURL, proxy := startServiceTCPDelayProxy(b, rawURL, time.Millisecond)
+	_, rawURL := openIntegrationDB(tb)
+	proxiedURL, proxy := startServiceTCPDelayProxy(tb, rawURL, simRTT)
 
 	db, err := store.Open(ctx, proxiedURL, 2, "opengent_app")
 	if err != nil {
-		b.Fatalf("open via delay proxy: %v", err)
+		tb.Fatalf("open via delay proxy: %v", err)
 	}
-	b.Cleanup(db.Close)
+	tb.Cleanup(db.Close)
 
 	tenantID := ids.New(ids.Tenant)
 	projectID := ids.New(ids.Project)
@@ -458,7 +459,7 @@ func BenchmarkModelVirtualKeyAuthLivePG1msRTTWire(b *testing.B) {
 	keyID := ids.New(ids.ModelVirtualKey)
 	tok, hash, last4, err := auth.NewVirtualKeyToken(keyID)
 	if err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
 	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO users (id, email, name, kind, status) VALUES ($1, 'vkb@t.test', 'VKB', 'human', 'active')`, userID); err != nil {
@@ -480,17 +481,73 @@ func BenchmarkModelVirtualKeyAuthLivePG1msRTTWire(b *testing.B) {
 			keyID, tenantID, userID, projectID, hash, last4)
 		return err
 	}); err != nil {
-		b.Fatalf("seed vk bench: %v", err)
+		tb.Fatalf("seed vk bench: %v", err)
 	}
 
 	clk := clock.Real{}
 	logger := slog.New(slog.DiscardHandler)
 	authSvc := NewModelVirtualKeyAuthService(db, clk, logger).WithAudit(audit.NewRecorder(clk))
-	defer func() { _ = authSvc.Close() }()
+	tb.Cleanup(func() { _ = authSvc.Close() })
 
 	if _, err := authSvc.AuthenticateVirtualKey(ctx, tok); err != nil {
-		b.Fatal(err)
+		tb.Fatal(err)
 	}
+	return db, proxy, authSvc, tok, keyID
+}
+
+func TestModelVirtualKeyAuthLivePGWireRTTCap(t *testing.T) {
+	ctx := context.Background()
+	db, proxy, authSvc, tok, _ := seedModelVirtualKeyWireFixture(t, 0)
+	const iters = 3
+
+	proxy.turns.Store(0)
+	for range iters {
+		if _, err := authSvc.AuthenticateVirtualKey(ctx, tok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if missRTTs := float64(proxy.turns.Load()) / float64(iters); missRTTs > 1.1 {
+		t.Fatalf("expected 1-RTT miss path, got %.2f", missRTTs)
+	}
+
+	authSvc.EnableSingleProcessCache()
+	if _, err := authSvc.AuthenticateVirtualKey(ctx, tok); err != nil {
+		t.Fatal(err)
+	}
+	proxy.turns.Store(0)
+	for range 10 {
+		if _, err := authSvc.AuthenticateVirtualKey(ctx, tok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if hitRTTs := float64(proxy.turns.Load()) / 10.0; hitRTTs != 0 {
+		t.Fatalf("expected 0-RTT cache hit, got %.2f", hitRTTs)
+	}
+
+	if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE platform_settings SET model_gateway = '{"audit_virtual_key_requests":true}'::jsonb WHERE id = 'default'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	authSvc.InvalidateAll()
+	if _, err := authSvc.AuthenticateVirtualKey(ctx, tok); err != nil {
+		t.Fatal(err)
+	}
+	proxy.turns.Store(0)
+	for range iters {
+		if _, err := authSvc.AuthenticateVirtualKey(ctx, tok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if auditHitRTTs := float64(proxy.turns.Load()) / float64(iters); auditHitRTTs > 1.1 {
+		t.Fatalf("expected 1-RTT audited cache hit, got %.2f", auditHitRTTs)
+	}
+}
+
+func BenchmarkModelVirtualKeyAuthLivePG1msRTTWire(b *testing.B) {
+	ctx := context.Background()
+	db, proxy, authSvc, tok, keyID := seedModelVirtualKeyWireFixture(b, time.Millisecond)
 
 	iters := max(1, b.N)
 

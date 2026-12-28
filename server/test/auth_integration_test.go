@@ -51,8 +51,16 @@ func TestMain(m *testing.M) {
 	os.Exit(run(m))
 }
 
-func run(m *testing.M) int {
+func run(m *testing.M) (code int) {
 	ctx := context.Background()
+	defer func() {
+		if err := sharedPGPool.Close(); err != nil {
+			fmt.Fprintln(os.Stderr, "storetest: close shared postgres pool:", err)
+			if code == 0 {
+				code = 1
+			}
+		}
+	}()
 	url, dropDB, err := sharedPGPool.OpenMigratedDB(ctx)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -61,9 +69,9 @@ func run(m *testing.M) int {
 	defer func() {
 		if err := dropDB(); err != nil {
 			fmt.Fprintln(os.Stderr, "storetest: drop test database:", err)
-		}
-		if err := sharedPGPool.Close(); err != nil {
-			fmt.Fprintln(os.Stderr, "storetest: close shared postgres pool:", err)
+			if code == 0 {
+				code = 1
+			}
 		}
 	}()
 	dbURL = url

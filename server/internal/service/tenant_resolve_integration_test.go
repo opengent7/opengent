@@ -285,16 +285,17 @@ func (p *svcTCPDelayProxy) handle(cli net.Conn) {
 	<-done
 }
 
-func BenchmarkTenantServiceResolve1msRTTWire(b *testing.B) {
+func seedTenantResolveWireFixture(tb testing.TB, simRTT time.Duration) (*store.Store, *svcTCPDelayProxy, *TenantService, string, string, string) {
+	tb.Helper()
 	ctx := context.Background()
-	_, rawURL := openIntegrationDB(b)
-	proxiedURL, proxy := startServiceTCPDelayProxy(b, rawURL, time.Millisecond)
+	_, rawURL := openIntegrationDB(tb)
+	proxiedURL, proxy := startServiceTCPDelayProxy(tb, rawURL, simRTT)
 
 	db, err := store.Open(ctx, proxiedURL, 1, "opengent_app")
 	if err != nil {
-		b.Fatalf("open via delay proxy: %v", err)
+		tb.Fatalf("open via delay proxy: %v", err)
 	}
-	b.Cleanup(db.Close)
+	tb.Cleanup(db.Close)
 
 	tenantA := ids.New(ids.Tenant)
 	humanA := ids.New(ids.User)
@@ -312,19 +313,50 @@ func BenchmarkTenantServiceResolve1msRTTWire(b *testing.B) {
 		_, err := tx.Exec(ctx, `INSERT INTO service_accounts (id, tenant_id, name, role, scopes, status) VALUES ($1, $2, 'sa-bench', 'project_member', ARRAY['read'], 'active')`, saA, tenantA)
 		return err
 	}); err != nil {
-		b.Fatalf("seed bench: %v", err)
+		tb.Fatalf("seed bench: %v", err)
 	}
 
 	svc := NewTenantService(db, audit.NewRecorder(clock.Real{}), nil, nil)
+	if _, err := svc.Resolve(ctx, auth.Identity{UserID: humanA}, tenantA); err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := svc.Resolve(ctx, auth.Identity{UserID: saA}, tenantA); err != nil {
+		tb.Fatal(err)
+	}
+	return db, proxy, svc, tenantA, humanA, saA
+}
+
+func TestTenantServiceResolveWireRTTCap(t *testing.T) {
+	ctx := context.Background()
+	_, proxy, svc, tenantA, humanA, saA := seedTenantResolveWireFixture(t, 0)
+	const iters = 3
+
+	proxy.turns.Store(0)
+	for range iters {
+		if _, err := svc.Resolve(ctx, auth.Identity{UserID: humanA}, tenantA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := float64(proxy.turns.Load()) / float64(iters); got > 1.1 {
+		t.Fatalf("expected human Resolve <= 1 RTT, got %.2f", got)
+	}
+
+	proxy.turns.Store(0)
+	for range iters {
+		if _, err := svc.Resolve(ctx, auth.Identity{UserID: saA}, tenantA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := float64(proxy.turns.Load()) / float64(iters); got > 1.1 {
+		t.Fatalf("expected SA-by-ID Resolve <= 1 RTT, got %.2f", got)
+	}
+}
+
+func BenchmarkTenantServiceResolve1msRTTWire(b *testing.B) {
+	ctx := context.Background()
+	db, proxy, svc, tenantA, humanA, saA := seedTenantResolveWireFixture(b, time.Millisecond)
 	humanID := auth.Identity{UserID: humanA}
 	saID := auth.Identity{UserID: saA}
-
-	if _, err := svc.Resolve(ctx, humanID, tenantA); err != nil {
-		b.Fatal(err)
-	}
-	if _, err := svc.Resolve(ctx, saID, tenantA); err != nil {
-		b.Fatal(err)
-	}
 
 	iters := max(1, b.N)
 

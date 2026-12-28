@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -790,5 +792,25 @@ func TestLifecycleMetricsAndSandboxPrewarmConfig(t *testing.T) {
 	}
 	if cfg.Lifecycle.MetricsListenAddr != "127.0.0.1:9465" || !cfg.Lifecycle.PrewarmSandboxTemplates {
 		t.Fatalf("unexpected lifecycle flags: %+v", cfg.Lifecycle)
+	}
+}
+
+func TestLifecycleTestOnlyPollFieldsIgnoredByLoadServer(t *testing.T) {
+	t.Setenv("OPENGENT_MODE", ModeDevelopment)
+	t.Setenv("OPENGENT_DATABASE__URL", "postgres://user:pass@localhost/db")
+	t.Setenv("OPENGENT_LIFECYCLE__-", "25ms")
+
+	cfgFile := filepath.Join(t.TempDir(), "server.yaml")
+	if err := os.WriteFile(cfgFile, []byte("lifecycle:\n  \"-\": \"25ms\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg, err := LoadServer(cfgFile)
+	if err != nil {
+		t.Fatalf("LoadServer: %v", err)
+	}
+	if cfg.Lifecycle.PollInterval != 0 || cfg.Lifecycle.FetchPollInterval != 0 {
+		t.Fatalf("test-only lifecycle poll fields must never be populated by LoadServer: PollInterval=%v FetchPollInterval=%v",
+			cfg.Lifecycle.PollInterval, cfg.Lifecycle.FetchPollInterval)
 	}
 }

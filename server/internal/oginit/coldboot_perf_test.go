@@ -274,23 +274,35 @@ func TestOpStatusDiskUsageSingleflight32ConcurrentAndCleanShutdown(t *testing.T)
 
 // external: migrationCacheKey hashes ancestor directory mtime/ctime (including $TMPDIR and /tmp);
 // concurrent `go test ./...` packages creating sibling temp dirs can bump an ancestor's mtime
-// between two OpStatus calls and trigger a legitimate fail-closed cache miss.
-func assertMigrationCacheHit(t *testing.T, srv *Server, ag *spyDiskUsageAgent, tempRoot, msg string) Response {
+// between consecutive OpStatus calls and trigger a legitimate fail-closed cache miss.
+func assertMigrationCacheHit(t *testing.T, srv *Server, ag *spyDiskUsageAgent, msg string) Response {
 	t.Helper()
-	tmpParent := filepath.Dir(tempRoot)
+	uid, gid := ag.T3MigrationCredentials()
+	hasACL := srv.migPathHasACL
+	if hasACL == nil {
+		hasACL = pathHasAccessACL
+	}
 	var st Response
 	for attempt := range 5 {
-		beforeStat, statErr := os.Lstat(tmpParent)
-		require.NoError(t, statErr)
+		srv.migMu.Lock()
+		cachedValid := srv.migCache.valid
+		cachedKey := srv.migCache.key
+		srv.migMu.Unlock()
+
+		keyBefore, okBefore := migrationCacheKey(cachedKey.bootID, ag.T3MigrationDBPath(), uid, gid, hasACL)
 		beforeCalls := ag.migCalls.Load()
 		st = srv.Handle(context.Background(), Request{Op: OpStatus})
 		require.True(t, st.OK)
 		if ag.migCalls.Load() == beforeCalls {
 			return st
 		}
-		afterStat, statErr := os.Lstat(tmpParent)
-		require.NoError(t, statErr)
-		if !afterStat.ModTime().Equal(beforeStat.ModTime()) && attempt < 4 {
+		keyAfter, okAfter := migrationCacheKey(cachedKey.bootID, ag.T3MigrationDBPath(), uid, gid, hasACL)
+		externalAncestorDrift := cachedValid && okBefore && okAfter &&
+			(keyBefore.ancestors != cachedKey.ancestors || keyAfter.ancestors != keyBefore.ancestors) &&
+			keyBefore.db == cachedKey.db && keyAfter.db == keyBefore.db &&
+			keyBefore.wal == cachedKey.wal && keyAfter.wal == keyBefore.wal &&
+			keyBefore.shm == cachedKey.shm && keyAfter.shm == keyBefore.shm
+		if externalAncestorDrift && attempt < 4 {
 			continue
 		}
 		require.Equal(t, beforeCalls, ag.migCalls.Load(), msg)
@@ -327,7 +339,7 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	st1.Status.RecordedMigrations[0].Name = "mutated"
 
 	for i := 0; i < 5; i++ {
-		st := assertMigrationCacheHit(t, srv, ag, t3Home, "unchanged sqlite file must not re-fork read-t3-migrations")
+		st := assertMigrationCacheHit(t, srv, ag, "unchanged sqlite file must not re-fork read-t3-migrations")
 		require.Equal(t, "init", st.Status.RecordedMigrations[0].Name)
 	}
 	calls := ag.migCalls.Load()
@@ -343,7 +355,7 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	calls++
 	require.Equal(t, calls, ag.migCalls.Load(), "WAL update must invalidate migration cache")
 
-	stWal2 := assertMigrationCacheHit(t, srv, ag, t3Home, "unchanged WAL must hit migration cache")
+	stWal2 := assertMigrationCacheHit(t, srv, ag, "unchanged WAL must hit migration cache")
 	require.Len(t, stWal2.Status.RecordedMigrations, 2)
 	calls = ag.migCalls.Load()
 
@@ -366,7 +378,7 @@ func TestOpStatusReadT3MigrationsCacheInvalidation(t *testing.T) {
 	calls++
 	require.Equal(t, calls, ag.migCalls.Load(), "bootID advance must invalidate cache")
 
-	assertMigrationCacheHit(t, srv, ag, t3Home, "steady running state must hit migration cache")
+	assertMigrationCacheHit(t, srv, ag, "steady running state must hit migration cache")
 	calls = ag.migCalls.Load()
 
 	ag.migMu.Lock()
@@ -701,7 +713,7 @@ func TestOpStatusReadT3MigrationsCacheSecurityAndIdentityInvalidation(t *testing
 
 	assertCacheHit := func(msg string) {
 		t.Helper()
-		assertMigrationCacheHit(t, srv, ag, t3Home, msg)
+		assertMigrationCacheHit(t, srv, ag, msg)
 	}
 
 	st := srv.Handle(ctx, Request{Op: OpStatus})

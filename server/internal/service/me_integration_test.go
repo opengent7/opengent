@@ -231,78 +231,78 @@ func BenchmarkMeServiceGetPerfComparison(b *testing.B) {
 	db, _ := startServicePG(b)
 	ctx := context.Background()
 
-	var lastUserID string
 	for _, n := range []int{10, 50, 200} {
-		userID, _, _ := seedMeUserWithTenants(b, db, n)
-		if _, err := db.Pool().Exec(ctx, `ANALYZE tenants, memberships, projects, project_members`); err != nil {
-			b.Fatalf("analyze N=%d: %v", n, err)
-		}
-		lastUserID = userID
-		svc := NewMeService(db, nil)
-		if _, err := svc.Get(ctx, auth.Identity{UserID: userID}); err != nil {
-			b.Fatalf("warmup after N=%d: %v", n, err)
-		}
-		if _, _, _, err := legacyMeServiceGet(ctx, db, userID, 0); err != nil {
-			b.Fatalf("warmup before N=%d: %v", n, err)
-		}
+		b.Run(fmt.Sprintf("tenants_%d", n), func(b *testing.B) {
+			userID, _, _ := seedMeUserWithTenants(b, db, n)
+			if _, err := db.Pool().Exec(ctx, `ANALYZE tenants, memberships, projects, project_members`); err != nil {
+				b.Fatalf("analyze N=%d: %v", n, err)
+			}
+			svc := NewMeService(db, nil)
+			if _, err := svc.Get(ctx, auth.Identity{UserID: userID}); err != nil {
+				b.Fatalf("warmup after N=%d: %v", n, err)
+			}
+			if _, _, _, err := legacyMeServiceGet(ctx, db, userID, 0); err != nil {
+				b.Fatalf("warmup before N=%d: %v", n, err)
+			}
 
-		iters := max(1, b.N)
-		var beforeTotal, afterTotal time.Duration
-		var beforeTxs, beforeRTTs int64
-		b.ResetTimer()
-		for range iters {
-			t0 := time.Now()
-			bMe, txs, rtts, err := legacyMeServiceGet(ctx, db, userID, 0)
-			beforeTotal += time.Since(t0)
-			if err != nil {
-				b.Fatalf("before N=%d: %v", n, err)
-			}
-			beforeTxs, beforeRTTs = txs, rtts
+			var beforeTotal, afterTotal time.Duration
+			var beforeTxs, beforeRTTs int64
+			b.ResetTimer()
+			for range b.N {
+				t0 := time.Now()
+				bMe, txs, rtts, err := legacyMeServiceGet(ctx, db, userID, 0)
+				beforeTotal += time.Since(t0)
+				if err != nil {
+					b.Fatalf("before N=%d: %v", n, err)
+				}
+				beforeTxs, beforeRTTs = txs, rtts
 
-			cs := &countingMeStore{Store: db}
-			t1 := time.Now()
-			aMe, err := NewMeService(cs, nil).Get(ctx, auth.Identity{UserID: userID})
-			afterTotal += time.Since(t1)
-			if err != nil {
-				b.Fatalf("after N=%d: %v", n, err)
-			}
-			if cs.txCount.Load() != 1 || cs.batchCount.Load() != 1 || len(aMe.Tenants) != len(bMe.Tenants) {
-				b.Fatalf("parity mismatch N=%d: tx=%d batch=%d len=%d vs %d", n, cs.txCount.Load(), cs.batchCount.Load(), len(aMe.Tenants), len(bMe.Tenants))
-			}
-			for i := range aMe.Tenants {
-				if aMe.Tenants[i] != bMe.Tenants[i] {
-					b.Fatalf("tenant[%d] mismatch: after=%+v before=%+v", i, aMe.Tenants[i], bMe.Tenants[i])
+				cs := &countingMeStore{Store: db}
+				t1 := time.Now()
+				aMe, err := NewMeService(cs, nil).Get(ctx, auth.Identity{UserID: userID})
+				afterTotal += time.Since(t1)
+				if err != nil {
+					b.Fatalf("after N=%d: %v", n, err)
+				}
+				if cs.txCount.Load() != 1 || cs.batchCount.Load() != 1 || len(aMe.Tenants) != len(bMe.Tenants) {
+					b.Fatalf("parity mismatch N=%d: tx=%d batch=%d len=%d vs %d", n, cs.txCount.Load(), cs.batchCount.Load(), len(aMe.Tenants), len(bMe.Tenants))
+				}
+				for i := range aMe.Tenants {
+					if aMe.Tenants[i] != bMe.Tenants[i] {
+						b.Fatalf("tenant[%d] mismatch: after=%+v before=%+v", i, aMe.Tenants[i], bMe.Tenants[i])
+					}
 				}
 			}
-		}
-		b.StopTimer()
-		bAvg := beforeTotal / time.Duration(iters)
-		aAvg := afterTotal / time.Duration(iters)
-		b.Logf("N=%3d local (0ms RTT): BEFORE=%v (%d txs, %d RTTs) | AFTER=%v (1 tx, 1 RTT) | speedup=%.1fx local, %.1fx RTTs",
-			n, bAvg, beforeTxs, beforeRTTs, aAvg, float64(bAvg)/float64(aAvg), float64(beforeRTTs)/1.0)
+			b.StopTimer()
 
-		for _, rtt := range []time.Duration{1 * time.Millisecond, 5 * time.Millisecond} {
-			t0 := time.Now()
-			_, _, _, err := legacyMeServiceGet(ctx, db, userID, rtt)
-			bDur := time.Since(t0)
-			if err != nil {
-				b.Fatalf("before N=%d rtt=%v: %v", n, rtt, err)
-			}
-			t1 := time.Now()
-			if err := sleepCtx(ctx, rtt); err != nil {
-				b.Fatal(err)
-			}
-			if _, err := svc.Get(ctx, auth.Identity{UserID: userID}); err != nil {
-				b.Fatalf("after N=%d rtt=%v: %v", n, rtt, err)
-			}
-			aDur := time.Since(t1)
-			b.Logf("N=%3d sim %4v RTT:   BEFORE=%v | AFTER=%v | speedup=%.1fx",
-				n, rtt, bDur, aDur, float64(bDur)/float64(aDur))
-		}
-	}
+			iters := max(1, b.N)
+			bAvg := beforeTotal / time.Duration(iters)
+			aAvg := afterTotal / time.Duration(iters)
+			b.Logf("N=%3d local (0ms RTT): BEFORE=%v (%d txs, %d RTTs) | AFTER=%v (1 tx, 1 RTT) | speedup=%.1fx local, %.1fx RTTs",
+				n, bAvg, beforeTxs, beforeRTTs, aAvg, float64(bAvg)/float64(aAvg), float64(beforeRTTs)/1.0)
 
-	if err := db.WithScopeTx(ctx, store.Scope{UserID: lastUserID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS)
+			for _, rtt := range []time.Duration{1 * time.Millisecond, 5 * time.Millisecond} {
+				t0 := time.Now()
+				_, _, _, err := legacyMeServiceGet(ctx, db, userID, rtt)
+				bDur := time.Since(t0)
+				if err != nil {
+					b.Fatalf("before N=%d rtt=%v: %v", n, rtt, err)
+				}
+				t1 := time.Now()
+				if err := sleepCtx(ctx, rtt); err != nil {
+					b.Fatal(err)
+				}
+				if _, err := svc.Get(ctx, auth.Identity{UserID: userID}); err != nil {
+					b.Fatalf("after N=%d rtt=%v: %v", n, rtt, err)
+				}
+				aDur := time.Since(t1)
+				b.Logf("N=%3d sim %4v RTT:   BEFORE=%v | AFTER=%v | speedup=%.1fx",
+					n, rtt, bDur, aDur, float64(bDur)/float64(aDur))
+			}
+
+			if n == 200 {
+				if err := db.WithScopeTx(ctx, store.Scope{UserID: userID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+					rows, err := tx.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS)
 SELECT m.*, t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_status,
        EXISTS (
            SELECT 1 FROM project_members pm
@@ -310,20 +310,23 @@ SELECT m.*, t.name AS tenant_name, t.slug AS tenant_slug, t.status AS tenant_sta
        )::bool AS manages_projects
 FROM memberships m JOIN tenants t ON t.id = m.tenant_id
 WHERE m.user_id = $1
-ORDER BY t.name`, lastUserID)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var line string
-			if err := rows.Scan(&line); err != nil {
-				return err
+ORDER BY t.name`, userID)
+					if err != nil {
+						return err
+					}
+					defer rows.Close()
+					for rows.Next() {
+						var line string
+						if err := rows.Scan(&line); err != nil {
+							return err
+						}
+						b.Logf("EXPLAIN: %s", line)
+					}
+					return rows.Err()
+				}); err != nil {
+					b.Fatalf("EXPLAIN ANALYZE: %v", err)
+				}
 			}
-			b.Logf("EXPLAIN: %s", line)
-		}
-		return rows.Err()
-	}); err != nil {
-		b.Fatalf("EXPLAIN ANALYZE: %v", err)
+		})
 	}
 }
