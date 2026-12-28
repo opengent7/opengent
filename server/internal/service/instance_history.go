@@ -157,38 +157,52 @@ func (s *InstanceService) ListTenantOperations(ctx context.Context, f OperationF
 	}
 	page := &OperationPage{Items: []OperationView{}}
 	sc.ReadOnly = true
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		var projects []string
-		if authz.CanTenant(p, authz.InstanceListAll) != nil {
-			if projects, err = managedProjects(ctx, q, sc.TenantID, p); err != nil {
-				return err
-			}
-			if len(projects) == 0 {
-				return authz.CanTenant(p, authz.InstanceListAll)
-			}
-		}
-		if f.ProjectID != "" {
-			if err := projectVisible(ctx, q, sc.TenantID, f.ProjectID, p); err != nil {
-				return err
-			}
-			if projects != nil && !slices.Contains(projects, f.ProjectID) {
-				return errs.New(errs.CodePermissionDenied, "project admin role required")
-			}
-		}
-		rows, err := q.ListTenantOperationsPage(ctx, sqlc.ListTenantOperationsPageParams{
-			TenantID: sc.TenantID, Status: optText(f.Status), ProjectID: optText(f.ProjectID), ProjectIds: projects,
+	var rows []sqlc.ListTenantOperationsPageRow
+	canAll := authz.CanTenant(p, authz.InstanceListAll) == nil
+	if canAll && f.ProjectID == "" {
+		params := sqlc.ListTenantOperationsPageParams{
+			TenantID: sc.TenantID, Status: optText(f.Status), ProjectID: optText(f.ProjectID),
 			ActorType: optText(f.ActorType), BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
-		})
-		if err != nil {
-			return err
 		}
-		rows, page.NextPageToken = paginate(rows, size, func(r sqlc.ListTenantOperationsPageRow) (time.Time, string) { return r.CreatedAt.Time, r.ID })
-		page.Items = newTenantOperationViews(rows)
-		return nil
-	})
+		err = withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+			var qerr error
+			rows, qerr = q.ListTenantOperationsPage(ctx, params)
+			return qerr
+		})
+	} else {
+		err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+			var (
+				projects []string
+				qerr     error
+			)
+			if !canAll {
+				if projects, qerr = managedProjects(ctx, q, sc.TenantID, p); qerr != nil {
+					return qerr
+				}
+				if len(projects) == 0 {
+					return authz.CanTenant(p, authz.InstanceListAll)
+				}
+			}
+			if f.ProjectID != "" {
+				if qerr = projectVisible(ctx, q, sc.TenantID, f.ProjectID, p); qerr != nil {
+					return qerr
+				}
+				if projects != nil && !slices.Contains(projects, f.ProjectID) {
+					return errs.New(errs.CodePermissionDenied, "project admin role required")
+				}
+			}
+			rows, qerr = q.ListTenantOperationsPage(ctx, sqlc.ListTenantOperationsPageParams{
+				TenantID: sc.TenantID, Status: optText(f.Status), ProjectID: optText(f.ProjectID), ProjectIds: projects,
+				ActorType: optText(f.ActorType), BeforeCreatedAt: beforeAt, BeforeID: beforeID, PageLimit: pageLimit(size),
+			})
+			return qerr
+		})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list operations in %s: %w", sc.TenantID, err)
 	}
+	rows, page.NextPageToken = paginate(rows, size, func(r sqlc.ListTenantOperationsPageRow) (time.Time, string) { return r.CreatedAt.Time, r.ID })
+	page.Items = newTenantOperationViews(rows)
 	return page, nil
 }
 
