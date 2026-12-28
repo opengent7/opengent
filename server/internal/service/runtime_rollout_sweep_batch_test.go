@@ -746,10 +746,14 @@ func TestRuntimeRolloutSweepBatchTransientPrefetchErrorFallbackSucceeds(t *testi
 
 	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
 	db := &runtimeRolloutSweepFakeDB{}
+	var failedPrefetch atomic.Bool
 	st := &runtimeRolloutSweepBatchStore{
 		runtimeRolloutSweepBaseStore: runtimeRolloutSweepBaseStore{db: db},
 		directBatchErr: func(store.Scope) error {
-			return errors.New("transient read-batch error")
+			if failedPrefetch.CompareAndSwap(false, true) {
+				return errors.New("transient read-batch error")
+			}
+			return nil
 		},
 	}
 	svc := newTestRolloutSweepService(st)
@@ -757,11 +761,11 @@ func TestRuntimeRolloutSweepBatchTransientPrefetchErrorFallbackSucceeds(t *testi
 	if err := svc.Sweep(t.Context(), now); err != nil {
 		t.Fatalf("Sweep with transient batch error: %v", err)
 	}
-	if got := st.batchCalls.Load(); got != 1 {
-		t.Fatalf("batchCalls = %d, want 1", got)
+	if got := st.batchCalls.Load(); got != 4 {
+		t.Fatalf("batchCalls = %d, want 4 (1 failed prefetch + 3 read-batch fallback phases)", got)
 	}
-	if got := st.withScopeCalls.Load(); got != 7 {
-		t.Fatalf("withScopeCalls = %d, want 7 (full sequential fallback)", got)
+	if got := st.withScopeCalls.Load(); got != 4 {
+		t.Fatalf("withScopeCalls = %d, want 4 (remaining sequential fallback phases)", got)
 	}
 	if got := db.clearFailedCalls.Load(); got != 1 {
 		t.Fatalf("ClearFailedRolloutChanges calls = %d, want 1", got)

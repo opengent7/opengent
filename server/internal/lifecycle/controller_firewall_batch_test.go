@@ -799,8 +799,8 @@ func TestPauseForUnhealthyFirewallUnhealthyTransitionsAndRecovery(t *testing.T) 
 				if !paused || n.done || n.wait != 250*time.Millisecond {
 					t.Fatalf("got (paused=%v, next=%+v), want (true, wait=250ms)", paused, n)
 				}
-				if got := base.withTxCalls.Load(); got != 1 {
-					t.Fatalf("WithScopeTx calls = %d, want 1 (setPhaseFor write tx)", got)
+				if got := base.withTxCalls.Load(); got != 0 {
+					t.Fatalf("WithScopeTx calls = %d, want 0 (setPhaseFor uses WithScope)", got)
 				}
 				if got := base.rwTxCalls.Load(); got != 1 {
 					t.Fatalf("rwTxCalls = %d, want 1", got)
@@ -855,8 +855,11 @@ func TestPauseForUnhealthyFirewallUnhealthyTransitionsAndRecovery(t *testing.T) 
 					if !paused || n.wait != 250*time.Millisecond {
 						t.Fatalf("got (paused=%v, next=%+v), want (true, wait=250ms)", paused, n)
 					}
-					if got := base.withTxCalls.Load(); got != 1 {
-						t.Fatalf("WithScopeTx calls = %d, want 1", got)
+					if got := base.withTxCalls.Load(); got != 0 {
+						t.Fatalf("WithScopeTx calls = %d, want 0", got)
+					}
+					if got := base.rwTxCalls.Load(); got != 1 {
+						t.Fatalf("rwTxCalls = %d, want 1", got)
 					}
 					if len(db.setPhaseRecords) != 1 || db.setPhaseRecords[0].phase != phaseEnsure || db.setPhaseRecords[0].phaseAttempts != 0 {
 						t.Fatalf("setPhaseRecords = %+v, want phase=%s attempts=0", db.setPhaseRecords, phaseEnsure)
@@ -1144,8 +1147,8 @@ func TestControllerStepFirewallStartupTicks(t *testing.T) {
 		if got := st.batchCalls.Load(); got != 2 {
 			t.Fatalf("batchCalls = %d, want 2", got)
 		}
-		if got := st.withTxCalls.Load(); got != 1 {
-			t.Fatalf("withTxCalls = %d, want 1 (setPhaseFor)", got)
+		if got := st.withTxCalls.Load(); got != 0 {
+			t.Fatalf("withTxCalls = %d, want 0 (setPhaseFor uses WithScope)", got)
 		}
 		if got := st.rwTxCalls.Load(); got != 1 {
 			t.Fatalf("rwTxCalls = %d, want 1", got)

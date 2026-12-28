@@ -555,12 +555,15 @@ func (s *mcpBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope,
 		return nil
 	}
 	scope.ReadOnly = true
-	callNum := s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCount = append(s.batchStepCount, len(steps))
-		s.mu.Unlock()
+	var callNum int64
+	if !scope.Platform {
+		callNum = s.batchCalls.Add(1)
+		if !s.skipHistory {
+			s.mu.Lock()
+			s.batchScopes = append(s.batchScopes, scope)
+			s.batchStepCount = append(s.batchStepCount, len(steps))
+			s.mu.Unlock()
+		}
 	}
 
 	capDB := &mcpCaptureDBTX{}
@@ -612,7 +615,7 @@ func (s *mcpBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope,
 			return fmt.Errorf("step %d consumed %d queries on replay, want %d", i, consumed, captured[i])
 		}
 	}
-	if s.commitErr != nil && callNum == s.commitErrOnBatchCall {
+	if !scope.Platform && s.commitErr != nil && callNum == s.commitErrOnBatchCall {
 		return fmt.Errorf("commit tx: %w", s.commitErr)
 	}
 	return nil

@@ -658,8 +658,13 @@ func TestSendEnsureReadBatchStepCountScopeAndAllowCreateDataMatrix(t *testing.T)
 			if got := batchStore.batchCalls.Load(); got != 1 {
 				t.Fatalf("WithScopeReadBatch calls = %d, want 1", got)
 			}
-			if got := batchStore.withScopeCalls.Load(); got != 0 {
-				t.Fatalf("WithScope calls on batch store = %d, want 0", got)
+			if got := batchStore.withScopeCalls.Load(); got != 1 {
+				t.Fatalf("WithScope calls on batch store = %d, want 1 (beginCommand write)", got)
+			}
+			for _, sc := range batchStore.withScopeScopes {
+				if sc.ReadOnly {
+					t.Fatalf("unexpected ReadOnly WithScope call on batch store: %+v", sc)
+				}
 			}
 			if len(batchStore.batchScopes) != 1 || batchStore.batchScopes[0] != wantScope {
 				t.Fatalf("batchScopes = %+v, want [%+v]", batchStore.batchScopes, wantScope)
@@ -708,11 +713,11 @@ func TestSendEnsureReadBatchStepCountScopeAndAllowCreateDataMatrix(t *testing.T)
 			if fbNext != batchNext {
 				t.Fatalf("fallback next = %+v, batch next = %+v", fbNext, batchNext)
 			}
-			if got := fbStore.withScopeCalls.Load(); got != 1 {
-				t.Fatalf("fallback WithScope calls = %d, want 1", got)
+			if got := fbStore.withScopeCalls.Load(); got != 2 {
+				t.Fatalf("fallback WithScope calls = %d, want 2 (1 read fallback + 1 beginCommand write)", got)
 			}
-			if len(fbStore.withScopeScopes) != 1 || fbStore.withScopeScopes[0] != wantScope {
-				t.Fatalf("fallback withScopeScopes = %+v, want [%+v]", fbStore.withScopeScopes, wantScope)
+			if len(fbStore.withScopeScopes) != 2 || fbStore.withScopeScopes[0] != wantScope || fbStore.withScopeScopes[1].ReadOnly {
+				t.Fatalf("fallback withScopeScopes = %+v, want [%+v, write]", fbStore.withScopeScopes, wantScope)
 			}
 			if len(fbProv.ensures) != 1 || fbProv.ensures[0].AllowCreateData != tc.wantAllowCreate {
 				t.Fatalf("fallback ensures = %+v, want AllowCreateData=%v", fbProv.ensures, tc.wantAllowCreate)

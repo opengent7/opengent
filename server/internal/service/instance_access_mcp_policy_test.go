@@ -117,6 +117,13 @@ func (d mcpPolicyMockDB) QueryRow(_ context.Context, query string, _ ...any) pgx
 	d.st.queryCalls.Add(1)
 	d.st.sleepRTT()
 	switch {
+	case strings.Contains(query, "-- name: GetActiveApiTokenByID "):
+		return funcRow{scan: func(dest ...any) error {
+			*dest[0].(*string) = d.st.apiTokenID
+			*dest[1].(*[]string) = []string{ScopeWrite}
+			*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: d.st.now.Add(time.Hour), Valid: true}
+			return nil
+		}}
 	case strings.Contains(query, "-- name: GetActiveApiTokenUser "):
 		return funcRow{scan: func(dest ...any) error {
 			*dest[0].(*string) = d.st.apiTokenID

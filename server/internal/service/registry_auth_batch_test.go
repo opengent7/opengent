@@ -208,8 +208,8 @@ type registryPlatformSettingsRow struct {
 }
 
 func (r registryPlatformSettingsRow) Scan(dest ...any) error {
-	if len(dest) != 24 {
-		return fmt.Errorf("PlatformSetting scan dest len = %d, want 24", len(dest))
+	if len(dest) != 27 {
+		return fmt.Errorf("PlatformSetting scan dest len = %d, want 27", len(dest))
 	}
 	*dest[0].(*string) = r.row.ID
 	*dest[1].(*[]byte) = r.row.Branding
@@ -235,6 +235,9 @@ func (r registryPlatformSettingsRow) Scan(dest ...any) error {
 	*dest[21].(*[]byte) = r.row.T3Policy
 	*dest[22].(*int64) = r.row.DefaultRuntimeRevision
 	*dest[23].(*int64) = r.row.SandboxDriversRevision
+	*dest[24].(*string) = r.row.MultiCloudV1Rollout
+	*dest[25].(*[]byte) = r.row.QuarantinedDrivers
+	*dest[26].(*pgtype.Timestamptz) = r.row.TransitionLedgerInstalledAt
 	return nil
 }
 

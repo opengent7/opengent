@@ -125,8 +125,8 @@ func withAccessReq(ctx context.Context, req AccessRequest) context.Context {
 }
 
 func TestStreamGroupKeyCoversAllRouteAndAccessRequestFields(t *testing.T) {
-	if got := reflect.TypeFor[Route]().NumField(); got != 19 {
-		t.Fatalf("Route field count = %d, want 19; update streamGroupKey to include any new Route fields", got)
+	if got := reflect.TypeFor[Route]().NumField(); got != 20 {
+		t.Fatalf("Route field count = %d, want 20; update streamGroupKey to include any new Route fields", got)
 	}
 	if got := reflect.TypeFor[AccessRequest]().NumField(); got != 5 {
 		t.Fatalf("AccessRequest field count = %d, want 5; update streamGroupKey to include any new AccessRequest fields", got)
@@ -398,6 +398,11 @@ func TestStreamMonitorDedupKeyBoundaryMatrixDoesNotMergeDistinctKeys(t *testing.
 			rA, reqA := makeVariant(func(r *Route, _ *AccessRequest) { r.RefreshCookie = false })
 			rB, reqB := makeVariant(func(r *Route, _ *AccessRequest) { r.RefreshCookie = true })
 			return boundaryCase{name: "RefreshCookie", rA: rA, reqA: reqA, rB: rB, reqB: reqB}
+		}(),
+		func() boundaryCase {
+			rA, reqA := makeVariant(func(r *Route, _ *AccessRequest) { r.MCPPolicyChecked = false })
+			rB, reqB := makeVariant(func(r *Route, _ *AccessRequest) { r.MCPPolicyChecked = true })
+			return boundaryCase{name: "MCPPolicyChecked", rA: rA, reqA: reqA, rB: rB, reqB: reqB}
 		}(),
 		func() boundaryCase {
 			rA, reqA := makeVariant(func(_ *Route, req *AccessRequest) { req.PreviewPort = 0 })

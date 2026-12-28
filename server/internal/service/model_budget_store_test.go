@@ -418,7 +418,7 @@ func modelBudgetStoreModes() []modelBudgetStoreMode {
 	}
 }
 
-func mustNumeric(t testing.TB, s string) pgtype.Numeric {
+func mustBudgetNumeric(t testing.TB, s string) pgtype.Numeric {
 	t.Helper()
 	var n pgtype.Numeric
 	if err := n.Scan(s); err != nil {
@@ -558,7 +558,7 @@ func TestGetProjectBudgetAndUsage_ZeroLimitsAreNonNil(t *testing.T) {
 			budget: sqlc.ProjectLlmBudget{
 				ProjectID:      "prj_zero",
 				TenantID:       "tnt_1",
-				BudgetUsdDaily: mustNumeric(t, "0.0000"),
+				BudgetUsdDaily: mustBudgetNumeric(t, "0.0000"),
 			},
 			assert: func(t *testing.T, lim gateway.BudgetLimit) {
 				t.Helper()
@@ -575,7 +575,7 @@ func TestGetProjectBudgetAndUsage_ZeroLimitsAreNonNil(t *testing.T) {
 			budget: sqlc.ProjectLlmBudget{
 				ProjectID:        "prj_zero",
 				TenantID:         "tnt_1",
-				BudgetUsdMonthly: mustNumeric(t, "0"),
+				BudgetUsdMonthly: mustBudgetNumeric(t, "0"),
 			},
 			assert: func(t *testing.T, lim gateway.BudgetLimit) {
 				t.Helper()
@@ -678,8 +678,8 @@ func TestGetProjectBudgetAndUsage_LimitsAndAsOf(t *testing.T) {
 						{tenantID: "tnt_1", projectID: "prj_1"}: {
 							ProjectID:         "prj_1",
 							TenantID:          "tnt_1",
-							BudgetUsdDaily:    mustNumeric(t, "25.5000"),
-							BudgetUsdMonthly:  mustNumeric(t, "500.2500"),
+							BudgetUsdDaily:    mustBudgetNumeric(t, "25.5000"),
+							BudgetUsdMonthly:  mustBudgetNumeric(t, "500.2500"),
 							BudgetTokensDaily: pgtype.Int8{Int64: 2_000_000, Valid: true},
 						},
 					},
@@ -797,7 +797,7 @@ func TestGetProjectBudgetAndUsage_Errors(t *testing.T) {
 					{tenantID: "tnt_1", projectID: "prj_1"}: {
 						ProjectID:      "prj_1",
 						TenantID:       "tnt_1",
-						BudgetUsdDaily: mustNumeric(t, "10.0000"),
+						BudgetUsdDaily: mustBudgetNumeric(t, "10.0000"),
 					},
 				},
 				projectUsageErr: usageErr,
@@ -1036,8 +1036,8 @@ func BenchmarkModelBudgetStore(b *testing.B) {
 	budgetedRow := sqlc.ProjectLlmBudget{
 		ProjectID:         "prj_budgeted",
 		TenantID:          "tnt_1",
-		BudgetUsdDaily:    mustNumeric(b, "50.0000"),
-		BudgetUsdMonthly:  mustNumeric(b, "1000.0000"),
+		BudgetUsdDaily:    mustBudgetNumeric(b, "50.0000"),
+		BudgetUsdMonthly:  mustBudgetNumeric(b, "1000.0000"),
 		BudgetTokensDaily: pgtype.Int8{Int64: 5_000_000, Valid: true},
 	}
 	usageRow := sqlc.GetProjectLLMUsageBudgetWindowRow{

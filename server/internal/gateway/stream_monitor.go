@@ -53,6 +53,7 @@ type routeKeyData struct {
 	run              RunGeneration
 	tunnelGeneration string
 	refreshCookie    bool
+	mcpPolicyChecked bool
 	hasTunnelGen     bool
 }
 
@@ -109,6 +110,7 @@ func makeRouteKeyData(r Route) routeKeyData {
 		run:              r.Run,
 		tunnelGeneration: r.TunnelGeneration,
 		refreshCookie:    r.RefreshCookie,
+		mcpPolicyChecked: r.MCPPolicyChecked,
 		hasTunnelGen:     r.hasTunnelGen,
 	}
 }

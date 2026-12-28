@@ -81,8 +81,39 @@ func (db *heartbeatTestDB) Exec(_ context.Context, query string, _ ...any) (pgco
 	return pgconn.CommandTag{}, errors.New("unexpected exec: " + query)
 }
 
-func (db *heartbeatTestDB) Query(_ context.Context, query string, _ ...any) (pgx.Rows, error) {
-	return nil, errors.New("unexpected query: " + query)
+func (db *heartbeatTestDB) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
+	db.queries.Add(1)
+	if ctx.Value(inInstanceMessageCtxKey{}) != nil {
+		db.instanceMsgQueries.Add(1)
+	}
+	db.rtts.Add(1)
+	if db.rttDelay > 0 {
+		time.Sleep(db.rttDelay)
+	}
+	db.mu.Lock()
+	defer db.mu.Unlock()
+	if !strings.Contains(query, "-- name: ListInstanceTunnelIdentitiesByIDs ") {
+		return nil, errors.New("unexpected query: " + query)
+	}
+	if db.identityErr != nil {
+		return nil, db.identityErr
+	}
+	idsArg := args[0].([]string)
+	rows := make([]sqlc.ListInstanceTunnelIdentitiesByIDsRow, 0, len(idsArg))
+	for _, id := range idsArg {
+		if inst, ok := db.instances[id]; ok {
+			rows = append(rows, sqlc.ListInstanceTunnelIdentitiesByIDsRow{
+				ID:                 inst.ID,
+				TargetID:           inst.TargetID,
+				NodeID:             inst.NodeID,
+				State:              inst.State,
+				DataGeneration:     inst.DataGeneration,
+				TunnelCertSerial:   inst.TunnelCertSerial,
+				TunnelCertV1Serial: inst.TunnelCertV1Serial,
+			})
+		}
+	}
+	return &tunnelIdentityBatchRows{rows: rows, idx: -1}, nil
 }
 
 func (db *heartbeatTestDB) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
@@ -97,7 +128,7 @@ func (db *heartbeatTestDB) QueryRow(ctx context.Context, query string, args ...a
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	switch {
-	case strings.Contains(query, "-- name: GetInstanceTunnelIdentity "), strings.Contains(query, "-- name: LockInstanceTunnelIdentity "):
+	case strings.Contains(query, "-- name: GetInstanceTunnelIdentity "):
 		if db.identityErr != nil {
 			return heartbeatFuncRow{err: db.identityErr}
 		}
@@ -111,8 +142,40 @@ func (db *heartbeatTestDB) QueryRow(ctx context.Context, query string, args ...a
 			*dest[0].(*string) = cp.ID
 			*dest[1].(*string) = cp.TenantID
 			*dest[2].(*pgtype.Text) = cp.TargetID
-			*dest[3].(*string) = cp.State
-			*dest[4].(*string) = cp.TunnelCertSerial
+			*dest[3].(*pgtype.Text) = cp.NodeID
+			*dest[4].(*string) = cp.State
+			*dest[5].(*int32) = cp.DataGeneration
+			*dest[6].(*string) = cp.TunnelCertSerial
+			*dest[7].(*string) = cp.TunnelCertV1Serial
+			*dest[8].(*pgtype.Text) = cp.ActiveMigrationID
+			return nil
+		}}
+	case strings.Contains(query, "-- name: LockInstanceTunnelIdentity "):
+		if db.identityErr != nil {
+			return heartbeatFuncRow{err: db.identityErr}
+		}
+		instID := args[0].(string)
+		inst, ok := db.instances[instID]
+		if !ok {
+			return heartbeatFuncRow{err: pgx.ErrNoRows}
+		}
+		cp := *inst
+		return heartbeatFuncRow{scan: func(dest ...any) error {
+			*dest[0].(*string) = cp.ID
+			*dest[1].(*string) = cp.TenantID
+			*dest[2].(*pgtype.Text) = cp.TargetID
+			*dest[3].(*pgtype.Text) = cp.NodeID
+			*dest[4].(*string) = cp.State
+			*dest[5].(*int32) = cp.DataGeneration
+			*dest[6].(*string) = ""
+			*dest[7].(*bool) = false
+			*dest[8].(*bool) = false
+			*dest[9].(*string) = cp.TunnelCertSerial
+			*dest[10].(*string) = cp.TunnelCertV1Serial
+			*dest[11].(*pgtype.Text) = cp.ActiveMigrationID
+			*dest[12].(*pgtype.Int4) = pgtype.Int4{}
+			*dest[13].(*bool) = false
+			*dest[14].(*pgtype.Timestamptz) = pgtype.Timestamptz{}
 			return nil
 		}}
 	default:
@@ -285,6 +348,35 @@ func (o *observingInstanceTunnelService) ValidateInstanceTunnel(ctx context.Cont
 	default:
 	}
 	return err
+}
+
+func (o *observingInstanceTunnelService) ValidateInstanceTunnelWithBinding(ctx context.Context, instanceID, serial, bindingClaim string) error {
+	o.validateCalls.Add(1)
+	err := o.InstanceTunnelService.ValidateInstanceTunnelWithBinding(ctx, instanceID, serial, bindingClaim)
+	select {
+	case o.validateCh <- err:
+	default:
+	}
+	return err
+}
+
+func (o *observingInstanceTunnelService) ValidateInstanceTunnels(ctx context.Context, checks []tunnel.InstanceTunnelCheck) (map[tunnel.InstanceTunnelCheck]bool, error) {
+	o.validateCalls.Add(1)
+	res, err := o.InstanceTunnelService.ValidateInstanceTunnels(ctx, checks)
+	reportErr := err
+	if reportErr == nil {
+		for _, c := range checks {
+			if !res[c] {
+				reportErr = errInstanceTunnelClosed
+				break
+			}
+		}
+	}
+	select {
+	case o.validateCh <- reportErr:
+	default:
+	}
+	return res, err
 }
 
 func (o *observingInstanceTunnelService) InstanceMessage(ctx context.Context, instanceID string, msg *tunnelv1.AgentMessage) error {

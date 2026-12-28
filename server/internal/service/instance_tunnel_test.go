@@ -1072,7 +1072,7 @@ func TestInstanceTunnelValidateReadBatchAndFailClosed(t *testing.T) {
 		})
 	}
 
-	t.Run("heartbeat_uses_read_batch_and_maps_closed_to_node_removed", func(t *testing.T) {
+	t.Run("heartbeat_skips_redundant_db_lookup", func(t *testing.T) {
 		db := &fakeInstanceTunnelDB{
 			instances: map[string]*sqlc.GetInstanceTunnelIdentityRow{
 				"ins_1": {ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateDeleting), TunnelCertSerial: "ser_1"},
@@ -1081,15 +1081,21 @@ func TestInstanceTunnelValidateReadBatchAndFailClosed(t *testing.T) {
 		st := &fakeInstanceTunnelStore{db: db}
 		svc := NewInstanceTunnelService(st, fixedClock(now), InstallInfo{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
-		err := svc.InstanceMessage(t.Context(), "ins_1", &tunnelv1.AgentMessage{
+		if err := svc.InstanceMessage(t.Context(), "ins_1", &tunnelv1.AgentMessage{
 			Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}},
-		})
-		if !errors.Is(err, tunnel.ErrNodeRemoved) || !errors.Is(err, errInstanceTunnelClosed) {
-			t.Fatalf("InstanceMessage(deleting) = %v, want ErrNodeRemoved+errInstanceTunnelClosed", err)
+		}); err != nil {
+			t.Fatalf("InstanceMessage(heartbeat) = %v, want nil", err)
 		}
 		rb, ws := st.callCounts()
+		if rb != 0 || ws != 0 {
+			t.Fatalf("store calls: readBatch=%d withScope=%d, want 0/0", rb, ws)
+		}
+		if err := svc.ValidateInstanceTunnel(t.Context(), "ins_1", "ser_1"); !errors.Is(err, errInstanceTunnelClosed) {
+			t.Fatalf("ValidateInstanceTunnel(deleting) = %v, want errInstanceTunnelClosed", err)
+		}
+		rb, ws = st.callCounts()
 		if rb != 1 || ws != 0 {
-			t.Fatalf("store calls: readBatch=%d withScope=%d, want 1/0", rb, ws)
+			t.Fatalf("store calls after ValidateInstanceTunnel: readBatch=%d withScope=%d, want 1/0", rb, ws)
 		}
 	})
 }

@@ -187,7 +187,7 @@ func TestNodeHeartbeatReturningQueriesAndBoundaries(t *testing.T) {
 	})
 }
 
-type recordedNotification struct {
+type nodeHeartbeatRecordedNotification struct {
 	userID   string
 	tenantID string
 	title    string
@@ -210,7 +210,7 @@ type firewallHeartbeatDB struct {
 	admins        []sqlc.ListActiveTenantAdminsRow
 	superAdmins   []sqlc.ListSuperAdminsRow
 	seenAudits    map[string]bool
-	notifications []recordedNotification
+	notifications []nodeHeartbeatRecordedNotification
 	audits        []recordedAudit
 	touchCalls    int
 	sqls          []string
@@ -234,7 +234,7 @@ func (d *firewallHeartbeatDB) Exec(_ context.Context, query string, args ...any)
 	case strings.Contains(query, "CreateNotification"):
 		var data map[string]string
 		require.NoError(d.t, json.Unmarshal(args[6].([]byte), &data))
-		d.notifications = append(d.notifications, recordedNotification{
+		d.notifications = append(d.notifications, nodeHeartbeatRecordedNotification{
 			userID:   args[1].(string),
 			tenantID: args[2].(pgtype.Text).String,
 			title:    args[4].(string),
@@ -494,7 +494,7 @@ func TestNodeHeartbeatProjectionAndQueryReductionMeasurement(t *testing.T) {
 	fullJSONBCols := countByteSliceFields(fullType)
 	narrowJSONBCols := countByteSliceFields(narrowType)
 
-	require.Equal(t, 31, fullCols, "baseline TargetNode has 31 columns")
+	require.Equal(t, 34, fullCols, "baseline TargetNode has 34 columns")
 	require.Equal(t, 4, fullJSONBCols, "baseline TargetNode has 4 JSONB columns (capacity, used, cluster, external)")
 	require.Equal(t, 8, narrowCols, "UpdateNodeHeartbeatRow must project exactly 8 scalar columns")
 	require.Equal(t, 0, narrowJSONBCols, "UpdateNodeHeartbeatRow must project 0 JSONB columns")
