@@ -105,16 +105,23 @@ func TestRealSub2APIDedicatedSmoke(t *testing.T) {
 
 func regenerateAdminKey(ctx context.Context, t *testing.T, base, token string) string {
 	t.Helper()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+"/api/v1/admin/settings/admin-api-key/regenerate", //nolint:gosec
-		bytes.NewReader([]byte("{}")))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // the smoke URL comes from the operator's environment
-	if err != nil {
-		t.Fatal(err)
+	post := func(path string, body []byte) (int, []byte) {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(base, "/")+path, bytes.NewReader(body)) //nolint:gosec
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req) //nolint:gosec // the smoke URL comes from the operator's environment
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		raw, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, raw
 	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, _ := io.ReadAll(resp.Body)
+	status, raw := post("/api/v1/admin/settings/admin-api-key/regenerate", []byte("{}"))
+	if status == http.StatusForbidden {
+		// external: Sub2API 0.2.33+ disabled creating new legacy global admin keys; use scoped admin key API.
+		status, raw = post("/api/v1/admin/settings/admin-api-keys", []byte(`{"name":"og-smoke","enabled":true,"confirm_full_access":true,"policy":{"full_access":true}}`))
+	}
 	var out struct {
 		Code int `json:"code"`
 		Data struct {
@@ -122,7 +129,7 @@ func regenerateAdminKey(ctx context.Context, t *testing.T, base, token string) s
 		} `json:"data"`
 	}
 	if json.Unmarshal(raw, &out) != nil || out.Code != 0 || out.Data.Key == "" {
-		t.Fatalf("regenerate admin key: %d", resp.StatusCode)
+		t.Fatalf("regenerate admin key: %d %s", status, raw)
 	}
 	return out.Data.Key
 }
