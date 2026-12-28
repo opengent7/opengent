@@ -13,7 +13,7 @@ import (
 )
 
 func (s *NodeService) recordNodeFirewall(
-	ctx context.Context, q *sqlc.Queries, node sqlc.TargetNode, status *tunnelv1.HostFirewallStatus,
+	ctx context.Context, q *sqlc.Queries, node sqlc.UpdateNodeHeartbeatRow, status *tunnelv1.HostFirewallStatus,
 ) error {
 	if len(status.GetIncidentId()) > 64 || (!status.GetHealthy() && status.GetIncidentId() == "") || status.GetTransitionSequence() < 0 {
 		return errors.New("invalid host firewall status")
@@ -79,14 +79,14 @@ func (s *NodeService) recordNodeFirewall(
 	return nil
 }
 
-func nodeFirewallEventSeen(ctx context.Context, q *sqlc.Queries, node sqlc.TargetNode, action, incident string) (bool, error) {
+func nodeFirewallEventSeen(ctx context.Context, q *sqlc.Queries, node sqlc.UpdateNodeHeartbeatRow, action, incident string) (bool, error) {
 	return q.HasNodeFirewallAuditEvent(ctx, sqlc.HasNodeFirewallAuditEventParams{
 		TenantID: node.TenantID, NodeID: node.ID, Action: action, IncidentID: incident,
 	})
 }
 
 func (s *NodeService) recordNodeFirewallEvent(
-	ctx context.Context, q *sqlc.Queries, node sqlc.TargetNode, incident string, recovered, notifyAdmins bool,
+	ctx context.Context, q *sqlc.Queries, node sqlc.UpdateNodeHeartbeatRow, incident string, recovered, notifyAdmins bool,
 ) error {
 	key, action := "node_firewall_failed", "nodeFirewallFailed"
 	if recovered {

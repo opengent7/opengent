@@ -157,9 +157,12 @@ SET hostname = $2, agent_version = $3, os = $4, arch = $5, kernel = $6, form_fac
 WHERE id = $1
   AND (sqlc.narg('session_connected_at')::timestamptz IS NULL OR connected_at = sqlc.narg('session_connected_at')::timestamptz);
 
--- name: UpdateNodeHeartbeat :execrows
+-- name: UpdateNodeHeartbeat :one
 -- scope: identity 节点隧道按节点证书中的节点 ID 定位。
-UPDATE target_nodes SET used = $2, running_instances = $3, last_heartbeat_at = $4 WHERE id = $1;
+UPDATE target_nodes
+SET used = $2, running_instances = $3, last_heartbeat_at = $4
+WHERE id = $1
+RETURNING id, tenant_id, target_id, hostname, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status;
 
 -- name: MarkNodeDisconnected :exec
 -- scope: identity 节点隧道按节点证书中的节点 ID 定位。
