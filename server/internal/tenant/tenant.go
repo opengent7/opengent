@@ -15,6 +15,12 @@ type Scope struct {
 	SuperAdmin bool
 }
 
+type Resolution struct {
+	Scope    Scope
+	Err      error
+	Resolved bool
+}
+
 func (s Scope) Principal(userID string) authz.Principal {
 	return authz.Principal{UserID: userID, SuperAdmin: s.SuperAdmin, TenantRole: s.Role}
 }

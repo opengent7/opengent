@@ -444,6 +444,7 @@ type Querier interface {
 	FinishSSHInstall(ctx context.Context, arg FinishSSHInstallParams) error
 	GetActiveApiTokenByID(ctx context.Context, arg GetActiveApiTokenByIDParams) (GetActiveApiTokenByIDRow, error)
 	GetActiveApiTokenUser(ctx context.Context, arg GetActiveApiTokenUserParams) (GetActiveApiTokenUserRow, error)
+	GetActiveApiTokenUserWithTenantByID(ctx context.Context, arg GetActiveApiTokenUserWithTenantByIDParams) (GetActiveApiTokenUserWithTenantByIDRow, error)
 	GetActiveBreakGlassGrant(ctx context.Context, arg GetActiveBreakGlassGrantParams) (BreakGlassGrant, error)
 	GetActiveModelGatewayOperation(ctx context.Context, arg GetActiveModelGatewayOperationParams) (ModelGatewayOperation, error)
 	GetActiveOperation(ctx context.Context, arg GetActiveOperationParams) (Operation, error)
