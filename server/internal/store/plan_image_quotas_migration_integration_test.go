@@ -22,6 +22,7 @@ type preImageQuotas struct {
 }
 
 func TestPlanImageQuotasMigrationDownUp(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261024010000), int64(20261024020000)
 	ctx := context.Background()
 	_, db, migrator := startMigratedPostgresAt(t, previousVersion)

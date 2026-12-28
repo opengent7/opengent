@@ -86,6 +86,7 @@ func execPlatformScoped(t *testing.T, db *sql.DB, stmts ...string) {
 }
 
 func TestLifecyclePolicyCheckpointUnderNoBypassRLSOwner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adminDB, ownerURL := migrateAsAdminThenHandOverToNoBypassOwner(t, 20261015153641)
 	tenant, user := ids.New(ids.Tenant), ids.New(ids.User)
@@ -121,6 +122,7 @@ func TestLifecyclePolicyCheckpointUnderNoBypassRLSOwner(t *testing.T) {
 }
 
 func TestSnapshotPackOwnerRepairUnderNoBypassRLSOwner(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	adminDB, ownerURL := migrateAsAdminThenHandOverToNoBypassOwner(t, 20261217164500)
 	tenant, project, inst := ids.New(ids.Tenant), ids.New(ids.Project), ids.New(ids.Instance)

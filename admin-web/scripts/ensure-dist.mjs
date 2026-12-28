@@ -320,11 +320,9 @@ export function acquireLock(
         void 0;
       }
       if (
-        (err?.code === "EEXIST" ||
-          err?.code === "ENOTEMPTY" ||
-          err?.code === "EPERM" ||
-          err?.code === "EACCES") &&
-        fsOps.existsSync(lockDir)
+        err?.code === "EEXIST" ||
+        err?.code === "ENOTEMPTY" ||
+        ((err?.code === "EPERM" || err?.code === "EACCES") && fsOps.existsSync(lockDir))
       ) {
         return false;
       }

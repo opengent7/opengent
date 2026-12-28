@@ -18,6 +18,7 @@ import (
 )
 
 func TestModelVirtualKeysMigration(t *testing.T) {
+	t.Parallel()
 	const previousVersion = int64(20261024070000)
 	ctx := context.Background()
 	s, db, migrator := startMigratedPostgresAt(t, previousVersion)

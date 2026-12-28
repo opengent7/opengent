@@ -486,7 +486,6 @@ func TestImageSwitchesInstances(t *testing.T) {
 }
 
 func TestImageSwitchesBlockedRuntime(t *testing.T) {
-	preserveImageBuildSettings(t)
 	rf := newRolloutFixture(t)
 	lp := rf.lp
 	c, w := lp.c, lp.w
@@ -518,7 +517,7 @@ func TestImageSwitchesBlockedRuntime(t *testing.T) {
 		require.Equal(t, img, got.str("custom_image_id"))
 	}
 	require.Equal(t, 0, f.count(`SELECT count(*) FROM instance_events WHERE instance_id = $1 AND data->>'code' = 'custom_image_unavailable'`, id))
-	require.Equal(t, 0, auditCount(t, "fallbackCustomImage", id, "success"))
+	require.Equal(t, 0, rf.auditCount("fallbackCustomImage", id, "success"))
 
 	f.exec(`UPDATE custom_image_builds SET status = 'building', error_code = '', finished_at = NULL WHERE custom_image_id = $1 AND runtime_version_id = $2`, img, target)
 	expect(t, c.do(http.MethodPut, policyPath, imagePolicyBody(map[string]any{"blocked_runtime_action": "fallback", "blocked_runtime_grace_hours": 48}), bearer(w.adminA)), http.StatusOK, "")
@@ -528,7 +527,7 @@ func TestImageSwitchesBlockedRuntime(t *testing.T) {
 	rf.sweep(rf.now.Add(3 * time.Hour))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning'
 	    AND data->>'code' = 'custom_image_unavailable' AND data->>'reason' = 'build_timeout'`, id))
-	require.Equal(t, 1, auditCount(t, "fallbackCustomImage", id, "success"))
+	require.Equal(t, 1, rf.auditCount("fallbackCustomImage", id, "success"))
 }
 
 func TestImageSwitchesRegistryTokenAudit(t *testing.T) {

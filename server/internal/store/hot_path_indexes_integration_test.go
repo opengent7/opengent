@@ -16,6 +16,7 @@ import (
 )
 
 func TestHotPathAdditiveIndexesExist(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 
@@ -74,6 +75,7 @@ func TestHotPathAdditiveIndexesExist(t *testing.T) {
 }
 
 func TestPlatformOverviewAndHotPathQuerySemantics(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)

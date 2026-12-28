@@ -6,9 +6,11 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"sync/atomic"
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -19,28 +21,33 @@ type world struct {
 	super, adminA, memberA, auditorA, memberB string
 }
 
-var worldSeq int
+var worldSeq atomic.Int64
 
 func setupWorld(t *testing.T, c *client) world {
 	t.Helper()
+	return setupWorldOn(t, db, c)
+}
+
+func setupWorldOn(t *testing.T, targetDB *store.Store, c *client) world {
+	t.Helper()
 	ctx := context.Background()
-	worldSeq++
+	seq := worldSeq.Add(1)
 	w := world{
 		tenantA: ids.New(ids.Tenant), tenantB: ids.New(ids.Tenant),
-		slugA: fmt.Sprintf("acme-%d", worldSeq), slugB: fmt.Sprintf("globex-%d", worldSeq),
+		slugA: fmt.Sprintf("acme-%d", seq), slugB: fmt.Sprintf("globex-%d", seq),
 		p1: ids.New(ids.Project), p2: ids.New(ids.Project), p3: ids.New(ids.Project), pB: ids.New(ids.Project),
 	}
 	mail := func(name string) string { return name + "-" + w.slugA + "@example.com" }
 	const pw = "authz-password-1"
-	superID := createUser(t, mail("super"), pw)
-	adminA := createUser(t, mail("admin"), pw)
-	memberA := createUser(t, mail("member"), pw)
-	auditorA := createUser(t, mail("auditor"), pw)
-	memberB := createUser(t, mail("memberb"), pw)
-	if _, err := db.DB().ExecContext(ctx, `UPDATE users SET is_super_admin = true WHERE id = $1`, superID); err != nil {
+	superID := createUserOn(t, targetDB, mail("super"), pw)
+	adminA := createUserOn(t, targetDB, mail("admin"), pw)
+	memberA := createUserOn(t, targetDB, mail("member"), pw)
+	auditorA := createUserOn(t, targetDB, mail("auditor"), pw)
+	memberB := createUserOn(t, targetDB, mail("memberb"), pw)
+	if _, err := targetDB.DB().ExecContext(ctx, `UPDATE users SET is_super_admin = true WHERE id = $1`, superID); err != nil {
 		t.Fatal(err)
 	}
-	err := db.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
+	err := targetDB.WithPlatformScope(ctx, func(q *sqlc.Queries) error {
 		for _, tn := range []struct{ id, slug string }{{w.tenantA, w.slugA}, {w.tenantB, w.slugB}} {
 			if _, err := q.CreateTenant(ctx, sqlc.CreateTenantParams{
 				ID: tn.id, Name: tn.slug, Slug: tn.slug, PlanID: "pln_default", DefaultLocale: "zh-CN", DefaultTimezone: "Asia/Shanghai",

@@ -85,6 +85,7 @@ func startPostgres(t *testing.T) (*Store, string) {
 }
 
 func TestMigrateIsIdempotent(t *testing.T) {
+	t.Parallel()
 	_, url := startPostgres(t)
 	if err := Migrate(context.Background(), url, discard); err != nil {
 		t.Fatalf("second migrate: %v", err)
@@ -92,6 +93,7 @@ func TestMigrateIsIdempotent(t *testing.T) {
 }
 
 func TestQueriesRunAsAppRole(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	var role string
 	if err := s.pool.QueryRow(context.Background(), "SELECT current_user").Scan(&role); err != nil {
@@ -103,6 +105,7 @@ func TestQueriesRunAsAppRole(t *testing.T) {
 }
 
 func TestWithTxCommitAndRollback(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	if err := s.WithTx(ctx, func(q *sqlc.Queries) error {
@@ -129,6 +132,7 @@ func TestWithTxCommitAndRollback(t *testing.T) {
 }
 
 func TestScopeRollbackOnGoexit(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	done := make(chan struct{})
 	var tx pgx.Tx
@@ -178,6 +182,7 @@ func seed(t *testing.T, s *Store) (tenantA, tenantB, user string) {
 }
 
 func TestRLSTenantIsolation(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, tenantB, _ := seed(t, s)
@@ -215,6 +220,7 @@ func TestRLSTenantIsolation(t *testing.T) {
 }
 
 func TestRLSUserScopeSeesOwnMemberships(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, tenantB, user := seed(t, s)
@@ -249,6 +255,7 @@ func TestRLSUserScopeSeesOwnMemberships(t *testing.T) {
 }
 
 func TestRLSUserScopeCannotWriteTenantsOrMemberships(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, tenantB, user := seed(t, s)
@@ -345,6 +352,7 @@ func TestRLSUserScopeCannotWriteTenantsOrMemberships(t *testing.T) {
 }
 
 func TestAuditLogsAreAppendOnly(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, _, _ := seed(t, s)
@@ -375,6 +383,7 @@ func TestAuditLogsAreAppendOnly(t *testing.T) {
 }
 
 func TestRLSBrandAssets(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, tenantB, user := seed(t, s)
@@ -417,6 +426,7 @@ func TestRLSBrandAssets(t *testing.T) {
 }
 
 func TestRLSInstanceEvents(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, tenantB, user := seed(t, s)
@@ -509,6 +519,7 @@ func execPlatformScopedArgs(ctx context.Context, db *sql.DB, query string, args 
 }
 
 func TestConcurrentMigrationsFromSeveralReplicas(t *testing.T) {
+	t.Parallel()
 	url := startEmptyPostgres(t)
 	errs := make(chan error, 3)
 	for range 3 {
@@ -527,6 +538,7 @@ func TestConcurrentMigrationsFromSeveralReplicas(t *testing.T) {
 }
 
 func TestRLSLLMUsage(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, tenantB, user := seed(t, s)

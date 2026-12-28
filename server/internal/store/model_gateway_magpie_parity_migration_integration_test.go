@@ -20,6 +20,7 @@ import (
 )
 
 func TestModelGatewayMagpieParityMigration(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261204180000), int64(20261205120000)
 	ctx := context.Background()
 	s, db, _ := startMigratedPostgresAt(t, previousVersion)

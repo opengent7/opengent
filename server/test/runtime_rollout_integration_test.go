@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/config"
@@ -22,6 +23,7 @@ import (
 
 type rolloutFixture struct {
 	t                    *testing.T
+	db                   *store.Store
 	lp                   *lifecyclePlatform
 	node                 *fakeNode
 	old, target, rollout string
@@ -31,8 +33,9 @@ type rolloutFixture struct {
 
 func newRolloutFixture(t *testing.T, configure ...func(*config.Server)) *rolloutFixture {
 	t.Helper()
-	lp := startLifecyclePlatform(t, append(configure, func(cfg *config.Server) { cfg.Lifecycle.IdleCheckInterval = time.Hour })...)
-	f := &rolloutFixture{t: t, lp: lp, now: time.Now().UTC()}
+	isoDB := openIsolatedTestStore(t)
+	lp := startLifecyclePlatformWithDB(t, isoDB, nil, append(configure, func(cfg *config.Server) { cfg.Lifecycle.IdleCheckInterval = time.Hour })...)
+	f := &rolloutFixture{t: t, db: isoDB, lp: lp, now: time.Now().UTC()}
 	f.old = useDefaultRuntime(t, lp.c, lp.w.super, fakeDigestImage())
 	f.node, f.target, _ = lp.setupFakeNode(t)
 	expect(t, lp.c.do(http.MethodPut, "/tenants/"+lp.w.slugA+"/plan", map[string]any{"plan_id": "pln_default", "quota_overrides": map[string]any{"member_instances": 100, "member_running_instances": 100, "storage_gib": 10000}}, bearer(lp.w.super)), http.StatusOK, "")
@@ -45,6 +48,21 @@ func newRolloutFixture(t *testing.T, configure ...func(*config.Server)) *rollout
 		}
 	})
 	return f
+}
+
+func (f *rolloutFixture) exec(query string, args ...any) (pgconn.CommandTag, error) {
+	var tag pgconn.CommandTag
+	err := f.db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		var err error
+		tag, err = tx.Exec(context.Background(), query, args...)
+		return err
+	})
+	return tag, err
+}
+
+func (f *rolloutFixture) auditCount(action, resourceID, result string) int {
+	f.t.Helper()
+	return auditCountOn(f.t, f.db, action, resourceID, result)
 }
 
 func (f *rolloutFixture) create() string {
@@ -68,7 +86,7 @@ func (f *rolloutFixture) active(id string, at *time.Time, pinned bool) {
 	if at != nil {
 		stateChangedAt = *at
 	}
-	err := db.WithScopeTx(context.Background(), store.Scope{TenantID: f.lp.w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	err := f.db.WithScopeTx(context.Background(), store.Scope{TenantID: f.lp.w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(context.Background(), `UPDATE agent_instances SET last_active_at=$3, state_changed_at=$4, pinned=$5 WHERE tenant_id=$1 AND id=$2`, f.lp.w.tenantA, id, at, stateChangedAt, pinned)
 		return err
 	})
@@ -97,7 +115,7 @@ func (f *rolloutFixture) begin(strategy string, percent int) string {
 	f.rollout = r.str("id")
 	require.True(f.t, ids.Valid(ids.RuntimeRollout, f.rollout))
 	var current sqlc.RuntimeVersion
-	require.NoError(f.t, db.WithTx(context.Background(), func(q *sqlc.Queries) error {
+	require.NoError(f.t, f.db.WithTx(context.Background(), func(q *sqlc.Queries) error {
 		var err error
 		current, err = q.GetDefaultRuntimeVersion(context.Background())
 		return err
@@ -113,7 +131,7 @@ func (f *rolloutFixture) sweep(at time.Time) {
 
 func (f *rolloutFixture) row(id string) (sqlc.RuntimeRolloutInstance, error) {
 	var out sqlc.RuntimeRolloutInstance
-	err := db.WithTenant(context.Background(), f.lp.w.tenantA, "", func(q *sqlc.Queries) error {
+	err := f.db.WithTenant(context.Background(), f.lp.w.tenantA, "", func(q *sqlc.Queries) error {
 		var err error
 		out, err = q.GetRuntimeRolloutInstance(context.Background(), sqlc.GetRuntimeRolloutInstanceParams{TenantID: f.lp.w.tenantA, RolloutID: f.rollout, InstanceID: id})
 		return err
@@ -135,6 +153,7 @@ func (f *rolloutFixture) waitApplied(id, target string) {
 
 func TestRuntimeRollouts(t *testing.T) {
 	t.Run("on_next_start and permissions", func(t *testing.T) {
+		t.Parallel()
 		f := newRolloutFixture(t)
 		lp := f.lp
 		running, stopped := f.create(), f.create()
@@ -176,7 +195,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		another := createPublishedRuntime(t, lp.c, lp.w.super, fakeDigestImage(), nil)
 		expect(t, lp.c.do(http.MethodPost, "/runtimes/"+another+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
 		expect(t, lp.c.do(http.MethodPost, "/runtime-rollouts", map[string]any{"force": true, "reason": "Rollout integration fixture", "runtime_version_id": another, "strategy": "on_next_start"}, bearer(lp.w.super)), http.StatusConflict, "CONFLICT")
-		require.NoError(t, db.WithTx(context.Background(), func(q *sqlc.Queries) error {
+		require.NoError(t, f.db.WithTx(context.Background(), func(q *sqlc.Queries) error {
 			r, err := q.GetDefaultRuntimeVersion(context.Background())
 			require.Equal(t, target, r.ID)
 			return err
@@ -192,18 +211,19 @@ func TestRuntimeRollouts(t *testing.T) {
 		require.Len(t, list.body["items"].([]any), 1)
 		expect(t, lp.c.do(http.MethodGet, "/runtime-rollouts?page_token=bad", nil, bearer(lp.w.super)), http.StatusBadRequest, "INVALID_ARGUMENT")
 		expect(t, lp.c.do(http.MethodGet, "/runtime-rollouts/"+ids.New(ids.RuntimeRollout), nil, bearer(lp.w.super)), http.StatusNotFound, "NOT_FOUND")
-		require.NoError(t, db.WithTenant(context.Background(), lp.w.tenantB, "", func(q *sqlc.Queries) error {
+		require.NoError(t, f.db.WithTenant(context.Background(), lp.w.tenantB, "", func(q *sqlc.Queries) error {
 			_, err := q.GetRuntimeRolloutInstance(context.Background(), sqlc.GetRuntimeRolloutInstanceParams{TenantID: lp.w.tenantA, RolloutID: f.rollout, InstanceID: running})
 			require.ErrorIs(t, err, pgx.ErrNoRows)
 			return nil
 		}))
-		err := db.WithTenant(context.Background(), lp.w.tenantB, "", func(q *sqlc.Queries) error {
+		err := f.db.WithTenant(context.Background(), lp.w.tenantB, "", func(q *sqlc.Queries) error {
 			return q.TrackRuntimeRolloutInstance(context.Background(), sqlc.TrackRuntimeRolloutInstanceParams{TenantID: lp.w.tenantA, RolloutID: f.rollout, InstanceID: stopped})
 		})
 		require.Error(t, err)
-		require.Equal(t, 1, auditCount(t, "createRuntimeRollout", f.rollout, "success"))
+		require.Equal(t, 1, f.auditCount("createRuntimeRollout", f.rollout, "success"))
 	})
 	t.Run("when_idle", func(t *testing.T) {
+		t.Parallel()
 		f := newRolloutFixture(t)
 		idle, active, pinned := f.create(), f.create(), f.create()
 		old, recent := f.now.Add(-40*time.Minute), f.now.Add(-10*time.Minute)
@@ -228,7 +248,7 @@ func TestRuntimeRollouts(t *testing.T) {
 			require.Equal(t, target, f.lp.instance(f.lp.w.memberA, id).str("pending_runtime_version_id"))
 		}
 		var held sqlc.Operation
-		require.NoError(t, db.WithTenant(context.Background(), f.lp.w.tenantA, "", func(q *sqlc.Queries) error {
+		require.NoError(t, f.db.WithTenant(context.Background(), f.lp.w.tenantA, "", func(q *sqlc.Queries) error {
 			var err error
 			inst, err := q.GetInstance(context.Background(), sqlc.GetInstanceParams{TenantID: f.lp.w.tenantA, ID: active})
 			if err != nil {
@@ -243,7 +263,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		rowActive, err := f.row(active)
 		require.NoError(t, err)
 		require.Equal(t, "pending", rowActive.Status)
-		require.NoError(t, db.WithScopeTx(context.Background(), store.Scope{TenantID: f.lp.w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		require.NoError(t, f.db.WithScopeTx(context.Background(), store.Scope{TenantID: f.lp.w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			_, err := tx.Exec(context.Background(), `UPDATE operations SET status='failed' WHERE tenant_id=$1 AND id=$2`, f.lp.w.tenantA, held.ID)
 			return err
 		}))
@@ -254,6 +274,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		f.checkTransition(idle, f.rollout, "forward", "pending", "upgrading", row.OperationID.String)
 	})
 	t.Run("scheduled", func(t *testing.T) {
+		t.Parallel()
 		f := newRolloutFixture(t)
 		lp := f.lp
 		id := f.create()
@@ -290,6 +311,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		require.Nil(t, r.body["maintenance_window"])
 	})
 	t.Run("canary", func(t *testing.T) {
+		t.Parallel()
 		f := newRolloutFixture(t)
 		lp := f.lp
 		var selected, excluded []string
@@ -333,7 +355,7 @@ func TestRuntimeRollouts(t *testing.T) {
 			require.True(t, row.OperationID.Valid)
 			f.checkTransition(id, f.rollout, "forward", "pending", "upgrading", row.OperationID.String)
 		}
-		require.Equal(t, 1, auditCount(t, "autoPauseRuntimeRollout", f.rollout, "success"))
+		require.Equal(t, 1, f.auditCount("autoPauseRuntimeRollout", f.rollout, "success"))
 		notifications := lp.c.do(http.MethodGet, "/me/notifications", nil, bearer(lp.w.super))
 		found := false
 		for _, n := range notifications.body["items"].([]any) {
@@ -353,6 +375,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		require.NotEmpty(t, target)
 	})
 	t.Run("blocked", func(t *testing.T) {
+		t.Parallel()
 		f := newRolloutFixture(t)
 		lp := f.lp
 		id, active := f.create(), f.create()
@@ -377,16 +400,17 @@ func TestRuntimeRollouts(t *testing.T) {
 			}
 		}
 		require.Equal(t, 2, count)
-		err := db.WithTenant(context.Background(), lp.w.tenantB, "", func(q *sqlc.Queries) error {
+		err := f.db.WithTenant(context.Background(), lp.w.tenantB, "", func(q *sqlc.Queries) error {
 			_, err := q.RecordBlockedRuntimeNotice(context.Background(), sqlc.RecordBlockedRuntimeNoticeParams{TenantID: lp.w.tenantA, InstanceID: id, RuntimeVersionID: f.old})
 			return err
 		})
 		require.Error(t, err)
 	})
 	t.Run("rollback and migration compatibility", func(t *testing.T) {
+		t.Parallel()
 		f := newRolloutFixture(t)
 		lp := f.lp
-		require.NoError(t, db.WithTx(context.Background(), func(q *sqlc.Queries) error {
+		require.NoError(t, f.db.WithTx(context.Background(), func(q *sqlc.Queries) error {
 			_, err := q.SetRuntimeVersionT3Metadata(context.Background(), sqlc.SetRuntimeVersionT3MetadataParams{
 				ID:             f.old,
 				T3V2Migrations: []byte(`[1,2]`),
@@ -406,7 +430,7 @@ func TestRuntimeRollouts(t *testing.T) {
 		f.rollout = r.str("id")
 		f.sweep(f.now)
 
-		require.NoError(t, db.WithScopeTx(context.Background(), store.Scope{TenantID: lp.w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		require.NoError(t, f.db.WithScopeTx(context.Background(), store.Scope{TenantID: lp.w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			_, err := tx.Exec(context.Background(), `UPDATE agent_instances
 				SET runtime_version_id = $3, pending_runtime_version_id = NULL,
 				    t3_recorded_migrations = '[{"id":1,"name":"m1"},{"id":2,"name":"m2"},{"id":3,"name":"m3"}]'::jsonb
@@ -437,12 +461,13 @@ func TestRuntimeRollouts(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, domain.RuntimeRolloutRollbackStateSkippedIncompatible, incompatRow.RollbackState)
 		require.Nil(t, lp.instance(lp.w.memberA, pendingInst).body["pending_runtime_version_id"])
-		require.Equal(t, 1, auditCount(t, "rollbackRuntimeRollout", f.rollout, "success"))
-		require.Equal(t, 1, auditCount(t, "completeRuntimeRolloutRollback", f.rollout, "success"))
+		require.Equal(t, 1, f.auditCount("rollbackRuntimeRollout", f.rollout, "success"))
+		require.Equal(t, 1, f.auditCount("completeRuntimeRolloutRollback", f.rollout, "success"))
 
 		expect(t, lp.c.do(http.MethodPost, "/instances/"+incompatInst+":upgrade", map[string]any{"runtime_version_id": f.old}, bearer(lp.w.memberA), tenantHeader(lp.w.slugA)), http.StatusConflict, "RUNTIME_UPGRADE_REQUIRED")
 	})
 	t.Run("client version header enforcement", func(t *testing.T) {
+		t.Parallel()
 		f := newRolloutFixture(t)
 		lp := f.lp
 		gatedRT := createPublishedRuntime(t, lp.c, lp.w.super, fakeDigestImage(), map[string]any{"min_client_version": "0.2.0"})

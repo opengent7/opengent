@@ -4,10 +4,13 @@ package replay
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -20,17 +23,32 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
+var (
+	integrationDiscard = slog.New(slog.NewTextHandler(io.Discard, nil))
+	sharedPGPool       = storetest.NewPostgresPool(func(ctx context.Context, dbURL string) error {
+		return store.Migrate(ctx, dbURL, integrationDiscard)
+	})
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if f := flag.Lookup("test.list"); f != nil && f.Value.String() != "" {
+		os.Exit(m.Run())
+	}
+	code := m.Run()
+	if err := sharedPGPool.Close(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "storetest: close shared postgres pool: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
 func TestPGSessionStoreSurvivesGatewayRestartAndEnforcesRLS(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	url, terminate, err := storetest.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(terminate)
-	if err := store.Migrate(ctx, url, logger); err != nil {
-		t.Fatal(err)
-	}
+	url := sharedPGPool.FreshMigratedDB(t)
 	db, err := store.Open(ctx, url, 5, "opengent_app")
 	if err != nil {
 		t.Fatal(err)

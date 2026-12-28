@@ -25,7 +25,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
-func openIntegrationDB(t *testing.T) (*store.Store, string) {
+func openIntegrationDB(t testing.TB) (*store.Store, string) {
 	t.Helper()
 	ctx := context.Background()
 	pgURL := sharedPGPool.FreshMigratedDB(t)
@@ -222,7 +222,7 @@ type svcTCPDelayProxy struct {
 	turns  atomic.Int64
 }
 
-func startServiceTCPDelayProxy(t *testing.T, pgURL string, rtt time.Duration) (string, *svcTCPDelayProxy) {
+func startServiceTCPDelayProxy(t testing.TB, pgURL string, rtt time.Duration) (string, *svcTCPDelayProxy) {
 	t.Helper()
 	cfg, err := pgx.ParseConfig(pgURL)
 	if err != nil {
@@ -285,16 +285,17 @@ func (p *svcTCPDelayProxy) handle(cli net.Conn) {
 	<-done
 }
 
-func TestTenantServiceResolve1msRTTWireBenchmark(t *testing.T) {
+func seedTenantResolveWireFixture(tb testing.TB, simRTT time.Duration) (*store.Store, *svcTCPDelayProxy, *TenantService, string, string, string) {
+	tb.Helper()
 	ctx := context.Background()
-	_, rawURL := openIntegrationDB(t)
-	proxiedURL, proxy := startServiceTCPDelayProxy(t, rawURL, time.Millisecond)
+	_, rawURL := openIntegrationDB(tb)
+	proxiedURL, proxy := startServiceTCPDelayProxy(tb, rawURL, simRTT)
 
 	db, err := store.Open(ctx, proxiedURL, 1, "opengent_app")
 	if err != nil {
-		t.Fatalf("open via delay proxy: %v", err)
+		tb.Fatalf("open via delay proxy: %v", err)
 	}
-	t.Cleanup(db.Close)
+	tb.Cleanup(db.Close)
 
 	tenantA := ids.New(ids.Tenant)
 	humanA := ids.New(ids.User)
@@ -312,71 +313,104 @@ func TestTenantServiceResolve1msRTTWireBenchmark(t *testing.T) {
 		_, err := tx.Exec(ctx, `INSERT INTO service_accounts (id, tenant_id, name, role, scopes, status) VALUES ($1, $2, 'sa-bench', 'project_member', ARRAY['read'], 'active')`, saA, tenantA)
 		return err
 	}); err != nil {
-		t.Fatalf("seed bench: %v", err)
+		tb.Fatalf("seed bench: %v", err)
 	}
 
 	svc := NewTenantService(db, audit.NewRecorder(clock.Real{}), nil, nil)
+	if _, err := svc.Resolve(ctx, auth.Identity{UserID: humanA}, tenantA); err != nil {
+		tb.Fatal(err)
+	}
+	if _, err := svc.Resolve(ctx, auth.Identity{UserID: saA}, tenantA); err != nil {
+		tb.Fatal(err)
+	}
+	return db, proxy, svc, tenantA, humanA, saA
+}
+
+func TestTenantServiceResolveWireRTTCap(t *testing.T) {
+	ctx := context.Background()
+	_, proxy, svc, tenantA, humanA, saA := seedTenantResolveWireFixture(t, 0)
+	const iters = 3
+
+	proxy.turns.Store(0)
+	for range iters {
+		if _, err := svc.Resolve(ctx, auth.Identity{UserID: humanA}, tenantA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := float64(proxy.turns.Load()) / float64(iters); got > 1.1 {
+		t.Fatalf("expected human Resolve <= 1 RTT, got %.2f", got)
+	}
+
+	proxy.turns.Store(0)
+	for range iters {
+		if _, err := svc.Resolve(ctx, auth.Identity{UserID: saA}, tenantA); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := float64(proxy.turns.Load()) / float64(iters); got > 1.1 {
+		t.Fatalf("expected SA-by-ID Resolve <= 1 RTT, got %.2f", got)
+	}
+}
+
+func BenchmarkTenantServiceResolve1msRTTWire(b *testing.B) {
+	ctx := context.Background()
+	db, proxy, svc, tenantA, humanA, saA := seedTenantResolveWireFixture(b, time.Millisecond)
 	humanID := auth.Identity{UserID: humanA}
 	saID := auth.Identity{UserID: saA}
 
-	if _, err := svc.Resolve(ctx, humanID, tenantA); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Resolve(ctx, saID, tenantA); err != nil {
-		t.Fatal(err)
-	}
-
-	const iters = 20
+	iters := max(1, b.N)
 
 	proxy.turns.Store(0)
 	t0 := time.Now()
 	for range iters {
 		tx, err := db.Pool().BeginTx(ctx, pgx.TxOptions{})
 		if err != nil {
-			t.Fatal(err)
+			b.Fatal(err)
 		}
 		if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true), set_config('app.platform_scope', $3, true)", "", humanA, ""); err != nil {
 			_ = tx.Rollback(ctx)
-			t.Fatal(err)
+			b.Fatal(err)
 		}
 		q := sqlc.New(tx)
 		tn, err := q.GetTenant(ctx, tenantA)
 		if err != nil {
 			_ = tx.Rollback(ctx)
-			t.Fatal(err)
+			b.Fatal(err)
 		}
 		if _, err := q.GetMembership(ctx, sqlc.GetMembershipParams{TenantID: tn.ID, UserID: humanA}); err != nil {
 			_ = tx.Rollback(ctx)
-			t.Fatal(err)
+			b.Fatal(err)
 		}
 		if err := tx.Commit(ctx); err != nil {
-			t.Fatal(err)
+			b.Fatal(err)
 		}
 	}
-	legacyHumanDur := time.Since(t0) / iters
+	legacyHumanDur := time.Since(t0) / time.Duration(iters)
 	legacyHumanRTTs := float64(proxy.turns.Load()) / float64(iters)
 
 	proxy.turns.Store(0)
+	b.ResetTimer()
 	t1 := time.Now()
 	for range iters {
 		if _, err := svc.Resolve(ctx, humanID, tenantA); err != nil {
-			t.Fatal(err)
+			b.Fatal(err)
 		}
 	}
-	newHumanDur := time.Since(t1) / iters
+	b.StopTimer()
+	newHumanDur := time.Since(t1) / time.Duration(iters)
 	newHumanRTTs := float64(proxy.turns.Load()) / float64(iters)
 
 	proxy.turns.Store(0)
 	t2 := time.Now()
 	for range iters {
 		if _, err := svc.Resolve(ctx, saID, tenantA); err != nil {
-			t.Fatal(err)
+			b.Fatal(err)
 		}
 	}
-	newSADur := time.Since(t2) / iters
+	newSADur := time.Since(t2) / time.Duration(iters)
 	newSARTTs := float64(proxy.turns.Load()) / float64(iters)
 
-	t.Logf("1ms-RTT TenantService.Resolve (avg over %d iters): legacy-human=%.2fms (%.1f RTTs) | new-human=%.2fms (%.1f RTTs, %.2fx) | new-SA-by-ID=%.2fms (%.1f RTTs)",
+	b.Logf("1ms-RTT TenantService.Resolve (avg over %d iters): legacy-human=%.2fms (%.1f RTTs) | new-human=%.2fms (%.1f RTTs, %.2fx) | new-SA-by-ID=%.2fms (%.1f RTTs)",
 		iters,
 		float64(legacyHumanDur.Microseconds())/1000.0, legacyHumanRTTs,
 		float64(newHumanDur.Microseconds())/1000.0, newHumanRTTs, float64(legacyHumanDur)/float64(newHumanDur),
@@ -384,9 +418,9 @@ func TestTenantServiceResolve1msRTTWireBenchmark(t *testing.T) {
 	)
 
 	if newHumanRTTs > 1.1 {
-		t.Fatalf("expected human Resolve <= 1 RTT, got %.2f", newHumanRTTs)
+		b.Fatalf("expected human Resolve <= 1 RTT, got %.2f", newHumanRTTs)
 	}
 	if newSARTTs > 1.1 {
-		t.Fatalf("expected SA-by-ID Resolve <= 1 RTT, got %.2f", newSARTTs)
+		b.Fatalf("expected SA-by-ID Resolve <= 1 RTT, got %.2f", newSARTTs)
 	}
 }

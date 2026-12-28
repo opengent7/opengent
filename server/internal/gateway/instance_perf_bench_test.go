@@ -92,6 +92,7 @@ type benchCountingAuthorizer struct {
 	route        Route
 	authErr      error
 	reauthErr    error
+	onReauth     func()
 	rtt          time.Duration
 	authTokenCnt atomic.Int64
 	reauthCnt    atomic.Int64
@@ -151,11 +152,16 @@ func (a *benchCountingAuthorizer) ReauthorizeSession(_ context.Context, _, _, in
 		time.Sleep(a.rtt)
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.reauthErr != nil {
-		return Route{}, a.reauthErr
-	}
+	onReauth := a.onReauth
+	reauthErr := a.reauthErr
 	r := a.route
+	a.mu.Unlock()
+	if onReauth != nil {
+		onReauth()
+	}
+	if reauthErr != nil {
+		return Route{}, reauthErr
+	}
 	r.InstanceID = instanceID
 	return r, nil
 }
@@ -356,11 +362,17 @@ func TestInstanceProxyPerRequestCallCountsAndNoMonitorGoroutine(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = ln.Close() }()
+	slowReauthed := make(chan struct{}, 4)
 	srv := &http.Server{
 		ReadHeaderTimeout: 5 * time.Second,
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/slow" {
-				time.Sleep(150 * time.Millisecond)
+				select {
+				case <-slowReauthed:
+				case <-r.Context().Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
 			}
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte("ok"))
@@ -453,6 +465,14 @@ func TestInstanceProxyPerRequestCallCountsAndNoMonitorGoroutine(t *testing.T) {
 		t.Fatalf("short HTTP requests spawned monitor goroutines: before=%d after=%d", beforeShortG, afterShortG)
 	}
 
+	authz.mu.Lock()
+	authz.onReauth = func() {
+		select {
+		case slowReauthed <- struct{}{}:
+		default:
+		}
+	}
+	authz.mu.Unlock()
 	authz.reauthCnt.Store(0)
 	if code := doReq("/slow"); code != http.StatusOK {
 		t.Fatalf("slow plain GET status = %d", code)
@@ -462,8 +482,9 @@ func TestInstanceProxyPerRequestCallCountsAndNoMonitorGoroutine(t *testing.T) {
 	}
 
 	p.InvalidateInstance(instID)
-	streams.dialDelay = 150 * time.Millisecond
+	streams.dialDelay = 2 * time.Second
 	authz.mu.Lock()
+	authz.onReauth = nil
 	authz.reauthErr = errs.New(errs.CodeUnauthenticated, "session revoked during dial")
 	authz.mu.Unlock()
 	authz.reauthCnt.Store(0)

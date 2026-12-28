@@ -11,6 +11,7 @@ import (
 )
 
 func TestCustomImageEvidenceMigration(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	s, tenant, db, migrator := sandboxTemplateMigrationDB(t)
 	_, err := migrator.DownTo(ctx, 20261224125500-1)

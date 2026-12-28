@@ -11,10 +11,13 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
@@ -287,8 +290,34 @@ func TestRoutedBridgeWithoutMasqueradePreservesLocalConnectivity(t *testing.T) {
 	createProbe(proxyName, proxyAddr, []string{"sh", "-c", "while true; do nc -l -p 3128 -e cat; done"})
 	createProbe(instanceName, instanceAddr, echoCmd)
 	assertContainerCanConnect(t, p, instanceName, proxyAddr, 3128)
-	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", "nslookup example.com >/dev/null"}); code != 0 {
-		t.Fatalf("Docker embedded DNS failed with exit %d", code)
+	dnsCtx, dnsCancel := context.WithTimeout(ctx, 5*time.Second)
+	defer dnsCancel()
+	var (
+		dnsCode   int
+		dnsStdout string
+		dnsStderr string
+		dnsErr    error
+		dnsOK     bool
+	)
+	for {
+		attemptCtx, attemptCancel := context.WithTimeout(dnsCtx, 2*time.Second)
+		dnsCode, dnsStdout, dnsStderr, dnsErr = execOutput(attemptCtx, p, instanceName, []string{"nslookup", "-type=a", proxyName + ".", "127.0.0.11"})
+		attemptCancel()
+		if dnsErr == nil && dnsCode == 0 && busyboxNSLookupHasAddr(dnsStdout, proxyName, proxyAddr) {
+			dnsOK = true
+			break
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-dnsCtx.Done():
+			timer.Stop()
+		case <-timer.C:
+			continue
+		}
+		break
+	}
+	if !dnsOK {
+		t.Fatalf("Docker embedded DNS failed to resolve %s. -> %s (exit %d, err: %v, stdout: %q, stderr: %q)", proxyName, proxyAddr, dnsCode, dnsErr, dnsStdout, dnsStderr)
 	}
 	if code := execExitCode(t, p, instanceName, []string{"sh", "-c", "nc -w 2 1.1.1.1 443 </dev/null"}); code == 0 {
 		t.Fatal("direct public connection succeeded without bridge masquerade")
@@ -409,6 +438,57 @@ func TestEgressGatewayPriorityPreservesProxyInternetAccess(t *testing.T) {
 	)
 	if code := execExitCode(t, p, created.ID, []string{"sh", "-c", check}); code != 0 {
 		t.Fatalf("multi-homed proxy did not retain egress-out default route or public access (exit %d)", code)
+	}
+}
+
+func execOutput(ctx context.Context, p *Provider, containerName string, cmd []string) (int, string, string, error) {
+	exec, err := p.cli.ExecCreate(ctx, containerName, client.ExecCreateOptions{
+		Cmd:          cmd,
+		AttachStdout: true,
+		AttachStderr: true,
+	})
+	if err != nil {
+		return -1, "", "", fmt.Errorf("exec create: %w", err)
+	}
+	att, err := p.cli.ExecAttach(ctx, exec.ID, client.ExecAttachOptions{})
+	if err != nil {
+		return -1, "", "", fmt.Errorf("exec attach: %w", err)
+	}
+	var closeOnce sync.Once
+	closeAtt := func() { closeOnce.Do(att.Close) }
+	defer closeAtt()
+	if d, ok := ctx.Deadline(); ok && att.Conn != nil {
+		_ = att.Conn.SetDeadline(d)
+	}
+	stop := context.AfterFunc(ctx, closeAtt)
+	defer stop()
+
+	var stdout, stderr bytes.Buffer
+	_, copyErr := stdcopy.StdCopy(&stdout, &stderr, att.Reader)
+	outStr := strings.TrimSpace(stdout.String())
+	errStr := strings.TrimSpace(stderr.String())
+	if copyErr != nil {
+		if ctx.Err() != nil {
+			return -1, outStr, errStr, fmt.Errorf("exec read: %w", ctx.Err())
+		}
+		return -1, outStr, errStr, fmt.Errorf("exec read: %w", copyErr)
+	}
+
+	for {
+		result, err := p.cli.ExecInspect(ctx, exec.ID, client.ExecInspectOptions{})
+		if err != nil {
+			return -1, outStr, errStr, fmt.Errorf("exec inspect: %w", err)
+		}
+		if !result.Running {
+			return result.ExitCode, outStr, errStr, nil
+		}
+		timer := time.NewTimer(50 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return -1, outStr, errStr, fmt.Errorf("wait exec exit: %w", ctx.Err())
+		case <-timer.C:
+		}
 	}
 }
 

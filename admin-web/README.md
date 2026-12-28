@@ -34,10 +34,10 @@ pnpm -C admin-web dev        # http://localhost:5180/admin/，/api 代理到 OPE
 
 ## README 截图
 
-根目录 `README.md` / `README.en.md` 中的界面截图在 `.github/assets/`，由 `e2e/readme-screenshots.spec.ts` 用 `e2e/mockApi.ts` 的示例数据生成（平时的 e2e 运行跳过它）。界面有明显变化时重新生成并提交：
+根目录 `README.md` / `README.en.md` 中的界面截图在 `.github/assets/`，由 `scripts/readme-screenshots.spec.ts` 用 `e2e/mockApi.ts` 的示例数据生成（不纳入常规 `e2e/` 分片）。界面有明显变化时重新生成并提交：
 
 ```bash
-README_SCREENSHOTS=1 pnpm -C admin-web e2e readme-screenshots
+README_SCREENSHOTS=1 pnpm -C admin-web e2e:screenshots
 ```
 
 ## 加一种语言

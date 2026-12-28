@@ -16,6 +16,7 @@ import (
 )
 
 func TestRLSCustomImages(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, tenantB, user := seed(t, s)
@@ -148,6 +149,7 @@ func TestRLSCustomImages(t *testing.T) {
 }
 
 func TestCustomImagesMigrationDownUp(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261023140000), int64(20261023150000)
 	ctx := context.Background()
 	_, db, migrator := startMigratedPostgresAt(t, version)

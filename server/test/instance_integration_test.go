@@ -49,12 +49,17 @@ func startLifecyclePlatform(t *testing.T, mutate ...func(*config.Server)) *lifec
 
 func startLifecyclePlatformWithDrivers(t *testing.T, extensions []sandbox.Registration, mutate ...func(*config.Server)) *lifecyclePlatform {
 	t.Helper()
+	return startLifecyclePlatformWithDB(t, db, extensions, mutate...)
+}
+
+func startLifecyclePlatformWithDB(t *testing.T, targetDB *store.Store, extensions []sandbox.Registration, mutate ...func(*config.Server)) *lifecyclePlatform {
+	t.Helper()
 	controlLis, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	enrollListen := "127.0.0.1:0"
-	c, built := newNodeClientWith(t, func(cfg *config.Server) {
+	c, built := newNodeClientWithDB(t, targetDB, func(cfg *config.Server) {
 		cfg.Tunnel.ControlAddr = controlLis.Addr().String()
 		cfg.HTTP.EnvDomain, cfg.HTTP.EnvScheme = "env.opengent.test", "https"
 		cfg.HTTP.PreviewDomain = previewDomain
@@ -62,6 +67,8 @@ func startLifecyclePlatformWithDrivers(t *testing.T, extensions []sandbox.Regist
 		cfg.Lifecycle.StopGrace = 2 * time.Second
 		cfg.Lifecycle.ReadyTimeout = 30 * time.Second
 		cfg.Lifecycle.EnsureTimeout = 30 * time.Second
+		cfg.Lifecycle.PollInterval = 50 * time.Millisecond
+		cfg.Lifecycle.FetchPollInterval = 25 * time.Millisecond
 		for _, m := range mutate {
 			m(cfg)
 		}
@@ -79,7 +86,7 @@ func startLifecyclePlatformWithDrivers(t *testing.T, extensions []sandbox.Regist
 	go func() { _ = gs.Serve(controlLis) }()
 	t.Cleanup(gs.Stop)
 	startLifecycleWorkers(t, built)
-	return &lifecyclePlatform{nodePlatform: np, c: c, w: setupWorld(t, c)}
+	return &lifecyclePlatform{nodePlatform: np, c: c, w: setupWorldOn(t, targetDB, c)}
 }
 
 func startLifecycleWorkers(t *testing.T, built *app.Server) {
@@ -951,7 +958,7 @@ func (lp *lifecyclePlatform) waitState(t *testing.T, id, state string) response 
 		if last.str("state") == state {
 			return last
 		}
-		time.Sleep(200 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("instance %s did not reach %s: %v", id, state, last.body)
 	return last
@@ -960,7 +967,7 @@ func (lp *lifecyclePlatform) waitState(t *testing.T, id, state string) response 
 func (lp *lifecyclePlatform) instanceCertSerial(t *testing.T, id string) string {
 	t.Helper()
 	var serial string
-	if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	if err := lp.built.DB.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(context.Background(), `SELECT tunnel_cert_serial FROM agent_instances WHERE id = $1`, id).Scan(&serial)
 	}); err != nil {
 		t.Fatal(err)

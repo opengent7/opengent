@@ -30,7 +30,7 @@ func (f *rolloutFixture) previewRuntime(id string) string {
 	ctx := f.t.Context()
 	inst := f.instanceRow(id)
 	var preview sqlc.AgentInstance
-	require.NoError(f.t, db.WithTenant(ctx, inst.TenantID, "", func(q *sqlc.Queries) error {
+	require.NoError(f.t, f.db.WithTenant(ctx, inst.TenantID, "", func(q *sqlc.Queries) error {
 		var err error
 		preview, _, err = lifecycle.PreviewPending(ctx, q, inst)
 		return err
@@ -41,6 +41,7 @@ func (f *rolloutFixture) previewRuntime(id string) string {
 func TestRuntimeRolloutImageRepublish(t *testing.T) {
 	for _, mode := range []string{"same", "new", "restore", "active_restore", "cancelled_restore", "cancel", "missing", "cancel_missing", "cancel_then_missing", "default_changed", "rollback_pending"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f, images, img, previous, id := stoppedRolloutImage(t)
 			lp := f.lp
 			target := f.begin("on_next_start", 100)
@@ -136,7 +137,7 @@ func TestRuntimeRolloutImageRepublish(t *testing.T) {
 			require.Equal(t, f.rollout, got.LastRuntimeRolloutID)
 			if missing {
 				require.Equal(t, 1, images.count(`SELECT count(*) FROM custom_image_builds WHERE id=$1 AND custom_image_id=$2 AND revision=2 AND runtime_version_id=$3`, got.CustomImageBuildID.String, img, target))
-				require.Equal(t, 1, auditCount(t, "rebuildCustomImage", img, "success"))
+				require.Equal(t, 1, f.auditCount("rebuildCustomImage", img, "success"))
 			} else {
 				require.Equal(t, build, got.CustomImageBuildID.String)
 			}
@@ -184,6 +185,7 @@ func TestRuntimeRolloutCancelledPending(t *testing.T) {
 func TestRuntimeRolloutCancelledPendingReplacement(t *testing.T) {
 	for _, mode := range []string{"new_plan", "blocked_source", "stale_metadata", "manual"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			f.action(id, "stop")
@@ -199,7 +201,7 @@ func TestRuntimeRolloutCancelledPendingReplacement(t *testing.T) {
 				expect(t, lp.c.do(http.MethodPost, "/instances/"+id+":upgrade", map[string]any{"runtime_version_id": target}, bearer(lp.w.memberA), tenantHeader(lp.w.slugA)), http.StatusOK, "")
 			}
 			f.change("cancel", http.StatusOK, "")
-			require.Equal(t, 1, auditCount(t, "cancelRuntimeRollout", oldPlan, "success"))
+			require.Equal(t, 1, f.auditCount("cancelRuntimeRollout", oldPlan, "success"))
 			switch mode {
 			case "new_plan":
 				target = f.begin("on_next_start", 100)
@@ -207,7 +209,7 @@ func TestRuntimeRolloutCancelledPendingReplacement(t *testing.T) {
 			case "blocked_source":
 				expect(t, lp.c.do(http.MethodPost, "/runtimes/"+f.old+":block", map[string]any{"reason": "security fix"}, bearer(lp.w.super)), http.StatusOK, "")
 			case "stale_metadata":
-				_, err := platformExec("UPDATE runtime_versions SET metadata_revision=metadata_revision+1 WHERE id=$1", target)
+				_, err := f.exec("UPDATE runtime_versions SET metadata_revision=metadata_revision+1 WHERE id=$1", target)
 				require.NoError(t, err)
 				require.Equal(t, f.old, f.previewRuntime(id))
 			}
@@ -216,7 +218,7 @@ func TestRuntimeRolloutCancelledPendingReplacement(t *testing.T) {
 			got := f.instanceRow(id)
 			if mode == "stale_metadata" {
 				require.False(t, got.PendingRuntimeVersionID.Valid)
-				require.Equal(t, 1, auditCount(t, "clearStaleRuntimeRolloutInstance", id, "success"))
+				require.Equal(t, 1, f.auditCount("clearStaleRuntimeRolloutInstance", id, "success"))
 				require.Empty(t, got.LastRuntimeRolloutID)
 				return
 			}
@@ -228,7 +230,7 @@ func TestRuntimeRolloutCancelledPendingReplacement(t *testing.T) {
 			require.Equal(t, target, got.PendingRuntimeVersionID.String)
 			require.Greater(t, got.RuntimeVersionMutationSeq, before.RuntimeVersionMutationSeq)
 			if mode == "blocked_source" {
-				require.Equal(t, 1, auditCount(t, "upgradeBlockedRuntime", id, "success"))
+				require.Equal(t, 1, f.auditCount("upgradeBlockedRuntime", id, "success"))
 			}
 			f.action(id, "start")
 			lp.waitState(t, id, "running")
@@ -288,7 +290,7 @@ func TestRuntimeRolloutBlockedAfterRollback(t *testing.T) {
 	f.sweep(f.now)
 	f.sweep(f.now)
 	require.Equal(t, healthy, f.instanceRow(id).PendingRuntimeVersionID.String)
-	require.Equal(t, 1, auditCount(t, "upgradeBlockedRuntime", id, "success"))
+	require.Equal(t, 1, f.auditCount("upgradeBlockedRuntime", id, "success"))
 	f.action(id, "start")
 	lp.waitState(t, id, "running")
 	require.Equal(t, healthy, f.instanceRow(id).RuntimeVersionID)
@@ -297,6 +299,7 @@ func TestRuntimeRolloutBlockedAfterRollback(t *testing.T) {
 func TestRuntimeRolloutCancelledRestartFailure(t *testing.T) {
 	for _, mode := range []string{"before", "after", "default_changed", "cancel_after_failure", "retry_before_sweep"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			lp := f.lp
 			id := f.create()
@@ -304,7 +307,7 @@ func TestRuntimeRolloutCancelledRestartFailure(t *testing.T) {
 			target := f.begin("when_idle", 100)
 			setPolicy := func(policy string) {
 				t.Helper()
-				_, err := platformExec("UPDATE tenants SET t3_policy=$2::jsonb WHERE id=$1", lp.w.tenantA, policy)
+				_, err := f.exec("UPDATE tenants SET t3_policy=$2::jsonb WHERE id=$1", lp.w.tenantA, policy)
 				require.NoError(t, err)
 			}
 			func() {
@@ -353,12 +356,12 @@ func TestRuntimeRolloutCancelledRestartFailure(t *testing.T) {
 				useDefaultRuntime(t, lp.c, lp.w.super, fakeDigestImage())
 				f.sweep(f.now)
 				require.False(t, f.instanceRow(id).PendingRuntimeVersionID.Valid)
-				require.Equal(t, 1, auditCount(t, "clearStaleRuntimeRolloutInstance", id, "success"))
+				require.Equal(t, 1, f.auditCount("clearStaleRuntimeRolloutInstance", id, "success"))
 				return
 			}
 			require.Equal(t, "failed", row.Status)
 			require.True(t, row.OperationID.Valid)
-			require.NoError(t, db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
+			require.NoError(t, f.db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
 				rows, err := q.ListCancelledRolloutChanges(t.Context(), sqlc.ListCancelledRolloutChangesParams{
 					AfterRollout: f.rollout, TenantID: lp.w.tenantA, MaxRows: 1,
 				})
@@ -408,6 +411,7 @@ func stoppedRolloutImage(t *testing.T) (*rolloutFixture, imageFixture, string, s
 func TestRuntimeRolloutWaitingPublish(t *testing.T) {
 	for _, mode := range []string{"active", "paused", "restore", "cancelled"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f, images, img, _, id := stoppedRolloutImage(t)
 			lp := f.lp
 			target := f.begin("on_next_start", 100)
@@ -478,6 +482,7 @@ func TestRuntimeRolloutWaitingPublish(t *testing.T) {
 func TestRuntimeRolloutBlockedDuringPlan(t *testing.T) {
 	for _, mode := range []string{"active", "paused", "applied", "auto_pause"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			lp := f.lp
 			id := f.create()
@@ -500,7 +505,7 @@ func TestRuntimeRolloutBlockedDuringPlan(t *testing.T) {
 			}
 			expect(t, lp.c.do(http.MethodPost, "/runtimes/"+blocked+":block", map[string]any{"reason": "security fix"}, bearer(lp.w.super)), http.StatusOK, "")
 			if mode == "auto_pause" {
-				_, err := platformExec("UPDATE runtime_rollouts SET status='active' WHERE id=$1", f.rollout)
+				_, err := f.exec("UPDATE runtime_rollouts SET status='active' WHERE id=$1", f.rollout)
 				require.NoError(t, err)
 			}
 			f.sweep(f.now)
@@ -508,7 +513,7 @@ func TestRuntimeRolloutBlockedDuringPlan(t *testing.T) {
 			got := f.instanceRow(id)
 			require.Empty(t, got.LastRuntimeRolloutID)
 			require.Equal(t, target, got.PendingRuntimeVersionID.String)
-			require.Equal(t, 1, auditCount(t, "upgradeBlockedRuntime", id, "success"))
+			require.Equal(t, 1, f.auditCount("upgradeBlockedRuntime", id, "success"))
 			f.action(id, "start")
 			lp.waitState(t, id, "running")
 			require.Equal(t, target, f.instanceRow(id).RuntimeVersionID)
@@ -545,6 +550,7 @@ func TestRuntimeRolloutReplaceStrategy(t *testing.T) {
 func TestRuntimeRolloutConcurrentEnsure(t *testing.T) {
 	for _, mode := range []string{"start", "cancelled", "rollback"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			f.active(id, nil, false)
@@ -574,7 +580,7 @@ func TestRuntimeRolloutConcurrentEnsure(t *testing.T) {
 				}()
 				f.sweep(f.now)
 			}
-			require.NoError(t, db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
+			require.NoError(t, f.db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
 				if _, err := q.LockRuntimeRollout(t.Context(), f.rollout); err != nil {
 					return err
 				}
@@ -609,6 +615,7 @@ func TestRuntimeRolloutConcurrentEnsure(t *testing.T) {
 func TestRuntimeRolloutFailedOperationCleanup(t *testing.T) {
 	for _, mode := range []string{"forward", "rollback"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			f.active(id, nil, false)
@@ -625,11 +632,11 @@ func TestRuntimeRolloutFailedOperationCleanup(t *testing.T) {
 				f.node.mu.Lock()
 				defer f.node.mu.Unlock()
 				f.sweep(f.now)
-				_, err := platformExec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, f.lp.w.tenantA)
+				_, err := f.exec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, f.lp.w.tenantA)
 				require.NoError(t, err)
 			}()
 			f.lp.waitState(t, id, "failed")
-			_, err := platformExec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", f.lp.w.tenantA)
+			_, err := f.exec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", f.lp.w.tenantA)
 			require.NoError(t, err)
 			f.sweep(f.now)
 			tr, err := f.row(id)
@@ -647,7 +654,7 @@ func TestRuntimeRolloutFailedOperationCleanup(t *testing.T) {
 			require.Equal(t, f.rollout, got.LastRuntimeRolloutID)
 			require.Equal(t, tr.AppliedMutationSeq, got.RuntimeVersionMutationSeq)
 			f.sweep(f.now)
-			require.Equal(t, 1, auditCount(t, "clearStaleRuntimeRolloutInstance", id, "success"))
+			require.Equal(t, 1, f.auditCount("clearStaleRuntimeRolloutInstance", id, "success"))
 			f.action(id, "retry")
 			f.lp.waitState(t, id, "running")
 			require.Equal(t, got.RuntimeVersionID, f.instanceRow(id).RuntimeVersionID)
@@ -658,6 +665,7 @@ func TestRuntimeRolloutFailedOperationCleanup(t *testing.T) {
 func TestRuntimeRolloutRetryBeforeSweep(t *testing.T) {
 	for _, mode := range []string{"before_sweep", "in_flight", "resume", "historical_cancel", "manual"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			f.active(id, nil, false)
@@ -666,11 +674,11 @@ func TestRuntimeRolloutRetryBeforeSweep(t *testing.T) {
 				f.node.mu.Lock()
 				defer f.node.mu.Unlock()
 				f.sweep(f.now)
-				_, err := platformExec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, f.lp.w.tenantA)
+				_, err := f.exec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, f.lp.w.tenantA)
 				require.NoError(t, err)
 			}()
 			f.lp.waitState(t, id, "failed")
-			_, err := platformExec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", f.lp.w.tenantA)
+			_, err := f.exec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", f.lp.w.tenantA)
 			require.NoError(t, err)
 			before, err := f.row(id)
 			require.NoError(t, err)
@@ -678,7 +686,7 @@ func TestRuntimeRolloutRetryBeforeSweep(t *testing.T) {
 			require.True(t, before.OperationID.Valid)
 			require.Equal(t, target, f.instanceRow(id).PendingRuntimeVersionID.String)
 			if mode == "historical_cancel" || mode == "manual" {
-				_, err = platformExec("UPDATE runtime_rollout_instances SET status='failed' WHERE rollout_id=$1 AND instance_id=$2", f.rollout, id)
+				_, err = f.exec("UPDATE runtime_rollout_instances SET status='failed' WHERE rollout_id=$1 AND instance_id=$2", f.rollout, id)
 				require.NoError(t, err)
 				f.change("pause", http.StatusOK, "")
 				if mode == "historical_cancel" {
@@ -710,7 +718,7 @@ func TestRuntimeRolloutRetryBeforeSweep(t *testing.T) {
 				f.sweep(f.now)
 				require.Equal(t, target, f.previewRuntime(id))
 				require.Empty(t, f.instanceRow(id).LastRuntimeRolloutID)
-				require.Zero(t, auditCount(t, "clearStaleRuntimeRolloutInstance", id, "success"))
+				require.Zero(t, f.auditCount("clearStaleRuntimeRolloutInstance", id, "success"))
 				f.action(id, "start")
 				lp.waitState(t, id, "running")
 				require.Equal(t, target, f.instanceRow(id).RuntimeVersionID)
@@ -733,7 +741,7 @@ func TestRuntimeRolloutRetryBeforeSweep(t *testing.T) {
 			assert.Equal(t, f.rollout, got.LastRuntimeRolloutID)
 			assert.Equal(t, before.AppliedMutationSeq+1, got.RuntimeVersionMutationSeq)
 			assert.Equal(t, tr.AppliedMutationSeq, got.RuntimeVersionMutationSeq)
-			assert.Equal(t, 1, auditCount(t, "clearStaleRuntimeRolloutInstance", id, "success"))
+			assert.Equal(t, 1, f.auditCount("clearStaleRuntimeRolloutInstance", id, "success"))
 			f.change("rollback", http.StatusOK, "")
 			f.sweep(f.now)
 			tr, err = f.row(id)
@@ -747,6 +755,7 @@ func TestRuntimeRolloutRetryBeforeSweep(t *testing.T) {
 func TestRuntimeRolloutRestartEvidence(t *testing.T) {
 	for _, mode := range []string{"missing", "other_instance", "wrong_type", "historical", "member", "deferred", "succeeded"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			target := f.begin("on_next_start", 100)
@@ -759,7 +768,7 @@ func TestRuntimeRolloutRestartEvidence(t *testing.T) {
 				if mode == "other_instance" {
 					owner = f.create()
 				}
-				_, err := platformExec(`INSERT INTO operations
+				_, err := f.exec(`INSERT INTO operations
 				(id, tenant_id, project_id, instance_id, type, actor_type, status, error_code, created_at, finished_at)
 				VALUES ($1, $2, $3, $4,
 					CASE WHEN $5 = 'wrong_type' THEN 'stop' ELSE 'restart' END,
@@ -770,7 +779,7 @@ func TestRuntimeRolloutRestartEvidence(t *testing.T) {
 					opID, inst.TenantID, inst.ProjectID, owner, mode)
 				require.NoError(t, err)
 			}
-			_, err := platformExec(`UPDATE runtime_rollout_instances SET status='upgrading', operation_id=NULLIF($3,'')
+			_, err := f.exec(`UPDATE runtime_rollout_instances SET status='upgrading', operation_id=NULLIF($3,'')
 			WHERE rollout_id=$1 AND instance_id=$2`, f.rollout, id, opID)
 			require.NoError(t, err)
 			want := f.old
@@ -794,7 +803,7 @@ func TestRuntimeRolloutRestartEvidence(t *testing.T) {
 				f.checkTransition(id, f.rollout, "forward", "upgrading", "pending", opID)
 			} else {
 				assert.Equal(t, "failed", tr.Status, mode)
-				assert.Equal(t, 1, auditCount(t, "clearStaleRuntimeRolloutInstance", id, "success"), mode)
+				assert.Equal(t, 1, f.auditCount("clearStaleRuntimeRolloutInstance", id, "success"), mode)
 			}
 			assert.False(t, f.instanceRow(id).PendingRuntimeVersionID.Valid, mode)
 		})
@@ -831,6 +840,7 @@ func TestRuntimeRolloutReplaceDuringStop(t *testing.T) {
 func TestRuntimeRolloutRepublishDuringRestart(t *testing.T) {
 	for _, mode := range []string{"cancel_first", "publish_first", "active", "pause_cancel", "pause_sweep_cancel", "pause_resume_cancel"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f, images, img, _, id := stoppedRolloutImage(t)
 			lp := f.lp
 			f.action(id, "start")
@@ -939,25 +949,26 @@ func TestRuntimeRolloutBlockedRepairCompatibility(t *testing.T) {
 	f.active(id, nil, false)
 	bad := createPublishedRuntime(t, lp.c, lp.w.super, fakeDigestImage(), map[string]any{"t3_v2_migrations": []int{1}})
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+bad+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusOK, "")
-	_, err := platformExec(`UPDATE agent_instances SET t3_recorded_migrations='[{"id":1,"name":"m1"},{"id":2,"name":"m2"}]'::jsonb WHERE id=$1`, id)
+	_, err := f.exec(`UPDATE agent_instances SET t3_recorded_migrations='[{"id":1,"name":"m1"},{"id":2,"name":"m2"}]'::jsonb WHERE id=$1`, id)
 	require.NoError(t, err)
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+f.old+":block", map[string]any{"reason": "security fix"}, bearer(lp.w.super)), http.StatusOK, "")
 	f.sweep(f.now)
 	inst := f.instanceRow(id)
 	require.False(t, inst.PendingRuntimeVersionID.Valid)
 	require.Equal(t, "running", inst.State)
-	require.Equal(t, 0, auditCount(t, "upgradeBlockedRuntime", id, "success"))
+	require.Equal(t, 0, f.auditCount("upgradeBlockedRuntime", id, "success"))
 	good := createPublishedRuntime(t, lp.c, lp.w.super, fakeDigestImage(), map[string]any{"t3_v2_migrations": []int{1, 2}})
 	expect(t, lp.c.do(http.MethodPost, "/runtimes/"+good+":set-default", runtimeTestOverride(), bearer(lp.w.super)), http.StatusOK, "")
 	f.sweep(f.now)
 	lp.waitState(t, id, "running")
 	require.Equal(t, good, f.instanceRow(id).RuntimeVersionID)
-	require.Equal(t, 1, auditCount(t, "upgradeBlockedRuntime", id, "success"))
+	require.Equal(t, 1, f.auditCount("upgradeBlockedRuntime", id, "success"))
 }
 
 func TestRuntimeRolloutReplaceDuringImageBuild(t *testing.T) {
 	for _, mode := range []string{"cancel_first", "publish_first", "active_idle", "waiting_only", "metadata_changed", "default_changed", "repeat", "manual", "build_disabled", "stale_before"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f, images, img, previous, id := stoppedRolloutImage(t)
 			lp := f.lp
 			if mode == "active_idle" {
@@ -1054,10 +1065,10 @@ func TestRuntimeRolloutReplaceDuringImageBuild(t *testing.T) {
 			require.Equal(t, 1, images.count("SELECT count(*) FROM custom_image_builds WHERE custom_image_id=$1 AND revision=2 AND runtime_version_id=$2 AND status='queued'", img, target))
 			images.exec("UPDATE custom_image_builds SET status='succeeded', image_ref=$3, verification_status='skipped', finished_at=now() WHERE custom_image_id=$1 AND revision=2 AND runtime_version_id=$2", img, target, fakeDigestImage())
 			f.sweep(f.now)
-			require.Equal(t, 1, auditCount(t, "rebuildCustomImage", img, "success"))
+			require.Equal(t, 1, f.auditCount("rebuildCustomImage", img, "success"))
 			switch mode {
 			case "metadata_changed", "default_changed", "stale_before":
-				require.Equal(t, 1, auditCount(t, "clearStaleRuntimeRolloutInstance", id, "success"))
+				require.Equal(t, 1, f.auditCount("clearStaleRuntimeRolloutInstance", id, "success"))
 				require.False(t, f.instanceRow(id).PendingRuntimeVersionID.Valid)
 				require.Equal(t, f.old, f.previewRuntime(id))
 				return
@@ -1087,7 +1098,7 @@ func TestRuntimeRolloutReplaceLockedOwner(t *testing.T) {
 	require.Equal(t, target, before.PendingRuntimeVersionID.String)
 	f.change("cancel", http.StatusOK, "")
 	f.replaceWithIdleRollout(target)
-	require.NoError(t, db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
+	require.NoError(t, f.db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
 		if _, err := q.LockRuntimeRollout(t.Context(), before.LastRuntimeRolloutID); err != nil {
 			return err
 		}
@@ -1122,14 +1133,14 @@ func TestRuntimeRolloutCanaryFailureCleanup(t *testing.T) {
 		f.node.mu.Lock()
 		defer f.node.mu.Unlock()
 		f.sweep(f.now)
-		_, err := platformExec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, lp.w.tenantA)
+		_, err := f.exec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, lp.w.tenantA)
 		require.NoError(t, err)
 	}()
 	for _, id := range failed {
 		lp.waitState(t, id, "failed")
 		require.Equal(t, target, f.instanceRow(id).PendingRuntimeVersionID.String)
 	}
-	_, err := platformExec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", lp.w.tenantA)
+	_, err := f.exec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", lp.w.tenantA)
 	require.NoError(t, err)
 	assert.Equal(t, f.old, f.previewRuntime(failed[1]))
 	f.action(failed[1], "retry")
@@ -1156,7 +1167,7 @@ func TestRuntimeRolloutCanaryFailureCleanup(t *testing.T) {
 		assert.False(t, inst.PendingRuntimeVersionID.Valid)
 		require.Equal(t, f.rollout, inst.LastRuntimeRolloutID)
 		require.Equal(t, tr.AppliedMutationSeq, inst.RuntimeVersionMutationSeq)
-		assert.Equal(t, 1, auditCount(t, "clearStaleRuntimeRolloutInstance", id, "success"))
+		assert.Equal(t, 1, f.auditCount("clearStaleRuntimeRolloutInstance", id, "success"))
 	}
 	f.change("cancel", http.StatusOK, "")
 	f.action(failed[0], "retry")
@@ -1172,6 +1183,7 @@ func TestRuntimeRolloutCanaryFailureCleanup(t *testing.T) {
 func TestRuntimeRolloutPausedRestart(t *testing.T) {
 	for _, mode := range []string{"sweep", "cancel", "resume_cancel"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			lp := f.lp
 			early := []string{f.create(), f.create(), f.create()}
@@ -1192,7 +1204,7 @@ func TestRuntimeRolloutPausedRestart(t *testing.T) {
 					f.node.mu.Lock()
 					defer f.node.mu.Unlock()
 					f.sweep(f.now)
-					_, err := platformExec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, lp.w.tenantA)
+					_, err := f.exec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, lp.w.tenantA)
 					require.NoError(t, err)
 				}()
 				for _, id := range early {
@@ -1205,7 +1217,7 @@ func TestRuntimeRolloutPausedRestart(t *testing.T) {
 				require.Equal(t, "failure_threshold_exceeded", plan.str("pause_reason"))
 			}()
 			lp.waitState(t, late, "failed")
-			_, err := platformExec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", lp.w.tenantA)
+			_, err := f.exec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", lp.w.tenantA)
 			require.NoError(t, err)
 			before, err := f.row(late)
 			require.NoError(t, err)
@@ -1229,7 +1241,7 @@ func TestRuntimeRolloutPausedRestart(t *testing.T) {
 			assert.Equal(t, before.OperationID, tr.OperationID)
 			assert.Equal(t, before.AppliedMutationSeq+1, tr.AppliedMutationSeq)
 			assert.False(t, f.instanceRow(late).PendingRuntimeVersionID.Valid)
-			assert.Equal(t, 1, auditCount(t, "clearStaleRuntimeRolloutInstance", late, "success"))
+			assert.Equal(t, 1, f.auditCount("clearStaleRuntimeRolloutInstance", late, "success"))
 			f.checkTransition(late, f.rollout, "forward", "upgrading", "failed", before.OperationID.String)
 			if mode == "sweep" {
 				f.change("cancel", http.StatusOK, "")
@@ -1255,7 +1267,7 @@ func TestRuntimeRolloutPausedProgress(t *testing.T) {
 	f.change("pause", http.StatusOK, "")
 	f.active(held, nil, false)
 	count := f.node.count(f.node.ensures, held)
-	require.NoError(t, db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
+	require.NoError(t, f.db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
 		if _, err := q.LockInstance(t.Context(), sqlc.LockInstanceParams{TenantID: f.lp.w.tenantA, ID: held}); err != nil {
 			return err
 		}
@@ -1274,6 +1286,7 @@ func TestRuntimeRolloutPausedProgress(t *testing.T) {
 func TestRuntimeRolloutCancelledPurge(t *testing.T) {
 	for _, status := range []string{"pending", "waiting_image", "upgrading", "failed"} {
 		t.Run(status, func(t *testing.T) {
+			t.Parallel()
 			var f *rolloutFixture
 			var id string
 			if status == "waiting_image" {
@@ -1291,11 +1304,11 @@ func TestRuntimeRolloutCancelledPurge(t *testing.T) {
 					defer f.node.mu.Unlock()
 					f.sweep(f.now)
 					f.change("cancel", http.StatusOK, "")
-					_, err := platformExec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, lp.w.tenantA)
+					_, err := f.exec(`UPDATE tenants SET t3_policy='{"allowed_clients":["remote"]}' WHERE id=$1`, lp.w.tenantA)
 					require.NoError(t, err)
 				}()
 				lp.waitState(t, id, "failed")
-				_, err := platformExec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", lp.w.tenantA)
+				_, err := f.exec("UPDATE tenants SET t3_policy='{}' WHERE id=$1", lp.w.tenantA)
 				require.NoError(t, err)
 				if status == "failed" {
 					f.sweep(f.now)
@@ -1328,7 +1341,7 @@ func TestRuntimeRolloutCancelledPurge(t *testing.T) {
 				assert.Equal(t, "superseded", after.Status)
 				f.checkTransition(id, f.rollout, "forward", status, "superseded", tr.OperationID.String)
 			}
-			require.NoError(t, db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
+			require.NoError(t, f.db.WithPlatformScope(t.Context(), func(q *sqlc.Queries) error {
 				rows, err := q.ListCancelledRolloutChanges(t.Context(), sqlc.ListCancelledRolloutChangesParams{
 					AfterRollout: f.rollout, TenantID: lp.w.tenantA, MaxRows: 1,
 				})
@@ -1399,11 +1412,11 @@ func TestRuntimeRolloutPausedMemberProgress(t *testing.T) {
 	f.change("pause", http.StatusOK, "")
 	count := f.node.count(f.node.ensures, held)
 	paused := progress("paused")
-	failing := service.NewRuntimeRolloutService(auditFailureStore{Store: db, resourceID: max(applied, failed, purged, overridden)}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
+	failing := service.NewRuntimeRolloutService(auditFailureStore{Store: f.db, resourceID: max(applied, failed, purged, overridden)}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
 	assert.ErrorIs(t, failing.Sweep(t.Context(), f.now), errAuditUnavailable)
 	assert.Equal(t, paused, progress("paused"))
 	for _, id := range []string{applied, failed, overridden, purged} {
-		assert.Zero(t, auditCount(t, "reconcileRuntimeRolloutInstance", id, "success"))
+		assert.Zero(t, f.auditCount("reconcileRuntimeRolloutInstance", id, "success"))
 	}
 	f.sweep(f.now)
 	f.sweep(f.now)
@@ -1422,7 +1435,7 @@ func TestRuntimeRolloutPausedMemberProgress(t *testing.T) {
 	for _, id := range []string{overridden, purged} {
 		f.checkTransition(id, f.rollout, "forward", "pending", "superseded", "")
 	}
-	assert.Zero(t, auditCount(t, "reconcileRuntimeRolloutInstance", held, "success"))
+	assert.Zero(t, f.auditCount("reconcileRuntimeRolloutInstance", held, "success"))
 	after := progress("paused")
 	assert.Equal(t, before["pending"].(float64)-4, after["pending"])
 	assert.Equal(t, before["applied"].(float64)+1, after["applied"])
@@ -1435,7 +1448,7 @@ func (f *rolloutFixture) checkRetryAuditRollback(id string, before sqlc.RuntimeR
 	f.t.Helper()
 	ctx := f.t.Context()
 	inst := f.instanceRow(id)
-	failing := auditFailureStore{Store: db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}
+	failing := auditFailureStore{Store: f.db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}
 	err := failing.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
 		_, _, err := lifecycle.ApplyPending(ctx, q, inst)
 		return err
@@ -1462,7 +1475,7 @@ func TestRuntimeRolloutDispatchAuditRollback(t *testing.T) {
 	f.active(id, nil, false)
 	ctx := t.Context()
 	var attempted string
-	failing := auditFailureStore{Store: db, resourceID: id, action: "reconcileRuntimeRolloutInstance", onReject: func(tx pgx.Tx) {
+	failing := auditFailureStore{Store: f.db, resourceID: id, action: "reconcileRuntimeRolloutInstance", onReject: func(tx pgx.Tx) {
 		row, err := sqlc.New(tx).GetRuntimeRolloutInstance(ctx, sqlc.GetRuntimeRolloutInstanceParams{TenantID: before.TenantID, RolloutID: f.rollout, InstanceID: id})
 		require.NoError(t, err)
 		require.Equal(t, "upgrading", row.Status)
@@ -1488,8 +1501,8 @@ func TestRuntimeRolloutDispatchAuditRollback(t *testing.T) {
 	assert.Zero(t, count("SELECT count(*) FROM operations WHERE id=$1", attempted))
 	assert.Zero(t, count("SELECT count(*) FROM river_job WHERE args->>'operation_id'=$1", attempted))
 	assert.Zero(t, count("SELECT count(*) FROM capability_drain_holders WHERE instance_id=$1 AND release_requested_at IS NULL", id))
-	assert.Zero(t, auditCount(t, "rolloutRestartInstance", id, "success"))
-	assert.Zero(t, auditCount(t, "reconcileRuntimeRolloutInstance", id, "success"))
+	assert.Zero(t, f.auditCount("rolloutRestartInstance", id, "success"))
+	assert.Zero(t, f.auditCount("reconcileRuntimeRolloutInstance", id, "success"))
 	f.sweep(f.now)
 	f.waitApplied(id, target)
 	f.sweep(f.now)
@@ -1498,12 +1511,13 @@ func TestRuntimeRolloutDispatchAuditRollback(t *testing.T) {
 	require.True(t, row.OperationID.Valid)
 	require.NotEqual(t, attempted, row.OperationID.String)
 	f.checkTransition(id, f.rollout, "forward", "pending", "upgrading", row.OperationID.String)
-	assert.Equal(t, 1, auditCount(t, "rolloutRestartInstance", id, "success"))
+	assert.Equal(t, 1, f.auditCount("rolloutRestartInstance", id, "success"))
 }
 
 func TestRuntimeRolloutIncompatibleAfterTracking(t *testing.T) {
 	for _, status := range []string{"pending", "waiting_image"} {
 		t.Run(status, func(t *testing.T) {
+			t.Parallel()
 			var f *rolloutFixture
 			var id string
 			if status == "waiting_image" {
@@ -1517,7 +1531,7 @@ func TestRuntimeRolloutIncompatibleAfterTracking(t *testing.T) {
 			before, err := f.row(id)
 			require.NoError(t, err)
 			require.Equal(t, status, before.Status)
-			_, err = platformExec(`UPDATE agent_instances SET t3_recorded_migrations='[{"id":1,"name":"m1"}]'::jsonb WHERE id=$1`, id)
+			_, err = f.exec(`UPDATE agent_instances SET t3_recorded_migrations='[{"id":1,"name":"m1"}]'::jsonb WHERE id=$1`, id)
 			require.NoError(t, err)
 			f.sweep(f.now)
 			f.sweep(f.now)
@@ -1525,7 +1539,7 @@ func TestRuntimeRolloutIncompatibleAfterTracking(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, "superseded", after.Status)
 			require.False(t, f.instanceRow(id).PendingRuntimeVersionID.Valid)
-			require.Equal(t, 1, auditCount(t, "skipIncompatibleRuntimeRolloutInstance", id, "success"))
+			require.Equal(t, 1, f.auditCount("skipIncompatibleRuntimeRolloutInstance", id, "success"))
 			f.checkTransition(id, f.rollout, "forward", status, "superseded", "")
 		})
 	}
@@ -1546,6 +1560,7 @@ func (f *rolloutFixture) checkRolloutEvidence(id, phase, from, to, reason, op st
 func TestRuntimeRolloutRollbackMemberOperationAudit(t *testing.T) {
 	for _, strategy := range []string{"on_next_start", "when_idle"} {
 		t.Run(strategy, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			f.active(id, nil, false)
@@ -1558,13 +1573,13 @@ func TestRuntimeRolloutRollbackMemberOperationAudit(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, strategy == "when_idle", before.OperationID.Valid)
 			ctx := auth.WithIdentity(t.Context(), auth.Identity{UserID: mustUserID(t, f.lp.c, f.lp.w.super), IsSuperAdmin: true})
-			svc := service.NewRuntimeRolloutService(auditFailureStore{Store: db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
+			svc := service.NewRuntimeRolloutService(auditFailureStore{Store: f.db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
 			func() {
 				f.node.mu.Lock()
 				defer f.node.mu.Unlock()
 				f.action(id, "stop")
 				var stop sqlc.Operation
-				require.NoError(t, db.WithTenant(ctx, before.TenantID, "", func(q *sqlc.Queries) error {
+				require.NoError(t, f.db.WithTenant(ctx, before.TenantID, "", func(q *sqlc.Queries) error {
 					var err error
 					stop, err = q.GetActiveOperation(ctx, sqlc.GetActiveOperationParams{TenantID: before.TenantID, InstanceID: id})
 					return err
@@ -1577,7 +1592,7 @@ func TestRuntimeRolloutRollbackMemberOperationAudit(t *testing.T) {
 				unchanged, err := f.row(id)
 				require.NoError(t, err)
 				require.Equal(t, before, unchanged)
-				require.Zero(t, auditCount(t, "rollbackRuntimeRollout", f.rollout, "success"))
+				require.Zero(t, f.auditCount("rollbackRuntimeRollout", f.rollout, "success"))
 
 				f.change("rollback", http.StatusOK, "")
 				f.sweep(f.now)
@@ -1642,7 +1657,7 @@ func TestRuntimeRolloutPrepareFailureAudit(t *testing.T) {
 	latest := func() sqlc.Operation {
 		t.Helper()
 		var op sqlc.Operation
-		require.NoError(t, db.WithTenant(ctx, inst.TenantID, "", func(q *sqlc.Queries) error {
+		require.NoError(t, f.db.WithTenant(ctx, inst.TenantID, "", func(q *sqlc.Queries) error {
 			var err error
 			op, err = q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{TenantID: inst.TenantID, InstanceID: id})
 			return err
@@ -1657,7 +1672,7 @@ func TestRuntimeRolloutPrepareFailureAudit(t *testing.T) {
 	require.NotEmpty(t, op.ID)
 	require.NotEqual(t, prior.String, op.ID)
 	require.Equal(t, inst.StateChangedAt, op.FinishedAt)
-	failing := service.NewRuntimeRolloutService(auditFailureStore{Store: db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
+	failing := service.NewRuntimeRolloutService(auditFailureStore{Store: f.db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
 	require.ErrorIs(t, failing.Sweep(ctx, f.now), errAuditUnavailable)
 	unchanged, err := f.row(id)
 	require.NoError(t, err)
@@ -1729,7 +1744,7 @@ func (f *rolloutFixture) actionAcrossSweep(id, action string) string {
 	ctx := f.t.Context()
 	inst := f.instanceRow(id)
 	key := ids.New(ids.Operation)
-	tx, err := db.Pool().Begin(ctx)
+	tx, err := f.db.Pool().Begin(ctx)
 	require.NoError(f.t, err)
 	defer func() { _ = tx.Rollback(ctx) }()
 	require.NoError(f.t, sqlc.New(tx).LockInstanceIdempotencyKey(ctx, sqlc.LockInstanceIdempotencyKeyParams{
@@ -1740,7 +1755,7 @@ func (f *rolloutFixture) actionAcrossSweep(id, action string) string {
 		done <- f.lp.c.do(http.MethodPost, "/instances/"+id+":"+action, nil, bearer(f.lp.w.memberA), tenantHeader(f.lp.w.slugA),
 			func(r *http.Request) { r.Header.Set("Idempotency-Key", key) })
 	}()
-	waitForBlockedSQL(f.t, "%LockInstanceIdempotencyKey%", 1)
+	waitForBlockedSQLOn(f.t, f.db, "%LockInstanceIdempotencyKey%", 1)
 	f.sweep(f.now)
 	require.NoError(f.t, tx.Commit(ctx))
 	select {
@@ -1763,6 +1778,7 @@ func TestRuntimeRolloutMemberTransactionOrder(t *testing.T) {
 		{"retry_failure", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			f.lp.built.Lifecycle.Controller.SetRegistryAuth(func(_ context.Context, inst sqlc.AgentInstance) (*provider.RegistryAuth, error) {
 				if inst.LastRuntimeRolloutID != "" && tc.failStart && (inst.RuntimeVersionID != f.old || tc.failRetry) {
@@ -1775,7 +1791,7 @@ func TestRuntimeRolloutMemberTransactionOrder(t *testing.T) {
 			f.lp.waitState(t, id, "stopped")
 			target := f.begin("on_next_start", 100)
 			start := f.actionAcrossSweep(id, "start")
-			failing := service.NewRuntimeRolloutService(auditFailureStore{Store: db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
+			failing := service.NewRuntimeRolloutService(auditFailureStore{Store: f.db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
 			reconcile := func(runtimeID string, failed bool) sqlc.RuntimeRolloutInstance {
 				t.Helper()
 				state := "running"
@@ -1840,6 +1856,7 @@ func TestRuntimeRolloutSnapshotEvidence(t *testing.T) {
 		"superseded", "legacy", "second_start", "second_snapshot", "restart_superseded", "rollback_failure", "legacy_rollback",
 	} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t, func(cfg *config.Server) {
 				cfg.ObjectStore = config.ObjectStore{
 					Endpoint: "objects.example.test", Secure: true, Bucket: "snapshots", AccessKey: "ak", SecretKey: "sk",
@@ -1913,7 +1930,7 @@ func TestRuntimeRolloutSnapshotEvidence(t *testing.T) {
 				f.lp.waitState(t, id, "stopped")
 			}
 			if mode == "legacy" || mode == "legacy_rollback" {
-				_, err := platformExec("UPDATE operations SET applied_rollout_id=NULL, applied_rollout_seq=NULL WHERE id=$1", executor)
+				_, err := f.exec("UPDATE operations SET applied_rollout_id=NULL, applied_rollout_seq=NULL WHERE id=$1", executor)
 				require.NoError(t, err)
 			}
 			f.node.rt.snapshotFails.Store(mode == "snapshot_failure")
@@ -1930,12 +1947,12 @@ func TestRuntimeRolloutSnapshotEvidence(t *testing.T) {
 				require.Equal(t, "succeeded", result.str("status"))
 			}
 			if mode == "superseded" || mode == "restart_superseded" {
-				_, err := platformExec("UPDATE agent_instances SET runtime_version_mutation_seq=runtime_version_mutation_seq+1, last_runtime_rollout_id='' WHERE id=$1", id)
+				_, err := f.exec("UPDATE agent_instances SET runtime_version_mutation_seq=runtime_version_mutation_seq+1, last_runtime_rollout_id='' WHERE id=$1", id)
 				require.NoError(t, err)
 			}
 			before, err := f.row(id)
 			require.NoError(t, err)
-			failing := service.NewRuntimeRolloutService(auditFailureStore{Store: db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
+			failing := service.NewRuntimeRolloutService(auditFailureStore{Store: f.db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
 			assert.ErrorIs(t, failing.Sweep(t.Context(), f.now), errAuditUnavailable)
 			unchanged, err := f.row(id)
 			require.NoError(t, err)
@@ -1985,6 +2002,7 @@ func TestRuntimeRolloutSubsequentOperation(t *testing.T) {
 		{name: "bound_retry", action: "restart", fail: true, bindEarly: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			var executor, want string
@@ -2074,12 +2092,12 @@ func TestRuntimeRolloutSubsequentOperation(t *testing.T) {
 			f.lp.waitState(t, id, state)
 			require.Equal(t, want, f.instanceRow(id).RuntimeVersionID)
 			if tc.override {
-				_, err = platformExec("UPDATE agent_instances SET runtime_version_mutation_seq=runtime_version_mutation_seq+1, last_runtime_rollout_id='' WHERE id=$1", id)
+				_, err = f.exec("UPDATE agent_instances SET runtime_version_mutation_seq=runtime_version_mutation_seq+1, last_runtime_rollout_id='' WHERE id=$1", id)
 				require.NoError(t, err)
 			}
 			current, err := f.row(id)
 			require.NoError(t, err)
-			failing := service.NewRuntimeRolloutService(auditFailureStore{Store: db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
+			failing := service.NewRuntimeRolloutService(auditFailureStore{Store: f.db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
 			assert.ErrorIs(t, failing.Sweep(t.Context(), f.now), errAuditUnavailable)
 			unchanged, err := f.row(id)
 			require.NoError(t, err)
@@ -2109,6 +2127,7 @@ func TestRuntimeRolloutSubsequentOperation(t *testing.T) {
 func TestRuntimeRolloutRecoveredExecution(t *testing.T) {
 	for _, mode := range []string{"forward", "rollback", "bound_rollback", "forward_restart"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			f.stopInstance(id)
@@ -2176,6 +2195,7 @@ func TestRuntimeRolloutMemberOverride(t *testing.T) {
 		{name: "automatic_start", automatic: true, start: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			f.stopInstance(id)
@@ -2254,7 +2274,7 @@ func TestRuntimeRolloutMemberOverride(t *testing.T) {
 				require.Equal(t, version, selected.RuntimeVersionID)
 				require.Equal(t, image, selected.CustomImageID.String)
 			}
-			failing := service.NewRuntimeRolloutService(auditFailureStore{Store: db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
+			failing := service.NewRuntimeRolloutService(auditFailureStore{Store: f.db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
 			assert.ErrorIs(t, failing.Sweep(t.Context(), f.now), errAuditUnavailable)
 			preserved, err := f.row(id)
 			require.NoError(t, err)
@@ -2299,6 +2319,7 @@ func TestRuntimeRolloutAutomaticRecovery(t *testing.T) {
 		{name: "rollback_failed", strategy: "when_idle", rollback: true, noRetry: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newRolloutFixture(t)
 			id := f.create()
 			f.active(id, nil, false)
@@ -2358,7 +2379,7 @@ func TestRuntimeRolloutAutomaticRecovery(t *testing.T) {
 				}
 			}
 			if !tc.inFlight && !tc.noRetry {
-				failing := service.NewRuntimeRolloutService(auditFailureStore{Store: db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
+				failing := service.NewRuntimeRolloutService(auditFailureStore{Store: f.db, resourceID: id, action: "reconcileRuntimeRolloutInstance"}, nil, nil, audit.NewRecorder(clock.Real{}), discard)
 				assert.ErrorIs(t, failing.Sweep(t.Context(), f.now), errAuditUnavailable)
 				preserved, err := f.row(id)
 				require.NoError(t, err)
@@ -2420,7 +2441,7 @@ func TestRuntimeRolloutCanaryRecoveredBatch(t *testing.T) {
 	expect(t, r, http.StatusOK, "")
 	assert.NotEqual(t, "paused", r.str("status"))
 	assert.Empty(t, r.str("pause_reason"))
-	assert.Zero(t, auditCount(t, "autoPauseRuntimeRollout", f.rollout, "success"))
+	assert.Zero(t, f.auditCount("autoPauseRuntimeRollout", f.rollout, "success"))
 	progress := r.body["progress"].(map[string]any)
 	assert.Equal(t, float64(0), progress["failed"])
 	for _, id := range batch {
@@ -2435,6 +2456,7 @@ func TestRuntimeRolloutCanaryRecoveredBatch(t *testing.T) {
 func TestRuntimeRolloutRollbackDuringMemberOperation(t *testing.T) {
 	for _, action := range []string{"restart", "retry"} {
 		t.Run(action, func(t *testing.T) {
+			t.Parallel()
 			fail := action == "retry"
 			f := newRolloutFixture(t)
 			id := f.create()

@@ -26,9 +26,16 @@ type imageFixture struct {
 	discarded *[]string
 }
 
+func (f imageFixture) db() *store.Store {
+	if f.lp != nil && f.lp.nodePlatform != nil && f.lp.built != nil && f.lp.built.DB != nil {
+		return f.lp.built.DB
+	}
+	return db
+}
+
 func (f imageFixture) exec(sql string, args ...any) {
 	f.t.Helper()
-	require.NoError(f.t, db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	require.NoError(f.t, f.db().WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		_, err := tx.Exec(context.Background(), sql, args...)
 		return err
 	}))
@@ -101,7 +108,7 @@ func (f imageFixture) waitDiscarded() {
 			if time.Now().After(deadline) {
 				f.t.Fatalf("discarded instance %s was not purged: %d %v", id, last.status, last.body)
 			}
-			time.Sleep(200 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond)
 		}
 	}
 	*f.discarded = nil
@@ -122,7 +129,7 @@ func (f imageFixture) lastEnsureArch(node *fakeNode) string {
 func (f imageFixture) count(sql string, args ...any) int {
 	f.t.Helper()
 	var n int
-	require.NoError(f.t, db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+	require.NoError(f.t, f.db().WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 		return tx.QueryRow(context.Background(), sql, args...).Scan(&n)
 	}))
 	return n
@@ -445,7 +452,7 @@ func TestCustomImageBlockedRuntimeFallback(t *testing.T) {
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM instance_events WHERE instance_id = $1 AND type = 'instance.warning'
 	    AND data->>'code' = 'custom_image_unavailable' AND data->>'reason' = 'build_failed'`, id))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM notifications WHERE type = 'custom_image.unavailable' AND data->>'instance_id' = $1`, id))
-	require.Equal(t, 1, auditCount(t, "fallbackCustomImage", id, "success"))
+	require.Equal(t, 1, rf.auditCount("fallbackCustomImage", id, "success"))
 	require.Equal(t, 1, f.count(`SELECT count(*) FROM notifications WHERE type = 'custom_image.build_failed' AND tenant_id = $1`, lp.w.tenantA))
 	eventually(t, "fallback applied", func() bool {
 		got := lp.instance(lp.w.memberA, id)

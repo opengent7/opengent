@@ -9,6 +9,7 @@ import (
 )
 
 func TestRuntimeFeatureExtensionsMigration(t *testing.T) {
+	t.Parallel()
 	const version = 20261224092000
 	ctx := t.Context()
 	_, _, db, migrator := sandboxTemplateMigrationDB(t)

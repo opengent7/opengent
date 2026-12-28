@@ -11,6 +11,7 @@ import (
 )
 
 func TestDefaultInstanceModelGatewayMigration(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261202120000), int64(20261204180000)
 	ctx := context.Background()
 	_, db, migrator := startMigratedPostgresAt(t, previousVersion)

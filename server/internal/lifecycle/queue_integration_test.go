@@ -5,8 +5,11 @@ package lifecycle
 import (
 	"context"
 	"errors"
+	"flag"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,27 +25,42 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
+var (
+	integrationDiscard = slog.New(slog.NewTextHandler(io.Discard, nil))
+	sharedPGPool       = storetest.NewPostgresPool(func(ctx context.Context, dbURL string) error {
+		return store.Migrate(ctx, dbURL, integrationDiscard)
+	})
+)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if f := flag.Lookup("test.list"); f != nil && f.Value.String() != "" {
+		os.Exit(m.Run())
+	}
+	code := m.Run()
+	if err := sharedPGPool.Close(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "storetest: close shared postgres pool: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
 func startQueueDB(t *testing.T) (*store.Store, *slog.Logger) {
 	t.Helper()
 	ctx := context.Background()
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	url, terminate, err := storetest.StartPostgres(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(terminate)
-	if err := store.Migrate(ctx, url, logger); err != nil {
-		t.Fatal(err)
-	}
+	url := sharedPGPool.FreshMigratedDB(t)
 	db, err := store.Open(ctx, url, 5, "opengent_app")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	return db, logger
+	return db, integrationDiscard
 }
 
 func TestPeriodicCapabilitySyncDeduplicatesOnlyActiveJobs(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 	queue, _, err := NewQueue(db.Pool(), NewController(Options{Logger: logger}), 0, logger)
@@ -120,6 +138,7 @@ func (f *fakeEgressSyncer) NotifyEgressExpiry(context.Context, string, string, t
 }
 
 func TestEgressSyncDuringARunningSyncRunsAgain(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 	syncer := &fakeEgressSyncer{started: make(chan struct{}, 1), block: make(chan struct{})}
@@ -160,6 +179,7 @@ func TestEgressSyncDuringARunningSyncRunsAgain(t *testing.T) {
 }
 
 func TestEgressSyncIsSerializedAndCoalesced(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 	syncer := &fakeEgressSyncer{}
@@ -220,7 +240,7 @@ func TestEgressSyncIsSerializedAndCoalesced(t *testing.T) {
 		t.Fatalf("the running sync must not be deleted: %d", n)
 	}
 	var held int
-	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted`).Scan(&held); err != nil || held != 0 {
+	if err := db.Pool().QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`).Scan(&held); err != nil || held != 0 {
 		t.Fatalf("the lock must be released after the sync: %d %v", held, err)
 	}
 }
@@ -236,6 +256,7 @@ func (w *legacyProbeWorker) Work(context.Context, *river.Job[OperationArgs]) err
 }
 
 func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 
@@ -439,6 +460,7 @@ func TestOperationQueueV2HandoffAndLegacyIsolation(t *testing.T) {
 }
 
 func TestWakeOperationWakesSnoozedJobWithoutRevivingCompletedJob(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 	queue, _, err := NewQueue(db.Pool(), NewController(Options{Logger: logger}), 0, logger)
@@ -497,6 +519,7 @@ func TestWakeOperationWakesSnoozedJobWithoutRevivingCompletedJob(t *testing.T) {
 }
 
 func TestReenqueueOperationClearsLegacyCompletedUniqueMask(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 	queue, _, err := NewQueue(db.Pool(), NewController(Options{Logger: logger}), 0, logger)

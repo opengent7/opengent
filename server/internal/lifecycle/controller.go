@@ -162,6 +162,7 @@ type Options struct {
 	StopGrace         time.Duration
 	MaxAttempts       int
 	PollInterval      time.Duration
+	FetchPollInterval time.Duration
 	PollJitter        func(time.Duration) time.Duration
 	IdleCheckInterval time.Duration
 	DrainV2Only       bool

@@ -87,6 +87,7 @@ func putReferencePolicy(ctx context.Context, q *sqlc.Queries, tenantID, userID, 
 }
 
 func TestLifecyclePolicyReferenceCascades(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	a, _, userID := seedLifecyclePolicyReferences(t, s)
@@ -131,6 +132,7 @@ func TestLifecyclePolicyReferenceCascades(t *testing.T) {
 }
 
 func TestLifecyclePolicyReferencesRejectCrossTenantScopes(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	a, b, userID := seedLifecyclePolicyReferences(t, s)
@@ -151,6 +153,7 @@ func TestLifecyclePolicyReferencesRejectCrossTenantScopes(t *testing.T) {
 }
 
 func TestLifecyclePolicyInsertConcurrentWithScopeDeleteLeavesNoOrphan(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

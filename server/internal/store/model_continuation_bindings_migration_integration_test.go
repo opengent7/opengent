@@ -18,6 +18,7 @@ import (
 )
 
 func TestModelContinuationBindingsMigration(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261025040000), int64(20261025050000)
 	ctx := context.Background()
 	s, _, migrator := startMigratedPostgresAt(t, previousVersion)

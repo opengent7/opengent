@@ -15,6 +15,7 @@ import (
 )
 
 func TestLifecycleAndEnvironmentEventsMigrationDownUp(t *testing.T) {
+	t.Parallel()
 	const previousVersion, version = int64(20261201120000), int64(20261202120000)
 	ctx := context.Background()
 	dbURL := startEmptyPostgres(t)

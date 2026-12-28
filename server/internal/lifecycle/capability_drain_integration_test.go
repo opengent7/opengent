@@ -40,6 +40,7 @@ import (
 )
 
 func TestCheckRestartOperationPersistedRequiresInstanceRowLock(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 	c := NewController(Options{Logger: logger, Store: db})
@@ -451,6 +452,7 @@ func (c testDirectOGInitClient) Do(ctx context.Context, req oginit.Request) (*og
 }
 
 func TestCapabilityDrainHolderCompetitionAndPreStopDefer(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 

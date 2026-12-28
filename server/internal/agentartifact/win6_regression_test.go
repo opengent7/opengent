@@ -75,12 +75,15 @@ func TestNPMBuildDiamondDeduplicatesPackumentsAndIsDeterministic(t *testing.T) {
 
 func TestNPMBuildPartialFailureCancelsSiblingsAndReportsRootCause(t *testing.T) {
 	t.Run("metadata failure cancels slow sibling resolves", func(t *testing.T) {
+		slowStarted := make(chan struct{})
+		var slowOnce sync.Once
 		canceledSlow := make(chan struct{}, 4)
 		r := &fakeRegistry{versions: map[string]map[string]map[string]any{}, tarballs: map[string][]byte{}, corrupt: map[string]bool{}}
 		r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			p := req.URL.EscapedPath()
 			switch {
 			case strings.HasPrefix(p, "/slow-dep"):
+				slowOnce.Do(func() { close(slowStarted) })
 				timer := time.NewTimer(5 * time.Second)
 				defer timer.Stop()
 				select {
@@ -90,7 +93,11 @@ func TestNPMBuildPartialFailureCancelsSiblingsAndReportsRootCause(t *testing.T) 
 				case <-timer.C:
 				}
 			case strings.HasPrefix(p, "/broken-dep"):
-				time.Sleep(15 * time.Millisecond)
+				select {
+				case <-slowStarted:
+				case <-req.Context().Done():
+					return
+				}
 				http.Error(w, "registry boom", http.StatusInternalServerError)
 				return
 			}
@@ -116,7 +123,7 @@ func TestNPMBuildPartialFailureCancelsSiblingsAndReportsRootCause(t *testing.T) 
 		if err == nil || !strings.Contains(err.Error(), "HTTP 500") {
 			t.Fatalf("expected HTTP 500 root cause, got %v", err)
 		}
-		if elapsed > time.Second {
+		if elapsed > 2*time.Second {
 			t.Fatalf("slow sibling resolve was not canceled promptly: elapsed=%v", elapsed)
 		}
 		select {
@@ -127,11 +134,15 @@ func TestNPMBuildPartialFailureCancelsSiblingsAndReportsRootCause(t *testing.T) 
 	})
 
 	t.Run("tarball integrity failure cancels slow sibling downloads", func(t *testing.T) {
+		slowStarted := make(chan struct{})
+		var slowOnce sync.Once
 		canceledSlow := make(chan struct{}, 4)
 		r := &fakeRegistry{versions: map[string]map[string]map[string]any{}, tarballs: map[string][]byte{}, corrupt: map[string]bool{}}
 		r.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			p := req.URL.EscapedPath()
-			if strings.Contains(p, "/-/tarball/slow-pkg") {
+			switch {
+			case strings.Contains(p, "/-/tarball/slow-pkg"):
+				slowOnce.Do(func() { close(slowStarted) })
 				timer := time.NewTimer(5 * time.Second)
 				defer timer.Stop()
 				select {
@@ -139,6 +150,12 @@ func TestNPMBuildPartialFailureCancelsSiblingsAndReportsRootCause(t *testing.T) 
 					canceledSlow <- struct{}{}
 					return
 				case <-timer.C:
+				}
+			case strings.Contains(p, "/-/tarball/bad-pkg"):
+				select {
+				case <-slowStarted:
+				case <-req.Context().Done():
+					return
 				}
 			}
 			r.serve(w, req)
@@ -165,7 +182,7 @@ func TestNPMBuildPartialFailureCancelsSiblingsAndReportsRootCause(t *testing.T) 
 		if err == nil || !strings.Contains(err.Error(), "integrity mismatch") {
 			t.Fatalf("expected integrity mismatch error, got %v", err)
 		}
-		if elapsed > time.Second {
+		if elapsed > 2*time.Second {
 			t.Fatalf("slow sibling tarball download was not canceled promptly: elapsed=%v", elapsed)
 		}
 		select {

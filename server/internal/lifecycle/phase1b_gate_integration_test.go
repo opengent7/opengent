@@ -20,6 +20,7 @@ import (
 )
 
 func TestPhase1BControllerPickSandboxAndFallbackGatePG(t *testing.T) {
+	t.Parallel()
 	ctx := context.Background()
 	db, logger := startQueueDB(t)
 

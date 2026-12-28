@@ -95,6 +95,9 @@ func (f *archiveFixture) seedPublishArchive(t *testing.T, shortRev, pubVer strin
 }
 
 func TestT3ArchiveWriterCancellationAndAtomicSwap(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("shell-script subprocess contract test runs in non-race go test")
+	}
 	repoRoot, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)

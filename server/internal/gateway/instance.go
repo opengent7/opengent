@@ -1037,6 +1037,10 @@ func (p *instanceProxy) modifyResponse(resp *http.Response) error {
 	stripGatewayCookie(resp.Header)
 	if resp.Request != nil {
 		ctx := resp.Request.Context()
+		var revoked *streamRevokedError
+		if errors.As(context.Cause(ctx), &revoked) {
+			return revoked
+		}
 		if route, ok := ctx.Value(routeKey{}).(Route); ok && route.RefreshCookie && resp.StatusCode < http.StatusBadRequest {
 			if err := recheckRoute(ctx, p.o.Authorizer, p.o.Streams, route); err != nil {
 				return err

@@ -4,8 +4,11 @@ package pubsub
 
 import (
 	"context"
+	"flag"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"strconv"
 	"testing"
 	"time"
@@ -15,13 +18,26 @@ import (
 	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
+var sharedPGPool = storetest.NewPostgresPool(nil)
+
+func TestMain(m *testing.M) {
+	flag.Parse()
+	if f := flag.Lookup("test.list"); f != nil && f.Value.String() != "" {
+		os.Exit(m.Run())
+	}
+	code := m.Run()
+	if err := sharedPGPool.Close(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "storetest: close shared postgres pool: %v\n", err)
+		if code == 0 {
+			code = 1
+		}
+	}
+	os.Exit(code)
+}
+
 func startBus(t *testing.T) (*Postgres, *pgxpool.Pool) {
 	t.Helper()
-	url, terminate, err := storetest.StartPostgres(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(terminate)
+	url := sharedPGPool.FreshEmptyDB(t)
 	pool, err := pgxpool.New(t.Context(), url)
 	if err != nil {
 		t.Fatal(err)
@@ -52,6 +68,7 @@ func receive(t *testing.T, ch <-chan []byte, want string) {
 }
 
 func TestSubscribeReturnsAfterListenIsActive(t *testing.T) {
+	t.Parallel()
 	bus, pool := startBus(t)
 	for i := range 20 {
 		channel := "first_" + strconv.Itoa(i)
@@ -65,13 +82,14 @@ func TestSubscribeReturnsAfterListenIsActive(t *testing.T) {
 }
 
 func TestSubscribeDuringListenerOutageWaitsForListen(t *testing.T) {
+	t.Parallel()
 	bus, pool := startBus(t)
 	old, err := bus.Subscribe(t.Context(), "events")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(),
-		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE query LIKE 'LISTEN%' AND pid <> pg_backend_pid()"); err != nil {
+		"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN%' AND pid <> pg_backend_pid()"); err != nil {
 		t.Fatal(err)
 	}
 	select {

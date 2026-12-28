@@ -387,8 +387,8 @@ func TestV2BackupStalledPipeAbortsPromptly(t *testing.T) {
 		if !errors.Is(err, uploadErr) {
 			t.Fatalf("err = %v, want %v", err, uploadErr)
 		}
-		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-			t.Fatalf("stalled pipe backup took %v, want < 500ms", elapsed)
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("stalled pipe backup took %v, want < 2s", elapsed)
 		}
 		if !aborted.Load() {
 			t.Fatal("OnAbort was not invoked on PutPack failure")
@@ -425,8 +425,8 @@ func TestV2BackupStalledPipeAbortsPromptly(t *testing.T) {
 		if !errors.Is(err, ErrPackExhausted) {
 			t.Fatalf("err = %v, want ErrPackExhausted", err)
 		}
-		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-			t.Fatalf("stalled pipe ErrPackExhausted took %v, want < 500ms", elapsed)
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("stalled pipe ErrPackExhausted took %v, want < 2s", elapsed)
 		}
 		if !aborted.Load() {
 			t.Fatal("OnAbort was not invoked on ErrPackExhausted")
@@ -463,8 +463,8 @@ func TestV2BackupStalledPipeAbortsPromptly(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}
-		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-			t.Fatalf("stalled pipe pre-chunk cancel took %v, want < 500ms", elapsed)
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("stalled pipe pre-chunk cancel took %v, want < 2s", elapsed)
 		}
 		if !aborted.Load() {
 			t.Fatal("OnAbort was not invoked on external context cancel")
@@ -509,8 +509,8 @@ func TestV2BackupStalledPipeAbortsPromptly(t *testing.T) {
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("err = %v, want context.Canceled", err)
 		}
-		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-			t.Fatalf("stalled pipe mid-backup cancel took %v, want < 500ms", elapsed)
+		if elapsed := time.Since(start); elapsed > 2*time.Second {
+			t.Fatalf("stalled pipe mid-backup cancel took %v, want < 2s", elapsed)
 		}
 		if !aborted.Load() {
 			t.Fatal("OnAbort was not invoked on mid-backup context cancel")

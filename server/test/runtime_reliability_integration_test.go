@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"testing"
 	"time"
@@ -248,35 +247,7 @@ func TestManagedOnlyCapabilityPolicyAndQueueAreAtomic(t *testing.T) {
 
 func useIsolatedTestDatabase(t *testing.T) {
 	t.Helper()
-	ctx := context.Background()
-	admin, err := pgx.Connect(ctx, dbURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = admin.Close(ctx) })
-	u, err := url.Parse(dbURL)
-	if err != nil {
-		t.Fatal("invalid test database URL")
-	}
-	name := "isolated_" + ids.New(ids.Operation)
-	identifier := pgx.Identifier{name}.Sanitize()
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+identifier); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := admin.Exec(ctx, "DROP DATABASE "+identifier); err != nil {
-			t.Error(err)
-		}
-	})
-	u.Path = "/" + name
-	if err := store.Migrate(ctx, u.String(), discard); err != nil {
-		t.Fatal(err)
-	}
-	isolated, err := store.Open(ctx, u.String(), 10, "opengent_app")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(isolated.Close)
+	isolated := openIsolatedTestStore(t)
 	shared, passwordFile := db, initialPasswordFile
 	dir := t.TempDir()
 	t.Cleanup(func() {

@@ -1162,6 +1162,7 @@ func buildLifecycle(cfg *config.Server, db *store.Store, ca *pki.CA, rec *audit.
 		TunnelBootstrap: tunnelBootstrap, Metrics: startupMetrics,
 		EnsureTimeout: cfg.Lifecycle.EnsureTimeout, ReadyTimeout: cfg.Lifecycle.ReadyTimeout, StopGrace: cfg.Lifecycle.StopGrace,
 		ScheduleTimeout: cfg.Lifecycle.ScheduleTimeout, IdleCheckInterval: cfg.Lifecycle.IdleCheckInterval,
+		PollInterval: cfg.Lifecycle.PollInterval, FetchPollInterval: cfg.Lifecycle.FetchPollInterval,
 	}
 	if ca != nil {
 		dynCert, err := pki.NewDynamicPlatformClientCert(ca, "control-plane", 90*24*time.Hour)

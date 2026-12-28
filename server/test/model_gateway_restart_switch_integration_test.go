@@ -73,8 +73,23 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 		}
 		return n
 	}
+	waitCapabilitySyncSettled := func() {
+		t.Helper()
+		eventually(t, "capability sync settled", func() bool {
+			var pending int
+			if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+				return tx.QueryRow(ctx, `SELECT count(*) FROM river_job WHERE kind = 'capability_sync'
+AND state IN ('available', 'running', 'scheduled', 'retryable')
+AND (args->>'tenant_id' = $1 OR args->>'instance_id' = $2 OR COALESCE(args->>'tenant_id', '') = '')`, w.tenantA, id).Scan(&pending)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return pending == 0
+		})
+	}
 	pushAfter := func(mode string) runtimeagent.ModelsRequest {
 		t.Helper()
+		waitCapabilitySyncSettled()
 		before := len(f.rt.modelPushes())
 		expect(t, setPolicy(w.adminA, w.slugA, map[string]any{"model_gateway_restart_changes": mode}), http.StatusOK, "")
 		var pushes []runtimeagent.ModelsRequest
@@ -82,13 +97,14 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 			pushes = f.rt.modelPushes()
 			return len(pushes) > before
 		})
+		waitCapabilitySyncSettled()
+		pushes = f.rt.modelPushes()
 		return pushes[len(pushes)-1]
 	}
 
 	if push := pushAfter("on_next_start"); push.ApplyRemovals {
 		t.Fatalf("the default must not apply removals: %+v", push)
 	}
-	time.Sleep(500 * time.Millisecond)
 	if marker() || warnings() != 0 {
 		t.Fatalf("on_next_start must not mark or warn: marked=%v warnings=%d", marker(), warnings())
 	}
@@ -101,7 +117,6 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 		t.Fatal("the switch change must be audited")
 	}
 	pushAfter("warn")
-	time.Sleep(500 * time.Millisecond)
 	if n := warnings(); n != 1 {
 		t.Fatalf("the warning must be sent once until the next start: %d", n)
 	}
@@ -117,20 +132,17 @@ AND data->>'code' = 'model_restart_required'`, id).Scan(&n)
 	}
 	setActive(time.Minute)
 	pushAfter("idle_restart")
-	time.Sleep(500 * time.Millisecond)
 	if n := auditCount(t, "restartInstanceForModelChange", id, "success"); n != 0 {
 		t.Fatalf("a busy instance must not be restarted: %d", n)
 	}
 	setActive(time.Hour)
 	f.rt.activity.Store(&runtimeagent.Activity{Known: true, ActiveRuns: 1})
 	pushAfter("idle_restart")
-	time.Sleep(500 * time.Millisecond)
 	if n := auditCount(t, "restartInstanceForModelChange", id, "success"); n != 0 {
 		t.Fatalf("an instance with an active turn must not be restarted: %d", n)
 	}
 	f.rt.activity.Store(&runtimeagent.Activity{Known: false})
 	pushAfter("idle_restart")
-	time.Sleep(500 * time.Millisecond)
 	if n := auditCount(t, "restartInstanceForModelChange", id, "success"); n != 0 {
 		t.Fatalf("an instance with unknown activity must not be restarted: %d", n)
 	}
@@ -160,7 +172,6 @@ AND data->>'code' = 'model_restart_required' ORDER BY seq DESC LIMIT 1`, id).Sca
 		t.Fatalf("the warning must carry the reason: %q", reason)
 	}
 	pushAfter("idle_restart")
-	time.Sleep(500 * time.Millisecond)
 	if n := auditCount(t, "restartInstanceForModelChange", id, "success"); n != 1 || warnings() != warned+1 {
 		t.Fatalf("no second restart or warning within the interval: restarts=%d warnings=%d", n, warnings())
 	}
@@ -359,7 +370,17 @@ func TestDirectFallbackModelProviderRestartDetection(t *testing.T) {
 	expect(t, c.do(http.MethodPatch, "/model-providers/"+provID, map[string]any{
 		"name": "Direct Fallback OpenAI Renamed",
 	}, bearer(w.adminA), h), http.StatusOK, "")
-	time.Sleep(500 * time.Millisecond)
+	eventually(t, "direct-fallback capability sync settled", func() bool {
+		var pending int
+		if err := db.WithScopeTx(context.Background(), store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(context.Background(), `SELECT count(*) FROM river_job WHERE kind = 'capability_sync'
+AND state IN ('available', 'running', 'scheduled', 'retryable')
+AND (args->>'tenant_id' = $1 OR args->>'instance_id' = $2 OR COALESCE(args->>'tenant_id', '') = '')`, w.tenantA, id).Scan(&pending)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return pending == 0
+	})
 	if got := getInst()["model_restart_required_at"]; got != nil {
 		t.Fatalf("secret metadata edit + name-only provider PATCH must NOT mark restart, got %v", got)
 	}

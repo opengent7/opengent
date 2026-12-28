@@ -16,6 +16,7 @@ import (
 )
 
 func TestRLSLLMAttempts(t *testing.T) {
+	t.Parallel()
 	s, _ := startPostgres(t)
 	ctx := context.Background()
 	tenantA, tenantB, user := seed(t, s)

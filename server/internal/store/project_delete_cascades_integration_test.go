@@ -19,6 +19,7 @@ import (
 )
 
 func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
+	t.Parallel()
 	const previousVersion, cascadeVersion = int64(20261211120000), int64(20261212120000)
 	ctx := context.Background()
 	app, _, migrator := startMigratedPostgresAt(t, previousVersion)
@@ -276,6 +277,7 @@ func TestProjectDeleteCascadesMigrationAndInvariants(t *testing.T) {
 }
 
 func TestProjectDeleteCascadesMigrateUnderNoBypassRLSOwner(t *testing.T) {
+	t.Parallel()
 	const previousVersion = int64(20261211120000)
 	ctx := context.Background()
 	adminDB, ownerURL := migrateAsAdminThenHandOverToNoBypassOwner(t, previousVersion)

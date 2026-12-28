@@ -101,6 +101,7 @@ func seedDataDispatch(t *testing.T, db *store.Store, dataClass string) func() (s
 }
 
 func TestNodeDataDispatchCAS(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, logger := startQueueDB(t)
 	load := seedNodeDataDispatch(t, db)
@@ -214,6 +215,7 @@ func TestNodeDataDispatchCAS(t *testing.T) {
 }
 
 func TestNodeEnsureChecksPolicyBeforeBootstrap(t *testing.T) {
+	t.Parallel()
 	ctx := t.Context()
 	db, logger := startQueueDB(t)
 	load := seedNodeDataDispatch(t, db)
@@ -238,12 +240,14 @@ func TestNodeEnsureChecksPolicyBeforeBootstrap(t *testing.T) {
 }
 
 func TestNodeRecoveryDataGeneration(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ kind, phase, state string }{
 		{OpRebuild, phaseAwaitRebuildDelete, "rebuilding"},
 		{OpRebuild, phaseAwaitRebuildKeepDelete, "rebuilding"},
 		{OpReclaim, phaseAwaitReclaimDelete, "reclaiming"},
 	} {
 		t.Run(tc.phase, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			db, logger := startQueueDB(t)
 			load := seedNodeDataDispatch(t, db)
@@ -310,6 +314,7 @@ func TestNodeRecoveryDataGeneration(t *testing.T) {
 }
 
 func TestModeBDeleteVerificationUsesNormalRetryFence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name          string
 		modeB, absent bool
@@ -322,6 +327,7 @@ func TestModeBDeleteVerificationUsesNormalRetryFence(t *testing.T) {
 		{name: "mode B resource absent", modeB: true, absent: true, wantRetry: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			db, logger := startQueueDB(t)
 			load := seedNodeDataDispatch(t, db)
@@ -363,6 +369,7 @@ func TestModeBDeleteVerificationUsesNormalRetryFence(t *testing.T) {
 }
 
 func TestCustomImageDispatchEvidence(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                                 string
 		nodes, verifying, block, runtimeOnly bool
@@ -377,6 +384,7 @@ func TestCustomImageDispatchEvidence(t *testing.T) {
 		{"stale-runtime", false, true, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			ctx := t.Context()
 			db, logger := startQueueDB(t)
 			dataClass := "durable"
