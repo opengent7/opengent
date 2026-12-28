@@ -92,16 +92,25 @@ type secretAccess struct {
 	roles       map[string]string
 }
 
-func (s *SecretService) access(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (secretAccess, error) {
-	a := secretAccess{tenantID: tenantID, p: p, tenantAdmin: authz.CanTenant(p, authz.SecretManage) == nil, roles: map[string]string{}}
-	rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: p.UserID})
-	if err != nil {
-		return a, err
+func newSecretAccess(tenantID string, p authz.Principal, rows []sqlc.ListProjectRolesOfUserRow) secretAccess {
+	a := secretAccess{
+		tenantID:    tenantID,
+		p:           p,
+		tenantAdmin: authz.CanTenant(p, authz.SecretManage) == nil,
+		roles:       make(map[string]string, len(rows)),
 	}
 	for _, r := range rows {
 		a.roles[r.ProjectID] = r.Role
 	}
-	return a, nil
+	return a
+}
+
+func (s *SecretService) access(ctx context.Context, q *sqlc.Queries, tenantID string, p authz.Principal) (secretAccess, error) {
+	rows, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: tenantID, UserID: p.UserID})
+	if err != nil {
+		return newSecretAccess(tenantID, p, nil), err
+	}
+	return newSecretAccess(tenantID, p, rows), nil
 }
 
 func (a secretAccess) visible(s sqlc.Secret) bool {
@@ -150,21 +159,6 @@ func (a secretAccess) canWrite(scope, projectID, ownerID string) error {
 	return invalidArgument("scope", errors.New("must be tenant, project or user"))
 }
 
-func (s *SecretService) withAccessReadOnly(ctx context.Context, fn func(q *sqlc.Queries, a secretAccess) error) error {
-	sc, p, err := tenantAuth(ctx, authz.TenantRead)
-	if err != nil {
-		return err
-	}
-	sc.ReadOnly = true
-	return s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		a, err := s.access(ctx, q, sc.TenantID, p)
-		if err != nil {
-			return err
-		}
-		return fn(q, a)
-	})
-}
-
 func (s *SecretService) withAccess(ctx context.Context, fn func(q *sqlc.Queries, a secretAccess) error) error {
 	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
@@ -210,36 +204,80 @@ func (s *SecretService) List(ctx context.Context, scope, projectID string) ([]Se
 	if scope != "" && scope != domain.SecretScopeTenant && scope != domain.SecretScopeProject && scope != domain.SecretScopeUser {
 		return nil, invalidArgument("scope", errors.New("must be tenant, project or user"))
 	}
-	var out []SecretView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
-		if projectID != "" {
-			if err := projectVisible(ctx, q, a.tenantID, projectID, a.p); err != nil {
-				return err
-			}
-		}
-		rows, err := q.ListTenantSecrets(ctx, sqlc.ListTenantSecretsParams{TenantID: a.tenantID, UserID: a.p.UserID})
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
+	if err != nil {
+		return nil, fmt.Errorf("list secrets: %w", err)
+	}
+	sc.ReadOnly = true
+
+	var (
+		roleRows []sqlc.ListProjectRolesOfUserRow
+		rows     []sqlc.Secret
+	)
+	stage1 := make([]func(q *sqlc.Queries) error, 0, 4)
+	stage1 = append(stage1, func(q *sqlc.Queries) error {
+		r, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
 		if err != nil {
 			return err
 		}
-		var gwSecrets map[string]bool
-		if !a.tenantAdmin && len(rows) > 0 {
-			if gwSecrets, err = gatewayMcpSecretSet(ctx, q, a.tenantID); err != nil {
-				return err
-			}
-		}
-		for _, r := range rows {
-			if !a.visibleWithGateway(r, gwSecrets) || (scope != "" && r.Scope != scope) {
-				continue
-			}
-			if projectID != "" && !availableInProject(r, projectID) {
-				continue
-			}
-			out = append(out, newSecretView(r))
-		}
+		roleRows = r
 		return nil
 	})
-	if err != nil {
+	if projectID != "" {
+		stage1 = append(stage1,
+			func(q *sqlc.Queries) error {
+				if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: sc.TenantID, ID: projectID}); err != nil {
+					return notFoundOr(err, "project")
+				}
+				return nil
+			},
+			func(q *sqlc.Queries) error {
+				role, err := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
+					TenantID: sc.TenantID, ProjectID: projectID, UserID: p.UserID,
+				})
+				if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+					return err
+				}
+				return authz.CanProject(p, role, authz.ProjectRead)
+			},
+		)
+	}
+	stage1 = append(stage1, func(q *sqlc.Queries) error {
+		r, err := q.ListTenantSecrets(ctx, sqlc.ListTenantSecretsParams{TenantID: sc.TenantID, UserID: p.UserID})
+		if err != nil {
+			return err
+		}
+		rows = r
+		return nil
+	})
+	if err := withScopeReadBatch(ctx, s.store, sc, stage1...); err != nil {
 		return nil, fmt.Errorf("list secrets: %w", err)
+	}
+
+	a := newSecretAccess(sc.TenantID, p, roleRows)
+	var gwSecrets map[string]bool
+	if !a.tenantAdmin && len(rows) > 0 {
+		if err := withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+			gw, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
+			if err != nil {
+				return err
+			}
+			gwSecrets = gw
+			return nil
+		}); err != nil {
+			return nil, fmt.Errorf("list secrets: %w", err)
+		}
+	}
+
+	var out []SecretView
+	for _, r := range rows {
+		if !a.visibleWithGateway(r, gwSecrets) || (scope != "" && r.Scope != scope) {
+			continue
+		}
+		if projectID != "" && !availableInProject(r, projectID) {
+			continue
+		}
+		out = append(out, newSecretView(r))
 	}
 	return out, nil
 }
@@ -283,19 +321,58 @@ func loadVisibleSecret(ctx context.Context, q *sqlc.Queries, a secretAccess, id 
 }
 
 func (s *SecretService) Get(ctx context.Context, id string) (SecretView, error) {
-	var out SecretView
-	err := s.withAccess(ctx, func(q *sqlc.Queries, a secretAccess) error {
-		r, err := loadVisibleSecret(ctx, q, a, id, false)
-		if err != nil {
-			return err
-		}
-		out = newSecretView(r)
-		return nil
-	})
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return SecretView{}, fmt.Errorf("get secret: %w", err)
 	}
-	return out, nil
+	sc.ReadOnly = true
+
+	var (
+		roleRows []sqlc.ListProjectRolesOfUserRow
+		row      sqlc.Secret
+	)
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			r, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
+			if err != nil {
+				return err
+			}
+			roleRows = r
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.GetSecret(ctx, sqlc.GetSecretParams{TenantID: sc.TenantID, ID: id})
+			if err != nil {
+				return notFoundOr(err, "secret")
+			}
+			row = r
+			return nil
+		},
+	); err != nil {
+		return SecretView{}, fmt.Errorf("get secret: %w", err)
+	}
+
+	a := newSecretAccess(sc.TenantID, p, roleRows)
+	if !a.visible(row) {
+		return SecretView{}, fmt.Errorf("get secret: %w", errs.NotFound("secret"))
+	}
+	if !a.tenantAdmin {
+		var gwSecrets map[string]bool
+		if err := withScopeReadBatch(ctx, s.store, sc, func(q *sqlc.Queries) error {
+			gw, err := gatewayMcpSecretSet(ctx, q, a.tenantID)
+			if err != nil {
+				return err
+			}
+			gwSecrets = gw
+			return nil
+		}); err != nil {
+			return SecretView{}, fmt.Errorf("get secret: %w", err)
+		}
+		if !a.visibleWithGateway(row, gwSecrets) {
+			return SecretView{}, fmt.Errorf("get secret: %w", errs.NotFound("secret"))
+		}
+	}
+	return newSecretView(row), nil
 }
 
 func validValue(v string) error {
@@ -322,15 +399,22 @@ func checkAllowedProjects(ctx context.Context, q *sqlc.Queries, tenantID string,
 	if len(out) > 200 {
 		return nil, invalidArgument("allowed_project_ids", errors.New("at most 200 projects"))
 	}
+	if len(out) == 0 {
+		return []string{}, nil
+	}
+	n, err := q.CountProjectsByIDs(ctx, sqlc.CountProjectsByIDsParams{TenantID: tenantID, Ids: out})
+	if err != nil {
+		return nil, err
+	}
+	if n == int64(len(out)) {
+		return out, nil
+	}
 	for _, id := range out {
 		if _, err := q.GetProject(ctx, sqlc.GetProjectParams{TenantID: tenantID, ID: id}); errors.Is(err, pgx.ErrNoRows) {
 			return nil, invalidArgument("allowed_project_ids", fmt.Errorf("project %s does not exist", id))
 		} else if err != nil {
 			return nil, err
 		}
-	}
-	if out == nil {
-		out = []string{}
 	}
 	return out, nil
 }
@@ -670,6 +754,21 @@ type SecretBinding struct {
 	Usable bool
 }
 
+func checkOwnerOfInstance(p authz.Principal, inst sqlc.AgentInstance, role string) error {
+	owner := inst.OwnerID == p.UserID
+	if _, err := authz.CanInstance(p, role, owner); err != nil {
+		return err
+	}
+	if !owner {
+		return errs.New(errs.CodePermissionDenied, "only the owner can manage the secrets of an instance").
+			WithDetails(map[string]any{"action": "instance.manage_secrets"})
+	}
+	if role == "" {
+		return errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
+	}
+	return nil
+}
+
 func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, p authz.Principal) (sqlc.AgentInstance, error) {
 	inst, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: tenantID, ID: instanceID})
 	if err != nil {
@@ -679,16 +778,8 @@ func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID 
 	if err != nil {
 		return inst, err
 	}
-	owner := inst.OwnerID == p.UserID
-	if _, err := authz.CanInstance(p, role, owner); err != nil {
+	if err := checkOwnerOfInstance(p, inst, role); err != nil {
 		return inst, err
-	}
-	if !owner {
-		return inst, errs.New(errs.CodePermissionDenied, "only the owner can manage the secrets of an instance").
-			WithDetails(map[string]any{"action": "instance.manage_secrets"})
-	}
-	if role == "" {
-		return inst, errs.New(errs.CodePermissionDenied, "access to this instance has been revoked")
 	}
 	return inst, nil
 }
@@ -704,17 +795,85 @@ func usableForWithGateway(inst sqlc.AgentInstance, s sqlc.Secret, gwSecrets map[
 }
 
 func (s *SecretService) ListBindings(ctx context.Context, instanceID string) ([]SecretBinding, error) {
-	var out []SecretBinding
-	err := s.withAccessReadOnly(ctx, func(q *sqlc.Queries, a secretAccess) error {
-		inst, err := ownerOfInstance(ctx, q, a.tenantID, instanceID, a.p)
-		if err != nil {
-			return err
-		}
-		out, err = instanceBindings(ctx, q, inst)
-		return err
-	})
+	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
 		return nil, fmt.Errorf("list secret bindings: %w", err)
+	}
+	sc.ReadOnly = true
+
+	var inst sqlc.AgentInstance
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			_, err := q.ListProjectRolesOfUser(ctx, sqlc.ListProjectRolesOfUserParams{TenantID: sc.TenantID, UserID: p.UserID})
+			return err
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: sc.TenantID, ID: instanceID})
+			if err != nil {
+				return notFoundOr(err, "instance")
+			}
+			inst = r
+			return nil
+		},
+	); err != nil {
+		return nil, fmt.Errorf("list secret bindings: %w", err)
+	}
+
+	var rows []sqlc.Secret
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			role, err := projectRole(ctx, q, sc.TenantID, inst.ProjectID, p.UserID)
+			if err != nil {
+				return err
+			}
+			return checkOwnerOfInstance(p, inst, role)
+		},
+		func(q *sqlc.Queries) error {
+			r, err := q.ListInstanceSecretBindings(ctx, sqlc.ListInstanceSecretBindingsParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+			if err != nil {
+				return err
+			}
+			rows = r
+			return nil
+		},
+	); err != nil {
+		return nil, fmt.Errorf("list secret bindings: %w", err)
+	}
+	if len(rows) == 0 {
+		return []SecretBinding{}, nil
+	}
+
+	var (
+		gwSecrets            map[string]bool
+		ownerIsProjectMember bool
+	)
+	if err := withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			gw, err := gatewayMcpSecretSet(ctx, q, inst.TenantID)
+			if err != nil {
+				return err
+			}
+			gwSecrets = gw
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			role, err := projectRole(ctx, q, inst.TenantID, inst.ProjectID, inst.OwnerID)
+			if err != nil {
+				return err
+			}
+			ownerIsProjectMember = role != ""
+			return nil
+		},
+	); err != nil {
+		return nil, fmt.Errorf("list secret bindings: %w", err)
+	}
+
+	out := make([]SecretBinding, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, SecretBinding{
+			Secret: newSecretView(r),
+			Usable: usableForWithGateway(inst, r, gwSecrets, ownerIsProjectMember),
+		})
 	}
 	return out, nil
 }
