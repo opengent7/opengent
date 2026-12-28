@@ -389,6 +389,24 @@ func mergeTurns(msgs []Message) []Message {
 	return out
 }
 
+func extractImageURL(raw json.RawMessage) string {
+	raw = bytes.TrimSpace(raw)
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var obj struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return obj.URL
+	}
+	return ""
+}
+
 func responsesParts(raw json.RawMessage) []Part {
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
@@ -398,12 +416,12 @@ func responsesParts(raw json.RawMessage) []Part {
 		return []Part{{Kind: Text, Text: s}}
 	}
 	var items []struct {
-		Type     string `json:"type"`
-		Text     string `json:"text"`
-		ImageURL string `json:"image_url"`
-		FileData string `json:"file_data"`
-		FileID   string `json:"file_id"`
-		Filename string `json:"filename"`
+		Type     string          `json:"type"`
+		Text     string          `json:"text"`
+		ImageURL json.RawMessage `json:"image_url"`
+		FileData string          `json:"file_data"`
+		FileID   string          `json:"file_id"`
+		Filename string          `json:"filename"`
 		File     struct {
 			FileData string `json:"file_data"`
 			FileID   string `json:"file_id"`
@@ -417,8 +435,8 @@ func responsesParts(raw json.RawMessage) []Part {
 		case "input_text", "output_text", "text":
 			out = append(out, Part{Kind: Text, Text: it.Text})
 		case "input_image":
-			if it.ImageURL != "" {
-				out = append(out, imagePart(it.ImageURL))
+			if u := extractImageURL(it.ImageURL); u != "" {
+				out = append(out, imagePart(u))
 			}
 		case "input_file":
 			data, id, name := it.FileData, it.FileID, it.Filename
@@ -578,9 +596,12 @@ type rUsage struct {
 
 func (u rUsage) usage() Usage {
 	d := u.InputTokensDetails
+	in := clampTokenCount(u.InputTokens)
+	cr := clampTokenCount(d.CachedTokens)
+	cw := clampTokenCount(d.CacheWriteTokens)
 	return Usage{
-		Input: max(u.InputTokens-d.CachedTokens-d.CacheWriteTokens, 0), Output: u.OutputTokens,
-		CacheRead: d.CachedTokens, CacheWrite: d.CacheWriteTokens, Reasoning: u.OutputTokensDetails.ReasoningTokens,
+		Input: satSubToken(in, satAddToken(cr, cw)), Output: clampTokenCount(u.OutputTokens),
+		CacheRead: cr, CacheWrite: cw, Reasoning: clampTokenCount(u.OutputTokensDetails.ReasoningTokens),
 	}
 }
 
@@ -594,28 +615,199 @@ func (u Usage) responses() map[string]any {
 }
 
 type responsesDecoder struct {
-	started     bool
-	called      bool
-	calling     bool
-	args        strings.Builder
-	full        string
-	waiting     []*rCall
-	lastAdded   *rCall
-	giving      *rCall
-	active      *rCall
-	releasedIDs map[string]struct{}
-	releasedIdx map[int]struct{}
+	started           bool
+	called            bool
+	calling           bool
+	streamedAnonThink bool
+	streamedAnonText  bool
+	emittedItemIDs    map[string]struct{}
+	emittedCallIDs    map[string]struct{}
+	emittedIndices    map[int]struct{}
+	activeCallID      string
+	args              strings.Builder
+	full              string
+	deferred          []Event
+	deferredBytes     int
+	waiting           []*rCall
+	lastAdded         *rCall
+	giving            *rCall
+	active            *rCall
+	releasedIDs       map[string]struct{}
+	releasedIdx       map[int]struct{}
+}
+
+func (d *responsesDecoder) markEmitted(itemID string, index *int) {
+	if itemID != "" {
+		if d.emittedItemIDs == nil {
+			d.emittedItemIDs = make(map[string]struct{})
+		}
+		d.emittedItemIDs[itemID] = struct{}{}
+	}
+	if index != nil {
+		if d.emittedIndices == nil {
+			d.emittedIndices = make(map[int]struct{})
+		}
+		d.emittedIndices[*index] = struct{}{}
+	}
+}
+
+func (d *responsesDecoder) markCallID(callID string) {
+	if callID == "" {
+		return
+	}
+	if d.emittedCallIDs == nil {
+		d.emittedCallIDs = make(map[string]struct{})
+	}
+	d.emittedCallIDs[callID] = struct{}{}
+}
+
+func (d *responsesDecoder) alreadyEmittedItem(idx int, it rItem) bool {
+	if it.ID != "" {
+		if _, ok := d.emittedItemIDs[it.ID]; ok {
+			return true
+		}
+		if _, ok := d.releasedIDs[it.ID]; ok {
+			return true
+		}
+	}
+	if _, ok := d.emittedIndices[idx]; ok {
+		return true
+	}
+	if _, ok := d.releasedIdx[idx]; ok {
+		return true
+	}
+	return false
+}
+
+func finalFunctionCallArgs(output []rItem, itemID, callID string, hasIndex bool, index int) string {
+	for idx, it := range output {
+		if it.Type != "function_call" || len(it.Arguments) == 0 {
+			continue
+		}
+		if itemID != "" && it.ID != "" && it.ID == itemID {
+			return string(it.Arguments)
+		}
+		if callID != "" && it.CallID != "" && it.CallID == callID {
+			return string(it.Arguments)
+		}
+		if hasIndex && idx == index && (itemID == "" || it.ID == "" || it.ID == itemID) && (callID == "" || it.CallID == "" || it.CallID == callID) {
+			return string(it.Arguments)
+		}
+	}
+	return ""
+}
+
+func (d *responsesDecoder) supplementCallArgs(output []rItem) {
+	if len(output) == 0 {
+		return
+	}
+	if d.calling {
+		var itemID string
+		var hasIdx bool
+		var idx int
+		if d.active != nil {
+			itemID, hasIdx, idx = d.active.itemID, d.active.hasIndex, d.active.index
+		}
+		if finalArgs := finalFunctionCallArgs(output, itemID, d.activeCallID, hasIdx, idx); finalArgs != "" {
+			d.full = pickArgs(d.full, finalArgs)
+		}
+	}
+	for _, c := range d.waiting {
+		if finalArgs := finalFunctionCallArgs(output, c.itemID, c.callID, c.hasIndex, c.index); finalArgs != "" {
+			c.finalArgs = pickArgs(c.finalArgs, finalArgs)
+		}
+	}
+}
+
+func (d *responsesDecoder) emitListedOutput(output []rItem, allowCalls bool, emit func(Event)) {
+	skipAnonThink := d.streamedAnonThink
+	skipAnonText := d.streamedAnonText
+	for idx, it := range output {
+		if d.alreadyEmittedItem(idx, it) {
+			continue
+		}
+		switch it.Type {
+		case "reasoning":
+			if skipAnonThink {
+				skipAnonThink = false
+				continue
+			}
+			var think strings.Builder
+			for _, sm := range it.Summary {
+				if sm.Text != "" {
+					if think.Len() > 0 {
+						think.WriteString("\n\n")
+					}
+					think.WriteString(sm.Text)
+				}
+			}
+			if think.Len() == 0 && len(it.Content) > 0 {
+				var content []rText
+				if json.Unmarshal(it.Content, &content) == nil {
+					for _, cp := range content {
+						if cp.Text != "" {
+							if think.Len() > 0 {
+								think.WriteString("\n\n")
+							}
+							think.WriteString(cp.Text)
+						}
+					}
+				}
+			}
+			if think.Len() > 0 {
+				i := idx
+				d.markEmitted(it.ID, &i)
+				emit(Event{Kind: KThinkStart, ID: it.ID})
+				emit(Event{Kind: KThink, Text: think.String()})
+			}
+		case "message":
+			if skipAnonText {
+				skipAnonText = false
+				continue
+			}
+			emittedAny := false
+			for _, p := range responsesParts(it.Content) {
+				if p.Kind == Text && p.Text != "" {
+					emittedAny = true
+					emit(Event{Kind: KText, Text: p.Text})
+				}
+			}
+			if emittedAny {
+				i := idx
+				d.markEmitted(it.ID, &i)
+			}
+		case "function_call":
+			if !allowCalls || it.Status == "incomplete" || it.Name == "" {
+				continue
+			}
+			if it.CallID != "" {
+				if _, ok := d.emittedCallIDs[it.CallID]; ok {
+					continue
+				}
+			}
+			d.called = true
+			i := idx
+			d.markEmitted(it.ID, &i)
+			d.markCallID(it.CallID)
+			emit(Event{Kind: KToolStart, ID: it.CallID, Name: it.Name})
+			if args := string(it.Arguments); args != "" {
+				emit(Event{Kind: KToolArgs, Text: args})
+			}
+		}
+	}
 }
 
 type rCall struct {
-	itemID   string
-	index    int
-	hasIndex bool
-	lines    []string
-	argBuf   strings.Builder
-	done     bool
-	anonArgs bool
-	ended    bool
+	itemID    string
+	callID    string
+	index     int
+	hasIndex  bool
+	lines     []string
+	argBuf    strings.Builder
+	finalArgs string
+	done      bool
+	anonArgs  bool
+	ended     bool
 }
 
 func (c *rCall) argsReady() bool {
@@ -707,6 +899,9 @@ func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
 			return err
 		}
 	}
+	if d.calling && c.finalArgs != "" {
+		d.full = pickArgs(d.full, c.finalArgs)
+	}
 	return nil
 }
 
@@ -730,8 +925,44 @@ func (d *responsesDecoder) giveWaitingWhere(all, includeReady bool, emit func(Ev
 	return nil
 }
 
+const maxDeferredResponsesBytes = 256 << 10
+
+func (d *responsesDecoder) callIncomplete() bool {
+	if !d.calling || d.full != "" {
+		return false
+	}
+	s := strings.TrimSpace(d.args.String())
+	return s == "" || !json.Valid([]byte(s))
+}
+
+func (d *responsesDecoder) deferWhileCalling(ev Event, emit func(Event)) bool {
+	if !d.callIncomplete() {
+		return false
+	}
+	if d.deferredBytes+len(ev.Text) > maxDeferredResponsesBytes {
+		d.endCall(emit)
+		return false
+	}
+	d.deferred = append(d.deferred, ev)
+	d.deferredBytes += len(ev.Text)
+	return true
+}
+
+func (d *responsesDecoder) flushDeferred(emit func(Event)) {
+	if len(d.deferred) == 0 {
+		return
+	}
+	queued := d.deferred
+	d.deferred = nil
+	d.deferredBytes = 0
+	for _, ev := range queued {
+		emit(ev)
+	}
+}
+
 func (d *responsesDecoder) endCall(emit func(Event)) {
 	if !d.calling {
+		d.flushDeferred(emit)
 		return
 	}
 	d.calling = false
@@ -753,9 +984,11 @@ func (d *responsesDecoder) endCall(emit func(Event)) {
 	args := pickArgs(d.args.String(), d.full)
 	d.args.Reset()
 	d.full = ""
+	d.activeCallID = ""
 	if args != "" {
 		emit(Event{Kind: KToolArgs, Text: args})
 	}
+	d.flushDeferred(emit)
 }
 
 func pickArgs(streamed, done string) string {
@@ -802,7 +1035,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.output_item.added":
 		if ev.Item.Type == "function_call" && d.giving == nil {
 			if ev.Item.ID != "" || ev.OutputIndex != nil {
-				c := &rCall{itemID: ev.Item.ID, lines: []string{data}}
+				c := &rCall{itemID: ev.Item.ID, callID: ev.Item.CallID, lines: []string{data}}
 				if ev.OutputIndex != nil {
 					c.index = *ev.OutputIndex
 					c.hasIndex = true
@@ -816,19 +1049,51 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			}
 			d.lastAdded = nil
 		}
+		if ev.Item.Type == "reasoning" {
+			if d.deferWhileCalling(Event{Kind: KThinkStart, ID: ev.Item.ID}, emit) {
+				return nil
+			}
+		}
+		if ev.Item.Type == "message" && d.callIncomplete() {
+			return nil
+		}
 		d.endCall(emit)
 		if ev.Item.Type == "function_call" {
 			d.called, d.calling = true, true
 			d.active = d.giving
+			d.activeCallID = ev.Item.CallID
+			d.markEmitted(ev.Item.ID, ev.OutputIndex)
+			d.markCallID(ev.Item.CallID)
 			emit(Event{Kind: KToolStart, ID: ev.Item.CallID, Name: ev.Item.Name})
 		}
 		if ev.Item.Type == "reasoning" {
 			emit(Event{Kind: KThinkStart, ID: ev.Item.ID})
 		}
 	case "response.output_text.delta":
+		if ev.Delta != "" {
+			if ev.ItemID == "" && ev.OutputIndex == nil {
+				d.streamedAnonText = true
+			} else {
+				d.markEmitted(ev.ItemID, ev.OutputIndex)
+			}
+		}
+		if d.deferWhileCalling(Event{Kind: KText, Text: ev.Delta}, emit) {
+			return nil
+		}
 		d.endCall(emit)
 		emit(Event{Kind: KText, Text: ev.Delta})
-	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
+	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta",
+		"response.reasoning.delta", "response.reasoning_summary.delta":
+		if ev.Delta != "" {
+			if ev.ItemID == "" && ev.OutputIndex == nil {
+				d.streamedAnonThink = true
+			} else {
+				d.markEmitted(ev.ItemID, ev.OutputIndex)
+			}
+		}
+		if d.deferWhileCalling(Event{Kind: KThink, Text: ev.Delta}, emit) {
+			return nil
+		}
 		d.endCall(emit)
 		emit(Event{Kind: KThink, Text: ev.Delta})
 	case "response.function_call_arguments.delta":
@@ -902,13 +1167,18 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			}
 		}
 	case "response.completed", "response.incomplete", "response.failed":
-		d.endCall(emit)
 		if ev.Type == "response.failed" || len(ev.Response.Error) > 0 && string(ev.Response.Error) != "null" {
+			d.endCall(emit)
 			emit(Event{Kind: KError})
 			return nil
 		}
+		d.supplementCallArgs(ev.Response.Output)
+		d.endCall(emit)
 		if err := d.giveWaiting(true, emit); err != nil {
 			return err
+		}
+		if len(ev.Response.Output) > 0 {
+			d.emitListedOutput(ev.Response.Output, ev.Type == "response.completed" && ev.Response.Status != "incomplete", emit)
 		}
 		stop := "stop"
 		if ev.Response.Status == "incomplete" || ev.Type == "response.incomplete" {
@@ -917,14 +1187,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 				stop = "filter"
 			}
 		} else if d.called {
-			// external: ChatGPT backend response.completed omits output items.
 			stop = "tool"
-		} else {
-			for _, it := range ev.Response.Output {
-				if it.Type == "function_call" {
-					stop = "tool"
-				}
-			}
 		}
 		emit(Event{Kind: KStop, Stop: stop})
 		emit(Event{Kind: KUsage, Usage: ev.Response.Usage.usage()})

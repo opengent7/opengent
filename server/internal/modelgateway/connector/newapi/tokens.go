@@ -130,7 +130,7 @@ func tokenName(ctx context.Context, c *connector.ManagementClient, t modelgatewa
 func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgateway.ManagementTarget, current modelgateway.Credential) (modelgateway.BackendTokenRef, error) {
 	name, version, err := tokenName(ctx, c, t, current)
 	if version != "" || err == nil {
-		if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
+		if err := connector.WriteAllowed(version, BackendVersions); err != nil {
 			return modelgateway.BackendTokenRef{}, err
 		}
 	}
@@ -141,7 +141,7 @@ func currentToken(ctx context.Context, c *connector.ManagementClient, t modelgat
 	if err != nil {
 		return modelgateway.BackendTokenRef{}, err
 	}
-	if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
+	if err := connector.WriteAllowed(version, BackendVersions); err != nil {
 		return modelgateway.BackendTokenRef{}, err
 	}
 	key := rawKey(current.Value)
@@ -175,7 +175,7 @@ func issueToken(ctx context.Context, c *connector.ManagementClient, t modelgatew
 	if err != nil {
 		return fail(err)
 	}
-	if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
+	if err := connector.WriteAllowed(version, BackendVersions); err != nil {
 		return fail(err)
 	}
 	if len(items) == 0 {
@@ -237,7 +237,7 @@ func revokeToken(ctx context.Context, c *connector.ManagementClient, t modelgate
 	if err != nil {
 		return err
 	}
-	if err := connector.WriteAllowed(version, []string{BackendVersion}); err != nil {
+	if err := connector.WriteAllowed(version, BackendVersions); err != nil {
 		return err
 	}
 	matched := false

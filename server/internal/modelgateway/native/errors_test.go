@@ -121,10 +121,10 @@ func TestClassifyErrorMagpie36f6Alignments(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			class, ms, quota, _ := classifyError(tc.status, []byte(tc.body))
-			if class != tc.wantClass || quota != tc.wantQuota || ms != tc.wantModelScope {
+			got := classifyError(tc.status, []byte(tc.body))
+			if got.class != tc.wantClass || got.quotaExhausted != tc.wantQuota || got.modelScoped != tc.wantModelScope {
 				t.Fatalf("got class=%s quota=%v modelScoped=%v; want class=%s quota=%v modelScoped=%v",
-					class, quota, ms, tc.wantClass, tc.wantQuota, tc.wantModelScope)
+					got.class, got.quotaExhausted, got.modelScoped, tc.wantClass, tc.wantQuota, tc.wantModelScope)
 			}
 		})
 	}

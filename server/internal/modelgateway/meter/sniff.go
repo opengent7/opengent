@@ -1949,7 +1949,7 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 			s.u.add(msgUsage.usage())
 		}
 		if au != nil {
-			s.u.add(au.usage())
+			s.u.addAnthropicDelta(au.usage(), s.sse && evType.equals("message_delta") && au.countsPrompt())
 		}
 		if s.sse && !s.failed && (evLast || (evType.empty() && !hasErr && s.closing)) {
 			s.ended |= sniffEndedTerminalValid
@@ -2169,7 +2169,7 @@ func (s *Sniffer) parseSlowJSON(b []byte) {
 				s.u.add(v.Message.Usage.usage())
 			}
 			if v.Usage != nil {
-				s.u.add(v.Usage.usage())
+				s.u.addAnthropicDelta(v.Usage.usage(), s.sse && v.Type == "message_delta" && v.Usage.countsPrompt())
 			}
 			if s.sse && !s.failed && (slowEvLast || (slowEvEmpty && !slowHasErr && s.closing)) {
 				s.ended |= sniffEndedTerminalValid
@@ -2252,7 +2252,7 @@ func (s *Sniffer) Usage() Usage {
 		s.parse(bytes.TrimSpace(s.buf))
 		s.buf = nil
 	}
-	u := s.u
+	u := s.u.Believed()
 	u.Served = s.served
 	return u
 }
@@ -2277,6 +2277,7 @@ func isResponsesContentEvent(t string) bool {
 	switch t {
 	case "response.output_text.delta", "response.refusal.delta",
 		"response.reasoning_summary_text.delta", "response.reasoning_text.delta",
+		"response.reasoning.delta", "response.reasoning_summary.delta",
 		"response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
 		return true
 	}

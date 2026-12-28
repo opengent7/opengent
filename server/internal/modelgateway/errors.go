@@ -43,6 +43,8 @@ type Error struct {
 	RetryAfter     time.Duration
 	ModelScoped    bool
 	QuotaExhausted bool
+	NoRest         bool
+	NoRetry        bool
 	SlowStart      bool
 	TokenExpired   bool
 	TokenRevoked   bool

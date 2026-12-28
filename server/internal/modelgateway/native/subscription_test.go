@@ -26,8 +26,8 @@ func TestNativePluginChatGPTSubscription(t *testing.T) {
 			if r.Header.Get("chatgpt-account-id") != "acct_sub_1" {
 				t.Errorf("missing chatgpt-account-id header, got %q", r.Header.Get("chatgpt-account-id"))
 			}
-			if r.Header.Get("OpenAI-Beta") != "responses=experimental" {
-				t.Errorf("missing OpenAI-Beta header")
+			if got := r.Header.Get("OpenAI-Beta"); got != "" {
+				t.Errorf("unexpected OpenAI-Beta header %q over HTTP", got)
 			}
 			if r.Header.Get(chatgpt.RoutingHintHeader) != "model=gpt-5.4" {
 				t.Errorf("unexpected routing hint: %q", r.Header.Get(chatgpt.RoutingHintHeader))

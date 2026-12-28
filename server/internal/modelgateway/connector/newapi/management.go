@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -227,10 +228,20 @@ type figures struct {
 	requests, tokens, quota int64
 }
 
+func satAddInt64(a, b int64) int64 {
+	if b <= 0 {
+		return a
+	}
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
+}
+
 func (f *figures) add(count, tokens, quota int64) {
-	f.requests += count
-	f.tokens += tokens
-	f.quota += quota
+	f.requests = satAddInt64(f.requests, count)
+	f.tokens = satAddInt64(f.tokens, tokens)
+	f.quota = satAddInt64(f.quota, quota)
 }
 
 func (f figures) usage() modelgateway.UsageFigures {

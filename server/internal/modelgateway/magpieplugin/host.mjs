@@ -12,15 +12,88 @@ import path from "node:path";
 import readline from "node:readline";
 import { pathToFileURL } from "node:url";
 
+const MAX_LOG_LINE_BYTES = 16 * 1024;
+const LOG_TRUNC_SUFFIX = "…\n";
+const LOG_TRUNC_BUDGET = MAX_LOG_LINE_BYTES - Buffer.byteLength(LOG_TRUNC_SUFFIX, "utf8");
 const rawStdoutWrite = process.stdout.write.bind(process.stdout);
+const truncateUTF8 = (text, maxBytes) => {
+  const buf = Buffer.from(text, "utf8");
+  if (buf.length <= maxBytes) return text;
+  let end = maxBytes;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) {
+    end -= 1;
+  }
+  return buf.subarray(0, end).toString("utf8");
+};
 const writeErr = (...args) => {
   const line = args
-    .map((x) => (typeof x === "string" ? x : JSON.stringify(x)))
+    .map((x) => {
+      if (typeof x === "string") return x;
+      try {
+        return JSON.stringify(x);
+      } catch {
+        return String(x);
+      }
+    })
     .join(" ");
+  if (Buffer.byteLength(line, "utf8") + 1 > MAX_LOG_LINE_BYTES) {
+    process.stderr.write(truncateUTF8(line, LOG_TRUNC_BUDGET) + LOG_TRUNC_SUFFIX);
+    return;
+  }
   process.stderr.write(line + "\n");
 };
 console.log = console.info = console.debug = console.warn = writeErr;
 process.stdout.write = (chunk, enc, cb) => process.stderr.write(chunk, enc, cb);
+
+// Isolate unhandled plugin promise rejections / exceptions so one stray callback
+// does not tear down the host process and disrupt sibling requests (Magpie 0c95e8e04).
+const KNOWN_ERROR_NAMES = new Set([
+  "Error",
+  "TypeError",
+  "RangeError",
+  "SyntaxError",
+  "ReferenceError",
+  "URIError",
+  "EvalError",
+  "AggregateError",
+  "AbortError",
+  "DOMException",
+]);
+const KNOWN_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ETIMEDOUT",
+  "EPIPE",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "EACCES",
+  "EPERM",
+  "ENOENT",
+  "ABORT_ERR",
+  "ERR_ABORTED",
+  "ERR_INVALID_URL",
+  "ERR_SOCKET_CLOSED",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_HEADERS_TIMEOUT",
+  "UND_ERR_BODY_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+const formatErrorClass = (err) => {
+  if (err && typeof err === "object") {
+    const name = typeof err.name === "string" && KNOWN_ERROR_NAMES.has(err.name) ? err.name : "Error";
+    const code = typeof err.code === "string" && KNOWN_ERROR_CODES.has(err.code) ? ` (${err.code})` : "";
+    return `${name}${code}`;
+  }
+  return "Error";
+};
+process.on("unhandledRejection", (reason) => {
+  writeErr("unhandled plugin rejection:", formatErrorClass(reason));
+});
+process.on("uncaughtException", (err) => {
+  writeErr("uncaught plugin exception:", formatErrorClass(err));
+});
 
 // Use dedicated fd 3 for NDJSON RPC frames when launched by Go Manager so plugin stdout writes cannot forge frames.
 const useIPCfd3 = process.env.OPENGENT_IPC_FD === "3";
@@ -734,7 +807,7 @@ function normalizeOptionsSchema(auth) {
   const seen = new Set();
   const out = [];
   for (const o of auth.options) {
-    if (!o || typeof o.key !== "string" || !/^[a-z0-9_-]{1,40}$/.test(o.key) || seen.has(o.key)) continue;
+    if (!o || typeof o.key !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(o.key) || seen.has(o.key)) continue;
     const label = safeString(o.label, 60);
     if (!label) continue;
     seen.add(o.key);
@@ -796,6 +869,7 @@ function buildProviderInfo(id, entry) {
         npm: safeString(m.api?.npm || m.npm || npm, 128),
       },
       limit: m.limit ?? {},
+      maxContext: Number.isSafeInteger(m.maxContext) && m.maxContext > 0 ? m.maxContext : undefined,
       capabilities: m.capabilities ?? {},
       variants: m.variants ?? {},
       free: m.free === true,
@@ -825,6 +899,7 @@ function summarizeModels(info) {
       url: m.api?.url || undefined,
       api_id: m.api?.id || m.id,
       context: Number(m.limit?.context) > 0 ? Number(m.limit.context) : undefined,
+      max_context: Number.isSafeInteger(m.maxContext) && m.maxContext > 0 ? m.maxContext : undefined,
       input: Number(m.limit?.input) > 0 ? Number(m.limit.input) : undefined,
       output: Number(m.limit?.output) > 0 ? Number(m.limit.output) : undefined,
       reasoning: Boolean(m.capabilities?.reasoning) || undefined,
@@ -1285,6 +1360,10 @@ async function handleFetch(id, params) {
         } finally {
           reader.releaseLock();
         }
+      }
+      if (ctl.signal.aborted) {
+        sendFrame({ id, error: { message: "aborted" } });
+        return;
       }
       const tailAuth = store.updatedAuth;
       store.updatedAuth = null;

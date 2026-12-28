@@ -60,6 +60,7 @@ var s2aContract = conntest.Contract{
 	CheckPing:             true,
 	ExpectTraceID:         sub2apitest.ClientRequestID,
 	StallBeforeHeadersPto: wire.Responses,
+	HealthProtos:          []wire.Protocol{wire.Chat, wire.Gemini},
 	ProtocolCases: []conntest.ProtocolCase{
 		{Proto: wire.Anthropic, Stream: true, End: "message_stop", Usage: meter.Usage{Input: 37, Output: 11, CacheRead: 6, CacheWrite: 3, ResponseID: "msg_S2AFAKE"}},
 		{Proto: wire.Anthropic, Stream: false, End: `"end_turn"`, Usage: meter.Usage{Input: 19, Output: 5, ResponseID: "msg_S2AFAKE"}},
@@ -67,6 +68,8 @@ var s2aContract = conntest.Contract{
 		{Proto: wire.Chat, Stream: false, End: `"stop"`, Usage: meter.Usage{Input: 17, Output: 3, ResponseID: "chatcmpl-S2AFAKE"}},
 		{Proto: wire.Responses, Stream: true, End: "response.completed", Usage: meter.Usage{Input: 38, Output: 7, CacheRead: 5, ResponseID: "resp_S2AFAKE"}},
 		{Proto: wire.Responses, Stream: false, End: `"completed"`, Usage: meter.Usage{Input: 18, Output: 4, ResponseID: "resp_S2AFAKE"}},
+		{Proto: wire.Gemini, Stream: true, End: `"finishReason":"STOP"`, Usage: meter.Usage{Input: 23, Output: 10, CacheRead: 6, ResponseID: "resp_S2AFAKE"}},
+		{Proto: wire.Gemini, Stream: false, End: `"STOP"`, Usage: meter.Usage{Input: 20, Output: 6, ResponseID: "resp_S2AFAKE"}},
 	},
 }
 
@@ -118,7 +121,7 @@ func ptr[T any](v T) *T { return &v }
 
 func TestCallStreamFailures(t *testing.T) {
 	failures := []sub2apitest.Failure{sub2apitest.SlotWaitThenNoAccounts(), {CutAfterFirstEvent: true}, {DropAfterFirstEvent: true}}
-	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses} {
+	for _, proto := range []wire.Protocol{wire.Anthropic, wire.Chat, wire.Responses, wire.Gemini} {
 		for _, f := range failures {
 			fake, h := newEnv(t)
 			fake.Fail(backendModel, f)
@@ -127,6 +130,46 @@ func TestCallStreamFailures(t *testing.T) {
 				t.Fatalf("%s %+v: %+v %v", proto, f, res, err)
 			}
 			h.Env.AssertNoLeak(t, res, err)
+		}
+	}
+}
+
+func TestUpgradeVersionAndNegativeUsageClamping(t *testing.T) {
+	ctx := context.Background()
+	conn := sub2api.New(connector.Options{})
+	for _, ver := range []string{sub2api.BackendVersion, "0.2.16"} {
+		fake := sub2apitest.New(t, sub2apitest.Options{InferenceKeys: []string{inferenceKey}, Version: ver})
+		base, _ := url.Parse(fake.URL)
+		q, err := conn.ReadQuota(ctx, modelgateway.ManagementTarget{
+			BaseURL: base, Tier: modelgateway.TierInference, Credential: modelgateway.Credential{Value: inferenceKey},
+		})
+		if err != nil || q.BackendVersion != ver || len(q.Warnings) != 0 {
+			t.Fatalf("version %s: q=%+v err=%v", ver, q, err)
+		}
+	}
+
+	now := time.Now().UTC().Truncate(time.Hour)
+	fake := sub2apitest.New(t, sub2apitest.Options{
+		Version:  sub2api.BackendVersion,
+		AdminKey: adminKey,
+		UsageLogs: []sub2apitest.AdminUsage{
+			{RequestID: "neg-1", CreatedAt: now, GroupID: 7, Model: "gemini-2.5-pro", InputTokens: -50, OutputTokens: -10, CacheRead: -5, CacheCreation: -2, TotalCost: -1, ActualCost: -1},
+			{RequestID: "pos-1", CreatedAt: now, GroupID: 7, Model: "gemini-2.5-pro", InputTokens: 40, OutputTokens: 12, CacheRead: 6, CacheCreation: 4, TotalCost: 0.5, ActualCost: 0.25},
+		},
+	})
+	base, _ := url.Parse(fake.URL)
+	u, err := conn.ReadReconciliation(ctx, dedicatedTarget(base, adminKey, "7"), modelgateway.ReconcileRange{Since: now.Add(-time.Hour), Until: now.Add(time.Hour)})
+	if err != nil {
+		t.Fatalf("ReadReconciliation: %v", err)
+	}
+	if len(u.Requests) != 2 {
+		t.Fatalf("unexpected usage items: %+v", u.Requests)
+	}
+	for _, it := range u.Requests {
+		if it.RequestID == "neg-1" {
+			if it.PromptTokens != 0 || it.CompletionTokens != 0 || it.CacheReadTokens != 0 || it.CacheWriteTokens != 0 {
+				t.Fatalf("negative admin usage row was not clamped: %+v", it)
+			}
 		}
 	}
 }

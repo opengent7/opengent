@@ -486,9 +486,10 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			return
 		}
 		outcome, errorClass = domain.LLMStatusSucceeded, domain.LLMErrorNone
+		bu := res.Usage.Believed()
 		rec.gateway.UsageStatus = domain.LLMUsageComplete
-		rec.gateway.InputTokens = int64(res.Usage.Input)
-		rec.gateway.OutputTokens = int64(res.Usage.Output)
+		rec.gateway.InputTokens = int64(bu.Input)
+		rec.gateway.OutputTokens = int64(bu.Output)
 		return
 	}
 	if ephLease != nil && ephLease.OwnerKind == domain.EphemeralOwnerAgentEval && ephLease.EvalApprovalID != "" && !ephLease.EvalApprovalActive {
@@ -1408,7 +1409,7 @@ func cleanStopReason(s string) string {
 }
 
 func attemptUsage(res modelgateway.CallResult) *ModelAttemptUsage {
-	u := res.Usage
+	u := res.Usage.Believed()
 	out := &ModelAttemptUsage{
 		ServedModel: u.Served,
 		UsageStatus: domain.LLMUsageUnknown,

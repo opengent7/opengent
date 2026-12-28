@@ -9,9 +9,11 @@ import (
 
 const PluginKey = "litellm"
 
-const Version = "1.0.0"
+const Version = "1.1.0"
 
-const BackendVersion = "v1.72.2"
+const BackendVersion = "v1.83.14"
+
+var BackendVersions = []string{BackendVersion, "v1.72.2"}
 
 var CapabilityTiers = map[string]modelgateway.ManagementTier{
 	modelgateway.CapabilityQuotaRead:   modelgateway.TierInference,
@@ -22,7 +24,7 @@ func Backend() connector.Backend {
 	return connector.Backend{
 		PluginKey:        PluginKey,
 		Version:          Version,
-		BackendVersions:  []string{BackendVersion},
+		BackendVersions:  BackendVersions,
 		Protocols:        []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic},
 		AuthHeader:       native.HeaderAuthorization,
 		CompatibilityRef: "compatibility/litellm.json",

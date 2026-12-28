@@ -31,7 +31,7 @@ import (
 
 const PluginKey = "opengent"
 
-const Version = "1.0.0-magpie.36f6f507ae87"
+const Version = "1.0.0-magpie.2fb19e9dd86b"
 
 const defaultAnthropicVersion = "2023-06-01"
 
@@ -377,7 +377,9 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		if errPayload != nil {
 			gate.stop()
 			clear(buffered)
-			return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError, up.Credential.Value)
+			cerr := classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError, up.Credential.Value)
+			applyShouldRetryHeader(cerr, res.Header.Get("X-Should-Retry"))
+			return modelgateway.CallResult{StatusCode: res.StatusCode}, cerr
 		}
 		if empty && isInferencePath(up.Protocol, method, req.Path) {
 			gate.stop()
@@ -404,6 +406,7 @@ func (p *Plugin) passthrough(ctx context.Context, req modelgateway.CallRequest, 
 		}
 		if pe := pseudo200JSONError(peeked, res.Header.Get("Retry-After"), p.clock); pe != nil {
 			clear(peeked)
+			applyShouldRetryHeader(pe, res.Header.Get("X-Should-Retry"))
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, pe
 		}
 		if len(peeked) < maxErrorBody && isInferencePath(up.Protocol, method, req.Path) && isEmptyReplyJSON(up.Protocol, peeked) {
@@ -569,6 +572,7 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 		peeked, _ := io.ReadAll(io.LimitReader(streamBody, maxErrorBody))
 		if pe := pseudo200JSONError(peeked, res.Header.Get("Retry-After"), p.clock); pe != nil {
 			clear(peeked)
+			applyShouldRetryHeader(pe, res.Header.Get("X-Should-Retry"))
 			return modelgateway.CallResult{StatusCode: res.StatusCode}, pe
 		}
 		clear(peeked)
@@ -582,7 +586,9 @@ func (p *Plugin) translated(ctx context.Context, client wire.Protocol, req model
 	if errPayload != nil {
 		gate.stop()
 		clear(buffered)
-		return modelgateway.CallResult{StatusCode: res.StatusCode}, classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError, up.Credential.Value)
+		cerr := classifyBodyErrorWithEcho(res.StatusCode, errPayload, res.Header.Get("Retry-After"), p.clock, req.EchoUpstreamError, up.Credential.Value)
+		applyShouldRetryHeader(cerr, res.Header.Get("X-Should-Retry"))
+		return modelgateway.CallResult{StatusCode: res.StatusCode}, cerr
 	}
 	if empty {
 		gate.stop()
@@ -715,11 +721,12 @@ func (p *Plugin) sendWithAdaptiveRetry(
 	gate.stop()
 	errBody, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 	retryHdr := res.Header.Get("Retry-After")
+	shouldRetryHdr := res.Header.Get("X-Should-Retry")
 	status := res.StatusCode
 	p.traceInto(&result, res.Header)
 	p.subscriptionMetaInto(&result, up, res.Header)
 	_ = res.Body.Close()
-	if up.Protocol == wire.Anthropic && isAdaptiveThinkingRefusal(status, errBody) {
+	if up.Protocol == wire.Anthropic && !shouldNotRetry(shouldRetryHdr) && isAdaptiveThinkingRefusal(status, errBody) {
 		if adapted, ok := rewriteThinkingAdaptive(body); ok {
 			clear(errBody)
 			if useGate && req.FirstTokenTimeout > 0 {
@@ -740,20 +747,34 @@ func (p *Plugin) sendWithAdaptiveRetry(
 			p.traceInto(&result, res.Header)
 			p.subscriptionMetaInto(&result, up, res.Header)
 			errBody2, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
+			classified2 := p.classifyBodyErrorForUpstream(up, res.StatusCode, errBody2, res.Header.Get("Retry-After"), req.EchoUpstreamError)
+			applyShouldRetryHeader(classified2, res.Header.Get("X-Should-Retry"))
 			return nil, gate, modelgateway.CallResult{
 				StatusCode:            res.StatusCode,
 				BackendTraceID:        result.BackendTraceID,
 				ObservedQuota:         result.ObservedQuota,
 				ObservedCreditsActive: result.ObservedCreditsActive,
-			}, p.classifyBodyErrorForUpstream(up, res.StatusCode, errBody2, res.Header.Get("Retry-After"), req.EchoUpstreamError)
+			}, classified2
 		}
 	}
+	classified := p.classifyBodyErrorForUpstream(up, status, errBody, retryHdr, req.EchoUpstreamError)
+	applyShouldRetryHeader(classified, shouldRetryHdr)
 	return nil, gate, modelgateway.CallResult{
 		StatusCode:            status,
 		BackendTraceID:        result.BackendTraceID,
 		ObservedQuota:         result.ObservedQuota,
 		ObservedCreditsActive: result.ObservedCreditsActive,
-	}, p.classifyBodyErrorForUpstream(up, status, errBody, retryHdr, req.EchoUpstreamError)
+	}, classified
+}
+
+func shouldNotRetry(hdr string) bool {
+	return strings.EqualFold(strings.TrimSpace(hdr), "false")
+}
+
+func applyShouldRetryHeader(err *modelgateway.Error, hdr string) {
+	if err != nil && shouldNotRetry(hdr) {
+		err.NoRetry = true
+	}
 }
 
 func streamReadError(parentCtx context.Context, gate *firstTokenGate, statusCode int, err error) (modelgateway.CallResult, error) {

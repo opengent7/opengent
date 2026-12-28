@@ -3,11 +3,11 @@
   "source": {
     "upstream": "yetone/magpie",
     "fork": "opengent7/magpie",
-    "commit": "36f6f507ae873249e3bde3d482147e6a5dc80e01",
+    "commit": "2fb19e9dd86bf32e18699211c4e764a539a80f7e",
     "license": "MIT"
   },
   "locked_versions": [],
   "verified_capabilities": ["inference", "health", "models", "responses.continuation"],
   "known_issues": [],
-  "verified_at": "2026-12-13"
+  "verified_at": "2026-12-28"
 }

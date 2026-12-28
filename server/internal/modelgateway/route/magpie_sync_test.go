@@ -1,6 +1,7 @@
 package route
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -121,5 +122,77 @@ func TestRestUntilCooldownAndNeverShortens(t *testing.T) {
 	got, ok := st.RestOf(c)
 	if !ok || !got.Until.Equal(now.Add(3*time.Hour)) {
 		t.Fatalf("RestOf=%+v ok=%v", got, ok)
+	}
+}
+
+func TestOrderMovesHardExhaustedAccountsBehindRoomAcrossStrategies(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	for _, strategy := range []string{StrategyOrder, StrategyWeighted, StrategyRotate, StrategyLeastUsed, StrategyCheapest} {
+		t.Run(strategy, func(t *testing.T) {
+			st := newState(Options{Clock: fixedClock(now)}.withDefaults())
+			cs := []Candidate{
+				{Member: 0, ProviderID: "p1", AccountID: "exhausted", Weight: 10, HasPrice: true, PricePerMillion: 0.1, Quota: AccountQuota{Known: true, UsedPercent: 100}},
+				{Member: 1, ProviderID: "p2", AccountID: "room", Weight: 1, HasPrice: true, PricePerMillion: 5.0, Quota: AccountQuota{Known: true, UsedPercent: 20}},
+			}
+			got := st.OrderWithPolicy("g-spent", cs, "", Policy{Strategy: strategy, AffinityMode: AffinityOff})
+			if got[0].AccountID != "room" || got[1].AccountID != "exhausted" {
+				t.Fatalf("strategy=%s got order %s,%s want room,exhausted", strategy, got[0].AccountID, got[1].AccountID)
+			}
+		})
+	}
+}
+
+func TestWeightedAutoAffinityYieldsWhenFarAhead(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	st := newState(Options{Clock: fixedClock(now)}.withDefaults())
+	cs := []Candidate{
+		{Member: 0, ProviderID: "p1", AccountID: "a1", BackendModel: "m1", Weight: 1},
+		{Member: 1, ProviderID: "p2", AccountID: "a2", BackendModel: "m1", Weight: 1},
+	}
+	st.StickWithUsage("sess1", cs[0], 4096)
+	policy := Policy{Strategy: StrategyWeighted, AffinityMode: AffinityAuto, IsNewUserTurn: true}
+	moved := false
+	for i := 0; i < weightSlack+10; i++ {
+		got := st.OrderWithPolicy("g-wrr", cs, "sess1", policy)
+		if got[0].AccountID == "a2" {
+			moved = true
+			break
+		}
+	}
+	if !moved {
+		t.Fatal("expected weighted auto affinity to yield to under-served sibling once slack exceeded")
+	}
+}
+
+func TestDispatchHonorsNoRestNoRetryAndRestricted(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	st := newState(Options{Clock: fixedClock(now)}.withDefaults())
+	c1 := Candidate{Member: 0, ProviderID: "p1", AccountID: "a1"}
+	c2 := Candidate{Member: 1, ProviderID: "p2", AccountID: "a2"}
+
+	out := st.DispatchWithOptions(t.Context(), []Candidate{c1, c2}, DispatchOptions{Budget: 2}, func(_ context.Context, c Candidate, _ time.Duration) (bool, error) {
+		if c.AccountID == "a1" {
+			e := modelgateway.NewError(modelgateway.ErrorUpstreamHTTP, 400, nil)
+			e.NoRest = true
+			return false, e
+		}
+		return true, nil
+	})
+	if out.Err != nil || out.Last.AccountID != "a2" {
+		t.Fatalf("expected failover to a2, got %+v", out)
+	}
+	if _, resting := st.RestOf(c1); resting {
+		t.Fatal("expected NoRest error not to cool down a1")
+	}
+
+	c3 := Candidate{Member: 2, ProviderID: "p3", AccountID: "a3"}
+	_ = st.DispatchWithOptions(t.Context(), []Candidate{c3}, DispatchOptions{Budget: 1}, func(_ context.Context, _ Candidate, _ time.Duration) (bool, error) {
+		e := modelgateway.NewError(modelgateway.ErrorAuth, 403, nil)
+		e.Restricted = true
+		return false, e
+	})
+	r, resting := st.RestOf(c3)
+	if !resting || r.By != "restricted" || !r.Until.Equal(now.Add(restrictedRest)) {
+		t.Fatalf("expected restricted 2h cooldown, got %+v resting=%v", r, resting)
 	}
 }

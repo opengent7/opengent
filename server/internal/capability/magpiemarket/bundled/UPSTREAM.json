@@ -1,6 +1,6 @@
 {
-  "upstream_commit": "588ad98b8aa4",
-  "synced_at": "2026-12-07T16:40:35.292Z",
+  "upstream_commit": "2fb19e9dd86b",
+  "synced_at": "2026-12-28T13:08:27.463Z",
   "assets": [
     "server/internal/modelgateway/modelmeta/bundled/api.json.gz",
     "server/internal/capability/magpiemarket/bundled/market_servers.json",

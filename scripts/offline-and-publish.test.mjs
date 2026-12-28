@@ -116,7 +116,7 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
         "axllent/mailpit:v1.27",
         "registry:3@sha256:01cd312e67026f06f5d89c3e133a4a9adc7cb9eeb9b1194e0b2954dfd770efd2",
         "pgsty/silo:RELEASE.2026-10-15T00-00-00Z@sha256:aaac6bce13eb99316b3c88bd20143fc3c38ab607585256a411a095c44ee57f62",
-        "weishaw/sub2api:0.2.16@sha256:799e9b4ee9e3164f13fe74f4df93022048cb902eda533b98fe5751c883eb1a7c",
+        "weishaw/sub2api:0.2.33@sha256:0392930b475559b335a61447f6bdfccbf802c30daa506393a7e9ec8ae3db9569",
         "valkey/valkey:8.1-alpine@sha256:081c2f5cb575efc901aa80ff9cdbd1ec6a301682fd35e1ebb4b0990a4a4a8507",
       ],
     };
@@ -145,7 +145,7 @@ test("offline install.sh render-values remaps all Helm third-party and runtime i
     assert.match(yaml, /postgresql:\n\s+image:\s+harbor\.internal\/opengent\/third-party\/postgres:18-alpine/);
     assert.match(yaml, /registry:\n\s+image:\s+harbor\.internal\/opengent\/third-party\/registry:3/);
     assert.match(yaml, /silo:\n\s+image:\s+harbor\.internal\/opengent\/third-party\/silo:RELEASE/);
-    assert.match(yaml, /sub2api:\n\s+image:\s+harbor\.internal\/opengent\/third-party\/sub2api:0\.2\.16/);
+    assert.match(yaml, /sub2api:\n\s+image:\s+harbor\.internal\/opengent\/third-party\/sub2api:0\.2\.33/);
     assert.match(yaml, /redisImage:\s+harbor\.internal\/opengent\/third-party\/valkey:8\.1-alpine/);
     assert.match(yaml, /bootstrapImageRef:\s+"harbor\.internal\/opengent\/runtime@sha256:a{64}"/);
     assert.match(yaml, /privateRegistries:\n\s+-\s+"harbor\.internal"/);

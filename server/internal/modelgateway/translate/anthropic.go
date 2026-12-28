@@ -210,8 +210,8 @@ func claudeVersionOf(model string) (major, minor int, ok bool) {
 	return major, minor, true
 }
 
-// external: Z.ai GLM-5.2/5.3 Anthropic endpoints enable thinking while controlling strength via output_config.effort.
-var effortInOutputConfig = regexp.MustCompile(`(?i)glm-5\.[23](?:$|[-.:/\[])`)
+// external: Z.ai GLM-5.2/5.3/5.4 and MiniMax-M3.1-Flash/M4 Anthropic endpoints enable thinking while controlling strength via output_config.effort.
+var effortInOutputConfig = regexp.MustCompile(`(?i)glm-5\.[2-4](?:$|[-.:/\[])|minimax-m(?:3\.1-flash|4)(?:$|[-.:/\[])`)
 
 func imageBlock(p Part) aBlock {
 	b := aBlock{Type: "image", Source: &aSource{}}
@@ -505,7 +505,11 @@ func decodeAnthropic(data string, emit func(Event)) error {
 		if ev.Delta.StopReason != "" {
 			emit(Event{Kind: KStop, Stop: stopFromAnthropic(ev.Delta.StopReason)})
 		}
-		emit(Event{Kind: KUsage, Usage: ev.Usage.usage()})
+		u := ev.Usage.usage()
+		if ev.Usage.countsPrompt() {
+			u.restart = true
+		}
+		emit(Event{Kind: KUsage, Usage: u})
 	case "error":
 		emit(Event{Kind: KError})
 	}
@@ -513,11 +517,19 @@ func decodeAnthropic(data string, emit func(Event)) error {
 }
 
 type aUsage struct {
-	InputTokens              int             `json:"input_tokens"`
+	InputTokens              *int            `json:"input_tokens,omitempty"`
 	OutputTokens             int             `json:"output_tokens"`
 	CacheReadInputTokens     int             `json:"cache_read_input_tokens"`
 	CacheCreationInputTokens int             `json:"cache_creation_input_tokens"`
 	CacheCreation            *aCacheCreation `json:"cache_creation,omitempty"`
+}
+
+func (u aUsage) countsPrompt() bool {
+	if u.InputTokens == nil {
+		return false
+	}
+	out := u.usage()
+	return out.Input > 0 || out.CacheRead > 0 || out.CacheWrite > 0
 }
 
 type aCacheCreation struct {
@@ -526,16 +538,27 @@ type aCacheCreation struct {
 }
 
 func (u aUsage) usage() Usage {
-	out := Usage{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadInputTokens, CacheWrite: u.CacheCreationInputTokens}
+	in := 0
+	if u.InputTokens != nil {
+		in = clampTokenCount(*u.InputTokens)
+	}
+	out := Usage{
+		Input:      in,
+		Output:     clampTokenCount(u.OutputTokens),
+		CacheRead:  clampTokenCount(u.CacheReadInputTokens),
+		CacheWrite: clampTokenCount(u.CacheCreationInputTokens),
+	}
 	if c := u.CacheCreation; c != nil {
-		out.CacheWrite = max(out.CacheWrite, c.Ephemeral5m+c.Ephemeral1h)
-		out.CacheWrite1h = c.Ephemeral1h
+		e5, e1 := clampTokenCount(c.Ephemeral5m), clampTokenCount(c.Ephemeral1h)
+		out.CacheWrite = max(out.CacheWrite, satAddToken(e5, e1))
+		out.CacheWrite1h = e1
 	}
 	return out
 }
 
 func (u Usage) anthropic() aUsage {
-	out := aUsage{InputTokens: u.Input, OutputTokens: u.Output, CacheReadInputTokens: u.CacheRead, CacheCreationInputTokens: u.CacheWrite}
+	in := u.Input
+	out := aUsage{InputTokens: &in, OutputTokens: u.Output, CacheReadInputTokens: u.CacheRead, CacheCreationInputTokens: u.CacheWrite}
 	if h := min(u.CacheWrite1h, u.CacheWrite); h > 0 {
 		out.CacheCreation = &aCacheCreation{Ephemeral5m: u.CacheWrite - h, Ephemeral1h: h}
 	}

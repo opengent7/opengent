@@ -59,8 +59,8 @@ type usageNumbers struct {
 
 func (u usageNumbers) figures() modelgateway.UsageFigures {
 	f := modelgateway.UsageFigures{
-		Requests: u.Requests, InputTokens: u.InputTokens, OutputTokens: u.OutputTokens, CacheReadTokens: u.CacheReadTokens,
-		CacheWriteTokens: max(u.CacheCreationTokens, u.CacheWriteTokens), TotalTokens: u.TotalTokens,
+		Requests: max(u.Requests, 0), InputTokens: max(u.InputTokens, 0), OutputTokens: max(u.OutputTokens, 0), CacheReadTokens: max(u.CacheReadTokens, 0),
+		CacheWriteTokens: max(u.CacheCreationTokens, u.CacheWriteTokens, 0), TotalTokens: max(u.TotalTokens, 0),
 	}
 	if v := modelgateway.Decimal(u.Cost.String()); v != "" {
 		f.Costs = append(f.Costs, modelgateway.BackendCost{Basis: modelgateway.CostBasisStandard, Amount: v})

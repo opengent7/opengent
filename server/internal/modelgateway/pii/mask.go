@@ -1701,27 +1701,55 @@ func maskResponsesInputItem(m map[string]any, sess *Session) (map[string]any, bo
 }
 
 func maskJSONStrings(v any, sess *Session) (any, bool) {
-	switch x := v.(type) {
-	case string:
-		return MaskText(x, sess)
-	case []any:
-		changed := false
-		for i, elem := range x {
-			if ne, c := maskJSONStrings(elem, sess); c {
-				x[i] = ne
-				changed = true
-			}
-		}
-		return x, changed
-	case map[string]any:
-		changed := false
-		for k, val := range x {
-			if nv, c := maskJSONStrings(val, sess); c {
-				x[k] = nv
-				changed = true
-			}
-		}
-		return x, changed
+	if s, ok := v.(string); ok {
+		return MaskText(s, sess)
 	}
-	return v, false
+	type frame struct {
+		slice []any
+		obj   map[string]any
+	}
+	var stack []frame
+	switch x := v.(type) {
+	case []any:
+		stack = append(stack, frame{slice: x})
+	case map[string]any:
+		stack = append(stack, frame{obj: x})
+	default:
+		return v, false
+	}
+	changed := false
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if cur.slice != nil {
+			for i, elem := range cur.slice {
+				switch e := elem.(type) {
+				case string:
+					if ns, c := MaskText(e, sess); c {
+						cur.slice[i] = ns
+						changed = true
+					}
+				case []any:
+					stack = append(stack, frame{slice: e})
+				case map[string]any:
+					stack = append(stack, frame{obj: e})
+				}
+			}
+			continue
+		}
+		for k, val := range cur.obj {
+			switch e := val.(type) {
+			case string:
+				if ns, c := MaskText(e, sess); c {
+					cur.obj[k] = ns
+					changed = true
+				}
+			case []any:
+				stack = append(stack, frame{slice: e})
+			case map[string]any:
+				stack = append(stack, frame{obj: e})
+			}
+		}
+	}
+	return v, changed
 }

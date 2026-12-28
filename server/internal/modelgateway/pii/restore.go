@@ -1255,32 +1255,58 @@ func restoreJSONBody(body []byte, sess *Session) []byte {
 }
 
 func restoreJSONValues(v any, sess *Session) (any, bool) {
-	switch x := v.(type) {
-	case string:
-		out := RestoreText(x, sess)
-		return out, out != x
-	case []any:
-		changed := false
-		for i, elem := range x {
-			ne, c := restoreJSONValues(elem, sess)
-			if c {
-				x[i] = ne
-				changed = true
-			}
-		}
-		return x, changed
-	case map[string]any:
-		changed := false
-		for k, val := range x {
-			nv, c := restoreJSONValues(val, sess)
-			if c {
-				x[k] = nv
-				changed = true
-			}
-		}
-		return x, changed
+	if s, ok := v.(string); ok {
+		out := RestoreText(s, sess)
+		return out, out != s
 	}
-	return v, false
+	type frame struct {
+		slice []any
+		obj   map[string]any
+	}
+	var stack []frame
+	switch x := v.(type) {
+	case []any:
+		stack = append(stack, frame{slice: x})
+	case map[string]any:
+		stack = append(stack, frame{obj: x})
+	default:
+		return v, false
+	}
+	changed := false
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if cur.slice != nil {
+			for i, elem := range cur.slice {
+				switch e := elem.(type) {
+				case string:
+					if out := RestoreText(e, sess); out != e {
+						cur.slice[i] = out
+						changed = true
+					}
+				case []any:
+					stack = append(stack, frame{slice: e})
+				case map[string]any:
+					stack = append(stack, frame{obj: e})
+				}
+			}
+			continue
+		}
+		for k, val := range cur.obj {
+			switch e := val.(type) {
+			case string:
+				if out := RestoreText(e, sess); out != e {
+					cur.obj[k] = out
+					changed = true
+				}
+			case []any:
+				stack = append(stack, frame{slice: e})
+			case map[string]any:
+				stack = append(stack, frame{obj: e})
+			}
+		}
+	}
+	return v, changed
 }
 
 func encodeJSON(v any) []byte {

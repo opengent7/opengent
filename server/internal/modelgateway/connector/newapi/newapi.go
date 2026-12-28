@@ -9,9 +9,11 @@ import (
 
 const PluginKey = "new-api"
 
-const Version = "1.4.2"
+const Version = "1.5.0"
 
-const BackendVersion = "v1.0.0-rc.44"
+const BackendVersion = "v1.0.0-rc.53"
+
+var BackendVersions = []string{BackendVersion, "v1.0.0-rc.44"}
 
 var ManagementScopes = map[string][]string{
 	modelgateway.CapabilityUsageRead:      {"usage:read"},
@@ -38,8 +40,8 @@ var CapabilityTiers = map[string]modelgateway.ManagementTier{
 
 func Backend() connector.Backend {
 	return connector.Backend{
-		PluginKey: PluginKey, Version: Version, BackendVersions: []string{BackendVersion},
-		Protocols:        []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic},
+		PluginKey: PluginKey, Version: Version, BackendVersions: BackendVersions,
+		Protocols:        []wire.Protocol{wire.Chat, wire.Responses, wire.Anthropic, wire.Gemini},
 		AuthHeader:       native.HeaderAuthorization,
 		CompatibilityRef: "compatibility/new-api.json",
 		Capabilities: []string{

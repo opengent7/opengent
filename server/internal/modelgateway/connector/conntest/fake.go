@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
 type Request struct {
@@ -148,6 +150,12 @@ func (s *Server[F]) Record(r *http.Request) (Request, int) {
 		Stream bool   `json:"stream"`
 	}
 	_ = json.Unmarshal(raw, &meta)
+	if meta.Model == "" {
+		if m, act, ok := wire.ParseGeminiAction(r.URL.Path); ok {
+			meta.Model = m
+			meta.Stream = act == "streamGenerateContent"
+		}
+	}
 	req := Request{
 		Method: r.Method, Path: r.URL.Path, Query: r.URL.RawQuery,
 		Authorization: r.Header.Get("Authorization"), XAPIKey: r.Header.Get("X-Api-Key"),
@@ -195,6 +203,9 @@ func ProtocolName(path string) string {
 	case "/v1/messages":
 		return "messages"
 	default:
+		if _, _, ok := wire.ParseGeminiAction(path); ok {
+			return "gemini"
+		}
 		return ""
 	}
 }
@@ -221,6 +232,12 @@ func WholeResponse(name, idSuffix, model string, baseInput int) string {
 				`"text":"SECRET_ANSWER_TEXT"}],"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":%d,"output_tokens":5}}`,
 			idSuffix, model, baseInput+2,
 		)
+	case "gemini":
+		return fmt.Sprintf(
+			`{"responseId":"resp_%s","modelVersion":%q,"candidates":[{"index":0,"content":{"role":"model","parts":[{"text":"SECRET_ANSWER_TEXT"}]},"finishReason":"STOP"}],`+
+				`"usageMetadata":{"promptTokenCount":%d,"candidatesTokenCount":6,"totalTokenCount":%d}}`,
+			idSuffix, model, baseInput+3, baseInput+9,
+		)
 	default:
 		return `{}`
 	}
@@ -228,7 +245,7 @@ func WholeResponse(name, idSuffix, model string, baseInput int) string {
 
 func TerminalSSE(ev string) bool {
 	return strings.Contains(ev, "event: message_stop") || strings.Contains(ev, "event: response.completed") ||
-		strings.Contains(ev, "data: [DONE]")
+		strings.Contains(ev, "data: [DONE]") || strings.Contains(ev, `"finishReason":"STOP"`)
 }
 
 func ServeInference(w http.ResponseWriter, r *http.Request, fixtures fs.FS, name, idSuffix, model string, baseInput int, stream, failing bool, f StreamFailure) {

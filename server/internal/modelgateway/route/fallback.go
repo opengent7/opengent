@@ -140,19 +140,24 @@ func (s *State) DispatchWithOptions(ctx context.Context, cs []Candidate, opt Dis
 			status := 0
 			modelScoped := false
 			quotaExhausted := false
+			noRest := false
+			noRetry := false
+			restricted := false
 			slowStart := false
 			if errors.As(err, &e) {
-				retry, status, modelScoped, quotaExhausted, slowStart = e.RetryAfter, e.StatusCode, e.ModelScoped, e.QuotaExhausted, e.SlowStart
+				retry, status, modelScoped, quotaExhausted = e.RetryAfter, e.StatusCode, e.ModelScoped, e.QuotaExhausted
+				noRest, noRetry, restricted, slowStart = e.NoRest, e.NoRetry, e.Restricted, e.SlowStart
 			}
 			switch {
 			case slowStart:
 				s.recordSlowStart(c)
+			case noRest:
 			default:
-				s.failedWithScope(c, class, status, retry, modelScoped)
+				s.failedWithRestricted(c, class, status, retry, modelScoped, restricted)
 				if quotaExhausted && (opt.Strategy == StrategyDrain || opt.Strategy == StrategyPaceDrain) {
 					s.MarkQuotaExhausted(opt.Group, c, cands)
 				}
-				if isTransientBusy(class, status, quotaExhausted) {
+				if !noRetry && isTransientBusy(class, status, quotaExhausted) {
 					var readyAt time.Time
 					if retry > 0 {
 						readyAt = s.now().Add(retry)

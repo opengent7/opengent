@@ -1,13 +1,34 @@
 # Magpie 上游来源
 
 > 状态：有效
-> 最后核对：2026-12-15（补充对齐 Magpie `eventStream` 的 `wire.SniffEventStream` / `HasEventStreamPrefix` 无头 SSE 探测，修复真实 ChatGPT Codex 省略 `Content-Type` 时的计量与跨协议翻译）
+> 最后核对：2026-12-28（上游对齐至 yetone/magpie 2fb19e9dd86b：Token 上限防溢出、$ref/深层 JSON 边界、工具参数循环检测、OpenResponses/Gemini/Chat/Anthropic 翻译修复、错误分类与路由韧性、ChatGPT Codex 协议与插件/预设同步）
 > 关联代码：server/internal/modelgateway/
 
 `server/internal/modelgateway` 中迁入的代码来自 Magpie 的 fork [opengent7/magpie](https://github.com/opengent7/magpie)（上游 [yetone/magpie](https://github.com/yetone/magpie)，MIT，`Copyright (c) 2026 yetone`，许可证原文见同目录 `LICENSE.magpie`）。迁入范围与剥离清单见 `docs/archive/plan-model-gateway-plugins.md` §6.3.2、§6.3.3；元数据白名单与迭代边界见 D-076、D-078、D-122、D-145。
 
-- 上游固定提交：`36f6f507ae873249e3bde3d482147e6a5dc80e01`
-- fork：`opengent7/magpie` 已快进到该上游 HEAD 并推送（未强推）；`f8214ec9` 已包含在新 HEAD 中，`native/auth.go` 仍只取其中的单认证头选择，不迁入运行时按 401 正文自动写回。
+- 上游固定提交：`2fb19e9dd86bf32e18699211c4e764a539a80f7e`
+- fork：`opengent7/magpie` 上次同步基线为 `36f6f507ae87`，本次按文件核对并合入 `36f6f507ae87..2fb19e9dd86b`（2,790 个提交中的模型网关核心安全边界、协议翻译、错误分类、路由与预设改进）；`native/auth.go` 仍只取单认证头选择，不迁入运行时按 401 正文自动写回。
+
+## 2026-12-28 上游同步（36f6f507ae87..2fb19e9dd86b）
+
+- **安全边界、计量与循环检测**：
+  - `meter/{usage,sniff}.go` 与 `gateway/modelgateway.go`：合入 `2fb19e9dd`（`Usage.Believed()` 将单次调用各项 Token 钳位在 `0..1e12`、`CacheWrite1h <= CacheWrite`、`WebSearchRequests <= 1e6`，防止恶意或异常上游负数/超大计数导致 int64 溢出或回退额度）、`77f9a1f0b`（Anthropic `message_delta` 显式携带 `input_tokens` 且总提示 Token > 0 时覆盖 `message_start` 估算值，同时在未重报 5m/1h 拆分时保留 `CacheWrite1h`）、`db5227c77`（`response.reasoning.delta` / `response.reasoning_summary.delta` 纳入首字内容时间）。
+  - `loopguard/loopguard.go`：合入 `70e117e91` 与 `659834eb5`（流式工具参数非空白重复循环检测 `argRepeatRun`，按 Anthropic/Responses 边界重置并按 Chat `tool_calls[].index` 隔离，仍严守零文本留存隐私不变量）、`2bb6bf9ca`（`unitCycle.dataDistinct` 避免逐行变化的数字表格 HTML/JSX/XML 误报）、`db5227c77`（OpenResponses reasoning delta 接入）。
+  - `translate/{schema,gemini}.go` 与 `pii/{mask,restore}.go`：合入 `0642255d6`（`$ref` 按 `(ref, depth)` 记忆化与工作预算上限，防止指数级 `$ref` DAG 放大）、`b698396bf`（Gemini schema 转换使用 `UseNumber()` 保留超过 `2^53-1` 的大整数并设递归深度/节点上限）、`d3f1c39e5`（PII 请求脱敏与响应回填递归深度上限保护）。
+- **协议翻译与推理强度**：
+  - `translate/{anthropic,effort}.go`：合入 `56be84950`（`effortInOutputConfig` 扩展至 `glm-5.4`、`minimax-m3.1-flash`、`minimax-m4`）与 `77f9a1f0b`。
+  - `translate/chat.go`：合入 `919cc2897`（`<think>` 闭合扫描识别 ```` ``` ```` 与 `~~~` 围栏代码块及行内代码）与 `34c3f162d`（先发 `id`、后块补 `name` 的流式工具调用缓存后再发出）。
+  - `translate/responses.go`：合入 `7a1c5d51c`（`input_image` 兼容对象形态 `image_url: {"url": ...}`）、`db5227c77`（OpenResponses `response.reasoning.delta` / `response.reasoning_summary.delta`）、`a7654a42b`（仅在 `response.completed` 的 `output` 中给出内容/工具调用时补发事件）。
+  - `translate/{gemini,ir}.go`：合入 `8054f2e98`（无 ID `functionCall` 生成确定性序号 `call_g_N` 以稳定上游提示词缓存前缀）与 `3e59e1607`（透传合法 `serviceTier`：`standard`/`flex`/`priority`）。
+- **原生上游、错误分类与订阅**：
+  - `native/{errors,compat,native}.go` 与 `modelgateway/errors.go`：合入 `d582d073e`（OpenRouter 规范 `error_type` 映射，`content_policy_violation`/`refusal` 不冷却直接切换、`max_tokens_exceeded` 归为 400 不误冷）、`3fac6b4f6`（403 `account_inactive` 单账户 2 小时受限冷却）、`b92dbdc17`（Google 等 400 无效 API Key 归类为 `auth` 以切换下一把密钥）、`988870fc7`（Bedrock 数据留存审查 403 单模型无冷却切换）、`df5de6ae7`（中转 503 额度耗尽归类为限流耗尽）、`c3e0cc22a`（遵循上游 `X-Should-Retry: false`）、`85fdaa97a`（Anthropic 直通 `thinking.type=enabled` 缺失 `budget_tokens` 时按 `output_config.effort` 与 `max_tokens` 自动补齐）。
+  - `native/chatgpt/{codex,oauth}.go`：合入 `6c3d34064`（HTTP 请求不再发送 `OpenAI-Beta: responses=experimental`；Codex 自身请求保留 `msg_`/`fc_`/`rs_` 条目 ID 且无 `encrypted_content` 的 reasoning 仍去 ID）、`ab870eb0d`（`x-codex-*` 响应头窗口分钟数与重置时间合法范围校验）、`4442991db`/`b95977742`（刷新接口 429/5xx 或无明确撤销码的 401 不再误判永久登出）。
+- **路由与韧性**：
+  - `route/{strategies,affinity,weighted,routing,fallback}.go`：合入 `1663d526a`（无 credits 兜底且额度耗尽的账户在所有策略下统一排到有余量账户之后且不继续粘连）、`cafa7ffa4`（`weighted` + `auto` 粘连在新轮次超出权重冗余 `weightSlack=20` 时让位给欠配兄弟成员）、支持 `NoRest` / `NoRetry` / `Restricted`（2h）冷却语义。
+- **供应商插件宿主与预设**：
+  - `magpieplugin/host.mjs` & `domain/magpie_provider_plugin.go`：合入 `5429cb446`（插件选项键允许大写字母 `[A-Za-z0-9_-]{1,40}`）、`f8074d4f5`（透传模型 `maxContext` -> `max_context`）、`0c95e8e04`（隔离 `unhandledRejection`/`uncaughtException` 防单插件异常拖垮宿主）、`5eb8ea24c`（单行 stderr 日志上限 16 KiB）、`9b494598f`（流式中止返回错误而非正常完成）。
+  - `domain/model_gateway_presets.go`：同步 Volcengine Ark 套餐（新增 `doubao-seed-2.2-turbo`、`coze-2.2-turbo`、`kimi-k3.2-flash`、`deepseek-v4.1-flash-1214`，移除 `kimi-k3`）、Bailian Token Plan `ResponsesBaseURL`（`#9203`）、Bedrock（`claude-opus-5-6` / `sonnet-5-6` / `haiku-5-5` / `gpt-6.3-astra` / `gpt-6.2-sol`）、Vertex（`gemini-helium` / `claude-opus-5-6` / `sonnet-5-6`）、ModelScope Global 区域（`api-inference.modelscope.ai/v1`），新增 `perplexity`（Orchestrator API）与 `packyapi` 预设。
+- `native.Plugin` 版本升级至 `1.0.0-magpie.2fb19e9dd86b`，同步更新 `catalog/compatibility/opengent.json` 与 `catalog/digests_gen.go`。
 
 ## 2026-12-13 原生订阅与内核/预设对齐（588ad98b8aa4..36f6f507ae87，D-145）
 

@@ -121,6 +121,13 @@ func StreamContinued(
 						looped = true
 						return
 					}
+				case KToolStart:
+					lg.ResetTool()
+				case KToolArgs:
+					if lg.FeedToolArgs(ev.Text, false) {
+						looped = true
+						return
+					}
 				}
 			}
 			switch ev.Kind {
@@ -148,6 +155,7 @@ func StreamContinued(
 				enc.keepalive()
 			}
 		}
+		errStopRead := errors.New("stop")
 		readErr = wire.ReadSSEAlive(body, func(_, data string) error {
 			if upstreamEnds(upstream, data) {
 				ended = true
@@ -158,8 +166,14 @@ func StreamContinued(
 			if looped {
 				return ErrLoopDetected
 			}
+			if failed {
+				return errStopRead
+			}
 			return nil
 		}, alive)
+		if errors.Is(readErr, errStopRead) {
+			readErr = nil
+		}
 		return ended, failed, readErr
 	}
 

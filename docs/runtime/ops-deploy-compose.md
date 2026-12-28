@@ -1,7 +1,7 @@
 # 单机 Compose 部署
 
 > 状态：有效
-> 最后核对：2026-12-19（基线提交 e2906517；修正 Compose 多副本说明、镜像清单与沙箱自定义镜像说明）
+> 最后核对：2026-12-28（升级可选 Sub2API 锁定镜像至 0.2.33）
 > 关联代码：`deploy/compose/`、`deploy/docker/`、`scripts/build-image-binaries.sh`、`scripts/build-runtime-multiarch.sh`、`scripts/e2e-m1a.sh`、`Makefile`
 
 全部配置项、对应的环境变量与默认值见 [`server/internal/config/REFERENCE.md`](../../server/internal/config/REFERENCE.md)（由代码生成）；本文只说明部署相关的取值。
@@ -168,7 +168,7 @@ docker compose start image-registry
 docker compose --profile sub2api up -d sub2api   # 控制台与推理 API 127.0.0.1:18080；Gateway 经 http://sub2api:8080 访问
 ```
 
-- **数据库**：一次性服务 `sub2api-db-init` 以平台库所有者（`OPENGENT_DB_USER`）连接平台 PostgreSQL，执行 `deploy/helm/opengent/files/sub2api-init-db.sh`（与 Helm 同一脚本，幂等）：建立专用登录角色 `sub2api`（不是超级用户，不能建库、建角色，不继承其他角色、不能 `SET ROLE opengent_app`）与它拥有的独立数据库 `sub2api`，Sub2API 的迁移只在这个库里建表。不放进平台库的独立 schema，是因为 Sub2API 0.2.16 的迁移写死 `public`（`table_schema = 'public'`、`to_regclass('public.…')`、`CREATE FUNCTION public.…`）。平台库、RLS 与 `opengent_app` 不变；`sub2api` 角色连上平台库也读不到任何表（`permission denied`），不能建表。上面四个变量缺任何一个时 `sub2api-db-init` 失败，`sub2api` 不启动。
+- **数据库**：一次性服务 `sub2api-db-init` 以平台库所有者（`OPENGENT_DB_USER`）连接平台 PostgreSQL，执行 `deploy/helm/opengent/files/sub2api-init-db.sh`（与 Helm 同一脚本，幂等）：建立专用登录角色 `sub2api`（不是超级用户，不能建库、建角色，不继承其他角色、不能 `SET ROLE opengent_app`）与它拥有的独立数据库 `sub2api`，Sub2API 的迁移只在这个库里建表。不放进平台库的独立 schema，是因为 Sub2API 0.2.33 的迁移写死 `public`（`table_schema = 'public'`、`to_regclass('public.…')`、`CREATE FUNCTION public.…`）。平台库、RLS 与 `opengent_app` 不变；`sub2api` 角色连上平台库也读不到任何表（`permission denied`），不能建表。上面四个变量缺任何一个时 `sub2api-db-init` 失败，`sub2api` 不启动。
 - **Redis**：专用的 `sub2api-redis`（Valkey，AOF 持久化到卷 `sub2api-redis`）。
 - **部署条件**：Compose 设置 `GATEWAY_LOG_UPSTREAM_ERROR_BODY=false`、`OPS_ENABLED=false`、`LOG_OUTPUT_TO_FILE=false`、`GATEWAY_MAX_ACCOUNT_SWITCHES=1`；Prompt Audit 在 Sub2API 控制台中，默认关闭，保持关闭。已知情况：上游出错时 Sub2API 仍把上游错误文本写到标准输出与其 `ops_system_logs` 表（无配置可关），产品负责人 2026-10-22 接受，不阻塞成员流量。
 - **接入**：打开 `http://127.0.0.1:18080`，以 `OPENGENT_SUB2API_ADMIN_EMAIL` / `OPENGENT_SUB2API_ADMIN_PASSWORD` 登录，先完成"部署与运营合规承诺"的确认（运营方自己的确认；也可以管理员令牌 `POST /api/v1/admin/compliance/accept`，正文为确认语句与语言），再建 group、上游账户与推理 Key；推理 Key 按所属用户的余额计费，余额为 0 时返回 403 `INSUFFICIENT_BALANCE`。在 Admin Web 新建 Sub2API 连接，地址填 `http://sub2api:8080`，推理凭据填该 Key。

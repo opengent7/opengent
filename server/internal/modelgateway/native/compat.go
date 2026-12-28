@@ -5,6 +5,8 @@ package native
 
 import (
 	"bytes"
+	"encoding/json"
+	"strings"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
@@ -33,7 +35,8 @@ func compatBody(proto wire.Protocol, body []byte, model string, stream bool) []b
 		return body
 	}
 	needStreamOpts := proto == wire.Chat && stream
-	if model == "" && !needStreamOpts {
+	needThinkingBudget := proto == wire.Anthropic && bytes.Contains(body, []byte(`"thinking"`))
+	if model == "" && !needStreamOpts && !needThinkingBudget {
 		return body
 	}
 	var fieldBuf [16]wire.TopLevelField
@@ -74,14 +77,19 @@ func compatBody(proto wire.Protocol, body []byte, model string, stream bool) []b
 	if needStreamOpts {
 		rawOpts, setOpts = ensureChatStreamOptions(body, fields)
 	}
-	if !needModel && !setOpts {
+	var rawThinking []byte
+	setThinking := false
+	if needThinkingBudget {
+		rawThinking, setThinking = ensureAnthropicThinkingBudget(body, fields)
+	}
+	if !needModel && !setOpts && !setThinking {
 		return body
 	}
-	return spliceCompatBody(body, fields, needModel, model, setOpts, rawOpts)
+	return spliceCompatBody(body, fields, needModel, model, setOpts, rawOpts, setThinking, rawThinking)
 }
 
-func spliceCompatBody(body []byte, fields []wire.TopLevelField, needModel bool, model string, setOpts bool, rawOpts []byte) []byte {
-	var ops [2]wire.SpliceOp
+func spliceCompatBody(body []byte, fields []wire.TopLevelField, needModel bool, model string, setOpts bool, rawOpts []byte, setThinking bool, rawThinking []byte) []byte {
+	var ops [3]wire.SpliceOp
 	nOps := 0
 	var modelBuf [128]byte
 	if needModel {
@@ -100,8 +108,79 @@ func spliceCompatBody(body []byte, fields []wire.TopLevelField, needModel bool, 
 		}
 		nOps++
 	}
+	if setThinking {
+		ops[nOps] = wire.SpliceOp{
+			Kind:     wire.SpliceSetExact,
+			Key:      "thinking",
+			RawValue: rawThinking,
+		}
+		nOps++
+	}
 	obj := wire.TopLevelObject{Src: body, Fields: fields}
 	return obj.Splice(ops[:nOps]...)
+}
+
+func ensureAnthropicThinkingBudget(src []byte, fields []wire.TopLevelField) ([]byte, bool) {
+	var rawThinking, rawOutputConfig, rawMaxTokens []byte
+	for i := range fields {
+		f := &fields[i]
+		switch {
+		case f.KeyEquals(src, "thinking"):
+			rawThinking = f.ValRaw(src)
+		case f.KeyEquals(src, "output_config"):
+			rawOutputConfig = f.ValRaw(src)
+		case f.KeyEquals(src, "max_tokens"):
+			rawMaxTokens = f.ValRaw(src)
+		}
+	}
+	if len(rawThinking) == 0 || rawThinking[0] != '{' {
+		return nil, false
+	}
+	var th map[string]any
+	if json.Unmarshal(rawThinking, &th) != nil || th["type"] != "enabled" {
+		return nil, false
+	}
+	if bt, ok := th["budget_tokens"].(float64); ok && bt > 0 {
+		return nil, false
+	}
+	effort := ""
+	if len(rawOutputConfig) > 0 && rawOutputConfig[0] == '{' {
+		var oc struct {
+			Effort string `json:"effort"`
+		}
+		if json.Unmarshal(rawOutputConfig, &oc) == nil {
+			effort = strings.ToLower(strings.TrimSpace(oc.Effort))
+		}
+	}
+	budget := 10000
+	switch effort {
+	case "low", "minimal":
+		budget = 4096
+	case "medium":
+		budget = 10000
+	case "high":
+		budget = 24000
+	case "xhigh", "max":
+		budget = 32000
+	}
+	if len(rawMaxTokens) > 0 {
+		var maxTokens int
+		if json.Unmarshal(rawMaxTokens, &maxTokens) == nil && maxTokens > 0 && budget >= maxTokens {
+			if maxTokens > 2048 {
+				budget = maxTokens - 1024
+			} else if maxTokens > 1024 {
+				budget = maxTokens - 1
+			} else {
+				return nil, false
+			}
+		}
+	}
+	th["budget_tokens"] = budget
+	b, err := json.Marshal(th)
+	if err != nil {
+		return nil, false
+	}
+	return b, true
 }
 
 var defaultStreamOptionsRaw = []byte(`{"include_usage":true}`)

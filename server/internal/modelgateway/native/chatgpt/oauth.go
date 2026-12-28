@@ -570,14 +570,17 @@ func extractRefreshErrorCode(b []byte) string {
 }
 
 func isRefreshPermanentlyGone(status int, body []byte) bool {
+	if status != http.StatusBadRequest && status != http.StatusUnauthorized {
+		return false
+	}
 	code := strings.ToLower(extractRefreshErrorCode(body))
-	switch {
-	case code == "refresh_token_expired", code == "refresh_token_reused", code == "refresh_token_invalidated":
-		return true
-	case status == http.StatusBadRequest && code == "invalid_grant":
+	switch code {
+	case "refresh_token_expired", "refresh_token_reused", "refresh_token_invalidated",
+		"token_revoked", "token_invalidated", "invalid_grant",
+		"account_deactivated", "account_suspended":
 		return true
 	}
-	return status == http.StatusUnauthorized && code != ""
+	return false
 }
 
 func RevokeToken(ctx context.Context, client *http.Client, ep Endpoints, refreshToken string) error {
