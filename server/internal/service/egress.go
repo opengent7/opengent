@@ -419,9 +419,10 @@ func egressInstanceStates() []string {
 }
 
 const (
-	nodeHeartbeatGrace    = 2 * time.Minute
-	egressSyncConcurrency = 32
-	egressSendTimeout     = 10 * time.Second
+	nodeHeartbeatGrace          = 2 * time.Minute
+	egressSyncConcurrency       = 32
+	egressSendTimeout           = 10 * time.Second
+	egressNodeInstanceBatchSize = 256
 )
 
 type egressPlatformSnapshot struct {
@@ -737,29 +738,87 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 	}
 
 	var (
-		nodes      []sqlc.ListEgressNodesRow
-		nodesErr   error
-		tunnelRows []sqlc.ListTunnelEgressInstancesRow
-		tunnelErr  error
+		nodes        []sqlc.ListEgressNodesRow
+		nodesErr     error
+		tunnelRows   []sqlc.ListTunnelEgressInstancesRow
+		tunnelErr    error
+		batchNodes   []sqlc.ListEgressNodesRow
+		batchTunnel  []sqlc.ListTunnelEgressInstancesRow
+		nodesLoaded  bool
+		tunnelLoaded bool
 	)
-	var listGroup errgroup.Group
-	listGroup.Go(func() error {
-		nodesErr = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			nodes, err = q.ListEgressNodes(ctx, ts(now.Add(-nodeHeartbeatGrace)))
-			return err
+	cutoff := ts(now.Add(-nodeHeartbeatGrace))
+	states := egressInstanceStates()
+	listErr := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListEgressNodes(ctx, cutoff)
+			if err != nil {
+				return err
+			}
+			batchNodes = rows
+			nodesLoaded = true
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			rows, err := q.ListTunnelEgressInstances(ctx, states)
+			if err != nil {
+				return err
+			}
+			batchTunnel = rows
+			tunnelLoaded = true
+			return nil
+		},
+	)
+	switch {
+	case listErr == nil:
+		nodes = batchNodes
+		tunnelRows = batchTunnel
+	case nodesLoaded && !tunnelLoaded:
+		tunnelErr = listErr
+		if ctx.Err() != nil {
+			nodesErr = ctx.Err()
+		} else {
+			var fetched []sqlc.ListEgressNodesRow
+			nodesErr = s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				fetched, err = q.ListEgressNodes(ctx, cutoff)
+				return err
+			})
+			if nodesErr == nil {
+				nodes = fetched
+			}
+		}
+	case !nodesLoaded && ctx.Err() == nil:
+		var fallbackGroup errgroup.Group
+		fallbackGroup.Go(func() error {
+			var fetched []sqlc.ListEgressNodesRow
+			nodesErr = s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				fetched, err = q.ListEgressNodes(ctx, cutoff)
+				return err
+			})
+			if nodesErr == nil {
+				nodes = fetched
+			}
+			return nil
 		})
-		return nil
-	})
-	listGroup.Go(func() error {
-		tunnelErr = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var err error
-			tunnelRows, err = q.ListTunnelEgressInstances(ctx, egressInstanceStates())
-			return err
+		fallbackGroup.Go(func() error {
+			var fetched []sqlc.ListTunnelEgressInstancesRow
+			tunnelErr = s.store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				fetched, err = q.ListTunnelEgressInstances(ctx, states)
+				return err
+			})
+			if tunnelErr == nil {
+				tunnelRows = fetched
+			}
+			return nil
 		})
-		return nil
-	})
-	_ = listGroup.Wait()
+		_ = fallbackGroup.Wait()
+	default:
+		nodesErr = listErr
+		tunnelErr = listErr
+	}
 
 	if nodesErr != nil {
 		addErr(fmt.Errorf("list egress nodes: %w", nodesErr))
@@ -773,20 +832,49 @@ func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
 	if nodesErr == nil && len(nodes) > 0 {
 		var fetchGroup errgroup.Group
 		fetchGroup.SetLimit(egressSyncConcurrency)
-		for i, n := range nodes {
+		for start := 0; start < len(nodes); start += egressNodeInstanceBatchSize {
+			end := min(start+egressNodeInstanceBatchSize, len(nodes))
 			if ctx.Err() != nil {
-				nodeInstErrs[i] = ctx.Err()
+				for i := start; i < end; i++ {
+					nodeInstErrs[i] = ctx.Err()
+				}
 				continue
 			}
+			chunkNodes := nodes[start:end]
+			nodeIDs := make([]string, len(chunkNodes))
+			indexByNodeID := make(map[string]int, len(chunkNodes))
+			for j, n := range chunkNodes {
+				nodeIDs[j] = n.ID
+				indexByNodeID[n.ID] = start + j
+			}
 			fetchGroup.Go(func() error {
-				err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-					var qerr error
-					nodeInsts[i], qerr = q.ListNodeEgressInstances(ctx, sqlc.ListNodeEgressInstancesParams{
-						NodeID: text(n.ID), States: egressInstanceStates(),
+				var rows []sqlc.ListNodesEgressInstancesRow
+				err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+					fetched, qerr := q.ListNodesEgressInstances(ctx, sqlc.ListNodesEgressInstancesParams{
+						NodeIds: nodeIDs,
+						States:  states,
 					})
-					return qerr
+					if qerr != nil {
+						return qerr
+					}
+					rows = fetched
+					return nil
 				})
-				nodeInstErrs[i] = err
+				if err != nil {
+					for i := start; i < end; i++ {
+						nodeInstErrs[i] = err
+					}
+					return nil
+				}
+				for _, r := range rows {
+					if idx, ok := indexByNodeID[r.NodeID]; ok {
+						nodeInsts[idx] = append(nodeInsts[idx], sqlc.ListNodeEgressInstancesRow{
+							ID:        r.ID,
+							TenantID:  r.TenantID,
+							ProjectID: r.ProjectID,
+						})
+					}
+				}
 				return nil
 			})
 		}

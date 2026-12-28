@@ -1145,6 +1145,50 @@ func (q *Queries) ListNodeEgressInstances(ctx context.Context, arg ListNodeEgres
 	return items, nil
 }
 
+const listNodesEgressInstances = `-- name: ListNodesEgressInstances :many
+SELECT node_id::text AS node_id, id, tenant_id, project_id FROM agent_instances
+WHERE node_id = ANY($1::text[]) AND state = ANY($2::text[])
+ORDER BY node_id, id
+`
+
+type ListNodesEgressInstancesParams struct {
+	NodeIds []string
+	States  []string
+}
+
+type ListNodesEgressInstancesRow struct {
+	NodeID    string
+	ID        string
+	TenantID  string
+	ProjectID string
+}
+
+// scope: platform 出站策略同步任务按节点批次列出承载的实例。
+func (q *Queries) ListNodesEgressInstances(ctx context.Context, arg ListNodesEgressInstancesParams) ([]ListNodesEgressInstancesRow, error) {
+	rows, err := q.db.Query(ctx, listNodesEgressInstances, arg.NodeIds, arg.States)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListNodesEgressInstancesRow{}
+	for rows.Next() {
+		var i ListNodesEgressInstancesRow
+		if err := rows.Scan(
+			&i.NodeID,
+			&i.ID,
+			&i.TenantID,
+			&i.ProjectID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlatformEgressInstances = `-- name: ListPlatformEgressInstances :many
 SELECT i.id, i.tenant_id, i.project_id, i.target_id::text AS target_id, coalesce(i.platform_entry, '')::text AS platform_entry,
        c.egress_mode

@@ -58,6 +58,16 @@ func (db *fakeEgressSyncDB) Query(_ context.Context, query string, args ...any) 
 			rows = append(rows, []string{n.ID, n.TenantID, n.EgressPolicyHash})
 		}
 		return &stringTupleRows{rows: rows, idx: -1}, nil
+	case strings.Contains(query, "ListNodesEgressInstances"):
+		nodeIDs := args[0].([]string)
+		states := args[1].([]string)
+		var rows [][]string
+		for _, inst := range db.instances {
+			if inst.nodeID != "" && slices.Contains(nodeIDs, inst.nodeID) && slices.Contains(states, inst.state) {
+				rows = append(rows, []string{inst.nodeID, inst.id, inst.tenantID, inst.projectID})
+			}
+		}
+		return &stringTupleRows{rows: rows, idx: -1}, nil
 	case strings.Contains(query, "ListNodeEgressInstances"):
 		nodeID := args[0].(pgtype.Text).String
 		states := args[1].([]string)
