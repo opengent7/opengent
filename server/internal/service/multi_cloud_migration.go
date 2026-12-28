@@ -29,11 +29,14 @@ type MultiCloudService struct {
 	store            *store.Store
 	audit            *audit.Recorder
 	enqueueMigration func(ctx context.Context, tenantID, migrationID string) error
+	productionMode   bool
 }
 
 func NewMultiCloudService(st *store.Store, rec *audit.Recorder) *MultiCloudService {
 	return &MultiCloudService{store: st, audit: rec}
 }
+
+func (s *MultiCloudService) SetProductionMode(production bool) { s.productionMode = production }
 
 func (s *MultiCloudService) SetMigrationEnqueuer(fn func(ctx context.Context, tenantID, migrationID string) error) {
 	s.enqueueMigration = fn
@@ -1164,6 +1167,39 @@ func (s *MultiCloudService) MigrateInstanceTargetFromAPI(ctx context.Context, in
 		}
 		if dstTarget.Type == "sandbox" {
 			dstTrack = domain.RuntimeTrack2A
+			if _, inCatalog := domain.LookupDriverCatalogEntry(dstTarget.SandboxDriver); inCatalog {
+				var quarantined []string
+				ps, perr := q.GetMultiCloudRolloutSettings(ctx)
+				if perr != nil && !errors.Is(perr, pgx.ErrNoRows) {
+					return perr
+				}
+				if perr == nil && len(ps.QuarantinedDrivers) > 0 {
+					if uerr := json.Unmarshal(ps.QuarantinedDrivers, &quarantined); uerr != nil {
+						return fmt.Errorf("decode quarantined_drivers: %w", uerr)
+					}
+				}
+				if serr := domain.RequireProductionSchedulable(dstTarget.SandboxDriver, s.productionMode, quarantined); serr != nil {
+					return errs.New(errs.CodeConflict, serr.Error())
+				}
+				if dstTarget.SandboxDriver == domain.SandboxDriverComputeSDK {
+					cfg, cerr := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{
+						TargetID: dstTarget.ID,
+						TenantID: dstTarget.TenantID,
+					})
+					if cerr != nil {
+						return cerr
+					}
+					var extra map[string]string
+					if len(cfg.ExtraOptions) > 0 {
+						if uerr := json.Unmarshal(cfg.ExtraOptions, &extra); uerr != nil {
+							return errs.New(errs.CodeConflict, "invalid computesdk extra_options")
+						}
+					}
+					if serr := domain.ValidateComputeSDKSubProvider(extra["sub_provider"], s.productionMode, quarantined); serr != nil {
+						return errs.New(errs.CodeConflict, serr.Error())
+					}
+				}
+			}
 		} else {
 			dstTrack = domain.RuntimeTrack1
 		}

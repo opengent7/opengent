@@ -27,6 +27,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/computesdk"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -337,8 +338,38 @@ func (s *TargetService) ListSandboxDrivers(ctx context.Context) ([]SandboxDriver
 	return out, err
 }
 
+func (s *TargetService) SetProductionMode(production bool) { s.productionMode = production }
+
+func (s *TargetService) checkDriverProductionPolicy(ctx context.Context, q *sqlc.Queries, driver string, extraOpts map[string]string) error {
+	if _, inCatalog := domain.LookupDriverCatalogEntry(driver); !inCatalog {
+		return nil
+	}
+	var quarantined []string
+	if ps, err := q.GetMultiCloudRolloutSettings(ctx); err == nil {
+		if len(ps.QuarantinedDrivers) > 0 {
+			if uerr := json.Unmarshal(ps.QuarantinedDrivers, &quarantined); uerr != nil {
+				return fmt.Errorf("decode quarantined_drivers: %w", uerr)
+			}
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err := domain.RequireProductionSchedulable(driver, s.productionMode, quarantined); err != nil {
+		return errs.New(errs.CodeConflict, err.Error())
+	}
+	if driver == domain.SandboxDriverComputeSDK {
+		if err := domain.ValidateComputeSDKSubProvider(extraOpts[computesdk.OptionSubProvider], s.productionMode, quarantined); err != nil {
+			return errs.New(errs.CodeInvalidArgument, err.Error())
+		}
+	}
+	return nil
+}
+
 func (s *TargetService) verifySandboxCreationPolicy(ctx context.Context, q *sqlc.Queries, sc tenantScope, in domain.SandboxTarget) error {
 	if err := checkDriverOffered(ctx, q, in.Driver); err != nil {
+		return err
+	}
+	if err := s.checkDriverProductionPolicy(ctx, q, in.Driver, in.ExtraOptions); err != nil {
 		return err
 	}
 	if in.Hosting == domain.SandboxSaaS {
@@ -900,6 +931,9 @@ func (s *TargetService) updateSandboxConfig(ctx context.Context, q *sqlc.Queries
 
 	plan, err := s.sandboxUpdatePlan(ctx, q, sc, t, cfg, in)
 	if err != nil {
+		return false, err
+	}
+	if err := s.checkDriverProductionPolicy(ctx, q, plan.Driver, plan.ExtraOptions); err != nil {
 		return false, err
 	}
 	nextDriver, nextHosting, nextEndpoint := plan.Driver, plan.Hosting, plan.Endpoint

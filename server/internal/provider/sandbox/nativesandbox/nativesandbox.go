@@ -1,0 +1,600 @@
+package nativesandbox
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+)
+
+const (
+	callTimeout     = 45 * time.Second
+	modalMaxRun     = 24 * time.Hour
+	OptionAccountID = "account_id"
+	OptionEnvID     = "environment_id"
+)
+
+type Profile struct {
+	Descriptor        domain.SandboxDriverDescriptor
+	DefaultEndpoint   string
+	DrainBeforeStop   bool
+	SuspendOnStop     bool
+	SupportsKeepData  bool
+	SupportsSessionOp bool
+}
+
+var nativeProfiles = []Profile{
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverModal,
+			DisplayName:         "Modal",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsSessionCap:  true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			DefaultMaxRun:       modalMaxRun,
+			Persistence:         provider.PersistenceSnapshot,
+			Hibernate:           provider.HibernateStop,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+			OptionSpecs: []domain.SandboxDriverOptionSpec{
+				{
+					Key:       domain.SandboxOptionSessionCap,
+					Label:     "Session Cap",
+					Storage:   domain.SandboxOptionStorageOptions,
+					Format:    "duration",
+					MaxLength: 32,
+				},
+			},
+		},
+		DefaultEndpoint:   "https://api.modal.com",
+		SupportsSessionOp: true,
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverCloudflare,
+			DisplayName:         "Cloudflare Sandbox",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			Persistence:         provider.PersistenceDisk,
+			Hibernate:           provider.HibernateStop,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+			OptionSpecs: []domain.SandboxDriverOptionSpec{
+				{
+					Key:        OptionAccountID,
+					Label:      "Account ID",
+					Storage:    domain.SandboxOptionStorageExtraOptions,
+					Required:   true,
+					Addressing: true,
+					Format:     "identifier",
+					MaxLength:  64,
+				},
+			},
+		},
+		DefaultEndpoint:  "https://api.cloudflare.com/client/v4",
+		SupportsKeepData: true,
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverSprites,
+			DisplayName:         "Sprites",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			Persistence:         provider.PersistencePause,
+			Hibernate:           provider.HibernatePause,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+		},
+		DefaultEndpoint: "https://api.sprites.dev",
+		DrainBeforeStop: true,
+		SuspendOnStop:   true,
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverRailway,
+			DisplayName:         "Railway",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			Persistence:         provider.PersistenceDisk,
+			Hibernate:           provider.HibernateStop,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+			OptionSpecs: []domain.SandboxDriverOptionSpec{
+				{
+					Key:        "project_id",
+					Label:      "Project ID",
+					Storage:    domain.SandboxOptionStorageOptions,
+					Required:   true,
+					Addressing: true,
+					Format:     "identifier",
+					MaxLength:  64,
+				},
+				{
+					Key:        OptionEnvID,
+					Label:      "Environment ID",
+					Storage:    domain.SandboxOptionStorageExtraOptions,
+					Addressing: true,
+					Format:     "identifier",
+					MaxLength:  64,
+				},
+			},
+		},
+		DefaultEndpoint:  "https://backboard.railway.com",
+		SupportsKeepData: true,
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverInstabox,
+			DisplayName:         "Instabox",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			Persistence:         provider.PersistenceDisk,
+			Hibernate:           provider.HibernateStop,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+		},
+		DefaultEndpoint: "https://api.instabox.dev",
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverAgent37,
+			DisplayName:         "Agent37",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			Persistence:         provider.PersistenceDisk,
+			Hibernate:           provider.HibernateStop,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+		},
+		DefaultEndpoint: "https://api.agent37.com",
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:             domain.SandboxDriverMicrosandbox,
+			DisplayName:        "Microsandbox",
+			Hostings:           []string{domain.SandboxSelfHosted, domain.SandboxSaaS},
+			DefaultEgressModes: []string{provider.EgressTunnel},
+			PrivateHTTPAllowed: true,
+			SupportsEphemeral:  true,
+			DefaultCustomImage: true,
+			Persistence:        provider.PersistenceDisk,
+			Hibernate:          provider.HibernateStop,
+			UserIsolation:      true,
+			RuntimeTrack:       domain.RuntimeTrack1,
+		},
+		DefaultEndpoint:  "https://api.microsandbox.dev",
+		SupportsKeepData: true,
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverFreestyle,
+			DisplayName:         "Freestyle",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			Persistence:         provider.PersistenceDisk,
+			Hibernate:           provider.HibernateStop,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+		},
+		DefaultEndpoint: "https://api.freestyle.sh",
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverBoat,
+			DisplayName:         "Boat",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			Persistence:         provider.PersistenceDisk,
+			Hibernate:           provider.HibernateStop,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+		},
+		DefaultEndpoint: "https://api.boat.dev",
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverBoxd,
+			DisplayName:         "Boxd",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			Persistence:         provider.PersistenceDisk,
+			Hibernate:           provider.HibernateStop,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+		},
+		DefaultEndpoint: "https://api.boxd.dev",
+	},
+	{
+		Descriptor: domain.SandboxDriverDescriptor{
+			Driver:              domain.SandboxDriverCubicle,
+			DisplayName:         "Cubicle",
+			Hostings:            []string{domain.SandboxSaaS},
+			DefaultEgressModes:  []string{provider.EgressTunnel},
+			RequiresPublicEntry: true,
+			SaaSRequiresHTTPS:   true,
+			SupportsEphemeral:   true,
+			DefaultCustomImage:  true,
+			Persistence:         provider.PersistenceDisk,
+			Hibernate:           provider.HibernateStop,
+			UserIsolation:       true,
+			RuntimeTrack:        domain.RuntimeTrack1,
+		},
+		DefaultEndpoint: "https://api.cubicle.dev",
+	},
+}
+
+func Profiles() []Profile {
+	out := make([]Profile, len(nativeProfiles))
+	for i, p := range nativeProfiles {
+		p.Descriptor = p.Descriptor.Clone()
+		out[i] = p
+	}
+	return out
+}
+
+func LookupProfile(driver string) (Profile, bool) {
+	for _, p := range nativeProfiles {
+		if p.Descriptor.Driver == driver {
+			p.Descriptor = p.Descriptor.Clone()
+			return p, true
+		}
+	}
+	return Profile{}, false
+}
+
+type Driver struct {
+	Profile        Profile
+	SaaSHTTP       *http.Client
+	SelfHostedHTTP *http.Client
+	stopGate       sandbox.AttemptGate
+}
+
+type SessionCappedDriver struct {
+	*Driver
+}
+
+var (
+	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.DescriptorProvider       = (*Driver)(nil)
+	_ sandbox.StopStateInspector       = (*Driver)(nil)
+	_ sandbox.TokenDeliverer           = (*Driver)(nil)
+	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
+	_ sandbox.RunLimiter               = (*SessionCappedDriver)(nil)
+)
+
+func NewDriver(p Profile, saasHTTP, selfHostedHTTP *http.Client) sandbox.Driver {
+	base := &Driver{
+		Profile:        p,
+		SaaSHTTP:       saasHTTP,
+		SelfHostedHTTP: selfHostedHTTP,
+	}
+	if p.SupportsSessionOp {
+		return &SessionCappedDriver{Driver: base}
+	}
+	return base
+}
+
+func Registrations(saasHTTP, selfHostedHTTP *http.Client) []sandbox.Registration {
+	out := make([]sandbox.Registration, 0, len(nativeProfiles))
+	for _, p := range nativeProfiles {
+		p.Descriptor = p.Descriptor.Clone()
+		out = append(out, sandbox.Registration{
+			Descriptor: p.Descriptor,
+			Driver:     NewDriver(p, saasHTTP, selfHostedHTTP),
+		})
+	}
+	return out
+}
+
+func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
+	return d.Profile.Descriptor.Clone()
+}
+
+func (d *Driver) Capabilities() provider.Capabilities {
+	desc := d.Profile.Descriptor
+	hosting := domain.SandboxSaaS
+	if len(desc.Hostings) > 0 {
+		hosting = desc.Hostings[0]
+	}
+	return provider.Capabilities{
+		Persistence:   desc.Persistence,
+		Hibernate:     desc.Hibernate,
+		Access:        provider.AccessInstanceTunnel,
+		Egress:        provider.EgressTunnel,
+		Isolation:     provider.IsolationProviderManaged,
+		Hosting:       hosting,
+		UserIsolation: desc.UserIsolation,
+		CustomImage:   desc.DefaultCustomImage,
+		Ephemeral:     desc.SupportsEphemeral,
+		MaxRun:        desc.DefaultMaxRun,
+	}
+}
+
+func (d *Driver) KeepsData() bool { return d.Profile.SupportsKeepData }
+
+func (d *SessionCappedDriver) MaxRunFor(t sandbox.Target) time.Duration {
+	limit := d.Profile.Descriptor.DefaultMaxRun
+	if raw := strings.TrimSpace(t.Options[domain.SandboxOptionSessionCap]); raw != "" {
+		if parsed, err := domain.ParseSandboxSessionCap(raw); err == nil && parsed > 0 {
+			if limit == 0 || parsed < limit {
+				return parsed
+			}
+		}
+	}
+	return limit
+}
+
+func (d *Driver) endpoint(t sandbox.Target) string {
+	ep := strings.TrimRight(strings.TrimSpace(t.Endpoint), "/")
+	if ep != "" {
+		return ep
+	}
+	return d.Profile.DefaultEndpoint
+}
+
+func (d *Driver) clientFor(t sandbox.Target) *http.Client {
+	if t.Hosting == domain.SandboxSelfHosted && d.SelfHostedHTTP != nil {
+		return d.SelfHostedHTTP
+	}
+	if d.SaaSHTTP != nil {
+		return d.SaaSHTTP
+	}
+	return &http.Client{Timeout: callTimeout}
+}
+
+func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any) (int, error) {
+	cctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	var reqBody io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		reqBody = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(cctx, method, d.endpoint(t)+path, reqBody)
+	if err != nil {
+		return 0, err
+	}
+	if t.APIKey != "" {
+		req.Header.Set("Authorization", "Bearer "+t.APIKey)
+	}
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := d.clientFor(t).Do(req)
+	if err != nil {
+		return 0, sandbox.RedactError(err, t.APIKey)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return resp.StatusCode, sandbox.RedactError(err, t.APIKey)
+	}
+	if resp.StatusCode >= 400 {
+		return resp.StatusCode, sandbox.RedactError(fmt.Errorf("%s %s %s: status %d: %s",
+			d.Profile.Descriptor.Driver, method, path, resp.StatusCode, strings.TrimSpace(string(raw))), t.APIKey)
+	}
+	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return resp.StatusCode, err
+		}
+	}
+	return resp.StatusCode, nil
+}
+
+func (d *Driver) validateTargetOptions(t sandbox.Target) error {
+	if err := domain.ValidateSandboxOptionsWithDescriptor(d.Profile.Descriptor, t.Options); err != nil {
+		return err
+	}
+	return domain.ValidateSandboxExtraOptionsWithDescriptor(d.Profile.Descriptor, t.ExtraOptions)
+}
+
+func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
+	if err := d.validateTargetOptions(t); err != nil {
+		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
+	}
+	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/health", nil, nil)
+	if err != nil {
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return provider.SandboxCheck{Reachable: true, Authorized: false, Error: err.Error()}
+		}
+		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
+	}
+	return provider.SandboxCheck{Reachable: true, Authorized: true}
+}
+
+type ensurePayload struct {
+	Name       string            `json:"name"`
+	Driver     string            `json:"driver"`
+	Image      string            `json:"image,omitempty"`
+	Env        map[string]string `json:"env,omitempty"`
+	Options    map[string]string `json:"options,omitempty"`
+	ExtraOpts  map[string]string `json:"extra_options,omitempty"`
+	Ephemeral  bool              `json:"ephemeral,omitempty"`
+	AttemptID  string            `json:"attempt_id,omitempty"`
+	FenceSeq   uint64            `json:"fence_seq,omitempty"`
+	MaxRunSecs int64             `json:"max_run_seconds,omitempty"`
+}
+
+type sandboxWire struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+}
+
+func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
+	return d.EnsureWithToken(ctx, t, r, "")
+}
+
+func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
+	if err := d.validateTargetOptions(t); err != nil {
+		return err
+	}
+	env := maps.Clone(r.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	if token != "" {
+		env[sandbox.TokenEnv] = token
+	}
+	var maxSecs int64
+	if d.Profile.Descriptor.DefaultMaxRun > 0 {
+		maxSecs = int64(d.Profile.Descriptor.DefaultMaxRun / time.Second)
+	}
+	payload := ensurePayload{
+		Name:       r.Instance.ID,
+		Driver:     d.Profile.Descriptor.Driver,
+		Image:      r.Image,
+		Env:        env,
+		Options:    t.Options,
+		ExtraOpts:  t.ExtraOptions,
+		Ephemeral:  r.Instance.IsEphemeral(),
+		AttemptID:  r.AttemptID,
+		FenceSeq:   r.FenceSeq,
+		MaxRunSecs: maxSecs,
+	}
+	var out sandboxWire
+	if _, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes", payload, &out); err != nil {
+		return err
+	}
+	if out.ID != "" && r.OnCreatedHandle != nil {
+		r.OnCreatedHandle(out.ID)
+	}
+	return nil
+}
+
+func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
+	if token == "" {
+		return errors.New(d.Profile.Descriptor.Driver + ": bootstrap token is empty")
+	}
+	body := map[string]string{"path": sandbox.TokenFile, "content": token}
+	_, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(inst.ID)+"/bootstrap-token", body, nil)
+	return err
+}
+
+func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	key := ""
+	if r.AttemptID != "" {
+		key = fmt.Sprintf("stop\x00%s\x00%s\x00%s\x00%d", t.ID, r.Instance.ID, r.AttemptID, r.FenceSeq)
+	}
+	return d.stopGate.DoRetryOnError(ctx, key, func() error {
+		escaped := url.PathEscape(r.Instance.ID)
+		if d.Profile.DrainBeforeStop {
+			status, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+escaped+"/drain", nil, nil)
+			if status == http.StatusNotFound {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+		}
+		action := "/stop"
+		if d.Profile.SuspendOnStop {
+			action = "/suspend"
+		}
+		status, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+escaped+action, nil, nil)
+		if status == http.StatusNotFound {
+			return nil
+		}
+		return err
+	})
+}
+
+func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
+	if r.KeepData && !d.Profile.SupportsKeepData {
+		return provider.ErrDataNotProtected
+	}
+	path := "/v1/sandboxes/" + url.PathEscape(r.Instance.ID)
+	if r.KeepData {
+		path += "?keep_data=1"
+	}
+	status, err := d.doJSON(ctx, t, http.MethodDelete, path, nil, nil)
+	if status == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
+	var out sandboxWire
+	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(inst.ID), nil, &out)
+	if status == http.StatusNotFound {
+		return true, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(out.State)) {
+	case "stopped", "paused", "suspended", "terminated", "exited":
+		return true, true, nil
+	case "running", "starting", "provisioning":
+		return false, true, nil
+	default:
+		return false, false, nil
+	}
+}
+
+func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	lookupID := strings.TrimSpace(providerHandle)
+	if lookupID == "" {
+		lookupID = inst.ID
+	}
+	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(lookupID), nil, nil)
+	if status == http.StatusNotFound {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, nil
+}

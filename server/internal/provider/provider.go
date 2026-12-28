@@ -171,6 +171,7 @@ type EnsureRequest struct {
 	AgentPackageOptions   AgentPackageOptions
 	FenceSeq              uint64
 	InPlaceIdentityRepair bool
+	OnCreatedHandle       func(handle string)
 }
 
 type AgentPackageOptions struct {

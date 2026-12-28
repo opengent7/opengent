@@ -1,0 +1,319 @@
+package computesdk
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/provider"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+)
+
+const (
+	DefaultEndpoint   = "https://api.computesdk.com"
+	OptionSubProvider = "sub_provider"
+	callTimeout       = 45 * time.Second
+)
+
+type Driver struct {
+	HTTP       *http.Client
+	Production bool
+	Quarantine func(ctx context.Context) ([]string, error)
+	stopGate   sandbox.AttemptGate
+}
+
+var (
+	_ sandbox.Driver                   = (*Driver)(nil)
+	_ sandbox.DescriptorProvider       = (*Driver)(nil)
+	_ sandbox.StopStateInspector       = (*Driver)(nil)
+	_ sandbox.TokenDeliverer           = (*Driver)(nil)
+	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
+)
+
+func Descriptor() domain.SandboxDriverDescriptor {
+	return domain.SandboxDriverDescriptor{
+		Driver:              domain.SandboxDriverComputeSDK,
+		DisplayName:         "ComputeSDK",
+		Hostings:            []string{domain.SandboxSaaS},
+		DefaultEgressModes:  []string{provider.EgressTunnel},
+		RequiresPublicEntry: true,
+		SaaSRequiresHTTPS:   true,
+		SupportsEphemeral:   true,
+		DefaultCustomImage:  true,
+		Persistence:         provider.PersistenceDisk,
+		Hibernate:           provider.HibernateStop,
+		UserIsolation:       true,
+		RuntimeTrack:        domain.RuntimeTrack1,
+		OptionSpecs: []domain.SandboxDriverOptionSpec{
+			{
+				Key:        OptionSubProvider,
+				Label:      "Sub-Provider",
+				Storage:    domain.SandboxOptionStorageExtraOptions,
+				Required:   true,
+				Addressing: true,
+				Format:     "identifier",
+				MaxLength:  64,
+			},
+		},
+	}
+}
+
+func Registration(httpClient *http.Client, production bool, quarantine func(ctx context.Context) ([]string, error)) sandbox.Registration {
+	return sandbox.Registration{
+		Descriptor: Descriptor(),
+		Driver:     &Driver{HTTP: httpClient, Production: production, Quarantine: quarantine},
+	}
+}
+
+func (d *Driver) Descriptor() domain.SandboxDriverDescriptor { return Descriptor() }
+
+func (d *Driver) Capabilities() provider.Capabilities {
+	return provider.Capabilities{
+		Persistence:   provider.PersistenceDisk,
+		Hibernate:     provider.HibernateStop,
+		Access:        provider.AccessInstanceTunnel,
+		Egress:        provider.EgressTunnel,
+		Isolation:     provider.IsolationProviderManaged,
+		Hosting:       domain.SandboxSaaS,
+		UserIsolation: true,
+		CustomImage:   true,
+		Ephemeral:     true,
+	}
+}
+
+func (d *Driver) subProviderForAdmission(ctx context.Context, t sandbox.Target) (string, error) {
+	sub := strings.TrimSpace(t.ExtraOptions[OptionSubProvider])
+	var quarantined []string
+	if d.Quarantine != nil {
+		var err error
+		quarantined, err = d.Quarantine(ctx)
+		if err != nil {
+			return "", fmt.Errorf("load quarantined drivers policy: %w", err)
+		}
+	}
+	if err := domain.ValidateComputeSDKSubProvider(sub, d.Production, quarantined); err != nil {
+		return "", err
+	}
+	return sub, nil
+}
+
+func (d *Driver) subProviderForTeardown(t sandbox.Target) (string, error) {
+	sub := strings.TrimSpace(t.ExtraOptions[OptionSubProvider])
+	if sub == "" {
+		return "", fmt.Errorf("%w: sub_provider is required", domain.ErrComputeSDKSubProviderUnknown)
+	}
+	return sub, nil
+}
+
+func (d *Driver) endpoint(t sandbox.Target) string {
+	ep := strings.TrimRight(strings.TrimSpace(t.Endpoint), "/")
+	if ep == "" {
+		return DefaultEndpoint
+	}
+	return ep
+}
+
+func (d *Driver) client() *http.Client {
+	if d.HTTP != nil {
+		return d.HTTP
+	}
+	return &http.Client{Timeout: callTimeout}
+}
+
+func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any) (int, error) {
+	cctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	var reqBody io.Reader
+	if body != nil {
+		raw, err := json.Marshal(body)
+		if err != nil {
+			return 0, err
+		}
+		reqBody = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(cctx, method, d.endpoint(t)+path, reqBody)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+t.APIKey)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := d.client().Do(req)
+	if err != nil {
+		return 0, sandbox.RedactError(err, t.APIKey)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return resp.StatusCode, sandbox.RedactError(err, t.APIKey)
+	}
+	if resp.StatusCode >= 400 {
+		return resp.StatusCode, sandbox.RedactError(fmt.Errorf("computesdk %s %s: status %d: %s", method, path, resp.StatusCode, strings.TrimSpace(string(raw))), t.APIKey)
+	}
+	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
+		if err := json.Unmarshal(raw, out); err != nil {
+			return resp.StatusCode, err
+		}
+	}
+	return resp.StatusCode, nil
+}
+
+func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
+	if _, err := d.subProviderForAdmission(ctx, t); err != nil {
+		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
+	}
+	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/health", nil, nil)
+	if err != nil {
+		if status == http.StatusUnauthorized || status == http.StatusForbidden {
+			return provider.SandboxCheck{Reachable: true, Authorized: false, Error: err.Error()}
+		}
+		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
+	}
+	return provider.SandboxCheck{Reachable: true, Authorized: true}
+}
+
+func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
+	return d.EnsureWithToken(ctx, t, r, "")
+}
+
+type createSandboxRequest struct {
+	Name      string            `json:"name"`
+	Image     string            `json:"image,omitempty"`
+	Only      []string          `json:"only"`
+	BYOK      string            `json:"byok"`
+	Env       map[string]string `json:"env,omitempty"`
+	Labels    map[string]string `json:"labels,omitempty"`
+	Ephemeral bool              `json:"ephemeral,omitempty"`
+	AttemptID string            `json:"attempt_id,omitempty"`
+	FenceSeq  uint64            `json:"fence_seq,omitempty"`
+}
+
+type sandboxResponse struct {
+	ID    string `json:"id"`
+	State string `json:"state"`
+}
+
+func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
+	sub, err := d.subProviderForAdmission(ctx, t)
+	if err != nil {
+		return err
+	}
+	env := maps.Clone(r.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	if token != "" {
+		env[sandbox.TokenEnv] = token
+	}
+	payload := createSandboxRequest{
+		Name:      r.Instance.ID,
+		Image:     r.Image,
+		Only:      []string{sub},
+		BYOK:      "off",
+		Env:       env,
+		Labels:    map[string]string{"opengent.instance": r.Instance.ID, "opengent.tenant": r.Instance.TenantID},
+		Ephemeral: r.Instance.IsEphemeral(),
+		AttemptID: r.AttemptID,
+		FenceSeq:  r.FenceSeq,
+	}
+	var out sandboxResponse
+	if _, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes", payload, &out); err != nil {
+		return err
+	}
+	if out.ID != "" && r.OnCreatedHandle != nil {
+		r.OnCreatedHandle(out.ID)
+	}
+	return nil
+}
+
+func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
+	if _, err := d.subProviderForAdmission(ctx, t); err != nil {
+		return err
+	}
+	if token == "" {
+		return errors.New("computesdk: bootstrap token is empty")
+	}
+	body := map[string]string{"path": sandbox.TokenFile, "content": token}
+	_, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(inst.ID)+"/bootstrap-token", body, nil)
+	return err
+}
+
+func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	if _, err := d.subProviderForTeardown(t); err != nil {
+		return err
+	}
+	key := ""
+	if r.AttemptID != "" {
+		key = fmt.Sprintf("stop\x00%s\x00%s\x00%s\x00%d", t.ID, r.Instance.ID, r.AttemptID, r.FenceSeq)
+	}
+	return d.stopGate.DoRetryOnError(ctx, key, func() error {
+		status, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID)+"/stop", nil, nil)
+		if status == http.StatusNotFound {
+			return nil
+		}
+		return err
+	})
+}
+
+func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
+	if _, err := d.subProviderForTeardown(t); err != nil {
+		return err
+	}
+	status, err := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, nil)
+	if status == http.StatusNotFound {
+		return nil
+	}
+	return err
+}
+
+func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
+	if _, err := d.subProviderForTeardown(t); err != nil {
+		return false, false, err
+	}
+	var out sandboxResponse
+	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(inst.ID), nil, &out)
+	if status == http.StatusNotFound {
+		return true, true, nil
+	}
+	if err != nil {
+		return false, false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(out.State)) {
+	case "stopped", "paused", "terminated", "exited":
+		return true, true, nil
+	case "running", "starting", "provisioning":
+		return false, true, nil
+	default:
+		return false, false, nil
+	}
+}
+
+func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
+	if _, err := d.subProviderForTeardown(t); err != nil {
+		return false, err
+	}
+	lookupID := strings.TrimSpace(providerHandle)
+	if lookupID == "" {
+		lookupID = inst.ID
+	}
+	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(lookupID), nil, nil)
+	if status == http.StatusNotFound {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, nil
+}

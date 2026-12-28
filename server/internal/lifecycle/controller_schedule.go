@@ -483,8 +483,34 @@ func (c *Controller) pickSandbox(ctx context.Context, q *sqlc.Queries, inst sqlc
 	if err != nil {
 		return "", err
 	}
+	var quarantined []string
+	if ps, perr := q.GetMultiCloudRolloutSettings(ctx); perr == nil {
+		if len(ps.QuarantinedDrivers) > 0 {
+			if uerr := json.Unmarshal(ps.QuarantinedDrivers, &quarantined); uerr != nil {
+				return "", fmt.Errorf("decode quarantined_drivers: %w", uerr)
+			}
+		}
+	} else if !errors.Is(perr, pgx.ErrNoRows) {
+		return "", perr
+	}
 	cands := make([]domain.SandboxCandidate, 0, len(rows))
 	for _, r := range rows {
+		if _, inCatalog := domain.LookupDriverCatalogEntry(r.Driver); inCatalog {
+			if err := domain.RequireProductionSchedulable(r.Driver, c.productionMode, quarantined); err != nil {
+				continue
+			}
+			if r.Driver == domain.SandboxDriverComputeSDK {
+				var extra map[string]string
+				if len(r.ExtraOptions) > 0 {
+					if uerr := json.Unmarshal(r.ExtraOptions, &extra); uerr != nil {
+						continue
+					}
+				}
+				if err := domain.ValidateComputeSDKSubProvider(extra["sub_provider"], c.productionMode, quarantined); err != nil {
+					continue
+				}
+			}
+		}
 		st, caps := c.scheduleSandboxTarget(inst.TenantID, r)
 		if caps.Access == "" {
 			continue
