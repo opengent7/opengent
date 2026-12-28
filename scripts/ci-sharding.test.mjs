@@ -1025,12 +1025,12 @@ test("go-test-shard.sh shards internal/lifecycle deterministically, isolates per
       'package lifecycle\nimport "testing"\nfunc TestCustomImageDispatchEvidence(t *testing.T) {}\nfunc TestNodeRecoveryDataGeneration(t *testing.T) {}\nfunc TestLifecycleUnit(t *testing.T) {}\n',
     );
 
-    // S1: verify idempotent cluster-wide opengent_app role initialization before parallel phases
+    // S1: verify advisory-locked idempotent cluster-wide opengent_app role initialization before parallel phases
     const shardScriptSrc = readFileSync(testShardScript, "utf8");
     assert.match(
       shardScriptSrc,
-      /CREATE ROLE opengent_app NOLOGIN/,
-      "go-test-shard.sh must ensure cluster-wide opengent_app role before launching parallel phases",
+      /pg_advisory_xact_lock\([\s\S]*CREATE ROLE opengent_app NOLOGIN[\s\S]*EXCEPTION WHEN duplicate_object/,
+      "go-test-shard.sh must serialize cluster-wide opengent_app role creation with pg_advisory_xact_lock and duplicate_object guard",
     );
 
     const createLog = join(work, "created-dbs.log");
@@ -1039,12 +1039,12 @@ test("go-test-shard.sh shards internal/lifecycle deterministically, isolates per
     const fakeCreateDB = makeFakeGo(
       work,
       "fake-create-db",
-      `echo "$*" >> ${JSON.stringify(createLog)}`,
+      `echo "$2" >> ${JSON.stringify(createLog)}`,
     );
     const fakeDropDB = makeFakeGo(
       work,
       "fake-drop-db",
-      `echo "$*" >> ${JSON.stringify(dropLog)}`,
+      `shift; for d in "$@"; do echo "$d" >> ${JSON.stringify(dropLog)}; done`,
     );
 
     // failRules is a list of [substringMatch, exitCode] pairs evaluated on `go test` arguments
@@ -1143,8 +1143,8 @@ exit 99
         },
         encoding: "utf8",
       });
-      const createdTokens = readFileSync(createLog, "utf8").trim().split(/\s+/).slice(1);
-      const droppedTokens = readFileSync(dropLog, "utf8").trim().split(/\s+/).slice(1);
+      const createdTokens = readFileSync(createLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+      const droppedTokens = readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
       const envLines = readFileSync(envLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
       return { res, createdTokens, droppedTokens, envLines };
     };
@@ -1243,6 +1243,73 @@ exit 99
     const runFailLc = await runWithSharedDB(failLcGo);
     assert.equal(runFailLc.res.status, 13, `must propagate failing lifecycle phase exit code 13, got ${runFailLc.res.status}: ${runFailLc.res.stderr}`);
     assert.ok(runFailLc.res.stdout.includes("TestForcedFailure_13"), "failing phase output must be preserved");
+
+    // 5) R2-B1: CREATE DATABASE failure scoping — only DBs whose CREATE succeeded may be dropped on EXIT
+    const makeFailingCreateDB = (name, failOnCallIndex) => {
+      const counterFile = join(work, `${name}.count`);
+      writeFileSync(counterFile, "0");
+      return makeFakeGo(
+        work,
+        name,
+        `
+n=$(cat ${JSON.stringify(counterFile)})
+n=$((n + 1))
+echo "$n" > ${JSON.stringify(counterFile)}
+if [ "$n" -eq ${failOnCallIndex} ]; then
+  echo "ERROR: database $2 already exists" >&2
+  exit 23
+fi
+echo "$2" >> ${JSON.stringify(createLog)}
+`,
+      );
+    };
+
+    // 5a) First DB creation fails -> 0 DBs dropped
+    writeFileSync(createLog, "");
+    writeFileSync(dropLog, "");
+    const failFirstCreate = makeFailingCreateDB("fake-create-fail-1", 1);
+    const rFailFirst = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GO_BIN: okGo,
+        OPENGENT_TEST_DATABASE_URL: baseURL,
+        PG_CREATE_DB_CMD: failFirstCreate,
+        PG_DROP_DB_CMD: fakeDropDB,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(rFailFirst.status, 23, `expected exit 23 when first DB create fails, got ${rFailFirst.status}`);
+    assert.deepEqual(
+      readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean),
+      [],
+      "when first CREATE DATABASE fails, 0 DBs must be dropped",
+    );
+
+    // 5b) Second DB creation collides -> ONLY first DB dropped (never the colliding 2nd or unattempted 3rd+)
+    writeFileSync(createLog, "");
+    writeFileSync(dropLog, "");
+    const failSecondCreate = makeFailingCreateDB("fake-create-fail-2", 2);
+    const rFailSecond = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GO_BIN: okGo,
+        OPENGENT_TEST_DATABASE_URL: baseURL,
+        PG_CREATE_DB_CMD: failSecondCreate,
+        PG_DROP_DB_CMD: fakeDropDB,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(rFailSecond.status, 23, `expected exit 23 when second DB create fails, got ${rFailSecond.status}`);
+    const createdBeforeCollision = readFileSync(createLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    const droppedAfterCollision = readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    assert.equal(createdBeforeCollision.length, 1, `expected exactly 1 DB created before 2nd failed, got ${JSON.stringify(createdBeforeCollision)}`);
+    assert.deepEqual(
+      droppedAfterCollision,
+      createdBeforeCollision,
+      "EXIT trap must drop ONLY the first successfully created DB and never the colliding 2nd or unattempted DBs",
+    );
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -254,21 +254,34 @@ replace_db_url() {
   "$NODE_BIN" -e 'const u = new URL(process.argv[1]); u.pathname = "/" + process.argv[2]; process.stdout.write(u.toString());' "$1" "$2"
 }
 
-create_phase_dbs() {
+ensure_app_role() {
   local base_url=$1
-  shift
-  [ "$#" -gt 0 ] || return 0
   if [ -n "${PG_CREATE_DB_CMD:-}" ]; then
-    "$PG_CREATE_DB_CMD" "$base_url" "$@"
     return 0
   fi
-  # Ensure cluster-wide opengent_app role once before launching parallel phases (advisory locks are DB-local).
-  local ensure_role_sql="DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'opengent_app') THEN CREATE ROLE opengent_app NOLOGIN; END IF; END \$\$;"
-  local sql_args=(-c "$ensure_role_sql") db
-  for db in "$@"; do
-    sql_args+=(-c "CREATE DATABASE \"$db\"")
-  done
-  run_pg_admin_sql "$base_url" "${sql_args[@]}"
+  # Serialize cluster-wide role initialization across concurrent shards using a transaction-scoped advisory lock
+  # plus duplicate_object guard on the common admin database.
+  local ensure_role_sql
+  ensure_role_sql="DO \$\$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('opengent:ci:opengent_app_role'::text, 0));
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'opengent_app') THEN
+    CREATE ROLE opengent_app NOLOGIN;
+  END IF;
+EXCEPTION WHEN duplicate_object THEN
+  NULL;
+END
+\$\$;"
+  run_pg_admin_sql "$base_url" -c "$ensure_role_sql"
+}
+
+create_single_db() {
+  local base_url=$1 db=$2
+  if [ -n "${PG_CREATE_DB_CMD:-}" ]; then
+    "$PG_CREATE_DB_CMD" "$base_url" "$db"
+    return $?
+  fi
+  run_pg_admin_sql "$base_url" -c "CREATE DATABASE \"$db\""
 }
 
 base_db_url="${OPENGENT_TEST_DATABASE_URL:-}"
@@ -332,8 +345,12 @@ if [ -n "$base_db_url" ]; then
     done
   fi
   if [ "${#dbs_to_create[@]}" -gt 0 ]; then
-    created_dbs=("${dbs_to_create[@]}")
-    create_phase_dbs "$base_db_url" "${dbs_to_create[@]}"
+    ensure_app_role "$base_db_url"
+    created_dbs=()
+    for db in "${dbs_to_create[@]}"; do
+      create_single_db "$base_db_url" "$db"
+      created_dbs+=("$db")
+    done
   fi
 fi
 

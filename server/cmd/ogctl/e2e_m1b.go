@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	osexec "os/exec"
 	"strings"
 	"sync"
@@ -183,36 +184,120 @@ func verifyTenantView(e *m1bEnv) error {
 
 func (e *m1bEnv) resolvesToProxy(domain string) (bool, error) {
 	outBytes, err := osexec.Command("docker", "exec", "og-"+e.instanceID, "nslookup", domain).CombinedOutput() //nolint:gosec // 测试工具
-	out := string(outBytes)
-	if err == nil {
-		return strings.Contains(out, e.proxy), nil
+	exitCode := 0
+	if err != nil {
+		var exitErr *osexec.ExitError
+		if !errors.As(err, &exitErr) {
+			return false, fmt.Errorf("docker exec nslookup %s failed: %w", domain, err)
+		}
+		exitCode = exitErr.ExitCode()
 	}
-	var exitErr *osexec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || !isDNSNegativeOutput(out) {
-		return false, fmt.Errorf("docker exec nslookup %s failed (%w): %s", domain, err, truncate(strings.TrimSpace(out), 200))
+	return parseBusyBoxNSLookup(exitCode, string(outBytes), domain, e.proxy)
+}
+
+func parseBusyBoxNSLookup(exitCode int, output, wantHost, wantIP string) (bool, error) {
+	outUpper := strings.ToUpper(output)
+	hasServerFailure := strings.Contains(outUpper, "SERVFAIL") ||
+		strings.Contains(outUpper, "REFUSED") ||
+		strings.Contains(strings.ToLower(output), "connection timed out")
+	hasNXDomain := strings.Contains(outUpper, "NXDOMAIN") ||
+		strings.Contains(strings.ToLower(output), "non-existent domain")
+
+	if exitCode == 1 {
+		if !hasServerFailure && hasNXDomain {
+			return false, nil
+		}
+		return false, fmt.Errorf("nslookup %s failed (exit 1): %s", wantHost, truncate(strings.TrimSpace(output), 200))
+	}
+	if exitCode != 0 {
+		return false, fmt.Errorf("nslookup %s failed (exit %d): %s", wantHost, exitCode, truncate(strings.TrimSpace(output), 200))
+	}
+	if hasServerFailure {
+		return false, fmt.Errorf("nslookup %s returned server error: %s", wantHost, truncate(strings.TrimSpace(output), 200))
+	}
+
+	wantName := strings.TrimSuffix(strings.TrimSpace(wantHost), ".")
+	wantAddr, wantAddrErr := netip.ParseAddr(strings.TrimSpace(wantIP))
+	inMatchingAnswer := false
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "Name:"); ok {
+			gotName := strings.TrimSuffix(strings.TrimSpace(rest), ".")
+			inMatchingAnswer = strings.EqualFold(gotName, wantName)
+			continue
+		}
+		if !inMatchingAnswer {
+			continue
+		}
+		if strings.HasPrefix(line, "Address") {
+			_, afterColon, hasColon := strings.Cut(line, ":")
+			if !hasColon {
+				continue
+			}
+			fields := strings.Fields(afterColon)
+			if len(fields) == 0 {
+				continue
+			}
+			tok := fields[0]
+			if wantAddrErr == nil {
+				if gotAddr, err := netip.ParseAddr(tok); err == nil && gotAddr == wantAddr {
+					return true, nil
+				}
+			} else if tok == wantIP {
+				return true, nil
+			}
+		}
 	}
 	return false, nil
 }
 
-func isDNSNegativeOutput(out string) bool {
-	for _, marker := range []string{"can't find", "NXDOMAIN", "REFUSED", "SERVFAIL", "Non-existent"} {
-		if strings.Contains(out, marker) {
-			return true
-		}
-	}
-	return false
-}
-
 func verifyDirectBlocked(exec func(args ...string) (string, error), target, timeout string) error {
 	out, err := exec("wget", "-T", timeout, "-O", "/dev/null", target)
-	if err == nil {
+	exitCode := 0
+	if err != nil {
+		var exitErr *osexec.ExitError
+		if !errors.As(err, &exitErr) {
+			return fmt.Errorf("direct egress probe for %s failed to execute wget: %w", target, err)
+		}
+		exitCode = exitErr.ExitCode()
+	}
+	return classifyDirectWgetFailure(target, exitCode, out)
+}
+
+func classifyDirectWgetFailure(target string, exitCode int, output string) error {
+	if exitCode == 0 {
 		return fmt.Errorf("direct access to %s must be blocked", target)
 	}
-	var exitErr *osexec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 || !strings.Contains(out, "wget:") {
-		return fmt.Errorf("direct egress probe for %s failed to execute wget cleanly (%w): %s", target, err, truncate(strings.TrimSpace(out), 200))
+	if exitCode != 1 {
+		return fmt.Errorf("direct egress probe for %s failed with exit %d: %s", target, exitCode, truncate(strings.TrimSpace(output), 200))
 	}
-	return nil
+	outLower := strings.ToLower(output)
+	for _, reachableMarker := range []string{"server returned error", "http/", "ssl", "tls", "certificate", "handshake"} {
+		if strings.Contains(outLower, reachableMarker) {
+			return fmt.Errorf("direct access to %s reached remote endpoint instead of being blocked: %s", target, truncate(strings.TrimSpace(output), 200))
+		}
+	}
+	if !strings.Contains(outLower, "wget:") {
+		return fmt.Errorf("direct egress probe for %s did not execute BusyBox wget cleanly: %s", target, truncate(strings.TrimSpace(output), 200))
+	}
+	for _, blockedMarker := range []string{
+		"can't connect to remote host",
+		"download timed out",
+		"connection refused",
+		"connection timed out",
+		"network is unreachable",
+		"host is unreachable",
+		"operation not permitted",
+		"bad address",
+	} {
+		if strings.Contains(outLower, blockedMarker) {
+			return nil
+		}
+	}
+	return fmt.Errorf("direct egress probe for %s failed with unrecognized wget error: %s", target, truncate(strings.TrimSpace(output), 200))
 }
 
 func verifyEgressRules(e *m1bEnv) error {
