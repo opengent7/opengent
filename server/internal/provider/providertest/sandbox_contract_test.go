@@ -8,9 +8,11 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/providertest"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/computesdk"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/cubesandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/daytona"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/nativesandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/space"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/vercel"
@@ -27,6 +29,13 @@ func TestAllRegisteredSandboxDriversSatisfyContract(t *testing.T) {
 		{domain.SandboxDriverSpace, &space.Driver{}},
 		{domain.SandboxDriverDaytona, &daytona.Driver{}},
 		{domain.SandboxDriverVercel, &vercel.Driver{}},
+		{domain.SandboxDriverComputeSDK, &computesdk.Driver{}},
+	}
+	for _, reg := range nativesandbox.Registrations(nil, nil) {
+		cases = append(cases, struct {
+			name   string
+			driver sandbox.Driver
+		}{reg.Descriptor.Driver, reg.Driver})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

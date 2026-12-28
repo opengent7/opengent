@@ -24,6 +24,8 @@ const (
 	callTimeout       = 45 * time.Second
 )
 
+var ErrSandboxMissing = errors.New("computesdk sandbox missing")
+
 type Driver struct {
 	HTTP       *http.Client
 	Production bool
@@ -78,15 +80,16 @@ func (d *Driver) Descriptor() domain.SandboxDriverDescriptor { return Descriptor
 
 func (d *Driver) Capabilities() provider.Capabilities {
 	return provider.Capabilities{
-		Persistence:   provider.PersistenceDisk,
-		Hibernate:     provider.HibernateStop,
-		Access:        provider.AccessInstanceTunnel,
-		Egress:        provider.EgressTunnel,
-		Isolation:     provider.IsolationProviderManaged,
-		Hosting:       domain.SandboxSaaS,
-		UserIsolation: true,
-		CustomImage:   true,
-		Ephemeral:     true,
+		Persistence:    provider.PersistenceDisk,
+		Hibernate:      provider.HibernateStop,
+		Access:         provider.AccessInstanceTunnel,
+		Egress:         provider.EgressTunnel,
+		Isolation:      provider.IsolationProviderManaged,
+		Hosting:        domain.SandboxSaaS,
+		UserIsolation:  true,
+		CustomImage:    true,
+		Ephemeral:      true,
+		EgressProfiles: []string{"default", "hermetic"},
 	}
 }
 
@@ -216,6 +219,35 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	sub, err := d.subProviderForAdmission(ctx, t)
 	if err != nil {
 		return err
+	}
+	var existing sandboxResponse
+	status, getErr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing)
+	if getErr == nil {
+		handle := strings.TrimSpace(existing.ID)
+		if handle == "" {
+			handle = r.Instance.ID
+		}
+		switch strings.ToLower(strings.TrimSpace(existing.State)) {
+		case "running", "starting", "provisioning":
+			if r.OnCreatedHandle != nil {
+				r.OnCreatedHandle(handle)
+			}
+			return nil
+		default:
+			if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID)+"/start", nil, nil); serr != nil {
+				return serr
+			}
+			if r.OnCreatedHandle != nil {
+				r.OnCreatedHandle(handle)
+			}
+			return nil
+		}
+	}
+	if status != http.StatusNotFound {
+		return getErr
+	}
+	if !r.AllowCreateData || r.InPlaceIdentityRepair {
+		return fmt.Errorf("computesdk: %w (%s)", ErrSandboxMissing, r.Instance.ID)
 	}
 	env := maps.Clone(r.Env)
 	delete(env, sandbox.TokenEnv)

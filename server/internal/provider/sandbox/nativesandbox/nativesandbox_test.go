@@ -24,6 +24,8 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 		actions         = map[string][]string{}
 		lastPayloads    = map[string]ensurePayload{}
 		deliveredTokens = map[string]string{}
+		createCounts    = map[string]int{}
+		startCounts     = map[string]int{}
 		forceRedirect   bool
 		forceEmptyID    bool
 	)
@@ -50,12 +52,22 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 				return
 			}
 			lastPayloads[req.Driver] = req
+			createCounts[req.Name]++
 			if forceEmptyID {
 				_ = json.NewEncoder(w).Encode(sandboxWire{ID: "", State: "running"})
 				return
 			}
 			sandboxes[req.Name] = "running"
 			_ = json.NewEncoder(w).Encode(sandboxWire{ID: req.Driver + "_" + req.Name, State: "running"})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/start")
+			if _, ok := sandboxes[id]; !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			startCounts[id]++
+			sandboxes[id] = "running"
+			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/bootstrap-token"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/bootstrap-token")
 			var body map[string]string
@@ -138,14 +150,28 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 				t.Fatalf("Check(%s): %+v", name, chk)
 			}
 			inst := provider.Instance{ID: "ins_" + name, TenantID: "tnt_1", TargetID: tgt.ID}
+			if err := looked.Driver.Ensure(context.Background(), tgt, provider.EnsureRequest{
+				Instance:              inst,
+				AllowCreateData:       false,
+				InPlaceIdentityRepair: true,
+			}); !errors.Is(err, ErrSandboxMissing) {
+				t.Fatalf("Ensure(%s) with AllowCreateData=false on missing sandbox = %v, want ErrSandboxMissing", name, err)
+			}
 			var gotHandle string
 			if err := looked.Driver.Ensure(context.Background(), tgt, provider.EnsureRequest{
 				Instance:        inst,
 				Image:           "ghcr.io/opengent/rt:v1",
+				AllowCreateData: true,
 				Env:             map[string]string{sandbox.TokenEnv: "ogi_must_strip"},
 				OnCreatedHandle: func(h string) { gotHandle = h },
 			}); err != nil {
 				t.Fatalf("Ensure(%s): %v", name, err)
+			}
+			if err := looked.Driver.Ensure(context.Background(), tgt, provider.EnsureRequest{
+				Instance:        inst,
+				AllowCreateData: false,
+			}); err != nil {
+				t.Fatalf("idempotent Ensure(%s) failed: %v", name, err)
 			}
 			if gotHandle != name+"_ins_"+name {
 				t.Fatalf("handle = %q, want %s_ins_%s", gotHandle, name, name)
@@ -170,6 +196,18 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 			stopped, known, err := inspector.IsStopped(context.Background(), tgt, inst)
 			if err != nil || !known || !stopped {
 				t.Fatalf("IsStopped(%s): stopped=%v known=%v err=%v", name, stopped, known, err)
+			}
+			if err := looked.Driver.Ensure(context.Background(), tgt, provider.EnsureRequest{
+				Instance:        inst,
+				AllowCreateData: false,
+			}); err != nil {
+				t.Fatalf("wake Ensure(%s) after Stop failed: %v", name, err)
+			}
+			mu.Lock()
+			gotCreates, gotStarts := createCounts[inst.ID], startCounts[inst.ID]
+			mu.Unlock()
+			if gotCreates != 1 || gotStarts != 1 {
+				t.Fatalf("%s wake after Stop must reuse existing sandbox: creates=%d starts=%d", name, gotCreates, gotStarts)
 			}
 			if err := looked.Driver.Delete(context.Background(), tgt, provider.DeleteRequest{Instance: inst}); err != nil {
 				t.Fatalf("Delete(%s): %v", name, err)
@@ -212,14 +250,14 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 	mu.Lock()
 	forceRedirect = true
 	mu.Unlock()
-	if err := modalReg.Driver.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst}); err == nil {
+	if err := modalReg.Driver.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst, AllowCreateData: true}); err == nil {
 		t.Fatal("expected 302 redirect response to fail Ensure")
 	}
 	mu.Lock()
 	forceRedirect = false
 	forceEmptyID = true
 	mu.Unlock()
-	if err := modalReg.Driver.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst}); err == nil {
+	if err := modalReg.Driver.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst, AllowCreateData: true}); err == nil {
 		t.Fatal("expected empty handle create response to fail Ensure")
 	}
 	mu.Lock()
@@ -232,6 +270,10 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 	}
 
 	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if r.URL.Path == "/v1/sandboxes" {
 			http.Redirect(w, r, "/v1/redirected", http.StatusFound)
 			return
@@ -242,7 +284,7 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 	defaultModal := NewDriver(nativeProfiles[0], nil, nil)
 	redirTgt := modalTgt
 	redirTgt.Endpoint = redirSrv.URL
-	if err := defaultModal.Ensure(context.Background(), redirTgt, provider.EnsureRequest{Instance: inst}); err == nil {
+	if err := defaultModal.Ensure(context.Background(), redirTgt, provider.EnsureRequest{Instance: inst, AllowCreateData: true}); err == nil {
 		t.Fatal("expected default nil HTTP client to reject 302->200 redirect")
 	}
 

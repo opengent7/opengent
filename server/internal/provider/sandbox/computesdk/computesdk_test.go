@@ -21,6 +21,8 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 		sandboxes       = map[string]string{}
 		lastPayload     createSandboxRequest
 		deliveredTokens = map[string]string{}
+		createCount     int
+		startCount      int
 		forceRedirect   bool
 		forceEmptyID    bool
 	)
@@ -45,12 +47,22 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
+			createCount++
 			if forceEmptyID {
 				_ = json.NewEncoder(w).Encode(sandboxResponse{ID: "", State: "running"})
 				return
 			}
 			sandboxes[lastPayload.Name] = "running"
 			_ = json.NewEncoder(w).Encode(sandboxResponse{ID: "csdk_" + lastPayload.Name, State: "running"})
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/start")
+			if _, ok := sandboxes[id]; !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			startCount++
+			sandboxes[id] = "running"
+			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/bootstrap-token"):
 			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/bootstrap-token")
 			var body map[string]string
@@ -108,14 +120,34 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 
 	var gotHandle string
 	inst := provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"}
+	if err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{
+		Instance:              inst,
+		AllowCreateData:       false,
+		InPlaceIdentityRepair: true,
+	}); !errors.Is(err, ErrSandboxMissing) {
+		t.Fatalf("expected ErrSandboxMissing when AllowCreateData=false on missing sandbox, got %v", err)
+	}
 	err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{
 		Instance:        inst,
 		Image:           "ghcr.io/opengent/rt:v1",
+		AllowCreateData: true,
 		Env:             map[string]string{sandbox.TokenEnv: "ogi_tok_must_be_stripped", "FOO": "bar"},
 		OnCreatedHandle: func(h string) { gotHandle = h },
 	})
 	if err != nil {
 		t.Fatalf("Ensure: %v", err)
+	}
+	if err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{
+		Instance:        inst,
+		AllowCreateData: false,
+	}); err != nil {
+		t.Fatalf("idempotent Ensure on running sandbox failed: %v", err)
+	}
+	mu.Lock()
+	createsAfterIdempotent := createCount
+	mu.Unlock()
+	if createsAfterIdempotent != 1 {
+		t.Fatalf("idempotent Ensure created duplicate sandbox: createCount=%d", createsAfterIdempotent)
 	}
 	if gotHandle != "csdk_ins_1" {
 		t.Fatalf("handle = %q, want csdk_ins_1", gotHandle)
@@ -143,6 +175,18 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	stopped, known, err = drv.IsStopped(context.Background(), tgt, inst)
 	if err != nil || !known || !stopped {
 		t.Fatalf("IsStopped after Stop: stopped=%v known=%v err=%v", stopped, known, err)
+	}
+	if err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{
+		Instance:        inst,
+		AllowCreateData: false,
+	}); err != nil {
+		t.Fatalf("wake Ensure after Stop with AllowCreateData=false failed: %v", err)
+	}
+	mu.Lock()
+	gotStarts, gotCreates := startCount, createCount
+	mu.Unlock()
+	if gotStarts != 1 || gotCreates != 1 {
+		t.Fatalf("wake after Stop must call /start without recreating: starts=%d creates=%d", gotStarts, gotCreates)
 	}
 	if err := drv.Delete(context.Background(), tgt, provider.DeleteRequest{Instance: inst}); err != nil {
 		t.Fatalf("Delete: %v", err)
@@ -175,14 +219,14 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	mu.Lock()
 	forceRedirect = true
 	mu.Unlock()
-	if err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{Instance: inst}); err == nil {
+	if err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{Instance: inst, AllowCreateData: true}); err == nil {
 		t.Fatal("expected 302 redirect response to fail Ensure")
 	}
 	mu.Lock()
 	forceRedirect = false
 	forceEmptyID = true
 	mu.Unlock()
-	if err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{Instance: inst}); err == nil {
+	if err := drv.Ensure(context.Background(), tgt, provider.EnsureRequest{Instance: inst, AllowCreateData: true}); err == nil {
 		t.Fatal("expected empty handle create response to fail Ensure")
 	}
 	mu.Lock()
@@ -219,6 +263,10 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	}
 
 	redirSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		if r.URL.Path == "/v1/sandboxes" {
 			http.Redirect(w, r, "/v1/redirected", http.StatusFound)
 			return
@@ -229,7 +277,7 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	defaultClientDrv := &Driver{}
 	redirTgt := tgt
 	redirTgt.Endpoint = redirSrv.URL
-	if err := defaultClientDrv.Ensure(context.Background(), redirTgt, provider.EnsureRequest{Instance: inst}); err == nil {
+	if err := defaultClientDrv.Ensure(context.Background(), redirTgt, provider.EnsureRequest{Instance: inst, AllowCreateData: true}); err == nil {
 		t.Fatal("expected default nil HTTP client to reject 302->200 redirect")
 	}
 }

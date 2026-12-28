@@ -25,6 +25,8 @@ const (
 	OptionEnvID     = "environment_id"
 )
 
+var ErrSandboxMissing = errors.New("native sandbox missing")
+
 type Profile struct {
 	Descriptor        domain.SandboxDriverDescriptor
 	DefaultEndpoint   string
@@ -365,16 +367,17 @@ func (d *Driver) Capabilities() provider.Capabilities {
 		hosting = desc.Hostings[0]
 	}
 	return provider.Capabilities{
-		Persistence:   desc.Persistence,
-		Hibernate:     desc.Hibernate,
-		Access:        provider.AccessInstanceTunnel,
-		Egress:        provider.EgressTunnel,
-		Isolation:     provider.IsolationProviderManaged,
-		Hosting:       hosting,
-		UserIsolation: desc.UserIsolation,
-		CustomImage:   desc.DefaultCustomImage,
-		Ephemeral:     desc.SupportsEphemeral,
-		MaxRun:        desc.DefaultMaxRun,
+		Persistence:    desc.Persistence,
+		Hibernate:      desc.Hibernate,
+		Access:         provider.AccessInstanceTunnel,
+		Egress:         provider.EgressTunnel,
+		Isolation:      provider.IsolationProviderManaged,
+		Hosting:        hosting,
+		UserIsolation:  desc.UserIsolation,
+		CustomImage:    desc.DefaultCustomImage,
+		Ephemeral:      desc.SupportsEphemeral,
+		MaxRun:         desc.DefaultMaxRun,
+		EgressProfiles: []string{"default", "hermetic"},
 	}
 }
 
@@ -528,6 +531,35 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	}
 	if err := d.validateTargetOptions(t); err != nil {
 		return err
+	}
+	var existing sandboxWire
+	status, getErr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing)
+	if getErr == nil {
+		handle := strings.TrimSpace(existing.ID)
+		if handle == "" {
+			handle = r.Instance.ID
+		}
+		switch strings.ToLower(strings.TrimSpace(existing.State)) {
+		case "running", "starting", "provisioning":
+			if r.OnCreatedHandle != nil {
+				r.OnCreatedHandle(handle)
+			}
+			return nil
+		default:
+			if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID)+"/start", nil, nil); serr != nil {
+				return serr
+			}
+			if r.OnCreatedHandle != nil {
+				r.OnCreatedHandle(handle)
+			}
+			return nil
+		}
+	}
+	if status != http.StatusNotFound {
+		return getErr
+	}
+	if !r.AllowCreateData || r.InPlaceIdentityRepair {
+		return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrSandboxMissing, r.Instance.ID)
 	}
 	env := maps.Clone(r.Env)
 	delete(env, sandbox.TokenEnv)
