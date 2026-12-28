@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	osexec "os/exec"
 	"strings"
 	"sync"
@@ -181,15 +182,154 @@ func verifyTenantView(e *m1bEnv) error {
 	return nil
 }
 
-func (e *m1bEnv) resolvesToProxy(domain string) bool {
-	out, err := osexec.Command("docker", "exec", "og-"+e.instanceID, "nslookup", domain).CombinedOutput() //nolint:gosec // 测试工具
-	return err == nil && strings.Contains(string(out), e.proxy)
+func (e *m1bEnv) resolvesToProxy(domain string) (bool, error) {
+	outBytes, err := osexec.Command("docker", "exec", "og-"+e.instanceID, "nslookup", domain).CombinedOutput() //nolint:gosec // 测试工具
+	exitCode := 0
+	if err != nil {
+		var exitErr *osexec.ExitError
+		if !errors.As(err, &exitErr) {
+			return false, fmt.Errorf("docker exec nslookup %s failed: %w", domain, err)
+		}
+		exitCode = exitErr.ExitCode()
+	}
+	return parseBusyBoxNSLookup(exitCode, string(outBytes), domain, e.proxy)
+}
+
+func parseBusyBoxNSLookup(exitCode int, output, wantHost, wantIP string) (bool, error) {
+	outLower := strings.ToLower(output)
+	for _, infraMarker := range []string{
+		"error response from daemon",
+		"oci runtime",
+		"no such container",
+		"is not running",
+		"executable file not found",
+	} {
+		if strings.Contains(outLower, infraMarker) {
+			return false, fmt.Errorf("nslookup %s failed with container exec error: %s", wantHost, truncate(strings.TrimSpace(output), 200))
+		}
+	}
+	hasServerFailure := strings.Contains(outLower, "servfail") ||
+		strings.Contains(outLower, "refused") ||
+		strings.Contains(outLower, "connection timed out")
+
+	wantName := strings.TrimSuffix(strings.TrimSpace(wantHost), ".")
+	wantNameLower := strings.ToLower(wantName)
+
+	if exitCode == 1 {
+		if !hasServerFailure {
+			for _, rawLine := range strings.Split(output, "\n") {
+				lineLower := strings.ToLower(strings.TrimSpace(rawLine))
+				if (strings.Contains(lineLower, "nxdomain") || strings.Contains(lineLower, "non-existent domain")) &&
+					wantNameLower != "" && strings.Contains(lineLower, wantNameLower) {
+					return false, nil
+				}
+			}
+		}
+		return false, fmt.Errorf("nslookup %s failed (exit 1): %s", wantHost, truncate(strings.TrimSpace(output), 200))
+	}
+	if exitCode != 0 {
+		return false, fmt.Errorf("nslookup %s failed (exit %d): %s", wantHost, exitCode, truncate(strings.TrimSpace(output), 200))
+	}
+	if hasServerFailure {
+		return false, fmt.Errorf("nslookup %s returned server error: %s", wantHost, truncate(strings.TrimSpace(output), 200))
+	}
+
+	wantAddr, wantAddrErr := netip.ParseAddr(strings.TrimSpace(wantIP))
+	inMatchingAnswer := false
+	for _, rawLine := range strings.Split(output, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "Server:") {
+			inMatchingAnswer = false
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "Name:"); ok {
+			gotName := strings.TrimSuffix(strings.TrimSpace(rest), ".")
+			inMatchingAnswer = strings.EqualFold(gotName, wantName)
+			continue
+		}
+		if !inMatchingAnswer {
+			continue
+		}
+		if strings.HasPrefix(line, "Address") {
+			_, afterColon, hasColon := strings.Cut(line, ":")
+			if !hasColon {
+				continue
+			}
+			fields := strings.Fields(afterColon)
+			if len(fields) == 0 {
+				continue
+			}
+			tok := fields[0]
+			if wantAddrErr == nil {
+				if gotAddr, err := netip.ParseAddr(tok); err == nil && gotAddr == wantAddr {
+					return true, nil
+				}
+			} else if tok == wantIP {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func verifyDirectBlocked(exec func(args ...string) (string, error), target, timeout string) error {
+	out, err := exec("wget", "-T", timeout, "-O", "/dev/null", target)
+	exitCode := 0
+	if err != nil {
+		var exitErr *osexec.ExitError
+		if !errors.As(err, &exitErr) {
+			return fmt.Errorf("direct egress probe for %s failed to execute wget: %w", target, err)
+		}
+		exitCode = exitErr.ExitCode()
+	}
+	return classifyDirectWgetFailure(target, exitCode, out)
+}
+
+func classifyDirectWgetFailure(target string, exitCode int, output string) error {
+	if exitCode == 0 {
+		return fmt.Errorf("direct access to %s must be blocked", target)
+	}
+	if exitCode != 1 {
+		return fmt.Errorf("direct egress probe for %s failed with exit %d: %s", target, exitCode, truncate(strings.TrimSpace(output), 200))
+	}
+	outLower := strings.ToLower(output)
+	for _, reachableMarker := range []string{"server returned error", "http/", "ssl", "tls", "certificate", "handshake"} {
+		if strings.Contains(outLower, reachableMarker) {
+			return fmt.Errorf("direct access to %s reached remote endpoint instead of being blocked: %s", target, truncate(strings.TrimSpace(output), 200))
+		}
+	}
+	blockedMarkers := []string{
+		"can't connect to remote host",
+		"download timed out",
+		"connection refused",
+		"connection timed out",
+		"network is unreachable",
+		"host is unreachable",
+		"operation not permitted",
+	}
+	for _, rawLine := range strings.Split(output, "\n") {
+		lineLower := strings.ToLower(strings.TrimSpace(rawLine))
+		if !strings.HasPrefix(lineLower, "wget:") {
+			continue
+		}
+		for _, marker := range blockedMarkers {
+			if strings.Contains(lineLower, marker) {
+				return nil
+			}
+		}
+	}
+	return fmt.Errorf("direct egress probe for %s failed with unrecognized wget error: %s", target, truncate(strings.TrimSpace(output), 200))
 }
 
 func verifyEgressRules(e *m1bEnv) error {
 	step("egress: a tenant rule takes effect within 60 seconds and is withdrawn on delete")
 	domain := "rule-" + randHex(3) + ".e2e.example.net"
-	if e.resolvesToProxy(domain) {
+	if ok, err := e.resolvesToProxy(domain); err != nil {
+		return err
+	} else if ok {
 		return fmt.Errorf("%s resolves before any rule allows it", domain)
 	}
 	r := e.c.call(http.MethodPost, "/egress-rules", map[string]any{"domain": domain, "action": "allow", "description": "e2e"}, as(e.admin, e.s.Tenant))
@@ -198,14 +338,26 @@ func verifyEgressRules(e *m1bEnv) error {
 	}
 	rule := r.str("id")
 	start := time.Now()
-	if err := wait("tenant rule applied", 60*time.Second, func() (bool, string) { return e.resolvesToProxy(domain), "not resolvable yet" }); err != nil {
+	if err := wait("tenant rule applied", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(domain)
+		if err != nil {
+			return false, err.Error()
+		}
+		return ok, "not resolvable yet"
+	}); err != nil {
 		return err
 	}
 	step("  ok: %s resolves to the proxy after %s", domain, time.Since(start).Round(time.Second))
 	if err := expect("delete tenant rule", e.c.call(http.MethodDelete, "/egress-rules/"+rule, nil, as(e.admin, e.s.Tenant)), http.StatusNoContent, ""); err != nil {
 		return err
 	}
-	if err := wait("tenant rule withdrawn", 60*time.Second, func() (bool, string) { return !e.resolvesToProxy(domain), "still resolvable" }); err != nil {
+	if err := wait("tenant rule withdrawn", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(domain)
+		if err != nil {
+			return false, err.Error()
+		}
+		return !ok, "still resolvable"
+	}); err != nil {
 		return err
 	}
 	step("  ok: the deleted rule is withdrawn")
@@ -219,7 +371,7 @@ func verifyEgressRules(e *m1bEnv) error {
 	return nil
 }
 
-func verifyEgressRequest(e *m1bEnv) error {
+func verifyEgressRequest(e *m1bEnv) (retErr error) {
 	step("egress: a project admin's request is not effective until approved")
 	domain := "request-" + randHex(3) + ".e2e.example.net"
 	if err := expect("project admin adds a rule outside the tenant allowlist",
@@ -237,11 +389,35 @@ func verifyEgressRequest(e *m1bEnv) error {
 		return err
 	}
 	request := r.str("id")
-	time.Sleep(35 * time.Second)
-	if e.resolvesToProxy(domain) {
+	canary := "sync-barrier-" + randHex(3) + ".e2e.example.net"
+	cr := e.c.call(http.MethodPost, "/egress-rules", map[string]any{"domain": canary, "action": "allow", "description": "e2e sync barrier"}, as(e.admin, e.s.Tenant))
+	if err := expect("create sync-barrier rule", cr, http.StatusCreated, ""); err != nil {
+		return err
+	}
+	canaryID := cr.str("id")
+	canaryDeleted := false
+	defer func() {
+		if !canaryDeleted {
+			if derr := expect("delete sync-barrier rule", e.c.call(http.MethodDelete, "/egress-rules/"+canaryID, nil, as(e.admin, e.s.Tenant)), http.StatusNoContent, ""); derr != nil {
+				retErr = errors.Join(retErr, derr)
+			}
+		}
+	}()
+	if err := wait("sync-barrier rule applied", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(canary)
+		if err != nil {
+			return false, err.Error()
+		}
+		return ok, "not resolvable yet"
+	}); err != nil {
+		return err
+	}
+	if ok, err := e.resolvesToProxy(domain); err != nil {
+		return err
+	} else if ok {
 		return fmt.Errorf("%s is allowed before the request was approved", domain)
 	}
-	step("  ok: the pending request is not in effect")
+	step("  ok: the pending request is not in effect after a completed egress sync")
 	if err := expect("project admin cannot approve", e.c.call(http.MethodPost, "/egress-rule-requests/"+request+":approve", nil, as(e.member, e.s.Tenant)),
 		http.StatusForbidden, "PERMISSION_DENIED"); err != nil {
 		return err
@@ -250,10 +426,29 @@ func verifyEgressRequest(e *m1bEnv) error {
 		return err
 	}
 	start := time.Now()
-	if err := wait("approved rule applied", 60*time.Second, func() (bool, string) { return e.resolvesToProxy(domain), "not resolvable yet" }); err != nil {
+	if err := wait("approved rule applied", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(domain)
+		if err != nil {
+			return false, err.Error()
+		}
+		return ok, "not resolvable yet"
+	}); err != nil {
 		return err
 	}
-	step("  ok: approved; %s resolves to the proxy after %s", domain, time.Since(start).Round(time.Second))
+	if err := expect("delete sync-barrier rule", e.c.call(http.MethodDelete, "/egress-rules/"+canaryID, nil, as(e.admin, e.s.Tenant)), http.StatusNoContent, ""); err != nil {
+		return err
+	}
+	canaryDeleted = true
+	if err := wait("sync-barrier rule withdrawn", 60*time.Second, func() (bool, string) {
+		ok, err := e.resolvesToProxy(canary)
+		if err != nil {
+			return false, err.Error()
+		}
+		return !ok, "still resolvable"
+	}); err != nil {
+		return err
+	}
+	step("  ok: approved; %s resolves to the proxy after %s (sync-barrier rule withdrawn)", domain, time.Since(start).Round(time.Second))
 	return nil
 }
 

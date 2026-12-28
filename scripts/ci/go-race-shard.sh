@@ -2,7 +2,7 @@
 # CI Go 竞态检测单元测试分片：scripts/ci/go-race-shard.sh <分片数> <序号>
 # 使用单次 go list -race + scripts/ci/list-go-tests.mjs 零编译枚举竞态构建标签下的全部包与重型包
 # server/internal/tools/factoryctl 的测试/模糊/示例函数，按实测耗时做确定性 LPT 分配；分片 0 附带 sdk/go。
-# 兼容 macOS Bash 3.2 与 Linux Bash 5+，所有枚举与排序步骤显式检查退出码。
+# 兼容 macOS Bash 3.2 与 Linux Bash 5+，所有枚举、排序与并行阶段显式检查并传播退出码。
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -70,24 +70,25 @@ awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" '
   FILENAME == ARGV[2] {
     if ($0 == "" || (has_fc_funcs == 1 && $0 == fc_pkg)) next
     w = 2
-    if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 57
-    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 50
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/wire") w = 39
-    else if ($0 == "github.com/opengent7/opengent/server/internal/version") w = 26
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 25
+    # Weights refreshed from live CI Run #1719 go-race package durations.
+    if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 67
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 39
+    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 36
+    else if ($0 == "github.com/opengent7/opengent/server/internal/service") w = 32
+    else if ($0 == "github.com/opengent7/opengent/server/internal/version") w = 28
     else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 25
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 24
-    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 22
-    else if ($0 == "github.com/opengent7/opengent/server/internal/http") w = 20
+    else if ($0 == "github.com/opengent7/opengent/server/internal/http") w = 24
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/wire") w = 23
+    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 20
     else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/native") w = 19
-    else if ($0 == "github.com/opengent7/opengent/server/cmd/ogctl") w = 17
+    else if ($0 == "github.com/opengent7/opengent/server/cmd/ogctl") w = 18
     else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/translate") w = 16
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 14
     else if ($0 == "github.com/opengent7/opengent/server/internal/domain") w = 12
     else if ($0 == "github.com/opengent7/opengent/server/internal/provider/systemd") w = 12
+    else if ($0 == "github.com/opengent7/opengent/server/internal/snapshot") w = 11
     else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire") w = 10
-    else if ($0 == "github.com/opengent7/opengent/server/internal/service") w = 10
     else if ($0 == "github.com/opengent7/opengent/server/internal/tunnel") w = 8
-    else if ($0 == "github.com/opengent7/opengent/server/internal/snapshot") w = 8
     else if ($0 == "github.com/opengent7/opengent/server/internal/http/handler") w = 8
     printf "%d p %s\n", w, $0
   }
@@ -148,14 +149,66 @@ fi
 
 # 与 Makefile 的 TEST_RACE_TIMEOUT 默认值保持一致。
 timeout_flag="${TEST_RACE_TIMEOUT:-25m}"
-status=0
+
+active_phases=0
+[ "${#pkgs[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "${#fc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "$index" = "0" ] && active_phases=$((active_phases + 1))
+
+if [ "$active_phases" -eq 0 ]; then
+  exit 0
+fi
+
+pkg_parallel_args=()
+if [ "$active_phases" -gt 1 ]; then
+  pkg_parallel_args=(-p 2)
+fi
+
+phase_names=()
+phase_pids=()
+phase_logs=()
+
+start_phase() {
+  local name=$1
+  shift
+  local plog="$tmpdir/race_phase_${#phase_names[@]}.log"
+  phase_names+=("$name")
+  phase_logs+=("$plog")
+  ("$@" >"$plog" 2>&1) &
+  phase_pids+=("$!")
+}
+
+run_sdk_race() {
+  (cd ../sdk/go && "$GO_BIN" test -race ./...)
+}
+
 if [ "${#pkgs[@]}" -gt 0 ]; then
-  "$GO_BIN" test -race -timeout "$timeout_flag" "${pkgs[@]}" || status=$?
+  start_phase "pkgs" "$GO_BIN" test -race "${pkg_parallel_args[@]+"${pkg_parallel_args[@]}"}" -timeout "$timeout_flag" "${pkgs[@]}"
 fi
 if [ "${#fc_tests[@]}" -gt 0 ]; then
-  "$GO_BIN" test -race -timeout "$timeout_flag" -run "^($(IFS='|'; echo "${fc_tests[*]}"))\$" ./internal/tools/factoryctl || status=$?
+  fc_pattern="^($(IFS='|'; echo "${fc_tests[*]}"))\$"
+  start_phase "factoryctl" "$GO_BIN" test -race -timeout "$timeout_flag" -run "$fc_pattern" ./internal/tools/factoryctl
 fi
 if [ "$index" = "0" ]; then
-  (cd ../sdk/go && "$GO_BIN" test -race ./...) || status=$?
+  start_phase "sdk/go" run_sdk_race
 fi
+
+status=0
+for ((i = 0; i < ${#phase_pids[@]}; i++)); do
+  phase_rc=0
+  wait "${phase_pids[$i]}" || phase_rc=$?
+  if [ "$phase_rc" -ne 0 ] && [ "$status" -eq 0 ]; then
+    status=$phase_rc
+  fi
+  plog="${phase_logs[$i]}"
+  pname="${phase_names[$i]}"
+  if [ "$phase_rc" -eq 0 ]; then
+    echo "::group::race phase: $pname (ok)"
+    cat "$plog"
+    echo "::endgroup::"
+  else
+    echo "race phase $pname FAILED (exit $phase_rc):" >&2
+    cat "$plog"
+  fi
+done
 exit "$status"

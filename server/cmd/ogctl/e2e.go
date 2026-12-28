@@ -16,6 +16,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -629,7 +630,7 @@ func wait(what string, timeout time.Duration, cond func() (bool, string)) error 
 			step("  %s: %s", what, state)
 			last = state
 		}
-		time.Sleep(2 * time.Second)
+		time.Sleep(500 * time.Millisecond)
 	}
 	return fmt.Errorf("timed out waiting for %s (last: %s)", what, last)
 }
@@ -1013,15 +1014,24 @@ func verifyEgress(c *client, member, tenant, instanceID string) error {
 		return err
 	}
 	step("  ok: the blocked lookup is listed in /egress-blocks")
-	for _, target := range []string{"http://1.1.1.1", "http://169.254.169.254"} {
-		if _, err := exec("wget", "-q", "-T", "5", "-O", "/dev/null", target); err == nil {
-			return fmt.Errorf("direct access to %s must be blocked", target)
+	directTargets := []string{"http://1.1.1.1", "http://169.254.169.254"}
+	directErrs := make([]error, len(directTargets))
+	var wg sync.WaitGroup
+	for i, target := range directTargets {
+		wg.Go(func() {
+			directErrs[i] = verifyDirectBlocked(exec, target, "5")
+		})
+	}
+	wg.Wait()
+	for i, target := range directTargets {
+		if directErrs[i] != nil {
+			return directErrs[i]
 		}
 		step("  ok: %s is unreachable", target)
 	}
 	probeAt := time.Now().UTC().Add(-time.Second)
-	if _, err := exec("wget", "-q", "-T", "2", "-O", "/dev/null", "https://1.1.1.1"); err == nil {
-		return errors.New("direct access to 1.1.1.1:443 must be blocked")
+	if err := verifyDirectBlocked(exec, "https://1.1.1.1", "2"); err != nil {
+		return err
 	}
 	if err := wait("direct-address block record", 90*time.Second, func() (bool, string) {
 		path := "/egress-blocks?instance_id=" + instanceID + "&host=1.1.1.1" +

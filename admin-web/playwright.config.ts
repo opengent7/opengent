@@ -1,3 +1,4 @@
+import os from "node:os";
 import { defineConfig, devices } from "@playwright/test";
 
 const port = Number(process.env.E2E_PORT ?? 5181);
@@ -7,8 +8,8 @@ export default defineConfig({
   fullyParallel: true,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
-  // external: GitHub private-repo runners provide only 2 vCPUs, so Playwright's default half-CPU worker count drops to 1.
-  workers: process.env.CI ? 2 : undefined,
+  // external: GitHub Actions runners provide 2-4 vCPUs, so Playwright's default half-CPU worker count under-utilizes consolidated CI shards.
+  workers: process.env.CI ? Math.min(4, os.availableParallelism()) : undefined,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: {
     baseURL: `http://localhost:${port}/admin/`,

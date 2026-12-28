@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # CI Go 集成测试分片：scripts/ci/go-test-shard.sh <分片数> <序号>
-# 通过单次 go list + scripts/ci/list-go-tests.mjs 零编译枚举 server/test 与 server/internal/service
-# 的测试/模糊/示例函数，与其余包按估计耗时做 LPT 分配。
-# 兼容 macOS Bash 3.2 与 Linux Bash 5+，所有枚举与排序步骤显式检查退出码，杜绝静默漏跑。
+# 通过单次 go list + scripts/ci/list-go-tests.mjs 零编译枚举 server/test、server/internal/service 与
+# server/internal/lifecycle 的测试/模糊/示例函数，与其余包按实测耗时做确定性 LPT 分配。
+# 当设置了 OPENGENT_TEST_DATABASE_URL（如 CI 共享 tmpfs postgres service）时，为每个并发阶段预先创建
+# 独立数据库并并行运行各阶段，既避免跨阶段表/迁移冲突又充分利用多核；同时兼容 macOS Bash 3.2 与 Linux Bash 5+。
 set -euo pipefail
 
 if [ "$#" -ne 2 ]; then
@@ -27,12 +28,57 @@ cd "$REPO_ROOT/server"
 
 long="github.com/opengent7/opengent/server/test"
 svc="github.com/opengent7/opengent/server/internal/service"
+lc="github.com/opengent7/opengent/server/internal/lifecycle"
 
 tmpdir="$(mktemp -d)"
-trap 'rm -rf "$tmpdir"' EXIT
+base_db_url=""
+created_dbs=()
+
+run_pg_admin_sql() {
+  local base_url=$1
+  shift
+  [ "$#" -gt 0 ] || return 0
+  if command -v psql >/dev/null 2>&1; then
+    psql "$base_url" -v ON_ERROR_STOP=1 "$@" >/dev/null
+  elif command -v docker >/dev/null 2>&1; then
+    docker run --rm --network host "${OPENGENT_TEST_PG_IMAGE:-postgres:18-alpine}" \
+      psql "$base_url" -v ON_ERROR_STOP=1 "$@" >/dev/null
+  else
+    echo "go-test-shard.sh: psql or docker is required to manage isolated phase databases when OPENGENT_TEST_DATABASE_URL is set" >&2
+    return 1
+  fi
+}
+
+drop_phase_dbs() {
+  local base_url=$1
+  shift
+  [ "$#" -gt 0 ] || return 0
+  if [ -n "${PG_DROP_DB_CMD:-}" ]; then
+    "$PG_DROP_DB_CMD" "$base_url" "$@"
+    return 0
+  fi
+  if [ -n "${PG_CREATE_DB_CMD:-}" ]; then
+    return 0
+  fi
+  local sql_args=() db
+  for db in "$@"; do
+    sql_args+=(-c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)")
+  done
+  run_pg_admin_sql "$base_url" "${sql_args[@]}"
+}
+
+cleanup_shard() {
+  local exit_rc=$?
+  if [ -n "${base_db_url:-}" ] && [ "${#created_dbs[@]}" -gt 0 ]; then
+    drop_phase_dbs "$base_db_url" "${created_dbs[@]}" || true
+  fi
+  rm -rf "$tmpdir"
+  return "$exit_rc"
+}
+trap cleanup_shard EXIT
 
 # 1) 单次 go list 枚举 -tags=integration 下的全仓包与活跃测试文件，再由 list-go-tests.mjs 零编译提取
-#    server/test 与 server/internal/service 的测试函数；任一步失败立即退出（不吞错）。
+#    重型包的测试函数；任一步失败立即退出（不吞错）。
 go_list_fmt='{{.ImportPath}}{{"\t"}}{{.Dir}}{{"\t"}}{{range $i, $f := .TestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}{{"\t"}}{{range $i, $f := .XTestGoFiles}}{{if $i}},{{end}}{{$f}}{{end}}'
 "$GO_BIN" list -tags=integration -f "$go_list_fmt" ./... >"$tmpdir/pkg_meta.tsv"
 
@@ -60,10 +106,15 @@ discover_pkg_tests() {
 
 discover_pkg_tests "$long" "./test" "$tmpdir/test_list.raw"
 discover_pkg_tests "$svc" "./internal/service" "$tmpdir/svc_list.raw"
+if grep -qxF "$lc" "$tmpdir/pkg_list.raw"; then
+  discover_pkg_tests "$lc" "./internal/lifecycle" "$tmpdir/lc_list.raw"
+else
+  : >"$tmpdir/lc_list.raw"
+fi
 
 # 2) 用 awk 为每项打权（包含 Test*、Fuzz* 与 Example*，避免遗漏模糊种子语料与可执行示例），
 #    随后使用 sort + awk 做确定性 LPT 分片，全部通过临时文件显式传播退出码。
-awk -v long_pkg="$long" -v svc_pkg="$svc" '
+awk -v long_pkg="$long" -v svc_pkg="$svc" -v lc_pkg="$lc" '
   FILENAME == ARGV[1] {
     sub(/#.*/, "")
     if (NF >= 2) dur[$2] = int($1)
@@ -92,19 +143,33 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" '
     next
   }
   FILENAME == ARGV[4] {
-    if ($0 == "" || (has_t && $0 == long_pkg) || (has_s && $0 == svc_pkg)) next
+    if ($0 ~ /^(Test|Fuzz|Example)/) {
+      has_l = 1
+      if ($0 in dur) {
+        w = dur[$0]
+      } else if ($0 ~ /(PG|Integration)$/) {
+        w = 8
+      } else {
+        w = 1
+      }
+      printf "%d l %s\n", w, $0
+    }
+    next
+  }
+  FILENAME == ARGV[5] {
+    if ($0 == "" || (has_t && $0 == long_pkg) || (has_s && $0 == svc_pkg) || (has_l && $0 == lc_pkg)) next
     w = 1
-    if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 231
-    else if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 74
+    if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 168
+    else if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 70
     else if ($0 == "github.com/opengent7/opengent/server/internal/provider/docker") w = 35
-    else if ($0 == "github.com/opengent7/opengent/server/internal/version") w = 33
+    else if ($0 == "github.com/opengent7/opengent/server/internal/version") w = 35
+    else if ($0 == "github.com/opengent7/opengent/server/internal/http/handler") w = 32
     else if ($0 == "github.com/opengent7/opengent/server/internal/tools/factoryctl") w = 25
+    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/replay") w = 22
+    else if ($0 == "github.com/opengent7/opengent/server/internal/eval") w = 22
     else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 18
-    else if ($0 == "github.com/opengent7/opengent/server/internal/http/handler") w = 15
-    else if ($0 == "github.com/opengent7/opengent/server/internal/pubsub") w = 15
-    else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/replay") w = 13
+    else if ($0 == "github.com/opengent7/opengent/server/internal/pubsub") w = 12
     else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 11
-    else if ($0 == "github.com/opengent7/opengent/server/internal/eval") w = 10
     else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 10
     else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 9
     else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 9
@@ -116,7 +181,7 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" '
     else if ($0 == "github.com/opengent7/opengent/server/internal/ratelimit") w = 5
     printf "%d p %s\n", w, $0
   }
-' "$DURATIONS_FILE" "$tmpdir/test_list.raw" "$tmpdir/svc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
+' "$DURATIONS_FILE" "$tmpdir/test_list.raw" "$tmpdir/svc_list.raw" "$tmpdir/lc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
 
 if [ ! -s "$tmpdir/items.raw" ]; then
   echo "no integration packages or tests discovered" >&2
@@ -128,6 +193,7 @@ LC_ALL=C sort -k1,1nr -k2,2 -k3,3 "$tmpdir/items.raw" >"$tmpdir/items.sorted"
 awk -v total="$total" -v target="$index" \
     -v pkg_out="$tmpdir/shard_pkgs.txt" \
     -v svc_out="$tmpdir/shard_svc.txt" \
+    -v lc_out="$tmpdir/shard_lc.txt" \
     -v tst_out="$tmpdir/shard_tests.txt" '
   BEGIN {
     for (i = 0; i < total; i++) load[i] = 0
@@ -142,6 +208,7 @@ awk -v total="$total" -v target="$index" \
     if (best == target) {
       if (kind == "t") print name > tst_out
       else if (kind == "s") print name > svc_out
+      else if (kind == "l") print name > lc_out
       else print name > pkg_out
     }
   }
@@ -162,42 +229,259 @@ svc_tests=()
 if [ -f "$tmpdir/shard_svc.txt" ]; then
   while IFS= read -r line; do [ -n "$line" ] && svc_tests+=("$line"); done <"$tmpdir/shard_svc.txt"
 fi
+lc_tests=()
+if [ -f "$tmpdir/shard_lc.txt" ]; then
+  while IFS= read -r line; do [ -n "$line" ] && lc_tests+=("$line"); done <"$tmpdir/shard_lc.txt"
+fi
 tests=()
 if [ -f "$tmpdir/shard_tests.txt" ]; then
   while IFS= read -r line; do [ -n "$line" ] && tests+=("$line"); done <"$tmpdir/shard_tests.txt"
 fi
 
 read -r shard_load all_loads <"$tmpdir/load_summary.txt"
-echo "shard $index/$total: ${#pkgs[@]} packages + ${#svc_tests[@]} service tests + ${#tests[@]} server/test tests (estimated ${shard_load}s; all shards: $all_loads)"
+echo "shard $index/$total: ${#pkgs[@]} packages + ${#svc_tests[@]} service tests + ${#lc_tests[@]} lifecycle tests + ${#tests[@]} server/test tests (estimated ${shard_load}s; all shards: $all_loads)"
 
 if [ "${GO_SHARD_DRY_RUN:-0}" = "1" ]; then
   if [ "${#pkgs[@]}" -gt 0 ]; then for p in "${pkgs[@]}"; do echo "PKG $p"; done; fi
   if [ "${#svc_tests[@]}" -gt 0 ]; then for t in "${svc_tests[@]}"; do echo "SVC $t"; done; fi
+  if [ "${#lc_tests[@]}" -gt 0 ]; then for t in "${lc_tests[@]}"; do echo "LC $t"; done; fi
   if [ "${#tests[@]}" -gt 0 ]; then for t in "${tests[@]}"; do echo "TST $t"; done; fi
   if [ "$index" = "0" ]; then echo "SDK sdk/go"; fi
   exit 0
 fi
 
+replace_db_url() {
+  "$NODE_BIN" -e 'const u = new URL(process.argv[1]); u.pathname = "/" + process.argv[2]; process.stdout.write(u.toString());' "$1" "$2"
+}
+
+ensure_app_role() {
+  local base_url=$1
+  if [ -n "${PG_CREATE_DB_CMD:-}" ]; then
+    return 0
+  fi
+  # Serialize cluster-wide role initialization across concurrent shards using a transaction-scoped advisory lock
+  # plus duplicate_object guard on the common admin database.
+  local ensure_role_sql
+  ensure_role_sql="DO \$\$
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtextextended('opengent:ci:opengent_app_role'::text, 0));
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'opengent_app') THEN
+    CREATE ROLE opengent_app NOLOGIN;
+  END IF;
+EXCEPTION WHEN duplicate_object THEN
+  NULL;
+END
+\$\$;"
+  run_pg_admin_sql "$base_url" -c "$ensure_role_sql"
+}
+
+create_single_db() {
+  local base_url=$1 db=$2
+  if [ -n "${PG_CREATE_DB_CMD:-}" ]; then
+    "$PG_CREATE_DB_CMD" "$base_url" "$db"
+    return $?
+  fi
+  run_pg_admin_sql "$base_url" -c "CREATE DATABASE \"$db\""
+}
+
+base_db_url="${OPENGENT_TEST_DATABASE_URL:-}"
+db_prefix=""
+if [ -n "$base_db_url" ]; then
+  run_id="$(od -An -tx1 -N4 /dev/urandom | tr -d ' \n')"
+  db_prefix="og_s${index}_${run_id}"
+fi
+
+main_pkgs=()
+dedicated_pkgs=()
+dedicated_pkg_dbs=()
+no_ext_pkgs=()
+
+if [ -n "$base_db_url" ] && [ "${#pkgs[@]}" -gt 0 ]; then
+  for p in "${pkgs[@]}"; do
+    case "$p" in
+      # pubsub/postgres_integration_test.go terminates all LISTEN sessions server-wide, and
+      # storetest/storetest_test.go skips TestStartPostgresEphemeralSettings when OPENGENT_TEST_DATABASE_URL is set.
+      github.com/opengent7/opengent/server/internal/pubsub|github.com/opengent7/opengent/server/internal/store/storetest)
+        no_ext_pkgs+=("$p")
+        ;;
+      # Packages that may call storetest.StartPostgres directly get dedicated DBs so concurrent package runs never collide.
+      github.com/opengent7/opengent/server/internal/eval)
+        dedicated_pkgs+=("$p")
+        dedicated_pkg_dbs+=("${db_prefix}_pkg_eval")
+        ;;
+      github.com/opengent7/opengent/server/internal/http/handler)
+        dedicated_pkgs+=("$p")
+        dedicated_pkg_dbs+=("${db_prefix}_pkg_handler")
+        ;;
+      github.com/opengent7/opengent/server/internal/modelgateway/replay)
+        dedicated_pkgs+=("$p")
+        dedicated_pkg_dbs+=("${db_prefix}_pkg_replay")
+        ;;
+      *)
+        main_pkgs+=("$p")
+        ;;
+    esac
+  done
+elif [ "${#pkgs[@]}" -gt 0 ]; then
+  main_pkgs=("${pkgs[@]}")
+fi
+
+# internal/lifecycle subtests call startQueueDB repeatedly; only route to the shared PG service once
+# queue_integration_test.go has been migrated to storetest.NewPostgresPool (per-test cloned DBs).
+lc_supports_shared_db=0
+if [ -f "internal/lifecycle/queue_integration_test.go" ] && grep -q 'NewPostgresPool' "internal/lifecycle/queue_integration_test.go"; then
+  lc_supports_shared_db=1
+fi
+
+dbs_to_create=()
+if [ -n "$base_db_url" ]; then
+  [ "${#main_pkgs[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_pkgs")
+  [ "${#svc_tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_svc")
+  [ "${#lc_tests[@]}" -gt 0 ] && [ "$lc_supports_shared_db" -eq 1 ] && dbs_to_create+=("${db_prefix}_lc")
+  [ "${#tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_test")
+  if [ "${#dedicated_pkg_dbs[@]}" -gt 0 ]; then
+    for d in "${dedicated_pkg_dbs[@]}"; do
+      dbs_to_create+=("$d")
+    done
+  fi
+  if [ "${#dbs_to_create[@]}" -gt 0 ]; then
+    ensure_app_role "$base_db_url"
+    created_dbs=()
+    for db in "${dbs_to_create[@]}"; do
+      create_single_db "$base_db_url" "$db"
+      created_dbs+=("$db")
+    done
+  fi
+fi
+
+# 统计活跃阶段数：多阶段并行时限制 pkgs 包级并发为 -p 2，避免 4 vCPU runner 过度争抢编译与容器资源。
+active_phases=0
+[ "${#main_pkgs[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "${#dedicated_pkgs[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "${#no_ext_pkgs[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "${#svc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "${#lc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "${#tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "$index" = "0" ] && active_phases=$((active_phases + 1))
+
+if [ "$active_phases" -eq 0 ]; then
+  exit 0
+fi
+
+pkg_parallel_args=()
+if [ "$active_phases" -gt 1 ]; then
+  pkg_parallel_args=(-p 2)
+fi
+
+phase_names=()
+phase_pids=()
+phase_logs=()
+
+start_phase() {
+  local name=$1
+  shift
+  local plog="$tmpdir/phase_${#phase_names[@]}.log"
+  phase_names+=("$name")
+  phase_logs+=("$plog")
+  ("$@" >"$plog" 2>&1) &
+  phase_pids+=("$!")
+}
+
+run_dedicated_pkgs() {
+  local rc=0 failure=0 i=0 p d url
+  for ((i = 0; i < ${#dedicated_pkgs[@]}; i++)); do
+    p="${dedicated_pkgs[$i]}"
+    d="${dedicated_pkg_dbs[$i]}"
+    url="$(replace_db_url "$base_db_url" "$d")"
+    failure=0
+    OPENGENT_TEST_DATABASE_URL="$url" "$GO_BIN" test -tags=integration -timeout 20m -v "$p" || failure=$?
+    if [ "$failure" -ne 0 ] && [ "$rc" -eq 0 ]; then
+      rc=$failure
+    fi
+  done
+  return "$rc"
+}
+
+run_sdk_go() {
+  (cd ../sdk/go && "$GO_BIN" test ./...)
+}
+
+if [ "${#main_pkgs[@]}" -gt 0 ]; then
+  if [ -n "$base_db_url" ]; then
+    pkgs_url="$(replace_db_url "$base_db_url" "${db_prefix}_pkgs")"
+    start_phase "pkgs" env OPENGENT_TEST_DATABASE_URL="$pkgs_url" "$GO_BIN" test -tags=integration "${pkg_parallel_args[@]+"${pkg_parallel_args[@]}"}" -timeout 20m -v "${main_pkgs[@]}"
+  else
+    start_phase "pkgs" "$GO_BIN" test -tags=integration "${pkg_parallel_args[@]+"${pkg_parallel_args[@]}"}" -timeout 20m -v "${main_pkgs[@]}"
+  fi
+fi
+
+if [ "${#dedicated_pkgs[@]}" -gt 0 ]; then
+  start_phase "dedicated-pkgs" run_dedicated_pkgs
+fi
+
+if [ "${#no_ext_pkgs[@]}" -gt 0 ]; then
+  start_phase "isolated-pkgs" env -u OPENGENT_TEST_DATABASE_URL "$GO_BIN" test -tags=integration -timeout 20m -v "${no_ext_pkgs[@]}"
+fi
+
+if [ "${#svc_tests[@]}" -gt 0 ]; then
+  svc_pattern="^($(IFS='|'; echo "${svc_tests[*]}"))\$"
+  if [ -n "$base_db_url" ]; then
+    svc_url="$(replace_db_url "$base_db_url" "${db_prefix}_svc")"
+    start_phase "service" env OPENGENT_TEST_DATABASE_URL="$svc_url" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$svc_pattern" ./internal/service
+  else
+    start_phase "service" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$svc_pattern" ./internal/service
+  fi
+fi
+
+if [ "${#lc_tests[@]}" -gt 0 ]; then
+  lc_pattern="^($(IFS='|'; echo "${lc_tests[*]}"))\$"
+  if [ -n "$base_db_url" ] && [ "$lc_supports_shared_db" -eq 1 ]; then
+    lc_url="$(replace_db_url "$base_db_url" "${db_prefix}_lc")"
+    start_phase "lifecycle" env OPENGENT_TEST_DATABASE_URL="$lc_url" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$lc_pattern" ./internal/lifecycle
+  elif [ -n "$base_db_url" ]; then
+    start_phase "lifecycle" env -u OPENGENT_TEST_DATABASE_URL "$GO_BIN" test -tags=integration -timeout 20m -v -run "$lc_pattern" ./internal/lifecycle
+  else
+    start_phase "lifecycle" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$lc_pattern" ./internal/lifecycle
+  fi
+fi
+
+if [ "${#tests[@]}" -gt 0 ]; then
+  tst_pattern="^($(IFS='|'; echo "${tests[*]}"))\$"
+  if [ -n "$base_db_url" ]; then
+    tst_url="$(replace_db_url "$base_db_url" "${db_prefix}_test")"
+    start_phase "server/test" env OPENGENT_TEST_DATABASE_URL="$tst_url" "$GO_BIN" test -tags=integration -timeout 30m -v -run "$tst_pattern" ./test
+  else
+    start_phase "server/test" "$GO_BIN" test -tags=integration -timeout 30m -v -run "$tst_pattern" ./test
+  fi
+fi
+
+if [ "$index" = "0" ]; then
+  start_phase "sdk/go" run_sdk_go
+fi
+
+status=0
 log="$tmpdir/go-test.log"
-set +e
-{
-  status=0
-  if [ "${#pkgs[@]}" -gt 0 ]; then
-    "$GO_BIN" test -tags=integration -timeout 20m -v "${pkgs[@]}" || status=$?
+: >"$log"
+
+for ((i = 0; i < ${#phase_pids[@]}; i++)); do
+  phase_rc=0
+  wait "${phase_pids[$i]}" || phase_rc=$?
+  if [ "$phase_rc" -ne 0 ] && [ "$status" -eq 0 ]; then
+    status=$phase_rc
   fi
-  if [ "${#svc_tests[@]}" -gt 0 ]; then
-    "$GO_BIN" test -tags=integration -timeout 20m -v -run "^($(IFS='|'; echo "${svc_tests[*]}"))\$" ./internal/service || status=$?
+  plog="${phase_logs[$i]}"
+  pname="${phase_names[$i]}"
+  cat "$plog" >>"$log"
+  if [ "$phase_rc" -eq 0 ]; then
+    echo "::group::phase: $pname (ok)"
+    sed -E '/^\s*(=== (RUN|PAUSE|CONT|NAME)|--- PASS)/d' "$plog"
+    echo "::endgroup::"
+  else
+    echo "phase $pname FAILED (exit $phase_rc):" >&2
+    sed -E '/^\s*(=== (RUN|PAUSE|CONT|NAME)|--- PASS)/d' "$plog"
   fi
-  if [ "${#tests[@]}" -gt 0 ]; then
-    "$GO_BIN" test -tags=integration -timeout 30m -v -run "^($(IFS='|'; echo "${tests[*]}"))\$" ./test || status=$?
-  fi
-  if [ "$index" = "0" ]; then
-    (cd ../sdk/go && "$GO_BIN" test ./...) || status=$?
-  fi
-  exit "$status"
-} 2>&1 | tee "$log" | sed -E '/^\s*(=== (RUN|PAUSE|CONT|NAME)|--- PASS)/d'
-status=${PIPESTATUS[0]}
-set -e
+done
+
 echo "::group::test durations (seconds)"
 grep -E '^--- (PASS|FAIL): ' "$log" | sed -E 's/^--- (PASS|FAIL): (\S+) \(([0-9.]+)s\)/\3 \2/' | sort -rn 2>/dev/null || true
 echo "::endgroup::"

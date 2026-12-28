@@ -431,6 +431,7 @@ test("list-go-tests.mjs parses all real repository test files in sharded package
   const dirs = [
     join(repoRoot, "server/test"),
     join(repoRoot, "server/internal/service"),
+    join(repoRoot, "server/internal/lifecycle"),
     join(repoRoot, "server/internal/tools/factoryctl"),
   ];
   for (const dir of dirs) {
@@ -968,8 +969,519 @@ exit 99
       encoding: "utf8",
     });
     assert.equal(rSortFail.status, 17, `go-race-shard.sh must propagate exact sort exit code 17, got ${rSortFail.status} (${rSortFail.stderr})`);
+
+    // Parallel phase execution in go-race-shard.sh must propagate non-zero exit from factoryctl even when pkgs passes.
+    const failFcRaceGo = makeFakeGo(
+      work,
+      "fake-go-race-fail-fc",
+      `
+if [ "$1" = "list" ] && [ "$2" = "-race" ]; then
+  printf 'github.com/opengent7/opengent/server/internal/tools/factoryctl\\t%s\\tfactoryctl_test.go\\t\\n' ${JSON.stringify(fcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
+  exit 0
+fi
+if [ "$1" = "test" ] && [ "$2" = "-race" ]; then
+  if [[ "$*" == *"./internal/tools/factoryctl"* ]]; then
+    echo "--- FAIL: TestFactoryExtra (0.01s)"
+    exit 9
+  fi
+  echo "ok github.com/opengent7/opengent/server/internal/domain 0.01s"
+  exit 0
+fi
+exit 99
+`,
+    );
+    const rFcFail = await spawnAsync("bash", [raceShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: failFcRaceGo },
+      encoding: "utf8",
+    });
+    assert.equal(rFcFail.status, 9, `go-race-shard.sh must propagate factoryctl phase exit code 9, got ${rFcFail.status}: ${rFcFail.stderr}`);
   } finally {
     rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("go-test-shard.sh shards internal/lifecycle deterministically, isolates per-phase DBs with unique prefixes and scoped cleanup, unsets DB for pubsub/storetest, and propagates dedicated and parallel phase failures", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-ci-lifecycle-parallel-"));
+  try {
+    const testDir = join(work, "pkg-test");
+    const svcDir = join(work, "pkg-svc");
+    const lcDir = join(work, "pkg-lc");
+    mkdirSync(testDir, { recursive: true });
+    mkdirSync(svcDir, { recursive: true });
+    mkdirSync(lcDir, { recursive: true });
+
+    writeFileSync(
+      join(testDir, "t_test.go"),
+      'package test\nimport "testing"\nfunc TestOne(t *testing.T) {}\nfunc TestTwo(t *testing.T) {}\n',
+    );
+    writeFileSync(
+      join(svcDir, "s_test.go"),
+      'package service\nimport "testing"\nfunc TestSvcOne(t *testing.T) {}\nfunc TestSvcTwo(t *testing.T) {}\n',
+    );
+    writeFileSync(
+      join(lcDir, "l_test.go"),
+      'package lifecycle\nimport "testing"\nfunc TestCustomImageDispatchEvidence(t *testing.T) {}\nfunc TestNodeRecoveryDataGeneration(t *testing.T) {}\nfunc TestLifecycleUnit(t *testing.T) {}\n',
+    );
+
+    // S1: verify advisory-locked idempotent cluster-wide opengent_app role initialization before parallel phases
+    const shardScriptSrc = readFileSync(testShardScript, "utf8");
+    assert.match(
+      shardScriptSrc,
+      /pg_advisory_xact_lock\([\s\S]*CREATE ROLE opengent_app NOLOGIN[\s\S]*EXCEPTION WHEN duplicate_object/,
+      "go-test-shard.sh must serialize cluster-wide opengent_app role creation with pg_advisory_xact_lock and duplicate_object guard",
+    );
+
+    const createLog = join(work, "created-dbs.log");
+    const dropLog = join(work, "dropped-dbs.log");
+    const envLog = join(work, "phase-envs.log");
+    const fakeCreateDB = makeFakeGo(
+      work,
+      "fake-create-db",
+      `echo "$2" >> ${JSON.stringify(createLog)}`,
+    );
+    const fakeDropDB = makeFakeGo(
+      work,
+      "fake-drop-db",
+      `shift; for d in "$@"; do echo "$d" >> ${JSON.stringify(dropLog)}; done`,
+    );
+
+    // failRules is a list of [substringMatch, exitCode] pairs evaluated on `go test` arguments
+    const makeShardGo = (name, failRules = []) => {
+      const ruleChecks = failRules
+        .map(
+          ([match, code]) => `
+  if [[ "$*" == *${JSON.stringify(match)}* ]]; then
+    echo "--- FAIL: TestForcedFailure_${code} (0.02s)"
+    exit ${code}
+  fi`,
+        )
+        .join("\n");
+      return makeFakeGo(
+        work,
+        name,
+        `
+if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ]; then
+  printf 'github.com/opengent7/opengent/server/test\\t%s\\tt_test.go\\t\\n' ${JSON.stringify(testDir)}
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\ts_test.go\\t\\n' ${JSON.stringify(svcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/lifecycle\\t%s\\tl_test.go\\t\\n' ${JSON.stringify(lcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
+  printf 'github.com/opengent7/opengent/server/internal/eval\\t/tmp/eval\\t\\t\\n'
+  printf 'github.com/opengent7/opengent/server/internal/http/handler\\t/tmp/handler\\t\\t\\n'
+  printf 'github.com/opengent7/opengent/server/internal/modelgateway/replay\\t/tmp/replay\\t\\t\\n'
+  printf 'github.com/opengent7/opengent/server/internal/pubsub\\t/tmp/pubsub\\t\\t\\n'
+  printf 'github.com/opengent7/opengent/server/internal/store/storetest\\t/tmp/storetest\\t\\t\\n'
+  exit 0
+fi
+if [ "$1" = "test" ]; then
+  printf 'DB=%s ARGS=%s\\n' "\${OPENGENT_TEST_DATABASE_URL:-UNSET}" "$*" >> ${JSON.stringify(envLog)}
+${ruleChecks}
+  echo "--- PASS: TestOk (0.01s)"
+  exit 0
+fi
+exit 99
+`,
+      );
+    };
+
+    // 1) Dry-run determinism & 100% lifecycle partitioning without drops or duplicates
+    const okGo = makeShardGo("fake-go-ok");
+    const runDryPartition = async () => {
+      const seen = { pkg: [], svc: [], lc: [], tst: [], sdk: 0 };
+      for (let i = 0; i < 3; i++) {
+        const res = await spawnAsync("bash", [testShardScript, "3", String(i)], {
+          cwd: repoRoot,
+          env: { ...process.env, GO_BIN: okGo, GO_SHARD_DRY_RUN: "1" },
+          encoding: "utf8",
+        });
+        assert.equal(res.status, 0, `dry-run shard ${i} failed: ${res.stderr}`);
+        for (const line of res.stdout.split(/\r?\n/)) {
+          if (line.startsWith("PKG ")) seen.pkg.push(line.slice(4));
+          else if (line.startsWith("SVC ")) seen.svc.push(line.slice(4));
+          else if (line.startsWith("LC ")) seen.lc.push(line.slice(3));
+          else if (line.startsWith("TST ")) seen.tst.push(line.slice(4));
+          else if (line === "SDK sdk/go") seen.sdk++;
+        }
+      }
+      return seen;
+    };
+    const firstPass = await runDryPartition();
+    const secondPass = await runDryPartition();
+    assert.deepEqual(firstPass, secondPass, "GO_SHARD_DRY_RUN=1 must be deterministic");
+    assert.deepEqual(firstPass.lc.sort(), [
+      "TestCustomImageDispatchEvidence",
+      "TestLifecycleUnit",
+      "TestNodeRecoveryDataGeneration",
+    ]);
+    assert.deepEqual(firstPass.pkg.sort(), [
+      "github.com/opengent7/opengent/server/internal/domain",
+      "github.com/opengent7/opengent/server/internal/eval",
+      "github.com/opengent7/opengent/server/internal/http/handler",
+      "github.com/opengent7/opengent/server/internal/modelgateway/replay",
+      "github.com/opengent7/opengent/server/internal/pubsub",
+      "github.com/opengent7/opengent/server/internal/store/storetest",
+    ]);
+    assert.equal(firstPass.sdk, 1);
+
+    // 2) Parallel execution with OPENGENT_TEST_DATABASE_URL:
+    //    - unique per-invocation prefixes (S2) & exact scoped cleanup
+    //    - both internal/pubsub and internal/store/storetest run with OPENGENT_TEST_DATABASE_URL unset (B3)
+    const baseURL = "postgres://opengent:opengent@127.0.0.1:5432/opengent?sslmode=disable";
+    const runWithSharedDB = async (goBin) => {
+      writeFileSync(createLog, "");
+      writeFileSync(dropLog, "");
+      writeFileSync(envLog, "");
+      const res = await spawnAsync("bash", [testShardScript, "1", "0"], {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          GO_BIN: goBin,
+          OPENGENT_TEST_DATABASE_URL: baseURL,
+          PG_CREATE_DB_CMD: fakeCreateDB,
+          PG_DROP_DB_CMD: fakeDropDB,
+        },
+        encoding: "utf8",
+      });
+      const createdTokens = readFileSync(createLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+      const droppedTokens = readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+      const envLines = readFileSync(envLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+      return { res, createdTokens, droppedTokens, envLines };
+    };
+
+    const runA = await runWithSharedDB(okGo);
+    assert.equal(runA.res.status, 0, `parallel shard execution A failed: ${runA.res.stderr}`);
+    const runB = await runWithSharedDB(okGo);
+    assert.equal(runB.res.status, 0, `parallel shard execution B failed: ${runB.res.stderr}`);
+
+    // Extract unique prefixes and confirm runA != runB and cleanup matches exact created list
+    const prefixMatchA = runA.createdTokens[0]?.match(/^(og_s0_[0-9a-f]{8})_/);
+    const prefixMatchB = runB.createdTokens[0]?.match(/^(og_s0_[0-9a-f]{8})_/);
+    assert.ok(prefixMatchA, `expected unique shard-scoped DB prefix in ${JSON.stringify(runA.createdTokens)}`);
+    assert.ok(prefixMatchB, `expected unique shard-scoped DB prefix in ${JSON.stringify(runB.createdTokens)}`);
+    const prefixA = prefixMatchA[1];
+    const prefixB = prefixMatchB[1];
+    assert.notEqual(prefixA, prefixB, "concurrent/repeated invocations must use distinct DB prefixes");
+
+    const expectedDbsA = [
+      `${prefixA}_pkgs`,
+      `${prefixA}_svc`,
+      `${prefixA}_test`,
+      `${prefixA}_pkg_handler`,
+      `${prefixA}_pkg_eval`,
+      `${prefixA}_pkg_replay`,
+    ].sort();
+    assert.deepEqual([...runA.createdTokens].sort(), expectedDbsA);
+    assert.deepEqual([...runA.droppedTokens].sort(), expectedDbsA, "EXIT trap must drop exact DBs created by this invocation");
+
+    assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_pkgs?sslmode=disable`) && l.includes("/internal/domain")),
+      `pkgs phase must receive ${prefixA}_pkgs URL: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_pkg_eval?sslmode=disable`) && l.includes("/internal/eval")),
+      `eval package must receive dedicated ${prefixA}_pkg_eval URL: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_pkg_handler?sslmode=disable`) && l.includes("/internal/http/handler")),
+      `handler package must receive dedicated ${prefixA}_pkg_handler URL: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_pkg_replay?sslmode=disable`) && l.includes("/internal/modelgateway/replay")),
+      `replay package must receive dedicated ${prefixA}_pkg_replay URL: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes("DB=UNSET") && l.includes("/internal/pubsub")),
+      `pubsub package must run with OPENGENT_TEST_DATABASE_URL unset: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes("DB=UNSET") && l.includes("/internal/store/storetest")),
+      `storetest package must run with OPENGENT_TEST_DATABASE_URL unset so TestStartPostgresEphemeralSettings is never skipped: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_svc?sslmode=disable`) && l.includes("./internal/service")),
+      `service phase must receive ${prefixA}_svc URL: ${runA.envLines.join("\n")}`,
+    );
+    assert.ok(
+      runA.envLines.some((l) => l.includes(`DB=postgres://opengent:opengent@127.0.0.1:5432/${prefixA}_test?sslmode=disable`) && l.includes("./test")),
+      `server/test phase must receive ${prefixA}_test URL: ${runA.envLines.join("\n")}`,
+    );
+
+    // 3) B1 failure-injection matrix: failures in first, middle, final, and multiple dedicated packages must NEVER be swallowed
+    //    Note: LPT sorts handler (32) -> eval (22) -> replay (22) alphabetically on ties.
+    const dedicatedFailureCases = [
+      { label: "first dedicated pkg (handler)", rules: [["/internal/http/handler", 11]], wantCode: 11 },
+      { label: "middle dedicated pkg (eval)", rules: [["/internal/eval", 12]], wantCode: 12 },
+      { label: "final dedicated pkg (replay)", rules: [["/internal/modelgateway/replay", 14]], wantCode: 14 },
+      {
+        label: "multiple simultaneous dedicated pkg failures",
+        rules: [
+          ["/internal/http/handler", 11],
+          ["/internal/eval", 12],
+          ["/internal/modelgateway/replay", 14],
+        ],
+        wantCode: 11,
+      },
+    ];
+    for (const tc of dedicatedFailureCases) {
+      const failGo = makeShardGo(`fake-go-ded-${tc.label.replace(/[^a-zA-Z0-9_-]/g, "_")}`, tc.rules);
+      const runFail = await runWithSharedDB(failGo);
+      assert.equal(
+        runFail.res.status,
+        tc.wantCode,
+        `${tc.label}: expected exact exit ${tc.wantCode}, got ${runFail.res.status} (${runFail.res.stderr})`,
+      );
+      // Confirm all 3 dedicated packages were still executed and scoped DB cleanup still ran on failure
+      assert.ok(runFail.envLines.some((l) => l.includes("/internal/http/handler")));
+      assert.ok(runFail.envLines.some((l) => l.includes("/internal/eval")));
+      assert.ok(runFail.envLines.some((l) => l.includes("/internal/modelgateway/replay")));
+      assert.deepEqual([...runFail.droppedTokens].sort(), [...runFail.createdTokens].sort());
+    }
+
+    // 4) Parallel failure propagation: failing lifecycle phase (exit 13) must fail shard with exact exit 13
+    const failLcGo = makeShardGo("fake-go-lc-13", [["./internal/lifecycle", 13]]);
+    const runFailLc = await runWithSharedDB(failLcGo);
+    assert.equal(runFailLc.res.status, 13, `must propagate failing lifecycle phase exit code 13, got ${runFailLc.res.status}: ${runFailLc.res.stderr}`);
+    assert.ok(runFailLc.res.stdout.includes("TestForcedFailure_13"), "failing phase output must be preserved");
+
+    // 5) R2-B1: CREATE DATABASE failure scoping — only DBs whose CREATE succeeded may be dropped on EXIT
+    const makeFailingCreateDB = (name, failOnCallIndex) => {
+      const counterFile = join(work, `${name}.count`);
+      writeFileSync(counterFile, "0");
+      return makeFakeGo(
+        work,
+        name,
+        `
+n=$(cat ${JSON.stringify(counterFile)})
+n=$((n + 1))
+echo "$n" > ${JSON.stringify(counterFile)}
+if [ "$n" -eq ${failOnCallIndex} ]; then
+  echo "ERROR: database $2 already exists" >&2
+  exit 23
+fi
+echo "$2" >> ${JSON.stringify(createLog)}
+`,
+      );
+    };
+
+    // 5a) First DB creation fails -> 0 DBs dropped
+    writeFileSync(createLog, "");
+    writeFileSync(dropLog, "");
+    const failFirstCreate = makeFailingCreateDB("fake-create-fail-1", 1);
+    const rFailFirst = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GO_BIN: okGo,
+        OPENGENT_TEST_DATABASE_URL: baseURL,
+        PG_CREATE_DB_CMD: failFirstCreate,
+        PG_DROP_DB_CMD: fakeDropDB,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(rFailFirst.status, 23, `expected exit 23 when first DB create fails, got ${rFailFirst.status}`);
+    assert.deepEqual(
+      readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean),
+      [],
+      "when first CREATE DATABASE fails, 0 DBs must be dropped",
+    );
+
+    // 5b) Second DB creation collides -> ONLY first DB dropped (never the colliding 2nd or unattempted 3rd+)
+    writeFileSync(createLog, "");
+    writeFileSync(dropLog, "");
+    const failSecondCreate = makeFailingCreateDB("fake-create-fail-2", 2);
+    const rFailSecond = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: {
+        ...process.env,
+        GO_BIN: okGo,
+        OPENGENT_TEST_DATABASE_URL: baseURL,
+        PG_CREATE_DB_CMD: failSecondCreate,
+        PG_DROP_DB_CMD: fakeDropDB,
+      },
+      encoding: "utf8",
+    });
+    assert.equal(rFailSecond.status, 23, `expected exit 23 when second DB create fails, got ${rFailSecond.status}`);
+    const createdBeforeCollision = readFileSync(createLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    const droppedAfterCollision = readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+    assert.equal(createdBeforeCollision.length, 1, `expected exactly 1 DB created before 2nd failed, got ${JSON.stringify(createdBeforeCollision)}`);
+    assert.deepEqual(
+      droppedAfterCollision,
+      createdBeforeCollision,
+      "EXIT trap must drop ONLY the first successfully created DB and never the colliding 2nd or unattempted DBs",
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("scripts/e2e-m1a.sh wait_all_pids propagates background build failures across (13,0), (0,17), (13,17) and succeeds on (0,0)", async () => {
+  const e2eScript = readFileSync(join(repoRoot, "scripts/e2e-m1a.sh"), "utf8");
+  const fnMatch = e2eScript.match(/wait_all_pids\(\)\s*\{[\s\S]*?\n\}/);
+  assert.ok(fnMatch, "wait_all_pids function not found in scripts/e2e-m1a.sh");
+  const fnDef = fnMatch[0];
+
+  const cases = [
+    { codes: [13, 0], want: 13 },
+    { codes: [0, 17], want: 17 },
+    { codes: [13, 17], want: 13 },
+    { codes: [0, 0], want: 0 },
+  ];
+  for (const tc of cases) {
+    const script = `
+set -euo pipefail
+${fnDef}
+pids=()
+(exit ${tc.codes[0]}) & pids+=("$!")
+(exit ${tc.codes[1]}) & pids+=("$!")
+wait_all_pids "\${pids[@]}"
+`;
+    const res = await spawnAsync("bash", ["-c", script], { encoding: "utf8" });
+    assert.equal(
+      res.status,
+      tc.want,
+      `wait_all_pids(${tc.codes.join(", ")}) expected exit ${tc.want}, got ${res.status} (stderr: ${res.stderr})`,
+    );
+  }
+});
+
+test("ci.yml dorny/paths-filter uses some-with-excludes and e2e-fixtures so e2e skips docs/test/scripts/t3code-only changes while catching all production paths and faket3", () => {
+  const ciYaml = readFileSync(join(repoRoot, ".github/workflows/ci.yml"), "utf8");
+  assert.match(
+    ciYaml,
+    /uses:\s*dorny\/paths-filter@v4[\s\S]*?predicate-quantifier:\s*some-with-excludes/,
+    "ci.yml changes job must configure dorny/paths-filter@v4 with predicate-quantifier: some-with-excludes",
+  );
+  assert.match(
+    ciYaml,
+    /e2e:\s*\$\{\{[^\n]*steps\.filter\.outputs\.e2e\s*==\s*'true'\s*\|\|\s*steps\.filter\.outputs\.e2e-fixtures\s*==\s*'true'/,
+    "ci.yml changes.outputs.e2e must OR steps.filter.outputs.e2e and steps.filter.outputs.e2e-fixtures",
+  );
+
+  // Extract inline YAML filter block under `filters: |`
+  const blockMatch = ciYaml.match(/filters:\s*\|\n((?:[ \t]+.*\n)+)/);
+  assert.ok(blockMatch, "could not locate filters block in .github/workflows/ci.yml");
+  const lines = blockMatch[1].split("\n");
+  const baseIndent = lines[0].match(/^(\s*)/)[1].length;
+  const dedented = lines.map((l) => l.slice(baseIndent));
+
+  const anchors = {};
+  const parseInlineArray = (raw) =>
+    raw
+      .slice(1, -1)
+      .split(",")
+      .map((s) => s.trim().replace(/^["']|["']$/g, ""))
+      .filter(Boolean);
+
+  for (const line of dedented) {
+    const m = line.match(/^\w+:\s*&(\w+)\s*(\[.*\])$/);
+    if (m) anchors[m[1]] = parseInlineArray(m[2]);
+  }
+
+  const extractListFilter = (keyName) => {
+    const idx = dedented.findIndex((l) => new RegExp(`^${keyName}:\\s*$`).test(l));
+    assert.ok(idx >= 0, `${keyName} filter key not found in ci.yml`);
+    const patterns = [];
+    for (let i = idx + 1; i < dedented.length; i++) {
+      const line = dedented[i];
+      if (!line.trim()) break;
+      if (!/^\s+-/.test(line)) break;
+      const item = line.replace(/^\s+-\s*/, "").trim();
+      if (item.startsWith("*")) {
+        const ref = anchors[item.slice(1)];
+        assert.ok(ref, `unknown YAML anchor ${item}`);
+        patterns.push(...ref);
+      } else {
+        patterns.push(item.replace(/^["']|["']$/g, ""));
+      }
+    }
+    assert.ok(patterns.length > 0, `${keyName} filter must have patterns`);
+    return patterns;
+  };
+
+  const e2ePatterns = extractListFilter("e2e");
+  const e2eFixturePatterns = extractListFilter("e2e-fixtures");
+
+  // Compile picomatch-compatible glob regex (dot: true) matching dorny/paths-filter@v4 semantics.
+  const globToRegExp = (glob) => {
+    let re = "^";
+    for (let i = 0; i < glob.length; i++) {
+      if (glob.startsWith("**/", i)) {
+        re += "(?:.*/)?";
+        i += 2;
+      } else if (glob.startsWith("**", i)) {
+        re += ".*";
+        i += 1;
+      } else if (glob[i] === "*") {
+        re += "[^/]*";
+      } else if (glob[i] === "?") {
+        re += "[^/]";
+      } else {
+        re += glob[i].replace(/[.+^${}()|[\]\\]/g, "\\$&");
+      }
+    }
+    return new RegExp(`${re}$`);
+  };
+
+  const makeMatcher = (patterns) => {
+    const includes = patterns.filter((p) => !p.startsWith("!")).map(globToRegExp);
+    const excludes = patterns.filter((p) => p.startsWith("!")).map((p) => globToRegExp(p.slice(1)));
+    // Exact PredicateQuantifier.SOME_WITH_EXCLUDES evaluation from dorny/paths-filter@v4 src/filter.ts
+    return (filePath) => {
+      if (excludes.some((re) => re.test(filePath))) return false;
+      return includes.some((re) => re.test(filePath));
+    };
+  };
+
+  const matchesPrimaryE2E = makeMatcher(e2ePatterns);
+  const matchesFixtureE2E = makeMatcher(e2eFixturePatterns);
+  const matchesE2E = (filePath) => matchesPrimaryE2E(filePath) || matchesFixtureE2E(filePath);
+
+  const mustNotTrigger = [
+    "docs/design/research-corevelos.md",
+    "docs/runtime/ops-deploy-compose.md",
+    "README.md",
+    "server/workflows_test.go",
+    "server/internal/service/egress_test.go",
+    "server/internal/lifecycle/queue_integration_test.go",
+    "server/test/auth_integration_test.go",
+    "server/README.md",
+    "admin-web/e2e/governance.spec.ts",
+    "admin-web/src/pages/DashboardPage.test.tsx",
+    "admin-web/src/components/Foo.spec.ts",
+    "scripts/check-doc-links.mjs",
+    "t3code",
+    ".factory/factory.yaml",
+  ];
+  for (const p of mustNotTrigger) {
+    assert.equal(matchesE2E(p), false, `expected e2e filter NOT to match ${p}`);
+  }
+
+  const mustTrigger = [
+    "server/cmd/server/main.go",
+    "server/internal/service/egress.go",
+    "server/api/openapi.yaml",
+    "server/test/testdata/faket3/main.go",
+    "admin-web/src/App.tsx",
+    "admin-web/playwright.config.ts",
+    "sdk/go/client.go",
+    "sdk/typescript/src/index.ts",
+    "sdk/python/opengent/client.py",
+    "deploy/compose/docker-compose.yml",
+    "deploy/docker/Dockerfile",
+    "deploy/e2e/runtime-test.Dockerfile",
+    "deploy/scripts/install-node.sh",
+    "scripts/e2e-m1a.sh",
+    "scripts/build-image-binaries.sh",
+    "scripts/precompress-static.mjs",
+    ".github/workflows/ci.yml",
+    "scripts/ci/go-test-shard.sh",
+    "Makefile",
+    "package.json",
+    "pnpm-lock.yaml",
+  ];
+  for (const p of mustTrigger) {
+    assert.equal(matchesE2E(p), true, `expected e2e filter TO match ${p}`);
   }
 });
 });

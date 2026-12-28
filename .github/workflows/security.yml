@@ -147,9 +147,15 @@ jobs:
         if: matrix.language == 'go'
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            sdk/go/go.sum
+          cache: false
+      - name: cache Go modules
+        if: matrix.language == 'go'
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
       - uses: github/codeql-action/init@v4
         with:
           languages: ${{ matrix.language }}
