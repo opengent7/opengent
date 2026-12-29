@@ -563,12 +563,12 @@ type llmReportCursor struct {
 
 func paginateLLMRows(items []LLMUsageReportRow, groupBy string, requested int, token string) ([]LLMUsageReportRow, string, error) {
 	if groupBy == LLMGroupDay {
-		return pageReportRows(items, requested, token,
+		return pageReportRows(items, requested, token, false,
 			func(r LLMUsageReportRow) pagination.Cursor { return pagination.Cursor{ID: r.Key} },
 			func(c pagination.Cursor) (string, error) { return c.ID, nil },
 			func(r LLMUsageReportRow, id string) bool { return r.Key > id })
 	}
-	return pageReportRows(items, requested, token,
+	return pageReportRows(items, requested, token, false,
 		func(r LLMUsageReportRow) pagination.Cursor {
 			return pagination.Cursor{CreatedAt: strconv.FormatInt(r.Metrics.RequestCount, 10), ID: r.Key}
 		},

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -193,7 +194,7 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 		})
 	}
 	if in.PageSize > 0 || in.PageToken != "" {
-		items, next, err := paginateUsageRows(out.Items, in.PageSize, in.PageToken)
+		items, next, err := paginateUsageRowsMode(out.Items, in.PageSize, in.PageToken, math.IsNaN(out.Totals.InstanceRunningSeconds))
 		if err != nil {
 			return nil, err
 		}
@@ -226,8 +227,21 @@ type usageReportCursor struct {
 	key            string
 }
 
+func hasNaNUsageRows(items []UsageReportRow) bool {
+	for i := range items {
+		if math.IsNaN(items[i].Metrics.InstanceRunningSeconds) {
+			return true
+		}
+	}
+	return false
+}
+
 func paginateUsageRows(items []UsageReportRow, requested int, token string) ([]UsageReportRow, string, error) {
-	return pageReportRows(items, requested, token,
+	return paginateUsageRowsMode(items, requested, token, hasNaNUsageRows(items))
+}
+
+func paginateUsageRowsMode(items []UsageReportRow, requested int, token string, linear bool) ([]UsageReportRow, string, error) {
+	return pageReportRows(items, requested, token, linear,
 		func(r UsageReportRow) pagination.Cursor {
 			return pagination.Cursor{CreatedAt: strconv.FormatFloat(r.Metrics.InstanceRunningSeconds, 'g', -1, 64), ID: r.Key}
 		},
@@ -271,6 +285,7 @@ func pageReportRows[T any, C any](
 	items []T,
 	requested int,
 	token string,
+	linear bool,
 	cursorOf func(T) pagination.Cursor,
 	parseCursor func(pagination.Cursor) (C, error),
 	after func(T, C) bool,
@@ -282,13 +297,26 @@ func pageReportRows[T any, C any](
 		if err != nil {
 			return nil, "", errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
 		}
+		if len(items) == 0 {
+			return []T{}, "", nil
+		}
 		parsed, err := parseCursor(*c)
 		if err != nil {
 			return nil, "", errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
 		}
-		start = sort.Search(len(items), func(i int) bool {
-			return after(items[i], parsed)
-		})
+		if linear {
+			start = len(items)
+			for i := range items {
+				if after(items[i], parsed) {
+					start = i
+					break
+				}
+			}
+		} else {
+			start = sort.Search(len(items), func(i int) bool {
+				return after(items[i], parsed)
+			})
+		}
 	}
 	if start >= len(items) {
 		return []T{}, "", nil

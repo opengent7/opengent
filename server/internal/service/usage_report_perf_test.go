@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -254,7 +255,7 @@ func BenchmarkPaginateUsageRows(b *testing.B) {
 			b.ReportAllocs()
 			b.ResetTimer()
 			for range b.N {
-				page, _, err := paginateUsageRows(rows, 50, token)
+				page, _, err := paginateUsageRowsMode(rows, 50, token, false)
 				if err != nil {
 					b.Fatal(err)
 				}
@@ -593,6 +594,64 @@ func TestPaginateUsageRows_DifferentialParity(t *testing.T) {
 		}
 	})
 
+	t.Run("nan_data_rows_start_middle_end", func(t *testing.T) {
+		t.Parallel()
+		nanSets := []struct {
+			name string
+			rows []UsageReportRow
+		}{
+			{
+				name: "counterexample_middle",
+				rows: []UsageReportRow{
+					{Key: "a", Metrics: UsageMetrics{InstanceRunningSeconds: 3}},
+					{Key: "b", Metrics: UsageMetrics{InstanceRunningSeconds: 2}},
+					{Key: "c", Metrics: UsageMetrics{InstanceRunningSeconds: math.NaN()}},
+					{Key: "d", Metrics: UsageMetrics{InstanceRunningSeconds: 1}},
+				},
+			},
+			{
+				name: "nan_at_start",
+				rows: []UsageReportRow{
+					{Key: "n0", Metrics: UsageMetrics{InstanceRunningSeconds: math.NaN()}},
+					{Key: "a", Metrics: UsageMetrics{InstanceRunningSeconds: 5}},
+					{Key: "b", Metrics: UsageMetrics{InstanceRunningSeconds: 2}},
+				},
+			},
+			{
+				name: "nan_at_end",
+				rows: []UsageReportRow{
+					{Key: "a", Metrics: UsageMetrics{InstanceRunningSeconds: 5}},
+					{Key: "b", Metrics: UsageMetrics{InstanceRunningSeconds: 2}},
+					{Key: "n9", Metrics: UsageMetrics{InstanceRunningSeconds: math.NaN()}},
+				},
+			},
+			{
+				name: "all_nan",
+				rows: []UsageReportRow{
+					{Key: "n1", Metrics: UsageMetrics{InstanceRunningSeconds: math.NaN()}},
+					{Key: "n2", Metrics: UsageMetrics{InstanceRunningSeconds: math.NaN()}},
+				},
+			},
+		}
+		cursors := []string{
+			"",
+			encodeReportCursor(pagination.Cursor{CreatedAt: "3", ID: "a"}),
+			encodeReportCursor(pagination.Cursor{CreatedAt: "5", ID: "a"}),
+			encodeReportCursor(pagination.Cursor{CreatedAt: "2", ID: "b"}),
+			encodeReportCursor(pagination.Cursor{CreatedAt: "NaN", ID: "c"}),
+			encodeReportCursor(pagination.Cursor{CreatedAt: "0", ID: "z"}),
+		}
+		for _, set := range nanSets {
+			t.Run(set.name, func(t *testing.T) {
+				for _, pageSize := range []int{1, 2, 10} {
+					for _, tok := range cursors {
+						assertParity(t, set.rows, pageSize, tok)
+					}
+				}
+			})
+		}
+	})
+
 	t.Run("empty_sets_valid_and_invalid_cursors", func(t *testing.T) {
 		t.Parallel()
 		for _, empty := range [][]UsageReportRow{nil, {}} {
@@ -603,18 +662,11 @@ func TestPaginateUsageRows_DifferentialParity(t *testing.T) {
 				encodeReportCursor(pagination.Cursor{CreatedAt: "+Inf", ID: "k1"}),
 				"not-base64!",
 				base64.RawURLEncoding.EncodeToString([]byte(`{"c":"10"}`)),
-			} {
-				assertParity(t, empty, 50, tok)
-			}
-			for _, badNum := range []string{
 				encodeReportCursor(pagination.Cursor{CreatedAt: "", ID: "k1"}),
 				encodeReportCursor(pagination.Cursor{CreatedAt: "not-a-float", ID: "k1"}),
 				encodeReportCursor(pagination.Cursor{CreatedAt: "1e309", ID: "k1"}),
 			} {
-				_, _, err := paginateUsageRows(empty, 50, badNum)
-				if err == nil || errs.From(err).Code != errs.CodeInvalidArgument {
-					t.Fatalf("paginateUsageRows(empty, %q) err = %v, want CodeInvalidArgument", badNum, err)
-				}
+				assertParity(t, empty, 50, tok)
 			}
 		}
 	})
@@ -765,14 +817,11 @@ func TestPaginateLLMRows_DifferentialParity(t *testing.T) {
 		for _, empty := range [][]LLMUsageReportRow{nil, {}} {
 			assertParity(t, empty, LLMGroupProvider, 50, "")
 			assertParity(t, empty, LLMGroupProvider, 50, encodeReportCursor(pagination.Cursor{CreatedAt: "10", ID: "k1"}))
+			assertParity(t, empty, LLMGroupProvider, 50, encodeReportCursor(pagination.Cursor{CreatedAt: "bad", ID: "k1"}))
+			assertParity(t, empty, LLMGroupProvider, 50, "not-base64!")
 			assertParity(t, empty, LLMGroupDay, 50, "")
 			assertParity(t, empty, LLMGroupDay, 50, encodeReportCursor(pagination.Cursor{ID: "2026-10-20"}))
 			assertParity(t, empty, LLMGroupDay, 50, encodeReportCursor(pagination.Cursor{CreatedAt: "ignored", ID: "2026-10-20"}))
-
-			_, _, err := paginateLLMRows(empty, LLMGroupProvider, 50, encodeReportCursor(pagination.Cursor{CreatedAt: "bad", ID: "k1"}))
-			if err == nil || errs.From(err).Code != errs.CodeInvalidArgument {
-				t.Fatalf("paginateLLMRows(empty, bad int) err = %v, want CodeInvalidArgument", err)
-			}
 		}
 	})
 }
@@ -1259,6 +1308,100 @@ func TestLLMUsageServiceReport_PaginatesBeforeLabels(t *testing.T) {
 		}
 		if records[1][0] != rep.Items[0].Key || records[1][1] != rep.Items[0].Label {
 			t.Fatalf("csv first row = %v, want [%s %s]", records[1][:2], rep.Items[0].Key, rep.Items[0].Label)
+		}
+	})
+
+	t.Run("off_page_invalid_cost_fails_page1_before_pagination", func(t *testing.T) {
+		t.Parallel()
+		db := newRichUsageReportsDB(LLMGroupProvider)
+		db.llmMainRows = []sqlc.LLMUsageReportRow{
+			{Key: "prv_page1", CostCurrency: "USD", Estimated: true, CostAmount: "1.00", RequestCount: 100},
+			{Key: "prv_page2_bad", CostCurrency: "USD", Estimated: true, CostAmount: "not-a-number", RequestCount: 1},
+		}
+		st, _ := usageReportsStoreModes()[0].make(db)
+		svc := NewLLMUsageService(st, nil)
+		if _, err := svc.Report(ctx, LLMUsageReportInput{
+			GroupBy: LLMGroupProvider, From: day, To: day, TZ: "UTC", PageSize: 1,
+		}, now); err == nil || !strings.Contains(err.Error(), "not-a-number") {
+			t.Fatalf("page 1 with invalid page 2 cost err = %v, want cost parse error", err)
+		}
+		if _, err := svc.Report(ctx, LLMUsageReportInput{
+			GroupBy: LLMGroupProvider, From: day, To: day, TZ: "UTC", PageSize: 1, PageToken: "not-base64!",
+		}, now); err == nil || !strings.Contains(err.Error(), "not-a-number") {
+			t.Fatalf("invalid cost must take precedence over invalid page_token; got err = %v", err)
+		}
+	})
+
+	t.Run("export_csv_multi_currency_fixed_values", func(t *testing.T) {
+		t.Parallel()
+		db := newRichUsageReportsDB(LLMGroupProvider)
+		db.providerLabels = [][2]string{{"prv_alpha", "Alpha Provider"}, {"prv_beta", "Beta Provider"}}
+		db.llmMainRows = []sqlc.LLMUsageReportRow{
+			{Key: "prv_alpha", CostCurrency: "USD", Estimated: true, CostAmount: "1.0000000000004", RequestCount: 5, InputTokens: 500},
+			{Key: "prv_alpha", CostCurrency: "USD", Estimated: true, CostAmount: "0.2500000000003", RequestCount: 3, InputTokens: 300},
+			{Key: "prv_alpha", CostCurrency: "EUR", Estimated: true, CostAmount: "2.500000", RequestCount: 2, InputTokens: 200},
+			{Key: "prv_alpha", Subscription: true, RequestCount: 4},
+			{Key: "prv_beta", RequestCount: 6},
+		}
+		st, _ := usageReportsStoreModes()[0].make(db)
+		svc := NewLLMUsageService(st, nil)
+		svc.SetAudit(nil)
+		data, _, err := svc.ExportCSV(ctx, LLMUsageReportInput{
+			GroupBy: LLMGroupProvider, From: day, To: day, TZ: "UTC",
+		}, now)
+		if err != nil {
+			t.Fatalf("ExportCSV: %v", err)
+		}
+		records, err := csv.NewReader(bytes.NewReader(data)).ReadAll()
+		if err != nil {
+			t.Fatalf("parse csv: %v", err)
+		}
+		if len(records) != 3 {
+			t.Fatalf("csv rows = %d, want 3 (header + 2 rows)", len(records))
+		}
+		header := records[0]
+		col := func(name string) int {
+			idx := slices.Index(header, name)
+			if idx < 0 {
+				t.Fatalf("missing csv column %q in %v", name, header)
+			}
+			return idx
+		}
+		usdCol, eurCol := col("estimated_cost_USD"), col("estimated_cost_EUR")
+		unpricedCol, subCol := col("unpriced_request_count"), col("subscription_request_count")
+		rowA, rowB := records[1], records[2]
+		if rowA[0] != "prv_alpha" || rowA[1] != "Alpha Provider" ||
+			rowA[usdCol] != "1.250000000001" || rowA[eurCol] != "2.5" ||
+			rowA[unpricedCol] != "0" || rowA[subCol] != "4" {
+			t.Fatalf("unexpected rowA = %v", rowA)
+		}
+		if rowB[0] != "prv_beta" || rowB[1] != "Beta Provider" ||
+			rowB[usdCol] != "" || rowB[eurCol] != "" ||
+			rowB[unpricedCol] != "6" || rowB[subCol] != "0" {
+			t.Fatalf("unexpected rowB = %v", rowB)
+		}
+	})
+
+	t.Run("usage_report_end_to_end_nan_row_parity", func(t *testing.T) {
+		t.Parallel()
+		db := newRichUsageReportsDB("")
+		db.projectLabels = [][2]string{{"a", "A"}, {"b", "B"}, {"c", "C"}, {"d", "D"}}
+		db.usageRows = []sqlc.UsageReportRow{
+			{Key: "a", Metric: "instance_running_seconds", Total: 3},
+			{Key: "b", Metric: "instance_running_seconds", Total: 2},
+			{Key: "c", Metric: "instance_running_seconds", Total: math.NaN()},
+			{Key: "d", Metric: "instance_running_seconds", Total: 1},
+		}
+		st, _ := usageReportsStoreModes()[0].make(db)
+		rep, err := NewUsageService(st, nil).Report(ctx, UsageReportInput{
+			GroupBy: "project", From: day, To: day, TZ: "UTC", PageSize: 2,
+			PageToken: encodeReportCursor(pagination.Cursor{CreatedAt: "3", ID: "a"}),
+		}, now)
+		if err != nil {
+			t.Fatalf("UsageService.Report with NaN row: %v", err)
+		}
+		if len(rep.Items) != 2 || rep.Items[0].Key != "b" || rep.Items[1].Key != "c" {
+			t.Fatalf("got keys [%v], want [b c] (must not skip b)", rep.Items)
 		}
 	})
 }
