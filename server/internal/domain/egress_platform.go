@@ -107,10 +107,13 @@ func TranslatePlatformEgress(rules []egress.Rule, platformAddrs []string, spec p
 			continue
 		}
 		if r.Action == egress.ActionDeny {
-			denies = append(denies, r)
-			if !r.CIDR.IsValid() && strings.HasPrefix(r.Domain, "*.") {
-				hasWildcardDeny = true
+			if !r.CIDR.IsValid() {
+				r.Domain = strings.ToLower(r.Domain)
+				if strings.HasPrefix(r.Domain, "*.") {
+					hasWildcardDeny = true
+				}
 			}
+			denies = append(denies, r)
 			continue
 		}
 		if r.CIDR.IsValid() {

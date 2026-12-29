@@ -72,17 +72,18 @@ func translatePlatformEgressRef(rules []egress.Rule, platformAddrs []string, spe
 			}
 			continue
 		}
+		denyDomain := strings.ToLower(d.Domain)
 		for _, a := range allows {
-			if dropDomains[a.pattern] || !domainSetsIntersectRef(a.pattern, spec.WildcardIncludesApex, d.Domain) {
+			if dropDomains[a.pattern] || !domainSetsIntersectRef(a.pattern, spec.WildcardIncludesApex, denyDomain) {
 				continue
 			}
-			covered := denyCoversAllowRef(d.Domain, a.pattern, spec.WildcardIncludesApex) && portsCover(d.Ports, spec)
+			covered := denyCoversAllowRef(denyDomain, a.pattern, spec.WildcardIncludesApex) && portsCover(d.Ports, spec)
 			switch {
 			case covered:
 				dropDomains[a.pattern] = true
 			case spec.DenyDomains && spec.DenyOverridesAllow:
-				if !slices.Contains(out.DenyDomains, d.Domain) {
-					out.DenyDomains = append(out.DenyDomains, d.Domain)
+				if !slices.Contains(out.DenyDomains, denyDomain) {
+					out.DenyDomains = append(out.DenyDomains, denyDomain)
 				}
 			default:
 				dropDomains[a.pattern] = true
@@ -365,7 +366,7 @@ func TestTranslatePlatformEgressBoundaryParity(t *testing.T) {
 			spec: specE2B,
 		},
 		{
-			name: "mixed-case deny domains match case-sensitively like reference",
+			name: "mixed-case deny domains normalize case-insensitively to enforce deny precedence",
 			rules: []egress.Rule{
 				allowD("*.github.com"),
 				allowD("sub.github.com"),
@@ -558,4 +559,92 @@ func TestTranslatePlatformEgressRandomizedDifferentialParity(t *testing.T) {
 			assertRedLine(t, gotOut, spec)
 		}
 	}
+}
+
+func TestTranslatePlatformEgressMixedCaseDenyPrecedence(t *testing.T) {
+	t.Run("exact mixed-case deny drops allow", func(t *testing.T) {
+		got, _, err := TranslatePlatformEgress([]egress.Rule{
+			allowD("example.com"),
+			denyD("Example.COM"),
+		}, nil, specFull)
+		if err != nil {
+			t.Fatalf("TranslatePlatformEgress: %v", err)
+		}
+		if len(got.AllowDomains) != 0 {
+			t.Fatalf("AllowDomains = %v, want empty (mixed-case deny must drop allow)", got.AllowDomains)
+		}
+	})
+
+	t.Run("wildcard mixed-case deny drops subdomain allow", func(t *testing.T) {
+		got, _, err := TranslatePlatformEgress([]egress.Rule{
+			allowD("api.example.com"),
+			denyD("*.Example.COM"),
+		}, nil, specFull)
+		if err != nil {
+			t.Fatalf("TranslatePlatformEgress: %v", err)
+		}
+		if len(got.AllowDomains) != 0 {
+			t.Fatalf("AllowDomains = %v, want empty (wildcard mixed-case deny must drop subdomain allow)", got.AllowDomains)
+		}
+	})
+
+	t.Run("narrow mixed-case deny emits lowercase DenyDomains on specFull", func(t *testing.T) {
+		got, _, err := TranslatePlatformEgress([]egress.Rule{
+			allowD("*.example.com"),
+			denyD("Sub.Example.COM"),
+		}, nil, specFull)
+		if err != nil {
+			t.Fatalf("TranslatePlatformEgress: %v", err)
+		}
+		if !slices.Equal(got.AllowDomains, []string{"*.example.com"}) {
+			t.Fatalf("AllowDomains = %v, want [*.example.com]", got.AllowDomains)
+		}
+		if !slices.Equal(got.DenyDomains, []string{"sub.example.com"}) {
+			t.Fatalf("DenyDomains = %v, want [sub.example.com]", got.DenyDomains)
+		}
+	})
+
+	t.Run("narrow mixed-case deny drops wildcard allow with loss when native deny unsupported", func(t *testing.T) {
+		got, losses, err := TranslatePlatformEgress([]egress.Rule{
+			allowD("*.example.com"),
+			denyD("Sub.Example.COM"),
+		}, nil, specE2B)
+		if err != nil {
+			t.Fatalf("TranslatePlatformEgress: %v", err)
+		}
+		if len(got.AllowDomains) != 0 {
+			t.Fatalf("AllowDomains = %v, want empty", got.AllowDomains)
+		}
+		found := false
+		for _, l := range losses {
+			if l.Code == LossDenyNotExpressible && l.Dropped {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected LossDenyNotExpressible loss, got %+v", losses)
+		}
+	})
+
+	t.Run("mixed-case apex deny drops WildcardIncludesApex allow when native deny unsupported", func(t *testing.T) {
+		got, losses, err := TranslatePlatformEgress([]egress.Rule{
+			allowD("*.example.com"),
+			denyD("Example.COM"),
+		}, nil, specDaytona)
+		if err != nil {
+			t.Fatalf("TranslatePlatformEgress: %v", err)
+		}
+		if len(got.AllowDomains) != 0 {
+			t.Fatalf("AllowDomains = %v, want empty", got.AllowDomains)
+		}
+		found := false
+		for _, l := range losses {
+			if l.Code == LossDenyNotExpressible && l.Dropped {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected LossDenyNotExpressible loss, got %+v", losses)
+		}
+	})
 }
