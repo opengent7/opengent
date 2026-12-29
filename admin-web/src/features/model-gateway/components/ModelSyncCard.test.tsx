@@ -73,6 +73,36 @@ describe("ModelSyncCard virtualization and bounded batch add", () => {
     expect(screen.getByRole("button", { name: /添加已选（1500）/ })).toBeInTheDocument();
   });
 
+  it("uses measured heights for wrapped list items and preserves bottom scroll position", async () => {
+    const total = 100;
+    mockSyncResponse(makeModels(total));
+    renderWithQueryClient(<ModelSyncCard tenant="acme" provider={PROVIDER} onAdd={vi.fn()} />);
+
+    const list = await screen.findByRole("list", { name: "上游有、目录中没有的模型" });
+    const viewportHeight = 256;
+    Object.defineProperty(list, "clientHeight", { value: viewportHeight, configurable: true });
+
+    const initialItems = list.querySelectorAll<HTMLElement>("[data-virtual-index]");
+    const initialCount = initialItems.length;
+    for (const item of initialItems) {
+      vi.spyOn(item, "getBoundingClientRect").mockReturnValue({ height: 96 } as DOMRect);
+    }
+    fireEvent.scroll(list);
+
+    await waitFor(() =>
+      expect(list.querySelectorAll("[data-virtual-index]").length).toBeLessThan(initialCount),
+    );
+
+    const totalHeight = initialCount * 96 + (total - initialCount) * 48;
+    const physicalBottom = totalHeight - viewportHeight;
+    list.scrollTop = physicalBottom;
+    fireEvent.scroll(list);
+
+    await waitFor(() => expect(within(list).getByText("model-0099")).toBeInTheDocument());
+    expect(list.scrollTop).toBe(physicalBottom);
+    expect(list.querySelector('li[data-slot="list-spacer"]:last-child')).toBeNull();
+  });
+
   it("caps batch add concurrency at 6 and processes every model", async () => {
     const user = userEvent.setup();
     mockSyncResponse(makeModels(24));

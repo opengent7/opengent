@@ -31,13 +31,90 @@ import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
-import { computeVirtualWindow } from "~/lib/virtualWindow";
+import type { VirtualWindow } from "~/lib/virtualWindow";
 
 const BATCH_ADD_CONCURRENCY = 6;
 const ADDABLE_VIRTUAL_THRESHOLD = 50;
 const ADDABLE_ROW_HEIGHT = 48;
 const ADDABLE_VIEWPORT_HEIGHT = 256;
 const ADDABLE_OVERSCAN = 6;
+const EMPTY_HEIGHTS: ReadonlyMap<number, number> = new Map();
+
+function computeMeasuredListWindow(
+  scrollTop: number,
+  viewportHeight: number,
+  totalCount: number,
+  estimatedRowHeight: number,
+  overscan: number,
+  measuredHeights: ReadonlyMap<number, number>,
+): VirtualWindow {
+  if (totalCount <= 0) {
+    return { startIndex: 0, endIndex: 0, topSpacer: 0, bottomSpacer: 0 };
+  }
+  const safeViewport = viewportHeight > 0 ? viewportHeight : ADDABLE_VIEWPORT_HEIGHT;
+
+  if (measuredHeights.size === 0) {
+    const totalHeight = totalCount * estimatedRowHeight;
+    const maxScroll = Math.max(0, totalHeight - safeViewport);
+    const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
+    const rawStart = Math.floor(clampedTop / estimatedRowHeight);
+    const visibleCount = Math.ceil(safeViewport / estimatedRowHeight);
+    const startIndex = Math.max(0, rawStart - overscan);
+    const endIndex = Math.min(totalCount, rawStart + visibleCount + overscan);
+    return {
+      startIndex,
+      endIndex,
+      topSpacer: startIndex * estimatedRowHeight,
+      bottomSpacer: Math.max(0, (totalCount - endIndex) * estimatedRowHeight),
+    };
+  }
+
+  let totalHeight = totalCount * estimatedRowHeight;
+  for (const [idx, h] of measuredHeights) {
+    if (idx >= 0 && idx < totalCount) {
+      totalHeight += h - estimatedRowHeight;
+    }
+  }
+  const maxScroll = Math.max(0, totalHeight - safeViewport);
+  const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
+  const visibleBottom = clampedTop + safeViewport;
+
+  let rawStart = totalCount;
+  let rawEnd = totalCount;
+  let offset = 0;
+  for (let i = 0; i < totalCount; i++) {
+    const h = measuredHeights.get(i) ?? estimatedRowHeight;
+    const nextOffset = offset + h;
+    if (rawStart === totalCount && nextOffset > clampedTop) {
+      rawStart = i;
+    }
+    if (rawStart !== totalCount && offset >= visibleBottom) {
+      rawEnd = i;
+      break;
+    }
+    offset = nextOffset;
+  }
+  if (rawStart === totalCount) {
+    rawStart = Math.max(0, totalCount - 1);
+  }
+  const startIndex = Math.max(0, rawStart - overscan);
+  const endIndex = Math.min(totalCount, Math.max(rawStart + 1, rawEnd) + overscan);
+
+  let topSpacer = startIndex * estimatedRowHeight;
+  let bottomSpacer = Math.max(0, (totalCount - endIndex) * estimatedRowHeight);
+  for (const [idx, h] of measuredHeights) {
+    if (idx < 0 || idx >= totalCount) continue;
+    const delta = h - estimatedRowHeight;
+    if (idx < startIndex) topSpacer += delta;
+    else if (idx >= endIndex) bottomSpacer += delta;
+  }
+  return {
+    startIndex,
+    endIndex,
+    topSpacer: Math.max(0, topSpacer),
+    bottomSpacer: Math.max(0, bottomSpacer),
+  };
+}
 
 async function runWithConcurrency<T>(
   items: readonly T[],
@@ -415,37 +492,73 @@ function AddableModelsList({
 }: AddableModelsListProps) {
   const { t } = useTranslation("modelGateway");
   const scrollerRef = useRef<HTMLUListElement>(null);
-  const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
-  const [scrollMetrics, setScrollMetrics] = useState({
-    scrollTop: 0,
-    viewportHeight: ADDABLE_VIEWPORT_HEIGHT,
-  });
+  const measuredHeightsRef = useRef<Map<number, number>>(new Map());
+  const lastItemsRef = useRef<readonly UpstreamModel[] | null>(null);
+  const lastWindowRef = useRef<VirtualWindow | null>(null);
+  const scheduleSyncRef = useRef<(() => void) | null>(null);
+  const [windowState, setWindowState] = useState<{
+    items: readonly UpstreamModel[];
+    window: VirtualWindow;
+  } | null>(null);
   const totalCount = items.length;
   const isVirtualized = totalCount > ADDABLE_VIRTUAL_THRESHOLD;
   const showCheckboxes = totalCount > 1;
 
+  const virtualWindow = isVirtualized
+    ? windowState?.items === items
+      ? windowState.window
+      : computeMeasuredListWindow(
+          0,
+          ADDABLE_VIEWPORT_HEIGHT,
+          totalCount,
+          ADDABLE_ROW_HEIGHT,
+          ADDABLE_OVERSCAN,
+          EMPTY_HEIGHTS,
+        )
+    : null;
+
   useEffect(() => {
-    if (!isVirtualized) return;
+    if (!isVirtualized) {
+      scheduleSyncRef.current = null;
+      return;
+    }
     const scroller = scrollerRef.current;
     if (!scroller) return;
+    if (lastItemsRef.current !== items) {
+      lastItemsRef.current = items;
+      measuredHeightsRef.current.clear();
+      lastWindowRef.current = null;
+    }
     let rafId: number | null = null;
     const sync = () => {
       const viewportHeight = scroller.clientHeight || ADDABLE_VIEWPORT_HEIGHT;
-      const maxScrollTop = Math.max(0, totalCount * ADDABLE_ROW_HEIGHT - viewportHeight);
-      if (scroller.scrollTop > maxScrollTop) {
-        scroller.scrollTop = maxScrollTop;
+      const rowEls = scroller.querySelectorAll<HTMLElement>("[data-virtual-index]");
+      for (const el of rowEls) {
+        const idx = Number(el.dataset.virtualIndex);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= totalCount) continue;
+        const measured = Math.round(el.getBoundingClientRect().height || el.offsetHeight);
+        if (measured > 0 && measuredHeightsRef.current.get(idx) !== measured) {
+          measuredHeightsRef.current.set(idx, measured);
+        }
       }
-      const next = computeVirtualWindow(
+      const next = computeMeasuredListWindow(
         scroller.scrollTop,
         viewportHeight,
         totalCount,
         ADDABLE_ROW_HEIGHT,
         ADDABLE_OVERSCAN,
+        measuredHeightsRef.current,
       );
       const prev = lastWindowRef.current;
-      if (next.startIndex !== prev.startIndex || next.endIndex !== prev.endIndex) {
-        lastWindowRef.current = { startIndex: next.startIndex, endIndex: next.endIndex };
-        setScrollMetrics({ scrollTop: scroller.scrollTop, viewportHeight });
+      if (
+        !prev ||
+        next.startIndex !== prev.startIndex ||
+        next.endIndex !== prev.endIndex ||
+        next.topSpacer !== prev.topSpacer ||
+        next.bottomSpacer !== prev.bottomSpacer
+      ) {
+        lastWindowRef.current = next;
+        setWindowState({ items, window: next });
       }
     };
     const scheduleSync = () => {
@@ -455,27 +568,27 @@ function AddableModelsList({
         sync();
       });
     };
-    lastWindowRef.current = { startIndex: -1, endIndex: -1 };
+    scheduleSyncRef.current = scheduleSync;
     scheduleSync();
     scroller.addEventListener("scroll", scheduleSync, { passive: true });
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleSync) : null;
     observer?.observe(scroller);
     return () => {
+      scheduleSyncRef.current = null;
       if (rafId !== null) cancelAnimationFrame(rafId);
       scroller.removeEventListener("scroll", scheduleSync);
       observer?.disconnect();
     };
-  }, [isVirtualized, totalCount]);
+  }, [isVirtualized, totalCount, items]);
 
-  const virtualWindow = isVirtualized
-    ? computeVirtualWindow(
-        scrollMetrics.scrollTop,
-        scrollMetrics.viewportHeight,
-        totalCount,
-        ADDABLE_ROW_HEIGHT,
-        ADDABLE_OVERSCAN,
-      )
-    : null;
+  const startOffset = virtualWindow?.startIndex ?? 0;
+  const endOffset = virtualWindow?.endIndex ?? totalCount;
+
+  useEffect(() => {
+    if (!isVirtualized || startOffset >= endOffset) return;
+    scheduleSyncRef.current?.();
+  }, [isVirtualized, startOffset, endOffset]);
+
   const visibleItems = virtualWindow
     ? items.slice(virtualWindow.startIndex, virtualWindow.endIndex)
     : items;
@@ -493,11 +606,12 @@ function AddableModelsList({
           style={{ height: virtualWindow.topSpacer }}
         />
       ) : null}
-      {visibleItems.map((m) => {
+      {visibleItems.map((m, i) => {
         const checked = selectedIds.has(m.id);
         return (
           <li
             key={m.id}
+            data-virtual-index={isVirtualized ? startOffset + i : undefined}
             className="flex min-h-12 items-center justify-between gap-3 border-b px-3 py-1.5 last:border-b-0"
           >
             <div className="flex min-w-0 items-center gap-2.5">

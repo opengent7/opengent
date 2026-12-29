@@ -78,4 +78,55 @@ describe("EvalSuitesPage virtualization", () => {
     await waitFor(() => expect(within(table).getByText("Suite 1500")).toBeInTheDocument());
     expect(within(table).queryByText("Suite 0000")).not.toBeInTheDocument();
   });
+
+  it("accounts for sticky thead and measured wrapped row heights when scrolling to the bottom", async () => {
+    const total = 120;
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "Web" }],
+    } as never);
+    vi.spyOn(api.agentEval, "listEvalSuites").mockResolvedValue({
+      items: Array.from({ length: total }, (_, i) => makeSuite(i)),
+    });
+
+    renderWithQueryClient(<EvalSuitesPage tenant="acme" />);
+
+    const table = await screen.findByRole("table");
+    const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
+    const thead = table.querySelector("thead") as HTMLElement;
+    const headerHeight = 40;
+    const viewportHeight = 360;
+
+    Object.defineProperty(scroller, "clientHeight", { value: viewportHeight, configurable: true });
+    vi.spyOn(thead, "getBoundingClientRect").mockReturnValue({
+      height: headerHeight,
+    } as DOMRect);
+
+    for (const row of table.querySelectorAll<HTMLElement>("[data-virtual-index]")) {
+      vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ height: 120 } as DOMRect);
+    }
+    fireEvent.scroll(scroller);
+
+    const measuredInitialCount = table.querySelectorAll("[data-virtual-index]").length;
+    await waitFor(() => {
+      const nextCount = table.querySelectorAll("[data-virtual-index]").length;
+      expect(nextCount).toBeLessThan(measuredInitialCount);
+    });
+
+    const measuredSet = new Set<number>();
+    const totalBodyHeight = Array.from({ length: total }, (_, i) => {
+      if (i < measuredInitialCount) {
+        measuredSet.add(i);
+        return 120;
+      }
+      return 60;
+    }).reduce((a, b) => a + b, 0);
+    const physicalBottom = headerHeight + totalBodyHeight - viewportHeight;
+    scroller.scrollTop = physicalBottom;
+    fireEvent.scroll(scroller);
+
+    await waitFor(() => expect(within(table).getByText("Suite 0119")).toBeInTheDocument());
+    expect(scroller.scrollTop).toBe(physicalBottom);
+    expect(table.querySelector('tbody > tr[data-slot="table-spacer"]:last-child')).toBeNull();
+    expect(measuredSet.size).toBeGreaterThan(0);
+  });
 });

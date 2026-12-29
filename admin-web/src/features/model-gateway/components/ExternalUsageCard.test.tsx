@@ -410,3 +410,68 @@ it("virtualizes huge accounts, requests, and pricing tables and progressively ca
   expect(within(routesList).getAllByRole("listitem")).toHaveLength(120);
   expect(within(routesWrap).getByText("当前显示 120 / 3000 项")).toBeVisible();
 });
+
+it("handles sticky thead bottom scroll and variable-height multi-line rows in external usage tables", async () => {
+  const total = 100;
+  const supported = ["usage.read", "usage.reconcile"];
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(supported) as never);
+  vi.spyOn(api.modelGateway, "getProviderExternalUsage").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    usage: {
+      ...NAPI_META,
+      unit: "quota_points",
+      from: "2026-09-26",
+      to: "2026-10-25",
+      totals: [],
+      daily: [],
+      models: [],
+      requests: Array.from({ length: total }, (_, i) => ({
+        request_id: `REQ_${String(i).padStart(4, "0")}`,
+        created_at: NOW,
+        model: "gpt-5",
+        group: "default",
+        prompt_tokens: 500,
+        completion_tokens: 200,
+        cache_read_tokens: 100,
+        cache_write_tokens: 50,
+        account_id: `acc_${i}`,
+        quota: "10",
+        use_time_seconds: 2,
+        is_stream: true,
+      })),
+    },
+  } as never);
+
+  renderCard({ ...PROVIDER, id: "mgw_var", plugin_key: "new-api" });
+
+  const requestsWrap = await screen.findByTestId("external-requests");
+  const table = within(requestsWrap).getByRole("table");
+  const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
+  const thead = table.querySelector("thead") as HTMLElement;
+  const headerHeight = 40;
+  const viewportHeight = 320;
+
+  Object.defineProperty(scroller, "clientHeight", { value: viewportHeight, configurable: true });
+  vi.spyOn(thead, "getBoundingClientRect").mockReturnValue({ height: headerHeight } as DOMRect);
+
+  const initialRows = table.querySelectorAll<HTMLElement>("[data-virtual-index]");
+  const initialCount = initialRows.length;
+  for (const row of initialRows) {
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ height: 110 } as DOMRect);
+  }
+  fireEvent.scroll(scroller);
+
+  await waitFor(() =>
+    expect(table.querySelectorAll("[data-virtual-index]").length).toBeLessThan(initialCount),
+  );
+
+  const totalBodyHeight = initialCount * 110 + (total - initialCount) * 56;
+  const physicalBottom = headerHeight + totalBodyHeight - viewportHeight;
+  scroller.scrollTop = physicalBottom;
+  fireEvent.scroll(scroller);
+
+  await waitFor(() => expect(within(table).getByText("REQ_0099")).toBeInTheDocument());
+  expect(scroller.scrollTop).toBe(physicalBottom);
+  expect(table.querySelector('tbody > tr[data-slot="table-spacer"]:last-child')).toBeNull();
+});

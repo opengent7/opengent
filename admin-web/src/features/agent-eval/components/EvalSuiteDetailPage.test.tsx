@@ -141,4 +141,46 @@ describe("EvalSuiteDetailPage", () => {
     fireEvent.scroll(scroller);
     await waitFor(() => expect(within(table).getByText("Fixture 0800")).toBeInTheDocument());
   });
+
+  it("does not snap scrollTop upward at sticky-header bottom and tracks taller wrapped arm rows", async () => {
+    const total = 120;
+    vi.spyOn(api.agentEval, "getEvalSuite").mockResolvedValue(SUITE);
+    vi.spyOn(api.agentEval, "listEvalRuns").mockResolvedValue({
+      items: Array.from({ length: total }, (_, i) => makeRun(i)),
+    });
+    vi.spyOn(api.agentEval, "listEvalRecordedFixtures").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(<EvalSuiteDetailPage tenant="acme" suiteId="evs_1" tab="runs" />);
+
+    const table = await screen.findByRole("table");
+    const scroller = table.closest('[data-slot="table-container"]') as HTMLElement;
+    const thead = table.querySelector("thead") as HTMLElement;
+    const headerHeight = 42;
+    const viewportHeight = 360;
+
+    Object.defineProperty(scroller, "clientHeight", { value: viewportHeight, configurable: true });
+    vi.spyOn(thead, "getBoundingClientRect").mockReturnValue({
+      height: headerHeight,
+    } as DOMRect);
+
+    const initialRows = table.querySelectorAll<HTMLElement>("[data-virtual-index]");
+    const initialCount = initialRows.length;
+    for (const row of initialRows) {
+      vi.spyOn(row, "getBoundingClientRect").mockReturnValue({ height: 112 } as DOMRect);
+    }
+    fireEvent.scroll(scroller);
+
+    await waitFor(() =>
+      expect(table.querySelectorAll("[data-virtual-index]").length).toBeLessThan(initialCount),
+    );
+
+    const totalBodyHeight = initialCount * 112 + (total - initialCount) * 52;
+    const physicalBottom = headerHeight + totalBodyHeight - viewportHeight;
+    scroller.scrollTop = physicalBottom;
+    fireEvent.scroll(scroller);
+
+    await waitFor(() => expect(within(table).getByText("evr_0119")).toBeInTheDocument());
+    expect(scroller.scrollTop).toBe(physicalBottom);
+    expect(table.querySelector('tbody > tr[data-slot="table-spacer"]:last-child')).toBeNull();
+  });
 });
