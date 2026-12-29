@@ -60,7 +60,7 @@ test.describe("model gateway switches", () => {
     gw.plugins["new-api"].integrity = "digest_mismatch";
     await page.goto("./t/acme/config/model-gateway-plugins");
     const card = page.getByTestId("plugin-new-api");
-    await expect(card.getByText(/摘要与构建期记录不一致/)).toBeVisible();
+    await expect(card.getByText(/未通过完整性检查，已对所有租户停用/)).toBeVisible();
     await expect(card.getByRole("button", { name: "启用" })).toBeDisabled();
   });
 
@@ -115,7 +115,7 @@ test.describe("model gateway switches", () => {
     await expect(page).toHaveURL(/group_by=custom_image/);
     const row = page.getByRole("row", { name: /Web toolchain cim_web/ });
     await expect(row.getByRole("cell")).toHaveText(["Web toolchaincim_web", "30", "4"]);
-    await expect(page.getByText(/按自定义镜像分组时只统计镜像构建与镜像存储/)).toBeVisible();
+    await expect(page.getByText(/按自定义镜像分组时只统计构建与存储分钟/)).toBeVisible();
     await expect.poll(() => state.usageRequests.at(-1)?.params.group_by).toBe("custom_image");
   });
 
@@ -143,10 +143,10 @@ test.describe("model gateway switches", () => {
     await box.getByLabel("固定版本插件包（spec@version）").fill("opencode-anthropic-auth@*");
     await box.getByLabel("SRI 完整性摘要").fill(validIntegrity);
     await box.getByRole("button", { name: "添加批准" }).click();
-    await expect(box.getByText(/请填写精确固定版本/)).toBeVisible();
+    await expect(box.getByText(/请填写含 @version 的确切版本/)).toBeVisible();
 
     await box.getByLabel("固定版本插件包（spec@version）").fill("opencode-anthropic-auth@1.2.3");
-    await box.getByRole("checkbox", { name: /我已评估并确认由本租户承担/ }).click();
+    await box.getByRole("checkbox", { name: /我确认由本租户承担/ }).click();
     await box.getByRole("button", { name: "添加批准" }).click();
     await expect(box.getByText("opencode-anthropic-auth@1.2.3")).toBeVisible();
 

@@ -14,7 +14,7 @@ function detailNumber(details: unknown, key: string): number | undefined {
   return typeof v === "number" && Number.isFinite(v) ? v : undefined;
 }
 
-const KNOWN_ERROR_FIELDS: ReadonlySet<string> = new Set([
+export const KNOWN_ERROR_FIELDS: ReadonlySet<string> = new Set([
   "Idempotency-Key",
   "Last-Event-ID",
   "access",
@@ -394,6 +394,59 @@ function safeField(details: unknown): string {
   return KNOWN_INDEXED_FIELD_PATTERNS.some((re) => re.test(field)) ? field : "";
 }
 
+export const API_ONLY_FIELDS: ReadonlySet<string> = new Set([
+  "Idempotency-Key",
+  "Last-Event-ID",
+  "actor_type",
+  "after_seq",
+  "body",
+  "code_challenge",
+  "code_challenge_method",
+  "data",
+  "drain_only",
+  "expected_config_version",
+  "expected_sha256",
+  "expected_version",
+  "flow_kind",
+  "id",
+  "items",
+  "last_event_id",
+  "member_index",
+  "op",
+  "page_token",
+  "request_id",
+  "requested_mode",
+  "service",
+  "session_id",
+  "signin",
+  "start_wait",
+  "start_wait_seconds",
+  "status_code",
+  "tail",
+]);
+
+export function fieldLabel(field: string): string {
+  const indexed = /^(members|accounts|models)\[(\d+)\](?:\.(\w+))?$/.exec(field);
+  if (indexed) {
+    const [, list, index, name] = indexed;
+    const item = i18n.t(
+      `common:errors.indexedFields.${list as "members" | "accounts" | "models"}`,
+      {
+        n: Number(index) + 1,
+      },
+    );
+    return name && name !== "id"
+      ? i18n.t("common:errors.indexedFields.withField", { item, field: fieldLabel(name) })
+      : item;
+  }
+  const last = field.slice(field.lastIndexOf(".") + 1);
+  for (const name of [field.replaceAll(".", "_"), last]) {
+    const key = `common:errors.fields.${name}`;
+    if (i18n.exists(key)) return String(i18n.t(key as never));
+  }
+  return field;
+}
+
 const REASON_DETAIL_NAMESPACES: Readonly<Record<string, string>> = {
   PROVIDER_PLUGIN_NOT_ALLOWED: "providerPlugin",
   PERMISSION_DENIED: "permissionDenied",
@@ -478,7 +531,7 @@ export function errorMessage(err: unknown): string {
         return i18n.t("common:errors.details.originChangeSecret");
       }
       if (field) {
-        return i18n.t("common:errors.details.conflictField", { field });
+        return i18n.t("common:errors.details.conflictField", { field: fieldLabel(field) });
       }
     }
     if (err.code === "INVALID_ARGUMENT") {
@@ -494,7 +547,9 @@ export function errorMessage(err: unknown): string {
           : i18n.t("common:errors.details.reservedEnvName");
       }
       if (field) {
-        return i18n.t("common:errors.details.invalidArgumentField", { field });
+        return i18n.t("common:errors.details.invalidArgumentField", {
+          field: fieldLabel(field),
+        });
       }
     }
 

@@ -3,7 +3,7 @@
   "addNode": "Add node",
   "comingSoon": "Coming soon",
   "nodesReady": "{ready} / {total} ready",
-  "managedNoNodes": "— (Managed)",
+  "managedNoNodes": "Managed",
   "sandboxLevels": {
     "standard": "Standard",
     "gvisor": "gVisor",
@@ -23,9 +23,9 @@
     "builder": "Builder"
   },
   "classMismatch": {
-    "title": "No instance class allows some connected target types",
-    "description": "You have connected {types}, but no instance class allows scheduling to them yet. Instances will fail to schedule until you enable those types.",
-    "action": "Update instance classes"
+    "title": "Some connected machine types have no matching size",
+    "description": "No size allows {types}, so instances cannot be scheduled to those machines. Allow these machine types in a size.",
+    "action": "Go to sizes"
   },
   "fields": {
     "name": "Name",
@@ -45,14 +45,14 @@
     "sandbox": "Sandbox platform"
   },
   "typeHelp": {
-    "docker": "Install the Node Agent on a Linux host; instances run as containers.",
-    "kubernetes": "Install the operator with Helm or connect directly via the Kubernetes API; instances run as pods.",
-    "ssh": "Linux host with systemd ≥ 245 and cgroup v2; no Docker required.",
-    "sandbox": "Instances run on sandbox platforms such as OpenSandbox (needs an available driver)."
+    "docker": "Install the Node Agent on a Linux host. Instances run as containers.",
+    "kubernetes": "Install the operator or connect directly through the Kubernetes API. Instances run as pods.",
+    "ssh": "Requires a Linux host with systemd ≥ 245 and cgroup v2. Docker is not required.",
+    "sandbox": "Instances run on a sandbox platform such as OpenSandbox or E2B."
   },
   "trustedHost": {
     "label": "Trusted host",
-    "description": "Instances run as systemd services and share the host kernel, with weaker isolation than Docker. Only use trusted hosts and scope visibility to trusted projects; prefer Docker mode when Docker is available. SSH hosts cannot join Platform Pool or shared Compute Fleet host pools."
+    "description": "Instances share the host kernel, so isolation is weaker than Docker. Only connect trusted hosts and limit visibility to trusted projects. Choose Docker if the host has it. SSH hosts cannot join the platform resource pool."
   },
   "labelsHelp": "Comma-separated key=value pairs, for example env=prod, zone=sh-a. Up to 50 labels; keys up to 63 characters without spaces, values up to 255 characters.",
   "minSandboxHelp": "Minimum sandbox isolation level required for instances scheduled on this machine.",
@@ -74,7 +74,7 @@
   },
   "visibility": {
     "label": "Visibility",
-    "description": "Which projects can create instances on this machine. Existing instances keep running when access is withdrawn, but no new ones can be created.",
+    "description": "Which projects can create instances on this machine. Withdrawing access blocks new instances; existing ones keep running.",
     "tenant": "Shared with the tenant",
     "projects": "Selected projects",
     "tenantHelp": "All projects in this tenant can use it.",
@@ -93,7 +93,7 @@
     "waitConnected": "Waiting for the node to connect",
     "waitReady": "Node reported and ready",
     "issue": "Get install command",
-    "issueHelp": "Creates a one-time token and install command; run it on a new host to add it to this machine.",
+    "issueHelp": "Creates a one-time install command. Run it on a new host to add the host to this machine.",
     "finish": "View machine",
     "later": "Finish later",
     "steps": {
@@ -103,10 +103,10 @@
       },
       "install": {
         "title": "Install",
-        "description": "Run the install command on the host; the node is usable once it registers."
+        "description": "Run the install command on the host. The node is usable once it registers."
       }
     },
-    "tokenExpiresKubernetes": "Run it in a terminal that can reach the cluster with helm and curl installed; the operator goes into the opengent-system namespace. The token works once and expires {when}.",
+    "tokenExpiresKubernetes": "Run it in a terminal that can reach the cluster and has helm and curl. The operator is installed in the opengent-system namespace. The token can be used once and expires {when}.",
     "waitConnectedKubernetes": "Waiting for the operator to connect",
     "waitReadyKubernetes": "Cluster reported and ready",
     "advanced": "Advanced options",
@@ -114,7 +114,7 @@
     "testOnly": "Test connection",
     "testAndSave": "Test and save",
     "saved": "Machine connected",
-    "savedWithWarnings": "Machine connected with connection warnings",
+    "savedWithWarnings": "Machine connected, but it has connection warnings to resolve",
     "createdSummary": "Created machine “{name}” ({type}, {visibility})",
     "visibilityProjectsCount": "{count} selected projects"
   },
@@ -130,8 +130,8 @@
     "actionsFor": "Actions for {name}",
     "firewall": "Egress protection",
     "firewallHelp": {
-      "unknown": "Not reported; scheduling paused. Check or upgrade Node Agent.",
-      "unhealthy": "Protection failed; scheduling paused. Check node logs and restore the firewall."
+      "unknown": "The node has not reported its protection status, so scheduling is paused. Check or upgrade the Node Agent.",
+      "unhealthy": "Egress protection failed, so scheduling is paused. Check the node logs and restore the firewall."
     }
   },
   "formFactor": {
@@ -149,9 +149,9 @@
     "drainDone": "Draining {name}",
     "removeDone": "{name} removed",
     "cordonTitle": "Cordon node?",
-    "cordonDescription": "{name} will stop accepting new instances. Existing running instances are unaffected.",
+    "cordonDescription": "{name} will stop accepting new instances. Running instances are not affected.",
     "drainTitle": "Drain node?",
-    "drainDescription": "{count, plural, one {# running instance} other {# running instances}} on {name} will be stopped or migrated, and the node will be cordoned.",
+    "drainDescription": "{name} will stop accepting new instances. {count, plural, one {# running instance on it will hibernate and will} other {# running instances on it will hibernate one by one and will}} not move to another node. Instances on this node can't start or wake until you uncordon it.",
     "removeTitle": "Remove node?",
     "removeDescription": "The certificate of {name} is revoked and it can no longer connect. Handle its instances first."
   },
@@ -159,7 +159,7 @@
     "title": "Delete machine",
     "description": "This cannot be undone.",
     "hasNodes": "Remove all nodes before deleting the machine.",
-    "hasInstances": "Remove or purge all active instances on this sandbox target before deleting it.",
+    "hasInstances": "Remove or purge all active instances on this machine first.",
     "action": "Delete machine",
     "confirmTitle": "Delete machine?",
     "confirmDescription": "This permanently deletes {name}."
@@ -172,14 +172,14 @@
     "title": "No nodes yet",
     "description": "Click “Add node” to get an install command and run it on the host.",
     "allDescription": "Add nodes from a machine's detail page.",
-    "kubernetesDescription": "Click “Generate install command” and install the operator with Helm from a terminal that can reach the cluster."
+    "kubernetesDescription": "Click “Get install command” and install the operator with Helm from a terminal that can reach the cluster."
   },
   "cluster": {
     "title": "Cluster",
-    "summary": "Kubernetes {version}, {ready} of {total} nodes ready. Total capacity is the sum of ready nodes, and scheduling also checks single-node free capacity on matching ready nodes.",
-    "summaryNoNodes": "Kubernetes {version}, member nodes not reported. Capacity uses the reported cluster total.",
-    "summaryTruncated": "Kubernetes {version}, {ready} of {total} nodes ready (showing the first {shown} nodes). Total capacity is the sum of ready nodes; when truncated, single-node fit is decided by the cluster scheduler.",
-    "summaryTruncatedUnknown": "Kubernetes {version}, {ready} ready among the first {shown} nodes (node list truncated). Total capacity is the sum of ready nodes; when truncated, single-node fit is decided by the cluster scheduler.",
+    "summary": "Kubernetes {version}, {ready} of {total} nodes ready. Total capacity counts ready nodes only, and an instance must fit on a single node with a matching architecture.",
+    "summaryNoNodes": "Kubernetes {version}. Node details are not reported, so capacity is the total the cluster reports.",
+    "summaryTruncated": "Kubernetes {version}, {ready} of {total} nodes ready, showing the first {shown}. Total capacity counts ready nodes only. The cluster decides whether an instance fits on a single node.",
+    "summaryTruncatedUnknown": "Kubernetes {version}, showing the first {shown} nodes, {ready} of them ready. Total capacity counts ready nodes only. The cluster decides whether an instance fits on a single node.",
     "node": "Cluster node",
     "ready": "Ready",
     "notReady": "Not ready",
@@ -191,24 +191,24 @@
   },
   "k8sApi": {
     "title": "API credentials",
-    "description": "The platform manages the cluster directly with a restricted ServiceAccount; credentials are write-only.",
+    "description": "The platform manages the cluster with a restricted ServiceAccount. Credentials cannot be viewed after saving.",
     "accessMode": "Connection mode",
     "accessModes": {
       "agent": "Operator (run an install command)",
       "api": "Kubernetes API (enter credentials)"
     },
     "accessModeHelp": {
-      "agent": "Run one helm command in the cluster; the cluster only needs outbound access to the platform.",
-      "api": "The platform calls the cluster's API server and deploys the in-cluster components itself; the platform must reach the API server."
+      "agent": "Run one helm command in the cluster. The cluster only needs to reach the platform.",
+      "api": "The platform connects to the cluster and deploys what it needs. It must be able to reach the cluster's API server."
     },
     "rbac": "Least-privilege RBAC manifest",
-    "rbacHelp": "Apply it in the cluster (kubectl apply -f), then fill in the token and ca.crt from the Secret opengent-platform-token below.",
+    "rbacHelp": "Apply it in the cluster with kubectl apply -f, then enter the token and ca.crt from the Secret opengent-platform-token below.",
     "kind": "Credential type",
     "kinds": {
       "kubeconfig": "kubeconfig",
       "token": "API server + token"
     },
-    "kubeconfigHelp": "Uses the current context; only inline ServiceAccount tokens and CA data are accepted.",
+    "kubeconfigHelp": "Uses the current context, which must contain the ServiceAccount token and CA certificate inline.",
     "apiServer": "API server",
     "ca": "CA certificate (PEM)",
     "token": "ServiceAccount token",
@@ -221,39 +221,39 @@
     "checkedAt": "Last checked",
     "verify": "Check again",
     "verified": "Checked again",
-    "rotationRejected": "The new credential failed the check; the current credential is kept.",
+    "rotationRejected": "The new credential failed the check. The current credential stays in use.",
     "replace": "Replace credentials",
     "warningTitle": "Cluster warning",
     "warnings": {
       "custom_image_pull_secret": {
         "title": "Instances using custom images cannot start on this cluster",
-        "help": "The in-cluster tunnel component may not write the image pull secret og-registry (the RBAC manifest predates this permission or was changed), so instances using custom images fail with REGISTRY_SECRET_FORBIDDEN. Standard instances are not affected and the machine stays available. Get the RBAC manifest again, re-apply it in the cluster (kubectl apply -f) and verify again."
+        "help": "Permission to write the image pull Secret og-registry is missing, so instances using custom images fail to start (REGISTRY_SECRET_FORBIDDEN). Standard images are not affected. Get the RBAC manifest again above, run kubectl apply -f in the cluster, then check again."
       },
       "ephemeral_pod_create": {
         "title": "Ephemeral instances cannot start on this cluster",
-        "help": "The platform service account may not create bare pods in instance namespaces (the RBAC manifest predates ephemeral instances or was changed), so ephemeral instances cannot start on this cluster. Durable instances are not affected and the machine stays available. Get the RBAC manifest again, re-apply it in the cluster (kubectl apply -f) and verify again."
+        "help": "The platform account cannot create pods (pods create) in instance namespaces, so ephemeral instances cannot start. Durable instances are not affected. Get the RBAC manifest again above, run kubectl apply -f in the cluster, then check again."
       }
     }
   },
   "managedSandboxes": {
     "title": "Managed sandbox platforms",
-    "description": "Sandbox targets are managed directly via provider APIs and do not register host nodes."
+    "description": "Sandbox machines are hosted by the sandbox platform and have no nodes."
   },
   "sandbox": {
     "title": "Sandbox platform",
-    "description": "Instances run on a third-party sandbox platform and are reached through instance tunnels; the platform API key is write-only.",
+    "description": "Instances run on a third-party sandbox platform. The platform API key cannot be viewed after saving.",
     "driver": "Driver",
-    "driverHelp": "Lists sandbox platform drivers currently offered by this platform.",
+    "driverHelp": "Sandbox drivers enabled on this platform.",
     "driverOptions": "Driver-specific options",
     "driverOptionRequired": "Required by this driver.",
-    "driverOptionOptional": "Optional. Leave blank to use the driver default.",
+    "driverOptionOptional": "Optional. Leave blank to use the default.",
     "driverOptionMissing": "Enter a valid value for this driver option (max {max} characters).",
-    "selectionLost": "The selected driver {driver} is no longer available in the current catalog.",
-    "unsupported": "This driver capability is unavailable in the current deployment.",
-    "loading": "Loading the driver catalog…",
+    "selectionLost": "The selected driver {driver} is no longer available. Choose another driver.",
+    "unsupported": "This driver capability is not supported in the current deployment.",
+    "loading": "Loading drivers…",
     "stale": "The driver configuration changed elsewhere. Reload before saving.",
-    "unregistered": "This extension driver is no longer registered.",
-    "publicEntry": "This driver requires a publicly reachable platform entry.",
+    "unregistered": "This extension driver is no longer installed on the platform.",
+    "publicEntry": "This driver requires the platform entry to be reachable from the internet.",
     "revision": "Configuration revision {revision}",
     "reload": "Reload current configuration",
     "drivers": {
@@ -283,9 +283,9 @@
     "saasAckEdit": "Edit",
     "saasAckDone": "Done",
     "checkApiOk": "Platform API check passed",
-    "checkTrafficDeferred": "The sandbox traffic URL will be verified on first instance start.",
+    "checkTrafficDeferred": "The sandbox traffic URL is verified when the first instance starts.",
     "switchToRelay": "Switch to public relay",
-    "spaceRequirements": "Perplexity SPACE does not support private registry credentials for custom images; template images must be pulled from public Docker Hub or pre-registered AWS ECR repositories, and egress is tunnel-only.",
+    "spaceRequirements": "Custom images cannot use private registries that need credentials. Template images must come from public Docker Hub or an AWS ECR repository registered in SPACE. Egress only goes through the platform.",
     "hosting": "Hosting",
     "hostings": {
       "self-hosted": "Self-hosted",
@@ -293,11 +293,11 @@
     },
     "endpoint": "Platform API URL",
     "sandboxUrl": "Sandbox traffic URL",
-    "sandboxUrlHelp": "For self-hosted E2B, CubeSandbox, or Perplexity SPACE, enter the sandbox data-plane address; leave empty for E2B Cloud.",
+    "sandboxUrlHelp": "For a self-hosted platform, enter its sandbox traffic address. Leave empty for E2B Cloud.",
     "sandboxUrlHelpByDriver": {
-      "e2b": "For self-hosted E2B Embed, enter its client-proxy address (for example http://<host>:3002); leave empty for E2B Cloud.",
-      "cubesandbox": "Enter the CubeProxy entry address (port 80 by default in standalone mode, for example http://<host>:80).",
-      "space": "Enter the Perplexity SPACE data-plane address (for example http://<host>:8090 in the reference Kind deployment)."
+      "e2b": "For self-hosted E2B Embed, enter the client-proxy address (for example http://<host>:3002). Leave empty for E2B Cloud.",
+      "cubesandbox": "Enter the CubeProxy address. Standalone mode uses port 80 on the host by default, for example http://<host>:80.",
+      "space": "Enter the Perplexity SPACE sandbox traffic address. The reference Kind deployment uses http://<host>:8090."
     },
     "egressPolicy": "Egress network limit",
     "egressPolicies": {
@@ -305,14 +305,14 @@
       "cluster": "Enforced by the cluster"
     },
     "egressPolicyHelp": {
-      "sandbox": "The platform sends a network policy that only allows platform addresses when it creates a sandbox (default).",
-      "cluster": "The platform sends no network policy (OpenSandbox's gVisor runtime rejects it); limit sandbox egress to platform addresses with a NetworkPolicy in your cluster. Instance egress rules are still enforced by the platform."
+      "sandbox": "Default. The sandbox platform limits each new sandbox to platform addresses.",
+      "cluster": "Choose this when OpenSandbox uses gVisor. You must limit sandbox egress to platform addresses with a NetworkPolicy in your cluster. Instance egress rules still apply."
     },
     "plainHttp": "Use HTTPS. HTTP is allowed only for private or loopback IP addresses.",
     "httpsOnly": "This platform requires an HTTPS address.",
-    "schemaUnavailable": "Configuration rules for this driver are unavailable. Refresh the driver catalog and try again.",
+    "schemaUnavailable": "The settings for this driver are unavailable. Refresh the page and try again.",
     "concurrency": "Concurrency limit",
-    "concurrencyHelp": "Instances the platform account may run at once; instances go here only when your own machines are full.",
+    "concurrencyHelp": "How many instances the platform account may run at once. Instances are scheduled here only when your own machines are full.",
     "concurrencyInvalid": "Concurrency limit must be an integer between 1 and 10000.",
     "concurrencyValue": "{running} / {max}",
     "region": "Data residency region",
@@ -320,29 +320,29 @@
     "dataProcessor": "Data processor",
     "dataProcessorRequired": "Data processor is required for SaaS hosting (up to 200 characters).",
     "acknowledge": "I understand that code, sessions and secrets in instances will be sent to this third-party platform.",
-    "saasRequiredHint": "Fill in the data residency region, data processor, and check the acknowledgment to continue.",
+    "saasRequiredHint": "Enter the data residency region and data processor, and tick the acknowledgment.",
     "apiKey": "API key",
     "apiKeyHelp": "Only the last 4 characters are shown after saving.",
     "saveAndCheck": "Save and check",
     "checkOk": "Check passed",
     "checkUnauthorized": "API key rejected",
     "checkUnreachable": "Cannot reach the platform",
-    "rotationRejected": "The new key failed the check; the current key is kept.",
+    "rotationRejected": "The new key failed the check. The current key stays in use.",
     "verify": "Check again",
     "verified": "Checked again",
     "replace": "Replace API key",
     "editConfig": "Edit configuration",
     "configSaved": "Sandbox platform configuration saved",
-    "configRecheckHint": "If an API key is already saved, changing the driver, hosting, URL, or options automatically re-verifies the connection.",
-    "driverLockedWithInstances": "Driver, hosting, and addressing options (team, project, region) cannot be changed while instances still exist on this target.",
+    "configRecheckHint": "Changing the driver, hosting, URL or options automatically checks the connection again with the saved API key.",
+    "driverLockedWithInstances": "While instances exist on this machine, you cannot change the driver, hosting, team, project or region.",
     "errors": {
-      "targetHasInstances": "Cannot change driver, hosting, or addressing options while instances still exist on this target.",
+      "targetHasInstances": "Instances still exist on this machine, so the driver, hosting, team, project and region cannot be changed.",
       "saasNotAllowed": "The current plan does not allow SaaS-hosted sandbox platforms."
     },
     "noDriver": "No driver available",
-    "saasPlanDisabled": "SaaS-hosted sandboxes are disabled on this tenant's plan (self-hosted only). To connect E2B Cloud, ask a super admin to enable \"Allow SaaS sandbox platforms\" under Platform / Plans.",
+    "saasPlanDisabled": "Your plan only allows self-hosted sandboxes. To connect E2B Cloud, ask a super admin to enable \"Allow SaaS sandbox platforms\" in Platform admin, Plans & pool / Plans.",
     "templates": "Templates",
-    "templatesHelp": "Instances are created from templates built from the Runtime image. After a successful check, the template for the default version and class is built ahead; others are built on first start.",
+    "templatesHelp": "Instances are created from templates built from the Runtime image. The template for the default version and size is built after the check passes; others are built on first start.",
     "templateResources": "{cpu} vCPU / {memory} MiB",
     "platformEntry": "Platform entry",
     "platformEntries": {
@@ -350,56 +350,56 @@
       "relay": "Public relay"
     },
     "platformEntryHelp": {
-      "direct": "Instances reach the platform's enrollment, tunnel and credential endpoints at the addresses the platform publishes. Use this when those addresses are reachable from the sandbox platform (default).",
-      "relay": "Instances connect through the public relay configured for this deployment. Use this when the platform cannot be exposed to the internet but the sandbox platform only allows public addresses (for example E2B Cloud). The relay only forwards encrypted traffic and cannot read it."
+      "direct": "Default. Use this when the sandbox platform can reach this platform directly.",
+      "relay": "Use this when this platform cannot be exposed to the internet but the sandbox platform only reaches public addresses (for example E2B Cloud). The relay forwards encrypted traffic and cannot read it."
     },
-    "relayNotConfigured": "This deployment has no public relay. Ask the platform operator to configure the relay addresses before choosing it.",
-    "platformEntryEffect": "Only sandboxes created afterwards use the new entry. Existing instances keep their entry until they are rebuilt; on E2B, rebuilding restores data from a snapshot, so tell members first.",
+    "relayNotConfigured": "This deployment has no public relay. Ask the platform operator to configure one first.",
+    "platformEntryEffect": "Applies to sandboxes created from now on. Existing instances keep their entry until rebuilt. On E2B, rebuilding restores data from a snapshot, so tell members first.",
     "platformEntrySaved": "Platform entry saved",
     "instancesOnOtherEntry": "{count, plural, one {# instance still uses} other {# instances still use}} the previous entry until rebuilt.",
     "checkWarnings": {
       "platform_entry_private": {
         "title": "Platform addresses are private",
-        "description": "This E2B, Perplexity SPACE, or Daytona target connects directly, but the server's published enrollment / tunnel / credential addresses (OPENGENT_ENROLL_PUBLIC_ADDR, OPENGENT_HUB_PUBLIC_ADDR, OPENGENT_CREDENTIAL_PUBLIC_ADDR) are private or loopback. These platforms block private addresses by default, so instances will fail to start. Expose public addresses in the platform server deployment config (not in target labels), or switch the platform entry to the public relay."
+        "description": "The sandbox platform blocks private addresses by default, so instances will fail to start. In the platform deployment configuration (not in machine labels), set OPENGENT_ENROLL_PUBLIC_ADDR, OPENGENT_HUB_PUBLIC_ADDR and OPENGENT_CREDENTIAL_PUBLIC_ADDR to publicly reachable addresses, or switch the platform entry to the public relay."
       },
       "daytona_network_tier_unknown": {
         "title": "The Daytona organization's tier is unknown",
-        "description": "The API key cannot read the organization, so Tier 3 or above cannot be confirmed. With Tier 1 / 2 network restrictions instances cannot reach the platform and stay starting; check the tier in the Daytona dashboard."
+        "description": "This API key cannot read the organization tier. On Tier 1 / 2, network restrictions keep instances from reaching the platform and they stay in starting. Check in the Daytona dashboard that the organization is Tier 3 or above."
       },
       "daytona_api_key_expiring": {
         "title": "The API key expires soon",
-        "description": "This Daytona API key expires within 30 days; after that instances cannot start or hibernate. Replace it in time."
+        "description": "This API key expires within 30 days. After that, instances cannot start or hibernate. Replace it before it expires."
       },
       "daytona_registry_permission": {
         "title": "The API key cannot register registries",
-        "description": "This Daytona API key lacks the write:registries permission, so the platform cannot register its image registry in the organization: instances using custom images fail to start on this machine (IMAGE_PREPARE_FAILED). Standard instances are not affected. Use an API key with this permission if you need custom images."
+        "description": "This API key lacks the write:registries permission, so instances using custom images fail to start (IMAGE_PREPARE_FAILED). Standard images are not affected. To use custom images, replace the key with one that has this permission."
       },
       "vercel_plan_unknown": {
         "title": "The Vercel team's plan is unknown",
-        "description": "The access token cannot read the team's plan, so per-instance limits follow Pro (8 vCPU / 16 GB). Hobby teams cannot host persistent instances; confirm in the Vercel dashboard that the team is on Pro or Enterprise."
+        "description": "This access token cannot read the team's plan, so the Pro per-instance limits apply (8 vCPU / 16 GB). Hobby teams cannot host persistent instances. Check in the Vercel dashboard that the team is on Pro or Enterprise."
       },
       "vercel_token_no_expiry": {
         "title": "The access token never expires",
-        "description": "A Vercel access token covers the whole team. Create a token with an expiration date in Vercel and replace it before it expires."
+        "description": "A Vercel access token can access the whole team. Use a token with an expiration date and replace it before it expires."
       },
       "vercel_platform_ip": {
         "title": "Platform addresses are IP addresses",
-        "description": "Vercel sandboxes can only allow platform addresses by domain name (TLS SNI); allowing an IP would leave all DNS resolution open, so the platform refuses to. Instances on the direct entry will fail to start. Publish the enrollment, tunnel hub and credential endpoints under domain names, or use a public relay published under a domain name."
+        "description": "Vercel sandboxes can only allow platform addresses by domain name, so instances on the direct entry fail to start. Publish the enrollment, tunnel and credential addresses under domain names, or use a public relay that has a domain name."
       }
     },
-    "hibernateStopHelp": "This platform hibernates by stopping: waking is a cold start and running processes restart (data is kept).",
-    "driverLimits": "Each instance can use at most {limits}; larger instance classes are not scheduled here.",
+    "hibernateStopHelp": "Hibernation stops the sandbox. Data is kept, processes are not, and waking is a cold start.",
+    "driverLimits": "Each instance can use at most {limits}. Larger sizes are not scheduled here.",
     "options": {
       "team_id": "Vercel team ID",
       "project_id": "Vercel project ID",
       "region": "Platform region",
-      "vercelHelp": "The access token covers the whole team; create a dedicated team and project for OpenGent.",
+      "vercelHelp": "The access token can access the whole team. Create a dedicated team and project for OpenGent.",
       "daytonaHelp": "Leave empty to use the organization's default region.",
-      "daytonaRequirements": "The Daytona organization must be Tier 3 or above (Tier 1 / 2 network restrictions keep sandboxes from reaching the platform); the API key needs write / delete:sandboxes and write / delete:snapshots, plus write:registries for custom images. Each instance can use at most 4 vCPU / 8 GiB / 10 GiB disk; classes with larger disks (such as the default standard-2c4g, 20 GiB) are not scheduled here. Daytona must be able to pull the Runtime image publicly (linux/amd64).",
+      "daytonaRequirements": "The Daytona organization must be Tier 3 or above. The API key needs write / delete:sandboxes and write / delete:snapshots, plus write:registries for custom images. Each instance can use at most 4 vCPU / 8 GiB / 10 GiB disk; larger sizes (such as the default standard-2c4g with a 20 GiB disk) are not scheduled here. Daytona must be able to pull the Runtime image publicly (linux/amd64).",
       "session_cap": "Session limit",
       "sessionCapHelp": {
-        "saas": "Optional. E2B Cloud limits how long a sandbox runs depending on the plan (leave empty for the deployment default, usually 24h for Pro; enter 1h for Base). Instances are restarted while idle before the limit. 0 means no limit.",
-        "selfHosted": "Optional. Self-hosted E2B Embed, CubeSandbox, and Perplexity SPACE have no run limit by default, so no planned restarts happen; set one (for example 6h) only if your platform enforces it."
+        "saas": "Optional. Leave empty for the deployment default, usually 24h, which fits Pro. Enter 1h for Base. Instances are restarted while idle before they reach the limit. 0 means no limit.",
+        "selfHosted": "Optional. By default there is no limit and no planned restart. Set one, for example 6h, only if your sandbox platform limits run time."
       },
       "sessionCapInvalid": "Enter 0, or hours / minutes such as 24h, 90m or 1h30m."
     },
@@ -426,10 +426,10 @@
     },
     "capabilities": {
       "label": "Capabilities",
-      "ephemeral": "Ephemeral",
-      "fork": "Fork",
+      "ephemeral": "Ephemeral instances",
+      "fork": "Instance fork",
       "warm_pool": "Warm pool",
-      "egress_profiles": "Native egress",
+      "egress_profiles": "Native egress policy",
       "exec": "Managed exec",
       "port_preview": "Port preview",
       "user_isolation": "User isolation",
@@ -437,17 +437,17 @@
       "none": "Standard sandbox"
     },
     "customImageHelp": {
-      "supported": "This sandbox target supports running tenant custom images.",
-      "vercel": "The control plane pulls the build from the platform registry and pushes it to the tenant's Vercel Container Registry (opengent-images) with this machine's access token; platform registry credentials never go to Vercel.",
-      "daytona": "The platform registry is registered in the Daytona organization with a credential that can only pull this tenant's images (requires write:registries); the credential rotates every 60 days and the entry is updated. Daytona must be able to reach the platform registry.",
-      "e2b": "Template builds carry a registry credential that can only pull this tenant's images (fromImageRegistry); the sandbox platform must be able to reach the platform registry.",
-      "cubesandbox": "Template builds carry a registry credential that can only pull this tenant's images (registryUsername / registryPassword); CubeSandbox must be able to reach the platform registry.",
-      "space": "Perplexity SPACE does not support private registry authentication (only public Docker Hub images or pre-registered AWS ECR repositories); instances using custom images are not scheduled here.",
-      "opensandbox": "The create request carries a registry credential in image.auth that can only pull this tenant's images; the OpenSandbox hosts or cluster must be able to reach the platform registry.",
-      "unsupported": "This machine cannot run custom images; instances using custom images are not scheduled here."
+      "supported": "Tenant custom images can run on this machine.",
+      "vercel": "Custom images are copied to the tenant's Vercel Container Registry (opengent-images) with this machine's access token. Platform registry credentials are not sent to Vercel.",
+      "daytona": "Requires the write:registries permission, and Daytona must be able to reach the platform registry. The credential given to Daytona can only pull this tenant's images and is replaced every 60 days.",
+      "e2b": "The sandbox platform must be able to reach the platform registry. The credential it receives can only pull this tenant's images.",
+      "cubesandbox": "CubeSandbox must be able to reach the platform registry. The credential it receives can only pull this tenant's images.",
+      "space": "Perplexity SPACE only supports public Docker Hub images or AWS ECR repositories registered in SPACE. Instances using custom images are not scheduled here.",
+      "opensandbox": "The OpenSandbox hosts or cluster must be able to reach the platform registry. The credential they receive can only pull this tenant's images.",
+      "unsupported": "Instances using custom images are not scheduled here."
     },
     "customImageUnsupportedHelp": {
-      "space": "Perplexity SPACE does not support private registry authentication (only public Docker Hub images or pre-registered AWS ECR repositories); instances using custom images are not scheduled here."
+      "space": "Perplexity SPACE only supports public Docker Hub images or AWS ECR repositories registered in SPACE. Instances using custom images are not scheduled here."
     },
     "egressMode": {
       "label": "Egress mode",
@@ -456,42 +456,42 @@
         "platform": "Platform-native"
       },
       "help": {
-        "tunnel": "Egress goes through the instance tunnel and the platform applies the egress rules, approvals and blocked-connection records (default).",
-        "platform": "Egress rules are translated into the sandbox platform's own network policy and instances connect directly, without using platform bandwidth. Rules the platform cannot express exactly are narrowed or dropped, never widened."
+        "tunnel": "Default. Egress traffic goes through the platform, with egress rules, approvals and blocked-connection records all available.",
+        "platform": "Instances connect directly without using platform bandwidth, and the sandbox platform enforces the egress rules. Rules it cannot express exactly are narrowed or dropped, never widened."
       },
-      "unsupported": "This sandbox driver cannot apply native network policies, so only the platform path is available.",
-      "pending": "{count, plural, one {# running instance has} other {# running instances have}} a policy update that the sandbox platform has not accepted yet.",
+      "unsupported": "This sandbox driver does not support native egress policies, so egress must go through the platform.",
+      "pending": "The policy update is not yet in effect on {count, plural, one {# running instance} other {# running instances}}.",
       "effect": {
-        "tunnel": "Running instances drop back to platform addresses only within 60 seconds and keep egressing through the tunnel.",
-        "platform": "Running instances get the translated policy within 60 seconds; new and woken instances start with it. If a tightened policy cannot be applied within 60 seconds, the instance is limited to platform addresses, and stopped if even that fails."
+        "tunnel": "Running instances switch to egress through the platform within 60 seconds.",
+        "platform": "Applies to running instances within 60 seconds and to new or woken instances at start. If a tightened policy cannot be applied within 60 seconds, the instance is limited to platform addresses, and stopped if that also fails."
       },
-      "acknowledge": "I accept the translation losses below and that blocked connections on this target are no longer recorded or requestable.",
+      "acknowledge": "I accept the rule differences below and understand that this machine no longer records blocked connections, so members cannot request access from them.",
       "saved": "Egress mode saved",
-      "previewTitle": "Translation for tenant rules and presets",
-      "previewFailed": "Could not translate the egress rules",
+      "previewTitle": "Converted tenant rules and presets",
+      "previewFailed": "Could not convert the egress rules",
       "summary": "{domains, plural, one {# domain} other {# domains}} allowed, plus {platform, plural, one {# platform address} other {# platform addresses}}.",
-      "noLosses": "All rules translate exactly.",
-      "lossesLabel": "Translation losses",
+      "noLosses": "All rules convert exactly.",
+      "lossesLabel": "Rule differences",
       "dropped": "Dropped",
       "narrowed": "Differs",
       "noBlockRecords": {
         "title": "No blocked-connection records",
-        "description": "The sandbox platform does not report blocked connections, so the egress page cannot show them and members cannot request access from them on this target."
+        "description": "The sandbox platform does not report blocked connections, so members cannot request access from them."
       },
       "errors": {
         "egress_policy_too_large": {
           "title": "Too many rules for this platform",
-          "description": "The translated policy exceeds the platform limit of {max} rules. Remove rules or presets, or keep the platform path."
+          "description": "The converted rules exceed the sandbox platform limit of {max}. Remove rules or presets, or send egress through the platform."
         },
         "egress_red_line_unenforceable": {
           "title": "Platform cannot block metadata and private addresses",
-          "description": "This platform cannot guarantee that cloud metadata and private addresses stay blocked, so native egress is not allowed."
+          "description": "This sandbox platform cannot guarantee that cloud metadata and private addresses stay blocked, so native egress is not available."
         }
       },
       "losses": {
         "port_not_enforced": "Ports not enforced: domain rules match on every port the platform inspects",
         "port_unreachable": "Some ports unreachable: the platform matches domains only on ports 80 and 443",
-        "plain_http_unsupported": "Plain HTTP unreachable: the platform matches domains by TLS SNI only",
+        "plain_http_unsupported": "Plain HTTP unreachable: the platform can only identify domains on encrypted (TLS) connections",
         "cidr_ports": "IP range rules dropped: the platform cannot limit IP ranges to ports",
         "deny_not_expressible": "Allow rules dropped: a deny rule inside them cannot take priority on this platform",
         "wildcard_includes_apex": "Wildcards also allow the parent domain on this platform",
@@ -500,7 +500,7 @@
         "private_not_supported": "Private address rules dropped",
         "ipv6_unsupported": "IPv6 rules dropped",
         "metadata_host": "Wildcards dropped: they could match cloud metadata hostnames",
-        "dns_resolver_open": "The platform fully opens a public DNS resolver when domains are listed; small amounts of data could leave through DNS queries",
+        "dns_resolver_open": "The platform fully allows a public DNS resolver, so small amounts of data could leave through DNS queries",
         "rule_invalid": "Invalid rules dropped"
       }
     },
@@ -513,28 +513,28 @@
       "vercel_project_not_found": "The Vercel project was not found in this team"
     },
     "vercel": {
-      "requirements": "Only Pro / Enterprise teams are supported (sessions last at most 24 hours; at the limit the platform stops the sandbox and the next visit cold-starts it). The Runtime image is copied with this token to the project's Vercel Container Registry. Hibernation stops the sandbox and waking is a cold start; data is kept in Vercel snapshots (never expire, only the latest one is kept).",
-      "regionHelp": "Vercel region (for example iad1, fra1, sin1); leave empty to use the project's default region. Snapshots stay in their region and cannot be changed once instances exist."
+      "requirements": "Requires a Pro or Enterprise team. A session lasts at most 24 hours; the sandbox then stops and the next visit is a cold start, as is waking from hibernation. Data is kept in Vercel snapshots (by default they never expire and only the latest is kept). The Runtime image is copied to the project's Vercel Container Registry with this token.",
+      "regionHelp": "Vercel region, for example iad1, fra1 or sin1. Leave empty for the project's default region. Snapshots stay in that region, so it cannot be changed once instances exist."
     },
     "imageSync": "Image synced to the Vercel Container Registry",
-    "platformEntryLocked": "Only super administrators can change the platform entry of sandbox targets (platform relay setting).",
-    "relayNotAllowed": "The platform's relay setting does not let you select the public relay for this tenant (super administrators only, or the tenant's plan does not include the relay).",
+    "platformEntryLocked": "Only super administrators can change the platform entry of sandbox machines.",
+    "relayNotAllowed": "You cannot choose the public relay for this tenant: either only super administrators can, or the tenant's plan does not include it.",
     "platformEntryMigration": "Existing instances after an entry change",
     "platformEntryMigrations": {
       "keep_until_rebuild": "Keep the old entry until rebuilt (default)",
       "rebuild_on_next_wake": "Rebuild automatically on next start or wake"
     },
     "platformEntryMigrationHelp": {
-      "keep_until_rebuild": "Existing instances keep the entry their sandbox was created with until a member or administrator rebuilds them.",
-      "rebuild_on_next_wake": "Instances on the other entry are rebuilt on their next start or wake instead: a pre-rebuild snapshot is taken, then a new sandbox is created on the new entry and restored from it (same as a manual rebuild). Without snapshot storage the instance starts on its old entry and shows an instance warning."
+      "keep_until_rebuild": "Existing instances keep their entry until a member or administrator rebuilds them.",
+      "rebuild_on_next_wake": "On the next start or wake, a snapshot is taken, then the instance is rebuilt on the new entry and its data restored. Without snapshot storage, the instance starts on its old entry and shows a warning."
     },
-    "platformEntryMigrationSaved": "Saved how existing instances handle an entry change"
+    "platformEntryMigrationSaved": "Setting for existing instances saved"
   },
   "sshInstall": {
     "method": "Installation method",
     "manual": "Manual install command",
     "ssh": "Install over SSH",
-    "description": "Run the install command yourself, or let the platform connect over SSH to install the Node Agent.",
+    "description": "Run the install command yourself, or let the platform install the Node Agent over SSH.",
     "host": "Host",
     "port": "Port",
     "username": "Username",
@@ -542,9 +542,9 @@
     "privateKey": "Private key",
     "password": "Password",
     "fingerprint": "Host key fingerprint",
-    "fingerprintHelp": "Required in production deployments. Use a fingerprint starting with SHA256:, for example from ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the host. Only in development mode can it be left empty: the first connection is trusted and its host key is pinned for future connections.",
+    "fingerprintHelp": "Starts with SHA256:. Get it by running ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the host. Required in production. In development mode it can be left empty: the host key is trusted on first connection and pinned.",
     "keepCredential": "Keep the credential for reinstalls",
-    "keepCredentialHelp": "Credentials are encrypted and deleted after installation unless you choose to keep them.",
+    "keepCredentialHelp": "The credential is stored encrypted and deleted after installation by default. Keep it to use it for reinstalls.",
     "submit": "Start SSH installation",
     "started": "SSH installation queued",
     "recordedFingerprint": "Recorded host key fingerprint",
@@ -555,7 +555,7 @@
       "host": "Enter a host name or IP address (no spaces, / or @)",
       "port": "Enter a whole-number port from 1 to 65535",
       "username": "Enter a username (no spaces, @ or :)",
-      "credential": "Provide exactly one credential matching the selected authentication method.",
+      "credential": "Enter the credential for the selected authentication method.",
       "fingerprint": "The host key fingerprint must start with SHA256:.",
       "fingerprintRequired": "A host key fingerprint starting with SHA256: is required in production deployments."
     },
@@ -567,27 +567,27 @@
   },
   "pool": {
     "badge": "Resource pool",
-    "badgeHelp": "A platform resource pool machine granted to this tenant by a super admin. Read-only. Instances run in gVisor or stronger, and model credentials are only used via substitution.",
+    "badgeHelp": "A platform machine granted to this tenant by a super admin, read-only. Instances run in gVisor or stronger and cannot read provider API keys.",
     "visibility": "Granted by platform",
     "detailTitle": "Platform resource pool machine",
-    "detailDescription": "This machine is hosted by the platform and granted to this tenant. It is read-only: nodes, labels and credentials are managed by the platform and not shown here. Instances run in gVisor or stronger, and model credentials are only used via substitution.",
+    "detailDescription": "Maintained by the platform and granted to this tenant. It is read-only, and nodes, labels and credentials are not shown. Instances run in gVisor or stronger and cannot read provider API keys.",
     "effectiveSandbox": "Effective sandbox",
     "wizardTitle": "Connect resource pool machine",
-    "wizardHelp": "The resource pool only accepts Docker and Kubernetes / K3s machines; instances run in gVisor or stronger. After connecting, grant the machine to tenants or plans under Grants.",
+    "wizardHelp": "Only Docker and Kubernetes / K3s machines can be connected, and instances run in gVisor or stronger. After connecting, grant the machine to tenants or plans under Grants.",
     "sandboxHelp": "Resource pool machines require gVisor or stronger."
   },
   "builder": {
     "title": "Custom image builder",
-    "poolDescription": "As a builder, this pool machine only runs custom image builds: it no longer runs instances and should not be assigned to tenants. Multi-tenant deployments require gVisor (runsc) registered as a Docker runtime on Docker machines, or a gVisor or Kata RuntimeClass on K8s / K3s clusters (Kata on Docker machines is not used for builds).",
-    "tenantDescription": "In single-tenant deployments this machine can also build this tenant's images (the deployment must allow tenant builders).",
-    "kubernetesHelp": "K8s / K3s clusters need the operator chart installed with builds.enabled=true (in API mode, apply the RBAC manifest again). Builds run as one-shot pods in the opengent-builds namespace.",
+    "poolDescription": "A builder only builds custom images and no longer runs instances, so do not grant it to tenants. In multi-tenant deployments, Docker machines need gVisor (runsc) registered as a Docker runtime, and K8s / K3s clusters need a gVisor or Kata RuntimeClass. Kata on Docker machines cannot be used for builds.",
+    "tenantDescription": "In single-tenant deployments, this machine can also build this tenant's images if the deployment configuration allows it.",
+    "kubernetesHelp": "K8s / K3s clusters need the operator chart installed with builds.enabled=true. For clusters connected through the Kubernetes API, apply the RBAC manifest again. Builds run in the opengent-builds namespace.",
     "role": "Role",
     "roles": {
       "instances": "Runs instances",
       "builder": "Builder"
     },
     "roleHelp": {
-      "instances": "Takes part in instance scheduling (default).",
+      "instances": "Default. Instances can be created on this machine.",
       "builder": "Only runs builds. Cannot switch while instances remain on the machine."
     },
     "buildEnabled": "Also build this tenant's images",
@@ -598,46 +598,46 @@
     }
   },
   "targetSettings": {
-    "title": "Target settings",
-    "description": "Can be changed at any time; the defaults are the behaviour the platform confirmed. Changes are audited.",
-    "saved": "Target settings saved",
-    "effect": "Strict account checks apply immediately to the latest check result; other settings affect later scheduling, and Vercel snapshot retention changes on the next start or wake of each instance.",
+    "title": "Machine settings",
+    "description": "Can be changed at any time. Changes are recorded in the audit log.",
+    "saved": "Machine settings saved",
+    "effect": "Strict account checks apply immediately; other settings affect later scheduling. Vercel snapshot settings apply when each instance next starts or wakes.",
     "strictAccountChecks": "Strict account checks",
     "strictAccountChecksHelp": {
-      "off": "Default: account conditions the platform cannot confirm (Daytona network tier, write:registries, Vercel plan) are only warnings and the target stays schedulable.",
-      "on": "Account conditions that cannot be confirmed fail the check and the target is not ready until they are confirmed or this is turned off."
+      "off": "Default. Account conditions the platform cannot confirm (Daytona network tier, write:registries, Vercel plan) only show a warning, and the machine stays usable.",
+      "on": "If an account condition cannot be confirmed, the machine is not ready until it is confirmed or this is turned off."
     },
     "strictReasons": {
-      "daytona_network_tier_unknown": "Strict account checks: the Daytona organization's network tier could not be read, so Tier 3 or above is not confirmed",
+      "daytona_network_tier_unknown": "Strict account checks: cannot confirm that the Daytona organization is Tier 3 or above",
       "daytona_registry_permission": "Strict account checks: the Daytona API key lacks write:registries",
-      "vercel_plan_unknown": "Strict account checks: the Vercel team's plan could not be read, so Pro or Enterprise is not confirmed"
+      "vercel_plan_unknown": "Strict account checks: cannot confirm that the Vercel team is on Pro or Enterprise"
     },
     "customImages": "Run custom images",
     "customImagesHelp": {
-      "on": "Default: instances using custom images can be scheduled here or created on this target.",
-      "off": "Instances using custom images are not scheduled here and cannot be created on this target (for example while private registry pulls are unverified on this platform); existing instances are not affected."
+      "on": "Default. Instances using custom images can run on this machine.",
+      "off": "New instances using custom images cannot be created on this machine. Existing instances are not affected."
     },
-    "customImagesDisabled": "An administrator turned off custom images on this target: instances using custom images are not scheduled here.",
+    "customImagesDisabled": "An administrator turned off custom images on this machine. Instances using them are not scheduled here.",
     "snapshotRetention": "Snapshots to keep",
-    "snapshotRetentionHelp": "How many recent snapshots each instance's persistent sandbox keeps (1–10, default 1); evicted snapshots are deleted at once. More snapshots cost more Vercel storage.",
+    "snapshotRetentionHelp": "How many recent snapshots to keep per instance (1–10, default 1). Older ones are deleted immediately. More snapshots cost more Vercel storage.",
     "snapshotExpirationDays": "Snapshot expiration (days)",
-    "snapshotExpirationDaysHelp": "Days after last use before a snapshot expires (0–365; 0 never expires, the default).",
+    "snapshotExpirationDaysHelp": "Days after last use before a snapshot expires (0–365). Default 0, never expires.",
     "snapshotExpiryRisk": {
       "title": "Long-hibernated instances may lose data",
-      "description": "Once its snapshot expires an instance cannot wake and can only be rebuilt from an OpenGent snapshot. Turn on scheduled snapshots as well."
+      "description": "Once its snapshot expires, an instance cannot wake and can only be rebuilt from an OpenGent snapshot. Turn on scheduled snapshots as well."
     },
-    "resourceShape": "Classes that don't match Vercel's shape",
+    "resourceShape": "Sizes that don't match Vercel's ratios",
     "resourceShapes": {
       "round_up": "Round up (default)",
       "reject": "Do not schedule here"
     },
     "resourceShapeHelp": {
-      "round_up": "Vercel only offers 1 or an even number of vCPUs with 2 GB per vCPU: the smallest shape that fits the class is used, which may be larger (billed per vCPU; quotas still count the class).",
-      "reject": "Classes that don't match are not scheduled here; the instance fails with NO_CAPACITY and the message states the rounded-up resources. Existing instances still start."
+      "round_up": "Vercel only offers 1 or an even number of vCPUs with 2 GB each. Instances get the smallest combination that fits the size. Billing follows the actual vCPUs; quotas still count the size.",
+      "reject": "Sizes that don't match are not scheduled here. The instance fails for lack of capacity, and the message shows the rounded-up resources. Existing instances still start."
     },
     "driverNotOffered": {
       "title": "This driver is no longer offered",
-      "description": "A super administrator stopped offering {driver}: it can't be used to connect new targets, but this target and its instances keep working."
+      "description": "A super administrator stopped offering {driver}, so it cannot be used to connect new machines. This machine and its instances keep working."
     }
   }
 }

@@ -130,7 +130,7 @@ it("renders the Dockerfile preview while editing and creates a tenant image", as
       "RUN apt-get install -y 'postgresql-client'",
     ),
   );
-  expect(screen.getByText("规范有效")).toBeVisible();
+  expect(screen.getByText("配方有效")).toBeVisible();
 
   await user.click(screen.getByRole("button", { name: "创建" }));
   await waitFor(() =>
@@ -172,7 +172,7 @@ it("blocks invalid input on the client and lists server violations in the previe
   expect(create).not.toHaveBeenCalled();
 
   await user.type(screen.getByLabelText("系统包（apt）"), "vim-bad");
-  const violations = await screen.findByRole("list", { name: "违规项" });
+  const violations = await screen.findByRole("list", { name: "不符合要求的内容" });
   expect(within(violations).getByText("apt[0]")).toBeVisible();
   expect(within(violations).getByText("package not allowed")).toBeVisible();
 });
@@ -198,7 +198,7 @@ it("creates a project image for a project admin and shows IMAGE_SPEC_INVALID det
     }),
   );
   expect(
-    await screen.findByText("规范不符合要求，请按下列位置修改。", { selector: "div" }),
+    await screen.findByText("配方不符合要求，请按下列位置修改。", { selector: "div" }),
   ).toBeVisible();
   expect(screen.getByText("files[0].path")).toBeVisible();
   expect(screen.getByText("protected path")).toBeVisible();
@@ -211,8 +211,8 @@ it("creates a spec v2 custom image when selecting specific Runtime providers", a
 
   await user.type(screen.getByLabelText("名称"), "Runtime Codex");
   expect(screen.getByLabelText("Key")).toHaveValue("runtime-codex");
-  await user.click(screen.getByRole("button", { name: "自定义勾选" }));
-  await user.click(screen.getByRole("button", { name: "清空（0 Provider 最小底座）" }));
+  await user.click(screen.getByRole("button", { name: "自定义选择" }));
+  await user.click(screen.getByRole("button", { name: "清空选择" }));
   await user.click(screen.getByRole("checkbox", { name: /Codex/ }));
   await user.click(screen.getByRole("button", { name: "创建" }));
 
@@ -301,7 +301,7 @@ it("blocks submission when URL project is outside current manageable active proj
   mocks.access.mockReturnValue({ ...ACCESS, tenantRole: "member", managedProjectIds: ["prj_1"] });
   setup({ project: "prj_unmanaged" });
 
-  expect(await screen.findByText(/所选项目不可用或无权管理/)).toBeVisible();
+  expect(await screen.findByText(/所选项目不可用或你无权管理/)).toBeVisible();
   expect(screen.getByRole("button", { name: "创建" })).toBeDisabled();
   expect(create).not.toHaveBeenCalled();
 });
@@ -333,7 +333,7 @@ it("fails closed while platform write access is pending or fails for viaPlatform
 
   getSettings.mockRejectedValueOnce(new Error("boom"));
   await client.refetchQueries();
-  expect(await screen.findByText(/无法验证平台镜像写入权限/)).toBeVisible();
+  expect(await screen.findByText(/无法确认你是否有权编辑镜像/)).toBeVisible();
   expect(screen.getByRole("button", { name: "创建" })).toBeDisabled();
   expect(screen.getByLabelText("名称")).toHaveValue("Draft Preserved");
   expect(screen.getByLabelText("系统包（apt）")).toHaveValue("curl");
@@ -443,7 +443,7 @@ it("shows non-retryable copy without retry for 404, standalone 403, and mixed 50
   const first = setup({ from: "cim_missing" });
   expect(
     await screen.findByText(
-      "无法访问来源镜像，请确认镜像存在且具有查看修订的权限，或从空白配方新建。",
+      "无法访问来源镜像。请确认镜像存在且你有权查看其修订，或从空白配方新建。",
     ),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
@@ -461,7 +461,7 @@ it("shows non-retryable copy without retry for 404, standalone 403, and mixed 50
   const second = setup({ from: "cim_denied_only" });
   expect(
     await screen.findByText(
-      "无法访问来源镜像，请确认镜像存在且具有查看修订的权限，或从空白配方新建。",
+      "无法访问来源镜像。请确认镜像存在且你有权查看其修订，或从空白配方新建。",
     ),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
@@ -477,7 +477,7 @@ it("shows non-retryable copy without retry for 404, standalone 403, and mixed 50
   setup({ from: "cim_forbidden" });
   expect(
     await screen.findByText(
-      "无法访问来源镜像，请确认镜像存在且具有查看修订的权限，或从空白配方新建。",
+      "无法访问来源镜像。请确认镜像存在且你有权查看其修订，或从空白配方新建。",
     ),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
@@ -563,7 +563,7 @@ it("fetches fresh revision and permission state on clone entry even when detail 
   );
   expect(
     await screen.findByText(
-      "无法访问来源镜像，请确认镜像存在且具有查看修订的权限，或从空白配方新建。",
+      "无法访问来源镜像。请确认镜像存在且你有权查看其修订，或从空白配方新建。",
     ),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull();

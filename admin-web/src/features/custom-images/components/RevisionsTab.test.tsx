@@ -244,7 +244,7 @@ describe("publishing", () => {
         "true",
       ),
     );
-    expect(dialog).toHaveTextContent("默认取租户镜像策略（空闲时重启切换）");
+    expect(dialog).toHaveTextContent("默认使用租户镜像策略（空闲时重启切换）");
     await user.click(within(group).getByRole("button", { name: "下次启动时切换" }));
     await user.click(within(dialog).getByRole("button", { name: "发布" }));
     await waitFor(() =>
@@ -266,7 +266,7 @@ describe("publishing", () => {
     await screen.findByText("待审批");
     await user.click(within(row(1)).getByRole("button", { name: "发布" }));
     const dialog = await screen.findByRole("alertdialog");
-    expect(await within(dialog).findByText(/不选择时按租户镜像策略处理/)).toBeVisible();
+    expect(await within(dialog).findByText(/不选择时使用租户镜像策略/)).toBeVisible();
     for (const name of ["下次启动时切换", "空闲时重启切换"]) {
       expect(within(dialog).getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
     }
@@ -281,11 +281,11 @@ describe("publishing", () => {
   });
 
   it.each([
-    ["IMAGE_APPROVAL_REQUIRED", {}, "该修订还没有被租户管理员批准，不能发布。"],
+    ["IMAGE_APPROVAL_REQUIRED", {}, "该修订需要租户管理员批准后才能发布。"],
     [
       "IMAGE_NOT_READY",
       { build_status: "" },
-      "该修订在已发布的 Runtime 版本上还没有通过扫描与验证的成功构建。",
+      "该修订还没有可发布的构建。请先在已发布的 Runtime 版本上完成构建、扫描与验证。",
     ],
   ])("explains %s", async (code, details, message) => {
     const user = userEvent.setup();
@@ -311,7 +311,7 @@ describe("publishing", () => {
     await user.click(within(dialog).getByRole("button", { name: "发布" }));
     expect(
       await within(dialog).findByText(
-        "该修订最近一次构建被漏洞扫描阻断。豁免或修复后重新构建再发布。",
+        "该修订最近一次构建被漏洞扫描阻断。请先豁免，或修复后重新构建。",
       ),
     ).toBeVisible();
     expect(within(dialog).getByRole("link", { name: "查看构建 cib_9" })).toHaveAttribute(
@@ -397,6 +397,6 @@ describe("deprecating", () => {
     await user.click(screen.getByRole("button", { name: "弃用" }));
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "弃用" }));
-    expect(await within(dialog).findByText("镜像已经是弃用状态。")).toBeVisible();
+    expect(await within(dialog).findByText("镜像已弃用。")).toBeVisible();
   });
 });

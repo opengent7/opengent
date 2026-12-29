@@ -46,8 +46,8 @@ describe("VersionDialog git validation", () => {
     );
 
     await user.click(screen.getByRole("tab", { name: "Git 仓库" }));
-    await user.type(screen.getByLabelText("快捷解析来源（可选）"), "acme/skills");
-    await user.click(screen.getByRole("button", { name: "解析" }));
+    await user.type(screen.getByLabelText("从链接或命令填入（可选）"), "acme/skills");
+    await user.click(screen.getByRole("button", { name: "填入" }));
 
     const urlField = (await screen.findByLabelText("仓库地址")).closest("[data-slot='field']");
     const pathField = screen.getByLabelText("子目录（可选）").closest("[data-slot='field']");

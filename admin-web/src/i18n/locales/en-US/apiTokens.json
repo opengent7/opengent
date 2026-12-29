@@ -1,6 +1,6 @@
 {
   "title": "API tokens",
-  "description": "Use personal tokens for CLI and scripts with your permissions. Tokens cannot enter instances or access sessions.",
+  "description": "Let the CLI and scripts call the API with your permissions. Tokens can't enter instances or access sessions.",
   "create": "Create API token",
   "rotate": "Rotate",
   "revoked": "Token revoked",
@@ -18,11 +18,11 @@
   "scopes": { "read": "Read", "write": "Write" },
   "empty": {
     "title": "No API tokens",
-    "description": "Create a token to authenticate CLI tools or scripts."
+    "description": "Create a token so CLI tools or scripts can sign in."
   },
   "once": {
     "title": "Save your token",
-    "warning": "Copy this token now. It will not be shown again.",
+    "warning": "Copy this token now. You won't be able to see it again.",
     "copyFailed": "Copy failed. Select the token and copy it manually."
   },
   "validation": {

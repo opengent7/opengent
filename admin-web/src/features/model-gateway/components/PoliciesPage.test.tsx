@@ -124,8 +124,8 @@ describe("PoliciesPage", () => {
     expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
     expect(screen.getByRole("button", { name: "新建策略" })).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "干跑模拟" }));
-    expect(await screen.findByText("策略干跑模拟器")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "模拟运行" }));
+    expect(await screen.findByText("策略模拟器")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "运行模拟" }));
 
     await waitFor(() => expect(simSpy).toHaveBeenCalledTimes(1));
@@ -161,9 +161,9 @@ describe("PoliciesPage", () => {
     renderPage(AUDITOR);
     expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
     expect(screen.queryByRole("button", { name: "新建策略" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "干跑模拟" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "模拟运行" })).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: "干跑模拟" }));
+    fireEvent.click(screen.getByRole("button", { name: "模拟运行" }));
     const projectInput = await screen.findByLabelText("项目（可选）");
     const routeGroupInput = screen.getByLabelText("路由组（可选）");
     fireEvent.change(projectInput, { target: { value: "prj_01j9example0000000000000001" } });
@@ -273,7 +273,7 @@ describe("PoliciesPage", () => {
     );
 
     expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "干跑模拟" }));
+    fireEvent.click(screen.getByRole("button", { name: "模拟运行" }));
     const projectInput = await screen.findByLabelText("项目（可选）");
     fireEvent.change(projectInput, { target: { value: "prj_other_0000000000000000000" } });
     fireEvent.click(screen.getByRole("button", { name: "运行模拟" }));

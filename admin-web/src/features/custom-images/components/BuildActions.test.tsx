@@ -131,8 +131,13 @@ describe("BuildImageDialog", () => {
   });
 
   it.each([
-    [503, "BUILD_SERVICE_UNAVAILABLE", {}, "部署未开启镜像构建服务，请联系平台管理员。"],
-    [422, "QUOTA_EXCEEDED", { limit: 600 }, "本月构建分钟已用尽，下月恢复或联系管理员调整配额。"],
+    [503, "BUILD_SERVICE_UNAVAILABLE", {}, "平台未开启镜像构建，请联系平台管理员。"],
+    [
+      422,
+      "QUOTA_EXCEEDED",
+      { limit: 600 },
+      "本月构建分钟已用尽。请等待下月恢复，或联系管理员调整配额。",
+    ],
   ])("explains %i %s inside the dialog", async (status, code, details, message) => {
     const user = userEvent.setup();
     const onClose = vi.fn();

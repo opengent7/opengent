@@ -1,6 +1,6 @@
 {
   "title": "Model usage",
-  "description": "View model gateway requests, tokens, and internal estimated cost in US dollars (USD).",
+  "description": "View model requests, token usage, and estimated cost (USD).",
   "filters": {
     "from": "From date",
     "to": "To date",
@@ -59,7 +59,7 @@
     "unpriced": "Unpriced requests",
     "subscription": "Subscription requests",
     "subscriptionBadge": "Subscription",
-    "note": "Costs are internal estimates from model catalog prices in US dollars (USD), not for settlement; subscription account requests are tracked separately as included in subscription and excluded from USD budgets; unpriced requests have unknown cost. Tokens and costs include upstream attempts replaced by failover (counted on that attempt's connection); requests are not counted twice.",
+    "note": "Costs are estimates based on catalog prices, not bills. Subscription requests don't count toward USD budgets, and unpriced requests have unknown cost. Failed attempts before a failover add tokens and cost but aren't counted as extra requests.",
     "badge": "Internal estimate"
   },
   "totals": "Model usage totals",
@@ -78,25 +78,25 @@
     "requestsHourly": "Hourly requests",
     "tokensHourly": "Hourly tokens",
     "costHourly": "Hourly cost (USD)",
-    "description": "Grouped by calendar day in the reporting time zone; tokens only come from requests that reported usage."
+    "description": "Grouped in the reporting time zone. Tokens include only requests that reported usage."
   },
   "mine": {
     "title": "My model usage",
-    "description": "Your model gateway requests, tokens, and estimated USD cost across instances and model API keys.",
-    "noTenantTitle": "No active tenant membership",
-    "noTenantDescription": "Personal model usage is tracked per tenant. Join an active tenant to view your model gateway requests, tokens, and estimated cost here."
+    "description": "Your requests, tokens, and estimated cost from instances and model API keys.",
+    "noTenantTitle": "You're not in a tenant",
+    "noTenantDescription": "Join a tenant to see your model usage here."
   },
   "empty": {
     "title": "No model usage records",
-    "description": "No model usage matches this date range and project filter. Try changing the filters."
+    "description": "No model usage matches the current filters. Try changing them."
   },
   "views": {
     "report": "Summary",
     "requests": "Request log",
-    "backend_costs": "Backend actual costs"
+    "backend_costs": "Actual backend costs"
   },
   "requests": {
-    "description": "One row per request, newest first, shown in the report time zone; raw request records are kept for 30 days. Metadata only — no prompts, replies, or keys; the app is inferred from the client protocol. Speed = output tokens ÷ time after the first byte.",
+    "description": "Request records are kept for 30 days and don't include prompts, replies, or keys. Speed = output tokens ÷ time after the first token.",
     "columns": {
       "tenant": "Tenant",
       "project": "Project",
@@ -109,7 +109,7 @@
       "cacheRead": "Cache hits",
       "cost": "Cost (USD)",
       "speed": "Speed",
-      "firstByte": "First byte",
+      "firstByte": "First token",
       "latency": "Duration",
       "status": "Status"
     },
@@ -155,9 +155,9 @@
       "none": "None",
       "denied": "Denied",
       "bad_request": "Bad request",
-      "upstream_http": "Upstream error",
-      "upstream_unreachable": "Upstream unreachable",
-      "upstream_stream": "Stream interrupted",
+      "upstream_http": "Provider error",
+      "upstream_unreachable": "Provider unreachable",
+      "upstream_stream": "Response interrupted",
       "client_aborted": "Client aborted",
       "internal": "Internal error",
       "plugin_disabled": "Plugin disabled",
@@ -168,38 +168,38 @@
     "failoverTokens": "Failover used {tokens} tokens",
     "failoverCost": "Plus {amount} on failover",
     "diagnostics": {
-      "trigger": "Inspect",
-      "title": "Request failover & routing diagnostics",
-      "description": "Per-attempt upstream timeline, matched policy IDs and content-routing source (metadata only; no prompts or credentials).",
-      "empty": "No model-gateway attempts recorded for this request (legacy direct path or beyond 30-day retention).",
+      "trigger": "Details",
+      "title": "Request details",
+      "description": "See each attempt, the matched policies, and how this request was routed.",
+      "empty": "No attempts were recorded. The request may not have used the model gateway, or its record is older than 30 days.",
       "attemptLabel": "Attempt #{no}",
       "continuationTag": "Continuation",
-      "contentRouteRule": "Content rule",
-      "contentRouteDecision": "Decision model",
+      "contentRouteRule": "Chosen by content rule",
+      "contentRouteDecision": "Chosen by decision model",
       "contentRouteRuleId": "Rule {id}",
       "contentRouteConfidence": {
         "exact_rule": "Exact rule",
         "high": "Confidence: high",
         "medium": "Confidence: medium",
         "low": "Confidence: low",
-        "fallback": "Decision fallback"
+        "fallback": "Default route used"
       },
       "sessionHash": "Session {hash}",
       "contextSegments": "Context: system {system}, tools {tools}, messages {messages}",
       "matchedPolicies": "Matched policies",
-      "traceId": "Upstream trace ID",
-      "traceCopied": "Copied upstream trace ID",
+      "traceId": "Provider trace ID",
+      "traceCopied": "Provider trace ID copied",
       "copyTrace": "Copy",
-      "openRouteGroup": "Route group health",
-      "firstByte": "TTFT {ms}",
-      "latency": "Latency {ms}",
+      "openRouteGroup": "View route group status",
+      "firstByte": "First token {ms}",
+      "latency": "Duration {ms}",
       "httpCode": "HTTP {code}",
-      "wroteBody": "Wrote response",
+      "wroteBody": "Content returned",
       "streamTag": "Stream",
       "stopReason": "Stop: {reason}",
-      "bytes": "In {in} / Out {out}",
-      "virtualKey": "Virtual key {id}",
-      "virtualKeyTableOnlyNote": "Virtual key filtering applies only to the request list below; the summary cards and trend chart above reflect all of your requests in this date range.",
+      "bytes": "Sent {in} / received {out}",
+      "virtualKey": "Model API key {id}",
+      "virtualKeyTableOnlyNote": "Only the request list below is filtered by this model API key. The summary and trends above still include all your requests.",
       "requestId": "Request ID {id}",
       "tokensLine": "In {in}, Out {out}",
       "cacheRead": "Cache read {tokens}",
@@ -207,37 +207,37 @@
       "reasoning": "Reasoning {tokens}",
       "webSearch": "Web search {count}",
       "cost": "Cost {amount}",
-      "payloadHeading": "Retained Payload & PII Audit",
-      "loadPayload": "Load retained payload (audited)",
-      "payloadEmpty": "No retained payload or PII audit record exists for this request (payload capture was off or the record expired).",
-      "requestPreview": "Request preview (scrubbed)",
-      "responsePreview": "Response preview (scrubbed)",
+      "payloadHeading": "Stored request content",
+      "loadPayload": "View request content (recorded in the audit log)",
+      "payloadEmpty": "No content is stored for this request. Storage was off at the time, or the content expired.",
+      "requestPreview": "Request preview (credentials removed)",
+      "responsePreview": "Response preview (credentials removed)",
       "truncated": "Truncated",
-      "upstreamErrorDetail": "Scrubbed upstream error detail",
-      "piiAuditHeading": "PII masking audit entries (SECRET excluded)",
+      "upstreamErrorDetail": "Provider error details (masked)",
+      "piiAuditHeading": "PII masking records (secrets excluded)",
       "piiCategory": "Category",
       "piiPlaceholder": "Placeholder",
-      "piiMasked": "Masked original",
+      "piiMasked": "Original text, masked",
       "piiCount": "Hits"
     },
     "empty": {
       "title": "No requests yet",
-      "description": "No requests match the current filters; raw request records are kept for 30 days."
+      "description": "No requests match the current filters. Records are kept for 30 days."
     }
   },
   "backendCosts": {
     "timezone": "Reporting time zone: UTC. Dates are inclusive; retained for the last 30 days.",
-    "description": "Actual costs reported by external backends and synced ({from} to {to}, UTC; kept for 30 days). Only tenant admins can see them and they are never split across members; the catalog estimate of each matching request is shown as reversed here, while the ledger and other reports keep the estimate.",
+    "description": "Actual costs reported by external backends ({from} to {to}, UTC, kept 30 days). Only tenant admins can see them. They aren't split across members and don't change the estimates in other reports.",
     "rangeClamped": "Backend costs are retained for the last {days} days (UTC). Showing {from} to {to}.",
-    "rangeOutOfRetention": "The selected date range is outside the {days}-day UTC retention window ({oldest} to {today}). Choose a range within this window to view backend costs.",
-    "off": "\"Record external backend actual costs\" is off in Model gateway settings, so no new backend costs are synced.",
+    "rangeOutOfRetention": "The selected dates are past the retention period. Choose dates within the last {days} days (UTC, {oldest} to {today}).",
+    "off": "\"Record external backend actual costs\" is off, so no new costs are synced. Enable it in Model gateway settings.",
     "totals": "Totals by connection",
-    "totalsDescription": "Each unit is totalled separately (quota points and dollars are never added). \"Reversed estimate\" is these requests' original catalog estimate.",
+    "totalsDescription": "Each unit is totaled separately. \"Replaced estimate\" is the original estimated cost of these requests.",
     "emptyTotals": "No backend costs were recorded in this period.",
     "empty": "No backend costs",
-    "emptyDescription": "Sync backend costs from an external connection's Reconciliation tab to list the matching requests here.",
+    "emptyDescription": "Sync costs from an external connection's Reconciliation tab to see the matching requests here.",
     "allProviders": "All connections",
-    "reversed": "Reversed",
+    "reversed": "Replaced",
     "quotaPoints": "{amount} pts",
     "units": {
       "usd": "US dollars",
@@ -252,7 +252,7 @@
       "actual": "Actual charge",
       "standard": "Standard cost",
       "actualUSD": "Actual charge (USD)",
-      "estimate": "Reversed estimate"
+      "estimate": "Replaced estimate"
     }
   }
 }

@@ -239,8 +239,8 @@ describe("PlatformOverviewPage", () => {
     expect(await screen.findByText(/成功率 80%/)).toBeVisible();
 
     expect(await screen.findByText("Acme")).toBeVisible();
-    expect(await screen.findByText("控制面数据库")).toBeVisible();
-    expect(await screen.findByText("生命周期任务队列")).toBeVisible();
+    expect(await screen.findByText("平台数据库")).toBeVisible();
+    expect(await screen.findByText("实例任务队列")).toBeVisible();
     expect(await screen.findByText("NewCo")).toBeVisible();
     expect(await screen.findByText("Claude Code")).toBeVisible();
 

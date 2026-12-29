@@ -142,7 +142,7 @@ it("reads only when asked and shows the counts and differences", async () => {
     query: { from: "2026-10-25", to: "2026-10-25" },
     signal: expect.any(AbortSignal),
   });
-  expect(screen.getByText(/未比较费用：后端金额单位是额度点数/)).toBeInTheDocument();
+  expect(screen.getByText(/未比较费用：后端金额单位是 额度点数/)).toBeInTheDocument();
   expect(screen.getByText(/后端版本 v1\.0\.0-rc\.44/)).toBeInTheDocument();
 
   const table = screen.getByRole("table", { name: "差异" });
@@ -244,7 +244,7 @@ it("explains why no report can be generated and does not call the backend", asyn
   renderCard();
   expect(screen.getByTestId("reconciliation-loading")).toBeInTheDocument();
   expect(await screen.findByTestId("reconciliation-unavailable")).toHaveTextContent(
-    "连接不具备需要的管理级别",
+    "连接未达到需要的管理级别",
   );
   expect(screen.queryByRole("button", { name: "生成报告" })).not.toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();

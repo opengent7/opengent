@@ -125,3 +125,20 @@ it("hides the instance link and marks the instance as purged when instance_purge
   expect(screen.queryByRole("link", { name: "返回实例详情" })).toBeNull();
   expect(screen.queryByRole("link", { name: "purged-box" })).toBeNull();
 });
+
+it("explains a failed operation and keeps the code and backend message as detail", async () => {
+  vi.spyOn(api.instances, "getOperation").mockResolvedValue({
+    ...waiting,
+    status: "failed",
+    cancellable: false,
+    waiting_reason: undefined,
+    waiting_message: undefined,
+    waiting_since: undefined,
+    error_code: "NO_CAPACITY",
+    error_message: "no available node has enough free capacity",
+  });
+  setup();
+  expect(await screen.findByText("没有机器放得下这个实例")).toBeVisible();
+  expect(screen.getByText(/^请添加节点/)).toBeVisible();
+  expect(screen.getByText("NO_CAPACITY: no available node has enough free capacity")).toBeVisible();
+});

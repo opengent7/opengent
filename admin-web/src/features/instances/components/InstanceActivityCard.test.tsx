@@ -102,7 +102,10 @@ it("lists operations with their initiator and loads more pages", async () => {
   expect(screen.getByText("系统")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "加载更多" }));
   expect(await screen.findByText("Alice")).toBeVisible();
-  expect(screen.getByText("NO_CAPACITY: no node has room")).toBeVisible();
+  const failed = screen.getByText("没有机器放得下这个实例");
+  expect(failed).toBeVisible();
+  expect(failed).toHaveAttribute("title", expect.stringContaining("请添加节点"));
+  expect(failed).toHaveAttribute("title", expect.stringContaining("NO_CAPACITY: no node has room"));
   expect(screen.queryByRole("button", { name: "加载更多" })).toBeNull();
   expect(list).toHaveBeenLastCalledWith(
     expect.objectContaining({
@@ -140,9 +143,11 @@ it("shows state changes and warnings on the events tab", async () => {
   setup();
   expect(await screen.findByText("还没有操作记录")).toBeVisible();
   await user.click(screen.getByRole("tab", { name: "事件" }));
-  expect(await screen.findByText("acp_install_failed")).toBeVisible();
+  expect(await screen.findByText("ACP Agent 安装失败")).toBeVisible();
+  expect(screen.getByTitle(/acp_install_failed: integrity mismatch/)).toBeVisible();
   expect(screen.getByText("integrity mismatch")).toBeVisible();
-  expect(screen.getByText("NODE_TIMEOUT")).toBeVisible();
+  expect(screen.getByText("等待节点响应超时")).toBeVisible();
+  expect(screen.getByTitle(/NODE_TIMEOUT/)).toBeVisible();
   expect(events).toHaveBeenCalledWith(
     expect.objectContaining({
       path: { instance: "ins_1" },

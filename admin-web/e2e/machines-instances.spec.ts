@@ -93,7 +93,7 @@ test.describe("machines", () => {
     await expect(page.getByRole("button", { name: "生成安装命令" })).toHaveCount(0);
     await expect(page.getByText("校验通过（v1.31.2）")).toBeVisible();
     await expect(page.getByText("自定义镜像的实例无法在该集群启动")).toBeVisible();
-    await expect(page.getByText(/重新获取 RBAC 清单并在集群中执行/)).toBeVisible();
+    await expect(page.getByText(/重新获取 RBAC 清单，在集群中执行/)).toBeVisible();
 
     await page.getByRole("button", { name: "更换凭据" }).click();
     await page.getByLabel("API Server 地址").fill("https://203.0.113.10:6443");
@@ -170,7 +170,7 @@ test.describe("machines", () => {
     await dialog.getByLabel("API Key").fill("good-key");
     await dialog.getByRole("button", { name: "仅测试" }).click();
     await expect(dialog.getByText("平台 API 检查通过")).toBeVisible();
-    await expect(dialog.getByText("沙箱流量地址将在首次启动实例时验证。")).toBeVisible();
+    await expect(dialog.getByText("沙箱流量地址会在首次启动实例时验证。")).toBeVisible();
     await dialog.getByRole("button", { name: "测试并保存" }).click();
 
     await expect(page).toHaveURL(/targets\/tgt_embed/);
@@ -232,7 +232,7 @@ test.describe("machines", () => {
         .getByText("CubeSandbox", { exact: true }),
     ).toBeVisible();
     await expect(page.getByText("http://10.0.0.12:80").first()).toBeVisible();
-    await expect(page.getByText(/registryUsername \/ registryPassword/)).toBeVisible();
+    await expect(page.getByText(/CubeSandbox 须能访问平台镜像仓库/)).toBeVisible();
     await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toBeChecked();
     await expect(page.getByRole("button", { name: "平台原生" })).toHaveCount(0);
     await expect(page.getByText("经平台", { exact: true })).toBeVisible();
@@ -251,7 +251,7 @@ test.describe("machines", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();
     await dialog.getByRole("button", { name: "Perplexity SPACE", exact: true }).click();
-    await expect(dialog.getByText(/Perplexity SPACE 不支持私有仓库自定义镜像/)).toBeVisible();
+    await expect(dialog.getByText(/自定义镜像不能使用需要认证的私有仓库/)).toBeVisible();
     await expect(dialog.getByLabel("沙箱流量地址")).toHaveAttribute(
       "placeholder",
       "http://10.0.0.5:8090",
@@ -280,8 +280,8 @@ test.describe("machines", () => {
     ).toBeVisible();
     await expect(page.getByText("http://10.0.0.15:8090")).toBeVisible();
     await expect(page.getByText("不支持", { exact: true })).toBeVisible();
-    await expect(page.getByText(/Perplexity SPACE 不支持私有仓库认证/)).toBeVisible();
-    await expect(page.getByText("目标设置", { exact: true })).toHaveCount(0);
+    await expect(page.getByText(/Perplexity SPACE 只支持公开的 Docker Hub 镜像/)).toBeVisible();
+    await expect(page.getByText("机器设置", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "平台原生" })).toHaveCount(0);
     await expect(page.getByText("经平台", { exact: true })).toBeVisible();
@@ -307,7 +307,7 @@ test.describe("machines", () => {
       "true",
     );
     await page.getByRole("button", { name: "平台原生" }).click();
-    const losses = page.getByRole("list", { name: "翻译损失" });
+    const losses = page.getByRole("list", { name: "规则差异" });
     await expect(
       losses.getByText("部分端口不可达：平台只在 80 与 443 端口上按域名匹配"),
     ).toBeVisible();
@@ -316,7 +316,7 @@ test.describe("machines", () => {
     await expect(page.getByText("放行 3 个域名，另放行 2 个平台地址。")).toBeVisible();
     const save = page.getByRole("button", { name: "保存" });
     await expect(save).toBeDisabled();
-    await page.getByRole("checkbox", { name: /我接受下方的翻译损失/ }).click();
+    await page.getByRole("checkbox", { name: /我接受下方的规则差异/ }).click();
     await save.click();
     await expect(page.getByText("出站方式已保存")).toBeVisible();
     expect(state.writes.find((w) => w.key === "PATCH /targets/tgt_native")?.body).toEqual({
@@ -384,10 +384,10 @@ test.describe("machines", () => {
       page.getByRole("row", { name: /protected-host/ }).getByText("健康", { exact: true }),
     ).toBeVisible();
     await expect(page.getByRole("row", { name: /legacy-host/ })).toContainText(
-      "尚未上报，暂停调度。请检查或升级 Node Agent。",
+      "节点尚未上报防护状态，已暂停调度。请检查或升级 Node Agent。",
     );
     await expect(page.getByRole("row", { name: /failed-host/ })).toContainText(
-      "防护故障，暂停调度。请检查节点日志并恢复防火墙。",
+      "出站防护故障，已暂停调度。请检查节点日志并恢复防火墙。",
     );
   });
 });
@@ -510,7 +510,9 @@ test.describe("instances", () => {
     await expect(page.getByRole("list", { name: "实例回执中的 MCP 限制" })).toContainText(
       /docs.*claudeAgent.*tool_filter_unsupported/,
     );
-    await expect(page.getByText("策略已加载，MCP 受限", { exact: true }).first()).toBeVisible();
+    await expect(
+      page.getByText("策略已生效，部分 MCP 服务不可用", { exact: true }).first(),
+    ).toBeVisible();
     await expect(page.getByText("已同步", { exact: true })).toHaveCount(0);
     state.instances[index] = {
       ...instance,
@@ -519,7 +521,7 @@ test.describe("instances", () => {
     await page.reload();
     await expect(page.getByTestId("t3-policy-application-state")).toHaveText("应用失败");
     await expect(page.getByText("策略应用失败", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("策略已加载，MCP 受限", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("策略已生效，部分 MCP 服务不可用", { exact: true })).toHaveCount(0);
   });
 
   test("instance detail shows the sandbox session limit and the planned restart", async ({
@@ -530,7 +532,7 @@ test.describe("instances", () => {
     const card = page.locator("[data-slot=card]").filter({ hasText: "规格与位置" });
     await expect(card.getByText("会话上限", { exact: true })).toBeVisible();
     await expect(card.getByText("计划内重启", { exact: true })).toBeVisible();
-    await expect(card.getByText(/实例空闲时自动重启/)).toBeVisible();
+    await expect(card.getByText(/实例会在空闲时重启/)).toBeVisible();
     await page.goto("./t/acme/instances/ins_bob-old");
     await expect(page.getByText("规格与位置")).toBeVisible();
     await expect(page.getByText("会话上限", { exact: true })).toHaveCount(0);
@@ -557,7 +559,7 @@ test.describe("instances", () => {
     await card.getByRole("button", { name: "快照 snp_1 的操作" }).click();
     await page.getByRole("menuitem", { name: "从此快照重建" }).click();
     const dialog = page.getByRole("alertdialog");
-    await expect(dialog).toContainText("恢复到所选快照的数据");
+    await expect(dialog).toContainText("重建并恢复所选快照");
     await dialog.getByRole("button", { name: "重建" }).click();
     await expect
       .poll(() => state.writes.find((w) => w.key === "POST /instances/ins_bob-old:rebuild")?.body)

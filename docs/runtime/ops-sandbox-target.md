@@ -17,7 +17,7 @@
 默认值都是确认时的行为，升级后不变；修改都写审计。语义与存储见 `arch-provider.md`"目标设置与平台提供的驱动"。
 
 - **平台提供的驱动**（超级管理员，系统设置"沙箱平台驱动"，`PUT /platform/sandbox-driver-settings`）：默认提供全部 **6 个** 已注册驱动。其中 `opensandbox`、`e2b` 与 `daytona` 已在真实平台验收（见文末「真实账号验收记录」），`vercel`、`cubesandbox` 与 `space` 当前仅在替身或拆分前兼容层验证；需要等待真实平台验收的部署可先在平台设置中隐藏对应驱动（`hidden_drivers`）：租户不能再用它们接入新机器（`driver_not_offered`），已接入的目标与实例照常工作，机器详情提示"平台已不再提供这个驱动"。
-- **严格账号校验**（租户管理员，机器详情"目标设置"，`settings.strict_account_checks`，默认关闭）：Daytona 读不到组织网络分级（`daytona_network_tier_unknown`）、API Key 缺少 `write:registries`（`daytona_registry_permission`），Vercel 读不到 team 套餐（`vercel_plan_unknown`）默认只提示、目标可用；开启后按校验失败处理，目标 `not_ready`，`check.error` 以该代码开头。开关立即按最近一次校验结果生效，无需重新校验；条件确认后（例如 Daytona 控制台确认 Tier 3、补上权限）重新校验即可恢复。
+- **严格账号校验**（租户管理员，机器详情"机器设置"，`settings.strict_account_checks`，默认关闭）：Daytona 读不到组织网络分级（`daytona_network_tier_unknown`）、API Key 缺少 `write:registries`（`daytona_registry_permission`），Vercel 读不到 team 套餐（`vercel_plan_unknown`）默认只提示、目标可用；开启后按校验失败处理，目标 `not_ready`，`check.error` 以该代码开头。开关立即按最近一次校验结果生效，无需重新校验；条件确认后（例如 Daytona 控制台确认 Tier 3、补上权限）重新校验即可恢复。
 - **自定义镜像**（`settings.custom_images`，默认开启）：某个平台的私有仓库拉取尚未验证时可以按目标关闭，使用自定义镜像的实例不调度到这里，标准镜像不受影响。
 - **Vercel 快照保留**（`settings.snapshot_retention` 1–10，默认 1；`settings.snapshot_expiration_days` 0–365，默认 0 永不过期）：多保留几份快照会增加 Vercel 存储费用；设置过期天数后长期休眠的实例在快照过期后无法唤醒，只能从 OpenGent 快照重建，应同时开启定时快照。修改在实例下一次启动或唤醒时生效。
 - **Vercel 资源配比**（`settings.resource_shape`，默认 `round_up`）：见下文"平台侧的行为"的取整规则；改为 `reject` 时不符合配比的规格不调度到该目标（`NO_CAPACITY`，消息写明会取整成的资源），已有实例照常启动。

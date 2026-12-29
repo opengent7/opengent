@@ -83,9 +83,9 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
       .toEqual({ reason: "regression in t3 server" });
 
     await expect(page.getByText("回滚中").first()).toBeVisible();
-    await expect(page.getByText("跳过（V2 迁移不兼容）：1")).toBeVisible();
+    await expect(page.getByText("跳过（无法回到原版本）：1")).toBeVisible();
     await expect(page.getByText("跳过（尚未应用）：2")).toBeVisible();
-    await expect(page.getByText("等待在途操作：1")).toBeVisible();
+    await expect(page.getByText("等待进行中的操作：1")).toBeVisible();
   });
 
   test("shows runtime metadata, desktop policy mismatch warning, and structured manifest hints", async ({

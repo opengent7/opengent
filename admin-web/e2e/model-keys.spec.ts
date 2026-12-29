@@ -26,7 +26,7 @@ test("a member creates, rotates and revokes a model API key shown only once", as
   await create.getByRole("button", { name: "Create", exact: true }).click();
   await expect(create.getByText("Enter a whole number of days between 1 and 60.")).toBeVisible();
   await create.getByLabel("Lifetime (days)").fill("7");
-  await create.getByLabel("Scope & models").fill("claude-*, gpt-5");
+  await create.getByLabel("Allowed models").fill("claude-*, gpt-5");
   await create.getByRole("button", { name: "Create", exact: true }).click();
 
   const once = page.getByRole("dialog", { name: "Save your model API key" });

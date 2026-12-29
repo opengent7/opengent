@@ -138,9 +138,9 @@ test.describe("model gateway native subscriptions", () => {
 
     await page.getByRole("button", { name: "登录订阅账户" }).click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog.getByRole("button", { name: "发起登录" })).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "开始登录" })).toBeDisabled();
     await dialog.getByRole("checkbox").click();
-    await dialog.getByRole("button", { name: "发起登录" }).click();
+    await dialog.getByRole("button", { name: "开始登录" }).click();
 
     await expect(dialog.getByTestId("pkce-callback-waiting")).toBeVisible();
     await dialog

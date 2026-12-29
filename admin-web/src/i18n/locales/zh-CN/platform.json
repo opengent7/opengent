@@ -33,14 +33,14 @@
     "agentsHint": "平台目录中的 Agent",
     "alertsCount": "待处理",
     "alerts": "平台告警",
-    "alertsDescription": "跨租户治理、基础设施与版本风险事项",
+    "alertsDescription": "需要处理的租户、基础设施与版本问题",
     "allGood": "一切正常",
     "needsAttention": "需要处理",
     "suspended": "租户 {name} 已暂停",
     "moreSuspended": "另有 {count} 个租户已暂停，可在租户列表中查看",
     "pendingSignups": "{count} 条新租户注册申请待审批",
-    "degradedComponents": "平台底层组件存在降级，请检查组件状态",
-    "abnormalTargets": "全平台有 {count} 台执行目标未就绪",
+    "degradedComponents": "部分平台组件运行异常，请检查组件状态",
+    "abnormalTargets": "全平台有 {count} 台机器未就绪",
     "failedInstances": "全平台有 {count} 个实例处于失败或不可用状态",
     "failedImageBuilds": "近 24 小时有 {count} 次自定义镜像构建失败或未通过检查",
     "trend": {
@@ -61,10 +61,10 @@
       "runtimeDescription": "登记并发布一个 Runtime 镜像并设为默认，成员才能创建实例。",
       "runtimeAction": "前往 Runtime 版本",
       "envDomainTitle": "配置公网实例环境域名",
-      "envDomainDescription": "当前控制台已对外开放，但实例环境域名仍为本机地址（localhost），外部客户端将无法连接实例。需在服务端更新 OPENGENT_ENV_DOMAIN。",
+      "envDomainDescription": "控制台已对外开放，但实例环境域名仍是 localhost，外部客户端无法连接实例。请在服务端修改 OPENGENT_ENV_DOMAIN。",
       "envDomainAction": "查看域名配置",
-      "verificationTitle": "配置 Runtime 自动验证目标",
-      "verificationDescription": "绑定用于验证新 Runtime 版本的租户、活跃项目与所有者后，才可自动执行 selfcheck 与 Gate B 校验。",
+      "verificationTitle": "配置 Runtime 自动验证",
+      "verificationDescription": "选择用于验证的租户、活跃项目与所有者，新 Runtime 版本才能自动执行自检与端到端验证。",
       "verificationAction": "配置验证策略"
     },
     "stateBreakdown": {
@@ -85,15 +85,15 @@
       "viewAll": "管理租户"
     },
     "systemStatus": {
-      "title": "平台底层组件状态",
-      "description": "控制面、网关、存储、构建与平台资源池明细。",
+      "title": "平台组件状态",
+      "description": "平台服务、隧道、存储、构建与资源池的状态。",
       "readyCount": "{ready} / {total} 就绪",
       "items": {
         "platform": "平台服务",
-        "database": "控制面数据库",
-        "queue": "生命周期任务队列",
-        "tunnel": "隧道接入网关",
-        "targets": "执行目标",
+        "database": "平台数据库",
+        "queue": "实例任务队列",
+        "tunnel": "平台网关隧道",
+        "targets": "机器",
         "model_gateway": "模型网关",
         "egress": "出站网络防护",
         "object_store": "对象存储",
@@ -197,9 +197,9 @@
     "saved": "套餐已保存",
     "selfService": "允许租户自助切换",
     "allowSaasSandbox": "允许接入 SaaS 托管沙箱平台",
-    "allowSaasSandboxHelp": "开启后，本套餐租户的管理员可接入 E2B 云、Daytona、Vercel 等第三方 SaaS 托管沙箱（关闭时仅允许自托管沙箱）。",
+    "allowSaasSandboxHelp": "开启后，使用本套餐的租户可以接入 E2B 云、Daytona、Vercel 等第三方托管沙箱。关闭时只能使用自托管沙箱。",
     "allowRelay": "允许公网中继",
-    "allowRelayHelp": "中继设置为“按套餐”时，本套餐租户的管理员可以为沙箱目标选择公网中继。"
+    "allowRelayHelp": "开启后，使用本套餐的租户可以为沙箱机器选择公网中继。仅在中继设置为“按套餐”时生效。"
   },
   "agents": {
     "executable": "可执行文件 {executable}",
@@ -210,10 +210,10 @@
     "preinstalledBadge": "镜像预装",
     "manifestBadge": "官方二进制清单",
     "preinstalledFromDefault": "当前默认 Runtime（{runtime}）预装版本：{version}",
-    "preinstalledUnknownFromDefault": "随默认 Runtime（{runtime}）镜像分发（该镜像未记录预装 CLI 清单）",
-    "preinstalledNoDefault": "随 Runtime 镜像统一预装与升级（请先在 Runtime 版本页设置默认版本）",
-    "legacyVersionsToggle": "高级：旧版制品覆盖版本（仅制品模式使用）",
-    "legacyVersionsHelp": "默认模式下实例直接使用 Runtime 镜像预装的 CLI，无需在此手工登记内置 Agent 版本。",
+    "preinstalledUnknownFromDefault": "随默认 Runtime（{runtime}）镜像提供，镜像未记录 CLI 版本",
+    "preinstalledNoDefault": "随 Runtime 镜像安装与升级，请先在 Runtime 版本页设置默认版本",
+    "legacyVersionsToggle": "高级：旧版安装包的版本（仅用于旧版安装包挂载）",
+    "legacyVersionsHelp": "默认使用 Runtime 镜像预装的 CLI，不需要在这里登记版本。",
     "addVersion": "添加版本",
     "emptyAction": "添加首个版本",
     "addVersionTitle": "为 {name} 添加版本",
@@ -221,11 +221,11 @@
     "added": "版本 {version} 已添加",
     "addedAndPublished": "版本 {version} 已添加并发布到稳定通道",
     "publishStableNow": "添加后立即验证并发布到稳定通道",
-    "publishStableNowHelp": "自动完成「标记为已验证」与「发布到稳定通道」，无需重复点击行菜单。",
+    "publishStableNowHelp": "自动把该版本标记为已验证，并发布到稳定通道。",
     "retryPublish": "重试发布",
     "retryVerifyPublish": "重试验证并发布",
-    "retryPublishNotice": "版本 {version} 已创建并验证，上方字段已锁定；继续提交将只重试发布到稳定通道。",
-    "retryVerifyPublishNotice": "版本 {version} 已创建，上方字段已锁定；继续提交将只重试验证与发布步骤。",
+    "retryPublishNotice": "版本 {version} 已创建并验证，不能再修改；再次提交只会重试发布到稳定通道。",
+    "retryVerifyPublishNotice": "版本 {version} 已创建，不能再修改；再次提交只会重试验证与发布。",
     "runtimeHelp": "该版本要求的最低 Runtime 版本",
     "verify": "标记为已验证",
     "publishStable": "发布到稳定通道",
@@ -235,97 +235,97 @@
     "nonSemverBadge": "非 SemVer",
     "upstreamPublished": "上游发布",
     "cliSource": {
-      "title": "内置 Agent CLI 交付模式",
-      "description": "控制内置 Agent（Claude Code、Codex、OpenCode、Pi、Antigravity）的版本表是否对实例生效。",
-      "mode": "交付模式",
+      "title": "内置 Agent CLI 的来源",
+      "description": "设置实例使用哪个版本的内置 Agent CLI（Claude Code、Codex、OpenCode、Pi、Antigravity）。",
+      "mode": "来源",
       "modes": {
         "image": "Runtime 镜像预装（默认）",
-        "managed": "按版本范围托管交付（通道 C，全目标通用）",
-        "package": "旧版制品挂载（已废弃，仅 Docker / SSH）"
+        "managed": "启动时按版本范围安装",
+        "package": "旧版安装包挂载（已废弃，仅 Docker / SSH）"
       },
       "help": {
-        "image": "默认使用 Runtime 镜像预装的 CLI。可用的紧急覆盖优先，已拉黑的版本在镜像中也会被禁用。",
-        "managed": "实例启动时按平台/租户 semver 范围解析最大可用版本，经通道 C 校验 sha512 安装到持久卷（命中镜像版本时免安装），支持 Docker / SSH / K8s 与全部沙箱。",
-        "package": "旧版对象存储制品模式（已废弃）。建议切换为“Runtime 镜像预装”或“按版本范围托管交付”。"
+        "image": "实例使用 Runtime 镜像预装的 CLI。紧急覆盖优先，已拉黑的版本不能使用。",
+        "managed": "实例启动时安装平台与租户范围内的最高版本，与镜像预装版本相同时不安装。适用于所有机器与沙箱。",
+        "package": "已废弃。请改用“Runtime 镜像预装”或“启动时按版本范围安装”。"
       },
-      "saved": "Agent CLI 交付模式已保存，实例下次启动时生效",
+      "saved": "Agent CLI 来源已保存，实例下次启动时生效",
       "ineffective": {
-        "object_storage_not_configured": "当前配置未生效：平台尚未配置对象存储，实例将回退使用 Runtime 镜像预装的 CLI。",
-        "generic": "当前配置未生效（原因：{reason}），实例将回退使用 Runtime 镜像预装的 CLI。"
+        "object_storage_not_configured": "设置未生效：平台没有配置对象存储，实例仍使用 Runtime 镜像预装的 CLI。",
+        "generic": "设置未生效（{reason}），实例仍使用 Runtime 镜像预装的 CLI。"
       }
     },
     "rename": {
       "action": "修改显示名称",
       "title": "修改 Agent 显示名称",
-      "description": "修改 {key} 在平台与租户界面中展示的显示名称，不影响 Agent key 或运行时调用。",
+      "description": "修改 {key} 在平台与租户界面中显示的名称，不影响使用。",
       "label": "显示名称",
       "invalid": "请输入 1–100 个字符。",
       "saved": "已将显示名称更新为 {name}"
     },
     "policy": {
-      "title": "版本范围与上游自动同步",
-      "description": "配置平台级 semver 约束（同时限定自动同步范围）与按 Agent 的上游自动发现/自动发布策略。",
+      "title": "版本范围与自动同步",
+      "description": "设置允许的 CLI 版本范围，以及是否自动登记和发布上游新版本。",
       "range": "平台版本范围（SemVer）",
       "rangePlaceholder": ">=2.1.300 <3.0.0",
-      "rangeHelp": "支持 >=、<、!=、^、~、||。留空表示不限；提高下限可令低于下限的老实例在下次启动时强制升级。",
+      "rangeHelp": "支持 >=、<、!=、^、~、||，留空表示不限。提高下限后，低于下限的实例会在下次启动时升级。",
       "autoDiscover": "自动发现上游新版本",
-      "autoDiscoverHelp": "每 6 小时从配置的 npm 源检查并登记范围内的新版本（同时记录 linux-x64 / linux-arm64 平台依赖 sha512 摘要）。",
-      "autoDiscoverManifestHelp": "每 6 小时从官方二进制发布清单检查并登记范围内的新版本（自动校验 linux-x64 / linux-arm64 下载地址与 sha512 摘要）。",
-      "autoDiscoverUnsupported": "该 Agent 未配置上游自动发现来源，请手工登记版本。",
+      "autoDiscoverHelp": "每 6 小时检查一次 npm 源，自动登记范围内的新版本。",
+      "autoDiscoverManifestHelp": "每 6 小时检查一次官方发布清单，自动登记范围内的新版本。",
+      "autoDiscoverUnsupported": "该 Agent 不支持自动发现新版本，请手工登记。",
       "autoPublish": "自动发布通道",
       "autoPublishModes": {
         "off": "关闭（人工发布）",
         "beta": "自动发布到 Beta 通道",
         "stable": "自动发布到稳定通道"
       },
-      "autoPublishHelp": "满足冷却期后自动验证并发布新版本；已下线或已拉黑的版本不会重复发布。",
+      "autoPublishHelp": "冷却时长过后，自动验证并发布新版本。已下线或已拉黑的版本不会发布。",
       "cooldownHours": "冷却时长（小时）",
-      "cooldownHoursHelp": "上游发布超过该时长后才允许自动发布（默认 48 小时，范围 0–720）。",
+      "cooldownHoursHelp": "上游发布多久后才自动发布（默认 48 小时，范围 0–720）。",
       "cooldownHoursInvalid": "请输入 0 到 720 之间的整数。",
-      "invalidFields": "无法读取{fields}，当前显示默认值。请核对后保存以修复策略。",
+      "invalidFields": "无法读取{fields}，已显示默认值。请核对后保存。",
       "confirmUnrestricted": "确认不限制平台版本范围",
       "save": "保存策略",
       "saved": "{name} 的版本策略已保存",
       "syncNow": "立即同步上游",
       "synced": "同步完成：新发现 {discovered} 个，自动发布 {published} 个",
-      "syncNone": "已是最新：未发现范围内的新版本",
-      "syncUnsupported": "该 Agent 未配置上游同步来源"
+      "syncNone": "没有范围内的新版本",
+      "syncUnsupported": "该 Agent 不支持同步上游版本"
     },
     "preview": {
-      "title": "版本解析预览",
-      "description": "基于当前默认 Runtime 与已发布版本，实时预览默认通道与各活跃租户将解析到的版本。",
+      "title": "实际版本预览",
+      "description": "按当前默认 Runtime 与已发布版本，显示各通道与活跃租户实际使用的版本。",
       "defaultStable": "默认（stable）",
       "defaultBeta": "默认（beta）",
-      "overrideActive": "当前存在紧急 CLI 覆盖（{version}），优先级高于目录版本解析。",
-      "tenantsTitle": "活跃租户解析结果",
+      "overrideActive": "紧急 CLI 覆盖（{version}）已生效，优先于下方版本。",
+      "tenantsTitle": "各活跃租户的版本",
       "noTenants": "暂无活跃租户。",
       "tenant": "租户",
       "channel": "通道",
       "range": "租户范围",
       "upgradePolicy": "升级策略",
-      "resolved": "解析版本",
+      "resolved": "实际版本",
       "sources": {
-        "version": "托管版本",
+        "version": "按范围安装",
         "image": "镜像预装",
         "override": "紧急覆盖",
-        "fallback_image": "无匹配（回退镜像）",
+        "fallback_image": "无匹配，用镜像预装",
         "none": "无可用版本"
       },
       "warnings": {
-        "no_compatible_version": "范围交集为空，无满足约束的版本",
-        "override_platform_pending": "紧急覆盖仅支持部分架构。此处显示常规版本，实际版本取决于目标架构。"
+        "no_compatible_version": "没有同时满足所有版本限制的版本",
+        "override_platform_pending": "紧急覆盖只支持部分架构，其他架构使用此处显示的版本。"
       }
     },
     "overrides": {
       "title": "紧急 CLI 覆盖（最高优先级）",
-      "description": "仅用于 CVE 或紧急热修，优先级高于上方版本范围解析；拉黑或删除后自动回退。"
+      "description": "用于紧急修复，优先于上方的版本范围。拉黑或删除后恢复按版本范围选择。"
     },
     "validation": {
-      "semver": "版本号必须为合法 SemVer（例如 2.1.340 或 2.2.0-beta.1）"
+      "semver": "请输入 SemVer 版本号，例如 2.1.340 或 2.2.0-beta.1"
     },
     "block": "拉黑",
     "blockTitle": "拉黑版本 {version}",
-    "blockDescription": "拉黑后该版本不可恢复且立即禁止使用，所有实例强制切换。请填写原因，它会显示给租户管理员",
+    "blockDescription": "拉黑后不能恢复，所有实例立即禁止使用该版本并切换到其他版本。请填写原因，它会显示给租户管理员",
     "done": {
       "verify": "已标记为已验证",
       "stable": "已发布到稳定通道",
@@ -335,20 +335,20 @@
     },
     "confirm": {
       "stableTitle": "将 {name} {version} 发布到稳定通道？",
-      "stableDescription": "符合版本范围且订阅稳定通道的新实例将优先取最大版本号。",
+      "stableDescription": "使用稳定通道的新实例会选择版本范围内的最高版本。",
       "betaTitle": "将 {name} {version} 发布到 Beta 通道？",
-      "betaDescription": "订阅 Beta 通道的租户将可见该版本。",
+      "betaDescription": "使用 Beta 通道的租户可以看到该版本。",
       "deprecateTitle": "下线 {name} {version}？",
-      "deprecateDescription": "下线后该版本立即退出候选集合，固定或停留在该版本上的租户与实例在下次启动时将重新解析到其他可用版本；后续可随时重新发布恢复。"
+      "deprecateDescription": "下线后立即不能再选用，正在使用或固定该版本的租户与实例会在下次启动时改用其他版本。之后可以重新发布。"
     },
     "acpInfo": "ACP 注册表 {registry}，模型供应商 {provider}，认证方式 {auth}",
     "acpTenantEnable": "由租户管理员按租户启用",
-    "addAcpVersionDescription": "ACP Agent 的版本必须固定制品，实例按制品与摘要安装。新版本处于待验证状态，验证通过后才能发布到通道",
+    "addAcpVersionDescription": "填写该版本的安装包与摘要，实例据此安装。新版本需验证后才能发布到通道",
     "packages": {
       "distribution": "分发方式",
-      "optionalToggle": "附带通道 C 安装包（用于按版本范围托管交付）",
-      "optionalToggleHelp": "勾选后填写 npm 规格与 sha512 integrity（或二进制地址与 sha256 / sha512 摘要），实例即可在 managed 模式下自动安装该版本。",
-      "platformCount": "含 {count} 个平台依赖摘要",
+      "optionalToggle": "附带安装包（用于启动时按版本范围安装）",
+      "optionalToggleHelp": "填写 npm 包与 integrity，或二进制下载地址与摘要，实例才能在启动时安装该版本。",
+      "platformCount": "含 {count} 个平台的依赖摘要",
       "npm": "npm 包",
       "binary": "二进制",
       "npmSpec": "npm 规格",
@@ -361,9 +361,9 @@
       "checksumPlaceholder": "64 位 SHA-256 或 128 位 SHA-512 小写十六进制",
       "command": "{platform} 命令路径",
       "errors": {
-        "npmSpec": "npm 规格必须是条目的包名加上本版本号，例如 @qwen-code/qwen-code@0.5.0",
+        "npmSpec": "必须是该 Agent 的包名加上本版本号，例如 @qwen-code/qwen-code@0.5.0",
         "integrity": "integrity 必须是 sha512-… 格式的 dist.integrity",
-        "binaryEmpty": "至少填写一个平台的二进制制品",
+        "binaryEmpty": "至少填写一个平台的二进制安装包",
         "binaryURL": "下载地址必须是 https 绝对地址",
         "sha256": "sha256 必须是 64 位小写十六进制",
         "sha512": "sha512 必须是 128 位小写十六进制",
@@ -400,9 +400,9 @@
       "policy": "注册与校验策略"
     },
     "cliOverrides": {
-      "title": "通用 CLI 覆盖版本",
-      "description": "每个驱动按 SemVer 从高到低选择首个符合 Runtime 约束的版本。非 SemVer 版本排在最后，仅在无版本约束时可选。若选中版本被拉黑、违反策略或缺少目标架构制品，该驱动将停用紧急覆盖。",
-      "readOnlyBanner": "CLI 覆盖管理已整合至「Agent 目录」各 Agent 标签页，此处保留只读总览。",
+      "title": "CLI 覆盖版本",
+      "description": "每个驱动使用符合 Runtime 约束的最高版本；非 SemVer 版本排在最后，且仅在没有版本约束时可用。选中的版本被拉黑、违反策略或缺少对应架构时，该驱动不使用覆盖。",
+      "readOnlyBanner": "这里只能查看 CLI 覆盖，请在「Agent 目录」的各 Agent 标签页中管理。",
       "manageInCatalog": "前往 Agent 目录管理",
       "add": "添加 CLI 覆盖",
       "addTitle": "添加 CLI 覆盖版本",
@@ -414,14 +414,14 @@
       "status": "状态",
       "block": "拉黑",
       "blockTitle": "拉黑 CLI 覆盖 {driver} {version}",
-      "blockDescription": "拉黑后，此驱动的同一构建在紧急覆盖、镜像和版本目录中都会被禁用。非 SemVer 版本按完整版本号匹配。请填写原因。",
+      "blockDescription": "拉黑后，该驱动的紧急覆盖、镜像与版本目录都不能再使用这个版本。请填写原因。",
       "blocked": "已拉黑 {driver} {version}",
       "delete": "删除",
       "deleteTitle": "删除 CLI 覆盖 {driver} {version}？",
-      "deleteDescription": "删除后无法恢复该记录。新建或重启实例时会重新选版。删除已拉黑的记录也会解除这条记录施加的封禁。",
+      "deleteDescription": "删除后不能恢复，实例会在新建或重启时重新选择版本。删除已拉黑的记录会同时解除拉黑。",
       "deleted": "已删除 {driver} {version}",
       "empty": "暂无 CLI 覆盖版本",
-      "emptyDescription": "需要临时热修或覆盖镜像内置 CLI 时，可在此登记 npm 或二进制包。",
+      "emptyDescription": "需要紧急修复或替换镜像预装的 CLI 时，在此添加 npm 或二进制包。",
       "emptyAction": "添加首个覆盖",
       "binaryOnlyHint": "该驱动仅支持二进制分发包。"
     },
@@ -430,18 +430,18 @@
     "added": "Runtime {version} 已添加",
     "addedAndPublished": "Runtime {version} 已添加并发布",
     "publishNow": "添加后立即发布",
-    "publishNowHelp": "登记完成后直接从「测试中」转为「已发布」，减少一次菜单操作。",
+    "publishNowHelp": "添加后直接发布，不经过测试状态。",
     "retryPublish": "重试发布",
-    "retryPublishNotice": "版本 {version} 已创建，上方字段已锁定；继续提交将只重试发布步骤。",
+    "retryPublishNotice": "版本 {version} 已创建，不能再修改；再次提交只会重试发布。",
     "version": "版本",
     "image": "镜像",
-    "imageHelp": "必须带摘要，例如 registry.example.com/opengent/runtime@sha256:…",
+    "imageHelp": "必须包含摘要，例如 registry.example.com/opengent/runtime@sha256:…",
     "imageInvalid": "镜像必须以 @sha256:<64 位十六进制> 结尾",
     "t3": "T3 Code 版本",
     "agentVersion": "Runtime Agent 版本",
     "minClient": "最低客户端版本",
     "accessUnknown": "受控访问状态未知",
-    "revision": "元数据修订 {revision}",
+    "revision": "镜像信息修订 {revision}",
     "manifestVersion": "清单版本 {version}",
     "status": "状态",
     "allStatuses": "全部状态",
@@ -466,57 +466,57 @@
       "publishTitle": "发布 Runtime {version}？",
       "publishDescription": "发布后所有租户和节点都可以使用该版本。",
       "setDefaultTitle": "将 Runtime {version} 设为平台默认版本？",
-      "setDefaultDescription": "全平台新建实例及未固定版本的租户都将默认使用此版本。",
+      "setDefaultDescription": "新实例与没有固定版本的租户都会使用该版本。",
       "deprecateTitle": "弃用 Runtime {version}？",
       "deprecateDescription": "弃用后不再推荐新实例选用此版本，正在运行的实例不受影响。"
     },
     "features": {
       "label": "能力",
-      "help": "按镜像实际包含的能力勾选；登记后不能修改。",
+      "help": "选择镜像实际支持的能力，登记后不能修改。",
       "none": "—",
-      "deprecatedTitle": "已弃用兼容能力",
-      "deprecatedDescription": "仅用于兼容仍在挂载旧版 Agent 制品的存量镜像。",
-      "mcpNeedsTrustedIssuer": "MCP 连接断言需要同时声明“受信签发方”，否则服务端可能拒绝登记。",
+      "deprecatedTitle": "已废弃的能力",
+      "deprecatedDescription": "仅用于仍需挂载旧版 Agent 安装包的镜像。",
+      "mcpNeedsTrustedIssuer": "“MCP 连接授权”需要同时选择“平台签发连接授权”，否则可能无法登记。",
       "items": {
         "trusted_issuer": {
-          "label": "受信签发方",
-          "help": "T3 接受平台签发的连接断言，成员连接时不再经实例内的 og-init 签发配对凭据。"
+          "label": "平台签发连接授权",
+          "help": "成员连接时使用平台签发的授权，不需要实例另行签发配对凭据。"
         },
         "mcp_assertion": {
-          "label": "MCP 连接断言",
-          "help": "实例可作为 MCP 端点使用，需同时声明受信签发方。"
+          "label": "MCP 连接授权",
+          "help": "实例可以作为 MCP 端点使用，需同时选择“平台签发连接授权”。"
         },
         "acp_qwen_code": {
           "label": "Qwen Code（ACP）",
-          "help": "镜像包含 Qwen Code 的包装脚本与适配器。"
+          "help": "镜像支持 Qwen Code。"
         },
         "ide_code_server": {
           "label": "code-server（浏览器 IDE）",
-          "help": "镜像包含固定版本的 code-server，实例所有者可以经端口预览在浏览器中打开 IDE（需要平台配置预览域名）。"
+          "help": "实例所有者可以通过端口预览在浏览器中打开 IDE，需要平台配置预览域名。"
         },
         "agent_packages": {
-          "label": "Agent 制品（已废弃）",
-          "help": "已废弃：Claude Code 与 Codex 的旧版挂载制品机制，已由 Runtime 镜像预装与通用 CLI 覆盖取代。"
+          "label": "Agent 安装包（已废弃）",
+          "help": "旧版 Claude Code 与 Codex 安装包挂载，已由镜像预装与 CLI 覆盖取代。"
         },
         "managed_policy": {
-          "label": "托管策略（ManagedPolicy）",
-          "help": "镜像预建只读 /etc/t3code/policy.json 入口，由 og-init 在启动 T3 前原子写入以原生强制执行驱动白名单与包装路径锁定。"
+          "label": "T3 受管策略",
+          "help": "镜像支持 T3 受管策略，可强制限制驱动与 Agent 启动程序。"
         },
         "run_verify": {
-          "label": "评测验证执行（run_verify）",
-          "help": "镜像支持经 og-init 执行受限无 Shell 的确定性验证配方与 AgentEval 试炼驱动。"
+          "label": "评测验证",
+          "help": "镜像支持在实例内执行评测任务与验证步骤。"
         },
         "hermetic_egress": {
-          "label": "隔离出站（hermetic）",
-          "help": "镜像支持在 AgentEval 确定性裁决期间阻断外呼 HTTP 流量。"
+          "label": "评测时断开外网",
+          "help": "镜像支持在评测验证期间阻止对外 HTTP 访问。"
         },
         "pre_pr_gate": {
-          "label": "PR 前门禁",
-          "help": "镜像内置 PR 前确定性验证辅助工具。"
+          "label": "提交 PR 前检查",
+          "help": "镜像内置提交 PR 前的检查工具。"
         },
         "provider_hot_reload": {
           "label": "模型供应商热更新",
-          "help": "镜像支持在不重启实例的情况下动态应用模型供应商配置变更。"
+          "help": "修改模型供应商配置后，不需要重启实例。"
         }
       }
     },
@@ -525,21 +525,21 @@
     "installedClis": "预装 CLI",
     "noInstalledClis": "—",
     "registerFromImage": "从镜像登记",
-    "autoRegisterHint": "输入固定 digest 的 Runtime 镜像地址，控制面将自动读取镜像 OCI Labels 中的版本号、T3 版本、能力声明与预装 CLI 清单。",
+    "autoRegisterHint": "输入带摘要（@sha256:…）的 Runtime 镜像地址，平台会自动读取版本、能力与预装 CLI。",
     "autoRegistered": "Runtime {version} 已自动登记",
     "autoRegisteredAndVerifying": "Runtime {version} 已自动登记并开始验证",
-    "alreadyRegistered": "Runtime {version} 已存在（同摘要镜像）",
+    "alreadyRegistered": "Runtime {version} 已存在，镜像相同",
     "sources": {
       "manual": "手工登记",
       "image_labels": "镜像标签",
       "manifest": "离线清单",
-      "bootstrap": "启动引导"
+      "bootstrap": "平台启动时登记"
     },
     "offlineOptionsToggle": "离线清单与可选覆盖",
     "versionOverride": "覆盖版本号（可选）",
-    "versionOverrideHelp": "留空则使用镜像清单中的 io.opengent.runtime.version。",
+    "versionOverrideHelp": "留空时使用镜像中的版本号。",
     "manifestJson": "离线 runtime.json 清单（可选）",
-    "manifestJsonHelp": "控制面无法访问镜像仓库时，可粘贴镜像内 /opt/opengent/runtime.json 的内容（schema=1）。",
+    "manifestJsonHelp": "平台无法访问镜像仓库时，粘贴镜像内 /opt/opengent/runtime.json 的内容。",
     "manifestJsonInvalid": "请输入合法的 runtime.json（需包含 schema: 1、version、t3_version 与 features 数组）",
     "manifestErrors": {
       "syntax": "JSON 语法错误：{detail}",
@@ -562,35 +562,35 @@
     "v2MigrationsCount": "{count} 项 V2 迁移",
     "settingsDigest": "默认配置摘要 {digest}",
     "desktopPolicyWarning": {
-      "title": "Runtime 最低客户端版本高于桌面端更新策略",
-      "description": "当前已发布或默认 Runtime 版本要求的最低客户端版本高于桌面端通道策略。请同步更新桌面端策略，以便旧版客户端及时收到升级提示。",
+      "title": "Runtime 要求的客户端版本高于桌面端更新策略",
+      "description": "请更新桌面端通道策略，让旧版客户端及时收到升级提示。",
       "minimumBelow": "Runtime {runtime} 要求客户端不低于 {required}，但 {channel} 最低版本为 {actual}。",
       "recommendedBelow": "Runtime {runtime} 要求客户端不低于 {required}，但 {channel} 推荐版本为 {actual}。",
       "minimumUnset": "Runtime {runtime} 要求客户端不低于 {required}，但 {channel} 尚未配置最低版本。"
     },
     "skipAutoVerify": "本次跳过自动验证",
-    "skipAutoVerifyHelp": "默认按平台「自动登记与晋升策略」执行；勾选后本次仅登记，不自动发起验证。",
-    "switchToManual": "兼容旧镜像（无 OCI Labels）：改用手工登记",
-    "switchToAuto": "返回从镜像摘要自动读取（推荐）",
-    "manualFallbackHint": "仅用于不含 io.opengent.runtime.* 标签的旧版镜像；新构建的镜像请使用自动读取，避免手工漂移。",
+    "skipAutoVerifyHelp": "只登记，不自动验证。不勾选时按「自动登记与晋升策略」执行。",
+    "switchToManual": "镜像没有版本标签（OCI Labels）？改为手工登记",
+    "switchToAuto": "返回从镜像自动读取（推荐）",
+    "manualFallbackHint": "仅用于没有 io.opengent.runtime.* 标签的旧镜像。新镜像请自动读取，以免填写有误。",
     "registrationSettings": {
       "title": "自动登记与晋升策略",
-      "description": "控制从镜像自描述自动登记新 Runtime 版本时的默认验证与晋升行为。",
+      "description": "设置登记新 Runtime 版本后是否自动验证、发布并设为默认。",
       "autoVerify": "登记新版本时自动验证",
-      "autoVerifyHelp": "通过镜像摘要登记或启动引导新增 Runtime 且已配置验证项目时，自动发起一次验证任务（默认开启）。",
-      "requireGateB": "晋升与发布要求通过 Gate B 闭环校验",
-      "requireGateBHelp": "开启时要求 selfcheck 与 gate_b 均通过才允许发布、设默认或自动晋升；关闭后仅要求 selfcheck（用于兼容未内置 og-gate-b-step 的旧镜像）。",
-      "requireGateBDowngradeTitle": "关闭 Gate B 晋升门禁？",
-      "requireGateBDowngradeWarning": "关闭后发布、设默认与自动晋升将不再校验 Gate B（含零正文持久化闭环检查），仅建议在兼容旧镜像时临时使用。保存后立即生效。",
-      "confirmDisableGateB": "确认关闭 Gate B 门禁",
+      "autoVerifyHelp": "开启后，新登记的 Runtime 会自动验证，需先配置验证项目。默认开启。",
+      "requireGateB": "发布与晋升前要求通过端到端验证",
+      "requireGateBHelp": "开启后，自检与端到端验证都通过的版本才能发布、设为默认或自动晋升。默认开启。关闭后只要求自检，用于不支持端到端验证的旧镜像。",
+      "requireGateBDowngradeTitle": "不再要求端到端验证？",
+      "requireGateBDowngradeWarning": "保存后立即生效：发布、设为默认与自动晋升不再要求端到端验证，也不再检查对话内容是否被保存。建议仅在使用旧镜像时临时关闭。",
+      "confirmDisableGateB": "关闭端到端验证要求",
       "autoPromote": "验证通过后的晋升策略",
       "promoteModes": {
         "manual": "人工确认（默认）",
         "on_verified": "验证通过后自动发布并设为默认"
       },
       "promoteHelp": {
-        "manual": "验证通过后保持“测试中”，由超级管理员人工发布、设为默认或发起灰度计划。",
-        "on_verified": "验证通过后自动发布并设为平台默认版本（适合单租户或小团队私有化部署；已拉黑或弃用的版本不会自动晋升）。"
+        "manual": "验证通过后保持“测试中”，由超级管理员发布、设为默认或创建发布计划。",
+        "on_verified": "验证通过后自动发布，并成为所有租户的默认版本。适合单租户或小团队部署；已拉黑或弃用的版本除外。"
       }
     }
   },
@@ -611,16 +611,16 @@
       "desktop": "桌面端发布"
     },
     "sandboxAdvancedTitle": "高级环境变量设置",
-    "sandboxAdvancedDescription": "控制租户实例可绑定的少数受控启动环境变量。",
+    "sandboxAdvancedDescription": "设置租户的实例可以使用哪些 T3CODE_ 环境变量。",
     "sandboxAdvancedAllowedBadge": "已放行 {count} 项",
     "domains": "访问域名",
     "domainsDescription": "由部署配置决定，这里只读",
     "publicUrl": "控制台地址",
     "envDomain": "实例环境域名",
     "localEnvDomainTitle": "实例环境域名仍为本机地址",
-    "localEnvDomain": "控制台地址已对外开放，但实例环境域名（OPENGENT_ENV_DOMAIN）仍指向 localhost。外部客户端打开实例时会尝试连接 *.env.localhost 导致失败，请为独立的泛域名配置 DNS 与 TLS 证书并更新服务端 OPENGENT_ENV_DOMAIN。",
+    "localEnvDomain": "控制台已对外开放，但实例环境域名仍是 localhost，外部客户端无法打开实例。请为单独的泛域名配置 DNS 与 TLS 证书，并在服务端修改 OPENGENT_ENV_DOMAIN。",
     "sameSiteTitle": "实例域名与控制台域名重叠",
-    "sameSite": "实例环境域名与控制台主机相同或互为子域名，实例内的页面可以读写控制台的部分 Cookie。建议为实例使用独立的域名。",
+    "sameSite": "实例内的页面可以读写控制台的部分 Cookie。请为实例使用独立的域名。",
     "branding": "平台品牌",
     "brandingDescription": "未设置品牌的租户使用这里的名称、Logo 与主色"
   },
@@ -635,19 +635,19 @@
     "percentage": "{value, number}%",
     "created": "登记日期",
     "empty": "暂无桌面端版本",
-    "emptyDescription": "发布安装包与更新清单后，点击「登记版本」录入元数据。",
+    "emptyDescription": "发布安装包与更新清单后，在这里登记版本。",
     "emptyAction": "登记首个版本",
     "register": "登记版本",
     "registerTitle": "登记桌面端版本",
-    "registerDescription": "仅登记版本元数据；请先将 electron-builder 产物与更新清单发布至下载目录。",
+    "registerDescription": "这里只登记版本信息。请先把安装包与更新清单发布到下载目录。",
     "registered": "已登记桌面端版本 {version}",
     "platform": "平台",
     "arch": "架构",
     "sha256": "主安装包 SHA-256",
     "sha256Placeholder": "64 位十六进制 SHA-256",
-    "sha256Help": "64 位十六进制 SHA-256 摘要。",
+    "sha256Help": "安装包的 SHA-256 摘要，64 位十六进制。",
     "stagingHelp": "0–100 的整数，留空默认为 100。",
-    "files": "产物文件",
+    "files": "安装包文件",
     "addFile": "添加文件",
     "fileName": "文件名",
     "fileSize": "文件大小（字节）",
@@ -658,7 +658,7 @@
       "sha256": "请输入 64 位十六进制 SHA-256 摘要。",
       "staging": "分批比例需为 0–100 之间的整数。",
       "fileName": "文件名仅允许字母、数字、点、下划线与连字符。",
-      "fileNameDuplicate": "同一版本内的产物文件名不能重复。",
+      "fileNameDuplicate": "同一版本内的文件名不能重复。",
       "fileSize": "请输入大于 0 的整数字节数。",
       "fileSha512": "请输入合法的 88 位 Base64 编码 SHA-512 摘要。",
       "policyMinExceedsRec": "最低版本不能高于推荐版本。"
@@ -679,16 +679,16 @@
     "recommended": "推荐版本",
     "minimum": "最低版本",
     "updateUrl": "更新源地址",
-    "updateUrlDescription": "自动更新从此地址读取 electron-builder 生成的清单。",
+    "updateUrlDescription": "桌面端从此地址检查更新。",
     "saved": "更新策略已保存"
   },
   "rollouts": {
     "title": "发布计划",
-    "description": "统一安排现有实例的 Runtime 升级；同一时间最多一个进行中或已暂停的计划。",
+    "description": "安排现有实例升级 Runtime，同一时间只能有一个未结束的计划。",
     "create": "创建发布计划",
-    "createHelp": "创建后会将所选版本设为平台默认，新实例立即使用该版本。",
+    "createHelp": "创建后，所选版本立即成为平台默认版本，新实例都会使用它。",
     "disabledNoPublished": "请先发布至少一个 Runtime 版本再创建发布计划。",
-    "disabledActiveExists": "当前已有进行中或已暂停的发布计划，请先完成或取消该计划。",
+    "disabledActiveExists": "请先完成或取消当前的发布计划。",
     "version": "Runtime 版本",
     "strategy": "策略",
     "strategies": {
@@ -707,23 +707,23 @@
       "upgrading": "升级中",
       "applied": "已生效",
       "failed": "失败",
-      "remaining_eligible": "剩余候选",
+      "remaining_eligible": "尚未安排",
       "waiting_image": "等待镜像"
     },
     "created": "创建时间",
     "pause": "暂停",
     "resume": "恢复",
     "cancel": "取消计划",
-    "cancelHelp": "停止继续调度；平台默认版本、已登记的待升级版本和已开始的操作会保留。",
+    "cancelHelp": "不再升级更多实例。平台默认版本、已安排的升级与已开始的操作会保留。",
     "promote": "扩大灰度",
     "promoteHelp": "只能增加灰度比例，最大 100%。",
     "rollback": "回滚发布计划",
     "rollbackTitle": "回滚 {version} 发布计划",
-    "rollbackDescription": "暂停当前发布计划，并按各实例进入本灰度前记录的版本或自定义镜像构建逐实例回滚。存在不兼容 T3 V2 SQLite 迁移或已被外部覆盖的实例会自动安全跳过。",
+    "rollbackDescription": "暂停该计划，并把已升级的实例恢复到升级前的 Runtime 版本或自定义镜像。数据不兼容旧版本或已另行更改版本的实例会跳过。",
     "rollbackReason": "回滚原因（可选）",
-    "rollbackStarted": "已对 {version} 发起回滚",
+    "rollbackStarted": "已开始回滚 {version}",
     "rolledBackAt": "回滚于 {date}",
-    "rollbackSummary": "回滚分类明细",
+    "rollbackSummary": "回滚结果",
     "rollbackSummaryItem": "{label}：{count}",
     "empty": "暂无发布计划",
     "defaultNotice": "当前平台默认版本：{version}",
@@ -748,41 +748,41 @@
   },
   "verification": {
     "settingsTitle": "Runtime 验证",
-    "settingsHelp": "选择验证实例使用的租户、项目和所有者。验证消耗正常配额；实例规格可留空使用默认值。",
+    "settingsHelp": "选择验证时用来创建临时实例的租户、项目与所有者。验证会占用该租户的配额。",
     "tenant": "验证租户",
     "project": "验证项目",
     "owner": "验证所有者",
-    "ownerHelp": "所有者必须有权在所选项目创建实例，由服务端校验。",
+    "ownerHelp": "所有者必须有权在所选项目中创建实例。",
     "instanceClass": "实例规格（可选）",
     "defaultClass": "使用租户默认规格",
     "invalidClass": "规格标识最长 64 位，以字母或数字开头，仅含字母、数字、点、下划线和连字符。",
-    "incompatibleClass": "当前所选项目不能使用该实例规格，请切换为租户默认规格或该项目的可用规格。",
+    "incompatibleClass": "所选项目不能使用该规格，请改用租户默认规格或该项目可用的规格。",
     "latest": "最新验证",
     "verify": "验证",
     "reports": "验证报告",
     "reportsTitle": "{version} 验证报告",
     "autoRefreshing": "验证进行中，页面自动刷新",
-    "reportsHelp": "最新报告优先。验证只覆盖运行环境自检；报告完成不代表临时实例数据已清理。",
+    "reportsHelp": "报告完成时，临时实例的数据可能还没有清理完。",
     "report": "报告",
     "finished": "，完成于 {date}",
     "duration": "，耗时 {duration} 毫秒",
     "failure": "失败原因：{error}",
     "noChecks": "尚无检查结果",
     "empty": "尚无验证报告",
-    "started": "验证已受理，可在报告中查看进度",
+    "started": "验证已开始，可在报告中查看进度",
     "force": "强制继续",
     "reason": "强制操作原因",
-    "gateHelp": "该版本尚未通过自动验证。推荐先在「Runtime 版本 / Runtime 验证」执行自检；测试或紧急场景下可填写原因（最多 500 字）直接设为默认，操作与原因将写入审计。",
+    "gateHelp": "该版本尚未通过验证，建议先在「Runtime 版本」列表的行菜单中选择「验证」。测试或紧急情况下，可以填写原因（最多 500 字）后继续，原因会写入审计。",
     "checks": {
       "t3": "T3 版本",
       "codex": "Codex 版本",
       "claude": "Claude 版本",
-      "home_writable": "家目录可写",
+      "home_writable": "主目录可写",
       "runtime_running": "Runtime 运行状态"
     },
     "coverage": {
       "selfcheck": "自检",
-      "gate_b": "Gate B",
+      "gate_b": "端到端验证",
       "states": {
         "passed": "通过",
         "failed": "失败",
@@ -794,24 +794,24 @@
     "tenantPick": "搜索并选择租户",
     "ownerEmpty": "没有匹配的该租户成员",
     "noActiveProjectsTitle": "所选租户暂无活跃项目",
-    "noActiveProjectsDescription": "自动验证需要选择一个活跃项目来创建临时实例。请先为该租户创建或恢复一个项目。",
+    "noActiveProjectsDescription": "验证需要在一个活跃项目中创建临时实例，请先为该租户创建或恢复项目。",
     "goTenantProjects": "前往该租户项目"
   },
   "pool": {
     "connect": "接入资源池机器",
-    "gvisorCompatTitle": "平台资源池仅支持 Docker（Agent）与 K8s 模式 A（最低 gVisor L2+）",
-    "gvisorCompatDescription": "跨租户平台资源池（platform-pool）仅支持接入 Docker（Agent）与 Kubernetes / K3s 模式 A（Agent/Operator）且最低隔离级别为 gVisor（L2+）的机器。Kubernetes 模式 B（API 直连）、SSH、仅支持 L1 的节点与云沙箱平台均不得加入平台资源池；如需使用上述目标或不兼容 gVisor 的智能体（Antigravity、Cursor、Kiro、FX、Muse），请引导租户接入租户自有目标。",
+    "gvisorCompatTitle": "资源池支持的机器",
+    "gvisorCompatDescription": "支持 Docker（Agent）与 Kubernetes / K3s 模式 A 的机器，沙箱等级至少为 gVisor。模式 B、SSH、云沙箱，以及不兼容 gVisor 的 Agent（Antigravity、Cursor、Kiro、FX、Muse）只能使用租户自有机器。",
     "machines": {
       "title": "资源池机器",
-      "description": "在保留系统租户 platform-pool 中接入的机器，仅支持 Docker（Agent）与 Kubernetes / K3s 模式 A（最低 gVisor），不支持 K8s 模式 B、SSH 与云沙箱平台。",
+      "description": "由平台接入，分配后供租户使用的机器。",
       "empty": "还没有资源池机器",
-      "emptyDescription": "接入一台 Docker（Agent）主机或开启 gVisor 的 K8s 模式 A 集群，再分配给租户或套餐。",
+      "emptyDescription": "接入一台 Docker（Agent）主机或启用 gVisor 的 K8s 模式 A 集群，再分配给租户或套餐。",
       "emptyAction": "接入首台资源池机器",
-      "deleteDescription": "删除资源池机器 {name} 将不可恢复，并会同时撤销该机器关联的全部租户与套餐分配。请输入机器名称确认。"
+      "deleteDescription": "删除资源池机器 {name} 后不能恢复，它的全部租户与套餐分配会同时撤销。请输入机器名称确认。"
     },
     "grants": {
       "title": "分配",
-      "description": "租户可用的资源池机器 = 直接分配给该租户的 + 分配给其当前套餐的。",
+      "description": "租户可以使用直接分配给它的，以及分配给其当前套餐的资源池机器。",
       "count": "分配数",
       "add": "新增分配",
       "addTitle": "新增资源池分配",
@@ -831,7 +831,7 @@
       "selectTenant": "选择租户",
       "selectPlan": "选择套餐",
       "selectTarget": "选择资源池机器",
-      "targetUnavailable": "先前选中的资源池机器已不存在，请重新选择机器。",
+      "targetUnavailable": "之前选择的机器已不存在，请重新选择。",
       "saved": "已分配",
       "revoke": "撤销",
       "revoked": "分配已撤销",
@@ -846,9 +846,9 @@
   },
   "imageBuild": {
     "deploymentTitle": "部署配置",
-    "deployment": "构建服务的总开关（image_build.enabled）、镜像仓库、是否只用沙箱构建机与漏洞库来源（image_build.trivy_db_repository）是部署配置，修改后重启控制面生效，见运维文档 ops-image-build.md。构建机在资源池的机器详情中设置。",
+    "deployment": "构建总开关（image_build.enabled）、镜像仓库、是否只用沙箱构建机与漏洞库来源（image_build.trivy_db_repository）在部署配置中修改，重启平台服务后生效，见 ops-image-build.md。构建机在资源池的机器详情中设置。",
     "limits": "限额",
-    "limitsHelp": "每次构建的资源与时间上限，租户不能提高。整次构建超时含排队后的全部步骤，不能短于构建步骤超时。",
+    "limitsHelp": "每次构建的资源与时间上限，租户不能提高。整次构建超时不含排队时间，且不能短于构建步骤超时。",
     "fields": {
       "max_concurrent_per_tenant": "每租户并发构建",
       "build_timeout_minutes": "构建步骤超时（分钟）",
@@ -861,9 +861,9 @@
       "log_retention_days": "日志保留（天）"
     },
     "platforms": "可构建的架构",
-    "platformsHelp": "构建按架构分别进行；需要有对应架构的构建机。",
-    "floor": "漏洞扫描的平台下限",
-    "floorHelp": "所有租户的镜像策略都不能比下限宽松；租户已有的更宽松设置在执行时按下限处理。",
+    "platformsHelp": "每种架构单独构建，需要有对应架构的构建机。",
+    "floor": "漏洞扫描的最低要求",
+    "floorHelp": "租户的镜像策略不能比这里宽松，已有的更宽松设置会按这里的要求执行。",
     "minSeverity": "最宽松的阻断阈值",
     "minSeverityHelp": "租户只能选择相同或更严格的阈值；“不阻断”表示允许租户关闭阻断。",
     "blockUnfixed": "所有租户都阻断没有修复版本的漏洞",
@@ -871,29 +871,29 @@
     "allowWaiver": "允许租户豁免扫描阻断",
     "allowWaiverHelp": "关闭后任何租户都不能豁免被阻断的构建。",
     "switchFloor": "租户开关的平台限制",
-    "switchFloorHelp": "租户镜像策略中的开关不能比这里宽松；平台限制收紧后，租户已有的更宽松设置在执行时按限制处理。",
+    "switchFloorHelp": "租户的镜像策略不能比这里宽松，已有的更宽松设置会按这里的限制执行。",
     "verificationMinMode": "在线验证频率下限",
     "verificationMinModeHelp": "租户只能选择相同或更频繁的验证；“不验证”表示允许租户关闭在线验证。",
     "allowBlockedStay": "允许租户在 Runtime 被拉黑时保留原版本",
-    "allowBlockedStayHelp": "关闭时自定义镜像没有及时重建，实例总是回退到推荐版本的标准镜像。",
+    "allowBlockedStayHelp": "关闭时，如果自定义镜像没有及时重建，实例会改用推荐版本的标准镜像。",
     "maxGraceHours": "回退等待上限（小时）",
     "maxGraceHoursHelp": "租户设置的回退前等待时长不能超过该值。",
     "accessAudit": "权限与审计",
-    "accessAuditHelp": "超级管理员在租户视图中的权限、仓库令牌审计与通知。",
+    "accessAuditHelp": "设置超级管理员对租户镜像的权限，以及审计与通知。",
     "superAdminAccess": "超级管理员在租户视图中的镜像权限",
     "superAdminAccessOptions": {
       "full": "与租户管理员相同",
       "read_only": "只读"
     },
-    "superAdminAccessHelp": "只读时超级管理员不能修改租户的自定义镜像与镜像策略；本身是该租户管理员的超级管理员不受影响。",
+    "superAdminAccessHelp": "选“只读”时，超级管理员不能修改租户的自定义镜像与镜像策略，除非本身是该租户的管理员。",
     "auditRegistryTokens": "逐次审计仓库令牌的签发",
-    "auditRegistryTokensHelp": "关闭时只记录调试日志。开启后每次签发都写审计，审计量较大。",
+    "auditRegistryTokensHelp": "开启后，每次签发仓库令牌都写审计，数量较多。关闭时不写审计。",
     "notifyK8sWarnings": "开启构建服务时补发 K8s 凭据告警",
-    "notifyK8sWarningsHelp": "构建服务从关闭变为开启时，对已存在的 K8s 拉取凭据告警补发一次通知。",
+    "notifyK8sWarningsHelp": "构建服务从关闭变为开启时，为已有的 K8s 拉取凭据告警再发一次通知。",
     "advancedOps": "高级运维与节点镜像回收",
-    "advancedOpsHelp": "低频节点缓存回收阈值及一次性 K8s 凭据告警补发开关。",
+    "advancedOpsHelp": "设置节点镜像的清理条件与 K8s 凭据告警的补发。",
     "nodeGC": "节点镜像回收",
-    "nodeGCHelp": "下发到 Docker 与 SSH 节点的回收阈值，下一轮回收（每小时）生效。",
+    "nodeGCHelp": "设置 Docker 与 SSH 节点何时清理镜像，下一轮每小时清理时生效。",
     "nodeGCFields": {
       "min_idle_minutes": "Docker：最近使用后至少保留（分钟）",
       "max_idle_hours": "Docker：未使用超过后删除（小时）",
@@ -928,8 +928,8 @@
   },
   "relay": {
     "title": "公网中继",
-    "description": "沙箱目标经部署配置的公网中继访问平台时的平台开关。修改只约束之后的操作，已选择中继的目标与已有实例不受影响。",
-    "notConfigured": "本部署没有配置公网中继地址（tunnel.relay_entry），沙箱目标暂时不能选择中继；这里的设置在配置后生效。",
+    "description": "设置沙箱机器如何使用公网中继。修改只影响之后的操作，已使用中继的机器与已有实例不变。",
+    "notConfigured": "本部署没有配置公网中继地址（tunnel.relay_entry），沙箱机器还不能选择中继。配置后，这里的设置才会生效。",
     "chooser": "谁可以选择平台入口",
     "choosers": {
       "tenant_admin": "租户管理员（默认）",
@@ -937,9 +937,9 @@
       "by_plan": "按套餐"
     },
     "chooserHelp": {
-      "tenant_admin": "租户管理员可以在自己的沙箱目标上选择直连或公网中继。",
-      "super_admin_only": "只有超级管理员可以修改沙箱目标的平台入口（两个方向都限制），租户管理员只能查看。",
-      "by_plan": "套餐开启“允许公网中继”的租户，其管理员可以选择中继（中继带宽由平台承担）；改回直连始终允许。"
+      "tenant_admin": "租户管理员可以在自己的沙箱机器上选择直连或公网中继。",
+      "super_admin_only": "只有超级管理员可以切换直连与公网中继，租户管理员只能查看。",
+      "by_plan": "套餐允许公网中继的租户可以选择中继，带宽费用由平台承担。租户始终可以改回直连。"
     },
     "renewal": "中继证书续期",
     "renewals": {
@@ -947,11 +947,11 @@
       "manual": "需要超级管理员批准"
     },
     "renewalHelp": {
-      "auto": "中继证书剩余不到三分之一有效期时，由收到请求的 Gateway 自动签发并写审计。",
-      "manual": "续期请求登记为待批准的申请，批准后中继在下一次请求（最多一小时）时取得新证书；批准前中继继续使用当前证书，证书到期后中继整体断开。"
+      "auto": "中继证书剩余有效期不到三分之一时自动续期，并写审计。",
+      "manual": "续期需要在下方批准，批准后一小时内取得新证书。批准前继续使用当前证书，证书到期后中继会断开。"
     },
     "renewalsTitle": "中继证书续期申请",
-    "renewalsDescription": "中继每小时重新请求一次。剩余不到 14 天的申请会突出显示；运维还应按指标 opengent_relay_cert_expiry_seconds 配置告警。",
+    "renewalsDescription": "剩余不到 14 天的申请会突出显示。请同时按指标 opengent_relay_cert_expiry_seconds 设置告警。",
     "renewalsEmpty": "没有续期申请",
     "renewalsEmptyOpen": "没有未结束的续期申请",
     "openOnly": "仅看未结束",
@@ -965,96 +965,96 @@
     "requestCount": "{count} 次，最近 {at}",
     "approve": "批准续期",
     "reject": "驳回",
-    "approveHelp": "批准后，中继 {relay} 下一次请求续期时由 Gateway 用平台 CA 签发新证书（私钥不变）。",
-    "rejectHelp": "驳回后中继 {relay} 继续使用当前证书，并会在下一次请求时登记新的申请。要停用中继，请从 Gateway 的 relay.peers 中移除它。",
+    "approveHelp": "批准后，中继 {relay} 会在下次请求续期时取得新证书（最多一小时）。",
+    "rejectHelp": "中继 {relay} 会继续使用当前证书，并在下次请求时再次提交申请。要停用中继，请从平台网关配置 relay.peers 中移除它。",
     "decided": "已处理续期申请"
   },
   "secretEnv": {
     "title": "密钥环境变量",
-    "description": "T3CODE_ 变量会改变 T3 自身的行为，env 密钥默认不能使用。在这里放行评估过的变量名后，成员、项目与租户的密钥可以设置它。",
-    "codexLaunchArgsHelp": "由成员的密钥追加 Codex 启动参数（实例重启后生效）。启用 ChatGPT Token Sharing 或个人订阅的参数仍会被丢弃。关闭后已有的密钥不再注入。",
-    "genericHelp": "成员可以新建并绑定该变量名的 env 密钥。",
+    "description": "T3CODE_ 变量会改变 T3 的行为，默认不能用作环境变量密钥。在这里允许后，成员、项目与租户才能设置。",
+    "codexLaunchArgsHelp": "成员可以用密钥追加 Codex 启动参数，实例重启后生效；启用 ChatGPT Token Sharing 或个人订阅的参数仍无效。关闭后，已有密钥不再生效。",
+    "genericHelp": "成员可以创建并使用该名称的环境变量密钥。",
     "empty": "没有可以放行的变量名。"
   },
   "sandboxDrivers": {
     "title": "沙箱平台驱动",
-    "description": "租户接入新的沙箱平台目标时可以选择哪些驱动。默认提供全部已注册的驱动；关闭的驱动不能用于新目标，已有目标照常工作。修改写审计。",
-    "empty": "本部署没有注册沙箱驱动。",
-    "verifiedHelp": "已在真实平台上通过一致性测试。",
-    "unverifiedHelp": "只在替身上验证过，真实平台的一致性测试待运行（见运维文档）。可以先关闭，验证通过后再提供。",
-    "experimentalTitle": "实验性沙箱驱动",
-    "experimentalDescription": "尚未在真实平台完成一致性验证的驱动，建议按需开启。",
-    "effect": "只影响之后新接入的目标。"
+    "description": "设置租户接入新沙箱机器时可以选择的平台，默认全部可用。关闭后，已有机器不受影响。",
+    "empty": "本部署没有可用的沙箱平台。",
+    "verifiedHelp": "已在真实平台上通过测试。",
+    "unverifiedHelp": "只通过了模拟测试，尚未在真实平台上测试。建议测试通过后再开启。",
+    "experimentalTitle": "实验性沙箱平台",
+    "experimentalDescription": "尚未在真实平台上完成测试，建议仅在需要时开启。",
+    "effect": "只影响之后新接入的机器。"
   },
   "providerPolicy": {
-    "title": "个人订阅登录总闸门",
-    "description": "控制全平台是否允许租户开启 Agent CLI 个人订阅登录，以及可放行的驱动白名单。关闭总闸门时执行全局覆盖：所有租户即使历史开启过也会立即按关闭处理。",
-    "warningTitle": "合规与全局覆盖提示",
-    "warningDescription": "个人订阅登录默认关闭。开启平台总闸门并勾选允许的驱动后，仍需各租户在「Agent 与接入策略」页显式开启并承担相应 Agent CLI 个人订阅服务条款与数据合规责任。关闭总闸门后，所有租户的个人订阅登录立即失效。",
+    "title": "个人订阅登录",
+    "description": "设置租户能否让成员用个人订阅登录 Agent CLI，以及哪些驱动可用。",
+    "warningTitle": "开启前请注意",
+    "warningDescription": "开启并选择驱动后，租户还需在「Agent 与接入策略」中自行开启，并负责遵守各 Agent CLI 的服务条款与数据合规要求。关闭后，所有租户的个人订阅登录立即失效。",
     "masterSwitch": "允许租户开启个人订阅登录",
-    "masterSwitchHelp": "平台级总闸门；关闭时所有租户均按禁用处理。",
-    "driversLabel": "允许开启个人订阅登录的驱动白名单",
-    "driversDescription": "仅列出支持个人订阅登录的驱动（不包含 ACP 驱动）。租户仅能从此白名单的子集中选择放行。",
-    "driversDisabledHint": "请先开启上方「允许租户开启个人订阅登录」总闸门后，再配置驱动白名单。",
+    "masterSwitchHelp": "默认关闭。关闭时，所有租户都不能使用个人订阅登录。",
+    "driversLabel": "允许个人订阅登录的驱动",
+    "driversDescription": "租户只能从选中的驱动中选择。不支持个人订阅登录的驱动不会列出。",
+    "driversDisabledHint": "请先开启「允许租户开启个人订阅登录」，再选择驱动。",
     "driversEmpty": "当前没有支持个人订阅登录的驱动。",
-    "egressDomains": "官方预设出站域名（HTTPS 443）：{domains}",
-    "noEgressDomains": "无内置出站域名预设",
-    "saved": "平台个人订阅登录策略已保存"
+    "egressDomains": "需要访问的官方域名（HTTPS 443）：{domains}",
+    "noEgressDomains": "没有预设的出站域名",
+    "saved": "个人订阅登录设置已保存"
   },
   "t3Policy": {
-    "title": "平台 T3 Policy 基线",
-    "description": "配置全平台 T3 ManagedPolicy 基线与安全上限。收紧上限后所有租户的生效策略会即时收敛，受影响的运行中实例将标记为需要重启以应用新策略。",
+    "title": "平台 T3 受管策略",
+    "description": "设置所有租户的 T3 默认值与权限上限。收紧后立即生效，受影响的运行中实例需要重启。",
     "organization": "组织展示名",
-    "organizationHelp": "全平台 T3 Code 中展示的默认 ManagedPolicy.organization 名称。",
+    "organizationHelp": "T3 Code 中默认显示的组织名称。",
     "supportUrl": "支持链接",
     "supportUrlPlaceholder": "https://support.example.com",
-    "supportUrlHelp": "可选的 ManagedPolicy.supportUrl 链接，留空表示不配置。",
-    "supportUrlInvalid": "请使用 512 字节以内的 HTTPS 链接，不能包含用户信息、控制字符或无效转义。",
+    "supportUrlHelp": "T3 Code 中显示的支持链接，可留空。",
+    "supportUrlInvalid": "请输入 HTTPS 链接，最长 512 字节，不能包含用户名、密码、控制字符或无效转义。",
     "maxRuntimeModeCeiling": "最高运行权限上限",
-    "maxRuntimeModeCeilingHelp": "全平台租户可允许的最高 T3 运行权限级别。",
+    "maxRuntimeModeCeilingHelp": "租户最高可以允许的 T3 运行权限。",
     "runtimeModes": {
-      "approval-required": "需要审批（approval-required）",
-      "auto-accept-edits": "自动接受编辑（auto-accept-edits）",
-      "auto": "自动执行（auto）",
-      "full-access": "完全访问（full-access）"
+      "approval-required": "需要审批",
+      "auto-accept-edits": "自动接受编辑",
+      "auto": "自动执行",
+      "full-access": "完全访问"
     },
-    "allowedClients": "允许连接的客户端类型",
-    "allowedClientsHelp": "全平台允许连接到 T3 实例的客户端形态。",
-    "allowedClientsInvalid": "必须允许本地浏览器（local-browser）。",
+    "allowedClients": "允许连接的客户端",
+    "allowedClientsHelp": "可以连接 T3 实例的客户端类型，对所有租户生效。",
+    "allowedClientsInvalid": "必须允许本地浏览器。",
     "clients": {
       "desktop": "桌面端",
       "local-browser": "本地浏览器",
       "remote": "远程 Web"
     },
     "features": {
-      "title": "功能上限开关",
+      "title": "租户可以开启的功能",
       "allowWebhookTasks": "允许 Webhook 任务",
-      "allowWebhookTasksHelp": "允许租户开启由 Webhook 触发的 T3 任务。",
+      "allowWebhookTasksHelp": "租户可以开启由 Webhook 触发的 T3 任务。",
       "allowPreviewTunnel": "允许端口预览隧道",
-      "allowPreviewTunnelHelp": "允许租户对外暴露实例端口预览。",
+      "allowPreviewTunnelHelp": "租户可以对外开放实例的端口预览。",
       "allowWorktreeLayoutCommands": "允许 Worktree 布局命令",
-      "allowWorktreeLayoutCommandsHelp": "允许执行 T3 Worktree 初始化与布局命令。",
+      "allowWorktreeLayoutCommandsHelp": "T3 可以执行初始化与布置 Worktree 的命令。",
       "allowLinkedEnvironments": "允许关联环境（linkedEnvironments）",
-      "allowLinkedEnvironmentsHelp": "允许跨实例启用 T3 ManagedPolicy limits.linkedEnvironments。"
+      "allowLinkedEnvironmentsHelp": "T3 Code 可以通过关联环境读取和中断其他机器上的线程。关闭后，已有的关联也不能使用。"
     },
     "managedSettings": {
-      "title": "受管 ServerSettings 配置",
-      "description": "基于白名单配置 T3 ServerSettings 键的默认值或强制锁定项。",
+      "title": "受管 T3 设置",
+      "description": "为允许管理的 T3 设置指定默认值，或锁定为固定值。",
       "addKey": "添加配置键",
-      "selectKey": "选择白名单键",
-      "empty": "尚未配置受管 ServerSettings。",
-      "noAllowedKeys": "当前没有可用的白名单 ServerSettings 键。",
+      "selectKey": "选择设置",
+      "empty": "还没有受管设置。",
+      "noAllowedKeys": "没有可以管理的设置。",
       "valueLabel": "JSON 值",
       "valuePlaceholder": "例如 \"auto\"、false、120",
       "valueInvalid": "请输入合法 JSON（例如 \"auto\"、true 或 120）。",
-      "locked": "强制锁定",
+      "locked": "锁定",
       "defaultOnly": "仅默认值",
       "remove": "移除"
     },
-    "saved": "平台 T3 Policy 基线已保存",
+    "saved": "平台 T3 受管策略已保存",
     "conflicts": {
-      "title": "平台策略存在冲突",
-      "description": "平台策略中的值与当前运行要求冲突。保存修正前请查看机器可读的冲突原因。",
+      "title": "平台策略需要修正",
+      "description": "以下设置与运行要求冲突，请修正后保存。",
       "repair": "恢复所需客户端形态"
     }
   }

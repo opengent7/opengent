@@ -46,7 +46,7 @@ test.describe("break-glass controlled access", () => {
     await expect(row.getByRole("button", { name: "打开只读会话" })).toBeVisible();
     await row.getByRole("button", { name: "撤销", exact: true }).click();
     const confirm = page.getByRole("alertdialog");
-    await expect(confirm).toContainText("撤销后，此授权将立即失效");
+    await expect(confirm).toContainText("申请人会立即失去对该实例的访问权限");
     await confirm.getByRole("button", { name: "撤销", exact: true }).click();
     await expect(row).toContainText("已撤销");
     await expect(row.getByRole("button", { name: "打开只读会话" })).toHaveCount(0);
@@ -93,7 +93,7 @@ test.describe("break-glass controlled access", () => {
   test("tenant settings submit the selected approval mode", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/settings?tab=security");
-    const select = page.getByRole("combobox", { name: "受控访问审批方式" });
+    const select = page.getByRole("combobox", { name: "受控访问的审批方式" });
     await expect(select).toContainText("立即生效并通知所有者");
     await expect(page.getByText("更改审批方式会通过站内信和邮件通知租户全体成员。")).toBeVisible();
     await select.click();

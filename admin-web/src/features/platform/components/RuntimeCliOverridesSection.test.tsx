@@ -131,7 +131,7 @@ describe("RuntimeCliOverridesSection", () => {
     let dialog = await screen.findByRole("dialog");
     await user.type(within(dialog).getByLabelText("版本"), "1.0.0");
     await user.type(within(dialog).getByLabelText("npm 规格"), "@other/pkg@1.0.0");
-    expect(within(dialog).getByText(/npm 规格必须是条目的包名/)).toBeVisible();
+    expect(within(dialog).getByText(/必须是该 Agent 的包名/)).toBeVisible();
     unmount();
 
     const createSpy = vi

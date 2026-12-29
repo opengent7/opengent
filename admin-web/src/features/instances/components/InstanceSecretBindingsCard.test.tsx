@@ -180,9 +180,9 @@ it("lists bindable secrets excluding api_key, shows metadata and unusable badge,
   expect(screen.getByText("revoked-tenant-secret")).toBeVisible();
   expect(screen.getByText("当前不可用")).toBeVisible();
   expect(screen.queryByText("openai-provider-key")).not.toBeInTheDocument();
-  expect(screen.getByText(/实例当前正在运行.*下次重启实例后生效/)).toBeVisible();
+  expect(screen.getByText(/密钥绑定的变更在下次重启后生效/)).toBeVisible();
 
-  const fileSwitch = screen.getByRole("switch", { name: "切换密钥 npmrc 绑定状态" });
+  const fileSwitch = screen.getByRole("switch", { name: "启用或停用密钥绑定 npmrc" });
   expect(fileSwitch).not.toBeChecked();
   await user.click(fileSwitch);
 
@@ -196,7 +196,7 @@ it("lists bindable secrets excluding api_key, shows metadata and unusable badge,
   await waitFor(() => expect(listBindings).toHaveBeenCalledTimes(2));
   expect(fileSwitch).toBeChecked();
 
-  await user.click(screen.getByRole("switch", { name: "切换密钥 github-token 绑定状态" }));
+  await user.click(screen.getByRole("switch", { name: "启用或停用密钥绑定 github-token" }));
   await waitFor(() =>
     expect(setBindings).toHaveBeenLastCalledWith({
       path: { instance: "ins_1" },
@@ -205,7 +205,7 @@ it("lists bindable secrets excluding api_key, shows metadata and unusable badge,
     }),
   );
   await waitFor(() => expect(listBindings).toHaveBeenCalledTimes(3));
-  expect(screen.getByRole("switch", { name: "切换密钥 github-token 绑定状态" })).not.toBeChecked();
+  expect(screen.getByRole("switch", { name: "启用或停用密钥绑定 github-token" })).not.toBeChecked();
 });
 
 it("hides the running-instance restart hint when stopped and surfaces managed_model_env errors gracefully", async () => {
@@ -247,8 +247,8 @@ it("hides the running-instance restart hint when stopped and surfaces managed_mo
   );
 
   expect(await screen.findByText("my-openai-key")).toBeVisible();
-  expect(screen.queryByText(/下次重启实例后生效/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/下次重启后生效/)).not.toBeInTheDocument();
 
-  await user.click(screen.getByRole("switch", { name: "切换密钥 my-openai-key 绑定状态" }));
-  expect(await screen.findByText(/环境变量 OPENAI_API_KEY 由平台托管用于模型访问/)).toBeVisible();
+  await user.click(screen.getByRole("switch", { name: "启用或停用密钥绑定 my-openai-key" }));
+  expect(await screen.findByText(/环境变量 OPENAI_API_KEY 由平台设置，用于访问模型/)).toBeVisible();
 });

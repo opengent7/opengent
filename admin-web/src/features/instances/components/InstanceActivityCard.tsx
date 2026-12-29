@@ -22,6 +22,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { isTransitional } from "~/features/instances/actions";
 import { instanceEventsQuery, instanceOperationsQuery } from "~/features/instances/api";
+import { describeFailure, describeWarning, failureText } from "~/features/instances/failure";
 import { useMemberNames } from "~/features/projects/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
@@ -160,9 +161,16 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
                 <StatusBadge kind="operation" status={op.status} />
               </TableCell>
               <TableCell className="max-w-40 truncate">{actor(op)}</TableCell>
-              <TableCell className="max-w-72 truncate text-xs text-muted-foreground">
+              <TableCell
+                className="max-w-72 truncate text-xs text-muted-foreground"
+                title={
+                  op.error_code
+                    ? failureText(describeFailure(op.error_code, op.error_message))
+                    : undefined
+                }
+              >
                 {op.error_code
-                  ? `${op.error_code}: ${op.error_message}`
+                  ? describeFailure(op.error_code, op.error_message).reason
                   : op.waiting_reason
                     ? t(`instances:operation.waiting.reasons.${op.waiting_reason}`)
                     : ""}
@@ -258,20 +266,27 @@ function EventSummary({ event, compact }: { event: InstanceEvent; compact: boole
     ? "flex min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap"
     : "flex min-w-0 flex-wrap items-center gap-2";
   if (event.type === "instance.warning") {
-    const detail = str(d.message) || str(d.reason);
+    const message = str(d.message) || str(d.reason);
+    const warning = describeWarning(str(d.code), message);
     return (
-      <div className={className} title={[str(d.code), detail].filter(Boolean).join(": ")}>
+      <div className={className} title={failureText(warning)}>
         <Badge variant="outline">{t("instances:activity.warning")}</Badge>
-        <span className="max-w-1/2 truncate font-mono text-xs">{str(d.code)}</span>
-        {detail ? <span className="truncate text-xs text-muted-foreground">{detail}</span> : null}
+        <span className="truncate text-xs">{warning.reason}</span>
+        {warning.detail && message ? (
+          <span className="truncate text-xs text-muted-foreground">{message}</span>
+        ) : null}
       </div>
     );
   }
-  const reason = [str(d.status_reason), str(d.status_message)].filter(Boolean).join(": ");
+  const message = str(d.status_message);
+  const failure = describeFailure(str(d.status_reason), message);
   return (
-    <div className={className} title={reason}>
+    <div className={className} title={failureText(failure)}>
       {str(d.state) ? <StatusBadge kind="instance" status={str(d.state)} /> : null}
-      {reason ? <span className="truncate text-xs text-muted-foreground">{reason}</span> : null}
+      {failure.reason ? <span className="truncate text-xs">{failure.reason}</span> : null}
+      {failure.detail && message ? (
+        <span className="truncate text-xs text-muted-foreground">{message}</span>
+      ) : null}
     </div>
   );
 }

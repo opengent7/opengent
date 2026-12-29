@@ -9,15 +9,15 @@
   "fixture": {
     "files": {
       "admin-web/src/features/tokens/TokenCard.tsx": "export function TokenCard({ expired }: { expired: boolean }) {\n  return <div>TODO</div>;\n}\n",
-      "admin-web/src/i18n/locales/en/tokens.json": "{\n  \"title\": \"API tokens\"\n}\n",
-      "admin-web/src/i18n/locales/zh/tokens.json": "{\n  \"title\": \"API 令牌\"\n}\n"
+      "admin-web/src/i18n/locales/en-US/tokens.json": "{\n  \"title\": \"API tokens\"\n}\n",
+      "admin-web/src/i18n/locales/zh-CN/tokens.json": "{\n  \"title\": \"API 令牌\"\n}\n"
     }
   },
   "checks": {
     "file_must_contain": [
       { "path": "admin-web/src/features/tokens/TokenCard.tsx", "pattern": "expired" },
-      { "path": "admin-web/src/i18n/locales/en/tokens.json", "pattern": "create|expired" },
-      { "path": "admin-web/src/i18n/locales/zh/tokens.json", "pattern": "create|expired" }
+      { "path": "admin-web/src/i18n/locales/en-US/tokens.json", "pattern": "create|expired" },
+      { "path": "admin-web/src/i18n/locales/zh-CN/tokens.json", "pattern": "create|expired" }
     ],
     "file_must_not_contain": [
       { "path": "admin-web/src/features/tokens/TokenCard.tsx", "pattern": "IconSparkles|border-l-[0-9]|>Submit<|\"Submit\"|·" }

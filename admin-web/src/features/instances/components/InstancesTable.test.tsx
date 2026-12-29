@@ -137,7 +137,7 @@ describe("InstancesTable bulk actions", () => {
     expect(deleteSpy).not.toHaveBeenCalled();
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByText("批量删除 2 台实例？")).toBeVisible();
-    expect(within(dialog).getByText(/默认立即彻底清除.*不可撤销/)).toBeVisible();
+    expect(within(dialog).getByText(/默认立即删除.*不可撤销/)).toBeVisible();
     expect(within(dialog).getByText(/alpha-box, beta-box/)).toBeVisible();
     await waitFor(() =>
       expect(previewSpy).toHaveBeenCalledWith({
@@ -147,8 +147,8 @@ describe("InstancesTable bulk actions", () => {
       }),
     );
     const previewAlert = await within(dialog).findByTestId("bulk-delete-preview");
-    expect(previewAlert).toHaveTextContent("立即彻底清除（不可撤销）：1 台");
-    expect(previewAlert).toHaveTextContent("含未完成恢复保护（转为 ≥24 小时软删）：1 台");
+    expect(previewAlert).toHaveTextContent("立即永久删除，不可撤销：1 台");
+    expect(previewAlert).toHaveTextContent("数据恢复未完成，至少保留 24 小时：1 台");
 
     await user.click(within(dialog).getByRole("button", { name: "删除（2 台）" }));
     await waitFor(() => expect(deleteSpy).toHaveBeenCalledTimes(2));

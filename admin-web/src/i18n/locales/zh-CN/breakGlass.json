@@ -1,11 +1,11 @@
 {
   "title": "受控访问",
-  "description": "申请对他人实例的只读、限时访问，所有操作均会记录审计。",
+  "description": "申请只读、限时访问他人的实例，操作会记录在审计日志中。",
   "empty": "暂无受控访问授权",
   "emptyDescription": "申请后可在此查看授权状态与处理结果。",
   "approval": {
     "title": "受控访问审批",
-    "description": "审阅此只读、限时访问申请。所有操作均会记录审计。"
+    "description": "批准后，申请人可以在限定时间内只读访问该实例。操作会记录在审计日志中。"
   },
   "fields": {
     "instance": "实例",
@@ -26,7 +26,7 @@
   "filesIncluded": "允许只读查看文件",
   "filesExcluded": "不允许查看文件",
   "noDeadline": "不适用",
-  "notAvailable": "—",
+  "notAvailable": "不适用",
   "actions": {
     "request": "申请受控访问",
     "approve": "批准",
@@ -36,7 +36,7 @@
   },
   "revoke": {
     "title": "撤销受控访问",
-    "description": "撤销后，此授权将立即失效，申请人将无法继续访问实例。"
+    "description": "申请人会立即失去对该实例的访问权限。"
   },
   "errors": {
     "invalidLink": "链接无效或你无权访问该申请。",
@@ -52,10 +52,10 @@
   "request": {
     "title": "申请受控访问",
     "description": "说明访问原因并选择所需时长。",
-    "note": "访问仅限只读并有时间限制，所有操作均会记录审计。",
+    "note": "访问为只读且有时间限制，操作会记录在审计日志中。",
     "notify": "申请将立即生效，并通知实例所有者。",
     "ownerApproval": "需实例所有者在 30 分钟内批准，超时自动拒绝。",
-    "reasonHelp": "请输入 10–500 个字符的具体原因。",
+    "reasonHelp": "请说明具体原因，10–500 个字符。",
     "durationLabel": "时长（分钟）",
     "durationHelp": "15–240 分钟，默认 60 分钟。",
     "includeFiles": "允许只读查看文件",

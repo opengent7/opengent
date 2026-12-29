@@ -149,12 +149,12 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
       "button",
     )!;
     await user.click(advancedBtn);
-    await user.click(screen.getByRole("switch", { name: "允许直接注入模型 Key" }));
+    await user.click(screen.getByRole("switch", { name: "允许直接注入供应商 API Key" }));
     await user.click(screen.getByRole("button", { name: "保存" }));
 
     expect(await screen.findByText(/Legacy Claude/)).toBeVisible();
     expect(listProviders).toHaveBeenCalledTimes(1);
-    const link = screen.getByRole("link", { name: "前往兼容模式供应商" });
+    const link = screen.getByRole("link", { name: "前往兼容供应商" });
     expect(link).toHaveAttribute("href", "/t/acme/config/model-providers");
   });
 
@@ -205,6 +205,6 @@ describe("SecurityCard & GatewaySettingsForm single-source-of-truth", () => {
     await user.click(await screen.findByRole("switch", { name: "允许策略注入系统提示词" }));
     await user.click(screen.getByRole("button", { name: "保存" }));
 
-    expect(await screen.findByText(/无法开启「允许策略注入系统提示词」/)).toBeVisible();
+    expect(await screen.findByText(/平台尚未允许「允许策略注入系统提示词」/)).toBeVisible();
   });
 });

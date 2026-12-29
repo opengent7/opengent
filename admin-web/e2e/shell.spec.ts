@@ -20,7 +20,7 @@ const TENANT_MENU = [
   "设置",
 ];
 
-const TENANT_GROUPS = ["工作台", "智能体资源", "运行与环境", "组织与治理"];
+const TENANT_GROUPS = ["工作台", "Agent 资源", "运行与环境", "组织与治理"];
 
 async function menu(page: Page): Promise<string[]> {
   const sidebar = page.locator("[data-sidebar=sidebar]");
@@ -134,9 +134,7 @@ test.describe("menus by role", () => {
     await expect(page.getByRole("cell", { name: "API", exact: true })).toHaveCount(0);
     await page.goto("./t/acme/users");
     await expect(page).toHaveURL(/\/t\/acme\/projects$/);
-    await expect(
-      page.getByText("当前角色无权访问该页面，已为你跳转到可访问的页面。"),
-    ).toBeVisible();
+    await expect(page.getByText("你无权访问该页面，已跳转到可访问的页面。")).toBeVisible();
   });
 
   test("project members get the no-access page", async ({ page }) => {

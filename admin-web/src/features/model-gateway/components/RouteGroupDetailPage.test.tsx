@@ -183,7 +183,7 @@ it("shows read-only member overview, opens RouteGroupEditorSheet to reorder and 
   const gets = get.mock.calls.length;
   await user.click(confirm.getByRole("button", { name: "发布" }));
   expect(
-    await confirm.findByText("草稿在你打开后已被修改，已重新加载最新草稿。请确认成员后重新发布。"),
+    await confirm.findByText("草稿已被修改，已加载最新内容。请确认成员后重新发布。"),
   ).toBeVisible();
   expect(publish).toHaveBeenLastCalledWith({
     headers: { "X-OpenGent-Tenant": "acme" },
@@ -209,7 +209,7 @@ it("shows which member blocks publishing", async () => {
   await user.click(confirm.getByRole("button", { name: "发布" }));
   expect(
     await confirm.findByText(
-      "第 2 个成员不满足发布条件：连接要存在且启用、项目范围要覆盖路由组的可用项目、模型目录条目要启用并支持所选协议。",
+      "第 2 个成员不能发布。请检查：连接已启用并覆盖路由组的可用项目，模型已启用并支持所选协议。",
     ),
   ).toBeVisible();
 });

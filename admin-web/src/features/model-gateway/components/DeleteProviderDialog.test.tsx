@@ -120,7 +120,7 @@ it("also deletes the keys OpenGent created when asked, and reports the result", 
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "success",
-        title: expect.stringMatching(/删除了 1 个，1 个没有删除（后端版本不是锁定版本/),
+        title: expect.stringMatching(/已删除 1 个，1 个未能删除（后端版本与验证版本不同/),
       }),
     ),
   );
@@ -154,7 +154,7 @@ it("keeps the dialog open with the error when the deletion is refused", async ()
   await user.click(box);
   await confirm(user);
   const dialog = await screen.findByRole("alertdialog");
-  await waitFor(() => expect(dialog).toHaveTextContent("有推理 Key 轮换正在进行"));
+  await waitFor(() => expect(dialog).toHaveTextContent("该连接正在轮换推理 Key"));
 });
 
 it("previews affected route groups and reports auto-detach count on delete", async () => {
@@ -192,12 +192,12 @@ it("previews affected route groups and reports auto-detach count on delete", asy
   renderDialog();
   const alert = await screen.findByTestId("affected-route-groups");
   expect(api.modelRouteGroups.list).not.toHaveBeenCalled();
-  expect(alert).toHaveTextContent("将自动从 2 个路由组解绑");
+  expect(alert).toHaveTextContent("将从 2 个路由组中移除");
   expect(alert).toHaveTextContent("Claude Sonnet");
-  expect(alert).toHaveTextContent("清空判定模型");
+  expect(alert).toHaveTextContent("清空决策模型");
   expect(alert).toHaveTextContent("移除成员并重新发布");
   expect(alert).toHaveTextContent("Claude Opus");
-  expect(alert).toHaveTextContent("自动停用");
+  expect(alert).toHaveTextContent("停用");
 
   await confirm(user);
   await waitFor(() => expect(del).toHaveBeenCalledTimes(1));
@@ -205,7 +205,7 @@ it("previews affected route groups and reports auto-detach count on delete", asy
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "success",
-        title: "已删除，并已自动更新 2 个关联路由组",
+        title: "已删除，并更新了 2 个路由组",
       }),
     ),
   );

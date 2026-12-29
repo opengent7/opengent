@@ -269,12 +269,12 @@ describe("waiving", () => {
     [
       "the platform floor",
       policy({ ...ALLOW, allow_waiver: false }, { ...ALLOW, allow_waiver: false }),
-      "平台下限禁止豁免扫描阻断。请升级或移除相关的包后重新构建。",
+      "平台不允许豁免。请升级或移除相关的包后重新构建。",
     ],
     [
       "the tenant policy",
       policy(ALLOW, { ...ALLOW, allow_waiver: false }),
-      /租户镜像策略禁止豁免扫描阻断/,
+      /租户镜像策略不允许豁免/,
     ],
   ])("disables waivers forbidden by %s", async (_name, view, message) => {
     vi.mocked(api.tenants.getImagePolicy).mockResolvedValue(view);

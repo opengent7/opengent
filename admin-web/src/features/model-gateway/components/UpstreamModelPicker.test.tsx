@@ -49,7 +49,7 @@ it("filters the upstream models and notes a truncated list", async () => {
   }));
   await user.click(screen.getByRole("button", { name: "从上游获取" }));
   const list = await screen.findByRole("list", { name: "上游模型" });
-  expect(screen.getByText("上游模型较多，只列出前 2 个；没有列出的可以直接输入。")).toBeVisible();
+  expect(screen.getByText("只列出前 2 个模型，其他模型可以直接输入。")).toBeVisible();
 
   await user.type(screen.getByLabelText("筛选模型"), "gpt");
   expect(within(list).queryByText("cpa-claude")).toBeNull();
@@ -71,7 +71,7 @@ it("explains UNAVAILABLE when the model gateway cannot fetch the models", async 
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "error",
-        title: "部署未开启模型网关，或 Gateway 暂时不可达，无法获取上游模型。",
+        title: "模型网关未开启或无法连接，暂时不能获取上游模型。",
         description: "请求 ID：req_1",
       }),
     ),

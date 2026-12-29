@@ -12,7 +12,7 @@ test("renders the login page in the browser language", async ({ page }) => {
 test("login explains when SSO e-mail verification is required", async ({ page }) => {
   await mockApi(page, { persona: "tenantAdmin", loggedIn: false });
   await page.goto("./login?sso_error=verification_required");
-  await expect(page.getByText("请检查邮箱并完成单点登录验证")).toBeVisible();
+  await expect(page.getByText("请查收邮件并完成验证")).toBeVisible();
 });
 
 test("SSO verification previews the tenant, clears the token and restores the destination", async ({

@@ -128,8 +128,8 @@ describe("AgentPicker aligned with tenant provider policy", () => {
       expect(screen.getByRole("checkbox", { name: label })).toBeVisible();
     }
     expect(screen.queryByRole("checkbox", { name: "Cursor" })).not.toBeInTheDocument();
-    expect(screen.queryByText("暂未同步")).not.toBeInTheDocument();
-    expect(screen.getByText(/已启用但暂不支持能力自动下发的 T3 Provider：Kiro/)).toBeVisible();
+    expect(screen.queryByText("暂不支持")).not.toBeInTheDocument();
+    expect(screen.getByText(/已启用但不会收到此配置的 Agent：Kiro/)).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "显示未启用的 Agent（2）" }));
     expect(screen.getByRole("checkbox", { name: "OpenCode" })).toBeVisible();
@@ -175,7 +175,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     await waitFor(() => {
       expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
     });
-    expect(screen.queryByText("暂未同步")).not.toBeInTheDocument();
+    expect(screen.queryByText("暂不支持")).not.toBeInTheDocument();
   });
 
   it("badges unsupported agent (Pi) and displays subagent sync note in subagent mode", async () => {
@@ -196,11 +196,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
     });
 
     expect(screen.getAllByText("暂不支持子代理")).toHaveLength(1);
-    expect(
-      screen.getByText(
-        /托管子代理文件自动同步支持 Claude Code、Codex（\.toml）、Cursor、OpenCode、Antigravity 与 Qwen Code/,
-      ),
-    ).toBeVisible();
+    expect(screen.getByText(/标有「暂不支持子代理」的 Agent CLI 不会收到子代理。/)).toBeVisible();
   });
 
   it("falls back to full AGENT_KINDS without calling tenantProviders when user lacks agents.view", () => {
@@ -240,7 +236,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={vi.fn()} />);
 
-    await user.click(screen.getByRole("tab", { name: "手动新建" }));
+    await user.click(screen.getByRole("tab", { name: "手动编写" }));
     await waitFor(() => {
       expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
     });

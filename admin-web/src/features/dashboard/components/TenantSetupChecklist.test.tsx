@@ -157,7 +157,7 @@ describe("TenantSetupChecklist", () => {
   it("guides to route groups when a gateway provider exists but no route group is published", async () => {
     renderChecklist({ gatewayProviders: 1, publishedRouteGroups: 0 });
     expect(await screen.findByText("发布至少一个模型路由组")).toBeVisible();
-    expect(screen.getByRole("link", { name: "前往路由与策略" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "前往路由组" })).toHaveAttribute(
       "href",
       "/t/acme/config/route-groups",
     );

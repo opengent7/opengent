@@ -70,7 +70,7 @@ it("requires confirmation before disabling native subscription providers platfor
   setup();
 
   const toggle = await screen.findByRole("switch", {
-    name: "允许租户接入原生订阅账户（ChatGPT / GitHub Copilot）",
+    name: "允许租户接入订阅账户（ChatGPT / GitHub Copilot）",
   });
   expect(toggle).toBeChecked();
   await user.click(toggle);
@@ -99,7 +99,7 @@ it("shows disabling subscription providers failure inside the open confirm dialo
   setup();
 
   const toggle = await screen.findByRole("switch", {
-    name: "允许租户接入原生订阅账户（ChatGPT / GitHub Copilot）",
+    name: "允许租户接入订阅账户（ChatGPT / GitHub Copilot）",
   });
   await user.click(toggle);
   await user.click(screen.getByRole("button", { name: "保存" }));

@@ -258,7 +258,7 @@ it("connects a sandbox target in a single screen with test-only, relay quick-swi
 
   await user.click(screen.getByRole("button", { name: "仅测试" }));
   expect(await screen.findByText("平台 API 检查通过")).toBeVisible();
-  expect(screen.getByText("沙箱流量地址将在首次启动实例时验证。")).toBeVisible();
+  expect(screen.getByText("沙箱流量地址会在首次启动实例时验证。")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "切换为公网中继" }));
   expect(screen.queryByText("平台 API 检查通过")).toBeNull();
 

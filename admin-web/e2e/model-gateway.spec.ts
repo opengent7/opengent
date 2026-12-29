@@ -64,7 +64,7 @@ test.describe("model gateway administration", () => {
     await mockApi(page, { persona: "tenantAdmin" });
     const gw = await mockModelGateway(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/config/model-gateway");
-    await expect(page.getByText("还没有供应商配置或外部连接", { exact: true })).toBeVisible();
+    await expect(page.getByText("还没有供应商或外部连接", { exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
     const sheet = page.getByRole("dialog");
@@ -150,12 +150,12 @@ test.describe("model gateway administration", () => {
 
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "CLIProxyAPI" }).click();
     await expect(dialog.getByTestId("connector-known-issues")).toContainText(
-      "CLIProxyAPI 没有配置的模型返回 400 model_not_found",
+      "CLIProxyAPI 中没有配置的模型返回 400 model_not_found",
     );
     await dialog.getByLabel("名称").fill("CLIProxy 备用");
     await dialog.getByLabel("推理地址").fill("https://cpa.example.com");
@@ -283,7 +283,7 @@ test.describe("model gateway administration", () => {
 
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "New API" }).click();
@@ -346,7 +346,7 @@ test.describe("model gateway administration", () => {
     await expect(counts).toContainText("Token 不一致1");
     await expect(counts).toContainText("OpenGent 尝试4");
     await expect(counts).toContainText("后端记录3");
-    await expect(card).toContainText("未比较费用：后端金额单位是额度点数，不是美元。");
+    await expect(card).toContainText("未比较费用：后端金额单位是 额度点数，不是美元。");
     const table = card.getByRole("table", { name: "差异" });
     await expect(table.getByRole("row")).toHaveCount(4);
     const row = table.getByRole("row", { name: /20261025NAPIREQ1/ });
@@ -371,7 +371,7 @@ test.describe("model gateway administration", () => {
 
     await page.goto("./t/acme/config/model-gateway/mgw_napi_inf?tab=reconciliation");
     await expect(page.getByTestId("reconciliation-unavailable")).toContainText(
-      "连接不具备需要的管理级别",
+      "连接未达到需要的管理级别",
     );
     await expect(page.getByRole("button", { name: "生成报告" })).toHaveCount(0);
     expect(reconciliations().filter((r) => r.startsWith("mgw_napi_inf"))).toEqual([]);
@@ -383,7 +383,7 @@ test.describe("model gateway administration", () => {
     seedNewApiProviders(gw);
 
     await page.goto("./t/acme/config/model-gateway/mgw_napi");
-    await page.getByRole("tab", { name: "外部账号" }).click();
+    await page.getByRole("tab", { name: "外部账户" }).click();
     const card = page.getByTestId("key-rotation-card");
     await expect(card.getByTestId("key-rotation-empty")).toBeVisible();
     await expect(page.getByText("****k7q2")).toBeVisible();
@@ -401,10 +401,10 @@ test.describe("model gateway administration", () => {
     expect(gw.writes.filter((w) => w.key.endsWith(":rotate-inference-key"))).toHaveLength(1);
 
     await page.goto("./t/acme/config/model-gateway/mgw_napi_inf");
-    await page.getByRole("tab", { name: "外部账号" }).click();
+    await page.getByRole("tab", { name: "外部账户" }).click();
     const other = page.getByTestId("key-rotation-card");
     await expect(other.getByTestId("key-rotation-unavailable")).toContainText(
-      "连接不具备需要的管理级别",
+      "连接未达到需要的管理级别",
     );
     await expect(other.getByRole("button", { name: "轮换推理 Key" })).toBeDisabled();
     expect(gw.operations.filter((o) => o.provider_id === "mgw_napi_inf")).toEqual([]);
@@ -420,7 +420,7 @@ test.describe("model gateway administration", () => {
 
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "CLIProxyAPI" }).click();
@@ -432,7 +432,7 @@ test.describe("model gateway administration", () => {
     await dialog.getByRole("combobox", { name: "管理级别" }).click();
     await page.getByRole("option", { name: "专属后端" }).click();
     await expect(dialog.getByTestId("dedicated-warning")).toContainText(
-      "全局管理凭据可以控制整个后端",
+      "全局管理凭据可控制整个后端",
     );
     const save = dialog.getByRole("button", { name: "保存" });
     await expect(save).toBeDisabled();
@@ -454,9 +454,9 @@ test.describe("model gateway administration", () => {
     );
     await expect(card.getByTestId("external-usage")).toContainText("9 次请求，其中失败 2 次");
 
-    await page.getByRole("tab", { name: "外部账号" }).click();
+    await page.getByRole("tab", { name: "外部账户" }).click();
     const accounts = page.getByTestId("external-accounts-card");
-    const table = accounts.getByRole("table", { name: "外部账号（后端上报）" });
+    const table = accounts.getByRole("table", { name: "外部账户（后端上报）" });
     await expect(table).toContainText("d***@e***.com");
     await expect(table).toContainText("codex");
     await expect(table).toContainText("暂不可用");
@@ -499,33 +499,33 @@ test.describe("model gateway administration", () => {
     await expect(page.getByRole("heading", { name: "模型网关插件" })).toBeVisible();
     const native = page.getByTestId("plugin-opengent");
     const cpa = page.getByTestId("plugin-cliproxyapi");
-    await expect(native).toContainText("一方内置");
+    await expect(native).toContainText("内置");
     await expect(native).toContainText("已启用");
     await expect(cpa).toContainText("外部服务");
     await expect(cpa).toContainText("未启用");
     await expect(cpa).toContainText("v8.0.36");
-    await cpa.getByRole("button", { name: "构建摘要与契约信息" }).click();
+    await cpa.getByRole("button", { name: "技术信息" }).click();
     await expect(cpa.getByTestId("plugin-digest-cliproxyapi")).toHaveText(/^sha256:[0-9a-f]{64}$/);
-    await expect(cpa).toContainText(/不支持（锁定版本上未验证）：.*oauth/);
+    await expect(cpa).toContainText(/不支持（尚未验证）：.*oauth/);
     await expect(cpa).toContainText(/不支持（本租户未启用）：.*inference/);
-    await expect(cpa).toContainText(/CLIProxyAPI 会把上游错误文本写到它自己的标准输出/);
+    await expect(cpa).toContainText(/CLIProxyAPI 会把错误内容写到标准输出/);
     await expect(cpa).toContainText(/没有配置的模型返回 400/);
 
     await page.goto("./t/acme/config/model-gateway");
     await page.getByRole("button", { name: "添加供应商或连接" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "外部网关连接" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "外部连接" }).click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("combobox", { name: "类型" }).click();
     await page.getByRole("option", { name: "New API" }).click();
     await dialog.getByLabel("名称").fill("New API 研发");
     await dialog.getByLabel("推理地址").fill("https://newapi.example.com");
     await dialog.getByLabel("推理凭据").fill("sk-newapi-PLAINTEXT-x1y2");
-    await expect(dialog.getByText("该插件尚未在本租户启用")).toBeVisible();
+    await expect(dialog.getByText("该插件未在本租户启用")).toBeVisible();
     await expect(dialog.getByRole("button", { name: "保存" })).toBeDisabled();
     expect(gw.providers).toHaveLength(0);
 
-    await dialog.getByRole("button", { name: "立即启用该插件" }).click();
-    await expect(dialog.getByText("该插件尚未在本租户启用")).toHaveCount(0);
+    await dialog.getByRole("button", { name: "启用插件" }).click();
+    await expect(dialog.getByText("该插件未在本租户启用")).toHaveCount(0);
     await dialog.getByRole("button", { name: "保存" }).click();
     await expect(page.getByRole("heading", { name: "New API 研发" })).toBeVisible();
 
@@ -534,8 +534,8 @@ test.describe("model gateway administration", () => {
     await expect(nap).toContainText("1 个连接");
     await nap.getByRole("button", { name: "停用" }).click();
     const confirm = page.getByRole("alertdialog");
-    await expect(confirm).toContainText("停用后新请求不再经过 New API 的连接（1 个连接）");
-    await expect(confirm).toContainText("连接、模型目录、路由组与用量历史都保留");
+    await expect(confirm).toContainText("新请求不再经过 New API（1 个连接）");
+    await expect(confirm).toContainText("连接、路由组与用量历史都保留");
     await confirm.getByRole("button", { name: "停用" }).click();
     await expect(nap.getByText("未启用", { exact: true })).toBeVisible();
     await expect(nap).toContainText("1 个连接");
@@ -565,7 +565,7 @@ test.describe("model gateway administration", () => {
     await expect(sheet.getByLabel("Base URL")).toHaveValue(
       "https://ark.cn-beijing.volces.com/api/coding/v3",
     );
-    await expect(sheet.getByText(/已预填 2 个套餐推荐模型/)).toBeVisible();
+    await expect(sheet.getByText(/已填入 2 个该套餐推荐的模型/)).toBeVisible();
 
     await sheet.getByRole("button", { name: "Pay as you go" }).click();
     await expect(sheet.getByLabel("Base URL")).toHaveValue(
@@ -701,10 +701,10 @@ test.describe("model gateway administration", () => {
     await page.goto("./t/acme/config/route-groups/mrg_live?tab=health");
     const panel = page.getByTestId("route-group-health-panel");
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText("Gateway 在线");
+    await expect(panel).toContainText("模型网关在线");
     await expect(panel).toContainText("部分降级");
     await expect(panel).toContainText("触发限流");
-    await expect(panel).toContainText("限流沉底");
+    await expect(panel).toContainText("限流后移");
 
     await panel
       .getByRole("row", { name: /Key Alpha/ })
@@ -743,7 +743,7 @@ test.describe("model gateway administration", () => {
     const sub = page.getByTestId("plugin-sub2api");
     await expect(sub).toContainText("平台禁止");
     await expect(sub.getByRole("button", { name: "启用" })).toBeDisabled();
-    await expect(sub).toContainText(/平台禁止了该插件：本租户不能启用/);
+    await expect(sub).toContainText(/平台禁止了该插件，不能启用/);
   });
 
   test("defaults instance_model_gateway on and lets tenant admins toggle it", async ({ page }) => {
@@ -759,7 +759,7 @@ test.describe("model gateway administration", () => {
       .toMatchObject({ instance_model_gateway: false });
     await expect(toggle).toHaveCount(0);
     await page.reload();
-    await page.getByRole("button", { name: "网关设置", exact: true }).click();
+    await page.getByRole("button", { name: "模型网关设置", exact: true }).click();
     await expect(
       page.getByRole("dialog").getByRole("switch", { name: "实例经模型网关使用模型" }),
     ).not.toBeChecked();

@@ -10,7 +10,7 @@ test.describe("skills, MCP and plugins", () => {
     await page.goto("./t/acme/capabilities");
     await page.getByRole("button", { name: "新建 Skill" }).first().click();
     const dialog = page.getByRole("dialog");
-    await dialog.getByRole("tab", { name: "手动新建" }).click();
+    await dialog.getByRole("tab", { name: "手动编写" }).click();
     await dialog.getByLabel("名称").fill("code-review");
     await dialog.getByRole("checkbox", { name: "Claude Code" }).click();
     await dialog.getByRole("button", { name: "保存" }).click();
@@ -115,7 +115,7 @@ test.describe("skills, MCP and plugins", () => {
     await dialog.getByLabel("名称").fill("linear");
     await dialog.getByRole("button", { name: "远程" }).click();
     await dialog.getByLabel("地址").fill("https://mcp.linear.app/mcp");
-    await dialog.getByRole("button", { name: "Gateway 代理（推荐）" }).click();
+    await dialog.getByRole("button", { name: "平台网关代理（推荐）" }).click();
     await dialog.getByRole("button", { name: "添加" }).click();
     await dialog.getByLabel("请求头第 1 行的名称").fill("Authorization");
     await dialog.getByLabel("请求头第 1 行的来源").click();
@@ -125,7 +125,7 @@ test.describe("skills, MCP and plugins", () => {
 
     await expect(page.getByText("linear 的远程域名")).toHaveCount(0);
     const row = page.getByRole("row", { name: /linear/ });
-    await expect(row.getByText("Gateway 代理")).toBeVisible();
+    await expect(row.getByText("平台网关代理")).toBeVisible();
     expect(state.writes.find((w) => w.key === "POST /mcp-proxy/servers")?.body).toMatchObject({
       remote: {
         url: "https://mcp.linear.app/mcp",
@@ -135,12 +135,12 @@ test.describe("skills, MCP and plugins", () => {
 
     await row.getByLabel("linear 的操作").click();
     await page.getByRole("menuitem", { name: "测试连通性" }).click();
-    await expect(page.getByText("Gateway 可访问 linear（42 ms）")).toBeVisible();
+    await expect(page.getByText("平台网关可以访问 linear（42 ms）")).toBeVisible();
 
     await row.getByLabel("linear 的操作").click();
-    await page.getByRole("menuitem", { name: "代理审计" }).click();
+    await page.getByRole("menuitem", { name: "请求记录" }).click();
     const sheet = page.getByRole("dialog");
-    await expect(sheet.getByText("linear 的代理请求审计")).toBeVisible();
+    await expect(sheet.getByText("linear 的请求记录")).toBeVisible();
     await expect(sheet.getByText("ins_demo1")).toBeVisible();
     await expect(sheet.getByText("68 ms")).toBeVisible();
   });
@@ -175,7 +175,7 @@ test.describe("skills, MCP and plugins", () => {
     await expect(dialog.getByText(/插件带有钩子/)).toBeVisible();
     await expect(dialog.getByText("./hooks/log.sh")).toBeVisible();
     await expect(
-      dialog.getByRole("button", { name: "还有 1 个环境变量未选择密钥" }),
+      dialog.getByRole("button", { name: "还有 1 个环境变量需要选择密钥" }),
     ).toBeDisabled();
     await dialog.getByLabel("JIRA_TOKEN 使用的密钥").click();
     await page.getByRole("option", { name: "jira-token" }).click();

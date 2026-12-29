@@ -149,7 +149,7 @@ test.describe("design system invariants", () => {
     await page.goto("./t/acme");
     await expect(page.getByRole("link", { name: /^实例/ }).last()).toBeVisible();
 
-    const metricLink = page.getByRole("link", { name: /^执行目标/ });
+    const metricLink = page.locator("a.group\\/metric").filter({ hasText: "机器" });
     await metricLink.focus();
     await page.keyboard.press("Tab");
     const focusedMetric = page.locator("a.group\\/metric:focus-visible");

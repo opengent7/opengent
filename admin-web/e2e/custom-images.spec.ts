@@ -28,7 +28,7 @@ test.describe("custom images", () => {
     await expect(preview).toContainText(
       'ENTRYPOINT ["tini", "--", "/opt/opengent/runtime/og-init"]',
     );
-    await expect(page.getByText("规范有效")).toBeVisible();
+    await expect(page.getByText("配方有效")).toBeVisible();
     await page.getByRole("button", { name: "创建", exact: true }).click();
 
     await expect(page).toHaveURL(/\/config\/custom-images\/cim_\d+$/);
@@ -43,9 +43,7 @@ test.describe("custom images", () => {
     await page.getByRole("button", { name: "构建", exact: true }).first().click();
     const dialog = page.getByRole("dialog", { name: "构建 Java 21" });
     await dialog.getByRole("button", { name: "开始构建" }).click();
-    await expect(dialog.getByRole("alert")).toContainText(
-      "部署未开启镜像构建服务，请联系平台管理员。",
-    );
+    await expect(dialog.getByRole("alert")).toContainText("平台未开启镜像构建，请联系平台管理员。");
 
     images.buildError = undefined;
     await dialog.getByRole("button", { name: "开始构建" }).click();
@@ -64,7 +62,7 @@ test.describe("custom images", () => {
     await expect(
       page.getByRole("heading", { name: "构建", exact: true, level: 1 }).locator(".."),
     ).toContainText("已构建");
-    await expect(page.getByText("产物已推送，尚未判定")).toBeVisible();
+    await expect(page.getByText("镜像已推送，扫描结果尚未判定")).toBeVisible();
     await expect(page.getByRole("button", { name: "取消构建" })).toBeHidden();
   });
 
@@ -217,7 +215,7 @@ test.describe("custom images", () => {
     await switches.getByLabel("回退前等待（小时）").fill("72");
     await expect(switches.getByText("必须是 1–48 之间的整数")).toBeVisible();
     await switches.getByLabel("回退前等待（小时）").fill("36");
-    await switches.getByRole("button", { name: "记为待生效并构建" }).click();
+    await switches.getByRole("button", { name: "先构建，稍后升级" }).click();
     await switches.getByRole("button", { name: "空闲时重启切换" }).click();
     const policy = page.getByRole("region", { name: "自定义镜像策略" });
     await policy.getByRole("button", { name: "保存" }).click();
@@ -254,7 +252,7 @@ test.describe("custom images", () => {
 
     await page.goto("./t/acme/projects/prj_web?tab=environment");
     await expect(page.getByText(`新实例默认使用：${image.name}`)).toBeVisible();
-    await expect(page.getByText("项目没有设置默认镜像，沿用租户默认镜像。")).toBeVisible();
+    await expect(page.getByText("项目没有设置默认镜像，使用租户默认镜像。")).toBeVisible();
 
     const imageCard = page
       .locator("[data-slot=card]")
@@ -368,7 +366,7 @@ test.describe("custom images", () => {
     await filtered;
     await expect(page.getByRole("link", { name: "img-user" })).toBeVisible();
     await expect(page.getByRole("link", { name: "img-next" })).toBeVisible();
-    await expect(page.getByText("下次启动换到该镜像")).toBeVisible();
+    await expect(page.getByText("下次启动切换到该镜像")).toBeVisible();
     await expect(page.getByRole("link", { name: "bob-dev" })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "fell-back" })).toHaveCount(0);
   });
@@ -390,8 +388,8 @@ test.describe("custom images", () => {
       },
     });
     await page.goto("./t/acme/instances/ins_fell-back");
-    await expect(page.getByText("已回退到平台标准镜像")).toBeVisible();
-    await expect(page.getByText(/重建失败/)).toBeVisible();
+    await expect(page.getByText("已改用平台标准镜像")).toBeVisible();
+    await expect(page.getByText(/构建失败/)).toBeVisible();
   });
 
   test("super admins outside the tenant are read-only when the platform says so", async ({
@@ -445,7 +443,7 @@ test.describe("custom images", () => {
     await expect(presetsSection).toBeVisible();
     await presetsSection.getByRole("button", { name: "查看 Python 与 uv 详情" }).click();
     const sheet = page.getByRole("dialog");
-    await expect(sheet.getByText("预置工具与依赖")).toBeVisible();
+    await expect(sheet.getByText("预装工具与依赖")).toBeVisible();
     await sheet.getByRole("link", { name: "使用预设" }).click();
 
     await expect(page).toHaveURL(/\/config\/custom-images\/new\?preset=python-uv$/);

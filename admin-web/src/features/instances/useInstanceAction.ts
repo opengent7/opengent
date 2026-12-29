@@ -10,6 +10,7 @@ import { toast } from "~/components/ui/toast";
 import { dashboardKeys } from "~/features/dashboard/api";
 import type { InstanceAction } from "~/features/instances/actions";
 import { instanceKeys, instanceSummaryFilters } from "~/features/instances/api";
+import { describeFailure, failureText } from "~/features/instances/failure";
 import { setAbortOperationPollersHandler } from "~/features/instances/operationPollers";
 import { operationKeys } from "~/features/operations/api";
 
@@ -462,7 +463,7 @@ async function executeInstanceAction(args: {
         toast.update(progress, {
           type: "error",
           title: t(`actions.${action}.failed`, { name: inst.name }),
-          description: err.message,
+          description: failureText(describeFailure(err.code, err.message)),
           timeout: 0,
         });
         return;
@@ -506,6 +507,12 @@ type BulkTargetOutcome =
   | { kind: "succeeded" }
   | { kind: "failed"; detail: string }
   | { kind: "unknown"; detail: string };
+
+function bulkFailureDetail(err: unknown): string {
+  if (!(err instanceof OpenGentOperationError)) return errorMessage(err);
+  const { reason, detail } = describeFailure(err.code, err.message);
+  return failureText({ reason, detail });
+}
 
 type PendingBulkOp = {
   idx: number;
@@ -560,8 +567,7 @@ async function executeBulkInstanceAction(args: {
             }
           } catch (err) {
             if (ac.signal.aborted) return;
-            const detail = err instanceof OpenGentOperationError ? err.message : errorMessage(err);
-            outcomes[idx] = { kind: "failed", detail };
+            outcomes[idx] = { kind: "failed", detail: bulkFailureDetail(err) };
           }
         }
       }),
@@ -603,7 +609,7 @@ async function executeBulkInstanceAction(args: {
           } catch (pollErr) {
             if (ac.signal.aborted) return;
             if (pollErr instanceof OpenGentOperationError) {
-              outcomes[item.idx] = { kind: "failed", detail: pollErr.message };
+              outcomes[item.idx] = { kind: "failed", detail: bulkFailureDetail(pollErr) };
             } else {
               outcomes[item.idx] = { kind: "unknown", detail: errorMessage(pollErr) };
             }

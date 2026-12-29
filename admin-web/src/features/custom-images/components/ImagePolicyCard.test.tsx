@@ -156,7 +156,7 @@ it("saves the build and rollout switches and shows the effective values", async 
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
   await user.clear(grace);
   await user.type(grace, "36");
-  await user.click(within(region).getByRole("button", { name: "记为待生效并构建" }));
+  await user.click(within(region).getByRole("button", { name: "先构建，稍后升级" }));
   await user.click(within(region).getByRole("button", { name: "空闲时重启切换" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() =>
@@ -281,6 +281,7 @@ it("explains the super admin read-only rejection", async () => {
   await user.click(await screen.findByRole("switch", { name: "待审批的修订可以先构建" }));
   await user.click(screen.getByRole("button", { name: "保存" }));
   expect(
-    (await screen.findAllByText(/超级管理员在租户视图中只读，不能修改自定义镜像与镜像策略/)).length,
+    (await screen.findAllByText(/超级管理员在租户视图中只能查看，不能修改自定义镜像与镜像策略/))
+      .length,
   ).toBeGreaterThan(0);
 });

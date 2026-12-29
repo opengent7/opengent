@@ -27,11 +27,11 @@ test.describe("dashboard, audit and settings", () => {
   test("audit log filters through the URL and opens the detail drawer", async ({ page }) => {
     await mockApi(page, { persona: "auditor" });
     await page.goto("./t/acme/audit?result=failure");
-    await expect(page.getByRole("button", { name: "删除执行目标" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "删除机器" })).toBeVisible();
     await expect(page.getByRole("button", { name: "创建项目" })).toHaveCount(0);
-    await page.getByRole("button", { name: "删除执行目标" }).click();
+    await page.getByRole("button", { name: "删除机器" }).click();
     const drawer = page.getByRole("dialog");
-    await expect(drawer).toContainText("执行目标");
+    await expect(drawer).toContainText("机器");
     await expect(drawer).toContainText("tgt_main");
     await expect(drawer).toContainText('"reason": "denied"');
     await drawer.getByRole("button", { name: "关闭" }).click();

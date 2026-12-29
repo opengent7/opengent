@@ -74,7 +74,7 @@ describe("SubscriptionSignInDialog", () => {
     );
 
     const dialog = within(await screen.findByRole("dialog"));
-    const startBtn = dialog.getByRole("button", { name: "发起登录" });
+    const startBtn = dialog.getByRole("button", { name: "开始登录" });
     expect(startBtn).toBeDisabled();
 
     await user.click(dialog.getByRole("checkbox"));
@@ -153,7 +153,7 @@ describe("SubscriptionSignInDialog", () => {
       }),
     );
     await user.click(dialog.getByRole("checkbox"));
-    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+    await user.click(dialog.getByRole("button", { name: "开始登录" }));
 
     expect(await dialog.findByTestId("device-fallback-notice")).toBeVisible();
     expect(await dialog.findByTestId("pkce-callback-waiting")).toBeVisible();
@@ -209,13 +209,13 @@ describe("SubscriptionSignInDialog", () => {
     await user.click(dialog.getByRole("checkbox"));
     const hostInput = dialog.getByLabelText("GitHub Enterprise Cloud 域名（可选）");
     await user.type(hostInput, "https://evil.example.com");
-    expect(dialog.getByRole("button", { name: "发起登录" })).toBeDisabled();
-    expect(dialog.getByText("仅允许合法的 *.ghe.com 企业子域名（不含协议与路径）。")).toBeVisible();
+    expect(dialog.getByRole("button", { name: "开始登录" })).toBeDisabled();
+    expect(dialog.getByText("请输入 *.ghe.com 域名，不含 https:// 与路径。")).toBeVisible();
 
     await user.clear(hostInput);
     await user.type(hostInput, "acme.ghe.com");
-    expect(dialog.getByRole("button", { name: "发起登录" })).toBeEnabled();
-    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+    expect(dialog.getByRole("button", { name: "开始登录" })).toBeEnabled();
+    await user.click(dialog.getByRole("button", { name: "开始登录" }));
 
     await waitFor(() =>
       expect(startSpy).toHaveBeenCalledWith(
@@ -254,7 +254,7 @@ describe("SubscriptionSignInDialog", () => {
       }),
     );
     await user.click(dialog.getByRole("checkbox"));
-    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+    await user.click(dialog.getByRole("button", { name: "开始登录" }));
 
     expect(await dialog.findByTestId("device-code-waiting")).toBeVisible();
     await waitFor(() => expect(api.modelGateway.getDeviceSignin).toHaveBeenCalled());
@@ -305,7 +305,7 @@ describe("SubscriptionSignInDialog", () => {
       }),
     );
     await user.click(dialog.getByRole("checkbox"));
-    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+    await user.click(dialog.getByRole("button", { name: "开始登录" }));
 
     expect(await dialog.findByTestId("device-code-waiting")).toBeVisible();
     await waitFor(() => expect(api.modelGateway.getDeviceSignin).toHaveBeenCalledTimes(1));
@@ -343,7 +343,7 @@ describe("SubscriptionSignInDialog", () => {
 
     const dialog = within(await screen.findByRole("dialog"));
     await user.click(dialog.getByRole("checkbox"));
-    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+    await user.click(dialog.getByRole("button", { name: "开始登录" }));
 
     await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
     expect(dialog.queryByTestId("device-fallback-notice")).not.toBeInTheDocument();
@@ -372,7 +372,7 @@ describe("SubscriptionSignInDialog", () => {
       }),
     );
     await user.click(dialog.getByRole("checkbox"));
-    await user.click(dialog.getByRole("button", { name: "发起登录" }));
+    await user.click(dialog.getByRole("button", { name: "开始登录" }));
 
     expect(await dialog.findByTestId("device-code-waiting")).toBeVisible();
     await waitFor(() => expect(document.querySelector("[data-api-error]")).toBeVisible());

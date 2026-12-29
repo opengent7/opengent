@@ -115,8 +115,7 @@ it("keeps external connection accounts read-only", async () => {
     provider_kind: "external_connector",
   });
   expect(
-    (await screen.findAllByText("外部连接的账户从外部平台同步，这里只读；请在外部平台中管理。"))
-      .length,
+    (await screen.findAllByText("外部连接的账户来自外部平台，请在外部平台中管理。")).length,
   ).toBeGreaterThan(0);
   expect(screen.queryByRole("button", { name: "添加账户" })).not.toBeInTheDocument();
 });

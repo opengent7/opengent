@@ -157,7 +157,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
 
     await user.click(screen.getByRole("button", { name: "打开转移" }));
     const dialog = await screen.findByRole("dialog", { name: "转移实例？" });
-    expect(await within(dialog).findByText(/原所有者仍在当前项目成员列表中/)).toBeVisible();
+    expect(await within(dialog).findByText(/原所有者仍在项目中/)).toBeVisible();
     const submit = within(dialog).getByRole("button", { name: "转移所有者" });
     expect(submit).toBeDisabled();
 
@@ -230,9 +230,7 @@ describe("useInstanceActionUI reclaim dialogs", () => {
     await user.click(await screen.findByRole("option", { name: /新所有者/ }));
     await user.click(within(dialog).getByRole("button", { name: "转移所有者" }));
 
-    expect(
-      await within(dialog).findByText(/原所有者仍是该项目的活跃成员，暂不可强制转移实例/),
-    ).toBeVisible();
+    expect(await within(dialog).findByText(/原所有者仍是项目成员，不能转移实例/)).toBeVisible();
   });
 });
 
@@ -313,8 +311,8 @@ describe("useInstanceActionUI rebuild and restore target selector", () => {
         expect.objectContaining({ query: { project_id: "prj_test" } }),
       ),
     );
-    const select = within(dialog).getByRole("combobox", { name: "执行目标" });
-    expect(select).toHaveTextContent("保持当前执行目标");
+    const select = within(dialog).getByRole("combobox", { name: "机器" });
+    expect(select).toHaveTextContent("保持当前机器");
 
     await user.click(within(dialog).getByRole("button", { name: "重建" }));
     await waitFor(() =>
@@ -323,7 +321,7 @@ describe("useInstanceActionUI rebuild and restore target selector", () => {
 
     await user.click(screen.getByRole("button", { name: "打开重建" }));
     const dialog2 = screen.getByRole("alertdialog", { name: "重建实例？" });
-    const select2 = within(dialog2).getByRole("combobox", { name: "执行目标" });
+    const select2 = within(dialog2).getByRole("combobox", { name: "机器" });
     await user.click(select2);
     expect(
       await screen.findByRole("option", { name: /docker-a.*Docker 主机.*当前/ }),
@@ -344,23 +342,23 @@ describe("useInstanceActionUI rebuild and restore target selector", () => {
 
     await user.click(screen.getByRole("button", { name: "打开恢复" }));
     const dialog = screen.getByRole("alertdialog", { name: "恢复归档实例？" });
-    const select = within(dialog).getByRole("combobox", { name: "执行目标" });
-    expect(select).toHaveTextContent("使用原目标或自动调度");
+    const select = within(dialog).getByRole("combobox", { name: "机器" });
+    expect(select).toHaveTextContent("使用原机器或自动调度");
     await user.click(select);
     await user.click(await screen.findByRole("option", { name: /k8s-b/ }));
     await user.click(within(dialog).getByRole("button", { name: "取消" }));
 
     await user.click(screen.getByRole("button", { name: "打开恢复" }));
     const reopened = screen.getByRole("alertdialog", { name: "恢复归档实例？" });
-    expect(within(reopened).getByRole("combobox", { name: "执行目标" })).toHaveTextContent(
-      "使用原目标或自动调度",
+    expect(within(reopened).getByRole("combobox", { name: "机器" })).toHaveTextContent(
+      "使用原机器或自动调度",
     );
     await user.click(within(reopened).getByRole("button", { name: "恢复归档" }));
     await waitFor(() => expect(mocks.run).toHaveBeenCalledWith("restore", INSTANCE, {}));
 
     await user.click(screen.getByRole("button", { name: "打开恢复" }));
     const dialog3 = screen.getByRole("alertdialog", { name: "恢复归档实例？" });
-    await user.click(within(dialog3).getByRole("combobox", { name: "执行目标" }));
+    await user.click(within(dialog3).getByRole("combobox", { name: "机器" }));
     await user.click(await screen.findByRole("option", { name: /k8s-b/ }));
     await user.click(within(dialog3).getByRole("button", { name: "恢复归档" }));
     await waitFor(() =>

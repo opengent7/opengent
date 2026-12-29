@@ -96,12 +96,14 @@ describe("RouteGroupEditorSheet", () => {
     expect(screen.queryByRole("button", { name: "速度优先" })).toBeNull();
     await user.click(screen.getByRole("button", { name: /显示更多策略/ }));
     await user.click(screen.getByRole("button", { name: "速度优先" }));
-    expect(screen.getByText(/首内容延迟（TTFT）与输出速度（TPS）/)).toBeVisible();
+    expect(screen.getByText(/首字更快、输出更快/)).toBeVisible();
     expect(screen.getByText("限流后顺序")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "手动指定" }));
     expect(screen.queryByText("限流后顺序")).not.toBeInTheDocument();
-    expect(screen.getByText(/手动指定模式下直接发往所选成员/)).toBeVisible();
+    expect(
+      screen.getByText(/所有请求都发往所选成员，内容路由规则与决策模型暂停生效/),
+    ).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "设为当前" }));
     await user.click(screen.getByRole("button", { name: "保存并发布" }));

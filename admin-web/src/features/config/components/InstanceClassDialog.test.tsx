@@ -42,9 +42,7 @@ it("forces the standard sandbox when SSH is allowed and submits the SSH target t
   expect(dialog.getByRole("button", { name: "gvisor" })).toBeDisabled();
   expect(dialog.getByRole("button", { name: "kata" })).toBeDisabled();
   expect(
-    dialog.getByText(
-      "SSH 主机与宿主机共享内核，因此允许 SSH 的规格只能使用 standard；gvisor 和 kata 需要 Kubernetes 机器。",
-    ),
+    dialog.getByText("SSH 主机上的实例共享宿主机内核，允许 SSH 的规格只能使用 standard。"),
   ).toBeVisible();
 
   await user.click(dialog.getByRole("checkbox", { name: "SSH" }));
@@ -255,6 +253,6 @@ it("evaluates dynamic sandbox driver limits from listSandboxDrivers when sandbox
   const dialog = within(await screen.findByRole("dialog"));
   await user.click(dialog.getByRole("checkbox", { name: "沙箱平台" }));
 
-  expect(await dialog.findByText(/满足以下驱动的单实例资源上限：E2B Unlimited/)).toBeVisible();
-  expect(dialog.getByText(/超出以下驱动的单实例资源上限.*Small Quota Sandbox/)).toBeVisible();
+  expect(await dialog.findByText(/资源在这些驱动的单实例上限内：E2B Unlimited/)).toBeVisible();
+  expect(dialog.getByText(/资源超出这些驱动的单实例上限.*Small Quota Sandbox/)).toBeVisible();
 });
