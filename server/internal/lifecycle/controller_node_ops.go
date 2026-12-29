@@ -1029,9 +1029,6 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		return c.setPhaseFor(ctx, op, inst, phaseRestore, 0)
 	}
 	nextPhase := phaseConfigure
-	if inst.SessionRevokeVersion > 0 {
-		nextPhase = phaseRevokeBeforeConfigure
-	}
 	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
 		if inst.State == string(domain.StateProvisioning) {
 			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{

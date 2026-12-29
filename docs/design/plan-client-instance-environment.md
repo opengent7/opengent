@@ -1,8 +1,8 @@
 # 客户端与平台融合：本机第一环境、云端环境与按需自动创建（需求与方案）
 
-> 状态：进行中（§9 全部 19 项已随 D-151 定案收口，PR 1–5、步骤 9/10/12、W4 与移动端连接底座均已实施验证；剩余 M5 移动端完整 UI 及 §7.5/§10 真机/在线实测项）
-> 最后核对：2026-12-17（按 D-151 全量定案并代码收口 §9 全部 12 项待确认项，同步 §4/§5/§9/§10/§11）
-> 关联代码：t3code/apps/web/src/opengent/、t3code/packages/client-runtime/、t3code/packages/opengent-instances/、t3code/apps/server/src/opengent/、server/internal/runtimeagent/、server/internal/oginit/、server/internal/service/、server/api/openapi.yaml
+> 状态：进行中（§9 全部 19 项已随 D-151 定案收口，PR 1–5、步骤 9/10/12、W4 与移动端连接底座均已落地；Web / 桌面端 §7.5 与 §10 四项已于 2026-12-29 完成隔离真机在线实测并闭环 4 项控制面/Runtime 缺陷，余下 2 项 `t3code` 子模块缺陷待独立 `t3code` PR 跟进，M5 移动端完整页面仍随 M5 延期）
+> 最后核对：2026-12-29（完成 §7.5 Web/Electron 休眠历史只读验收表与 §10 四项真机在线实测，记录实测数据、主仓 4 项修复闭环与 2 项 `t3code` 独立 PR 跟踪项）
+> 关联代码：t3code/apps/web/src/opengent/、t3code/packages/client-runtime/、t3code/packages/opengent-instances/、t3code/apps/server/src/opengent/、server/internal/runtimeagent/、server/internal/oginit/、server/internal/service/、server/internal/lifecycle/、server/internal/domain/、server/api/openapi.yaml
 
 M3 交付的客户端把 OpenGent 的概念（双模式切换、实例、Agent、模型供应商）外挂在 T3 Code 的概念（本机环境、远程环境、Provider）旁边。按 [D-147](decisions.md) 定案，本文给出把两套概念彻底合成一套（**桌面端本机作为第一环境 + 登录后云端环境同屏共存，成员端去“实例”化，原生“添加环境”首卡融入云端创建与按需自动创建**）的需求、设计、跨信任域隔离不变量与分批实施步骤。需求口径以 [PRD v1.63](prd-opengent.md) 为准。
 
@@ -24,6 +24,7 @@ M3 交付的客户端把 OpenGent 的概念（双模式切换、实例、Agent�
 | PR 5（`AddEnvironmentDialog` 首卡薄插槽 + 按需自动创建 + W5） | **已实施** | 零键盘输入一键创建、配额自愈、绝不登录静默创建、W5 24h 幂等与超窗待确认 |
 | 第三 / 四期（条目级热生效、ACP 运行中安装、W4 与移动端复用） | **第三期与 W4 已实施 / 移动端连接底座已落地** | 步骤 9/10/12 已落地（含 `OPENGENT_MODEL_PROXY_URL` 端口锁定与 Codex 热同步无取消回滚；滚动升级期间兼容旧版 Runtime Agent）；**步骤 17 W4** 已落地（`SeenPathsCache` + `useProjectPathSearch` 零 RPC 本地回退 + `ComposerCommandMenu` 采集时间提示 + 手动清除入口，按 §9.15 默认永不过期、除非显式删除或随 W1 清除）；**步骤 14** 已落地 `apps/mobile` 的 `@opengent/instances` `PlatformConnectionSource` 复用底座与单测（完整登录与移动端页面随 M5） |
 | §9 全部 12 项待确认项定案与代码收口 | **已定案并实施验证** | [D-151](decisions.md)（7 项实施收口：`9.2`/`9.5`/`9.6`/`9.7`/`9.9`/`9.12`/`9.19`；5 项定案暂缓独立立项：`9.10`/`9.14`/`9.16`/`9.17`/`9.18`；§9 全部 19 项零悬置） |
+| §7.5 & §10 Web / 桌面端真机在线实测收口 | **已完成实测与主仓缺陷闭环（2 项 `t3code` 缺陷待独立 PR）** | 2026-12-29 在隔离 Docker Compose + 真实 Runtime（`t3 0.1.18-og-5aff863b67`）+ Chromium / Electron 完成全量在线实测：主仓闭环 4 项缺陷（§6.6 #4 成员密钥/插件/MCP 保护、转移/待吊销启动死锁 `SESSION_REVOKE_FAILED`、`PATCH /tenant-agents/{key}` ACP `capability_sync` 入队、Runtime 默认 `provider_hot_reload` 特征）并完成在线复测 `PASS`；余 2 项 `t3code` 子模块缺陷（休眠缓存列表在 `/` 与侧边栏未展示、`maxRuntimeMode` 锁定下 `managedProjection.ts` 误拒 `qwen-code`）已定位并列为独立 `t3code` PR 跟踪项 |
 
 ### 章节目录
 
@@ -845,15 +846,17 @@ sequenceDiagram
 - 端到端：添加云端环境（零键盘输入 / 高级选项 / 配额不足就地休眠自愈）；按需自动创建（复用已有 / 无可用新建）；客户端开着时休眠零被动唤醒；吊销会话后自动恢复；新增协议后不重启出现 Provider。
 - 每个改动了运行时行为的 PR 同步更新 `runtime/arch-client.md`、`runtime/guide-member-client.md`、`runtime/arch-platform.md` 中对应的部分。
 
-**休眠历史：第二期 Web / 桌面端验收（尚未执行）。** 用有权账号查看一段可辨认的测试对话并确认缓存已落盘，再休眠实例。以下只读流程允许向控制面核对账号、租户和访问范围，但不能向实例请求数据。
+**休眠历史：第二期 Web / 桌面端真机在线验收（2026-12-29 已执行）。** 用有权账号查看一段可辨认的测试对话并确认缓存已落盘，再休眠实例。以下只读流程允许向控制面核对账号、租户和访问范围，但不能向实例请求数据。
 
-| 场景 | 通过条件 |
-| --- | --- |
-| 保持客户端打开，或刷新 Web / 完全退出并重开桌面端 | 列表和已缓存线程的正文都能读，标注“已休眠 / 本机缓存”，不冒充最新数据。打开、滚动、查找缓存内容后：无发往实例的 HTTP/WS 请求、无新增唤醒操作（含 `wakeInstance`、`reason=access`），实例仍休眠。 |
-| 新设备、缓存被清除 / 淘汰、版本不可读、仅缓存部分历史 | 明示无缓存或仅部分可读；不自动加载缺页或唤醒。缓存内容为 T3 落盘的 shell 与 thread 快照（按授权代号隔离，见 6.4），不额外缓存文件内容、终端回放；界面只读展示其中的线程列表与对话。 |
-| 在只读视图尝试发送、审批、回滚、终端输入或上传 | 在派发前拦下，不排队静默回放。所有者明确要求继续工作或取完整历史，才走 `:wake`；`Stopped` 要显式 `:start`。就绪后按 Runtime 的权威记录补齐历史，保留草稿，浏览历史不会发出消息。 共享接收人只看到“等待所有者唤醒”，生命周期请求为零。|
-| 显式登出、切换账号（平台不可达时也执行） | 旧分区立即隐藏并作废；缓存、凭据与索引实际删除成功后逐项销账，失败则持久化重试（首次渲染与最终冷读分别检查）；新账号即便对同一实例有共享权，也只在其新分区内经 W1 核验后重新积累，旧分区数据不可读 |
-| 获知成员被移除、租户停用、共享撤回、实例转移或删除 | 明确失权或切换到无权账号时，相应环境缓存和凭据清除，重开客户端或换账号不可再读；实例转移后原账号重开且核验为 `200 share` 时，降权后、share 尚未读取 Runtime 前旧线程列表与正文均为空；share 在线读取之后，只读视图展示该次授权取得的对话（6.13 W1）；其他有效授权不受影响。缓存不能充当授权依据。此处只承诺**设备获知撤权后的清除**，不承诺对完全离线设备远程擦除。 |
+- **实测环境**：本机隔离 Docker Compose 栈（`og-live-verify`，独立子网 `172.30.77.0/24`、独立 Postgres/Gateway/Server/Node/Egress 与容器内确定性 Mock LLM `og-live-verify-mock-llm`），`t3code` 子模块 `5aff863b67`（`OPENGENT_REMOTE=1` 构建 Web + Electron），Runtime 镜像 `linux/arm64`（`t3 0.1.18-og-5aff863b67`、`claude-code 2.1.300`、`codex 0.162.1`），测试后已全量清理。
+
+| 场景 | 通过条件 | Web 实测结果（Chromium） | 桌面端实测结果（Electron 冷退出重开） |
+| --- | --- | --- | --- |
+| 保持客户端打开，或刷新 Web / 完全退出并重开桌面端 | 列表和已缓存线程的正文都能读，标注“已休眠 / 本机缓存”，不冒充最新数据。打开、滚动、查找缓存内容后：无发往实例的 HTTP/WS 请求、无新增唤醒操作（含 `wakeInstance`、`reason=access`），实例仍休眠。 | **部分 PASS / 列表 FAIL**：直达 `/$envId/$threadId` 保持打开与硬刷新均可读缓存正文并标注「已休眠 · 本机缓存」，对实例 0 HTTP/WS、0 唤醒审计/操作、状态保持 `hibernated`（`PASS`）；但根路由 `/` 与侧边栏未展示休眠环境缓存线程列表（`FAIL`，`t3code` 缺陷 #3：`cloudBridge.ts:328` 省略 `enabled=false` 条目且无组件消费 `cacheStore.loadShell()`） | **部分 PASS / 列表 FAIL**：完全关闭 Electron 进程后冷启重开直达 `/#/$envId/$threadId` 可读缓存正文并标注「已休眠 · 本机缓存」，0 实例 HTTP/WS、0 唤醒审计、状态保持 `hibernated`（`PASS`）；根路由 `/` 侧边栏同样未展示休眠缓存线程列表（`FAIL`，同 `t3code` 缺陷 #3） |
+| 新设备、缓存被清除 / 淘汰、版本不可读、仅缓存部分历史 | 明示无缓存或仅部分可读；不自动加载缺页或唤醒。缓存内容为 T3 落盘的 shell 与 thread 快照（按授权代号隔离，见 6.4），不额外缓存文件内容、终端回放；界面只读展示其中的线程列表与对话。 | **PASS**：全新浏览器配置文件打开休眠线程路由展示「本设备尚未缓存此线程的历史消息。」+「已休眠 · 本机缓存」，0 实例 HTTP/WS、0 唤醒操作、实例保持 `hibernated` | **PASS**（以登出清区后冷启重开覆盖无缓存只读分支，未触发任何被动唤醒） |
+| 在只读视图尝试发送、审批、回滚、终端输入或上传 | 在派发前拦下，不排队静默回放。所有者明确要求继续工作或取完整历史，才走 `:wake`；`Stopped` 要显式 `:start`。就绪后按 Runtime 的权威记录补齐历史，保留草稿，浏览历史不会发出消息。共享接收人只看到“等待所有者唤醒”，生命周期请求为零。 | **PASS**：只读视图 `editableCount=0`（无输入框/上传控件）；所有者显式点击「唤醒并继续」（`POST :wake`）与停止态「启动并继续」（`POST :start`）均正常就绪，唤醒前未发送云端草稿 `UNSENT_CLOUD_DRAFT_PRESERVED_ACROSS_WAKE` 原样保留且 `llmDelta=0`（零自动发送）；共享接收人只读缓存视图展示「只读分享：等待所有者唤醒此云端环境。」，无唤醒/启动按钮且 0 生命周期请求 | **PASS**：只读视图 `editableCount=0`；所有者显式点击「唤醒并继续」（仅发出 `POST /api/v1/instances/{id}:wake`）恢复就绪后编辑器可用且 `llmDelta=0`（零自动发送） |
+| 显式登出、切换账号（平台不可达时也执行） | 旧分区立即隐藏并作废；缓存、凭据与索引实际删除成功后逐项销账，失败则持久化重试（首次渲染与最终冷读分别检查）；新账号即便对同一实例有共享权，也只在其新分区内经 W1 核验后重新积累，旧分区数据不可读 | **PASS**：显式「退出登录」后在同一浏览器配置文件登录对同一实例具 `share` 权的 `member2`，旧 `owner` 缓存完全不可读（展示未缓存提示） | **PASS**：显式登出并完全关闭冷启重开后，云端登录态、凭据与缓存全部清除（旧云端标记零残留），同时**本机第一环境与本机草稿 100% 完好无损** |
+| 获知成员被移除、租户停用、共享撤回、实例转移或删除 | 明确失权或切换到无权账号时，相应环境缓存和凭据清除，重开客户端或换账号不可再读；实例转移后原账号重开且核验为 `200 share` 时，降权后、share 尚未读取 Runtime 前旧线程列表与正文均为空；share 在线读取之后，只读视图展示该次授权取得的对话（6.13 W1）；其他有效授权不受影响。缓存不能充当授权依据。此处只承诺**设备获知撤权后的清除**，不承诺对完全离线设备远程擦除。 | **PASS**（修复主仓 Bug #7 后复测全过）：① 移出原所有者 → 转移实例 → 重加成员并授 `share` 权后，W1 返回 `200 {access:"share", grant_id}`，原所有者刷新后旧 `owner` 缓存清空并展示「本设备尚未缓存此线程的历史消息」；② 新所有者显式 `:start` 启动已转移实例（初测暴露 `phaseRevokeBeforeConfigure` 启动期会话吊销死锁 5 分钟报 `SESSION_REVOKE_FAILED`，修复迁至 `await_ready` 就绪后、切 `running` 前吊销并加 `LockInstance` 竞态防线与原地修复围栏后，复测 34s 全程通过）→ `member1` 以 `share` 权在线读取并按新 `authGen` 落盘缓存 → 休眠后可读 `share` 缓存 → 撤销 `share` 授权（`POST /break-glass-grants/{id}:revoke`）后 W1 返回 `404`、缓存彻底清除 | **NOT_RUN**（转移与分享撤权核心逻辑共享同一 `@opengent/instances` W1 状态机与分区存储，已在 Web 真机完整验证；Electron 端已验证显式登出冷读清除与本机隔离） |
 
 设备缓存含对话正文，不是备份；完全离线时如何确认既有授权、是否要求静态加密及共享设备的保留策略，须在实施前评审（9.13）。
 
@@ -892,12 +895,29 @@ sequenceDiagram
 
 ## 十、未验证项与风险
 
-- **步骤 0 被动访问唤醒现象已由代码层消解（D-141 / `f8d1e0b7`）**：普通 Gateway 入口与 `:connect?wake=false` 命中休眠实例直接返回 `409 INSTANCE_UNAVAILABLE`，第二期验收直接验证 409 路径不触发唤醒。
+以下 4 项原待实测项已于 **2026-12-29** 在隔离 Docker Compose + 真实 Runtime（`t3 0.1.18-og-5aff863b67`）环境中逐项实测并沉淀结论：
+
+- **步骤 0 被动访问唤醒现象已由代码层消解（D-141 / `f8d1e0b7`）**：普通 Gateway 入口与 `:connect?wake=false` 命中休眠实例直接返回 `409 INSTANCE_UNAVAILABLE`，第二期真机实测已验证零 `reason=access` 唤醒。
 - **T3 会话有效期与复用方式已确认（D-151 §9.2）**：代码核实 `SessionStore.ts` 默认 `DEFAULT_SESSION_TTL = 30d` 且平台签发沿用该固定有效期（无续期/无 DPoP），桌面端冷启直接复用 OS 加密会话并在距到期 ≤ 24h 前主动重配，Web 端仅驻留内存。
-- **已有实例改写环境 ID 的影响未实测。** 需要在一个有线程、检查点和 CLI 会话的实例上改写后重启，确认线程列表、检查点回滚、会话恢复正常。
-- **条目级环境变量的优先级。** Claude 与 Codex 的驱动读取条目变量（本地模式在用），上游文档说明 ACP 本地命令同样应用环境覆盖；条目变量与进程环境同名时谁优先未确认，关系到成员密钥保护规则（6.6 第 4 点）。
-- **ACP Agent 运行中安装。** `install_acp` 在 T3 运行时调用是否有副作用、出站策略是否默认放行安装来源，未验证。
-- **从创建到运行的耗时未实测。** 决定 START-4 的进度粒度。
+- **已有实例改写环境 ID 的影响实测 — `PASS`**：在包含真实 `statev2.sqlite` 线程、隔离 Git Worktree 检查点（ordinal 0/1）与 Claude Code CLI `.jsonl` 会话的持久化卷上，从 `rollout environment-id pending` 切闸至 `opengent-server rollout environment-id complete` 并启动改写目标实例（`og-init` 将 `.t3/userdata/environment-id` 从旧 ID 改写为平台派生新 ID，同时保留实例独立密钥加密的 `.t3/userdata/secrets`）：
+  - 启动后 `environment_id_status` 收敛为 `applied`、`environment_id_pending=false`，`/.well-known/t3/environment` 与平台一致；
+  - 既有线程标题与 Turn 1 消息完整保留；
+  - Turn 2 复用**同一 Claude CLI `.jsonl` 会话文件**（Mock LLM 收到完整 Turn 1 上下文）；
+  - `checkpoint.rollback(restoreFiles: true)` 回滚至 ordinal 0 成功将工作区文件还原至初始内容并将线程消息回退至 0。
+- **条目级环境变量优先级与 §6.6 第 4 点成员密钥保护实测 — 优先级 `PASS` / 保护规则修复后复测 `PASS`**：
+  - 实测与驱动单测（Claude / Codex / ACP 36/36 用例）均确认条目级 `environment` 严格高于进程 `process.env`；直接篡改 `/home/agent/.t3/userdata/settings.json` 中的 `ANTHROPIC_BASE_URL` / `ANTHROPIC_AUTH_TOKEN` / `LD_PRELOAD` / `CLAUDE_CONFIG_DIR` / `OPENAI_API_KEY` / `CODEX_HOME` 均被 `/run/opengent/t3code-projection.json` + `t3code-policy.json` + `providerPolicy.ts` 完整剥离覆盖；
+  - **初测暴露并已主仓闭环的安全缺陷（Bug #1）**：成员 `env` 密钥原本未阻断 CLI 配置目录重定向与运行注入变量（`CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`CODEX_SQLITE_HOME`、`PI_CODING_AGENT_DIR`、`OPENCODE_CONFIG*`、`QWEN_DEFAULT_AUTH_TYPE`、`QWEN_CODE_SYSTEM_SETTINGS_PATH`、`NODE_PATH`、`PYTHONPATH`、`PYTHONSTARTUP`、`BASH_ENV`、`ENV`、`LD_*`、`DYLD_*`）以及托管 `OPENAI_MODEL`，且历史插件/MCP stdio 能力投递未做托管模型变量二次校验。现已在控制面（`domain/secret.go`、`service/secret.go`、`service/capability_delivery.go`）与 Runtime Agent（`adapter/codex`、`config.go`、`capabilities.go`、`baseline.go`，按 `AllowUnroutedMemberModelEnv` 区分 `allow_member_keys` 与 `block_all`）完成三层纵深防御；在线复测 16 项保留变量创建均 `400` 拒绝、`OPENAI_MODEL` 托管绑定 `400` 拒绝，17 项敏感变量在 T3 `/proc/<pid>/environ` 中零注入，Codex 与 Claude 均保持 `ready`。
+- **ACP Agent 运行中安装实测 — 热安装与出站 `PASS` / Catalog 触发已修复 `PASS` / `t3code` 托管投影热生效 `FAIL`（独立 `t3code` PR 跟踪）**：
+  - **热安装与出站策略（`PASS`）**：在关闭 `package_managers` 预设、仅启用 `agent_packages` 预设条件下，出站代理动态放行 `registry.npmjs.org`；`og-init install-acp` 在运行中实例原位安装 `@qwen-code/qwen-code@0.34.0` 及 4 个平台包（耗时 ~99s，峰值 RSS ~383 MB），原子切换 `/home/agent/.opengent/acp/qwen-code/current -> 0.34.0` 并写入 SHA-512 `receipt.json`，`/opt/opengent/bin/qwen --version` 输出 `0.34.0`，期间 T3 PID（`87 -> 87`）零重启、无副作用；
+  - **已主仓闭环的 2 项控制面/镜像缺陷**：① `PATCH /tenant-agents/{key}`（`CatalogService.UpdateTenantAgent`）及 `UpgradeTenantAgentInstances` 原未接入 `CapabilitySyncer`，现已接线 `lc.Queue` 并在线复测验证调用 `PATCH /api/v1/tenant-agents/qwen-code {enabled:true}` 立即触发 River `capability_sync` 与 `PUT /v1/models` 热装（`qwen-code@0.34.0` `state=ready`）；② `runtime/Dockerfile` 与 `scripts/build-runtime-multiarch.sh` 默认 `RUNTIME_FEATURES` 补齐 `provider_hot_reload`，消除策略预览误判；
+  - **待独立 `t3code` PR 修复的 1 项阻塞缺陷（Bug #6a，`FAIL`）**：受管策略（`t3code-policy.json` 设置 `maxRuntimeMode`）下，`t3code/apps/server/src/opengent/managedProviders.ts:350` 将 `config.commandPath` / `config.commandArgs` 加入 `lockedInstanceFields["acpRegistry"]`，而 `t3code/apps/server/src/opengent/managedProjection.ts:710-721` 误按 `locked.has(...)` 一刀切拒绝 `qwen-code`（返回 `503 unsupported ACP binding`），导致 `og-init` 将 `t3code-projection.json` 的 `config_seq` 回滚并触发 T3 单调防回滚锁死（后续返回 `401 invalid_credential` 需重启）。须在独立 `t3code` PR 中改为仅校验是否与策略钉死值冲突（与同文件第 701–706 行 `environment` 校验对齐）。
+- **从创建到运行各阶段真实耗时采样 — `PASS`（5 次隔离 Docker 真机样本）**：
+  - 首轮冷样本（Sample 1）：`api_accept=14ms`，`to_running=2970ms`，`envid_apply_delta=0ms`，W1 `2ms`，`:connect+descriptor+oauth=25ms`，`ws_tickets+ws_open=21ms`，端到端总耗时 **`3018ms`**；
+  - 热缓存样本（Samples 2–5）：`api_accept` P50 `12ms`（`9–21ms`），`to_running` P50 `2427ms`（`2418–2657ms`，其中 `schedule ~20–40ms`、`await_ensure ~116–147ms`、`configure ~323–883ms`、`await_ready ~2000–2325ms`），`envid_apply_delta=0ms`，W1 `1–2ms`，`:connect+descriptor+oauth` P50 `24ms`，`ws_tickets+ws_open` P50 `19ms`，全部 5 样本创建至 WS 打开 P50 **`2687ms`** / P95 **`2705ms`**（范围 `2463–3018ms`）；
+  - **START-4 进度粒度评估**：现有 4 阶段（`creating`、`starting`、`connecting`、`preparing workspace`）配合 `Operation.phase` 与 `waiting_reason` 粒度合理：热 Docker 下 `starting`（`configure` + `await_ready`）占总耗时 ~80%、`connecting` 仅 ~45ms；冷拉镜像或云沙箱场景下 `creating`/`starting` 占比更高，无需继续细分阶段。
+- **待独立 `t3code` PR 跟进的 2 项子模块缺陷汇总**（遵循子模块发布顺序，不在主仓将 gitlink 指向未推送提交）：
+  1. **Bug #3（§7.5 休眠缓存线程列表不可见）**：`t3code/apps/web/src/opengent/cloudBridge.ts:328` 过滤 `spec.enabled === false` 且无组件读取 `cacheStore.loadShell()`，导致 Web 刷新或 Electron 冷启重开位于 `/` 或查看侧边栏时看不到休眠云环境的缓存线程列表（仅直达 `/$envId/$threadId` 可渲染 `<OpengentReadOnlyThreadView>`）；
+  2. **Bug #6a（§10.3 受管策略下 `qwen-code` 热生效被拒并触发防回滚锁死）**：`t3code/apps/server/src/opengent/managedProjection.ts:710-721` 在 `maxRuntimeMode` 锁定 `config.commandPath`/`config.commandArgs` 时误拒 `qwen-code` 托管投影。
 - **入口挂载点已明确（D-147）**：新建云端环境经 `AddEnvironmentDialog.tsx` 首卡薄插槽接入；按需自动创建经 Web 空状态、`CommandPalette` 添加项目与 `BranchToolbar` 草稿切云端接入；主工作区状态感知经侧边栏底部单行云胶囊 + Popover，完整管理行放 `/settings/connections`（复用 `<EnvironmentRow>`）。
 - **上游合并。** `PlatformConnectionSource` 是上游桌面端在用的接口，没有稳定性承诺；Provider 条目的 `environment` 同理。同步上游后回归 PR 2（双流并集与 W1）、PR 3（跨信任域护栏）与步骤 9 验收。
 - **共享实例的权限范围。** 连接源对共享实例通过 `connectBreakGlassGrant` 换取受限会话，服务端按授权签发只读凭据（`ConnectResponse` 不含 `scopes`）。

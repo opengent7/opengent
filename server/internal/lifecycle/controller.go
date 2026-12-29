@@ -766,7 +766,7 @@ func (c *Controller) step(ctx context.Context, tenantID, operationID string) (ne
 	case phaseRevokeBeforeStop:
 		return c.revokePendingSessions(ctx, op, inst, phaseStop)
 	case phaseRevokeBeforeConfigure:
-		return c.revokePendingSessions(ctx, op, inst, phaseConfigure)
+		return c.setPhaseFor(ctx, op, inst, phaseConfigure, 0)
 	case phaseStop:
 		return c.sendStop(ctx, op, inst)
 	case phaseAwaitStop:

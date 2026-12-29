@@ -20,13 +20,20 @@ const (
 )
 
 var (
-	secretNamePattern   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
-	envNamePattern      = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
-	reservedEnvNames    = []string{"PATH", "HOME", "USER", "SHELL", "PWD", "LANG", "TERM", "LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS"}
-	reservedEnvPrefixes = []string{"OPENGENT_", "T3CODE_", "OG_"}
+	secretNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+	envNamePattern    = regexp.MustCompile(`^[A-Z_][A-Z0-9_]{0,127}$`)
+	reservedEnvNames  = []string{
+		"PATH", "HOME", "USER", "SHELL", "PWD", "LANG", "TERM",
+		"LD_PRELOAD", "LD_LIBRARY_PATH", "NODE_OPTIONS", "NODE_PATH",
+		"PYTHONPATH", "PYTHONSTARTUP", "BASH_ENV", "ENV",
+		"CLAUDE_CONFIG_DIR", "CODEX_HOME", "CODEX_SQLITE_HOME",
+		"PI_CODING_AGENT_DIR", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG_CONTENT",
+		"QWEN_DEFAULT_AUTH_TYPE", "QWEN_CODE_SYSTEM_SETTINGS_PATH",
+	}
+	reservedEnvPrefixes = []string{"OPENGENT_", "T3CODE_", "OG_", "LD_", "DYLD_"}
 	modelEnvNames       = []string{
 		"ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL",
-		"OPENAI_BASE_URL", "OPENAI_API_KEY",
+		"OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL",
 	}
 )
 

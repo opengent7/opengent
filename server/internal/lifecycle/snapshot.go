@@ -838,11 +838,7 @@ func (c *Controller) restored(ctx context.Context, op sqlc.Operation, inst sqlc.
 		}); err != nil {
 			return err
 		}
-		nextPhase := phaseConfigure
-		if inst.SessionRevokeVersion > 0 {
-			nextPhase = phaseRevokeBeforeConfigure
-		}
-		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: nextPhase})
+		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseConfigure})
 		return err
 	})
 	if err != nil {

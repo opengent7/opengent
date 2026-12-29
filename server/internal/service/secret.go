@@ -984,7 +984,7 @@ func bindInstanceSecrets(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIn
 				return invalidArgument("secret_ids", fmt.Errorf("secret %s is not available to this instance", id))
 			}
 			if r.Type == domain.SecretTypeEnv {
-				if domain.ReservedT3EnvName(r.EnvName, allowedT3) {
+				if domain.ValidEnvNameAllowing(r.EnvName, allowedT3) != nil {
 					return errs.New(errs.CodeInvalidArgument, fmt.Sprintf("secret %s sets %s, which the platform does not allow members to set", id, r.EnvName)).
 						WithDetails(map[string]any{"field": "secret_ids", "reason": "reserved_env_name", "env_name": r.EnvName})
 				}
@@ -1044,7 +1044,7 @@ func instanceSecrets(ctx context.Context, q *sqlc.Queries, box *secret.Box, inst
 		ownerIsProjectMember = role != ""
 	}
 	for _, r := range rows {
-		if !usableForWithGateway(inst, r, gwSecrets, ownerIsProjectMember) || (r.Type == domain.SecretTypeEnv && domain.ReservedT3EnvName(r.EnvName, allowedT3)) {
+		if !usableForWithGateway(inst, r, gwSecrets, ownerIsProjectMember) || (r.Type == domain.SecretTypeEnv && domain.ValidEnvNameAllowing(r.EnvName, allowedT3) != nil) {
 			skipped = append(skipped, r.ID)
 			continue
 		}

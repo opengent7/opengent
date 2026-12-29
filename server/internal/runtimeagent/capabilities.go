@@ -92,7 +92,7 @@ type PluginPayload struct {
 	Env map[string]string `json:"env,omitempty"`
 }
 
-func capabilityPlan(c *Capabilities, env map[string]string, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {
+func capabilityPlan(c *Capabilities, env map[string]string, protected map[string]bool, warn func(format string, args ...any)) (capsync.Plan, map[string]struct{}) {
 	managed := map[string]struct{}{}
 	set := func(name, value, owner string) bool {
 		if cur, ok := env[name]; ok {
@@ -106,10 +106,10 @@ func capabilityPlan(c *Capabilities, env map[string]string, warn func(format str
 		managed[name] = struct{}{}
 		return true
 	}
-	return buildCapabilityPlan(c, set), managed
+	return buildCapabilityPlan(c, set, protected, warn), managed
 }
 
-func buildCapabilityPlan(c *Capabilities, set func(name, value, owner string) bool) capsync.Plan {
+func buildCapabilityPlan(c *Capabilities, set func(name, value, owner string) bool, protected map[string]bool, warn func(format string, args ...any)) capsync.Plan {
 	plan := capsync.Plan{
 		Revision: c.Revision, ManagedOnly: c.ManagedOnly, Skills: c.Skills,
 		ManagedSkillStates: c.ManagedSkillStates,
@@ -124,6 +124,14 @@ func buildCapabilityPlan(c *Capabilities, set func(name, value, owner string) bo
 		if len(m.Env) > 0 {
 			s.Env = map[string]capsync.Value{}
 			for _, v := range m.Env {
+				if domain.ValidEnvName(v.Name) != nil {
+					warn("%s: environment variable %s is reserved by the platform; skipped", "mcp "+m.Name, v.Name)
+					continue
+				}
+				if protected[v.Name] {
+					warn("%s: environment variable %s is managed by the platform model configuration; skipped", "mcp "+m.Name, v.Name)
+					continue
+				}
 				if !v.Secret {
 					s.Env[v.Name] = capsync.Value{Literal: v.Value}
 				} else if set(v.Name, v.Value, "mcp "+m.Name) {
@@ -151,6 +159,14 @@ func buildCapabilityPlan(c *Capabilities, set func(name, value, owner string) bo
 	}
 	for _, p := range c.Plugins {
 		for name, value := range p.Env {
+			if domain.ValidEnvName(name) != nil {
+				warn("%s: environment variable %s is reserved by the platform; skipped", "plugin "+p.Name, name)
+				continue
+			}
+			if protected[name] {
+				warn("%s: environment variable %s is managed by the platform model configuration; skipped", "plugin "+p.Name, name)
+				continue
+			}
 			set(name, value, "plugin "+p.Name)
 		}
 		plan.Plugins = append(plan.Plugins, p.Plugin)

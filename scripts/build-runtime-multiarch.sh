@@ -329,7 +329,7 @@ if [ "$PUSH" = 1 ] && [[ "$RUNTIME_VERSION" == *-dirty ]]; then
 fi
 
 RUNTIME_AGENT_VERSION=${RUNTIME_AGENT_VERSION:-$RUNTIME_VERSION}
-RUNTIME_FEATURES=ide:code-server,acp:qwen-code,agent-packages,managed_policy
+RUNTIME_FEATURES=ide:code-server,acp:qwen-code,agent-packages,managed_policy,provider_hot_reload
 if [ -n "$t3_manifest_version" ]; then
   T3_VERSION=$t3_manifest_version
   RUNTIME_FEATURES="trusted_issuer,mcp_assertion,$RUNTIME_FEATURES"

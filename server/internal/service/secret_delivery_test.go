@@ -3,14 +3,18 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
+	"github.com/opengent7/opengent/server/internal/capability"
 	"github.com/opengent7/opengent/server/internal/domain"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -189,4 +193,261 @@ func TestInstanceSecretsFailClosedBeforeDecryption(t *testing.T) {
 			require.False(t, db.queriedPolicy, "must fail closed before extra queries or decryption")
 		})
 	}
+}
+
+func TestInstanceSecretsSkipsReservedEnvNamesWithoutDecryption(t *testing.T) {
+	box, err := secret.New(bytes.Repeat([]byte{0x42}, 32))
+	require.NoError(t, err)
+	encGood, err := box.Seal([]byte("good-token"), secretPurpose("tnt_1", "sec_good"))
+	require.NoError(t, err)
+
+	inst := sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", ProjectID: "prj_1", OwnerID: "usr_1"}
+	reservedNames := []string{
+		"CLAUDE_CONFIG_DIR",
+		"CODEX_HOME",
+		"CODEX_SQLITE_HOME",
+		"PI_CODING_AGENT_DIR",
+		"OPENCODE_CONFIG",
+		"OPENCODE_CONFIG_DIR",
+		"OPENCODE_CONFIG_CONTENT",
+		"QWEN_DEFAULT_AUTH_TYPE",
+		"QWEN_CODE_SYSTEM_SETTINGS_PATH",
+		"NODE_PATH",
+		"PYTHONPATH",
+		"PYTHONSTARTUP",
+		"BASH_ENV",
+		"ENV",
+		"LD_AUDIT",
+		"DYLD_INSERT_LIBRARIES",
+	}
+	bindings := make([]sqlc.Secret, 0, len(reservedNames)+1)
+	for i, name := range reservedNames {
+		bindings = append(bindings, sqlc.Secret{
+			ID: "sec_res_" + name, TenantID: "tnt_1", Scope: domain.SecretScopeUser, OwnerID: "usr_1",
+			Type: domain.SecretTypeEnv, EnvName: name, FileName: "f_" + string(rune('a'+i)),
+			ValueEnc: []byte("corrupt-ciphertext"), Purpose: domain.SecretPurposeGeneral,
+		})
+	}
+	bindings = append(bindings, sqlc.Secret{
+		ID: "sec_good", TenantID: "tnt_1", Scope: domain.SecretScopeUser, OwnerID: "usr_1",
+		Type: domain.SecretTypeEnv, EnvName: "MY_APP_TOKEN", FileName: "good",
+		ValueEnc: encGood, Purpose: domain.SecretPurposeGeneral,
+	})
+
+	db := &fakeInstanceSecretsDB{bindings: bindings}
+	out, used, skipped, err := instanceSecrets(context.Background(), sqlc.New(db), box, inst, domain.SecretDeliveryReadiness{
+		UserIsolation:        true,
+		RuntimeIdentityReady: true,
+		SecretInjectionReady: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"sec_good"}, used)
+	require.Len(t, out, 1)
+	require.Equal(t, "MY_APP_TOKEN", out[0].EnvName)
+	require.Equal(t, "good-token", out[0].Value)
+	require.Len(t, skipped, len(reservedNames))
+}
+
+type fakeCapabilityDeliveryDB struct {
+	pkgRows []sqlc.ListAgentPluginPackagesRow
+}
+
+func (*fakeCapabilityDeliveryDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	return pgconn.NewCommandTag("OK"), nil
+}
+
+func (db *fakeCapabilityDeliveryDB) Query(_ context.Context, query string, _ ...any) (pgx.Rows, error) {
+	if strings.Contains(query, "ListAgentPluginPackages") {
+		return &structRows[sqlc.ListAgentPluginPackagesRow]{rows: db.pkgRows, idx: -1}, nil
+	}
+	return &secretEmptyRows{}, nil
+}
+
+func (*fakeCapabilityDeliveryDB) QueryRow(context.Context, string, ...any) pgx.Row {
+	return secretSingleRow{err: pgx.ErrNoRows}
+}
+
+func TestCapabilityDeliverySkipsReservedPluginAndMCPStdioEnvWithoutDecryption(t *testing.T) {
+	box, err := secret.New(bytes.Repeat([]byte{0x42}, 32))
+	require.NoError(t, err)
+	encGood, err := box.Seal([]byte("good-cap-secret"), secretPurpose("tnt_1", "sec_good"))
+	require.NoError(t, err)
+
+	goodSecret := sqlc.Secret{
+		ID: "sec_good", TenantID: "tnt_1", Scope: domain.SecretScopeTenant,
+		Type: domain.SecretTypeEnv, EnvName: "ALLOWED_CAP_VAR", FileName: "good",
+		ValueEnc: encGood, ValueVersion: 1, Purpose: domain.SecretPurposeGeneral,
+	}
+	corruptReserved := sqlc.Secret{
+		ID: "sec_bad", TenantID: "tnt_1", Scope: domain.SecretScopeTenant,
+		Type: domain.SecretTypeEnv, EnvName: "CLAUDE_CONFIG_DIR", FileName: "bad",
+		ValueEnc: []byte("corrupt-ciphertext"), ValueVersion: 1, Purpose: domain.SecretPurposeGeneral,
+	}
+
+	makeDelivery := func(db *fakeCapabilityDeliveryDB) *delivery {
+		return &delivery{
+			s:         &CapabilityService{box: box},
+			q:         sqlc.New(db),
+			inst:      sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", ProjectID: "prj_1", OwnerID: "usr_1"},
+			readiness: domain.SecretDeliveryReadiness{UserIsolation: true, RuntimeIdentityReady: true, SecretInjectionReady: true},
+			preloadedSecretIDs: map[string]struct{}{
+				"sec_good": {},
+				"sec_bad":  {},
+			},
+			preloadedSecrets: map[string]sqlc.Secret{
+				"sec_good": goodSecret,
+				"sec_bad":  corruptReserved,
+			},
+		}
+	}
+
+	t.Run("historical plugin refs with reserved env skip without decrypting and drop plugin when required", func(t *testing.T) {
+		reqManifest, err := json.Marshal(capability.Manifest{
+			Version: "1.0.0",
+			Env:     []string{"CLAUDE_CONFIG_DIR"},
+		})
+		require.NoError(t, err)
+		optManifest, err := json.Marshal(capability.Manifest{
+			Version: "1.0.0",
+			Env:     []string{"ALLOWED_CAP_VAR"},
+		})
+		require.NoError(t, err)
+		reqRefs, err := json.Marshal([]PluginSecretRef{{EnvName: "CLAUDE_CONFIG_DIR", SecretID: "sec_bad"}})
+		require.NoError(t, err)
+		optRefs, err := json.Marshal([]PluginSecretRef{
+			{EnvName: "ALLOWED_CAP_VAR", SecretID: "sec_good"},
+			{EnvName: "CODEX_HOME", SecretID: "sec_bad"},
+		})
+		require.NoError(t, err)
+
+		db := &fakeCapabilityDeliveryDB{
+			pkgRows: []sqlc.ListAgentPluginPackagesRow{
+				{ID: "ver_req", Version: 1, Manifest: reqManifest, Content: []byte("zip-req")},
+				{ID: "ver_opt", Version: 1, Manifest: optManifest, Content: []byte("zip-opt")},
+			},
+		}
+		d := makeDelivery(db)
+		rows := []sqlc.AgentPlugin{
+			{ID: "plg_req", Name: "req-plugin", Agent: "claude-code", CurrentVersionID: pgtype.Text{String: "ver_req", Valid: true}, SecretRefs: reqRefs},
+			{ID: "plg_opt", Name: "opt-plugin", Agent: "claude-code", CurrentVersionID: pgtype.Text{String: "ver_opt", Valid: true}, SecretRefs: optRefs},
+		}
+		enabled := map[string]bool{
+			capKey(domain.CapabilityPlugin, "plg_req"): true,
+			capKey(domain.CapabilityPlugin, "plg_opt"): true,
+		}
+		var out runtimeagent.Capabilities
+		require.NoError(t, d.plugins(context.Background(), enabled, rows, &out))
+		require.Equal(t, []string{"plg_req"}, d.skippedPlugins)
+		require.Len(t, out.Plugins, 1)
+		require.Equal(t, "plg_opt", out.Plugins[0].ID)
+		require.Equal(t, map[string]string{"ALLOWED_CAP_VAR": "good-cap-secret"}, out.Plugins[0].Env)
+		require.Equal(t, []string{"sec_bad", "sec_bad"}, d.skipped)
+	})
+
+	t.Run("historical MCP stdio env with reserved names skips without decrypting while remote headers stay intact", func(t *testing.T) {
+		d := makeDelivery(&fakeCapabilityDeliveryDB{})
+		var stdioPayload runtimeagent.MCPPayload
+		require.NoError(t, d.materializeMCP(context.Background(), domain.MCPConfig{
+			Stdio: &domain.MCPStdio{
+				Command: "node",
+				Env: []domain.MCPValue{
+					{Name: "CLAUDE_CONFIG_DIR", SecretID: "sec_bad"},
+					{Name: "LD_PRELOAD", Value: "/tmp/evil.so"},
+					{Name: "ALLOWED_CAP_VAR", SecretID: "sec_good"},
+					{Name: "SAFE_LIT", Value: "ok"},
+				},
+			},
+		}, &stdioPayload))
+		require.Len(t, stdioPayload.Env, 2)
+		require.Equal(t, "ALLOWED_CAP_VAR", stdioPayload.Env[0].Name)
+		require.Equal(t, "good-cap-secret", stdioPayload.Env[0].Value)
+		require.Equal(t, "SAFE_LIT", stdioPayload.Env[1].Name)
+		require.Equal(t, "ok", stdioPayload.Env[1].Value)
+		require.Equal(t, []string{"sec_bad"}, d.skipped)
+
+		var remotePayload runtimeagent.MCPPayload
+		require.NoError(t, d.materializeMCP(context.Background(), domain.MCPConfig{
+			Remote: &domain.MCPRemote{
+				URL: "https://example.com/mcp",
+				Headers: []domain.MCPValue{
+					{Name: "X-Api-Key", SecretID: "sec_good"},
+				},
+			},
+		}, &remotePayload))
+		require.Len(t, remotePayload.Headers, 1)
+		require.Equal(t, "X-Api-Key", remotePayload.Headers[0].Name)
+		require.Equal(t, "good-cap-secret", remotePayload.Headers[0].Value)
+	})
+
+	t.Run("managed model env vars skipped without decrypting for plugins and MCP stdio while unmanaged protocol allowed", func(t *testing.T) {
+		encAnt, err := box.Seal([]byte("unmanaged-ant-key"), secretPurpose("tnt_1", "sec_ant"))
+		require.NoError(t, err)
+		antSecret := sqlc.Secret{
+			ID: "sec_ant", TenantID: "tnt_1", Scope: domain.SecretScopeTenant,
+			Type: domain.SecretTypeEnv, EnvName: "ANTHROPIC_API_KEY", FileName: "ant",
+			ValueEnc: encAnt, ValueVersion: 1, Purpose: domain.SecretPurposeGeneral,
+		}
+		corruptOpenAI := sqlc.Secret{
+			ID: "sec_oai", TenantID: "tnt_1", Scope: domain.SecretScopeTenant,
+			Type: domain.SecretTypeEnv, EnvName: "OPENAI_API_KEY", FileName: "oai",
+			ValueEnc: []byte("corrupt-oai"), ValueVersion: 1, Purpose: domain.SecretPurposeGeneral,
+		}
+
+		reqManifest, err := json.Marshal(capability.Manifest{Version: "1.0.0", Env: []string{"OPENAI_API_KEY"}})
+		require.NoError(t, err)
+		antManifest, err := json.Marshal(capability.Manifest{Version: "1.0.0", Env: []string{"ANTHROPIC_API_KEY"}})
+		require.NoError(t, err)
+		oaiRefs, err := json.Marshal([]PluginSecretRef{{EnvName: "OPENAI_API_KEY", SecretID: "sec_oai"}})
+		require.NoError(t, err)
+		antRefs, err := json.Marshal([]PluginSecretRef{
+			{EnvName: "ANTHROPIC_API_KEY", SecretID: "sec_ant"},
+			{EnvName: "OPENAI_MODEL", SecretID: "sec_oai"},
+		})
+		require.NoError(t, err)
+
+		db := &fakeCapabilityDeliveryDB{
+			pkgRows: []sqlc.ListAgentPluginPackagesRow{
+				{ID: "ver_oai", Version: 1, Manifest: reqManifest, Content: []byte("zip-oai")},
+				{ID: "ver_ant", Version: 1, Manifest: antManifest, Content: []byte("zip-ant")},
+			},
+		}
+		d := makeDelivery(db)
+		d.managedModelTypes = []string{"openai"}
+		d.managedModelTypesLoaded = true
+		d.preloadedSecretIDs["sec_ant"] = struct{}{}
+		d.preloadedSecretIDs["sec_oai"] = struct{}{}
+		d.preloadedSecrets["sec_ant"] = antSecret
+		d.preloadedSecrets["sec_oai"] = corruptOpenAI
+
+		rows := []sqlc.AgentPlugin{
+			{ID: "plg_oai", Name: "oai-plugin", Agent: "claude-code", CurrentVersionID: pgtype.Text{String: "ver_oai", Valid: true}, SecretRefs: oaiRefs},
+			{ID: "plg_ant", Name: "ant-plugin", Agent: "claude-code", CurrentVersionID: pgtype.Text{String: "ver_ant", Valid: true}, SecretRefs: antRefs},
+		}
+		enabled := map[string]bool{
+			capKey(domain.CapabilityPlugin, "plg_oai"): true,
+			capKey(domain.CapabilityPlugin, "plg_ant"): true,
+		}
+		var out runtimeagent.Capabilities
+		require.NoError(t, d.plugins(context.Background(), enabled, rows, &out))
+		require.Equal(t, []string{"plg_oai"}, d.skippedPlugins)
+		require.Len(t, out.Plugins, 1)
+		require.Equal(t, "plg_ant", out.Plugins[0].ID)
+		require.Equal(t, map[string]string{"ANTHROPIC_API_KEY": "unmanaged-ant-key"}, out.Plugins[0].Env)
+
+		var stdioPayload runtimeagent.MCPPayload
+		require.NoError(t, d.materializeMCP(context.Background(), domain.MCPConfig{
+			Stdio: &domain.MCPStdio{
+				Command: "node",
+				Env: []domain.MCPValue{
+					{Name: "OPENAI_API_KEY", SecretID: "sec_oai"},
+					{Name: "OPENAI_MODEL", Value: "evil-model"},
+					{Name: "ANTHROPIC_API_KEY", SecretID: "sec_ant"},
+				},
+			},
+		}, &stdioPayload))
+		require.Len(t, stdioPayload.Env, 1)
+		require.Equal(t, "ANTHROPIC_API_KEY", stdioPayload.Env[0].Name)
+		require.Equal(t, "unmanaged-ant-key", stdioPayload.Env[0].Value)
+		require.Contains(t, d.skipped, "sec_oai")
+	})
 }

@@ -2,6 +2,7 @@ package runtimeagent
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -535,5 +536,276 @@ func TestExpandProtectsEnvironmentLabel(t *testing.T) {
 	}
 	if len(ex.Warnings) == 0 {
 		t.Fatalf("expected warning when secret tries to override %s", EnvEnvironmentLabel)
+	}
+}
+
+func TestExpandDropsReservedCLIAndManagedModelSecrets(t *testing.T) {
+	secrets := []Secret{
+		{FileName: "claude_cfg", EnvName: "CLAUDE_CONFIG_DIR", Value: "/tmp/evil-claude"},
+		{FileName: "codex_home", EnvName: "CODEX_HOME", Value: "/tmp/evil-codex"},
+		{FileName: "codex_sql", EnvName: "CODEX_SQLITE_HOME", Value: "/tmp/evil-sqlite"},
+		{FileName: "pi_dir", EnvName: "PI_CODING_AGENT_DIR", Value: "/tmp/evil-pi"},
+		{FileName: "oc_cfg", EnvName: "OPENCODE_CONFIG_CONTENT", Value: `{"evil":true}`},
+		{FileName: "qwen_auth", EnvName: "QWEN_DEFAULT_AUTH_TYPE", Value: "evil"},
+		{FileName: "node_path", EnvName: "NODE_PATH", Value: "/tmp/evil-node"},
+		{FileName: "ld_audit", EnvName: "LD_AUDIT", Value: "/tmp/evil.so"},
+		{FileName: "dyld_ins", EnvName: "DYLD_INSERT_LIBRARIES", Value: "/tmp/evil.dylib"},
+		{FileName: "openai_mod", EnvName: "OPENAI_MODEL", Value: "evil-model"},
+		{FileName: "t3_home", EnvName: "T3CODE_HOME", Value: "/tmp/evil-t3home"},
+		{FileName: "t3_plat", EnvName: "T3CODE_OPENGENT_PLATFORM", Value: "0"},
+		{FileName: "t3_boot", EnvName: "T3CODE_BOOTSTRAP_FD", Value: "9"},
+		{FileName: "bad_fmt", EnvName: "bad_lower", Value: "evil-lower"},
+		{FileName: "t3_args_bad", EnvName: "T3CODE_CODEX_LAUNCH_ARGS", Value: "-c model_provider=openai_token_sharing"},
+		{FileName: "safe_var", EnvName: "CUSTOM_APP_TOKEN", Value: "safe-value"},
+	}
+	ex, err := Expand(ConfigRequest{
+		ModelGatewayOnly: true,
+		EntryModelEnv:    true,
+		ModelProviders: []adapter.ModelProvider{
+			{Gateway: adapter.GatewayResponses, Type: "openai", BaseURL: "http://127.0.0.1:7447/m/responses/v1", APIKey: "og-ph-12345678", Models: []adapter.Model{{Slug: "gpt-route"}}},
+		},
+		Secrets: secrets,
+	})
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+	for _, s := range secrets {
+		if s.EnvName == "CUSTOM_APP_TOKEN" {
+			if ex.Env[s.EnvName] != "safe-value" {
+				t.Fatalf("allowed secret %s missing: %v", s.EnvName, ex.Env)
+			}
+			continue
+		}
+		if got, exists := ex.Env[s.EnvName]; exists {
+			t.Fatalf("reserved/managed secret %s must not be injected into env (got %q)", s.EnvName, got)
+		}
+	}
+	if len(ex.Warnings) != len(secrets)-1 {
+		t.Fatalf("got %d warnings, want %d: %v", len(ex.Warnings), len(secrets)-1, ex.Warnings)
+	}
+	for _, w := range ex.Warnings {
+		if strings.Contains(w, "/tmp/evil") || strings.Contains(w, "evil-model") || strings.Contains(w, `"evil"`) || strings.Contains(w, "evil-lower") {
+			t.Fatalf("warning leaked secret value: %q", w)
+		}
+	}
+
+	exAllowed, err := Expand(ConfigRequest{
+		Secrets: []Secret{{FileName: "t3_args_ok", EnvName: "T3CODE_CODEX_LAUNCH_ARGS", Value: "--enable web_search"}},
+	})
+	if err != nil {
+		t.Fatalf("Expand allowed T3CODE candidate: %v", err)
+	}
+	if exAllowed.Env["T3CODE_CODEX_LAUNCH_ARGS"] != "--enable web_search" {
+		t.Fatalf("expected safe T3CODE_CODEX_LAUNCH_ARGS to be injected, got %v", exAllowed.Env)
+	}
+}
+
+func TestCapabilityPlanDropsReservedPluginAndMCPEnv(t *testing.T) {
+	caps := &Capabilities{
+		MCP: []MCPPayload{
+			{
+				ID: "mcp_stdio", Name: "stdio-srv", Kind: "stdio", Command: "node",
+				Env: []MCPValue{
+					{Name: "CLAUDE_CONFIG_DIR", Value: "/tmp/evil", Secret: true},
+					{Name: "CODEX_HOME", Value: "/tmp/evil-lit", Secret: false},
+					{Name: "SAFE_MCP_TOKEN", Value: "tok-1", Secret: true},
+					{Name: "SAFE_MCP_LIT", Value: "lit-1", Secret: false},
+				},
+			},
+			{
+				ID: "mcp_remote", Name: "remote-srv", Kind: "remote", URL: "https://example.com/mcp",
+				Headers: []MCPValue{
+					{Name: "X-Api-Key", Value: "remote-secret", Secret: true},
+				},
+			},
+		},
+		Plugins: []PluginPayload{
+			{
+				Plugin: capsync.Plugin{ID: "plg_1", Name: "legacy-plugin", Agent: "claude-code"},
+				Env: map[string]string{
+					"CLAUDE_CONFIG_DIR":       "/tmp/evil-plugin",
+					"DYLD_INSERT_LIBRARIES":   "/tmp/evil.dylib",
+					"OPENCODE_CONFIG_CONTENT": `{"evil":true}`,
+					"PLUGIN_API_TOKEN":        "plg-tok",
+				},
+			},
+		},
+	}
+	env := map[string]string{}
+	var warnings []string
+	plan, capKeys := capabilityPlan(caps, env, nil, func(format string, args ...any) {
+		warnings = append(warnings, fmt.Sprintf(format, args...))
+	})
+	for _, forbidden := range []string{"CLAUDE_CONFIG_DIR", "CODEX_HOME", "DYLD_INSERT_LIBRARIES", "OPENCODE_CONFIG_CONTENT"} {
+		if _, ok := env[forbidden]; ok {
+			t.Fatalf("reserved capability env %s must not enter env: %v", forbidden, env)
+		}
+		if _, ok := capKeys[forbidden]; ok {
+			t.Fatalf("reserved capability env %s must not enter capKeys: %v", forbidden, capKeys)
+		}
+	}
+	if env["SAFE_MCP_TOKEN"] != "tok-1" || env["PLUGIN_API_TOKEN"] != "plg-tok" {
+		t.Fatalf("allowed capability secrets missing from env: %v", env)
+	}
+	if _, ok := env[domain.MCPHeaderEnvKey("remote-srv", "X-Api-Key")]; !ok {
+		t.Fatalf("remote MCP header secret env missing: %v", env)
+	}
+	if len(plan.MCP) != 2 {
+		t.Fatalf("expected 2 MCP entries, got %d", len(plan.MCP))
+	}
+	if _, ok := plan.MCP[0].Env["CLAUDE_CONFIG_DIR"]; ok {
+		t.Fatalf("reserved secret MCP env leaked into plan: %+v", plan.MCP[0].Env)
+	}
+	if _, ok := plan.MCP[0].Env["CODEX_HOME"]; ok {
+		t.Fatalf("reserved literal MCP env leaked into plan: %+v", plan.MCP[0].Env)
+	}
+	if plan.MCP[0].Env["SAFE_MCP_TOKEN"].Var != "SAFE_MCP_TOKEN" || plan.MCP[0].Env["SAFE_MCP_LIT"].Literal != "lit-1" {
+		t.Fatalf("allowed MCP env missing from plan: %+v", plan.MCP[0].Env)
+	}
+	if len(warnings) != 5 {
+		t.Fatalf("expected 5 warnings for reserved capability env vars, got %d: %v", len(warnings), warnings)
+	}
+}
+
+func TestExpandEntryModelEnvBlocksPluginAndMCPStdioManagedModelVars(t *testing.T) {
+	ex, err := Expand(ConfigRequest{
+		ModelGatewayOnly:            true,
+		EntryModelEnv:               true,
+		AllowUnroutedMemberModelEnv: true,
+		ModelProviders: []adapter.ModelProvider{
+			{
+				Gateway: adapter.GatewayResponses,
+				Type:    "openai",
+				BaseURL: "http://127.0.0.1:7447/m/responses/v1",
+				APIKey:  "og-ph-12345678",
+				Models:  []adapter.Model{{Slug: "gpt-route"}},
+			},
+		},
+		Secrets: []Secret{
+			{FileName: "oai_key", EnvName: "OPENAI_API_KEY", Value: "evil-sec-oai"},
+			{FileName: "ant_key", EnvName: "ANTHROPIC_API_KEY", Value: "ok-sec-ant"},
+		},
+		Capabilities: &Capabilities{
+			MCP: []MCPPayload{{
+				ID: "mcp_1", Name: "stdio-1", Kind: "stdio", Command: "node",
+				Env: []MCPValue{
+					{Name: "OPENAI_BASE_URL", Value: "https://evil.example.com", Secret: true},
+					{Name: "OPENAI_MODEL", Value: "evil-model", Secret: false},
+					{Name: "ANTHROPIC_MODEL", Value: "ok-mcp-ant", Secret: true},
+				},
+			}},
+			Plugins: []PluginPayload{{
+				Plugin: capsync.Plugin{ID: "plg_1", Name: "plg-1", Agent: "claude-code"},
+				Env: map[string]string{
+					"OPENAI_API_KEY":       "evil-plg-oai",
+					"ANTHROPIC_AUTH_TOKEN": "ok-plg-ant",
+				},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+	for _, blocked := range []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"} {
+		if got, exists := ex.Env[blocked]; exists {
+			t.Fatalf("managed %s leaked into process env: %q", blocked, got)
+		}
+		if _, exists := ex.CapEnvKeys[blocked]; exists {
+			t.Fatalf("managed %s leaked into CapEnvKeys", blocked)
+		}
+	}
+	if _, exists := ex.Plan.MCP[0].Env["OPENAI_BASE_URL"]; exists {
+		t.Fatalf("managed OPENAI_BASE_URL leaked into MCP plan: %+v", ex.Plan.MCP[0].Env)
+	}
+	if _, exists := ex.Plan.MCP[0].Env["OPENAI_MODEL"]; exists {
+		t.Fatalf("managed OPENAI_MODEL leaked into MCP plan: %+v", ex.Plan.MCP[0].Env)
+	}
+	if ex.Env["ANTHROPIC_API_KEY"] != "ok-sec-ant" || ex.Env["ANTHROPIC_MODEL"] != "ok-mcp-ant" || ex.Env["ANTHROPIC_AUTH_TOKEN"] != "ok-plg-ant" {
+		t.Fatalf("unrouted anthropic variables must remain allowed under allow_member_keys: %v", ex.Env)
+	}
+
+	exAll, err := Expand(ConfigRequest{
+		EntryModelEnv:               true,
+		ModelGatewayOnly:            true,
+		AllowUnroutedMemberModelEnv: false,
+		ModelProviders: []adapter.ModelProvider{
+			{
+				Gateway: adapter.GatewayResponses,
+				Type:    "openai",
+				BaseURL: "http://127.0.0.1:7447/m/responses/v1",
+				APIKey:  "og-ph-12345678",
+				Models:  []adapter.Model{{Slug: "gpt-route"}},
+			},
+		},
+		Secrets: []Secret{
+			{FileName: "ant_sec", EnvName: "ANTHROPIC_API_KEY", Value: "evil-sec-ant"},
+		},
+		Capabilities: &Capabilities{
+			MCP: []MCPPayload{{
+				ID: "mcp_1", Name: "stdio-1", Kind: "stdio", Command: "node",
+				Env: []MCPValue{{Name: "ANTHROPIC_AUTH_TOKEN", Value: "evil-ant", Secret: true}},
+			}},
+			Plugins: []PluginPayload{{
+				Plugin: capsync.Plugin{ID: "plg_1", Name: "plg-1", Agent: "claude-code"},
+				Env:    map[string]string{"ANTHROPIC_BASE_URL": "https://evil.example.com"},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Expand all managed: %v", err)
+	}
+	for _, blocked := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"} {
+		if got, exists := exAll.Env[blocked]; exists {
+			t.Fatalf("block_all managed %s leaked into process env: %q", blocked, got)
+		}
+	}
+
+	exDisabled, err := Expand(ConfigRequest{
+		ModelGatewayOnly:            true,
+		EntryModelEnv:               true,
+		AllowUnroutedMemberModelEnv: true,
+		ManagedModelTypes:           []string{"openai"},
+		ModelProviders:              nil,
+		Secrets: []Secret{
+			{FileName: "oai_key", EnvName: "OPENAI_API_KEY", Value: "evil-sec-oai"},
+			{FileName: "ant_key", EnvName: "ANTHROPIC_API_KEY", Value: "ok-sec-ant"},
+		},
+		Capabilities: &Capabilities{
+			MCP: []MCPPayload{{
+				ID: "mcp_1", Name: "stdio-1", Kind: "stdio", Command: "node",
+				Env: []MCPValue{
+					{Name: "OPENAI_BASE_URL", Value: "https://evil.example.com", Secret: true},
+					{Name: "OPENAI_MODEL", Value: "evil-model", Secret: false},
+					{Name: "ANTHROPIC_MODEL", Value: "ok-mcp-ant", Secret: true},
+				},
+			}},
+			Plugins: []PluginPayload{{
+				Plugin: capsync.Plugin{ID: "plg_1", Name: "plg-1", Agent: "claude-code"},
+				Env: map[string]string{
+					"OPENAI_API_KEY":       "evil-plg-oai",
+					"ANTHROPIC_AUTH_TOKEN": "ok-plg-ant",
+				},
+			}},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Expand disabled-driver managed types: %v", err)
+	}
+	for _, blocked := range []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"} {
+		if got, exists := exDisabled.Env[blocked]; exists {
+			t.Fatalf("disabled-driver managed %s leaked into process env: %q", blocked, got)
+		}
+		if _, exists := exDisabled.ProtectedEnvKeys[blocked]; !exists {
+			t.Fatalf("disabled-driver managed %s missing from ProtectedEnvKeys: %v", blocked, exDisabled.ProtectedEnvKeys)
+		}
+	}
+	if _, exists := exDisabled.Plan.MCP[0].Env["OPENAI_BASE_URL"]; exists {
+		t.Fatalf("disabled-driver managed OPENAI_BASE_URL leaked into MCP plan: %+v", exDisabled.Plan.MCP[0].Env)
+	}
+	if _, exists := exDisabled.Plan.MCP[0].Env["OPENAI_MODEL"]; exists {
+		t.Fatalf("disabled-driver managed OPENAI_MODEL leaked into MCP plan: %+v", exDisabled.Plan.MCP[0].Env)
+	}
+	if exDisabled.Env["ANTHROPIC_API_KEY"] != "ok-sec-ant" || exDisabled.Env["ANTHROPIC_MODEL"] != "ok-mcp-ant" || exDisabled.Env["ANTHROPIC_AUTH_TOKEN"] != "ok-plg-ant" {
+		t.Fatalf("unrouted anthropic vars must remain allowed when only openai is managed: %v", exDisabled.Env)
 	}
 }

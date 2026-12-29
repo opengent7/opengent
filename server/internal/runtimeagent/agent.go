@@ -70,6 +70,7 @@ type Agent struct {
 	pkgEnv               map[string]string
 	modelSubstituted     bool
 	capEnvKeys           map[string]struct{}
+	protectedEnvKeys     map[string]struct{}
 	provider             *capsync.CodexProvider
 	capBaseline          *capabilityBaseline
 	applied              *ConfigRequest
@@ -349,33 +350,35 @@ func isPlatformClient(cs *tls.ConnectionState) bool {
 }
 
 type ConfigRequest struct {
-	PolicyGeneration        int64                   `json:"policy_generation,omitempty"`
-	RunOpID                 string                  `json:"run_op_id,omitempty"`
-	ConfigSeq               int64                   `json:"config_seq,omitempty"`
-	InPlaceIdentityRepair   bool                    `json:"in_place_identity_repair,omitempty"`
-	Env                     map[string]string       `json:"env"`
-	Files                   []oginit.File           `json:"files"`
-	ModelGatewayOnly        bool                    `json:"model_gateway_only,omitempty"`
-	ModelGatewayUnavailable bool                    `json:"-"`
-	ModelProviders          []adapter.ModelProvider `json:"model_providers,omitempty"`
-	DriverPolicyEnforced    bool                    `json:"driver_policy_enforced,omitempty"`
-	DriverPolicies          []adapter.DriverPolicy  `json:"driver_policies,omitempty"`
-	ManagedPolicy           bool                    `json:"managed_policy,omitempty"`
-	TenantT3Policy          json.RawMessage         `json:"tenant_t3_policy,omitempty"`
-	EntryModelEnv           bool                    `json:"entry_model_env,omitempty"`
-	ModelBaseURL            string                  `json:"-"`
-	PersonalLoginDrivers    []string                `json:"personal_login_drivers,omitempty"`
-	Secrets                 []Secret                `json:"secrets,omitempty"`
-	T3SecretStoreKey        string                  `json:"t3_secret_store_key,omitempty"`
-	Capabilities            *Capabilities           `json:"capabilities,omitempty"`
-	ACPAgents               []adapter.ACPAgent      `json:"acp_agents,omitempty"`
-	CLIOverrides            []adapter.CLIOverride   `json:"cli_overrides,omitempty"`
-	PreserveCLIOverrides    bool                    `json:"preserve_cli_overrides,omitempty"`
-	AgentPackages           []AgentPackage          `json:"agent_packages,omitempty"`
-	AgentPackageSkips       []AgentPackageSkip      `json:"-"`
-	AllowWarm               bool                    `json:"allow_warm,omitempty"`
-	InstalledCLIs           map[string]bool         `json:"-"`
-	ImageCLIVersions        map[string]string       `json:"-"`
+	PolicyGeneration            int64                   `json:"policy_generation,omitempty"`
+	RunOpID                     string                  `json:"run_op_id,omitempty"`
+	ConfigSeq                   int64                   `json:"config_seq,omitempty"`
+	InPlaceIdentityRepair       bool                    `json:"in_place_identity_repair,omitempty"`
+	Env                         map[string]string       `json:"env"`
+	Files                       []oginit.File           `json:"files"`
+	ModelGatewayOnly            bool                    `json:"model_gateway_only,omitempty"`
+	ModelGatewayUnavailable     bool                    `json:"-"`
+	AllowUnroutedMemberModelEnv bool                    `json:"allow_unrouted_member_model_env,omitempty"`
+	ManagedModelTypes           []string                `json:"managed_model_types,omitempty"`
+	ModelProviders              []adapter.ModelProvider `json:"model_providers,omitempty"`
+	DriverPolicyEnforced        bool                    `json:"driver_policy_enforced,omitempty"`
+	DriverPolicies              []adapter.DriverPolicy  `json:"driver_policies,omitempty"`
+	ManagedPolicy               bool                    `json:"managed_policy,omitempty"`
+	TenantT3Policy              json.RawMessage         `json:"tenant_t3_policy,omitempty"`
+	EntryModelEnv               bool                    `json:"entry_model_env,omitempty"`
+	ModelBaseURL                string                  `json:"-"`
+	PersonalLoginDrivers        []string                `json:"personal_login_drivers,omitempty"`
+	Secrets                     []Secret                `json:"secrets,omitempty"`
+	T3SecretStoreKey            string                  `json:"t3_secret_store_key,omitempty"`
+	Capabilities                *Capabilities           `json:"capabilities,omitempty"`
+	ACPAgents                   []adapter.ACPAgent      `json:"acp_agents,omitempty"`
+	CLIOverrides                []adapter.CLIOverride   `json:"cli_overrides,omitempty"`
+	PreserveCLIOverrides        bool                    `json:"preserve_cli_overrides,omitempty"`
+	AgentPackages               []AgentPackage          `json:"agent_packages,omitempty"`
+	AgentPackageSkips           []AgentPackageSkip      `json:"-"`
+	AllowWarm                   bool                    `json:"allow_warm,omitempty"`
+	InstalledCLIs               map[string]bool         `json:"-"`
+	ImageCLIVersions            map[string]string       `json:"-"`
 }
 
 const MaxConfigBytes = 160 << 20
@@ -432,7 +435,7 @@ func (a *Agent) buildStartRuntimeRequest(req ConfigRequest, pkgEnv map[string]st
 	if err != nil {
 		return oginit.Request{}, Expanded{}, capabilityBaseline{}, http.StatusInternalServerError, errors.New("encode plan")
 	}
-	baseline := buildCapabilityBaselineWithNonce(baselineNonce, ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.Plan.CodexProvider, true)
+	baseline := buildCapabilityBaselineWithNonce(baselineNonce, ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.ProtectedEnvKeys, ex.Plan.CodexProvider, true)
 	rawBaseline, err := json.Marshal(baseline)
 	if err != nil {
 		return oginit.Request{}, Expanded{}, capabilityBaseline{}, http.StatusInternalServerError, errors.New("encode capability baseline")
@@ -539,7 +542,7 @@ func (a *Agent) storeAppliedState(req *ConfigRequest, origACPAgents []adapter.AC
 	a.storeCLIStatuses(req.PreserveCLIOverrides, cliStatuses, pkgStatuses)
 	a.failedCLIInstall = nil
 	req.PersonalLoginDrivers = ex.PersonalLoginDrivers
-	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.Plan.CodexProvider
+	a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.protectedEnvKeys, a.provider = ex.Env, ex.BaseEnv, pkgEnv, substituted || req.EntryModelEnv, ex.CapEnvKeys, ex.ProtectedEnvKeys, ex.Plan.CodexProvider
 	a.capBaseline = &baseline
 	a.appliedOrigACP = origACPAgents
 	a.appliedPlan, a.hasAppliedPlan = ex.Plan, true
@@ -633,7 +636,7 @@ func (a *Agent) putConfigInPlaceIdentityRepair(w http.ResponseWriter, r *http.Re
 	origCaps := req.Capabilities
 	origACPAgents := slices.Clone(req.ACPAgents)
 
-	canTryWarm := true
+	canTryWarm := req.AllowWarm
 	var (
 		phaseAProviders []adapter.ModelProvider
 		phaseACaps      *Capabilities
@@ -1193,7 +1196,7 @@ func (a *Agent) resolveCapabilityBaseline(ctx context.Context) *capabilityBaseli
 		return a.capBaseline
 	}
 	if a.runEnv != nil {
-		b, err := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.provider, a.applied != nil)
+		b, err := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, a.protectedEnvKeys, a.provider, a.applied != nil)
 		if err != nil {
 			return nil
 		}

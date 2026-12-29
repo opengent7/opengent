@@ -79,6 +79,16 @@ func (r instanceGatewayRoutes) entries() []adapter.ModelProvider {
 	return r.entriesForProtocols(nil)
 }
 
+func (r instanceGatewayRoutes) managedTypes() []string {
+	var out []string
+	for _, e := range r.entries() {
+		if !slices.Contains(out, e.Type) {
+			out = append(out, e.Type)
+		}
+	}
+	return out
+}
+
 func (r instanceGatewayRoutes) entriesForProtocols(allowed map[string]bool) []adapter.ModelProvider {
 	var out []adapter.ModelProvider
 	for _, proto := range instanceGatewayProtocols {
@@ -167,6 +177,14 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 			out.PersonalLoginDrivers = cfg.PersonalLoginDrivers
 			out.ModelProviders = append(out.ModelProviders, routes.entriesForProtocols(allowed)...)
 			out.ApplyRemovals = policy.ApplyModelRemovals()
+			allowUnrouted := !policy.AllModelEnvManaged()
+			out.AllowUnroutedMemberModelEnv = &allowUnrouted
+			out.ManagedModelTypesSet = true
+			if policy.AllModelEnvManaged() {
+				out.ManagedModelTypes = slices.Clone(domain.ModelProviderTypes)
+			} else {
+				out.ManagedModelTypes = routes.managedTypes()
+			}
 			ok = true
 			return nil
 		})
@@ -660,13 +678,11 @@ func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 	return out, nil
 }
 
-func withholdModelEnv(policy domain.SecurityPolicy, secrets []runtimeagent.Secret) []string {
-	if !policy.AllModelEnvManaged() {
-		return nil
-	}
+func withholdModelEnv(policy domain.SecurityPolicy, managedTypes []string, secrets []runtimeagent.Secret) []string {
 	var out []string
 	for i := range secrets {
-		if domain.ModelEnvType(secrets[i].EnvName) != "" {
+		if policy.AllModelEnvManaged() && domain.ModelEnvType(secrets[i].EnvName) != "" ||
+			domain.ValidBindingEnvName(secrets[i].EnvName, managedTypes) != nil {
 			out = append(out, secrets[i].EnvName)
 			secrets[i].EnvName = ""
 		}

@@ -9,7 +9,7 @@ import (
 
 const ConfigPath = ".codex/config.toml"
 
-var EnvNames = []string{"OPENAI_API_KEY", "OPENAI_BASE_URL"}
+var EnvNames = []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"}
 
 const SetupModeExisting = "existing"
 

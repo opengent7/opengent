@@ -856,6 +856,7 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	routeGroups.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetInstanceSyncer(lc.Queue)
 	providers.SetInstanceSyncer(lc.Queue)
+	catalog.SetInstanceSyncer(lc.Queue)
 	secretsSvc.SetInstanceSyncer(lc.Queue)
 	modelGateway.SetAutoGroupReconciler(routeGroups)
 	tenants.SetAutoGroupReconciler(routeGroups)

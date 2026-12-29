@@ -162,6 +162,96 @@ func (c *Controller) drainRuntime(ctx context.Context, op sqlc.Operation, inst s
 	}
 }
 
+var errSessionRevokePending = errors.New("instance session revocation still pending")
+
+type revokeFenceOutcome uint8
+
+const (
+	revokeFenceContinue revokeFenceOutcome = iota
+	revokeFencePhaseChanged
+	revokeFenceTerminal
+)
+
+func (c *Controller) fenceRunningInstanceForRevoke(ctx context.Context, op sqlc.Operation, inst *sqlc.AgentInstance) (revokeFenceOutcome, error) {
+	if inst.SessionRevokeVersion <= 0 || inst.State != string(domain.StateRunning) {
+		return revokeFenceContinue, nil
+	}
+	outcome := revokeFenceContinue
+	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, _ pgx.Tx) error {
+		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
+		if err != nil {
+			return err
+		}
+		curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
+		if err != nil {
+			return err
+		}
+		if curOp.Status == OpStatusSucceeded || curOp.Status == OpStatusFailed {
+			outcome = revokeFenceTerminal
+			return nil
+		}
+		if curOp.Phase != op.Phase {
+			outcome = revokeFencePhaseChanged
+			return nil
+		}
+		if cur.SessionRevokeVersion <= 0 || cur.State != string(domain.StateRunning) {
+			*inst = cur
+			return nil
+		}
+		updated, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+			TenantID: cur.TenantID, ID: cur.ID, State: string(domain.StateRestarting),
+		})
+		if err != nil {
+			return err
+		}
+		*inst = updated
+		return nil
+	})
+	return outcome, err
+}
+
+func (c *Controller) revokePendingSessionsBeforeReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	outcome, err := c.fenceRunningInstanceForRevoke(ctx, op, &inst)
+	if err != nil {
+		return next{}, fmt.Errorf("fence running instance %s before session revocation: %w", inst.ID, err)
+	}
+	switch outcome {
+	case revokeFenceTerminal:
+		return finished, nil
+	case revokeFencePhaseChanged:
+		return proceed, nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	revoked, err := c.agent(inst).RevokeSessions(rctx)
+	cancel()
+	if err == nil {
+		cleared := false
+		if err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
+			n, err := q.ClearInstanceSessionRevokePending(ctx, sqlc.ClearInstanceSessionRevokePendingParams{
+				TenantID: inst.TenantID, ID: inst.ID, SessionRevokeVersion: inst.SessionRevokeVersion,
+			})
+			if err != nil {
+				return err
+			}
+			cleared = n > 0
+			return nil
+		}); err != nil {
+			return next{}, fmt.Errorf("complete session revocation for %s: %w", inst.ID, err)
+		}
+		if cleared && c.o.Logger != nil {
+			c.o.Logger.InfoContext(ctx, "runtime sessions revoked before ready", "instance_id", inst.ID, "count", revoked)
+		}
+		return proceed, nil
+	}
+	if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
+		return c.fail(ctx, op, inst, ReasonSessionRevokeFailed, "the runtime sessions could not be revoked before startup")
+	}
+	if c.o.Logger != nil {
+		c.o.Logger.DebugContext(ctx, "runtime agent session revocation before ready failed; retrying", "instance_id", inst.ID, "error", err)
+	}
+	return waitFor(c.startupPollInterval(op)), nil
+}
+
 func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, nextPhase string) (next, error) {
 	rctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	revoked, err := c.agent(inst).RevokeSessions(rctx)
@@ -194,14 +284,6 @@ func (c *Controller) revokePendingSessions(ctx context.Context, op sqlc.Operatio
 		return proceed, nil
 	}
 
-	if nextPhase == phaseConfigure {
-		if timeNow().Sub(op.PhaseStartedAt.Time) > c.o.ReadyTimeout {
-			return c.fail(ctx, op, inst, ReasonSessionRevokeFailed, "the runtime sessions could not be revoked before startup")
-		}
-		c.o.Logger.DebugContext(ctx, "runtime agent not reachable for session revocation", "instance_id", inst.ID, "error", err)
-		return waitFor(c.startupPollInterval(op)), nil
-	}
-
 	if errors.Is(err, tunnel.ErrNodeOffline) || runtimeKnownInactive(inst.ActualState) {
 		c.o.Logger.InfoContext(ctx, "skip pre-stop session revocation retry: runtime tunnel offline; pending marker retained for next startup",
 			"instance_id", inst.ID, "actual_state", inst.ActualState, "error", err)
@@ -227,8 +309,15 @@ func effectiveRuntimeVersionID(inst sqlc.AgentInstance) string {
 }
 
 func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
-	if inst.SessionRevokeVersion > 0 {
-		return c.setPhaseFor(ctx, op, inst, phaseRevokeBeforeConfigure, 0)
+	outcome, err := c.fenceRunningInstanceForRevoke(ctx, op, &inst)
+	if err != nil {
+		return next{}, fmt.Errorf("fence running instance %s before configure: %w", inst.ID, err)
+	}
+	switch outcome {
+	case revokeFenceTerminal:
+		return finished, nil
+	case revokeFencePhaseChanged:
+		return proceed, nil
 	}
 	opts, st, ready, err := c.configOptionsWithStatus(ctx, inst)
 	if err != nil || !ready {
@@ -252,7 +341,7 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 	}
 	inPlaceRepair := IsSystemInPlaceIdentityRepair(op)
 	legacyRepair := inPlaceRepair && !enableProjection
-	if inPlaceRepair && (legacyRepair || canAdoptPolicy(inst, st)) {
+	if inPlaceRepair && inst.SessionRevokeVersion == 0 && (legacyRepair || canAdoptPolicy(inst, st)) {
 		curRunID := runtimeRunOpID(inst)
 		if curRunID != "" &&
 			st.DrainRunID == curRunID &&
@@ -349,6 +438,10 @@ func (c *Controller) configure(ctx context.Context, op sqlc.Operation, inst sqlc
 		(inPlaceRepair || sameRunAdopt || (op.Type == OpWake && c.wakeKindFor(ctx, inst) == string(domain.SandboxWakeWarm))))
 	if inst.PolicyGeneration > 0 && cfg.Capabilities != nil && cfg.Capabilities.Revision != inst.CapabilitySyncRevision {
 		cfg.AllowWarm = false
+	}
+	if inst.SessionRevokeVersion > 0 {
+		cfg.AllowWarm = false
+		cfg.InPlaceIdentityRepair = false
 	}
 	cctx, cancel := context.WithTimeout(ctx, runtimeConfigureTimeout)
 	defer cancel()
@@ -606,6 +699,16 @@ func detectStartupCrash(opID, drainRunID string, runRestarts int, lastExitCode *
 }
 
 func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	outcome, err := c.fenceRunningInstanceForRevoke(ctx, op, &inst)
+	if err != nil {
+		return next{}, fmt.Errorf("fence running instance %s before await ready: %w", inst.ID, err)
+	}
+	switch outcome {
+	case revokeFenceTerminal:
+		return finished, nil
+	case revokeFencePhaseChanged:
+		return proceed, nil
+	}
 	sctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	st, err := c.agent(inst).Status(sctx)
@@ -632,6 +735,9 @@ func (c *Controller) awaitReady(ctx context.Context, op sqlc.Operation, inst sql
 			}
 			return waitFor(c.startupPollInterval(op)), nil
 		} else if st.Ready {
+			if inst.SessionRevokeVersion > 0 {
+				return c.revokePendingSessionsBeforeReady(ctx, op, inst)
+			}
 			if merr := c.recordT3MigrationObservation(ctx, inst, expectedRunID, st); merr != nil {
 				return next{}, fmt.Errorf("record T3 migration observation for %s: %w", inst.ID, merr)
 			}
@@ -766,6 +872,9 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		if err != nil {
 			return err
 		}
+		if cur.SessionRevokeVersion > 0 {
+			return errSessionRevokePending
+		}
 		if cur.PolicyGeneration != inst.PolicyGeneration {
 			return errManagedPolicyReceiptUnavailable
 		}
@@ -791,6 +900,13 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		coldRunStarted := !inPlaceRepair || runtimeRunOpID(cur) == op.ID
 		if coldRunStarted {
 			cur, err = c.startEnvironmentRun(ctx, q, tx, inst.TenantID, inst.ID, op.ID)
+			if err != nil {
+				return err
+			}
+		} else if cur.State != string(domain.StateRunning) {
+			cur, err = q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
+				TenantID: cur.TenantID, ID: cur.ID, State: string(domain.StateRunning),
+			})
 			if err != nil {
 				return err
 			}
@@ -849,7 +965,7 @@ func (c *Controller) running(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		}
 		return err
 	})
-	if errors.Is(err, errManagedPolicyReceiptUnavailable) {
+	if errors.Is(err, errManagedPolicyReceiptUnavailable) || errors.Is(err, errSessionRevokePending) {
 		return proceed, nil
 	}
 	if err != nil {

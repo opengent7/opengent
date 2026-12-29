@@ -370,7 +370,7 @@ test("bare metadata arguments read the caller environment before defaults and as
   const args = keys.map((key, i) => (i % 2 ? "--build-arg=" : "--build-arg ") + key).join(" ");
   const defaults = await run({ RUNTIME_BUILD_ARGS: args }, "runtime-image");
   assert.equal(defaults.status, 0, defaults.stderr);
-  assert.ok(defaults.calls.at(-1).includes("RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy"));
+  assert.ok(defaults.calls.at(-1).includes("RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy,provider_hot_reload"));
   const env = { ...inputs, ...evidence, RUNTIME_BUILD_ARGS: args };
   const result = await run(env, "runtime-image");
   assert.equal(result.status, 0, result.stderr);
