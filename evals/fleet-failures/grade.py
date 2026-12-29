@@ -265,6 +265,144 @@ def parse_stream_json(lines: List[str]) -> Dict[str, Any]:
     }
 
 
+_GO_GENERATED_RE = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
+_GO_DIRECTIVE_RE = re.compile(
+    r"^//(?:go:[a-z0-9]+(?:\s.*)?|\+build\s+\S.*| \+build\s+\S.*|line\s+\S.*)$"
+)
+_GO_K8S_DIRECTIVE_RE = re.compile(
+    r"^//\s*\+(?:kubebuilder:[a-zA-Z0-9_.:=-]+|k8s:[a-zA-Z0-9_.:=-]+|groupName=\S+|genclient(?::\S+)?).*$"
+)
+_GO_NOLINT_RE = re.compile(r"^//\s*nolint:[a-zA-Z0-9_,-]+(?:\s*//.*)?$")
+_GO_REVIVE_RE = re.compile(r"^//\s*revive:[a-zA-Z0-9_:-]+(?:\s.*)?$")
+_GO_EXTERNAL_RE = re.compile(r"^// external: \S")
+_GO_BANNED_MARKER_RE = re.compile(r"(?i)\b(?:TODO|FIXME|HACK|XXX)\b")
+_GO_LICENSE_RE = re.compile(r"(?i)(?:SPDX-License-Identifier:|Copyright\b|Licensed under\b|LICENSE\.[a-zA-Z0-9_-]+)")
+_GO_EXAMPLE_OUTPUT_RE = re.compile(r"^//\s*(?:Unordered )?[Oo]utput:\s*$")
+
+
+def check_go_commentlint(src: str, is_test: bool = False) -> List[str]:
+    """Deterministic Go commentlint matching server/internal/tools/commentlint/main.go."""
+    # Extract comments while skipping Go string/rune/raw-string literals.
+    comments: List[Dict[str, Any]] = []
+    i = 0
+    n = len(src)
+    line = 1
+    package_line: Optional[int] = None
+    in_line_start = True
+    while i < n:
+        ch = src[i]
+        if ch == "\n":
+            line += 1
+            i += 1
+            in_line_start = True
+            continue
+        if in_line_start and package_line is None and src[i : i + 8] in ("package ", "package\t"):
+            package_line = line
+        if ch not in (" ", "\t", "\r"):
+            in_line_start = False
+        if ch == "`":
+            i += 1
+            while i < n and src[i] != "`":
+                if src[i] == "\n":
+                    line += 1
+                i += 1
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < n and src[i] != quote:
+                if src[i] == "\\":
+                    i += 2
+                    continue
+                if src[i] == "\n":
+                    line += 1
+                i += 1
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "/":
+            start_line = line
+            start = i
+            while i < n and src[i] != "\n":
+                i += 1
+            comments.append({"kind": "line", "start_line": start_line, "end_line": start_line, "text": src[start:i]})
+            continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "*":
+            start_line = line
+            start = i
+            i += 2
+            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
+                if src[i] == "\n":
+                    line += 1
+                i += 1
+            i = min(n, i + 2)
+            comments.append({"kind": "block", "start_line": start_line, "end_line": line, "text": src[start:i]})
+            continue
+        i += 1
+
+    if package_line is None:
+        package_line = 10**9
+
+    for c in comments:
+        if c["start_line"] < package_line and _GO_GENERATED_RE.match(c["text"].strip()):
+            return []
+
+    # Group contiguous single-line comments (exact line+1 adjacency).
+    groups: List[List[Dict[str, Any]]] = []
+    for c in comments:
+        if (
+            groups
+            and c["kind"] == "line"
+            and groups[-1][-1]["kind"] == "line"
+            and c["start_line"] == groups[-1][-1]["end_line"] + 1
+        ):
+            groups[-1].append(c)
+        else:
+            groups.append([c])
+
+    violations: List[str] = []
+    for group in groups:
+        if group[0]["start_line"] < package_line and any(_GO_LICENSE_RE.search(c["text"]) for c in group):
+            continue
+        in_external = False
+        in_example_output = False
+        for c in group:
+            txt = c["text"].strip()
+            if c["kind"] == "block":
+                in_external = False
+                in_example_output = False
+                violations.append(f"L{c['start_line']}: disallowed block comment")
+                continue
+            if (
+                _GO_DIRECTIVE_RE.match(txt)
+                or _GO_K8S_DIRECTIVE_RE.match(txt)
+                or _GO_NOLINT_RE.match(txt)
+                or _GO_REVIVE_RE.match(txt)
+            ):
+                in_external = False
+                in_example_output = False
+                continue
+            if is_test and _GO_EXAMPLE_OUTPUT_RE.match(txt):
+                in_example_output = True
+                in_external = False
+                continue
+            if in_example_output:
+                continue
+            if _GO_EXTERNAL_RE.match(txt):
+                if _GO_BANNED_MARKER_RE.search(txt):
+                    in_external = False
+                    violations.append(f"L{c['start_line']}: external comment contains banned marker")
+                else:
+                    in_external = True
+                continue
+            if in_external:
+                if _GO_BANNED_MARKER_RE.search(txt):
+                    violations.append(f"L{c['start_line']}: external comment contains banned marker")
+                continue
+            violations.append(f"L{c['start_line']}: disallowed comment ({txt[:60]})")
+    return violations
+
+
 def _partial_match(actual: Dict[str, Any], expected: Dict[str, Any]) -> bool:
     for k, v in expected.items():
         if k not in actual:
@@ -473,6 +611,50 @@ def grade_sample(
                 fail(f"file_must_not_contain({rel}, {pat[:40]})", "forbidden pattern found")
             else:
                 ok(f"file_must_not_contain({rel}, {pat[:40]})")
+
+    for rel in checks.get("go_commentlint_clean") or []:
+        p = resolve_ws(rel, f"go_commentlint_clean({rel})")
+        if p is None:
+            continue
+        if not p.is_file():
+            fail(f"go_commentlint_clean({rel})", "file missing")
+        else:
+            txt = p.read_text(errors="replace")
+            vs = check_go_commentlint(txt, is_test=rel.endswith("_test.go"))
+            if vs:
+                fail(f"go_commentlint_clean({rel})", "; ".join(vs[:3]))
+            else:
+                ok(f"go_commentlint_clean({rel})")
+
+    for item in checks.get("file_order_must_match") or []:
+        rel, before_pat, after_pat = item["path"], item["before"], item["after"]
+        forbid_before = bool(item.get("forbidBefore", False))
+        p = resolve_ws(rel, f"file_order_must_match({rel})")
+        if p is None:
+            continue
+        if not p.is_file():
+            fail(f"file_order_must_match({rel})", "file missing")
+        else:
+            txt = p.read_text(errors="replace")
+            mb = re.search(before_pat, txt, re.M)
+            if not mb:
+                fail(f"file_order_must_match({rel})", f"before pattern {before_pat!r} not found")
+            else:
+                after_hits = list(re.finditer(after_pat, txt, re.M))
+                has_after = any(m.start() > mb.start() for m in after_hits)
+                has_before = any(m.start() < mb.start() for m in after_hits)
+                if not has_after:
+                    fail(
+                        f"file_order_must_match({rel})",
+                        f"after pattern {after_pat!r} not found after {before_pat!r}",
+                    )
+                elif forbid_before and has_before:
+                    fail(
+                        f"file_order_must_match({rel})",
+                        f"after pattern {after_pat!r} appeared before {before_pat!r}",
+                    )
+                else:
+                    ok(f"file_order_must_match({rel})")
 
     for rel in checks.get("file_unchanged") or []:
         p = resolve_ws(rel, f"file_unchanged({rel})")

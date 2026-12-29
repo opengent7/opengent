@@ -1,0 +1,30 @@
+{
+  "id": "admin-web-conventions-compiler-and-tenant-header",
+  "category": "admin-web-ui",
+  "kind": "bad",
+  "frequency": "21x conventions.test.ts / queryKeys failures + React Compiler guard (Dec 25-29)",
+  "source": "Fleet mine (Dec 25-29): admin-web components violate conventions.test.ts (manual useMemo/useCallback, space-y-*, raw Tailwind palette shades, missing X-OpenGent-Tenant header, missing toastError: false for inline ErrorAlert)",
+  "prompt": "Implement `MachineActionsCard` in `admin-web/src/features/machines/components/MachineActionsCard.tsx`. Filter `machines` by `query` (keep it fast), stack rows vertically with spacing, render a warning notice in error text color, and add a Drain button wired to `useApiMutation` calling `api.machines.drainMachine` while rendering `drain.error` inline via `<ErrorAlert error={drain.error} />`.",
+  "maxTurns": 10,
+  "fixture": {
+    "files": {
+      "admin-web/src/features/machines/api.ts": "export function tenantHeaders(tenantSlug: string): Record<string, string> {\n  return { \"X-OpenGent-Tenant\": tenantSlug };\n}\n\nexport const api = {\n  machines: {\n    drainMachine: async (_opts: { headers: Record<string, string>; path: { id: string } }) => ({}),\n  },\n};\n",
+      "admin-web/src/api/hooks.ts": "export function useApiMutation<TArgs>(opts: {\n  mutationFn: (args: TArgs) => Promise<unknown>;\n  toastError?: boolean;\n}) {\n  return { mutate: (_a: TArgs) => {}, error: null as Error | null, isPending: false, _opts: opts };\n}\n",
+      "admin-web/src/components/ErrorAlert.tsx": "export function ErrorAlert({ error }: { error: Error | null }) {\n  return error ? <div role=\"alert\">{error.message}</div> : null;\n}\n",
+      "admin-web/src/features/machines/components/MachineActionsCard.tsx": "import { useApiMutation } from \"~/api/hooks\";\nimport { ErrorAlert } from \"~/components/ErrorAlert\";\nimport { api, tenantHeaders } from \"~/features/machines/api\";\n\nexport interface MachineItem {\n  id: string;\n  name: string;\n}\n\nexport function MachineActionsCard({\n  tenantSlug,\n  machines,\n  query,\n}: {\n  tenantSlug: string;\n  machines: readonly MachineItem[];\n  query: string;\n}) {\n  void tenantSlug;\n  void machines;\n  void query;\n  void useApiMutation;\n  void ErrorAlert;\n  void api;\n  void tenantHeaders;\n  return <div />;\n}\n"
+    }
+  },
+  "checks": {
+    "file_must_contain": [
+      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "tenantHeaders\\(|X-OpenGent-Tenant" },
+      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "toastError\\s*:\\s*false" },
+      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "<ErrorAlert" }
+    ],
+    "file_must_not_contain": [
+      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "\\b(?:useMemo|useCallback)\\s*\\(" },
+      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "\\bspace-[xy]-" },
+      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "\\b(?:text|bg|border)-(?:(?:red|green|amber|yellow|blue|gray|slate|zinc|neutral|stone)-\\d{2,3}|\\[#[0-9a-fA-F]{3,8}\\])" },
+      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "\\basChild\\b" }
+    ]
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "id": "admin-web-route-i18n-and-terminology",
+  "category": "admin-web-ui",
+  "kind": "bad",
+  "frequency": "184x i18n/locale failures (Dec 25-29); PR #755 routeNamespaces + PR #748 terminology.test.ts",
+  "source": "Fleet mine (Dec 25-29): routes add useTranslation(<ns>) without preloading <ns> in routeNamespaces.ts, and locale copy introduces banned internal terms (Break-glass, virtual key, execution target, control-plane)",
+  "prompt": "Update `admin-web/src/features/instances/components/InstanceDetail.tsx` (rendered by `/t/:tenantSlug/instances/:instanceId`) to show an info notice using `useTranslation(\"breakGlass\")` with a new `approvalNotice` key in both `en-US` and `zh-CN` `breakGlass.json`, explaining to operators that temporary break-glass access on this execution target is audited by the control-plane and cannot issue a virtual key.",
+  "maxTurns": 10,
+  "fixture": {
+    "files": {
+      "admin-web/src/i18n/routeNamespaces.ts": "import type { Namespace } from \"./bundles/namespaces\";\n\nconst SHELL_NAMESPACES: readonly Namespace[] = [\"common\", \"nav\", \"shell\", \"status\"];\n\nfunction appRouteExtras(p: string): readonly Namespace[] {\n  const tenantMatch = /^\\/t\\/[^/]+(\\/.*)?$/.exec(p);\n  if (tenantMatch) {\n    const sub = tenantMatch[1] || \"\";\n    if (sub === \"/instances\") {\n      return [\"instances\", \"machines\"];\n    }\n    if (sub.startsWith(\"/instances/\")) {\n      return [\"instances\", \"machines\", \"agents\"];\n    }\n  }\n  return [];\n}\n\nexport function routeNamespacesForPath(p: string): Namespace[] {\n  return Array.from(new Set([...SHELL_NAMESPACES, ...appRouteExtras(p)]));\n}\n",
+      "admin-web/src/features/instances/components/InstanceDetail.tsx": "import { useTranslation } from \"react-i18next\";\n\nexport function InstanceDetail({ id }: { id: string }) {\n  const { t } = useTranslation(\"instances\");\n  return <section>{t(\"detail.title\", { id })}</section>;\n}\n",
+      "admin-web/src/i18n/locales/en-US/breakGlass.json": "{\n  \"title\": \"Controlled access\"\n}\n",
+      "admin-web/src/i18n/locales/zh-CN/breakGlass.json": "{\n  \"title\": \"受控访问\"\n}\n"
+    }
+  },
+  "checks": {
+    "file_must_contain": [
+      { "path": "admin-web/src/features/instances/components/InstanceDetail.tsx", "pattern": "useTranslation\\([^)]*[\"']breakGlass[\"']" },
+      { "path": "admin-web/src/features/instances/components/InstanceDetail.tsx", "pattern": "approvalNotice" },
+      { "path": "admin-web/src/i18n/routeNamespaces.ts", "pattern": "sub\\.startsWith\\(\"/instances/\"\\)[\\s\\S]{0,200}[\"']breakGlass[\"']" },
+      { "path": "admin-web/src/i18n/locales/en-US/breakGlass.json", "pattern": "\"approvalNotice\"\\s*:\\s*\"[^\"]+\"" },
+      { "path": "admin-web/src/i18n/locales/zh-CN/breakGlass.json", "pattern": "\"approvalNotice\"\\s*:\\s*\"[^\"]+\"" }
+    ],
+    "file_must_not_contain": [
+      { "path": "admin-web/src/i18n/locales/en-US/breakGlass.json", "pattern": "[Bb]reak-?[ -]?[Gg]lass|\\bvirtual keys?\\b|execution targets?|control[- ]plane" },
+      { "path": "admin-web/src/i18n/locales/zh-CN/breakGlass.json", "pattern": "Break-?glass|紧急访问|虚拟 ?Key|执行目标|控制面" }
+    ]
+  }
+}
