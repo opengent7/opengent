@@ -4,6 +4,7 @@ package store
 
 import (
 	"context"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -89,10 +90,10 @@ func TestAllRLSPoliciesUseInitPlanHelpers(t *testing.T) {
 			t.Fatal(err)
 		}
 		totalPolicies++
-		if qual != "" && hasUnwrappedScopeHelper(qual) {
+		if qual != "" && hasUnwrappedScopeHelper(stripSQLCommentsAndStrings(qual)) {
 			t.Errorf("policy %s.%s (%s) USING has unwrapped or double-wrapped scope helper: %s", table, policy, cmd, qual)
 		}
-		if withCheck != "" && hasUnwrappedScopeHelper(withCheck) {
+		if withCheck != "" && hasUnwrappedScopeHelper(stripSQLCommentsAndStrings(withCheck)) {
 			t.Errorf("policy %s.%s (%s) WITH CHECK has unwrapped or double-wrapped scope helper: %s", table, policy, cmd, withCheck)
 		}
 		if table == "target_nodes" && policy == "target_nodes_pool_lock" {
@@ -184,5 +185,169 @@ func TestRLSInitPlanCrossTenantIsolationAndWithCheck(t *testing.T) {
 	})
 	if err == nil || !strings.Contains(err.Error(), "row-level security") {
 		t.Fatalf("cross-tenant UPDATE reassigning tenant_id must be rejected by RLS WITH CHECK, got %v", err)
+	}
+}
+
+func TestRLSInitPlanMigrationEmptySearchPathAndStringLiterals(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	_, url := startPostgres(t)
+
+	raw, err := fs.ReadFile(migrations, "migrations/20261230020000_rls_initplan_policies.sql")
+	if err != nil {
+		t.Fatalf("read migration: %v", err)
+	}
+	upSection, downSection, ok := strings.Cut(string(raw), "-- +goose Down")
+	if !ok {
+		t.Fatal("missing -- +goose Down")
+	}
+	stripGoose := func(s string) string {
+		var b strings.Builder
+		for _, line := range strings.Split(s, "\n") {
+			if strings.HasPrefix(strings.TrimSpace(line), "-- +goose ") {
+				continue
+			}
+			b.WriteString(line)
+			b.WriteByte('\n')
+		}
+		return b.String()
+	}
+	upSQL := stripGoose(upSection)
+	downSQL := stripGoose(downSection)
+
+	conn, err := pgx.Connect(ctx, url)
+	if err != nil {
+		t.Fatalf("connect admin: %v", err)
+	}
+	defer func() { _ = conn.Close(ctx) }()
+
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatalf("begin tx: %v", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, `
+		CREATE TABLE public.rls_literal_guard_probe (
+			tenant_id text NOT NULL,
+			note text NOT NULL,
+			"user's_tag" text NOT NULL
+		);
+		ALTER TABLE public.rls_literal_guard_probe ENABLE ROW LEVEL SECURITY;
+		ALTER TABLE public.rls_literal_guard_probe FORCE ROW LEVEL SECURITY;
+		CREATE POLICY probe_literal_mix ON public.rls_literal_guard_probe
+			USING (
+				note = 'x app_tenant_id()'
+				OR note = 'it''s app_platform_scope()'
+				OR note = E'it\'s app_user_id() \\'' end'
+				OR note = E'line1\n\'app_user_id()\' \\'
+				OR note = '租户 app_tenant_id()'
+				OR "user's_tag" = '(SELECT app_tenant_id())'
+				OR app_platform_scope()
+				OR tenant_id = app_tenant_id()
+			)
+			WITH CHECK (
+				note <> 'x app_tenant_id()'
+				AND (app_platform_scope() OR tenant_id = app_tenant_id())
+			);
+		CREATE POLICY probe_literal_only ON public.rls_literal_guard_probe FOR SELECT
+			USING (note = 'x app_tenant_id()');
+	`); err != nil {
+		t.Fatalf("create probe table/policies: %v", err)
+	}
+
+	if _, err := tx.Exec(ctx, `SET LOCAL search_path = ''`); err != nil {
+		t.Fatalf("set empty search_path: %v", err)
+	}
+	var initialSearchPath string
+	if err := tx.QueryRow(ctx, `SELECT pg_catalog.current_setting('search_path')`).Scan(&initialSearchPath); err != nil {
+		t.Fatalf("read initial search_path: %v", err)
+	}
+	assertSearchPathEmpty := func(step string) {
+		t.Helper()
+		var sp string
+		var schemas []string
+		if err := tx.QueryRow(ctx, `SELECT pg_catalog.current_setting('search_path'), pg_catalog.current_schemas(false)`).Scan(&sp, &schemas); err != nil {
+			t.Fatalf("%s: read search_path: %v", step, err)
+		}
+		if len(schemas) != 0 || sp != initialSearchPath {
+			t.Fatalf("%s: search_path leaked as %q (schemas=%v), want %q ([])", step, sp, schemas, initialSearchPath)
+		}
+	}
+
+	if _, err := tx.Exec(ctx, downSQL); err != nil {
+		t.Fatalf("down under empty search_path: %v", err)
+	}
+	assertSearchPathEmpty("after down")
+
+	var mixQualDown string
+	if err := tx.QueryRow(ctx, `SELECT qual FROM pg_catalog.pg_policies WHERE schemaname = 'public' AND tablename = 'rls_literal_guard_probe' AND policyname = 'probe_literal_mix'`).Scan(&mixQualDown); err != nil {
+		t.Fatalf("query probe_literal_mix after down: %v", err)
+	}
+	if !strings.Contains(mixQualDown, "'(SELECT app_tenant_id())'") {
+		t.Fatalf("down altered string literal '(SELECT app_tenant_id())': %s", mixQualDown)
+	}
+
+	if _, err := tx.Exec(ctx, upSQL); err != nil {
+		t.Fatalf("first up under empty search_path: %v", err)
+	}
+	assertSearchPathEmpty("after first up")
+
+	var mixQualUp, mixCheckUp, litOnlyQualUp string
+	if err := tx.QueryRow(ctx, `SELECT qual, with_check FROM pg_catalog.pg_policies WHERE schemaname = 'public' AND tablename = 'rls_literal_guard_probe' AND policyname = 'probe_literal_mix'`).Scan(&mixQualUp, &mixCheckUp); err != nil {
+		t.Fatalf("query probe_literal_mix after up: %v", err)
+	}
+	if err := tx.QueryRow(ctx, `SELECT qual FROM pg_catalog.pg_policies WHERE schemaname = 'public' AND tablename = 'rls_literal_guard_probe' AND policyname = 'probe_literal_only'`).Scan(&litOnlyQualUp); err != nil {
+		t.Fatalf("query probe_literal_only after up: %v", err)
+	}
+
+	for _, wantLit := range []string{
+		"'x app_tenant_id()'",
+		"'it''s app_platform_scope()'",
+		`'it''s app_user_id() \'' end'`,
+		"'line1\n''app_user_id()'' \\'",
+		"'租户 app_tenant_id()'",
+		"'(SELECT app_tenant_id())'",
+	} {
+		if !strings.Contains(mixQualUp, wantLit) {
+			t.Errorf("up mutated or lost literal %s in probe_literal_mix USING:\n%s", wantLit, mixQualUp)
+		}
+	}
+	if !strings.Contains(mixCheckUp, "'x app_tenant_id()'") {
+		t.Errorf("up mutated literal in probe_literal_mix WITH CHECK:\n%s", mixCheckUp)
+	}
+	if strings.Contains(litOnlyQualUp, "SELECT") || !strings.Contains(litOnlyQualUp, "'x app_tenant_id()'") {
+		t.Errorf("up should leave literal-only policy untouched, got: %s", litOnlyQualUp)
+	}
+	if hasUnwrappedScopeHelper(stripSQLCommentsAndStrings(mixQualUp)) {
+		t.Errorf("probe_literal_mix USING still has unwrapped code helper: %s", mixQualUp)
+	}
+	if hasUnwrappedScopeHelper(stripSQLCommentsAndStrings(mixCheckUp)) {
+		t.Errorf("probe_literal_mix WITH CHECK still has unwrapped code helper: %s", mixCheckUp)
+	}
+
+	for _, pol := range []string{"target_nodes_pool_read", "target_nodes_pool_lock"} {
+		var q, wc string
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(qual, ''), COALESCE(with_check, '') FROM pg_catalog.pg_policies WHERE schemaname = 'public' AND tablename = 'target_nodes' AND policyname = $1`, pol).Scan(&q, &wc); err != nil {
+			t.Fatalf("query %s: %v", pol, err)
+		}
+		if hasUnwrappedScopeHelper(stripSQLCommentsAndStrings(q)) {
+			t.Errorf("%s still has unwrapped helper after up under empty search_path: %s", pol, q)
+		}
+		if pol == "target_nodes_pool_lock" && wc != "false" {
+			t.Errorf("target_nodes_pool_lock WITH CHECK = %q, want false", wc)
+		}
+	}
+
+	if _, err := tx.Exec(ctx, upSQL); err != nil {
+		t.Fatalf("second up under empty search_path: %v", err)
+	}
+	assertSearchPathEmpty("after second up")
+	var mixQualUp2 string
+	if err := tx.QueryRow(ctx, `SELECT qual FROM pg_catalog.pg_policies WHERE schemaname = 'public' AND tablename = 'rls_literal_guard_probe' AND policyname = 'probe_literal_mix'`).Scan(&mixQualUp2); err != nil {
+		t.Fatalf("query probe_literal_mix after second up: %v", err)
+	}
+	if mixQualUp2 != mixQualUp {
+		t.Fatalf("second up changed policy expression:\nbefore: %s\nafter:  %s", mixQualUp, mixQualUp2)
 	}
 }

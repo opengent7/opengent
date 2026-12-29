@@ -46,6 +46,38 @@ func findUnwrappedPolicyScopeHelpers(upCode string) []string {
 	return bad
 }
 
+func isDollarTagStart(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80
+}
+
+func isDollarTagCont(c byte) bool {
+	return isDollarTagStart(c) || (c >= '0' && c <= '9')
+}
+
+func matchDollarQuoteTag(src string, start int) (string, bool) {
+	if start >= len(src) || src[start] != '$' {
+		return "", false
+	}
+	if start > 0 && isSQLIdentByte(src[start-1]) {
+		return "", false
+	}
+	j := start + 1
+	if j < len(src) && src[j] == '$' {
+		return "$$", true
+	}
+	if j >= len(src) || !isDollarTagStart(src[j]) {
+		return "", false
+	}
+	j++
+	for j < len(src) && isDollarTagCont(src[j]) {
+		j++
+	}
+	if j < len(src) && src[j] == '$' {
+		return src[start : j+1], true
+	}
+	return "", false
+}
+
 func stripSQLCommentsAndStrings(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
@@ -76,6 +108,26 @@ func stripSQLCommentsAndStrings(src string) string {
 				}
 			}
 			b.WriteByte(' ')
+		case src[i] == '"':
+			b.WriteByte(src[i])
+			i++
+			for i < len(src) {
+				if src[i] == ';' {
+					b.WriteByte(' ')
+				} else {
+					b.WriteByte(src[i])
+				}
+				if src[i] == '"' {
+					if i+1 < len(src) && src[i+1] == '"' {
+						b.WriteByte(src[i+1])
+						i += 2
+						continue
+					}
+					i++
+					break
+				}
+				i++
+			}
 		case (src[i] == 'E' || src[i] == 'e') && i+1 < len(src) && src[i+1] == '\'' &&
 			(i == 0 || !isSQLIdentByte(src[i-1])):
 			i += 2
@@ -109,6 +161,19 @@ func stripSQLCommentsAndStrings(src string) string {
 				i++
 			}
 			b.WriteString("''")
+		case src[i] == '$':
+			if tag, ok := matchDollarQuoteTag(src, i); ok {
+				bodyStart := i + len(tag)
+				if endRel := strings.Index(src[bodyStart:], tag); endRel >= 0 {
+					i = bodyStart + endRel + len(tag)
+				} else {
+					i = len(src)
+				}
+				b.WriteString("''")
+			} else {
+				b.WriteByte(src[i])
+				i++
+			}
 		default:
 			b.WriteByte(src[i])
 			i++
@@ -258,6 +323,22 @@ func TestRLSInitPlanGuardBoundaryMatrix(t *testing.T) {
 			name: "mixed_wrapped_and_bare_in_subquery",
 			sql:  "CREATE POLICY foo_scope ON foo FOR SELECT USING ((tenant_id = (SELECT app_tenant_id())) OR plan_id = (SELECT t.plan_id FROM tenants t WHERE t.id = app_tenant_id()));",
 		},
+		{
+			name: "semicolon_inside_dollar_quote_before_bare_helper",
+			sql:  "CREATE POLICY foo_scope ON foo USING (tag = $$a;b$$ AND app_tenant_id() = tenant_id);",
+		},
+		{
+			name: "semicolon_inside_tagged_dollar_quote_with_inner_double_dollar",
+			sql:  "CREATE POLICY foo_scope ON foo USING (tag = $tag$a;$$b$tag$ AND app_platform_scope());",
+		},
+		{
+			name: "positional_param_not_confused_with_dollar_quote",
+			sql:  "CREATE POLICY foo_scope ON foo USING (id = $1 AND other = $2 AND tenant_id = app_tenant_id());",
+		},
+		{
+			name: "quoted_ident_with_quote_or_dollar_before_bare_helper",
+			sql:  `CREATE POLICY foo_scope ON foo USING ("a'$$;b" = 'ok' AND tenant_id = app_tenant_id());`,
+		},
 	}
 	for _, tc := range badPolicies {
 		t.Run("reject_"+tc.name, func(t *testing.T) {
@@ -295,6 +376,22 @@ func TestRLSInitPlanGuardBoundaryMatrix(t *testing.T) {
 		{
 			name: "comment_and_string_literals_ignored",
 			sql:  "-- CREATE POLICY foo ON bar USING (app_platform_scope());\n/* app_tenant_id() */\nCREATE POLICY foo_scope ON foo USING ((SELECT app_platform_scope()) OR note = 'app_tenant_id()');",
+		},
+		{
+			name: "untagged_dollar_quoted_literal_ignored",
+			sql:  "CREATE POLICY foo_scope ON foo USING ((SELECT app_platform_scope()) OR note = $$app_tenant_id()$$);",
+		},
+		{
+			name: "tagged_dollar_quoted_literal_with_inner_double_dollar_ignored",
+			sql:  "CREATE POLICY foo_scope ON foo USING ((SELECT app_platform_scope()) OR note = $tag$x $$ app_platform_scope() app_user_id()$tag$);",
+		},
+		{
+			name: "case_sensitive_tagged_dollar_quote_ignored",
+			sql:  "CREATE POLICY foo_scope ON foo USING ((SELECT app_platform_scope()) OR note = $TAG$a $tag$ app_tenant_id() $TAG$);",
+		},
+		{
+			name: "identifier_containing_dollars_not_treated_as_dollar_quote",
+			sql:  "CREATE POLICY foo_scope ON foo USING (foo$bar$baz = 'x' AND (SELECT app_tenant_id()) = tenant_id);",
 		},
 	}
 	for _, tc := range goodPolicies {
