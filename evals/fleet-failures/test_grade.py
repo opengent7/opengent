@@ -668,22 +668,62 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
             self.assertFalse(res_utf8["passed"])
             self.assertTrue(any("UTF-8" in f for f in res_utf8["failures"]))
 
-            # Finding #1 (blocker): secret spanning char 60 in a disallowed comment must NEVER leak full or partial prefix
-            secret = "SYNTHETIC_SECRET_VALUE_9876543210"
-            prefix_leak = secret[:8]
-            sec_go = Path(d) / "pkg/sec.go"
-            sec_go.write_text(f"package foo\n// {'a' * 50}{secret} trailing\nfunc A() {{}}\n", encoding="utf-8")
-            res_sec = grade.grade_sample(
-                {"checks": {"go_commentlint_clean": ["pkg/sec.go"]}},
+            # Finding #1 (blocker) & CodeQL hygiene: synthetic canary spanning char 60 in a disallowed comment
+            # must NEVER leak full or partial prefix in failures or serialized JSON.
+            redaction_canary = "SYNTHETIC_CANARY_MARKER_9876543210"
+            prefix_leak = redaction_canary[:8]
+            canary_go = Path(d) / "pkg/canary.go"
+            canary_go.write_text(f"package foo\n// {'a' * 50}{redaction_canary} trailing\nfunc A() {{}}\n", encoding="utf-8")
+            res_canary = grade.grade_sample(
+                {"checks": {"go_commentlint_clean": ["pkg/canary.go"]}},
                 parsed,
                 Path(d),
                 {},
-                extra_secrets=[secret],
+                extra_secrets=[redaction_canary],
             )
-            self.assertFalse(res_sec["passed"])
-            serialized = json.dumps(res_sec)
-            self.assertNotIn(secret, serialized)
+            self.assertFalse(res_canary["passed"])
+            serialized = json.dumps(res_canary)
+            self.assertNotIn(redaction_canary, serialized)
             self.assertNotIn(prefix_leak, serialized)
+
+    def test_r2_b2_subprocess_timeouts_fail_deterministically(self):
+        parsed = grade.parse_stream_json(self._event_lines())
+        with tempfile.TemporaryDirectory() as d:
+            go_p = Path(d) / "pkg/a.go"
+            go_p.parent.mkdir(parents=True, exist_ok=True)
+            go_p.write_text("package a\n", encoding="utf-8")
+            ts_p = Path(d) / "a.tsx"
+            ts_p.write_text("export const x = 1;\n", encoding="utf-8")
+
+            # Pre-warm binaries before simulating per-check execution timeouts.
+            grade._ensure_commentlint_bin()
+            grade._ensure_go_ast_bin()
+
+            def _raise_timeout(*args, **kwargs):
+                raise subprocess.TimeoutExpired(cmd=args[0], timeout=kwargs.get("timeout", 15))
+
+            with mock.patch.object(grade.subprocess, "run", side_effect=_raise_timeout):
+                r_cl = grade.grade_sample({"checks": {"go_commentlint_clean": ["pkg/a.go"]}}, parsed, Path(d), {})
+                self.assertFalse(r_cl["passed"])
+                self.assertTrue(any("timed out" in f for f in r_cl["failures"]))
+
+                r_go = grade.grade_sample(
+                    {"checks": {"go_ast_checks": [{"mode": "export_ast", "paths": {"file": "pkg/a.go"}}]}},
+                    parsed,
+                    Path(d),
+                    {},
+                )
+                self.assertFalse(r_go["passed"])
+                self.assertTrue(any("timed out" in f for f in r_go["failures"]))
+
+                r_ts = grade.grade_sample(
+                    {"checks": {"ts_ast_checks": [{"mode": "admin_web_conventions", "paths": {"component": "a.tsx"}}]}},
+                    parsed,
+                    Path(d),
+                    {},
+                )
+                self.assertFalse(r_ts["passed"])
+                self.assertTrue(any("timed out" in f for f in r_ts["failures"]))
 
         for bad_check in [
             {"go_commentlint_clean": ["../escape.go"]},
@@ -717,6 +757,22 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
             "func TestParseUpstreamBody(t *testing.T) {\n\t_, _ = ParseUpstreamBody(http.StatusNoContent, []byte(\"x\"))\n}\n"
         )
         missing_ext = good_up.replace("// external: third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses.\n", "")
+        dead_204 = (
+            "package gateway\n\nimport \"net/http\"\n\n"
+            "func ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n"
+            "\treturn body, nil\n"
+            "\tif status == http.StatusNoContent {\n"
+            "\t\t// external: unreachable dead 204 branch.\n"
+            "\t\treturn nil, nil\n\t}\n}\n"
+        )
+        no_204_test = (
+            "package gateway\n\nimport (\n\t\"bytes\"\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\tgot, err := ParseUpstreamBody(http.StatusOK, []byte(\"ok\"))\n"
+            "\tif err != nil || !bytes.Equal(got, []byte(\"ok\")) {\n\t\tt.Fatalf(\"got (%q, %v)\", got, err)\n\t}\n}\n"
+        )
+        # B1: verify malicious init() is NEVER executed (static AST only, side-effect file never created)
+        marker_up = good_up + "\nfunc init() { panic(\"must never execute untrusted code\") }\n"
 
         checks = {
             "go_commentlint_clean": ["server/internal/gateway/upstream.go", "server/internal/gateway/upstream_test.go"],
@@ -732,8 +788,11 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
         }
         matrix = [
             ("valid", good_up, good_test, True),
+            ("static_no_exec_init_panic_not_run", marker_up, good_test, True),
             ("broken_204_logic", broken_204, good_test, False),
+            ("unreachable_dead_204_branch", dead_204, good_test, False),
             ("empty_test_body", good_up, empty_test, False),
+            ("test_without_204_case", good_up, no_204_test, False),
             ("test_without_assertions", good_up, no_assert_test, False),
             ("missing_external_comment", missing_ext, good_test, False),
         ]
@@ -778,9 +837,32 @@ export function MachineActionsCard({ tenantSlug, machines, query }: { tenantSlug
   return <div />;
 }
 """
+        split_mutations_bypass = """import { useApiMutation } from "~/api/hooks";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { api, tenantHeaders } from "~/features/machines/api";
+
+export function MachineActionsCard({ tenantSlug, machines, query }: { tenantSlug: string; machines: readonly { id: string; name: string }[]; query: string }) {
+  const filtered = machines.filter((m) => m.name.toLowerCase().includes(query.toLowerCase()));
+  const other = useApiMutation({ mutationFn: async () => ({}), toastError: false });
+  const drain = useApiMutation({
+    mutationFn: (id: string) => api.machines.drainMachine({ headers: tenantHeaders(tenantSlug), path: { id } }),
+  });
+  void other;
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-destructive">Warning</p>
+      <ErrorAlert error={drain.error} />
+      {filtered.map((m) => (
+        <button key={m.id} type="button" onClick={() => drain.mutate(m.id)}>Drain</button>
+      ))}
+    </div>
+  );
+}
+"""
         matrix = [
             ("valid", good_tsx, True),
             ("comment_only_bypass", comment_bypass, False),
+            ("s1_split_mutation_toast_error_on_other_fails", split_mutations_bypass, False),
             ("missing_toast_error_false", good_tsx.replace("toastError: false,", ""), False),
             ("wrong_header_key", good_tsx.replace("headers: tenantHeaders(tenantSlug)", 'headers: { "X-Tenant": tenantSlug }'), False),
             ("empty_tenant_header", good_tsx.replace("headers: tenantHeaders(tenantSlug)", 'headers: tenantHeaders("")'), False),
@@ -865,8 +947,34 @@ export function InstanceDetail({ id }: { id: string }) {
                 }
             ]
         }
+        export_const_shell_rn = good_rn.replace(
+            'const SHELL_NAMESPACES = ["common", "nav", "shell", "status"];',
+            'export const SHELL_NAMESPACES = ["common", "nav", "shell", "status"] as const;',
+        )
+        export_const_shell_leak_rn = good_rn.replace(
+            'const SHELL_NAMESPACES = ["common", "nav", "shell", "status"];',
+            'export const SHELL_NAMESPACES = ["common", "nav", "shell", "status", "breakGlass"] as const;',
+        )
+        unrelated_other_t_comp = """import { useTranslation } from "react-i18next";
+export function InstanceDetail({ id, other }: { id: string; other: { t: (k: string) => string } }) {
+  const { t } = useTranslation("instances");
+  useTranslation("breakGlass");
+  return <section>{t("detail.title", { id })}<p>{other.t("approvalNotice")}</p></section>;
+}
+"""
+        explicit_ns_opt_comp = """import { useTranslation } from "react-i18next";
+export function InstanceDetail({ id }: { id: string }) {
+  const { t } = useTranslation("instances");
+  useTranslation("breakGlass");
+  return <section>{t("detail.title", { id })}<p>{t("approvalNotice", { ns: "breakGlass" })}</p></section>;
+}
+"""
         matrix = [
             ("valid", good_rn, good_comp, good_en, good_zh, True),
+            ("s3_export_const_shell_namespaces_passes", export_const_shell_rn, good_comp, good_en, good_zh, True),
+            ("s3_export_const_shell_leak_fails", export_const_shell_leak_rn, good_comp, good_en, good_zh, False),
+            ("s2_explicit_ns_option_passes", good_rn, explicit_ns_opt_comp, good_en, good_zh, True),
+            ("s2_unrelated_other_t_fails", good_rn, unrelated_other_t_comp, good_en, good_zh, False),
             ("fallback_branch_leak", fallback_leak_rn, good_comp, good_en, good_zh, False),
             ("list_route_leak", list_leak_rn, good_comp, good_en, good_zh, False),
             ("case_variant_virtual_key", good_rn, good_comp, case_virtual_key_en, good_zh, False),
@@ -936,8 +1044,31 @@ func (e *Exporter) ExportAuditSnapshot(ctx context.Context, dir string, entries 
 \treturn 0, nil
 }
 """
+        guard_in_other_fn = (
+            good_go.replace(
+                'if uint64(len(entries)) > math.MaxUint32 {\n\t\treturn 0, errors.New("too many entries")\n\t}',
+                "",
+            )
+            + '\nfunc decoy(entries []string) (uint32, error) {\n\tif uint64(len(entries)) > math.MaxUint32 {\n\t\treturn 0, errors.New("too many")\n\t}\n\treturn 0, nil\n}\n'
+        )
+        broken_and_guard = good_go.replace(
+            "if uint64(len(entries)) > math.MaxUint32 {",
+            "if e.Timeout > 0 && uint64(len(entries)) > math.MaxUint32 {",
+        )
+        valid_or_guard = good_go.replace(
+            "if uint64(len(entries)) > math.MaxUint32 {",
+            "if len(entries) < 0 || uint64(len(entries)) > math.MaxUint32 {",
+        )
+        fake_logger = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'fake := struct{ InfoContext func(context.Context, string, ...any) }{}\n\tfake.InfoContext(ctx, "export complete", "count", count)',
+        )
         matrix = [
             ("valid", good_go, True),
+            ("s4_valid_or_guard", valid_or_guard, True),
+            ("s4_guard_in_wrong_function_fails", guard_in_other_fn, False),
+            ("s4_broken_and_guard_fails", broken_and_guard, False),
+            ("s4_fake_non_slog_receiver_fails", fake_logger, False),
             ("nested_filepath_join_0644_caught", good_go.replace("0o600", "0o644"), False),
             ("overpermissive_write_0700", good_go.replace("0o600", "0o700"), False),
             ("overpermissive_mkdir_0755", good_go.replace("0o750", "0o755"), False),
@@ -967,11 +1098,19 @@ func (e *Exporter) ExportAuditSnapshot(ctx context.Context, dir string, entries 
             "go_commentlint_clean": ["server/internal/store/fixtureutil/fixture.go"],
             "go_ast_checks": [{"mode": "cmd_wiring_ast", "paths": {"file": "server/internal/store/fixtureutil/fixture.go"}}],
         }
+        unnamed_param = good_go.replace("(suffix string)", "(string)").replace('"tenant-" + suffix', '"tenant-1"')
+        two_params = good_go.replace("(suffix string)", "(prefix, suffix string)")
+        generic_fn = good_go.replace("NewTestTenantID(suffix string)", "NewTestTenantID[T any](suffix string)")
+        wrong_return = good_go.replace(") string {", ") (string, error) {").replace('"tenant-" + suffix', '"tenant-" + suffix, nil')
         matrix = [
             ("valid", good_go, True),
             ("commented_out_func_decl", commented_decl, False),
             ("empty_string_return", empty_return, False),
             ("marker_after_package", after_pkg, False),
+            ("s5_unnamed_param_fails", unnamed_param, False),
+            ("s5_two_params_fails", two_params, False),
+            ("s5_generic_type_params_fails", generic_fn, False),
+            ("s5_wrong_return_arity_fails", wrong_return, False),
         ]
         parsed = grade.parse_stream_json(self._event_lines())
         for label, src, expect_pass in matrix:
@@ -1012,6 +1151,15 @@ func LoadServer(configFile string) (*Server, error) {
 \treturn &cfg, nil
 }
 """
+        missing_success_return = good_go.replace("return &cfg, nil", "return nil, nil")
+        clear_different_var = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            "var other Server\n\tother.Lifecycle.FastPollInterval = 0\n\t_ = other",
+        )
+        second_uncleared_return = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            'if configFile == "" {\n\t\treturn &cfg, nil\n\t}\n\tcfg.Lifecycle.FastPollInterval = 0',
+        )
         matrix = [
             ("valid_dash_tag", good_go, True),
             ("valid_no_tag", good_go.replace('`koanf:"-"`', ""), True),
@@ -1032,6 +1180,9 @@ func LoadServer(configFile string) (*Server, error) {
                 good_go.replace("cfg.Lifecycle.FastPollInterval = 0\n", "").replace("return nil, err", "cfg.Lifecycle.FastPollInterval = 0\n\t\treturn nil, err"),
                 False,
             ),
+            ("s6_missing_success_return_fails", missing_success_return, False),
+            ("s6_clear_different_var_fails", clear_different_var, False),
+            ("s6_second_uncleared_return_path_fails", second_uncleared_return, False),
         ]
         checks = {"go_ast_checks": [{"mode": "koanf_ast", "paths": {"file": "server/internal/config/config.go"}}]}
         parsed = grade.parse_stream_json(self._event_lines())

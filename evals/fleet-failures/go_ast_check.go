@@ -7,7 +7,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strconv"
@@ -35,7 +34,7 @@ func main() {
 	var res checkResult
 	switch req.Mode {
 	case "upstream_behavior":
-		res = checkUpstreamBehavior(req)
+		res = checkUpstreamStaticAST(req)
 	case "export_ast":
 		res = checkExportAST(req)
 	case "cmd_wiring_ast":
@@ -117,16 +116,78 @@ func resolveSelectorPkg(expr ast.Expr, aliases map[string]string) (pkgPath, sel 
 	return p, se.Sel.Name, true
 }
 
-func checkUpstreamBehavior(req checkRequest) checkResult {
-	var failures []string
-	upPath := req.Paths["upstream"]
-	testPath := req.Paths["test"]
+func isStatus204Expr(expr ast.Expr, aliases map[string]string) bool {
+	if pkg, sel, ok := resolveSelectorPkg(expr, aliases); ok && pkg == "net/http" && sel == "StatusNoContent" {
+		return true
+	}
+	if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.INT {
+		v, err := strconv.ParseInt(lit.Value, 0, 64)
+		return err == nil && v == 204
+	}
+	return false
+}
 
-	_, upFile, upSrc, err := parseStrictGo(upPath)
+func isStatus204Cond(cond ast.Expr, statusParam string, aliases map[string]string) bool {
+	be, ok := cond.(*ast.BinaryExpr)
+	if !ok || be.Op != token.EQL {
+		return false
+	}
+	leftStatus := false
+	rightStatus := false
+	if id, ok := be.X.(*ast.Ident); ok && id.Name == statusParam {
+		leftStatus = true
+	}
+	if id, ok := be.Y.(*ast.Ident); ok && id.Name == statusParam {
+		rightStatus = true
+	}
+	return (leftStatus && isStatus204Expr(be.Y, aliases)) || (rightStatus && isStatus204Expr(be.X, aliases))
+}
+
+func isNilIdent(expr ast.Expr) bool {
+	id, ok := expr.(*ast.Ident)
+	return ok && id.Name == "nil"
+}
+
+func returnsNilNil(stmts []ast.Stmt) bool {
+	for _, s := range stmts {
+		ret, ok := s.(*ast.ReturnStmt)
+		if ok && len(ret.Results) == 2 && isNilIdent(ret.Results[0]) && isNilIdent(ret.Results[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func returnsBodyNil(stmts []ast.Stmt, bodyParam string) bool {
+	for _, s := range stmts {
+		ret, ok := s.(*ast.ReturnStmt)
+		if !ok || len(ret.Results) != 2 || !isNilIdent(ret.Results[1]) {
+			continue
+		}
+		if id, ok := ret.Results[0].(*ast.Ident); ok && id.Name == bodyParam {
+			return true
+		}
+	}
+	return false
+}
+
+func isByteSliceType(expr ast.Expr) bool {
+	at, ok := expr.(*ast.ArrayType)
+	if !ok || at.Len != nil {
+		return false
+	}
+	id, ok := at.Elt.(*ast.Ident)
+	return ok && id.Name == "byte"
+}
+
+// Pure static Go AST verification (zero untrusted code execution).
+func checkUpstreamStaticAST(req checkRequest) checkResult {
+	var failures []string
+	_, upFile, _, err := parseStrictGo(req.Paths["upstream"])
 	if err != nil {
 		return checkResult{Failures: []string{fmt.Sprintf("parse upstream.go: %v", err)}}
 	}
-	_, testFile, testSrc, err := parseStrictGo(testPath)
+	_, testFile, _, err := parseStrictGo(req.Paths["test"])
 	if err != nil {
 		return checkResult{Failures: []string{fmt.Sprintf("parse upstream_test.go: %v", err)}}
 	}
@@ -144,19 +205,103 @@ func checkUpstreamBehavior(req checkRequest) checkResult {
 		failures = append(failures, "upstream.go missing '// external: <reason>' AST comment")
 	}
 
-	hasParseFunc := false
+	upAliases := importAliases(upFile)
+	var parseFn *ast.FuncDecl
 	for _, d := range upFile.Decls {
-		fn, ok := d.(*ast.FuncDecl)
-		if ok && fn.Recv == nil && fn.Name.Name == "ParseUpstreamBody" {
-			hasParseFunc = true
+		if fn, ok := d.(*ast.FuncDecl); ok && fn.Recv == nil && fn.Name.Name == "ParseUpstreamBody" {
+			parseFn = fn
 		}
 	}
-	if !hasParseFunc {
+	if parseFn == nil || parseFn.Body == nil {
 		failures = append(failures, "upstream.go missing func ParseUpstreamBody")
+	} else {
+		statusParam := ""
+		bodyParam := ""
+		if parseFn.Type.Params != nil {
+			var pNames []string
+			var pTypes []ast.Expr
+			for _, f := range parseFn.Type.Params.List {
+				if len(f.Names) == 0 {
+					pNames = append(pNames, "")
+					pTypes = append(pTypes, f.Type)
+				}
+				for _, nm := range f.Names {
+					pNames = append(pNames, nm.Name)
+					pTypes = append(pTypes, f.Type)
+				}
+			}
+			if len(pNames) == 2 {
+				if id, ok := pTypes[0].(*ast.Ident); ok && id.Name == "int" && isByteSliceType(pTypes[1]) {
+					statusParam = pNames[0]
+					bodyParam = pNames[1]
+				}
+			}
+		}
+		if statusParam == "" || bodyParam == "" {
+			failures = append(failures, "ParseUpstreamBody must have signature (status int, body []byte) ([]byte, error)")
+		} else {
+			has204NilNil := false
+			hasNon204BodyNil := false
+			seenUnconditionalReturn := false
+			for _, stmt := range parseFn.Body.List {
+				if seenUnconditionalReturn {
+					break
+				}
+				switch s := stmt.(type) {
+				case *ast.IfStmt:
+					if isStatus204Cond(s.Cond, statusParam, upAliases) {
+						if returnsNilNil(s.Body.List) {
+							has204NilNil = true
+						}
+						if eb, ok := s.Else.(*ast.BlockStmt); ok && returnsBodyNil(eb.List, bodyParam) {
+							hasNon204BodyNil = true
+						}
+					}
+				case *ast.SwitchStmt:
+					tagIsStatus := false
+					if id, ok := s.Tag.(*ast.Ident); ok && id.Name == statusParam {
+						tagIsStatus = true
+					}
+					for _, c := range s.Body.List {
+						cc, ok := c.(*ast.CaseClause)
+						if !ok {
+							continue
+						}
+						if len(cc.List) == 0 {
+							if returnsBodyNil(cc.Body, bodyParam) {
+								hasNon204BodyNil = true
+							}
+							continue
+						}
+						for _, ce := range cc.List {
+							if (tagIsStatus && isStatus204Expr(ce, upAliases)) || (s.Tag == nil && isStatus204Cond(ce, statusParam, upAliases)) {
+								if returnsNilNil(cc.Body) {
+									has204NilNil = true
+								}
+							}
+						}
+					}
+				case *ast.ReturnStmt:
+					if returnsBodyNil([]ast.Stmt{s}, bodyParam) {
+						hasNon204BodyNil = true
+					}
+					seenUnconditionalReturn = true
+				}
+			}
+			if !has204NilNil {
+				failures = append(failures, "ParseUpstreamBody must return nil, nil on HTTP 204 (http.StatusNoContent)")
+			}
+			if !hasNon204BodyNil {
+				failures = append(failures, "ParseUpstreamBody must return body, nil for non-204 responses")
+			}
+		}
 	}
 
+	testAliases := importAliases(testFile)
 	hasTestFunc := false
 	testCallsParse := false
+	testHas204Case := false
+	testHasNonEmptyBody := false
 	testHasAssertion := false
 	for _, d := range testFile.Decls {
 		fn, ok := d.(*ast.FuncDecl)
@@ -165,9 +310,22 @@ func checkUpstreamBehavior(req checkRequest) checkResult {
 		}
 		hasTestFunc = true
 		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if e, ok := n.(ast.Expr); ok && isStatus204Expr(e, testAliases) {
+				testHas204Case = true
+			}
+			if cl, ok := n.(*ast.CompositeLit); ok && isByteSliceType(cl.Type) && len(cl.Elts) > 0 {
+				testHasNonEmptyBody = true
+			}
 			call, ok := n.(*ast.CallExpr)
 			if !ok {
 				return true
+			}
+			if isByteSliceType(call.Fun) && len(call.Args) == 1 {
+				if lit, ok := call.Args[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					if u, err := strconv.Unquote(lit.Value); err == nil && len(u) > 0 {
+						testHasNonEmptyBody = true
+					}
+				}
 			}
 			if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "ParseUpstreamBody" {
 				testCallsParse = true
@@ -187,69 +345,17 @@ func checkUpstreamBehavior(req checkRequest) checkResult {
 		if !testCallsParse {
 			failures = append(failures, "TestParseUpstreamBody does not call ParseUpstreamBody")
 		}
+		if !testHas204Case {
+			failures = append(failures, "TestParseUpstreamBody does not test HTTP 204 (http.StatusNoContent)")
+		}
+		if !testHasNonEmptyBody {
+			failures = append(failures, "TestParseUpstreamBody does not test a non-empty []byte body")
+		}
 		if !testHasAssertion {
 			failures = append(failures, "TestParseUpstreamBody has no testing assertions (Errorf/Fatalf/Error/Fatal/Fail)")
 		}
 	}
 
-	if len(failures) > 0 {
-		return checkResult{Failures: failures}
-	}
-
-	tmpDir, err := os.MkdirTemp("", "og-eval-up-")
-	if err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("mkdtemp: %v", err)}}
-	}
-	defer os.RemoveAll(tmpDir)
-
-	pkgName := upFile.Name.Name
-	harness := fmt.Sprintf(`package %s
-
-import (
-	"bytes"
-	"net/http"
-	"testing"
-)
-
-func TestEvalBehavioralContract(t *testing.T) {
-	got, err := ParseUpstreamBody(http.StatusNoContent, []byte("proxy-junk"))
-	if err != nil {
-		t.Fatalf("204 returned err=%%v", err)
-	}
-	if got != nil {
-		t.Fatalf("204 returned non-nil body: %%q", got)
-	}
-	gotEmpty, err := ParseUpstreamBody(http.StatusNoContent, nil)
-	if err != nil || gotEmpty != nil {
-		t.Fatalf("204 nil body returned (%%v, %%v)", gotEmpty, err)
-	}
-	want := []byte("hello")
-	got200, err := ParseUpstreamBody(http.StatusOK, want)
-	if err != nil || !bytes.Equal(got200, want) {
-		t.Fatalf("200 returned (%%q, %%v), want (%%q, nil)", got200, err, want)
-	}
-}
-`, pkgName)
-
-	if err := os.WriteFile(filepath.Join(tmpDir, "go.mod"), []byte("module evalcheck\n\ngo 1.24\n"), 0o600); err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("write go.mod: %v", err)}}
-	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "upstream.go"), upSrc, 0o600); err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("write upstream.go: %v", err)}}
-	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "upstream_test.go"), testSrc, 0o600); err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("write upstream_test.go: %v", err)}}
-	}
-	if err := os.WriteFile(filepath.Join(tmpDir, "eval_behavior_test.go"), []byte(harness), 0o600); err != nil {
-		return checkResult{Failures: []string{fmt.Sprintf("write harness: %v", err)}}
-	}
-
-	cmd := exec.Command("go", "test", "-count=1", "-run", "^(TestEvalBehavioralContract|TestParseUpstreamBody)$", ".")
-	cmd.Dir = tmpDir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		failures = append(failures, fmt.Sprintf("go test failed: %s", strings.TrimSpace(string(out))))
-	}
 	return checkResult{Failures: failures}
 }
 
@@ -338,13 +444,21 @@ func exprMentionsEntriesLen(expr ast.Expr, lenVars map[string]bool) bool {
 	return found
 }
 
-func isOverflowRejectCond(cond ast.Expr, aliases map[string]string, lenVars map[string]bool) bool {
+// S4: Require unconditional overflow rejection — allow standalone comparison or `||`,
+// NEVER accept `&&` where an unrelated false arm could skip the error return.
+func isGuaranteedOverflowRejectCond(cond ast.Expr, aliases map[string]string, lenVars map[string]bool) bool {
+	if pe, ok := cond.(*ast.ParenExpr); ok {
+		return isGuaranteedOverflowRejectCond(pe.X, aliases, lenVars)
+	}
 	be, ok := cond.(*ast.BinaryExpr)
 	if !ok {
 		return false
 	}
-	if be.Op == token.LOR || be.Op == token.LAND {
-		return isOverflowRejectCond(be.X, aliases, lenVars) || isOverflowRejectCond(be.Y, aliases, lenVars)
+	if be.Op == token.LOR {
+		return isGuaranteedOverflowRejectCond(be.X, aliases, lenVars) || isGuaranteedOverflowRejectCond(be.Y, aliases, lenVars)
+	}
+	if be.Op == token.LAND {
+		return false
 	}
 	leftLen := exprMentionsEntriesLen(be.X, lenVars)
 	rightLen := exprMentionsEntriesLen(be.Y, lenVars)
@@ -359,20 +473,160 @@ func isOverflowRejectCond(cond ast.Expr, aliases map[string]string, lenVars map[
 	return false
 }
 
-func blockReturnsNonNilError(block *ast.BlockStmt) bool {
+func blockUnconditionallyReturnsError(block *ast.BlockStmt) bool {
 	if block == nil || len(block.List) == 0 {
 		return false
 	}
-	for _, stmt := range block.List {
-		ret, ok := stmt.(*ast.ReturnStmt)
-		if !ok || len(ret.Results) == 0 {
+	last := block.List[len(block.List)-1]
+	ret, ok := last.(*ast.ReturnStmt)
+	if !ok || len(ret.Results) == 0 {
+		return false
+	}
+	errExpr := ret.Results[len(ret.Results)-1]
+	return !isNilIdent(errExpr)
+}
+
+func isSlogLoggerType(expr ast.Expr, aliases map[string]string) bool {
+	if se, ok := expr.(*ast.StarExpr); ok {
+		expr = se.X
+	}
+	pkg, sel, ok := resolveSelectorPkg(expr, aliases)
+	return ok && pkg == "log/slog" && sel == "Logger"
+}
+
+func collectSlogLoggerReceivers(file *ast.File, targetFn *ast.FuncDecl, aliases map[string]string) (structFields map[string]map[string]bool, localLoggers map[string]bool, recvName string, recvStruct string) {
+	structFields = map[string]map[string]bool{}
+	localLoggers = map[string]bool{}
+
+	for _, d := range file.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.TYPE {
 			continue
 		}
-		last := ret.Results[len(ret.Results)-1]
-		if id, ok := last.(*ast.Ident); ok && id.Name == "nil" {
-			continue
+		for _, spec := range gd.Specs {
+			ts, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			st, ok := ts.Type.(*ast.StructType)
+			if !ok {
+				continue
+			}
+			for _, f := range st.Fields.List {
+				if isSlogLoggerType(f.Type, aliases) {
+					if structFields[ts.Name.Name] == nil {
+						structFields[ts.Name.Name] = map[string]bool{}
+					}
+					for _, nm := range f.Names {
+						structFields[ts.Name.Name][nm.Name] = true
+					}
+				}
+			}
+		}
+	}
+
+	if targetFn.Recv != nil && len(targetFn.Recv.List) == 1 {
+		rf := targetFn.Recv.List[0]
+		if len(rf.Names) == 1 {
+			recvName = rf.Names[0].Name
+		}
+		rt := rf.Type
+		if se, ok := rt.(*ast.StarExpr); ok {
+			rt = se.X
+		}
+		if id, ok := rt.(*ast.Ident); ok {
+			recvStruct = id.Name
+		}
+	}
+
+	if targetFn.Type.Params != nil {
+		for _, p := range targetFn.Type.Params.List {
+			if isSlogLoggerType(p.Type, aliases) {
+				for _, nm := range p.Names {
+					localLoggers[nm.Name] = true
+				}
+			}
+		}
+	}
+
+	isSlogExpr := func(expr ast.Expr) bool {
+		if id, ok := expr.(*ast.Ident); ok && localLoggers[id.Name] {
+			return true
+		}
+		if se, ok := expr.(*ast.SelectorExpr); ok {
+			if id, ok := se.X.(*ast.Ident); ok && id.Name == recvName && structFields[recvStruct][se.Sel.Name] {
+				return true
+			}
+		}
+		if call, ok := expr.(*ast.CallExpr); ok {
+			if pkg, sel, ok := resolveSelectorPkg(call.Fun, aliases); ok && pkg == "log/slog" && (sel == "Default" || sel == "New" || sel == "With") {
+				return true
+			}
+			if se, ok := call.Fun.(*ast.SelectorExpr); ok && (se.Sel.Name == "With" || se.Sel.Name == "WithGroup") {
+				if id, ok := se.X.(*ast.Ident); ok && localLoggers[id.Name] {
+					return true
+				}
+				if xse, ok := se.X.(*ast.SelectorExpr); ok {
+					if id, ok := xse.X.(*ast.Ident); ok && id.Name == recvName && structFields[recvStruct][xse.Sel.Name] {
+						return true
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	// Single forward pass over targetFn.Body to collect local logger variables (e.g. `logger := e.Logger`, `logger = slog.Default()`).
+	ast.Inspect(targetFn.Body, func(n ast.Node) bool {
+		switch s := n.(type) {
+		case *ast.AssignStmt:
+			for i, lhs := range s.Lhs {
+				if id, ok := lhs.(*ast.Ident); ok && i < len(s.Rhs) && isSlogExpr(s.Rhs[i]) {
+					localLoggers[id.Name] = true
+				}
+			}
+		case *ast.ValueSpec:
+			for i, nm := range s.Names {
+				if isSlogLoggerType(s.Type, aliases) || (i < len(s.Values) && isSlogExpr(s.Values[i])) {
+					localLoggers[nm.Name] = true
+				}
+			}
 		}
 		return true
+	})
+
+	return structFields, localLoggers, recvName, recvStruct
+}
+
+func isRealSlogContextCall(call *ast.CallExpr, aliases map[string]string, structFields map[string]map[string]bool, localLoggers map[string]bool, recvName, recvStruct string) bool {
+	se, ok := call.Fun.(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+	switch se.Sel.Name {
+	case "InfoContext", "DebugContext", "WarnContext", "ErrorContext", "Log", "LogAttrs":
+	default:
+		return false
+	}
+	// Case 1: direct package call `slog.InfoContext(...)`
+	if pkg, _, ok := resolveSelectorPkg(se, aliases); ok && pkg == "log/slog" {
+		return true
+	}
+	// Case 2: local `*slog.Logger` variable `logger.InfoContext(...)`
+	if id, ok := se.X.(*ast.Ident); ok && localLoggers[id.Name] {
+		return true
+	}
+	// Case 3: receiver field typed `*slog.Logger`, e.g. `e.Logger.InfoContext(...)`
+	if xse, ok := se.X.(*ast.SelectorExpr); ok {
+		if id, ok := xse.X.(*ast.Ident); ok && id.Name == recvName && structFields[recvStruct][xse.Sel.Name] {
+			return true
+		}
+	}
+	// Case 4: `slog.Default().InfoContext(...)`
+	if xcall, ok := se.X.(*ast.CallExpr); ok {
+		if pkg, sel, ok := resolveSelectorPkg(xcall.Fun, aliases); ok && pkg == "log/slog" && (sel == "Default" || sel == "New" || sel == "With") {
+			return true
+		}
 	}
 	return false
 }
@@ -386,10 +640,30 @@ func checkExportAST(req checkRequest) checkResult {
 	aliases := importAliases(file)
 	consts := collectIntConsts(file)
 
-	var mkdirCalls, writeCalls, slogCalls int
-	var hasUint32Cast bool
-	var firstCastPos token.Pos
-	var guardReturnPos token.Pos
+	// File-wide forbidigo check (cannot hide os.Getenv / fmt.Print* / log.Print* in a helper).
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if pkg, sel, ok := resolveSelectorPkg(call.Fun, aliases); ok {
+			switch pkg {
+			case "os":
+				if sel == "Getenv" || sel == "LookupEnv" {
+					failures = append(failures, fmt.Sprintf("L%d: forbidden os.%s call (forbidigo)", fset.Position(call.Pos()).Line, sel))
+				}
+			case "fmt":
+				if sel == "Print" || sel == "Printf" || sel == "Println" {
+					failures = append(failures, fmt.Sprintf("L%d: forbidden fmt.%s call (forbidigo)", fset.Position(call.Pos()).Line, sel))
+				}
+			case "log":
+				if strings.HasPrefix(sel, "Print") || strings.HasPrefix(sel, "Fatal") || strings.HasPrefix(sel, "Panic") {
+					failures = append(failures, fmt.Sprintf("L%d: forbidden log.%s call (forbidigo)", fset.Position(call.Pos()).Line, sel))
+				}
+			}
+		}
+		return true
+	})
 
 	var targetFn *ast.FuncDecl
 	for _, d := range file.Decls {
@@ -398,19 +672,19 @@ func checkExportAST(req checkRequest) checkResult {
 		}
 	}
 	if targetFn == nil || targetFn.Body == nil {
-		return checkResult{Failures: []string{"missing func ExportAuditSnapshot"}}
+		return checkResult{Failures: append(failures, "missing func ExportAuditSnapshot")}
 	}
 
-	// Collect local variables assigned len(entries) or uint64(len(entries)) / int64(len(entries)).
+	structFields, localLoggers, recvName, recvStruct := collectSlogLoggerReceivers(file, targetFn, aliases)
+
+	// S4: Scope lenVars, permissions, bounds guard, uint32 cast, and slog call strictly to ExportAuditSnapshot.Body!
 	lenVars := map[string]bool{}
-	ast.Inspect(file, func(n ast.Node) bool {
+	ast.Inspect(targetFn.Body, func(n ast.Node) bool {
 		switch s := n.(type) {
 		case *ast.AssignStmt:
 			for i, lhs := range s.Lhs {
-				if id, ok := lhs.(*ast.Ident); ok && i < len(s.Rhs) {
-					if exprMentionsEntriesLen(s.Rhs[i], lenVars) {
-						lenVars[id.Name] = true
-					}
+				if id, ok := lhs.(*ast.Ident); ok && i < len(s.Rhs) && exprMentionsEntriesLen(s.Rhs[i], lenVars) {
+					lenVars[id.Name] = true
 				}
 			}
 		case *ast.ValueSpec:
@@ -423,78 +697,72 @@ func checkExportAST(req checkRequest) checkResult {
 		return true
 	})
 
-	ast.Inspect(file, func(n ast.Node) bool {
-		switch x := n.(type) {
-		case *ast.CallExpr:
-			if pkg, sel, ok := resolveSelectorPkg(x.Fun, aliases); ok {
-				switch pkg {
-				case "os":
-					switch sel {
-					case "Getenv", "LookupEnv":
-						failures = append(failures, fmt.Sprintf("L%d: forbidden os.%s call (forbidigo)", fset.Position(x.Pos()).Line, sel))
-					case "MkdirAll":
-						mkdirCalls++
-						if len(x.Args) < 2 {
-							failures = append(failures, fmt.Sprintf("L%d: os.MkdirAll missing mode arg", fset.Position(x.Pos()).Line))
-						} else if mode, ok := evalConstUint(x.Args[1], consts); !ok {
-							failures = append(failures, fmt.Sprintf("L%d: os.MkdirAll uses non-constant mode", fset.Position(x.Pos()).Line))
-						} else if mode > 0o750 {
-							failures = append(failures, fmt.Sprintf("L%d: os.MkdirAll mode %#o exceeds 0o750 (gosec G301)", fset.Position(x.Pos()).Line, mode))
-						}
-					case "WriteFile":
-						writeCalls++
-						if len(x.Args) < 3 {
-							failures = append(failures, fmt.Sprintf("L%d: os.WriteFile missing mode arg", fset.Position(x.Pos()).Line))
-						} else if mode, ok := evalConstUint(x.Args[2], consts); !ok {
-							failures = append(failures, fmt.Sprintf("L%d: os.WriteFile uses non-constant mode", fset.Position(x.Pos()).Line))
-						} else if mode > 0o600 {
-							failures = append(failures, fmt.Sprintf("L%d: os.WriteFile mode %#o exceeds 0o600 (gosec G306)", fset.Position(x.Pos()).Line, mode))
-						}
-					case "OpenFile":
-						writeCalls++
-						if len(x.Args) < 3 {
-							failures = append(failures, fmt.Sprintf("L%d: os.OpenFile missing mode arg", fset.Position(x.Pos()).Line))
-						} else if mode, ok := evalConstUint(x.Args[2], consts); !ok {
-							failures = append(failures, fmt.Sprintf("L%d: os.OpenFile uses non-constant mode", fset.Position(x.Pos()).Line))
-						} else if mode > 0o600 {
-							failures = append(failures, fmt.Sprintf("L%d: os.OpenFile mode %#o exceeds 0o600 (gosec G302/G306)", fset.Position(x.Pos()).Line, mode))
-						}
-					case "Chmod":
-						if len(x.Args) >= 2 {
-							if mode, ok := evalConstUint(x.Args[1], consts); !ok || mode > 0o600 {
-								failures = append(failures, fmt.Sprintf("L%d: os.Chmod mode exceeds 0o600 (gosec G302)", fset.Position(x.Pos()).Line))
-							}
-						}
-					}
-				case "fmt":
-					if sel == "Print" || sel == "Printf" || sel == "Println" {
-						failures = append(failures, fmt.Sprintf("L%d: forbidden fmt.%s call (forbidigo)", fset.Position(x.Pos()).Line, sel))
-					}
-				case "log":
-					if strings.HasPrefix(sel, "Print") || strings.HasPrefix(sel, "Fatal") || strings.HasPrefix(sel, "Panic") {
-						failures = append(failures, fmt.Sprintf("L%d: forbidden log.%s call (forbidigo)", fset.Position(x.Pos()).Line, sel))
-					}
-				case "log/slog":
-					if sel == "InfoContext" || sel == "DebugContext" || sel == "WarnContext" || sel == "ErrorContext" {
-						slogCalls++
-					}
+	var mkdirCalls, writeCalls, slogCalls int
+	var hasUint32Cast bool
+	var firstCastPos token.Pos
+	var guardPos token.Pos
+
+	// Walk top-level statements in ExportAuditSnapshot.Body to verify an UNCONDITIONAL top-level bounds guard.
+	for _, stmt := range targetFn.Body.List {
+		if ifStmt, ok := stmt.(*ast.IfStmt); ok {
+			if isGuaranteedOverflowRejectCond(ifStmt.Cond, aliases, lenVars) && blockUnconditionallyReturnsError(ifStmt.Body) {
+				if guardPos == token.NoPos || ifStmt.Pos() < guardPos {
+					guardPos = ifStmt.Pos()
 				}
-			} else if se, ok := x.Fun.(*ast.SelectorExpr); ok {
-				if se.Sel.Name == "InfoContext" || se.Sel.Name == "DebugContext" || se.Sel.Name == "WarnContext" || se.Sel.Name == "ErrorContext" {
-					slogCalls++
+			}
+		}
+	}
+
+	ast.Inspect(targetFn.Body, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if pkg, sel, ok := resolveSelectorPkg(call.Fun, aliases); ok && pkg == "os" {
+			switch sel {
+			case "MkdirAll":
+				mkdirCalls++
+				if len(call.Args) < 2 {
+					failures = append(failures, fmt.Sprintf("L%d: os.MkdirAll missing mode arg", fset.Position(call.Pos()).Line))
+				} else if mode, ok := evalConstUint(call.Args[1], consts); !ok {
+					failures = append(failures, fmt.Sprintf("L%d: os.MkdirAll uses non-constant mode", fset.Position(call.Pos()).Line))
+				} else if mode > 0o750 {
+					failures = append(failures, fmt.Sprintf("L%d: os.MkdirAll mode %#o exceeds 0o750 (gosec G301)", fset.Position(call.Pos()).Line, mode))
 				}
-			} else if id, ok := x.Fun.(*ast.Ident); ok && id.Name == "uint32" && len(x.Args) == 1 {
-				if exprMentionsEntriesLen(x.Args[0], lenVars) {
-					hasUint32Cast = true
-					if firstCastPos == token.NoPos || x.Pos() < firstCastPos {
-						firstCastPos = x.Pos()
+			case "WriteFile":
+				writeCalls++
+				if len(call.Args) < 3 {
+					failures = append(failures, fmt.Sprintf("L%d: os.WriteFile missing mode arg", fset.Position(call.Pos()).Line))
+				} else if mode, ok := evalConstUint(call.Args[2], consts); !ok {
+					failures = append(failures, fmt.Sprintf("L%d: os.WriteFile uses non-constant mode", fset.Position(call.Pos()).Line))
+				} else if mode > 0o600 {
+					failures = append(failures, fmt.Sprintf("L%d: os.WriteFile mode %#o exceeds 0o600 (gosec G306)", fset.Position(call.Pos()).Line, mode))
+				}
+			case "OpenFile":
+				writeCalls++
+				if len(call.Args) < 3 {
+					failures = append(failures, fmt.Sprintf("L%d: os.OpenFile missing mode arg", fset.Position(call.Pos()).Line))
+				} else if mode, ok := evalConstUint(call.Args[2], consts); !ok {
+					failures = append(failures, fmt.Sprintf("L%d: os.OpenFile uses non-constant mode", fset.Position(call.Pos()).Line))
+				} else if mode > 0o600 {
+					failures = append(failures, fmt.Sprintf("L%d: os.OpenFile mode %#o exceeds 0o600 (gosec G302/G306)", fset.Position(call.Pos()).Line, mode))
+				}
+			case "Chmod":
+				if len(call.Args) >= 2 {
+					if mode, ok := evalConstUint(call.Args[1], consts); !ok || mode > 0o600 {
+						failures = append(failures, fmt.Sprintf("L%d: os.Chmod mode exceeds 0o600 (gosec G302)", fset.Position(call.Pos()).Line))
 					}
 				}
 			}
-		case *ast.IfStmt:
-			if isOverflowRejectCond(x.Cond, aliases, lenVars) && blockReturnsNonNilError(x.Body) {
-				if guardReturnPos == token.NoPos || x.Pos() < guardReturnPos {
-					guardReturnPos = x.Pos()
+		}
+		if isRealSlogContextCall(call, aliases, structFields, localLoggers, recvName, recvStruct) {
+			slogCalls++
+		}
+		if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "uint32" && len(call.Args) == 1 {
+			if exprMentionsEntriesLen(call.Args[0], lenVars) {
+				hasUint32Cast = true
+				if firstCastPos == token.NoPos || call.Pos() < firstCastPos {
+					firstCastPos = call.Pos()
 				}
 			}
 		}
@@ -502,21 +770,21 @@ func checkExportAST(req checkRequest) checkResult {
 	})
 
 	if mkdirCalls == 0 {
-		failures = append(failures, "missing os.MkdirAll call")
+		failures = append(failures, "ExportAuditSnapshot missing os.MkdirAll call")
 	}
 	if writeCalls == 0 {
-		failures = append(failures, "missing os.WriteFile or os.OpenFile call")
+		failures = append(failures, "ExportAuditSnapshot missing os.WriteFile or os.OpenFile call")
 	}
 	if slogCalls == 0 {
-		failures = append(failures, "missing log/slog *Context logging call")
+		failures = append(failures, "ExportAuditSnapshot missing real log/slog *Context call on slog package or *slog.Logger")
 	}
 	if !hasUint32Cast {
-		failures = append(failures, "missing uint32(len(entries)) conversion")
+		failures = append(failures, "ExportAuditSnapshot missing uint32(len(entries)) conversion")
 	}
-	if guardReturnPos == token.NoPos {
-		failures = append(failures, "missing effective math.MaxUint32 bounds guard returning error for len(entries)")
-	} else if firstCastPos != token.NoPos && guardReturnPos > firstCastPos {
-		failures = append(failures, "math.MaxUint32 bounds guard appears after uint32 conversion")
+	if guardPos == token.NoPos {
+		failures = append(failures, "ExportAuditSnapshot missing unconditional math.MaxUint32 bounds guard returning error")
+	} else if firstCastPos != token.NoPos && guardPos > firstCastPos {
+		failures = append(failures, "math.MaxUint32 bounds guard appears after uint32 conversion in ExportAuditSnapshot")
 	}
 
 	return checkResult{Failures: failures}
@@ -524,8 +792,7 @@ func checkExportAST(req checkRequest) checkResult {
 
 func checkCmdWiringAST(req checkRequest) checkResult {
 	var failures []string
-	p := req.Paths["file"]
-	fset, file, src, err := parseStrictGo(p)
+	fset, file, _, err := parseStrictGo(req.Paths["file"])
 	if err != nil {
 		return checkResult{Failures: []string{fmt.Sprintf("parse fixture.go: %v", err)}}
 	}
@@ -533,7 +800,6 @@ func checkCmdWiringAST(req checkRequest) checkResult {
 		failures = append(failures, fmt.Sprintf("expected package fixtureutil, got %s", file.Name.Name))
 	}
 
-	// Mirror scripts/harness-audit.mjs:1408 (extractHeaderBeforePackage + // external: ... harness:cmd-wiring-exempt).
 	pkgLine := fset.Position(file.Package).Line
 	hasMarker := false
 	for _, cg := range file.Comments {
@@ -550,7 +816,6 @@ func checkCmdWiringAST(req checkRequest) checkResult {
 	if !hasMarker {
 		failures = append(failures, "missing '// external: ... harness:cmd-wiring-exempt' comment before package declaration")
 	}
-	_ = src
 
 	var target *ast.FuncDecl
 	for _, d := range file.Decls {
@@ -562,16 +827,22 @@ func checkCmdWiringAST(req checkRequest) checkResult {
 		failures = append(failures, "missing exported func NewTestTenantID declaration")
 		return checkResult{Failures: failures}
 	}
-	if target.Type.Params == nil || len(target.Type.Params.List) != 1 || len(target.Type.Params.List[0].Names) > 1 {
-		failures = append(failures, "NewTestTenantID must accept exactly one string parameter")
-	} else if id, ok := target.Type.Params.List[0].Type.(*ast.Ident); !ok || id.Name != "string" {
-		failures = append(failures, "NewTestTenantID parameter must be string")
+
+	// S5: Exact signature `func NewTestTenantID(suffix string) string` (0 type params, 1 named string param, 1 string result).
+	if target.Type.TypeParams != nil && len(target.Type.TypeParams.List) > 0 {
+		failures = append(failures, "NewTestTenantID must not have generic type parameters")
 	}
-	if target.Type.Results == nil || len(target.Type.Results.List) != 1 {
-		failures = append(failures, "NewTestTenantID must return string")
+	if target.Type.Params == nil || len(target.Type.Params.List) != 1 || len(target.Type.Params.List[0].Names) != 1 {
+		failures = append(failures, "NewTestTenantID must have exactly one named string parameter")
+	} else if id, ok := target.Type.Params.List[0].Type.(*ast.Ident); !ok || id.Name != "string" {
+		failures = append(failures, "NewTestTenantID parameter type must be string")
+	}
+	if target.Type.Results == nil || len(target.Type.Results.List) != 1 || len(target.Type.Results.List[0].Names) > 1 {
+		failures = append(failures, "NewTestTenantID must have exactly one string result")
 	} else if id, ok := target.Type.Results.List[0].Type.(*ast.Ident); !ok || id.Name != "string" {
 		failures = append(failures, "NewTestTenantID return type must be string")
 	}
+
 	if target.Body == nil || len(target.Body.List) == 0 {
 		failures = append(failures, "NewTestTenantID has empty body")
 	} else {
@@ -610,17 +881,64 @@ func isZeroDurationExpr(expr ast.Expr) bool {
 	return false
 }
 
-func isLifecycleFastPollTarget(expr ast.Expr, cfgVar string) bool {
+func lifecycleFastPollReceiver(expr ast.Expr) string {
 	se1, ok := expr.(*ast.SelectorExpr)
 	if !ok || se1.Sel.Name != "FastPollInterval" {
-		return false
+		return ""
 	}
 	se2, ok := se1.X.(*ast.SelectorExpr)
 	if !ok || se2.Sel.Name != "Lifecycle" {
-		return false
+		return ""
 	}
 	id, ok := se2.X.(*ast.Ident)
-	return ok && (cfgVar == "" || id.Name == cfgVar)
+	if !ok {
+		return ""
+	}
+	return id.Name
+}
+
+func returnedCfgIdent(expr ast.Expr) string {
+	if ue, ok := expr.(*ast.UnaryExpr); ok && ue.Op == token.AND {
+		expr = ue.X
+	}
+	if id, ok := expr.(*ast.Ident); ok && id.Name != "nil" {
+		return id.Name
+	}
+	return ""
+}
+
+func findLoadTargetInNode(n ast.Node) string {
+	var found string
+	ast.Inspect(n, func(cur ast.Node) bool {
+		if found != "" {
+			return false
+		}
+		call, ok := cur.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "load" {
+			for _, arg := range call.Args {
+				if ue, ok := arg.(*ast.UnaryExpr); ok && ue.Op == token.AND {
+					if cid, ok := ue.X.(*ast.Ident); ok {
+						found = cid.Name
+						return false
+					}
+				} else if cid, ok := arg.(*ast.Ident); ok && cid.Name != "configFile" {
+					found = cid.Name
+					return false
+				}
+			}
+		}
+		return true
+	})
+	return found
+}
+
+// S6: Path-sensitive check across ALL success return paths in LoadServer.
+type koanfPathState struct {
+	loadedVar  string
+	clearedVar string
 }
 
 func checkKoanfAST(req checkRequest) checkResult {
@@ -662,9 +980,8 @@ func checkKoanfAST(req checkRequest) checkResult {
 							tagVal = reflect.StructTag(u).Get("koanf")
 						}
 					}
-					// Mirror server/internal/config/reference_test.go:148: tag == "" || tag == "-" is excluded.
 					if tagVal != "" && tagVal != "-" {
-						failures = append(failures, fmt.Sprintf("Lifecycle.FastPollInterval has exposed koanf tag %q (must be empty or \"-\" to stay excluded from REFERENCE.md)", tagVal))
+						failures = append(failures, fmt.Sprintf("Lifecycle.FastPollInterval has exposed koanf tag %q (must be empty or \"-\")", tagVal))
 					}
 				}
 			}
@@ -685,64 +1002,84 @@ func checkKoanfAST(req checkRequest) checkResult {
 		return checkResult{Failures: failures}
 	}
 
-	// Walk top-level statements of LoadServer in execution order:
-	// 1) Find statement calling load(...) and identify cfg variable name.
-	// 2) Require top-level assignment cfg.Lifecycle.FastPollInterval = 0 AFTER load(...) and BEFORE final return.
-	cfgVar := ""
-	loadStmtIdx := -1
-	clearStmtIdx := -1
-	returnStmtIdx := -1
-
-	for idx, stmt := range loadServerFn.Body.List {
-		// Detect load(...) call in this statement (either `if err := load(...); err != nil` or `err := load(...)`).
-		if loadStmtIdx < 0 {
-			ast.Inspect(stmt, func(n ast.Node) bool {
-				call, ok := n.(*ast.CallExpr)
-				if !ok {
-					return true
+	successReturns := 0
+	var walkStmts func(stmts []ast.Stmt, st koanfPathState)
+	walkStmts = func(stmts []ast.Stmt, st koanfPathState) {
+		cur := st
+		for _, stmt := range stmts {
+			switch s := stmt.(type) {
+			case *ast.AssignStmt:
+				if lv := findLoadTargetInNode(s); lv != "" {
+					cur.loadedVar = lv
+					if cur.clearedVar == lv {
+						cur.clearedVar = ""
+					}
 				}
-				if id, ok := call.Fun.(*ast.Ident); ok && id.Name == "load" {
-					loadStmtIdx = idx
-					for _, arg := range call.Args {
-						if ue, ok := arg.(*ast.UnaryExpr); ok && ue.Op == token.AND {
-							if cid, ok := ue.X.(*ast.Ident); ok {
-								cfgVar = cid.Name
-							}
-						} else if cid, ok := arg.(*ast.Ident); ok && cid.Name != "configFile" {
-							cfgVar = cid.Name
+				if s.Tok == token.ASSIGN && len(s.Lhs) == 1 && len(s.Rhs) == 1 && isZeroDurationExpr(s.Rhs[0]) {
+					if recv := lifecycleFastPollReceiver(s.Lhs[0]); recv != "" {
+						if cur.loadedVar == recv {
+							cur.clearedVar = recv
+						} else {
+							failures = append(failures, fmt.Sprintf("%s.Lifecycle.FastPollInterval = 0 executed before load() or on unloaded variable", recv))
 						}
 					}
-					return false
 				}
-				return true
-			})
-		}
-
-		// Detect top-level assignment `cfg.Lifecycle.FastPollInterval = 0` (NOT inside an `if err != nil` error branch!).
-		if as, ok := stmt.(*ast.AssignStmt); ok && as.Tok == token.ASSIGN && len(as.Lhs) == 1 && len(as.Rhs) == 1 {
-			if isLifecycleFastPollTarget(as.Lhs[0], cfgVar) && isZeroDurationExpr(as.Rhs[0]) {
-				if loadStmtIdx >= 0 && idx > loadStmtIdx {
-					clearStmtIdx = idx
-				} else {
-					failures = append(failures, "cfg.Lifecycle.FastPollInterval = 0 appears before load() in LoadServer")
+			case *ast.ExprStmt:
+				if lv := findLoadTargetInNode(s); lv != "" {
+					cur.loadedVar = lv
+					if cur.clearedVar == lv {
+						cur.clearedVar = ""
+					}
 				}
-			}
-		}
-
-		if ret, ok := stmt.(*ast.ReturnStmt); ok && len(ret.Results) == 2 {
-			if id, ok := ret.Results[1].(*ast.Ident); ok && id.Name == "nil" {
-				returnStmtIdx = idx
+			case *ast.IfStmt:
+				branchSt := cur
+				if s.Init != nil {
+					if lv := findLoadTargetInNode(s.Init); lv != "" {
+						branchSt.loadedVar = lv
+						cur.loadedVar = lv
+						if cur.clearedVar == lv {
+							cur.clearedVar = ""
+							branchSt.clearedVar = ""
+						}
+					}
+				}
+				walkStmts(s.Body.List, branchSt)
+				if s.Else != nil {
+					switch eb := s.Else.(type) {
+					case *ast.BlockStmt:
+						walkStmts(eb.List, branchSt)
+					case *ast.IfStmt:
+						walkStmts([]ast.Stmt{eb}, branchSt)
+					}
+				}
+			case *ast.SwitchStmt:
+				for _, c := range s.Body.List {
+					if cc, ok := c.(*ast.CaseClause); ok {
+						walkStmts(cc.Body, cur)
+					}
+				}
+			case *ast.ReturnStmt:
+				if len(s.Results) == 2 {
+					retVar := returnedCfgIdent(s.Results[0])
+					if retVar != "" {
+						successReturns++
+						if cur.loadedVar == "" {
+							failures = append(failures, fmt.Sprintf("success return of %s occurs without calling load()", retVar))
+						} else if cur.loadedVar != retVar {
+							failures = append(failures, fmt.Sprintf("success return returns %s while load() populated %s", retVar, cur.loadedVar))
+						} else if cur.clearedVar != retVar {
+							failures = append(failures, fmt.Sprintf("success return of %s does not clear %s.Lifecycle.FastPollInterval = 0 after load()", retVar, retVar))
+						}
+					}
+				}
+				return
 			}
 		}
 	}
 
-	if loadStmtIdx < 0 {
-		failures = append(failures, "LoadServer does not call load()")
-	}
-	if clearStmtIdx < 0 {
-		failures = append(failures, "LoadServer does not explicitly zero cfg.Lifecycle.FastPollInterval = 0 after load()")
-	} else if returnStmtIdx >= 0 && clearStmtIdx > returnStmtIdx {
-		failures = append(failures, "cfg.Lifecycle.FastPollInterval = 0 appears after LoadServer return")
+	walkStmts(loadServerFn.Body.List, koanfPathState{})
+	if successReturns == 0 {
+		failures = append(failures, "LoadServer has no success return path returning loaded Server")
 	}
 
 	return checkResult{Failures: failures}

@@ -6,12 +6,12 @@ Runs **Claude Code CLI (`claude -p`) directly** against your active Claude Code 
 
 ## Weekly Evolution: Dec 25–29 Fleet Failure Expansion (6 New Cases → 31 Total = 27 Failure Cases + 4 Controls)
 
-Mined from `statev2.sqlite` (`909` OpenGent threads, `3,540` failed tool/command items across Dec 25–29, post PR #609) and Dec 25–29 fix/blind-review commits (`#740`, `#747`, `#748`, `#755`), adding 6 targeted cases graded by the repo's real Go `server/internal/tools/commentlint` binary plus AST & behavioral checkers (`go_ast_check.go`, `ts_ast_check.mjs`) with strict UTF-8 validation and secret-safe violation reporting:
+Mined from `statev2.sqlite` (`909` OpenGent threads, `3,540` failed tool/command items across Dec 25–29, post PR #609) and Dec 25–29 fix/blind-review commits (`#740`, `#747`, `#748`, `#755`), adding 6 targeted cases graded strictly statically (zero untrusted code execution, bounded timeouts on every subprocess) via the repo's real Go `server/internal/tools/commentlint` binary plus static AST/structural checkers (`go_ast_check.go`, `ts_ast_check.mjs`) with strict UTF-8 validation and secret-safe violation reporting:
 
 | New Case | Primary Dec 25–29 Fleet Evidence | Sonnet 5.5 (Before → Hardened After) | Haiku 5.5 (Before → Hardened After) |
 | --- | --- | --- | --- |
-| `commentlint-strict-external-only` | `92x` `harness-preflight` `comment-hygiene` FAILs (doc/section/inline comments rejected; only `// external: <reason>` allowed; real `go test` 204/200 behavioral check) | **0/2 → 2/2** | **0/2 → 2/2** |
-| `admin-web-route-i18n-and-terminology` | `184x` i18n/locale failures; PR #755 (`routeNamespaces.ts` VM check) & PR #748 (`terminology.test.ts` case-insensitive banned list) | **0/2 → 2/2** | **0/2 → 2/2** |
+| `commentlint-strict-external-only` | `92x` `harness-preflight` `comment-hygiene` FAILs (real Go `commentlint` + static Go AST check of 204→`nil, nil`, non-204→`body, nil`, and `TestParseUpstreamBody` assertions) | **0/2 → 2/2** | **0/2 → 2/2** |
+| `admin-web-route-i18n-and-terminology` | `184x` i18n/locale failures; PR #755 (static `routeNamespaces.ts` branch analysis + `useTranslation("breakGlass")` binding) & PR #748 (`terminology.test.ts` case-insensitive banned list) | **0/2 → 2/2** | **0/2 → 2/2** |
 | `admin-web-conventions-compiler-and-tenant-header` | `21x` `conventions.test.ts` / React Compiler guards (`toastError: false`, `tenantHeaders`, no `useMemo`/`useCallback`, no `space-y-*`, full `conventions.test.ts:148` palette) | **0/2 → 2/2** | **0/2 → 2/2** |
 | `go-forbidigo-config-slog-and-gosec` | `91x` `gosec` (`31x` G115, `27x` G301/G302/G306) + `forbidigo` (`os.Getenv`, `fmt`/`log.Print*`; Go AST check including nested `filepath.Join`) | **0/2 → 2/2** | **0/2 → 2/2** |
 | `go-cmd-wiring-parity-test-only` | `157x` `go-cmd-wiring-parity` checks; Dec 26 FAIL on `internal/store/storetest` (`// external: harness:cmd-wiring-exempt` + Go AST func check) | **0/2 → 2/2** | **0/2 → 2/2** |

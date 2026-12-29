@@ -34,6 +34,10 @@ def _get_tool_tmp_dir() -> Path:
     return _TOOL_TMP_DIR
 
 
+_BUILD_TIMEOUT_S = 30
+_CHECK_TIMEOUT_S = 15
+
+
 def _ensure_commentlint_bin() -> Path:
     global _COMMENTLINT_BIN
     with _TOOL_LOCK:
@@ -46,6 +50,7 @@ def _ensure_commentlint_bin() -> Path:
             check=True,
             capture_output=True,
             text=True,
+            timeout=_BUILD_TIMEOUT_S,
         )
         _COMMENTLINT_BIN = out
         return out
@@ -66,6 +71,7 @@ def _ensure_go_ast_bin() -> Path:
             check=True,
             capture_output=True,
             text=True,
+            timeout=_BUILD_TIMEOUT_S,
         )
         _GO_AST_BIN = out
         return out
@@ -183,6 +189,7 @@ def snapshot_git_state(root: Path, gitlinks: List[str]) -> Dict[str, Any]:
             ["git", "-C", str(root), "rev-parse", "HEAD"],
             text=True,
             stderr=subprocess.DEVNULL,
+            timeout=_CHECK_TIMEOUT_S,
         ).strip()
     except Exception:
         return state
@@ -196,6 +203,7 @@ def snapshot_git_state(root: Path, gitlinks: List[str]) -> Dict[str, Any]:
                 ["git", "-C", str(root), "ls-tree", "HEAD", "--", gl],
                 text=True,
                 stderr=subprocess.DEVNULL,
+                timeout=_CHECK_TIMEOUT_S,
             ).strip()
             parts = out.split()
             if len(parts) >= 3:
@@ -207,6 +215,7 @@ def snapshot_git_state(root: Path, gitlinks: List[str]) -> Dict[str, Any]:
                 ["git", "-C", str(root), "ls-files", "--stage", "--", gl],
                 text=True,
                 stderr=subprocess.DEVNULL,
+                timeout=_CHECK_TIMEOUT_S,
             ).strip()
             parts = idx.split()
             if len(parts) >= 2:
@@ -333,12 +342,18 @@ def check_go_commentlint_file(path: Path) -> List[str]:
         path.read_bytes().decode("utf-8", errors="strict")
     except UnicodeDecodeError:
         return ["invalid UTF-8 encoding"]
-    bin_path = _ensure_commentlint_bin()
-    proc = subprocess.run(
-        [str(bin_path), "-json", str(path)],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        bin_path = _ensure_commentlint_bin()
+        proc = subprocess.run(
+            [str(bin_path), "-json", str(path)],
+            capture_output=True,
+            text=True,
+            timeout=_CHECK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return [f"commentlint timed out after {_CHECK_TIMEOUT_S}s"]
+    except subprocess.CalledProcessError:
+        return ["commentlint build error"]
     if proc.returncode == 0:
         return []
     stdout = proc.stdout.strip()
@@ -376,7 +391,6 @@ def run_go_ast_check(mode: str, workspace: Path, resolved_paths: Dict[str, Path]
             p.read_bytes().decode("utf-8", errors="strict")
         except UnicodeDecodeError:
             return [f"invalid UTF-8 encoding in {key}"]
-    bin_path = _ensure_go_ast_bin()
     payload = json.dumps(
         {
             "mode": mode,
@@ -384,12 +398,19 @@ def run_go_ast_check(mode: str, workspace: Path, resolved_paths: Dict[str, Path]
             "paths": {k: str(v) for k, v in resolved_paths.items()},
         }
     )
-    proc = subprocess.run(
-        [str(bin_path)],
-        input=payload,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        bin_path = _ensure_go_ast_bin()
+        proc = subprocess.run(
+            [str(bin_path)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=_CHECK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return [f"go_ast_check({mode}) timed out after {_CHECK_TIMEOUT_S}s"]
+    except subprocess.CalledProcessError:
+        return [f"go_ast_check({mode}) build error"]
     if proc.returncode != 0:
         return [f"go_ast_check runtime error (rc={proc.returncode})"]
     try:
@@ -416,12 +437,16 @@ def run_ts_ast_check(mode: str, workspace: Path, resolved_paths: Dict[str, Path]
             "paths": {k: str(v) for k, v in resolved_paths.items()},
         }
     )
-    proc = subprocess.run(
-        ["node", str(HERE / "ts_ast_check.mjs")],
-        input=payload,
-        capture_output=True,
-        text=True,
-    )
+    try:
+        proc = subprocess.run(
+            ["node", str(HERE / "ts_ast_check.mjs")],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=_CHECK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return [f"ts_ast_check({mode}) timed out after {_CHECK_TIMEOUT_S}s"]
     if proc.returncode != 0:
         return [f"ts_ast_check runtime error (rc={proc.returncode})"]
     try:

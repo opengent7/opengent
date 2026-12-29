@@ -1,7 +1,5 @@
 #!/usr/bin/env node
 import fs from "node:fs";
-import { stripTypeScriptTypes } from "node:module";
-import vm from "node:vm";
 
 function readStrictUtf8(filePath) {
   const buf = fs.readFileSync(filePath);
@@ -9,8 +7,7 @@ function readStrictUtf8(filePath) {
   return decoder.decode(buf);
 }
 
-// Tokenizer that completely strips // and /* */ comments while preserving strings,
-// templates, identifiers, and punctuation so comments can NEVER bypass checks.
+// Comment-stripping tokenizer: comments can NEVER satisfy any structural check.
 function tokenize(source) {
   const tokens = [];
   let i = 0;
@@ -143,17 +140,14 @@ function checkBalancedDelimiters(tokens) {
   return stack.length === 0;
 }
 
-// Split a top-level object literal slice `[start+1 .. end-1]` into `{ key, valueTokens }` entries.
 function parseObjectProperties(tokens, openBraceIdx, closeBraceIdx) {
   const props = [];
   let i = openBraceIdx + 1;
   let depth = 0;
   while (i < closeBraceIdx) {
-    // Skip leading commas
     while (i < closeBraceIdx && tokens[i].type === "punct" && tokens[i].value === ",") i++;
     if (i >= closeBraceIdx) break;
 
-    // Spread `...expr`
     if (
       i + 2 < closeBraceIdx &&
       tokens[i].type === "punct" &&
@@ -185,7 +179,6 @@ function parseObjectProperties(tokens, openBraceIdx, closeBraceIdx) {
     }
     const key = keyTok.value;
     let j = i + 1;
-    // Method shorthand `mutationFn(...) { ... }`
     if (j < closeBraceIdx && tokens[j].type === "punct" && tokens[j].value === "(") {
       const pEnd = findMatching(tokens, j, "(", ")");
       if (pEnd < 0 || pEnd > closeBraceIdx) break;
@@ -198,7 +191,6 @@ function parseObjectProperties(tokens, openBraceIdx, closeBraceIdx) {
       i = bEnd + 1;
       continue;
     }
-    // Property assignment `key: value`
     if (j < closeBraceIdx && tokens[j].type === "punct" && tokens[j].value === ":") {
       const valStart = j + 1;
       let k = valStart;
@@ -214,7 +206,6 @@ function parseObjectProperties(tokens, openBraceIdx, closeBraceIdx) {
       i = k + 1;
       continue;
     }
-    // Shorthand property `headers,` or `headers }`
     if (j >= closeBraceIdx || (tokens[j].type === "punct" && tokens[j].value === ",")) {
       props.push({ spread: false, key, valueTokens: [keyTok] });
       i = j + 1;
@@ -223,6 +214,25 @@ function parseObjectProperties(tokens, openBraceIdx, closeBraceIdx) {
     i++;
   }
   return props;
+}
+
+function splitTopLevelArgs(tokens, openParenIdx, closeParenIdx) {
+  const args = [];
+  let start = openParenIdx + 1;
+  let depth = 0;
+  for (let i = start; i < closeParenIdx; i++) {
+    const t = tokens[i];
+    if (t.type === "punct" && (t.value === "(" || t.value === "{" || t.value === "[")) depth++;
+    else if (t.type === "punct" && (t.value === ")" || t.value === "}" || t.value === "]")) depth--;
+    else if (depth === 0 && t.type === "punct" && t.value === ",") {
+      args.push(tokens.slice(start, i));
+      start = i + 1;
+    }
+  }
+  if (start < closeParenIdx) {
+    args.push(tokens.slice(start, closeParenIdx));
+  }
+  return args;
 }
 
 // Exact restricted Tailwind palette regex from admin-web/src/conventions.test.ts:148
@@ -252,7 +262,6 @@ function checkAdminWebConventions(req) {
     failures.push("forbidden raw Tailwind palette shade or hex class found; use semantic color tokens");
   }
 
-  // Collect simple local variable / function bindings (`const foo = ...` / `function foo(...) { ... }`)
   const localBindings = new Map();
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
@@ -260,7 +269,6 @@ function checkAdminWebConventions(req) {
       const nameTok = tokens[i + 1];
       if (nameTok && nameTok.type === "ident") {
         let eqIdx = i + 2;
-        // Skip optional type annotation `: Type`
         if (tokens[eqIdx] && tokens[eqIdx].type === "punct" && tokens[eqIdx].value === ":") {
           while (eqIdx < tokens.length && !(tokens[eqIdx].type === "punct" && tokens[eqIdx].value === "=")) {
             eqIdx++;
@@ -300,7 +308,6 @@ function checkAdminWebConventions(req) {
 
   const exprTokensHaveTenantHeader = (exprToks, depth = 0) => {
     if (!exprToks || exprToks.length === 0 || depth > 4) return false;
-    // Trim wrapping parens
     let s = 0;
     let e = exprToks.length - 1;
     while (
@@ -315,7 +322,6 @@ function checkAdminWebConventions(req) {
     const slice = exprToks.slice(s, e + 1);
     if (slice.length === 0) return false;
 
-    // `tenantHeaders(<non-empty arg>)`
     if (
       slice[0].type === "ident" &&
       slice[0].value === "tenantHeaders" &&
@@ -331,7 +337,6 @@ function checkAdminWebConventions(req) {
       return true;
     }
 
-    // Object literal `{ "X-OpenGent-Tenant": <non-empty> }` or `{ ...tenantHeaders(slug) }`
     if (slice[0].type === "punct" && slice[0].value === "{") {
       const closeB = findMatching(slice, 0, "{", "}");
       if (closeB > 0) {
@@ -350,11 +355,9 @@ function checkAdminWebConventions(req) {
       return false;
     }
 
-    // Identifier referencing a local variable
     if (slice.length === 1 && slice[0].type === "ident" && localBindings.has(slice[0].value)) {
       return exprTokensHaveTenantHeader(localBindings.get(slice[0].value), depth + 1);
     }
-
     return false;
   };
 
@@ -380,7 +383,6 @@ function checkAdminWebConventions(req) {
       ) {
         const callEnd = findMatching(fnToks, i + 5, "(", ")");
         if (callEnd < 0) continue;
-        // First argument must be an object literal (or variable) containing `headers`
         const arg0Idx = i + 6;
         if (fnToks[arg0Idx]?.type === "punct" && fnToks[arg0Idx].value === "{") {
           const objEnd = findMatching(fnToks, arg0Idx, "{", "}");
@@ -400,17 +402,13 @@ function checkAdminWebConventions(req) {
   let hasManualMemo = false;
   let hasAsChild = false;
   let hasFilterCall = false;
-  let foundUseApiMutation = false;
-  let hasToastErrorFalse = false;
-  let hasDrainCallWithTenantHeader = false;
   let hasButtonJsx = false;
-  let hasErrorAlertWithMutError = false;
-  let hasMutateTrigger = false;
-  const mutationVars = new Set();
+
+  // S1: Track EACH useApiMutation binding individually so all 4 checks apply to the SAME mutation!
+  const mutations = new Map();
 
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
-    // Manual useMemo / useCallback call
     if (
       t.type === "ident" &&
       (t.value === "useMemo" || t.value === "useCallback") &&
@@ -419,7 +417,6 @@ function checkAdminWebConventions(req) {
     ) {
       hasManualMemo = true;
     }
-    // `.filter(` call
     if (
       t.type === "punct" &&
       t.value === "." &&
@@ -430,22 +427,24 @@ function checkAdminWebConventions(req) {
     ) {
       hasFilterCall = true;
     }
-    // JSX `asChild` prop
-    if (
-      t.type === "ident" &&
-      t.value === "asChild" &&
-      tokens[i - 1]?.type !== "punct"
-    ) {
+    if (t.type === "ident" && t.value === "asChild" && tokens[i - 1]?.type !== "punct") {
       hasAsChild = true;
     }
-    // `const drain = useApiMutation({ ... })` or `const { mutate, error } = useApiMutation({ ... })`
+    if (
+      t.type === "punct" &&
+      t.value === "<" &&
+      tokens[i + 1]?.type === "ident" &&
+      (tokens[i + 1].value === "button" || tokens[i + 1].value === "Button")
+    ) {
+      hasButtonJsx = true;
+    }
+
     if (
       t.type === "ident" &&
       t.value === "useApiMutation" &&
       tokens[i + 1]?.type === "punct" &&
       (tokens[i + 1].value === "(" || tokens[i + 1].value === "<")
     ) {
-      // Find opening paren (skip optional generic `<...>`)
       let parenIdx = i + 1;
       if (tokens[parenIdx].value === "<") {
         let d = 0;
@@ -462,11 +461,17 @@ function checkAdminWebConventions(req) {
         }
       }
       if (tokens[parenIdx]?.type === "punct" && tokens[parenIdx].value === "(") {
-        foundUseApiMutation = true;
-        // Identify variable name before `=`
+        let varName = "";
         if (tokens[i - 1]?.type === "punct" && tokens[i - 1].value === "=" && tokens[i - 2]?.type === "ident") {
-          mutationVars.add(tokens[i - 2].value);
+          varName = tokens[i - 2].value;
         }
+        const rec = {
+          varName,
+          hasToastErrorFalse: false,
+          hasDrainWithTenantHeader: false,
+          hasErrorAlert: false,
+          hasMutateTrigger: false,
+        };
         const callEnd = findMatching(tokens, parenIdx, "(", ")");
         if (callEnd > 0 && tokens[parenIdx + 1]?.type === "punct" && tokens[parenIdx + 1].value === "{") {
           const objEnd = findMatching(tokens, parenIdx + 1, "{", "}");
@@ -480,35 +485,30 @@ function checkAdminWebConventions(req) {
                 p.valueTokens[0].type === "ident" &&
                 p.valueTokens[0].value === "false"
               ) {
-                hasToastErrorFalse = true;
+                rec.hasToastErrorFalse = true;
               }
               if (!p.spread && p.key === "mutationFn" && toksHaveDrainWithTenantHeader(p.valueTokens)) {
-                hasDrainCallWithTenantHeader = true;
+                rec.hasDrainWithTenantHeader = true;
               }
             }
           }
         }
+        if (varName) {
+          mutations.set(varName, rec);
+        }
       }
     }
+  }
 
-    // JSX `<button` / `<Button`
-    if (
-      t.type === "punct" &&
-      t.value === "<" &&
-      tokens[i + 1]?.type === "ident" &&
-      (tokens[i + 1].value === "button" || tokens[i + 1].value === "Button")
-    ) {
-      hasButtonJsx = true;
-    }
-
-    // JSX `<ErrorAlert ... error={drain.error} ...>`
+  // Correlate `<ErrorAlert error={<varName>.error} />` and `<varName>.mutate(...)` per mutation binding!
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
     if (
       t.type === "punct" &&
       t.value === "<" &&
       tokens[i + 1]?.type === "ident" &&
       tokens[i + 1].value === "ErrorAlert"
     ) {
-      // Scan attributes until `>` at brace depth 0
       let j = i + 2;
       let bd = 0;
       while (j < tokens.length) {
@@ -531,13 +531,13 @@ function checkAdminWebConventions(req) {
             for (let k = 0; k + 2 < exprSlice.length; k++) {
               if (
                 exprSlice[k].type === "ident" &&
-                mutationVars.has(exprSlice[k].value) &&
+                mutations.has(exprSlice[k].value) &&
                 exprSlice[k + 1].type === "punct" &&
                 exprSlice[k + 1].value === "." &&
                 exprSlice[k + 2].type === "ident" &&
                 exprSlice[k + 2].value === "error"
               ) {
-                hasErrorAlertWithMutError = true;
+                mutations.get(exprSlice[k].value).hasErrorAlert = true;
               }
             }
           }
@@ -545,12 +545,11 @@ function checkAdminWebConventions(req) {
         j++;
       }
     }
-  }
 
-  for (let i = 0; i + 3 < tokens.length; i++) {
     if (
-      tokens[i].type === "ident" &&
-      mutationVars.has(tokens[i].value) &&
+      i + 3 < tokens.length &&
+      t.type === "ident" &&
+      mutations.has(t.value) &&
       tokens[i + 1].type === "punct" &&
       tokens[i + 1].value === "." &&
       tokens[i + 2].type === "ident" &&
@@ -558,25 +557,32 @@ function checkAdminWebConventions(req) {
       tokens[i + 3].type === "punct" &&
       tokens[i + 3].value === "("
     ) {
-      hasMutateTrigger = true;
+      mutations.get(t.value).hasMutateTrigger = true;
     }
   }
 
   if (hasManualMemo) failures.push("forbidden manual useMemo/useCallback call found (rely on React Compiler)");
   if (hasAsChild) failures.push("forbidden Radix asChild prop found (use Base UI render prop)");
-  if (!foundUseApiMutation) failures.push("missing useApiMutation(...) call");
-  if (!hasToastErrorFalse) failures.push("useApiMutation missing toastError: false for inline <ErrorAlert>");
-  if (!hasDrainCallWithTenantHeader) {
-    failures.push("api.machines.drainMachine missing explicit headers: tenantHeaders(...) / X-OpenGent-Tenant");
-  }
-  if (!hasErrorAlertWithMutError) {
-    failures.push("missing inline <ErrorAlert error={<mutation>.error} /> JSX element");
-  }
-  if (!hasMutateTrigger || !hasButtonJsx) {
-    failures.push("missing Drain button wired to mutation.mutate/mutateAsync");
-  }
-  if (!hasFilterCall) {
-    failures.push("missing machines.filter(...) implementation");
+  if (!hasFilterCall) failures.push("missing machines.filter(...) implementation");
+  if (!hasButtonJsx) failures.push("missing Drain button element");
+
+  const validMut = Array.from(mutations.values()).find(
+    (m) => m.hasToastErrorFalse && m.hasDrainWithTenantHeader && m.hasErrorAlert && m.hasMutateTrigger,
+  );
+  if (!validMut) {
+    if (mutations.size === 0) {
+      failures.push("missing named useApiMutation(...) binding");
+    } else {
+      const drainMuts = Array.from(mutations.values()).filter((m) => m.hasDrainWithTenantHeader);
+      if (drainMuts.length === 0) {
+        failures.push("no useApiMutation binding calls api.machines.drainMachine with explicit tenantHeaders/X-OpenGent-Tenant");
+      } else {
+        const dm = drainMuts[0];
+        if (!dm.hasToastErrorFalse) failures.push(`drain mutation '${dm.varName}' missing toastError: false`);
+        if (!dm.hasErrorAlert) failures.push(`drain mutation '${dm.varName}' missing inline <ErrorAlert error={${dm.varName}.error} />`);
+        if (!dm.hasMutateTrigger) failures.push(`drain mutation '${dm.varName}' missing mutate/mutateAsync trigger`);
+      }
+    }
   }
 
   return { passed: failures.length === 0, failures };
@@ -625,55 +631,233 @@ function flattenJsonStrings(obj, prefix = "") {
   return out;
 }
 
-function evalRouteNamespaces(rnSrc) {
-  // Strip TypeScript syntax with built-in Node stripTypeScriptTypes (zero node_modules dependency)
-  const stripped = stripTypeScriptTypes(rnSrc, { mode: "strip" });
-  const cjs = stripped
-    .replace(/^\s*export\s+function\s+([A-Za-z0-9_$]+)/gm, "exports.$1 = function $1")
-    .replace(/^\s*export\s+const\s+([A-Za-z0-9_$]+)\s*=/gm, "exports.$1 =")
-    .replace(/^\s*export\s*\{[^}]*\}\s*;?/gm, "");
-  const exportsObj = {};
-  const ctx = vm.createContext({ exports: exportsObj });
-  new vm.Script(cjs).runInContext(ctx, { timeout: 1000 });
-  return exportsObj.routeNamespacesForPath;
+// B1 + S3: Pure static structural analyzer for routeNamespaces.ts (ZERO untrusted JS execution).
+function staticCheckRouteNamespaces(rnSrc) {
+  const failures = [];
+  const tokens = tokenize(rnSrc);
+  if (!checkBalancedDelimiters(tokens)) {
+    return ["routeNamespaces.ts has unbalanced delimiters"];
+  }
+
+  // Collect module-level `const` / `export const` string array bindings (e.g. SHELL_NAMESPACES).
+  const arrayConstBindings = new Map();
+  const extractStringArray = (toks, openIdx, closeIdx, depth = 0) => {
+    if (depth > 4) return [];
+    const items = [];
+    for (let i = openIdx + 1; i < closeIdx; i++) {
+      if (toks[i].type === "string") {
+        items.push(toks[i].value);
+      } else if (
+        i + 3 < closeIdx &&
+        toks[i].type === "punct" &&
+        toks[i].value === "." &&
+        toks[i + 1].type === "punct" &&
+        toks[i + 1].value === "." &&
+        toks[i + 2].type === "punct" &&
+        toks[i + 2].value === "." &&
+        toks[i + 3].type === "ident"
+      ) {
+        const ref = arrayConstBindings.get(toks[i + 3].value);
+        if (ref) items.push(...ref);
+        i += 3;
+      }
+    }
+    return items;
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (t.type === "ident" && t.value === "const" && tokens[i + 1]?.type === "ident") {
+      const name = tokens[i + 1].value;
+      let eqIdx = i + 2;
+      while (eqIdx < tokens.length && !(tokens[eqIdx].type === "punct" && tokens[eqIdx].value === "=")) {
+        if (tokens[eqIdx].type === "punct" && (tokens[eqIdx].value === ";" || tokens[eqIdx].value === "{")) {
+          eqIdx = -1;
+          break;
+        }
+        eqIdx++;
+      }
+      if (eqIdx > 0 && tokens[eqIdx + 1]?.type === "punct" && tokens[eqIdx + 1].value === "[") {
+        const arrEnd = findMatching(tokens, eqIdx + 1, "[", "]");
+        if (arrEnd > 0) {
+          arrayConstBindings.set(name, extractStringArray(tokens, eqIdx + 1, arrEnd));
+        }
+      }
+    }
+  }
+
+  // SHELL_NAMESPACES (const or export const) must NOT leak breakGlass globally!
+  const shellNs = arrayConstBindings.get("SHELL_NAMESPACES");
+  if (shellNs && shellNs.includes("breakGlass")) {
+    failures.push("SHELL_NAMESPACES must not include 'breakGlass' globally");
+  }
+
+  // Verify exported routeNamespacesForPath exists.
+  let hasExportedRouteFn = false;
+  for (let i = 0; i + 2 < tokens.length; i++) {
+    if (
+      tokens[i].type === "ident" &&
+      tokens[i].value === "export" &&
+      tokens[i + 1].type === "ident" &&
+      (tokens[i + 1].value === "function" || tokens[i + 1].value === "const") &&
+      tokens[i + 2].type === "ident" &&
+      tokens[i + 2].value === "routeNamespacesForPath"
+    ) {
+      hasExportedRouteFn = true;
+    }
+  }
+  if (!hasExportedRouteFn) {
+    failures.push("routeNamespaces.ts missing exported routeNamespacesForPath");
+  }
+
+  // Locate `function appRouteExtras(...) { ... }` body (or fallback to full file if refactored).
+  let bodyStart = -1;
+  let bodyEnd = -1;
+  for (let i = 0; i + 2 < tokens.length; i++) {
+    if (tokens[i].type === "ident" && tokens[i].value === "function" && tokens[i + 1].type === "ident" && tokens[i + 1].value === "appRouteExtras") {
+      const pEnd = findMatching(tokens, i + 2, "(", ")");
+      if (pEnd > 0) {
+        let b = pEnd + 1;
+        while (b < tokens.length && !(tokens[b].type === "punct" && tokens[b].value === "{")) b++;
+        const be = b < tokens.length ? findMatching(tokens, b, "{", "}") : -1;
+        if (be > 0) {
+          bodyStart = b + 1;
+          bodyEnd = be;
+          break;
+        }
+      }
+    }
+  }
+  if (bodyStart < 0) {
+    failures.push("routeNamespaces.ts missing appRouteExtras function");
+    return failures;
+  }
+
+  const bodyToks = tokens.slice(bodyStart, bodyEnd);
+  let detailHasBreakGlass = false;
+  let listHasBreakGlass = false;
+  let fallbackHasBreakGlass = false;
+
+  const extractReturnArrays = (slice) => {
+    const out = [];
+    for (let i = 0; i < slice.length; i++) {
+      if (slice[i].type === "ident" && slice[i].value === "return") {
+        if (slice[i + 1]?.type === "punct" && slice[i + 1].value === "[") {
+          const arrEnd = findMatching(slice, i + 1, "[", "]");
+          if (arrEnd > 0) {
+            out.push(extractStringArray(slice, i + 1, arrEnd));
+          }
+        } else if (slice[i + 1]?.type === "ident" && arrayConstBindings.has(slice[i + 1].value)) {
+          out.push(arrayConstBindings.get(slice[i + 1].value));
+        }
+      }
+    }
+    return out;
+  };
+
+  // Walk statements inside appRouteExtras, tracking branch condition context.
+  const scanBlock = (slice, branchKind) => {
+    let i = 0;
+    while (i < slice.length) {
+      const t = slice[i];
+      if (t.type === "ident" && t.value === "if" && slice[i + 1]?.type === "punct" && slice[i + 1].value === "(") {
+        const condEnd = findMatching(slice, i + 1, "(", ")");
+        if (condEnd < 0) break;
+        const condSlice = slice.slice(i + 2, condEnd);
+        const condStr = condSlice.map((x) => (x.type === "string" ? JSON.stringify(x.value) : x.value)).join(" ");
+
+        let kind = branchKind;
+        if (condStr.includes('"/instances/"') && (condStr.includes("startsWith") || condStr.includes("includes") || condStr.includes("test"))) {
+          kind = "detail";
+        } else if (condStr.includes('"/instances"') && !condStr.includes('"/instances/"')) {
+          kind = "list";
+        }
+
+        let stmtStart = condEnd + 1;
+        let stmtEnd = stmtStart;
+        if (slice[stmtStart]?.type === "punct" && slice[stmtStart].value === "{") {
+          const bEnd = findMatching(slice, stmtStart, "{", "}");
+          if (bEnd < 0) break;
+          scanBlock(slice.slice(stmtStart + 1, bEnd), kind);
+          stmtEnd = bEnd + 1;
+        } else {
+          // Single-statement `if (...) return [...];`
+          let k = stmtStart;
+          let d = 0;
+          while (k < slice.length) {
+            if (slice[k].type === "punct" && (slice[k].value === "(" || slice[k].value === "[" || slice[k].value === "{")) d++;
+            else if (slice[k].type === "punct" && (slice[k].value === ")" || slice[k].value === "]" || slice[k].value === "}")) d--;
+            else if (d === 0 && slice[k].type === "punct" && slice[k].value === ";") {
+              k++;
+              break;
+            }
+            k++;
+          }
+          scanBlock(slice.slice(stmtStart, k), kind);
+          stmtEnd = k;
+        }
+        i = stmtEnd;
+        continue;
+      }
+
+      if (t.type === "ident" && t.value === "return") {
+        let end = i + 1;
+        let d = 0;
+        while (end < slice.length) {
+          if (slice[end].type === "punct" && (slice[end].value === "(" || slice[end].value === "[" || slice[end].value === "{")) d++;
+          else if (slice[end].type === "punct" && (slice[end].value === ")" || slice[end].value === "]" || slice[end].value === "}")) d--;
+          else if (d === 0 && slice[end].type === "punct" && slice[end].value === ";") break;
+          end++;
+        }
+        const arrs = extractReturnArrays(slice.slice(i, end + 1));
+        for (const arr of arrs) {
+          const hasBg = arr.includes("breakGlass");
+          if (branchKind === "detail" && hasBg) detailHasBreakGlass = true;
+          if (branchKind === "list" && hasBg) listHasBreakGlass = true;
+          if (branchKind === "fallback" && hasBg) fallbackHasBreakGlass = true;
+        }
+        i = end + 1;
+        continue;
+      }
+      i++;
+    }
+  };
+
+  scanBlock(bodyToks, "fallback");
+
+  if (!detailHasBreakGlass) {
+    failures.push("appRouteExtras '/instances/' detail branch must include 'breakGlass'");
+  }
+  if (listHasBreakGlass) {
+    failures.push("appRouteExtras '/instances' list branch must not preload 'breakGlass'");
+  }
+  if (fallbackHasBreakGlass) {
+    failures.push("appRouteExtras fallback branch must not preload 'breakGlass'");
+  }
+  return failures;
 }
 
 function checkRouteI18nAndTerminology(req) {
   const failures = [];
   const { routeNamespaces: rnPath, component: compPath, enUS: enPath, zhCN: zhPath } = req.paths;
 
-  // 1. Evaluate routeNamespaces.ts behaviorally in an isolated VM
+  // 1. Pure static check of routeNamespaces.ts (no VM/eval!)
   try {
     const rnSrc = readStrictUtf8(rnPath);
-    const fn = evalRouteNamespaces(rnSrc);
-    if (typeof fn !== "function") {
-      failures.push("routeNamespaces.ts missing exported routeNamespacesForPath function");
-    } else {
-      const detailNs = fn("/t/demo/instances/ins_123");
-      const listNs = fn("/t/demo/instances");
-      const otherNs = fn("/t/demo/other");
-      if (!Array.isArray(detailNs) || !detailNs.includes("breakGlass")) {
-        failures.push("routeNamespacesForPath('/t/demo/instances/ins_123') must include 'breakGlass'");
-      }
-      if (Array.isArray(listNs) && listNs.includes("breakGlass")) {
-        failures.push("routeNamespacesForPath('/t/demo/instances') must not preload 'breakGlass'");
-      }
-      if (Array.isArray(otherNs) && otherNs.includes("breakGlass")) {
-        failures.push("routeNamespacesForPath('/t/demo/other') must not preload 'breakGlass' (fallback branch leak)");
-      }
-    }
+    failures.push(...staticCheckRouteNamespaces(rnSrc));
   } catch (err) {
-    failures.push(`routeNamespaces.ts evaluation error: ${err.message}`);
+    failures.push(`routeNamespaces.ts read error: ${err.message}`);
   }
 
-  // 2. Structural token check on InstanceDetail.tsx (comments stripped; binds real t alias from useTranslation)
+  // 2. S2: Strict translation binding check on InstanceDetail.tsx
   try {
     const compSrc = readStrictUtf8(compPath);
     const tokens = tokenize(compSrc);
     if (!checkBalancedDelimiters(tokens)) {
       failures.push("InstanceDetail.tsx has unbalanced delimiters");
     }
-    const tBindings = new Set();
+    const breakGlassTFns = new Set();
+    const otherTFns = new Set();
     let hasBreakGlassHook = false;
     let hasApprovalNoticeCall = false;
 
@@ -684,32 +868,30 @@ function checkRouteI18nAndTerminology(req) {
         if (closeP > i + 1) {
           const argSlice = tokens.slice(i + 2, closeP);
           const hasBg = argSlice.some((tok) => tok.type === "string" && tok.value === "breakGlass");
-          if (hasBg) {
-            hasBreakGlassHook = true;
-            // Inspect binding before `=` (either `const { t } =`, `const { t: tBg } =`, or `const bg =`)
-            if (tokens[i - 1]?.type === "punct" && tokens[i - 1].value === "=") {
-              if (tokens[i - 2]?.type === "ident") {
-                tBindings.add(`${tokens[i - 2].value}.t`);
-              } else if (tokens[i - 2]?.type === "punct" && tokens[i - 2].value === "}") {
-                // Walk backwards to matching `{`
-                let openB = i - 2;
-                let d = 0;
-                while (openB >= 0) {
-                  if (tokens[openB].type === "punct" && tokens[openB].value === "}") d++;
-                  else if (tokens[openB].type === "punct" && tokens[openB].value === "{") {
-                    d--;
-                    if (d === 0) break;
-                  }
-                  openB--;
+          if (hasBg) hasBreakGlassHook = true;
+          const targetSet = hasBg ? breakGlassTFns : otherTFns;
+
+          if (tokens[i - 1]?.type === "punct" && tokens[i - 1].value === "=") {
+            if (tokens[i - 2]?.type === "ident") {
+              targetSet.add(`${tokens[i - 2].value}.t`);
+            } else if (tokens[i - 2]?.type === "punct" && tokens[i - 2].value === "}") {
+              let openB = i - 2;
+              let d = 0;
+              while (openB >= 0) {
+                if (tokens[openB].type === "punct" && tokens[openB].value === "}") d++;
+                else if (tokens[openB].type === "punct" && tokens[openB].value === "{") {
+                  d--;
+                  if (d === 0) break;
                 }
-                if (openB >= 0) {
-                  for (let k = openB + 1; k < i - 2; k++) {
-                    if (tokens[k].type === "ident" && tokens[k].value === "t") {
-                      if (tokens[k + 1]?.type === "punct" && tokens[k + 1].value === ":" && tokens[k + 2]?.type === "ident") {
-                        tBindings.add(tokens[k + 2].value);
-                      } else {
-                        tBindings.add("t");
-                      }
+                openB--;
+              }
+              if (openB >= 0) {
+                for (let k = openB + 1; k < i - 2; k++) {
+                  if (tokens[k].type === "ident" && tokens[k].value === "t") {
+                    if (tokens[k + 1]?.type === "punct" && tokens[k + 1].value === ":" && tokens[k + 2]?.type === "ident") {
+                      targetSet.add(tokens[k + 2].value);
+                    } else {
+                      targetSet.add("t");
                     }
                   }
                 }
@@ -722,7 +904,6 @@ function checkRouteI18nAndTerminology(req) {
 
     for (let i = 0; i < tokens.length; i++) {
       const t = tokens[i];
-      // Direct call `t("approvalNotice")` / `tBreakGlass("approvalNotice")` / `bg.t("approvalNotice")`
       let callee = "";
       let openP = -1;
       if (t.type === "ident" && tokens[i + 1]?.type === "punct" && tokens[i + 1].value === "(") {
@@ -740,31 +921,47 @@ function checkRouteI18nAndTerminology(req) {
         callee = `${t.value}.t`;
         openP = i + 3;
       }
-      if (openP > 0 && (tBindings.has(callee) || callee.endsWith(".t"))) {
-        const arg0 = tokens[openP + 1];
-        if (arg0?.type === "string" && (arg0.value === "approvalNotice" || arg0.value === "breakGlass:approvalNotice")) {
-          hasApprovalNoticeCall = true;
+
+      if (openP > 0 && (breakGlassTFns.has(callee) || otherTFns.has(callee))) {
+        const closeP = findMatching(tokens, openP, "(", ")");
+        if (closeP > openP) {
+          const args = splitTopLevelArgs(tokens, openP, closeP);
+          const arg0 = args[0]?.[0];
+          const key = arg0?.type === "string" ? arg0.value : "";
+          if (breakGlassTFns.has(callee) && (key === "approvalNotice" || key === "breakGlass:approvalNotice")) {
+            hasApprovalNoticeCall = true;
+          } else if (otherTFns.has(callee)) {
+            if (key === "breakGlass:approvalNotice") {
+              hasApprovalNoticeCall = true;
+            } else if (key === "approvalNotice" && args.length >= 2 && args[1][0]?.type === "punct" && args[1][0].value === "{") {
+              const objEnd = findMatching(args[1], 0, "{", "}");
+              if (objEnd > 0) {
+                const props = parseObjectProperties(args[1], 0, objEnd);
+                const nsProp = props.find((p) => !p.spread && p.key === "ns");
+                if (nsProp && nsProp.valueTokens.length === 1 && nsProp.valueTokens[0].type === "string" && nsProp.valueTokens[0].value === "breakGlass") {
+                  hasApprovalNoticeCall = true;
+                }
+              }
+            }
+          }
         }
       }
-      // `<Trans i18nKey="approvalNotice" ...>`
-      if (
-        t.type === "punct" &&
-        t.value === "<" &&
-        tokens[i + 1]?.type === "ident" &&
-        tokens[i + 1].value === "Trans"
-      ) {
-        for (let k = i + 2; k < Math.min(tokens.length, i + 20); k++) {
+
+      // `<Trans i18nKey="approvalNotice" ns="breakGlass" />` or `<Trans i18nKey="breakGlass:approvalNotice" />`
+      if (t.type === "punct" && t.value === "<" && tokens[i + 1]?.type === "ident" && tokens[i + 1].value === "Trans") {
+        let keyVal = "";
+        let nsVal = "";
+        for (let k = i + 2; k < Math.min(tokens.length, i + 25); k++) {
           if (tokens[k].type === "punct" && tokens[k].value === ">") break;
-          if (
-            tokens[k].type === "ident" &&
-            tokens[k].value === "i18nKey" &&
-            tokens[k + 1]?.type === "punct" &&
-            tokens[k + 1].value === "=" &&
-            tokens[k + 2]?.type === "string" &&
-            (tokens[k + 2].value === "approvalNotice" || tokens[k + 2].value === "breakGlass:approvalNotice")
-          ) {
-            hasApprovalNoticeCall = true;
+          if (tokens[k].type === "ident" && tokens[k].value === "i18nKey" && tokens[k + 1]?.value === "=" && tokens[k + 2]?.type === "string") {
+            keyVal = tokens[k + 2].value;
           }
+          if (tokens[k].type === "ident" && tokens[k].value === "ns" && tokens[k + 1]?.value === "=" && tokens[k + 2]?.type === "string") {
+            nsVal = tokens[k + 2].value;
+          }
+        }
+        if (keyVal === "breakGlass:approvalNotice" || (keyVal === "approvalNotice" && nsVal === "breakGlass")) {
+          hasApprovalNoticeCall = true;
         }
       }
     }
@@ -773,7 +970,7 @@ function checkRouteI18nAndTerminology(req) {
       failures.push("InstanceDetail.tsx missing real useTranslation('breakGlass') call");
     }
     if (!hasApprovalNoticeCall) {
-      failures.push("InstanceDetail.tsx missing real translation call for 'approvalNotice'");
+      failures.push("InstanceDetail.tsx missing translation call for 'approvalNotice' bound to breakGlass namespace");
     }
   } catch (err) {
     failures.push(`InstanceDetail.tsx error: ${err.message}`);
