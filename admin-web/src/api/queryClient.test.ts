@@ -17,6 +17,8 @@ import { buildRuntimesQuery, allRuntimesQuery } from "~/features/custom-images/a
 import {
   createQueryClient,
   ensureRouteQueryData,
+  isPinnedSingletonKey,
+  isPinnedTenantKey,
   keepPreviousPage,
   LIST_QUERY_GC_TIME_MS,
   MAX_PINNED_TENANT_QUERIES,
@@ -25,14 +27,36 @@ import {
   shouldRetry,
   wrapFetchWithRetryAfter,
 } from "~/api/queryClient";
-import { auditQuery, dashboardAuditQuery, mcpProxyAuditQuery } from "~/features/audit/api";
+import { runtimeCatalogKey } from "~/api/runtimes";
+import { evalKeys } from "~/features/agent-eval/api";
+import {
+  providerRequestKeys,
+  tenantAgentKeys,
+  tenantProviderKeys,
+  tenantT3PolicyKeys,
+} from "~/features/agents/api";
+import { apiTokenKeys } from "~/features/api-tokens/api";
+import {
+  auditKeys,
+  auditQuery,
+  dashboardAuditQuery,
+  mcpProxyAuditQuery,
+} from "~/features/audit/api";
+import { meKeys, publicBrandingQuery, signupOptionsQuery } from "~/features/auth/api";
+import { breakGlassKeys } from "~/features/breakGlass/api";
+import { configKeys } from "~/features/config/api";
+import { customImageKeys } from "~/features/custom-images/api";
+import { dashboardKeys } from "~/features/dashboard/api";
+import { desktopReleaseKeys } from "~/features/desktop-releases/api";
 import { catalogRouteFilters, modelGatewayKeys } from "~/features/model-gateway/api";
 import {
+  modelKeyKeys,
   myModelKeyModelsQuery,
   myModelKeysQuery,
   myProjectInstancesQuery,
 } from "~/features/model-keys/api";
 import { notificationsQuery } from "~/features/notifications/api";
+import { operationKeys } from "~/features/operations/api";
 import {
   agentResolutionPreviewQuery,
   catalogKeys,
@@ -40,22 +64,28 @@ import {
   runtimesQuery,
   tenantPageQuery,
 } from "~/features/platform/api";
+import { relayKeys } from "~/features/platform/relay";
 import {
+  projectKeys,
   projectLlmBudgetQuery,
   projectMemberSearchQuery,
   projectMembersQuery,
   projectQuery,
 } from "~/features/projects/api";
-import { tenantKeys } from "~/features/tenants/api";
+import { serviceAccountKeys } from "~/features/service-accounts/api";
+import { settingsKeys } from "~/features/settings/api";
+import { platformTenantSearchQuery, tenantKeys } from "~/features/tenants/api";
 import {
   llmRequestAttemptsQuery,
   llmRequestPayloadQuery,
+  llmUsageKeys,
   llmUsageRequestsQuery,
   myLlmUsageOverviewQuery,
   myLlmUsageRequestsQuery,
+  usageKeys,
   usageReportQuery,
 } from "~/features/usage/api";
-import { membersPageQuery } from "~/features/users/api";
+import { membersPageQuery, userKeys } from "~/features/users/api";
 
 describe("createQueryClient bounded inactive query cache", () => {
   it("evicts oldest inactive non-pinned queries beyond maxInactiveQueries while keeping pinned and active queries", async () => {
@@ -588,5 +618,131 @@ describe("eviction bypass & timeout boundary matrix", () => {
     expect(attempts).toBe(2);
     unsub();
     qc.clear();
+  });
+
+  it("mechanically verifies every queryKey factory across admin-web against the closed pinning policy", () => {
+    const singletonMatrix: Array<[string, QueryKey]> = [
+      ["meKeys.all", meKeys.all],
+      ["meKeys.me()", meKeys.me()],
+      ["meKeys.notifications()", meKeys.notifications()],
+      ["notificationsQuery(false)", notificationsQuery(false).queryKey],
+      ["notificationsQuery(true)", notificationsQuery(true).queryKey],
+      ["publicBrandingQuery()", publicBrandingQuery().queryKey],
+      ["signupOptionsQuery()", signupOptionsQuery().queryKey],
+      ["runtimeCatalogKey", runtimeCatalogKey],
+      ["platformKeys.runtimes()", platformKeys.runtimes()],
+      ["catalogKeys.agents()", catalogKeys.agents()],
+      ["catalogKeys.providers()", catalogKeys.providers()],
+    ];
+    for (const [label, key] of singletonMatrix) {
+      expect(isPinnedSingletonKey(key), `${label} should be pinned singleton`).toBe(true);
+      expect(isPinnedTenantKey(key), `${label} must not be tenant-pinned`).toBe(false);
+    }
+
+    const activeTenantMatrix: Array<[string, QueryKey]> = [
+      ["tenantKeys.detail", tenantKeys.detail("acme")],
+      ["tenantKeys.projects", tenantKeys.projects("acme")],
+      ["projectKeys.list", projectKeys.list("acme")],
+    ];
+    for (const [label, key] of activeTenantMatrix) {
+      expect(isPinnedTenantKey(key), `${label} should be active-tenant pinned`).toBe(true);
+      expect(isPinnedSingletonKey(key), `${label} must not be global singleton`).toBe(false);
+    }
+
+    const evictableMatrix: Array<[string, QueryKey]> = [
+      ["meKeys.sessions()", meKeys.sessions()],
+      ["apiTokenKeys.list", apiTokenKeys.list("usr_1")],
+      ["modelKeyKeys.mineAll", modelKeyKeys.mineAll("usr_1", "acme")],
+      ["modelKeyKeys.mine", modelKeyKeys.mine("usr_1", "acme", "c1")],
+      ["modelKeyKeys.mineModels", modelKeyKeys.mineModels("usr_1", "acme", "prj_1")],
+      ["modelKeyKeys.mineInstances", modelKeyKeys.mineInstances("usr_1", "acme", "prj_1")],
+      ["modelKeyKeys.tenant", modelKeyKeys.tenant("acme", "prj_1", "c1", "usr_1")],
+      [
+        "llmUsageKeys.myOverview",
+        llmUsageKeys.myOverview("usr_1", "acme", {
+          from: "2026-10-01",
+          to: "2026-10-22",
+          tz: "UTC",
+        }),
+      ],
+      [
+        "llmUsageKeys.myRequests",
+        llmUsageKeys.myRequests(
+          "usr_1",
+          "acme",
+          { from: "2026-10-01", to: "2026-10-22", tz: "UTC" },
+          "c1",
+        ),
+      ],
+      ["catalogKeys.versions", catalogKeys.versions("codex")],
+      ["catalogKeys.resolutionPreviewAll", catalogKeys.resolutionPreviewAll("codex")],
+      ["catalogKeys.resolutionPreview", catalogKeys.resolutionPreview("codex", "^1.0.0")],
+      ["platformKeys.verifications", platformKeys.verifications("1.0.0")],
+      ["catalog unknown 2-part", ["catalog", "unknown-dynamic"]],
+      ["public unknown 2-part", ["public", "unknown-dynamic"]],
+      ["projectKeys.detail", projectKeys.detail("acme", "prj_1")],
+      ["projectKeys.members", projectKeys.members("acme", "prj_1")],
+      ["projectMembersQuery", projectMembersQuery("acme", "prj_1", "c1", "alice").queryKey],
+      ["projectMemberSearchQuery", projectMemberSearchQuery("acme", "prj_1", "alice").queryKey],
+      ["projectKeys.llmBudget", projectKeys.llmBudget("acme", "prj_1")],
+      ["tenantKeys.root", tenantKeys.root],
+      ["tenantKeys.all", tenantKeys.all("acme")],
+      ["evalKeys.suites", evalKeys.suites("acme", "prj_1")],
+      ["evalKeys.trialPayloads", evalKeys.trialPayloads("acme", "trl_1")],
+      ["tenantAgentKeys.all", tenantAgentKeys.all("acme")],
+      ["tenantProviderKeys.all", tenantProviderKeys.all("acme")],
+      ["tenantT3PolicyKeys.all", tenantT3PolicyKeys.all("acme")],
+      ["providerRequestKeys.list", providerRequestKeys.list("acme", {}, "c1")],
+      ["auditKeys.list(tenant)", auditKeys.list("acme", { range: "7d" })],
+      ["auditKeys.list(platform)", auditKeys.list(undefined, { range: "7d" })],
+      ["breakGlassKeys.detail", breakGlassKeys.detail("acme", "bg_1")],
+      ["capKeys.marketplacePage", capKeys.marketplacePage("acme", { q: "git" })],
+      ["configKeys.egress", configKeys.egress("acme")],
+      ["customImageKeys.detail", customImageKeys.detail("acme", "img_1")],
+      ["dashboardKeys.instanceStats", dashboardKeys.instanceStats("acme")],
+      ["desktopReleaseKeys.releases", desktopReleaseKeys.releases()],
+      ["instanceKeys.detail", instanceKeys.detail("acme", "ins_1")],
+      ["machineKeys.nodes", machineKeys.nodes("acme", "tgt_1")],
+      ["modelGatewayKeys.routeGroup", modelGatewayKeys.routeGroup("acme", "rg_1")],
+      ["operationKeys.detail", operationKeys.detail("acme", "op_1")],
+      ["platformKeys.tenantPage", platformKeys.tenantPage("c1", "acme")],
+      ["platformKeys.plans", platformKeys.plans()],
+      ["platformKeys.settings", platformKeys.settings()],
+      ["platformTenantSearchQuery", platformTenantSearchQuery("ac").queryKey],
+      ["relayKeys.renewals", relayKeys.renewals(true, "c1")],
+      ["serviceAccountKeys.detail", serviceAccountKeys.detail("acme", "sa_1")],
+      ["settingsKeys.sso", settingsKeys.sso("acme")],
+      [
+        "usageKeys.report",
+        usageKeys.report("tnt_acme", {
+          from: "2026-10-01",
+          to: "2026-10-22",
+          tz: "UTC",
+          group_by: "project",
+        }),
+      ],
+      ["userKeys.memberPage", userKeys.memberPage("acme", "c1", "alice")],
+    ];
+    for (const [label, key] of evictableMatrix) {
+      expect(isPinnedSingletonKey(key), `${label} must not be singleton-pinned`).toBe(false);
+      expect(isPinnedTenantKey(key), `${label} must not be tenant-pinned`).toBe(false);
+    }
+
+    const sources = import.meta.glob<string>(
+      ["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!../routeTree.gen.ts"],
+      { query: "?raw", import: "default", eager: true },
+    );
+    const foundPublicSeconds = new Set<string>();
+    const foundCatalogSeconds = new Set<string>();
+    for (const source of Object.values(sources)) {
+      for (const [, second] of source.matchAll(/\[\s*"public"\s*,\s*"([^"]+)"/g)) {
+        foundPublicSeconds.add(second!);
+      }
+      for (const [, second] of source.matchAll(/\[\s*"catalog"\s*,\s*"([^"]+)"/g)) {
+        foundCatalogSeconds.add(second!);
+      }
+    }
+    expect([...foundPublicSeconds].sort()).toEqual(["branding", "signup-options"]);
+    expect([...foundCatalogSeconds].sort()).toEqual(["agents", "providers", "runtimes"]);
   });
 });

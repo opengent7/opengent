@@ -255,7 +255,7 @@ export function setQueryClientActiveTenant(
   activeTenantSetterByClient.get(queryClient)?.(scope);
 }
 
-function isPinnedSingletonKey(queryKey: QueryKey): boolean {
+export function isPinnedSingletonKey(queryKey: QueryKey): boolean {
   const root = queryKey[0];
   if (root === "me") {
     if (queryKey.length === 1) return true;
@@ -274,12 +274,15 @@ function isPinnedSingletonKey(queryKey: QueryKey): boolean {
     );
   }
   if (root === "catalog") {
-    return queryKey.length === 2 && typeof queryKey[1] === "string";
+    return (
+      queryKey.length === 2 &&
+      (queryKey[1] === "runtimes" || queryKey[1] === "agents" || queryKey[1] === "providers")
+    );
   }
   return false;
 }
 
-function isPinnedTenantKey(queryKey: QueryKey): boolean {
+export function isPinnedTenantKey(queryKey: QueryKey): boolean {
   return (
     queryKey[0] === "tenant" &&
     queryKey.length === 3 &&
