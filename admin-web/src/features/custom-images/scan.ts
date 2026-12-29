@@ -181,24 +181,73 @@ const FINDING_COMPARATORS: Record<FindingSort, (a: Vulnerability, b: Vulnerabili
   id: (a, b) => compareID(a, b) || comparePkg(a, b),
 };
 
-const sortedReports = new WeakMap<
-  readonly Vulnerability[],
-  Map<FindingSort, readonly Vulnerability[]>
->();
+type ReportSnapshot = {
+  refs: Vulnerability[];
+  severities: Vulnerability["severity"][];
+  layers: Vulnerability["layer"][];
+  pkgs: string[];
+  ids: string[];
+};
+
+type CachedReport = {
+  snapshot: ReportSnapshot;
+  sorts: Map<FindingSort, readonly Vulnerability[]>;
+};
+
+const sortedReports = new WeakMap<readonly Vulnerability[], CachedReport>();
+
+function captureReportSnapshot(items: readonly Vulnerability[]): ReportSnapshot {
+  const len = items.length;
+  const refs = new Array<Vulnerability>(len);
+  const severities = new Array<Vulnerability["severity"]>(len);
+  const layers = new Array<Vulnerability["layer"]>(len);
+  const pkgs = new Array<string>(len);
+  const ids = new Array<string>(len);
+  for (let i = 0; i < len; i++) {
+    const v = items[i]!;
+    refs[i] = v;
+    severities[i] = v.severity;
+    layers[i] = v.layer;
+    pkgs[i] = v.pkg;
+    ids[i] = v.id;
+  }
+  return { refs, severities, layers, pkgs, ids };
+}
+
+function reportSnapshotMatches(items: readonly Vulnerability[], snapshot: ReportSnapshot): boolean {
+  const { refs, severities, layers, pkgs, ids } = snapshot;
+  if (items.length !== refs.length) return false;
+  for (let i = 0; i < items.length; i++) {
+    const v = items[i]!;
+    if (
+      v !== refs[i] ||
+      v.severity !== severities[i] ||
+      v.layer !== layers[i] ||
+      v.pkg !== pkgs[i] ||
+      v.id !== ids[i]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function sortedFindings(
   items: readonly Vulnerability[],
   by: FindingSort,
 ): readonly Vulnerability[] {
-  let sorts = sortedReports.get(items);
-  if (!sorts) {
-    sorts = new Map();
-    sortedReports.set(items, sorts);
+  let cached = sortedReports.get(items);
+  if (!cached || !reportSnapshotMatches(items, cached.snapshot)) {
+    cached = {
+      snapshot: captureReportSnapshot(items),
+      sorts: new Map(),
+    };
+    sortedReports.set(items, cached);
   }
-  const cached = sorts.get(by);
-  if (cached) return cached;
-  const sorted = sortFindings(items, by);
-  sorts.set(by, sorted);
+  const hit = cached.sorts.get(by);
+  if (hit) return hit;
+  const sorted = Object.freeze(sortFindings(items, by));
+  cached.sorts.set(by, sorted);
   return sorted;
 }
 

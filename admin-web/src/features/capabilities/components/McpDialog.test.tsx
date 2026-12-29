@@ -656,6 +656,52 @@ describe("McpDialog thin-shell lazy split, structural dirty parity, and render i
     expect(isMcpDraftDirty({ ...nanBase }, nanBase)).toBe(false);
   });
 
+  it.each([
+    ["same top-level key order and values", { a: 1, b: 2 }, { a: 1, b: 2 }, false],
+    ["reordered top-level keys", { a: 1, b: 2 }, { b: 2, a: 1 }, true],
+    [
+      "same nested key order and values",
+      { nested: { a: 1, b: 2 }, list: [{ x: 1, y: 2 }] },
+      { nested: { a: 1, b: 2 }, list: [{ x: 1, y: 2 }] },
+      false,
+    ],
+    ["reordered nested object keys", { nested: { a: 1, b: 2 } }, { nested: { b: 2, a: 1 } }, true],
+    [
+      "reordered object keys inside array",
+      { list: [{ x: 1, y: 2 }] },
+      { list: [{ y: 2, x: 1 }] },
+      true,
+    ],
+    [
+      "undefined object property omitted like JSON.stringify",
+      { a: 1, b: 2 },
+      { a: 1, skipped: undefined, b: 2 },
+      false,
+    ],
+    [
+      "reordered keys even with omitted undefined property",
+      { a: 1, b: 2 },
+      { b: 2, skipped: undefined, a: 1 },
+      true,
+    ],
+    [
+      "undefined array element matches null like JSON.stringify",
+      { arr: [1, null, 2] },
+      { arr: [1, undefined, 2] },
+      false,
+    ],
+    ["non-finite number matches null like JSON.stringify", { n: null }, { n: Number.NaN }, false],
+    ["negative zero matches zero like JSON.stringify", { z: 0 }, { z: -0 }, false],
+  ] as [string, Record<string, unknown>, Record<string, unknown>, boolean][])(
+    "isMcpDraftDirty jsonExtraFields JSON.stringify parity: %s -> %s",
+    (_name, baseExtra, curExtra, expectedDirty) => {
+      const base = { ...BASE_DRAFT, jsonExtraFields: baseExtra };
+      const current = { ...BASE_DRAFT, jsonExtraFields: curExtra };
+      expect(isMcpDraftDirty(current, base)).toBe(expectedDirty);
+      expect(JSON.stringify(curExtra) !== JSON.stringify(baseExtra)).toBe(expectedDirty);
+    },
+  );
+
   it("renders null when closed (open=false) without fetching, then opens lazy body and submits cleanly", async () => {
     const user = userEvent.setup();
     const listSecrets = vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });

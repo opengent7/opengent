@@ -371,4 +371,100 @@ describe("scan.ts sort & search boundary matrix", () => {
     expect(filterFindings([clone], { q: "alphapkg" })).toEqual([clone]);
     expect(filterFindings([clone], { q: "betapkg" })).toEqual([]);
   });
+
+  it("invalidates sortedFindings cache on in-place array mutations (push, splice, element replacement) and protects cached arrays from caller mutation", () => {
+    const a = vuln({ id: "CVE-2025-0002", pkg: "b-pkg", severity: "MEDIUM", layer: "base" });
+    const b = vuln({ id: "CVE-2025-0003", pkg: "c-pkg", severity: "LOW", layer: "base" });
+    const items = [a, b];
+
+    const first = sortedFindings(items, "id");
+    expect(first.map((v) => v.id)).toEqual(["CVE-2025-0002", "CVE-2025-0003"]);
+    expect(Object.isFrozen(first)).toBe(true);
+    expect(() => (first as Vulnerability[]).push(a)).toThrow(TypeError);
+
+    const pushed = vuln({
+      id: "CVE-2025-0001",
+      pkg: "a-pkg",
+      severity: "CRITICAL",
+      layer: "added",
+    });
+    items.push(pushed);
+    const afterPush = sortedFindings(items, "id");
+    expect(afterPush).not.toBe(first);
+    expect(afterPush.map((v) => v.id)).toEqual(["CVE-2025-0001", "CVE-2025-0002", "CVE-2025-0003"]);
+
+    items.splice(1, 1);
+    const afterSplice = sortedFindings(items, "id");
+    expect(afterSplice).not.toBe(afterPush);
+    expect(afterSplice.map((v) => v.id)).toEqual(["CVE-2025-0001", "CVE-2025-0002"]);
+
+    const replacement = vuln({
+      id: "CVE-2025-0000",
+      pkg: "0-pkg",
+      severity: "HIGH",
+      layer: "added",
+    });
+    items[0] = replacement;
+    const afterReplace = sortedFindings(items, "id");
+    expect(afterReplace).not.toBe(afterSplice);
+    expect(afterReplace.map((v) => v.id)).toEqual(["CVE-2025-0000", "CVE-2025-0001"]);
+  });
+
+  it.each([
+    [
+      "severity",
+      "severity" as const,
+      { id: "CVE-1", pkg: "mid-pkg", severity: "HIGH" as const, layer: "base" as const },
+      { id: "CVE-2", pkg: "zzz-pkg", severity: "LOW" as const, layer: "base" as const },
+      (v: Vulnerability) => {
+        v.severity = "CRITICAL";
+      },
+      ["CVE-2", "CVE-1"],
+    ],
+    [
+      "layer",
+      "severity" as const,
+      { id: "CVE-1", pkg: "aaa-pkg", severity: "HIGH" as const, layer: "base" as const },
+      { id: "CVE-2", pkg: "zzz-pkg", severity: "HIGH" as const, layer: "base" as const },
+      (v: Vulnerability) => {
+        v.layer = "added";
+      },
+      ["CVE-2", "CVE-1"],
+    ],
+    [
+      "pkg",
+      "package" as const,
+      { id: "CVE-1", pkg: "mid-pkg", severity: "HIGH" as const, layer: "base" as const },
+      { id: "CVE-2", pkg: "zzz-pkg", severity: "LOW" as const, layer: "base" as const },
+      (v: Vulnerability) => {
+        v.pkg = "aaa-pkg";
+      },
+      ["CVE-2", "CVE-1"],
+    ],
+    [
+      "id",
+      "id" as const,
+      { id: "CVE-1", pkg: "mid-pkg", severity: "HIGH" as const, layer: "base" as const },
+      { id: "CVE-2", pkg: "zzz-pkg", severity: "LOW" as const, layer: "base" as const },
+      (v: Vulnerability) => {
+        v.id = "CVE-0";
+      },
+      ["CVE-0", "CVE-1"],
+    ],
+  ])(
+    "invalidates sortedFindings cache when an item's %s is mutated in place",
+    (_field, sortBy, firstOver, secondOver, mutate, expectedIds) => {
+      const first = vuln(firstOver);
+      const second = vuln(secondOver);
+      const items = [first, second];
+
+      const before = sortedFindings(items, sortBy);
+      expect(before.map((v) => v.id)).toEqual(["CVE-1", "CVE-2"]);
+
+      mutate(second);
+      const after = sortedFindings(items, sortBy);
+      expect(after).not.toBe(before);
+      expect(after.map((v) => v.id)).toEqual(expectedIds);
+    },
+  );
 });
