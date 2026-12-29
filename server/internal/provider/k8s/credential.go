@@ -515,18 +515,41 @@ func (t *ownedConnTracker) CloseAll() {
 	}
 }
 
+// external: ephemeralHTTPClient isolates short-lived client-go HTTP clients while preserving each caller's trust boundary.
+// Trusted in-cluster callers (e.g. ctrl.GetConfig()) retain their caller-provided Dial/Proxy (matching ctrl.NewManager),
+// while untrusted credentials parsed via ParseWithOptions retain noProxy, egress.GuardedDialer, and noRedirectRoundTripper.
+// All returned clients clone http.DefaultClient before setting CheckRedirect to block 3xx redirects without global mutation;
+// configs with Proxy or custom Dial bypass client-go's TLS transport cache and are tracked/closed on cleanup to prevent leaks.
 func ephemeralHTTPClient(cfg *rest.Config) (*http.Client, func(), error) {
-	if cfg == nil || cfg.Transport != nil || cfg.Proxy == nil {
+	if cfg == nil || cfg.Transport != nil || (cfg.Proxy == nil && cfg.Dial == nil) {
 		hc, err := rest.HTTPClientFor(cfg)
-		return hc, func() {}, err
+		if err != nil {
+			return nil, nil, err
+		}
+		if hc == http.DefaultClient {
+			cloned := *hc
+			hc = &cloned
+		}
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirectNotAllowed }
+		return hc, func() {}, nil
 	}
 	cfg = rest.CopyConfig(cfg)
+	if cfg.Proxy == nil {
+		// external: client-go keys its TLS transport cache on a fresh DialHolder pointer when Dial != nil;
+		// setting the equivalent http.ProxyFromEnvironment marks the transport uncacheable so ephemeral dials never grow tlsCache.
+		cfg.Proxy = http.ProxyFromEnvironment
+	}
 	tracker := newOwnedConnTracker(cfg.Dial)
 	cfg.Dial = tracker.DialContext
 	hc, err := rest.HTTPClientFor(cfg)
 	if err != nil {
 		return nil, nil, err
 	}
+	if hc == http.DefaultClient {
+		cloned := *hc
+		hc = &cloned
+	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirectNotAllowed }
 	// external: client-go skips its TLS transport cache when Proxy is set, and http2.CloseIdleConnections skips conns with draining canceled streams.
 	cleanup := func() {
 		utilnet.CloseIdleConnectionsFor(hc.Transport)
@@ -551,7 +574,6 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 		return res
 	}
 	defer cleanup()
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirectNotAllowed }
 	cs, err := kubernetes.NewForConfigAndClient(cfg, hc)
 	if err != nil {
 		res.Error = "invalid kubernetes client configuration"

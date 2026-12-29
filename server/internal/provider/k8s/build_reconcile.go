@@ -24,6 +24,9 @@ type BuildReconciler struct {
 	Now    func() time.Time
 }
 
+// external: ImageBuildsInstalled runs against both trusted in-cluster configs (ctrl.GetConfig(), targeting ClusterIP/loopback like ctrl.NewManager)
+// and untrusted BYOC configs parsed via ParseWithOptions; ephemeralHTTPClient preserves caller Dial/Proxy/noRedirectRoundTripper
+// while enforcing CheckRedirect against 3xx redirects and closing uncached connections on return.
 func ImageBuildsInstalled(cfg *rest.Config) (bool, error) {
 	hc, cleanup, err := ephemeralHTTPClient(cfg)
 	if err != nil {

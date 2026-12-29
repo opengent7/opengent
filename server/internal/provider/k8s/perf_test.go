@@ -696,26 +696,107 @@ func BenchmarkK8sMissingBuildAccess(b *testing.B) {
 	}
 }
 
-func waitGoroutineDelta(before, maxDelta int, timeout time.Duration) int {
+func countHTTPTransportGoroutines() int {
+	buf := make([]byte, 64<<10)
+	for {
+		n := goruntime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, len(buf)*2)
+	}
+	count := 0
+	for block := range strings.SplitSeq(string(buf), "\n\n") {
+		if strings.Contains(block, "net/http/internal/http2.(*ClientConn).readLoop") ||
+			strings.Contains(block, "net/http.(*http2ClientConn).readLoop") ||
+			strings.Contains(block, "golang.org/x/net/http2.(*ClientConn).readLoop") ||
+			strings.Contains(block, "net/http.(*persistConn).readLoop") ||
+			strings.Contains(block, "net/http.(*persistConn).writeLoop") {
+			count++
+		}
+	}
+	return count
+}
+
+func waitHTTPTransportGoroutineDelta(before int, timeout time.Duration) int {
 	deadline := time.Now().Add(timeout)
 	for {
 		goruntime.GC()
 		goruntime.Gosched()
-		delta := goruntime.NumGoroutine() - before
-		if delta <= maxDelta || time.Now().After(deadline) {
+		delta := countHTTPTransportGoroutines() - before
+		if delta <= 0 || time.Now().After(deadline) {
 			return delta
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
 }
 
+func TestCountHTTPTransportGoroutinesSelfCheck(t *testing.T) {
+	t.Run("detects live HTTP/2 ClientConn readLoop and drops to zero on CloseIdleConnections", func(t *testing.T) {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		defer srv.Close()
+
+		tr := srv.Client().Transport.(*http.Transport).Clone()
+		cl := &http.Client{Transport: tr}
+		before := countHTTPTransportGoroutines()
+		resp, err := cl.Get(srv.URL)
+		if err != nil {
+			tr.CloseIdleConnections()
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.ProtoMajor != 2 {
+			tr.CloseIdleConnections()
+			t.Fatalf("expected HTTP/2, got %s", resp.Proto)
+		}
+		if live := countHTTPTransportGoroutines() - before; live < 1 {
+			tr.CloseIdleConnections()
+			t.Fatalf("scoped stack counter did not detect live HTTP/2 ClientConn loop: delta=%d", live)
+		}
+		tr.CloseIdleConnections()
+		if delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second); delta > 0 {
+			t.Fatalf("HTTP/2 ClientConn loop did not exit after CloseIdleConnections: delta=%d", delta)
+		}
+	})
+
+	t.Run("detects live HTTP/1.1 persistConn loops and drops to zero on CloseIdleConnections", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		tr := &http.Transport{}
+		cl := &http.Client{Transport: tr}
+		before := countHTTPTransportGoroutines()
+		resp, err := cl.Get(srv.URL)
+		if err != nil {
+			tr.CloseIdleConnections()
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if live := countHTTPTransportGoroutines() - before; live < 2 {
+			tr.CloseIdleConnections()
+			t.Fatalf("scoped stack counter did not detect live HTTP/1.1 persistConn read/write loops: delta=%d", live)
+		}
+		tr.CloseIdleConnections()
+		if delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second); delta > 0 {
+			t.Fatalf("HTTP/1.1 persistConn loops did not exit after CloseIdleConnections: delta=%d", delta)
+		}
+	})
+}
+
 func TestK8sCheckGoroutineLeak25Calls(t *testing.T) {
 	cfg, protoH2 := newHTTP2CheckBenchServer(t, 0, nil)
 	ctx := context.Background()
 	now := time.Now()
-	goruntime.GC()
-	time.Sleep(30 * time.Millisecond)
-	before := goruntime.NumGoroutine()
+	before := countHTTPTransportGoroutines()
 	for range 25 {
 		res := Check(ctx, cfg, now)
 		if !res.OK() {
@@ -725,19 +806,17 @@ func TestK8sCheckGoroutineLeak25Calls(t *testing.T) {
 	if protoH2.Load() == 0 {
 		t.Fatal("expected HTTP/2 transport negotiation")
 	}
-	delta := waitGoroutineDelta(before, 4, 2*time.Second)
-	t.Logf("25 Check() calls goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
-	if delta > 4 {
-		t.Fatalf("25 Check() calls leaked %d goroutines (before=%d after=%d)", delta, before, before+delta)
+	delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second)
+	t.Logf("25 Check() calls HTTP transport goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
+	if delta > 0 {
+		t.Fatalf("25 Check() calls leaked %d HTTP transport goroutines (before=%d after=%d)", delta, before, before+delta)
 	}
 }
 
 func TestK8sBuildsReadyGoroutineLeak25Calls(t *testing.T) {
 	cfg, protoH2 := newHTTP2CheckBenchServer(t, 0, nil)
 	ctx := context.Background()
-	goruntime.GC()
-	time.Sleep(30 * time.Millisecond)
-	before := goruntime.NumGoroutine()
+	before := countHTTPTransportGoroutines()
 	for range 25 {
 		reason, err := BuildsReady(ctx, cfg)
 		if err != nil || reason != "" {
@@ -747,18 +826,16 @@ func TestK8sBuildsReadyGoroutineLeak25Calls(t *testing.T) {
 	if protoH2.Load() == 0 {
 		t.Fatal("expected HTTP/2 transport negotiation")
 	}
-	delta := waitGoroutineDelta(before, 4, 2*time.Second)
-	t.Logf("25 BuildsReady() calls goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
-	if delta > 4 {
-		t.Fatalf("25 BuildsReady() calls leaked %d goroutines (before=%d after=%d)", delta, before, before+delta)
+	delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second)
+	t.Logf("25 BuildsReady() calls HTTP transport goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
+	if delta > 0 {
+		t.Fatalf("25 BuildsReady() calls leaked %d HTTP transport goroutines (before=%d after=%d)", delta, before, before+delta)
 	}
 }
 
 func TestK8sImageBuildsInstalledGoroutineLeak25Calls(t *testing.T) {
 	cfg, protoH2 := newHTTP2CheckBenchServer(t, 0, nil)
-	goruntime.GC()
-	time.Sleep(30 * time.Millisecond)
-	before := goruntime.NumGoroutine()
+	before := countHTTPTransportGoroutines()
 	for range 25 {
 		ok, err := ImageBuildsInstalled(cfg)
 		if err != nil || !ok {
@@ -768,10 +845,10 @@ func TestK8sImageBuildsInstalledGoroutineLeak25Calls(t *testing.T) {
 	if protoH2.Load() == 0 {
 		t.Fatal("expected HTTP/2 transport negotiation")
 	}
-	delta := waitGoroutineDelta(before, 4, 2*time.Second)
-	t.Logf("25 ImageBuildsInstalled() calls goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
-	if delta > 4 {
-		t.Fatalf("25 ImageBuildsInstalled() calls leaked %d goroutines (before=%d after=%d)", delta, before, before+delta)
+	delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second)
+	t.Logf("25 ImageBuildsInstalled() calls HTTP transport goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
+	if delta > 0 {
+		t.Fatalf("25 ImageBuildsInstalled() calls leaked %d HTTP transport goroutines (before=%d after=%d)", delta, before, before+delta)
 	}
 }
 
@@ -826,9 +903,7 @@ func TestK8sCheckCanceledMidFlightNoLeak(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	goruntime.GC()
-	time.Sleep(30 * time.Millisecond)
-	before := goruntime.NumGoroutine()
+	before := countHTTPTransportGoroutines()
 
 	for range 10 {
 		ssarHits.Store(0)
@@ -866,9 +941,9 @@ func TestK8sCheckCanceledMidFlightNoLeak(t *testing.T) {
 		}
 	}
 
-	delta := waitGoroutineDelta(before, 4, 2*time.Second)
-	t.Logf("10 canceled mid-flight Check() calls goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
-	if delta > 4 {
-		t.Fatalf("10 canceled mid-flight Check() calls leaked %d goroutines (before=%d after=%d)", delta, before, before+delta)
+	delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second)
+	t.Logf("10 canceled mid-flight Check() calls HTTP transport goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
+	if delta > 0 {
+		t.Fatalf("10 canceled mid-flight Check() calls leaked %d HTTP transport goroutines (before=%d after=%d)", delta, before, before+delta)
 	}
 }

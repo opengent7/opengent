@@ -942,7 +942,7 @@ func TestCheckParallelDeterministicOrdering(t *testing.T) {
 			if ra.Group == "" && resName == "pods" && ra.Verb == "create" && ra.Namespace == "" {
 				review.Status.Allowed = false
 			} else if idx, ok := permIndex[Permission{Group: ra.Group, Resource: resName, Verb: ra.Verb, Namespace: ra.Namespace}]; ok {
-				if delay := time.Duration((len(perms)-idx)/10) * time.Millisecond; delay > 0 {
+				if delay := time.Duration((len(perms)-idx)/18) * time.Millisecond; delay > 0 {
 					time.Sleep(delay)
 				}
 				review.Status.Allowed = !deniedSet[idx]
@@ -957,7 +957,7 @@ func TestCheckParallelDeterministicOrdering(t *testing.T) {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}
-			time.Sleep(20 * time.Millisecond)
+			time.Sleep(4 * time.Millisecond)
 			review.Status.Allowed = review.Spec.ResourceAttributes.Verb != "patch"
 			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
 			_ = json.NewEncoder(w).Encode(review)
@@ -980,7 +980,7 @@ func TestCheckParallelDeterministicOrdering(t *testing.T) {
 	}
 
 	wantRPCs := int64(1 + len(perms) + len(tunnelRegistrySecretRule.verbs) + 1 + 2)
-	for run := range 3 {
+	for run := range 30 {
 		rpcs.Store(0)
 		res := Check(context.Background(), parsed.Config, time.Now())
 		if !res.Reachable || res.Error != "" {
@@ -1055,20 +1055,22 @@ func TestCheckSingleSSARErrorAbortsSiblingsAndPreservesRealError(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	start := time.Now()
-	res := Check(context.Background(), parsed.Config, time.Now())
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("Check took too long to abort siblings after SSAR error: %v", elapsed)
-	}
-	if !res.Reachable || res.OK() {
-		t.Fatalf("expected reachable error result, got %+v", res)
-	}
 	wantErr := "permission check failed (" + targetPerm.String() + "): API server returned HTTP 500"
-	if res.Error != wantErr {
-		t.Fatalf("res.Error = %q, want %q", res.Error, wantErr)
-	}
-	if len(res.Missing) != 0 || len(res.Warnings) != 0 || len(res.StorageClasses) != 0 || len(res.RuntimeClasses) != 0 {
-		t.Fatalf("errored Check must not populate partial missing/warnings/classes: %+v", res)
+	for run := range 30 {
+		start := time.Now()
+		res := Check(context.Background(), parsed.Config, time.Now())
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("run %d Check took too long to abort siblings after SSAR error: %v", run, elapsed)
+		}
+		if !res.Reachable || res.OK() {
+			t.Fatalf("run %d expected reachable error result, got %+v", run, res)
+		}
+		if res.Error != wantErr {
+			t.Fatalf("run %d res.Error = %q, want %q", run, res.Error, wantErr)
+		}
+		if len(res.Missing) != 0 || len(res.Warnings) != 0 || len(res.StorageClasses) != 0 || len(res.RuntimeClasses) != 0 {
+			t.Fatalf("run %d errored Check must not populate partial missing/warnings/classes: %+v", run, res)
+		}
 	}
 }
 
@@ -1270,6 +1272,69 @@ func TestCheckTransportCleanupAndWrapperUnwrap(t *testing.T) {
 		}
 		if _, err := tracker.DialContext(context.Background(), "tcp", "127.0.0.1:443"); !errors.Is(err, net.ErrClosed) {
 			t.Fatalf("post-close dial err = %v, want net.ErrClosed", err)
+		}
+	})
+
+	t.Run("ephemeralHTTPClient tracks and closes custom Dial when Proxy is nil", func(t *testing.T) {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"opengent.io/v1alpha1","resources":[{"name":"imagebuilds","namespaced":true,"kind":"ImageBuild","verbs":["get","list","watch"]}]}`)
+		}))
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		defer srv.Close()
+
+		var dialCalls atomic.Int32
+		baseDialer := &net.Dialer{Timeout: 5 * time.Second}
+		caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+		cfg := &rest.Config{
+			Host:            srv.URL,
+			BearerToken:     "tok",
+			TLSClientConfig: rest.TLSClientConfig{CAData: caPEM},
+			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dialCalls.Add(1)
+				return baseDialer.DialContext(ctx, network, addr)
+			},
+		}
+
+		before := countHTTPTransportGoroutines()
+		hc, cleanup, err := ephemeralHTTPClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := hc.Get(srv.URL + "/apis/opengent.io/v1alpha1")
+		if err != nil {
+			cleanup()
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.ProtoMajor != 2 {
+			cleanup()
+			t.Fatalf("expected HTTP/2, got %s", resp.Proto)
+		}
+		if dialCalls.Load() == 0 {
+			cleanup()
+			t.Fatal("expected custom cfg.Dial to be invoked")
+		}
+		if live := countHTTPTransportGoroutines() - before; live < 1 {
+			cleanup()
+			t.Fatalf("expected live HTTP/2 transport goroutine before cleanup, got delta=%d", live)
+		}
+		cleanup()
+		if delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second); delta > 0 {
+			t.Fatalf("ephemeralHTTPClient leaked %d HTTP transport goroutines for Proxy==nil && Dial!=nil", delta)
+		}
+
+		beforeCalls := countHTTPTransportGoroutines()
+		for range 10 {
+			ok, err := ImageBuildsInstalled(cfg)
+			if err != nil || !ok {
+				t.Fatalf("ImageBuildsInstalled(custom Dial, Proxy==nil) = (%v, %v)", ok, err)
+			}
+		}
+		if delta := waitHTTPTransportGoroutineDelta(beforeCalls, 2*time.Second); delta > 0 {
+			t.Fatalf("10 ImageBuildsInstalled(custom Dial, Proxy==nil) calls leaked %d HTTP transport goroutines", delta)
 		}
 	})
 }

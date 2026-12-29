@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -22,6 +23,7 @@ import (
 	authorizationv1client "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	"k8s.io/client-go/rest"
 
+	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 )
 
@@ -165,7 +167,7 @@ func TestMissingBuildAccessParallelSemantics(t *testing.T) {
 			out := r.DeepCopy()
 			switch {
 			case a.Resource == "imagebuilds" && a.Verb == "watch":
-				time.Sleep(25 * time.Millisecond)
+				time.Sleep(8 * time.Millisecond)
 				out.Status.Allowed = false
 			case a.Resource == "pods" && a.Verb == "create":
 				out.Status.Allowed = false
@@ -174,10 +176,10 @@ func TestMissingBuildAccessParallelSemantics(t *testing.T) {
 			}
 			return out, ctx.Err()
 		}}
-		for range 3 {
+		for run := range 30 {
 			reason, err := missingBuildAccess(context.Background(), cl, reconcilerBuildAccess)
 			if err != nil || reason != "no permission to watch imagebuilds in namespace opengent-builds" {
-				t.Fatalf("missingBuildAccess = (%q, %v), want watch imagebuilds", reason, err)
+				t.Fatalf("run %d missingBuildAccess = (%q, %v), want watch imagebuilds", run, reason, err)
 			}
 		}
 	})
@@ -196,13 +198,15 @@ func TestMissingBuildAccessParallelSemantics(t *testing.T) {
 				return nil, errors.New("sibling was not canceled")
 			}
 		}}
-		start := time.Now()
-		reason, err := missingBuildAccess(context.Background(), cl, reconcilerBuildAccess)
-		if elapsed := time.Since(start); elapsed > time.Second {
-			t.Fatalf("took too long to abort siblings: %v", elapsed)
-		}
-		if reason != "" || !errors.Is(err, boom) || !strings.Contains(err.Error(), "list pods") {
-			t.Fatalf("missingBuildAccess = (%q, %v), want list pods boom error", reason, err)
+		for run := range 30 {
+			start := time.Now()
+			reason, err := missingBuildAccess(context.Background(), cl, reconcilerBuildAccess)
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Fatalf("run %d took too long to abort siblings: %v", run, elapsed)
+			}
+			if reason != "" || !errors.Is(err, boom) || !strings.Contains(err.Error(), "list pods") {
+				t.Fatalf("run %d missingBuildAccess = (%q, %v), want list pods boom error", run, reason, err)
+			}
 		}
 	})
 
@@ -369,6 +373,164 @@ func TestBuildsReadyRespectsContextCancelDuringDiscovery(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("BuildsReady ignored context cancellation during discovery")
 	}
+}
+
+func TestBuildsReadyAndImageBuildsInstalledHardenedConfig(t *testing.T) {
+	t.Run("preserves noProxy and closes connections on ParseWithOptions config", func(t *testing.T) {
+		f := &fakeAPIServer{}
+		f.crd.Store(true)
+		f.allowed.Store(true)
+		srv := httptest.NewUnstartedServer(f)
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		defer srv.Close()
+
+		t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+		t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+
+		caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+		parsed, err := ParseWithOptions(Credential{
+			Kind:      CredentialToken,
+			APIServer: srv.URL,
+			Token:     "hardened-token-1234",
+			CAPEM:     caPEM,
+		}, ParseOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed.Config.ContentType = "application/json"
+		parsed.Config.AcceptContentTypes = "application/json"
+
+		before := countHTTPTransportGoroutines()
+		if ok, err := ImageBuildsInstalled(parsed.Config); err != nil || !ok {
+			t.Fatalf("ImageBuildsInstalled(hardened) = (%v, %v)", ok, err)
+		}
+		if reason, err := BuildsReady(context.Background(), parsed.Config); err != nil || reason != "" {
+			t.Fatalf("BuildsReady(hardened) = (%q, %v)", reason, err)
+		}
+		if delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second); delta > 0 {
+			t.Fatalf("hardened BuildsReady/ImageBuildsInstalled leaked %d HTTP transport goroutines", delta)
+		}
+	})
+
+	t.Run("preserves GuardedDialer private-IP block from ParseWithOptions", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+		caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+		parsed, err := ParseWithOptions(Credential{
+			Kind:      CredentialToken,
+			APIServer: "https://10.255.255.1:6443",
+			Token:     "private-token-1234",
+			CAPEM:     caPEM,
+		}, ParseOptions{BlockLoopback: true, BlockPrivate: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := ImageBuildsInstalled(parsed.Config); ok || !errors.Is(err, egress.ErrForbiddenDestination) {
+			t.Fatalf("ImageBuildsInstalled(BlockPrivate) = (%v, %v), want ErrForbiddenDestination", ok, err)
+		}
+		if reason, err := BuildsReady(context.Background(), parsed.Config); reason != "" || !errors.Is(err, egress.ErrForbiddenDestination) {
+			t.Fatalf("BuildsReady(BlockPrivate) = (%q, %v), want ErrForbiddenDestination", reason, err)
+		}
+	})
+
+	t.Run("preserves noRedirectRoundTripper and CheckRedirect on ParseWithOptions config", func(t *testing.T) {
+		const bearerToken = "hardened-secret-token-xyz"
+		var sinkHits atomic.Int32
+		var leakedAuth atomic.Value
+		sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			sinkHits.Add(1)
+			leakedAuth.Store(r.Header.Get("Authorization"))
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer sink.Close()
+
+		redirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, sink.URL+"/steal", http.StatusFound)
+		}))
+		defer redirector.Close()
+		caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: redirector.Certificate().Raw}))
+
+		parsed, err := ParseWithOptions(Credential{
+			Kind:      CredentialToken,
+			APIServer: redirector.URL,
+			Token:     bearerToken,
+			CAPEM:     caPEM,
+		}, ParseOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := ImageBuildsInstalled(parsed.Config); ok || !errors.Is(err, errRedirectNotAllowed) {
+			t.Fatalf("ImageBuildsInstalled(hardened redirect) = (%v, %v), want errRedirectNotAllowed", ok, err)
+		}
+		if reason, err := BuildsReady(context.Background(), parsed.Config); reason != "" || !errors.Is(err, errRedirectNotAllowed) {
+			t.Fatalf("BuildsReady(hardened redirect) = (%q, %v), want errRedirectNotAllowed", reason, err)
+		}
+		if sinkHits.Load() != 0 || leakedAuth.Load() != nil {
+			t.Fatalf("redirect target was hit (%d) or leaked auth (%v)", sinkHits.Load(), leakedAuth.Load())
+		}
+	})
+}
+
+func TestBuildsReadyAndImageBuildsInstalledRejectRawConfigRedirects(t *testing.T) {
+	const bearerToken = "raw-config-secret-token-xyz"
+	var sinkHits atomic.Int32
+	var leakedAuth atomic.Value
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sinkHits.Add(1)
+		leakedAuth.Store(r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer sink.Close()
+
+	t.Run("raw TLS rest.Config rejects redirect without leaking bearer token", func(t *testing.T) {
+		redirector := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, sink.URL+"/steal", http.StatusFound)
+		}))
+		defer redirector.Close()
+		caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: redirector.Certificate().Raw})
+		cfg := &rest.Config{
+			Host:            redirector.URL,
+			BearerToken:     bearerToken,
+			TLSClientConfig: rest.TLSClientConfig{CAData: caPEM},
+			ContentConfig:   rest.ContentConfig{ContentType: "application/json"},
+		}
+		if ok, err := ImageBuildsInstalled(cfg); ok || !errors.Is(err, errRedirectNotAllowed) {
+			t.Fatalf("ImageBuildsInstalled(raw TLS redirect) = (%v, %v), want errRedirectNotAllowed", ok, err)
+		}
+		if reason, err := BuildsReady(context.Background(), cfg); reason != "" || !errors.Is(err, errRedirectNotAllowed) {
+			t.Fatalf("BuildsReady(raw TLS redirect) = (%q, %v), want errRedirectNotAllowed", reason, err)
+		}
+		if sinkHits.Load() != 0 || leakedAuth.Load() != nil {
+			t.Fatalf("redirect target was hit (%d) or leaked auth (%v)", sinkHits.Load(), leakedAuth.Load())
+		}
+	})
+
+	t.Run("raw plain HTTP rest.Config rejects redirect without mutating http.DefaultClient", func(t *testing.T) {
+		redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, sink.URL+"/steal", http.StatusFound)
+		}))
+		defer redirector.Close()
+		cfg := &rest.Config{
+			Host:          redirector.URL,
+			ContentConfig: rest.ContentConfig{ContentType: "application/json"},
+		}
+		origCheckRedirect := http.DefaultClient.CheckRedirect
+		if ok, err := ImageBuildsInstalled(cfg); ok || !errors.Is(err, errRedirectNotAllowed) {
+			t.Fatalf("ImageBuildsInstalled(raw HTTP redirect) = (%v, %v), want errRedirectNotAllowed", ok, err)
+		}
+		if reason, err := BuildsReady(context.Background(), cfg); reason != "" || !errors.Is(err, errRedirectNotAllowed) {
+			t.Fatalf("BuildsReady(raw HTTP redirect) = (%q, %v), want errRedirectNotAllowed", reason, err)
+		}
+		if (origCheckRedirect == nil) != (http.DefaultClient.CheckRedirect == nil) {
+			t.Fatal("ephemeralHTTPClient mutated global http.DefaultClient.CheckRedirect")
+		}
+		if sinkHits.Load() != 0 {
+			t.Fatalf("redirect target was hit %d times", sinkHits.Load())
+		}
+	})
 }
 
 type countingHandler struct {
