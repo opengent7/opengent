@@ -105,19 +105,11 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	now := s.now()
 	var whoStack [32]string
 	var whos []string
-	if len(specs) <= len(whoStack) {
-		whos = whoStack[:len(specs)]
-	} else {
-		whos = make([]string, len(specs))
-	}
-	for i := range specs {
-		whos[i] = specs[i].Who()
-	}
-
 	var keyBuf [192]byte
 
 	s.rests.mu.RLock()
 	if len(s.rests.m) > 0 {
+		whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 		for i := range specs {
 			if cd, partial := activeCooldownLocked(s.rests.m, specs[i], whos[i], now, &keyBuf); cd != nil {
 				out[i].Cooldown = cd
@@ -129,6 +121,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 
 	s.lanes.mu.Lock()
 	if len(s.lanes.m) > 0 {
+		whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 		for i := range specs {
 			if ln := s.lanes.m[whos[i]]; ln != nil {
 				out[i].Inflight = max(ln.busy, 0)
@@ -141,6 +134,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	cutoff := now.Add(-rpmWindow)
 	s.rpms.mu.Lock()
 	if len(s.rpms.m) > 0 {
+		whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 		for i := range specs {
 			if ts := s.rpms.m[whos[i]]; len(ts) > 0 {
 				out[i].RecentRPM = countRPMWindow(ts, cutoff, now)
@@ -151,6 +145,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 
 	s.usage.mu.Lock()
 	if len(s.usage.m) > 0 {
+		whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 		for i := range specs {
 			if u, ok := s.usage.m[whos[i]]; ok {
 				if d := u.decayed(now); d > 0 {
@@ -163,6 +158,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 
 	s.speeds.mu.Lock()
 	if len(s.speeds.m) > 0 {
+		whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 		for i := range specs {
 			mk := appendModelKey(keyBuf[:0], whos[i], specs[i].BackendModel)
 			sm, exists := s.speeds.m[string(mk)]
@@ -181,6 +177,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 
 	s.sunk.mu.RLock()
 	if len(s.sunk.m) > 0 {
+		whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 		for i := range specs {
 			if s.sunk.m[whos[i]].n > 0 {
 				out[i].Sunk = true
@@ -191,6 +188,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 
 	s.slowRuns.mu.Lock()
 	if len(s.slowRuns.m) > 0 {
+		whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 		for i := range specs {
 			mk := appendModelKey(keyBuf[:0], whos[i], specs[i].BackendModel)
 			out[i].SlowStarts = s.slowRuns.m[string(mk)]
@@ -202,6 +200,7 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 		activeKey := s.drainKey(group)
 		matched := false
 		if activeKey != "" {
+			whos = ensureCandidateWhos(whos, whoStack[:0], specs)
 			for i := range specs {
 				if specs[i].Usable && specs[i].SnapshotIndex >= 0 {
 					dk := strconv.AppendInt(keyBuf[:0], int64(specs[i].SnapshotIndex), 10)
@@ -223,6 +222,21 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 
 	return out
+}
+
+func ensureCandidateWhos(whos, stack []string, specs []CandidateHealthSpec) []string {
+	if whos != nil {
+		return whos
+	}
+	if len(specs) <= cap(stack) {
+		whos = stack[:len(specs)]
+	} else {
+		whos = make([]string, len(specs))
+	}
+	for i := range specs {
+		whos[i] = specs[i].Who()
+	}
+	return whos
 }
 
 func appendModelKey(dst []byte, who, model string) []byte {

@@ -499,3 +499,41 @@ func TestSnapshotCandidatesLargePoolLongKeysAndRPMBoundaries(t *testing.T) {
 		t.Fatalf("long-key candidate health mismatch: %+v", last)
 	}
 }
+
+func TestSnapshotCandidatesFreshStateZeroWhoAllocs(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)}
+	s := NewRegistry(Options{Clock: clk}).Tenant("tnt_fresh_zero_who")
+
+	specs := make([]CandidateHealthSpec, 32)
+	for i := range specs {
+		specs[i] = CandidateHealthSpec{
+			SnapshotIndex: i,
+			Priority:      int32(i + 1),
+			Usable:        true,
+			ProviderID:    fmt.Sprintf("mgw_%02d", i/4),
+			AccountID:     fmt.Sprintf("acc_%03d", i),
+			BackendModel:  "claude-sonnet-4-5",
+			Protocol:      wire.Anthropic,
+		}
+	}
+
+	orderAllocs := testing.AllocsPerRun(50, func() {
+		snaps := s.SnapshotCandidates("grp_fresh", StrategyOrder, specs)
+		if len(snaps) != len(specs) {
+			t.Fatalf("len=%d want %d", len(snaps), len(specs))
+		}
+	})
+	if orderAllocs != 1 {
+		t.Fatalf("fresh State StrategyOrder allocated %.1f allocs/run, want 1 (output slice only)", orderAllocs)
+	}
+
+	drainAllocs := testing.AllocsPerRun(50, func() {
+		snaps := s.SnapshotCandidates("grp_fresh", StrategyDrain, specs)
+		if len(snaps) != len(specs) || !snaps[0].DrainActive {
+			t.Fatalf("unexpected fresh drain snapshot: len=%d drain0=%v", len(snaps), snaps[0].DrainActive)
+		}
+	})
+	if drainAllocs != 1 {
+		t.Fatalf("fresh State StrategyDrain (empty drains) allocated %.1f allocs/run, want 1 (output slice only)", drainAllocs)
+	}
+}

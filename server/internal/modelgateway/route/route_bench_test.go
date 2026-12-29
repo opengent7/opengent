@@ -207,6 +207,31 @@ func TestOrderWithPolicyFastPathBoundaryAndConcurrency(t *testing.T) {
 
 func BenchmarkSnapshotCandidates(b *testing.B) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+	b.Run("FreshState_Order32", func(b *testing.B) {
+		st := newState(Options{Clock: fixedClock(now)}.withDefaults())
+		specs := make([]CandidateHealthSpec, 32)
+		for i := range specs {
+			specs[i] = CandidateHealthSpec{
+				SnapshotIndex: i,
+				Priority:      int32(i / 8),
+				Usable:        true,
+				ProviderID:    fmt.Sprintf("prv_%03d", i/4),
+				AccountID:     fmt.Sprintf("acc_%04d", i),
+				BackendModel:  "claude-sonnet-4-5",
+				Protocol:      wire.Anthropic,
+			}
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			snaps := st.SnapshotCandidates("grp_1", StrategyOrder, specs)
+			if len(snaps) != len(specs) {
+				b.Fatalf("len=%d", len(snaps))
+			}
+		}
+	})
+
 	cases := []struct {
 		name     string
 		accounts int

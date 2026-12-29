@@ -131,6 +131,58 @@ func BenchmarkApplyReasoningEffort(b *testing.B) {
 	}
 }
 
+func BenchmarkApplyReasoningEffortGeminiDupScaling(b *testing.B) {
+	for _, n := range []int{50, 500, 2000} {
+		var tcBuf bytes.Buffer
+		tcBuf.WriteString(`{"generationConfig":{"temperature":0.2`)
+		for i := range n {
+			if i%2 == 0 {
+				tcBuf.WriteString(`,"thinkingConfig":{"thinkingBudget":1024}`)
+			} else {
+				tcBuf.WriteString(`,"thinking_config":{"thinkingLevel":"low"}`)
+			}
+		}
+		tcBuf.WriteString(`,"temperature":0.7},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`)
+		dupTC := tcBuf.Bytes()
+
+		b.Run(fmt.Sprintf("DupThinkingConfig/N=%d", n), func(b *testing.B) {
+			b.SetBytes(int64(len(dupTC)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out := ApplyReasoningEffort(wire.Gemini, dupTC, "high")
+				if len(out) == 0 {
+					b.Fatal("empty output")
+				}
+			}
+		})
+
+		var rootBuf bytes.Buffer
+		rootBuf.WriteString(`{"contents":[{"role":"user","parts":[{"text":"hello"}]}]`)
+		for i := range n {
+			if i%2 == 0 {
+				rootBuf.WriteString(`,"generation_config":{"temperature":0.2}`)
+			} else {
+				rootBuf.WriteString(`,"generationConfig":{"temperature":0.7}`)
+			}
+		}
+		rootBuf.WriteByte('}')
+		dupRoot := rootBuf.Bytes()
+
+		b.Run(fmt.Sprintf("DupRootGenerationConfig/N=%d", n), func(b *testing.B) {
+			b.SetBytes(int64(len(dupRoot)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out := ApplyReasoningEffort(wire.Gemini, dupRoot, "high")
+				if len(out) == 0 {
+					b.Fatal("empty output")
+				}
+			}
+		})
+	}
+}
+
 func buildContentRouteAgentPayload(proto wire.Protocol, targetBytes int, toolCount int) []byte {
 	var b bytes.Buffer
 	b.Grow(targetBytes + 8192)

@@ -529,9 +529,21 @@ func applyGeminiReasoningEffort(obj wire.TopLevelObject, effort string) []byte {
 			chosenIdx = idx
 		}
 	} else {
-		lastByKey := make(map[string]int, len(gcIndices))
+		lastByKey := make(map[string]int, min(len(gcIndices), 8))
 		for _, idx := range gcIndices {
-			k, ok := decodeFieldKey(obj.Src, obj.Fields[idx])
+			f := obj.Fields[idx]
+			if !f.HasEscape {
+				rawKey := obj.Src[f.KeyStart+1 : f.KeyEnd-1]
+				switch string(rawKey) {
+				case "generationConfig":
+					lastByKey["generationConfig"] = idx
+					continue
+				case "generation_config":
+					lastByKey["generation_config"] = idx
+					continue
+				}
+			}
+			k, ok := decodeFieldKey(obj.Src, f)
 			if !ok {
 				return applyGeminiReasoningEffortFallback(obj.Src, effort)
 			}
@@ -545,11 +557,18 @@ func applyGeminiReasoningEffort(obj wire.TopLevelObject, effort string) []byte {
 		}
 		if chosenIdx < 0 {
 			for _, idx := range gcIndices {
-				k, _ := decodeFieldKey(obj.Src, obj.Fields[idx])
-				if lastByKey[k] != idx {
+				f := obj.Fields[idx]
+				var last int
+				if !f.HasEscape {
+					last = lastByKey[string(obj.Src[f.KeyStart+1:f.KeyEnd-1])]
+				} else {
+					k, _ := decodeFieldKey(obj.Src, f)
+					last = lastByKey[k]
+				}
+				if last != idx {
 					continue
 				}
-				raw := obj.Fields[idx].ValRaw(obj.Src)
+				raw := f.ValRaw(obj.Src)
 				if len(raw) > 0 && raw[0] == '{' {
 					chosenIdx = idx
 				}
@@ -561,52 +580,11 @@ func applyGeminiReasoningEffort(obj wire.TopLevelObject, effort string) []byte {
 	if chosenIdx >= 0 {
 		var gcFieldsBuf [16]wire.TopLevelField
 		if gcObj, ok := scanTopObject(obj.Fields[chosenIdx].ValRaw(obj.Src), gcFieldsBuf[:]); ok {
-			firstTC := -1
-			tcCount := 0
-			for ti := range gcObj.Fields {
-				if isGeminiThinkingConfigKey(&gcObj.Fields[ti], gcObj.Src) {
-					if firstTC < 0 {
-						firstTC = ti
-					}
-					tcCount++
-				}
+			rewritten, ok := rewriteGeminiGenerationConfig(gcObj, thinkingRaw, defaultGCRaw)
+			if !ok {
+				return applyGeminiReasoningEffortFallback(obj.Src, effort)
 			}
-			switch tcCount {
-			case 0:
-				newGCRaw = gcObj.Splice(wire.SpliceOp{
-					Kind:     wire.SpliceSetExact,
-					Key:      "thinkingConfig",
-					RawValue: thinkingRaw,
-				})
-			case 1:
-				newGCRaw = gcObj.Splice(wire.SpliceOp{
-					Kind:     wire.SpliceReplaceIndex,
-					Index:    firstTC,
-					Key:      "thinkingConfig",
-					RawValue: thinkingRaw,
-				})
-			default:
-				gcOps := make([]wire.SpliceOp, 0, tcCount)
-				for ti := range gcObj.Fields {
-					if !isGeminiThinkingConfigKey(&gcObj.Fields[ti], gcObj.Src) {
-						continue
-					}
-					if ti == firstTC {
-						gcOps = append(gcOps, wire.SpliceOp{
-							Kind:     wire.SpliceReplaceIndex,
-							Index:    ti,
-							Key:      "thinkingConfig",
-							RawValue: thinkingRaw,
-						})
-					} else {
-						gcOps = append(gcOps, wire.SpliceOp{
-							Kind:  wire.SpliceDeleteIndex,
-							Index: ti,
-						})
-					}
-				}
-				newGCRaw = gcObj.Splice(gcOps...)
-			}
+			newGCRaw = rewritten
 		}
 	}
 
@@ -622,23 +600,159 @@ func applyGeminiReasoningEffort(obj wire.TopLevelObject, effort string) []byte {
 			RawValue: newGCRaw,
 		})
 	}
-	rootOps := make([]wire.SpliceOp, 0, len(gcIndices))
-	for _, idx := range gcIndices {
-		if idx == replaceIdx {
-			rootOps = append(rootOps, wire.SpliceOp{
-				Kind:     wire.SpliceReplaceIndex,
-				Index:    idx,
-				Key:      "generationConfig",
-				RawValue: newGCRaw,
-			})
-		} else {
-			rootOps = append(rootOps, wire.SpliceOp{
-				Kind:  wire.SpliceDeleteIndex,
-				Index: idx,
-			})
+	return emitRootWithSingleGenerationConfig(obj, gcIndices, replaceIdx, newGCRaw)
+}
+
+func rewriteGeminiGenerationConfig(gcObj wire.TopLevelObject, thinkingRaw, defaultGCRaw []byte) ([]byte, bool) {
+	firstTC := -1
+	tcCount := 0
+	siblingCount := 0
+	hasDupOrEscapeSibling := false
+	var siblingIdxs [16]int
+
+	for ti := range gcObj.Fields {
+		f := &gcObj.Fields[ti]
+		if isGeminiThinkingConfigKey(f, gcObj.Src) {
+			if firstTC < 0 {
+				firstTC = ti
+			}
+			tcCount++
+			continue
+		}
+		if !hasDupOrEscapeSibling {
+			if f.HasEscape || siblingCount >= len(siblingIdxs) {
+				hasDupOrEscapeSibling = true
+			} else {
+				curKey := gcObj.Src[f.KeyStart+1 : f.KeyEnd-1]
+				for si := range siblingCount {
+					prev := &gcObj.Fields[siblingIdxs[si]]
+					if bytes.Equal(gcObj.Src[prev.KeyStart+1:prev.KeyEnd-1], curKey) {
+						hasDupOrEscapeSibling = true
+						break
+					}
+				}
+				if !hasDupOrEscapeSibling {
+					siblingIdxs[siblingCount] = ti
+				}
+			}
+		}
+		siblingCount++
+	}
+
+	if siblingCount == 0 {
+		return defaultGCRaw, true
+	}
+	if !hasDupOrEscapeSibling && tcCount <= 1 {
+		if tcCount == 0 {
+			return gcObj.Splice(wire.SpliceOp{
+				Kind:     wire.SpliceSetExact,
+				Key:      "thinkingConfig",
+				RawValue: thinkingRaw,
+			}), true
+		}
+		return gcObj.Splice(wire.SpliceOp{
+			Kind:     wire.SpliceReplaceIndex,
+			Index:    firstTC,
+			Key:      "thinkingConfig",
+			RawValue: thinkingRaw,
+		}), true
+	}
+
+	keep := make([]bool, len(gcObj.Fields))
+	lastByKey := make(map[string]int, siblingCount)
+	for ti := range gcObj.Fields {
+		f := &gcObj.Fields[ti]
+		if isGeminiThinkingConfigKey(f, gcObj.Src) {
+			continue
+		}
+		k, ok := decodeFieldKey(gcObj.Src, *f)
+		if !ok {
+			return nil, false
+		}
+		if prev, exists := lastByKey[k]; exists {
+			keep[prev] = false
+		}
+		lastByKey[k] = ti
+		keep[ti] = true
+	}
+
+	outCap := 2 + len(`"thinkingConfig":`) + len(thinkingRaw)
+	for ti := range gcObj.Fields {
+		if keep[ti] {
+			f := &gcObj.Fields[ti]
+			outCap += (f.ValEnd - f.KeyStart) + 1
 		}
 	}
-	return obj.Splice(rootOps...)
+	out := make([]byte, 0, outCap)
+	out = append(out, '{')
+	wrote := false
+	for ti := range gcObj.Fields {
+		if !keep[ti] {
+			continue
+		}
+		f := &gcObj.Fields[ti]
+		if wrote {
+			out = append(out, ',')
+		}
+		if f.HasEscape {
+			k, ok := decodeFieldKey(gcObj.Src, *f)
+			if !ok {
+				return nil, false
+			}
+			out = wire.AppendJSONString(out, k)
+			out = append(out, ':')
+			out = append(out, gcObj.Src[f.ValStart:f.ValEnd]...)
+		} else {
+			out = append(out, gcObj.Src[f.KeyStart:f.ValEnd]...)
+		}
+		wrote = true
+	}
+	if wrote {
+		out = append(out, ',')
+	}
+	out = append(out, `"thinkingConfig":`...)
+	out = append(out, thinkingRaw...)
+	out = append(out, '}')
+	return out, true
+}
+
+func emitRootWithSingleGenerationConfig(obj wire.TopLevelObject, gcIndices []int, replaceIdx int, newGCRaw []byte) []byte {
+	outCap := 2 + len(`"generationConfig":`) + len(newGCRaw)
+	gi := 0
+	for idx := range obj.Fields {
+		if gi < len(gcIndices) && gcIndices[gi] == idx {
+			gi++
+			continue
+		}
+		f := &obj.Fields[idx]
+		outCap += (f.ValEnd - f.KeyStart) + 1
+	}
+	out := make([]byte, 0, outCap)
+	out = append(out, '{')
+	wrote := false
+	gi = 0
+	for idx := range obj.Fields {
+		if gi < len(gcIndices) && gcIndices[gi] == idx {
+			gi++
+			if idx == replaceIdx {
+				if wrote {
+					out = append(out, ',')
+				}
+				out = append(out, `"generationConfig":`...)
+				out = append(out, newGCRaw...)
+				wrote = true
+			}
+			continue
+		}
+		f := &obj.Fields[idx]
+		if wrote {
+			out = append(out, ',')
+		}
+		out = append(out, obj.Src[f.KeyStart:f.ValEnd]...)
+		wrote = true
+	}
+	out = append(out, '}')
+	return out
 }
 
 func applyGeminiReasoningEffortFallback(body []byte, effort string) []byte {
