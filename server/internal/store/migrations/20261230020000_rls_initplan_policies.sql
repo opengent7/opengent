@@ -6,7 +6,7 @@
 -- 包装为标量 InitPlan 后，每个 GUC 每条语句仅求值一次并恢复正常基数估算；策略逻辑与隔离语义完全不变。
 
 -- +goose StatementBegin
-DO $$
+DO $rls_initplan$
 DECLARE
     prev_search_path text := pg_catalog.current_setting('search_path');
     p record;
@@ -19,14 +19,25 @@ DECLARE
     i int;
     seg_start int;
     lit_start int;
+    lit_end int;
+    lit text;
     ch text;
     is_escape_str boolean;
-    seg text;
+    dq_tag text;
+    tag_len int;
+    body_pos int;
+    close_rel int;
+    tok_prefix text;
+    tok_count int;
+    placeholders text[];
+    tokens text[];
+    ph text;
+    skeleton text;
     masked text;
     work_expr text;
     next_expr text;
     rebuilt text;
-    slot_changed boolean;
+    k int;
     new_qual text;
     new_with_check text;
     qual_changed boolean;
@@ -54,18 +65,29 @@ BEGIN
                 CONTINUE;
             END IF;
 
+            tok_prefix := '__og_tok_';
+            WHILE position(tok_prefix IN src) > 0 LOOP
+                tok_prefix := tok_prefix || 'x_';
+            END LOOP;
+
             n := char_length(src);
             i := 1;
             seg_start := 1;
-            rebuilt := '';
-            slot_changed := false;
+            tok_count := 0;
+            placeholders := ARRAY[]::text[];
+            tokens := ARRAY[]::text[];
+            skeleton := '';
 
-            -- 词法拆分 SQL 代码段与单引号字符串字面量（支持 '' 与 E'\'' / \\ 转义），并完整跳过双引号标识符，
-            -- 保证正则重写仅作用于非字面量代码段，绝不篡改字面量内容。
+            -- 将字符串字面量（'...' / E'...' / $$...$$ / $tag$...$tag$）与双引号标识符（"..."，保留精确 "public" 以便识别模式限定）
+            -- 替换为无冲突占位符，仅对剩余 SQL 代码骨架执行正则重写，再按字节原样还原受保护词元。
             WHILE i <= n LOOP
                 ch := substr(src, i, 1);
 
                 IF ch = '"' THEN
+                    IF i > seg_start THEN
+                        skeleton := skeleton || substr(src, seg_start, i - seg_start);
+                    END IF;
+                    lit_start := i;
                     i := i + 1;
                     WHILE i <= n LOOP
                         IF substr(src, i, 1) = '"' THEN
@@ -78,6 +100,17 @@ BEGIN
                         END IF;
                         i := i + 1;
                     END LOOP;
+                    lit := substr(src, lit_start, i - lit_start);
+                    IF lit = '"public"' THEN
+                        skeleton := skeleton || lit;
+                    ELSE
+                        tok_count := tok_count + 1;
+                        ph := tok_prefix || 'q' || tok_count || '__';
+                        placeholders := array_append(placeholders, ph);
+                        tokens := array_append(tokens, lit);
+                        skeleton := skeleton || ph;
+                    END IF;
+                    seg_start := i;
                     CONTINUE;
                 END IF;
 
@@ -87,21 +120,8 @@ BEGIN
 
                 IF is_escape_str OR ch = '''' THEN
                     IF i > seg_start THEN
-                        seg := substr(src, seg_start, i - seg_start);
-                        masked := regexp_replace(seg, wrapped_re, '__initplan_ok__', 'gi');
-                        IF masked ~* bare_re OR seg ~* nested_re THEN
-                            work_expr := seg;
-                            LOOP
-                                next_expr := regexp_replace(work_expr, wrapped_re, ' public.\1() ', 'gi');
-                                EXIT WHEN next_expr = work_expr;
-                                work_expr := next_expr;
-                            END LOOP;
-                            seg := regexp_replace(work_expr, bare_re, '\1(SELECT public.\2())', 'gi');
-                            slot_changed := true;
-                        END IF;
-                        rebuilt := rebuilt || seg;
+                        skeleton := skeleton || substr(src, seg_start, i - seg_start);
                     END IF;
-
                     lit_start := i;
                     IF is_escape_str THEN
                         i := i + 2;
@@ -124,32 +144,59 @@ BEGIN
                         END IF;
                         i := i + 1;
                     END LOOP;
-
-                    rebuilt := rebuilt || substr(src, lit_start, i - lit_start);
+                    tok_count := tok_count + 1;
+                    ph := tok_prefix || 's' || tok_count || '__';
+                    placeholders := array_append(placeholders, ph);
+                    tokens := array_append(tokens, substr(src, lit_start, i - lit_start));
+                    skeleton := skeleton || ph;
                     seg_start := i;
                     CONTINUE;
+                END IF;
+
+                IF ch = '$' AND (i = 1 OR substr(src, i - 1, 1) !~ '[A-Za-z0-9_$]') THEN
+                    dq_tag := substring(substr(src, i) FROM '^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$');
+                    IF dq_tag IS NOT NULL THEN
+                        IF i > seg_start THEN
+                            skeleton := skeleton || substr(src, seg_start, i - seg_start);
+                        END IF;
+                        tag_len := char_length(dq_tag);
+                        body_pos := i + tag_len;
+                        close_rel := strpos(substr(src, body_pos), dq_tag);
+                        IF close_rel > 0 THEN
+                            lit_end := body_pos + close_rel - 1 + tag_len;
+                        ELSE
+                            lit_end := n + 1;
+                        END IF;
+                        tok_count := tok_count + 1;
+                        ph := tok_prefix || 's' || tok_count || '__';
+                        placeholders := array_append(placeholders, ph);
+                        tokens := array_append(tokens, substr(src, i, lit_end - i));
+                        skeleton := skeleton || ph;
+                        i := lit_end;
+                        seg_start := i;
+                        CONTINUE;
+                    END IF;
                 END IF;
 
                 i := i + 1;
             END LOOP;
 
             IF seg_start <= n THEN
-                seg := substr(src, seg_start, n - seg_start + 1);
-                masked := regexp_replace(seg, wrapped_re, '__initplan_ok__', 'gi');
-                IF masked ~* bare_re OR seg ~* nested_re THEN
-                    work_expr := seg;
-                    LOOP
-                        next_expr := regexp_replace(work_expr, wrapped_re, ' public.\1() ', 'gi');
-                        EXIT WHEN next_expr = work_expr;
-                        work_expr := next_expr;
-                    END LOOP;
-                    seg := regexp_replace(work_expr, bare_re, '\1(SELECT public.\2())', 'gi');
-                    slot_changed := true;
-                END IF;
-                rebuilt := rebuilt || seg;
+                skeleton := skeleton || substr(src, seg_start, n - seg_start + 1);
             END IF;
 
-            IF slot_changed THEN
+            masked := regexp_replace(skeleton, wrapped_re, '__initplan_ok__', 'gi');
+            IF masked ~* bare_re OR skeleton ~* nested_re THEN
+                work_expr := skeleton;
+                LOOP
+                    next_expr := regexp_replace(work_expr, wrapped_re, ' public.\1() ', 'gi');
+                    EXIT WHEN next_expr = work_expr;
+                    work_expr := next_expr;
+                END LOOP;
+                rebuilt := regexp_replace(work_expr, bare_re, '\1(SELECT public.\2())', 'gi');
+                FOR k IN 1..tok_count LOOP
+                    rebuilt := replace(rebuilt, placeholders[k], tokens[k]);
+                END LOOP;
                 IF slot = 1 THEN
                     new_qual := rebuilt;
                     qual_changed := true;
@@ -174,7 +221,7 @@ BEGIN
 
     PERFORM pg_catalog.set_config('search_path', prev_search_path, true);
 END
-$$;
+$rls_initplan$;
 -- +goose StatementEnd
 
 CREATE OR REPLACE FUNCTION public.app_pool_target_readable(target text) RETURNS boolean LANGUAGE sql STABLE
@@ -193,7 +240,7 @@ CREATE OR REPLACE FUNCTION public.app_pool_target_readable(target text) RETURNS 
     $$;
 
 -- +goose StatementBegin
-DO $$
+DO $rls_initplan$
 DECLARE
     prev_search_path text := pg_catalog.current_setting('search_path');
     p record;
@@ -204,13 +251,24 @@ DECLARE
     i int;
     seg_start int;
     lit_start int;
+    lit_end int;
+    lit text;
     ch text;
     is_escape_str boolean;
-    seg text;
+    dq_tag text;
+    tag_len int;
+    body_pos int;
+    close_rel int;
+    tok_prefix text;
+    tok_count int;
+    placeholders text[];
+    tokens text[];
+    ph text;
+    skeleton text;
     work_expr text;
     next_expr text;
     rebuilt text;
-    slot_changed boolean;
+    k int;
     new_qual text;
     new_with_check text;
     qual_changed boolean;
@@ -236,16 +294,27 @@ BEGIN
                 CONTINUE;
             END IF;
 
+            tok_prefix := '__og_tok_';
+            WHILE position(tok_prefix IN src) > 0 LOOP
+                tok_prefix := tok_prefix || 'x_';
+            END LOOP;
+
             n := char_length(src);
             i := 1;
             seg_start := 1;
-            rebuilt := '';
-            slot_changed := false;
+            tok_count := 0;
+            placeholders := ARRAY[]::text[];
+            tokens := ARRAY[]::text[];
+            skeleton := '';
 
             WHILE i <= n LOOP
                 ch := substr(src, i, 1);
 
                 IF ch = '"' THEN
+                    IF i > seg_start THEN
+                        skeleton := skeleton || substr(src, seg_start, i - seg_start);
+                    END IF;
+                    lit_start := i;
                     i := i + 1;
                     WHILE i <= n LOOP
                         IF substr(src, i, 1) = '"' THEN
@@ -258,6 +327,17 @@ BEGIN
                         END IF;
                         i := i + 1;
                     END LOOP;
+                    lit := substr(src, lit_start, i - lit_start);
+                    IF lit = '"public"' THEN
+                        skeleton := skeleton || lit;
+                    ELSE
+                        tok_count := tok_count + 1;
+                        ph := tok_prefix || 'q' || tok_count || '__';
+                        placeholders := array_append(placeholders, ph);
+                        tokens := array_append(tokens, lit);
+                        skeleton := skeleton || ph;
+                    END IF;
+                    seg_start := i;
                     CONTINUE;
                 END IF;
 
@@ -267,20 +347,8 @@ BEGIN
 
                 IF is_escape_str OR ch = '''' THEN
                     IF i > seg_start THEN
-                        seg := substr(src, seg_start, i - seg_start);
-                        IF seg ~* wrapped_re THEN
-                            work_expr := seg;
-                            LOOP
-                                next_expr := regexp_replace(work_expr, wrapped_re, ' public.\1() ', 'gi');
-                                EXIT WHEN next_expr = work_expr;
-                                work_expr := next_expr;
-                            END LOOP;
-                            seg := work_expr;
-                            slot_changed := true;
-                        END IF;
-                        rebuilt := rebuilt || seg;
+                        skeleton := skeleton || substr(src, seg_start, i - seg_start);
                     END IF;
-
                     lit_start := i;
                     IF is_escape_str THEN
                         i := i + 2;
@@ -303,31 +371,58 @@ BEGIN
                         END IF;
                         i := i + 1;
                     END LOOP;
-
-                    rebuilt := rebuilt || substr(src, lit_start, i - lit_start);
+                    tok_count := tok_count + 1;
+                    ph := tok_prefix || 's' || tok_count || '__';
+                    placeholders := array_append(placeholders, ph);
+                    tokens := array_append(tokens, substr(src, lit_start, i - lit_start));
+                    skeleton := skeleton || ph;
                     seg_start := i;
                     CONTINUE;
+                END IF;
+
+                IF ch = '$' AND (i = 1 OR substr(src, i - 1, 1) !~ '[A-Za-z0-9_$]') THEN
+                    dq_tag := substring(substr(src, i) FROM '^\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$');
+                    IF dq_tag IS NOT NULL THEN
+                        IF i > seg_start THEN
+                            skeleton := skeleton || substr(src, seg_start, i - seg_start);
+                        END IF;
+                        tag_len := char_length(dq_tag);
+                        body_pos := i + tag_len;
+                        close_rel := strpos(substr(src, body_pos), dq_tag);
+                        IF close_rel > 0 THEN
+                            lit_end := body_pos + close_rel - 1 + tag_len;
+                        ELSE
+                            lit_end := n + 1;
+                        END IF;
+                        tok_count := tok_count + 1;
+                        ph := tok_prefix || 's' || tok_count || '__';
+                        placeholders := array_append(placeholders, ph);
+                        tokens := array_append(tokens, substr(src, i, lit_end - i));
+                        skeleton := skeleton || ph;
+                        i := lit_end;
+                        seg_start := i;
+                        CONTINUE;
+                    END IF;
                 END IF;
 
                 i := i + 1;
             END LOOP;
 
             IF seg_start <= n THEN
-                seg := substr(src, seg_start, n - seg_start + 1);
-                IF seg ~* wrapped_re THEN
-                    work_expr := seg;
-                    LOOP
-                        next_expr := regexp_replace(work_expr, wrapped_re, ' public.\1() ', 'gi');
-                        EXIT WHEN next_expr = work_expr;
-                        work_expr := next_expr;
-                    END LOOP;
-                    seg := work_expr;
-                    slot_changed := true;
-                END IF;
-                rebuilt := rebuilt || seg;
+                skeleton := skeleton || substr(src, seg_start, n - seg_start + 1);
             END IF;
 
-            IF slot_changed THEN
+            IF skeleton ~* wrapped_re THEN
+                work_expr := skeleton;
+                LOOP
+                    next_expr := regexp_replace(work_expr, wrapped_re, ' public.\1() ', 'gi');
+                    EXIT WHEN next_expr = work_expr;
+                    work_expr := next_expr;
+                END LOOP;
+                rebuilt := work_expr;
+                FOR k IN 1..tok_count LOOP
+                    rebuilt := replace(rebuilt, placeholders[k], tokens[k]);
+                END LOOP;
                 IF slot = 1 THEN
                     new_qual := rebuilt;
                     qual_changed := true;
@@ -352,5 +447,5 @@ BEGIN
 
     PERFORM pg_catalog.set_config('search_path', prev_search_path, true);
 END
-$$;
+$rls_initplan$;
 -- +goose StatementEnd

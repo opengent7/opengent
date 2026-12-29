@@ -231,7 +231,10 @@ func TestRLSInitPlanMigrationEmptySearchPathAndStringLiterals(t *testing.T) {
 		CREATE TABLE public.rls_literal_guard_probe (
 			tenant_id text NOT NULL,
 			note text NOT NULL,
-			"user's_tag" text NOT NULL
+			"user's_tag" text NOT NULL,
+			"x (SELECT app_tenant_id()) y" text NOT NULL,
+			"app_tenant_id()" text NOT NULL,
+			"a""b app_tenant_id()" text NOT NULL
 		);
 		ALTER TABLE public.rls_literal_guard_probe ENABLE ROW LEVEL SECURITY;
 		ALTER TABLE public.rls_literal_guard_probe FORCE ROW LEVEL SECURITY;
@@ -243,15 +246,19 @@ func TestRLSInitPlanMigrationEmptySearchPathAndStringLiterals(t *testing.T) {
 				OR note = E'line1\n\'app_user_id()\' \\'
 				OR note = '租户 app_tenant_id()'
 				OR "user's_tag" = '(SELECT app_tenant_id())'
+				OR "x (SELECT app_tenant_id()) y" = '__og_tok_q1__'
+				OR "app_tenant_id()" = 'ok'
+				OR "a""b app_tenant_id()" = 'ok'
 				OR app_platform_scope()
 				OR tenant_id = app_tenant_id()
 			)
 			WITH CHECK (
 				note <> 'x app_tenant_id()'
+				AND "x (SELECT app_tenant_id()) y" <> ''
 				AND (app_platform_scope() OR tenant_id = app_tenant_id())
 			);
 		CREATE POLICY probe_literal_only ON public.rls_literal_guard_probe FOR SELECT
-			USING (note = 'x app_tenant_id()');
+			USING (note = 'x app_tenant_id()' OR "app_tenant_id()" = 'y' OR "x (SELECT app_tenant_id()) y" = 'z');
 	`); err != nil {
 		t.Fatalf("create probe table/policies: %v", err)
 	}
@@ -280,12 +287,22 @@ func TestRLSInitPlanMigrationEmptySearchPathAndStringLiterals(t *testing.T) {
 	}
 	assertSearchPathEmpty("after down")
 
-	var mixQualDown string
-	if err := tx.QueryRow(ctx, `SELECT qual FROM pg_catalog.pg_policies WHERE schemaname = 'public' AND tablename = 'rls_literal_guard_probe' AND policyname = 'probe_literal_mix'`).Scan(&mixQualDown); err != nil {
+	var mixQualDown, mixCheckDown string
+	if err := tx.QueryRow(ctx, `SELECT qual, with_check FROM pg_catalog.pg_policies WHERE schemaname = 'public' AND tablename = 'rls_literal_guard_probe' AND policyname = 'probe_literal_mix'`).Scan(&mixQualDown, &mixCheckDown); err != nil {
 		t.Fatalf("query probe_literal_mix after down: %v", err)
 	}
-	if !strings.Contains(mixQualDown, "'(SELECT app_tenant_id())'") {
-		t.Fatalf("down altered string literal '(SELECT app_tenant_id())': %s", mixQualDown)
+	for _, wantPreservedDown := range []string{
+		"'(SELECT app_tenant_id())'",
+		`"x (SELECT app_tenant_id()) y"`,
+		`"app_tenant_id()"`,
+		`"a""b app_tenant_id()"`,
+	} {
+		if !strings.Contains(mixQualDown, wantPreservedDown) {
+			t.Fatalf("down altered protected token %s in probe_literal_mix USING:\n%s", wantPreservedDown, mixQualDown)
+		}
+	}
+	if !strings.Contains(mixCheckDown, `"x (SELECT app_tenant_id()) y"`) {
+		t.Fatalf("down altered double-quoted ident in probe_literal_mix WITH CHECK:\n%s", mixCheckDown)
 	}
 
 	if _, err := tx.Exec(ctx, upSQL); err != nil {
@@ -301,23 +318,30 @@ func TestRLSInitPlanMigrationEmptySearchPathAndStringLiterals(t *testing.T) {
 		t.Fatalf("query probe_literal_only after up: %v", err)
 	}
 
-	for _, wantLit := range []string{
+	for _, wantProtected := range []string{
 		"'x app_tenant_id()'",
 		"'it''s app_platform_scope()'",
 		`'it''s app_user_id() \'' end'`,
 		"'line1\n''app_user_id()'' \\'",
 		"'租户 app_tenant_id()'",
 		"'(SELECT app_tenant_id())'",
+		`"x (SELECT app_tenant_id()) y"`,
+		"'__og_tok_q1__'",
+		`"app_tenant_id()"`,
+		`"a""b app_tenant_id()"`,
 	} {
-		if !strings.Contains(mixQualUp, wantLit) {
-			t.Errorf("up mutated or lost literal %s in probe_literal_mix USING:\n%s", wantLit, mixQualUp)
+		if !strings.Contains(mixQualUp, wantProtected) {
+			t.Errorf("up mutated or lost protected token %s in probe_literal_mix USING:\n%s", wantProtected, mixQualUp)
 		}
 	}
-	if !strings.Contains(mixCheckUp, "'x app_tenant_id()'") {
-		t.Errorf("up mutated literal in probe_literal_mix WITH CHECK:\n%s", mixCheckUp)
+	if !strings.Contains(mixCheckUp, "'x app_tenant_id()'") || !strings.Contains(mixCheckUp, `"x (SELECT app_tenant_id()) y"`) {
+		t.Errorf("up mutated protected token in probe_literal_mix WITH CHECK:\n%s", mixCheckUp)
 	}
-	if strings.Contains(litOnlyQualUp, "SELECT") || !strings.Contains(litOnlyQualUp, "'x app_tenant_id()'") {
-		t.Errorf("up should leave literal-only policy untouched, got: %s", litOnlyQualUp)
+	if !strings.Contains(litOnlyQualUp, `"x (SELECT app_tenant_id()) y"`) ||
+		!strings.Contains(litOnlyQualUp, `"app_tenant_id()"`) ||
+		!strings.Contains(litOnlyQualUp, "'x app_tenant_id()'") ||
+		strings.Contains(litOnlyQualUp, "public.app_") {
+		t.Errorf("up should leave literal-and-quoted-ident-only policy untouched, got: %s", litOnlyQualUp)
 	}
 	if hasUnwrappedScopeHelper(stripSQLCommentsAndStrings(mixQualUp)) {
 		t.Errorf("probe_literal_mix USING still has unwrapped code helper: %s", mixQualUp)
@@ -349,5 +373,17 @@ func TestRLSInitPlanMigrationEmptySearchPathAndStringLiterals(t *testing.T) {
 	}
 	if mixQualUp2 != mixQualUp {
 		t.Fatalf("second up changed policy expression:\nbefore: %s\nafter:  %s", mixQualUp, mixQualUp2)
+	}
+
+	if _, err := tx.Exec(ctx, downSQL); err != nil {
+		t.Fatalf("second down under empty search_path: %v", err)
+	}
+	assertSearchPathEmpty("after second down")
+	var mixQualDown2, mixCheckDown2 string
+	if err := tx.QueryRow(ctx, `SELECT qual, with_check FROM pg_catalog.pg_policies WHERE schemaname = 'public' AND tablename = 'rls_literal_guard_probe' AND policyname = 'probe_literal_mix'`).Scan(&mixQualDown2, &mixCheckDown2); err != nil {
+		t.Fatalf("query probe_literal_mix after second down: %v", err)
+	}
+	if mixQualDown2 != mixQualDown || mixCheckDown2 != mixCheckDown {
+		t.Fatalf("second down diverged from first down:\nqual1:  %s\nqual2:  %s\ncheck1: %s\ncheck2: %s", mixQualDown, mixQualDown2, mixCheckDown, mixCheckDown2)
 	}
 }

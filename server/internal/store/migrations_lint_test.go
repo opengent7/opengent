@@ -28,11 +28,46 @@ var (
 
 const rlsInitPlanEnforcedAfterVersion = "20261230020000"
 
+func redactQuotedIdentsExceptPublic(sql string) string {
+	if !strings.ContainsRune(sql, '"') {
+		return sql
+	}
+	var b strings.Builder
+	b.Grow(len(sql))
+	for i := 0; i < len(sql); {
+		if sql[i] != '"' {
+			b.WriteByte(sql[i])
+			i++
+			continue
+		}
+		start := i
+		i++
+		for i < len(sql) {
+			if sql[i] == '"' {
+				if i+1 < len(sql) && sql[i+1] == '"' {
+					i += 2
+					continue
+				}
+				i++
+				break
+			}
+			i++
+		}
+		if ident := sql[start:i]; ident == `"public"` {
+			b.WriteString(ident)
+		} else {
+			b.WriteString("__ident__")
+		}
+	}
+	return b.String()
+}
+
 func hasUnwrappedScopeHelper(sql string) bool {
-	if pgScopeHelperNestedRE.MatchString(sql) {
+	scrubbed := redactQuotedIdentsExceptPublic(sql)
+	if pgScopeHelperNestedRE.MatchString(scrubbed) {
 		return true
 	}
-	masked := pgScopeHelperWrappedRE.ReplaceAllString(sql, " __initplan_ok__ ")
+	masked := pgScopeHelperWrappedRE.ReplaceAllString(scrubbed, " __initplan_ok__ ")
 	return pgScopeHelperBareRE.MatchString(masked)
 }
 
@@ -392,6 +427,10 @@ func TestRLSInitPlanGuardBoundaryMatrix(t *testing.T) {
 		{
 			name: "identifier_containing_dollars_not_treated_as_dollar_quote",
 			sql:  "CREATE POLICY foo_scope ON foo USING (foo$bar$baz = 'x' AND (SELECT app_tenant_id()) = tenant_id);",
+		},
+		{
+			name: "double_quoted_ident_containing_helper_or_nested_initplan_ignored",
+			sql:  `CREATE POLICY foo_scope ON foo USING ("x (SELECT app_tenant_id()) y" = 'ok' AND "app_tenant_id()" = 'a' AND "(SELECT (SELECT app_platform_scope()))" = 'b' AND "a""b app_user_id()" = 'c' AND (SELECT app_tenant_id()) = tenant_id);`,
 		},
 	}
 	for _, tc := range goodPolicies {
