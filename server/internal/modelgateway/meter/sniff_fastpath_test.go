@@ -460,3 +460,108 @@ func TestSnifferEndedWaitsForCompleteValidTerminalJSON(t *testing.T) {
 		}
 	})
 }
+
+func TestSnifferAnthropicContentBlockStartBoundaryMatrix(t *testing.T) {
+	cases := []struct {
+		name        string
+		payload     string
+		wantContent bool
+	}{
+		{
+			name:        "tool_use_within_8_keys",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"id":"toolu_1","name":"bash","input":{},"type":"tool_use"}}`,
+			wantContent: true,
+		},
+		{
+			name:        "server_tool_use_within_8_keys",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"id":"srvtoolu_1","name":"web_search","type":"server_tool_use"}}`,
+			wantContent: true,
+		},
+		{
+			name:        "text_within_8_keys",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}`,
+			wantContent: false,
+		},
+		{
+			name:        "tool_use_after_8_keys_overflow",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"id":"toolu_over","type":"tool_use"}}`,
+			wantContent: true,
+		},
+		{
+			name:        "server_tool_use_after_8_keys_overflow",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"type":"server_tool_use"}}`,
+			wantContent: true,
+		},
+		{
+			name:        "text_after_8_keys_overflow",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9,"type":"text"}}`,
+			wantContent: false,
+		},
+		{
+			name:        "overflow_without_type_key",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"k1":1,"k2":2,"k3":3,"k4":4,"k5":5,"k6":6,"k7":7,"k8":8,"k9":9}}`,
+			wantContent: false,
+		},
+		{
+			name:        "duplicate_type_last_wins_text",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","type":"text"}}`,
+			wantContent: false,
+		},
+		{
+			name:        "duplicate_type_last_wins_tool_use",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"type":"text","type":"tool_use"}}`,
+			wantContent: true,
+		},
+		{
+			name:        "duplicate_type_tool_use_then_null",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","type":null}}`,
+			wantContent: true,
+		},
+		{
+			name:        "case_folded_type_tool_use",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"TYPE":"tool_use"}}`,
+			wantContent: true,
+		},
+		{
+			name:        "exact_type_beats_case_folded_alias",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"TYPE":"tool_use","type":"text"}}`,
+			wantContent: false,
+		},
+		{
+			name:        "escaped_key_and_value",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"\u0074ype":"tool\u005fuse"}}`,
+			wantContent: true,
+		},
+		{
+			name:        "non_string_type_rejected",
+			payload:     `{"type":"content_block_start","index":0,"content_block":{"type":123}}`,
+			wantContent: false,
+		},
+		{
+			name:        "null_content_block",
+			payload:     `{"type":"content_block_start","index":0,"content_block":null}`,
+			wantContent: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(tc.payload)
+			wantUsage, wantWhole, wantFailed, wantContent := sniffSlowReference(wire.Anthropic, true, [][]byte{raw})
+			if wantContent != tc.wantContent {
+				t.Fatalf("slow reference HasContent() = %v, want %v", wantContent, tc.wantContent)
+			}
+
+			s := NewSniffer(wire.Anthropic, "text/event-stream")
+			_, _ = s.Write([]byte("event: content_block_start\ndata: "))
+			_, _ = s.Write(raw)
+			_, _ = s.Write([]byte("\n\n"))
+			gotUsage := s.Usage()
+			if gotUsage != wantUsage || s.Whole() != wantWhole || s.Failed() != wantFailed || s.HasContent() != wantContent {
+				t.Fatalf("parity mismatch:\n got:  usage=%+v whole=%v failed=%v content=%v\n want: usage=%+v whole=%v failed=%v content=%v",
+					gotUsage, s.Whole(), s.Failed(), s.HasContent(),
+					wantUsage, wantWhole, wantFailed, wantContent)
+			}
+		})
+	}
+}

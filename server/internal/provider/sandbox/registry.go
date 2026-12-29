@@ -28,9 +28,11 @@ func (r Registration) capabilitiesForTrusted(t Target) provider.Capabilities {
 	if desc.Driver == "" {
 		return caps
 	}
+	wantUserIsolation := desc.RuntimeTrack != domain.RuntimeTrack2B
 	if _, declared := r.Driver.(DescriptorProvider); declared &&
 		(!slices.Contains(desc.Hostings, caps.Hosting) || !slices.Contains(desc.DefaultEgressModes, caps.Egress) ||
-			caps.Persistence != desc.Persistence || caps.Hibernate != desc.Hibernate || !caps.UserIsolation) {
+			caps.Persistence != desc.Persistence || caps.Hibernate != desc.Hibernate ||
+			desc.UserIsolation != wantUserIsolation || caps.UserIsolation != wantUserIsolation) {
 		return provider.Capabilities{}
 	}
 	caps.Ephemeral = caps.Ephemeral && desc.SupportsEphemeral
