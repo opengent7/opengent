@@ -156,4 +156,131 @@ describe("autoPublishRouteGroupsForProvider", () => {
     });
     expect(update).not.toHaveBeenCalled();
   });
+
+  it("paginates existing route groups with page_size 200, forwards AbortSignal, and bounds writes to concurrency 6", async () => {
+    const ac = new AbortController();
+    const listSpy = vi
+      .spyOn(api.modelRouteGroups, "list")
+      .mockResolvedValue({ items: [EXISTING_GROUP] });
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const createSpy = vi
+      .spyOn(api.modelRouteGroups, "create")
+      .mockImplementation(async ({ body }) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 8));
+        inFlight -= 1;
+        return {
+          ...EXISTING_GROUP,
+          id: `mrg_${body.model_slug}`,
+          model_slug: body.model_slug,
+        };
+      });
+    const updateSpy = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue({
+      ...EXISTING_GROUP,
+      draft_version: 3,
+    });
+
+    const targets = [
+      { backendModel: "deepseek-chat", modelSlug: "deepseek-chat", protocol: "chat" as const },
+      ...Array.from({ length: 14 }, (_, i) => ({
+        backendModel: `model-${i}`,
+        modelSlug: `model-${i}`,
+        protocol: "chat" as const,
+      })),
+    ];
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, targets, ac.signal);
+
+    expect(listSpy).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      query: { page_size: 200, page_token: undefined },
+      signal: ac.signal,
+    });
+    expect(updateSpy).toHaveBeenCalledWith(expect.objectContaining({ signal: ac.signal }));
+    expect(createSpy).toHaveBeenCalledWith(expect.objectContaining({ signal: ac.signal }));
+    expect(maxInFlight).toBe(6);
+    expect(summary).toEqual({
+      created: 14,
+      updated: 1,
+      skipped: 0,
+      skippedDraftsOrScope: 0,
+      failed: [],
+    });
+  });
+
+  it("serializes duplicate slugs cleanly while preserving deterministic failure order across concurrent slugs", async () => {
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+
+    const createdGroup: RouteGroup = {
+      ...EXISTING_GROUP,
+      id: "mrg_shared",
+      model_slug: "shared-slug",
+      draft_version: 1,
+      members: [
+        {
+          id: "mrm_1",
+          provider_id: PROVIDER.id,
+          backend_model: "shared-a",
+          backend_route_ref: "",
+          protocol: "chat",
+          priority: 0,
+          weight: 1,
+          enabled: true,
+        },
+      ],
+    };
+
+    const createSpy = vi
+      .spyOn(api.modelRouteGroups, "create")
+      .mockImplementation(async ({ body }) => {
+        if (body.model_slug === "fail-early") {
+          await new Promise((r) => setTimeout(r, 15));
+          throw new Error("boom-early");
+        }
+        if (body.model_slug === "fail-late") {
+          await new Promise((r) => setTimeout(r, 2));
+          throw new Error("boom-late");
+        }
+        return createdGroup;
+      });
+    const updateSpy = vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue({
+      ...createdGroup,
+      draft_version: 2,
+    });
+
+    const summary = await autoPublishRouteGroupsForProvider("acme", PROVIDER, [
+      { backendModel: "fail-early", modelSlug: "fail-early", protocol: "chat" },
+      { backendModel: "shared-a", modelSlug: "shared-slug", protocol: "chat" },
+      { backendModel: "shared-b", modelSlug: "shared-slug", protocol: "responses" },
+      { backendModel: "fail-late", modelSlug: "fail-late", protocol: "chat" },
+    ]);
+
+    expect(createSpy).toHaveBeenCalledTimes(3);
+    expect(updateSpy).toHaveBeenCalledTimes(1);
+    expect(summary.created).toBe(1);
+    expect(summary.updated).toBe(1);
+    expect(summary.failed.map((f) => f.model)).toEqual(["fail-early", "fail-late"]);
+  });
+
+  it("propagates AbortError when signal aborts instead of swallowing it into summary.failed", async () => {
+    const ac = new AbortController();
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelRouteGroups, "create").mockImplementation(async ({ signal }) => {
+      ac.abort();
+      signal?.throwIfAborted();
+      return EXISTING_GROUP;
+    });
+
+    await expect(
+      autoPublishRouteGroupsForProvider(
+        "acme",
+        PROVIDER,
+        [{ backendModel: "m1", modelSlug: "m1", protocol: "chat" }],
+        ac.signal,
+      ),
+    ).rejects.toMatchObject({ name: "AbortError" });
+  });
 });

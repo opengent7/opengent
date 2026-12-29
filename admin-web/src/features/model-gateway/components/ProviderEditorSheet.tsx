@@ -78,6 +78,7 @@ import { useProviderModels } from "~/features/model-gateway/useProviderModels";
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { DEFAULT_BULK_CONCURRENCY, mapWithConcurrency } from "~/lib/concurrency";
 
 export type ProviderEditorDuplicate = {
   name: string;
@@ -915,11 +916,6 @@ function NativeProviderEditor({
             tenant,
             created,
             targets,
-            invalidateRouteGroups: () => {
-              void queryClient.invalidateQueries({
-                queryKey: modelGatewayKeys.routeGroups(tenant),
-              });
-            },
             t,
           });
         }
@@ -1017,7 +1013,7 @@ function NativeProviderEditor({
             .filter(Boolean),
         );
         let nextSeq = accounts.existingAccounts.length + 1;
-        for (const item of extraDraftAccountsPayload) {
+        const plannedAccounts = extraDraftAccountsPayload.map((item) => {
           let label = item.account_label.trim() || `Key ${nextSeq}`;
           while (reservedLabels.has(label.toLowerCase())) {
             label = `Key ${nextSeq}`;
@@ -1028,12 +1024,18 @@ function NativeProviderEditor({
             typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
               ? crypto.randomUUID()
               : `acc-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-          await api.modelGateway.createAccount({
-            path: { provider: initial.id },
-            headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": idempotencyKey },
-            body: { ...item, account_label: label },
-          });
-        }
+          return { item, label, idempotencyKey };
+        });
+        await mapWithConcurrency(
+          plannedAccounts,
+          DEFAULT_BULK_CONCURRENCY,
+          ({ item, label, idempotencyKey }) =>
+            api.modelGateway.createAccount({
+              path: { provider: initial.id },
+              headers: { "X-OpenGent-Tenant": tenant, "Idempotency-Key": idempotencyKey },
+              body: { ...item, account_label: label },
+            }),
+        );
       }
 
       await syncProviderCatalogModels({
@@ -1075,7 +1077,6 @@ function NativeProviderEditor({
     success: initial ? t("modelGateway:providers.updated") : t("modelGateway:providers.created"),
     toastError: false,
     onSuccess: (provider) => {
-      void queryClient.invalidateQueries({ queryKey: modelGatewayKeys.providers(tenant) });
       onSaved?.(provider);
       if (!accounts.addAccountPending) {
         onClose();

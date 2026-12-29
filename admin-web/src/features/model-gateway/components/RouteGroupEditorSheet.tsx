@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -191,7 +191,6 @@ export function RouteGroupEditorSheet({
   onSaved,
 }: RouteGroupEditorSheetProps) {
   const { t } = useTranslation(["modelGateway", "common"]);
-  const queryClient = useQueryClient();
   const editing = initial !== null;
   const [expectedVersion] = useState(initial?.draft_version ?? 0);
 
@@ -462,7 +461,6 @@ export function RouteGroupEditorSheet({
           : t("modelGateway:routeGroups.created"),
     toastError: false,
     onSuccess: (group) => {
-      void queryClient.invalidateQueries({ queryKey: modelGatewayKeys.routeGroups(tenant) });
       onSaved?.(group);
       onClose();
     },

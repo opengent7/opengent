@@ -4,9 +4,11 @@ import { api } from "~/api/client";
 import {
   type GatewayProvider,
   type Protocol,
+  type RouteGroup,
   type RouteMemberInput,
   toMemberInput,
 } from "~/features/model-gateway/api";
+import { DEFAULT_BULK_CONCURRENCY, mapWithConcurrency } from "~/lib/concurrency";
 
 export type AutoPublishModelTarget = {
   backendModel: string;
@@ -59,6 +61,7 @@ export async function autoPublishRouteGroupsForProvider(
   tenant: string,
   provider: GatewayProvider,
   targets: readonly AutoPublishModelTarget[],
+  signal?: AbortSignal,
 ): Promise<AutoPublishSummary> {
   const summary: AutoPublishSummary = {
     created: 0,
@@ -72,73 +75,88 @@ export async function autoPublishRouteGroupsForProvider(
   }
 
   const headers = { "X-OpenGent-Tenant": tenant };
+  const signalOpt = signal ? { signal } : {};
   const existingGroups = await collect((page_token) =>
-    api.modelRouteGroups.list({ headers, query: { page_size: 50, page_token } }),
+    api.modelRouteGroups.list({
+      headers,
+      query: { page_size: 200, page_token },
+      ...signalOpt,
+    }),
   );
-  const bySlug = new Map(existingGroups.map((g) => [g.model_slug, g]));
+  const bySlug = new Map<string, RouteGroup>(existingGroups.map((g) => [g.model_slug, g]));
 
-  for (const target of targets) {
+  type SlugBucketItem = {
+    order: number;
+    slug: string;
+    target: AutoPublishModelTarget;
+  };
+  type SlugBucket = {
+    slug: string;
+    items: SlugBucketItem[];
+  };
+
+  const buckets: SlugBucket[] = [];
+  const bucketBySlug = new Map<string, SlugBucket>();
+  for (let i = 0; i < targets.length; i += 1) {
+    const target = targets[i]!;
     const slug = target.modelSlug.trim();
     if (!slug) continue;
-    const chosenProtocol =
-      target.protocols && target.protocols.length > 0
-        ? preferredProtocolForModel(target.backendModel, target.protocols)
-        : target.protocol;
-    try {
-      const existing = bySlug.get(slug);
-      if (existing) {
-        if (existing.status === "disabled") {
-          summary.skipped += 1;
-          continue;
+    let bucket = bucketBySlug.get(slug);
+    if (!bucket) {
+      bucket = { slug, items: [] };
+      bucketBySlug.set(slug, bucket);
+      buckets.push(bucket);
+    }
+    bucket.items.push({ order: i, slug, target });
+  }
+
+  type Outcome =
+    | { order: number; kind: "created" | "updated" | "skipped" | "skippedDraftsOrScope" }
+    | { order: number; kind: "failed"; model: string; error: unknown };
+
+  const bucketOutcomes = await mapWithConcurrency(
+    buckets,
+    DEFAULT_BULK_CONCURRENCY,
+    async (bucket): Promise<Outcome[]> => {
+      const outcomes: Outcome[] = [];
+      let current = bySlug.get(bucket.slug);
+      for (const { order, slug, target } of bucket.items) {
+        if (signal?.aborted) {
+          throw signal.reason ?? new DOMException("Aborted", "AbortError");
         }
-        if (
-          existing.status !== "published" ||
-          Boolean(existing.has_unpublished_changes) ||
-          !providerCoversRouteGroupScope(provider.allowed_project_ids, existing.allowed_project_ids)
-        ) {
-          summary.skippedDraftsOrScope += 1;
-          continue;
-        }
-        const alreadyMember = existing.members.some(
-          (m) =>
-            m.provider_id === provider.id &&
-            m.backend_model === target.backendModel &&
-            m.protocol === chosenProtocol,
-        );
-        if (alreadyMember) {
-          summary.skipped += 1;
-          continue;
-        }
-        const nextMembers: RouteMemberInput[] = [
-          ...existing.members.map(toMemberInput),
-          {
-            provider_id: provider.id,
-            backend_model: target.backendModel,
-            protocol: chosenProtocol,
-            weight: 1,
-            enabled: true,
-          },
-        ];
-        const updated = await api.modelRouteGroups.update({
-          headers,
-          path: { route_group: existing.id },
-          body: {
-            expected_version: existing.draft_version,
-            members: nextMembers,
-            publish: true,
-          },
-        });
-        bySlug.set(slug, updated);
-        summary.updated += 1;
-      } else {
-        const created = await api.modelRouteGroups.create({
-          headers,
-          body: {
-            name: (target.displayName?.trim() || slug).slice(0, 100),
-            model_slug: slug,
-            strategy: "order",
-            allowed_project_ids: provider.allowed_project_ids,
-            members: [
+        const chosenProtocol =
+          target.protocols && target.protocols.length > 0
+            ? preferredProtocolForModel(target.backendModel, target.protocols)
+            : target.protocol;
+        try {
+          if (current) {
+            if (current.status === "disabled") {
+              outcomes.push({ order, kind: "skipped" });
+              continue;
+            }
+            if (
+              current.status !== "published" ||
+              Boolean(current.has_unpublished_changes) ||
+              !providerCoversRouteGroupScope(
+                provider.allowed_project_ids,
+                current.allowed_project_ids,
+              )
+            ) {
+              outcomes.push({ order, kind: "skippedDraftsOrScope" });
+              continue;
+            }
+            const alreadyMember = current.members.some(
+              (m) =>
+                m.provider_id === provider.id &&
+                m.backend_model === target.backendModel &&
+                m.protocol === chosenProtocol,
+            );
+            if (alreadyMember) {
+              outcomes.push({ order, kind: "skipped" });
+              continue;
+            }
+            const nextMembers: RouteMemberInput[] = [
+              ...current.members.map(toMemberInput),
               {
                 provider_id: provider.id,
                 backend_model: target.backendModel,
@@ -146,15 +164,65 @@ export async function autoPublishRouteGroupsForProvider(
                 weight: 1,
                 enabled: true,
               },
-            ],
-            publish: true,
-          },
-        });
-        bySlug.set(slug, created);
-        summary.created += 1;
+            ];
+            current = await api.modelRouteGroups.update({
+              headers,
+              path: { route_group: current.id },
+              body: {
+                expected_version: current.draft_version,
+                members: nextMembers,
+                publish: true,
+              },
+              ...signalOpt,
+            });
+            outcomes.push({ order, kind: "updated" });
+          } else {
+            current = await api.modelRouteGroups.create({
+              headers,
+              body: {
+                name: (target.displayName?.trim() || slug).slice(0, 100),
+                model_slug: slug,
+                strategy: "order",
+                allowed_project_ids: provider.allowed_project_ids,
+                members: [
+                  {
+                    provider_id: provider.id,
+                    backend_model: target.backendModel,
+                    protocol: chosenProtocol,
+                    weight: 1,
+                    enabled: true,
+                  },
+                ],
+                publish: true,
+              },
+              ...signalOpt,
+            });
+            outcomes.push({ order, kind: "created" });
+          }
+        } catch (error) {
+          const isAbort =
+            signal?.aborted ||
+            (typeof error === "object" &&
+              error !== null &&
+              "name" in error &&
+              (error as { name?: unknown }).name === "AbortError");
+          if (isAbort) {
+            throw error;
+          }
+          outcomes.push({ order, kind: "failed", model: slug, error });
+        }
       }
-    } catch (error) {
-      summary.failed.push({ model: slug, error });
+      return outcomes;
+    },
+    signal,
+  );
+
+  const orderedOutcomes = bucketOutcomes.flat().sort((a, b) => a.order - b.order);
+  for (const outcome of orderedOutcomes) {
+    if (outcome.kind === "failed") {
+      summary.failed.push({ model: outcome.model, error: outcome.error });
+    } else {
+      summary[outcome.kind] += 1;
     }
   }
 

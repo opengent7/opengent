@@ -238,4 +238,38 @@ describe("RouteGroupEditorSheet", () => {
     await user.click(await screen.findByRole("button", { name: "放弃修改" }));
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
   });
+
+  it("does not double-invalidate routeGroups query when saving a route group", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_1",
+      slug: "acme",
+      name: "Acme",
+      security_policy: { model_gateway_content_routing: true },
+    } as never);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [PROVIDER] });
+    vi.spyOn(api.modelRouteGroups, "update").mockResolvedValue(GROUP);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    const invSpy = vi.spyOn(client, "invalidateQueries");
+    const onClose = vi.fn();
+
+    render(
+      <QueryClientProvider client={client}>
+        <RouteGroupEditorSheet tenant="acme" initial={GROUP} onClose={onClose} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "仅保存草稿" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    const rgInv = invSpy.mock.calls.filter(
+      ([filter]) =>
+        JSON.stringify(filter?.queryKey) ===
+        JSON.stringify(["tenant", "acme", "model-gateway", "route-groups"]),
+    );
+    expect(rgInv).toHaveLength(1);
+  });
 });

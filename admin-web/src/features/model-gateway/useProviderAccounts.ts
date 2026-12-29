@@ -16,6 +16,7 @@ import {
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { parseBulkApiKeys } from "~/features/model-gateway/modelFamilies";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { DEFAULT_BULK_CONCURRENCY, mapWithConcurrency } from "~/lib/concurrency";
 
 export type ProviderDraftAccount = {
   tempId: string;
@@ -76,8 +77,9 @@ async function runBulkAccountCreates(opts: {
 }) {
   let created = 0;
   let labelConflict = false;
+  const succeededKeys = new Set<string>();
   try {
-    for (const [idx, key] of opts.keys.entries()) {
+    await mapWithConcurrency(opts.keys, DEFAULT_BULK_CONCURRENCY, async (key) => {
       const attempt = opts.batchAttempts.get(key)!;
       try {
         await api.modelGateway.createAccount({
@@ -114,14 +116,16 @@ async function runBulkAccountCreates(opts: {
       }
       opts.pendingKeyAttempts.delete(key);
       opts.batchPrefixedKeys.delete(key);
+      succeededKeys.add(key);
       created += 1;
       // external: HTML <input type="password"> strips newline characters, so remaining keys are joined with ",".
-      opts.setNewAccKey(opts.keys.slice(idx + 1).join(","));
-    }
-  } finally {
+      opts.setNewAccKey(opts.keys.filter((k) => !succeededKeys.has(k)).join(","));
+    });
+  } catch (err) {
     if (created > 0 || labelConflict) {
       opts.invalidateAccounts();
     }
+    throw err;
   }
 }
 

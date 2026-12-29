@@ -31,6 +31,7 @@ import {
   validateSelection,
 } from "~/features/capabilities/components/SkillCreateParts";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
+import { DEFAULT_BULK_CONCURRENCY, mapWithConcurrency } from "~/lib/concurrency";
 
 type ImportItemResult = components["schemas"]["ImportSkillItemResult"];
 
@@ -49,33 +50,35 @@ async function installMarketplaceSkills(args: {
   agents: AgentKind[];
   targetTenant: string;
 }): Promise<ImportItemResult[]> {
-  const out: ImportItemResult[] = [];
-  for (const c of args.picked) {
-    const itemId = c.path.slice(2);
-    const targetName = (args.customNames[c.path] ?? c.suggested_name).trim();
-    try {
-      await api.capabilities.installMarketplaceItem({
-        body: {
-          id: itemId,
-          scope: args.projectId ? "project" : "tenant",
-          project_id: args.projectId,
+  return mapWithConcurrency(
+    args.picked,
+    DEFAULT_BULK_CONCURRENCY,
+    async (c): Promise<ImportItemResult> => {
+      const itemId = c.path.slice(2);
+      const targetName = (args.customNames[c.path] ?? c.suggested_name).trim();
+      try {
+        await api.capabilities.installMarketplaceItem({
+          body: {
+            id: itemId,
+            scope: args.projectId ? "project" : "tenant",
+            project_id: args.projectId,
+            name: targetName,
+            mode: args.mode,
+            applicable_agents: args.agents,
+          },
+          headers: { "X-OpenGent-Tenant": args.targetTenant },
+        });
+        return { path: c.path, name: targetName, status: "created" };
+      } catch (e) {
+        return {
+          path: c.path,
           name: targetName,
-          mode: args.mode,
-          applicable_agents: args.agents,
-        },
-        headers: { "X-OpenGent-Tenant": args.targetTenant },
-      });
-      out.push({ path: c.path, name: targetName, status: "created" });
-    } catch (e) {
-      out.push({
-        path: c.path,
-        name: targetName,
-        status: "failed",
-        error: e instanceof Error ? e.message : String(e),
-      });
-    }
-  }
-  return out;
+          status: "failed",
+          error: e instanceof Error ? e.message : String(e),
+        };
+      }
+    },
+  );
 }
 
 export function RepoSkillsInstallDialog({

@@ -33,6 +33,7 @@ import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { parseBulkApiKeys } from "~/features/model-gateway/modelFamilies";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { DEFAULT_BULK_CONCURRENCY, mapWithConcurrency } from "~/lib/concurrency";
 
 type AccountDialogProps = {
   tenant: string;
@@ -74,30 +75,35 @@ async function createBulkGatewayAccounts(args: {
   limits: GatewayAccountLimits;
   queryClient: ReturnType<typeof useQueryClient>;
 }): Promise<{ account: GatewayAccount; count: number }> {
-  let last: GatewayAccount | null = null;
   let created = 0;
   try {
-    for (let i = 0; i < args.keys.length; i++) {
-      last = await api.modelGateway.createAccount({
-        headers: { "X-OpenGent-Tenant": args.tenant },
-        path: { provider: args.providerId },
-        body: {
-          account_label: `${args.accountLabel} #${i + 1}`.slice(0, 100),
-          auth_kind: "api_key",
-          api_key: args.keys[i]!,
-          status: args.status,
-          limits: args.limits,
-        },
-      });
-      created++;
-    }
-    return { account: last!, count: args.keys.length };
-  } finally {
+    const accounts = await mapWithConcurrency(
+      args.keys,
+      DEFAULT_BULK_CONCURRENCY,
+      async (apiKey, i) => {
+        const account = await api.modelGateway.createAccount({
+          headers: { "X-OpenGent-Tenant": args.tenant },
+          path: { provider: args.providerId },
+          body: {
+            account_label: `${args.accountLabel} #${i + 1}`.slice(0, 100),
+            auth_kind: "api_key",
+            api_key: apiKey,
+            status: args.status,
+            limits: args.limits,
+          },
+        });
+        created += 1;
+        return account;
+      },
+    );
+    return { account: accounts[accounts.length - 1]!, count: accounts.length };
+  } catch (err) {
     if (created > 0) {
       void args.queryClient.invalidateQueries({
         queryKey: modelGatewayKeys.accounts(args.tenant, args.providerId),
       });
     }
+    throw err;
   }
 }
 

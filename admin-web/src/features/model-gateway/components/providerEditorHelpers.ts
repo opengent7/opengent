@@ -10,6 +10,7 @@ import {
 import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import type { DraftUrls } from "~/features/model-gateway/providerDraft";
 import type { ProviderDraftModel } from "~/features/model-gateway/useProviderModels";
+import { DEFAULT_BULK_CONCURRENCY, mapWithConcurrency } from "~/lib/concurrency";
 
 export const EDITABLE_UPSTREAM_PROVIDERS = [
   "openai_compatible",
@@ -177,7 +178,8 @@ export async function runAutoPublishRoutes(opts: {
   tenant: string;
   created: GatewayProvider;
   targets: AutoPublishModelTarget[];
-  invalidateRouteGroups: () => void;
+  invalidateRouteGroups?: () => void;
+  signal?: AbortSignal;
   t: ReturnType<typeof useTranslation<["modelGateway", "common"]>>["t"];
 }) {
   try {
@@ -185,8 +187,9 @@ export async function runAutoPublishRoutes(opts: {
       opts.tenant,
       opts.created,
       opts.targets,
+      opts.signal,
     );
-    opts.invalidateRouteGroups();
+    opts.invalidateRouteGroups?.();
     if (summary.created > 0 || summary.updated > 0) {
       toast.add({
         type: summary.failed.length > 0 ? "warning" : "success",
@@ -241,83 +244,130 @@ export async function syncProviderCatalogModels(opts: {
   fetchFreshCatalog: () => Promise<
     Awaited<ReturnType<typeof api.modelGateway.listModelCatalogEntries>>["items"]
   >;
-  invalidateModels: () => void;
+  invalidateModels?: () => void;
 }) {
-  let catalogAttempted = false;
-  try {
-    for (const m of opts.mergedModels) {
-      if (m.existingEntry) {
-        const protosChanged =
-          JSON.stringify([...m.protocols].sort()) !==
-          JSON.stringify([...m.existingEntry.protocols].sort());
-        if (m.selected !== m.existingEntry.enabled || protosChanged) {
-          catalogAttempted = true;
-          await api.modelGateway.updateModelCatalogEntry({
-            headers: { "X-OpenGent-Tenant": opts.tenant },
-            path: { provider: opts.providerId, model: m.existingEntry.id },
-            body: {
-              enabled: m.selected,
-              ...(protosChanged ? { protocols: m.protocols } : {}),
-            },
-          });
-        }
-      } else if (m.selected && !opts.committedCatalog.has(m.id)) {
-        const desiredProtos = opts.routableProtos(m.protocols, opts.sendPerProtocolUrls);
-        if (desiredProtos.length === 0) continue;
-        catalogAttempted = true;
-        try {
-          await api.modelGateway.createModelCatalogEntry({
-            headers: { "X-OpenGent-Tenant": opts.tenant },
-            path: { provider: opts.providerId },
-            body: {
-              backend_model: m.id,
-              model_slug: m.id,
-              display_name: m.displayName || undefined,
-              protocols: desiredProtos,
-              context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
-              enabled: true,
-            },
-          });
-          opts.committedCatalog.add(m.id);
-        } catch (err) {
-          if (
-            typeof err === "object" &&
-            err !== null &&
-            "code" in err &&
-            (err as { code?: unknown }).code === "CONFLICT"
-          ) {
-            opts.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
-            opts.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
-            const freshEntries = await opts.fetchFreshCatalog();
-            const existing = freshEntries.find(
-              (e) => e.backend_model === m.id && !e.backend_route_ref,
-            );
-            if (!existing) {
-              throw err;
-            }
-            const sameProtos =
-              JSON.stringify([...existing.protocols].sort()) ===
-              JSON.stringify([...desiredProtos].sort());
-            if (!existing.enabled || !sameProtos) {
-              await api.modelGateway.updateModelCatalogEntry({
-                headers: { "X-OpenGent-Tenant": opts.tenant },
-                path: { provider: opts.providerId, model: existing.id },
-                body: {
-                  enabled: true,
-                  ...(sameProtos ? {} : { protocols: desiredProtos }),
-                },
-              });
-            }
-            opts.committedCatalog.add(m.id);
-          } else {
-            throw err;
+  type CatalogListItem = Awaited<
+    ReturnType<typeof api.modelGateway.listModelCatalogEntries>
+  >["items"][number];
+  type SyncOp =
+    | {
+        kind: "update";
+        existingId: string;
+        enabled: boolean;
+        protocols?: Protocol[];
+      }
+    | {
+        kind: "create";
+        model: ProviderDraftModel;
+        desiredProtos: Protocol[];
+      };
+
+  const ops: SyncOp[] = [];
+  for (const m of opts.mergedModels) {
+    if (m.existingEntry) {
+      const protosChanged =
+        JSON.stringify([...m.protocols].sort()) !==
+        JSON.stringify([...m.existingEntry.protocols].sort());
+      if (m.selected !== m.existingEntry.enabled || protosChanged) {
+        ops.push({
+          kind: "update",
+          existingId: m.existingEntry.id,
+          enabled: m.selected,
+          ...(protosChanged ? { protocols: m.protocols } : {}),
+        });
+      }
+    } else if (m.selected && !opts.committedCatalog.has(m.id)) {
+      const desiredProtos = opts.routableProtos(m.protocols, opts.sendPerProtocolUrls);
+      if (desiredProtos.length === 0) continue;
+      ops.push({
+        kind: "create",
+        model: m,
+        desiredProtos,
+      });
+    }
+  }
+  if (ops.length === 0) return;
+
+  let freshCatalogByModelPromise: Promise<Map<string, CatalogListItem>> | null = null;
+  const getFreshCatalogByModel = () => {
+    if (!freshCatalogByModelPromise) {
+      freshCatalogByModelPromise = opts.fetchFreshCatalog().then((entries) => {
+        const byModel = new Map<string, CatalogListItem>();
+        for (const entry of entries) {
+          if (!entry.backend_route_ref && !byModel.has(entry.backend_model)) {
+            byModel.set(entry.backend_model, entry);
           }
         }
+        return byModel;
+      });
+    }
+    return freshCatalogByModelPromise;
+  };
+
+  try {
+    await mapWithConcurrency(ops, DEFAULT_BULK_CONCURRENCY, async (op) => {
+      if (op.kind === "update") {
+        await api.modelGateway.updateModelCatalogEntry({
+          headers: { "X-OpenGent-Tenant": opts.tenant },
+          path: { provider: opts.providerId, model: op.existingId },
+          body: {
+            enabled: op.enabled,
+            ...(op.protocols ? { protocols: op.protocols } : {}),
+          },
+        });
+        return;
       }
-    }
-  } finally {
-    if (catalogAttempted) {
-      opts.invalidateModels();
-    }
+
+      const { model: m, desiredProtos } = op;
+      try {
+        await api.modelGateway.createModelCatalogEntry({
+          headers: { "X-OpenGent-Tenant": opts.tenant },
+          path: { provider: opts.providerId },
+          body: {
+            backend_model: m.id,
+            model_slug: m.id,
+            display_name: m.displayName || undefined,
+            protocols: desiredProtos,
+            context_tokens: m.contextTokens && m.contextTokens > 0 ? m.contextTokens : undefined,
+            enabled: true,
+          },
+        });
+        opts.committedCatalog.add(m.id);
+      } catch (err) {
+        if (
+          typeof err === "object" &&
+          err !== null &&
+          "code" in err &&
+          (err as { code?: unknown }).code === "CONFLICT"
+        ) {
+          opts.setProtocolOverrides((prev) => ({ ...prev, [m.id]: desiredProtos }));
+          opts.setSelectedOverrides((prev) => ({ ...prev, [m.id]: true }));
+          const byModel = await getFreshCatalogByModel();
+          const existing = byModel.get(m.id);
+          if (!existing) {
+            throw err;
+          }
+          const sameProtos =
+            JSON.stringify([...existing.protocols].sort()) ===
+            JSON.stringify([...desiredProtos].sort());
+          if (!existing.enabled || !sameProtos) {
+            await api.modelGateway.updateModelCatalogEntry({
+              headers: { "X-OpenGent-Tenant": opts.tenant },
+              path: { provider: opts.providerId, model: existing.id },
+              body: {
+                enabled: true,
+                ...(sameProtos ? {} : { protocols: desiredProtos }),
+              },
+            });
+          }
+          opts.committedCatalog.add(m.id);
+        } else {
+          throw err;
+        }
+      }
+    });
+  } catch (err) {
+    opts.invalidateModels?.();
+    throw err;
   }
 }
