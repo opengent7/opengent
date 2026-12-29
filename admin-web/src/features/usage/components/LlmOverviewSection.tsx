@@ -1,13 +1,15 @@
 import type { components } from "@opengent/sdk";
-import { lazy, Suspense, useEffect } from "react";
+import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
+import { LazyChunkBoundary, type LazyChunkLoader } from "~/components/LazyChunkBoundary";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import type { LlmTrendChartsGrid } from "~/features/usage/components/LlmTrendChartsGrid";
 import {
   cacheHitRate,
   formatCurrency,
@@ -21,10 +23,10 @@ import {
 } from "~/features/usage/search";
 import { formatNumber } from "~/lib/format";
 
-const loadLlmTrendChartsGrid = () => import("~/features/usage/components/LlmTrendChartsGrid");
-const LazyLlmTrendChartsGrid = lazy(() =>
-  loadLlmTrendChartsGrid().then((m) => ({ default: m.LlmTrendChartsGrid })),
-);
+const loadLlmTrendChartsGrid: LazyChunkLoader<ComponentProps<typeof LlmTrendChartsGrid>> = () =>
+  import("~/features/usage/components/LlmTrendChartsGrid").then((m) => ({
+    default: m.LlmTrendChartsGrid,
+  }));
 
 type LlmMetrics = components["schemas"]["LlmUsageMetrics"];
 type LlmCost = components["schemas"]["LlmUsageCost"];
@@ -143,10 +145,6 @@ export function LlmOverviewSection({
   showTenantBreakdown = false,
 }: LlmOverviewSectionProps) {
   const { t } = useTranslation("llmUsage");
-
-  useEffect(() => {
-    void loadLlmTrendChartsGrid();
-  }, []);
 
   const costVisible = overview?.cost_visible === true;
   const totalCost = costVisible ? overview?.total_cost : undefined;
@@ -285,7 +283,17 @@ export function LlmOverviewSection({
         </section>
       )}
       {error ? null : (
-        <Suspense
+        <LazyChunkBoundary
+          load={loadLlmTrendChartsGrid}
+          componentProps={{
+            daily: overview?.daily,
+            hourly: overview?.hourly,
+            effectiveGranularity,
+            costVisible,
+            isPending,
+            locale,
+            tz,
+          }}
           fallback={
             <div
               className={costVisible ? "grid gap-4 lg:grid-cols-3" : "grid gap-4 lg:grid-cols-2"}
@@ -303,17 +311,7 @@ export function LlmOverviewSection({
               ))}
             </div>
           }
-        >
-          <LazyLlmTrendChartsGrid
-            daily={overview?.daily}
-            hourly={overview?.hourly}
-            effectiveGranularity={effectiveGranularity}
-            costVisible={costVisible}
-            isPending={isPending}
-            locale={locale}
-            tz={tz}
-          />
-        </Suspense>
+        />
       )}
     </>
   );

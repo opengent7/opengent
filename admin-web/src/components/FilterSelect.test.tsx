@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -10,6 +10,10 @@ vi.mock("~/components/SearchPicker", async (importOriginal) => {
 });
 
 import { FilterSelect } from "~/components/FilterSelect";
+import {
+  clearLazyChunkCacheForTest,
+  setLazyChunkInterceptorForTest,
+} from "~/components/LazyChunkBoundary";
 
 function makeOptions(count: number) {
   return Array.from({ length: count }, (_, i) => ({
@@ -19,7 +23,10 @@ function makeOptions(count: number) {
 }
 
 afterEach(() => {
+  setLazyChunkInterceptorForTest(null);
+  clearLazyChunkCacheForTest();
   searchPickerLoaded.mockClear();
+  vi.unstubAllGlobals();
 });
 
 describe("FilterSelect lazy SearchableSelect threshold", () => {
@@ -78,6 +85,61 @@ describe("FilterSelect lazy SearchableSelect threshold", () => {
     await user.click(trigger);
     await user.click(await screen.findByText("All items"));
     expect(onChange).toHaveBeenCalledWith(undefined);
-    vi.unstubAllGlobals();
+  });
+
+  it("falls back safely to capped native Select when SearchPicker chunk fails to load and upgrades on online recovery", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    Element.prototype.scrollIntoView ??= () => {};
+
+    let allowLoad = false;
+    setLazyChunkInterceptorForTest(() => {
+      if (!allowLoad) {
+        return Promise.reject(new TypeError("Failed to fetch SearchPicker chunk"));
+      }
+      return null;
+    });
+
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+
+    render(
+      <div>
+        <div data-testid="toolbar-sibling">Toolbar healthy</div>
+        <FilterSelect
+          label="Offline large filter"
+          allLabel="All items"
+          value="opt_115"
+          options={makeOptions(120)}
+          onChange={onChange}
+        />
+      </div>,
+    );
+
+    const fallbackTrigger = await screen.findByRole("combobox", { name: "Offline large filter" });
+    expect(screen.getByTestId("toolbar-sibling")).toBeVisible();
+    expect(fallbackTrigger).toHaveTextContent("Option 115");
+
+    await user.click(fallbackTrigger);
+    const fallbackOptions = await screen.findAllByRole("option");
+    expect(fallbackOptions.length).toBeLessThanOrEqual(62);
+    expect(screen.getByRole("option", { name: "Option 115" })).toBeVisible();
+    await user.click(screen.getByRole("option", { name: "All items" }));
+    expect(onChange).toHaveBeenCalledWith(undefined);
+
+    allowLoad = true;
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    const upgradedTrigger = await screen.findByRole("combobox", { name: "Offline large filter" });
+    await user.click(upgradedTrigger);
+    expect(await screen.findByPlaceholderText(/搜索|Search/)).toBeVisible();
   });
 });

@@ -2,11 +2,12 @@ import type { components } from "@opengent/sdk";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChartNoAxesCombinedIcon, DownloadIcon } from "~/components/icons";
-import { lazy, type ReactNode, Suspense, useEffect } from "react";
+import { type ComponentProps, type ReactNode, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyChunkBoundary, type LazyChunkLoader } from "~/components/LazyChunkBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "~/components/ui/card";
@@ -25,6 +26,7 @@ import {
   type UsageSearch,
   validUsageRange,
 } from "~/features/usage/search";
+import type { LlmUsagePage } from "~/features/usage/components/LlmUsagePage";
 import { type UnifiedUsageTab, UsageTabs } from "~/features/usage/components/UsageTabs";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -50,13 +52,13 @@ const METRICS = [
 ] as const;
 const IMAGE_METRICS = ["imageBuild", "imageStorage"] as const;
 
-const LazyLlmUsagePage = lazy(() =>
+const loadLlmUsagePage: LazyChunkLoader<ComponentProps<typeof LlmUsagePage>> = () =>
   import("~/features/usage/components/LlmUsagePage").then((m) => ({
     default: m.LlmUsagePage,
-  })),
-);
+  }));
 
 export function UsagePage({ access, search, onSearch }: UsagePageProps) {
+  const { t } = useTranslation("usage");
   const canResources = can(access, "resource_usage.view");
   const canBackendCosts = isTenantAdmin(access);
   const view = canResources ? search.view : "llm";
@@ -101,22 +103,29 @@ export function UsagePage({ access, search, onSearch }: UsagePageProps) {
     />
   );
   return view === "llm" ? (
-    <Suspense
+    <LazyChunkBoundary
+      load={loadLlmUsagePage}
+      componentProps={{
+        access,
+        search: canResources ? search : { ...search, view: "llm" },
+        onSearch,
+        tabs,
+      }}
       fallback={
         <div className="flex flex-col gap-6">
-          <Skeleton className="h-8 w-40" />
+          <PageHeader title={t("title")} />
           {tabs}
           <Skeleton className="h-64 w-full" />
         </div>
       }
-    >
-      <LazyLlmUsagePage
-        access={access}
-        search={canResources ? search : { ...search, view: "llm" }}
-        onSearch={onSearch}
-        tabs={tabs}
-      />
-    </Suspense>
+      renderError={(error, retry) => (
+        <div className="flex flex-col gap-6">
+          <PageHeader title={t("title")} />
+          {tabs}
+          <ErrorAlert error={error} onRetry={retry} />
+        </div>
+      )}
+    />
   ) : (
     <ResourceUsagePage access={access} search={search} onSearch={onSearch} tabs={tabs} />
   );
