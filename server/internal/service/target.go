@@ -1777,20 +1777,28 @@ func (s *TargetService) manage(ctx context.Context, fn func(q *sqlc.Queries, sc 
 	return s.manageTx(ctx, func(q *sqlc.Queries, _ pgx.Tx, sc tenantScope) error { return fn(q, sc) })
 }
 
-func (s *TargetService) manageTx(ctx context.Context, fn func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error) error {
+func (s *TargetService) manageScope(ctx context.Context) (store.Scope, authz.Principal, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return err
+		return store.Scope{}, authz.Principal{}, err
 	}
 	if err := authz.CanTenant(p, authz.TargetManage); err != nil {
-		return err
+		return store.Scope{}, authz.Principal{}, err
 	}
 	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
 	if sc.TenantID == ids.PoolTenant {
 		scope.Platform = true
 	}
+	return scope, p, nil
+}
+
+func (s *TargetService) manageTx(ctx context.Context, fn func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error) error {
+	scope, p, err := s.manageScope(ctx)
+	if err != nil {
+		return err
+	}
 	if err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
-		return fn(q, tx, tenantScope{tenantID: sc.TenantID, userID: p.UserID})
+		return fn(q, tx, tenantScope{tenantID: scope.TenantID, userID: p.UserID})
 	}); err != nil {
 		return fmt.Errorf("target: %w", err)
 	}
