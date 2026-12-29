@@ -248,11 +248,19 @@ func (r *resource) deleteStep(ctx context.Context, progress *deleteProgress) (bo
 		if err != nil {
 			return false, err
 		}
+		if progress.onDiscover != nil {
+			progress.onDiscover(current.Sandbox.Name)
+			return true, fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, current.Sandbox.Name)
+		}
 		return false, fmt.Errorf("%w: sandbox reappeared during cleanup", ErrOwnership)
 	}
 	p.Deleting, p.Removed = true, true
 	if err := r.verifySnapshots(snaps, ""); err != nil {
 		return false, err
+	}
+	if len(snaps) > 0 && progress.onDiscover != nil {
+		progress.onDiscover(p.Scope.Name)
+		return true, fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, p.Scope.Name)
 	}
 	if r.raw != nil {
 		if err := r.save(ctx); err != nil {
@@ -264,7 +272,14 @@ func (r *resource) deleteStep(ctx context.Context, progress *deleteProgress) (bo
 		return false, err
 	}
 	if !maps.Equal(remaining, snaps) {
-		return false, r.verifySnapshots(remaining, "")
+		if err := r.verifySnapshots(remaining, ""); err != nil {
+			return false, err
+		}
+		if len(remaining) > 0 && progress.onDiscover != nil {
+			progress.onDiscover(p.Scope.Name)
+			return true, fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, p.Scope.Name)
+		}
+		return false, nil
 	}
 	if len(snaps) == 0 {
 		return true, r.replace(ctx, nil)
