@@ -345,7 +345,7 @@ func (c *Conn) SetReadDeadline(t time.Time) error {
 func (c *Conn) SetWriteDeadline(t time.Time) error {
 	c.timerMu.Lock()
 	defer c.timerMu.Unlock()
-	if c.aborted {
+	if c.aborted || c.isClosed() {
 		if c.writeTimer != nil {
 			c.writeTimer.Stop()
 			c.writeTimer = nil
@@ -409,12 +409,30 @@ type (
 	onlyWriter struct{ io.Writer }
 )
 
+func supportsZeroCopyPair(a, b net.Conn) bool {
+	return isSpliceableConn(a) && isSpliceableConn(b)
+}
+
+func isSpliceableConn(c net.Conn) bool {
+	switch c.(type) {
+	case *net.TCPConn, *net.UnixConn:
+		return true
+	default:
+		return false
+	}
+}
+
 func Pipe(a, b net.Conn) {
 	done := make(chan struct{}, 2)
+	zeroCopy := supportsZeroCopyPair(a, b)
 	cp := func(dst, src net.Conn) {
-		bufp := pipeBufPool.Get().(*[]byte)
-		defer pipeBufPool.Put(bufp)
-		_, _ = io.CopyBuffer(onlyWriter{dst}, onlyReader{src}, *bufp)
+		if zeroCopy {
+			_, _ = io.Copy(dst, src)
+		} else {
+			bufp := pipeBufPool.Get().(*[]byte)
+			defer pipeBufPool.Put(bufp)
+			_, _ = io.CopyBuffer(onlyWriter{dst}, onlyReader{src}, *bufp)
+		}
 		done <- struct{}{}
 	}
 	go cp(a, b)

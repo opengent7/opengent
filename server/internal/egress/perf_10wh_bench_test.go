@@ -2,6 +2,7 @@ package egress
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"sync"
@@ -148,6 +149,7 @@ func BenchmarkEgressRevokeHOL(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			var totalTenantBNs int64
+			var totalEndToEndNs int64
 			for range b.N {
 				b.StopTimer()
 				p := &Proxy{}
@@ -186,11 +188,14 @@ func BenchmarkEgressRevokeHOL(b *testing.B) {
 				revokedB := []revokedFlow{{proxy: p, client: scB}}
 				b.StartTimer()
 
+				startAll := time.Now()
 				closeRevokedFlows(revokedA)
 				startB := time.Now()
 				closeRevokedFlows(revokedB)
 				<-abortedB
-				totalTenantBNs += time.Since(startB).Nanoseconds()
+				doneAt := time.Now()
+				totalTenantBNs += doneAt.Sub(startB).Nanoseconds()
+				totalEndToEndNs += doneAt.Sub(startAll).Nanoseconds()
 
 				b.StopTimer()
 				waitCloserIdle(&p.sweeper.clientCloser)
@@ -200,7 +205,8 @@ func BenchmarkEgressRevokeHOL(b *testing.B) {
 				}
 				cancelB()
 			}
-			b.ReportMetric(float64(totalTenantBNs)/float64(b.N), "tenantB_ns/op")
+			b.ReportMetric(float64(totalTenantBNs)/float64(b.N), "tenantB_close_ns/op")
+			b.ReportMetric(float64(totalEndToEndNs)/float64(b.N), "e2e_A_to_B_ns/op")
 		})
 	}
 }
@@ -230,11 +236,14 @@ func newBenchTCPPair(tb testing.TB, ln net.Listener) (*net.TCPConn, *net.TCPConn
 
 func BenchmarkEgressPipeTCPConn(b *testing.B) {
 	for _, tc := range []struct {
-		name string
-		size int
+		name      string
+		size      int
+		streamSrc bool
 	}{
-		{"tcp_to_stream_1KiB", 1 << 10},
-		{"tcp_to_stream_1MiB", 1 << 20},
+		{"stream_to_tcp_1KiB", 1 << 10, true},
+		{"stream_to_tcp_1MiB", 1 << 20, true},
+		{"tcp_to_stream_1KiB", 1 << 10, false},
+		{"tcp_to_stream_1MiB", 1 << 20, false},
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -268,6 +277,13 @@ func BenchmarkEgressPipeTCPConn(b *testing.B) {
 				sPipe, sPeer := newBenchStreamPairWithBuffers(pipeCtx, peerCtx, bufsA, bufsB)
 				clientPipe := stream.NewConn("eg-pipe", sPipe, pipeCancel, nil)
 				clientPeer := stream.NewConn("eg-peer", sPeer, peerCancel, nil)
+				var (
+					written      int
+					writeErr     error
+					received     int64
+					readErr      error
+					peerDrainErr error
+				)
 				b.StartTimer()
 
 				var wg sync.WaitGroup
@@ -276,30 +292,70 @@ func BenchmarkEgressPipeTCPConn(b *testing.B) {
 					defer wg.Done()
 					pipe(clientPipe, upPipe)
 				}()
-				go func() {
-					defer wg.Done()
-					_, _ = clientPeer.Write(payload)
-					_ = clientPeer.Close()
-					for {
-						if _, rerr := clientPeer.Read(peerDrain); rerr != nil {
-							break
+				if tc.streamSrc {
+					go func() {
+						defer wg.Done()
+						written, writeErr = clientPeer.Write(payload)
+						_ = clientPeer.Close()
+						for {
+							if _, rerr := clientPeer.Read(peerDrain); rerr != nil {
+								peerDrainErr = rerr
+								break
+							}
 						}
-					}
-				}()
-				go func() {
-					defer wg.Done()
-					for {
-						if _, rerr := upPeer.Read(upDrain); rerr != nil {
-							break
+					}()
+					go func() {
+						defer wg.Done()
+						for {
+							n, rerr := upPeer.Read(upDrain)
+							received += int64(n)
+							if rerr != nil {
+								readErr = rerr
+								break
+							}
 						}
-					}
-					_ = upPeer.Close()
-				}()
+						_ = upPeer.Close()
+					}()
+				} else {
+					go func() {
+						defer wg.Done()
+						written, writeErr = upPeer.Write(payload)
+						_ = upPeer.CloseWrite()
+						for {
+							if _, rerr := upPeer.Read(upDrain); rerr != nil {
+								peerDrainErr = rerr
+								break
+							}
+						}
+						_ = upPeer.Close()
+					}()
+					go func() {
+						defer wg.Done()
+						for {
+							n, rerr := clientPeer.Read(peerDrain)
+							received += int64(n)
+							if rerr != nil {
+								readErr = rerr
+								break
+							}
+						}
+						_ = clientPeer.Close()
+					}()
+				}
 				wg.Wait()
 
 				b.StopTimer()
 				pipeCancel()
 				peerCancel()
+				if writeErr != nil || written != tc.size {
+					b.Fatalf("write: n=%d want=%d err=%v", written, tc.size, writeErr)
+				}
+				if (readErr != nil && !errors.Is(readErr, io.EOF)) || received != int64(tc.size) {
+					b.Fatalf("read: n=%d want=%d err=%v", received, tc.size, readErr)
+				}
+				if peerDrainErr != nil && !errors.Is(peerDrainErr, io.EOF) {
+					b.Fatalf("peer drain err=%v", peerDrainErr)
+				}
 			}
 		})
 	}
@@ -326,6 +382,13 @@ func BenchmarkEgressPipeTCPConn(b *testing.B) {
 			b.StopTimer()
 			clientPeer, clientPipe := newBenchTCPPair(b, ln)
 			upPeer, upPipe := newBenchTCPPair(b, ln)
+			var (
+				written      int
+				writeErr     error
+				received     int64
+				readErr      error
+				peerDrainErr error
+			)
 			b.StartTimer()
 
 			var wg sync.WaitGroup
@@ -336,10 +399,11 @@ func BenchmarkEgressPipeTCPConn(b *testing.B) {
 			}()
 			go func() {
 				defer wg.Done()
-				_, _ = clientPeer.Write(payload)
+				written, writeErr = clientPeer.Write(payload)
 				_ = clientPeer.CloseWrite()
 				for {
 					if _, rerr := clientPeer.Read(clientDrain); rerr != nil {
+						peerDrainErr = rerr
 						break
 					}
 				}
@@ -348,7 +412,10 @@ func BenchmarkEgressPipeTCPConn(b *testing.B) {
 			go func() {
 				defer wg.Done()
 				for {
-					if _, rerr := upPeer.Read(upDrain); rerr != nil {
+					n, rerr := upPeer.Read(upDrain)
+					received += int64(n)
+					if rerr != nil {
+						readErr = rerr
 						break
 					}
 				}
@@ -357,6 +424,15 @@ func BenchmarkEgressPipeTCPConn(b *testing.B) {
 			wg.Wait()
 
 			b.StopTimer()
+			if writeErr != nil || written != size {
+				b.Fatalf("write: n=%d want=%d err=%v", written, size, writeErr)
+			}
+			if (readErr != nil && !errors.Is(readErr, io.EOF)) || received != int64(size) {
+				b.Fatalf("read: n=%d want=%d err=%v", received, size, readErr)
+			}
+			if peerDrainErr != nil && !errors.Is(peerDrainErr, io.EOF) {
+				b.Fatalf("peer drain err=%v", peerDrainErr)
+			}
 		}
 	})
 }

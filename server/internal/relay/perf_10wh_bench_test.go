@@ -91,6 +91,7 @@ func BenchmarkRelayIdleSweepHOL(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
 			var totalHealthyBNs int64
+			var totalEndToEndNs int64
 			for range b.N {
 				b.StopTimer()
 				limits := defaultLimits()
@@ -169,11 +170,14 @@ func BenchmarkRelayIdleSweepHOL(b *testing.B) {
 				srv.idleMu.Unlock()
 				b.StartTimer()
 
+				startAll := time.Now()
 				srv.sweepOnce(t1, coarseClockDefaultTick)
 				startB := time.Now()
 				srv.sweepOnce(t2, coarseClockDefaultTick)
 				<-abortedB
-				totalHealthyBNs += time.Since(startB).Nanoseconds()
+				doneAt := time.Now()
+				totalHealthyBNs += doneAt.Sub(startB).Nanoseconds()
+				totalEndToEndNs += doneAt.Sub(startAll).Nanoseconds()
 
 				b.StopTimer()
 				waitRelayCloseWorkersIdle(srv)
@@ -188,9 +192,25 @@ func BenchmarkRelayIdleSweepHOL(b *testing.B) {
 				}
 				bCancel()
 			}
-			b.ReportMetric(float64(totalHealthyBNs)/float64(b.N), "healthyB_ns/op")
+			b.ReportMetric(float64(totalHealthyBNs)/float64(b.N), "healthyB_close_ns/op")
+			b.ReportMetric(float64(totalEndToEndNs)/float64(b.N), "e2e_A_to_B_ns/op")
 		})
 	}
+}
+
+type countingBenchRelayServer struct {
+	benchRelayServer
+	openDataActive atomic.Int64
+	openDataExited atomic.Int64
+}
+
+func (s *countingBenchRelayServer) OpenData(ds grpc.BidiStreamingServer[tunnelv1.DataFrame, tunnelv1.DataFrame]) error {
+	s.openDataActive.Add(1)
+	defer func() {
+		s.openDataActive.Add(-1)
+		s.openDataExited.Add(1)
+	}()
+	return s.benchRelayServer.OpenData(ds)
 }
 
 func BenchmarkCredentialStreamCloseLeak(b *testing.B) {
@@ -200,9 +220,11 @@ func BenchmarkCredentialStreamCloseLeak(b *testing.B) {
 	}
 	certs := initBenchCertStore(b, ca, "hk-1")
 
-	srv := &benchRelayServer{
-		opens:   make(chan *relayv1.RelayMessage, 512),
-		payload: []byte("ok"),
+	srv := &countingBenchRelayServer{
+		benchRelayServer: benchRelayServer{
+			opens:   make(chan *relayv1.RelayMessage, 512),
+			payload: []byte("ok"),
+		},
 	}
 	gs := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(ConnectorTLSConfig(certs, ca.Certificate()))),
@@ -268,14 +290,20 @@ func BenchmarkCredentialStreamCloseLeak(b *testing.B) {
 	} {
 		b.Run(tc.name, func(b *testing.B) {
 			b.ReportAllocs()
-			var totalLeakedG int64
-			var iterSeq int
+			var (
+				totalLeakedG           int64
+				totalActiveConnStreams int64
+				totalActiveOpenData    int64
+				totalOpenDataExited    int64
+				iterSeq                int
+			)
 
 			for range b.N {
 				b.StopTimer()
 				runtime.GC()
 				time.Sleep(50 * time.Millisecond)
 				baseG := runtime.NumGoroutine()
+				exitedBefore := srv.openDataExited.Load()
 				b.StartTimer()
 
 				var readBuf [64]byte
@@ -303,12 +331,14 @@ func BenchmarkCredentialStreamCloseLeak(b *testing.B) {
 					_ = conn.Close()
 				}
 
+				b.StopTimer()
 				time.Sleep(50 * time.Millisecond)
 				runtime.GC()
-				leakedG := max(int64(runtime.NumGoroutine()-baseG), 0)
-				totalLeakedG += leakedG
+				totalLeakedG += max(int64(runtime.NumGoroutine()-baseG), 0)
+				totalActiveConnStreams += c.streams.Load()
+				totalActiveOpenData += srv.openDataActive.Load()
+				totalOpenDataExited += srv.openDataExited.Load() - exitedBefore
 
-				b.StopTimer()
 				waitDeadline := time.Now().Add(3 * time.Second)
 				for runtime.NumGoroutine() > baseG+8 && time.Now().Before(waitDeadline) {
 					time.Sleep(50 * time.Millisecond)
@@ -316,6 +346,9 @@ func BenchmarkCredentialStreamCloseLeak(b *testing.B) {
 			}
 
 			b.ReportMetric(float64(totalLeakedG)/float64(b.N), "leaked_goroutines")
+			b.ReportMetric(float64(totalActiveConnStreams)/float64(b.N), "active_connector_streams")
+			b.ReportMetric(float64(totalActiveOpenData)/float64(b.N), "active_server_opendata")
+			b.ReportMetric(float64(totalOpenDataExited)/float64(b.N), "opendata_exited")
 		})
 	}
 }

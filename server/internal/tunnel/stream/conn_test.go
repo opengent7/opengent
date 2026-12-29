@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -687,6 +688,24 @@ func TestAbortStateMatrixAndConcurrency(t *testing.T) {
 		if err := cNil.Close(); err != nil {
 			t.Fatalf("Close with nil callback: %v", err)
 		}
+
+		sClosed := newStuck()
+		sClosed.sends = make(chan *tunnelv1.DataFrame, 4)
+		defer sClosed.cancel()
+		cClosed := NewConn("closed-write-deadline", sClosed, sClosed.cancel, func() {})
+		if err := cClosed.Close(); err != nil {
+			t.Fatalf("Close: %v", err)
+		}
+		if err := cClosed.SetWriteDeadline(time.Now().Add(time.Hour)); err != nil {
+			t.Fatalf("SetWriteDeadline after Close: %v", err)
+		}
+		cClosed.timerMu.Lock()
+		wt := cClosed.writeTimer
+		cClosed.timerMu.Unlock()
+		if wt != nil {
+			t.Fatal("SetWriteDeadline after Close must not arm writeTimer")
+		}
+		_ = cClosed.Abort()
 	})
 
 	t.Run("mark_peer_eof_fast_close_matrix", func(t *testing.T) {
@@ -860,4 +879,167 @@ func (c *pipeCopySpyConn) ReadFrom(r io.Reader) (int64, error) {
 func (c *pipeCopySpyConn) WriteTo(w io.Writer) (int64, error) {
 	c.writeToCalls.Add(1)
 	return io.Copy(w, onlyReader{c.Conn})
+}
+
+func newUnixPair(tb testing.TB) (*net.UnixConn, *net.UnixConn) {
+	tb.Helper()
+	dir, err := os.MkdirTemp("/tmp", "og-u-*")
+	if err != nil {
+		tb.Fatalf("mkdirtemp: %v", err)
+	}
+	tb.Cleanup(func() { _ = os.RemoveAll(dir) })
+	sockPath := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", sockPath)
+	if err != nil {
+		tb.Fatalf("listen unix: %v", err)
+	}
+	tb.Cleanup(func() { _ = ln.Close() })
+	type acceptRes struct {
+		c   net.Conn
+		err error
+	}
+	ch := make(chan acceptRes, 1)
+	go func() {
+		c, err := ln.Accept()
+		ch <- acceptRes{c: c, err: err}
+	}()
+	c1, err := net.Dial("unix", sockPath)
+	if err != nil {
+		tb.Fatalf("dial unix: %v", err)
+	}
+	res := <-ch
+	if res.err != nil {
+		_ = c1.Close()
+		tb.Fatalf("accept unix: %v", res.err)
+	}
+	return c1.(*net.UnixConn), res.c.(*net.UnixConn)
+}
+
+func TestPipeZeroCopyPairDetectionAndLifecycle(t *testing.T) {
+	tcpLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tcpLn.Close() }()
+
+	verifyNativePair := func(t *testing.T, peerA, pipeA, pipeB, peerB net.Conn, closeWriteA func() error) {
+		t.Helper()
+		if !supportsZeroCopyPair(pipeA, pipeB) {
+			t.Fatalf("supportsZeroCopyPair(%T, %T) = false, want true", pipeA, pipeB)
+		}
+		payload := bytes.Repeat([]byte("zero-copy-payload-"), 2048)
+		reply := bytes.Repeat([]byte("reverse-direction-"), 1024)
+		wantFwd := sha256.Sum256(payload)
+		wantRev := sha256.Sum256(reply)
+
+		pipeDone := make(chan struct{})
+		go func() {
+			defer close(pipeDone)
+			Pipe(pipeA, pipeB)
+		}()
+
+		gotFwd := make([]byte, len(payload))
+		gotRev := make([]byte, len(reply))
+		errCh := make(chan error, 4)
+		var ioWg sync.WaitGroup
+		ioWg.Add(4)
+		go func() {
+			defer ioWg.Done()
+			_, err := peerA.Write(payload)
+			errCh <- err
+		}()
+		go func() {
+			defer ioWg.Done()
+			_, err := peerB.Write(reply)
+			errCh <- err
+		}()
+		go func() {
+			defer ioWg.Done()
+			_, err := io.ReadFull(peerB, gotFwd)
+			errCh <- err
+		}()
+		go func() {
+			defer ioWg.Done()
+			_, err := io.ReadFull(peerA, gotRev)
+			errCh <- err
+		}()
+		ioWg.Wait()
+		close(errCh)
+		for err := range errCh {
+			if err != nil {
+				t.Fatalf("bidirectional transfer error: %v", err)
+			}
+		}
+		if sum := sha256.Sum256(gotFwd); !bytes.Equal(sum[:], wantFwd[:]) {
+			t.Fatal("forward payload mismatch")
+		}
+		if sum := sha256.Sum256(gotRev); !bytes.Equal(sum[:], wantRev[:]) {
+			t.Fatal("reverse payload mismatch")
+		}
+
+		if err := closeWriteA(); err != nil {
+			t.Fatalf("closeWriteA: %v", err)
+		}
+		select {
+		case <-pipeDone:
+		case <-time.After(time.Second):
+			t.Fatal("Pipe did not close both directions after first-direction EOF")
+		}
+		var b [1]byte
+		if _, err := peerB.Read(b[:]); !errors.Is(err, io.EOF) {
+			t.Fatalf("peerB.Read after first-direction EOF = %v, want io.EOF", err)
+		}
+		if _, err := peerA.Read(b[:]); !errors.Is(err, io.EOF) {
+			t.Fatalf("peerA.Read after Pipe closed both ends = %v, want io.EOF", err)
+		}
+		_ = peerA.Close()
+		_ = peerB.Close()
+	}
+
+	t.Run("tcp_to_tcp", func(t *testing.T) {
+		peerA, pipeA := newTCPPair(t, tcpLn)
+		peerB, pipeB := newTCPPair(t, tcpLn)
+		verifyNativePair(t, peerA, pipeA, pipeB, peerB, peerA.CloseWrite)
+	})
+
+	t.Run("unix_to_unix", func(t *testing.T) {
+		peerA, pipeA := newUnixPair(t)
+		peerB, pipeB := newUnixPair(t)
+		verifyNativePair(t, peerA, pipeA, pipeB, peerB, peerA.CloseWrite)
+	})
+
+	t.Run("tcp_to_unix", func(t *testing.T) {
+		peerA, pipeA := newTCPPair(t, tcpLn)
+		peerB, pipeB := newUnixPair(t)
+		verifyNativePair(t, peerA, pipeA, pipeB, peerB, peerA.CloseWrite)
+	})
+
+	t.Run("wrapped_conn_with_tcp_uses_pooled_path", func(t *testing.T) {
+		peerA, rawA := newTCPPair(t, tcpLn)
+		peerB, pipeB := newTCPPair(t, tcpLn)
+		spyA := &pipeCopySpyConn{Conn: rawA}
+		if supportsZeroCopyPair(spyA, pipeB) {
+			t.Fatal("supportsZeroCopyPair(wrapped, *net.TCPConn) must be false")
+		}
+		pipeDone := make(chan struct{})
+		go func() {
+			defer close(pipeDone)
+			Pipe(spyA, pipeB)
+		}()
+		go func() {
+			_, _ = peerA.Write([]byte("wrapped-ok"))
+			_ = peerA.CloseWrite()
+			_, _ = io.Copy(io.Discard, peerA)
+			_ = peerA.Close()
+		}()
+		got, err := io.ReadAll(peerB)
+		_ = peerB.Close()
+		if err != nil || string(got) != "wrapped-ok" {
+			t.Fatalf("got %q, %v; want wrapped-ok", got, err)
+		}
+		<-pipeDone
+		if spyA.readFromCalls.Load() != 0 || spyA.writeToCalls.Load() != 0 {
+			t.Fatalf("wrapped pair called ReadFrom=%d WriteTo=%d, want 0/0", spyA.readFromCalls.Load(), spyA.writeToCalls.Load())
+		}
+	})
 }
