@@ -140,20 +140,32 @@ func (h *fakeHost) run(_ context.Context, name string, args ...string) ([]byte, 
 	case "stop":
 		h.active[unit] = false
 	case "show":
-		if len(args) > 1 && args[1] == "--property=Id,ActiveState" {
+		if len(args) > 1 && strings.HasPrefix(args[1], "--property=Id,ActiveState") {
 			var sb strings.Builder
 			for i, u := range args[2:] {
 				if i > 0 {
 					sb.WriteByte('\n')
 				}
 				state := "inactive"
+				pid := "0"
+				inv := ""
 				if h.active[u] {
 					state = "active"
+					pid = "1234"
+					inv = "stable"
 				}
 				sb.WriteString("Id=")
 				sb.WriteString(u)
 				sb.WriteString("\nActiveState=")
 				sb.WriteString(state)
+				if strings.Contains(args[1], "MainPID") {
+					sb.WriteString("\nMainPID=")
+					sb.WriteString(pid)
+				}
+				if strings.Contains(args[1], "InvocationID") {
+					sb.WriteString("\nInvocationID=")
+					sb.WriteString(inv)
+				}
 				sb.WriteByte('\n')
 			}
 			return []byte(sb.String()), nil

@@ -99,16 +99,17 @@ func systemdImageFlightKey(image, registryToken string) string {
 }
 
 type Provider struct {
-	o             Options
-	mu            sync.Mutex
-	pullMu        sync.RWMutex
-	pullFlightMu  sync.Mutex
-	pullFlights   map[string]*pullFlight
-	openIdentity  func(string, string, record, int) (*os.Root, error)
-	inFlightPulls atomic.Int32
-	recs          map[string]record
-	stateFile     string
-	rootfsTTL     atomic.Int64
+	o                     Options
+	mu                    sync.Mutex
+	pullMu                sync.RWMutex
+	pullFlightMu          sync.Mutex
+	pullFlights           map[string]*pullFlight
+	openIdentity          func(string, string, record, int) (*os.Root, error)
+	identityVerifyTimeout time.Duration
+	inFlightPulls         atomic.Int32
+	recs                  map[string]record
+	stateFile             string
+	rootfsTTL             atomic.Int64
 }
 
 func New(o Options) (*Provider, error) {
@@ -144,8 +145,9 @@ func New(o Options) (*Provider, error) {
 	}
 	p := &Provider{
 		o: o, recs: map[string]record{}, pullFlights: map[string]*pullFlight{},
-		stateFile:    filepath.Join(o.DataDir, "systemd-instances.json"),
-		openIdentity: openProcessIdentity,
+		stateFile:             filepath.Join(o.DataDir, "systemd-instances.json"),
+		openIdentity:          openProcessIdentity,
+		identityVerifyTimeout: defaultIdentityVerifyTimeout,
 	}
 	if o.Pull == nil {
 		p.o.Pull = func(ctx context.Context, image, registryToken string) (string, error) {
@@ -485,66 +487,115 @@ func (p *Provider) ensureUsers(ctx context.Context, instanceID string, id Identi
 	}
 }
 
-const systemctlShowBatchSize = 256
+const (
+	systemctlShowBatchSize = 256
+	systemctlShowUnitProps = "--property=Id,ActiveState,MainPID,InvocationID"
+)
+
+type unitState struct {
+	activeState  string
+	mainPID      string
+	invocationID string
+}
+
+func (u unitState) invocation() (invocation, bool) {
+	return parseInvocation(u.activeState, u.mainPID, u.invocationID)
+}
+
+func internActiveState(v []byte) string {
+	switch string(v) {
+	case "active":
+		return "active"
+	case "inactive":
+		return "inactive"
+	case "activating":
+		return "activating"
+	case "deactivating":
+		return "deactivating"
+	case "reloading":
+		return "reloading"
+	case "failed":
+		return "failed"
+	case "dead":
+		return "dead"
+	default:
+		return string(v)
+	}
+}
 
 func (p *Provider) unitState(ctx context.Context, name string) (string, error) {
 	out, err := p.o.Run(ctx, "systemctl", "show", "--property=ActiveState", "--value", name)
 	return strings.TrimSpace(string(out)), err
 }
 
-func parseUnitStates(out []byte) map[string]string {
-	states := map[string]string{}
-	var curID, curState string
+func parseUnitStates(out []byte) map[string]unitState {
+	states := map[string]unitState{}
+	parseUnitStatesInto(states, out)
+	return states
+}
+
+func parseUnitStatesInto(states map[string]unitState, out []byte) {
+	var curID string
+	var cur unitState
 	flush := func() {
 		if curID != "" {
-			states[curID] = curState
+			states[curID] = cur
 		}
-		curID, curState = "", ""
+		curID = ""
+		cur = unitState{}
 	}
-	sc := bufio.NewScanner(bytes.NewReader(out))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
+	for raw := range bytes.Lines(out) {
+		line := bytes.TrimSpace(raw)
+		if len(line) == 0 {
 			flush()
 			continue
 		}
-		k, v, ok := strings.Cut(line, "=")
-		if !ok {
+		idx := bytes.IndexByte(line, '=')
+		if idx < 0 {
 			continue
 		}
-		switch k {
+		k, v := line[:idx], line[idx+1:]
+		switch string(k) {
 		case "Id":
 			if curID != "" {
 				flush()
 			}
-			curID = v
+			curID = string(v)
 		case "ActiveState":
-			curState = v
+			cur.activeState = internActiveState(v)
+		case "MainPID":
+			cur.mainPID = string(v)
+		case "InvocationID":
+			cur.invocationID = string(v)
 		}
 	}
 	flush()
-	return states
 }
 
-func (p *Provider) unitStates(ctx context.Context, units []string) (map[string]string, error) {
-	if len(units) == 0 {
-		return map[string]string{}, nil
+func (p *Provider) unitStatesChunk(ctx context.Context, units []string, dst map[string]unitState) error {
+	args := make([]string, 0, 2+len(units))
+	args = append(args, "show", systemctlShowUnitProps)
+	args = append(args, units...)
+	out, err := p.o.Run(ctx, "systemctl", args...)
+	if err != nil {
+		return err
 	}
-	states := make(map[string]string, len(units))
+	parseUnitStatesInto(dst, out)
+	return nil
+}
+
+func (p *Provider) unitStates(ctx context.Context, units []string) (map[string]unitState, error) {
+	if len(units) == 0 {
+		return map[string]unitState{}, nil
+	}
+	states := make(map[string]unitState, len(units))
 	for start := 0; start < len(units); start += systemctlShowBatchSize {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		end := min(start+systemctlShowBatchSize, len(units))
-		args := make([]string, 0, 2+(end-start))
-		args = append(args, "show", "--property=Id,ActiveState")
-		args = append(args, units[start:end]...)
-		out, err := p.o.Run(ctx, "systemctl", args...)
-		if err != nil {
+		if err := p.unitStatesChunk(ctx, units[start:end], states); err != nil {
 			return nil, err
-		}
-		for k, v := range parseUnitStates(out) {
-			states[k] = v
 		}
 	}
 	return states, nil
@@ -748,7 +799,49 @@ func (p *Provider) Status(ctx context.Context, instanceID string) (docker.Status
 	return status, nil
 }
 
+type identityVerifyCandidate struct {
+	index int
+	unit  string
+	run   invocation
+}
+
+func (p *Provider) verifyIdentityCandidates(ctx context.Context, candidates []identityVerifyCandidate, out []docker.Status) error {
+	batchCap := min(len(candidates), systemctlShowBatchSize)
+	verifyUnits := make([]string, 0, batchCap)
+	current := make(map[string]unitState, batchCap)
+	for start := 0; start < len(candidates); start += systemctlShowBatchSize {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		end := min(start+systemctlShowBatchSize, len(candidates))
+		chunk := candidates[start:end]
+		verifyUnits = verifyUnits[:0]
+		for _, c := range chunk {
+			verifyUnits = append(verifyUnits, c.unit)
+		}
+		clear(current)
+		chunkCtx, cancel := context.WithTimeout(ctx, p.verifyTimeout())
+		err := p.unitStatesChunk(chunkCtx, verifyUnits, current)
+		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return nil
+		}
+		for _, c := range chunk {
+			if cur, ok := current[c.unit].invocation(); ok && cur == c.run {
+				out[c.index].Detail = docker.DetailIdentityMissing
+			}
+		}
+	}
+	return nil
+}
+
 func (p *Provider) List(ctx context.Context) ([]docker.Status, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	p.mu.Lock()
 	ids := make([]string, 0, len(p.recs))
 	recs := make(map[string]record, len(p.recs))
@@ -766,15 +859,36 @@ func (p *Provider) List(ctx context.Context) ([]docker.Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := make([]docker.Status, 0, len(ids))
+	out := make([]docker.Status, len(ids))
+	var candidates []identityVerifyCandidate
 	for i, id := range ids {
-		st := states[units[i]]
-		status := statusOf(id, st)
-		r := recs[id]
-		if st == "active" && r.Data != nil && p.identityMissing(ctx, id, r) {
-			status.Detail = docker.DetailIdentityMissing
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		out = append(out, status)
+		unit := units[i]
+		st := states[unit]
+		out[i] = statusOf(id, st.activeState)
+		r := recs[id]
+		if st.activeState != "active" || r.Data == nil {
+			continue
+		}
+		run, ok := st.invocation()
+		if !ok {
+			continue
+		}
+		if p.identityCandidateMissing(id, r, run) {
+			candidates = append(candidates, identityVerifyCandidate{
+				index: i,
+				unit:  unit,
+				run:   run,
+			})
+		}
+	}
+	if len(candidates) == 0 {
+		return out, nil
+	}
+	if err := p.verifyIdentityCandidates(ctx, candidates, out); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
@@ -886,7 +1000,7 @@ func (p *Provider) RunningUsage(ctx context.Context) (cpuMillis, memoryBytes int
 		return 0, 0, 0, err
 	}
 	for i, id := range ids {
-		if statusOf(id, states[units[i]]).State == docker.StateRunning {
+		if statusOf(id, states[units[i]].activeState).State == docker.StateRunning {
 			r := recs[id]
 			cpuMillis += r.CPUMillis
 			memoryBytes += r.MemoryBytes
