@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"math/rand/v2"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -456,6 +458,81 @@ func (g *BudgetGuard) refreshingTotalCount() int {
 	return total
 }
 
+func assertShardCommittedHeapInvariantsLocked(t *testing.T, name string, shardIdx int, sh *budgetScopeShard) {
+	t.Helper()
+	committedScopesInMap := 0
+	for k, sc := range sh.pending {
+		if sc.key != k {
+			t.Errorf("%s shard %d pending scope key mismatch: got %+v want %+v", name, shardIdx, sc.key, k)
+			return
+		}
+		if sc.hasSingle && (sc.singleEntry.usd < 0 || sc.singleEntry.tokens < 0) {
+			t.Errorf("%s shard %d negative single uncommitted entry: %+v", name, shardIdx, sc.singleEntry)
+			return
+		}
+		for _, u := range sc.uncommitted {
+			if u.usd < 0 || u.tokens < 0 {
+				t.Errorf("%s shard %d negative map uncommitted entry: %+v", name, shardIdx, u)
+				return
+			}
+		}
+		for ci := range sc.committed {
+			if sc.committed[ci].usd < 0 || sc.committed[ci].tokens < 0 {
+				t.Errorf("%s shard %d negative committed entry at %d: %+v", name, shardIdx, ci, sc.committed[ci])
+				return
+			}
+			if ci > 0 {
+				parent := (ci - 1) / 2
+				if sc.committed[parent].occurredAtMicros > sc.committed[ci].occurredAtMicros {
+					t.Errorf("%s shard %d inner committed min-heap violated at %d", name, shardIdx, ci)
+					return
+				}
+			}
+		}
+		if len(sc.committed) > 0 {
+			committedScopesInMap++
+			if sc.committedHeapIdx < 0 || sc.committedHeapIdx >= len(sh.committedHeap) || sh.committedHeap[sc.committedHeapIdx] != sc {
+				t.Errorf("%s shard %d scope with committed entries not linked in committedHeap", name, shardIdx)
+				return
+			}
+		} else if sc.committedHeapIdx != -1 {
+			t.Errorf("%s shard %d scope without committed entries still has committedHeapIdx=%d", name, shardIdx, sc.committedHeapIdx)
+			return
+		}
+	}
+	if len(sh.committedHeap) != committedScopesInMap {
+		t.Errorf("%s shard %d committedHeap len=%d != committedScopesInMap=%d", name, shardIdx, len(sh.committedHeap), committedScopesInMap)
+		return
+	}
+	for hi, sc := range sh.committedHeap {
+		if sc == nil || sc.committedHeapIdx != hi || len(sc.committed) == 0 {
+			t.Errorf("%s shard %d invalid committedHeap entry at %d", name, shardIdx, hi)
+			return
+		}
+		if sh.pending[sc.key] != sc {
+			t.Errorf("%s shard %d committedHeap entry %+v missing from pending map", name, shardIdx, sc.key)
+			return
+		}
+		if hi > 0 {
+			parent := (hi - 1) / 2
+			if sh.committedHeap[parent].committed[0].occurredAtMicros > sc.committed[0].occurredAtMicros {
+				t.Errorf("%s shard %d outer committedHeap min-heap violated at %d", name, shardIdx, hi)
+				return
+			}
+		}
+	}
+}
+
+func assertCommittedHeapInvariants(t *testing.T, name string, tbl *budgetScopeTable) {
+	t.Helper()
+	for i := range budgetGuardShards {
+		sh := &tbl.shards[i]
+		sh.mu.Lock()
+		assertShardCommittedHeapInvariantsLocked(t, name, i, sh)
+		sh.mu.Unlock()
+	}
+}
+
 func verifyScopeTableIntegrity(t *testing.T, name string, tbl *budgetScopeTable, maxCap int) int {
 	t.Helper()
 	sumEntries := 0
@@ -489,53 +566,12 @@ func verifyScopeTableIntegrity(t *testing.T, name string, tbl *budgetScopeTable,
 			sh.mu.Unlock()
 			t.Fatalf("%s shard %d listLen=%d != mapLen=%d", name, i, listLen, mapLen)
 		}
-		committedScopesInMap := 0
-		for k, sc := range sh.pending {
-			if sc.key != k {
-				sh.mu.Unlock()
-				t.Fatalf("%s shard %d pending scope key mismatch: got %+v want %+v", name, i, sc.key, k)
-			}
-			for ci := 1; ci < len(sc.committed); ci++ {
-				parent := (ci - 1) / 2
-				if sc.committed[parent].occurredAtMicros > sc.committed[ci].occurredAtMicros {
-					sh.mu.Unlock()
-					t.Fatalf("%s shard %d inner committed min-heap violated at %d", name, i, ci)
-				}
-			}
-			if len(sc.committed) > 0 {
-				committedScopesInMap++
-				if sc.committedHeapIdx < 0 || sc.committedHeapIdx >= len(sh.committedHeap) || sh.committedHeap[sc.committedHeapIdx] != sc {
-					sh.mu.Unlock()
-					t.Fatalf("%s shard %d scope with committed entries not linked in committedHeap", name, i)
-				}
-			} else if sc.committedHeapIdx != -1 {
-				sh.mu.Unlock()
-				t.Fatalf("%s shard %d scope without committed entries still has committedHeapIdx=%d", name, i, sc.committedHeapIdx)
-			}
-		}
-		if len(sh.committedHeap) != committedScopesInMap {
-			sh.mu.Unlock()
-			t.Fatalf("%s shard %d committedHeap len=%d != committedScopesInMap=%d", name, i, len(sh.committedHeap), committedScopesInMap)
-		}
-		for hi, sc := range sh.committedHeap {
-			if sc == nil || sc.committedHeapIdx != hi || len(sc.committed) == 0 {
-				sh.mu.Unlock()
-				t.Fatalf("%s shard %d invalid committedHeap entry at %d", name, i, hi)
-			}
-			if sh.pending[sc.key] != sc {
-				sh.mu.Unlock()
-				t.Fatalf("%s shard %d committedHeap entry %+v missing from pending map", name, i, sc.key)
-			}
-			if hi > 0 {
-				parent := (hi - 1) / 2
-				if sh.committedHeap[parent].committed[0].occurredAtMicros > sc.committed[0].occurredAtMicros {
-					sh.mu.Unlock()
-					t.Fatalf("%s shard %d outer committedHeap min-heap violated at %d", name, i, hi)
-				}
-			}
-		}
+		assertShardCommittedHeapInvariantsLocked(t, name, i, sh)
 		sumEntries += mapLen
 		sh.mu.Unlock()
+	}
+	if t.Failed() {
+		t.FailNow()
 	}
 	if gotTotal := tbl.total.Load(); gotTotal != int64(sumEntries) {
 		t.Fatalf("%s atomic total=%d != actual sumEntries=%d", name, gotTotal, sumEntries)
@@ -1645,4 +1681,970 @@ func TestBudgetGuardConcurrentMultiTenantStress(t *testing.T) {
 	}
 	verifyScopeTableIntegrity(t, "stress_proj_post", &guard.proj, 32)
 	verifyScopeTableIntegrity(t, "stress_vk_post", &guard.vk, 32)
+}
+
+type oracleSQLEvent struct {
+	tenantID         string
+	projectID        string
+	virtualKeyID     string
+	occurredAtMicros int64
+	usd              float64
+	tokens           int64
+}
+
+type oraclePending struct {
+	tenantID         string
+	projectID        string
+	virtualKeyID     string
+	occurredAtMicros int64
+	dayKey           int64
+	monthKey         int64
+	usd              float64
+	tokens           int64
+}
+
+type oracleScopeSum struct {
+	count  int
+	usd    float64
+	tokens int64
+}
+
+type referenceBudgetOracle struct {
+	mu          sync.Mutex
+	projLimits  map[budgetScopeKey]BudgetLimit
+	sqlEvents   []oracleSQLEvent
+	nextID      uint64
+	uncommitted map[uint64]oraclePending
+	committed   []oraclePending
+	inflight    map[string]int32
+}
+
+func newReferenceBudgetOracle(projLimits map[budgetScopeKey]BudgetLimit) *referenceBudgetOracle {
+	return &referenceBudgetOracle{
+		projLimits:  projLimits,
+		uncommitted: map[uint64]oraclePending{},
+		inflight:    map[string]int32{},
+	}
+}
+
+func (o *referenceBudgetOracle) GetProjectBudgetAndUsage(_ context.Context, tenantID, projectID string, dayStart, monthStart, asOf time.Time) (BudgetLimit, BudgetWindowUsage, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	lim := o.projLimits[budgetScopeKey{tenantID: tenantID, scopeID: projectID}]
+	usage := o.querySQLLocked(tenantID, projectID, false, dayStart.UTC().UnixMicro(), monthStart.UTC().UnixMicro(), asOf.UTC().UnixMicro())
+	return lim, usage, nil
+}
+
+func (o *referenceBudgetOracle) GetVirtualKeyUsageWindow(_ context.Context, tenantID, virtualKeyID string, dayStart, monthStart, asOf time.Time) (BudgetWindowUsage, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.querySQLLocked(tenantID, virtualKeyID, true, dayStart.UTC().UnixMicro(), monthStart.UTC().UnixMicro(), asOf.UTC().UnixMicro()), nil
+}
+
+func (o *referenceBudgetOracle) querySQLLocked(tenantID, scopeID string, isVK bool, dayStartMicros, monthStartMicros, cutoffMicros int64) BudgetWindowUsage {
+	var u BudgetWindowUsage
+	for _, ev := range o.sqlEvents {
+		if ev.tenantID != tenantID {
+			continue
+		}
+		if isVK {
+			if ev.virtualKeyID != scopeID {
+				continue
+			}
+		} else if ev.projectID != scopeID {
+			continue
+		}
+		if ev.occurredAtMicros < monthStartMicros || ev.occurredAtMicros >= cutoffMicros {
+			continue
+		}
+		u.USDMonthly += ev.usd
+		if ev.occurredAtMicros >= dayStartMicros {
+			u.USDDaily += ev.usd
+			u.TokensDaily += ev.tokens
+		}
+	}
+	return u
+}
+
+func (o *referenceBudgetOracle) effectiveUsageLocked(tenantID, scopeID string, isVK bool, now time.Time) BudgetWindowUsage {
+	dayStart, monthStart := utcBudgetWindowStarts(now)
+	dayKey, monthKey := utcBudgetWindowKeys(now)
+	cutoffMicros := now.UTC().UnixMicro()
+	u := o.querySQLLocked(tenantID, scopeID, isVK, dayStart.UnixMicro(), monthStart.UnixMicro(), cutoffMicros)
+	addPending := func(p oraclePending) {
+		if p.tenantID != tenantID {
+			return
+		}
+		if isVK {
+			if p.virtualKeyID != scopeID {
+				return
+			}
+		} else if p.projectID != scopeID {
+			return
+		}
+		if p.dayKey == dayKey {
+			u.USDDaily += p.usd
+			u.TokensDaily += p.tokens
+		}
+		if p.monthKey == monthKey {
+			u.USDMonthly += p.usd
+		}
+	}
+	for _, p := range o.uncommitted {
+		addPending(p)
+	}
+	for _, p := range o.committed {
+		if !sqlSnapshotCoversMicros(p.occurredAtMicros, cutoffMicros) {
+			addPending(p)
+		}
+	}
+	return u
+}
+
+func (o *referenceBudgetOracle) checkAndAcquire(mc ModelCaller, now time.Time) BudgetDecision {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	var thresholdWarning bool
+	var thresholdScope string
+
+	vkLimit := BudgetLimit{
+		BudgetUSDDaily:    mc.BudgetUSDDaily,
+		BudgetUSDMonthly:  mc.BudgetUSDMonthly,
+		BudgetTokensDaily: mc.BudgetTokensDaily,
+	}
+	if mc.VirtualKeyID != "" && vkLimit.hasSpendLimit() {
+		usage := o.effectiveUsageLocked(mc.TenantID, mc.VirtualKeyID, true, now)
+		if budgetExceeded(vkLimit, usage) {
+			return BudgetDecision{
+				Allowed:    false,
+				Reason:     "virtual_key_budget_exceeded",
+				HTTPStatus: 429,
+				ErrCode:    errs.CodeQuotaExceeded,
+				Message:    "model API key budget exceeded",
+				Release:    noopRelease,
+			}
+		}
+		if budgetNearThreshold(vkLimit, usage) {
+			thresholdWarning = true
+			thresholdScope = "virtual_key"
+		}
+	}
+
+	if mc.TenantID != "" && mc.ProjectID != "" {
+		projLimit := o.projLimits[budgetScopeKey{tenantID: mc.TenantID, scopeID: mc.ProjectID}]
+		projUsage := o.effectiveUsageLocked(mc.TenantID, mc.ProjectID, false, now)
+		if projLimit.hasSpendLimit() && budgetExceeded(projLimit, projUsage) {
+			return BudgetDecision{
+				Allowed:    false,
+				Reason:     "project_budget_exceeded",
+				HTTPStatus: 429,
+				ErrCode:    errs.CodeQuotaExceeded,
+				Message:    "project LLM budget exceeded",
+				Release:    noopRelease,
+			}
+		}
+		if !thresholdWarning && projLimit.hasSpendLimit() && budgetNearThreshold(projLimit, projUsage) {
+			thresholdWarning = true
+			thresholdScope = "project"
+		}
+	}
+
+	release := noopRelease
+	if mc.VirtualKeyID != "" && mc.MaxConcurrency != nil && *mc.MaxConcurrency > 0 {
+		limit := *mc.MaxConcurrency
+		cur := o.inflight[mc.VirtualKeyID]
+		if cur >= limit {
+			return BudgetDecision{
+				Allowed:    false,
+				Reason:     "concurrency_exceeded",
+				HTTPStatus: 429,
+				ErrCode:    errs.CodeRateLimited,
+				Message:    "model API key max concurrency exceeded",
+				Release:    noopRelease,
+			}
+		}
+		o.inflight[mc.VirtualKeyID] = cur + 1
+		released := false
+		vkID := mc.VirtualKeyID
+		release = func() {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			if released {
+				return
+			}
+			released = true
+			if n := o.inflight[vkID]; n <= 1 {
+				delete(o.inflight, vkID)
+			} else {
+				o.inflight[vkID] = n - 1
+			}
+		}
+	}
+
+	return BudgetDecision{
+		Allowed:          true,
+		ThresholdWarning: thresholdWarning,
+		ThresholdScope:   thresholdScope,
+		Release:          release,
+	}
+}
+
+func (o *referenceBudgetOracle) beginPending(tenantID, projectID, virtualKeyID string, occurredAt time.Time, usd float64, tokens int64) uint64 {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.nextID++
+	id := o.nextID
+	dayKey, monthKey := utcBudgetWindowKeys(occurredAt)
+	o.uncommitted[id] = oraclePending{
+		tenantID:         tenantID,
+		projectID:        projectID,
+		virtualKeyID:     virtualKeyID,
+		occurredAtMicros: occurredAt.UTC().UnixMicro(),
+		dayKey:           dayKey,
+		monthKey:         monthKey,
+		usd:              usd,
+		tokens:           tokens,
+	}
+	return id
+}
+
+func (o *referenceBudgetOracle) finishPending(id uint64, committed bool, doneAt time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	p, ok := o.uncommitted[id]
+	if !ok {
+		return
+	}
+	delete(o.uncommitted, id)
+	if !committed {
+		return
+	}
+	o.sqlEvents = append(o.sqlEvents, oracleSQLEvent{
+		tenantID:         p.tenantID,
+		projectID:        p.projectID,
+		virtualKeyID:     p.virtualKeyID,
+		occurredAtMicros: p.occurredAtMicros,
+		usd:              p.usd,
+		tokens:           p.tokens,
+	})
+	if !sqlSnapshotCoversMicros(p.occurredAtMicros, doneAt.UTC().UnixMicro()) {
+		o.committed = append(o.committed, p)
+	}
+}
+
+func (o *referenceBudgetOracle) recordCommittedSQL(tenantID, projectID, virtualKeyID string, occurredAt time.Time, usd float64, tokens int64) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.sqlEvents = append(o.sqlEvents, oracleSQLEvent{
+		tenantID:         tenantID,
+		projectID:        projectID,
+		virtualKeyID:     virtualKeyID,
+		occurredAtMicros: occurredAt.UTC().UnixMicro(),
+		usd:              usd,
+		tokens:           tokens,
+	})
+}
+
+func (o *referenceBudgetOracle) pendingScopeSums(isVK bool, nowMicros int64) (uncommitted, uncoveredCommitted map[budgetScopeKey]oracleScopeSum) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	uncommitted = map[budgetScopeKey]oracleScopeSum{}
+	uncoveredCommitted = map[budgetScopeKey]oracleScopeSum{}
+	scopeKey := func(p oraclePending) (budgetScopeKey, bool) {
+		if p.tenantID == "" {
+			return budgetScopeKey{}, false
+		}
+		if isVK {
+			if p.virtualKeyID == "" {
+				return budgetScopeKey{}, false
+			}
+			return budgetScopeKey{tenantID: p.tenantID, scopeID: p.virtualKeyID}, true
+		}
+		if p.projectID == "" {
+			return budgetScopeKey{}, false
+		}
+		return budgetScopeKey{tenantID: p.tenantID, scopeID: p.projectID}, true
+	}
+	for _, p := range o.uncommitted {
+		if k, ok := scopeKey(p); ok {
+			s := uncommitted[k]
+			s.count++
+			s.usd += p.usd
+			s.tokens += p.tokens
+			uncommitted[k] = s
+		}
+	}
+	for _, p := range o.committed {
+		if sqlSnapshotCoversMicros(p.occurredAtMicros, nowMicros) {
+			continue
+		}
+		if k, ok := scopeKey(p); ok {
+			s := uncoveredCommitted[k]
+			s.count++
+			s.usd += p.usd
+			s.tokens += p.tokens
+			uncoveredCommitted[k] = s
+		}
+	}
+	return uncommitted, uncoveredCommitted
+}
+
+func tablePendingScopeSums(tbl *budgetScopeTable, nowMicros int64) (uncommitted, uncoveredCommitted map[budgetScopeKey]oracleScopeSum, totalCommittedCount int, totalCommittedUSD float64, totalCommittedTokens int64) {
+	uncommitted = map[budgetScopeKey]oracleScopeSum{}
+	uncoveredCommitted = map[budgetScopeKey]oracleScopeSum{}
+	for i := range budgetGuardShards {
+		sh := &tbl.shards[i]
+		sh.mu.Lock()
+		for k, sc := range sh.pending {
+			var us oracleScopeSum
+			if sc.hasSingle {
+				us.count++
+				us.usd += sc.singleEntry.usd
+				us.tokens += sc.singleEntry.tokens
+			}
+			for _, e := range sc.uncommitted {
+				us.count++
+				us.usd += e.usd
+				us.tokens += e.tokens
+			}
+			if us.count > 0 {
+				uncommitted[k] = us
+			}
+			var cs oracleScopeSum
+			for _, e := range sc.committed {
+				totalCommittedCount++
+				totalCommittedUSD += e.usd
+				totalCommittedTokens += e.tokens
+				if !sqlSnapshotCoversMicros(e.occurredAtMicros, nowMicros) {
+					cs.count++
+					cs.usd += e.usd
+					cs.tokens += e.tokens
+				}
+			}
+			if cs.count > 0 {
+				uncoveredCommitted[k] = cs
+			}
+		}
+		sh.mu.Unlock()
+	}
+	return uncommitted, uncoveredCommitted, totalCommittedCount, totalCommittedUSD, totalCommittedTokens
+}
+
+func assertScopeSumMapsEqual(t *testing.T, label string, got, want map[budgetScopeKey]oracleScopeSum) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s scope count mismatch: got %d (%+v), want %d (%+v)", label, len(got), got, len(want), want)
+	}
+	for k, w := range want {
+		g, ok := got[k]
+		if !ok {
+			t.Fatalf("%s missing scope %+v (want %+v)", label, k, w)
+		}
+		if g.count != w.count || math.Abs(g.usd-w.usd) > 1e-9 || g.tokens != w.tokens {
+			t.Fatalf("%s scope %+v mismatch: got %+v, want %+v", label, k, g, w)
+		}
+	}
+}
+
+func invalidateScopeCacheEntry(tbl *budgetScopeTable, key budgetScopeKey) {
+	sh := &tbl.shards[tbl.shardIndex(key)]
+	sh.mu.Lock()
+	if e := sh.cache.entries[key]; e != nil {
+		sh.cache.unlink(e)
+		delete(sh.cache.entries, key)
+		tbl.total.Add(-1)
+	}
+	sh.mu.Unlock()
+}
+
+func totalCommittedHeapEntries(tbl *budgetScopeTable) int {
+	total := 0
+	for i := range budgetGuardShards {
+		sh := &tbl.shards[i]
+		sh.mu.Lock()
+		total += len(sh.committedHeap)
+		sh.mu.Unlock()
+	}
+	return total
+}
+
+func drainDormantCommittedShards(t *testing.T, guard *BudgetGuard) {
+	t.Helper()
+	probeKeys := make([]ModelCaller, 0, budgetGuardShards)
+	found := make([]bool, budgetGuardShards)
+	remaining := budgetGuardShards
+	for i := range 50000 {
+		if remaining == 0 {
+			break
+		}
+		tid := fmt.Sprintf("tnt_drain_%d", i)
+		pid := "prj_drain"
+		idx := guard.proj.shardIndex(budgetScopeKey{tenantID: tid, scopeID: pid})
+		if !found[idx] {
+			found[idx] = true
+			remaining--
+			probeKeys = append(probeKeys, ModelCaller{
+				Upstream:       Upstream{TenantID: tid, ProjectID: pid},
+				VirtualKeyID:   fmt.Sprintf("mvk_drain_%d", i),
+				BudgetUSDDaily: f64p(1_000_000.0),
+			})
+		}
+	}
+	vkFound := make([]bool, budgetGuardShards)
+	vkRemaining := budgetGuardShards
+	for i := range 50000 {
+		if vkRemaining == 0 {
+			break
+		}
+		tid := fmt.Sprintf("tnt_vkdrain_%d", i)
+		vkid := fmt.Sprintf("mvk_vkdrain_%d", i)
+		idx := guard.vk.shardIndex(budgetScopeKey{tenantID: tid, scopeID: vkid})
+		if !vkFound[idx] {
+			vkFound[idx] = true
+			vkRemaining--
+			probeKeys = append(probeKeys, ModelCaller{
+				Upstream:       Upstream{TenantID: tid, ProjectID: ""},
+				VirtualKeyID:   vkid,
+				BudgetUSDDaily: f64p(1_000_000.0),
+			})
+		}
+	}
+	for round := range 32 {
+		if guard.pendingScopeCount() == 0 && totalCommittedHeapEntries(&guard.proj) == 0 && totalCommittedHeapEntries(&guard.vk) == 0 {
+			return
+		}
+		for _, mc := range probeKeys {
+			d, err := guard.CheckAndAcquire(t.Context(), mc)
+			if err != nil {
+				t.Fatalf("drain round %d CheckAndAcquire(%+v): %v", round, mc, err)
+			}
+			d.Release()
+		}
+	}
+}
+
+func TestBudgetGuardDifferentialOracle(t *testing.T) {
+	caps := []int{1, 4, 16, 64, maxBudgetCacheEntries}
+	for _, includeFailedPersist := range []bool{false, true} {
+		modeName := "exact_parity"
+		opsPerCap := 2500
+		if includeFailedPersist {
+			modeName = "with_finish_false_fail_closed"
+			opsPerCap = 800
+		}
+		for _, capVal := range caps {
+			t.Run(fmt.Sprintf("%s/cap=%d", modeName, capVal), func(t *testing.T) {
+				rng := rand.New(rand.NewPCG(uint64(0xB0D6E700+capVal), uint64(opsPerCap+1))) //nolint:gosec // deterministic PRNG for differential proof
+				base := time.Date(2026, 12, 30, 23, 58, 0, 0, time.UTC)
+				clk := &fakeClock{now: base}
+
+				tenants := []string{"tnt_a", "tnt_b", "tnt_c"}
+				projects := []string{"prj_1", "prj_2", "prj_3"}
+				vks := []string{"", "mvk_1", "mvk_2", "mvk_3"}
+
+				projLimits := map[budgetScopeKey]BudgetLimit{}
+				for ti, tid := range tenants {
+					for pi, pid := range projects {
+						daily := float64(10 + ((ti+pi)%3)*5)
+						monthly := daily * 2.5
+						tokDaily := int64(400 + ((ti+pi)%3)*200)
+						projLimits[budgetScopeKey{tenantID: tid, scopeID: pid}] = BudgetLimit{
+							BudgetUSDDaily:    f64p(daily),
+							BudgetUSDMonthly:  f64p(monthly),
+							BudgetTokensDaily: i64p(tokDaily),
+						}
+					}
+				}
+
+				oracle := newReferenceBudgetOracle(projLimits)
+				guard := NewBudgetGuard(oracle, clk)
+				guard.proj.maxEntries = capVal
+				guard.vk.maxEntries = capVal
+
+				type activePending struct {
+					oracleID         uint64
+					sutFinish        func(bool)
+					occurredAtMicros int64
+				}
+				type activeLease struct {
+					sutRelease    func()
+					oracleRelease func()
+				}
+				var pendingList []activePending
+				var leases []activeLease
+				maxOccurredAt := base
+
+				makeCaller := func() ModelCaller {
+					tid := tenants[rng.IntN(len(tenants))]
+					pid := projects[rng.IntN(len(projects))]
+					vk := vks[rng.IntN(len(vks))]
+					mc := ModelCaller{
+						Upstream:   Upstream{TenantID: tid, ProjectID: pid},
+						InstanceID: "ins_1",
+					}
+					if vk != "" {
+						mc.VirtualKeyID = tid + "_" + vk
+						mc.BudgetUSDDaily = f64p(10.0)
+						mc.BudgetUSDMonthly = f64p(25.0)
+						mc.BudgetTokensDaily = i64p(500)
+						mc.MaxConcurrency = i32p(3)
+					}
+					return mc
+				}
+
+				usdIncrements := []float64{0.25, 0.5, 0.75, 1.25, 2.0}
+				tokenIncrements := []int64{10, 25, 50, 100}
+				jitterOffsets := []time.Duration{
+					-5 * time.Microsecond,
+					-500 * time.Nanosecond,
+					0,
+					500 * time.Nanosecond,
+					time.Microsecond,
+					2 * time.Second,
+					10 * time.Second,
+				}
+				clockSteps := []time.Duration{
+					0,
+					400 * time.Nanosecond,
+					time.Microsecond,
+					500 * time.Microsecond,
+					2 * time.Second,
+					16 * time.Second,
+					3 * time.Minute,
+					24 * time.Hour,
+				}
+
+				for step := range opsPerCap {
+					op := rng.IntN(100)
+					switch {
+					case op < 35:
+						mc := makeCaller()
+						now := clk.now
+						sutDec, err := guard.CheckAndAcquire(t.Context(), mc)
+						if err != nil {
+							t.Fatalf("step %d: CheckAndAcquire unexpected error: %v", step, err)
+						}
+						oraDec := oracle.checkAndAcquire(mc, now)
+						if !includeFailedPersist {
+							if sutDec.Allowed != oraDec.Allowed ||
+								sutDec.Reason != oraDec.Reason ||
+								sutDec.HTTPStatus != oraDec.HTTPStatus ||
+								sutDec.ErrCode != oraDec.ErrCode ||
+								sutDec.ThresholdWarning != oraDec.ThresholdWarning ||
+								sutDec.ThresholdScope != oraDec.ThresholdScope {
+								t.Fatalf("step %d (cap=%d): decision mismatch for %+v at %v:\n  SUT   = %+v\n  ORACLE= %+v",
+									step, capVal, mc, now, sutDec, oraDec)
+							}
+							if sutDec.Allowed {
+								if rng.IntN(2) == 0 && len(leases) < 16 {
+									leases = append(leases, activeLease{sutRelease: sutDec.Release, oracleRelease: oraDec.Release})
+								} else {
+									sutDec.Release()
+									oraDec.Release()
+								}
+							}
+						} else {
+							if !oraDec.Allowed && sutDec.Allowed {
+								t.Fatalf("step %d (cap=%d): fail-closed violation: oracle denied (%+v) while SUT allowed (%+v)",
+									step, capVal, oraDec, sutDec)
+							}
+							if sutDec.Allowed {
+								sutDec.Release()
+							}
+							if oraDec.Allowed {
+								oraDec.Release()
+							}
+						}
+
+					case op < 60:
+						mc := makeCaller()
+						occurredAt := clk.now.Add(jitterOffsets[rng.IntN(len(jitterOffsets))])
+						if occurredAt.After(maxOccurredAt) {
+							maxOccurredAt = occurredAt
+						}
+						usd := usdIncrements[rng.IntN(len(usdIncrements))]
+						tok := tokenIncrements[rng.IntN(len(tokenIncrements))]
+						oid := oracle.beginPending(mc.TenantID, mc.ProjectID, mc.VirtualKeyID, occurredAt, usd, tok)
+						sfin := guard.BeginPendingSpend(mc.TenantID, mc.ProjectID, mc.VirtualKeyID, occurredAt, usd, tok)
+						pendingList = append(pendingList, activePending{
+							oracleID:         oid,
+							sutFinish:        sfin,
+							occurredAtMicros: occurredAt.UTC().UnixMicro(),
+						})
+
+					case op < 80:
+						if len(pendingList) == 0 {
+							continue
+						}
+						idx := rng.IntN(len(pendingList))
+						item := pendingList[idx]
+						pendingList[idx] = pendingList[len(pendingList)-1]
+						pendingList = pendingList[:len(pendingList)-1]
+						committed := true
+						if includeFailedPersist && rng.IntN(3) == 0 {
+							committed = false
+						}
+						doneAt := clk.now
+						oracle.finishPending(item.oracleID, committed, doneAt)
+						item.sutFinish(committed)
+						item.sutFinish(committed)
+
+					case op < 86:
+						if len(leases) > 0 {
+							idx := rng.IntN(len(leases))
+							l := leases[idx]
+							leases[idx] = leases[len(leases)-1]
+							leases = leases[:len(leases)-1]
+							l.sutRelease()
+							l.sutRelease()
+							l.oracleRelease()
+						}
+
+					case op < 91:
+						clk.now = clk.now.Add(2 * time.Microsecond)
+						mc := makeCaller()
+						occurredAt := clk.now.Add(-time.Microsecond)
+						if occurredAt.After(maxOccurredAt) {
+							maxOccurredAt = occurredAt
+						}
+						usd := usdIncrements[rng.IntN(len(usdIncrements))]
+						tok := tokenIncrements[rng.IntN(len(tokenIncrements))]
+						oracle.recordCommittedSQL(mc.TenantID, mc.ProjectID, mc.VirtualKeyID, occurredAt, usd, tok)
+						guard.RecordSpendAt(mc.TenantID, mc.ProjectID, mc.VirtualKeyID, occurredAt, usd, tok)
+
+					case op < 95:
+						mc := makeCaller()
+						invalidateScopeCacheEntry(&guard.proj, budgetScopeKey{tenantID: mc.TenantID, scopeID: mc.ProjectID})
+						if mc.VirtualKeyID != "" {
+							invalidateScopeCacheEntry(&guard.vk, budgetScopeKey{tenantID: mc.TenantID, scopeID: mc.VirtualKeyID})
+						}
+
+					default:
+						delta := clockSteps[rng.IntN(len(clockSteps))]
+						clk.now = clk.now.Add(delta)
+					}
+
+					nowMicros := clk.now.UTC().UnixMicro()
+					gotProjUnc, gotProjCom, _, _, _ := tablePendingScopeSums(&guard.proj, nowMicros)
+					wantProjUnc, wantProjCom := oracle.pendingScopeSums(false, nowMicros)
+					assertScopeSumMapsEqual(t, fmt.Sprintf("step=%d proj.uncommitted", step), gotProjUnc, wantProjUnc)
+					assertScopeSumMapsEqual(t, fmt.Sprintf("step=%d proj.uncovered_committed", step), gotProjCom, wantProjCom)
+
+					gotVKUnc, gotVKCom, _, _, _ := tablePendingScopeSums(&guard.vk, nowMicros)
+					wantVKUnc, wantVKCom := oracle.pendingScopeSums(true, nowMicros)
+					assertScopeSumMapsEqual(t, fmt.Sprintf("step=%d vk.uncommitted", step), gotVKUnc, wantVKUnc)
+					assertScopeSumMapsEqual(t, fmt.Sprintf("step=%d vk.uncovered_committed", step), gotVKCom, wantVKCom)
+
+					if step%25 == 0 {
+						verifyScopeTableIntegrity(t, fmt.Sprintf("diff_proj_step%d", step), &guard.proj, capVal)
+						verifyScopeTableIntegrity(t, fmt.Sprintf("diff_vk_step%d", step), &guard.vk, capVal)
+					}
+				}
+
+				for _, l := range leases {
+					l.sutRelease()
+					l.oracleRelease()
+				}
+				for _, item := range pendingList {
+					oracle.finishPending(item.oracleID, true, clk.now)
+					item.sutFinish(true)
+				}
+				if inf := guard.inflightTotalCount(); inf != 0 {
+					t.Fatalf("cap=%d leaked %d inflight slots after draining leases", capVal, inf)
+				}
+				if ref := guard.refreshingTotalCount(); ref != 0 {
+					t.Fatalf("cap=%d leaked %d refreshing trackers", capVal, ref)
+				}
+
+				drainTime := maxOccurredAt.Add(time.Hour)
+				if clk.now.After(drainTime) {
+					drainTime = clk.now.Add(time.Hour)
+				}
+				clk.now = drainTime
+
+				if includeFailedPersist {
+					for _, tid := range tenants {
+						for _, pid := range projects {
+							for _, vk := range vks {
+								mc := ModelCaller{Upstream: Upstream{TenantID: tid, ProjectID: pid}, InstanceID: "ins_1"}
+								if vk != "" {
+									mc.VirtualKeyID = tid + "_" + vk
+									mc.BudgetUSDDaily = f64p(10.0)
+									mc.BudgetUSDMonthly = f64p(25.0)
+									mc.BudgetTokensDaily = i64p(500)
+									mc.MaxConcurrency = i32p(3)
+								}
+								sutDec, err := guard.CheckAndAcquire(t.Context(), mc)
+								if err != nil {
+									t.Fatalf("post-TTL CheckAndAcquire error: %v", err)
+								}
+								oraDec := oracle.checkAndAcquire(mc, clk.now)
+								if sutDec.Allowed != oraDec.Allowed || sutDec.Reason != oraDec.Reason {
+									t.Fatalf("post-TTL convergence mismatch for %+v: SUT=%+v ORACLE=%+v", mc, sutDec, oraDec)
+								}
+								sutDec.Release()
+								oraDec.Release()
+							}
+						}
+					}
+				}
+
+				drainDormantCommittedShards(t, guard)
+				if leaked := guard.pendingScopeCount(); leaked != 0 {
+					t.Fatalf("cap=%d leaked %d pending scopes after drain", capVal, leaked)
+				}
+				if h := totalCommittedHeapEntries(&guard.proj) + totalCommittedHeapEntries(&guard.vk); h != 0 {
+					t.Fatalf("cap=%d leaked %d committedHeap entries after drain", capVal, h)
+				}
+				assertCommittedHeapInvariants(t, "diff_final_proj", &guard.proj)
+				assertCommittedHeapInvariants(t, "diff_final_vk", &guard.vk)
+				verifyScopeTableIntegrity(t, "diff_final_proj_table", &guard.proj, capVal)
+				verifyScopeTableIntegrity(t, "diff_final_vk_table", &guard.vk, capVal)
+			})
+		}
+	}
+}
+
+type chaosBudgetStore struct {
+	projLimit BudgetLimit
+	projUsage BudgetWindowUsage
+	vkUsage   BudgetWindowUsage
+	calls     atomic.Int64
+}
+
+func (s *chaosBudgetStore) GetProjectBudgetAndUsage(ctx context.Context, _, _ string, _, _, _ time.Time) (BudgetLimit, BudgetWindowUsage, error) {
+	n := s.calls.Add(1)
+	if n%29 == 0 {
+		return BudgetLimit{}, BudgetWindowUsage{}, errors.New("injected transient project store error")
+	}
+	if n%11 == 0 {
+		timer := time.NewTimer(50 * time.Microsecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return BudgetLimit{}, BudgetWindowUsage{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return s.projLimit, s.projUsage, nil
+}
+
+func (s *chaosBudgetStore) GetVirtualKeyUsageWindow(ctx context.Context, _, _ string, _, _, _ time.Time) (BudgetWindowUsage, error) {
+	n := s.calls.Add(1)
+	if n%31 == 0 {
+		return BudgetWindowUsage{}, errors.New("injected transient vk store error")
+	}
+	if n%13 == 0 {
+		timer := time.NewTimer(50 * time.Microsecond)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return BudgetWindowUsage{}, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return s.vkUsage, nil
+}
+
+func TestBudgetGuardConcurrentChaosAndRaceStress(t *testing.T) {
+	base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	clk := newAtomicBenchClock(base)
+	st := &chaosBudgetStore{
+		projLimit: BudgetLimit{
+			BudgetUSDDaily:    f64p(50_000.0),
+			BudgetUSDMonthly:  f64p(200_000.0),
+			BudgetTokensDaily: i64p(50_000_000),
+		},
+		projUsage: BudgetWindowUsage{USDDaily: 1.0, USDMonthly: 1.0, TokensDaily: 100},
+		vkUsage:   BudgetWindowUsage{USDDaily: 0.5, USDMonthly: 0.5, TokensDaily: 50},
+	}
+	guard := NewBudgetGuard(st, clk)
+	const smallCap = 8
+	guard.proj.maxEntries = smallCap
+	guard.vk.maxEntries = smallCap
+	guard.cacheTTL = time.Millisecond
+
+	tenants := []string{"tnt_0", "tnt_1", "tnt_2", "tnt_3"}
+	projects := []string{"prj_0", "prj_1", "prj_2"}
+	vks := []string{"mvk_0", "mvk_1", "mvk_2"}
+
+	stopObserver := make(chan struct{})
+	observerDone := make(chan struct{})
+	go func() {
+		defer close(observerDone)
+		for {
+			select {
+			case <-stopObserver:
+				return
+			default:
+				if guard.inflightTotalCount() < 0 {
+					t.Errorf("observed negative inflight count")
+					return
+				}
+				assertCommittedHeapInvariants(t, "chaos_live_proj", &guard.proj)
+				assertCommittedHeapInvariants(t, "chaos_live_vk", &guard.vk)
+				if totalProj := guard.proj.total.Load(); totalProj < 0 || totalProj > smallCap {
+					t.Errorf("observed out-of-bounds proj total=%d (cap=%d)", totalProj, smallCap)
+					return
+				}
+				if totalVK := guard.vk.total.Load(); totalVK < 0 || totalVK > smallCap {
+					t.Errorf("observed out-of-bounds vk total=%d (cap=%d)", totalVK, smallCap)
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}()
+
+	const (
+		workers = 32
+		iters   = 300
+	)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			rng := rand.New(rand.NewPCG(uint64(worker+1)*9973, 0xC4A05)) //nolint:gosec // deterministic PRNG for chaos stress test
+			var openPending []func(bool)
+			defer func() {
+				for _, fin := range openPending {
+					fin(true)
+				}
+			}()
+
+			for i := range iters {
+				tid := tenants[rng.IntN(len(tenants))]
+				pid := projects[rng.IntN(len(projects))]
+				vkid := tid + "_" + vks[rng.IntN(len(vks))]
+				mc := ModelCaller{
+					Upstream:          Upstream{TenantID: tid, ProjectID: pid},
+					VirtualKeyID:      vkid,
+					BudgetUSDDaily:    f64p(50_000.0),
+					BudgetUSDMonthly:  f64p(200_000.0),
+					BudgetTokensDaily: i64p(50_000_000),
+					MaxConcurrency:    i32p(6),
+				}
+
+				switch rng.IntN(10) {
+				case 0, 1, 2:
+					d, err := guard.CheckAndAcquire(t.Context(), mc)
+					if err == nil {
+						if i%3 == 0 {
+							var relWG sync.WaitGroup
+							relWG.Add(2)
+							go func() { defer relWG.Done(); d.Release() }()
+							go func() { defer relWG.Done(); d.Release() }()
+							relWG.Wait()
+						} else {
+							d.Release()
+						}
+					} else if d.Release != nil {
+						d.Release()
+					}
+
+				case 3:
+					cctx, cancel := context.WithCancel(t.Context())
+					if rng.IntN(2) == 0 {
+						cancel()
+					} else {
+						go func() {
+							time.Sleep(15 * time.Microsecond)
+							cancel()
+						}()
+					}
+					d, err := guard.CheckAndAcquire(cctx, mc)
+					cancel()
+					if err == nil && d.Release != nil {
+						d.Release()
+					}
+
+				case 4, 5:
+					now := clk.Now()
+					jitter := time.Duration(rng.IntN(7)-2) * time.Millisecond
+					fin := guard.BeginPendingSpend(tid, pid, vkid, now.Add(jitter), 0.25, 25)
+					openPending = append(openPending, fin)
+					if len(openPending) > 4 {
+						pop := openPending[0]
+						openPending = openPending[1:]
+						committed := rng.IntN(4) != 0
+						if i%5 == 0 {
+							var finWG sync.WaitGroup
+							finWG.Add(2)
+							go func() { defer finWG.Done(); pop(committed) }()
+							go func() { defer finWG.Done(); pop(!committed) }()
+							finWG.Wait()
+						} else {
+							pop(committed)
+						}
+					}
+
+				case 6:
+					if len(openPending) > 0 {
+						idx := rng.IntN(len(openPending))
+						pop := openPending[idx]
+						openPending[idx] = openPending[len(openPending)-1]
+						openPending = openPending[:len(openPending)-1]
+						pop(rng.IntN(3) != 0)
+					}
+
+				case 7:
+					guard.RecordSpendAt(tid, pid, vkid, clk.Now().Add(-time.Microsecond), 0.25, 10)
+
+				case 8:
+					invalidateScopeCacheEntry(&guard.proj, budgetScopeKey{tenantID: tid, scopeID: pid})
+					invalidateScopeCacheEntry(&guard.vk, budgetScopeKey{tenantID: tid, scopeID: vkid})
+
+				case 9:
+					clk.Set(clk.Now().Add(2 * time.Millisecond))
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+	close(stopObserver)
+	<-observerDone
+
+	if inf := guard.inflightTotalCount(); inf != 0 {
+		t.Fatalf("chaos stress leaked %d inflight reservations", inf)
+	}
+	if ref := guard.refreshingTotalCount(); ref != 0 {
+		t.Fatalf("chaos stress leaked %d refreshing trackers", ref)
+	}
+	verifyScopeTableIntegrity(t, "chaos_post_proj", &guard.proj, smallCap)
+	verifyScopeTableIntegrity(t, "chaos_post_vk", &guard.vk, smallCap)
+
+	nowMicros := clk.Now().UTC().UnixMicro()
+	projUnc, _, _, _, _ := tablePendingScopeSums(&guard.proj, nowMicros)
+	vkUnc, _, _, _, _ := tablePendingScopeSums(&guard.vk, nowMicros)
+	if len(projUnc) != 0 || len(vkUnc) != 0 {
+		t.Fatalf("expected 0 uncommitted entries after workers finished, got proj=%d vk=%d", len(projUnc), len(vkUnc))
+	}
+
+	clk.Set(clk.Now().Add(24 * time.Hour))
+	guard.store = &fakeBudgetStore{
+		projLimit: st.projLimit,
+		projUsage: st.projUsage,
+		vkUsage:   st.vkUsage,
+	}
+	drainDormantCommittedShards(t, guard)
+
+	finalMicros := clk.Now().UTC().UnixMicro()
+	projUnc2, _, projComCount, projComUSD, projComTokens := tablePendingScopeSums(&guard.proj, finalMicros)
+	vkUnc2, _, vkComCount, vkComUSD, vkComTokens := tablePendingScopeSums(&guard.vk, finalMicros)
+	if len(projUnc2) != 0 || len(vkUnc2) != 0 ||
+		projComCount != 0 || projComUSD != 0 || projComTokens != 0 ||
+		vkComCount != 0 || vkComUSD != 0 || vkComTokens != 0 {
+		t.Fatalf("chaos stress pending totals did not converge to 0: proj(unc=%d com=%d usd=%.4f tok=%d) vk(unc=%d com=%d usd=%.4f tok=%d)",
+			len(projUnc2), projComCount, projComUSD, projComTokens,
+			len(vkUnc2), vkComCount, vkComUSD, vkComTokens)
+	}
+	if leaked := guard.pendingScopeCount(); leaked != 0 {
+		t.Fatalf("chaos stress leaked %d pending scopes after drain", leaked)
+	}
+	if heaps := totalCommittedHeapEntries(&guard.proj) + totalCommittedHeapEntries(&guard.vk); heaps != 0 {
+		t.Fatalf("chaos stress leaked %d committedHeap entries after drain", heaps)
+	}
+	verifyScopeTableIntegrity(t, "chaos_final_proj", &guard.proj, smallCap)
+	verifyScopeTableIntegrity(t, "chaos_final_vk", &guard.vk, smallCap)
 }
