@@ -90,6 +90,9 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
   const navigate = useNavigate();
   const canViewInstances = useCan("instances.view");
   const managePool = isPoolTenant(tenant);
+  const tabs: readonly AnyTargetTab[] = managePool ? POOL_TARGET_TABS : TARGET_TABS;
+  const current = tabs.includes(tab) ? tab : "nodes";
+  const isNodesTab = current === "nodes" || current === "settings";
   const query = useQuery(targetQuery(tenant, targetId));
   const readOnly = query.data ? isReadOnlyPool(query.data, tenant) : false;
   const driversQuery = useQuery({
@@ -97,9 +100,11 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
     enabled: !managePool && query.data?.type === "sandbox",
     retry: false,
   });
+  const baseNodesQuery = nodesQuery(tenant, targetId);
   const nodes = useQuery({
-    ...nodesQuery(tenant, targetId),
-    enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox",
+    ...baseNodesQuery,
+    enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox" && isNodesTab,
+    refetchInterval: isNodesTab ? baseNodesQuery.refetchInterval : false,
   });
   const reclaimable = useQuery({
     ...reclaimablePlacementsQuery(tenant, targetId),
@@ -108,8 +113,6 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
   });
   const reclaimableCount = reclaimable.data?.items.length ?? 0;
   const [addNode, setAddNode] = useState(false);
-  const tabs: readonly AnyTargetTab[] = managePool ? POOL_TARGET_TABS : TARGET_TABS;
-  const current = tabs.includes(tab) ? tab : "nodes";
   const backToList = () =>
     managePool
       ? navigate({ to: "/platform/pool" })
