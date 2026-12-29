@@ -365,6 +365,92 @@ func TestObjectStoreDeleteBatchIdempotencyAndBucketErrors(t *testing.T) {
 		}
 	})
 
+	t.Run("single key ambiguous or non-NoSuchKey 404 fails closed", func(t *testing.T) {
+		k := keys[0]
+		cases := []struct {
+			name            string
+			detail          mockS3SingleFail
+			wantUnconfirmed bool
+			wantS3Code      string
+		}{
+			{
+				name:            "empty body 404",
+				detail:          mockS3SingleFail{status: http.StatusNotFound, rawBody: true, body: ""},
+				wantUnconfirmed: true,
+			},
+			{
+				name:            "malformed XML 404",
+				detail:          mockS3SingleFail{status: http.StatusNotFound, rawBody: true, contentType: "application/xml", body: `<Error><Code>NoSuchBucket`},
+				wantUnconfirmed: true,
+			},
+			{
+				name:            "reverse proxy HTML 404",
+				detail:          mockS3SingleFail{status: http.StatusNotFound, rawBody: true, contentType: "text/html", body: `<html><body>404 Not Found</body></html>`},
+				wantUnconfirmed: true,
+			},
+			{
+				name:       "empty Error XML without Code 404",
+				detail:     mockS3SingleFail{status: http.StatusNotFound, rawBody: true, contentType: "application/xml", body: `<Error/>`},
+				wantS3Code: "",
+			},
+			{
+				name:       "explicit NoSuchBucket XML 404",
+				detail:     mockS3SingleFail{status: http.StatusNotFound, code: minio.NoSuchBucket},
+				wantS3Code: minio.NoSuchBucket,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				srv := newMockS3Server(mockS3Config{
+					singleFailDetails: map[string]mockS3SingleFail{k: tc.detail},
+				})
+				defer srv.close()
+
+				err := srv.storeWithMaxRetries(t, 1).DeleteBatch(context.Background(), scope, []string{k})
+				if err == nil {
+					t.Fatalf("DeleteBatch(%s) = nil, want fail-closed error", tc.name)
+				}
+				var batchErr *DeleteBatchError
+				if !errors.As(err, &batchErr) || batchErr.Failed[k] == nil {
+					t.Fatalf("DeleteBatch(%s) err = %v, want *DeleteBatchError containing %s", tc.name, err, k)
+				}
+				if errors.Is(err, ErrNotFound) || errors.Is(batchErr.Failed[k], ErrNotFound) {
+					t.Fatalf("DeleteBatch(%s) must NOT be masked as ErrNotFound: %v", tc.name, err)
+				}
+				if tc.wantUnconfirmed && !errors.Is(batchErr.Failed[k], ErrUnconfirmedDelete) {
+					t.Fatalf("DeleteBatch(%s) err = %v, want ErrUnconfirmedDelete", tc.name, batchErr.Failed[k])
+				}
+				if tc.wantS3Code != "" {
+					var s3Err minio.ErrorResponse
+					if !errors.As(batchErr.Failed[k], &s3Err) || s3Err.Code != tc.wantS3Code {
+						t.Fatalf("DeleteBatch(%s) s3Err = %+v, want code %q", tc.name, s3Err, tc.wantS3Code)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("501 fallback single-key empty-body 404 fails closed", func(t *testing.T) {
+		subKeys := keys[:3]
+		srv := newMockS3Server(mockS3Config{
+			batchUnsupported: http.StatusNotImplemented,
+			singleFailDetails: map[string]mockS3SingleFail{
+				subKeys[1]: {status: http.StatusNotFound, rawBody: true, body: ""},
+			},
+		})
+		defer srv.close()
+
+		err := srv.storeWithMaxRetries(t, 1).DeleteBatch(context.Background(), scope, subKeys)
+		var batchErr *DeleteBatchError
+		if !errors.As(err, &batchErr) || len(batchErr.Failed) != 1 || !errors.Is(batchErr.Failed[subKeys[1]], ErrUnconfirmedDelete) {
+			t.Fatalf("501 fallback empty-body 404 err = %v, want ErrUnconfirmedDelete on %s only", err, subKeys[1])
+		}
+		if errors.Is(batchErr.Failed[subKeys[1]], ErrNotFound) {
+			t.Fatalf("501 fallback empty-body 404 must not be masked as ErrNotFound: %v", batchErr.Failed[subKeys[1]])
+		}
+	})
+
 	t.Run("NoSuchBucket 404 fails closed and is NOT swallowed", func(t *testing.T) {
 		allKeys := makeBenchKeys(t, scope, 1200)
 		srv := newMockS3Server(mockS3Config{

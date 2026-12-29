@@ -211,6 +211,14 @@ func compatibility(t *testing.T, s *Store) {
 			if _, perr := s.Put(ctx, scope, k, strings.NewReader("pack-data"), int64(len("pack-data")), "application/octet-stream"); perr != nil {
 				t.Fatal(perr)
 			}
+			uploadedKey := k
+			t.Cleanup(func() {
+				cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if cerr := s.Delete(cleanupCtx, scope, uploadedKey); cerr != nil && !errors.Is(cerr, ErrNotFound) {
+					t.Errorf("cleanup delete %s: %v", uploadedKey, cerr)
+				}
+			})
 		}
 		otherKey, _ := other.Key("instances", "ins_other", "packs", "secret.pack")
 		if err := s.DeleteBatch(ctx, scope, append(append([]string(nil), batchKeys...), otherKey)); !errors.Is(err, ErrOutOfScope) {

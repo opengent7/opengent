@@ -47,8 +47,11 @@ type mockS3ErrorXML struct {
 }
 
 type mockS3SingleFail struct {
-	status int
-	code   string
+	status      int
+	code        string
+	rawBody     bool
+	body        string
+	contentType string
 }
 
 type mockS3Config struct {
@@ -219,6 +222,14 @@ func (m *mockS3Server) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if detail, fail := m.cfg.singleFailDetails[key]; fail {
+			if detail.rawBody {
+				if detail.contentType != "" {
+					w.Header().Set("Content-Type", detail.contentType)
+				}
+				w.WriteHeader(detail.status)
+				_, _ = io.WriteString(w, detail.body)
+				return
+			}
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(detail.status)
 			_ = xml.NewEncoder(w).Encode(mockS3ErrorXML{Code: detail.code, Message: "denied", Key: key})

@@ -318,7 +318,15 @@ func (s *Store) removeObjectIdempotent(ctx context.Context, key string) error {
 
 func isNoSuchKeyErr(err error) bool {
 	var resp minio.ErrorResponse
-	return errors.As(err, &resp) && resp.Code == minio.NoSuchKey
+	if !errors.As(err, &resp) || resp.Code != minio.NoSuchKey {
+		return false
+	}
+	// Multi-object <DeleteResult> per-key errors have StatusCode == 0.
+	// Single-object HTTP 404 responses must carry an explicit parsed S3 <Error> XML body
+	// (XMLName.Local == "Error"); reject minio-go's synthetic 404 NoSuchKey fallback
+	// produced when a reverse proxy or broken S3 endpoint returns an empty, HTML, or
+	// malformed-XML 404 response.
+	return resp.StatusCode == 0 || resp.XMLName.Local == "Error"
 }
 
 func isBatchDeleteUnsupported(err error) bool {
@@ -339,7 +347,10 @@ func isPerKeyDeleteError(err error) bool {
 
 func mapDeleteBatchErr(key string, err error) error {
 	var resp minio.ErrorResponse
-	if errors.As(err, &resp) && resp.Code == minio.NoSuchBucket {
+	if errors.As(err, &resp) && (resp.Code == minio.NoSuchBucket || resp.StatusCode == http.StatusNotFound) {
+		if resp.Code == minio.NoSuchKey && resp.XMLName.Local == "" {
+			return fmt.Errorf("object %s: %w: ambiguous HTTP 404 without S3 Error XML: %w", key, ErrUnconfirmedDelete, err)
+		}
 		return fmt.Errorf("object %s: %w", key, err)
 	}
 	return mapErr(key, err)

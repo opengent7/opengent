@@ -1302,7 +1302,7 @@ func TestObjectStoreServiceBatchVsSequentialDBAndAuditParity(t *testing.T) {
 						out.deletedSnaps++
 						return pgconn.NewCommandTag("DELETE 1"), nil
 					case strings.Contains(query, "-- name: InsertAuditLog "):
-						out.auditActions = append(out.auditActions, fmt.Sprintf("%v:%v", args[4], args[5]))
+						out.auditActions = append(out.auditActions, fmt.Sprintf("%v:%v:%v:%v", args[7], args[8], args[9], args[11]))
 						return pgconn.NewCommandTag("INSERT 1"), nil
 					default:
 						t.Fatalf("unexpected Exec: %s", query)
@@ -1333,16 +1333,23 @@ func TestObjectStoreServiceBatchVsSequentialDBAndAuditParity(t *testing.T) {
 			httpStatus int
 			wantCode   errs.Code
 			wantSnaps  int
+			wantAudits []string
 		}{
-			{name: "idempotent_NoSuchKey", failKeys: map[string]string{segKeys[2]: "NoSuchKey", segKeys[7]: "NoSuchKey"}, wantCode: "", wantSnaps: 1},
+			{
+				name:       "idempotent_NoSuchKey",
+				failKeys:   map[string]string{segKeys[2]: "NoSuchKey", segKeys[7]: "NoSuchKey"},
+				wantCode:   "",
+				wantSnaps:  1,
+				wantAudits: []string{"deleteInstanceSnapshot:snapshot:" + snapID + ":success"},
+			},
 			{name: "partial_failure", failKeys: map[string]string{segKeys[4]: "AccessDenied"}, wantCode: errs.CodeUnavailable, wantSnaps: 0},
 			{name: "fatal_failure", httpStatus: 403, wantCode: errs.CodeUnavailable, wantSnaps: 0},
 		} {
 			t.Run(sc.name, func(t *testing.T) {
 				batchOut := runRemove(t, true, sc.failKeys, sc.httpStatus)
 				seqOut := runRemove(t, false, sc.failKeys, sc.httpStatus)
-				if batchOut.errCode != sc.wantCode || batchOut.deletedSnaps != sc.wantSnaps {
-					t.Fatalf("batch outcome = %+v, want code=%q snaps=%d", batchOut, sc.wantCode, sc.wantSnaps)
+				if batchOut.errCode != sc.wantCode || batchOut.deletedSnaps != sc.wantSnaps || !slices.Equal(batchOut.auditActions, sc.wantAudits) {
+					t.Fatalf("batch outcome = %+v, want code=%q snaps=%d audits=%v", batchOut, sc.wantCode, sc.wantSnaps, sc.wantAudits)
 				}
 				if batchOut.errCode != seqOut.errCode || batchOut.deletedSnaps != seqOut.deletedSnaps || !slices.Equal(batchOut.auditActions, seqOut.auditActions) {
 					t.Fatalf("batch vs sequential parity mismatch: batch=%+v seq=%+v", batchOut, seqOut)
@@ -1488,7 +1495,7 @@ func TestObjectStoreServiceBatchVsSequentialDBAndAuditParity(t *testing.T) {
 				exec: func(query string, args ...any) (pgconn.CommandTag, error) {
 					switch {
 					case strings.Contains(query, "-- name: InsertAuditLog "):
-						out.auditActions = append(out.auditActions, fmt.Sprintf("%v:%v", args[4], args[5]))
+						out.auditActions = append(out.auditActions, fmt.Sprintf("%v:%v:%v:%v", args[7], args[8], args[9], args[11]))
 						return pgconn.NewCommandTag("INSERT 1"), nil
 					case strings.Contains(query, "-- name: DeleteTenant "):
 						out.deletedTenants++
@@ -1517,16 +1524,23 @@ func TestObjectStoreServiceBatchVsSequentialDBAndAuditParity(t *testing.T) {
 			httpStatus  int
 			wantErr     bool
 			wantTenants int
+			wantAudits  []string
 		}{
-			{name: "idempotent_NoSuchKey", failKeys: map[string]string{tenantKeys[0]: "NoSuchKey", tenantKeys[6]: "NoSuchKey"}, wantErr: false, wantTenants: 1},
+			{
+				name:        "idempotent_NoSuchKey",
+				failKeys:    map[string]string{tenantKeys[0]: "NoSuchKey", tenantKeys[6]: "NoSuchKey"},
+				wantErr:     false,
+				wantTenants: 1,
+				wantAudits:  []string{"purgeTenant:tenant:" + tenantID + ":success"},
+			},
 			{name: "partial_failure", failKeys: map[string]string{tenantKeys[5]: "AccessDenied"}, wantErr: true, wantTenants: 0},
 			{name: "fatal_failure", httpStatus: 403, wantErr: true, wantTenants: 0},
 		} {
 			t.Run(sc.name, func(t *testing.T) {
 				batchOut := runPurge(t, true, sc.failKeys, sc.httpStatus)
 				seqOut := runPurge(t, false, sc.failKeys, sc.httpStatus)
-				if batchOut.hasErr != sc.wantErr || batchOut.deletedTenants != sc.wantTenants {
-					t.Fatalf("batch outcome = %+v, want err=%v tenants=%d", batchOut, sc.wantErr, sc.wantTenants)
+				if batchOut.hasErr != sc.wantErr || batchOut.deletedTenants != sc.wantTenants || !slices.Equal(batchOut.auditActions, sc.wantAudits) {
+					t.Fatalf("batch outcome = %+v, want err=%v tenants=%d audits=%v", batchOut, sc.wantErr, sc.wantTenants, sc.wantAudits)
 				}
 				if batchOut.hasErr != seqOut.hasErr || batchOut.deletedTenants != seqOut.deletedTenants || !slices.Equal(batchOut.auditActions, seqOut.auditActions) {
 					t.Fatalf("batch vs sequential parity mismatch: batch=%+v seq=%+v", batchOut, seqOut)
@@ -1599,7 +1613,7 @@ func TestObjectStoreServiceBatchVsSequentialDBAndAuditParity(t *testing.T) {
 						out.deletedHolds = append(out.deletedHolds, args[0].(string))
 						return pgconn.NewCommandTag("DELETE 1"), nil
 					case strings.Contains(query, "-- name: InsertAuditLog "):
-						out.auditActions = append(out.auditActions, fmt.Sprintf("%v:%v", args[4], args[5]))
+						out.auditActions = append(out.auditActions, fmt.Sprintf("%v:%v:%v:%v", args[7], args[8], args[9], args[11]))
 						return pgconn.NewCommandTag("INSERT 1"), nil
 					default:
 						t.Fatalf("unexpected Exec: %s", query)
@@ -1628,16 +1642,27 @@ func TestObjectStoreServiceBatchVsSequentialDBAndAuditParity(t *testing.T) {
 			failKeys    map[string]string
 			httpStatus  int
 			wantDeleted int
+			wantAudits  []string
 		}{
-			{name: "idempotent_NoSuchKey", failKeys: map[string]string{keys[1]: "NoSuchKey", keys[5]: "NoSuchKey"}, wantDeleted: 8},
-			{name: "partial_failure", failKeys: map[string]string{keys[2]: "AccessDenied", keys[6]: "AccessDenied"}, wantDeleted: 6},
+			{
+				name:        "idempotent_NoSuchKey",
+				failKeys:    map[string]string{keys[1]: "NoSuchKey", keys[5]: "NoSuchKey"},
+				wantDeleted: 8,
+				wantAudits:  []string{"collectAgentArtifactObjects:platform_settings:agent_packages:success"},
+			},
+			{
+				name:        "partial_failure",
+				failKeys:    map[string]string{keys[2]: "AccessDenied", keys[6]: "AccessDenied"},
+				wantDeleted: 6,
+				wantAudits:  []string{"collectAgentArtifactObjects:platform_settings:agent_packages:success"},
+			},
 			{name: "fatal_failure", httpStatus: 403, wantDeleted: 0},
 		} {
 			t.Run(sc.name, func(t *testing.T) {
 				batchOut := runGC(t, true, sc.failKeys, sc.httpStatus)
 				seqOut := runGC(t, false, sc.failKeys, sc.httpStatus)
-				if batchOut.deleted != sc.wantDeleted || len(batchOut.deletedHolds) != sc.wantDeleted {
-					t.Fatalf("batch outcome = %+v, want deleted=%d", batchOut, sc.wantDeleted)
+				if batchOut.deleted != sc.wantDeleted || len(batchOut.deletedHolds) != sc.wantDeleted || !slices.Equal(batchOut.auditActions, sc.wantAudits) {
+					t.Fatalf("batch outcome = %+v, want deleted=%d audits=%v", batchOut, sc.wantDeleted, sc.wantAudits)
 				}
 				if batchOut.deleted != seqOut.deleted || !slices.Equal(batchOut.deletedHolds, seqOut.deletedHolds) || !slices.Equal(batchOut.auditActions, seqOut.auditActions) {
 					t.Fatalf("batch vs sequential parity mismatch: batch=%+v seq=%+v", batchOut, seqOut)
