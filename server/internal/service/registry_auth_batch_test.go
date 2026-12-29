@@ -30,6 +30,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 const (
@@ -44,95 +45,6 @@ const (
 	regTestWrongSecret = "ogr_test_robot_secret_material_wrong"
 	regTestIP          = "203.0.113.10"
 )
-
-var errRegistryAuthBatchQueued = errors.New("test: sqlc query queued into registry auth read batch")
-
-type registryAuthCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type registryAuthCaptureDBTX struct {
-	queries []registryAuthCapturedQuery
-}
-
-func (c *registryAuthCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, registryAuthCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errRegistryAuthBatchQueued
-}
-
-func (c *registryAuthCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, registryAuthCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errRegistryAuthBatchQueued
-}
-
-func (c *registryAuthCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, registryAuthCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return registryAuthCaptureRow{}
-}
-
-type registryAuthCaptureRow struct{}
-
-func (registryAuthCaptureRow) Scan(_ ...any) error { return errRegistryAuthBatchQueued }
-
-type registryAuthReplayDBTX struct {
-	db       *registryAuthBatchFakeDB
-	captured []registryAuthCapturedQuery
-	used     int
-}
-
-func (r *registryAuthReplayDBTX) nextCaptured() (registryAuthCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return registryAuthCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *registryAuthReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *registryAuthReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *registryAuthReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return errRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type registryAuthCountingDBTX struct {
-	db     *registryAuthBatchFakeDB
-	onCall func()
-}
-
-func (c *registryAuthCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *registryAuthCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *registryAuthCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type registryTargetTypeRow struct {
 	val string
@@ -255,8 +167,7 @@ type registryRecordedAudit struct {
 }
 
 type registryAuthBatchFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	targets          map[string]registryTargetFixture
 	robots           map[string]sqlc.RegistryRobotCredential
@@ -286,9 +197,7 @@ type registryAuthBatchFakeDB struct {
 
 func (d *registryAuthBatchFakeDB) recordQuery(name string) {
 	d.queries.Add(1)
-	if d.skipHistory {
-		return
-	}
+
 	d.mu.Lock()
 	d.queryOrder = append(d.queryOrder, name)
 	d.mu.Unlock()
@@ -306,7 +215,7 @@ func (d *registryAuthBatchFakeDB) Exec(_ context.Context, sql string, args ...an
 		d.insertAuditLogCount.Add(1)
 		d.mu.Lock()
 		err := d.insertAuditErr
-		if err == nil && !d.skipHistory && len(args) >= 10 {
+		if err == nil && len(args) >= 10 {
 			tenantTxt, _ := args[1].(pgtype.Text)
 			actorType, _ := args[2].(string)
 			actorID, _ := args[3].(string)
@@ -348,9 +257,9 @@ func (d *registryAuthBatchFakeDB) QueryRow(_ context.Context, sql string, args .
 		tenantID, _ := args[1].(string)
 		poolTenantID, _ := args[2].(string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastTargetTypeArgs = []string{id, tenantID, poolTenantID}
-		}
+
+		d.lastTargetTypeArgs = []string{id, tenantID, poolTenantID}
+
 		qErr := d.getTargetTypeErr
 		t, ok := d.targets[id]
 		d.mu.Unlock()
@@ -472,9 +381,7 @@ func (d *registryAuthBatchFakeDB) QueryRow(_ context.Context, sql string, args .
 }
 
 type registryAuthBatchBaseStore struct {
-	db          *registryAuthBatchFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *registryAuthBatchFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -489,9 +396,6 @@ type registryAuthBatchBaseStore struct {
 
 func (s *registryAuthBatchBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *registryAuthBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -499,7 +403,7 @@ func (s *registryAuthBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s
 func (s *registryAuthBatchBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.txs.Add(1)
 	s.addRTT(1)
-	err := fn(sqlc.New(&registryAuthCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -507,13 +411,13 @@ func (s *registryAuthBatchBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Q
 func (s *registryAuthBatchBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&registryAuthCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -538,55 +442,17 @@ func (s *registryAuthBatchStore) WithScopeReadBatch(_ context.Context, scope sto
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &registryAuthCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errRegistryAuthBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.txs.Add(1)
+		s.addRTT(1)
 		return nil
-	}
-
-	s.txs.Add(1)
-	s.addRTT(1)
-
-	repDB := &registryAuthReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type registryAuthStoreMode struct {

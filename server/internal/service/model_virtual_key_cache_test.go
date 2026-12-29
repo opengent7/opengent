@@ -89,7 +89,6 @@ type vkMockStore struct {
 	rawMGSettings []byte
 	poolSem       chan struct{}
 
-	simDelay    time.Duration
 	onBeforeRow func(keyID string)
 
 	dbAuthReads  atomic.Int64
@@ -98,15 +97,14 @@ type vkMockStore struct {
 	batchCalls   atomic.Int64
 }
 
-func newVKMockStore(poolSize int, simDelay time.Duration) *vkMockStore {
+func newVKMockStore(poolSize int) *vkMockStore {
 	var sem chan struct{}
 	if poolSize > 0 {
 		sem = make(chan struct{}, poolSize)
 	}
 	return &vkMockStore{
-		rows:     make(map[string]vkAuthRowData),
-		poolSem:  sem,
-		simDelay: simDelay,
+		rows:    make(map[string]vkAuthRowData),
+		poolSem: sem,
 	}
 }
 
@@ -153,13 +151,6 @@ func (m *vkMockStore) withPool(ctx context.Context, fn func() error) error {
 		select {
 		case m.poolSem <- struct{}{}:
 			defer func() { <-m.poolSem }()
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	if m.simDelay > 0 {
-		select {
-		case <-time.After(m.simDelay):
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -286,7 +277,7 @@ func (c *vkMutableClock) Advance(d time.Duration) {
 
 func TestModelVirtualKeyAuthFailClosedWithoutPubSub(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	st := newVKMockStore(0, 0)
+	st := newVKMockStore(0)
 	_, tok := st.addKey("tnt_1", "prj_1", "usr_1", now)
 
 	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
@@ -315,7 +306,7 @@ func TestModelVirtualKeyAuthFailClosedWithoutPubSub(t *testing.T) {
 
 func TestModelVirtualKeyAuthPubSubCacheHitSecretCheckAndDisconnectFailClosed(t *testing.T) {
 	clk := &vkMutableClock{now: time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)}
-	st := newVKMockStore(0, 0)
+	st := newVKMockStore(0)
 	keyID, tok := st.addKey("tnt_1", "prj_1", "usr_1", clk.Now())
 
 	bus := &vkTestBus{}
@@ -447,7 +438,7 @@ func TestModelVirtualKeyAuthPubSubCacheHitSecretCheckAndDisconnectFailClosed(t *
 
 func TestModelVirtualKeyAuthEpochFencePreventsStaleWriteback(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	st := newVKMockStore(0, 0)
+	st := newVKMockStore(0)
 	keyA, tokA := st.addKey("tnt_a", "prj_a", "usr_a", now)
 	keyB, tokB := st.addKey("tnt_b", "prj_b", "usr_b", now)
 
@@ -484,7 +475,7 @@ func TestModelVirtualKeyAuthEpochFencePreventsStaleWriteback(t *testing.T) {
 
 func TestModelVirtualKeyAuthBadCondition10kKeys1kTenants200Goroutines(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	st := newVKMockStore(9, 0)
+	st := newVKMockStore(9)
 	bus := &vkTestBus{}
 	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
 	defer func() { _ = svc.Close() }()
@@ -562,7 +553,7 @@ func TestModelVirtualKeyAuthBadCondition10kKeys1kTenants200Goroutines(t *testing
 
 func TestModelVirtualKeyAuthBadCondition100kUnknownAndMalformedKeys(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	st := newVKMockStore(9, 0)
+	st := newVKMockStore(9)
 	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
 	defer func() { _ = svc.Close() }()
 	svc.EnableSingleProcessCache()
@@ -645,7 +636,7 @@ func (b *liveBacklogBus) SubscribeLive(_ context.Context, _ string) (pubsub.Subs
 
 func TestModelVirtualKeyAuthFailClosedImmediatelyOnBufferedBacklogDisconnect(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	st := newVKMockStore(0, 0)
+	st := newVKMockStore(0)
 	keyID, tok := st.addKey("tnt_1", "prj_1", "usr_1", now)
 
 	consumerPaused := make(chan struct{})
@@ -717,7 +708,7 @@ func TestModelVirtualKeyAuthFailClosedImmediatelyOnBufferedBacklogDisconnect(t *
 
 func TestModelVirtualKeyAuthPubSubLoopExitsCleanlyOnErrBusClosed(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	st := newVKMockStore(0, 0)
+	st := newVKMockStore(0)
 
 	bus := &liveBacklogBus{}
 	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
@@ -817,7 +808,7 @@ func (m *nodeEphemeralReclaimMockStore) WithScopeTx(_ context.Context, _ store.S
 
 func TestEphemeralLeaseNodeSideReclaimInvalidatesSingleProcessVirtualKeyCache(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	vkStore := newVKMockStore(0, 0)
+	vkStore := newVKMockStore(0)
 	keyID, tok := vkStore.addKey("tnt_node_eph", "prj_1", "usr_1", now)
 	vkStore.mutateKey(keyID, func(r *sqlc.GetModelVirtualKeyAuthByIDRow) {
 		r.InstanceID = "ins_node_eph"
@@ -891,7 +882,7 @@ func TestEphemeralLeaseNodeSideReclaimInvalidatesSingleProcessVirtualKeyCache(t 
 
 func TestModelVirtualKeyAuthSingleflightClonesSlicesPerCaller(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	st := newVKMockStore(0, 0)
+	st := newVKMockStore(0)
 	_, tok := st.addKey("tnt_sf", "prj_sf", "usr_sf", now)
 
 	started := make(chan struct{})
@@ -956,7 +947,7 @@ func TestModelVirtualKeyAuthSingleflightClonesSlicesPerCaller(t *testing.T) {
 
 func TestModelVirtualKeyAuthNegativeCacheGatingEpochFenceAndClone(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	st := newVKMockStore(0, 0)
+	st := newVKMockStore(0)
 	svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
 	defer func() { _ = svc.Close() }()
 
@@ -1061,7 +1052,7 @@ func TestModelVirtualKeyAuthNegativeCacheGatingEpochFenceAndClone(t *testing.T) 
 
 func TestModelVirtualKeyAuthCorruptModelGatewaySettingsFallsBackToDefault(t *testing.T) {
 	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	st := newVKMockStore(0, 0)
+	st := newVKMockStore(0)
 	st.rawMGSettings = []byte("{corrupt-json")
 	_, tok := st.addKey("tnt_1", "prj_1", "usr_1", now)
 
@@ -1073,58 +1064,4 @@ func TestModelVirtualKeyAuthCorruptModelGatewaySettingsFallsBackToDefault(t *tes
 	if st.auditInserts.Load() != 0 {
 		t.Fatalf("default settings must not audit requests, got %d", st.auditInserts.Load())
 	}
-}
-
-func BenchmarkModelVirtualKeyAuthSimulated1msRTT(b *testing.B) {
-	now := time.Date(2026, 12, 26, 8, 0, 0, 0, time.UTC)
-	const rtt = 1 * time.Millisecond
-
-	b.Run("Legacy_9RTT_10ConnPool", func(b *testing.B) {
-		st := newVKMockStore(9, 9*rtt)
-		_, tok := st.addKey("tnt_1", "prj_1", "usr_1", now)
-		svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
-		defer func() { _ = svc.Close() }()
-		b.ResetTimer()
-		b.RunParallel(func(pb *testing.PB) {
-			for pb.Next() {
-				if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	})
-
-	b.Run("New_Miss_1RTT_10ConnPool", func(b *testing.B) {
-		st := newVKMockStore(9, 1*rtt)
-		_, tok := st.addKey("tnt_1", "prj_1", "usr_1", now)
-		svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
-		defer func() { _ = svc.Close() }()
-		b.ResetTimer()
-		b.RunParallel(func(pb *testing.PB) {
-			for pb.Next() {
-				if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	})
-
-	b.Run("New_CachedHit_0RTT_10ConnPool", func(b *testing.B) {
-		st := newVKMockStore(9, 1*rtt)
-		_, tok := st.addKey("tnt_1", "prj_1", "usr_1", now)
-		svc := NewModelVirtualKeyAuthService(st, fixedClock(now), slog.New(slog.DiscardHandler))
-		defer func() { _ = svc.Close() }()
-		svc.EnableSingleProcessCache()
-		if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); err != nil {
-			b.Fatal(err)
-		}
-		b.ResetTimer()
-		b.RunParallel(func(pb *testing.PB) {
-			for pb.Next() {
-				if _, err := svc.AuthenticateVirtualKey(context.Background(), tok); err != nil {
-					b.Fatal(err)
-				}
-			}
-		})
-	})
 }

@@ -23,96 +23,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errCredProbeBatchQueued = errors.New("test: sqlc query queued into credential/probe read batch")
-
-type credProbeCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type credProbeCaptureDBTX struct {
-	queries []credProbeCapturedQuery
-}
-
-func (c *credProbeCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, credProbeCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errCredProbeBatchQueued
-}
-
-func (c *credProbeCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, credProbeCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errCredProbeBatchQueued
-}
-
-func (c *credProbeCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, credProbeCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return credProbeCaptureRow{}
-}
-
-type credProbeCaptureRow struct{}
-
-func (credProbeCaptureRow) Scan(_ ...any) error { return errCredProbeBatchQueued }
-
-type credProbeReplayDBTX struct {
-	db       *credProbeFakeDB
-	captured []credProbeCapturedQuery
-	used     int
-}
-
-func (r *credProbeReplayDBTX) nextCaptured() (credProbeCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return credProbeCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *credProbeReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *credProbeReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *credProbeReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return errRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type credProbeCountingDBTX struct {
-	db     *credProbeFakeDB
-	onCall func()
-}
-
-func (c *credProbeCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *credProbeCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *credProbeCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type credProbeStructRow[T any] struct {
 	val T
@@ -137,8 +49,7 @@ func (r credProbeStructRow[T]) Scan(dest ...any) error {
 }
 
 type credProbeFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	connCreds    map[string]sqlc.GetModelGatewayConnectionCredentialRow
 	accountCreds map[string]sqlc.GetModelGatewayAccountCredentialRow
@@ -165,9 +76,7 @@ type credProbeFakeDB struct {
 
 func (d *credProbeFakeDB) recordQuery(name string) {
 	d.queries.Add(1)
-	if d.skipHistory {
-		return
-	}
+
 	d.mu.Lock()
 	d.queryOrder = append(d.queryOrder, name)
 	d.mu.Unlock()
@@ -333,9 +242,7 @@ func (d *credProbeFakeDB) Query(_ context.Context, sql string, args ...any) (pgx
 }
 
 type credProbeBaseStore struct {
-	db          *credProbeFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *credProbeFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -350,9 +257,6 @@ type credProbeBaseStore struct {
 
 func (s *credProbeBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *credProbeBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -360,7 +264,7 @@ func (s *credProbeBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 func (s *credProbeBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.txs.Add(1)
 	s.addRTT(1)
-	err := fn(sqlc.New(&credProbeCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -368,13 +272,13 @@ func (s *credProbeBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) 
 func (s *credProbeBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&credProbeCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -399,55 +303,17 @@ func (s *credProbeBatchStore) WithScopeReadBatch(_ context.Context, scope store.
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &credProbeCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errCredProbeBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.txs.Add(1)
+		s.addRTT(1)
 		return nil
-	}
-
-	s.txs.Add(1)
-	s.addRTT(1)
-
-	repDB := &credProbeReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type credProbeStoreMode struct {

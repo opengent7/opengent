@@ -19,96 +19,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errRolloutSweepBatchQueued = errors.New("test: sqlc query queued into rollout sweep read batch")
-
-type rolloutSweepCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type rolloutSweepCaptureDBTX struct {
-	queries []rolloutSweepCapturedQuery
-}
-
-func (c *rolloutSweepCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, rolloutSweepCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errRolloutSweepBatchQueued
-}
-
-func (c *rolloutSweepCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, rolloutSweepCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errRolloutSweepBatchQueued
-}
-
-func (c *rolloutSweepCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, rolloutSweepCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return rolloutSweepCaptureRow{}
-}
-
-type rolloutSweepCaptureRow struct{}
-
-func (rolloutSweepCaptureRow) Scan(_ ...any) error { return errRolloutSweepBatchQueued }
-
-type rolloutSweepReplayDBTX struct {
-	db       *runtimeRolloutSweepFakeDB
-	captured []rolloutSweepCapturedQuery
-	used     int
-}
-
-func (r *rolloutSweepReplayDBTX) nextCaptured() (rolloutSweepCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return rolloutSweepCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *rolloutSweepReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *rolloutSweepReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *rolloutSweepReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return rolloutSweepRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type rolloutSweepCountingDBTX struct {
-	db     *runtimeRolloutSweepFakeDB
-	onCall func()
-}
-
-func (c *rolloutSweepCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *rolloutSweepCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *rolloutSweepCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type rolloutSweepRow struct {
 	val any
@@ -123,8 +35,7 @@ func (r rolloutSweepRow) Scan(dest ...any) error {
 }
 
 type runtimeRolloutSweepFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	blockedRows     []sqlc.AgentInstance
 	blockedErr      error
@@ -170,9 +81,6 @@ type runtimeRolloutSweepFakeDB struct {
 }
 
 func (d *runtimeRolloutSweepFakeDB) record(name string) {
-	if d.skipHistory {
-		return
-	}
 	d.mu.Lock()
 	d.queryOrder = append(d.queryOrder, name)
 	d.mu.Unlock()
@@ -184,7 +92,7 @@ func (d *runtimeRolloutSweepFakeDB) Exec(_ context.Context, sql string, args ...
 	case strings.HasPrefix(sql, "-- name: MarkImageBuildFailureNotified "):
 		d.markBuildNotified.Add(1)
 		d.record("MarkImageBuildFailureNotified")
-		if !d.skipHistory && len(args) >= 2 {
+		if len(args) >= 2 {
 			d.mu.Lock()
 			d.notifiedBuildIDs = append(d.notifiedBuildIDs, fmt.Sprint(args[1]))
 			d.mu.Unlock()
@@ -199,7 +107,7 @@ func (d *runtimeRolloutSweepFakeDB) Exec(_ context.Context, sql string, args ...
 	case strings.HasPrefix(sql, "-- name: InsertAuditLog "):
 		d.auditInsertCalls.Add(1)
 		d.record("InsertAuditLog")
-		if !d.skipHistory && len(args) >= 8 {
+		if len(args) >= 8 {
 			d.mu.Lock()
 			d.auditActions = append(d.auditActions, fmt.Sprint(args[7]))
 			d.mu.Unlock()
@@ -217,11 +125,11 @@ func (d *runtimeRolloutSweepFakeDB) Query(_ context.Context, sql string, args ..
 	case strings.HasPrefix(sql, "-- name: ListBlockedRuntimeInstances "):
 		d.blockedCalls.Add(1)
 		d.record("ListBlockedRuntimeInstances")
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.blockedArgs = append(d.blockedArgs, append([]any(nil), args...))
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.blockedArgs = append(d.blockedArgs, append([]any(nil), args...))
+		d.mu.Unlock()
+
 		if d.blockedErr != nil {
 			return nil, d.blockedErr
 		}
@@ -230,11 +138,11 @@ func (d *runtimeRolloutSweepFakeDB) Query(_ context.Context, sql string, args ..
 	case strings.HasPrefix(sql, "-- name: ListCancelledRolloutChanges "):
 		d.cancelledCalls.Add(1)
 		d.record("ListCancelledRolloutChanges")
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.cancelledArgs = append(d.cancelledArgs, append([]any(nil), args...))
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.cancelledArgs = append(d.cancelledArgs, append([]any(nil), args...))
+		d.mu.Unlock()
+
 		if d.cancelledErr != nil {
 			return nil, d.cancelledErr
 		}
@@ -255,11 +163,11 @@ func (d *runtimeRolloutSweepFakeDB) Query(_ context.Context, sql string, args ..
 	case strings.HasPrefix(sql, "-- name: ListWhenIdleImageInstances "):
 		d.whenIdleCalls.Add(1)
 		d.record("ListWhenIdleImageInstances")
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.whenIdleArgs = append(d.whenIdleArgs, append([]any(nil), args...))
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.whenIdleArgs = append(d.whenIdleArgs, append([]any(nil), args...))
+		d.mu.Unlock()
+
 		if d.whenIdleErr != nil {
 			return nil, d.whenIdleErr
 		}
@@ -276,11 +184,11 @@ func (d *runtimeRolloutSweepFakeDB) Query(_ context.Context, sql string, args ..
 	case strings.HasPrefix(sql, "-- name: ClearFailedRolloutChanges "):
 		d.clearFailedCalls.Add(1)
 		d.record("ClearFailedRolloutChanges")
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.clearFailedArgs = append(d.clearFailedArgs, append([]any(nil), args...))
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.clearFailedArgs = append(d.clearFailedArgs, append([]any(nil), args...))
+		d.mu.Unlock()
+
 		if d.clearFailedErr != nil {
 			return nil, d.clearFailedErr
 		}
@@ -315,11 +223,11 @@ func (d *runtimeRolloutSweepFakeDB) QueryRow(_ context.Context, sql string, args
 		d.lockInstanceCalls.Add(1)
 		d.record("LockInstance")
 		id := fmt.Sprint(args[1])
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.lockedInstanceIDs = append(d.lockedInstanceIDs, id)
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.lockedInstanceIDs = append(d.lockedInstanceIDs, id)
+		d.mu.Unlock()
+
 		if inst, ok := d.lockedInstances[id]; ok {
 			return rolloutSweepRow{val: inst}
 		}
@@ -329,11 +237,11 @@ func (d *runtimeRolloutSweepFakeDB) QueryRow(_ context.Context, sql string, args
 		d.lockRolloutCalls.Add(1)
 		d.record("LockRuntimeRollout")
 		id := fmt.Sprint(args[0])
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.lockedRolloutIDs = append(d.lockedRolloutIDs, id)
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.lockedRolloutIDs = append(d.lockedRolloutIDs, id)
+		d.mu.Unlock()
+
 		if r, ok := d.lockedRollouts[id]; ok {
 			return rolloutSweepRow{val: r}
 		}
@@ -345,9 +253,7 @@ func (d *runtimeRolloutSweepFakeDB) QueryRow(_ context.Context, sql string, args
 }
 
 type runtimeRolloutSweepBaseStore struct {
-	db          *runtimeRolloutSweepFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *runtimeRolloutSweepFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -363,9 +269,6 @@ type runtimeRolloutSweepBaseStore struct {
 
 func (s *runtimeRolloutSweepBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *runtimeRolloutSweepBaseStore) totalTxs() int64 {
@@ -383,13 +286,13 @@ func (s *runtimeRolloutSweepBaseStore) WithScope(ctx context.Context, scope stor
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&rolloutSweepCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -399,13 +302,13 @@ func (s *runtimeRolloutSweepBaseStore) WithScopeTx(ctx context.Context, scope st
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withTxScopes = append(s.withTxScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withTxScopes = append(s.withTxScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&rolloutSweepCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	s.addRTT(1)
 	return err
 }
@@ -425,62 +328,25 @@ func (s *runtimeRolloutSweepBatchStore) WithScopeReadBatch(ctx context.Context, 
 	}
 	scope.ReadOnly = true
 
-	capDB := &rolloutSweepCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errRolloutSweepBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
-	if s.directBatchErr != nil {
-		if err := s.directBatchErr(scope); err != nil {
-			return err
-		}
-	}
 
-	repDB := &rolloutSweepReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
+		s.addRTT(1)
+		if s.directBatchErr != nil {
+			if err := s.directBatchErr(scope); err != nil {
+				return err
+			}
 		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+		return nil
+	}, steps...)
 }
 
 type rolloutSweepStoreMode struct {

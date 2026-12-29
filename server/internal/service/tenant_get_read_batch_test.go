@@ -21,38 +21,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errTenantGetBatchQueued = errors.New("test: sqlc query queued into tenant get read batch")
-
-type tenantGetCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type tenantGetCaptureDBTX struct {
-	queries []tenantGetCapturedQuery
-}
-
-func (c *tenantGetCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, tenantGetCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errTenantGetBatchQueued
-}
-
-func (c *tenantGetCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, tenantGetCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errTenantGetBatchQueued
-}
-
-func (c *tenantGetCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, tenantGetCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return tenantGetCaptureRow{}
-}
-
-type tenantGetCaptureRow struct{}
-
-func (tenantGetCaptureRow) Scan(_ ...any) error { return errTenantGetBatchQueued }
 
 type tenantGetErrorRow struct{ err error }
 
@@ -105,65 +76,6 @@ func flattenStructFields(structs ...any) []any {
 		}
 	}
 	return out
-}
-
-type tenantGetReplayDBTX struct {
-	db       *tenantGetFakeDB
-	captured []tenantGetCapturedQuery
-	used     int
-}
-
-func (r *tenantGetReplayDBTX) nextCaptured() (tenantGetCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return tenantGetCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *tenantGetReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *tenantGetReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *tenantGetReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return tenantGetErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type tenantGetCountingDBTX struct {
-	db     *tenantGetFakeDB
-	onCall func()
-}
-
-func (c *tenantGetCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *tenantGetCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *tenantGetCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
 }
 
 type tenantGetFakeDB struct {
@@ -290,7 +202,7 @@ func (s *tenantGetBaseStore) WithScope(ctx context.Context, scope store.Scope, f
 	s.withScopeScopes = append(s.withScopeScopes, scope)
 	s.mu.Unlock()
 	s.rtts.Add(1)
-	err := fn(sqlc.New(&tenantGetCountingDBTX{db: s.db, onCall: func() { s.rtts.Add(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.rtts.Add(1) }}))
 	if err != nil {
 		return err
 	}
@@ -323,52 +235,18 @@ func (s *tenantGetBatchStore) WithScopeReadBatch(ctx context.Context, scope stor
 	}
 	scope.ReadOnly = true
 
-	capDB := &tenantGetCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errTenantGetBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+		s.batchCalls.Add(1)
+		s.mu.Lock()
+		s.batchScopes = append(s.batchScopes, scope)
+		s.batchStepCounts = append(s.batchStepCounts, len(steps))
+		s.mu.Unlock()
+		s.rtts.Add(1)
 		return nil
-	}
-
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	s.mu.Lock()
-	s.batchScopes = append(s.batchScopes, scope)
-	s.batchStepCounts = append(s.batchStepCounts, len(steps))
-	s.mu.Unlock()
-	s.rtts.Add(1)
-
-	repDB := &tenantGetReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+	}, steps...)
 }
 
 type tenantGetStoreMode struct {

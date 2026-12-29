@@ -26,14 +26,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 type healthStubDriver struct {
-	mu          sync.Mutex
-	checked     []string
-	results     map[string]provider.SandboxCheck
-	skipHistory bool
-	calls       atomic.Int64
+	mu      sync.Mutex
+	checked []string
+	results map[string]provider.SandboxCheck
+	calls   atomic.Int64
 }
 
 func (d *healthStubDriver) Capabilities() provider.Capabilities {
@@ -44,9 +44,9 @@ func (d *healthStubDriver) Check(_ context.Context, t sandbox.Target) provider.S
 	d.calls.Add(1)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.skipHistory {
-		d.checked = append(d.checked, t.ID)
-	}
+
+	d.checked = append(d.checked, t.ID)
+
 	if r, ok := d.results[t.ID]; ok {
 		return r
 	}
@@ -75,7 +75,6 @@ type fakeSandboxHealthDB struct {
 	configs            map[string]sqlc.TargetSandboxConfig
 	updatedHealthy     map[string]bool
 	casMismatch        map[string]bool
-	skipHistory        bool
 
 	listHealthRowsCalls    atomic.Int64
 	getDriverSettingsCalls atomic.Int64
@@ -153,9 +152,9 @@ func (db *fakeSandboxHealthDB) QueryRow(_ context.Context, query string, args ..
 		db.getConfigCalls.Add(1)
 		tenantID := args[0].(string)
 		targetID := args[1].(string)
-		if !db.skipHistory {
-			db.getConfigTargets = append(db.getConfigTargets, tenantID+"/"+targetID)
-		}
+
+		db.getConfigTargets = append(db.getConfigTargets, tenantID+"/"+targetID)
+
 		hook := db.onGetConfig
 		cerr := db.getConfigErr
 		db.mu.Unlock()
@@ -234,99 +233,8 @@ func (r *sliceStructRows[T]) Scan(dest ...any) error {
 	return nil
 }
 
-var errSandboxHealthBatchQueued = errors.New("test: sandbox health batch query queued")
-
-type healthCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type healthCaptureDBTX struct {
-	queries []healthCapturedQuery
-}
-
-func (c *healthCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, healthCapturedQuery{sql: sql, args: args})
-	return pgconn.CommandTag{}, errSandboxHealthBatchQueued
-}
-
-func (c *healthCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, healthCapturedQuery{sql: sql, args: args})
-	return nil, errSandboxHealthBatchQueued
-}
-
-func (c *healthCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, healthCapturedQuery{sql: sql, args: args})
-	return healthCaptureRow{}
-}
-
-type healthCaptureRow struct{}
-
-func (healthCaptureRow) Scan(_ ...any) error { return errSandboxHealthBatchQueued }
-
-type healthReplayDBTX struct {
-	db       *fakeSandboxHealthDB
-	captured []healthCapturedQuery
-	used     int
-}
-
-func (r *healthReplayDBTX) next() (healthCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return healthCapturedQuery{}, fmt.Errorf("replay exceeded captured query count (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *healthReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.next()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *healthReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.next()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *healthReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.next()
-	if err != nil {
-		return secretSingleRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type healthCountingDBTX struct {
-	db     *fakeSandboxHealthDB
-	onCall func()
-}
-
-func (c *healthCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *healthCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *healthCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type fakeSandboxHealthStore struct {
-	db          *fakeSandboxHealthDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *fakeSandboxHealthDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -345,35 +253,32 @@ func (s *fakeSandboxHealthStore) addRTT(readOnly bool, n int64) {
 	} else {
 		s.writeRTTs.Add(n)
 	}
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *fakeSandboxHealthStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 func (s *fakeSandboxHealthStore) WithTx(_ context.Context, fn func(*sqlc.Queries) error) error {
 	s.addRTT(false, 1)
-	err := fn(sqlc.New(&healthCountingDBTX{db: s.db, onCall: func() { s.addRTT(false, 1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(false, 1) }}))
 	s.addRTT(false, 1)
 	return err
 }
 
 func (s *fakeSandboxHealthStore) WithScope(_ context.Context, scope store.Scope, fn func(*sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(scope.ReadOnly, 1)
-	err := fn(sqlc.New(&healthCountingDBTX{db: s.db, onCall: func() { s.addRTT(scope.ReadOnly, 1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(scope.ReadOnly, 1) }}))
 	s.addRTT(scope.ReadOnly, 1)
 	return err
 }
 
 func (s *fakeSandboxHealthStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
 	s.addRTT(scope.ReadOnly, 2)
-	err := fn(sqlc.New(&healthCountingDBTX{db: s.db, onCall: func() { s.addRTT(scope.ReadOnly, 1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(scope.ReadOnly, 1) }}), nil)
 	s.addRTT(scope.ReadOnly, 1)
 	return err
 }
@@ -390,12 +295,12 @@ func (s *fakeSandboxHealthBatchStore) WithScopeReadBatch(_ context.Context, scop
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
 	if s.directBatchErr != nil {
 		if err := s.directBatchErr(scope); err != nil {
 			s.addRTT(true, 1)
@@ -403,7 +308,7 @@ func (s *fakeSandboxHealthBatchStore) WithScopeReadBatch(_ context.Context, scop
 		}
 	}
 
-	capDB := &healthCaptureDBTX{}
+	capDB := &storetest.CaptureDBTX{}
 	capQ := sqlc.New(capDB)
 	capturedCounts := make([]int, len(steps))
 	totalQueued := 0
@@ -411,12 +316,12 @@ func (s *fakeSandboxHealthBatchStore) WithScopeReadBatch(_ context.Context, scop
 		if step == nil {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
 		}
-		before := len(capDB.queries)
+		before := len(capDB.Queries)
 		err := step(capQ)
-		if err != nil && !errors.Is(err, errSandboxHealthBatchQueued) {
+		if err != nil && !errors.Is(err, storetest.ErrBatchQueued) {
 			return err
 		}
-		delta := len(capDB.queries) - before
+		delta := len(capDB.Queries) - before
 		if delta > 1 {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
 		}
@@ -429,7 +334,7 @@ func (s *fakeSandboxHealthBatchStore) WithScopeReadBatch(_ context.Context, scop
 
 	s.addRTT(true, 1)
 
-	repDB := &healthReplayDBTX{db: s.db, captured: capDB.queries}
+	repDB := &storetest.ReplayDBTX{DB: s.db, Captured: capDB.Queries}
 	repQ := sqlc.New(repDB)
 	for i, step := range steps {
 		if s.beforeReplayStep != nil {
@@ -437,11 +342,11 @@ func (s *fakeSandboxHealthBatchStore) WithScopeReadBatch(_ context.Context, scop
 				return err
 			}
 		}
-		usedBefore := repDB.used
+		usedBefore := repDB.Used
 		if err := step(repQ); err != nil {
 			return err
 		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
+		if consumed := repDB.Used - usedBefore; consumed != capturedCounts[i] {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
 		}
 	}
@@ -848,7 +753,7 @@ func TestSandboxTargetHealthSweeperDriverSettingsErrorFallsBackWithoutAbortingSw
 		if !errors.Is(err, batchAbortErr) {
 			t.Fatalf("SweepOnce() err = %v, want %v", err, batchAbortErr)
 		}
-		if errors.Is(err, errSandboxHealthBatchQueued) {
+		if errors.Is(err, storetest.ErrBatchQueued) {
 			t.Fatalf("SweepOnce() leaked capture sentinel: %v", err)
 		}
 		if bytes.Contains(logs.Bytes(), []byte("falling back")) || bytes.Contains(logs.Bytes(), []byte("queued")) {

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -78,8 +77,7 @@ func icqSQLName(query string) string {
 }
 
 type icqFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	tenant         sqlc.Tenant
 	plan           sqlc.Plan
@@ -120,9 +118,6 @@ type icqFakeDB struct {
 }
 
 func (db *icqFakeDB) recordOp(name string) {
-	if db.skipHistory {
-		return
-	}
 	db.mu.Lock()
 	db.ops = append(db.ops, name)
 	db.mu.Unlock()
@@ -153,7 +148,7 @@ func (db *icqFakeDB) Exec(_ context.Context, query string, args ...any) (pgconn.
 		db.recordOp(name)
 		db.mu.Lock()
 		db.desiredStateCalls++
-		if !db.skipHistory && len(args) == 3 {
+		if len(args) == 3 {
 			db.desiredStateUpdates = append(db.desiredStateUpdates, sqlc.SetInstanceDesiredStateParams{
 				DesiredState: fmt.Sprint(args[0]),
 				TenantID:     fmt.Sprint(args[1]),
@@ -215,7 +210,7 @@ func (db *icqFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx.
 
 	case "GetProject":
 		db.mu.Lock()
-		if !db.skipHistory && len(args) == 2 {
+		if len(args) == 2 {
 			db.projectArgs = append(db.projectArgs, sqlc.GetProjectParams{
 				TenantID: fmt.Sprint(args[0]),
 				ID:       fmt.Sprint(args[1]),
@@ -234,7 +229,7 @@ func (db *icqFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx.
 
 	case "GetMembershipQuota":
 		db.mu.Lock()
-		if !db.skipHistory && len(args) == 2 {
+		if len(args) == 2 {
 			db.memberArgs = append(db.memberArgs, sqlc.GetMembershipQuotaParams{
 				TenantID: fmt.Sprint(args[0]),
 				UserID:   fmt.Sprint(args[1]),
@@ -249,7 +244,7 @@ func (db *icqFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx.
 
 	case "InstanceUsage":
 		db.mu.Lock()
-		if !db.skipHistory && len(args) == 5 {
+		if len(args) == 5 {
 			counted, _ := args[0].([]string)
 			running, _ := args[1].([]string)
 			db.instUsageArgs = append(db.instUsageArgs, sqlc.InstanceUsageParams{
@@ -269,7 +264,7 @@ func (db *icqFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx.
 
 	case "SnapshotUsage":
 		db.mu.Lock()
-		if !db.skipHistory && len(args) == 3 {
+		if len(args) == 3 {
 			db.snapUsageArgs = append(db.snapUsageArgs, sqlc.SnapshotUsageParams{
 				TenantID:  fmt.Sprint(args[0]),
 				ProjectID: fmt.Sprint(args[1]),
@@ -285,7 +280,7 @@ func (db *icqFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx.
 
 	case "IsNodeDraining":
 		db.mu.Lock()
-		if !db.skipHistory && len(args) == 2 {
+		if len(args) == 2 {
 			db.nodeDrainingArgs = append(db.nodeDrainingArgs, sqlc.IsNodeDrainingParams{
 				TenantID: fmt.Sprint(args[0]),
 				ID:       fmt.Sprint(args[1]),
@@ -300,7 +295,7 @@ func (db *icqFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx.
 
 	case "InstancePoolGrantRevoked":
 		db.mu.Lock()
-		if !db.skipHistory && len(args) == 2 {
+		if len(args) == 2 {
 			db.poolGrantArgs = append(db.poolGrantArgs, sqlc.InstancePoolGrantRevokedParams{
 				TenantID:   fmt.Sprint(args[0]),
 				InstanceID: fmt.Sprint(args[1]),
@@ -319,9 +314,7 @@ func (db *icqFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx.
 }
 
 type icqHarness struct {
-	db          *icqFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *icqFakeDB
 
 	mu              sync.Mutex
 	rtts            atomic.Int64
@@ -335,9 +328,6 @@ type icqHarness struct {
 }
 
 func (h *icqHarness) recordTimeline(ev string) {
-	if h.skipHistory {
-		return
-	}
 	h.mu.Lock()
 	h.timeline = append(h.timeline, ev)
 	h.mu.Unlock()
@@ -347,9 +337,6 @@ func (h *icqHarness) addRTT(isRead bool) {
 	h.rtts.Add(1)
 	if isRead {
 		h.readRTTs.Add(1)
-	}
-	if h.rttDelay > 0 {
-		time.Sleep(h.rttDelay)
 	}
 }
 
@@ -399,17 +386,17 @@ func (t *icqBatchTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResul
 	t.h.sentBatches.Add(1)
 	t.h.openBatches.Add(1)
 	t.h.addRTT(true)
-	if !t.h.skipHistory {
-		names := make([]string, 0, len(b.QueuedQueries))
-		for _, qq := range b.QueuedQueries {
-			names = append(names, icqSQLName(qq.SQL))
-		}
-		t.h.mu.Lock()
-		t.h.batchSizes = append(t.h.batchSizes, b.Len())
-		t.h.batchQueryNames = append(t.h.batchQueryNames, names)
-		t.h.timeline = append(t.h.timeline, "batch:"+strings.Join(names, ","))
-		t.h.mu.Unlock()
+
+	names := make([]string, 0, len(b.QueuedQueries))
+	for _, qq := range b.QueuedQueries {
+		names = append(names, icqSQLName(qq.SQL))
 	}
+	t.h.mu.Lock()
+	t.h.batchSizes = append(t.h.batchSizes, b.Len())
+	t.h.batchQueryNames = append(t.h.batchQueryNames, names)
+	t.h.timeline = append(t.h.timeline, "batch:"+strings.Join(names, ","))
+	t.h.mu.Unlock()
+
 	return &icqBatchResults{
 		ctx:     ctx,
 		h:       t.h,

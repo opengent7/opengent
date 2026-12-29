@@ -33,8 +33,7 @@ type nodeReconcileRecordedCall struct {
 }
 
 type nodeReconcileFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	node             sqlc.TargetNode
 	nodeMissing      bool
@@ -67,15 +66,15 @@ func nodeReconcileSQLName(query string) string {
 func (db *nodeReconcileFakeDB) record(query string, args []any) string {
 	db.queries.Add(1)
 	name := nodeReconcileSQLName(query)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.calls = append(db.calls, nodeReconcileRecordedCall{
-			name: name,
-			sql:  query,
-			args: append([]any(nil), args...),
-		})
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.calls = append(db.calls, nodeReconcileRecordedCall{
+		name: name,
+		sql:  query,
+		args: append([]any(nil), args...),
+	})
+	db.mu.Unlock()
+
 	if db.onQuery != nil {
 		db.onQuery(name, args)
 	}
@@ -128,16 +127,16 @@ func (db *nodeReconcileFakeDB) Query(ctx context.Context, query string, args ...
 
 	case "ListNodeRecoveryInstances":
 		db.recoveryQueryCalls.Add(1)
-		if !db.skipHistory {
-			db.mu.Lock()
-			if len(args) > 0 {
-				db.recoveryCalledTenants = append(db.recoveryCalledTenants, fmt.Sprint(args[0]))
-			}
-			if db.committedRef != nil {
-				db.recoveryCalledAfterTxC = append(db.recoveryCalledAfterTxC, db.committedRef.Load())
-			}
-			db.mu.Unlock()
+
+		db.mu.Lock()
+		if len(args) > 0 {
+			db.recoveryCalledTenants = append(db.recoveryCalledTenants, fmt.Sprint(args[0]))
 		}
+		if db.committedRef != nil {
+			db.recoveryCalledAfterTxC = append(db.recoveryCalledAfterTxC, db.committedRef.Load())
+		}
+		db.mu.Unlock()
+
 		if db.recoveryListErr != nil {
 			return nil, db.recoveryListErr
 		}
@@ -212,9 +211,7 @@ func (db *nodeReconcileFakeDB) QueryRow(ctx context.Context, query string, args 
 }
 
 type nodeReconcileFakeStore struct {
-	db          *nodeReconcileFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *nodeReconcileFakeDB
 
 	mu               sync.Mutex
 	withScopeScopes  []store.Scope
@@ -236,9 +233,6 @@ func newNodeReconcileFakeStore(db *nodeReconcileFakeDB) *nodeReconcileFakeStore 
 
 func (s *nodeReconcileFakeStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *nodeReconcileFakeStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -250,11 +244,11 @@ func (s *nodeReconcileFakeStore) WithTx(ctx context.Context, fn func(q *sqlc.Que
 func (s *nodeReconcileFakeStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.txs.Add(1)
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
 	err := fn(sqlc.New(&nodeReconcileDirectDBTX{store: s}))
 	s.addRTT(1)
@@ -269,11 +263,11 @@ func (s *nodeReconcileFakeStore) WithScope(_ context.Context, scope store.Scope,
 func (s *nodeReconcileFakeStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.txs.Add(1)
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScope = append(s.withScopeTxScope, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeTxScope = append(s.withScopeTxScope, scope)
+	s.mu.Unlock()
+
 	s.addRTT(2)
 	err := fn(sqlc.New(&nodeReconcileDirectDBTX{store: s}), nil)
 	s.addRTT(1)

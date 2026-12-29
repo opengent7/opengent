@@ -24,78 +24,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errSweepIdleBatchQueued = errors.New("sweep-idle test: query queued into read batch")
-
-type sweepIdleCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type sweepIdleCaptureDBTX struct {
-	queries []sweepIdleCapturedQuery
-}
-
-func (c *sweepIdleCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, sweepIdleCapturedQuery{sql: sql, args: args})
-	return pgconn.CommandTag{}, errSweepIdleBatchQueued
-}
-
-func (c *sweepIdleCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, sweepIdleCapturedQuery{sql: sql, args: args})
-	return nil, errSweepIdleBatchQueued
-}
-
-func (c *sweepIdleCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, sweepIdleCapturedQuery{sql: sql, args: args})
-	return sweepIdleErrRow{err: errSweepIdleBatchQueued}
-}
-
-type sweepIdleReplayDBTX struct {
-	db       *sweepIdleFakeDB
-	captured []sweepIdleCapturedQuery
-	used     int
-}
-
-func (r *sweepIdleReplayDBTX) next(sql string, args []any) (sweepIdleCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return sweepIdleCapturedQuery{}, fmt.Errorf("replay exhausted at %d: %s", r.used, sql)
-	}
-	got := r.captured[r.used]
-	if got.sql != sql {
-		return sweepIdleCapturedQuery{}, fmt.Errorf("replay sql mismatch at %d", r.used)
-	}
-	if !reflect.DeepEqual(got.args, args) {
-		return sweepIdleCapturedQuery{}, fmt.Errorf("replay args mismatch at %d: captured=%#v replay=%#v", r.used, got.args, args)
-	}
-	r.used++
-	return got, nil
-}
-
-func (r *sweepIdleReplayDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	q, err := r.next(sql, args)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *sweepIdleReplayDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	q, err := r.next(sql, args)
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *sweepIdleReplayDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	q, err := r.next(sql, args)
-	if err != nil {
-		return sweepIdleErrRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
 
 type sweepIdleErrRow struct{ err error }
 
@@ -158,8 +88,6 @@ type sweepIdleFakeDB struct {
 
 	lockInstanceFn func(tenantID, id string) (sqlc.AgentInstance, error)
 
-	skipHistory bool
-
 	events            []string
 	drainStaleBefores []pgtype.Timestamptz
 	stuckAfterAts     []pgtype.Timestamptz
@@ -175,9 +103,6 @@ type sweepIdleFakeDB struct {
 }
 
 func (db *sweepIdleFakeDB) recordEvent(ev string) {
-	if db.skipHistory {
-		return
-	}
 	db.mu.Lock()
 	db.events = append(db.events, ev)
 	db.mu.Unlock()
@@ -197,16 +122,14 @@ func (db *sweepIdleFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 		if len(args) >= 2 {
 			staleBefore, _ = args[1].(pgtype.Timestamptz)
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.drainStaleBefores = append(db.drainStaleBefores, staleBefore)
-			if call == 1 {
-				db.events = append(db.events, "drain_probe")
-			} else {
-				db.events = append(db.events, "drain_tx_reread")
-			}
-			db.mu.Unlock()
+		db.mu.Lock()
+		db.drainStaleBefores = append(db.drainStaleBefores, staleBefore)
+		if call == 1 {
+			db.events = append(db.events, "drain_probe")
+		} else {
+			db.events = append(db.events, "drain_tx_reread")
 		}
+		db.mu.Unlock()
 		if db.drainFn != nil {
 			rows, err := db.drainFn(call, staleBefore)
 			if err != nil {
@@ -241,14 +164,12 @@ func (db *sweepIdleFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 			afterID, _ = args[1].(pgtype.Text)
 			maxRows, _ = args[2].(int32)
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.events = append(db.events, "stuck_deleting")
-			db.stuckAfterAts = append(db.stuckAfterAts, afterAt)
-			db.stuckAfterIDs = append(db.stuckAfterIDs, afterID)
-			db.stuckMaxRows = append(db.stuckMaxRows, maxRows)
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.events = append(db.events, "stuck_deleting")
+		db.stuckAfterAts = append(db.stuckAfterAts, afterAt)
+		db.stuckAfterIDs = append(db.stuckAfterIDs, afterID)
+		db.stuckMaxRows = append(db.stuckMaxRows, maxRows)
+		db.mu.Unlock()
 		if db.stuckFn != nil {
 			rows, err := db.stuckFn(call, afterAt, afterID, maxRows)
 			if err != nil {
@@ -281,11 +202,9 @@ func (db *sweepIdleFakeDB) QueryRow(_ context.Context, sql string, args ...any) 
 	case strings.Contains(sql, "LockInstance"):
 		tenantID, _ := args[0].(string)
 		id, _ := args[1].(string)
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.lockedIDs = append(db.lockedIDs, id)
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.lockedIDs = append(db.lockedIDs, id)
+		db.mu.Unlock()
 		if db.lockInstanceFn != nil {
 			inst, err := db.lockInstanceFn(tenantID, id)
 			if err != nil {
@@ -356,42 +275,20 @@ func (db *sweepIdleFakeDB) handleRiverInsert(args ...any) (pgx.Rows, error) {
 		}
 		var decoded CapabilityDrainReleaseArgs
 		_ = json.Unmarshal(argBytes, &decoded)
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.riverInserts = append(db.riverInserts, sweepIdleRecordedRiverInsert{
-				Kind:      kind,
-				Queue:     queue,
-				Args:      decoded,
-				UniqueKey: ukey,
-			})
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.riverInserts = append(db.riverInserts, sweepIdleRecordedRiverInsert{
+			Kind:      kind,
+			Queue:     queue,
+			Args:      decoded,
+			UniqueKey: ukey,
+		})
+		db.mu.Unlock()
 		rows[i] = []any{
 			int64(i + 1), argBytes, int16(0), nil, nil, now, nil, nil,
 			kind, int16(25), []byte(`{}`), int16(1), queue, "available", now, nil, nil, nil, false,
 		}
 	}
 	return &capFanoutFakeRows{rows: rows}, nil
-}
-
-type sweepIdleCountingDBTX struct {
-	db     *sweepIdleFakeDB
-	onCall func()
-}
-
-func (c *sweepIdleCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *sweepIdleCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *sweepIdleCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
 }
 
 type sweepIdleFakeTx struct {
@@ -418,9 +315,7 @@ func (t *sweepIdleFakeTx) QueryRow(ctx context.Context, sql string, args ...any)
 }
 
 type sweepIdleBaseStore struct {
-	db          *sweepIdleFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *sweepIdleFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -437,9 +332,6 @@ type sweepIdleBaseStore struct {
 
 func (s *sweepIdleBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 && n > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *sweepIdleBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
@@ -447,13 +339,11 @@ func (s *sweepIdleBaseStore) WithScope(_ context.Context, scope store.Scope, fn 
 	if !scope.ReadOnly {
 		s.writeTxCalls.Add(1)
 	}
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
 	s.addRTT(1)
-	err := fn(sqlc.New(&sweepIdleCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -463,14 +353,12 @@ func (s *sweepIdleBaseStore) WithScopeTx(_ context.Context, scope store.Scope, f
 	if !scope.ReadOnly {
 		s.writeTxCalls.Add(1)
 	}
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withTxScopes = append(s.withTxScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withTxScopes = append(s.withTxScopes, scope)
+	s.mu.Unlock()
 	s.addRTT(2)
 	tx := &sweepIdleFakeTx{db: s.db, onCall: func() { s.addRTT(1) }}
-	err := fn(sqlc.New(&sweepIdleCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), tx)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), tx)
 	s.addRTT(1)
 	return err
 }
@@ -489,54 +377,15 @@ func (s *sweepIdleBatchStore) WithScopeReadBatch(_ context.Context, scope store.
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
 
-	capDB := &sweepIdleCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errSweepIdleBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &sweepIdleReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type stubIdleSweeper struct {

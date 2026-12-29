@@ -23,96 +23,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errSandboxSessionBatchQueued = errors.New("test: sqlc query queued into sandbox session read batch")
-
-type sandboxSessionCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type sandboxSessionCaptureDBTX struct {
-	queries []sandboxSessionCapturedQuery
-}
-
-func (c *sandboxSessionCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, sandboxSessionCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errSandboxSessionBatchQueued
-}
-
-func (c *sandboxSessionCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, sandboxSessionCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errSandboxSessionBatchQueued
-}
-
-func (c *sandboxSessionCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, sandboxSessionCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return sandboxSessionCaptureRow{}
-}
-
-type sandboxSessionCaptureRow struct{}
-
-func (sandboxSessionCaptureRow) Scan(_ ...any) error { return errSandboxSessionBatchQueued }
-
-type sandboxSessionReplayDBTX struct {
-	db       *sandboxSessionFakeDB
-	captured []sandboxSessionCapturedQuery
-	used     int
-}
-
-func (r *sandboxSessionReplayDBTX) nextCaptured() (sandboxSessionCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return sandboxSessionCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *sandboxSessionReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *sandboxSessionReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *sandboxSessionReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return sandboxSessionRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type sandboxSessionCountingDBTX struct {
-	db     *sandboxSessionFakeDB
-	onCall func()
-}
-
-func (c *sandboxSessionCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *sandboxSessionCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *sandboxSessionCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type sandboxSessionRow struct {
 	val any
@@ -134,8 +46,7 @@ type sandboxSessionDeadlineRecord struct {
 }
 
 type sandboxSessionFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	instances        []sqlc.AgentInstance
 	listErr          error
@@ -161,9 +72,6 @@ type sandboxSessionFakeDB struct {
 }
 
 func (d *sandboxSessionFakeDB) recordEvent(ev string) {
-	if d.skipHistory {
-		return
-	}
 	d.mu.Lock()
 	d.events = append(d.events, ev)
 	d.mu.Unlock()
@@ -189,15 +97,15 @@ func (d *sandboxSessionFakeDB) Exec(_ context.Context, sql string, args ...any) 
 		stateChangedAt, _ := args[3].(pgtype.Timestamptz)
 		d.mu.Lock()
 		err := d.recordErr
-		if !d.skipHistory {
-			d.recordedDeadline = append(d.recordedDeadline, sandboxSessionDeadlineRecord{
-				deadline:       deadline,
-				tenantID:       tenantID,
-				instanceID:     instID,
-				stateChangedAt: stateChangedAt,
-			})
-			d.events = append(d.events, "record_deadline:"+instID)
-		}
+
+		d.recordedDeadline = append(d.recordedDeadline, sandboxSessionDeadlineRecord{
+			deadline:       deadline,
+			tenantID:       tenantID,
+			instanceID:     instID,
+			stateChangedAt: stateChangedAt,
+		})
+		d.events = append(d.events, "record_deadline:"+instID)
+
 		d.mu.Unlock()
 		if err != nil {
 			return pgconn.CommandTag{}, err
@@ -212,10 +120,10 @@ func (d *sandboxSessionFakeDB) Exec(_ context.Context, sql string, args ...any) 
 		instID, _ := args[2].(string)
 		d.mu.Lock()
 		err := d.warnErr
-		if !d.skipHistory {
-			d.warnedIDs = append(d.warnedIDs, instID)
-			d.events = append(d.events, "mark_warned:"+instID)
-		}
+
+		d.warnedIDs = append(d.warnedIDs, instID)
+		d.events = append(d.events, "mark_warned:"+instID)
+
 		d.mu.Unlock()
 		if err != nil {
 			return pgconn.CommandTag{}, err
@@ -237,10 +145,10 @@ func (d *sandboxSessionFakeDB) Query(_ context.Context, sql string, args ...any)
 		}
 		drivers, _ := args[0].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastDrivers = append([]string(nil), drivers...)
-			d.events = append(d.events, "list_session_capped")
-		}
+
+		d.lastDrivers = append([]string(nil), drivers...)
+		d.events = append(d.events, "list_session_capped")
+
 		err := d.listErr
 		rows := append([]sqlc.AgentInstance(nil), d.instances...)
 		d.mu.Unlock()
@@ -256,10 +164,10 @@ func (d *sandboxSessionFakeDB) Query(_ context.Context, sql string, args ...any)
 		}
 		targetIDs, _ := args[0].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastTargetIDs = append([]string(nil), targetIDs...)
-			d.events = append(d.events, "count_restarting")
-		}
+
+		d.lastTargetIDs = append([]string(nil), targetIDs...)
+		d.events = append(d.events, "count_restarting")
+
 		err := d.restartingErr
 		rows := append([]sqlc.CountRestartingInstancesByTargetRow(nil), d.restartingRows...)
 		d.mu.Unlock()
@@ -279,9 +187,9 @@ func (d *sandboxSessionFakeDB) QueryRow(_ context.Context, sql string, _ ...any)
 	case strings.Contains(sql, "name: GetPlatformSettings :one"):
 		d.settingsCalls.Add(1)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.events = append(d.events, "get_platform_settings")
-		}
+
+		d.events = append(d.events, "get_platform_settings")
+
 		err := d.settingsErr
 		ps := d.platformSettings
 		d.mu.Unlock()
@@ -296,9 +204,7 @@ func (d *sandboxSessionFakeDB) QueryRow(_ context.Context, sql string, _ ...any)
 }
 
 type sandboxSessionBaseStore struct {
-	db          *sandboxSessionFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *sandboxSessionFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -312,29 +218,26 @@ type sandboxSessionBaseStore struct {
 
 func (s *sandboxSessionBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *sandboxSessionBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *sandboxSessionBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.addRTT(1)
-	err := fn(sqlc.New(&sandboxSessionCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *sandboxSessionBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&sandboxSessionCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -360,12 +263,12 @@ func (s *sandboxSessionBatchStore) WithScopeReadBatch(_ context.Context, scope s
 	}
 	scope.ReadOnly = true
 	call := s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
 	if s.directBatchErr != nil {
 		if err := s.directBatchErr(scope, call); err != nil {
 			s.addRTT(1)
@@ -373,47 +276,10 @@ func (s *sandboxSessionBatchStore) WithScopeReadBatch(_ context.Context, scope s
 		}
 	}
 
-	capDB := &sandboxSessionCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errSandboxSessionBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &sandboxSessionReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type sandboxSessionStoreMode struct {
@@ -938,7 +804,7 @@ func TestSandboxSessionSettingsParsingAndErrors(t *testing.T) {
 						if !strings.Contains(err.Error(), "load sandbox instance settings:") {
 							t.Fatalf("settings() err = %q, want wrap prefix", err.Error())
 						}
-						if errors.Is(err, errSandboxSessionBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("settings() leaked internal capture sentinel: %v", err)
 						}
 					} else {

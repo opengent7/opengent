@@ -74,8 +74,6 @@ type catalogTenantFakeDB struct {
 	listEntriesErr      error
 	listAccountsErr     error
 
-	skipHistory bool
-
 	queries       atomic.Int64
 	sqlNames      []string
 	tenantIDArgs  []string
@@ -96,11 +94,11 @@ func catalogSQLName(query string) string {
 func (db *catalogTenantFakeDB) recordSQL(query string) string {
 	db.queries.Add(1)
 	name := catalogSQLName(query)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.sqlNames = append(db.sqlNames, name)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.sqlNames = append(db.sqlNames, name)
+	db.mu.Unlock()
+
 	return name
 }
 
@@ -108,14 +106,14 @@ func (db *catalogTenantFakeDB) Exec(_ context.Context, query string, args ...any
 	name := db.recordSQL(query)
 	switch name {
 	case "LockTenantSettings":
-		if !db.skipHistory && len(args) > 0 {
+		if len(args) > 0 {
 			db.mu.Lock()
 			db.lockedTenants = append(db.lockedTenants, fmt.Sprint(args[0]))
 			db.mu.Unlock()
 		}
 		return pgconn.NewCommandTag("SELECT 1"), nil
 	case "InsertAuditLog":
-		if !db.skipHistory && len(args) >= 8 {
+		if len(args) >= 8 {
 			db.mu.Lock()
 			db.auditActions = append(db.auditActions, fmt.Sprint(args[7]))
 			db.mu.Unlock()
@@ -138,7 +136,7 @@ func (db *catalogTenantFakeDB) Query(_ context.Context, query string, args ...an
 		return &structRows[sqlc.AgentDefinition]{rows: slices.Clone(db.agents), idx: -1}, nil
 
 	case "ListTenantAgents":
-		if !db.skipHistory && len(args) > 0 {
+		if len(args) > 0 {
 			db.mu.Lock()
 			db.tenantIDArgs = append(db.tenantIDArgs, fmt.Sprint(args[0]))
 			db.mu.Unlock()
@@ -171,7 +169,7 @@ func (db *catalogTenantFakeDB) Query(_ context.Context, query string, args ...an
 		return &structRows[sqlc.RuntimeCliOverride]{rows: slices.Clone(db.cliOverrides), idx: -1}, nil
 
 	case "ListTenantModelProviderTypes":
-		if !db.skipHistory && len(args) > 0 {
+		if len(args) > 0 {
 			db.mu.Lock()
 			db.tenantIDArgs = append(db.tenantIDArgs, fmt.Sprint(args[0]))
 			db.mu.Unlock()
@@ -182,7 +180,7 @@ func (db *catalogTenantFakeDB) Query(_ context.Context, query string, args ...an
 		return &catalogStringRows{rows: slices.Clone(db.legacyProviderTypes), idx: -1}, nil
 
 	case "ListInstanceModelRoutes":
-		if !db.skipHistory && len(args) > 0 {
+		if len(args) > 0 {
 			db.mu.Lock()
 			db.tenantIDArgs = append(db.tenantIDArgs, fmt.Sprint(args[0]))
 			db.mu.Unlock()
@@ -193,7 +191,7 @@ func (db *catalogTenantFakeDB) Query(_ context.Context, query string, args ...an
 		return &structRows[sqlc.ListInstanceModelRoutesRow]{rows: slices.Clone(db.instanceRoutes), idx: -1}, nil
 
 	case "ListModelRouteProviders":
-		if !db.skipHistory && len(args) >= 2 {
+		if len(args) >= 2 {
 			db.mu.Lock()
 			db.tenantIDArgs = append(db.tenantIDArgs, fmt.Sprint(args[0]))
 			if pids, ok := args[1].([]string); ok {
@@ -207,7 +205,7 @@ func (db *catalogTenantFakeDB) Query(_ context.Context, query string, args ...an
 		return &structRows[sqlc.ListModelRouteProvidersRow]{rows: slices.Clone(db.routeProviders), idx: -1}, nil
 
 	case "ListModelRouteCatalogEntries":
-		if !db.skipHistory && len(args) >= 2 {
+		if len(args) >= 2 {
 			db.mu.Lock()
 			db.tenantIDArgs = append(db.tenantIDArgs, fmt.Sprint(args[0]))
 			if pids, ok := args[1].([]string); ok {
@@ -221,7 +219,7 @@ func (db *catalogTenantFakeDB) Query(_ context.Context, query string, args ...an
 		return &structRows[sqlc.ListModelRouteCatalogEntriesRow]{rows: slices.Clone(db.routeCatalogEntries), idx: -1}, nil
 
 	case "ListModelRouteAccounts":
-		if !db.skipHistory && len(args) >= 2 {
+		if len(args) >= 2 {
 			db.mu.Lock()
 			db.tenantIDArgs = append(db.tenantIDArgs, fmt.Sprint(args[0]))
 			if pids, ok := args[1].([]string); ok {
@@ -243,7 +241,7 @@ func (db *catalogTenantFakeDB) QueryRow(_ context.Context, query string, args ..
 	name := db.recordSQL(query)
 	switch name {
 	case "GetTenantSecurityPolicy":
-		if !db.skipHistory && len(args) > 0 {
+		if len(args) > 0 {
 			db.mu.Lock()
 			db.tenantIDArgs = append(db.tenantIDArgs, fmt.Sprint(args[0]))
 			db.mu.Unlock()
@@ -305,31 +303,31 @@ func (db *catalogTenantFakeDB) QueryRow(_ context.Context, query string, args ..
 			VersionRange:    fmt.Sprint(args[6]),
 			UpgradePolicy:   fmt.Sprint(args[7]),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.upserted = append(db.upserted, sqlc.UpsertTenantAgentParams{
-				TenantID:        row.TenantID,
-				AgentID:         row.AgentID,
-				Enabled:         row.Enabled,
-				PinnedVersionID: row.PinnedVersionID,
-				UpdatedBy:       row.UpdatedBy,
-				Channel:         row.Channel,
-				VersionRange:    row.VersionRange,
-				UpgradePolicy:   row.UpgradePolicy,
-			})
-			replaced := false
-			for i := range db.tenantAgents {
-				if db.tenantAgents[i].TenantID == row.TenantID && db.tenantAgents[i].AgentID == row.AgentID {
-					db.tenantAgents[i] = row
-					replaced = true
-					break
-				}
+
+		db.mu.Lock()
+		db.upserted = append(db.upserted, sqlc.UpsertTenantAgentParams{
+			TenantID:        row.TenantID,
+			AgentID:         row.AgentID,
+			Enabled:         row.Enabled,
+			PinnedVersionID: row.PinnedVersionID,
+			UpdatedBy:       row.UpdatedBy,
+			Channel:         row.Channel,
+			VersionRange:    row.VersionRange,
+			UpgradePolicy:   row.UpgradePolicy,
+		})
+		replaced := false
+		for i := range db.tenantAgents {
+			if db.tenantAgents[i].TenantID == row.TenantID && db.tenantAgents[i].AgentID == row.AgentID {
+				db.tenantAgents[i] = row
+				replaced = true
+				break
 			}
-			if !replaced {
-				db.tenantAgents = append(db.tenantAgents, row)
-			}
-			db.mu.Unlock()
 		}
+		if !replaced {
+			db.tenantAgents = append(db.tenantAgents, row)
+		}
+		db.mu.Unlock()
+
 		return funcRow{scan: func(dest ...any) error {
 			return scanStructFields(row, dest...)
 		}}
@@ -367,10 +365,8 @@ func (db *catalogTenantFakeDB) QueryRow(_ context.Context, query string, args ..
 }
 
 type catalogTenantStore struct {
-	db          *catalogTenantFakeDB
-	enableTx    bool
-	rttDelay    time.Duration
-	skipHistory bool
+	db       *catalogTenantFakeDB
+	enableTx bool
 
 	mu               sync.Mutex
 	withScopeScopes  []store.Scope
@@ -392,9 +388,6 @@ type catalogTenantStore struct {
 
 func (s *catalogTenantStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *catalogTenantStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -405,11 +398,11 @@ func (s *catalogTenantStore) WithTx(ctx context.Context, fn func(q *sqlc.Queries
 
 func (s *catalogTenantStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
 	err := fn(sqlc.New(&catalogDirectDBTX{store: s}))
 	s.addRTT(1)
@@ -418,11 +411,11 @@ func (s *catalogTenantStore) WithScope(_ context.Context, scope store.Scope, fn 
 
 func (s *catalogTenantStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScope = append(s.withScopeTxScope, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeTxScope = append(s.withScopeTxScope, scope)
+	s.mu.Unlock()
+
 	s.addRTT(2)
 	var err error
 	if s.enableTx {
@@ -454,11 +447,10 @@ func (d *catalogDirectDBTX) onDirect(query string) {
 	d.store.directQueries.Add(1)
 	d.store.queryStages.Add(1)
 	d.store.addRTT(1)
-	if !d.store.skipHistory {
-		d.store.mu.Lock()
-		d.store.directQueryNames = append(d.store.directQueryNames, catalogSQLName(query))
-		d.store.mu.Unlock()
-	}
+
+	d.store.mu.Lock()
+	d.store.directQueryNames = append(d.store.directQueryNames, catalogSQLName(query))
+	d.store.mu.Unlock()
 }
 
 func (d *catalogDirectDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -498,16 +490,16 @@ func (t *catalogBatchTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchR
 	t.store.queryStages.Add(1)
 	t.store.openBatches.Add(1)
 	t.store.addRTT(1)
-	if !t.store.skipHistory {
-		names := make([]string, 0, len(b.QueuedQueries))
-		for _, qq := range b.QueuedQueries {
-			names = append(names, catalogSQLName(qq.SQL))
-		}
-		t.store.mu.Lock()
-		t.store.batchSizes = append(t.store.batchSizes, b.Len())
-		t.store.batchQueryNames = append(t.store.batchQueryNames, names)
-		t.store.mu.Unlock()
+
+	names := make([]string, 0, len(b.QueuedQueries))
+	for _, qq := range b.QueuedQueries {
+		names = append(names, catalogSQLName(qq.SQL))
 	}
+	t.store.mu.Lock()
+	t.store.batchSizes = append(t.store.batchSizes, b.Len())
+	t.store.batchQueryNames = append(t.store.batchQueryNames, names)
+	t.store.mu.Unlock()
+
 	return &catalogBatchResults{
 		ctx:     ctx,
 		store:   t.store,

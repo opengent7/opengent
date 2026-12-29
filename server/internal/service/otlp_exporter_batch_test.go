@@ -11,7 +11,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,38 +19,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/telemetry"
 )
-
-var errOTLPBatchQueued = errors.New("test: sqlc query queued into otlp exporter read batch")
-
-type otlpCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type otlpCaptureDBTX struct {
-	queries []otlpCapturedQuery
-}
-
-func (c *otlpCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, otlpCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errOTLPBatchQueued
-}
-
-func (c *otlpCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, otlpCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errOTLPBatchQueued
-}
-
-func (c *otlpCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, otlpCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return otlpCaptureRow{}
-}
-
-type otlpCaptureRow struct{}
-
-func (otlpCaptureRow) Scan(_ ...any) error { return errOTLPBatchQueued }
 
 type otlpErrorRow struct{ err error }
 
@@ -79,65 +49,6 @@ func (r otlpBytesRow) Scan(dest ...any) error {
 		*p = append([]byte(nil), r.raw...)
 	}
 	return nil
-}
-
-type otlpReplayDBTX struct {
-	db       *otlpBatchFakeDB
-	captured []otlpCapturedQuery
-	used     int
-}
-
-func (r *otlpReplayDBTX) nextCaptured() (otlpCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return otlpCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *otlpReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *otlpReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *otlpReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return otlpErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type otlpCountingDBTX struct {
-	db     *otlpBatchFakeDB
-	onCall func()
-}
-
-func (c *otlpCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *otlpCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *otlpCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
 }
 
 type otlpSingleExporterRows struct {
@@ -248,7 +159,6 @@ type otlpBatchFakeDB struct {
 	policyErr     error
 	rowsErr       error
 	scanErr       error
-	skipHistory   bool
 
 	queries    atomic.Int64
 	queryNames []string
@@ -270,9 +180,7 @@ func otlpExtractQueryName(sql string) string {
 
 func (db *otlpBatchFakeDB) recordQuery(sql string, args []any) {
 	db.queries.Add(1)
-	if db.skipHistory {
-		return
-	}
+
 	name := otlpExtractQueryName(sql)
 	db.mu.Lock()
 	db.queryNames = append(db.queryNames, name)
@@ -390,9 +298,7 @@ func (db *otlpBatchFakeDB) QueryRow(ctx context.Context, query string, args ...a
 }
 
 type otlpBatchBaseStore struct {
-	db          *otlpBatchFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *otlpBatchFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -406,9 +312,6 @@ type otlpBatchBaseStore struct {
 
 func (s *otlpBatchBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *otlpBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -422,13 +325,13 @@ func (s *otlpBatchBaseStore) WithScope(ctx context.Context, scope store.Scope, f
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&otlpCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -441,11 +344,11 @@ func (s *otlpBatchBaseStore) WithScopeTx(ctx context.Context, scope store.Scope,
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -463,57 +366,20 @@ func (s *otlpReadBatchStore) WithScopeReadBatch(ctx context.Context, scope store
 	}
 	scope.ReadOnly = true
 
-	capDB := &otlpCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(captured []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errOTLPBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, totalQueued)
+		s.batchStepCounts = append(s.batchStepCounts, len(captured))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &otlpReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type otlpStoreMode struct {
@@ -1110,7 +976,7 @@ func TestLoadTenantsOTLPTargetsFailClosedErrors(t *testing.T) {
 					if !errors.Is(err, tc.wantErr) {
 						t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErr, err)
 					}
-					if errors.Is(err, errOTLPBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 					}
 					errMsgs = append(errMsgs, err.Error())
@@ -1294,7 +1160,7 @@ func TestLoadTenantOTLPTargetsSingleTenantDualMode(t *testing.T) {
 						if !errors.Is(err, tc.wantErr) {
 							t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErr, err)
 						}
-						if errors.Is(err, errOTLPBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 						}
 						errMsgs = append(errMsgs, err.Error())

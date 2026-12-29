@@ -26,97 +26,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errDashboardBatchQueued = errors.New("test: sqlc query queued into dashboard usage read batch")
-
-type dashboardCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type dashboardCaptureDBTX struct {
-	queries []dashboardCapturedQuery
-}
-
-func (c *dashboardCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, dashboardCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errDashboardBatchQueued
-}
-
-func (c *dashboardCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, dashboardCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errDashboardBatchQueued
-}
-
-func (c *dashboardCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, dashboardCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return dashboardCaptureRow{}
-}
-
-type dashboardCaptureRow struct{}
-
-func (dashboardCaptureRow) Scan(_ ...any) error { return errDashboardBatchQueued }
-
-type dashboardReplayDBTX struct {
-	db       *dashboardUsageFakeDB
-	captured []dashboardCapturedQuery
-	used     int
-}
-
-func (r *dashboardReplayDBTX) nextCaptured() (dashboardCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return dashboardCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *dashboardReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *dashboardReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *dashboardReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return dashboardRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type dashboardCountingDBTX struct {
-	db     *dashboardUsageFakeDB
-	onCall func()
-}
-
-func (c *dashboardCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *dashboardCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *dashboardCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type dashboardRow struct {
 	val    any
@@ -143,8 +55,7 @@ func (r dashboardRow) Scan(dest ...any) error {
 }
 
 type dashboardUsageFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	projectsByID      map[string]sqlc.Project
 	getProjectErr     error
@@ -197,9 +108,6 @@ type dashboardUsageFakeDB struct {
 }
 
 func (d *dashboardUsageFakeDB) recordEvent(ev string) {
-	if d.skipHistory {
-		return
-	}
 	d.mu.Lock()
 	d.events = append(d.events, ev)
 	d.mu.Unlock()
@@ -241,32 +149,32 @@ func (d *dashboardUsageFakeDB) Query(_ context.Context, sql string, args ...any)
 			return nil, fmt.Errorf("ListLLMUsageRequests args len=%d, want 17", len(args))
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			var projectIDs []string
-			if raw, ok := args[5].([]string); ok && raw != nil {
-				projectIDs = append([]string(nil), raw...)
-			}
-			p := sqlc.ListLLMUsageRequestsParams{
-				RetriedOnly:      args[0].(pgtype.Bool),
-				TenantID:         args[1].(string),
-				Since:            args[2].(pgtype.Timestamptz),
-				Until:            args[3].(pgtype.Timestamptz),
-				ProjectID:        args[4].(pgtype.Text),
-				ProjectIds:       projectIDs,
-				UserID:           args[6].(pgtype.Text),
-				Model:            args[7].(pgtype.Text),
-				Status:           args[8].(pgtype.Text),
-				ProviderID:       args[9].(pgtype.Text),
-				RouteGroupID:     args[10].(pgtype.Text),
-				VirtualKeyID:     args[11].(pgtype.Text),
-				ErrorClass:       args[12].(pgtype.Text),
-				StatusCode:       args[13].(pgtype.Int4),
-				BeforeOccurredAt: args[14].(pgtype.Timestamptz),
-				BeforeID:         args[15].(pgtype.Text),
-				PageLimit:        args[16].(int32),
-			}
-			d.lastLLMParams = &p
+
+		var projectIDs []string
+		if raw, ok := args[5].([]string); ok && raw != nil {
+			projectIDs = append([]string(nil), raw...)
 		}
+		p := sqlc.ListLLMUsageRequestsParams{
+			RetriedOnly:      args[0].(pgtype.Bool),
+			TenantID:         args[1].(string),
+			Since:            args[2].(pgtype.Timestamptz),
+			Until:            args[3].(pgtype.Timestamptz),
+			ProjectID:        args[4].(pgtype.Text),
+			ProjectIds:       projectIDs,
+			UserID:           args[6].(pgtype.Text),
+			Model:            args[7].(pgtype.Text),
+			Status:           args[8].(pgtype.Text),
+			ProviderID:       args[9].(pgtype.Text),
+			RouteGroupID:     args[10].(pgtype.Text),
+			VirtualKeyID:     args[11].(pgtype.Text),
+			ErrorClass:       args[12].(pgtype.Text),
+			StatusCode:       args[13].(pgtype.Int4),
+			BeforeOccurredAt: args[14].(pgtype.Timestamptz),
+			BeforeID:         args[15].(pgtype.Text),
+			PageLimit:        args[16].(int32),
+		}
+		d.lastLLMParams = &p
+
 		err := d.llmListErr
 		rows := append([]sqlc.ListLLMUsageRequestsRow(nil), d.llmRows...)
 		d.mu.Unlock()
@@ -283,9 +191,9 @@ func (d *dashboardUsageFakeDB) Query(_ context.Context, sql string, args ...any)
 		}
 		reqIDs, _ := args[1].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastProjectLabelIDs = append([]string(nil), reqIDs...)
-		}
+
+		d.lastProjectLabelIDs = append([]string(nil), reqIDs...)
+
 		err := d.projectLabelErr
 		var filtered []sqlc.UsageProjectLabelsRow
 		for _, r := range d.projectLabels {
@@ -307,9 +215,9 @@ func (d *dashboardUsageFakeDB) Query(_ context.Context, sql string, args ...any)
 		}
 		reqIDs, _ := args[1].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastMemberLabelIDs = append([]string(nil), reqIDs...)
-		}
+
+		d.lastMemberLabelIDs = append([]string(nil), reqIDs...)
+
 		err := d.memberLabelErr
 		var filtered []sqlc.UsageMemberLabelsRow
 		for _, r := range d.memberLabels {
@@ -331,9 +239,9 @@ func (d *dashboardUsageFakeDB) Query(_ context.Context, sql string, args ...any)
 		}
 		reqIDs, _ := args[1].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastProviderLabelIDs = append([]string(nil), reqIDs...)
-		}
+
+		d.lastProviderLabelIDs = append([]string(nil), reqIDs...)
+
 		err := d.providerLabelErr
 		var filtered []sqlc.LLMUsageProviderLabelsRow
 		for _, r := range d.providerLabels {
@@ -355,9 +263,9 @@ func (d *dashboardUsageFakeDB) Query(_ context.Context, sql string, args ...any)
 		}
 		reqIDs, _ := args[1].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastRouteGroupIDs = append([]string(nil), reqIDs...)
-		}
+
+		d.lastRouteGroupIDs = append([]string(nil), reqIDs...)
+
 		err := d.routeGroupErr
 		var filtered []sqlc.LLMUsageRouteGroupLabelsRow
 		for _, r := range d.routeGroupLabels {
@@ -378,15 +286,15 @@ func (d *dashboardUsageFakeDB) Query(_ context.Context, sql string, args ...any)
 			return nil, fmt.Errorf("DailyUsage args len=%d, want 4", len(args))
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			p := sqlc.DailyUsageParams{
-				Tz:        args[0].(string),
-				TenantID:  args[1].(string),
-				Since:     args[2].(pgtype.Timestamptz),
-				ProjectID: args[3].(pgtype.Text),
-			}
-			d.lastDailyUsageParams = &p
+
+		p := sqlc.DailyUsageParams{
+			Tz:        args[0].(string),
+			TenantID:  args[1].(string),
+			Since:     args[2].(pgtype.Timestamptz),
+			ProjectID: args[3].(pgtype.Text),
 		}
+		d.lastDailyUsageParams = &p
+
 		err := d.dailyUsageErr
 		rows := append([]sqlc.DailyUsageRow(nil), d.dailyUsageRows...)
 		d.mu.Unlock()
@@ -402,15 +310,15 @@ func (d *dashboardUsageFakeDB) Query(_ context.Context, sql string, args ...any)
 			return nil, fmt.Errorf("DailyWakeDuration args len=%d, want 4", len(args))
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			p := sqlc.DailyWakeDurationParams{
-				Tz:        args[0].(string),
-				TenantID:  args[1].(string),
-				Since:     args[2].(pgtype.Timestamptz),
-				ProjectID: args[3].(pgtype.Text),
-			}
-			d.lastDailyWakeParams = &p
+
+		p := sqlc.DailyWakeDurationParams{
+			Tz:        args[0].(string),
+			TenantID:  args[1].(string),
+			Since:     args[2].(pgtype.Timestamptz),
+			ProjectID: args[3].(pgtype.Text),
 		}
+		d.lastDailyWakeParams = &p
+
 		err := d.dailyWakeErr
 		rows := append([]sqlc.DailyWakeDurationRow(nil), d.dailyWakeRows...)
 		d.mu.Unlock()
@@ -426,23 +334,23 @@ func (d *dashboardUsageFakeDB) Query(_ context.Context, sql string, args ...any)
 			return nil, fmt.Errorf("ListTenantOperationsPage args len=%d, want 8", len(args))
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			var projectIDs []string
-			if raw, ok := args[3].([]string); ok && raw != nil {
-				projectIDs = append([]string(nil), raw...)
-			}
-			p := sqlc.ListTenantOperationsPageParams{
-				TenantID:        args[0].(string),
-				Status:          args[1].(pgtype.Text),
-				ProjectID:       args[2].(pgtype.Text),
-				ProjectIds:      projectIDs,
-				ActorType:       args[4].(pgtype.Text),
-				BeforeCreatedAt: args[5].(pgtype.Timestamptz),
-				BeforeID:        args[6].(pgtype.Text),
-				PageLimit:       args[7].(int32),
-			}
-			d.lastTenantOpsParams = &p
+
+		var projectIDs []string
+		if raw, ok := args[3].([]string); ok && raw != nil {
+			projectIDs = append([]string(nil), raw...)
 		}
+		p := sqlc.ListTenantOperationsPageParams{
+			TenantID:        args[0].(string),
+			Status:          args[1].(pgtype.Text),
+			ProjectID:       args[2].(pgtype.Text),
+			ProjectIds:      projectIDs,
+			ActorType:       args[4].(pgtype.Text),
+			BeforeCreatedAt: args[5].(pgtype.Timestamptz),
+			BeforeID:        args[6].(pgtype.Text),
+			PageLimit:       args[7].(int32),
+		}
+		d.lastTenantOpsParams = &p
+
 		err := d.tenantOpsErr
 		rows := append([]sqlc.ListTenantOperationsPageRow(nil), d.tenantOpsRows...)
 		d.mu.Unlock()
@@ -503,9 +411,7 @@ func (d *dashboardUsageFakeDB) QueryRow(_ context.Context, sql string, args ...a
 }
 
 type dashboardBaseStore struct {
-	db          *dashboardUsageFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *dashboardUsageFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -519,29 +425,26 @@ type dashboardBaseStore struct {
 
 func (s *dashboardBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *dashboardBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *dashboardBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.addRTT(1)
-	err := fn(sqlc.New(&dashboardCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *dashboardBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&dashboardCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -566,54 +469,16 @@ func (s *dashboardBatchStore) WithScopeReadBatch(_ context.Context, scope store.
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &dashboardCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errDashboardBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &dashboardReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type dashboardStoreMode struct {

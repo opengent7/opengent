@@ -20,6 +20,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 type notifFakeDB struct {
@@ -110,27 +111,6 @@ func (d *notifFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx
 	}}
 }
 
-var errTestBatchQueued = errors.New("test: sqlc query queued")
-
-type notifCaptureDBTX struct {
-	queued int
-}
-
-func (c *notifCaptureDBTX) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	c.queued++
-	return pgconn.CommandTag{}, errTestBatchQueued
-}
-
-func (c *notifCaptureDBTX) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	c.queued++
-	return nil, errTestBatchQueued
-}
-
-func (c *notifCaptureDBTX) QueryRow(context.Context, string, ...any) pgx.Row {
-	c.queued++
-	return fakeSingleRow{scanFn: func(...any) error { return errTestBatchQueued }}
-}
-
 type notifBatchStore struct {
 	db *notifFakeDB
 
@@ -157,7 +137,7 @@ func (s *notifBatchStore) WithScope(_ context.Context, scope store.Scope, fn fun
 		s.mu.Unlock()
 	}
 	s.rtts.Add(1)
-	err := fn(sqlc.New(&envGateCountingDBTX{db: s.db, onCall: func() { s.rtts.Add(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.rtts.Add(1) }}))
 	if err == nil {
 		s.rtts.Add(1)
 	}
@@ -183,44 +163,10 @@ func (s *notifBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scop
 		s.mu.Unlock()
 	}
 
-	capDB := &notifCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	captured := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("step %d is nil", i)
-		}
-		before := capDB.queued
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errTestBatchQueued) {
-			return err
-		}
-		delta := capDB.queued - before
-		if delta > 1 {
-			return fmt.Errorf("step %d queued %d queries (max 1)", i, delta)
-		}
-		captured[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.rtts.Add(1)
 		return nil
-	}
-
-	s.rtts.Add(1)
-
-	var replayCalls int
-	repQ := sqlc.New(&envGateCountingDBTX{db: s.db, onCall: func() { replayCalls++ }})
-	for i, step := range steps {
-		before := replayCalls
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := replayCalls - before; consumed != captured[i] {
-			return fmt.Errorf("step %d consumed %d queries on replay, want %d", i, consumed, captured[i])
-		}
-	}
-	return nil
+	}, steps...)
 }
 
 type notifFallbackOnlyStore struct {

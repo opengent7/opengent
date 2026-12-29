@@ -9,7 +9,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,101 +19,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errInstanceStatsBatchQueued = errors.New("test: sqlc query queued into instance stats read batch")
-
-type instanceStatsCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type instanceStatsCaptureDBTX struct {
-	queries []instanceStatsCapturedQuery
-}
-
-func (c *instanceStatsCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, instanceStatsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errInstanceStatsBatchQueued
-}
-
-func (c *instanceStatsCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, instanceStatsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errInstanceStatsBatchQueued
-}
-
-func (c *instanceStatsCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, instanceStatsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return instanceStatsCaptureRow{}
-}
-
-type instanceStatsCaptureRow struct{}
-
-func (instanceStatsCaptureRow) Scan(_ ...any) error { return errInstanceStatsBatchQueued }
 
 type instanceStatsErrorRow struct{ err error }
 
 func (r instanceStatsErrorRow) Scan(_ ...any) error { return r.err }
-
-type instanceStatsReplayDBTX struct {
-	db       *instanceStatsFakeDB
-	captured []instanceStatsCapturedQuery
-	used     int
-}
-
-func (r *instanceStatsReplayDBTX) nextCaptured() (instanceStatsCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return instanceStatsCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *instanceStatsReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *instanceStatsReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *instanceStatsReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return instanceStatsErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type instanceStatsCountingDBTX struct {
-	db     *instanceStatsFakeDB
-	onCall func()
-}
-
-func (c *instanceStatsCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *instanceStatsCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *instanceStatsCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type instanceStatsRows struct {
 	rows    []sqlc.CountInstancesByStateRow
@@ -155,11 +66,10 @@ func (r *instanceStatsRows) Scan(dest ...any) error {
 type instanceStatsFakeDB struct {
 	mu sync.Mutex
 
-	rows        []sqlc.CountInstancesByStateRow
-	queryErr    error
-	rowsErr     error
-	scanErr     error
-	skipHistory bool
+	rows     []sqlc.CountInstancesByStateRow
+	queryErr error
+	rowsErr  error
+	scanErr  error
 
 	queries    atomic.Int64
 	sqls       []string
@@ -176,14 +86,14 @@ func (db *instanceStatsFakeDB) Query(ctx context.Context, query string, args ...
 		return nil, err
 	}
 	db.queries.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.sqls = append(db.sqls, query)
-		if len(args) > 0 {
-			db.tenantArgs = append(db.tenantArgs, fmt.Sprint(args[0]))
-		}
-		db.mu.Unlock()
+
+	db.mu.Lock()
+	db.sqls = append(db.sqls, query)
+	if len(args) > 0 {
+		db.tenantArgs = append(db.tenantArgs, fmt.Sprint(args[0]))
 	}
+	db.mu.Unlock()
+
 	if strings.Contains(query, "-- name: CountInstancesByState :many") {
 		if db.queryErr != nil {
 			return nil, db.queryErr
@@ -203,9 +113,7 @@ func (db *instanceStatsFakeDB) QueryRow(context.Context, string, ...any) pgx.Row
 }
 
 type instanceStatsBaseStore struct {
-	db          *instanceStatsFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *instanceStatsFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -219,9 +127,6 @@ type instanceStatsBaseStore struct {
 
 func (s *instanceStatsBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *instanceStatsBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -235,13 +140,13 @@ func (s *instanceStatsBaseStore) WithScope(ctx context.Context, scope store.Scop
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&instanceStatsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -254,11 +159,11 @@ func (s *instanceStatsBaseStore) WithScopeTx(ctx context.Context, scope store.Sc
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -276,54 +181,20 @@ func (s *instanceStatsBatchStore) WithScopeReadBatch(ctx context.Context, scope 
 	}
 	scope.ReadOnly = true
 
-	capDB := &instanceStatsCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errInstanceStatsBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &instanceStatsReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type instanceStatsStoreMode struct {
@@ -606,7 +477,7 @@ func TestInstanceServiceStats_EmptyResultAndErrors(t *testing.T) {
 					if !errors.Is(err, tc.wantErr) {
 						t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErr, err)
 					}
-					if errors.Is(err, errInstanceStatsBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 					}
 					if wantPrefix := "count instances in " + tenantID + ": "; !strings.HasPrefix(err.Error(), wantPrefix) {

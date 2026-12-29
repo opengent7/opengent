@@ -21,38 +21,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errSandboxDriversBatchQueued = errors.New("test: sqlc query queued into sandbox drivers read batch")
-
-type sandboxDriversCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type sandboxDriversCaptureDBTX struct {
-	queries []sandboxDriversCapturedQuery
-}
-
-func (c *sandboxDriversCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, sandboxDriversCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errSandboxDriversBatchQueued
-}
-
-func (c *sandboxDriversCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, sandboxDriversCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errSandboxDriversBatchQueued
-}
-
-func (c *sandboxDriversCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, sandboxDriversCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return sandboxDriversCaptureRow{}
-}
-
-type sandboxDriversCaptureRow struct{}
-
-func (sandboxDriversCaptureRow) Scan(_ ...any) error { return errSandboxDriversBatchQueued }
 
 type sandboxDriversBoolRow struct {
 	val bool
@@ -84,51 +55,6 @@ func (r sandboxDriversBytesRow) Scan(dest ...any) error {
 	}
 	*dest[0].(*[]byte) = append([]byte(nil), r.val...)
 	return nil
-}
-
-type sandboxDriversReplayDBTX struct {
-	db       *sandboxDriversFakeDB
-	captured []sandboxDriversCapturedQuery
-	used     int
-}
-
-func (r *sandboxDriversReplayDBTX) nextCaptured(sql string, args []any) (sandboxDriversCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return sandboxDriversCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	if q.sql != sql {
-		return sandboxDriversCapturedQuery{}, fmt.Errorf("replay SQL mismatch: got %q, captured %q", sql, q.sql)
-	}
-	if !reflect.DeepEqual(q.args, args) {
-		return sandboxDriversCapturedQuery{}, fmt.Errorf("replay args mismatch: got %#v, captured %#v", args, q.args)
-	}
-	return q, nil
-}
-
-func (r *sandboxDriversReplayDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *sandboxDriversReplayDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *sandboxDriversReplayDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return sandboxDriversBytesRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
 }
 
 type sandboxDriversFakeDB struct {
@@ -224,40 +150,10 @@ type sandboxDriversBatchStore struct {
 func (s *sandboxDriversBatchStore) WithScopeReadBatch(_ context.Context, sc store.Scope, steps ...func(*sqlc.Queries) error) error {
 	s.batchCalls.Add(1)
 	s.batchScopes = append(s.batchScopes, sc)
-	capDB := &sandboxDriversCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errSandboxDriversBatchQueued) {
-			return err
-		}
-		after := len(capDB.queries)
-		if after-before > 1 {
-			return fmt.Errorf("step %d queued %d queries (max 1)", i, after-before)
-		}
-		capturedCounts[i] = after - before
-	}
-	s.queuedQueries.Add(int64(len(capDB.queries)))
-	repDB := &sandboxDriversReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if repDB.used-usedBefore != capturedCounts[i] {
-			return fmt.Errorf("step %d consumed %d queries on replay, want %d", i, repDB.used-usedBefore, capturedCounts[i])
-		}
-	}
-	if repDB.used != len(capDB.queries) {
-		return fmt.Errorf("consumed %d queries on replay, want %d", repDB.used, len(capDB.queries))
-	}
-	return nil
+	return storetest.RunReadBatch(s.db, func(captured []storetest.CapturedQuery) error {
+		s.queuedQueries.Add(int64(len(captured)))
+		return nil
+	}, steps...)
 }
 
 func sandboxDriversCtx(tenantID, userID, role string, super bool) context.Context {
