@@ -788,7 +788,10 @@ func newBedrockConverseSSEReader(src io.ReadCloser, modelID string) io.ReadClose
 	modelJSON := wire.AppendJSONString(nil, modelID)
 	suffixPrefix := `},"finish_reason":null,"index":0}],"id":"chatcmpl-bedrock-converse","model":`
 	suffixTail := `,"object":"chat.completion.chunk"}` + "\n\n"
-	chunkSuffix := make([]byte, 0, len(suffixPrefix)+len(modelJSON)+len(suffixTail))
+	var chunkSuffix []byte
+	if len(modelJSON) <= 128 {
+		chunkSuffix = make([]byte, 0, 256)
+	}
 	chunkSuffix = append(chunkSuffix, suffixPrefix...)
 	chunkSuffix = append(chunkSuffix, modelJSON...)
 	chunkSuffix = append(chunkSuffix, suffixTail...)
@@ -982,6 +985,9 @@ func (r *bedrockConverseSSEReader) appendDeltaRawFieldLocked(fieldPrefix string,
 }
 
 func boundJSONStringLen(s string) int {
+	if len(s) > eventStreamMaxFrameLen {
+		return 6*eventStreamMaxFrameLen + 2
+	}
 	n := 2 + len(s)
 	for i := range len(s) {
 		c := s[i]

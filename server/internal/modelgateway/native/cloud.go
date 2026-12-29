@@ -540,6 +540,7 @@ func hmacSHA256(key []byte, data string) []byte {
 const (
 	eventStreamMinFrameLen     = 16
 	eventStreamMaxFrameLen     = 16 << 20
+	eventStreamMaxOutBufAlloc  = 6*eventStreamMaxFrameLen + (1 << 20)
 	eventStreamReadBufSize     = 4096
 	eventStreamMaxPooledBufCap = 64 << 10
 	eventStreamMaxEmptyReads   = 100
@@ -772,16 +773,22 @@ func (r *eventStreamFrameReader) ensureOutBufLocked(extra int) []byte {
 		r.outOff = 0
 	}
 	out := *r.outBufPtr
-	if cap(out)-len(out) < extra {
-		need := len(out) + extra
-		newCap := max(cap(out)*2, need)
-		grown := make([]byte, len(out), newCap)
-		copy(grown, out)
-		clear(out[:cap(out)])
-		*r.outBufPtr = grown
-		return grown
+	if extra <= 0 || cap(out)-len(out) >= extra {
+		return out
 	}
-	return out
+	if extra > eventStreamMaxOutBufAlloc || len(out) > eventStreamMaxOutBufAlloc-extra {
+		return out
+	}
+	need := len(out) + extra
+	newCap := need
+	if cap(out) <= eventStreamMaxOutBufAlloc/2 && cap(out)*2 > newCap {
+		newCap = cap(out) * 2
+	}
+	grown := make([]byte, len(out), newCap)
+	copy(grown, out)
+	clear(out[:cap(out)])
+	*r.outBufPtr = grown
+	return grown
 }
 
 func (r *eventStreamFrameReader) appendOutStringLocked(s string) {
@@ -903,6 +910,9 @@ func (r *eventStreamFrameReader) nextFrameLocked() (eventStreamHeaders, []byte, 
 	}
 
 	restLen := int(totalLen) - 12
+	if restLen < 4 || restLen > eventStreamMaxFrameLen-12 {
+		return eventStreamHeaders{}, nil, errors.New("invalid " + r.errPrefix + " frame length")
+	}
 	var frame []byte
 	if r.rend-r.rpos >= restLen {
 		frame = (*r.rbufPtr)[r.rpos : r.rpos+restLen]
@@ -1060,10 +1070,13 @@ func (r *bedrockEventStreamSSEReader) handleFrameLocked(hdr eventStreamHeaders, 
 		return false
 	}
 	b64, ok := r.extractChunkBytesLocked(payload)
-	if !ok || len(b64) == 0 {
+	if !ok || len(b64) == 0 || len(b64) > 3*eventStreamMaxFrameLen {
 		return false
 	}
 	maxDecLen := base64.StdEncoding.DecodedLen(len(b64))
+	if maxDecLen <= 0 || maxDecLen > 3*eventStreamMaxFrameLen {
+		return false
+	}
 	var decodeDst []byte
 	if maxDecLen <= eventStreamMaxPooledBufCap {
 		if r.decodeBufPtr == nil {
@@ -1108,9 +1121,15 @@ func (r *bedrockEventStreamSSEReader) handleFrameLocked(hdr eventStreamHeaders, 
 }
 
 func (r *bedrockEventStreamSSEReader) unescapeIntoScratchLocked(raw []byte) ([]byte, bool) {
+	if len(raw) > eventStreamMaxFrameLen {
+		return nil, false
+	}
 	maxNeed := len(raw)
 	if !utf8.Valid(raw) {
 		maxNeed = 3 * len(raw)
+	}
+	if maxNeed > 3*eventStreamMaxFrameLen {
+		return nil, false
 	}
 	if maxNeed <= eventStreamMaxPooledBufCap {
 		if r.scratchBufPtr == nil {

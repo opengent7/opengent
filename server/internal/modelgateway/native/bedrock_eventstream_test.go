@@ -1575,3 +1575,56 @@ func TestBedrockStickyEOFAndCloseBeforeRead(t *testing.T) {
 		})
 	}
 }
+
+func TestBedrockConverseLongModelID(t *testing.T) {
+	frames := [][]byte{
+		buildEventStreamFrame(t, "event", "messageStart", []byte(`{"role":"assistant"}`)),
+		buildEventStreamFrame(t, "event", "contentBlockStart", []byte(`{"contentBlockIndex":0,"start":{"toolUse":{"toolUseId":"call_1","name":"lookup"}}}`)),
+		buildEventStreamFrame(t, "event", "contentBlockDelta", []byte(`{"contentBlockIndex":0,"delta":{"text":"hello long model"}}`)),
+		buildEventStreamFrame(t, "event", "messageStop", []byte(`{"stopReason":"end_turn"}`)),
+		buildEventStreamFrame(t, "event", "metadata", []byte(`{"usage":{"inputTokens":10,"outputTokens":4}}`)),
+	}
+	var flat bytes.Buffer
+	for _, f := range frames {
+		flat.Write(f)
+	}
+
+	cases := []struct {
+		name    string
+		modelID string
+	}{
+		{"boundary_126b", strings.Repeat("m", 126)},
+		{"long_512b_ascii", "arn:aws:bedrock:us-east-1:123456789012:inference-profile/" + strings.Repeat("a", 512)},
+		{"long_512b_escaped", strings.Repeat(`m"x\`, 140) + "🚀"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newBedrockConverseSSEReader(io.NopCloser(bytes.NewReader(flat.Bytes())), tc.modelID)
+			got, err := io.ReadAll(r)
+			if err != nil {
+				t.Fatalf("ReadAll err=%v", err)
+			}
+			if err := r.Close(); err != nil {
+				t.Fatalf("Close err=%v", err)
+			}
+			want := referenceBedrockConverseSSE(t, frames, tc.modelID)
+			assertSSEBlocksSemanticEqual(t, string(got), want)
+
+			for block := range strings.SplitSeq(strings.TrimSuffix(string(got), "\n\n"), "\n\n") {
+				if block == "data: [DONE]" {
+					continue
+				}
+				var chunk struct {
+					Model string `json:"model"`
+				}
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(block, "data: ")), &chunk); err != nil {
+					t.Fatalf("invalid SSE chunk JSON %q: %v", block, err)
+				}
+				if chunk.Model != tc.modelID {
+					t.Fatalf("model truncated/corrupted: got len=%d want len=%d", len(chunk.Model), len(tc.modelID))
+				}
+			}
+		})
+	}
+}
