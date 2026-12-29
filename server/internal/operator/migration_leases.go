@@ -3,6 +3,7 @@ package operator
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
@@ -37,6 +38,22 @@ type ConfigMapMigrationLeaseWALStore struct {
 
 	mu        sync.Mutex
 	leaderCtx context.Context //nolint:containedctx // leader-lease lifecycle context bound to active leadership term
+	lastCM    *corev1.ConfigMap
+}
+
+func (*ConfigMapMigrationLeaseWALStore) BorrowedSnapshotWAL() {}
+
+func (s *ConfigMapMigrationLeaseWALStore) VerifyNoOpPersisted(context.Context) (bool, error) {
+	if s == nil {
+		return true, nil
+	}
+	s.mu.Lock()
+	lctx := s.leaderCtx
+	s.mu.Unlock()
+	if lctx != nil && lctx.Err() != nil {
+		return false, lctx.Err()
+	}
+	return true, nil
 }
 
 func NewConfigMapMigrationLeaseWALStore(c client.Client, reader client.Reader, namespace, name string) *ConfigMapMigrationLeaseWALStore {
@@ -63,11 +80,17 @@ func (s *ConfigMapMigrationLeaseWALStore) Load(ctx context.Context) (MigrationLe
 	var cm corev1.ConfigMap
 	err := s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
 	if apierrors.IsNotFound(err) {
+		s.mu.Lock()
+		s.lastCM = nil
+		s.mu.Unlock()
 		return MigrationLeaseWALSnapshot{}, nil
 	}
 	if err != nil {
 		return MigrationLeaseWALSnapshot{}, err
 	}
+	s.mu.Lock()
+	s.lastCM = cm.DeepCopy()
+	s.mu.Unlock()
 	raw := cm.Data[migrationlease.WALFileName]
 	if raw == "" {
 		return MigrationLeaseWALSnapshot{}, nil
@@ -85,6 +108,10 @@ func (s *ConfigMapMigrationLeaseWALStore) Save(ctx context.Context, snap Migrati
 	}
 	s.mu.Lock()
 	lctx := s.leaderCtx
+	cached := s.lastCM
+	if cached != nil {
+		cached = cached.DeepCopy()
+	}
 	s.mu.Unlock()
 	if lctx != nil && lctx.Err() != nil {
 		return lctx.Err()
@@ -93,23 +120,70 @@ func (s *ConfigMapMigrationLeaseWALStore) Save(ctx context.Context, snap Migrati
 	if err != nil {
 		return err
 	}
-	var cm corev1.ConfigMap
-	err = s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
-	if apierrors.IsNotFound(err) {
-		cm = corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: s.name},
-			Data:       map[string]string{migrationlease.WALFileName: string(raw)},
+	rawStr := string(raw)
+	if cached != nil {
+		if cached.Data == nil {
+			cached.Data = map[string]string{}
 		}
-		return s.client.Create(ctx, &cm)
+		cached.Data[migrationlease.WALFileName] = rawStr
+		uerr := s.client.Update(ctx, cached)
+		if uerr == nil {
+			s.mu.Lock()
+			s.lastCM = cached.DeepCopy()
+			s.mu.Unlock()
+			return nil
+		}
+		if !apierrors.IsConflict(uerr) && !apierrors.IsNotFound(uerr) {
+			return uerr
+		}
+		s.mu.Lock()
+		s.lastCM = nil
+		s.mu.Unlock()
 	}
-	if err != nil {
-		return err
+	const maxAttempts = 4
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		var cm corev1.ConfigMap
+		err = s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
+		if apierrors.IsNotFound(err) {
+			cm = corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: s.name},
+				Data:       map[string]string{migrationlease.WALFileName: rawStr},
+			}
+			cerr := s.client.Create(ctx, &cm)
+			if apierrors.IsAlreadyExists(cerr) {
+				continue
+			}
+			if cerr != nil {
+				return cerr
+			}
+			s.mu.Lock()
+			s.lastCM = cm.DeepCopy()
+			s.mu.Unlock()
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if cm.Data == nil {
+			cm.Data = map[string]string{}
+		}
+		cm.Data[migrationlease.WALFileName] = rawStr
+		uerr := s.client.Update(ctx, &cm)
+		if apierrors.IsConflict(uerr) {
+			continue
+		}
+		if uerr != nil {
+			return uerr
+		}
+		s.mu.Lock()
+		s.lastCM = cm.DeepCopy()
+		s.mu.Unlock()
+		return nil
 	}
-	if cm.Data == nil {
-		cm.Data = map[string]string{}
-	}
-	cm.Data[migrationlease.WALFileName] = string(raw)
-	return s.client.Update(ctx, &cm)
+	return errors.New("update migration lease configmap: too many conflicts")
 }
 
 type SourceVolumeSealReport struct {
@@ -148,14 +222,21 @@ func (a *Agent) ensureMigrationLeases() *MigrationLeaseStore {
 }
 
 func (a *Agent) sendMigrationMsg(ctx context.Context, msg *tunnelv1.AgentMessage) {
+	if ctx.Err() != nil {
+		return
+	}
 	a.mu.Lock()
 	s := a.sender
 	a.mu.Unlock()
 	if s == nil {
 		return
 	}
-	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
+	sctx := ctx
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 10*time.Second {
+		var cancel context.CancelFunc
+		sctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
 	_ = s.Send(sctx, msg)
 }
 

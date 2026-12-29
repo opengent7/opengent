@@ -91,6 +91,19 @@ type pendingWithdrawal struct {
 
 const maxTrackedOperatorResults = 4096
 
+const maxMigrationControlConcurrency = 16
+
+type migrationControlTask struct {
+	run  func()
+	done chan struct{}
+}
+
+type migrationInstanceQueue struct {
+	tasks  []*migrationControlTask
+	tail   chan struct{}
+	active bool
+}
+
 type trackedOperatorResult struct {
 	res                   *tunnelv1.OperationResult
 	fenceSeq              uint64
@@ -147,10 +160,23 @@ type Agent struct {
 	lastResults        map[string]*trackedOperatorResult
 	storePendingIDs    map[string]struct{}
 	resultOrder        []string
+	resultOrderSet     map[string]struct{}
+	evictCursor0       int
+	evictCursor1       int
+	evictCursor2       int
+	trackedPendLen     int
+	trackedLastLen     int
+	trackedOrderLen    int
+	ambiguousStopIDs   map[string]struct{}
 	maxTracked         int
 	migrationLeases    *MigrationLeaseStore
 	sealProber         StorageSealProber
 	volumeSealer       SourceVolumeSealer
+	migControlLimit    int
+	migQueues          map[string]*migrationInstanceQueue
+	migReady           []string
+	migReadyHead       int
+	migWorkers         int
 	wgMu               sync.Mutex
 	wg                 sync.WaitGroup
 	reconcileMu        sync.RWMutex
@@ -278,20 +304,47 @@ func (a *Agent) OnConnected() {
 }
 
 func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
+	if ctx.Err() != nil {
+		return
+	}
+	a.mu.Lock()
+	hasSender := a.sender != nil
+	a.mu.Unlock()
+	if !hasSender {
+		return
+	}
 	needPersist := false
 	defer func() {
 		if needPersist {
 			a.persistPendingBestEffort(a.leaderContext())
 		}
 	}()
-	for _, item := range a.snapshotReplay(includeLast) {
+	first, ok := a.peekFirstReplayItem(includeLast)
+	if !ok {
+		return
+	}
+	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: first.res}}); err != nil {
+		return
+	}
+	if a.markResultDeliveredInMemory(first.instanceID, first.res) {
+		needPersist = true
+	}
+	for _, entry := range a.snapshotReplayPlanAfter(includeLast, first.instanceID, first.res) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: item.res}}); err == nil {
-			if a.markResultDeliveredInMemory(item.instanceID, item.res) {
-				needPersist = true
-			}
+		res, s := a.cloneReplayEntryWithSender(entry.instanceID, entry.fromPending, first.instanceID, first.res)
+		if s == nil {
+			return
+		}
+		if res == nil {
+			continue
+		}
+		if err := a.sendToSender(ctx, s, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err != nil {
+			return
+		}
+		if a.markResultDeliveredInMemory(entry.instanceID, res) {
+			needPersist = true
 		}
 	}
 }
@@ -357,6 +410,167 @@ func (a *Agent) tryLockInstance(instanceID string) (func(), bool) {
 		l.mu.Unlock()
 		release()
 	}, true
+}
+
+func (a *Agent) migrationControlLimit() int {
+	if a.migControlLimit > 0 {
+		return a.migControlLimit
+	}
+	return maxMigrationControlConcurrency
+}
+
+func (a *Agent) migrationTaskContext(sessionCtx context.Context) (context.Context, func()) {
+	if sessionCtx == nil {
+		sessionCtx = context.Background()
+	}
+	lctx := a.leaderContext()
+	if lctx == nil || lctx == context.Background() || lctx == sessionCtx {
+		return sessionCtx, func() {}
+	}
+	ctx, cancel := context.WithCancel(sessionCtx)
+	stop := context.AfterFunc(lctx, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+func (a *Agent) migrationBarrier(instanceID string) <-chan struct{} {
+	a.mu.Lock()
+	var ch <-chan struct{}
+	if q := a.migQueues[instanceID]; q != nil {
+		ch = q.tail
+	}
+	a.mu.Unlock()
+	return ch
+}
+
+func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID string, fn func(context.Context)) {
+	if sessionCtx == nil {
+		sessionCtx = context.Background()
+	}
+	lctx := a.leaderContext()
+	if lctx.Err() != nil || sessionCtx.Err() != nil {
+		return
+	}
+	task := &migrationControlTask{
+		done: make(chan struct{}),
+		run: func() {
+			taskCtx, cleanup := a.migrationTaskContext(sessionCtx)
+			defer cleanup()
+			if taskCtx.Err() != nil {
+				return
+			}
+			fn(taskCtx)
+		},
+	}
+	a.wgMu.Lock()
+	if lctx.Err() != nil || sessionCtx.Err() != nil {
+		a.wgMu.Unlock()
+		close(task.done)
+		return
+	}
+	a.mu.Lock()
+	if a.migQueues == nil {
+		a.migQueues = map[string]*migrationInstanceQueue{}
+	}
+	q := a.migQueues[instanceID]
+	if q == nil {
+		q = &migrationInstanceQueue{}
+		a.migQueues[instanceID] = q
+	}
+	q.tasks = append(q.tasks, task)
+	q.tail = task.done
+	if !q.active {
+		q.active = true
+		a.migReady = append(a.migReady, instanceID)
+	}
+	readyCount := len(a.migReady) - a.migReadyHead
+	limit := a.migrationControlLimit()
+	spawnWorker := a.migWorkers < limit && readyCount > 0
+	if spawnWorker {
+		a.migWorkers++
+		a.wg.Add(1)
+	}
+	a.mu.Unlock()
+	a.wgMu.Unlock()
+	if spawnWorker {
+		go a.runMigrationControlWorker()
+	}
+}
+
+func (a *Agent) runMigrationControlWorker() {
+	exitedCleanly := false
+	var prevInstanceID string
+	defer func() {
+		if !exitedCleanly {
+			a.mu.Lock()
+			if prevInstanceID != "" {
+				if cur := a.migQueues[prevInstanceID]; cur != nil {
+					if len(cur.tasks) > 0 {
+						a.migReady = append(a.migReady, prevInstanceID)
+					} else {
+						delete(a.migQueues, prevInstanceID)
+					}
+				}
+			}
+			a.migWorkers--
+			a.mu.Unlock()
+		}
+		a.wg.Done()
+	}()
+	for {
+		a.mu.Lock()
+		if prevInstanceID != "" {
+			if cur := a.migQueues[prevInstanceID]; cur != nil {
+				if len(cur.tasks) > 0 {
+					a.migReady = append(a.migReady, prevInstanceID)
+				} else {
+					delete(a.migQueues, prevInstanceID)
+				}
+			}
+			prevInstanceID = ""
+		}
+		if a.migReadyHead >= len(a.migReady) {
+			a.migReady = a.migReady[:0]
+			a.migReadyHead = 0
+			a.migWorkers--
+			exitedCleanly = true
+			a.mu.Unlock()
+			return
+		}
+		instanceID := a.migReady[a.migReadyHead]
+		a.migReady[a.migReadyHead] = ""
+		a.migReadyHead++
+		if a.migReadyHead >= len(a.migReady) {
+			a.migReady = a.migReady[:0]
+			a.migReadyHead = 0
+		} else if a.migReadyHead >= 64 && a.migReadyHead*2 >= len(a.migReady) {
+			n := copy(a.migReady, a.migReady[a.migReadyHead:])
+			clear(a.migReady[n:])
+			a.migReady = a.migReady[:n]
+			a.migReadyHead = 0
+		}
+		q := a.migQueues[instanceID]
+		if q == nil || len(q.tasks) == 0 {
+			delete(a.migQueues, instanceID)
+			a.mu.Unlock()
+			continue
+		}
+		task := q.tasks[0]
+		q.tasks[0] = nil
+		q.tasks = q.tasks[1:]
+		if len(q.tasks) == 0 {
+			q.tasks = nil
+		}
+		prevInstanceID = instanceID
+		a.mu.Unlock()
+
+		func() {
+			defer close(task.done)
+			task.run()
+		}()
+	}
 }
 
 func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlMessage) {
@@ -494,8 +708,19 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		migID, migRole, migFenceSeq = m.Delete.GetMigrationId(), m.Delete.GetMigrationLeaseRole(), m.Delete.GetMigrationFenceSeq()
 		delReq := m.Delete
 		preempt = true
+		var prevMigDone <-chan struct{}
+		if delReq.GetMigrationLeaseId() != "" || migID != "" {
+			prevMigDone = a.migrationBarrier(instanceID)
+		}
 		run = func(ctx context.Context) error {
 			if delReq.GetMigrationLeaseId() != "" || migID != "" {
+				if prevMigDone != nil {
+					select {
+					case <-prevMigDone:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
 				leases := a.ensureMigrationLeases()
 				unlockMigOp := leases.LockInstanceOp(instanceID)
 				defer unlockMigOp()
@@ -545,13 +770,31 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		a.egressPolicy(m.EgressPolicy)
 		return
 	case *tunnelv1.ControlMessage_SyncMigrationLease:
-		a.handleSyncMigrationLease(sessionCtx, m.SyncMigrationLease)
+		if m.SyncMigrationLease == nil {
+			return
+		}
+		req := m.SyncMigrationLease
+		a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), func(ctx context.Context) {
+			a.handleSyncMigrationLease(ctx, req)
+		})
 		return
 	case *tunnelv1.ControlMessage_ProbeInstanceStorageSeal:
-		a.handleProbeInstanceStorageSeal(sessionCtx, m.ProbeInstanceStorageSeal)
+		if m.ProbeInstanceStorageSeal == nil {
+			return
+		}
+		req := m.ProbeInstanceStorageSeal
+		a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), func(ctx context.Context) {
+			a.handleProbeInstanceStorageSeal(ctx, req)
+		})
 		return
 	case *tunnelv1.ControlMessage_VerifySourceVolumeSeal:
-		a.handleVerifySourceVolumeSeal(sessionCtx, m.VerifySourceVolumeSeal)
+		if m.VerifySourceVolumeSeal == nil {
+			return
+		}
+		req := m.VerifySourceVolumeSeal
+		a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), func(ctx context.Context) {
+			a.handleVerifySourceVolumeSeal(ctx, req)
+		})
 		return
 	default:
 		a.logger.Warn("ignoring unknown control message", "type", fmt.Sprintf("%T", msg.GetPayload()))

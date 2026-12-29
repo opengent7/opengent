@@ -76,6 +76,7 @@ func TestOperatorMigrationLeaseAndSealHandlers(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	if len(sender.msgs) != 1 || !sender.msgs[0].GetSyncMigrationLeaseResult().GetOk() {
 		t.Fatalf("expected sync lease ok, got %+v", sender.msgs)
 	}
@@ -88,6 +89,7 @@ func TestOperatorMigrationLeaseAndSealHandlers(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	if len(sender.msgs) != 2 || !sender.msgs[1].GetProbeInstanceStorageSealResult().GetOk() {
 		t.Fatalf("expected probe ok, got %+v", sender.msgs)
 	}
@@ -105,6 +107,7 @@ func TestOperatorMigrationLeaseAndSealHandlers(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	res := sender.msgs[2].GetResult()
 	if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
 		t.Fatalf("expected SOURCE_IDENTITY_MISMATCH, got %+v", res)
@@ -209,6 +212,7 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 				},
 			},
 		})
+		a1.Wait()
 
 		a2 := &Agent{logger: logger}
 		if err := a2.SetMigrationLeaseStore(ctx, NewConfigMapMigrationLeaseWALStore(k8sCli, k8sCli, "opengent-system", DefaultMigrationLeaseConfigMap).WithLeaderContext(ctx)); err != nil {
@@ -231,6 +235,7 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 				},
 			},
 		})
+		a2.Wait()
 		if len(sender.msgs) != 1 || sender.msgs[0].GetResult().GetOk() || sender.msgs[0].GetResult().GetErrorCode() != "STALE_MIGRATION_FENCE_SEQ" {
 			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ rejection after restart, got %+v", sender.msgs)
 		}
@@ -261,6 +266,7 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 				},
 			},
 		})
+		a.Wait()
 		for _, tc := range []struct {
 			gen    int32
 			owner  string
@@ -288,6 +294,7 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 					},
 				},
 			})
+			a.Wait()
 			res := sender.msgs[before].GetResult()
 			if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
 				t.Fatalf("expected SOURCE_IDENTITY_MISMATCH for %+v, got %+v", tc, res)
@@ -319,6 +326,7 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 				},
 			},
 		})
+		a.Wait()
 
 		sealer.releaseReport = &SourceVolumeSealReport{SealedCRUID: ""}
 		before := len(sender.msgs)
@@ -335,6 +343,7 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 				},
 			},
 		})
+		a.Wait()
 		res := sender.msgs[before].GetResult()
 		if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
 			t.Fatalf("empty CR UID on release must fail closed, got %+v", res)
@@ -355,6 +364,7 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 				},
 			},
 		})
+		a.Wait()
 		res = sender.msgs[before].GetResult()
 		if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
 			t.Fatalf("mismatched CR UID on release must fail closed, got %+v", res)
@@ -379,6 +389,7 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 				},
 			},
 		})
+		a.Wait()
 		res = sender.msgs[before].GetResult()
 		if res == nil || !res.GetOk() || res.GetSealedCrUid() != "cr-uid-expected" || res.GetSealedPvcUid() != "pvc-uid-1" || res.GetSealedPodUid() != "pod-uid-1" {
 			t.Fatalf("expected valid release receipt with UIDs, got %+v", res)
@@ -521,35 +532,39 @@ func TestOperatorMigrationDeleteSerializationAndPersistErrorMetadata(t *testing.
 		t.Fatal("operator delete did not enter DeleteFor")
 	}
 
-	revokeDone := make(chan struct{})
-	go func() {
-		defer close(revokeDone)
-		a.HandleControl(ctx, &tunnelv1.ControlMessage{
-			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
-				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
-					RequestId:         "op-sync-revoke",
-					InstanceId:        "ins_op_race",
-					MigrationId:       "mig_op_race",
-					MigrationLeaseId:  "nml_op_race",
-					MigrationFenceSeq: 6,
-					Revoke:            true,
-				},
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:         "op-sync-revoke",
+				InstanceId:        "ins_op_race",
+				MigrationId:       "mig_op_race",
+				MigrationLeaseId:  "nml_op_race",
+				MigrationFenceSeq: 6,
+				Revoke:            true,
 			},
-		})
-	}()
+		},
+	})
 
-	select {
-	case <-revokeDone:
+	revokeApplied := func() bool {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		for _, msg := range sender.msgs {
+			if r := msg.GetSyncMigrationLeaseResult(); r != nil && r.GetRequestId() == "op-sync-revoke" {
+				return true
+			}
+		}
+		return false
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	if revokeApplied() {
 		t.Fatal("operator revoke must block on instance op lock until in-flight migration delete finishes")
-	case <-time.After(50 * time.Millisecond):
 	}
 	close(inst.release)
-	select {
-	case <-revokeDone:
-	case <-time.After(2 * time.Second):
+	a.Wait()
+	if !revokeApplied() {
 		t.Fatal("operator revoke did not finish after delete completed")
 	}
-	a.wg.Wait()
 
 	var sawPersistErrWithMeta bool
 	sender.mu.Lock()
