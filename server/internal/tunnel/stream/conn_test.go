@@ -1,11 +1,15 @@
 package stream
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"net"
 	"os"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -463,4 +467,397 @@ func TestClientMutualFinWaitsForTrailerWithoutRSTAndBoundsStalledPeer(t *testing
 			}
 		})
 	})
+}
+
+func TestAbortStateMatrixAndConcurrency(t *testing.T) {
+	t.Run("abort_while_write_blocked_on_sendSem_is_immediate", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newStuck()
+			var abortCalls atomic.Int32
+			aborted := make(chan struct{})
+			c := NewConn("abort-write", s, func() {
+				abortCalls.Add(1)
+				close(aborted)
+				s.cancel()
+			}, nil)
+
+			writeErr := make(chan error, 1)
+			go func() {
+				_, err := c.Write([]byte("blocked"))
+				writeErr <- err
+			}()
+			synctest.Wait()
+
+			start := time.Now()
+			if err := c.Abort(); err != nil {
+				t.Fatalf("Abort: %v", err)
+			}
+			if elapsed := time.Since(start); elapsed != 0 {
+				t.Fatalf("Abort blocked for %v while Write held sendSem, want 0", elapsed)
+			}
+			select {
+			case <-aborted:
+			default:
+				t.Fatal("Abort must invoke abort callback immediately")
+			}
+			if err := <-writeErr; !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("blocked Write error = %v, want net.ErrClosed", err)
+			}
+			if _, err := c.Write([]byte("after")); !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("Write after Abort = %v, want net.ErrClosed", err)
+			}
+			if _, err := c.Read(make([]byte, 4)); !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("Read after Abort = %v, want net.ErrClosed", err)
+			}
+			closeStart := time.Now()
+			if err := c.Close(); err != nil {
+				t.Fatalf("Close after Abort: %v", err)
+			}
+			if elapsed := time.Since(closeStart); elapsed != 0 {
+				t.Fatalf("Close after Abort blocked for %v, want 0", elapsed)
+			}
+			if got := abortCalls.Load(); got != 1 {
+				t.Fatalf("abort callback calls = %d, want 1", got)
+			}
+		})
+	})
+
+	t.Run("abort_while_read_blocked_and_with_buffered_data", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newStuck()
+			c := NewConn("abort-read", s, s.cancel, nil)
+			readErr := make(chan error, 1)
+			go func() {
+				_, err := c.Read(make([]byte, 16))
+				readErr <- err
+			}()
+			synctest.Wait()
+
+			if err := c.Abort(); err != nil {
+				t.Fatalf("Abort: %v", err)
+			}
+			if err := <-readErr; !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("blocked Read error = %v, want net.ErrClosed", err)
+			}
+
+			s2 := newStuck()
+			s2.recv <- &tunnelv1.DataFrame{Data: []byte("abcdef")}
+			c2 := NewConn("abort-buffered", s2, s2.cancel, nil)
+			var p [2]byte
+			if n, err := c2.Read(p[:]); err != nil || n != 2 {
+				t.Fatalf("initial Read = %d, %v", n, err)
+			}
+			_ = c2.Abort()
+			if _, err := c2.Read(p[:]); !errors.Is(err, net.ErrClosed) {
+				t.Fatalf("Read with residual buffer after Abort = %v, want net.ErrClosed", err)
+			}
+		})
+	})
+
+	t.Run("abort_unblocks_concurrent_close", func(t *testing.T) {
+		for _, mode := range []string{"close_waiting_sendSem", "close_waiting_fin"} {
+			t.Run(mode, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					s := newStuck()
+					aborted := make(chan struct{})
+					c := NewConn("abort-close-"+mode, s, func() { close(aborted) }, nil)
+					defer s.cancel()
+
+					var writeDone chan struct{}
+					if mode == "close_waiting_sendSem" {
+						writeDone = make(chan struct{})
+						go func() {
+							defer close(writeDone)
+							_, _ = c.Write([]byte("hold-sem"))
+						}()
+						synctest.Wait()
+					}
+
+					closeDone := make(chan struct{})
+					go func() {
+						defer close(closeDone)
+						_ = c.Close()
+					}()
+					synctest.Wait()
+
+					start := time.Now()
+					_ = c.Abort()
+					synctest.Wait()
+					select {
+					case <-closeDone:
+					default:
+						t.Fatal("Abort did not immediately unblock concurrent Close")
+					}
+					if elapsed := time.Since(start); elapsed != 0 {
+						t.Fatalf("unblocking Close took %v, want 0", elapsed)
+					}
+					select {
+					case <-aborted:
+					default:
+						t.Fatal("abort callback did not run")
+					}
+
+					s.cancel()
+					if writeDone != nil {
+						<-writeDone
+					}
+					c.sendSem <- struct{}{}
+					<-c.sendSem
+				})
+			})
+		}
+	})
+
+	t.Run("abort_cancels_armed_grace_timer_after_close", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			s := newStuck()
+			s.sends = make(chan *tunnelv1.DataFrame, 4)
+			aborted := make(chan struct{})
+			c := NewConn("abort-grace", s, func() { close(aborted); s.cancel() }, func() {})
+
+			within(t, time.Second, "Close", func() { _ = c.Close() })
+			synctest.Wait()
+			select {
+			case <-aborted:
+				t.Fatal("Close should still be in drainGrace before Abort")
+			default:
+			}
+
+			_ = c.Abort()
+			select {
+			case <-aborted:
+			default:
+				t.Fatal("Abort must immediately fire abort callback and cancel graceTimer")
+			}
+			c.timerMu.Lock()
+			hasTimers := c.readTimer != nil || c.writeTimer != nil || c.graceTimer != nil || c.stopGrace != nil
+			c.timerMu.Unlock()
+			if hasTimers {
+				t.Fatal("Abort left active timers behind")
+			}
+		})
+	})
+
+	t.Run("concurrent_abort_close_write_deadline_race_free_and_nil_abort_safe", func(t *testing.T) {
+		s := newStuck()
+		var abortCalls atomic.Int32
+		c := NewConn("race-abort", s, func() {
+			abortCalls.Add(1)
+			s.cancel()
+		}, func() {})
+
+		var wg sync.WaitGroup
+		for range 8 {
+			wg.Add(4)
+			go func() {
+				defer wg.Done()
+				_ = c.Abort()
+			}()
+			go func() {
+				defer wg.Done()
+				_ = c.Close()
+			}()
+			go func() {
+				defer wg.Done()
+				_, _ = c.Write([]byte("concurrent-write"))
+			}()
+			go func() {
+				defer wg.Done()
+				_ = c.SetDeadline(time.Now().Add(time.Hour))
+			}()
+		}
+		wg.Wait()
+
+		if got := abortCalls.Load(); got != 1 {
+			t.Fatalf("abort callback calls = %d, want 1", got)
+		}
+		c.timerMu.Lock()
+		hasTimers := c.readTimer != nil || c.writeTimer != nil || c.graceTimer != nil || c.stopGrace != nil
+		c.timerMu.Unlock()
+		if hasTimers {
+			t.Fatal("timers leaked after concurrent Abort + SetDeadline")
+		}
+
+		sNil := newStuck()
+		defer sNil.cancel()
+		cNil := NewConn("nil-abort", sNil, nil, nil)
+		if err := cNil.Abort(); err != nil {
+			t.Fatalf("Abort with nil callback: %v", err)
+		}
+		if err := cNil.Close(); err != nil {
+			t.Fatalf("Close with nil callback: %v", err)
+		}
+	})
+
+	t.Run("mark_peer_eof_fast_close_matrix", func(t *testing.T) {
+		for _, tc := range []struct {
+			name          string
+			withHalfClose bool
+			streamEOF     bool
+			markFirst     bool
+		}{
+			{"server_fin_mark_first", false, false, true},
+			{"server_fin_close_first", false, false, false},
+			{"client_stream_eof_mark_first", true, true, true},
+			{"client_stream_eof_close_first", true, true, false},
+			{"client_fin_mark_first_drains_trailer", true, false, true},
+			{"client_fin_close_first_drains_trailer", true, false, false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					s := &eofRecvStream{stuckStream: newStuck(), eofCh: make(chan error, 1)}
+					s.sends = make(chan *tunnelv1.DataFrame, 4)
+					aborted := make(chan struct{})
+					var hc func()
+					if tc.withHalfClose {
+						hc = func() { s.eofCh <- io.EOF }
+					}
+					c := NewConn("mpe-"+tc.name, s, func() { close(aborted); s.cancel() }, hc)
+
+					if tc.markFirst {
+						c.MarkPeerEOF(tc.streamEOF)
+						_ = c.Close()
+					} else {
+						_ = c.Close()
+						synctest.Wait()
+						c.MarkPeerEOF(tc.streamEOF)
+					}
+					synctest.Wait()
+					select {
+					case <-aborted:
+					default:
+						t.Fatal("MarkPeerEOF + Close did not trigger mutual-EOF fast close")
+					}
+				})
+			})
+		}
+	})
+}
+
+func TestPipeTCPConnUsesPooledBuffersAndPreservesIntegrity(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ln.Close() }()
+
+	const size = 256 << 10
+	up := make([]byte, size)
+	down := make([]byte, size)
+	for i := range size {
+		up[i] = byte((i*17 + 5) & 0xff)
+		down[i] = byte((i*31 + 9) & 0xff)
+	}
+	wantUp := sha256.Sum256(up)
+	wantDown := sha256.Sum256(down)
+
+	tcpPeer, tcpPipe := newTCPPair(t, ln)
+	pipeCtx, pipeCancel := context.WithCancel(context.Background())
+	defer pipeCancel()
+	peerCtx, peerCancel := context.WithCancel(context.Background())
+	defer peerCancel()
+	sPipe, sPeer := newChanFrameStreamPair(pipeCtx, peerCtx)
+	pipeStream := NewConn("pipe-int", sPipe, pipeCancel, nil)
+	peerStream := NewConn("peer-int", sPeer, peerCancel, nil)
+
+	pipeDone := make(chan struct{})
+	go func() {
+		defer close(pipeDone)
+		Pipe(pipeStream, tcpPipe)
+	}()
+
+	gotUp := make([]byte, size)
+	gotDown := make([]byte, size)
+	errCh := make(chan error, 4)
+	var ioWg sync.WaitGroup
+	ioWg.Add(4)
+	go func() {
+		defer ioWg.Done()
+		_, err := tcpPeer.Write(up)
+		errCh <- err
+	}()
+	go func() {
+		defer ioWg.Done()
+		_, err := peerStream.Write(down)
+		errCh <- err
+	}()
+	go func() {
+		defer ioWg.Done()
+		_, err := io.ReadFull(peerStream, gotUp)
+		errCh <- err
+	}()
+	go func() {
+		defer ioWg.Done()
+		_, err := io.ReadFull(tcpPeer, gotDown)
+		errCh <- err
+	}()
+	ioWg.Wait()
+	_ = tcpPeer.Close()
+	_ = peerStream.Close()
+	<-pipeDone
+	close(errCh)
+	for err := range errCh {
+		if err != nil {
+			t.Fatalf("Pipe transfer error: %v", err)
+		}
+	}
+	if sum := sha256.Sum256(gotUp); !bytes.Equal(sum[:], wantUp[:]) {
+		t.Fatal("TCP->stream payload mismatch")
+	}
+	if sum := sha256.Sum256(gotDown); !bytes.Equal(sum[:], wantDown[:]) {
+		t.Fatal("stream->TCP payload mismatch")
+	}
+
+	t.Run("bypasses_readFrom_writeTo_on_peer_conn", func(t *testing.T) {
+		pPeer, pTCP := newTCPPair(t, ln)
+		spy := &pipeCopySpyConn{Conn: pTCP}
+		ctxA, cancelA := context.WithCancel(context.Background())
+		defer cancelA()
+		ctxB, cancelB := context.WithCancel(context.Background())
+		defer cancelB()
+		fsA, fsB := newChanFrameStreamPair(ctxA, ctxB)
+		sA := NewConn("spy-a", fsA, cancelA, nil)
+		sB := NewConn("spy-b", fsB, cancelB, nil)
+
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			Pipe(sA, spy)
+		}()
+		go func() {
+			_, _ = pPeer.Write([]byte("hello"))
+			_ = pPeer.CloseWrite()
+			_, _ = io.Copy(io.Discard, pPeer)
+			_ = pPeer.Close()
+		}()
+		got, err := io.ReadAll(sB)
+		if err != nil || string(got) != "hello" {
+			t.Fatalf("got %q, %v; want hello", got, err)
+		}
+		_ = sB.Close()
+		<-done
+
+		if spy.readFromCalls.Load() != 0 {
+			t.Fatalf("ReadFrom called %d times (bypassed pipeBufPool)", spy.readFromCalls.Load())
+		}
+		if spy.writeToCalls.Load() != 0 {
+			t.Fatalf("WriteTo called %d times (bypassed pipeBufPool)", spy.writeToCalls.Load())
+		}
+	})
+}
+
+type pipeCopySpyConn struct {
+	net.Conn
+	readFromCalls atomic.Int32
+	writeToCalls  atomic.Int32
+}
+
+func (c *pipeCopySpyConn) ReadFrom(r io.Reader) (int64, error) {
+	c.readFromCalls.Add(1)
+	return io.Copy(onlyWriter{c.Conn}, r)
+}
+
+func (c *pipeCopySpyConn) WriteTo(w io.Writer) (int64, error) {
+	c.writeToCalls.Add(1)
+	return io.Copy(w, onlyReader{c.Conn})
 }

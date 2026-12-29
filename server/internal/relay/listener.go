@@ -219,17 +219,36 @@ func newReadDeadlineStreamConn(ctx context.Context, conn *stream.Conn, ds stream
 		closed: make(chan struct{}),
 	}
 	go func() {
-		defer close(rc.frames)
+		framesClosed := false
+		closeFrames := func() {
+			if !framesClosed {
+				close(rc.frames)
+				framesClosed = true
+			}
+		}
+		defer closeFrames()
 		for {
 			f, err := ds.Recv()
-			select {
-			case rc.frames <- recvFrame{frame: f, err: err}:
-			case <-rc.closed:
-				return
-			case <-ctx.Done():
-				return
+			if !framesClosed && isClosedChan(rc.closed) {
+				closeFrames()
 			}
-			if err != nil || f.GetError() != "" || f.GetFin() {
+			if !framesClosed {
+				select {
+				case rc.frames <- recvFrame{frame: f, err: err}:
+				case <-rc.closed:
+					closeFrames()
+				case <-ctx.Done():
+					return
+				}
+			}
+			switch {
+			case err != nil:
+				closeFrames()
+				conn.MarkPeerEOF(true)
+				return
+			case f.GetError() != "" || f.GetFin():
+				closeFrames()
+				conn.MarkPeerEOF(false)
 				return
 			}
 		}
@@ -305,4 +324,12 @@ func (c *readDeadlineStreamConn) Close() error {
 		close(c.closed)
 	})
 	return c.Conn.Close()
+}
+
+func (c *readDeadlineStreamConn) Abort() error {
+	c.closeOnce.Do(func() {
+		c.dl.stop()
+		close(c.closed)
+	})
+	return c.Conn.Abort()
 }

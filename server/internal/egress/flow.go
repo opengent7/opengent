@@ -76,6 +76,21 @@ type revokedFlow struct {
 	client   net.Conn
 }
 
+type aborter interface {
+	Abort() error
+}
+
+func forceCloseConn(c net.Conn) {
+	if c == nil {
+		return
+	}
+	if a, ok := c.(aborter); ok {
+		_ = a.Abort()
+		return
+	}
+	_ = c.Close()
+}
+
 type connCloseQueue struct {
 	mu      sync.Mutex
 	queue   []net.Conn
@@ -125,7 +140,7 @@ func (q *connCloseQueue) drain() {
 			q.head = 0
 		}
 		q.mu.Unlock()
-		_ = c.Close()
+		forceCloseConn(c)
 	}
 }
 
@@ -141,9 +156,13 @@ func closeRevokedFlows(revoked []revokedFlow) {
 			r.cancel()
 		}
 		if r.upstream != nil {
-			_ = r.upstream.Close()
+			forceCloseConn(r.upstream)
 		}
 		if r.client != nil {
+			if a, ok := r.client.(aborter); ok {
+				_ = a.Abort()
+				continue
+			}
 			if len(clients) == 0 {
 				firstProxy = r.proxy
 			} else if r.proxy != firstProxy {
@@ -165,6 +184,9 @@ func closeRevokedFlows(revoked []revokedFlow) {
 	}
 	for _, r := range revoked {
 		if r.client == nil {
+			continue
+		}
+		if _, ok := r.client.(aborter); ok {
 			continue
 		}
 		if r.proxy != nil {

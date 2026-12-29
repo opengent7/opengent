@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -445,4 +446,106 @@ func TestForwardAccountsPartialBytesOnMultiChunkClientHelloWriteError(t *testing
 	if got != float64(stream.MaxChunk) {
 		t.Fatalf("upstream metric after 2nd-chunk failure = %v, want %d", got, stream.MaxChunk)
 	}
+}
+
+func TestRelayIdleSweepStalledStreamsDoNotStarveHealthyStream(t *testing.T) {
+	const stalledCount = 128
+
+	ca, _, _, err := pki.GenerateCA("Idle HOL Test CA", clock.Real{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	certs := initBenchCertStore(t, ca, "hk-1")
+	limits := defaultLimits()
+	limits.IdleTimeout = 10 * time.Second
+	srv := NewServer(Config{
+		ServerName: testServerName,
+		Certs:      certs,
+		Limits:     limits,
+		Logger:     slog.New(slog.DiscardHandler),
+		Version:    "test",
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var fwdWg sync.WaitGroup
+	peers := make([]net.Conn, 0, stalledCount+1)
+	abortedA := make([]chan struct{}, stalledCount)
+	for i := range stalledCount {
+		cPeer, cSrv := net.Pipe()
+		peers = append(peers, cPeer)
+		sctx, scancel := context.WithCancel(ctx)
+		ab := make(chan struct{})
+		abortedA[i] = ab
+		data := stream.NewConn(fmt.Sprintf("stalled-%d", i), &stallAfterHelloStream{ctx: sctx, stall: true}, func() {
+			close(ab)
+			scancel()
+		}, nil)
+		fwdWg.Add(1)
+		go func(c net.Conn, d *stream.Conn) {
+			defer fwdWg.Done()
+			srv.forward(ctx, "hub", "127.0.0.1:1234", c, openResult{conn: d, release: func() {}}, []byte{0x16})
+		}(cSrv, data)
+	}
+
+	bPeer, bSrv := net.Pipe()
+	peers = append(peers, bPeer)
+	bCtx, bCancel := context.WithCancel(ctx)
+	abortedB := make(chan struct{})
+	dataB := stream.NewConn("healthy-b", &stallAfterHelloStream{ctx: bCtx, stall: false, peerCh: make(chan *tunnelv1.DataFrame, 1)}, func() {
+		close(abortedB)
+		bCancel()
+	}, nil)
+	fwdWg.Add(1)
+	go func() {
+		defer fwdWg.Done()
+		srv.forward(ctx, "hub", "127.0.0.1:1234", bSrv, openResult{conn: dataB, release: func() {}}, []byte{0x16})
+	}()
+
+	waitFor(t, func() bool {
+		srv.idleMu.Lock()
+		n := len(srv.idleConns)
+		srv.idleMu.Unlock()
+		return n == stalledCount+1
+	})
+
+	baseNow := time.Now().UnixNano()
+	t1 := baseNow + int64(20*time.Second)
+	t2 := t1 + int64(20*time.Second)
+	srv.idleMu.Lock()
+	for e := range srv.idleConns {
+		if e.conn.Conn == bSrv {
+			e.conn.last.Store(t1)
+		} else {
+			e.conn.last.Store(baseNow)
+		}
+	}
+	srv.idleMu.Unlock()
+
+	start := time.Now()
+	srv.sweepOnce(t1, coarseClockDefaultTick)
+	srv.sweepOnce(t2, coarseClockDefaultTick)
+
+	select {
+	case <-abortedB:
+	case <-time.After(300 * time.Millisecond):
+		t.Fatal("healthy stream idle close starved behind 128 stalled streams")
+	}
+	for i, ab := range abortedA {
+		select {
+		case <-ab:
+		case <-time.After(300 * time.Millisecond):
+			t.Fatalf("stalled stream %d did not abort promptly", i)
+		}
+	}
+	if elapsed := time.Since(start); elapsed >= 300*time.Millisecond {
+		t.Fatalf("128 stalled + 1 healthy idle sweep took %v, expected <300ms", elapsed)
+	}
+
+	waitRelayCloseWorkersIdle(srv)
+	for _, c := range peers {
+		_ = c.Close()
+	}
+	fwdWg.Wait()
 }
