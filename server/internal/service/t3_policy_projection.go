@@ -1,11 +1,14 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -246,8 +249,9 @@ func observedACPReady(candidate acpCandidate, status *runtimeagent.StatusRespons
 }
 
 type cachedRuntimeVersion struct {
-	row   sqlc.RuntimeVersion
-	found bool
+	row           sqlc.RuntimeVersion
+	found         bool
+	imageRefValid bool
 }
 
 type t3PolicyPlatformCache struct {
@@ -257,11 +261,14 @@ type t3PolicyPlatformCache struct {
 	cliOverrides           []sqlc.RuntimeCliOverride
 	agentDefs              []sqlc.AgentDefinition
 	agentVersions          []sqlc.AgentVersion
+	versionsByAgent        map[string][]sqlc.AgentVersion
+	blockedBuildsByAgent   map[string]domain.AgentBuildBlocks
 	overrideBlocks         map[string]domain.AgentBuildBlocks
 	poolTargetIDs          map[string]bool
 	runtimeVersions        map[string]cachedRuntimeVersion
 	runtimeVariants        map[string][]sqlc.RuntimeVersionVariant
 	readyArtifacts         map[string]map[string][]sqlc.AgentArtifact
+	validImageRefs         map[string]bool
 }
 
 func (p *t3PolicyPlatformCache) ensureLoaded(ctx context.Context, q *sqlc.Queries) error {
@@ -300,18 +307,44 @@ func (p *t3PolicyPlatformCache) ensureLoaded(ctx context.Context, q *sqlc.Querie
 	for _, id := range poolIDs {
 		poolSet[id] = true
 	}
+	overrideBlocks := applyOverrideBlocks(agents, versions, overrides)
+	versionsByAgent := make(map[string][]sqlc.AgentVersion, len(agents))
+	for _, v := range versions {
+		versionsByAgent[v.AgentID] = append(versionsByAgent[v.AgentID], v)
+	}
 	p.platformProviderPolicy = platPol
 	p.agentPackageSettings = pkgSettings
 	p.cliOverrides = overrides
 	p.agentDefs = agents
 	p.agentVersions = versions
-	p.overrideBlocks = applyOverrideBlocks(agents, versions, overrides)
+	p.versionsByAgent = versionsByAgent
+	p.blockedBuildsByAgent = map[string]domain.AgentBuildBlocks{}
+	p.overrideBlocks = overrideBlocks
 	p.poolTargetIDs = poolSet
 	p.runtimeVersions = map[string]cachedRuntimeVersion{}
 	p.runtimeVariants = map[string][]sqlc.RuntimeVersionVariant{}
 	p.readyArtifacts = map[string]map[string][]sqlc.AgentArtifact{}
+	p.validImageRefs = map[string]bool{}
 	p.loaded = true
 	return nil
+}
+
+func (p *t3PolicyPlatformCache) validateImageRef(image string) bool {
+	if valid, ok := p.validImageRefs[image]; ok {
+		return valid
+	}
+	valid := domain.ValidateImageRef(image) == nil
+	p.validImageRefs[image] = valid
+	return valid
+}
+
+func (p *t3PolicyPlatformCache) blockedBuildsForAgent(agentID string) domain.AgentBuildBlocks {
+	if cached, ok := p.blockedBuildsByAgent[agentID]; ok {
+		return cached
+	}
+	blocked := domain.BlockedAgentBuilds(buildAgentCandidates(p.versionsByAgent[agentID], ""))
+	p.blockedBuildsByAgent[agentID] = blocked
+	return blocked
 }
 
 func (p *t3PolicyPlatformCache) preloadRuntimeVersions(ctx context.Context, q *sqlc.Queries, ids []string) error {
@@ -335,7 +368,11 @@ func (p *t3PolicyPlatformCache) preloadRuntimeVersions(ctx context.Context, q *s
 		return err
 	}
 	for _, rv := range rows {
-		p.runtimeVersions[rv.ID] = cachedRuntimeVersion{row: rv, found: true}
+		p.runtimeVersions[rv.ID] = cachedRuntimeVersion{
+			row:           rv,
+			found:         true,
+			imageRefValid: p.validateImageRef(rv.ImageRef),
+		}
 	}
 	return nil
 }
@@ -391,6 +428,245 @@ func (p *t3PolicyPlatformCache) getReadyArtifacts(ctx context.Context, q *sqlc.Q
 	return ready, nil
 }
 
+const (
+	rvMetaEmpty uint8 = iota
+	rvMetaBase
+	rvMetaStrippedKeepFeatures
+	rvMetaStrippedNoFeatures
+	rvMetaVariant
+	rvMetaBlockedNoHotReload
+	rvMetaBlockedHotReload
+)
+
+type resolvedRuntimeKey struct {
+	rvID       string
+	kind       uint8
+	variantIdx int
+	platforms  string
+}
+
+type ensureImageBuildKey struct {
+	buildID       string
+	customImageID string
+	rvID          string
+	imageRef      string
+}
+
+type cachedEnsureImageBuild struct {
+	found bool
+	build sqlc.CustomImageBuild
+}
+
+type cachedMCPRow struct {
+	decoded          bool
+	decodeErr        error
+	cfg              domain.MCPConfig
+	validT3Name      bool
+	needsProjection  bool
+	proxied          bool
+	highRiskChecked  bool
+	highRisk         bool
+	enabledBuilt     bool
+	enabledErr       error
+	enabledPolicyMCP domain.ManagedPolicyMCP
+	enabledPayload   runtimeagent.MCPPayload
+}
+
+func (m *cachedMCPRow) ensureDecoded(r sqlc.McpServer) error {
+	if !m.decoded {
+		m.decoded = true
+		if err := json.Unmarshal(r.Config, &m.cfg); err != nil {
+			m.decodeErr = errors.New("invalid managed MCP configuration")
+			return m.decodeErr
+		}
+		m.validT3Name = domain.ValidT3MCPServerName(r.Name)
+		m.needsProjection = mcpNeedsProjection(r.ApplicableAgents, m.cfg.DisabledTools)
+		m.proxied = m.cfg.Remote.IsGatewayProxied()
+	}
+	return m.decodeErr
+}
+
+func (m *cachedMCPRow) isHighRisk(r sqlc.McpServer) bool {
+	if !m.highRiskChecked {
+		m.highRiskChecked = true
+		m.highRisk = mcpStdioIsHighRisk(r, m.cfg)
+	}
+	return m.highRisk
+}
+
+func (m *cachedMCPRow) ensureEnabled(r sqlc.McpServer) error {
+	if !m.enabledBuilt {
+		m.enabledBuilt = true
+		pol := domain.ManagedPolicyMCP{
+			Name:    r.Name,
+			Kind:    r.Kind,
+			Enabled: true,
+		}
+		if m.cfg.Stdio != nil {
+			pol.Command = m.cfg.Stdio.Command
+			pol.Args = slices.Clone(m.cfg.Stdio.Args)
+			if len(m.cfg.Stdio.Env) > 0 {
+				pol.Env = make([]domain.ManagedPolicyMCPVar, 0, len(m.cfg.Stdio.Env))
+				for _, v := range m.cfg.Stdio.Env {
+					if v.SecretID != "" {
+						pol.Env = append(pol.Env, domain.ManagedPolicyMCPVar{Name: v.Name, Value: "${" + v.Name + "}"})
+					} else {
+						if domain.IsCredentialMCPEnv(v.Name, v.Value) {
+							m.enabledErr = errors.New("unsafe managed MCP environment")
+							return m.enabledErr
+						}
+						pol.Env = append(pol.Env, domain.ManagedPolicyMCPVar{Name: v.Name, Value: v.Value})
+					}
+				}
+			}
+		}
+		if m.cfg.Remote != nil {
+			pol.Transport = m.cfg.Remote.Transport
+			if m.proxied {
+				pol.URL = domain.DefaultModelProxyBaseURL + "/mcp/" + r.ID
+				pol.Headers = []domain.ManagedPolicyMCPVar{{Name: "Authorization", Value: "${" + domain.MCPGatewayAuthEnv + "}"}}
+			} else {
+				pol.URL = m.cfg.Remote.URL
+				if len(m.cfg.Remote.Headers) > 0 {
+					pol.Headers = make([]domain.ManagedPolicyMCPVar, 0, len(m.cfg.Remote.Headers))
+					for _, h := range m.cfg.Remote.Headers {
+						if h.SecretID != "" {
+							pol.Headers = append(pol.Headers, domain.ManagedPolicyMCPVar{Name: h.Name, Value: "${" + domain.MCPHeaderEnvKey(r.Name, h.Name) + "}"})
+						} else {
+							if domain.IsCredentialMCPHeader(h.Name) || domain.IsCredentialMCPEnv("", h.Value) {
+								m.enabledErr = errors.New("unsafe managed MCP header")
+								return m.enabledErr
+							}
+							pol.Headers = append(pol.Headers, domain.ManagedPolicyMCPVar{Name: h.Name, Value: h.Value})
+						}
+					}
+				}
+			}
+		}
+		m.enabledPolicyMCP = pol
+		m.enabledPayload = runtimeagent.MCPPayload{
+			ID:            r.ID,
+			TenantID:      r.TenantID,
+			ProjectID:     r.ProjectID,
+			Version:       r.ConfigVersion,
+			Name:          r.Name,
+			Kind:          r.Kind,
+			Command:       pol.Command,
+			Args:          pol.Args,
+			Transport:     pol.Transport,
+			URL:           pol.URL,
+			GatewayProxy:  m.proxied,
+			Agents:        r.ApplicableAgents,
+			DisabledTools: slices.Clone(m.cfg.DisabledTools),
+		}
+	}
+	return m.enabledErr
+}
+
+type projectMCPWinner struct {
+	rowIdx         int
+	capKey         string
+	entry          domain.CapabilityEntry
+	modes          domain.CapabilityModes
+	defaultEnabled bool
+	policySlot     int
+}
+
+type projectMCPPlan struct {
+	winners           []projectMCPWinner
+	uniquePolicyCount int
+}
+
+type mcpProjectProjKey struct {
+	projectID          string
+	legacyGen          bool
+	blockHighRiskStdio bool
+	gateway            bool
+	managedOnly        bool
+}
+
+type cachedMCPProjection struct {
+	policyMCPs            []domain.ManagedPolicyMCP
+	mcp                   []runtimeagent.MCPPayload
+	legacyUnsupportedMCPs []string
+	skippedGatewayMCPs    []string
+	err                   error
+}
+
+type cachedDeliveryPlan struct {
+	plan agentDeliveryPlan
+	err  error
+}
+
+type cachedInventoryNoReplace struct {
+	unavailable bool
+	unverified  *runtimeagent.AgentPackageSkip
+	err         error
+}
+
+type cachedRuntimeBundle struct {
+	rt                 agentDeliveryRuntime
+	rtErr              error
+	baseInstalledCLIs  map[string]bool
+	baseOverridesBuilt bool
+	baseOverrides      map[string]string
+	managedPlans       map[string]cachedDeliveryPlan
+	packagePlans       map[string]cachedDeliveryPlan
+	noReplaceChecks    map[string]cachedInventoryNoReplace
+}
+
+type cliFilterKey struct {
+	rvKey                 resolvedRuntimeKey
+	pkgDeliveryApplied    bool
+	allowMemberChoice     bool
+	agentVersions         string
+	resolvedAgentVersions string
+}
+
+type cachedCLIFilterResult struct {
+	installedCLIs map[string]bool
+	unavailable   map[string]bool
+	unverified    []runtimeagent.AgentPackageSkip
+}
+
+type modelConfigKey struct {
+	projectID          string
+	source             domain.InstanceModelSource
+	proxy              bool
+	onPool             bool
+	hasEvalFilter      bool
+	evalRouteGroupID   string
+	evalRequestedModel string
+}
+
+type cachedModelConfig struct {
+	modelProviders       []adapter.ModelProvider
+	personalLoginDrivers []string
+	driverPolicyEnforced bool
+	driverPolicies       []adapter.DriverPolicy
+}
+
+type policyDigestCohortKey struct {
+	projectID             string
+	rvKey                 resolvedRuntimeKey
+	onPool                bool
+	legacyMCPMode         bool
+	hasManagedProjection  bool
+	hasEvalFilter         bool
+	evalRouteGroupID      string
+	evalRequestedModel    string
+	mcpOverrideKey        string
+	pkgDeliveryApplied    bool
+	allowMemberChoice     bool
+	agentVersions         string
+	resolvedAgentVersions string
+}
+
+type cachedPolicyDigestResult struct {
+	managedPolicy json.RawMessage
+	digest        string
+}
+
 type t3PolicyTenantCache struct {
 	plat                  *t3PolicyPlatformCache
 	tenantID              string
@@ -398,16 +674,32 @@ type t3PolicyTenantCache struct {
 	personal              []string
 	providerState         tenantProviderState
 	tenantPkgPolicy       domain.TenantAgentPackagePolicy
+	cliSource             string
 	deliveryCatalog       agentDeliveryCatalog
 	mcpRows               []sqlc.McpServer
+	decodedMCPs           []cachedMCPRow
 	mcpTenantModes        map[string]string
 	mcpProjectModes       map[string]map[string]string
 	mcpOverridesByInst    map[string]map[string]bool
+	projectMCPPlans       map[string]*projectMCPPlan
+	mcpProjectProjCache   map[mcpProjectProjKey]cachedMCPProjection
 	nodeArchByID          map[string]sqlc.ListNodeArchAndClusterByIDsRow
+	nodePlatformsByID     map[string][]string
 	targetTypeByID        map[string]string
 	targetNodesByTargetID map[string][]sqlc.ListTargetNodesArchAndClusterByTargetsRow
+	targetPlatformsByID   map[string][]string
 	customImagesByID      map[string]sqlc.CustomImage
+	ensureImageBuilds     map[ensureImageBuildKey]cachedEnsureImageBuild
 	retainedBasesCache    map[string][]sqlc.ListRetainedSandboxBasesRow
+	runtimeBundles        map[resolvedRuntimeKey]*cachedRuntimeBundle
+	cliFilterCache        map[cliFilterKey]cachedCLIFilterResult
+	modelConfigCache      map[modelConfigKey]cachedModelConfig
+
+	cohortPolicyJSON     []byte
+	cohortGatewayEnabled bool
+	cohortPackages       *AgentPackageDelivery
+	cohortHasPkgObjects  bool
+	cohortResults        map[policyDigestCohortKey]cachedPolicyDigestResult
 
 	gatewayRoutesLoaded  bool
 	gatewayIndex         tenantGatewayRouteIndex
@@ -572,6 +864,7 @@ func newT3PolicyTenantCache(ctx context.Context, q *sqlc.Queries, tenantID strin
 	}
 
 	nodeArchByID := make(map[string]sqlc.ListNodeArchAndClusterByIDsRow, len(nodeIDs))
+	nodePlatformsByID := make(map[string][]string, len(nodeIDs))
 	if len(nodeIDs) > 0 {
 		nodeRows, err := q.ListNodeArchAndClusterByIDs(ctx, sqlc.ListNodeArchAndClusterByIDsParams{
 			TenantID: tenantID,
@@ -582,6 +875,7 @@ func newT3PolicyTenantCache(ctx context.Context, q *sqlc.Queries, tenantID strin
 		}
 		for _, r := range nodeRows {
 			nodeArchByID[r.ID] = r
+			nodePlatformsByID[r.ID] = packagePlatformsForArches(lifecycle.CandidateArches(r.Arch, r.Cluster))
 		}
 	}
 
@@ -614,6 +908,35 @@ func newT3PolicyTenantCache(ctx context.Context, q *sqlc.Queries, tenantID strin
 		}
 		for _, r := range tnRows {
 			targetNodesByTargetID[r.TargetID] = append(targetNodesByTargetID[r.TargetID], r)
+		}
+	}
+
+	targetPlatformsByID := make(map[string][]string, len(targetTypeByID))
+	sandboxPlatforms := packagePlatformsForArches([]string{domain.SandboxImageArch})
+	for tid, targetType := range targetTypeByID {
+		if targetType == "sandbox" {
+			targetPlatformsByID[tid] = sandboxPlatforms
+			continue
+		}
+		nodes := targetNodesByTargetID[tid]
+		var arches []string
+		wildcard := false
+		for _, node := range nodes {
+			candidates := lifecycle.CandidateArches(node.Arch, node.Cluster)
+			if len(candidates) == 0 {
+				wildcard = true
+				break
+			}
+			for _, arch := range candidates {
+				if !slices.Contains(arches, arch) {
+					arches = append(arches, arch)
+				}
+			}
+		}
+		if wildcard || len(arches) == 0 {
+			targetPlatformsByID[tid] = agentartifact.Platforms
+		} else {
+			targetPlatformsByID[tid] = packagePlatformsForArches(arches)
 		}
 	}
 
@@ -680,16 +1003,26 @@ func newT3PolicyTenantCache(ctx context.Context, q *sqlc.Queries, tenantID strin
 		personal:              personal,
 		providerState:         provState,
 		tenantPkgPolicy:       tenantPkgPolicy,
+		cliSource:             domain.EffectiveAgentCLISource(plat.agentPackageSettings, tenantPkgPolicy),
 		deliveryCatalog:       deliveryCatalog,
 		mcpRows:               mcpRows,
+		decodedMCPs:           make([]cachedMCPRow, len(mcpRows)),
 		mcpTenantModes:        mcpTenantModes,
 		mcpProjectModes:       mcpProjectModes,
 		mcpOverridesByInst:    mcpOverridesByInst,
+		projectMCPPlans:       map[string]*projectMCPPlan{},
+		mcpProjectProjCache:   map[mcpProjectProjKey]cachedMCPProjection{},
 		nodeArchByID:          nodeArchByID,
+		nodePlatformsByID:     nodePlatformsByID,
 		targetTypeByID:        targetTypeByID,
 		targetNodesByTargetID: targetNodesByTargetID,
+		targetPlatformsByID:   targetPlatformsByID,
 		customImagesByID:      customImagesByID,
+		ensureImageBuilds:     map[ensureImageBuildKey]cachedEnsureImageBuild{},
 		retainedBasesCache:    map[string][]sqlc.ListRetainedSandboxBasesRow{},
+		runtimeBundles:        map[resolvedRuntimeKey]*cachedRuntimeBundle{},
+		cliFilterCache:        map[cliFilterKey]cachedCLIFilterResult{},
+		modelConfigCache:      map[modelConfigKey]cachedModelConfig{},
 		distinctProjectIDs:    projectIDs,
 		ephemeralInstIDs:      ephemeralInstIDs,
 		projectRoutesCache:    map[string]instanceGatewayRoutes{},
@@ -699,44 +1032,68 @@ func newT3PolicyTenantCache(ctx context.Context, q *sqlc.Queries, tenantID strin
 
 func (c *t3PolicyTenantCache) agentPackagePlatforms(inst sqlc.AgentInstance) []string {
 	if inst.NodeID.Valid {
-		node, ok := c.nodeArchByID[inst.NodeID.String]
+		platforms, ok := c.nodePlatformsByID[inst.NodeID.String]
 		if !ok {
 			return nil
 		}
-		return packagePlatformsForArches(lifecycle.CandidateArches(node.Arch, node.Cluster))
+		return platforms
 	}
 	if !inst.TargetID.Valid {
 		return agentartifact.Platforms
 	}
-	targetType, ok := c.targetTypeByID[inst.TargetID.String]
+	platforms, ok := c.targetPlatformsByID[inst.TargetID.String]
 	if !ok {
 		return nil
 	}
-	if targetType == "sandbox" {
-		return packagePlatformsForArches([]string{domain.SandboxImageArch})
-	}
-	nodes := c.targetNodesByTargetID[inst.TargetID.String]
-	var arches []string
-	for _, node := range nodes {
-		candidates := lifecycle.CandidateArches(node.Arch, node.Cluster)
-		if len(candidates) == 0 {
-			return agentartifact.Platforms
+	return platforms
+}
+
+func platformsKey(platforms []string) string {
+	switch len(platforms) {
+	case 0:
+		return ""
+	case 1:
+		return platforms[0]
+	case 2:
+		if platforms[0] == "linux-x64" && platforms[1] == "linux-arm64" {
+			return "linux-x64,linux-arm64"
 		}
-		for _, arch := range candidates {
-			if !slices.Contains(arches, arch) {
-				arches = append(arches, arch)
+		if platforms[0] == "linux-arm64" && platforms[1] == "linux-x64" {
+			return "linux-arm64,linux-x64"
+		}
+	}
+	return strings.Join(platforms, ",")
+}
+
+func matchingAgentVariantIdx(variants []sqlc.RuntimeVersionVariant, image string, platforms []string) (int, bool) {
+	if len(platforms) == 0 {
+		return -1, false
+	}
+	matchIdx := -1
+	covered := make([]bool, len(platforms))
+	coveredCount := 0
+	for i, v := range variants {
+		platform := agentArtifactPlatform(v.Platform)
+		if v.ImageRef != image || !slices.Contains(platforms, platform) {
+			continue
+		}
+		if matchIdx >= 0 && (!bytes.Equal(variants[matchIdx].InstalledClis, v.InstalledClis) || !slices.Equal(variants[matchIdx].Features, v.Features)) {
+			return -1, false
+		}
+		matchIdx = i
+		for j, p := range platforms {
+			if p == platform && !covered[j] {
+				covered[j] = true
+				coveredCount++
 			}
 		}
 	}
-	if len(arches) == 0 {
-		return agentartifact.Platforms
-	}
-	return packagePlatformsForArches(arches)
+	return matchIdx, coveredCount == len(platforms)
 }
 
 func (c *t3PolicyTenantCache) retainedSandboxBase(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, rv sqlc.RuntimeVersion, platforms []string) (string, []string, error) {
 	image := inst.SandboxImage.String
-	if image == rv.ImageRef || domain.ValidateImageRef(image) != nil || !inst.SandboxRuntimeVersionID.Valid || inst.SandboxRuntimeVersionID.String == "" {
+	if image == rv.ImageRef || !c.plat.validateImageRef(image) || !inst.SandboxRuntimeVersionID.Valid || inst.SandboxRuntimeVersionID.String == "" {
 		return image, platforms, nil
 	}
 	key := inst.ProjectID + "\x00" + rv.ID + "\x00" + image
@@ -771,35 +1128,57 @@ func (c *t3PolicyTenantCache) customImageBase(ctx context.Context, q *sqlc.Queri
 	if img.ProjectID.Valid && img.ProjectID.String != inst.ProjectID {
 		return "", nil, nil
 	}
-	b, err := q.GetEnsureImageBuild(ctx, sqlc.GetEnsureImageBuildParams{
-		TenantID: inst.TenantID, ID: inst.CustomImageBuildID.String, CustomImageID: inst.CustomImageID.String, RuntimeVersionID: rv.ID,
-		ImageRef: inst.Image, InstanceID: inst.ID,
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil, nil
+	key := ensureImageBuildKey{
+		buildID:       inst.CustomImageBuildID.String,
+		customImageID: inst.CustomImageID.String,
+		rvID:          rv.ID,
+		imageRef:      inst.Image,
 	}
-	if err != nil {
-		return "", nil, err
+	var b sqlc.CustomImageBuild
+	cached, hit := c.ensureImageBuilds[key]
+	switch {
+	case hit && cached.found:
+		b = cached.build
+	case hit && !cached.found && inst.DataClass == domain.DataClassDurable:
+		return "", nil, nil
+	default:
+		var err error
+		b, err = q.GetEnsureImageBuild(ctx, sqlc.GetEnsureImageBuildParams{
+			TenantID: inst.TenantID, ID: key.buildID, CustomImageID: key.customImageID, RuntimeVersionID: key.rvID,
+			ImageRef: key.imageRef, InstanceID: inst.ID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			if inst.DataClass == domain.DataClassDurable {
+				c.ensureImageBuilds[key] = cachedEnsureImageBuild{found: false}
+			}
+			return "", nil, nil
+		}
+		if err != nil {
+			return "", nil, err
+		}
+		if b.Status != domain.BuildVerifying {
+			c.ensureImageBuilds[key] = cachedEnsureImageBuild{found: true, build: b}
+		}
 	}
 	if b.CustomImageID != inst.CustomImageID.String || b.RuntimeVersionID != rv.ID || b.ImageRef != inst.Image ||
-		(b.ProjectID.Valid && b.ProjectID.String != inst.ProjectID) || domain.ValidateImageRef(b.ImageRef) != nil {
+		(b.ProjectID.Valid && b.ProjectID.String != inst.ProjectID) || !c.plat.validateImageRef(b.ImageRef) {
 		return "", nil, nil
 	}
 	return customBaseForPlatform(b.BaseImageRef, b.Platform, platforms)
 }
 
-func (c *t3PolicyTenantCache) agentRuntimeMetadata(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.RuntimeVersion, []string, error) {
+func (c *t3PolicyTenantCache) agentRuntimeMetadata(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.RuntimeVersion, []string, resolvedRuntimeKey, error) {
 	id := effectiveInstanceRuntimeVersionID(inst)
 	if id == "" {
-		return sqlc.RuntimeVersion{}, nil, nil
+		return sqlc.RuntimeVersion{}, nil, resolvedRuntimeKey{kind: rvMetaEmpty}, nil
 	}
 	cached, ok := c.plat.runtimeVersions[id]
 	if !ok || !cached.found {
-		return sqlc.RuntimeVersion{}, nil, nil
+		return sqlc.RuntimeVersion{}, nil, resolvedRuntimeKey{kind: rvMetaEmpty}, nil
 	}
 	rv := cached.row
 	if inst.TenantID == "" || rv.ID == "" {
-		return rv, nil, nil
+		return rv, nil, resolvedRuntimeKey{rvID: rv.ID, kind: rvMetaBase}, nil
 	}
 	platforms := c.agentPackagePlatforms(inst)
 	image := inst.Image
@@ -812,32 +1191,47 @@ func (c *t3PolicyTenantCache) agentRuntimeMetadata(ctx context.Context, q *sqlc.
 		image, platforms, err = c.customImageBase(ctx, q, inst, platforms, rv)
 	}
 	if err != nil {
-		return rv, nil, err
+		return rv, nil, resolvedRuntimeKey{}, err
 	}
-	if len(platforms) == 0 || image != rv.ImageRef || domain.ValidateImageRef(image) != nil {
+	kind := rvMetaBase
+	variantIdx := 0
+	imageMatchesBase := image == rv.ImageRef && cached.imageRefValid
+	if len(platforms) == 0 || !imageMatchesBase {
 		rv.InstalledClis, rv.InstalledClisKnown = nil, false
 		if retained || image != "" || inst.TargetID.Valid || inst.NodeID.Valid || inst.CustomImageID.Valid || inst.CustomImageBuildID.Valid {
 			rv.Features = nil
-			if len(platforms) > 0 && domain.ValidateImageRef(image) == nil {
+			kind = rvMetaStrippedNoFeatures
+			if len(platforms) > 0 && c.plat.validateImageRef(image) {
 				variants, verr := c.plat.getRuntimeVariants(ctx, q, rv.ID)
 				if verr != nil {
-					return rv, nil, verr
+					return rv, nil, resolvedRuntimeKey{}, verr
 				}
-				if variant, matched := matchingAgentVariant(variants, image, platforms); matched {
+				if idx, matched := matchingAgentVariantIdx(variants, image, platforms); matched {
+					variant := variants[idx]
 					rv.InstalledClis, rv.InstalledClisKnown = variant.InstalledClis, true
 					rv.Features = variant.Features
+					kind = rvMetaVariant
+					variantIdx = idx
 				}
 			}
+		} else {
+			kind = rvMetaStrippedKeepFeatures
 		}
 	}
 	if rv.Status == domain.RuntimeBlocked {
 		blocked := sqlc.RuntimeVersion{ID: rv.ID, Version: rv.Version, Status: rv.Status}
 		if domain.RuntimeSupportsProviderHotReload(rv.Features) {
 			blocked.Features = []string{domain.RuntimeFeatureProviderHotReload}
+			return blocked, nil, resolvedRuntimeKey{rvID: rv.ID, kind: rvMetaBlockedHotReload}, nil
 		}
-		return blocked, nil, nil
+		return blocked, nil, resolvedRuntimeKey{rvID: rv.ID, kind: rvMetaBlockedNoHotReload}, nil
 	}
-	return rv, platforms, nil
+	return rv, platforms, resolvedRuntimeKey{
+		rvID:       rv.ID,
+		kind:       kind,
+		variantIdx: variantIdx,
+		platforms:  platformsKey(platforms),
+	}, nil
 }
 
 func (c *t3PolicyTenantCache) ensureGatewayRoutesLoaded(ctx context.Context, q *sqlc.Queries) error {
@@ -1003,11 +1397,11 @@ func (c *t3PolicyTenantCache) policyModelProviders(ctx context.Context, q *sqlc.
 	return out, nil
 }
 
-func (c *t3PolicyTenantCache) projectPolicyMCPs(ctx context.Context, inst sqlc.AgentInstance, blockHighRiskStdio, gateway bool, caps *runtimeagent.Capabilities) error {
-	if len(c.mcpRows) == 0 {
-		return nil
+func (c *t3PolicyTenantCache) getProjectMCPPlan(projectID string) *projectMCPPlan {
+	if plan, ok := c.projectMCPPlans[projectID]; ok {
+		return plan
 	}
-	projModes := c.mcpProjectModes[inst.ProjectID]
+	projModes := c.mcpProjectModes[projectID]
 	modes := make(capModes, len(c.mcpTenantModes)+len(projModes))
 	for k, v := range c.mcpTenantModes {
 		modes[k] = domain.CapabilityModes{Tenant: v}
@@ -1017,15 +1411,330 @@ func (c *t3PolicyTenantCache) projectPolicyMCPs(ctx context.Context, inst sqlc.A
 		m.Project = v
 		modes[k] = m
 	}
-	items := resolveMCPCapabilities(c.mcpRows, inst.ProjectID, modes, c.mcpOverridesByInst[inst.ID])
-	return projectSelectedMCPsWithRows(ctx, inst, items, c.mcpRows, blockHighRiskStdio, gateway, caps, nil)
+	items := resolveMCPCapabilities(c.mcpRows, projectID, modes, nil)
+	visibleMCPs := make(map[string]InstanceCapability, len(items))
+	for _, it := range items {
+		if it.Type == domain.CapabilityMCP {
+			visibleMCPs[it.ID] = it
+		}
+	}
+	plan := &projectMCPPlan{}
+	if len(visibleMCPs) == 0 {
+		c.projectMCPPlans[projectID] = plan
+		return plan
+	}
+	winners := winningCapabilityIDs(items, domain.CapabilityMCP)
+	plan.winners = make([]projectMCPWinner, 0, len(winners))
+	uniqueKeys := make([]string, 0, len(winners))
+	seenPolicyKey := make(map[string]struct{}, len(winners))
+	winnerPolicyKeys := make([]string, 0, len(winners))
+	for idx, r := range c.mcpRows {
+		lowerName := strings.ToLower(strings.TrimSpace(r.Name))
+		it, ok := visibleMCPs[r.ID]
+		if !ok || winners[lowerName] != r.ID {
+			continue
+		}
+		key := capKey(domain.CapabilityMCP, r.ID)
+		entry := domain.CapabilityEntry{
+			Type:      domain.CapabilityMCP,
+			Scope:     r.Scope,
+			ProjectID: r.ProjectID,
+			Status:    r.Status,
+			Published: true,
+		}
+		plan.winners = append(plan.winners, projectMCPWinner{
+			rowIdx:         idx,
+			capKey:         key,
+			entry:          entry,
+			modes:          modes[key],
+			defaultEnabled: it.Enabled,
+			policySlot:     -1,
+		})
+		if lowerName != "" {
+			if _, exists := seenPolicyKey[lowerName]; !exists {
+				seenPolicyKey[lowerName] = struct{}{}
+				uniqueKeys = append(uniqueKeys, lowerName)
+				winnerPolicyKeys = append(winnerPolicyKeys, lowerName)
+				continue
+			}
+		}
+		winnerPolicyKeys = append(winnerPolicyKeys, "")
+	}
+	sort.Strings(uniqueKeys)
+	slotByKey := make(map[string]int, len(uniqueKeys))
+	for i, k := range uniqueKeys {
+		slotByKey[k] = i
+	}
+	for i, k := range winnerPolicyKeys {
+		if k != "" {
+			plan.winners[i].policySlot = slotByKey[k]
+		}
+	}
+	plan.uniquePolicyCount = len(uniqueKeys)
+	c.projectMCPPlans[projectID] = plan
+	return plan
 }
 
-func (c *t3PolicyTenantCache) filterObservedCLIs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, rt agentDeliveryRuntime, cfg *runtimeagent.ConfigRequest, packages *AgentPackageDelivery) error {
+func (c *t3PolicyTenantCache) mcpOverrideKey(inst sqlc.AgentInstance) string {
+	if len(c.mcpRows) == 0 {
+		return ""
+	}
+	overrides := c.mcpOverridesByInst[inst.ID]
+	if len(overrides) == 0 {
+		return ""
+	}
+	plan := c.getProjectMCPPlan(inst.ProjectID)
+	if len(plan.winners) == 0 {
+		return ""
+	}
+	var buf []byte
+	for i, w := range plan.winners {
+		enabled := w.defaultEnabled
+		if v, ok := overrides[w.capKey]; ok {
+			enabled = domain.InstanceEnabled(w.entry, inst.ProjectID, w.modes, &v)
+		}
+		if buf == nil && enabled != w.defaultEnabled {
+			buf = make([]byte, len(plan.winners))
+			for j := 0; j < i; j++ {
+				if plan.winners[j].defaultEnabled {
+					buf[j] = '1'
+				} else {
+					buf[j] = '0'
+				}
+			}
+		}
+		if buf != nil {
+			if enabled {
+				buf[i] = '1'
+			} else {
+				buf[i] = '0'
+			}
+		}
+	}
+	if buf == nil {
+		return ""
+	}
+	return string(buf)
+}
+
+func (c *t3PolicyTenantCache) computeMCPProjection(projectID string, overrides map[string]bool, legacyGen, blockHighRiskStdio, gateway, managedOnly bool) cachedMCPProjection {
+	plan := c.getProjectMCPPlan(projectID)
+	if len(plan.winners) == 0 {
+		return cachedMCPProjection{}
+	}
+	var policyMCPs []domain.ManagedPolicyMCP
+	if plan.uniquePolicyCount > 0 {
+		policyMCPs = make([]domain.ManagedPolicyMCP, plan.uniquePolicyCount)
+	}
+	var (
+		mcpPayloads       []runtimeagent.MCPPayload
+		legacyUnsupported []string
+		skippedGateway    []string
+	)
+	for _, w := range plan.winners {
+		r := c.mcpRows[w.rowIdx]
+		decoded := &c.decodedMCPs[w.rowIdx]
+		if err := decoded.ensureDecoded(r); err != nil {
+			return cachedMCPProjection{err: err}
+		}
+		enabled := w.defaultEnabled
+		if len(overrides) > 0 {
+			if v, ok := overrides[w.capKey]; ok {
+				enabled = domain.InstanceEnabled(w.entry, projectID, w.modes, &v)
+			}
+		}
+		if r.Kind == "stdio" && enabled {
+			if decoded.isHighRisk(r) && blockHighRiskStdio {
+				enabled = false
+			}
+		}
+		if legacyGen && (decoded.needsProjection || !decoded.validT3Name) {
+			if enabled {
+				legacyUnsupported = append(legacyUnsupported, r.Name)
+			}
+			enabled = false
+		}
+		if enabled && decoded.proxied && !gateway {
+			skippedGateway = append(skippedGateway, r.Name)
+			if legacyGen {
+				enabled = false
+			}
+		}
+		if !enabled {
+			if w.policySlot >= 0 {
+				m := domain.ManagedPolicyMCP{
+					Name:    r.Name,
+					Kind:    r.Kind,
+					Enabled: false,
+				}
+				if legacyGen && !managedOnly {
+					// external: Legacy T3 requires a transport for a per-name lock. Never expose the disabled server's real configuration.
+					m.Kind, m.Command = "stdio", "/bin/false"
+				}
+				policyMCPs[w.policySlot] = m
+			}
+			continue
+		}
+		if err := decoded.ensureEnabled(r); err != nil {
+			return cachedMCPProjection{err: err}
+		}
+		if w.policySlot >= 0 {
+			policyMCPs[w.policySlot] = decoded.enabledPolicyMCP
+		}
+		if !decoded.validT3Name || (decoded.proxied && !gateway) {
+			continue
+		}
+		mcpPayloads = append(mcpPayloads, decoded.enabledPayload)
+	}
+	slices.Sort(legacyUnsupported)
+	return cachedMCPProjection{
+		policyMCPs:            policyMCPs,
+		mcp:                   mcpPayloads,
+		legacyUnsupportedMCPs: legacyUnsupported,
+		skippedGatewayMCPs:    skippedGateway,
+	}
+}
+
+func (c *t3PolicyTenantCache) projectPolicyMCPs(inst sqlc.AgentInstance, legacyGen, blockHighRiskStdio, gateway bool, caps *runtimeagent.Capabilities) error {
+	if len(c.mcpRows) == 0 {
+		return nil
+	}
+	overrides := c.mcpOverridesByInst[inst.ID]
+	var proj cachedMCPProjection
+	if len(overrides) == 0 {
+		key := mcpProjectProjKey{
+			projectID:          inst.ProjectID,
+			legacyGen:          legacyGen,
+			blockHighRiskStdio: blockHighRiskStdio,
+			gateway:            gateway,
+			managedOnly:        caps.ManagedOnly,
+		}
+		var ok bool
+		proj, ok = c.mcpProjectProjCache[key]
+		if !ok {
+			proj = c.computeMCPProjection(inst.ProjectID, nil, legacyGen, blockHighRiskStdio, gateway, caps.ManagedOnly)
+			c.mcpProjectProjCache[key] = proj
+		}
+	} else {
+		proj = c.computeMCPProjection(inst.ProjectID, overrides, legacyGen, blockHighRiskStdio, gateway, caps.ManagedOnly)
+	}
+	if proj.err != nil {
+		return proj.err
+	}
+	caps.PolicyMCPs = proj.policyMCPs
+	caps.MCP = proj.mcp
+	caps.LegacyUnsupportedMCPs = proj.legacyUnsupportedMCPs
+	caps.SkippedGatewayMCPs = proj.skippedGatewayMCPs
+	return nil
+}
+
+func (c *t3PolicyTenantCache) getRuntimeBundle(rv sqlc.RuntimeVersion, platforms []string, rvKey resolvedRuntimeKey) *cachedRuntimeBundle {
+	if b, ok := c.runtimeBundles[rvKey]; ok {
+		return b
+	}
+	rt, rtErr := deliveryRuntimeFromMetadata(rv, platforms)
+	b := &cachedRuntimeBundle{
+		rt:                rt,
+		rtErr:             rtErr,
+		baseInstalledCLIs: policyInstalledCLIs(rv, nil),
+		managedPlans:      map[string]cachedDeliveryPlan{},
+		packagePlans:      map[string]cachedDeliveryPlan{},
+		noReplaceChecks:   map[string]cachedInventoryNoReplace{},
+	}
+	c.runtimeBundles[rvKey] = b
+	return b
+}
+
+func (b *cachedRuntimeBundle) getBaseOverrides(c *t3PolicyTenantCache) map[string]string {
+	if !b.baseOverridesBuilt {
+		b.baseOverridesBuilt = true
+		selected := selectCLIOverrides(c.plat.cliOverrides, b.rt, &c.deliveryCatalog)
+		if len(selected) > 0 {
+			b.baseOverrides = make(map[string]string, len(selected))
+			for _, row := range selected {
+				spec, _ := domain.LookupCLIOverrideSpec(row.Driver)
+				b.baseOverrides[spec.Key] = row.Version
+			}
+		}
+	}
+	return b.baseOverrides
+}
+
+func (b *cachedRuntimeBundle) getDeliveryPlan(ctx context.Context, q *sqlc.Queries, c *t3PolicyTenantCache, a sqlc.AgentDefinition, managed bool) (agentDeliveryPlan, error) {
+	if managed {
+		if cached, ok := b.managedPlans[a.ID]; ok {
+			return cached.plan, cached.err
+		}
+		plan, err := c.deliveryCatalog.deliveryPlan(a, c.plat.versionsByAgent[a.ID], b.rt, nil, true)
+		b.managedPlans[a.ID] = cachedDeliveryPlan{plan: plan, err: err}
+		return plan, err
+	}
+	if cached, ok := b.packagePlans[a.ID]; ok {
+		return cached.plan, cached.err
+	}
+	ready, err := c.plat.getReadyArtifacts(ctx, q, b.rt.platforms)
+	if err != nil {
+		return agentDeliveryPlan{}, err
+	}
+	plan, err := c.deliveryCatalog.deliveryPlan(a, c.plat.versionsByAgent[a.ID], b.rt, ready, false)
+	b.packagePlans[a.ID] = cachedDeliveryPlan{plan: plan, err: err}
+	return plan, err
+}
+
+func (b *cachedRuntimeBundle) getNoReplaceCheck(ctx context.Context, q *sqlc.Queries, c *t3PolicyTenantCache, a sqlc.AgentDefinition, source string) cachedInventoryNoReplace {
+	if cached, ok := b.noReplaceChecks[a.ID]; ok {
+		return cached
+	}
+	var res cachedInventoryNoReplace
+	image := b.rt.installedCLIs[a.Key]
+	if source == domain.AgentCLISourceImage {
+		blocked := c.plat.blockedBuildsForAgent(a.ID)
+		overrides := c.deliveryCatalog.overrideBlocks[a.ID]
+		if image == "" {
+			if b.rt.inventoryKnown {
+				res.unavailable = true
+			} else if len(overrides) > 0 || len(blocked) > 0 {
+				res.unavailable = true
+				skip := runtimeagent.AgentPackageSkip{Key: a.Key, Reason: lifecycle.WarningImageCLIUnverified}
+				res.unverified = &skip
+			}
+		} else if overrides.Contains(image) || blocked.Contains(image) {
+			res.unavailable = true
+		}
+		b.noReplaceChecks[a.ID] = res
+		return res
+	}
+	plan, err := b.getDeliveryPlan(ctx, q, c, a, true)
+	if err != nil {
+		res.err = err
+		b.noReplaceChecks[a.ID] = res
+		return res
+	}
+	plan.input.MemberVersion = image
+	resolved := domain.ResolveAgentVersion(plan.input)
+	if resolved.Source != domain.VersionSourceImage {
+		res.unavailable = true
+	}
+	b.noReplaceChecks[a.ID] = res
+	return res
+}
+
+func (c *t3PolicyTenantCache) filterObservedCLIsCached(
+	ctx context.Context,
+	q *sqlc.Queries,
+	bundle *cachedRuntimeBundle,
+	fKey cliFilterKey,
+	cfg *runtimeagent.ConfigRequest,
+) error {
+	if cached, ok := c.cliFilterCache[fKey]; ok {
+		cfg.InstalledCLIs = cached.installedCLIs
+		cliDeliveryResult{unavailable: cached.unavailable, unverified: cached.unverified}.apply(cfg)
+		return nil
+	}
+	rt := bundle.rt
 	settings := c.plat.agentPackageSettings
 	tenant := c.tenantPkgPolicy
-	source := domain.EffectiveAgentCLISource(settings, tenant)
-	rows := c.plat.cliOverrides
+	source := c.cliSource
 	catalog := c.deliveryCatalog
 	result := cliDeliveryResult{unavailable: map[string]bool{}}
 	if rt.blocked {
@@ -1034,64 +1743,160 @@ func (c *t3PolicyTenantCache) filterObservedCLIs(ctx context.Context, q *sqlc.Qu
 				result.unavailable[def.Driver] = true
 			}
 		}
+		out := cachedCLIFilterResult{
+			installedCLIs: bundle.baseInstalledCLIs,
+			unavailable:   result.unavailable,
+		}
+		c.cliFilterCache[fKey] = out
+		cfg.InstalledCLIs = out.installedCLIs
 		result.apply(cfg)
 		return nil
 	}
-	replacements := map[string]string{}
-	for _, row := range selectCLIOverrides(rows, rt, &catalog) {
-		spec, _ := domain.LookupCLIOverrideSpec(row.Driver)
-		replacements[spec.Key] = row.Version
-	}
-	if err := c.projectPlannedCLIs(ctx, q, inst, rt, catalog, settings, tenant, packages, replacements); err != nil {
-		return err
-	}
-	if cfg.InstalledCLIs != nil {
-		for key := range replacements {
-			cfg.InstalledCLIs[key] = true
+	baseOverrides := bundle.getBaseOverrides(c)
+	replacements := make(map[string]string, len(baseOverrides)+len(catalog.agents))
+	maps.Copy(replacements, baseOverrides)
+	if source != domain.AgentCLISourceImage {
+		managed := source == domain.AgentCLISourceManaged
+		if managed || fKey.pkgDeliveryApplied {
+			if !managed {
+				if _, err := c.plat.getReadyArtifacts(ctx, q, rt.platforms); err != nil {
+					return err
+				}
+			}
+			var prev, member map[string]string
+			if fKey.resolvedAgentVersions != "" {
+				prev = domain.ParseMemberAgentVersions([]byte(fKey.resolvedAgentVersions))
+			}
+			if fKey.agentVersions != "" {
+				member = domain.ParseMemberAgentVersions([]byte(fKey.agentVersions))
+			}
+			fallback := managed || domain.EffectiveCompatibleFallback(settings, tenant)
+			for _, a := range catalog.agents {
+				if a.Kind != domain.AgentKindBuiltin || replacements[a.Key] != "" || (!managed && !slices.Contains(domain.AgentPackageAgents, a.Key)) {
+					continue
+				}
+				plan, err := bundle.getDeliveryPlan(ctx, q, c, a, managed)
+				if err != nil {
+					return err
+				}
+				selected, recorded := agentVersionPreferences(member[a.Key], prev[a.Key], fKey.allowMemberChoice)
+				res, _ := plan.resolve(selected, recorded, fallback)
+				if res.Source == domain.VersionSourceVersion {
+					replacements[a.Key] = res.Candidate.Version
+				}
+			}
 		}
 	}
-	if err := result.checkCLIInventory(catalog, rt, source, replacements); err != nil {
-		return err
+	installedCLIs := bundle.baseInstalledCLIs
+	if installedCLIs != nil && len(replacements) > 0 {
+		installedCLIs = maps.Clone(installedCLIs)
+		for key := range replacements {
+			installedCLIs[key] = true
+		}
 	}
+	for _, a := range catalog.agents {
+		spec, ok := domain.LookupCLIOverrideSpecByKey(a.Key)
+		if !ok || a.Kind != domain.AgentKindBuiltin || result.unavailable[spec.Driver] {
+			continue
+		}
+		if version, installed := replacements[a.Key]; installed {
+			if !catalog.allowsOverride(a.Key, version, rt.version) || !domain.CLIOverrideSatisfiesRuntimeConstraint(version, rt.agentConstraint(a)) {
+				result.unavailable[spec.Driver] = true
+			}
+			continue
+		}
+		chk := bundle.getNoReplaceCheck(ctx, q, c, a, source)
+		if chk.err != nil {
+			return chk.err
+		}
+		if chk.unavailable {
+			result.unavailable[spec.Driver] = true
+		}
+		if chk.unverified != nil {
+			result.unverified = append(result.unverified, *chk.unverified)
+		}
+	}
+	out := cachedCLIFilterResult{
+		installedCLIs: installedCLIs,
+		unavailable:   result.unavailable,
+		unverified:    result.unverified,
+	}
+	c.cliFilterCache[fKey] = out
+	cfg.InstalledCLIs = out.installedCLIs
 	result.apply(cfg)
 	return nil
 }
 
-func (c *t3PolicyTenantCache) projectPlannedCLIs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, rt agentDeliveryRuntime, catalog agentDeliveryCatalog, settings domain.AgentPackageSettings, tenant domain.TenantAgentPackagePolicy, packages *AgentPackageDelivery, replacements map[string]string) error {
-	source := domain.EffectiveAgentCLISource(settings, tenant)
-	if source == domain.AgentCLISourceImage {
-		return nil
+func (c *t3PolicyTenantCache) getModelConfig(
+	ctx context.Context,
+	q *sqlc.Queries,
+	inst sqlc.AgentInstance,
+	mKey modelConfigKey,
+) (cachedModelConfig, error) {
+	if cached, ok := c.modelConfigCache[mKey]; ok {
+		return cached, nil
 	}
-	managed := source == domain.AgentCLISourceManaged
-	var ready map[string][]sqlc.AgentArtifact
-	if !managed {
-		if packages == nil || domain.MemberVersionNotApplied(source, packages.objects != nil, rt.features, packages.targetType(ctx, inst)) != "" {
-			return nil
-		}
-		var err error
-		ready, err = c.plat.getReadyArtifacts(ctx, q, rt.platforms)
-		if err != nil {
-			return err
+	var (
+		routes    instanceGatewayRoutes
+		providers []adapter.ModelProvider
+		protocols []string
+		err       error
+	)
+	switch mKey.source {
+	case domain.ModelSourceGateway:
+		routes, err = c.instanceGatewayRoutes(ctx, q, inst)
+		protocols = routes.availableProtocols()
+	case domain.ModelSourceProviders:
+		providers, err = c.policyModelProviders(ctx, q, inst, mKey.proxy, false)
+		protocols = protocolsFromProviderTypes(TypesOf(providers))
+	}
+	if err != nil {
+		return cachedModelConfig{}, fmt.Errorf("project cached policy routes for %s: %w", inst.ID, err)
+	}
+	pol := buildInstanceProviderPolicy(c.providerState, c.personal, protocols, mKey.onPool)
+	var allowed map[string]bool
+	if pol.enforced {
+		allowed = pol.neededProtocols
+		needed := providerTypesFromProtocols(allowed)
+		providers = slices.DeleteFunc(providers, func(p adapter.ModelProvider) bool { return !needed[p.Type] })
+	}
+	if mKey.source == domain.ModelSourceGateway {
+		providers = routes.entriesForProtocols(allowed)
+		for i := range providers {
+			p := &providers[i]
+			p.BaseURL = domain.DefaultModelProxyBaseURL + "/m/" + p.Gateway
+			if p.Gateway != adapter.GatewayAnthropic {
+				p.BaseURL += "/v1"
+			}
+			p.APIKey = "og-ph-placeholder"
 		}
 	}
-	prev := domain.ParseMemberAgentVersions(inst.ResolvedAgentVersions)
-	member := domain.ParseMemberAgentVersions(inst.AgentVersions)
-	allowChoice := tenant.MemberVersionChoice || domain.IsEphemeral(inst.DataClass)
-	for _, a := range catalog.agents {
-		if a.Kind != domain.AgentKindBuiltin || replacements[a.Key] != "" || (!managed && !slices.Contains(domain.AgentPackageAgents, a.Key)) {
-			continue
-		}
-		plan, err := catalog.deliveryPlan(a, versionsForAgent(catalog.versions, a.ID), rt, ready, managed)
-		if err != nil {
-			return err
-		}
-		selected, recorded := agentVersionPreferences(member[a.Key], prev[a.Key], allowChoice)
-		res, _ := plan.resolve(selected, recorded, managed || domain.EffectiveCompatibleFallback(settings, tenant))
-		if res.Source == domain.VersionSourceVersion {
-			replacements[a.Key] = res.Candidate.Version
-		}
+	out := cachedModelConfig{
+		modelProviders:       providers,
+		personalLoginDrivers: pol.personalLoginDrivers,
+		driverPolicyEnforced: pol.enforced,
+		driverPolicies:       pol.driverPolicies,
 	}
-	return nil
+	c.modelConfigCache[mKey] = out
+	return out, nil
+}
+
+func (c *t3PolicyTenantCache) evalRouteFilter(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (bool, string, string, error) {
+	if !domain.IsEphemeral(inst.DataClass) {
+		return false, "", "", nil
+	}
+	if err := c.ensureGatewayRoutesLoaded(ctx, q); err != nil {
+		return false, "", "", fmt.Errorf("project cached policy routes for %s: %w", inst.ID, err)
+	}
+	lease, ok := c.ephemeralLeaseByInst[inst.ID]
+	if !ok || lease.OwnerKind != domain.EphemeralOwnerAgentEval {
+		return false, "", "", nil
+	}
+	trial, ok := c.evalTrialByID[lease.OwnerRefID]
+	if !ok {
+		return false, "", "", nil
+	}
+	return true, trial.RouteGroupID, trial.RequestedModel, nil
 }
 
 func (s *T3PolicyService) projectInstancePolicyCached(
@@ -1105,79 +1910,166 @@ func (s *T3PolicyService) projectInstancePolicyCached(
 	if !effective.Runnable {
 		return runtimeagent.Expanded{}, t3PolicyBlocked("policy_not_runnable", effective.Conflicts)
 	}
-	rv, platforms, err := cache.agentRuntimeMetadata(ctx, q, inst)
+	rv, platforms, rvKey, err := cache.agentRuntimeMetadata(ctx, q, inst)
 	if err != nil {
 		return runtimeagent.Expanded{}, err
 	}
 	sec := cache.sec
-	personal := cache.personal
-	state := cache.providerState
 	pool := inst.TargetID.Valid && cache.plat.poolTargetIDs[inst.TargetID.String]
 	proxy := domain.RuntimeSupportsProviderHotReload(rv.Features)
 	gateway, hot, mcpGateway := proxy, proxy, proxy
 	source := domain.InstanceModelSourceFor(sec, s.gatewayEnabled, gateway)
+
+	effPolicyGen := inst.PolicyGeneration
+	if lifecycle.LegacyMCPRevocationPending(inst) {
+		effPolicyGen = 0
+	}
+	legacyMCPMode := effPolicyGen == 0
+	hasManagedProjection := inst.T3MigrationConfigSeq > 0 && inst.T3MigrationObservedRunOpID != "" && effPolicyGen > 0
+
+	var (
+		hasEvalFilter      bool
+		evalRouteGroupID   string
+		evalRequestedModel string
+	)
+	if source == domain.ModelSourceGateway {
+		hasEvalFilter, evalRouteGroupID, evalRequestedModel, err = cache.evalRouteFilter(ctx, q, inst)
+		if err != nil {
+			return runtimeagent.Expanded{}, err
+		}
+	}
+
+	var (
+		pkgDeliveryApplied   bool
+		allowMemberChoice    bool
+		agentVersionsKey     string
+		resolvedAgentVersKey string
+		rvBlocked            = rv.Status == domain.RuntimeBlocked
+		cliSource            = cache.cliSource
+		managedCLISource     = cliSource == domain.AgentCLISourceManaged
+	)
+	if !rvBlocked && cliSource != domain.AgentCLISourceImage {
+		if !managedCLISource {
+			if s.agentPackages != nil && domain.MemberVersionNotApplied(cliSource, s.agentPackages.objects != nil, rv.Features, s.agentPackages.targetType(ctx, inst)) == "" {
+				pkgDeliveryApplied = true
+			}
+		}
+		if managedCLISource || pkgDeliveryApplied {
+			allowMemberChoice = cache.tenantPkgPolicy.MemberVersionChoice || domain.IsEphemeral(inst.DataClass)
+			if len(inst.AgentVersions) > 0 {
+				agentVersionsKey = string(inst.AgentVersions)
+			}
+			if len(inst.ResolvedAgentVersions) > 0 {
+				resolvedAgentVersKey = string(inst.ResolvedAgentVersions)
+			}
+		}
+	}
+
+	cohortEligible := inst.TenantID == cache.tenantID
+	if hasManagedProjection {
+		trimmedRunOp := strings.TrimSpace(inst.T3MigrationObservedRunOpID)
+		if trimmedRunOp == "" || trimmedRunOp != inst.T3MigrationObservedRunOpID || inst.CapabilitySyncRevision < 0 {
+			cohortEligible = false
+		}
+	}
+
+	var cohortKey policyDigestCohortKey
+	if cohortEligible {
+		hasPkgObjects := s.agentPackages != nil && s.agentPackages.objects != nil
+		if cache.cohortResults == nil ||
+			cache.cohortGatewayEnabled != s.gatewayEnabled ||
+			cache.cohortPackages != s.agentPackages ||
+			cache.cohortHasPkgObjects != hasPkgObjects ||
+			!bytes.Equal(cache.cohortPolicyJSON, policyJSON) {
+			cache.cohortPolicyJSON = bytes.Clone(policyJSON)
+			cache.cohortGatewayEnabled = s.gatewayEnabled
+			cache.cohortPackages = s.agentPackages
+			cache.cohortHasPkgObjects = hasPkgObjects
+			cache.cohortResults = map[policyDigestCohortKey]cachedPolicyDigestResult{}
+		}
+		cohortKey = policyDigestCohortKey{
+			projectID:             inst.ProjectID,
+			rvKey:                 rvKey,
+			onPool:                pool,
+			legacyMCPMode:         legacyMCPMode,
+			hasManagedProjection:  hasManagedProjection,
+			hasEvalFilter:         hasEvalFilter,
+			evalRouteGroupID:      evalRouteGroupID,
+			evalRequestedModel:    evalRequestedModel,
+			mcpOverrideKey:        cache.mcpOverrideKey(inst),
+			pkgDeliveryApplied:    pkgDeliveryApplied,
+			allowMemberChoice:     allowMemberChoice,
+			agentVersions:         agentVersionsKey,
+			resolvedAgentVersions: resolvedAgentVersKey,
+		}
+		if hit, ok := cache.cohortResults[cohortKey]; ok {
+			return runtimeagent.Expanded{
+				ManagedPolicy:                hit.managedPolicy,
+				CanonicalManagedPolicyDigest: hit.digest,
+			}, nil
+		}
+	}
+
+	mCfg, err := cache.getModelConfig(ctx, q, inst, modelConfigKey{
+		projectID:          inst.ProjectID,
+		source:             source,
+		proxy:              proxy,
+		onPool:             pool,
+		hasEvalFilter:      hasEvalFilter,
+		evalRouteGroupID:   evalRouteGroupID,
+		evalRequestedModel: evalRequestedModel,
+	})
+	if err != nil {
+		return runtimeagent.Expanded{}, err
+	}
+
 	cfg := runtimeagent.ConfigRequest{
 		ManagedPolicy:           true,
 		TenantT3Policy:          policyJSON,
-		InstalledCLIs:           policyInstalledCLIs(rv, nil),
 		ModelGatewayOnly:        source != domain.ModelSourceProviders,
 		ModelGatewayUnavailable: source == domain.ModelSourceNone,
 		EntryModelEnv:           hot && source != domain.ModelSourceProviders,
+		ModelProviders:          mCfg.modelProviders,
+		PersonalLoginDrivers:    mCfg.personalLoginDrivers,
+		DriverPolicyEnforced:    mCfg.driverPolicyEnforced,
+		DriverPolicies:          mCfg.driverPolicies,
 	}
 	if proxy {
 		cfg.ModelBaseURL = domain.DefaultModelProxyBaseURL
 	}
-	if lifecycle.LegacyMCPRevocationPending(inst) {
-		inst.PolicyGeneration = 0
+	if hasManagedProjection {
+		cfg.PolicyGeneration, cfg.ConfigSeq, cfg.RunOpID = effPolicyGen, inst.T3MigrationConfigSeq, inst.T3MigrationObservedRunOpID
 	}
-	if inst.T3MigrationConfigSeq > 0 && inst.T3MigrationObservedRunOpID != "" && inst.PolicyGeneration > 0 {
-		cfg.PolicyGeneration, cfg.ConfigSeq, cfg.RunOpID = inst.PolicyGeneration, inst.T3MigrationConfigSeq, inst.T3MigrationObservedRunOpID
-	}
-	var routes instanceGatewayRoutes
-	var protocols []string
-	switch source {
-	case domain.ModelSourceGateway:
-		routes, err = cache.instanceGatewayRoutes(ctx, q, inst)
-		protocols = routes.availableProtocols()
-	case domain.ModelSourceProviders:
-		cfg.ModelProviders, err = cache.policyModelProviders(ctx, q, inst, proxy, false)
-		protocols = protocolsFromProviderTypes(TypesOf(cfg.ModelProviders))
-	}
-	if err != nil {
-		return runtimeagent.Expanded{}, fmt.Errorf("project cached policy routes for %s: %w", inst.ID, err)
-	}
-	pol := buildInstanceProviderPolicy(state, personal, protocols, pool)
-	cfg.PersonalLoginDrivers = pol.personalLoginDrivers
-	var allowed map[string]bool
-	if pol.enforced {
-		cfg.DriverPolicyEnforced = true
-		cfg.DriverPolicies = pol.driverPolicies
-		allowed = pol.neededProtocols
-		needed := providerTypesFromProtocols(allowed)
-		cfg.ModelProviders = slices.DeleteFunc(cfg.ModelProviders, func(p adapter.ModelProvider) bool { return !needed[p.Type] })
-	}
-	if source == domain.ModelSourceGateway {
-		cfg.ModelProviders = routes.entriesForProtocols(allowed)
-		for i := range cfg.ModelProviders {
-			p := &cfg.ModelProviders[i]
-			p.BaseURL = domain.DefaultModelProxyBaseURL + "/m/" + p.Gateway
-			if p.Gateway != adapter.GatewayAnthropic {
-				p.BaseURL += "/v1"
-			}
-			p.APIKey = "og-ph-placeholder"
-		}
-	}
+
 	caps := &runtimeagent.Capabilities{Revision: inst.CapabilitySyncRevision, ManagedOnly: sec.CapabilitiesManagedOnly()}
-	if err := cache.projectPolicyMCPs(ctx, inst, sec.BlocksHighRiskStdioMCP(), mcpGateway, caps); err != nil {
+	if err := cache.projectPolicyMCPs(inst, legacyMCPMode, sec.BlocksHighRiskStdioMCP(), mcpGateway, caps); err != nil {
 		return runtimeagent.Expanded{}, err
 	}
-	rt, err := deliveryRuntimeFromMetadata(rv, platforms)
-	if err != nil {
-		return runtimeagent.Expanded{}, err
+
+	bundle := cache.getRuntimeBundle(rv, platforms, rvKey)
+	if bundle.rtErr != nil {
+		return runtimeagent.Expanded{}, bundle.rtErr
 	}
-	if err := cache.filterObservedCLIs(ctx, q, inst, rt, &cfg, s.agentPackages); err != nil {
+	fKey := cliFilterKey{
+		rvKey:                 rvKey,
+		pkgDeliveryApplied:    pkgDeliveryApplied,
+		allowMemberChoice:     allowMemberChoice,
+		agentVersions:         agentVersionsKey,
+		resolvedAgentVersions: resolvedAgentVersKey,
+	}
+	if err := cache.filterObservedCLIsCached(ctx, q, bundle, fKey, &cfg); err != nil {
 		return runtimeagent.Expanded{}, err
 	}
 	cfg.Capabilities = caps
-	return runtimeagent.Expand(cfg)
+	ex, err := runtimeagent.Expand(cfg)
+	if err != nil {
+		return runtimeagent.Expanded{}, err
+	}
+	if cohortEligible {
+		cache.cohortResults[cohortKey] = cachedPolicyDigestResult{
+			managedPolicy: ex.ManagedPolicy,
+			digest:        ex.ManagedPolicyDigest(),
+		}
+	}
+	return ex, nil
 }
