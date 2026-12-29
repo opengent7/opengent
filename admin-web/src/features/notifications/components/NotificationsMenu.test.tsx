@@ -1,12 +1,19 @@
+import type { components } from "@opengent/sdk";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import { NotificationsMenu } from "~/features/notifications/components/NotificationsMenu";
+import {
+  buildTenantMembershipMap,
+  createNotificationTenantResolvers,
+  NotificationsMenu,
+} from "~/features/notifications/components/NotificationsMenu";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
+
+type TenantMembership = components["schemas"]["TenantMembership"];
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
@@ -159,4 +166,154 @@ describe("NotificationsMenu", () => {
     const reopenedRow = await screen.findByRole("button", { name: /Release notes/ });
     expect(reopenedRow).toHaveAttribute("aria-expanded", "false");
   });
+
+  it("defers popover list work while closed and resolves links accurately against large tenant maps when opened", async () => {
+    const tenants: TenantMembership[] = Array.from({ length: 2000 }, (_, i) => ({
+      id: `tnt_${i}`,
+      slug: `tenant-${i}`,
+      name: `Tenant ${i}`,
+      status: "active",
+      role: i === 1999 ? "tenant_admin" : "member",
+      manages_projects: i === 1500,
+    }));
+    vi.spyOn(api.me, "get").mockResolvedValue({
+      user: { id: "usr_1", email: "a@example.com", name: "A", is_super_admin: false },
+      tenants,
+    } as never);
+    vi.spyOn(api.me, "listMyNotifications").mockResolvedValue({
+      items: [
+        {
+          id: "ntf_admin_tail",
+          tenant_id: "tnt_1999",
+          type: "egress.request.created",
+          title: "Tail admin egress",
+          body: "Needs review",
+          data: {},
+          created_at: "2026-10-20T09:00:00Z",
+        },
+        {
+          id: "ntf_project_admin",
+          tenant_id: "tnt_1500",
+          type: "instance.ready",
+          title: "Project admin instance",
+          body: "Instance running",
+          data: { instance_id: "ins_1500" },
+          created_at: "2026-10-20T08:30:00Z",
+        },
+        {
+          id: "ntf_member_no_link",
+          tenant_id: "tnt_1998",
+          type: "egress.request.created",
+          title: "Member non-linkable notice",
+          body: "No admin permission",
+          data: {},
+          created_at: "2026-10-20T08:00:00Z",
+        },
+      ],
+      unread_count: 150,
+    });
+    const user = userEvent.setup();
+
+    renderWithQueryClient(<NotificationsMenu />);
+    const trigger = await screen.findByRole("button", { name: /150 条未读/ });
+    expect(trigger).toHaveTextContent("99+");
+    expect(screen.queryByText("Tail admin egress")).toBeNull();
+
+    await user.click(trigger);
+    expect(await screen.findByRole("link", { name: /Tail admin egress/ })).toBeVisible();
+    expect(screen.getByRole("link", { name: /Project admin instance/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Member non-linkable notice/ })).toBeVisible();
+  });
+});
+
+describe("buildTenantMembershipMap & createNotificationTenantResolvers", () => {
+  it("handles undefined, empty, and duplicate tenant IDs with first-match semantics", () => {
+    expect(buildTenantMembershipMap(undefined).size).toBe(0);
+    expect(buildTenantMembershipMap([]).size).toBe(0);
+
+    const dup: TenantMembership[] = [
+      {
+        id: "tnt_dup",
+        slug: "first-slug",
+        name: "First",
+        status: "active",
+        role: "tenant_admin",
+      },
+      {
+        id: "tnt_dup",
+        slug: "second-slug",
+        name: "Second",
+        status: "active",
+        role: "member",
+      },
+    ];
+    const map = buildTenantMembershipMap(dup);
+    expect(map.size).toBe(1);
+    expect(map.get("tnt_dup")?.slug).toBe("first-slug");
+    expect(map.get("tnt_dup")?.role).toBe("tenant_admin");
+  });
+
+  it.each([
+    {
+      name: "super admin on unlisted currentTenant",
+      isSuperAdmin: true,
+      tenantId: "tnt_current",
+      expectedSlug: "current-slug",
+      expectedManage: true,
+      expectedImages: true,
+    },
+    {
+      name: "tenant admin in 5000-tenant map",
+      isSuperAdmin: false,
+      tenantId: "tnt_0",
+      expectedSlug: "slug-0",
+      expectedManage: true,
+      expectedImages: true,
+    },
+    {
+      name: "project-managing member in 5000-tenant map",
+      isSuperAdmin: false,
+      tenantId: "tnt_4998",
+      expectedSlug: "slug-4998",
+      expectedManage: false,
+      expectedImages: true,
+    },
+    {
+      name: "regular member in 5000-tenant map",
+      isSuperAdmin: false,
+      tenantId: "tnt_4999",
+      expectedSlug: "slug-4999",
+      expectedManage: false,
+      expectedImages: false,
+    },
+    {
+      name: "unknown tenant ID",
+      isSuperAdmin: false,
+      tenantId: "tnt_missing",
+      expectedSlug: undefined,
+      expectedManage: false,
+      expectedImages: false,
+    },
+  ])(
+    "resolves $name accurately via O(1) map lookup",
+    ({ isSuperAdmin, tenantId, expectedSlug, expectedManage, expectedImages }) => {
+      const tenants: TenantMembership[] = Array.from({ length: 5000 }, (_, i) => ({
+        id: `tnt_${i}`,
+        slug: `slug-${i}`,
+        name: `Tenant ${i}`,
+        status: "active",
+        role: i === 0 ? "tenant_admin" : "member",
+        manages_projects: i === 4998,
+      }));
+      const map = buildTenantMembershipMap(tenants);
+      const resolvers = createNotificationTenantResolvers(
+        map,
+        { id: "tnt_current", slug: "current-slug" },
+        isSuperAdmin,
+      );
+      expect(resolvers.resolveSlug(tenantId)).toBe(expectedSlug);
+      expect(resolvers.canManageTenant(tenantId)).toBe(expectedManage);
+      expect(resolvers.canViewCustomImages(tenantId)).toBe(expectedImages);
+    },
+  );
 });

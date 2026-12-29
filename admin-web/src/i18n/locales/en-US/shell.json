@@ -95,6 +95,7 @@
     "toggle": "Collapse sidebar",
     "expand": "Expand sidebar",
     "managedProjects": "Projects I manage",
+    "allManagedProjects": "All projects ({count})",
     "backToConsole": "Back to console",
     "pendingTooltip": "{label} ({count} pending)"
   },

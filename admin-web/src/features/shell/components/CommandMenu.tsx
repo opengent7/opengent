@@ -57,57 +57,189 @@ import { chooseLocale, LOCALES } from "~/i18n";
 import { useThemeStore } from "~/stores/theme";
 
 const GROUP_PREFIX = /^(create|action|page|tenant|theme|timezone|language|account)\s+/;
+const WHITESPACE_RE = /\s/;
+const WHITESPACE_SPLIT_RE = /\s+/;
 const MAX_COMMAND_ITEMS_PER_GROUP = 60;
+const SCORE_BUCKET_COUNT = 7;
+
+export type PreparedCommandQuery = {
+  query: string;
+  terms: readonly string[];
+};
+
+export type NormalizedCommandSearch = {
+  title: string;
+  kwTokens: readonly string[];
+  haystack: string;
+};
+
+type CommandEntryInput = {
+  id: string;
+  value: string;
+  label: string;
+  keywords?: readonly string[];
+  icon: ComponentType;
+  onSelect: () => void;
+};
 
 type CommandEntry = {
   id: string;
   value: string;
   label: string;
-  keywords?: string[];
+  search: NormalizedCommandSearch;
   icon: ComponentType;
   onSelect: () => void;
 };
 
-export function filterCommand(value: string, search: string, keywords?: string[]): number {
+export function parseCommandQuery(search: string): PreparedCommandQuery {
   const query = search.trim().toLowerCase();
-  if (!query) return 1;
+  if (!query) return { query: "", terms: [] };
+  const terms = WHITESPACE_RE.test(query) ? query.split(WHITESPACE_SPLIT_RE) : [query];
+  return { query, terms };
+}
+
+export function normalizeCommandSearch(
+  value: string,
+  keywords?: readonly string[],
+): NormalizedCommandSearch {
   const title = value.toLowerCase().replace(GROUP_PREFIX, "");
-  const kwTokens = (keywords ?? []).flatMap((k) => k.toLowerCase().split(/\s+/)).filter(Boolean);
-  const haystack = `${title} ${kwTokens.join(" ")}`;
-  const terms = query.split(/\s+/).filter(Boolean);
-  if (!terms.every((term) => haystack.includes(term))) return 0;
+  const kwTokens: string[] = [];
+  if (keywords) {
+    for (let i = 0; i < keywords.length; i++) {
+      const raw = keywords[i]!.trim().toLowerCase();
+      if (!raw) continue;
+      if (WHITESPACE_RE.test(raw)) {
+        const parts = raw.split(WHITESPACE_SPLIT_RE);
+        for (let j = 0; j < parts.length; j++) {
+          const part = parts[j]!;
+          if (part) kwTokens.push(part);
+        }
+      } else {
+        kwTokens.push(raw);
+      }
+    }
+  }
+  const haystack = kwTokens.length > 0 ? `${title} ${kwTokens.join(" ")}` : title;
+  return { title, kwTokens, haystack };
+}
+
+export function scoreNormalizedCommand(
+  normalized: NormalizedCommandSearch,
+  parsed: PreparedCommandQuery,
+): number {
+  const { query, terms } = parsed;
+  if (!query) return 1;
+  const { title, kwTokens, haystack } = normalized;
+  if (terms.length === 1) {
+    if (!haystack.includes(query)) return 0;
+    if (title === query) return 1;
+    if (title.startsWith(query)) return 0.95;
+    if (title.includes(query)) return 0.9;
+    let hasPrefix = false;
+    for (let i = 0; i < kwTokens.length; i++) {
+      const kw = kwTokens[i]!;
+      if (kw === query) return 0.85;
+      if (!hasPrefix && kw.startsWith(query)) hasPrefix = true;
+    }
+    return hasPrefix ? 0.75 : 0.5;
+  }
+
+  for (let i = 0; i < terms.length; i++) {
+    if (!haystack.includes(terms[i]!)) return 0;
+  }
   if (title === query) return 1;
   if (title.startsWith(query)) return 0.95;
   if (title.includes(query)) return 0.9;
-  if (kwTokens.some((kw) => kw === query)) return 0.85;
-  if (terms.every((term) => kwTokens.some((kw) => kw === term || kw.startsWith(term)))) {
-    return 0.75;
+  for (let i = 0; i < kwTokens.length; i++) {
+    if (kwTokens[i] === query) return 0.85;
   }
-  if (terms.every((term) => title.includes(term))) return 0.7;
-  return 0.5;
+  if (kwTokens.length > 0) {
+    let allKwMatch = true;
+    for (let i = 0; i < terms.length; i++) {
+      const term = terms[i]!;
+      let matched = false;
+      for (let j = 0; j < kwTokens.length; j++) {
+        if (kwTokens[j]!.startsWith(term)) {
+          matched = true;
+          break;
+        }
+      }
+      if (!matched) {
+        allKwMatch = false;
+        break;
+      }
+    }
+    if (allKwMatch) return 0.75;
+  }
+  let allTitleMatch = true;
+  for (let i = 0; i < terms.length; i++) {
+    if (!title.includes(terms[i]!)) {
+      allTitleMatch = false;
+      break;
+    }
+  }
+  return allTitleMatch ? 0.7 : 0.5;
 }
 
-function rankCommandEntries(
-  entries: readonly CommandEntry[],
-  search: string,
+export function filterCommand(value: string, search: string, keywords?: string[]): number {
+  const parsed = parseCommandQuery(search);
+  if (!parsed.query) return 1;
+  return scoreNormalizedCommand(normalizeCommandSearch(value, keywords), parsed);
+}
+
+function createCommandEntry(entry: CommandEntryInput): CommandEntry {
+  return {
+    id: entry.id,
+    value: entry.value,
+    label: entry.label,
+    search: normalizeCommandSearch(entry.value, entry.keywords),
+    icon: entry.icon,
+    onSelect: entry.onSelect,
+  };
+}
+
+function scoreToBucket(score: number): number {
+  if (score >= 1) return 0;
+  if (score >= 0.95) return 1;
+  if (score >= 0.9) return 2;
+  if (score >= 0.85) return 3;
+  if (score >= 0.75) return 4;
+  if (score >= 0.7) return 5;
+  return 6;
+}
+
+export function rankCommandEntries<T extends { search: NormalizedCommandSearch }>(
+  entries: readonly T[],
+  parsed: PreparedCommandQuery,
   limit = MAX_COMMAND_ITEMS_PER_GROUP,
-): { visible: CommandEntry[]; total: number } {
-  const query = search.trim();
-  if (!query) {
+): { visible: T[]; total: number } {
+  const cap =
+    Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : MAX_COMMAND_ITEMS_PER_GROUP;
+  if (!parsed.query) {
     return {
-      visible: entries.length > limit ? entries.slice(0, limit) : [...entries],
+      visible: entries.length > cap ? entries.slice(0, cap) : [...entries],
       total: entries.length,
     };
   }
-  const scored: { entry: CommandEntry; score: number; index: number }[] = [];
+  const buckets: T[][] = Array.from({ length: SCORE_BUCKET_COUNT }, () => []);
+  let total = 0;
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i]!;
-    const score = filterCommand(entry.value, query, entry.keywords);
-    if (score > 0) scored.push({ entry, score, index: i });
+    const score = scoreNormalizedCommand(entry.search, parsed);
+    if (score <= 0) continue;
+    total++;
+    const bucket = buckets[scoreToBucket(score)]!;
+    if (bucket.length < cap) {
+      bucket.push(entry);
+    }
   }
-  scored.sort((a, b) => (b.score !== a.score ? b.score - a.score : a.index - b.index));
-  const total = scored.length;
-  const visible = scored.slice(0, limit).map((s) => s.entry);
+  const visible: T[] = [];
+  for (let b = 0; b < SCORE_BUCKET_COUNT && visible.length < cap; b++) {
+    const bucket = buckets[b]!;
+    for (let i = 0; i < bucket.length && visible.length < cap; i++) {
+      visible.push(bucket[i]!);
+    }
+  }
   return { visible, total };
 }
 
@@ -133,8 +265,6 @@ export function CommandMenu({ listenShortcut = true }: { listenShortcut?: boolea
 
 function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => void }) {
   const { t, i18n } = useTranslation(["shell", "nav", "common"]);
-  const [search, setSearch] = useState("");
-  const [activeValue, setActiveValue] = useState("");
   const setTimeZoneOpen = useShellStore((s) => s.setTimeZoneOpen);
   const lastConsolePath = useShellStore((s) => s.lastConsolePath);
   const me = useMe();
@@ -217,7 +347,7 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
   const pageEntries: CommandEntry[] = [
     ...(showBackToConsole
       ? [
-          {
+          createCommandEntry({
             id: "__back_to_console__",
             value: `page ${t("shell:sidebar.backToConsole")}`,
             label: t("shell:sidebar.backToConsole"),
@@ -230,7 +360,7 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
                   search: backLocation.search as never,
                 }),
               ),
-          },
+          }),
         ]
       : []),
     ...pages.map((p) => {
@@ -238,139 +368,141 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
       const kwKey = `nav:commandKeywords.${p.keywordsKey}`;
       const keywords = i18n.exists(kwKey)
         ? String(t(kwKey as never))
-            .split(/\s+/)
+            .split(WHITESPACE_SPLIT_RE)
             .filter(Boolean)
         : undefined;
-      return {
+      return createCommandEntry({
         id: p.key,
         value: `page ${label}`,
         label,
         keywords,
         icon: p.icon,
         onSelect: () => run(p.go),
-      };
+      });
     }),
   ];
 
   const tenantEntries: CommandEntry[] = [
     ...(me.user.is_super_admin
       ? [
-          {
+          createCommandEntry({
             id: "__platform__",
             value: `tenant ${t("shell:tenantSwitcher.platform")}`,
             label: t("shell:tenantSwitcher.platform"),
             keywords: ["platform", "平台管理"],
             icon: ShieldIcon,
             onSelect: () => run(() => navigate({ to: "/platform" })),
-          },
+          }),
         ]
       : []),
-    ...switchableTenants.map((m) => ({
-      id: m.id,
-      value: `tenant ${m.name}`,
-      label: m.name,
-      keywords: [m.slug, "tenant", "租户"],
-      icon: Building2Icon,
-      onSelect: () =>
-        run(() => navigate({ to: tenantSection(pathname), params: { tenantSlug: m.slug } })),
-    })),
+    ...switchableTenants.map((m) =>
+      createCommandEntry({
+        id: m.id,
+        value: `tenant ${m.name}`,
+        label: m.name,
+        keywords: [m.slug, "tenant", "租户"],
+        icon: Building2Icon,
+        onSelect: () =>
+          run(() => navigate({ to: tenantSection(pathname), params: { tenantSlug: m.slug } })),
+      }),
+    ),
   ];
 
   const preferenceEntries: CommandEntry[] = [
-    {
+    createCommandEntry({
       id: "theme-light",
       value: `theme ${t("shell:theme.light")}`,
       label: t("shell:theme.light"),
       keywords: ["theme", "light", "浅色", "外观"],
       icon: SunIcon,
       onSelect: () => run(() => setMode("light")),
-    },
-    {
+    }),
+    createCommandEntry({
       id: "theme-dark",
       value: `theme ${t("shell:theme.dark")}`,
       label: t("shell:theme.dark"),
       keywords: ["theme", "dark", "深色", "外观"],
       icon: MoonIcon,
       onSelect: () => run(() => setMode("dark")),
-    },
-    {
+    }),
+    createCommandEntry({
       id: "theme-system",
       value: `theme ${t("shell:theme.system")}`,
       label: t("shell:theme.system"),
       keywords: ["theme", "system", "系统", "外观"],
       icon: MonitorIcon,
       onSelect: () => run(() => setMode("system")),
-    },
-    {
+    }),
+    createCommandEntry({
       id: "timezone",
       value: `timezone ${t("shell:userMenu.timeZone")}`,
       label: t("shell:userMenu.timeZone"),
       keywords: ["timezone", "time", "zone", "时区"],
       icon: Clock3Icon,
       onSelect: () => run(() => setTimeZoneOpen(true)),
-    },
+    }),
     ...LOCALES.filter((l) => l !== i18n.language).map((l) => {
       const label = t("shell:language.switchTo", { language: t(`common:locales.${l}`) });
-      return {
+      return createCommandEntry({
         id: `lang-${l}`,
         value: `language ${label}`,
         label,
         keywords: ["language", "语言", l, t(`common:locales.${l}`)],
         icon: LanguagesIcon,
         onSelect: () => run(() => chooseLocale(l)),
-      };
+      });
     }),
   ];
 
   const accountEntries: CommandEntry[] = [
-    {
+    createCommandEntry({
       id: "account-api-tokens",
       value: `account ${t("shell:userMenu.apiTokens")}`,
       label: t("shell:userMenu.apiTokens"),
       keywords: ["account", "api", "tokens", "personal", "token"],
       icon: KeyIcon,
       onSelect: () => run(() => navigate({ to: "/account/api-tokens" })),
-    },
-    {
+    }),
+    createCommandEntry({
       id: "account-model-keys",
       value: `account ${t("shell:userMenu.modelKeys")}`,
       label: t("shell:userMenu.modelKeys"),
       keywords: ["account", "model", "keys", "api", "key", "虚拟密钥"],
       icon: BotIcon,
       onSelect: () => run(() => navigate({ to: "/account/model-keys" })),
-    },
-    {
+    }),
+    createCommandEntry({
       id: "account-my-llm-usage",
       value: `account ${t("shell:userMenu.myLlmUsage")}`,
       label: t("shell:userMenu.myLlmUsage"),
       keywords: ["account", "llm", "model", "usage", "tokens", "cost", "模型用量"],
       icon: BarChart3Icon,
       onSelect: () => run(() => navigate({ to: "/account/llm-usage" })),
-    },
-    {
+    }),
+    createCommandEntry({
       id: "account-sessions",
       value: `account ${t("shell:userMenu.sessions")}`,
       label: t("shell:userMenu.sessions"),
       keywords: ["account", "sessions", "devices", "登录", "设备", "会话"],
       icon: MonitorSmartphoneIcon,
       onSelect: () => run(() => navigate({ to: "/account/sessions" })),
-    },
-    {
+    }),
+    createCommandEntry({
       id: "account-password",
       value: `account ${t("shell:userMenu.changePassword")}`,
       label: t("shell:userMenu.changePassword"),
       keywords: ["account", "password", "密码"],
       icon: KeyRoundIcon,
       onSelect: () => run(() => navigate({ to: "/account/password" })),
-    },
-    {
+    }),
+    createCommandEntry({
       id: "account-sign-out",
       value: `account ${t("common:actions.signOut")}`,
       label: t("common:actions.signOut"),
       keywords: ["account", "sign", "out", "logout", "退出"],
       icon: LogOutIcon,
       onSelect: () => run(() => signOutAndRedirect(queryClient, navigate)),
-    },
+    }),
   ];
 
   const createEntries: CommandEntry[] =
@@ -378,7 +510,7 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
       ? [
           ...(can(access, "instances.view")
             ? [
-                {
+                createCommandEntry({
                   id: "create-instance",
                   value: `create ${t("shell:command.createInstance")}`,
                   label: t("shell:command.createInstance"),
@@ -392,12 +524,12 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
                         search: { create: true },
                       }),
                     ),
-                },
+                }),
               ]
             : []),
           ...(canCreateTemplate
             ? [
-                {
+                createCommandEntry({
                   id: "create-template",
                   value: `create ${t("shell:command.createTemplate")}`,
                   label: t("shell:command.createTemplate"),
@@ -420,14 +552,14 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
                         params: { tenantSlug: access.tenant.slug },
                       }),
                     ),
-                },
+                }),
               ]
             : []),
         ]
       : [];
 
   const actionEntries: CommandEntry[] = [
-    {
+    createCommandEntry({
       id: "action-copy-link",
       value: `action ${t("shell:command.copyLink")}`,
       label: t("shell:command.copyLink"),
@@ -442,15 +574,50 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
             toast.add({ type: "error", title: t("common:actions.copyFailed") });
           }
         }),
-    },
+    }),
   ];
 
-  const matchedCreate = rankCommandEntries(createEntries, search);
-  const matchedPages = rankCommandEntries(pageEntries, search);
-  const matchedTenants = rankCommandEntries(tenantEntries, search);
-  const matchedActions = rankCommandEntries(actionEntries, search);
-  const matchedPreferences = rankCommandEntries(preferenceEntries, search);
-  const matchedAccount = rankCommandEntries(accountEntries, search);
+  return (
+    <CommandMenuPalette
+      onOpenChange={onOpenChange}
+      createEntries={createEntries}
+      pageEntries={pageEntries}
+      tenantEntries={tenantEntries}
+      actionEntries={actionEntries}
+      preferenceEntries={preferenceEntries}
+      accountEntries={accountEntries}
+    />
+  );
+}
+
+function CommandMenuPalette({
+  onOpenChange,
+  createEntries,
+  pageEntries,
+  tenantEntries,
+  actionEntries,
+  preferenceEntries,
+  accountEntries,
+}: {
+  onOpenChange: (open: boolean) => void;
+  createEntries: readonly CommandEntry[];
+  pageEntries: readonly CommandEntry[];
+  tenantEntries: readonly CommandEntry[];
+  actionEntries: readonly CommandEntry[];
+  preferenceEntries: readonly CommandEntry[];
+  accountEntries: readonly CommandEntry[];
+}) {
+  const { t } = useTranslation(["shell", "common"]);
+  const [search, setSearch] = useState("");
+  const [activeValue, setActiveValue] = useState("");
+
+  const parsedQuery = parseCommandQuery(search);
+  const matchedCreate = rankCommandEntries(createEntries, parsedQuery);
+  const matchedPages = rankCommandEntries(pageEntries, parsedQuery);
+  const matchedTenants = rankCommandEntries(tenantEntries, parsedQuery);
+  const matchedActions = rankCommandEntries(actionEntries, parsedQuery);
+  const matchedPreferences = rankCommandEntries(preferenceEntries, parsedQuery);
+  const matchedAccount = rankCommandEntries(accountEntries, parsedQuery);
   const visibleValues = [
     ...matchedCreate.visible,
     ...matchedPages.visible,
