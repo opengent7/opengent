@@ -347,8 +347,12 @@ jobs:
             pids=()
             for c in "${candidates[@]}"; do
               (
-                d=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${NAMESPACE}/${c}:${ALIAS_FROM}" 2>/dev/null | tr -d '"' || true)
-                printf '%s' "$d" > "${inspect_dir}/${c}.digest"
+                if raw=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${NAMESPACE}/${c}:${ALIAS_FROM}" 2>/dev/null); then
+                  d=$(printf '%s' "$raw" | tr -d '"\r\n')
+                  if [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                    printf '%s' "$d" > "${inspect_dir}/${c}.digest"
+                  fi
+                fi
               ) &
               pids+=("$!")
             done
@@ -358,7 +362,7 @@ jobs:
             for c in "${candidates[@]}"; do
               digest=""
               [ -f "${inspect_dir}/${c}.digest" ] && digest=$(cat "${inspect_dir}/${c}.digest")
-              if [ -n "$digest" ] && [[ "$digest" == sha256:* ]]; then
+              if [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
                 alias_list+=("$c")
                 alias_refs+=("${c}=${NAMESPACE}/${c}@${digest}")
               else
