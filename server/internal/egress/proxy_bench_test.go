@@ -47,7 +47,11 @@ func BenchmarkTLSServerName(b *testing.B) {
 			var s string
 			for b.Loop() {
 				r.Reset(tc.raw)
-				s = tlsServerName(&r)
+				var sb *tlsSniffBuf
+				s, _, sb = sniffHostPooled(scriptConn{r: &r})
+				if sb != nil {
+					putTLSSniffBuf(sb)
+				}
 			}
 			benchSNISink = s
 		})

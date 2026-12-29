@@ -16,7 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
@@ -237,11 +237,11 @@ func TestModelVirtualKeys(t *testing.T) {
 			PublicURL: vkPublicURL,
 		},
 	}
-	proxy, err := app.NewCredentialProxy(gcfg, db, ca, clock.Real{}, logger)
+	proxy, err := gatewayapp.NewCredentialProxy(gcfg, db, ca, clock.Real{}, logger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entryHandler, err := app.NewModelKeyEntry(gcfg.ModelGateway, proxy, db, clock.Real{}, logger)
+	entryHandler, err := gatewayapp.NewModelKeyEntry(gcfg.ModelGateway, proxy, db, clock.Real{}, logger)
 	if err != nil {
 		t.Fatal(err)
 	}

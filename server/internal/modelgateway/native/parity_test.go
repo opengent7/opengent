@@ -144,7 +144,8 @@ func TestFirstTokenTimeoutHoldsPreambleAndFailsOver(t *testing.T) {
 		Body: body, Meta: meter.RequestMeta{Model: "claude-sonnet", Stream: true},
 		FirstTokenTimeout: 120 * time.Millisecond,
 	}, rec)
-	if err == nil || !modelgateway.IsSlowStart(err) {
+	var slowErr *modelgateway.Error
+	if err == nil || !errors.As(err, &slowErr) || !slowErr.SlowStart {
 		t.Fatalf("expected SlowStart error, got res=%+v err=%v", res, err)
 	}
 	if res.Wrote || rec.Body.Len() != 0 {

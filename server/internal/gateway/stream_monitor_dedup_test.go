@@ -183,7 +183,7 @@ func TestStreamMonitorDedupIdenticalStreamsRunOncePerInterval(t *testing.T) {
 		synctest.Wait()
 
 		m.mu.Lock()
-		gotGroups, gotEntries := len(m.groups), len(m.entries)
+		gotGroups, gotEntries := len(m.groups), m.entryCountLocked()
 		m.mu.Unlock()
 		if gotGroups != 1 || gotEntries != k {
 			t.Fatalf("groups=%d (want 1), entries=%d (want %d)", gotGroups, gotEntries, k)
@@ -609,7 +609,7 @@ func TestStreamMonitorDedupUnregisterWhileInFlight(t *testing.T) {
 				t.Fatalf("unregistered stream A canceled unexpectedly: %v", context.Cause(ctxA))
 			}
 			m.mu.Lock()
-			groups, entries, scheduled, timer := len(m.groups), len(m.entries), m.scheduled, m.timer
+			groups, entries, scheduled, timer := len(m.groups), m.entryCountLocked(), m.scheduled, m.timer
 			m.mu.Unlock()
 			if groups != 0 || entries != 0 || scheduled || timer != nil {
 				t.Fatalf("monitor not clean: groups=%d entries=%d scheduled=%v timer=%v", groups, entries, scheduled, timer)
@@ -850,7 +850,7 @@ func TestStreamMonitorDedupLastMemberRemovalRacingWithNewRegister(t *testing.T) 
 		wg.Wait()
 
 		m.mu.Lock()
-		groups, entries := len(m.groups), len(m.entries)
+		groups, entries := len(m.groups), m.entryCountLocked()
 		m.mu.Unlock()
 		if groups != 0 || entries != 0 {
 			t.Fatalf("leaked state after churn: groups=%d entries=%d", groups, entries)
@@ -917,7 +917,7 @@ func TestStreamMonitorDedupStreamGenerationMismatchCancelsAllMembers(t *testing.
 			t.Fatalf("onSuccessCalls = %d, want 1 (tick 2 failed closed)", got)
 		}
 		m.mu.Lock()
-		groups, entries := len(m.groups), len(m.entries)
+		groups, entries := len(m.groups), m.entryCountLocked()
 		m.mu.Unlock()
 		if groups != 0 || entries != 0 {
 			t.Fatalf("dead group not cleaned up: groups=%d entries=%d", groups, entries)
@@ -957,7 +957,7 @@ func TestStreamMonitorStopCleansUpWithoutGoroutineLeaks(t *testing.T) {
 		synctest.Wait()
 
 		m.mu.Lock()
-		groups, entries, scheduled, timer := len(m.groups), len(m.entries), m.scheduled, m.timer
+		groups, entries, scheduled, timer := len(m.groups), m.entryCountLocked(), m.scheduled, m.timer
 		m.mu.Unlock()
 		if groups != 0 || entries != 0 || scheduled || timer != nil {
 			t.Fatalf("monitor not clean after Stop: groups=%d entries=%d scheduled=%v timer=%v", groups, entries, scheduled, timer)

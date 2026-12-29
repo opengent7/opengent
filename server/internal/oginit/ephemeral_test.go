@@ -184,7 +184,7 @@ func TestStartRuntimeEphemeralTmpfsReadyAndDegraded(t *testing.T) {
 		}
 	})
 
-	t.Run("validateTmpfsMount enforces noexec,nosuid,nodev strictly and verifies K8s emptyDir compensating invariants (R28-S4)", func(t *testing.T) {
+	t.Run("validateTmpfsMount enforces noexec,nosuid,nodev strictly and verifies K8s emptyDir compensating invariants", func(t *testing.T) {
 		const dir = "/run/opengent/t3-ephemeral"
 		if err := validateTmpfsMount(dir, tmpfsMountState{
 			fsType:     tmpfsMagic,

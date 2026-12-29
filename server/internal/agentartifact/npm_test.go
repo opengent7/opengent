@@ -86,7 +86,7 @@ func TestNPMRequestErrorsDoNotExposeURLs(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("registry validation exposed credentials: %v", err)
 	}
-	_, err = b.resolve(t.Context(), "agent", "https://user:"+secret+"@registry.example/agent.git")
+	_, err = b.resolveWithCache(t.Context(), nil, "agent", "https://user:"+secret+"@registry.example/agent.git")
 	if err == nil || strings.Contains(err.Error(), secret) {
 		t.Fatalf("dependency validation exposed credentials: %v", err)
 	}

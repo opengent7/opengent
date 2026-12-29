@@ -496,8 +496,8 @@ func (r *Reconciler) bootstrapSecret(ctx context.Context, ai *v1alpha1.AgentInst
 			*ai = *live
 			return nil
 		}
-		if err := applyBootstrapSecretForAttemptWithOwner(
-			ctx, r.Client, r.reader(), ai.Spec.TenantID, ai.Spec.ProjectID, ai.Spec.InstanceID, expectedAttempt, expectedEnv, &owner, guard,
+		if err := applyBootstrapSecretForAttemptWithOwnerAndFence(
+			ctx, r.Client, r.reader(), ai.Spec.TenantID, ai.Spec.ProjectID, ai.Spec.InstanceID, expectedAttempt, 0, expectedEnv, &owner, guard, nil,
 		); err != nil {
 			if errors.Is(err, ErrAttemptSuperseded) {
 				return err

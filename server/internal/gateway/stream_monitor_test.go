@@ -279,7 +279,7 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 					}
 
 					m.mu.Lock()
-					entries := len(m.entries)
+					entries := m.entryCountLocked()
 					scheduled := m.scheduled
 					timer := m.timer
 					m.mu.Unlock()
@@ -383,7 +383,7 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 				t.Fatalf("rechecks continued after unregister: got %d, want %d", calls, callsAfterUnregister)
 			}
 			m.mu.Lock()
-			entries := len(m.entries)
+			entries := m.entryCountLocked()
 			scheduled := m.scheduled
 			timer := m.timer
 			m.mu.Unlock()
@@ -395,4 +395,12 @@ func TestStreamMonitorBacklogDeadlineFailClosed(t *testing.T) {
 			}
 		})
 	})
+}
+
+func (m *streamMonitor) entryCountLocked() int {
+	n := 0
+	for _, g := range m.groups {
+		n += len(g.members)
+	}
+	return n
 }

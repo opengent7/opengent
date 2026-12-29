@@ -159,10 +159,6 @@ func ParseMemberAgentVersions(raw []byte) map[string]string {
 	return out
 }
 
-func MemberAgentVersionUsable(status string) bool {
-	return status == AgentVersionPublished
-}
-
 var ErrArtifactVersionUnverified = errors.New("only verified versions can get artifacts on this platform (fetch_verified_only)")
 
 func CheckArtifactVerified(status string, verifiedOnly bool) error {

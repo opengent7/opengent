@@ -16,6 +16,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/opengent7/opengent/server/internal/migrationlease"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -343,10 +344,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		run = func(ctx context.Context) error {
 			if delReq.GetMigrationLeaseId() != "" || migID != "" {
 				leases := a.ensureMigrationLeases()
-				unlockMigOp := leases.lockInstanceOp(instanceID)
+				unlockMigOp := leases.LockInstanceOp(instanceID)
 				defer unlockMigOp()
 				if code, aerr := leases.AuthorizeDelete(delReq); aerr != nil {
-					return &migrationAuthError{code: code, msg: aerr.Error()}
+					return &migrationlease.AuthError{Code: code, Msg: aerr.Error()}
 				}
 			}
 			if err := a.prov.Delete(ctx, instanceID, keep); err != nil {
@@ -1014,9 +1015,9 @@ func statusMsg(s docker.Status) *tunnelv1.InstanceStatus {
 }
 
 func errorCode(err error) string {
-	var authErr *migrationAuthError
-	if errors.As(err, &authErr) && authErr.code != "" {
-		return authErr.code
+	var authErr *migrationlease.AuthError
+	if errors.As(err, &authErr) && authErr.Code != "" {
+		return authErr.Code
 	}
 	switch {
 	case errors.Is(err, provider.ErrDataProtectionUnsupported):

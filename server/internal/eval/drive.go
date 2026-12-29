@@ -51,38 +51,9 @@ func (s *Service) DriveTrial(ctx context.Context, in DriveTrialInput) (Trial, er
 		return Trial{}, err
 	}
 
-	var (
-		tr            Trial
-		suite         Suite
-		instanceBound bool
-		instState     string
-		armModelSlug  string
-	)
+	var armModelSlug string
 	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
-	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		trow, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errs.NotFound("eval trial")
-			}
-			return err
-		}
-		srow, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: trow.SuiteID})
-		if err != nil {
-			return err
-		}
-		tr = mapTrialRow(trow)
-		suite = mapSuiteRow(srow)
-		if tr.InstanceID != "" {
-			instanceBound, err = trialInstanceLeaseBound(ctx, q, in.TenantID, tr.InstanceID, tr.ID)
-			if err != nil {
-				return err
-			}
-			instState, err = loadTrialInstanceState(ctx, q, in.TenantID, tr.InstanceID)
-			if err != nil {
-				return err
-			}
-		}
+	loaded, err := s.loadTrialContext(ctx, scope, in.TenantID, in.TrialID, func(q *sqlc.Queries, tr Trial) error {
 		if binding, berr := q.ResolveEvalTrialGatewayBinding(ctx, sqlc.ResolveEvalTrialGatewayBindingParams{
 			TenantID: in.TenantID, ID: tr.ID,
 		}); berr == nil {
@@ -92,9 +63,11 @@ func (s *Service) DriveTrial(ctx context.Context, in DriveTrialInput) (Trial, er
 			}
 		}
 		return nil
-	}); err != nil {
-		return Trial{}, fmt.Errorf("load eval trial %s: %w", in.TrialID, err)
+	})
+	if err != nil {
+		return Trial{}, err
 	}
+	tr, suite, instanceBound, instState := loaded.trial, loaded.suite, loaded.instanceBound, loaded.instState
 	if tr.Status != TrialStatusQueued && tr.Status != TrialStatusRunning {
 		return Trial{}, errs.New(errs.CodeInvalidState, fmt.Sprintf("eval trial is already terminal (%s)", tr.Status)).
 			WithDetails(map[string]any{"status": tr.Status})

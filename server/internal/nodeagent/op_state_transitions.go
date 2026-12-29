@@ -611,10 +611,6 @@ func (t *opTracker) checkDelete(instanceID, opID string, fenceSeq uint64) (stale
 	return false, ""
 }
 
-func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error {
-	return t.beginInternal(instanceID, kind, opID, "", fenceSeq, "", false, nil, nil)
-}
-
 func (t *opTracker) unusedDataGrant(e *tunnelv1.EnsureInstance) bool {
 	if !e.GetAllowCreateData() {
 		return false
@@ -679,10 +675,6 @@ func bindDataAuthorization(rec *instanceOpRecord, e *tunnelv1.EnsureInstance, gr
 	rec.DataVerified = false
 	*grant = e.GetAllowCreateData()
 	return nil
-}
-
-func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string, markInFlight bool, ensure *tunnelv1.EnsureInstance, grant *bool) error {
-	return t.beginWithMeta(instanceID, kind, opID, expectedRunOpID, fenceSeq, targetToken, markInFlight, ensure, grant, migrationResultMeta{})
 }
 
 func (t *opTracker) beginWithMeta(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string, markInFlight bool, ensure *tunnelv1.EnsureInstance, grant *bool, meta migrationResultMeta) error {

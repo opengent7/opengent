@@ -269,7 +269,7 @@ func TestStickyTTLAndCap(t *testing.T) {
 	if n := stickyCount(); n != 3 {
 		t.Fatalf("kept %d sticks, want 3", n)
 	}
-	if _, ok := s.stuck("k1"); ok {
+	if _, ok := s.stuckEntry("k1"); ok {
 		t.Fatal("the oldest stick must be evicted")
 	}
 }

@@ -9,28 +9,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-func ExtractPromptText(proto wire.Protocol, body []byte, maxBytes int) string {
-	if len(body) == 0 {
-		return ""
-	}
-	var fieldBuf [32]wire.TopLevelField
-	n, overflow, ok := wire.ScanTopLevelFields(body, fieldBuf[:])
-	if !ok {
-		return ""
-	}
-	var fields []wire.TopLevelField
-	if !overflow {
-		fields = fieldBuf[:n]
-	} else {
-		obj, ok := wire.ParseTopLevelObject(body)
-		if !ok {
-			return ""
-		}
-		fields = obj.Fields
-	}
-	return ExtractPromptTextFromFields(proto, body, fields, maxBytes)
-}
-
 func ExtractPromptTextFromFields(proto wire.Protocol, src []byte, fields []wire.TopLevelField, maxBytes int) string {
 	if len(src) == 0 || len(fields) == 0 {
 		return ""

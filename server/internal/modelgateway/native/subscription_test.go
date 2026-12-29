@@ -3,6 +3,7 @@ package native_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -315,7 +316,8 @@ func TestNativePluginCopilotSubscription(t *testing.T) {
 		Body:     []byte(`{"model":"gpt-4.1","messages":[{"role":"user","content":"hi"}],"stream":true}`),
 		Meta:     meter.RequestMeta{Model: "gpt-4.1", Stream: true},
 	}, httptest.NewRecorder())
-	if modelgateway.Classify(err) != modelgateway.ErrorRateLimited || !modelgateway.IsQuotaExhausted(err) {
+	var mgErr *modelgateway.Error
+	if modelgateway.Classify(err) != modelgateway.ErrorRateLimited || !errors.As(err, &mgErr) || !mgErr.QuotaExhausted {
 		t.Fatalf("expected rate_limited + quota_exhausted on 402, got %v", err)
 	}
 

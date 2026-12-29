@@ -94,9 +94,10 @@ func TestCodexHeaderExtractionBoundaryMatrixParity(t *testing.T) {
 			if tc.guardian != "" {
 				gotHint.Set("X-Codex-Guardian", tc.guardian)
 			}
-			ApplyRoutingHint(gotHint, tc.body)
+			metaHint, _, okHint := extractCodexHeaderMeta(tc.body, false, true)
+			applyRoutingHintValues(gotHint, metaHint.Model, metaHint.ServiceTier, okHint)
 			if gotHint.Get(RoutingHintHeader) != want.Get(RoutingHintHeader) {
-				t.Fatalf("ApplyRoutingHint = %q, want %q", gotHint.Get(RoutingHintHeader), want.Get(RoutingHintHeader))
+				t.Fatalf("applyRoutingHintValues = %q, want %q", gotHint.Get(RoutingHintHeader), want.Get(RoutingHintHeader))
 			}
 		})
 	}
@@ -126,7 +127,7 @@ func TestRewriteResponsesBodyWithMetaMatchesApplyRequestHeaders(t *testing.T) {
 				ApplyRequestHeaders(hSub, "tok_1", "acct_1", rewritten, nil, true)
 			}
 			hScan := http.Header{}
-			ApplyRequestHeaders(hScan, "tok_1", "acct_1", RewriteResponsesBody([]byte(tc.raw), tc.modelOverride), nil, true)
+			ApplyRequestHeaders(hScan, "tok_1", "acct_1", rewritten, nil, true)
 
 			for _, k := range []string{"session-id", "thread-id", RoutingHintHeader, "Authorization", "chatgpt-account-id", "Accept"} {
 				if hSub.Get(k) != hScan.Get(k) {

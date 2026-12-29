@@ -22,7 +22,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/eval"
 	"github.com/opengent7/opengent/server/internal/oginit"
@@ -131,7 +131,7 @@ func TestEvalAsyncRiverMultiTurnEndToEnd(t *testing.T) {
 		},
 	}
 	discard := slog.New(slog.DiscardHandler)
-	stopCred, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
+	stopCred, _, err := gatewayapp.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
 	require.NoError(t, err)
 	t.Cleanup(stopCred)
 	eventually(t, "async credential proxy listening", func() bool {

@@ -195,7 +195,7 @@ func (s *Service) TenantGetRun(ctx context.Context, runID string) (RunDetail, er
 		Trials: make([]Trial, 0, len(trialRows)),
 	}
 	for _, tr := range trialRows {
-		out.Trials = append(out.Trials, mapListTrialWithInstanceStateRow(tr))
+		out.Trials = append(out.Trials, mapTrialWithInstanceStateRow(sqlc.GetEvalTrialWithInstanceStateRow(tr)))
 	}
 	return out, nil
 }
@@ -268,7 +268,7 @@ func (s *Service) TenantGetTrial(ctx context.Context, trialID string) (Trial, er
 	if err != nil {
 		return Trial{}, fmt.Errorf("get eval trial %s: %w", trialID, err)
 	}
-	return mapGetTrialWithInstanceStateRow(row), nil
+	return mapTrialWithInstanceStateRow(row), nil
 }
 
 func (s *Service) authorizeTenantTrialProject(ctx context.Context, trialID string) (tenantID, userID, projectID string, err error) {
@@ -386,42 +386,7 @@ func (s *Service) TenantApproveRecordedFixture(ctx context.Context, fixtureID st
 	return s.ApproveRecordedFixture(ctx, tid, fixtureID, uid)
 }
 
-func mapListTrialWithInstanceStateRow(r sqlc.ListEvalTrialsWithInstanceStateByRunRow) Trial {
-	out := mapTrialRow(sqlc.EvalTrial{
-		ID:                 r.ID,
-		TenantID:           r.TenantID,
-		RunID:              r.RunID,
-		SuiteID:            r.SuiteID,
-		RunKind:            r.RunKind,
-		ArmKey:             r.ArmKey,
-		TargetID:           r.TargetID,
-		RouteGroupID:       r.RouteGroupID,
-		AgentVersion:       r.AgentVersion,
-		InstanceID:         r.InstanceID,
-		EvalApprovalID:     r.EvalApprovalID,
-		EvalApprovalDigest: r.EvalApprovalDigest,
-		MaxConcurrency:     r.MaxConcurrency,
-		Status:             r.Status,
-		BlockReason:        r.BlockReason,
-		GraderResults:      r.GraderResults,
-		LedgerSummary:      r.LedgerSummary,
-		StartedAt:          r.StartedAt,
-		FinishedAt:         r.FinishedAt,
-		CreatedAt:          r.CreatedAt,
-		UpdatedAt:          r.UpdatedAt,
-		RequestedModel:     r.RequestedModel,
-		SeedStatus:         r.SeedStatus,
-		SeedDigestObserved: r.SeedDigestObserved,
-		TaskSpec:           r.TaskSpec,
-		DriveState:         r.DriveState,
-		DriveAttempts:      r.DriveAttempts,
-		DriveLastError:     r.DriveLastError,
-	})
-	out.InstanceState = r.InstanceState
-	return out
-}
-
-func mapGetTrialWithInstanceStateRow(r sqlc.GetEvalTrialWithInstanceStateRow) Trial {
+func mapTrialWithInstanceStateRow(r sqlc.GetEvalTrialWithInstanceStateRow) Trial {
 	out := mapTrialRow(sqlc.EvalTrial{
 		ID:                 r.ID,
 		TenantID:           r.TenantID,

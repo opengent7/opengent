@@ -15,7 +15,7 @@ import (
 
 	dockerclient "github.com/moby/moby/client"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/nodeapp"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -91,7 +91,7 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 
 	stateDir := t.TempDir()
 	ctx := context.Background()
-	nodeID, err := app.RegisterNode(ctx, app.NodeRegistration{
+	nodeID, err := nodeapp.RegisterNode(ctx, nodeapp.NodeRegistration{
 		EnrollAddr: np.enrollAddr, HubAddr: np.hubAddr, ServerName: "localhost",
 		CAFingerprint: tunnel.CertificateFingerprint(built.CA.Certificate()), Token: token, StateDir: stateDir,
 	}, discard)
@@ -108,7 +108,7 @@ func TestNodeAgentRunsInstancesThroughTheTunnel(t *testing.T) {
 		done := make(chan struct{})
 		errs := make(chan error, 1)
 		go func() {
-			errs <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true, Scope: scope}, discard)
+			errs <- nodeapp.RunNode(runCtx, nodeapp.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: nodeapp.EgressOpen, Development: true, Scope: scope}, discard)
 			close(done)
 		}()
 		runMu.Lock()

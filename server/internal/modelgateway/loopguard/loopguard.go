@@ -6,7 +6,6 @@ package loopguard
 import (
 	"bytes"
 	"encoding/json"
-	"strings"
 	"unicode"
 	"unicode/utf8"
 
@@ -316,10 +315,6 @@ func (g *Guard) appendPending(part []byte) {
 		return
 	}
 	need := len(g.pending) + len(part)
-	if need < len(g.pending) || need > pendingMost {
-		g.clearPending()
-		return
-	}
 	if need > cap(g.pending) {
 		old := g.pending
 		newCap := 256
@@ -329,10 +324,6 @@ func (g *Guard) appendPending(part []byte) {
 				break
 			}
 			newCap *= 2
-		}
-		if newCap < len(old) || newCap > pendingMost {
-			g.clearPending()
-			return
 		}
 		next := make([]byte, len(old), newCap)
 		copy(next, old)
@@ -794,9 +785,6 @@ func (b *curBuf) grow(extra int) {
 		panic("loopguard: curBuf capacity limit exceeded")
 	}
 	need := len(old) + extra
-	if need < len(old) || need > curBufMax {
-		panic("loopguard: curBuf capacity limit exceeded")
-	}
 	newCap := 64
 	for newCap < need {
 		if newCap >= curBufMax/2 {
@@ -804,9 +792,6 @@ func (b *curBuf) grow(extra int) {
 			break
 		}
 		newCap *= 2
-	}
-	if newCap < len(old) || newCap > curBufMax {
-		panic("loopguard: curBuf capacity limit exceeded")
 	}
 	next := make([]byte, len(old), newCap)
 	copy(next, old)
@@ -1096,15 +1081,6 @@ func fnv64aBytes(b []byte) uint64 {
 	return h
 }
 
-func fnv64aString(s string) uint64 {
-	h := fnvOffset64
-	for i := 0; i < len(s); i++ {
-		h ^= uint64(s[i])
-		h *= fnvPrime64
-	}
-	return h
-}
-
 func (r *unitRun) end() bool {
 	raw := r.cur.Bytes()
 	if r.runOn > 0 && len(raw) < unitMost {
@@ -1153,16 +1129,6 @@ type unitCycle struct {
 	words [loopWindow]bool
 	data  [loopWindow]bool
 	n     int
-}
-
-func (c *unitCycle) add(raw string, word bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return
-	}
-	slot := c.n % loopWindow
-	c.ring[slot], c.words[slot], c.data[slot] = fnv64aString(s), word, !word && hasDigitBytes([]byte(s))
-	c.n++
 }
 
 func (c *unitCycle) addBytes(raw []byte, word, data bool) {
@@ -1573,38 +1539,8 @@ func isRunOnLoopBytes(b []byte) bool {
 	if !hasWordBytes(b) {
 		return false
 	}
-	if n := len(b); n >= 4 {
-		var p int
-		if n <= unitMost+utf8.UTFMax {
-			var pi [unitMost + utf8.UTFMax]uint16
-			for i := 1; i < n; i++ {
-				j := int(pi[i-1])
-				for j > 0 && b[i] != b[j] {
-					j = int(pi[j-1])
-				}
-				if b[i] == b[j] {
-					j++
-				}
-				pi[i] = uint16(j) //nolint:gosec // j < n <= unitMost+utf8.UTFMax
-			}
-			p = n - int(pi[n-1])
-		} else {
-			pi := make([]int, n)
-			for i := 1; i < n; i++ {
-				j := pi[i-1]
-				for j > 0 && b[i] != b[j] {
-					j = pi[j-1]
-				}
-				if b[i] == b[j] {
-					j++
-				}
-				pi[i] = j
-			}
-			p = n - pi[n-1]
-		}
-		if p > 0 && 4*p <= n {
-			return true
-		}
+	if isExactBytePeriodic(b) {
+		return true
 	}
 	var seen [runOnDistinct]uint64
 	seenN := 0
@@ -1673,10 +1609,6 @@ func isRunOnLoopBytes(b []byte) bool {
 		}
 	}
 	return words*32 >= len(b)
-}
-
-func isRunOnLoop(s string) bool {
-	return isRunOnLoopBytes([]byte(s))
 }
 
 func isUnitTrimPunct(c rune) bool {

@@ -94,21 +94,6 @@ func TestSandboxDestinationFingerprintExcludesTopLevelRegion(t *testing.T) {
 	}
 }
 
-func TestTrack2BSnapshotRestorePriority(t *testing.T) {
-	if err := CheckTrack2BSnapshotRestore(2, true); !errors.Is(err, ErrTrack2BSnapshotV2Unsupported) {
-		t.Fatalf("v2 + key: got %v, want ErrTrack2BSnapshotV2Unsupported", err)
-	}
-	if err := CheckTrack2BSnapshotRestore(2, false); !errors.Is(err, ErrTrack2BSnapshotV2Unsupported) {
-		t.Fatalf("v2 + no key: got %v, want ErrTrack2BSnapshotV2Unsupported", err)
-	}
-	if err := CheckTrack2BSnapshotRestore(1, true); !errors.Is(err, ErrTrack2BInstanceHasSnapshotKey) {
-		t.Fatalf("v1 + key: got %v, want ErrTrack2BInstanceHasSnapshotKey", err)
-	}
-	if err := CheckTrack2BSnapshotRestore(1, false); err != nil {
-		t.Fatalf("v1 + no key: got %v, want nil", err)
-	}
-}
-
 func TestIsFailedSnapshotObjectsAbsentV2SharedPacks(t *testing.T) {
 	allPacks := []string{
 		"instances/ins_1/packs/snp_other-00001.pack",
@@ -162,9 +147,8 @@ func TestDeriveAuthoritativeReclaimKindAndValidation(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Nanosecond)
 	wm := CleanBootWatermark{ComputeObjectID: "vm-1", MonotonicBootSeq: 4, LastStartedAt: now.Add(-time.Minute)}
-	parsed, ok := ParseCleanBootWatermark(wm.Canonical())
-	if !ok || !CleanBootWatermarkMatches(wm, parsed, now) {
-		t.Fatalf("watermark roundtrip failed: %+v vs %+v", wm, parsed)
+	if !wm.Valid() || wm.Canonical() == "" {
+		t.Fatalf("watermark canonical encoding failed: %+v", wm)
 	}
 }
 

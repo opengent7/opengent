@@ -174,7 +174,6 @@ type streamMonitor struct {
 	onSuccess  func(Route)
 
 	mu        sync.Mutex
-	entries   map[*monitoredStream]struct{}
 	groups    map[streamGroupKey]*streamGroup
 	sem       chan struct{}
 	scheduled bool
@@ -209,9 +208,6 @@ func (m *streamMonitor) register(ctx context.Context, cancel context.CancelCause
 
 	var staleCancel context.CancelFunc
 	m.mu.Lock()
-	if m.entries == nil {
-		m.entries = make(map[*monitoredStream]struct{})
-	}
 	if m.groups == nil {
 		m.groups = make(map[streamGroupKey]*streamGroup)
 	}
@@ -243,7 +239,6 @@ func (m *streamMonitor) register(ctx context.Context, cancel context.CancelCause
 	}
 	entry.group = g
 	g.members[entry] = struct{}{}
-	m.entries[entry] = struct{}{}
 	m.mu.Unlock()
 
 	if staleCancel != nil {
@@ -255,7 +250,6 @@ func (m *streamMonitor) register(ctx context.Context, cancel context.CancelCause
 		m.mu.Lock()
 		if !entry.removed {
 			entry.removed = true
-			delete(m.entries, entry)
 			if grp := entry.group; grp != nil && !grp.dead {
 				delete(grp.members, entry)
 				if len(grp.members) == 0 {
@@ -297,7 +291,6 @@ func (m *streamMonitor) pruneCanceledMembersLocked(g *streamGroup) (bool, contex
 		if member.ctx().Err() != nil {
 			member.removed = true
 			delete(g.members, member)
-			delete(m.entries, member)
 		}
 	}
 	if len(g.members) == 0 {
@@ -320,7 +313,6 @@ func (m *streamMonitor) killGroupLocked(g *streamGroup) ([]*monitoredStream, con
 		members = make([]*monitoredStream, 0, len(g.members))
 		for member := range g.members {
 			member.removed = true
-			delete(m.entries, member)
 			members = append(members, member)
 		}
 		clear(g.members)

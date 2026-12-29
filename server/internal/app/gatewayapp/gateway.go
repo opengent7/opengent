@@ -496,10 +496,6 @@ func NewModelKeyEntry(mg config.ModelGateway, proxy *gateway.CredentialProxy, db
 	return newModelKeyEntryWithLimiters(mg, proxy, db, clk, nil, nil, nil, logger)
 }
 
-func NewModelKeyEntryWithPubSub(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, bus pubsub.Bus, onClose func(func()), logger *slog.Logger) (http.Handler, error) {
-	return newModelKeyEntryWithLimiters(mg, proxy, db, clk, nil, bus, onClose, logger)
-}
-
 func newModelKeyEntryWithLimiters(mg config.ModelGateway, proxy *gateway.CredentialProxy, db *store.Store, clk clock.Clock, limiters *ratelimit.Factory, bus pubsub.Bus, onClose func(func()), logger *slog.Logger) (http.Handler, error) {
 	if proxy == nil || proxy.ModelGateway == nil {
 		return http.NotFoundHandler(), nil

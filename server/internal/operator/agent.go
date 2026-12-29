@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/migrationlease"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
@@ -496,10 +497,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		run = func(ctx context.Context) error {
 			if delReq.GetMigrationLeaseId() != "" || migID != "" {
 				leases := a.ensureMigrationLeases()
-				unlockMigOp := leases.lockInstanceOp(instanceID)
+				unlockMigOp := leases.LockInstanceOp(instanceID)
 				defer unlockMigOp()
 				if code, aerr := leases.AuthorizeDelete(delReq); aerr != nil {
-					return &migrationAuthError{code: code, msg: aerr.Error()}
+					return &migrationlease.AuthError{Code: code, Msg: aerr.Error()}
 				}
 			}
 			if delReq.GetKeepVolume() {

@@ -87,7 +87,7 @@ func run(m *testing.M) (code int) {
 		return 1
 	}
 	defer db.Close()
-	if _, err := app.NewServerHandler(ctx, testConfig(), db, fastArgon, slog.New(slog.NewJSONHandler(&bootstrapLog, nil))); err != nil {
+	if _, err := app.BuildServer(ctx, testConfig(), db, fastArgon, slog.New(slog.NewJSONHandler(&bootstrapLog, nil))); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
@@ -134,12 +134,12 @@ func newClient(t *testing.T, mutate func(*config.Server)) *client {
 		mutate(cfg)
 	}
 	var logs syncBuffer
-	h, err := app.NewServerHandler(context.Background(), cfg, db, fastArgon, newTestLogger(&logs))
+	srv, err := app.BuildServer(context.Background(), cfg, db, fastArgon, newTestLogger(&logs))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { checkAuditLogs(t, &logs) })
-	return &client{t: t, h: h}
+	return &client{t: t, h: srv.Handler}
 }
 
 func newTestLogger(buf *syncBuffer) *slog.Logger {

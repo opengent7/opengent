@@ -1254,10 +1254,6 @@ func applyPIIByteEdits(body []byte, edits []piiByteEdit) []byte {
 	return out
 }
 
-func MaskRequestBody(proto wire.Protocol, body []byte, sess *Session) ([]byte, bool) {
-	return maskRequestBody(proto, body, sess, true)
-}
-
 func maskRequestBody(proto wire.Protocol, body []byte, sess *Session, usePrefilter bool) ([]byte, bool) {
 	if sess == nil || len(body) == 0 {
 		return body, false

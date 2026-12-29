@@ -197,7 +197,7 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cpCert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, time.Hour)
+	cpCert, err := pki.NewDynamicPlatformClientCert(ca, gateway.ControlPlaneComponent, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +220,7 @@ func TestFetchAndDispatchBatchingByCountAndJSONBytes(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 
-	realClient := gateway.NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+	realClient := gateway.NewDynamicConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 	realSvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).WithHealthClient(realClient)
 	realFetched := realSvc.fetchHealthSnapshots(context.Background(), "tnt_1", "mrr_1", "drain", cands)
 	if !realFetched.Reachable || len(realFetched.Candidates) != len(cands) || realFetched.BatchCount < 2 || realFetched.GatewayInstanceID == "" {
@@ -377,7 +377,7 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cpCert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, time.Hour)
+	cpCert, err := pki.NewDynamicPlatformClientCert(ca, gateway.ControlPlaneComponent, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -404,7 +404,7 @@ func TestBatchedHealthAndResetDetectGatewayReplicaMismatch(t *testing.T) {
 	legacySrv.StartTLS()
 	defer legacySrv.Close()
 
-	legacyClient := gateway.NewConnectionTestClient(legacySrv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+	legacyClient := gateway.NewDynamicConnectionTestClient(legacySrv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 	legacySvc := NewModelRouteGroupService(&scopeStore{}, nil, clocktest.New(time.Now())).WithHealthClient(legacyClient)
 	if _, err := legacySvc.dispatchResetCooldown(context.Background(), "tnt_1", "mrg_1", "mrr_1", "gw-pod-a", "usr_1", "aud_1", targets[:1], false); !errors.Is(err, gateway.ErrModelGatewayUnavailable) || isOutcomeUnknownGatewayErr(err) {
 		t.Fatalf("ordinary reset against pre-v3 gateway err = %v (unknown=%v), want 403 UNAVAILABLE with unknown=false", err, isOutcomeUnknownGatewayErr(err))

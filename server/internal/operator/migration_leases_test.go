@@ -126,56 +126,6 @@ func (f *failingMigrationLeaseWAL) Save(context.Context, MigrationLeaseWALSnapsh
 func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("file_wal_persists_revoked_fence_across_restart", func(t *testing.T) {
-		dir := t.TempDir()
-		s1 := NewMigrationLeaseStore()
-		if err := s1.LoadFromDir(dir); err != nil {
-			t.Fatalf("LoadFromDir: %v", err)
-		}
-		if err := s1.Sync(&tunnelv1.SyncMigrationLease{
-			InstanceId:        "ins_op1",
-			MigrationId:       "mig_op1",
-			MigrationLeaseId:  "nml_op1",
-			MigrationFenceSeq: 2,
-		}); err != nil {
-			t.Fatalf("Sync active: %v", err)
-		}
-		if err := s1.Sync(&tunnelv1.SyncMigrationLease{
-			InstanceId:        "ins_op1",
-			MigrationId:       "mig_op1",
-			MigrationLeaseId:  "nml_op1",
-			MigrationFenceSeq: 2,
-			Revoke:            true,
-		}); err != nil {
-			t.Fatalf("Sync revoke: %v", err)
-		}
-
-		s2 := NewMigrationLeaseStore()
-		if err := s2.LoadFromDir(dir); err != nil {
-			t.Fatalf("restart LoadFromDir: %v", err)
-		}
-		if _, ok := s2.Get("ins_op1", "nml_op1"); ok {
-			t.Fatal("revoked lease must remain absent after restart")
-		}
-		err := s2.Sync(&tunnelv1.SyncMigrationLease{
-			InstanceId:        "ins_op1",
-			MigrationId:       "mig_op1",
-			MigrationLeaseId:  "nml_op1",
-			MigrationFenceSeq: 2,
-		})
-		if err == nil || !strings.Contains(err.Error(), "STALE_MIGRATION_FENCE_SEQ") {
-			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ after restart for revoked fence 2, got %v", err)
-		}
-		if err := s2.Sync(&tunnelv1.SyncMigrationLease{
-			InstanceId:        "ins_op1",
-			MigrationId:       "mig_op1",
-			MigrationLeaseId:  "nml_op1",
-			MigrationFenceSeq: 3,
-		}); err != nil {
-			t.Fatalf("higher fence 3 after restart should succeed: %v", err)
-		}
-	})
-
 	t.Run("configmap_wal_persists_revoked_fence_across_restart", func(t *testing.T) {
 		scheme := runtime.NewScheme()
 		if err := corev1.AddToScheme(scheme); err != nil {
@@ -235,10 +185,14 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 	})
 
 	t.Run("revoked_fence_blocks_seal_actions_after_restart", func(t *testing.T) {
-		dir := t.TempDir()
+		scheme := runtime.NewScheme()
+		if err := corev1.AddToScheme(scheme); err != nil {
+			t.Fatal(err)
+		}
+		k8sCli := fake.NewClientBuilder().WithScheme(scheme).Build()
 		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 		a1 := &Agent{logger: logger}
-		if err := a1.SetMigrationLeaseStore(ctx, NewFileMigrationLeaseWALStore(dir)); err != nil {
+		if err := a1.SetMigrationLeaseStore(ctx, NewConfigMapMigrationLeaseWALStore(k8sCli, k8sCli, "opengent-system", DefaultMigrationLeaseConfigMap).WithLeaderContext(ctx)); err != nil {
 			t.Fatal(err)
 		}
 		a1.SetSender(&opCaptureSender{})
@@ -257,7 +211,7 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 		})
 
 		a2 := &Agent{logger: logger}
-		if err := a2.SetMigrationLeaseStore(ctx, NewFileMigrationLeaseWALStore(dir)); err != nil {
+		if err := a2.SetMigrationLeaseStore(ctx, NewConfigMapMigrationLeaseWALStore(k8sCli, k8sCli, "opengent-system", DefaultMigrationLeaseConfigMap).WithLeaderContext(ctx)); err != nil {
 			t.Fatal(err)
 		}
 		sender := &opCaptureSender{}

@@ -92,7 +92,7 @@ func BenchmarkCachedBaseCheck(b *testing.B) {
 	ref := "registry.example/opengent/runtime@" + d.String()
 	const platform = domain.PlatformAMD64
 
-	if err := storeBaseCache(cacheRoot, ref, platform, baseImg, baseInfo); err != nil {
+	if err := storeBaseCacheContext(b.Context(), cacheRoot, ref, platform, baseImg, baseInfo); err != nil {
 		b.Fatal(err)
 	}
 	if err := activateBaseCache(baseDir, cacheRoot, ref, platform, baseInfo); err != nil {
