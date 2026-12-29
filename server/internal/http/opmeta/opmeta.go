@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
+	"gopkg.in/yaml.v3"
 
 	"github.com/opengent7/opengent/server/internal/http/actionpath"
 )
@@ -65,7 +66,158 @@ func LoadFromYAML(raw []byte) (SpecMetadata, error) {
 	if err := RewriteActionPaths(doc); err != nil {
 		return SpecMetadata{}, err
 	}
+	rawLimits, err := extractRawMaxBodyBytes(raw)
+	if err != nil {
+		return SpecMetadata{}, err
+	}
+	applyRawMaxBodyBytes(doc, rawLimits)
 	return ExtractFromSpec(doc)
+}
+
+type pathMethodKey struct {
+	path   string
+	method string
+}
+
+func extractRawMaxBodyBytes(raw []byte) (map[pathMethodKey]int64, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return nil, fmt.Errorf("load OpenAPI spec: %w", err)
+	}
+	root := derefYAMLNode(&doc)
+	if root == nil || root.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	pathsNode := yamlMapLookup(root, "paths")
+	if pathsNode == nil || pathsNode.Kind != yaml.MappingNode {
+		return nil, nil
+	}
+	out := make(map[pathMethodKey]int64)
+	for i := 0; i+1 < len(pathsNode.Content); i += 2 {
+		rawPath := pathsNode.Content[i].Value
+		itemNode := derefYAMLNode(pathsNode.Content[i+1])
+		if itemNode == nil || itemNode.Kind != yaml.MappingNode {
+			continue
+		}
+		internalPath := actionpath.ToInternal(rawPath)
+		for j := 0; j+1 < len(itemNode.Content); j += 2 {
+			method := strings.ToUpper(itemNode.Content[j].Value)
+			if !isOpenAPIHTTPMethod(method) {
+				continue
+			}
+			opNode := derefYAMLNode(itemNode.Content[j+1])
+			if opNode == nil || opNode.Kind != yaml.MappingNode {
+				continue
+			}
+			extNode := yamlMapLookup(opNode, "x-max-body-bytes")
+			if extNode == nil {
+				continue
+			}
+			val, err := parseMaxBodyBytesYAMLNode(extNode)
+			if err != nil {
+				return nil, fmt.Errorf("%s %s: %w", method, internalPath, err)
+			}
+			out[pathMethodKey{path: internalPath, method: method}] = val
+		}
+	}
+	return out, nil
+}
+
+func applyRawMaxBodyBytes(doc *openapi3.T, rawLimits map[pathMethodKey]int64) {
+	if doc == nil || doc.Paths == nil || len(rawLimits) == 0 {
+		return
+	}
+	for key, val := range rawLimits {
+		item := doc.Paths.Value(key.path)
+		if item == nil {
+			continue
+		}
+		op := item.GetOperation(key.method)
+		if op == nil {
+			continue
+		}
+		if op.Extensions == nil {
+			op.Extensions = make(map[string]any, 1)
+		}
+		op.Extensions["x-max-body-bytes"] = val
+	}
+}
+
+func derefYAMLNode(n *yaml.Node) *yaml.Node {
+	for n != nil {
+		switch n.Kind {
+		case yaml.DocumentNode:
+			if len(n.Content) == 0 {
+				return nil
+			}
+			n = n.Content[0]
+		case yaml.AliasNode:
+			n = n.Alias
+		default:
+			return n
+		}
+	}
+	return nil
+}
+
+func yamlMapLookup(m *yaml.Node, key string) *yaml.Node {
+	m = derefYAMLNode(m)
+	if m == nil || m.Kind != yaml.MappingNode {
+		return nil
+	}
+	var merged []*yaml.Node
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		k := m.Content[i]
+		v := m.Content[i+1]
+		if k.Tag == "!!merge" && k.Value == "<<" {
+			merged = append(merged, v)
+			continue
+		}
+		if k.Value == key {
+			return derefYAMLNode(v)
+		}
+	}
+	for _, mv := range merged {
+		mv = derefYAMLNode(mv)
+		if mv == nil {
+			continue
+		}
+		switch mv.Kind {
+		case yaml.MappingNode:
+			if found := yamlMapLookup(mv, key); found != nil {
+				return found
+			}
+		case yaml.SequenceNode:
+			for _, elem := range mv.Content {
+				if found := yamlMapLookup(elem, key); found != nil {
+					return found
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func isOpenAPIHTTPMethod(method string) bool {
+	switch method {
+	case http.MethodGet, http.MethodPut, http.MethodPost, http.MethodDelete,
+		http.MethodOptions, http.MethodHead, http.MethodPatch, http.MethodTrace, http.MethodConnect:
+		return true
+	default:
+		return false
+	}
+}
+
+func parseMaxBodyBytesYAMLNode(n *yaml.Node) (int64, error) {
+	n = derefYAMLNode(n)
+	if n == nil || n.Kind != yaml.ScalarNode || n.Tag != "!!int" {
+		return 0, fmt.Errorf("x-max-body-bytes must be a positive integer")
+	}
+	var v int64
+	if err := n.Decode(&v); err != nil || v <= 0 {
+		return 0, fmt.Errorf("x-max-body-bytes must be a positive integer")
+	}
+	return v, nil
 }
 
 func RewriteActionPaths(doc *openapi3.T) error {
@@ -160,12 +312,26 @@ func ExtractFromSpec(spec *openapi3.T) (SpecMetadata, error) {
 }
 
 func parseMaxBodyBytes(raw any) (int64, error) {
-	const maxFloatInt64 = float64(uint64(1) << 63)
-	n, ok := raw.(float64)
-	if !ok || math.IsNaN(n) || math.IsInf(n, 0) || n <= 0 || math.Trunc(n) != n || n >= maxFloatInt64 {
+	const maxExactFloatInt64 = float64(int64(1) << 53)
+	switch v := raw.(type) {
+	case int64:
+		if v <= 0 {
+			return 0, fmt.Errorf("x-max-body-bytes must be a positive integer")
+		}
+		return v, nil
+	case int:
+		if v <= 0 {
+			return 0, fmt.Errorf("x-max-body-bytes must be a positive integer")
+		}
+		return int64(v), nil
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || math.Trunc(v) != v || v > maxExactFloatInt64 {
+			return 0, fmt.Errorf("x-max-body-bytes must be a positive integer")
+		}
+		return int64(v), nil
+	default:
 		return 0, fmt.Errorf("x-max-body-bytes must be a positive integer")
 	}
-	return int64(n), nil
 }
 
 func GinPath(p string) string {

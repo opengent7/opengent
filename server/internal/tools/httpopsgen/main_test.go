@@ -141,3 +141,61 @@ func TestGenerateSourceBoundaryCases(t *testing.T) {
 		t.Fatal("run on missing input succeeded, want error")
 	}
 }
+
+func TestHTTPOpsGenMaxBodyBytesPrecisionBoundaries(t *testing.T) {
+	specFor := func(limitExpr string) string {
+		return "openapi: 3.0.3\ninfo:\n  title: test\n  version: \"1.0\"\npaths:\n  /upload:\n    post:\n      operationId: uploadItem\n      x-max-body-bytes: " + limitExpr + "\n      responses:\n        \"200\":\n          description: ok\n"
+	}
+
+	validCases := []struct {
+		name      string
+		limitExpr string
+		wantLine  string
+	}{
+		{name: "exact_above_float64_safe_int", limitExpr: "9007199254740993", wantLine: `"POST /api/v1/upload": 9007199254740993,`},
+		{name: "exact_max_int64", limitExpr: "9223372036854775807", wantLine: `"POST /api/v1/upload": 9223372036854775807,`},
+	}
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			inPath := filepath.Join(tmpDir, "openapi.yaml")
+			outPath := filepath.Join(tmpDir, "operations_gen.go")
+			if err := os.WriteFile(inPath, []byte(specFor(tc.limitExpr)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := run(inPath, outPath); err != nil {
+				t.Fatalf("run(%s) error: %v", tc.limitExpr, err)
+			}
+			generated, err := os.ReadFile(outPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(generated), tc.wantLine) {
+				t.Fatalf("generated output missing %q:\n%s", tc.wantLine, generated)
+			}
+		})
+	}
+
+	invalidCases := []struct {
+		name      string
+		limitExpr string
+	}{
+		{name: "tiny_fractional_float_rounding", limitExpr: "16384.000000000001"},
+		{name: "half_float", limitExpr: "1.5"},
+		{name: "zero", limitExpr: "0"},
+		{name: "int64_overflow", limitExpr: "9223372036854775808"},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tmpDir := t.TempDir()
+			inPath := filepath.Join(tmpDir, "openapi.yaml")
+			outPath := filepath.Join(tmpDir, "operations_gen.go")
+			if err := os.WriteFile(inPath, []byte(specFor(tc.limitExpr)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := run(inPath, outPath); err == nil {
+				t.Fatalf("run(%s) succeeded, want error", tc.limitExpr)
+			}
+		})
+	}
+}

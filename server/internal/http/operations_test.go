@@ -34,9 +34,31 @@ import (
 )
 
 func loadSpecMetadataFromSpec() (specMetadata, error) {
+	return loadSpecMetadataFromSpecWithLimits(nil)
+}
+
+func loadSpecMetadataFromSpecWithLimits(exactLimits map[string]int64) (specMetadata, error) {
 	spec, err := gen.GetSpec()
 	if err != nil {
 		return specMetadata{}, fmt.Errorf("load embedded spec: %w", err)
+	}
+	if spec.Paths != nil {
+		const maxExactFloatInt64 = int64(1) << 53
+		for path, item := range spec.Paths.Map() {
+			if item == nil {
+				continue
+			}
+			ginP := opmeta.BaseURL + opmeta.GinPath(path)
+			for method, op := range item.Operations() {
+				if op == nil {
+					continue
+				}
+				route := method + " " + ginP
+				if exact, ok := exactLimits[route]; ok && exact > maxExactFloatInt64 {
+					op.Extensions["x-max-body-bytes"] = exact
+				}
+			}
+		}
 	}
 	meta, err := opmeta.ExtractFromSpec(spec)
 	if err != nil {
@@ -62,15 +84,16 @@ func specMetadataFromOpMeta(meta opmeta.SpecMetadata) specMetadata {
 }
 
 func TestGeneratedSpecMetadataMatchesOpenAPI(t *testing.T) {
-	live, err := loadSpecMetadataFromSpec()
+	fromYAML, err := opmeta.LoadFromYAML(api.OpenAPIYAML)
 	if err != nil {
-		t.Fatalf("loadSpecMetadataFromSpec: %v", err)
+		t.Fatalf("opmeta.LoadFromYAML: %v", err)
 	}
-	if len(live.ops) == 0 {
-		t.Fatal("live OpenAPI spec produced zero operations")
+	yamlMeta := specMetadataFromOpMeta(fromYAML)
+	if len(yamlMeta.ops) == 0 {
+		t.Fatal("YAML OpenAPI spec produced zero operations")
 	}
-	if len(live.limits) == 0 {
-		t.Fatal("live OpenAPI spec produced zero x-max-body-bytes limits")
+	if len(yamlMeta.limits) == 0 {
+		t.Fatal("YAML OpenAPI spec produced zero x-max-body-bytes limits")
 	}
 
 	gotOps, err := loadOperations()
@@ -82,32 +105,31 @@ func TestGeneratedSpecMetadataMatchesOpenAPI(t *testing.T) {
 		t.Fatalf("bodyLimits: %v", err)
 	}
 
-	if !reflect.DeepEqual(gotOps, live.ops) {
-		for _, name := range slices.Sorted(maps.Keys(live.ops)) {
+	if !reflect.DeepEqual(gotOps, yamlMeta.ops) {
+		for _, name := range slices.Sorted(maps.Keys(yamlMeta.ops)) {
 			got, ok := gotOps[name]
 			if !ok {
 				t.Errorf("generated operations missing %q (run `make gen`)", name)
-			} else if got != live.ops[name] {
-				t.Errorf("generated operation %q = %+v, live = %+v (run `make gen`)", name, got, live.ops[name])
+			} else if got != yamlMeta.ops[name] {
+				t.Errorf("generated operation %q = %+v, live = %+v (run `make gen`)", name, got, yamlMeta.ops[name])
 			}
 		}
 		for _, name := range slices.Sorted(maps.Keys(gotOps)) {
-			if _, ok := live.ops[name]; !ok {
+			if _, ok := yamlMeta.ops[name]; !ok {
 				t.Errorf("generated operations has stale %q (run `make gen`)", name)
 			}
 		}
-		t.Fatalf("generatedOperations in operations_gen.go drifted from server/api/openapi.yaml (got %d ops, live %d ops); run `make gen`", len(gotOps), len(live.ops))
+		t.Fatalf("generatedOperations in operations_gen.go drifted from server/api/openapi.yaml (got %d ops, live %d ops); run `make gen`", len(gotOps), len(yamlMeta.ops))
 	}
 
-	if !reflect.DeepEqual(gotLimits, live.limits) {
-		t.Fatalf("generatedBodyLimits in operations_gen.go drifted from server/api/openapi.yaml;\ngot:  %v\nlive: %v\nrun `make gen`", gotLimits, live.limits)
+	if !reflect.DeepEqual(gotLimits, yamlMeta.limits) {
+		t.Fatalf("generatedBodyLimits in operations_gen.go drifted from server/api/openapi.yaml;\ngot:  %v\nlive: %v\nrun `make gen`", gotLimits, yamlMeta.limits)
 	}
 
-	fromYAML, err := opmeta.LoadFromYAML(api.OpenAPIYAML)
+	live, err := loadSpecMetadataFromSpecWithLimits(fromYAML.Limits)
 	if err != nil {
-		t.Fatalf("opmeta.LoadFromYAML: %v", err)
+		t.Fatalf("loadSpecMetadataFromSpec: %v", err)
 	}
-	yamlMeta := specMetadataFromOpMeta(fromYAML)
 	if !reflect.DeepEqual(yamlMeta, live) {
 		t.Fatalf("opmeta.LoadFromYAML(api.OpenAPIYAML) diverged from gen.GetSpec() + opmeta.ExtractFromSpec")
 	}

@@ -396,6 +396,32 @@ paths:
 			wantSub: "x-max-body-bytes",
 		},
 		{
+			name: "tiny_fractional_body_limit",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /x:
+    post:
+      operationId: postX
+      x-max-body-bytes: 16384.000000000001
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "x-max-body-bytes",
+		},
+		{
+			name: "int64_max_plus_one_body_limit",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /x:
+    post:
+      operationId: postX
+      x-max-body-bytes: 9223372036854775808
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "x-max-body-bytes",
+		},
+		{
 			name: "overflow_body_limit",
 			yaml: `openapi: 3.0.3
 info: {title: t, version: "1"}
@@ -417,6 +443,41 @@ paths:
 			}
 		})
 	}
+
+	t.Run("preserves exact int64 precision above float64 safe integer range", func(t *testing.T) {
+		yamlSpec := `openapi: 3.0.3
+info: {title: t, version: "1"}
+x-limit-anchor: &anchorLimit 9007199254740993
+paths:
+  /above-f64:
+    post:
+      operationId: postAboveF64
+      x-max-body-bytes: 9007199254740993
+      responses: {"200": {description: ok}}
+  /max-int64:
+    post:
+      operationId: postMaxInt64
+      x-max-body-bytes: 9223372036854775807
+      responses: {"200": {description: ok}}
+  /aliased:
+    post:
+      operationId: postAliased
+      x-max-body-bytes: *anchorLimit
+      responses: {"200": {description: ok}}
+`
+		got, err := LoadFromYAML([]byte(yamlSpec))
+		if err != nil {
+			t.Fatalf("LoadFromYAML: %v", err)
+		}
+		wantLimits := map[string]int64{
+			"POST /api/v1/above-f64": 9007199254740993,
+			"POST /api/v1/max-int64": math.MaxInt64,
+			"POST /api/v1/aliased":   9007199254740993,
+		}
+		if !reflect.DeepEqual(got.Limits, wantLimits) {
+			t.Fatalf("Limits = %v, want %v", got.Limits, wantLimits)
+		}
+	})
 }
 
 func TestExtractFromSpecStructuralEdgeCases(t *testing.T) {
@@ -446,9 +507,24 @@ func TestExtractFromSpecStructuralEdgeCases(t *testing.T) {
 		t.Fatalf("unresolved param err = %v, want unresolved parameter error", err)
 	}
 
-	for _, bad := range []any{math.NaN(), math.Inf(1), math.Inf(-1), float64(uint64(1) << 63), int64(1024)} {
+	for _, bad := range []any{math.NaN(), math.Inf(1), math.Inf(-1), float64(int64(1)<<53) + 2, float64(uint64(1) << 63), int64(0), int64(-1), int(0), "1024"} {
 		if _, err := parseMaxBodyBytes(bad); err == nil {
 			t.Errorf("parseMaxBodyBytes(%v) succeeded, want error", bad)
+		}
+	}
+	for _, good := range []struct {
+		in   any
+		want int64
+	}{
+		{in: int64(1024), want: 1024},
+		{in: int64(9007199254740993), want: 9007199254740993},
+		{in: int64(math.MaxInt64), want: math.MaxInt64},
+		{in: int(4096), want: 4096},
+		{in: float64(1 << 53), want: 1 << 53},
+	} {
+		got, err := parseMaxBodyBytes(good.in)
+		if err != nil || got != good.want {
+			t.Errorf("parseMaxBodyBytes(%v) = (%d, %v), want (%d, nil)", good.in, got, err, good.want)
 		}
 	}
 }
