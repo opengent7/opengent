@@ -313,7 +313,7 @@ func jsonEncodedStringLen(s string) int {
 		b := s[i]
 		if b < utf8.RuneSelf {
 			switch b {
-			case '"', '\\', '\n', '\r', '\t':
+			case '"', '\\', '\b', '\f', '\n', '\r', '\t':
 				n++
 			case '<', '>', '&':
 				n += 5
@@ -771,12 +771,11 @@ type durablePromoCandidate struct {
 	entry      *trackedOperatorResult
 }
 
-func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []settledStopPromo) {
-	if len(items) == 0 {
-		return
-	}
-	if len(items) == 1 {
-		item := items[0]
+func (a *Agent) persistPromotedDurableStopsIndividually(ctx, lctx context.Context, items []settledStopPromo) {
+	for _, item := range items {
+		if ctx.Err() != nil {
+			return
+		}
 		okRes := &tunnelv1.OperationResult{
 			OperationId:        item.opID,
 			Ok:                 true,
@@ -784,10 +783,19 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 			MigrationLeaseRole: item.migRole,
 			MigrationFenceSeq:  item.migFenceSeq,
 		}
-		if _, _, err := a.recordResultForReplayOpts(a.leaderContext(), item.instanceID, item.fenceSeq, okRes, true, false, false, true); err != nil {
+		if _, _, err := a.recordResultForReplayOpts(lctx, item.instanceID, item.fenceSeq, okRes, true, false, false, true); err != nil {
 			a.logger.Warn("persist promoted durable operator stop result failed; keeping pending until next reconcile",
 				"instance_id", item.instanceID, "operation_id", item.opID, "error", err)
 		}
+	}
+}
+
+func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []settledStopPromo) {
+	if len(items) == 0 {
+		return
+	}
+	if len(items) == 1 {
+		a.persistPromotedDurableStopsIndividually(ctx, a.leaderContext(), items)
 		return
 	}
 	lctx := a.leaderContext()
@@ -843,22 +851,7 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 	if berr != nil {
 		a.storeMu.Unlock()
 		if errors.Is(berr, ErrResultStoreQuotaExceeded) {
-			for _, item := range items {
-				if ctx.Err() != nil {
-					return
-				}
-				okRes := &tunnelv1.OperationResult{
-					OperationId:        item.opID,
-					Ok:                 true,
-					MigrationId:        item.migID,
-					MigrationLeaseRole: item.migRole,
-					MigrationFenceSeq:  item.migFenceSeq,
-				}
-				if _, _, err := a.recordResultForReplayOpts(lctx, item.instanceID, item.fenceSeq, okRes, true, false, false, true); err != nil {
-					a.logger.Warn("persist promoted durable operator stop result failed; keeping pending until next reconcile",
-						"instance_id", item.instanceID, "operation_id", item.opID, "error", err)
-				}
-			}
+			a.persistPromotedDurableStopsIndividually(ctx, lctx, items)
 			return
 		}
 		a.logger.Warn("build batched durable operator stop snapshot failed; keeping pending until next reconcile", "count", len(candidates), "error", berr)
@@ -866,6 +859,10 @@ func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []set
 	}
 	if serr := a.resultStore.Save(lctx, snap); serr != nil {
 		a.storeMu.Unlock()
+		if errors.Is(serr, ErrResultStoreQuotaExceeded) {
+			a.persistPromotedDurableStopsIndividually(ctx, lctx, items)
+			return
+		}
 		a.logger.Warn("persist batched durable operator stop results failed; keeping pending until next reconcile", "count", len(candidates), "error", serr)
 		return
 	}

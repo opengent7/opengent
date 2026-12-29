@@ -349,7 +349,14 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			fctx, fcancel := context.WithTimeout(ctx, 5*time.Second)
 			ai, err := a.inst.FindDirect(fctx, p.instanceID)
 			fcancel()
-			if errors.Is(err, k8s.ErrNotFound) || (err == nil && ai != nil && isStoppedAttemptCR(ai, p.opID)) {
+			if errors.Is(err, k8s.ErrNotFound) {
+				if a.hasResidualResources(ctx, p.instanceID) {
+					return false
+				}
+				a.clearPendingWithdrawal(p.instanceID, "")
+				return true
+			}
+			if err == nil && ai != nil && isStoppedAttemptCR(ai, p.opID) {
 				a.clearPendingWithdrawal(p.instanceID, "")
 				return true
 			}

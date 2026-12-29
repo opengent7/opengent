@@ -1,15 +1,18 @@
 package operator
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/opengent7/opengent/server/internal/migrationlease"
@@ -17,6 +20,8 @@ import (
 )
 
 const DefaultMigrationLeaseConfigMap = "opengent-operator-migration-leases"
+
+var ErrMigrationLeaseWALFenced = errors.New("operator migration lease WAL fenced by newer leader")
 
 type (
 	MigrationLeaseRecord      = migrationlease.Record
@@ -30,30 +35,70 @@ func NewMigrationLeaseStore() *MigrationLeaseStore {
 	return migrationlease.NewStore("operator", migrationlease.WithTrackK8sUIDs())
 }
 
+type fencedConfigMapWALPayload struct {
+	Version               int                                         `json:"version"`
+	Epoch                 int64                                       `json:"epoch,omitempty"`
+	FenceID               string                                      `json:"fence_id,omitempty"`
+	ActiveMigrationLeases map[string]map[string]*MigrationLeaseRecord `json:"active_migration_leases"`
+	RevokedFences         map[string]map[string]uint64                `json:"revoked_fences,omitempty"`
+}
+
+func (p fencedConfigMapWALPayload) toWALSnapshot() MigrationLeaseWALSnapshot {
+	return MigrationLeaseWALSnapshot{
+		Version:               p.Version,
+		ActiveMigrationLeases: p.ActiveMigrationLeases,
+		RevokedFences:         p.RevokedFences,
+	}
+}
+
+func decodeMigrationLeaseWALSnapshot(raw []byte) (fencedConfigMapWALPayload, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return fencedConfigMapWALPayload{}, nil
+	}
+	if trimmed[0] != '{' {
+		return fencedConfigMapWALPayload{}, errors.New("top-level JSON value must be an object")
+	}
+	var payload fencedConfigMapWALPayload
+	if err := json.Unmarshal(trimmed, &payload); err != nil {
+		return fencedConfigMapWALPayload{}, err
+	}
+	if err := migrationlease.ValidateWALSnapshot(payload.toWALSnapshot()); err != nil {
+		return fencedConfigMapWALPayload{}, err
+	}
+	return payload, nil
+}
+
 type ConfigMapMigrationLeaseWALStore struct {
 	client    client.Client
 	reader    client.Reader
 	namespace string
 	name      string
 
-	mu        sync.Mutex
-	leaderCtx context.Context //nolint:containedctx // leader-lease lifecycle context bound to active leadership term
-	lastCM    *corev1.ConfigMap
+	mu           sync.Mutex
+	leaderCtx    context.Context //nolint:containedctx // leader-lease lifecycle context bound to active leadership term
+	epoch        int64
+	fenceID      string
+	cmUID        types.UID
+	lastSavedRaw string
 }
+
+var (
+	_ migrationlease.WALStore            = (*ConfigMapMigrationLeaseWALStore)(nil)
+	_ migrationlease.BorrowedSnapshotWAL = (*ConfigMapMigrationLeaseWALStore)(nil)
+	_ migrationlease.NoOpPersistVerifier = (*ConfigMapMigrationLeaseWALStore)(nil)
+)
 
 func (*ConfigMapMigrationLeaseWALStore) BorrowedSnapshotWAL() {}
 
-func (s *ConfigMapMigrationLeaseWALStore) VerifyNoOpPersisted(context.Context) (bool, error) {
-	if s == nil {
-		return true, nil
-	}
+func (s *ConfigMapMigrationLeaseWALStore) currentLeaderContext() context.Context {
 	s.mu.Lock()
 	lctx := s.leaderCtx
 	s.mu.Unlock()
-	if lctx != nil && lctx.Err() != nil {
-		return false, lctx.Err()
+	if lctx == nil {
+		return context.Background()
 	}
-	return true, nil
+	return lctx
 }
 
 func NewConfigMapMigrationLeaseWALStore(c client.Client, reader client.Reader, namespace, name string) *ConfigMapMigrationLeaseWALStore {
@@ -73,117 +118,243 @@ func (s *ConfigMapMigrationLeaseWALStore) WithLeaderContext(ctx context.Context)
 	return s
 }
 
+func (s *ConfigMapMigrationLeaseWALStore) effectiveContext(ctx context.Context) (context.Context, func()) {
+	lctx := s.currentLeaderContext()
+	if ctx == nil {
+		return lctx, func() {}
+	}
+	if lctx.Err() != nil {
+		return lctx, func() {}
+	}
+	if ctx.Err() != nil || lctx == context.Background() || lctx == ctx {
+		return ctx, func() {}
+	}
+	derived, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(lctx, cancel)
+	return derived, func() {
+		stop()
+		cancel()
+	}
+}
+
 func (s *ConfigMapMigrationLeaseWALStore) Load(ctx context.Context) (MigrationLeaseWALSnapshot, error) {
 	if s == nil || s.reader == nil {
 		return MigrationLeaseWALSnapshot{}, nil
 	}
-	var cm corev1.ConfigMap
-	err := s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
-	if apierrors.IsNotFound(err) {
-		s.mu.Lock()
-		s.lastCM = nil
-		s.mu.Unlock()
-		return MigrationLeaseWALSnapshot{}, nil
-	}
-	if err != nil {
+	loadCtx, cleanup := s.effectiveContext(ctx)
+	defer cleanup()
+	if err := loadCtx.Err(); err != nil {
 		return MigrationLeaseWALSnapshot{}, err
+	}
+	fenceID, err := newResultStoreFenceID()
+	if err != nil {
+		return MigrationLeaseWALSnapshot{}, fmt.Errorf("generate migration lease WAL fence id: %w", err)
+	}
+	const maxAttempts = 6
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		var cm corev1.ConfigMap
+		err := s.reader.Get(loadCtx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
+		if apierrors.IsNotFound(err) {
+			initial := fencedConfigMapWALPayload{Version: 1, Epoch: 1, FenceID: fenceID}
+			raw, merr := json.Marshal(initial)
+			if merr != nil {
+				return MigrationLeaseWALSnapshot{}, fmt.Errorf("encode initial migration lease WAL configmap: %w", merr)
+			}
+			rawStr := string(raw)
+			created := &corev1.ConfigMap{
+				ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: s.name},
+				Data:       map[string]string{migrationlease.WALFileName: rawStr},
+			}
+			if cerr := s.client.Create(loadCtx, created); cerr != nil {
+				if apierrors.IsAlreadyExists(cerr) {
+					continue
+				}
+				return MigrationLeaseWALSnapshot{}, fmt.Errorf("create migration lease WAL configmap %s/%s: %w", s.namespace, s.name, cerr)
+			}
+			s.mu.Lock()
+			s.epoch = 1
+			s.fenceID = fenceID
+			s.cmUID = created.UID
+			s.lastSavedRaw = rawStr
+			s.mu.Unlock()
+			return MigrationLeaseWALSnapshot{}, nil
+		}
+		if err != nil {
+			return MigrationLeaseWALSnapshot{}, err
+		}
+		payload, derr := decodeMigrationLeaseWALSnapshot([]byte(cm.Data[migrationlease.WALFileName]))
+		if derr != nil {
+			return MigrationLeaseWALSnapshot{}, fmt.Errorf("decode migration lease WAL configmap %s/%s: %w", s.namespace, s.name, derr)
+		}
+		newEpoch := payload.Epoch + 1
+		if newEpoch <= 0 {
+			newEpoch = 1
+		}
+		if payload.Version == 0 {
+			payload.Version = 1
+		}
+		payload.Epoch = newEpoch
+		payload.FenceID = fenceID
+		raw, merr := json.Marshal(payload)
+		if merr != nil {
+			return MigrationLeaseWALSnapshot{}, fmt.Errorf("encode fenced migration lease WAL configmap: %w", merr)
+		}
+		rawStr := string(raw)
+		if cm.Data == nil {
+			cm.Data = map[string]string{}
+		}
+		cm.Data[migrationlease.WALFileName] = rawStr
+		if uerr := s.client.Update(loadCtx, &cm); uerr != nil {
+			if apierrors.IsConflict(uerr) {
+				continue
+			}
+			return MigrationLeaseWALSnapshot{}, fmt.Errorf("fence migration lease WAL configmap %s/%s: %w", s.namespace, s.name, uerr)
+		}
+		s.mu.Lock()
+		s.epoch = newEpoch
+		s.fenceID = fenceID
+		s.cmUID = cm.UID
+		s.lastSavedRaw = rawStr
+		s.mu.Unlock()
+		return payload.toWALSnapshot(), nil
+	}
+	return MigrationLeaseWALSnapshot{}, fmt.Errorf("fence migration lease WAL configmap %s/%s: too many conflicts", s.namespace, s.name)
+}
+
+func (s *ConfigMapMigrationLeaseWALStore) VerifyNoOpPersisted(ctx context.Context) (bool, error) {
+	if s == nil || s.reader == nil {
+		return true, nil
+	}
+	readCtx, cleanup := s.effectiveContext(ctx)
+	defer cleanup()
+	if err := readCtx.Err(); err != nil {
+		return false, err
 	}
 	s.mu.Lock()
-	s.lastCM = cm.DeepCopy()
+	myEpoch := s.epoch
+	myFenceID := s.fenceID
+	myUID := s.cmUID
+	lastSavedRaw := s.lastSavedRaw
 	s.mu.Unlock()
-	raw := cm.Data[migrationlease.WALFileName]
-	if raw == "" {
-		return MigrationLeaseWALSnapshot{}, nil
+	if myEpoch <= 0 || myFenceID == "" {
+		return false, errors.New("operator migration lease WAL used before Load")
 	}
-	var snap MigrationLeaseWALSnapshot
-	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
-		return MigrationLeaseWALSnapshot{}, err
+	var cm corev1.ConfigMap
+	err := s.reader.Get(readCtx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
+	if apierrors.IsNotFound(err) {
+		return false, fmt.Errorf("%w: configmap %s/%s not found", ErrMigrationLeaseWALFenced, s.namespace, s.name)
 	}
-	return snap, nil
+	if err != nil {
+		return false, fmt.Errorf("get migration lease WAL configmap %s/%s: %w", s.namespace, s.name, err)
+	}
+	if myUID != "" && cm.UID != myUID {
+		return false, fmt.Errorf("%w: configmap UID changed (%s != %s)", ErrMigrationLeaseWALFenced, cm.UID, myUID)
+	}
+	cmRaw := cm.Data[migrationlease.WALFileName]
+	if lastSavedRaw != "" && cmRaw == lastSavedRaw {
+		return true, nil
+	}
+	existing, derr := decodeMigrationLeaseWALSnapshot([]byte(cmRaw))
+	if derr != nil {
+		return false, fmt.Errorf("decode migration lease WAL configmap %s/%s: %w", s.namespace, s.name, derr)
+	}
+	if existing.Epoch != myEpoch || existing.FenceID != myFenceID {
+		return false, fmt.Errorf("%w: local (%d/%s) != remote (%d/%s)", ErrMigrationLeaseWALFenced, myEpoch, myFenceID, existing.Epoch, existing.FenceID)
+	}
+	return false, nil
 }
 
 func (s *ConfigMapMigrationLeaseWALStore) Save(ctx context.Context, snap MigrationLeaseWALSnapshot) error {
 	if s == nil || s.client == nil {
 		return nil
 	}
+	saveCtx, cleanup := s.effectiveContext(ctx)
+	defer cleanup()
+	if err := saveCtx.Err(); err != nil {
+		return err
+	}
 	s.mu.Lock()
-	lctx := s.leaderCtx
-	cached := s.lastCM
-	if cached != nil {
-		cached = cached.DeepCopy()
-	}
+	myEpoch := s.epoch
+	myFenceID := s.fenceID
+	myUID := s.cmUID
+	lastSavedRaw := s.lastSavedRaw
 	s.mu.Unlock()
-	if lctx != nil && lctx.Err() != nil {
-		return lctx.Err()
+	if myEpoch <= 0 || myFenceID == "" {
+		return errors.New("operator migration lease WAL used before Load")
 	}
-	raw, err := json.Marshal(snap)
+	version := snap.Version
+	if version == 0 {
+		version = 1
+	}
+	payload := fencedConfigMapWALPayload{
+		Version:               version,
+		Epoch:                 myEpoch,
+		FenceID:               myFenceID,
+		ActiveMigrationLeases: snap.ActiveMigrationLeases,
+		RevokedFences:         snap.RevokedFences,
+	}
+	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
 	rawStr := string(raw)
-	if cached != nil {
-		if cached.Data == nil {
-			cached.Data = map[string]string{}
-		}
-		cached.Data[migrationlease.WALFileName] = rawStr
-		uerr := s.client.Update(ctx, cached)
-		if uerr == nil {
-			s.mu.Lock()
-			s.lastCM = cached.DeepCopy()
-			s.mu.Unlock()
-			return nil
-		}
-		if !apierrors.IsConflict(uerr) && !apierrors.IsNotFound(uerr) {
-			return uerr
-		}
-		s.mu.Lock()
-		s.lastCM = nil
-		s.mu.Unlock()
-	}
 	const maxAttempts = 4
 	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if err := ctx.Err(); err != nil {
+		if err := saveCtx.Err(); err != nil {
 			return err
 		}
 		var cm corev1.ConfigMap
-		err = s.reader.Get(ctx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
+		err = s.reader.Get(saveCtx, client.ObjectKey{Namespace: s.namespace, Name: s.name}, &cm)
 		if apierrors.IsNotFound(err) {
-			cm = corev1.ConfigMap{
-				ObjectMeta: metav1.ObjectMeta{Namespace: s.namespace, Name: s.name},
-				Data:       map[string]string{migrationlease.WALFileName: rawStr},
-			}
-			cerr := s.client.Create(ctx, &cm)
-			if apierrors.IsAlreadyExists(cerr) {
-				continue
-			}
-			if cerr != nil {
-				return cerr
-			}
+			return fmt.Errorf("%w: configmap %s/%s not found", ErrMigrationLeaseWALFenced, s.namespace, s.name)
+		}
+		if err != nil {
+			return fmt.Errorf("get migration lease WAL configmap %s/%s: %w", s.namespace, s.name, err)
+		}
+		if myUID != "" && cm.UID != myUID {
+			return fmt.Errorf("%w: configmap UID changed (%s != %s)", ErrMigrationLeaseWALFenced, cm.UID, myUID)
+		}
+		cmRaw := cm.Data[migrationlease.WALFileName]
+		if cmRaw == rawStr {
 			s.mu.Lock()
-			s.lastCM = cm.DeepCopy()
+			if s.epoch == myEpoch && s.fenceID == myFenceID {
+				s.lastSavedRaw = rawStr
+			}
 			s.mu.Unlock()
 			return nil
 		}
-		if err != nil {
-			return err
+		if lastSavedRaw == "" || cmRaw != lastSavedRaw {
+			existing, derr := decodeMigrationLeaseWALSnapshot([]byte(cmRaw))
+			if derr != nil {
+				return fmt.Errorf("decode migration lease WAL configmap %s/%s before save: %w", s.namespace, s.name, derr)
+			}
+			if existing.Epoch != myEpoch || existing.FenceID != myFenceID {
+				return fmt.Errorf("%w: local (%d/%s) != remote (%d/%s)", ErrMigrationLeaseWALFenced, myEpoch, myFenceID, existing.Epoch, existing.FenceID)
+			}
 		}
 		if cm.Data == nil {
 			cm.Data = map[string]string{}
 		}
 		cm.Data[migrationlease.WALFileName] = rawStr
-		uerr := s.client.Update(ctx, &cm)
+		uerr := s.client.Update(saveCtx, &cm)
 		if apierrors.IsConflict(uerr) {
+			lastSavedRaw = ""
 			continue
 		}
+		if apierrors.IsNotFound(uerr) {
+			return fmt.Errorf("%w: configmap %s/%s deleted during update", ErrMigrationLeaseWALFenced, s.namespace, s.name)
+		}
 		if uerr != nil {
-			return uerr
+			return fmt.Errorf("update migration lease WAL configmap %s/%s: %w", s.namespace, s.name, uerr)
 		}
 		s.mu.Lock()
-		s.lastCM = cm.DeepCopy()
+		if s.epoch == myEpoch && s.fenceID == myFenceID {
+			s.lastSavedRaw = rawStr
+		}
 		s.mu.Unlock()
 		return nil
 	}
-	return errors.New("update migration lease configmap: too many conflicts")
+	return fmt.Errorf("update migration lease WAL configmap %s/%s: too many conflicts", s.namespace, s.name)
 }
 
 type SourceVolumeSealReport struct {
@@ -245,11 +416,23 @@ func (a *Agent) SetMigrationLeaseStore(ctx context.Context, wal MigrationLeaseWA
 	return store.LoadFromStore(ctx, wal)
 }
 
-func (a *Agent) handleSyncMigrationLease(ctx context.Context, msg *tunnelv1.SyncMigrationLease) {
+func (a *Agent) handleSyncMigrationLease(syncCtx, replyCtx context.Context, msg *tunnelv1.SyncMigrationLease) error {
 	if msg == nil {
-		return
+		return nil
 	}
-	a.sendMigrationMsg(ctx, migrationlease.HandleSync(ctx, a.ensureMigrationLeases(), msg))
+	err := a.ensureMigrationLeases().SyncContext(syncCtx, msg)
+	res := &tunnelv1.SyncMigrationLeaseResult{
+		RequestId: msg.GetRequestId(),
+		Ok:        err == nil,
+	}
+	if err != nil {
+		res.ErrorCode = "MIGRATION_LEASE_SYNC_FAILED"
+		res.Message = err.Error()
+	}
+	a.sendMigrationMsg(replyCtx, &tunnelv1.AgentMessage{
+		Payload: &tunnelv1.AgentMessage_SyncMigrationLeaseResult{SyncMigrationLeaseResult: res},
+	})
+	return err
 }
 
 func (a *Agent) handleProbeInstanceStorageSeal(ctx context.Context, req *tunnelv1.ProbeInstanceStorageSealRequest) {

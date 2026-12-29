@@ -116,26 +116,6 @@ func newResultStoreFenceID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-type persistedOperatorResultsFence struct {
-	Epoch   int64  `json:"epoch,omitempty"`
-	FenceID string `json:"fence_id,omitempty"`
-}
-
-func decodePersistedOperatorResultsFence(raw []byte) (persistedOperatorResultsFence, error) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return persistedOperatorResultsFence{}, nil
-	}
-	if trimmed[0] != '{' {
-		return persistedOperatorResultsFence{}, errors.New("top-level JSON value must be an object")
-	}
-	var payload persistedOperatorResultsFence
-	if err := json.Unmarshal(trimmed, &payload); err != nil {
-		return persistedOperatorResultsFence{}, err
-	}
-	return payload, nil
-}
-
 func decodePersistedOperatorResults(raw []byte) (persistedOperatorResults, error) {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
@@ -333,7 +313,7 @@ func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) er
 			return nil
 		}
 		if lastSavedRaw == "" || cmRaw != lastSavedRaw {
-			existing, derr := decodePersistedOperatorResultsFence([]byte(cmRaw))
+			existing, derr := decodePersistedOperatorResults([]byte(cmRaw))
 			if derr != nil {
 				return fmt.Errorf("decode operator result configmap %s/%s before save: %w", s.namespace, s.name, derr)
 			}
