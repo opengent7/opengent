@@ -31,11 +31,29 @@ let resolvedVersions = new WeakMap<object, number>();
 let loaderListeners = new WeakMap<object, Set<() => void>>();
 let testLoadInterceptor: LazyChunkInterceptor | null = null;
 
-function isValidComponentExport(value: unknown): value is ComponentType<never> {
-  return (
-    typeof value === "function" ||
-    (typeof value === "object" && value !== null && "$$typeof" in value)
-  );
+const REACT_MEMO_TYPE = Symbol.for("react.memo");
+const REACT_FORWARD_REF_TYPE = Symbol.for("react.forward_ref");
+const REACT_LAZY_TYPE = Symbol.for("react.lazy");
+
+function isValidComponentExport(value: unknown, depth = 0): value is ComponentType<never> {
+  if (typeof value === "function") return true;
+  if (typeof value !== "object" || value === null || depth > 4) return false;
+  const record = value as {
+    $$typeof?: unknown;
+    type?: unknown;
+    render?: unknown;
+    _init?: unknown;
+  };
+  if (record.$$typeof === REACT_MEMO_TYPE) {
+    return isValidComponentExport(record.type, depth + 1);
+  }
+  if (record.$$typeof === REACT_FORWARD_REF_TYPE) {
+    return typeof record.render === "function";
+  }
+  if (record.$$typeof === REACT_LAZY_TYPE) {
+    return typeof record._init === "function";
+  }
+  return false;
 }
 
 function normalizeChunkError(err: unknown): unknown {
@@ -103,7 +121,7 @@ export function loadLazyChunk<P extends object>(
     }> | null;
     rawPromise = Promise.resolve(intercepted ?? load());
   } catch (err: unknown) {
-    return Promise.reject(normalizeChunkError(err));
+    rawPromise = Promise.reject(err);
   }
 
   const currentInflight = inflightCache;
@@ -116,7 +134,7 @@ export function loadLazyChunk<P extends object>(
       if (!isValidComponentExport(exported)) {
         throw new Error("Invalid default export in lazy chunk");
       }
-      if (currentInflight === inflightCache) {
+      if (currentInflight === inflightCache && currentInflight.get(load) === request) {
         currentResolved.set(load, exported);
         currentVersions.set(load, (currentVersions.get(load) ?? 0) + 1);
         currentInflight.delete(load);
@@ -125,7 +143,7 @@ export function loadLazyChunk<P extends object>(
       return { default: exported as ComponentType<P> };
     })
     .catch((err: unknown) => {
-      if (currentInflight === inflightCache) {
+      if (currentInflight === inflightCache && currentInflight.get(load) === request) {
         currentInflight.delete(load);
       }
       throw normalizeChunkError(err);

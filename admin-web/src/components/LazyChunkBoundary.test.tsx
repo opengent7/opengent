@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ComponentType, forwardRef, memo } from "react";
+import { type ComponentType, createElement, forwardRef, memo } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -133,6 +133,42 @@ describe("LazyChunkBoundary", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it("deduplicates concurrent boundaries sharing a synchronously throwing loader and recovers on Retry", async () => {
+    const user = userEvent.setup();
+    let attempt = 0;
+    const load = vi.fn(() => {
+      attempt += 1;
+      if (attempt === 1) {
+        throw new Error("Synchronous shared throw");
+      }
+      return Promise.resolve({ default: SampleSection });
+    });
+
+    render(
+      <div>
+        <LazyChunkBoundary
+          load={load}
+          componentProps={{ label: "Sync Peer A" }}
+          fallback={<div />}
+        />
+        <LazyChunkBoundary
+          load={load}
+          componentProps={{ label: "Sync Peer B" }}
+          fallback={<div />}
+        />
+      </div>,
+    );
+
+    const retryButtons = await screen.findAllByRole("button", { name: /重试|Retry/ });
+    expect(retryButtons).toHaveLength(2);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await user.click(retryButtons[0]!);
+    expect(await screen.findByText("Sync Peer A")).toBeVisible();
+    expect(await screen.findByText("Sync Peer B")).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("accepts React.memo and React.forwardRef valid component exports", async () => {
     const memoLoad: LazyChunkLoader<SampleProps> = vi.fn(() =>
       Promise.resolve({ default: MemoSection }),
@@ -168,6 +204,22 @@ describe("LazyChunkBoundary", () => {
     ["undefined default", { default: undefined }],
     ["null module", null],
     ["undefined module", undefined],
+    ["React element default", { default: createElement("div") }],
+    ["legacy react.element $$typeof", { default: { $$typeof: Symbol.for("react.element") } }],
+    [
+      "react.transitional.element $$typeof",
+      { default: { $$typeof: Symbol.for("react.transitional.element") } },
+    ],
+    ["fake string $$typeof", { default: { $$typeof: "fake" } }],
+    [
+      "invalid memo wrapper with object type",
+      { default: { $$typeof: Symbol.for("react.memo"), type: {} } },
+    ],
+    [
+      "invalid forwardRef wrapper with null render",
+      { default: { $$typeof: Symbol.for("react.forward_ref"), render: null } },
+    ],
+    ["invalid lazy wrapper without _init", { default: { $$typeof: Symbol.for("react.lazy") } }],
   ])("rejects invalid export (%s) without caching and recovers on retry", async (_name, badMod) => {
     const user = userEvent.setup();
     let attempt = 0;
