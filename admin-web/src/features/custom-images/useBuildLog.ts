@@ -1,5 +1,5 @@
 import { OpenGentApiError, parseSSE } from "@opengent/sdk";
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useState } from "react";
 
 import { api } from "~/api/client";
 import {
@@ -26,12 +26,29 @@ export type BuildLogState = {
   error?: unknown;
 };
 
+export type UseBuildLogOptions = {
+  paused?: boolean;
+};
+
 type Action =
   | { type: "append"; chunks: LogChunk[] }
   | { type: "phase"; phase: LogPhase }
   | { type: "end"; chunks?: LogChunk[]; status?: string; truncated: boolean }
   | { type: "error"; error: unknown }
   | { type: "reset" };
+
+type PauseSignal = {
+  isPaused: () => boolean;
+  setPaused: (paused: boolean) => void;
+  subscribe: (listener: () => void) => () => void;
+};
+
+type BuildLogJsonPage = {
+  items: LogChunk[];
+  complete: boolean;
+  truncated: boolean;
+  status?: string;
+};
 
 const INITIAL: BuildLogState = {
   chunks: EMPTY_LOG_BUFFER.chunks,
@@ -51,6 +68,25 @@ const SSE_BURST_LIMIT = 512;
 const MIN_RETRY_MS = 500;
 const MAX_RETRY_MS = 15_000;
 const STABLE_STREAM_MS = 5_000;
+
+function createPauseSignal(initialPaused: boolean): PauseSignal {
+  let paused = initialPaused;
+  const listeners = new Set<() => void>();
+  return {
+    isPaused: () => paused,
+    setPaused(next: boolean) {
+      if (paused === next) return;
+      paused = next;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
 
 function reducer(state: BuildLogState, action: Action): BuildLogState {
   switch (action.type) {
@@ -92,47 +128,65 @@ function reducer(state: BuildLogState, action: Action): BuildLogState {
   }
 }
 
-function isPausedEnvironment(): boolean {
+function isStreamPaused(pauseSignal: PauseSignal): boolean {
+  if (pauseSignal.isPaused()) return true;
   if (typeof document !== "undefined" && document.hidden) return true;
   if (typeof navigator !== "undefined" && navigator.onLine === false) return true;
   return false;
 }
 
-function waitUntilActive(signal: AbortSignal): Promise<void> {
-  if (signal.aborted || !isPausedEnvironment()) return Promise.resolve();
+function subscribePauseEnvironment(pauseSignal: PauseSignal, onChange: () => void): () => void {
+  const unsubSignal = pauseSignal.subscribe(onChange);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onChange);
+  }
+  if (typeof window !== "undefined") {
+    window.addEventListener("offline", onChange);
+    window.addEventListener("online", onChange);
+  }
+  return () => {
+    unsubSignal();
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onChange);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("offline", onChange);
+      window.removeEventListener("online", onChange);
+    }
+  };
+}
+
+function waitUntilActive(signal: AbortSignal, pauseSignal: PauseSignal): Promise<void> {
+  if (signal.aborted || !isStreamPaused(pauseSignal)) return Promise.resolve();
   return new Promise((resolve) => {
+    let unsubEnv = () => {};
     const done = () => {
       signal.removeEventListener("abort", done);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onChange);
-      }
-      if (typeof window !== "undefined") {
-        window.removeEventListener("online", onChange);
-      }
+      unsubEnv();
       resolve();
     };
     const onChange = () => {
-      if (!isPausedEnvironment()) done();
+      if (!isStreamPaused(pauseSignal)) done();
     };
     signal.addEventListener("abort", done, { once: true });
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onChange);
-    }
-    if (typeof window !== "undefined") {
-      window.addEventListener("online", onChange);
-    }
-    if (!isPausedEnvironment()) done();
+    unsubEnv = subscribePauseEnvironment(pauseSignal, onChange);
+    if (!isStreamPaused(pauseSignal)) done();
   });
 }
 
-function pauseBeforeReconnect(ms: number, signal: AbortSignal): Promise<boolean> {
+function pauseBeforeReconnect(
+  ms: number,
+  signal: AbortSignal,
+  pauseSignal: PauseSignal,
+): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
-  if (isPausedEnvironment()) {
-    return waitUntilActive(signal).then(() => true);
+  if (isStreamPaused(pauseSignal)) {
+    return waitUntilActive(signal, pauseSignal).then(() => true);
   }
   return new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | null = null;
     let paused = false;
+    let unsubEnv = () => {};
 
     const cleanup = () => {
       if (timer !== null) {
@@ -140,13 +194,7 @@ function pauseBeforeReconnect(ms: number, signal: AbortSignal): Promise<boolean>
         timer = null;
       }
       signal.removeEventListener("abort", onAbort);
-      if (typeof document !== "undefined") {
-        document.removeEventListener("visibilitychange", onEnvChange);
-      }
-      if (typeof window !== "undefined") {
-        window.removeEventListener("offline", onEnvChange);
-        window.removeEventListener("online", onEnvChange);
-      }
+      unsubEnv();
     };
 
     const finish = (resumedFromPause: boolean) => {
@@ -157,7 +205,7 @@ function pauseBeforeReconnect(ms: number, signal: AbortSignal): Promise<boolean>
     const onAbort = () => finish(false);
 
     const onEnvChange = () => {
-      if (isPausedEnvironment()) {
+      if (isStreamPaused(pauseSignal)) {
         paused = true;
         if (timer !== null) {
           clearTimeout(timer);
@@ -169,22 +217,58 @@ function pauseBeforeReconnect(ms: number, signal: AbortSignal): Promise<boolean>
     };
 
     signal.addEventListener("abort", onAbort, { once: true });
-    if (typeof document !== "undefined") {
-      document.addEventListener("visibilitychange", onEnvChange);
-    }
-    if (typeof window !== "undefined") {
-      window.addEventListener("offline", onEnvChange);
-      window.addEventListener("online", onEnvChange);
-    }
+    unsubEnv = subscribePauseEnvironment(pauseSignal, onEnvChange);
 
     timer = setTimeout(() => {
       timer = null;
-      if (isPausedEnvironment()) {
+      if (isStreamPaused(pauseSignal)) {
         paused = true;
         return;
       }
       finish(false);
     }, ms);
+  });
+}
+
+function abortableStream(
+  body: ReadableStream<Uint8Array>,
+  signal: AbortSignal,
+): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  const onAbort = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  const detach = () => {
+    signal.removeEventListener("abort", onAbort);
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (signal.aborted) {
+        detach();
+        void reader.cancel().catch(() => undefined);
+        controller.close();
+        return;
+      }
+      try {
+        const { value, done } = await reader.read();
+        if (done || signal.aborted) {
+          detach();
+          if (!done) void reader.cancel().catch(() => undefined);
+          controller.close();
+          return;
+        }
+        controller.enqueue(value);
+      } catch (err) {
+        detach();
+        if (signal.aborted) controller.close();
+        else controller.error(err);
+      }
+    },
+    cancel() {
+      detach();
+      return reader.cancel().catch(() => undefined);
+    },
   });
 }
 
@@ -198,10 +282,20 @@ function permanent(err: unknown): boolean {
   );
 }
 
+function isBuildLogJsonPage(value: unknown): value is BuildLogJsonPage {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Array.isArray((value as { items?: unknown }).items) &&
+    typeof (value as { complete?: unknown }).complete === "boolean"
+  );
+}
+
 function startBuildLogStream(
   tenant: string,
   buildId: string,
   dispatch: (action: Action) => void,
+  pauseSignal: PauseSignal,
 ): () => void {
   const ctrl = new AbortController();
   const { signal } = ctrl;
@@ -221,6 +315,10 @@ function startBuildLogStream(
   };
 
   const flush = () => {
+    if (signal.aborted) {
+      takePending();
+      return;
+    }
     const batch = takePending();
     if (batch.length > 0) dispatch({ type: "append", chunks: batch });
   };
@@ -231,7 +329,9 @@ function startBuildLogStream(
       if (c.seq > after) after = c.seq;
       pending.push(c);
     }
-    if (flushTimer === null) {
+    if (pending.length >= SSE_BURST_LIMIT) {
+      flush();
+    } else if (flushTimer === null) {
       flushTimer = setTimeout(flush, CATCHUP_FLUSH_MS);
     }
   };
@@ -257,42 +357,74 @@ function startBuildLogStream(
     return res;
   };
 
-  dispatch({ type: "reset" });
-
-  /* oxlint-disable no-await-in-loop */
-  const run = async () => {
+  const drainJsonPages = async (
+    attemptSignal: AbortSignal,
+    firstPage?: BuildLogJsonPage,
+  ): Promise<boolean> => {
+    let page = firstPage;
     for (;;) {
-      const page = await api.customImages.getBuildLogs({
-        headers: { "X-OpenGent-Tenant": tenant },
-        path: { build: buildId },
-        query: { after_seq: after, limit: PAGE_LIMIT },
-        signal,
-      });
+      if (!page) {
+        page = await api.customImages.getBuildLogs({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { build: buildId },
+          query: { after_seq: after, limit: PAGE_LIMIT },
+          signal: attemptSignal,
+        });
+      }
+      if (attemptSignal.aborted) return false;
       appendCatchup(page.items);
       if (page.complete) {
         dispatch({
           type: "end",
           chunks: takePending(),
           status: page.status,
-          truncated: page.truncated,
+          truncated: page.truncated === true,
         });
-        return;
+        return true;
       }
       if (page.items.length < PAGE_LIMIT) {
         flush();
-        break;
+        return false;
       }
+      page = undefined;
     }
+  };
 
+  dispatch({ type: "reset" });
+
+  const run = async () => {
     let delay = MIN_RETRY_MS;
+    let hasOpened = false;
+
     while (!signal.aborted) {
-      if (isPausedEnvironment()) {
-        dispatch({ type: "phase", phase: "reconnecting" });
-        await waitUntilActive(signal);
+      if (isStreamPaused(pauseSignal)) {
+        if (hasOpened) {
+          dispatch({ type: "phase", phase: "reconnecting" });
+        }
+        await waitUntilActive(signal, pauseSignal);
         if (signal.aborted) return;
         delay = MIN_RETRY_MS;
+        continue;
       }
+
+      const attemptCtrl = new AbortController();
+      let pausedThisAttempt = false;
+      const forwardAbort = () => attemptCtrl.abort();
+      const onPauseCheck = () => {
+        if (isStreamPaused(pauseSignal)) {
+          pausedThisAttempt = true;
+          attemptCtrl.abort();
+        }
+      };
+      signal.addEventListener("abort", forwardAbort, { once: true });
+      const unsubPause = subscribePauseEnvironment(pauseSignal, onPauseCheck);
+
       try {
+        if (isStreamPaused(pauseSignal)) {
+          pausedThisAttempt = true;
+          attemptCtrl.abort();
+          continue;
+        }
         const { response } = await api.raw.GET("/custom-image-builds/{build}/logs", {
           params: {
             path: { build: buildId },
@@ -302,57 +434,85 @@ function startBuildLogStream(
           headers: { Accept: "text/event-stream" },
           parseAs: "stream",
           fetch: fetchStreamOnce,
-          signal,
+          signal: attemptCtrl.signal,
         });
-        if (!response.ok || !response.body) {
+        if (attemptCtrl.signal.aborted) {
+          void response.body?.cancel().catch(() => undefined);
+        } else if (response.status === 406) {
+          void response.body?.cancel().catch(() => undefined);
+          hasOpened = true;
+          const prevAfter = after;
+          const completed = await drainJsonPages(attemptCtrl.signal);
+          if (completed || signal.aborted) return;
+          if (after > prevAfter) delay = MIN_RETRY_MS;
+        } else if (!response.ok || !response.body) {
           throw await OpenGentApiError.fromResponse(response);
-        }
-        const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
-        if (contentType && !contentType.includes("text/event-stream")) {
-          await response.body.cancel().catch(() => {});
-          throw new Error(`Unexpected build log content-type: ${contentType}`);
-        }
-        const openedAt = Date.now();
-        let receivedChunk = false;
-        dispatch({ type: "phase", phase: "live" });
-        try {
-          for await (const e of parseSSE(response.body)) {
-            if (e.type === "log") {
-              receivedChunk = true;
-              delay = MIN_RETRY_MS;
-              appendBatched({ seq: Number(e.data.seq), text: String(e.data.text ?? "") });
-            } else if (e.type === "end") {
-              dispatch({
-                type: "end",
-                chunks: takePending(),
-                status: typeof e.data.status === "string" ? e.data.status : undefined,
-                truncated: e.data.truncated === true,
-              });
-              return;
+        } else {
+          const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+          if (contentType.includes("application/json")) {
+            const parsed: unknown = await response.json();
+            if (!attemptCtrl.signal.aborted) {
+              if (!isBuildLogJsonPage(parsed)) {
+                throw new Error("Unexpected build log JSON payload");
+              }
+              hasOpened = true;
+              const prevAfter = after;
+              const completed = await drainJsonPages(attemptCtrl.signal, parsed);
+              if (completed || signal.aborted) return;
+              if (after > prevAfter) delay = MIN_RETRY_MS;
             }
-          }
-          flush();
-          if (receivedChunk || Date.now() - openedAt >= STABLE_STREAM_MS) {
-            delay = MIN_RETRY_MS;
-          }
-        } finally {
-          if (signal.aborted) {
-            void response.body.cancel().catch(() => {});
+          } else if (contentType && !contentType.includes("text/event-stream")) {
+            await response.body.cancel().catch(() => undefined);
+            throw new Error(`Unexpected build log content-type: ${contentType}`);
+          } else {
+            hasOpened = true;
+            const openedAt = Date.now();
+            let receivedChunk = false;
+            dispatch({ type: "phase", phase: "live" });
+            const stream = abortableStream(response.body, attemptCtrl.signal);
+            for await (const e of parseSSE(stream)) {
+              if (attemptCtrl.signal.aborted) break;
+              if (e.type === "log") {
+                receivedChunk = true;
+                delay = MIN_RETRY_MS;
+                appendBatched({ seq: Number(e.data.seq), text: String(e.data.text ?? "") });
+              } else if (e.type === "end") {
+                dispatch({
+                  type: "end",
+                  chunks: takePending(),
+                  status: typeof e.data.status === "string" ? e.data.status : undefined,
+                  truncated: e.data.truncated === true,
+                });
+                return;
+              }
+            }
+            flush();
+            if (receivedChunk || Date.now() - openedAt >= STABLE_STREAM_MS) {
+              delay = MIN_RETRY_MS;
+            }
           }
         }
       } catch (err) {
         flush();
         if (signal.aborted) return;
-        if (permanent(err)) throw err;
+        if (!pausedThisAttempt && permanent(err)) throw err;
+      } finally {
+        signal.removeEventListener("abort", forwardAbort);
+        unsubPause();
+        attemptCtrl.abort();
       }
+
       if (signal.aborted) return;
+      if (pausedThisAttempt || isStreamPaused(pauseSignal)) {
+        delay = MIN_RETRY_MS;
+        continue;
+      }
       dispatch({ type: "phase", phase: "reconnecting" });
-      const resumedFromPause = await pauseBeforeReconnect(jitterDelay(delay), signal);
+      const resumedFromPause = await pauseBeforeReconnect(jitterDelay(delay), signal, pauseSignal);
       if (signal.aborted) return;
       delay = resumedFromPause ? MIN_RETRY_MS : Math.min(MAX_RETRY_MS, delay * 2);
     }
   };
-  /* oxlint-enable no-await-in-loop */
 
   run().catch((error: unknown) => {
     if (!signal.aborted) dispatch({ type: "error", error });
@@ -366,10 +526,23 @@ function startBuildLogStream(
   };
 }
 
-export function useBuildLog(tenant: string, buildId: string): BuildLogState {
+export function useBuildLog(
+  tenant: string,
+  buildId: string,
+  options?: UseBuildLogOptions,
+): BuildLogState {
+  const paused = options?.paused ?? false;
   const [state, dispatch] = useReducer(reducer, INITIAL);
+  const [pauseSignal] = useState(() => createPauseSignal(paused));
 
-  useEffect(() => startBuildLogStream(tenant, buildId, dispatch), [tenant, buildId]);
+  useEffect(() => {
+    pauseSignal.setPaused(paused);
+  }, [pauseSignal, paused]);
+
+  useEffect(
+    () => startBuildLogStream(tenant, buildId, dispatch, pauseSignal),
+    [tenant, buildId, pauseSignal],
+  );
 
   return state;
 }
