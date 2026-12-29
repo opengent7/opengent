@@ -872,6 +872,12 @@ func (d *pr9SecretsDB) Exec(_ context.Context, query string, args ...any) (pgcon
 
 func (d *pr9SecretsDB) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
 	switch {
+	case strings.Contains(query, "-- name: ListInstanceSecretBindingViews "):
+		out := make([]sqlc.ListInstanceSecretBindingViewsRow, 0, len(d.secrets))
+		for _, s := range d.secrets {
+			out = append(out, projectSecretBindingViewRow(s))
+		}
+		return newPR9StructRows(out), nil
 	case strings.Contains(query, "-- name: ListInstanceSecretBindings "):
 		return newPR9StructRows(d.secrets), nil
 	case strings.Contains(query, "-- name: GetSecretsForUpdateByIDs "):

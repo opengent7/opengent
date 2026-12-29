@@ -1947,6 +1947,49 @@ func (q *Queries) ListTargetK8sCredentialsByTargets(ctx context.Context, arg Lis
 	return items, nil
 }
 
+const listTargetNodeStatusSummariesByTargets = `-- name: ListTargetNodeStatusSummariesByTargets :many
+SELECT target_id, last_heartbeat_at, cordoned, firewall_status FROM target_nodes
+WHERE tenant_id = $1 AND target_id = ANY($2::text[])
+ORDER BY target_id, created_at, id
+`
+
+type ListTargetNodeStatusSummariesByTargetsParams struct {
+	TenantID  string
+	TargetIds []string
+}
+
+type ListTargetNodeStatusSummariesByTargetsRow struct {
+	TargetID        string
+	LastHeartbeatAt pgtype.Timestamptz
+	Cordoned        bool
+	FirewallStatus  string
+}
+
+func (q *Queries) ListTargetNodeStatusSummariesByTargets(ctx context.Context, arg ListTargetNodeStatusSummariesByTargetsParams) ([]ListTargetNodeStatusSummariesByTargetsRow, error) {
+	rows, err := q.db.Query(ctx, listTargetNodeStatusSummariesByTargets, arg.TenantID, arg.TargetIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListTargetNodeStatusSummariesByTargetsRow{}
+	for rows.Next() {
+		var i ListTargetNodeStatusSummariesByTargetsRow
+		if err := rows.Scan(
+			&i.TargetID,
+			&i.LastHeartbeatAt,
+			&i.Cordoned,
+			&i.FirewallStatus,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTargetNodes = `-- name: ListTargetNodes :many
 SELECT id, tenant_id, target_id, hostname, agent_version, os, arch, kernel, form_factor, kvm, sandbox_runtimes, cgroup_version, capacity, used, running_instances, cordoned, draining, last_heartbeat_at, connected_at, created_at, updated_at, egress_policy_hash, firewall_healthy, firewall_incident_id, firewall_sequence, firewall_status, cluster, node_settings_hash, external, durable_stop_ack, durable_stop_ack_connected_at, migration_protocol_version, linux_machine_id, storage_domain_id FROM target_nodes WHERE tenant_id = $1 AND target_id = $2 ORDER BY created_at, id
 `
@@ -2078,7 +2121,13 @@ func (q *Queries) ListTargetNodesByTargets(ctx context.Context, arg ListTargetNo
 }
 
 const listTargetSandboxConfigsByTargets = `-- name: ListTargetSandboxConfigsByTargets :many
-SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency, credential_enc, key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at, sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration, settings, extra_options, configuration_revision, credential_revision, current_credential_version_id, credential_changed_at FROM target_sandbox_configs
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency,
+       key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at,
+       sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration,
+       settings, extra_options, configuration_revision, credential_revision,
+       current_credential_version_id, credential_changed_at,
+       coalesce(octet_length(credential_enc) > 0 OR key_last4 <> '', false)::boolean AS has_credential
+FROM target_sandbox_configs
 WHERE tenant_id = $1 AND target_id = ANY($2::text[])
 `
 
@@ -2087,15 +2136,46 @@ type ListTargetSandboxConfigsByTargetsParams struct {
 	TargetIds []string
 }
 
-func (q *Queries) ListTargetSandboxConfigsByTargets(ctx context.Context, arg ListTargetSandboxConfigsByTargetsParams) ([]TargetSandboxConfig, error) {
+type ListTargetSandboxConfigsByTargetsRow struct {
+	TargetID                   string
+	TenantID                   string
+	Driver                     string
+	Hosting                    string
+	Endpoint                   string
+	Region                     string
+	DataProcessor              string
+	MaxConcurrency             int32
+	KeyLast4                   string
+	CheckResult                []byte
+	CheckedAt                  pgtype.Timestamptz
+	Healthy                    bool
+	CreatedBy                  pgtype.Text
+	CreatedAt                  pgtype.Timestamptz
+	UpdatedAt                  pgtype.Timestamptz
+	SandboxUrl                 string
+	EgressPolicy               string
+	PlatformEntry              string
+	Options                    []byte
+	EgressMode                 string
+	PlatformEntryMigration     string
+	Settings                   []byte
+	ExtraOptions               []byte
+	ConfigurationRevision      int64
+	CredentialRevision         int64
+	CurrentCredentialVersionID pgtype.Text
+	CredentialChangedAt        pgtype.Timestamptz
+	HasCredential              bool
+}
+
+func (q *Queries) ListTargetSandboxConfigsByTargets(ctx context.Context, arg ListTargetSandboxConfigsByTargetsParams) ([]ListTargetSandboxConfigsByTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listTargetSandboxConfigsByTargets, arg.TenantID, arg.TargetIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []TargetSandboxConfig{}
+	items := []ListTargetSandboxConfigsByTargetsRow{}
 	for rows.Next() {
-		var i TargetSandboxConfig
+		var i ListTargetSandboxConfigsByTargetsRow
 		if err := rows.Scan(
 			&i.TargetID,
 			&i.TenantID,
@@ -2105,7 +2185,6 @@ func (q *Queries) ListTargetSandboxConfigsByTargets(ctx context.Context, arg Lis
 			&i.Region,
 			&i.DataProcessor,
 			&i.MaxConcurrency,
-			&i.CredentialEnc,
 			&i.KeyLast4,
 			&i.CheckResult,
 			&i.CheckedAt,
@@ -2125,6 +2204,7 @@ func (q *Queries) ListTargetSandboxConfigsByTargets(ctx context.Context, arg Lis
 			&i.CredentialRevision,
 			&i.CurrentCredentialVersionID,
 			&i.CredentialChangedAt,
+			&i.HasCredential,
 		); err != nil {
 			return nil, err
 		}

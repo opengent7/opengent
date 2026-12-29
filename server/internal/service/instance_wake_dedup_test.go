@@ -54,10 +54,10 @@ func (d *wakeDedupFakeDB) Query(_ context.Context, query string, args ...any) (p
 		return newPR9StructRows(d.instances), nil
 	case strings.Contains(query, "-- name: ListTargetSandboxConfigsByTargets "):
 		targetIDs := args[1].([]string)
-		out := make([]sqlc.TargetSandboxConfig, 0, len(targetIDs))
+		out := make([]sqlc.ListTargetSandboxConfigsByTargetsRow, 0, len(targetIDs))
 		for _, tid := range targetIDs {
 			if cfg, ok := d.sandboxConfigs[tid]; ok {
-				out = append(out, cfg)
+				out = append(out, sandboxConfigListRow(cfg))
 			}
 		}
 		return newPR9StructRows(out), nil
