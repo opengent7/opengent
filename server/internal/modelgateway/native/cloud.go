@@ -1,7 +1,6 @@
 package native
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/hmac"
@@ -22,7 +21,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 	"golang.org/x/sync/singleflight"
@@ -43,6 +44,7 @@ var (
 	bedrockAnthropicVersionJSON = []byte(`"` + bedrockAnthropicVersion + `"`)
 	vertexAnthropicVersionJSON  = []byte(`"` + vertexAnthropicVersion + `"`)
 	jsonTrueLiteral             = []byte("true")
+	jsonNullLiteral             = []byte("null")
 )
 
 type vertexTokenEntry struct {
@@ -535,105 +537,649 @@ func hmacSHA256(key []byte, data string) []byte {
 	return m.Sum(nil)
 }
 
-func readEventStreamFrame(br *bufio.Reader, errPrefix string) (map[string]string, []byte, error) {
-	var prelude [12]byte
-	if _, err := io.ReadFull(br, prelude[:]); err != nil {
-		return nil, nil, err
+const (
+	eventStreamMinFrameLen     = 16
+	eventStreamMaxFrameLen     = 16 << 20
+	eventStreamReadBufSize     = 4096
+	eventStreamMaxPooledBufCap = 64 << 10
+	eventStreamMaxEmptyReads   = 100
+)
+
+var (
+	eventStreamHdrMessageType   = []byte(":message-type")
+	eventStreamHdrEventType     = []byte(":event-type")
+	eventStreamHdrExceptionType = []byte(":exception-type")
+
+	eventStreamMsgTypeEvent     = []byte("event")
+	eventStreamMsgTypeException = []byte("exception")
+	eventStreamMsgTypeError     = []byte("error")
+
+	eventStreamEventChunk = []byte("chunk")
+
+	eventStreamReadBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, eventStreamReadBufSize)
+			return &b
+		},
 	}
+	eventStreamScratchBufPool = sync.Pool{
+		New: func() any {
+			b := make([]byte, 0, 1024)
+			return &b
+		},
+	}
+)
+
+type eventStreamHeaders struct {
+	messageType   []byte
+	eventType     []byte
+	exceptionType []byte
+}
+
+func getEventStreamBuf() *[]byte {
+	p := eventStreamScratchBufPool.Get().(*[]byte)
+	*p = (*p)[:0]
+	return p
+}
+
+func putEventStreamBuf(p *[]byte) {
+	if p == nil {
+		return
+	}
+	clear((*p)[:cap(*p)])
+	if cap(*p) <= eventStreamMaxPooledBufCap {
+		*p = (*p)[:0]
+		eventStreamScratchBufPool.Put(p)
+	}
+}
+
+func putEventStreamReadBuf(p *[]byte) {
+	if p == nil {
+		return
+	}
+	clear((*p)[:cap(*p)])
+	if cap(*p) == eventStreamReadBufSize {
+		*p = (*p)[:eventStreamReadBufSize]
+		eventStreamReadBufPool.Put(p)
+	}
+}
+
+type eventStreamFrameReader struct {
+	src       io.ReadCloser
+	errPrefix string
+
+	closed    atomic.Bool
+	closeOnce sync.Once
+	closeErr  error
+
+	mu            sync.Mutex
+	prelude       [12]byte
+	rbufPtr       *[]byte
+	rpos          int
+	rend          int
+	srcErr        error
+	frameBufPtr   *[]byte
+	largeFrame    []byte
+	outBufPtr     *[]byte
+	outOff        int
+	decodeBufPtr  *[]byte
+	scratchBufPtr *[]byte
+	eof           bool
+	err           error
+}
+
+func (r *eventStreamFrameReader) closeSrc() {
+	r.closeOnce.Do(func() {
+		if r.src != nil {
+			r.closeErr = r.src.Close()
+		}
+	})
+}
+
+func (r *eventStreamFrameReader) Close() error {
+	first := r.closed.CompareAndSwap(false, true)
+	r.closeSrc()
+	if r.mu.TryLock() {
+		r.releaseLocked()
+		r.mu.Unlock()
+	}
+	if first {
+		return r.closeErr
+	}
+	return nil
+}
+
+func (r *eventStreamFrameReader) releaseLocked() {
+	if r.rbufPtr != nil {
+		putEventStreamReadBuf(r.rbufPtr)
+		r.rbufPtr = nil
+		r.rpos = 0
+		r.rend = 0
+	}
+	if r.frameBufPtr != nil {
+		putEventStreamBuf(r.frameBufPtr)
+		r.frameBufPtr = nil
+	}
+	if r.largeFrame != nil {
+		clear(r.largeFrame)
+		r.largeFrame = nil
+	}
+	if r.outBufPtr != nil {
+		putEventStreamBuf(r.outBufPtr)
+		r.outBufPtr = nil
+		r.outOff = 0
+	}
+	if r.decodeBufPtr != nil {
+		putEventStreamBuf(r.decodeBufPtr)
+		r.decodeBufPtr = nil
+	}
+	if r.scratchBufPtr != nil {
+		putEventStreamBuf(r.scratchBufPtr)
+		r.scratchBufPtr = nil
+	}
+}
+
+func (r *eventStreamFrameReader) trimLargeFrameLocked() {
+	if r.largeFrame != nil {
+		clear(r.largeFrame)
+		r.largeFrame = nil
+	}
+}
+
+func (r *eventStreamFrameReader) resetOutBufLocked() {
+	r.outOff = 0
+	if r.outBufPtr == nil {
+		return
+	}
+	if cap(*r.outBufPtr) > eventStreamMaxPooledBufCap {
+		clear((*r.outBufPtr)[:cap(*r.outBufPtr)])
+		r.outBufPtr = nil
+		return
+	}
+	*r.outBufPtr = (*r.outBufPtr)[:0]
+}
+
+func (r *eventStreamFrameReader) ensureOutBufLocked(extra int) []byte {
+	if r.outBufPtr == nil {
+		r.outBufPtr = getEventStreamBuf()
+		r.outOff = 0
+	}
+	out := *r.outBufPtr
+	if cap(out)-len(out) < extra {
+		need := len(out) + extra
+		newCap := max(cap(out)*2, need)
+		grown := make([]byte, len(out), newCap)
+		copy(grown, out)
+		clear(out[:cap(out)])
+		*r.outBufPtr = grown
+		return grown
+	}
+	return out
+}
+
+func (r *eventStreamFrameReader) appendOutStringLocked(s string) {
+	out := r.ensureOutBufLocked(len(s))
+	out = append(out, s...)
+	*r.outBufPtr = out
+}
+
+func (r *eventStreamFrameReader) drainOutLocked(p []byte) (int, bool) {
+	if r.outBufPtr == nil || r.outOff >= len(*r.outBufPtr) {
+		return 0, false
+	}
+	if len(p) == 0 {
+		return 0, true
+	}
+	out := *r.outBufPtr
+	n := copy(p, out[r.outOff:])
+	r.outOff += n
+	if r.outOff >= len(out) {
+		r.resetOutBufLocked()
+	}
+	return n, true
+}
+
+func (r *eventStreamFrameReader) readFromSrcLocked(dst []byte) (int, error) {
+	if r.srcErr != nil {
+		err := r.srcErr
+		r.srcErr = nil
+		return 0, err
+	}
+	if r.src == nil {
+		return 0, io.EOF
+	}
+	for range eventStreamMaxEmptyReads {
+		if r.closed.Load() {
+			return 0, io.ErrClosedPipe
+		}
+		n, err := r.src.Read(dst)
+		if n > 0 || err != nil {
+			return n, err
+		}
+	}
+	return 0, io.ErrNoProgress
+}
+
+func (r *eventStreamFrameReader) fillReadBufLocked() error {
+	if r.rbufPtr == nil {
+		r.rbufPtr = eventStreamReadBufPool.Get().(*[]byte)
+	}
+	rbuf := *r.rbufPtr
+	n, err := r.readFromSrcLocked(rbuf)
+	r.rpos = 0
+	r.rend = n
+	if n > 0 {
+		r.srcErr = err
+		return nil
+	}
+	return err
+}
+
+func (r *eventStreamFrameReader) nextFrameLocked() (eventStreamHeaders, []byte, error) {
+	if r.closed.Load() {
+		return eventStreamHeaders{}, nil, io.ErrClosedPipe
+	}
+	if r.rend-r.rpos >= 12 {
+		rbuf := *r.rbufPtr
+		start := r.rpos
+		totalLen := binary.BigEndian.Uint32(rbuf[start : start+4])
+		headersLen := binary.BigEndian.Uint32(rbuf[start+4 : start+8])
+		preludeCRC := binary.BigEndian.Uint32(rbuf[start+8 : start+12])
+		if totalLen < eventStreamMinFrameLen || totalLen > eventStreamMaxFrameLen || headersLen > totalLen-eventStreamMinFrameLen {
+			return eventStreamHeaders{}, nil, errors.New("invalid " + r.errPrefix + " frame length")
+		}
+		if crc32.ChecksumIEEE(rbuf[start:start+8]) != preludeCRC {
+			return eventStreamHeaders{}, nil, errors.New(r.errPrefix + " prelude crc mismatch")
+		}
+		if r.rend-start >= int(totalLen) {
+			frameEnd := start + int(totalLen)
+			r.rpos = frameEnd
+			if crc32.ChecksumIEEE(rbuf[start:frameEnd-4]) != binary.BigEndian.Uint32(rbuf[frameEnd-4:frameEnd]) {
+				return eventStreamHeaders{}, nil, errors.New(r.errPrefix + " message crc mismatch")
+			}
+			hdrStart := start + 12
+			hdrEnd := hdrStart + int(headersLen)
+			return scanEventStreamHeaders(rbuf[hdrStart:hdrEnd]), rbuf[hdrEnd : frameEnd-4], nil
+		}
+	}
+
+	prelude := &r.prelude
+	got := 0
+	if r.rpos < r.rend {
+		n := copy(prelude[:], (*r.rbufPtr)[r.rpos:r.rend])
+		got += n
+		r.rpos += n
+	}
+	for got < 12 {
+		if err := r.fillReadBufLocked(); err != nil {
+			if errors.Is(err, io.EOF) {
+				if got == 0 {
+					return eventStreamHeaders{}, nil, io.EOF
+				}
+				return eventStreamHeaders{}, nil, io.ErrUnexpectedEOF
+			}
+			return eventStreamHeaders{}, nil, err
+		}
+		n := copy(prelude[got:], (*r.rbufPtr)[r.rpos:r.rend])
+		got += n
+		r.rpos += n
+	}
+
 	totalLen := binary.BigEndian.Uint32(prelude[0:4])
 	headersLen := binary.BigEndian.Uint32(prelude[4:8])
 	preludeCRC := binary.BigEndian.Uint32(prelude[8:12])
-	if totalLen < 16 || totalLen > 16<<20 || headersLen > totalLen-16 {
-		return nil, nil, errors.New("invalid " + errPrefix + " frame length")
+	if totalLen < eventStreamMinFrameLen || totalLen > eventStreamMaxFrameLen || headersLen > totalLen-eventStreamMinFrameLen {
+		return eventStreamHeaders{}, nil, errors.New("invalid " + r.errPrefix + " frame length")
 	}
 	if crc32.ChecksumIEEE(prelude[0:8]) != preludeCRC {
-		return nil, nil, errors.New(errPrefix + " prelude crc mismatch")
+		return eventStreamHeaders{}, nil, errors.New(r.errPrefix + " prelude crc mismatch")
 	}
+
 	restLen := int(totalLen) - 12
-	frame := make([]byte, restLen)
-	if _, err := io.ReadFull(br, frame); err != nil {
-		return nil, nil, err
+	var frame []byte
+	if r.rend-r.rpos >= restLen {
+		frame = (*r.rbufPtr)[r.rpos : r.rpos+restLen]
+		r.rpos += restLen
+	} else {
+		var fb []byte
+		if restLen > eventStreamMaxPooledBufCap {
+			fb = make([]byte, restLen)
+			r.largeFrame = fb
+		} else {
+			if r.frameBufPtr == nil {
+				r.frameBufPtr = getEventStreamBuf()
+			}
+			fb = *r.frameBufPtr
+			if cap(fb) < restLen {
+				clear(fb[:cap(fb)])
+				fb = make([]byte, restLen)
+				*r.frameBufPtr = fb
+			} else {
+				fb = fb[:restLen]
+				*r.frameBufPtr = fb
+			}
+		}
+		have := 0
+		if r.rpos < r.rend {
+			n := copy(fb, (*r.rbufPtr)[r.rpos:r.rend])
+			have += n
+			r.rpos += n
+		}
+		for have < restLen {
+			rem := restLen - have
+			if rem >= eventStreamReadBufSize {
+				n, err := r.readFromSrcLocked(fb[have:restLen])
+				have += n
+				if err != nil {
+					if have == restLen {
+						r.srcErr = err
+						break
+					}
+					if errors.Is(err, io.EOF) {
+						return eventStreamHeaders{}, nil, io.ErrUnexpectedEOF
+					}
+					return eventStreamHeaders{}, nil, err
+				}
+				continue
+			}
+			if err := r.fillReadBufLocked(); err != nil {
+				if errors.Is(err, io.EOF) {
+					return eventStreamHeaders{}, nil, io.ErrUnexpectedEOF
+				}
+				return eventStreamHeaders{}, nil, err
+			}
+			n := copy(fb[have:restLen], (*r.rbufPtr)[r.rpos:r.rend])
+			have += n
+			r.rpos += n
+		}
+		frame = fb
 	}
-	msgCRCHash := crc32.NewIEEE()
-	_, _ = msgCRCHash.Write(prelude[:])
-	_, _ = msgCRCHash.Write(frame[:restLen-4])
-	if msgCRCHash.Sum32() != binary.BigEndian.Uint32(frame[restLen-4:]) {
-		return nil, nil, errors.New(errPrefix + " message crc mismatch")
+
+	crc := crc32.ChecksumIEEE(prelude[:])
+	crc = crc32.Update(crc, crc32.IEEETable, frame[:restLen-4])
+	if crc != binary.BigEndian.Uint32(frame[restLen-4:]) {
+		return eventStreamHeaders{}, nil, errors.New(r.errPrefix + " message crc mismatch")
 	}
-	return parseEventStreamHeaders(frame[:headersLen]), frame[headersLen : restLen-4], nil
+	return scanEventStreamHeaders(frame[:headersLen]), frame[headersLen : restLen-4], nil
+}
+
+type bedrockEventStreamSSEReader struct {
+	eventStreamFrameReader
 }
 
 func newBedrockEventStreamSSEReader(src io.ReadCloser) io.ReadCloser {
-	pr, pw := io.Pipe()
-	go func() {
-		defer func() { _ = src.Close() }()
-		br := bufio.NewReader(src)
-		for {
-			headers, payloadBytes, err := readEventStreamFrame(br, "bedrock eventstream")
-			if errors.Is(err, io.EOF) {
-				_ = pw.Close()
-				return
+	return &bedrockEventStreamSSEReader{
+		eventStreamFrameReader: eventStreamFrameReader{
+			src:       src,
+			errPrefix: "bedrock eventstream",
+		},
+	}
+}
+
+func (r *bedrockEventStreamSSEReader) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	defer func() {
+		if r.closed.Load() {
+			r.releaseLocked()
+		}
+		r.mu.Unlock()
+	}()
+
+	if r.closed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+
+	for {
+		if n, ok := r.drainOutLocked(p); ok {
+			return n, nil
+		}
+		if r.eof {
+			r.closeSrc()
+			r.releaseLocked()
+			return 0, io.EOF
+		}
+		if r.err != nil {
+			r.closeSrc()
+			r.releaseLocked()
+			return 0, r.err
+		}
+		if len(p) == 0 {
+			return 0, nil
+		}
+
+		hdr, payload, err := r.nextFrameLocked()
+		if errors.Is(err, io.EOF) {
+			r.eof = true
+			r.closeSrc()
+			r.releaseLocked()
+			return 0, io.EOF
+		}
+		if err != nil {
+			r.trimLargeFrameLocked()
+			if r.closed.Load() {
+				r.releaseLocked()
+				return 0, io.ErrClosedPipe
 			}
-			if err != nil {
-				_ = pw.CloseWithError(err)
-				return
+			r.err = err
+			r.closeSrc()
+			r.releaseLocked()
+			return 0, err
+		}
+		if r.closed.Load() {
+			r.trimLargeFrameLocked()
+			r.releaseLocked()
+			return 0, io.ErrClosedPipe
+		}
+		stop := r.handleFrameLocked(hdr, payload)
+		r.trimLargeFrameLocked()
+		if stop {
+			r.eof = true
+			r.closeSrc()
+		}
+	}
+}
+
+func (r *bedrockEventStreamSSEReader) handleFrameLocked(hdr eventStreamHeaders, payload []byte) bool {
+	if bytes.Equal(hdr.messageType, eventStreamMsgTypeException) || bytes.Equal(hdr.messageType, eventStreamMsgTypeError) {
+		r.appendOutStringLocked("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"upstream stream error\"}}\n\n")
+		return true
+	}
+	if !bytes.Equal(hdr.messageType, eventStreamMsgTypeEvent) || !bytes.Equal(hdr.eventType, eventStreamEventChunk) {
+		return false
+	}
+	b64, ok := r.extractChunkBytesLocked(payload)
+	if !ok || len(b64) == 0 {
+		return false
+	}
+	maxDecLen := base64.StdEncoding.DecodedLen(len(b64))
+	var decodeDst []byte
+	if maxDecLen <= eventStreamMaxPooledBufCap {
+		if r.decodeBufPtr == nil {
+			r.decodeBufPtr = getEventStreamBuf()
+		}
+		buf := *r.decodeBufPtr
+		if cap(buf) < maxDecLen {
+			clear(buf[:cap(buf)])
+			buf = make([]byte, maxDecLen)
+		} else {
+			buf = buf[:maxDecLen]
+		}
+		*r.decodeBufPtr = buf
+		decodeDst = buf
+	} else {
+		decodeDst = make([]byte, maxDecLen)
+		defer clear(decodeDst)
+	}
+	nDec, err := base64.StdEncoding.Decode(decodeDst, b64)
+	if err != nil || nDec == 0 {
+		return false
+	}
+	decoded := decodeDst[:nDec]
+	evType := r.extractEventTypeLocked(decoded)
+	trimmed := bytes.TrimSpace(decoded)
+	if len(evType) > 0 {
+		out := r.ensureOutBufLocked(len("event: ") + len(evType) + len("\ndata: ") + len(trimmed) + 2)
+		out = append(out, "event: "...)
+		out = append(out, evType...)
+		out = append(out, "\ndata: "...)
+		out = append(out, trimmed...)
+		out = append(out, '\n', '\n')
+		*r.outBufPtr = out
+	} else {
+		out := r.ensureOutBufLocked(len("data: ") + len(trimmed) + 2)
+		out = append(out, "data: "...)
+		out = append(out, trimmed...)
+		out = append(out, '\n', '\n')
+		*r.outBufPtr = out
+	}
+	return false
+}
+
+func (r *bedrockEventStreamSSEReader) unescapeIntoScratchLocked(raw []byte) ([]byte, bool) {
+	if len(raw) <= eventStreamMaxPooledBufCap {
+		if r.scratchBufPtr == nil {
+			r.scratchBufPtr = getEventStreamBuf()
+		}
+		buf := *r.scratchBufPtr
+		if cap(buf) < len(raw) {
+			clear(buf[:cap(buf)])
+			buf = make([]byte, 0, len(raw))
+		} else {
+			buf = buf[:0]
+		}
+		out, ok := wire.AppendUnescapedJSONString(buf, raw, 0)
+		if !ok {
+			*r.scratchBufPtr = buf[:0]
+			return nil, false
+		}
+		*r.scratchBufPtr = out
+		return out, true
+	}
+	return wire.AppendUnescapedJSONString(make([]byte, 0, len(raw)), raw, 0)
+}
+
+func (r *bedrockEventStreamSSEReader) extractChunkBytesLocked(payload []byte) ([]byte, bool) {
+	var fields [8]wire.TopLevelField
+	n, overflow, valid := wire.ScanTopLevelFields(payload, fields[:])
+	if !valid {
+		return nil, false
+	}
+	if !overflow {
+		var (
+			seenBytes bool
+			rawVal    []byte
+			fallback  bool
+		)
+		for i := range n {
+			f := fields[i]
+			if f.HasEscape || f.HasNonASCII {
+				fallback = true
+				break
 			}
-			msgType := headers[":message-type"]
-			if msgType == "exception" {
-				_, _ = io.WriteString(pw, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"upstream stream error\"}}\n\n")
-				_ = pw.Close()
-				return
-			}
-			if msgType != "event" || headers[":event-type"] != "chunk" {
-				continue
-			}
-			var chunk struct {
-				Bytes string `json:"bytes"`
-			}
-			if json.Unmarshal(payloadBytes, &chunk) != nil || chunk.Bytes == "" {
-				continue
-			}
-			decoded, err := base64.StdEncoding.DecodeString(chunk.Bytes)
-			if err != nil || len(decoded) == 0 {
-				continue
-			}
-			var ev struct {
-				Type string `json:"type"`
-			}
-			_ = json.Unmarshal(decoded, &ev)
-			if ev.Type != "" {
-				_, _ = fmt.Fprintf(pw, "event: %s\ndata: %s\n\n", ev.Type, bytes.TrimSpace(decoded))
-			} else {
-				_, _ = fmt.Fprintf(pw, "data: %s\n\n", bytes.TrimSpace(decoded))
+			if f.KeyEqualFold(payload, "bytes") {
+				if seenBytes {
+					fallback = true
+					break
+				}
+				seenBytes = true
+				rawVal = f.ValRaw(payload)
 			}
 		}
-	}()
-	return &closeBothReadCloser{ReadCloser: pr, extra: src}
-}
-
-type closeBothReadCloser struct {
-	io.ReadCloser
-	extra io.Closer
-}
-
-func (c *closeBothReadCloser) Close() error {
-	err1 := c.ReadCloser.Close()
-	err2 := c.extra.Close()
-	if err1 != nil {
-		return err1
+		if !fallback {
+			if !seenBytes || bytes.Equal(rawVal, jsonNullLiteral) {
+				return nil, false
+			}
+			if len(rawVal) < 2 || rawVal[0] != '"' || rawVal[len(rawVal)-1] != '"' {
+				return nil, false
+			}
+			if len(rawVal) == 2 {
+				return nil, false
+			}
+			inner := rawVal[1 : len(rawVal)-1]
+			if bytes.IndexByte(inner, '\\') < 0 {
+				if utf8.Valid(inner) {
+					return inner, true
+				}
+			} else if unesc, ok := r.unescapeIntoScratchLocked(rawVal); ok {
+				return unesc, len(unesc) > 0
+			}
+		}
 	}
-	return err2
+	var chunk struct {
+		Bytes string `json:"bytes"`
+	}
+	if json.Unmarshal(payload, &chunk) != nil || chunk.Bytes == "" {
+		return nil, false
+	}
+	return []byte(chunk.Bytes), true
 }
 
-func parseEventStreamHeaders(b []byte) map[string]string {
-	out := make(map[string]string)
+func (r *bedrockEventStreamSSEReader) extractEventTypeLocked(decoded []byte) []byte {
+	var fields [8]wire.TopLevelField
+	n, overflow, valid := wire.ScanTopLevelFields(decoded, fields[:])
+	if !valid {
+		return nil
+	}
+	if !overflow {
+		var (
+			seenType bool
+			rawVal   []byte
+			fallback bool
+		)
+		for i := range n {
+			f := fields[i]
+			if f.HasEscape || f.HasNonASCII {
+				fallback = true
+				break
+			}
+			if f.KeyEqualFold(decoded, "type") {
+				if seenType {
+					fallback = true
+					break
+				}
+				seenType = true
+				rawVal = f.ValRaw(decoded)
+			}
+		}
+		if !fallback {
+			if !seenType || bytes.Equal(rawVal, jsonNullLiteral) {
+				return nil
+			}
+			if len(rawVal) < 2 || rawVal[0] != '"' || rawVal[len(rawVal)-1] != '"' {
+				return nil
+			}
+			if len(rawVal) == 2 {
+				return nil
+			}
+			inner := rawVal[1 : len(rawVal)-1]
+			if bytes.IndexByte(inner, '\\') < 0 {
+				if utf8.Valid(inner) {
+					return inner
+				}
+			} else if unesc, ok := r.unescapeIntoScratchLocked(rawVal); ok {
+				return unesc
+			}
+		}
+	}
+	var ev struct {
+		Type string `json:"type"`
+	}
+	_ = json.Unmarshal(decoded, &ev)
+	if ev.Type == "" {
+		return nil
+	}
+	return []byte(ev.Type)
+}
+
+func scanEventStreamHeaders(b []byte) eventStreamHeaders {
+	var out eventStreamHeaders
 	for len(b) > 0 {
 		nameLen := int(b[0])
 		b = b[1:]
 		if len(b) < nameLen+1 {
 			break
 		}
-		name := string(b[:nameLen])
+		name := b[:nameLen]
 		b = b[nameLen:]
 		valType := b[0]
 		b = b[1:]
@@ -669,7 +1215,14 @@ func parseEventStreamHeaders(b []byte) map[string]string {
 				return out
 			}
 			if valType == 7 {
-				out[name] = string(b[:n])
+				switch {
+				case bytes.Equal(name, eventStreamHdrMessageType):
+					out.messageType = b[:n]
+				case bytes.Equal(name, eventStreamHdrEventType):
+					out.eventType = b[:n]
+				case bytes.Equal(name, eventStreamHdrExceptionType):
+					out.exceptionType = b[:n]
+				}
 			}
 			b = b[n:]
 		case 9:
