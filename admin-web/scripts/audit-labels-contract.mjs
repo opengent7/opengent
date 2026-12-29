@@ -379,8 +379,9 @@ export function collectGoAuditLiteralsFromSource(source) {
       tokens[i + 3].type === "punct" &&
       tokens[i + 3].value === "{"
     ) {
+      const openBraceIdx = i + 3;
       let depth = 1;
-      let j = i + 4;
+      let j = openBraceIdx + 1;
       while (j < tokens.length && depth > 0) {
         const tok = tokens[j];
         if (tok.type === "punct" && tok.value === "{") {
@@ -412,7 +413,7 @@ export function collectGoAuditLiteralsFromSource(source) {
         }
         j++;
       }
-      i = j - 1;
+      i = openBraceIdx;
     }
   }
   return { actions, resourceTypes };

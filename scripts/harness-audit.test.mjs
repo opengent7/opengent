@@ -4180,6 +4180,17 @@ test("check-audit-labels.mjs shares direct contract module and passes full OpenA
     '    ResourceType: "nested_type",',
     "  }",
     "  _ = audit.Entry{",
+    "    Params: map[string]any{",
+    '      "nonAudit": struct{ Action, ResourceType string }{Action: "fakeStructAction", ResourceType: "fake_struct_type"},',
+    '      "inner": audit.Entry{',
+    '        Action: "innerNestedEntryAction",',
+    '        ResourceType: "inner_nested_type",',
+    "      },",
+    "    },",
+    '    Action: "outerWithNestedEntryAction",',
+    '    ResourceType: "outer_nested_type",',
+    "  }",
+    "  _ = audit.Entry{",
     "    Action: `rawBacktickAction`,",
     "    ResourceType: `raw_backtick_type`,",
     "  }",
@@ -4192,11 +4203,17 @@ test("check-audit-labels.mjs shares direct contract module and passes full OpenA
   const goCollected = collectGoAuditLiteralsFromSource(goMatrixSrc);
   assert.deepEqual(
     [...goCollected.actions].sort(),
-    ["afterEscapedBrace", "nestedAction", "rawBacktickAction"],
+    [
+      "afterEscapedBrace",
+      "innerNestedEntryAction",
+      "nestedAction",
+      "outerWithNestedEntryAction",
+      "rawBacktickAction",
+    ],
   );
   assert.deepEqual(
     [...goCollected.resourceTypes].sort(),
-    ["nested_type", "raw_backtick_type"],
+    ["inner_nested_type", "nested_type", "outer_nested_type", "raw_backtick_type"],
   );
 
   // 3) End-to-end fixture matrix (missing keys, whitespace-only values, prototype keys, missing OpenAPI/locale files).
@@ -4329,6 +4346,8 @@ test("admin-web-preflight uses direct node_modules/.bin/{tsc,vp} when executable
 
     const callLog = join(work, "calls.log");
     writeFileSync(join(work, "admin-web/scripts/check-i18n.mjs"), "process.exit(0);\n");
+    writeFileSync(join(work, "admin-web/scripts/check-audit-labels.mjs"), "process.exit(0);\n");
+    writeFileSync(join(work, "admin-web/scripts/audit-labels-contract.mjs"), "export {};\n");
     writeFileSync(join(work, "admin-web/src/App.tsx"), "export const App = () => null;\n");
     writeFileSync(join(work, "admin-web/src/conventions.test.ts"), "export {};\n");
     writeFileSync(
@@ -4376,6 +4395,25 @@ test("admin-web-preflight uses direct node_modules/.bin/{tsc,vp} when executable
     assert.equal(fallbackRes.status, "PASS", `pnpm fallback failed: ${fallbackRes.reason}`);
     const fbLines = readFileSyncSafe(callLog).trim().split("\n").filter(Boolean);
     assert.ok(fbLines.some((l) => l === "pnpm -C admin-web typecheck"), `expected pnpm fallback: ${fbLines}`);
+
+    // Deleting admin-web/scripts/check-audit-labels.mjs in a mixed Go + Admin Web PR must FAIL closed in BOTH sync and async runners.
+    rmSync(join(work, "admin-web/scripts/check-audit-labels.mjs"));
+    const mixedPlan = buildPreflightPlan(work, [
+      "server/internal/service/custom_image.go",
+      "admin-web/scripts/check-audit-labels.mjs",
+    ]);
+    const mixedAdminCheck = mixedPlan.find((c) => c.id === "admin-web-preflight");
+    assert.ok(mixedAdminCheck, "mixed Go + deleted admin-web checker PR must schedule admin-web-preflight");
+    const syncMissingRes = mixedAdminCheck.runner(work, {
+      env: { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` },
+    });
+    assert.equal(syncMissingRes.status, "FAIL", `sync mixed PR must FAIL when check-audit-labels.mjs is deleted: ${JSON.stringify(syncMissingRes)}`);
+    assert.match(syncMissingRes.reason, /check-audit-labels\.mjs/);
+    const asyncMissingRes = await mixedAdminCheck.asyncRunner(work, {
+      env: { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` },
+    });
+    assert.equal(asyncMissingRes.status, "FAIL", `async mixed PR must FAIL when check-audit-labels.mjs is deleted: ${JSON.stringify(asyncMissingRes)}`);
+    assert.match(asyncMissingRes.reason, /check-audit-labels\.mjs/);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

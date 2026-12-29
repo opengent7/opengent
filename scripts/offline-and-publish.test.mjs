@@ -3024,6 +3024,92 @@ test("detect-publish-targets.sh lazy Go graph, Unicode header lexer, fail-closed
     assert.deepEqual(domFallbackOtherR.platform_targets, ["server", "relay"]);
     assert.equal(domFallbackOtherR.need_runtime, false);
 
+    // 1c) Variadic & slice selector matrix: `...domain.T` (default), `...d.T` (aliased), `... d.T`, `[]d.T`,
+    //     while verifying chained field selector `x.d.T` does NOT falsely match package alias `d`.
+    const synthVar = join(work, "synth-variadic");
+    for (const rel of [
+      "scripts",
+      "server/cmd/server",
+      "server/cmd/gateway",
+      "server/cmd/relay",
+      "server/cmd/og-init",
+      "server/internal/domain",
+    ]) {
+      mkdirSync(join(synthVar, rel), { recursive: true });
+    }
+    writeFileSync(
+      join(synthVar, "scripts/detect-publish-targets.sh"),
+      readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(synthVar, "server/cmd/server/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func useDefaultVariadic(v ...domain.DefaultVarT) {}",
+        "func main() { useDefaultVariadic() }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthVar, "server/cmd/gateway/main.go"),
+      [
+        "package main",
+        'import d "github.com/opengent7/opengent/server/internal/domain"',
+        "type box struct { d struct { ChainedOnly int } }",
+        "func useAliasedVariadic(v ...d.AliasVarT) {}",
+        "func useSpacedVariadic(v ... d.SpacedVarT) {}",
+        "func useSlice(v []d.SliceT) {}",
+        "func main() { var x box; _ = x.d.ChainedOnly; useAliasedVariadic(); useSpacedVariadic(); useSlice(nil) }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthVar, "server/cmd/relay/main.go"),
+      [
+        "package main",
+        'import d "github.com/opengent7/opengent/server/internal/domain"',
+        "type holder struct { d struct { ChainedOnly int } }",
+        "func main() { var x holder; _ = x.d.ChainedOnly; _ = d.RelayOnlyT{} }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthVar, "server/cmd/og-init/main.go"),
+      [
+        "package main",
+        'import d "github.com/opengent7/opengent/server/internal/domain"',
+        "func useRt(v ...d.RuntimeVarT) {}",
+        "func main() { useRt() }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(join(synthVar, "server/internal/domain/default_var.go"), "package domain\ntype DefaultVarT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/alias_var.go"), "package domain\ntype AliasVarT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/spaced_var.go"), "package domain\ntype SpacedVarT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/slice_t.go"), "package domain\ntype SliceT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/relay_only.go"), "package domain\ntype RelayOnlyT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/runtime_var.go"), "package domain\ntype RuntimeVarT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/chained_only.go"), "package domain\ntype ChainedOnly struct{}\n");
+
+    const [varDefaultR, varAliasR, varSpacedR, varSliceR, varRuntimeR, varChainedR] = await awaitAllSettledOrThrow([
+      runSynth(synthVar, "var-default", ["server/internal/domain/default_var.go"]),
+      runSynth(synthVar, "var-alias", ["server/internal/domain/alias_var.go"]),
+      runSynth(synthVar, "var-spaced", ["server/internal/domain/spaced_var.go"]),
+      runSynth(synthVar, "var-slice", ["server/internal/domain/slice_t.go"]),
+      runSynth(synthVar, "var-runtime", ["server/internal/domain/runtime_var.go"]),
+      runSynth(synthVar, "var-chained", ["server/internal/domain/chained_only.go"]),
+    ]);
+    assert.deepEqual(varDefaultR.platform_targets, ["server"], "variadic ...domain.T must match default import");
+    assert.equal(varDefaultR.need_runtime, false);
+    assert.deepEqual(varAliasR.platform_targets, ["gateway"], "variadic ...d.T must match aliased import");
+    assert.equal(varAliasR.need_runtime, false);
+    assert.deepEqual(varSpacedR.platform_targets, ["gateway"], "variadic ... d.T must match aliased import");
+    assert.equal(varSpacedR.need_runtime, false);
+    assert.deepEqual(varSliceR.platform_targets, ["gateway"], "slice []d.T must match aliased import");
+    assert.equal(varSliceR.need_runtime, false);
+    assert.deepEqual(varRuntimeR.platform_targets, []);
+    assert.equal(varRuntimeR.need_runtime, true, "variadic ...d.T in cmd/og-init must trigger runtime");
+    assert.deepEqual(varChainedR.platform_targets, [], "chained selector x.d.ChainedOnly must NOT match package alias d");
+    assert.equal(varChainedR.need_runtime, false);
+
     // 2) Unparseable Go fail-closed fallback:
     //    (a) Unterminated block comment in cmd/server/main.go conservatively treats cmd/server as importing all pkgs.
     //    (b) Unterminated raw string in changed internal/broken/b.go conservatively triggers ALL cmds (including runtime).

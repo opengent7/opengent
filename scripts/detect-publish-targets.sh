@@ -546,7 +546,10 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
                     fallback_all = True
                     break
                 for alias in effective_aliases:
-                    for sm in re.finditer(rf"(?<![.\w]){re.escape(alias)}\s*\.\s*({ident_pat})", clean):
+                    for sm in re.finditer(
+                        rf"(?:(?<=^)|(?<=[^\w.])|(?<=\.\.\.)){re.escape(alias)}\s*\.\s*({ident_pat})",
+                        clean,
+                    ):
                         sym = sm.group(1)
                         owners = sym_to_files.get(sym)
                         if not owners:
