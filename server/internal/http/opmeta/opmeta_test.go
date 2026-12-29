@@ -478,6 +478,106 @@ paths:
 			t.Fatalf("Limits = %v, want %v", got.Limits, wantLimits)
 		}
 	})
+
+	t.Run("handles YAML merges at paths/item/op levels, alias keys, local refs, and rejects JSON duplicate keys", func(t *testing.T) {
+		yamlSpec := `openapi: 3.0.3
+info: {title: t, version: "1"}
+x-ext-key: &extKey x-max-body-bytes
+x-path-item: &mergedItem
+  post:
+    operationId: postMergedItem
+    x-max-body-bytes: 9007199254740993
+    responses: {"200": {description: ok}}
+x-paths-map: &mergedPaths
+  /from-paths-merge:
+    post:
+      operationId: postFromPathsMerge
+      *extKey: 9223372036854775807
+      responses: {"200": {description: ok}}
+components:
+  x-shared-paths:
+    uploadRef:
+      post:
+        operationId: postRefItem
+        x-max-body-bytes: 9007199254740993
+        responses: {"200": {description: ok}}
+paths:
+  <<: *mergedPaths
+  /from-item-merge:
+    <<: *mergedItem
+  /from-ref:
+    $ref: "#/components/x-shared-paths/uploadRef"
+`
+		got, err := LoadFromYAML([]byte(yamlSpec))
+		if err != nil {
+			t.Fatalf("LoadFromYAML(merges/alias/ref): %v", err)
+		}
+		wantLimits := map[string]int64{
+			"POST /api/v1/from-paths-merge": math.MaxInt64,
+			"POST /api/v1/from-item-merge":  9007199254740993,
+			"POST /api/v1/from-ref":         9007199254740993,
+		}
+		if !reflect.DeepEqual(got.Limits, wantLimits) {
+			t.Fatalf("Limits = %v, want %v", got.Limits, wantLimits)
+		}
+
+		badCases := []struct {
+			name string
+			raw  string
+		}{
+			{
+				name: "merged_item_tiny_fractional",
+				raw: `openapi: 3.0.3
+info: {title: t, version: "1"}
+x-p: &p
+  post:
+    operationId: postBad
+    x-max-body-bytes: 16384.000000000001
+    responses: {"200": {description: ok}}
+paths:
+  /bad:
+    <<: *p
+`,
+			},
+			{
+				name: "alias_key_tiny_fractional",
+				raw: `openapi: 3.0.3
+info: {title: t, version: "1"}
+x-k: &k x-max-body-bytes
+paths:
+  /bad:
+    post:
+      operationId: postBad
+      *k: 16384.000000000001
+      responses: {"200": {description: ok}}
+`,
+			},
+			{
+				name: "json_duplicate_limit_keys_int_and_float",
+				raw:  `{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{"/test":{"post":{"operationId":"test","responses":{"200":{"description":"ok"}},"x-max-body-bytes":123,"x-max-body-bytes":1.5}}}}`,
+			},
+			{
+				name: "json_duplicate_limit_keys_two_ints",
+				raw:  `{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{"/test":{"post":{"operationId":"test","responses":{"200":{"description":"ok"}},"x-max-body-bytes":123,"x-max-body-bytes":456}}}}`,
+			},
+		}
+		for _, tc := range badCases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := LoadFromYAML([]byte(tc.raw)); err == nil {
+					t.Fatalf("LoadFromYAML(%s) succeeded, want error", tc.name)
+				}
+			})
+		}
+
+		validJSON := `{"openapi":"3.0.3","info":{"title":"t","version":"1"},"paths":{"/json-upload":{"post":{"operationId":"jsonUpload","responses":{"200":{"description":"ok"}},"x-max-body-bytes":9007199254740993}}}}`
+		gotJSON, err := LoadFromYAML([]byte(validJSON))
+		if err != nil {
+			t.Fatalf("LoadFromYAML(validJSON): %v", err)
+		}
+		if gotJSON.Limits["POST /api/v1/json-upload"] != 9007199254740993 {
+			t.Fatalf("validJSON limit = %d, want 9007199254740993", gotJSON.Limits["POST /api/v1/json-upload"])
+		}
+	})
 }
 
 func TestExtractFromSpecStructuralEdgeCases(t *testing.T) {

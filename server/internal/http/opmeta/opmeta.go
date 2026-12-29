@@ -70,7 +70,9 @@ func LoadFromYAML(raw []byte) (SpecMetadata, error) {
 	if err != nil {
 		return SpecMetadata{}, err
 	}
-	applyRawMaxBodyBytes(doc, rawLimits)
+	if err := applyRawMaxBodyBytes(doc, rawLimits); err != nil {
+		return SpecMetadata{}, err
+	}
 	return ExtractFromSpec(doc)
 }
 
@@ -88,59 +90,90 @@ func extractRawMaxBodyBytes(raw []byte) (map[pathMethodKey]int64, error) {
 	if root == nil || root.Kind != yaml.MappingNode {
 		return nil, nil
 	}
-	pathsNode := yamlMapLookup(root, "paths")
+	rootEntries, err := yamlEffectiveMap(root)
+	if err != nil {
+		return nil, fmt.Errorf("load OpenAPI spec: %w", err)
+	}
+	pathsNode := derefYAMLNode(rootEntries["paths"])
 	if pathsNode == nil || pathsNode.Kind != yaml.MappingNode {
 		return nil, nil
 	}
+	pathEntries, err := yamlEffectiveMap(pathsNode)
+	if err != nil {
+		return nil, fmt.Errorf("load OpenAPI spec: paths: %w", err)
+	}
 	out := make(map[pathMethodKey]int64)
-	for i := 0; i+1 < len(pathsNode.Content); i += 2 {
-		rawPath := pathsNode.Content[i].Value
-		itemNode := derefYAMLNode(pathsNode.Content[i+1])
+	for _, rawPath := range slices.Sorted(maps.Keys(pathEntries)) {
+		itemNode, err := resolveLocalRefYAMLNode(root, pathEntries[rawPath], 0)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", rawPath, err)
+		}
 		if itemNode == nil || itemNode.Kind != yaml.MappingNode {
 			continue
 		}
 		internalPath := actionpath.ToInternal(rawPath)
-		for j := 0; j+1 < len(itemNode.Content); j += 2 {
-			method := strings.ToUpper(itemNode.Content[j].Value)
+		itemEntries, err := yamlEffectiveMap(itemNode)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", internalPath, err)
+		}
+		for _, rawMethod := range slices.Sorted(maps.Keys(itemEntries)) {
+			method := strings.ToUpper(rawMethod)
 			if !isOpenAPIHTTPMethod(method) {
 				continue
 			}
-			opNode := derefYAMLNode(itemNode.Content[j+1])
+			opNode := derefYAMLNode(itemEntries[rawMethod])
 			if opNode == nil || opNode.Kind != yaml.MappingNode {
 				continue
 			}
-			extNode := yamlMapLookup(opNode, "x-max-body-bytes")
-			if extNode == nil {
+			opEntries, err := yamlEffectiveMap(opNode)
+			if err != nil {
+				return nil, fmt.Errorf("%s %s: %w", method, internalPath, err)
+			}
+			extNode, ok := opEntries["x-max-body-bytes"]
+			if !ok {
 				continue
 			}
 			val, err := parseMaxBodyBytesYAMLNode(extNode)
 			if err != nil {
 				return nil, fmt.Errorf("%s %s: %w", method, internalPath, err)
 			}
-			out[pathMethodKey{path: internalPath, method: method}] = val
+			key := pathMethodKey{path: internalPath, method: method}
+			if _, dup := out[key]; dup {
+				return nil, fmt.Errorf("%s %s: duplicate x-max-body-bytes definition", method, internalPath)
+			}
+			out[key] = val
 		}
 	}
 	return out, nil
 }
 
-func applyRawMaxBodyBytes(doc *openapi3.T, rawLimits map[pathMethodKey]int64) {
-	if doc == nil || doc.Paths == nil || len(rawLimits) == 0 {
-		return
+func applyRawMaxBodyBytes(doc *openapi3.T, rawLimits map[pathMethodKey]int64) error {
+	if doc == nil || doc.Paths == nil {
+		return nil
 	}
-	for key, val := range rawLimits {
-		item := doc.Paths.Value(key.path)
+	pathMap := doc.Paths.Map()
+	for _, path := range slices.Sorted(maps.Keys(pathMap)) {
+		item := pathMap[path]
 		if item == nil {
 			continue
 		}
-		op := item.GetOperation(key.method)
-		if op == nil {
-			continue
+		itemOps := item.Operations()
+		for _, method := range slices.Sorted(maps.Keys(itemOps)) {
+			op := itemOps[method]
+			if op == nil {
+				continue
+			}
+			if _, hasExt := op.Extensions["x-max-body-bytes"]; !hasExt {
+				continue
+			}
+			exact, ok := rawLimits[pathMethodKey{path: path, method: method}]
+			if !ok {
+				return fmt.Errorf("%s %s: unable to extract exact raw integer for x-max-body-bytes", method, path)
+			}
+			op.Extensions["x-max-body-bytes"] = exact
 		}
-		if op.Extensions == nil {
-			op.Extensions = make(map[string]any, 1)
-		}
-		op.Extensions["x-max-body-bytes"] = val
 	}
+	return nil
 }
 
 func derefYAMLNode(n *yaml.Node) *yaml.Node {
@@ -160,22 +193,34 @@ func derefYAMLNode(n *yaml.Node) *yaml.Node {
 	return nil
 }
 
-func yamlMapLookup(m *yaml.Node, key string) *yaml.Node {
+func yamlEffectiveMap(m *yaml.Node) (map[string]*yaml.Node, error) {
+	return yamlEffectiveMapDepth(m, 0)
+}
+
+func yamlEffectiveMapDepth(m *yaml.Node, depth int) (map[string]*yaml.Node, error) {
+	if depth > 32 {
+		return nil, fmt.Errorf("YAML merge nesting exceeds limit")
+	}
 	m = derefYAMLNode(m)
 	if m == nil || m.Kind != yaml.MappingNode {
-		return nil
+		return nil, nil
 	}
+	out := make(map[string]*yaml.Node, len(m.Content)/2)
 	var merged []*yaml.Node
 	for i := 0; i+1 < len(m.Content); i += 2 {
-		k := m.Content[i]
+		k := derefYAMLNode(m.Content[i])
 		v := m.Content[i+1]
+		if k == nil || k.Kind != yaml.ScalarNode {
+			continue
+		}
 		if k.Tag == "!!merge" && k.Value == "<<" {
 			merged = append(merged, v)
 			continue
 		}
-		if k.Value == key {
-			return derefYAMLNode(v)
+		if _, dup := out[k.Value]; dup {
+			return nil, fmt.Errorf("duplicate mapping key %q", k.Value)
 		}
+		out[k.Value] = derefYAMLNode(v)
 	}
 	for _, mv := range merged {
 		mv = derefYAMLNode(mv)
@@ -184,18 +229,69 @@ func yamlMapLookup(m *yaml.Node, key string) *yaml.Node {
 		}
 		switch mv.Kind {
 		case yaml.MappingNode:
-			if found := yamlMapLookup(mv, key); found != nil {
-				return found
+			sub, err := yamlEffectiveMapDepth(mv, depth+1)
+			if err != nil {
+				return nil, err
+			}
+			for k, v := range sub {
+				if _, exists := out[k]; !exists {
+					out[k] = v
+				}
 			}
 		case yaml.SequenceNode:
 			for _, elem := range mv.Content {
-				if found := yamlMapLookup(elem, key); found != nil {
-					return found
+				sub, err := yamlEffectiveMapDepth(elem, depth+1)
+				if err != nil {
+					return nil, err
+				}
+				for k, v := range sub {
+					if _, exists := out[k]; !exists {
+						out[k] = v
+					}
 				}
 			}
 		}
 	}
-	return nil
+	return out, nil
+}
+
+func resolveLocalRefYAMLNode(root, n *yaml.Node, depth int) (*yaml.Node, error) {
+	if depth > 16 {
+		return nil, fmt.Errorf("$ref nesting exceeds limit")
+	}
+	n = derefYAMLNode(n)
+	if n == nil || n.Kind != yaml.MappingNode {
+		return n, nil
+	}
+	entries, err := yamlEffectiveMap(n)
+	if err != nil {
+		return nil, err
+	}
+	refNode, ok := entries["$ref"]
+	if !ok || refNode == nil || refNode.Kind != yaml.ScalarNode || !strings.HasPrefix(refNode.Value, "#/") {
+		return n, nil
+	}
+	target, err := lookupJSONPointerYAMLNode(root, refNode.Value[2:])
+	if err != nil || target == nil {
+		return n, err
+	}
+	return resolveLocalRefYAMLNode(root, target, depth+1)
+}
+
+func lookupJSONPointerYAMLNode(root *yaml.Node, pointer string) (*yaml.Node, error) {
+	cur := derefYAMLNode(root)
+	for _, rawSeg := range strings.Split(pointer, "/") {
+		seg := strings.ReplaceAll(strings.ReplaceAll(rawSeg, "~1", "/"), "~0", "~")
+		if cur == nil || cur.Kind != yaml.MappingNode {
+			return nil, nil
+		}
+		entries, err := yamlEffectiveMap(cur)
+		if err != nil {
+			return nil, err
+		}
+		cur = derefYAMLNode(entries[seg])
+	}
+	return cur, nil
 }
 
 func isOpenAPIHTTPMethod(method string) bool {
