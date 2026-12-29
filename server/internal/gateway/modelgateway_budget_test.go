@@ -2406,24 +2406,27 @@ func TestBudgetGuardDifferentialOracle(t *testing.T) {
 }
 
 type chaosBudgetStore struct {
-	projLimit BudgetLimit
-	projUsage BudgetWindowUsage
-	vkUsage   BudgetWindowUsage
-	calls     atomic.Int64
+	projLimit    BudgetLimit
+	projUsage    BudgetWindowUsage
+	vkUsage      BudgetWindowUsage
+	calls        atomic.Int64
+	disableChaos atomic.Bool
 }
 
 func (s *chaosBudgetStore) GetProjectBudgetAndUsage(ctx context.Context, _, _ string, _, _, _ time.Time) (BudgetLimit, BudgetWindowUsage, error) {
 	n := s.calls.Add(1)
-	if n%29 == 0 {
-		return BudgetLimit{}, BudgetWindowUsage{}, errors.New("injected transient project store error")
-	}
-	if n%11 == 0 {
-		timer := time.NewTimer(50 * time.Microsecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return BudgetLimit{}, BudgetWindowUsage{}, ctx.Err()
-		case <-timer.C:
+	if !s.disableChaos.Load() {
+		if n%29 == 0 {
+			return BudgetLimit{}, BudgetWindowUsage{}, errors.New("injected transient project store error")
+		}
+		if n%11 == 0 {
+			timer := time.NewTimer(50 * time.Microsecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return BudgetLimit{}, BudgetWindowUsage{}, ctx.Err()
+			case <-timer.C:
+			}
 		}
 	}
 	return s.projLimit, s.projUsage, nil
@@ -2431,16 +2434,18 @@ func (s *chaosBudgetStore) GetProjectBudgetAndUsage(ctx context.Context, _, _ st
 
 func (s *chaosBudgetStore) GetVirtualKeyUsageWindow(ctx context.Context, _, _ string, _, _, _ time.Time) (BudgetWindowUsage, error) {
 	n := s.calls.Add(1)
-	if n%31 == 0 {
-		return BudgetWindowUsage{}, errors.New("injected transient vk store error")
-	}
-	if n%13 == 0 {
-		timer := time.NewTimer(50 * time.Microsecond)
-		defer timer.Stop()
-		select {
-		case <-ctx.Done():
-			return BudgetWindowUsage{}, ctx.Err()
-		case <-timer.C:
+	if !s.disableChaos.Load() {
+		if n%31 == 0 {
+			return BudgetWindowUsage{}, errors.New("injected transient vk store error")
+		}
+		if n%13 == 0 {
+			timer := time.NewTimer(50 * time.Microsecond)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return BudgetWindowUsage{}, ctx.Err()
+			case <-timer.C:
+			}
 		}
 	}
 	return s.vkUsage, nil
@@ -2545,16 +2550,22 @@ func TestBudgetGuardConcurrentChaosAndRaceStress(t *testing.T) {
 
 				case 3:
 					cctx, cancel := context.WithCancel(t.Context())
+					var cancelDone chan struct{}
 					if rng.IntN(2) == 0 {
 						cancel()
 					} else {
+						cancelDone = make(chan struct{})
 						go func() {
+							defer close(cancelDone)
 							time.Sleep(15 * time.Microsecond)
 							cancel()
 						}()
 					}
 					d, err := guard.CheckAndAcquire(cctx, mc)
 					cancel()
+					if cancelDone != nil {
+						<-cancelDone
+					}
 					if err == nil && d.Release != nil {
 						d.Release()
 					}
@@ -2605,6 +2616,27 @@ func TestBudgetGuardConcurrentChaosAndRaceStress(t *testing.T) {
 	close(stopObserver)
 	<-observerDone
 
+	st.disableChaos.Store(true)
+	endNow := clk.Now().UTC()
+	for dayCursor := base.UTC(); ; dayCursor = dayCursor.Add(24 * time.Hour) {
+		dayKey, monthKey := utcBudgetWindowKeys(dayCursor)
+		for _, tid := range tenants {
+			for _, pid := range projects {
+				key := budgetScopeKey{tenantID: tid, scopeID: pid}
+				sh := &guard.proj.shards[guard.proj.shardIndex(key)]
+				_, _, _ = sh.flight.Do(budgetFlightKey(key, dayKey, monthKey), func() (any, error) { return nil, nil })
+			}
+			for _, vk := range vks {
+				key := budgetScopeKey{tenantID: tid, scopeID: tid + "_" + vk}
+				sh := &guard.vk.shards[guard.vk.shardIndex(key)]
+				_, _, _ = sh.flight.Do(budgetFlightKey(key, dayKey, monthKey), func() (any, error) { return nil, nil })
+			}
+		}
+		if dayCursor.Year() == endNow.Year() && dayCursor.YearDay() == endNow.YearDay() {
+			break
+		}
+	}
+
 	if inf := guard.inflightTotalCount(); inf != 0 {
 		t.Fatalf("chaos stress leaked %d inflight reservations", inf)
 	}
@@ -2622,11 +2654,6 @@ func TestBudgetGuardConcurrentChaosAndRaceStress(t *testing.T) {
 	}
 
 	clk.Set(clk.Now().Add(24 * time.Hour))
-	guard.store = &fakeBudgetStore{
-		projLimit: st.projLimit,
-		projUsage: st.projUsage,
-		vkUsage:   st.vkUsage,
-	}
 	drainDormantCommittedShards(t, guard)
 
 	finalMicros := clk.Now().UTC().UnixMicro()
