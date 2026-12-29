@@ -77,6 +77,8 @@ type fakeProjectionDB struct {
 	builds    []sqlc.CustomImageBuild
 	providers []sqlc.ModelGatewayProvider
 	secrets   map[string]string
+	channels  []sqlc.AlertChannel
+	exporters []sqlc.TenantOtlpExporter
 }
 
 func (d *fakeProjectionDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -110,6 +112,24 @@ func (d *fakeProjectionDB) Query(_ context.Context, sql string, args ...any) (pg
 			}
 		}
 		return &t3StructRows[sqlc.ListModelGatewaySecretLast4ByIDsRow]{rows: rows}, nil
+	case strings.Contains(sql, "-- name: ListAlertChannels "):
+		tenantID := args[0].(string)
+		rows := make([]sqlc.ListAlertChannelsRow, 0, len(d.channels))
+		for _, ch := range d.channels {
+			if ch.TenantID == tenantID {
+				rows = append(rows, projectAlertChannelRow(ch))
+			}
+		}
+		return &t3StructRows[sqlc.ListAlertChannelsRow]{rows: rows}, nil
+	case strings.Contains(sql, "-- name: ListTenantOTLPExporters "):
+		tenantID := args[0].(string)
+		rows := make([]sqlc.ListTenantOTLPExportersRow, 0, len(d.exporters))
+		for _, ex := range d.exporters {
+			if ex.TenantID == tenantID {
+				rows = append(rows, projectOTLPExporterRow(ex))
+			}
+		}
+		return &t3StructRows[sqlc.ListTenantOTLPExportersRow]{rows: rows}, nil
 	}
 	return fakeEmptyRows{}, nil
 }
@@ -148,6 +168,22 @@ func (d *fakeProjectionDB) QueryRow(_ context.Context, sql string, args ...any) 
 			*dest[0].(*string) = l4
 			return nil
 		}}
+	case strings.Contains(sql, "-- name: GetAlertChannel "):
+		tenantID, id := args[0].(string), args[1].(string)
+		for _, ch := range d.channels {
+			if ch.TenantID == tenantID && ch.ID == id {
+				return fakeStructRow[sqlc.AlertChannel]{item: ch}
+			}
+		}
+		return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+	case strings.Contains(sql, "-- name: GetTenantOTLPExporter "):
+		tenantID, id := args[0].(string), args[1].(string)
+		for _, ex := range d.exporters {
+			if ex.TenantID == tenantID && ex.ID == id {
+				return fakeStructRow[sqlc.TenantOtlpExporter]{item: ex}
+			}
+		}
+		return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 	}
 	return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
 }
@@ -655,6 +691,365 @@ func BenchmarkListModelGatewayProvidersScan(b *testing.B) {
 					&row.CreatedAt, &row.UpdatedAt,
 				)
 				out = append(out, newGatewayProvider(gatewayProviderFromListRow(row), "9876", "4321"))
+			}
+			if len(out) != pageSize {
+				b.Fatalf("got %d rows", len(out))
+			}
+		}
+	})
+}
+
+func projectAlertChannelRow(ch sqlc.AlertChannel) sqlc.ListAlertChannelsRow {
+	return sqlc.ListAlertChannelsRow{
+		ID:          ch.ID,
+		TenantID:    ch.TenantID,
+		Name:        ch.Name,
+		ChannelType: ch.ChannelType,
+		Enabled:     ch.Enabled,
+		Events:      ch.Events,
+		ConfigMeta:  ch.ConfigMeta,
+		CreatedBy:   ch.CreatedBy,
+		CreatedAt:   ch.CreatedAt,
+		UpdatedAt:   ch.UpdatedAt,
+	}
+}
+
+func projectOTLPExporterRow(ex sqlc.TenantOtlpExporter) sqlc.ListTenantOTLPExportersRow {
+	return sqlc.ListTenantOTLPExportersRow{
+		ID:            ex.ID,
+		TenantID:      ex.TenantID,
+		Name:          ex.Name,
+		Endpoint:      ex.Endpoint,
+		Protocol:      ex.Protocol,
+		Enabled:       ex.Enabled,
+		HeadersMeta:   ex.HeadersMeta,
+		ExportTraces:  ex.ExportTraces,
+		ExportMetrics: ex.ExportMetrics,
+		IncludeBodies: ex.IncludeBodies,
+		CreatedBy:     ex.CreatedBy,
+		CreatedAt:     ex.CreatedAt,
+		UpdatedAt:     ex.UpdatedAt,
+	}
+}
+
+func sampleRealisticK8sCredential(base time.Time, targetID string, credEncSize, checkResultSize int) sqlc.TargetK8sCredential {
+	return sqlc.TargetK8sCredential{
+		TargetID:      targetID,
+		TenantID:      "ten_1",
+		Kind:          "kubeconfig",
+		ApiServer:     "https://k8s.prod.internal:6443",
+		TokenLast4:    "abcd",
+		Insecure:      false,
+		CredentialEnc: bytes.Repeat([]byte("k"), credEncSize),
+		CheckResult:   syntheticJSONPayload("diagnostics", checkResultSize),
+		CheckedAt:     pgtype.Timestamptz{Time: base.Add(-time.Minute), Valid: true},
+		CreatedBy:     pgtype.Text{String: "usr_admin", Valid: true},
+		CreatedAt:     pgtype.Timestamptz{Time: base, Valid: true},
+		UpdatedAt:     pgtype.Timestamptz{Time: base.Add(time.Minute), Valid: true},
+		Healthy:       true,
+	}
+}
+
+func sampleRealisticAlertChannel(base time.Time, id string, configEncSize int) sqlc.AlertChannel {
+	metaRaw, _ := json.Marshal(domain.AlertChannelMeta{
+		URLHost:     "hooks.alerts.example.com",
+		HasSecret:   true,
+		HeaderNames: []string{"X-Webhook-Token", "X-Org-ID"},
+		Recipients:  []string{"ops@example.com", "sec@example.com"},
+	})
+	return sqlc.AlertChannel{
+		ID:          id,
+		TenantID:    "ten_1",
+		Name:        "Production Pager Webhook",
+		ChannelType: "webhook",
+		Enabled:     true,
+		Events:      []string{"instance.oom", "target.offline", "budget.exceeded"},
+		ConfigEnc:   bytes.Repeat([]byte("c"), configEncSize),
+		ConfigMeta:  metaRaw,
+		CreatedBy:   "usr_admin",
+		CreatedAt:   pgtype.Timestamptz{Time: base, Valid: true},
+		UpdatedAt:   pgtype.Timestamptz{Time: base.Add(time.Minute), Valid: true},
+	}
+}
+
+func sampleRealisticOTLPExporter(base time.Time, id string, headersEncSize int) sqlc.TenantOtlpExporter {
+	metaRaw, _ := json.Marshal([]string{"Authorization", "X-Tenant-Key"})
+	return sqlc.TenantOtlpExporter{
+		ID:            id,
+		TenantID:      "ten_1",
+		Name:          "Primary OTLP Collector",
+		Endpoint:      "https://otlp.observability.example.com/v1/traces",
+		Protocol:      "http/protobuf",
+		Enabled:       true,
+		HeadersEnc:    bytes.Repeat([]byte("h"), headersEncSize),
+		HeadersMeta:   metaRaw,
+		ExportTraces:  true,
+		ExportMetrics: true,
+		IncludeBodies: false,
+		CreatedBy:     "usr_admin",
+		CreatedAt:     pgtype.Timestamptz{Time: base, Valid: true},
+		UpdatedAt:     pgtype.Timestamptz{Time: base.Add(time.Minute), Valid: true},
+	}
+}
+
+func TestAlertChannelsListParityWithGetChannel(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+
+	fullCh := sampleRealisticAlertChannel(now, "alc_full", 4*1024)
+	minimalCh := sqlc.AlertChannel{
+		ID:          "alc_minimal",
+		TenantID:    "ten_1",
+		Name:        "Minimal Email",
+		ChannelType: "email",
+		Enabled:     false,
+		ConfigEnc:   bytes.Repeat([]byte("x"), 4*1024),
+		ConfigMeta:  []byte(`{}`),
+		CreatedBy:   "usr_admin",
+		CreatedAt:   pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true},
+		UpdatedAt:   pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true},
+	}
+
+	db := &fakeProjectionDB{
+		channels: []sqlc.AlertChannel{fullCh, minimalCh},
+	}
+	svc := NewAlertService(&fakeDBStore{db: db}, audit.NewRecorder(clocktest.New(now)), nil, nil, nil, nil)
+	ctx := t3HumanCtx("usr_admin", false, "ten_1", "tenant_admin")
+
+	listViews, err := svc.ListChannels(ctx)
+	if err != nil {
+		t.Fatalf("ListChannels error: %v", err)
+	}
+	if len(listViews) != 2 {
+		t.Fatalf("ListChannels got %d items, want 2", len(listViews))
+	}
+	for i, ch := range db.channels {
+		gotGet, err := svc.GetChannel(ctx, ch.ID)
+		if err != nil {
+			t.Fatalf("GetChannel(%s) error: %v", ch.ID, err)
+		}
+		if !reflect.DeepEqual(listViews[i], gotGet) {
+			t.Errorf("ListChannels item[%d] (%s) diverged from GetChannel:\nlist=%+v\nget =%+v", i, ch.ID, listViews[i], gotGet)
+		}
+	}
+	if listViews[0].URLHost != "hooks.alerts.example.com" || !listViews[0].HasSecret || len(listViews[0].HeaderNames) != 2 || len(listViews[0].Recipients) != 2 {
+		t.Errorf("expected config_meta fields preserved on ListChannels, got %+v", listViews[0])
+	}
+}
+
+func TestOTLPExportersListParityWithGet(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+
+	fullEx := sampleRealisticOTLPExporter(now, "otx_full", 4*1024)
+	minimalEx := sqlc.TenantOtlpExporter{
+		ID:          "otx_minimal",
+		TenantID:    "ten_1",
+		Name:        "Minimal OTLP",
+		Endpoint:    "https://collector.example.com",
+		Protocol:    "http/protobuf",
+		Enabled:     false,
+		HeadersEnc:  bytes.Repeat([]byte("y"), 4*1024),
+		HeadersMeta: []byte(`[]`),
+		CreatedBy:   "usr_admin",
+		CreatedAt:   pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true},
+		UpdatedAt:   pgtype.Timestamptz{Time: now.Add(-time.Hour), Valid: true},
+	}
+
+	db := &fakeProjectionDB{
+		exporters: []sqlc.TenantOtlpExporter{fullEx, minimalEx},
+	}
+	svc := NewOTLPExporterService(&fakeDBStore{db: db}, audit.NewRecorder(clocktest.New(now)), nil, nil)
+	ctx := t3HumanCtx("usr_admin", false, "ten_1", "tenant_admin")
+
+	listViews, err := svc.List(ctx)
+	if err != nil {
+		t.Fatalf("List error: %v", err)
+	}
+	if len(listViews) != 2 {
+		t.Fatalf("List got %d items, want 2", len(listViews))
+	}
+	for i, ex := range db.exporters {
+		gotGet, err := svc.Get(ctx, ex.ID)
+		if err != nil {
+			t.Fatalf("Get(%s) error: %v", ex.ID, err)
+		}
+		if !reflect.DeepEqual(listViews[i], gotGet) {
+			t.Errorf("List item[%d] (%s) diverged from Get:\nlist=%+v\nget =%+v", i, ex.ID, listViews[i], gotGet)
+		}
+	}
+	if !slices.Equal(listViews[0].HeaderNames, []string{"Authorization", "X-Tenant-Key"}) {
+		t.Errorf("expected headers_meta preserved on List, got %v", listViews[0].HeaderNames)
+	}
+}
+
+func BenchmarkListTargetK8sCredentialsByTargetsScan(b *testing.B) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	const batchSize = 50
+	wideRows := make([]sqlc.TargetK8sCredential, batchSize)
+	narrowRows := make([]sqlc.ListTargetK8sCredentialsByTargetsRow, batchSize)
+	for i := range batchSize {
+		wideRows[i] = sampleRealisticK8sCredential(now.Add(time.Duration(i)*time.Second), "tgt_bench", 16*1024, 2*1024)
+		narrowRows[i] = sqlc.ListTargetK8sCredentialsByTargetsRow{
+			TargetID: wideRows[i].TargetID,
+			Healthy:  wideRows[i].Healthy,
+		}
+	}
+	wideCols := reflect.TypeOf(sqlc.TargetK8sCredential{}).NumField()
+	narrowCols := reflect.TypeOf(sqlc.ListTargetK8sCredentialsByTargetsRow{}).NumField()
+	wideBytes := structPayloadBytes(wideRows[0])
+	narrowBytes := structPayloadBytes(narrowRows[0])
+
+	b.Run("WideSelectStar_13cols_16KB_cred_2KB_check", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ReportMetric(float64(wideCols), "cols/row")
+		b.ReportMetric(float64(wideBytes), "wire_bytes/row")
+		for range b.N {
+			rows := &wireCloningRows[sqlc.TargetK8sCredential]{rows: wideRows}
+			out := make([]sqlc.TargetK8sCredential, 0, batchSize)
+			for rows.Next() {
+				var row sqlc.TargetK8sCredential
+				_ = rows.Scan(
+					&row.TargetID, &row.TenantID, &row.Kind, &row.ApiServer, &row.TokenLast4,
+					&row.Insecure, &row.CredentialEnc, &row.CheckResult, &row.CheckedAt,
+					&row.CreatedBy, &row.CreatedAt, &row.UpdatedAt, &row.Healthy,
+				)
+				out = append(out, row)
+			}
+			if len(out) != batchSize {
+				b.Fatalf("got %d rows", len(out))
+			}
+		}
+	})
+
+	b.Run("NarrowProjection_2cols", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ReportMetric(float64(narrowCols), "cols/row")
+		b.ReportMetric(float64(narrowBytes), "wire_bytes/row")
+		for range b.N {
+			rows := &wireCloningRows[sqlc.ListTargetK8sCredentialsByTargetsRow]{rows: narrowRows}
+			out := make([]sqlc.ListTargetK8sCredentialsByTargetsRow, 0, batchSize)
+			for rows.Next() {
+				var row sqlc.ListTargetK8sCredentialsByTargetsRow
+				_ = rows.Scan(&row.TargetID, &row.Healthy)
+				out = append(out, row)
+			}
+			if len(out) != batchSize {
+				b.Fatalf("got %d rows", len(out))
+			}
+		}
+	})
+}
+
+func BenchmarkListAlertChannelsScan(b *testing.B) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	const pageSize = 50
+	wideRows := make([]sqlc.AlertChannel, pageSize)
+	narrowRows := make([]sqlc.ListAlertChannelsRow, pageSize)
+	for i := range pageSize {
+		wideRows[i] = sampleRealisticAlertChannel(now.Add(time.Duration(i)*time.Second), "alc_bench", 4*1024)
+		narrowRows[i] = projectAlertChannelRow(wideRows[i])
+	}
+	wideCols := reflect.TypeOf(sqlc.AlertChannel{}).NumField()
+	narrowCols := reflect.TypeOf(sqlc.ListAlertChannelsRow{}).NumField()
+	wideBytes := structPayloadBytes(wideRows[0])
+	narrowBytes := structPayloadBytes(narrowRows[0])
+
+	b.Run("WideSelectStar_11cols_4KB_config_enc", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ReportMetric(float64(wideCols), "cols/row")
+		b.ReportMetric(float64(wideBytes), "wire_bytes/row")
+		for range b.N {
+			rows := &wireCloningRows[sqlc.AlertChannel]{rows: wideRows}
+			out := make([]AlertChannelView, 0, pageSize)
+			for rows.Next() {
+				var row sqlc.AlertChannel
+				_ = rows.Scan(
+					&row.ID, &row.TenantID, &row.Name, &row.ChannelType, &row.Enabled,
+					&row.Events, &row.ConfigEnc, &row.ConfigMeta, &row.CreatedBy,
+					&row.CreatedAt, &row.UpdatedAt,
+				)
+				out = append(out, alertChannelView(row))
+			}
+			if len(out) != pageSize {
+				b.Fatalf("got %d rows", len(out))
+			}
+		}
+	})
+
+	b.Run("NarrowProjection_10cols", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ReportMetric(float64(narrowCols), "cols/row")
+		b.ReportMetric(float64(narrowBytes), "wire_bytes/row")
+		for range b.N {
+			rows := &wireCloningRows[sqlc.ListAlertChannelsRow]{rows: narrowRows}
+			out := make([]AlertChannelView, 0, pageSize)
+			for rows.Next() {
+				var row sqlc.ListAlertChannelsRow
+				_ = rows.Scan(
+					&row.ID, &row.TenantID, &row.Name, &row.ChannelType, &row.Enabled,
+					&row.Events, &row.ConfigMeta, &row.CreatedBy, &row.CreatedAt, &row.UpdatedAt,
+				)
+				out = append(out, alertChannelListView(row))
+			}
+			if len(out) != pageSize {
+				b.Fatalf("got %d rows", len(out))
+			}
+		}
+	})
+}
+
+func BenchmarkListTenantOTLPExportersScan(b *testing.B) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	const pageSize = 50
+	wideRows := make([]sqlc.TenantOtlpExporter, pageSize)
+	narrowRows := make([]sqlc.ListTenantOTLPExportersRow, pageSize)
+	for i := range pageSize {
+		wideRows[i] = sampleRealisticOTLPExporter(now.Add(time.Duration(i)*time.Second), "otx_bench", 4*1024)
+		narrowRows[i] = projectOTLPExporterRow(wideRows[i])
+	}
+	wideCols := reflect.TypeOf(sqlc.TenantOtlpExporter{}).NumField()
+	narrowCols := reflect.TypeOf(sqlc.ListTenantOTLPExportersRow{}).NumField()
+	wideBytes := structPayloadBytes(wideRows[0])
+	narrowBytes := structPayloadBytes(narrowRows[0])
+
+	b.Run("WideSelectStar_14cols_4KB_headers_enc", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ReportMetric(float64(wideCols), "cols/row")
+		b.ReportMetric(float64(wideBytes), "wire_bytes/row")
+		for range b.N {
+			rows := &wireCloningRows[sqlc.TenantOtlpExporter]{rows: wideRows}
+			out := make([]TenantOTLPExporterView, 0, pageSize)
+			for rows.Next() {
+				var row sqlc.TenantOtlpExporter
+				_ = rows.Scan(
+					&row.ID, &row.TenantID, &row.Name, &row.Endpoint, &row.Protocol,
+					&row.Enabled, &row.HeadersEnc, &row.HeadersMeta, &row.ExportTraces,
+					&row.ExportMetrics, &row.IncludeBodies, &row.CreatedBy, &row.CreatedAt, &row.UpdatedAt,
+				)
+				out = append(out, otlpExporterView(row))
+			}
+			if len(out) != pageSize {
+				b.Fatalf("got %d rows", len(out))
+			}
+		}
+	})
+
+	b.Run("NarrowProjection_13cols", func(b *testing.B) {
+		b.ReportAllocs()
+		b.ReportMetric(float64(narrowCols), "cols/row")
+		b.ReportMetric(float64(narrowBytes), "wire_bytes/row")
+		for range b.N {
+			rows := &wireCloningRows[sqlc.ListTenantOTLPExportersRow]{rows: narrowRows}
+			out := make([]TenantOTLPExporterView, 0, pageSize)
+			for rows.Next() {
+				var row sqlc.ListTenantOTLPExportersRow
+				_ = rows.Scan(
+					&row.ID, &row.TenantID, &row.Name, &row.Endpoint, &row.Protocol,
+					&row.Enabled, &row.HeadersMeta, &row.ExportTraces, &row.ExportMetrics,
+					&row.IncludeBodies, &row.CreatedBy, &row.CreatedAt, &row.UpdatedAt,
+				)
+				out = append(out, otlpExporterListView(row))
 			}
 			if len(out) != pageSize {
 				b.Fatalf("got %d rows", len(out))

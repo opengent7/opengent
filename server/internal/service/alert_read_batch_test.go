@@ -191,6 +191,61 @@ func (r *alertChannelRows) Scan(dest ...any) error {
 	return scanAlertChannel(r.rows[r.idx-1], dest)
 }
 
+func scanAlertChannelListRow(row sqlc.ListAlertChannelsRow, dest []any) error {
+	if len(dest) != 10 {
+		return fmt.Errorf("alert channel list row: got %d scan dests, want 10", len(dest))
+	}
+	*dest[0].(*string) = row.ID
+	*dest[1].(*string) = row.TenantID
+	*dest[2].(*string) = row.Name
+	*dest[3].(*string) = row.ChannelType
+	*dest[4].(*bool) = row.Enabled
+	if row.Events != nil {
+		*dest[5].(*[]string) = slices.Clone(row.Events)
+	} else {
+		*dest[5].(*[]string) = nil
+	}
+	if row.ConfigMeta != nil {
+		*dest[6].(*[]byte) = append([]byte(nil), row.ConfigMeta...)
+	} else {
+		*dest[6].(*[]byte) = nil
+	}
+	*dest[7].(*string) = row.CreatedBy
+	*dest[8].(*pgtype.Timestamptz) = row.CreatedAt
+	*dest[9].(*pgtype.Timestamptz) = row.UpdatedAt
+	return nil
+}
+
+type alertChannelListRows struct {
+	rows    []sqlc.ListAlertChannelsRow
+	idx     int
+	rowsErr error
+	scanErr error
+}
+
+func (*alertChannelListRows) Close()                                       {}
+func (r *alertChannelListRows) Err() error                                 { return r.rowsErr }
+func (*alertChannelListRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (*alertChannelListRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (*alertChannelListRows) RawValues() [][]byte                          { return nil }
+func (*alertChannelListRows) Conn() *pgx.Conn                              { return nil }
+func (*alertChannelListRows) TypeMap() *pgtype.Map                         { return nil }
+func (*alertChannelListRows) Values() ([]any, error)                       { return nil, nil }
+func (r *alertChannelListRows) Next() bool {
+	if r.idx >= len(r.rows) {
+		return false
+	}
+	r.idx++
+	return true
+}
+
+func (r *alertChannelListRows) Scan(dest ...any) error {
+	if r.scanErr != nil {
+		return r.scanErr
+	}
+	return scanAlertChannelListRow(r.rows[r.idx-1], dest)
+}
+
 type alertDeliveryRows struct {
 	rows    []sqlc.AlertDelivery
 	idx     int
@@ -278,13 +333,24 @@ func (db *alertReadFakeDB) Query(ctx context.Context, query string, args ...any)
 		if db.listChannelsErr != nil {
 			return nil, db.listChannelsErr
 		}
-		filtered := make([]sqlc.AlertChannel, 0, len(db.channels))
+		filtered := make([]sqlc.ListAlertChannelsRow, 0, len(db.channels))
 		for _, ch := range db.channels {
 			if ch.TenantID == tenantID {
-				filtered = append(filtered, ch)
+				filtered = append(filtered, sqlc.ListAlertChannelsRow{
+					ID:          ch.ID,
+					TenantID:    ch.TenantID,
+					Name:        ch.Name,
+					ChannelType: ch.ChannelType,
+					Enabled:     ch.Enabled,
+					Events:      ch.Events,
+					ConfigMeta:  ch.ConfigMeta,
+					CreatedBy:   ch.CreatedBy,
+					CreatedAt:   ch.CreatedAt,
+					UpdatedAt:   ch.UpdatedAt,
+				})
 			}
 		}
-		return &alertChannelRows{
+		return &alertChannelListRows{
 			rows:    filtered,
 			rowsErr: db.rowsErr,
 			scanErr: db.scanErr,

@@ -7,7 +7,8 @@ INSERT INTO alert_channels (
 RETURNING *;
 
 -- name: ListAlertChannels :many
-SELECT * FROM alert_channels
+SELECT id, tenant_id, name, channel_type, enabled, events, config_meta, created_by, created_at, updated_at
+FROM alert_channels
 WHERE tenant_id = $1
 ORDER BY created_at DESC, id DESC;
 
@@ -78,7 +79,8 @@ INSERT INTO tenant_otlp_exporters (
 RETURNING *;
 
 -- name: ListTenantOTLPExporters :many
-SELECT * FROM tenant_otlp_exporters
+SELECT id, tenant_id, name, endpoint, protocol, enabled, headers_meta, export_traces, export_metrics, include_bodies, created_by, created_at, updated_at
+FROM tenant_otlp_exporters
 WHERE tenant_id = $1
 ORDER BY created_at DESC, id DESC;
 

@@ -313,7 +313,7 @@ func (q *Queries) InsertEvalTrialPayload(ctx context.Context, arg InsertEvalTria
 const listEvalRecordedFixturesBySuite = `-- name: ListEvalRecordedFixturesBySuite :many
 SELECT id, tenant_id, suite_id, source_trial_id, source_kind, name,
        secret_scan_status, secret_scan_findings, approved_by, approved_at,
-       fixture_digest, encrypted_fixture, created_by, created_at, updated_at
+       fixture_digest, created_by, created_at, updated_at
 FROM eval_recorded_fixtures
 WHERE tenant_id = $1 AND suite_id = $2
 ORDER BY created_at DESC, id DESC
@@ -324,15 +324,32 @@ type ListEvalRecordedFixturesBySuiteParams struct {
 	SuiteID  string
 }
 
-func (q *Queries) ListEvalRecordedFixturesBySuite(ctx context.Context, arg ListEvalRecordedFixturesBySuiteParams) ([]EvalRecordedFixture, error) {
+type ListEvalRecordedFixturesBySuiteRow struct {
+	ID                 string
+	TenantID           string
+	SuiteID            string
+	SourceTrialID      string
+	SourceKind         string
+	Name               string
+	SecretScanStatus   string
+	SecretScanFindings []byte
+	ApprovedBy         string
+	ApprovedAt         pgtype.Timestamptz
+	FixtureDigest      string
+	CreatedBy          string
+	CreatedAt          pgtype.Timestamptz
+	UpdatedAt          pgtype.Timestamptz
+}
+
+func (q *Queries) ListEvalRecordedFixturesBySuite(ctx context.Context, arg ListEvalRecordedFixturesBySuiteParams) ([]ListEvalRecordedFixturesBySuiteRow, error) {
 	rows, err := q.db.Query(ctx, listEvalRecordedFixturesBySuite, arg.TenantID, arg.SuiteID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []EvalRecordedFixture{}
+	items := []ListEvalRecordedFixturesBySuiteRow{}
 	for rows.Next() {
-		var i EvalRecordedFixture
+		var i ListEvalRecordedFixturesBySuiteRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -345,7 +362,6 @@ func (q *Queries) ListEvalRecordedFixturesBySuite(ctx context.Context, arg ListE
 			&i.ApprovedBy,
 			&i.ApprovedAt,
 			&i.FixtureDigest,
-			&i.EncryptedFixture,
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,

@@ -145,6 +145,21 @@ type AlertDeliveryView struct {
 }
 
 func alertChannelView(r sqlc.AlertChannel) AlertChannelView {
+	return alertChannelListView(sqlc.ListAlertChannelsRow{
+		ID:          r.ID,
+		TenantID:    r.TenantID,
+		Name:        r.Name,
+		ChannelType: r.ChannelType,
+		Enabled:     r.Enabled,
+		Events:      r.Events,
+		ConfigMeta:  r.ConfigMeta,
+		CreatedBy:   r.CreatedBy,
+		CreatedAt:   r.CreatedAt,
+		UpdatedAt:   r.UpdatedAt,
+	})
+}
+
+func alertChannelListView(r sqlc.ListAlertChannelsRow) AlertChannelView {
 	var meta domain.AlertChannelMeta
 	_ = json.Unmarshal(r.ConfigMeta, &meta)
 	events := r.Events
@@ -192,7 +207,7 @@ func (s *AlertService) ListChannels(ctx context.Context) ([]AlertChannelView, er
 		return nil, err
 	}
 	tenantID := sc.TenantID
-	var rows []sqlc.AlertChannel
+	var rows []sqlc.ListAlertChannelsRow
 	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true}, func(q *sqlc.Queries) error {
 		got, err := q.ListAlertChannels(ctx, tenantID)
 		if err != nil {
@@ -206,7 +221,7 @@ func (s *AlertService) ListChannels(ctx context.Context) ([]AlertChannelView, er
 	}
 	out := make([]AlertChannelView, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, alertChannelView(r))
+		out = append(out, alertChannelListView(r))
 	}
 	return out, nil
 }

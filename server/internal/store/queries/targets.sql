@@ -536,7 +536,7 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids
 ORDER BY target_id, created_at, id;
 
 -- name: ListTargetK8sCredentialsByTargets :many
-SELECT * FROM target_k8s_credentials
+SELECT target_id, healthy FROM target_k8s_credentials
 WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);
 
 -- name: ListTargetAssignmentsByTargets :many

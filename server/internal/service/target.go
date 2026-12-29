@@ -437,7 +437,7 @@ func (s *TargetService) ListStatusTargets(ctx context.Context) ([]*TargetView, e
 		targetID string
 	}
 	nodesByTarget := make(map[targetKey][]sqlc.TargetNode, len(targets))
-	k8sByTarget := make(map[targetKey]sqlc.TargetK8sCredential)
+	k8sByTarget := make(map[targetKey]sqlc.ListTargetK8sCredentialsByTargetsRow)
 	sandboxReadinessByTarget := make(map[targetKey]sqlc.ListTargetSandboxReadinessByTargetsRow)
 
 	steps := make([]func(*sqlc.Queries) error, 0, len(groupOrder)*3)
@@ -571,7 +571,7 @@ func (s *TargetService) viewsBatchRun(ctx context.Context, targets []sqlc.Execut
 		targetID string
 	}
 	nodesByTarget := make(map[targetKey][]sqlc.TargetNode, len(targets))
-	k8sByTarget := make(map[targetKey]sqlc.TargetK8sCredential)
+	k8sByTarget := make(map[targetKey]sqlc.ListTargetK8sCredentialsByTargetsRow)
 	assignByTarget := make(map[targetKey][]string)
 	sandboxCfgByTarget := make(map[targetKey]sqlc.TargetSandboxConfig)
 	templatesByTarget := make(map[targetKey][]sqlc.SandboxTemplate)
