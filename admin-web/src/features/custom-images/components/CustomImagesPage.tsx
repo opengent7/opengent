@@ -72,7 +72,7 @@ import {
   type TemplateViewMode,
 } from "~/features/custom-images/search";
 import { useCanApproveImages, useCanCreateImage } from "~/features/custom-images/useImageAccess";
-import { STANDARD_IMAGE_VALUE } from "~/features/instances/components/CreateInstanceDialog";
+import { STANDARD_IMAGE_VALUE } from "~/features/instances/constants";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
