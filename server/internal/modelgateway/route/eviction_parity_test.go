@@ -682,9 +682,9 @@ func TestRestHeapFullCapZombieCompactionAndConcurrency(t *testing.T) {
 		c1 := Candidate{ProviderID: "p", AccountID: "c1", BackendModel: "m"}
 		c2 := Candidate{ProviderID: "p", AccountID: "c2", BackendModel: "m"}
 
+		st.RestUntil(c1, modelgateway.ErrorRateLimited, base.Add(5*time.Minute), "quota_window")
 		st.RestUntil(cZ, modelgateway.ErrorRateLimited, base.Add(10*time.Second), "quota_window")
 		st.ResetCooldowns("g1", []ResetTarget{{ProviderID: "p", AccountID: "zombie", BackendModel: "m"}}, false)
-		st.RestUntil(c1, modelgateway.ErrorRateLimited, base.Add(5*time.Minute), "quota_window")
 		st.RestUntil(c2, modelgateway.ErrorRateLimited, base.Add(10*time.Minute), "quota_window")
 		r := st.Failed(cZ, modelgateway.ErrorUpstreamHTTP, 0)
 		if r.Failures != 1 {
@@ -951,11 +951,10 @@ func TestSinkListFullCapResetReinsertAndConcurrency(t *testing.T) {
 		st := newState(Options{Clock: fixedClock(base)}.withDefaults())
 		st.sunk.maxEntries = 2
 		st.sunk.sink("prv/a", base)
+		st.sunk.sink("prv/b", base.Add(time.Second))
 		st.ResetCooldowns("g1", []ResetTarget{{ProviderID: "prv", AccountID: "a"}}, false)
-		st.sunk.sink("prv/a", base.Add(time.Second))
-		st.sunk.sink("prv/b", base.Add(2*time.Second))
-		st.sunk.sink("prv/a", base.Add(3*time.Second))
-		st.sunk.sink("prv/c", base.Add(4*time.Second))
+		st.sunk.sink("prv/a", base.Add(2*time.Second))
+		st.sunk.sink("prv/c", base.Add(3*time.Second))
 
 		assertSinkListInvariants(t, &st.sunk)
 		st.sunk.mu.RLock()
