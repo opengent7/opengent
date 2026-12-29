@@ -2232,14 +2232,16 @@ func TestImageBuildRepairDuplicateTagsCursorWraparoundBudgetAndErrors(t *testing
 				tagCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 				defer cancel()
 				tagDL, _ := tagCtx.Deadline()
+				start := time.Now()
 
 				svc.repairDuplicateTags(t.Context(), tagCtx, 4*time.Second)
 
 				if len(base.ctxDeadlines) != 1 || base.ctxDeadlines[0].IsZero() {
 					t.Fatalf("expected 1 non-zero deadline on queryWinners ctx, got %+v", base.ctxDeadlines)
 				}
-				if !base.ctxDeadlines[0].Before(tagDL.Add(-5 * time.Second)) {
-					t.Fatalf("dupCtx deadline %v should reflect budget/2 isolation relative to tagCtx deadline %v", base.ctxDeadlines[0], tagDL)
+				gotOffset := base.ctxDeadlines[0].Sub(start)
+				if gotOffset <= 0 || gotOffset > 2500*time.Millisecond || !base.ctxDeadlines[0].Before(tagDL.Add(-5*time.Second)) {
+					t.Fatalf("dupCtx deadline %v (offset %v from start) should reflect 2s half-budget isolation relative to tagCtx deadline %v", base.ctxDeadlines[0], gotOffset, tagDL)
 				}
 			})
 		}

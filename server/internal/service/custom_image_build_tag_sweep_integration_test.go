@@ -92,13 +92,13 @@ func TestImageBuildTagReconcileWireRTTCap(t *testing.T) {
 	if beforeDupRTTs < 2.9 || beforeUntaggedRTTs < 2.9 {
 		t.Fatalf("unexpected baseline WithScope RTTs: dup=%.2f untagged=%.2f, want ~3.0", beforeDupRTTs, beforeUntaggedRTTs)
 	}
-	if afterDupRTTs > 1.1 {
-		t.Fatalf("expected queryWinners <= 1.1 RTTs, got %.2f", afterDupRTTs)
+	if afterDupRTTs <= 0 || afterDupRTTs > 1.1 {
+		t.Fatalf("expected queryWinners in (0, 1.1] RTTs, got %.2f", afterDupRTTs)
 	}
-	if afterUntaggedRTTs > 1.1 {
-		t.Fatalf("expected queryUntaggedBatch <= 1.1 RTTs, got %.2f", afterUntaggedRTTs)
+	if afterUntaggedRTTs <= 0 || afterUntaggedRTTs > 1.1 {
+		t.Fatalf("expected queryUntaggedBatch in (0, 1.1] RTTs, got %.2f", afterUntaggedRTTs)
 	}
-	if afterTickRTTs > 2.2 {
-		t.Fatalf("expected idle reconcileImageTags <= 2.2 RTTs, got %.2f", afterTickRTTs)
+	if afterTickRTTs <= 0 || afterTickRTTs > 2.2 {
+		t.Fatalf("expected idle reconcileImageTags in (0, 2.2] RTTs, got %.2f", afterTickRTTs)
 	}
 }
