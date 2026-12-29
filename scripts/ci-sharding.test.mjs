@@ -1462,7 +1462,7 @@ test("ci.yml dorny/paths-filter uses some-with-excludes and e2e-fixtures so e2e 
   const matchesE2E = (filePath) => matchesPrimaryE2E(filePath) || matchesFixtureE2E(filePath);
 
   const mustNotTrigger = [
-    "docs/design/research-corevelos.md",
+    "docs/design/research-sandbox-providers.md",
     "docs/runtime/ops-deploy-compose.md",
     "README.md",
     "server/workflows_test.go",

@@ -1,7 +1,7 @@
 # 文档索引与维护约定
 
 > 状态：有效
-> 最后核对：2026-12-28（基线提交 eff5bf57a；新增 Corevelos 源码级调研与双轨融合方案索引）
+> 最后核对：2026-12-29（基线提交 77807143f；移除经复核无借鉴必要的 Corevelos 调研文档索引）
 > 关联代码：全仓库
 
 ## 一、核心原则：少写文档，写了就要可信
@@ -112,7 +112,6 @@ flowchart LR
 | [plan-multi-cloud-providers.md](design/plan-multi-cloud-providers.md) | 进行中 | 多云与沙箱供应商扩展方案（已定稿，Phase 1A 实施中）：30 个直连驱动 + 1 个聚合驱动（ComputeSDK）三层架构、三档运行时引导、三张资源账本 + 一张迁移状态表 + 一张节点迁移租约表与跨云零丢数停写迁移 |
 | [research-t3code-poc.md](design/research-t3code-poc.md) | 有效 | M0 技术验证历史快照：T3 Code 改造可行性、gVisor、出站代理、双模式；部分自研门控后续由原生 `ManagedPolicy` 替代（D-131） |
 | [research-sandbox-providers.md](design/research-sandbox-providers.md) | 有效 | 沙箱平台接入评估历史快照：统一 Provider 接口与实例主动隧道（D-046）；驱动拆分结论后续由 D-128 更新为 6 独立驱动 |
-| [research-corevelos.md](design/research-corevelos.md) | 草稿（待评审） | Corevelos（Control Plane + `Corevelos-runtime`）源码级调研与双轨融合方案：方案 A（自托管 `cubesandbox` 增强与 `Corevelos Cloud` 驱动准入）与方案 B（`ephemeral` 处女暖池、并发护栏、多驱动 Benchmark、`SEP-2640` Skills 及受控 Direct SSH） |
 | [decisions.md](design/decisions.md) | 有效 | 技术决策日志活跃主卷（D-001 起按编号倒序，顶部附按域速查与待确认汇总；已废弃及 D-140 前常规 T3 同步原文见 [archive/decisions-archive.md](archive/decisions-archive.md)） |
 
 ### runtime/
