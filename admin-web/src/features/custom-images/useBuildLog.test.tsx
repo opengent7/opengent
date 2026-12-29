@@ -409,6 +409,259 @@ describe("useBuildLog", () => {
     expect(jsonGet).not.toHaveBeenCalled();
   });
 
+  it("retries HTTP 401 via api.session.send and resumes cleanly when session refresh succeeds", async () => {
+    let unauthorizedCancelled = false;
+    const unauthorizedBody = new ReadableStream<Uint8Array>({
+      start(c) {
+        c.enqueue(
+          new TextEncoder().encode(
+            JSON.stringify({ error: { code: "UNAUTHENTICATED", message: "expired" } }),
+          ),
+        );
+      },
+      cancel() {
+        unauthorizedCancelled = true;
+      },
+    });
+    const refreshedStream = createSseStream();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(unauthorizedBody, {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    const sessionSendSpy = vi
+      .spyOn(api.session, "send")
+      .mockResolvedValueOnce(refreshedStream.response);
+
+    const { result, unmount } = renderHook(() => useBuildLog("acme", "cib_401_ok"));
+
+    await waitFor(() => expect(result.current.phase).toBe("live"));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(sessionSendSpy).toHaveBeenCalledTimes(1);
+    expect(unauthorizedCancelled).toBe(true);
+    const retriedReq = sessionSendSpy.mock.calls[0]?.[0];
+    expect(retriedReq).toBeInstanceOf(Request);
+    expect(retriedReq?.url).toContain("/custom-image-builds/cib_401_ok/logs");
+    expect(retriedReq?.url).toContain("follow=true");
+    expect(retriedReq?.url).toContain("after_seq=-1");
+
+    act(() => {
+      refreshedStream.log({ seq: 0, text: "refreshed\n" });
+      refreshedStream.end("succeeded");
+    });
+
+    await waitFor(() => expect(result.current.phase).toBe("ended"));
+    expect(result.current.lines).toEqual(["refreshed\n"]);
+    expect(result.current.error).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(sessionSendSpy).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("terminates without retrying when HTTP 401 persists after api.session.send", async () => {
+    vi.useFakeTimers();
+    const make401 = () =>
+      new Response(JSON.stringify({ error: { code: "UNAUTHENTICATED", message: "expired" } }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      });
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(make401());
+    const sessionSendSpy = vi.spyOn(api.session, "send").mockResolvedValue(make401());
+
+    const { result, unmount } = renderHook(() => useBuildLog("acme", "cib_401_fail"));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(result.current.phase).toBe("error");
+    expect(result.current.error).toBeInstanceOf(OpenGentApiError);
+    expect((result.current.error as OpenGentApiError).status).toBe(401);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(sessionSendSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(result.current.phase).toBe("error");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(sessionSendSpy).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+
+  it("backs off exponentially on HTTP 429 and recovers cleanly once accepted", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const make429 = () =>
+      new Response(JSON.stringify({ error: { code: "RATE_LIMITED", message: "slow down" } }), {
+        status: 429,
+        headers: { "Content-Type": "application/json" },
+      });
+    const recoveredStream = createSseStream();
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(make429())
+      .mockResolvedValueOnce(make429())
+      .mockResolvedValueOnce(make429())
+      .mockResolvedValueOnce(recoveredStream.response);
+    const sessionSendSpy = vi.spyOn(api.session, "send");
+
+    const { result, unmount } = renderHook(() => useBuildLog("acme", "cib_429"));
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(result.current.phase).toBe("reconnecting");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(400);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(result.current.phase).toBe("reconnecting");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(result.current.phase).toBe("reconnecting");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_900);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    expect(result.current.phase).toBe("live");
+    expect(sessionSendSpy).not.toHaveBeenCalled();
+
+    act(() => {
+      recoveredStream.log({ seq: 0, text: "recovered-429\n" });
+      recoveredStream.end("succeeded");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(20);
+    });
+    expect(result.current.phase).toBe("ended");
+    expect(result.current.lines).toEqual(["recovered-429\n"]);
+    expect(result.current.error).toBeUndefined();
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+    unmount();
+  });
+
+  it.each([
+    [500, "INTERNAL"],
+    [503, "UNAVAILABLE"],
+  ])(
+    "reconnects from lastSeq with backoff on HTTP %i (%s) and recovers cleanly",
+    async (status, code) => {
+      vi.useFakeTimers();
+      vi.spyOn(Math, "random").mockReturnValue(0.5);
+      const makeServerErr = () =>
+        new Response(JSON.stringify({ error: { code, message: "temporary failure" } }), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      const initialStream = createSseStream();
+      const recoveredStream = createSseStream();
+      const requestedUrls: string[] = [];
+      const responses = [
+        initialStream.response,
+        makeServerErr(),
+        makeServerErr(),
+        recoveredStream.response,
+      ];
+      let attempt = 0;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const url = input instanceof Request ? input.url : String(input);
+        requestedUrls.push(url);
+        return responses[attempt++]!;
+      });
+
+      const { result, unmount } = renderHook(() => useBuildLog("acme", `cib_${status}`));
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(result.current.phase).toBe("live");
+
+      act(() => {
+        initialStream.log({ seq: 0, text: "before-outage\n" });
+        initialStream.close();
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(result.current.lines).toEqual(["before-outage\n"]);
+      expect(result.current.phase).toBe("reconnecting");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(400);
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(requestedUrls[1]).toContain("after_seq=0");
+      expect(result.current.phase).toBe("reconnecting");
+      expect(result.current.error).toBeUndefined();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(900);
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+      expect(requestedUrls[2]).toContain("after_seq=0");
+      expect(result.current.phase).toBe("reconnecting");
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1_900);
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(3);
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(100);
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+      expect(requestedUrls[3]).toContain("after_seq=0");
+      expect(result.current.phase).toBe("live");
+
+      act(() => {
+        recoveredStream.log({ seq: 0, text: "before-outage\n" });
+        recoveredStream.log({ seq: 1, text: "after-outage\n" });
+        recoveredStream.end("succeeded");
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(20);
+      });
+      expect(result.current.phase).toBe("ended");
+      expect(result.current.lines).toEqual(["before-outage\n", "after-outage\n"]);
+      expect(result.current.error).toBeUndefined();
+      expect(fetchSpy).toHaveBeenCalledTimes(4);
+      unmount();
+    },
+  );
+
   it("aborts the active stream, cancels readers, and removes environment listeners on unmount", async () => {
     const stream = createSseStream();
     let capturedSignal: AbortSignal | undefined;
