@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -25,17 +26,23 @@ import (
 )
 
 const (
-	defaultQueueSize         = 2048
-	defaultBatchSize         = 64
-	defaultFlushInterval     = 5 * time.Second
-	otlpHTTPTimeout          = 10 * time.Second
-	otlpMaxRespBytes         = 16 << 10
-	tenantCacheTTL           = 10 * time.Second
-	otlpMaxTargetWorkers     = 8
-	otlpBackoffThreshold     = 3
-	otlpBackoffDuration      = 30 * time.Second
-	otlpBackoffMaxEntries    = 1024
-	otlpCacheEpochMaxEntries = 4096
+	defaultQueueSize          = 2048
+	defaultBatchSize          = 64
+	defaultFlushInterval      = 5 * time.Second
+	otlpHTTPTimeout           = 10 * time.Second
+	otlpMaxRespBytes          = 16 << 10
+	tenantCacheTTL            = 10 * time.Second
+	otlpMaxTargetWorkers      = 128
+	otlpMaxTrackedTargets     = 512
+	otlpTargetMaxQueuedEvents = 256
+	otlpPlatformMaxEvents     = 4096
+	otlpTenantRouterMaxEvents = 4096
+	otlpFallbackLoadWorkers   = 8
+	otlpBackoffThreshold      = 3
+	otlpBackoffDuration       = 30 * time.Second
+	otlpBackoffMaxEntries     = 1024
+	otlpCacheMaxEntries       = 4096
+	otlpCacheEpochMaxEntries  = 4096
 )
 
 type LLMSpanEvent struct {
@@ -107,6 +114,158 @@ type targetBackoffEntry struct {
 	skipUntil time.Time
 }
 
+type targetBatch struct {
+	target Target
+	events []LLMSpanEvent
+}
+
+type targetQueue struct {
+	key          string
+	tenantID     string
+	client       *http.Client
+	tenant       bool
+	batches      []targetBatch
+	head         int
+	queuedEvents int
+	running      bool
+	inPending    bool
+}
+
+func (q *targetQueue) enqueue(tgt Target, events []LLMSpanEvent, maxEvents int) int {
+	if len(events) == 0 {
+		return 0
+	}
+	avail := maxEvents - q.queuedEvents
+	if avail <= 0 {
+		return len(events)
+	}
+	dropped := 0
+	if len(events) > avail {
+		dropped = len(events) - avail
+		events = events[:avail:avail]
+	} else {
+		events = events[:len(events):len(events)]
+	}
+	q.batches = append(q.batches, targetBatch{target: tgt, events: events})
+	q.queuedEvents += len(events)
+	return dropped
+}
+
+func (q *targetQueue) popBatch(maxBatch int) (Target, []LLMSpanEvent, bool) {
+	if maxBatch < 1 {
+		maxBatch = defaultBatchSize
+	}
+	for q.head < len(q.batches) && len(q.batches[q.head].events) == 0 {
+		q.batches[q.head] = targetBatch{}
+		q.head++
+	}
+	if q.head >= len(q.batches) {
+		q.batches = q.batches[:0]
+		q.head = 0
+		return Target{}, nil, false
+	}
+
+	first := &q.batches[q.head]
+	if len(first.events) > maxBatch {
+		out := first.events[:maxBatch:maxBatch]
+		first.events = first.events[maxBatch:]
+		q.queuedEvents -= maxBatch
+		return first.target, out, true
+	}
+
+	tgt := first.target
+	firstEvents := first.events
+	q.batches[q.head] = targetBatch{}
+	q.head++
+
+	if len(firstEvents) == maxBatch || q.head >= len(q.batches) || !targetsEqual(tgt, q.batches[q.head].target) {
+		q.queuedEvents -= len(firstEvents)
+		q.compact()
+		return tgt, firstEvents, true
+	}
+
+	total := len(firstEvents)
+	for i := q.head; i < len(q.batches) && total < maxBatch; i++ {
+		if !targetsEqual(tgt, q.batches[i].target) {
+			break
+		}
+		need := maxBatch - total
+		if len(q.batches[i].events) <= need {
+			total += len(q.batches[i].events)
+		} else {
+			total = maxBatch
+		}
+	}
+
+	merged := make([]LLMSpanEvent, 0, total)
+	merged = append(merged, firstEvents...)
+	for q.head < len(q.batches) && len(merged) < maxBatch {
+		next := &q.batches[q.head]
+		if !targetsEqual(tgt, next.target) {
+			break
+		}
+		need := maxBatch - len(merged)
+		if len(next.events) <= need {
+			merged = append(merged, next.events...)
+			q.batches[q.head] = targetBatch{}
+			q.head++
+		} else {
+			merged = append(merged, next.events[:need]...)
+			next.events = next.events[need:]
+			break
+		}
+	}
+	q.queuedEvents -= len(merged)
+	q.compact()
+	return tgt, merged, true
+}
+
+func (q *targetQueue) clear() int {
+	dropped := q.queuedEvents
+	clear(q.batches)
+	q.batches = q.batches[:0]
+	q.head = 0
+	q.queuedEvents = 0
+	return dropped
+}
+
+func (q *targetQueue) compact() {
+	if q.head >= len(q.batches) {
+		q.batches = q.batches[:0]
+		q.head = 0
+		return
+	}
+	if q.head >= 32 && q.head*2 >= len(q.batches) {
+		n := copy(q.batches, q.batches[q.head:])
+		clear(q.batches[n:])
+		q.batches = q.batches[:n]
+		q.head = 0
+	}
+}
+
+func targetsEqual(a, b Target) bool {
+	if a.ID != b.ID ||
+		a.Endpoint != b.Endpoint ||
+		a.ServiceName != b.ServiceName ||
+		a.ExportTraces != b.ExportTraces ||
+		a.ExportMetrics != b.ExportMetrics ||
+		a.IncludeBodies != b.IncludeBodies {
+		return false
+	}
+	return maps.Equal(a.Headers, b.Headers)
+}
+
+func cloneTarget(t *Target) *Target {
+	if t == nil {
+		return nil
+	}
+	cp := *t
+	if t.Headers != nil {
+		cp.Headers = maps.Clone(t.Headers)
+	}
+	return &cp
+}
+
 type Exporter struct {
 	platformTarget *Target
 	tenantLoader   TenantTargetLoader
@@ -116,11 +275,34 @@ type Exporter struct {
 	tenantClient   *http.Client
 	logger         *slog.Logger
 
-	closeMu sync.RWMutex
-	closed  bool
-	ch      chan LLMSpanEvent
-	done    chan struct{}
-	dropped atomic.Int64
+	closeMu             sync.RWMutex
+	closed              bool
+	ch                  chan LLMSpanEvent
+	done                chan struct{}
+	runCancel           context.CancelFunc
+	dropped             atomic.Int64
+	platformDropped     atomic.Int64
+	tenantRouterDropped atomic.Int64
+	tenantTargetDropped atomic.Int64
+
+	workerWG sync.WaitGroup
+
+	platformMu sync.Mutex
+	platformQ  targetQueue
+
+	routerMu           sync.Mutex
+	routerBatches      [][]LLMSpanEvent
+	routerHead         int
+	routerQueuedEvents int
+	routerClosed       bool
+	routerWake         chan struct{}
+	routerDone         chan struct{}
+
+	targetsMu           sync.Mutex
+	targets             map[string]*targetQueue
+	pendingTargets      []*targetQueue
+	pendingHead         int
+	activeTenantWorkers int
 
 	cacheMu        sync.RWMutex
 	cache          map[string]cachedTenantTargets
@@ -169,8 +351,9 @@ func NewExporter(opts ExporterOptions) *Exporter {
 	if tc == nil {
 		tc = sharedTenantHTTPClient()
 	}
+	runCtx, runCancel := context.WithCancel(context.Background())
 	e := &Exporter{
-		platformTarget: opts.PlatformTarget,
+		platformTarget: cloneTarget(opts.PlatformTarget),
 		tenantLoader:   opts.TenantLoader,
 		batchSize:      bs,
 		flushInterval:  fi,
@@ -179,11 +362,18 @@ func NewExporter(opts ExporterOptions) *Exporter {
 		logger:         opts.Logger,
 		ch:             make(chan LLMSpanEvent, defaultQueueSize),
 		done:           make(chan struct{}),
+		runCancel:      runCancel,
+		targets:        map[string]*targetQueue{},
 		cache:          map[string]cachedTenantTargets{},
 		cacheEpoch:     map[string]uint64{},
 		backoff:        map[string]targetBackoffEntry{},
 	}
-	go e.loop()
+	if e.tenantLoader != nil {
+		e.routerWake = make(chan struct{}, 1)
+		e.routerDone = make(chan struct{})
+		go e.tenantRouterLoop(runCtx)
+	}
+	go e.loop(runCtx)
 	return e
 }
 
@@ -260,17 +450,83 @@ func (e *Exporter) Close(ctx context.Context) error {
 	select {
 	case <-e.done:
 		return nil
+	default:
+	}
+	select {
+	case <-e.done:
+		return nil
 	case <-ctx.Done():
+		if e.runCancel != nil {
+			e.runCancel()
+		}
 		return ctx.Err()
 	}
 }
 
-func (e *Exporter) loop() {
-	defer close(e.done)
+func (e *Exporter) effectiveBatchSize() int {
+	if e.batchSize < 1 {
+		return defaultBatchSize
+	}
+	return e.batchSize
+}
+
+func (e *Exporter) targetMaxEvents() int {
+	return max(otlpTargetMaxQueuedEvents, e.effectiveBatchSize()*2)
+}
+
+func (e *Exporter) platformMaxEvents() int {
+	return max(otlpPlatformMaxEvents, e.effectiveBatchSize()*4)
+}
+
+func (e *Exporter) routerMaxEvents() int {
+	return max(otlpTenantRouterMaxEvents, e.effectiveBatchSize()*4)
+}
+
+func (e *Exporter) recordPlatformDrop(count int) {
+	if count <= 0 {
+		return
+	}
+	next := e.platformDropped.Add(int64(count))
+	prev := next - int64(count)
+	if e.logger != nil && (prev == 0 || prev/500 < next/500) {
+		e.logger.Warn("otlp platform queue saturated; dropping metadata events", "dropped_total", next)
+	}
+}
+
+func (e *Exporter) recordTenantRouterDrop(count int) {
+	if count <= 0 {
+		return
+	}
+	next := e.tenantRouterDropped.Add(int64(count))
+	prev := next - int64(count)
+	if e.logger != nil && (prev == 0 || prev/500 < next/500) {
+		e.logger.Warn("otlp tenant router queue saturated; dropping metadata events", "dropped_total", next)
+	}
+}
+
+func (e *Exporter) recordTenantTargetDrop(tenantID string, count int) {
+	if count <= 0 {
+		return
+	}
+	next := e.tenantTargetDropped.Add(int64(count))
+	prev := next - int64(count)
+	if e.logger != nil && (prev == 0 || prev/500 < next/500) {
+		e.logger.Warn("otlp tenant target queue saturated; dropping metadata events", "tenant_id", tenantID, "dropped_total", next)
+	}
+}
+
+func (e *Exporter) loop(ctx context.Context) {
+	defer func() {
+		if e.runCancel != nil {
+			e.runCancel()
+		}
+		close(e.done)
+	}()
 	ticker := time.NewTicker(e.flushInterval)
 	defer ticker.Stop()
 
-	batch := make([]LLMSpanEvent, 0, e.batchSize)
+	bs := e.effectiveBatchSize()
+	batch := make([]LLMSpanEvent, 0, bs)
 	flush := func() {
 		if len(batch) == 0 {
 			return
@@ -278,18 +534,51 @@ func (e *Exporter) loop() {
 		cp := make([]LLMSpanEvent, len(batch))
 		copy(cp, batch)
 		batch = batch[:0]
-		e.flushBatch(cp)
+		e.dispatchBatchAsync(ctx, cp)
+	}
+	shutdown := func() {
+		if e.routerDone != nil {
+			e.closeTenantRouter()
+			<-e.routerDone
+		}
+		e.workerWG.Wait()
 	}
 
 	for {
 		select {
+		case <-ctx.Done():
+			shutdown()
+			return
 		case ev, ok := <-e.ch:
 			if !ok {
-				flush()
+				if ctx.Err() == nil {
+					flush()
+				}
+				shutdown()
+				return
+			}
+			if ctx.Err() != nil {
+				shutdown()
 				return
 			}
 			batch = append(batch, ev)
-			if len(batch) >= e.batchSize {
+		drainBuffered:
+			for len(batch) < bs {
+				select {
+				case nextEv, nextOK := <-e.ch:
+					if !nextOK {
+						if ctx.Err() == nil {
+							flush()
+						}
+						shutdown()
+						return
+					}
+					batch = append(batch, nextEv)
+				default:
+					break drainBuffered
+				}
+			}
+			if len(batch) >= bs {
 				flush()
 			}
 		case <-ticker.C:
@@ -298,12 +587,191 @@ func (e *Exporter) loop() {
 	}
 }
 
-type targetDelivery struct {
-	key    string
-	client *http.Client
-	target Target
-	events []LLMSpanEvent
-	tenant bool
+func (e *Exporter) dispatchBatchAsync(ctx context.Context, events []LLMSpanEvent) {
+	if len(events) == 0 || ctx.Err() != nil {
+		return
+	}
+	if e.platformTarget != nil {
+		e.enqueuePlatform(ctx, events)
+	}
+	if e.tenantLoader != nil {
+		e.enqueueTenantRouter(ctx, events)
+	}
+}
+
+func (e *Exporter) enqueuePlatform(ctx context.Context, events []LLMSpanEvent) {
+	if e.platformTarget == nil || len(events) == 0 || ctx.Err() != nil {
+		return
+	}
+	e.platformMu.Lock()
+	if ctx.Err() != nil {
+		e.platformMu.Unlock()
+		return
+	}
+	dropped := e.platformQ.enqueue(*e.platformTarget, events, e.platformMaxEvents())
+	if !e.platformQ.running && e.platformQ.queuedEvents > 0 {
+		e.platformQ.running = true
+		e.workerWG.Add(1)
+		go e.runPlatformWorker(ctx)
+	}
+	e.platformMu.Unlock()
+	if dropped > 0 {
+		e.recordPlatformDrop(dropped)
+	}
+}
+
+func (e *Exporter) runPlatformWorker(ctx context.Context) {
+	defer e.workerWG.Done()
+	bs := e.effectiveBatchSize()
+	for {
+		if ctx.Err() != nil {
+			e.platformMu.Lock()
+			e.platformQ.clear()
+			e.platformQ.running = false
+			e.platformMu.Unlock()
+			return
+		}
+		e.platformMu.Lock()
+		tgt, events, ok := e.platformQ.popBatch(bs)
+		if !ok {
+			e.platformQ.running = false
+			e.platformMu.Unlock()
+			return
+		}
+		e.platformMu.Unlock()
+
+		tctx, cancel := context.WithTimeout(ctx, otlpHTTPTimeout)
+		e.sendToTarget(tctx, e.platformClient, tgt, events)
+		cancel()
+	}
+}
+
+func (e *Exporter) enqueueTenantRouter(ctx context.Context, events []LLMSpanEvent) {
+	hasTenant := false
+	for i := range events {
+		if events[i].TenantID != "" {
+			hasTenant = true
+			break
+		}
+	}
+	if !hasTenant {
+		return
+	}
+
+	maxEvents := e.routerMaxEvents()
+	e.routerMu.Lock()
+	if e.routerClosed || ctx.Err() != nil {
+		e.routerMu.Unlock()
+		return
+	}
+	avail := maxEvents - e.routerQueuedEvents
+	if avail <= 0 {
+		e.routerMu.Unlock()
+		e.recordTenantRouterDrop(len(events))
+		return
+	}
+	dropped := 0
+	if len(events) > avail {
+		dropped = len(events) - avail
+		events = events[:avail:avail]
+	} else {
+		events = events[:len(events):len(events)]
+	}
+	e.routerBatches = append(e.routerBatches, events)
+	e.routerQueuedEvents += len(events)
+	e.routerMu.Unlock()
+
+	select {
+	case e.routerWake <- struct{}{}:
+	default:
+	}
+	if dropped > 0 {
+		e.recordTenantRouterDrop(dropped)
+	}
+}
+
+func (e *Exporter) closeTenantRouter() {
+	e.routerMu.Lock()
+	e.routerClosed = true
+	e.routerMu.Unlock()
+	select {
+	case e.routerWake <- struct{}{}:
+	default:
+	}
+}
+
+func (e *Exporter) tenantRouterLoop(ctx context.Context) {
+	defer close(e.routerDone)
+	drainLimit := max(e.effectiveBatchSize()*4, 256)
+
+	for {
+		if ctx.Err() != nil {
+			e.routerMu.Lock()
+			clear(e.routerBatches)
+			e.routerBatches = e.routerBatches[:0]
+			e.routerHead = 0
+			e.routerQueuedEvents = 0
+			e.routerMu.Unlock()
+			return
+		}
+
+		e.routerMu.Lock()
+		if e.routerHead >= len(e.routerBatches) {
+			e.routerBatches = e.routerBatches[:0]
+			e.routerHead = 0
+			if e.routerClosed {
+				e.routerMu.Unlock()
+				return
+			}
+			e.routerMu.Unlock()
+			select {
+			case <-e.routerWake:
+			case <-ctx.Done():
+			}
+			continue
+		}
+
+		first := e.routerBatches[e.routerHead]
+		e.routerBatches[e.routerHead] = nil
+		e.routerHead++
+		var batch []LLMSpanEvent
+		if e.routerHead >= len(e.routerBatches) || len(first) >= drainLimit {
+			batch = first
+			e.routerQueuedEvents -= len(first)
+		} else {
+			total := len(first)
+			end := e.routerHead
+			for end < len(e.routerBatches) && total+len(e.routerBatches[end]) <= drainLimit {
+				total += len(e.routerBatches[end])
+				end++
+			}
+			if end == e.routerHead {
+				batch = first
+				e.routerQueuedEvents -= len(first)
+			} else {
+				batch = make([]LLMSpanEvent, 0, total)
+				batch = append(batch, first...)
+				for e.routerHead < end {
+					batch = append(batch, e.routerBatches[e.routerHead]...)
+					e.routerBatches[e.routerHead] = nil
+					e.routerHead++
+				}
+				e.routerQueuedEvents -= len(batch)
+			}
+		}
+		if e.routerHead >= len(e.routerBatches) {
+			e.routerBatches = e.routerBatches[:0]
+			e.routerHead = 0
+		} else if e.routerHead >= 32 && e.routerHead*2 >= len(e.routerBatches) {
+			n := copy(e.routerBatches, e.routerBatches[e.routerHead:])
+			clear(e.routerBatches[n:])
+			e.routerBatches = e.routerBatches[:n]
+			e.routerHead = 0
+		}
+		e.routerMu.Unlock()
+
+		e.routeTenantEvents(ctx, batch)
+	}
 }
 
 func (e *Exporter) shouldSkipTarget(key string, now time.Time) bool {
@@ -339,73 +807,225 @@ func (e *Exporter) recordTargetResult(key string, ok bool, now time.Time) {
 }
 
 func (e *Exporter) flushBatch(events []LLMSpanEvent) {
-	var jobs []targetDelivery
+	if len(events) == 0 {
+		return
+	}
+	ctx := context.Background()
 	if e.platformTarget != nil {
-		jobs = append(jobs, targetDelivery{
-			key:    "platform:" + e.platformTarget.Endpoint,
-			client: e.platformClient,
-			target: *e.platformTarget,
-			events: events,
-		})
+		e.enqueuePlatform(ctx, events)
 	}
 	if e.tenantLoader != nil {
-		byTenant := map[string][]LLMSpanEvent{}
-		var tenantOrder []string
-		for _, ev := range events {
-			if ev.TenantID == "" {
-				continue
-			}
-			if _, exists := byTenant[ev.TenantID]; !exists {
-				tenantOrder = append(tenantOrder, ev.TenantID)
-			}
-			byTenant[ev.TenantID] = append(byTenant[ev.TenantID], ev)
-		}
-		if len(tenantOrder) > 0 {
-			loadCtx, loadCancel := context.WithTimeout(context.Background(), otlpHTTPTimeout)
-			targetsByTenant := e.resolveTenantTargets(loadCtx, tenantOrder)
-			loadCancel()
-			for _, tenantID := range tenantOrder {
-				tEvents := byTenant[tenantID]
-				for _, tgt := range targetsByTenant[tenantID] {
-					tgtKey := tgt.ID
-					if tgtKey == "" {
-						tgtKey = tgt.Endpoint
-					}
-					jobs = append(jobs, targetDelivery{
-						key:    "tenant:" + tenantID + ":" + tgtKey,
-						client: e.tenantClient,
-						target: tgt,
-						events: tEvents,
-						tenant: true,
-					})
-				}
-			}
-		}
+		e.routeTenantEvents(ctx, events)
 	}
-	if len(jobs) == 0 {
+	e.workerWG.Wait()
+}
+
+func (e *Exporter) routeTenantEvents(ctx context.Context, events []LLMSpanEvent) {
+	if e.tenantLoader == nil || len(events) == 0 || ctx.Err() != nil {
+		return
+	}
+	byTenant := map[string][]LLMSpanEvent{}
+	var tenantOrder []string
+	for _, ev := range events {
+		if ev.TenantID == "" {
+			continue
+		}
+		if _, exists := byTenant[ev.TenantID]; !exists {
+			tenantOrder = append(tenantOrder, ev.TenantID)
+		}
+		byTenant[ev.TenantID] = append(byTenant[ev.TenantID], ev)
+	}
+	if len(tenantOrder) == 0 {
 		return
 	}
 
-	sem := make(chan struct{}, otlpMaxTargetWorkers)
-	var wg sync.WaitGroup
-	for _, job := range jobs {
-		if job.tenant && e.shouldSkipTarget(job.key, time.Now()) {
+	loadCtx, loadCancel := context.WithTimeout(ctx, otlpHTTPTimeout)
+	targetsByTenant := e.resolveTenantTargets(loadCtx, tenantOrder)
+	loadCancel()
+	if ctx.Err() != nil {
+		return
+	}
+
+	now := time.Now()
+	for _, tenantID := range tenantOrder {
+		tEvents := byTenant[tenantID]
+		tEvents = tEvents[:len(tEvents):len(tEvents)]
+		for _, tgt := range targetsByTenant[tenantID] {
+			tgtKey := tgt.ID
+			if tgtKey == "" {
+				tgtKey = tgt.Endpoint
+			}
+			key := "tenant:" + tenantID + ":" + tgtKey
+			if e.shouldSkipTarget(key, now) {
+				continue
+			}
+			e.enqueueTenantTarget(ctx, key, tenantID, tgt, tEvents)
+		}
+	}
+}
+
+func (e *Exporter) enqueueTenantTarget(ctx context.Context, key, tenantID string, tgt Target, events []LLMSpanEvent) {
+	if len(events) == 0 || ctx.Err() != nil {
+		return
+	}
+	maxEvents := e.targetMaxEvents()
+
+	e.targetsMu.Lock()
+	if ctx.Err() != nil {
+		e.targetsMu.Unlock()
+		return
+	}
+	if e.targets == nil {
+		e.targets = map[string]*targetQueue{}
+	}
+	q := e.targets[key]
+	if q == nil {
+		if len(e.targets) >= otlpMaxTrackedTargets {
+			e.targetsMu.Unlock()
+			e.recordTenantTargetDrop(tenantID, len(events))
+			return
+		}
+		q = &targetQueue{
+			key:      key,
+			tenantID: tenantID,
+			client:   e.tenantClient,
+			tenant:   true,
+		}
+		e.targets[key] = q
+	}
+	dropped := q.enqueue(tgt, events, maxEvents)
+	if q.queuedEvents == 0 && !q.running && !q.inPending {
+		delete(e.targets, key)
+	} else if !q.running {
+		if e.activeTenantWorkers < otlpMaxTargetWorkers {
+			q.running = true
+			e.activeTenantWorkers++
+			e.workerWG.Add(1)
+			go e.runTenantWorker(ctx, q)
+		} else if !q.inPending {
+			q.inPending = true
+			e.pendingTargets = append(e.pendingTargets, q)
+		}
+	}
+	e.targetsMu.Unlock()
+
+	if dropped > 0 {
+		e.recordTenantTargetDrop(tenantID, dropped)
+	}
+}
+
+func (e *Exporter) runTenantWorker(ctx context.Context, q *targetQueue) {
+	defer e.workerWG.Done()
+	for q != nil {
+		q = e.drainTenantTargetAndNext(ctx, q)
+	}
+}
+
+func (e *Exporter) drainTenantTargetAndNext(ctx context.Context, q *targetQueue) *targetQueue {
+	bs := e.effectiveBatchSize()
+
+	for {
+		if ctx.Err() != nil {
+			e.targetsMu.Lock()
+			q.clear()
+			q.running = false
+			delete(e.targets, q.key)
+			e.activeTenantWorkers--
+			e.clearPendingLocked()
+			e.targetsMu.Unlock()
+			return nil
+		}
+		if e.shouldSkipTarget(q.key, time.Now()) {
+			e.targetsMu.Lock()
+			q.clear()
+			q.running = false
+			delete(e.targets, q.key)
+			next := e.popPendingLocked()
+			if next == nil {
+				e.activeTenantWorkers--
+			}
+			e.targetsMu.Unlock()
+			return next
+		}
+
+		e.targetsMu.Lock()
+		tgt, events, ok := q.popBatch(bs)
+		if !ok {
+			q.running = false
+			delete(e.targets, q.key)
+			next := e.popPendingLocked()
+			if next == nil {
+				e.activeTenantWorkers--
+			}
+			e.targetsMu.Unlock()
+			return next
+		}
+		e.targetsMu.Unlock()
+
+		tctx, cancel := context.WithTimeout(ctx, otlpHTTPTimeout)
+		okSend := e.sendToTarget(tctx, q.client, tgt, events)
+		cancel()
+		if ctx.Err() == nil {
+			e.recordTargetResult(q.key, okSend, time.Now())
+		}
+	}
+}
+
+func (e *Exporter) popPendingLocked() *targetQueue {
+	for e.pendingHead < len(e.pendingTargets) {
+		next := e.pendingTargets[e.pendingHead]
+		e.pendingTargets[e.pendingHead] = nil
+		e.pendingHead++
+		if e.pendingHead >= len(e.pendingTargets) {
+			e.pendingTargets = e.pendingTargets[:0]
+			e.pendingHead = 0
+		} else if e.pendingHead >= 64 && e.pendingHead*2 >= len(e.pendingTargets) {
+			n := copy(e.pendingTargets, e.pendingTargets[e.pendingHead:])
+			clear(e.pendingTargets[n:])
+			e.pendingTargets = e.pendingTargets[:n]
+			e.pendingHead = 0
+		}
+		if next == nil {
 			continue
 		}
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(j targetDelivery) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			tctx, cancel := context.WithTimeout(context.Background(), otlpHTTPTimeout)
-			defer cancel()
-			ok := e.sendToTarget(tctx, j.client, j.target, j.events)
-			if j.tenant {
-				e.recordTargetResult(j.key, ok, time.Now())
-			}
-		}(job)
+		next.inPending = false
+		if next.queuedEvents == 0 {
+			delete(e.targets, next.key)
+			continue
+		}
+		next.running = true
+		return next
 	}
-	wg.Wait()
+	return nil
+}
+
+func (e *Exporter) clearPendingLocked() {
+	for i := e.pendingHead; i < len(e.pendingTargets); i++ {
+		pq := e.pendingTargets[i]
+		e.pendingTargets[i] = nil
+		if pq == nil {
+			continue
+		}
+		pq.clear()
+		pq.inPending = false
+		delete(e.targets, pq.key)
+	}
+	e.pendingTargets = e.pendingTargets[:0]
+	e.pendingHead = 0
+}
+
+func (e *Exporter) evictCacheIfFullLocked(now time.Time) {
+	if len(e.cache) < otlpCacheMaxEntries {
+		return
+	}
+	for k, v := range e.cache {
+		if !now.Before(v.expiresAt) {
+			delete(e.cache, k)
+		}
+	}
+	if len(e.cache) >= otlpCacheMaxEntries {
+		clear(e.cache)
+	}
 }
 
 func (e *Exporter) resolveTenantTargets(ctx context.Context, tenantIDs []string) map[string][]Target {
@@ -458,19 +1078,51 @@ func (e *Exporter) resolveTenantTargets(ctx context.Context, tenantIDs []string)
 				}
 				resolved[tenantID] = targets
 				if e.tenantEpochLocked(tenantID) == missedEpoch[tenantID] {
+					if _, exists := e.cache[tenantID]; !exists {
+						e.evictCacheIfFullLocked(now)
+					}
 					e.cache[tenantID] = cachedTenantTargets{targets: targets, expiresAt: expiresAt}
 				}
 			}
 			e.cacheMu.Unlock()
 			return resolved
 		}
-		if e.logger != nil {
+		if e.logger != nil && ctx.Err() == nil {
 			e.logger.WarnContext(ctx, "batch load tenant otlp exporters failed; falling back to per-tenant load", "tenant_count", len(missed), "error", err)
 		}
 	}
 
-	for _, tenantID := range missed {
-		resolved[tenantID] = e.loadTenantTargets(ctx, tenantID)
+	if ctx.Err() != nil {
+		return resolved
+	}
+	if len(missed) == 1 {
+		resolved[missed[0]] = e.loadTenantTargets(ctx, missed[0])
+		return resolved
+	}
+
+	results := make([][]Target, len(missed))
+	workers := min(len(missed), otlpFallbackLoadWorkers)
+	var nextIdx atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				i := int(nextIdx.Add(1) - 1)
+				if i >= len(missed) {
+					return
+				}
+				results[i] = e.loadTenantTargets(ctx, missed[i])
+			}
+		}()
+	}
+	wg.Wait()
+	for i, tenantID := range missed {
+		resolved[tenantID] = results[i]
 	}
 	return resolved
 }
@@ -486,7 +1138,7 @@ func (e *Exporter) loadTenantTargets(ctx context.Context, tenantID string) []Tar
 	}
 	targets, err := e.tenantLoader.LoadTenantOTLPTargets(ctx, tenantID)
 	if err != nil {
-		if e.logger != nil {
+		if e.logger != nil && ctx.Err() == nil {
 			e.logger.WarnContext(ctx, "load tenant otlp exporters failed", "tenant_id", tenantID, "error", err)
 		}
 		return nil
@@ -496,6 +1148,9 @@ func (e *Exporter) loadTenantTargets(ctx context.Context, tenantID string) []Tar
 		e.cache = map[string]cachedTenantTargets{}
 	}
 	if e.tenantEpochLocked(tenantID) == epoch {
+		if _, exists := e.cache[tenantID]; !exists {
+			e.evictCacheIfFullLocked(now)
+		}
 		e.cache[tenantID] = cachedTenantTargets{targets: targets, expiresAt: now.Add(tenantCacheTTL)}
 	}
 	e.cacheMu.Unlock()
@@ -511,26 +1166,48 @@ func (e *Exporter) sendToTarget(ctx context.Context, client *http.Client, tgt Ta
 	if serviceName == "" {
 		serviceName = "opengent-gateway"
 	}
-	allOK := true
-	if tgt.ExportTraces {
+	sendTraces := func() bool {
 		payload := BuildTracesPayload(serviceName, events, tgt.IncludeBodies)
 		if _, errClass, err := postOTLPJSON(ctx, client, base+"/v1/traces", tgt.Headers, payload); err != nil {
-			allOK = false
-			if e.logger != nil {
+			if e.logger != nil && !errors.Is(ctx.Err(), context.Canceled) {
 				e.logger.WarnContext(ctx, "otlp trace export failed", "error_class", errClass)
 			}
+			return false
 		}
+		return true
 	}
-	if tgt.ExportMetrics {
+	sendMetrics := func() bool {
 		payload := BuildMetricsPayload(serviceName, events)
 		if _, errClass, err := postOTLPJSON(ctx, client, base+"/v1/metrics", tgt.Headers, payload); err != nil {
-			allOK = false
-			if e.logger != nil {
+			if e.logger != nil && !errors.Is(ctx.Err(), context.Canceled) {
 				e.logger.WarnContext(ctx, "otlp metric export failed", "error_class", errClass)
 			}
+			return false
 		}
+		return true
 	}
-	return allOK
+
+	switch {
+	case tgt.ExportTraces && tgt.ExportMetrics:
+		var (
+			wg       sync.WaitGroup
+			metricOK bool
+		)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			metricOK = sendMetrics()
+		}()
+		traceOK := sendTraces()
+		wg.Wait()
+		return traceOK && metricOK
+	case tgt.ExportTraces:
+		return sendTraces()
+	case tgt.ExportMetrics:
+		return sendMetrics()
+	default:
+		return true
+	}
 }
 
 func ProbeOTLP(ctx context.Context, client *http.Client, endpoint string, headers map[string]string) (statusCode int, errClass string, err error) {

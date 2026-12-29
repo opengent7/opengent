@@ -380,7 +380,7 @@ func TestExporterFlushBatchErrorFallsBackToPerTenantPreservingHealthy(t *testing
 	exp.flushBatch(mixed)
 
 	batchCalls, singleCalls := loader.snapshot()
-	require.Equal(t, []string{"tnt_healthy_1", "tnt_failing", "tnt_healthy_2"}, singleCalls)
+	require.ElementsMatch(t, []string{"tnt_healthy_1", "tnt_failing", "tnt_healthy_2"}, singleCalls)
 	require.Len(t, batchCalls, 3)
 	require.Equal(t, []string{"tnt_cached"}, batchCalls[0])
 	require.Equal(t, []string{"tnt_healthy_1", "tnt_failing", "tnt_healthy_2"}, batchCalls[1])
