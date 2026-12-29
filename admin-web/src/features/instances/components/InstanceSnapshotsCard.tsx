@@ -1,6 +1,6 @@
 import { useRowWindow } from "~/hooks/useRowWindow";
 import type { components } from "@opengent/sdk";
-import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontalIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -46,6 +46,27 @@ type InstanceSnapshotsCardProps = {
   canManage?: boolean;
 };
 
+async function deleteInstanceSnapshot(
+  queryClient: QueryClient,
+  tenant: string,
+  instanceId: string,
+  snapshotId: string,
+  successTitle: string,
+): Promise<void> {
+  try {
+    await api.snapshots.deleteInstance({
+      headers: { "X-OpenGent-Tenant": tenant },
+      path: { instance: instanceId, snapshot: snapshotId },
+    });
+    toast.add({ type: "success", title: successTitle });
+  } catch (err) {
+    toast.add({ type: "error", title: errorMessage(err) });
+    throw err;
+  } finally {
+    void invalidateInstanceViews(queryClient, tenant, [instanceId]);
+  }
+}
+
 export function InstanceSnapshotsCard({
   tenant,
   instance,
@@ -65,20 +86,14 @@ export function InstanceSnapshotsCard({
   } = useRowWindow<HTMLDivElement>(query.isError ? 0 : items.length, 64);
   const [deleting, setDeleting] = useState<Snapshot | null>(null);
 
-  const remove = async (snap: Snapshot) => {
-    try {
-      await api.snapshots.deleteInstance({
-        headers: { "X-OpenGent-Tenant": tenant },
-        path: { instance: instance.id, snapshot: snap.id },
-      });
-      toast.add({ type: "success", title: t("instances:snapshots.delete.done") });
-    } catch (err) {
-      toast.add({ type: "error", title: errorMessage(err) });
-      throw err;
-    } finally {
-      void invalidateInstanceViews(queryClient, tenant, [instance.id]);
-    }
-  };
+  const remove = (snap: Snapshot) =>
+    deleteInstanceSnapshot(
+      queryClient,
+      tenant,
+      instance.id,
+      snap.id,
+      t("instances:snapshots.delete.done"),
+    );
 
   let body;
   if (query.isPending) {

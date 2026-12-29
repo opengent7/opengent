@@ -37,13 +37,6 @@ const ALLOWED_BAILOUTS: readonly AllowlistEntry[] = [
     reason: "Use of incompatible library",
     count: 1,
   },
-  // external: Owned by parallel PR-A scope and excluded here to avoid merge conflicts.
-  {
-    file: "src/features/instances/components/InstanceSnapshotsCard.tsx",
-    kind: "CompileError",
-    reason: "(BuildHIR::lowerStatement) Handle TryStatement with a finalizer ('finally') clause",
-    count: 1,
-  },
 ];
 
 function bailoutSignature(b: { file: string; kind: string; reason: string }): string {
