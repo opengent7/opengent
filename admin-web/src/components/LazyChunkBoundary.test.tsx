@@ -238,6 +238,20 @@ describe("LazyChunkBoundary", () => {
       { default: { $$typeof: Symbol.for("react.memo"), type: {} } },
     ],
     [
+      "invalid memo wrapper missing compare",
+      { default: { $$typeof: Symbol.for("react.memo"), type: (): null => null } },
+    ],
+    [
+      "invalid memo wrapper with undefined compare",
+      {
+        default: {
+          $$typeof: Symbol.for("react.memo"),
+          type: (): null => null,
+          compare: undefined,
+        },
+      },
+    ],
+    [
       "invalid memo wrapper with non-function compare",
       { default: { $$typeof: Symbol.for("react.memo"), type: (): null => null, compare: 123 } },
     ],
@@ -253,6 +267,56 @@ describe("LazyChunkBoundary", () => {
     [
       "invalid lazy wrapper with malformed _payload",
       { default: { $$typeof: Symbol.for("react.lazy"), _init: (): null => null, _payload: {} } },
+    ],
+    [
+      "invalid uninitialized lazy wrapper with non-function _result",
+      {
+        default: {
+          $$typeof: Symbol.for("react.lazy"),
+          _init: (): null => null,
+          _payload: { _status: -1, _result: null },
+        },
+      },
+    ],
+    [
+      "invalid pending lazy wrapper with non-thenable _result",
+      {
+        default: {
+          $$typeof: Symbol.for("react.lazy"),
+          _init: (): null => null,
+          _payload: { _status: 0, _result: {} },
+        },
+      },
+    ],
+    [
+      "invalid resolved lazy wrapper with invalid default export",
+      {
+        default: {
+          $$typeof: Symbol.for("react.lazy"),
+          _init: (): null => null,
+          _payload: { _status: 1, _result: { default: {} } },
+        },
+      },
+    ],
+    [
+      "invalid rejected lazy wrapper",
+      {
+        default: {
+          $$typeof: Symbol.for("react.lazy"),
+          _init: (): null => null,
+          _payload: { _status: 2, _result: new Error("boom") },
+        },
+      },
+    ],
+    [
+      "invalid lazy wrapper with unknown _status",
+      {
+        default: {
+          $$typeof: Symbol.for("react.lazy"),
+          _init: (): null => null,
+          _payload: { _status: 99, _result: (): null => null },
+        },
+      },
     ],
   ])("rejects invalid export (%s) without caching and recovers on retry", async (_name, badMod) => {
     const user = userEvent.setup();

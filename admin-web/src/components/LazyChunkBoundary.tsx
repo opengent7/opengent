@@ -48,9 +48,7 @@ function isValidComponentExport(value: unknown, depth = 0): value is ComponentTy
   };
   if (record.$$typeof === REACT_MEMO_TYPE) {
     return (
-      (record.compare === undefined ||
-        record.compare === null ||
-        typeof record.compare === "function") &&
+      (record.compare === null || typeof record.compare === "function") &&
       isValidComponentExport(record.type, depth + 1)
     );
   }
@@ -59,13 +57,29 @@ function isValidComponentExport(value: unknown, depth = 0): value is ComponentTy
   }
   if (record.$$typeof === REACT_LAZY_TYPE) {
     const payload = record._payload;
-    return (
-      typeof record._init === "function" &&
-      typeof payload === "object" &&
-      payload !== null &&
-      typeof (payload as Record<string, unknown>)._status === "number" &&
-      "_result" in (payload as Record<string, unknown>)
-    );
+    if (typeof record._init !== "function" || typeof payload !== "object" || payload === null) {
+      return false;
+    }
+    const status = (payload as { _status?: unknown })._status;
+    const result = (payload as { _result?: unknown })._result;
+    if (status === -1) {
+      return typeof result === "function";
+    }
+    if (status === 0) {
+      return (
+        typeof result === "object" &&
+        result !== null &&
+        typeof (result as { then?: unknown }).then === "function"
+      );
+    }
+    if (status === 1) {
+      return (
+        typeof result === "object" &&
+        result !== null &&
+        isValidComponentExport((result as { default?: unknown }).default, depth + 1)
+      );
+    }
+    return false;
   }
   return false;
 }
