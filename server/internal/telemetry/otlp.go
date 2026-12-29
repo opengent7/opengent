@@ -106,6 +106,7 @@ type ExporterOptions struct {
 
 type cachedTenantTargets struct {
 	targets   []Target
+	epoch     uint64
 	expiresAt time.Time
 }
 
@@ -337,10 +338,14 @@ type Exporter struct {
 	pendingHead         int
 	activeTenantWorkers int
 
-	cacheMu        sync.RWMutex
-	cache          map[string]cachedTenantTargets
-	cacheEpoch     map[string]uint64
-	cacheEpochBase uint64
+	cacheMu             sync.RWMutex
+	cache               map[string]cachedTenantTargets
+	cacheEpoch          map[string]uint64
+	cacheEpochBase      uint64
+	activeTenantCancels map[string]map[uint64]context.CancelFunc
+	nextSendID          uint64
+
+	beforeTenantSend func(tenantID string)
 
 	backoffMu sync.Mutex
 	backoff   map[string]targetBackoffEntry
@@ -432,6 +437,8 @@ func (e *Exporter) InvalidateTenant(tenantID string) {
 	if e == nil || tenantID == "" {
 		return
 	}
+	var toCancel []context.CancelFunc
+
 	e.cacheMu.Lock()
 	delete(e.cache, tenantID)
 	if e.cacheEpoch == nil {
@@ -439,19 +446,73 @@ func (e *Exporter) InvalidateTenant(tenantID string) {
 	}
 	next := e.tenantEpochLocked(tenantID) + 1
 	if len(e.cacheEpoch) >= otlpCacheEpochMaxEntries {
+		maxEpoch := e.cacheEpochBase
 		for _, v := range e.cacheEpoch {
-			if v > e.cacheEpochBase {
-				e.cacheEpochBase = v
+			if v > maxEpoch {
+				maxEpoch = v
 			}
 		}
-		if next > e.cacheEpochBase {
-			e.cacheEpochBase = next
+		if next > maxEpoch {
+			maxEpoch = next
 		}
+		e.cacheEpochBase = maxEpoch + 1
 		clear(e.cacheEpoch)
+		clear(e.cache)
+		for _, m := range e.activeTenantCancels {
+			for _, cancel := range m {
+				toCancel = append(toCancel, cancel)
+			}
+		}
+		clear(e.activeTenantCancels)
 	} else {
 		e.cacheEpoch[tenantID] = next
+		if m := e.activeTenantCancels[tenantID]; len(m) > 0 {
+			for _, cancel := range m {
+				toCancel = append(toCancel, cancel)
+			}
+			delete(e.activeTenantCancels, tenantID)
+		}
 	}
 	e.cacheMu.Unlock()
+
+	for _, cancel := range toCancel {
+		cancel()
+	}
+}
+
+func (e *Exporter) beginTenantSend(parentCtx context.Context, tenantID string, batchEpoch uint64) (context.Context, func(), uint64, bool) {
+	e.cacheMu.Lock()
+	curEpoch := e.tenantEpochLocked(tenantID)
+	if curEpoch != batchEpoch {
+		e.cacheMu.Unlock()
+		return nil, nil, curEpoch, false
+	}
+	sendCtx, cancel := context.WithTimeout(parentCtx, otlpHTTPTimeout)
+	e.nextSendID++
+	sendID := e.nextSendID
+	if e.activeTenantCancels == nil {
+		e.activeTenantCancels = map[string]map[uint64]context.CancelFunc{}
+	}
+	m := e.activeTenantCancels[tenantID]
+	if m == nil {
+		m = map[uint64]context.CancelFunc{}
+		e.activeTenantCancels[tenantID] = m
+	}
+	m[sendID] = cancel
+	e.cacheMu.Unlock()
+
+	finish := func() {
+		e.cacheMu.Lock()
+		if active := e.activeTenantCancels[tenantID]; active != nil {
+			delete(active, sendID)
+			if len(active) == 0 {
+				delete(e.activeTenantCancels, tenantID)
+			}
+		}
+		e.cacheMu.Unlock()
+		cancel()
+	}
+	return sendCtx, finish, curEpoch, true
 }
 
 func (e *Exporter) Emit(ev LLMSpanEvent) bool {
@@ -1050,39 +1111,27 @@ func (e *Exporter) drainTenantTargetAndNext(ctx context.Context, q *targetQueue)
 		}
 		e.targetsMu.Unlock()
 
-		if curEpoch := e.tenantEpoch(q.tenantID); curEpoch != batchEpoch {
-			dropped := len(events)
-			e.targetsMu.Lock()
-			dropped += q.dropOlderThanEpoch(curEpoch)
-			var (
-				next  *targetQueue
-				yield bool
-			)
-			if q.queuedEvents == 0 {
-				q.running = false
-				delete(e.targets, q.key)
-				next = e.popPendingLocked()
-				if next == nil {
-					e.activeTenantWorkers--
-				}
-				yield = true
-			} else if next = e.popPendingLocked(); next != nil {
-				q.running = false
-				q.inPending = true
-				e.pendingTargets = append(e.pendingTargets, q)
-				yield = true
-			}
-			e.targetsMu.Unlock()
-			e.recordTenantInvalidatedDrop(q.tenantID, dropped)
+		sendCtx, finish, curEpoch, okEpoch := e.beginTenantSend(ctx, q.tenantID, batchEpoch)
+		if !okEpoch {
+			next, yield := e.dropInvalidatedTenantBatch(q, curEpoch, len(events))
 			if yield {
 				return next
 			}
 			continue
 		}
 
-		tctx, cancel := context.WithTimeout(ctx, otlpHTTPTimeout)
-		okSend := e.sendToTarget(tctx, q.client, tgt, events)
-		cancel()
+		okSend := e.execTenantSend(sendCtx, finish, q, tgt, events)
+		if postEpoch := e.tenantEpoch(q.tenantID); postEpoch != batchEpoch {
+			dropped := 0
+			if !okSend {
+				dropped = len(events)
+			}
+			next, yield := e.dropInvalidatedTenantBatch(q, postEpoch, dropped)
+			if yield {
+				return next
+			}
+			continue
+		}
 		if ctx.Err() == nil {
 			e.recordTargetResult(q.key, okSend, time.Now())
 		}
@@ -1117,6 +1166,42 @@ func (e *Exporter) drainTenantTargetAndNext(ctx context.Context, q *targetQueue)
 		}
 		e.targetsMu.Unlock()
 	}
+}
+
+func (e *Exporter) execTenantSend(sendCtx context.Context, finish func(), q *targetQueue, tgt Target, events []LLMSpanEvent) bool {
+	defer finish()
+	if e.beforeTenantSend != nil {
+		e.beforeTenantSend(q.tenantID)
+	}
+	return e.sendToTarget(sendCtx, q.client, tgt, events)
+}
+
+func (e *Exporter) dropInvalidatedTenantBatch(q *targetQueue, curEpoch uint64, baseDropped int) (*targetQueue, bool) {
+	e.targetsMu.Lock()
+	dropped := baseDropped + q.dropOlderThanEpoch(curEpoch)
+	var (
+		next  *targetQueue
+		yield bool
+	)
+	if q.queuedEvents == 0 {
+		q.running = false
+		delete(e.targets, q.key)
+		next = e.popPendingLocked()
+		if next == nil {
+			e.activeTenantWorkers--
+		}
+		yield = true
+	} else if next = e.popPendingLocked(); next != nil {
+		q.running = false
+		q.inPending = true
+		e.pendingTargets = append(e.pendingTargets, q)
+		yield = true
+	}
+	e.targetsMu.Unlock()
+	if dropped > 0 {
+		e.recordTenantInvalidatedDrop(q.tenantID, dropped)
+	}
+	return next, yield
 }
 
 func (e *Exporter) evictPendingVictimLocked(maxEvents int) (tenantID string, dropped int, evicted bool) {
@@ -1225,7 +1310,7 @@ func (e *Exporter) resolveTenantTargets(ctx context.Context, tenantIDs []string)
 			continue
 		}
 		epoch := e.tenantEpochLocked(tenantID)
-		if entry, ok := e.cache[tenantID]; ok && now.Before(entry.expiresAt) {
+		if entry, ok := e.cache[tenantID]; ok && entry.epoch == epoch && now.Before(entry.expiresAt) {
 			resolved[tenantID] = resolvedTenantTargets{targets: entry.targets, epoch: epoch}
 			continue
 		}
@@ -1263,7 +1348,7 @@ func (e *Exporter) resolveTenantTargets(ctx context.Context, tenantIDs []string)
 					if _, exists := e.cache[tenantID]; !exists {
 						e.evictCacheIfFullLocked(now)
 					}
-					e.cache[tenantID] = cachedTenantTargets{targets: targets, expiresAt: expiresAt}
+					e.cache[tenantID] = cachedTenantTargets{targets: targets, epoch: epoch, expiresAt: expiresAt}
 				}
 			}
 			e.cacheMu.Unlock()
@@ -1317,7 +1402,7 @@ func (e *Exporter) loadTenantTargets(ctx context.Context, tenantID string) ([]Ta
 	entry, ok := e.cache[tenantID]
 	epoch := e.tenantEpochLocked(tenantID)
 	e.cacheMu.RUnlock()
-	if ok && now.Before(entry.expiresAt) {
+	if ok && entry.epoch == epoch && now.Before(entry.expiresAt) {
 		return entry.targets, epoch
 	}
 	targets, err := e.tenantLoader.LoadTenantOTLPTargets(ctx, tenantID)
@@ -1335,13 +1420,16 @@ func (e *Exporter) loadTenantTargets(ctx context.Context, tenantID string) ([]Ta
 		if _, exists := e.cache[tenantID]; !exists {
 			e.evictCacheIfFullLocked(now)
 		}
-		e.cache[tenantID] = cachedTenantTargets{targets: targets, expiresAt: now.Add(tenantCacheTTL)}
+		e.cache[tenantID] = cachedTenantTargets{targets: targets, epoch: epoch, expiresAt: now.Add(tenantCacheTTL)}
 	}
 	e.cacheMu.Unlock()
 	return targets, epoch
 }
 
 func (e *Exporter) sendToTarget(ctx context.Context, client *http.Client, tgt Target, events []LLMSpanEvent) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	base := strings.TrimRight(tgt.Endpoint, "/")
 	if base == "" {
 		return true
@@ -1351,6 +1439,9 @@ func (e *Exporter) sendToTarget(ctx context.Context, client *http.Client, tgt Ta
 		serviceName = "opengent-gateway"
 	}
 	sendTraces := func() bool {
+		if ctx.Err() != nil {
+			return false
+		}
 		payload := BuildTracesPayload(serviceName, events, tgt.IncludeBodies)
 		if _, errClass, err := postOTLPJSON(ctx, client, base+"/v1/traces", tgt.Headers, payload); err != nil {
 			if e.logger != nil && !errors.Is(ctx.Err(), context.Canceled) {
@@ -1361,6 +1452,9 @@ func (e *Exporter) sendToTarget(ctx context.Context, client *http.Client, tgt Ta
 		return true
 	}
 	sendMetrics := func() bool {
+		if ctx.Err() != nil {
+			return false
+		}
 		payload := BuildMetricsPayload(serviceName, events)
 		if _, errClass, err := postOTLPJSON(ctx, client, base+"/v1/metrics", tgt.Headers, payload); err != nil {
 			if e.logger != nil && !errors.Is(ctx.Err(), context.Canceled) {

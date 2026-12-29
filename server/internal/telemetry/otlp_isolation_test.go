@@ -1695,3 +1695,379 @@ func TestExporterCanceledCloseAbortsPendingTargetsAndDualTracesMetrics(t *testin
 	require.Empty(t, exp.routerBatches)
 	exp.routerMu.Unlock()
 }
+
+func TestExporterCacheEpochRolloverForcesReloadAndCancelsActiveSend(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rollover_clears_cache_and_forces_reload", func(t *testing.T) {
+		var (
+			cfgMu   sync.RWMutex
+			version = "v1"
+			hitMu   sync.Mutex
+			hits    = map[string]int{}
+		)
+		loader := &fakeBatchLoader{
+			batchFn: func(_ context.Context, ids []string) (map[string][]Target, error) {
+				cfgMu.RLock()
+				v := version
+				cfgMu.RUnlock()
+				out := make(map[string][]Target, len(ids))
+				for _, tid := range ids {
+					out[tid] = []Target{{
+						ID:           "exp_" + v + "_" + tid,
+						Endpoint:     "https://" + v + ".example.com/" + tid,
+						ExportTraces: true,
+					}}
+				}
+				return out, nil
+			},
+		}
+		client := newInMemoryOTLPClient(func(url string, _ *http.Request) {
+			hitMu.Lock()
+			hits[url]++
+			hitMu.Unlock()
+		})
+
+		exp := newDirectTestExporter(ExporterOptions{
+			TenantLoader: loader,
+			TenantClient: client,
+		})
+		ev := []LLMSpanEvent{{RequestID: "lrq_roll_1", TenantID: "tnt_keep", Status: "ok", StatusCode: 200, OccurredAt: time.Now().UTC()}}
+
+		exp.flushBatch(ev)
+		exp.flushBatch(ev)
+		batchCalls, _ := loader.snapshot()
+		require.Len(t, batchCalls, 1)
+
+		for i := range otlpCacheEpochMaxEntries + 1 {
+			exp.InvalidateTenant(fmt.Sprintf("tnt_other_%04d", i))
+		}
+
+		exp.cacheMu.RLock()
+		require.Greater(t, exp.cacheEpochBase, uint64(0))
+		require.Empty(t, exp.cache)
+		exp.cacheMu.RUnlock()
+
+		cfgMu.Lock()
+		version = "v2"
+		cfgMu.Unlock()
+
+		exp.flushBatch(ev)
+		batchCalls, _ = loader.snapshot()
+		require.Len(t, batchCalls, 2)
+		require.Equal(t, []string{"tnt_keep"}, batchCalls[1])
+
+		hitMu.Lock()
+		require.Equal(t, 2, hits["https://v1.example.com/tnt_keep/v1/traces"])
+		require.Equal(t, 1, hits["https://v2.example.com/tnt_keep/v1/traces"])
+		hitMu.Unlock()
+	})
+
+	t.Run("mismatched_cache_entry_epoch_treated_as_miss", func(t *testing.T) {
+		var batchLoads, singleLoads atomic.Int64
+		batchLoader := &fakeBatchLoader{
+			batchFn: func(_ context.Context, ids []string) (map[string][]Target, error) {
+				batchLoads.Add(1)
+				out := make(map[string][]Target, len(ids))
+				for _, tid := range ids {
+					out[tid] = []Target{{ID: "exp_fresh", Endpoint: "https://fresh.example.com/" + tid, ExportTraces: true}}
+				}
+				return out, nil
+			},
+			singleFn: func(_ context.Context, tid string) ([]Target, error) {
+				singleLoads.Add(1)
+				return []Target{{ID: "exp_single_fresh", Endpoint: "https://single-fresh.example.com/" + tid, ExportTraces: true}}, nil
+			},
+		}
+
+		exp := newDirectTestExporter(ExporterOptions{
+			TenantLoader: batchLoader,
+			TenantClient: newInMemoryOTLPClient(nil),
+		})
+		exp.cacheMu.Lock()
+		exp.cacheEpoch["tnt_mm"] = 2
+		exp.cache["tnt_mm"] = cachedTenantTargets{
+			targets:   []Target{{ID: "exp_stale", Endpoint: "https://stale.example.com/tnt_mm", ExportTraces: true}},
+			epoch:     1,
+			expiresAt: time.Now().Add(time.Minute),
+		}
+		exp.cacheMu.Unlock()
+
+		res := exp.resolveTenantTargets(t.Context(), []string{"tnt_mm"})
+		require.Equal(t, int64(1), batchLoads.Load())
+		require.Equal(t, "exp_fresh", res["tnt_mm"].targets[0].ID)
+		require.Equal(t, uint64(2), res["tnt_mm"].epoch)
+
+		exp.cacheMu.Lock()
+		exp.cacheEpoch["tnt_mm_single"] = 3
+		exp.cache["tnt_mm_single"] = cachedTenantTargets{
+			targets:   []Target{{ID: "exp_stale_single", Endpoint: "https://stale.example.com/single", ExportTraces: true}},
+			epoch:     1,
+			expiresAt: time.Now().Add(time.Minute),
+		}
+		exp.cacheMu.Unlock()
+
+		gotTargets, gotEpoch := exp.loadTenantTargets(t.Context(), "tnt_mm_single")
+		require.Equal(t, int64(1), singleLoads.Load())
+		require.Equal(t, "exp_single_fresh", gotTargets[0].ID)
+		require.Equal(t, uint64(3), gotEpoch)
+	})
+
+	t.Run("rollover_cancels_active_send_without_tripping_backoff", func(t *testing.T) {
+		inFlight := make(chan struct{})
+		canceled := make(chan struct{})
+		var (
+			inFlightOnce sync.Once
+			cancelOnce   sync.Once
+		)
+		client := &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				_ = countRequestSpans(r)
+				inFlightOnce.Do(func() { close(inFlight) })
+				<-r.Context().Done()
+				cancelOnce.Do(func() { close(canceled) })
+				return nil, r.Context().Err()
+			}),
+		}
+		exp := NewExporter(ExporterOptions{
+			TenantLoader: &staticBatchLoader{targets: map[string][]Target{
+				"tnt_active": {{ID: "exp_active", Endpoint: "https://active.example.com/tnt_active", ExportTraces: true}},
+			}},
+			BatchSize:     1,
+			FlushInterval: time.Minute,
+			TenantClient:  client,
+			Logger:        slog.New(slog.DiscardHandler),
+		})
+
+		require.True(t, exp.Emit(LLMSpanEvent{RequestID: "lrq_roll_active", TenantID: "tnt_active", OccurredAt: time.Now().UTC()}))
+		<-inFlight
+
+		for i := range otlpCacheEpochMaxEntries + 1 {
+			exp.InvalidateTenant(fmt.Sprintf("tnt_roll_trig_%04d", i))
+		}
+
+		select {
+		case <-canceled:
+		case <-time.After(3 * time.Second):
+			t.Fatal("active tenant send was not canceled on cacheEpoch rollover")
+		}
+
+		closeCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, exp.Close(closeCtx))
+
+		require.Equal(t, int64(1), exp.tenantInvalidatedDropped.Load())
+		exp.backoffMu.Lock()
+		require.Empty(t, exp.backoff)
+		exp.backoffMu.Unlock()
+		exp.cacheMu.RLock()
+		require.Empty(t, exp.activeTenantCancels)
+		exp.cacheMu.RUnlock()
+	})
+}
+
+func TestExporterInvalidateTenantCancelsCheckToSendGapAndInFlightWithoutBackoff(t *testing.T) {
+	t.Parallel()
+
+	t.Run("check_to_send_gap_aborts_before_http_and_no_backoff", func(t *testing.T) {
+		const rounds = otlpBackoffThreshold + 2
+		var (
+			cfgMu      sync.RWMutex
+			endpoint   = "https://stale.example.com/tnt_gap"
+			staleHits  atomic.Int64
+			freshHits  atomic.Int64
+			hookMu     sync.Mutex
+			hookActive = true
+			atGap      = make(chan struct{}, 1)
+			releaseGap = make(chan struct{}, 1)
+		)
+		loader := &fakeBatchLoader{
+			batchFn: func(_ context.Context, ids []string) (map[string][]Target, error) {
+				cfgMu.RLock()
+				ep := endpoint
+				cfgMu.RUnlock()
+				out := make(map[string][]Target, len(ids))
+				for _, tid := range ids {
+					out[tid] = []Target{{ID: "exp_gap", Endpoint: ep, ExportTraces: true}}
+				}
+				return out, nil
+			},
+		}
+		client := &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				spans := countRequestSpans(r)
+				if r.URL.Host == "stale.example.com" {
+					staleHits.Add(spans)
+				} else {
+					freshHits.Add(spans)
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+			}),
+		}
+
+		exp := NewExporter(ExporterOptions{
+			TenantLoader:  loader,
+			BatchSize:     1,
+			FlushInterval: time.Minute,
+			TenantClient:  client,
+			Logger:        slog.New(slog.DiscardHandler),
+		})
+		exp.beforeTenantSend = func(tenantID string) {
+			hookMu.Lock()
+			active := hookActive
+			hookMu.Unlock()
+			if !active || tenantID != "tnt_gap" {
+				return
+			}
+			atGap <- struct{}{}
+			<-releaseGap
+		}
+
+		now := time.Now().UTC()
+		for r := range rounds {
+			require.True(t, exp.Emit(LLMSpanEvent{
+				RequestID:  fmt.Sprintf("lrq_gap_%d", r),
+				TenantID:   "tnt_gap",
+				OccurredAt: now,
+			}))
+			select {
+			case <-atGap:
+			case <-time.After(3 * time.Second):
+				t.Fatalf("round %d: timed out reaching check-to-send gap", r)
+			}
+			exp.InvalidateTenant("tnt_gap")
+			releaseGap <- struct{}{}
+			wantDropped := int64(r + 1)
+			require.Eventually(t, func() bool {
+				return exp.tenantInvalidatedDropped.Load() == wantDropped
+			}, 3*time.Second, 1*time.Millisecond)
+		}
+
+		require.Equal(t, int64(0), staleHits.Load(), "stale HTTP request must never be issued when invalidated in check-to-send gap")
+		require.False(t, exp.shouldSkipTarget("tenant:tnt_gap:exp_gap", time.Now()))
+		exp.backoffMu.Lock()
+		require.Empty(t, exp.backoff)
+		exp.backoffMu.Unlock()
+
+		hookMu.Lock()
+		hookActive = false
+		hookMu.Unlock()
+		cfgMu.Lock()
+		endpoint = "https://fresh.example.com/tnt_gap"
+		cfgMu.Unlock()
+
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  "lrq_gap_fresh",
+			TenantID:   "tnt_gap",
+			OccurredAt: now,
+		}))
+
+		closeCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, exp.Close(closeCtx))
+
+		require.Equal(t, int64(0), staleHits.Load())
+		require.Equal(t, int64(1), freshHits.Load())
+		exp.cacheMu.RLock()
+		require.Empty(t, exp.activeTenantCancels)
+		exp.cacheMu.RUnlock()
+	})
+
+	t.Run("mid_http_invalidation_aborts_stale_send_and_no_backoff", func(t *testing.T) {
+		const rounds = otlpBackoffThreshold + 1
+		var (
+			cfgMu          sync.RWMutex
+			endpoint       = "https://stale.example.com/tnt_mid"
+			staleCompleted atomic.Int64
+			staleCanceled  atomic.Int64
+			freshDelivered atomic.Int64
+			inFlight       = make(chan struct{}, 1)
+		)
+		loader := &fakeBatchLoader{
+			batchFn: func(_ context.Context, ids []string) (map[string][]Target, error) {
+				cfgMu.RLock()
+				ep := endpoint
+				cfgMu.RUnlock()
+				out := make(map[string][]Target, len(ids))
+				for _, tid := range ids {
+					out[tid] = []Target{{ID: "exp_mid", Endpoint: ep, ExportTraces: true}}
+				}
+				return out, nil
+			},
+		}
+		client := &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				spans := countRequestSpans(r)
+				if r.URL.Host == "stale.example.com" {
+					inFlight <- struct{}{}
+					timer := time.NewTimer(5 * time.Second)
+					defer timer.Stop()
+					select {
+					case <-r.Context().Done():
+						staleCanceled.Add(1)
+						return nil, r.Context().Err()
+					case <-timer.C:
+						staleCompleted.Add(spans)
+						return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+					}
+				}
+				freshDelivered.Add(spans)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+			}),
+		}
+
+		exp := NewExporter(ExporterOptions{
+			TenantLoader:  loader,
+			BatchSize:     1,
+			FlushInterval: time.Minute,
+			TenantClient:  client,
+			Logger:        slog.New(slog.DiscardHandler),
+		})
+
+		now := time.Now().UTC()
+		for r := range rounds {
+			require.True(t, exp.Emit(LLMSpanEvent{
+				RequestID:  fmt.Sprintf("lrq_mid_%d", r),
+				TenantID:   "tnt_mid",
+				OccurredAt: now,
+			}))
+			select {
+			case <-inFlight:
+			case <-time.After(3 * time.Second):
+				t.Fatalf("round %d: timed out waiting for stale HTTP request", r)
+			}
+			exp.InvalidateTenant("tnt_mid")
+			want := int64(r + 1)
+			require.Eventually(t, func() bool {
+				return staleCanceled.Load() == want && exp.tenantInvalidatedDropped.Load() == want
+			}, 3*time.Second, 1*time.Millisecond)
+		}
+
+		require.Equal(t, int64(0), staleCompleted.Load())
+		require.False(t, exp.shouldSkipTarget("tenant:tnt_mid:exp_mid", time.Now()))
+		exp.backoffMu.Lock()
+		require.Empty(t, exp.backoff)
+		exp.backoffMu.Unlock()
+
+		cfgMu.Lock()
+		endpoint = "https://new.example.com/tnt_mid"
+		cfgMu.Unlock()
+
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  "lrq_mid_fresh",
+			TenantID:   "tnt_mid",
+			OccurredAt: now,
+		}))
+
+		closeCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, exp.Close(closeCtx))
+
+		require.Equal(t, int64(0), staleCompleted.Load())
+		require.Equal(t, int64(rounds), staleCanceled.Load())
+		require.Equal(t, int64(1), freshDelivered.Load())
+		exp.cacheMu.RLock()
+		require.Empty(t, exp.activeTenantCancels)
+		exp.cacheMu.RUnlock()
+	})
+}
