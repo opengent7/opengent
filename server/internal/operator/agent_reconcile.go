@@ -137,6 +137,9 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 		opID        string
 		fenceSeq    uint64
 		needDurable bool
+		migID       string
+		migRole     tunnelv1.MigrationLeaseRole
+		migFenceSeq uint64
 	}
 	seen := make(map[string]struct{}, len(list))
 	var (
@@ -160,19 +163,34 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			continue
 		}
 		var (
-			fence      uint64
-			reqDurable bool
-			crBacked   = ai.DeletionTimestamp.IsZero()
+			fence       uint64
+			reqDurable  bool
+			crBacked    = ai.DeletionTimestamp.IsZero()
+			migID       string
+			migRole     tunnelv1.MigrationLeaseRole
+			migFenceSeq uint64
 		)
 		if matchPend {
 			fence = pr.fenceSeq
 			reqDurable = pr.requireDurableStopAck
+			migID = pr.res.GetMigrationId()
+			migRole = pr.res.GetMigrationLeaseRole()
+			migFenceSeq = pr.res.GetMigrationFenceSeq()
 		}
 		if matchLast {
 			if fence == 0 {
 				fence = lr.fenceSeq
 			}
 			reqDurable = reqDurable || lr.requireDurableStopAck
+			if migID == "" {
+				migID = lr.res.GetMigrationId()
+			}
+			if migRole == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
+				migRole = lr.res.GetMigrationLeaseRole()
+			}
+			if migFenceSeq == 0 {
+				migFenceSeq = lr.res.GetMigrationFenceSeq()
+			}
 		}
 		if fence == 0 {
 			fence = k8s.FenceSeqForAttempt(ai.Annotations, opID)
@@ -183,6 +201,9 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 				opID:        opID,
 				fenceSeq:    fence,
 				needDurable: true,
+				migID:       migID,
+				migRole:     migRole,
+				migFenceSeq: migFenceSeq,
 			})
 			continue
 		}
@@ -191,6 +212,9 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			opID:        opID,
 			fenceSeq:    fence,
 			needDurable: reqDurable,
+			migID:       migID,
+			migRole:     migRole,
+			migFenceSeq: migFenceSeq,
 		})
 	}
 	checkedMissing := make(map[string]struct{})
@@ -207,14 +231,29 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			}
 			checkedMissing[id] = struct{}{}
 			reqDurable := tr.requireDurableStopAck
-			if other := a.lastResults[id]; other != nil && other.ambiguousStopErr && other.res.GetOperationId() == tr.res.GetOperationId() {
+			migID := tr.res.GetMigrationId()
+			migRole := tr.res.GetMigrationLeaseRole()
+			migFenceSeq := tr.res.GetMigrationFenceSeq()
+			if other := a.lastResults[id]; other != nil && other.ambiguousStopErr && other.res != nil && other.res.GetOperationId() == tr.res.GetOperationId() {
 				reqDurable = reqDurable || other.requireDurableStopAck
+				if migID == "" {
+					migID = other.res.GetMigrationId()
+				}
+				if migRole == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
+					migRole = other.res.GetMigrationLeaseRole()
+				}
+				if migFenceSeq == 0 {
+					migFenceSeq = other.res.GetMigrationFenceSeq()
+				}
 			}
 			missingProbes = append(missingProbes, promoItem{
 				instanceID:  id,
 				opID:        tr.res.GetOperationId(),
 				fenceSeq:    tr.fenceSeq,
 				needDurable: reqDurable,
+				migID:       migID,
+				migRole:     migRole,
+				migFenceSeq: migFenceSeq,
 			})
 		}
 	}
@@ -238,6 +277,9 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 				opID:        p.opID,
 				fenceSeq:    p.fenceSeq,
 				needDurable: p.needDurable,
+				migID:       p.migID,
+				migRole:     p.migRole,
+				migFenceSeq: p.migFenceSeq,
 			})
 		case err == nil && ai != nil && isStoppedAttemptCR(ai, p.opID):
 			a.clearPendingWithdrawal(p.instanceID, "")
@@ -246,6 +288,9 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 				opID:        p.opID,
 				fenceSeq:    p.fenceSeq,
 				needDurable: p.needDurable,
+				migID:       p.migID,
+				migRole:     p.migRole,
+				migFenceSeq: p.migFenceSeq,
 			})
 		}
 	}
@@ -255,7 +300,13 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 		if ctx.Err() != nil {
 			return
 		}
-		okRes := &tunnelv1.OperationResult{OperationId: item.opID, Ok: true}
+		okRes := &tunnelv1.OperationResult{
+			OperationId:        item.opID,
+			Ok:                 true,
+			MigrationId:        item.migID,
+			MigrationLeaseRole: item.migRole,
+			MigrationFenceSeq:  item.migFenceSeq,
+		}
 		if item.needDurable && hasStore {
 			if _, _, err := a.recordResultForReplayOpts(a.leaderContext(), item.instanceID, item.fenceSeq, okRes, true, false, false, true); err != nil {
 				a.logger.Warn("persist promoted durable operator stop result failed; keeping pending until next reconcile",

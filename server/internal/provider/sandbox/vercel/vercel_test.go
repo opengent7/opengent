@@ -1087,3 +1087,116 @@ func TestEnsureWithNilEnvOmitsEnvField(t *testing.T) {
 	_, hasEnv := decoded["env"]
 	assert.False(t, hasEnv, "startInit must omit env when nil instead of sending \"env\":null: %s", initBodies[0])
 }
+
+type vercelDiscoveryRoundTripper struct {
+	base           http.RoundTripper
+	mu             sync.Mutex
+	targetPath     string
+	getCount       int
+	failGetStatus  int
+	firstGetStatus int
+	deleteCalls    int
+}
+
+func (rt *vercelDiscoveryRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == rt.targetPath {
+		rt.mu.Lock()
+		switch r.Method {
+		case http.MethodDelete:
+			rt.deleteCalls++
+			rt.mu.Unlock()
+		case http.MethodGet:
+			rt.getCount++
+			n := rt.getCount
+			failStatus := rt.failGetStatus
+			firstStatus := rt.firstGetStatus
+			rt.mu.Unlock()
+			if failStatus != 0 {
+				return &http.Response{
+					StatusCode: failStatus,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"internal_error","message":"injected transient failure"}}`)),
+					Request:    r,
+				}, nil
+			}
+			if firstStatus != 0 && n == 1 {
+				return &http.Response{
+					StatusCode: firstStatus,
+					Header:     http.Header{"Content-Type": []string{"application/json"}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"code":"not_found","message":"injected initial 404"}}`)),
+					Request:    r,
+				}, nil
+			}
+		default:
+			rt.mu.Unlock()
+		}
+	}
+	return rt.base.RoundTrip(r)
+}
+
+func TestVercelMigrationDiscoveryFailClosed(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	x := setup(t)
+	inst := provider.Instance{ID: "ins_vdisc", TenantID: "tnt_1", TargetID: "tgt_1"}
+	req := x.req(inst.ID, "ogi_vdisc")
+	require.NoError(t, x.d.Ensure(ctx, x.target, req))
+	wantHandle := SandboxName(inst.ID)
+	targetPath := "/v2/sandboxes/" + wantHandle
+
+	t.Run("initial_get_transient_error_fails_closed", func(t *testing.T) {
+		rt := &vercelDiscoveryRoundTripper{
+			base:          http.DefaultTransport,
+			targetPath:    targetPath,
+			failGetStatus: http.StatusInternalServerError,
+		}
+		x.d.HTTP = &http.Client{Transport: rt}
+
+		var discovered string
+		err := x.d.Delete(ctx, x.target, provider.DeleteRequest{
+			Instance:           inst,
+			OnDiscoveredHandle: func(h string) { discovered = h },
+		})
+		require.Error(t, err)
+		assert.False(t, errors.Is(err, provider.ErrDiscoveredHandleRequiresPersist))
+		assert.Empty(t, discovered)
+		rt.mu.Lock()
+		deletes := rt.deleteCalls
+		rt.mu.Unlock()
+		assert.Zero(t, deletes, "transient GET error during migration discovery must never issue DELETE")
+	})
+
+	t.Run("delayed_appearance_in_delete_step_persists_before_delete", func(t *testing.T) {
+		rt := &vercelDiscoveryRoundTripper{
+			base:           http.DefaultTransport,
+			targetPath:     targetPath,
+			firstGetStatus: http.StatusNotFound,
+		}
+		x.d.HTTP = &http.Client{Transport: rt}
+
+		var discovered string
+		err := x.d.Delete(ctx, x.target, provider.DeleteRequest{
+			Instance:           inst,
+			OnDiscoveredHandle: func(h string) { discovered = h },
+		})
+		require.ErrorIs(t, err, provider.ErrDiscoveredHandleRequiresPersist)
+		assert.Equal(t, wantHandle, discovered)
+		rt.mu.Lock()
+		deletes := rt.deleteCalls
+		gets := rt.getCount
+		rt.mu.Unlock()
+		assert.GreaterOrEqual(t, gets, 2, "must have reached deleteStep GET after initial 404")
+		assert.Zero(t, deletes, "delayed appearance during deleteStep must fail closed before issuing DELETE")
+	})
+
+	t.Run("bound_delete_with_persisted_handle_succeeds", func(t *testing.T) {
+		x.d.HTTP = &http.Client{Transport: http.DefaultTransport}
+		require.NoError(t, x.d.Delete(ctx, x.target, provider.DeleteRequest{
+			Instance:       inst,
+			ProviderHandle: wantHandle,
+		}))
+		absent, err := x.d.VerifyEphemeralAbsent(ctx, x.target, inst, wantHandle)
+		require.NoError(t, err)
+		assert.True(t, absent)
+	})
+}

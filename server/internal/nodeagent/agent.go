@@ -616,8 +616,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 		}
 		if a.ops != nil {
-			berr := a.ops.beginInternal(instanceID, kind, opID, expectedRunOpID, fenceSeq, verifiedContainerID,
-				kind == "stop" && opID != "", msg.GetEnsure(), &allowCreateData)
+			berr := a.ops.beginWithMeta(instanceID, kind, opID, expectedRunOpID, fenceSeq, verifiedContainerID,
+				kind == "stop" && opID != "", msg.GetEnsure(), &allowCreateData, migMeta)
 			if errors.Is(berr, provider.ErrDataAuthorization) {
 				a.reportOperation(ctx, instanceID, attachMigrationMeta(&tunnelv1.OperationResult{
 					OperationId: opID, ErrorCode: provider.CodeDataAuthorization, Message: berr.Error(),

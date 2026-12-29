@@ -447,6 +447,9 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 		}
 		return nil
 	}
+	if r.OnDiscoveredHandle != nil {
+		return errors.New("computesdk: discovered sandbox missing provider handle; refusing alias delete")
+	}
 	status, err := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, nil)
 	if status == http.StatusNotFound {
 		return nil

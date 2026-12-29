@@ -80,32 +80,39 @@ func (r storedResult) toProto() *tunnelv1.OperationResult {
 	}
 }
 
+type storedMigrationMeta struct {
+	MigrationID        string `json:"migration_id,omitempty"`
+	MigrationLeaseRole int32  `json:"migration_lease_role,omitempty"`
+	MigrationFenceSeq  uint64 `json:"migration_fence_seq,omitempty"`
+}
+
 type instanceOpRecord struct {
-	CompletedStops        map[string]storedResult `json:"completed_stops,omitempty"`
-	StopOrder             []string                `json:"stop_order,omitempty"`
-	MaxAttemptByOp        map[string]int64        `json:"max_attempt_by_op,omitempty"`
-	OpOrder               []string                `json:"op_order,omitempty"`
-	RetiredEnsureOps      map[string]bool         `json:"retired_ensure_ops,omitempty"`
-	RetiredOrder          []string                `json:"retired_order,omitempty"`
-	MaxFenceSeq           uint64                  `json:"max_fence_seq,omitempty"`
-	LastEnsureOpBase      string                  `json:"last_ensure_op_base,omitempty"`
-	LastContainerToken    string                  `json:"last_container_token,omitempty"`
-	LastContainerTokenOp  string                  `json:"last_container_token_op,omitempty"`
-	LastOpBase            string                  `json:"last_op_base,omitempty"`
-	PendingStopOpID       string                  `json:"pending_stop_op_id,omitempty"`
-	PriorPendingStopOpIDs []string                `json:"prior_pending_stop_op_ids,omitempty"`
-	PendingStopTokens     map[string]string       `json:"pending_stop_tokens,omitempty"`
-	PendingStopFences     map[string]uint64       `json:"pending_stop_fences,omitempty"`
-	LastStoppedOpID       string                  `json:"last_stopped_op_id,omitempty"`
-	LastStoppedToken      string                  `json:"last_stopped_token,omitempty"`
-	Deleted               bool                    `json:"deleted,omitempty"`
-	PendingResult         *storedResult           `json:"pending_result,omitempty"`
-	LastResult            *storedResult           `json:"last_result,omitempty"`
-	DataGeneration        int32                   `json:"data_generation,omitempty"`
-	DataOwnerOpID         string                  `json:"data_owner_op_id,omitempty"`
-	DataTenantID          string                  `json:"data_tenant_id,omitempty"`
-	DataDispatched        bool                    `json:"data_dispatched,omitempty"`
-	DataVerified          bool                    `json:"data_verified,omitempty"`
+	CompletedStops        map[string]storedResult        `json:"completed_stops,omitempty"`
+	StopOrder             []string                       `json:"stop_order,omitempty"`
+	MaxAttemptByOp        map[string]int64               `json:"max_attempt_by_op,omitempty"`
+	OpOrder               []string                       `json:"op_order,omitempty"`
+	RetiredEnsureOps      map[string]bool                `json:"retired_ensure_ops,omitempty"`
+	RetiredOrder          []string                       `json:"retired_order,omitempty"`
+	MaxFenceSeq           uint64                         `json:"max_fence_seq,omitempty"`
+	LastEnsureOpBase      string                         `json:"last_ensure_op_base,omitempty"`
+	LastContainerToken    string                         `json:"last_container_token,omitempty"`
+	LastContainerTokenOp  string                         `json:"last_container_token_op,omitempty"`
+	LastOpBase            string                         `json:"last_op_base,omitempty"`
+	PendingStopOpID       string                         `json:"pending_stop_op_id,omitempty"`
+	PriorPendingStopOpIDs []string                       `json:"prior_pending_stop_op_ids,omitempty"`
+	PendingStopTokens     map[string]string              `json:"pending_stop_tokens,omitempty"`
+	PendingStopFences     map[string]uint64              `json:"pending_stop_fences,omitempty"`
+	PendingStopMeta       map[string]storedMigrationMeta `json:"pending_stop_meta,omitempty"`
+	LastStoppedOpID       string                         `json:"last_stopped_op_id,omitempty"`
+	LastStoppedToken      string                         `json:"last_stopped_token,omitempty"`
+	Deleted               bool                           `json:"deleted,omitempty"`
+	PendingResult         *storedResult                  `json:"pending_result,omitempty"`
+	LastResult            *storedResult                  `json:"last_result,omitempty"`
+	DataGeneration        int32                          `json:"data_generation,omitempty"`
+	DataOwnerOpID         string                         `json:"data_owner_op_id,omitempty"`
+	DataTenantID          string                         `json:"data_tenant_id,omitempty"`
+	DataDispatched        bool                           `json:"data_dispatched,omitempty"`
+	DataVerified          bool                           `json:"data_verified,omitempty"`
 }
 
 func (r *instanceOpRecord) clone() *instanceOpRecord {
@@ -153,6 +160,12 @@ func (r *instanceOpRecord) clone() *instanceOpRecord {
 		cp.PendingStopFences = make(map[string]uint64, len(r.PendingStopFences))
 		for k, v := range r.PendingStopFences {
 			cp.PendingStopFences[k] = v
+		}
+	}
+	if r.PendingStopMeta != nil {
+		cp.PendingStopMeta = make(map[string]storedMigrationMeta, len(r.PendingStopMeta))
+		for k, v := range r.PendingStopMeta {
+			cp.PendingStopMeta[k] = v
 		}
 	}
 	if r.PendingResult != nil {
@@ -596,6 +609,7 @@ func recordCompletedStopLocked(rec *instanceOpRecord, opID string, sr storedResu
 	rec.PriorPendingStopOpIDs = nil
 	rec.PendingStopTokens = nil
 	rec.PendingStopFences = nil
+	rec.PendingStopMeta = nil
 }
 
 func putCompletedStopLocked(rec *instanceOpRecord, opID string, sr storedResult) {
@@ -623,7 +637,7 @@ func putCompletedStopLocked(rec *instanceOpRecord, opID string, sr storedResult)
 	rec.CompletedStops[opID] = sr
 }
 
-func pushPendingStopLocked(rec *instanceOpRecord, opID, targetToken string, fenceSeq uint64) {
+func pushPendingStopLocked(rec *instanceOpRecord, opID, targetToken string, fenceSeq uint64, meta migrationResultMeta) {
 	if opID == "" {
 		return
 	}
@@ -636,6 +650,7 @@ func pushPendingStopLocked(rec *instanceOpRecord, opID, targetToken string, fenc
 				for _, old := range evicted {
 					delete(rec.PendingStopTokens, old)
 					delete(rec.PendingStopFences, old)
+					delete(rec.PendingStopMeta, old)
 				}
 				rec.PriorPendingStopOpIDs = rec.PriorPendingStopOpIDs[len(rec.PriorPendingStopOpIDs)-maxStopsPerInstance:]
 			}
@@ -655,6 +670,16 @@ func pushPendingStopLocked(rec *instanceOpRecord, opID, targetToken string, fenc
 		}
 		rec.PendingStopFences[opID] = fenceSeq
 	}
+	if meta.id != "" || meta.role != tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED || meta.fenceSeq != 0 {
+		if rec.PendingStopMeta == nil {
+			rec.PendingStopMeta = map[string]storedMigrationMeta{}
+		}
+		rec.PendingStopMeta[opID] = storedMigrationMeta{
+			MigrationID:        meta.id,
+			MigrationLeaseRole: int32(meta.role),
+			MigrationFenceSeq:  meta.fenceSeq,
+		}
+	}
 }
 
 func retirePendingStopLocked(rec *instanceOpRecord, opID string) {
@@ -668,6 +693,10 @@ func retirePendingStopLocked(rec *instanceOpRecord, opID string) {
 	delete(rec.PendingStopFences, opID)
 	if len(rec.PendingStopFences) == 0 {
 		rec.PendingStopFences = nil
+	}
+	delete(rec.PendingStopMeta, opID)
+	if len(rec.PendingStopMeta) == 0 {
+		rec.PendingStopMeta = nil
 	}
 	rec.PriorPendingStopOpIDs = removeFromSlice(rec.PriorPendingStopOpIDs, opID)
 	if rec.PendingStopOpID == opID {

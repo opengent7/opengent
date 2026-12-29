@@ -965,12 +965,17 @@ func TestComputeSDKAndNativeSandboxCodexR1Boundaries(t *testing.T) {
 			handleID := "sbx_real_B"
 			handleState := "running"
 			respIDOverride := ""
+			getStatusOverride := 0
 			var deletePaths []string
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mu.Lock()
 				defer mu.Unlock()
 				switch {
 				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/"):
+					if getStatusOverride != 0 {
+						w.WriteHeader(getStatusOverride)
+						return
+					}
 					id := strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/")
 					switch id {
 					case "ins_alias":
@@ -1183,6 +1188,46 @@ func TestComputeSDKAndNativeSandboxCodexR1Boundaries(t *testing.T) {
 			mu.Unlock()
 			if len(normalPaths) != 1 || normalPaths[0] != handleID {
 				t.Fatalf("%s normal Delete must NEVER fall back to DELETE /v1/sandboxes/%s, got %v", kind, inst.ID, normalPaths)
+			}
+
+			mu.Lock()
+			aliasBound = true
+			handleExists = true
+			handleState = "running"
+			respIDOverride = "<empty>"
+			deletePaths = nil
+			mu.Unlock()
+			var emptyCbHandle string
+			err = drv.Delete(ctx, tgt, provider.DeleteRequest{
+				Instance:           inst,
+				Rebuild:            true,
+				OnDiscoveredHandle: func(h string) { emptyCbHandle = h },
+			})
+			if err == nil || !strings.Contains(err.Error(), "refusing alias delete") || emptyCbHandle != "" {
+				t.Fatalf("%s Delete with OnDiscoveredHandle and empty discovered ID must fail closed without alias delete, err=%v cb=%q", kind, err, emptyCbHandle)
+			}
+			mu.Lock()
+			emptyPaths := append([]string(nil), deletePaths...)
+			respIDOverride = ""
+			getStatusOverride = http.StatusInternalServerError
+			mu.Unlock()
+			if len(emptyPaths) != 0 {
+				t.Fatalf("%s Delete with empty discovered ID must send 0 DELETEs, got %v", kind, emptyPaths)
+			}
+			err = drv.Delete(ctx, tgt, provider.DeleteRequest{
+				Instance:           inst,
+				Rebuild:            true,
+				OnDiscoveredHandle: func(h string) { emptyCbHandle = h },
+			})
+			if err == nil || emptyCbHandle != "" {
+				t.Fatalf("%s Delete with OnDiscoveredHandle and GET 500 must fail closed, err=%v cb=%q", kind, err, emptyCbHandle)
+			}
+			mu.Lock()
+			errPaths := append([]string(nil), deletePaths...)
+			getStatusOverride = 0
+			mu.Unlock()
+			if len(errPaths) != 0 {
+				t.Fatalf("%s Delete with GET 500 must send 0 DELETEs, got %v", kind, errPaths)
 			}
 
 			mu.Lock()

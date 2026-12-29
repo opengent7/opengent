@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -724,5 +725,136 @@ func TestOperatorMigrationMetadataMatrixEnsureStopDelete(t *testing.T) {
 	assertMeta(t, rStopPersist, "mig_opm1", stopRole, 4)
 	if rStopPersist.GetOk() || rStopPersist.GetErrorCode() != "STATE_PERSIST_ERROR" {
 		t.Fatalf("expected STATE_PERSIST_ERROR on operator stop, got %+v", rStopPersist)
+	}
+}
+
+func TestOperatorAsyncStopReconciliationPreservesMigrationMetadata(t *testing.T) {
+	ctx := context.Background()
+	role := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY
+
+	assertMetaOK := func(t *testing.T, r *tunnelv1.OperationResult, opID, migID string, wantRole tunnelv1.MigrationLeaseRole, fence uint64) {
+		t.Helper()
+		if r == nil || !r.GetOk() || r.GetOperationId() != opID {
+			t.Fatalf("expected Ok=true result for %s, got %+v", opID, r)
+		}
+		if r.GetMigrationId() != migID || r.GetMigrationLeaseRole() != wantRole || r.GetMigrationFenceSeq() != fence {
+			t.Fatalf("promoted operator stop lost migration metadata: got (id=%q role=%v fence=%d), want (id=%q role=%v fence=%d)",
+				r.GetMigrationId(), r.GetMigrationLeaseRole(), r.GetMigrationFenceSeq(), migID, wantRole, fence)
+		}
+	}
+
+	for _, tc := range []struct {
+		name           string
+		useStore       bool
+		requireDurable bool
+		deleteCR       bool
+	}{
+		{name: "durable_settled_stopped_cr", useStore: true, requireDurable: true, deleteCR: false},
+		{name: "durable_missing_cr", useStore: true, requireDurable: true, deleteCR: true},
+		{name: "in_memory_settled_stopped_cr", useStore: false, requireDurable: false, deleteCR: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := newFake()
+			a := New(inst, nil, quietOpLog)
+			var store *memOperatorResultStore
+			if tc.useStore {
+				store = &memOperatorResultStore{}
+				if err := a.SetResultStore(ctx, store); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sender := &opCaptureSender{}
+			a.SetSender(sender)
+
+			id := "ins_op_async_" + tc.name
+			migID := "mig_op_async_" + tc.name
+			stopOpID := "opr_op_async_stop.1"
+
+			a.HandleControl(ctx, &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_Ensure{
+					Ensure: &tunnelv1.EnsureInstance{
+						OperationId: "opr_op_async_run.1",
+						InstanceId:  id,
+						FenceSeq:    3,
+					},
+				},
+			})
+			a.wg.Wait()
+
+			inst.mu.Lock()
+			inst.stopErr = errors.New("apiserver timeout")
+			inst.mu.Unlock()
+
+			a.HandleControl(ctx, &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_Stop{
+					Stop: &tunnelv1.StopInstance{
+						OperationId:           stopOpID,
+						InstanceId:            id,
+						FenceSeq:              9,
+						RequireDurableStopAck: tc.requireDurable,
+						ExpectedRunOpId:       "opr_op_async_run",
+						MigrationId:           migID,
+						MigrationLeaseRole:    role,
+						MigrationFenceSeq:     9,
+					},
+				},
+			})
+			a.wg.Wait()
+
+			inst.mu.Lock()
+			inst.stopErr = nil
+			if tc.deleteCR {
+				delete(inst.items, id)
+			} else {
+				ai := inst.items[id]
+				ai.Spec.Running = false
+				ai.Spec.AttemptID = stopOpID
+				ai.Status = v1alpha1.AgentInstanceStatus{
+					Phase:             v1alpha1.PhaseStopped,
+					ObservedAttemptID: stopOpID,
+				}
+			}
+			inst.mu.Unlock()
+
+			a.SetSender(&captureSender{failErr: context.DeadlineExceeded})
+			a.Reconcile(ctx)
+
+			if store != nil {
+				store.mu.Lock()
+				saved, ok := store.snap.Pending[id]
+				store.mu.Unlock()
+				if !ok || !saved.Ok || saved.OperationID != stopOpID {
+					t.Fatalf("expected promoted durable stop in ResultStore, ok=%v saved=%+v", ok, saved)
+				}
+				if saved.MigrationID != migID ||
+					tunnelv1.MigrationLeaseRole(saved.MigrationLeaseRole) != role ||
+					saved.MigrationFenceSeq != 9 {
+					t.Fatalf("durable ResultStore promoted stop lost migration metadata: %+v", saved)
+				}
+
+				restarted := New(inst, nil, quietOpLog)
+				if err := restarted.SetResultStore(ctx, store); err != nil {
+					t.Fatal(err)
+				}
+				replaySender := &captureSender{}
+				restarted.SetSender(replaySender)
+				restarted.ReplayResults(ctx, true)
+				if len(replaySender.results) != 1 {
+					t.Fatalf("expected 1 replayed result after restart, got %+v", replaySender.results)
+				}
+				assertMetaOK(t, replaySender.results[0], stopOpID, migID, role, 9)
+			} else {
+				replaySender := &captureSender{}
+				a.SetSender(replaySender)
+				a.ReplayResults(ctx, true)
+				var promoted *tunnelv1.OperationResult
+				for _, r := range replaySender.results {
+					if r.GetOperationId() == stopOpID {
+						promoted = r
+					}
+				}
+				assertMetaOK(t, promoted, stopOpID, migID, role, 9)
+			}
+		})
 	}
 }

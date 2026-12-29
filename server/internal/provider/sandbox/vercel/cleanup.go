@@ -108,13 +108,25 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, req provider.Dele
 	if handle := strings.TrimSpace(req.ProviderHandle); handle != "" && handle != r.proof.Scope.Name && (r.proof.Session == "" || handle != r.proof.Session) {
 		return fmt.Errorf("%w: provider handle %q does not match sandbox %q", ErrOwnership, handle, r.proof.Scope.Name)
 	}
-	if strings.TrimSpace(req.ProviderHandle) == "" && req.OnDiscoveredHandle != nil {
-		if cur, gerr := r.get(ctx); gerr == nil && cur != nil {
+	discoverOnMissingHandle := strings.TrimSpace(req.ProviderHandle) == "" && req.OnDiscoveredHandle != nil
+	if discoverOnMissingHandle {
+		cur, gerr := r.get(ctx)
+		if gerr != nil {
+			return gerr
+		}
+		if cur != nil {
 			req.OnDiscoveredHandle(cur.Sandbox.Name)
 			return fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, cur.Sandbox.Name)
 		}
 	}
-	if err := r.purge(ctx); err != nil {
+	var onDiscover func(string)
+	if discoverOnMissingHandle {
+		onDiscover = req.OnDiscoveredHandle
+	}
+	if err := r.purge(ctx, onDiscover); err != nil {
+		if errors.Is(err, provider.ErrDiscoveredHandleRequiresPersist) {
+			return err
+		}
 		return fmt.Errorf("%w: %w", ErrDataCleanupRequired, err)
 	}
 	return nil
@@ -125,10 +137,11 @@ type deleteProgress struct {
 	primaryAccepted   bool
 	finalSnapshot     string
 	acceptedSnapshots map[string]bool
+	onDiscover        func(string)
 }
 
-func (r *resource) purge(ctx context.Context) error {
-	progress := &deleteProgress{session: r.proof.Session, acceptedSnapshots: make(map[string]bool)}
+func (r *resource) purge(ctx context.Context, onDiscover func(string)) error {
+	progress := &deleteProgress{session: r.proof.Session, acceptedSnapshots: make(map[string]bool), onDiscover: onDiscover}
 	failures := 0
 	backoff := r.d.interval()
 	for {
@@ -168,6 +181,10 @@ func (r *resource) deleteStep(ctx context.Context, progress *deleteProgress) (bo
 		return false, err
 	}
 	if s != nil {
+		if progress.onDiscover != nil {
+			progress.onDiscover(s.Sandbox.Name)
+			return true, fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, s.Sandbox.Name)
+		}
 		if p.Removed {
 			return false, fmt.Errorf("%w: sandbox reappeared after deletion", ErrOwnership)
 		}

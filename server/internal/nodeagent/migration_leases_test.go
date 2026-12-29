@@ -2,6 +2,7 @@ package nodeagent
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -604,4 +605,107 @@ func TestNodeAgentMigrationMetadataMatrixEnsureStopDelete(t *testing.T) {
 			t.Fatalf("expected STATE_PERSIST_ERROR, got %+v", r)
 		}
 	})
+}
+
+type migrationAmbiguousStopProvider struct {
+	*fakeProvider
+	stopErr error
+}
+
+func (p *migrationAmbiguousStopProvider) Stop(_ context.Context, id string, grace time.Duration) error {
+	p.record("stop:" + id + ":" + grace.String())
+	if p.stopErr != nil {
+		return p.stopErr
+	}
+	p.mu.Lock()
+	p.instances[id] = docker.StateStopped
+	p.mu.Unlock()
+	return nil
+}
+
+func TestNodeAgentAsyncStopReconciliationPreservesMigrationMetadata(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	dir := t.TempDir()
+
+	prov := &migrationAmbiguousStopProvider{
+		fakeProvider: newFake(),
+		stopErr:      errors.New("docker daemon timeout"),
+	}
+	prov.detail = "running"
+
+	a := New(prov, "", logger)
+	a.SetStateDir(dir)
+	sender := &captureSender{}
+	a.SetSender(sender)
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Ensure{
+			Ensure: &tunnelv1.EnsureInstance{
+				OperationId: "opr_async_run.1",
+				InstanceId:  "ins_async_1",
+				FenceSeq:    5,
+			},
+		},
+	})
+	a.wg.Wait()
+
+	role := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_TEMP_CAPTURE
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{
+			Stop: &tunnelv1.StopInstance{
+				OperationId:           "opr_async_stop.1",
+				InstanceId:            "ins_async_1",
+				FenceSeq:              8,
+				RequireDurableStopAck: true,
+				ExpectedRunOpId:       "opr_async_run",
+				MigrationId:           "mig_async_1",
+				MigrationLeaseRole:    role,
+				MigrationFenceSeq:     8,
+			},
+		},
+	})
+	a.wg.Wait()
+
+	prov2 := newFake()
+	prov2.instances["ins_async_1"] = docker.StateStopped
+	prov2.detail = "exited"
+
+	a2 := New(prov2, "", logger)
+	a2.SetStateDir(dir)
+	sender2 := &captureSender{}
+	a2.SetSender(sender2)
+	a2.Reconcile(ctx)
+
+	var promoted *tunnelv1.OperationResult
+	sender2.mu.Lock()
+	for i := len(sender2.msgs) - 1; i >= 0; i-- {
+		if r := sender2.msgs[i].GetResult(); r != nil && r.GetOperationId() == "opr_async_stop.1" {
+			promoted = r
+			break
+		}
+	}
+	sender2.mu.Unlock()
+	if promoted == nil || !promoted.GetOk() {
+		t.Fatalf("expected promoted Ok=true OperationResult after async reconcile, got %+v", promoted)
+	}
+	if promoted.GetMigrationId() != "mig_async_1" ||
+		promoted.GetMigrationLeaseRole() != role ||
+		promoted.GetMigrationFenceSeq() != 8 {
+		t.Fatalf("promoted async stop result lost migration metadata: %+v", promoted)
+	}
+
+	reloaded := newOpTracker()
+	if err := reloaded.loadFromDir(dir); err != nil {
+		t.Fatalf("reload WAL after async reconcile: %v", err)
+	}
+	completed := reloaded.completedStop("ins_async_1", "opr_async_stop.1")
+	if completed == nil || !completed.GetOk() {
+		t.Fatalf("expected persisted completed stop in WAL, got %+v", completed)
+	}
+	if completed.GetMigrationId() != "mig_async_1" ||
+		completed.GetMigrationLeaseRole() != role ||
+		completed.GetMigrationFenceSeq() != 8 {
+		t.Fatalf("persisted WAL completed stop lost migration metadata: %+v", completed)
+	}
 }
