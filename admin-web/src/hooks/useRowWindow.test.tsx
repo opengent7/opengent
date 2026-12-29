@@ -417,4 +417,119 @@ describe("useRowWindow", () => {
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
     }
   });
+
+  it("handles empty and dynamic list transitions (0 -> 200 -> 0 -> 200 -> 30 -> 500) and scrollToRow on empty safely", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      let latest = {
+        enabled: false,
+        range: { startIndex: 0, endIndex: 0, topSpacer: 0, bottomSpacer: 0 } as VirtualWindow,
+        scrollToRow: (_index: number) => {},
+      };
+      const { rerender } = render(
+        <WindowProbe
+          count={0}
+          rowHeight={64}
+          height={400}
+          threshold={50}
+          onRender={(snap) => {
+            latest = snap;
+          }}
+        />,
+      );
+      const scroller = screen.getByTestId("row-window-scroller");
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 400 });
+
+      act(() => {
+        latest.scrollToRow(10);
+      });
+      expect(latest.enabled).toBe(false);
+      expect(latest.range).toEqual({ startIndex: 0, endIndex: 0, topSpacer: 0, bottomSpacer: 0 });
+
+      rerender(
+        <WindowProbe
+          count={200}
+          rowHeight={64}
+          height={400}
+          threshold={50}
+          onRender={(snap) => {
+            latest = snap;
+          }}
+        />,
+      );
+      expect(latest.enabled).toBe(true);
+      act(() => {
+        scroller.scrollTop = 100 * 64;
+        fireEvent.scroll(scroller);
+      });
+      expect(latest.range).toEqual(computeVirtualWindow(100 * 64, 400, 200, 64));
+
+      rerender(
+        <WindowProbe
+          count={0}
+          rowHeight={64}
+          height={400}
+          threshold={50}
+          onRender={(snap) => {
+            latest = snap;
+          }}
+        />,
+      );
+      expect(latest.enabled).toBe(false);
+      expect(latest.range).toEqual({ startIndex: 0, endIndex: 0, topSpacer: 0, bottomSpacer: 0 });
+
+      scroller.scrollTop = 0;
+      rerender(
+        <WindowProbe
+          count={200}
+          rowHeight={64}
+          height={400}
+          threshold={50}
+          onRender={(snap) => {
+            latest = snap;
+          }}
+        />,
+      );
+      expect(latest.enabled).toBe(true);
+      expect(latest.range).toEqual(computeVirtualWindow(0, 400, 200, 64));
+
+      rerender(
+        <WindowProbe
+          count={30}
+          rowHeight={64}
+          height={400}
+          threshold={50}
+          onRender={(snap) => {
+            latest = snap;
+          }}
+        />,
+      );
+      expect(latest.enabled).toBe(false);
+      expect(latest.range).toEqual({ startIndex: 0, endIndex: 30, topSpacer: 0, bottomSpacer: 0 });
+
+      rerender(
+        <WindowProbe
+          count={500}
+          rowHeight={64}
+          height={400}
+          threshold={50}
+          onRender={(snap) => {
+            latest = snap;
+          }}
+        />,
+      );
+      expect(latest.enabled).toBe(true);
+      expect(latest.range).toEqual(computeVirtualWindow(0, 400, 500, 64));
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
 });
