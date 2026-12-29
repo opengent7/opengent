@@ -5,7 +5,10 @@ import {
   type QueryKey,
   infiniteQueryOptions,
   queryOptions,
+  useInfiniteQuery,
+  useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
 
 import { runtimeCatalogQuery } from "~/api/runtimes";
 import { api } from "~/api/client";
@@ -83,103 +86,272 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
       ),
   });
 
-type CursorListPage<TItem> = {
+const INFINITE_MULTI_PAGE_POLL_MS = 15_000;
+const INFINITE_MULTI_PAGE_POLL_MAX_MS = 60_000;
+const INFINITE_PAGE0_DEDUP_MS = 1_000;
+
+export type CursorListPage<TItem> = {
   items: TItem[];
   next_page_token?: string;
 };
 
-type TailReuseState<TItem> = {
-  pages: readonly CursorListPage<TItem>[];
-  nextIndex: number;
-  seenIds: Set<string | number>;
-  displacedFromFirst: TItem[];
-};
+function hasTransitionalSnapshot(items: readonly { status: string }[] | undefined): boolean {
+  return Boolean(items?.some((s) => ["pending", "uploading", "deleting"].includes(s.status)));
+}
 
-const tailReuseBySignal = new WeakMap<AbortSignal, TailReuseState<unknown>>();
-
-async function fetchInfinitePageReusingTail<
+export function mergeInfiniteFirstPage<
   TPage extends CursorListPage<TItem>,
   TItem = TPage["items"][number],
 >(
-  ctx: {
-    client: QueryClient;
-    queryKey: QueryKey;
-    pageParam: string | undefined;
-    signal: AbortSignal;
-  },
-  fetchPage: (pageParam: string | undefined) => Promise<TPage>,
+  cached: InfiniteData<TPage, string | undefined>,
+  firstPage: TPage,
   getItemId: (item: TPage["items"][number]) => string | number,
   options?: { preserveDisplaced?: boolean },
-): Promise<TPage> {
-  if (ctx.pageParam === undefined) {
-    const firstPage = await fetchPage(undefined);
-    const cached = ctx.client.getQueryData<InfiniteData<TPage, string | undefined>>(ctx.queryKey);
-    const state = ctx.client.getQueryState(ctx.queryKey);
-    if (cached && cached.pages.length > 1 && !state?.isInvalidated && state?.status !== "error") {
-      const seenIds = new Set<string | number>(firstPage.items.map(getItemId));
-      const displacedFromFirst: TItem[] = [];
-      if (options?.preserveDisplaced) {
-        for (const item of cached.pages[0]?.items ?? []) {
-          const id = getItemId(item);
-          if (!seenIds.has(id)) {
-            seenIds.add(id);
-            displacedFromFirst.push(item);
-          }
-        }
-      }
-      tailReuseBySignal.set(ctx.signal, {
-        pages: cached.pages,
-        nextIndex: 1,
-        seenIds,
-        displacedFromFirst,
-      });
-    }
-    return firstPage;
+): InfiniteData<TPage, string | undefined> {
+  if (firstPage.next_page_token == null) {
+    return {
+      pages: [firstPage],
+      pageParams: [cached.pageParams[0]],
+    };
   }
-  const reuse = tailReuseBySignal.get(ctx.signal) as TailReuseState<TItem> | undefined;
-  if (reuse && reuse.nextIndex < reuse.pages.length) {
-    const cachedPage = reuse.pages[reuse.nextIndex] as TPage;
-    const isFirstTailPage = reuse.nextIndex === 1;
-    reuse.nextIndex += 1;
-    const items: TItem[] = isFirstTailPage ? [...reuse.displacedFromFirst] : [];
+  const seenIds = new Set<string | number>(firstPage.items.map(getItemId));
+  const displacedFromFirst: TItem[] = [];
+  if (options?.preserveDisplaced) {
+    for (const item of cached.pages[0]?.items ?? []) {
+      const id = getItemId(item);
+      if (!seenIds.has(id)) {
+        seenIds.add(id);
+        displacedFromFirst.push(item);
+      }
+    }
+  }
+  const tailPages = cached.pages.slice(1).map((cachedPage, idx) => {
+    const items: TItem[] = idx === 0 ? [...displacedFromFirst] : [];
     for (const item of cachedPage.items) {
       const id = getItemId(item);
-      if (!reuse.seenIds.has(id)) {
-        reuse.seenIds.add(id);
+      if (!seenIds.has(id)) {
+        seenIds.add(id);
         items.push(item);
       }
     }
     return { ...cachedPage, items };
-  }
-  return fetchPage(ctx.pageParam);
+  });
+  return {
+    pages: [firstPage, ...tailPages],
+    pageParams: cached.pageParams,
+  };
 }
+
+type InfinitePage0PollConfig<TItem, TPage extends CursorListPage<TItem>> = {
+  queryClient: QueryClient;
+  queryKey: QueryKey;
+  fetchFirstPage: (signal: AbortSignal) => Promise<TPage>;
+  getItemId: (item: TItem) => string | number;
+  preserveDisplaced?: boolean;
+};
+
+function startInfinitePage0Poll<TItem, TPage extends CursorListPage<TItem>>(
+  config: InfinitePage0PollConfig<TItem, TPage>,
+): () => void {
+  let disposed = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let inFlight: AbortController | undefined;
+  let failures = 0;
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+
+  const isHidden = () => typeof document !== "undefined" && document.hidden === true;
+
+  const schedule = () => {
+    clearTimer();
+    if (disposed || isHidden()) return;
+    const delay = Math.min(
+      INFINITE_MULTI_PAGE_POLL_MS * 2 ** Math.min(failures, 4),
+      INFINITE_MULTI_PAGE_POLL_MAX_MS,
+    );
+    timer = setTimeout(() => {
+      timer = undefined;
+      void tick();
+    }, delay);
+  };
+
+  const tick = async () => {
+    if (disposed || isHidden()) return;
+    const state = config.queryClient.getQueryState<InfiniteData<TPage, string | undefined>>(
+      config.queryKey,
+    );
+    if (
+      !state ||
+      state.fetchStatus !== "idle" ||
+      state.isInvalidated ||
+      state.status !== "success" ||
+      (state.data?.pages.length ?? 0) <= 1 ||
+      Date.now() - state.dataUpdatedAt < INFINITE_PAGE0_DEDUP_MS
+    ) {
+      schedule();
+      return;
+    }
+    const baselineUpdateCount = state.dataUpdateCount;
+    const ac = new AbortController();
+    inFlight = ac;
+    try {
+      const firstPage = await config.fetchFirstPage(ac.signal);
+      if (disposed || ac.signal.aborted) return;
+      failures = 0;
+      const latest = config.queryClient.getQueryState<InfiniteData<TPage, string | undefined>>(
+        config.queryKey,
+      );
+      if (
+        latest &&
+        latest.fetchStatus === "idle" &&
+        !latest.isInvalidated &&
+        latest.status === "success" &&
+        latest.dataUpdateCount === baselineUpdateCount &&
+        (latest.data?.pages.length ?? 0) > 1
+      ) {
+        config.queryClient.setQueryData<InfiniteData<TPage, string | undefined>>(
+          config.queryKey,
+          (old) =>
+            old && old.pages.length > 1
+              ? mergeInfiniteFirstPage(old, firstPage, config.getItemId, {
+                  preserveDisplaced: config.preserveDisplaced,
+                })
+              : old,
+        );
+      }
+    } catch {
+      if (disposed || ac.signal.aborted) return;
+      failures += 1;
+    } finally {
+      if (inFlight === ac) inFlight = undefined;
+    }
+    if (!disposed) schedule();
+  };
+
+  const onVisibilityChange = () => {
+    if (disposed) return;
+    if (isHidden()) {
+      clearTimer();
+    } else if (!inFlight && timer === undefined) {
+      schedule();
+    }
+  };
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", onVisibilityChange);
+  }
+  schedule();
+
+  return () => {
+    disposed = true;
+    clearTimer();
+    inFlight?.abort();
+    inFlight = undefined;
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    }
+  };
+}
+
+function useMultiPageFirstPagePoll<TItem, TPage extends CursorListPage<TItem>>(
+  enabled: boolean,
+  tenant: string,
+  id: string,
+  feed: "snapshots" | "operations" | "events",
+  fetchFirstPage: (tenant: string, id: string, signal: AbortSignal) => Promise<TPage>,
+  getItemId: (item: TItem) => string | number,
+  preserveDisplaced?: boolean,
+) {
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (!enabled) return;
+    return startInfinitePage0Poll({
+      queryClient,
+      queryKey: [...instanceKeys.detail(tenant, id), feed],
+      fetchFirstPage: (signal) => fetchFirstPage(tenant, id, signal),
+      getItemId,
+      preserveDisplaced,
+    });
+  }, [enabled, feed, fetchFirstPage, getItemId, id, preserveDisplaced, queryClient, tenant]);
+}
+
+const fetchSnapshotsPage0 = (tenant: string, id: string, signal: AbortSignal) =>
+  api.snapshots.listInstance({
+    headers: { "X-OpenGent-Tenant": tenant },
+    path: { instance: id },
+    query: { page_size: 50, page_token: undefined },
+    signal,
+  });
+
+const fetchOperationsPage0 = (tenant: string, id: string, signal: AbortSignal) =>
+  api.instances.listOperations({
+    headers: { "X-OpenGent-Tenant": tenant },
+    path: { instance: id },
+    query: { page_size: 20, page_token: undefined },
+    signal,
+  });
+
+const fetchEventsPage0 = (tenant: string, id: string, signal: AbortSignal) =>
+  api.instances.listEvents({
+    headers: { "X-OpenGent-Tenant": tenant },
+    path: { instance: id },
+    query: {
+      type: ["instance.updated", "instance.warning"],
+      page_size: 20,
+      page_token: undefined,
+    },
+    signal,
+  });
+
+const getSnapshotId = (s: { id: string }) => s.id;
+const getOperationId = (op: { id: string }) => op.id;
+const getEventSeq = (evt: { seq: number }) => evt.seq;
 
 export const instanceSnapshotsQuery = (tenant: string, id: string) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "snapshots"] as const,
-    queryFn: ({ client, queryKey, pageParam, signal }) =>
-      fetchInfinitePageReusingTail(
-        { client, queryKey, pageParam, signal },
-        (token) =>
-          api.snapshots.listInstance({
-            headers: { "X-OpenGent-Tenant": tenant },
-            path: { instance: id },
-            query: { page_size: 50, page_token: token },
-            signal,
-          }),
-        (s) => s.id,
-      ),
+    queryFn: ({ pageParam, signal }) =>
+      api.snapshots.listInstance({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { instance: id },
+        query: { page_size: 50, page_token: pageParam },
+        signal,
+      }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) => {
       const pages = q.state.data?.pages ?? [];
-      const hasTransitional = pages[0]?.items.some((s) =>
-        ["pending", "uploading", "deleting"].includes(s.status),
-      );
-      if (!hasTransitional) return false;
-      return backoffPollInterval(pages.length > 1 ? 15_000 : 3000, q);
+      if (pages.length > 1 || !hasTransitionalSnapshot(pages[0]?.items)) return false;
+      return backoffPollInterval(3000, q);
     },
   });
+
+export function useInstanceSnapshots(
+  tenant: string,
+  id: string,
+  options?: { enabled?: boolean; retry?: boolean | number },
+) {
+  const query = useInfiniteQuery({
+    ...instanceSnapshotsQuery(tenant, id),
+    ...(options?.enabled !== undefined ? { enabled: options.enabled } : {}),
+    ...(options?.retry !== undefined ? { retry: options.retry } : {}),
+  });
+  const pages = query.data?.pages ?? [];
+  useMultiPageFirstPagePoll(
+    options?.enabled !== false && pages.length > 1 && hasTransitionalSnapshot(pages[0]?.items),
+    tenant,
+    id,
+    "snapshots",
+    fetchSnapshotsPage0,
+    getSnapshotId,
+  );
+  return query;
+}
 
 export const instanceQuery = (tenant: string, id: string) =>
   queryOptions({
@@ -203,56 +375,68 @@ export const instanceRuntimesQuery = (_tenantId: string) => runtimeCatalogQuery(
 export const instanceOperationsQuery = (tenant: string, id: string, transitional: boolean) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "operations"] as const,
-    queryFn: ({ client, queryKey, pageParam, signal }) =>
-      fetchInfinitePageReusingTail(
-        { client, queryKey, pageParam, signal },
-        (token) =>
-          api.instances.listOperations({
-            headers: { "X-OpenGent-Tenant": tenant },
-            path: { instance: id },
-            query: { page_size: 20, page_token: token },
-            signal,
-          }),
-        (op) => op.id,
-        { preserveDisplaced: true },
-      ),
+    queryFn: ({ pageParam, signal }) =>
+      api.instances.listOperations({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { instance: id },
+        query: { page_size: 20, page_token: pageParam },
+        signal,
+      }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) =>
-      backoffPollInterval(
-        !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
-        q,
-      ),
+      backoffPollInterval(!transitional || (q.state.data?.pages.length ?? 0) > 1 ? false : 3000, q),
   });
+
+export function useInstanceOperations(tenant: string, id: string, transitional: boolean) {
+  const query = useInfiniteQuery(instanceOperationsQuery(tenant, id, transitional));
+  const pages = query.data?.pages ?? [];
+  useMultiPageFirstPagePoll(
+    transitional && pages.length > 1,
+    tenant,
+    id,
+    "operations",
+    fetchOperationsPage0,
+    getOperationId,
+    true,
+  );
+  return query;
+}
 
 export const instanceEventsQuery = (tenant: string, id: string, transitional: boolean) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "events"] as const,
-    queryFn: ({ client, queryKey, pageParam, signal }) =>
-      fetchInfinitePageReusingTail(
-        { client, queryKey, pageParam, signal },
-        (token) =>
-          api.instances.listEvents({
-            headers: { "X-OpenGent-Tenant": tenant },
-            path: { instance: id },
-            query: {
-              type: ["instance.updated", "instance.warning"],
-              page_size: 20,
-              page_token: token,
-            },
-            signal,
-          }),
-        (evt) => evt.seq,
-        { preserveDisplaced: true },
-      ),
+    queryFn: ({ pageParam, signal }) =>
+      api.instances.listEvents({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { instance: id },
+        query: {
+          type: ["instance.updated", "instance.warning"],
+          page_size: 20,
+          page_token: pageParam,
+        },
+        signal,
+      }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) =>
-      backoffPollInterval(
-        !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
-        q,
-      ),
+      backoffPollInterval(!transitional || (q.state.data?.pages.length ?? 0) > 1 ? false : 3000, q),
   });
+
+export function useInstanceEvents(tenant: string, id: string, transitional: boolean) {
+  const query = useInfiniteQuery(instanceEventsQuery(tenant, id, transitional));
+  const pages = query.data?.pages ?? [];
+  useMultiPageFirstPagePoll(
+    transitional && pages.length > 1,
+    tenant,
+    id,
+    "events",
+    fetchEventsPage0,
+    getEventSeq,
+    true,
+  );
+  return query;
+}
 
 export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>
   queryOptions({

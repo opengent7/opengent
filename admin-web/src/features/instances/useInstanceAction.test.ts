@@ -56,12 +56,14 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
   };
 });
 
+import { advanceSessionEpoch } from "~/features/auth/session";
 import { dashboardKeys } from "~/features/dashboard/api";
 import {
   instanceEventsQuery,
   instanceKeys,
   instanceOperationsQuery,
   instanceSnapshotsQuery,
+  mergeInfiniteFirstPage,
 } from "~/features/instances/api";
 import {
   abortActiveOperationPollers,
@@ -195,205 +197,165 @@ describe("invalidateInstanceViews", () => {
     expect(queryClient.getQueryState(secretsKey)?.isInvalidated).toBe(false);
   });
 
-  it("polls only page 0 (1 HTTP request) while keeping all loaded pages live for snapshots, operations, and events", async () => {
+  it("stops TanStack multi-page refetchInterval when pages.length > 1 and refreshes all loaded pages on manual refetch, stale remount, and invalidateQueries", async () => {
     vi.useFakeTimers();
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    let snapUploading = true;
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+    let version = 1;
     mocks.listSnapshots.mockImplementation(async (args: { query?: { page_token?: string } }) => {
       const token = args.query?.page_token;
       if (!token) {
         return {
-          items: [
-            { id: "snp_0", status: snapUploading ? "uploading" : "available" },
-            { id: "snp_1", status: "available" },
-          ],
-          next_page_token: "c1",
+          items: [{ id: `snp_0_v${version}`, status: "uploading" }],
+          next_page_token: "p1",
         };
       }
-      const n = Number(token.slice(1));
       return {
-        items: [{ id: `snp_${n * 2}`, status: "available" }],
-        next_page_token: n < 5 ? `c${n + 1}` : undefined,
+        items: [{ id: `snp_1_v${version}`, status: "available" }],
       };
     });
 
-    const snapObs = new InfiniteQueryObserver(qc, instanceSnapshotsQuery("acme", "ins_1"));
-    const unsubSnap = snapObs.subscribe(() => {});
+    const obs = new InfiniteQueryObserver(qc, instanceSnapshotsQuery("acme", "ins_full"));
+    const unsub = obs.subscribe(() => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50);
     });
-    for (let i = 0; i < 4; i += 1) {
-      await snapObs.fetchNextPage();
-    }
-    expect(snapObs.getCurrentResult().data?.pages).toHaveLength(5);
-    expect(mocks.listSnapshots).toHaveBeenCalledTimes(5);
-
-    mocks.listSnapshots.mockClear();
-    snapUploading = false;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(15_100);
-    });
-    expect(mocks.listSnapshots).toHaveBeenCalledTimes(1);
-    expect(mocks.listSnapshots).toHaveBeenCalledWith(
-      expect.objectContaining({ query: { page_size: 50, page_token: undefined } }),
-    );
-    expect(snapObs.getCurrentResult().data?.pages).toHaveLength(5);
-    expect(snapObs.getCurrentResult().data?.pages[0]?.items[0]?.status).toBe("available");
+    await obs.fetchNextPage();
+    expect(obs.getCurrentResult().data?.pages).toHaveLength(2);
+    expect(mocks.listSnapshots).toHaveBeenCalledTimes(2);
 
     mocks.listSnapshots.mockClear();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_000);
+      await vi.advanceTimersByTimeAsync(20_000);
     });
     expect(mocks.listSnapshots).not.toHaveBeenCalled();
 
-    await snapObs.fetchNextPage();
-    expect(mocks.listSnapshots).toHaveBeenCalledTimes(1);
-    expect(mocks.listSnapshots).toHaveBeenLastCalledWith(
-      expect.objectContaining({ query: { page_size: 50, page_token: "c5" } }),
-    );
-    expect(snapObs.getCurrentResult().data?.pages).toHaveLength(6);
-    unsubSnap();
+    version = 2;
+    await obs.refetch();
+    expect(mocks.listSnapshots).toHaveBeenCalledTimes(2);
+    expect(obs.getCurrentResult().data?.pages.flatMap((p) => p.items.map((s) => s.id))).toEqual([
+      "snp_0_v2",
+      "snp_1_v2",
+    ]);
 
-    let opInserted = false;
-    mocks.listOperations.mockImplementation(async (args: { query?: { page_token?: string } }) => {
-      const token = args.query?.page_token;
-      if (!token) {
-        return opInserted
-          ? {
-              items: [
-                { id: "op_new", status: "succeeded" },
-                { id: "op_0", status: "succeeded" },
-              ],
-              next_page_token: "c1_shifted",
-            }
-          : {
-              items: [
-                { id: "op_0", status: "running" },
-                { id: "op_1", status: "succeeded" },
-              ],
-              next_page_token: "c1",
-            };
-      }
-      const n = Number(token.slice(1));
-      return {
-        items: [{ id: `op_${n + 1}`, status: "succeeded" }],
-        next_page_token: n < 5 ? `c${n + 1}` : undefined,
-      };
+    unsub();
+    mocks.listSnapshots.mockClear();
+    version = 3;
+    const remountObs = new InfiniteQueryObserver(qc, instanceSnapshotsQuery("acme", "ins_full"));
+    const unsubRemount = remountObs.subscribe(() => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
     });
+    expect(mocks.listSnapshots).toHaveBeenCalledTimes(2);
+    expect(
+      remountObs.getCurrentResult().data?.pages.flatMap((p) => p.items.map((s) => s.id)),
+    ).toEqual(["snp_0_v3", "snp_1_v3"]);
 
-    const opsObs = new InfiniteQueryObserver(qc, instanceOperationsQuery("acme", "ins_1", true));
+    mocks.listSnapshots.mockClear();
+    version = 4;
+    await qc.invalidateQueries({ queryKey: instanceKeys.detail("acme", "ins_full") });
+    expect(mocks.listSnapshots).toHaveBeenCalledTimes(2);
+    expect(
+      remountObs.getCurrentResult().data?.pages.flatMap((p) => p.items.map((s) => s.id)),
+    ).toEqual(["snp_0_v4", "snp_1_v4"]);
+    unsubRemount();
+
+    const opsObs = new InfiniteQueryObserver(qc, instanceOperationsQuery("acme", "ins_full", true));
+    mocks.listOperations.mockImplementation(async (args: { query?: { page_token?: string } }) =>
+      args.query?.page_token
+        ? { items: [{ id: "op_1", status: "succeeded" }] }
+        : { items: [{ id: "op_0", status: "running" }], next_page_token: "o1" },
+    );
     const unsubOps = opsObs.subscribe(() => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50);
     });
-    for (let i = 0; i < 4; i += 1) {
-      await opsObs.fetchNextPage();
-    }
-    expect(opsObs.getCurrentResult().data?.pages).toHaveLength(5);
-
+    await opsObs.fetchNextPage();
     mocks.listOperations.mockClear();
-    opInserted = true;
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(15_100);
+      await vi.advanceTimersByTimeAsync(20_000);
     });
-    expect(mocks.listOperations).toHaveBeenCalledTimes(1);
-    const opPages = opsObs.getCurrentResult().data?.pages ?? [];
-    expect(opPages).toHaveLength(5);
-    expect(opPages[0]?.items.map((o) => o.id)).toEqual(["op_new", "op_0"]);
-    const allOpIds = opPages.flatMap((p) => p.items.map((o) => o.id));
-    expect(allOpIds).toContain("op_1");
-    expect(new Set(allOpIds).size).toBe(allOpIds.length);
+    expect(mocks.listOperations).not.toHaveBeenCalled();
     unsubOps();
 
-    let evtInserted = false;
-    mocks.listEvents.mockImplementation(async (args: { query?: { page_token?: string } }) => {
-      const token = args.query?.page_token;
-      if (!token) {
-        return evtInserted
-          ? { items: [{ seq: 10 }, { seq: 9 }], next_page_token: "e1_shifted" }
-          : { items: [{ seq: 9 }, { seq: 8 }], next_page_token: "e1" };
-      }
-      const n = Number(token.slice(1));
-      return { items: [{ seq: 8 - n }], next_page_token: n < 4 ? `e${n + 1}` : undefined };
-    });
-
-    const evtsObs = new InfiniteQueryObserver(qc, instanceEventsQuery("acme", "ins_1", true));
+    const evtsObs = new InfiniteQueryObserver(qc, instanceEventsQuery("acme", "ins_full", true));
+    mocks.listEvents.mockImplementation(async (args: { query?: { page_token?: string } }) =>
+      args.query?.page_token
+        ? { items: [{ seq: 1 }] }
+        : { items: [{ seq: 2 }], next_page_token: "e1" },
+    );
     const unsubEvts = evtsObs.subscribe(() => {});
     await act(async () => {
       await vi.advanceTimersByTimeAsync(50);
     });
-    for (let i = 0; i < 3; i += 1) {
-      await evtsObs.fetchNextPage();
-    }
+    await evtsObs.fetchNextPage();
     mocks.listEvents.mockClear();
-    evtInserted = true;
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(15_100);
+      await vi.advanceTimersByTimeAsync(20_000);
     });
-    expect(mocks.listEvents).toHaveBeenCalledTimes(1);
-    const evtPages = evtsObs.getCurrentResult().data?.pages ?? [];
-    expect(evtPages).toHaveLength(4);
-    expect(evtPages[0]?.items.map((e) => e.seq)).toEqual([10, 9]);
-    const allSeqs = evtPages.flatMap((p) => p.items.map((e) => e.seq));
-    expect(allSeqs).toContain(8);
-    expect(new Set(allSeqs).size).toBe(allSeqs.length);
+    expect(mocks.listEvents).not.toHaveBeenCalled();
     unsubEvts();
-
-    let snapDeleted = false;
-    mocks.listSnapshots.mockImplementation(async (args: { query?: { page_token?: string } }) => {
-      const token = args.query?.page_token;
-      if (!token) {
-        return snapDeleted
-          ? {
-              items: [
-                { id: "snp_keep", status: "available" },
-                { id: "snp_promoted", status: "available" },
-              ],
-              next_page_token: "d1_new",
-            }
-          : {
-              items: [
-                { id: "snp_del", status: "deleting" },
-                { id: "snp_keep", status: "available" },
-              ],
-              next_page_token: "d1",
-            };
-      }
-      return {
-        items: [
-          { id: "snp_promoted", status: "available" },
-          { id: "snp_tail", status: "available" },
-        ],
-      };
-    });
-
-    const delObs = new InfiniteQueryObserver(qc, instanceSnapshotsQuery("acme", "ins_del"));
-    const unsubDel = delObs.subscribe(() => {});
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(50);
-    });
-    await delObs.fetchNextPage();
-    expect(delObs.getCurrentResult().data?.pages).toHaveLength(2);
-
-    mocks.listSnapshots.mockClear();
-    snapDeleted = true;
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(15_100);
-    });
-    expect(mocks.listSnapshots).toHaveBeenCalledTimes(1);
-    const remainingIds =
-      delObs.getCurrentResult().data?.pages.flatMap((p) => p.items.map((s) => s.id)) ?? [];
-    expect(remainingIds).toEqual(["snp_keep", "snp_promoted", "snp_tail"]);
-    unsubDel();
     qc.clear();
   });
 
-  it("refetches all loaded infinite pages on direct invalidateQueries instead of serving stale tail pages", async () => {
+  it("merges fresh page 0 into cached multi-page infinite data with deduping, displaced preservation, and shrink handling", () => {
+    const mergedAppend = mergeInfiniteFirstPage(
+      {
+        pages: [
+          { items: [{ id: "op_0" }, { id: "op_1" }], next_page_token: "c1" },
+          { items: [{ id: "op_2" }], next_page_token: "c2" },
+        ],
+        pageParams: [undefined, "c1"],
+      },
+      { items: [{ id: "op_new" }, { id: "op_0" }], next_page_token: "c1_shifted" },
+      (o) => o.id,
+      { preserveDisplaced: true },
+    );
+    expect(mergedAppend.pages.map((p) => p.items.map((o) => o.id))).toEqual([
+      ["op_new", "op_0"],
+      ["op_1", "op_2"],
+    ]);
+    expect(mergedAppend.pages[1]?.next_page_token).toBe("c2");
+
+    const mergedDelete = mergeInfiniteFirstPage(
+      {
+        pages: [
+          { items: [{ id: "snp_del" }, { id: "snp_keep" }], next_page_token: "d1" },
+          { items: [{ id: "snp_promoted" }, { id: "snp_tail" }] },
+        ],
+        pageParams: [undefined, "d1"],
+      },
+      { items: [{ id: "snp_keep" }, { id: "snp_promoted" }], next_page_token: "d1_new" },
+      (s) => s.id,
+    );
+    expect(mergedDelete.pages.flatMap((p) => p.items.map((s) => s.id))).toEqual([
+      "snp_keep",
+      "snp_promoted",
+      "snp_tail",
+    ]);
+
+    const mergedShrunk = mergeInfiniteFirstPage(
+      {
+        pages: [{ items: [{ id: "snp_1" }], next_page_token: "d1" }, { items: [{ id: "snp_2" }] }],
+        pageParams: [undefined, "d1"],
+      },
+      { items: [{ id: "snp_2" }] },
+      (s) => s.id,
+    );
+    expect(mergedShrunk.pages).toHaveLength(1);
+    expect(mergedShrunk.pageParams).toEqual([undefined]);
+  });
+
+  it("does not cancel an in-flight invalidateQueries refresh when fetchNextPage uses cancelRefetch: false", async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     let version = 1;
+    let releasePage0V2: (() => void) | undefined;
     mocks.listSnapshots.mockImplementation(async (args: { query?: { page_token?: string } }) => {
       const token = args.query?.page_token;
+      if (version === 2 && !token) {
+        await new Promise<void>((resolve) => {
+          releasePage0V2 = resolve;
+        });
+      }
       if (!token) {
         return {
           items: [{ id: `snp_0_v${version}`, status: "available" }],
@@ -411,23 +373,29 @@ describe("invalidateInstanceViews", () => {
       };
     });
 
-    const obs = new InfiniteQueryObserver(qc, instanceSnapshotsQuery("acme", "ins_inv"));
+    const obs = new InfiniteQueryObserver(qc, instanceSnapshotsQuery("acme", "ins_race"));
     const unsub = obs.subscribe(() => {});
     await waitFor(() => expect(obs.getCurrentResult().isSuccess).toBe(true));
-    await obs.fetchNextPage();
-    await obs.fetchNextPage();
-    expect(obs.getCurrentResult().data?.pages).toHaveLength(3);
+    await obs.fetchNextPage({ cancelRefetch: false });
+    expect(obs.getCurrentResult().data?.pages).toHaveLength(2);
 
-    mocks.listSnapshots.mockClear();
     version = 2;
-    await qc.invalidateQueries({ queryKey: instanceKeys.detail("acme", "ins_inv") });
+    const invalidatePromise = qc.invalidateQueries({
+      queryKey: instanceKeys.detail("acme", "ins_race"),
+    });
+    await waitFor(() => expect(releasePage0V2).toBeDefined());
 
-    expect(mocks.listSnapshots).toHaveBeenCalledTimes(3);
+    const nextPagePromise = obs.fetchNextPage({ cancelRefetch: false });
+    releasePage0V2?.();
+    await Promise.all([invalidatePromise, nextPagePromise]);
+
     expect(obs.getCurrentResult().data?.pages.flatMap((p) => p.items.map((s) => s.id))).toEqual([
       "snp_0_v2",
       "snp_1_v2",
-      "snp_2_v2",
     ]);
+    expect(
+      qc.getQueryState([...instanceKeys.detail("acme", "ins_race"), "snapshots"])?.isInvalidated,
+    ).toBe(false);
     unsub();
     qc.clear();
   });
@@ -747,7 +715,11 @@ describe("Runtime upgrade responses", () => {
     });
     expect(mocks.getOperation).not.toHaveBeenCalled();
     expect(mocks.toastAdd).not.toHaveBeenCalled();
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: dashboardKeys.instanceStats("acme"),
+    });
 
+    mocks.invalidateQueries.mockClear();
     mocks.restore.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
@@ -756,12 +728,14 @@ describe("Runtime upgrade responses", () => {
     );
     const hook2 = renderHook(() => useInstanceAction("acme"));
     const pending2 = hook2.result.current("restore", { id: "ins_2", name: "Staging" });
+    advanceSessionEpoch();
     abortActiveOperationPollers();
     resolveRestore?.({ operation: { id: "op_late_2", status: "queued" } });
     await act(async () => {
       await pending2;
     });
     expect(mocks.getOperation).not.toHaveBeenCalled();
+    expect(mocks.invalidateQueries).not.toHaveBeenCalled();
   });
 
   it("allows two components to poll the same operation without cancelling each other", async () => {

@@ -449,6 +449,9 @@ async function executeInstanceAction(args: {
   }
   if (ac.signal.aborted) {
     release();
+    if (getSessionEpoch() === sessionEpoch && action !== "pin" && action !== "unpin") {
+      void queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) });
+    }
     return;
   }
   const res = result as

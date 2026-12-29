@@ -1,6 +1,5 @@
 import { useRowWindow } from "~/hooks/useRowWindow";
 import type { components } from "@opengent/sdk";
-import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -21,7 +20,7 @@ import {
 } from "~/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { isTransitional } from "~/features/instances/actions";
-import { instanceEventsQuery, instanceOperationsQuery } from "~/features/instances/api";
+import { useInstanceEvents, useInstanceOperations } from "~/features/instances/api";
 import { describeFailure, describeWarning, failureText } from "~/features/instances/failure";
 import { useMemberNames } from "~/features/projects/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -90,9 +89,7 @@ function LoadMore({ hasNext, loading, onMore }: MoreProps) {
 function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
   const { t } = useTranslation(["instances", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const query = useInfiniteQuery(
-    instanceOperationsQuery(tenant, instance.id, isTransitional(instance.state)),
-  );
+  const query = useInstanceOperations(tenant, instance.id, isTransitional(instance.state));
   const items: Operation[] = query.data?.pages.flatMap((p) => p.items) ?? [];
   const {
     range: rows,
@@ -186,8 +183,8 @@ function OperationsTable({ tenant, instance }: InstanceActivityCardProps) {
       </Table>
       <LoadMore
         hasNext={query.hasNextPage}
-        loading={query.isFetchingNextPage}
-        onMore={() => void query.fetchNextPage()}
+        loading={query.isFetching}
+        onMore={() => void query.fetchNextPage({ cancelRefetch: false })}
       />
     </>
   );
@@ -198,9 +195,7 @@ const EVENT_HEIGHT = 56;
 function EventsTimeline({ tenant, instance }: InstanceActivityCardProps) {
   const { t } = useTranslation(["instances", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const query = useInfiniteQuery(
-    instanceEventsQuery(tenant, instance.id, isTransitional(instance.state)),
-  );
+  const query = useInstanceEvents(tenant, instance.id, isTransitional(instance.state));
   const items: InstanceEvent[] = query.data?.pages.flatMap((p) => p.items) ?? [];
   const {
     range: rows,
@@ -247,8 +242,8 @@ function EventsTimeline({ tenant, instance }: InstanceActivityCardProps) {
       )}
       <LoadMore
         hasNext={query.hasNextPage}
-        loading={query.isFetchingNextPage}
-        onMore={() => void query.fetchNextPage()}
+        loading={query.isFetching}
+        onMore={() => void query.fetchNextPage({ cancelRefetch: false })}
       />
       <p className="pt-2 text-xs text-muted-foreground">{t("instances:activity.retention")}</p>
     </>

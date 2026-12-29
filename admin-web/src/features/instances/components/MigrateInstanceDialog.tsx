@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { InfoIcon, TriangleAlertIcon } from "~/components/icons";
 import { useState } from "react";
@@ -23,7 +23,7 @@ import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { toast } from "~/components/ui/toast";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { instanceSnapshotsQuery } from "~/features/instances/api";
+import { useInstanceSnapshots } from "~/features/instances/api";
 import { targetSandboxConfig } from "~/features/instances/compatibility";
 import { invalidateInstanceViews } from "~/features/instances/useInstanceAction";
 import { targetsQuery } from "~/features/machines/api";
@@ -59,10 +59,7 @@ export function MigrateInstanceDialog({
     ...targetsQuery(tenant, instance.project_id),
     retry: false,
   });
-  const snapshots = useInfiniteQuery({
-    ...instanceSnapshotsQuery(tenant, instance.id),
-    retry: false,
-  });
+  const snapshots = useInstanceSnapshots(tenant, instance.id, { retry: false });
 
   const [destinationId, setDestinationId] = useState("");
   const [activationMode, setActivationMode] = useState<ActivationMode>("online");
@@ -267,7 +264,7 @@ export function MigrateInstanceDialog({
                     title={t("instances:migrate.snapshotsLoadFailedTitle")}
                     onRetry={() =>
                       void (snapshots.isFetchNextPageError
-                        ? snapshots.fetchNextPage()
+                        ? snapshots.fetchNextPage({ cancelRefetch: false })
                         : snapshots.refetch())
                     }
                   />
@@ -282,8 +279,8 @@ export function MigrateInstanceDialog({
                   size="sm"
                   variant="outline"
                   className="w-fit"
-                  disabled={snapshots.isFetchingNextPage || migrate.isPending}
-                  onClick={() => void snapshots.fetchNextPage()}
+                  disabled={snapshots.isFetching || migrate.isPending}
+                  onClick={() => void snapshots.fetchNextPage({ cancelRefetch: false })}
                 >
                   {snapshots.isFetchingNextPage ? <Spinner data-icon="inline-start" /> : null}
                   {t("instances:migrate.loadMoreSnapshots")}

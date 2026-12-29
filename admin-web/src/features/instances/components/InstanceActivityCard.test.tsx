@@ -7,14 +7,17 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { InstanceActivityCard } from "~/features/instances/components/InstanceActivityCard";
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 type Instance = components["schemas"]["Instance"];
 
@@ -219,4 +222,112 @@ it("keeps the two member batches stable across operation windows", async () => {
     expect(await screen.findByText("usr_" + index)).toBeVisible();
     expect(members).toHaveBeenCalledTimes(2);
   }
+});
+
+it("polls only page 0 (1 request/tick) for multi-page transitional operations and preserves tail pages", async () => {
+  vi.useFakeTimers();
+  const transitionalInstance = { ...instance, state: "starting" } as unknown as Instance;
+  let inserted = false;
+  const listOps = vi.spyOn(api.instances, "listOperations").mockImplementation(async (args) => {
+    const token = args.query?.page_token;
+    if (!token) {
+      return inserted
+        ? {
+            items: [
+              {
+                id: "op_new",
+                instance_id: "ins_1",
+                type: "start" as const,
+                status: "running" as const,
+                actor_type: "system" as const,
+                error_code: "",
+                error_message: "",
+                created_at: "2026-10-25T09:05:00Z",
+              },
+              {
+                id: "op_1",
+                instance_id: "ins_1",
+                type: "hibernate" as const,
+                status: "succeeded" as const,
+                actor_type: "system" as const,
+                error_code: "",
+                error_message: "",
+                created_at: "2026-10-25T09:00:00Z",
+              },
+            ],
+            next_page_token: "p2_shifted",
+          }
+        : {
+            items: [
+              {
+                id: "op_1",
+                instance_id: "ins_1",
+                type: "hibernate" as const,
+                status: "succeeded" as const,
+                actor_type: "system" as const,
+                error_code: "",
+                error_message: "",
+                created_at: "2026-10-25T09:00:00Z",
+              },
+            ],
+            next_page_token: "p2",
+          };
+    }
+    return {
+      items: [
+        {
+          id: "op_old",
+          instance_id: "ins_1",
+          type: "create" as const,
+          status: "succeeded" as const,
+          actor_type: "system" as const,
+          error_code: "",
+          error_message: "",
+          created_at: "2026-10-25T08:00:00Z",
+        },
+      ],
+    };
+  });
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const root = createRootRoute();
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: "/",
+    component: () => <InstanceActivityCard tenant="acme" instance={transitionalInstance} />,
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  fireEvent.click(screen.getByRole("button", { name: "加载更多" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(100);
+  });
+  expect(listOps).toHaveBeenCalledTimes(2);
+  expect(screen.getByText("创建")).toBeVisible();
+
+  listOps.mockClear();
+  inserted = true;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_200);
+  });
+
+  expect(listOps).toHaveBeenCalledTimes(1);
+  expect(listOps).toHaveBeenCalledWith(
+    expect.objectContaining({ query: { page_size: 20, page_token: undefined } }),
+  );
+  expect(screen.getByText("启动")).toBeVisible();
+  expect(screen.getByText("休眠")).toBeVisible();
+  expect(screen.getByText("创建")).toBeVisible();
+  client.clear();
 });

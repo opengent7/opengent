@@ -1,11 +1,13 @@
 import { OpenGentApiError } from "@opengent/sdk";
 import type { components } from "@opengent/sdk";
-import { fireEvent, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { toast } from "~/components/ui/toast";
+import { instanceKeys } from "~/features/instances/api";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
 import { renderWithQueryClient } from "~/test/render";
 
@@ -29,13 +31,17 @@ const INSTANCE: Instance = {
   updated_at: "2026-10-01T00:00:00Z",
 };
 
-const makeSnap = (id: string, createdAt: string): Snapshot => ({
+const makeSnap = (
+  id: string,
+  createdAt: string,
+  status: Snapshot["status"] = "available",
+): Snapshot => ({
   id,
   instance_id: "ins_1",
   project_id: "prj_1",
   owner_id: "usr_1",
   type: "manual",
-  status: "available",
+  status,
   size_bytes: 1024,
   referenced_bytes: 1024,
   format_version: 2,
@@ -45,6 +51,11 @@ const makeSnap = (id: string, createdAt: string): Snapshot => ({
 describe("InstanceSnapshotsCard pagination", () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
   });
 
   it("windows snapshots and keeps the last action menu accessible", async () => {
@@ -160,5 +171,138 @@ describe("InstanceSnapshotsCard pagination", () => {
     });
     expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));
+  });
+
+  it("polls only page 0 (1 request/tick) on multi-page transitional snapshots, updates live, pauses while hidden, and stops once settled", async () => {
+    vi.useFakeTimers();
+    let uploading = true;
+    const listSpy = vi.spyOn(api.snapshots, "listInstance").mockImplementation(async (args) => {
+      const token = args.query?.page_token;
+      if (!token) {
+        return {
+          items: [
+            makeSnap("snp_0", "2026-10-20T00:00:00Z", uploading ? "uploading" : "available"),
+            makeSnap("snp_1", "2026-10-19T00:00:00Z"),
+          ],
+          next_page_token: "p2",
+        };
+      }
+      if (token === "p2") {
+        return {
+          items: [makeSnap("snp_2", "2026-10-18T00:00:00Z")],
+          next_page_token: "p3",
+        };
+      }
+      return {
+        items: [makeSnap("snp_3", "2026-10-17T00:00:00Z")],
+      };
+    });
+
+    renderWithQueryClient(
+      <InstanceSnapshotsCard tenant="acme" instance={INSTANCE} onRebuildFrom={vi.fn()} />,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(screen.getByText("上传中")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: /加载更多|Load more/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(listSpy).toHaveBeenCalledTimes(2);
+    expect(screen.getAllByRole("row")).toHaveLength(4);
+
+    listSpy.mockClear();
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(listSpy).not.toHaveBeenCalled();
+
+    uploading = false;
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_200);
+    });
+
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: { page_size: 50, page_token: undefined },
+      }),
+    );
+    expect(screen.queryByText("上传中")).toBeNull();
+    expect(screen.getAllByRole("row")).toHaveLength(4);
+
+    listSpy.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(45_000);
+    });
+    expect(listSpy).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: /加载更多|Load more/ }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(listSpy).toHaveBeenCalledTimes(1);
+    expect(listSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: { page_size: 50, page_token: "p3" } }),
+    );
+    expect(screen.getAllByRole("row")).toHaveLength(5);
+  });
+
+  it("disables Load More while an invalidation refetch is in flight so refreshing all pages is not cancelled", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let version = 1;
+    let releaseV2Page0: (() => void) | undefined;
+    vi.spyOn(api.snapshots, "listInstance").mockImplementation(async (args) => {
+      const token = args.query?.page_token;
+      if (version === 2 && !token) {
+        await new Promise<void>((resolve) => {
+          releaseV2Page0 = resolve;
+        });
+      }
+      if (!token) {
+        return {
+          items: [makeSnap(`snp_p1_v${version}`, "2026-10-20T00:00:00Z")],
+          next_page_token: "p2",
+        };
+      }
+      return {
+        items: [makeSnap(`snp_p2_v${version}`, "2026-10-19T00:00:00Z")],
+        next_page_token: "p3",
+      };
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <InstanceSnapshotsCard tenant="acme" instance={INSTANCE} onRebuildFrom={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const loadMore = await screen.findByRole("button", { name: /加载更多|Load more/ });
+    fireEvent.click(loadMore);
+    await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(3));
+
+    version = 2;
+    const invalidatePromise = client.invalidateQueries({
+      queryKey: instanceKeys.detail("acme", "ins_1"),
+    });
+    await waitFor(() => expect(releaseV2Page0).toBeDefined());
+    expect(screen.getByRole("button", { name: /加载更多|Load more/ })).toBeDisabled();
+
+    releaseV2Page0?.();
+    await invalidatePromise;
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /加载更多|Load more/ })).toBeEnabled(),
+    );
+    expect(
+      client.getQueryState([...instanceKeys.detail("acme", "ins_1"), "snapshots"])?.isInvalidated,
+    ).toBe(false);
+    client.clear();
   });
 });
