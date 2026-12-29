@@ -29,12 +29,93 @@ type ToastListener = (data: ToastManagerEvent) => void;
 type DeferredControl = {
   subscribeActive: (listener: () => void) => () => void;
   getActive: () => boolean;
+  hasPendingEvents: () => boolean;
   mountToaster: () => () => void;
 };
 
 type DeferredToastManager<Data extends object = Record<string, unknown>> = ToastManager<Data> & {
   readonly [DEFERRED_CONTROL]: DeferredControl;
 };
+
+type ToastViewportRendererProps = Omit<ToastPrimitiveType.Provider.Props, "children">;
+type ToastPrimitiveModule = { Toast: typeof ToastPrimitiveType };
+type ToastPrimitiveLoader = () => Promise<ToastPrimitiveModule>;
+
+const defaultLoadToastPrimitive: ToastPrimitiveLoader = () => import("@base-ui/react/toast");
+let toastPrimitiveLoader: ToastPrimitiveLoader = defaultLoadToastPrimitive;
+let loadedToastRenderer: React.ComponentType<ToastViewportRendererProps> | null = null;
+let toastRendererVersion = 0;
+let inflightToastLoad: Promise<void> | null = null;
+const rendererListeners = new Set<() => void>();
+
+function notifyRendererListeners() {
+  for (const listener of rendererListeners) {
+    listener();
+  }
+}
+
+function subscribeToastRenderer(listener: () => void): () => void {
+  rendererListeners.add(listener);
+  return () => {
+    rendererListeners.delete(listener);
+  };
+}
+
+function getToastRendererVersion(): number {
+  return toastRendererVersion;
+}
+
+function getServerToastRendererVersion(): number {
+  return 0;
+}
+
+function ensureToastRendererLoaded(): void {
+  if (loadedToastRenderer || inflightToastLoad) {
+    return;
+  }
+  const loader = toastPrimitiveLoader;
+  let loadPromise: Promise<ToastPrimitiveModule>;
+  try {
+    loadPromise = Promise.resolve(loader());
+  } catch {
+    return;
+  }
+  const request = loadPromise
+    .then((mod) => {
+      if (inflightToastLoad !== request) return;
+      if (!mod?.Toast) {
+        throw new Error("Missing Toast primitive export");
+      }
+      loadedToastRenderer = buildToastRenderer(mod.Toast);
+      toastRendererVersion += 1;
+      inflightToastLoad = null;
+      notifyRendererListeners();
+    })
+    .catch(() => {
+      if (inflightToastLoad === request) {
+        inflightToastLoad = null;
+      }
+    });
+  inflightToastLoad = request;
+}
+
+function setToastPrimitiveLoaderForTest(loader: ToastPrimitiveLoader | null): void {
+  toastPrimitiveLoader = loader ?? defaultLoadToastPrimitive;
+  loadedToastRenderer = null;
+  toastRendererVersion = 0;
+  inflightToastLoad = null;
+  notifyRendererListeners();
+}
+
+function renderLoadedToastViewport(props: ToastViewportRendererProps): React.ReactNode {
+  if (!loadedToastRenderer) return null;
+  return React.createElement(loadedToastRenderer, props);
+}
+
+function getEventToastId(event: ToastManagerEvent): string | undefined {
+  const opts = event.options as { id?: string } | undefined;
+  return typeof opts?.id === "string" ? opts.id : undefined;
+}
 
 let nextToastSeq = 0;
 function generateToastId(): string {
@@ -55,6 +136,13 @@ function createToastManager<Data extends object = Record<string, unknown>>(): To
     }
   }
 
+  function pushPending(event: ToastManagerEvent) {
+    pendingEvents.push(event);
+    while (pendingEvents.length > MAX_PENDING_EVENTS) {
+      pendingEvents.shift();
+    }
+  }
+
   function emit(event: ToastManagerEvent) {
     if (listeners.size > 0) {
       for (const listener of listeners) {
@@ -65,21 +153,36 @@ function createToastManager<Data extends object = Record<string, unknown>>(): To
     if (mountedToasters === 0) {
       return;
     }
-    if (
-      event.action === "close" &&
-      (event.options as { id?: string } | undefined)?.id === undefined
-    ) {
-      pendingEvents.length = 0;
+    if (event.action === "close") {
+      const targetId = getEventToastId(event);
+      if (targetId === undefined) {
+        pendingEvents.length = 0;
+        return;
+      }
+      for (let i = pendingEvents.length - 1; i >= 0; i -= 1) {
+        if (getEventToastId(pendingEvents[i]!) === targetId) {
+          pendingEvents.splice(i, 1);
+        }
+      }
       return;
     }
-    pendingEvents.push(event);
-    if (pendingEvents.length > MAX_PENDING_EVENTS) {
-      pendingEvents.shift();
+    if (event.action === "update") {
+      const targetId = getEventToastId(event);
+      if (
+        !targetId ||
+        !pendingEvents.some((e) => e.action === "add" && getEventToastId(e) === targetId)
+      ) {
+        return;
+      }
+      pushPending(event);
+      return;
     }
-    if (!activated && (event.action === "add" || event.action === "promise")) {
+    pushPending(event);
+    if (!activated) {
       activated = true;
       notifyActivation();
     }
+    ensureToastRendererLoaded();
   }
 
   const manager: DeferredToastManager<Data> = {
@@ -151,12 +254,16 @@ function createToastManager<Data extends object = Record<string, unknown>>(): To
       getActive() {
         return activated;
       },
+      hasPendingEvents() {
+        return pendingEvents.length > 0;
+      },
       mountToaster() {
         mountedToasters += 1;
         return () => {
           mountedToasters = Math.max(0, mountedToasters - 1);
           if (mountedToasters === 0) {
             pendingEvents.length = 0;
+            activated = false;
           }
         };
       },
@@ -211,8 +318,6 @@ function ToastIcon({ type }: { type: string | undefined }) {
     </span>
   );
 }
-
-type ToastViewportRendererProps = Omit<ToastPrimitiveType.Provider.Props, "children">;
 
 function buildToastRenderer(
   ToastPrimitive: typeof ToastPrimitiveType,
@@ -315,15 +420,13 @@ function buildToastRenderer(
   return ToastViewportRenderer;
 }
 
-const LazyToastViewportRenderer = React.lazy(() =>
-  import("@base-ui/react/toast").then((mod) => ({
-    default: buildToastRenderer(mod.Toast),
-  })),
-);
-
 const noopUnsubscribe = () => () => {};
 const alwaysActive = () => true;
 const serverInactive = () => false;
+
+function ToastViewportHost(props: ToastViewportRendererProps) {
+  return renderLoadedToastViewport(props);
+}
 
 function Toaster({ children, toastManager = toast, ...props }: ToastPrimitiveType.Provider.Props) {
   const control = getDeferredControl(toastManager);
@@ -339,16 +442,37 @@ function Toaster({ children, toastManager = toast, ...props }: ToastPrimitiveTyp
     serverInactive,
   );
 
+  const rendererVersion = React.useSyncExternalStore(
+    subscribeToastRenderer,
+    getToastRendererVersion,
+    getServerToastRendererVersion,
+  );
+
+  React.useEffect(() => {
+    if (!active || rendererVersion > 0) return undefined;
+    if (!control) {
+      ensureToastRendererLoaded();
+    }
+    if (typeof window === "undefined") return undefined;
+    const onOnline = () => {
+      if (!control || control.hasPendingEvents()) {
+        ensureToastRendererLoaded();
+      }
+    };
+    window.addEventListener("online", onOnline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+    };
+  }, [active, rendererVersion, control]);
+
   return (
     <>
       {children}
-      {active ? (
-        <React.Suspense fallback={null}>
-          <LazyToastViewportRenderer toastManager={toastManager} {...props} />
-        </React.Suspense>
+      {active && rendererVersion > 0 ? (
+        <ToastViewportHost key={rendererVersion} toastManager={toastManager} {...props} />
       ) : null}
     </>
   );
 }
 
-export { Toaster, createToastManager, toast };
+export { Toaster, createToastManager, setToastPrimitiveLoaderForTest, toast };
