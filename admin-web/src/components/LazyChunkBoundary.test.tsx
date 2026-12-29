@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { type ComponentType, createElement, forwardRef, memo } from "react";
+import { type ComponentType, createElement, forwardRef, lazy, memo, Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -17,6 +17,8 @@ function SampleSection({ label }: SampleProps) {
 }
 
 const MemoSection = memo(SampleSection);
+const CustomCompareMemoSection = memo(SampleSection, (a, b) => a.label === b.label);
+const LazyNestedSection = lazy(() => Promise.resolve({ default: SampleSection }));
 const ForwardRefSection = forwardRef<HTMLDivElement, SampleProps>(function ForwardRefSection(
   { label },
   ref,
@@ -169,12 +171,18 @@ describe("LazyChunkBoundary", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it("accepts React.memo and React.forwardRef valid component exports", async () => {
+  it("accepts React.memo, custom-compare React.memo, React.forwardRef, and React.lazy valid component exports", async () => {
     const memoLoad: LazyChunkLoader<SampleProps> = vi.fn(() =>
       Promise.resolve({ default: MemoSection }),
     );
+    const customMemoLoad: LazyChunkLoader<SampleProps> = vi.fn(() =>
+      Promise.resolve({ default: CustomCompareMemoSection }),
+    );
     const forwardLoad: LazyChunkLoader<SampleProps> = vi.fn(() =>
       Promise.resolve({ default: ForwardRefSection }),
+    );
+    const lazyLoad: LazyChunkLoader<SampleProps> = vi.fn(() =>
+      Promise.resolve({ default: LazyNestedSection }),
     );
 
     render(
@@ -185,15 +193,29 @@ describe("LazyChunkBoundary", () => {
           fallback={<div />}
         />
         <LazyChunkBoundary
+          load={customMemoLoad}
+          componentProps={{ label: "Custom Memo OK" }}
+          fallback={<div />}
+        />
+        <LazyChunkBoundary
           load={forwardLoad}
           componentProps={{ label: "ForwardRef OK" }}
           fallback={<div />}
         />
+        <Suspense fallback={<div />}>
+          <LazyChunkBoundary
+            load={lazyLoad}
+            componentProps={{ label: "Lazy OK" }}
+            fallback={<div />}
+          />
+        </Suspense>
       </div>,
     );
 
     expect(await screen.findByText("Memo OK")).toBeVisible();
+    expect(await screen.findByText("Custom Memo OK")).toBeVisible();
     expect(await screen.findByText("ForwardRef OK")).toBeVisible();
+    expect(await screen.findByText("Lazy OK")).toBeVisible();
   });
 
   it.each([
@@ -216,10 +238,22 @@ describe("LazyChunkBoundary", () => {
       { default: { $$typeof: Symbol.for("react.memo"), type: {} } },
     ],
     [
+      "invalid memo wrapper with non-function compare",
+      { default: { $$typeof: Symbol.for("react.memo"), type: (): null => null, compare: 123 } },
+    ],
+    [
       "invalid forwardRef wrapper with null render",
       { default: { $$typeof: Symbol.for("react.forward_ref"), render: null } },
     ],
     ["invalid lazy wrapper without _init", { default: { $$typeof: Symbol.for("react.lazy") } }],
+    [
+      "invalid lazy wrapper missing _payload",
+      { default: { $$typeof: Symbol.for("react.lazy"), _init: (): null => null } },
+    ],
+    [
+      "invalid lazy wrapper with malformed _payload",
+      { default: { $$typeof: Symbol.for("react.lazy"), _init: (): null => null, _payload: {} } },
+    ],
   ])("rejects invalid export (%s) without caching and recovers on retry", async (_name, badMod) => {
     const user = userEvent.setup();
     let attempt = 0;

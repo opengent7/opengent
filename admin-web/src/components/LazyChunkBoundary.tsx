@@ -41,17 +41,31 @@ function isValidComponentExport(value: unknown, depth = 0): value is ComponentTy
   const record = value as {
     $$typeof?: unknown;
     type?: unknown;
+    compare?: unknown;
     render?: unknown;
     _init?: unknown;
+    _payload?: unknown;
   };
   if (record.$$typeof === REACT_MEMO_TYPE) {
-    return isValidComponentExport(record.type, depth + 1);
+    return (
+      (record.compare === undefined ||
+        record.compare === null ||
+        typeof record.compare === "function") &&
+      isValidComponentExport(record.type, depth + 1)
+    );
   }
   if (record.$$typeof === REACT_FORWARD_REF_TYPE) {
     return typeof record.render === "function";
   }
   if (record.$$typeof === REACT_LAZY_TYPE) {
-    return typeof record._init === "function";
+    const payload = record._payload;
+    return (
+      typeof record._init === "function" &&
+      typeof payload === "object" &&
+      payload !== null &&
+      typeof (payload as Record<string, unknown>)._status === "number" &&
+      "_result" in (payload as Record<string, unknown>)
+    );
   }
   return false;
 }
