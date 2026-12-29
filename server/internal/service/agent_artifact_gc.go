@@ -113,17 +113,17 @@ func (g *AgentArtifactGC) CollectAgentArtifactObjects(ctx context.Context) (int,
 			if ctx.Err() != nil {
 				return len(deleted), err
 			}
-			if firstErr == nil {
-				firstErr = err
-			}
+			firstErr = err
 			g.logger.WarnContext(ctx, "collect agent artifact objects", "count", end-start, "error", err)
-			continue
+			break
 		}
 		deleted = append(deleted, chunkDeleted...)
 		bytes += chunkBytes
 	}
-	if _, err := q.DeleteExpiredAgentArtifactHolds(ctx, ts(g.clock.Now())); err != nil {
-		g.logger.WarnContext(ctx, "delete expired agent artifact holds", "error", err)
+	if firstErr == nil {
+		if _, err := q.DeleteExpiredAgentArtifactHolds(ctx, ts(g.clock.Now())); err != nil {
+			g.logger.WarnContext(ctx, "delete expired agent artifact holds", "error", err)
+		}
 	}
 	if len(deleted) > 0 {
 		g.logger.InfoContext(ctx, "deleted unreferenced agent artifact objects", "count", len(deleted), "bytes", bytes)
@@ -211,6 +211,9 @@ func (g *AgentArtifactGC) collectChunk(ctx context.Context, chunk []artifactGCCa
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if delCtxErr != nil {
+			return delCtxErr
+		}
 		for _, cand := range toDelete {
 			if delErr, isFailed := failed[cand.key]; isFailed {
 				g.logger.WarnContext(ctx, "collect agent artifact object", "sha256", cand.sha, "error", delErr)
@@ -221,9 +224,6 @@ func (g *AgentArtifactGC) collectChunk(ctx context.Context, chunk []artifactGCCa
 			}
 			chunkDeleted = append(chunkDeleted, cand.sha)
 			chunkBytes += cand.size
-		}
-		if delCtxErr != nil && len(chunkDeleted) == 0 {
-			return delCtxErr
 		}
 		return nil
 	})

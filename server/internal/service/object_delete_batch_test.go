@@ -1035,6 +1035,214 @@ func TestAgentArtifactGCFatalErrorOmittedConfirmationAndTimeout(t *testing.T) {
 			t.Fatalf("auditCount = %d, want 0", auditCount)
 		}
 	})
+
+	t.Run("partial confirmation before deleteTimeout rolls back chunk with zero holds deleted", func(t *testing.T) {
+		var (
+			deletedHolds     []string
+			expiredHoldCalls int
+			auditCount       int
+		)
+		collector := &funcBatchCollector{
+			listObjs: objs,
+			deleteBatch: func(ctx context.Context, _ objectstore.Scope, reqKeys []string) error {
+				<-ctx.Done()
+				failed := make(map[string]error, len(reqKeys)-1)
+				for _, k := range reqKeys[1:] {
+					failed[k] = ctx.Err()
+				}
+				return &objectstore.DeleteBatchError{Failed: failed}
+			},
+		}
+		q := sqlc.New(mockQueryDB{
+			queryRow: func(query string, args ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetAgentPackageSettings "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*[]byte) = []byte(`{"gc_unreferenced_objects":true}`)
+						return nil
+					}}
+				case strings.Contains(query, "-- name: AgentArtifactObjectReferenced "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*bool) = false
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetAgentArtifactHold "):
+					sha := args[0].(string)
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = sha
+						*dest[1].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: oldMod, Valid: true}
+						*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: markedOld, Valid: true}
+						return nil
+					}}
+				default:
+					t.Fatalf("unexpected QueryRow: %s", query)
+					return nil
+				}
+			},
+			exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+				switch {
+				case strings.Contains(query, "-- name: LockAgentArtifactObject "):
+					return pgconn.NewCommandTag("OK 1"), nil
+				case strings.Contains(query, "-- name: DeleteExpiredAgentArtifactHolds "):
+					expiredHoldCalls++
+					return pgconn.NewCommandTag("DELETE 0"), nil
+				case strings.Contains(query, "-- name: DeleteAgentArtifactHold "):
+					deletedHolds = append(deletedHolds, args[0].(string))
+					return pgconn.NewCommandTag("DELETE 1"), nil
+				case strings.Contains(query, "-- name: InsertAuditLog "):
+					auditCount++
+					return pgconn.NewCommandTag("INSERT 1"), nil
+				default:
+					t.Fatalf("unexpected Exec: %s", query)
+					return pgconn.CommandTag{}, nil
+				}
+			},
+		})
+		gc := NewAgentArtifactGC(
+			benchArtifactGCStore{q: q},
+			audit.NewRecorder(fixedClock(now)),
+			fixedClock(now),
+			collector,
+			slog.New(slog.NewTextHandler(io.Discard, nil)),
+		)
+		gc.deleteTimeout = 20 * time.Millisecond
+
+		deleted, err := gc.CollectAgentArtifactObjects(context.Background())
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("CollectAgentArtifactObjects() err = %v, want context.DeadlineExceeded", err)
+		}
+		if deleted != 0 {
+			t.Fatalf("deleted = %d, want 0", deleted)
+		}
+		if len(deletedHolds) != 0 {
+			t.Fatalf("zero holds must be deleted when deleteTimeout expires mid-batch, got %v", deletedHolds)
+		}
+		if expiredHoldCalls != 0 {
+			t.Fatalf("DeleteExpiredAgentArtifactHolds must not run after chunk failure, got %d calls", expiredHoldCalls)
+		}
+		if auditCount != 0 {
+			t.Fatalf("auditCount = %d, want 0", auditCount)
+		}
+	})
+
+	t.Run("multi-chunk fatal error stops before chunk 2 with zero holds deleted", func(t *testing.T) {
+		const multiTotal = artifactGCBatchSize + 6
+		multiObjs := make([]objectstore.ObjectInfo, multiTotal)
+		for i := range multiTotal {
+			sha := fmt.Sprintf("%064x", 1000+i)
+			k, err := agentartifact.ObjectKey(sha)
+			if err != nil {
+				t.Fatal(err)
+			}
+			multiObjs[i] = objectstore.ObjectInfo{Key: k, Size: 1024, LastModified: oldMod}
+		}
+
+		chunk1Err := errors.New("chunk 1 fatal storage error")
+		var (
+			batchCalls       atomic.Int32
+			deletedHolds     []string
+			expiredHoldCalls int
+			auditCount       int
+		)
+		collector := &funcBatchCollector{
+			listObjs: multiObjs,
+			deleteBatch: func(context.Context, objectstore.Scope, []string) error {
+				if batchCalls.Add(1) == 1 {
+					return chunk1Err
+				}
+				return nil
+			},
+		}
+		q := sqlc.New(mockQueryDB{
+			queryRow: func(query string, args ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetAgentPackageSettings "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*[]byte) = []byte(`{"gc_unreferenced_objects":true}`)
+						return nil
+					}}
+				case strings.Contains(query, "-- name: AgentArtifactObjectReferenced "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*bool) = false
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetAgentArtifactHold "):
+					sha := args[0].(string)
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = sha
+						*dest[1].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: oldMod, Valid: true}
+						*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: markedOld, Valid: true}
+						return nil
+					}}
+				default:
+					t.Fatalf("unexpected QueryRow: %s", query)
+					return nil
+				}
+			},
+			exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+				switch {
+				case strings.Contains(query, "-- name: LockAgentArtifactObject "):
+					return pgconn.NewCommandTag("OK 1"), nil
+				case strings.Contains(query, "-- name: DeleteExpiredAgentArtifactHolds "):
+					expiredHoldCalls++
+					return pgconn.NewCommandTag("DELETE 0"), nil
+				case strings.Contains(query, "-- name: DeleteAgentArtifactHold "):
+					deletedHolds = append(deletedHolds, args[0].(string))
+					return pgconn.NewCommandTag("DELETE 1"), nil
+				case strings.Contains(query, "-- name: InsertAuditLog "):
+					auditCount++
+					return pgconn.NewCommandTag("INSERT 1"), nil
+				default:
+					t.Fatalf("unexpected Exec: %s", query)
+					return pgconn.CommandTag{}, nil
+				}
+			},
+		})
+		gc := NewAgentArtifactGC(
+			benchArtifactGCStore{q: q},
+			audit.NewRecorder(fixedClock(now)),
+			fixedClock(now),
+			collector,
+			slog.New(slog.NewTextHandler(io.Discard, nil)),
+		)
+
+		deleted, err := gc.CollectAgentArtifactObjects(context.Background())
+		if !errors.Is(err, chunk1Err) {
+			t.Fatalf("CollectAgentArtifactObjects() err = %v, want %v", err, chunk1Err)
+		}
+		if got := batchCalls.Load(); got != 1 {
+			t.Fatalf("batchCalls = %d, want 1 (chunk 2 must not be invoked after chunk 1 fatal error)", got)
+		}
+		if deleted != 0 {
+			t.Fatalf("deleted = %d, want 0", deleted)
+		}
+		if len(deletedHolds) != 0 {
+			t.Fatalf("zero holds must be deleted after chunk 1 fatal error, got %v", deletedHolds)
+		}
+		if expiredHoldCalls != 0 {
+			t.Fatalf("DeleteExpiredAgentArtifactHolds must not run after chunk 1 fatal error, got %d calls", expiredHoldCalls)
+		}
+		if auditCount != 0 {
+			t.Fatalf("auditCount = %d, want 0", auditCount)
+		}
+	})
+}
+
+type funcBatchCollector struct {
+	listObjs    []objectstore.ObjectInfo
+	deleteBatch func(context.Context, objectstore.Scope, []string) error
+}
+
+func (f *funcBatchCollector) List(context.Context, objectstore.Scope, string) ([]objectstore.ObjectInfo, error) {
+	return f.listObjs, nil
+}
+
+func (f *funcBatchCollector) Delete(ctx context.Context, scope objectstore.Scope, key string) error {
+	return f.deleteBatch(ctx, scope, []string{key})
+}
+
+func (f *funcBatchCollector) DeleteBatch(ctx context.Context, scope objectstore.Scope, keys []string) error {
+	return f.deleteBatch(ctx, scope, keys)
 }
 
 type cancelAfterTxStore struct {
