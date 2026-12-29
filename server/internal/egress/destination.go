@@ -89,6 +89,17 @@ func lookupDNSCacheSlot[K comparable](index map[K]int, slots []dnsCacheSlot[K], 
 	return slot.addrs, true
 }
 
+func recomputeMinDNSExpiry[K comparable](slots []dnsCacheSlot[K]) time.Time {
+	var minExp time.Time
+	for i := range slots {
+		exp := slots[i].expires
+		if minExp.IsZero() || exp.Before(minExp) {
+			minExp = exp
+		}
+	}
+	return minExp
+}
+
 func storeDNSCacheSlot[K comparable](
 	index *map[K]int,
 	slots *[]dnsCacheSlot[K],
@@ -108,6 +119,7 @@ func storeDNSCacheSlot[K comparable](
 	}
 	if idx, ok := (*index)[key]; ok {
 		slot := &(*slots)[idx]
+		oldExp := slot.expires
 		slot.addrs = addrs
 		slot.expires = expires
 		if s := atomic.LoadUint32(&slot.score); s < maxDNSCacheScore {
@@ -115,6 +127,8 @@ func storeDNSCacheSlot[K comparable](
 		}
 		if minExp.IsZero() || expires.Before(*minExp) {
 			*minExp = expires
+		} else if !oldExp.After(*minExp) && expires.After(*minExp) {
+			*minExp = recomputeMinDNSExpiry(*slots)
 		}
 		return
 	}

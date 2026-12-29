@@ -1082,6 +1082,69 @@ func TestProxyAndGuardedDialerDNSCacheScanResistanceAndSecurityInvariants(t *tes
 			})
 		}
 	})
+	t.Run("Refreshing_oldest_entry_advances_minExp", func(t *testing.T) {
+		base := time.Unix(1_700_000_000, 0).UTC()
+		var curNow atomic.Int64
+		curNow.Store(base.UnixNano())
+		nowFn := func() time.Time { return time.Unix(0, curNow.Load()).UTC() }
+		advance := func(d time.Duration) { curNow.Add(int64(d)) }
+
+		p := &Proxy{
+			Now:          nowFn,
+			dnsTTL:       5 * time.Second,
+			Logger:       slog.New(slog.DiscardHandler),
+			BlockPrivate: true,
+		}
+		oldestKey := proxyDNSKey{host: "oldest.example"}
+		p.storeCachedProxyAddrs(oldestKey, []netip.Addr{netip.MustParseAddr("140.82.112.3")}, nowFn())
+		if got := p.dnsMinExp; !got.Equal(base.Add(5 * time.Second)) {
+			t.Fatalf("initial proxy dnsMinExp = %v, want %v", got, base.Add(5*time.Second))
+		}
+
+		advance(3 * time.Second)
+		secondExp := nowFn().Add(5 * time.Second)
+		for i := range maxProxyDNSCacheEntries - 1 {
+			k := proxyDNSKey{host: fmt.Sprintf("later-%04d.example", i)}
+			p.storeCachedProxyAddrs(k, []netip.Addr{netip.MustParseAddr("140.82.112.4")}, nowFn())
+		}
+		if got := p.dnsMinExp; !got.Equal(base.Add(5 * time.Second)) {
+			t.Fatalf("proxy dnsMinExp before refresh = %v, want %v", got, base.Add(5*time.Second))
+		}
+
+		advance(3 * time.Second)
+		p.storeCachedProxyAddrs(oldestKey, []netip.Addr{netip.MustParseAddr("140.82.112.5")}, nowFn())
+		if got := p.dnsMinExp; !got.Equal(secondExp) {
+			t.Fatalf("proxy dnsMinExp after refreshing oldest entry = %v, want %v", got, secondExp)
+		}
+		if !nowFn().Before(p.dnsMinExp) {
+			t.Fatalf("expected now (%v) < dnsMinExp (%v) so subsequent inserts bypass expired scan", nowFn(), p.dnsMinExp)
+		}
+
+		p.storeCachedProxyAddrs(proxyDNSKey{host: "subsequent.example"}, []netip.Addr{netip.MustParseAddr("140.82.112.6")}, nowFn())
+		if got := p.dnsMinExp; !got.Equal(secondExp) {
+			t.Fatalf("proxy dnsMinExp after subsequent live insert = %v, want %v", got, secondExp)
+		}
+
+		d := &GuardedDialer{
+			now:    nowFn,
+			dnsTTL: 5 * time.Second,
+		}
+		curNow.Store(base.UnixNano())
+		d.storeCachedAddrs("oldest.example", []netip.Addr{netip.MustParseAddr("203.0.113.1")}, nowFn())
+		advance(3 * time.Second)
+		dSecondExp := nowFn().Add(5 * time.Second)
+		for i := range maxDNSCacheEntries - 1 {
+			d.storeCachedAddrs(fmt.Sprintf("later-%04d.example", i), []netip.Addr{netip.MustParseAddr("203.0.113.2")}, nowFn())
+		}
+		advance(3 * time.Second)
+		d.storeCachedAddrs("oldest.example", []netip.Addr{netip.MustParseAddr("203.0.113.3")}, nowFn())
+		if got := d.dnsMinExp; !got.Equal(dSecondExp) {
+			t.Fatalf("dialer dnsMinExp after refreshing oldest entry = %v, want %v", got, dSecondExp)
+		}
+		if !nowFn().Before(d.dnsMinExp) {
+			t.Fatalf("expected dialer now (%v) < dnsMinExp (%v)", nowFn(), d.dnsMinExp)
+		}
+	})
 }
 
 func TestProxyPolicyCacheIncrementalEvictionCyclic257AndHotInterleaved(t *testing.T) {
