@@ -458,15 +458,21 @@ function isJsonOmitted(v: unknown): boolean {
   return v === undefined || typeof v === "function" || typeof v === "symbol";
 }
 
-function unwrapJsonValue(v: unknown, key: string): unknown {
-  if (
-    v !== null &&
-    typeof v === "object" &&
-    typeof (v as { toJSON?: unknown }).toJSON === "function"
-  ) {
-    return (v as { toJSON: (k: string) => unknown }).toJSON(key);
+function unwrapJsonValue(v: unknown, key = ""): unknown {
+  let current = v;
+  if ((typeof current === "object" && current !== null) || typeof current === "function") {
+    const toJSON = (current as { toJSON?: unknown }).toJSON;
+    if (typeof toJSON === "function") {
+      current = toJSON.call(current, key);
+    }
   }
-  return v;
+  if (typeof current === "object" && current !== null && !(Symbol.toStringTag in current)) {
+    const tag = Object.prototype.toString.call(current);
+    if (tag === "[object Number]") return Number(current);
+    if (tag === "[object String]") return String(current);
+    if (tag === "[object Boolean]") return Boolean.prototype.valueOf.call(current);
+  }
+  return current;
 }
 
 function normalizeJsonScalar(v: unknown): unknown {

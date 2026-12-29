@@ -692,6 +692,42 @@ describe("McpDialog thin-shell lazy split, structural dirty parity, and render i
     ],
     ["non-finite number matches null like JSON.stringify", { n: null }, { n: Number.NaN }, false],
     ["negative zero matches zero like JSON.stringify", { z: 0 }, { z: -0 }, false],
+    [
+      "callable objects with distinct toJSON results",
+      { fn: Object.assign(() => {}, { toJSON: () => 1 }) },
+      { fn: Object.assign(() => {}, { toJSON: () => 2 }) },
+      true,
+    ],
+    [
+      "callable objects with equal toJSON results",
+      { fn: Object.assign(() => {}, { toJSON: () => 1 }) },
+      { fn: Object.assign(() => {}, { toJSON: () => 1 }) },
+      false,
+    ],
+    [
+      "callable object with toJSON returning undefined vs returning a value",
+      { fn: Object.assign(() => {}, { toJSON: () => undefined }) },
+      { fn: Object.assign(() => {}, { toJSON: () => 1 }) },
+      true,
+    ],
+    [
+      "callable object with toJSON returning undefined omitted in object like JSON.stringify",
+      { fn: Object.assign(() => {}, { toJSON: () => undefined }) },
+      {},
+      false,
+    ],
+    [
+      "callable object with toJSON returning undefined becomes null in array",
+      { arr: [Object.assign(() => {}, { toJSON: () => undefined })] },
+      { arr: [null] },
+      false,
+    ],
+    [
+      "boxed primitives match their unboxed JSON values",
+      { n: 42, s: "ok", b: false },
+      { n: Object(42), s: Object("ok"), b: Object(false) },
+      false,
+    ],
   ] as [string, Record<string, unknown>, Record<string, unknown>, boolean][])(
     "isMcpDraftDirty jsonExtraFields JSON.stringify parity: %s -> %s",
     (_name, baseExtra, curExtra, expectedDirty) => {
