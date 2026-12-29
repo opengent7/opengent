@@ -829,6 +829,9 @@ func (p *Provider) verifyIdentityCandidates(ctx context.Context, candidates []id
 			}
 			return nil
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		for _, c := range chunk {
 			if cur, ok := current[c.unit].invocation(); ok && cur == c.run {
 				out[c.index].Detail = docker.DetailIdentityMissing
@@ -876,13 +879,20 @@ func (p *Provider) List(ctx context.Context) ([]docker.Status, error) {
 		if !ok {
 			continue
 		}
-		if p.identityCandidateMissing(id, r, run) {
+		missing := p.identityCandidateMissing(id, r, run)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if missing {
 			candidates = append(candidates, identityVerifyCandidate{
 				index: i,
 				unit:  unit,
 				run:   run,
 			})
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if len(candidates) == 0 {
 		return out, nil

@@ -955,6 +955,54 @@ func TestListBatchedContextCancellation(t *testing.T) {
 		}
 	})
 
+	t.Run("canceled_final_non_candidate_local_scan", func(t *testing.T) {
+		p, spawns := benchDataProtectedProvider(t, 3, false, false, 0)
+		ctx, cancel := context.WithCancel(t.Context())
+		baseOpen := p.openIdentity
+		var openCalls atomic.Int32
+		p.openIdentity = func(pid, dir string, r record, uid int) (*os.Root, error) {
+			if openCalls.Add(1) == 3 {
+				cancel()
+			}
+			return baseOpen(pid, dir, r, uid)
+		}
+		spawns.Store(0)
+		list, err := p.List(ctx)
+		if !errors.Is(err, context.Canceled) || list != nil {
+			t.Fatalf("List = (%v, %v), want (nil, context.Canceled)", list, err)
+		}
+		if openCalls.Load() != 3 {
+			t.Fatalf("openIdentity calls = %d, want 3", openCalls.Load())
+		}
+		if spawns.Load() != 1 {
+			t.Fatalf("spawns = %d, want 1", spawns.Load())
+		}
+	})
+
+	t.Run("canceled_final_candidate_local_scan", func(t *testing.T) {
+		p, spawns := benchDataProtectedProvider(t, 3, true, false, 0)
+		ctx, cancel := context.WithCancel(t.Context())
+		baseOpen := p.openIdentity
+		var openCalls atomic.Int32
+		p.openIdentity = func(pid, dir string, r record, uid int) (*os.Root, error) {
+			if openCalls.Add(1) == 3 {
+				cancel()
+			}
+			return baseOpen(pid, dir, r, uid)
+		}
+		spawns.Store(0)
+		list, err := p.List(ctx)
+		if !errors.Is(err, context.Canceled) || list != nil {
+			t.Fatalf("List = (%v, %v), want (nil, context.Canceled)", list, err)
+		}
+		if openCalls.Load() != 3 {
+			t.Fatalf("openIdentity calls = %d, want 3", openCalls.Load())
+		}
+		if spawns.Load() != 1 {
+			t.Fatalf("spawns = %d, want 1 (0 Batch 2 spawns)", spawns.Load())
+		}
+	})
+
 	t.Run("canceled_mid_batch2", func(t *testing.T) {
 		p, spawns := benchDataProtectedProvider(t, 600, true, false, 0)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -973,6 +1021,28 @@ func TestListBatchedContextCancellation(t *testing.T) {
 		}
 		if spawns.Load() != 4 {
 			t.Fatalf("spawns = %d, want 4 (3 Batch 1 + 1 Batch 2 chunk)", spawns.Load())
+		}
+	})
+
+	t.Run("canceled_final_chunk_batch2", func(t *testing.T) {
+		p, spawns := benchDataProtectedProvider(t, 3, true, false, 0)
+		ctx, cancel := context.WithCancel(t.Context())
+		baseRun := p.o.Run
+		var calls atomic.Int32
+		p.o.Run = func(rctx context.Context, name string, args ...string) ([]byte, error) {
+			out, err := baseRun(rctx, name, args...)
+			if calls.Add(1) == 2 {
+				cancel()
+			}
+			return out, err
+		}
+		spawns.Store(0)
+		list, err := p.List(ctx)
+		if !errors.Is(err, context.Canceled) || list != nil {
+			t.Fatalf("List = (%v, %v), want (nil, context.Canceled)", list, err)
+		}
+		if spawns.Load() != 2 {
+			t.Fatalf("spawns = %d, want 2", spawns.Load())
 		}
 	})
 }
