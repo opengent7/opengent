@@ -283,7 +283,7 @@ export function sanitizedNodeTestEnv(env = process.env) {
 
 const DEFAULT_CMD_MAX_BUFFER = 20 * 1024 * 1024;
 const DEFAULT_KILL_GRACE_MS = 500;
-const DEFAULT_PREFLIGHT_CONCURRENCY = 3;
+export const DEFAULT_PREFLIGHT_CONCURRENCY = Math.max(3, Math.min(6, availableParallelism()));
 const DEFAULT_GOLANGCI_LINT_CONCURRENCY = Math.max(1, Math.min(4, availableParallelism()));
 
 function validateConcurrency(concurrency) {
@@ -482,19 +482,23 @@ export async function runWithConcurrency(items, concurrency, worker) {
   return results;
 }
 
+function isExecutableFile(candidate) {
+  try {
+    if (statSync(candidate).isFile()) {
+      accessSync(candidate, constants.X_OK);
+      return true;
+    }
+  } catch {
+    // not present or not executable
+  }
+  return false;
+}
+
 function commandExists(cmd, env = process.env) {
   const rawPath = env && typeof env.PATH === "string" ? env.PATH : "";
   for (const dir of rawPath.split(delimiter)) {
     if (!dir) continue;
-    const candidate = join(dir, cmd);
-    try {
-      if (statSync(candidate).isFile()) {
-        accessSync(candidate, constants.X_OK);
-        return true;
-      }
-    } catch {
-      // continue scanning PATH entries
-    }
+    if (isExecutableFile(join(dir, cmd))) return true;
   }
   return false;
 }
@@ -1453,6 +1457,7 @@ export function analyzeGoCommandWiring(repoRoot) {
         continue;
       }
       if (!entry.isFile()) continue;
+      if (!matchesGoFilenameConstraintsForLinuxProd(entry.name)) continue;
       let raw;
       try {
         raw = readFileSync(join(absDir, entry.name), "utf8");
@@ -1564,8 +1569,8 @@ function buildGoCmdWiringCheck() {
   );
 }
 
-export function computePublishImpact(repoRoot, changedFiles, { env = process.env } = {}) {
-  const empty = {
+function emptyPublishImpact() {
+  return {
     available: false,
     platformTargets: [],
     needRuntime: false,
@@ -1576,31 +1581,61 @@ export function computePublishImpact(repoRoot, changedFiles, { env = process.env
     hasAnyImage: false,
     reasons: {},
   };
-  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return empty;
+}
+
+function parsePublishImpactJson(rawStdout) {
+  const parsed = JSON.parse(rawStdout);
+  return {
+    available: true,
+    platformTargets: Array.isArray(parsed.platform_targets) ? parsed.platform_targets : [],
+    needRuntime: Boolean(parsed.need_runtime),
+    needT3Artifact: Boolean(parsed.need_t3_artifact),
+    needCharts: Boolean(parsed.need_charts),
+    needSdkSync: Boolean(parsed.need_sdk_sync),
+    needApiCompat: Boolean(parsed.need_api_compat),
+    hasAnyImage: Boolean(parsed.has_any_image),
+    reasons: parsed.reasons && typeof parsed.reasons === "object" ? parsed.reasons : {},
+  };
+}
+
+export function computePublishImpact(repoRoot, changedFiles, { env = process.env } = {}) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return emptyPublishImpact();
   const detectScript = join(repoRoot, "scripts/detect-publish-targets.sh");
   if (!existsSync(detectScript) || !commandExists("bash", env) || !commandExists("python3", env)) {
-    return empty;
+    return emptyPublishImpact();
   }
   const tempDir = mkdtempSync(join(tmpdir(), "harness-publish-impact-"));
   try {
     const filesPath = join(tempDir, "changed-files.txt");
     writeFileSync(filesPath, `${changedFiles.join("\n")}\n`, { encoding: "utf8", mode: 0o600 });
     const res = runCmd("bash", [detectScript, "--files-file", filesPath, "--format", "json"], { cwd: repoRoot, env });
-    if (!res.ok) return empty;
-    const parsed = JSON.parse(res.stdout);
-    return {
-      available: true,
-      platformTargets: Array.isArray(parsed.platform_targets) ? parsed.platform_targets : [],
-      needRuntime: Boolean(parsed.need_runtime),
-      needT3Artifact: Boolean(parsed.need_t3_artifact),
-      needCharts: Boolean(parsed.need_charts),
-      needSdkSync: Boolean(parsed.need_sdk_sync),
-      needApiCompat: Boolean(parsed.need_api_compat),
-      hasAnyImage: Boolean(parsed.has_any_image),
-      reasons: parsed.reasons && typeof parsed.reasons === "object" ? parsed.reasons : {},
-    };
+    if (!res.ok) return emptyPublishImpact();
+    return parsePublishImpactJson(res.stdout);
   } catch {
-    return empty;
+    return emptyPublishImpact();
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+}
+
+async function computePublishImpactAsync(repoRoot, changedFiles, { env = process.env } = {}) {
+  if (!Array.isArray(changedFiles) || changedFiles.length === 0) return emptyPublishImpact();
+  const detectScript = join(repoRoot, "scripts/detect-publish-targets.sh");
+  if (!existsSync(detectScript) || !commandExists("bash", env) || !commandExists("python3", env)) {
+    return emptyPublishImpact();
+  }
+  const tempDir = mkdtempSync(join(tmpdir(), "harness-publish-impact-"));
+  try {
+    const filesPath = join(tempDir, "changed-files.txt");
+    writeFileSync(filesPath, `${changedFiles.join("\n")}\n`, { encoding: "utf8", mode: 0o600 });
+    const res = await runCmdAsync("bash", [detectScript, "--files-file", filesPath, "--format", "json"], {
+      cwd: repoRoot,
+      env,
+    });
+    if (!res.ok) return emptyPublishImpact();
+    return parsePublishImpactJson(res.stdout);
+  } catch {
+    return emptyPublishImpact();
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }
@@ -1969,6 +2004,30 @@ function buildGoChangedPackagesCheck(repoRoot, changedFiles) {
   );
 }
 
+function resolveAdminWebLocalBin(root, binName, env) {
+  if (process.platform === "win32" || !commandExists("node", env)) {
+    return null;
+  }
+  const candidate = join(root, "admin-web/node_modules/.bin", binName);
+  return isExecutableFile(candidate) ? candidate : null;
+}
+
+const AUDIT_PARITY_REQUIRED_FILES = [
+  "admin-web/scripts/check-i18n.mjs",
+  "admin-web/scripts/check-audit-labels.mjs",
+  "admin-web/scripts/audit-labels-contract.mjs",
+];
+
+function checkAuditParityRequiredFiles(root) {
+  const missing = AUDIT_PARITY_REQUIRED_FILES.filter((rel) => !existsSync(join(root, rel)));
+  if (missing.length === 0) return null;
+  return {
+    status: "FAIL",
+    durationMs: 0,
+    reason: `missing required audit label parity checker/contract file(s): ${missing.join(", ")}`,
+  };
+}
+
 function buildAdminWebPreflightCheck(repoRoot, changedFiles) {
   const changedAdminFiles = changedFiles
     .filter(isAdminWebPath)
@@ -1977,62 +2036,115 @@ function buildAdminWebPreflightCheck(repoRoot, changedFiles) {
   const lintFiles = existingAdminFiles.filter(isAdminScriptPath);
   const formatFiles = existingAdminFiles.filter(isAdminFormatPath);
   const testFiles = collectAdminWebTestFiles(repoRoot, changedFiles);
-  const commands = [
-    {
-      command: "pnpm",
-      args: ["-C", "admin-web", "typecheck"],
-      displayCommand: "pnpm -C admin-web typecheck",
-      displayArgs: [],
-    },
-    {
-      command: process.execPath,
-      args: ["admin-web/scripts/check-i18n.mjs"],
-      displayCommand: "node admin-web/scripts/check-i18n.mjs",
-      displayArgs: [],
-    },
-  ];
-  if (lintFiles.length > 0) {
-    commands.push({
-      command: "pnpm",
-      args: ["-C", "admin-web", "exec", "vp", "lint", ...lintFiles],
-      displayCommand: "pnpm -C admin-web exec vp lint",
-      displayArgs: lintFiles,
-    });
-  }
-  if (formatFiles.length > 0) {
-    commands.push({
-      command: "pnpm",
-      args: ["-C", "admin-web", "exec", "vp", "fmt", "--check", ...formatFiles],
-      displayCommand: "pnpm -C admin-web exec vp fmt --check",
-      displayArgs: formatFiles,
-    });
-  }
-  commands.push({
-    command: "pnpm",
-    args: ["-C", "admin-web", "exec", "vp", "test", "run", "--passWithNoTests", ...testFiles],
-    displayCommand: "pnpm -C admin-web exec vp test run --passWithNoTests",
-    displayArgs: testFiles,
-  });
+  const buildCommands = (root, env) => {
+    const adminDir = join(root, "admin-web");
+    const tscBin = resolveAdminWebLocalBin(root, "tsc", env);
+    const vpBin = resolveAdminWebLocalBin(root, "vp", env);
+    const cmds = [
+      tscBin
+        ? {
+            command: tscBin,
+            args: ["--noEmit"],
+            cwd: adminDir,
+            displayCommand: "pnpm -C admin-web typecheck",
+            displayArgs: [],
+          }
+        : {
+            command: "pnpm",
+            args: ["-C", "admin-web", "typecheck"],
+            displayCommand: "pnpm -C admin-web typecheck",
+            displayArgs: [],
+          },
+      {
+        command: process.execPath,
+        args: ["admin-web/scripts/check-i18n.mjs"],
+        displayCommand: "node admin-web/scripts/check-i18n.mjs",
+        displayArgs: [],
+      },
+    ];
+    if (lintFiles.length > 0) {
+      cmds.push(
+        vpBin
+          ? {
+              command: vpBin,
+              args: ["lint", ...lintFiles],
+              cwd: adminDir,
+              displayCommand: "pnpm -C admin-web exec vp lint",
+              displayArgs: lintFiles,
+            }
+          : {
+              command: "pnpm",
+              args: ["-C", "admin-web", "exec", "vp", "lint", ...lintFiles],
+              displayCommand: "pnpm -C admin-web exec vp lint",
+              displayArgs: lintFiles,
+            },
+      );
+    }
+    if (formatFiles.length > 0) {
+      cmds.push(
+        vpBin
+          ? {
+              command: vpBin,
+              args: ["fmt", "--check", ...formatFiles],
+              cwd: adminDir,
+              displayCommand: "pnpm -C admin-web exec vp fmt --check",
+              displayArgs: formatFiles,
+            }
+          : {
+              command: "pnpm",
+              args: ["-C", "admin-web", "exec", "vp", "fmt", "--check", ...formatFiles],
+              displayCommand: "pnpm -C admin-web exec vp fmt --check",
+              displayArgs: formatFiles,
+            },
+      );
+    }
+    cmds.push(
+      vpBin
+        ? {
+            command: vpBin,
+            args: ["test", "run", "--passWithNoTests", ...testFiles],
+            cwd: adminDir,
+            displayCommand: "pnpm -C admin-web exec vp test run --passWithNoTests",
+            displayArgs: testFiles,
+          }
+        : {
+            command: "pnpm",
+            args: ["-C", "admin-web", "exec", "vp", "test", "run", "--passWithNoTests", ...testFiles],
+            displayCommand: "pnpm -C admin-web exec vp test run --passWithNoTests",
+            displayArgs: testFiles,
+          },
+    );
+    return cmds;
+  };
+  const displayCommands = buildCommands(repoRoot, process.env);
   return plannedCheck(
     {
       id: "admin-web-preflight",
       layer: "L2/L3",
-      command: commands.map((item) => commandText(item.displayCommand, item.displayArgs)).join(" && "),
+      command: displayCommands.map((item) => commandText(item.displayCommand, item.displayArgs)).join(" && "),
       reason: `existing changed Admin Web files=${existingAdminFiles.length}, lint=${lintFiles.length}, format=${formatFiles.length}, tests=${testFiles.length}`,
     },
     (root, { env = process.env } = {}) => {
+      if (existsSync(join(root, "admin-web"))) {
+        const missingFailure = checkAuditParityRequiredFiles(root);
+        if (missingFailure) return missingFailure;
+      }
       if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
-      return runCommandSequence(root, commands, { env });
+      return runCommandSequence(root, buildCommands(root, env), { env });
     },
     async (root, { env = process.env, runLimited } = {}) => {
+      if (existsSync(join(root, "admin-web"))) {
+        const missingFailure = checkAuditParityRequiredFiles(root);
+        if (missingFailure) return missingFailure;
+      }
       if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
-      return runCommandsParallelAsync(root, commands, { env, runLimited });
+      return runCommandsParallelAsync(root, buildCommands(root, env), { env, runLimited });
     },
   );
 }
 
 function buildAdminWebAuditParityCheck() {
-  const commands = [
+  const buildCommands = (root) => [
     {
       command: process.execPath,
       args: ["admin-web/scripts/check-i18n.mjs"],
@@ -2040,40 +2152,28 @@ function buildAdminWebAuditParityCheck() {
       displayArgs: [],
     },
     {
-      command: "pnpm",
-      args: ["-C", "admin-web", "exec", "vp", "test", "run", "--passWithNoTests", "src/features/audit/auditLabels.test.ts"],
-      displayCommand: "pnpm -C admin-web exec vp test run --passWithNoTests",
-      displayArgs: ["src/features/audit/auditLabels.test.ts"],
+      command: process.execPath,
+      args: ["admin-web/scripts/check-audit-labels.mjs", "--root", root],
+      displayCommand: "node admin-web/scripts/check-audit-labels.mjs",
+      displayArgs: [],
     },
   ];
   return plannedCheck(
     {
       id: "admin-web-audit-parity",
       layer: "L2/L3",
-      command: commands.map((item) => commandText(item.displayCommand, item.displayArgs)).join(" && "),
+      command: "node admin-web/scripts/check-i18n.mjs && node admin-web/scripts/check-audit-labels.mjs",
       reason: "server/internal production Go files changed; verify audit.Entry action/resourceType i18n parity before full suite",
     },
     (root, { env = process.env } = {}) => {
-      if (!existsSync(join(root, "admin-web/node_modules"))) {
-        return {
-          status: "NOT RUN",
-          durationMs: 0,
-          reason: "admin-web/node_modules not installed; audit label parity deferred to frontend gate",
-        };
-      }
-      if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
-      return runCommandSequence(root, commands, { env });
+      const missingFailure = checkAuditParityRequiredFiles(root);
+      if (missingFailure) return missingFailure;
+      return runCommandSequence(root, buildCommands(root), { env });
     },
     async (root, { env = process.env, runLimited } = {}) => {
-      if (!existsSync(join(root, "admin-web/node_modules"))) {
-        return {
-          status: "NOT RUN",
-          durationMs: 0,
-          reason: "admin-web/node_modules not installed; audit label parity deferred to frontend gate",
-        };
-      }
-      if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
-      return runCommandsParallelAsync(root, commands, { env, runLimited });
+      const missingFailure = checkAuditParityRequiredFiles(root);
+      if (missingFailure) return missingFailure;
+      return runCommandsParallelAsync(root, buildCommands(root), { env, runLimited });
     },
   );
 }
@@ -3302,7 +3402,7 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env
     checks.push(buildAdminWebPreflightCheck(repoRoot, mainChangedFiles));
   } else if (
     mainChangedFiles.some((f) => hasPathUnder(f, "server/internal") && f.endsWith(".go") && !f.endsWith("_test.go")) &&
-    existsSync(join(repoRoot, "admin-web/src/features/audit/auditLabels.test.ts"))
+    existsSync(join(repoRoot, "admin-web"))
   ) {
     checks.push(buildAdminWebAuditParityCheck());
   }
@@ -3410,8 +3510,13 @@ function dryRunPreflightChecks(plan) {
   );
 }
 
-function finalizePreflightReport(repoRoot, changedFiles, checks, { baseRef = null, dryRun = false, env = process.env } = {}) {
-  const publishImpact = computePublishImpact(repoRoot, changedFiles, { env });
+function finalizePreflightReport(
+  repoRoot,
+  changedFiles,
+  checks,
+  { baseRef = null, dryRun = false, env = process.env, publishImpact = null } = {},
+) {
+  const resolvedPublishImpact = publishImpact ?? computePublishImpact(repoRoot, changedFiles, { env });
   const preCloseoutSuites = computePreCloseoutSuites(changedFiles, { repoRoot, baseRef, env });
   const reviewSequencing = computeReviewSequencingHint(changedFiles, { repoRoot, baseRef, env });
   const exitCode = computeExitCode(checks);
@@ -3429,12 +3534,23 @@ function finalizePreflightReport(repoRoot, changedFiles, checks, { baseRef = nul
     exitCode,
     dryRun,
     changedFiles,
-    publishImpact,
+    publishImpact: resolvedPublishImpact,
     preCloseoutSuites,
     reviewSequencing,
     checks,
   };
 }
+
+const PREFLIGHT_FAST_CHECK_IDS = new Set([
+  "git-migrations-immutable",
+  "go-cmd-wiring-parity",
+  "doc-links-and-headers",
+  "admin-web-audit-parity",
+  "comment-hygiene",
+  "factory-spec-check",
+  "doccontract-go-tests",
+  "go-migrations-guards",
+]);
 
 export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = process.env } = {}) {
   const prep = preparePreflightRun(repoRoot, { baseRef, dryRun, env });
@@ -3452,17 +3568,35 @@ export async function runPreflightAsync(
   const runLimited = createConcurrencyLimiter(concurrency);
   const prep = preparePreflightRun(repoRoot, { baseRef, dryRun, env });
   if (prep.earlyReport) return prep.earlyReport;
-  const checks = dryRun
-    ? dryRunPreflightChecks(prep.plan)
-    : await Promise.all(
-        prep.plan.map(async (check) => {
-          const result = check.asyncRunner
-            ? await check.asyncRunner(repoRoot, { env, runLimited })
-            : await runLimited(() => Promise.resolve(check.runner(repoRoot, { env })));
-          return { ...check, ...result };
-        }),
-      );
-  return finalizePreflightReport(repoRoot, prep.changedFiles, checks, { baseRef, dryRun, env });
+  const publishImpactPromise =
+    concurrency > 1 && !dryRun ? computePublishImpactAsync(repoRoot, prep.changedFiles, { env }) : null;
+  let checks;
+  if (dryRun) {
+    checks = dryRunPreflightChecks(prep.plan);
+  } else {
+    // Launch lightweight fast checks before heavy checks so sub-second checks (comment-hygiene,
+    // doc-links, audit-parity) do not sit queued behind 20-30s golangci-lint / go test / tsc runs,
+    // while preserving exact deterministic prep.plan ordering in the returned report.
+    const indexed = prep.plan.map((check, index) => ({ check, index }));
+    const orderedForLaunch = [
+      ...indexed.filter(({ check }) => PREFLIGHT_FAST_CHECK_IDS.has(check.id)),
+      ...indexed.filter(({ check }) => !PREFLIGHT_FAST_CHECK_IDS.has(check.id)),
+    ];
+    const resultsByIndex = new Array(prep.plan.length);
+    await Promise.all(
+      orderedForLaunch.map(async ({ check, index }) => {
+        const result = check.asyncRunner
+          ? await check.asyncRunner(repoRoot, { env, runLimited })
+          : await runLimited(() => Promise.resolve(check.runner(repoRoot, { env })));
+        resultsByIndex[index] = { ...check, ...result };
+      }),
+    );
+    checks = resultsByIndex;
+  }
+  const publishImpact = publishImpactPromise
+    ? await publishImpactPromise
+    : await computePublishImpactAsync(repoRoot, prep.changedFiles, { env });
+  return finalizePreflightReport(repoRoot, prep.changedFiles, checks, { baseRef, dryRun, env, publishImpact });
 }
 
 function summarizeStderr(res) {
