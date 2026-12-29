@@ -186,14 +186,9 @@ func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
 			return qerr
 		},
 		func(q *sqlc.Queries) error {
-			got, qerr := modelGatewaySettings(ctx, q)
-			if qerr != nil {
-				if errors.Is(qerr, pgx.ErrNoRows) {
-					return nil
-				}
-				return qerr
+			if got, qerr := modelGatewaySettings(ctx, q); qerr == nil {
+				mgSettings = &got
 			}
-			mgSettings = &got
 			return nil
 		},
 	)

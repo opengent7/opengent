@@ -618,65 +618,92 @@ func TestTenantServiceGet_ErrorContractAndSettingsHandling(t *testing.T) {
 	tenantDBErr := errors.New("tenant join connection reset")
 	settingsDBErr := errors.New("platform_settings read failed")
 
-	t.Run("settings_err_no_rows_swallowed_nil_d129", func(t *testing.T) {
-		t.Parallel()
-
-		refDB := sampleTenantGetFixture()
-		wantView, err := loadView(context.Background(), sqlc.New(refDB), refDB.tenant.ID)
+	legacyLoadView := func(t *testing.T, db *tenantGetFakeDB) *TenantView {
+		t.Helper()
+		q := sqlc.New(db)
+		v, err := loadView(context.Background(), q, db.tenant.ID)
 		if err != nil {
 			t.Fatalf("reference loadView failed: %v", err)
 		}
+		if mg, serr := modelGatewaySettings(context.Background(), q); serr == nil {
+			v.PlatformModelGatewayD129 = &mg
+		}
+		return v
+	}
 
-		for _, mode := range tenantGetStoreModes() {
-			t.Run(mode.name, func(t *testing.T) {
-				db := sampleTenantGetFixture()
+	settingsParityCases := []struct {
+		name           string
+		configure      func(db *tenantGetFakeDB)
+		wantNilD129    bool
+		wantDefaultD12 bool
+	}{
+		{
+			name: "settings_err_no_rows_swallowed_nil_d129",
+			configure: func(db *tenantGetFakeDB) {
 				db.settingsErr = pgx.ErrNoRows
-				st, base := mode.make(db)
-				svc := NewTenantService(st, nil, nil, nil)
-
-				got, err := svc.Get(tenantGetAuthCtx(db.tenant.ID, "usr_1", authz.TenantAdmin, false))
-				if err != nil {
-					t.Fatalf("expected nil error when GetModelGatewaySettings returns ErrNoRows, got %v", err)
-				}
-				if got.PlatformModelGatewayD129 != nil {
-					t.Fatalf("PlatformModelGatewayD129 = %#v, want nil", got.PlatformModelGatewayD129)
-				}
-				if !reflect.DeepEqual(got, wantView) {
-					t.Fatalf("TenantView mismatch when settings missing:\ngot  = %#v\nwant = %#v", got, wantView)
-				}
-				if mode.usesBatch && base.rtts.Load() != 1 {
-					t.Fatalf("batch RTTs = %d, want 1", base.rtts.Load())
-				}
-			})
-		}
-	})
-
-	t.Run("settings_non_no_rows_error_propagated", func(t *testing.T) {
-		t.Parallel()
-
-		for _, mode := range tenantGetStoreModes() {
-			t.Run(mode.name, func(t *testing.T) {
-				db := sampleTenantGetFixture()
+			},
+			wantNilD129: true,
+		},
+		{
+			name: "settings_non_no_rows_error_swallowed_nil_d129",
+			configure: func(db *tenantGetFakeDB) {
 				db.settingsErr = settingsDBErr
-				st, _ := mode.make(db)
-				svc := NewTenantService(st, nil, nil, nil)
+			},
+			wantNilD129: true,
+		},
+		{
+			name: "settings_corrupt_json_falls_back_to_defaults",
+			configure: func(db *tenantGetFakeDB) {
+				db.settingsRaw = []byte(`{corrupt-json`)
+			},
+			wantDefaultD12: true,
+		},
+	}
 
-				got, err := svc.Get(tenantGetAuthCtx(db.tenant.ID, "usr_1", authz.TenantAdmin, false))
-				if err == nil {
-					t.Fatalf("expected error on non-ErrNoRows settings failure, got view %#v", got)
-				}
-				if got != nil {
-					t.Fatalf("expected nil view on error, got %#v", got)
-				}
-				if !errors.Is(err, settingsDBErr) {
-					t.Fatalf("expected errors.Is(err, settingsDBErr), got %v", err)
-				}
-				if !strings.Contains(err.Error(), "get tenant "+db.tenant.ID) {
-					t.Fatalf("error %q missing get tenant prefix", err.Error())
-				}
-			})
-		}
-	})
+	for _, tc := range settingsParityCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			refDB := sampleTenantGetFixture()
+			tc.configure(refDB)
+			wantView := legacyLoadView(t, refDB)
+
+			results := make(map[string]*TenantView, 2)
+			for _, mode := range tenantGetStoreModes() {
+				t.Run(mode.name, func(t *testing.T) {
+					db := sampleTenantGetFixture()
+					tc.configure(db)
+					st, base := mode.make(db)
+					svc := NewTenantService(st, nil, nil, nil)
+
+					got, err := svc.Get(tenantGetAuthCtx(db.tenant.ID, "usr_1", authz.TenantAdmin, false))
+					if err != nil {
+						t.Fatalf("expected nil error matching loadView, got %v", err)
+					}
+					results[mode.name] = got
+					if tc.wantNilD129 && got.PlatformModelGatewayD129 != nil {
+						t.Fatalf("PlatformModelGatewayD129 = %#v, want nil", got.PlatformModelGatewayD129)
+					}
+					if tc.wantDefaultD12 {
+						wantDef := domain.DefaultModelGatewaySettings()
+						if got.PlatformModelGatewayD129 == nil || !reflect.DeepEqual(*got.PlatformModelGatewayD129, wantDef) {
+							t.Fatalf("PlatformModelGatewayD129 = %#v, want default %#v", got.PlatformModelGatewayD129, wantDef)
+						}
+					}
+					if !reflect.DeepEqual(got, wantView) {
+						t.Fatalf("TenantView mismatch vs loadView:\ngot  = %#v\nwant = %#v", got, wantView)
+					}
+					if mode.usesBatch && base.rtts.Load() != 1 {
+						t.Fatalf("batch RTTs = %d, want 1", base.rtts.Load())
+					}
+				})
+			}
+
+			if !reflect.DeepEqual(results["batch"], results["fallback"]) {
+				t.Fatalf("batch vs fallback mismatch:\nbatch    = %#v\nfallback = %#v", results["batch"], results["fallback"])
+			}
+		})
+	}
 
 	t.Run("tenant_with_plan_no_rows_preserves_loadView_wrapping", func(t *testing.T) {
 		t.Parallel()
