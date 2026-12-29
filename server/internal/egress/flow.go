@@ -21,31 +21,40 @@ type policySnapshot struct {
 	earliestExpiry time.Time
 }
 
-func matcherEarliestExpiry(m policyMatcher) time.Time {
+func matcherNextExpiryAfter(m policyMatcher, after time.Time) time.Time {
 	switch v := m.(type) {
 	case nil:
 		return time.Time{}
+	case interface{ NextExpiryAfter(time.Time) time.Time }:
+		return v.NextExpiryAfter(after)
 	case interface{ EarliestExpiry() time.Time }:
-		return v.EarliestExpiry()
+		exp := v.EarliestExpiry()
+		if !after.IsZero() && !after.Before(exp) {
+			return time.Time{}
+		}
+		return exp
 	case Policy:
-		var earliest time.Time
+		var next time.Time
 		for i := range v.Rules {
 			exp := v.Rules[i].ExpiresAt
-			if !exp.IsZero() && (earliest.IsZero() || exp.Before(earliest)) {
-				earliest = exp
+			if exp.IsZero() || (!after.IsZero() && !after.Before(exp)) {
+				continue
+			}
+			if next.IsZero() || exp.Before(next) {
+				next = exp
 			}
 		}
-		return earliest
+		return next
 	default:
 		return time.Time{}
 	}
 }
 
-func newPolicySnapshot(m policyMatcher, until time.Time) *policySnapshot {
+func newPolicySnapshotAt(m policyMatcher, until, after time.Time) *policySnapshot {
 	return &policySnapshot{
 		matcher:        m,
 		until:          until,
-		earliestExpiry: matcherEarliestExpiry(m),
+		earliestExpiry: matcherNextExpiryAfter(m, after),
 	}
 }
 
@@ -205,8 +214,12 @@ type flowPolicy struct {
 }
 
 func newFlowPolicy(client Client, matcher policyMatcher, until time.Time) *flowPolicy {
+	return newFlowPolicyAt(client, matcher, until, time.Time{})
+}
+
+func newFlowPolicyAt(client Client, matcher policyMatcher, until, now time.Time) *flowPolicy {
 	p := &flowPolicy{client: client}
-	p.snap.Store(newPolicySnapshot(matcher, until))
+	p.snap.Store(newPolicySnapshotAt(matcher, until, now))
 	return p
 }
 
@@ -251,30 +264,83 @@ func (p *flowPolicy) extendUntil(matcher *Matcher, lifetime time.Duration, nowFn
 }
 
 func (p *flowPolicy) replaceCollect(next policyMatcher, until time.Time) []revokedFlow {
-	nextSnap := newPolicySnapshot(next, until)
+	return p.replaceCollectAt(next, until, time.Time{})
+}
+
+func (p *flowPolicy) replaceCollectAt(next policyMatcher, until, fallbackNow time.Time) []revokedFlow {
 	p.mu.Lock()
 	oldSnap := p.snap.Load()
-	var revoked []revokedFlow
+	var (
+		revoked []revokedFlow
+		minNow  time.Time
+	)
 	for f := range p.active {
 		now := f.proxy.now()
-		if !f.allowed(oldSnap.current(now), now) || !f.allowed(nextSnap.current(now), now) {
+		if minNow.IsZero() || now.Before(minNow) {
+			minNow = now
+		}
+		var nextMatcher policyMatcher
+		if until.IsZero() || now.Before(until) {
+			nextMatcher = next
+		}
+		if !f.allowed(oldSnap.current(now), now) || !f.allowed(nextMatcher, now) {
 			revoked = append(revoked, f.markRevokedLocked())
 			delete(p.active, f)
 		}
 	}
-	p.snap.Store(nextSnap)
+	evalAt := minNow
+	if evalAt.IsZero() {
+		evalAt = fallbackNow
+	}
+	p.snap.Store(newPolicySnapshotAt(next, until, evalAt))
 	p.mu.Unlock()
 	return revoked
 }
 
-func (p *flowPolicy) sweepExpiredCollect(revoked []revokedFlow) []revokedFlow {
+func (p *flowPolicy) sweepExpiredCollect(proxy *Proxy, revoked []revokedFlow) []revokedFlow {
 	p.mu.Lock()
 	snap := p.snap.Load()
+	if snap == nil {
+		for f := range p.active {
+			revoked = append(revoked, f.markRevokedLocked())
+			delete(p.active, f)
+		}
+		p.mu.Unlock()
+		return revoked
+	}
+	var (
+		baseNow    time.Time
+		hasBaseNow bool
+		minNow     time.Time
+	)
+	if proxy != nil {
+		baseNow = proxy.now()
+		hasBaseNow = true
+		minNow = baseNow
+	}
 	for f := range p.active {
-		now := f.proxy.now()
+		var now time.Time
+		if hasBaseNow && f.proxy == proxy {
+			now = baseNow
+		} else {
+			now = f.proxy.now()
+		}
+		if minNow.IsZero() || now.Before(minNow) {
+			minNow = now
+		}
 		if !f.allowed(snap.current(now), now) {
 			revoked = append(revoked, f.markRevokedLocked())
 			delete(p.active, f)
+		}
+	}
+	if !minNow.IsZero() && !snap.earliestExpiry.IsZero() && !minNow.Before(snap.earliestExpiry) {
+		nextRuleExpiry := matcherNextExpiryAfter(snap.matcher, minNow)
+		if !nextRuleExpiry.Equal(snap.earliestExpiry) {
+			p.snap.Store(&policySnapshot{
+				matcher:        snap.matcher,
+				until:          snap.until,
+				earliestExpiry: nextRuleExpiry,
+			})
 		}
 	}
 	p.mu.Unlock()
@@ -348,9 +414,17 @@ func (f *activeFlow) register(ctx context.Context) (context.Context, bool) {
 	p := f.policy
 	p.mu.Lock()
 	now := f.proxy.now()
-	if f.proxy.isClosed() || ctx.Err() != nil || !f.allowed(p.current(now), now) {
+	snap := p.snap.Load()
+	if f.proxy.isClosed() || ctx.Err() != nil || !f.allowed(snap.current(now), now) {
 		p.mu.Unlock()
 		return nil, false
+	}
+	if regNext := matcherNextExpiryAfter(snap.matcher, now); !regNext.IsZero() && (snap.earliestExpiry.IsZero() || regNext.Before(snap.earliestExpiry)) {
+		p.snap.Store(&policySnapshot{
+			matcher:        snap.matcher,
+			until:          snap.until,
+			earliestExpiry: regNext,
+		})
 	}
 	flowCtx, cancel := context.WithCancel(ctx)
 	f.cancel = cancel
@@ -607,7 +681,7 @@ func (s *flowSweeper) sweep(proxy *Proxy) {
 	}
 	var revoked []revokedFlow
 	for _, p := range candidates {
-		revoked = p.sweepExpiredCollect(revoked)
+		revoked = p.sweepExpiredCollect(proxy, revoked)
 	}
 	closeRevokedFlows(revoked)
 }

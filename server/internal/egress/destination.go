@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -59,12 +60,106 @@ type Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 const (
 	defaultDNSCacheTTL = 5 * time.Second
 	maxDNSCacheEntries = 1024
+	maxDNSCacheScore   = 3
 	dnsLookupTimeout   = 10 * time.Second
 )
 
-type dnsCacheEntry struct {
+type dnsCacheSlot[K comparable] struct {
+	key     K
 	addrs   []netip.Addr
 	expires time.Time
+	score   uint32
+}
+
+func lookupDNSCacheSlot[K comparable](index map[K]int, slots []dnsCacheSlot[K], key K, now time.Time) ([]netip.Addr, bool) {
+	idx, ok := index[key]
+	if !ok {
+		return nil, false
+	}
+	slot := &slots[idx]
+	if !now.Before(slot.expires) {
+		return nil, false
+	}
+	for {
+		s := atomic.LoadUint32(&slot.score)
+		if s >= maxDNSCacheScore || atomic.CompareAndSwapUint32(&slot.score, s, s+1) {
+			break
+		}
+	}
+	return slot.addrs, true
+}
+
+func storeDNSCacheSlot[K comparable](
+	index *map[K]int,
+	slots *[]dnsCacheSlot[K],
+	hand *int,
+	maxEntries int,
+	key K,
+	addrs []netip.Addr,
+	expires time.Time,
+	now time.Time,
+) {
+	if maxEntries <= 0 {
+		return
+	}
+	if *index == nil {
+		*index = make(map[K]int)
+	}
+	if idx, ok := (*index)[key]; ok {
+		slot := &(*slots)[idx]
+		slot.addrs = addrs
+		slot.expires = expires
+		if s := atomic.LoadUint32(&slot.score); s < maxDNSCacheScore {
+			atomic.StoreUint32(&slot.score, s+1)
+		}
+		return
+	}
+	if len(*slots) < maxEntries {
+		idx := len(*slots)
+		*slots = append(*slots, dnsCacheSlot[K]{
+			key:     key,
+			addrs:   addrs,
+			expires: expires,
+		})
+		(*index)[key] = idx
+		return
+	}
+	s := *slots
+	n := len(s)
+	h := *hand
+	if h < 0 || h >= n {
+		h = 0
+	}
+	var victim int
+	for {
+		slot := &s[h]
+		if !now.Before(slot.expires) {
+			victim = h
+			break
+		}
+		sc := atomic.LoadUint32(&slot.score)
+		if sc == 0 {
+			victim = h
+			break
+		}
+		atomic.StoreUint32(&slot.score, sc-1)
+		h++
+		if h == n {
+			h = 0
+		}
+	}
+	delete(*index, s[victim].key)
+	s[victim] = dnsCacheSlot[K]{
+		key:     key,
+		addrs:   addrs,
+		expires: expires,
+	}
+	(*index)[key] = victim
+	h = victim + 1
+	if h == n {
+		h = 0
+	}
+	*hand = h
 }
 
 type GuardedDialer struct {
@@ -80,7 +175,9 @@ type GuardedDialer struct {
 	dnsTTL         time.Duration
 	sf             singleflight.Group
 	dnsMu          sync.RWMutex
-	dnsCache       map[string]dnsCacheEntry
+	dnsCache       map[string]int
+	dnsSlots       []dnsCacheSlot[string]
+	dnsHand        int
 	allowOnce      sync.Once
 	allowedCIDRs   *policy.PrefixSet
 	allowedHostSet map[string]struct{}
@@ -263,12 +360,9 @@ func (d *GuardedDialer) dnsCacheKey(host string) string {
 
 func (d *GuardedDialer) cachedAddrs(key string, now time.Time) ([]netip.Addr, bool) {
 	d.dnsMu.RLock()
-	entry, ok := d.dnsCache[key]
+	addrs, ok := lookupDNSCacheSlot(d.dnsCache, d.dnsSlots, key, now)
 	d.dnsMu.RUnlock()
-	if !ok || !now.Before(entry.expires) {
-		return nil, false
-	}
-	return entry.addrs, true
+	return addrs, ok
 }
 
 func (d *GuardedDialer) canCacheResolved(host string, addrs []netip.Addr) bool {
@@ -293,24 +387,8 @@ func (d *GuardedDialer) canCacheResolved(host string, addrs []netip.Addr) bool {
 func (d *GuardedDialer) storeCachedAddrs(key string, addrs []netip.Addr, now time.Time) {
 	ttl := d.effectiveDNSTTL()
 	d.dnsMu.Lock()
-	defer d.dnsMu.Unlock()
-	if d.dnsCache == nil {
-		d.dnsCache = make(map[string]dnsCacheEntry)
-	}
-	if len(d.dnsCache) >= maxDNSCacheEntries {
-		for k, e := range d.dnsCache {
-			if !now.Before(e.expires) {
-				delete(d.dnsCache, k)
-			}
-		}
-		if len(d.dnsCache) >= maxDNSCacheEntries {
-			clear(d.dnsCache)
-		}
-	}
-	d.dnsCache[key] = dnsCacheEntry{
-		addrs:   addrs,
-		expires: now.Add(ttl),
-	}
+	storeDNSCacheSlot(&d.dnsCache, &d.dnsSlots, &d.dnsHand, maxDNSCacheEntries, key, addrs, now.Add(ttl), now)
+	d.dnsMu.Unlock()
 }
 
 func (d *GuardedDialer) resolve(ctx context.Context, host string) ([]netip.Addr, error) {
