@@ -12,9 +12,6 @@ export type GatewayPreset = components["schemas"]["ModelGatewayPreset"];
 export type GatewayPresetRegion = components["schemas"]["ModelGatewayPresetRegion"];
 export type GatewayAccount = components["schemas"]["ModelGatewayAccount"];
 export type GatewayDeviceSignin = components["schemas"]["ModelGatewayDeviceSignin"];
-export type StartDeviceSigninRequest =
-  components["schemas"]["StartModelGatewayDeviceSigninRequest"];
-export type SubscriptionQuotaSnapshot = components["schemas"]["SubscriptionQuotaSnapshot"];
 export type SubscriptionQuotaWindow = components["schemas"]["SubscriptionQuotaWindow"];
 
 export function isSubscriptionUpstreamProvider(
@@ -26,16 +23,12 @@ export type ConnectionTestResult = components["schemas"]["ModelGatewayConnection
 export type UpstreamModelList = components["schemas"]["ModelGatewayUpstreamModelList"];
 export type UpstreamModel = components["schemas"]["ModelGatewayUpstreamModel"];
 export type CatalogEntry = components["schemas"]["ModelCatalogEntry"];
-export type ModelSync = components["schemas"]["ModelGatewayModelSync"];
 export type SyncResult = components["schemas"]["ModelGatewaySyncResult"];
 export type RouteGroup = components["schemas"]["ModelRouteGroup"];
 export type RouteMember = components["schemas"]["ModelRouteMember"];
 export type RouteMemberInput = components["schemas"]["ModelRouteMemberInput"];
 export type RouteRevision = components["schemas"]["ModelRouteRevision"];
 export type RouteGroupHealth = components["schemas"]["ModelRouteGroupHealth"];
-export type GlobalRouteHealthList = components["schemas"]["ModelRouteGroupGlobalHealthList"];
-export type GlobalRouteHealthItem = components["schemas"]["ModelRouteGroupGlobalHealthItem"];
-export type RouteMemberHealth = components["schemas"]["ModelRouteMemberHealth"];
 export type RouteAccountHealth = components["schemas"]["ModelRouteAccountHealth"];
 export type RouteCooldown = components["schemas"]["ModelRouteCooldown"];
 export type ResetRouteCooldownRequest =
@@ -47,19 +40,11 @@ export type RouteSinkMode = components["schemas"]["ModelRouteSinkMode"];
 export type RouteContentRouting = components["schemas"]["ModelRouteContentRouting"];
 export type RouteContentRule = components["schemas"]["ModelRouteContentRule"];
 export type DetectProtocolsResponse = components["schemas"]["DetectModelGatewayProtocolsResponse"];
-export type ProtocolProbeResult = components["schemas"]["ProtocolProbeResult"];
-export type ModelProtocolProbeRow = components["schemas"]["ModelProtocolProbeRow"];
 export type ProviderAuthHeader = NonNullable<GatewayProvider["auth_header"]>;
 export type PluginKey = GatewayProvider["plugin_key"];
 export type TenantPlugin = components["schemas"]["ModelGatewayTenantPlugin"];
 export type PlatformPlugin = components["schemas"]["ModelGatewayPlatformPlugin"];
 export type ProviderPlugin = components["schemas"]["ModelGatewayProviderPlugin"];
-export type ProviderPluginList = components["schemas"]["ModelGatewayProviderPluginList"];
-export type ProviderPluginCatalog = components["schemas"]["ModelGatewayProviderPluginCatalog"];
-export type ProviderPluginCatalogEntry =
-  components["schemas"]["ModelGatewayProviderPluginCatalogEntry"];
-export type ProviderPluginAuthMethod =
-  components["schemas"]["ModelGatewayProviderPluginAuthMethod"];
 export type ProviderPluginOAuthStart = components["schemas"]["StartProviderPluginOAuthResponse"];
 export type PluginManifest = components["schemas"]["ModelGatewayPluginManifest"];
 export type PluginCompatibility = components["schemas"]["ModelGatewayPluginCompatibility"];
@@ -78,10 +63,9 @@ export type ModelPricing = components["schemas"]["ModelGatewayModelPricing"];
 export type AccountQuota = components["schemas"]["ModelGatewayAccountQuota"];
 export type Reconciliation = components["schemas"]["ModelGatewayReconciliation"];
 export type ReconciliationReport = components["schemas"]["ModelGatewayReconciliationReport"];
-export type ReconciliationDifference =
-  components["schemas"]["ModelGatewayReconciliationDifference"];
 export type ReconciliationFigures = components["schemas"]["ModelGatewayReconciliationFigures"];
-export type ReconciliationDiffKind = ReconciliationDifference["kind"];
+export type ReconciliationDiffKind =
+  components["schemas"]["ModelGatewayReconciliationDifference"]["kind"];
 export type GatewayOperation = components["schemas"]["ModelGatewayOperation"];
 export type ProviderDeletion = components["schemas"]["ModelGatewayProviderDeletion"];
 export type ReconcileScope = NonNullable<GatewayProvider["reconcile_scope"]>;
@@ -100,7 +84,6 @@ export const RECONCILE_SCOPES = [
   "current_token",
 ] as const satisfies readonly ReconcileScope[];
 
-export const PLUGIN_KEYS = ["opengent", "cliproxyapi", "litellm", "new-api", "sub2api"] as const;
 export const POLICY_MODES = [
   "enforce",
   "audit_only",
@@ -117,18 +100,6 @@ export const POLICY_CALLER_KINDS = [
   "instance",
   "virtual_key",
 ] as const satisfies readonly GatewayPolicyCallerKind[];
-export const UPSTREAM_PROVIDERS = [
-  "anthropic",
-  "openai",
-  "gemini",
-  "openai_compatible",
-  "bedrock",
-  "vertex",
-  "azure",
-  "magpie_plugin",
-  "chatgpt",
-  "copilot",
-] as const;
 export const PROTOCOLS = ["chat", "responses", "anthropic", "gemini"] as const;
 export const CORE_ROUTE_STRATEGIES = [
   "order",
@@ -173,8 +144,6 @@ export const AUTH_HEADERS = [
   "both",
 ] as const;
 export const REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
-export const FIRST_TOKEN_PRESETS = [0, 30, 60, 120] as const;
-export const PATIENCE_PRESETS = [0, 60, 120, 240] as const;
 
 export const MAX_ROUTE_WEIGHT = 100;
 export const MAX_FIRST_TOKEN_SEC = 600;

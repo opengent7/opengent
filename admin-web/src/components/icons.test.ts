@@ -22,6 +22,7 @@ describe("icons facade", () => {
     );
 
     expect(subpathExports.size).toBeGreaterThan(0);
+    expect(new Set(subpathExports.values()).size).toBe(subpathExports.size);
     expect(subpathExports.get("CircleAlertIcon")).toBe("IconAlertCircle");
     expect(subpathExports.get("TriangleAlertIcon")).toBe("IconAlertTriangle");
     expect(subpathExports.get("LoaderCircleIcon")).toBe("IconLoader2");

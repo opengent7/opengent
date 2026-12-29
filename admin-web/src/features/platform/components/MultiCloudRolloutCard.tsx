@@ -545,9 +545,6 @@ function QuarantineConfirmDialog({
         return { status: "conflict" as const, latestDrivers };
       }
       const finalDrivers = applyQuarantineEdits(latestDrivers, edits);
-      if (sameDriverList(finalDrivers, latestDrivers)) {
-        return { status: "alreadyApplied" as const, latestDrivers };
-      }
       const updated = await api.platform.updateMultiCloudRollout({
         headers: { "Idempotency-Key": crypto.randomUUID() },
         body: { quarantined_drivers: finalDrivers, reason: trimmedReason },
@@ -569,12 +566,6 @@ function QuarantineConfirmDialog({
         } else {
           setExternalConflict("changed");
         }
-        return;
-      }
-      if (res.status === "alreadyApplied") {
-        setReviewedBaseline(res.latestDrivers);
-        setExternalConflict("alreadyApplied");
-        onSaved();
         return;
       }
       toast.add({ type: "success", title: t("platform:multiCloud.quarantine.saved") });

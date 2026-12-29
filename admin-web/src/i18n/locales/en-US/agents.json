@@ -64,7 +64,6 @@
   },
   "providers": {
     "title": "T3 Providers & model routing",
-    "description": "Set the T3 providers enabled for this tenant (built-in model gateway and ACP drivers), each driver's model gateway protocol and default model. Agent CLI versions are set per driver under Versions.",
     "empty": "No provider policies available yet.",
     "saved": "Provider settings saved. Takes effect when instances next start or sync.",
     "preinstalled": "Preinstalled",
@@ -254,8 +253,6 @@
       "copy": "Copy JSON",
       "copied": "Copied policy.json",
       "copyFailed": "Failed to copy JSON",
-      "applicationState": "Policy application state",
-      "applicationStateValue": "Application: {state}",
       "applicationFailures": "Some managed settings failed to apply.",
       "applicationRetryable": "The Runtime reported that this can be retried."
     },
@@ -284,7 +281,6 @@
   },
   "personalLogin": {
     "title": "Personal subscription login & member requests",
-    "description": "Set whether members may sign in with personal Agent CLI subscriptions inside sandboxes and whether they can submit provider enable requests. Drivers that support the model gateway prefer published routes; personal login applies only when no route is configured.",
     "platformDisabledTitle": "Platform master switch is off",
     "platformDisabledDescription": "A super admin has not enabled personal subscription login at the platform level. It cannot be enabled for this tenant while the platform switch is off.",
     "platformDisabledCanTurnOff": "This tenant previously had personal login enabled; you can still turn it off and save.",
@@ -302,7 +298,6 @@
   },
   "providerRequests": {
     "title": "Provider enable request queue",
-    "description": "Review member requests to enable model gateway or personal login providers. Approving a personal login request can also allow the driver's official egress domains.",
     "fields": {
       "provider": "Provider",
       "mode": "Mode",

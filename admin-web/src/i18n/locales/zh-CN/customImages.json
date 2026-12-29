@@ -5,7 +5,6 @@
     "description": "设置租户默认镜像，以及自定义镜像的审批、扫描和发布规则。"
   },
   "create": "新建镜像",
-  "createHelp": "在平台 Runtime 镜像上追加工具和依赖。",
   "created": "已创建镜像（修订 1）",
   "saved": "已保存",
   "deleted": "已删除镜像",
@@ -21,22 +20,15 @@
   "revisionN": "r{n}",
   "revisionTitle": "修订 {n}",
   "pendingCount": "{count, plural, other {# 个修订待审批}}",
-  "basics": "基本信息",
   "specTitle": "配方",
-  "specHelp": "按类别填写要追加的内容，平台据此生成 Dockerfile。不支持自定义 Dockerfile 指令。",
-  "specViewHelp": "最新修订的配方。编辑配方会生成新修订。",
   "editSpec": "编辑配方",
-  "dockerfileReadOnly": "由平台按配方生成，只读。末尾的指令由平台固定添加。",
   "newRevision": "新修订",
-  "newRevisionHelp": "基于最新修订修改，保存后生成新修订。",
-  "newRevisionHelpProject": "基于最新修订修改，保存后生成新修订。项目自用镜像的新修订需要租户管理员审批后才能发布。",
   "saveRevision": "保存为新修订",
   "revisionCreated": "已保存为修订 {n}",
   "revisionCreatedPending": "已保存为修订 {n}，等待租户管理员审批",
   "keyHelp": "租户内唯一，由小写字母、数字与连字符组成（1–63 个字符）。创建后不能修改，会用在镜像仓库路径中。",
   "autoRebuildHelp": "平台发布新的 Runtime 版本时，自动重新构建已发布的修订。",
   "pickProject": "选择项目",
-  "settingsHelp": "修改配方请在“配方”标签页保存新修订。",
   "view": "查看",
   "buildTitle": "构建",
   "buildInfo": "构建信息",
@@ -111,7 +103,6 @@
     "usePreset": "使用预设",
     "customize": "基于此定制",
     "inspectPreset": "查看 {name} 详情",
-    "presetDetailTitle": "预设详情",
     "presetProviders": "预装 Agent CLI",
     "presetAllProviders": "全部 5 个核心 CLI",
     "presetNoProviders": "未预装 CLI",
@@ -181,7 +172,6 @@
     "supportedTargets": "支持自定义镜像的机器",
     "supportedTargetsValue": "{supported} / {total} 台就绪机器",
     "scanFloor": "漏洞拦截规则",
-    "capabilitiesUnavailable": "当前角色无法查看部分构建信息。",
     "capabilitiesPermissionDenied": "无权限读取",
     "capabilitiesLoadFailed": "加载失败",
     "accessChecking": "正在检查编辑权限…",
@@ -244,7 +234,6 @@
   "preview": {
     "title": "Dockerfile 预览",
     "rendering": "正在生成",
-    "description": "按当前配方生成，只读，停止输入后自动更新。",
     "valid": "配方有效",
     "invalid": "{count, plural, other {# 处不符合要求}}",
     "violations": "不符合要求的内容",
@@ -286,7 +275,6 @@
   "build": {
     "action": "构建",
     "title": "构建 {name}",
-    "description": "在平台构建机上排队构建，计入本月构建分钟。进度见构建详情。",
     "submit": "开始构建",
     "queued": "已排队构建修订 {n}",
     "defaultRevision": "默认（已发布修订，没有时为最新修订）",
@@ -316,7 +304,6 @@
   },
   "logs": {
     "title": "构建日志",
-    "description": "构建与扫描步骤的输出，保留 30 天。",
     "autoScroll": "自动滚动",
     "download": "下载",
     "empty": "暂无日志",
@@ -515,7 +502,6 @@
   "targets": {
     "titlePublished": "已发布修订 r{n} 的构建",
     "titleLatest": "最新修订 r{n} 的构建",
-    "help": "实例只使用通过扫描与验证的构建。",
     "helpUnpublished": "镜像尚未发布。最新修订在已发布的 Runtime 版本上构建成功后即可发布。",
     "noRuntimes": "平台还没有已发布的 Runtime 版本。",
     "table": "各 Runtime 版本上的构建",
@@ -535,8 +521,6 @@
       "failed": "验证实例自检未通过，详情见验证记录与构建日志。"
     },
     "settingsTitle": "在线验证",
-    "settingsHelpTenant": "验证时用以下设置创建一个实例运行自检，计入配额，完成后清理。不设置项目时可能跳过验证或拒绝构建，取决于镜像策略。",
-    "settingsHelpProject": "验证时在本项目创建一个实例运行自检，计入配额，完成后清理。",
     "project": "验证项目",
     "notSet": "不设置",
     "owner": "实例所有者",
@@ -548,7 +532,6 @@
   },
   "imagePolicy": {
     "title": "自定义镜像策略",
-    "description": "设置项目自用镜像的审批与漏洞阻断规则，只影响之后完成的扫描。",
     "requireApproval": "项目自用镜像的修订需要审批",
     "requireApprovalHelp": "项目管理员提交的修订由租户管理员批准后才能发布。",
     "threshold": "阻断阈值",
@@ -580,7 +563,6 @@
   },
   "imageSwitches": {
     "title": "构建与发布",
-    "description": "设置构建前的检查、Runtime 变化时的处理，以及新修订的生效方式。",
     "floorTitle": "平台限制",
     "floorHelp": "由超级管理员设置，租户设置不能更宽松：",
     "floorSummary": "在线验证至少为“{mode}”，{stay, select, yes {允许保留原版本} other {不允许保留原版本}}，等待不超过 {hours} 小时",
@@ -650,7 +632,6 @@
   },
   "projectImages": {
     "defaultTitle": "默认镜像",
-    "defaultDescription": "设置成员未选择镜像时使用的默认镜像，以及成员能否自行选择。",
     "effective": "新实例默认使用：{name}",
     "sources": {
       "project_default": "来自项目默认镜像。",
@@ -670,13 +651,11 @@
     "standardChoiceNeedsMember": "需要同时允许成员选择镜像才生效。",
     "saved": "镜像设置已保存",
     "availableTitle": "可选的镜像",
-    "availableDescription": "本项目可以使用的已发布镜像，包括租户公用镜像与项目自用镜像。",
     "availableEmpty": "本项目还没有可选的自定义镜像",
     "availableEmptyHelp": "当前使用平台标准镜像。可用镜像发布后会显示在这里。",
     "projectDefault": "项目默认",
     "tenantDefault": "租户默认",
     "ownTitle": "项目自用镜像",
-    "ownDescription": "只供本项目使用，由项目管理员维护。修订可能需要租户管理员审批后才能发布。",
     "ownEmpty": "本项目还没有项目自用镜像",
     "createOwn": "新建项目自用镜像"
   },
@@ -689,7 +668,6 @@
   },
   "tenantDefault": {
     "title": "租户默认镜像",
-    "description": "项目没有设置默认镜像时，新实例使用此镜像。",
     "label": "默认镜像",
     "standard": "平台标准镜像（不设置）",
     "limitedOption": "{name}（仅 {count} 个项目可用）",
@@ -699,7 +677,6 @@
     "saved": "租户默认镜像已保存"
   },
   "instances": {
-    "description": "当前使用该镜像，或下次启动将切换到该镜像的实例。项目管理员只能看到所管理项目中的实例。",
     "empty": "没有实例使用该镜像",
     "switchingTo": "下次启动切换到该镜像",
     "switchingAway": "下次启动改用其他镜像",
@@ -713,7 +690,6 @@
   },
   "quota": {
     "title": "自定义镜像配额",
-    "description": "上限由套餐或平台管理员决定。超出后不能新建镜像或开始构建。",
     "customImages": "镜像数",
     "storage": "镜像存储（GiB，只计新增内容）",
     "buildMinutes": "每月构建分钟",

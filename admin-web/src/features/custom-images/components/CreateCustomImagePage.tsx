@@ -13,6 +13,7 @@ import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
+import { StepBadge } from "~/components/StepBadge";
 import { Alert, AlertAction, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
@@ -47,6 +48,7 @@ import {
   type BuilderPresetSelection,
   clampTemplateName,
   clonePresetSpec,
+  cloneSpecValues,
   findTemplatePreset,
   resolveStarterPresetId,
   specFormEquals,
@@ -98,32 +100,11 @@ type CloneSource = {
   spec: SpecFormValues;
 };
 
-function cloneSpecValues(spec: SpecFormValues): SpecFormValues {
-  return {
-    ...spec,
-    providers: [...spec.providers],
-    env: spec.env.map((e) => ({ ...e })),
-    files: spec.files.map((f) => ({ ...f })),
-    run: spec.run.map((r) => ({ ...r })),
-  };
-}
-
 type AutoFilledMeta = {
   name: string;
   key: string;
   description: string;
 };
-
-function StepBadge({ step }: { step: number }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border bg-muted text-xs font-medium text-foreground tabular-nums"
-    >
-      {step}
-    </span>
-  );
-}
 
 function BuildCapabilitiesCard({ tenant }: { tenant: string }) {
   const { t } = useTranslation(["customImages", "status", "common"]);

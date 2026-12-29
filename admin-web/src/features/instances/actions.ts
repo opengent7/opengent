@@ -21,8 +21,6 @@ export type InstanceAction =
   | "pin"
   | "unpin";
 
-export type InstanceCapabilityAction = InstanceAction | "fork" | "portPreview";
-
 export type TargetCapabilityGates = Partial<
   Omit<components["schemas"]["SandboxCapabilities"], "hibernate">
 > & {
@@ -30,11 +28,7 @@ export type TargetCapabilityGates = Partial<
   snapshot?: boolean;
 };
 
-export type ActionUnavailableReason =
-  | "hibernate_unsupported"
-  | "snapshot_unsupported"
-  | "fork_unsupported"
-  | "port_preview_unsupported";
+export type ActionUnavailableReason = "hibernate_unsupported" | "snapshot_unsupported";
 
 const ALL_STABLE: InstanceState[] = [
   "running",
@@ -100,7 +94,7 @@ export function canRenameInstanceState(state: InstanceState): boolean {
 }
 
 export function capabilityUnavailableReason(
-  action: InstanceCapabilityAction,
+  action: InstanceAction,
   capabilities?: TargetCapabilityGates | null,
 ): ActionUnavailableReason | null {
   if (!capabilities) return null;
@@ -112,12 +106,6 @@ export function capabilityUnavailableReason(
     if (capabilities.persistence === "pause" && capabilities.exec === false) {
       return "snapshot_unsupported";
     }
-  }
-  if (action === "fork" && capabilities.fork === false) {
-    return "fork_unsupported";
-  }
-  if (action === "portPreview" && capabilities.port_preview === false) {
-    return "port_preview_unsupported";
   }
   return null;
 }
@@ -132,22 +120,13 @@ export function isHibernateColdStart(
 
 export function canRun(
   state: InstanceState,
-  action: InstanceCapabilityAction,
+  action: InstanceAction,
   admin = true,
   tenantAdmin = false,
   capabilities?: TargetCapabilityGates | null,
 ): boolean {
   if (state === "purged") return false;
   if (capabilityUnavailableReason(action, capabilities) !== null) return false;
-  if (action === "fork") {
-    return (
-      !TRANSITIONAL.has(state) &&
-      (state === "running" || state === "hibernated" || state === "stopped")
-    );
-  }
-  if (action === "portPreview") {
-    return state === "running";
-  }
   if (TRANSITIONAL.has(state)) {
     return (action === "pin" || action === "unpin") && state !== "deleting";
   }
