@@ -106,7 +106,9 @@
     "selected": "Selected projects",
     "none": "No projects yet",
     "pickOne": "Select at least one project, or switch to All projects",
-    "searchPlaceholder": "Search projects…"
+    "searchPlaceholder": "Search projects…",
+    "selectAll": "Select all",
+    "clearSelection": "Clear selection"
   },
   "modelDefaults": {
     "title": "Project default model overrides",
