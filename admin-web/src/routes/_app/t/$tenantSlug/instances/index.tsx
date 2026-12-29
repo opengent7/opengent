@@ -1,10 +1,11 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { PlusIcon } from "~/components/icons";
+import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 
-import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
+import { Skeleton } from "~/components/ui/skeleton";
 import { requireCan } from "~/features/access/guard";
 import { instancesQuery } from "~/features/instances/api";
 import { InstancesTable } from "~/features/instances/components/InstancesTable";
@@ -13,15 +14,16 @@ import { targetsQuery } from "~/features/machines/api";
 import { useCurrentTenant } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 
-const loadCreateInstanceDialog = () =>
+const LazyCreateInstanceWorkspace = lazy(() =>
   import("~/features/instances/components/CreateInstanceDialog").then((m) => ({
-    default: m.CreateInstanceDialog,
-  }));
+    default: m.CreateInstanceWorkspace,
+  })),
+);
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/instances/")({
   validateSearch: instanceSearch,
   beforeLoad: requireCan("instances.view"),
-  loaderDeps: ({ search: { create: _create, target_id, ...filters } }) => ({
+  loaderDeps: ({ search: { create: _create, template: _template, target_id, ...filters } }) => ({
     ...filters,
     target: filters.target ?? target_id,
   }),
@@ -50,11 +52,25 @@ function InstancesRoute() {
       void navigate({ search: { ...search, create: true }, replace: true });
       return;
     }
-    const { create: _create, ...rest } = search;
+    const { create: _create, template: _template, ...rest } = search;
     void navigate({ search: rest, replace: true });
   };
 
   const filters = Route.useLoaderDeps();
+
+  if (creating) {
+    return (
+      <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+        <LazyCreateInstanceWorkspace
+          tenant={tenantSlug}
+          tenantId={currentTenant?.id ?? tenantSlug}
+          initialProject={search.project}
+          initialTemplate={search.template}
+          onCancel={() => handleCreateOpenChange(false)}
+        />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -83,18 +99,6 @@ function InstancesRoute() {
         }
         onCreateInstance={() => handleCreateOpenChange(true)}
       />
-      {creating ? (
-        <LazyDialogBoundary
-          load={loadCreateInstanceDialog}
-          onClose={() => handleCreateOpenChange(false)}
-          componentProps={{
-            tenant: tenantSlug,
-            tenantId: currentTenant?.id ?? tenantSlug,
-            open: creating,
-            onOpenChange: handleCreateOpenChange,
-          }}
-        />
-      ) : null}
     </div>
   );
 }

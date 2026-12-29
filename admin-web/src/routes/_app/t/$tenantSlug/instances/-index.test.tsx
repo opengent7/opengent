@@ -22,15 +22,17 @@ vi.mock("~/features/instances/components/InstancesTable", () => ({
   InstancesTable: () => <div data-testid="instances-table" />,
 }));
 vi.mock("~/features/instances/components/CreateInstanceDialog", () => ({
-  CreateInstanceDialog: ({ open }: { open: boolean }) => (
-    <div data-testid="create-dialog">{open ? "open" : "closed"}</div>
+  CreateInstanceWorkspace: ({ initialTemplate }: { initialTemplate?: string }) => (
+    <div data-testid="create-workspace" data-template={initialTemplate ?? ""}>
+      open
+    </div>
   ),
 }));
 
 afterEach(cleanup);
 
 describe("InstancesRoute create search param sync", () => {
-  it("opens and closes CreateInstanceDialog when search.create changes while mounted", async () => {
+  it("opens and closes CreateInstanceWorkspace when search.create changes while mounted", async () => {
     const rootRoute = createRootRoute({ component: Outlet });
     const instancesRoute = createRoute({
       getParentRoute: () => rootRoute,
@@ -51,16 +53,18 @@ describe("InstancesRoute create search param sync", () => {
     );
 
     expect(await screen.findByTestId("instances-table")).toBeInTheDocument();
-    expect(screen.queryByTestId("create-dialog")).toBeNull();
+    expect(screen.queryByTestId("create-workspace")).toBeNull();
 
     await act(async () => {
       await router.navigate({
         to: "/t/$tenantSlug/instances",
         params: { tenantSlug: "acme" },
-        search: { create: true },
+        search: { create: true, template: "cim_1" },
       });
     });
-    expect(await screen.findByTestId("create-dialog")).toHaveTextContent("open");
+    const workspace = await screen.findByTestId("create-workspace");
+    expect(workspace).toHaveTextContent("open");
+    expect(workspace).toHaveAttribute("data-template", "cim_1");
 
     await act(async () => {
       await router.navigate({
@@ -69,6 +73,6 @@ describe("InstancesRoute create search param sync", () => {
         search: {},
       });
     });
-    await waitFor(() => expect(screen.queryByTestId("create-dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByTestId("create-workspace")).toBeNull());
   });
 });

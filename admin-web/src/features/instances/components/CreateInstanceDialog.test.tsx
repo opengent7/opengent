@@ -6,7 +6,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api, ApiError } from "~/api/client";
-import { CreateInstanceDialog } from "~/features/instances/components/CreateInstanceDialog";
+import {
+  CreateInstanceDialog,
+  CreateInstanceWorkspace,
+} from "~/features/instances/components/CreateInstanceDialog";
 import { i18n } from "~/i18n";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
@@ -239,5 +242,533 @@ describe("CreateInstanceDialog", () => {
     await user.click(dialog.getByRole("button", { name: i18n.t("instances:create.submit") }));
 
     expect(await dialog.findByText(/req_ins_409/)).toBeVisible();
+  });
+
+  it("renders the full-page CreateInstanceWorkspace with auto-generated name, card pickers, and API snippets", async () => {
+    const user = userEvent.setup();
+    const createSpy = vi.spyOn(api.instances, "create").mockResolvedValue({
+      instance: { id: "ins_ws", name: "amber-forge-11" },
+      operation: { id: "op_ws", status: "pending" },
+    } as never);
+    const onCancel = vi.fn();
+
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [
+        { id: "prj_1", name: "Core API", slug: "core-api", status: "active", member_count: 2 },
+      ],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cls_1",
+          key: "standard-2c4g",
+          name: "Standard",
+          cpu_millis: 2000,
+          memory_bytes: 4 * 1024 ** 3,
+          disk_bytes: 20 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker", "sandbox"],
+          allowed_project_ids: [],
+          default: true,
+        },
+      ],
+    } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+      items: [],
+      relay_available: false,
+      relay_selectable: false,
+    });
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({
+      items: [{ id: "rtv_1", version: "2.4.0", status: "published", is_default: true }],
+    } as never);
+    vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: [{ id: "img_1", key: "python-ml", name: "Python ML" }],
+      can_choose: true,
+      can_choose_standard: true,
+    } as never);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace
+          tenant="acme"
+          tenantId="tnt_acme"
+          initialTemplate="img_1"
+          onCancel={onCancel}
+        />
+      </QueryClientProvider>,
+    );
+
+    const nameInput = await screen.findByLabelText(i18n.t("instances:fields.name"));
+    expect((nameInput as HTMLInputElement).value).toMatch(/^[a-z]+-[a-z]+-\d{2}$/);
+    const pythonCard = await screen.findByRole("radio", { name: /Python ML/ });
+    expect(pythonCard).toHaveAttribute("aria-checked", "true");
+
+    await user.click(await screen.findByRole("radio", { name: /Standard/ }));
+    await user.click(screen.getByRole("button", { name: /通过 API \/ CLI 创建/ }));
+    expect(await screen.findByText(/\/api\/v1\/instances/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "ogctl" }));
+    expect(await screen.findByText(/ogctl tenant call createInstance/)).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("instances:create.submit") }));
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            project_id: "prj_1",
+            instance_class: "standard-2c4g",
+            custom_image_id: "img_1",
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("disables incompatible target/class/custom-image combinations and recovers when refreshed state becomes incompatible", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [
+        { id: "prj_1", name: "Core API", slug: "core-api", status: "active", member_count: 2 },
+      ],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cls_docker",
+          key: "docker-only",
+          name: "Docker Only",
+          cpu_millis: 2000,
+          memory_bytes: 4 * 1024 ** 3,
+          disk_bytes: 20 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker"],
+          allowed_project_ids: [],
+          default: false,
+        },
+        {
+          id: "cls_all",
+          key: "standard-2c4g",
+          name: "Standard",
+          cpu_millis: 2000,
+          memory_bytes: 4 * 1024 ** 3,
+          disk_bytes: 20 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker", "sandbox"],
+          allowed_project_ids: [],
+          default: true,
+        },
+      ],
+    } as never);
+    const listTargets = vi.spyOn(api.targets, "list").mockResolvedValue({
+      items: [
+        { id: "tgt_dk", name: "dk-1", type: "docker", status: "ready", role: "instances" },
+        {
+          id: "tgt_nocustom",
+          name: "sb-no-custom",
+          type: "sandbox",
+          status: "ready",
+          role: "instances",
+          sandbox: {
+            driver: "drv-nocustom",
+            hosting: "saas",
+            capabilities: { custom_image: false },
+          },
+        },
+      ],
+    } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+      items: [],
+      relay_available: false,
+      relay_selectable: false,
+    });
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({
+      items: [{ id: "rtv_1", version: "2.4.0", status: "published", is_default: true }],
+    } as never);
+    vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: [{ id: "img_1", key: "python-ml", name: "Python ML" }],
+      can_choose: true,
+      can_choose_standard: true,
+    } as never);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace
+          tenant="acme"
+          tenantId="tnt_acme"
+          initialTemplate="img_1"
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const noCustomTarget = await screen.findByRole("radio", { name: /sb-no-custom/ });
+    expect(noCustomTarget).toBeDisabled();
+
+    await user.click(screen.getByRole("radio", { name: /平台标准镜像/ }));
+    expect(noCustomTarget).toBeEnabled();
+    await user.click(noCustomTarget);
+    expect(screen.getByRole("radio", { name: /Python ML/ })).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /Docker Only/ })).toBeDisabled();
+
+    await user.click(screen.getByRole("radio", { name: /dk-1/ }));
+    await user.click(screen.getByRole("radio", { name: /Docker Only/ }));
+    listTargets.mockResolvedValue({
+      items: [
+        {
+          id: "tgt_dk",
+          name: "dk-1",
+          type: "sandbox",
+          status: "ready",
+          role: "instances",
+          sandbox: { driver: "drv-x", hosting: "saas", capabilities: { custom_image: false } },
+        },
+      ],
+    } as never);
+    await client.invalidateQueries();
+    expect(
+      await screen.findByText(i18n.t("instances:create.classTargetTypeMismatch")),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: i18n.t("instances:create.submit") })).toBeDisabled();
+  });
+
+  it("does not show premature template unavailable warning while project images are still loading", async () => {
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [
+        { id: "prj_1", name: "Core API", slug: "core-api", status: "active", member_count: 2 },
+      ],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+      items: [],
+      relay_available: false,
+      relay_selectable: false,
+    });
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    let resolveImages!: (v: unknown) => void;
+    const listImages = vi
+      .spyOn(api.projects, "listImages")
+      .mockImplementation(() => new Promise((r) => (resolveImages = r)) as never);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace
+          tenant="acme"
+          tenantId="tnt_acme"
+          initialTemplate="img_1"
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(listImages).toHaveBeenCalled());
+    expect(screen.getByRole("button", { name: i18n.t("instances:create.submit") })).toBeDisabled();
+    expect(screen.queryByText(i18n.t("instances:create.selectionUnavailable"))).toBeNull();
+
+    resolveImages({
+      items: [{ id: "img_1", key: "python-ml", name: "Python ML" }],
+      can_choose: true,
+      can_choose_standard: true,
+    });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: i18n.t("instances:create.submit") })).toBeEnabled(),
+    );
+  });
+
+  it("blocks unsupported sandbox target when effective_default is a custom image even with can_choose=false, and disables incompatible tenant default class", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [
+        { id: "prj_1", name: "Core API", slug: "core-api", status: "active", member_count: 2 },
+      ],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cls_docker_def",
+          key: "docker-def",
+          name: "Docker Default",
+          cpu_millis: 2000,
+          memory_bytes: 4 * 1024 ** 3,
+          disk_bytes: 20 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker"],
+          allowed_project_ids: [],
+          default: true,
+        },
+        {
+          id: "cls_sb",
+          key: "sb-class",
+          name: "Sandbox Class",
+          cpu_millis: 2000,
+          memory_bytes: 4 * 1024 ** 3,
+          disk_bytes: 20 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker", "sandbox"],
+          allowed_project_ids: [],
+          default: false,
+        },
+      ],
+    } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({
+      items: [
+        {
+          id: "tgt_sb_nocustom",
+          name: "sb-nocustom",
+          type: "sandbox",
+          status: "ready",
+          role: "instances",
+          sandbox: {
+            driver: "drv-a",
+            hosting: "saas",
+            capabilities: { custom_image: false },
+          },
+        },
+        {
+          id: "tgt_sb_ok",
+          name: "sb-ok",
+          type: "sandbox",
+          status: "ready",
+          role: "instances",
+          sandbox: {
+            driver: "drv-b",
+            hosting: "saas",
+            capabilities: { custom_image: true },
+          },
+        },
+      ],
+    } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+      items: [],
+      relay_available: false,
+      relay_selectable: false,
+    });
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: [{ id: "cim_default", key: "corp-base", name: "Corp Base" }],
+      effective_default: { source: "project_default", custom_image_id: "cim_default" },
+      can_choose: false,
+      can_choose_standard: false,
+    } as never);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace tenant="acme" tenantId="tnt_acme" onCancel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("radio", { name: /Sandbox Class/ }));
+    expect(screen.getByRole("radio", { name: /sb-nocustom/ })).toBeDisabled();
+    const okTarget = screen.getByRole("radio", { name: /sb-ok/ });
+    expect(okTarget).toBeEnabled();
+    await user.click(okTarget);
+    expect(screen.getByRole("radio", { name: /租户默认规格/ })).toBeDisabled();
+  });
+
+  it("resets template search on project switch and keeps search input visible for zero-match recovery", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [
+        { id: "prj_a", name: "Project A", slug: "prj-a", status: "active", member_count: 1 },
+        { id: "prj_b", name: "Project B", slug: "prj-b", status: "active", member_count: 1 },
+      ],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+      items: [],
+      relay_available: false,
+      relay_selectable: false,
+    });
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    const listImages = vi.spyOn(api.projects, "listImages").mockImplementation(async ({ path }) => {
+      if (path.project === "prj_b") {
+        return {
+          items: [{ id: "img_b1", key: "beta-only", name: "Beta Only" }],
+          can_choose: true,
+          can_choose_standard: true,
+        } as never;
+      }
+      return {
+        items: [
+          { id: "img_a1", key: "alpha-1", name: "Alpha One" },
+          { id: "img_a2", key: "alpha-2", name: "Alpha Two" },
+          { id: "img_a3", key: "alpha-3", name: "Alpha Three" },
+          { id: "img_a4", key: "alpha-4", name: "Alpha Four" },
+        ],
+        can_choose: true,
+        can_choose_standard: true,
+      } as never;
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace tenant="acme" tenantId="tnt_acme" onCancel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const search = await screen.findByPlaceholderText(i18n.t("instances:create.searchTemplates"));
+    await user.type(search, "no-such-template");
+    const clearButtons = screen.getAllByRole("button", { name: i18n.t("common:actions.clear") });
+    expect(clearButtons.length).toBeGreaterThanOrEqual(2);
+    await user.click(clearButtons.at(-1)!);
+    expect(await screen.findByRole("radio", { name: /Alpha One/ })).toBeVisible();
+
+    await user.type(search, "Alpha One");
+    expect(screen.queryByRole("radio", { name: /Alpha Two/ })).toBeNull();
+
+    await user.click(screen.getByRole("combobox", { name: i18n.t("instances:fields.project") }));
+    await user.click(await screen.findByRole("option", { name: "Project B" }));
+    expect(await screen.findByRole("radio", { name: /Beta Only/ })).toBeVisible();
+    expect(listImages).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { project: "prj_b" } }),
+    );
+  });
+
+  it("blocks submit on explicit restricted target while image/class compatibility queries fail, and hides incompatible default-class recovery button", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [
+        { id: "prj_1", name: "Core API", slug: "core-api", status: "active", member_count: 2 },
+      ],
+    } as never);
+    const listClasses = vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cls_def_docker",
+          key: "docker-def",
+          name: "Docker Default",
+          cpu_millis: 2000,
+          memory_bytes: 4 * 1024 ** 3,
+          disk_bytes: 20 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker"],
+          allowed_project_ids: [],
+          default: true,
+        },
+        {
+          id: "cls_explicit_docker",
+          key: "docker-big",
+          name: "Docker Big",
+          cpu_millis: 4000,
+          memory_bytes: 8 * 1024 ** 3,
+          disk_bytes: 40 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker"],
+          allowed_project_ids: [],
+          default: false,
+        },
+      ],
+    } as never);
+    const listTargets = vi.spyOn(api.targets, "list").mockResolvedValue({
+      items: [
+        { id: "tgt_dk", name: "dk-1", type: "docker", status: "ready", role: "instances" },
+        {
+          id: "tgt_sb_nocustom",
+          name: "sb-nocustom",
+          type: "sandbox",
+          status: "ready",
+          role: "instances",
+          sandbox: {
+            driver: "drv-a",
+            hosting: "saas",
+            capabilities: { custom_image: false },
+          },
+        },
+      ],
+    } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+      items: [],
+      relay_available: false,
+      relay_selectable: false,
+    });
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    const listImages = vi
+      .spyOn(api.projects, "listImages")
+      .mockRejectedValueOnce(new ApiError(503, "UNAVAILABLE", "down", {}, "req_img_503"))
+      .mockResolvedValue({
+        items: [],
+        can_choose: true,
+        can_choose_standard: true,
+      } as never);
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace tenant="acme" tenantId="tnt_acme" onCancel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(await screen.findByRole("radio", { name: /Docker Big/ }));
+    await user.click(screen.getByRole("radio", { name: /dk-1/ }));
+    listTargets.mockResolvedValue({
+      items: [
+        {
+          id: "tgt_dk",
+          name: "dk-1",
+          type: "sandbox",
+          status: "ready",
+          role: "instances",
+          sandbox: { driver: "drv-a", hosting: "saas", capabilities: { custom_image: false } },
+        },
+      ],
+    } as never);
+    await client.invalidateQueries();
+
+    const mismatchText = await screen.findByText(
+      i18n.t("instances:create.classTargetTypeMismatch"),
+    );
+    const alertBox = mismatchText.closest("[role=alert]") as HTMLElement;
+    expect(
+      within(alertBox).queryByRole("button", { name: i18n.t("instances:create.classDefault") }),
+    ).toBeNull();
+    expect(screen.getByRole("button", { name: i18n.t("instances:create.submit") })).toBeDisabled();
+
+    listClasses.mockResolvedValue({
+      items: [
+        {
+          id: "cls_any",
+          key: "any-def",
+          name: "Any Default",
+          cpu_millis: 2000,
+          memory_bytes: 4 * 1024 ** 3,
+          disk_bytes: 20 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker", "sandbox"],
+          allowed_project_ids: [],
+          default: true,
+        },
+      ],
+    } as never);
+    listImages.mockRejectedValueOnce(new ApiError(503, "UNAVAILABLE", "down", {}, "req_img_503b"));
+    await client.invalidateQueries();
+
+    await screen.findByText(/req_img_503b/);
+    const defaultClassCard = screen.getByRole("radio", { name: /租户默认规格/ });
+    await waitFor(() => expect(defaultClassCard).toBeEnabled());
+    await user.click(defaultClassCard);
+    expect(screen.getByRole("button", { name: i18n.t("instances:create.submit") })).toBeDisabled();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.retry") }));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: i18n.t("instances:create.submit") })).toBeEnabled(),
+    );
   });
 });

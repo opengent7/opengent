@@ -409,7 +409,8 @@ test.describe("instances", () => {
     await expect(page.getByRole("link", { name: "bob-dev" })).toBeVisible();
     expect.soft(requests).toHaveLength(1);
     await page.getByRole("button", { name: "新建实例" }).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "新建实例" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "创建实例" })).toBeVisible();
     await expect(page).toHaveURL(/create=true/);
     expect(requests).toHaveLength(1);
   });

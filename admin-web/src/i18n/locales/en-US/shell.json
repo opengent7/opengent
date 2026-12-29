@@ -28,12 +28,22 @@
     "open": "Search or jump to",
     "placeholder": "Type a page, tenant or command…",
     "empty": "No results",
+    "create": "Create",
+    "createInstance": "Create instance",
+    "createTemplate": "Build template",
+    "actions": "Actions",
+    "copyLink": "Copy page link",
+    "linkCopied": "Page link copied",
     "pages": "Pages",
     "tenants": "Tenants",
     "preferences": "Preferences",
     "account": "Account",
     "title": "Command palette",
     "description": "Search pages, switch tenants or run a command"
+  },
+  "topBar": {
+    "runningSummary": "{running} / {total} running",
+    "runningTooltip": "Running {running}, hibernated {hibernated}, stopped {stopped}, total {total}"
   },
   "theme": {
     "light": "Switch to light",

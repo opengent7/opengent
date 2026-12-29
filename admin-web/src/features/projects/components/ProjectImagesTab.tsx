@@ -36,7 +36,7 @@ import {
   projectImagesQuery,
 } from "~/features/custom-images/api";
 import { defaultImageErrorMessage } from "~/features/custom-images/errors";
-import { useImageReadOnly } from "~/features/custom-images/useImageAccess";
+import { useImageWriteBlocked } from "~/features/custom-images/useImageAccess";
 import { projectKeys } from "~/features/projects/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
@@ -330,7 +330,7 @@ function ProjectOwnImages({ tenant, project }: ProjectOwnImagesProps) {
   const { t } = useTranslation("customImages");
   const query = useQuery(customImagesQuery(tenant, project.id));
   const canManage = useCan("custom_image.manage", { projectId: project.id });
-  const readOnly = useImageReadOnly();
+  const writeBlocked = useImageWriteBlocked();
   const rows = query.data?.items.filter(
     (x) => x.scope === "project" && x.project_id === project.id,
   );
@@ -381,7 +381,7 @@ function ProjectOwnImages({ tenant, project }: ProjectOwnImagesProps) {
     <section className="flex flex-col gap-3" aria-label={t("projectImages.ownTitle")}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-sm font-medium">{t("projectImages.ownTitle")}</h2>
-        {canManage && !readOnly ? (
+        {canManage && !writeBlocked ? (
           <Button
             size="sm"
             variant="outline"

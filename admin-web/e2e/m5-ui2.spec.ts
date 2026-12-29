@@ -54,7 +54,7 @@ test("signup uses the current English UI locale", async ({ page }) => {
 test("tenant plan selection is hidden when no plans are available", async ({ page }) => {
   await mockApi(page, { persona: "tenantAdmin" });
   await page.goto("./t/acme/settings?tab=plan");
-  await expect(page.getByRole("heading", { name: "套餐与配额" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "配额与套餐" })).toBeVisible();
   await expect(page.getByText("可自选套餐", { exact: true })).toHaveCount(0);
 });
 
@@ -100,7 +100,7 @@ test("signup requests approval and optional rejection reason with status filter"
     })),
   );
   await page.goto("./platform/signup-requests");
-  await expect(page.getByRole("link", { name: /^注册申请/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^注册审批/ })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "申请状态" })).toContainText("待平台审批");
   await page
     .getByRole("row")

@@ -66,6 +66,13 @@ beforeEach(() => {
       },
     ],
   } as never);
+  vi.spyOn(api.runtimes, "list").mockResolvedValue({
+    items: [{ id: "rtv_1", version: "2.4.0", status: "published", is_default: true }],
+  } as never);
+  vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue({
+    effective: { block_severity: "HIGH", block_unfixed: false, allow_waiver: true },
+  } as never);
   vi.spyOn(api.customImages, "renderSpec").mockImplementation(async ({ body }) => {
     const bad = body.spec.apt?.includes("vim-bad") ?? false;
     return {
@@ -80,13 +87,13 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup(project?: string) {
+function setup(props: { project?: string; preset?: string } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  render(
+  return render(
     <QueryClientProvider client={client}>
-      <CreateCustomImagePage tenant="acme" project={project} />
+      <CreateCustomImagePage tenant="acme" project={props.project} preset={props.preset} />
     </QueryClientProvider>,
   );
 }
@@ -168,10 +175,11 @@ it("creates a project image for a project admin and shows IMAGE_SPEC_INVALID det
       violations: [{ field: "files[0].path", message: "protected path" }],
     }),
   );
-  setup("prj_1");
+  setup({ project: "prj_1" });
   expect(screen.getByRole("button", { name: "租户公用" })).toHaveAttribute("aria-disabled", "true");
   await user.type(screen.getByLabelText("名称"), "Web tools");
   expect(screen.getByLabelText("Key")).toHaveValue("web-tools");
+  await waitFor(() => expect(screen.getByRole("button", { name: "创建" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "创建" }));
   await waitFor(() =>
     expect(create).toHaveBeenCalledWith({
@@ -207,4 +215,183 @@ it("creates a spec v2 custom image when selecting specific Runtime providers", a
       }),
     }),
   );
+});
+
+it("pre-fills recipe fields when a starter preset is selected, clears auto metadata on blank, and confirms before overwriting manual edits", async () => {
+  const user = userEvent.setup();
+  setup();
+
+  await user.click(await screen.findByRole("radio", { name: /Python 与 uv/ }));
+  expect(screen.getByLabelText("名称")).toHaveValue("Python 与 uv");
+  expect(screen.getByLabelText("Key")).toHaveValue("python-uv");
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("python3-venv");
+  expect(screen.getByLabelText("pip 包")).toHaveValue("uv\nhttpx\npytest");
+
+  await user.click(screen.getByRole("radio", { name: /空白配方/ }));
+  expect(screen.getByLabelText("名称")).toHaveValue("");
+  expect(screen.getByLabelText("Key")).toHaveValue("");
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("");
+
+  await user.click(screen.getByRole("radio", { name: /Python 与 uv/ }));
+  await user.type(screen.getByLabelText("系统包（apt）"), "\ncurl");
+  await user.click(screen.getByRole("radio", { name: /Python 与 uv/ }));
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("python3-venv\ncurl");
+
+  await user.click(screen.getByRole("radio", { name: /Go 工具链/ }));
+  const confirmDialog = await screen.findByRole("alertdialog");
+  expect(within(confirmDialog).getByText("替换当前配方？")).toBeVisible();
+
+  await user.click(within(confirmDialog).getByRole("button", { name: "取消" }));
+  expect(screen.getByRole("radio", { name: /Python 与 uv/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("python3-venv\ncurl");
+
+  await user.click(screen.getByRole("radio", { name: /Go 工具链/ }));
+  const confirmDialog2 = await screen.findByRole("alertdialog");
+  await user.click(within(confirmDialog2).getByRole("button", { name: "替换配方" }));
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("golang-go\nmake\njq\nripgrep");
+  expect(screen.getByLabelText("Key")).toHaveValue("go-tools");
+});
+
+it("selects blank preset when ?preset=standard and resets form when same-route preset prop changes", async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  const { rerender } = render(
+    <QueryClientProvider client={client}>
+      <CreateCustomImagePage tenant="acme" preset="standard" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("radio", { name: /空白配方/ })).toHaveAttribute("aria-checked", "true");
+
+  rerender(
+    <QueryClientProvider client={client}>
+      <CreateCustomImagePage tenant="acme" preset="python-uv" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("radio", { name: /Python 与 uv/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+  expect(screen.getByLabelText("Key")).toHaveValue("python-uv");
+
+  rerender(
+    <QueryClientProvider client={client}>
+      <CreateCustomImagePage tenant="acme" preset="go-tools" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("radio", { name: /Go 工具链/ })).toHaveAttribute("aria-checked", "true");
+  expect(screen.getByLabelText("Key")).toHaveValue("go-tools");
+});
+
+it("blocks submission when URL project is outside current manageable active projects", async () => {
+  const create = vi.spyOn(api.customImages, "create");
+  mocks.access.mockReturnValue({ ...ACCESS, tenantRole: "member", managedProjectIds: ["prj_1"] });
+  setup({ project: "prj_unmanaged" });
+
+  expect(await screen.findByText(/所选项目不可用或无权管理/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "创建" })).toBeDisabled();
+  expect(create).not.toHaveBeenCalled();
+});
+
+it("fails closed while platform write access is pending or fails for viaPlatform super admin, and preserves in-progress drafts across transient access refetch errors", async () => {
+  const user = userEvent.setup();
+  mocks.access.mockReturnValue({
+    ...ACCESS,
+    isSuperAdmin: true,
+    tenantRole: null,
+    viaPlatform: true,
+  });
+  const getSettings = vi.spyOn(api.platform, "getImageBuildSettings").mockResolvedValueOnce({
+    super_admin_tenant_image_access: "full",
+  } as never);
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <CreateCustomImagePage tenant="acme" />
+    </QueryClientProvider>,
+  );
+
+  await waitFor(() => expect(screen.getByRole("button", { name: "创建" })).toBeEnabled());
+  await user.type(screen.getByLabelText("名称"), "Draft Preserved");
+  await user.type(screen.getByLabelText("系统包（apt）"), "curl");
+
+  getSettings.mockRejectedValueOnce(new Error("boom"));
+  await client.refetchQueries();
+  expect(await screen.findByText(/无法验证平台镜像写入权限/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "创建" })).toBeDisabled();
+  expect(screen.getByLabelText("名称")).toHaveValue("Draft Preserved");
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("curl");
+
+  getSettings.mockResolvedValueOnce({
+    super_admin_tenant_image_access: "full",
+  } as never);
+  await user.click(screen.getByRole("button", { name: "重试" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "创建" })).toBeEnabled());
+  expect(screen.getByLabelText("名称")).toHaveValue("Draft Preserved");
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("curl");
+});
+
+it("allows switching to project scope immediately after async viaPlatform access resolves to full", async () => {
+  const user = userEvent.setup();
+  mocks.access.mockReturnValue({
+    ...ACCESS,
+    isSuperAdmin: true,
+    tenantRole: null,
+    viaPlatform: true,
+  });
+  let resolveSettings!: (v: unknown) => void;
+  vi.spyOn(api.platform, "getImageBuildSettings").mockImplementation(
+    () => new Promise((r) => (resolveSettings = r)) as never,
+  );
+  setup();
+
+  expect(screen.getByRole("button", { name: "租户公用" })).toHaveAttribute("aria-disabled", "true");
+  resolveSettings({ super_admin_tenant_image_access: "full" });
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "租户公用" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    ),
+  );
+
+  await user.click(screen.getByRole("button", { name: "项目自用" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "项目自用" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    ),
+  );
+  expect(screen.getByRole("combobox", { name: "项目" })).toBeVisible();
+});
+
+it("prompts before overwriting a partially filled env row when switching presets", async () => {
+  const user = userEvent.setup();
+  setup();
+
+  await user.click(screen.getByRole("button", { name: "添加变量" }));
+  await user.type(screen.getByLabelText("第 1 个变量的值"), "manual-draft");
+  await user.click(screen.getByRole("radio", { name: /Python 与 uv/ }));
+
+  const confirmDialog = await screen.findByRole("alertdialog");
+  expect(within(confirmDialog).getByText("替换当前配方？")).toBeVisible();
+  await user.click(within(confirmDialog).getByRole("button", { name: "取消" }));
+  expect(screen.getByLabelText("第 1 个变量的值")).toHaveValue("manual-draft");
+});
+
+it("distinguishes loading, permission denied, and load error in BuildCapabilitiesCard", async () => {
+  vi.spyOn(api.runtimes, "list").mockRejectedValueOnce(
+    new OpenGentApiError(403, "PERMISSION_DENIED", "denied"),
+  );
+  setup();
+  expect(await screen.findByText("无权限读取")).toBeVisible();
+
+  vi.spyOn(api.runtimes, "list").mockRejectedValueOnce(new Error("timeout"));
+  setup();
+  expect(await screen.findByText("加载失败")).toBeVisible();
 });

@@ -4,9 +4,9 @@
     "title": "Image defaults & policy",
     "description": "Set the tenant default image and the approval, scan-blocking and build/publish policy for custom images."
   },
-  "create": "New image",
-  "createHelp": "Add content on top of a platform Runtime image. The platform renders the Dockerfile from the spec; the entrypoint, users and platform components stay unchanged.",
-  "created": "Image created (revision 1)",
+  "create": "New template",
+  "createHelp": "Add toolchains and packages on top of a platform Runtime. The platform renders the Dockerfile deterministically while keeping security boundaries unchanged.",
+  "created": "Template created (revision 1)",
   "saved": "Saved",
   "deleted": "Image deleted",
   "deleteTitle": "Delete custom image",
@@ -94,8 +94,97 @@
   "empty": {
     "title": "No custom images yet",
     "description": "Add system packages, language packages and tools on top of the platform Runtime image for member instances.",
-    "action": "Create first custom image",
+    "action": "Create first template",
     "filtered": "No images match the filters"
+  },
+  "catalog": {
+    "all": "All",
+    "presets": "Starter templates",
+    "custom": "Private templates",
+    "viewCards": "Card view",
+    "viewTable": "Table view",
+    "presetsSection": "Starter templates",
+    "presetsSectionHint": "Ready-to-use runtimes and common recipes. Launch directly or customize as a private template.",
+    "customSection": "Private templates",
+    "createInstance": "Create instance",
+    "usePreset": "Use preset",
+    "customize": "Customize",
+    "inspectPreset": "Inspect {name}",
+    "presetDetailTitle": "Starter template details",
+    "presetProviders": "Preinstalled agent CLIs",
+    "presetAllProviders": "Full runtime (all 5 core CLIs)",
+    "presetNoProviders": "Minimal base (0 preinstalled CLIs)",
+    "presetPackages": "Included tools and packages",
+    "presetReadyNotice": "Built into the standard platform Runtime and ready to launch immediately.",
+    "presetBuildNotice": "Pre-fills this recipe in the template builder so you can build and publish it for projects.",
+    "categories": {
+      "default": "Default runtime",
+      "codingAgent": "Focused agent",
+      "language": "Language stack",
+      "tools": "CLI tools",
+      "minimal": "Minimal base"
+    },
+    "presetsMap": {
+      "standard": {
+        "name": "Standard full runtime",
+        "description": "Default platform Runtime with all 5 core Coding Agent CLIs and base dev tools."
+      },
+      "python-uv": {
+        "name": "Python with uv",
+        "description": "Preinstalls python3-venv, uv, httpx, and pytest for Python services and scripting."
+      },
+      "node-pnpm": {
+        "name": "Node.js with pnpm",
+        "description": "Preinstalls pnpm, tsx, and TypeScript tooling for full-stack JavaScript workflows."
+      },
+      "go-tools": {
+        "name": "Go toolchain",
+        "description": "Preinstalls Go, make, jq, and ripgrep for backend and infrastructure projects."
+      },
+      "claude-focused": {
+        "name": "Claude Code lean",
+        "description": "Trimmed Runtime variant keeping only Claude Code CLI for lighter pulls."
+      },
+      "codex-focused": {
+        "name": "Codex lean",
+        "description": "Trimmed Runtime variant keeping only Codex CLI for focused Codex workflows."
+      },
+      "cli-media": {
+        "name": "CLI and media tools",
+        "description": "Adds jq, ripgrep, ffmpeg, and sqlite3 for data processing and automation."
+      },
+      "minimal-base": {
+        "name": "Minimal base",
+        "description": "Zero preinstalled agent CLIs; compose your own lightweight custom environment."
+      }
+    }
+  },
+  "builder": {
+    "stepPresetTitle": "Choose a starting preset",
+    "stepPresetDescription": "Start from a blank recipe or apply a curated starter preset and adjust it.",
+    "blankPresetName": "Blank recipe",
+    "blankPresetDescription": "Configure system packages, language packages, env vars, and build commands from scratch.",
+    "stepBasicsTitle": "Basics",
+    "stepSpecTitle": "Environment recipe",
+    "capabilitiesTitle": "Build capabilities",
+    "defaultRuntime": "Default runtime",
+    "noDefaultRuntime": "No published default runtime",
+    "supportedTargets": "Custom-image targets",
+    "supportedTargetsValue": "{supported} / {total} ready targets",
+    "scanFloor": "Vulnerability scan floor",
+    "capabilitiesUnavailable": "Some build capability details are unavailable for your role.",
+    "capabilitiesPermissionDenied": "No permission",
+    "capabilitiesLoadFailed": "Failed to load",
+    "accessChecking": "Verifying platform write access…",
+    "accessCheckFailed": "Could not verify platform image write access; editing is temporarily disabled. Retry to continue.",
+    "replacePresetTitle": "Replace current recipe?",
+    "replacePresetDescription": "Your environment recipe has manual edits. Switching presets will overwrite the current recipe fields.",
+    "replacePresetConfirm": "Replace recipe",
+    "securityNotice": "Never bake API keys or private credentials into templates; inject them via Secrets at runtime.",
+    "howItWorksTitle": "How template builds work",
+    "howStep1": "Renders a deterministic Dockerfile from the recipe while keeping platform entrypoints locked.",
+    "howStep2": "Builds in isolated builders and runs vulnerability scanning to block risky layers.",
+    "howStep3": "Once published, members select the template when creating instances with optional auto-rebuild."
   },
   "tabs": {
     "spec": "Spec",
@@ -158,6 +247,7 @@
     "name": "Name must be 1–100 characters",
     "description": "Description can be at most 500 characters",
     "project": "Choose a project",
+    "projectUnavailable": "The selected project is unavailable or outside your managed scope. Choose an active project.",
     "reason": "Reason must be 1–500 characters",
     "apt": "Invalid package names: {items}",
     "npm": "Use name@version: {items}",

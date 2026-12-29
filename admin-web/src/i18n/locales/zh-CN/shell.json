@@ -28,12 +28,22 @@
     "open": "搜索或跳转",
     "placeholder": "输入页面、租户或命令…",
     "empty": "没有匹配的结果",
+    "create": "新建",
+    "createInstance": "新建实例",
+    "createTemplate": "构建模板",
+    "actions": "操作",
+    "copyLink": "复制当前页面链接",
+    "linkCopied": "已复制页面链接",
     "pages": "页面",
     "tenants": "租户",
     "preferences": "偏好",
     "account": "账号",
     "title": "命令面板",
     "description": "搜索页面、切换租户或执行命令"
+  },
+  "topBar": {
+    "runningSummary": "{running} / {total} 运行中",
+    "runningTooltip": "运行中 {running}，休眠 {hibernated}，已停止 {stopped}，共 {total} 台"
   },
   "theme": {
     "light": "切换到浅色",

@@ -106,7 +106,7 @@ test.describe("configuration", () => {
     await expect(page.getByText("有供应商仍在直接注入 Key")).toBeVisible();
     await page.goto("./t/acme/config/model-providers");
 
-    await page.locator("main").getByRole("link", { name: "环境密钥" }).click();
+    await page.locator("main").getByRole("link", { name: "密钥" }).click();
     await expect(page).toHaveURL(/\/config\/secrets$/);
     await page.getByRole("button", { name: "新建密钥" }).first().click();
     await dialog.getByLabel("名称").fill("github");

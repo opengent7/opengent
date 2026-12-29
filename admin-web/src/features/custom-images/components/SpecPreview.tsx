@@ -11,9 +11,9 @@ import { type CustomImageSpec, renderQuery } from "~/features/custom-images/api"
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
-type SpecPreviewProps = { tenant: string; spec: CustomImageSpec };
+type SpecPreviewProps = { tenant: string; spec: CustomImageSpec; sticky?: boolean };
 
-export function SpecPreview({ tenant, spec }: SpecPreviewProps) {
+export function SpecPreview({ tenant, spec, sticky = true }: SpecPreviewProps) {
   const { t } = useTranslation("customImages");
   const specJSON = useDebouncedValue(JSON.stringify(spec), 400);
   const query = useQuery({
@@ -22,7 +22,7 @@ export function SpecPreview({ tenant, spec }: SpecPreviewProps) {
   });
   const result = query.data;
   return (
-    <Card className="xl:sticky xl:top-20">
+    <Card className={sticky ? "xl:sticky xl:top-20" : undefined}>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           {t("preview.title")}

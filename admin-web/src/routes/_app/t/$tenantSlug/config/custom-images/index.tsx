@@ -5,7 +5,15 @@ import { customImageSearch } from "~/features/custom-images/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/custom-images/")({
   validateSearch: customImageSearch,
-  search: { middlewares: [stripSearchParams({ tab: "images" as const })] },
+  search: {
+    middlewares: [
+      stripSearchParams({
+        tab: "images" as const,
+        catalog: "all" as const,
+        view: "cards" as const,
+      }),
+    ],
+  },
   component: CustomImagesRoute,
 });
 

@@ -41,7 +41,7 @@ import {
   switchesOf,
   type TenantImageSwitches,
 } from "~/features/custom-images/switches";
-import { useImageReadOnly } from "~/features/custom-images/useImageAccess";
+import { useImageWriteBlocked } from "~/features/custom-images/useImageAccess";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type ImagePolicyCardProps = {
@@ -99,7 +99,7 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
   const { t } = useTranslation(["customImages", "common", "settings"]);
   const floor = view.platform_floor;
   const saved = toPolicy(view);
-  const readOnly = useImageReadOnly();
+  const writeBlocked = useImageWriteBlocked();
   const [p, setP] = useState(() =>
     clampSwitchesToFloor(clampToFloor(saved, floor), view.switch_floor),
   );
@@ -140,7 +140,7 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
             <Switch
               id="image-policy-approval"
               checked={p.require_project_approval}
-              disabled={readOnly}
+              disabled={writeBlocked}
               onCheckedChange={(c) => setP({ ...p, require_project_approval: c })}
             />
             <div className="flex items-center gap-1.5">
@@ -160,7 +160,7 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
               size="sm"
               aria-label={t("customImages:imagePolicy.threshold")}
               value={[p.scan_block_severity]}
-              disabled={readOnly}
+              disabled={writeBlocked}
               onValueChange={(v) =>
                 v[0] && setP({ ...p, scan_block_severity: v[0] as BlockThreshold })
               }
@@ -171,7 +171,7 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
                   <ToggleGroupItem
                     key={x}
                     value={x}
-                    disabled={!allowed}
+                    disabled={!allowed || writeBlocked}
                     title={allowed ? undefined : t("customImages:imagePolicy.belowFloor")}
                   >
                     {t(`customImages:imagePolicy.thresholds.${x}`)}
@@ -186,7 +186,7 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
             help={t("customImages:imagePolicy.unfixedHelp")}
             checked={p.scan_block_unfixed}
             locked={floor.block_unfixed}
-            disabled={readOnly}
+            disabled={writeBlocked}
             onChange={(c) => setP({ ...p, scan_block_unfixed: c })}
           />
           <FloorSwitch
@@ -195,21 +195,21 @@ function PolicyForm({ tenant, view, onDirtyChange }: PolicyFormProps) {
             help={t("customImages:imagePolicy.waiverHelp")}
             checked={p.allow_scan_waiver}
             locked={!floor.allow_waiver}
-            disabled={readOnly}
+            disabled={writeBlocked}
             onChange={(c) => setP({ ...p, allow_scan_waiver: c })}
           />
           <ImageSwitchesFields
             value={p}
             floor={view.switch_floor}
             effective={view.effective_switches}
-            disabled={readOnly}
+            disabled={writeBlocked}
             onChange={(patch) => setP({ ...p, ...patch })}
           />
         </FieldGroup>
       </CardContent>
       <CardFooter className="justify-end">
         <Button
-          disabled={!dirty || !valid || readOnly || save.isPending}
+          disabled={!dirty || !valid || writeBlocked || save.isPending}
           onClick={() => {
             setError(null);
             save.mutate(undefined, { onError: setError });

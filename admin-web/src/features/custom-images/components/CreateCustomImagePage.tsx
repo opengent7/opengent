@@ -1,15 +1,19 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { CheckIcon, InfoIcon, ShieldCheckIcon } from "~/components/icons";
+import { useEffect, useRef, useState } from "react";
 import { Controller, FormProvider, useForm, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
 import { api } from "~/api/client";
+import { isApiError } from "~/api/errors";
 import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { ErrorAlert } from "~/components/ErrorAlert";
 import { PageHeader } from "~/components/PageHeader";
+import { Alert, AlertAction, AlertDescription } from "~/components/ui/alert";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import {
@@ -21,16 +25,26 @@ import {
   FieldLabel,
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { RadioCardGroup, RadioCardItem } from "~/components/ui/radio-card-group";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
+import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { customImageKeys } from "~/features/custom-images/api";
+import { customImageKeys, imagePolicyQuery } from "~/features/custom-images/api";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { SpecErrorAlert } from "~/features/custom-images/components/SpecErrorAlert";
 import { SpecFields } from "~/features/custom-images/components/SpecFields";
 import { SpecPreview } from "~/features/custom-images/components/SpecPreview";
+import {
+  type BuilderPresetSelection,
+  clonePresetSpec,
+  findTemplatePreset,
+  resolveStarterPresetId,
+  specFormEquals,
+  STARTER_TEMPLATE_PRESETS,
+} from "~/features/custom-images/presets";
 import {
   EMPTY_SPEC_FORM,
   imageMetadataShape,
@@ -39,25 +53,230 @@ import {
   specFormSchema,
   toSpec,
 } from "~/features/custom-images/schema";
-import { useImageReadOnly, useImageScopes } from "~/features/custom-images/useImageAccess";
+import {
+  type ImageAccessStatus,
+  useImageAccessStatus,
+  useImageScopes,
+  useImageWriteBlocked,
+} from "~/features/custom-images/useImageAccess";
+import { instanceRuntimesQuery } from "~/features/instances/api";
+import { targetSupportsCustomImage } from "~/features/instances/compatibility";
+import { targetsQuery } from "~/features/machines/api";
+import { imageBuildSettingsQuery } from "~/features/platform/api";
 import { ProjectScopePicker } from "~/features/projects/components/ProjectScopePicker";
 import { suggestSlug } from "~/features/projects/slug";
+import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
-type CreateCustomImagePageProps = { tenant: string; project?: string };
+type CreateCustomImagePageProps = {
+  tenant: string;
+  project?: string;
+  preset?: string;
+};
 
-export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePageProps) {
+type AutoFilledMeta = {
+  name: string;
+  key: string;
+  description: string;
+};
+
+function StepBadge({ step }: { step: number }) {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border bg-muted text-xs font-medium text-foreground tabular-nums"
+    >
+      {step}
+    </span>
+  );
+}
+
+function BuildCapabilitiesCard({ tenant }: { tenant: string }) {
+  const { t } = useTranslation(["customImages", "status", "common"]);
+  const access = useCurrentAccess();
+  const canMachines = useCan("machines.view");
+  const canSettings = useCan("settings.view");
+  const tenantId = access?.tenant.id ?? tenant;
+
+  const runtimes = useQuery({
+    ...instanceRuntimesQuery(tenantId),
+    enabled: Boolean(tenantId),
+    retry: false,
+  });
+  const targets = useQuery({
+    ...targetsQuery(tenant),
+    enabled: canMachines,
+    retry: false,
+  });
+  const policy = useQuery({
+    ...imagePolicyQuery(tenant),
+    enabled: canSettings,
+    retry: false,
+  });
+
+  const defaultRuntime = runtimes.data?.items.find(
+    (rt) => rt.status === "published" && rt.is_default,
+  );
+  const readyTargets = (targets.data?.items ?? []).filter(
+    (item) => item.status === "ready" && item.role !== "builder",
+  );
+  const supportedTargets = readyTargets.filter(targetSupportsCustomImage);
+  const blockSeverity = policy.data?.effective.block_severity;
+
+  const runtimeDenied =
+    runtimes.isError &&
+    (isApiError(runtimes.error, "PERMISSION_DENIED") ||
+      (isApiError(runtimes.error) && runtimes.error.status === 403));
+
+  const defaultRuntimeText = runtimes.isPending
+    ? t("common:status.loading")
+    : runtimes.isError
+      ? runtimeDenied
+        ? t("customImages:builder.capabilitiesPermissionDenied")
+        : t("customImages:builder.capabilitiesLoadFailed")
+      : defaultRuntime
+        ? defaultRuntime.version
+        : t("customImages:builder.noDefaultRuntime");
+
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle className="flex items-center gap-2">
+          <ShieldCheckIcon className="size-4 text-muted-foreground" />
+          {t("customImages:builder.capabilitiesTitle")}
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3 text-xs">
+        <dl className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <dt className="text-muted-foreground">{t("customImages:builder.defaultRuntime")}</dt>
+            <dd className="font-medium text-foreground tabular-nums">{defaultRuntimeText}</dd>
+          </div>
+          {canMachines && targets.isSuccess ? (
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-muted-foreground">
+                {t("customImages:builder.supportedTargets")}
+              </dt>
+              <dd className="text-foreground tabular-nums">
+                {t("customImages:builder.supportedTargetsValue", {
+                  supported: supportedTargets.length,
+                  total: readyTargets.length,
+                })}
+              </dd>
+            </div>
+          ) : null}
+          {canSettings && blockSeverity ? (
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-muted-foreground">{t("customImages:builder.scanFloor")}</dt>
+              <dd className="text-foreground">
+                {blockSeverity === "NONE"
+                  ? t("customImages:policy.thresholdNone")
+                  : t("customImages:policy.thresholdAt", {
+                      severity: t(`status:vulnSeverity.${blockSeverity}` as never),
+                    })}
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+        <p className="flex items-start gap-2 rounded-md bg-muted/50 p-2.5 text-xs text-muted-foreground">
+          <InfoIcon className="mt-0.5 size-3.5 shrink-0" />
+          <span>{t("customImages:builder.securityNotice")}</span>
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function HowBuildsWorkCard() {
+  const { t } = useTranslation("customImages");
+  const steps = [
+    { id: "render", num: 1, text: t("builder.howStep1") },
+    { id: "build", num: 2, text: t("builder.howStep2") },
+    { id: "publish", num: 3, text: t("builder.howStep3") },
+  ];
+  return (
+    <Card>
+      <CardHeader className="pb-2">
+        <CardTitle>{t("builder.howItWorksTitle")}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        <ol className="flex flex-col gap-2.5 text-xs text-muted-foreground">
+          {steps.map((step) => (
+            <li key={step.id} className="flex items-start gap-2.5">
+              <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-medium text-foreground tabular-nums">
+                {step.num}
+              </span>
+              <span className="leading-relaxed">{step.text}</span>
+            </li>
+          ))}
+        </ol>
+      </CardContent>
+    </Card>
+  );
+}
+
+export function CreateCustomImagePage({ tenant, project, preset }: CreateCustomImagePageProps) {
+  const accessStatus = useImageAccessStatus();
+  const initialPresetId = resolveStarterPresetId(preset);
+  return (
+    <CreateCustomImageForm
+      key={JSON.stringify([tenant, project ?? "", initialPresetId])}
+      tenant={tenant}
+      project={project}
+      initialPresetId={initialPresetId}
+      accessStatus={accessStatus}
+    />
+  );
+}
+
+function CreateCustomImageForm({
+  tenant,
+  project,
+  initialPresetId,
+  accessStatus,
+}: {
+  tenant: string;
+  project?: string;
+  initialPresetId: BuilderPresetSelection;
+  accessStatus: ImageAccessStatus;
+}) {
   const { t } = useTranslation(["customImages", "nav", "common"]);
   const navigate = useNavigate();
-  const readOnly = useImageReadOnly();
+  const queryClient = useQueryClient();
+  const writeBlocked = useImageWriteBlocked();
   const scopes = useImageScopes();
   const [scopeValid, setScopeValid] = useState(true);
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const tenantScopeInitializedRef = useRef(scopes.tenantScope && !project);
+  const [selectedPreset, setSelectedPreset] = useState<BuilderPresetSelection>(initialPresetId);
+  const [pendingPreset, setPendingPreset] = useState<BuilderPresetSelection | null>(null);
+
+  const presetMeta = (selection: BuilderPresetSelection): AutoFilledMeta => {
+    if (selection === "blank") return { name: "", key: "", description: "" };
+    const found = findTemplatePreset(selection);
+    if (!found) return { name: "", key: "", description: "" };
+    return {
+      name: String(t(`customImages:catalog.presetsMap.${found.id}.name` as never)),
+      key: found.defaultKey,
+      description: String(t(`customImages:catalog.presetsMap.${found.id}.description` as never)),
+    };
+  };
+
+  const presetBaseSpec = (selection: BuilderPresetSelection): SpecFormValues => {
+    if (selection === "blank") return EMPTY_SPEC_FORM;
+    const found = findTemplatePreset(selection);
+    return found ? clonePresetSpec(found) : EMPTY_SPEC_FORM;
+  };
+
+  const initialMeta = presetMeta(initialPresetId);
+  const [lastAutoMeta, setLastAutoMeta] = useState<AutoFilledMeta>(initialMeta);
+
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), retry: false });
   const projectOptions = (projects.data ?? [])
     .filter((p) => p.status === "active")
     .filter((p) => scopes.projectIds === "all" || scopes.projectIds.includes(p.id))
     .map((p) => ({ value: p.id, label: p.name }));
+  const manageableProjectIds = new Set(projectOptions.map((p) => p.value));
   const [error, setError] = useState<unknown>(null);
 
   const schema = z
@@ -69,12 +288,20 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
       spec: specFormSchema(),
     })
     .superRefine((v, ctx) => {
-      if (v.scope === "project" && !v.project_id) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["project_id"],
-          message: t("customImages:validation.project"),
-        });
+      if (v.scope === "project") {
+        if (!v.project_id) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["project_id"],
+            message: t("customImages:validation.project"),
+          });
+        } else if (!projects.isSuccess || !manageableProjectIds.has(v.project_id)) {
+          ctx.addIssue({
+            code: "custom",
+            path: ["project_id"],
+            message: t("customImages:validation.projectUnavailable"),
+          });
+        }
       }
     });
   type Values = z.infer<typeof schema>;
@@ -83,12 +310,12 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
     defaultValues: {
       scope: scopes.tenantScope && !project ? "tenant" : "project",
       project_id: project ?? "",
-      key: "",
-      name: "",
-      description: "",
+      key: initialMeta.key,
+      name: initialMeta.name,
+      description: initialMeta.description,
       allowed_project_ids: [],
       auto_rebuild: true,
-      spec: EMPTY_SPEC_FORM,
+      spec: presetBaseSpec(initialPresetId),
     },
   });
   const { errors } = form.formState;
@@ -99,7 +326,78 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
     withResolver: true,
   });
   const scope = useWatch({ control: form.control, name: "scope" });
+  const projectIdValue = useWatch({ control: form.control, name: "project_id" });
   const specValues = useWatch({ control: form.control, name: "spec" }) as SpecFormValues;
+
+  useEffect(() => {
+    if (
+      !tenantScopeInitializedRef.current &&
+      accessStatus === "full" &&
+      scopes.tenantScope &&
+      !project &&
+      !isDirty &&
+      !dirtyFields.scope &&
+      scope === "project"
+    ) {
+      tenantScopeInitializedRef.current = true;
+      form.resetField("scope", { defaultValue: "tenant" });
+    }
+  }, [accessStatus, scopes.tenantScope, project, isDirty, dirtyFields.scope, scope, form]);
+
+  const projectScopeUnavailable =
+    scope === "project" &&
+    projects.isSuccess &&
+    Boolean(projectIdValue) &&
+    !manageableProjectIds.has(projectIdValue);
+  const projectScopeValid =
+    scope !== "project" ||
+    (projects.isSuccess && Boolean(projectIdValue) && manageableProjectIds.has(projectIdValue));
+
+  const commitPreset = (next: BuilderPresetSelection) => {
+    setSelectedPreset(next);
+    const nextSpec = presetBaseSpec(next);
+    form.setValue("spec", nextSpec, { shouldDirty: true, shouldValidate: true });
+
+    const nextMeta = presetMeta(next);
+    const currentName = form.getValues("name");
+    const currentKey = form.getValues("key");
+    const currentDescription = form.getValues("description");
+
+    if (currentName === lastAutoMeta.name || currentName.trim() === "") {
+      form.setValue("name", nextMeta.name, {
+        shouldDirty: false,
+        shouldValidate: Boolean(errors.name),
+      });
+    }
+    if (currentKey === lastAutoMeta.key || currentKey.trim() === "") {
+      form.setValue("key", nextMeta.key, {
+        shouldDirty: false,
+        shouldValidate: Boolean(errors.key),
+      });
+    }
+    if (currentDescription === lastAutoMeta.description || currentDescription.trim() === "") {
+      form.setValue("description", nextMeta.description, {
+        shouldDirty: false,
+        shouldValidate: Boolean(errors.description),
+      });
+    }
+    setLastAutoMeta(nextMeta);
+  };
+
+  const handlePresetChange = (
+    next: BuilderPresetSelection,
+    eventDetails: { cancel: () => void },
+  ) => {
+    if (writeBlocked || next === selectedPreset) return;
+    const currentSpec = form.getValues("spec");
+    const currentBaseSpec = presetBaseSpec(selectedPreset);
+    if (!specFormEquals(currentSpec, currentBaseSpec)) {
+      eventDetails.cancel();
+      setPendingPreset(next);
+      return;
+    }
+    commitPreset(next);
+  };
 
   const create = useApiMutation({
     mutationFn: (v: Values) =>
@@ -116,7 +414,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
             : { allowed_project_ids: v.allowed_project_ids }),
         },
       }),
-    invalidate: [customImageKeys.all(tenant)],
+    invalidate: [customImageKeys.lists(tenant)],
     success: t("customImages:created"),
     toastError: false,
     onSuccess: (img) =>
@@ -126,6 +424,12 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
         ignoreBlocker: true,
       }),
   });
+
+  const submitBlocked =
+    writeBlocked ||
+    (scope === "tenant" && !scopeValid) ||
+    (scope === "project" && !projectScopeValid) ||
+    create.isPending;
 
   return (
     <div className="flex flex-col gap-6">
@@ -138,19 +442,111 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
       <FormProvider {...form}>
         <form
           noValidate
-          className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,32rem)]"
+          className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]"
           onSubmit={form.handleSubmit((v) => {
-            if (readOnly || (v.scope === "tenant" && !scopeValid)) return;
+            if (
+              writeBlocked ||
+              (v.scope === "tenant" && !scopeValid) ||
+              (v.scope === "project" &&
+                (!projects.isSuccess || !manageableProjectIds.has(v.project_id)))
+            ) {
+              return;
+            }
             setError(null);
             create.mutate(v, { onError: setError });
           })}
         >
           <div className="flex min-w-0 flex-col gap-6">
             <ImageReadOnlyNote />
+            {accessStatus === "pending" ? (
+              <FieldDescription role="status">
+                {t("customImages:builder.accessChecking")}
+              </FieldDescription>
+            ) : null}
+            {accessStatus === "error" ? (
+              <Alert variant="destructive">
+                <InfoIcon />
+                <AlertDescription>{t("customImages:builder.accessCheckFailed")}</AlertDescription>
+                <AlertAction>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      void queryClient.refetchQueries({
+                        queryKey: imageBuildSettingsQuery().queryKey,
+                      })
+                    }
+                  >
+                    {t("common:actions.retry")}
+                  </Button>
+                </AlertAction>
+              </Alert>
+            ) : null}
             {error ? <SpecErrorAlert error={error} context="save" /> : null}
+
+            <Card>
+              <CardHeader className="gap-1">
+                <div className="flex items-center gap-2.5">
+                  <StepBadge step={1} />
+                  <CardTitle>{t("customImages:builder.stepPresetTitle")}</CardTitle>
+                </div>
+                <FieldDescription>
+                  {t("customImages:builder.stepPresetDescription")}
+                </FieldDescription>
+              </CardHeader>
+              <CardContent>
+                <RadioCardGroup<BuilderPresetSelection>
+                  aria-label={t("customImages:builder.stepPresetTitle")}
+                  value={selectedPreset}
+                  disabled={writeBlocked}
+                  onValueChange={handlePresetChange}
+                  className="sm:grid-cols-2 lg:grid-cols-3"
+                >
+                  <RadioCardItem<BuilderPresetSelection> value="blank" disabled={writeBlocked}>
+                    <div className="flex w-full items-center justify-between gap-2">
+                      <span className="text-sm font-medium">
+                        {t("customImages:builder.blankPresetName")}
+                      </span>
+                      {selectedPreset === "blank" ? (
+                        <CheckIcon className="size-4 shrink-0" />
+                      ) : null}
+                    </div>
+                    <span className="line-clamp-2 text-xs text-muted-foreground">
+                      {t("customImages:builder.blankPresetDescription")}
+                    </span>
+                  </RadioCardItem>
+                  {STARTER_TEMPLATE_PRESETS.map((item) => {
+                    const presetId = item.id as Exclude<BuilderPresetSelection, "blank">;
+                    const selected = selectedPreset === presetId;
+                    return (
+                      <RadioCardItem<BuilderPresetSelection>
+                        key={item.id}
+                        value={presetId}
+                        disabled={writeBlocked}
+                      >
+                        <div className="flex w-full items-center justify-between gap-2">
+                          <span className="truncate text-sm font-medium">
+                            {t(`customImages:catalog.presetsMap.${item.id}.name` as never)}
+                          </span>
+                          {selected ? <CheckIcon className="size-4 shrink-0" /> : null}
+                        </div>
+                        <span className="line-clamp-2 text-xs text-muted-foreground">
+                          {t(`customImages:catalog.presetsMap.${item.id}.description` as never)}
+                        </span>
+                      </RadioCardItem>
+                    );
+                  })}
+                </RadioCardGroup>
+              </CardContent>
+            </Card>
+
             <Card>
               <CardHeader>
-                <CardTitle>{t("customImages:basics")}</CardTitle>
+                <div className="flex items-center gap-2.5">
+                  <StepBadge step={2} />
+                  <CardTitle>{t("customImages:builder.stepBasicsTitle")}</CardTitle>
+                </div>
               </CardHeader>
               <CardContent>
                 <FieldGroup>
@@ -169,10 +565,13 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                             if (next) field.onChange(next);
                           }}
                         >
-                          <ToggleGroupItem value="tenant" disabled={!scopes.tenantScope}>
+                          <ToggleGroupItem
+                            value="tenant"
+                            disabled={writeBlocked || !scopes.tenantScope}
+                          >
                             {t("customImages:scope.tenant")}
                           </ToggleGroupItem>
-                          <ToggleGroupItem value="project">
+                          <ToggleGroupItem value="project" disabled={writeBlocked}>
                             {t("customImages:scope.project")}
                           </ToggleGroupItem>
                         </ToggleGroup>
@@ -181,21 +580,37 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                     <FieldDescription>{t(`customImages:scope.${scope}Help`)}</FieldDescription>
                   </Field>
                   {scope === "project" ? (
-                    <Field data-invalid={Boolean(errors.project_id)}>
+                    <Field data-invalid={Boolean(errors.project_id) || projectScopeUnavailable}>
                       <FieldLabel>{t("customImages:fields.project")}</FieldLabel>
+                      {projects.isPending ? (
+                        <FieldDescription role="status">
+                          {t("common:status.loading")}
+                        </FieldDescription>
+                      ) : null}
+                      {projects.isError ? (
+                        <ErrorAlert
+                          error={projects.error}
+                          title={t("customImages:fields.project")}
+                          onRetry={() => void projects.refetch()}
+                        />
+                      ) : null}
                       <Controller
                         control={form.control}
                         name="project_id"
                         render={({ field }) => (
                           <OptionSelect
                             label={t("customImages:fields.project")}
-                            value={field.value || undefined}
+                            value={manageableProjectIds.has(field.value) ? field.value : undefined}
                             placeholder={t("customImages:pickProject")}
                             options={projectOptions}
+                            disabled={writeBlocked || !projects.isSuccess}
                             onChange={field.onChange}
                           />
                         )}
                       />
+                      {projectScopeUnavailable && !errors.project_id ? (
+                        <FieldError>{t("customImages:validation.projectUnavailable")}</FieldError>
+                      ) : null}
                       <FieldError errors={[errors.project_id]} />
                     </Field>
                   ) : (
@@ -212,7 +627,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                             value={field.value}
                             onChange={field.onChange}
                             onValidChange={setScopeValid}
-                            disabled={readOnly}
+                            disabled={writeBlocked}
                           />
                         )}
                       />
@@ -222,6 +637,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                     <FieldLabel htmlFor="cim-name">{t("customImages:fields.name")}</FieldLabel>
                     <Input
                       id="cim-name"
+                      disabled={writeBlocked}
                       aria-invalid={Boolean(errors.name)}
                       {...form.register("name", {
                         onChange: (e: { target: { value: string } }) => {
@@ -240,6 +656,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                     <Input
                       id="cim-key"
                       className="font-mono"
+                      disabled={writeBlocked}
                       aria-invalid={Boolean(errors.key)}
                       {...form.register("key")}
                     />
@@ -253,6 +670,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                     <Textarea
                       id="cim-description"
                       rows={2}
+                      disabled={writeBlocked}
                       aria-invalid={Boolean(errors.description)}
                       {...form.register("description")}
                     />
@@ -265,6 +683,7 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                       render={({ field }) => (
                         <Switch
                           id="cim-auto-rebuild"
+                          disabled={writeBlocked}
                           checked={field.value}
                           onCheckedChange={field.onChange}
                         />
@@ -280,14 +699,19 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
                 </FieldGroup>
               </CardContent>
             </Card>
+
             <Card>
               <CardHeader>
-                <CardTitle>{t("customImages:specTitle")}</CardTitle>
+                <div className="flex items-center gap-2.5">
+                  <StepBadge step={3} />
+                  <CardTitle>{t("customImages:builder.stepSpecTitle")}</CardTitle>
+                </div>
               </CardHeader>
               <CardContent>
                 <SpecFields />
               </CardContent>
             </Card>
+
             <div className="flex justify-end gap-2">
               <Button
                 type="button"
@@ -300,20 +724,36 @@ export function CreateCustomImagePage({ tenant, project }: CreateCustomImagePage
               >
                 {t("common:actions.cancel")}
               </Button>
-              <Button
-                type="submit"
-                disabled={readOnly || (scope === "tenant" && !scopeValid) || create.isPending}
-              >
+              <Button type="submit" disabled={submitBlocked}>
                 {create.isPending ? <Spinner data-icon="inline-start" /> : null}
                 {t("common:actions.create")}
               </Button>
             </div>
           </div>
-          <div className="min-w-0">
-            <SpecPreview tenant={tenant} spec={toSpec(specValues)} />
+
+          <div className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-20 xl:self-start">
+            <BuildCapabilitiesCard tenant={tenant} />
+            <HowBuildsWorkCard />
+            <SpecPreview tenant={tenant} spec={toSpec(specValues)} sticky={false} />
           </div>
         </form>
       </FormProvider>
+      <ConfirmDialog
+        open={pendingPreset !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingPreset(null);
+        }}
+        title={t("customImages:builder.replacePresetTitle")}
+        description={t("customImages:builder.replacePresetDescription")}
+        confirmLabel={t("customImages:builder.replacePresetConfirm")}
+        destructive
+        onConfirm={async () => {
+          if (pendingPreset !== null) {
+            commitPreset(pendingPreset);
+            setPendingPreset(null);
+          }
+        }}
+      />
       <ConfirmDialog
         open={blocker.status === "blocked"}
         onOpenChange={(open) => {

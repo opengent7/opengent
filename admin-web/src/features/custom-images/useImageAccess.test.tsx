@@ -11,8 +11,10 @@ import {
   useCanCreateImage,
   useCanManageImage,
   useCanViewImageBuilds,
+  useImageAccessStatus,
   useImageReadOnly,
   useImageScopes,
+  useImageWriteBlocked,
 } from "~/features/custom-images/useImageAccess";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn() }));
@@ -50,7 +52,9 @@ function renderAccess() {
   );
   return renderHook(
     () => ({
+      status: useImageAccessStatus(),
       readOnly: useImageReadOnly(),
+      writeBlocked: useImageWriteBlocked(),
       manage: useCanManageImage({ scope: "tenant" }),
       viewBuilds: useCanViewImageBuilds({ scope: "tenant" }),
       approve: useCanApproveImages(),
@@ -63,16 +67,47 @@ function renderAccess() {
 
 afterEach(() => vi.restoreAllMocks());
 
-describe("super admin read-only (item 64)", () => {
-  it("removes write access for super admins outside their own tenants", async () => {
+describe("super admin image access state matrix", () => {
+  it("fails closed while platform image settings are pending, then unlocks on full", async () => {
     mocks.access.mockReturnValue(VIA_PLATFORM);
-    vi.spyOn(api.platform, "getImageBuildSettings").mockResolvedValue({
-      ...SETTINGS,
-      super_admin_tenant_image_access: "read_only",
-    });
+    let resolve!: (v: components["schemas"]["ImageBuildSettings"]) => void;
+    vi.spyOn(api.platform, "getImageBuildSettings").mockImplementation(
+      () => new Promise((r) => (resolve = r)),
+    );
     const { result } = renderAccess();
-    await waitFor(() => expect(result.current.readOnly).toBe(true));
+
     expect(result.current).toMatchObject({
+      status: "pending",
+      readOnly: false,
+      writeBlocked: true,
+      manage: false,
+      viewBuilds: true,
+      approve: false,
+      create: false,
+      scopes: { tenantScope: false, projectIds: [] },
+    });
+
+    resolve({ ...SETTINGS, super_admin_tenant_image_access: "full" });
+    await waitFor(() => expect(result.current.status).toBe("full"));
+    expect(result.current).toMatchObject({
+      readOnly: false,
+      writeBlocked: false,
+      manage: true,
+      approve: true,
+      create: true,
+      scopes: { tenantScope: true, projectIds: "all" },
+    });
+  });
+
+  it("fails closed when platform image settings fail to load", async () => {
+    mocks.access.mockReturnValue(VIA_PLATFORM);
+    vi.spyOn(api.platform, "getImageBuildSettings").mockRejectedValue(new Error("network down"));
+    const { result } = renderAccess();
+
+    await waitFor(() => expect(result.current.status).toBe("error"));
+    expect(result.current).toMatchObject({
+      readOnly: false,
+      writeBlocked: true,
       manage: false,
       viewBuilds: true,
       approve: false,
@@ -81,15 +116,23 @@ describe("super admin read-only (item 64)", () => {
     });
   });
 
-  it("keeps full access when the platform allows it", async () => {
+  it("removes write access for super admins outside their own tenants when read_only", async () => {
     mocks.access.mockReturnValue(VIA_PLATFORM);
-    const get = vi.spyOn(api.platform, "getImageBuildSettings").mockResolvedValue({
+    vi.spyOn(api.platform, "getImageBuildSettings").mockResolvedValue({
       ...SETTINGS,
-      super_admin_tenant_image_access: "full",
+      super_admin_tenant_image_access: "read_only",
     });
     const { result } = renderAccess();
-    await waitFor(() => expect(get).toHaveBeenCalled());
-    expect(result.current).toMatchObject({ readOnly: false, manage: true, approve: true });
+    await waitFor(() => expect(result.current.readOnly).toBe(true));
+    expect(result.current).toMatchObject({
+      status: "read_only",
+      writeBlocked: true,
+      manage: false,
+      viewBuilds: true,
+      approve: false,
+      create: false,
+      scopes: { tenantScope: false, projectIds: [] },
+    });
   });
 
   it("does not restrict super admins who are tenant admins, nor read platform settings", () => {
@@ -100,7 +143,13 @@ describe("super admin read-only (item 64)", () => {
     });
     const get = vi.spyOn(api.platform, "getImageBuildSettings");
     const { result } = renderAccess();
-    expect(result.current).toMatchObject({ readOnly: false, manage: true, create: true });
+    expect(result.current).toMatchObject({
+      status: "full",
+      readOnly: false,
+      writeBlocked: false,
+      manage: true,
+      create: true,
+    });
     expect(get).not.toHaveBeenCalled();
   });
 });

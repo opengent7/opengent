@@ -6,7 +6,7 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
   test("manages platform T3 policy baseline on /platform/runtimes?tab=policy", async ({ page }) => {
     const state = await mockApi(page, { persona: "superAdmin" });
     await page.goto("./");
-    await page.getByRole("link", { name: "Runtime 版本" }).click();
+    await page.getByRole("link", { name: "运行时" }).click();
     await page.getByRole("tab", { name: "注册与校验策略" }).click();
 
     const card = page.getByTestId("platform-t3-policy-card");
@@ -139,7 +139,7 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
       ],
     });
     await page.goto("./");
-    await page.getByRole("link", { name: "Agent 与接入策略" }).click();
+    await page.getByRole("link", { name: "智能体" }).click();
     await page.getByRole("tab", { name: "T3 受管策略" }).click();
     const section = page.getByTestId("tenant-t3-policy-section");
     const preview = section.getByTestId("t3-policy-preview-button");

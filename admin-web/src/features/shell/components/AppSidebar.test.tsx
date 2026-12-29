@@ -104,17 +104,17 @@ describe("AppSidebar pending badges", () => {
     });
 
     const egressItem = (
-      await screen.findByRole("link", { name: "网络出站策略（3 项待处理）" })
+      await screen.findByRole("link", { name: "出站网络（3 项待处理）" })
     ).closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(egressItem).findByText("3")).toBeVisible();
 
     const agentsItem = screen
-      .getByRole("link", { name: "Agent 与接入策略（2 项待处理）" })
+      .getByRole("link", { name: "智能体（2 项待处理）" })
       .closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(agentsItem).findByText("2")).toBeVisible();
 
     const imagesItem = screen
-      .getByRole("link", { name: "镜像与模板（2 项待处理）" })
+      .getByRole("link", { name: "模板（2 项待处理）" })
       .closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(imagesItem).findByText("2")).toBeVisible();
   });
@@ -137,7 +137,7 @@ describe("AppSidebar pending badges", () => {
       managedProjectIds: [],
     });
 
-    const imagesLink = await screen.findByRole("link", { name: "镜像与模板" });
+    const imagesLink = await screen.findByRole("link", { name: "模板" });
     expect(imagesLink).toBeVisible();
     const imagesItem = imagesLink.closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(within(imagesItem).queryByText("1")).toBeNull();
@@ -243,7 +243,7 @@ describe("AppSidebar pending badges", () => {
       </QueryClientProvider>,
     );
 
-    const tenantMgmtLink = await screen.findByRole("link", { name: "租户与审批（4 项待处理）" });
+    const tenantMgmtLink = await screen.findByRole("link", { name: "租户（4 项待处理）" });
     expect(tenantMgmtLink).toHaveAttribute("href", "/platform/tenants");
     const item = tenantMgmtLink.closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(item).findByText("4")).toBeVisible();

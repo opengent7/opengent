@@ -3,9 +3,12 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
-import { CommandMenu } from "~/features/shell/components/CommandMenu";
+import { CommandMenu, filterCommand } from "~/features/shell/components/CommandMenu";
 import { useShellStore } from "~/features/shell/store";
+import enNav from "~/i18n/locales/en-US/nav.json";
+import zhNav from "~/i18n/locales/zh-CN/nav.json";
 
 const mocks = vi.hoisted(() => ({
   navigate: vi.fn(),
@@ -167,7 +170,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     renderMenu();
 
     await screen.findByRole("combobox");
-    expect(await screen.findByRole("option", { name: "策略与防护" })).toBeVisible();
+    expect(await screen.findByRole("option", { name: "护栏策略" })).toBeVisible();
     expect(screen.queryByRole("option", { name: "实时诊断" })).toBeNull();
     expect(screen.queryByRole("option", { name: "PII 脱敏" })).toBeNull();
     expect(screen.queryByRole("option", { name: "模型网关插件" })).toBeNull();
@@ -293,5 +296,141 @@ describe("CommandMenu merged sub-view aliases", () => {
       to: "/t/$tenantSlug",
       params: { tenantSlug: "tenant-142" },
     });
+  });
+
+  it("offers quick Create actions in tenant view and hides them from read-only auditors", async () => {
+    const user = userEvent.setup();
+    renderMenu();
+
+    await screen.findByRole("combobox");
+    await user.click(await screen.findByRole("option", { name: "新建实例" }));
+    expect(mocks.navigate).toHaveBeenLastCalledWith({
+      to: "/t/$tenantSlug/instances",
+      params: { tenantSlug: "acme" },
+      search: { create: true },
+    });
+
+    useShellStore.setState({ commandOpen: true });
+    await user.click(await screen.findByRole("option", { name: "构建模板" }));
+    expect(mocks.navigate).toHaveBeenLastCalledWith({
+      to: "/t/$tenantSlug/config/custom-images/new",
+      params: { tenantSlug: "acme" },
+    });
+
+    mocks.access = AUDITOR;
+    useShellStore.setState({ commandOpen: true });
+    await screen.findByRole("combobox");
+    expect(screen.queryByRole("option", { name: "新建实例" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "构建模板" })).toBeNull();
+  });
+
+  it("hides Build template while viaPlatform image build settings are pending or failed", async () => {
+    mocks.access = {
+      ...ADMIN,
+      isSuperAdmin: true,
+      tenantRole: null,
+      viaPlatform: true,
+    };
+    vi.spyOn(api.platform, "getImageBuildSettings").mockImplementation(() => new Promise(() => {}));
+    renderMenu();
+
+    await screen.findByRole("combobox");
+    expect(screen.queryByRole("option", { name: "构建模板" })).toBeNull();
+  });
+});
+
+describe("CommandMenu legacy nav label search regression", () => {
+  const LEGACY_ZH_LEAVES: Array<[keyof typeof zhNav.items, string]> = [
+    ["dashboard", "概览"],
+    ["projects", "项目"],
+    ["users", "用户"],
+    ["serviceAccounts", "服务账号"],
+    ["targets", "执行目标"],
+    ["nodes", "节点"],
+    ["instances", "实例"],
+    ["agents", "Agent 与接入策略"],
+    ["agentEval", "Agent 评测（Eval）"],
+    ["capabilities", "Skill、MCP 与插件"],
+    ["secrets", "环境密钥"],
+    ["customImages", "自定义镜像"],
+    ["instanceClasses", "实例规格"],
+    ["lifecycle", "生命周期策略"],
+    ["egress", "网络出站策略"],
+    ["usage", "用量"],
+    ["quotas", "套餐与配额"],
+    ["audit", "审计日志"],
+    ["settings", "租户设置"],
+    ["modelGateway", "供应商"],
+    ["routeGroups", "路由组"],
+    ["modelGatewayPolicies", "策略与防护"],
+    ["modelVirtualKeys", "模型 API Key"],
+    ["modelProviders", "兼容模式供应商"],
+    ["overview", "平台概览"],
+    ["tenants", "租户管理"],
+    ["signupRequests", "注册申请"],
+    ["allProjects", "全部项目"],
+    ["allUsers", "全部用户"],
+    ["plans", "套餐定义"],
+    ["pool", "资源池"],
+    ["agentCatalog", "Agent 目录"],
+    ["runtimes", "Runtime 版本"],
+    ["imageBuild", "镜像构建"],
+    ["platformAudit", "跨租户审计"],
+    ["systemSettings", "系统设置"],
+  ];
+
+  const LEGACY_EN_LEAVES: Array<[keyof typeof enNav.items, string]> = [
+    ["dashboard", "Overview"],
+    ["projects", "Projects"],
+    ["users", "Users"],
+    ["serviceAccounts", "Service accounts"],
+    ["targets", "Targets"],
+    ["nodes", "Nodes"],
+    ["instances", "Instances"],
+    ["agents", "Agents & Access Policy"],
+    ["agentEval", "Agent Eval"],
+    ["capabilities", "Skills, MCP & plugins"],
+    ["secrets", "Environment secrets"],
+    ["customImages", "Custom images"],
+    ["instanceClasses", "Instance classes"],
+    ["lifecycle", "Lifecycle policies"],
+    ["egress", "Egress policy"],
+    ["usage", "Usage"],
+    ["quotas", "Plans & quotas"],
+    ["audit", "Audit log"],
+    ["settings", "Tenant settings"],
+    ["modelGateway", "Providers"],
+    ["routeGroups", "Route groups"],
+    ["modelGatewayPolicies", "Policies & guardrails"],
+    ["modelVirtualKeys", "Model API keys"],
+    ["modelProviders", "Legacy providers"],
+    ["overview", "Platform overview"],
+    ["tenants", "Tenants"],
+    ["signupRequests", "Signup requests"],
+    ["allProjects", "All projects"],
+    ["allUsers", "All users"],
+    ["plans", "Plans"],
+    ["pool", "Resource pool"],
+    ["agentCatalog", "Agent catalog"],
+    ["runtimes", "Runtime versions"],
+    ["imageBuild", "Image builds"],
+    ["platformAudit", "Cross-tenant audit"],
+    ["systemSettings", "System settings"],
+  ];
+
+  it.each(LEGACY_ZH_LEAVES)("matches legacy zh-CN leaf %s (%s)", (key, legacyLabel) => {
+    const title = zhNav.items[key];
+    const keywords = (zhNav.commandKeywords as Record<string, string | undefined>)[key]
+      ?.split(/\s+/)
+      .filter(Boolean);
+    expect(filterCommand(`page ${title}`, legacyLabel, keywords)).toBeGreaterThan(0);
+  });
+
+  it.each(LEGACY_EN_LEAVES)("matches legacy en-US leaf %s (%s)", (key, legacyLabel) => {
+    const title = enNav.items[key];
+    const keywords = (enNav.commandKeywords as Record<string, string | undefined>)[key]
+      ?.split(/\s+/)
+      .filter(Boolean);
+    expect(filterCommand(`page ${title}`, legacyLabel, keywords)).toBeGreaterThan(0);
   });
 });

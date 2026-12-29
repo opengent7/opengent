@@ -6,6 +6,7 @@ import {
   Building2Icon,
   ChevronLeftIcon,
   Clock3Icon,
+  CopyIcon,
   KeyIcon,
   KeyRoundIcon,
   LanguagesIcon,
@@ -13,8 +14,10 @@ import {
   MonitorIcon,
   MonitorSmartphoneIcon,
   MoonIcon,
+  PlusIcon,
   ShieldIcon,
   SunIcon,
+  TemplateIcon,
 } from "~/components/icons";
 import { type ComponentType, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -28,8 +31,10 @@ import {
   CommandItem,
   CommandList,
 } from "~/components/ui/command";
+import { toast } from "~/components/ui/toast";
 import { can, membershipHasAdminAccess } from "~/features/access/permissions";
 import { signOutAndRedirect } from "~/features/auth/session";
+import { useCanCreateImage } from "~/features/custom-images/useImageAccess";
 import {
   useCurrentAccess,
   useCurrentTenant,
@@ -51,7 +56,7 @@ import { tenantQuery } from "~/features/tenants/api";
 import { chooseLocale, LOCALES } from "~/i18n";
 import { useThemeStore } from "~/stores/theme";
 
-const GROUP_PREFIX = /^(page|tenant|theme|timezone|language|account)\s+/;
+const GROUP_PREFIX = /^(create|action|page|tenant|theme|timezone|language|account)\s+/;
 const MAX_COMMAND_ITEMS_PER_GROUP = 60;
 
 type CommandEntry = {
@@ -63,7 +68,7 @@ type CommandEntry = {
   onSelect: () => void;
 };
 
-function filterCommand(value: string, search: string, keywords?: string[]): number {
+export function filterCommand(value: string, search: string, keywords?: string[]): number {
   const query = search.trim().toLowerCase();
   if (!query) return 1;
   const title = value.toLowerCase().replace(GROUP_PREFIX, "");
@@ -146,6 +151,7 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
     initialData: currentTenant ?? undefined,
   });
   const gatewayEnabled = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
+  const canCreateTemplate = useCanCreateImage();
 
   const run = (fn: () => unknown) => {
     onOpenChange(false);
@@ -367,13 +373,89 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
     },
   ];
 
+  const createEntries: CommandEntry[] =
+    !platform && access && access.tenant.status === "active"
+      ? [
+          ...(can(access, "instances.view")
+            ? [
+                {
+                  id: "create-instance",
+                  value: `create ${t("shell:command.createInstance")}`,
+                  label: t("shell:command.createInstance"),
+                  keywords: ["create", "new", "instance", "vm", "sandbox", "新建", "创建", "实例"],
+                  icon: PlusIcon,
+                  onSelect: () =>
+                    run(() =>
+                      navigate({
+                        to: "/t/$tenantSlug/instances",
+                        params: { tenantSlug: access.tenant.slug },
+                        search: { create: true },
+                      }),
+                    ),
+                },
+              ]
+            : []),
+          ...(canCreateTemplate
+            ? [
+                {
+                  id: "create-template",
+                  value: `create ${t("shell:command.createTemplate")}`,
+                  label: t("shell:command.createTemplate"),
+                  keywords: [
+                    "create",
+                    "build",
+                    "new",
+                    "template",
+                    "image",
+                    "构建",
+                    "新建",
+                    "模板",
+                    "镜像",
+                  ],
+                  icon: TemplateIcon,
+                  onSelect: () =>
+                    run(() =>
+                      navigate({
+                        to: "/t/$tenantSlug/config/custom-images/new",
+                        params: { tenantSlug: access.tenant.slug },
+                      }),
+                    ),
+                },
+              ]
+            : []),
+        ]
+      : [];
+
+  const actionEntries: CommandEntry[] = [
+    {
+      id: "action-copy-link",
+      value: `action ${t("shell:command.copyLink")}`,
+      label: t("shell:command.copyLink"),
+      keywords: ["copy", "link", "url", "share", "复制", "链接"],
+      icon: CopyIcon,
+      onSelect: () =>
+        run(async () => {
+          try {
+            await navigator.clipboard.writeText(window.location.href);
+            toast.add({ type: "success", title: t("shell:command.linkCopied") });
+          } catch {
+            toast.add({ type: "error", title: t("common:actions.copyFailed") });
+          }
+        }),
+    },
+  ];
+
+  const matchedCreate = rankCommandEntries(createEntries, search);
   const matchedPages = rankCommandEntries(pageEntries, search);
   const matchedTenants = rankCommandEntries(tenantEntries, search);
+  const matchedActions = rankCommandEntries(actionEntries, search);
   const matchedPreferences = rankCommandEntries(preferenceEntries, search);
   const matchedAccount = rankCommandEntries(accountEntries, search);
   const visibleValues = [
+    ...matchedCreate.visible,
     ...matchedPages.visible,
     ...matchedTenants.visible,
+    ...matchedActions.visible,
     ...matchedPreferences.visible,
     ...matchedAccount.visible,
   ].map((item) => item.value);
@@ -400,6 +482,16 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
         />
         <CommandList aria-label={t("shell:command.title")}>
           <CommandEmpty>{t("shell:command.empty")}</CommandEmpty>
+          {matchedCreate.visible.length > 0 ? (
+            <CommandGroup heading={t("shell:command.create")}>
+              {matchedCreate.visible.map((item) => (
+                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+                  <item.icon />
+                  {item.label}
+                </CommandItem>
+              ))}
+            </CommandGroup>
+          ) : null}
           {matchedPages.visible.length > 0 ? (
             <CommandGroup heading={t("shell:command.pages")}>
               {matchedPages.visible.map((item) => (
@@ -434,6 +526,16 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
                   })}
                 </p>
               ) : null}
+            </CommandGroup>
+          ) : null}
+          {matchedActions.visible.length > 0 ? (
+            <CommandGroup heading={t("shell:command.actions")}>
+              {matchedActions.visible.map((item) => (
+                <CommandItem key={item.id} value={item.value} onSelect={item.onSelect}>
+                  <item.icon />
+                  {item.label}
+                </CommandItem>
+              ))}
             </CommandGroup>
           ) : null}
           {matchedPreferences.visible.length > 0 ? (

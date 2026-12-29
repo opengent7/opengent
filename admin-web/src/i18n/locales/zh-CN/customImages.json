@@ -4,9 +4,9 @@
     "title": "镜像默认与策略",
     "description": "设置租户默认镜像，以及自定义镜像的审批、扫描拦截与构建发布策略。"
   },
-  "create": "新建镜像",
-  "createHelp": "以平台 Runtime 镜像为基础追加内容；平台按规范渲染 Dockerfile，入口、用户与平台组件保持不变。",
-  "created": "已创建镜像（修订 1）",
+  "create": "新建模板",
+  "createHelp": "基于平台运行时追加工具链与依赖；平台按配方确定性渲染 Dockerfile，保持安全隔离边界不变。",
+  "created": "已创建模板（修订 1）",
   "saved": "已保存",
   "deleted": "已删除镜像",
   "deleteTitle": "删除自定义镜像",
@@ -94,8 +94,97 @@
   "empty": {
     "title": "还没有自定义镜像",
     "description": "在平台 Runtime 镜像上追加系统包、语言包与工具，供成员实例使用。",
-    "action": "创建首个自定义镜像",
+    "action": "创建首个模板",
     "filtered": "没有符合筛选条件的镜像"
+  },
+  "catalog": {
+    "all": "全部",
+    "presets": "官方预设",
+    "custom": "私有模板",
+    "viewCards": "卡片视图",
+    "viewTable": "表格视图",
+    "presetsSection": "官方预设模板",
+    "presetsSectionHint": "开箱即用的运行环境与常见开发配方，可直接创建实例或作为私有模板起点。",
+    "customSection": "私有模板",
+    "createInstance": "创建实例",
+    "usePreset": "使用预设",
+    "customize": "基于此定制",
+    "inspectPreset": "查看 {name} 详情",
+    "presetDetailTitle": "预设模板详情",
+    "presetProviders": "预装智能体 CLI",
+    "presetAllProviders": "完整预装（全部 5 个核心 CLI）",
+    "presetNoProviders": "最小基础底座（0 个内置 CLI）",
+    "presetPackages": "预置工具与依赖",
+    "presetReadyNotice": "平台标准运行时已开箱内置，可直接用于创建实例。",
+    "presetBuildNotice": "点击下方按钮将自动填充此配方，保存并构建后可供项目或租户成员选用。",
+    "categories": {
+      "default": "默认运行时",
+      "codingAgent": "智能体精简",
+      "language": "语言与研发",
+      "tools": "系统工具",
+      "minimal": "最小底座"
+    },
+    "presetsMap": {
+      "standard": {
+        "name": "标准全能运行时",
+        "description": "平台默认完整镜像，内置 5 个核心 Coding Agent CLI 与常用开发环境。"
+      },
+      "python-uv": {
+        "name": "Python 与 uv",
+        "description": "预装 python3-venv、uv、httpx 与 pytest，适合 Python 服务与数据脚本。"
+      },
+      "node-pnpm": {
+        "name": "Node.js 与 pnpm",
+        "description": "预装 pnpm、tsx 与 TypeScript 工具链，适合全栈与前端项目。"
+      },
+      "go-tools": {
+        "name": "Go 工具链",
+        "description": "预装 Go 编译器、make、jq 与 ripgrep，适合服务端与基础设施开发。"
+      },
+      "claude-focused": {
+        "name": "Claude Code 精简版",
+        "description": "仅保留 Claude Code CLI 的轻量化变体底座，缩短拉取与冷启时间。"
+      },
+      "codex-focused": {
+        "name": "Codex 精简版",
+        "description": "仅保留 Codex CLI 的轻量化变体底座，专注 Codex 工作流。"
+      },
+      "cli-media": {
+        "name": "CLI 与媒体工具",
+        "description": "补充 jq、ripgrep、ffmpeg 与 sqlite3 等高频命令行工具。"
+      },
+      "minimal-base": {
+        "name": "最小基础底座",
+        "description": "裁剪全部内置 CLI 的极简底座，按需组合自定义工具与脚本。"
+      }
+    }
+  },
+  "builder": {
+    "stepPresetTitle": "选择配方起点",
+    "stepPresetDescription": "从空白开始，或一键套用常用场景预设再按需微调。",
+    "blankPresetName": "空白配方",
+    "blankPresetDescription": "从零配置系统包、语言包、环境变量与构建命令。",
+    "stepBasicsTitle": "基本信息",
+    "stepSpecTitle": "环境配方",
+    "capabilitiesTitle": "构建环境能力",
+    "defaultRuntime": "默认运行时",
+    "noDefaultRuntime": "尚未发布默认运行时",
+    "supportedTargets": "支持自定义镜像的目标",
+    "supportedTargetsValue": "{supported} / {total} 个就绪目标",
+    "scanFloor": "漏洞拦截策略",
+    "capabilitiesUnavailable": "当前角色无法读取部分构建能力指标。",
+    "capabilitiesPermissionDenied": "无权限读取",
+    "capabilitiesLoadFailed": "加载失败",
+    "accessChecking": "正在校验平台写入权限…",
+    "accessCheckFailed": "无法验证平台镜像写入权限，已暂时禁止修改；请重试。",
+    "replacePresetTitle": "替换当前配方？",
+    "replacePresetDescription": "当前环境配方包含未保存的手工修改，切换预设将覆盖这些配方配置。",
+    "replacePresetConfirm": "替换配方",
+    "securityNotice": "请勿在模板中写入 API Key 或私有凭据，运行期请通过「密钥」安全注入。",
+    "howItWorksTitle": "模板构建流程",
+    "howStep1": "按声明式配方确定性渲染 Dockerfile，平台安全入口不可篡改。",
+    "howStep2": "由隔离构建机打包产物并执行漏洞扫描，阻断高危风险层。",
+    "howStep3": "发布后供项目或租户成员在创建实例时直接选用，支持随运行时自动重建。"
   },
   "tabs": {
     "spec": "规范",
@@ -158,6 +247,7 @@
     "name": "名称为 1–100 个字符",
     "description": "说明最多 500 个字符",
     "project": "请选择项目",
+    "projectUnavailable": "所选项目不可用或无权管理，请重新选择活跃项目",
     "reason": "原因为 1–500 个字符",
     "apt": "无效的包名：{items}",
     "npm": "需要 name@version 格式：{items}",
