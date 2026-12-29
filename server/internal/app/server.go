@@ -63,10 +63,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/node"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/cloudvm"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/computesdk"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/cubesandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/daytona"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/e2b"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/gpucontainer"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/nativesandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/opensandbox"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox/space"
@@ -688,8 +690,36 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 			})
 			return list, err
 		}
+		signerSeed := seed
+		if box.Configured() {
+			derivedSeed, derr := box.DeriveKey("cloudvm-tokendrop-ssh-client/v1")
+			if derr != nil {
+				return nil, fmt.Errorf("derive cloudvm tokendrop ssh signer seed: %w", derr)
+			}
+			signerSeed = derivedSeed
+		}
+		cloudVMSigner, err := cloudvm.DeriveTokenDropClientSigner(signerSeed)
+		if box.Configured() {
+			clear(signerSeed)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("derive cloudvm tokendrop ssh signer: %w", err)
+		}
+		cloudVMHostKeys := NewPGCloudVMHostKeyStore(db)
 		extensions = append(extensions, computesdk.Registration(sandboxPublicHTTP, isProduction, quarantineLookup))
 		extensions = append(extensions, nativesandbox.RegistrationsWithPolicy(sandboxPublicHTTP, sandboxSelfHostedHTTP, isProduction, quarantineLookup)...)
+		extensions = append(extensions, cloudvm.RegistrationsWithOptions(sandboxPublicHTTP, cloudvm.Options{
+			Production:            isProduction,
+			Quarantine:            quarantineLookup,
+			HostKeys:              cloudVMHostKeys,
+			TokenDropClientSigner: cloudVMSigner,
+			Allow:                 allow,
+		})...)
+		extensions = append(extensions, gpucontainer.RegistrationsWithOptions(sandboxPublicHTTP, gpucontainer.Options{
+			Production: isProduction,
+			Quarantine: quarantineLookup,
+			Allow:      allow,
+		})...)
 	}
 	driverRegistry, err := sandbox.NewRegistry(append(registrations, extensions...))
 	if err != nil {
@@ -1667,4 +1697,172 @@ func serveLifecycleMetrics(m *lifecycle.StartupMetrics, addr string, logger *slo
 	}
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
 	return appshutdown.ServeMetrics(reg, addr, "lifecycle metrics", logger)
+}
+
+type pgCloudVMHostKeyStore struct {
+	db       *store.Store
+	mu       sync.Mutex
+	volatile map[string]cloudvm.HostKeyBinding
+}
+
+func NewPGCloudVMHostKeyStore(db *store.Store) cloudvm.HostKeyStore {
+	return &pgCloudVMHostKeyStore{
+		db:       db,
+		volatile: map[string]cloudvm.HostKeyBinding{},
+	}
+}
+
+func (s *pgCloudVMHostKeyStore) cacheKey(t sandbox.Target, inst provider.Instance) string {
+	return t.TenantID + "\x00" + t.ID + "\x00" + inst.ID
+}
+
+func (s *pgCloudVMHostKeyStore) LookupHostKeyBinding(ctx context.Context, t sandbox.Target, inst provider.Instance) (cloudvm.HostKeyBinding, bool, error) {
+	if s == nil || s.db == nil {
+		return cloudvm.HostKeyBinding{}, false, errors.New("cloudvm host key store database is not configured")
+	}
+	var (
+		binding cloudvm.HostKeyBinding
+		found   bool
+	)
+	err := s.db.WithScopeTx(ctx, store.Scope{TenantID: t.TenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		err := tx.QueryRow(ctx, `
+			SELECT id, provider_handle, expected_ssh_host_pubkey
+			FROM sandbox_instance_placements
+			WHERE tenant_id = $1 AND instance_id = $2 AND target_id = $3 AND finished_at IS NULL
+			  AND role IN ('active', 'migration_candidate', 'provisioning')
+			ORDER BY CASE role WHEN 'active' THEN 0 WHEN 'migration_candidate' THEN 1 WHEN 'provisioning' THEN 2 ELSE 3 END,
+			         updated_at DESC, id DESC
+			LIMIT 1`,
+			t.TenantID, inst.ID, t.ID,
+		).Scan(&binding.PlacementID, &binding.ProviderHandle, &binding.HostPubKey)
+		if err == nil {
+			found = true
+			return nil
+		}
+		if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		err = tx.QueryRow(ctx, `
+			SELECT id, provider_handle, expected_ssh_host_pubkey
+			FROM sandbox_creation_intents
+			WHERE tenant_id = $1 AND instance_id = $2 AND target_id = $3 AND finished_at IS NULL
+			  AND state IN ('reserved', 'dispatched')
+			ORDER BY attempt_seq DESC, updated_at DESC, id DESC
+			LIMIT 1`,
+			t.TenantID, inst.ID, t.ID,
+		).Scan(&binding.PlacementID, &binding.ProviderHandle, &binding.HostPubKey)
+		if err == nil {
+			found = true
+			return nil
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return err
+	})
+	if err != nil || !found {
+		return cloudvm.HostKeyBinding{}, false, err
+	}
+	s.mu.Lock()
+	if cached, ok := s.volatile[s.cacheKey(t, inst)]; ok && cached.PlacementID == binding.PlacementID {
+		binding.SSHAddr = cached.SSHAddr
+		binding.RunID = cached.RunID
+		binding.Repair = cached.Repair
+		if binding.ProviderHandle == "" {
+			binding.ProviderHandle = cached.ProviderHandle
+		}
+	}
+	s.mu.Unlock()
+	return binding, true, nil
+}
+
+func (s *pgCloudVMHostKeyStore) SaveHostKeyBinding(ctx context.Context, t sandbox.Target, inst provider.Instance, binding cloudvm.HostKeyBinding) error {
+	if s == nil || s.db == nil {
+		return errors.New("cloudvm host key store database is not configured")
+	}
+	placementID := strings.TrimSpace(binding.PlacementID)
+	if placementID == "" {
+		return fmt.Errorf("%w: placement_id is required to persist cloudvm host key binding", cloudvm.ErrHostKeyBindingMissing)
+	}
+	err := s.db.WithScopeTx(ctx, store.Scope{TenantID: t.TenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		tag, uerr := tx.Exec(ctx, `
+			UPDATE sandbox_instance_placements
+			SET expected_ssh_host_pubkey = CASE WHEN $5 <> '' THEN $5 ELSE expected_ssh_host_pubkey END,
+			    provider_handle = CASE WHEN $6 <> '' THEN $6 ELSE provider_handle END,
+			    create_outcome_state = CASE
+			        WHEN $6 <> '' AND create_outcome_state IN ('not_dispatched', 'dispatched_unknown') THEN 'created_verified'
+			        WHEN $5 <> '' AND create_outcome_state = 'not_dispatched' THEN 'dispatched_unknown'
+			        ELSE create_outcome_state
+			    END,
+			    create_dispatched_at = CASE
+			        WHEN $5 <> '' AND create_dispatched_at IS NULL THEN now()
+			        ELSE create_dispatched_at
+			    END,
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2 AND instance_id = $3 AND target_id = $4
+			  AND finished_at IS NULL
+			  AND role IN ('active', 'migration_candidate', 'provisioning')
+			  AND ($5 = '' OR expected_ssh_host_pubkey = '' OR expected_ssh_host_pubkey = $5)
+			  AND ($6 = '' OR provider_handle = '' OR provider_handle = $6)`,
+			t.TenantID, placementID, inst.ID, t.ID, binding.HostPubKey, binding.ProviderHandle,
+		)
+		if uerr != nil {
+			return uerr
+		}
+		rows := tag.RowsAffected()
+		if rows == 0 {
+			tag, uerr = tx.Exec(ctx, `
+				UPDATE sandbox_creation_intents
+				SET expected_ssh_host_pubkey = CASE WHEN $5 <> '' THEN $5 ELSE expected_ssh_host_pubkey END,
+				    provider_handle = CASE WHEN $6 <> '' THEN $6 ELSE provider_handle END,
+				    state = CASE
+				        WHEN $5 <> '' AND state = 'reserved' THEN 'dispatched'
+				        ELSE state
+				    END,
+				    create_outcome_state = CASE
+				        WHEN $6 <> '' AND create_outcome_state IN ('not_dispatched', 'dispatched_unknown') THEN 'created_verified'
+				        WHEN $5 <> '' AND create_outcome_state = 'not_dispatched' THEN 'dispatched_unknown'
+				        ELSE create_outcome_state
+				    END,
+				    create_dispatched_at = CASE
+				        WHEN $5 <> '' AND create_dispatched_at IS NULL THEN now()
+				        ELSE create_dispatched_at
+				    END,
+				    updated_at = now()
+				WHERE tenant_id = $1 AND id = $2 AND instance_id = $3 AND target_id = $4
+				  AND finished_at IS NULL
+				  AND state IN ('reserved', 'dispatched')
+				  AND ($5 = '' OR expected_ssh_host_pubkey = '' OR expected_ssh_host_pubkey = $5)
+				  AND ($6 = '' OR provider_handle = '' OR provider_handle = $6)`,
+				t.TenantID, placementID, inst.ID, t.ID, binding.HostPubKey, binding.ProviderHandle,
+			)
+			if uerr != nil {
+				return uerr
+			}
+			rows = tag.RowsAffected()
+		}
+		if rows == 0 {
+			return fmt.Errorf("%w: exact placement or intent %q not found or mismatched for instance %s on target %s",
+				cloudvm.ErrHostKeyBindingMismatch, placementID, inst.ID, t.ID)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	binding.PlacementID = placementID
+	s.mu.Lock()
+	s.volatile[s.cacheKey(t, inst)] = binding
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *pgCloudVMHostKeyStore) DeleteHostKeyBinding(_ context.Context, t sandbox.Target, inst provider.Instance) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	delete(s.volatile, s.cacheKey(t, inst))
+	s.mu.Unlock()
+	return nil
 }

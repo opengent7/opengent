@@ -1,8 +1,8 @@
 # 执行目标与 Provider
 
 > 状态：有效
-> 最后核对：2026-12-17（移除 `providertest.Run` 永久跳过的快照占位子用例，快照与恢复由独立集成测试覆盖；补齐目标级出站重下发能力校验）
-> 关联代码：`server/internal/provider/`、`server/internal/provider/faulty/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/domain/`、`server/internal/pki/`、`server/test/`
+> 最后核对：2026-12-29（基线提交 a10786438；同步 D-154 三层 31 驱动目录、Track 2A tokendrop.sock 与 Phase 1C 驱动/一致性测试）
+> 关联代码：`server/internal/provider/`、`server/internal/oginit/`、`server/internal/lifecycle/`、`server/internal/service/`、`server/internal/domain/`、`server/internal/app/`、`server/internal/pki/`、`server/test/`
 
 需求来源：PRD §8.1、§8.8；决策 D-046（统一 Provider 接口与实例主动隧道）。本文描述生命周期控制器如何驱动不同的执行目标。各目标的实现细节见 `arch-platform.md`"实例容器（Docker）"、`arch-k8s.md` 与本文"沙箱平台目标"；状态与操作见 `spec-instance-state-machine.md`。
 
@@ -61,6 +61,22 @@
 | `daytona` | `saas` | `disk` | `stop` | `true` | `0` | 单实例上限 4 vCPU / 8 GiB / 10 GiB 磁盘；已完成真机验收 |
 | `vercel` | `saas` | `snapshot` | `stop` | `true` | `24h` | VCR 镜像同步；固定资源配比；当前仅替身验证 |
 <!-- doccontract:sandbox-drivers:end -->
+
+### 三层 31 驱动扩展架构、Track 2A 引导与四级准入（D-154）
+
+在 6 个内置直连驱动（`SandboxDriverList.items`，`Stage 3`）之上，`server/internal/app/server.go` 统一将 **25 个扩展驱动**注册至 `sandbox.Registry`（共 **31 个注册驱动**：30 直连 + 1 聚合），全部通过 `GET /sandbox-drivers` 的 `extension_items` 暴露，并由 `domain.RequireProductionSchedulable` 在 `createTarget`、`updateTarget`、`checkSandboxDriver`、`pickSandbox`、`Auto-Fallback`、`:migrate-target`、`ComputeSDK` 子后端选择 **7 个入口**严格执行四级准入（生产环境仅放行未熔断的 `Stage 3`）与 `platform_settings.quarantined_drivers` 秒级熔断：
+
+| 扩展家族 | 包路径 | 驱动列表 | 运行时轨道与计费语义 | 当前准入阶段 |
+| --- | --- | --- | --- | --- |
+| 原生沙箱直连（11） | `provider/sandbox/nativesandbox/` | `modal`, `cloudflare`, `sprites`, `railway`, `instabox`, `agent37`, `microsandbox`, `freestyle`, `boat`, `boxd`, `cubicle` | Track 1 预制 OCI，`managed_sandbox` | `Stage1_FakeVerified` |
+| 聚合路由（1） | `provider/sandbox/computesdk/` | `computesdk`（仅限静态 19 非 `troubled` 子目录锁定单一 `only: [<sub_provider>]` + `byok: "off"`，硬拒 12 家 `troubled` 与未知 `/market` 项） | Track 1 预制 OCI，`managed_sandbox` | `Stage1_FakeVerified` |
+| 公有云 VM — 停机免算力费（7） | `provider/sandbox/cloudvm/` | `aliyun-ecs`, `tencent-cvm`, `volcengine-ecs`, `huaweicloud-ecs`, `aws-ec2`, `gcp-gce`, `azure-vm`（停机强制 `Deallocate`，拒将裸 `PowerOff` 视为停计费） | Track 2A BYOC VM，`deallocated_storage_only`（`idle_sleep_saves_compute=true`，`SupportsEphemeral=false`） | `Stage1_FakeVerified` |
+| 公有云 VM — 关机全额计费（4） | `provider/sandbox/cloudvm/` | `hetzner`, `digitalocean`, `vultr`, `linode` | Track 2A BYOC VM，`powered_off_full_rate`（`idle_sleep_saves_compute=false`，`SupportsEphemeral=false`） | `Stage1_FakeVerified` |
+| 容器化 GPU（2） | `provider/sandbox/gpucontainer/` | `vastai`, `runpod` | Track 1 预制 OCI + 持久卷，`managed_sandbox`，强检 `VerifyTmpfsMount` | `Stage1_FakeVerified` |
+
+- **Track 2A `tokendrop.sock` v1 与每 placement Ed25519 主机密钥预绑定**：`cloudvm` 驱动在调用云 `CreateInstance` 前于内存中为每个 placement 生成唯一 Ed25519 SSH 主机密钥对，先将公钥按精确 placement ID 持久化写入 `sandbox_instance_placements`/`sandbox_creation_intents` 并推进 `create_outcome_state='dispatched_unknown'`（`BuildServer` 通过主密钥派生跨重启一致的客户端 SSH signer 与精确 placement 匹配的 PG `HostKeyStore`，禁止跨 placement 回退与公钥覆写；若创建请求失败且云端未返回运行实例，同一 placement 重试直接返 `PLACEMENT_CREATE_RECONCILE_REQUIRED`，须经受围栏保护的缺席核验、退役原 placement 并分配新 placement 恢复创建，若云端已建机仅响应丢失则沿用原 placement 公钥完成绑定与投递），私钥仅通过本地块 `NoCloud` 种子经 cloud-init 原生 `ssh_keys` 在 `ssh_deletekeys: true` 清空模板密钥之后一次性安装（同时下发 `Before=network-pre.target` 的 `opengent-netguard.service` 永久封禁云元数据地址与私网段、每启挂载三处 `<=16 MiB` `tmpfs` 与 `0700 0:0 /var/lib/opengent-control` 的 `opengent-runtime-mounts.service`，以及 `opengent-tokendrop.service`，并在启动 `sshd` 前擦除种子），创建返回后立即 `clear()` 清零私钥内存。冷启与保盘重启令牌投递均在按 `TokenDropAllowedCIDRs` 开关临时安全组投递窗口（先注册 `defer close` 清理再发 `POST /v1/vms/{id}/tokendrop-window/open` → SSH → `defer close`）内经 `ssh.FixedHostKey`（零 TOFU，密钥失配立即返 `HOST_KEY_MISMATCH` 且零令牌发送）将单行 ≤ 512B JSON v1 帧发往实例内 `/run/opengent/tokendrop.sock`（`SO_PEERCRED` 校验 UID/GID 后原子写入 `tmpfs` `/var/lib/opengent-runtime/identity/bootstrap-token`）。注：`cmd/og-init` 侧 `tokendrop-serve` 入口接线、VM 镜像内 `og-tokendrop-client` 打包与服务端配置注入生产控制面出口 `/32` `TokenDropAllowedCIDRs` 为 Stage 2 真机前置项。
+- **D-149 BYOC 新建授权与零残留校验**：所有 `cloudvm` 驱动在新建付费 VM 时强制要求 `extra_options.allow_auto_provision_vms=true`（唤醒已有停机 VM 沿用预授权），拒绝对 `data_class=ephemeral` 创建 VM；`Delete(KeepData=false)` 全部路径（含无句柄 404 分支）均分别复核计算实例与独立磁盘查询端点（`/v1/vms/{id}/disks`，严格要求 HTTP 200 与显式非 `null` 磁盘数组）均缺席后方可确认清零，磁盘端点异常、空响应或存在遗留磁盘一律 Fail-Closed 报错；在条件删除前置字段接入 `provider.DeleteRequest` 前，`SupportsAtomicConditionalBYOCDelete` 保守声明为 `false`。
+- **GPU 容器 `VerifyTmpfsMount` 与句柄绑定投递**：`vastai` 与 `runpod` 实现 `EnsureTokenDriver`（`EnsureWithToken`），在 `Ensure` 与独立 `DeliverToken` 均强制使用非空、已确认的真实容器句柄（发现缺失或启动后句柄变更立即失败，绝不回退 `inst.ID` 别名），强检 `/var/lib/opengent-runtime`（`0700 10002:10002`）、`/run/opengent/secrets` 与 `/run/opengent/t3-ephemeral`（`0700 10001:10001`）为独立非符号链接、无子挂载、`rw,nosuid,nodev,noexec`、`<=16 MiB` `tmpfs`，且 `/var/lib/opengent-control` 为 `0700 0:0` 持久非 `tmpfs` 目录；任一项失配即 Fail-Closed 拒绝启动与投递。
 
 ## SSH 主机目标（PRD §8.5；M4，D-065）
 
@@ -157,6 +173,8 @@
 | Perplexity SPACE | `TestSpaceConformance` | `OPENGENT_TEST_SPACE_*` 指定平台（`ops-sandbox-target.md`） |
 | Daytona | `TestDaytonaConformanceFake`（替身 `daytonatest`）/ `TestDaytonaConformance`（真实 Daytona Cloud，含出站检查） | 替身默认运行；真实平台需 `OPENGENT_TEST_DAYTONA_*` |
 | Vercel | `TestVercelConformanceFake`（替身 `verceltest`）/ `TestVercelConformance`（真实 Vercel Pro team，含出站检查与可选的 platform 红线检查） | 替身默认运行；真实平台需 `OPENGENT_TEST_VERCEL_*` |
+| Phase 1B 扩展（`computesdk` + 11 原生沙箱） | `TestPhase1BProviderConformanceFake` | 替身默认运行（`Stage 1`，非真机验收） |
+| Phase 1C 扩展（11 `cloudvm` + 2 `gpucontainer`） | `TestPhase1CProviderConformanceFake`（含真 SSH `FixedHostKey` + `tokendrop.sock` + 非 `report-only` `EgressHarness`）与 `TestPhase1CServerRegistersAll31DriversAndEnforcesStage3ProductionGate` | 替身默认运行（`Stage 1`，生产仍受 Stage 3 门禁隔离） |
 
 每个测试实现一个 Harness：从目标侧观察实例（不经 Provider）、以 agent 读写文件、提供访问 Runtime Agent 的平台组件证书。休眠为停止的目标另实现 `providertest.EnvRefresher`（M7-3）：停止之后再次 Ensure 前取得这次启动的新引导变量（冷启动后实例证书已丢失，旧的一次性令牌已用过；控制器每次 Ensure 都签发新令牌）。
 
