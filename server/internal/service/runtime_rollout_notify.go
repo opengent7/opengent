@@ -298,45 +298,83 @@ func (s *RuntimeRolloutService) notifyFailedAutoBuilds(ctx context.Context, now 
 		}
 		byTenant[b.TenantID] = append(byTenant[b.TenantID], b)
 	}
+	notifiedAt := ts(now)
 	for _, tenantID := range tenantOrder {
 		builds := byTenant[tenantID]
+		buildIDs := make([]string, len(builds))
+		for i, b := range builds {
+			buildIDs[i] = b.ID
+		}
 		err := s.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-			var (
-				admins       []sqlc.ListTenantAdminContactsRow
-				adminsLoaded bool
-			)
+			claimedIDs, err := q.MarkImageBuildFailuresNotifiedBatch(ctx, sqlc.MarkImageBuildFailuresNotifiedBatchParams{
+				NotifiedAt: notifiedAt,
+				TenantID:   tenantID,
+				Ids:        buildIDs,
+			})
+			if err != nil {
+				return fmt.Errorf("notify failed image builds in tenant %s: %w", tenantID, err)
+			}
+			if len(claimedIDs) == 0 || s.notifier == nil {
+				return nil
+			}
+			admins, err := q.ListTenantAdminContacts(ctx, tenantID)
+			if err != nil {
+				return fmt.Errorf("notify failed image builds in tenant %s: %w", tenantID, err)
+			}
+			if len(admins) == 0 {
+				return nil
+			}
+			claimed := make(map[string]struct{}, len(claimedIDs))
+			for _, id := range claimedIDs {
+				claimed[id] = struct{}{}
+			}
+			adminLocales := make([]string, len(admins))
+			for i, a := range admins {
+				adminLocales[i] = i18n.Resolve(a.Locale.String)
+			}
+			type renderedText struct {
+				title string
+				body  string
+			}
+			notifRows := make([]notificationBatchRow, 0, len(claimedIDs)*len(admins))
 			for _, b := range builds {
-				n, err := q.MarkImageBuildFailureNotified(ctx, sqlc.MarkImageBuildFailureNotifiedParams{TenantID: b.TenantID, ID: b.ID})
-				if err != nil {
-					return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
-				}
-				if n == 0 || s.notifier == nil {
+				if _, ok := claimed[b.ID]; !ok {
 					continue
 				}
-				if !adminsLoaded {
-					admins, err = q.ListTenantAdminContacts(ctx, tenantID)
-					if err != nil {
-						return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
-					}
-					adminsLoaded = true
-				}
-				ref, err := json.Marshal(map[string]any{"build_id": b.ID, "custom_image_id": b.CustomImageID, "runtime_version_id": b.RuntimeVersionID, "error_code": b.ErrorCode})
+				delete(claimed, b.ID)
+				ref, err := json.Marshal(map[string]any{
+					"build_id":           b.ID,
+					"custom_image_id":    b.CustomImageID,
+					"runtime_version_id": b.RuntimeVersionID,
+					"error_code":         b.ErrorCode,
+				})
 				if err != nil {
 					return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
 				}
-				for _, a := range admins {
-					title, body, err := s.notifier.Render("custom_image_build_failed", i18n.Resolve(a.Locale.String),
-						map[string]any{"Image": b.ImageName, "Revision": b.Revision, "Version": b.RuntimeVersion})
-					if err != nil {
-						return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
+				tplData := map[string]any{"Image": b.ImageName, "Revision": b.Revision, "Version": b.RuntimeVersion}
+				rendered := make(map[string]renderedText, 2)
+				for i, a := range admins {
+					locale := adminLocales[i]
+					rt, ok := rendered[locale]
+					if !ok {
+						title, body, err := s.notifier.Render("custom_image_build_failed", locale, tplData)
+						if err != nil {
+							return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
+						}
+						rt = renderedText{title: title, body: body}
+						rendered[locale] = rt
 					}
-					if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
-						ID: ids.New(ids.Notification), UserID: a.ID, TenantID: text(b.TenantID), Type: "custom_image.build_failed",
-						Title: title, Body: body, Data: ref, CreatedAt: ts(now),
-					}); err != nil {
-						return fmt.Errorf("notify failed image build %s: %w", b.ID, err)
-					}
+					notifRows = append(notifRows, notificationBatchRow{
+						id:     ids.New(ids.Notification),
+						userID: a.ID,
+						title:  rt.title,
+						body:   rt.body,
+						data:   ref,
+					})
 				}
+			}
+			if err := createNotificationsBatch(ctx, q, text(tenantID), "custom_image.build_failed", notifiedAt, notifRows); err != nil {
+				return fmt.Errorf("notify failed image builds in tenant %s: %w", tenantID, err)
 			}
 			return nil
 		})

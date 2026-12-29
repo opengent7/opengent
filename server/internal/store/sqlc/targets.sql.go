@@ -26,6 +26,24 @@ func (q *Queries) AddTargetAssignment(ctx context.Context, arg AddTargetAssignme
 	return err
 }
 
+const addTargetAssignmentsBatch = `-- name: AddTargetAssignmentsBatch :exec
+INSERT INTO target_project_assignments (target_id, project_id, tenant_id)
+SELECT $1::text,
+       unnest($2::text[]),
+       $3::text
+`
+
+type AddTargetAssignmentsBatchParams struct {
+	TargetID   string
+	ProjectIds []string
+	TenantID   string
+}
+
+func (q *Queries) AddTargetAssignmentsBatch(ctx context.Context, arg AddTargetAssignmentsBatchParams) error {
+	_, err := q.db.Exec(ctx, addTargetAssignmentsBatch, arg.TargetID, arg.ProjectIds, arg.TenantID)
+	return err
+}
+
 const batchSetNodeSettingsHash = `-- name: BatchSetNodeSettingsHash :exec
 WITH req AS (
     SELECT

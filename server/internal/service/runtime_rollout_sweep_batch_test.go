@@ -252,6 +252,21 @@ func (d *runtimeRolloutSweepFakeDB) Query(_ context.Context, sql string, args ..
 		}
 		return &structRows[sqlc.ListUnnotifiedFailedAutoBuildsRow]{idx: -1}, nil
 
+	case strings.HasPrefix(sql, "-- name: MarkImageBuildFailuresNotifiedBatch "):
+		d.markBuildNotified.Add(1)
+		d.record("MarkImageBuildFailuresNotifiedBatch")
+		var claimed []string
+		if len(args) >= 3 {
+			idsArg, _ := args[2].([]string)
+			claimed = append(claimed, idsArg...)
+			if !d.skipHistory {
+				d.mu.Lock()
+				d.notifiedBuildIDs = append(d.notifiedBuildIDs, idsArg...)
+				d.mu.Unlock()
+			}
+		}
+		return &stringRows{rows: claimed, idx: -1}, nil
+
 	case strings.HasPrefix(sql, "-- name: ListWhenIdleImageInstances "):
 		d.whenIdleCalls.Add(1)
 		d.record("ListWhenIdleImageInstances")

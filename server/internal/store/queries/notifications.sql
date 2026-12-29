@@ -3,6 +3,18 @@
 INSERT INTO notifications (id, user_id, tenant_id, type, title, body, data, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
+-- name: CreateNotificationsBatch :exec
+-- 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
+INSERT INTO notifications (id, user_id, tenant_id, type, title, body, data, created_at)
+SELECT unnest(sqlc.arg('ids')::text[]),
+       unnest(sqlc.arg('user_ids')::text[]),
+       sqlc.narg('tenant_id')::text,
+       sqlc.arg('type')::text,
+       unnest(sqlc.arg('titles')::text[]),
+       unnest(sqlc.arg('bodies')::text[]),
+       unnest(sqlc.arg('data')::jsonb[]),
+       sqlc.arg('created_at')::timestamptz;
+
 -- name: ListNotificationsPage :many
 -- scope: user 站内通知按用户汇总，跨所属租户。
 SELECT * FROM notifications

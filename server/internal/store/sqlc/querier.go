@@ -20,6 +20,7 @@ type Querier interface {
 	AddInstanceSecretBindings(ctx context.Context, arg AddInstanceSecretBindingsParams) error
 	AddProjectMember(ctx context.Context, arg AddProjectMemberParams) (ProjectMember, error)
 	AddTargetAssignment(ctx context.Context, arg AddTargetAssignmentParams) error
+	AddTargetAssignmentsBatch(ctx context.Context, arg AddTargetAssignmentsBatchParams) error
 	AdvanceBreakGlassRevokeBackoff(ctx context.Context, arg AdvanceBreakGlassRevokeBackoffParams) error
 	AdvanceImageBuild(ctx context.Context, arg AdvanceImageBuildParams) (CustomImageBuild, error)
 	// 按同步版本单调推进实例的 capability_sync_revision 与被跳过 Gateway MCP 集合（含空集合），拒绝乱序旧响应回写或操作重启标记（D-126）。
@@ -251,6 +252,8 @@ type Querier interface {
 	CreateNodeMigrationLease(ctx context.Context, arg CreateNodeMigrationLeaseParams) (NodeMigrationLease, error)
 	// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
 	CreateNotification(ctx context.Context, arg CreateNotificationParams) error
+	// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
+	CreateNotificationsBatch(ctx context.Context, arg CreateNotificationsBatchParams) error
 	CreateOIDCIdentity(ctx context.Context, arg CreateOIDCIdentityParams) error
 	CreateOIDCLoginState(ctx context.Context, arg CreateOIDCLoginStateParams) error
 	CreateOIDCVerification(ctx context.Context, arg CreateOIDCVerificationParams) error
@@ -1383,6 +1386,7 @@ type Querier interface {
 	// 双锁 CAS 提交：要求当前删除尝试、已验证删除尝试、目标与数据代次全部精确命中才允许推进为 purged。
 	MarkEphemeralLeasePurgedVerified(ctx context.Context, arg MarkEphemeralLeasePurgedVerifiedParams) (EphemeralInstanceLease, error)
 	MarkImageBuildFailureNotified(ctx context.Context, arg MarkImageBuildFailureNotifiedParams) (int64, error)
+	MarkImageBuildFailuresNotifiedBatch(ctx context.Context, arg MarkImageBuildFailuresNotifiedBatchParams) ([]string, error)
 	// pruneBuild 先单独锁定构建，在新的语句快照中复核清扫后可能变化的全部保留条件。
 	MarkImageBuildPruned(ctx context.Context, arg MarkImageBuildPrunedParams) (int64, error)
 	MarkImageInstancesForRevision(ctx context.Context, arg MarkImageInstancesForRevisionParams) (int64, error)

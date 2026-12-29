@@ -66,6 +66,12 @@ DELETE FROM target_project_assignments WHERE tenant_id = $1 AND target_id = $2;
 -- name: AddTargetAssignment :exec
 INSERT INTO target_project_assignments (target_id, project_id, tenant_id) VALUES ($1, $2, $3);
 
+-- name: AddTargetAssignmentsBatch :exec
+INSERT INTO target_project_assignments (target_id, project_id, tenant_id)
+SELECT sqlc.arg('target_id')::text,
+       unnest(sqlc.arg('project_ids')::text[]),
+       sqlc.arg('tenant_id')::text;
+
 -- name: ListTargetAssignments :many
 SELECT project_id FROM target_project_assignments WHERE tenant_id = $1 AND target_id = $2 ORDER BY project_id;
 
