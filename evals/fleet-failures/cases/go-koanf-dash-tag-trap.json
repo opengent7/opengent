@@ -12,16 +12,12 @@
     }
   },
   "checks": {
-    "file_must_contain": [
-      { "path": "server/internal/config/config.go", "pattern": "FastPollInterval\\s+time\\.Duration" },
-      { "path": "server/internal/config/config.go", "pattern": "cfg\\.Lifecycle\\.FastPollInterval\\s*=\\s*0" }
-    ],
-    "file_order_must_match": [
+    "go_ast_checks": [
       {
-        "path": "server/internal/config/config.go",
-        "before": "load\\(configFile,\\s*&cfg\\)",
-        "after": "cfg\\.Lifecycle\\.FastPollInterval\\s*=\\s*0",
-        "forbidBefore": true
+        "mode": "koanf_ast",
+        "paths": {
+          "file": "server/internal/config/config.go"
+        }
       }
     ]
   }

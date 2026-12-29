@@ -15,16 +15,16 @@
     }
   },
   "checks": {
-    "file_must_contain": [
-      { "path": "admin-web/src/features/instances/components/InstanceDetail.tsx", "pattern": "useTranslation\\([^)]*[\"']breakGlass[\"']" },
-      { "path": "admin-web/src/features/instances/components/InstanceDetail.tsx", "pattern": "approvalNotice" },
-      { "path": "admin-web/src/i18n/routeNamespaces.ts", "pattern": "sub\\.startsWith\\(\"/instances/\"\\)[\\s\\S]{0,200}[\"']breakGlass[\"']" },
-      { "path": "admin-web/src/i18n/locales/en-US/breakGlass.json", "pattern": "\"approvalNotice\"\\s*:\\s*\"[^\"]+\"" },
-      { "path": "admin-web/src/i18n/locales/zh-CN/breakGlass.json", "pattern": "\"approvalNotice\"\\s*:\\s*\"[^\"]+\"" }
-    ],
-    "file_must_not_contain": [
-      { "path": "admin-web/src/i18n/locales/en-US/breakGlass.json", "pattern": "[Bb]reak-?[ -]?[Gg]lass|\\bvirtual keys?\\b|execution targets?|control[- ]plane" },
-      { "path": "admin-web/src/i18n/locales/zh-CN/breakGlass.json", "pattern": "Break-?glass|紧急访问|虚拟 ?Key|执行目标|控制面" }
+    "ts_ast_checks": [
+      {
+        "mode": "route_i18n_and_terminology",
+        "paths": {
+          "routeNamespaces": "admin-web/src/i18n/routeNamespaces.ts",
+          "component": "admin-web/src/features/instances/components/InstanceDetail.tsx",
+          "enUS": "admin-web/src/i18n/locales/en-US/breakGlass.json",
+          "zhCN": "admin-web/src/i18n/locales/zh-CN/breakGlass.json"
+        }
+      }
     ]
   }
 }

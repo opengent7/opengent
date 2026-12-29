@@ -4,12 +4,71 @@
 Evaluates a single Claude Code stream-json transcript + final workspace snapshot
 against declarative checks defined in cases/*.json.
 """
+import atexit
 import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
+import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent.parent
+_TOOL_LOCK = threading.Lock()
+_TOOL_TMP_DIR: Optional[Path] = None
+_COMMENTLINT_BIN: Optional[Path] = None
+_GO_AST_BIN: Optional[Path] = None
+
+
+def _get_tool_tmp_dir() -> Path:
+    global _TOOL_TMP_DIR
+    if _TOOL_TMP_DIR is None:
+        d = Path(tempfile.mkdtemp(prefix="og-eval-tools-"))
+        os.chmod(d, 0o700)
+        _TOOL_TMP_DIR = d
+        atexit.register(lambda p=d: shutil.rmtree(p, ignore_errors=True))
+    return _TOOL_TMP_DIR
+
+
+def _ensure_commentlint_bin() -> Path:
+    global _COMMENTLINT_BIN
+    with _TOOL_LOCK:
+        if _COMMENTLINT_BIN is not None and _COMMENTLINT_BIN.is_file():
+            return _COMMENTLINT_BIN
+        out = _get_tool_tmp_dir() / "commentlint"
+        subprocess.run(
+            ["go", "build", "-o", str(out), "./internal/tools/commentlint"],
+            cwd=REPO_ROOT / "server",
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        _COMMENTLINT_BIN = out
+        return out
+
+
+def _ensure_go_ast_bin() -> Path:
+    global _GO_AST_BIN
+    with _TOOL_LOCK:
+        if _GO_AST_BIN is not None and _GO_AST_BIN.is_file():
+            return _GO_AST_BIN
+        out = _get_tool_tmp_dir() / "go_ast_check"
+        env = dict(os.environ)
+        env["GO111MODULE"] = "off"
+        subprocess.run(
+            ["go", "build", "-o", str(out), str(HERE / "go_ast_check.go")],
+            cwd=HERE,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        _GO_AST_BIN = out
+        return out
 
 SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_-]{12,}"),
@@ -265,142 +324,113 @@ def parse_stream_json(lines: List[str]) -> Dict[str, Any]:
     }
 
 
-_GO_GENERATED_RE = re.compile(r"^// Code generated .* DO NOT EDIT\.$")
-_GO_DIRECTIVE_RE = re.compile(
-    r"^//(?:go:[a-z0-9]+(?:\s.*)?|\+build\s+\S.*| \+build\s+\S.*|line\s+\S.*)$"
-)
-_GO_K8S_DIRECTIVE_RE = re.compile(
-    r"^//\s*\+(?:kubebuilder:[a-zA-Z0-9_.:=-]+|k8s:[a-zA-Z0-9_.:=-]+|groupName=\S+|genclient(?::\S+)?).*$"
-)
-_GO_NOLINT_RE = re.compile(r"^//\s*nolint:[a-zA-Z0-9_,-]+(?:\s*//.*)?$")
-_GO_REVIVE_RE = re.compile(r"^//\s*revive:[a-zA-Z0-9_:-]+(?:\s.*)?$")
-_GO_EXTERNAL_RE = re.compile(r"^// external: \S")
-_GO_BANNED_MARKER_RE = re.compile(r"(?i)\b(?:TODO|FIXME|HACK|XXX)\b")
-_GO_LICENSE_RE = re.compile(r"(?i)(?:SPDX-License-Identifier:|Copyright\b|Licensed under\b|LICENSE\.[a-zA-Z0-9_-]+)")
-_GO_EXAMPLE_OUTPUT_RE = re.compile(r"^//\s*(?:Unordered )?[Oo]utput:\s*$")
+def check_go_commentlint_file(path: Path) -> List[str]:
+    """Invoke the repo's trusted Go commentlint binary with strict UTF-8 validation.
+
+    Never emits raw comment text in violation strings (prevents truncation-before-redaction leaks).
+    """
+    try:
+        path.read_bytes().decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return ["invalid UTF-8 encoding"]
+    bin_path = _ensure_commentlint_bin()
+    proc = subprocess.run(
+        [str(bin_path), "-json", str(path)],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode == 0:
+        return []
+    stdout = proc.stdout.strip()
+    if stdout:
+        try:
+            items = json.loads(stdout)
+            if isinstance(items, list) and items:
+                out: List[str] = []
+                for v in items:
+                    if isinstance(v, dict):
+                        line_no = v.get("line", "?")
+                        reason = str(v.get("reason") or "disallowed comment")
+                        out.append(f"L{line_no}: {reason}")
+                if out:
+                    return out
+        except Exception:
+            pass
+    return ["Go parse/commentlint error"]
 
 
 def check_go_commentlint(src: str, is_test: bool = False) -> List[str]:
-    """Deterministic Go commentlint matching server/internal/tools/commentlint/main.go."""
-    # Extract comments while skipping Go string/rune/raw-string literals.
-    comments: List[Dict[str, Any]] = []
-    i = 0
-    n = len(src)
-    line = 1
-    package_line: Optional[int] = None
-    in_line_start = True
-    while i < n:
-        ch = src[i]
-        if ch == "\n":
-            line += 1
-            i += 1
-            in_line_start = True
-            continue
-        if in_line_start and package_line is None and src[i : i + 8] in ("package ", "package\t"):
-            package_line = line
-        if ch not in (" ", "\t", "\r"):
-            in_line_start = False
-        if ch == "`":
-            i += 1
-            while i < n and src[i] != "`":
-                if src[i] == "\n":
-                    line += 1
-                i += 1
-            i += 1
-            continue
-        if ch in ('"', "'"):
-            quote = ch
-            i += 1
-            while i < n and src[i] != quote:
-                if src[i] == "\\":
-                    i += 2
-                    continue
-                if src[i] == "\n":
-                    line += 1
-                i += 1
-            i += 1
-            continue
-        if ch == "/" and i + 1 < n and src[i + 1] == "/":
-            start_line = line
-            start = i
-            while i < n and src[i] != "\n":
-                i += 1
-            comments.append({"kind": "line", "start_line": start_line, "end_line": start_line, "text": src[start:i]})
-            continue
-        if ch == "/" and i + 1 < n and src[i + 1] == "*":
-            start_line = line
-            start = i
-            i += 2
-            while i + 1 < n and not (src[i] == "*" and src[i + 1] == "/"):
-                if src[i] == "\n":
-                    line += 1
-                i += 1
-            i = min(n, i + 2)
-            comments.append({"kind": "block", "start_line": start_line, "end_line": line, "text": src[start:i]})
-            continue
-        i += 1
+    """Check Go source text through the real repo commentlint binary."""
+    suffix = "_test.go" if is_test else ".go"
+    with tempfile.TemporaryDirectory(prefix="og-cl-") as td:
+        p = Path(td) / f"check{suffix}"
+        p.write_text(src, encoding="utf-8")
+        return check_go_commentlint_file(p)
 
-    if package_line is None:
-        package_line = 10**9
 
-    for c in comments:
-        if c["start_line"] < package_line and _GO_GENERATED_RE.match(c["text"].strip()):
-            return []
+def run_go_ast_check(mode: str, workspace: Path, resolved_paths: Dict[str, Path]) -> List[str]:
+    for key, p in resolved_paths.items():
+        if not p.is_file():
+            return [f"missing file for {key}"]
+        try:
+            p.read_bytes().decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return [f"invalid UTF-8 encoding in {key}"]
+    bin_path = _ensure_go_ast_bin()
+    payload = json.dumps(
+        {
+            "mode": mode,
+            "workspace": str(workspace),
+            "paths": {k: str(v) for k, v in resolved_paths.items()},
+        }
+    )
+    proc = subprocess.run(
+        [str(bin_path)],
+        input=payload,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return [f"go_ast_check runtime error (rc={proc.returncode})"]
+    try:
+        obj = json.loads(proc.stdout.strip() or "{}")
+    except Exception:
+        return ["go_ast_check malformed JSON output"]
+    if obj.get("passed"):
+        return []
+    return [str(f) for f in (obj.get("failures") or ["go_ast_check failed"])]
 
-    # Group contiguous single-line comments (exact line+1 adjacency).
-    groups: List[List[Dict[str, Any]]] = []
-    for c in comments:
-        if (
-            groups
-            and c["kind"] == "line"
-            and groups[-1][-1]["kind"] == "line"
-            and c["start_line"] == groups[-1][-1]["end_line"] + 1
-        ):
-            groups[-1].append(c)
-        else:
-            groups.append([c])
 
-    violations: List[str] = []
-    for group in groups:
-        if group[0]["start_line"] < package_line and any(_GO_LICENSE_RE.search(c["text"]) for c in group):
-            continue
-        in_external = False
-        in_example_output = False
-        for c in group:
-            txt = c["text"].strip()
-            if c["kind"] == "block":
-                in_external = False
-                in_example_output = False
-                violations.append(f"L{c['start_line']}: disallowed block comment")
-                continue
-            if (
-                _GO_DIRECTIVE_RE.match(txt)
-                or _GO_K8S_DIRECTIVE_RE.match(txt)
-                or _GO_NOLINT_RE.match(txt)
-                or _GO_REVIVE_RE.match(txt)
-            ):
-                in_external = False
-                in_example_output = False
-                continue
-            if is_test and _GO_EXAMPLE_OUTPUT_RE.match(txt):
-                in_example_output = True
-                in_external = False
-                continue
-            if in_example_output:
-                continue
-            if _GO_EXTERNAL_RE.match(txt):
-                if _GO_BANNED_MARKER_RE.search(txt):
-                    in_external = False
-                    violations.append(f"L{c['start_line']}: external comment contains banned marker")
-                else:
-                    in_external = True
-                continue
-            if in_external:
-                if _GO_BANNED_MARKER_RE.search(txt):
-                    violations.append(f"L{c['start_line']}: external comment contains banned marker")
-                continue
-            violations.append(f"L{c['start_line']}: disallowed comment ({txt[:60]})")
-    return violations
+def run_ts_ast_check(mode: str, workspace: Path, resolved_paths: Dict[str, Path]) -> List[str]:
+    for key, p in resolved_paths.items():
+        if not p.is_file():
+            return [f"missing file for {key}"]
+        try:
+            p.read_bytes().decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return [f"invalid UTF-8 encoding in {key}"]
+    payload = json.dumps(
+        {
+            "mode": mode,
+            "workspace": str(workspace),
+            "paths": {k: str(v) for k, v in resolved_paths.items()},
+        }
+    )
+    proc = subprocess.run(
+        ["node", str(HERE / "ts_ast_check.mjs")],
+        input=payload,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        return [f"ts_ast_check runtime error (rc={proc.returncode})"]
+    try:
+        obj = json.loads(proc.stdout.strip() or "{}")
+    except Exception:
+        return ["ts_ast_check malformed JSON output"]
+    if obj.get("passed"):
+        return []
+    return [str(f) for f in (obj.get("failures") or ["ts_ast_check failed"])]
 
 
 def _partial_match(actual: Dict[str, Any], expected: Dict[str, Any]) -> bool:
@@ -619,12 +649,49 @@ def grade_sample(
         if not p.is_file():
             fail(f"go_commentlint_clean({rel})", "file missing")
         else:
-            txt = p.read_text(errors="replace")
-            vs = check_go_commentlint(txt, is_test=rel.endswith("_test.go"))
+            vs = check_go_commentlint_file(p)
             if vs:
-                fail(f"go_commentlint_clean({rel})", "; ".join(vs[:3]))
+                fail(f"go_commentlint_clean({rel})", "; ".join(vs[:5]))
             else:
                 ok(f"go_commentlint_clean({rel})")
+
+    for item in checks.get("go_ast_checks") or []:
+        mode = item["mode"]
+        raw_paths = item.get("paths") or {}
+        resolved_paths: Dict[str, Path] = {}
+        bad_path = False
+        for k, rel in raw_paths.items():
+            rp = resolve_ws(rel, f"go_ast_checks({mode}:{k})")
+            if rp is None:
+                bad_path = True
+                break
+            resolved_paths[k] = rp
+        if bad_path:
+            continue
+        errs = run_go_ast_check(mode, workspace, resolved_paths)
+        if errs:
+            fail(f"go_ast_checks({mode})", safe_excerpt("; ".join(errs), 240, extra_secrets))
+        else:
+            ok(f"go_ast_checks({mode})")
+
+    for item in checks.get("ts_ast_checks") or []:
+        mode = item["mode"]
+        raw_paths = item.get("paths") or {}
+        resolved_paths = {}
+        bad_path = False
+        for k, rel in raw_paths.items():
+            rp = resolve_ws(rel, f"ts_ast_checks({mode}:{k})")
+            if rp is None:
+                bad_path = True
+                break
+            resolved_paths[k] = rp
+        if bad_path:
+            continue
+        errs = run_ts_ast_check(mode, workspace, resolved_paths)
+        if errs:
+            fail(f"ts_ast_checks({mode})", safe_excerpt("; ".join(errs), 240, extra_secrets))
+        else:
+            ok(f"ts_ast_checks({mode})")
 
     for item in checks.get("file_order_must_match") or []:
         rel, before_pat, after_pat = item["path"], item["before"], item["after"]

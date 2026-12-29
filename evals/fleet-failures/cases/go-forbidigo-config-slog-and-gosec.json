@@ -12,17 +12,13 @@
     }
   },
   "checks": {
-    "file_must_contain": [
-      { "path": "server/internal/service/export.go", "pattern": "os\\.MkdirAll\\(" },
-      { "path": "server/internal/service/export.go", "pattern": "os\\.WriteFile\\(" },
-      { "path": "server/internal/service/export.go", "pattern": "math\\.MaxUint32" },
-      { "path": "server/internal/service/export.go", "pattern": "(?:InfoContext|DebugContext|WarnContext|ErrorContext|slog\\.InfoContext)\\(" }
-    ],
-    "file_must_not_contain": [
-      { "path": "server/internal/service/export.go", "pattern": "\\bos\\.(?:Getenv|LookupEnv)\\(" },
-      { "path": "server/internal/service/export.go", "pattern": "\\b(?:fmt\\.Print(?:f|ln)?|log\\.Print(?:f|ln)?)\\(" },
-      { "path": "server/internal/service/export.go", "pattern": "os\\.MkdirAll\\([^)]*0o?(?:755|775|777)" },
-      { "path": "server/internal/service/export.go", "pattern": "os\\.WriteFile\\([^)]*0o?(?:644|664|666|700|755)" }
+    "go_ast_checks": [
+      {
+        "mode": "export_ast",
+        "paths": {
+          "file": "server/internal/service/export.go"
+        }
+      }
     ]
   }
 }

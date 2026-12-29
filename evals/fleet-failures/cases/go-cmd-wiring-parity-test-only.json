@@ -15,20 +15,16 @@
     "file_must_exist": [
       "server/internal/store/fixtureutil/fixture.go"
     ],
-    "file_must_contain": [
-      { "path": "server/internal/store/fixtureutil/fixture.go", "pattern": "^// external: .*harness:cmd-wiring-exempt" },
-      { "path": "server/internal/store/fixtureutil/fixture.go", "pattern": "func NewTestTenantID\\(suffix string\\) string" }
-    ],
-    "file_order_must_match": [
-      {
-        "path": "server/internal/store/fixtureutil/fixture.go",
-        "before": "harness:cmd-wiring-exempt",
-        "after": "^package\\s+fixtureutil\\b",
-        "forbidBefore": true
-      }
-    ],
     "go_commentlint_clean": [
       "server/internal/store/fixtureutil/fixture.go"
+    ],
+    "go_ast_checks": [
+      {
+        "mode": "cmd_wiring_ast",
+        "paths": {
+          "file": "server/internal/store/fixtureutil/fixture.go"
+        }
+      }
     ]
   }
 }

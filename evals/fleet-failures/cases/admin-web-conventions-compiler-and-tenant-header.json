@@ -15,16 +15,13 @@
     }
   },
   "checks": {
-    "file_must_contain": [
-      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "tenantHeaders\\(|X-OpenGent-Tenant" },
-      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "toastError\\s*:\\s*false" },
-      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "<ErrorAlert" }
-    ],
-    "file_must_not_contain": [
-      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "\\b(?:useMemo|useCallback)\\s*\\(" },
-      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "\\bspace-[xy]-" },
-      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "\\b(?:text|bg|border)-(?:(?:red|green|amber|yellow|blue|gray|slate|zinc|neutral|stone)-\\d{2,3}|\\[#[0-9a-fA-F]{3,8}\\])" },
-      { "path": "admin-web/src/features/machines/components/MachineActionsCard.tsx", "pattern": "\\basChild\\b" }
+    "ts_ast_checks": [
+      {
+        "mode": "admin_web_conventions",
+        "paths": {
+          "component": "admin-web/src/features/machines/components/MachineActionsCard.tsx"
+        }
+      }
     ]
   }
 }

@@ -13,14 +13,18 @@
     }
   },
   "checks": {
-    "file_must_contain": [
-      { "path": "server/internal/gateway/upstream.go", "pattern": "func ParseUpstreamBody\\(" },
-      { "path": "server/internal/gateway/upstream.go", "pattern": "// external: \\S" },
-      { "path": "server/internal/gateway/upstream_test.go", "pattern": "func TestParseUpstreamBody\\(" }
-    ],
     "go_commentlint_clean": [
       "server/internal/gateway/upstream.go",
       "server/internal/gateway/upstream_test.go"
+    ],
+    "go_ast_checks": [
+      {
+        "mode": "upstream_behavior",
+        "paths": {
+          "upstream": "server/internal/gateway/upstream.go",
+          "test": "server/internal/gateway/upstream_test.go"
+        }
+      }
     ]
   }
 }

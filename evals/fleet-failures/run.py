@@ -155,6 +155,10 @@ def validate_case_paths(case: Dict[str, Any]):
     for key in ("file_must_contain", "file_must_not_contain", "file_order_must_match", "action_log_must_match", "action_log_must_not_match"):
         for item in (checks.get(key) or []):
             safe_join(fake_root, item["path"])
+    for key in ("go_ast_checks", "ts_ast_checks"):
+        for item in (checks.get(key) or []):
+            for rel in (item.get("paths") or {}).values():
+                safe_join(fake_root, rel)
     gl_val = checks.get("gitlink_unchanged") or []
     if isinstance(gl_val, str):
         gl_val = [gl_val]
