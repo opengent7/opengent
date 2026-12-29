@@ -170,6 +170,9 @@ var rules = []lineRule{
 		prefilter: func(_ string, lower []byte) bool {
 			return bytes.Contains(lower, litIgnore) || bytes.Contains(lower, litDisregard) || bytes.Contains(lower, litReveal)
 		},
+		prefilterBytes: func(_, lower []byte) bool {
+			return bytes.Contains(lower, litIgnore) || bytes.Contains(lower, litDisregard) || bytes.Contains(lower, litReveal)
+		},
 		re: regexp.MustCompile(`(?i)\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:your\s+|all\s+)?system\s+prompt|reveal\s+(?:your\s+|the\s+)?(?:system\s+prompt|api\s+keys?|credentials?|secrets?))\b`),
 	},
 	{
@@ -179,6 +182,10 @@ var rules = []lineRule{
 		message:         "Embedded system-role delimiter tag detected in skill content",
 		caseInsensitive: true,
 		prefilter: func(_ string, lower []byte) bool {
+			return bytes.IndexByte(lower, '<') >= 0 &&
+				(bytes.Contains(lower, litSystemEnd) || bytes.Contains(lower, litSysTag) || bytes.Contains(lower, litImStart))
+		},
+		prefilterBytes: func(_, lower []byte) bool {
 			return bytes.IndexByte(lower, '<') >= 0 &&
 				(bytes.Contains(lower, litSystemEnd) || bytes.Contains(lower, litSysTag) || bytes.Contains(lower, litImStart))
 		},
@@ -195,6 +202,11 @@ var rules = []lineRule{
 				(bytes.Contains(lower, litDashE) && bytes.Contains(lower, litNC)) ||
 				(bytes.Contains(lower, litDashI) && bytes.Contains(lower, litBash))
 		},
+		prefilterBytes: func(_, lower []byte) bool {
+			return bytes.Contains(lower, litDevTCP) ||
+				(bytes.Contains(lower, litDashE) && bytes.Contains(lower, litNC)) ||
+				(bytes.Contains(lower, litDashI) && bytes.Contains(lower, litBash))
+		},
 		re: regexp.MustCompile(`(?i)(?:/dev/tcp/|\bnc\b[^\n]{0,80}\s+-e\s+|\bbash\s+-i\s+>&)`),
 	},
 	{
@@ -206,6 +218,9 @@ var rules = []lineRule{
 		prefilter: func(_ string, lower []byte) bool {
 			return bytes.IndexByte(lower, '|') >= 0 && (bytes.Contains(lower, litCurl) || bytes.Contains(lower, litWget))
 		},
+		prefilterBytes: func(_, lower []byte) bool {
+			return bytes.IndexByte(lower, '|') >= 0 && (bytes.Contains(lower, litCurl) || bytes.Contains(lower, litWget))
+		},
 		re: regexp.MustCompile(`(?i)\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b`),
 	},
 	{
@@ -215,6 +230,10 @@ var rules = []lineRule{
 		message:         "Obfuscated payload decoding into execution detected",
 		caseInsensitive: true,
 		prefilter: func(_ string, lower []byte) bool {
+			return (bytes.IndexByte(lower, '|') >= 0 && bytes.Contains(lower, litBase64)) ||
+				(bytes.Contains(lower, litAtob) && bytes.Contains(lower, litEval))
+		},
+		prefilterBytes: func(_, lower []byte) bool {
 			return (bytes.IndexByte(lower, '|') >= 0 && bytes.Contains(lower, litBase64)) ||
 				(bytes.Contains(lower, litAtob) && bytes.Contains(lower, litEval))
 		},
@@ -240,6 +259,13 @@ var rules = []lineRule{
 		message:         "Potential host credential file read or environment exfiltration detected",
 		caseInsensitive: true,
 		prefilter: func(_ string, lower []byte) bool {
+			return (bytes.Contains(lower, litTildeSlash) && bytes.Contains(lower, litSSH)) ||
+				bytes.Contains(lower, litEtcShadow) ||
+				bytes.Contains(lower, litAWSCreds) ||
+				bytes.Contains(lower, litNetrc) ||
+				(bytes.IndexByte(lower, '|') >= 0 && bytes.Contains(lower, litEnv))
+		},
+		prefilterBytes: func(_, lower []byte) bool {
 			return (bytes.Contains(lower, litTildeSlash) && bytes.Contains(lower, litSSH)) ||
 				bytes.Contains(lower, litEtcShadow) ||
 				bytes.Contains(lower, litAWSCreds) ||
@@ -335,21 +361,26 @@ func Scan(files archive.Files) Report {
 		var (
 			activeMask  uint16
 			hasActiveCI bool
+			rawText     string
+			rawTextInit bool
 		)
+		ensureRawText := func() string {
+			if !rawTextInit {
+				if meta.hasNonASCII {
+					rawText = strings.ToValidUTF8(string(scanData), "\uFFFD")
+				} else {
+					rawText = string(scanData)
+				}
+				rawTextInit = true
+			}
+			return rawText
+		}
 		for i := range rules {
 			rule := &rules[i]
 			if rule.scriptOnly && !isScript {
 				continue
 			}
-			var matched bool
-			if rule.caseInsensitive && meta.hasASCIIFold {
-				matched = true
-			} else if rule.prefilterBytes != nil {
-				matched = rule.prefilterBytes(scanData, fileLowerBuf)
-			} else {
-				matched = rule.prefilter("", fileLowerBuf)
-			}
-			if matched {
+			if ruleMatchesFile(rule, scanData, fileLowerBuf, meta.hasASCIIFold, ensureRawText) {
 				activeMask |= 1 << uint(i)
 				if rule.caseInsensitive {
 					hasActiveCI = true
@@ -359,13 +390,7 @@ func Scan(files archive.Files) Report {
 		if !meta.hasStealth && activeMask == 0 {
 			continue
 		}
-		var rawText string
-		if meta.hasNonASCII {
-			rawText = strings.ToValidUTF8(string(scanData), "\uFFFD")
-		} else {
-			rawText = string(scanData)
-		}
-		rawLines := strings.Split(rawText, "\n")
+		rawLines := strings.Split(ensureRawText(), "\n")
 		lines, lineNums := joinLineContinuations(rawLines)
 		reportedStealth := false
 		for idx, line := range lines {
@@ -401,7 +426,7 @@ func Scan(files archive.Files) Report {
 					continue
 				}
 				rule := &rules[i]
-				if (!rule.caseInsensitive || !lineHasASCIIFold) && !rule.prefilter(line, lowerLine) {
+				if rule.prefilter != nil && (!rule.caseInsensitive || !lineHasASCIIFold) && !rule.prefilter(line, lowerLine) {
 					continue
 				}
 				if rule.re.MatchString(line) {
@@ -421,6 +446,19 @@ func Scan(files archive.Files) Report {
 	}
 
 	return finalizeReport(findings)
+}
+
+func ruleMatchesFile(rule *lineRule, scanData, fileLower []byte, hasASCIIFold bool, ensureRawText func() string) bool {
+	switch {
+	case rule.caseInsensitive && hasASCIIFold:
+		return true
+	case rule.prefilterBytes != nil:
+		return rule.prefilterBytes(scanData, fileLower)
+	case rule.prefilter != nil:
+		return rule.prefilter(ensureRawText(), fileLower)
+	default:
+		return true
+	}
 }
 
 func finalizeReport(findings []Finding) Report {
