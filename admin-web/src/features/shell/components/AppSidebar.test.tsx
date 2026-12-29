@@ -109,12 +109,12 @@ describe("AppSidebar pending badges", () => {
     expect(await within(egressItem).findByText("3")).toBeVisible();
 
     const agentsItem = screen
-      .getByRole("link", { name: "智能体（2 项待处理）" })
+      .getByRole("link", { name: "Agent 与接入策略（2 项待处理）" })
       .closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(agentsItem).findByText("2")).toBeVisible();
 
     const imagesItem = screen
-      .getByRole("link", { name: "模板（2 项待处理）" })
+      .getByRole("link", { name: "镜像与模板（2 项待处理）" })
       .closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(imagesItem).findByText("2")).toBeVisible();
   });
@@ -137,7 +137,7 @@ describe("AppSidebar pending badges", () => {
       managedProjectIds: [],
     });
 
-    const imagesLink = await screen.findByRole("link", { name: "模板" });
+    const imagesLink = await screen.findByRole("link", { name: "镜像与模板" });
     expect(imagesLink).toBeVisible();
     const imagesItem = imagesLink.closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(within(imagesItem).queryByText("1")).toBeNull();

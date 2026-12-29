@@ -1,10 +1,10 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-12-29（对齐平台区精简导航标签与租户视图镜像只读权限 fail-closed 行为）
+> 最后核对：2026-12-29（基线提交 6687f3cf6；平台区导航恢复 Agent 目录、Runtime 版本标签，修正 Agent 与接入策略入口名）
 > 关联代码：admin-web/src/features/platform/、admin-web/src/features/agents/、admin-web/src/routes/_app/platform/、server/internal/service/platform_overview.go、server/internal/service/relay_policy.go、server/internal/service/catalog.go、server/internal/service/agent_version_sync.go、server/internal/service/agent_artifact.go、server/internal/service/runtime_verification.go、server/internal/domain/agent_version_resolve.go、server/internal/domain/model_gateway_switches.go、server/cmd/ogctl/
 
-平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏精简为「平台管理（概览）、租户与用户（租户：全部租户 / 注册审批，目录：项目 / 用户）、Agent 与运行时（套餐与资源池：套餐 / 资源池，智能体目录、运行时、镜像构建）、安全与系统（审计日志、设置）」，与租户区有明显区分（命令面板 `⌘K` 仍兼容历史全称检索）。平台日常自动化运维也可使用命令行工具 `ogctl platform`（需 `OPENGENT_PLATFORM_TOKEN`，与租户令牌严格隔离，完整操作见 [opengent-ops/SKILL.md](../../.agents/skills/opengent-ops/SKILL.md)）。部署与首次登录见 [ops-deploy-compose.md](ops-deploy-compose.md)；租户内的日常管理见 [guide-admin-tenant.md](guide-admin-tenant.md)。
+平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏精简为「平台管理（概览）、租户与用户（租户：全部租户 / 注册审批，目录：项目 / 用户）、Agent 与运行时（套餐与资源池：套餐 / 资源池，Agent 目录、Runtime 版本、镜像构建）、安全与系统（审计日志、设置）」，与租户区有明显区分（命令面板 `⌘K` 仍兼容历史全称检索）。平台日常自动化运维也可使用命令行工具 `ogctl platform`（需 `OPENGENT_PLATFORM_TOKEN`，与租户令牌严格隔离，完整操作见 [opengent-ops/SKILL.md](../../.agents/skills/opengent-ops/SKILL.md)）。部署与首次登录见 [ops-deploy-compose.md](ops-deploy-compose.md)；租户内的日常管理见 [guide-admin-tenant.md](guide-admin-tenant.md)。
 
 ## 平台概览
 
@@ -18,7 +18,7 @@
 
 新实例能创建的前提是：有一个**已发布并设为默认**的 Runtime 版本，以及至少一个租户。平台概览会在缺少默认 Runtime 时提示。
 
-1. **运行时 → 添加版本（或自动登记）**：填写版本号与镜像引用，或通过 `ogctl platform runtime register --from-image`（`POST /api/v1/runtimes:register-from-image`，D-131）从已推送镜像的 OCI 标签自动读取版本、能力与支持列表并幂等登记。镜像必须用摘要固定（`…@sha256:<64 位十六进制>`），版本创建后处于"测试中"；配合平台设置 `auto_verify_on_register` 与 `auto_promote`（`manual` / `on_verified`）可在登记后自动触发验证并在通过后晋升默认。手动流程为验证后**发布**，再**设为默认**。默认版本不能弃用或拉黑，需要先把其他版本设为默认。用包含受信签发方（R9）的 t3 制品构建的镜像，登记时打开"接受平台连接断言"（即 `features` 中的 `trusted_issuer`）：使用它的实例在连接时由控制面直接签发凭据，不再经实例内的 og-init。
+1. **Runtime 版本 → 添加版本（或自动登记）**：填写版本号与镜像引用，或通过 `ogctl platform runtime register --from-image`（`POST /api/v1/runtimes:register-from-image`，D-131）从已推送镜像的 OCI 标签自动读取版本、能力与支持列表并幂等登记。镜像必须用摘要固定（`…@sha256:<64 位十六进制>`），版本创建后处于"测试中"；配合平台设置 `auto_verify_on_register` 与 `auto_promote`（`manual` / `on_verified`）可在登记后自动触发验证并在通过后晋升默认。手动流程为验证后**发布**，再**设为默认**。默认版本不能弃用或拉黑，需要先把其他版本设为默认。用包含受信签发方（R9）的 t3 制品构建的镜像，登记时打开"接受平台连接断言"（即 `features` 中的 `trusted_issuer`）：使用它的实例在连接时由控制面直接签发凭据，不再经实例内的 og-init。
    列表的"兼容 Agent 范围"与"最低客户端版本"列显示登记时填写的兼容约束（`agent_constraints`、`min_client_version`），即兼容矩阵；Agent 版本的"兼容 Runtime"列是另一侧的约束。
 2. **设置**（`/admin/platform/settings`）：
    - **平台品牌与基础**：平台品牌（未设置品牌的租户使用这里的名称、Logo 与主色）、平台默认语言与时区。控制台地址与实例域名来自部署配置（只读）；二者相同或互为子域名时页面会提示风险——实例内的页面可以读写控制台的部分 Cookie，生产部署应为实例使用独立域名（PRD §7.7）。
@@ -64,8 +64,8 @@
   - **平台版本范围（`version_policy.range`）**：支持标准 SemVer 约束（如 `>=2.1.300 <3.0.0`），同时限定自动同步范围与全平台实例可解析的候选集合；Runtime 镜像预装 CLI 隐式参与候选集合。右侧「版本解析预览」卡片实时计算 `stable` / `beta` 默认值与各活跃租户解析结果（存在紧急 CLI 覆盖时顶部给出最高优先级提示）。
   - **上游自动发现与自动发布**：对具备上游来源（`npm_package` 或官方二进制发布清单，如 Antigravity CLI）的 Agent，可开启 `auto_discover`（每 6 小时由后台队列巡检 `agents.npm_registry` 或官方发布清单，也可点「立即同步上游」手动触发）与 `auto_publish`（`off` / `beta` / `stable`，默认 `off`，冷却期默认 `48` 小时、可配 `0..720` 小时）。新建与登记版本均强制合法 SemVer。
   - **状态流转与可逆下线**：**添加版本**（`discovered`）→ **标记为已验证**（`verified`）→ **发布到稳定 / Beta 通道**（`published`）；发现问题时执行**下线**（`deprecated`，立即退出候选集合，依赖该版本的租户与实例在下次启动时自动重新解析，后续可随时**重新发布**恢复）；确认安全漏洞时执行**拉黑**（`blocked`，不可恢复，原因对租户管理员可见）。已下线或已拉黑版本会被自动同步跳过，绝不重复发布。
-  - **老实例保留与升级**：默认租户 `upgrade_policy=keep`，老实例在首次启动后将解析版本写入 `resolved_agent_versions` 并在后续重启时保留（除非版本被下线/拉黑或被提高的下限排除）；租户管理员可在「智能体 → 版本」抽屉配置租户范围、切换 `keep` / `follow_latest` 或执行「批量升级老实例」，实例详情页也支持按单个或全部 Agent 一键升级（下次启动生效）。
-- **10 驱动智能体目录（D-131）**：平台内置目录涵盖 10 个智能体驱动（7 个在标准 Runtime 镜像默认预装，3 个按需安装；完整清单与默认启用状态见 [arch-capabilities.md](arch-capabilities.md)）。超级管理员可在平台层控制全局个人订阅登录开关（`allow_personal_provider_login`，默认关）与全局禁用列表；租户层默认启用集合由目录基线决定，并可由租户管理员在「智能体资源 → 智能体」中按租户覆盖或审批成员申请。
+  - **老实例保留与升级**：默认租户 `upgrade_policy=keep`，老实例在首次启动后将解析版本写入 `resolved_agent_versions` 并在后续重启时保留（除非版本被下线/拉黑或被提高的下限排除）；租户管理员可在「Agent 与接入策略 → 版本」抽屉配置租户范围、切换 `keep` / `follow_latest` 或执行「批量升级老实例」，实例详情页也支持按单个或全部 Agent 一键升级（下次启动生效）。
+- **10 驱动智能体目录（D-131）**：平台内置目录涵盖 10 个智能体驱动（7 个在标准 Runtime 镜像默认预装，3 个按需安装；完整清单与默认启用状态见 [arch-capabilities.md](arch-capabilities.md)）。超级管理员可在平台层控制全局个人订阅登录开关（`allow_personal_provider_login`，默认关）与全局禁用列表；租户层默认启用集合由目录基线决定，并可由租户管理员在「智能体资源 → Agent 与接入策略」中按租户覆盖或审批成员申请。
 - **经审核的 ACP Agent（M6 A1，D-074）：** 目录中标记为"ACP"的条目（如 Qwen Code、Gemini CLI）由平台预置，不能新建；标签页显示 ACP 注册表 id、所需的模型供应商类型与认证方式。ACP 条目默认不自动对新租户开启，由租户管理员按租户启用。
   - 添加 ACP 版本时必须固定制品：**npm 包**填写 `<包名>@<版本>`（默认取条目的包名加版本号，不接受范围或标签）与 npm registry 的 `dist.integrity`（`sha512-…`）；**二进制**按 `linux-x64` / `linux-arm64` 填写 https 下载地址、必填的校验摘要（`sha256` 或 `sha512`）与压缩包内的命令相对路径。内置 Agent 在 `managed` 模式下也支持附带通道 C 安装包（自动同步会自动填充 npm 主包/平台依赖摘要，或 Antigravity 双架构二进制地址与 `sha512` 摘要；纯二进制内置 Agent 仅允许登记二进制包）。
   - 实例启动时由 og-init 按固定的制品安装（npm 先校验主包与平台可选依赖 `dist.integrity` 再 `--ignore-scripts --omit=optional` 安装；binary 校验 sha256），不在镜像中预装。只有登记时 `features` 含对应能力的 Runtime 版本会下发该 Agent（镜像带有包装脚本与系统级设置）。

@@ -101,7 +101,7 @@
   },
   "security": {
     "title": "Security",
-    "description": "Configure sandbox isolation levels, member capability (Skill / MCP) boundaries, and break-glass access. Configure T3 Server runtime mode ceilings, allowed clients, and ServerSettings locks under Agents / T3 Policy.",
+    "description": "Configure sandbox isolation levels, member capability (Skill / MCP) boundaries, and break-glass access. Configure T3 Server runtime mode ceilings, allowed clients, and ServerSettings locks under Agents & access policy / T3 Policy.",
     "minSandbox": "Minimum sandbox level",
     "minSandboxHelp": "An instance runs at the stronger of its class level and the tenant minimum.",
     "memberCapabilities": "Members can add their own skills / MCP servers",

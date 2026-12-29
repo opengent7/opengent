@@ -98,7 +98,7 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
       project: "prj_1",
     });
 
-    const duplicate = screen.getByRole("link", { name: "复制为新模板" });
+    const duplicate = screen.getByRole("link", { name: "复制为新镜像" });
     expect(JSON.parse(duplicate.getAttribute("data-search") ?? "{}")).toEqual({
       from: "cim_1",
       project: "prj_1",
@@ -109,14 +109,14 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
     setup({ ...PUBLISHED_IMAGE, published_revision: undefined });
     await screen.findByRole("heading", { name: "Py Data" });
     expect(screen.queryByRole("link", { name: "创建实例" })).toBeNull();
-    expect(screen.getByRole("link", { name: "复制为新模板" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "复制为新镜像" })).toBeVisible();
   });
 
   it("hides Create instance for deprecated templates while keeping Duplicate", async () => {
     setup({ ...PUBLISHED_IMAGE, status: "deprecated", published_revision: 2 });
     await screen.findByRole("heading", { name: "Py Data" });
     expect(screen.queryByRole("link", { name: "创建实例" })).toBeNull();
-    expect(screen.getByRole("link", { name: "复制为新模板" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "复制为新镜像" })).toBeVisible();
   });
 
   it("gates Duplicate on source revision readability for cross-project admins", async () => {
@@ -127,7 +127,7 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
     });
     setup({ ...PUBLISHED_IMAGE, id: "cim_b", project_id: "prj_b" });
     await screen.findByRole("heading", { name: "Py Data" });
-    expect(screen.queryByRole("link", { name: "复制为新模板" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "复制为新镜像" })).toBeNull();
   });
 
   it("hides Duplicate for tenant images outside a project admin's allowed_project_ids and shows it when shared", async () => {
@@ -145,7 +145,7 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
     };
     setup(restricted);
     await screen.findByRole("heading", { name: "Py Data" });
-    expect(screen.queryByRole("link", { name: "复制为新模板" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "复制为新镜像" })).toBeNull();
 
     const shared: CustomImage = {
       ...restricted,
@@ -155,7 +155,7 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
     };
     setup(shared);
     await screen.findByRole("heading", { name: "Shared Tenant Base" });
-    const duplicate = screen.getByRole("link", { name: "复制为新模板" });
+    const duplicate = screen.getByRole("link", { name: "复制为新镜像" });
     expect(JSON.parse(duplicate.getAttribute("data-search") ?? "{}")).toEqual({
       from: "cim_t_shared",
     });
@@ -173,6 +173,6 @@ describe("CustomImageDetailPage launch and duplicate actions", () => {
     } as never);
     setup();
     expect(await screen.findByRole("link", { name: "创建实例" })).toBeVisible();
-    expect(screen.queryByRole("link", { name: "复制为新模板" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "复制为新镜像" })).toBeNull();
   });
 });

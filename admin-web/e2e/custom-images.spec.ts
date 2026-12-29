@@ -10,12 +10,12 @@ test.describe("custom images", () => {
     await mockApi(page, { persona: "tenantAdmin" });
     const images = await mockCustomImages(page);
     await page.goto("./t/acme");
-    await page.getByRole("link", { name: "模板" }).click();
+    await page.getByRole("link", { name: "镜像与模板" }).click();
     await expect(page).toHaveURL(/\/t\/acme\/config\/custom-images$/);
     await expect(page.getByText("还没有自定义镜像", { exact: true })).toBeVisible();
-    await expect(page.getByText("官方预设模板", { exact: true })).toBeVisible();
+    await expect(page.getByRole("region", { name: "官方预设" })).toBeVisible();
 
-    await page.getByRole("link", { name: "新建模板" }).click();
+    await page.getByRole("link", { name: "新建镜像" }).click();
     await expect(page).toHaveURL(/\/config\/custom-images\/new$/);
     await page.getByLabel("名称", { exact: true }).fill("Java 21");
     await page.getByLabel("Key", { exact: true }).fill("java-21");
@@ -403,7 +403,7 @@ test.describe("custom images", () => {
     const { image } = seedBlockedImage(images);
     await page.goto("./t/acme/config/custom-images");
     await expect(page.getByText("只读", { exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "新建模板" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "新建镜像" })).toHaveCount(0);
 
     await page.goto(`./t/acme/config/custom-images/${image.id}?tab=builds`);
     await expect(page.getByRole("row", { name: /cib_seed/ })).toBeVisible();
@@ -424,8 +424,8 @@ test.describe("custom images", () => {
     await mockApi(page, { persona: "projectAdmin" });
     await mockCustomImages(page);
     await page.goto("./t/acme/config/custom-images");
-    await expect(page.getByRole("link", { name: "模板", exact: true }).first()).toBeVisible();
-    await page.getByRole("link", { name: "新建模板" }).click();
+    await expect(page.getByRole("link", { name: "自定义镜像", exact: true }).first()).toBeVisible();
+    await page.getByRole("link", { name: "新建镜像" }).click();
     await expect(page).toHaveURL(/\/config\/custom-images\/new$/);
     await expect(page.getByRole("button", { name: "租户公用" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "项目自用" })).toHaveAttribute(
@@ -441,7 +441,7 @@ test.describe("custom images", () => {
     await mockCustomImages(page);
     await page.goto("./t/acme/config/custom-images");
 
-    const presetsSection = page.getByRole("region", { name: "官方预设模板" });
+    const presetsSection = page.getByRole("region", { name: "官方预设" });
     await expect(presetsSection).toBeVisible();
     await presetsSection.getByRole("button", { name: "查看 Python 与 uv 详情" }).click();
     const sheet = page.getByRole("dialog");
@@ -455,7 +455,7 @@ test.describe("custom images", () => {
 
     await page.goto("./t/acme/config/custom-images?catalog=presets");
     await page
-      .getByRole("region", { name: "官方预设模板" })
+      .getByRole("region", { name: "官方预设" })
       .getByRole("link", { name: "创建实例" })
       .first()
       .click();
