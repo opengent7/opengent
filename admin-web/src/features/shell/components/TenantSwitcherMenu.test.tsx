@@ -177,6 +177,82 @@ describe("selectVisibleTenants boundary matrix", () => {
     expect(allExact.visible.some((m) => m.id === "tnt_4")).toBe(true);
     expect(allExact.total).toBe(5);
   });
+
+  it("ranks exact slug match ahead of >60 exact-name matches and retains matching active tenant", () => {
+    const sameNameTenants: TenantMembership[] = Array.from({ length: 61 }, (_, i) => ({
+      id: `tnt_${i}`,
+      slug: i === 60 ? "team" : `team-org-${i}`,
+      name: "Team",
+      status: "active",
+      role: "tenant_admin",
+    }));
+    const indexed = indexSearchableTenants(sameNameTenants);
+
+    const noActive = selectVisibleTenants(indexed, "team", undefined);
+    expect(noActive.total).toBe(61);
+    expect(noActive.visible).toHaveLength(MAX_VISIBLE_TENANTS);
+    expect(noActive.visible[0]!.id).toBe("tnt_60");
+    expect(noActive.visible[0]!.slug).toBe("team");
+    expect(new Set(noActive.visible.map((m) => m.id)).size).toBe(MAX_VISIBLE_TENANTS);
+
+    const withActiveSlug = selectVisibleTenants(indexed, "team", "tnt_60");
+    expect(withActiveSlug.visible).toHaveLength(MAX_VISIBLE_TENANTS);
+    expect(withActiveSlug.visible[0]!.id).toBe("tnt_60");
+    expect(new Set(withActiveSlug.visible.map((m) => m.id)).size).toBe(MAX_VISIBLE_TENANTS);
+
+    const withOverflowActive = selectVisibleTenants(
+      indexSearchableTenants([
+        ...sameNameTenants,
+        {
+          id: "tnt_active_partial",
+          slug: "team-extra",
+          name: "Team Extra",
+          status: "active",
+          role: "tenant_admin",
+        },
+      ]),
+      "team",
+      "tnt_active_partial",
+    );
+    expect(withOverflowActive.total).toBe(62);
+    expect(withOverflowActive.visible).toHaveLength(MAX_VISIBLE_TENANTS);
+    expect(withOverflowActive.visible[0]!.id).toBe("tnt_60");
+    expect(withOverflowActive.visible.some((m) => m.id === "tnt_active_partial")).toBe(true);
+    expect(new Set(withOverflowActive.visible.map((m) => m.id)).size).toBe(MAX_VISIBLE_TENANTS);
+  });
+
+  it("orders exactSlug before exactName before partial regardless of input order", () => {
+    const mixed: TenantMembership[] = [
+      ...Array.from({ length: 65 }, (_, i) => ({
+        id: `partial_${i}`,
+        slug: `alpha-sub-${i}`,
+        name: `Alpha Sub ${i}`,
+        status: "active" as const,
+        role: "tenant_admin" as const,
+      })),
+      {
+        id: "exact_name_1",
+        slug: "alpha-display-1",
+        name: "Alpha",
+        status: "active",
+        role: "tenant_admin",
+      },
+      {
+        id: "exact_slug_1",
+        slug: "alpha",
+        name: "Different Display Name",
+        status: "active",
+        role: "tenant_admin",
+      },
+    ];
+    const res = selectVisibleTenants(indexSearchableTenants(mixed), "alpha", "partial_64");
+    expect(res.total).toBe(67);
+    expect(res.visible).toHaveLength(MAX_VISIBLE_TENANTS);
+    expect(res.visible[0]!.id).toBe("exact_slug_1");
+    expect(res.visible[1]!.id).toBe("exact_name_1");
+    expect(res.visible[2]!.id).toBe("partial_64");
+    expect(new Set(res.visible.map((m) => m.id)).size).toBe(MAX_VISIBLE_TENANTS);
+  });
 });
 
 describe("TenantSwitcherMenu component", () => {

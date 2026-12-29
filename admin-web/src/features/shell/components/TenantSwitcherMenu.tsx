@@ -105,40 +105,66 @@ export function selectVisibleTenants<T extends SearchableTenant>(
     return { visible, total };
   }
 
-  const exact: T[] = [];
+  const exactSlug: T[] = [];
+  const exactName: T[] = [];
   const partial: T[] = [];
   let activeItem: T | undefined;
   let total = 0;
   for (let i = 0; i < indexed.length; i++) {
     const { item, nameLower, slugLower } = indexed[i]!;
-    const exactMatch = nameLower === needle || slugLower === needle;
-    if (!exactMatch && !nameLower.includes(needle) && !slugLower.includes(needle)) {
+    const isExactSlug = slugLower === needle;
+    const isExactName = !isExactSlug && nameLower === needle;
+    if (
+      !isExactSlug &&
+      !isExactName &&
+      !nameLower.includes(needle) &&
+      !slugLower.includes(needle)
+    ) {
       continue;
     }
     total++;
     if (activeTenantId && item.id === activeTenantId) {
       activeItem = item;
     }
-    if (exactMatch) {
-      if (exact.length < cap) {
-        exact.push(item);
-        if (exact.length + partial.length > cap) partial.pop();
+    if (isExactSlug) {
+      if (exactSlug.length < cap) {
+        exactSlug.push(item);
       }
-    } else if (exact.length + partial.length < cap) {
+    } else if (isExactName) {
+      if (exactName.length < cap) {
+        exactName.push(item);
+      }
+    } else if (exactSlug.length + exactName.length + partial.length < cap) {
       partial.push(item);
     }
   }
-  if (activeItem && !exact.includes(activeItem) && !partial.includes(activeItem)) {
-    if (partial.length > 0) {
-      partial.pop();
-      partial.unshift(activeItem);
-    } else if (exact.length > 0) {
-      exact.pop();
-      exact.push(activeItem);
+  const visibleSlug = exactSlug;
+  const remainingAfterSlug = cap - visibleSlug.length;
+  const visibleName = exactName.slice(0, remainingAfterSlug);
+  const remainingAfterName = remainingAfterSlug - visibleName.length;
+  const visiblePartial = partial.slice(0, remainingAfterName);
+  if (
+    activeItem &&
+    !visibleSlug.includes(activeItem) &&
+    !visibleName.includes(activeItem) &&
+    !visiblePartial.includes(activeItem)
+  ) {
+    if (visiblePartial.length > 0) {
+      visiblePartial.pop();
+      visiblePartial.unshift(activeItem);
+    } else if (visibleName.length > 0) {
+      visibleName.pop();
+      visibleName.push(activeItem);
+    } else if (visibleSlug.length > 0) {
+      visibleSlug.pop();
+      visibleSlug.push(activeItem);
     }
   }
   return {
-    visible: exact.length > 0 ? exact.concat(partial) : partial,
+    visible:
+      visibleSlug.length === 0 && visibleName.length === 0
+        ? visiblePartial
+        : [...visibleSlug, ...visibleName, ...visiblePartial],
     total,
   };
 }
