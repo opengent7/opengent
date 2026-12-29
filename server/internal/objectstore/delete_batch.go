@@ -321,11 +321,7 @@ func isNoSuchKeyErr(err error) bool {
 	if !errors.As(err, &resp) || resp.Code != minio.NoSuchKey {
 		return false
 	}
-	// Multi-object <DeleteResult> per-key errors have StatusCode == 0.
-	// Single-object HTTP 404 responses must carry an explicit parsed S3 <Error> XML body
-	// (XMLName.Local == "Error"); reject minio-go's synthetic 404 NoSuchKey fallback
-	// produced when a reverse proxy or broken S3 endpoint returns an empty, HTML, or
-	// malformed-XML 404 response.
+	// external: minio-go synthesizes NoSuchKey with empty XMLName on non-XML HTTP 404s; require StatusCode==0 (<DeleteResult>) or parsed <Error> XML.
 	return resp.StatusCode == 0 || resp.XMLName.Local == "Error"
 }
 
