@@ -412,7 +412,7 @@ func TestEgressServiceSyncReadBatchWireRTTCapAndParity(t *testing.T) {
 		afterCache = c
 	}
 	afterPlatRTT := float64(proxy.turns.Load()) / float64(iters)
-	t.Logf("PG18 wire RTT preloadPlatform: before=%.2f RTTs -> after=%.2f RTTs", beforePlatRTT, afterPlatRTT)
+	t.Logf("PostgreSQL wire RTT preloadPlatform: before=%.2f RTTs -> after=%.2f RTTs", beforePlatRTT, afterPlatRTT)
 	if afterPlatRTT <= 0 || afterPlatRTT > 1.1 {
 		t.Fatalf("expected preloadPlatform 0 < avgRTT <= 1.1, got %.2f (before=%.2f)", afterPlatRTT, beforePlatRTT)
 	}
@@ -453,7 +453,7 @@ func TestEgressServiceSyncReadBatchWireRTTCapAndParity(t *testing.T) {
 				}
 			}
 			afterRTT := float64(proxy.turns.Load()) / float64(iters)
-			t.Logf("PG18 wire RTT loadTenant(%s): before=%.2f RTTs -> after=%.2f RTTs", tc.name, beforeRTT, afterRTT)
+			t.Logf("PostgreSQL wire RTT loadTenant(%s): before=%.2f RTTs -> after=%.2f RTTs", tc.name, beforeRTT, afterRTT)
 			if afterRTT < tc.minRTT || afterRTT > tc.maxRTT {
 				t.Fatalf("loadTenant(%s) avgRTT = %.2f, want [%.1f, %.1f] (before=%.2f)", tc.name, afterRTT, tc.minRTT, tc.maxRTT, beforeRTT)
 			}
@@ -473,10 +473,10 @@ func TestEgressServiceSyncReadBatchWireRTTCapAndParity(t *testing.T) {
 			}
 			want := wantByTenant[tc.tn.id]
 			if !egressPolicyEqual(gotStripped, want.stripped) {
-				t.Fatalf("PG18 ACL parity mismatch (%s, stripped):\ngot:  %s\nwant: %s", tc.name, mustEgressSyncJSON(t, gotStripped), mustEgressSyncJSON(t, want.stripped))
+				t.Fatalf("PostgreSQL ACL parity mismatch (%s, stripped):\ngot:  %s\nwant: %s", tc.name, mustEgressSyncJSON(t, gotStripped), mustEgressSyncJSON(t, want.stripped))
 			}
 			if !egressPolicyEqual(gotFull, want.full) {
-				t.Fatalf("PG18 ACL parity mismatch (%s, full):\ngot:  %s\nwant: %s", tc.name, mustEgressSyncJSON(t, gotFull), mustEgressSyncJSON(t, want.full))
+				t.Fatalf("PostgreSQL ACL parity mismatch (%s, full):\ngot:  %s\nwant: %s", tc.name, mustEgressSyncJSON(t, gotFull), mustEgressSyncJSON(t, want.full))
 			}
 
 			modelHost := "llm-" + tc.tn.slug + ".example.test"
@@ -520,7 +520,7 @@ func TestEgressServiceSyncReadBatchWireRTTCapAndParity(t *testing.T) {
 		t.Fatalf("legacy buildNodePolicy(all tunnel): %v", err)
 	}
 	if err := svc.SyncEgress(ctx, now); err != nil {
-		t.Fatalf("SyncEgress end-to-end on PG18: %v", err)
+		t.Fatalf("SyncEgress end-to-end on PostgreSQL: %v", err)
 	}
 	for _, tn := range allTenants {
 		want := wantByTenant[tn.id]
