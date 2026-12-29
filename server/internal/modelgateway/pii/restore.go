@@ -176,6 +176,7 @@ func RestoreText(s string, sess *Session) string {
 }
 
 func restoreTextOnce(s string, sess *Session) (string, bool) {
+	const prefixStep = len(placeholderPrefix) - 1
 	var out strings.Builder
 	out.Grow(len(s))
 	replaced := false
@@ -191,8 +192,8 @@ func restoreTextOnce(s string, sess *Session) (string, bool) {
 		rest := s[start+len(placeholderPrefix):]
 		endRel := strings.Index(rest, placeholderSuffix)
 		if endRel < 0 || len(placeholderPrefix)+endRel+len(placeholderSuffix) > maxPlaceholderLen {
-			out.WriteString(placeholderPrefix)
-			i = start + len(placeholderPrefix)
+			out.WriteString(placeholderPrefix[:prefixStep])
+			i = start + prefixStep
 			continue
 		}
 		end := start + len(placeholderPrefix) + endRel + len(placeholderSuffix)
@@ -205,8 +206,8 @@ func restoreTextOnce(s string, sess *Session) (string, bool) {
 			i = end
 			continue
 		}
-		out.WriteString(placeholderPrefix)
-		i = start + len(placeholderPrefix)
+		out.WriteString(placeholderPrefix[:prefixStep])
+		i = start + prefixStep
 	}
 	return out.String(), replaced
 }
@@ -230,6 +231,7 @@ func (r *streamReplacer) push(delta string) string {
 		}
 		return buf
 	}
+	const prefixStep = len(placeholderPrefix) - 1
 	var out strings.Builder
 	i := 0
 	for i < len(buf) {
@@ -254,14 +256,14 @@ func (r *streamReplacer) push(delta string) string {
 				r.hold = buf[start:]
 				return out.String()
 			}
-			out.WriteString(placeholderPrefix)
-			i = start + len(placeholderPrefix)
+			out.WriteString(placeholderPrefix[:prefixStep])
+			i = start + prefixStep
 			continue
 		}
 		tokLen := len(placeholderPrefix) + endRel + len(placeholderSuffix)
 		if tokLen > maxPlaceholderLen {
-			out.WriteString(placeholderPrefix)
-			i = start + len(placeholderPrefix)
+			out.WriteString(placeholderPrefix[:prefixStep])
+			i = start + prefixStep
 			continue
 		}
 		tok := buf[start : start+tokLen]
@@ -273,8 +275,8 @@ func (r *streamReplacer) push(delta string) string {
 			i = start + tokLen
 			continue
 		}
-		out.WriteString(placeholderPrefix)
-		i = start + len(placeholderPrefix)
+		out.WriteString(placeholderPrefix[:prefixStep])
+		i = start + prefixStep
 	}
 	return out.String()
 }
@@ -1516,7 +1518,7 @@ func collectJSONStringRestoreEdits(
 				return true
 			}
 			sawUnmatchedPrefix = true
-			i = restStart
+			i = restStart - 1
 			continue
 		}
 		end := restStart + endRel + len(placeholderSuffix)
@@ -1526,7 +1528,7 @@ func collectJSONStringRestoreEdits(
 		orig, ok := sess.lookupBytes(body[start:end])
 		if !ok {
 			sawUnmatchedPrefix = true
-			i = restStart
+			i = restStart - 1
 			continue
 		}
 		if orig == string(body[start:end]) {

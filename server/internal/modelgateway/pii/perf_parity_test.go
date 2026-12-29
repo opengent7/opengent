@@ -174,6 +174,38 @@ func TestCodingSSESplitAndEscapedPlaceholderZeroFalseNegatives(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("unclosed_8byte_prefix_adjacent_to_real_placeholder", func(t *testing.T) {
+		in := "trailing __OG_PII" + tok + " end"
+		want := "trailing __OG_PIIalice@corp.example end"
+		if got := RestoreText(in, sess); got != want {
+			t.Fatalf("RestoreText(%q) = %q, want %q", in, got, want)
+		}
+		for cs := 1; cs <= len(in); cs++ {
+			rep := streamReplacer{sess: sess}
+			var sb strings.Builder
+			for off := 0; off < len(in); off += cs {
+				sb.WriteString(rep.push(in[off:min(off+cs, len(in))]))
+			}
+			sb.WriteString(rep.flush())
+			if sb.String() != want {
+				t.Fatalf("streamReplacer chunk=%d got %q, want %q", cs, sb.String(), want)
+			}
+		}
+		rec := httptest.NewRecorder()
+		rw := NewResponseWriter(rec, wire.Anthropic, sess)
+		rw.Header().Set("Content-Type", "text/event-stream")
+		rw.WriteHeader(http.StatusOK)
+		_, _ = rw.Write([]byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"trailing __OG_PII\"}}\n\n"))
+		_, _ = rw.Write([]byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"" + tok + " end\"}}\n\n"))
+		_, _ = rw.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+		if err := rw.Finish(); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(rec.Body.String(), tok) || !strings.Contains(rec.Body.String(), "alice@corp.example") {
+			t.Fatalf("SSE failed to restore placeholder adjacent to __OG_PII: %s", rec.Body.String())
+		}
+	})
 }
 
 func assertJSONSemanticEqual(t *testing.T, label string, got, want []byte) {
@@ -236,6 +268,7 @@ func TestRestoreJSONBodyFastSlowDifferentialParity(t *testing.T) {
 		{"unicode_escaped_only_u005F", `{"a":"\u005F` + tokEmail[1:] + `"}`, sess},
 		{"unissued_placeholder_only", `{"a":"__OG_PII_FAKE_000000000000__"}`, sess},
 		{"fake_prefix_before_real_placeholder", `{"a":"__OG_PII___OG_PII_` + tokEmail + `"}`, sess},
+		{"unclosed_8byte_prefix_before_real_placeholder", `{"a":"__OG_PII` + tokEmail + `"}`, sess},
 		{"more_than_8_edits_extra_spill", `{"arr":["` + strings.Repeat(tokEmail+`","`, 12) + `end"]}`, sess},
 		{"trailing_whitespace_allowed", "  {\"a\":\"" + tokEmail + "\"} \r\n\t ", sess},
 		{"nested_512_levels", nestJSON(512, `"`+tokEmail+`"`), sess},
