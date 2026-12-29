@@ -2,6 +2,7 @@ package contentroute
 
 import (
 	"encoding/json"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -711,4 +712,165 @@ func TestExtractFeaturesResponsesFieldOrderInvariance(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestApplyReasoningEffortGeminiBoundaryMatrixAndParity(t *testing.T) {
+	decodeJSON := func(t *testing.T, raw []byte) any {
+		t.Helper()
+		var v any
+		dec := json.NewDecoder(strings.NewReader(string(raw)))
+		dec.UseNumber()
+		if err := dec.Decode(&v); err != nil {
+			t.Fatalf("invalid JSON %q: %v", string(raw), err)
+		}
+		return v
+	}
+
+	var wideGC strings.Builder
+	wideGC.WriteString(`{"generationConfig":{`)
+	for i := range 20 {
+		if i > 0 {
+			wideGC.WriteByte(',')
+		}
+		wideGC.WriteString(`"f`)
+		wideGC.WriteByte(byte('a' + i))
+		wideGC.WriteString(`":`)
+		wideGC.WriteByte(byte('0' + (i % 10)))
+	}
+	wideGC.WriteString(`,"thinkingConfig":{"thinkingBudget":2048}},"contents":[]}`)
+
+	parityCases := []struct {
+		name   string
+		body   string
+		effort string
+	}{
+		{"missing_gc_high", `{"contents":[{"role":"user","parts":[{"text":"a < b && c > d"}]}]}`, "high"},
+		{"missing_gc_none", `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`, "none"},
+		{"missing_gc_max_maps_xhigh", `{"contents":[]}`, "max"},
+		{"missing_gc_low", `{"contents":[]}`, "low"},
+		{"missing_gc_medium", `{"contents":[]}`, "medium"},
+		{"missing_gc_xhigh", `{"contents":[]}`, "xhigh"},
+		{"missing_gc_trimmed_upper", `{"contents":[]}`, "  MaX  "},
+		{"missing_gc_custom_html_quote", `{"contents":[]}`, `custom<1>&"x"`},
+		{"empty_object_body", `{}`, "high"},
+		{"empty_gc_object", `{"generationConfig":{},"contents":[]}`, "high"},
+		{"gc_preserves_siblings_and_adds_tc", `{"generationConfig":{"temperature":0.7,"maxOutputTokens":4096,"stopSequences":["END"]},"contents":[]}`, "medium"},
+		{"gc_replaces_existing_tc_budget_with_level", `{"generationConfig":{"temperature":0.5,"thinkingConfig":{"thinkingBudget":1024}},"contents":[]}`, "high"},
+		{"gc_replaces_existing_tc_level_with_none_budget0", `{"generationConfig":{"temperature":0.5,"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"high"}},"contents":[]}`, "none"},
+		{"gc_snake_case_and_tc_snake_case", `{"generation_config":{"max_output_tokens":2048,"thinking_config":{"thinking_budget":512}},"contents":[]}`, "low"},
+		{"gc_uppercase_and_tc_uppercase", `{"GENERATIONCONFIG":{"temperature":0.2,"THINKINGCONFIG":{"thinkingLevel":"low"}},"contents":[]}`, "high"},
+		{"gc_escaped_key_and_tc_escaped_key", `{"generation\u0043onfig":{"topP":0.9,"thinking\u0043onfig":{"thinkingBudget":100}},"contents":[]}`, "high"},
+		{"gc_tc_unicode_kelvin_fold", `{"generationConfig":{"topP":0.9,"thin\u212aingConfig":{"thinkingBudget":100}},"contents":[]}`, "none"},
+		{"gc_duplicate_tc_and_snake_tc_collapsed", `{"generationConfig":{"temperature":0.3,"thinkingConfig":{"thinkingBudget":100},"thinking_config":{"thinkingLevel":"low"},"THINKINGCONFIG":null},"contents":[]}`, "high"},
+		{"gc_tc_non_object_values", `{"generationConfig":{"temperature":0.3,"thinkingConfig":null},"contents":[]}`, "high"},
+		{"gc_nested_thinkingConfig_inside_responseSchema_untouched", `{"generationConfig":{"responseSchema":{"type":"object","properties":{"thinkingConfig":{"type":"string"}}},"thinkingConfig":{"thinkingBudget":0}},"contents":[]}`, "high"},
+		{"gc_null_replaced", `{"generationConfig":null,"contents":[]}`, "high"},
+		{"gc_number_replaced", `{"generationConfig":123,"contents":[]}`, "none"},
+		{"gc_string_replaced", `{"generationConfig":"bad","contents":[]}`, "low"},
+		{"gc_bool_replaced", `{"generationConfig":true,"contents":[]}`, "medium"},
+		{"gc_array_replaced", `{"generationConfig":[1,2,3],"contents":[]}`, "high"},
+		{"dup_exact_gc_object_then_null_last_wins", `{"generationConfig":{"a":1},"generationConfig":null,"contents":[]}`, "high"},
+		{"dup_exact_gc_escaped_then_null_last_wins", `{"generation\u0043onfig":{"a":1},"generationConfig":null,"contents":[]}`, "high"},
+		{"dup_exact_gc_object_then_object_last_wins", `{"generationConfig":{"a":1},"generationConfig":{"b":2},"contents":[]}`, "high"},
+		{"dup_gc_null_and_snake_object_keeps_snake", `{"generationConfig":null,"generation_config":{"b":2},"contents":[]}`, "high"},
+		{"dup_snake_object_and_gc_null_keeps_snake", `{"generation_config":{"b":2},"generationConfig":null,"contents":[]}`, "none"},
+		{"wide_gc_over_16_fields", wideGC.String(), "high"},
+		{"pretty_printed_json_and_large_int", "{\n  \"generationConfig\" : {\n    \"seed\" : 9007199254740993,\n    \"thinkingConfig\" : { \"thinkingBudget\" : 1 }\n  },\n  \"contents\" : [ { \"parts\" : [ { \"text\" : \"a < b & c > d\" } ] } ]\n}", "high"},
+	}
+
+	for _, tc := range parityCases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ApplyReasoningEffort(wire.Gemini, []byte(tc.body), tc.effort)
+			normEffort := strings.ToLower(strings.TrimSpace(tc.effort))
+			want := applyGeminiReasoningEffortFallback([]byte(tc.body), normEffort)
+
+			gotVal := decodeJSON(t, got)
+			wantVal := decodeJSON(t, want)
+			if !reflect.DeepEqual(gotVal, wantVal) {
+				t.Fatalf("semantic mismatch:\n got=%s\nwant=%s", string(got), string(want))
+			}
+			if strings.Contains(tc.body, "<") && strings.Contains(string(got), `\u003c`) {
+				t.Fatalf("HTML-escaped '<' in output: %s", got)
+			}
+			obj, ok := wire.ParseTopLevelObject(got)
+			if !ok {
+				t.Fatalf("output failed ParseTopLevelObject: %s", got)
+			}
+			gcCount := 0
+			var gcRaw []byte
+			for i := range obj.Fields {
+				if isGeminiGenerationConfigKey(&obj.Fields[i], got) {
+					gcCount++
+					if !obj.Fields[i].KeyEquals(got, "generationConfig") {
+						t.Fatalf("non-canonical generationConfig key in output: %s", got)
+					}
+					gcRaw = obj.Fields[i].ValRaw(got)
+				}
+			}
+			if gcCount != 1 {
+				t.Fatalf("expected exactly 1 generationConfig, got %d: %s", gcCount, got)
+			}
+			gcObj, ok := wire.ParseTopLevelObject(gcRaw)
+			if !ok {
+				t.Fatalf("generationConfig is not a valid object: %s", gcRaw)
+			}
+			tcCount := 0
+			for i := range gcObj.Fields {
+				if isGeminiThinkingConfigKey(&gcObj.Fields[i], gcRaw) {
+					tcCount++
+					if !gcObj.Fields[i].KeyEquals(gcRaw, "thinkingConfig") {
+						t.Fatalf("non-canonical thinkingConfig key in output: %s", gcRaw)
+					}
+				}
+			}
+			if tcCount != 1 {
+				t.Fatalf("expected exactly 1 thinkingConfig, got %d: %s", tcCount, gcRaw)
+			}
+			got2 := ApplyReasoningEffort(wire.Gemini, got, tc.effort)
+			if !reflect.DeepEqual(decodeJSON(t, got2), gotVal) {
+				t.Fatalf("not idempotent:\nfirst=%s\nsecond=%s", got, got2)
+			}
+		})
+	}
+
+	t.Run("dup_both_camel_and_snake_objects_deterministic_canonical_wins", func(t *testing.T) {
+		in := []byte(`{"generation_config":{"from":"snake"},"generationConfig":{"from":"camel","thinking_config":{"thinkingBudget":10}},"contents":[]}`)
+		for range 20 {
+			out := ApplyReasoningEffort(wire.Gemini, in, "high")
+			if strings.Contains(string(out), "generation_config") || strings.Contains(string(out), "thinking_config") {
+				t.Fatalf("alias key remained: %s", out)
+			}
+			m := decodeJSON(t, out).(map[string]any)
+			gc := m["generationConfig"].(map[string]any)
+			if gc["from"] != "camel" {
+				t.Fatalf("expected canonical generationConfig to win, got %+v", gc)
+			}
+			tc := gc["thinkingConfig"].(map[string]any)
+			if tc["includeThoughts"] != true || tc["thinkingLevel"] != "high" {
+				t.Fatalf("unexpected thinkingConfig: %+v", tc)
+			}
+		}
+	})
+
+	t.Run("noop_and_malformed_inputs_unchanged", func(t *testing.T) {
+		for _, tc := range []struct {
+			body   string
+			effort string
+		}{
+			{`{"contents":[]}`, ""},
+			{`{"contents":[]}`, "   "},
+			{``, "high"},
+			{`{`, "high"},
+			{`[]`, "high"},
+			{`null`, "high"},
+			{`123`, "high"},
+			{`"hello"`, "high"},
+			{`{"contents":[]} trailing`, "high"},
+		} {
+			got := ApplyReasoningEffort(wire.Gemini, []byte(tc.body), tc.effort)
+			if string(got) != tc.body {
+				t.Fatalf("body=%q effort=%q: got %q, want unchanged", tc.body, tc.effort, string(got))
+			}
+		}
+	})
 }

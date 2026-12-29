@@ -29,13 +29,6 @@ type CandidateHealthSpec struct {
 
 func (c CandidateHealthSpec) Who() string { return c.ProviderID + "/" + c.AccountID }
 
-func (c CandidateHealthSpec) drainCandidateKey() string {
-	if !c.Usable || c.SnapshotIndex < 0 {
-		return ""
-	}
-	return strconv.Itoa(c.SnapshotIndex) + "|" + c.Who()
-}
-
 type CooldownSnapshot struct {
 	Scope            string
 	Reason           modelgateway.ErrorClass
@@ -110,22 +103,34 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 
 	now := s.now()
+	var whoStack [32]string
+	var whos []string
+	if len(specs) <= len(whoStack) {
+		whos = whoStack[:len(specs)]
+	} else {
+		whos = make([]string, len(specs))
+	}
+	for i := range specs {
+		whos[i] = specs[i].Who()
+	}
 
-	s.rests.mu.Lock()
-	if s.rests.m != nil {
-		for i, sp := range specs {
-			if cd, partial := activeCooldownLocked(s.rests.m, sp, now); cd != nil {
+	var keyBuf [192]byte
+
+	s.rests.mu.RLock()
+	if len(s.rests.m) > 0 {
+		for i := range specs {
+			if cd, partial := activeCooldownLocked(s.rests.m, specs[i], whos[i], now, &keyBuf); cd != nil {
 				out[i].Cooldown = cd
 				out[i].PartialCooldown = partial
 			}
 		}
 	}
-	s.rests.mu.Unlock()
+	s.rests.mu.RUnlock()
 
 	s.lanes.mu.Lock()
-	if s.lanes.m != nil {
-		for i, sp := range specs {
-			if ln := s.lanes.m[sp.Who()]; ln != nil {
+	if len(s.lanes.m) > 0 {
+		for i := range specs {
+			if ln := s.lanes.m[whos[i]]; ln != nil {
 				out[i].Inflight = max(ln.busy, 0)
 				out[i].Queued = len(ln.queue)
 			}
@@ -135,24 +140,19 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 
 	cutoff := now.Add(-rpmWindow)
 	s.rpms.mu.Lock()
-	if s.rpms.m != nil {
-		for i, sp := range specs {
-			ts := s.rpms.m[sp.Who()]
-			cnt := 0
-			for _, at := range ts {
-				if at.After(cutoff) && !at.After(now) {
-					cnt++
-				}
+	if len(s.rpms.m) > 0 {
+		for i := range specs {
+			if ts := s.rpms.m[whos[i]]; len(ts) > 0 {
+				out[i].RecentRPM = countRPMWindow(ts, cutoff, now)
 			}
-			out[i].RecentRPM = cnt
 		}
 	}
 	s.rpms.mu.Unlock()
 
 	s.usage.mu.Lock()
-	if s.usage.m != nil {
-		for i, sp := range specs {
-			if u, ok := s.usage.m[sp.Who()]; ok {
+	if len(s.usage.m) > 0 {
+		for i := range specs {
+			if u, ok := s.usage.m[whos[i]]; ok {
 				if d := u.decayed(now); d > 0 {
 					out[i].DecayedTokens = int64(math.Round(d))
 				}
@@ -162,9 +162,10 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	s.usage.mu.Unlock()
 
 	s.speeds.mu.Lock()
-	if s.speeds.m != nil {
-		for i, sp := range specs {
-			sm, exists := s.speeds.m[modelKey(sp.Who(), sp.BackendModel)]
+	if len(s.speeds.m) > 0 {
+		for i := range specs {
+			mk := appendModelKey(keyBuf[:0], whos[i], specs[i].BackendModel)
+			sm, exists := s.speeds.m[string(mk)]
 			if !exists || now.Sub(sm.at) > speedHalfLife || sm.ttftMS <= 0 {
 				continue
 			}
@@ -178,20 +179,21 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 	s.speeds.mu.Unlock()
 
-	s.sunk.mu.Lock()
-	if s.sunk.m != nil {
-		for i, sp := range specs {
-			if s.sunk.m[sp.Who()].n > 0 {
+	s.sunk.mu.RLock()
+	if len(s.sunk.m) > 0 {
+		for i := range specs {
+			if s.sunk.m[whos[i]].n > 0 {
 				out[i].Sunk = true
 			}
 		}
 	}
-	s.sunk.mu.Unlock()
+	s.sunk.mu.RUnlock()
 
 	s.slowRuns.mu.Lock()
-	if s.slowRuns.m != nil {
-		for i, sp := range specs {
-			out[i].SlowStarts = s.slowRuns.m[modelKey(sp.Who(), sp.BackendModel)]
+	if len(s.slowRuns.m) > 0 {
+		for i := range specs {
+			mk := appendModelKey(keyBuf[:0], whos[i], specs[i].BackendModel)
+			out[i].SlowStarts = s.slowRuns.m[string(mk)]
 		}
 	}
 	s.slowRuns.mu.Unlock()
@@ -200,11 +202,16 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 		activeKey := s.drainKey(group)
 		matched := false
 		if activeKey != "" {
-			for i, sp := range specs {
-				if sp.drainCandidateKey() == activeKey {
-					out[i].DrainActive = true
-					matched = true
-					break
+			for i := range specs {
+				if specs[i].Usable && specs[i].SnapshotIndex >= 0 {
+					dk := strconv.AppendInt(keyBuf[:0], int64(specs[i].SnapshotIndex), 10)
+					dk = append(dk, '|')
+					dk = append(dk, whos[i]...)
+					if string(dk) == activeKey {
+						out[i].DrainActive = true
+						matched = true
+						break
+					}
 				}
 			}
 		}
@@ -216,6 +223,18 @@ func (s *State) SnapshotCandidates(group, strategy string, specs []CandidateHeal
 	}
 
 	return out
+}
+
+func appendModelKey(dst []byte, who, model string) []byte {
+	dst = append(dst, who...)
+	dst = append(dst, '\x00', 'm', '\x00')
+	return append(dst, model...)
+}
+
+func appendScopedKey(dst []byte, who string, p wire.Protocol) []byte {
+	dst = append(dst, who...)
+	dst = append(dst, '\x00')
+	return append(dst, p...)
 }
 
 func defaultDrainFallbackIndex(specs []CandidateHealthSpec) int {
@@ -231,8 +250,7 @@ func defaultDrainFallbackIndex(specs []CandidateHealthSpec) int {
 	return best
 }
 
-func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Time) (*CooldownSnapshot, bool) {
-	who := sp.Who()
+func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, who string, now time.Time, keyBuf *[192]byte) (*CooldownSnapshot, bool) {
 	var best *CooldownSnapshot
 	consider := func(scope string, proto wire.Protocol, r Rest, ok bool) bool {
 		if !ok || !now.Before(r.Until) {
@@ -266,7 +284,8 @@ func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Ti
 	}
 
 	if sp.BackendModel != "" {
-		if r, ok := m[modelKey(who, sp.BackendModel)]; consider(CooldownScopeModel, "", r, ok) {
+		mk := appendModelKey(keyBuf[:0], who, sp.BackendModel)
+		if r, ok := m[string(mk)]; consider(CooldownScopeModel, "", r, ok) {
 			accountOrModelCooling = true
 		}
 	}
@@ -277,7 +296,8 @@ func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Ti
 			protos := wire.Protocols()
 			coolingProtos := 0
 			for _, p := range protos {
-				if r, ok := m[scopedKey(who, p)]; consider(CooldownScopeProtocol, p, r, ok) {
+				pk := appendScopedKey(keyBuf[:0], who, p)
+				if r, ok := m[string(pk)]; consider(CooldownScopeProtocol, p, r, ok) {
 					coolingProtos++
 				}
 			}
@@ -285,7 +305,8 @@ func activeCooldownLocked(m map[string]Rest, sp CandidateHealthSpec, now time.Ti
 				partial = true
 			}
 		} else if sp.Protocol != "" {
-			r, ok := m[scopedKey(who, sp.Protocol)]
+			pk := appendScopedKey(keyBuf[:0], who, sp.Protocol)
+			r, ok := m[string(pk)]
 			consider(CooldownScopeProtocol, sp.Protocol, r, ok)
 		}
 	}

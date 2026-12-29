@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -17,34 +18,107 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
 
-const maxCachedPromptRegexes = 1024
+const (
+	maxPromptRegexGenSize  = 4096
+	maxCachedPromptRegexes = maxPromptRegexGenSize * 2
+	maxRegexScanBytes      = 64 << 10
+)
 
 type cachedPromptRegex struct {
 	re      *regexp.Regexp
 	invalid bool
 }
 
-var (
-	promptRegexCacheMu sync.RWMutex
-	promptRegexCache   = make(map[string]cachedPromptRegex, 64)
-)
+type promptRegexGen struct {
+	entries sync.Map
+	size    atomic.Int32
+}
 
-func compilePromptRegex(pat string) (*regexp.Regexp, bool) {
-	promptRegexCacheMu.RLock()
-	entry, ok := promptRegexCache[pat]
-	promptRegexCacheMu.RUnlock()
-	if ok {
+type promptRegexState struct {
+	cur  *promptRegexGen
+	prev *promptRegexGen
+}
+
+type promptRegexCacheStore struct {
+	state   atomic.Pointer[promptRegexState]
+	writeMu sync.Mutex
+}
+
+func newPromptRegexCacheStore() *promptRegexCacheStore {
+	c := &promptRegexCacheStore{}
+	c.state.Store(&promptRegexState{cur: &promptRegexGen{}})
+	return c
+}
+
+func (c *promptRegexCacheStore) getOrCompile(pat string) (*regexp.Regexp, bool) {
+	st := c.state.Load()
+	if v, ok := st.cur.entries.Load(pat); ok {
+		entry := v.(cachedPromptRegex)
 		return entry.re, !entry.invalid
 	}
-	re, err := regexp.Compile(pat)
-	entry = cachedPromptRegex{re: re, invalid: err != nil}
-	promptRegexCacheMu.Lock()
-	if len(promptRegexCache) >= maxCachedPromptRegexes {
-		clear(promptRegexCache)
+	if st.prev != nil {
+		if v, ok := st.prev.entries.Load(pat); ok {
+			entry := v.(cachedPromptRegex)
+			entry = c.promoteOrInsert(pat, entry)
+			return entry.re, !entry.invalid
+		}
 	}
-	promptRegexCache[pat] = entry
-	promptRegexCacheMu.Unlock()
+
+	re, err := regexp.Compile(pat)
+	entry := c.promoteOrInsert(pat, cachedPromptRegex{re: re, invalid: err != nil})
 	return entry.re, !entry.invalid
+}
+
+func (c *promptRegexCacheStore) promoteOrInsert(pat string, entry cachedPromptRegex) cachedPromptRegex {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+
+	st := c.state.Load()
+	if v, ok := st.cur.entries.Load(pat); ok {
+		return v.(cachedPromptRegex)
+	}
+	if st.prev != nil {
+		if v, ok := st.prev.entries.Load(pat); ok {
+			entry = v.(cachedPromptRegex)
+		}
+	}
+	if int(st.cur.size.Load()) >= maxPromptRegexGenSize {
+		nextCur := &promptRegexGen{}
+		nextCur.entries.Store(pat, entry)
+		nextCur.size.Store(1)
+		c.state.Store(&promptRegexState{
+			cur:  nextCur,
+			prev: st.cur,
+		})
+		return entry
+	}
+	st.cur.entries.Store(pat, entry)
+	st.cur.size.Add(1)
+	if st.prev != nil {
+		if _, loaded := st.prev.entries.LoadAndDelete(pat); loaded {
+			st.prev.size.Add(-1)
+		}
+	}
+	return entry
+}
+
+func (c *promptRegexCacheStore) size() int {
+	st := c.state.Load()
+	n := int(st.cur.size.Load())
+	if st.prev != nil {
+		n += int(st.prev.size.Load())
+	}
+	return n
+}
+
+var globalPromptRegexCache = newPromptRegexCacheStore()
+
+func compilePromptRegex(pat string) (*regexp.Regexp, bool) {
+	return globalPromptRegexCache.getOrCompile(pat)
+}
+
+func promptRegexCacheSize() int {
+	return globalPromptRegexCache.size()
 }
 
 type Input struct {
@@ -174,6 +248,65 @@ func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 		slices.SortFunc(ordered, comparePolicyOrder)
 	}
 
+	if in.AllowRegex && in.PromptText != "" {
+		var regexMemo promptRegexMemo
+		return evaluateOrdered(ordered, in, &regexMemo)
+	}
+	return evaluateOrdered(ordered, in, nil)
+}
+
+type promptRegexMemoEntry struct {
+	pat     string
+	matched bool
+}
+
+type promptRegexMemo struct {
+	sample       string
+	inline       [8]promptRegexMemoEntry
+	nInline      int
+	rulesSeen    int
+	checkedLater bool
+	allowMap     bool
+	overflow     map[string]bool
+}
+
+func (m *promptRegexMemo) match(pat string) bool {
+	for i := range m.nInline {
+		if m.inline[i].pat == pat {
+			return m.inline[i].matched
+		}
+	}
+	if m.overflow != nil {
+		if matched, ok := m.overflow[pat]; ok {
+			return matched
+		}
+	}
+	re, ok := compilePromptRegex(pat)
+	matched := ok && re.MatchString(m.sample)
+	if m.nInline < len(m.inline) {
+		m.inline[m.nInline] = promptRegexMemoEntry{pat: pat, matched: matched}
+		m.nInline++
+	} else if m.allowMap {
+		if m.overflow == nil {
+			m.overflow = make(map[string]bool, 16)
+		}
+		m.overflow[pat] = matched
+	}
+	return matched
+}
+
+func hasLaterMatchingRegexPolicy(rest []domain.ModelGatewayPolicy, in Input) bool {
+	for i := range rest {
+		p := &rest[i]
+		if p.Enabled && len(p.Conditions.PromptRegexes) > 0 &&
+			matchesStaticScope(p.Conditions, in.CallerKind, in.ProjectID, in.RouteGroupID, in.ModelSlug, in.Protocol) {
+			return true
+		}
+	}
+	return false
+}
+
+func evaluateOrdered(ordered []domain.ModelGatewayPolicy, in Input, regexMemo *promptRegexMemo) Result {
 	now := in.NowUTC
 	var res Result
 	enforceStopped := false
@@ -191,7 +324,7 @@ func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 			res.SkippedContentPolicies++
 			continue
 		}
-		if !matches(p.Conditions, in, now) {
+		if !matches(p.Conditions, in, now, regexMemo, ordered[i+1:]) {
 			continue
 		}
 		mp := MatchedPolicy{
@@ -270,7 +403,7 @@ func Evaluate(policies []domain.ModelGatewayPolicy, in Input) Result {
 	return res
 }
 
-func matches(c domain.ModelGatewayPolicyConditions, in Input, now time.Time) bool {
+func matches(c domain.ModelGatewayPolicyConditions, in Input, now time.Time, regexMemo *promptRegexMemo, rest []domain.ModelGatewayPolicy) bool {
 	if !matchesStaticScope(c, in.CallerKind, in.ProjectID, in.RouteGroupID, in.ModelSlug, in.Protocol) {
 		return false
 	}
@@ -300,17 +433,34 @@ func matches(c domain.ModelGatewayPolicyConditions, in Input, now time.Time) boo
 			return false
 		}
 		sample := in.PromptText
-		const maxRegexScanBytes = 64 << 10
 		if len(sample) > maxRegexScanBytes {
 			sample = sample[:maxRegexScanBytes]
 		}
+		if regexMemo != nil {
+			if regexMemo.sample == "" {
+				regexMemo.sample = sample
+			}
+			regexMemo.rulesSeen++
+			if regexMemo.rulesSeen > 1 {
+				regexMemo.allowMap = true
+			}
+		}
 		matched := false
 		for _, pat := range c.PromptRegexes {
-			re, ok := compilePromptRegex(pat)
-			if !ok {
-				continue
+			var hit bool
+			if regexMemo != nil {
+				if regexMemo.nInline == len(regexMemo.inline) && !regexMemo.allowMap && !regexMemo.checkedLater {
+					regexMemo.checkedLater = true
+					if hasLaterMatchingRegexPolicy(rest, in) {
+						regexMemo.allowMap = true
+					}
+				}
+				hit = regexMemo.match(pat)
+			} else {
+				re, ok := compilePromptRegex(pat)
+				hit = ok && re.MatchString(sample)
 			}
-			if re.MatchString(sample) {
+			if hit {
 				matched = true
 				break
 			}

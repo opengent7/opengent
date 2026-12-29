@@ -26,6 +26,26 @@ func buildEffortBenchPayload(targetBytes int, header string) []byte {
 	return b.Bytes()
 }
 
+func buildGeminiEffortBenchPayload(targetBytes int, genConfig string) []byte {
+	var b bytes.Buffer
+	b.Grow(targetBytes + 4096)
+	b.WriteByte('{')
+	if genConfig != "" {
+		b.WriteString(genConfig)
+		b.WriteByte(',')
+	}
+	b.WriteString(`"contents":[`)
+	snippet := strings.Repeat(`const result = await executePlan(step, workspace, options);\n`, 60)
+	for i := 0; b.Len() < targetBytes; i++ {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		fmt.Fprintf(&b, `{"role":"user","parts":[{"text":"Step %d:\n%s"}]}`, i, snippet)
+	}
+	b.WriteString(`]}`)
+	return b.Bytes()
+}
+
 func BenchmarkApplyReasoningEffort(b *testing.B) {
 	for _, sz := range []struct {
 		name  string
@@ -55,6 +75,54 @@ func BenchmarkApplyReasoningEffort(b *testing.B) {
 			b.ResetTimer()
 			for range b.N {
 				out := ApplyReasoningEffort(wire.Responses, respPayload, "none")
+				if len(out) == 0 {
+					b.Fatal("empty output")
+				}
+			}
+		})
+	}
+
+	for _, sz := range []struct {
+		name  string
+		bytes int
+	}{
+		{"512KB", 512 << 10},
+		{"1MB", 1 << 20},
+		{"5MB", 5 << 20},
+	} {
+		gemWithGC := buildGeminiEffortBenchPayload(sz.bytes, `"generationConfig":{"temperature":0.7,"maxOutputTokens":8192,"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"low"}}`)
+		gemNoGC := buildGeminiEffortBenchPayload(sz.bytes, "")
+
+		b.Run("Gemini_High_WithGC_"+sz.name, func(b *testing.B) {
+			b.SetBytes(int64(len(gemWithGC)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out := ApplyReasoningEffort(wire.Gemini, gemWithGC, "high")
+				if len(out) == 0 {
+					b.Fatal("empty output")
+				}
+			}
+		})
+
+		b.Run("Gemini_None_WithGC_"+sz.name, func(b *testing.B) {
+			b.SetBytes(int64(len(gemWithGC)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out := ApplyReasoningEffort(wire.Gemini, gemWithGC, "none")
+				if len(out) == 0 {
+					b.Fatal("empty output")
+				}
+			}
+		})
+
+		b.Run("Gemini_High_NoGC_"+sz.name, func(b *testing.B) {
+			b.SetBytes(int64(len(gemNoGC)))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				out := ApplyReasoningEffort(wire.Gemini, gemNoGC, "high")
 				if len(out) == 0 {
 					b.Fatal("empty output")
 				}

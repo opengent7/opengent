@@ -3,6 +3,7 @@ package policy
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -966,11 +967,318 @@ func TestPromptRegexCacheConcurrencyInvalidAndBounded(t *testing.T) {
 			t.Fatalf("failed to compile valid pattern %d", i)
 		}
 	}
-	promptRegexCacheMu.RLock()
-	size := len(promptRegexCache)
-	promptRegexCacheMu.RUnlock()
+	size := promptRegexCacheSize()
 	if size > maxCachedPromptRegexes {
 		t.Fatalf("promptRegexCache exceeded bound: %d > %d", size, maxCachedPromptRegexes)
+	}
+}
+
+func TestPromptRegexCacheTwoGenPromotionEvictionAndInvalid(t *testing.T) {
+	c := newPromptRegexCacheStore()
+
+	hotPats := make([]string, 16)
+	hotPtrs := make([]*regexp.Regexp, 16)
+	for i := range hotPats {
+		hotPats[i] = fmt.Sprintf(`^hot_pattern_%02d$`, i)
+		re, ok := c.getOrCompile(hotPats[i])
+		if !ok || re == nil {
+			t.Fatalf("hot pattern %d failed to compile", i)
+		}
+		hotPtrs[i] = re
+	}
+	invPats := []string{"[unclosed-1", "(?invalid-2"}
+	for _, pat := range invPats {
+		if re, ok := c.getOrCompile(pat); ok || re != nil {
+			t.Fatalf("expected invalid pattern %q to fail", pat)
+		}
+	}
+
+	coldNeeded := maxPromptRegexGenSize - len(hotPats) - len(invPats)
+	for i := range coldNeeded + 1 {
+		if re, ok := c.getOrCompile(fmt.Sprintf(`^cold_gen0_%d$`, i)); !ok || re == nil {
+			t.Fatalf("cold_gen0_%d failed", i)
+		}
+	}
+	if got := c.size(); got != maxPromptRegexGenSize+1 {
+		t.Fatalf("after first rotation size=%d want %d", got, maxPromptRegexGenSize+1)
+	}
+
+	for i, pat := range hotPats {
+		re, ok := c.getOrCompile(pat)
+		if !ok || re != hotPtrs[i] {
+			t.Fatalf("hot pattern %d recompiled or failed on prev->cur promotion: got %p want %p", i, re, hotPtrs[i])
+		}
+	}
+	for _, pat := range invPats {
+		if re, ok := c.getOrCompile(pat); ok || re != nil {
+			t.Fatalf("invalid pattern %q unexpectedly succeeded after promotion", pat)
+		}
+	}
+	if got := c.size(); got != maxPromptRegexGenSize+1 {
+		t.Fatalf("size drifted during promotion: got %d want %d", got, maxPromptRegexGenSize+1)
+	}
+
+	for i := range maxPromptRegexGenSize {
+		if re, ok := c.getOrCompile(fmt.Sprintf(`^cold_gen1_%d$`, i)); !ok || re == nil {
+			t.Fatalf("cold_gen1_%d failed", i)
+		}
+	}
+	if got := c.size(); got > maxCachedPromptRegexes {
+		t.Fatalf("cache exceeded max bound: %d > %d", got, maxCachedPromptRegexes)
+	}
+
+	for i, pat := range hotPats {
+		re, ok := c.getOrCompile(pat)
+		if !ok || re != hotPtrs[i] {
+			t.Fatalf("hot pattern %d was evicted across second rotation: got %p want %p", i, re, hotPtrs[i])
+		}
+	}
+
+	var wg sync.WaitGroup
+	for g := range 8 {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := range 1200 {
+				if i%10 == 0 {
+					re, ok := c.getOrCompile(hotPats[i%len(hotPats)])
+					if !ok || re == nil {
+						t.Errorf("worker %d hot compile failed", id)
+						return
+					}
+				} else if i%17 == 0 {
+					if re, ok := c.getOrCompile("[bad-concurrent"); ok || re != nil {
+						t.Errorf("worker %d invalid regex succeeded", id)
+						return
+					}
+				} else {
+					re, ok := c.getOrCompile(fmt.Sprintf(`^conc_%d_%d$`, id, i))
+					if !ok || re == nil {
+						t.Errorf("worker %d cold compile failed", id)
+						return
+					}
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	if got := c.size(); got > maxCachedPromptRegexes {
+		t.Fatalf("concurrent cache exceeded max bound: %d > %d", got, maxCachedPromptRegexes)
+	}
+}
+
+func TestEvaluatePromptRegexMemoParityBoundariesAndZeroAlloc(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	baseIn := Input{
+		CallerKind:       domain.LLMCallerInstance,
+		ProjectID:        "prj_1",
+		RouteGroupID:     "mrg_1",
+		ModelSlug:        "claude-sonnet-4-5",
+		Protocol:         domain.GatewayProtocolAnthropic,
+		Stream:           true,
+		RequestBytes:     4096,
+		NowUTC:           now,
+		ContentAvailable: true,
+		AllowRegex:       true,
+	}
+
+	evalRef := func(policies []domain.ModelGatewayPolicy, in Input) Result {
+		return evaluateOrdered(policies, in, nil)
+	}
+
+	manyPatterns := make([]string, 12)
+	for i := range manyPatterns {
+		manyPatterns[i] = fmt.Sprintf(`(?i)needle_%02d_[0-9]{3}`, i)
+	}
+	manyPatterns[0] = "[invalid-regex"
+
+	cases := []struct {
+		name     string
+		policies []domain.ModelGatewayPolicy
+		in       Input
+		wantDeny bool
+		wantSkip int
+	}{
+		{
+			name: "shared_50_rules_no_match",
+			policies: func() []domain.ModelGatewayPolicy {
+				ps := make([]domain.ModelGatewayPolicy, 50)
+				for i := range ps {
+					ps[i] = domain.ModelGatewayPolicy{
+						ID: fmt.Sprintf("p_%02d", i), Name: fmt.Sprintf("p-%d", i), Enabled: true, Priority: i + 1,
+						Mode:       domain.PolicyModeEnforce,
+						Conditions: domain.ModelGatewayPolicyConditions{PromptRegexes: []string{"[invalid", `(?i)secret-[0-9]{4}`, `(?i)token-[a-z]{6}`}},
+						Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+					}
+				}
+				return ps
+			}(),
+			in:       func() Input { x := baseIn; x.PromptText = "clean user message without secrets"; return x }(),
+			wantDeny: false,
+		},
+		{
+			name: "shared_50_rules_match_records_all_matched_and_denies_first",
+			policies: func() []domain.ModelGatewayPolicy {
+				ps := make([]domain.ModelGatewayPolicy, 50)
+				for i := range ps {
+					ps[i] = domain.ModelGatewayPolicy{
+						ID: fmt.Sprintf("p_%02d", i), Name: fmt.Sprintf("p-%d", i), Enabled: true, Priority: i + 1,
+						Mode:       domain.PolicyModeEnforce,
+						Conditions: domain.ModelGatewayPolicyConditions{PromptRegexes: []string{"[invalid", `(?i)secret-[0-9]{4}`, `(?i)secret-[0-9]{4}`}},
+						Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+					}
+				}
+				return ps
+			}(),
+			in:       func() Input { x := baseIn; x.PromptText = "leak SECRET-9876 here"; return x }(),
+			wantDeny: true,
+		},
+		{
+			name: "overflow_map_with_12_shared_patterns_match_on_last",
+			policies: []domain.ModelGatewayPolicy{
+				{
+					ID: "p_a", Name: "a", Enabled: true, Priority: 1, Mode: domain.PolicyModeAuditOnly,
+					Conditions: domain.ModelGatewayPolicyConditions{PromptRegexes: manyPatterns},
+					Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+				},
+				{
+					ID: "p_b", Name: "b", Enabled: true, Priority: 2, Mode: domain.PolicyModeEnforce,
+					Conditions: domain.ModelGatewayPolicyConditions{PromptRegexes: manyPatterns},
+					Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+				},
+			},
+			in:       func() Input { x := baseIn; x.PromptText = "hit NEEDLE_11_420 in prompt"; return x }(),
+			wantDeny: true,
+		},
+		{
+			name: "allow_regex_false_skips_all_regex_rules",
+			policies: []domain.ModelGatewayPolicy{
+				{
+					ID: "p_re", Name: "re", Enabled: true, Priority: 1, Mode: domain.PolicyModeEnforce,
+					Conditions: domain.ModelGatewayPolicyConditions{PromptRegexes: []string{`secret`}},
+					Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+				},
+			},
+			in:       func() Input { x := baseIn; x.AllowRegex = false; x.PromptText = "secret"; return x }(),
+			wantDeny: false,
+			wantSkip: 1,
+		},
+		{
+			name: "empty_prompt_text_never_matches_even_empty_regex",
+			policies: []domain.ModelGatewayPolicy{
+				{
+					ID: "p_empty", Name: "empty", Enabled: true, Priority: 1, Mode: domain.PolicyModeEnforce,
+					Conditions: domain.ModelGatewayPolicyConditions{PromptRegexes: []string{``}},
+					Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+				},
+			},
+			in:       func() Input { x := baseIn; x.PromptText = ""; return x }(),
+			wantDeny: false,
+		},
+		{
+			name: "64kb_boundary_inside_matches",
+			policies: []domain.ModelGatewayPolicy{
+				{
+					ID: "p_64k_in", Name: "in", Enabled: true, Priority: 1, Mode: domain.PolicyModeEnforce,
+					Conditions: domain.ModelGatewayPolicyConditions{PromptRegexes: []string{`MARKER`}},
+					Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+				},
+			},
+			in: func() Input {
+				x := baseIn
+				x.PromptText = strings.Repeat("a", maxRegexScanBytes-len("MARKER")) + "MARKER" + "tail"
+				return x
+			}(),
+			wantDeny: true,
+		},
+		{
+			name: "64kb_boundary_outside_does_not_match",
+			policies: []domain.ModelGatewayPolicy{
+				{
+					ID: "p_64k_out", Name: "out", Enabled: true, Priority: 1, Mode: domain.PolicyModeEnforce,
+					Conditions: domain.ModelGatewayPolicyConditions{PromptRegexes: []string{`MARKER`}},
+					Actions:    domain.ModelGatewayPolicyActions{Deny: true},
+				},
+			},
+			in: func() Input {
+				x := baseIn
+				x.PromptText = strings.Repeat("a", maxRegexScanBytes) + "MARKER"
+				return x
+			}(),
+			wantDeny: false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := Evaluate(tc.policies, tc.in)
+			want := evalRef(tc.policies, tc.in)
+			if got.Denied != want.Denied || got.DeniedByPolicyID != want.DeniedByPolicyID ||
+				got.SkippedContentPolicies != want.SkippedContentPolicies || len(got.Matched) != len(want.Matched) ||
+				len(got.Enforced) != len(want.Enforced) {
+				t.Fatalf("Evaluate mismatch vs unmemoized ref:\n got=%+v\nwant=%+v", got, want)
+			}
+			if got.Denied != tc.wantDeny || got.SkippedContentPolicies != tc.wantSkip {
+				t.Fatalf("got Denied=%v Skip=%d, want Denied=%v Skip=%d", got.Denied, got.SkippedContentPolicies, tc.wantDeny, tc.wantSkip)
+			}
+		})
+	}
+
+	cachedPatterns := make([]string, 12)
+	for i := range cachedPatterns {
+		cachedPatterns[i] = fmt.Sprintf(`[invalid_zero_alloc_%02d`, i)
+	}
+	singleScopePolicies := []domain.ModelGatewayPolicy{
+		{
+			ID: "p_match_scope", Name: "match", Enabled: true, Priority: 1, Mode: domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{
+				Protocols:     []string{domain.GatewayProtocolAnthropic},
+				PromptRegexes: cachedPatterns,
+			},
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
+		},
+		{
+			ID: "p_other_proto", Name: "other", Enabled: true, Priority: 2, Mode: domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{
+				Protocols:     []string{domain.GatewayProtocolResponses},
+				PromptRegexes: cachedPatterns,
+			},
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
+		},
+	}
+	zeroAllocIn := baseIn
+	zeroAllocIn.PromptText = "ordinary non-matching prompt text"
+	_ = Evaluate(singleScopePolicies, zeroAllocIn)
+	allocs := testing.AllocsPerRun(50, func() {
+		res := Evaluate(singleScopePolicies, zeroAllocIn)
+		if res.Denied {
+			t.Fatal("unexpected deny")
+		}
+	})
+	if allocs != 0 {
+		t.Fatalf("single matching regex rule allocated %.1f allocs/run, want 0", allocs)
+	}
+
+	sharedInlinePolicies := make([]domain.ModelGatewayPolicy, 10)
+	for i := range sharedInlinePolicies {
+		sharedInlinePolicies[i] = domain.ModelGatewayPolicy{
+			ID: fmt.Sprintf("p_shared_%02d", i), Name: fmt.Sprintf("shared-%d", i), Enabled: true, Priority: i + 1,
+			Mode: domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{
+				PromptRegexes: cachedPatterns[:5],
+			},
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
+		}
+	}
+	_ = Evaluate(sharedInlinePolicies, zeroAllocIn)
+	sharedAllocs := testing.AllocsPerRun(50, func() {
+		res := Evaluate(sharedInlinePolicies, zeroAllocIn)
+		if res.Denied {
+			t.Fatal("unexpected deny")
+		}
+	})
+	if sharedAllocs != 0 {
+		t.Fatalf("10 rules sharing 5 patterns allocated %.1f allocs/run, want 0", sharedAllocs)
 	}
 }
 
