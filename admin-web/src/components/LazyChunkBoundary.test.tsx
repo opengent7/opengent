@@ -1,11 +1,12 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ComponentType } from "react";
+import { type ComponentType, forwardRef, memo } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   clearLazyChunkCacheForTest,
   LazyChunkBoundary,
+  type LazyChunkLoader,
   setLazyChunkInterceptorForTest,
 } from "~/components/LazyChunkBoundary";
 
@@ -14,6 +15,18 @@ type SampleProps = { label: string };
 function SampleSection({ label }: SampleProps) {
   return <div data-testid="loaded-section">{label}</div>;
 }
+
+const MemoSection = memo(SampleSection);
+const ForwardRefSection = forwardRef<HTMLDivElement, SampleProps>(function ForwardRefSection(
+  { label },
+  ref,
+) {
+  return (
+    <div ref={ref} data-testid="forward-ref-section">
+      {label}
+    </div>
+  );
+});
 
 afterEach(() => {
   setLazyChunkInterceptorForTest(null);
@@ -58,15 +71,112 @@ describe("LazyChunkBoundary", () => {
     expect(load).toHaveBeenCalledTimes(1);
   });
 
-  it("isolates rejected chunk loads without crashing siblings and recovers on Retry click", async () => {
+  it("deduplicates concurrent LazyChunkBoundary instances sharing the same load function", async () => {
+    let resolveChunk!: (mod: { default: ComponentType<SampleProps> }) => void;
+    const load = vi.fn(
+      () =>
+        new Promise<{ default: ComponentType<SampleProps> }>((resolve) => {
+          resolveChunk = resolve;
+        }),
+    );
+
+    render(
+      <div>
+        <LazyChunkBoundary
+          load={load}
+          componentProps={{ label: "Instance A" }}
+          fallback={<div data-testid="loading-a" />}
+        />
+        <LazyChunkBoundary
+          load={load}
+          componentProps={{ label: "Instance B" }}
+          fallback={<div data-testid="loading-b" />}
+        />
+      </div>,
+    );
+
+    expect(screen.getByTestId("loading-a")).toBeVisible();
+    expect(screen.getByTestId("loading-b")).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    resolveChunk({ default: SampleSection });
+    expect(await screen.findByText("Instance A")).toBeVisible();
+    expect(await screen.findByText("Instance B")).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("recovers all concurrent boundaries when one retries after a shared failure", async () => {
     const user = userEvent.setup();
     let attempt = 0;
     const load = vi.fn(async () => {
       attempt += 1;
       if (attempt === 1) {
-        throw new TypeError("Failed to fetch dynamically imported module");
+        throw new Error("Shared failure");
       }
       return { default: SampleSection };
+    });
+
+    render(
+      <div>
+        <LazyChunkBoundary load={load} componentProps={{ label: "Peer A" }} fallback={<div />} />
+        <LazyChunkBoundary load={load} componentProps={{ label: "Peer B" }} fallback={<div />} />
+      </div>,
+    );
+
+    const retryButtons = await screen.findAllByRole("button", { name: /重试|Retry/ });
+    expect(retryButtons).toHaveLength(2);
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await user.click(retryButtons[0]!);
+    expect(await screen.findByText("Peer A")).toBeVisible();
+    expect(await screen.findByText("Peer B")).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("accepts React.memo and React.forwardRef valid component exports", async () => {
+    const memoLoad: LazyChunkLoader<SampleProps> = vi.fn(() =>
+      Promise.resolve({ default: MemoSection }),
+    );
+    const forwardLoad: LazyChunkLoader<SampleProps> = vi.fn(() =>
+      Promise.resolve({ default: ForwardRefSection }),
+    );
+
+    render(
+      <div>
+        <LazyChunkBoundary
+          load={memoLoad}
+          componentProps={{ label: "Memo OK" }}
+          fallback={<div />}
+        />
+        <LazyChunkBoundary
+          load={forwardLoad}
+          componentProps={{ label: "ForwardRef OK" }}
+          fallback={<div />}
+        />
+      </div>,
+    );
+
+    expect(await screen.findByText("Memo OK")).toBeVisible();
+    expect(await screen.findByText("ForwardRef OK")).toBeVisible();
+  });
+
+  it.each([
+    ["plain object default", { default: {} }],
+    ["number default", { default: 123 }],
+    ["string default", { default: "div" }],
+    ["null default", { default: null }],
+    ["undefined default", { default: undefined }],
+    ["null module", null],
+    ["undefined module", undefined],
+  ])("rejects invalid export (%s) without caching and recovers on retry", async (_name, badMod) => {
+    const user = userEvent.setup();
+    let attempt = 0;
+    const load = vi.fn(() => {
+      attempt += 1;
+      if (attempt === 1) {
+        return Promise.resolve(badMod as unknown as { default: ComponentType<SampleProps> });
+      }
+      return Promise.resolve({ default: SampleSection });
     });
 
     render(
@@ -74,7 +184,7 @@ describe("LazyChunkBoundary", () => {
         <div data-testid="healthy-sibling">Page intact</div>
         <LazyChunkBoundary
           load={load}
-          componentProps={{ label: "Recovered via retry" }}
+          componentProps={{ label: "Valid after retry" }}
           fallback={<div data-testid="loading-fallback" />}
         />
       </div>,
@@ -85,40 +195,70 @@ describe("LazyChunkBoundary", () => {
     expect(load).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole("button", { name: /重试|Retry/ }));
-    expect(await screen.findByText("Recovered via retry")).toBeVisible();
+    expect(await screen.findByText("Valid after retry")).toBeVisible();
     expect(load).toHaveBeenCalledTimes(2);
   });
 
-  it("automatically retries failed chunk load when browser fires online event", async () => {
-    let attempt = 0;
-    const load = vi.fn(async () => {
-      attempt += 1;
-      if (attempt === 1) {
-        throw new Error("Network offline");
-      }
-      return { default: SampleSection };
-    });
+  it.each([
+    ["null", null],
+    ["undefined", undefined],
+    ["0", 0],
+    ["empty string", ""],
+    ["false", false],
+  ])(
+    "enters error state for falsy rejection (%s) and recovers on Retry and online",
+    async (_name, rejection) => {
+      const user = userEvent.setup();
+      let attempt = 0;
+      const retryLoad = vi.fn(() => {
+        attempt += 1;
+        if (attempt === 1) {
+          return Promise.reject(rejection);
+        }
+        return Promise.resolve({ default: SampleSection });
+      });
 
-    render(
-      <LazyChunkBoundary
-        load={load}
-        componentProps={{ label: "Recovered online" }}
-        fallback={<div data-testid="loading-fallback" />}
-      />,
-    );
+      const firstView = render(
+        <LazyChunkBoundary
+          load={retryLoad}
+          componentProps={{ label: "Retry recovered" }}
+          fallback={<div data-testid="loading-fallback" />}
+        />,
+      );
 
-    expect(await screen.findByRole("alert")).toBeVisible();
-    expect(load).toHaveBeenCalledTimes(1);
+      expect(await screen.findByRole("alert")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: /重试|Retry/ }));
+      expect(await screen.findByText("Retry recovered")).toBeVisible();
+      expect(retryLoad).toHaveBeenCalledTimes(2);
+      firstView.unmount();
 
-    act(() => {
-      window.dispatchEvent(new Event("online"));
-    });
+      let onlineAttempt = 0;
+      const onlineLoad = vi.fn(() => {
+        onlineAttempt += 1;
+        if (onlineAttempt === 1) {
+          return Promise.reject(rejection);
+        }
+        return Promise.resolve({ default: SampleSection });
+      });
 
-    expect(await screen.findByText("Recovered online")).toBeVisible();
-    expect(load).toHaveBeenCalledTimes(2);
-  });
+      render(
+        <LazyChunkBoundary
+          load={onlineLoad}
+          componentProps={{ label: "Online recovered" }}
+          fallback={<div data-testid="loading-fallback" />}
+        />,
+      );
 
-  it("catches synchronous throws and malformed modules without default export and recovers cleanly", async () => {
+      expect(await screen.findByRole("alert")).toBeVisible();
+      act(() => {
+        window.dispatchEvent(new Event("online"));
+      });
+      expect(await screen.findByText("Online recovered")).toBeVisible();
+      expect(onlineLoad).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("catches synchronous throws without crashing siblings and recovers on Retry", async () => {
     const user = userEvent.setup();
     let attempt = 0;
     const load = vi.fn(() => {
@@ -126,30 +266,27 @@ describe("LazyChunkBoundary", () => {
       if (attempt === 1) {
         throw new Error("Sync chunk throw");
       }
-      if (attempt === 2) {
-        return Promise.resolve({} as { default: ComponentType<SampleProps> });
-      }
       return Promise.resolve({ default: SampleSection });
     });
 
     render(
-      <LazyChunkBoundary
-        load={load}
-        componentProps={{ label: "Recovered after malformed" }}
-        fallback={<div data-testid="loading-fallback" />}
-      />,
+      <div>
+        <div data-testid="sync-sibling">Sibling alive</div>
+        <LazyChunkBoundary
+          load={load}
+          componentProps={{ label: "Recovered after sync throw" }}
+          fallback={<div data-testid="loading-fallback" />}
+        />
+      </div>,
     );
 
     expect(await screen.findByRole("alert")).toBeVisible();
+    expect(screen.getByTestId("sync-sibling")).toBeVisible();
     expect(load).toHaveBeenCalledTimes(1);
 
     await user.click(screen.getByRole("button", { name: /重试|Retry/ }));
-    expect(await screen.findByRole("alert")).toBeVisible();
+    expect(await screen.findByText("Recovered after sync throw")).toBeVisible();
     expect(load).toHaveBeenCalledTimes(2);
-
-    await user.click(screen.getByRole("button", { name: /重试|Retry/ }));
-    expect(await screen.findByText("Recovered after malformed")).toBeVisible();
-    expect(load).toHaveBeenCalledTimes(3);
   });
 
   it("ignores late resolution after unmount without throwing", async () => {

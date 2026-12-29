@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -141,5 +141,49 @@ describe("FilterSelect lazy SearchableSelect threshold", () => {
     const upgradedTrigger = await screen.findByRole("combobox", { name: "Offline large filter" });
     await user.click(upgradedTrigger);
     expect(await screen.findByPlaceholderText(/搜索|Search/)).toBeVisible();
+  });
+
+  it("recovers via trigger focus using the shared loader with strictly two invocations total", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    Element.prototype.scrollIntoView ??= () => {};
+
+    let calls = 0;
+    setLazyChunkInterceptorForTest((load) => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.reject(new TypeError("Transient network drop"));
+      }
+      return load();
+    });
+
+    const user = userEvent.setup();
+
+    render(
+      <FilterSelect
+        label="Focus recovery filter"
+        allLabel="All items"
+        value="opt_90"
+        options={makeOptions(100)}
+        onChange={vi.fn()}
+      />,
+    );
+
+    const fallbackTrigger = await screen.findByRole("combobox", { name: "Focus recovery filter" });
+    expect(calls).toBe(1);
+
+    fireEvent.focus(fallbackTrigger);
+
+    await waitFor(() => expect(calls).toBe(2));
+    const upgradedTrigger = await screen.findByRole("combobox", { name: "Focus recovery filter" });
+    await user.click(upgradedTrigger);
+    expect(await screen.findByPlaceholderText(/搜索|Search/)).toBeVisible();
+    expect(calls).toBe(2);
   });
 });

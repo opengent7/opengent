@@ -1,9 +1,9 @@
 import type { ComponentProps } from "react";
 
 import {
-  invokeLazyChunkLoader,
   LazyChunkBoundary,
   type LazyChunkLoader,
+  loadLazyChunk,
 } from "~/components/LazyChunkBoundary";
 import type { SearchableSelect } from "~/components/SearchPicker";
 import {
@@ -98,16 +98,14 @@ export function FilterSelect({ label, allLabel, value, options, onChange }: Filt
           onChange: (v) => onChange(!v || v === ALL ? undefined : v),
         }}
         fallback={<Skeleton className="h-8 min-w-32" />}
-        renderError={(_error, retry) => (
+        renderError={() => (
           <NativeFilterSelect
             label={label}
             value={value}
             items={fallbackItems}
             onChange={onChange}
             onFocusTrigger={() => {
-              void invokeLazyChunkLoader(loadSearchableSelect)
-                .then(() => retry())
-                .catch(() => undefined);
+              void loadLazyChunk(loadSearchableSelect).catch(() => undefined);
             }}
           />
         )}

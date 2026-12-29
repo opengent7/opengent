@@ -1,4 +1,12 @@
-import { type ComponentType, createElement, type ReactNode, useEffect, useState } from "react";
+import {
+  type ComponentType,
+  createElement,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 
@@ -8,36 +16,123 @@ type LazyChunkInterceptor = (
   load: LazyChunkLoader<never>,
 ) => Promise<{ default: ComponentType<never> }> | null;
 
-const resolvedCache = new Map<object, unknown>();
+type BoundaryState =
+  | { readonly status: "loading"; readonly load: object; readonly attempt: number }
+  | {
+      readonly status: "error";
+      readonly load: object;
+      readonly attempt: number;
+      readonly error: unknown;
+    };
+
+let resolvedCache = new WeakMap<object, ComponentType<never>>();
+let inflightCache = new WeakMap<object, Promise<{ default: ComponentType<never> }>>();
+let resolvedVersions = new WeakMap<object, number>();
+let loaderListeners = new WeakMap<object, Set<() => void>>();
 let testLoadInterceptor: LazyChunkInterceptor | null = null;
+
+function isValidComponentExport(value: unknown): value is ComponentType<never> {
+  return (
+    typeof value === "function" ||
+    (typeof value === "object" && value !== null && "$$typeof" in value)
+  );
+}
+
+function normalizeChunkError(err: unknown): unknown {
+  if (err === null || err === undefined || err === "" || err === false || err === 0) {
+    return new Error("Failed to load chunk");
+  }
+  return err;
+}
+
+function notifyLoaderListeners(load: object): void {
+  const listeners = loaderListeners.get(load);
+  if (!listeners) return;
+  for (const listener of Array.from(listeners)) {
+    listener();
+  }
+}
+
+function subscribeLazyChunk(load: object, listener: () => void): () => void {
+  let listeners = loaderListeners.get(load);
+  if (!listeners) {
+    listeners = new Set();
+    loaderListeners.set(load, listeners);
+  }
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getLazyChunkVersion(load: object): number {
+  return resolvedVersions.get(load) ?? 0;
+}
+
+function getServerLazyChunkVersion(): number {
+  return 0;
+}
 
 export function setLazyChunkInterceptorForTest(interceptor: LazyChunkInterceptor | null): void {
   testLoadInterceptor = interceptor;
 }
 
 export function clearLazyChunkCacheForTest(): void {
-  resolvedCache.clear();
+  resolvedCache = new WeakMap();
+  inflightCache = new WeakMap();
+  resolvedVersions = new WeakMap();
+  loaderListeners = new WeakMap();
 }
 
-export function invokeLazyChunkLoader<P extends object>(
+export function loadLazyChunk<P extends object>(
   load: LazyChunkLoader<P>,
 ): Promise<{ default: ComponentType<P> }> {
-  let pending: Promise<{ default: ComponentType<P> }>;
+  const cached = resolvedCache.get(load) as ComponentType<P> | undefined;
+  if (cached) {
+    return Promise.resolve({ default: cached });
+  }
+  const existing = inflightCache.get(load) as Promise<{ default: ComponentType<P> }> | undefined;
+  if (existing) {
+    return existing;
+  }
+
+  let rawPromise: Promise<{ default: ComponentType<P> }>;
   try {
     const intercepted = testLoadInterceptor?.(load as LazyChunkLoader<never>) as Promise<{
       default: ComponentType<P>;
     }> | null;
-    pending = Promise.resolve(intercepted ?? load());
+    rawPromise = Promise.resolve(intercepted ?? load());
   } catch (err: unknown) {
-    return Promise.reject(err);
+    return Promise.reject(normalizeChunkError(err));
   }
-  return pending.then((mod) => {
-    if (!mod?.default) {
-      throw new Error("Missing default export in lazy chunk");
-    }
-    resolvedCache.set(load, mod.default);
-    return mod;
-  });
+
+  const currentInflight = inflightCache;
+  const currentResolved = resolvedCache;
+  const currentVersions = resolvedVersions;
+
+  const request = rawPromise
+    .then((mod) => {
+      const exported = mod?.default;
+      if (!isValidComponentExport(exported)) {
+        throw new Error("Invalid default export in lazy chunk");
+      }
+      if (currentInflight === inflightCache) {
+        currentResolved.set(load, exported);
+        currentVersions.set(load, (currentVersions.get(load) ?? 0) + 1);
+        currentInflight.delete(load);
+        notifyLoaderListeners(load);
+      }
+      return { default: exported as ComponentType<P> };
+    })
+    .catch((err: unknown) => {
+      if (currentInflight === inflightCache) {
+        currentInflight.delete(load);
+      }
+      throw normalizeChunkError(err);
+    });
+
+  inflightCache.set(load, request as Promise<{ default: ComponentType<never> }>);
+  return request;
 }
 
 type LazyChunkBoundaryProps<P extends object> = {
@@ -53,68 +148,64 @@ export function LazyChunkBoundary<P extends object>({
   fallback,
   renderError,
 }: LazyChunkBoundaryProps<P>) {
-  const cached = resolvedCache.get(load) as ComponentType<P> | undefined;
-  const [state, setState] = useState<{
-    load: LazyChunkLoader<P>;
-    attempt: number;
-    Comp: ComponentType<P> | null;
-    error: unknown;
-  }>(() => ({
+  const resolvedVersion = useSyncExternalStore(
+    (listener) => subscribeLazyChunk(load, listener),
+    () => getLazyChunkVersion(load),
+    getServerLazyChunkVersion,
+  );
+  const currentComp =
+    resolvedVersion > 0 ? (resolvedCache.get(load) as ComponentType<P> | undefined) : undefined;
+
+  const [state, setState] = useState<BoundaryState>(() => ({
+    status: "loading",
     load,
     attempt: 0,
-    Comp: cached ?? null,
-    error: null,
   }));
 
-  const currentComp = cached ?? (state.load === load ? state.Comp : null);
-  const currentError = currentComp ? null : state.load === load ? state.error : null;
-  const attempt = state.load === load ? state.attempt : 0;
+  const activeState: BoundaryState =
+    state.load === load ? state : { status: "loading", load, attempt: 0 };
 
   useEffect(() => {
-    if (currentComp || currentError !== null) return undefined;
+    if (currentComp || activeState.status === "error") return undefined;
     let cancelled = false;
-    void invokeLazyChunkLoader(load)
-      .then((mod) => {
-        if (!cancelled) {
-          setState({ load, attempt, Comp: mod.default, error: null });
-        }
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setState({ load, attempt, Comp: null, error: err });
-        }
-      });
+    void loadLazyChunk(load).catch((err: unknown) => {
+      if (!cancelled) {
+        setState({ status: "error", load, attempt: activeState.attempt, error: err });
+      }
+    });
     return () => {
       cancelled = true;
     };
-  }, [attempt, currentComp, currentError, load]);
+  }, [activeState.attempt, activeState.status, currentComp, load]);
 
-  useEffect(() => {
-    if (currentComp || currentError === null || typeof window === "undefined") {
+  useLayoutEffect(() => {
+    if (currentComp || activeState.status !== "error" || typeof window === "undefined") {
       return undefined;
     }
     const onOnline = () => {
-      setState({ load, attempt: attempt + 1, Comp: null, error: null });
+      setState({ status: "loading", load, attempt: activeState.attempt + 1 });
     };
     window.addEventListener("online", onOnline);
     return () => {
       window.removeEventListener("online", onOnline);
     };
-  }, [attempt, currentComp, currentError, load]);
+  }, [activeState.attempt, activeState.status, currentComp, load]);
+
+  if (currentComp) {
+    return createElement(currentComp, componentProps);
+  }
 
   const retry = () => {
-    setState({ load, attempt: attempt + 1, Comp: null, error: null });
+    setState({ status: "loading", load, attempt: activeState.attempt + 1 });
   };
 
-  if (currentError !== null) {
+  if (activeState.status === "error") {
     return renderError ? (
-      renderError(currentError, retry)
+      renderError(activeState.error, retry)
     ) : (
-      <ErrorAlert error={currentError} onRetry={retry} />
+      <ErrorAlert error={activeState.error} onRetry={retry} />
     );
   }
-  if (!currentComp) {
-    return fallback;
-  }
-  return createElement(currentComp, componentProps);
+
+  return fallback;
 }
