@@ -1094,6 +1094,14 @@ case "$ref" in
     printf '"sha256:` + strings.Repeat("A1", 32) + `"\n'
     exit 0
     ;;
+  */malformed-multiline:latest)
+    printf '"sha256:` + strings.Repeat("a1", 16) + `"\n"` + strings.Repeat("b2", 16) + `"\n'
+    exit 0
+    ;;
+  */malformed-unclosed:latest)
+    printf '"%s\n' "` + validDigest + `"
+    exit 0
+    ;;
   *)
     exit 1
     ;;
@@ -1116,7 +1124,7 @@ esac
 		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"NAMESPACE=registry.example.com/opengent",
 		"PLAN_BUILD=gateway",
-		"PLAN_ALIAS=ok-valid fail-partial fail-full malformed-short malformed-upper",
+		"PLAN_ALIAS=ok-valid fail-partial fail-full malformed-short malformed-upper malformed-multiline malformed-unclosed",
 		"ALIAS_FROM=latest",
 		"VERSION=abc1234",
 		"GITHUB_OUTPUT="+ghOut,
@@ -1143,7 +1151,7 @@ esac
 	if outputs["alias_refs"] != wantRef {
 		t.Fatalf("alias_refs = %q, want %q", outputs["alias_refs"], wantRef)
 	}
-	wantBuild := "gateway fail-partial fail-full malformed-short malformed-upper"
+	wantBuild := "gateway fail-partial fail-full malformed-short malformed-upper malformed-multiline malformed-unclosed"
 	if outputs["build_targets"] != wantBuild {
 		t.Fatalf("build_targets = %q, want %q", outputs["build_targets"], wantBuild)
 	}

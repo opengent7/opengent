@@ -345,12 +345,13 @@ jobs:
             inspect_dir=$(mktemp -d)
             trap 'rm -rf "$inspect_dir"' EXIT
             pids=()
+            digest_json_re='^"(sha256:[0-9a-f]{64})"$'
             for c in "${candidates[@]}"; do
               (
                 if raw=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${NAMESPACE}/${c}:${ALIAS_FROM}" 2>/dev/null); then
-                  d=$(printf '%s' "$raw" | tr -d '"\r\n')
-                  if [[ "$d" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-                    printf '%s' "$d" > "${inspect_dir}/${c}.digest"
+                  raw=${raw%$'\r'}
+                  if [[ "$raw" =~ $digest_json_re ]]; then
+                    printf '%s' "${BASH_REMATCH[1]}" > "${inspect_dir}/${c}.digest"
                   fi
                 fi
               ) &
