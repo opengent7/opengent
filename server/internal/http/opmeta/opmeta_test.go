@@ -577,6 +577,64 @@ paths:
 		if gotJSON.Limits["POST /api/v1/json-upload"] != 9007199254740993 {
 			t.Fatalf("validJSON limit = %d, want 9007199254740993", gotJSON.Limits["POST /api/v1/json-upload"])
 		}
+
+		percentAndSeqSpec := `openapi: 3.0.3
+info: {title: t, version: "1"}
+components:
+  x-items:
+    "%75pload":
+      post:
+        operationId: other
+        responses: {"200": {description: ok}}
+        x-max-body-bytes: 123
+    upload:
+      post:
+        operationId: upload
+        responses: {"200": {description: ok}}
+        x-max-body-bytes: 9007199254740993
+  x-seq-items:
+    - post:
+        operationId: seqUpload
+        responses: {"200": {description: ok}}
+        x-max-body-bytes: 9223372036854775807
+paths:
+  /u:
+    $ref: "#/components/x-items/%75pload"
+  /s:
+    $ref: "#/components/x-seq-items/0"
+`
+		gotRef, err := LoadFromYAML([]byte(percentAndSeqSpec))
+		if err != nil {
+			t.Fatalf("LoadFromYAML(percent+seq ref): %v", err)
+		}
+		if gotRef.Limits["POST /api/v1/u"] != 9007199254740993 {
+			t.Fatalf("percent-encoded ref limit = %d, want 9007199254740993", gotRef.Limits["POST /api/v1/u"])
+		}
+		if gotRef.Limits["POST /api/v1/s"] != math.MaxInt64 {
+			t.Fatalf("sequence-index ref limit = %d, want %d", gotRef.Limits["POST /api/v1/s"], int64(math.MaxInt64))
+		}
+
+		percentCollisionBadSpec := `openapi: 3.0.3
+info: {title: t, version: "1"}
+components:
+  x-items:
+    "%75pload":
+      post:
+        operationId: other
+        responses: {"200": {description: ok}}
+        x-max-body-bytes: 123
+    upload:
+      post:
+        operationId: upload
+        responses: {"200": {description: ok}}
+        x-max-body-bytes: 16384.000000000001
+paths:
+  /u:
+    $ref: "#/components/x-items/%75pload"
+`
+		if _, err := LoadFromYAML([]byte(percentCollisionBadSpec)); err == nil {
+			t.Fatal("percent-encoded ref pointing to fractional limit succeeded, want error")
+		}
 	})
 }
 

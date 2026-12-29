@@ -5,7 +5,9 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/getkin/kin-openapi/openapi3"
@@ -268,28 +270,50 @@ func resolveLocalRefYAMLNode(root, n *yaml.Node, depth int) (*yaml.Node, error) 
 		return nil, err
 	}
 	refNode, ok := entries["$ref"]
-	if !ok || refNode == nil || refNode.Kind != yaml.ScalarNode || !strings.HasPrefix(refNode.Value, "#/") {
+	if !ok || refNode == nil || refNode.Kind != yaml.ScalarNode || !strings.HasPrefix(refNode.Value, "#") {
 		return n, nil
 	}
-	target, err := lookupJSONPointerYAMLNode(root, refNode.Value[2:])
+	parsedURL, err := url.Parse(refNode.Value)
+	if err != nil {
+		return nil, fmt.Errorf("parse $ref %q: %w", refNode.Value, err)
+	}
+	fragment := parsedURL.Fragment
+	if !strings.HasPrefix(fragment, "/") {
+		return nil, fmt.Errorf("invalid local $ref fragment %q", refNode.Value)
+	}
+	target, err := lookupJSONPointerYAMLNode(root, fragment[1:])
 	if err != nil || target == nil {
-		return n, err
+		return nil, err
 	}
 	return resolveLocalRefYAMLNode(root, target, depth+1)
 }
 
 func lookupJSONPointerYAMLNode(root *yaml.Node, pointer string) (*yaml.Node, error) {
 	cur := derefYAMLNode(root)
+	if pointer == "" {
+		return cur, nil
+	}
 	for _, rawSeg := range strings.Split(pointer, "/") {
 		seg := strings.ReplaceAll(strings.ReplaceAll(rawSeg, "~1", "/"), "~0", "~")
-		if cur == nil || cur.Kind != yaml.MappingNode {
+		if cur == nil {
 			return nil, nil
 		}
-		entries, err := yamlEffectiveMap(cur)
-		if err != nil {
-			return nil, err
+		switch cur.Kind {
+		case yaml.MappingNode:
+			entries, err := yamlEffectiveMap(cur)
+			if err != nil {
+				return nil, err
+			}
+			cur = derefYAMLNode(entries[seg])
+		case yaml.SequenceNode:
+			idx, err := strconv.Atoi(seg)
+			if err != nil || idx < 0 || idx >= len(cur.Content) {
+				return nil, nil
+			}
+			cur = derefYAMLNode(cur.Content[idx])
+		default:
+			return nil, nil
 		}
-		cur = derefYAMLNode(entries[seg])
 	}
 	return cur, nil
 }
