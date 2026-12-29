@@ -31,8 +31,8 @@
     "subagentPendingBadge": "No subagent sync",
     "showDisabled": "Show disabled agents ({count})",
     "hideDisabled": "Hide disabled agents",
-    "syncedWithPolicy": "Synced with Agent CLIs backed by enabled T3 Providers in Agents.",
-    "noneEnabled": "No capability-synced T3 Providers are currently enabled in Agents. Expand below to pick Agent CLIs or leave empty to apply to all.",
+    "syncedWithPolicy": "Synced with Agent CLIs backed by enabled T3 Providers in Agents & access policy.",
+    "noneEnabled": "No capability-synced T3 Providers are currently enabled in Agents & access policy. Expand below to pick Agent CLIs or leave empty to apply to all.",
     "mcpSyncNote": "Automatic MCP sync covers all 7 managed Agent CLIs (Claude Code, Codex, OpenCode, Pi, Antigravity, Qwen Code, and Cursor).",
     "subagentSyncNote": "Automatic managed subagent sync supports Claude Code, Codex (.toml), Cursor, OpenCode, Antigravity, and Qwen Code; Agent CLIs marked \"No subagent sync\" skip subagent files inside instances.",
     "unsupportedEnabled": "Enabled T3 Providers without automatic capability sync yet: {agents}."

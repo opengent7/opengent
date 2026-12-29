@@ -415,7 +415,7 @@ it("clones an existing template via ?from=, selects the cloned preset card, and 
   } as never);
 
   setup({ from: "cim_src" });
-  expect(await screen.findByText(/已从模板「ML Base」（r2）复制配方/)).toBeVisible();
+  expect(await screen.findByText(/已从镜像「ML Base」（r2）复制配方/)).toBeVisible();
   expect(screen.getByLabelText("名称")).toHaveValue("ML Base 副本");
   expect(screen.getByLabelText("Key")).toHaveValue("ml-base-copy");
   expect(screen.getByLabelText("说明")).toHaveValue("Preloaded Python stack");
@@ -443,7 +443,7 @@ it("shows non-retryable copy without retry for 404, standalone 403, and mixed 50
   const first = setup({ from: "cim_missing" });
   expect(
     await screen.findByText(
-      "无法访问来源模板，请确认模板存在且具有查看修订的权限，或从空白配方新建。",
+      "无法访问来源镜像，请确认镜像存在且具有查看修订的权限，或从空白配方新建。",
     ),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
@@ -461,7 +461,7 @@ it("shows non-retryable copy without retry for 404, standalone 403, and mixed 50
   const second = setup({ from: "cim_denied_only" });
   expect(
     await screen.findByText(
-      "无法访问来源模板，请确认模板存在且具有查看修订的权限，或从空白配方新建。",
+      "无法访问来源镜像，请确认镜像存在且具有查看修订的权限，或从空白配方新建。",
     ),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
@@ -477,7 +477,7 @@ it("shows non-retryable copy without retry for 404, standalone 403, and mixed 50
   setup({ from: "cim_forbidden" });
   expect(
     await screen.findByText(
-      "无法访问来源模板，请确认模板存在且具有查看修订的权限，或从空白配方新建。",
+      "无法访问来源镜像，请确认镜像存在且具有查看修订的权限，或从空白配方新建。",
     ),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
@@ -542,15 +542,15 @@ it("fetches fresh revision and permission state on clone entry even when detail 
       <CreateCustomImagePage tenant="acme" from="cim_cached" />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText(/已从模板「Cached Base」（r3）复制配方/)).toBeVisible();
+  expect(await screen.findByText(/已从镜像「Cached Base」（r3）复制配方/)).toBeVisible();
   expect(screen.getByLabelText("系统包（apt）")).toHaveValue("git\nhtop");
   expect(getImg).toHaveBeenCalledTimes(1);
   expect(listRevs).toHaveBeenCalledTimes(1);
 
   await user.click(screen.getByRole("radio", { name: /空白配方/ }));
-  expect(screen.queryByText(/已从模板「Cached Base」（r3）复制配方/)).toBeNull();
+  expect(screen.queryByText(/已从镜像「Cached Base」（r3）复制配方/)).toBeNull();
   await user.click(screen.getByRole("radio", { name: /复制自「Cached Base」/ }));
-  expect(screen.getByText(/已从模板「Cached Base」（r3）复制配方/)).toBeVisible();
+  expect(screen.getByText(/已从镜像「Cached Base」（r3）复制配方/)).toBeVisible();
   first.unmount();
 
   getImg.mockResolvedValueOnce(cachedImage);
@@ -563,7 +563,7 @@ it("fetches fresh revision and permission state on clone entry even when detail 
   );
   expect(
     await screen.findByText(
-      "无法访问来源模板，请确认模板存在且具有查看修订的权限，或从空白配方新建。",
+      "无法访问来源镜像，请确认镜像存在且具有查看修订的权限，或从空白配方新建。",
     ),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
@@ -595,9 +595,9 @@ it("allows retrying transient clone load failures and recovers into the cloned f
     } as never);
 
   setup({ from: "cim_retry" });
-  expect(await screen.findByText("无法加载来源模板，请重试或从空白配方新建。")).toBeVisible();
+  expect(await screen.findByText("无法加载来源镜像，请重试或从空白配方新建。")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "重试" }));
-  expect(await screen.findByText(/已从模板「Retry Base」（r1）复制配方/)).toBeVisible();
+  expect(await screen.findByText(/已从镜像「Retry Base」（r1）复制配方/)).toBeVisible();
   expect(screen.getByLabelText("系统包（apt）")).toHaveValue("curl");
   expect(listRevs).toHaveBeenCalledTimes(2);
 });
@@ -634,7 +634,7 @@ it("preserves cloned drafts and initial r2 baseline across background refetch fa
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByText(/已从模板「BG Base」（r2）复制配方/)).toBeVisible();
+  expect(await screen.findByText(/已从镜像「BG Base」（r2）复制配方/)).toBeVisible();
   expect(screen.getByRole("radio", { name: /复制自「BG Base」/ })).toHaveAttribute(
     "aria-checked",
     "true",
@@ -645,7 +645,7 @@ it("preserves cloned drafts and initial r2 baseline across background refetch fa
   getImg.mockRejectedValueOnce(new Error("network offline"));
   listRevs.mockRejectedValueOnce(new Error("network offline"));
   await client.refetchQueries();
-  expect(screen.queryByText(/无法加载来源模板/)).toBeNull();
+  expect(screen.queryByText(/无法加载来源镜像/)).toBeNull();
   expect(screen.getByLabelText("系统包（apt）")).toHaveValue("git\ncurl");
 
   listRevs.mockResolvedValueOnce({
@@ -672,7 +672,7 @@ it("preserves cloned drafts and initial r2 baseline across background refetch fa
   } as never);
   await client.refetchQueries();
 
-  expect(screen.getByText(/已从模板「BG Base」（r2）复制配方/)).toBeVisible();
+  expect(screen.getByText(/已从镜像「BG Base」（r2）复制配方/)).toBeVisible();
   expect(screen.queryByText(/（r3）/)).toBeNull();
 
   await user.click(screen.getByRole("radio", { name: /空白配方/ }));
@@ -692,7 +692,7 @@ it("handles empty revisions, highest pending revision, and highest rejected revi
   vi.spyOn(api.customImages, "listRevisions").mockResolvedValueOnce({ items: [] } as never);
 
   const first = setup({ from: "cim_empty_rev" });
-  expect(await screen.findByText(/已从模板「Empty Rev」复制基本信息/)).toBeVisible();
+  expect(await screen.findByText(/已从镜像「Empty Rev」复制基本信息/)).toBeVisible();
   expect(screen.getByLabelText("系统包（apt）")).toHaveValue("");
   first.unmount();
 
@@ -720,7 +720,7 @@ it("handles empty revisions, highest pending revision, and highest rejected revi
   } as never);
 
   const second = setup({ from: "cim_empty_rev" });
-  expect(await screen.findByText(/已从模板「Empty Rev」（r2）复制配方/)).toBeVisible();
+  expect(await screen.findByText(/已从镜像「Empty Rev」（r2）复制配方/)).toBeVisible();
   expect(screen.getByLabelText("系统包（apt）")).toHaveValue("jq");
   second.unmount();
 
@@ -757,7 +757,7 @@ it("handles empty revisions, highest pending revision, and highest rejected revi
   } as never);
 
   setup({ from: "cim_empty_rev" });
-  expect(await screen.findByText(/已从模板「Empty Rev」（r3）复制配方/)).toBeVisible();
+  expect(await screen.findByText(/已从镜像「Empty Rev」（r3）复制配方/)).toBeVisible();
   expect(screen.getByLabelText("系统包（apt）")).toHaveValue("ripgrep");
 });
 

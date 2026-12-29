@@ -132,7 +132,7 @@ describe("CustomImagesPage policy drawer", () => {
   it("renders starter template cards, opens preset details sheet, and toggles view mode", async () => {
     const user = userEvent.setup();
     const { changes } = setup();
-    expect(await screen.findByText("官方预设模板")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "官方预设" })).toBeInTheDocument();
     expect(screen.getByText("Python 与 uv")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "查看 Python 与 uv 详情" }));
@@ -155,7 +155,7 @@ describe("CustomImagesPage policy drawer", () => {
       scope: undefined,
       approval: undefined,
     });
-    expect(await screen.findByText("官方预设模板")).toBeVisible();
+    expect(await screen.findByRole("region", { name: "官方预设" })).toBeVisible();
   });
 
   it("still renders starter presets for a direct conflicting URL and switches approval banner to custom", async () => {
@@ -181,7 +181,7 @@ describe("CustomImagesPage policy drawer", () => {
       ],
     } as never);
     const { changes } = setup({ catalog: "presets", status: "active" });
-    expect(await screen.findByText("官方预设模板")).toBeVisible();
+    expect(await screen.findByRole("region", { name: "官方预设" })).toBeVisible();
 
     await user.click(await screen.findByRole("button", { name: "只看待审批" }));
     expect(changes.at(-1)).toMatchObject({ catalog: "custom", approval: "pending" });
@@ -244,7 +244,7 @@ describe("CustomImagesPage policy drawer", () => {
     });
 
     await user.click(screen.getByRole("button", { name: "官方预设" }));
-    await user.click(await screen.findByRole("button", { name: "查看 标准全能运行时 详情" }));
+    await user.click(await screen.findByRole("button", { name: "查看 标准 Runtime 详情" }));
     const customizeLink = await screen.findByRole("link", { name: "基于此定制" });
     expect(JSON.parse(customizeLink.getAttribute("data-search") ?? "{}")).toEqual({});
   });

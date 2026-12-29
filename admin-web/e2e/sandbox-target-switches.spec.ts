@@ -116,7 +116,7 @@ test.describe("sandbox target switches", () => {
       },
     ];
     await page.goto("./");
-    await page.getByRole("link", { name: "算力目标", exact: true }).click();
+    await page.getByRole("link", { name: "机器", exact: true }).click();
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();

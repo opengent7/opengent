@@ -311,7 +311,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     });
 
     useShellStore.setState({ commandOpen: true });
-    await user.click(await screen.findByRole("option", { name: "构建模板" }));
+    await user.click(await screen.findByRole("option", { name: "新建自定义镜像" }));
     expect(mocks.navigate).toHaveBeenLastCalledWith({
       to: "/t/$tenantSlug/config/custom-images/new",
       params: { tenantSlug: "acme" },
@@ -321,10 +321,10 @@ describe("CommandMenu merged sub-view aliases", () => {
     useShellStore.setState({ commandOpen: true });
     await screen.findByRole("combobox");
     expect(screen.queryByRole("option", { name: "新建实例" })).toBeNull();
-    expect(screen.queryByRole("option", { name: "构建模板" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "新建自定义镜像" })).toBeNull();
   });
 
-  it("hides Build template while viaPlatform image build settings are pending or failed", async () => {
+  it("hides New custom image while viaPlatform image build settings are pending or failed", async () => {
     mocks.access = {
       ...ADMIN,
       isSuperAdmin: true,
@@ -335,7 +335,7 @@ describe("CommandMenu merged sub-view aliases", () => {
     renderMenu();
 
     await screen.findByRole("combobox");
-    expect(screen.queryByRole("option", { name: "构建模板" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "新建自定义镜像" })).toBeNull();
   });
 });
 

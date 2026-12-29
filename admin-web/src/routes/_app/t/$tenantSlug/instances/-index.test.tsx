@@ -82,7 +82,7 @@ describe("InstancesRoute create search param sync and template shortcut", () => 
 
     expect(await screen.findByTestId("instances-table")).toBeInTheDocument();
     expect(screen.queryByTestId("create-workspace")).toBeNull();
-    const browseLink = screen.getByRole("link", { name: "浏览模板" });
+    const browseLink = screen.getByRole("link", { name: "浏览自定义镜像" });
     expect(browseLink).toHaveAttribute("href", "/t/acme/config/custom-images?project=prj_1");
     expect(mocks.tableProps).toHaveBeenCalledWith(
       expect.objectContaining({ emptyCreateVariant: "outline" }),
@@ -119,6 +119,6 @@ describe("InstancesRoute create search param sync and template shortcut", () => 
     });
     setupRoute();
     expect(await screen.findByTestId("instances-table")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "浏览模板" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "浏览自定义镜像" })).toBeNull();
   });
 });

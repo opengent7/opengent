@@ -30,7 +30,7 @@
     "empty": "没有匹配的结果",
     "create": "新建",
     "createInstance": "新建实例",
-    "createTemplate": "构建模板",
+    "createTemplate": "新建自定义镜像",
     "actions": "操作",
     "copyLink": "复制当前页面链接",
     "linkCopied": "已复制页面链接",

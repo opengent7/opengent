@@ -101,7 +101,7 @@
   },
   "security": {
     "title": "安全策略",
-    "description": "设置沙箱隔离等级、成员能力扩展（Skill / MCP）边界与受控访问规则；T3 Server 运行权限、客户端形态与 ServerSettings 锁请在「智能体 / T3 受管策略」配置。",
+    "description": "设置沙箱隔离等级、成员能力扩展（Skill / MCP）边界与受控访问规则；T3 Server 运行权限、客户端形态与 ServerSettings 锁请在「Agent 与接入策略 / T3 受管策略」配置。",
     "minSandbox": "最低沙箱等级",
     "minSandboxHelp": "实例的沙箱等级取规格与租户最低等级中较强者。",
     "memberCapabilities": "允许成员自行添加 Skill / MCP",

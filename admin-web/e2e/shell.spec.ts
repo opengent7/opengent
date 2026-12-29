@@ -6,13 +6,13 @@ const TENANT_MENU = [
   "概览",
   "项目",
   "能力中心",
-  "智能体",
+  "Agent 与接入策略",
   "评测",
   "模型",
   "密钥",
   "实例",
-  "算力目标",
-  "模板",
+  "机器",
+  "镜像与模板",
   "出站网络",
   "成员",
   "用量与配额",
@@ -98,7 +98,7 @@ test.describe("menus by role", () => {
       persona: "projectAdmin",
       start: "./",
       url: /\/t\/acme\/projects$/,
-      items: ["项目", "Web", "模板", "用量"],
+      items: ["项目", "Web", "自定义镜像", "用量"],
     },
     {
       persona: "auditor",
@@ -158,14 +158,14 @@ test.describe("menus by role", () => {
         "租户",
         "目录",
         "套餐与资源池",
-        "智能体目录",
-        "运行时",
+        "Agent 目录",
+        "Runtime 版本",
         "镜像构建",
         "审计日志",
         "设置",
       ]);
 
-    await page.getByRole("link", { name: "运行时" }).click();
+    await page.getByRole("link", { name: "Runtime 版本" }).click();
     await expect(page).toHaveURL(/\/platform\/runtimes$/);
 
     await page.getByRole("button", { name: "切换租户" }).click();
@@ -373,7 +373,7 @@ test.describe("shell", () => {
     await expect(page).toHaveURL(/\/t\/acme\/instances/);
 
     await page.keyboard.press("ControlOrMeta+k");
-    await page.getByPlaceholder("输入页面、租户或命令…").fill("构建模板");
+    await page.getByPlaceholder("输入页面、租户或命令…").fill("新建自定义镜像");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/t\/acme\/config\/custom-images\/new$/);
   });
