@@ -157,6 +157,25 @@ type MigrationHandleDriver interface {
 	SupportsMigrationHandles() bool
 }
 
+type HandleState string
+
+const (
+	HandleStateRunning       HandleState = "running"
+	HandleStateStopped       HandleState = "stopped"
+	HandleStateAbsent        HandleState = "absent"
+	HandleStateTransitioning HandleState = "transitioning"
+	HandleStateFailed        HandleState = "failed"
+	HandleStateUnknown       HandleState = "unknown"
+)
+
+type HandleStateInspector interface {
+	InspectHandleState(ctx context.Context, t Target, inst provider.Instance, providerHandle string) (HandleState, error)
+}
+
+type PlacementHandleDiscoverer interface {
+	DiscoverHandle(ctx context.Context, t Target, inst provider.Instance) (handle string, found bool, err error)
+}
+
 func ValidateDriver(name string, d Driver) error {
 	if driverIsNil(d) {
 		return fmt.Errorf("sandbox driver %q is nil", name)

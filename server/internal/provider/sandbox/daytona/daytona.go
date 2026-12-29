@@ -84,17 +84,19 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver                   = (*Driver)(nil)
-	_ sandbox.DescriptorProvider       = (*Driver)(nil)
-	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
-	_ sandbox.StopStateInspector       = (*Driver)(nil)
-	_ sandbox.Limits                   = (*Driver)(nil)
-	_ sandbox.TokenDeliverer           = (*Driver)(nil)
-	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
-	_ sandbox.TemplatePreparer         = (*Driver)(nil)
-	_ sandbox.TemplateRemover          = (*Driver)(nil)
-	_ sandbox.AccountChecker           = (*Driver)(nil)
-	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
+	_ sandbox.Driver                    = (*Driver)(nil)
+	_ sandbox.DescriptorProvider        = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier  = (*Driver)(nil)
+	_ sandbox.StopStateInspector        = (*Driver)(nil)
+	_ sandbox.Limits                    = (*Driver)(nil)
+	_ sandbox.TokenDeliverer            = (*Driver)(nil)
+	_ sandbox.EnsureTokenDriver         = (*Driver)(nil)
+	_ sandbox.TemplatePreparer          = (*Driver)(nil)
+	_ sandbox.TemplateRemover           = (*Driver)(nil)
+	_ sandbox.AccountChecker            = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver     = (*Driver)(nil)
+	_ sandbox.HandleStateInspector      = (*Driver)(nil)
+	_ sandbox.PlacementHandleDiscoverer = (*Driver)(nil)
 )
 
 func (*Driver) SupportsMigrationHandles() bool { return true }
@@ -902,6 +904,9 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	if err != nil || s == nil {
 		return err
 	}
+	if r.OnDiscoveredHandle != nil {
+		r.OnDiscoveredHandle(s.ID)
+	}
 	if s.State != stateDestroying && !slices.Contains(stable, s.State) {
 		if s, err = d.waitStable(ctx, t, r.Instance.ID, s.ID, append(slices.Clone(stable), stateDestroying)...); err != nil || s == nil {
 			return err
@@ -953,6 +958,42 @@ func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, in
 		return false, err
 	}
 	return s == nil, nil
+}
+
+func (d *Driver) DiscoverHandle(ctx context.Context, t sandbox.Target, inst provider.Instance) (string, bool, error) {
+	s, err := d.get(ctx, t, inst.ID, "")
+	if err != nil || s == nil {
+		return "", false, err
+	}
+	return s.ID, true, nil
+}
+
+func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (sandbox.HandleState, error) {
+	handle := strings.TrimSpace(providerHandle)
+	if handle == "" {
+		return sandbox.HandleStateUnknown, errors.New("daytona: provider handle is required to inspect state")
+	}
+	s, err := d.getByHandle(ctx, t, inst.ID, handle)
+	if err != nil {
+		return sandbox.HandleStateUnknown, err
+	}
+	if s == nil {
+		return sandbox.HandleStateAbsent, nil
+	}
+	switch s.State {
+	case stateStarted:
+		return sandbox.HandleStateRunning, nil
+	case stateStopped, stateArchived, statePaused:
+		return sandbox.HandleStateStopped, nil
+	case stateDestroyed:
+		return sandbox.HandleStateAbsent, nil
+	case stateError, stateBuildFail:
+		return sandbox.HandleStateFailed, nil
+	case stateDestroying, "starting", "stopping", "creating", "archiving", "restoring", "resizing", "pulling_snapshot", "pending_build", "building_snapshot":
+		return sandbox.HandleStateTransitioning, nil
+	default:
+		return sandbox.HandleStateUnknown, nil
+	}
 }
 
 type platformEgress struct {

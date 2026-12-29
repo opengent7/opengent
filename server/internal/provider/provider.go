@@ -233,12 +233,13 @@ type StopRequest struct {
 }
 
 type DeleteRequest struct {
-	AttemptID      string
-	Instance       Instance
-	Rebuild        bool
-	KeepData       bool
-	FenceSeq       uint64
-	ProviderHandle string
+	AttemptID          string
+	Instance           Instance
+	Rebuild            bool
+	KeepData           bool
+	FenceSeq           uint64
+	ProviderHandle     string
+	OnDiscoveredHandle func(handle string)
 }
 
 const (

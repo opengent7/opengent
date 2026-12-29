@@ -198,6 +198,8 @@ func (s *NodeService) NodeMessage(ctx context.Context, nodeID string, msg *tunne
 		return s.nodeInfo(ctx, nodeID, m.NodeInfo)
 	case *tunnelv1.AgentMessage_Result:
 		return s.result(ctx, nodeID, m.Result)
+	case *tunnelv1.AgentMessage_SyncMigrationLeaseResult:
+		return s.syncMigrationLeaseResult(ctx, nodeID, m.SyncMigrationLeaseResult)
 	case *tunnelv1.AgentMessage_Status:
 		return s.recordStatus(ctx, nodeID, m.Status)
 	case *tunnelv1.AgentMessage_Reconcile:

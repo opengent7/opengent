@@ -340,7 +340,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		keep := delReq.GetKeepVolume()
 		run = func(ctx context.Context) error {
 			if delReq.GetMigrationLeaseId() != "" || migID != "" {
-				if code, aerr := a.ensureMigrationLeases().AuthorizeDelete(delReq); aerr != nil {
+				leases := a.ensureMigrationLeases()
+				unlockMigOp := leases.lockInstanceOp(instanceID)
+				defer unlockMigOp()
+				if code, aerr := leases.AuthorizeDelete(delReq); aerr != nil {
 					return &migrationAuthError{code: code, msg: aerr.Error()}
 				}
 			}
@@ -407,28 +410,28 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			}
 			if !a.supportsDataProtection() ||
 				(msg.GetEnsure().GetInPlaceIdentityRepair() && !a.supportsIdentityRepair()) {
-				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+				a.reportOperation(ctx, instanceID, attachMigrationMeta(&tunnelv1.OperationResult{
 					OperationId: opID, ErrorCode: provider.CodeDataProtectionUnsupported,
 					Message: "upgrade the node and configure persistent operation state before protected startup",
-				})
+				}, migID, migRole, migFenceSeq))
 				return
 			}
 		}
 		if kind == "ensure" && a.ops != nil && opID != "" {
 			if stale, reason := a.ops.checkEnsure(instanceID, opID, fenceSeq); stale {
 				a.logger.Warn("rejecting stale ensure operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
-				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+				a.reportOperation(ctx, instanceID, attachMigrationMeta(&tunnelv1.OperationResult{
 					OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: reason,
-				})
+				}, migID, migRole, migFenceSeq))
 				return
 			}
 		}
 		if kind == "delete" && a.ops != nil && opID != "" {
 			if stale, reason := a.ops.checkDelete(instanceID, opID, fenceSeq); stale {
 				a.logger.Warn("rejecting stale delete operation on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
-				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+				a.reportOperation(ctx, instanceID, attachMigrationMeta(&tunnelv1.OperationResult{
 					OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: reason,
-				})
+				}, migID, migRole, migFenceSeq))
 				return
 			}
 		}
@@ -597,7 +600,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		if msg.GetEnsure() != nil && a.ensureGate != nil {
 			if err := a.ensureGate.Check(ctx); err != nil {
-				res := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: errorCode(err), Message: err.Error()}
+				res := attachMigrationMeta(&tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: errorCode(err), Message: err.Error()}, migID, migRole, migFenceSeq)
 				if a.ops != nil && a.ops.unusedDataGrant(msg.GetEnsure()) {
 					res.DataGeneration, res.DataOwnerOpId = dataGeneration, dataOwnerOpID
 				}
@@ -613,9 +616,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			berr := a.ops.beginInternal(instanceID, kind, opID, expectedRunOpID, fenceSeq, verifiedContainerID,
 				kind == "stop" && opID != "", msg.GetEnsure(), &allowCreateData)
 			if errors.Is(berr, provider.ErrDataAuthorization) {
-				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+				a.reportOperation(ctx, instanceID, attachMigrationMeta(&tunnelv1.OperationResult{
 					OperationId: opID, ErrorCode: provider.CodeDataAuthorization, Message: berr.Error(),
-				})
+				}, migID, migRole, migFenceSeq))
 				return
 			}
 			if berr != nil {
@@ -1025,6 +1028,22 @@ func errorCode(err error) string {
 }
 
 func typeName(msg *tunnelv1.ControlMessage) string { return fmt.Sprintf("%T", msg.GetPayload()) }
+
+func attachMigrationMeta(res *tunnelv1.OperationResult, migID string, migRole tunnelv1.MigrationLeaseRole, migFenceSeq uint64) *tunnelv1.OperationResult {
+	if res == nil {
+		return nil
+	}
+	if res.GetMigrationId() == "" {
+		res.MigrationId = migID
+	}
+	if res.GetMigrationLeaseRole() == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
+		res.MigrationLeaseRole = migRole
+	}
+	if res.GetMigrationFenceSeq() == 0 {
+		res.MigrationFenceSeq = migFenceSeq
+	}
+	return res
+}
 
 func diskBytes(path string) int64 {
 	if path == "" {

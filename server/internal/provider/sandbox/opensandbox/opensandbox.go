@@ -57,14 +57,16 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver                   = (*Driver)(nil)
-	_ sandbox.DescriptorProvider       = (*Driver)(nil)
-	_ sandbox.DataKeeper               = (*Driver)(nil)
-	_ sandbox.TokenDeliverer           = (*Driver)(nil)
-	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
-	_ sandbox.StopStateInspector       = (*Driver)(nil)
-	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
-	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
+	_ sandbox.Driver                    = (*Driver)(nil)
+	_ sandbox.DescriptorProvider        = (*Driver)(nil)
+	_ sandbox.DataKeeper                = (*Driver)(nil)
+	_ sandbox.TokenDeliverer            = (*Driver)(nil)
+	_ sandbox.EnsureTokenDriver         = (*Driver)(nil)
+	_ sandbox.StopStateInspector        = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier  = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver     = (*Driver)(nil)
+	_ sandbox.HandleStateInspector      = (*Driver)(nil)
+	_ sandbox.PlacementHandleDiscoverer = (*Driver)(nil)
 )
 
 func (*Driver) SupportsMigrationHandles() bool { return true }
@@ -996,6 +998,9 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	if err != nil {
 		return err
 	}
+	if s != nil && r.OnDiscoveredHandle != nil {
+		r.OnDiscoveredHandle(s.ID)
+	}
 	if r.Instance.IsEphemeral() && !r.Rebuild && !r.KeepData {
 		handle := ""
 		if s != nil {
@@ -1060,4 +1065,43 @@ func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, in
 	}
 	current, err := d.findOwned(ctx, t, inst)
 	return current == nil && err == nil, err
+}
+
+func (d *Driver) DiscoverHandle(ctx context.Context, t sandbox.Target, inst provider.Instance) (string, bool, error) {
+	s, err := d.findOwned(ctx, t, inst)
+	if err != nil || s == nil {
+		return "", false, err
+	}
+	return s.ID, true, nil
+}
+
+func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (sandbox.HandleState, error) {
+	if err := validPlacement(t, inst); err != nil {
+		return sandbox.HandleStateUnknown, err
+	}
+	handle := strings.TrimSpace(providerHandle)
+	if handle == "" {
+		return sandbox.HandleStateUnknown, errors.New("opensandbox: provider handle is required to inspect state")
+	}
+	s, err := d.readOwned(ctx, t, inst, handle)
+	if notFound(err) {
+		return sandbox.HandleStateAbsent, nil
+	}
+	if err != nil {
+		return sandbox.HandleStateUnknown, err
+	}
+	switch s.Status.State {
+	case "Running":
+		return sandbox.HandleStateRunning, nil
+	case "Paused":
+		return sandbox.HandleStateStopped, nil
+	case "Terminated":
+		return sandbox.HandleStateAbsent, nil
+	case "Pending", "Resuming", "Pausing", "Deleting", "Terminating":
+		return sandbox.HandleStateTransitioning, nil
+	case "Failed":
+		return sandbox.HandleStateFailed, nil
+	default:
+		return sandbox.HandleStateUnknown, nil
+	}
 }

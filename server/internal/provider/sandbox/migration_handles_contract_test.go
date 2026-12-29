@@ -811,3 +811,354 @@ func TestAllBuiltInAndExtensionDriversMigrationHandleContracts(t *testing.T) {
 		})
 	}
 }
+
+type handleRecordingDriver struct {
+	ensureCalls atomic.Int32
+	block       chan struct{}
+	started     chan struct{}
+	failFirst   atomic.Bool
+	handle      string
+}
+
+func (d *handleRecordingDriver) Capabilities() provider.Capabilities {
+	return provider.Capabilities{Hosting: domain.SandboxSelfHosted}
+}
+
+func (d *handleRecordingDriver) Check(context.Context, sandbox.Target) provider.SandboxCheck {
+	return provider.SandboxCheck{Reachable: true, Authorized: true}
+}
+
+func (d *handleRecordingDriver) Ensure(_ context.Context, _ sandbox.Target, r provider.EnsureRequest) error {
+	n := d.ensureCalls.Add(1)
+	if d.started != nil && n == 1 {
+		close(d.started)
+	}
+	if d.block != nil && n == 1 {
+		<-d.block
+	}
+	if d.failFirst.Swap(false) {
+		return errors.New("transient ensure failure")
+	}
+	if r.OnCreatedHandle != nil {
+		r.OnCreatedHandle(d.handle)
+	}
+	return nil
+}
+
+func (d *handleRecordingDriver) Stop(context.Context, sandbox.Target, provider.StopRequest) error {
+	return nil
+}
+
+func (d *handleRecordingDriver) Delete(context.Context, sandbox.Target, provider.DeleteRequest) error {
+	return nil
+}
+
+func (d *handleRecordingDriver) SupportsMigrationHandles() bool { return true }
+
+func TestAttemptGateHandleReplayRetryAndConcurrentCoalescing(t *testing.T) {
+	ctx := context.Background()
+	drv := &handleRecordingDriver{handle: "sbx_cached_1", block: make(chan struct{}), started: make(chan struct{})}
+	router := &sandbox.Router{
+		Drivers: map[string]sandbox.Driver{domain.SandboxDriverOpenSandbox: drv},
+		Lookup: func(_ context.Context, tenantID, targetID string) (sandbox.Target, error) {
+			return sandbox.Target{ID: targetID, TenantID: tenantID, Driver: domain.SandboxDriverOpenSandbox, ConfigurationRevision: 1}, nil
+		},
+	}
+	disp := sandbox.PlacementDispatch{
+		Action:                 sandbox.PlacementActionActivateOrWake,
+		TenantID:               "tnt_1",
+		TargetID:               "tgt_1",
+		InstanceID:             "ins_1",
+		PlacementID:            "plm_1",
+		OperationID:            "opr_1",
+		AttemptID:              "opr_1.act.1",
+		FenceSeq:               1,
+		ExpectedDriver:         domain.SandboxDriverOpenSandbox,
+		ExpectedConfigRevision: 1,
+	}
+	inst := provider.Instance{ID: "ins_1", TenantID: "tnt_1", TargetID: "tgt_1"}
+	verifyOK := func(context.Context, sandbox.PlacementDispatch) error { return nil }
+
+	var wg sync.WaitGroup
+	got := make([]string, 3)
+	errs := make([]error, 3)
+	for i := range 3 {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			var obs string
+			errs[idx] = router.ExecutePlacementAction(ctx, disp, sandbox.PlacementActionRequest{
+				Ensure: &provider.EnsureRequest{
+					Instance:               inst,
+					ExpectedProviderHandle: "sbx_cached_1",
+					AttemptID:              disp.AttemptID,
+					FenceSeq:               1,
+					OnCreatedHandle:        func(h string) { obs = h },
+				},
+			}, verifyOK)
+			got[idx] = obs
+		}(i)
+	}
+	<-drv.started
+	time.Sleep(20 * time.Millisecond)
+	close(drv.block)
+	wg.Wait()
+	for i := range 3 {
+		if errs[i] != nil || got[i] != "sbx_cached_1" {
+			t.Fatalf("coalesced caller %d: err=%v got=%q, want sbx_cached_1", i, errs[i], got[i])
+		}
+	}
+	if drv.ensureCalls.Load() != 1 {
+		t.Fatalf("expected coalesced concurrent calls to run Ensure once, got %d", drv.ensureCalls.Load())
+	}
+
+	var retryObs string
+	if err := router.ExecutePlacementAction(ctx, disp, sandbox.PlacementActionRequest{
+		Ensure: &provider.EnsureRequest{
+			Instance:               inst,
+			ExpectedProviderHandle: "sbx_cached_1",
+			AttemptID:              disp.AttemptID,
+			FenceSeq:               1,
+			OnCreatedHandle:        func(h string) { retryObs = h },
+		},
+	}, verifyOK); err != nil {
+		t.Fatalf("sequential cached retry failed: %v", err)
+	}
+	if retryObs != "sbx_cached_1" || drv.ensureCalls.Load() != 1 {
+		t.Fatalf("cached retry must replay handle without re-invoking Ensure: obs=%q calls=%d", retryObs, drv.ensureCalls.Load())
+	}
+
+	drv2 := &handleRecordingDriver{handle: "sbx_retry_ok"}
+	drv2.failFirst.Store(true)
+	router2 := &sandbox.Router{
+		Drivers: map[string]sandbox.Driver{domain.SandboxDriverOpenSandbox: drv2},
+		Lookup:  router.Lookup,
+	}
+	disp2 := disp
+	disp2.AttemptID = "opr_2.act.1"
+	if err := router2.ExecutePlacementAction(ctx, disp2, sandbox.PlacementActionRequest{
+		Ensure: &provider.EnsureRequest{Instance: inst, ExpectedProviderHandle: "sbx_retry_ok", AttemptID: disp2.AttemptID, FenceSeq: 1},
+	}, verifyOK); err == nil {
+		t.Fatal("expected first attempt to fail")
+	}
+	var afterErrObs string
+	if err := router2.ExecutePlacementAction(ctx, disp2, sandbox.PlacementActionRequest{
+		Ensure: &provider.EnsureRequest{
+			Instance:               inst,
+			ExpectedProviderHandle: "sbx_retry_ok",
+			AttemptID:              disp2.AttemptID,
+			FenceSeq:               1,
+			OnCreatedHandle:        func(h string) { afterErrObs = h },
+		},
+	}, verifyOK); err != nil || afterErrObs != "sbx_retry_ok" {
+		t.Fatalf("retry after error: err=%v obs=%q", err, afterErrObs)
+	}
+}
+
+func TestComputeSDKAndNativeSandboxCodexR1Boundaries(t *testing.T) {
+	ctx := context.Background()
+	for _, kind := range []string{"computesdk", "nativesandbox"} {
+		t.Run(kind, func(t *testing.T) {
+			var mu sync.Mutex
+			aliasBound := true
+			handleExists := true
+			handleID := "sbx_real_B"
+			handleState := "running"
+			respIDOverride := ""
+			var deletePaths []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				defer mu.Unlock()
+				switch {
+				case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/"):
+					id := strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/")
+					switch id {
+					case "ins_alias":
+						if !aliasBound || !handleExists {
+							w.WriteHeader(http.StatusNotFound)
+							return
+						}
+					case handleID:
+						if !handleExists {
+							w.WriteHeader(http.StatusNotFound)
+							return
+						}
+					default:
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					outID := handleID
+					if respIDOverride != "" {
+						if respIDOverride == "<empty>" {
+							outID = ""
+						} else {
+							outID = respIDOverride
+						}
+					}
+					_ = json.NewEncoder(w).Encode(map[string]string{"id": outID, "state": handleState})
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start"):
+					handleState = "running"
+					w.WriteHeader(http.StatusOK)
+				case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop"):
+					id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/stop")
+					if !handleExists || id != handleID {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					handleState = "stopped"
+					w.WriteHeader(http.StatusOK)
+				case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/"):
+					id := strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/")
+					deletePaths = append(deletePaths, id)
+					if id == handleID {
+						aliasBound = false
+						handleState = "deleting"
+						w.WriteHeader(http.StatusAccepted)
+						return
+					}
+					w.WriteHeader(http.StatusNotFound)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			var drv sandbox.Driver
+			var tgt sandbox.Target
+			if kind == "computesdk" {
+				drv = &computesdk.Driver{HTTP: srv.Client()}
+				tgt = sandbox.Target{
+					ID: "tgt_r1", TenantID: "tnt_1", Driver: domain.SandboxDriverComputeSDK, Hosting: domain.SandboxSaaS,
+					Endpoint: srv.URL, APIKey: "sk-1", ExtraOptions: map[string]string{computesdk.OptionSubProvider: "beam"},
+				}
+			} else {
+				p, _ := nativesandbox.LookupProfile(domain.SandboxDriverModal)
+				drv = nativesandbox.NewDriver(p, srv.Client(), srv.Client())
+				tgt = sandbox.Target{
+					ID: "tgt_r1", TenantID: "tnt_1", Driver: domain.SandboxDriverModal, Hosting: domain.SandboxSaaS,
+					Endpoint: srv.URL, APIKey: "sk-1",
+				}
+			}
+			inst := provider.Instance{ID: "ins_alias", TenantID: "tnt_1", TargetID: "tgt_r1"}
+
+			mu.Lock()
+			respIDOverride = "<empty>"
+			handleState = "running"
+			mu.Unlock()
+			var gotHandle string
+			if err := drv.Ensure(ctx, tgt, provider.EnsureRequest{
+				Instance: inst, AllowCreateData: true, OnCreatedHandle: func(h string) { gotHandle = h },
+			}); err == nil || gotHandle != "" {
+				t.Fatalf("%s rediscovery with empty ID must fail closed, err=%v got=%q", kind, err, gotHandle)
+			}
+
+			mu.Lock()
+			respIDOverride = ""
+			handleState = "starting"
+			mu.Unlock()
+			if err := drv.Ensure(ctx, tgt, provider.EnsureRequest{
+				Instance: inst, AllowCreateData: true, OnCreatedHandle: func(h string) { gotHandle = h },
+			}); err == nil {
+				t.Fatalf("%s rediscovery in starting state must fail closed", kind)
+			}
+
+			mu.Lock()
+			handleState = "stopped"
+			mu.Unlock()
+			if err := drv.Ensure(ctx, tgt, provider.EnsureRequest{
+				Instance: inst, AllowCreateData: true, OnCreatedHandle: func(h string) { gotHandle = h },
+			}); err != nil || gotHandle != handleID {
+				t.Fatalf("%s rediscovery from stopped: err=%v got=%q want %q", kind, err, gotHandle, handleID)
+			}
+
+			inspector := drv.(sandbox.StopStateInspector)
+			mu.Lock()
+			handleState = "starting"
+			mu.Unlock()
+			if stopped, known, err := inspector.IsStopped(ctx, tgt, inst); err != nil || stopped || known {
+				t.Fatalf("%s IsStopped(starting) = (%v,%v,%v), want (false,false,nil)", kind, stopped, known, err)
+			}
+
+			hInspector := drv.(sandbox.HandleStateInspector)
+			stateMatrix := []struct {
+				raw  string
+				want sandbox.HandleState
+			}{
+				{"running", sandbox.HandleStateRunning},
+				{"stopped", sandbox.HandleStateStopped},
+				{"paused", sandbox.HandleStateStopped},
+				{"starting", sandbox.HandleStateTransitioning},
+				{"stopping", sandbox.HandleStateTransitioning},
+				{"deleting", sandbox.HandleStateTransitioning},
+				{"failed", sandbox.HandleStateFailed},
+				{"terminated", sandbox.HandleStateAbsent},
+				{"mystery", sandbox.HandleStateUnknown},
+			}
+			for _, tc := range stateMatrix {
+				mu.Lock()
+				handleState = tc.raw
+				mu.Unlock()
+				gotSt, err := hInspector.InspectHandleState(ctx, tgt, inst, handleID)
+				if err != nil || gotSt != tc.want {
+					t.Fatalf("%s InspectHandleState(%q) = (%q, %v), want %q", kind, tc.raw, gotSt, err, tc.want)
+				}
+			}
+			mu.Lock()
+			respIDOverride = "sbx_other"
+			handleState = "running"
+			mu.Unlock()
+			if _, err := hInspector.InspectHandleState(ctx, tgt, inst, handleID); err == nil {
+				t.Fatalf("%s InspectHandleState must fail on mismatched ID", kind)
+			}
+			mu.Lock()
+			respIDOverride = ""
+			mu.Unlock()
+
+			if err := drv.Stop(ctx, tgt, provider.StopRequest{
+				Instance: inst, ProviderHandle: "sbx_missing_404", AllowAbsent: false,
+			}); err == nil {
+				t.Fatalf("%s Stop with ProviderHandle and AllowAbsent=false must fail on 404", kind)
+			}
+
+			disc := drv.(sandbox.PlacementHandleDiscoverer)
+			mu.Lock()
+			aliasBound = true
+			handleExists = true
+			handleState = "running"
+			deletePaths = nil
+			mu.Unlock()
+			foundID, found, err := disc.DiscoverHandle(ctx, tgt, inst)
+			if err != nil || !found || foundID != handleID {
+				t.Fatalf("%s DiscoverHandle = (%q,%v,%v), want (%q,true,nil)", kind, foundID, found, err, handleID)
+			}
+
+			var cbHandle string
+			if err := drv.Delete(ctx, tgt, provider.DeleteRequest{
+				Instance:           inst,
+				Rebuild:            true,
+				OnDiscoveredHandle: func(h string) { cbHandle = h },
+			}); err != nil {
+				t.Fatalf("%s Delete dispatched_unknown: %v", kind, err)
+			}
+			if cbHandle != handleID {
+				t.Fatalf("%s OnDiscoveredHandle = %q, want %q", kind, cbHandle, handleID)
+			}
+			mu.Lock()
+			paths := append([]string(nil), deletePaths...)
+			mu.Unlock()
+			if len(paths) != 1 || paths[0] != handleID {
+				t.Fatalf("%s Delete must delete ONLY discovered handle %q and never fallback to alias, got %v", kind, handleID, paths)
+			}
+			ver := drv.(sandbox.EphemeralAbsenceVerifier)
+			if absent, err := ver.VerifyEphemeralAbsent(ctx, tgt, inst, handleID); err != nil || absent {
+				t.Fatalf("%s VerifyEphemeralAbsent(%q) while deleting = (%v,%v), want (false,nil)", kind, handleID, absent, err)
+			}
+			mu.Lock()
+			handleExists = false
+			mu.Unlock()
+			if absent, err := ver.VerifyEphemeralAbsent(ctx, tgt, inst, handleID); err != nil || !absent {
+				t.Fatalf("%s VerifyEphemeralAbsent(%q) after 404 = (%v,%v), want (true,nil)", kind, handleID, absent, err)
+			}
+		})
+	}
+}

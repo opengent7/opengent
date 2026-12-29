@@ -493,7 +493,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		preempt = true
 		run = func(ctx context.Context) error {
 			if delReq.GetMigrationLeaseId() != "" || migID != "" {
-				if code, aerr := a.ensureMigrationLeases().AuthorizeDelete(delReq); aerr != nil {
+				leases := a.ensureMigrationLeases()
+				unlockMigOp := leases.lockInstanceOp(instanceID)
+				defer unlockMigOp()
+				if code, aerr := leases.AuthorizeDelete(delReq); aerr != nil {
 					return &migrationAuthError{code: code, msg: aerr.Error()}
 				}
 			}
@@ -600,7 +603,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, cached, requireDurableStopAck, false, false, false)
 				return
 			} else if staleReason != "" {
-				staleRes := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: staleReason}
+				staleRes := &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: staleReason,
+					MigrationId: migID, MigrationLeaseRole: migRole, MigrationFenceSeq: migFenceSeq,
+				}
 				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, staleRes, requireDurableStopAck, false, false, false)
 				return
 			}

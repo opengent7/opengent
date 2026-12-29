@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -481,4 +482,134 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 			t.Fatalf("StoredOperatorResult lost migration fields: %+v", replayed)
 		}
 	})
+}
+
+type blockingOpDeleter struct {
+	*fakeInstances
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingOpDeleter) DeleteFor(ctx context.Context, _, _, id, opID string, _ uint64) error {
+	b.once.Do(func() {
+		if b.entered != nil {
+			close(b.entered)
+		}
+		if b.release != nil {
+			<-b.release
+		}
+	})
+	return b.Delete(ctx, id, opID)
+}
+
+func (b *blockingOpDeleter) WaitGoneFor(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
+
+type failingOpResultStore struct {
+	err error
+}
+
+func (f *failingOpResultStore) Load(context.Context) (ResultSnapshot, error) {
+	return ResultSnapshot{}, nil
+}
+
+func (f *failingOpResultStore) Save(context.Context, ResultSnapshot) error {
+	return f.err
+}
+
+func TestOperatorMigrationDeleteSerializationAndPersistErrorMetadata(t *testing.T) {
+	ctx := context.Background()
+	inst := &blockingOpDeleter{
+		fakeInstances: newFake(),
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	a := New(inst, nil, quietOpLog)
+	if err := a.SetResultStore(ctx, &failingOpResultStore{err: errors.New("configmap write failed")}); err != nil {
+		t.Fatal(err)
+	}
+	sender := &opCaptureSender{}
+	a.SetSender(sender)
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:          "op-sync-1",
+				InstanceId:         "ins_op_race",
+				MigrationId:        "mig_op_race",
+				MigrationLeaseId:   "nml_op_race",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+				MigrationFenceSeq:  5,
+			},
+		},
+	})
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Delete{
+			Delete: &tunnelv1.DeleteInstance{
+				OperationId:        "opr_op.cleanup.1",
+				InstanceId:         "ins_op_race",
+				KeepVolume:         false,
+				FenceSeq:           5,
+				MigrationId:        "mig_op_race",
+				MigrationLeaseId:   "nml_op_race",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+				MigrationFenceSeq:  5,
+			},
+		},
+	})
+	select {
+	case <-inst.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("operator delete did not enter DeleteFor")
+	}
+
+	revokeDone := make(chan struct{})
+	go func() {
+		defer close(revokeDone)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:         "op-sync-revoke",
+					InstanceId:        "ins_op_race",
+					MigrationId:       "mig_op_race",
+					MigrationLeaseId:  "nml_op_race",
+					MigrationFenceSeq: 6,
+					Revoke:            true,
+				},
+			},
+		})
+	}()
+
+	select {
+	case <-revokeDone:
+		t.Fatal("operator revoke must block on instance op lock until in-flight migration delete finishes")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(inst.release)
+	select {
+	case <-revokeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("operator revoke did not finish after delete completed")
+	}
+	a.wg.Wait()
+
+	var sawPersistErrWithMeta bool
+	sender.mu.Lock()
+	for _, msg := range sender.msgs {
+		if r := msg.GetResult(); r != nil && r.GetOperationId() == "opr_op.cleanup.1" {
+			if !r.GetOk() && r.GetErrorCode() == "STATE_PERSIST_ERROR" &&
+				r.GetMigrationId() == "mig_op_race" &&
+				r.GetMigrationLeaseRole() == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP &&
+				r.GetMigrationFenceSeq() == 5 {
+				sawPersistErrWithMeta = true
+			}
+		}
+	}
+	sender.mu.Unlock()
+	if !sawPersistErrWithMeta {
+		t.Fatalf("STATE_PERSIST_ERROR on operator migration delete lost migration metadata: %+v", sender.msgs)
+	}
 }

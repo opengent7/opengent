@@ -84,21 +84,23 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver                   = (*Driver)(nil)
-	_ sandbox.DescriptorProvider       = (*Driver)(nil)
-	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
-	_ sandbox.StopStateInspector       = (*Driver)(nil)
-	_ sandbox.TokenDeliverer           = (*Driver)(nil)
-	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
-	_ sandbox.TemplatePreparer         = (*Driver)(nil)
-	_ sandbox.Renewer                  = (*Driver)(nil)
-	_ sandbox.Limits                   = (*Driver)(nil)
-	_ sandbox.EgressApplier            = (*Driver)(nil)
-	_ sandbox.SessionLimiter           = (*Driver)(nil)
-	_ sandbox.TemplateRemover          = (*Driver)(nil)
-	_ sandbox.AccountChecker           = (*Driver)(nil)
-	_ sandbox.ShapeFitter              = (*Driver)(nil)
-	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
+	_ sandbox.Driver                    = (*Driver)(nil)
+	_ sandbox.DescriptorProvider        = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier  = (*Driver)(nil)
+	_ sandbox.StopStateInspector        = (*Driver)(nil)
+	_ sandbox.TokenDeliverer            = (*Driver)(nil)
+	_ sandbox.EnsureTokenDriver         = (*Driver)(nil)
+	_ sandbox.TemplatePreparer          = (*Driver)(nil)
+	_ sandbox.Renewer                   = (*Driver)(nil)
+	_ sandbox.Limits                    = (*Driver)(nil)
+	_ sandbox.EgressApplier             = (*Driver)(nil)
+	_ sandbox.SessionLimiter            = (*Driver)(nil)
+	_ sandbox.TemplateRemover           = (*Driver)(nil)
+	_ sandbox.AccountChecker            = (*Driver)(nil)
+	_ sandbox.ShapeFitter               = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver     = (*Driver)(nil)
+	_ sandbox.HandleStateInspector      = (*Driver)(nil)
+	_ sandbox.PlacementHandleDiscoverer = (*Driver)(nil)
 )
 
 func (*Driver) SupportsMigrationHandles() bool { return true }
@@ -708,6 +710,57 @@ func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.
 		return false, true, nil
 	default:
 		return false, false, nil
+	}
+}
+
+func (d *Driver) DiscoverHandle(ctx context.Context, t sandbox.Target, inst provider.Instance) (string, bool, error) {
+	r, err := d.resource(ctx, t, inst)
+	if err != nil {
+		return "", false, err
+	}
+	s, err := r.get(ctx)
+	if err != nil || s == nil {
+		return "", false, err
+	}
+	return s.Sandbox.Name, true, nil
+}
+
+func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (sandbox.HandleState, error) {
+	handle := strings.TrimSpace(providerHandle)
+	if handle == "" {
+		return sandbox.HandleStateUnknown, errors.New("vercel: provider handle is required to inspect state")
+	}
+	r, err := d.resource(ctx, t, inst)
+	if err != nil {
+		return sandbox.HandleStateUnknown, err
+	}
+	if handle != r.proof.Scope.Name && (r.proof.Session == "" || handle != r.proof.Session) {
+		return sandbox.HandleStateUnknown, fmt.Errorf("%w: unknown provider handle", ErrOwnership)
+	}
+	s, err := r.get(ctx)
+	if err != nil {
+		return sandbox.HandleStateUnknown, err
+	}
+	if s == nil {
+		return sandbox.HandleStateAbsent, nil
+	}
+	if s.Sandbox.Name != handle && s.Sandbox.CurrentSessionID != handle {
+		return sandbox.HandleStateUnknown, fmt.Errorf("vercel: sandbox handle mismatch: got name=%q session=%q, want %q", s.Sandbox.Name, s.Sandbox.CurrentSessionID, handle)
+	}
+	switch s.Sandbox.Status {
+	case "running":
+		if s.Session != nil && s.Session.Status == "running" {
+			return sandbox.HandleStateRunning, nil
+		}
+		return sandbox.HandleStateTransitioning, nil
+	case "stopped":
+		return sandbox.HandleStateStopped, nil
+	case "failed":
+		return sandbox.HandleStateFailed, nil
+	case "starting", "stopping", "pending", "deleting", "snapshotting":
+		return sandbox.HandleStateTransitioning, nil
+	default:
+		return sandbox.HandleStateUnknown, nil
 	}
 }
 

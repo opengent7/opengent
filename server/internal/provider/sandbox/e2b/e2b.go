@@ -42,20 +42,22 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver                   = (*Driver)(nil)
-	_ sandbox.TokenDeliverer           = (*Driver)(nil)
-	_ sandbox.DescriptorProvider       = (*Driver)(nil)
-	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
-	_ sandbox.StopGenerationFencer     = (*Driver)(nil)
-	_ sandbox.RunLimiter               = (*Driver)(nil)
-	_ sandbox.Renewer                  = (*Driver)(nil)
-	_ sandbox.TemplatePreparer         = (*Driver)(nil)
-	_ sandbox.EgressApplier            = (*Driver)(nil)
-	_ sandbox.SessionLimiter           = (*Driver)(nil)
-	_ sandbox.TemplateRemover          = (*Driver)(nil)
-	_ sandbox.StopStateInspector       = (*Driver)(nil)
-	_ sandbox.RunInspector             = (*Driver)(nil)
-	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
+	_ sandbox.Driver                    = (*Driver)(nil)
+	_ sandbox.TokenDeliverer            = (*Driver)(nil)
+	_ sandbox.DescriptorProvider        = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier  = (*Driver)(nil)
+	_ sandbox.StopGenerationFencer      = (*Driver)(nil)
+	_ sandbox.RunLimiter                = (*Driver)(nil)
+	_ sandbox.Renewer                   = (*Driver)(nil)
+	_ sandbox.TemplatePreparer          = (*Driver)(nil)
+	_ sandbox.EgressApplier             = (*Driver)(nil)
+	_ sandbox.SessionLimiter            = (*Driver)(nil)
+	_ sandbox.TemplateRemover           = (*Driver)(nil)
+	_ sandbox.StopStateInspector        = (*Driver)(nil)
+	_ sandbox.RunInspector              = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver     = (*Driver)(nil)
+	_ sandbox.HandleStateInspector      = (*Driver)(nil)
+	_ sandbox.PlacementHandleDiscoverer = (*Driver)(nil)
 )
 
 func (*Driver) SupportsMigrationHandles() bool { return true }
@@ -276,6 +278,14 @@ func (d *Driver) CurrentRunID(ctx context.Context, t sandbox.Target, inst provid
 
 func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (bool, bool, error) {
 	return d.wire().IsStopped(ctx, t, inst)
+}
+
+func (d *Driver) DiscoverHandle(ctx context.Context, t sandbox.Target, inst provider.Instance) (string, bool, error) {
+	return d.wire().DiscoverHandle(ctx, t, inst)
+}
+
+func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (sandbox.HandleState, error) {
+	return d.wire().InspectHandleState(ctx, t, inst, providerHandle)
 }
 
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {

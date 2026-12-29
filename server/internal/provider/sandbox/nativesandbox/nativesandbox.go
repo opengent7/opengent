@@ -316,14 +316,18 @@ type SessionCappedDriver struct {
 }
 
 var (
-	_ sandbox.Driver                   = (*Driver)(nil)
-	_ sandbox.DescriptorProvider       = (*Driver)(nil)
-	_ sandbox.StopStateInspector       = (*Driver)(nil)
-	_ sandbox.TokenDeliverer           = (*Driver)(nil)
-	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
-	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
-	_ sandbox.MigrationHandleDriver    = (*SessionCappedDriver)(nil)
-	_ sandbox.RunLimiter               = (*SessionCappedDriver)(nil)
+	_ sandbox.Driver                    = (*Driver)(nil)
+	_ sandbox.DescriptorProvider        = (*Driver)(nil)
+	_ sandbox.StopStateInspector        = (*Driver)(nil)
+	_ sandbox.TokenDeliverer            = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier  = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver     = (*Driver)(nil)
+	_ sandbox.HandleStateInspector      = (*Driver)(nil)
+	_ sandbox.PlacementHandleDiscoverer = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver     = (*SessionCappedDriver)(nil)
+	_ sandbox.HandleStateInspector      = (*SessionCappedDriver)(nil)
+	_ sandbox.PlacementHandleDiscoverer = (*SessionCappedDriver)(nil)
+	_ sandbox.RunLimiter                = (*SessionCappedDriver)(nil)
 )
 
 func (*Driver) SupportsMigrationHandles() bool { return true }
@@ -617,21 +621,42 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	status, getErr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing)
 	if getErr == nil {
 		handle := strings.TrimSpace(existing.ID)
-		if handle == "" {
-			handle = r.Instance.ID
-		}
-		switch strings.ToLower(strings.TrimSpace(existing.State)) {
-		case "running", "starting", "provisioning":
-			if r.OnCreatedHandle != nil {
-				r.OnCreatedHandle(handle)
+		state := strings.ToLower(strings.TrimSpace(existing.State))
+		if r.OnCreatedHandle != nil {
+			if handle == "" {
+				return errors.New(d.Profile.Descriptor.Driver + ": existing sandbox response missing sandbox id")
 			}
+			switch state {
+			case "running":
+				r.OnCreatedHandle(handle)
+				return nil
+			case "stopped", "paused", "suspended", "exited":
+				if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(handle)+"/start", nil, nil); serr != nil {
+					return serr
+				}
+				var after sandboxWire
+				if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(handle), nil, &after); gerr != nil {
+					return gerr
+				}
+				afterID := strings.TrimSpace(after.ID)
+				if afterID == "" || afterID != handle {
+					return fmt.Errorf("%s: sandbox handle changed on start: got %q, want %q", d.Profile.Descriptor.Driver, afterID, handle)
+				}
+				if strings.ToLower(strings.TrimSpace(after.State)) != "running" {
+					return fmt.Errorf("%s: sandbox %s is not running after start (state=%q)", d.Profile.Descriptor.Driver, handle, after.State)
+				}
+				r.OnCreatedHandle(afterID)
+				return nil
+			default:
+				return fmt.Errorf("%s: sandbox %s is not running (state=%q)", d.Profile.Descriptor.Driver, handle, existing.State)
+			}
+		}
+		switch state {
+		case "running", "starting", "provisioning":
 			return nil
 		default:
 			if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID)+"/start", nil, nil); serr != nil {
 				return serr
-			}
-			if r.OnCreatedHandle != nil {
-				r.OnCreatedHandle(handle)
 			}
 			return nil
 		}
@@ -700,6 +725,9 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 		if d.Profile.DrainBeforeStop {
 			status, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+escaped+"/drain", nil, nil)
 			if status == http.StatusNotFound {
+				if !r.AllowAbsent && strings.TrimSpace(r.ProviderHandle) != "" {
+					return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrSandboxMissing, targetID)
+				}
 				return nil
 			}
 			if err != nil {
@@ -712,6 +740,9 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 		}
 		status, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+escaped+action, nil, nil)
 		if status == http.StatusNotFound {
+			if !r.AllowAbsent && strings.TrimSpace(r.ProviderHandle) != "" {
+				return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrSandboxMissing, targetID)
+			}
 			return nil
 		}
 		return err
@@ -736,16 +767,25 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	var existing sandboxWire
 	if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing); gerr == nil {
 		if discovered := strings.TrimSpace(existing.ID); discovered != "" && discovered != r.Instance.ID {
+			if r.OnDiscoveredHandle != nil {
+				r.OnDiscoveredHandle(discovered)
+			}
 			status, derr := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(discovered)+suffix, nil, nil)
 			if derr != nil && status != http.StatusNotFound {
 				return derr
+			}
+			if r.OnDiscoveredHandle != nil || r.Rebuild {
+				return nil
 			}
 			var check sandboxWire
 			if cstatus, cerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &check); cstatus == http.StatusNotFound {
 				return nil
 			} else if cerr == nil {
+				if strings.TrimSpace(check.ID) != discovered {
+					return nil
+				}
 				switch strings.ToLower(strings.TrimSpace(check.State)) {
-				case "deleted", "terminated", "destroyed":
+				case "deleting", "terminating", "deleted", "terminated", "destroyed":
 					return nil
 				}
 			}
@@ -770,10 +810,63 @@ func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.
 	switch strings.ToLower(strings.TrimSpace(out.State)) {
 	case "stopped", "paused", "suspended", "terminated", "exited":
 		return true, true, nil
-	case "running", "starting", "provisioning":
+	case "running":
 		return false, true, nil
 	default:
 		return false, false, nil
+	}
+}
+
+func (d *Driver) DiscoverHandle(ctx context.Context, t sandbox.Target, inst provider.Instance) (string, bool, error) {
+	var out sandboxWire
+	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(inst.ID), nil, &out)
+	if status == http.StatusNotFound {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(out.State)) {
+	case "deleted", "terminated", "destroyed":
+		return "", false, nil
+	}
+	id := strings.TrimSpace(out.ID)
+	if id == "" {
+		return "", false, errors.New(d.Profile.Descriptor.Driver + ": discovered sandbox response missing id")
+	}
+	return id, true, nil
+}
+
+func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, _ provider.Instance, providerHandle string) (sandbox.HandleState, error) {
+	handle := strings.TrimSpace(providerHandle)
+	if handle == "" {
+		return sandbox.HandleStateUnknown, errors.New(d.Profile.Descriptor.Driver + ": provider handle is required to inspect state")
+	}
+	var out sandboxWire
+	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(handle), nil, &out)
+	if status == http.StatusNotFound {
+		return sandbox.HandleStateAbsent, nil
+	}
+	if err != nil {
+		return sandbox.HandleStateUnknown, err
+	}
+	obsID := strings.TrimSpace(out.ID)
+	if obsID == "" || obsID != handle {
+		return sandbox.HandleStateUnknown, fmt.Errorf("%s: sandbox handle mismatch: got %q, want %q", d.Profile.Descriptor.Driver, obsID, handle)
+	}
+	switch strings.ToLower(strings.TrimSpace(out.State)) {
+	case "running":
+		return sandbox.HandleStateRunning, nil
+	case "stopped", "paused", "suspended", "exited":
+		return sandbox.HandleStateStopped, nil
+	case "deleted", "terminated", "destroyed":
+		return sandbox.HandleStateAbsent, nil
+	case "starting", "provisioning", "pending", "creating", "stopping", "pausing", "resuming", "deleting", "terminating":
+		return sandbox.HandleStateTransitioning, nil
+	case "failed", "error":
+		return sandbox.HandleStateFailed, nil
+	default:
+		return sandbox.HandleStateUnknown, nil
 	}
 }
 

@@ -320,6 +320,42 @@ func (c *Client) IsStopped(ctx context.Context, t sandbox.Target, inst provider.
 	}
 }
 
+func (c *Client) DiscoverHandle(ctx context.Context, t sandbox.Target, inst provider.Instance) (string, bool, error) {
+	s, err := c.FindInstance(ctx, t, inst)
+	if err != nil || s == nil {
+		return "", false, err
+	}
+	return s.SandboxID, true, nil
+}
+
+func (c *Client) InspectHandleState(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (sandbox.HandleState, error) {
+	handle := strings.TrimSpace(providerHandle)
+	if handle == "" {
+		return sandbox.HandleStateUnknown, fmt.Errorf("%s: provider handle is required to inspect state", c.prefix())
+	}
+	s, err := c.FindByHandle(ctx, t, inst, handle)
+	if err != nil {
+		return sandbox.HandleStateUnknown, err
+	}
+	if s == nil {
+		return sandbox.HandleStateAbsent, nil
+	}
+	switch strings.ToLower(strings.TrimSpace(s.State)) {
+	case "running":
+		return sandbox.HandleStateRunning, nil
+	case "paused", "stopped":
+		return sandbox.HandleStateStopped, nil
+	case "deleted", "terminated", "destroyed":
+		return sandbox.HandleStateAbsent, nil
+	case "starting", "provisioning", "pending", "creating", "pausing", "stopping", "resuming", "deleting", "terminating":
+		return sandbox.HandleStateTransitioning, nil
+	case "failed", "error":
+		return sandbox.HandleStateFailed, nil
+	default:
+		return sandbox.HandleStateUnknown, nil
+	}
+}
+
 func (c *Client) Connect(ctx context.Context, t sandbox.Target, sandboxID string) (Session, error) {
 	var sess Session
 	if err := c.Do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(sandboxID)+"/connect", map[string]any{"timeout": c.TTLSeconds()}, &sess); err != nil {
@@ -573,6 +609,9 @@ func (c *Client) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	s, err := c.findForDeletion(ctx, t, r.Instance)
 	if err != nil || s == nil {
 		return err
+	}
+	if r.OnDiscoveredHandle != nil {
+		r.OnDiscoveredHandle(s.SandboxID)
 	}
 	deleteErr := c.Do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(s.SandboxID), nil, nil)
 	if deleteErr != nil && !NotFound(deleteErr) {

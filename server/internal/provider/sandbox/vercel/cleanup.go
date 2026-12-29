@@ -108,6 +108,11 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, req provider.Dele
 	if handle := strings.TrimSpace(req.ProviderHandle); handle != "" && handle != r.proof.Scope.Name && (r.proof.Session == "" || handle != r.proof.Session) {
 		return fmt.Errorf("%w: provider handle %q does not match sandbox %q", ErrOwnership, handle, r.proof.Scope.Name)
 	}
+	if strings.TrimSpace(req.ProviderHandle) == "" && req.OnDiscoveredHandle != nil {
+		if cur, gerr := r.get(ctx); gerr == nil && cur != nil {
+			req.OnDiscoveredHandle(cur.Sandbox.Name)
+		}
+	}
 	if err := r.purge(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrDataCleanupRequired, err)
 	}

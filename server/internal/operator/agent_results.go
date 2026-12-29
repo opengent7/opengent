@@ -80,7 +80,13 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			} else {
 				prefetchedStatus = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
 				hasPrefetched = true
-				res = &tunnelv1.OperationResult{OperationId: res.GetOperationId(), Ok: true}
+				res = &tunnelv1.OperationResult{
+					OperationId:        res.GetOperationId(),
+					Ok:                 true,
+					MigrationId:        res.GetMigrationId(),
+					MigrationLeaseRole: res.GetMigrationLeaseRole(),
+					MigrationFenceSeq:  res.GetMigrationFenceSeq(),
+				}
 				crBackedStopped = false
 				ambiguousStopErr = false
 				a.clearPendingWithdrawal(instanceID, "")
@@ -89,7 +95,13 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			prefetchedStatus = statusOf(ai)
 			hasPrefetched = true
 			if isStoppedAttemptCR(ai, res.GetOperationId()) {
-				res = &tunnelv1.OperationResult{OperationId: res.GetOperationId(), Ok: true}
+				res = &tunnelv1.OperationResult{
+					OperationId:        res.GetOperationId(),
+					Ok:                 true,
+					MigrationId:        res.GetMigrationId(),
+					MigrationLeaseRole: res.GetMigrationLeaseRole(),
+					MigrationFenceSeq:  res.GetMigrationFenceSeq(),
+				}
 				crBackedStopped = ai.DeletionTimestamp.IsZero()
 				ambiguousStopErr = false
 				a.clearPendingWithdrawal(instanceID, "")
@@ -118,10 +130,13 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 				reason = perr.Error()
 			}
 			res = &tunnelv1.OperationResult{
-				OperationId: res.GetOperationId(),
-				Ok:          false,
-				ErrorCode:   "STATE_PERSIST_ERROR",
-				Message:     fmt.Sprintf("failed to persist durable operation result (%s): %s", res.GetErrorCode(), reason),
+				OperationId:        res.GetOperationId(),
+				Ok:                 false,
+				ErrorCode:          "STATE_PERSIST_ERROR",
+				Message:            fmt.Sprintf("failed to persist durable operation result (%s): %s", res.GetErrorCode(), reason),
+				MigrationId:        res.GetMigrationId(),
+				MigrationLeaseRole: res.GetMigrationLeaseRole(),
+				MigrationFenceSeq:  res.GetMigrationFenceSeq(),
 			}
 		}
 	}

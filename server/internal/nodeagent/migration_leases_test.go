@@ -6,7 +6,9 @@ import (
 	"log/slog"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -296,4 +298,139 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 			t.Fatalf("storedResult lost migration fields: %+v", replayed)
 		}
 	})
+}
+
+type blockingDeleteDockerProvider struct {
+	*fakeProvider
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingDeleteDockerProvider) Delete(ctx context.Context, id string, keepVolume bool) error {
+	b.once.Do(func() {
+		if b.entered != nil {
+			close(b.entered)
+		}
+		if b.release != nil {
+			<-b.release
+		}
+	})
+	return b.fakeProvider.Delete(ctx, id, keepVolume)
+}
+
+func (b *blockingDeleteDockerProvider) VerifyStorageAbsent(context.Context, string) (bool, error) {
+	return true, nil
+}
+
+func TestNodeAgentMigrationDeleteSerializationAndErrorMetadata(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	prov := &blockingDeleteDockerProvider{
+		fakeProvider: newFake(),
+		entered:      make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	prov.instances["ins_race"] = docker.StateStopped
+	a := New(prov, "", logger)
+	a.SetStateDir(dir)
+	sender := &captureSender{}
+	a.SetSender(sender)
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:          "sync-race-1",
+				InstanceId:         "ins_race",
+				MigrationId:        "mig_race",
+				MigrationLeaseId:   "nml_race",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+				MigrationFenceSeq:  3,
+			},
+		},
+	})
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Delete{
+			Delete: &tunnelv1.DeleteInstance{
+				OperationId:        "opr_race.cleanup.1",
+				InstanceId:         "ins_race",
+				KeepVolume:         false,
+				FenceSeq:           3,
+				MigrationId:        "mig_race",
+				MigrationLeaseId:   "nml_race",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+				MigrationFenceSeq:  3,
+			},
+		},
+	})
+	select {
+	case <-prov.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("delete did not enter provider")
+	}
+
+	revokeDone := make(chan struct{})
+	go func() {
+		defer close(revokeDone)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:         "sync-race-revoke",
+					InstanceId:        "ins_race",
+					MigrationId:       "mig_race",
+					MigrationLeaseId:  "nml_race",
+					MigrationFenceSeq: 4,
+					Revoke:            true,
+				},
+			},
+		})
+	}()
+
+	select {
+	case <-revokeDone:
+		t.Fatal("revoke must block on instance op lock until in-flight migration delete finishes")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(prov.release)
+	select {
+	case <-revokeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("revoke did not complete after delete released lock")
+	}
+	a.wg.Wait()
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Delete{
+			Delete: &tunnelv1.DeleteInstance{
+				OperationId:        "opr_race.cleanup.2",
+				InstanceId:         "ins_race",
+				KeepVolume:         false,
+				FenceSeq:           2,
+				MigrationId:        "mig_race",
+				MigrationLeaseId:   "nml_race",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+				MigrationFenceSeq:  3,
+			},
+		},
+	})
+	a.wg.Wait()
+
+	var sawSupersededWithMeta bool
+	sender.mu.Lock()
+	for _, msg := range sender.msgs {
+		if r := msg.GetResult(); r != nil && r.GetOperationId() == "opr_race.cleanup.2" {
+			if !r.GetOk() && r.GetErrorCode() == "ATTEMPT_SUPERSEDED" &&
+				r.GetMigrationId() == "mig_race" &&
+				r.GetMigrationLeaseRole() == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP &&
+				r.GetMigrationFenceSeq() == 3 {
+				sawSupersededWithMeta = true
+			}
+		}
+	}
+	sender.mu.Unlock()
+	if !sawSupersededWithMeta {
+		t.Fatalf("ATTEMPT_SUPERSEDED early-exit delete result lost migration metadata: %+v", sender.msgs)
+	}
 }
