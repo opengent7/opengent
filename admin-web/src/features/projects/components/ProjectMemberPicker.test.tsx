@@ -82,4 +82,39 @@ describe("ProjectMemberPicker closed-popover deferral", () => {
     expect(listMembers).not.toHaveBeenCalled();
     expect(listTenantMembers).toHaveBeenCalledTimes(1);
   });
+
+  it("retries failed project member search cleanly when the popover is reopened", async () => {
+    const user = userEvent.setup();
+    const listMembers = vi
+      .spyOn(api.projects, "listMembers")
+      .mockRejectedValueOnce(new Error("member search down"))
+      .mockResolvedValueOnce({
+        items: [{ user_id: "usr_2", name: "Bob", email: "bob@example.com" }],
+      } as never);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryOnMount: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ProjectMemberPicker
+          tenant="acme"
+          project="prj_1"
+          label="成员"
+          placeholder="选择成员"
+          value=""
+          onChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "成员" });
+    await user.click(trigger);
+    await waitFor(() => expect(listMembers).toHaveBeenCalledTimes(1));
+    await user.keyboard("{Escape}");
+
+    await user.click(trigger);
+    await waitFor(() => expect(listMembers).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: "Bob / bob@example.com" })).toBeVisible();
+  });
 });

@@ -85,7 +85,12 @@ export function TenantPicker({
       truncated={Boolean(results.data?.next_page_token)}
       emptyText={t("search.noTenants")}
       disabled={disabled}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next && results.isError && !results.isFetching) {
+          void results.refetch({ cancelRefetch: false });
+        }
+      }}
     />
   );
 }

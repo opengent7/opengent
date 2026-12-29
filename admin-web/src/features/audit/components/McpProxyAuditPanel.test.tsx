@@ -100,4 +100,30 @@ describe("McpProxyAuditPanel closed-popover deferral", () => {
       ),
     );
   });
+
+  it("retries failed mcpQuery automatically when the server picker is reopened", async () => {
+    const user = userEvent.setup();
+    accessRef.current = ADMIN;
+    const listServers = vi
+      .spyOn(api.mcpServers, "list")
+      .mockRejectedValueOnce(new Error("mcp list down"))
+      .mockResolvedValueOnce({ items: [{ id: "mcp_linear", name: "linear" }] } as never);
+    vi.spyOn(api.mcpServers, "listMcpProxyRequests").mockResolvedValue({ items: [] } as never);
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <McpProxyAuditPanel tenant="acme" search={{ range: "7d" }} onSearch={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "MCP Server" });
+    await user.click(trigger);
+    await waitFor(() => expect(listServers).toHaveBeenCalledTimes(1));
+    await user.keyboard("{Escape}");
+
+    await user.click(trigger);
+    await waitFor(() => expect(listServers).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: "linear (mcp_linear)" })).toBeVisible();
+  });
 });

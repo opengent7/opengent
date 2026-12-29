@@ -103,4 +103,24 @@ describe("LlmBackendCostsView deferred provider filter", () => {
     const combo = await screen.findByRole("combobox", { name: "连接" });
     await waitFor(() => expect(combo).toHaveTextContent("new-api"));
   });
+
+  it("keeps the provider filter visible after a failed open and recovers via refetch on reopen", async () => {
+    const user = userEvent.setup();
+    const { listCosts, listProviders } = setup();
+    listProviders
+      .mockRejectedValueOnce(new Error("transient error"))
+      .mockResolvedValueOnce({ items: [{ id: "mgw_2", name: "new-api" }] } as never);
+
+    await waitFor(() => expect(listCosts).toHaveBeenCalledTimes(1));
+    const combo = await screen.findByRole("combobox", { name: "连接" });
+
+    await user.click(combo);
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("combobox", { name: "连接" })).toBeVisible();
+
+    await user.click(screen.getByRole("combobox", { name: "连接" }));
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: "new-api" })).toBeVisible();
+  });
 });

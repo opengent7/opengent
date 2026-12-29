@@ -95,7 +95,12 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
         .map((g) => g.model_slug),
     ),
   ).sort();
-  const requestRouteGroups = () => setRouteGroupsOpenedFor(tenant);
+  const requestRouteGroups = () => {
+    setRouteGroupsOpenedFor(tenant);
+    if (routeGroups.isError && !routeGroups.isFetching) {
+      void routeGroups.refetch({ cancelRefetch: false });
+    }
+  };
   const suggestionsUnavailable =
     routeGroups.isError || (routeGroups.isSuccess && publishedSlugs.length === 0);
 
@@ -379,7 +384,7 @@ function DefaultModelControl({
     if (next !== saved) onSave(next);
   };
   const inputClassName = "w-full font-mono sm:w-60";
-  const showPopup = !suggestionsUnavailable && (suggestionsLoading || suggestions.length > 0);
+  const showPopup = suggestionsLoading || (!suggestionsUnavailable && suggestions.length > 0);
 
   return (
     <form
@@ -394,8 +399,8 @@ function DefaultModelControl({
           items={suggestions}
           value={draft}
           openOnInputClick
-          onOpenChange={(open) => {
-            if (open) onRequestSuggestions();
+          onOpenChange={(open, details) => {
+            if (open && details.reason !== "input-change") onRequestSuggestions();
           }}
           onValueChange={(next, details) => {
             setDraft(next);

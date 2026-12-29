@@ -65,4 +65,32 @@ describe("TenantPicker closed-popover deferral", () => {
     expect(listTenants).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByRole("combobox")).toHaveTextContent("Acme Corp"));
   });
+
+  it("retries failed tenant search cleanly when the popover is reopened", async () => {
+    const user = userEvent.setup();
+    const listTenants = vi
+      .spyOn(api.tenants, "list")
+      .mockRejectedValueOnce(new Error("search down"))
+      .mockResolvedValueOnce({
+        items: [{ id: "tnt_2", slug: "globex", name: "Globex Inc", status: "active" }],
+      } as never);
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false, retryOnMount: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <TenantPicker label="租户" placeholder="选择租户" onChange={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "租户" });
+    await user.click(trigger);
+    await waitFor(() => expect(listTenants).toHaveBeenCalledTimes(1));
+    await user.keyboard("{Escape}");
+
+    await user.click(trigger);
+    await waitFor(() => expect(listTenants).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: "Globex Inc" })).toBeVisible();
+  });
 });

@@ -101,9 +101,7 @@ export function LlmBackendCostsView({
     ]).entries(),
   ).map(([value, label]) => ({ value, label }));
   const showProviderFilter =
-    Boolean(search.bc_provider) ||
-    providerOptions.length > 0 ||
-    (!providersQuery.isError && !providersQuery.isSuccess);
+    Boolean(search.bc_provider) || providerOptions.length > 0 || !providersQuery.isSuccess;
   const dash = "—";
   const amount = (value: string | undefined, unit: Unit) => {
     if (value === undefined) return dash;
@@ -304,7 +302,11 @@ export function LlmBackendCostsView({
                   ]}
                   loading={providersQuery.isFetching}
                   onOpenChange={(open) => {
-                    if (open) setProvidersOpenedFor(tenantSlug);
+                    if (!open) return;
+                    setProvidersOpenedFor(tenantSlug);
+                    if (providersQuery.isError && !providersQuery.isFetching) {
+                      void providersQuery.refetch({ cancelRefetch: false });
+                    }
                   }}
                   onChange={(value) =>
                     onSearch({

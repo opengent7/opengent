@@ -714,4 +714,47 @@ describe("TenantProvidersSection", () => {
       ),
     );
   });
+
+  it("recovers default model suggestions via refetch on refocus after an initial route-groups error", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.providers, "listTenant").mockResolvedValue({ items: [ALL_PROVIDERS[0]!] });
+    const listRouteGroups = vi
+      .spyOn(api.modelRouteGroups, "list")
+      .mockRejectedValueOnce(new Error("transient gateway error"))
+      .mockResolvedValueOnce({ items: ROUTE_GROUPS });
+    const update = vi.spyOn(api.providers, "updateTenant").mockResolvedValue({
+      ...ALL_PROVIDERS[0]!,
+      default_model: "claude-sonnet",
+    });
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <TenantProvidersSection tenant="acme" />
+      </QueryClientProvider>,
+    );
+
+    const combo = await screen.findByRole("combobox", {
+      name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Claude Code" }),
+    });
+    expect(listRouteGroups).not.toHaveBeenCalled();
+
+    await user.click(combo);
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(1));
+
+    await user.tab();
+    await user.click(combo);
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(2));
+    await user.click(await screen.findByRole("option", { name: "claude-sonnet" }));
+
+    await waitFor(() =>
+      expect(update).toHaveBeenCalledWith({
+        headers: { "X-OpenGent-Tenant": "acme" },
+        path: { driver: "claudeAgent" },
+        body: { default_model: "claude-sonnet" },
+      }),
+    );
+  });
 });

@@ -173,12 +173,10 @@ const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
   const routeGroupItems = routeGroupsQuery.data ?? [];
   const showProviderSelect =
     canDiagnose &&
-    !providersQuery.isError &&
-    (!providersQuery.isSuccess || providerItems.length > 0);
+    (Boolean(search.llm_provider) || !providersQuery.isSuccess || providerItems.length > 0);
   const showRouteGroupSelect =
     canDiagnose &&
-    !routeGroupsQuery.isError &&
-    (!routeGroupsQuery.isSuccess || routeGroupItems.length > 0);
+    (Boolean(search.llm_route_group) || !routeGroupsQuery.isSuccess || routeGroupItems.length > 0);
   const providerOptions = [
     { value: ALL, label: t("requests.filters.allProviders") },
     ...(search.llm_provider && !providerItems.some((p) => p.id === search.llm_provider)
@@ -246,7 +244,11 @@ const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
               options={providerOptions}
               loading={providersQuery.isFetching}
               onOpenChange={(open) => {
-                if (open) setProvidersOpenedFor(tenantSlug);
+                if (!open) return;
+                setProvidersOpenedFor(tenantSlug);
+                if (providersQuery.isError && !providersQuery.isFetching) {
+                  void providersQuery.refetch({ cancelRefetch: false });
+                }
               }}
               onChange={(value) => set({ llm_provider: value === ALL ? undefined : value })}
             />
@@ -259,7 +261,11 @@ const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
               options={routeGroupOptions}
               loading={routeGroupsQuery.isFetching}
               onOpenChange={(open) => {
-                if (open) setRouteGroupsOpenedFor(tenantSlug);
+                if (!open) return;
+                setRouteGroupsOpenedFor(tenantSlug);
+                if (routeGroupsQuery.isError && !routeGroupsQuery.isFetching) {
+                  void routeGroupsQuery.refetch({ cancelRefetch: false });
+                }
               }}
               onChange={(value) => set({ llm_route_group: value === ALL ? undefined : value })}
             />

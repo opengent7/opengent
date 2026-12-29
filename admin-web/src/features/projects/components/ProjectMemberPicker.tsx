@@ -68,7 +68,12 @@ export function ProjectMemberPicker({
       truncated={Boolean(results.data?.next_page_token)}
       emptyText={t("search.noMembers")}
       disabled={disabled || !project}
-      onOpenChange={setOpen}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next && Boolean(tenant) && Boolean(project) && results.isError && !results.isFetching) {
+          void results.refetch({ cancelRefetch: false });
+        }
+      }}
     />
   );
 }

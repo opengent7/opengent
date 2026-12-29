@@ -190,4 +190,87 @@ describe("LlmRequestsTable deferred pickers and lazy diagnostics drawer", () => 
     expect(drawer).toBeVisible();
     await waitFor(() => expect(listAttempts).toHaveBeenCalledTimes(1));
   });
+
+  it("keeps provider and route-group selectors usable after a failed open and recovers via refetch on reopen", async () => {
+    const user = userEvent.setup();
+    const { listProviders, listRouteGroups } = setup();
+    listProviders
+      .mockRejectedValueOnce(new Error("transient providers error"))
+      .mockResolvedValueOnce({ items: [{ id: "mgw_1", name: "Anthropic Primary" }] } as never);
+    listRouteGroups
+      .mockRejectedValueOnce(new Error("transient route groups error"))
+      .mockResolvedValueOnce({ items: [{ id: "mrg_1", name: "Claude Sonnet" }] } as never);
+
+    expect(await screen.findByText("Alice")).toBeVisible();
+
+    const providerCombo = screen.getByRole("combobox", { name: "供应商筛选" });
+    await user.click(providerCombo);
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("combobox", { name: "供应商筛选" })).toBeVisible();
+
+    await user.click(screen.getByRole("combobox", { name: "供应商筛选" }));
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: "Anthropic Primary" })).toBeVisible();
+    await user.keyboard("{Escape}");
+
+    const routeGroupCombo = screen.getByRole("combobox", { name: "路由组筛选" });
+    await user.click(routeGroupCombo);
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(1));
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("combobox", { name: "路由组筛选" })).toBeVisible();
+
+    await user.click(screen.getByRole("combobox", { name: "路由组筛选" }));
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("option", { name: "Claude Sonnet" })).toBeVisible();
+  });
+
+  it("keeps deep-linked provider and route-group selectors visible after initial fetch failure and resolves labels on open", async () => {
+    const user = userEvent.setup();
+    const listProviders = vi
+      .spyOn(api.modelGateway, "listProviders")
+      .mockRejectedValueOnce(new Error("provider lookup failed"))
+      .mockResolvedValueOnce({ items: [{ id: "mgw_1", name: "Anthropic Primary" }] } as never);
+    const listRouteGroups = vi
+      .spyOn(api.modelRouteGroups, "list")
+      .mockRejectedValueOnce(new Error("route group lookup failed"))
+      .mockResolvedValueOnce({ items: [{ id: "mrg_1", name: "Claude Sonnet" }] } as never);
+    vi.spyOn(api.llmUsage, "listRequests").mockResolvedValue({
+      from: "2026-10-22",
+      to: "2026-10-23",
+      tz: "UTC",
+      items: [REQUEST_ROW],
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <LlmRequestsTable
+          access={ADMIN_ACME}
+          filters={{ from: "2026-10-22", to: "2026-10-23", tz: "UTC" }}
+          search={{ ...BASE_SEARCH, llm_provider: "mgw_1", llm_route_group: "mrg_1" }}
+          onSearch={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(1));
+
+    const providerCombo = screen.getByRole("combobox", { name: "供应商筛选" });
+    const routeGroupCombo = screen.getByRole("combobox", { name: "路由组筛选" });
+    expect(providerCombo).toBeVisible();
+    expect(providerCombo).toHaveTextContent("mgw_1");
+    expect(routeGroupCombo).toBeVisible();
+    expect(routeGroupCombo).toHaveTextContent("mrg_1");
+
+    await user.click(providerCombo);
+    await waitFor(() => expect(listProviders).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(providerCombo).toHaveTextContent("Anthropic Primary"));
+    await user.keyboard("{Escape}");
+
+    await user.click(routeGroupCombo);
+    await waitFor(() => expect(listRouteGroups).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(routeGroupCombo).toHaveTextContent("Claude Sonnet"));
+  });
 });

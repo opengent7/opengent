@@ -140,7 +140,11 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
                 onRetry={() => void mcpServers.refetch()}
                 emptyText={t("audit:mcpProxy.serverEmpty")}
                 onOpenChange={(open) => {
-                  if (open) setServerPickerOpenedFor(tenant);
+                  if (!open) return;
+                  setServerPickerOpenedFor(tenant);
+                  if (mcpServers.isError && !mcpServers.isFetching) {
+                    void mcpServers.refetch({ cancelRefetch: false });
+                  }
                 }}
               />
             </div>
