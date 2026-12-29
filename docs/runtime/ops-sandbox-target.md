@@ -1,8 +1,8 @@
 # 沙箱平台目标运维
 
 > 状态：有效
-> 最后核对：2026-12-12（基线提交 978e594c；统一 6 驱动、5 驱动支持自定义镜像与 Daytona 已真机验证状态）
-> 关联代码：`server/internal/provider/sandbox/`、`server/internal/service/`、`server/internal/relay/`、`deploy/relay/`、`admin-web/src/features/machines/`
+> 最后核对：2026-12-29（基线提交 a10786438；同步 D-154 25 个扩展驱动四级准入台账、Track 2A cloudvm BYOC 与 gpucontainer 运维契约）
+> 关联代码：`server/internal/provider/sandbox/`、`server/internal/oginit/`、`server/internal/service/`、`server/internal/relay/`、`deploy/relay/`、`admin-web/src/features/machines/`
 
 沙箱平台目标（`type=sandbox`）的管理员开关见下文"管理员开关"。模型、调度与生命周期见 `arch-provider.md`"沙箱平台目标"，出站见 `arch-egress.md`"实例主动隧道上的接入"。本文记录接入各平台时平台侧需要的配置与已知限制。已注册的驱动：`opensandbox`（自托管）、`e2b`（E2B 云与 E2B Embed）、`cubesandbox`（腾讯云 CubeSandbox，自托管）、`space`（Perplexity SPACE，自托管，不支持自定义镜像）、`daytona`（Daytona Cloud，只允许 SaaS，M7-3，见下文"Daytona Cloud"）与 `vercel`（Vercel Sandbox，只允许 SaaS，带 `options`，M7-4，见下文"Vercel Sandbox"）。新增驱动的步骤见 `arch-provider.md`"新增沙箱驱动"。
 
@@ -10,7 +10,7 @@
 
 沙箱平台在错误应答中回显请求里的凭据时，平台在写入校验结果、操作记录与日志之前把它们替换为 `[redacted]`：全部 **6 个已注册驱动**（`opensandbox`、`e2b`、`cubesandbox`、`space`、`daytona`、`vercel`）的 API 错误都去掉目标的 API Key；后台执行的启动另外去掉这次带给平台的引导令牌与平台仓库的拉取凭据。
 
-> **目录**：[管理员开关（D-083）](#管理员开关d-083) · [自定义镜像（M7-8）](#自定义镜像m7-8) · [OpenSandbox（自托管）](#opensandbox自托管) · [E2B（E2B 云、E2B Embed）](#e2be2b-云e2b-embed) · [Daytona Cloud（SaaS）](#daytona-cloudsaas) · [Vercel Sandbox（SaaS）](#vercel-sandboxsaas) · [计划内重启的部署配置（M7-5）](#计划内重启的部署配置m7-5) · [公网中继 opengent-relay（D-080）](#公网中继-opengent-relayd-080) · [真实账号验收边界与运维注意](#真实账号验收边界与运维注意)
+> **目录**：[管理员开关（D-083）](#管理员开关d-083) · [自定义镜像（M7-8）](#自定义镜像m7-8) · [OpenSandbox（自托管）](#opensandbox自托管) · [E2B（E2B 云、E2B Embed）](#e2be2b-云e2b-embed) · [Daytona Cloud（SaaS）](#daytona-cloudsaas) · [Vercel Sandbox（SaaS）](#vercel-sandboxsaas) · [计划内重启的部署配置（M7-5）](#计划内重启的部署配置m7-5) · [公网中继 opengent-relay（D-080）](#公网中继-opengent-relayd-080) · [多云与扩展驱动四级准入台账（D-154）](#多云与扩展驱动四级准入台账d-154) · [真实账号验收边界与运维注意](#真实账号验收边界与运维注意)
 
 ## 管理员开关（D-083）
 
@@ -387,6 +387,24 @@ Helm 为 `tunnel.relayEntry.{enrollAddr,hubAddr,credentialAddr}`，Compose 为 `
 | 注册经中继失败、Hub 正常 | `relay.enroll_upstream` 是否可达；`opengent_gateway_relay_open_total{service="enroll",result="upstream_unavailable"}` |
 | `max_streams` 增加 | 调大 `relay.max_streams` 或 `relay.connections_per_peer`，或增加 Gateway 副本 |
 | 中继日志 `relay certificate renewal refused by the platform`（`awaits approval`） | 中继设置为人工确认：在"系统设置 → 中继证书续期申请"中批准，或改回自动续期 |
+
+## 多云与扩展驱动四级准入台账（D-154）
+
+除上述 6 个内置直连驱动（`Stage 3`）外，平台已注册 **25 个扩展驱动**（总计 31 个注册驱动），按 [D-154](../design/decisions.md) 与 [plan-multi-cloud-providers.md](../design/plan-multi-cloud-providers.md) 执行四级准入：`Stage 1` 仅代表协议替身通过 `providertest.Run` + `EgressHarness` + 迁移句柄与脱敏契约，**不等同于真实云环境或云账单验收**；生产模式（`mode=production`）下 7 个调度与管理入口一律由 `domain.RequireProductionSchedulable` 阻断非 `Stage 3` 驱动（`DRIVER_STAGE_NOT_PRODUCTION_READY`），超级管理员并可经 `platform_settings.quarantined_drivers` 秒级熔断任意驱动（`DRIVER_QUARANTINED`）。
+
+| 家族 | 驱动键 | 轨道 / 计费停机模式 | 当前阶段 | 晋升 Stage 3 真机前必过项 |
+| --- | --- | --- | --- | --- |
+| 原生沙箱直连（11） | `modal`, `cloudflare`, `sprites`, `railway`, `instabox`, `agent37`, `microsandbox`, `freestyle`, `boat`, `boxd`, `cubicle` | Track 1 / `managed_sandbox` | `Stage1_FakeVerified` | 真机 `providertest.Run` + 非 `report-only` `EgressHarness` + 2 次冷启唤醒 + 账单与零残留回收实证 |
+| 聚合路由（1） | `computesdk`（19 非 `troubled` 静态子后端，硬拒 12 `troubled` 与动态 `/market`） | Track 1 / `managed_sandbox` | `Stage1_FakeVerified` | 逐个子后端完成 Stage 2–3 真机与出站红线验收（已与内置重叠的 `daytona`/`e2b`/`vercel` 除外） |
+| 公有云 VM — 停机免算力费（7） | `aliyun-ecs`, `tencent-cvm`, `volcengine-ecs`, `huaweicloud-ecs`, `aws-ec2`, `gcp-gce`, `azure-vm` | Track 2A / `deallocated_storage_only`（`idle_sleep_saves_compute=true`，`IsBYOCVM=true`） | `Stage1_FakeVerified` | 预制禁 IMDS 镜像 + `NoCloud` Ed25519 主机密钥 + `tokendrop.sock` + `opengent-netguard` + 真实停机停计费（Azure 强制 `Deallocate`）与删盘零残留实证 |
+| 公有云 VM — 关机全额计费（4） | `hetzner`, `digitalocean`, `vultr`, `linode` | Track 2A / `powered_off_full_rate`（`idle_sleep_saves_compute=false`，`IsBYOCVM=true`） | `Stage1_FakeVerified` | 同上；维持 `idle_sleep_saves_compute=false` 按常驻主机披露，不纳入休眠省钱比价 |
+| 容器化 GPU（2） | `vastai`, `runpod` | Track 1 / `managed_sandbox`（持久卷 + 强制 `VerifyTmpfsMount`） | `Stage1_FakeVerified` | 真机验证三目录 `tmpfs`（`<=16 MiB` `rw,nosuid,nodev,noexec`）、`0700 0:0 /var/lib/opengent-control` 与非 `report-only` `EgressHarness` |
+
+### Track 2A `cloudvm` BYOC 与 `gpucontainer` 接入运维红线
+
+- **零 IMDS 与零 TOFU**：`cloudvm` 基础镜像构建期必须清空 `/etc/ssh/ssh_host_*` 并由 `NoCloud` 的 cloud-init 原生 `ssh_keys` 在 `ssh_deletekeys: true` 之后安装每 placement 独立 Ed25519 主机密钥；启用 `Before=network-pre.target` 的 `opengent-netguard.service` 永久阻断 `169.254.0.0/16`、`100.64.0.0/10`（含 `100.100.100.200/32`）、`fd00:ec2::254/128`、`fd20:ce::254/128`、`fe80::/10` 与私网，并通过 `opengent-runtime-mounts.service` 与 `opengent-tokendrop.service` 保证每次冷启/保盘唤醒均重建三处 `tmpfs` 与 `/run/opengent/tokendrop.sock`。控制面每 placement 预生成 Ed25519 主机密钥按精确 placement ID 持久化至 `sandbox_instance_placements`/`sandbox_creation_intents` 并经本地块 `NoCloud` 注入后立即清零私钥内存；SSH 投递按 `TokenDropAllowedCIDRs` 开关临时投递窗口（`tokendrop-window/open` → `ssh.FixedHostKey` + `tokendrop.sock`［`0660 root:og-tokendrop`、`SO_PEERCRED`、单行 JSON ≤ 512B］→ `defer close`）。注：VM 基础镜像内 `og-tokendrop-client`、`cmd/og-init tokendrop-serve` 打包接线与服务端配置注入生产控制面出口 `/32` `TokenDropAllowedCIDRs` 为 Stage 2 真机前置项。
+- **BYOC 扩容与销毁权限（D-149）**：新建付费 VM 必须由目标显式设置 `extra_options.allow_auto_provision_vms=true`（唤醒已有停机 VM 无需此项）；`data_class=ephemeral` 绝不触发 BYOC 新开付费 VM；Azure VM 停机必须执行 `Deallocate`（裸 `PowerOff` 仍计全额费，驱动直接报错拦截）；`Delete(KeepData=false)` 全部路径强制分别校验 VM 与独立磁盘接口（`/v1/vms/{id}/disks`，要求 HTTP 200 与显式非 `null` 磁盘数组）均缺席（缺少磁盘证据、空响应或存在孤儿磁盘一律 Fail-Closed，条件删除前置契约接入前 `SupportsAtomicConditionalBYOCDelete` 保持 `false`）；租户自有 BYOC 物理销毁仅允许该租户 `tenant_admin` 确认，平台超管禁止代为物理销毁租户 BYOC。
+- **GPU 容器三目录 `tmpfs` 强校验**：`vastai` 与 `runpod` 共享宿主容器在 `Ensure` 与独立 `DeliverToken` 均必须绑定已确认的真实容器句柄（发现缺失或启动后句柄变化即 Fail-Closed，绝不回退 `inst.ID` 别名），且必须通过 `/var/lib/opengent-runtime`、`/run/opengent/secrets`、`/run/opengent/t3-ephemeral`（`tmpfs` `<=16 MiB` `rw,nosuid,nodev,noexec`）及 `/var/lib/opengent-control`（持久非 `tmpfs`）校验，失败时 Fail-Closed 拒投递令牌。
 
 ## 真实账号验收边界与运维注意
 

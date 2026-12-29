@@ -102,3 +102,59 @@ func TestRequireProductionSchedulableAndComputeSDKValidation(t *testing.T) {
 		t.Fatalf("non-quarantined extension driver in dev rejected: %v", err)
 	}
 }
+
+func TestPhase1CCloudVMAndGPUCatalogPromotionAndBillingSemantics(t *testing.T) {
+	deallocVMs := []string{
+		CloudVMDriverAliyunECS, CloudVMDriverTencentCVM, CloudVMDriverVolcengineECS,
+		CloudVMDriverHuaweicloudECS, CloudVMDriverAWSEC2, CloudVMDriverGCPGCE, CloudVMDriverAzureVM,
+	}
+	fullRateVMs := []string{
+		CloudVMDriverHetzner, CloudVMDriverDigitalOcean, CloudVMDriverVultr, CloudVMDriverLinode,
+	}
+	gpuDrivers := []string{GPUDriverVastAI, GPUDriverRunPod}
+
+	for _, drv := range deallocVMs {
+		e, ok := LookupDriverCatalogEntry(drv)
+		if !ok {
+			t.Fatalf("missing catalog entry %q", drv)
+		}
+		if e.Stage != Stage1FakeVerified || e.Family != DriverFamilyCloudVM || e.RuntimeTrack != RuntimeTrack2A ||
+			!e.IsBYOCVM || !IsBYOCVMDriver(drv) || e.BillingStopMode != BillingStopDeallocatedStorageOnly || !e.IdleSleepSavesCompute {
+			t.Fatalf("unexpected deallocate cloudvm catalog entry %q: %+v", drv, e)
+		}
+		if err := RequireProductionSchedulable(drv, true, nil); !errors.Is(err, ErrDriverStageNotProductionReady) {
+			t.Fatalf("production Stage 1 %q err = %v, want ErrDriverStageNotProductionReady", drv, err)
+		}
+		if err := RequireProductionSchedulable(drv, false, nil); err != nil {
+			t.Fatalf("dev Stage 1 %q rejected: %v", drv, err)
+		}
+	}
+
+	for _, drv := range fullRateVMs {
+		e, ok := LookupDriverCatalogEntry(drv)
+		if !ok {
+			t.Fatalf("missing catalog entry %q", drv)
+		}
+		if e.Stage != Stage1FakeVerified || e.Family != DriverFamilyCloudVM || e.RuntimeTrack != RuntimeTrack2A ||
+			!e.IsBYOCVM || !IsBYOCVMDriver(drv) || e.BillingStopMode != BillingStopPoweredOffFullRate || e.IdleSleepSavesCompute {
+			t.Fatalf("unexpected full-rate cloudvm catalog entry %q: %+v", drv, e)
+		}
+		if err := RequireProductionSchedulable(drv, true, nil); !errors.Is(err, ErrDriverStageNotProductionReady) {
+			t.Fatalf("production Stage 1 %q err = %v, want ErrDriverStageNotProductionReady", drv, err)
+		}
+	}
+
+	for _, drv := range gpuDrivers {
+		e, ok := LookupDriverCatalogEntry(drv)
+		if !ok {
+			t.Fatalf("missing catalog entry %q", drv)
+		}
+		if e.Stage != Stage1FakeVerified || e.Family != DriverFamilyGPUContainer || e.RuntimeTrack != RuntimeTrack1 ||
+			e.IsBYOCVM || IsBYOCVMDriver(drv) || e.BillingStopMode != BillingStopManagedSandbox || !e.IdleSleepSavesCompute {
+			t.Fatalf("unexpected gpucontainer catalog entry %q: %+v", drv, e)
+		}
+		if err := RequireProductionSchedulable(drv, true, nil); !errors.Is(err, ErrDriverStageNotProductionReady) {
+			t.Fatalf("production Stage 1 %q err = %v, want ErrDriverStageNotProductionReady", drv, err)
+		}
+	}
+}

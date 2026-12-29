@@ -110,20 +110,20 @@ var registeredDriverCatalog = []DriverCatalogEntry{
 
 	{Driver: SandboxDriverComputeSDK, DisplayName: "ComputeSDK", Family: DriverFamilyAggregator, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack1, BillingStopMode: BillingStopManagedSandbox, IdleSleepSavesCompute: true},
 
-	{Driver: CloudVMDriverAliyunECS, DisplayName: "Alibaba Cloud ECS", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
-	{Driver: CloudVMDriverTencentCVM, DisplayName: "Tencent Cloud CVM", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
-	{Driver: CloudVMDriverVolcengineECS, DisplayName: "Volcengine ECS", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
-	{Driver: CloudVMDriverHuaweicloudECS, DisplayName: "Huawei Cloud ECS", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
-	{Driver: CloudVMDriverAWSEC2, DisplayName: "AWS EC2", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
-	{Driver: CloudVMDriverGCPGCE, DisplayName: "Google Compute Engine", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
-	{Driver: CloudVMDriverAzureVM, DisplayName: "Azure Virtual Machines", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
-	{Driver: CloudVMDriverHetzner, DisplayName: "Hetzner Cloud", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopPoweredOffFullRate, IdleSleepSavesCompute: false, IsBYOCVM: true},
-	{Driver: CloudVMDriverDigitalOcean, DisplayName: "DigitalOcean Droplets", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopPoweredOffFullRate, IdleSleepSavesCompute: false, IsBYOCVM: true},
-	{Driver: CloudVMDriverVultr, DisplayName: "Vultr Compute", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopPoweredOffFullRate, IdleSleepSavesCompute: false, IsBYOCVM: true},
-	{Driver: CloudVMDriverLinode, DisplayName: "Akamai Linode", Family: DriverFamilyCloudVM, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopPoweredOffFullRate, IdleSleepSavesCompute: false, IsBYOCVM: true},
+	{Driver: CloudVMDriverAliyunECS, DisplayName: "Alibaba Cloud ECS", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
+	{Driver: CloudVMDriverTencentCVM, DisplayName: "Tencent Cloud CVM", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
+	{Driver: CloudVMDriverVolcengineECS, DisplayName: "Volcengine ECS", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
+	{Driver: CloudVMDriverHuaweicloudECS, DisplayName: "Huawei Cloud ECS", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
+	{Driver: CloudVMDriverAWSEC2, DisplayName: "AWS EC2", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
+	{Driver: CloudVMDriverGCPGCE, DisplayName: "Google Compute Engine", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
+	{Driver: CloudVMDriverAzureVM, DisplayName: "Azure Virtual Machines", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopDeallocatedStorageOnly, IdleSleepSavesCompute: true, IsBYOCVM: true},
+	{Driver: CloudVMDriverHetzner, DisplayName: "Hetzner Cloud", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopPoweredOffFullRate, IdleSleepSavesCompute: false, IsBYOCVM: true},
+	{Driver: CloudVMDriverDigitalOcean, DisplayName: "DigitalOcean Droplets", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopPoweredOffFullRate, IdleSleepSavesCompute: false, IsBYOCVM: true},
+	{Driver: CloudVMDriverVultr, DisplayName: "Vultr Compute", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopPoweredOffFullRate, IdleSleepSavesCompute: false, IsBYOCVM: true},
+	{Driver: CloudVMDriverLinode, DisplayName: "Akamai Linode", Family: DriverFamilyCloudVM, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack2A, BillingStopMode: BillingStopPoweredOffFullRate, IdleSleepSavesCompute: false, IsBYOCVM: true},
 
-	{Driver: GPUDriverVastAI, DisplayName: "Vast.ai", Family: DriverFamilyGPUContainer, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack1, BillingStopMode: BillingStopManagedSandbox, IdleSleepSavesCompute: true},
-	{Driver: GPUDriverRunPod, DisplayName: "RunPod", Family: DriverFamilyGPUContainer, Stage: Stage0Planned, RuntimeTrack: RuntimeTrack1, BillingStopMode: BillingStopManagedSandbox, IdleSleepSavesCompute: true},
+	{Driver: GPUDriverVastAI, DisplayName: "Vast.ai", Family: DriverFamilyGPUContainer, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack1, BillingStopMode: BillingStopManagedSandbox, IdleSleepSavesCompute: true},
+	{Driver: GPUDriverRunPod, DisplayName: "RunPod", Family: DriverFamilyGPUContainer, Stage: Stage1FakeVerified, RuntimeTrack: RuntimeTrack1, BillingStopMode: BillingStopManagedSandbox, IdleSleepSavesCompute: true},
 }
 
 var (
@@ -151,6 +151,11 @@ func AllDriverCatalogEntries() []DriverCatalogEntry {
 func LookupDriverCatalogEntry(driver string) (DriverCatalogEntry, bool) {
 	entry, ok := driverCatalogByID[strings.TrimSpace(driver)]
 	return entry, ok
+}
+
+func IsBYOCVMDriver(driver string) bool {
+	entry, ok := driverCatalogByID[strings.TrimSpace(driver)]
+	return ok && entry.IsBYOCVM
 }
 
 type ComputeSDKSubProviderEntry struct {

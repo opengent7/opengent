@@ -1,7 +1,7 @@
 # 多云与沙箱供应商扩展：三层驱动架构、三档运行时引导与跨云零丢数迁移方案
 
-> 状态：进行中（已定稿，Phase 1A 实施中）
-> 最后核对：2026-12-27（基线提交 39ba72de1；方案定稿，进入 Phase 1A 实施）
+> 状态：进行中（Phase 1A / 1B / 1B-2 / 1C 已落地，待推进 Stage 2–3 真机准入与 Phase 2）
+> 最后核对：2026-12-29（基线提交 a10786438；完成 Phase 1C 11 个 cloudvm + 2 个 gpucontainer 驱动、tokendrop.sock v1 与 D-154 对齐）
 > 关联代码：server/api/、server/cmd/、server/internal/domain/、server/internal/gateway/、server/internal/lifecycle/、server/internal/nodeagent/、server/internal/oginit/、server/internal/provider/、server/internal/runtimeagent/、server/internal/service/、server/internal/tunnel/、server/proto/
 
 本文在 [D-153](decisions.md)（以 T3 Code 为核心底座的企业多用户沙箱平台重塑）、[D-149](decisions.md)（Compute Fleet BYOC 治理基线）与 [D-144](decisions.md)（7 层验证体系与 `ephemeral` 边界）之上，规划将 OpenGent 云与沙箱执行目标从现有 **6 个内置直连驱动**扩展为 **30 个直连驱动 + 1 个聚合路由驱动（共 31 个注册驱动）**，并交付创建期跨云单赢家回退与零数据丢失跨目标停写迁移（`:migrate-target`）。
@@ -981,7 +981,13 @@
 
 ### 7.1 分期交付路线（Phase 1A–1C 与 Phase 2，闭合 N02）
 
-- **Phase 1A（五表 `FORCE RLS` 与单列置空外键、全局八级全序锁、Proto 上下行迁移协议、`pki.SignPlacement` + 八角色 10s 租约围栏、独立 `/var/lib/opengent-control` 持久停写哨兵、分阶段 `PinInstanceRecovery` + 恢复退出屏障十项切主、四跳单赢家回退与 D-149 统一资源退出）** → **Phase 1B（`computesdk` + 11 原生沙箱驱动）** → **Phase 1C（11 `cloudvm` + 2 `gpucontainer` 驱动）** → **Phase 2（成本 + 唤醒时延选云 `Pick for me` + 纯控制面云事件驱动 Spot 预警热迁）**。
+| 阶段 | 状态 | 交付范围与验收口径 |
+| --- | --- | --- |
+| **Phase 1A（#732）** | 已合入 `main` | 五表 `FORCE RLS` 与单列置空外键、全局八级全序锁、Proto 上下行迁移协议、`pki.SignPlacement` + 八角色 10s 租约围栏、独立 `/var/lib/opengent-control` 持久停写哨兵、分阶段 `PinInstanceRecovery` + 十项切主、四跳单赢家回退与 D-149 统一资源退出 |
+| **Phase 1B（#733）** | 已合入 `main` | 31 驱动目录、`computesdk` 聚合路由 + 11 原生沙箱驱动（`Stage1_FakeVerified`）、7 入口 `RequireProductionSchedulable` 门禁与 `TestPhase1BProviderConformanceFake` |
+| **Phase 1B-2（#743）** | 已合入 `main` | 生产 `DefaultMigrationDriver`、`TunnelMigrationNodeControl`、节点迁移租约回执入账与全驱迁移句柄契约 |
+| **Phase 1C（当前分支）** | 已实现（待合入） | Track 2A `tokendrop.sock`（`SO_PEERCRED`）v1 内存 `tmpfs` 协议库 + 每 placement 精确 Ed25519 主机密钥持久化绑定与 `NoCloud` 种子（cloud-init 原生 `ssh_keys` 在 `ssh_deletekeys: true` 后安装、每启持久化 `opengent-netguard`/`opengent-runtime-mounts`/`opengent-tokendrop` 单元、零 IMDS / 零 TOFU、`tokendrop-window/open`→SSH→`defer close` 临时投递窗口协议）、11 个 `cloudvm` BYOC 驱动（7 家 `deallocated_storage_only`［含 `azure-vm` 强制 `Deallocate`］+ 4 家 `powered_off_full_rate`，独立严格校验 VM 与非 null 磁盘列表缺席，`SupportsAtomicConditionalBYOCDelete` 在条件删除契约落地前保持 `false`）+ 2 个 `gpucontainer` 驱动（`vastai`、`runpod`，强制 `VerifyTmpfsMount` 与 `EnsureWithToken` 严格句柄绑定投递，无未确认 alias 回退）、`BuildServer` 全 31 驱动接线（含精确 placement 持久化 `HostKeyStore` 与主密钥派生客户端 signer）、全 13 驱动 `TestPhase1CProviderConformanceFake`（基于驱动真实下发策略的非空 `EgressHarness`）晋升 `Stage1_FakeVerified`，以及 `D-154` 与运行时文档对齐（`cmd/og-init` 入口接线、VM 模板打包与服务端配置注入生产控制面出口 `/32` `TokenDropAllowedCIDRs` 为 Stage 2 前置项） |
+| **Stage 2–3 真机准入与 Phase 2** | 待推进 | 先完成 Track 2A VM 基础镜像与 `cmd/og-init` `tokendrop-serve`/`og-tokendrop-client` 打包、服务端配置注入生产控制面出口 `/32` `TokenDropAllowedCIDRs` 及条件删除契约，随后 25 个扩展驱动逐家通过真实云环境 `providertest.Run` + `EgressHarness`（Stage 2）及真实云账单与零残留物理回收核验（Stage 3）后方可进入生产调度；随后推进 Phase 2（成本 + 唤醒时延选云 `Pick for me` + 纯控制面云事件驱动 Spot 预警热迁） |
 
 ### 7.2 L1–L7 验证体系与 12 项强制自动化极限验收场景
 
@@ -1004,6 +1010,6 @@
 
 ## 八、对 PRD 与决策日志（`decisions.md`）的同步清单
 
-方案定案进入实施时同步更新：
-1. **`docs/design/decisions.md`**：新增 **`D-154`**，双向回链 **`D-149`**，标注扩展 **`D-046` / `D-084` / `D-118` / `D-128` / `D-144` / `D-150` / `D-151` / `D-153`**。
-2. **`docs/design/prd-opengent.md`、`docs/runtime/spec-instance-state-machine.md`、`docs/runtime/arch-provider.md`、`docs/runtime/ops-sandbox-target.md`**：同步领域状态边、五表与单列置空外键契约、OpenAPI 契约与四级实证台账。
+1. **`docs/design/decisions.md`**：已同步新增 **[D-154](decisions.md)**，双向回链 `D-149` 及 `D-046` / `D-084` / `D-118` / `D-128` / `D-144` / `D-150` / `D-151` / `D-153`。
+2. **`docs/runtime/arch-provider.md` 与 `docs/runtime/ops-sandbox-target.md`**：已同步 31 驱动三层架构、Track 2A `tokendrop.sock` / `NoCloud` 引导、BYOC 计费停机语义、`gpucontainer` `VerifyTmpfsMount` 契约与四级准入实证台账。
+3. **`docs/design/prd-opengent.md` 与 `docs/runtime/spec-instance-state-machine.md`**：待 Stage 2–3 真机准入与管理端全量放量前同步修订最终用户可见规格与状态边。
