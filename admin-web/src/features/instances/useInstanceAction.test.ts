@@ -297,7 +297,90 @@ describe("invalidateInstanceViews", () => {
     qc.clear();
   });
 
-  it("merges fresh page 0 into cached multi-page infinite data with deduping, displaced preservation, and shrink handling", () => {
+  it("merges fresh page 0 across the full boundary matrix and requests full refetch on ambiguous boundary shifts", () => {
+    const inPlaceUpdate = mergeInfiniteFirstPage(
+      {
+        pages: [
+          {
+            items: [
+              { id: "4", status: "uploading" },
+              { id: "3", status: "available" },
+            ],
+            next_page_token: "t1",
+          },
+          {
+            items: [
+              { id: "2", status: "available" },
+              { id: "1", status: "available" },
+            ],
+          },
+        ],
+        pageParams: [undefined, "t1"],
+      },
+      {
+        items: [
+          { id: "4", status: "available" },
+          { id: "3", status: "available" },
+        ],
+        next_page_token: "t1",
+      },
+      (s) => s.id,
+    );
+    expect(inPlaceUpdate.kind).toBe("merged");
+    if (inPlaceUpdate.kind === "merged") {
+      expect(inPlaceUpdate.data.pages.flatMap((p) => p.items)).toEqual([
+        { id: "4", status: "available" },
+        { id: "3", status: "available" },
+        { id: "2", status: "available" },
+        { id: "1", status: "available" },
+      ]);
+    }
+
+    const headInsertion = mergeInfiniteFirstPage(
+      {
+        pages: [
+          { items: [{ id: "4" }, { id: "3" }], next_page_token: "t1" },
+          { items: [{ id: "2" }, { id: "1" }] },
+        ],
+        pageParams: [undefined, "t1"],
+      },
+      { items: [{ id: "5" }, { id: "4" }], next_page_token: "t1_shifted" },
+      (s) => s.id,
+    );
+    expect(headInsertion).toEqual({ kind: "refetch" });
+
+    const realDeletion = mergeInfiniteFirstPage(
+      {
+        pages: [
+          { items: [{ id: "4" }, { id: "3" }], next_page_token: "t1" },
+          { items: [{ id: "2" }, { id: "1" }] },
+        ],
+        pageParams: [undefined, "t1"],
+      },
+      { items: [{ id: "3" }, { id: "2" }], next_page_token: "t1_del" },
+      (s) => s.id,
+    );
+    expect(realDeletion.kind).toBe("merged");
+    if (realDeletion.kind === "merged") {
+      expect(realDeletion.data.pages.map((p) => p.items.map((s) => s.id))).toEqual([
+        ["3", "2"],
+        ["1"],
+      ]);
+    }
+
+    const massDeletionWithUnloaded = mergeInfiniteFirstPage(
+      {
+        pages: [
+          { items: [{ id: "4" }, { id: "3" }], next_page_token: "t1" },
+          { items: [{ id: "2" }, { id: "1" }], next_page_token: "t2" },
+        ],
+        pageParams: [undefined, "t1"],
+      },
+      { items: [{ id: "1" }, { id: "0" }], next_page_token: "t3" },
+      (s) => s.id,
+    );
+    expect(massDeletionWithUnloaded).toEqual({ kind: "refetch" });
+
     const mergedAppend = mergeInfiniteFirstPage(
       {
         pages: [
@@ -310,28 +393,28 @@ describe("invalidateInstanceViews", () => {
       (o) => o.id,
       { preserveDisplaced: true },
     );
-    expect(mergedAppend.pages.map((p) => p.items.map((o) => o.id))).toEqual([
-      ["op_new", "op_0"],
-      ["op_1", "op_2"],
-    ]);
-    expect(mergedAppend.pages[1]?.next_page_token).toBe("c2");
+    expect(mergedAppend.kind).toBe("merged");
+    if (mergedAppend.kind === "merged") {
+      expect(mergedAppend.data.pages.map((p) => p.items.map((o) => o.id))).toEqual([
+        ["op_new", "op_0"],
+        ["op_1", "op_2"],
+      ]);
+      expect(mergedAppend.data.pages[1]?.next_page_token).toBe("c2");
+    }
 
-    const mergedDelete = mergeInfiniteFirstPage(
+    const appendBurstNoOverlap = mergeInfiniteFirstPage(
       {
         pages: [
-          { items: [{ id: "snp_del" }, { id: "snp_keep" }], next_page_token: "d1" },
-          { items: [{ id: "snp_promoted" }, { id: "snp_tail" }] },
+          { items: [{ id: "op_1" }, { id: "op_0" }], next_page_token: "c1" },
+          { items: [{ id: "op_-1" }] },
         ],
-        pageParams: [undefined, "d1"],
+        pageParams: [undefined, "c1"],
       },
-      { items: [{ id: "snp_keep" }, { id: "snp_promoted" }], next_page_token: "d1_new" },
-      (s) => s.id,
+      { items: [{ id: "op_5" }, { id: "op_4" }], next_page_token: "c_burst" },
+      (o) => o.id,
+      { preserveDisplaced: true },
     );
-    expect(mergedDelete.pages.flatMap((p) => p.items.map((s) => s.id))).toEqual([
-      "snp_keep",
-      "snp_promoted",
-      "snp_tail",
-    ]);
+    expect(appendBurstNoOverlap).toEqual({ kind: "refetch" });
 
     const mergedShrunk = mergeInfiniteFirstPage(
       {
@@ -341,8 +424,11 @@ describe("invalidateInstanceViews", () => {
       { items: [{ id: "snp_2" }] },
       (s) => s.id,
     );
-    expect(mergedShrunk.pages).toHaveLength(1);
-    expect(mergedShrunk.pageParams).toEqual([undefined]);
+    expect(mergedShrunk.kind).toBe("merged");
+    if (mergedShrunk.kind === "merged") {
+      expect(mergedShrunk.data.pages).toHaveLength(1);
+      expect(mergedShrunk.data.pageParams).toEqual([undefined]);
+    }
   });
 
   it("does not cancel an in-flight invalidateQueries refresh when fetchNextPage uses cancelRefetch: false", async () => {
