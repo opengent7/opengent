@@ -256,6 +256,7 @@ func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Ta
 	return sandbox.Target{
 		ID: cfg.TargetID, TenantID: cfg.TenantID, Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint, APIKey: apiKey,
 		ConfigurationRevision: cfg.ConfigurationRevision,
+		CredentialVersionID:   cfg.CurrentCredentialVersionID.String,
 		Options:               sandboxOptions(cfg.Options), ExtraOptions: sandboxOptions(cfg.ExtraOptions), SandboxURL: cfg.SandboxUrl,
 		ClusterEgress: cfg.EgressPolicy == domain.SandboxEgressCluster,
 		EgressMode:    cfg.EgressMode, Settings: sandbox.SettingsFrom(domain.ParseSandboxTargetSettings(cfg.Settings)),

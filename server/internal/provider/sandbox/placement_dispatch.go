@@ -28,24 +28,25 @@ var (
 )
 
 type PlacementDispatch struct {
-	Action                 PlacementAction
-	TenantID               string
-	TargetID               string
-	InstanceID             string
-	PlacementID            string
-	IntentID               string
-	OrphanCleanupID        string
-	OperationID            string
-	MigrationID            string
-	AttemptID              string
-	FenceSeq               int64
-	CredentialVersionID    string
-	ExpectedDriver         string
-	ExpectedConfigRevision int64
-	ResolvedDriver         string
-	ResolvedConfigRevision int64
-	AllowAbsent            bool
-	Timeout                time.Duration
+	Action                      PlacementAction
+	TenantID                    string
+	TargetID                    string
+	InstanceID                  string
+	PlacementID                 string
+	IntentID                    string
+	OrphanCleanupID             string
+	OperationID                 string
+	MigrationID                 string
+	AttemptID                   string
+	FenceSeq                    int64
+	CredentialVersionID         string
+	ExpectedDriver              string
+	ExpectedConfigRevision      int64
+	ResolvedDriver              string
+	ResolvedConfigRevision      int64
+	ResolvedCredentialVersionID string
+	AllowAbsent                 bool
+	Timeout                     time.Duration
 }
 
 type PlacementActionRequest struct {
@@ -88,8 +89,12 @@ func (r *Router) ExecutePlacementAction(
 	if disp.ExpectedConfigRevision > 0 && t.ConfigurationRevision != disp.ExpectedConfigRevision {
 		return fmt.Errorf("%w: resolved target configuration_revision %d does not match expected %d", ErrPlacementDispatchUnauthorized, t.ConfigurationRevision, disp.ExpectedConfigRevision)
 	}
+	if disp.CredentialVersionID != "" && t.CredentialVersionID != disp.CredentialVersionID {
+		return fmt.Errorf("%w: resolved target credential_version_id %q does not match expected %q", ErrPlacementDispatchUnauthorized, t.CredentialVersionID, disp.CredentialVersionID)
+	}
 	disp.ResolvedDriver = t.Driver
 	disp.ResolvedConfigRevision = t.ConfigurationRevision
+	disp.ResolvedCredentialVersionID = t.CredentialVersionID
 	if err := verify(ctx, disp); err != nil {
 		return fmt.Errorf("%w: %w", ErrPlacementDispatchUnauthorized, err)
 	}
@@ -115,25 +120,48 @@ func (r *Router) ExecutePlacementAction(
 	}
 
 	fenceSeq := uint64(disp.FenceSeq) //nolint:gosec // FenceSeq validated >= 1
+	switch disp.Action {
+	case PlacementActionCreateHop, PlacementActionCandidateProvision,
+		PlacementActionOfflineTempCapture, PlacementActionActivateOrWake,
+		PlacementActionDrainReleaseCleanFreeze:
+		if req.Ensure == nil {
+			return fmt.Errorf("%w: ensure request required for %s", ErrUnsupportedPlacementAction, disp.Action)
+		}
+		ensureReq := *req.Ensure
+		if err := validatePlacementRequestBinding(disp, ensureReq.Instance, ensureReq.AttemptID, ensureReq.FenceSeq); err != nil {
+			return err
+		}
+		ensureReq.Instance.ID = disp.InstanceID
+		ensureReq.Instance.TenantID = disp.TenantID
+		ensureReq.Instance.TargetID = disp.TargetID
+		ensureReq.AttemptID = disp.AttemptID
+		ensureReq.FenceSeq = fenceSeq
+		if disp.Action == PlacementActionActivateOrWake && ensureReq.ExpectedProviderHandle != "" {
+			ensureReq.AllowCreateData = false
+		}
+		origCallback := ensureReq.OnCreatedHandle
+		handle, err := r.stopGate.DoWithHandleRetryOnError(cctx, key, func() (string, error) {
+			var captured string
+			innerReq := ensureReq
+			if origCallback != nil {
+				innerReq.OnCreatedHandle = func(h string) { captured = h }
+			}
+			if eerr := ensureAndDeliver(cctx, d, t, innerReq); eerr != nil {
+				return "", RedactError(eerr, t.APIKey)
+			}
+			return captured, nil
+		})
+		if err != nil {
+			return err
+		}
+		if origCallback != nil && handle != "" {
+			origCallback(handle)
+		}
+		return nil
+	}
+
 	return r.stopGate.DoRetryOnError(cctx, key, func() error {
 		switch disp.Action {
-		case PlacementActionCreateHop, PlacementActionCandidateProvision,
-			PlacementActionOfflineTempCapture, PlacementActionActivateOrWake,
-			PlacementActionDrainReleaseCleanFreeze:
-			if req.Ensure == nil {
-				return fmt.Errorf("%w: ensure request required for %s", ErrUnsupportedPlacementAction, disp.Action)
-			}
-			ensureReq := *req.Ensure
-			if err := validatePlacementRequestBinding(disp, ensureReq.Instance, ensureReq.AttemptID, ensureReq.FenceSeq); err != nil {
-				return err
-			}
-			ensureReq.Instance.ID = disp.InstanceID
-			ensureReq.Instance.TenantID = disp.TenantID
-			ensureReq.Instance.TargetID = disp.TargetID
-			ensureReq.AttemptID = disp.AttemptID
-			ensureReq.FenceSeq = fenceSeq
-			return RedactError(ensureAndDeliver(cctx, d, t, ensureReq), t.APIKey)
-
 		case PlacementActionStopOrDeallocate:
 			if req.Stop == nil {
 				return fmt.Errorf("%w: stop request required for %s", ErrUnsupportedPlacementAction, disp.Action)
@@ -233,4 +261,180 @@ func validatePlacementRequestBinding(disp PlacementDispatch, ref provider.Instan
 		return fmt.Errorf("%w: request fence_seq %d does not match dispatch %d", ErrPlacementDispatchUnauthorized, fenceSeq, disp.FenceSeq)
 	}
 	return nil
+}
+
+func (r *Router) VerifyPlacementActionAbsent(
+	ctx context.Context,
+	disp PlacementDispatch,
+	inst provider.Instance,
+	providerHandle string,
+	verify PlacementDispatchVerifier,
+) (bool, error) {
+	if disp.TenantID == "" || disp.TargetID == "" || disp.InstanceID == "" {
+		return false, fmt.Errorf("%w: tenant_id, target_id, and instance_id are required", ErrPlacementDispatchUnauthorized)
+	}
+	if disp.FenceSeq < 1 {
+		return false, fmt.Errorf("%w: fence_seq must be >= 1", ErrPlacementDispatchUnauthorized)
+	}
+	if err := validatePlacementRequestBinding(disp, inst, "", 0); err != nil {
+		return false, err
+	}
+	if verify == nil {
+		return false, fmt.Errorf("%w: placement dispatch verifier is required", ErrPlacementDispatchUnauthorized)
+	}
+	if r.Lookup == nil {
+		return false, fmt.Errorf("%w: sandbox target lookup is not configured", ErrPlacementDispatchUnauthorized)
+	}
+
+	t, err := r.Lookup(ctx, disp.TenantID, disp.TargetID)
+	if err != nil {
+		return false, fmt.Errorf("load sandbox target %s: %w", disp.TargetID, err)
+	}
+	if disp.ExpectedDriver != "" && t.Driver != disp.ExpectedDriver {
+		return false, fmt.Errorf("%w: resolved target driver %q does not match expected %q", ErrPlacementDispatchUnauthorized, t.Driver, disp.ExpectedDriver)
+	}
+	if disp.ExpectedConfigRevision > 0 && t.ConfigurationRevision != disp.ExpectedConfigRevision {
+		return false, fmt.Errorf("%w: resolved target configuration_revision %d does not match expected %d", ErrPlacementDispatchUnauthorized, t.ConfigurationRevision, disp.ExpectedConfigRevision)
+	}
+	if disp.CredentialVersionID != "" && t.CredentialVersionID != disp.CredentialVersionID {
+		return false, fmt.Errorf("%w: resolved target credential_version_id %q does not match expected %q", ErrPlacementDispatchUnauthorized, t.CredentialVersionID, disp.CredentialVersionID)
+	}
+	disp.ResolvedDriver = t.Driver
+	disp.ResolvedConfigRevision = t.ConfigurationRevision
+	disp.ResolvedCredentialVersionID = t.CredentialVersionID
+	if err := verify(ctx, disp); err != nil {
+		return false, fmt.Errorf("%w: %w", ErrPlacementDispatchUnauthorized, err)
+	}
+	d, ok := r.driver(t.Driver)
+	if !ok {
+		return false, fmt.Errorf("sandbox driver %s is not available", t.Driver)
+	}
+	v, ok := d.(EphemeralAbsenceVerifier)
+	if !ok {
+		return false, fmt.Errorf("sandbox driver %s does not implement positive ephemeral absence verification", t.Driver)
+	}
+
+	timeout := disp.Timeout
+	if timeout <= 0 {
+		timeout = r.EphemeralVerifyTimeout
+	}
+	if timeout <= 0 {
+		timeout = defaultEphemeralVerifyTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	inst.ID = disp.InstanceID
+	inst.TenantID = disp.TenantID
+	inst.TargetID = disp.TargetID
+	absent, err := v.VerifyEphemeralAbsent(cctx, t, inst, providerHandle)
+	return absent, RedactError(err, t.APIKey)
+}
+
+func (r *Router) resolveAndVerifyPlacementTarget(
+	ctx context.Context,
+	disp PlacementDispatch,
+	inst provider.Instance,
+	verify PlacementDispatchVerifier,
+) (Target, Driver, error) {
+	if disp.TenantID == "" || disp.TargetID == "" || disp.InstanceID == "" {
+		return Target{}, nil, fmt.Errorf("%w: tenant_id, target_id, and instance_id are required", ErrPlacementDispatchUnauthorized)
+	}
+	if disp.FenceSeq < 1 {
+		return Target{}, nil, fmt.Errorf("%w: fence_seq must be >= 1", ErrPlacementDispatchUnauthorized)
+	}
+	if err := validatePlacementRequestBinding(disp, inst, "", 0); err != nil {
+		return Target{}, nil, err
+	}
+	if verify == nil {
+		return Target{}, nil, fmt.Errorf("%w: placement dispatch verifier is required", ErrPlacementDispatchUnauthorized)
+	}
+	if r.Lookup == nil {
+		return Target{}, nil, fmt.Errorf("%w: sandbox target lookup is not configured", ErrPlacementDispatchUnauthorized)
+	}
+	t, err := r.Lookup(ctx, disp.TenantID, disp.TargetID)
+	if err != nil {
+		return Target{}, nil, fmt.Errorf("load sandbox target %s: %w", disp.TargetID, err)
+	}
+	if disp.ExpectedDriver != "" && t.Driver != disp.ExpectedDriver {
+		return Target{}, nil, fmt.Errorf("%w: resolved target driver %q does not match expected %q", ErrPlacementDispatchUnauthorized, t.Driver, disp.ExpectedDriver)
+	}
+	if disp.ExpectedConfigRevision > 0 && t.ConfigurationRevision != disp.ExpectedConfigRevision {
+		return Target{}, nil, fmt.Errorf("%w: resolved target configuration_revision %d does not match expected %d", ErrPlacementDispatchUnauthorized, t.ConfigurationRevision, disp.ExpectedConfigRevision)
+	}
+	if disp.CredentialVersionID != "" && t.CredentialVersionID != disp.CredentialVersionID {
+		return Target{}, nil, fmt.Errorf("%w: resolved target credential_version_id %q does not match expected %q", ErrPlacementDispatchUnauthorized, t.CredentialVersionID, disp.CredentialVersionID)
+	}
+	disp.ResolvedDriver = t.Driver
+	disp.ResolvedConfigRevision = t.ConfigurationRevision
+	disp.ResolvedCredentialVersionID = t.CredentialVersionID
+	if err := verify(ctx, disp); err != nil {
+		return Target{}, nil, fmt.Errorf("%w: %w", ErrPlacementDispatchUnauthorized, err)
+	}
+	d, ok := r.driver(t.Driver)
+	if !ok {
+		return Target{}, nil, fmt.Errorf("sandbox driver %s is not available", t.Driver)
+	}
+	return t, d, nil
+}
+
+func (r *Router) DiscoverPlacementActionHandle(
+	ctx context.Context,
+	disp PlacementDispatch,
+	inst provider.Instance,
+	verify PlacementDispatchVerifier,
+) (string, bool, error) {
+	t, d, err := r.resolveAndVerifyPlacementTarget(ctx, disp, inst, verify)
+	if err != nil {
+		return "", false, err
+	}
+	disc, ok := d.(PlacementHandleDiscoverer)
+	if !ok {
+		return "", false, nil
+	}
+	timeout := disp.Timeout
+	if timeout <= 0 {
+		timeout = r.EphemeralVerifyTimeout
+	}
+	if timeout <= 0 {
+		timeout = defaultEphemeralVerifyTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	inst.ID = disp.InstanceID
+	inst.TenantID = disp.TenantID
+	inst.TargetID = disp.TargetID
+	handle, found, err := disc.DiscoverHandle(cctx, t, inst)
+	return handle, found, RedactError(err, t.APIKey)
+}
+
+func (r *Router) InspectPlacementHandleState(
+	ctx context.Context,
+	disp PlacementDispatch,
+	inst provider.Instance,
+	providerHandle string,
+	verify PlacementDispatchVerifier,
+) (HandleState, error) {
+	t, d, err := r.resolveAndVerifyPlacementTarget(ctx, disp, inst, verify)
+	if err != nil {
+		return HandleStateUnknown, err
+	}
+	insp, ok := d.(HandleStateInspector)
+	if !ok {
+		return HandleStateUnknown, fmt.Errorf("sandbox driver %s does not implement handle state inspection", t.Driver)
+	}
+	timeout := disp.Timeout
+	if timeout <= 0 {
+		timeout = r.EphemeralVerifyTimeout
+	}
+	if timeout <= 0 {
+		timeout = defaultEphemeralVerifyTimeout
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	inst.ID = disp.InstanceID
+	inst.TenantID = disp.TenantID
+	inst.TargetID = disp.TargetID
+	st, err := insp.InspectHandleState(cctx, t, inst, providerHandle)
+	return st, RedactError(err, t.APIKey)
 }

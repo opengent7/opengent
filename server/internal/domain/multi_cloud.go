@@ -120,11 +120,13 @@ func CanTransitionOnMigrationPark(from, to InstanceState) bool {
 	return from == StateRebuilding && (to == StateStopped || to == StateHibernated)
 }
 
-func CanTransitionOnMigrationRollback(from, to InstanceState) bool {
+func CanTransitionOnMigrationRollback(from, to InstanceState, verifiedRunning bool) bool {
 	if from != StateRebuilding {
 		return false
 	}
 	switch to {
+	case StateRunning:
+		return verifiedRunning
 	case StateStarting, StateStopped, StateHibernated, StateFailed:
 		return true
 	}

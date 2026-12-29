@@ -84,21 +84,26 @@ type Driver struct {
 }
 
 var (
-	_ sandbox.Driver                   = (*Driver)(nil)
-	_ sandbox.DescriptorProvider       = (*Driver)(nil)
-	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
-	_ sandbox.StopStateInspector       = (*Driver)(nil)
-	_ sandbox.TokenDeliverer           = (*Driver)(nil)
-	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
-	_ sandbox.TemplatePreparer         = (*Driver)(nil)
-	_ sandbox.Renewer                  = (*Driver)(nil)
-	_ sandbox.Limits                   = (*Driver)(nil)
-	_ sandbox.EgressApplier            = (*Driver)(nil)
-	_ sandbox.SessionLimiter           = (*Driver)(nil)
-	_ sandbox.TemplateRemover          = (*Driver)(nil)
-	_ sandbox.AccountChecker           = (*Driver)(nil)
-	_ sandbox.ShapeFitter              = (*Driver)(nil)
+	_ sandbox.Driver                    = (*Driver)(nil)
+	_ sandbox.DescriptorProvider        = (*Driver)(nil)
+	_ sandbox.EphemeralAbsenceVerifier  = (*Driver)(nil)
+	_ sandbox.StopStateInspector        = (*Driver)(nil)
+	_ sandbox.TokenDeliverer            = (*Driver)(nil)
+	_ sandbox.EnsureTokenDriver         = (*Driver)(nil)
+	_ sandbox.TemplatePreparer          = (*Driver)(nil)
+	_ sandbox.Renewer                   = (*Driver)(nil)
+	_ sandbox.Limits                    = (*Driver)(nil)
+	_ sandbox.EgressApplier             = (*Driver)(nil)
+	_ sandbox.SessionLimiter            = (*Driver)(nil)
+	_ sandbox.TemplateRemover           = (*Driver)(nil)
+	_ sandbox.AccountChecker            = (*Driver)(nil)
+	_ sandbox.ShapeFitter               = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver     = (*Driver)(nil)
+	_ sandbox.HandleStateInspector      = (*Driver)(nil)
+	_ sandbox.PlacementHandleDiscoverer = (*Driver)(nil)
 )
+
+func (*Driver) SupportsMigrationHandles() bool { return true }
 
 func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
 	desc, _ := domain.LookupSandboxDriverDescriptor(domain.SandboxDriverVercel)
@@ -235,7 +240,96 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, req provider.Ensu
 	return d.EnsureWithToken(ctx, t, req, req.Env[sandbox.TokenEnv])
 }
 
+func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, req provider.EnsureRequest, token, expectedHandle string) error {
+	r, release, err := d.acquire(ctx, t, req.Instance)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if r.proof.Deleting {
+		return ErrDataCleanupRequired
+	}
+	s, err := r.get(ctx)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		return fmt.Errorf("%w (%s)", ErrSandboxMissing, expectedHandle)
+	}
+	if s.Sandbox.Name != expectedHandle && s.Sandbox.CurrentSessionID != expectedHandle {
+		return fmt.Errorf("vercel: sandbox handle mismatch: got name=%q session=%q, want %q", s.Sandbox.Name, s.Sandbox.CurrentSessionID, expectedHandle)
+	}
+	switch s.Sandbox.Status {
+	case "running":
+		if s.Session == nil || s.Session.Status != "running" {
+			sessState := ""
+			if s.Session != nil {
+				sessState = s.Session.Status
+			}
+			return fmt.Errorf("vercel: sandbox %s session is not running (status=%q)", expectedHandle, sessState)
+		}
+		if err := r.bind(ctx, s, false); err != nil {
+			return err
+		}
+		if err := r.saveBound(ctx, s); err != nil {
+			return err
+		}
+	case "stopped":
+		if err := r.bind(ctx, s, false); err != nil {
+			return err
+		}
+		if err := r.saveBound(ctx, s); err != nil {
+			return err
+		}
+		s, err = r.resume(ctx, s)
+		if err != nil {
+			return err
+		}
+		if s == nil || s.Sandbox.Status != "running" || s.Session == nil || s.Session.Status != "running" {
+			return fmt.Errorf("vercel: sandbox %s is not confirmed running after resume", expectedHandle)
+		}
+	default:
+		return fmt.Errorf("vercel: sandbox %s is not running (status=%q)", expectedHandle, s.Sandbox.Status)
+	}
+	if len(req.Env) > 0 || token != "" || req.Egress != nil {
+		pol, err := d.policy(req.Egress, req.Env)
+		if err != nil {
+			return err
+		}
+		if err := r.savePolicy(ctx, s, pol); err != nil {
+			return err
+		}
+		if !req.Instance.IsEphemeral() {
+			if err := r.keepRetention(ctx, s); err != nil {
+				return err
+			}
+		}
+		if err := r.applySessionPolicy(ctx, s, pol); err != nil {
+			return err
+		}
+		if err := r.startInit(ctx, s, req.Env); err != nil {
+			return err
+		}
+		if token != "" {
+			if err := r.deliverToken(ctx, s, token); err != nil {
+				return err
+			}
+		}
+	}
+	if req.OnCreatedHandle != nil {
+		reported := s.Sandbox.Name
+		if expectedHandle == s.Sandbox.CurrentSessionID {
+			reported = s.Sandbox.CurrentSessionID
+		}
+		req.OnCreatedHandle(reported)
+	}
+	return nil
+}
+
 func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, req provider.EnsureRequest, token string) error {
+	if expectedHandle := strings.TrimSpace(req.ExpectedProviderHandle); expectedHandle != "" {
+		return d.ensureByHandle(ctx, t, req, token, expectedHandle)
+	}
 	pol, err := d.policy(req.Egress, req.Env)
 	if err != nil {
 		return err
@@ -281,10 +375,15 @@ func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, req prov
 	if err := r.startInit(ctx, s, req.Env); err != nil {
 		return err
 	}
-	if token == "" {
-		return nil
+	if token != "" {
+		if err := r.deliverToken(ctx, s, token); err != nil {
+			return err
+		}
 	}
-	return r.deliverToken(ctx, s, token)
+	if req.OnCreatedHandle != nil && s != nil && s.Sandbox.Name != "" {
+		req.OnCreatedHandle(s.Sandbox.Name)
+	}
+	return nil
 }
 
 // external: Vercel fixes memory at 2048 MB/vCPU and only accepts 1 or even vCPU counts.
@@ -473,6 +572,9 @@ func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.Stop
 	if res.proof.Deleting {
 		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ErrDataCleanupRequired)
 	}
+	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" && handle != res.proof.Scope.Name && (res.proof.Session == "" || handle != res.proof.Session) {
+		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, ErrOwnership)
+	}
 	name := SandboxName(r.Instance.ID)
 	targetSession := r.ExpectedRunID
 	stopDispatched := false
@@ -608,6 +710,57 @@ func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.
 		return false, true, nil
 	default:
 		return false, false, nil
+	}
+}
+
+func (d *Driver) DiscoverHandle(ctx context.Context, t sandbox.Target, inst provider.Instance) (string, bool, error) {
+	r, err := d.resource(ctx, t, inst)
+	if err != nil {
+		return "", false, err
+	}
+	s, err := r.get(ctx)
+	if err != nil || s == nil {
+		return "", false, err
+	}
+	return s.Sandbox.Name, true, nil
+}
+
+func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (sandbox.HandleState, error) {
+	handle := strings.TrimSpace(providerHandle)
+	if handle == "" {
+		return sandbox.HandleStateUnknown, errors.New("vercel: provider handle is required to inspect state")
+	}
+	r, err := d.resource(ctx, t, inst)
+	if err != nil {
+		return sandbox.HandleStateUnknown, err
+	}
+	if handle != r.proof.Scope.Name && (r.proof.Session == "" || handle != r.proof.Session) {
+		return sandbox.HandleStateUnknown, fmt.Errorf("%w: unknown provider handle", ErrOwnership)
+	}
+	s, err := r.get(ctx)
+	if err != nil {
+		return sandbox.HandleStateUnknown, err
+	}
+	if s == nil {
+		return sandbox.HandleStateAbsent, nil
+	}
+	if s.Sandbox.Name != handle && s.Sandbox.CurrentSessionID != handle {
+		return sandbox.HandleStateUnknown, fmt.Errorf("vercel: sandbox handle mismatch: got name=%q session=%q, want %q", s.Sandbox.Name, s.Sandbox.CurrentSessionID, handle)
+	}
+	switch s.Sandbox.Status {
+	case "running":
+		if s.Session != nil && s.Session.Status == "running" {
+			return sandbox.HandleStateRunning, nil
+		}
+		return sandbox.HandleStateTransitioning, nil
+	case "stopped":
+		return sandbox.HandleStateStopped, nil
+	case "failed":
+		return sandbox.HandleStateFailed, nil
+	case "starting", "stopping", "pending", "deleting", "snapshotting":
+		return sandbox.HandleStateTransitioning, nil
+	default:
+		return sandbox.HandleStateUnknown, nil
 	}
 }
 

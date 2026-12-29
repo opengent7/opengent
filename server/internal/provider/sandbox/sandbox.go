@@ -29,6 +29,7 @@ func FlightKey(operation string, revision int64, parts []string, options ...map[
 
 type Target struct {
 	ConfigurationRevision int64
+	CredentialVersionID   string
 	ID                    string
 	TenantID              string
 	Driver                string
@@ -150,6 +151,29 @@ type DescriptorProvider interface {
 
 type EnsureTokenDriver interface {
 	EnsureWithToken(context.Context, Target, provider.EnsureRequest, string) error
+}
+
+type MigrationHandleDriver interface {
+	SupportsMigrationHandles() bool
+}
+
+type HandleState string
+
+const (
+	HandleStateRunning       HandleState = "running"
+	HandleStateStopped       HandleState = "stopped"
+	HandleStateAbsent        HandleState = "absent"
+	HandleStateTransitioning HandleState = "transitioning"
+	HandleStateFailed        HandleState = "failed"
+	HandleStateUnknown       HandleState = "unknown"
+)
+
+type HandleStateInspector interface {
+	InspectHandleState(ctx context.Context, t Target, inst provider.Instance, providerHandle string) (HandleState, error)
+}
+
+type PlacementHandleDiscoverer interface {
+	DiscoverHandle(ctx context.Context, t Target, inst provider.Instance) (handle string, found bool, err error)
 }
 
 func ValidateDriver(name string, d Driver) error {
@@ -477,6 +501,29 @@ func (r *Router) SupportsEphemeralAbsenceVerification(ctx context.Context, inst 
 	}
 	_, ok = d.(EphemeralAbsenceVerifier)
 	return ok
+}
+
+func (r *Router) DriverSupportsMigrationHandles(driverName string) bool {
+	if r == nil || driverName == "" {
+		return false
+	}
+	d, ok := r.driver(driverName)
+	if !ok {
+		return false
+	}
+	mh, ok := d.(MigrationHandleDriver)
+	return ok && mh.SupportsMigrationHandles()
+}
+
+func (r *Router) SupportsMigrationHandles(ctx context.Context, tenantID, targetID string) (bool, error) {
+	if r == nil || r.Lookup == nil || tenantID == "" || targetID == "" {
+		return false, errors.New("sandbox target lookup is not configured")
+	}
+	t, err := r.Lookup(ctx, tenantID, targetID)
+	if err != nil {
+		return false, fmt.Errorf("load sandbox target %s: %w", targetID, err)
+	}
+	return r.DriverSupportsMigrationHandles(t.Driver), nil
 }
 
 func (r *Router) DeleteEphemeralSync(ctx context.Context, req provider.DeleteRequest) error {

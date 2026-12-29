@@ -369,11 +369,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		crBackedStopped                   bool
 		storageAbsentVerified             bool
 		verifiedHome                      *k8s.EnsureSpec
+		migID                             string
+		migRole                           tunnelv1.MigrationLeaseRole
+		migFenceSeq                       uint64
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
 		e := m.Ensure
 		opID, instanceID, fenceSeq = e.GetOperationId(), e.GetInstanceId(), e.GetFenceSeq()
+		migID, migRole, migFenceSeq = e.GetMigrationId(), e.GetMigrationLeaseRole(), e.GetMigrationFenceSeq()
 		spec := k8s.EnsureSpec{
 			AttemptID: opID, FenceSeq: fenceSeq, InstanceID: instanceID, TenantID: e.GetTenantId(), ProjectID: e.GetProjectId(), Image: e.GetImage(),
 			Resources: v1alpha1.InstanceResources{
@@ -428,6 +432,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
 		expectedRunOpID = m.Stop.GetExpectedRunOpId()
 		fenceSeq = m.Stop.GetFenceSeq()
+		migID, migRole, migFenceSeq = m.Stop.GetMigrationId(), m.Stop.GetMigrationLeaseRole(), m.Stop.GetMigrationFenceSeq()
 		requireDurableStopAck = m.Stop.GetRequireDurableStopAck()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		preempt = !requireDurableStopAck || expectedRunOpID != ""
@@ -485,9 +490,19 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		isDelete = true
 		opID, instanceID, fenceSeq = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), m.Delete.GetFenceSeq()
 		tenantID, projectID := m.Delete.GetTenantId(), m.Delete.GetProjectId()
+		migID, migRole, migFenceSeq = m.Delete.GetMigrationId(), m.Delete.GetMigrationLeaseRole(), m.Delete.GetMigrationFenceSeq()
+		delReq := m.Delete
 		preempt = true
 		run = func(ctx context.Context) error {
-			if m.Delete.GetKeepVolume() {
+			if delReq.GetMigrationLeaseId() != "" || migID != "" {
+				leases := a.ensureMigrationLeases()
+				unlockMigOp := leases.lockInstanceOp(instanceID)
+				defer unlockMigOp()
+				if code, aerr := leases.AuthorizeDelete(delReq); aerr != nil {
+					return &migrationAuthError{code: code, msg: aerr.Error()}
+				}
+			}
+			if delReq.GetKeepVolume() {
 				return provider.ErrDataNotProtected
 			}
 			var err error
@@ -587,10 +602,23 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		if isStop && opID != "" {
 			if cached, _, staleReason := a.checkCachedStop(instanceID, opID, expectedRunOpID, fenceSeq); cached != nil {
-				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, cached, requireDurableStopAck, false, false, false)
+				cp := cloneOperationResult(cached)
+				if cp.GetMigrationId() == "" {
+					cp.MigrationId = migID
+				}
+				if cp.GetMigrationLeaseRole() == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
+					cp.MigrationLeaseRole = migRole
+				}
+				if cp.GetMigrationFenceSeq() == 0 {
+					cp.MigrationFenceSeq = migFenceSeq
+				}
+				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, cp, requireDurableStopAck, false, false, false)
 				return
 			} else if staleReason != "" {
-				staleRes := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: staleReason}
+				staleRes := &tunnelv1.OperationResult{
+					OperationId: opID, Ok: false, ErrorCode: "ATTEMPT_SUPERSEDED", Message: staleReason,
+					MigrationId: migID, MigrationLeaseRole: migRole, MigrationFenceSeq: migFenceSeq,
+				}
 				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, staleRes, requireDurableStopAck, false, false, false)
 				return
 			}
@@ -618,6 +646,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			OperationId:           opID,
 			Ok:                    err == nil,
 			StorageAbsentVerified: err == nil && isDelete && storageAbsentVerified,
+			MigrationId:           migID,
+			MigrationLeaseRole:    migRole,
+			MigrationFenceSeq:     migFenceSeq,
 		}
 		if verifiedHome != nil && !wasPreempted {
 			res.DataGeneration = verifiedHome.DataGeneration

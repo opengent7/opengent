@@ -43,6 +43,9 @@ type StoredOperatorResult struct {
 	DataGeneration        int32  `json:"data_generation,omitempty"`
 	DataOwnerOpID         string `json:"data_owner_op_id,omitempty"`
 	DataVerified          bool   `json:"data_verified,omitempty"`
+	MigrationID           string `json:"migration_id,omitempty"`
+	MigrationLeaseRole    int32  `json:"migration_lease_role,omitempty"`
+	MigrationFenceSeq     uint64 `json:"migration_fence_seq,omitempty"`
 	FenceSeq              uint64 `json:"fence_seq,omitempty"`
 	Durable               bool   `json:"durable,omitempty"`
 }
@@ -55,6 +58,9 @@ func (s StoredOperatorResult) toProto() *tunnelv1.OperationResult {
 		Message:               s.Message,
 		StorageAbsentVerified: s.StorageAbsentVerified,
 		DataGeneration:        s.DataGeneration, DataOwnerOpId: s.DataOwnerOpID, DataVerified: s.DataVerified,
+		MigrationId:        s.MigrationID,
+		MigrationLeaseRole: tunnelv1.MigrationLeaseRole(s.MigrationLeaseRole),
+		MigrationFenceSeq:  s.MigrationFenceSeq,
 	}
 }
 
@@ -77,8 +83,11 @@ func toStoredOperatorResult(res *tunnelv1.OperationResult, fenceSeq uint64, dura
 		Message:               truncateUTF8(res.GetMessage(), maxStoredMessageBytes),
 		StorageAbsentVerified: res.GetStorageAbsentVerified(),
 		DataGeneration:        res.GetDataGeneration(), DataOwnerOpID: res.GetDataOwnerOpId(), DataVerified: res.GetDataVerified(),
-		FenceSeq: fenceSeq,
-		Durable:  durable,
+		MigrationID:        res.GetMigrationId(),
+		MigrationLeaseRole: int32(res.GetMigrationLeaseRole()),
+		MigrationFenceSeq:  res.GetMigrationFenceSeq(),
+		FenceSeq:           fenceSeq,
+		Durable:            durable,
 	}
 }
 

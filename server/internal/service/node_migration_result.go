@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
@@ -136,6 +137,15 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 					return nil
 				}
 			case "SOURCE_CUTOVER_SEAL_VERIFY":
+				if curState == "stopping_reconcile" {
+					if targetType == "kubernetes" && incomingCRUID == "" {
+						return nil
+					}
+					nextState = "seal_released_terminal"
+					computeReleased = true
+					finished = ts(s.clock.Now())
+					break
+				}
 				if curState != "provisioning" && curState != "sealed_active" && curState != "sealed_with_digest" {
 					return nil
 				}
@@ -185,6 +195,78 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 			LastError:            lastErr,
 			FinishedAt:           finished,
 		})
+		return err
+	})
+}
+
+func parseSyncMigrationLeaseRequestID(reqID string) (leaseID string, fenceSeq int64, revoke bool, ok bool) {
+	parts := strings.Split(strings.TrimSpace(reqID), "|")
+	if len(parts) != 5 || parts[0] != "sync" || parts[1] == "" || parts[4] == "" {
+		return "", 0, false, false
+	}
+	fence, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || fence <= 0 || strconv.FormatInt(fence, 10) != parts[2] {
+		return "", 0, false, false
+	}
+	switch parts[3] {
+	case "true":
+		revoke = true
+	case "false":
+		revoke = false
+	default:
+		return "", 0, false, false
+	}
+	return parts[1], fence, revoke, true
+}
+
+func (s *NodeService) syncMigrationLeaseResult(ctx context.Context, nodeID string, r *tunnelv1.SyncMigrationLeaseResult) error {
+	if r == nil {
+		return nil
+	}
+	reqID := strings.TrimSpace(r.GetRequestId())
+	leaseID, fenceSeq, revoke, ok := parseSyncMigrationLeaseRequestID(reqID)
+	if !ok {
+		return nil
+	}
+	pendingNote := "sync_pending:" + reqID
+	note := "sync_ack:" + reqID
+	if !r.GetOk() {
+		errDetail := strings.TrimSpace(strings.TrimSpace(r.GetErrorCode()) + ": " + strings.TrimSpace(r.GetMessage()))
+		note = truncate("sync_err:"+reqID+":"+errDetail, 500)
+	}
+	markDrained := r.GetOk() && revoke
+	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		var (
+			curFence int64
+			curState string
+			curNote  string
+		)
+		err := tx.QueryRow(ctx, `
+			SELECT fence_seq, state, resolution_note
+			FROM node_migration_leases
+			WHERE id = $1 AND node_id = $2
+			FOR UPDATE`, leaseID, nodeID).Scan(&curFence, &curState, &curNote)
+		if err != nil {
+			if err == pgx.ErrNoRows {
+				return nil
+			}
+			return err
+		}
+		if fenceSeq != curFence || curState == "quarantined_resolved_terminal" || curNote != pendingNote {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `
+			UPDATE node_migration_leases
+			SET resolution_note = $3,
+				provision_barrier_drained = CASE
+					WHEN $4 THEN true
+					ELSE provision_barrier_drained
+				END,
+				updated_at = now()
+			WHERE id = $1 AND node_id = $2 AND fence_seq = $5
+			  AND state <> 'quarantined_resolved_terminal'
+			  AND resolution_note = $6`,
+			leaseID, nodeID, note, markDrained, curFence, pendingNote)
 		return err
 	})
 }

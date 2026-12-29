@@ -222,6 +222,44 @@ func (s *MigrationLeaseStore) lockInstanceOp(instID string) func() {
 	return m.Unlock
 }
 
+type migrationAuthError struct {
+	code string
+	msg  string
+}
+
+func (e *migrationAuthError) Error() string { return e.msg }
+
+func (s *MigrationLeaseStore) AuthorizeDelete(req *tunnelv1.DeleteInstance) (string, error) {
+	if req == nil || (req.GetMigrationLeaseId() == "" && req.GetMigrationId() == "") {
+		return "", nil
+	}
+	if req.GetInstanceId() == "" || req.GetMigrationId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
+		return "INVALID_MIGRATION_LEASE_FENCE", errors.New("instance_id, migration_id, migration_lease_id, and positive migration_fence_seq are required for migration delete")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	instID := req.GetInstanceId()
+	leaseID := req.GetMigrationLeaseId()
+	fenceSeq := req.GetMigrationFenceSeq()
+	if byRev := s.revokedFences[instID]; byRev != nil && fenceSeq <= byRev[leaseID] {
+		return "STALE_MIGRATION_FENCE_SEQ", errors.New("migration lease fence was revoked")
+	}
+	var rec *MigrationLeaseRecord
+	if byLease := s.leases[instID]; byLease != nil {
+		rec = byLease[leaseID]
+	}
+	if rec == nil {
+		return "MIGRATION_LEASE_NOT_ACTIVE", errors.New("migration lease is not active on operator")
+	}
+	if rec.MigrationID != req.GetMigrationId() || rec.Role != req.GetMigrationLeaseRole() || rec.FenceSeq != fenceSeq {
+		return "STALE_MIGRATION_FENCE_SEQ", errors.New("migration lease metadata or fence does not match active lease")
+	}
+	if rec.Role != tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP {
+		return "INVALID_MIGRATION_LEASE_ROLE", errors.New("migration delete requires RETIRED_SOURCE_CLEANUP lease role")
+	}
+	return "", nil
+}
+
 func (s *MigrationLeaseStore) AuthorizeSeal(req *tunnelv1.VerifySourceVolumeSeal) (MigrationLeaseRecord, string, error) {
 	if req == nil || req.GetInstanceId() == "" || req.GetMigrationId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
 		return MigrationLeaseRecord{}, "INVALID_MIGRATION_LEASE_FENCE", errors.New("instance_id, migration_id, migration_lease_id, and positive migration_fence_seq are required")
@@ -411,7 +449,7 @@ type SourceVolumeSealReport struct {
 type SourceVolumeSealer interface {
 	AcquireSeal(ctx context.Context, req *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error)
 	VerifyDigest(ctx context.Context, req *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error)
-	ReleaseSeal(ctx context.Context, req *tunnelv1.VerifySourceVolumeSeal) error
+	ReleaseSeal(ctx context.Context, req *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error)
 }
 
 func (a *Agent) SetMigrationHandlers(prober StorageSealProber, sealer SourceVolumeSealer) {
@@ -547,12 +585,16 @@ func (a *Agent) handleVerifySourceVolumeSeal(ctx context.Context, req *tunnelv1.
 				out.Message = "source PVC digest diverged from sealed baseline"
 			}
 		case tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE:
-			if err := sealer.ReleaseSeal(ctx, req); err != nil {
-				out.Ok = false
+			rep, err := sealer.ReleaseSeal(ctx, req)
+			applyOperatorSealReport(out, rep, err)
+			if !out.Ok && out.ErrorCode == "SOURCE_SEAL_ERROR" {
 				out.ErrorCode = "SOURCE_SEAL_RELEASE_FAILED"
-				out.Message = err.Error()
-			} else {
-				out.Ok = true
+			}
+			enforceOperatorSealIdentity(out, leaseRec, rep)
+			if out.Ok && leaseRec.ExpectedCRUID != "" && out.SealedCrUid == "" {
+				out.Ok = false
+				out.ErrorCode = "SOURCE_IDENTITY_MISMATCH"
+				out.Message = "sealed K8s CR UID missing on release receipt"
 			}
 		default:
 			out.Ok = false

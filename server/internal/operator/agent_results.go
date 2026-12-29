@@ -54,7 +54,17 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 				lr.durableRequired && lr.persisted
 			existingPersistedDurable := (existing.durableRequired && existing.persisted) || lastAlsoPersisted
 			if !canReplaceOperatorResult(existing, res.GetOperationId(), fenceSeq, res, wasPreempted, isUndelivered) {
+				origMigID, origMigRole, origMigFence := res.GetMigrationId(), res.GetMigrationLeaseRole(), res.GetMigrationFenceSeq()
 				res = cloneOperationResult(existing.res)
+				if res.GetMigrationId() == "" {
+					res.MigrationId = origMigID
+				}
+				if res.GetMigrationLeaseRole() == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
+					res.MigrationLeaseRole = origMigRole
+				}
+				if res.GetMigrationFenceSeq() == 0 {
+					res.MigrationFenceSeq = origMigFence
+				}
 				crBackedStopped = false
 				alreadyPersistedDurable = existingPersistedDurable
 				ambiguousStopErr = false
@@ -80,7 +90,13 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			} else {
 				prefetchedStatus = &tunnelv1.InstanceStatus{InstanceId: instanceID, State: StateMissing}
 				hasPrefetched = true
-				res = &tunnelv1.OperationResult{OperationId: res.GetOperationId(), Ok: true}
+				res = &tunnelv1.OperationResult{
+					OperationId:        res.GetOperationId(),
+					Ok:                 true,
+					MigrationId:        res.GetMigrationId(),
+					MigrationLeaseRole: res.GetMigrationLeaseRole(),
+					MigrationFenceSeq:  res.GetMigrationFenceSeq(),
+				}
 				crBackedStopped = false
 				ambiguousStopErr = false
 				a.clearPendingWithdrawal(instanceID, "")
@@ -89,7 +105,13 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 			prefetchedStatus = statusOf(ai)
 			hasPrefetched = true
 			if isStoppedAttemptCR(ai, res.GetOperationId()) {
-				res = &tunnelv1.OperationResult{OperationId: res.GetOperationId(), Ok: true}
+				res = &tunnelv1.OperationResult{
+					OperationId:        res.GetOperationId(),
+					Ok:                 true,
+					MigrationId:        res.GetMigrationId(),
+					MigrationLeaseRole: res.GetMigrationLeaseRole(),
+					MigrationFenceSeq:  res.GetMigrationFenceSeq(),
+				}
 				crBackedStopped = ai.DeletionTimestamp.IsZero()
 				ambiguousStopErr = false
 				a.clearPendingWithdrawal(instanceID, "")
@@ -118,10 +140,13 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 				reason = perr.Error()
 			}
 			res = &tunnelv1.OperationResult{
-				OperationId: res.GetOperationId(),
-				Ok:          false,
-				ErrorCode:   "STATE_PERSIST_ERROR",
-				Message:     fmt.Sprintf("failed to persist durable operation result (%s): %s", res.GetErrorCode(), reason),
+				OperationId:        res.GetOperationId(),
+				Ok:                 false,
+				ErrorCode:          "STATE_PERSIST_ERROR",
+				Message:            fmt.Sprintf("failed to persist durable operation result (%s): %s", res.GetErrorCode(), reason),
+				MigrationId:        res.GetMigrationId(),
+				MigrationLeaseRole: res.GetMigrationLeaseRole(),
+				MigrationFenceSeq:  res.GetMigrationFenceSeq(),
 			}
 		}
 	}
@@ -259,13 +284,18 @@ func cloneOperationResult(res *tunnelv1.OperationResult) *tunnelv1.OperationResu
 		Message:               res.GetMessage(),
 		StorageAbsentVerified: res.GetStorageAbsentVerified(),
 		DataGeneration:        res.GetDataGeneration(), DataOwnerOpId: res.GetDataOwnerOpId(), DataVerified: res.GetDataVerified(),
+		MigrationId:        res.GetMigrationId(),
+		MigrationLeaseRole: res.GetMigrationLeaseRole(),
+		MigrationFenceSeq:  res.GetMigrationFenceSeq(),
 	}
 }
 
 func sameResult(a, b *tunnelv1.OperationResult) bool {
 	return a.GetOperationId() == b.GetOperationId() && a.GetOk() == b.GetOk() && a.GetErrorCode() == b.GetErrorCode() &&
 		a.GetStorageAbsentVerified() == b.GetStorageAbsentVerified() && a.GetDataVerified() == b.GetDataVerified() &&
-		a.GetDataOwnerOpId() == b.GetDataOwnerOpId() && a.GetDataGeneration() == b.GetDataGeneration()
+		a.GetDataOwnerOpId() == b.GetDataOwnerOpId() && a.GetDataGeneration() == b.GetDataGeneration() &&
+		a.GetMigrationId() == b.GetMigrationId() && a.GetMigrationLeaseRole() == b.GetMigrationLeaseRole() &&
+		a.GetMigrationFenceSeq() == b.GetMigrationFenceSeq()
 }
 
 func opBaseFromAttempt(attemptID string) string {

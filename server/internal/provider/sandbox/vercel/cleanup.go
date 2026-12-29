@@ -105,7 +105,28 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, req provider.Dele
 		return err
 	}
 	defer release()
-	if err := r.purge(ctx); err != nil {
+	if handle := strings.TrimSpace(req.ProviderHandle); handle != "" && handle != r.proof.Scope.Name && (r.proof.Session == "" || handle != r.proof.Session) {
+		return fmt.Errorf("%w: provider handle %q does not match sandbox %q", ErrOwnership, handle, r.proof.Scope.Name)
+	}
+	discoverOnMissingHandle := strings.TrimSpace(req.ProviderHandle) == "" && req.OnDiscoveredHandle != nil
+	if discoverOnMissingHandle {
+		cur, gerr := r.get(ctx)
+		if gerr != nil {
+			return gerr
+		}
+		if cur != nil {
+			req.OnDiscoveredHandle(cur.Sandbox.Name)
+			return fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, cur.Sandbox.Name)
+		}
+	}
+	var onDiscover func(string)
+	if discoverOnMissingHandle {
+		onDiscover = req.OnDiscoveredHandle
+	}
+	if err := r.purge(ctx, onDiscover); err != nil {
+		if errors.Is(err, provider.ErrDiscoveredHandleRequiresPersist) {
+			return err
+		}
 		return fmt.Errorf("%w: %w", ErrDataCleanupRequired, err)
 	}
 	return nil
@@ -116,10 +137,11 @@ type deleteProgress struct {
 	primaryAccepted   bool
 	finalSnapshot     string
 	acceptedSnapshots map[string]bool
+	onDiscover        func(string)
 }
 
-func (r *resource) purge(ctx context.Context) error {
-	progress := &deleteProgress{session: r.proof.Session, acceptedSnapshots: make(map[string]bool)}
+func (r *resource) purge(ctx context.Context, onDiscover func(string)) error {
+	progress := &deleteProgress{session: r.proof.Session, acceptedSnapshots: make(map[string]bool), onDiscover: onDiscover}
 	failures := 0
 	backoff := r.d.interval()
 	for {
@@ -159,6 +181,10 @@ func (r *resource) deleteStep(ctx context.Context, progress *deleteProgress) (bo
 		return false, err
 	}
 	if s != nil {
+		if progress.onDiscover != nil {
+			progress.onDiscover(s.Sandbox.Name)
+			return true, fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, s.Sandbox.Name)
+		}
 		if p.Removed {
 			return false, fmt.Errorf("%w: sandbox reappeared after deletion", ErrOwnership)
 		}
@@ -222,11 +248,19 @@ func (r *resource) deleteStep(ctx context.Context, progress *deleteProgress) (bo
 		if err != nil {
 			return false, err
 		}
+		if progress.onDiscover != nil {
+			progress.onDiscover(current.Sandbox.Name)
+			return true, fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, current.Sandbox.Name)
+		}
 		return false, fmt.Errorf("%w: sandbox reappeared during cleanup", ErrOwnership)
 	}
 	p.Deleting, p.Removed = true, true
 	if err := r.verifySnapshots(snaps, ""); err != nil {
 		return false, err
+	}
+	if len(snaps) > 0 && progress.onDiscover != nil {
+		progress.onDiscover(p.Scope.Name)
+		return true, fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, p.Scope.Name)
 	}
 	if r.raw != nil {
 		if err := r.save(ctx); err != nil {
@@ -238,7 +272,14 @@ func (r *resource) deleteStep(ctx context.Context, progress *deleteProgress) (bo
 		return false, err
 	}
 	if !maps.Equal(remaining, snaps) {
-		return false, r.verifySnapshots(remaining, "")
+		if err := r.verifySnapshots(remaining, ""); err != nil {
+			return false, err
+		}
+		if len(remaining) > 0 && progress.onDiscover != nil {
+			progress.onDiscover(p.Scope.Name)
+			return true, fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, p.Scope.Name)
+		}
+		return false, nil
 	}
 	if len(snaps) == 0 {
 		return true, r.replace(ctx, nil)

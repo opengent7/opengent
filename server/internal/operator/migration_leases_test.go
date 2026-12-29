@@ -8,11 +8,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
+	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
@@ -30,6 +32,7 @@ func (s *opCaptureSender) Send(_ context.Context, msg *tunnelv1.AgentMessage) er
 
 type fakeOpSealer struct {
 	identityMismatch bool
+	releaseReport    *SourceVolumeSealReport
 	acquireCalls     int
 	verifyCalls      int
 	releaseCalls     int
@@ -45,9 +48,12 @@ func (f *fakeOpSealer) VerifyDigest(_ context.Context, _ *tunnelv1.VerifySourceV
 	return SourceVolumeSealReport{IdentityMismatch: f.identityMismatch, ErrorMessage: "CR UID changed"}, nil
 }
 
-func (f *fakeOpSealer) ReleaseSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) error {
+func (f *fakeOpSealer) ReleaseSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error) {
 	f.releaseCalls++
-	return nil
+	if f.releaseReport != nil {
+		return *f.releaseReport, nil
+	}
+	return SourceVolumeSealReport{SealedCRUID: "cr-uid-1"}, nil
 }
 
 func TestOperatorMigrationLeaseAndSealHandlers(t *testing.T) {
@@ -337,4 +343,518 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 			t.Fatalf("omitted/wrong identity must never invoke sealer, got acquire=%d verify=%d release=%d", sealer.acquireCalls, sealer.verifyCalls, sealer.releaseCalls)
 		}
 	})
+
+	t.Run("release_receipt_populates_and_enforces_sealed_cr_uid", func(t *testing.T) {
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		a := &Agent{logger: logger}
+		sender := &opCaptureSender{}
+		sealer := &fakeOpSealer{}
+		a.SetSender(sender)
+		a.SetMigrationHandlers(nil, sealer)
+
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:          "rel-sync-1",
+					InstanceId:         "ins_rel",
+					MigrationId:        "mig_rel",
+					MigrationLeaseId:   "nml_rel",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  5,
+					ExpectedCrUid:      "cr-uid-expected",
+				},
+			},
+		})
+
+		sealer.releaseReport = &SourceVolumeSealReport{SealedCRUID: ""}
+		before := len(sender.msgs)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        "opr_rel.1",
+					InstanceId:         "ins_rel",
+					MigrationId:        "mig_rel",
+					MigrationLeaseId:   "nml_rel",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  5,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE,
+				},
+			},
+		})
+		res := sender.msgs[before].GetResult()
+		if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
+			t.Fatalf("empty CR UID on release must fail closed, got %+v", res)
+		}
+
+		sealer.releaseReport = &SourceVolumeSealReport{SealedCRUID: "cr-uid-wrong"}
+		before = len(sender.msgs)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        "opr_rel.2",
+					InstanceId:         "ins_rel",
+					MigrationId:        "mig_rel",
+					MigrationLeaseId:   "nml_rel",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  5,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE,
+				},
+			},
+		})
+		res = sender.msgs[before].GetResult()
+		if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
+			t.Fatalf("mismatched CR UID on release must fail closed, got %+v", res)
+		}
+
+		sealer.releaseReport = &SourceVolumeSealReport{
+			SealedCRUID:  "cr-uid-expected",
+			SealedPVCUID: "pvc-uid-1",
+			SealedPodUID: "pod-uid-1",
+		}
+		before = len(sender.msgs)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        "opr_rel.3",
+					InstanceId:         "ins_rel",
+					MigrationId:        "mig_rel",
+					MigrationLeaseId:   "nml_rel",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  5,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE,
+				},
+			},
+		})
+		res = sender.msgs[before].GetResult()
+		if res == nil || !res.GetOk() || res.GetSealedCrUid() != "cr-uid-expected" || res.GetSealedPvcUid() != "pvc-uid-1" || res.GetSealedPodUid() != "pod-uid-1" {
+			t.Fatalf("expected valid release receipt with UIDs, got %+v", res)
+		}
+	})
+
+	t.Run("authorize_delete_and_stored_result_preserves_migration_fields", func(t *testing.T) {
+		s := NewMigrationLeaseStore()
+		req := &tunnelv1.DeleteInstance{
+			OperationId:        "opr_del.1",
+			InstanceId:         "ins_del",
+			MigrationId:        "mig_del",
+			MigrationLeaseId:   "nml_del",
+			MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+			MigrationFenceSeq:  4,
+		}
+		if code, err := s.AuthorizeDelete(req); err == nil || code != "MIGRATION_LEASE_NOT_ACTIVE" {
+			t.Fatalf("expected MIGRATION_LEASE_NOT_ACTIVE, got code=%q err=%v", code, err)
+		}
+		if err := s.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:         "ins_del",
+			MigrationId:        "mig_del",
+			MigrationLeaseId:   "nml_del",
+			MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_CANDIDATE_RESTORE_ONLY,
+			MigrationFenceSeq:  4,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code, err := s.AuthorizeDelete(req); err == nil || code != "STALE_MIGRATION_FENCE_SEQ" {
+			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ for mismatched role, got code=%q err=%v", code, err)
+		}
+		if err := s.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:         "ins_del",
+			MigrationId:        "mig_del",
+			MigrationLeaseId:   "nml_del",
+			MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+			MigrationFenceSeq:  5,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		req.MigrationFenceSeq = 5
+		if code, err := s.AuthorizeDelete(req); err != nil || code != "" {
+			t.Fatalf("expected authorized migration delete, got code=%q err=%v", code, err)
+		}
+		orig := &tunnelv1.OperationResult{
+			OperationId:           "opr_del.1",
+			Ok:                    true,
+			StorageAbsentVerified: true,
+			MigrationId:           "mig_del",
+			MigrationLeaseRole:    tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+			MigrationFenceSeq:     5,
+		}
+		stored := toStoredOperatorResult(orig, 5, true)
+		replayed := stored.toProto()
+		if !sameResult(orig, replayed) || replayed.GetMigrationId() != "mig_del" || replayed.GetMigrationFenceSeq() != 5 {
+			t.Fatalf("StoredOperatorResult lost migration fields: %+v", replayed)
+		}
+	})
+}
+
+type blockingOpDeleter struct {
+	*fakeInstances
+	entered chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (b *blockingOpDeleter) DeleteFor(ctx context.Context, _, _, id, opID string, _ uint64) error {
+	b.once.Do(func() {
+		if b.entered != nil {
+			close(b.entered)
+		}
+		if b.release != nil {
+			<-b.release
+		}
+	})
+	return b.Delete(ctx, id, opID)
+}
+
+func (b *blockingOpDeleter) WaitGoneFor(context.Context, string, string, string) (bool, error) {
+	return true, nil
+}
+
+type failingOpResultStore struct {
+	err error
+}
+
+func (f *failingOpResultStore) Load(context.Context) (ResultSnapshot, error) {
+	return ResultSnapshot{}, nil
+}
+
+func (f *failingOpResultStore) Save(context.Context, ResultSnapshot) error {
+	return f.err
+}
+
+func TestOperatorMigrationDeleteSerializationAndPersistErrorMetadata(t *testing.T) {
+	ctx := context.Background()
+	inst := &blockingOpDeleter{
+		fakeInstances: newFake(),
+		entered:       make(chan struct{}),
+		release:       make(chan struct{}),
+	}
+	a := New(inst, nil, quietOpLog)
+	if err := a.SetResultStore(ctx, &failingOpResultStore{err: errors.New("configmap write failed")}); err != nil {
+		t.Fatal(err)
+	}
+	sender := &opCaptureSender{}
+	a.SetSender(sender)
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:          "op-sync-1",
+				InstanceId:         "ins_op_race",
+				MigrationId:        "mig_op_race",
+				MigrationLeaseId:   "nml_op_race",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+				MigrationFenceSeq:  5,
+			},
+		},
+	})
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Delete{
+			Delete: &tunnelv1.DeleteInstance{
+				OperationId:        "opr_op.cleanup.1",
+				InstanceId:         "ins_op_race",
+				KeepVolume:         false,
+				FenceSeq:           5,
+				MigrationId:        "mig_op_race",
+				MigrationLeaseId:   "nml_op_race",
+				MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+				MigrationFenceSeq:  5,
+			},
+		},
+	})
+	select {
+	case <-inst.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("operator delete did not enter DeleteFor")
+	}
+
+	revokeDone := make(chan struct{})
+	go func() {
+		defer close(revokeDone)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:         "op-sync-revoke",
+					InstanceId:        "ins_op_race",
+					MigrationId:       "mig_op_race",
+					MigrationLeaseId:  "nml_op_race",
+					MigrationFenceSeq: 6,
+					Revoke:            true,
+				},
+			},
+		})
+	}()
+
+	select {
+	case <-revokeDone:
+		t.Fatal("operator revoke must block on instance op lock until in-flight migration delete finishes")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(inst.release)
+	select {
+	case <-revokeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("operator revoke did not finish after delete completed")
+	}
+	a.wg.Wait()
+
+	var sawPersistErrWithMeta bool
+	sender.mu.Lock()
+	for _, msg := range sender.msgs {
+		if r := msg.GetResult(); r != nil && r.GetOperationId() == "opr_op.cleanup.1" {
+			if !r.GetOk() && r.GetErrorCode() == "STATE_PERSIST_ERROR" &&
+				r.GetMigrationId() == "mig_op_race" &&
+				r.GetMigrationLeaseRole() == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP &&
+				r.GetMigrationFenceSeq() == 5 {
+				sawPersistErrWithMeta = true
+			}
+		}
+	}
+	sender.mu.Unlock()
+	if !sawPersistErrWithMeta {
+		t.Fatalf("STATE_PERSIST_ERROR on operator migration delete lost migration metadata: %+v", sender.msgs)
+	}
+}
+
+func TestOperatorMigrationMetadataMatrixEnsureStopDelete(t *testing.T) {
+	ctx := context.Background()
+
+	findResult := func(sender *opCaptureSender, opID string) *tunnelv1.OperationResult {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		for i := len(sender.msgs) - 1; i >= 0; i-- {
+			if r := sender.msgs[i].GetResult(); r != nil && r.GetOperationId() == opID {
+				return r
+			}
+		}
+		return nil
+	}
+
+	assertMeta := func(t *testing.T, r *tunnelv1.OperationResult, migID string, role tunnelv1.MigrationLeaseRole, fence uint64) {
+		t.Helper()
+		if r == nil {
+			t.Fatal("missing OperationResult")
+		}
+		if r.GetMigrationId() != migID || r.GetMigrationLeaseRole() != role || r.GetMigrationFenceSeq() != fence {
+			t.Fatalf("migration metadata mismatch: got (id=%q role=%v fence=%d), want (id=%q role=%v fence=%d)",
+				r.GetMigrationId(), r.GetMigrationLeaseRole(), r.GetMigrationFenceSeq(), migID, role, fence)
+		}
+	}
+
+	inst := newFake()
+	a := New(inst, nil, quietOpLog)
+	sender := &opCaptureSender{}
+	a.SetSender(sender)
+
+	ensRole := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_CANDIDATE_ACTIVATE
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Ensure{
+			Ensure: &tunnelv1.EnsureInstance{
+				OperationId:        "opr_op_ens.1",
+				InstanceId:         "ins_opm1",
+				FenceSeq:           2,
+				MigrationId:        "mig_opm1",
+				MigrationLeaseRole: ensRole,
+				MigrationFenceSeq:  2,
+			},
+		},
+	})
+	a.wg.Wait()
+	rEns := findResult(sender, "opr_op_ens.1")
+	assertMeta(t, rEns, "mig_opm1", ensRole, 2)
+	if !rEns.GetOk() {
+		t.Fatalf("expected operator ensure ok, got %+v", rEns)
+	}
+
+	stopRole := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_TEMP_CAPTURE
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{
+			Stop: &tunnelv1.StopInstance{
+				OperationId:           "opr_op_stop_rej.1",
+				InstanceId:            "ins_opm1",
+				FenceSeq:              3,
+				RequireDurableStopAck: true,
+				MigrationId:           "mig_opm1",
+				MigrationLeaseRole:    stopRole,
+				MigrationFenceSeq:     3,
+			},
+		},
+	})
+	a.wg.Wait()
+	rStopRej := findResult(sender, "opr_op_stop_rej.1")
+	assertMeta(t, rStopRej, "mig_opm1", stopRole, 3)
+	if rStopRej.GetOk() || rStopRej.GetErrorCode() != "STOP_NOT_DISPATCHED" {
+		t.Fatalf("expected STOP_NOT_DISPATCHED, got %+v", rStopRej)
+	}
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{
+			Stop: &tunnelv1.StopInstance{
+				OperationId:           "opr_op_stop_rej.1",
+				InstanceId:            "ins_opm1",
+				FenceSeq:              3,
+				RequireDurableStopAck: true,
+				MigrationId:           "mig_opm1",
+				MigrationLeaseRole:    stopRole,
+				MigrationFenceSeq:     3,
+			},
+		},
+	})
+	a.wg.Wait()
+	rStopCached := findResult(sender, "opr_op_stop_rej.1")
+	assertMeta(t, rStopCached, "mig_opm1", stopRole, 3)
+
+	if err := a.SetResultStore(ctx, &failingOpResultStore{err: errors.New("result store down")}); err != nil {
+		t.Fatal(err)
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{
+			Stop: &tunnelv1.StopInstance{
+				OperationId:           "opr_op_stop_persist.1",
+				InstanceId:            "ins_opm1",
+				FenceSeq:              4,
+				RequireDurableStopAck: true,
+				ExpectedRunOpId:       "opr_op_ens.1",
+				MigrationId:           "mig_opm1",
+				MigrationLeaseRole:    stopRole,
+				MigrationFenceSeq:     4,
+			},
+		},
+	})
+	a.wg.Wait()
+	rStopPersist := findResult(sender, "opr_op_stop_persist.1")
+	assertMeta(t, rStopPersist, "mig_opm1", stopRole, 4)
+	if rStopPersist.GetOk() || rStopPersist.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("expected STATE_PERSIST_ERROR on operator stop, got %+v", rStopPersist)
+	}
+}
+
+func TestOperatorAsyncStopReconciliationPreservesMigrationMetadata(t *testing.T) {
+	ctx := context.Background()
+	role := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY
+
+	assertMetaOK := func(t *testing.T, r *tunnelv1.OperationResult, opID, migID string, wantRole tunnelv1.MigrationLeaseRole, fence uint64) {
+		t.Helper()
+		if r == nil || !r.GetOk() || r.GetOperationId() != opID {
+			t.Fatalf("expected Ok=true result for %s, got %+v", opID, r)
+		}
+		if r.GetMigrationId() != migID || r.GetMigrationLeaseRole() != wantRole || r.GetMigrationFenceSeq() != fence {
+			t.Fatalf("promoted operator stop lost migration metadata: got (id=%q role=%v fence=%d), want (id=%q role=%v fence=%d)",
+				r.GetMigrationId(), r.GetMigrationLeaseRole(), r.GetMigrationFenceSeq(), migID, wantRole, fence)
+		}
+	}
+
+	for _, tc := range []struct {
+		name           string
+		useStore       bool
+		requireDurable bool
+		deleteCR       bool
+	}{
+		{name: "durable_settled_stopped_cr", useStore: true, requireDurable: true, deleteCR: false},
+		{name: "durable_missing_cr", useStore: true, requireDurable: true, deleteCR: true},
+		{name: "in_memory_settled_stopped_cr", useStore: false, requireDurable: false, deleteCR: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			inst := newFake()
+			a := New(inst, nil, quietOpLog)
+			var store *memOperatorResultStore
+			if tc.useStore {
+				store = &memOperatorResultStore{}
+				if err := a.SetResultStore(ctx, store); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sender := &opCaptureSender{}
+			a.SetSender(sender)
+
+			id := "ins_op_async_" + tc.name
+			migID := "mig_op_async_" + tc.name
+			stopOpID := "opr_op_async_stop.1"
+
+			a.HandleControl(ctx, &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_Ensure{
+					Ensure: &tunnelv1.EnsureInstance{
+						OperationId: "opr_op_async_run.1",
+						InstanceId:  id,
+						FenceSeq:    3,
+					},
+				},
+			})
+			a.wg.Wait()
+
+			inst.mu.Lock()
+			inst.stopErr = errors.New("apiserver timeout")
+			inst.mu.Unlock()
+
+			a.HandleControl(ctx, &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_Stop{
+					Stop: &tunnelv1.StopInstance{
+						OperationId:           stopOpID,
+						InstanceId:            id,
+						FenceSeq:              9,
+						RequireDurableStopAck: tc.requireDurable,
+						ExpectedRunOpId:       "opr_op_async_run",
+						MigrationId:           migID,
+						MigrationLeaseRole:    role,
+						MigrationFenceSeq:     9,
+					},
+				},
+			})
+			a.wg.Wait()
+
+			inst.mu.Lock()
+			inst.stopErr = nil
+			if tc.deleteCR {
+				delete(inst.items, id)
+			} else {
+				ai := inst.items[id]
+				ai.Spec.Running = false
+				ai.Spec.AttemptID = stopOpID
+				ai.Status = v1alpha1.AgentInstanceStatus{
+					Phase:             v1alpha1.PhaseStopped,
+					ObservedAttemptID: stopOpID,
+				}
+			}
+			inst.mu.Unlock()
+
+			a.SetSender(&captureSender{failErr: context.DeadlineExceeded})
+			a.Reconcile(ctx)
+
+			if store != nil {
+				store.mu.Lock()
+				saved, ok := store.snap.Pending[id]
+				store.mu.Unlock()
+				if !ok || !saved.Ok || saved.OperationID != stopOpID {
+					t.Fatalf("expected promoted durable stop in ResultStore, ok=%v saved=%+v", ok, saved)
+				}
+				if saved.MigrationID != migID ||
+					tunnelv1.MigrationLeaseRole(saved.MigrationLeaseRole) != role ||
+					saved.MigrationFenceSeq != 9 {
+					t.Fatalf("durable ResultStore promoted stop lost migration metadata: %+v", saved)
+				}
+
+				restarted := New(inst, nil, quietOpLog)
+				if err := restarted.SetResultStore(ctx, store); err != nil {
+					t.Fatal(err)
+				}
+				replaySender := &captureSender{}
+				restarted.SetSender(replaySender)
+				restarted.ReplayResults(ctx, true)
+				if len(replaySender.results) != 1 {
+					t.Fatalf("expected 1 replayed result after restart, got %+v", replaySender.results)
+				}
+				assertMetaOK(t, replaySender.results[0], stopOpID, migID, role, 9)
+			} else {
+				replaySender := &captureSender{}
+				a.SetSender(replaySender)
+				a.ReplayResults(ctx, true)
+				var promoted *tunnelv1.OperationResult
+				for _, r := range replaySender.results {
+					if r.GetOperationId() == stopOpID {
+						promoted = r
+					}
+				}
+				assertMetaOK(t, promoted, stopOpID, migID, role, 9)
+			}
+		})
+	}
 }

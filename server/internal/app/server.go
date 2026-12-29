@@ -637,13 +637,14 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		CheckRedirect: noRedirect,
 	}
 	sandboxPublicHTTP := &http.Client{Transport: egress.GuardPublicTransport(nil, nil), CheckRedirect: noRedirect}
+	isProduction := cfg.Mode == config.ModeProduction
 	osb := &opensandbox.Driver{
 		Allow: allow, HTTP: sandboxSelfHostedHTTP,
 		WithDispatch: func(ctx context.Context, target sandbox.Target, instance provider.Instance, attemptID string, fenceSeq uint64, action func(context.Context) error) error {
 			if action == nil {
 				return opensandbox.ErrDispatchRejected
 			}
-			if err := verifyOpenSandboxDispatch(ctx, db, target, instance, attemptID, fenceSeq); err != nil {
+			if err := verifyOpenSandboxDispatch(ctx, db, isProduction, target, instance, attemptID, fenceSeq); err != nil {
 				return fmt.Errorf("%w: %w", opensandbox.ErrDispatchRejected, err)
 			}
 			return action(ctx)
@@ -667,7 +668,6 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 		}
 		registrations = append(registrations, sandbox.Registration{Descriptor: desc, Driver: d})
 	}
-	isProduction := cfg.Mode == config.ModeProduction
 	if len(extensions) == 0 {
 		quarantineLookup := func(ctx context.Context) ([]string, error) {
 			qctx, cancel := context.WithTimeout(ctx, 2*time.Second)
@@ -703,6 +703,11 @@ func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,
 	}
 	targets.SetProductionMode(isProduction)
 	lc.Controller.SetProductionMode(isProduction)
+	lc.Controller.SetMigrationDriver(lifecycle.NewDefaultMigrationDriver(
+		lc.Controller,
+		lc.Sandboxes,
+		lifecycle.NewTunnelMigrationNodeControl(lc.Controller),
+	))
 	var renewableDrivers []string
 	for _, name := range driverRegistry.Keys() {
 		registration, _ := driverRegistry.Lookup(name)
@@ -1091,34 +1096,162 @@ func gatewayModelSource(source lifecycle.ModelSource, resolve func(context.Conte
 	}
 }
 
-func verifyOpenSandboxDispatch(ctx context.Context, db *store.Store, target sandbox.Target, instance provider.Instance, attemptID string, fenceSeq uint64) error {
+func parseOpenSandboxMigrationAttempt(suffix string) (action string, fence uint64, ok bool) {
+	act, fenceText, hasDot := strings.Cut(suffix, ".")
+	if !hasDot || act == "" || fenceText == "" || strings.Contains(fenceText, ".") {
+		return "", 0, false
+	}
+	switch act {
+	case "cand", "act", "freeze", "park", "cleanup", "restore":
+	default:
+		return "", 0, false
+	}
+	parsed, err := strconv.ParseInt(fenceText, 10, 64)
+	if err != nil || parsed <= 0 || strconv.FormatInt(parsed, 10) != fenceText {
+		return "", 0, false
+	}
+	return act, uint64(parsed), true
+}
+
+func verifyOpenSandboxDispatch(ctx context.Context, db *store.Store, isProduction bool, target sandbox.Target, instance provider.Instance, attemptID string, fenceSeq uint64) error {
 	if target.TenantID == "" || target.ID == "" || instance.ID == "" || instance.TenantID != target.TenantID ||
 		instance.ProjectID == "" || instance.TargetID != target.ID || fenceSeq == 0 || target.Driver != domain.SandboxDriverOpenSandbox {
 		return errors.New("opensandbox dispatch is missing trusted identity or fencing data")
 	}
-	opID, attemptText, ok := strings.Cut(attemptID, ".")
-	attempt, err := strconv.ParseInt(attemptText, 10, 32)
-	if !ok || opID == "" || err != nil || attempt <= 0 || strconv.FormatInt(attempt, 10) != attemptText {
+	opID, attemptSuffix, ok := strings.Cut(attemptID, ".")
+	if !ok || opID == "" || attemptSuffix == "" {
 		return errors.New("opensandbox dispatch attempt is invalid")
 	}
 	return db.WithScope(ctx, store.Scope{TenantID: target.TenantID}, func(q *sqlc.Queries) error {
+		ps, err := q.LockPlatformSettingsForShare(ctx)
+		if err != nil {
+			return err
+		}
 		current, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: target.TenantID, ID: instance.ID})
 		if err != nil {
 			return err
 		}
-		if current.ProjectID != instance.ProjectID || !current.TargetID.Valid || current.TargetID.String != target.ID || current.Revision <= 0 || uint64(current.Revision) != fenceSeq {
-			return errors.New("opensandbox placement or dispatch fence is stale")
+		if current.ProjectID != instance.ProjectID {
+			return errors.New("opensandbox instance project mismatch")
 		}
 		cfg, err := q.GetTargetSandboxConfig(ctx, sqlc.GetTargetSandboxConfigParams{TenantID: target.TenantID, TargetID: target.ID})
 		if err != nil {
 			return err
 		}
-		if cfg.Driver != target.Driver || cfg.ConfigurationRevision != target.ConfigurationRevision {
+		if cfg.Driver != target.Driver || cfg.ConfigurationRevision != target.ConfigurationRevision ||
+			(target.CredentialVersionID != "" && cfg.CurrentCredentialVersionID.String != target.CredentialVersionID) {
 			return errors.New("opensandbox configuration changed before dispatch")
 		}
 		op, err := q.GetLatestOperation(ctx, sqlc.GetLatestOperationParams{TenantID: target.TenantID, InstanceID: instance.ID})
 		if err != nil {
 			return err
+		}
+		if current.ActiveMigrationID.Valid && current.ActiveMigrationID.String != "" && op.Phase == "migration" {
+			if op.ID != opID || op.Status != lifecycle.OpStatusRunning || op.WithdrawReason != "" || op.NodeResult != "" {
+				return errors.New("opensandbox migration dispatch operation is no longer current")
+			}
+			action, parsedFence, validAttempt := parseOpenSandboxMigrationAttempt(attemptSuffix)
+			if !validAttempt || parsedFence != fenceSeq {
+				return errors.New("opensandbox migration dispatch attempt suffix or fence is invalid")
+			}
+			mig, merr := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{
+				TenantID: target.TenantID,
+				ID:       current.ActiveMigrationID.String,
+			})
+			if merr != nil {
+				return merr
+			}
+			if mig.CompletedAt.Valid || mig.OperationID != opID {
+				return errors.New("opensandbox migration is no longer active")
+			}
+			var (
+				allowedPhases    []string
+				expectedTargetID string
+				expectedRole     string
+				expectedGen      int32
+				allowCancel      bool
+				checkAdmission   bool
+			)
+			switch action {
+			case "cand":
+				allowedPhases = []string{string(domain.MigrationPhaseProvisionCandidate)}
+				expectedTargetID = mig.DestinationTargetID
+				expectedRole = "migration_candidate"
+				expectedGen = mig.DestinationGeneration
+				checkAdmission = true
+			case "act":
+				allowedPhases = []string{string(domain.MigrationPhaseActivatingDestination)}
+				expectedTargetID = mig.DestinationTargetID
+				expectedRole = "active"
+				expectedGen = mig.DestinationGeneration
+				checkAdmission = true
+			case "freeze":
+				allowedPhases = []string{string(domain.MigrationPhasePending), string(domain.MigrationPhaseFreezeAndCapture)}
+				expectedTargetID = mig.SourceTargetID
+				expectedRole = "active"
+				expectedGen = mig.SourceGeneration
+			case "park":
+				allowedPhases = []string{string(domain.MigrationPhaseParkingDestination)}
+				expectedTargetID = mig.DestinationTargetID
+				expectedRole = "active"
+				expectedGen = mig.DestinationGeneration
+			case "cleanup":
+				allowedPhases = []string{string(domain.MigrationPhaseRollbackSource)}
+				expectedTargetID = mig.DestinationTargetID
+				expectedRole = "migration_candidate"
+				expectedGen = mig.DestinationGeneration
+				allowCancel = true
+			case "restore":
+				allowedPhases = []string{string(domain.MigrationPhaseRollbackSource)}
+				expectedTargetID = mig.SourceTargetID
+				expectedRole = "active"
+				expectedGen = mig.SourceGeneration
+				allowCancel = true
+				checkAdmission = true
+			default:
+				return errors.New("opensandbox migration dispatch action is not allowed")
+			}
+			if !slices.Contains(allowedPhases, mig.Phase) {
+				return fmt.Errorf("opensandbox migration phase %q does not allow action %q", mig.Phase, action)
+			}
+			if target.ID != expectedTargetID {
+				return errors.New("opensandbox migration target does not match action target")
+			}
+			if !allowCancel && op.CancelRequestedAt.Valid {
+				return errors.New("opensandbox migration dispatch cancelled")
+			}
+			if checkAdmission {
+				var quarantined []string
+				if len(ps.QuarantinedDrivers) > 0 {
+					if err := json.Unmarshal(ps.QuarantinedDrivers, &quarantined); err != nil {
+						return fmt.Errorf("decode quarantined_drivers: %w", err)
+					}
+				}
+				if err := domain.CheckTargetDriverAdmission(target.Driver, isProduction, quarantined, !isProduction); err != nil {
+					return err
+				}
+			}
+			plms, perr := q.LockSandboxPlacementsForInstance(ctx, sqlc.LockSandboxPlacementsForInstanceParams{
+				TenantID:   target.TenantID,
+				InstanceID: instance.ID,
+			})
+			if perr != nil {
+				return perr
+			}
+			for _, p := range plms {
+				if !p.FinishedAt.Valid && p.TargetID == expectedTargetID && p.Role == expectedRole &&
+					p.DataGeneration == expectedGen && p.FenceSeq > 0 && uint64(p.FenceSeq) == fenceSeq {
+					return nil
+				}
+			}
+			return errors.New("opensandbox migration placement or fence is stale")
+		}
+		attempt, err := strconv.ParseInt(attemptSuffix, 10, 32)
+		if err != nil || attempt <= 0 || strconv.FormatInt(attempt, 10) != attemptSuffix {
+			return errors.New("opensandbox dispatch attempt is invalid")
+		}
+		if !current.TargetID.Valid || current.TargetID.String != target.ID || current.Revision <= 0 || uint64(current.Revision) != fenceSeq {
+			return errors.New("opensandbox placement or dispatch fence is stale")
 		}
 		if op.ID != opID || op.Status != lifecycle.OpStatusRunning || !strings.HasPrefix(op.Phase, "await_") || int64(op.Attempts) != attempt || op.CancelRequestedAt.Valid || op.WithdrawReason != "" || op.NodeResult != "" {
 			return errors.New("opensandbox dispatch operation is no longer current")

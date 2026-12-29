@@ -22,6 +22,8 @@ import (
 )
 
 type fakeMigrationDriver struct {
+	db                   *store.Store
+	skipRestoreProof     bool
 	captureSnapID        string
 	captureCleanInvalid  bool
 	destPlacementID      string
@@ -48,8 +50,45 @@ func (f *fakeMigrationDriver) ProvisionCandidate(_ context.Context, _ sqlc.Insta
 	}, nil
 }
 
-func (f *fakeMigrationDriver) RestoreCandidate(_ context.Context, _ sqlc.InstanceTargetMigration) error {
-	return nil
+func (f *fakeMigrationDriver) RestoreCandidate(ctx context.Context, mig sqlc.InstanceTargetMigration) error {
+	if f.skipRestoreProof || f.db == nil {
+		return nil
+	}
+	return f.db.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		lockedMig, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{
+			TenantID: mig.TenantID,
+			ID:       mig.ID,
+		})
+		if err != nil {
+			return err
+		}
+		refID, handle := "", ""
+		if lockedMig.CandidatePlacementID.Valid && lockedMig.CandidatePlacementID.String != "" {
+			refID = lockedMig.CandidatePlacementID.String
+			plm, perr := q.LockSandboxPlacementByID(ctx, sqlc.LockSandboxPlacementByIDParams{
+				TenantID: mig.TenantID,
+				ID:       refID,
+			})
+			if perr != nil {
+				return perr
+			}
+			handle = plm.ProviderHandle
+		} else if lockedMig.CandidateNodeLeaseID.Valid && lockedMig.CandidateNodeLeaseID.String != "" {
+			refID = lockedMig.CandidateNodeLeaseID.String
+		}
+		if refID == "" {
+			return nil
+		}
+		proof := formatBoundRestoreProof("fake_rjob_"+mig.ID, lockedMig.SourceCleanSnapshotID.String, refID, handle, lockedMig.DestinationGeneration)
+		_, err = tx.Exec(ctx, `
+			UPDATE instance_target_migrations
+			SET verified_restore_job_id = $3,
+			    candidate_restore_seq = candidate_restore_seq + 1,
+			    updated_at = now()
+			WHERE tenant_id = $1 AND id = $2`,
+			mig.TenantID, mig.ID, proof)
+		return err
+	})
 }
 
 func (f *fakeMigrationDriver) VerifyCandidateAndSourceSeal(_ context.Context, _ sqlc.InstanceTargetMigration) (MigrationVerifyResult, error) {
@@ -84,9 +123,9 @@ func (f *fakeMigrationDriver) CleanupCandidate(_ context.Context, _ sqlc.Instanc
 	return nil
 }
 
-func (f *fakeMigrationDriver) RestoreSourceAfterRollback(_ context.Context, _ sqlc.InstanceTargetMigration) error {
+func (f *fakeMigrationDriver) RestoreSourceAfterRollback(_ context.Context, _ sqlc.InstanceTargetMigration) (MigrationRollbackResult, error) {
 	f.restoreSourceCalls.Add(1)
-	return nil
+	return MigrationRollbackResult{}, nil
 }
 
 type migFixture struct {
@@ -266,7 +305,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 	t.Run("online migration cutover activates destination and revokes source tokens", func(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f.snapID, destPlacementID: f.dstPlmID})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, captureSnapID: f.snapID, destPlacementID: f.dstPlmID})
 
 		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
 			t.Fatalf("DriveTargetMigration: %v", err)
@@ -324,7 +363,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOfflinePark, false)
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
 		wm := domain.CleanBootWatermark{ComputeObjectID: "ctr-park-1", MonotonicBootSeq: 1, LastStartedAt: time.Now().UTC().Truncate(time.Millisecond)}
-		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f.snapID, destPlacementID: f.dstPlmID, parkWatermark: wm})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, captureSnapID: f.snapID, destPlacementID: f.dstPlmID, parkWatermark: wm})
 
 		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
 			t.Fatalf("DriveTargetMigration offline_park: %v", err)
@@ -347,7 +386,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 
 	t.Run("activation_failed supports retry and abandon_failed_migration_activation", func(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		drv := &fakeMigrationDriver{captureSnapID: f.snapID, destPlacementID: f.dstPlmID, failActivate: true}
+		drv := &fakeMigrationDriver{db: db, captureSnapID: f.snapID, destPlacementID: f.dstPlmID, failActivate: true}
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
 		c.SetMigrationDriver(drv)
 
@@ -363,7 +402,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		}
 
 		f2 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f2.snapID, destPlacementID: f2.dstPlmID, failActivate: true})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, captureSnapID: f2.snapID, destPlacementID: f2.dstPlmID, failActivate: true})
 		if err := c.DriveTargetMigration(ctx, f2.tenantID, f2.migID); err != nil {
 			t.Fatalf("DriveTargetMigration f2: %v", err)
 		}
@@ -387,7 +426,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 
 	t.Run("quarantined source lease blocks rollback source contact (0-Q)", func(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, true)
-		drv := &fakeMigrationDriver{captureSnapID: f.snapID, destPlacementID: f.dstPlmID, sourceModifiedPost: true}
+		drv := &fakeMigrationDriver{db: db, captureSnapID: f.snapID, destPlacementID: f.dstPlmID, sourceModifiedPost: true}
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
 		c.SetMigrationDriver(drv)
 
@@ -459,7 +498,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		drv := &fakeMigrationDriver{captureSnapID: f.snapID, destNodeID: dstNodeID, destNodeLeaseID: candLeaseID}
+		drv := &fakeMigrationDriver{db: db, captureSnapID: f.snapID, destNodeID: dstNodeID, destNodeLeaseID: candLeaseID}
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
 		c.SetMigrationDriver(drv)
 		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
@@ -505,7 +544,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f.snapID, destNodeID: dstNodeID, destNodeLeaseID: candLeaseID})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, captureSnapID: f.snapID, destNodeID: dstNodeID, destNodeLeaseID: candLeaseID})
 		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
 			t.Fatalf("DriveTargetMigration: %v", err)
 		}
@@ -542,7 +581,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f.snapID, destNodeID: dstNodeID})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, captureSnapID: f.snapID, destNodeID: dstNodeID})
 		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
 			t.Fatalf("DriveTargetMigration null lease id: %v", err)
 		}
@@ -567,7 +606,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f2.snapID, destPlacementID: f2.dstPlmID})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, captureSnapID: f2.snapID, destPlacementID: f2.dstPlmID})
 		if err := c.DriveTargetMigration(ctx, f2.tenantID, f2.migID); err != nil {
 			t.Fatalf("DriveTargetMigration missing source seal: %v", err)
 		}
@@ -585,7 +624,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 	t.Run("fresh_capture_invalid_clean_proof_and_expired_verify_deadline_blocked", func(t *testing.T) {
 		f1 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f1.snapID, captureCleanInvalid: true, destPlacementID: f1.dstPlmID})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, captureSnapID: f1.snapID, captureCleanInvalid: true, destPlacementID: f1.dstPlmID})
 		if err := c.DriveTargetMigration(ctx, f1.tenantID, f1.migID); err != nil {
 			t.Fatalf("DriveTargetMigration invalid clean proof: %v", err)
 		}
@@ -601,7 +640,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 
 		f2 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
 		past := time.Now().UTC().Add(-5 * time.Second)
-		c.SetMigrationDriver(&fakeMigrationDriver{captureSnapID: f2.snapID, destPlacementID: f2.dstPlmID, verifyDeadline: &past})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, captureSnapID: f2.snapID, destPlacementID: f2.dstPlmID, verifyDeadline: &past})
 		if err := c.DriveTargetMigration(ctx, f2.tenantID, f2.migID); err != nil {
 			t.Fatalf("DriveTargetMigration expired deadline: %v", err)
 		}
@@ -626,7 +665,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		}
 		empty := ""
 		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		c.SetMigrationDriver(&fakeMigrationDriver{destPlacementID: f.dstPlmID, verifyDigestOverride: &empty})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, destPlacementID: f.dstPlmID, verifyDigestOverride: &empty})
 		if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
 			t.Fatalf("DriveTargetMigration explicit_snapshot sandbox: %v", err)
 		}
@@ -658,7 +697,7 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		c.SetMigrationDriver(&fakeMigrationDriver{destPlacementID: f2.dstPlmID, verifyDigestOverride: &empty})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, destPlacementID: f2.dstPlmID, verifyDigestOverride: &empty})
 		if err := c.DriveTargetMigration(ctx, f2.tenantID, f2.migID); err != nil {
 			t.Fatalf("DriveTargetMigration explicit_snapshot node: %v", err)
 		}
@@ -758,6 +797,73 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		}
 		if reverifyCode != "VERIFY_SEAL_DIGEST_MISSING" {
 			t.Fatalf("empty reverify digest code=%q, want VERIFY_SEAL_DIGEST_MISSING", reverifyCode)
+		}
+	})
+
+	t.Run("cutover_unconditionally_rejects_empty_restore_proof_and_zero_seq", func(t *testing.T) {
+		fSbx := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, skipRestoreProof: true, captureSnapID: fSbx.snapID, destPlacementID: fSbx.dstPlmID})
+		if err := c.DriveTargetMigration(ctx, fSbx.tenantID, fSbx.migID); err != nil {
+			t.Fatalf("DriveTargetMigration sandbox empty proof: %v", err)
+		}
+		var phaseSbx, codeSbx string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: fSbx.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT phase, last_error_code FROM instance_target_migrations WHERE id = $1`, fSbx.migID).Scan(&phaseSbx, &codeSbx)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if phaseSbx != string(domain.MigrationPhaseFailed) || codeSbx != "CUTOVER_RESTORE_PROOF_MISMATCH" {
+			t.Fatalf("sandbox empty restore proof got phase=%q code=%q, want failed/CUTOVER_RESTORE_PROOF_MISMATCH", phaseSbx, codeSbx)
+		}
+
+		fNode := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		srcNodeID := ids.New(ids.Node)
+		dstNodeID := ids.New(ids.Node)
+		srcLeaseID := ids.New(ids.NodeMigrationLease)
+		candLeaseID := ids.New(ids.NodeMigrationLease)
+		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET finished_at = now(), role = 'retired_terminal' WHERE id IN ($1, $2)`, fNode.srcPlmID, fNode.dstPlmID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'n-src-ep'), ($4, $2, $5, 'n-dst-ep')`,
+				srcNodeID, fNode.tenantID, fNode.srcTgtID, dstNodeID, fNode.dstTgtID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET source_node_id = $2 WHERE id = $1`, fNode.migID, srcNodeID); err != nil {
+				return err
+			}
+			if _, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+				ID: srcLeaseID, TenantID: fNode.tenantID, OriginalProjectID: fNode.projID, ProjectID: pgtype.Text{String: fNode.projID, Valid: true},
+				InstanceID: fNode.instID, MigrationID: fNode.migID, TargetID: fNode.srcTgtID, NodeID: srcNodeID,
+				Role: "SOURCE_CUTOVER_SEAL_VERIFY", State: "sealed_with_digest", FenceSeq: 1,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE node_migration_leases SET expected_volume_digest = 'sha256:seal-ok' WHERE id = $1`, srcLeaseID); err != nil {
+				return err
+			}
+			_, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+				ID: candLeaseID, TenantID: fNode.tenantID, OriginalProjectID: fNode.projID, ProjectID: pgtype.Text{String: fNode.projID, Valid: true},
+				InstanceID: fNode.instID, MigrationID: fNode.migID, TargetID: fNode.dstTgtID, NodeID: dstNodeID,
+				Role: "CANDIDATE_RESTORE_ONLY", State: "active_restore", FenceSeq: 1,
+			})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		c.SetMigrationDriver(&fakeMigrationDriver{db: db, skipRestoreProof: true, captureSnapID: fNode.snapID, destNodeID: dstNodeID, destNodeLeaseID: candLeaseID})
+		if err := c.DriveTargetMigration(ctx, fNode.tenantID, fNode.migID); err != nil {
+			t.Fatalf("DriveTargetMigration node empty proof: %v", err)
+		}
+		var phaseNode, codeNode string
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: fNode.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT phase, last_error_code FROM instance_target_migrations WHERE id = $1`, fNode.migID).Scan(&phaseNode, &codeNode)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if phaseNode != string(domain.MigrationPhaseFailed) || codeNode != "CUTOVER_RESTORE_PROOF_MISMATCH" {
+			t.Fatalf("node empty restore proof got phase=%q code=%q, want failed/CUTOVER_RESTORE_PROOF_MISMATCH", phaseNode, codeNode)
 		}
 	})
 }

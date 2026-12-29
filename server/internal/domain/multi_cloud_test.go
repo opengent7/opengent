@@ -167,3 +167,31 @@ func TestDeriveAuthoritativeReclaimKindAndValidation(t *testing.T) {
 		t.Fatalf("watermark roundtrip failed: %+v vs %+v", wm, parsed)
 	}
 }
+
+func TestCanTransitionOnMigrationRollbackMatrix(t *testing.T) {
+	fromStates := []InstanceState{
+		StateRebuilding, StateRunning, StateStopped, StateHibernated, StateFailed, StatePending, StateStarting,
+	}
+	toStates := []InstanceState{
+		StateStopped, StateHibernated, StateFailed, StateRunning, StateStarting, StateRebuilding, StatePurged,
+	}
+	for _, from := range fromStates {
+		for _, to := range toStates {
+			for _, verifiedRunning := range []bool{false, true} {
+				want := false
+				if from == StateRebuilding {
+					switch to {
+					case StateStarting, StateStopped, StateHibernated, StateFailed:
+						want = true
+					case StateRunning:
+						want = verifiedRunning
+					}
+				}
+				if got := CanTransitionOnMigrationRollback(from, to, verifiedRunning); got != want {
+					t.Errorf("CanTransitionOnMigrationRollback(%q, %q, verifiedRunning=%v) = %v, want %v",
+						from, to, verifiedRunning, got, want)
+				}
+			}
+		}
+	}
+}

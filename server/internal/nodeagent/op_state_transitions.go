@@ -532,6 +532,7 @@ func (t *opTracker) reconcileRuntimeToken(instanceID, liveToken string) bool {
 	rec.PriorPendingStopOpIDs = nil
 	rec.PendingStopTokens = nil
 	rec.PendingStopFences = nil
+	rec.PendingStopMeta = nil
 	if perr := t.persistLocked(); perr != nil {
 		t.instances[instanceID] = prevRec
 		if errors.Is(perr, errUncertainPersist) {
@@ -681,6 +682,10 @@ func bindDataAuthorization(rec *instanceOpRecord, e *tunnelv1.EnsureInstance, gr
 }
 
 func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string, markInFlight bool, ensure *tunnelv1.EnsureInstance, grant *bool) error {
+	return t.beginWithMeta(instanceID, kind, opID, expectedRunOpID, fenceSeq, targetToken, markInFlight, ensure, grant, migrationResultMeta{})
+}
+
+func (t *opTracker) beginWithMeta(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string, markInFlight bool, ensure *tunnelv1.EnsureInstance, grant *bool, meta migrationResultMeta) error {
 	if instanceID == "" {
 		return nil
 	}
@@ -722,7 +727,7 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 			rec.LastContainerTokenOp = ""
 		}
 		if opID != "" {
-			pushPendingStopLocked(rec, opID, targetToken, fenceSeq)
+			pushPendingStopLocked(rec, opID, targetToken, fenceSeq, meta)
 		}
 	case "ensure":
 		rec.Deleted = false
@@ -732,6 +737,7 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 		rec.PriorPendingStopOpIDs = nil
 		rec.PendingStopTokens = nil
 		rec.PendingStopFences = nil
+		rec.PendingStopMeta = nil
 		rec.LastContainerToken = ""
 		rec.LastContainerTokenOp = ""
 		if base := opBaseOf(opID); base != "" {
@@ -747,6 +753,7 @@ func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string
 		rec.PriorPendingStopOpIDs = nil
 		rec.PendingStopTokens = nil
 		rec.PendingStopFences = nil
+		rec.PendingStopMeta = nil
 	}
 	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
 		if pathRestored {
@@ -822,6 +829,7 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 			rec.PriorPendingStopOpIDs = nil
 			rec.PendingStopTokens = nil
 			rec.PendingStopFences = nil
+			rec.PendingStopMeta = nil
 			if base := opBaseOf(opID); base != "" {
 				rec.LastEnsureOpBase = base
 			}
@@ -833,6 +841,7 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 			rec.PriorPendingStopOpIDs = nil
 			rec.PendingStopTokens = nil
 			rec.PendingStopFences = nil
+			rec.PendingStopMeta = nil
 			rec.LastContainerToken = ""
 			rec.LastContainerTokenOp = ""
 			if rec.LastEnsureOpBase != "" {
@@ -844,6 +853,15 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 		}
 	} else if isDefRejection {
 		recordRejectedStopLocked(rec, opID, sr)
+	} else if kind == "stop" && opID != "" && (sr.MigrationID != "" || sr.MigrationLeaseRole != 0 || sr.MigrationFenceSeq != 0) {
+		if rec.PendingStopMeta == nil {
+			rec.PendingStopMeta = map[string]storedMigrationMeta{}
+		}
+		rec.PendingStopMeta[opID] = storedMigrationMeta{
+			MigrationID:        sr.MigrationID,
+			MigrationLeaseRole: sr.MigrationLeaseRole,
+			MigrationFenceSeq:  sr.MigrationFenceSeq,
+		}
 	}
 	if err := t.persistLocked(); err != nil {
 		t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
@@ -925,6 +943,19 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 			recFence = rec.MaxFenceSeq
 		}
 		sr := storedResult{OperationID: opID, Ok: true, FenceSeq: recFence}
+		if meta, ok := rec.PendingStopMeta[opID]; ok {
+			sr.MigrationID = meta.MigrationID
+			sr.MigrationLeaseRole = meta.MigrationLeaseRole
+			sr.MigrationFenceSeq = meta.MigrationFenceSeq
+		} else if rec.LastResult != nil && rec.LastResult.OperationID == opID {
+			sr.MigrationID = rec.LastResult.MigrationID
+			sr.MigrationLeaseRole = rec.LastResult.MigrationLeaseRole
+			sr.MigrationFenceSeq = rec.LastResult.MigrationFenceSeq
+		} else if rec.PendingResult != nil && rec.PendingResult.OperationID == opID {
+			sr.MigrationID = rec.PendingResult.MigrationID
+			sr.MigrationLeaseRole = rec.PendingResult.MigrationLeaseRole
+			sr.MigrationFenceSeq = rec.PendingResult.MigrationFenceSeq
+		}
 		rec.Deleted = false
 		recordCompletedStopLocked(rec, opID, sr)
 		if rec.LastEnsureOpBase != "" {
@@ -995,7 +1026,10 @@ func (t *opTracker) markDelivered(instanceID string, res *tunnelv1.OperationResu
 		rec.PendingResult.StorageAbsentVerified != res.GetStorageAbsentVerified() ||
 		rec.PendingResult.DataGeneration != res.GetDataGeneration() ||
 		rec.PendingResult.DataVerified != res.GetDataVerified() ||
-		rec.PendingResult.DataOwnerOpID != res.GetDataOwnerOpId() {
+		rec.PendingResult.DataOwnerOpID != res.GetDataOwnerOpId() ||
+		rec.PendingResult.MigrationID != res.GetMigrationId() ||
+		rec.PendingResult.MigrationLeaseRole != int32(res.GetMigrationLeaseRole()) ||
+		rec.PendingResult.MigrationFenceSeq != res.GetMigrationFenceSeq() {
 		return
 	}
 	prevPending := rec.PendingResult
