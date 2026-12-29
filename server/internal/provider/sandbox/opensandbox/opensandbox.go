@@ -1000,6 +1000,7 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	}
 	if s != nil && r.OnDiscoveredHandle != nil {
 		r.OnDiscoveredHandle(s.ID)
+		return fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, s.ID)
 	}
 	if r.Instance.IsEphemeral() && !r.Rebuild && !r.KeepData {
 		handle := ""

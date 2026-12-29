@@ -54,7 +54,17 @@ func (a *Agent) reportOperationFull(ctx context.Context, instanceID, expectedRun
 				lr.durableRequired && lr.persisted
 			existingPersistedDurable := (existing.durableRequired && existing.persisted) || lastAlsoPersisted
 			if !canReplaceOperatorResult(existing, res.GetOperationId(), fenceSeq, res, wasPreempted, isUndelivered) {
+				origMigID, origMigRole, origMigFence := res.GetMigrationId(), res.GetMigrationLeaseRole(), res.GetMigrationFenceSeq()
 				res = cloneOperationResult(existing.res)
+				if res.GetMigrationId() == "" {
+					res.MigrationId = origMigID
+				}
+				if res.GetMigrationLeaseRole() == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
+					res.MigrationLeaseRole = origMigRole
+				}
+				if res.GetMigrationFenceSeq() == 0 {
+					res.MigrationFenceSeq = origMigFence
+				}
 				crBackedStopped = false
 				alreadyPersistedDurable = existingPersistedDurable
 				ambiguousStopErr = false

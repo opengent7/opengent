@@ -742,8 +742,10 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 						SET resolution_note = $3,
 						    provision_barrier_drained = CASE WHEN $4 THEN true ELSE provision_barrier_drained END,
 						    updated_at = now()
-						WHERE tenant_id = $1 AND id = $2 AND fence_seq = $5`,
-						tenantID, syncMsg.GetMigrationLeaseId(), "sync_ack:"+syncMsg.GetRequestId(), syncMsg.GetRevoke(), int64(syncMsg.GetMigrationFenceSeq())) //nolint:gosec // test fence seq fits in int64
+						WHERE tenant_id = $1 AND id = $2 AND fence_seq = $5
+						  AND resolution_note = $6`,
+						tenantID, syncMsg.GetMigrationLeaseId(), "sync_ack:"+syncMsg.GetRequestId(), syncMsg.GetRevoke(),
+						int64(syncMsg.GetMigrationFenceSeq()), "sync_pending:"+syncMsg.GetRequestId()) //nolint:gosec // test fence seq fits in int64
 					return err
 				})
 			}
@@ -1802,6 +1804,252 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 		if phaseAfter != string(domain.MigrationPhaseRollbackSource) || errCodeAfter != "CUTOVER_RESTORE_PROOF_MISMATCH" {
 			t.Fatalf("cutover with mutated handle must rollback with CUTOVER_RESTORE_PROOF_MISMATCH, got phase=%q errCode=%q", phaseAfter, errCodeAfter)
+		}
+	})
+
+	t.Run("codex_r2_b01_cleanup_cas_conflict_and_persist_before_delete", func(t *testing.T) {
+		fsB01 := newFakeNativeSandboxServer(t)
+		regsB01 := nativesandbox.Registrations(fsB01.srv.Client(), fsB01.srv.Client())
+		regB01, err := sandbox.NewRegistry(regsB01)
+		if err != nil {
+			t.Fatal(err)
+		}
+		routerB01 := newDBLookupRouter(t, db, regB01, "sk-modal-test")
+		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fsB01.srv.URL, "crd_r2b01")
+		candPlmID := ids.New(ids.Placement)
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
+				ID: candPlmID, TenantID: f.tenantID, OriginalProjectID: f.projID,
+				ProjectID: pgtype.Text{String: f.projID, Valid: true}, InstanceID: f.instID,
+				TargetID: f.dstTgtID, Role: "migration_candidate", CleanupState: "none",
+				CreateOutcomeState: "dispatched_unknown", DataClass: domain.DataClassDurable,
+				DataGeneration: 2, ProviderHandle: "sbx_H2", DestinationFingerprint: "fp",
+				QuotaOwner: true, ReservedCompute: true, ReservedInstances: 1, FenceSeq: 1,
+			}); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET phase = 'rollback_source', candidate_placement_id = $3 WHERE tenant_id = $1 AND id = $2`,
+				f.tenantID, f.migID, candPlmID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+		drv := NewDefaultMigrationDriver(ctrl, routerB01, nil)
+
+		if err := drv.persistDiscoveredCandidateHandle(ctx, f.tenantID, candPlmID, "sbx_H1"); err == nil || !strings.Contains(err.Error(), "provider_handle conflict") {
+			t.Fatalf("CAS conflict H1 vs live H2 must fail closed, got %v", err)
+		}
+		if err := drv.persistDiscoveredCandidateHandle(ctx, f.tenantID, candPlmID, "sbx_H2"); err != nil {
+			t.Fatalf("idempotent persist of same live handle H2 should succeed, got %v", err)
+		}
+
+		fLate := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		seedSandboxTargets(ctx, t, db, fLate, domain.SandboxDriverModal, fsB01.srv.URL, "crd_r2b01b")
+		latePlmID := ids.New(ids.Placement)
+		lateHandle := "sbx_late_" + fLate.instID
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: fLate.tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
+				ID: latePlmID, TenantID: fLate.tenantID, OriginalProjectID: fLate.projID,
+				ProjectID: pgtype.Text{String: fLate.projID, Valid: true}, InstanceID: fLate.instID,
+				TargetID: fLate.dstTgtID, Role: "migration_candidate", CleanupState: "none",
+				CreateOutcomeState: "dispatched_unknown", DataClass: domain.DataClassDurable,
+				DataGeneration: 2, ProviderHandle: "", DestinationFingerprint: "fp",
+				QuotaOwner: true, ReservedCompute: true, ReservedInstances: 1, FenceSeq: 1,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET create_dispatched_at = now() WHERE tenant_id = $1 AND id = $2`,
+				fLate.tenantID, latePlmID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET phase = 'rollback_source', candidate_placement_id = $3 WHERE tenant_id = $1 AND id = $2`,
+				fLate.tenantID, fLate.migID, latePlmID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var lookupCalls atomic.Int32
+		lateRouter := &sandbox.Router{
+			Lookup: func(lctx context.Context, tenantID, targetID string) (sandbox.Target, error) {
+				if lookupCalls.Add(1) == 2 {
+					fsB01.mu.Lock()
+					fsB01.byHandle[lateHandle] = "running"
+					fsB01.nameToHandle[fLate.instID] = lateHandle
+					fsB01.mu.Unlock()
+				}
+				return routerB01.Lookup(lctx, tenantID, targetID)
+			},
+		}
+		if err := lateRouter.SetRegistry(regB01); err != nil {
+			t.Fatal(err)
+		}
+		var migLate sqlc.InstanceTargetMigration
+		if err := db.WithScope(ctx, store.Scope{TenantID: fLate.tenantID}, func(q *sqlc.Queries) error {
+			var qerr error
+			migLate, qerr = q.GetInstanceTargetMigration(ctx, sqlc.GetInstanceTargetMigrationParams{TenantID: fLate.tenantID, ID: fLate.migID})
+			return qerr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		drvLate := NewDefaultMigrationDriver(ctrl, lateRouter, nil)
+		if err := drvLate.CleanupCandidate(ctx, migLate); err != nil {
+			t.Fatalf("late-discovered cleanup must persist-before-delete and converge: %v", err)
+		}
+		var gotHandle, gotCleanup string
+		var gotFin bool
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: fLate.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT provider_handle, cleanup_state, (finished_at IS NOT NULL) FROM sandbox_instance_placements WHERE tenant_id = $1 AND id = $2`,
+				fLate.tenantID, latePlmID).Scan(&gotHandle, &gotCleanup, &gotFin)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if gotHandle != lateHandle || gotCleanup != "deleted_verified" || !gotFin {
+			t.Fatalf("late-discovered final ledger: handle=%q cleanup=%q finished=%v", gotHandle, gotCleanup, gotFin)
+		}
+	})
+
+	t.Run("codex_r2_s01_source_seal_release_revoke_only_retry", func(t *testing.T) {
+		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		srcNode := ids.New(ids.Node)
+		leaseID := ids.New(ids.NodeMigrationLease)
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE execution_targets SET type = 'kubernetes' WHERE tenant_id = $1 AND id = $2`, f.tenantID, f.srcTgtID); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'k8s-src-s01')`,
+				srcNode, f.tenantID, f.srcTgtID); err != nil {
+				return err
+			}
+			if _, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+				ID: leaseID, TenantID: f.tenantID, OriginalProjectID: f.projID,
+				ProjectID: pgtype.Text{String: f.projID, Valid: true}, InstanceID: f.instID,
+				MigrationID: f.migID, TargetID: f.srcTgtID, NodeID: srcNode,
+				Role: "SOURCE_CUTOVER_SEAL_VERIFY", State: "seal_released_terminal", FenceSeq: 2, ComputeReleased: true,
+			}); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE node_migration_leases SET finished_at = now(), provision_barrier_drained = false WHERE tenant_id = $1 AND id = $2`,
+				f.tenantID, leaseID); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET phase = 'rollback_source', source_node_id = $3, source_prior_state = 'stopped' WHERE tenant_id = $1 AND id = $2`,
+				f.tenantID, f.migID, srcNode)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var allowAck atomic.Bool
+		var revokeAttempts atomic.Int32
+		nodes := &fakeTunnelNodes{
+			onSend: func(sctx context.Context, _ string, msg *tunnelv1.ControlMessage) error {
+				if sm := msg.GetSyncMigrationLease(); sm != nil && sm.GetRevoke() {
+					revokeAttempts.Add(1)
+					if allowAck.Load() {
+						_ = db.WithScopeTx(sctx, store.Scope{TenantID: f.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+							_, err := tx.Exec(sctx, `
+								UPDATE node_migration_leases
+								SET resolution_note = $3, provision_barrier_drained = true, updated_at = now()
+								WHERE tenant_id = $1 AND id = $2 AND resolution_note = $4`,
+								f.tenantID, leaseID, "sync_ack:"+sm.GetRequestId(), "sync_pending:"+sm.GetRequestId())
+							return err
+						})
+					} else {
+						_ = db.WithScopeTx(sctx, store.Scope{TenantID: f.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+							_, err := tx.Exec(sctx, `
+								UPDATE node_migration_leases
+								SET resolution_note = $3, updated_at = now()
+								WHERE tenant_id = $1 AND id = $2 AND resolution_note = $4`,
+								f.tenantID, leaseID, "sync_err:"+sm.GetRequestId()+":WAL_BUSY", "sync_pending:"+sm.GetRequestId())
+							return err
+						})
+					}
+				}
+				return nil
+			},
+		}
+		ctrl := NewController(Options{Logger: logger, Store: db, Nodes: nodes, Audit: audit.NewRecorder(clock.Real{})})
+		nc := NewTunnelMigrationNodeControl(ctrl)
+		nc.pollInterval = 10 * time.Millisecond
+		nc.pollTimeout = 500 * time.Millisecond
+		drv := NewDefaultMigrationDriver(ctrl, nil, nc)
+		var mig sqlc.InstanceTargetMigration
+		if err := db.WithScope(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries) error {
+			var qerr error
+			mig, qerr = q.GetInstanceTargetMigration(ctx, sqlc.GetInstanceTargetMigrationParams{TenantID: f.tenantID, ID: f.migID})
+			return qerr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := drv.RestoreSourceAfterRollback(ctx, mig); err == nil {
+			t.Fatal("first rollback must fail when seal_released_terminal revoke ACK fails")
+		}
+		allowAck.Store(true)
+		if res, err := drv.RestoreSourceAfterRollback(ctx, mig); err != nil || res.VerifiedState != domain.StateStopped {
+			t.Fatalf("second rollback must complete revoke-only ACK and succeed, got (%+v, %v)", res, err)
+		}
+		if revokeAttempts.Load() != 2 {
+			t.Fatalf("expected 2 revoke attempts, got %d", revokeAttempts.Load())
+		}
+		var drained bool
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT provision_barrier_drained FROM node_migration_leases WHERE tenant_id = $1 AND id = $2`,
+				f.tenantID, leaseID).Scan(&drained)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !drained {
+			t.Fatal("expected provision_barrier_drained = true after revoke retry")
+		}
+	})
+
+	t.Run("codex_r2_s03_rollback_restart_live_inspects_after_attempt_gate_replay", func(t *testing.T) {
+		fsS03 := newFakeNativeSandboxServer(t)
+		regsS03 := nativesandbox.Registrations(fsS03.srv.Client(), fsS03.srv.Client())
+		regS03, err := sandbox.NewRegistry(regsS03)
+		if err != nil {
+			t.Fatal(err)
+		}
+		routerS03 := newDBLookupRouter(t, db, regS03, "sk-modal-test")
+		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fsS03.srv.URL, "crd_r2s03")
+		srcHandle := "sbx_r2s03_" + f.instID
+		fsS03.mu.Lock()
+		fsS03.byHandle[srcHandle] = "stopped"
+		fsS03.mu.Unlock()
+		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET provider_handle = $3 WHERE tenant_id = $1 AND id = $2`,
+				f.tenantID, f.srcPlmID, srcHandle); err != nil {
+				return err
+			}
+			_, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET phase = 'rollback_source', source_prior_state = 'running', source_temp_capture_state = 'stopped_verified', source_post_capture_stopped_at = now() WHERE tenant_id = $1 AND id = $2`,
+				f.tenantID, f.migID)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+		var mig sqlc.InstanceTargetMigration
+		if err := db.WithScope(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries) error {
+			var qerr error
+			mig, qerr = q.GetInstanceTargetMigration(ctx, sqlc.GetInstanceTargetMigrationParams{TenantID: f.tenantID, ID: f.migID})
+			return qerr
+		}); err != nil {
+			t.Fatal(err)
+		}
+		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+		drv := NewDefaultMigrationDriver(ctrl, routerS03, nil)
+
+		res1, err := drv.RestoreSourceAfterRollback(ctx, mig)
+		if err != nil || res1.VerifiedState != domain.StateRunning {
+			t.Fatalf("1st rollback restart: got (%+v, %v), want running/nil", res1, err)
+		}
+		fsS03.mu.Lock()
+		fsS03.byHandle[srcHandle] = "stopped"
+		fsS03.mu.Unlock()
+		res2, err := drv.RestoreSourceAfterRollback(ctx, mig)
+		if err != nil || res2.VerifiedState != domain.StateStopped {
+			t.Fatalf("2nd rollback after remote stopped MUST live-inspect and return stopped (not cached running), got (%+v, %v)", res2, err)
 		}
 	})
 }

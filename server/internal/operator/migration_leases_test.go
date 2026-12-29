@@ -613,3 +613,116 @@ func TestOperatorMigrationDeleteSerializationAndPersistErrorMetadata(t *testing.
 		t.Fatalf("STATE_PERSIST_ERROR on operator migration delete lost migration metadata: %+v", sender.msgs)
 	}
 }
+
+func TestOperatorMigrationMetadataMatrixEnsureStopDelete(t *testing.T) {
+	ctx := context.Background()
+
+	findResult := func(sender *opCaptureSender, opID string) *tunnelv1.OperationResult {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		for i := len(sender.msgs) - 1; i >= 0; i-- {
+			if r := sender.msgs[i].GetResult(); r != nil && r.GetOperationId() == opID {
+				return r
+			}
+		}
+		return nil
+	}
+
+	assertMeta := func(t *testing.T, r *tunnelv1.OperationResult, migID string, role tunnelv1.MigrationLeaseRole, fence uint64) {
+		t.Helper()
+		if r == nil {
+			t.Fatal("missing OperationResult")
+		}
+		if r.GetMigrationId() != migID || r.GetMigrationLeaseRole() != role || r.GetMigrationFenceSeq() != fence {
+			t.Fatalf("migration metadata mismatch: got (id=%q role=%v fence=%d), want (id=%q role=%v fence=%d)",
+				r.GetMigrationId(), r.GetMigrationLeaseRole(), r.GetMigrationFenceSeq(), migID, role, fence)
+		}
+	}
+
+	inst := newFake()
+	a := New(inst, nil, quietOpLog)
+	sender := &opCaptureSender{}
+	a.SetSender(sender)
+
+	ensRole := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_CANDIDATE_ACTIVATE
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Ensure{
+			Ensure: &tunnelv1.EnsureInstance{
+				OperationId:        "opr_op_ens.1",
+				InstanceId:         "ins_opm1",
+				FenceSeq:           2,
+				MigrationId:        "mig_opm1",
+				MigrationLeaseRole: ensRole,
+				MigrationFenceSeq:  2,
+			},
+		},
+	})
+	a.wg.Wait()
+	rEns := findResult(sender, "opr_op_ens.1")
+	assertMeta(t, rEns, "mig_opm1", ensRole, 2)
+	if !rEns.GetOk() {
+		t.Fatalf("expected operator ensure ok, got %+v", rEns)
+	}
+
+	stopRole := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_TEMP_CAPTURE
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{
+			Stop: &tunnelv1.StopInstance{
+				OperationId:           "opr_op_stop_rej.1",
+				InstanceId:            "ins_opm1",
+				FenceSeq:              3,
+				RequireDurableStopAck: true,
+				MigrationId:           "mig_opm1",
+				MigrationLeaseRole:    stopRole,
+				MigrationFenceSeq:     3,
+			},
+		},
+	})
+	a.wg.Wait()
+	rStopRej := findResult(sender, "opr_op_stop_rej.1")
+	assertMeta(t, rStopRej, "mig_opm1", stopRole, 3)
+	if rStopRej.GetOk() || rStopRej.GetErrorCode() != "STOP_NOT_DISPATCHED" {
+		t.Fatalf("expected STOP_NOT_DISPATCHED, got %+v", rStopRej)
+	}
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{
+			Stop: &tunnelv1.StopInstance{
+				OperationId:           "opr_op_stop_rej.1",
+				InstanceId:            "ins_opm1",
+				FenceSeq:              3,
+				RequireDurableStopAck: true,
+				MigrationId:           "mig_opm1",
+				MigrationLeaseRole:    stopRole,
+				MigrationFenceSeq:     3,
+			},
+		},
+	})
+	a.wg.Wait()
+	rStopCached := findResult(sender, "opr_op_stop_rej.1")
+	assertMeta(t, rStopCached, "mig_opm1", stopRole, 3)
+
+	if err := a.SetResultStore(ctx, &failingOpResultStore{err: errors.New("result store down")}); err != nil {
+		t.Fatal(err)
+	}
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_Stop{
+			Stop: &tunnelv1.StopInstance{
+				OperationId:           "opr_op_stop_persist.1",
+				InstanceId:            "ins_opm1",
+				FenceSeq:              4,
+				RequireDurableStopAck: true,
+				ExpectedRunOpId:       "opr_op_ens.1",
+				MigrationId:           "mig_opm1",
+				MigrationLeaseRole:    stopRole,
+				MigrationFenceSeq:     4,
+			},
+		},
+	})
+	a.wg.Wait()
+	rStopPersist := findResult(sender, "opr_op_stop_persist.1")
+	assertMeta(t, rStopPersist, "mig_opm1", stopRole, 4)
+	if rStopPersist.GetOk() || rStopPersist.GetErrorCode() != "STATE_PERSIST_ERROR" {
+		t.Fatalf("expected STATE_PERSIST_ERROR on operator stop, got %+v", rStopPersist)
+	}
+}

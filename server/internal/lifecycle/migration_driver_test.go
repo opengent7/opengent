@@ -42,3 +42,49 @@ func TestDefaultMigrationDriverValidationGuards(t *testing.T) {
 		t.Fatal("unexpected explicit_snapshot constant")
 	}
 }
+
+func TestBoundRestoreProofEncodingAndTamperMatrix(t *testing.T) {
+	cases := []struct {
+		name   string
+		jobID  string
+		snapID string
+		refID  string
+		handle string
+		gen    int32
+	}{
+		{"plain", "rjob_1", "snp_1", "plm_1", "sbx_1", 2},
+		{"pipes_and_colons", "restore|42", "snp|a:b", "plm|c:d", "sbx|h:1", 3},
+		{"spaces_and_unicode", "job 99|x", "snp 1", "plm_u", "sbx:🚀|v2", 4},
+		{"empty_handle_for_node", "restore|node:1", "snp_n", "nml_1", "", 5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			encoded := formatBoundRestoreProof(tc.jobID, tc.snapID, tc.refID, tc.handle, tc.gen)
+			if !verifyBoundRestoreProof(encoded, tc.snapID, tc.refID, tc.handle, tc.gen) {
+				t.Fatalf("expected valid proof for %q", encoded)
+			}
+			if verifyBoundRestoreProof(encoded, tc.snapID+"_tamper", tc.refID, tc.handle, tc.gen) {
+				t.Fatal("tampered snapshot must fail")
+			}
+			if verifyBoundRestoreProof(encoded, tc.snapID, tc.refID+"_tamper", tc.handle, tc.gen) {
+				t.Fatal("tampered refID must fail")
+			}
+			if verifyBoundRestoreProof(encoded, tc.snapID, tc.refID, tc.handle+"_tamper", tc.gen) {
+				t.Fatal("tampered handle must fail")
+			}
+			if verifyBoundRestoreProof(encoded, tc.snapID, tc.refID, tc.handle, tc.gen+1) {
+				t.Fatal("tampered generation must fail")
+			}
+		})
+	}
+	emptyJob := formatBoundRestoreProof("", "snp_1", "plm_1", "sbx_1", 2)
+	if verifyBoundRestoreProof(emptyJob, "snp_1", "plm_1", "sbx_1", 2) {
+		t.Fatal("empty jobID must fail")
+	}
+	if verifyBoundRestoreProof("v1|job1|snp_1|plm_1|sbx_1|2", "snp_1", "plm_1", "sbx_1", 2) {
+		t.Fatal("legacy v1 format must fail")
+	}
+	if verifyBoundRestoreProof("", "snp_1", "plm_1", "sbx_1", 2) {
+		t.Fatal("empty stored proof must fail")
+	}
+}

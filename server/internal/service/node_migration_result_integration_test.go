@@ -442,3 +442,161 @@ func TestNodeMigrationRealAgentToNodeServiceEndToEndPG(t *testing.T) {
 	}))
 	require.True(t, dispDrained)
 }
+
+func TestNodeMigrationSyncLeaseRequestIDPinningAndOutOfOrderPG(t *testing.T) {
+	for _, bad := range []string{
+		"",
+		"sync|nml_1|0|true|n1",
+		"sync|nml_1|-1|true|n1",
+		"sync|nml_1|01|true|n1",
+		"sync|nml_1|999999999999999999999|true|n1",
+		"sync|nml_1|2|maybe|n1",
+		"bad|nml_1|2|true|n1",
+		"sync||2|true|n1",
+		"sync|nml_1|2|true|",
+	} {
+		_, _, _, ok := parseSyncMigrationLeaseRequestID(bad)
+		require.False(t, ok, "expected invalid reqID %q to fail", bad)
+	}
+	lid, fence, rev, ok := parseSyncMigrationLeaseRequestID("sync|nml_1|42|true|op1")
+	require.True(t, ok)
+	require.Equal(t, "nml_1", lid)
+	require.Equal(t, int64(42), fence)
+	require.True(t, rev)
+
+	ctx := t.Context()
+	dbURL := sharedPGPool.FreshMigratedDB(t)
+	st, err := store.Open(ctx, dbURL, 8, "opengent_app")
+	require.NoError(t, err)
+	t.Cleanup(st.Close)
+
+	tenantID := ids.New(ids.Tenant)
+	projID := ids.New(ids.Project)
+	userID := ids.New(ids.User)
+	rtID := ids.New(ids.RuntimeVersion)
+	srcTgtID := ids.New(ids.Target)
+	dstTgtID := ids.New(ids.Target)
+	nodeID := ids.New(ids.Node)
+	instID := ids.New(ids.Instance)
+	opID := ids.New(ids.Operation)
+	migID := ids.New(ids.TargetMigration)
+	leaseID := ids.New(ids.NodeMigrationLease)
+
+	require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO tenants (id, slug, name, plan_id, default_locale, default_timezone, status)
+			VALUES ($1, $2, 'pin-nod', 'pln_default', 'en-US', 'UTC', 'active')`, tenantID, "pinnod-"+tenantID[len(tenantID)-6:]); err != nil {
+			return err
+		}
+		if _, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: userID, Email: userID + "@example.com", Name: "owner"}); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, slug, name) VALUES ($1, $2, $3, 'p1')`, projID, tenantID, "p1-"+projID[len(projID)-6:]); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO runtime_versions (id, version, image_ref, t3_version)
+			VALUES ($1, '0.1.0-pin', 'example.com/rt@sha256:' || repeat('d', 64), '0.1.0')`, rtID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type, visibility)
+			VALUES ($1, $2, 'src', 'docker', 'tenant'), ($3, $2, 'dst', 'docker', 'tenant')`,
+			srcTgtID, tenantID, dstTgtID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'pin-node')`,
+			nodeID, tenantID, dstTgtID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO agent_instances (id, tenant_id, project_id, owner_id, name, state, desired_state, runtime_version_id, target_id, instance_class, cpu_millis, memory_bytes, disk_bytes, image)
+			VALUES ($1, $2, $3, $4, 'inst-pin', 'rebuilding', 'running', $5, $6, 'small', 2000, 4000000000, 10000000000, 'example.com/rt:pin')`,
+			instID, tenantID, projID, userID, rtID, srcTgtID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, phase, actor_type, requested_by)
+			VALUES ($1, $2, $3, $4, 'create', 'running', 'migration', 'user', $5)`,
+			opID, tenantID, projID, instID, userID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO instance_target_migrations (
+			id, tenant_id, original_project_id, project_id, instance_id, operation_id,
+			source_target_id, source_generation, source_prior_state,
+			destination_target_id, destination_node_id, destination_generation, activation_mode, rpo_mode, phase
+		) VALUES ($1, $2, $3, $3, $4, $5, $6, 1, 'stopped', $7, $8, 2, 'online', 'explicit_snapshot', 'rollback_source')`,
+			migID, tenantID, projID, instID, opID, srcTgtID, dstTgtID, nodeID); err != nil {
+			return err
+		}
+		_, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
+			ID: leaseID, TenantID: tenantID, OriginalProjectID: projID,
+			ProjectID: pgtype.Text{String: projID, Valid: true}, InstanceID: instID,
+			MigrationID: migID, TargetID: dstTgtID, NodeID: nodeID,
+			Role: "CANDIDATE_RESTORE_ONLY", State: "provisioning", FenceSeq: 3, ComputeReleased: false,
+		})
+		return err
+	}))
+
+	nodeSvc := &NodeService{store: st, clock: clock.Real{}}
+	readNote := func() (note string, drained bool) {
+		require.NoError(t, st.WithScopeTx(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT resolution_note, provision_barrier_drained FROM node_migration_leases WHERE id = $1`, leaseID).Scan(&note, &drained)
+		}))
+		return note, drained
+	}
+	setPending := func(reqID string) {
+		require.NoError(t, st.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `UPDATE node_migration_leases SET resolution_note = $2 WHERE id = $1`, leaseID, "sync_pending:"+reqID)
+			return err
+		}))
+	}
+
+	reqA := "sync|" + leaseID + "|3|true|reqA"
+	reqB := "sync|" + leaseID + "|3|false|reqB"
+	setPending(reqB)
+
+	require.NoError(t, nodeSvc.syncMigrationLeaseResult(ctx, nodeID, &tunnelv1.SyncMigrationLeaseResult{
+		RequestId: reqA, Ok: false, ErrorCode: "WAL_ERR", Message: "late failure",
+	}))
+	note, drained := readNote()
+	require.Equal(t, "sync_pending:"+reqB, note)
+	require.False(t, drained)
+
+	require.NoError(t, nodeSvc.syncMigrationLeaseResult(ctx, nodeID, &tunnelv1.SyncMigrationLeaseResult{
+		RequestId: reqA, Ok: true,
+	}))
+	note, drained = readNote()
+	require.Equal(t, "sync_pending:"+reqB, note)
+	require.False(t, drained)
+
+	require.NoError(t, nodeSvc.syncMigrationLeaseResult(ctx, nodeID, &tunnelv1.SyncMigrationLeaseResult{
+		RequestId: reqB, Ok: true,
+	}))
+	note, drained = readNote()
+	require.Equal(t, "sync_ack:"+reqB, note)
+	require.False(t, drained)
+
+	require.NoError(t, nodeSvc.syncMigrationLeaseResult(ctx, nodeID, &tunnelv1.SyncMigrationLeaseResult{
+		RequestId: reqB, Ok: false, ErrorCode: "DUP_ERR",
+	}))
+	note, drained = readNote()
+	require.Equal(t, "sync_ack:"+reqB, note)
+	require.False(t, drained)
+
+	reqC := "sync|" + leaseID + "|3|true|reqC"
+	setPending(reqC)
+	require.NoError(t, nodeSvc.syncMigrationLeaseResult(ctx, nodeID, &tunnelv1.SyncMigrationLeaseResult{
+		RequestId: reqC, Ok: true,
+	}))
+	note, drained = readNote()
+	require.Equal(t, "sync_ack:"+reqC, note)
+	require.True(t, drained)
+
+	require.NoError(t, st.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE node_migration_leases SET state = 'quarantined_resolved_terminal', resolution_note = 'admin-resolved', provision_barrier_drained = false WHERE id = $1`, leaseID)
+		return err
+	}))
+	reqD := "sync|" + leaseID + "|3|true|reqD"
+	require.NoError(t, nodeSvc.syncMigrationLeaseResult(ctx, nodeID, &tunnelv1.SyncMigrationLeaseResult{
+		RequestId: reqD, Ok: true,
+	}))
+	note, drained = readNote()
+	require.Equal(t, "admin-resolved", note)
+	require.False(t, drained)
+}

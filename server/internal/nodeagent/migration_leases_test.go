@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -433,4 +435,173 @@ func TestNodeAgentMigrationDeleteSerializationAndErrorMetadata(t *testing.T) {
 	if !sawSupersededWithMeta {
 		t.Fatalf("ATTEMPT_SUPERSEDED early-exit delete result lost migration metadata: %+v", sender.msgs)
 	}
+}
+
+func TestNodeAgentMigrationMetadataMatrixEnsureStopDelete(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	findResult := func(sender *captureSender, opID string) *tunnelv1.OperationResult {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		for i := len(sender.msgs) - 1; i >= 0; i-- {
+			if r := sender.msgs[i].GetResult(); r != nil && r.GetOperationId() == opID {
+				return r
+			}
+		}
+		return nil
+	}
+
+	assertMeta := func(t *testing.T, r *tunnelv1.OperationResult, migID string, role tunnelv1.MigrationLeaseRole, fence uint64) {
+		t.Helper()
+		if r == nil {
+			t.Fatal("missing OperationResult")
+		}
+		if r.GetMigrationId() != migID || r.GetMigrationLeaseRole() != role || r.GetMigrationFenceSeq() != fence {
+			t.Fatalf("migration metadata mismatch: got (id=%q role=%v fence=%d), want (id=%q role=%v fence=%d)",
+				r.GetMigrationId(), r.GetMigrationLeaseRole(), r.GetMigrationFenceSeq(), migID, role, fence)
+		}
+	}
+
+	t.Run("ensure_success_and_stale_reject", func(t *testing.T) {
+		dir := t.TempDir()
+		prov := newFake()
+		a := New(prov, "", logger)
+		a.SetStateDir(dir)
+		sender := &captureSender{}
+		a.SetSender(sender)
+
+		role := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_CANDIDATE_ACTIVATE
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Ensure{
+				Ensure: &tunnelv1.EnsureInstance{
+					OperationId:        "opr_ens.1",
+					InstanceId:         "ins_m1",
+					FenceSeq:           5,
+					MigrationId:        "mig_m1",
+					MigrationLeaseRole: role,
+					MigrationFenceSeq:  5,
+				},
+			},
+		})
+		a.wg.Wait()
+		r1 := findResult(sender, "opr_ens.1")
+		assertMeta(t, r1, "mig_m1", role, 5)
+		if !r1.GetOk() {
+			t.Fatalf("expected ensure ok, got %+v", r1)
+		}
+
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Ensure{
+				Ensure: &tunnelv1.EnsureInstance{
+					OperationId:        "opr_ens.2",
+					InstanceId:         "ins_m1",
+					FenceSeq:           3,
+					MigrationId:        "mig_m1",
+					MigrationLeaseRole: role,
+					MigrationFenceSeq:  5,
+				},
+			},
+		})
+		a.wg.Wait()
+		r2 := findResult(sender, "opr_ens.2")
+		assertMeta(t, r2, "mig_m1", role, 5)
+		if r2.GetOk() || r2.GetErrorCode() != "ATTEMPT_SUPERSEDED" {
+			t.Fatalf("expected ATTEMPT_SUPERSEDED, got %+v", r2)
+		}
+	})
+
+	t.Run("stop_success_early_reject_and_wal_reload", func(t *testing.T) {
+		dir := t.TempDir()
+		prov := newFake()
+		prov.instances["ins_m2"] = docker.StateRunning
+		a := New(prov, "", logger)
+		a.SetStateDir(dir)
+		sender := &captureSender{}
+		a.SetSender(sender)
+
+		role := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_TEMP_CAPTURE
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Stop{
+				Stop: &tunnelv1.StopInstance{
+					OperationId:           "opr_stop_rej.1",
+					InstanceId:            "ins_m2",
+					FenceSeq:              4,
+					RequireDurableStopAck: true,
+					MigrationId:           "mig_m2",
+					MigrationLeaseRole:    role,
+					MigrationFenceSeq:     4,
+				},
+			},
+		})
+		a.wg.Wait()
+		rRej := findResult(sender, "opr_stop_rej.1")
+		assertMeta(t, rRej, "mig_m2", role, 4)
+		if rRej.GetOk() || rRej.GetErrorCode() != "STOP_NOT_DISPATCHED" {
+			t.Fatalf("expected STOP_NOT_DISPATCHED, got %+v", rRej)
+		}
+
+		reloaded := newOpTracker()
+		if err := reloaded.loadFromDir(dir); err != nil {
+			t.Fatal(err)
+		}
+		if prev := reloaded.completedStop("ins_m2", "opr_stop_rej.1"); prev == nil {
+			t.Fatal("expected pre-dispatch stop rejection persisted in WAL")
+		} else {
+			assertMeta(t, prev, "mig_m2", role, 4)
+		}
+
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Stop{
+				Stop: &tunnelv1.StopInstance{
+					OperationId:        "opr_stop_ok.1",
+					InstanceId:         "ins_m2",
+					FenceSeq:           5,
+					MigrationId:        "mig_m2",
+					MigrationLeaseRole: role,
+					MigrationFenceSeq:  5,
+				},
+			},
+		})
+		a.wg.Wait()
+		rOK := findResult(sender, "opr_stop_ok.1")
+		assertMeta(t, rOK, "mig_m2", role, 5)
+		if !rOK.GetOk() {
+			t.Fatalf("expected stop ok, got %+v", rOK)
+		}
+	})
+
+	t.Run("stop_corrupted_wal_preserves_migration_metadata", func(t *testing.T) {
+		badDir := filepath.Join(t.TempDir(), "not-a-dir")
+		if err := os.WriteFile(badDir, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		prov := newFake()
+		a := New(prov, "", logger)
+		a.SetStateDir(badDir)
+		sender := &captureSender{}
+		a.SetSender(sender)
+
+		role := tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Stop{
+				Stop: &tunnelv1.StopInstance{
+					OperationId:           "opr_stop_corrupt.1",
+					InstanceId:            "ins_m3",
+					FenceSeq:              7,
+					RequireDurableStopAck: true,
+					ExpectedRunOpId:       "opr_run.1",
+					MigrationId:           "mig_m3",
+					MigrationLeaseRole:    role,
+					MigrationFenceSeq:     7,
+				},
+			},
+		})
+		a.wg.Wait()
+		r := findResult(sender, "opr_stop_corrupt.1")
+		assertMeta(t, r, "mig_m3", role, 7)
+		if r.GetOk() || r.GetErrorCode() != "STATE_PERSIST_ERROR" {
+			t.Fatalf("expected STATE_PERSIST_ERROR, got %+v", r)
+		}
+	})
 }

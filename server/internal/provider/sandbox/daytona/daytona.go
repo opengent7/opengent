@@ -906,6 +906,7 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	}
 	if r.OnDiscoveredHandle != nil {
 		r.OnDiscoveredHandle(s.ID)
+		return fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, s.ID)
 	}
 	if s.State != stateDestroying && !slices.Contains(stable, s.State) {
 		if s, err = d.waitStable(ctx, t, r.Instance.ID, s.ID, append(slices.Clone(stable), stateDestroying)...); err != nil || s == nil {

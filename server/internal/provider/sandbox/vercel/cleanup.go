@@ -111,6 +111,7 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, req provider.Dele
 	if strings.TrimSpace(req.ProviderHandle) == "" && req.OnDiscoveredHandle != nil {
 		if cur, gerr := r.get(ctx); gerr == nil && cur != nil {
 			req.OnDiscoveredHandle(cur.Sandbox.Name)
+			return fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, cur.Sandbox.Name)
 		}
 	}
 	if err := r.purge(ctx); err != nil {

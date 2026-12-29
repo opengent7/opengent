@@ -543,10 +543,9 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			if candidatePlm == nil {
 				return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_MISSING", "verified destination candidate placement not found or generation mismatch")
 			}
-			if strings.TrimSpace(lockedMig.VerifiedRestoreJobID) != "" || lockedMig.CandidateRestoreSeq > 0 {
-				if !verifyBoundRestoreProof(lockedMig.VerifiedRestoreJobID, lockedMig.SourceCleanSnapshotID.String, candidatePlm.ID, candidatePlm.ProviderHandle, lockedMig.DestinationGeneration) {
-					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_RESTORE_PROOF_MISMATCH", "candidate sandbox placement handle or identity diverged from verified restore proof")
-				}
+			if lockedMig.CandidateRestoreSeq <= 0 ||
+				!verifyBoundRestoreProof(lockedMig.VerifiedRestoreJobID, lockedMig.SourceCleanSnapshotID.String, candidatePlm.ID, candidatePlm.ProviderHandle, lockedMig.DestinationGeneration) {
+				return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_RESTORE_PROOF_MISMATCH", "candidate sandbox placement missing or diverged from verified restore proof")
 			}
 		}
 		var candidateLease *sqlc.NodeMigrationLease
@@ -592,9 +591,10 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 		if hasCandidateLeaseRef && candidateLease == nil {
 			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_CANDIDATE_MISSING", "verified destination candidate node lease not found")
 		}
-		if hasCandidateLeaseRef && (strings.TrimSpace(lockedMig.VerifiedRestoreJobID) != "" || lockedMig.CandidateRestoreSeq > 0) {
-			if !verifyBoundRestoreProof(lockedMig.VerifiedRestoreJobID, lockedMig.SourceCleanSnapshotID.String, candidateLease.ID, "", lockedMig.DestinationGeneration) {
-				return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_RESTORE_PROOF_MISMATCH", "candidate node lease diverged from verified restore proof")
+		if hasCandidateLeaseRef {
+			if lockedMig.CandidateRestoreSeq <= 0 ||
+				!verifyBoundRestoreProof(lockedMig.VerifiedRestoreJobID, lockedMig.SourceCleanSnapshotID.String, candidateLease.ID, "", lockedMig.DestinationGeneration) {
+				return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_RESTORE_PROOF_MISMATCH", "candidate node lease missing or diverged from verified restore proof")
 			}
 		}
 		hasNodeSource := lockedMig.SourceNodeID.Valid && lockedMig.SourceNodeID.String != ""

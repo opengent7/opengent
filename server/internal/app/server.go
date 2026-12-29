@@ -1106,11 +1106,11 @@ func parseOpenSandboxMigrationAttempt(suffix string) (action string, fence uint6
 	default:
 		return "", 0, false
 	}
-	parsed, err := strconv.ParseUint(fenceText, 10, 64)
-	if err != nil || parsed == 0 || strconv.FormatUint(parsed, 10) != fenceText {
+	parsed, err := strconv.ParseInt(fenceText, 10, 64)
+	if err != nil || parsed <= 0 || strconv.FormatInt(parsed, 10) != fenceText {
 		return "", 0, false
 	}
-	return act, parsed, true
+	return act, uint64(parsed), true
 }
 
 func verifyOpenSandboxDispatch(ctx context.Context, db *store.Store, isProduction bool, target sandbox.Target, instance provider.Instance, attemptID string, fenceSeq uint64) error {

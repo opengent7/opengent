@@ -112,6 +112,8 @@ const CodeDataProtectionUnsupported = "DATA_PROTECTION_UNSUPPORTED"
 
 var ErrDataProtectionUnsupported = errors.New(CodeDataProtectionUnsupported + ": the selected node does not implement the explicit data protection protocol")
 
+var ErrDiscoveredHandleRequiresPersist = errors.New("DISCOVERED_HANDLE_REQUIRES_PERSIST: discovered sandbox handle must be persisted before deletion")
+
 func FormatStopAttemptDetail(attemptID, detail string) string {
 	if attemptID == "" {
 		return detail

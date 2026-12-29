@@ -612,6 +612,7 @@ func (c *Client) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	}
 	if r.OnDiscoveredHandle != nil {
 		r.OnDiscoveredHandle(s.SandboxID)
+		return fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, s.SandboxID)
 	}
 	deleteErr := c.Do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(s.SandboxID), nil, nil)
 	if deleteErr != nil && !NotFound(deleteErr) {

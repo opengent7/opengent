@@ -765,31 +765,35 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 		return err
 	}
 	var existing sandboxWire
-	if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing); gerr == nil {
-		if discovered := strings.TrimSpace(existing.ID); discovered != "" && discovered != r.Instance.ID {
-			if r.OnDiscoveredHandle != nil {
-				r.OnDiscoveredHandle(discovered)
+	gstatus, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing)
+	if gstatus == http.StatusNotFound {
+		return nil
+	}
+	if gerr != nil {
+		return gerr
+	}
+	if discovered := strings.TrimSpace(existing.ID); discovered != "" {
+		if r.OnDiscoveredHandle != nil {
+			r.OnDiscoveredHandle(discovered)
+			return fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, discovered)
+		}
+		status, derr := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(discovered)+suffix, nil, nil)
+		if status == http.StatusNotFound {
+			return nil
+		}
+		if derr != nil {
+			return derr
+		}
+		if status == http.StatusAccepted {
+			absent, verr := d.VerifyEphemeralAbsent(ctx, t, r.Instance, discovered)
+			if verr != nil {
+				return verr
 			}
-			status, derr := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(discovered)+suffix, nil, nil)
-			if derr != nil && status != http.StatusNotFound {
-				return derr
-			}
-			if r.OnDiscoveredHandle != nil || r.Rebuild {
-				return nil
-			}
-			var check sandboxWire
-			if cstatus, cerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &check); cstatus == http.StatusNotFound {
-				return nil
-			} else if cerr == nil {
-				if strings.TrimSpace(check.ID) != discovered {
-					return nil
-				}
-				switch strings.ToLower(strings.TrimSpace(check.State)) {
-				case "deleting", "terminating", "deleted", "terminated", "destroyed":
-					return nil
-				}
+			if !absent {
+				return fmt.Errorf("%s: sandbox %s still present after delete accepted", d.Profile.Descriptor.Driver, discovered)
 			}
 		}
+		return nil
 	}
 	status, err := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID)+suffix, nil, nil)
 	if status == http.StatusNotFound {

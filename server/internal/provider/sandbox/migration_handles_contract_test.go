@@ -1133,26 +1133,58 @@ func TestComputeSDKAndNativeSandboxCodexR1Boundaries(t *testing.T) {
 			}
 
 			var cbHandle string
-			if err := drv.Delete(ctx, tgt, provider.DeleteRequest{
+			err = drv.Delete(ctx, tgt, provider.DeleteRequest{
 				Instance:           inst,
 				Rebuild:            true,
 				OnDiscoveredHandle: func(h string) { cbHandle = h },
-			}); err != nil {
-				t.Fatalf("%s Delete dispatched_unknown: %v", kind, err)
+			})
+			if !errors.Is(err, provider.ErrDiscoveredHandleRequiresPersist) {
+				t.Fatalf("%s Delete with OnDiscoveredHandle must return ErrDiscoveredHandleRequiresPersist before deleting, got %v", kind, err)
 			}
 			if cbHandle != handleID {
 				t.Fatalf("%s OnDiscoveredHandle = %q, want %q", kind, cbHandle, handleID)
 			}
 			mu.Lock()
+			pathsBefore := append([]string(nil), deletePaths...)
+			mu.Unlock()
+			if len(pathsBefore) != 0 {
+				t.Fatalf("%s Delete must NOT send remote DELETE before discovered handle is persisted, got %v", kind, pathsBefore)
+			}
+
+			if err := drv.Delete(ctx, tgt, provider.DeleteRequest{
+				Instance:       inst,
+				Rebuild:        true,
+				ProviderHandle: cbHandle,
+			}); err != nil {
+				t.Fatalf("%s bound Delete(%q): %v", kind, cbHandle, err)
+			}
+			mu.Lock()
 			paths := append([]string(nil), deletePaths...)
 			mu.Unlock()
 			if len(paths) != 1 || paths[0] != handleID {
-				t.Fatalf("%s Delete must delete ONLY discovered handle %q and never fallback to alias, got %v", kind, handleID, paths)
+				t.Fatalf("%s bound Delete must delete ONLY handle %q, got %v", kind, handleID, paths)
 			}
 			ver := drv.(sandbox.EphemeralAbsenceVerifier)
 			if absent, err := ver.VerifyEphemeralAbsent(ctx, tgt, inst, handleID); err != nil || absent {
 				t.Fatalf("%s VerifyEphemeralAbsent(%q) while deleting = (%v,%v), want (false,nil)", kind, handleID, absent, err)
 			}
+
+			mu.Lock()
+			aliasBound = true
+			handleExists = true
+			handleState = "running"
+			deletePaths = nil
+			mu.Unlock()
+			if err := drv.Delete(ctx, tgt, provider.DeleteRequest{Instance: inst}); err == nil || !strings.Contains(err.Error(), handleID) {
+				t.Fatalf("%s normal Delete getting 202 while %q remains deleting must fail referencing %q, got %v", kind, handleID, handleID, err)
+			}
+			mu.Lock()
+			normalPaths := append([]string(nil), deletePaths...)
+			mu.Unlock()
+			if len(normalPaths) != 1 || normalPaths[0] != handleID {
+				t.Fatalf("%s normal Delete must NEVER fall back to DELETE /v1/sandboxes/%s, got %v", kind, inst.ID, normalPaths)
+			}
+
 			mu.Lock()
 			handleExists = false
 			mu.Unlock()

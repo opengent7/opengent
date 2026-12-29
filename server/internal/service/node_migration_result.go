@@ -199,13 +199,13 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 	})
 }
 
-func parseSyncMigrationLeaseRequestID(reqID string) (leaseID string, fenceSeq uint64, revoke bool, ok bool) {
+func parseSyncMigrationLeaseRequestID(reqID string) (leaseID string, fenceSeq int64, revoke bool, ok bool) {
 	parts := strings.Split(strings.TrimSpace(reqID), "|")
 	if len(parts) != 5 || parts[0] != "sync" || parts[1] == "" || parts[4] == "" {
 		return "", 0, false, false
 	}
-	fence, err := strconv.ParseUint(parts[2], 10, 64)
-	if err != nil || fence == 0 || strconv.FormatUint(fence, 10) != parts[2] {
+	fence, err := strconv.ParseInt(parts[2], 10, 64)
+	if err != nil || fence <= 0 || strconv.FormatInt(fence, 10) != parts[2] {
 		return "", 0, false, false
 	}
 	switch parts[3] {
@@ -228,6 +228,7 @@ func (s *NodeService) syncMigrationLeaseResult(ctx context.Context, nodeID strin
 	if !ok {
 		return nil
 	}
+	pendingNote := "sync_pending:" + reqID
 	note := "sync_ack:" + reqID
 	if !r.GetOk() {
 		errDetail := strings.TrimSpace(strings.TrimSpace(r.GetErrorCode()) + ": " + strings.TrimSpace(r.GetMessage()))
@@ -235,34 +236,37 @@ func (s *NodeService) syncMigrationLeaseResult(ctx context.Context, nodeID strin
 	}
 	markDrained := r.GetOk() && revoke
 	return s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		var curFence int64
+		var (
+			curFence int64
+			curState string
+			curNote  string
+		)
 		err := tx.QueryRow(ctx, `
-			SELECT fence_seq
+			SELECT fence_seq, state, resolution_note
 			FROM node_migration_leases
 			WHERE id = $1 AND node_id = $2
-			FOR UPDATE`, leaseID, nodeID).Scan(&curFence)
+			FOR UPDATE`, leaseID, nodeID).Scan(&curFence, &curState, &curNote)
 		if err != nil {
 			if err == pgx.ErrNoRows {
 				return nil
 			}
 			return err
 		}
-		if int64(fenceSeq) != curFence { //nolint:gosec // fenceSeq matched against curFence
+		if fenceSeq != curFence || curState == "quarantined_resolved_terminal" || curNote != pendingNote {
 			return nil
 		}
 		_, err = tx.Exec(ctx, `
 			UPDATE node_migration_leases
-			SET resolution_note = CASE
-					WHEN state = 'quarantined_resolved_terminal' THEN resolution_note
-					ELSE $3
-				END,
+			SET resolution_note = $3,
 				provision_barrier_drained = CASE
 					WHEN $4 THEN true
 					ELSE provision_barrier_drained
 				END,
 				updated_at = now()
-			WHERE id = $1 AND node_id = $2 AND fence_seq = $5`,
-			leaseID, nodeID, note, markDrained, curFence)
+			WHERE id = $1 AND node_id = $2 AND fence_seq = $5
+			  AND state <> 'quarantined_resolved_terminal'
+			  AND resolution_note = $6`,
+			leaseID, nodeID, note, markDrained, curFence, pendingNote)
 		return err
 	})
 }

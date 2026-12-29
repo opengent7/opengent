@@ -85,7 +85,7 @@ func newFakePhase1BServer(t *testing.T) *fakePhase1BServer {
 				go cb(id, body.Content)
 			}
 		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start"):
-			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/start")
+			id := strings.TrimPrefix(strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "/start"), "sbx_")
 			if _, ok := f.states[id]; !ok {
 				w.WriteHeader(http.StatusNotFound)
 				return
@@ -101,7 +101,7 @@ func newFakePhase1BServer(t *testing.T) *fakePhase1BServer {
 			w.WriteHeader(http.StatusOK)
 		case r.Method == http.MethodPost && (strings.HasSuffix(r.URL.Path, "/stop") || strings.HasSuffix(r.URL.Path, "/suspend")):
 			id := strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/")
-			id = strings.TrimSuffix(strings.TrimSuffix(id, "/stop"), "/suspend")
+			id = strings.TrimPrefix(strings.TrimSuffix(strings.TrimSuffix(id, "/stop"), "/suspend"), "sbx_")
 			if _, ok := f.states[id]; !ok {
 				w.WriteHeader(http.StatusNotFound)
 				return
@@ -113,7 +113,7 @@ func newFakePhase1BServer(t *testing.T) *fakePhase1BServer {
 				go cb(id)
 			}
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/"):
-			id := strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/")
+			id := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "sbx_")
 			st, ok := f.states[id]
 			if !ok {
 				w.WriteHeader(http.StatusNotFound)
@@ -121,7 +121,7 @@ func newFakePhase1BServer(t *testing.T) *fakePhase1BServer {
 			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"id": "sbx_" + id, "state": st})
 		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/"):
-			id := strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/")
+			id := strings.TrimPrefix(strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"), "sbx_")
 			delete(f.states, id)
 			delete(f.envs, id)
 			delete(f.files, id)

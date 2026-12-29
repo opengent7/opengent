@@ -281,6 +281,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			return
 		}
 		opID, instanceID, fenceSeq = e.GetOperationId(), e.GetInstanceId(), e.GetFenceSeq()
+		migID, migRole, migFenceSeq = e.GetMigrationId(), e.GetMigrationLeaseRole(), e.GetMigrationFenceSeq()
 		dataProtection = e.AllowCreateData != nil
 		dataGeneration, dataOwnerOpID = e.GetDataGeneration(), e.GetDataOwnerOpId()
 		spec := docker.Spec{
@@ -330,6 +331,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		opID, instanceID, expectedRunOpID = m.Stop.GetOperationId(), m.Stop.GetInstanceId(), m.Stop.GetExpectedRunOpId()
 		requireDurableStopAck = m.Stop.GetRequireDurableStopAck()
 		fenceSeq = m.Stop.GetFenceSeq()
+		migID, migRole, migFenceSeq = m.Stop.GetMigrationId(), m.Stop.GetMigrationLeaseRole(), m.Stop.GetMigrationFenceSeq()
 		stopGrace = time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		run = func(ctx context.Context) error { return a.prov.Stop(ctx, instanceID, stopGrace) }
 	case *tunnelv1.ControlMessage_Delete:
@@ -435,31 +437,32 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				return
 			}
 		}
+		migMeta := migrationResultMeta{id: migID, role: migRole, fenceSeq: migFenceSeq}
 		var verifiedContainerID string
 		if kind == "stop" && a.ops != nil && opID != "" {
 			if prev := a.ops.completedStop(instanceID, opID); prev != nil {
 				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
-				a.reportOperation(ctx, instanceID, prev)
+				a.reportOperation(ctx, instanceID, attachMigrationMeta(prev, migID, migRole, migFenceSeq))
 				return
 			}
 			if requireDurableStopAck && a.ops.isCorrupted() {
 				a.logger.Error("refusing protected stop while node WAL is corrupted", "operation_id", opID, "instance_id", instanceID)
-				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+				a.reportOperation(ctx, instanceID, attachMigrationMeta(&tunnelv1.OperationResult{
 					OperationId: opID, Ok: false, ErrorCode: "STATE_PERSIST_ERROR",
 					Message: "node op state is corrupted; refusing protected stop",
-				})
+				}, migID, migRole, migFenceSeq))
 				return
 			}
 			if stale, reason := a.ops.checkStopTombstone(instanceID, opID, fenceSeq); stale {
 				a.logger.Warn("rejecting stale stop against deleted tombstone on node", "operation_id", opID, "instance_id", instanceID, "reason", reason)
-				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+				a.reportOperation(ctx, instanceID, attachMigrationMeta(&tunnelv1.OperationResult{
 					OperationId: opID, Ok: false, ErrorCode: provider.CodeStaleStop, Message: reason,
-				})
+				}, migID, migRole, migFenceSeq))
 				return
 			}
 			if requireDurableStopAck && expectedRunOpID == "" {
 				a.logger.Warn("rejecting protected stop without expected_run_op_id on node", "operation_id", opID, "instance_id", instanceID)
-				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched, "protected stop requires expected_run_op_id", true)
+				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched, "protected stop requires expected_run_op_id", true, migMeta)
 				return
 			}
 			if prevOpID, prevToken, doneSame := a.ops.alreadyCompletedSameStop(instanceID, opID, expectedRunOpID, fenceSeq); doneSame {
@@ -469,21 +472,21 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				if serr != nil {
 					a.logger.Warn("failed to verify already-stopped container on retried stop; returning retryable error",
 						"operation_id", opID, "prior_attempt_id", prevOpID, "instance_id", instanceID, "error", serr)
-					a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					a.reportOperation(ctx, instanceID, attachMigrationMeta(&tunnelv1.OperationResult{
 						OperationId: opID, Ok: false, ErrorCode: errorCode(serr),
 						Message: fmt.Sprintf("verify already-stopped instance %s: %v", instanceID, serr),
-					})
+					}, migID, migRole, migFenceSeq))
 					return
 				}
 				if st.State == docker.StateMissing || (isConfirmedStoppedStatus(st.State, st.Detail) && (prevToken == "" || st.RuntimeToken == prevToken)) {
 					a.logger.Info("confirming retried stop operation already completed by earlier attempt",
 						"operation_id", opID, "prior_attempt_id", prevOpID, "instance_id", instanceID)
-					res := &tunnelv1.OperationResult{OperationId: opID, Ok: true}
+					res := attachMigrationMeta(&tunnelv1.OperationResult{OperationId: opID, Ok: true}, migID, migRole, migFenceSeq)
 					if perr := a.ops.recordCompletedSameStop(instanceID, opID, fenceSeq, res); perr != nil && requireDurableStopAck {
-						res = &tunnelv1.OperationResult{
+						res = attachMigrationMeta(&tunnelv1.OperationResult{
 							OperationId: opID, Ok: false, ErrorCode: "STATE_PERSIST_ERROR",
 							Message: fmt.Sprintf("failed to persist idempotent stop confirmation (%s): %v", opID, perr),
-						}
+						}, migID, migRole, migFenceSeq)
 					}
 					a.reportOperation(ctx, instanceID, res)
 					return
@@ -491,10 +494,10 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				if prevToken == "" || st.RuntimeToken == "" || st.RuntimeToken == prevToken {
 					a.logger.Warn("already-stopped container is not in confirmed stopped state on retried stop; returning retryable error",
 						"operation_id", opID, "prior_attempt_id", prevOpID, "instance_id", instanceID, "state", st.State, "detail", st.Detail)
-					a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
+					a.reportOperation(ctx, instanceID, attachMigrationMeta(&tunnelv1.OperationResult{
 						OperationId: opID, Ok: false, ErrorCode: "PROVIDER_ERROR",
 						Message: fmt.Sprintf("instance %s is not in confirmed stopped state (%s: %s)", instanceID, st.State, st.Detail),
-					})
+					}, migID, migRole, migFenceSeq))
 					return
 				}
 				a.logger.Warn("rejecting retried stop: previously stopped container was replaced",
@@ -502,7 +505,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					"stopped_token", prevToken, "live_token", st.RuntimeToken)
 				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop,
 					fmt.Sprintf("container %s stopped by %s was replaced by %s", prevToken, prevOpID, st.RuntimeToken),
-					requireDurableStopAck)
+					requireDurableStopAck, migMeta)
 				return
 			}
 			var (
@@ -511,7 +514,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			)
 			if prev, stale, runMismatchOnly, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq); prev != nil {
 				a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
-				a.reportOperation(ctx, instanceID, prev)
+				a.reportOperation(ctx, instanceID, attachMigrationMeta(prev, migID, migRole, migFenceSeq))
 				return
 			} else if stale {
 				reconciled := false
@@ -535,11 +538,11 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					}
 				}
 				if reconciled {
-					if replacedByToken && a.rejectDuplicateOrStaleStop(ctx, instanceID, opID, expectedRunOpID, fenceSeq, requireDurableStopAck, "rejecting stale stop operation after container replacement") {
+					if replacedByToken && a.rejectDuplicateOrStaleStop(ctx, instanceID, opID, expectedRunOpID, fenceSeq, requireDurableStopAck, "rejecting stale stop operation after container replacement", migMeta) {
 						return
 					}
 				} else {
-					a.rejectStaleStop(ctx, instanceID, opID, fenceSeq, requireDurableStopAck, "rejecting stale stop operation on node", reason)
+					a.rejectStaleStop(ctx, instanceID, opID, fenceSeq, requireDurableStopAck, "rejecting stale stop operation on node", reason, migMeta)
 					return
 				}
 			}
@@ -553,28 +556,28 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 						a.logger.Warn("pre-stop container status inspect failed for protected stop; failing closed without stopping",
 							"operation_id", opID, "instance_id", instanceID, "error", serr)
 						a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
-							fmt.Sprintf("inspect container identity before protected stop: %v", serr), true)
+							fmt.Sprintf("inspect container identity before protected stop: %v", serr), true, migMeta)
 						return
 					}
 				} else if st.RuntimeToken != "" {
 					preflightHasToken = true
 					if a.ops.hasRuntimeToken(instanceID) {
 						if a.ops.reconcileRuntimeToken(instanceID, st.RuntimeToken) &&
-							a.rejectDuplicateOrStaleStop(ctx, instanceID, opID, expectedRunOpID, fenceSeq, requireDurableStopAck, "rejecting stale stop operation after container replacement") {
+							a.rejectDuplicateOrStaleStop(ctx, instanceID, opID, expectedRunOpID, fenceSeq, requireDurableStopAck, "rejecting stale stop operation after container replacement", migMeta) {
 							return
 						}
 					} else if requireDurableStopAck {
 						a.logger.Warn("protected stop cannot verify container identity: WAL has no recorded container ID for current ensure",
 							"operation_id", opID, "instance_id", instanceID, "expected_run_op_id", expectedRunOpID)
 						a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
-							"container identity for current ensure is not recorded in node WAL", true)
+							"container identity for current ensure is not recorded in node WAL", true, migMeta)
 						return
 					}
 				} else if requireDurableStopAck && st.State != docker.StateMissing && (a.ops.hasRuntimeToken(instanceID) || supportsContainerStop) {
 					a.logger.Warn("pre-stop container identity token unavailable for protected stop; failing closed without stopping",
 						"operation_id", opID, "instance_id", instanceID)
 					a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
-						"container identity token unavailable before protected stop", true)
+						"container identity token unavailable before protected stop", true, migMeta)
 					return
 				}
 			}
@@ -587,14 +590,14 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					a.logger.Warn("protected stop has no verified container ID binding for expected run at dispatch; failing closed without name-based stop",
 						"operation_id", opID, "instance_id", instanceID, "expected_run_op_id", expectedRunOpID)
 					a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
-						"protected stop requires verified container ID binding for expected_run_op_id", true)
+						"protected stop requires verified container ID binding for expected_run_op_id", true, migMeta)
 					return
 				}
 			} else if requireDurableStopAck && preflightHasToken && verifiedContainerID == "" {
 				a.logger.Warn("protected stop has no verified runtime token binding for expected run at dispatch; failing closed without stopping",
 					"operation_id", opID, "instance_id", instanceID, "expected_run_op_id", expectedRunOpID)
 				a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched,
-					"protected stop requires verified runtime token binding for expected_run_op_id", true)
+					"protected stop requires verified runtime token binding for expected_run_op_id", true, migMeta)
 				return
 			}
 		}
@@ -625,7 +628,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				a.logger.Error("persist node op state before execution failed; refusing to mutate instance",
 					"operation_id", opID, "instance_id", instanceID, "kind", kind, "error", berr)
 				if kind == "stop" && !errors.Is(berr, errUncertainPersist) {
-					a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched, berr.Error(), requireDurableStopAck)
+					a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStopNotDispatched, berr.Error(), requireDurableStopAck, migMeta)
 					return
 				}
 				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
@@ -709,27 +712,33 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	}()
 }
 
-func (a *Agent) rejectDuplicateOrStaleStop(ctx context.Context, instanceID, opID, expectedRunOpID string, fenceSeq uint64, requireDurableStopAck bool, staleMsg string) bool {
+type migrationResultMeta struct {
+	id       string
+	role     tunnelv1.MigrationLeaseRole
+	fenceSeq uint64
+}
+
+func (a *Agent) rejectDuplicateOrStaleStop(ctx context.Context, instanceID, opID, expectedRunOpID string, fenceSeq uint64, requireDurableStopAck bool, staleMsg string, meta migrationResultMeta) bool {
 	prev, stale, _, reason := a.ops.checkStop(instanceID, opID, expectedRunOpID, fenceSeq)
 	if prev != nil {
 		a.logger.Info("skipping duplicate stop operation on node", "operation_id", opID, "instance_id", instanceID)
-		a.reportOperation(ctx, instanceID, prev)
+		a.reportOperation(ctx, instanceID, attachMigrationMeta(prev, meta.id, meta.role, meta.fenceSeq))
 		return true
 	}
 	if stale {
-		a.rejectStaleStop(ctx, instanceID, opID, fenceSeq, requireDurableStopAck, staleMsg, reason)
+		a.rejectStaleStop(ctx, instanceID, opID, fenceSeq, requireDurableStopAck, staleMsg, reason, meta)
 		return true
 	}
 	return false
 }
 
-func (a *Agent) rejectStaleStop(ctx context.Context, instanceID, opID string, fenceSeq uint64, requireDurableStopAck bool, msg, reason string) {
+func (a *Agent) rejectStaleStop(ctx context.Context, instanceID, opID string, fenceSeq uint64, requireDurableStopAck bool, msg, reason string, meta migrationResultMeta) {
 	a.logger.Warn(msg, "operation_id", opID, "instance_id", instanceID, "reason", reason)
-	a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck)
+	a.reportPreDispatchStopRejection(ctx, instanceID, opID, fenceSeq, provider.CodeStaleStop, reason, requireDurableStopAck, meta)
 }
 
-func (a *Agent) reportPreDispatchStopRejection(ctx context.Context, instanceID, opID string, fenceSeq uint64, code, msg string, requireDurableCache bool) {
-	res := &tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: code, Message: msg}
+func (a *Agent) reportPreDispatchStopRejection(ctx context.Context, instanceID, opID string, fenceSeq uint64, code, msg string, requireDurableCache bool, meta migrationResultMeta) {
+	res := attachMigrationMeta(&tunnelv1.OperationResult{OperationId: opID, Ok: false, ErrorCode: code, Message: msg}, meta.id, meta.role, meta.fenceSeq)
 	if a.ops != nil {
 		if perr := a.ops.recordPreDispatchStopRejection(instanceID, opID, fenceSeq, res); perr != nil {
 			a.logger.Warn("persist pre-dispatch stop rejection failed",
@@ -748,6 +757,7 @@ const statusTimeout = 10 * time.Second
 func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tunnelv1.OperationResult) {
 	a.reconcileMu.RLock()
 	defer a.reconcileMu.RUnlock()
+	origMigID, origMigRole, origMigFence := res.GetMigrationId(), res.GetMigrationLeaseRole(), res.GetMigrationFenceSeq()
 	baseCtx := context.WithoutCancel(ctx)
 	statusCtx, cancel := context.WithTimeout(baseCtx, statusTimeout)
 	st, stErr := a.prov.Status(statusCtx, instanceID)
@@ -756,12 +766,12 @@ func (a *Agent) reportOperation(ctx context.Context, instanceID string, res *tun
 		tagOpID, promoted := a.ops.reconcileStopped(instanceID, st.State, st.Detail, st.RuntimeToken)
 		st.Detail = annotateStoppedDetail(st.State, st.Detail, tagOpID)
 		if promoted != nil && promoted.GetOperationId() == res.GetOperationId() {
-			res = promoted
+			res = attachMigrationMeta(promoted, origMigID, origMigRole, origMigFence)
 		}
 	}
 	if a.ops != nil && !res.GetOk() && res.GetOperationId() != "" {
 		if done := a.ops.completedStop(instanceID, res.GetOperationId()); done != nil && done.GetOk() {
-			res = done
+			res = attachMigrationMeta(done, origMigID, origMigRole, origMigFence)
 		}
 	}
 	if a.ops != nil && (stErr != nil || (st.State == docker.StateStopped && !isConfirmedStoppedStatus(st.State, st.Detail))) &&

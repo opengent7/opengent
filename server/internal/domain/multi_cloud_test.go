@@ -170,10 +170,10 @@ func TestDeriveAuthoritativeReclaimKindAndValidation(t *testing.T) {
 
 func TestCanTransitionOnMigrationRollbackMatrix(t *testing.T) {
 	fromStates := []InstanceState{
-		StateRebuilding, StateRunning, StateStopped, StateHibernated, StateFailed, StatePending,
+		StateRebuilding, StateRunning, StateStopped, StateHibernated, StateFailed, StatePending, StateStarting,
 	}
 	toStates := []InstanceState{
-		StateStopped, StateHibernated, StateFailed, StateRunning, StateRebuilding, StatePurged,
+		StateStopped, StateHibernated, StateFailed, StateRunning, StateStarting, StateRebuilding, StatePurged,
 	}
 	for _, from := range fromStates {
 		for _, to := range toStates {
@@ -181,7 +181,7 @@ func TestCanTransitionOnMigrationRollbackMatrix(t *testing.T) {
 				want := false
 				if from == StateRebuilding {
 					switch to {
-					case StateStopped, StateHibernated, StateFailed:
+					case StateStarting, StateStopped, StateHibernated, StateFailed:
 						want = true
 					case StateRunning:
 						want = verifiedRunning

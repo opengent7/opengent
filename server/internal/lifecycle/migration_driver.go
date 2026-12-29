@@ -3,6 +3,7 @@ package lifecycle
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -108,6 +109,24 @@ func (t *TunnelMigrationNodeControl) SyncNodeMigrationLease(ctx context.Context,
 	}
 	fenceSeq := uint64(lease.FenceSeq)
 	reqID := fmt.Sprintf("sync|%s|%d|%t|%s", lease.ID, lease.FenceSeq, revoke, ids.New(ids.Operation))
+	pendingNote := "sync_pending:" + reqID
+	if err := t.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: lease.TenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
+			UPDATE node_migration_leases
+			SET resolution_note = $3, updated_at = now()
+			WHERE tenant_id = $1 AND id = $2 AND node_id = $4 AND fence_seq = $5
+			  AND state <> 'quarantined_resolved_terminal'`,
+			lease.TenantID, lease.ID, pendingNote, nodeID, lease.FenceSeq)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return errors.New("migration lease missing, superseded, or quarantined_resolved_terminal before sync")
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 	msg := &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
 			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
@@ -158,13 +177,20 @@ func (t *TunnelMigrationNodeControl) SyncNodeMigrationLease(ctx context.Context,
 		if curFence != lease.FenceSeq {
 			return errors.New("migration lease fence_seq superseded while waiting for sync ACK")
 		}
+		if state == "quarantined_resolved_terminal" {
+			return errors.New("migration lease entered quarantined_resolved_terminal while waiting for sync ACK")
+		}
 		if strings.HasPrefix(note, errPrefix) {
 			return fmt.Errorf("node %s rejected migration lease sync (%s): %s", nodeID, lease.ID, strings.TrimPrefix(note, errPrefix))
 		}
-		if note == ackPrefix || (revoke && state == "quarantined_resolved_terminal" && drained) {
+		if note == ackPrefix {
 			if !revoke || drained {
 				return nil
 			}
+			return fmt.Errorf("node %s acknowledged revoke (%s) without setting provision_barrier_drained", nodeID, lease.ID)
+		}
+		if note != pendingNote {
+			return fmt.Errorf("migration lease sync request %s superseded by %q", reqID, note)
 		}
 		select {
 		case <-waitCtx.Done():
@@ -1787,11 +1813,23 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 				},
 			},
 		}, verifyFn)
-		if providerHandle == "" && discoveredInDelete != "" {
-			providerHandle = discoveredInDelete
-			if perr := d.persistDiscoveredCandidateHandle(ctx, mig.TenantID, plm.ID, providerHandle); perr != nil {
+		if errors.Is(delErr, provider.ErrDiscoveredHandleRequiresPersist) {
+			if discoveredInDelete == "" {
+				return delErr
+			}
+			if perr := d.persistDiscoveredCandidateHandle(ctx, mig.TenantID, plm.ID, discoveredInDelete); perr != nil {
 				return perr
 			}
+			providerHandle = discoveredInDelete
+			delErr = d.sandboxes.ExecutePlacementAction(ctx, disp, sandbox.PlacementActionRequest{
+				Delete: &provider.DeleteRequest{
+					Instance:       instRef,
+					AttemptID:      attemptID,
+					FenceSeq:       uint64(fenceSeq), //nolint:gosec // max(plm.FenceSeq, 1) >= 1
+					Rebuild:        true,
+					ProviderHandle: providerHandle,
+				},
+			}, verifyFn)
 		}
 		if delErr != nil {
 			return delErr
@@ -1804,15 +1842,25 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 			return fmt.Errorf("candidate sandbox %s (handle=%q) is still present after delete; awaiting verified absence", plm.ID, providerHandle)
 		}
 		if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, uerr := tx.Exec(ctx, `
+			tag, uerr := tx.Exec(ctx, `
 				UPDATE sandbox_instance_placements
 				SET cleanup_state = 'deleted_verified',
 				    compute_absent_verified_at = now(),
 				    finished_at = now(),
 				    updated_at = now()
-				WHERE tenant_id = $1 AND id = $2 AND role = 'migration_candidate' AND finished_at IS NULL`,
-				mig.TenantID, plm.ID)
-			return uerr
+				WHERE tenant_id = $1 AND id = $2 AND role = 'migration_candidate'
+				  AND cleanup_state = 'destroying'
+				  AND provider_handle = $3
+				  AND fence_seq = $4
+				  AND finished_at IS NULL`,
+				mig.TenantID, plm.ID, providerHandle, plm.FenceSeq)
+			if uerr != nil {
+				return uerr
+			}
+			if tag.RowsAffected() != 1 {
+				return fmt.Errorf("candidate placement %s mutated concurrently before deleted_verified commit", plm.ID)
+			}
+			return nil
 		}); err != nil {
 			return err
 		}
@@ -1883,7 +1931,19 @@ func (d *DefaultMigrationDriver) RestoreSourceAfterRollback(ctx context.Context,
 		if l.Role == "SOURCE_CUTOVER_SEAL_VERIFY" || l.Role == "SOURCE_TEMP_CAPTURE" {
 			hasSourceFreezeInfo = true
 		}
-		if l.FinishedAt.Valid || l.State == "quarantined_post_cutover_modified" {
+		if l.State == "quarantined_post_cutover_modified" {
+			continue
+		}
+		if l.FinishedAt.Valid {
+			if l.Role == "SOURCE_CUTOVER_SEAL_VERIFY" && l.State == "seal_released_terminal" &&
+				!l.ProvisionBarrierDrained && mig.SourceNodeID.Valid && l.NodeID == mig.SourceNodeID.String {
+				if d.nodeControl == nil {
+					return MigrationRollbackResult{}, errors.New("node control is required to complete source seal lease revoke on rollback")
+				}
+				if err := d.nodeControl.SyncNodeMigrationLease(ctx, mig.SourceNodeID.String, l, true); err != nil {
+					return MigrationRollbackResult{}, err
+				}
+			}
 			continue
 		}
 		if l.Role == "SOURCE_CUTOVER_SEAL_VERIFY" && mig.SourceNodeID.Valid && l.NodeID == mig.SourceNodeID.String {
@@ -1934,26 +1994,26 @@ func (d *DefaultMigrationDriver) RestoreSourceAfterRollback(ctx context.Context,
 		case sandbox.HandleStateRunning:
 			return MigrationRollbackResult{VerifiedState: domain.StateRunning}, nil
 		case sandbox.HandleStateStopped:
-			if rerr := d.tryRestartSourceSandboxOnRollback(ctx, lockedMig, srcTarget); rerr == nil {
-				return MigrationRollbackResult{VerifiedState: domain.StateRunning}, nil
-			}
+			restartErr := d.tryRestartSourceSandboxOnRollback(ctx, lockedMig, srcTarget)
 			afterState, aerr := d.inspectSourceSandboxStateOnRollback(ctx, lockedMig, srcTarget)
-			if aerr == nil && afterState == sandbox.HandleStateStopped {
-				return MigrationRollbackResult{VerifiedState: domain.StateStopped}, nil
+			if aerr == nil {
+				switch afterState {
+				case sandbox.HandleStateRunning:
+					return MigrationRollbackResult{VerifiedState: domain.StateRunning}, nil
+				case sandbox.HandleStateStopped:
+					return MigrationRollbackResult{VerifiedState: domain.StateStopped}, nil
+				}
 			}
-			if aerr == nil && afterState == sandbox.HandleStateRunning {
-				return MigrationRollbackResult{VerifiedState: domain.StateRunning}, nil
+			if restartErr != nil {
+				return MigrationRollbackResult{}, restartErr
 			}
-			return MigrationRollbackResult{}, fmt.Errorf("source sandbox state unresolved after rollback restart attempt (state=%q)", afterState)
+			return MigrationRollbackResult{}, fmt.Errorf("source sandbox state unresolved after rollback restart (state=%q, inspectErr=%v)", afterState, aerr)
 		default:
 			return MigrationRollbackResult{}, fmt.Errorf("source sandbox handle state %q is not stably running or stopped on rollback", state)
 		}
 	}
 
 	restartErr := d.tryRestartSourceSandboxOnRollback(ctx, lockedMig, srcTarget)
-	if restartErr == nil {
-		return MigrationRollbackResult{VerifiedState: domain.StateRunning}, nil
-	}
 	afterState, ierr := d.inspectSourceSandboxStateOnRollback(ctx, lockedMig, srcTarget)
 	if ierr == nil {
 		switch afterState {
@@ -1963,7 +2023,10 @@ func (d *DefaultMigrationDriver) RestoreSourceAfterRollback(ctx context.Context,
 			return MigrationRollbackResult{VerifiedState: domain.StateStopped}, nil
 		}
 	}
-	return MigrationRollbackResult{}, restartErr
+	if restartErr != nil {
+		return MigrationRollbackResult{}, restartErr
+	}
+	return MigrationRollbackResult{}, fmt.Errorf("source sandbox state not confirmed running after rollback restart (state=%q, inspectErr=%v)", afterState, ierr)
 }
 
 func (d *DefaultMigrationDriver) inspectSourceSandboxStateOnRollback(
@@ -2208,14 +2271,31 @@ func (d *DefaultMigrationDriver) persistDiscoveredCandidateHandle(ctx context.Co
 	if handle == "" {
 		return nil
 	}
-	return d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
+	return d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `
 			UPDATE sandbox_instance_placements
 			SET provider_handle = $3, updated_at = now()
 			WHERE tenant_id = $1 AND id = $2 AND role = 'migration_candidate'
 			  AND provider_handle = '' AND finished_at IS NULL`,
 			tenantID, plmID, handle)
-		return err
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 1 {
+			return nil
+		}
+		cur, lerr := q.LockSandboxPlacementByID(ctx, sqlc.LockSandboxPlacementByIDParams{
+			TenantID: tenantID,
+			ID:       plmID,
+		})
+		if lerr != nil {
+			return lerr
+		}
+		if !cur.FinishedAt.Valid && cur.Role == "migration_candidate" && strings.TrimSpace(cur.ProviderHandle) == handle {
+			return nil
+		}
+		return fmt.Errorf("candidate placement %s provider_handle conflict (live=%q, discovered=%q, finished=%v)",
+			plmID, strings.TrimSpace(cur.ProviderHandle), handle, cur.FinishedAt.Valid)
 	})
 }
 
@@ -2258,11 +2338,14 @@ func (d *DefaultMigrationDriver) waitForSandboxHandleStopped(
 }
 
 func formatBoundRestoreProof(jobID, snapshotID, candidateRefID, providerHandle string, generation int32) string {
-	return fmt.Sprintf("v1|%s|%s|%s|%s|%d",
-		strings.TrimSpace(jobID),
-		strings.TrimSpace(snapshotID),
-		strings.TrimSpace(candidateRefID),
-		strings.TrimSpace(providerHandle),
+	enc := func(s string) string {
+		return base64.RawURLEncoding.EncodeToString([]byte(strings.TrimSpace(s)))
+	}
+	return fmt.Sprintf("v2|%s|%s|%s|%s|%d",
+		enc(jobID),
+		enc(snapshotID),
+		enc(candidateRefID),
+		enc(providerHandle),
 		generation)
 }
 
@@ -2272,16 +2355,27 @@ func verifyBoundRestoreProof(stored, snapshotID, candidateRefID, providerHandle 
 		return false
 	}
 	parts := strings.Split(stored, "|")
-	if len(parts) != 6 || parts[0] != "v1" || strings.TrimSpace(parts[1]) == "" {
+	if len(parts) != 6 || parts[0] != "v2" {
 		return false
 	}
+	dec := func(s string) (string, bool) {
+		b, err := base64.RawURLEncoding.DecodeString(s)
+		if err != nil {
+			return "", false
+		}
+		return string(b), true
+	}
+	jobID, ok1 := dec(parts[1])
+	snap, ok2 := dec(parts[2])
+	refID, ok3 := dec(parts[3])
+	handle, ok4 := dec(parts[4])
 	gen, err := strconv.ParseInt(parts[5], 10, 32)
-	if err != nil || int32(gen) != generation {
+	if !ok1 || !ok2 || !ok3 || !ok4 || err != nil || strings.TrimSpace(jobID) == "" || int32(gen) != generation {
 		return false
 	}
-	return parts[2] == strings.TrimSpace(snapshotID) &&
-		parts[3] == strings.TrimSpace(candidateRefID) &&
-		parts[4] == strings.TrimSpace(providerHandle)
+	return snap == strings.TrimSpace(snapshotID) &&
+		refID == strings.TrimSpace(candidateRefID) &&
+		handle == strings.TrimSpace(providerHandle)
 }
 
 func (d *DefaultMigrationDriver) checkLiveSandboxDestinationAdmission(

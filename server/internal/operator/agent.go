@@ -377,6 +377,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	case *tunnelv1.ControlMessage_Ensure:
 		e := m.Ensure
 		opID, instanceID, fenceSeq = e.GetOperationId(), e.GetInstanceId(), e.GetFenceSeq()
+		migID, migRole, migFenceSeq = e.GetMigrationId(), e.GetMigrationLeaseRole(), e.GetMigrationFenceSeq()
 		spec := k8s.EnsureSpec{
 			AttemptID: opID, FenceSeq: fenceSeq, InstanceID: instanceID, TenantID: e.GetTenantId(), ProjectID: e.GetProjectId(), Image: e.GetImage(),
 			Resources: v1alpha1.InstanceResources{
@@ -431,6 +432,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		opID, instanceID = m.Stop.GetOperationId(), m.Stop.GetInstanceId()
 		expectedRunOpID = m.Stop.GetExpectedRunOpId()
 		fenceSeq = m.Stop.GetFenceSeq()
+		migID, migRole, migFenceSeq = m.Stop.GetMigrationId(), m.Stop.GetMigrationLeaseRole(), m.Stop.GetMigrationFenceSeq()
 		requireDurableStopAck = m.Stop.GetRequireDurableStopAck()
 		grace := time.Duration(m.Stop.GetGraceSeconds()) * time.Second
 		preempt = !requireDurableStopAck || expectedRunOpID != ""
@@ -600,7 +602,17 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		if isStop && opID != "" {
 			if cached, _, staleReason := a.checkCachedStop(instanceID, opID, expectedRunOpID, fenceSeq); cached != nil {
-				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, cached, requireDurableStopAck, false, false, false)
+				cp := cloneOperationResult(cached)
+				if cp.GetMigrationId() == "" {
+					cp.MigrationId = migID
+				}
+				if cp.GetMigrationLeaseRole() == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
+					cp.MigrationLeaseRole = migRole
+				}
+				if cp.GetMigrationFenceSeq() == 0 {
+					cp.MigrationFenceSeq = migFenceSeq
+				}
+				a.reportOperationWithRun(opParentCtx, instanceID, expectedRunOpID, fenceSeq, cp, requireDurableStopAck, false, false, false)
 				return
 			} else if staleReason != "" {
 				staleRes := &tunnelv1.OperationResult{
