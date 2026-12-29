@@ -1352,10 +1352,15 @@ function compileSafeRegex(pattern, flags = "") {
   if (typeof pattern !== "string" || pattern.length > 200) {
     throw new Error("regex pattern exceeds safety limit");
   }
-  if (/\\[1-9]/.test(pattern)) {
+  if (/\\[1-9]|\\k</.test(pattern)) {
     throw new Error("regex backreferences are disallowed");
   }
-  // Reject nested unbounded quantifiers like `(a+)+` or `(a*)*` or `(a+){2,}`
+  // Reject adjacent unbounded wildcard quantifiers (e.g. `.*.*`, `.+.+`, `.*.+`, `.+.*`).
+  if (/\.[+*]\??\.[+*]/.test(pattern)) {
+    throw new Error("regex contains ambiguous adjacent wildcard quantifiers");
+  }
+  // Reject quantified alternations `(a|aa)+`, `(a|a?)+`, nested quantifiers `(a+)+`, `(a?)+`,
+  // lookarounds `(?=...)`/`(?!...)`/`(?<=...)`/`(?<!...)`, and huge `{m,n}` bounds.
   let inClass = false;
   const groupStack = [];
   for (let i = 0; i < pattern.length; i++) {
@@ -1374,22 +1379,57 @@ function compileSafeRegex(pattern, flags = "") {
     }
     if (inClass) continue;
     if (ch === "(") {
-      groupStack.push({ hasUnbounded: false });
+      if (pattern[i + 1] === "?") {
+        if (pattern[i + 2] === ":") {
+          i += 2;
+        } else if (
+          pattern[i + 2] === "<" &&
+          pattern[i + 3] !== "=" &&
+          pattern[i + 3] !== "!"
+        ) {
+          const endName = pattern.indexOf(">", i + 3);
+          if (endName < 0) throw new Error("unterminated named regex group");
+          i = endName;
+        } else {
+          throw new Error("regex lookarounds and unsupported group modifiers are disallowed");
+        }
+      }
+      groupStack.push({ hasQuantifier: false, hasAlt: false });
     } else if (ch === ")") {
+      if (groupStack.length === 0) throw new Error("unbalanced regex group");
       const g = groupStack.pop();
       const next = pattern[i + 1];
-      const nextUnbounded = next === "+" || next === "*" || next === "{";
-      if (g?.hasUnbounded && nextUnbounded) {
-        throw new Error("regex contains nested unbounded quantifiers");
+      const nextRepeat = next === "+" || next === "*" || next === "{";
+      if ((g.hasQuantifier || g.hasAlt) && nextRepeat) {
+        throw new Error("regex contains quantified alternation or nested quantifier");
       }
-      if ((g?.hasUnbounded || nextUnbounded) && groupStack.length > 0) {
-        groupStack[groupStack.length - 1].hasUnbounded = true;
-      }
-    } else if (ch === "+" || ch === "*" || ch === "{") {
       if (groupStack.length > 0) {
-        groupStack[groupStack.length - 1].hasUnbounded = true;
+        const parent = groupStack[groupStack.length - 1];
+        if (g.hasQuantifier || nextRepeat || next === "?") parent.hasQuantifier = true;
+        if (g.hasAlt) parent.hasAlt = true;
+      }
+    } else if (ch === "|") {
+      if (groupStack.length > 0) {
+        groupStack[groupStack.length - 1].hasAlt = true;
+      }
+    } else if (ch === "+" || ch === "*" || ch === "?" || ch === "{") {
+      if (ch === "{") {
+        const closeBrace = pattern.indexOf("}", i + 1);
+        if (closeBrace > i + 1) {
+          const body = pattern.slice(i + 1, closeBrace);
+          const m = /^(\d+)(?:,(\d*))?$/.exec(body);
+          if (m && (Number(m[1]) > 50 || (m[2] && Number(m[2]) > 50))) {
+            throw new Error("regex repetition bound exceeds safety limit");
+          }
+        }
+      }
+      if (groupStack.length > 0) {
+        groupStack[groupStack.length - 1].hasQuantifier = true;
       }
     }
+  }
+  if (inClass || groupStack.length > 0) {
+    throw new Error("unterminated regex group or character class");
   }
   const cleanFlags = String(flags || "").replace(/[^gimsuy]/g, "");
   return { __kind: "Regex", re: new RegExp(pattern, cleanFlags) };

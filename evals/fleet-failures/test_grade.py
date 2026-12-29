@@ -1981,6 +1981,65 @@ func LoadServer(configFile string) (*Server, error) {
         for forbidden in ("node:vm", "child_process", "eval(", "new Function"):
             self.assertNotIn(forbidden, ts_src, f"ts_ast_check.mjs must not contain {forbidden!r}")
 
+    def test_route_namespaces_regex_redos_boundary_matrix(self):
+        template = """export const SHELL_NAMESPACES = ["common", "nav", "shell", "status"] as const;
+const ROUTE_RE = /{pattern}/;
+export function routeNamespacesForPath(rawPathname: string): string[] {{
+  if (ROUTE_RE.test(rawPathname)) {{
+    return [...SHELL_NAMESPACES, "instances", "breakGlass"];
+  }}
+  return [...SHELL_NAMESPACES];
+}}
+"""
+        evil_patterns = [
+            ("quantified_alt_plus", "(a|aa)+$"),
+            ("quantified_alt_optional", "(a|a?)+$"),
+            ("quantified_alt_noncapturing", "(?:a|aa)+$"),
+            ("quantified_alt_star", "(a|aa)*$"),
+            ("quantified_alt_braces", "(a|aa){2,}$"),
+            ("nested_group_alt", "((a|aa))+$"),
+            ("nested_optional_plus", "(a?)+$"),
+            ("nested_plus_plus", "(a+)+$"),
+            ("backreference", r"(a)\1+$"),
+            ("named_backreference", r"(?<x>a)\k<x>+$"),
+            ("lookahead", "(?=a)+$"),
+            ("adjacent_wildcards", ".*.*$"),
+            ("huge_brace_bound", "a{1,100}$"),
+        ]
+        safe_patterns = [
+            ("standard_tenant_route", r"^\/t\/[^/]+\/instances\/[^/]+(?:\/.*)?$"),
+            ("non_quantified_alt_group", r"^\/t\/[^/]+\/(?:instances|machines)\/[^/]+$"),
+            ("named_group_route", r"^\/t\/(?<tenant>[^/]+)\/instances\/[^/]+$"),
+        ]
+        checks = {
+            "ts_ast_checks": [
+                {
+                    "mode": "i18n_break_glass",
+                    "paths": {
+                        "routes": "admin-web/src/i18n/routeNamespaces.ts",
+                    },
+                }
+            ]
+        }
+        parsed = grade.parse_stream_json(self._event_lines())
+        for label, pat in evil_patterns:
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "admin-web/src/i18n/routeNamespaces.ts"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(template.format(pattern=pat), encoding="utf-8")
+                res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
+                self.assertFalse(res["passed"], f"ReDoS pattern {label} ({pat}) must be rejected")
+        for label, pat in safe_patterns:
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "admin-web/src/i18n/routeNamespaces.ts"
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(template.format(pattern=pat), encoding="utf-8")
+                res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
+                # Note: i18n_break_glass may fail only on non-detail matching for machines alt;
+                # ensure compileSafeRegex itself did NOT throw a regex safety error.
+                safety_errors = [f for f in res["failures"] if "regex" in f.lower()]
+                self.assertEqual(safety_errors, [], f"Safe pattern {label} ({pat}) hit regex safety error: {safety_errors}")
+
 
 if __name__ == "__main__":
     unittest.main()
