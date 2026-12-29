@@ -10,9 +10,10 @@ import { DataTable } from "~/components/DataTable";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
-import { rolloutsQuery, useRolloutMutations } from "~/features/platform/api";
+import { rolloutsPageQuery, useRolloutMutations } from "~/features/platform/api";
 import { ReasonDialog } from "~/features/platform/components/ReasonDialog";
 import { RuntimeRolloutDialog } from "~/features/platform/components/RuntimeRolloutDialog";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 import { statusStyle, type Tone } from "~/lib/status";
@@ -61,10 +62,31 @@ function canRollbackRollout(rollout: Rollout): boolean {
   return true;
 }
 
+function isActiveRollout(rollout: Rollout): boolean {
+  return (
+    rollout.status === "active" ||
+    rollout.status === "paused" ||
+    rollout.rollback_status === "rolling_back"
+  );
+}
+
 export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRolloutsSectionProps) {
   const { t } = useTranslation(["platform", "common", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
-  const query = useQuery(rolloutsQuery());
+  const [cursor, setCursor] = useState<string | undefined>();
+  const query = useQuery(rolloutsPageQuery(cursor));
+  const page1Cache = useQuery({
+    ...rolloutsPageQuery(),
+    enabled: false,
+    refetchInterval: false,
+  });
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "runtime_rollouts" },
+  );
   const mutations = useRolloutMutations();
   const [creating, setCreating] = useState(false);
   const [promoting, setPromoting] = useState<Rollout | null>(null);
@@ -240,10 +262,9 @@ export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRollouts
     version: currentDefault?.version ?? "—",
   });
   const hasPublished = versions.some((rt) => rt.status === "published");
+  const firstPageItems = cursor === undefined ? query.data?.items : page1Cache.data?.items;
   const hasActiveRollout = Boolean(
-    query.data?.some(
-      (r) => r.status === "active" || r.status === "paused" || r.rollback_status === "rolling_back",
-    ),
+    firstPageItems?.some(isActiveRollout) || query.data?.items.some(isActiveRollout),
   );
   const createDisabled = !query.isSuccess || !hasPublished || hasActiveRollout;
   const createDisabledReason = !hasPublished
@@ -282,11 +303,13 @@ export function RuntimeRolloutsSection({ versions, onVersions }: RuntimeRollouts
       </div>
       <DataTable
         columns={columns}
-        data={query.data}
+        data={query.data?.items}
         isPending={query.isPending}
+        isRefreshing={query.isFetching && !query.isPending && query.isPlaceholderData}
         error={query.error}
         onRetry={() => void query.refetch()}
         getRowId={(r) => r.id}
+        pagination={pagination}
         empty={{ icon: PackageIcon, title: t("platform:rollouts.empty") }}
       />
       {creating ? (

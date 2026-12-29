@@ -1,5 +1,8 @@
 import {
+  type InfiniteData,
   type InvalidateQueryFilters,
+  type QueryClient,
+  type QueryKey,
   infiniteQueryOptions,
   queryOptions,
 } from "@tanstack/react-query";
@@ -80,26 +83,100 @@ export const instancesQuery = (tenant: string, f: InstanceFilters) =>
       ),
   });
 
+type CursorListPage<TItem> = {
+  items: TItem[];
+  next_page_token?: string;
+};
+
+type TailReuseState<TItem> = {
+  pages: readonly CursorListPage<TItem>[];
+  nextIndex: number;
+  seenIds: Set<string | number>;
+  displacedFromFirst: TItem[];
+};
+
+const tailReuseBySignal = new WeakMap<AbortSignal, TailReuseState<unknown>>();
+
+async function fetchInfinitePageReusingTail<
+  TPage extends CursorListPage<TItem>,
+  TItem = TPage["items"][number],
+>(
+  ctx: {
+    client: QueryClient;
+    queryKey: QueryKey;
+    pageParam: string | undefined;
+    signal: AbortSignal;
+  },
+  fetchPage: (pageParam: string | undefined) => Promise<TPage>,
+  getItemId: (item: TPage["items"][number]) => string | number,
+  options?: { preserveDisplaced?: boolean },
+): Promise<TPage> {
+  if (ctx.pageParam === undefined) {
+    const firstPage = await fetchPage(undefined);
+    const cached = ctx.client.getQueryData<InfiniteData<TPage, string | undefined>>(ctx.queryKey);
+    if (cached && cached.pages.length > 1) {
+      const seenIds = new Set<string | number>(firstPage.items.map(getItemId));
+      const displacedFromFirst: TItem[] = [];
+      if (options?.preserveDisplaced) {
+        for (const item of cached.pages[0]?.items ?? []) {
+          const id = getItemId(item);
+          if (!seenIds.has(id)) {
+            seenIds.add(id);
+            displacedFromFirst.push(item);
+          }
+        }
+      }
+      tailReuseBySignal.set(ctx.signal, {
+        pages: cached.pages,
+        nextIndex: 1,
+        seenIds,
+        displacedFromFirst,
+      });
+    }
+    return firstPage;
+  }
+  const reuse = tailReuseBySignal.get(ctx.signal) as TailReuseState<TItem> | undefined;
+  if (reuse && reuse.nextIndex < reuse.pages.length) {
+    const cachedPage = reuse.pages[reuse.nextIndex] as TPage;
+    const isFirstTailPage = reuse.nextIndex === 1;
+    reuse.nextIndex += 1;
+    const items: TItem[] = isFirstTailPage ? [...reuse.displacedFromFirst] : [];
+    for (const item of cachedPage.items) {
+      const id = getItemId(item);
+      if (!reuse.seenIds.has(id)) {
+        reuse.seenIds.add(id);
+        items.push(item);
+      }
+    }
+    return { ...cachedPage, items };
+  }
+  return fetchPage(ctx.pageParam);
+}
+
 export const instanceSnapshotsQuery = (tenant: string, id: string) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "snapshots"] as const,
-    queryFn: ({ pageParam, signal }) =>
-      api.snapshots.listInstance({
-        headers: { "X-OpenGent-Tenant": tenant },
-        path: { instance: id },
-        query: { page_size: 50, page_token: pageParam },
-        signal,
-      }),
+    queryFn: ({ client, queryKey, pageParam, signal }) =>
+      fetchInfinitePageReusingTail(
+        { client, queryKey, pageParam, signal },
+        (token) =>
+          api.snapshots.listInstance({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { instance: id },
+            query: { page_size: 50, page_token: token },
+            signal,
+          }),
+        (s) => s.id,
+      ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) => {
       const pages = q.state.data?.pages ?? [];
-      if (pages.length > 1) return false;
       const hasTransitional = pages[0]?.items.some((s) =>
         ["pending", "uploading", "deleting"].includes(s.status),
       );
       if (!hasTransitional) return false;
-      return backoffPollInterval(3000, q);
+      return backoffPollInterval(pages.length > 1 ? 15_000 : 3000, q);
     },
   });
 
@@ -125,37 +202,55 @@ export const instanceRuntimesQuery = (_tenantId: string) => runtimeCatalogQuery(
 export const instanceOperationsQuery = (tenant: string, id: string, transitional: boolean) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "operations"] as const,
-    queryFn: ({ pageParam, signal }) =>
-      api.instances.listOperations({
-        headers: { "X-OpenGent-Tenant": tenant },
-        path: { instance: id },
-        query: { page_size: 20, page_token: pageParam },
-        signal,
-      }),
+    queryFn: ({ client, queryKey, pageParam, signal }) =>
+      fetchInfinitePageReusingTail(
+        { client, queryKey, pageParam, signal },
+        (token) =>
+          api.instances.listOperations({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { instance: id },
+            query: { page_size: 20, page_token: token },
+            signal,
+          }),
+        (op) => op.id,
+        { preserveDisplaced: true },
+      ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) =>
-      backoffPollInterval(!transitional || (q.state.data?.pages.length ?? 0) > 1 ? false : 3000, q),
+      backoffPollInterval(
+        !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
+        q,
+      ),
   });
 
 export const instanceEventsQuery = (tenant: string, id: string, transitional: boolean) =>
   infiniteQueryOptions({
     queryKey: [...instanceKeys.detail(tenant, id), "events"] as const,
-    queryFn: ({ pageParam, signal }) =>
-      api.instances.listEvents({
-        headers: { "X-OpenGent-Tenant": tenant },
-        path: { instance: id },
-        query: {
-          type: ["instance.updated", "instance.warning"],
-          page_size: 20,
-          page_token: pageParam,
-        },
-        signal,
-      }),
+    queryFn: ({ client, queryKey, pageParam, signal }) =>
+      fetchInfinitePageReusingTail(
+        { client, queryKey, pageParam, signal },
+        (token) =>
+          api.instances.listEvents({
+            headers: { "X-OpenGent-Tenant": tenant },
+            path: { instance: id },
+            query: {
+              type: ["instance.updated", "instance.warning"],
+              page_size: 20,
+              page_token: token,
+            },
+            signal,
+          }),
+        (evt) => evt.seq,
+        { preserveDisplaced: true },
+      ),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) =>
-      backoffPollInterval(!transitional || (q.state.data?.pages.length ?? 0) > 1 ? false : 3000, q),
+      backoffPollInterval(
+        !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
+        q,
+      ),
   });
 
 export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>

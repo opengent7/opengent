@@ -136,4 +136,48 @@ describe("EgressPage", () => {
     });
     expect(listInstances).toHaveBeenCalledTimes(1);
   });
+
+  it("resolves the selected URL instance display name via instances.get while keeping instances.list at 0 calls when picker is closed", async () => {
+    vi.useFakeTimers();
+    const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({ items: [] } as never);
+    const getInstance = vi.spyOn(api.instances, "get").mockResolvedValue({
+      id: "ins_1",
+      name: "payments-worker",
+      state: "starting",
+    } as never);
+
+    setup({ tab: "blocks", status: "pending", instance: "ins_1" });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(listInstances).not.toHaveBeenCalled();
+    expect(getInstance).toHaveBeenCalledTimes(1);
+    expect(getInstance).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: { instance: "ins_1" },
+        headers: { "X-OpenGent-Tenant": "acme" },
+      }),
+    );
+    expect(screen.getByRole("combobox", { name: /payments-worker \(ins_1\)/ })).toHaveTextContent(
+      "payments-worker (ins_1)",
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(getInstance).toHaveBeenCalledTimes(1);
+    expect(listInstances).not.toHaveBeenCalled();
+  });
+
+  it("falls back to raw instance id without retrying when instances.get rejects", async () => {
+    const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({ items: [] } as never);
+    const getInstance = vi.spyOn(api.instances, "get").mockRejectedValue(new Error("404"));
+
+    setup({ tab: "blocks", status: "pending", instance: "ins_missing" });
+
+    await waitFor(() => expect(getInstance).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("combobox", { name: /ins_missing/ })).toHaveTextContent("ins_missing");
+    expect(listInstances).not.toHaveBeenCalled();
+  });
 });

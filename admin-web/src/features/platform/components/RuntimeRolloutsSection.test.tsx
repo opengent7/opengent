@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -45,6 +45,16 @@ const ACTIVE_ROLLOUT: Rollout = {
     failed: 0,
     remaining_eligible: 4,
   },
+};
+
+const COMPLETED_ROLLOUT: Rollout = {
+  ...ACTIVE_ROLLOUT,
+  id: "rrl_2",
+  strategy: "on_next_start",
+  canary_percent: 100,
+  status: "completed",
+  created_at: "2026-10-19T08:00:00Z",
+  updated_at: "2026-10-19T09:00:00Z",
 };
 
 afterEach(() => {
@@ -103,12 +113,15 @@ describe("RuntimeRolloutsSection rollback", () => {
     );
   });
 
-  it("polls only the first page of rollouts instead of collecting full multi-page history every 15s", async () => {
+  it("paginates full rollout history and restricts 15s polling to page 1 only", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const listRollouts = vi.spyOn(api.runtimes, "listRollouts").mockResolvedValue({
-      items: [ACTIVE_ROLLOUT],
-      next_page_token: "p2",
-    });
+    const listRollouts = vi
+      .spyOn(api.runtimes, "listRollouts")
+      .mockImplementation(async (args) =>
+        args?.query?.page_token === "p2"
+          ? { items: [COMPLETED_ROLLOUT] }
+          : { items: [ACTIVE_ROLLOUT], next_page_token: "p2" },
+      );
 
     renderWithQueryClient(<RuntimeRolloutsSection versions={[VERSION]} />);
 
@@ -116,6 +129,7 @@ describe("RuntimeRolloutsSection rollback", () => {
     expect(listRollouts).toHaveBeenLastCalledWith(
       expect.objectContaining({ query: { page_size: 200 } }),
     );
+    expect(screen.getByRole("button", { name: i18n.t("platform:rollouts.create") })).toBeDisabled();
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_200);
@@ -124,6 +138,28 @@ describe("RuntimeRolloutsSection rollback", () => {
     expect(listRollouts).toHaveBeenCalledTimes(2);
     expect(listRollouts.mock.calls.every(([args]) => args?.query?.page_token === undefined)).toBe(
       true,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("common:table.next") }));
+
+    await waitFor(() => expect(listRollouts).toHaveBeenCalledTimes(3));
+    expect(listRollouts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: { page_size: 200, page_token: "p2" } }),
+    );
+    expect(
+      await screen.findByText(i18n.t("platform:rollouts.strategies.on_next_start")),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: i18n.t("platform:rollouts.create") })).toBeDisabled();
+
+    listRollouts.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_500);
+    });
+    expect(listRollouts).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("common:table.prev") }));
+    await waitFor(() =>
+      expect(screen.getByText(i18n.t("platform:rollouts.strategies.canary"))).toBeVisible(),
     );
   });
 });

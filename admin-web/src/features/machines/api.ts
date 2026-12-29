@@ -243,20 +243,27 @@ export type UseAllNodesOptions = {
   poll?: boolean;
 };
 
+type AllNodesFetchResult = {
+  byTarget: Record<string, components["schemas"]["Node"][]>;
+  firstError: unknown;
+  failedCount: number;
+};
+
 async function fetchNodesForTargets(
   tenant: string,
   targetIds: readonly string[],
   signal: AbortSignal | undefined,
-): Promise<Record<string, components["schemas"]["Node"][]>> {
-  const result: Record<string, components["schemas"]["Node"][]> = {};
-  if (targetIds.length === 0) return result;
+): Promise<AllNodesFetchResult> {
+  const byTarget: Record<string, components["schemas"]["Node"][]> = {};
+  if (targetIds.length === 0) return { byTarget, firstError: null, failedCount: 0 };
   let nextIndex = 0;
   let firstError: unknown = null;
   let hasError = false;
+  let failedCount = 0;
   const workerCount = Math.min(ALL_NODES_CONCURRENCY, targetIds.length);
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
-      while (!hasError) {
+      for (;;) {
         if (signal?.aborted) return;
         const index = nextIndex;
         if (index >= targetIds.length) return;
@@ -268,13 +275,14 @@ async function fetchNodesForTargets(
             headers: tenantHeaders(tenant),
             signal,
           });
-          result[targetId] = res.items;
+          byTarget[targetId] = res.items;
         } catch (err) {
+          if (signal?.aborted) return;
+          failedCount += 1;
           if (!hasError) {
             hasError = true;
             firstError = err;
           }
-          return;
         }
       }
     }),
@@ -282,10 +290,10 @@ async function fetchNodesForTargets(
   if (signal?.aborted) {
     throw signal.reason ?? new DOMException("Aborted", "AbortError");
   }
-  if (hasError) {
+  if (failedCount === targetIds.length) {
     throw firstError;
   }
-  return result;
+  return { byTarget, firstError, failedCount };
 }
 
 export function useAllNodes(
@@ -307,16 +315,18 @@ export function useAllNodes(
     enabled,
     refetchInterval: poll ? (q) => backoffPollInterval(ALL_NODES_POLL_INTERVAL_MS, q) : false,
   });
-  const nodesByTarget = query.data;
+  const nodesByTarget = query.data?.byTarget;
   const nodes =
     enabled && nodesByTarget
       ? nodeTargets.flatMap((target) =>
           (nodesByTarget[target.id] ?? []).map((n) => ({ ...n, target })),
         )
       : [];
+  const error = enabled ? (query.error ?? query.data?.firstError ?? null) : null;
   return {
     isPending: targets === undefined || (enabled && query.isPending),
-    error: enabled ? (query.error ?? null) : null,
+    isError: Boolean(error),
+    error,
     refetch: () => {
       if (enabled) void query.refetch();
     },

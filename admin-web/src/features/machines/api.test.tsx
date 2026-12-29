@@ -222,4 +222,50 @@ describe("useAllNodes", () => {
     expect(qc.getQueryState(key)?.isInvalidated).toBe(true);
     qc.clear();
   });
+
+  it("preserves nodes from surviving targets when one target fails and throws only when all targets fail", async () => {
+    const qc = createQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qc}>{children}</QueryClientProvider>
+    );
+    const targets = [
+      { id: "tgt_1", name: "Alpha", type: "docker" },
+      { id: "tgt_2", name: "Broken", type: "docker" },
+      { id: "tgt_3", name: "Gamma", type: "docker" },
+    ];
+    const partialErr = new Error("500 target unavailable");
+    const listNodes = vi.spyOn(api.targets, "listNodes").mockImplementation(async (args) => {
+      if (args.path.target === "tgt_2") throw partialErr;
+      return { items: [makeNode(`nod_${args.path.target}`)] };
+    });
+
+    const { result, unmount } = renderHook(() => useAllNodes("acme", targets), { wrapper });
+
+    await waitFor(() => expect(result.current.isPending).toBe(false));
+    expect(listNodes).toHaveBeenCalledTimes(3);
+    expect(result.current.nodes.map((n) => n.id)).toEqual(["nod_tgt_1", "nod_tgt_3"]);
+    expect(result.current.nodes.map((n) => n.target.id)).toEqual(["tgt_1", "tgt_3"]);
+    expect(result.current.error).toBe(partialErr);
+    expect(result.current.isError).toBe(true);
+    unmount();
+
+    const qcAllFail = createQueryClient();
+    const allFailWrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={qcAllFail}>{children}</QueryClientProvider>
+    );
+    const totalErr = new Error("503 cluster offline");
+    listNodes.mockRejectedValue(totalErr);
+
+    const failHook = renderHook(() => useAllNodes("acme", targets.slice(0, 2)), {
+      wrapper: allFailWrapper,
+    });
+    await waitFor(() => expect(failHook.result.current.isPending).toBe(false), { timeout: 5_000 });
+    expect(failHook.result.current.nodes).toEqual([]);
+    expect(failHook.result.current.error).toBe(totalErr);
+    expect(failHook.result.current.isError).toBe(true);
+    failHook.unmount();
+
+    qc.clear();
+    qcAllFail.clear();
+  });
 });

@@ -25,6 +25,7 @@ export const platformKeys = {
   projects: (f: object) => [...platformKeys.all, "projects", f] as const,
   users: (f: object) => [...platformKeys.all, "users", f] as const,
   rollouts: () => [...platformKeys.all, "runtime-rollouts"] as const,
+  rolloutsPage: (cursor?: string) => [...platformKeys.rollouts(), "page", cursor ?? ""] as const,
   cliOverrides: () => [...platformKeys.all, "runtime-cli-overrides"] as const,
   runtimes: () => runtimeCatalogKey,
   runtimeRegistrationSettings: () =>
@@ -389,6 +390,28 @@ export const multiCloudRolloutQuery = () =>
   queryOptions({
     queryKey: platformKeys.multiCloudRollout(),
     queryFn: ({ signal }) => api.platform.getMultiCloudRollout({ signal }),
+  });
+
+export const rolloutsPageQuery = (cursor?: string) =>
+  queryOptions({
+    queryKey: platformKeys.rolloutsPage(cursor),
+    queryFn: ({ signal }) =>
+      api.runtimes.listRollouts({
+        query: { page_size: 200, ...(cursor ? { page_token: cursor } : {}) },
+        signal,
+      }),
+    placeholderData: keepPreviousData,
+    gcTime: LIST_QUERY_GC_TIME_MS,
+    refetchInterval: (q) =>
+      backoffPollInterval(
+        cursor === undefined &&
+          q.state.data?.items.some(
+            (r) => r.status === "active" || r.rollback_status === "rolling_back",
+          )
+          ? 15_000
+          : false,
+        q,
+      ),
   });
 
 export const rolloutsQuery = () =>

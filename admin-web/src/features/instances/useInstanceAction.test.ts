@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query";
+import { InfiniteQueryObserver, QueryClient } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   rebuild: vi.fn(),
   stop: vi.fn(),
   getOperation: vi.fn(),
+  listSnapshots: vi.fn(),
+  listOperations: vi.fn(),
+  listEvents: vi.fn(),
   invalidateQueries: vi.fn(() => Promise.resolve()),
   navigate: vi.fn(),
   restore: vi.fn(),
@@ -28,6 +31,11 @@ vi.mock("~/api/client", () => ({
       stop: mocks.stop,
       transfer: mocks.transfer,
       getOperation: mocks.getOperation,
+      listOperations: mocks.listOperations,
+      listEvents: mocks.listEvents,
+    },
+    snapshots: {
+      listInstance: mocks.listSnapshots,
     },
   },
 }));
@@ -187,49 +195,198 @@ describe("invalidateInstanceViews", () => {
     expect(queryClient.getQueryState(secretsKey)?.isInvalidated).toBe(false);
   });
 
-  it("stops background infinite query refetchInterval once more than 1 page is loaded", () => {
-    const snapInterval = instanceSnapshotsQuery("acme", "ins_1").refetchInterval;
-    const opsInterval = instanceOperationsQuery("acme", "ins_1", true).refetchInterval;
-    const evtsInterval = instanceEventsQuery("acme", "ins_1", true).refetchInterval;
-    if (
-      typeof snapInterval !== "function" ||
-      typeof opsInterval !== "function" ||
-      typeof evtsInterval !== "function"
-    ) {
-      throw new Error("expected refetchInterval functions");
+  it("polls only page 0 (1 HTTP request) while keeping all loaded pages live for snapshots, operations, and events", async () => {
+    vi.useFakeTimers();
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    let snapUploading = true;
+    mocks.listSnapshots.mockImplementation(async (args: { query?: { page_token?: string } }) => {
+      const token = args.query?.page_token;
+      if (!token) {
+        return {
+          items: [
+            { id: "snp_0", status: snapUploading ? "uploading" : "available" },
+            { id: "snp_1", status: "available" },
+          ],
+          next_page_token: "c1",
+        };
+      }
+      const n = Number(token.slice(1));
+      return {
+        items: [{ id: `snp_${n * 2}`, status: "available" }],
+        next_page_token: n < 5 ? `c${n + 1}` : undefined,
+      };
+    });
+
+    const snapObs = new InfiniteQueryObserver(qc, instanceSnapshotsQuery("acme", "ins_1"));
+    const unsubSnap = snapObs.subscribe(() => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    for (let i = 0; i < 4; i += 1) {
+      await snapObs.fetchNextPage();
     }
+    expect(snapObs.getCurrentResult().data?.pages).toHaveLength(5);
+    expect(mocks.listSnapshots).toHaveBeenCalledTimes(5);
 
-    const onePageSnap = {
-      state: {
-        status: "success",
-        data: { pages: [{ items: [{ status: "uploading" }] }], pageParams: [undefined] },
-      },
-    } as never;
-    const twoPageSnap = {
-      state: {
-        status: "success",
-        data: {
-          pages: [{ items: [{ status: "uploading" }] }, { items: [{ status: "available" }] }],
-          pageParams: [undefined, "p2"],
-        },
-      },
-    } as never;
-    expect(snapInterval(onePageSnap)).toBe(3000);
-    expect(snapInterval(twoPageSnap)).toBe(false);
+    mocks.listSnapshots.mockClear();
+    snapUploading = false;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_100);
+    });
+    expect(mocks.listSnapshots).toHaveBeenCalledTimes(1);
+    expect(mocks.listSnapshots).toHaveBeenCalledWith(
+      expect.objectContaining({ query: { page_size: 50, page_token: undefined } }),
+    );
+    expect(snapObs.getCurrentResult().data?.pages).toHaveLength(5);
+    expect(snapObs.getCurrentResult().data?.pages[0]?.items[0]?.status).toBe("available");
 
-    const onePage = {
-      state: { status: "success", data: { pages: [{ items: [] }], pageParams: [undefined] } },
-    } as never;
-    const twoPages = {
-      state: {
-        status: "success",
-        data: { pages: [{ items: [] }, { items: [] }], pageParams: [undefined, "p2"] },
-      },
-    } as never;
-    expect(opsInterval(onePage)).toBe(3000);
-    expect(opsInterval(twoPages)).toBe(false);
-    expect(evtsInterval(onePage)).toBe(3000);
-    expect(evtsInterval(twoPages)).toBe(false);
+    mocks.listSnapshots.mockClear();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(mocks.listSnapshots).not.toHaveBeenCalled();
+
+    await snapObs.fetchNextPage();
+    expect(mocks.listSnapshots).toHaveBeenCalledTimes(1);
+    expect(mocks.listSnapshots).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: { page_size: 50, page_token: "c5" } }),
+    );
+    expect(snapObs.getCurrentResult().data?.pages).toHaveLength(6);
+    unsubSnap();
+
+    let opInserted = false;
+    mocks.listOperations.mockImplementation(async (args: { query?: { page_token?: string } }) => {
+      const token = args.query?.page_token;
+      if (!token) {
+        return opInserted
+          ? {
+              items: [
+                { id: "op_new", status: "succeeded" },
+                { id: "op_0", status: "succeeded" },
+              ],
+              next_page_token: "c1_shifted",
+            }
+          : {
+              items: [
+                { id: "op_0", status: "running" },
+                { id: "op_1", status: "succeeded" },
+              ],
+              next_page_token: "c1",
+            };
+      }
+      const n = Number(token.slice(1));
+      return {
+        items: [{ id: `op_${n + 1}`, status: "succeeded" }],
+        next_page_token: n < 5 ? `c${n + 1}` : undefined,
+      };
+    });
+
+    const opsObs = new InfiniteQueryObserver(qc, instanceOperationsQuery("acme", "ins_1", true));
+    const unsubOps = opsObs.subscribe(() => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    for (let i = 0; i < 4; i += 1) {
+      await opsObs.fetchNextPage();
+    }
+    expect(opsObs.getCurrentResult().data?.pages).toHaveLength(5);
+
+    mocks.listOperations.mockClear();
+    opInserted = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_100);
+    });
+    expect(mocks.listOperations).toHaveBeenCalledTimes(1);
+    const opPages = opsObs.getCurrentResult().data?.pages ?? [];
+    expect(opPages).toHaveLength(5);
+    expect(opPages[0]?.items.map((o) => o.id)).toEqual(["op_new", "op_0"]);
+    const allOpIds = opPages.flatMap((p) => p.items.map((o) => o.id));
+    expect(allOpIds).toContain("op_1");
+    expect(new Set(allOpIds).size).toBe(allOpIds.length);
+    unsubOps();
+
+    let evtInserted = false;
+    mocks.listEvents.mockImplementation(async (args: { query?: { page_token?: string } }) => {
+      const token = args.query?.page_token;
+      if (!token) {
+        return evtInserted
+          ? { items: [{ seq: 10 }, { seq: 9 }], next_page_token: "e1_shifted" }
+          : { items: [{ seq: 9 }, { seq: 8 }], next_page_token: "e1" };
+      }
+      const n = Number(token.slice(1));
+      return { items: [{ seq: 8 - n }], next_page_token: n < 4 ? `e${n + 1}` : undefined };
+    });
+
+    const evtsObs = new InfiniteQueryObserver(qc, instanceEventsQuery("acme", "ins_1", true));
+    const unsubEvts = evtsObs.subscribe(() => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    for (let i = 0; i < 3; i += 1) {
+      await evtsObs.fetchNextPage();
+    }
+    mocks.listEvents.mockClear();
+    evtInserted = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_100);
+    });
+    expect(mocks.listEvents).toHaveBeenCalledTimes(1);
+    const evtPages = evtsObs.getCurrentResult().data?.pages ?? [];
+    expect(evtPages).toHaveLength(4);
+    expect(evtPages[0]?.items.map((e) => e.seq)).toEqual([10, 9]);
+    const allSeqs = evtPages.flatMap((p) => p.items.map((e) => e.seq));
+    expect(allSeqs).toContain(8);
+    expect(new Set(allSeqs).size).toBe(allSeqs.length);
+    unsubEvts();
+
+    let snapDeleted = false;
+    mocks.listSnapshots.mockImplementation(async (args: { query?: { page_token?: string } }) => {
+      const token = args.query?.page_token;
+      if (!token) {
+        return snapDeleted
+          ? {
+              items: [
+                { id: "snp_keep", status: "available" },
+                { id: "snp_promoted", status: "available" },
+              ],
+              next_page_token: "d1_new",
+            }
+          : {
+              items: [
+                { id: "snp_del", status: "deleting" },
+                { id: "snp_keep", status: "available" },
+              ],
+              next_page_token: "d1",
+            };
+      }
+      return {
+        items: [
+          { id: "snp_promoted", status: "available" },
+          { id: "snp_tail", status: "available" },
+        ],
+      };
+    });
+
+    const delObs = new InfiniteQueryObserver(qc, instanceSnapshotsQuery("acme", "ins_del"));
+    const unsubDel = delObs.subscribe(() => {});
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    await delObs.fetchNextPage();
+    expect(delObs.getCurrentResult().data?.pages).toHaveLength(2);
+
+    mocks.listSnapshots.mockClear();
+    snapDeleted = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_100);
+    });
+    expect(mocks.listSnapshots).toHaveBeenCalledTimes(1);
+    const remainingIds =
+      delObs.getCurrentResult().data?.pages.flatMap((p) => p.items.map((s) => s.id)) ?? [];
+    expect(remainingIds).toEqual(["snp_keep", "snp_promoted", "snp_tail"]);
+    unsubDel();
+    qc.clear();
   });
 });
 
