@@ -175,7 +175,6 @@ func NewInstanceProxy(o InstanceOptions) http.Handler {
 	p := &instanceProxy{
 		o:           o,
 		ws:          map[string]int{},
-		touched:     map[string]time.Time{},
 		pools:       map[transportGenKey]*instanceTransportPool{},
 		poolsByInst: map[string]map[transportGenKey]*instanceTransportPool{},
 		cookies:     cookieCodec{key: o.CookieKey},
@@ -277,13 +276,41 @@ type instanceTransportPool struct {
 	lastUsedNano atomic.Int64
 }
 
+const (
+	touchShardCount          = 64
+	touchShardEvictThreshold = 160
+	touchShardHardMax        = 4096
+	touchShardSweepInterval  = 5 * time.Second
+	touchShardSweepBudget    = 32
+	touchMaxWorkers          = 64
+	touchQueueLimit          = 4096
+)
+
+type touchShard struct {
+	mu        sync.Mutex
+	entries   map[string]time.Time
+	lastSweep time.Time
+	_         [88]byte
+}
+
+type touchJob struct {
+	tenantID   string
+	instanceID string
+}
+
 type instanceProxy struct {
 	o             InstanceOptions
 	proxy         *httputil.ReverseProxy
 	cookies       cookieCodec
-	mu            sync.Mutex
+	wsMu          sync.Mutex
 	ws            map[string]int
-	touched       map[string]time.Time
+	touched       [touchShardCount]touchShard
+	touchQMu      sync.Mutex
+	touchQ        []touchJob
+	touchQHead    int
+	touchQCount   int
+	touchWorkers  int
+	touchBusy     int
 	poolMu        sync.RWMutex
 	pools         map[transportGenKey]*instanceTransportPool
 	poolsByInst   map[string]map[transportGenKey]*instanceTransportPool
@@ -600,44 +627,175 @@ func isWebSocketUpgrade(r *http.Request) bool {
 	return len(tokens) == 1 && strings.EqualFold(tokens[0], "websocket")
 }
 
+func touchShardIndex(id string) uint64 {
+	const (
+		offset64 = 14695981039346656037
+		prime64  = 1099511628211
+	)
+	var h uint64 = offset64
+	for i := range len(id) {
+		h ^= uint64(id[i])
+		h *= prime64
+	}
+	return h & (touchShardCount - 1)
+}
+
+func (s *touchShard) record(instanceID string, now time.Time, force bool) bool {
+	s.mu.Lock()
+	if s.entries == nil {
+		s.entries = make(map[string]time.Time)
+	}
+	if last, ok := s.entries[instanceID]; ok && !force && now.Sub(last) < activityInterval {
+		s.mu.Unlock()
+		return false
+	}
+	s.entries[instanceID] = now
+	if len(s.entries) > touchShardEvictThreshold {
+		elapsed := now.Sub(s.lastSweep)
+		if s.lastSweep.IsZero() || elapsed >= touchShardSweepInterval || elapsed < 0 {
+			checked := 0
+			deleted := 0
+			for k, v := range s.entries {
+				if now.Sub(v) > activityInterval {
+					delete(s.entries, k)
+					deleted++
+				}
+				checked++
+				if checked >= touchShardSweepBudget {
+					break
+				}
+			}
+			if deleted == 0 || len(s.entries) <= touchShardEvictThreshold {
+				s.lastSweep = now
+			}
+		}
+		if len(s.entries) > touchShardHardMax {
+			evicted := 0
+			for k := range s.entries {
+				if k == instanceID {
+					continue
+				}
+				delete(s.entries, k)
+				evicted++
+				if evicted >= 2 {
+					break
+				}
+			}
+		}
+	}
+	s.mu.Unlock()
+	return true
+}
+
 func (p *instanceProxy) touch(route Route, force bool) {
 	if p.o.Activity == nil || route.TenantID == "" {
 		return
 	}
-	now := p.o.Now()
-	p.mu.Lock()
-	if last, ok := p.touched[route.InstanceID]; ok && !force && now.Sub(last) < activityInterval {
-		p.mu.Unlock()
+	nowFn := p.o.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	shard := &p.touched[touchShardIndex(route.InstanceID)]
+	if !shard.record(route.InstanceID, now, force) {
 		return
 	}
-	p.touched[route.InstanceID] = now
-	if len(p.touched) > 10000 {
-		for k, v := range p.touched {
-			if now.Sub(v) > activityInterval {
-				delete(p.touched, k)
-			}
-		}
+	p.enqueueTouch(touchJob{
+		tenantID:   route.TenantID,
+		instanceID: route.InstanceID,
+	})
+}
+
+func (p *instanceProxy) enqueueTouch(job touchJob) {
+	p.touchQMu.Lock()
+	if p.touchQCount >= touchQueueLimit {
+		p.touchQMu.Unlock()
+		return
 	}
-	p.mu.Unlock()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		if err := p.o.Activity.TouchActivity(ctx, route.TenantID, route.InstanceID); err != nil && p.o.Logger != nil {
-			p.o.Logger.Warn("record instance activity", "instance_id", route.InstanceID, "error", err)
+	if p.touchQ == nil {
+		p.touchQ = make([]touchJob, touchQueueLimit)
+	}
+	tail := (p.touchQHead + p.touchQCount) & (touchQueueLimit - 1)
+	p.touchQ[tail] = job
+	p.touchQCount++
+	spawn := false
+	if p.touchWorkers == 0 || (p.touchWorkers < touchMaxWorkers && p.touchBusy == p.touchWorkers) {
+		p.touchWorkers++
+		spawn = true
+	}
+	p.touchQMu.Unlock()
+	if spawn {
+		go p.runTouchWorker()
+	}
+}
+
+func (p *instanceProxy) runTouchWorker() {
+	busy := false
+	exited := false
+	defer func() {
+		if exited {
+			return
 		}
+		p.touchQMu.Lock()
+		if busy {
+			p.touchBusy--
+		}
+		p.touchWorkers--
+		p.touchQMu.Unlock()
 	}()
+	for {
+		p.touchQMu.Lock()
+		if busy {
+			p.touchBusy--
+			busy = false
+		}
+		if p.touchQCount == 0 {
+			p.touchWorkers--
+			exited = true
+			p.touchQMu.Unlock()
+			return
+		}
+		job := p.touchQ[p.touchQHead]
+		p.touchQ[p.touchQHead] = touchJob{}
+		p.touchQHead = (p.touchQHead + 1) & (touchQueueLimit - 1)
+		p.touchQCount--
+		p.touchBusy++
+		busy = true
+		spawn := false
+		if p.touchQCount > 0 && p.touchWorkers < touchMaxWorkers && p.touchBusy == p.touchWorkers {
+			p.touchWorkers++
+			spawn = true
+		}
+		p.touchQMu.Unlock()
+		if spawn {
+			go p.runTouchWorker()
+		}
+
+		p.execTouch(job)
+	}
+}
+
+func (p *instanceProxy) execTouch(job touchJob) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := p.o.Activity.TouchActivity(ctx, job.tenantID, job.instanceID); err != nil && p.o.Logger != nil {
+		p.o.Logger.Warn("record instance activity", "instance_id", job.instanceID, "error", err)
+	}
 }
 
 func (p *instanceProxy) acquireWebSocket(id string) (func(), bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+	p.wsMu.Lock()
+	defer p.wsMu.Unlock()
+	if p.ws == nil {
+		p.ws = map[string]int{}
+	}
 	if p.ws[id] >= p.o.MaxWebSockets {
 		return nil, false
 	}
 	p.ws[id]++
 	return func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
+		p.wsMu.Lock()
+		defer p.wsMu.Unlock()
 		if p.ws[id]--; p.ws[id] <= 0 {
 			delete(p.ws, id)
 		}
