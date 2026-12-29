@@ -253,6 +253,29 @@ describe("selectVisibleTenants boundary matrix", () => {
     expect(res.visible[2]!.id).toBe("partial_64");
     expect(new Set(res.visible.map((m) => m.id)).size).toBe(MAX_VISIBLE_TENANTS);
   });
+
+  it.each([
+    { label: "limit=0", limit: 0, expectedVisible: 0 },
+    { label: "limit=-5", limit: -5, expectedVisible: 0 },
+    { label: "limit=-Infinity", limit: Number.NEGATIVE_INFINITY, expectedVisible: 0 },
+    { label: "limit=0.9", limit: 0.9, expectedVisible: 0 },
+    { label: "limit=NaN (fallback)", limit: Number.NaN, expectedVisible: MAX_VISIBLE_TENANTS },
+    { label: "limit=undefined (fallback)", limit: undefined, expectedVisible: MAX_VISIBLE_TENANTS },
+    { label: "limit=Infinity (uncapped)", limit: Number.POSITIVE_INFINITY, expectedVisible: 65 },
+  ])(
+    "respects $label for empty and non-empty searches without injecting active tenant into zero cap",
+    ({ limit, expectedVisible }) => {
+      const indexed = indexSearchableTenants(makeMemberships(65));
+
+      const emptySearch = selectVisibleTenants(indexed, "", "tnt_64", limit);
+      expect(emptySearch.visible).toHaveLength(expectedVisible);
+      expect(emptySearch.total).toBe(65);
+
+      const matchedSearch = selectVisibleTenants(indexed, "tenant", "tnt_64", limit);
+      expect(matchedSearch.visible).toHaveLength(expectedVisible);
+      expect(matchedSearch.total).toBe(65);
+    },
+  );
 });
 
 describe("TenantSwitcherMenu component", () => {

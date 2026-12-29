@@ -73,17 +73,27 @@ function getMemberIdSet(tenants: readonly SearchableTenant[]): ReadonlySet<strin
   return ids;
 }
 
+function normalizeLimit(limit: number | undefined, fallback: number): number {
+  if (limit === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
+  if (limit === Number.NEGATIVE_INFINITY) return 0;
+  if (typeof limit === "number" && Number.isFinite(limit)) {
+    return Math.max(0, Math.floor(limit));
+  }
+  return fallback;
+}
+
 export function selectVisibleTenants<T extends SearchableTenant>(
   indexed: readonly IndexedTenant<T>[],
   needle: string,
   activeTenantId?: string,
   limit = MAX_VISIBLE_TENANTS,
 ): { visible: T[]; total: number } {
-  const cap = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : MAX_VISIBLE_TENANTS;
+  const cap = normalizeLimit(limit, MAX_VISIBLE_TENANTS);
   if (indexed.length === 0) return { visible: [], total: 0 };
 
   if (!needle) {
     const total = indexed.length;
+    if (cap === 0) return { visible: [], total };
     const count = Math.min(cap, total);
     const visible = new Array<T>(count);
     let activeIncluded = false;
@@ -174,9 +184,9 @@ function capTenantItems<T extends { id: string }>(
   activeTenantId?: string,
   limit = MAX_VISIBLE_TENANTS,
 ): { visible: T[]; total: number } {
-  const cap = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : MAX_VISIBLE_TENANTS;
+  const cap = normalizeLimit(limit, MAX_VISIBLE_TENANTS);
   const total = items.length;
-  if (total === 0) return { visible: [], total: 0 };
+  if (total === 0 || cap === 0) return { visible: [], total };
   if (total <= cap) return { visible: [...items], total };
   const visible = items.slice(0, cap);
   if (activeTenantId && !visible.some((item) => item.id === activeTenantId)) {

@@ -303,6 +303,36 @@ describe("AppSidebar managed projects scale and boundaries", () => {
     expect(withUnmanagedActive.visible.some((p) => p.id === "prj_550")).toBe(false);
   });
 
+  it.each([
+    { label: "limit=0", limit: 0, expectedVisible: 0 },
+    { label: "limit=-2", limit: -2, expectedVisible: 0 },
+    { label: "limit=-Infinity", limit: Number.NEGATIVE_INFINITY, expectedVisible: 0 },
+    { label: "limit=0.8", limit: 0.8, expectedVisible: 0 },
+    {
+      label: "limit=NaN (fallback)",
+      limit: Number.NaN,
+      expectedVisible: MAX_SIDEBAR_MANAGED_PROJECTS,
+    },
+    {
+      label: "limit=undefined (fallback)",
+      limit: undefined,
+      expectedVisible: MAX_SIDEBAR_MANAGED_PROJECTS,
+    },
+    { label: "limit=Infinity (uncapped)", limit: Number.POSITIVE_INFINITY, expectedVisible: 20 },
+  ])(
+    "respects $label in selectSidebarManagedProjects without leaking active project on zero cap",
+    ({ limit, expectedVisible }) => {
+      const projects = Array.from({ length: 25 }, (_, i) => ({
+        id: `prj_${i}`,
+        name: `Project ${i}`,
+      }));
+      const managedIds = Array.from({ length: 20 }, (_, i) => `prj_${i}`);
+      const res = selectSidebarManagedProjects(projects, managedIds, "prj_19", limit);
+      expect(res.visible).toHaveLength(expectedVisible);
+      expect(res.total).toBe(20);
+    },
+  );
+
   it("renders exact cap without overflow link at 12 projects and shows All projects link at 13", async () => {
     const twelve = Array.from({ length: MAX_SIDEBAR_MANAGED_PROJECTS }, (_, i) => ({
       id: `prj_${i}`,

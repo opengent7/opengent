@@ -60,6 +60,15 @@ function isStringArray(v: ReadonlySet<string> | readonly string[]): v is readonl
   return Array.isArray(v);
 }
 
+function normalizeLimit(limit: number | undefined, fallback: number): number {
+  if (limit === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
+  if (limit === Number.NEGATIVE_INFINITY) return 0;
+  if (typeof limit === "number" && Number.isFinite(limit)) {
+    return Math.max(0, Math.floor(limit));
+  }
+  return fallback;
+}
+
 export function selectSidebarManagedProjects<T extends { id: string }>(
   projects: readonly T[] | undefined,
   managedProjectIds: ReadonlySet<string> | readonly string[],
@@ -72,8 +81,7 @@ export function selectSidebarManagedProjects<T extends { id: string }>(
   if (!projects || projects.length === 0 || allowed.size === 0) {
     return { visible: [], total: 0 };
   }
-  const cap =
-    Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : MAX_SIDEBAR_MANAGED_PROJECTS;
+  const cap = normalizeLimit(limit, MAX_SIDEBAR_MANAGED_PROJECTS);
   const visible: T[] = [];
   let active: T | undefined;
   let total = 0;

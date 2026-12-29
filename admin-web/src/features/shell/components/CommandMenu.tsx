@@ -208,13 +208,21 @@ function scoreToBucket(score: number): number {
   return 6;
 }
 
+function normalizeLimit(limit: number | undefined, fallback: number): number {
+  if (limit === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
+  if (limit === Number.NEGATIVE_INFINITY) return 0;
+  if (typeof limit === "number" && Number.isFinite(limit)) {
+    return Math.max(0, Math.floor(limit));
+  }
+  return fallback;
+}
+
 export function rankCommandEntries<T extends { search: NormalizedCommandSearch }>(
   entries: readonly T[],
   parsed: PreparedCommandQuery,
   limit = MAX_COMMAND_ITEMS_PER_GROUP,
 ): { visible: T[]; total: number } {
-  const cap =
-    Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : MAX_COMMAND_ITEMS_PER_GROUP;
+  const cap = normalizeLimit(limit, MAX_COMMAND_ITEMS_PER_GROUP);
   if (!parsed.query) {
     return {
       visible: entries.length > cap ? entries.slice(0, cap) : [...entries],

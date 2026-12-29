@@ -544,6 +544,32 @@ describe("CommandMenu pre-normalized query & bucketed ranking boundaries", () =>
     },
   );
 
+  it.each([
+    { label: "limit=0", limit: 0, expectedVisible: 0 },
+    { label: "limit=-3", limit: -3, expectedVisible: 0 },
+    { label: "limit=-Infinity", limit: Number.NEGATIVE_INFINITY, expectedVisible: 0 },
+    { label: "limit=0.5", limit: 0.5, expectedVisible: 0 },
+    { label: "limit=NaN (fallback)", limit: Number.NaN, expectedVisible: 60 },
+    { label: "limit=undefined (fallback)", limit: undefined, expectedVisible: 60 },
+    { label: "limit=Infinity (uncapped)", limit: Number.POSITIVE_INFINITY, expectedVisible: 65 },
+  ])(
+    "handles $label in rankCommandEntries for both empty and matching queries",
+    ({ limit, expectedVisible }) => {
+      const entries = Array.from({ length: 65 }, (_, i) => ({
+        id: `tnt_${i}`,
+        search: normalizeCommandSearch(`tenant Tenant Org ${i}`, [`tenant-${i}`, "tenant"]),
+      }));
+
+      const emptyRes = rankCommandEntries(entries, parseCommandQuery(""), limit);
+      expect(emptyRes.visible).toHaveLength(expectedVisible);
+      expect(emptyRes.total).toBe(65);
+
+      const queryRes = rankCommandEntries(entries, parseCommandQuery("tenant"), limit);
+      expect(queryRes.visible).toHaveLength(expectedVisible);
+      expect(queryRes.total).toBe(65);
+    },
+  );
+
   it("matches full sort ordering across all score tiers and preserves stable tie-breaking", () => {
     const raw = [
       { id: "mix_1", value: "tenant Beta Corp", keywords: ["alpha-tag"] },
