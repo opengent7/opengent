@@ -26,13 +26,13 @@ import (
 var validLinuxMachineIDRE = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 type MultiCloudService struct {
-	store            *store.Store
+	store            Store
 	audit            *audit.Recorder
 	enqueueMigration func(ctx context.Context, tenantID, migrationID string) error
 	productionMode   bool
 }
 
-func NewMultiCloudService(st *store.Store, rec *audit.Recorder) *MultiCloudService {
+func NewMultiCloudService(st Store, rec *audit.Recorder) *MultiCloudService {
 	return &MultiCloudService{store: st, audit: rec}
 }
 
@@ -948,23 +948,29 @@ func (s *MultiCloudService) GetMultiCloudRolloutStatus(ctx context.Context) (Mul
 	if err != nil {
 		return MultiCloudRolloutStatusView{}, err
 	}
-	var out MultiCloudRolloutStatusView
-	err = s.store.WithScope(ctx, store.Scope{Platform: true, UserID: id.UserID}, func(q *sqlc.Queries) error {
-		cur, err := q.GetMultiCloudRolloutSettings(ctx)
-		if err != nil {
-			return err
-		}
-		blockers, err := q.CountMultiCloudRolloutBlockers(ctx)
-		if err != nil {
-			return err
-		}
-		out = MultiCloudRolloutStatusView{
-			State:    rolloutStateFromRow(cur.MultiCloudV1Rollout, cur.QuarantinedDrivers, cur.TransitionLedgerInstalledAt.Time),
-			Blockers: rolloutBlockersFromRow(blockers),
-		}
-		return nil
-	})
-	return out, err
+	var (
+		cur      sqlc.GetMultiCloudRolloutSettingsRow
+		blockers sqlc.CountMultiCloudRolloutBlockersRow
+	)
+	err = withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, UserID: id.UserID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			cur, qerr = q.GetMultiCloudRolloutSettings(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			blockers, qerr = q.CountMultiCloudRolloutBlockers(ctx)
+			return qerr
+		},
+	)
+	if err != nil {
+		return MultiCloudRolloutStatusView{}, err
+	}
+	return MultiCloudRolloutStatusView{
+		State:    rolloutStateFromRow(cur.MultiCloudV1Rollout, cur.QuarantinedDrivers, cur.TransitionLedgerInstalledAt.Time),
+		Blockers: rolloutBlockersFromRow(blockers),
+	}, nil
 }
 
 type UpdateMultiCloudRolloutAPIInput struct {
@@ -1343,116 +1349,127 @@ func (s *MultiCloudService) ListReclaimableResourcesFromAPI(ctx context.Context,
 	if err := authz.CanTenant(p, authz.TargetManage); err != nil {
 		return nil, err
 	}
+	var (
+		tgt         sqlc.GetExecutionTargetWithSandboxConfigRow
+		placements  []sqlc.SandboxInstancePlacement
+		orphans     []sqlc.SandboxOrphanCleanup
+		transitions []sqlc.InstancePlacementTransition
+		leases      []sqlc.NodeMigrationLease
+	)
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: p.UserID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			tgt, qerr = q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
+				TenantID: sc.TenantID,
+				TargetID: targetID,
+			})
+			return notFoundOr(qerr, "target")
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			placements, qerr = q.ListReclaimableSandboxPlacementsForTarget(ctx, sqlc.ListReclaimableSandboxPlacementsForTargetParams{
+				TenantID: sc.TenantID,
+				TargetID: targetID,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			orphans, qerr = q.ListSandboxOrphanCleanupsForTarget(ctx, sqlc.ListSandboxOrphanCleanupsForTargetParams{
+				TenantID: sc.TenantID,
+				TargetID: targetID,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			transitions, qerr = q.ListUnreconciledTransitionsForTarget(ctx, sqlc.ListUnreconciledTransitionsForTargetParams{
+				TenantID: sc.TenantID,
+				TargetID: targetID,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			leases, qerr = q.ListQuarantinedNodeLeasesForTarget(ctx, sqlc.ListQuarantinedNodeLeasesForTargetParams{
+				TenantID: sc.TenantID,
+				TargetID: targetID,
+			})
+			return qerr
+		},
+	)
+	if err != nil {
+		return nil, err
+	}
+	isBYOC := tgt.SandboxDriver == "cloudvm"
 	var items []ReclaimableResourceItem
-	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
-		tgt, err := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
-			TenantID: sc.TenantID,
-			TargetID: targetID,
+	for _, plm := range placements {
+		rk := domain.DeriveAuthoritativeReclaimKind(domain.ReclaimClassificationInput{
+			ResourceKind:              domain.ReclaimResourcePlacement,
+			TargetIsBYOCVM:            isBYOC,
+			RetainedForManualRecovery: plm.RetainedForManualRecovery,
+			RetirementReason:          plm.RetirementReason,
 		})
-		if err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errs.NotFound("target")
-			}
-			return err
-		}
-		isBYOC := tgt.SandboxDriver == "cloudvm"
-		placements, err := q.ListReclaimableSandboxPlacementsForTarget(ctx, sqlc.ListReclaimableSandboxPlacementsForTargetParams{
-			TenantID: sc.TenantID,
-			TargetID: targetID,
+		items = append(items, ReclaimableResourceItem{
+			ResourceKind:      domain.ReclaimResourcePlacement,
+			ResourceID:        plm.ID,
+			InstanceID:        plm.InstanceID,
+			TargetID:          plm.TargetID,
+			OriginalProjectID: plm.OriginalProjectID,
+			ReclaimKind:       rk,
+			State:             plm.Role,
+			DataGeneration:    plm.DataGeneration,
+			ProviderHandle:    plm.ProviderHandle,
+			CreatedAt:         plm.CreatedAt.Time,
 		})
-		if err != nil {
-			return err
-		}
-		for _, plm := range placements {
-			rk := domain.DeriveAuthoritativeReclaimKind(domain.ReclaimClassificationInput{
-				ResourceKind:              domain.ReclaimResourcePlacement,
-				TargetIsBYOCVM:            isBYOC,
-				RetainedForManualRecovery: plm.RetainedForManualRecovery,
-				RetirementReason:          plm.RetirementReason,
-			})
-			items = append(items, ReclaimableResourceItem{
-				ResourceKind:      domain.ReclaimResourcePlacement,
-				ResourceID:        plm.ID,
-				InstanceID:        plm.InstanceID,
-				TargetID:          plm.TargetID,
-				OriginalProjectID: plm.OriginalProjectID,
-				ReclaimKind:       rk,
-				State:             plm.Role,
-				DataGeneration:    plm.DataGeneration,
-				ProviderHandle:    plm.ProviderHandle,
-				CreatedAt:         plm.CreatedAt.Time,
-			})
-		}
-		orphans, err := q.ListSandboxOrphanCleanupsForTarget(ctx, sqlc.ListSandboxOrphanCleanupsForTargetParams{
-			TenantID: sc.TenantID,
-			TargetID: targetID,
+	}
+	for _, oc := range orphans {
+		rk := domain.DeriveAuthoritativeReclaimKind(domain.ReclaimClassificationInput{
+			ResourceKind:              domain.ReclaimResourceOrphanCleanup,
+			TargetIsBYOCVM:            isBYOC,
+			RetainedForManualRecovery: oc.RetainedForManualRecovery,
+			RetirementReason:          oc.RetirementReason,
 		})
-		if err != nil {
-			return err
-		}
-		for _, oc := range orphans {
-			rk := domain.DeriveAuthoritativeReclaimKind(domain.ReclaimClassificationInput{
-				ResourceKind:              domain.ReclaimResourceOrphanCleanup,
-				TargetIsBYOCVM:            isBYOC,
-				RetainedForManualRecovery: oc.RetainedForManualRecovery,
-				RetirementReason:          oc.RetirementReason,
-			})
-			items = append(items, ReclaimableResourceItem{
-				ResourceKind:      domain.ReclaimResourceOrphanCleanup,
-				ResourceID:        oc.ID,
-				InstanceID:        oc.InstanceID,
-				TargetID:          oc.TargetID,
-				OriginalProjectID: oc.OriginalProjectID,
-				ReclaimKind:       rk,
-				State:             oc.CleanupState,
-				DataGeneration:    oc.DataGeneration,
-				ProviderHandle:    oc.ProviderHandle,
-				CreatedAt:         oc.CreatedAt.Time,
-			})
-		}
-		transitions, err := q.ListUnreconciledTransitionsForTarget(ctx, sqlc.ListUnreconciledTransitionsForTargetParams{
-			TenantID: sc.TenantID,
-			TargetID: targetID,
+		items = append(items, ReclaimableResourceItem{
+			ResourceKind:      domain.ReclaimResourceOrphanCleanup,
+			ResourceID:        oc.ID,
+			InstanceID:        oc.InstanceID,
+			TargetID:          oc.TargetID,
+			OriginalProjectID: oc.OriginalProjectID,
+			ReclaimKind:       rk,
+			State:             oc.CleanupState,
+			DataGeneration:    oc.DataGeneration,
+			ProviderHandle:    oc.ProviderHandle,
+			CreatedAt:         oc.CreatedAt.Time,
 		})
-		if err != nil {
-			return err
-		}
-		for _, tr := range transitions {
-			items = append(items, ReclaimableResourceItem{
-				ResourceKind:      domain.ReclaimResourceTransition,
-				ResourceID:        tr.ID,
-				InstanceID:        tr.InstanceID,
-				TargetID:          tr.TargetID,
-				OriginalProjectID: tr.OriginalProjectID,
-				ReclaimKind:       domain.ReclaimKindOrphanTransition,
-				State:             tr.DestinationEvidenceState,
-				DataGeneration:    tr.DataGeneration,
-				DispatchRevision:  tr.DispatchRevision,
-				CreatedAt:         tr.CreatedAt.Time,
-			})
-		}
-		leases, err := q.ListQuarantinedNodeLeasesForTarget(ctx, sqlc.ListQuarantinedNodeLeasesForTargetParams{
-			TenantID: sc.TenantID,
-			TargetID: targetID,
+	}
+	for _, tr := range transitions {
+		items = append(items, ReclaimableResourceItem{
+			ResourceKind:      domain.ReclaimResourceTransition,
+			ResourceID:        tr.ID,
+			InstanceID:        tr.InstanceID,
+			TargetID:          tr.TargetID,
+			OriginalProjectID: tr.OriginalProjectID,
+			ReclaimKind:       domain.ReclaimKindOrphanTransition,
+			State:             tr.DestinationEvidenceState,
+			DataGeneration:    tr.DataGeneration,
+			DispatchRevision:  tr.DispatchRevision,
+			CreatedAt:         tr.CreatedAt.Time,
 		})
-		if err != nil {
-			return err
-		}
-		for _, l := range leases {
-			items = append(items, ReclaimableResourceItem{
-				ResourceKind:      domain.ReclaimResourceNodeMigrationLease,
-				ResourceID:        l.ID,
-				InstanceID:        l.InstanceID,
-				TargetID:          l.TargetID,
-				OriginalProjectID: l.OriginalProjectID,
-				ReclaimKind:       domain.ReclaimKindQuarantinedNodeLease,
-				State:             l.State,
-				CreatedAt:         l.CreatedAt.Time,
-			})
-		}
-		return nil
-	})
-	return items, err
+	}
+	for _, l := range leases {
+		items = append(items, ReclaimableResourceItem{
+			ResourceKind:      domain.ReclaimResourceNodeMigrationLease,
+			ResourceID:        l.ID,
+			InstanceID:        l.InstanceID,
+			TargetID:          l.TargetID,
+			OriginalProjectID: l.OriginalProjectID,
+			ReclaimKind:       domain.ReclaimKindQuarantinedNodeLease,
+			State:             l.State,
+			CreatedAt:         l.CreatedAt.Time,
+		})
+	}
+	return items, nil
 }
 
 type DestroyReclaimableResourceAPIInput struct {
