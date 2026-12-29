@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import {
@@ -12,7 +12,12 @@ import {
   type Protocol,
   type UpstreamModel,
 } from "~/features/model-gateway/api";
-import { groupByModelFamily, latestPerFamily } from "~/features/model-gateway/modelFamilies";
+import {
+  type FamilyGroup,
+  groupByModelFamily,
+  latestPerFamily,
+  type ModelFamily,
+} from "~/features/model-gateway/modelFamilies";
 import {
   configuredProtocolsForUrls,
   type DraftUrls,
@@ -60,15 +65,239 @@ type UseProviderModelsOptions = {
 };
 
 function sameProtocols(a: readonly string[], b: readonly string[]): boolean {
+  if (a === b) return true;
   if (a.length !== b.length) return false;
+  if (a.length === 1) return a[0] === b[0];
+  if (a.length === 2) {
+    return (a[0] === b[0] && a[1] === b[1]) || (a[0] === b[1] && a[1] === b[0]);
+  }
   const sortedB = [...b].sort();
   return [...a].sort().every((p, i) => p === sortedB[i]);
 }
 
+type PresetDraftModel = {
+  id: string;
+  protocols: Protocol[];
+  defaultSelected: boolean;
+};
+
+type BaseDraftModel = {
+  id: string;
+  idLower: string;
+  modelSlug?: string;
+  displayName?: string;
+  displayNameLower: string;
+  contextTokens?: number;
+  price?: CatalogEntry["price"];
+  defaultProtocols: Protocol[];
+  defaultSelected: boolean;
+  existingEntry?: CatalogEntry;
+};
+
+type IndexedFamilyGroup = {
+  family: ModelFamily;
+  indices: number[];
+};
+
+type BaseModelCatalog = {
+  baseModels: BaseDraftModel[];
+  baseFamilyGroups: IndexedFamilyGroup[];
+};
+
+function buildBaseModelCatalog(
+  catalog: readonly CatalogEntry[] | undefined,
+  presetModels: readonly PresetDraftModel[],
+  discoveredModels: readonly DiscoveredDraftModel[],
+  manualModels: readonly ManualDraftModel[],
+): BaseModelCatalog {
+  const byId = new Map<string, BaseDraftModel>();
+  for (const entry of catalog ?? []) {
+    const displayName = entry.display_name || undefined;
+    byId.set(entry.backend_model, {
+      id: entry.backend_model,
+      idLower: entry.backend_model.toLowerCase(),
+      displayName,
+      displayNameLower: displayName ? displayName.toLowerCase() : "",
+      contextTokens: entry.context_tokens ?? undefined,
+      defaultProtocols: entry.protocols as Protocol[],
+      defaultSelected: entry.enabled,
+      existingEntry: entry,
+    });
+  }
+  for (const m of presetModels) {
+    if (!byId.has(m.id)) {
+      byId.set(m.id, {
+        id: m.id,
+        idLower: m.id.toLowerCase(),
+        displayNameLower: "",
+        defaultProtocols: m.protocols,
+        defaultSelected: m.defaultSelected,
+      });
+    }
+  }
+  for (const m of discoveredModels) {
+    const existing = byId.get(m.id);
+    if (existing) {
+      if (!existing.contextTokens && m.context_tokens) existing.contextTokens = m.context_tokens;
+      if (!existing.displayName && m.display_name) {
+        existing.displayName = m.display_name;
+        existing.displayNameLower = m.display_name.toLowerCase();
+      }
+    } else {
+      const displayName = m.display_name || undefined;
+      byId.set(m.id, {
+        id: m.id,
+        idLower: m.id.toLowerCase(),
+        displayName,
+        displayNameLower: displayName ? displayName.toLowerCase() : "",
+        contextTokens: m.context_tokens ?? undefined,
+        defaultProtocols: [m.discoveredProtocol],
+        defaultSelected: false,
+      });
+    }
+  }
+  for (const m of manualModels) {
+    const existing = byId.get(m.id);
+    if (existing) {
+      existing.defaultSelected = true;
+    } else {
+      byId.set(m.id, {
+        id: m.id,
+        idLower: m.id.toLowerCase(),
+        modelSlug: m.modelSlug,
+        displayName: m.displayName,
+        displayNameLower: m.displayName ? m.displayName.toLowerCase() : "",
+        contextTokens: m.contextTokens,
+        price: m.price,
+        defaultProtocols: m.protocols,
+        defaultSelected: true,
+      });
+    }
+  }
+  const baseModels = [...byId.values()];
+  const indexed = baseModels.map((model, index) => ({ id: model.id, index }));
+  const baseFamilyGroups: IndexedFamilyGroup[] = groupByModelFamily(indexed, (x) => x.id).map(
+    (g) => ({
+      family: g.family,
+      indices: g.items.map((x) => x.index),
+    }),
+  );
+  return { baseModels, baseFamilyGroups };
+}
+
+function applyModelOverrides(
+  baseModels: readonly BaseDraftModel[],
+  selectedOverrides: Readonly<Record<string, boolean>>,
+  protocolOverrides: Readonly<Record<string, Protocol[]>>,
+): { mergedModels: ProviderDraftModel[]; selectedModels: ProviderDraftModel[] } {
+  const mergedModels: ProviderDraftModel[] = [];
+  const selectedModels: ProviderDraftModel[] = [];
+  for (const b of baseModels) {
+    const selected = selectedOverrides[b.id] ?? b.defaultSelected;
+    const model: ProviderDraftModel = {
+      id: b.id,
+      modelSlug: b.modelSlug,
+      displayName: b.displayName,
+      contextTokens: b.contextTokens,
+      price: b.price,
+      protocols: protocolOverrides[b.id] ?? b.defaultProtocols,
+      selected,
+      existingEntry: b.existingEntry,
+    };
+    mergedModels.push(model);
+    if (selected) selectedModels.push(model);
+  }
+  return { mergedModels, selectedModels };
+}
+
+function filterSearchModels(
+  baseModels: readonly BaseDraftModel[],
+  mergedModels: readonly ProviderDraftModel[],
+  rawFilter: string,
+): ProviderDraftModel[] {
+  const query = rawFilter.trim().toLowerCase();
+  if (!query) return mergedModels as ProviderDraftModel[];
+  const out: ProviderDraftModel[] = [];
+  for (let i = 0; i < baseModels.length; i++) {
+    const b = baseModels[i]!;
+    if (b.idLower.includes(query) || b.displayNameLower.includes(query)) {
+      out.push(mergedModels[i]!);
+    }
+  }
+  return out;
+}
+
+function projectFamilyGroups(
+  baseModels: readonly BaseDraftModel[],
+  baseFamilyGroups: readonly IndexedFamilyGroup[],
+  mergedModels: readonly ProviderDraftModel[],
+  rawFilter: string,
+  modelTab: "all" | "selected",
+): FamilyGroup<ProviderDraftModel>[] {
+  const query = rawFilter.trim().toLowerCase();
+  const selectedOnly = modelTab === "selected";
+  const out: FamilyGroup<ProviderDraftModel>[] = [];
+  for (const group of baseFamilyGroups) {
+    const items: ProviderDraftModel[] = [];
+    for (const idx of group.indices) {
+      const m = mergedModels[idx]!;
+      if (selectedOnly && !m.selected) continue;
+      if (query) {
+        const b = baseModels[idx]!;
+        if (!b.idLower.includes(query) && !b.displayNameLower.includes(query)) continue;
+      }
+      items.push(m);
+    }
+    if (items.length > 0) {
+      out.push({ family: group.family, items });
+    }
+  }
+  return out;
+}
+
+function useBaseModelCatalog(
+  catalog: readonly CatalogEntry[] | undefined,
+  presetModels: readonly PresetDraftModel[],
+  discoveredModels: readonly DiscoveredDraftModel[],
+  manualModels: readonly ManualDraftModel[],
+): BaseModelCatalog {
+  "use memo";
+  return buildBaseModelCatalog(catalog, presetModels, discoveredModels, manualModels);
+}
+
+function useMergedModels(
+  baseModels: readonly BaseDraftModel[],
+  selectedOverrides: Readonly<Record<string, boolean>>,
+  protocolOverrides: Readonly<Record<string, Protocol[]>>,
+) {
+  "use memo";
+  return applyModelOverrides(baseModels, selectedOverrides, protocolOverrides);
+}
+
+function useModelsChanged(
+  mergedModels: readonly ProviderDraftModel[],
+  catalog: readonly CatalogEntry[] | undefined,
+  duplicateModels: readonly ManualDraftModel[],
+): boolean {
+  "use memo";
+  return modelsDiffer(mergedModels, catalog ?? [], duplicateModels);
+}
+
+function useFilteredModelFamilies(
+  baseModels: readonly BaseDraftModel[],
+  baseFamilyGroups: readonly IndexedFamilyGroup[],
+  mergedModels: readonly ProviderDraftModel[],
+  deferredFilter: string,
+  modelTab: "all" | "selected",
+): FamilyGroup<ProviderDraftModel>[] {
+  "use memo";
+  return projectFamilyGroups(baseModels, baseFamilyGroups, mergedModels, deferredFilter, modelTab);
+}
+
 function modelsDiffer(
-  merged: ProviderDraftModel[],
-  catalog: CatalogEntry[],
-  duplicateModels: ManualDraftModel[],
+  merged: readonly ProviderDraftModel[],
+  catalog: readonly CatalogEntry[],
+  duplicateModels: readonly ManualDraftModel[],
 ): boolean {
   const base = new Map<string, { selected: boolean; protocols: readonly string[] }>();
   for (const entry of catalog) {
@@ -307,76 +536,31 @@ export function useProviderModels({
     }
   };
 
-  const mergedModelsMap = new Map<string, ProviderDraftModel>();
-  for (const entry of catalogQuery.data ?? []) {
-    mergedModelsMap.set(entry.backend_model, {
-      id: entry.backend_model,
-      displayName: entry.display_name || undefined,
-      contextTokens: entry.context_tokens ?? undefined,
-      protocols: protocolOverrides[entry.backend_model] ?? (entry.protocols as Protocol[]),
-      selected: selectedOverrides[entry.backend_model] ?? entry.enabled,
-      existingEntry: entry,
-    });
-  }
-  for (const m of presetModels) {
-    if (!mergedModelsMap.has(m.id)) {
-      mergedModelsMap.set(m.id, {
-        id: m.id,
-        protocols: protocolOverrides[m.id] ?? m.protocols,
-        selected: selectedOverrides[m.id] ?? m.defaultSelected,
-      });
-    }
-  }
-  for (const m of discoveredModels) {
-    const existing = mergedModelsMap.get(m.id);
-    if (existing) {
-      if (!existing.contextTokens && m.context_tokens) existing.contextTokens = m.context_tokens;
-      if (!existing.displayName && m.display_name) existing.displayName = m.display_name;
-    } else {
-      mergedModelsMap.set(m.id, {
-        id: m.id,
-        displayName: m.display_name || undefined,
-        contextTokens: m.context_tokens ?? undefined,
-        protocols: protocolOverrides[m.id] ?? [m.discoveredProtocol],
-        selected: selectedOverrides[m.id] ?? false,
-      });
-    }
-  }
-  for (const m of manualModels) {
-    const existing = mergedModelsMap.get(m.id);
-    if (existing) {
-      existing.selected = selectedOverrides[m.id] ?? true;
-      if (protocolOverrides[m.id]) existing.protocols = protocolOverrides[m.id]!;
-    } else {
-      mergedModelsMap.set(m.id, {
-        id: m.id,
-        modelSlug: m.modelSlug,
-        displayName: m.displayName,
-        contextTokens: m.contextTokens,
-        price: m.price,
-        protocols: protocolOverrides[m.id] ?? m.protocols,
-        selected: selectedOverrides[m.id] ?? true,
-      });
-    }
-  }
-  const mergedModels: ProviderDraftModel[] = [...mergedModelsMap.values()];
-  const selectedModels = mergedModels.filter((m) => m.selected);
+  const baseCatalog = useBaseModelCatalog(
+    catalogQuery.data,
+    presetModels,
+    discoveredModels,
+    manualModels,
+  );
+  const { mergedModels, selectedModels } = useMergedModels(
+    baseCatalog.baseModels,
+    selectedOverrides,
+    protocolOverrides,
+  );
+  const modelsChanged = useModelsChanged(mergedModels, catalogQuery.data, baseline.duplicateModels);
   const isDirty =
     fetchModels !== baseline.fetchModels ||
     autoPublishRoutes !== baseline.autoPublishRoutes ||
-    modelsDiffer(mergedModels, catalogQuery.data ?? [], baseline.duplicateModels);
+    modelsChanged;
 
-  const modelFilterQuery = modelFilter.trim().toLowerCase();
-  const searchFilteredModels = modelFilterQuery
-    ? mergedModels.filter(
-        (m) =>
-          m.id.toLowerCase().includes(modelFilterQuery) ||
-          (m.displayName?.toLowerCase().includes(modelFilterQuery) ?? false),
-      )
-    : mergedModels;
-  const filteredModels =
-    modelTab === "selected" ? searchFilteredModels.filter((m) => m.selected) : searchFilteredModels;
-  const familyGroups = groupByModelFamily(filteredModels, (m) => m.id);
+  const deferredModelFilter = useDeferredValue(modelFilter);
+  const familyGroups = useFilteredModelFamilies(
+    baseCatalog.baseModels,
+    baseCatalog.baseFamilyGroups,
+    mergedModels,
+    deferredModelFilter,
+    modelTab,
+  );
 
   const onAddManualModel = () => {
     const id = manualModelInput.trim();
@@ -414,9 +598,15 @@ export function useProviderModels({
     selectedCount: selectedModels.length,
     familyGroups,
     modelTab,
-    onModelTabChange: setModelTab,
+    onModelTabChange: (nextTab: "all" | "selected") => {
+      setModelTab(nextTab);
+      setExpandedFamilies((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    },
     modelFilter,
-    onModelFilterChange: setModelFilter,
+    onModelFilterChange: (nextFilter: string) => {
+      setModelFilter(nextFilter);
+      setExpandedFamilies((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    },
     expandedFamilies,
     onToggleFamilyExpanded: (family: string, expanded: boolean) =>
       setExpandedFamilies((prev) => ({ ...prev, [family]: expanded })),
@@ -426,10 +616,11 @@ export function useProviderModels({
     onToggleModelSelected: (id: string, nextSelected: boolean) =>
       setSelectedOverrides((prev) => ({ ...prev, [id]: nextSelected })),
     onSelectLatestPerFamily: () => {
-      const picked = new Set(latestPerFamily(searchFilteredModels, (m) => m.id).map((m) => m.id));
+      const scoped = filterSearchModels(baseCatalog.baseModels, mergedModels, modelFilter);
+      const picked = new Set(latestPerFamily(scoped, (m) => m.id).map((m) => m.id));
       setSelectedOverrides((prev) => {
         const next = { ...prev };
-        for (const m of searchFilteredModels) {
+        for (const m of scoped) {
           next[m.id] = picked.has(m.id);
         }
         return next;
@@ -439,16 +630,18 @@ export function useProviderModels({
       }
     },
     onSelectAllFiltered: () => {
+      const scoped = filterSearchModels(baseCatalog.baseModels, mergedModels, modelFilter);
       setSelectedOverrides((prev) => {
         const next = { ...prev };
-        for (const m of searchFilteredModels) next[m.id] = true;
+        for (const m of scoped) next[m.id] = true;
         return next;
       });
     },
     onSelectNoneFiltered: () => {
+      const scoped = filterSearchModels(baseCatalog.baseModels, mergedModels, modelFilter);
       setSelectedOverrides((prev) => {
         const next = { ...prev };
-        for (const m of searchFilteredModels) next[m.id] = false;
+        for (const m of scoped) next[m.id] = false;
         return next;
       });
     },

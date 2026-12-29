@@ -8,7 +8,7 @@ import {
   PlusIcon,
   ShieldCheckIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -42,6 +42,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import {
   type EvalRecordedFixture,
+  type EvalRun,
   evalKeys,
   evalRecordedFixturesQuery,
   evalRunsQuery,
@@ -52,6 +53,69 @@ import { StartRunDialog } from "~/features/agent-eval/components/StartRunDialog"
 import { useCurrentTenant } from "~/features/shell/context";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatDateTime } from "~/lib/format";
+import {
+  computeVirtualWindow,
+  DEFAULT_ROW_HEIGHT,
+  DEFAULT_VIEWPORT_HEIGHT,
+  DEFAULT_VIRTUAL_THRESHOLD,
+} from "~/lib/virtualWindow";
+
+function useEvalTableWindow(totalCount: number, rowHeight = DEFAULT_ROW_HEIGHT) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
+  const [scrollMetrics, setScrollMetrics] = useState({
+    scrollTop: 0,
+    viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+  });
+  const isVirtualized = totalCount > DEFAULT_VIRTUAL_THRESHOLD;
+
+  useEffect(() => {
+    if (!isVirtualized) return;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    let rafId: number | null = null;
+    const sync = () => {
+      const viewportHeight = scroller.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
+      const maxScrollTop = Math.max(0, totalCount * rowHeight - viewportHeight);
+      if (scroller.scrollTop > maxScrollTop) {
+        scroller.scrollTop = maxScrollTop;
+      }
+      const next = computeVirtualWindow(scroller.scrollTop, viewportHeight, totalCount, rowHeight);
+      const prev = lastWindowRef.current;
+      if (next.startIndex !== prev.startIndex || next.endIndex !== prev.endIndex) {
+        lastWindowRef.current = { startIndex: next.startIndex, endIndex: next.endIndex };
+        setScrollMetrics({ scrollTop: scroller.scrollTop, viewportHeight });
+      }
+    };
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        sync();
+      });
+    };
+    lastWindowRef.current = { startIndex: -1, endIndex: -1 };
+    scheduleSync();
+    scroller.addEventListener("scroll", scheduleSync, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleSync) : null;
+    observer?.observe(scroller);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scroller.removeEventListener("scroll", scheduleSync);
+      observer?.disconnect();
+    };
+  }, [isVirtualized, totalCount, rowHeight]);
+
+  const virtualWindow = isVirtualized
+    ? computeVirtualWindow(
+        scrollMetrics.scrollTop,
+        scrollMetrics.viewportHeight,
+        totalCount,
+        rowHeight,
+      )
+    : null;
+  return { scrollerRef, isVirtualized, virtualWindow };
+}
 
 type EvalSuiteDetailPageProps = {
   tenant: string;
@@ -65,8 +129,14 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
   const currentTenant = useCurrentTenant();
 
   const suiteQuery = useQuery(evalSuiteQuery(tenant, suiteId));
-  const runsQuery = useQuery(evalRunsQuery(tenant, suiteId));
-  const fixturesQuery = useQuery(evalRecordedFixturesQuery(tenant, suiteId));
+  const runsQuery = useQuery({
+    ...evalRunsQuery(tenant, suiteId),
+    enabled: tab === "runs",
+  });
+  const fixturesQuery = useQuery({
+    ...evalRecordedFixturesQuery(tenant, suiteId),
+    enabled: tab === "fixtures",
+  });
 
   const [startingRun, setStartingRun] = useState(false);
   const [confirmDisableCapture, setConfirmDisableCapture] = useState(false);
@@ -250,10 +320,14 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
       >
         <TabsList variant="line">
           <TabsTrigger value="runs">
-            {t("agentEval:suiteDetail.tabs.runs", { count: runs.length })}
+            {runsQuery.data !== undefined
+              ? t("agentEval:suiteDetail.tabs.runs", { count: runs.length })
+              : t("agentEval:suiteDetail.tabs.runsLabel")}
           </TabsTrigger>
           <TabsTrigger value="fixtures">
-            {t("agentEval:suiteDetail.tabs.fixtures", { count: fixtures.length })}
+            {fixturesQuery.data !== undefined
+              ? t("agentEval:suiteDetail.tabs.fixtures", { count: fixtures.length })
+              : t("agentEval:suiteDetail.tabs.fixturesLabel")}
           </TabsTrigger>
         </TabsList>
 
@@ -286,73 +360,7 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
                   </EmptyContent>
                 </Empty>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("agentEval:suiteDetail.runColumns.run")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.runColumns.verdict")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.runColumns.status")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.runColumns.arms")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.runColumns.startedAt")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.runColumns.finishedAt")}</TableHead>
-                      <TableHead className="text-right">
-                        {t("agentEval:suiteDetail.runColumns.actions")}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {runs.map((run) => (
-                      <TableRow key={run.id}>
-                        <TableCell className="font-mono text-xs">
-                          <Link
-                            to="/t/$tenantSlug/eval/runs/$runId"
-                            params={{ tenantSlug: tenant, runId: run.id }}
-                            className="hover:underline"
-                          >
-                            {run.id}
-                          </Link>
-                        </TableCell>
-                        <TableCell>
-                          <Badge variant="outline">
-                            {t(`agentEval:verdictModes.${run.verdict_mode}`)}
-                          </Badge>
-                        </TableCell>
-                        <TableCell>
-                          <StatusBadge kind="evalRun" status={run.status} />
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-wrap gap-1">
-                            {run.arms.map((a) => (
-                              <Badge key={a.arm_key} variant="secondary">
-                                {a.arm_key}
-                              </Badge>
-                            ))}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {run.started_at ? formatDateTime(run.started_at) : "—"}
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {run.finished_at ? formatDateTime(run.finished_at) : "—"}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            size="xs"
-                            variant="outline"
-                            render={
-                              <Link
-                                to="/t/$tenantSlug/eval/runs/$runId"
-                                params={{ tenantSlug: tenant, runId: run.id }}
-                              />
-                            }
-                          >
-                            {t("agentEval:suiteDetail.openRun")}
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <EvalRunsTable tenant={tenant} runs={runs} />
               )}
             </CardContent>
           </Card>
@@ -391,95 +399,7 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
                   </EmptyHeader>
                 </Empty>
               ) : (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t("agentEval:suiteDetail.fixtureColumns.name")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.fixtureColumns.sourceTrial")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.fixtureColumns.digest")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.fixtureColumns.secretScan")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.fixtureColumns.status")}</TableHead>
-                      <TableHead>{t("agentEval:suiteDetail.fixtureColumns.approvedAt")}</TableHead>
-                      <TableHead className="text-right">
-                        {t("agentEval:suiteDetail.fixtureColumns.actions")}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {fixtures.map((fix) => (
-                      <TableRow key={fix.id}>
-                        <TableCell className="font-medium">{fix.name}</TableCell>
-                        <TableCell className="font-mono text-xs">{fix.source_trial_id}</TableCell>
-                        <TableCell className="max-w-[200px] truncate font-mono text-xs text-muted-foreground">
-                          {fix.fixture_digest || "—"}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex flex-col gap-1">
-                            <Badge
-                              variant={
-                                fix.secret_scan_status === "blocked"
-                                  ? "destructive"
-                                  : fix.secret_scan_status === "clean"
-                                    ? "secondary"
-                                    : "outline"
-                              }
-                              className="w-fit"
-                            >
-                              {t(
-                                `agentEval:suiteDetail.secretScanStatus.${fix.secret_scan_status}`,
-                              )}
-                            </Badge>
-                            {fix.secret_scan_findings.length > 0
-                              ? (() => {
-                                  const formatted = fix.secret_scan_findings.map(
-                                    (f) => `${f.rule} (#${f.turn_index} / ${f.field})`,
-                                  );
-                                  return (
-                                    <span
-                                      className="max-w-[260px] truncate font-mono text-xs text-destructive"
-                                      title={formatted.join(", ")}
-                                    >
-                                      {t("agentEval:suiteDetail.secretScanFindings", {
-                                        count: formatted.length,
-                                        items: formatted.slice(0, 3).join(", "),
-                                      })}
-                                    </span>
-                                  );
-                                })()
-                              : null}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <StatusBadge
-                            kind="evalFixture"
-                            status={fix.approved_at ? "approved" : "pending"}
-                          />
-                        </TableCell>
-                        <TableCell className="text-xs text-muted-foreground">
-                          {fix.approved_at ? formatDateTime(fix.approved_at) : "—"}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {!fix.approved_at ? (
-                            <Button
-                              size="xs"
-                              variant="outline"
-                              disabled={fix.secret_scan_status === "blocked"}
-                              title={
-                                fix.secret_scan_status === "blocked"
-                                  ? t("agentEval:suiteDetail.approveBlockedHint")
-                                  : undefined
-                              }
-                              onClick={() => setApprovingFixture(fix)}
-                            >
-                              <CheckCircle2Icon data-icon="inline-start" />
-                              {t("agentEval:suiteDetail.approveFixture")}
-                            </Button>
-                          ) : null}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
+                <EvalFixturesTable fixtures={fixtures} onApprove={setApprovingFixture} />
               )}
             </CardContent>
           </Card>
@@ -534,5 +454,216 @@ export function EvalSuiteDetailPage({ tenant, suiteId, tab }: EvalSuiteDetailPag
         }}
       />
     </div>
+  );
+}
+
+function EvalRunsTable({ tenant, runs }: { tenant: string; runs: readonly EvalRun[] }) {
+  const { t } = useTranslation(["agentEval", "common"]);
+  const { scrollerRef, isVirtualized, virtualWindow } = useEvalTableWindow(runs.length);
+  const renderedRuns = virtualWindow
+    ? runs.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : runs;
+  const startOffset = virtualWindow?.startIndex ?? 0;
+
+  return (
+    <Table
+      containerRef={scrollerRef}
+      containerClassName={isVirtualized ? "max-h-[70vh] overflow-y-auto" : undefined}
+      aria-rowcount={isVirtualized ? runs.length + 1 : undefined}
+    >
+      <TableHeader
+        className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+      >
+        <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
+          <TableHead>{t("agentEval:suiteDetail.runColumns.run")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.runColumns.verdict")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.runColumns.status")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.runColumns.arms")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.runColumns.startedAt")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.runColumns.finishedAt")}</TableHead>
+          <TableHead className="text-right">
+            {t("agentEval:suiteDetail.runColumns.actions")}
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {virtualWindow && virtualWindow.topSpacer > 0 ? (
+          <tr aria-hidden="true" data-slot="table-spacer">
+            <td colSpan={7} style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
+        {renderedRuns.map((run, i) => (
+          <TableRow key={run.id} aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}>
+            <TableCell className="font-mono text-xs">
+              <Link
+                to="/t/$tenantSlug/eval/runs/$runId"
+                params={{ tenantSlug: tenant, runId: run.id }}
+                className="hover:underline"
+              >
+                {run.id}
+              </Link>
+            </TableCell>
+            <TableCell>
+              <Badge variant="outline">{t(`agentEval:verdictModes.${run.verdict_mode}`)}</Badge>
+            </TableCell>
+            <TableCell>
+              <StatusBadge kind="evalRun" status={run.status} />
+            </TableCell>
+            <TableCell>
+              <div className="flex flex-wrap gap-1">
+                {run.arms.map((a) => (
+                  <Badge key={a.arm_key} variant="secondary">
+                    {a.arm_key}
+                  </Badge>
+                ))}
+              </div>
+            </TableCell>
+            <TableCell className="text-xs text-muted-foreground">
+              {run.started_at ? formatDateTime(run.started_at) : "—"}
+            </TableCell>
+            <TableCell className="text-xs text-muted-foreground">
+              {run.finished_at ? formatDateTime(run.finished_at) : "—"}
+            </TableCell>
+            <TableCell className="text-right">
+              <Button
+                size="xs"
+                variant="outline"
+                render={
+                  <Link
+                    to="/t/$tenantSlug/eval/runs/$runId"
+                    params={{ tenantSlug: tenant, runId: run.id }}
+                  />
+                }
+              >
+                {t("agentEval:suiteDetail.openRun")}
+              </Button>
+            </TableCell>
+          </TableRow>
+        ))}
+        {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+          <tr aria-hidden="true" data-slot="table-spacer">
+            <td colSpan={7} style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
+      </TableBody>
+    </Table>
+  );
+}
+
+function EvalFixturesTable({
+  fixtures,
+  onApprove,
+}: {
+  fixtures: readonly EvalRecordedFixture[];
+  onApprove: (fixture: EvalRecordedFixture) => void;
+}) {
+  const { t } = useTranslation(["agentEval", "common"]);
+  const { scrollerRef, isVirtualized, virtualWindow } = useEvalTableWindow(fixtures.length, 60);
+  const renderedFixtures = virtualWindow
+    ? fixtures.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : fixtures;
+  const startOffset = virtualWindow?.startIndex ?? 0;
+
+  return (
+    <Table
+      containerRef={scrollerRef}
+      containerClassName={isVirtualized ? "max-h-[70vh] overflow-y-auto" : undefined}
+      aria-rowcount={isVirtualized ? fixtures.length + 1 : undefined}
+    >
+      <TableHeader
+        className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+      >
+        <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
+          <TableHead>{t("agentEval:suiteDetail.fixtureColumns.name")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.fixtureColumns.sourceTrial")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.fixtureColumns.digest")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.fixtureColumns.secretScan")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.fixtureColumns.status")}</TableHead>
+          <TableHead>{t("agentEval:suiteDetail.fixtureColumns.approvedAt")}</TableHead>
+          <TableHead className="text-right">
+            {t("agentEval:suiteDetail.fixtureColumns.actions")}
+          </TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {virtualWindow && virtualWindow.topSpacer > 0 ? (
+          <tr aria-hidden="true" data-slot="table-spacer">
+            <td colSpan={7} style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
+        {renderedFixtures.map((fix, i) => (
+          <TableRow key={fix.id} aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}>
+            <TableCell className="font-medium">{fix.name}</TableCell>
+            <TableCell className="font-mono text-xs">{fix.source_trial_id}</TableCell>
+            <TableCell className="max-w-[200px] truncate font-mono text-xs text-muted-foreground">
+              {fix.fixture_digest || "—"}
+            </TableCell>
+            <TableCell>
+              <div className="flex flex-col gap-1">
+                <Badge
+                  variant={
+                    fix.secret_scan_status === "blocked"
+                      ? "destructive"
+                      : fix.secret_scan_status === "clean"
+                        ? "secondary"
+                        : "outline"
+                  }
+                  className="w-fit"
+                >
+                  {t(`agentEval:suiteDetail.secretScanStatus.${fix.secret_scan_status}`)}
+                </Badge>
+                {fix.secret_scan_findings.length > 0
+                  ? (() => {
+                      const formatted = fix.secret_scan_findings.map(
+                        (f) => `${f.rule} (#${f.turn_index} / ${f.field})`,
+                      );
+                      return (
+                        <span
+                          className="max-w-[260px] truncate font-mono text-xs text-destructive"
+                          title={formatted.join(", ")}
+                        >
+                          {t("agentEval:suiteDetail.secretScanFindings", {
+                            count: formatted.length,
+                            items: formatted.slice(0, 3).join(", "),
+                          })}
+                        </span>
+                      );
+                    })()
+                  : null}
+              </div>
+            </TableCell>
+            <TableCell>
+              <StatusBadge kind="evalFixture" status={fix.approved_at ? "approved" : "pending"} />
+            </TableCell>
+            <TableCell className="text-xs text-muted-foreground">
+              {fix.approved_at ? formatDateTime(fix.approved_at) : "—"}
+            </TableCell>
+            <TableCell className="text-right">
+              {!fix.approved_at ? (
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={fix.secret_scan_status === "blocked"}
+                  title={
+                    fix.secret_scan_status === "blocked"
+                      ? t("agentEval:suiteDetail.approveBlockedHint")
+                      : undefined
+                  }
+                  onClick={() => onApprove(fix)}
+                >
+                  <CheckCircle2Icon data-icon="inline-start" />
+                  {t("agentEval:suiteDetail.approveFixture")}
+                </Button>
+              ) : null}
+            </TableCell>
+          </TableRow>
+        ))}
+        {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+          <tr aria-hidden="true" data-slot="table-spacer">
+            <td colSpan={7} style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }} />
+          </tr>
+        ) : null}
+      </TableBody>
+    </Table>
   );
 }

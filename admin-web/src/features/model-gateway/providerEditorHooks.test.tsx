@@ -344,4 +344,65 @@ describe("useProviderModels", () => {
     expect(result.current.selectedModels.map((m) => m.id)).not.toContain("gpt-4o-2024-08-06");
     expect(result.current.selectedModels.map((m) => m.id)).toContain("claude-3-haiku-20240307");
   });
+
+  it("handles 2,000 discovered models across filter, tab, toggle, and filtered select-all/none transitions", () => {
+    const { result } = renderHook(
+      () =>
+        useProviderModels({
+          tenant: "acme",
+          initial: null,
+          editing: false,
+          initialFetchModels: true,
+          defaultAutoPublishRoutes: false,
+          baseApi: "chat",
+          currentDraftUrls: () => ({
+            chat: "https://api.openai.com/v1",
+            responses: "",
+            anthropic: "",
+            gemini: "",
+            models: "",
+          }),
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    const discovered = Array.from({ length: 2000 }, (_, i) => ({
+      id: i % 2 === 0 ? `gpt-5-model-${String(i).padStart(4, "0")}` : `claude-4-model-${i}`,
+      display_name: `Display ${i}`,
+      discoveredProtocol: "chat" as const,
+      discoveredBaseUrl: "https://api.openai.com/v1",
+      discoveredModelsUrl: "",
+    }));
+
+    act(() => {
+      result.current.setDiscoveredModels(discovered);
+    });
+    expect(result.current.mergedModels).toHaveLength(2000);
+    expect(result.current.isDirty).toBe(false);
+    expect(result.current.familyGroups.map((g) => g.family)).toEqual(["Claude", "OpenAI"]);
+
+    act(() => {
+      result.current.onModelFilterChange("gpt-5-model-001");
+    });
+    expect(result.current.familyGroups).toHaveLength(1);
+    expect(result.current.familyGroups[0]?.family).toBe("OpenAI");
+    expect(result.current.familyGroups[0]?.items).toHaveLength(5);
+
+    act(() => {
+      result.current.onSelectAllFiltered();
+    });
+    expect(result.current.selectedCount).toBe(5);
+    expect(result.current.isDirty).toBe(true);
+
+    act(() => {
+      result.current.onModelTabChange("selected");
+    });
+    expect(result.current.familyGroups.flatMap((g) => g.items)).toHaveLength(5);
+
+    act(() => {
+      result.current.onSelectNoneFiltered();
+    });
+    expect(result.current.selectedCount).toBe(0);
+    expect(result.current.isDirty).toBe(false);
+  });
 });

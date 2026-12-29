@@ -260,6 +260,7 @@
     "selectAll": "Select all",
     "selectNone": "Clear selection",
     "showMore": "Show {count} more",
+    "showMoreBatch": "Show {next} more ({remaining} left)",
     "showLess": "Show less",
     "addModelPlaceholder": "Add model ID...",
     "addModelButton": "Add model",

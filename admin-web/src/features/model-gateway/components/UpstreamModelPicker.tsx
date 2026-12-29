@@ -1,5 +1,5 @@
 import { CloudDownloadIcon, InfoIcon, XIcon } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -21,10 +21,16 @@ type UpstreamModelPickerProps = {
   onPick: (model: UpstreamModel) => void;
 };
 
+const MAX_VISIBLE = 60;
+
 export function UpstreamModelPicker({ tenant, provider, onPick }: UpstreamModelPickerProps) {
-  const { t } = useTranslation("modelGateway");
+  const { t } = useTranslation(["modelGateway", "common"]);
   const [result, setResult] = useState<UpstreamModelList | null>(null);
   const [filter, setFilter] = useState("");
+  const deferredFilter = useDeferredValue(filter);
+  const [expanded, setExpanded] = useState({ query: "", batches: 1 });
+  const batches = expanded.query === deferredFilter ? expanded.batches : 1;
+  const visibleLimit = MAX_VISIBLE * batches;
   const fetchModels = useApiMutation({
     mutationFn: () =>
       api.modelGateway.listProviderUpstreamModels({
@@ -35,12 +41,30 @@ export function UpstreamModelPicker({ tenant, provider, onPick }: UpstreamModelP
     onSuccess: (r) => {
       setResult(r);
       setFilter("");
+      setExpanded({ query: "", batches: 1 });
     },
   });
-  const q = filter.trim().toLowerCase();
-  const items = (result?.items ?? []).filter(
-    (m) => q === "" || m.id.toLowerCase().includes(q) || m.display_name?.toLowerCase().includes(q),
-  );
+  const q = deferredFilter.trim().toLowerCase();
+  const allItems = result?.items ?? [];
+  const visibleItems: UpstreamModel[] = [];
+  let totalMatches = 0;
+  if (q === "") {
+    totalMatches = allItems.length;
+    const limit = Math.min(allItems.length, visibleLimit);
+    for (let i = 0; i < limit; i++) {
+      visibleItems.push(allItems[i]!);
+    }
+  } else {
+    for (const m of allItems) {
+      if (m.id.toLowerCase().includes(q) || (m.display_name?.toLowerCase().includes(q) ?? false)) {
+        totalMatches++;
+        if (visibleItems.length < visibleLimit) {
+          visibleItems.push(m);
+        }
+      }
+    }
+  }
+  const hasMoreVisible = totalMatches > visibleItems.length;
 
   return (
     <div className="flex flex-col gap-2">
@@ -107,7 +131,7 @@ export function UpstreamModelPicker({ tenant, provider, onPick }: UpstreamModelP
                 className="flex max-h-48 flex-col overflow-y-auto"
                 aria-label={t("upstreamModels.listLabel")}
               >
-                {items.map((m) => (
+                {visibleItems.map((m) => (
                   <li key={m.id}>
                     <button
                       type="button"
@@ -133,12 +157,35 @@ export function UpstreamModelPicker({ tenant, provider, onPick }: UpstreamModelP
                     </button>
                   </li>
                 ))}
-                {items.length === 0 ? (
+                {visibleItems.length === 0 ? (
                   <li className="px-2 py-1.5 text-xs text-muted-foreground">
                     {t("upstreamModels.noMatch")}
                   </li>
                 ) : null}
               </ul>
+              {hasMoreVisible ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <p className="text-xs text-muted-foreground">
+                    {t("common:search.refineCount", {
+                      count: visibleItems.length,
+                      total: totalMatches,
+                    })}
+                  </p>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    onClick={() =>
+                      setExpanded({
+                        query: deferredFilter,
+                        batches: batches + 1,
+                      })
+                    }
+                  >
+                    {t("common:actions.showMore")}
+                  </Button>
+                </div>
+              ) : null}
             </>
           )}
         </div>

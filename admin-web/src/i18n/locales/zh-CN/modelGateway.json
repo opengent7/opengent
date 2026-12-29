@@ -260,6 +260,7 @@
     "selectAll": "全选",
     "selectNone": "全不选",
     "showMore": "显示其余 {count} 个",
+    "showMoreBatch": "再显示 {next} 个（剩余 {remaining} 个）",
     "showLess": "收起",
     "addModelPlaceholder": "添加模型 ID...",
     "addModelButton": "添加模型",

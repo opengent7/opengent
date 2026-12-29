@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { Protocol } from "~/features/model-gateway/api";
@@ -8,7 +9,10 @@ import type {
   ProviderModelsController,
 } from "~/features/model-gateway/useProviderModels";
 
-function makeModelsController(items: ProviderDraftModel[]): ProviderModelsController {
+function makeModelsController(
+  items: ProviderDraftModel[],
+  overrides: Partial<ProviderModelsController> = {},
+): ProviderModelsController {
   return {
     isDirty: false,
     catalogReady: true,
@@ -52,20 +56,27 @@ function makeModelsController(items: ProviderDraftModel[]): ProviderModelsContro
     reconcileForUrls: vi.fn(),
     applyPresetSelection: vi.fn(),
     applyDetectedProtocols: vi.fn(),
+    ...overrides,
   };
 }
 
-function renderSection(baseApi: Protocol, items: ProviderDraftModel[]) {
-  render(
+function renderSection(
+  baseApi: Protocol,
+  items: ProviderDraftModel[],
+  overrides: Partial<ProviderModelsController> = {},
+) {
+  const controller = makeModelsController(items, overrides);
+  const view = render(
     <ProviderModelsSection
       editing={false}
       baseApi={baseApi}
-      models={makeModelsController(items)}
+      models={controller}
       fetchModelsPending={false}
       onFetchModelsClick={vi.fn()}
       autoGroupsEnabled={false}
     />,
   );
+  return { ...view, controller };
 }
 
 describe("ProviderModelsSection protocol short tags", () => {
@@ -81,5 +92,66 @@ describe("ProviderModelsSection protocol short tags", () => {
     expect(screen.getByRole("button", { name: /gemini-2\.5-flash/ })).toHaveTextContent("G");
     expect(screen.getByRole("button", { name: /gemini-2\.5-flash/ })).not.toHaveTextContent("A");
     expect(screen.getByRole("button", { name: /claude-sonnet-4-5/ })).toHaveTextContent("A/R");
+  });
+});
+
+describe("ProviderModelsSection progressive family batching", () => {
+  const makeItems = (count: number): ProviderDraftModel[] =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `gemini-model-${String(i).padStart(4, "0")}`,
+      protocols: ["gemini"],
+      selected: false,
+    }));
+
+  it("renders all 12 items at preview limit without show-more controls", () => {
+    renderSection("gemini", makeItems(12));
+    expect(screen.getAllByRole("button", { name: /gemini-model-/ })).toHaveLength(12);
+    expect(screen.queryByRole("button", { name: /显示|收起/ })).toBeNull();
+  });
+
+  it("expands a 30-model family in one step and collapses cleanly", async () => {
+    const user = userEvent.setup();
+    renderSection("gemini", makeItems(30));
+
+    expect(screen.getAllByRole("button", { name: /gemini-model-/ })).toHaveLength(12);
+    await user.click(screen.getByRole("button", { name: "显示其余 18 个" }));
+    expect(screen.getAllByRole("button", { name: /gemini-model-/ })).toHaveLength(30);
+    expect(screen.queryByRole("button", { name: /显示/ })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "收起" }));
+    expect(screen.getAllByRole("button", { name: /gemini-model-/ })).toHaveLength(12);
+  });
+
+  it("batches 2,000 models in increments of 48, preserves pill toggles, and resets on filter change", async () => {
+    const user = userEvent.setup();
+    const items = makeItems(2000);
+    const onToggleModelSelected = vi.fn();
+    const { rerender } = renderSection("gemini", items, { onToggleModelSelected });
+
+    expect(screen.getAllByRole("button", { name: /gemini-model-/ })).toHaveLength(12);
+    expect(screen.getByRole("button", { name: "再显示 48 个（剩余 1988 个）" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "再显示 48 个（剩余 1988 个）" }));
+    expect(screen.getAllByRole("button", { name: /gemini-model-/ })).toHaveLength(60);
+    expect(screen.getByRole("button", { name: "再显示 48 个（剩余 1940 个）" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "收起" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "再显示 48 个（剩余 1940 个）" }));
+    expect(screen.getAllByRole("button", { name: /gemini-model-/ })).toHaveLength(108);
+
+    await user.click(screen.getByRole("button", { name: "gemini-model-0059" }));
+    expect(onToggleModelSelected).toHaveBeenCalledWith("gemini-model-0059", true);
+
+    rerender(
+      <ProviderModelsSection
+        editing={false}
+        baseApi="gemini"
+        models={makeModelsController(items, { modelFilter: "gemini", onToggleModelSelected })}
+        fetchModelsPending={false}
+        onFetchModelsClick={vi.fn()}
+        autoGroupsEnabled={false}
+      />,
+    );
+    expect(screen.getAllByRole("button", { name: /gemini-model-/ })).toHaveLength(12);
   });
 });

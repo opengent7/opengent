@@ -1,6 +1,6 @@
 import { type UseQueryResult, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCwIcon } from "~/components/icons";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -38,6 +38,83 @@ import {
 } from "~/features/model-gateway/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
+import { computeVirtualWindow } from "~/lib/virtualWindow";
+
+const EXTERNAL_TABLE_VIRTUAL_THRESHOLD = 50;
+const EXTERNAL_TABLE_OVERSCAN = 6;
+const ROUTES_MODELS_PAGE_SIZE = 60;
+
+function useVirtualTableWindow(
+  totalCount: number,
+  rowHeight: number,
+  defaultViewportHeight: number,
+) {
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
+  const [scrollMetrics, setScrollMetrics] = useState({
+    scrollTop: 0,
+    viewportHeight: defaultViewportHeight,
+  });
+  const isVirtualized = totalCount > EXTERNAL_TABLE_VIRTUAL_THRESHOLD;
+
+  useEffect(() => {
+    if (!isVirtualized) return;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    let rafId: number | null = null;
+    const sync = () => {
+      const viewportHeight = scroller.clientHeight || defaultViewportHeight;
+      const maxScrollTop = Math.max(0, totalCount * rowHeight - viewportHeight);
+      if (scroller.scrollTop > maxScrollTop) {
+        scroller.scrollTop = maxScrollTop;
+      }
+      const next = computeVirtualWindow(
+        scroller.scrollTop,
+        viewportHeight,
+        totalCount,
+        rowHeight,
+        EXTERNAL_TABLE_OVERSCAN,
+      );
+      const prev = lastWindowRef.current;
+      if (next.startIndex !== prev.startIndex || next.endIndex !== prev.endIndex) {
+        lastWindowRef.current = { startIndex: next.startIndex, endIndex: next.endIndex };
+        setScrollMetrics({ scrollTop: scroller.scrollTop, viewportHeight });
+      }
+    };
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        sync();
+      });
+    };
+    lastWindowRef.current = { startIndex: -1, endIndex: -1 };
+    scheduleSync();
+    scroller.addEventListener("scroll", scheduleSync, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleSync) : null;
+    observer?.observe(scroller);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scroller.removeEventListener("scroll", scheduleSync);
+      observer?.disconnect();
+    };
+  }, [isVirtualized, totalCount, rowHeight, defaultViewportHeight]);
+
+  const virtualWindow = isVirtualized
+    ? computeVirtualWindow(
+        scrollMetrics.scrollTop,
+        scrollMetrics.viewportHeight,
+        totalCount,
+        rowHeight,
+        EXTERNAL_TABLE_OVERSCAN,
+      )
+    : null;
+  const resetScroll = () => {
+    if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+    setScrollMetrics((prev) => (prev.scrollTop === 0 ? prev : { ...prev, scrollTop: 0 }));
+  };
+  return { scrollerRef, isVirtualized, virtualWindow, resetScroll };
+}
 
 const MANAGEMENT_CAPABILITIES = [
   "quota.read",
@@ -313,6 +390,15 @@ function QuotaView({ result }: { result: ExternalQuota }) {
 
 function AccountQuotas({ accounts, truncated }: { accounts: AccountQuota[]; truncated: boolean }) {
   const { t } = useTranslation("modelGateway");
+  const { scrollerRef, isVirtualized, virtualWindow } = useVirtualTableWindow(
+    accounts.length,
+    52,
+    320,
+  );
+  const renderedAccounts = virtualWindow
+    ? accounts.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : accounts;
+  const startOffset = virtualWindow?.startIndex ?? 0;
   const signals = (list: { name: string; value: string }[]) =>
     list.map((x) => `${x.name}=${x.value}`).join(t("listSeparator"));
   return (
@@ -321,17 +407,35 @@ function AccountQuotas({ accounts, truncated }: { accounts: AccountQuota[]; trun
       {accounts.length === 0 ? (
         <p className="text-muted-foreground">{t("external.quota.noAccounts")}</p>
       ) : (
-        <Table aria-label={t("external.quota.accountsTitle")}>
-          <TableHeader>
-            <TableRow>
+        <Table
+          containerRef={scrollerRef}
+          containerClassName={isVirtualized ? "max-h-80 overflow-y-auto" : undefined}
+          aria-label={t("external.quota.accountsTitle")}
+          aria-rowcount={isVirtualized ? accounts.length + 1 : undefined}
+        >
+          <TableHeader
+            className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+          >
+            <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
               <TableHead>{t("external.quota.account")}</TableHead>
               <TableHead>{t("external.quota.provider")}</TableHead>
               <TableHead>{t("external.quota.signals")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {accounts.map((a) => (
-              <TableRow key={a.account_id}>
+            {virtualWindow && virtualWindow.topSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={3}
+                  style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
+            {renderedAccounts.map((a, i) => (
+              <TableRow
+                key={a.account_id}
+                aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
+              >
                 <TableCell className="font-mono text-xs">{a.label || "—"}</TableCell>
                 <TableCell>{a.provider || "—"}</TableCell>
                 <TableCell className="font-mono text-xs break-all">
@@ -344,6 +448,14 @@ function AccountQuotas({ accounts, truncated }: { accounts: AccountQuota[]; trun
                 </TableCell>
               </TableRow>
             ))}
+            {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={3}
+                  style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
           </TableBody>
         </Table>
       )}
@@ -450,6 +562,15 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
   const { t } = useTranslation("modelGateway");
   const { formatDateTime } = useTimeZoneFormats();
   const [draft, setDraft] = useState(requestId);
+  const { scrollerRef, isVirtualized, virtualWindow, resetScroll } = useVirtualTableWindow(
+    requests.length,
+    56,
+    384,
+  );
+  const renderedRequests = virtualWindow
+    ? requests.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : requests;
+  const startOffset = virtualWindow?.startIndex ?? 0;
   return (
     <div className="flex flex-col gap-2" data-testid="external-requests">
       <p className="text-xs font-medium">{t("external.requests.title")}</p>
@@ -457,6 +578,7 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
         className="flex flex-wrap items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
+          resetScroll();
           onFilter(draft.trim());
         }}
       >
@@ -478,6 +600,7 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
             size="sm"
             onClick={() => {
               setDraft("");
+              resetScroll();
               onFilter("");
             }}
           >
@@ -488,9 +611,16 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
       {requests.length === 0 ? (
         <p className="text-muted-foreground">{t("external.requests.empty")}</p>
       ) : (
-        <Table aria-label={t("external.requests.title")}>
-          <TableHeader>
-            <TableRow>
+        <Table
+          containerRef={scrollerRef}
+          containerClassName={isVirtualized ? "max-h-96 overflow-y-auto" : undefined}
+          aria-label={t("external.requests.title")}
+          aria-rowcount={isVirtualized ? requests.length + 1 : undefined}
+        >
+          <TableHeader
+            className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+          >
+            <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
               <TableHead>{t("external.requests.time")}</TableHead>
               <TableHead>{t("external.requests.requestId")}</TableHead>
               <TableHead>{t("external.requests.model")}</TableHead>
@@ -501,8 +631,19 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
             </TableRow>
           </TableHeader>
           <TableBody>
-            {requests.map((r) => (
-              <TableRow key={r.request_id}>
+            {virtualWindow && virtualWindow.topSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={7}
+                  style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
+            {renderedRequests.map((r, i) => (
+              <TableRow
+                key={r.request_id}
+                aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
+              >
                 <TableCell className="whitespace-nowrap">{formatDateTime(r.created_at)}</TableCell>
                 <TableCell className="font-mono text-xs">{r.request_id}</TableCell>
                 <TableCell>{r.model || "—"}</TableCell>
@@ -547,6 +688,14 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
                 </TableCell>
               </TableRow>
             ))}
+            {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={7}
+                  style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
           </TableBody>
         </Table>
       )}
@@ -560,6 +709,12 @@ function RequestsView({ requests, truncated, unit, requestId, onFilter }: Reques
 function PricingView({ result }: { result: ExternalPricing }) {
   const { t } = useTranslation("modelGateway");
   const p = result.pricing;
+  const models = p?.models ?? [];
+  const { scrollerRef, isVirtualized, virtualWindow } = useVirtualTableWindow(
+    models.length,
+    48,
+    320,
+  );
   if (!p) return null;
   const rows: [string, ReactNode][] = p.multipliers.map((m) => [
     m.group
@@ -573,35 +728,62 @@ function PricingView({ result }: { result: ExternalPricing }) {
       `${p.peak_window.start}–${p.peak_window.end}${p.peak_window.timezone ? ` (${p.peak_window.timezone})` : ""}`,
     ]);
   }
-  const models = p.models ?? [];
+  const renderedModels = virtualWindow
+    ? models.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : models;
+  const startOffset = virtualWindow?.startIndex ?? 0;
   return (
     <div className="flex flex-col gap-2" data-testid="external-pricing">
       {rows.length > 0 ? <Rows rows={rows} /> : null}
       {models.length > 0 ? (
-        <div className="max-h-80 overflow-y-auto">
-          <Table aria-label={t("external.pricing.models", { count: models.length })}>
-            <TableHeader>
-              <TableRow>
-                <TableHead>{t("external.pricing.model")}</TableHead>
-                <TableHead>{t("external.pricing.mode")}</TableHead>
-                <TableHead>{t("external.pricing.params")}</TableHead>
-                <TableHead>{t("external.pricing.groups")}</TableHead>
+        <Table
+          containerRef={scrollerRef}
+          containerClassName="max-h-80 overflow-y-auto"
+          aria-label={t("external.pricing.models", { count: models.length })}
+          aria-rowcount={isVirtualized ? models.length + 1 : undefined}
+        >
+          <TableHeader
+            className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+          >
+            <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
+              <TableHead>{t("external.pricing.model")}</TableHead>
+              <TableHead>{t("external.pricing.mode")}</TableHead>
+              <TableHead>{t("external.pricing.params")}</TableHead>
+              <TableHead>{t("external.pricing.groups")}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {virtualWindow && virtualWindow.topSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={4}
+                  style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
+            {renderedModels.map((m, i) => (
+              <TableRow
+                key={m.model}
+                aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
+              >
+                <TableCell>{m.model}</TableCell>
+                <TableCell>{t(`external.pricing.modes.${m.billing_mode}`)}</TableCell>
+                <TableCell className="tabular-nums">
+                  {formatPricingParams(m, p.billing_scope, t)}
+                </TableCell>
+                <TableCell>{m.groups?.join(t("listSeparator")) || "—"}</TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {models.map((m) => (
-                <TableRow key={m.model}>
-                  <TableCell>{m.model}</TableCell>
-                  <TableCell>{t(`external.pricing.modes.${m.billing_mode}`)}</TableCell>
-                  <TableCell className="tabular-nums">
-                    <PricingParams pricing={m} billingScope={p.billing_scope} />
-                  </TableCell>
-                  <TableCell>{m.groups?.join(t("listSeparator")) || "—"}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
+            ))}
+            {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={4}
+                  style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
+          </TableBody>
+        </Table>
       ) : null}
       {rows.length === 0 && models.length === 0 ? (
         <p className="text-xs text-muted-foreground">{t("external.pricing.empty")}</p>
@@ -614,16 +796,13 @@ function PricingView({ result }: { result: ExternalPricing }) {
   );
 }
 
-function PricingParams({
-  pricing: m,
-  billingScope,
-}: {
-  pricing: ModelPricing;
-  billingScope?: string;
-}) {
-  const { t } = useTranslation("modelGateway");
+function formatPricingParams(
+  m: ModelPricing,
+  billingScope: string | undefined,
+  t: ReturnType<typeof useTranslation<"modelGateway">>["t"],
+): string {
   if (m.billing_mode === "per_request") {
-    return <>{t("external.pricing.price", { price: m.model_price ?? "—" })}</>;
+    return t("external.pricing.price", { price: m.model_price ?? "—" });
   }
   const primary =
     billingScope === "usd_per_million_tokens"
@@ -636,13 +815,15 @@ function PricingParams({
   if (m.cache_write_ratio) {
     parts.push(t("external.pricing.cacheWrite", { ratio: m.cache_write_ratio }));
   }
-  return <>{parts.join(t("listSeparator"))}</>;
+  return parts.join(t("listSeparator"));
 }
 
 function RoutesView({ result }: { result: ExternalRoutes }) {
-  const { t } = useTranslation("modelGateway");
+  const { t } = useTranslation(["modelGateway", "common"]);
+  const [visibleLimit, setVisibleLimit] = useState(ROUTES_MODELS_PAGE_SIZE);
   const r = result.routes;
   if (!r) return null;
+  const visibleModels = r.models.length > visibleLimit ? r.models.slice(0, visibleLimit) : r.models;
   return (
     <div className="flex flex-col gap-2" data-testid="external-routes">
       {r.groups.length > 0 ? (
@@ -650,35 +831,62 @@ function RoutesView({ result }: { result: ExternalRoutes }) {
           rows={r.groups.map((g) => [
             g.name,
             [
-              g.auto ? t("external.routes.auto") : g.ratio ? `× ${g.ratio}` : "—",
-              g.platform ? t("external.routes.platform", { platform: g.platform }) : null,
-              g.status ? t("external.routes.status", { status: g.status }) : null,
+              g.auto ? t("modelGateway:external.routes.auto") : g.ratio ? `× ${g.ratio}` : "—",
+              g.platform
+                ? t("modelGateway:external.routes.platform", { platform: g.platform })
+                : null,
+              g.status ? t("modelGateway:external.routes.status", { status: g.status }) : null,
             ]
               .filter(Boolean)
-              .join(t("listSeparator")),
+              .join(t("modelGateway:listSeparator")),
           ])}
         />
       ) : (
-        <p className="text-muted-foreground">{t("external.routes.noGroups")}</p>
+        <p className="text-muted-foreground">{t("modelGateway:external.routes.noGroups")}</p>
       )}
       <p className="text-xs text-muted-foreground">
-        {t("external.routes.models", { count: r.models.length })}
+        {t("modelGateway:external.routes.models", { count: r.models.length })}
       </p>
       {r.models.length > 0 ? (
-        <ul className="flex flex-wrap gap-1.5" aria-label={t("external.routes.modelsLabel")}>
-          {r.models.map((m) => (
-            <li key={m}>
-              <Badge variant="outline" className="font-mono">
-                {m}
-              </Badge>
-            </li>
-          ))}
-        </ul>
+        <div className="flex flex-col gap-2">
+          <ul
+            className="flex flex-wrap gap-1.5"
+            aria-label={t("modelGateway:external.routes.modelsLabel")}
+          >
+            {visibleModels.map((m) => (
+              <li key={m}>
+                <Badge variant="outline" className="font-mono">
+                  {m}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+          {r.models.length > visibleModels.length ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                {t("common:table.showingOf", {
+                  shown: visibleModels.length,
+                  total: r.models.length,
+                })}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => setVisibleLimit((n) => n + ROUTES_MODELS_PAGE_SIZE)}
+              >
+                {t("common:actions.showMore")}
+              </Button>
+            </div>
+          ) : null}
+        </div>
       ) : (
-        <p className="text-muted-foreground">{t("external.routes.noModels")}</p>
+        <p className="text-muted-foreground">{t("modelGateway:external.routes.noModels")}</p>
       )}
       {r.models_truncated ? (
-        <p className="text-xs text-muted-foreground">{t("external.routes.truncated")}</p>
+        <p className="text-xs text-muted-foreground">
+          {t("modelGateway:external.routes.truncated")}
+        </p>
       ) : null}
       <Meta report={r} />
     </div>

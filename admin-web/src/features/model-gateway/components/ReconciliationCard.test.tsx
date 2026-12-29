@@ -249,3 +249,57 @@ it("explains why no report can be generated and does not call the backend", asyn
   expect(screen.queryByRole("button", { name: "生成报告" })).not.toBeInTheDocument();
   expect(read).not.toHaveBeenCalled();
 });
+
+it("keeps 80 differences unvirtualized at threshold and virtualizes 1,500 differences with scroll and filter reset", async () => {
+  const user = userEvent.setup();
+  const makeDiffs = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      kind: (i === 0 ? "cost_mismatch" : i % 2 === 0 ? "token_mismatch" : "missing_in_opengent") as
+        | "cost_mismatch"
+        | "token_mismatch"
+        | "missing_in_opengent",
+      backend_request_id: `REQ_${String(i).padStart(5, "0")}`,
+      request_id: `og_${i}`,
+      attempt_id: `att_${i}`,
+      at: "2026-10-25T07:00:00Z",
+      model: "gpt-5",
+      ledger: { input_tokens: 100 + i, output_tokens: 50, cost: "0.01" },
+      backend: { input_tokens: 100 + i, output_tokens: 55, actual_cost: "10" },
+    }));
+
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(true) as never);
+  const read = vi
+    .spyOn(api.modelGateway, "getProviderReconciliation")
+    .mockResolvedValueOnce(ok(report({ differences: makeDiffs(80) })) as never)
+    .mockResolvedValueOnce(ok(report({ differences: makeDiffs(1500) })) as never);
+
+  renderCard();
+  await user.click(await screen.findByRole("button", { name: "生成报告" }));
+  const smallTable = await screen.findByRole("table", { name: "差异" });
+  expect(smallTable).not.toHaveAttribute("aria-rowcount");
+  expect(within(smallTable).getAllByRole("row")).toHaveLength(81);
+
+  await user.click(screen.getByRole("button", { name: "生成报告" }));
+  await vi.waitFor(() =>
+    expect(screen.getByRole("table", { name: "差异" })).toHaveAttribute("aria-rowcount", "1501"),
+  );
+  expect(read).toHaveBeenCalledTimes(2);
+  const bigTable = screen.getByRole("table", { name: "差异" });
+  const initialRows = within(bigTable).getAllByRole("row");
+  expect(initialRows.length).toBeLessThan(40);
+  expect(within(bigTable).getByText("REQ_00000")).toBeInTheDocument();
+  expect(within(bigTable).queryByText("REQ_01499")).not.toBeInTheDocument();
+
+  const scroller = bigTable.closest('[data-slot="table-container"]') as HTMLElement;
+  expect(scroller).not.toBeNull();
+  scroller.scrollTop = 750 * 72;
+  fireEvent.scroll(scroller);
+  await vi.waitFor(() => expect(within(bigTable).getByText("REQ_00750")).toBeInTheDocument());
+
+  await user.click(screen.getByRole("combobox", { name: "按差异类型筛选" }));
+  await user.click(await screen.findByRole("option", { name: "费用不一致" }));
+  await vi.waitFor(() => expect(within(bigTable).getAllByRole("row")).toHaveLength(2));
+  expect(bigTable).not.toHaveAttribute("aria-rowcount");
+  expect(within(bigTable).getByText("REQ_00000")).toBeInTheDocument();
+  expect(scroller.scrollTop).toBe(0);
+});

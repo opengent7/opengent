@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -293,4 +293,120 @@ it("shows the New API single-user reads: wallet, requests with a filter, pricing
   expect(within(routes).getByText("自动选择分组")).toBeInTheDocument();
   expect(within(routes).getByText("× 1.5")).toBeInTheDocument();
   expect(within(routes).getByText("claude-sonnet-5")).toBeInTheDocument();
+});
+
+it("virtualizes huge accounts, requests, and pricing tables and progressively caps route model badges", async () => {
+  const user = userEvent.setup();
+  const supported = ["quota.read", "usage.read", "usage.reconcile", "pricing.read", "routes.read"];
+  vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue(caps(supported) as never);
+  vi.spyOn(api.modelGateway, "getProviderExternalQuota").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    quota: {
+      ...NAPI_META,
+      scope: "accounts",
+      unit: "signals",
+      unlimited: false,
+      accounts: Array.from({ length: 1000 }, (_, i) => ({
+        account_id: `acc_${i}`,
+        label: `account-${String(i).padStart(4, "0")}`,
+        provider: "openai",
+        signals: [{ name: "rem", value: "50" }],
+      })),
+    },
+  } as never);
+  vi.spyOn(api.modelGateway, "getProviderExternalUsage").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    usage: {
+      ...NAPI_META,
+      unit: "quota_points",
+      from: "2026-09-26",
+      to: "2026-10-25",
+      totals: [],
+      daily: [],
+      models: [],
+      requests: Array.from({ length: 3000 }, (_, i) => ({
+        request_id: `REQ_${String(i).padStart(4, "0")}`,
+        created_at: NOW,
+        model: "gpt-5",
+        group: "default",
+        prompt_tokens: 500,
+        completion_tokens: 200,
+        quota: "10",
+        use_time_seconds: 2,
+        is_stream: true,
+      })),
+    },
+  } as never);
+  vi.spyOn(api.modelGateway, "getProviderExternalPricing").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    pricing: {
+      ...NAPI_META,
+      billing_scope: "user",
+      multipliers: [],
+      models: Array.from({ length: 3000 }, (_, i) => ({
+        model: `pricing-model-${String(i).padStart(4, "0")}`,
+        billing_mode: "ratio",
+        model_ratio: "1.0",
+        completion_ratio: "3.0",
+        groups: ["default"],
+      })),
+    },
+  } as never);
+  vi.spyOn(api.modelGateway, "getProviderExternalRoutes").mockResolvedValue({
+    ok: true,
+    checked_at: NOW,
+    routes: {
+      ...NAPI_META,
+      groups: [{ name: "default", ratio: "1" }],
+      models: Array.from({ length: 3000 }, (_, i) => `route-model-${String(i).padStart(4, "0")}`),
+    },
+  } as never);
+
+  renderCard({ ...PROVIDER, id: "mgw_huge", plugin_key: "new-api" });
+
+  const accountsWrap = await screen.findByTestId("external-account-quotas");
+  const accountsTable = within(accountsWrap).getByRole("table");
+  expect(accountsTable).toHaveAttribute("aria-rowcount", "1001");
+  expect(within(accountsTable).getAllByRole("row").length).toBeLessThan(30);
+  expect(within(accountsTable).getByText("account-0000")).toBeInTheDocument();
+  expect(within(accountsTable).queryByText("account-0999")).toBeNull();
+  const accountsScroller = accountsTable.closest('[data-slot="table-container"]') as HTMLElement;
+  accountsScroller.scrollTop = 500 * 52;
+  fireEvent.scroll(accountsScroller);
+  await waitFor(() => expect(within(accountsTable).getByText("account-0500")).toBeInTheDocument());
+
+  const requestsWrap = await screen.findByTestId("external-requests");
+  const requestsTable = within(requestsWrap).getByRole("table");
+  expect(requestsTable).toHaveAttribute("aria-rowcount", "3001");
+  expect(within(requestsTable).getAllByRole("row").length).toBeLessThan(30);
+  expect(within(requestsTable).getByText("REQ_0000")).toBeInTheDocument();
+  expect(within(requestsTable).queryByText("REQ_2999")).toBeNull();
+  const reqScroller = requestsTable.closest('[data-slot="table-container"]') as HTMLElement;
+  reqScroller.scrollTop = 1500 * 56;
+  fireEvent.scroll(reqScroller);
+  await waitFor(() => expect(within(requestsTable).getByText("REQ_1500")).toBeInTheDocument());
+
+  const pricingWrap = await screen.findByTestId("external-pricing");
+  const pricingTable = within(pricingWrap).getByRole("table");
+  expect(pricingTable).toHaveAttribute("aria-rowcount", "3001");
+  expect(within(pricingTable).getAllByRole("row").length).toBeLessThan(30);
+  expect(within(pricingTable).getByText("pricing-model-0000")).toBeInTheDocument();
+  expect(within(pricingTable).queryByText("pricing-model-2999")).toBeNull();
+  const pricingScroller = pricingTable.closest('[data-slot="table-container"]') as HTMLElement;
+  pricingScroller.scrollTop = 1200 * 48;
+  fireEvent.scroll(pricingScroller);
+  await waitFor(() =>
+    expect(within(pricingTable).getByText("pricing-model-1200")).toBeInTheDocument(),
+  );
+
+  const routesWrap = await screen.findByTestId("external-routes");
+  const routesList = within(routesWrap).getByRole("list", { name: "可用模型" });
+  expect(within(routesList).getAllByRole("listitem")).toHaveLength(60);
+  expect(within(routesWrap).getByText("当前显示 60 / 3000 项")).toBeVisible();
+  await user.click(within(routesWrap).getByRole("button", { name: "显示更多" }));
+  expect(within(routesList).getAllByRole("listitem")).toHaveLength(120);
+  expect(within(routesWrap).getByText("当前显示 120 / 3000 项")).toBeVisible();
 });

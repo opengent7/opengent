@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheckIcon, FileSearchIcon } from "~/components/icons";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { isApiError } from "~/api/errors";
@@ -38,6 +38,13 @@ import {
 } from "~/features/model-gateway/api";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
+import {
+  computeVirtualWindow,
+  DEFAULT_VIEWPORT_HEIGHT,
+  DEFAULT_VIRTUAL_THRESHOLD,
+} from "~/lib/virtualWindow";
+
+const DIFF_ROW_HEIGHT = 72;
 
 const MAX_DAYS = 7;
 const RETENTION_DAYS = 30;
@@ -300,6 +307,59 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
   const { t } = useTranslation(["modelGateway", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
   const [kind, setKind] = useState<string>("all");
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
+  const [scrollMetrics, setScrollMetrics] = useState({
+    scrollTop: 0,
+    viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+  });
+
+  const rows = kind === "all" ? r.differences : r.differences.filter((d) => d.kind === kind);
+  const totalCount = rows.length;
+  const isVirtualized = totalCount > DEFAULT_VIRTUAL_THRESHOLD;
+
+  useEffect(() => {
+    if (!isVirtualized) return;
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    let rafId: number | null = null;
+    const sync = () => {
+      const viewportHeight = scroller.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
+      const maxScrollTop = Math.max(0, totalCount * DIFF_ROW_HEIGHT - viewportHeight);
+      if (scroller.scrollTop > maxScrollTop) {
+        scroller.scrollTop = maxScrollTop;
+      }
+      const next = computeVirtualWindow(
+        scroller.scrollTop,
+        viewportHeight,
+        totalCount,
+        DIFF_ROW_HEIGHT,
+      );
+      const prev = lastWindowRef.current;
+      if (next.startIndex !== prev.startIndex || next.endIndex !== prev.endIndex) {
+        lastWindowRef.current = { startIndex: next.startIndex, endIndex: next.endIndex };
+        setScrollMetrics({ scrollTop: scroller.scrollTop, viewportHeight });
+      }
+    };
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        sync();
+      });
+    };
+    lastWindowRef.current = { startIndex: -1, endIndex: -1 };
+    scheduleSync();
+    scroller.addEventListener("scroll", scheduleSync, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleSync) : null;
+    observer?.observe(scroller);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scroller.removeEventListener("scroll", scheduleSync);
+      observer?.disconnect();
+    };
+  }, [isVirtualized, totalCount]);
+
   if (r.differences.length === 0) {
     return (
       <Empty>
@@ -315,7 +375,20 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
       </Empty>
     );
   }
-  const rows = kind === "all" ? r.differences : r.differences.filter((d) => d.kind === kind);
+
+  const virtualWindow = isVirtualized
+    ? computeVirtualWindow(
+        scrollMetrics.scrollTop,
+        scrollMetrics.viewportHeight,
+        totalCount,
+        DIFF_ROW_HEIGHT,
+      )
+    : null;
+  const renderedRows = virtualWindow
+    ? rows.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : rows;
+  const startOffset = virtualWindow?.startIndex ?? 0;
+
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -324,7 +397,11 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
           label={t("modelGateway:external.reconcile.filterKind")}
           className="w-44"
           value={kind}
-          onChange={setKind}
+          onChange={(nextKind) => {
+            setKind(nextKind);
+            if (scrollerRef.current) scrollerRef.current.scrollTop = 0;
+            setScrollMetrics((prev) => (prev.scrollTop === 0 ? prev : { ...prev, scrollTop: 0 }));
+          }}
           options={[
             { value: "all", label: t("modelGateway:external.reconcile.allKinds") },
             ...DIFF_KINDS.map((k) => ({ value: k, label: t(`status:reconcileDiff.${k}`) })),
@@ -334,9 +411,16 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
       {rows.length === 0 ? (
         <p className="text-muted-foreground">{t("modelGateway:external.reconcile.noneOfKind")}</p>
       ) : (
-        <Table aria-label={t("modelGateway:external.reconcile.differences")}>
-          <TableHeader>
-            <TableRow>
+        <Table
+          containerRef={scrollerRef}
+          containerClassName={isVirtualized ? "max-h-[70vh] overflow-y-auto" : undefined}
+          aria-label={t("modelGateway:external.reconcile.differences")}
+          aria-rowcount={isVirtualized ? totalCount + 1 : undefined}
+        >
+          <TableHeader
+            className={isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined}
+          >
+            <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
               <TableHead>{t("modelGateway:external.reconcile.kind")}</TableHead>
               <TableHead>{t("modelGateway:external.reconcile.time")}</TableHead>
               <TableHead>{t("modelGateway:external.reconcile.backendRequestId")}</TableHead>
@@ -347,8 +431,19 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((d) => (
-              <TableRow key={`${d.kind}:${d.backend_request_id}:${d.attempt_id ?? ""}`}>
+            {virtualWindow && virtualWindow.topSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={7}
+                  style={{ height: virtualWindow.topSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
+            {renderedRows.map((d, i) => (
+              <TableRow
+                key={`${d.kind}:${d.backend_request_id}:${d.attempt_id ?? ""}`}
+                aria-rowindex={isVirtualized ? startOffset + i + 2 : undefined}
+              >
                 <TableCell>
                   <StatusBadge kind="reconcileDiff" status={d.kind} />
                 </TableCell>
@@ -359,13 +454,21 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
                 <TableCell className="font-mono text-xs break-all">{d.request_id || "—"}</TableCell>
                 <TableCell>{d.model || "—"}</TableCell>
                 <TableCell className="tabular-nums">
-                  <Figures figures={d.ledger} side="ledger" unit={unit} />
+                  {renderFigures(d.ledger, "ledger", unit, false, t)}
                 </TableCell>
                 <TableCell className="tabular-nums">
-                  <Figures figures={d.backend} side="backend" unit={unit} converted={converted} />
+                  {renderFigures(d.backend, "backend", unit, converted, t)}
                 </TableCell>
               </TableRow>
             ))}
+            {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+              <tr aria-hidden="true" data-slot="table-spacer">
+                <td
+                  colSpan={7}
+                  style={{ height: virtualWindow.bottomSpacer, padding: 0, border: 0 }}
+                />
+              </tr>
+            ) : null}
           </TableBody>
         </Table>
       )}
@@ -378,23 +481,24 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
   );
 }
 
-type FiguresProps = {
-  figures?: ReconciliationFigures;
-  side: "ledger" | "backend";
-  unit: string;
-  converted?: boolean;
-};
-
-function Figures({ figures: f, side, unit, converted }: FiguresProps) {
-  const { t } = useTranslation("modelGateway");
+function renderFigures(
+  f: ReconciliationFigures | undefined,
+  side: "ledger" | "backend",
+  unit: string,
+  converted: boolean,
+  t: ReturnType<typeof useTranslation<["modelGateway", "status"]>>["t"],
+) {
   if (!f || Object.values(f).every((v) => v === undefined || v === null)) return <>—</>;
   const n = (v?: number) => (v === undefined || v === null ? "—" : formatNumber(v));
   const lines = [
-    t("external.reconcile.tokens", { input: n(f.input_tokens), output: n(f.output_tokens) }),
+    t("modelGateway:external.reconcile.tokens", {
+      input: n(f.input_tokens),
+      output: n(f.output_tokens),
+    }),
   ];
   if (f.cache_read_tokens !== undefined || f.cache_write_tokens !== undefined) {
     lines.push(
-      t("external.reconcile.cache", {
+      t("modelGateway:external.reconcile.cache", {
         read: n(f.cache_read_tokens),
         write: n(f.cache_write_tokens),
       }),
@@ -404,16 +508,16 @@ function Figures({ figures: f, side, unit, converted }: FiguresProps) {
     lines.push(
       t(
         side === "ledger"
-          ? "external.reconcile.estimatedCost"
+          ? "modelGateway:external.reconcile.estimatedCost"
           : converted
-            ? "external.reconcile.convertedCost"
-            : "external.reconcile.standardCost",
+            ? "modelGateway:external.reconcile.convertedCost"
+            : "modelGateway:external.reconcile.standardCost",
         { cost: f.cost },
       ),
     );
   }
   if (f.actual_cost) {
-    lines.push(t("external.reconcile.actualCost", { cost: f.actual_cost, unit }));
+    lines.push(t("modelGateway:external.reconcile.actualCost", { cost: f.actual_cost, unit }));
   }
   return (
     <>
