@@ -753,4 +753,174 @@ func TestRouteHealthBatchClientUnsupportedAndAuthErrors(t *testing.T) {
 			t.Fatalf("oversized response err=%v, want ErrModelGatewayUnavailable (non-unsupported)", err)
 		}
 	})
+
+	t.Run("response_size_exact_limit_and_limit_plus_one", func(t *testing.T) {
+		validPrefix := `{"gateway_instance_id":"gw_1","items":[{"candidates":[]}]}`
+		exactPayload := append([]byte(validPrefix), bytes.Repeat([]byte(" "), maxRouteHealthBatchResponseBytes-len(validPrefix))...)
+		if len(exactPayload) != maxRouteHealthBatchResponseBytes {
+			t.Fatalf("exactPayload len=%d, want %d", len(exactPayload), maxRouteHealthBatchResponseBytes)
+		}
+		overByOneValidPlusSpace := append(append([]byte(nil), exactPayload...), ' ')
+		overByOneValidPlusTrailing := append(append([]byte(nil), exactPayload...), 'x')
+
+		sizeCases := []struct {
+			name    string
+			payload []byte
+			wantErr bool
+		}{
+			{name: "exact_8MiB_valid_json_accepted", payload: exactPayload, wantErr: false},
+			{name: "8MiB_plus_1_trailing_space_rejected", payload: overByOneValidPlusSpace, wantErr: true},
+			{name: "8MiB_plus_1_trailing_byte_rejected", payload: overByOneValidPlusTrailing, wantErr: true},
+		}
+		for _, sc := range sizeCases {
+			t.Run(sc.name, func(t *testing.T) {
+				srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write(sc.payload)
+				}))
+				srv.TLS = &tls.Config{
+					MinVersion:   tls.VersionTLS13,
+					Certificates: []tls.Certificate{srvCert},
+					ClientAuth:   tls.RequireAndVerifyClientCert,
+					ClientCAs:    ca.Pool(),
+				}
+				srv.StartTLS()
+				defer srv.Close()
+
+				client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+				resp, err := client.RouteGroupHealthBatch(context.Background(), RouteHealthBatchRequest{
+					TenantID: "tnt_1",
+					Items:    []RouteHealthBatchItem{{RevisionID: "mrr_1"}},
+				})
+				if sc.wantErr {
+					if err == nil || !errors.Is(err, ErrModelGatewayUnavailable) || errors.Is(err, ErrRouteHealthBatchUnsupported) {
+						t.Fatalf("err=%v, want ErrModelGatewayUnavailable (non-unsupported)", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("unexpected err=%v", err)
+				}
+				if resp.GatewayInstanceID != "gw_1" || len(resp.Items) != 1 {
+					t.Fatalf("unexpected resp=%+v", resp)
+				}
+			})
+		}
+	})
+
+	t.Run("duplicate_and_malformed_json_keys_rejected", func(t *testing.T) {
+		payloadCases := []struct {
+			name    string
+			body    string
+			wantErr bool
+		}{
+			{
+				name:    "valid_sibling_objects_with_same_keys",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[{"inflight":1,"cooldown":{"scope":"model","reason":"x"}}]},{"candidates":[{"inflight":2,"cooldown":{"scope":"key","reason":"y"}}]}]}`,
+				wantErr: false,
+			},
+			{
+				name:    "valid_object_with_more_than_16_unique_keys",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[]}],"k01":1,"k02":2,"k03":3,"k04":4,"k05":5,"k06":6,"k07":7,"k08":8,"k09":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k17":17}`,
+				wantErr: false,
+			},
+			{
+				name:    "duplicate_key_above_16_keys_map_promotion",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[]}],"k01":1,"k02":2,"k03":3,"k04":4,"k05":5,"k06":6,"k07":7,"k08":8,"k09":9,"k10":10,"k11":11,"k12":12,"k13":13,"k14":14,"k15":15,"k16":16,"k01":99}`,
+				wantErr: true,
+			},
+			{
+				name:    "duplicate_top_level_items",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[]}],"items":[]}`,
+				wantErr: true,
+			},
+			{
+				name:    "duplicate_top_level_gateway_instance_id",
+				body:    `{"gateway_instance_id":"gw_1","gateway_instance_id":"gw_2","items":[{"candidates":[]}]}`,
+				wantErr: true,
+			},
+			{
+				name:    "duplicate_case_folded_items",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[]}],"Items":[]}`,
+				wantErr: true,
+			},
+			{
+				name:    "duplicate_unicode_escaped_key",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[]}],"item\u0073":[]}`,
+				wantErr: true,
+			},
+			{
+				name:    "duplicate_unicode_simplefold_long_s",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[]}],"item\u017f":[]}`,
+				wantErr: true,
+			},
+			{
+				name:    "duplicate_unicode_simplefold_kelvin",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"drain_active_key":"a","drain_active_\u212aey":"b","candidates":[]}]}`,
+				wantErr: true,
+			},
+			{
+				name:    "duplicate_nested_item_candidates",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[{"inflight":1}],"candidates":[]}]}`,
+				wantErr: true,
+			},
+			{
+				name:    "duplicate_nested_candidate_field",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[{"inflight":1,"inflight":0}]}]}`,
+				wantErr: true,
+			},
+			{
+				name:    "duplicate_nested_cooldown_field",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[{"cooldown":{"scope":"model","scope":"provider"}}]}]}`,
+				wantErr: true,
+			},
+			{
+				name:    "trailing_second_json_object",
+				body:    `{"gateway_instance_id":"gw_1","items":[{"candidates":[]}]}{"extra":1}`,
+				wantErr: true,
+			},
+			{
+				name:    "top_level_null_rejected",
+				body:    `null`,
+				wantErr: true,
+			},
+			{
+				name:    "excessive_nesting_depth_rejected",
+				body:    `{"gateway_instance_id":"gw_1","items":[],"deep":` + strings.Repeat(`{"a":`, 70) + `1` + strings.Repeat(`}`, 70) + `}`,
+				wantErr: true,
+			},
+		}
+
+		for _, pc := range payloadCases {
+			t.Run(pc.name, func(t *testing.T) {
+				srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write([]byte(pc.body))
+				}))
+				srv.TLS = &tls.Config{
+					MinVersion:   tls.VersionTLS13,
+					Certificates: []tls.Certificate{srvCert},
+					ClientAuth:   tls.RequireAndVerifyClientCert,
+					ClientCAs:    ca.Pool(),
+				}
+				srv.StartTLS()
+				defer srv.Close()
+
+				client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+				_, err := client.RouteGroupHealthBatch(context.Background(), RouteHealthBatchRequest{
+					TenantID: "tnt_1",
+					Items:    []RouteHealthBatchItem{{RevisionID: "mrr_1"}},
+				})
+				if pc.wantErr {
+					if err == nil || !errors.Is(err, ErrModelGatewayUnavailable) || errors.Is(err, ErrRouteHealthBatchUnsupported) {
+						t.Fatalf("err=%v, want ErrModelGatewayUnavailable (non-unsupported)", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("unexpected err=%v", err)
+				}
+			})
+		}
+	})
 }
