@@ -2,6 +2,8 @@ package gateway
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -385,10 +387,7 @@ func TestBudgetGuardRefreshPreservesUncommittedSpendBeforeCutoff(t *testing.T) {
 		t.Fatalf("mid-refresh uncommitted spend before cutoff must still deny (6.0 + 4.5 >= 10.0), got %+v", dMid)
 	}
 	finishMid(false)
-	guard3.mu.Lock()
-	leaked := len(guard3.projPending) + len(guard3.vkPending)
-	guard3.mu.Unlock()
-	if leaked != 0 {
+	if leaked := guard3.pendingScopeCount(); leaked != 0 {
 		t.Fatalf("pending maps leaked %d entries after finish(false)", leaked)
 	}
 }
@@ -417,4 +416,737 @@ func (s *blockingBudgetStore) GetVirtualKeyUsageWindow(_ context.Context, _, _ s
 	}
 	<-s.gate
 	return s.vkUsage, nil
+}
+
+func (g *BudgetGuard) pendingScopeCount() int {
+	total := 0
+	for i := range budgetGuardShards {
+		g.proj.shards[i].mu.Lock()
+		total += len(g.proj.shards[i].pending)
+		g.proj.shards[i].mu.Unlock()
+		g.vk.shards[i].mu.Lock()
+		total += len(g.vk.shards[i].pending)
+		g.vk.shards[i].mu.Unlock()
+	}
+	return total
+}
+
+func (g *BudgetGuard) inflightTotalCount() int32 {
+	var total int32
+	for i := range budgetGuardShards {
+		g.inflight[i].mu.Lock()
+		for _, n := range g.inflight[i].counts {
+			total += n
+		}
+		g.inflight[i].mu.Unlock()
+	}
+	return total
+}
+
+func (g *BudgetGuard) refreshingTotalCount() int {
+	total := 0
+	for i := range budgetGuardShards {
+		g.proj.shards[i].mu.Lock()
+		total += len(g.proj.shards[i].refreshing)
+		g.proj.shards[i].mu.Unlock()
+		g.vk.shards[i].mu.Lock()
+		total += len(g.vk.shards[i].refreshing)
+		g.vk.shards[i].mu.Unlock()
+	}
+	return total
+}
+
+func verifyScopeTableIntegrity(t *testing.T, name string, tbl *budgetScopeTable, maxCap int) int {
+	t.Helper()
+	sumEntries := 0
+	for i := range budgetGuardShards {
+		sh := &tbl.shards[i]
+		sh.mu.Lock()
+		mapLen := len(sh.cache.entries)
+		listLen := 0
+		var prev *budgetCacheEntry
+		for cur := sh.cache.head; cur != nil; cur = cur.next {
+			if cur.prev != prev {
+				sh.mu.Unlock()
+				t.Fatalf("%s shard %d broken prev link", name, i)
+			}
+			if sh.cache.entries[cur.key] != cur {
+				sh.mu.Unlock()
+				t.Fatalf("%s shard %d list node %+v missing from map", name, i, cur.key)
+			}
+			prev = cur
+			listLen++
+			if listLen > mapLen+1 {
+				sh.mu.Unlock()
+				t.Fatalf("%s shard %d cycle detected in LRU list", name, i)
+			}
+		}
+		if prev != sh.cache.tail {
+			sh.mu.Unlock()
+			t.Fatalf("%s shard %d tail pointer mismatch", name, i)
+		}
+		if listLen != mapLen {
+			sh.mu.Unlock()
+			t.Fatalf("%s shard %d listLen=%d != mapLen=%d", name, i, listLen, mapLen)
+		}
+		sumEntries += mapLen
+		sh.mu.Unlock()
+	}
+	if gotTotal := tbl.total.Load(); gotTotal != int64(sumEntries) {
+		t.Fatalf("%s atomic total=%d != actual sumEntries=%d", name, gotTotal, sumEntries)
+	}
+	if sumEntries > maxCap {
+		t.Fatalf("%s sumEntries=%d exceeded maxCap=%d", name, sumEntries, maxCap)
+	}
+	return sumEntries
+}
+
+func TestBudgetGuardSQLSnapshotCoversBoundaries(t *testing.T) {
+	base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	cst := time.FixedZone("CST", 8*3600)
+	est := time.FixedZone("EST", -5*3600)
+
+	cases := []struct {
+		name       string
+		occurredAt time.Time
+		cutoff     time.Time
+		want       bool
+	}{
+		{
+			name:       "exact_equal",
+			occurredAt: base,
+			cutoff:     base,
+			want:       false,
+		},
+		{
+			name:       "same_microsecond_occurred_earlier_ns",
+			occurredAt: base.Add(100 * time.Nanosecond),
+			cutoff:     base.Add(999 * time.Nanosecond),
+			want:       false,
+		},
+		{
+			name:       "same_microsecond_occurred_later_ns",
+			occurredAt: base.Add(999 * time.Nanosecond),
+			cutoff:     base.Add(100 * time.Nanosecond),
+			want:       false,
+		},
+		{
+			name:       "strictly_one_microsecond_earlier",
+			occurredAt: base.Add(999 * time.Nanosecond),
+			cutoff:     base.Add(1000 * time.Nanosecond),
+			want:       true,
+		},
+		{
+			name:       "strictly_one_microsecond_later",
+			occurredAt: base.Add(1000 * time.Nanosecond),
+			cutoff:     base.Add(999 * time.Nanosecond),
+			want:       false,
+		},
+		{
+			name:       "cross_timezone_same_microsecond",
+			occurredAt: base.Add(400 * time.Nanosecond).In(cst),
+			cutoff:     base.Add(700 * time.Nanosecond).In(est),
+			want:       false,
+		},
+		{
+			name:       "cross_timezone_one_microsecond_apart",
+			occurredAt: base.Add(999 * time.Nanosecond).In(cst),
+			cutoff:     base.Add(1000 * time.Nanosecond).In(est),
+			want:       true,
+		},
+		{
+			name:       "midnight_utc_boundary",
+			occurredAt: time.Date(2026, 12, 30, 23, 59, 59, 999999999, time.UTC),
+			cutoff:     time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC),
+			want:       true,
+		},
+		{
+			name:       "year_rollover_boundary",
+			occurredAt: time.Date(2026, 12, 31, 23, 59, 59, 999999500, time.UTC),
+			cutoff:     time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+			want:       true,
+		},
+		{
+			name:       "pre_1970_same_microsecond",
+			occurredAt: time.Date(1969, 12, 31, 23, 59, 59, 999999100, time.UTC),
+			cutoff:     time.Date(1969, 12, 31, 23, 59, 59, 999999900, time.UTC),
+			want:       false,
+		},
+		{
+			name:       "pre_1970_to_epoch",
+			occurredAt: time.Date(1969, 12, 31, 23, 59, 59, 999999999, time.UTC),
+			cutoff:     time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC),
+			want:       true,
+		},
+		{
+			name:       "zero_time_vs_one_us",
+			occurredAt: time.Time{},
+			cutoff:     time.Time{}.Add(time.Microsecond),
+			want:       true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := sqlSnapshotCovers(tc.occurredAt, tc.cutoff)
+			ref := tc.occurredAt.UTC().Truncate(time.Microsecond).Before(tc.cutoff.UTC().Truncate(time.Microsecond))
+			if got != tc.want || got != ref {
+				t.Fatalf("sqlSnapshotCovers(%v, %v) = %v, want %v (ref=%v)", tc.occurredAt, tc.cutoff, got, tc.want, ref)
+			}
+		})
+	}
+}
+
+func TestBudgetGuardOutOfOrderCommittedPendingPruning(t *testing.T) {
+	base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	clk := &fakeClock{now: base}
+	st := &fakeBudgetStore{
+		projLimit: BudgetLimit{BudgetUSDDaily: f64p(1000.0)},
+		projUsage: BudgetWindowUsage{USDDaily: 0, USDMonthly: 0},
+	}
+	guard := NewBudgetGuard(st, clk)
+	guard.cacheTTL = time.Nanosecond
+	instCaller := ModelCaller{Upstream: Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}, InstanceID: "ins_1"}
+
+	offsets := []struct {
+		offset time.Duration
+		usd    float64
+	}{
+		{5 * time.Second, 50.0},
+		{1 * time.Second, 10.0},
+		{4 * time.Second, 40.0},
+		{2 * time.Second, 20.0},
+		{2 * time.Second, 25.0},
+		{3 * time.Second, 30.0},
+	}
+	for _, item := range offsets {
+		fin := guard.BeginPendingSpend("tnt_1", "prj_1", "", base.Add(item.offset), item.usd, 0)
+		fin(true)
+	}
+
+	assertExactProjectDaily := func(cutoff time.Time, wantDaily float64) {
+		t.Helper()
+		clk.now = cutoff
+		st.projLimit = BudgetLimit{BudgetUSDDaily: f64p(wantDaily)}
+		dDeny, err := guard.CheckAndAcquire(t.Context(), instCaller)
+		if err != nil {
+			t.Fatalf("CheckAndAcquire deny probe at %v: %v", cutoff, err)
+		}
+		if wantDaily > 0 && dDeny.Allowed {
+			t.Fatalf("at %v expected denied at limit=%.2f, got allowed", cutoff, wantDaily)
+		}
+		dDeny.Release()
+
+		clk.now = cutoff
+		st.projLimit = BudgetLimit{BudgetUSDDaily: f64p(wantDaily + 0.01)}
+		guard.proj.shards[guard.proj.shardIndex(budgetScopeKey{"tnt_1", "prj_1"})].mu.Lock()
+		delete(guard.proj.shards[guard.proj.shardIndex(budgetScopeKey{"tnt_1", "prj_1"})].cache.entries, budgetScopeKey{"tnt_1", "prj_1"})
+		guard.proj.shards[guard.proj.shardIndex(budgetScopeKey{"tnt_1", "prj_1"})].cache.head = nil
+		guard.proj.shards[guard.proj.shardIndex(budgetScopeKey{"tnt_1", "prj_1"})].cache.tail = nil
+		guard.proj.total.Store(0)
+		guard.proj.shards[guard.proj.shardIndex(budgetScopeKey{"tnt_1", "prj_1"})].mu.Unlock()
+
+		dAllow, err := guard.CheckAndAcquire(t.Context(), instCaller)
+		if err != nil || !dAllow.Allowed {
+			t.Fatalf("at %v expected allowed at limit=%.2f, got (%+v, %v)", cutoff, wantDaily+0.01, dAllow, err)
+		}
+		dAllow.Release()
+	}
+
+	assertExactProjectDaily(base.Add(1*time.Second), 175.0)
+	assertExactProjectDaily(base.Add(1*time.Second+time.Microsecond), 165.0)
+	assertExactProjectDaily(base.Add(2*time.Second), 165.0)
+	assertExactProjectDaily(base.Add(2*time.Second+time.Microsecond), 120.0)
+	assertExactProjectDaily(base.Add(4*time.Second+time.Microsecond), 50.0)
+	assertExactProjectDaily(base.Add(5*time.Second), 50.0)
+	assertExactProjectDaily(base.Add(5*time.Second+time.Microsecond), 0.0)
+
+	if leaked := guard.pendingScopeCount(); leaked != 0 {
+		t.Fatalf("expected 0 pending scopes after pruning all out-of-order commits, got %d", leaked)
+	}
+}
+
+func TestBudgetGuardPendingSingleSlotUpgradeAndWindowRollover(t *testing.T) {
+	base := time.Date(2026, 12, 8, 23, 59, 59, 0, time.UTC)
+	clk := &fakeClock{now: base}
+	st := &fakeBudgetStore{
+		projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0), BudgetUSDMonthly: f64p(20.0)},
+		projUsage: BudgetWindowUsage{USDDaily: 0, USDMonthly: 0},
+	}
+	guard := NewBudgetGuard(st, clk)
+	instCaller := ModelCaller{Upstream: Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}, InstanceID: "ins_1"}
+
+	f1 := guard.BeginPendingSpend("tnt_1", "prj_1", "", base, 3.0, 100)
+	f2 := guard.BeginPendingSpend("tnt_1", "prj_1", "", base, 4.0, 100)
+	f1(false)
+	f3 := guard.BeginPendingSpend("tnt_1", "prj_1", "", base, 6.5, 100)
+
+	d, err := guard.CheckAndAcquire(t.Context(), instCaller)
+	if err != nil || d.Allowed || d.Reason != "project_budget_exceeded" {
+		t.Fatalf("expected project_budget_exceeded (4.0 + 6.5 >= 10.0), got (%+v, %v)", d, err)
+	}
+
+	clk.now = time.Date(2026, 12, 9, 0, 0, 1, 0, time.UTC)
+	dNextDay, err := guard.CheckAndAcquire(t.Context(), instCaller)
+	if err != nil || !dNextDay.Allowed {
+		t.Fatalf("next UTC day should not count yesterday's pending toward daily cap (daily=0<10, monthly=10.5<20), got (%+v, %v)", dNextDay, err)
+	}
+	dNextDay.Release()
+
+	st.projLimit = BudgetLimit{BudgetUSDDaily: f64p(10.0), BudgetUSDMonthly: f64p(10.0)}
+	clk.now = clk.now.Add(20 * time.Second)
+	dMonthCap, err := guard.CheckAndAcquire(t.Context(), instCaller)
+	if err != nil || dMonthCap.Allowed || dMonthCap.Reason != "project_budget_exceeded" {
+		t.Fatalf("same UTC month must still count yesterday's pending toward monthly cap (10.5 >= 10.0), got (%+v, %v)", dMonthCap, err)
+	}
+
+	clk.now = time.Date(2027, 1, 1, 0, 0, 1, 0, time.UTC)
+	dNextMonth, err := guard.CheckAndAcquire(t.Context(), instCaller)
+	if err != nil || !dNextMonth.Allowed {
+		t.Fatalf("next UTC month should not count prior month's pending toward monthly cap, got (%+v, %v)", dNextMonth, err)
+	}
+	dNextMonth.Release()
+
+	f2(true)
+	f3(true)
+	if leaked := guard.pendingScopeCount(); leaked != 0 {
+		t.Fatalf("expected 0 pending scopes after draining upgraded scope, got %d", leaked)
+	}
+}
+
+func TestBudgetGuardLRUEvictionPreservesHotEntriesPastCapacity(t *testing.T) {
+	t.Run("small_capacity_cross_shard_eviction_and_cap_1", func(t *testing.T) {
+		base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+		clk := &fakeClock{now: base}
+		st := &fakeBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(100.0)},
+			projUsage: BudgetWindowUsage{USDDaily: 1.0},
+		}
+		guard := NewBudgetGuard(st, clk)
+		guard.proj.maxEntries = 10
+
+		for i := range 50 {
+			d, err := guard.CheckAndAcquire(t.Context(), ModelCaller{
+				Upstream:   Upstream{TenantID: fmt.Sprintf("tnt_%d", i), ProjectID: fmt.Sprintf("prj_%d", i)},
+				InstanceID: "ins_1",
+			})
+			if err != nil || !d.Allowed {
+				t.Fatalf("CheckAndAcquire[%d] = (%+v, %v)", i, d, err)
+			}
+			d.Release()
+			verifyScopeTableIntegrity(t, "proj_cap10", &guard.proj, 10)
+		}
+
+		guard1 := NewBudgetGuard(st, newAtomicBenchClock(base))
+		guard1.proj.maxEntries = 1
+		var wg sync.WaitGroup
+		for w := range 16 {
+			wg.Add(1)
+			go func(worker int) {
+				defer wg.Done()
+				for i := range 25 {
+					d, err := guard1.CheckAndAcquire(t.Context(), ModelCaller{
+						Upstream:   Upstream{TenantID: fmt.Sprintf("tnt_%d_%d", worker, i), ProjectID: "prj_1"},
+						InstanceID: "ins_1",
+					})
+					if err != nil || !d.Allowed {
+						t.Errorf("cap=1 CheckAndAcquire failed: (%+v, %v)", d, err)
+						return
+					}
+					d.Release()
+				}
+			}(w)
+		}
+		wg.Wait()
+		verifyScopeTableIntegrity(t, "proj_cap1", &guard1.proj, 1)
+	})
+
+	t.Run("expired_entries_evicted_before_live_hot_entries", func(t *testing.T) {
+		base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+		clk := &fakeClock{now: base}
+		st := &fakeBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(100.0)},
+			projUsage: BudgetWindowUsage{USDDaily: 1.0},
+		}
+		guard := NewBudgetGuard(st, clk)
+		guard.proj.maxEntries = 4
+
+		shard0Keys := make([]ModelCaller, 0, 5)
+		for i := range 5000 {
+			tid := fmt.Sprintf("tnt_exp_%d", i)
+			pid := "prj_1"
+			if guard.proj.shardIndex(budgetScopeKey{tenantID: tid, scopeID: pid}) == 0 {
+				shard0Keys = append(shard0Keys, ModelCaller{
+					Upstream:   Upstream{TenantID: tid, ProjectID: pid},
+					InstanceID: "ins_1",
+				})
+				if len(shard0Keys) == 5 {
+					break
+				}
+			}
+		}
+		if len(shard0Keys) < 5 {
+			t.Fatalf("failed to find 5 keys in shard 0")
+		}
+
+		for i := range 2 {
+			d, err := guard.CheckAndAcquire(t.Context(), shard0Keys[i])
+			if err != nil || !d.Allowed {
+				t.Fatalf("warm old[%d] failed: (%+v, %v)", i, d, err)
+			}
+			d.Release()
+		}
+		clk.now = base.Add(10 * time.Second)
+		for i := 2; i < 4; i++ {
+			d, err := guard.CheckAndAcquire(t.Context(), shard0Keys[i])
+			if err != nil || !d.Allowed {
+				t.Fatalf("warm live[%d] failed: (%+v, %v)", i, d, err)
+			}
+			d.Release()
+		}
+		clk.now = base.Add(16 * time.Second)
+		dNew, err := guard.CheckAndAcquire(t.Context(), shard0Keys[4])
+		if err != nil || !dNew.Allowed {
+			t.Fatalf("insert 5th failed: (%+v, %v)", dNew, err)
+		}
+		dNew.Release()
+
+		queriesBefore := st.projQueries.Load()
+		for i := 2; i < 5; i++ {
+			d, err := guard.CheckAndAcquire(t.Context(), shard0Keys[i])
+			if err != nil || !d.Allowed {
+				t.Fatalf("live[%d] recheck failed: (%+v, %v)", i, d, err)
+			}
+			d.Release()
+		}
+		if got := st.projQueries.Load(); got != queriesBefore {
+			t.Fatalf("live entries should remain cached after expired eviction; extra queries = %d", got-queriesBefore)
+		}
+		verifyScopeTableIntegrity(t, "proj_expired", &guard.proj, 4)
+	})
+
+	t.Run("20001_active_projects_no_full_cache_wipe", func(t *testing.T) {
+		base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+		clk := &fakeClock{now: base}
+		st := &fakeBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(100.0)},
+			projUsage: BudgetWindowUsage{USDDaily: 1.0},
+		}
+		guard := NewBudgetGuard(st, clk)
+
+		callers := make([]ModelCaller, maxBudgetCacheEntries+1)
+		for i := range callers {
+			callers[i] = ModelCaller{
+				Upstream:   Upstream{TenantID: fmt.Sprintf("tnt_%05d", i), ProjectID: fmt.Sprintf("prj_%05d", i)},
+				InstanceID: "ins_1",
+			}
+		}
+		for i := range maxBudgetCacheEntries {
+			d, err := guard.CheckAndAcquire(t.Context(), callers[i])
+			if err != nil || !d.Allowed {
+				t.Fatalf("warm[%d] failed: (%+v, %v)", i, d, err)
+			}
+			d.Release()
+		}
+		for i := range 100 {
+			d, err := guard.CheckAndAcquire(t.Context(), callers[i])
+			if err != nil || !d.Allowed {
+				t.Fatalf("touch hot[%d] failed: (%+v, %v)", i, d, err)
+			}
+			d.Release()
+		}
+		if got := st.projQueries.Load(); got != maxBudgetCacheEntries {
+			t.Fatalf("queries after 20000 warmups + 100 hot hits = %d, want %d", got, maxBudgetCacheEntries)
+		}
+
+		dOverflow, err := guard.CheckAndAcquire(t.Context(), callers[maxBudgetCacheEntries])
+		if err != nil || !dOverflow.Allowed {
+			t.Fatalf("overflow[20000] failed: (%+v, %v)", dOverflow, err)
+		}
+		dOverflow.Release()
+
+		countAfter := verifyScopeTableIntegrity(t, "proj_20001", &guard.proj, maxBudgetCacheEntries)
+		if countAfter != maxBudgetCacheEntries {
+			t.Fatalf("cache count after 20001st insert = %d, want %d (must not wipe cache)", countAfter, maxBudgetCacheEntries)
+		}
+
+		queriesBeforeHot := st.projQueries.Load()
+		for i := range 100 {
+			d, err := guard.CheckAndAcquire(t.Context(), callers[i])
+			if err != nil || !d.Allowed {
+				t.Fatalf("hot[%d] after overflow failed: (%+v, %v)", i, d, err)
+			}
+			d.Release()
+		}
+		if extra := st.projQueries.Load() - queriesBeforeHot; extra != 0 {
+			t.Fatalf("hot entries must survive 20001st insert without miss, got %d extra DB fetches", extra)
+		}
+	})
+
+	t.Run("eviction_preserves_uncommitted_pending_spend", func(t *testing.T) {
+		base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+		clk := &fakeClock{now: base}
+		st := &fakeBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
+			projUsage: BudgetWindowUsage{USDDaily: 2.0, USDMonthly: 2.0},
+		}
+		guard := NewBudgetGuard(st, clk)
+		guard.proj.maxEntries = 4
+
+		target := ModelCaller{Upstream: Upstream{TenantID: "tnt_target", ProjectID: "prj_target"}, InstanceID: "ins_1"}
+		d0, err := guard.CheckAndAcquire(t.Context(), target)
+		if err != nil || !d0.Allowed {
+			t.Fatalf("initial target CheckAndAcquire = (%+v, %v)", d0, err)
+		}
+		d0.Release()
+
+		finishPending := guard.BeginPendingSpend("tnt_target", "prj_target", "", base, 8.5, 500)
+		for i := range 20 {
+			d, err := guard.CheckAndAcquire(t.Context(), ModelCaller{
+				Upstream:   Upstream{TenantID: fmt.Sprintf("tnt_evict_%d", i), ProjectID: "prj_x"},
+				InstanceID: "ins_1",
+			})
+			if err != nil || !d.Allowed {
+				t.Fatalf("evictor[%d] failed: (%+v, %v)", i, d, err)
+			}
+			d.Release()
+		}
+
+		dDenied, err := guard.CheckAndAcquire(t.Context(), target)
+		if err != nil || dDenied.Allowed || dDenied.Reason != "project_budget_exceeded" {
+			t.Fatalf("evicted target with active uncommitted pending spend must still deny (2.0 + 8.5 >= 10.0), got (%+v, %v)", dDenied, err)
+		}
+		finishPending(false)
+		if leaked := guard.pendingScopeCount(); leaked != 0 {
+			t.Fatalf("expected 0 pending scopes after finish(false), got %d", leaked)
+		}
+	})
+}
+
+func TestBudgetGuardScopeKeyIsolationAndEdgeCases(t *testing.T) {
+	base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	clk := &fakeClock{now: base}
+	st := &fakeBudgetStore{
+		projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
+		projUsage: BudgetWindowUsage{USDDaily: 1.0, USDMonthly: 1.0},
+		vkUsage:   BudgetWindowUsage{USDDaily: 1.0, USDMonthly: 1.0},
+	}
+	guard := NewBudgetGuard(st, clk)
+
+	callerA := ModelCaller{Upstream: Upstream{TenantID: "a|b", ProjectID: "c"}, InstanceID: "ins_1"}
+	callerB := ModelCaller{Upstream: Upstream{TenantID: "a", ProjectID: "b|c"}, InstanceID: "ins_1"}
+
+	for _, c := range []ModelCaller{callerA, callerB} {
+		d, err := guard.CheckAndAcquire(t.Context(), c)
+		if err != nil || !d.Allowed {
+			t.Fatalf("initial %+v = (%+v, %v)", c, d, err)
+		}
+		d.Release()
+	}
+	if got := st.projQueries.Load(); got != 2 {
+		t.Fatalf("delimiter-distinct scope keys must not collide; projQueries=%d want 2", got)
+	}
+
+	guard.RecordSpend("a|b", "c", "", 9.5, 0)
+	dA, err := guard.CheckAndAcquire(t.Context(), callerA)
+	if err != nil || dA.Allowed || dA.Reason != "project_budget_exceeded" {
+		t.Fatalf("callerA should be denied, got (%+v, %v)", dA, err)
+	}
+	dB, err := guard.CheckAndAcquire(t.Context(), callerB)
+	if err != nil || !dB.Allowed {
+		t.Fatalf("callerB must remain isolated from callerA spend, got (%+v, %v)", dB, err)
+	}
+	dB.Release()
+
+	var nilGuard *BudgetGuard
+	dNil, err := nilGuard.CheckAndAcquire(t.Context(), callerA)
+	if err != nil || !dNil.Allowed || dNil.Release == nil {
+		t.Fatalf("nil guard CheckAndAcquire = (%+v, %v)", dNil, err)
+	}
+	dNil.Release()
+	nilGuard.BeginPendingSpend("a", "b", "c", base, 1, 1)(true)
+	nilGuard.RecordSpend("a", "b", "c", 1, 1)
+	nilGuard.RecordSpendAt("a", "b", "c", base, 1, 1)
+
+	zeroGuard := &BudgetGuard{store: st}
+	dZero, err := zeroGuard.CheckAndAcquire(t.Context(), ModelCaller{
+		Upstream:       Upstream{TenantID: "tnt_z", ProjectID: "prj_z"},
+		VirtualKeyID:   "mvk_z",
+		BudgetUSDDaily: f64p(10.0),
+		MaxConcurrency: i32p(1),
+	})
+	if err != nil || !dZero.Allowed {
+		t.Fatalf("zero-value BudgetGuard CheckAndAcquire = (%+v, %v)", dZero, err)
+	}
+	dZero.Release()
+	finZero := zeroGuard.BeginPendingSpend("tnt_z", "prj_z", "mvk_z", time.Time{}, 0.5, 10)
+	finZero(false)
+	if leaked := zeroGuard.pendingScopeCount(); leaked != 0 {
+		t.Fatalf("zero-value guard leaked %d pending scopes", leaked)
+	}
+}
+
+func TestBudgetGuardCanceledContextAndFetchErrorCleanup(t *testing.T) {
+	base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	clk := newAtomicBenchClock(base)
+	started := make(chan struct{}, 2)
+	gate := make(chan struct{})
+	st := &blockingBudgetStore{
+		projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
+		projUsage: BudgetWindowUsage{USDDaily: 1.0},
+		started:   started,
+		gate:      gate,
+	}
+	guard := NewBudgetGuard(st, clk)
+	caller := ModelCaller{Upstream: Upstream{TenantID: "tnt_c", ProjectID: "prj_c"}, InstanceID: "ins_1"}
+
+	ctxA, cancelA := context.WithCancel(t.Context())
+	errA := make(chan error, 1)
+	go func() {
+		_, err := guard.CheckAndAcquire(ctxA, caller)
+		errA <- err
+	}()
+	<-started
+
+	resB := make(chan BudgetDecision, 1)
+	errB := make(chan error, 1)
+	go func() {
+		d, err := guard.CheckAndAcquire(t.Context(), caller)
+		if err != nil {
+			errB <- err
+			return
+		}
+		resB <- d
+	}()
+
+	cancelA()
+	if err := <-errA; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled caller err = %v, want context.Canceled", err)
+	}
+	close(gate)
+
+	select {
+	case err := <-errB:
+		t.Fatalf("peer caller failed after first caller canceled: %v", err)
+	case d := <-resB:
+		if !d.Allowed {
+			t.Fatalf("peer caller expected allowed, got %+v", d)
+		}
+		d.Release()
+	}
+
+	if leaked := guard.refreshingTotalCount(); leaked != 0 {
+		t.Fatalf("refreshing map leaked %d trackers after shared fetch", leaked)
+	}
+
+	errStore := &errorBudgetStore{err: errors.New("db unavailable")}
+	guardErr := NewBudgetGuard(errStore, clk)
+	if _, err := guardErr.CheckAndAcquire(t.Context(), caller); err == nil {
+		t.Fatalf("expected error from errorBudgetStore")
+	}
+	if leaked := guardErr.refreshingTotalCount(); leaked != 0 {
+		t.Fatalf("refreshing map leaked %d trackers after fetch error", leaked)
+	}
+}
+
+type errorBudgetStore struct {
+	err error
+}
+
+func (s *errorBudgetStore) GetProjectBudgetAndUsage(_ context.Context, _, _ string, _, _, _ time.Time) (BudgetLimit, BudgetWindowUsage, error) {
+	return BudgetLimit{}, BudgetWindowUsage{}, s.err
+}
+
+func (s *errorBudgetStore) GetVirtualKeyUsageWindow(_ context.Context, _, _ string, _, _, _ time.Time) (BudgetWindowUsage, error) {
+	return BudgetWindowUsage{}, s.err
+}
+
+func TestBudgetGuardConcurrentMultiTenantStress(t *testing.T) {
+	base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	clk := newAtomicBenchClock(base)
+	st := &fakeBudgetStore{
+		projLimit: BudgetLimit{BudgetUSDDaily: f64p(1_000_000.0), BudgetUSDMonthly: f64p(10_000_000.0)},
+		projUsage: BudgetWindowUsage{USDDaily: 1.0, USDMonthly: 1.0},
+		vkUsage:   BudgetWindowUsage{USDDaily: 0.5, USDMonthly: 0.5},
+	}
+	guard := NewBudgetGuard(st, clk)
+	guard.proj.maxEntries = 32
+	guard.vk.maxEntries = 32
+	guard.cacheTTL = 2 * time.Millisecond
+
+	const (
+		workers = 24
+		iters   = 150
+	)
+	var wg sync.WaitGroup
+	for w := range workers {
+		wg.Add(1)
+		go func(worker int) {
+			defer wg.Done()
+			for i := range iters {
+				tid := fmt.Sprintf("tnt_%02d", (worker+i)%16)
+				pid := fmt.Sprintf("prj_%02d", i%4)
+				vkid := fmt.Sprintf("mvk_%02d_%02d", (worker+i)%16, i%3)
+				mc := ModelCaller{
+					Upstream:       Upstream{TenantID: tid, ProjectID: pid},
+					VirtualKeyID:   vkid,
+					BudgetUSDDaily: f64p(1_000_000.0),
+					MaxConcurrency: i32p(8),
+				}
+				d, err := guard.CheckAndAcquire(t.Context(), mc)
+				if err != nil {
+					t.Errorf("CheckAndAcquire error: %v", err)
+					return
+				}
+				now := clk.Now()
+				occurredAt := now.Add(time.Duration((i%5)-2) * time.Microsecond)
+				fin := guard.BeginPendingSpend(tid, pid, vkid, occurredAt, 0.01, 10)
+				if i%7 == 0 {
+					clk.Set(now.Add(time.Millisecond))
+				}
+				if i%5 == 0 {
+					guard.RecordSpendAt(tid, pid, vkid, occurredAt, 0.005, 5)
+				}
+				fin(i%4 != 0)
+				fin(true)
+				d.Release()
+				d.Release()
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	if inf := guard.inflightTotalCount(); inf != 0 {
+		t.Fatalf("inflight leaked %d active reservations", inf)
+	}
+	if ref := guard.refreshingTotalCount(); ref != 0 {
+		t.Fatalf("refreshing leaked %d trackers", ref)
+	}
+	verifyScopeTableIntegrity(t, "stress_proj", &guard.proj, 32)
+	verifyScopeTableIntegrity(t, "stress_vk", &guard.vk, 32)
+
+	clk.Set(clk.Now().Add(time.Hour))
+	for tIdx := range 16 {
+		tid := fmt.Sprintf("tnt_%02d", tIdx)
+		for pIdx := range 4 {
+			pid := fmt.Sprintf("prj_%02d", pIdx)
+			for vIdx := range 3 {
+				vkid := fmt.Sprintf("mvk_%02d_%02d", tIdx, vIdx)
+				d, err := guard.CheckAndAcquire(t.Context(), ModelCaller{
+					Upstream:       Upstream{TenantID: tid, ProjectID: pid},
+					VirtualKeyID:   vkid,
+					BudgetUSDDaily: f64p(1_000_000.0),
+				})
+				if err != nil || !d.Allowed {
+					t.Fatalf("drain CheckAndAcquire failed: (%+v, %v)", d, err)
+				}
+				d.Release()
+			}
+		}
+	}
+	if leaked := guard.pendingScopeCount(); leaked != 0 {
+		t.Fatalf("expected 0 pending scopes after advancing clock past all commits and refreshing, got %d", leaked)
+	}
+	verifyScopeTableIntegrity(t, "stress_proj_post", &guard.proj, 32)
+	verifyScopeTableIntegrity(t, "stress_vk_post", &guard.vk, 32)
 }
