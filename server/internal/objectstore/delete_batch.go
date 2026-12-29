@@ -80,6 +80,12 @@ func (s *Store) DeleteBatch(ctx context.Context, scope Scope, keys []string) err
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if len(unique) == 1 {
+		if err := s.removeObjectIdempotent(ctx, unique[0]); err != nil {
+			return &DeleteBatchError{Failed: map[string]error{unique[0]: err}}
+		}
+		return nil
+	}
 
 	if endpointURL := s.cli.EndpointURL(); endpointURL != nil && s3utils.IsGoogleEndpoint(*endpointURL) {
 		failed := make(map[string]error)

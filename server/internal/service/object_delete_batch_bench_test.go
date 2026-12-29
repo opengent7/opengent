@@ -81,6 +81,8 @@ type svcMockS3 struct {
 	rtt              time.Duration
 	deleteRTT        time.Duration
 	failKeys         map[string]string
+	batchHTTPStatus  int
+	batchErrorCode   string
 	rawDeleteBody    string
 	totalReqs        atomic.Int64
 	deleteHTTPReqs   atomic.Int64
@@ -182,6 +184,16 @@ func (m *svcMockS3) handle(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		if m.batchHTTPStatus != 0 {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(m.batchHTTPStatus)
+			code := m.batchErrorCode
+			if code == "" {
+				code = "InternalError"
+			}
+			_ = xml.NewEncoder(w).Encode(svcMockS3ErrorXML{Code: code, Message: "forced error"})
+			return
+		}
 		if m.rawDeleteBody != "" {
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(http.StatusOK)
@@ -213,9 +225,23 @@ func (m *svcMockS3) handle(w http.ResponseWriter, r *http.Request) {
 		trimmed := strings.TrimPrefix(r.URL.Path, "/")
 		_, key, _ := strings.Cut(trimmed, "/")
 		if code, fail := m.failKeys[key]; fail {
+			if code == "NoSuchKey" {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(http.StatusForbidden)
 			_ = xml.NewEncoder(w).Encode(svcMockS3ErrorXML{Code: code, Message: "injected", Key: key})
+			return
+		}
+		if m.batchHTTPStatus != 0 {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(m.batchHTTPStatus)
+			code := m.batchErrorCode
+			if code == "" {
+				code = "InternalError"
+			}
+			_ = xml.NewEncoder(w).Encode(svcMockS3ErrorXML{Code: code, Message: "forced error", Key: key})
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

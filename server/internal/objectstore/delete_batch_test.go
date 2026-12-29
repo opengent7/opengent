@@ -34,6 +34,21 @@ func (c *closeHookReadCloser) Close() error {
 	return err
 }
 
+func (m *mockS3Server) storeWithMaxRetries(tb testing.TB, maxRetries int) *Store {
+	tb.Helper()
+	cli, err := minio.New(strings.TrimPrefix(m.srv.URL, "http://"), &minio.Options{
+		Creds:        credentials.NewStaticV4("ak", "sk", ""),
+		Secure:       false,
+		Region:       "us-east-1",
+		BucketLookup: minio.BucketLookupPath,
+		MaxRetries:   maxRetries,
+	})
+	if err != nil {
+		tb.Fatalf("minio.New: %v", err)
+	}
+	return &Store{cli: cli, bucket: "bench-bucket", ttl: 5 * time.Minute}
+}
+
 func TestObjectStoreDeleteBatchFailClosedScopeValidation(t *testing.T) {
 	scopeA, err := TenantScope(tenantA)
 	if err != nil {
@@ -95,6 +110,18 @@ func TestObjectStoreDeleteBatchFailClosedScopeValidation(t *testing.T) {
 			scope:   scopeA,
 			keys:    []string{validA(0), validB, validA(1)},
 			wantErr: ErrOutOfScope,
+		},
+		{
+			name:    "cross-tenant key at exact index 1001 in chunk 2",
+			scope:   scopeA,
+			keys:    append(append(slices.Clone(manyValid[:1001]), validB), manyValid[1001:]...),
+			wantErr: ErrOutOfScope,
+		},
+		{
+			name:    "dot-dot traversal at exact index 1001 in chunk 2",
+			scope:   scopeA,
+			keys:    append(append(slices.Clone(manyValid[:1001]), "tenants/"+tenantA+"/../"+tenantB+"/escape.pack"), manyValid[1001:]...),
+			wantErr: ErrInvalidKey,
 		},
 		{
 			name:    "cross-tenant key at last index past chunk boundary (1200+1)",
@@ -183,21 +210,24 @@ func TestObjectStoreDeleteBatchChunkingAndDedup(t *testing.T) {
 	}
 
 	cases := []struct {
-		name         string
-		n            int
-		duplicate    bool
-		wantReqs     int64
-		wantMaxBatch int64
-		wantDeleted  int
+		name           string
+		n              int
+		duplicate      bool
+		wantBatchReqs  int64
+		wantSingleReqs int64
+		wantMaxBatch   int64
+		wantDeleted    int
 	}{
-		{name: "empty", n: 0, wantReqs: 0, wantMaxBatch: 0, wantDeleted: 0},
-		{name: "single", n: 1, wantReqs: 1, wantMaxBatch: 1, wantDeleted: 1},
-		{name: "dedup_duplicates", n: 5, duplicate: true, wantReqs: 1, wantMaxBatch: 5, wantDeleted: 5},
-		{name: "boundary_999", n: 999, wantReqs: 1, wantMaxBatch: 999, wantDeleted: 999},
-		{name: "boundary_1000", n: 1000, wantReqs: 1, wantMaxBatch: 1000, wantDeleted: 1000},
-		{name: "boundary_1001", n: 1001, wantReqs: 2, wantMaxBatch: 1000, wantDeleted: 1001},
-		{name: "boundary_2000", n: 2000, wantReqs: 2, wantMaxBatch: 1000, wantDeleted: 2000},
-		{name: "boundary_2500", n: 2500, wantReqs: 3, wantMaxBatch: 1000, wantDeleted: 2500},
+		{name: "empty", n: 0, wantBatchReqs: 0, wantSingleReqs: 0, wantMaxBatch: 0, wantDeleted: 0},
+		{name: "single", n: 1, wantBatchReqs: 0, wantSingleReqs: 1, wantMaxBatch: 0, wantDeleted: 1},
+		{name: "single_dedup", n: 1, duplicate: true, wantBatchReqs: 0, wantSingleReqs: 1, wantMaxBatch: 0, wantDeleted: 1},
+		{name: "pair", n: 2, wantBatchReqs: 1, wantSingleReqs: 0, wantMaxBatch: 2, wantDeleted: 2},
+		{name: "dedup_duplicates", n: 5, duplicate: true, wantBatchReqs: 1, wantSingleReqs: 0, wantMaxBatch: 5, wantDeleted: 5},
+		{name: "boundary_999", n: 999, wantBatchReqs: 1, wantSingleReqs: 0, wantMaxBatch: 999, wantDeleted: 999},
+		{name: "boundary_1000", n: 1000, wantBatchReqs: 1, wantSingleReqs: 0, wantMaxBatch: 1000, wantDeleted: 1000},
+		{name: "boundary_1001", n: 1001, wantBatchReqs: 2, wantSingleReqs: 0, wantMaxBatch: 1000, wantDeleted: 1001},
+		{name: "boundary_2000", n: 2000, wantBatchReqs: 2, wantSingleReqs: 0, wantMaxBatch: 1000, wantDeleted: 2000},
+		{name: "boundary_2500", n: 2500, wantBatchReqs: 3, wantSingleReqs: 0, wantMaxBatch: 1000, wantDeleted: 2500},
 	}
 
 	for _, tc := range cases {
@@ -215,8 +245,11 @@ func TestObjectStoreDeleteBatchChunkingAndDedup(t *testing.T) {
 			if err := st.DeleteBatch(context.Background(), scope, input); err != nil {
 				t.Fatalf("DeleteBatch() err = %v", err)
 			}
-			if got := srv.batchDeleteReqs.Load(); got != tc.wantReqs {
-				t.Fatalf("batchDeleteReqs = %d, want %d", got, tc.wantReqs)
+			if got := srv.batchDeleteReqs.Load(); got != tc.wantBatchReqs {
+				t.Fatalf("batchDeleteReqs = %d, want %d", got, tc.wantBatchReqs)
+			}
+			if got := srv.singleDeleteReqs.Load(); got != tc.wantSingleReqs {
+				t.Fatalf("singleDeleteReqs = %d, want %d", got, tc.wantSingleReqs)
 			}
 			if got := srv.maxBatchSize.Load(); got != tc.wantMaxBatch {
 				t.Fatalf("maxBatchSize = %d, want %d", got, tc.wantMaxBatch)
@@ -229,6 +262,61 @@ func TestObjectStoreDeleteBatchChunkingAndDedup(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("duplicates spanning across chunk boundary collapse before chunking", func(t *testing.T) {
+		unique1000 := makeBenchKeys(t, scope, 1000)
+		input := make([]string, 0, 1250)
+		input = append(input, unique1000...)
+		for i := range 250 {
+			input = append(input, unique1000[i*4])
+		}
+
+		srv := newMockS3Server(mockS3Config{recordKeys: true})
+		defer srv.close()
+		st := srv.store(t)
+
+		if err := st.DeleteBatch(context.Background(), scope, input); err != nil {
+			t.Fatalf("DeleteBatch() err = %v", err)
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 1 {
+			t.Fatalf("batchDeleteReqs = %d, want 1 (duplicates past index 1000 must collapse before chunking)", got)
+		}
+		if len(srv.deletedKeys) != 1000 || !slices.Equal(srv.deletedKeys, unique1000) {
+			t.Fatalf("deletedKeys len = %d, want exact 1000 unique keys", len(srv.deletedKeys))
+		}
+	})
+
+	t.Run("duplicates interleaved across 2 chunks collapse cleanly and preserve partial errors", func(t *testing.T) {
+		unique1005 := makeBenchKeys(t, scope, 1005)
+		input := make([]string, 0, 1300)
+		input = append(input, unique1005[:1000]...)
+		input = append(input, unique1005[10], unique1005[500], unique1005[999])
+		input = append(input, unique1005[1000:]...)
+		input = append(input, unique1005[1002], unique1005[10], unique1005[1004])
+
+		failKeys := map[string]mockS3DeleteErr{
+			unique1005[10]:   {Key: unique1005[10], Code: "AccessDenied", Message: "denied 10"},
+			unique1005[1002]: {Key: unique1005[1002], Code: "AccessDenied", Message: "denied 1002"},
+		}
+		srv := newMockS3Server(mockS3Config{failKeys: failKeys, recordKeys: true})
+		defer srv.close()
+		st := srv.store(t)
+
+		err := st.DeleteBatch(context.Background(), scope, input)
+		var batchErr *DeleteBatchError
+		if !errors.As(err, &batchErr) {
+			t.Fatalf("expected *DeleteBatchError, got %v", err)
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 2 {
+			t.Fatalf("batchDeleteReqs = %d, want 2", got)
+		}
+		if len(batchErr.Failed) != 2 || batchErr.Failed[unique1005[10]] == nil || batchErr.Failed[unique1005[1002]] == nil {
+			t.Fatalf("unexpected Failed map: %v", batchErr.Failed)
+		}
+		if len(srv.deletedKeys) != 1003 {
+			t.Fatalf("deletedKeys = %d, want 1003 (zero duplicate deletes)", len(srv.deletedKeys))
+		}
+	})
 }
 
 func TestObjectStoreDeleteBatchIdempotencyAndBucketErrors(t *testing.T) {
@@ -250,6 +338,30 @@ func TestObjectStoreDeleteBatchIdempotencyAndBucketErrors(t *testing.T) {
 
 		if err := st.DeleteBatch(context.Background(), scope, keys); err != nil {
 			t.Fatalf("DeleteBatch() with NoSuchKey err = %v, want nil", err)
+		}
+	})
+
+	t.Run("single key NoSuchKey is idempotent and single key 403 returns DeleteBatchError", func(t *testing.T) {
+		k := keys[0]
+		srv := newMockS3Server(mockS3Config{
+			singleNotFoundKeys: map[string]bool{k: true},
+		})
+		st := srv.store(t)
+		if err := st.DeleteBatch(context.Background(), scope, []string{k}); err != nil {
+			t.Fatalf("single key NoSuchKey err = %v, want nil", err)
+		}
+		srv.close()
+
+		srvFail := newMockS3Server(mockS3Config{
+			singleFailDetails: map[string]mockS3SingleFail{
+				k: {status: http.StatusForbidden, code: "AccessDenied"},
+			},
+		})
+		defer srvFail.close()
+		err := srvFail.storeWithMaxRetries(t, 1).DeleteBatch(context.Background(), scope, []string{k})
+		var batchErr *DeleteBatchError
+		if !errors.As(err, &batchErr) || batchErr.Failed[k] == nil {
+			t.Fatalf("single key 403 err = %v, want *DeleteBatchError with key %s", err, k)
 		}
 	})
 
@@ -512,6 +624,134 @@ func TestObjectStoreDeleteBatchPartialAndMalformedFailures(t *testing.T) {
 			t.Fatalf("expected only keys[1] failed, got %v", batchErr.Failed)
 		}
 	})
+
+	for _, tc := range []struct {
+		name   string
+		status int
+		code   string
+	}{
+		{name: "HTTP_403_AccessDenied", status: http.StatusForbidden, code: "AccessDenied"},
+		{name: "HTTP_429_SlowDown", status: http.StatusTooManyRequests, code: "SlowDown"},
+		{name: "HTTP_500_InternalError", status: http.StatusInternalServerError, code: "InternalError"},
+		{name: "HTTP_503_ServiceUnavailable", status: http.StatusServiceUnavailable, code: "ServiceUnavailable"},
+	} {
+		t.Run(tc.name+"_aborts_remaining_chunks_and_fails_all_keys", func(t *testing.T) {
+			keys := makeBenchKeys(t, scope, 1500)
+			srv := newMockS3Server(mockS3Config{
+				batchHTTPStatus: tc.status,
+				batchErrorCode:  tc.code,
+			})
+			defer srv.close()
+			st := srv.storeWithMaxRetries(t, 1)
+
+			err := st.DeleteBatch(context.Background(), scope, keys)
+			var batchErr *DeleteBatchError
+			if !errors.As(err, &batchErr) {
+				t.Fatalf("expected *DeleteBatchError, got %v", err)
+			}
+			if len(batchErr.Failed) != len(keys) {
+				t.Fatalf("failed count = %d, want %d", len(batchErr.Failed), len(keys))
+			}
+			if got := srv.batchDeleteReqs.Load(); got != 1 {
+				t.Fatalf("batchDeleteReqs = %d, want 1 (must abort chunk 2)", got)
+			}
+		})
+	}
+
+	t.Run("HTTP 503 on chunk 2 preserves chunk 1 confirmed deletes and fails chunk 2 and 3", func(t *testing.T) {
+		keys := makeBenchKeys(t, scope, 2500)
+		srv := newMockS3Server(mockS3Config{
+			batchHTTPStatus: http.StatusServiceUnavailable,
+			batchFailReqNum: 2,
+			batchErrorCode:  "ServiceUnavailable",
+			recordKeys:      true,
+		})
+		defer srv.close()
+		st := srv.storeWithMaxRetries(t, 1)
+
+		err := st.DeleteBatch(context.Background(), scope, keys)
+		var batchErr *DeleteBatchError
+		if !errors.As(err, &batchErr) {
+			t.Fatalf("expected *DeleteBatchError, got %v", err)
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 2 {
+			t.Fatalf("batchDeleteReqs = %d, want 2 (chunk 3 must be aborted)", got)
+		}
+		if len(batchErr.Failed) != 1500 {
+			t.Fatalf("failed count = %d, want 1500 (chunk 2 + chunk 3)", len(batchErr.Failed))
+		}
+		for _, k := range keys[:1000] {
+			if _, isFailed := batchErr.Failed[k]; isFailed {
+				t.Fatalf("chunk 1 confirmed key %s must not be marked failed", k)
+			}
+		}
+		for _, k := range keys[1000:] {
+			if batchErr.Failed[k] == nil {
+				t.Fatalf("chunk 2/3 key %s must be marked failed", k)
+			}
+		}
+	})
+
+	for _, midBody := range []bool{false, true} {
+		name := "tcp_reset_before_headers"
+		if midBody {
+			name = "tcp_reset_mid_body_eof"
+		}
+		t.Run(name+"_chunk1_fails_all_keys", func(t *testing.T) {
+			keys := makeBenchKeys(t, scope, 1500)
+			srv := newMockS3Server(mockS3Config{
+				tcpResetOnReq:   1,
+				tcpResetMidBody: midBody,
+			})
+			defer srv.close()
+			st := srv.storeWithMaxRetries(t, 1)
+
+			err := st.DeleteBatch(context.Background(), scope, keys)
+			var batchErr *DeleteBatchError
+			if !errors.As(err, &batchErr) {
+				t.Fatalf("expected *DeleteBatchError, got %v", err)
+			}
+			if len(batchErr.Failed) != len(keys) {
+				t.Fatalf("failed count = %d, want %d", len(batchErr.Failed), len(keys))
+			}
+			if got := srv.batchDeleteReqs.Load(); got != 1 {
+				t.Fatalf("batchDeleteReqs = %d, want 1", got)
+			}
+		})
+
+		t.Run(name+"_chunk2_preserves_chunk1_and_fails_chunk2_and_3", func(t *testing.T) {
+			keys := makeBenchKeys(t, scope, 2500)
+			srv := newMockS3Server(mockS3Config{
+				tcpResetOnReq:   2,
+				tcpResetMidBody: midBody,
+				recordKeys:      true,
+			})
+			defer srv.close()
+			st := srv.storeWithMaxRetries(t, 1)
+
+			err := st.DeleteBatch(context.Background(), scope, keys)
+			var batchErr *DeleteBatchError
+			if !errors.As(err, &batchErr) {
+				t.Fatalf("expected *DeleteBatchError, got %v", err)
+			}
+			if got := srv.batchDeleteReqs.Load(); got != 2 {
+				t.Fatalf("batchDeleteReqs = %d, want 2 (chunk 3 must be aborted)", got)
+			}
+			if len(batchErr.Failed) != 1500 {
+				t.Fatalf("failed count = %d, want 1500", len(batchErr.Failed))
+			}
+			for _, k := range keys[:1000] {
+				if _, isFailed := batchErr.Failed[k]; isFailed {
+					t.Fatalf("chunk 1 key %s must not be marked failed", k)
+				}
+			}
+			for _, k := range keys[1000:] {
+				if batchErr.Failed[k] == nil {
+					t.Fatalf("chunk 2/3 key %s must be marked failed", k)
+				}
+			}
+		})
+	}
 }
 
 func TestObjectStoreDeleteBatchUnsupportedFallback(t *testing.T) {
@@ -545,38 +785,47 @@ func TestObjectStoreDeleteBatchUnsupportedFallback(t *testing.T) {
 		})
 	}
 
-	t.Run("501 fallback preserves NoSuchKey idempotency and per-key errors", func(t *testing.T) {
-		keys := makeBenchKeys(t, scope, 40)
-		srv := newMockS3Server(mockS3Config{
-			batchUnsupported: http.StatusNotImplemented,
-			singleNotFoundKeys: map[string]bool{
-				keys[4]:  true,
-				keys[19]: true,
-			},
-			singleFailKeys: map[string]int{
-				keys[7]:  http.StatusForbidden,
-				keys[31]: http.StatusForbidden,
-			},
-			recordKeys: true,
-		})
-		defer srv.close()
-		st := srv.store(t)
+	for _, status := range []int{http.StatusNotImplemented, http.StatusMethodNotAllowed} {
+		t.Run(fmt.Sprintf("status_%d_fallback_preserves_NoSuchKey_and_partial_errors", status), func(t *testing.T) {
+			keys := makeBenchKeys(t, scope, 40)
+			srv := newMockS3Server(mockS3Config{
+				batchUnsupported: status,
+				singleNotFoundKeys: map[string]bool{
+					keys[4]:  true,
+					keys[19]: true,
+				},
+				singleFailDetails: map[string]mockS3SingleFail{
+					keys[7]:  {status: http.StatusForbidden, code: "AccessDenied"},
+					keys[15]: {status: http.StatusInternalServerError, code: "InternalError"},
+					keys[31]: {status: http.StatusNotFound, code: minio.NoSuchBucket},
+				},
+				recordKeys: true,
+			})
+			defer srv.close()
+			st := srv.storeWithMaxRetries(t, 1)
 
-		err := st.DeleteBatch(context.Background(), scope, keys)
-		var batchErr *DeleteBatchError
-		if !errors.As(err, &batchErr) {
-			t.Fatalf("expected *DeleteBatchError, got %v", err)
-		}
-		if len(batchErr.Failed) != 2 {
-			t.Fatalf("failed count = %d, want 2: %v", len(batchErr.Failed), batchErr.Failed)
-		}
-		if batchErr.Failed[keys[7]] == nil || batchErr.Failed[keys[31]] == nil {
-			t.Fatalf("unexpected failed keys: %v", batchErr.Failed)
-		}
-		if batchErr.Failed[keys[4]] != nil || batchErr.Failed[keys[19]] != nil {
-			t.Fatalf("NoSuchKey entries must not be in Failed: %v", batchErr.Failed)
-		}
-	})
+			err := st.DeleteBatch(context.Background(), scope, keys)
+			var batchErr *DeleteBatchError
+			if !errors.As(err, &batchErr) {
+				t.Fatalf("expected *DeleteBatchError, got %v", err)
+			}
+			if got := srv.batchDeleteReqs.Load(); got != 1 {
+				t.Fatalf("batchDeleteReqs = %d, want 1", got)
+			}
+			if len(batchErr.Failed) != 3 {
+				t.Fatalf("failed count = %d, want 3: %v", len(batchErr.Failed), batchErr.Failed)
+			}
+			if batchErr.Failed[keys[7]] == nil || batchErr.Failed[keys[15]] == nil || batchErr.Failed[keys[31]] == nil {
+				t.Fatalf("unexpected failed keys: %v", batchErr.Failed)
+			}
+			if batchErr.Failed[keys[4]] != nil || batchErr.Failed[keys[19]] != nil {
+				t.Fatalf("NoSuchKey entries must not be in Failed: %v", batchErr.Failed)
+			}
+			if errors.Is(batchErr.Failed[keys[31]], ErrNotFound) {
+				t.Fatalf("NoSuchBucket in fallback must not be masked as ErrNotFound: %v", batchErr.Failed[keys[31]])
+			}
+		})
+	}
 }
 
 func TestObjectStoreDeleteBatchContextCancellationAndNoGoroutineLeak(t *testing.T) {
@@ -704,6 +953,62 @@ func TestObjectStoreDeleteBatchContextCancellationAndNoGoroutineLeak(t *testing.
 			if !errors.Is(batchErr.Failed[k], context.Canceled) {
 				t.Fatalf("chunk 2 unsent key %s failed err = %v, want context.Canceled", k, batchErr.Failed[k])
 			}
+		}
+	})
+
+	t.Run("canceled mid-chunk 2 of 3 chunks preserves chunk 1 and fails chunk 2 and 3 with zero goroutine leak", func(t *testing.T) {
+		keys := makeBenchKeys(t, scope, 2500)
+		runtime.GC()
+		beforeG := runtime.NumGoroutine()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		srv := newMockS3Server(mockS3Config{
+			rtt:                 25 * time.Millisecond,
+			cancelAfterRequests: 2,
+			cancelFn:            cancel,
+			recordKeys:          true,
+		})
+		st := srv.store(t)
+
+		err := st.DeleteBatch(ctx, scope, keys)
+		cancel()
+		srv.close()
+
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("DeleteBatch() err = %v, want context.Canceled", err)
+		}
+		var batchErr *DeleteBatchError
+		if !errors.As(err, &batchErr) {
+			t.Fatalf("expected *DeleteBatchError, got %T: %v", err, err)
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 2 {
+			t.Fatalf("batchDeleteReqs = %d, want 2 (chunk 3 must not be sent)", got)
+		}
+		if len(batchErr.Failed) != 1500 {
+			t.Fatalf("failed count = %d, want 1500 (chunk 2 + chunk 3)", len(batchErr.Failed))
+		}
+		for _, k := range keys[:1000] {
+			if _, isFailed := batchErr.Failed[k]; isFailed {
+				t.Fatalf("chunk 1 confirmed key %s must not be marked failed", k)
+			}
+		}
+		for _, k := range keys[1000:] {
+			if !errors.Is(batchErr.Failed[k], context.Canceled) {
+				t.Fatalf("chunk 2/3 key %s failed err = %v, want context.Canceled", k, batchErr.Failed[k])
+			}
+		}
+
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			runtime.GC()
+			if runtime.NumGoroutine() <= beforeG+4 {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if afterG := runtime.NumGoroutine(); afterG > beforeG+4 {
+			t.Fatalf("goroutine leak detected: before=%d after=%d", beforeG, afterG)
 		}
 	})
 

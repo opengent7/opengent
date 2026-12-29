@@ -46,14 +46,23 @@ type mockS3ErrorXML struct {
 	Key     string   `xml:"Key,omitempty"`
 }
 
+type mockS3SingleFail struct {
+	status int
+	code   string
+}
+
 type mockS3Config struct {
 	rtt                 time.Duration
 	batchUnsupported    int
 	batchHTTPStatus     int
+	batchFailReqNum     int64
 	batchRawBody        string
 	batchErrorCode      string
+	tcpResetOnReq       int64
+	tcpResetMidBody     bool
 	failKeys            map[string]mockS3DeleteErr
 	singleFailKeys      map[string]int
+	singleFailDetails   map[string]mockS3SingleFail
 	singleNotFoundKeys  map[string]bool
 	cancelAfterRequests int32
 	cancelFn            context.CancelFunc
@@ -113,7 +122,26 @@ func (m *mockS3Server) handle(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodPost && r.URL.Query().Has("delete") {
-		m.batchDeleteReqs.Add(1)
+		batchReqNum := m.batchDeleteReqs.Add(1)
+		if m.cfg.tcpResetOnReq > 0 && batchReqNum == m.cfg.tcpResetOnReq {
+			if hj, ok := w.(http.Hijacker); ok {
+				if m.cfg.tcpResetMidBody {
+					w.Header().Set("Content-Type", "application/xml")
+					w.Header().Set("Content-Length", "4096")
+					w.WriteHeader(http.StatusOK)
+					_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>partial`)
+					if fl, ok := w.(http.Flusher); ok {
+						fl.Flush()
+					}
+				}
+				conn, _, err := hj.Hijack()
+				if err == nil {
+					_ = conn.Close()
+					return
+				}
+			}
+			return
+		}
 		if m.cfg.batchUnsupported != 0 {
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(m.cfg.batchUnsupported)
@@ -121,17 +149,17 @@ func (m *mockS3Server) handle(w http.ResponseWriter, r *http.Request) {
 			if m.cfg.batchUnsupported == http.StatusMethodNotAllowed {
 				code = "MethodNotAllowed"
 			}
-			_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>%s</Code><Message>not supported</Message></Error>`, code)
+			_ = xml.NewEncoder(w).Encode(mockS3ErrorXML{Code: code, Message: "not supported"})
 			return
 		}
-		if m.cfg.batchHTTPStatus != 0 {
+		if m.cfg.batchHTTPStatus != 0 && (m.cfg.batchFailReqNum == 0 || batchReqNum == m.cfg.batchFailReqNum) {
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(m.cfg.batchHTTPStatus)
 			code := m.cfg.batchErrorCode
 			if code == "" {
 				code = "InternalError"
 			}
-			_, _ = fmt.Fprintf(w, `<?xml version="1.0" encoding="UTF-8"?><Error><Code>%s</Code><Message>forced error</Message></Error>`, code)
+			_ = xml.NewEncoder(w).Encode(mockS3ErrorXML{Code: code, Message: "forced error"})
 			return
 		}
 		if m.cfg.batchRawBody != "" {
@@ -188,6 +216,12 @@ func (m *mockS3Server) handle(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/xml")
 			w.WriteHeader(http.StatusNotFound)
 			_ = xml.NewEncoder(w).Encode(mockS3ErrorXML{Code: "NoSuchKey", Message: "not found", Key: key})
+			return
+		}
+		if detail, fail := m.cfg.singleFailDetails[key]; fail {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(detail.status)
+			_ = xml.NewEncoder(w).Encode(mockS3ErrorXML{Code: detail.code, Message: "denied", Key: key})
 			return
 		}
 		if status, fail := m.cfg.singleFailKeys[key]; fail {

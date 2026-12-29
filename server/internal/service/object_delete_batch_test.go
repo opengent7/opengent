@@ -413,12 +413,13 @@ func TestSnapshotStorageDeleteKeysBatchAndFallback(t *testing.T) {
 
 		evilKey, _ := scopeB.Key("instances", "ins_1", "packs", "secret.pack")
 		before := srv.totalReqs.Load()
-		err := st.DeleteKeys(context.Background(), tenantA, []string{keys[0], evilKey})
+		chunk2Evil := append(append(slices.Clone(keys[:1001]), evilKey), keys[1001:]...)
+		err := st.DeleteKeys(context.Background(), tenantA, chunk2Evil)
 		if !errors.Is(err, objectstore.ErrOutOfScope) {
-			t.Fatalf("DeleteKeys(cross-tenant) err = %v, want ErrOutOfScope", err)
+			t.Fatalf("DeleteKeys(cross-tenant at index 1001) err = %v, want ErrOutOfScope", err)
 		}
 		if srv.totalReqs.Load() != before {
-			t.Fatal("cross-tenant DeleteKeys must issue zero HTTP requests")
+			t.Fatal("cross-tenant DeleteKeys at index 1001 must issue zero HTTP requests")
 		}
 	})
 
@@ -1243,6 +1244,407 @@ func (f *funcBatchCollector) Delete(ctx context.Context, scope objectstore.Scope
 
 func (f *funcBatchCollector) DeleteBatch(ctx context.Context, scope objectstore.Scope, keys []string) error {
 	return f.deleteBatch(ctx, scope, keys)
+}
+
+type singleDeleteOnlyStore struct {
+	st *objectstore.Store
+}
+
+func (s *singleDeleteOnlyStore) List(ctx context.Context, scope objectstore.Scope, prefix string) ([]objectstore.ObjectInfo, error) {
+	return s.st.List(ctx, scope, prefix)
+}
+
+func (s *singleDeleteOnlyStore) Delete(ctx context.Context, scope objectstore.Scope, key string) error {
+	return s.st.Delete(ctx, scope, key)
+}
+
+func TestObjectStoreServiceBatchVsSequentialDBAndAuditParity(t *testing.T) {
+	const (
+		tenantID = "tnt_01h00000000000000000000001"
+		instID   = "ins_parity"
+		snapID   = "snp_parity"
+	)
+	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	osScope, err := objectstore.TenantScope(tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("SnapshotService.remove parity under NoSuchKey, partial failure, and fatal failure", func(t *testing.T) {
+		snapPrefix, _ := osScope.Key("instances", instID, "snapshots", snapID)
+		segKeys := make([]string, 10)
+		for i := range segKeys {
+			segKeys[i] = fmt.Sprintf("%s/%05d", snapPrefix, i)
+		}
+
+		type removeOutcome struct {
+			errCode      errs.Code
+			deletedSnaps int
+			auditActions []string
+		}
+		runRemove := func(t *testing.T, useBatch bool, failKeys map[string]string, httpStatus int) removeOutcome {
+			t.Helper()
+			srv := newSvcMockS3(segKeys, now, 0, failKeys)
+			srv.batchHTTPStatus = httpStatus
+			srv.batchErrorCode = "AccessDenied"
+			defer srv.close()
+
+			var objects SnapshotObjects = srv.store(t)
+			if !useBatch {
+				objects = &singleDeleteOnlyStore{st: srv.store(t)}
+			}
+
+			var out removeOutcome
+			q := sqlc.New(mockQueryDB{
+				exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+					switch {
+					case strings.Contains(query, "-- name: DeleteSnapshot "):
+						out.deletedSnaps++
+						return pgconn.NewCommandTag("DELETE 1"), nil
+					case strings.Contains(query, "-- name: InsertAuditLog "):
+						out.auditActions = append(out.auditActions, fmt.Sprintf("%v:%v", args[4], args[5]))
+						return pgconn.NewCommandTag("INSERT 1"), nil
+					default:
+						t.Fatalf("unexpected Exec: %s", query)
+						return pgconn.CommandTag{}, nil
+					}
+				},
+			})
+			svc := NewSnapshotService(bothScopeMockStore{q: q}, audit.NewRecorder(fixedClock(now)), objects)
+			err := svc.remove(context.Background(), store.Scope{TenantID: tenantID}, sqlc.Snapshot{
+				ID:            snapID,
+				TenantID:      tenantID,
+				InstanceID:    instID,
+				ObjectKey:     snapPrefix,
+				FormatVersion: 1,
+			}, audit.Entry{
+				TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "system",
+				Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snapID,
+			})
+			if err != nil {
+				out.errCode = errs.From(err).Code
+			}
+			return out
+		}
+
+		for _, sc := range []struct {
+			name       string
+			failKeys   map[string]string
+			httpStatus int
+			wantCode   errs.Code
+			wantSnaps  int
+		}{
+			{name: "idempotent_NoSuchKey", failKeys: map[string]string{segKeys[2]: "NoSuchKey", segKeys[7]: "NoSuchKey"}, wantCode: "", wantSnaps: 1},
+			{name: "partial_failure", failKeys: map[string]string{segKeys[4]: "AccessDenied"}, wantCode: errs.CodeUnavailable, wantSnaps: 0},
+			{name: "fatal_failure", httpStatus: 403, wantCode: errs.CodeUnavailable, wantSnaps: 0},
+		} {
+			t.Run(sc.name, func(t *testing.T) {
+				batchOut := runRemove(t, true, sc.failKeys, sc.httpStatus)
+				seqOut := runRemove(t, false, sc.failKeys, sc.httpStatus)
+				if batchOut.errCode != sc.wantCode || batchOut.deletedSnaps != sc.wantSnaps {
+					t.Fatalf("batch outcome = %+v, want code=%q snaps=%d", batchOut, sc.wantCode, sc.wantSnaps)
+				}
+				if batchOut.errCode != seqOut.errCode || batchOut.deletedSnaps != seqOut.deletedSnaps || !slices.Equal(batchOut.auditActions, seqOut.auditActions) {
+					t.Fatalf("batch vs sequential parity mismatch: batch=%+v seq=%+v", batchOut, seqOut)
+				}
+			})
+		}
+	})
+
+	t.Run("SnapshotService.collectPacks parity under NoSuchKey, partial failure, and fatal failure", func(t *testing.T) {
+		orphans := make([]sqlc.SnapshotPack, 12)
+		for i := range orphans {
+			id := fmt.Sprintf("pck_%02d", i)
+			k, _ := osScope.Key("instances", instID, "packs", id+".pack")
+			orphans[i] = sqlc.SnapshotPack{
+				ID: id, TenantID: tenantID, ProjectID: "prj_1", InstanceID: instID, ObjectKey: k, Deleting: true,
+			}
+		}
+
+		type collectOutcome struct {
+			errCode     errs.Code
+			deletedPack []string
+		}
+		runCollect := func(t *testing.T, useBatch bool, failKeys map[string]string, httpStatus int) collectOutcome {
+			t.Helper()
+			srv := newSvcMockS3(nil, now, 0, failKeys)
+			srv.batchHTTPStatus = httpStatus
+			srv.batchErrorCode = "AccessDenied"
+			defer srv.close()
+
+			var objects SnapshotObjects = srv.store(t)
+			if !useBatch {
+				objects = &singleDeleteOnlyStore{st: srv.store(t)}
+			}
+
+			var out collectOutcome
+			q := sqlc.New(mockQueryDB{
+				queryRow: func(query string, _ ...any) pgx.Row {
+					switch {
+					case strings.Contains(query, "-- name: LockSnapshotInstance "):
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*string) = instID
+							*dest[1].(*string) = tenantID
+							return nil
+						}}
+					case strings.Contains(query, "-- name: SnapshotOperationInProgress "),
+						strings.Contains(query, "-- name: InstanceSnapshotRestoreGrantReferenced "):
+						return funcRow{scan: func(dest ...any) error { *dest[0].(*bool) = false; return nil }}
+					case strings.Contains(query, "-- name: GetInstanceRecovery "):
+						return instanceErrorRow{err: pgx.ErrNoRows}
+					default:
+						t.Fatalf("unexpected QueryRow: %s", query)
+						return nil
+					}
+				},
+				query: func(query string, _ ...any) (pgx.Rows, error) {
+					switch {
+					case strings.Contains(query, "-- name: LockSnapshotPacksForGC "):
+						return &stringSliceRows{items: []string{orphans[0].ID}}, nil
+					case strings.Contains(query, "-- name: ClaimOrphanSnapshotPacks "):
+						return &snapshotPackSliceRows{items: orphans}, nil
+					default:
+						t.Fatalf("unexpected Query: %s", query)
+						return emptyRows{}, nil
+					}
+				},
+				exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+					if strings.Contains(query, "-- name: DeleteSnapshotPacksBatch ") {
+						out.deletedPack = append(out.deletedPack, args[1].([]string)...)
+						return pgconn.NewCommandTag("DELETE"), nil
+					}
+					t.Fatalf("unexpected Exec: %s", query)
+					return pgconn.CommandTag{}, nil
+				},
+			})
+			svc := NewSnapshotService(bothScopeMockStore{q: q}, nil, objects)
+			if err := svc.CollectInstancePacks(context.Background(), tenantID, instID); err != nil {
+				out.errCode = errs.From(err).Code
+			}
+			slices.Sort(out.deletedPack)
+			return out
+		}
+
+		for _, sc := range []struct {
+			name        string
+			failKeys    map[string]string
+			httpStatus  int
+			wantCode    errs.Code
+			wantDeleted int
+		}{
+			{name: "idempotent_NoSuchKey", failKeys: map[string]string{orphans[1].ObjectKey: "NoSuchKey", orphans[9].ObjectKey: "NoSuchKey"}, wantCode: "", wantDeleted: 12},
+			{name: "partial_failure", failKeys: map[string]string{orphans[3].ObjectKey: "AccessDenied", orphans[8].ObjectKey: "AccessDenied"}, wantCode: errs.CodeUnavailable, wantDeleted: 10},
+			{name: "fatal_failure", httpStatus: 403, wantCode: errs.CodeUnavailable, wantDeleted: 0},
+		} {
+			t.Run(sc.name, func(t *testing.T) {
+				batchOut := runCollect(t, true, sc.failKeys, sc.httpStatus)
+				seqOut := runCollect(t, false, sc.failKeys, sc.httpStatus)
+				if batchOut.errCode != sc.wantCode || len(batchOut.deletedPack) != sc.wantDeleted {
+					t.Fatalf("batch outcome = %+v, want code=%q deleted=%d", batchOut, sc.wantCode, sc.wantDeleted)
+				}
+				if batchOut.errCode != seqOut.errCode || !slices.Equal(batchOut.deletedPack, seqOut.deletedPack) {
+					t.Fatalf("batch vs sequential parity mismatch: batch=%+v seq=%+v", batchOut, seqOut)
+				}
+			})
+		}
+	})
+
+	t.Run("TenantDeletionService.purge parity under NoSuchKey, partial failure, and fatal failure", func(t *testing.T) {
+		tenantKeys := make([]string, 10)
+		for i := range tenantKeys {
+			k, _ := osScope.Key("instances", instID, "packs", fmt.Sprintf("pck_%02d.pack", i))
+			tenantKeys[i] = k
+		}
+
+		type purgeOutcome struct {
+			hasErr         bool
+			deletedTenants int
+			auditActions   []string
+		}
+		runPurge := func(t *testing.T, useBatch bool, failKeys map[string]string, httpStatus int) purgeOutcome {
+			t.Helper()
+			srv := newSvcMockS3(tenantKeys, now, 0, failKeys)
+			srv.batchHTTPStatus = httpStatus
+			srv.batchErrorCode = "AccessDenied"
+			defer srv.close()
+
+			var objects SnapshotObjects = srv.store(t)
+			if !useBatch {
+				objects = &singleDeleteOnlyStore{st: srv.store(t)}
+			}
+
+			var out purgeOutcome
+			q := sqlc.New(mockQueryDB{
+				query: func(query string, _ ...any) (pgx.Rows, error) {
+					switch {
+					case strings.Contains(query, "-- name: ListUnpurgedTenantInstances "),
+						strings.Contains(query, "-- name: ListTenantSnapshotIDs "):
+						return emptyRows{}, nil
+					default:
+						t.Fatalf("unexpected Query: %s", query)
+						return emptyRows{}, nil
+					}
+				},
+				exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+					switch {
+					case strings.Contains(query, "-- name: InsertAuditLog "):
+						out.auditActions = append(out.auditActions, fmt.Sprintf("%v:%v", args[4], args[5]))
+						return pgconn.NewCommandTag("INSERT 1"), nil
+					case strings.Contains(query, "-- name: DeleteTenant "):
+						out.deletedTenants++
+						return pgconn.NewCommandTag("DELETE 1"), nil
+					default:
+						t.Fatalf("unexpected Exec: %s", query)
+						return pgconn.CommandTag{}, nil
+					}
+				},
+			})
+			svc := NewTenantDeletionService(
+				bothScopeMockStore{q: q},
+				audit.NewRecorder(fixedClock(now)),
+				fixedClock(now),
+				nil, nil, nil, objects, nil,
+				DefaultTenantDeletionGrace,
+				slog.New(slog.NewTextHandler(io.Discard, nil)),
+			)
+			out.hasErr = svc.purge(context.Background(), sqlc.Tenant{ID: tenantID, Slug: "acme", Name: "Acme"}) != nil
+			return out
+		}
+
+		for _, sc := range []struct {
+			name        string
+			failKeys    map[string]string
+			httpStatus  int
+			wantErr     bool
+			wantTenants int
+		}{
+			{name: "idempotent_NoSuchKey", failKeys: map[string]string{tenantKeys[0]: "NoSuchKey", tenantKeys[6]: "NoSuchKey"}, wantErr: false, wantTenants: 1},
+			{name: "partial_failure", failKeys: map[string]string{tenantKeys[5]: "AccessDenied"}, wantErr: true, wantTenants: 0},
+			{name: "fatal_failure", httpStatus: 403, wantErr: true, wantTenants: 0},
+		} {
+			t.Run(sc.name, func(t *testing.T) {
+				batchOut := runPurge(t, true, sc.failKeys, sc.httpStatus)
+				seqOut := runPurge(t, false, sc.failKeys, sc.httpStatus)
+				if batchOut.hasErr != sc.wantErr || batchOut.deletedTenants != sc.wantTenants {
+					t.Fatalf("batch outcome = %+v, want err=%v tenants=%d", batchOut, sc.wantErr, sc.wantTenants)
+				}
+				if batchOut.hasErr != seqOut.hasErr || batchOut.deletedTenants != seqOut.deletedTenants || !slices.Equal(batchOut.auditActions, seqOut.auditActions) {
+					t.Fatalf("batch vs sequential parity mismatch: batch=%+v seq=%+v", batchOut, seqOut)
+				}
+			})
+		}
+	})
+
+	t.Run("AgentArtifactGC parity under NoSuchKey, partial failure, and fatal failure", func(t *testing.T) {
+		oldMod := now.Add(-72 * time.Hour)
+		markedOld := now.Add(-48 * time.Hour)
+		shas := make([]string, 8)
+		keys := make([]string, 8)
+		for i := range 8 {
+			shas[i] = fmt.Sprintf("%064x", 200+i)
+			k, _ := agentartifact.ObjectKey(shas[i])
+			keys[i] = k
+		}
+
+		type gcOutcome struct {
+			deleted      int
+			deletedHolds []string
+			auditActions []string
+		}
+		runGC := func(t *testing.T, useBatch bool, failKeys map[string]string, httpStatus int) gcOutcome {
+			t.Helper()
+			srv := newSvcMockS3(keys, oldMod, 0, failKeys)
+			srv.batchHTTPStatus = httpStatus
+			srv.batchErrorCode = "AccessDenied"
+			defer srv.close()
+
+			var collector ArtifactObjectCollector = srv.store(t)
+			if !useBatch {
+				collector = &singleDeleteOnlyStore{st: srv.store(t)}
+			}
+
+			var out gcOutcome
+			q := sqlc.New(mockQueryDB{
+				queryRow: func(query string, args ...any) pgx.Row {
+					switch {
+					case strings.Contains(query, "-- name: GetAgentPackageSettings "):
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*[]byte) = []byte(`{"gc_unreferenced_objects":true}`)
+							return nil
+						}}
+					case strings.Contains(query, "-- name: AgentArtifactObjectReferenced "):
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*bool) = false
+							return nil
+						}}
+					case strings.Contains(query, "-- name: GetAgentArtifactHold "):
+						sha := args[0].(string)
+						return funcRow{scan: func(dest ...any) error {
+							*dest[0].(*string) = sha
+							*dest[1].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: oldMod, Valid: true}
+							*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: markedOld, Valid: true}
+							return nil
+						}}
+					default:
+						t.Fatalf("unexpected QueryRow: %s", query)
+						return nil
+					}
+				},
+				exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+					switch {
+					case strings.Contains(query, "-- name: LockAgentArtifactObject "),
+						strings.Contains(query, "-- name: DeleteExpiredAgentArtifactHolds "):
+						return pgconn.NewCommandTag("OK 1"), nil
+					case strings.Contains(query, "-- name: DeleteAgentArtifactHold "):
+						out.deletedHolds = append(out.deletedHolds, args[0].(string))
+						return pgconn.NewCommandTag("DELETE 1"), nil
+					case strings.Contains(query, "-- name: InsertAuditLog "):
+						out.auditActions = append(out.auditActions, fmt.Sprintf("%v:%v", args[4], args[5]))
+						return pgconn.NewCommandTag("INSERT 1"), nil
+					default:
+						t.Fatalf("unexpected Exec: %s", query)
+						return pgconn.CommandTag{}, nil
+					}
+				},
+			})
+			gc := NewAgentArtifactGC(
+				benchArtifactGCStore{q: q},
+				audit.NewRecorder(fixedClock(now)),
+				fixedClock(now),
+				collector,
+				slog.New(slog.NewTextHandler(io.Discard, nil)),
+			)
+			deleted, err := gc.CollectAgentArtifactObjects(context.Background())
+			if err != nil {
+				t.Fatalf("CollectAgentArtifactObjects() err = %v", err)
+			}
+			out.deleted = deleted
+			slices.Sort(out.deletedHolds)
+			return out
+		}
+
+		for _, sc := range []struct {
+			name        string
+			failKeys    map[string]string
+			httpStatus  int
+			wantDeleted int
+		}{
+			{name: "idempotent_NoSuchKey", failKeys: map[string]string{keys[1]: "NoSuchKey", keys[5]: "NoSuchKey"}, wantDeleted: 8},
+			{name: "partial_failure", failKeys: map[string]string{keys[2]: "AccessDenied", keys[6]: "AccessDenied"}, wantDeleted: 6},
+			{name: "fatal_failure", httpStatus: 403, wantDeleted: 0},
+		} {
+			t.Run(sc.name, func(t *testing.T) {
+				batchOut := runGC(t, true, sc.failKeys, sc.httpStatus)
+				seqOut := runGC(t, false, sc.failKeys, sc.httpStatus)
+				if batchOut.deleted != sc.wantDeleted || len(batchOut.deletedHolds) != sc.wantDeleted {
+					t.Fatalf("batch outcome = %+v, want deleted=%d", batchOut, sc.wantDeleted)
+				}
+				if batchOut.deleted != seqOut.deleted || !slices.Equal(batchOut.deletedHolds, seqOut.deletedHolds) || !slices.Equal(batchOut.auditActions, seqOut.auditActions) {
+					t.Fatalf("batch vs sequential parity mismatch: batch=%+v seq=%+v", batchOut, seqOut)
+				}
+			})
+		}
+	})
 }
 
 type cancelAfterTxStore struct {
