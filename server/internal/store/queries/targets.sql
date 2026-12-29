@@ -551,9 +551,10 @@ ORDER BY target_id, project_id;
 
 -- name: ListTargetSandboxConfigsByTargets :many
 SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency,
-       key_last4, check_result, checked_at, healthy, sandbox_url, egress_policy, platform_entry,
-       options, egress_mode, platform_entry_migration, settings, extra_options,
-       configuration_revision, current_credential_version_id,
+       key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at,
+       sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration,
+       settings, extra_options, configuration_revision, credential_revision,
+       current_credential_version_id, credential_changed_at,
        coalesce(octet_length(credential_enc) > 0 OR key_last4 <> '', false)::boolean AS has_credential
 FROM target_sandbox_configs
 WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);

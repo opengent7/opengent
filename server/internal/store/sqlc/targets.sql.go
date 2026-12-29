@@ -2122,9 +2122,10 @@ func (q *Queries) ListTargetNodesByTargets(ctx context.Context, arg ListTargetNo
 
 const listTargetSandboxConfigsByTargets = `-- name: ListTargetSandboxConfigsByTargets :many
 SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency,
-       key_last4, check_result, checked_at, healthy, sandbox_url, egress_policy, platform_entry,
-       options, egress_mode, platform_entry_migration, settings, extra_options,
-       configuration_revision, current_credential_version_id,
+       key_last4, check_result, checked_at, healthy, created_by, created_at, updated_at,
+       sandbox_url, egress_policy, platform_entry, options, egress_mode, platform_entry_migration,
+       settings, extra_options, configuration_revision, credential_revision,
+       current_credential_version_id, credential_changed_at,
        coalesce(octet_length(credential_enc) > 0 OR key_last4 <> '', false)::boolean AS has_credential
 FROM target_sandbox_configs
 WHERE tenant_id = $1 AND target_id = ANY($2::text[])
@@ -2148,6 +2149,9 @@ type ListTargetSandboxConfigsByTargetsRow struct {
 	CheckResult                []byte
 	CheckedAt                  pgtype.Timestamptz
 	Healthy                    bool
+	CreatedBy                  pgtype.Text
+	CreatedAt                  pgtype.Timestamptz
+	UpdatedAt                  pgtype.Timestamptz
 	SandboxUrl                 string
 	EgressPolicy               string
 	PlatformEntry              string
@@ -2157,7 +2161,9 @@ type ListTargetSandboxConfigsByTargetsRow struct {
 	Settings                   []byte
 	ExtraOptions               []byte
 	ConfigurationRevision      int64
+	CredentialRevision         int64
 	CurrentCredentialVersionID pgtype.Text
+	CredentialChangedAt        pgtype.Timestamptz
 	HasCredential              bool
 }
 
@@ -2183,6 +2189,9 @@ func (q *Queries) ListTargetSandboxConfigsByTargets(ctx context.Context, arg Lis
 			&i.CheckResult,
 			&i.CheckedAt,
 			&i.Healthy,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 			&i.SandboxUrl,
 			&i.EgressPolicy,
 			&i.PlatformEntry,
@@ -2192,7 +2201,9 @@ func (q *Queries) ListTargetSandboxConfigsByTargets(ctx context.Context, arg Lis
 			&i.Settings,
 			&i.ExtraOptions,
 			&i.ConfigurationRevision,
+			&i.CredentialRevision,
 			&i.CurrentCredentialVersionID,
+			&i.CredentialChangedAt,
 			&i.HasCredential,
 		); err != nil {
 			return nil, err

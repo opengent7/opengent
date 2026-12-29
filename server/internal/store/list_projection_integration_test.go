@@ -189,9 +189,10 @@ func TestNarrowListProjectionsIntegrationPG18(t *testing.T) {
 				    coalesce(sum(octet_length(row_to_json(c)::text)), 0)::bigint,
 				    coalesce(sum(octet_length(row_to_json((SELECT x FROM (
 				        SELECT c.target_id, c.tenant_id, c.driver, c.hosting, c.endpoint, c.region, c.data_processor, c.max_concurrency,
-				               c.key_last4, c.check_result, c.checked_at, c.healthy, c.sandbox_url, c.egress_policy, c.platform_entry,
-				               c.options, c.egress_mode, c.platform_entry_migration, c.settings, c.extra_options,
-				               c.configuration_revision, c.current_credential_version_id,
+				               c.key_last4, c.check_result, c.checked_at, c.healthy, c.created_by, c.created_at, c.updated_at,
+				               c.sandbox_url, c.egress_policy, c.platform_entry, c.options, c.egress_mode, c.platform_entry_migration,
+				               c.settings, c.extra_options, c.configuration_revision, c.credential_revision,
+				               c.current_credential_version_id, c.credential_changed_at,
 				               coalesce(octet_length(c.credential_enc) > 0 OR c.key_last4 <> '', false)::boolean AS has_credential
 				    ) x))::text)), 0)::bigint
 				FROM target_sandbox_configs c
@@ -217,11 +218,13 @@ func TestNarrowListProjectionsIntegrationPG18(t *testing.T) {
 			if r.Driver != w.Driver || r.Hosting != w.Hosting || r.Endpoint != w.Endpoint ||
 				r.Region != w.Region || r.DataProcessor != w.DataProcessor || r.MaxConcurrency != w.MaxConcurrency ||
 				r.KeyLast4 != w.KeyLast4 || !bytes.Equal(r.CheckResult, w.CheckResult) || r.CheckedAt != w.CheckedAt ||
-				r.Healthy != w.Healthy || r.SandboxUrl != w.SandboxUrl || r.EgressPolicy != w.EgressPolicy ||
+				r.Healthy != w.Healthy || r.CreatedBy != w.CreatedBy || r.CreatedAt != w.CreatedAt ||
+				r.UpdatedAt != w.UpdatedAt || r.SandboxUrl != w.SandboxUrl || r.EgressPolicy != w.EgressPolicy ||
 				r.PlatformEntry != w.PlatformEntry || !bytes.Equal(r.Options, w.Options) || r.EgressMode != w.EgressMode ||
 				r.PlatformEntryMigration != w.PlatformEntryMigration || !bytes.Equal(r.Settings, w.Settings) ||
 				!bytes.Equal(r.ExtraOptions, w.ExtraOptions) || r.ConfigurationRevision != w.ConfigurationRevision ||
-				r.CurrentCredentialVersionID != w.CurrentCredentialVersionID {
+				r.CredentialRevision != w.CredentialRevision || r.CurrentCredentialVersionID != w.CurrentCredentialVersionID ||
+				r.CredentialChangedAt != w.CredentialChangedAt {
 				t.Errorf("target %s: narrow row diverged from GetTargetSandboxConfig", r.TargetID)
 			}
 		}

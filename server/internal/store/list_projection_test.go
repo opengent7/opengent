@@ -380,10 +380,8 @@ func TestHotListQueriesNarrowProjections(t *testing.T) {
 		if slices.Contains(cols, "*") {
 			t.Fatalf("ListTargetSandboxConfigsByTargets must not use SELECT *:\n%s", query)
 		}
-		for _, forbidden := range []string{"credential_enc", "created_by", "created_at", "updated_at", "credential_revision", "credential_changed_at"} {
-			if slices.Contains(cols, forbidden) {
-				t.Errorf("ListTargetSandboxConfigsByTargets must omit column %q", forbidden)
-			}
+		if slices.Contains(cols, "credential_enc") {
+			t.Errorf("ListTargetSandboxConfigsByTargets must omit ciphertext column credential_enc")
 		}
 		wantExpr := "coalesce(octet_length(credential_enc) > 0 OR key_last4 <> '', false)::boolean AS has_credential"
 		if !strings.Contains(query, wantExpr) {
@@ -392,9 +390,10 @@ func TestHotListQueriesNarrowProjections(t *testing.T) {
 
 		wantCols := []string{
 			"target_id", "tenant_id", "driver", "hosting", "endpoint", "region", "data_processor", "max_concurrency",
-			"key_last4", "check_result", "checked_at", "healthy", "sandbox_url", "egress_policy", "platform_entry",
-			"options", "egress_mode", "platform_entry_migration", "settings", "extra_options",
-			"configuration_revision", "current_credential_version_id", "has_credential",
+			"key_last4", "check_result", "checked_at", "healthy", "created_by", "created_at", "updated_at",
+			"sandbox_url", "egress_policy", "platform_entry", "options", "egress_mode", "platform_entry_migration",
+			"settings", "extra_options", "configuration_revision", "credential_revision",
+			"current_credential_version_id", "credential_changed_at", "has_credential",
 		}
 		if !slices.Equal(cols, wantCols) {
 			t.Errorf("ListTargetSandboxConfigsByTargets columns = %v (count=%d), want %v (count=%d)", cols, len(cols), wantCols, len(wantCols))
@@ -405,8 +404,8 @@ func TestHotListQueriesNarrowProjections(t *testing.T) {
 		if narrowType.NumField() != len(wantCols) {
 			t.Errorf("sqlc.ListTargetSandboxConfigsByTargetsRow field count = %d, want %d", narrowType.NumField(), len(wantCols))
 		}
-		if narrowType.NumField() >= wideFields {
-			t.Errorf("narrow row field count (%d) should be strictly less than full model (%d)", narrowType.NumField(), wideFields)
+		if narrowType.NumField() != wideFields {
+			t.Errorf("sqlc.ListTargetSandboxConfigsByTargetsRow field count (%d) should match TargetSandboxConfig (%d) with HasCredential replacing CredentialEnc", narrowType.NumField(), wideFields)
 		}
 		if _, ok := narrowType.FieldByName("CredentialEnc"); ok {
 			t.Errorf("sqlc.ListTargetSandboxConfigsByTargetsRow must not contain field CredentialEnc")

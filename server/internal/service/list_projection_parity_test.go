@@ -1516,7 +1516,7 @@ func BenchmarkListTargetSandboxConfigsByTargetsScan(b *testing.B) {
 		}
 	})
 
-	b.Run("NarrowProjection_23cols_has_credential", func(b *testing.B) {
+	b.Run("NarrowProjection_28cols_has_credential", func(b *testing.B) {
 		b.ReportAllocs()
 		b.ReportMetric(float64(narrowCols), "cols/row")
 		b.ReportMetric(float64(narrowBytes), "wire_bytes/row")
@@ -1528,10 +1528,11 @@ func BenchmarkListTargetSandboxConfigsByTargetsScan(b *testing.B) {
 				_ = rows.Scan(
 					&row.TargetID, &row.TenantID, &row.Driver, &row.Hosting, &row.Endpoint,
 					&row.Region, &row.DataProcessor, &row.MaxConcurrency, &row.KeyLast4,
-					&row.CheckResult, &row.CheckedAt, &row.Healthy, &row.SandboxUrl,
-					&row.EgressPolicy, &row.PlatformEntry, &row.Options, &row.EgressMode,
-					&row.PlatformEntryMigration, &row.Settings, &row.ExtraOptions,
-					&row.ConfigurationRevision, &row.CurrentCredentialVersionID, &row.HasCredential,
+					&row.CheckResult, &row.CheckedAt, &row.Healthy, &row.CreatedBy, &row.CreatedAt,
+					&row.UpdatedAt, &row.SandboxUrl, &row.EgressPolicy, &row.PlatformEntry,
+					&row.Options, &row.EgressMode, &row.PlatformEntryMigration, &row.Settings,
+					&row.ExtraOptions, &row.ConfigurationRevision, &row.CredentialRevision,
+					&row.CurrentCredentialVersionID, &row.CredentialChangedAt, &row.HasCredential,
 				)
 				out = append(out, row)
 			}

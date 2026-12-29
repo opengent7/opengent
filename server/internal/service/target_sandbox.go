@@ -266,6 +266,9 @@ func sandboxConfigListRow(cfg sqlc.TargetSandboxConfig) sqlc.ListTargetSandboxCo
 		CheckResult:                cfg.CheckResult,
 		CheckedAt:                  cfg.CheckedAt,
 		Healthy:                    cfg.Healthy,
+		CreatedBy:                  cfg.CreatedBy,
+		CreatedAt:                  cfg.CreatedAt,
+		UpdatedAt:                  cfg.UpdatedAt,
 		SandboxUrl:                 cfg.SandboxUrl,
 		EgressPolicy:               cfg.EgressPolicy,
 		PlatformEntry:              cfg.PlatformEntry,
@@ -275,7 +278,9 @@ func sandboxConfigListRow(cfg sqlc.TargetSandboxConfig) sqlc.ListTargetSandboxCo
 		Settings:                   cfg.Settings,
 		ExtraOptions:               cfg.ExtraOptions,
 		ConfigurationRevision:      cfg.ConfigurationRevision,
+		CredentialRevision:         cfg.CredentialRevision,
 		CurrentCredentialVersionID: cfg.CurrentCredentialVersionID,
+		CredentialChangedAt:        cfg.CredentialChangedAt,
 		HasCredential:              len(cfg.CredentialEnc) > 0 || cfg.KeyLast4 != "",
 	}
 }
