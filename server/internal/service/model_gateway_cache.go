@@ -31,6 +31,7 @@ const (
 	defaultModelGatewayCacheSweepInterval = time.Second
 	modelGatewayCacheFetchTimeout         = 15 * time.Second
 	modelGatewayCacheNotifyTimeout        = 3 * time.Second
+	maxExpiredPrunePerPut                 = 8
 )
 
 var (
@@ -221,10 +222,21 @@ type modelRouteCacheKey struct {
 }
 
 type routeCacheEntry struct {
+	key         modelRouteCacheKey
 	route       gateway.ModelRoute
 	expiresAt   time.Time
 	globalEpoch uint64
 	tenantEpoch uint64
+
+	heapIdx    int
+	tenantPrev *routeCacheEntry
+	tenantNext *routeCacheEntry
+}
+
+type routeHeapNode struct {
+	expNS int64
+	seq   uint64
+	entry *routeCacheEntry
 }
 
 type modelCredCacheKey struct {
@@ -235,7 +247,14 @@ type modelCredCacheKey struct {
 	expectedUnixNS  int64
 }
 
+type credAccountIndexKey struct {
+	tenantID   string
+	providerID string
+	accountID  string
+}
+
 type credCacheEntry struct {
+	key              modelCredCacheKey
 	secretBytes      []byte
 	boundDestination string
 	secretID         string
@@ -244,6 +263,20 @@ type credCacheEntry struct {
 	expiresAt        time.Time
 	globalEpoch      uint64
 	tenantEpoch      uint64
+
+	heapIdx    int
+	tenantPrev *credCacheEntry
+	tenantNext *credCacheEntry
+	provPrev   *credCacheEntry
+	provNext   *credCacheEntry
+	acctPrev   *credCacheEntry
+	acctNext   *credCacheEntry
+}
+
+type credHeapNode struct {
+	expNS int64
+	seq   uint64
+	entry *credCacheEntry
 }
 
 func (e *credCacheEntry) zeroize() {
@@ -260,6 +293,7 @@ type providerCredCacheKey struct {
 }
 
 type providerCredCacheEntry struct {
+	key                  providerCredCacheKey
 	allowedProjectIDs    []string
 	keyAllowedProjectIDs []string
 	baseURL              *url.URL
@@ -268,6 +302,16 @@ type providerCredCacheEntry struct {
 	expiresAt            time.Time
 	globalEpoch          uint64
 	tenantEpoch          uint64
+
+	heapIdx    int
+	tenantPrev *providerCredCacheEntry
+	tenantNext *providerCredCacheEntry
+}
+
+type provCredHeapNode struct {
+	expNS int64
+	seq   uint64
+	entry *providerCredCacheEntry
 }
 
 func (e *providerCredCacheEntry) zeroize() {
@@ -276,6 +320,234 @@ func (e *providerCredCacheEntry) zeroize() {
 	}
 	clear(e.keyBytes)
 	e.keyBytes = nil
+}
+
+func routeHeapBefore(a, b routeHeapNode) bool {
+	if a.expNS != b.expNS {
+		return a.expNS < b.expNS
+	}
+	if cmp := a.entry.expiresAt.Compare(b.entry.expiresAt); cmp != 0 {
+		return cmp < 0
+	}
+	return a.seq < b.seq
+}
+
+func routeHeapPush(h *[]routeHeapNode, node routeHeapNode) {
+	s := *h
+	i := len(s)
+	s = append(s, node)
+	for i > 0 {
+		p := (i - 1) >> 1
+		if !routeHeapBefore(node, s[p]) {
+			break
+		}
+		s[i] = s[p]
+		s[i].entry.heapIdx = i
+		i = p
+	}
+	s[i] = node
+	node.entry.heapIdx = i
+	*h = s
+}
+
+func routeHeapRemove(h *[]routeHeapNode, e *routeCacheEntry) {
+	idx := e.heapIdx
+	s := *h
+	if idx < 0 || idx >= len(s) || s[idx].entry != e {
+		return
+	}
+	last := len(s) - 1
+	cur := s[last]
+	s[last] = routeHeapNode{}
+	s = s[:last]
+	*h = s
+	e.heapIdx = -1
+	n := len(s)
+	if idx >= n {
+		return
+	}
+	i := idx
+	for {
+		left := (i << 1) + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && routeHeapBefore(s[right], s[left]) {
+			smallest = right
+		}
+		if !routeHeapBefore(s[smallest], cur) {
+			break
+		}
+		s[i] = s[smallest]
+		s[i].entry.heapIdx = i
+		i = smallest
+	}
+	if i == idx {
+		for i > 0 {
+			p := (i - 1) >> 1
+			if !routeHeapBefore(cur, s[p]) {
+				break
+			}
+			s[i] = s[p]
+			s[i].entry.heapIdx = i
+			i = p
+		}
+	}
+	s[i] = cur
+	cur.entry.heapIdx = i
+}
+
+func credHeapBefore(a, b credHeapNode) bool {
+	if a.expNS != b.expNS {
+		return a.expNS < b.expNS
+	}
+	if cmp := a.entry.expiresAt.Compare(b.entry.expiresAt); cmp != 0 {
+		return cmp < 0
+	}
+	return a.seq < b.seq
+}
+
+func credHeapPush(h *[]credHeapNode, node credHeapNode) {
+	s := *h
+	i := len(s)
+	s = append(s, node)
+	for i > 0 {
+		p := (i - 1) >> 1
+		if !credHeapBefore(node, s[p]) {
+			break
+		}
+		s[i] = s[p]
+		s[i].entry.heapIdx = i
+		i = p
+	}
+	s[i] = node
+	node.entry.heapIdx = i
+	*h = s
+}
+
+func credHeapRemove(h *[]credHeapNode, e *credCacheEntry) {
+	idx := e.heapIdx
+	s := *h
+	if idx < 0 || idx >= len(s) || s[idx].entry != e {
+		return
+	}
+	last := len(s) - 1
+	cur := s[last]
+	s[last] = credHeapNode{}
+	s = s[:last]
+	*h = s
+	e.heapIdx = -1
+	n := len(s)
+	if idx >= n {
+		return
+	}
+	i := idx
+	for {
+		left := (i << 1) + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && credHeapBefore(s[right], s[left]) {
+			smallest = right
+		}
+		if !credHeapBefore(s[smallest], cur) {
+			break
+		}
+		s[i] = s[smallest]
+		s[i].entry.heapIdx = i
+		i = smallest
+	}
+	if i == idx {
+		for i > 0 {
+			p := (i - 1) >> 1
+			if !credHeapBefore(cur, s[p]) {
+				break
+			}
+			s[i] = s[p]
+			s[i].entry.heapIdx = i
+			i = p
+		}
+	}
+	s[i] = cur
+	cur.entry.heapIdx = i
+}
+
+func provCredHeapBefore(a, b provCredHeapNode) bool {
+	if a.expNS != b.expNS {
+		return a.expNS < b.expNS
+	}
+	if cmp := a.entry.expiresAt.Compare(b.entry.expiresAt); cmp != 0 {
+		return cmp < 0
+	}
+	return a.seq < b.seq
+}
+
+func provCredHeapPush(h *[]provCredHeapNode, node provCredHeapNode) {
+	s := *h
+	i := len(s)
+	s = append(s, node)
+	for i > 0 {
+		p := (i - 1) >> 1
+		if !provCredHeapBefore(node, s[p]) {
+			break
+		}
+		s[i] = s[p]
+		s[i].entry.heapIdx = i
+		i = p
+	}
+	s[i] = node
+	node.entry.heapIdx = i
+	*h = s
+}
+
+func provCredHeapRemove(h *[]provCredHeapNode, e *providerCredCacheEntry) {
+	idx := e.heapIdx
+	s := *h
+	if idx < 0 || idx >= len(s) || s[idx].entry != e {
+		return
+	}
+	last := len(s) - 1
+	cur := s[last]
+	s[last] = provCredHeapNode{}
+	s = s[:last]
+	*h = s
+	e.heapIdx = -1
+	n := len(s)
+	if idx >= n {
+		return
+	}
+	i := idx
+	for {
+		left := (i << 1) + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && provCredHeapBefore(s[right], s[left]) {
+			smallest = right
+		}
+		if !provCredHeapBefore(s[smallest], cur) {
+			break
+		}
+		s[i] = s[smallest]
+		s[i].entry.heapIdx = i
+		i = smallest
+	}
+	if i == idx {
+		for i > 0 {
+			p := (i - 1) >> 1
+			if !provCredHeapBefore(cur, s[p]) {
+				break
+			}
+			s[i] = s[p]
+			s[i].entry.heapIdx = i
+			i = p
+		}
+	}
+	s[i] = cur
+	cur.entry.heapIdx = i
 }
 
 func routeSingleflightKey(tenantID, projectID, model string, genGlobal, genTenant uint64) string {
@@ -564,8 +836,11 @@ func (s *CredentialService) runPubSubSession(ctx context.Context, bus pubsub.Bus
 }
 
 func (s *CredentialService) ensureSweeperStarted() {
+	if s.sweeperStarted.Load() || s.closed.Load() {
+		return
+	}
 	s.sweeperMu.Lock()
-	if s.sweeperStarted || s.closed.Load() {
+	if s.sweeperStarted.Load() || s.closed.Load() {
 		s.sweeperMu.Unlock()
 		return
 	}
@@ -577,7 +852,7 @@ func (s *CredentialService) ensureSweeperStarted() {
 	doneCh := make(chan struct{})
 	s.sweeperStop = stopCh
 	s.sweeperDone = doneCh
-	s.sweeperStarted = true
+	s.sweeperStarted.Store(true)
 	s.sweeperMu.Unlock()
 
 	go func() {
@@ -597,13 +872,13 @@ func (s *CredentialService) ensureSweeperStarted() {
 
 func (s *CredentialService) stopSweeper() {
 	s.sweeperMu.Lock()
-	if !s.sweeperStarted {
+	if !s.sweeperStarted.Load() {
 		s.sweeperMu.Unlock()
 		return
 	}
 	stopCh := s.sweeperStop
 	doneCh := s.sweeperDone
-	s.sweeperStarted = false
+	s.sweeperStarted.Store(false)
 	s.sweeperStop = nil
 	s.sweeperDone = nil
 	s.sweeperMu.Unlock()
@@ -612,35 +887,241 @@ func (s *CredentialService) stopSweeper() {
 	<-doneCh
 }
 
+func (s *CredentialService) insertRouteLocked(e *routeCacheEntry) {
+	if s.routeCache == nil {
+		s.routeCache = make(map[modelRouteCacheKey]*routeCacheEntry)
+	}
+	if s.routeByTenant == nil {
+		s.routeByTenant = make(map[string]*routeCacheEntry)
+	}
+	if len(s.routeHeap) == 0 {
+		s.routeBaseTime = e.expiresAt
+	}
+	s.routeSeq++
+	e.heapIdx = -1
+	s.routeCache[e.key] = e
+	if head := s.routeByTenant[e.key.tenantID]; head != nil {
+		head.tenantPrev = e
+		e.tenantNext = head
+	}
+	s.routeByTenant[e.key.tenantID] = e
+	routeHeapPush(&s.routeHeap, routeHeapNode{
+		expNS: int64(e.expiresAt.Sub(s.routeBaseTime)),
+		seq:   s.routeSeq,
+		entry: e,
+	})
+}
+
+func (s *CredentialService) removeRouteLocked(e *routeCacheEntry) {
+	if e == nil || e.heapIdx < 0 {
+		return
+	}
+	delete(s.routeCache, e.key)
+	routeHeapRemove(&s.routeHeap, e)
+	if e.tenantPrev != nil {
+		e.tenantPrev.tenantNext = e.tenantNext
+	} else if s.routeByTenant[e.key.tenantID] == e {
+		if e.tenantNext != nil {
+			s.routeByTenant[e.key.tenantID] = e.tenantNext
+		} else {
+			delete(s.routeByTenant, e.key.tenantID)
+		}
+	}
+	if e.tenantNext != nil {
+		e.tenantNext.tenantPrev = e.tenantPrev
+	}
+	e.tenantPrev = nil
+	e.tenantNext = nil
+}
+
+func (s *CredentialService) insertCredLocked(e *credCacheEntry) {
+	if s.credCache == nil {
+		s.credCache = make(map[modelCredCacheKey]*credCacheEntry)
+	}
+	if s.credByTenant == nil {
+		s.credByTenant = make(map[string]*credCacheEntry)
+	}
+	if s.credByProvider == nil {
+		s.credByProvider = make(map[providerCredCacheKey]*credCacheEntry)
+	}
+	if s.credByAccount == nil {
+		s.credByAccount = make(map[credAccountIndexKey]*credCacheEntry)
+	}
+	if len(s.credHeap) == 0 {
+		s.credBaseTime = e.expiresAt
+	}
+	s.credSeq++
+	e.heapIdx = -1
+	s.credCache[e.key] = e
+
+	if head := s.credByTenant[e.key.tenantID]; head != nil {
+		head.tenantPrev = e
+		e.tenantNext = head
+	}
+	s.credByTenant[e.key.tenantID] = e
+
+	pk := providerCredCacheKey{tenantID: e.key.tenantID, providerID: e.key.providerID}
+	if head := s.credByProvider[pk]; head != nil {
+		head.provPrev = e
+		e.provNext = head
+	}
+	s.credByProvider[pk] = e
+
+	ak := credAccountIndexKey{tenantID: e.key.tenantID, providerID: e.key.providerID, accountID: e.key.accountID}
+	if head := s.credByAccount[ak]; head != nil {
+		head.acctPrev = e
+		e.acctNext = head
+	}
+	s.credByAccount[ak] = e
+
+	credHeapPush(&s.credHeap, credHeapNode{
+		expNS: int64(e.expiresAt.Sub(s.credBaseTime)),
+		seq:   s.credSeq,
+		entry: e,
+	})
+}
+
+func (s *CredentialService) removeCredLocked(e *credCacheEntry) {
+	if e == nil || e.heapIdx < 0 {
+		return
+	}
+	e.zeroize()
+	delete(s.credCache, e.key)
+	credHeapRemove(&s.credHeap, e)
+
+	if e.tenantPrev != nil {
+		e.tenantPrev.tenantNext = e.tenantNext
+	} else if s.credByTenant[e.key.tenantID] == e {
+		if e.tenantNext != nil {
+			s.credByTenant[e.key.tenantID] = e.tenantNext
+		} else {
+			delete(s.credByTenant, e.key.tenantID)
+		}
+	}
+	if e.tenantNext != nil {
+		e.tenantNext.tenantPrev = e.tenantPrev
+	}
+	e.tenantPrev = nil
+	e.tenantNext = nil
+
+	pk := providerCredCacheKey{tenantID: e.key.tenantID, providerID: e.key.providerID}
+	if e.provPrev != nil {
+		e.provPrev.provNext = e.provNext
+	} else if s.credByProvider[pk] == e {
+		if e.provNext != nil {
+			s.credByProvider[pk] = e.provNext
+		} else {
+			delete(s.credByProvider, pk)
+		}
+	}
+	if e.provNext != nil {
+		e.provNext.provPrev = e.provPrev
+	}
+	e.provPrev = nil
+	e.provNext = nil
+
+	ak := credAccountIndexKey{tenantID: e.key.tenantID, providerID: e.key.providerID, accountID: e.key.accountID}
+	if e.acctPrev != nil {
+		e.acctPrev.acctNext = e.acctNext
+	} else if s.credByAccount[ak] == e {
+		if e.acctNext != nil {
+			s.credByAccount[ak] = e.acctNext
+		} else {
+			delete(s.credByAccount, ak)
+		}
+	}
+	if e.acctNext != nil {
+		e.acctNext.acctPrev = e.acctPrev
+	}
+	e.acctPrev = nil
+	e.acctNext = nil
+}
+
+func (s *CredentialService) insertProvCredLocked(e *providerCredCacheEntry) {
+	if s.provCredCache == nil {
+		s.provCredCache = make(map[providerCredCacheKey]*providerCredCacheEntry)
+	}
+	if s.provCredByTenant == nil {
+		s.provCredByTenant = make(map[string]*providerCredCacheEntry)
+	}
+	if len(s.provCredHeap) == 0 {
+		s.provCredBaseTime = e.expiresAt
+	}
+	s.provCredSeq++
+	e.heapIdx = -1
+	s.provCredCache[e.key] = e
+	if head := s.provCredByTenant[e.key.tenantID]; head != nil {
+		head.tenantPrev = e
+		e.tenantNext = head
+	}
+	s.provCredByTenant[e.key.tenantID] = e
+	provCredHeapPush(&s.provCredHeap, provCredHeapNode{
+		expNS: int64(e.expiresAt.Sub(s.provCredBaseTime)),
+		seq:   s.provCredSeq,
+		entry: e,
+	})
+}
+
+func (s *CredentialService) removeProvCredLocked(e *providerCredCacheEntry) {
+	if e == nil || e.heapIdx < 0 {
+		return
+	}
+	e.zeroize()
+	delete(s.provCredCache, e.key)
+	provCredHeapRemove(&s.provCredHeap, e)
+	if e.tenantPrev != nil {
+		e.tenantPrev.tenantNext = e.tenantNext
+	} else if s.provCredByTenant[e.key.tenantID] == e {
+		if e.tenantNext != nil {
+			s.provCredByTenant[e.key.tenantID] = e.tenantNext
+		} else {
+			delete(s.provCredByTenant, e.key.tenantID)
+		}
+	}
+	if e.tenantNext != nil {
+		e.tenantNext.tenantPrev = e.tenantPrev
+	}
+	e.tenantPrev = nil
+	e.tenantNext = nil
+}
+
 func (s *CredentialService) sweepExpired(now time.Time) {
 	if s == nil {
 		return
 	}
-	s.routeMu.Lock()
-	for k, e := range s.routeCache {
-		if !now.Before(e.expiresAt) {
-			delete(s.routeCache, k)
-		}
-	}
-	s.routeMu.Unlock()
 
-	s.credMu.Lock()
-	for k, e := range s.credCache {
-		if !now.Before(e.expiresAt) {
-			e.zeroize()
-			delete(s.credCache, k)
+	s.routeMu.RLock()
+	needRouteSweep := len(s.routeHeap) > 0 && !now.Before(s.routeHeap[0].entry.expiresAt)
+	s.routeMu.RUnlock()
+	if needRouteSweep {
+		s.routeMu.Lock()
+		for len(s.routeHeap) > 0 && !now.Before(s.routeHeap[0].entry.expiresAt) {
+			s.removeRouteLocked(s.routeHeap[0].entry)
 		}
+		s.routeMu.Unlock()
 	}
-	s.credMu.Unlock()
 
-	s.provCredMu.Lock()
-	for k, e := range s.provCredCache {
-		if !now.Before(e.expiresAt) {
-			e.zeroize()
-			delete(s.provCredCache, k)
+	s.credMu.RLock()
+	needCredSweep := len(s.credHeap) > 0 && !now.Before(s.credHeap[0].entry.expiresAt)
+	s.credMu.RUnlock()
+	if needCredSweep {
+		s.credMu.Lock()
+		for len(s.credHeap) > 0 && !now.Before(s.credHeap[0].entry.expiresAt) {
+			s.removeCredLocked(s.credHeap[0].entry)
 		}
+		s.credMu.Unlock()
 	}
-	s.provCredMu.Unlock()
+
+	s.provCredMu.RLock()
+	needProvSweep := len(s.provCredHeap) > 0 && !now.Before(s.provCredHeap[0].entry.expiresAt)
+	s.provCredMu.RUnlock()
+	if needProvSweep {
+		s.provCredMu.Lock()
+		for len(s.provCredHeap) > 0 && !now.Before(s.provCredHeap[0].entry.expiresAt) {
+			s.removeProvCredLocked(s.provCredHeap[0].entry)
+		}
+		s.provCredMu.Unlock()
+	}
 }
 
 func (s *CredentialService) InvalidateAll() {
@@ -650,20 +1131,67 @@ func (s *CredentialService) InvalidateAll() {
 	s.bumpGlobalEpoch()
 
 	s.routeMu.Lock()
-	clear(s.routeCache)
+	if len(s.routeCache) > 0 || len(s.routeHeap) > 0 || len(s.routeByTenant) > 0 {
+		for _, n := range s.routeHeap {
+			n.entry.heapIdx = -1
+			n.entry.tenantPrev = nil
+			n.entry.tenantNext = nil
+		}
+		clear(s.routeCache)
+		clear(s.routeByTenant)
+		clear(s.routeHeap)
+		s.routeHeap = s.routeHeap[:0]
+		s.routeBaseTime = time.Time{}
+	}
 	s.routeMu.Unlock()
 
 	s.credMu.Lock()
-	for k, e := range s.credCache {
-		e.zeroize()
-		delete(s.credCache, k)
+	if len(s.credCache) > 0 || len(s.credHeap) > 0 || len(s.credByTenant) > 0 {
+		for _, n := range s.credHeap {
+			e := n.entry
+			e.zeroize()
+			e.heapIdx = -1
+			e.tenantPrev = nil
+			e.tenantNext = nil
+			e.provPrev = nil
+			e.provNext = nil
+			e.acctPrev = nil
+			e.acctNext = nil
+		}
+		if len(s.credCache) != len(s.credHeap) {
+			for _, e := range s.credCache {
+				e.zeroize()
+			}
+		}
+		clear(s.credCache)
+		clear(s.credByTenant)
+		clear(s.credByProvider)
+		clear(s.credByAccount)
+		clear(s.credHeap)
+		s.credHeap = s.credHeap[:0]
+		s.credBaseTime = time.Time{}
 	}
 	s.credMu.Unlock()
 
 	s.provCredMu.Lock()
-	for k, e := range s.provCredCache {
-		e.zeroize()
-		delete(s.provCredCache, k)
+	if len(s.provCredCache) > 0 || len(s.provCredHeap) > 0 || len(s.provCredByTenant) > 0 {
+		for _, n := range s.provCredHeap {
+			e := n.entry
+			e.zeroize()
+			e.heapIdx = -1
+			e.tenantPrev = nil
+			e.tenantNext = nil
+		}
+		if len(s.provCredCache) != len(s.provCredHeap) {
+			for _, e := range s.provCredCache {
+				e.zeroize()
+			}
+		}
+		clear(s.provCredCache)
+		clear(s.provCredByTenant)
+		clear(s.provCredHeap)
+		s.provCredHeap = s.provCredHeap[:0]
+		s.provCredBaseTime = time.Time{}
 	}
 	s.provCredMu.Unlock()
 }
@@ -679,28 +1207,26 @@ func (s *CredentialService) InvalidateTenant(tenantID string) {
 	s.bumpTenantEpoch(tenantID)
 
 	s.routeMu.Lock()
-	for k := range s.routeCache {
-		if k.tenantID == tenantID {
-			delete(s.routeCache, k)
-		}
+	for e := s.routeByTenant[tenantID]; e != nil; {
+		next := e.tenantNext
+		s.removeRouteLocked(e)
+		e = next
 	}
 	s.routeMu.Unlock()
 
 	s.credMu.Lock()
-	for k, e := range s.credCache {
-		if k.tenantID == tenantID {
-			e.zeroize()
-			delete(s.credCache, k)
-		}
+	for e := s.credByTenant[tenantID]; e != nil; {
+		next := e.tenantNext
+		s.removeCredLocked(e)
+		e = next
 	}
 	s.credMu.Unlock()
 
 	s.provCredMu.Lock()
-	for k, e := range s.provCredCache {
-		if k.tenantID == tenantID {
-			e.zeroize()
-			delete(s.provCredCache, k)
-		}
+	for e := s.provCredByTenant[tenantID]; e != nil; {
+		next := e.tenantNext
+		s.removeProvCredLocked(e)
+		e = next
 	}
 	s.provCredMu.Unlock()
 }
@@ -712,10 +1238,19 @@ func (s *CredentialService) InvalidateCredential(tenantID, providerID, accountID
 	s.bumpTenantEpoch(tenantID)
 
 	s.credMu.Lock()
-	for k, e := range s.credCache {
-		if k.tenantID == tenantID && k.providerID == providerID && (accountID == "" || k.accountID == accountID) {
-			e.zeroize()
-			delete(s.credCache, k)
+	if accountID == "" {
+		pk := providerCredCacheKey{tenantID: tenantID, providerID: providerID}
+		for e := s.credByProvider[pk]; e != nil; {
+			next := e.provNext
+			s.removeCredLocked(e)
+			e = next
+		}
+	} else {
+		ak := credAccountIndexKey{tenantID: tenantID, providerID: providerID, accountID: accountID}
+		for e := s.credByAccount[ak]; e != nil; {
+			next := e.acctNext
+			s.removeCredLocked(e)
+			e = next
 		}
 	}
 	s.credMu.Unlock()
@@ -724,8 +1259,7 @@ func (s *CredentialService) InvalidateCredential(tenantID, providerID, accountID
 		s.provCredMu.Lock()
 		k := providerCredCacheKey{tenantID: tenantID, providerID: providerID}
 		if e, ok := s.provCredCache[k]; ok {
-			e.zeroize()
-			delete(s.provCredCache, k)
+			s.removeProvCredLocked(e)
 		}
 		s.provCredMu.Unlock()
 	}
@@ -749,21 +1283,33 @@ func (s *CredentialService) getCachedRoute(key modelRouteCacheKey, now time.Time
 	if !s.cacheActive() {
 		return gateway.ModelRoute{}, time.Time{}, false
 	}
-	curGlobal, curTenant := s.epochs(key.tenantID)
-	s.routeMu.Lock()
-	defer s.routeMu.Unlock()
+	s.routeMu.RLock()
 	if !s.cacheActive() {
+		s.routeMu.RUnlock()
 		return gateway.ModelRoute{}, time.Time{}, false
 	}
 	e, ok := s.routeCache[key]
 	if !ok {
+		s.routeMu.RUnlock()
 		return gateway.ModelRoute{}, time.Time{}, false
 	}
+	curGlobal, curTenant := s.epochs(key.tenantID)
 	if !now.Before(e.expiresAt) || e.globalEpoch != curGlobal || e.tenantEpoch != curTenant {
-		delete(s.routeCache, key)
+		s.routeMu.RUnlock()
+		s.routeMu.Lock()
+		if cur, exists := s.routeCache[key]; exists && cur == e {
+			gNow, tNow := s.epochs(key.tenantID)
+			if !now.Before(cur.expiresAt) || cur.globalEpoch != gNow || cur.tenantEpoch != tNow {
+				s.removeRouteLocked(cur)
+			}
+		}
+		s.routeMu.Unlock()
 		return gateway.ModelRoute{}, time.Time{}, false
 	}
-	return cloneModelRoute(e.route), e.expiresAt, true
+	rt := e.route
+	exp := e.expiresAt
+	s.routeMu.RUnlock()
+	return cloneModelRoute(rt), exp, true
 }
 
 func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.ModelRoute, expiresAt, now time.Time, genGlobal, genTenant uint64) {
@@ -786,35 +1332,22 @@ func (s *CredentialService) putCachedRoute(key modelRouteCacheKey, rt gateway.Mo
 		s.routeMu.Unlock()
 		return
 	}
-	if s.routeCache == nil {
-		s.routeCache = make(map[modelRouteCacheKey]*routeCacheEntry)
+	if old, exists := s.routeCache[key]; exists {
+		s.removeRouteLocked(old)
 	}
-	if len(s.routeCache) >= maxEntries {
-		for k, e := range s.routeCache {
-			if !now.Before(e.expiresAt) {
-				delete(s.routeCache, k)
-			}
-		}
-		if len(s.routeCache) >= maxEntries {
-			var oldestKey modelRouteCacheKey
-			var oldestExp time.Time
-			first := true
-			for k, e := range s.routeCache {
-				if first || e.expiresAt.Before(oldestExp) {
-					oldestKey, oldestExp, first = k, e.expiresAt, false
-				}
-			}
-			if !first {
-				delete(s.routeCache, oldestKey)
-			}
-		}
+	for pruned := 0; pruned < maxExpiredPrunePerPut && len(s.routeHeap) > 0 && !now.Before(s.routeHeap[0].entry.expiresAt); pruned++ {
+		s.removeRouteLocked(s.routeHeap[0].entry)
 	}
-	s.routeCache[key] = &routeCacheEntry{
+	for len(s.routeCache) >= maxEntries && len(s.routeHeap) > 0 {
+		s.removeRouteLocked(s.routeHeap[0].entry)
+	}
+	s.insertRouteLocked(&routeCacheEntry{
+		key:         key,
 		route:       cloned,
 		expiresAt:   expiresAt,
 		globalEpoch: genGlobal,
 		tenantEpoch: genTenant,
-	}
+	})
 	s.routeMu.Unlock()
 	s.ensureSweeperStarted()
 }
@@ -823,22 +1356,37 @@ func (s *CredentialService) getCachedCred(key modelCredCacheKey, now time.Time) 
 	if !s.cacheActive() {
 		return "", "", "", time.Time{}, time.Time{}, time.Time{}, false
 	}
-	curGlobal, curTenant := s.epochs(key.tenantID)
-	s.credMu.Lock()
-	defer s.credMu.Unlock()
+	s.credMu.RLock()
 	if !s.cacheActive() {
+		s.credMu.RUnlock()
 		return "", "", "", time.Time{}, time.Time{}, time.Time{}, false
 	}
 	e, ok := s.credCache[key]
 	if !ok {
+		s.credMu.RUnlock()
 		return "", "", "", time.Time{}, time.Time{}, time.Time{}, false
 	}
+	curGlobal, curTenant := s.epochs(key.tenantID)
 	if !now.Before(e.expiresAt) || e.globalEpoch != curGlobal || e.tenantEpoch != curTenant {
-		e.zeroize()
-		delete(s.credCache, key)
+		s.credMu.RUnlock()
+		s.credMu.Lock()
+		if cur, exists := s.credCache[key]; exists && cur == e {
+			gNow, tNow := s.epochs(key.tenantID)
+			if !now.Before(cur.expiresAt) || cur.globalEpoch != gNow || cur.tenantEpoch != tNow {
+				s.removeCredLocked(cur)
+			}
+		}
+		s.credMu.Unlock()
 		return "", "", "", time.Time{}, time.Time{}, time.Time{}, false
 	}
-	return string(e.secretBytes), e.boundDestination, e.secretID, e.secretUpdatedAt, e.providerUpdated, e.expiresAt, true
+	val := string(e.secretBytes)
+	boundDest := e.boundDestination
+	secretID := e.secretID
+	secretUpdatedAt := e.secretUpdatedAt
+	providerUpdated := e.providerUpdated
+	expiresAt := e.expiresAt
+	s.credMu.RUnlock()
+	return val, boundDest, secretID, secretUpdatedAt, providerUpdated, expiresAt, true
 }
 
 func (s *CredentialService) putCachedCred(
@@ -871,36 +1419,17 @@ func (s *CredentialService) putCachedCred(
 		s.credMu.Unlock()
 		return
 	}
-	if s.credCache == nil {
-		s.credCache = make(map[modelCredCacheKey]*credCacheEntry)
-	}
 	if old, exists := s.credCache[key]; exists {
-		old.zeroize()
-		delete(s.credCache, key)
+		s.removeCredLocked(old)
 	}
-	if len(s.credCache) >= maxEntries {
-		for k, e := range s.credCache {
-			if !now.Before(e.expiresAt) {
-				e.zeroize()
-				delete(s.credCache, k)
-			}
-		}
-		if len(s.credCache) >= maxEntries {
-			var oldestKey modelCredCacheKey
-			var oldestExp time.Time
-			first := true
-			for k, e := range s.credCache {
-				if first || e.expiresAt.Before(oldestExp) {
-					oldestKey, oldestExp, first = k, e.expiresAt, false
-				}
-			}
-			if !first {
-				s.credCache[oldestKey].zeroize()
-				delete(s.credCache, oldestKey)
-			}
-		}
+	for pruned := 0; pruned < maxExpiredPrunePerPut && len(s.credHeap) > 0 && !now.Before(s.credHeap[0].entry.expiresAt); pruned++ {
+		s.removeCredLocked(s.credHeap[0].entry)
 	}
-	s.credCache[key] = &credCacheEntry{
+	for len(s.credCache) >= maxEntries && len(s.credHeap) > 0 {
+		s.removeCredLocked(s.credHeap[0].entry)
+	}
+	s.insertCredLocked(&credCacheEntry{
+		key:              key,
 		secretBytes:      copied,
 		boundDestination: boundDest,
 		secretID:         secretID,
@@ -909,7 +1438,7 @@ func (s *CredentialService) putCachedCred(
 		expiresAt:        expiresAt,
 		globalEpoch:      genGlobal,
 		tenantEpoch:      genTenant,
-	}
+	})
 	s.credMu.Unlock()
 	s.ensureSweeperStarted()
 }
@@ -918,22 +1447,37 @@ func (s *CredentialService) getCachedProviderCred(key providerCredCacheKey, now 
 	if !s.cacheActive() {
 		return nil, nil, nil, false, "", time.Time{}, false
 	}
-	curGlobal, curTenant := s.epochs(key.tenantID)
-	s.provCredMu.Lock()
-	defer s.provCredMu.Unlock()
+	s.provCredMu.RLock()
 	if !s.cacheActive() {
+		s.provCredMu.RUnlock()
 		return nil, nil, nil, false, "", time.Time{}, false
 	}
 	e, found := s.provCredCache[key]
 	if !found {
+		s.provCredMu.RUnlock()
 		return nil, nil, nil, false, "", time.Time{}, false
 	}
+	curGlobal, curTenant := s.epochs(key.tenantID)
 	if !now.Before(e.expiresAt) || e.globalEpoch != curGlobal || e.tenantEpoch != curTenant {
-		e.zeroize()
-		delete(s.provCredCache, key)
+		s.provCredMu.RUnlock()
+		s.provCredMu.Lock()
+		if cur, exists := s.provCredCache[key]; exists && cur == e {
+			gNow, tNow := s.epochs(key.tenantID)
+			if !now.Before(cur.expiresAt) || cur.globalEpoch != gNow || cur.tenantEpoch != tNow {
+				s.removeProvCredLocked(cur)
+			}
+		}
+		s.provCredMu.Unlock()
 		return nil, nil, nil, false, "", time.Time{}, false
 	}
-	return slices.Clone(e.allowedProjectIDs), slices.Clone(e.keyAllowedProjectIDs), cloneURL(e.baseURL), e.bearer, string(e.keyBytes), e.expiresAt, true
+	keyVal = string(e.keyBytes)
+	allowed := e.allowedProjectIDs
+	keyAllowed := e.keyAllowedProjectIDs
+	u := e.baseURL
+	bearer = e.bearer
+	expiresAt = e.expiresAt
+	s.provCredMu.RUnlock()
+	return slices.Clone(allowed), slices.Clone(keyAllowed), cloneURL(u), bearer, keyVal, expiresAt, true
 }
 
 func (s *CredentialService) putCachedProviderCred(
@@ -955,6 +1499,9 @@ func (s *CredentialService) putCachedProviderCred(
 	maxEntries := s.effectiveCacheMaxEntries()
 	copied := make([]byte, len(keyBytes))
 	copy(copied, keyBytes)
+	allowed := slices.Clone(allowedProjectIDs)
+	keyAllowed := slices.Clone(keyAllowedProjectIDs)
+	clonedURL := cloneURL(baseURL)
 
 	s.provCredMu.Lock()
 	if s.closed.Load() || !s.cacheActive() || !now.Before(expiresAt) {
@@ -967,45 +1514,26 @@ func (s *CredentialService) putCachedProviderCred(
 		s.provCredMu.Unlock()
 		return
 	}
-	if s.provCredCache == nil {
-		s.provCredCache = make(map[providerCredCacheKey]*providerCredCacheEntry)
-	}
 	if old, exists := s.provCredCache[key]; exists {
-		old.zeroize()
-		delete(s.provCredCache, key)
+		s.removeProvCredLocked(old)
 	}
-	if len(s.provCredCache) >= maxEntries {
-		for k, e := range s.provCredCache {
-			if !now.Before(e.expiresAt) {
-				e.zeroize()
-				delete(s.provCredCache, k)
-			}
-		}
-		if len(s.provCredCache) >= maxEntries {
-			var oldestKey providerCredCacheKey
-			var oldestExp time.Time
-			first := true
-			for k, e := range s.provCredCache {
-				if first || e.expiresAt.Before(oldestExp) {
-					oldestKey, oldestExp, first = k, e.expiresAt, false
-				}
-			}
-			if !first {
-				s.provCredCache[oldestKey].zeroize()
-				delete(s.provCredCache, oldestKey)
-			}
-		}
+	for pruned := 0; pruned < maxExpiredPrunePerPut && len(s.provCredHeap) > 0 && !now.Before(s.provCredHeap[0].entry.expiresAt); pruned++ {
+		s.removeProvCredLocked(s.provCredHeap[0].entry)
 	}
-	s.provCredCache[key] = &providerCredCacheEntry{
-		allowedProjectIDs:    slices.Clone(allowedProjectIDs),
-		keyAllowedProjectIDs: slices.Clone(keyAllowedProjectIDs),
-		baseURL:              cloneURL(baseURL),
+	for len(s.provCredCache) >= maxEntries && len(s.provCredHeap) > 0 {
+		s.removeProvCredLocked(s.provCredHeap[0].entry)
+	}
+	s.insertProvCredLocked(&providerCredCacheEntry{
+		key:                  key,
+		allowedProjectIDs:    allowed,
+		keyAllowedProjectIDs: keyAllowed,
+		baseURL:              clonedURL,
 		bearer:               bearer,
 		keyBytes:             copied,
 		expiresAt:            expiresAt,
 		globalEpoch:          genGlobal,
 		tenantEpoch:          genTenant,
-	}
+	})
 	s.provCredMu.Unlock()
 	s.ensureSweeperStarted()
 }
