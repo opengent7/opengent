@@ -2,6 +2,8 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api } from "~/api/client";
 import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { getSessionEpoch } from "~/features/auth/session";
+import { seedMemberNameCache } from "~/features/projects/api";
 import { tenantKeys } from "~/features/tenants/api";
 
 export const userKeys = {
@@ -26,12 +28,18 @@ export const membersPageQuery = (
 ) =>
   queryOptions({
     queryKey: userKeys.memberPage(tenant, cursor, q, pageSize),
-    queryFn: ({ signal }) =>
-      api.members.listTenant({
+    queryFn: async ({ client, signal }) => {
+      const epoch = getSessionEpoch();
+      const res = await api.members.listTenant({
         path: { tenant },
         query: { page_size: pageSize, page_token: cursor, ...(q ? { q } : {}) },
         signal,
-      }),
+      });
+      if (getSessionEpoch() === epoch) {
+        seedMemberNameCache(tenant, res.items, client);
+      }
+      return res;
+    },
     gcTime: LIST_QUERY_GC_TIME_MS,
     placeholderData: keepPreviousPage(tenantKeys.all(tenant)),
   });

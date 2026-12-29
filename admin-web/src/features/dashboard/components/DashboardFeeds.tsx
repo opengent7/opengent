@@ -117,8 +117,88 @@ function useDeferredNamespace(ns: Namespace) {
 }
 
 const LIMIT = 6;
-const byUpdated = (a: { updated_at: string }, b: { updated_at: string }) =>
-  b.updated_at.localeCompare(a.updated_at);
+
+function compareUpdatedDesc(a: { updated_at: string }, b: { updated_at: string }): number {
+  if (a.updated_at === b.updated_at) return 0;
+  return b.updated_at.localeCompare(a.updated_at);
+}
+
+export function selectTopRecent<T extends { updated_at: string }>(
+  items: readonly T[],
+  limit: number,
+): T[] {
+  if (limit <= 0 || items.length === 0) return [];
+  const top: T[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i]!;
+    if (top.length === limit && compareUpdatedDesc(item, top[limit - 1]!) >= 0) continue;
+    let pos = top.length;
+    if (pos === limit) {
+      pos = limit - 1;
+    } else {
+      top.push(item);
+    }
+    while (pos > 0 && compareUpdatedDesc(item, top[pos - 1]!) < 0) {
+      top[pos] = top[pos - 1]!;
+      pos -= 1;
+    }
+    top[pos] = item;
+  }
+  return top;
+}
+
+type RawCapability = {
+  id: string;
+  name: string;
+  description?: string;
+  updated_at: string;
+};
+
+type CapabilityFeedItem = RawCapability & {
+  kind: "skill" | "mcp" | "plugin" | "instruction" | "subagent";
+  icon: typeof BlocksIcon;
+};
+
+function selectTopRecentCapabilities(
+  buckets: readonly {
+    items: readonly RawCapability[] | undefined;
+    kind: CapabilityFeedItem["kind"];
+    icon: typeof BlocksIcon;
+  }[],
+  limit: number,
+): CapabilityFeedItem[] {
+  if (limit <= 0) return [];
+  const top: CapabilityFeedItem[] = [];
+  for (let b = 0; b < buckets.length; b += 1) {
+    const bucket = buckets[b]!;
+    const list = bucket.items;
+    if (!list || list.length === 0) continue;
+    for (let i = 0; i < list.length; i += 1) {
+      const raw = list[i]!;
+      if (top.length === limit && compareUpdatedDesc(raw, top[limit - 1]!) >= 0) continue;
+      const entry: CapabilityFeedItem = {
+        id: raw.id,
+        name: raw.name,
+        description: raw.description,
+        updated_at: raw.updated_at,
+        kind: bucket.kind,
+        icon: bucket.icon,
+      };
+      let pos = top.length;
+      if (pos === limit) {
+        pos = limit - 1;
+      } else {
+        top.push(entry);
+      }
+      while (pos > 0 && compareUpdatedDesc(entry, top[pos - 1]!) < 0) {
+        top[pos] = top[pos - 1]!;
+        pos -= 1;
+      }
+      top[pos] = entry;
+    }
+  }
+  return top;
+}
 
 export function DashboardFeeds({ tenant }: FeedsProps) {
   const canInstances = useCan("instances.view");
@@ -282,23 +362,16 @@ function RecentCapabilities({ tenant }: FeedsProps) {
   const plugins = useQuery(pluginsQuery(tenant));
   const instructions = useQuery(instructionsQuery(tenant));
   const subagents = useQuery(subagentsQuery(tenant));
-  const items = [
-    ...(skills.data?.items ?? []).map((x) => ({ ...x, kind: "skill" as const, icon: BlocksIcon })),
-    ...(mcp.data?.items ?? []).map((x) => ({ ...x, kind: "mcp" as const, icon: ServerCogIcon })),
-    ...(plugins.data?.items ?? []).map((x) => ({ ...x, kind: "plugin" as const, icon: PlugIcon })),
-    ...(instructions.data?.items ?? []).map((x) => ({
-      ...x,
-      kind: "instruction" as const,
-      icon: FileTextIcon,
-    })),
-    ...(subagents.data?.items ?? []).map((x) => ({
-      ...x,
-      kind: "subagent" as const,
-      icon: BotIcon,
-    })),
-  ]
-    .sort(byUpdated)
-    .slice(0, LIMIT);
+  const items = selectTopRecentCapabilities(
+    [
+      { items: skills.data?.items, kind: "skill", icon: BlocksIcon },
+      { items: mcp.data?.items, kind: "mcp", icon: ServerCogIcon },
+      { items: plugins.data?.items, kind: "plugin", icon: PlugIcon },
+      { items: instructions.data?.items, kind: "instruction", icon: FileTextIcon },
+      { items: subagents.data?.items, kind: "subagent", icon: BotIcon },
+    ],
+    LIMIT,
+  );
   return (
     <FeedCard
       title={t("dashboard:feeds.capabilities")}

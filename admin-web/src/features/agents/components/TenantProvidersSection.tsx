@@ -22,6 +22,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Field, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
+import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { useCan } from "~/features/access/useCan";
 import { tenantAgentKeys, tenantProviderKeys, tenantProvidersQuery } from "~/features/agents/api";
@@ -62,10 +63,12 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
   const { t } = useTranslation("agents");
   const providers = useQuery(tenantProvidersQuery(tenant));
   const canManageGateway = useCan("model_gateway.manage");
+  const [routeGroupsOpenedFor, setRouteGroupsOpenedFor] = useState<string | null>(null);
+  const routeGroupsOpened = routeGroupsOpenedFor === tenant;
   const routeGroups = useQuery({
     ...allRouteGroupsQuery(tenant),
     retry: false,
-    enabled: canManageGateway,
+    enabled: canManageGateway && Boolean(tenant) && routeGroupsOpened,
   });
 
   if (providers.isPending) {
@@ -92,6 +95,9 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
         .map((g) => g.model_slug),
     ),
   ).sort();
+  const requestRouteGroups = () => setRouteGroupsOpenedFor(tenant);
+  const suggestionsUnavailable =
+    routeGroups.isError || (routeGroups.isSuccess && publishedSlugs.length === 0);
 
   return (
     <section className="flex flex-col gap-4" aria-label={t("providers.title")}>
@@ -117,7 +123,11 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
                   key={providerRowKey(item)}
                   tenant={tenant}
                   item={item}
+                  canSuggest={canManageGateway}
                   publishedSlugs={publishedSlugs}
+                  suggestionsLoading={routeGroups.isFetching}
+                  suggestionsUnavailable={suggestionsUnavailable}
+                  onRequestSuggestions={requestRouteGroups}
                 />
               ))}
             </div>
@@ -135,11 +145,19 @@ export function TenantProvidersSection({ tenant }: TenantProvidersSectionProps) 
 function GatewayProviderRow({
   tenant,
   item,
+  canSuggest,
   publishedSlugs,
+  suggestionsLoading,
+  suggestionsUnavailable,
+  onRequestSuggestions,
 }: {
   tenant: string;
   item: TenantProvider;
+  canSuggest: boolean;
   publishedSlugs: string[];
+  suggestionsLoading: boolean;
+  suggestionsUnavailable: boolean;
+  onRequestSuggestions: () => void;
 }) {
   const { t } = useTranslation("agents");
   const rowKey = providerRowKey(item);
@@ -320,7 +338,11 @@ function GatewayProviderRow({
             key={`${rowKey}:${item.default_model ?? ""}`}
             displayName={item.display_name}
             saved={item.default_model ?? ""}
+            canSuggest={canSuggest}
             suggestions={publishedSlugs}
+            suggestionsLoading={suggestionsLoading}
+            suggestionsUnavailable={suggestionsUnavailable}
+            onRequestSuggestions={onRequestSuggestions}
             disabled={update.isPending}
             onSave={(default_model) => update.mutate({ default_model })}
           />
@@ -333,13 +355,21 @@ function GatewayProviderRow({
 function DefaultModelControl({
   displayName,
   saved,
+  canSuggest,
   suggestions,
+  suggestionsLoading,
+  suggestionsUnavailable,
+  onRequestSuggestions,
   disabled,
   onSave,
 }: {
   displayName: string;
   saved: string;
+  canSuggest: boolean;
   suggestions: string[];
+  suggestionsLoading: boolean;
+  suggestionsUnavailable: boolean;
+  onRequestSuggestions: () => void;
   disabled: boolean;
   onSave: (value: string) => void;
 }) {
@@ -349,6 +379,7 @@ function DefaultModelControl({
     if (next !== saved) onSave(next);
   };
   const inputClassName = "w-full font-mono sm:w-60";
+  const showPopup = !suggestionsUnavailable && (suggestionsLoading || suggestions.length > 0);
 
   return (
     <form
@@ -358,11 +389,14 @@ function DefaultModelControl({
         submit(draft.trim());
       }}
     >
-      {suggestions.length > 0 ? (
+      {canSuggest ? (
         <Autocomplete.Root
           items={suggestions}
           value={draft}
           openOnInputClick
+          onOpenChange={(open) => {
+            if (open) onRequestSuggestions();
+          }}
           onValueChange={(next, details) => {
             setDraft(next);
             if (details.reason === "item-press") submit(next.trim());
@@ -372,28 +406,35 @@ function DefaultModelControl({
             aria-label={t("providers.defaultModelSelectAria", { name: displayName })}
             placeholder={t("providers.defaultModelComboPlaceholder")}
             disabled={disabled}
+            onFocus={onRequestSuggestions}
             render={<Input className={inputClassName} />}
           />
-          <Autocomplete.Portal>
-            <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
-              <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
-                <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
-                  {t("providers.defaultModelNoMatch")}
-                </Autocomplete.Empty>
-                <Autocomplete.List>
-                  {(slug: string) => (
-                    <Autocomplete.Item
-                      key={slug}
-                      value={slug}
-                      className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
-                    >
-                      {slug}
-                    </Autocomplete.Item>
-                  )}
-                </Autocomplete.List>
-              </Autocomplete.Popup>
-            </Autocomplete.Positioner>
-          </Autocomplete.Portal>
+          {showPopup ? (
+            <Autocomplete.Portal>
+              <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
+                <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
+                  <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
+                    {suggestionsLoading ? (
+                      <Spinner className="mx-auto size-3.5" />
+                    ) : (
+                      t("providers.defaultModelNoMatch")
+                    )}
+                  </Autocomplete.Empty>
+                  <Autocomplete.List>
+                    {(slug: string) => (
+                      <Autocomplete.Item
+                        key={slug}
+                        value={slug}
+                        className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                      >
+                        {slug}
+                      </Autocomplete.Item>
+                    )}
+                  </Autocomplete.List>
+                </Autocomplete.Popup>
+              </Autocomplete.Positioner>
+            </Autocomplete.Portal>
+          ) : null}
         </Autocomplete.Root>
       ) : (
         <Input

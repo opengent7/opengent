@@ -64,6 +64,27 @@ type AgentVersionControlsProps = {
 
 const FOLLOW_STABLE = " stable";
 
+function instanceAgentVersionFilters(tenant: string) {
+  return [
+    {
+      queryKey: [...instanceKeys.all(tenant), "detail"],
+      predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+        queryKey.length === 5 || queryKey[5] === "agent-versions",
+    },
+  ];
+}
+
+function instanceUpgradeAllFilters(tenant: string) {
+  return [
+    { queryKey: instanceKeys.lists(tenant) },
+    {
+      queryKey: [...instanceKeys.all(tenant), "detail"],
+      predicate: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+        queryKey.length === 5 || queryKey[5] === "agent-versions" || queryKey[5] === "operations",
+    },
+  ];
+}
+
 type AgentVersionsSheetProps = {
   tenant: string;
   agentKey: string;
@@ -332,11 +353,8 @@ function TenantVersionPolicyPanel({
         path: { agent: agent.key },
         body,
       }),
-    invalidate: [
-      tenantAgentKeys.all(tenant),
-      tenantProviderKeys.all(tenant),
-      instanceKeys.all(tenant),
-    ],
+    invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
+    invalidateFilters: () => instanceAgentVersionFilters(tenant),
     success: t("tenant.saved"),
     toastError: false,
   });
@@ -347,7 +365,8 @@ function TenantVersionPolicyPanel({
         headers: { "X-OpenGent-Tenant": tenant },
         path: { agent: agent.key },
       }),
-    invalidate: [tenantAgentKeys.all(tenant), instanceKeys.all(tenant)],
+    invalidate: [tenantAgentKeys.all(tenant)],
+    invalidateFilters: () => instanceUpgradeAllFilters(tenant),
     success: (res) =>
       res.affected_instances > 0
         ? t("tenant.upgradeInstancesDone", {
@@ -529,11 +548,8 @@ function AgentVersionControls({
         path: { agent: agent.key },
         body,
       }),
-    invalidate: [
-      tenantAgentKeys.all(tenant),
-      tenantProviderKeys.all(tenant),
-      instanceKeys.all(tenant),
-    ],
+    invalidate: [tenantAgentKeys.all(tenant), tenantProviderKeys.all(tenant)],
+    invalidateFilters: () => instanceAgentVersionFilters(tenant),
     success: t("tenant.saved"),
   });
   const options = [

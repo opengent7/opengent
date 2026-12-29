@@ -2,11 +2,11 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ReceiptIcon, RotateCcwIcon, SearchIcon } from "~/components/icons";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
-import { FilterSelect } from "~/components/FilterSelect";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -21,6 +21,7 @@ import {
   TableRow,
 } from "~/components/ui/table";
 import type { TenantAccess } from "~/features/access/permissions";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { allGatewayProvidersQuery } from "~/features/model-gateway/api";
 import { tenantQuery } from "~/features/tenants/api";
 import { llmBackendCostsQuery } from "~/features/usage/api";
@@ -35,6 +36,7 @@ type Unit = BackendCost["unit"];
 
 const DAY_MS = 86_400_000;
 const RETENTION_DAYS = 30;
+const ALL = "__all__";
 
 export function backendCostRange(from: string, to: string, now = new Date()) {
   const oldest = new Date(now.getTime() - (RETENTION_DAYS - 1) * DAY_MS).toISOString().slice(0, 10);
@@ -65,10 +67,14 @@ export function LlmBackendCostsView({
   const { t, i18n } = useTranslation(["llmUsage", "common"]);
   const locale = i18n.language;
   const range = backendCostRange(from, to);
-  const tenant = useQuery(tenantQuery(access.tenant.slug));
+  const tenantSlug = access.tenant.slug;
+  const [providersOpenedFor, setProvidersOpenedFor] = useState<string | null>(null);
+  const providersOpened = providersOpenedFor === tenantSlug;
+  const tenant = useQuery(tenantQuery(tenantSlug));
   const recording = tenant.data?.security_policy.record_backend_cost === true;
   const providersQuery = useQuery({
-    ...allGatewayProvidersQuery(access.tenant.slug),
+    ...allGatewayProvidersQuery(tenantSlug),
+    enabled: Boolean(tenantSlug) && (providersOpened || Boolean(search.bc_provider)),
     retry: false,
   });
   const costFilters = {
@@ -94,6 +100,10 @@ export function LlmBackendCostsView({
       ...(costs.data?.totals ?? []).map((row) => [row.provider_id, row.provider_name] as const),
     ]).entries(),
   ).map(([value, label]) => ({ value, label }));
+  const showProviderFilter =
+    Boolean(search.bc_provider) ||
+    providerOptions.length > 0 ||
+    (!providersQuery.isError && !providersQuery.isSuccess);
   const dash = "—";
   const amount = (value: string | undefined, unit: Unit) => {
     if (value === undefined) return dash;
@@ -282,19 +292,26 @@ export function LlmBackendCostsView({
           onRetry={() => void costs.refetch()}
           getRowId={(row) => `${row.provider_id}-${row.backend_request_id}`}
           toolbar={
-            providerOptions.length > 0 ? (
+            showProviderFilter ? (
               <div className="flex flex-wrap items-center gap-2">
-                <FilterSelect
+                <OptionSelect
+                  className="h-8 w-auto min-w-32"
                   label={t("backendCosts.columns.provider")}
-                  allLabel={t("backendCosts.allProviders")}
-                  value={search.bc_provider}
-                  options={providerOptions}
-                  onChange={(bc_provider) =>
+                  value={search.bc_provider ?? ALL}
+                  options={[
+                    { value: ALL, label: t("backendCosts.allProviders") },
+                    ...providerOptions,
+                  ]}
+                  loading={providersQuery.isFetching}
+                  onOpenChange={(open) => {
+                    if (open) setProvidersOpenedFor(tenantSlug);
+                  }}
+                  onChange={(value) =>
                     onSearch({
                       ...search,
                       view: "llm",
                       llm_view: "backend_costs",
-                      bc_provider,
+                      bc_provider: value === ALL ? undefined : value,
                       bc_cursor: undefined,
                     })
                   }

@@ -520,7 +520,9 @@ describe("TenantProvidersSection", () => {
         }),
       ],
     }));
-    vi.spyOn(api.modelRouteGroups, "list").mockRejectedValue(new Error("forbidden"));
+    const routeGroupsList = vi
+      .spyOn(api.modelRouteGroups, "list")
+      .mockRejectedValue(new Error("forbidden"));
     const update = vi.spyOn(api.providers, "updateTenant").mockImplementation((async (opts: {
       body: { default_model?: string };
     }) => {
@@ -548,10 +550,12 @@ describe("TenantProvidersSection", () => {
       </QueryClientProvider>,
     );
 
-    const input = await screen.findByRole("textbox", {
-      name: i18n.t("agents:providers.defaultModelAria", { name: "Codex" }),
+    const input = await screen.findByRole("combobox", {
+      name: i18n.t("agents:providers.defaultModelSelectAria", { name: "Codex" }),
     });
+    expect(routeGroupsList).not.toHaveBeenCalled();
     await user.type(input, "gpt-5.4");
+    await waitFor(() => expect(routeGroupsList).toHaveBeenCalledTimes(1));
     await user.click(
       screen.getByRole("button", {
         name: i18n.t("agents:providers.saveDefaultModelAria", { name: "Codex" }),

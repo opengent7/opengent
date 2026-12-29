@@ -150,7 +150,16 @@ function SettingsForm({ settings }: { settings: Settings }) {
     Boolean(settings.allow_subscription_providers) && !value.allow_subscription_providers;
   const save = useApiMutation({
     mutationFn: () => api.platform.updateModelGatewaySettings({ body: nextPayload }),
-    invalidate: [modelGatewaySettingsKey(), tenantKeys.root],
+    invalidate: [modelGatewaySettingsKey()],
+    invalidateFilters: () => [
+      {
+        queryKey: tenantKeys.root,
+        predicate: ({ queryKey }) =>
+          queryKey[2] === "detail" ||
+          queryKey[2] === "model-gateway" ||
+          queryKey[2] === "model-virtual-keys",
+      },
+    ],
     success: t("settings:saved"),
     toastError: false,
   });

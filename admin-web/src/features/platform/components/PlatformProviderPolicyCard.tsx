@@ -101,7 +101,17 @@ export function PlatformProviderPolicyForm({
           allowed_personal_login_drivers: selectedDrivers,
         },
       }),
-    invalidate: [platformKeys.providerPolicy(), tenantKeys.root],
+    invalidate: [platformKeys.providerPolicy()],
+    invalidateFilters: () => [
+      {
+        queryKey: tenantKeys.root,
+        predicate: ({ queryKey }) =>
+          queryKey[2] === "detail" ||
+          queryKey[2] === "tenant-providers" ||
+          queryKey[2] === "tenant-agents" ||
+          queryKey[2] === "provider-requests",
+      },
+    ],
     success: t("platform:providerPolicy.saved"),
     toastError: false,
   });

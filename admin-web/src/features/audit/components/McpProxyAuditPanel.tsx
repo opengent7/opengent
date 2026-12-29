@@ -53,9 +53,12 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
     setMcp({ mcp_server_id: v }),
   );
   const [serverSearch, setServerSearch] = useState("");
+  const [serverPickerOpenedFor, setServerPickerOpenedFor] = useState<string | null>(null);
+  const serverPickerOpened = serverPickerOpenedFor === tenant;
   const mcpServers = useQuery({
     ...mcpQuery(tenant),
-    enabled: Boolean(tenant) && canViewCapabilities,
+    enabled:
+      Boolean(tenant) && canViewCapabilities && (serverPickerOpened || Boolean(trimmedServerId)),
   });
   const serverItems = mcpServers.data?.items ?? [];
   const serverById = new Map(serverItems.map((s) => [s.id, s]));
@@ -136,6 +139,9 @@ export function McpProxyAuditPanel({ tenant, search, onSearch }: McpProxyAuditPa
                 error={mcpServers.error}
                 onRetry={() => void mcpServers.refetch()}
                 emptyText={t("audit:mcpProxy.serverEmpty")}
+                onOpenChange={(open) => {
+                  if (open) setServerPickerOpenedFor(tenant);
+                }}
               />
             </div>
           ) : (

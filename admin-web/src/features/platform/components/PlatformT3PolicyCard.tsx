@@ -189,7 +189,15 @@ export function PlatformT3PolicyForm({ policy }: PlatformT3PolicyFormProps) {
           managed_settings: managedSettingsPayload,
         },
       }),
-    invalidate: [platformKeys.t3Policy(), tenantKeys.root],
+    invalidate: [platformKeys.t3Policy()],
+    invalidateFilters: () => [
+      {
+        queryKey: tenantKeys.root,
+        predicate: ({ queryKey }) =>
+          queryKey[2] === "t3-policy" ||
+          (queryKey[2] === "instances" && queryKey[3] === "detail" && queryKey.length === 5),
+      },
+    ],
     success: t("platform:t3Policy.saved"),
     toastError: false,
   });

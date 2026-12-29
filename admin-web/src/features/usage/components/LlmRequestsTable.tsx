@@ -5,6 +5,7 @@ import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { can, isTenantAdmin, type TenantAccess } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { allGatewayProvidersQuery, allRouteGroupsQuery } from "~/features/model-gateway/api";
@@ -15,7 +16,6 @@ import {
   buildLlmRequestColumns,
   LlmRequestsToolbar,
 } from "~/features/usage/components/llmRequestsShared";
-import { RequestDiagnosticsDrawer } from "~/features/usage/components/RequestDiagnosticsDrawer";
 import type { LlmRequestFilters, LlmUsageFilters, UsageSearch } from "~/features/usage/search";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
@@ -23,6 +23,10 @@ import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 type LlmRequest = components["schemas"]["LlmUsageRequest"];
 
 const ALL = "__all__";
+const loadRequestDiagnosticsDrawer = () =>
+  import("~/features/usage/components/RequestDiagnosticsDrawer").then((m) => ({
+    default: m.RequestDiagnosticsDrawer,
+  }));
 
 type LlmRequestsTableProps = {
   access: TenantAccess;
@@ -45,11 +49,15 @@ export function LlmRequestsTable({ access, filters, search, onSearch }: LlmReque
         canDiagnose={canDiagnose}
         onInspect={setInspecting}
       />
-      {canDiagnose ? (
-        <RequestDiagnosticsDrawer
-          tenantId={access.tenant.id}
-          tenantSlug={access.tenant.slug}
-          request={inspecting}
+      {canDiagnose && inspecting ? (
+        <LazyDialogBoundary
+          load={loadRequestDiagnosticsDrawer}
+          componentProps={{
+            tenantId: access.tenant.id,
+            tenantSlug: access.tenant.slug,
+            request: inspecting,
+            onClose: () => setInspecting(null),
+          }}
           onClose={() => setInspecting(null)}
         />
       ) : null}
@@ -93,15 +101,22 @@ const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
       req_cursor: undefined,
       ...patch,
     });
+  const tenantSlug = access.tenant.slug;
+  const [providersOpenedFor, setProvidersOpenedFor] = useState<string | null>(null);
+  const [routeGroupsOpenedFor, setRouteGroupsOpenedFor] = useState<string | null>(null);
+  const providersOpened = providersOpenedFor === tenantSlug;
+  const routeGroupsOpened = routeGroupsOpenedFor === tenantSlug;
   const memberFilter = isTenantAdmin(access) || access.tenantRole === "auditor";
   const providersQuery = useQuery({
-    ...allGatewayProvidersQuery(access.tenant.slug),
-    enabled: canDiagnose,
+    ...allGatewayProvidersQuery(tenantSlug),
+    enabled:
+      Boolean(tenantSlug) && canDiagnose && (providersOpened || Boolean(search.llm_provider)),
     retry: false,
   });
   const routeGroupsQuery = useQuery({
-    ...allRouteGroupsQuery(access.tenant.slug),
-    enabled: canDiagnose,
+    ...allRouteGroupsQuery(tenantSlug),
+    enabled:
+      Boolean(tenantSlug) && canDiagnose && (routeGroupsOpened || Boolean(search.llm_route_group)),
     retry: false,
   });
   const requestsOptions = llmUsageRequestsQuery(
@@ -154,8 +169,30 @@ const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
       llm_retried: undefined,
     });
   };
-  const showProviderSelect = canDiagnose && (providersQuery.data?.length ?? 0) > 0;
-  const showRouteGroupSelect = canDiagnose && (routeGroupsQuery.data?.length ?? 0) > 0;
+  const providerItems = providersQuery.data ?? [];
+  const routeGroupItems = routeGroupsQuery.data ?? [];
+  const showProviderSelect =
+    canDiagnose &&
+    !providersQuery.isError &&
+    (!providersQuery.isSuccess || providerItems.length > 0);
+  const showRouteGroupSelect =
+    canDiagnose &&
+    !routeGroupsQuery.isError &&
+    (!routeGroupsQuery.isSuccess || routeGroupItems.length > 0);
+  const providerOptions = [
+    { value: ALL, label: t("requests.filters.allProviders") },
+    ...(search.llm_provider && !providerItems.some((p) => p.id === search.llm_provider)
+      ? [{ value: search.llm_provider, label: search.llm_provider }]
+      : []),
+    ...providerItems.map((p) => ({ value: p.id, label: p.name })),
+  ];
+  const routeGroupOptions = [
+    { value: ALL, label: t("requests.filters.allRouteGroups") },
+    ...(search.llm_route_group && !routeGroupItems.some((g) => g.id === search.llm_route_group)
+      ? [{ value: search.llm_route_group, label: search.llm_route_group }]
+      : []),
+    ...routeGroupItems.map((g) => ({ value: g.id, label: g.name })),
+  ];
   const activeChips: ActiveFilterChip[] = [
     ...(search.llm_virtual_key
       ? [
@@ -206,10 +243,11 @@ const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
               className="w-44"
               label={t("requests.filters.provider")}
               value={search.llm_provider ?? ALL}
-              options={[
-                { value: ALL, label: t("requests.filters.allProviders") },
-                ...(providersQuery.data ?? []).map((p) => ({ value: p.id, label: p.name })),
-              ]}
+              options={providerOptions}
+              loading={providersQuery.isFetching}
+              onOpenChange={(open) => {
+                if (open) setProvidersOpenedFor(tenantSlug);
+              }}
               onChange={(value) => set({ llm_provider: value === ALL ? undefined : value })}
             />
           ) : null}
@@ -218,10 +256,11 @@ const LlmRequestsTableContent = memo(function LlmRequestsTableContent({
               className="w-44"
               label={t("requests.filters.routeGroup")}
               value={search.llm_route_group ?? ALL}
-              options={[
-                { value: ALL, label: t("requests.filters.allRouteGroups") },
-                ...(routeGroupsQuery.data ?? []).map((g) => ({ value: g.id, label: g.name })),
-              ]}
+              options={routeGroupOptions}
+              loading={routeGroupsQuery.isFetching}
+              onOpenChange={(open) => {
+                if (open) setRouteGroupsOpenedFor(tenantSlug);
+              }}
               onChange={(value) => set({ llm_route_group: value === ALL ? undefined : value })}
             />
           ) : null}

@@ -64,7 +64,13 @@ function SettingsForm({ settings }: { settings: Settings }) {
   const dirty = JSON.stringify(v) !== JSON.stringify(saved);
   const save = useApiMutation({
     mutationFn: () => api.platform.updateImageBuildSettings({ body: v }),
-    invalidate: [platformKeys.imageBuild(), tenantKeys.root],
+    invalidate: [platformKeys.imageBuild()],
+    invalidateFilters: () => [
+      {
+        queryKey: tenantKeys.root,
+        predicate: ({ queryKey }) => queryKey[2] === "custom-images" || queryKey[2] === "detail",
+      },
+    ],
     success: t("settings:saved"),
     toastError: false,
   });

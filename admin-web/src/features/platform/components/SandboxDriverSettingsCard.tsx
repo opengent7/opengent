@@ -72,7 +72,15 @@ export function SandboxDriverSettingsForm({ settings, onReload }: SandboxDriverS
               }),
         },
       }),
-    invalidate: [platformKeys.sandboxDriverSettings(), tenantKeys.root],
+    invalidate: [platformKeys.sandboxDriverSettings()],
+    invalidateFilters: () => [
+      {
+        queryKey: tenantKeys.root,
+        predicate: ({ queryKey }) =>
+          queryKey[2] === "targets" &&
+          (queryKey[3] === "sandbox-drivers" || queryKey[3] === "list" || queryKey[3] === "detail"),
+      },
+    ],
     success: t("settings:saved"),
     toastError: false,
   });

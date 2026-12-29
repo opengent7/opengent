@@ -83,7 +83,13 @@ function PlatformPluginCard({ plugin }: { plugin: PlatformPlugin }) {
       action === "allow"
         ? api.modelGatewayPlugins.allow({ path: { plugin: plugin.id } })
         : api.modelGatewayPlugins.deny({ path: { plugin: plugin.id } }),
-    invalidate: [platformKeys.modelGatewayPlugins(), tenantKeys.root],
+    invalidate: [platformKeys.modelGatewayPlugins()],
+    invalidateFilters: () => [
+      {
+        queryKey: tenantKeys.root,
+        predicate: ({ queryKey }) => queryKey[2] === "model-gateway",
+      },
+    ],
     success: (_, action) =>
       t(action === "allow" ? "pluginCatalog.toast.allowed" : "pluginCatalog.toast.denied", {
         name,
