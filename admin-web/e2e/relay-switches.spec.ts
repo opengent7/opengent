@@ -34,7 +34,7 @@ test.describe("relay switches", () => {
       .locator("xpath=ancestor::*[@data-slot='field']")
       .getByRole("button", { name: "查看说明" })
       .click();
-    await expect(page.getByText(/续期请求登记为待批准的申请/)).toBeVisible();
+    await expect(page.getByText(/续期需要在下方批准/)).toBeVisible();
     const relayCard = page.locator("[data-slot=card]").filter({ hasText: "谁可以选择平台入口" });
     await relayCard.getByRole("button", { name: "保存" }).click();
     await expect
@@ -90,7 +90,7 @@ test.describe("relay switches", () => {
 
     await page.getByRole("combobox", { name: "修改入口后的已有实例" }).click();
     await page.getByRole("option", { name: "下一次启动或唤醒时自动重建" }).click();
-    await expect(page.getByText(/先做重建前快照/)).toBeVisible();
+    await expect(page.getByText(/下次启动或唤醒时先创建快照/)).toBeVisible();
     await page.getByRole("button", { name: "保存" }).click();
     await expect
       .poll(
@@ -107,9 +107,7 @@ test.describe("relay switches", () => {
     target.sandbox!.platform_entry_editable = false;
     target.sandbox!.relay_selectable = false;
     await page.reload();
-    await expect(
-      page.getByText("只有超级管理员可以修改沙箱目标的平台入口（平台的中继设置）。"),
-    ).toBeVisible();
+    await expect(page.getByText("只有超级管理员可以修改沙箱机器的平台入口。")).toBeVisible();
     await expect(page.getByRole("button", { name: "公网中继" })).toBeDisabled();
   });
 });

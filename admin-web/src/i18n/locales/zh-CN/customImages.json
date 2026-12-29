@@ -2,16 +2,16 @@
   "policySheet": {
     "open": "镜像策略",
     "title": "镜像默认与策略",
-    "description": "设置租户默认镜像，以及自定义镜像的审批、扫描拦截与构建发布策略。"
+    "description": "设置租户默认镜像，以及自定义镜像的审批、扫描和发布规则。"
   },
   "create": "新建镜像",
-  "createHelp": "基于平台 Runtime 镜像追加工具链与依赖；平台按配方确定性渲染 Dockerfile，保持安全隔离边界不变。",
+  "createHelp": "在平台 Runtime 镜像上追加工具和依赖。",
   "created": "已创建镜像（修订 1）",
   "saved": "已保存",
   "deleted": "已删除镜像",
   "deleteTitle": "删除自定义镜像",
-  "deleteDescription": "删除 {name} 及其全部修订与构建记录，仓库中的产物由回收任务清理。仍有实例使用时不能删除。",
-  "search": "搜索名称或 key",
+  "deleteDescription": "将删除 {name} 及其全部修订与构建记录，镜像文件随后清理。仍有实例使用时不能删除。",
+  "search": "搜索名称或 Key",
   "yes": "是",
   "no": "否",
   "unpublished": "未发布",
@@ -22,28 +22,28 @@
   "revisionTitle": "修订 {n}",
   "pendingCount": "{count, plural, other {# 个修订待审批}}",
   "basics": "基本信息",
-  "specTitle": "规范",
-  "specHelp": "按类别填写要追加的内容。平台确定性地渲染 Dockerfile，不开放自由的 Dockerfile 指令。",
-  "specViewHelp": "当前最新修订的规范。修订不可变，修改规范会生成新修订。",
-  "editSpec": "编辑规范",
-  "dockerfileReadOnly": "平台按规范渲染（只读），末尾的平台封口不可编辑。",
+  "specTitle": "配方",
+  "specHelp": "按类别填写要追加的内容，平台据此生成 Dockerfile。不支持自定义 Dockerfile 指令。",
+  "specViewHelp": "最新修订的配方。编辑配方会生成新修订。",
+  "editSpec": "编辑配方",
+  "dockerfileReadOnly": "由平台按配方生成，只读。末尾的指令由平台固定添加。",
   "newRevision": "新修订",
-  "newRevisionHelp": "以最新修订为起点修改，保存后生成新修订。",
-  "newRevisionHelpProject": "以最新修订为起点修改，保存后生成新修订；项目自用镜像的新修订需要租户管理员审批后才能发布。",
+  "newRevisionHelp": "基于最新修订修改，保存后生成新修订。",
+  "newRevisionHelpProject": "基于最新修订修改，保存后生成新修订。项目自用镜像的新修订需要租户管理员审批后才能发布。",
   "saveRevision": "保存为新修订",
   "revisionCreated": "已保存为修订 {n}",
   "revisionCreatedPending": "已保存为修订 {n}，等待租户管理员审批",
-  "keyHelp": "租户内唯一，小写字母、数字与连字符（1–63 个字符），创建后不能修改，会成为镜像仓库路径的一部分。",
-  "autoRebuildHelp": "平台发布新的 Runtime 版本时自动为已发布修订重建。",
+  "keyHelp": "租户内唯一，由小写字母、数字与连字符组成（1–63 个字符）。创建后不能修改，会用在镜像仓库路径中。",
+  "autoRebuildHelp": "平台发布新的 Runtime 版本时，自动重新构建已发布的修订。",
   "pickProject": "选择项目",
-  "settingsHelp": "规范之外的设置；修改规范请在“规范”标签页保存新修订。",
+  "settingsHelp": "修改配方请在“配方”标签页保存新修订。",
   "view": "查看",
   "buildTitle": "构建",
   "buildInfo": "构建信息",
-  "strippedFiles": "已去除 setuid / setgid 或文件能力的文件",
+  "strippedFiles": "已去除特殊权限（setuid / setgid 或文件能力）的文件",
   "builtNotice": {
-    "title": "产物已推送，尚未判定",
-    "description": "产物已按 digest 推送，扫描判定尚未完成。早于扫描功能的构建会停在这一步，可以在“漏洞”标签页重新扫描。"
+    "title": "镜像已推送，扫描结果尚未判定",
+    "description": "可以在“漏洞”标签页重新扫描，完成判定。"
   },
   "emptyRevisions": "还没有修订",
   "emptyBuilds": {
@@ -62,7 +62,7 @@
     "description": "说明",
     "allowedProjects": "可用项目",
     "approval": "审批",
-    "specHash": "规范摘要",
+    "specHash": "配方摘要",
     "createdAt": "创建时间",
     "reviewedAt": "审批时间",
     "build": "构建",
@@ -72,17 +72,17 @@
     "duration": "耗时",
     "platform": "架构",
     "baseImage": "基础镜像",
-    "imageRef": "产物镜像",
+    "imageRef": "镜像地址",
     "startedAt": "开始时间",
     "finishedAt": "结束时间",
     "scan": "漏洞扫描",
-    "imageTag": "排查标签"
+    "imageTag": "镜像标签"
   },
   "scope": {
     "tenant": "租户公用",
     "project": "项目自用",
     "projectOf": "项目自用，{name}",
-    "tenantHelp": "租户管理员维护，可限定可用项目；修订无需审批。",
+    "tenantHelp": "由租户管理员维护，可限定可用项目；修订无需审批。",
     "projectHelp": "只供该项目使用；项目管理员提交的修订需要租户管理员审批后才能发布。"
   },
   "filters": {
@@ -104,7 +104,7 @@
     "viewCards": "卡片视图",
     "viewTable": "表格视图",
     "presetsSection": "官方预设",
-    "presetsSectionHint": "开箱即用的运行环境与常见开发配方，可直接创建实例，或作为自定义镜像的起点。",
+    "presetsSectionHint": "可直接创建实例，或作为自定义镜像的起点。",
     "customSection": "自定义镜像",
     "createInstance": "创建实例",
     "duplicate": "复制为新镜像",
@@ -113,22 +113,22 @@
     "inspectPreset": "查看 {name} 详情",
     "presetDetailTitle": "预设详情",
     "presetProviders": "预装 Agent CLI",
-    "presetAllProviders": "完整预装（全部 5 个核心 CLI）",
-    "presetNoProviders": "最小基础底座（0 个内置 CLI）",
-    "presetPackages": "预置工具与依赖",
-    "presetReadyNotice": "已内置于平台标准 Runtime 镜像，可直接用于创建实例。",
-    "presetBuildNotice": "点击下方按钮将自动填充此配方，保存并构建后可供项目或租户成员选用。",
+    "presetAllProviders": "全部 5 个核心 CLI",
+    "presetNoProviders": "未预装 CLI",
+    "presetPackages": "预装工具与依赖",
+    "presetReadyNotice": "可直接用于创建实例，无需构建。",
+    "presetBuildNotice": "配方会自动填入新镜像，保存、构建并发布后成员即可选用。",
     "categories": {
       "default": "默认 Runtime",
-      "codingAgent": "Agent 精简",
-      "language": "语言与研发",
+      "codingAgent": "单个 Agent",
+      "language": "编程语言",
       "tools": "系统工具",
-      "minimal": "最小底座"
+      "minimal": "最小镜像"
     },
     "presetsMap": {
       "standard": {
         "name": "标准 Runtime",
-        "description": "平台默认完整镜像，内置 5 个核心 Coding Agent CLI 与常用开发环境。"
+        "description": "平台默认镜像，预装 5 个核心 Agent CLI 与常用开发工具。"
       },
       "python-uv": {
         "name": "Python 与 uv",
@@ -136,7 +136,7 @@
       },
       "node-pnpm": {
         "name": "Node.js 与 pnpm",
-        "description": "预装 pnpm、tsx 与 TypeScript 工具链，适合全栈与前端项目。"
+        "description": "预装 pnpm、tsx 与 TypeScript，适合全栈与前端项目。"
       },
       "go-tools": {
         "name": "Go 工具链",
@@ -144,74 +144,74 @@
       },
       "claude-focused": {
         "name": "Claude Code 精简版",
-        "description": "仅保留 Claude Code CLI 的轻量化变体底座，缩短拉取与冷启时间。"
+        "description": "只预装 Claude Code CLI，镜像更小，拉取和启动更快。"
       },
       "codex-focused": {
         "name": "Codex 精简版",
-        "description": "仅保留 Codex CLI 的轻量化变体底座，专注 Codex 工作流。"
+        "description": "只预装 Codex CLI，镜像更小。"
       },
       "cli-media": {
         "name": "CLI 与媒体工具",
-        "description": "补充 jq、ripgrep、ffmpeg 与 sqlite3 等高频命令行工具。"
+        "description": "追加 jq、ripgrep、ffmpeg 与 sqlite3 等常用命令行工具。"
       },
       "minimal-base": {
-        "name": "最小基础底座",
-        "description": "裁剪全部内置 CLI 的极简底座，按需组合自定义工具与脚本。"
+        "name": "最小镜像",
+        "description": "不预装任何 Agent CLI，可自行添加工具与脚本。"
       }
     }
   },
   "builder": {
     "stepPresetTitle": "选择配方起点",
-    "stepPresetDescription": "从空白开始，或一键套用常用场景预设再按需微调。",
+    "stepPresetDescription": "从空白开始，或选择一个预设再修改。",
     "blankPresetName": "空白配方",
-    "blankPresetDescription": "从零配置系统包、语言包、环境变量与构建命令。",
-    "cloneBanner": "已从镜像「{name}」（r{revision}）复制配方，可按需修改后保存为新镜像。",
-    "cloneBannerNoRevision": "已从镜像「{name}」复制基本信息，可按需配置配方后保存为新镜像。",
+    "blankPresetDescription": "自行填写系统包、语言包、环境变量与构建命令。",
+    "cloneBanner": "已从镜像「{name}」（r{revision}）复制配方，修改后可保存为新镜像。",
+    "cloneBannerNoRevision": "已从镜像「{name}」复制基本信息，填写配方后可保存为新镜像。",
     "clonePresetName": "复制自「{name}」",
-    "clonePresetDescription": "保留原镜像最新修订的配方配置作为起点。",
+    "clonePresetDescription": "使用原镜像最新修订的配方作为起点。",
     "cloneName": "{name} 副本",
     "cloneLoadFailed": "无法加载来源镜像，请重试或从空白配方新建。",
-    "cloneLoadUnavailable": "无法访问来源镜像，请确认镜像存在且具有查看修订的权限，或从空白配方新建。",
+    "cloneLoadUnavailable": "无法访问来源镜像。请确认镜像存在且你有权查看其修订，或从空白配方新建。",
     "cloneStartBlank": "从空白配方新建",
     "stepBasicsTitle": "基本信息",
     "stepSpecTitle": "环境配方",
-    "capabilitiesTitle": "构建环境能力",
+    "capabilitiesTitle": "构建条件",
     "defaultRuntime": "默认 Runtime",
     "noDefaultRuntime": "尚未发布默认 Runtime",
-    "supportedTargets": "支持自定义镜像的目标",
-    "supportedTargetsValue": "{supported} / {total} 个就绪目标",
-    "scanFloor": "漏洞拦截策略",
-    "capabilitiesUnavailable": "当前角色无法读取部分构建能力指标。",
+    "supportedTargets": "支持自定义镜像的机器",
+    "supportedTargetsValue": "{supported} / {total} 台就绪机器",
+    "scanFloor": "漏洞拦截规则",
+    "capabilitiesUnavailable": "当前角色无法查看部分构建信息。",
     "capabilitiesPermissionDenied": "无权限读取",
     "capabilitiesLoadFailed": "加载失败",
-    "accessChecking": "正在校验平台写入权限…",
-    "accessCheckFailed": "无法验证平台镜像写入权限，已暂时禁止修改；请重试。",
+    "accessChecking": "正在检查编辑权限…",
+    "accessCheckFailed": "无法确认你是否有权编辑镜像，暂时不能修改，请重试。",
     "replacePresetTitle": "替换当前配方？",
-    "replacePresetDescription": "当前环境配方包含未保存的手工修改，切换预设将覆盖这些配方配置。",
+    "replacePresetDescription": "当前配方有未保存的修改，切换预设会覆盖这些内容。",
     "replacePresetConfirm": "替换配方",
-    "securityNotice": "请勿在镜像中写入 API Key 或私有凭据，运行期请通过「密钥」安全注入。",
+    "securityNotice": "不要在镜像中写入 API Key 或凭据，请改用「密钥」提供给实例。",
     "howItWorksTitle": "镜像构建流程",
-    "howStep1": "按声明式配方确定性渲染 Dockerfile，平台安全入口不可篡改。",
-    "howStep2": "由隔离构建机打包产物并执行漏洞扫描，阻断高危风险层。",
-    "howStep3": "发布后供项目或租户成员在创建实例时直接选用，支持随 Runtime 升级自动重建。"
+    "howStep1": "平台按配方生成 Dockerfile。",
+    "howStep2": "构建镜像并扫描漏洞，达到阻断阈值时构建失败。",
+    "howStep3": "发布后成员创建实例时可以选用，也可随 Runtime 升级自动重新构建。"
   },
   "tabs": {
-    "spec": "规范",
+    "spec": "配方",
     "revisions": "修订",
     "builds": "构建",
     "settings": "设置",
     "instances": "使用中的实例"
   },
   "spec": {
-    "providers": "内置 Provider CLI",
-    "providersHelp": "默认沿用完整版 Runtime（含全部 5 个内置 CLI）。切换为自定义勾选可按需裁剪为更轻量的变体基座（如仅保留 Codex 或 0 Provider 最小底座），要求使用支持模块化的 Runtime 版本。",
-    "providersDefault": "默认完整版（全部）",
-    "providersCustom": "自定义勾选",
-    "providersPresetBase": "清空（0 Provider 最小底座）",
-    "providersNoneBadge": "0 Provider 最小底座（base）",
+    "providers": "预装 Agent CLI",
+    "providersHelp": "默认预装全部 5 个 CLI。自定义选择可减小镜像，但需要支持裁剪 CLI 的 Runtime 版本。",
+    "providersDefault": "全部（默认）",
+    "providersCustom": "自定义选择",
+    "providersPresetBase": "清空选择",
+    "providersNoneBadge": "不预装 CLI",
     "apt": "系统包（apt）",
     "aptPlaceholder": "postgresql-client\nopenjdk-21-jdk-headless",
-    "aptHelp": "每行一个 Debian 包，可写 包名=版本，最多 100 个。换源请用文件写入 /etc/apt/sources.list.d/。",
+    "aptHelp": "每行一个 Debian 包，可写 包名=版本，最多 100 个。更换软件源请在“文件”中写入 /etc/apt/sources.list.d/。",
     "npm": "全局 npm 包",
     "npmPlaceholder": "pnpm@9.15.0",
     "npmHelp": "每行一个，必须带版本：name@version 或 @scope/name@version，最多 50 个；不接受 git、URL 与本地路径。",
@@ -220,34 +220,34 @@
     "pipHelp": "每行一个：name 或 name==version（可带 [extras]），最多 50 个；不接受 URL 与 -- 参数。",
     "pathPrepend": "PATH 前置目录",
     "pathPrependPlaceholder": "/opt/tools/bin",
-    "pathPrependHelp": "每行一个绝对路径，加在平台包装脚本目录之后；不能位于家目录、/workspace、/tmp 与 /run。",
+    "pathPrependHelp": "每行一个绝对路径，优先于系统目录查找。不能位于家目录、/workspace、/tmp 与 /run。",
     "env": "环境变量",
-    "envHelp": "写入登录 shell 的 profile 脚本（终端与 Agent 可见）。PATH、代理、Agent 与模型供应商相关的变量由平台保留；不要在这里放密钥。",
+    "envHelp": "终端与 Agent 都能读取，请不要填写密钥。PATH、代理、Agent 与模型供应商相关的变量由平台保留。",
     "envName": "第 {n} 个变量的名称",
     "envValue": "第 {n} 个变量的值",
     "removeEnv": "移除第 {n} 个变量",
     "addEnv": "添加变量",
     "files": "文件",
-    "filesHelp": "写入镜像的文本文件（合计不超过 1 MiB）。不能写入平台组件、用户条目与挂载点；疑似密钥的内容会被拒绝。",
+    "filesHelp": "写入镜像的文本文件，合计不超过 1 MiB。不能覆盖平台文件、用户账号文件与挂载目录；疑似密钥的内容会被拒绝。",
     "filePath": "第 {n} 个文件的路径",
     "fileMode": "第 {n} 个文件的权限",
     "fileContent": "第 {n} 个文件的内容",
     "removeFile": "移除第 {n} 个文件",
     "addFile": "添加文件",
     "run": "构建命令",
-    "runHelp": "每条命令以 root 在 bash -eo pipefail 中执行，等价于一条 RUN，最多 30 条；网络按租户出站规则放行。",
+    "runHelp": "每条命令以 root 身份在 bash 中执行，出错即停止，最多 30 条。网络访问遵循租户出站规则。",
     "runCommand": "第 {n} 条命令",
     "removeRun": "移除第 {n} 条命令",
     "addRun": "添加命令",
-    "empty": "规范为空：镜像与平台 Runtime 镜像相同。"
+    "empty": "配方为空，镜像与平台 Runtime 镜像相同。"
   },
   "preview": {
-    "title": "渲染预览",
-    "rendering": "正在渲染",
-    "description": "平台按当前规范渲染的 Dockerfile（只读，不保存），输入停顿后自动更新。",
-    "valid": "规范有效",
+    "title": "Dockerfile 预览",
+    "rendering": "正在生成",
+    "description": "按当前配方生成，只读，停止输入后自动更新。",
+    "valid": "配方有效",
     "invalid": "{count, plural, other {# 处不符合要求}}",
-    "violations": "违规项",
+    "violations": "不符合要求的内容",
     "dockerfile": "Dockerfile",
     "profileScript": "环境变量脚本（/etc/profile.d/50-opengent-image.sh）"
   },
@@ -256,7 +256,7 @@
     "name": "名称为 1–100 个字符",
     "description": "说明最多 500 个字符",
     "project": "请选择项目",
-    "projectUnavailable": "所选项目不可用或无权管理，请重新选择活跃项目",
+    "projectUnavailable": "所选项目不可用或你无权管理，请选择其他项目。",
     "reason": "原因为 1–500 个字符",
     "apt": "无效的包名：{items}",
     "npm": "需要 name@version 格式：{items}",
@@ -277,7 +277,7 @@
     "approved": "已批准修订 {n}",
     "rejected": "已驳回修订 {n}",
     "approveTitle": "批准修订 {n}",
-    "approveDescription": "批准后该修订可以在构建、扫描与验证通过后发布到 {name}。镜像中的构建命令会以 root 在成员实例的镜像中执行，请确认来源可信。",
+    "approveDescription": "批准后，该修订通过构建、扫描与验证即可发布到 {name}。构建命令以 root 身份执行，请确认来源可信。",
     "rejectTitle": "驳回修订 {n}",
     "rejectDescription": "驳回后该修订不能构建或发布，原因会显示给 {name} 的维护者。",
     "reasonLabel": "驳回原因",
@@ -286,22 +286,22 @@
   "build": {
     "action": "构建",
     "title": "构建 {name}",
-    "description": "在平台构建机上排队构建，进度见构建详情与日志。手动构建计入本月构建分钟。",
+    "description": "在平台构建机上排队构建，计入本月构建分钟。进度见构建详情。",
     "submit": "开始构建",
     "queued": "已排队构建修订 {n}",
     "defaultRevision": "默认（已发布修订，没有时为最新修订）",
     "revisionHelp": "被驳回的修订不能构建。",
     "defaultRuntime": "平台默认版本",
     "defaultRuntimeNamed": "平台默认版本（{version}）",
-    "runtimeHelp": "镜像以该 Runtime 版本的镜像（按 digest 固定）为基础。",
+    "runtimeHelp": "镜像将基于该 Runtime 版本构建。",
     "openExisting": "查看进行中的构建"
   },
   "cancel": {
     "action": "取消构建",
     "title": "取消构建？",
-    "description": "构建 {id} 将被终止并清理，已产生的日志保留。进行中的构建要等构建机回报后才变为已取消。",
+    "description": "构建 {id} 将停止，已有日志保留。进行中的构建要等构建机停止后才显示为已取消。",
     "done": "已取消构建",
-    "requested": "已请求取消，构建机清理后状态会更新"
+    "requested": "已请求取消，构建机停止后状态会更新"
   },
   "triggers": {
     "manual": "手动",
@@ -320,7 +320,7 @@
     "autoScroll": "自动滚动",
     "download": "下载",
     "empty": "暂无日志",
-    "truncated": "日志超过上限，之后的输出已被丢弃。",
+    "truncated": "日志超过大小上限，之后的输出没有保存。",
     "phase": {
       "loading": "加载中",
       "live": "实时",
@@ -333,18 +333,18 @@
     "generic": "构建失败",
     "BUILD_TIMEOUT": "构建超时",
     "BUILD_FAILED": "构建命令失败，详情见日志",
-    "PREPARE_FAILED": "准备构建环境失败（构建上下文、拉取镜像或构建器启动），详情见错误信息",
-    "PUBLISH_FAILED": "推送产物失败",
+    "PREPARE_FAILED": "准备构建环境失败，详情见错误信息",
+    "PUBLISH_FAILED": "推送镜像失败",
     "BUILDER_LOST": "构建机失联",
     "QUOTA_EXCEEDED": "本月构建分钟已用尽，或推送会超出镜像存储配额",
-    "IMAGE_BASE_MODIFIED": "产物改动了基础镜像的层",
-    "IMAGE_TOO_LARGE": "新增层超过大小上限",
+    "IMAGE_BASE_MODIFIED": "构建改动了基础镜像的内容",
+    "IMAGE_TOO_LARGE": "新增内容超过大小上限",
     "BUILD_SERVICE_UNAVAILABLE": "构建服务未开启",
-    "IMAGE_CONFIG_MODIFIED": "产物改动了入口、用户或环境变量等镜像配置",
-    "IMAGE_PROTECTED_PATH": "产物修改了平台组件或受保护的路径",
-    "IMAGE_USERS_MODIFIED": "产物修改了平台用户条目",
-    "IMAGE_SMOKE_FAILED": "冒烟检查失败",
-    "IMAGE_SCAN_BLOCKED": "漏洞扫描阻断",
+    "IMAGE_CONFIG_MODIFIED": "构建改动了启动入口、用户或环境变量等镜像配置",
+    "IMAGE_PROTECTED_PATH": "构建修改了平台文件或受保护的路径",
+    "IMAGE_USERS_MODIFIED": "构建修改了平台使用的系统用户",
+    "IMAGE_SMOKE_FAILED": "镜像基本功能检查失败",
+    "IMAGE_SCAN_BLOCKED": "被漏洞扫描阻断",
     "IMAGE_SCAN_FAILED": "漏洞扫描失败",
     "IMAGE_VERIFICATION_FAILED": "在线验证失败",
     "VERIFICATION_NOT_CONFIGURED": "租户公用镜像未设置验证项目"
@@ -352,19 +352,19 @@
   "errors": {
     "save": {
       "CONFLICT": "Key 已被本租户的其他镜像使用。",
-      "IMAGE_SPEC_INVALID": "规范不符合要求，请按下列位置修改。",
+      "IMAGE_SPEC_INVALID": "配方不符合要求，请按下列位置修改。",
       "QUOTA_EXCEEDED": "自定义镜像数量已达到租户配额。",
       "PERMISSION_DENIED": "没有权限在该范围新建镜像。"
     },
     "revision": {
-      "IMAGE_SPEC_INVALID": "规范不符合要求，请按下列位置修改。"
+      "IMAGE_SPEC_INVALID": "配方不符合要求，请按下列位置修改。"
     },
     "delete": {
       "IMAGE_IN_USE": "{count, plural, =0 {仍有实例使用该镜像，不能删除。} other {仍有 # 个实例使用或待切换到该镜像，不能删除。}}"
     },
     "build": {
-      "BUILD_SERVICE_UNAVAILABLE": "部署未开启镜像构建服务，请联系平台管理员。",
-      "QUOTA_EXCEEDED": "本月构建分钟已用尽，下月恢复或联系管理员调整配额。",
+      "BUILD_SERVICE_UNAVAILABLE": "平台未开启镜像构建，请联系平台管理员。",
+      "QUOTA_EXCEEDED": "本月构建分钟已用尽。请等待下月恢复，或联系管理员调整配额。",
       "CONFLICT": "该修订在此 Runtime 版本上已有进行中的构建。",
       "INVALID_STATE": "被驳回的修订不能构建。"
     },
@@ -375,43 +375,43 @@
       "INVALID_STATE": "该修订已不在待审批状态，请刷新后查看。"
     },
     "render": {
-      "PERMISSION_DENIED": "只有租户管理员与项目管理员可以预览规范。"
+      "PERMISSION_DENIED": "只有租户管理员与项目管理员可以预览 Dockerfile。"
     },
     "logs": {
       "NOT_FOUND": "构建不存在，或日志已过保留期。"
     },
     "publish": {
-      "IMAGE_APPROVAL_REQUIRED": "该修订还没有被租户管理员批准，不能发布。",
-      "IMAGE_NOT_READY": "该修订在已发布的 Runtime 版本上还没有通过扫描与验证的成功构建。",
-      "IMAGE_SCAN_BLOCKED": "该修订最近一次构建被漏洞扫描阻断。豁免或修复后重新构建再发布。"
+      "IMAGE_APPROVAL_REQUIRED": "该修订需要租户管理员批准后才能发布。",
+      "IMAGE_NOT_READY": "该修订还没有可发布的构建。请先在已发布的 Runtime 版本上完成构建、扫描与验证。",
+      "IMAGE_SCAN_BLOCKED": "该修订最近一次构建被漏洞扫描阻断。请先豁免，或修复后重新构建。"
     },
     "deprecate": {
-      "INVALID_STATE": "镜像已经是弃用状态。"
+      "INVALID_STATE": "镜像已弃用。"
     },
     "waive": {
       "PERMISSION_DENIED": "租户镜像策略或平台下限禁止豁免，或你不是租户管理员。",
       "INVALID_STATE": "只有被扫描策略阻断的构建可以豁免，请刷新后查看。"
     },
     "rescan": {
-      "INVALID_STATE": "该构建没有可重新扫描的产物（尚未推送或已回收）。",
+      "INVALID_STATE": "该构建没有可扫描的镜像，可能尚未推送或已被清理。",
       "CONFLICT": "该修订在此 Runtime 版本上已有进行中的构建。",
-      "BUILD_SERVICE_UNAVAILABLE": "部署未开启镜像构建服务，请联系平台管理员。"
+      "BUILD_SERVICE_UNAVAILABLE": "平台未开启镜像构建，请联系平台管理员。"
     },
     "policy": {
       "INVALID_ARGUMENT": "镜像策略比平台下限宽松，请按下限调整后保存。"
     },
     "update": {
-      "INVALID_ARGUMENT": "设置无效：验证项目必须可以使用该镜像，所有者必须是该项目的成员。"
+      "INVALID_ARGUMENT": "验证项目必须可以使用该镜像，实例所有者必须是该项目的成员。"
     },
     "reasons": {
-      "build_before_approval_disabled": "租户镜像策略要求修订批准后才能构建，请先由租户管理员批准该修订。",
-      "runtime_variants_unsupported": "所选 Runtime 版本不支持模块化 Provider 裁剪，请升级到模块化 Runtime 版本或改用默认完整版。",
-      "standard_image_choice_disabled": "项目不允许成员显式选择平台标准镜像。",
-      "super_admin_read_only": "平台设置为超级管理员在租户视图中只读，不能修改自定义镜像与镜像策略。"
+      "build_before_approval_disabled": "修订需要先由租户管理员批准才能构建。",
+      "runtime_variants_unsupported": "所选 Runtime 版本不支持选择预装 CLI。请更换 Runtime 版本，或改为预装全部 CLI。",
+      "standard_image_choice_disabled": "本项目不允许成员选择平台标准镜像。",
+      "super_admin_read_only": "超级管理员在租户视图中只能查看，不能修改自定义镜像与镜像策略。"
     }
   },
-  "sourceBuild": "源构建 {id}",
-  "strippedFilesNone": "没有需要去除权限位的文件。",
+  "sourceBuild": "来源构建 {id}",
+  "strippedFilesNone": "没有需要去除特殊权限的文件。",
   "buildTabs": {
     "overview": "概览",
     "scan": "漏洞"
@@ -419,15 +419,15 @@
   "scan": {
     "title": "漏洞扫描",
     "none": "暂无扫描结果",
-    "noneRunning": "构建在推送前的扫描阶段运行 Trivy，完成后在这里显示报告。",
-    "noneEnded": "这个构建没有扫描结果（在扫描之前结束，或早于扫描功能）。产物已推送时可以重新扫描。",
+    "noneRunning": "镜像推送前会扫描漏洞，完成后在这里显示报告。",
+    "noneEnded": "这个构建没有扫描结果。镜像已推送时可以重新扫描。",
     "scannedAt": "扫描时间",
     "db": "漏洞库",
-    "dbAge": "{count, plural, =0 {扫描时为当天的库} other {扫描时已有 # 天未更新}}",
+    "dbAge": "{count, plural, =0 {扫描当天更新} other {扫描时已有 # 天未更新}}",
     "dbStaleBadge": "库已过期",
     "dbStaleTitle": "漏洞库超过 7 天没有更新",
-    "dbStale": "扫描使用的漏洞库可能漏掉新公布的漏洞。请平台管理员检查构建机的漏洞库来源，更新后重新扫描。",
-    "noJavaDB": "构建机没有 Java 索引库，jar / war 等归档中的依赖没有扫描。",
+    "dbStale": "可能漏掉新公布的漏洞。请平台管理员更新构建机的漏洞库，然后重新扫描。",
+    "noJavaDB": "构建机没有 Java 漏洞库，jar / war 等文件中的依赖没有扫描。",
     "policy": "判定策略",
     "summary": "按层与严重级别汇总",
     "layer": "层",
@@ -440,16 +440,16 @@
       "base": "Runtime 镜像，只展示不阻断"
     },
     "blockedTitle": "{count, plural, other {新增层有 # 个达到阈值的漏洞，构建被阻断}}",
-    "blockedHelp": "升级或移除相关的包后重新构建；确认风险可接受时，租户管理员可以填写原因豁免这个构建。",
+    "blockedHelp": "升级或移除相关的包后重新构建。风险可以接受时，租户管理员可以填写原因豁免。",
     "failedTitle": "扫描失败",
-    "failedHelp": "扫描失败（漏洞库不可用或扫描器出错）不能豁免。修复后重新扫描，不需要重建。",
+    "failedHelp": "漏洞库不可用或扫描出错，不能豁免。修复后重新扫描即可，不需要重新构建。",
     "viewReport": "查看漏洞报告",
     "openReport": "查看构建 {id} 的漏洞报告"
   },
   "findings": {
     "title": "漏洞明细",
     "count": "{count, plural, other {# 条}}",
-    "truncated": "报告只保存了 {total} 条中的 {shown} 条（严重级别高与新增层的在前）",
+    "truncated": "报告只显示 {total} 条中的 {shown} 条，优先保留严重级别高和新增层的漏洞",
     "severity": "严重级别",
     "blocking": "触发阻断",
     "id": "漏洞编号",
@@ -478,45 +478,45 @@
   "waive": {
     "action": "豁免",
     "title": "豁免扫描阻断",
-    "description": "{count, plural, other {构建 {id} 的新增层有 # 个达到阈值的漏洞。}}豁免只对这个构建有效并写入审计，之后构建继续在线验证或直接成功。",
+    "description": "{count, plural, other {构建 {id} 的新增层有 # 个达到阈值的漏洞。}}豁免只对这个构建有效，会记录到审计日志，构建随后继续。",
     "reasonLabel": "豁免原因",
     "reasonHelp": "说明为什么可以接受这些漏洞，例如受影响的组件不会在实例中运行。",
     "submit": "确认豁免",
     "done": "已豁免扫描阻断",
     "waivedTitle": "已豁免扫描阻断",
     "waivedBy": "{by} 于 {at} 豁免",
-    "disabledPlatform": "平台下限禁止豁免扫描阻断。请升级或移除相关的包后重新构建。",
-    "disabledTenant": "租户镜像策略禁止豁免扫描阻断。请升级或移除相关的包后重新构建，或在租户设置中调整镜像策略。",
+    "disabledPlatform": "平台不允许豁免。请升级或移除相关的包后重新构建。",
+    "disabledTenant": "租户镜像策略不允许豁免。请升级或移除相关的包后重新构建，或调整镜像策略。",
     "adminOnly": "升级或移除相关的包后重新构建；只有租户管理员可以豁免。"
   },
   "rescan": {
     "action": "重新扫描",
     "title": "重新扫描？",
-    "description": "用构建机当前的漏洞库重新扫描构建 {id} 已推送的产物，不重建，不计入构建分钟。会生成一条新的构建记录，按当前策略判定。",
+    "description": "用构建机当前的漏洞库重新扫描构建 {id} 的镜像，并按当前策略判定。会生成新的构建记录，不计入构建分钟。",
     "queued": "已排队重新扫描"
   },
   "publish": {
     "action": "发布",
     "title": "发布修订 {n}",
-    "description": "发布后 {name} 的成员可以选择该镜像，实例按修订 r{n} 在各 Runtime 版本上的成功构建创建。",
+    "description": "发布后，成员创建实例时可以选择 {name}，使用修订 r{n}。",
     "replaceDescription": "{name} 的已发布修订将从 r{current} 换为 r{n}。",
     "done": "已发布修订 {n}",
     "rollout": "使用该镜像的实例何时换到新修订",
-    "rolloutHelp": "默认取租户镜像策略（{policy}）。固定的实例不会被平台重启。",
-    "rolloutFollowPolicy": "不选择时按租户镜像策略处理。固定的实例不会被平台重启。",
+    "rolloutHelp": "默认使用租户镜像策略（{policy}）。平台不会重启固定的实例。",
+    "rolloutFollowPolicy": "不选择时使用租户镜像策略。平台不会重启固定的实例。",
     "openBuild": "查看构建 {id}"
   },
   "deprecate": {
     "action": "弃用",
     "title": "弃用镜像？",
-    "description": "{name} 将不能再被选择，已在使用的实例不受影响。再次发布修订会恢复为可用。",
+    "description": "{name} 将不能再被选择，已在使用的实例不受影响。再次发布修订可恢复使用。",
     "done": "已弃用镜像"
   },
   "targets": {
     "titlePublished": "已发布修订 r{n} 的构建",
     "titleLatest": "最新修订 r{n} 的构建",
-    "help": "已发布修订在各已发布 Runtime 版本与架构上的构建。实例只使用通过扫描与验证的成功构建。",
-    "helpUnpublished": "镜像尚未发布。最新修订在各已发布 Runtime 版本上有成功构建后才能发布。",
+    "help": "实例只使用通过扫描与验证的构建。",
+    "helpUnpublished": "镜像尚未发布。最新修订在已发布的 Runtime 版本上构建成功后即可发布。",
     "noRuntimes": "平台还没有已发布的 Runtime 版本。",
     "table": "各 Runtime 版本上的构建",
     "latest": "最近一次构建",
@@ -528,15 +528,15 @@
     "title": "在线验证",
     "record": "验证记录",
     "help": {
-      "pending": "通过扫描后用产物创建验证实例，自检后清理。",
-      "skipped": "不需要在线验证：自动重建、修订已验证过，或租户公用镜像没有设置验证项目。",
+      "pending": "扫描通过后，平台会创建一个验证实例运行自检，完成后自动清理。",
+      "skipped": "无需验证：属于自动重新构建、修订已验证过，或租户公用镜像没有设置验证项目。",
       "running": "验证实例正在运行自检。",
       "passed": "验证实例自检通过并已清理。",
       "failed": "验证实例自检未通过，详情见验证记录与构建日志。"
     },
     "settingsTitle": "在线验证",
-    "settingsHelpTenant": "每个修订的首个构建用该项目、所有者与规格创建一个验证实例（计入配额），自检后清理。不设置时租户公用镜像跳过在线验证。",
-    "settingsHelpProject": "每个修订的首个构建在本项目中创建一个验证实例（计入配额），自检后清理。不指定所有者时使用构建的发起人。",
+    "settingsHelpTenant": "验证时用以下设置创建一个实例运行自检，计入配额，完成后清理。不设置项目时可能跳过验证或拒绝构建，取决于镜像策略。",
+    "settingsHelpProject": "验证时在本项目创建一个实例运行自检，计入配额，完成后清理。",
     "project": "验证项目",
     "notSet": "不设置",
     "owner": "实例所有者",
@@ -548,11 +548,11 @@
   },
   "imagePolicy": {
     "title": "自定义镜像策略",
-    "description": "项目自用镜像的审批与漏洞扫描的阻断规则。只对之后完成的扫描生效，已判定的构建可以重新扫描。",
+    "description": "设置项目自用镜像的审批与漏洞阻断规则，只影响之后完成的扫描。",
     "requireApproval": "项目自用镜像的修订需要审批",
     "requireApprovalHelp": "项目管理员提交的修订由租户管理员批准后才能发布。",
     "threshold": "阻断阈值",
-    "thresholdHelp": "新增层中达到该严重级别的漏洞阻断构建；基础层（Runtime 镜像）的漏洞只展示不阻断。",
+    "thresholdHelp": "新增层中达到该级别的漏洞会阻断构建。基础层来自 Runtime 镜像，其漏洞只展示。",
     "thresholds": {
       "LOW": "低危及以上",
       "MEDIUM": "中危及以上",
@@ -561,7 +561,7 @@
       "NONE": "不阻断"
     },
     "unfixed": "没有修复版本的漏洞也阻断",
-    "unfixedHelp": "关闭时只阻断有修复版本的漏洞（可以通过升级解决）。",
+    "unfixedHelp": "关闭时，只有可通过升级修复的漏洞会阻断构建。",
     "waiver": "允许豁免",
     "waiverHelp": "租户管理员可以填写原因豁免单个被阻断的构建。扫描失败不能豁免。",
     "floorTitle": "平台下限",
@@ -580,103 +580,103 @@
   },
   "imageSwitches": {
     "title": "构建与发布",
-    "description": "构建前审批、密钥检测、在线验证、Runtime 被拉黑与升级时镜像未就绪的处理，以及发布新修订的生效方式。",
+    "description": "设置构建前的检查、Runtime 变化时的处理，以及新修订的生效方式。",
     "floorTitle": "平台限制",
-    "floorHelp": "超级管理员设置的限制，租户开关不能比它宽松：",
+    "floorHelp": "由超级管理员设置，租户设置不能更宽松：",
     "floorSummary": "在线验证至少为“{mode}”，{stay, select, yes {允许保留原版本} other {不允许保留原版本}}，等待不超过 {hours} 小时",
     "effective": "实际执行：",
     "effectiveSummary": "在线验证“{mode}”，拉黑时{action}，等待 {hours} 小时",
     "buildBeforeApproval": "待审批的修订可以先构建",
-    "buildBeforeApprovalHelp": "审批人可以先查看构建与扫描结果。关闭后项目自用镜像的修订要等批准后才能构建或重新扫描。",
+    "buildBeforeApprovalHelp": "开启后，审批人可以先查看构建与扫描结果。关闭后，项目自用镜像的修订批准后才能构建或重新扫描。",
     "secretScanScope": "疑似密钥检测范围",
     "secretScanScopes": {
       "files_env_run": "文件、环境变量与构建命令",
       "files_only": "仅文件内容"
     },
-    "secretScanScopeHelp": "在规范中检测疑似密钥并拒绝保存。文件内容总是检测。",
+    "secretScanScopeHelp": "配方中含有疑似密钥时拒绝保存。文件内容始终检测。",
     "verificationMode": "在线验证频率",
     "verificationModes": {
       "never": "不验证",
       "first_build_per_revision": "每个修订的首个构建",
       "every_build": "每次构建"
     },
-    "verificationModeHelp": "用产物创建验证实例自检（计入配额）。“每次构建”包括自动重建与重新扫描。比平台下限宽松的选项不可选。",
+    "verificationModeHelp": "用构建出的镜像创建实例运行自检，计入配额。“每次构建”包括自动重新构建与重新扫描。",
     "requireTenantVerification": "租户公用镜像必须设置验证项目",
-    "requireTenantVerificationHelp": "开启后没有设置验证项目的租户公用镜像，需要在线验证的构建会被拒绝（不能发布）；关闭时跳过在线验证。",
+    "requireTenantVerificationHelp": "开启后，需要验证但没有设置验证项目的租户公用镜像会构建失败，不能发布。关闭后跳过验证。",
     "blockedAction": "Runtime 被拉黑时",
     "blockedActions": {
       "fallback": "回退到标准镜像",
       "stay": "保留原版本"
     },
-    "blockedActionHelp": "自定义镜像在推荐版本上没有可用构建时：回退到推荐版本的平台标准镜像，或保留在被拉黑的版本上直到镜像修好。",
+    "blockedActionHelp": "自定义镜像在推荐版本上没有可用构建时的处理。保留原版本会让实例继续使用被拉黑的 Runtime，直到镜像可用。",
     "stayNotAllowed": "平台不允许保留原版本。",
     "graceHours": "回退前等待（小时）",
-    "graceHoursHelp": "等待推荐版本上的构建就绪，最多 {max} 小时；构建失败时立即回退。",
+    "graceHoursHelp": "等待推荐版本上的构建完成，最多 {max} 小时。构建失败时立即回退。",
     "graceHoursRange": "必须是 {min}–{max} 之间的整数",
-    "upgradeNotReady": "升级时镜像未就绪",
+    "upgradeNotReady": "升级 Runtime 时镜像未就绪",
     "upgradeNotReadyOptions": {
-      "error": "返回错误",
-      "wait": "记为待生效并构建"
+      "error": "拒绝升级",
+      "wait": "先构建，稍后升级"
     },
-    "upgradeNotReadyHelp": "升级 Runtime 时镜像在目标版本上还没有可用构建：直接拒绝，或记为待生效并排队构建，就绪后在下次启动时生效。",
+    "upgradeNotReadyHelp": "镜像在目标版本上没有可用构建时的处理。选择先构建时，构建完成后在实例下次启动时升级。",
     "revisionRollout": "发布新修订后",
     "rollouts": {
       "on_next_start": "下次启动时切换",
       "when_idle": "空闲时重启切换"
     },
-    "revisionRolloutHelp": "使用该镜像的实例何时换到新修订的构建；“空闲时重启切换”由平台在实例空闲时重启（固定的实例除外）。发布时可以单独选择。"
+    "revisionRolloutHelp": "决定使用该镜像的实例何时切换到新修订，发布时可以单独选择。平台不会重启固定的实例。"
   },
   "readOnly": {
     "title": "只读",
-    "description": "平台设置为超级管理员在租户视图中只读：可以查看自定义镜像、构建与镜像策略，但不能修改。需要修改时请以该租户的租户管理员身份操作。"
+    "description": "超级管理员在租户视图中只能查看。需要修改时，请使用该租户的租户管理员账号。"
   },
   "instanceImage": {
     "standard": "平台标准镜像",
     "buildLink": "构建 {id}",
     "pendingStandard": "待生效：换回标准镜像",
     "pendingImage": "待生效：{name}",
-    "pendingWhenIdle": "空闲时由平台重启生效",
+    "pendingWhenIdle": "平台会在实例空闲时重启生效",
     "switchingTitle": "下次启动将改用平台标准镜像",
-    "switchingHelp": "实例有换回平台标准镜像的待生效变更，持久卷中的数据保留。",
-    "unavailableTitle": "自定义镜像不可用，将回退到平台标准镜像",
-    "unavailableHelp": "当前 Runtime 版本已被拉黑，而镜像无法及时在推荐版本上重建（{reason}）。实例下次启动时改用推荐版本的平台标准镜像，所有者已收到通知；镜像重新构建成功后可再换回。",
+    "switchingHelp": "持久卷中的数据保留。",
+    "unavailableTitle": "自定义镜像不可用，将改用平台标准镜像",
+    "unavailableHelp": "当前 Runtime 版本已被拉黑，自定义镜像未能及时在推荐版本上构建（{reason}）。实例下次启动时改用平台标准镜像，已通知所有者。镜像构建成功后可换回。",
     "reasons": {
-      "build_failed": "重建失败",
-      "build_timeout": "重建超过 24 小时未就绪",
+      "build_failed": "构建失败",
+      "build_timeout": "构建超过 24 小时未完成",
       "build_service_unavailable": "构建服务未开启"
     },
-    "fellBackTitle": "已回退到平台标准镜像",
-    "fellBackHelp": "Runtime 版本被拉黑，而镜像“{name}”无法及时在推荐版本上重建（{reason}），实例已于 {when} 起改用推荐版本的平台标准镜像，持久卷中的数据保留。镜像重新构建成功后可再换回。"
+    "fellBackTitle": "已改用平台标准镜像",
+    "fellBackHelp": "Runtime 版本被拉黑，镜像“{name}”未能及时在推荐版本上构建（{reason}）。实例自 {when} 起使用平台标准镜像，持久卷数据保留。镜像构建成功后可换回。"
   },
   "projectImages": {
     "defaultTitle": "默认镜像",
-    "defaultDescription": "成员在本项目创建实例且不选择镜像时使用的镜像，以及成员能否自行选择镜像。",
+    "defaultDescription": "设置成员未选择镜像时使用的默认镜像，以及成员能否自行选择。",
     "effective": "新实例默认使用：{name}",
     "sources": {
       "project_default": "来自项目默认镜像。",
-      "tenant_default": "项目没有设置默认镜像，沿用租户默认镜像。",
+      "tenant_default": "项目没有设置默认镜像，使用租户默认镜像。",
       "standard": "项目与租户都没有可用的默认镜像，使用平台标准镜像。"
     },
     "unavailableTitle": "配置的默认镜像已不可用",
-    "unavailableHelp": "该镜像已弃用、未发布或不再对本项目可用，创建实例时会跳过它。请选择其他镜像或清除。",
+    "unavailableHelp": "该镜像已弃用、未发布或不再对本项目可用，创建实例时不会使用。请选择其他镜像或清除。",
     "unavailableOption": "{id}（不可用）",
     "default": "项目默认镜像",
     "defaultHelp": "只能选择对本项目可用、已发布且未弃用的镜像。已有实例不受影响。",
     "noDefault": "不设置（沿用租户默认）",
     "memberChoice": "允许成员选择镜像",
-    "memberChoiceHelp": "关闭后只有项目管理员与租户管理员能在创建实例或升级时选择镜像，成员使用默认镜像。",
+    "memberChoiceHelp": "关闭后，只有项目管理员与租户管理员可以在创建或升级实例时选择镜像，成员使用默认镜像。",
     "standardChoice": "允许成员选择平台标准镜像",
-    "standardChoiceHelp": "项目或租户设置了默认镜像时，成员创建实例可以显式改用平台标准镜像。",
+    "standardChoiceHelp": "开启后，即使设置了默认镜像，成员创建实例时也可以改用平台标准镜像。",
     "standardChoiceNeedsMember": "需要同时允许成员选择镜像才生效。",
     "saved": "镜像设置已保存",
     "availableTitle": "可选的镜像",
-    "availableDescription": "本项目可以使用的已发布镜像：可用项目包含本项目的租户公用镜像与本项目的项目自用镜像。",
+    "availableDescription": "本项目可以使用的已发布镜像，包括租户公用镜像与项目自用镜像。",
     "availableEmpty": "本项目还没有可选的自定义镜像",
-    "availableEmptyHelp": "实例使用平台标准镜像。发布租户公用镜像或项目自用镜像后会出现在这里。",
+    "availableEmptyHelp": "当前使用平台标准镜像。可用镜像发布后会显示在这里。",
     "projectDefault": "项目默认",
     "tenantDefault": "租户默认",
     "ownTitle": "项目自用镜像",
-    "ownDescription": "只属于本项目的镜像，由项目管理员维护；修订按租户策略需要租户管理员审批后才能发布。",
+    "ownDescription": "只供本项目使用，由项目管理员维护。修订可能需要租户管理员审批后才能发布。",
     "ownEmpty": "本项目还没有项目自用镜像",
     "createOwn": "新建项目自用镜像"
   },
@@ -684,39 +684,39 @@
     "reasons": {
       "not_published": "该镜像还没有发布，不能设为默认镜像。",
       "deprecated": "该镜像已弃用，不能设为默认镜像。",
-      "not_available_to_project": "该镜像不能用作这里的默认镜像（项目自用镜像，或可用项目不包含本项目）。"
+      "not_available_to_project": "该镜像在这里不可用，不能设为默认镜像。它可能属于其他项目，或没有开放给本项目。"
     }
   },
   "tenantDefault": {
     "title": "租户默认镜像",
-    "description": "项目没有设置默认镜像时，新实例使用的镜像。不设置时使用平台标准镜像。",
+    "description": "项目没有设置默认镜像时，新实例使用此镜像。",
     "label": "默认镜像",
     "standard": "平台标准镜像（不设置）",
     "limitedOption": "{name}（仅 {count} 个项目可用）",
-    "help": "只能选择已发布、未弃用的租户公用镜像；限定了可用项目的镜像只对这些项目生效。已有实例不受影响。",
+    "help": "只能选择已发布、未弃用的租户公用镜像。限定了项目的镜像只对这些项目生效。已有实例不受影响。",
     "noCandidates": "还没有已发布的租户公用镜像，先在“镜像列表”中创建并发布。",
-    "unavailableHelp": "该镜像已弃用或不再发布，创建实例时会跳过它而使用平台标准镜像。请选择其他镜像或清除。",
+    "unavailableHelp": "该镜像已弃用或不再发布，新实例会使用平台标准镜像。请选择其他镜像或清除。",
     "saved": "租户默认镜像已保存"
   },
   "instances": {
-    "description": "当前使用该镜像、或下次启动将换到该镜像的实例；范围与实例列表相同（项目管理员只看到所管理项目中的实例）。",
+    "description": "当前使用该镜像，或下次启动将切换到该镜像的实例。项目管理员只能看到所管理项目中的实例。",
     "empty": "没有实例使用该镜像",
-    "switchingTo": "下次启动换到该镜像",
-    "switchingAway": "下次启动换走",
+    "switchingTo": "下次启动切换到该镜像",
+    "switchingAway": "下次启动改用其他镜像",
     "newRevisionPending": "新修订待生效"
   },
   "approvalTodo": {
     "title": "{count, plural, other {# 个镜像有待审批的修订}}",
-    "description": "项目自用镜像的修订需要租户管理员批准后才能构建发布。",
+    "description": "项目自用镜像的修订需要租户管理员批准后才能发布。",
     "show": "只看待审批",
     "filter": "待审批"
   },
   "quota": {
     "title": "自定义镜像配额",
-    "description": "上限来自套餐与平台的覆盖，只读：镜像数、镜像存储（只计新增层，按内容去重）与每月构建分钟（只计手动与新修订触发的构建）。超出时新建镜像或构建会以“配额已用尽”失败。",
+    "description": "上限由套餐或平台管理员决定。超出后不能新建镜像或开始构建。",
     "customImages": "镜像数",
-    "storage": "镜像存储（GiB）",
+    "storage": "镜像存储（GiB，只计新增内容）",
     "buildMinutes": "每月构建分钟",
-    "period": "本月构建分钟自 {date}（UTC）起统计，Runtime 发布或拉黑触发的自动重建不计入。"
+    "period": "本月构建分钟自 {date}（UTC）起统计，自动重新构建不计入。"
   }
 }

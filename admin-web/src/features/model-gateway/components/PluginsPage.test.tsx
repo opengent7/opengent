@@ -95,22 +95,21 @@ it("shows first-party and external plugins with digest, locked versions, known i
   const native = await screen.findByTestId("plugin-opengent");
   const cpa = screen.getByTestId("plugin-cliproxyapi");
   expect(native.compareDocumentPosition(cpa) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(within(native).getByText("一方内置")).toBeInTheDocument();
+  expect(within(native).getByText("OpenGent 内置")).toBeInTheDocument();
+  expect(within(native).getByText("内置")).toBeInTheDocument();
   expect(within(native).getByText("已启用")).toBeInTheDocument();
   expect(within(native).getByText("不适用（随平台发布）")).toBeInTheDocument();
   expect(within(cpa).getByText("外部服务")).toBeInTheDocument();
   expect(within(cpa).getByText("未启用")).toBeInTheDocument();
   expect(within(cpa).getByTestId("plugin-digest-cliproxyapi")).toHaveTextContent(DIGEST);
   expect(within(cpa).getByText("v8.0.36")).toBeInTheDocument();
-  expect(
-    within(cpa).getByText(/CLIProxyAPI 会把上游错误文本写到它自己的标准输出/),
-  ).toBeInTheDocument();
-  expect(within(cpa).getByText(/本租户未启用：不能新建该插件的连接/)).toBeInTheDocument();
-  expect(within(cpa).getByLabelText("accounts.read: 不支持：锁定版本上未验证")).toHaveAttribute(
+  expect(within(cpa).getByText(/CLIProxyAPI 会把错误内容写到标准输出/)).toBeInTheDocument();
+  expect(within(cpa).getByText(/本租户未启用该插件，不能新建它的连接/)).toBeInTheDocument();
+  expect(within(cpa).getByLabelText("accounts.read: 不支持：尚未验证")).toHaveAttribute(
     "data-status",
     "unsupported",
   );
-  expect(within(cpa).getByText("不支持（锁定版本上未验证）：accounts.read")).toBeInTheDocument();
+  expect(within(cpa).getByText("不支持（尚未验证）：accounts.read")).toBeInTheDocument();
   expect(within(native).getByLabelText("models: 可用")).toHaveAttribute("data-status", "supported");
 });
 
@@ -150,7 +149,7 @@ it("enables a plugin after confirmation and disables it with a destructive confi
     .mockResolvedValue(plugin({ plugin_key: "cliproxyapi" }) as never);
   await user.click(await within(card).findByRole("button", { name: "停用" }));
   const confirm = await screen.findByRole("alertdialog");
-  expect(confirm).toHaveTextContent("停用后新请求不再经过 CLIProxyAPI 的连接（2 个连接）");
+  expect(confirm).toHaveTextContent("新请求不再经过 CLIProxyAPI（2 个连接）");
   await user.click(within(confirm).getByRole("button", { name: "停用" }));
   await waitFor(() =>
     expect(disable).toHaveBeenCalledWith({
@@ -171,7 +170,7 @@ it("cannot enable a plugin denied by the platform", async () => {
   const card = await screen.findByTestId("plugin-cliproxyapi");
   expect(within(card).getByText("平台禁止")).toBeInTheDocument();
   expect(within(card).getByRole("button", { name: "启用" })).toBeDisabled();
-  expect(within(card).getByText(/平台禁止了该插件：本租户不能启用/)).toBeInTheDocument();
+  expect(within(card).getByText(/平台禁止了该插件，不能启用/)).toBeInTheDocument();
 });
 
 it("renders the loading, empty and error states", async () => {

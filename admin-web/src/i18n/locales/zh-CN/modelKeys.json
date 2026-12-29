@@ -1,16 +1,16 @@
 {
   "title": "模型 API Key",
-  "description": "在实例之外（本地客户端、脚本、CI）经模型网关调用租户已发布的模型。用量记在你和所选项目名下；Key 只在创建时显示一次。",
+  "description": "供本地客户端、脚本和 CI 调用租户的模型。用量计入你和所选项目。",
   "tenantTitle": "模型 API Key",
-  "tenantDescription": "成员与服务账号为实例外调用签发的模型 API Key。可以吊销，看不到 Key 本身。",
-  "tenantPolicyOff": "本租户当前未开启模型 API Key，请在模型网关设置中开启；已签发的 Key 都会被拒绝。",
+  "tenantDescription": "查看和吊销成员与服务账号签发的模型 API Key。这里不显示完整的 Key。",
+  "tenantPolicyOff": "模型 API Key 已关闭，已签发的 Key 都无法使用。请在模型网关设置中启用。",
   "create": "创建模型 API Key",
-  "issueMine": "签发我的 Key",
+  "issueMine": "签发我的模型 API Key",
   "openKeySettings": "开启模型 API Key",
   "createDescription": "Key 只显示一次，请在关闭前复制保存。",
   "connect": {
-    "title": "快速接入配置",
-    "description": "复制网关端点或客户端代码片段，配合模型 API Key 即可在实例外直连。",
+    "title": "接入方式",
+    "description": "复制地址或示例代码，配合模型 API Key 在实例外使用。",
     "tabs": {
       "claudeCode": "Claude Code",
       "codex": "Codex",
@@ -23,7 +23,7 @@
   "updated": "Key 已更新",
   "edit": {
     "title": "编辑 {name}",
-    "description": "保存后将在下一次网关请求立即生效；将预算或并发留空可清除对应限制。"
+    "description": "从下一次请求开始生效。预算或并发留空则不限制。"
   },
   "neverUsed": "从未使用",
   "unnamed": "未命名",
@@ -41,14 +41,14 @@
   "selectProject": "选择项目",
   "noProjects": "没有可用的项目",
   "projectsLoading": "正在加载项目…",
-  "projectHelp": "只能选择你所在、未归档的项目；请求按该项目可用的路由组解析。",
+  "projectHelp": "只能选择你已加入且未归档的项目。Key 只能使用该项目可用的路由组。",
   "ttlHelp": "1 至 {max} 天，到期后自动失效。",
-  "patternsHelp": "可选。只允许匹配这些模式的模型名（例如 claude-*），多个用逗号或空格分隔；留空表示该项目可用的全部模型。",
+  "patternsHelp": "可选。只允许匹配的模型名，例如 claude-*，多个用逗号或空格分隔。留空则允许该项目的全部模型。",
   "modelsLoading": "正在加载可用模型…",
-  "quickPickModels": "点击快速选用当前项目已发布的模型：",
-  "routeGroupsHelp": "可选。仅允许访问选中的路由组；不勾选则不限制项目内路由组。",
+  "quickPickModels": "点击添加或移除项目可用的模型：",
+  "routeGroupsHelp": "可选。只允许使用选中的路由组，不选则不限制。",
   "noInstanceBinding": "不绑定实例",
-  "instanceHelp": "可选。绑定后，该实例被删除时此 Key 将自动失效。",
+  "instanceHelp": "可选。绑定的实例删除后，此 Key 会自动失效。",
   "routeGroupCount": "限定 {count} 个路由组",
   "boundInstance": "绑定实例 …{id}",
   "fields": {
@@ -57,7 +57,7 @@
     "project": "项目",
     "member": "成员",
     "token": "Key",
-    "modelPatterns": "作用域与模型",
+    "modelPatterns": "可用模型",
     "routeGroups": "路由组限制",
     "instance": "绑定实例",
     "status": "状态",
@@ -70,11 +70,11 @@
     "budgetTokensDaily": "每日 Token 上限",
     "maxConcurrency": "最大并发数"
   },
-  "budgetSection": "预算与并发限流（可选，留空不限；预算约 15 秒同步账本，并发按单网关副本计数）",
+  "budgetSection": "预算与并发（可选，留空不限；预算约有 15 秒延迟，实际并发可能超过上限）",
   "unlimited": "不限",
   "dailyUsage": "今日 ${used} / ${limit}",
   "monthlyUsage": "本月 ${used} / ${limit}",
-  "tokensDailyUsage": "今日 {used} / {limit} tok",
+  "tokensDailyUsage": "今日 {used} / {limit} Token",
   "concurrencyCap": "并发 ≤ {max}",
   "endpoints": {
     "anthropic": "Anthropic Messages 地址",
@@ -82,19 +82,19 @@
     "responses": "OpenAI Responses 地址",
     "responsesHelp": "例如 Codex 的 base_url（Key 写入 OPENAI_API_KEY）。",
     "chat": "OpenAI Chat Completions 地址",
-    "chatHelp": "OpenAI 兼容客户端的 Base URL。",
+    "chatHelp": "供 OpenAI 兼容客户端使用。",
     "gemini": "Google Gemini API 地址",
-    "geminiHelp": "Google Gemini SDK 与原生 REST 客户端的基础地址（/m/gemini）。"
+    "geminiHelp": "供 Google Gemini SDK 与 REST 客户端使用。"
   },
   "once": {
     "title": "保存模型 API Key",
-    "warning": "请立即复制此 Key，关闭后将无法再次查看。在客户端中以 Authorization: Bearer 或 x-api-key 使用。",
+    "warning": "请立即复制此 Key，关闭后将无法再次查看。客户端通过 Authorization: Bearer 或 x-api-key 请求头发送。",
     "copyFailed": "复制失败，请选中后手动复制。"
   },
   "unavailable": {
     "title": "暂时不能创建",
     "policy": "本租户未开启模型 API Key，请联系租户管理员在模型网关设置中开启。",
-    "gateway": "本平台未开放实例外的模型网关入口，请联系平台管理员。"
+    "gateway": "平台未开放在实例外使用模型网关，请联系平台管理员。"
   },
   "validation": {
     "project": "请选择项目。",
@@ -102,7 +102,7 @@
     "ttl": "请输入 1 至 {max} 之间的整数天数。",
     "patterns": "最多 20 个模式，每个最多 128 个字符，方括号要成对。",
     "routeGroupsMax": "最多只能选择 {max} 个路由组。",
-    "budget": "请输入不小于 0 的有效上限数值。",
+    "budget": "请输入大于或等于 0 的数值。",
     "concurrency": "最大并发数须为 1 至 1000 之间的整数。"
   },
   "empty": {
@@ -128,7 +128,7 @@
     "project_member_removed": "已移出项目",
     "member_disabled": "成员已停用",
     "project_archived": "项目已归档",
-    "scope_reduced": "服务账号权限已收窄"
+    "scope_reduced": "服务账号权限已减少"
   },
   "viewRequests": "请求记录",
   "noTenantTitle": "尚未加入任何租户",

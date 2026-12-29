@@ -118,7 +118,7 @@
   },
   "llmBudget": {
     "title": "项目 LLM 预算控制",
-    "description": "限制本项目下所有实例与虚拟 Key 的每日/每月估算费用与每日 Token 总量，超限时模型网关返回 429（网关按约 15 秒副本缓存刷新，多副本并发下为软实时护栏）。留空或填 0 表示不限制。",
+    "description": "限制本项目下所有实例与模型 API Key 的每日 / 每月费用与每日 Token 总量，超限后模型请求被拒绝。留空或填 0 表示不限制。",
     "budgetUsdDaily": "每日 USD 预算上限",
     "budgetUsdMonthly": "每月 USD 预算上限",
     "budgetTokensDaily": "每日 Token 上限",

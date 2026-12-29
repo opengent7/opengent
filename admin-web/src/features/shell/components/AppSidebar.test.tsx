@@ -207,7 +207,7 @@ describe("AppSidebar pending badges", () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByRole("link", { name: "API Token" })).toBeVisible();
+    expect(await screen.findByRole("link", { name: "API 令牌" })).toBeVisible();
     expect(screen.getByRole("link", { name: "模型 API Key" })).toBeVisible();
     expect(screen.getByRole("link", { name: "我的模型用量" })).toBeVisible();
     expect(screen.getByRole("link", { name: "登录设备" })).toBeVisible();

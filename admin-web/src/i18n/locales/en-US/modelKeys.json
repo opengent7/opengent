@@ -1,16 +1,16 @@
 {
   "title": "Model API keys",
-  "description": "Call the tenant's published models through the model gateway from outside instances (local clients, scripts, CI). Usage is attributed to you and the selected project; a key is shown only once when created.",
+  "description": "Let local clients, scripts, and CI call the tenant's models. Usage counts toward you and the selected project.",
   "tenantTitle": "Model API keys",
-  "tenantDescription": "Model API keys that members and service accounts issued for calls from outside instances. You can revoke them but never see the keys themselves.",
-  "tenantPolicyOff": "Model API keys are currently off for this tenant. Enable them in Model gateway settings; all issued keys are rejected.",
+  "tenantDescription": "View and revoke model API keys issued by members and service accounts. Full keys are not shown.",
+  "tenantPolicyOff": "Model API keys are off, and all issued keys are rejected. Enable them in Model gateway settings.",
   "create": "Create model API key",
-  "issueMine": "Issue my key",
+  "issueMine": "Issue my model API key",
   "openKeySettings": "Enable model API keys",
   "createDescription": "The key is shown only once. Copy it before closing.",
   "connect": {
-    "title": "Quick connect",
-    "description": "Copy a gateway endpoint or client snippet to connect from outside instances using a model API key.",
+    "title": "Connect a client",
+    "description": "Copy a URL or code example and use it with a model API key outside instances.",
     "tabs": {
       "claudeCode": "Claude Code",
       "codex": "Codex",
@@ -23,7 +23,7 @@
   "updated": "Key updated",
   "edit": {
     "title": "Edit {name}",
-    "description": "Changes take effect immediately on the next gateway request. Leave budget or concurrency blank to remove the limit."
+    "description": "Applies from the next request. Leave budget or concurrency blank for no limit."
   },
   "neverUsed": "Never used",
   "unnamed": "Unnamed",
@@ -32,7 +32,7 @@
   "allMembers": "All members",
   "policySummary": {
     "memberLimit": "Up to {limit} keys per member",
-    "defaultTtl": "Default TTL {days}d (max {max}d)",
+    "defaultTtl": "Expires after {days} days by default (up to {max})",
     "issuers": {
       "all_members": "All members can issue keys",
       "project_admins": "Only project admins can issue keys"
@@ -41,14 +41,14 @@
   "selectProject": "Select a project",
   "noProjects": "No projects available",
   "projectsLoading": "Loading projects…",
-  "projectHelp": "Only active projects you belong to; requests resolve against the route groups available to that project.",
+  "projectHelp": "Choose an active project you belong to. The key can use only that project's route groups.",
   "ttlHelp": "1 to {max} days; the key stops working when it expires.",
-  "patternsHelp": "Optional. Only model names matching these patterns (for example claude-*), separated by commas or spaces. Leave empty for every model the project can use.",
+  "patternsHelp": "Optional. Allow only matching model names, for example claude-*, separated by commas or spaces. Leave blank to allow all of the project's models.",
   "modelsLoading": "Loading available models…",
-  "quickPickModels": "Click to add/remove available project models:",
-  "routeGroupsHelp": "Optional. Restrict this key to specific route groups. Leave unchecked for every route group the project can use.",
+  "quickPickModels": "Click to add or remove project models:",
+  "routeGroupsHelp": "Optional. Allow only the selected route groups. Leave unselected for no restriction.",
   "noInstanceBinding": "Not bound to an instance",
-  "instanceHelp": "Optional. If bound, this key is automatically revoked when the instance is deleted.",
+  "instanceHelp": "Optional. The key stops working when the bound instance is deleted.",
   "routeGroupCount": "{count, plural, one {# route group} other {# route groups}}",
   "boundInstance": "Instance …{id}",
   "fields": {
@@ -57,7 +57,7 @@
     "project": "Project",
     "member": "Member",
     "token": "Key",
-    "modelPatterns": "Scope & models",
+    "modelPatterns": "Allowed models",
     "routeGroups": "Route group restriction",
     "instance": "Bound instance",
     "status": "Status",
@@ -70,11 +70,11 @@
     "budgetTokensDaily": "Daily token cap",
     "maxConcurrency": "Max concurrency"
   },
-  "budgetSection": "Budget & concurrency limits (optional, blank for unlimited; budgets refresh every ~15s, concurrency is per gateway replica)",
+  "budgetSection": "Budget and concurrency (optional, blank for no limit; budgets lag about 15 seconds, and actual concurrency may exceed the limit)",
   "unlimited": "Unlimited",
   "dailyUsage": "Today ${used} / ${limit}",
   "monthlyUsage": "Month ${used} / ${limit}",
-  "tokensDailyUsage": "Today {used} / {limit} tok",
+  "tokensDailyUsage": "Today {used} / {limit} tokens",
   "concurrencyCap": "≤ {max} concurrent",
   "endpoints": {
     "anthropic": "Anthropic Messages URL",
@@ -82,19 +82,19 @@
     "responses": "OpenAI Responses URL",
     "responsesHelp": "For example Codex's base_url (put the key in OPENAI_API_KEY).",
     "chat": "OpenAI Chat Completions URL",
-    "chatHelp": "Base URL for OpenAI-compatible clients.",
+    "chatHelp": "For OpenAI-compatible clients.",
     "gemini": "Google Gemini API URL",
-    "geminiHelp": "Base URL for Google Gemini SDKs and REST clients (/m/gemini)."
+    "geminiHelp": "For Google Gemini SDKs and REST clients."
   },
   "once": {
     "title": "Save your model API key",
-    "warning": "Copy this key now; you won't be able to see it again. Clients send it as Authorization: Bearer or x-api-key.",
+    "warning": "Copy this key now. You won't be able to see it again. Clients send it in the Authorization: Bearer or x-api-key header.",
     "copyFailed": "Copy failed. Select the value and copy it manually."
   },
   "unavailable": {
     "title": "Can't create keys right now",
     "policy": "Model API keys are off for this tenant. Ask a tenant admin to turn them on in Model gateway settings.",
-    "gateway": "This platform doesn't expose the model gateway outside instances. Contact the platform admin."
+    "gateway": "The model gateway isn't available outside instances. Contact a platform admin."
   },
   "validation": {
     "project": "Select a project.",
@@ -102,7 +102,7 @@
     "ttl": "Enter a whole number of days between 1 and {max}.",
     "patterns": "Use at most 20 patterns of up to 128 characters each, with balanced brackets.",
     "routeGroupsMax": "Select at most {max} route groups.",
-    "budget": "Enter a valid non-negative limit.",
+    "budget": "Enter a number of 0 or more.",
     "concurrency": "Max concurrency must be a whole number between 1 and 1000."
   },
   "empty": {
@@ -128,7 +128,7 @@
     "project_member_removed": "Removed from the project",
     "member_disabled": "Member disabled",
     "project_archived": "Project archived",
-    "scope_reduced": "Service account scope reduced"
+    "scope_reduced": "Service account permissions reduced"
   },
   "viewRequests": "Requests",
   "noTenantTitle": "Not a member of any tenant",

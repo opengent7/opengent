@@ -249,16 +249,16 @@
     "cancelled": "已取消"
   },
   "evalDrive": {
-    "queued": "已入队",
+    "queued": "排队中",
     "waiting_sandbox": "等待沙箱",
-    "running": "驱动中",
-    "completed": "驱动完成",
-    "failed": "驱动失败"
+    "running": "执行中",
+    "completed": "执行完成",
+    "failed": "执行失败"
   },
   "evalSeed": {
-    "pending": "待检出",
-    "ready": "种子就绪",
-    "failed": "种子失败"
+    "pending": "待准备",
+    "ready": "就绪",
+    "failed": "准备失败"
   },
   "evalFixture": {
     "pending": "待审批",
@@ -293,10 +293,10 @@
     "rolling_back": "回滚中",
     "rolled_back": "已回滚",
     "failed": "回滚失败",
-    "skipped_incompatible": "跳过（V2 迁移不兼容）",
+    "skipped_incompatible": "跳过（无法回到原版本）",
     "skipped_overridden": "跳过（已被覆盖）",
     "skipped_not_applied": "跳过（尚未应用）",
-    "waiting_active_op": "等待在途操作"
+    "waiting_active_op": "等待进行中的操作"
   },
   "capability": {
     "active": "启用",

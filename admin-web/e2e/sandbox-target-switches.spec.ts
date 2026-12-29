@@ -116,7 +116,10 @@ test.describe("sandbox target switches", () => {
       },
     ];
     await page.goto("./");
-    await page.getByRole("link", { name: "机器", exact: true }).click();
+    await page
+      .locator("[data-slot='sidebar']")
+      .getByRole("link", { name: "机器", exact: true })
+      .click();
     await page.getByRole("button", { name: "接入机器" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("button", { name: /沙箱平台/ }).click();
@@ -166,7 +169,7 @@ test.describe("sandbox target switches", () => {
     });
     target.extension_sandbox = { ...target.extension_sandbox!, configuration_schema: undefined };
     await page.reload();
-    await expect(page.getByText("当前部署不支持该驱动能力。")).toBeVisible();
+    await expect(page.getByText("当前部署不支持该驱动的这项能力。")).toBeVisible();
     await expect(edit).toHaveCount(0);
   });
 
@@ -182,7 +185,7 @@ test.describe("sandbox target switches", () => {
     await dialog.getByLabel("API Key").fill("good-key");
     await dialog.getByRole("button", { name: "测试并保存" }).click();
     await expect(page).toHaveURL(/targets\/tgt_osb/);
-    await expect(page.getByText("目标设置", { exact: true })).toBeVisible();
+    await expect(page.getByText("机器设置", { exact: true })).toBeVisible();
     await expect(page.getByRole("switch", { name: "严格账号校验" })).toHaveCount(0);
     await expect(page.getByRole("switch", { name: "运行自定义镜像" })).toBeChecked();
 
@@ -206,7 +209,7 @@ test.describe("sandbox target switches", () => {
       .locator("xpath=ancestor::*[@data-slot='field']")
       .getByRole("button", { name: "查看说明" })
       .click();
-    await expect(page.getByText(/按校验失败处理，目标为不可用/)).toBeVisible();
+    await expect(page.getByText(/有账号条件无法确认时，机器变为未就绪/)).toBeVisible();
     await page.getByRole("switch", { name: "运行自定义镜像" }).click();
     await page.getByLabel("保留快照份数").fill("11");
     await expect(page.getByRole("button", { name: "保存" })).toBeDisabled();

@@ -161,7 +161,7 @@ it.each(["tenantAdmin", "superAdmin"])("shows the USD estimated cost to %s", asy
   expect(totals.getByText("US$12.50")).toBeVisible();
   expect(totals.getByText("未计价请求")).toBeVisible();
   await user.click(totals.getByRole("button", { name: "查看说明" }));
-  expect(await screen.findByText(/内部估算，不用于结算/)).toBeVisible();
+  expect(await screen.findByText(/费用按模型目录价格估算，不用于结算/)).toBeVisible();
   expect(await screen.findByRole("columnheader", { name: "估算费用（USD）" })).toBeVisible();
   expect(screen.queryByRole("columnheader", { name: "估算费用（EUR）" })).toBeNull();
   expect(screen.getByRole("columnheader", { name: "上游尝试数" })).toBeVisible();

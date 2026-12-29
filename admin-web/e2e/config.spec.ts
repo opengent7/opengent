@@ -15,7 +15,7 @@ test.describe("configuration", () => {
     await dialog.getByLabel("CPU（核）").fill("4");
     await dialog.getByLabel("内存（GiB）").fill("8");
     await dialog.getByRole("button", { name: "gvisor" }).click();
-    await expect(dialog.getByText(/需要在节点上安装 gVisor（runsc）/)).toBeVisible();
+    await expect(dialog.getByText(/Docker 节点须安装 gVisor（runsc）/)).toBeVisible();
     await dialog.getByRole("button", { name: "kata" }).click();
     await expect(dialog.getByText("当前有 0 台就绪的机器支持 kata。")).toBeVisible();
     await dialog.getByRole("button", { name: "保存" }).click();
@@ -87,7 +87,7 @@ test.describe("configuration", () => {
     await dialog.getByLabel("名称").fill("Anthropic");
     await dialog.getByLabel("API Key", { exact: true }).fill("sk-ant-secret-9876");
     await dialog.getByLabel("模型 1 的标识").fill("claude-sonnet-5-5");
-    await expect(dialog.getByRole("button", { name: "代换（推荐）" })).toHaveAttribute(
+    await expect(dialog.getByRole("button", { name: "平台转发（推荐）" })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
@@ -101,7 +101,7 @@ test.describe("configuration", () => {
 
     await page.goto("./t/acme/settings?tab=security");
     await page.getByRole("button", { name: "高阶隔离与兼容选项" }).click();
-    await page.getByRole("switch", { name: "允许直接注入模型 Key" }).click();
+    await page.getByRole("switch", { name: "允许直接注入供应商 API Key" }).click();
     await page.getByRole("button", { name: "保存" }).click();
     await expect(page.getByText("有供应商仍在直接注入 Key")).toBeVisible();
     await page.goto("./t/acme/config/model-providers");
@@ -125,7 +125,7 @@ test.describe("configuration", () => {
     await page.getByRole("button", { name: "添加规则" }).first().click();
     const dialog = page.getByRole("dialog");
     await dialog.getByLabel("目标").fill("10.20.0.0/16");
-    await expect(dialog.getByText(/私有或本地地址段/)).toBeVisible();
+    await expect(dialog.getByText(/放行私有或本地地址后/)).toBeVisible();
     await dialog.getByLabel("端口").fill("5432");
     await dialog.getByLabel("到期时间").fill("2026-03-08T02:30");
     await expect(dialog.getByText("请输入在所选时区中存在的时间")).toBeVisible();

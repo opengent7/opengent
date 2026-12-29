@@ -28,6 +28,7 @@ const reactCompilerTsPreset = defineRolldownBabelPreset({
 
 const jsdomTsTests = [
   "src/api/errors.test.ts",
+  "src/features/instances/failure.test.ts",
   "src/api/queryClient.test.ts",
   "src/features/auth/session.test.ts",
   "src/features/auth/ssoVerify.test.ts",
@@ -38,6 +39,7 @@ const jsdomTsTests = [
   "src/hooks/useCursorPage.test.ts",
   "src/hooks/useCursorPage.prop.test.ts",
   "src/i18n/i18n.test.ts",
+  "src/i18n/terminology.test.ts",
   "src/lib/scrollRestoration.test.ts",
   "src/lib/status.test.ts",
   "src/router.test.ts",

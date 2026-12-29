@@ -250,7 +250,7 @@ describe("ModelKeyPolicyBanner", () => {
         policyOffMessage="Policy off"
       />,
     );
-    expect(screen.getByText("本平台未开放实例外的模型网关入口，请联系平台管理员。")).toBeVisible();
+    expect(screen.getByText("平台未开放在实例外使用模型网关，请联系平台管理员。")).toBeVisible();
 
     rerender(
       <ModelKeyPolicyBanner

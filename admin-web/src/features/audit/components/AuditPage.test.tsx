@@ -247,7 +247,7 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
       });
 
     const router = renderTenantAuditRoute("/t/acme/audit?tab=mcp_proxy&mcp_cursor=tok_pruned");
-    await screen.findByText(/还没有经 Gateway 代理发出的请求记录|No proxy requests/);
+    await screen.findByText(/还没有经平台网关代理的请求|No proxy requests/);
     const prevBtn = screen.getByRole("button", { name: /上一页|Previous/ });
     expect(prevBtn).toBeEnabled();
     await user.click(prevBtn);

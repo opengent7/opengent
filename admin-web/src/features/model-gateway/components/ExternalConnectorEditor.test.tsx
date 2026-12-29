@@ -60,7 +60,7 @@ it("requires the inference URL and credential for an external connection", async
   expect(dialog.getByText("请填写推理凭据。")).toBeVisible();
   expect(
     dialog.getByText(
-      "请输入以 http:// 或 https:// 开头的地址（最长 512 个字符，不带 ?、# 与用户名密码）。",
+      "请输入以 http:// 或 https:// 开头的地址，最长 512 个字符，不能包含 ?、# 或用户名密码。",
     ),
   ).toBeVisible();
   expect(create).not.toHaveBeenCalled();
@@ -241,7 +241,7 @@ it("blocks saving when the selected external plugin is disabled and offers one-c
       },
     ] as never,
   });
-  await user.click(dialog.getByRole("button", { name: "立即启用该插件" }));
+  await user.click(dialog.getByRole("button", { name: "启用插件" }));
   await waitFor(() =>
     expect(enable).toHaveBeenCalledWith({
       headers: { "X-OpenGent-Tenant": "acme" },
@@ -429,7 +429,7 @@ it("sends the management level only when it changes", async () => {
     ),
   );
   await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
-  await user.click(await screen.findByRole("option", { name: "只用推理凭据" }));
+  await user.click(await screen.findByRole("option", { name: "仅推理凭据" }));
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() =>
     expect(update).toHaveBeenLastCalledWith(
@@ -450,7 +450,7 @@ it("gates the dedicated level on the platform switch and requires the typed conn
   await user.click(dialog.getByRole("combobox", { name: "管理级别" }));
   await user.click(await screen.findByRole("option", { name: "专属后端" }));
   expect(dialog.queryByTestId("dedicated-not-allowed")).toBeNull();
-  expect(dialog.getByTestId("dedicated-warning")).toHaveTextContent("全局管理凭据可以控制整个后端");
+  expect(dialog.getByTestId("dedicated-warning")).toHaveTextContent("全局管理凭据可控制整个后端");
   const save = dialog.getByRole("button", { name: "保存" });
   expect(save).toBeDisabled();
   await user.type(dialog.getByLabelText("管理地址"), "https://cpa.example.com");
@@ -490,12 +490,12 @@ it("needs the numeric group of a dedicated Sub2API connection", async () => {
   await user.click(await screen.findByRole("option", { name: "专属后端" }));
   const refField = dialog.getByLabelText("隔离范围").closest('[data-slot="field"]') as HTMLElement;
   await user.click(within(refField).getByRole("button", { name: "查看说明" }));
-  expect(await screen.findByText(/推理 Key 所属分组的数字 ID/)).toBeVisible();
+  expect(await screen.findByText(/推理 Key 所属的 Sub2API 分组的数字 ID/)).toBeVisible();
   await user.click(within(refField).getByRole("button", { name: "查看说明" }));
   await user.type(dialog.getByLabelText("隔离范围"), "acme");
   await user.type(dialog.getByLabelText("输入连接名确认"), "s2a");
   await user.click(dialog.getByRole("button", { name: "保存" }));
-  expect(await dialog.findByText("Sub2API 的专属后端级别需要填写分组的数字 ID")).toBeVisible();
+  expect(await dialog.findByText("请填写 Sub2API 分组的数字 ID")).toBeVisible();
   expect(create).not.toHaveBeenCalled();
   await user.clear(dialog.getByLabelText("隔离范围"));
   await user.type(dialog.getByLabelText("隔离范围"), "7");

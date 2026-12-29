@@ -85,7 +85,7 @@ describe("CapabilityDiscoverSection", () => {
     expect(await screen.findByText("Context7")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^安装$|^Install$/ }));
 
-    const submit = await screen.findByRole("button", { name: /确认安装|^Install$/ });
+    const submit = await screen.findByRole("button", { name: /^安装$|^Install$/ });
     const name = screen.getByDisplayValue("context7");
     fireEvent.change(name, { target: { value: "1".repeat(64) } });
     expect(screen.getByText(/T3.*48.*t3-code-direct/)).toBeVisible();

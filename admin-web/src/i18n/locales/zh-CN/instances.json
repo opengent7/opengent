@@ -1,48 +1,48 @@
 {
-  "capabilityRestartRequiredTitle": "需要重启实例以应用 MCP / 能力环境变更",
-  "capabilityRestartRequiredDescription": "组织变更了 MCP 或能力环境变量配置。请手动重启以应用新的进程环境并清理可能残留的旧凭据（仅当实例未固定、所运行 Runtime 支持条件排空且未触发 24 小时频率上限时，平台才会在空闲后自动重启）。",
+  "capabilityRestartRequiredTitle": "需要重启实例以应用能力变更",
+  "capabilityRestartRequiredDescription": "组织更新了 MCP 或能力的环境变量。重启后新配置生效，旧凭据会被清除。符合条件的未固定实例也可能在空闲时自动重启，每 24 小时最多一次。",
   "modelRestartRequiredTitle": "需要重启实例以应用模型配置变更",
-  "modelRestartRequiredDescription": "实例运行期间模型网关模式或上游模型供应商配置已变更（标记于 {when}）。请重启实例使新的模型配置生效。",
-  "policyRestartRequiredTitle": "需要重启实例以应用 T3 托管策略变更",
-  "policyRestartRequiredDescription": "实例运行期间组织的 T3 ManagedPolicy 策略已变更（标记于 {when}）。请重启实例，由新运行代次加载并确认期望策略。",
-  "hibernateColdStartNotice": "该沙箱目标的休眠方式为停止沙箱：唤醒为冷启动（工作区文件保留，运行中的进程会重启）。",
+  "modelRestartRequiredDescription": "模型网关模式或模型供应商配置已变更（{when}），重启实例后生效。",
+  "policyRestartRequiredTitle": "需要重启实例以应用 T3 受管策略变更",
+  "policyRestartRequiredDescription": "组织的 T3 受管策略已变更（{when}），重启实例后生效。",
+  "hibernateColdStartNotice": "在该沙箱平台上休眠会停止沙箱。唤醒后文件保留，但进程会重新启动。",
   "capabilityDisabled": {
-    "hibernate_unsupported": "当前执行目标不支持休眠操作。",
-    "snapshot_unsupported": "当前执行目标不支持创建工作区快照。",
-    "fork_unsupported": "当前执行目标不支持分叉实例。",
-    "port_preview_unsupported": "当前执行目标不支持端口预览代理。"
+    "hibernate_unsupported": "当前机器不支持休眠操作。",
+    "snapshot_unsupported": "当前机器不支持创建工作区快照。",
+    "fork_unsupported": "当前机器不支持分叉实例。",
+    "port_preview_unsupported": "当前机器不支持端口预览。"
   },
   "rebuildWarning": {
-    "title": "重建已拦截以保护工作区数据",
-    "confirmationRequired": "重建前未能备份当前数据（发生于 {when}）。可确认从快照 {snapshot}（完成于 {completedAt}）恢复到新卷，该快照之后的改动仍保留在原卷中。",
-    "confirmationRequiredNoTime": "重建前未能备份当前数据（发生于 {when}）。可确认从快照 {snapshot} 恢复到新卷。",
-    "noSnapshot": "该实例尚无可用于恢复的快照，平台已拒绝重建（发生于 {when}）。请先人工导出或修复数据后再重试。",
-    "volumesNotRetained": "目标删除沙箱时无法保留原卷，平台已拒绝重建（发生于 {when}）。请先人工导出工作区数据后再重试。",
-    "generic": "为保护数据已拦截重建（{reason}，发生于 {when}）。",
+    "title": "为保护数据，重建已停止",
+    "confirmationRequired": "重建前未能备份当前数据（{when}）。你可以把快照 {snapshot}（完成于 {completedAt}）恢复到新卷，之后的改动保留在原卷中。",
+    "confirmationRequiredNoTime": "重建前未能备份当前数据（{when}）。你可以把快照 {snapshot} 恢复到新卷。",
+    "noSnapshot": "该实例没有可恢复的快照，重建已停止（{when}）。请先导出或修复数据，再重试。",
+    "volumesNotRetained": "该沙箱平台删除沙箱时不保留原卷，重建已停止（{when}）。请先导出工作区数据，再重试。",
+    "generic": "为保护数据，重建已停止（{reason}，{when}）。",
     "confirmFallback": "从快照确认重建"
   },
   "t3": {
-    "title": "T3 环境与策略同步状态",
-    "adminMetadataNote": "仅展示控制面聚合元数据（只读），不包含成员私有工作区内容或实例内能力明细。",
+    "title": "T3 环境与策略",
+    "adminMetadataNote": "这里不显示成员的工作区内容，也不显示实例内的能力开关。",
     "environmentId": "T3 环境 ID",
     "environmentUrl": "环境访问地址",
     "environmentStatus": "环境 ID 状态",
-    "environmentPendingHint": "在实例运行时确认采用该环境 ID 前，客户端不会自动连接。",
+    "environmentPendingHint": "实例确认环境 ID 后，客户端才能自动连接。",
     "statuses": {
       "applied": "已采用",
       "confirming": "确认中",
       "outdated": "待更新"
     },
-    "policySync": "托管策略同步",
-    "policyLimited": "策略已加载，MCP 受限",
+    "policySync": "T3 受管策略同步",
+    "policyLimited": "策略已生效，部分 MCP 服务不可用",
     "policyFailed": "策略应用失败",
     "policyInSync": "已同步",
-    "policyOutOfSync": "待重启生效",
+    "policyOutOfSync": "重启后生效",
     "policyUnreported": "尚未上报",
     "desiredPolicyDigest": "期望策略摘要",
     "appliedPolicyDigest": "已加载策略摘要",
-    "restartMarkers": "待重启标记",
-    "noRestartPending": "无待重启项",
+    "restartMarkers": "待重启的变更",
+    "noRestartPending": "没有需要重启的变更",
     "restartBadge": {
       "capability": "能力待重启",
       "model": "模型待重启",
@@ -53,14 +53,14 @@
       "egress": "出站告警",
       "rebuild": "重建受阻"
     },
-    "restartRequiredSince": "标记于 {when}",
+    "restartRequiredSince": "自 {when} 起需要重启",
     "minimum": "最低客户端版本",
     "unknown": "未知",
     "connection": "连接",
-    "connectionUnknown": "暂无连接证据",
+    "connectionUnknown": "暂无连接信息",
     "application": "策略应用",
     "mcpUnsupported": "不支持的 MCP 服务",
-    "mcpUnsupportedCount": "已跳过 {count} 个代理型远程 MCP 服务",
+    "mcpUnsupportedCount": "已跳过 {count} 个远程 MCP 服务",
     "wakeEstimateValue": "约 {seconds} 秒"
   },
   "create": {
@@ -75,18 +75,18 @@
     "nameHelp": "1 至 100 个字符，同一项目内同一所有者的实例名称须唯一。",
     "shuffleName": "换一个随机名称",
     "stepTemplateTitle": "选择 Runtime 与镜像",
-    "stepTemplateDescription": "决定实例启动时预装的环境与基础镜像。",
+    "stepTemplateDescription": "决定实例预装的工具和基础镜像。",
     "stepSizeTitle": "选择规格",
     "stepSizeDescription": "为该实例分配 CPU、内存与磁盘容量。",
-    "stepPlacementTitle": "归属项目与执行目标",
-    "stepPlacementDescription": "指定实例所属项目，以及调度方式或目标集群。",
+    "stepPlacementTitle": "归属项目与机器",
+    "stepPlacementDescription": "选择实例所属的项目和运行的机器。",
     "searchTemplates": "搜索镜像…",
     "showAllTemplates": "显示全部镜像（{count}）",
     "showFewerTemplates": "收起镜像列表",
     "templateDefaultDesc": "跟随项目或租户默认策略",
-    "templateStandardDesc": "官方标准运行环境，内置核心 CLI",
+    "templateStandardDesc": "平台标准镜像，内置常用 Agent CLI",
     "classDefaultDesc": "由租户或项目默认规格决定",
-    "targetAutoDesc": "按容量与健康状态自动选择最优节点",
+    "targetAutoDesc": "根据剩余容量和健康状态自动选择机器",
     "summaryTitle": "配置摘要",
     "summaryReady": "就绪，可以创建",
     "summaryIncomplete": "请补全必填项",
@@ -95,13 +95,13 @@
     "apiSnippetTitle": "通过 API / CLI 创建",
     "apiSnippetCurl": "cURL",
     "apiSnippetOgctl": "ogctl",
-    "apiSnippetNote": "令牌需在本地环境中自行替换，控制台不会回显真实凭据。",
-    "projectPlaceholder": "选择活跃项目",
-    "noProjects": "暂无可用活跃项目，请先创建项目或加入项目。",
+    "apiSnippetNote": "请自行替换令牌，这里不显示真实令牌。",
+    "projectPlaceholder": "选择项目",
+    "noProjects": "没有可用的项目，请先创建或加入项目。",
     "selectionUnavailable": "所选项已不可用，请刷新列表后重新选择。",
     "classLabel": "规格",
     "classDefault": "租户默认规格",
-    "targetLabel": "执行目标",
+    "targetLabel": "机器",
     "targetAuto": "自动调度",
     "targetOption": "{name}（{type}）",
     "targetSandboxOption": "{name}（{driver}）",
@@ -109,17 +109,17 @@
     "defaultRuntimeHint": "默认 Runtime：{version}",
     "imageDefault": "项目 / 租户默认镜像",
     "imageStandard": "平台标准镜像",
-    "coldStartTargetNotice": "所选目标的休眠方式为停止沙箱，唤醒将执行冷启动并重启运行中的进程。",
+    "coldStartTargetNotice": "该机器休眠时会停止沙箱，唤醒后进程会重新启动。",
     "emptyDependency": "当前没有可选的{label}。",
-    "targetCustomImageUnsupported": "所选执行目标不支持运行自定义镜像，请改为自动调度、更换执行目标或改用标准镜像。",
-    "classTargetTypeMismatch": "所选规格不允许在当前执行目标类型上运行，请更换规格或改为自动调度。",
+    "targetCustomImageUnsupported": "所选机器不支持自定义镜像。请改用自动调度、其他机器或标准镜像。",
+    "classTargetTypeMismatch": "所选规格不能在该类型的机器上运行。请更换规格或改用自动调度。",
     "targetIncompatibleImage": "不支持所选自定义镜像",
-    "targetIncompatibleClass": "当前规格不支持该目标类型",
-    "classIncompatibleTarget": "不支持所选执行目标类型",
-    "templateIncompatibleTarget": "当前执行目标不支持自定义镜像"
+    "targetIncompatibleClass": "当前规格不支持该机器类型",
+    "classIncompatibleTarget": "不支持所选机器类型",
+    "templateIncompatibleTarget": "当前机器不支持自定义镜像"
   },
-  "mcpGatewayUnsupportedTitle": "当前 Runtime 版本不支持 MCP Gateway 代理",
-  "mcpGatewayUnsupportedDescription": "该实例运行的旧版 Runtime 尚不支持 Gateway 代理型远程 MCP，已自动跳过以下服务：{servers}。请升级实例 Runtime 后启用。",
+  "mcpGatewayUnsupportedTitle": "升级 Runtime 后才能使用部分 MCP 服务",
+  "mcpGatewayUnsupportedDescription": "当前 Runtime 版本不支持经平台网关访问的 MCP 服务，已跳过：{servers}。请升级实例的 Runtime。",
   "actions": {
     "start": {
       "label": "启动",
@@ -164,7 +164,7 @@
     "keepAwake": {
       "label": "保持唤醒",
       "running": "正在唤醒 {name}…",
-      "done": "已更新 {name} 的保持唤醒",
+      "done": "已更新 {name} 的保持唤醒时间",
       "failed": "{name} 保持唤醒失败",
       "title": "保持唤醒",
       "description": "在选定时间内 {name} 不会因空闲而休眠；已休眠的实例会被唤醒。",
@@ -177,7 +177,7 @@
       "done": "已提交删除 {name}",
       "failed": "{name} 删除失败",
       "title": "删除实例？",
-      "description": "默认立即彻底清除 {name} 的计算资源与工作区数据且不可撤销；仅当生命周期策略配置了删除宽限期时才可在宽限期内撤销。"
+      "description": "默认立即删除 {name} 及其工作区数据，不可撤销。如果生命周期策略设置了删除宽限期，可在宽限期内撤销。"
     },
     "forceDelete": {
       "label": "立即删除",
@@ -185,7 +185,7 @@
       "done": "{name} 已删除",
       "failed": "{name} 删除失败",
       "title": "立即删除实例？",
-      "description": "跳过宽限期，立即清除 {name} 的全部数据，不可撤销。"
+      "description": "跳过宽限期，立即删除 {name} 的全部数据，不可撤销。"
     },
     "undelete": {
       "label": "撤销删除",
@@ -194,16 +194,16 @@
       "failed": "{name} 恢复失败"
     },
     "pin": {
-      "label": "钉住",
+      "label": "固定",
       "running": "…",
-      "done": "{name} 已钉住",
-      "failed": "钉住失败"
+      "done": "{name} 已固定",
+      "failed": "固定失败"
     },
     "unpin": {
-      "label": "取消钉住",
+      "label": "取消固定",
       "running": "…",
-      "done": "{name} 已取消钉住",
-      "failed": "取消钉住失败"
+      "done": "{name} 已取消固定",
+      "failed": "取消固定失败"
     },
     "snapshot": {
       "label": "创建快照",
@@ -211,7 +211,7 @@
       "done": "{name} 的快照已创建",
       "failed": "{name} 的快照未完成",
       "title": "创建快照？",
-      "description": "运行中的 {name} 会先排空并短暂停止 Runtime，进行中的会话会中断；完成后回到原状态。"
+      "description": "如果 {name} 正在运行，会短暂停止并中断进行中的会话，完成后恢复原状态。"
     },
     "rebuild": {
       "label": "重建",
@@ -219,8 +219,8 @@
       "done": "{name} 已重建",
       "failed": "{name} 重建失败",
       "title": "重建实例？",
-      "description": "{name} 会先自动创建快照，然后销毁计算资源与持久卷，按当前规格重新创建并恢复数据。",
-      "descriptionFrom": "{name} 会先自动创建快照，然后销毁计算资源与持久卷，重新创建并恢复到所选快照的数据；之后的改动会丢失（仍保留在重建前快照中）。"
+      "description": "先为 {name} 创建快照，然后删除计算资源与持久卷，按当前规格重建并恢复数据。",
+      "descriptionFrom": "先为 {name} 创建快照，然后删除计算资源与持久卷，重建并恢复所选快照。之后的改动不会恢复，但会保留在重建前的快照中。"
     },
     "restore": {
       "label": "恢复归档",
@@ -228,7 +228,7 @@
       "done": "{name} 已恢复",
       "failed": "{name} 恢复失败",
       "title": "恢复归档实例？",
-      "description": "将从归档快照恢复 {name} 的工作区数据并重新分配计算资源。"
+      "description": "从归档快照恢复 {name} 的工作区数据，并重新分配计算资源。"
     },
     "archive": {
       "label": "归档",
@@ -247,8 +247,8 @@
       "done": "已转移 {name} 的所有者",
       "failed": "{name} 转移失败",
       "title": "转移实例？",
-      "description": "选择本项目的其他成员作为 {name} 的新所有者（仅适用于已移出项目或已停用的原所有者，且不可转移给自己；临时排查请使用 Break-glass）。当前所有者将无法再访问该实例。",
-      "activeOwnerWarning": "原所有者仍在当前项目成员列表中。若该成员尚未停用，服务端将拒绝转移；请先将其移出项目或停用成员，临时排查请使用 Break-glass。",
+      "description": "当前所有者会失去访问权限。只有原所有者已移出项目或停用时才能转移 {name}，且不能转给自己。临时排查请使用受控访问。",
+      "activeOwnerWarning": "原所有者仍在项目中，转移可能被拒绝。请先将其移出项目或停用。临时排查请使用受控访问。",
       "ownerLabel": "新所有者",
       "ownerPlaceholder": "选择项目成员",
       "ownerRequired": "请选择项目成员",
@@ -257,7 +257,7 @@
     "rename": {
       "label": "重命名",
       "title": "重命名实例",
-      "description": "修改实例显示名称，不影响正在运行的工作区或连接地址。名称在同一项目内同一所有者的实例中须唯一。",
+      "description": "不影响运行中的工作区和连接地址。同一所有者在同一项目中的实例名称不能重复。",
       "nameLabel": "实例名称",
       "nameInvalid": "请输入 1–100 个字符。",
       "done": "实例已重命名为 {name}"
@@ -265,10 +265,10 @@
     "revokeSessions": {
       "label": "吊销全部会话",
       "title": "吊销 {name} 内的全部会话？",
-      "descriptionRunning": "将立即断开该实例内所有已配对设备的 T3 会话（包含受控访问会话），所有客户端需要重新通过平台连接。",
-      "descriptionStopped": "实例当前未运行，将记录待吊销标记并在下一次启动前清除所有旧会话。",
+      "descriptionRunning": "立即断开所有客户端，包括受控访问会话。客户端需要通过平台重新连接。",
+      "descriptionStopped": "实例未运行，旧会话会在下次启动前清除。",
       "revoked": "已立即吊销 {name} 的 {count} 个活动会话",
-      "pending": "已为 {name} 登记会话吊销，将在下次启动前生效"
+      "pending": "{name} 的会话将在下次启动前吊销"
     },
     "upgrade": {
       "label": "升级 Runtime",
@@ -282,7 +282,7 @@
   "operation": {
     "id": "操作 ID",
     "listTitle": "操作记录",
-    "listDescription": "查看实例生命周期异步操作的执行状态与结果。",
+    "listDescription": "查看实例操作的状态与结果。",
     "allStatuses": "全部状态",
     "allActors": "全部发起方",
     "title": "操作详情",
@@ -312,7 +312,7 @@
     "cancel": {
       "action": "取消等待",
       "confirmTitle": "取消等待中的操作？",
-      "confirmDescription": "将请求取消当前等待的操作，实例会回到操作前的状态。",
+      "confirmDescription": "实例会回到操作前的状态。",
       "requested": "已请求取消，实例将回到操作前的状态",
       "pending": "正在取消…"
     },
@@ -344,7 +344,7 @@
     "project": "项目",
     "owner": "所有者",
     "state": "状态",
-    "target": "执行目标",
+    "target": "机器",
     "node": "节点",
     "class": "规格",
     "resources": "资源",
@@ -367,15 +367,15 @@
   },
   "capabilities": {
     "title": "实例能力开关",
-    "description": "下发到该实例的 Skill、MCP、插件、托管指令与子代理。默认项与可选项可按实例单独启停，也可一键恢复组织默认。",
-    "managedOnly": "仅托管条目",
-    "managedOnlyDescription": "当前租户开启了仅托管能力策略：每次同步仅保留下方组织统一下发的条目，实例内成员自行添加的条目会被清除。",
+    "description": "平台下发到该实例的能力。默认项和可选项可以单独启停，或恢复为组织默认设置。",
+    "managedOnly": "仅组织下发",
+    "managedOnlyDescription": "本租户只允许组织下发的能力，成员在实例内自行添加的能力会在同步时删除。",
     "syncRevision": "同步版 #{rev}",
     "version": "v{version}",
-    "empty": "当前实例未分配平台能力条目。",
+    "empty": "此实例没有平台下发的能力。",
     "updated": "已更新实例能力开关",
     "resetDefault": "恢复默认",
-    "toggle": "切换能力 {name} 启停状态",
+    "toggle": "启用或停用能力 {name}",
     "types": {
       "skill": "Skill",
       "mcp": "MCP",
@@ -394,12 +394,12 @@
   },
   "secretBindings": {
     "title": "密钥绑定",
-    "description": "将项目可见的环境变量或文件密钥绑定到此实例。密钥明文仅注入运行中的实例环境或内存临时文件。",
-    "restartNotice": "实例当前正在运行，密钥绑定变更将在下次重启实例后生效。",
+    "description": "选择提供给此实例的环境变量或文件密钥。只有运行中的实例能读取明文。",
+    "restartNotice": "密钥绑定的变更在下次重启后生效。",
     "empty": "当前项目下暂无可绑定的密钥。",
     "updated": "已更新实例密钥绑定",
     "unusable": "当前不可用",
-    "toggle": "切换密钥 {name} 绑定状态",
+    "toggle": "启用或停用密钥绑定 {name}",
     "scopes": {
       "tenant": "租户",
       "project": "项目",
@@ -412,20 +412,20 @@
   },
   "agentVersions": {
     "title": "Agent CLI 版本",
-    "description": "展示该实例保留的 Agent 版本与当前策略范围内的最大可用版本。点击升级后将在下次启动、唤醒或重启时生效。",
-    "resolved": "当前保留",
+    "description": "升级会在实例下次启动、唤醒或重启时生效。最新可用版本由当前策略决定。",
+    "resolved": "当前版本",
     "selected": "已选择",
-    "delivered": "已投递",
+    "delivered": "已下发",
     "installed": "已安装",
     "invalid": {
-      "artifact": "所选版本缺少匹配的制品。",
+      "artifact": "所选版本没有适用的安装包。",
       "policy": "当前策略不允许使用所选版本。",
       "unavailable": "所选版本已不可用。"
     },
     "latest": "最新可用",
     "upgradeAvailable": "可升级",
     "upToDate": "已是最新",
-    "notStarted": "首次启动时解析",
+    "notStarted": "首次启动时确定",
     "upgradeOne": "升级",
     "upgradeAll": "全部升级",
     "upgraded": "已安排在下次启动时升级 Agent 版本",
@@ -437,8 +437,8 @@
     "running": "运行",
     "stopped": "停止"
   },
-  "sessionRestartHint": "沙箱平台限制单次运行时长：从计划内重启时间起，实例空闲时自动重启；一直在使用时，会在上限前不久排空后强制重启。数据保留，运行中的进程会重启。",
-  "pinned": "已钉住",
+  "sessionRestartHint": "沙箱平台限制单次运行时长。到计划时间后，实例会在空闲时重启；如果一直在使用，会在到达上限前强制重启。数据保留，进程会重新启动。",
+  "pinned": "已固定",
   "status": "状态说明",
   "sections": {
     "ownership": "归属与活动",
@@ -446,7 +446,7 @@
   },
   "deletePending": {
     "title": "待删除",
-    "description": "数据将在 {when} 清除，之前可以撤销删除。"
+    "description": "数据将在 {when} 永久删除，在此之前可以撤销。"
   },
   "search": "搜索实例名称",
   "select": "选择 {name}",
@@ -457,17 +457,17 @@
     "allStates": "全部状态",
     "states": "{count} 个状态",
     "allOwners": "全部所有者",
-    "allTargets": "全部执行目标",
+    "allTargets": "全部机器",
     "clear": "清除筛选"
   },
   "empty": {
     "title": "还没有实例",
-    "description": "实例需由成员通过桌面客户端（T3 Code）或 CLI（ogctl）在所属项目中创建；创建后会显示在这里进行运维管理。",
+    "description": "成员从桌面客户端（T3 Code）或 CLI（ogctl）创建的实例会显示在这里。",
     "filtered": "没有符合筛选条件的实例"
   },
   "snapshots": {
     "title": "快照",
-    "description": "实例持久卷的加密快照，可用于重建恢复。",
+    "description": "工作区的加密快照，可在重建时恢复数据。",
     "empty": "还没有快照",
     "columns": {
       "created": "创建时间",
@@ -492,14 +492,14 @@
     "referenced": "共引用 {size}"
   },
   "upgrade": {
-    "description": "选择已发布的 Runtime 版本，默认选择平台默认版本。运行中的实例会重启，停止或休眠的实例在下次启动时生效。",
+    "description": "运行中的实例会重启，已停止或休眠的实例在下次启动时生效。",
     "version": "目标 Runtime 版本",
     "defaultVersion": "{version}（平台默认）",
     "currentVersion": "{version}（当前）",
     "sameVersion": "请选择不同于当前和待生效版本的 Runtime。",
     "noChanges": "请选择新的 Runtime 版本或切换自定义镜像。",
     "customImage": "自定义镜像",
-    "customImageHelp": "可切换到项目可用自定义镜像，或换回平台标准镜像（持久卷不变）。",
+    "customImageHelp": "切换到项目可用的自定义镜像，或改回平台标准镜像。工作区数据保留。",
     "keepImage": "保持当前镜像不变",
     "standardImage": "平台标准镜像",
     "confirmImageRunning": "将 {name} 的镜像切换为「{image}」并立即重启？",
@@ -510,28 +510,28 @@
     "pending": "待生效：{version}",
     "nextStart": "将在下次启动时生效",
     "waitingImage": "镜像就绪后生效",
-    "waitingImageHelp": "镜像在目标版本上的构建尚未就绪，已排队构建；就绪后在下次启动时生效，运行中的实例不会重启。",
+    "waitingImageHelp": "镜像正在为目标 Runtime 版本构建，完成后在下次启动时生效。运行中的实例不会重启。",
     "confirmRunning": "将 {name} 升级到 Runtime {version} 并立即重启？",
     "confirmNextStart": "将 {name} 升级到 Runtime {version}？将在下次启动时生效。"
   },
   "rebuildFallback": {
     "title": "从更早的快照恢复？",
-    "description": "{name} 的当前数据无法备份。再次重建会把最近的快照恢复到一组新卷；快照之后的改动留在原卷中，原卷会保留，可由管理员导出。",
+    "description": "{name} 的当前数据无法备份。继续重建会把最近的快照恢复到新卷，之后的改动留在原卷中，可由管理员导出。",
     "confirm": "从快照恢复",
     "failed": "{name} 需要确认后才能从更早的快照恢复"
   },
   "targetSelect": {
-    "label": "执行目标",
-    "keepCurrent": "保持当前执行目标",
-    "autoSchedule": "使用原目标或自动调度",
+    "label": "机器",
+    "keepCurrent": "保持当前机器",
+    "autoSchedule": "使用原机器或自动调度",
     "current": "当前",
     "currentOption": "{name}（{type}，当前）",
     "option": "{name}（{type}）",
-    "hint": "保持默认将沿用原执行目标；也可选择该项目可用的其他就绪执行目标进行跨目标迁移。"
+    "hint": "默认使用原机器。选择其他机器会迁移实例。"
   },
   "activity": {
     "title": "活动记录",
-    "description": "实例的生命周期操作与最近的状态变化，不含会话内容。",
+    "description": "实例的操作与最近的状态变化，不含会话内容。",
     "tabs": {
       "operations": "操作记录",
       "events": "事件"
@@ -552,7 +552,7 @@
   },
   "logs": {
     "title": "运行日志",
-    "description": "实例内 Runtime 的最近系统日志（og-init、Runtime Agent、T3），不含会话内容；实例重启后清空。查看会记录审计。",
+    "description": "实例最近的系统日志，不含会话内容，重启后清空。查看会记录在审计日志中。",
     "load": "查看日志",
     "refresh": "刷新",
     "notRunning": "实例运行时才能查看运行日志。",
@@ -569,8 +569,8 @@
     "quota_exceeded": "已超出配额上限",
     "admin_action": "管理员操作",
     "runtime_blocked": "Runtime 版本已拉黑",
-    "capacity_unavailable": "执行目标容量不足",
-    "NO_CAPACITY": "暂无可用容量的执行目标",
+    "capacity_unavailable": "机器容量不足",
+    "NO_CAPACITY": "没有机器放得下这个实例",
     "CANCELLED": "操作已取消",
     "NODE_UNAVAILABLE": "所在节点离线或不可达",
     "NODE_OPERATION_FAILED": "节点执行操作失败",
@@ -580,9 +580,9 @@
     "NODE_REMOVED": "所在节点已被移除",
     "INSTANCE_NOT_FOUND": "节点上未找到对应实例负载",
     "HOST_FIREWALL_UNHEALTHY": "宿主机出站防火墙状态异常",
-    "INSTANCE_CLASS_DELETED": "实例规格已被删除",
+    "INSTANCE_CLASS_DELETED": "规格已被删除",
     "POOL_GRANT_REVOKED": "平台共享资源池授权已收回",
-    "REGISTRY_SECRET_FORBIDDEN": "镜像仓库拉取凭据被拒绝",
+    "REGISTRY_SECRET_FORBIDDEN": "集群不允许写入镜像拉取凭据",
     "IMAGE_PREPARE_FAILED": "拉取或准备容器镜像失败",
     "SNAPSHOT_FAILED": "工作区快照创建失败",
     "RESTORE_FAILED": "从工作区快照恢复失败",
@@ -590,7 +590,57 @@
     "SNAPSHOT_FALLBACK_NOT_CONFIRMED": "无最新快照重建前需要显式确认",
     "CAPABILITY_RESTART_DEFERRED": "实例正在执行任务，能力变更重启已延后",
     "IDLE_HIBERNATE_DEFERRED": "实例仍有活跃任务，空闲休眠已延后",
-    "IDLE_SNAPSHOT_DEFERRED": "实例仍有活跃任务，定时快照已延后"
+    "IDLE_SNAPSHOT_DEFERRED": "实例仍有活跃任务，定时快照已延后",
+    "IDLE_RESTART_DEFERRED": "实例仍有活跃任务，空闲重启已延后",
+    "INTERNAL": "平台内部错误",
+    "OPERATION_FAILED": "平台没有返回失败原因",
+    "ACTIVATION_FAILED": "迁移后未能在新位置启动",
+    "OFFLINE_PARK_FAILED": "迁移后未能在新位置停止"
+  },
+  "failureActions": {
+    "NO_CAPACITY": "请添加节点，或停止闲置实例后重试；也可以用更小的规格新建实例。",
+    "NODE_UNAVAILABLE": "请到节点页确认该节点在线，恢复后重试。",
+    "NODE_OPERATION_FAILED": "请按错误详情处理后重试。",
+    "NODE_TIMEOUT": "请到节点页确认该节点在线，然后重试。",
+    "RUNTIME_NOT_READY": "请重试；如果仍然失败，请按错误详情排查。",
+    "SESSION_REVOKE_FAILED": "请稍后重试。",
+    "NODE_REMOVED": "请从快照重建实例。",
+    "INSTANCE_NOT_FOUND": "请刷新页面，确认实例是否还存在。",
+    "HOST_FIREWALL_UNHEALTHY": "请修复该节点的宿主机防火墙后重试。",
+    "INSTANCE_CLASS_DELETED": "请用现有规格新建实例。",
+    "POOL_GRANT_REVOKED": "请联系平台管理员重新授权，或重建实例以更换机器。",
+    "REGISTRY_SECRET_FORBIDDEN": "请重新获取并执行该集群的 RBAC 清单，然后重试。",
+    "IMAGE_PREPARE_FAILED": "请检查镜像地址、仓库凭据和节点网络，然后重试。",
+    "SNAPSHOT_FAILED": "请按错误详情处理后重新创建快照。",
+    "RESTORE_FAILED": "请按错误详情处理后重试，或选择其他快照。",
+    "DATA_NOT_PROTECTED": "数据没有被删除。请先创建快照或导出数据，再重建。",
+    "SNAPSHOT_FALLBACK_NOT_CONFIRMED": "数据没有被删除。请重新发起重建，并确认使用较早的快照。",
+    "INTERNAL": "请重试；如果仍然失败，请把操作 ID 发给平台管理员。",
+    "OPERATION_FAILED": "请重试；如果仍然失败，请把操作 ID 发给平台管理员。",
+    "ACTIVATION_FAILED": "请按错误详情处理后重试。",
+    "OFFLINE_PARK_FAILED": "请按错误详情处理后重试。"
+  },
+  "failureSummary": "{reason}。{action}",
+  "failureWithDetail": "{summary}（{detail}）",
+  "warningReasons": {
+    "acp_agent_unavailable": "ACP Agent 不可用",
+    "acp_install_failed": "ACP Agent 安装失败",
+    "no_model_route": "没有可用的模型路由组",
+    "agent_package_unavailable": "Agent 安装包不可用",
+    "image_cli_unverified": "镜像内的 Agent CLI 未验证",
+    "agent_version_changed": "Agent CLI 版本已变更",
+    "model_restart_required": "重启后才会应用新的模型配置",
+    "capability_restart_required": "重启后才会应用新的能力配置",
+    "mcp_gateway_unsupported": "部分 MCP Server 不支持经平台网关访问",
+    "rebuild_data_not_protected": "数据未能备份，重建已停止",
+    "rebuild_from_earlier_snapshot": "已从较早的快照重建",
+    "platform_entry_rebuild_skipped": "平台入口已变更，但未自动重建",
+    "sandbox_upgrade_rebuild_skipped": "镜像已更新，但未自动重建",
+    "platform_session_limit": "已达到沙箱平台单次运行上限",
+    "platform_session_restart_soon": "即将因沙箱平台运行上限重启",
+    "egress_policy_fallback": "出站规则已临时收紧为只能访问平台",
+    "egress_policy_unenforced": "出站规则未生效",
+    "custom_image_unavailable": "自定义镜像不可用"
   },
   "bulk": {
     "confirm": "{action}（{count} 台）",
@@ -605,7 +655,7 @@
     "failed": "{count} 台实例「{action}」失败",
     "hibernate": {
       "title": "批量休眠 {count} 台实例？",
-      "description": "将释放计算资源，成员显式进入或唤醒后恢复运行。"
+      "description": "计算资源会被释放，成员进入或唤醒实例后恢复运行。"
     },
     "stop": {
       "title": "批量停止 {count} 台实例？",
@@ -613,15 +663,15 @@
     },
     "delete": {
       "title": "批量删除 {count} 台实例？",
-      "description": "默认立即彻底清除这 {count} 台实例的计算资源与工作区数据且不可撤销；仅当实例适用的生命周期策略配置了删除宽限期时才可在宽限期内撤销。"
+      "description": "默认立即删除这 {count} 台实例及其工作区数据，不可撤销。如果适用的生命周期策略设置了删除宽限期，可在宽限期内撤销。"
     },
     "deletePreview": {
-      "title": "服务端删除影响预览",
-      "immediatePurge": "立即彻底清除（不可撤销）：{count} 台",
-      "gracePeriod": "进入删除宽限期（可撤销）：{count} 台",
-      "recoveryProtected": "含未完成恢复保护（转为 ≥24 小时软删）：{count} 台",
-      "recoveryBlocked": "含未完成恢复保护（阻止清除，需先完成重建恢复）：{count} 台",
-      "ineligible": "当前状态或权限不允许删除（跳过）：{count} 台"
+      "title": "删除影响",
+      "immediatePurge": "立即永久删除，不可撤销：{count} 台",
+      "gracePeriod": "进入删除宽限期，可撤销：{count} 台",
+      "recoveryProtected": "数据恢复未完成，至少保留 24 小时：{count} 台",
+      "recoveryBlocked": "数据恢复未完成，需先完成重建才能删除：{count} 台",
+      "ineligible": "状态或权限不允许，将跳过：{count} 台"
     }
   }
 }

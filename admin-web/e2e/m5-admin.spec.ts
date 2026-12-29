@@ -61,7 +61,9 @@ test("upgrade waits for the custom image build when the tenant policy says so", 
   await page.getByRole("button", { name: "继续", exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "确定", exact: true }).click();
   await expect(page.getByText("镜像就绪后生效", { exact: true })).toBeVisible();
-  await expect(page.getByText(/已排队构建；就绪后在下次启动时生效/)).toBeVisible();
+  await expect(
+    page.getByText(/镜像正在为目标 Runtime 版本构建，完成后在下次启动时生效/),
+  ).toBeVisible();
   await expect(page.getByText("bob-dev 的 Runtime 已升级", { exact: true })).toHaveCount(0);
 });
 
@@ -79,7 +81,7 @@ test("create, pause, resume, promote and cancel a runtime rollout", async ({ pag
   await expect(page.getByText("暂无发布计划", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "创建发布计划", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("设为平台默认");
+  await expect(dialog).toContainText("立即成为平台默认版本");
   await dialog.getByRole("combobox", { name: "Runtime 版本" }).click();
   await page.getByRole("option", { name: "0.4.0", exact: true }).click();
   await dialog.getByRole("combobox", { name: "策略", exact: true }).click();

@@ -14,11 +14,11 @@
   "classes": {
     "create": "新建规格",
     "edit": "修改规格",
-    "description": "成员创建实例时可以选择的资源规格。已有实例保留创建时的资源。",
+    "description": "成员创建实例时可以选择的规格。修改不影响已有实例。",
     "default": "默认",
     "makeDefault": "设为默认",
     "makeDefaultTitle": "设为默认规格并开放给全部项目？",
-    "makeDefaultDescription": "「{name}」当前仅限 {count} 个项目使用。设为默认规格后将清除项目限制，并对租户内全部项目开放。",
+    "makeDefaultDescription": "「{name}」当前仅限 {count} 个项目使用。设为默认规格后，项目限制会清除，租户内全部项目都可以使用。",
     "defaultSet": "{name} 已设为默认规格",
     "created": "规格已创建",
     "updated": "规格已更新",
@@ -26,8 +26,8 @@
     "deleteTitle": "删除规格？",
     "deleteDescription": "{name} 将不能再用于新建实例，已有实例不受影响。",
     "empty": "还没有规格",
-    "sandboxHelp": "Docker 与沙箱平台默认支持 standard；gvisor / kata 需要支持对应运行时的 Kubernetes 或 Docker 节点。",
-    "sshSandboxHelp": "SSH 主机与宿主机共享内核，因此允许 SSH 的规格只能使用 standard；gvisor 和 kata 需要 Kubernetes 机器。",
+    "sandboxHelp": "Docker 与沙箱平台默认支持 standard。gvisor 与 kata 需要节点安装对应的容器运行时。",
+    "sshSandboxHelp": "SSH 主机上的实例共享宿主机内核，允许 SSH 的规格只能使用 standard。",
     "capableTargets": "当前有 {count} 台就绪的机器支持 {level}。",
     "fields": {
       "name": "名称",
@@ -45,29 +45,29 @@
       "key": "1–63 个小写字母、数字或连字符，以字母或数字开头",
       "targetTypes": "至少选择一种机器类型",
       "dockerStandard": "允许 Docker 时沙箱等级不能是 kata",
-      "sshStandard": "SSH 主机与宿主机共享内核，允许 SSH 时沙箱等级只能是 standard",
+      "sshStandard": "允许 SSH 时沙箱等级只能是 standard",
       "defaultAllProjects": "默认规格必须对全部项目可用",
       "belowTenantMin": "沙箱等级不能低于租户最低要求（{level}）"
     },
     "tenantMinSandboxHelp": "当前租户最低沙箱等级为 {level}。",
-    "dockerGvisorHelp": "Docker 机器需要在节点上安装 gVisor（runsc）并注册为 Docker 运行时，未安装的节点不会调度到这类实例。",
-    "sandboxOnlyStandardHelp": "托管沙箱平台目标仅接收 standard 等级，不会调度到 gvisor / kata 规格。",
-    "sandboxDriversTitle": "可用沙箱平台驱动",
-    "sandboxDriversCompatible": "满足以下驱动的单实例资源上限：{drivers}。",
-    "sandboxDriversIncompatible": "超出以下驱动的单实例资源上限（不会调度到这些驱动）：{drivers}。",
+    "dockerGvisorHelp": "Docker 节点须安装 gVisor（runsc）并注册为 Docker 运行时，否则这类实例不会调度到该节点。",
+    "sandboxOnlyStandardHelp": "沙箱平台只支持 standard，gvisor / kata 规格不会调度到那里。",
+    "sandboxDriversTitle": "可用沙箱驱动",
+    "sandboxDriversCompatible": "资源在这些驱动的单实例上限内：{drivers}。",
+    "sandboxDriversIncompatible": "资源超出这些驱动的单实例上限，不会调度到那里：{drivers}。",
     "sandboxDriverLimitItem": "{name}（上限 {limits}）",
-    "sandboxDriversNone": "当前租户暂无可用的沙箱平台驱动。",
-    "targetsLoadFailed": "机器列表加载失败，无法统计能运行该沙箱级别的机器。",
-    "defaultLockedHelp": "当前为租户默认规格；如需变更，请在列表中将其他规格设为默认。"
+    "sandboxDriversNone": "当前租户没有可用的沙箱驱动。",
+    "targetsLoadFailed": "机器列表加载失败，无法统计支持该沙箱等级的机器。",
+    "defaultLockedHelp": "这是租户的默认规格。要更换，请在列表中把其他规格设为默认。"
   },
   "lifecycle": {
     "tenantTitle": "租户策略",
-    "tenantDescription": "未设置的字段使用平台默认值。项目、机器、规格层可以覆盖；成员在允许时可以调整自己实例的存活时间。",
+    "tenantDescription": "未设置的字段使用平台默认值。项目、机器与规格可以覆盖这里的设置。",
     "saved": "策略已保存",
     "removed": "覆盖已删除",
     "updatedAt": "最后修改于 {when}",
     "overridesTitle": "覆盖",
-    "overridesDescription": "按 租户 < 项目 < 机器 < 规格 < 实例 的顺序合并，后面的层覆盖前面的值。",
+    "overridesDescription": "按 租户 < 项目 < 机器 < 规格 < 实例 的顺序生效，后面的层覆盖前面的层。",
     "addOverride": "添加覆盖",
     "editOverride": "修改覆盖",
     "overrideHelp": "勾选要在这一层设置的字段，未勾选的继承上一层。",
@@ -88,7 +88,7 @@
       "instance": "实例"
     },
     "effectiveTitle": "生效策略预览",
-    "effectiveDescription": "选择项目（可加机器与规格）查看合并后的最终值及其来源。",
+    "effectiveDescription": "选择项目，也可加选机器与规格，查看最终生效的值及来源。",
     "noProjects": "还没有项目。",
     "field": "字段",
     "value": "生效值",
@@ -98,14 +98,14 @@
     "override": "在本层设置 {field}",
     "never": "不自动休眠",
     "off": "关闭定时快照",
-    "overrideEmptyHint": "请至少勾选覆盖一个字段；若要清除全部覆盖并恢复继承，请直接删除该覆盖策略。",
-    "overrideCreateEmptyHint": "请至少勾选覆盖一个字段后再保存。",
+    "overrideEmptyHint": "请至少勾选一个字段。要恢复全部继承，请删除这条覆盖。",
+    "overrideCreateEmptyHint": "请至少勾选一个字段。",
     "yes": "是",
     "no": "否",
     "range": "取值范围 {min} – {max}",
-    "aboveUpper": "不能超过租户生效上限（{max}）",
-    "aboveUpperNever": "租户生效上限为 {max} 分钟，项目管理员不能设为“不自动休眠”",
-    "aboveUpperBool": "租户策略已关闭成员自行调整，项目级不能放开",
+    "aboveUpper": "不能超过租户上限（{max}）",
+    "aboveUpperNever": "租户上限为 {max} 分钟，项目不能设为“不自动休眠”",
+    "aboveUpperBool": "租户不允许成员自行调整，项目不能放开",
     "daysInvalid": "最多 5 个用逗号分隔的天数，每个 1 – 90，例如 7, 1",
     "fields": {
       "idle_timeout_minutes": "存活时间（分钟）",
@@ -113,7 +113,7 @@
       "keep_awake_max_hours": "保持唤醒上限（小时）",
       "pending_approval_hold_minutes": "待确认操作阻止休眠（分钟）",
       "hibernate_grace_seconds": "休眠宽限（秒）",
-      "member_pin_allowed": "成员可以钉住实例",
+      "member_pin_allowed": "成员可以固定实例",
       "deletion_grace_hours": "删除宽限期（小时）",
       "reclaim_after_days": "长期未用回收（天）",
       "reclaim_notice_days": "回收前通知（提前天数）",
@@ -126,31 +126,31 @@
       "idle_timeout_minutes": "没有活跃会话、终端命令与待确认操作超过这段时间后自动休眠。",
       "member_adjustable": "允许成员在上级范围内调整自己实例的存活时间。",
       "keep_awake_max_hours": "成员一次最多保持唤醒多久（1–49）。",
-      "pending_approval_hold_minutes": "有等待确认的权限请求时推迟休眠的最长时间；0 表示不推迟。",
-      "hibernate_grace_seconds": "休眠前给进程优雅退出的时间。",
-      "member_pin_allowed": "钉住的实例不会被长期未用回收。",
+      "pending_approval_hold_minutes": "有权限请求等待确认时，最多推迟休眠多久。0 表示不推迟。",
+      "hibernate_grace_seconds": "休眠前留给进程退出的时间。",
+      "member_pin_allowed": "固定的实例不会因长期未用而被回收。",
       "deletion_grace_hours": "删除后可以撤销的时间。",
-      "reclaim_after_days": "休眠或停止的实例超过这么多天未使用后被回收；钉住的实例不回收。",
+      "reclaim_after_days": "休眠或停止的实例超过这么多天未使用后会被回收，固定的实例除外。",
       "reclaim_notice_days": "回收前按这些天数提前通知所有者。",
       "snapshot_on_reclaim": "回收前保存快照以便恢复。",
       "archive_retention_days": "归档实例的保留时间。",
-      "snapshot_interval_hours": "定时创建快照的间隔，0 表示关闭，可设置 6–720 小时。",
-      "snapshot_retain": "保留最近 1–30 份可用的定时快照；不影响手动、重建前与回收快照。"
+      "snapshot_interval_hours": "每隔 6–720 小时创建一次快照。0 表示关闭。",
+      "snapshot_retain": "保留最近 1–30 份定时快照。手动、重建前与回收快照不受影响。"
     },
     "projectTitle": "项目策略",
-    "projectDescription": "覆盖本项目的生命周期策略；未设置的字段继承租户层。",
-    "projectAdminDescription": "项目管理员可以设置存活时间、保持唤醒上限与成员是否可调整，数值不能超过租户的生效值。",
-    "lockedByTenantAdmin": "本项目的生命周期策略已由租户管理员配置，项目管理员仅可查看，无法修改。"
+    "projectDescription": "覆盖本项目的生命周期策略，未设置的字段继承租户。",
+    "projectAdminDescription": "你可以设置存活时间、保持唤醒上限与成员能否调整，数值不能超过租户上限。",
+    "lockedByTenantAdmin": "租户管理员已设置本项目的生命周期策略，项目管理员只能查看。"
   },
   "quotas": {
     "tenantTitle": "租户上限与用量",
-    "tenantDescription": "上限来自套餐与平台的覆盖，只读。",
+    "tenantDescription": "上限由套餐与平台设置，只读。",
     "defaultsTitle": "成员默认配额",
-    "defaultsDescription": "每个成员默认的上限；留空沿用套餐默认值（占位符显示）。",
+    "defaultsDescription": "每个成员的默认上限。留空使用套餐默认值。",
     "projectsTitle": "项目配额",
-    "projectsDescription": "项目内全部成员合计的上限；留空表示不在项目级限制。",
+    "projectsDescription": "项目内全部成员合计的上限。留空表示不限制。",
     "membersTitle": "成员配额",
-    "membersDescription": "生效值 = 套餐默认 < 成员默认配额 < 单独设置。",
+    "membersDescription": "单独设置优先，其次是成员默认配额，最后是套餐默认值。",
     "project": "项目",
     "member": "成员",
     "saved": "配额已保存",
@@ -161,7 +161,7 @@
     "searchProjects": "搜索项目名称或标识…",
     "searchMembers": "搜索成员姓名或邮箱…",
     "editProject": "{name} 的项目配额",
-    "editProjectHelp": "整体替换项目配额；留空的项不在项目级限制。自定义镜像数只计本项目的项目自用镜像（租户公用镜像不受项目配额限制）。",
+    "editProjectHelp": "留空的项不限制。自定义镜像数只计本项目自用的镜像，不含租户公用镜像。",
     "editMember": "{name} 的单独配额",
     "editMemberHelp": "留空的项使用成员默认配额。",
     "keys": {
@@ -174,27 +174,27 @@
     }
   },
   "providers": {
-    "tab": "单连接供应商（兼容）",
+    "tab": "兼容供应商",
     "gatewayDefaultBanner": {
-      "title": "当前租户默认使用内置模型网关",
-      "description": "实例中的 Agent 统一经模型网关使用已发布的路由组（支持同协议添加多个供应商、多账户池、故障切换与跨协议转换）。此处单连接供应商仅在租户安全策略显式关闭“实例经模型网关使用模型”时生效。",
+      "title": "当前租户使用模型网关",
+      "description": "实例中的 Agent 使用模型网关中已发布的路由组。只有在「模型网关设置」中关闭「实例经模型网关使用模型」后，这里的供应商才生效。",
       "goGateway": "前往模型网关",
-      "goRouteGroups": "查看模型路由组"
+      "goRouteGroups": "查看路由组"
     },
     "legacyLimitBanner": {
-      "title": "单连接兼容模式每种协议最多配置 1 个供应商",
-      "description": "如需添加多个 OpenAI / Anthropic / Gemini 或 OpenAI 兼容供应商、配置多账户池与故障切换，请在模型网关中配置并开启“实例经模型网关使用模型”。",
+      "title": "每种协议最多配置 1 个兼容供应商",
+      "description": "要使用多个同类供应商、账户池或故障切换，请在模型网关中配置，并开启「实例经模型网关使用模型」。",
       "goGateway": "前往模型网关"
     },
-    "singleConnectionLimitHint": "单连接兼容模式每种协议仅支持 1 个供应商；需要同协议多供应商或多账户池请使用模型网关。",
+    "singleConnectionLimitHint": "每种协议最多 1 个兼容供应商。需要多个供应商或账户池时，请使用模型网关。",
     "create": "添加供应商",
     "edit": "修改 {name}",
-    "description": "成员在实例中只能选到这里列出的模型。修改后自动同步到运行中实例生效。",
+    "description": "成员在实例中只能选择这里列出的模型。修改会自动同步到运行中的实例。",
     "created": "供应商已添加",
     "updated": "供应商已更新",
     "deleted": "供应商已删除",
     "deleteTitle": "删除供应商？",
-    "deleteDescription": "删除后将自动同步运行中实例并解除对 {name} 的访问。",
+    "deleteDescription": "运行中的实例会自动同步，不能再使用 {name}。",
     "empty": "还没有模型供应商",
     "emptyDescription": "添加 Anthropic（Claude Code）或 OpenAI（Codex）供应商后，实例才能调用模型。",
     "types": {
@@ -205,9 +205,9 @@
       "anthropic": "供 Claude Code 使用。",
       "openai": "供 Codex 使用。"
     },
-    "baseUrlHelp": "留空使用官方地址；可以填写兼容的网关地址。",
-    "apiKeyHelp": "保存为租户级密钥，只写不读。",
-    "rebindKeyRequired": "目标地址已变更，请重新输入 API Key 或选择未绑定其他目标的密钥。",
+    "baseUrlHelp": "留空使用官方地址，也可以填写兼容的服务地址。",
+    "apiKeyHelp": "保存为租户级密钥，之后只显示末 4 位。",
+    "rebindKeyRequired": "服务地址已变更，请重新输入 API Key，或选择未用于其他地址的密钥。",
     "rebindKeyPlaceholder": "输入新 API Key（原 ****{last4}）",
     "keySource": {
       "label": "API Key 来源",
@@ -234,12 +234,12 @@
       "credentialMode": "凭据使用方式"
     },
     "credentialModes": {
-      "substitute": "代换（推荐）",
+      "substitute": "平台转发（推荐）",
       "direct": "直接注入"
     },
     "credentialModeHelp": {
-      "substitute": "实例内只有占位凭据，模型请求经平台 Gateway 写入真实 Key 后转发；成员与实例内的进程都读不到 Key。",
-      "direct": "把 Key 注入实例（兼容选项）：实例内的进程能读到它。不能做用户隔离的机器上仍只使用代换。"
+      "substitute": "平台在转发模型请求时写入真实 Key，成员与实例内的进程都读不到它。",
+      "direct": "Key 会注入实例，实例内的进程能读到它。不支持用户隔离的机器仍使用平台转发。"
     },
     "test": {
       "button": "测试",
@@ -252,15 +252,15 @@
     "create": "新建密钥",
     "searchPlaceholder": "按名称、环境变量或文件名搜索…",
     "edit": "修改 {name}",
-    "writeOnly": "密钥值只写不读，保存后只显示末 4 位。",
+    "writeOnly": "密钥值保存后只显示末 4 位。",
     "created": "密钥已创建",
     "updated": "密钥已更新",
     "rotated": "密钥已轮换",
     "deleted": "密钥已删除",
     "deleteTitle": "删除密钥？",
-    "deleteDescription": "实例上对 {name} 的绑定会解除，下次启动时不再注入。",
+    "deleteDescription": "使用 {name} 的实例会解除绑定，下次启动时不再注入。",
     "empty": "还没有密钥",
-    "emptyDescription": "密钥以环境变量或文件的形式注入实例，明文只存在于实例内存中。",
+    "emptyDescription": "密钥以环境变量或文件的形式提供给实例。",
     "keepValue": "留空保持不变（当前末 4 位 {last4}）",
     "fileHelp": "写入实例内 /run/opengent/secrets/{name}。",
     "editLabel": "修改 {name}",
@@ -273,10 +273,10 @@
     "typeHelp": {
       "env": "注入为环境变量（同时写入密钥文件）。",
       "file": "只写入实例内的密钥文件。",
-      "api_key": "供模型供应商引用，不能绑定到实例。"
+      "api_key": "供模型供应商使用，不能绑定到实例。"
     },
-    "directInjectionRiskTitle": "直接注入的密钥在实例内可读",
-    "directInjectionRisk": "环境变量与文件型密钥以明文注入实例内存，实例所有者与实例内 Agent 进程均可读取（“可用不可见”仅防平台界面泄露）。模型推理请优先使用模型网关凭据代换，远程 MCP 凭据请优先使用 Gateway 代理模式。",
+    "directInjectionRiskTitle": "注入的密钥在实例内可读",
+    "directInjectionRisk": "实例所有者与实例内的 Agent 都能读到环境变量与文件型密钥的明文。供应商 API Key 建议改用模型网关，远程 MCP 凭据建议改用平台网关代理。",
     "fields": {
       "type": "类型",
       "name": "名称",
@@ -301,18 +301,18 @@
       "requests": "放行申请",
       "blocks": "拦截记录"
     },
-    "presetsHelp": "一键放行模型供应商、Git 托管与包管理器等常用地址；关闭后这些域名需要单独加规则。",
+    "presetsHelp": "放行模型供应商、Git 托管与包管理器等常用地址。关闭的预设需要单独添加规则。",
     "presetDomainsLabel": "查看 {name} 包含的域名",
     "pendingBanner": {
       "title": "有 {count} 条放行申请待审批",
-      "description": "成员在实例中被拦截后提交的放行申请，批准后会生成白名单规则。",
+      "description": "成员的访问被拦截后提交的申请。批准后会生成白名单规则。",
       "review": "去审批"
     },
     "requestsSheet": {
-      "description": "审批成员提交的出站放行申请，也可以查看已批准和已拒绝的历史。"
+      "description": "审批成员的放行申请，或查看历史记录。"
     },
     "addRule": "添加规则",
-    "ruleHelp": "出站默认拒绝，只放行白名单；拒绝规则优先。规则在 60 秒内下发到节点。",
+    "ruleHelp": "出站默认拒绝，只放行白名单，拒绝规则优先。修改在 60 秒内生效。",
     "ruleCreated": "规则已添加",
     "ruleDeleted": "规则已删除",
     "deleteTitle": "删除规则？",
@@ -321,12 +321,12 @@
     "tenantScope": "租户级",
     "permanent": "永久",
     "private": "私有地址段",
-    "privateWarning": "这是私有或本地地址段，放行后实例可以访问内网服务，请确认风险。云元数据地址任何情况下都不会放行。",
+    "privateWarning": "放行私有或本地地址后，实例可以访问内网服务，请确认风险。云元数据地址始终不会放行。",
     "targetHelp": "域名（支持 *. 通配）或 IP / CIDR。",
     "invalidTarget": "请输入域名、IP 或 CIDR",
     "invalidPorts": "用逗号分隔的端口（1–65535）",
     "invalidDateTime": "请输入在所选时区中存在的时间",
-    "expiresTimeZoneHelp": "按 {timeZone} 时区解释；夏令时重复时间采用较早时刻。",
+    "expiresTimeZoneHelp": "使用 {timeZone} 时区。夏令时重复的时间按较早的一次计算。",
     "noRules": "还没有规则",
     "noRulesDescription": "内置预设已放行模型供应商、Git 托管与包管理器等常用地址。",
     "actions": {
@@ -337,7 +337,7 @@
       "manual": "手动",
       "request": "申请",
       "capability": "Skill / MCP / 插件",
-      "provider_preset": "Provider 预设"
+      "provider_preset": "T3 Provider 申请"
     },
     "fields": {
       "scope": "范围",
@@ -367,7 +367,7 @@
     },
     "presetHelp": {
       "model_providers": "按已配置的模型供应商生成。",
-      "agent_packages": "已启用的 ACP Agent 的制品来源（npm 源或下载地址）。",
+      "agent_packages": "已启用的 ACP Agent 的下载地址（含 npm 源）。",
       "agent_endpoints": "Claude Code、Codex 等 Agent 的服务地址。",
       "git_hosting": "GitHub、GitLab 等代码托管。",
       "package_managers": "npm、PyPI、Go 模块等包仓库。",
@@ -394,8 +394,8 @@
     "rejectTitle": "拒绝放行申请",
     "decisionSummary": "{project} 申请放行 {target}。",
     "narrowHelp": "可以收窄范围（例如把通配域名改为具体域名）。",
-    "requestExpiredWarning": "该申请的到期时间已过，无法再批准，请拒绝或请成员重新发起申请。",
-    "expiresExpandError": "批准的到期时间不能晚于申请时间，也不能取消已指定的到期时间。",
+    "requestExpiredWarning": "申请的到期时间已过，不能批准。请拒绝，或请成员重新申请。",
+    "expiresExpandError": "到期时间不能晚于申请的时间，也不能留空。",
     "expiresPastError": "到期时间必须在当前时间之后。",
     "toTenant": "升级为租户级规则（对全部项目生效）",
     "rejectReason": "拒绝原因（会通知申请人）",
@@ -420,11 +420,11 @@
       "resolve_failed": "解析失败"
     },
     "projectRules": "适用于本项目的规则",
-    "projectAllowHelp": "项目管理员仅可添加拒绝规则或细化租户已放行的目标；如需放行租户白名单之外的地址，请使用“申请放行”。",
+    "projectAllowHelp": "你可以添加拒绝规则，或收窄租户已放行的目标。要访问其他地址，请使用「申请放行」。",
     "allowFromBlock": "加入白名单",
     "allowFromBlockLabel": "将 {target} 加入白名单",
     "request": "申请放行",
-    "requestHelp": "申请租户白名单之外的地址；需要租户管理员审批后才生效。",
+    "requestHelp": "申请访问租户白名单之外的地址，租户管理员批准后生效。",
     "requested": "申请已提交",
     "submitRequest": "提交申请"
   }

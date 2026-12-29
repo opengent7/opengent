@@ -2,12 +2,12 @@
   "actionsFor": "Actions for {name}",
   "gate": {
     "title": "Tenant admins only",
-    "description": "Model gateway providers, accounts, the model catalog and route groups are available to tenant admins only."
+    "description": "Providers, accounts, the model catalog and route groups are available to tenant admins only."
   },
   "policyOffNotice": {
     "title": "\"Instances use the model gateway\" is turned off",
-    "description": "Instances in this tenant still use legacy single-connection providers. After configuring providers and publishing route groups here, enable \"Instances use the model gateway\" in Model gateway settings (takes effect after instance restart).",
-    "action": "Open gateway settings"
+    "description": "Instances still use legacy providers. Add providers and publish route groups here, then turn this on in Model gateway settings. It takes effect after instances restart.",
+    "action": "Open Model gateway settings"
   },
   "kinds": {
     "native": "Native",
@@ -21,8 +21,8 @@
     "sub2api": "Sub2API"
   },
   "pluginHelp": {
-    "native": "First-party: choose the upstream provider, then add upstream API keys under \"Accounts\" after saving. No extra deployment or management URL is needed.",
-    "external": "External service: enter the external platform's inference URL and credential; a management connection is optional. Accounts and groups are maintained on the external platform."
+    "native": "Choose the upstream provider, then add upstream API keys under \"Accounts\" after saving.",
+    "external": "Enter the external platform's inference URL and credential. A management connection is optional. Accounts and groups are maintained on the external platform."
   },
   "upstreams": {
     "anthropic": "Anthropic",
@@ -39,7 +39,7 @@
   "conversion": {
     "opengent": "OpenGent converts",
     "backend": "Backend converts",
-    "help": "When the agent's protocol differs from the protocol registered on the route member, OpenGent converts it in memory (default), or the agent's request is sent to the external backend as is and the backend converts it. If the backend does not declare the agent's protocol, OpenGent conversion is used instead. Usage is read in the protocol the backend actually returns."
+    "help": "Who converts requests when the agent's protocol differs from the member's. OpenGent converts by default. With backend conversion, OpenGent still converts if the backend does not declare support for the agent's protocol."
   },
   "protocols": {
     "anthropic": "Anthropic Messages",
@@ -67,32 +67,32 @@
     "free_first": "Free first",
     "free_cheapest": "Free, then cheapest",
     "small_context_first": "Smallest context first",
-    "drain": "Drain",
+    "drain": "Use up, then switch",
     "smart": "Smart quota score",
-    "pace": "Quota pace",
-    "pace_drain": "Pace then drain",
-    "free_expiring": "Expiring free first",
+    "pace": "Balance by quota reset",
+    "pace_drain": "Balance by quota reset, then use up",
+    "free_expiring": "Expiring free quota first",
     "manual": "Manual"
   },
   "strategyHints": {
-    "order": "Tries members in list order, automatically failing over when one is unavailable or rate-limited.",
-    "weighted": "Spreads traffic with smooth weighted round-robin by member weight and fails over in order.",
-    "rotate": "Advances to the next available member on each new turn to balance load evenly.",
-    "least_used": "Prefers the member with the lowest decayed token usage over the past hour.",
-    "fastest": "Ranks members by recent time-to-first-content (TTFT) and output tokens/sec, probing unmeasured members every 5 turns.",
-    "cheapest": "Orders members by catalog price per million tokens from lowest to highest (unpriced members last).",
-    "free_first": "Prefers $0 catalog models first, then falls back to paid models in list order.",
-    "free_cheapest": "Prefers free models first, then orders paid models from cheapest to most expensive.",
-    "small_context_first": "Picks the smallest context window that fits the estimated request size.",
-    "drain": "Stays on the current member until upstream reports quota exhaustion, then advances (transient rate limits only cool down).",
-    "smart": "Scores candidates across rolling subscription quota headroom, reset pacing, price, speed, and load to use expiring subscription capacity first.",
-    "pace": "Aligns subscription burn rate with each account's quota reset window, favouring accounts behind their time-based pace.",
-    "pace_drain": "Prefers subscription accounts with comfortable remaining pace headroom and drains smoothly before switching.",
-    "free_expiring": "Prioritizes free or subscription quota windows resetting soonest so included capacity is used before it resets.",
-    "manual": "Always routes to the single manually selected member and its accounts; content rules are paused."
+    "order": "Tries members in list order and moves to the next when one is unavailable or rate limited.",
+    "weighted": "Distributes requests by member weight. On failure, tries the other members in order.",
+    "rotate": "Moves to the next available member on each new turn to spread requests evenly.",
+    "least_used": "Prefers the member with the lowest token usage over the past hour. More recent usage counts more.",
+    "fastest": "Prefers members with a faster recent first token and output speed. One in every 5 requests tries a member without speed data.",
+    "cheapest": "Orders members by catalog price from lowest to highest. Members without a price come last.",
+    "free_first": "Prefers models priced at $0, then uses paid models in list order.",
+    "free_cheapest": "Prefers free models, then orders paid models from cheapest to most expensive.",
+    "small_context_first": "Picks the model with the smallest context window that fits the estimated request size.",
+    "drain": "Stays on the current member until the upstream reports its quota is used up, then moves to the next. A temporary rate limit only causes a cooldown.",
+    "smart": "Weighs remaining subscription quota, reset time, price, speed and load, and uses subscription quota that resets soon first.",
+    "pace": "Prefers subscription accounts whose quota use is behind the time elapsed, so quota is spread evenly until it resets.",
+    "pace_drain": "Prefers subscription accounts with quota to spare and switches to others when it is nearly used up.",
+    "free_expiring": "Uses the free or subscription quota that resets soonest, so it does not expire unused.",
+    "manual": "Sends every request to the selected member and its accounts. Content routing rules are paused."
   },
   "affinity": {
-    "label": "Stays",
+    "label": "Session stickiness",
     "auto": "Auto",
     "session": "Session",
     "turn": "Turn",
@@ -100,43 +100,43 @@
     "strict": "Strict"
   },
   "affinityHints": {
-    "auto": "Stays within tool-call turns; on a new user turn stays only while prompt cache is fresh (<5m), else re-routes.",
-    "session": "Keeps the whole session on the last candidate that answered, switching only if it rests or becomes unavailable.",
-    "turn": "Stays on the same candidate during a single tool-call turn and re-routes on every new user turn.",
-    "off": "Re-evaluates the routing strategy on every request without session stickiness.",
-    "strict": "Pins the session strictly to its first answering candidate without failing over to other members."
+    "auto": "Keeps the same member during tool calls. On a new turn, stays only while the prompt cache is under 5 minutes old, otherwise chooses again.",
+    "session": "Uses the member that last answered for the whole session, and switches if it is cooling down or unavailable.",
+    "turn": "Uses the same member for the tool calls of one turn and chooses again on each new turn.",
+    "off": "Chooses a member by the routing strategy on every request.",
+    "strict": "Pins the session to the first member that answers and never switches, even if it is unavailable, so the model does not change midway."
   },
   "sink": {
-    "label": "Rate limited",
-    "sink": "Sink to back",
+    "label": "Order after rate limit",
+    "sink": "Move to the end",
     "keep": "Keep order"
   },
   "sinkHints": {
-    "sink": "Moves a 429 rate-limited candidate to the back of the route group order so it isn't hammered right after cooldown.",
-    "keep": "Keeps the candidate's original priority position once its cooldown expires."
+    "sink": "Moves a rate-limited (429) member to the end of the order so it is not limited again right after its cooldown.",
+    "keep": "Returns the member to its original position after the cooldown. Suits a fixed primary and backup order."
   },
   "firstToken": {
-    "label": "Slow to start",
-    "wait": "Wait",
+    "label": "First token timeout",
+    "wait": "Always wait",
     "s30": "30s",
     "m1": "1m",
     "m2": "2m",
     "custom": "Custom (sec)",
-    "hint": "Cancels a streaming candidate and fails over if no content event arrives in time (the last candidate always waits)."
+    "hint": "If a streaming request returns no content within this time, moves to the next member. The last member always waits."
   },
   "patience": {
-    "label": "Every member busy",
+    "label": "Retry when all are busy",
     "off": "Off",
     "m1": "1m",
     "m2": "2m",
     "m4": "4m",
     "custom": "Custom (sec)",
-    "hint": "Silently waits and retries before the first byte when every candidate is temporarily busy or rate-limited (never retries auth or quota exhaustion)."
+    "hint": "How long to wait and retry when every member is rate limited or at full concurrency. Credential errors and used-up quota are not retried."
   },
   "effort": {
     "label": "Reasoning effort",
     "default": "Follow request",
-    "none": "Off (none)",
+    "none": "Off",
     "low": "Low",
     "medium": "Medium",
     "high": "High",
@@ -151,10 +151,10 @@
     "bearer": "Authorization Bearer only",
     "api-key": "api-key (Azure)",
     "both": "Send both (Anthropic relay)",
-    "hint": "Defaults to x-api-key for Anthropic, x-goog-api-key for Gemini, api-key for Azure OpenAI, and Bearer for others; send both only for third-party Anthropic relays that require it."
+    "hint": "Chosen by protocol by default. Only some third-party Anthropic relays need both x-api-key and Authorization."
   },
   "cloudConfig": {
-    "heading": "Enterprise cloud routing configuration",
+    "heading": "Enterprise cloud settings",
     "awsRegion": "AWS Region",
     "awsRegionPlaceholder": "us-east-1",
     "awsAuthMode": "Bedrock auth mode",
@@ -169,7 +169,7 @@
     "gcpAuthApiKey": "Express Mode (API Key, x-goog-api-key)",
     "gcpProjectId": "GCP Project ID",
     "gcpProjectIdPlaceholder": "my-gcp-project",
-    "gcpProjectIdOptionalPlaceholder": "Optional in Express Mode (uses global publishers/google)",
+    "gcpProjectIdOptionalPlaceholder": "Optional in Express Mode",
     "gcpLocation": "GCP Location",
     "gcpLocationPlaceholder": "global / us / eu / us-east5",
     "gcpPublisher": "Vertex publisher",
@@ -179,43 +179,43 @@
     "azureApiVersion": "Azure API version",
     "azureApiVersionPlaceholder": "2025-04-01-preview",
     "azureDeployment": "Default deployment name (optional)",
-    "azureDeploymentPlaceholder": "Leave blank to use catalog backend_model"
+    "azureDeploymentPlaceholder": "Leave blank to use the backend model from the catalog"
   },
   "providerEditor": {
-    "nativeMode": "Built-in direct",
-    "externalMode": "External connector",
+    "nativeMode": "Native provider",
+    "externalMode": "External connection",
     "createTitle": "Add provider",
-    "externalCreateTitle": "Add external connector",
+    "externalCreateTitle": "Add external connection",
     "pluginStatusDenied": "Denied by platform",
     "pluginStatusDisabled": "Disabled",
-    "pluginDeniedTitle": "Plugin denied by platform",
-    "pluginDeniedDescription": "Platform policy has denied this external plugin. Contact a platform admin or choose another connector.",
+    "pluginDeniedTitle": "Plugin denied by the platform",
+    "pluginDeniedDescription": "Contact a platform admin or choose another type.",
     "pluginDisabledTitle": "Plugin is not enabled for this tenant",
-    "pluginDisabledDescription": "Enable this external plugin for the tenant before saving the connection.",
-    "enablePluginInline": "Enable plugin now",
+    "pluginDisabledDescription": "Enable it before saving the connection.",
+    "enablePluginInline": "Enable plugin",
     "showDraftLimits": "Set concurrency / RPM limits",
     "hideDraftLimits": "Hide limits",
-    "editModelMeta": "Edit model metadata and price",
+    "editModelMeta": "Edit model details and price",
     "editModelDetails": "Edit display name, context and price for {model}",
-    "autoPublishRoutesLabel": "Auto-create or update same-name route groups and publish immediately (ready for instances)",
-    "autoGroupsManagedHint": "Auto-Groups is enabled; matching route groups will be created or updated automatically after saving.",
+    "autoPublishRoutesLabel": "Create or update route groups with the same names as the selected models, and publish them on save",
+    "autoGroupsManagedHint": "Automatic route groups are on. Matching route groups are created or updated by model name after you save.",
     "priceRateLabel": "Price multiplier",
-    "priceRateHint": "Default 1 (e.g. 0.5 for 50% discount); applies to cheapest routing and future cost estimates without rewriting history.",
+    "priceRateHint": "Default 1; 0.5 means 50% off. Affects routing by price and cost estimates for later requests. Past records do not change.",
     "priceRateError": "Price multiplier must be between 0 and 100",
-    "countFreeLabel": "Count as free / included plan",
-    "countFreeHint": "Treats all models from this provider as $0 for free_first / free_cheapest routing and future estimates.",
+    "countFreeLabel": "Mark as free or included in a plan",
+    "countFreeHint": "Estimates every model from this provider at $0 and prefers them in the free-first strategies.",
     "useFirstLabel": "Use first",
-    "useFirstHint": "Prioritizes this provider's available capacity before fallback candidates in smart, pace, and free-first strategies.",
-    "noStandInLabel": "Disable model stand-in",
-    "noStandInHint": "Restricts this provider to exact model matches so it is not chosen as a stand-in fallback for other models.",
-    "subscriptionFixedEndpointsTitle": "Fixed official subscription endpoints",
-    "subscriptionFixedEndpointsHint": "Native subscription connections talk directly to official Codex / GitHub Copilot API and OAuth endpoints; custom base URLs are not required or accepted.",
-    "subscriptionSaveFirstHint": "Native subscription connections do not accept manual API keys. Save this connection first, then add one or more accounts via Subscription sign-in.",
-    "subscriptionDisabledWarning": "Native subscription providers are currently disabled. Enable both the platform and tenant switches under Model gateway settings before saving.",
-    "autoPublishDone": "Auto-published route groups: {created} created, {updated} updated ({failed} failed)",
-    "autoPublishSkippedDrafts": "Skipped {count} existing route group(s) with pending drafts or narrower project scope; review in Routing & policies",
-    "autoPublishFailed": "Failed to auto-publish {failed} route group(s): {reason}",
-    "skippedUnroutableToast": "Skipped {count} selected model(s) whose protocols did not match configured endpoints",
+    "useFirstHint": "Uses this provider's available quota first in the smart quota score, quota reset and free-first strategies.",
+    "noStandInLabel": "Do not stand in for other models",
+    "noStandInHint": "This provider only answers requests for an exact model match and is never used as a fallback for other models.",
+    "subscriptionFixedEndpointsTitle": "Official subscription endpoints",
+    "subscriptionFixedEndpointsHint": "Subscription connections use the official ChatGPT or GitHub Copilot endpoints. Custom base URLs are not accepted.",
+    "subscriptionSaveFirstHint": "Subscription connections do not accept API keys. Save the connection first, then add accounts with \"Subscription sign-in\".",
+    "subscriptionDisabledWarning": "Subscription accounts are off, so this connection cannot be saved. A super admin must turn them on in Platform admin, Settings / Model gateway. Then turn them on in this tenant's Model gateway settings.",
+    "autoPublishDone": "Route groups published: {created} created, {updated} updated, {failed} failed",
+    "autoPublishSkippedDrafts": "Skipped {count} route group(s) with unpublished drafts or mismatched projects. Review them in Route groups",
+    "autoPublishFailed": "Failed to publish {failed} route group(s): {reason}",
+    "skippedUnroutableToast": "Skipped {count} model(s): no URL is set for their protocol",
     "baseUrl": "Base URL",
     "protocolTabs": {
       "chat": "OpenAI compatible",
@@ -225,38 +225,38 @@
     },
     "detectProtocols": "Detect protocols",
     "detecting": "Detecting…",
-    "probeModelPlaceholder": "Probe model, leave blank to pick from provider models",
+    "probeModelPlaceholder": "Model to test with, leave blank to pick one automatically",
     "probeSelectedModels": "Probe selected models",
     "useDetected": "Use detected results",
-    "appliedDetected": "Applied detected endpoint URLs and model protocols",
-    "probeStaleNotice": "Endpoints or auth header changed since the last probe; re-detect before applying.",
+    "appliedDetected": "Applied the detected URLs and protocols",
+    "probeStaleNotice": "The URLs or auth header changed. Detect again before applying.",
     "rebindInlineKeyPlaceholder": "Enter new API key (was ****{last4})",
-    "rebindInlineNote": "Destination changed. Enter new API keys; accounts left blank will be cleared and disabled on save.",
-    "rebindOAuthDiscardHint": "Old credential will be cleared and disabled on save",
-    "rebindInferenceHint": "Inference destination or plugin changed — enter a new inference key to save.",
-    "rebindManagementHint": "Management destination or plugin changed — enter a new management key to save.",
-    "rebindNewApiInferenceHint": "New API sends the inference key to the management endpoint for token identification — re-enter the inference key as well.",
+    "rebindInlineNote": "The URL changed. Enter new API keys. Accounts left blank have their old key cleared and are disabled on save.",
+    "rebindOAuthDiscardHint": "The old credential is cleared and the account disabled on save",
+    "rebindInferenceHint": "The inference URL or type changed. Enter the inference credential again.",
+    "rebindManagementHint": "The management URL or type changed. Enter the management credential again.",
+    "rebindNewApiInferenceHint": "New API uses the inference credential to identify the token. Enter it again when you change the management URL.",
     "deleteAccountTitle": "Delete account",
-    "deleteAccountDescription": "Delete account {name} (****{last4}) and its encrypted credential? This cannot be undone.",
+    "deleteAccountDescription": "Delete account {name} (****{last4}) and its credential? This cannot be undone.",
     "maxBulkKeys": "You can bulk-add at most {max} keys at once.",
     "latencyMs": "{ms} ms",
-    "probeMatrixTitle": "Per-model protocol compatibility (up to 12 selected models)",
+    "probeMatrixTitle": "Protocols supported by each model (first 12 selected models)",
     "accountsTitle": "Accounts",
     "addAnotherKey": "Add another key",
-    "keyLabelPlaceholder": "Account label (e.g. Key 1)",
-    "keyInputPlaceholder": "Enter API key, or paste newline/comma-separated keys to add in bulk",
-    "keyWriteOnlyNote": "Keys are write-only and envelope-encrypted; only the last 4 characters are shown after saving.",
-    "bulkKeysAdded": "Parsed and added {count} keys",
+    "keyLabelPlaceholder": "Account name (e.g. Key 1)",
+    "keyInputPlaceholder": "Enter an API key, or paste several separated by new lines or commas",
+    "keyWriteOnlyNote": "Keys are stored encrypted. Only the last 4 characters are shown after saving.",
+    "bulkKeysAdded": "Added {count} keys",
     "accountActive": "Active",
     "accountDisabled": "Disabled",
-    "limitsUnlimited": "Unlimited concurrency, Unlimited RPM",
+    "limitsUnlimited": "Unlimited concurrency and RPM",
     "modelsTitle": "Models",
     "modelTabs": {
       "all": "Provider list",
       "selected": "Selected only"
     },
     "filterModelsPlaceholder": "Filter {count} models…",
-    "selectLatest": "Latest per family",
+    "selectLatest": "Select the latest of each family",
     "selectAll": "Select all",
     "selectNone": "Clear selection",
     "showMore": "Show {count} more",
@@ -267,15 +267,15 @@
     "refetchModels": "Refetch models",
     "fetchingModels": "Fetching…",
     "clearModels": "Clear",
-    "fetchModelsToggle": "Fetch model list",
-    "fetchModelsDisabledHint": "Upstream /models listing is disabled for this preset/config; use the recommended or manually added models above. Protocol detection will also skip /models.",
-    "routeGroupOnlyHint": "In platform mode, agents only see published route groups and never access raw provider models directly.",
+    "fetchModelsToggle": "Fetch the model list from upstream",
+    "fetchModelsDisabledHint": "Fetching the model list is turned off for this provider. Use the recommended models or add them manually.",
+    "routeGroupOnlyHint": "Agents only see published route groups, never the models listed here.",
     "advanced": "Advanced",
     "moreEndpoints": "More endpoints",
     "chatUrlLabel": "OpenAI Chat URL",
     "responsesUrlLabel": "Responses URL",
     "anthropicUrlLabel": "Anthropic URL",
-    "geminiUrlLabel": "Gemini Native URL",
+    "geminiUrlLabel": "Gemini URL",
     "modelsUrlLabel": "Models list URL",
     "duplicate": "Duplicate",
     "remove": "Remove",
@@ -283,30 +283,30 @@
     "add": "Add",
     "save": "Save",
     "otherFamily": "Other",
-    "noModelsHint": "Click \"Fetch models\" to load from upstream, or type a model ID below.",
+    "noModelsHint": "Click \"Fetch models\", or enter a model ID below.",
     "modelSelectedCount": "{count} selected"
   },
   "routeEditor": {
     "createTitle": "New route group",
     "editTitle": "Edit {name}",
-    "namePlaceholder": "Primary Coding Route",
+    "namePlaceholder": "Primary coding model",
     "saveAndPublish": "Save & publish",
     "saveDraftOnly": "Save draft only",
-    "showMoreStrategies": "More strategies (cost, latency, drain…)",
-    "hideMoreStrategies": "Hide extra strategies",
+    "showMoreStrategies": "Show more strategies",
+    "hideMoreStrategies": "Show fewer strategies",
     "publishedSuccess": "Saved and published",
     "routingMode": "Routing mode",
     "membersTitle": "Members",
     "addMemberPlaceholder": "Search and add provider model…",
     "catalogLoadFailed": "Some provider catalogs failed to load.",
-    "noCatalogModels": "No enabled catalog models found. Add and enable models on a provider first.",
+    "noCatalogModels": "No models available. Add and enable models on a provider first.",
     "weightShare": "~{pct}%",
     "manualActive": "Selected",
     "manualPick": "Use this",
-    "manualPausedNotice": "Manual mode sends traffic directly to the selected member; content rules and decision model are paused.",
+    "manualPausedNotice": "Every request goes to the selected member. Content routing rules and the decision model are paused.",
     "advanced": "Advanced",
     "rulesTitle": "Routing rules",
-    "rulesEmpty": "No content routing rules yet. Match tools, images, message size, or keywords to prioritize a specific member.",
+    "rulesEmpty": "No routing rules yet. Send requests to a specific member first based on tools, images, message length or keywords.",
     "addRule": "Add rule",
     "ruleWhen": "When",
     "ruleAddCondition": "+ Add condition",
@@ -328,20 +328,20 @@
     "ruleNamePlaceholder": "Rule name",
     "pickerMultiHint": "Click to add multiple members",
     "pickerDone": "Done",
-    "contentRoutingOffTitle": "Content routing & request inspection is turned off",
-    "contentRoutingOffDesc": "Rules can be saved, but tenant security policy has content inspection disabled, so content-based conditions are skipped at runtime (mutually exclusive with stateful continuations).",
-    "contentRoutingOffHint": "Turn it on from Gateway settings at the top of the page.",
-    "validationCharRange": "Rule \"{name}\" has min chars greater than max chars.",
-    "validationEmptyRule": "Rule \"{name}\" must configure at least one match condition.",
-    "validationDecisionModel": "Select a decision model for the chosen provider.",
-    "disabledPublishHint": "Disabled route groups cannot be published directly; enable it first.",
-    "droppedRulesNotice": "Removed {count} content routing rule(s) that targeted the deleted member.",
+    "contentRoutingOffTitle": "\"Auto-route by content\" is turned off",
+    "contentRoutingOffDesc": "Rules can be saved but have no effect until this is on. Route groups that use them then cannot continue stored Responses conversations.",
+    "contentRoutingOffHint": "Turn it on from Model gateway settings at the top of the page.",
+    "validationCharRange": "In rule \"{name}\", the minimum length cannot exceed the maximum.",
+    "validationEmptyRule": "Rule \"{name}\" needs at least one condition.",
+    "validationDecisionModel": "Select a decision model.",
+    "disabledPublishHint": "This route group is disabled. Enable it before publishing.",
+    "droppedRulesNotice": "Removed {count} routing rule(s) that pointed to the deleted member.",
     "decisionTitle": "Decision model (optional)",
-    "decisionHint": "When no rule matches, invoke a tenant-owned native model to pick a member (billed independently).",
+    "decisionHint": "When no rule matches, this model picks a member from the request content. Each call is billed separately.",
     "decisionNone": "No decision model",
     "decisionTimeout": "Timeout (ms)",
-    "dirtyQuickSwitchWarn": "This route group has unpublished draft changes. Open the editor to review and publish.",
-    "filterPlaceholder": "Filter route groups by name or public model slug…",
+    "dirtyQuickSwitchWarn": "This route group has unpublished changes. Open the editor to review and publish them.",
+    "filterPlaceholder": "Filter by name or public model name…",
     "rulesCount": "{count} rules",
     "memberDisabledTag": "Disabled"
   },
@@ -359,7 +359,7 @@
     "revisions": "Revisions"
   },
   "listSeparator": ", ",
-  "writeOnlyHelp": "Credentials are write-only: after saving only the last 4 characters are shown. You can replace them at any time.",
+  "writeOnlyHelp": "Only the last 4 characters are shown after saving. You can replace it at any time.",
   "keepKey": "Leave empty to keep (ends with {last4})",
   "keyPlaceholder": "Leave empty to keep",
   "currentKey": "Currently ends with {last4}; enter a new key to replace it",
@@ -370,17 +370,17 @@
     "created": "Added",
     "updated": "Saved",
     "deleted": "Deleted",
-    "deletedDetached": "Deleted and automatically updated {count, plural, one {# route group} other {# route groups}}",
-    "dialogDescription": "Native provider configs use the platform's built-in model gateway; external connections use an existing CLIProxyAPI, LiteLLM Proxy, New API or Sub2API.",
-    "empty": "No provider configs or connections yet",
-    "emptyDescription": "Add a native provider config (OpenGent built-in) or an external gateway connection, then publish models in its catalog.",
+    "deletedDetached": "Deleted and updated {count, plural, one {# route group} other {# route groups}}",
+    "dialogDescription": "Native providers connect to the upstream directly. External connections use an existing CLIProxyAPI, LiteLLM Proxy, New API or Sub2API.",
+    "empty": "No providers or connections yet",
+    "emptyDescription": "Add a native provider or an external connection, then add models to its catalog.",
     "searchPlaceholder": "Search providers by name or URL…",
     "toggleStatus": "Toggle status of {name}",
     "enabledYes": "Enabled",
     "enabledNo": "Disabled",
-    "countFreeActive": "Free (0×, always billed $0)",
-    "deleteTitle": "Delete provider config or connection",
-    "deleteDescription": "This deletes {name} with its accounts, model catalog and credentials. Any route groups referencing it will have those members detached automatically (republished if other members remain, or disabled otherwise).",
+    "countFreeActive": "Free (estimated at $0)",
+    "deleteTitle": "Delete provider or connection",
+    "deleteDescription": "Deletes {name} with its accounts, model catalog and credentials, and removes it from its route groups. Route groups with other members are republished. Those without any are disabled.",
     "officialUrl": "Official URL",
     "hasManagement": "Management connection",
     "noManagement": "No management connection",
@@ -388,8 +388,8 @@
     "upstreamUrlHelp": "Leave empty for the official URL. Loopback, link-local and cloud metadata addresses are not allowed.",
     "compatibleUrlHelp": "An OpenAI-compatible upstream requires a URL.",
     "managementLegend": "Management connection (optional)",
-    "managementHelp": "Used to sync accounts and models from the external platform. Provide the URL and credential together; it is stored separately from the inference credential. Clear the URL to remove it.",
-    "scopeRefHelp": "The isolation scope in the external platform used by this tenant (for example a dedicated group). With the single-user credential level, enter the New API user ID or username that owns the management credential.",
+    "managementHelp": "Used to read accounts and models from the external platform. Enter the URL and credential together. Clear the URL to remove the connection.",
+    "scopeRefHelp": "The part of the external platform this tenant uses, such as a dedicated group. For \"Single-user credential\", enter the New API user ID or username that owns the management credential.",
     "fields": {
       "name": "Name",
       "plugin": "Type",
@@ -411,30 +411,30 @@
       "conversion": "Protocol conversion by",
       "managementScope": "Management level"
     },
-    "scopeRefGroupHelp": "For a Sub2API connection at the dedicated level, enter the numeric ID of the group its inference key belongs to: accounts, the group and the admin usage are read for that group only.",
+    "scopeRefGroupHelp": "Enter the numeric ID of the Sub2API group the inference key belongs to. Only that group's accounts and usage are read.",
     "deleteManagedKeys": "Also delete keys OpenGent created on the backend",
-    "deleteManagedKeysHelp": "Makes a best effort to delete the inference keys OpenGent created on the backend during managed rotations (named opengent-<connection>-<number>). The admin's original key and any other keys are never deleted. Backend failures don't stop the connection from being deleted, and the result is shown afterwards. Off by default.",
+    "deleteManagedKeysHelp": "Deletes the inference keys OpenGent created during rotations (named opengent-<connection>-<number>). Your original key and other keys are kept. If this fails, the connection is still deleted and you see the result. Off by default.",
     "deleteManagedKeysUnavailable": "Keys on the backend can't be deleted: {reason}",
     "deletedWithKeys": "Deleted, along with {count, plural, one {# key} other {# keys}} OpenGent created on the backend",
-    "deletedKeysFailed": "Connection deleted. Of the keys OpenGent created on the backend, {deleted} were deleted and {failed} weren't ({reason}). Delete those on the backend yourself."
+    "deletedKeysFailed": "Connection deleted. Of the keys OpenGent created on the backend, {deleted} were deleted and {failed} were not ({reason}). Delete those on the backend yourself."
   },
   "routeDetach": {
-    "title": "Will automatically detach from {count, plural, one {# route group} other {# route groups}}",
-    "description": "No manual route group edits needed — affected route groups will be updated automatically upon deletion:",
+    "title": "Will be removed from {count, plural, one {# route group} other {# route groups}}",
+    "description": "These route groups are updated when you delete:",
     "decisionModelCleared": "Decision model cleared",
     "impacts": {
-      "republish": "Detach & republish",
-      "disable": "Auto-disable",
+      "republish": "Remove member and republish",
+      "disable": "Disable",
       "draft": "Remove from draft"
     }
   },
   "cascadePreview": {
-    "policiesTitle": "Will automatically update {count, plural, one {# referencing policy} other {# referencing policies}}",
-    "policyWillDisable": "Auto-disable (no action/scope left)",
+    "policiesTitle": "Will update {count, plural, one {# policy rule} other {# policy rules}}",
+    "policyWillDisable": "Disabled because no action or condition is left",
     "policyWillClean": "Remove reference",
-    "routeGroupTitle": "Deleting this route group cascades to the following resources",
-    "virtualKeysUpdated": "{count, plural, one {# active model API key} other {# active model API keys}} will drop this route group binding",
-    "virtualKeysFailClosed": "{count, plural, one {# active model API key is} other {# active model API keys are}} scoped solely to this route group and will stay fail-closed"
+    "routeGroupTitle": "Deleting this route group affects the following",
+    "virtualKeysUpdated": "This route group is removed from {count, plural, one {# active model API key} other {# active model API keys}}",
+    "virtualKeysFailClosed": "{count, plural, one {# active model API key can only use this route group. Its} other {# active model API keys can only use this route group. Their}} requests are rejected after deletion"
   },
   "connectionTest": {
     "button": "Test connection",
@@ -446,72 +446,72 @@
     "classes": {
       "auth": "The credential was rejected (401 / 403); check that the key is valid",
       "rate_limited": "Rate limited or out of quota",
-      "upstream_http": "The upstream returned an error status",
+      "upstream_http": "The upstream returned an error. Check the URL and model",
       "upstream_unreachable": "The upstream could not be reached",
       "timeout": "The test timed out (10 seconds)",
-      "bad_request": "The upstream rejected the probe request",
+      "bad_request": "The upstream rejected the test request",
       "unsupported": "The plugin does not support this connection's configuration",
-      "unhealthy": "The health check did not pass",
+      "unhealthy": "The health check failed",
       "disabled": "The connection is disabled; not tested",
-      "no_credential": "No usable credential (a built-in provider needs at least one active account)",
-      "no_address": "No usable upstream address",
-      "plugin_unavailable": "The Gateway does not have this plugin",
-      "internal": "Gateway internal error"
+      "no_credential": "No usable credential. A native provider needs at least one enabled account",
+      "no_address": "No usable upstream URL",
+      "plugin_unavailable": "The model gateway does not have this plugin",
+      "internal": "Model gateway internal error"
     }
   },
   "upstreamModels": {
     "button": "Fetch from upstream",
-    "count": "{count, plural, one {# upstream model} other {# upstream models}} — pick one to fill in the backend model",
+    "count": "{count, plural, one {# upstream model} other {# upstream models}}. Pick one to fill in",
     "failedTitle": "Couldn't fetch upstream models",
     "empty": "The upstream returned no models.",
     "filter": "Filter models",
     "listLabel": "Upstream models",
     "noMatch": "No matching models",
-    "truncated": "The upstream has many models; only the first {count} are listed. Type any other model directly.",
+    "truncated": "Only the first {count} models are listed. Type any other model directly.",
     "context": "{tokens} context",
     "close": "Close the upstream model list"
   },
   "modelSync": {
     "legend": "Model sync",
-    "help": "Periodically reads the upstream model list through the Gateway (interval set by the deployment, 6 hours by default). Sync never adds models: new upstream models are listed in the connection's details for you to add.",
+    "help": "Reads the upstream model list periodically, every 6 hours by default. New models are listed in the connection's details for you to add.",
     "periodic": "Sync the upstream model list periodically",
     "autoDisable": "Disable models removed upstream",
-    "autoDisableHelp": "When sync finds that the upstream no longer offers a model, the matching catalog entries are disabled (they stop receiving traffic) and tenant admins are notified. They are not re-enabled automatically if the model comes back; enable them manually. Nothing is disabled when the read fails or the upstream list is truncated; an empty list disables nothing unless enabled below.",
+    "autoDisableHelp": "Models the upstream no longer offers are disabled and tenant admins are notified. Enable them manually if they return. Nothing is disabled when the read fails or the list is incomplete.",
     "title": "Model sync",
     "periodicOn": "Periodic sync on",
-    "periodicOff": "Periodic sync off (sync manually)",
+    "periodicOff": "Periodic sync off, sync manually",
     "autoDisableOn": "disables models removed upstream",
     "autoDisableOff": "does not disable automatically",
     "syncNow": "Sync now",
     "lastSync": "Last sync:",
     "never": "Never synced",
     "resultOk": "Succeeded",
-    "gatewayUnavailable": "Gateway unreachable",
+    "gatewayUnavailable": "Model gateway unreachable",
     "synced": "{name}: sync finished",
-    "syncFailed": "{name}: sync did not succeed",
+    "syncFailed": "{name}: sync failed",
     "summary": "{addable, plural, one {# model can be added} other {# models can be added}}, {disabled, plural, one {# entry disabled} other {# entries disabled}}.",
     "skipped": {
-      "truncated": "The upstream list was truncated, so nothing was disabled.",
-      "empty": "The upstream list was empty, so nothing was disabled."
+      "truncated": "The upstream list was incomplete, so no models were disabled.",
+      "empty": "The upstream list was empty, so no models were disabled."
     },
     "addableTitle": "Upstream models not in the catalog",
-    "addableHelp": "Based on the upstream list read at {time}. Adding still needs your confirmation.",
-    "addableNever": "After a successful sync, new upstream models are listed here.",
+    "addableHelp": "From the upstream list read at {time}.",
+    "addableNever": "New upstream models are listed here after a successful sync.",
     "addableEmpty": "The catalog already contains every upstream model.",
-    "reappearedTitle": "{count, plural, one {# previously missing model reappeared upstream} other {# previously missing models reappeared upstream}}",
-    "reappearedHelp": "Auto-sync never re-enables models automatically. Click to re-enable any model below.",
+    "reappearedTitle": "{count, plural, one {# disabled model is available upstream again} other {# disabled models are available upstream again}}",
+    "reappearedHelp": "These models must be re-enabled manually.",
     "reenableModel": "Re-enable {model}",
     "reenabled": "Re-enabled {model}",
     "batchAddButton": "Add selected ({count})",
     "batchAdded": "Added {count, plural, one {# model} other {# models}} to the catalog",
     "batchAddedPartial": "Added {added} models ({failed} failed)",
-    "truncated": "The upstream has many models; only the first 500 were compared.",
+    "truncated": "Only the first 500 upstream models were compared.",
     "add": "Add",
     "addModel": "Add {model} to the model catalog",
     "disableOnEmpty": "Also disable when the upstream list is empty",
-    "disableOnEmptyHelp": "Off by default: an empty list more likely means a misconfigured backend group or token. When on, a successful read that returns no models disables every enabled entry. A truncated list (more than 500 models) never disables anything.",
+    "disableOnEmptyHelp": "Off by default, because an empty list usually means a misconfigured backend group or token. When on, an empty upstream list disables every model of this connection.",
     "notifyEmail": "Email on auto-disable",
-    "notifyEmailHelp": "An in-app notification always goes to every tenant administrator; when on, the same content is also emailed (requires platform mail).",
+    "notifyEmailHelp": "Tenant admins always get an in-app notification. When on, they also get an email. The platform must have email configured.",
     "disableOnEmptyOn": "disables on an empty list",
     "notifyEmailOn": "sends email"
   },
@@ -523,64 +523,64 @@
     "keySaved": "Saved; the credential ends with {last4}",
     "rotate": "Rotate key",
     "rotateTitle": "Rotate the API key of {name}",
-    "rotateDescription": "Enter a new upstream API key to replace the current credential. The old key is never shown and stops being used by the platform immediately.",
-    "dialogDescription": "Upstream API keys are write-only and stored as envelope-encrypted secrets that neither the secrets API nor instances can read.",
+    "rotateDescription": "Enter a new upstream API key. The platform stops using the old one as soon as you save.",
+    "dialogDescription": "Upstream API keys are stored encrypted. They cannot be viewed after saving, and instances cannot read them.",
     "empty": "No accounts yet",
-    "emptyDescription": "Add upstream API keys; requests routed to this provider config use these accounts.",
+    "emptyDescription": "Add upstream API keys. Requests to this provider use these accounts.",
     "toggleStatus": "Toggle account {name}",
-    "coolingBadge": "Cooling {sec}s",
+    "coolingBadge": "Cooling down {sec}s",
     "bulkMode": "Bulk paste",
     "serviceTokenMode": "Cloud JSON credential",
-    "serviceTokenHint": "Paste AWS IAM JSON ({access_key_id, secret_access_key}) or GCP Service Account JSON; write-only and envelope-encrypted.",
+    "serviceTokenHint": "Paste AWS IAM JSON ({access_key_id, secret_access_key}) or GCP Service Account JSON. It is stored encrypted and cannot be viewed after saving.",
     "serviceTokenPlaceholder": "{\"access_key_id\":\"AKIA...\",\"secret_access_key\":\"...\"}",
     "singleMode": "Single key",
-    "bulkHelp": "Paste one API key per line (up to 50) to add multiple accounts at once.",
-    "externalNote": "Accounts of external connections are synced from the external platform and are read-only here; manage them there.",
+    "bulkHelp": "One API key per line, up to 50. Each key creates an account, numbered automatically.",
+    "externalNote": "Accounts of external connections come from the external platform. Manage them there.",
     "deleteTitle": "Delete account",
     "deleteDescription": "This deletes the account {name} and its credential.",
-    "deleteSubscriptionDescription": "This deletes subscription account {name}, purges its envelope-encrypted OAuth credential, and performs best-effort upstream token revocation / Copilot session eviction.",
+    "deleteSubscriptionDescription": "Deletes subscription account {name} and its sign-in credential. This cannot be undone. For ChatGPT accounts, the platform also tries to revoke the authorization upstream.",
     "deviceSignIn": "Subscription sign-in",
-    "reLogin": "Re-login",
-    "refreshUsage": "Refresh usage",
-    "usageRefreshed": "Subscription usage windows refreshed",
-    "subscriptionEmptyDescription": "Connect a subscription account via device-code or OAuth callback sign-in. Credentials stay envelope-encrypted and refresh automatically in the background.",
-    "quotaTitle": "Quota windows",
+    "reLogin": "Sign in again",
+    "refreshUsage": "Refresh quota",
+    "usageRefreshed": "Subscription quota refreshed",
+    "subscriptionEmptyDescription": "Sign in to a subscription account to use it. Credentials are stored encrypted and renewed automatically.",
+    "quotaTitle": "Subscription quota",
     "quotaUnlimited": "Unlimited",
-    "quotaCredits": "Extra credits active",
+    "quotaCredits": "Extra credits available",
     "quotaUsed": "{percent}% used",
     "quotaResetAt": "Resets {time}",
     "quotaNoData": "No quota data yet",
     "tokenExpires": "Token expires {time}",
-    "revokedHint": "Upstream authorization revoked; sign in again",
+    "revokedHint": "The upstream authorization is no longer valid. Sign in again",
     "signInDialog": {
       "title": "Sign in to {name} subscription",
-      "description": "Link a subscription account using browser OAuth callback (recommended for ChatGPT) or device-code sign-in (recommended for GitHub Copilot). OAuth tokens are envelope-encrypted on the server and never exposed to instances or browsers.",
-      "tosLabel": "I confirm that this tenant accepts upstream Terms of Service (ToS) and compliance responsibility for connecting ChatGPT / GitHub Copilot subscription accounts to the shared model gateway (audited).",
+      "description": "Browser sign-in is recommended for ChatGPT, and a device code for GitHub Copilot. Credentials are stored encrypted and never reach instances or browsers.",
+      "tosLabel": "I confirm that this tenant is responsible for complying with the upstream Terms of Service (ToS) and other requirements when using ChatGPT / GitHub Copilot subscription accounts in the shared model gateway. This confirmation is recorded in the audit log.",
       "labelField": "Account label (optional)",
-      "labelPlaceholder": "Leave empty to auto-fill with masked email or GitHub handle",
+      "labelPlaceholder": "Leave empty to use a masked email or GitHub username",
       "enterpriseHostField": "GitHub Enterprise Cloud host (optional)",
       "enterpriseHostPlaceholder": "e.g. acme.ghe.com (leave empty for github.com)",
-      "enterpriseHostInvalid": "Enter a valid *.ghe.com enterprise host without scheme or path.",
+      "enterpriseHostInvalid": "Enter a *.ghe.com domain without https:// or a path.",
       "flowLabel": "Sign-in method",
-      "flowDeviceCode": "Device code (requires security setting)",
-      "flowPkce": "Browser callback URL (recommended)",
+      "flowDeviceCode": "Device code (turn it on in ChatGPT security settings first)",
+      "flowPkce": "Browser sign-in (recommended)",
       "startButton": "Start sign-in",
-      "deviceStepHint": "Open the verification page in a new tab and enter this code. Status refreshes automatically every {sec}s.",
+      "deviceStepHint": "Open the verification page in a new tab and enter this code. Completion is checked every {sec} seconds.",
       "openVerification": "Open verification page",
-      "waitingStatus": "Waiting for browser authorization… ({remaining} remaining)",
-      "switchToPkce": "Device code unavailable? Switch to browser callback URL",
-      "deviceUnavailableFallback": "Upstream device-code sign-in is unavailable; switched automatically to the browser callback URL fallback.",
-      "pkceStep1": "1. Open the ChatGPT sign-in page in your browser and complete authorization:",
+      "waitingStatus": "Waiting for authorization in the browser… ({remaining} left)",
+      "switchToPkce": "Device code not working? Use browser sign-in",
+      "deviceUnavailableFallback": "The upstream does not offer device codes right now. Switched to browser sign-in.",
+      "pkceStep1": "1. Open the ChatGPT sign-in page and sign in:",
       "pkceOpenAuthorize": "Open ChatGPT sign-in",
-      "pkceStep2": "2. After authorizing, the browser redirects to http://localhost:1455/auth/callback?... (a connection error page is expected). Copy the full URL from the address bar and paste it below:",
+      "pkceStep2": "2. The browser then goes to http://localhost:1455/auth/callback?... and shows a connection error, which is expected. Copy the full URL from the address bar and paste it below:",
       "pkceCallbackLabel": "Callback URL",
       "pkceCallbackPlaceholder": "http://localhost:1455/auth/callback?code=...&state=...",
       "pkceSubmit": "Complete sign-in",
       "cancelSession": "Cancel sign-in",
       "retry": "Start over",
       "completedToast": "Subscription account connected",
-      "expiredStatus": "This sign-in session has expired; start a new one.",
-      "failedStatus": "Sign-in failed ({code}); please try again.",
+      "expiredStatus": "This sign-in has expired. Start over.",
+      "failedStatus": "Sign-in failed ({code}). Try again.",
       "cancelledStatus": "Sign-in cancelled."
     },
     "fields": {
@@ -596,7 +596,7 @@
       "maxConcurrency": "Max concurrent requests",
       "maxRpm": "Max requests per minute"
     },
-    "limitsHelp": "Leave empty to use the platform default; 0 means unlimited. Requests queue when concurrency is full and move to other accounts when the per-minute limit is reached.",
+    "limitsHelp": "Leave empty for the platform default; 0 means unlimited. Requests queue when concurrency is full and move to other accounts when the per-minute limit is reached.",
     "limitDefault": "Default",
     "limitUnlimited": "Unlimited",
     "limitsSummary": "Concurrency {concurrency}, {rpm} per minute"
@@ -608,14 +608,14 @@
     "created": "Added to the model catalog",
     "updated": "Saved",
     "deleted": "Deleted",
-    "deletedDetached": "Deleted and automatically updated {count, plural, one {# route group} other {# route groups}}",
-    "dialogDescription": "Publish a backend model to the catalog; route groups can only select enabled catalog models.",
+    "deletedDetached": "Deleted and updated {count, plural, one {# route group} other {# route groups}}",
+    "dialogDescription": "Add a backend model to the catalog. Route groups can only use enabled catalog models.",
     "empty": "The model catalog is empty",
     "emptyDescription": "Add a backend model and set its public model name and supported protocols.",
     "deleteTitle": "Delete model",
-    "deleteDescription": "This removes {name} from the model catalog. Any route groups referencing it will have those members detached automatically (republished if other members remain, or disabled otherwise).",
-    "backendHelp": "The model name on the upstream or external platform. Updating it automatically updates and republishes referencing route groups.",
-    "routeRefHelp": "The group or channel on the external platform (leave empty for the default group). Updating it automatically updates and republishes referencing route groups.",
+    "deleteDescription": "Removes {name} from the model catalog and its route groups. Route groups with other members are republished. Those without any are disabled.",
+    "backendHelp": "The model name on the upstream or external platform. Changing it updates and republishes the route groups that use it.",
+    "routeRefHelp": "The group or channel on the external platform. Leave empty for the default group. Changing it updates and republishes the route groups that use it.",
     "contextHelp": "In tokens; leave empty if unknown.",
     "unpriced": "Unpriced",
     "priceSourceCatalog": "models.dev",
@@ -623,17 +623,17 @@
     "providerFreeTag": "Free plan",
     "priceRateTag": "×{rate}",
     "lookupRefBtn": "Fill from models.dev",
-    "lookupNotFound": "Model not found in offline models.dev catalog",
-    "lookupApplied": "Filled reference metadata from models.dev",
+    "lookupNotFound": "This model is not in the models.dev catalog",
+    "lookupApplied": "Filled in details from models.dev",
     "caps": {
       "maxOutput": "Max output {tokens}",
       "reasoning": "Reasoning",
-      "toolCall": "Tool call",
+      "toolCall": "Tool calls",
       "vision": "Vision"
     },
     "fields": {
       "slug": "Public model name",
-      "price": "Price (USD / 1M)",
+      "price": "Price (USD / 1M tokens)",
       "displayName": "Display name",
       "backendModel": "Backend model",
       "routeRef": "Backend group / channel",
@@ -644,7 +644,7 @@
       "enabled": "Enabled"
     },
     "priceLegend": "Price (per million tokens)",
-    "priceHelp": "Used to estimate internal model usage cost in US dollars (USD). It is not a provider bill and is not for settlement. Changes only affect later requests; without a price, requests to this model are unpriced.",
+    "priceHelp": "Used to estimate model cost in US dollars. It is not a provider bill and not for settlement. Changes affect later requests only. Without a price, no cost is calculated.",
     "setPrice": "Set price",
     "currency": "Currency",
     "usdCurrency": "US dollars (USD)",
@@ -653,7 +653,7 @@
     "priceCacheRead": "Cache read",
     "priceCacheWrite": "Cache write",
     "priceCacheWrite1h": "Cache write (1h)",
-    "cachePriceHelp": "Cache prices are optional; when empty, requests with those cache tokens are unpriced rather than estimated from the input price.",
+    "cachePriceHelp": "Optional. If empty, no cost is calculated for requests that use that cache.",
     "disabledReasons": {
       "upstream_missing": "Removed upstream, disabled automatically at {time}"
     }
@@ -661,14 +661,14 @@
   "routeGroups": {
     "create": "New route group",
     "edit": "Edit {name}",
-    "editConfig": "Edit members & strategy",
+    "editConfig": "Edit members and strategy",
     "viewTabs": {
       "groups": "Route groups",
       "policies": "Policy rules",
       "pii": "PII masking"
     },
-    "policySummaryTitle": "Strategy & advanced settings",
-    "contentRulesSummary": "{count} content routing rules",
+    "policySummaryTitle": "Strategy and advanced settings",
+    "contentRulesSummary": "{count} routing rules",
     "decisionModelSummary": "Decision model: {model}",
     "created": "Draft created",
     "updated": "Saved",
@@ -677,14 +677,14 @@
     "disable": "Disable",
     "enabled": "Enabled",
     "disabled": "Disabled",
-    "dialogDescription": "A route group maps a public model name to ordered backend members. It starts as a draft and takes effect after you add members and publish.",
-    "slugHelp": "The name members see when choosing a model; unique within the tenant.",
+    "dialogDescription": "Gives a public model name ordered backend members. It starts as a draft and takes effect after you add members and publish.",
+    "slugHelp": "The name members see when choosing a model. Unique within the tenant.",
     "renameWarningTitle": "Sessions in use must pick the model again",
-    "renameWarning": "This route group is published. The new model name takes effect as soon as you save (exact slug references in policies and model API keys are renamed automatically), and the old name {slug} stops working right away: running instances' model lists are updated, and sessions that selected {slug} fail on their next model call until the model is picked again in the model selector. To switch over smoothly, create and publish a new route group first, then disable this one.",
+    "renameWarning": "The new name takes effect on save; the old name {slug} stops working immediately. Sessions using it fail on their next model call until the model is picked again. Policies and model API keys are updated automatically. To switch smoothly, publish a new route group first, then disable this one.",
     "empty": "No route groups yet",
-    "emptyDescription": "Create a route group to give a public model name ordered backend members.",
+    "emptyDescription": "Create a route group to give a public model name its backend members.",
     "deleteTitle": "Delete route group",
-    "deleteDescription": "This deletes {name} with its members and all revisions, and automatically cleans up referencing policies and model API keys (published route groups can be deleted directly).",
+    "deleteDescription": "Deletes {name} with its members and all revisions, and removes it from policy rules and model API keys. A published route group stops working immediately.",
     "neverPublished": "Not published",
     "unpublishedChanges": "Unpublished changes",
     "version": "v{n}",
@@ -706,7 +706,7 @@
     "saved": "Draft saved",
     "discard": "Discard changes",
     "unsaved": "You have unsaved changes. Save the draft before publishing.",
-    "help": "Tried in order: when a member is unavailable the next one is used. Changes only affect the draft until you publish.",
+    "help": "Members are tried in order. When one is unavailable, the next is used. Changes take effect after you publish.",
     "empty": "No members yet",
     "emptyDescription": "Add at least one member before publishing.",
     "moveUp": "Move member {n} up",
@@ -722,18 +722,18 @@
       "protocol": "Protocol",
       "weight": "Weight"
     },
-    "helpWeighted": "Requests are spread by weight at the member level with smooth weighted round robin (accounts under a member share its weight); on failure the next members are tried in order. Changes only affect the draft until published.",
+    "helpWeighted": "Requests are distributed by member weight, shared by all accounts of a member. On failure, the other members are tried in order. Changes take effect after you publish.",
     "weightLabel": "Weight of member {n}"
   },
   "projects": {
     "title": "Projects",
-    "description": "Projects that may use this route group; all projects when unrestricted. Publishing checks that every member's connection covers these projects.",
+    "description": "Projects that can use this route group. To publish, every member's connection must cover these projects.",
     "saved": "Projects saved"
   },
   "publish": {
     "action": "Publish",
     "title": "Publish {name}",
-    "description": "Draft v{version} ({count, plural, one {# member} other {# members}}) becomes a new immutable revision and is switched to immediately.",
+    "description": "Publishes draft v{version} ({count, plural, one {# member} other {# members}}) as a new revision, effective immediately.",
     "done": "Published revision #{n}",
     "saveFirst": "Save the draft before publishing"
   },
@@ -743,22 +743,22 @@
     "view": "View",
     "deletedUser": "Deleted user",
     "empty": "No revisions yet",
-    "emptyDescription": "Every publish keeps a complete snapshot here.",
+    "emptyDescription": "The configuration of every publish is kept here.",
     "sheetTitle": "{name} / revision #{n}",
-    "sheetDescription": "Published {when}, strategy: {strategy}. Revisions are immutable.",
+    "sheetDescription": "Published {when}, strategy: {strategy}. Revisions cannot be changed.",
     "fields": {
       "revision": "Revision",
       "members": "Members",
       "publishedAt": "Published",
       "publishedBy": "Published by",
-      "activeContinuations": "Active continuations"
+      "activeContinuations": "Ongoing conversations"
     },
-    "activeContinuationsHelp": "Responses continuations (previous_response_id) bound to this revision that have not expired: their follow-up requests are still routed by this revision. Counts only, no members or instances."
+    "activeContinuationsHelp": "Responses conversations still using this revision. Their later requests are still routed by this revision."
   },
   "validation": {
     "name": "Enter a name (up to 100 characters).",
     "description": "The description can be up to 1000 characters.",
-    "url": "Enter a URL starting with http:// or https:// (up to 512 characters, without ?, # or user credentials).",
+    "url": "Enter a URL starting with http:// or https://, up to 512 characters, without ?, # or user credentials.",
     "upstreamProvider": "Select an upstream provider.",
     "compatibleUrl": "An OpenAI-compatible upstream requires a URL.",
     "inferenceUrl": "Enter the inference URL.",
@@ -769,7 +769,7 @@
     "limitRange": "Enter an integer between 0 and {max} (0 means unlimited).",
     "apiKey": "Enter an API key.",
     "apiKeyFormat": "API keys are up to 4096 characters without spaces or control characters.",
-    "serviceTokenJson": "Enter a non-empty JSON object (arrays and primitives are not allowed), up to 16384 characters.",
+    "serviceTokenJson": "Enter a JSON object. It cannot be empty and can have up to 16384 characters.",
     "backendModel": "Enter a backend model name (no whitespace, quotes or backslashes; up to 256 characters).",
     "modelSlug": "Public model names start with a letter or digit and contain only letters, digits and . _ : / @ + - (up to 128 characters).",
     "protocols": "Select at least one protocol.",
@@ -777,129 +777,129 @@
     "memberProvider": "Select a provider or connection.",
     "memberModel": "Select a model.",
     "memberProtocol": "Select a protocol.",
-    "memberDuplicate": "The same connection, model and protocol is already a member.",
+    "memberDuplicate": "A member with the same connection, model and protocol already exists.",
     "weight": "Weights must be whole numbers from 1 to 100.",
     "maxConcurrency": "Enter a whole number from 0 to 1000, or leave it empty to use the platform default.",
     "maxRpm": "Enter a whole number from 0 to 10000, or leave it empty to use the platform default.",
-    "currency": "Enter a 3-letter ISO 4217 currency code, such as USD.",
+    "currency": "Enter a 3-letter currency code, such as USD.",
     "priceRequired": "Required when setting a price.",
     "price": "Enter a non-negative number up to 1000000 with at most 10 decimal places.",
     "priceRate": "Enter a multiplier between 0 and 100.",
-    "scopeRefSelf": "The single-user credential needs the backend user ID or username that owns the management credential",
-    "managementForScope": "The single-user credential needs a management address and management credential",
-    "managementForDedicated": "The dedicated level needs a management URL and credential",
-    "scopeRefGroup": "Sub2API's dedicated level needs the numeric group ID",
+    "scopeRefSelf": "Enter the backend user ID or username that owns the management credential",
+    "managementForScope": "A single-user credential needs a management URL and credential",
+    "managementForDedicated": "A dedicated backend needs a management URL and credential",
+    "scopeRefGroup": "Enter the numeric ID of the Sub2API group",
     "attestation": "Type the connection name to confirm the backend serves this tenant only"
   },
   "errors": {
     "providerSave": {
       "CONFLICT": "This name is already taken. Choose another name.",
-      "OPERATION_IN_PROGRESS": "An inference key rotation of this connection is in progress. Wait for it to finish before changing its URLs or inference credential.",
-      "INVALID_ARGUMENT": "Invalid input. Loopback, link-local and cloud metadata addresses are not allowed; provide the management URL and credential together.",
-      "UNAVAILABLE": "The platform has no secret master key configured, so credentials cannot be saved right now.",
-      "MODEL_GATEWAY_PLUGIN_DISABLED": "This plugin is not enabled for this tenant. Enable it under Model gateway plugins before creating or changing its connections.",
-      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin; its connections cannot be created or changed.",
-      "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "The platform has not allowed dedicated management for this plugin. Contact your super admin.",
-      "MODEL_GATEWAY_BACKEND_SHARED": "A connection of another tenant points at the same backend, so the dedicated level is not available.",
-      "CREDENTIAL_REBIND_REQUIRED": "Saved write-only credentials cannot be reused for a different backend destination. Enter new API keys in the Accounts section below and try again."
+      "OPERATION_IN_PROGRESS": "This connection's inference key is being rotated. Wait for it to finish before changing its URLs or inference credential.",
+      "INVALID_ARGUMENT": "Invalid input. Loopback, link-local and cloud metadata addresses are not allowed. Enter the management URL and credential together.",
+      "UNAVAILABLE": "The platform has no encryption master key configured, so credentials cannot be saved. Contact your platform admin.",
+      "MODEL_GATEWAY_PLUGIN_DISABLED": "This plugin is not enabled for this tenant. Enable it under Model gateway plugins first.",
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin. Its connections cannot be created or changed.",
+      "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "The platform has not allowed the dedicated backend level for this plugin. Contact your super admin.",
+      "MODEL_GATEWAY_BACKEND_SHARED": "Another tenant's connection uses the same backend, so the dedicated backend level is not available.",
+      "CREDENTIAL_REBIND_REQUIRED": "Saved credentials cannot be used with a new URL. Enter new API keys under Accounts below and try again."
     },
     "providerDelete": {
-      "CONFLICT": "This connection is still referenced by a route group draft or its current revision. Remove those members from the route groups (and publish again) first.",
-      "OPERATION_IN_PROGRESS": "An inference key rotation of this connection is in progress. Wait for it to finish before deleting.",
-      "UNAVAILABLE": "The model gateway is off or the Gateway can't be reached, so keys on the backend can't be deleted right now. Clear that option to delete only the connection."
+      "CONFLICT": "Route groups still use this connection. Remove its members from them and publish again before deleting.",
+      "OPERATION_IN_PROGRESS": "This connection's inference key is being rotated. Wait for it to finish before deleting.",
+      "UNAVAILABLE": "The model gateway is off or unreachable, so keys on the backend cannot be deleted now. Clear that option to delete only the connection."
     },
     "accountSave": {
       "CONFLICT": "The account name is taken.",
-      "INVALID_ARGUMENT": "Invalid input. Accounts of external connections can only be synced from the external platform.",
-      "UNAVAILABLE": "The platform has no secret master key configured, so credentials cannot be saved right now."
+      "INVALID_ARGUMENT": "Invalid input. Accounts of external connections can only come from the external platform.",
+      "UNAVAILABLE": "The platform has no encryption master key configured, so credentials cannot be saved. Contact your platform admin."
     },
     "modelSave": {
       "CONFLICT": "This backend model is already in the catalog."
     },
     "modelDelete": {
-      "CONFLICT": "This model is still referenced by a route group draft or its current revision. Remove it from the route groups first."
+      "CONFLICT": "Route groups still use this model. Remove it from them first."
     },
     "routeGroupSave": {
       "CONFLICT": "The name or public model name is taken, or another admin changed the draft. Refresh and try again."
     },
     "routeGroupDraft": {
-      "CONFLICT": "Another admin changed the draft; the latest version has been loaded. Review it and try again."
+      "CONFLICT": "Another admin changed the draft. The latest version has been loaded. Review it and try again."
     },
     "routeGroupDelete": {
       "INVALID_STATE": "Disable a published route group before deleting it."
     },
     "publish": {
-      "CONFLICT": "The draft changed after you opened it; the latest draft has been loaded. Review the members and publish again.",
-      "INVALID_STATE": "The draft cannot be published: member connections must exist and be enabled, their project scope must cover the route group's projects, and catalog entries must be enabled and support the chosen protocol. A disabled route group must be enabled first.",
-      "INVALID_STATE_MEMBER": "Member {n} cannot be published: its connection must exist and be enabled, its project scope must cover the route group's projects, and its catalog entry must be enabled and support the chosen protocol.",
-      "INVALID_ARGUMENT": "The draft is incomplete (for example it has no members) and cannot be published."
+      "CONFLICT": "The draft changed. The latest version has been loaded. Review the members and publish again.",
+      "INVALID_STATE": "The draft cannot be published. Check that each member's connection is enabled and covers the route group's projects, and that its model is enabled and supports the chosen protocol. The route group must be enabled too.",
+      "INVALID_STATE_MEMBER": "Member {n} cannot be published. Check that its connection is enabled and covers the route group's projects, and that its model is enabled and supports the chosen protocol.",
+      "INVALID_ARGUMENT": "The draft is incomplete (for example, it has no members) and cannot be published."
     },
     "providerTest": {
-      "UNAVAILABLE": "The model gateway is not enabled in this deployment, or the Gateway is unreachable; the connection cannot be tested.",
-      "RATE_LIMITED": "Too many probe requests; please wait a moment and try again.",
-      "ADDRESS_NOT_ALLOWED": "This address points to cloud metadata, link-local, or reserved space and is blocked.",
-      "INVALID_STATE": "This connection is disabled. Enable it or provide a transient API key to probe.",
-      "INVALID_ARGUMENT": "Invalid URL or parameters. Enter a valid http(s) URL (loopback, link-local, and cloud metadata addresses are not allowed).",
-      "CREDENTIAL_REBIND_REQUIRED": "Saved credentials cannot be reused to probe a different backend destination. Enter a new API key in the Accounts section below and try again."
+      "UNAVAILABLE": "The model gateway is off or unreachable, so the connection cannot be tested now.",
+      "RATE_LIMITED": "Too many tests. Wait a moment and try again.",
+      "ADDRESS_NOT_ALLOWED": "Cloud metadata, link-local and reserved addresses are not allowed.",
+      "INVALID_STATE": "This connection is disabled. Enable it or enter an API key to test.",
+      "INVALID_ARGUMENT": "Invalid URL or parameters. Enter an http(s) URL. Loopback, link-local and cloud metadata addresses are not allowed.",
+      "CREDENTIAL_REBIND_REQUIRED": "Saved credentials cannot be used to test a new URL. Enter a new API key under Accounts below and try again."
     },
     "upstreamModels": {
-      "UNAVAILABLE": "The model gateway isn't enabled in this deployment, or the Gateway is temporarily unreachable, so upstream models can't be fetched.",
-      "RATE_LIMITED": "Too many model fetch requests; please wait a moment and try again.",
-      "ADDRESS_NOT_ALLOWED": "This address points to cloud metadata, link-local, or reserved space and is blocked.",
-      "INVALID_STATE": "This connection is disabled or upstream model fetching is turned off. Enable it or provide a transient API key.",
-      "INVALID_ARGUMENT": "Invalid URL or parameters. Check that the upstream URL is a valid http(s) URL (loopback, link-local, and cloud metadata addresses are not allowed).",
-      "CREDENTIAL_REBIND_REQUIRED": "Saved credentials cannot be reused to fetch models from a different backend destination. Enter a new API key in the Accounts section below and try again."
+      "UNAVAILABLE": "The model gateway is off or unreachable, so upstream models cannot be fetched now.",
+      "RATE_LIMITED": "Too many requests. Wait a moment and try again.",
+      "ADDRESS_NOT_ALLOWED": "Cloud metadata, link-local and reserved addresses are not allowed.",
+      "INVALID_STATE": "This connection is disabled, or fetching its model list is turned off. Turn it on or enter an API key.",
+      "INVALID_ARGUMENT": "Invalid URL or parameters. Enter an http(s) URL. Loopback, link-local and cloud metadata addresses are not allowed.",
+      "CREDENTIAL_REBIND_REQUIRED": "Saved credentials cannot be used with a new URL. Enter a new API key under Accounts below and try again."
     },
     "modelSync": {
-      "UNAVAILABLE": "The model gateway is not enabled for this deployment or the Gateway is unreachable, so the models cannot be synced."
+      "UNAVAILABLE": "The model gateway is off or unreachable, so models cannot be synced now."
     },
     "pluginToggle": {
-      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin, so it cannot be enabled for this tenant. Contact your platform administrator."
+      "MODEL_GATEWAY_PLUGIN_NOT_ALLOWED": "The platform denied this plugin, so it cannot be enabled. Contact your platform admin."
     },
     "managementCheck": {
-      "INVALID_STATE": "This connection has no management level to check",
-      "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; the check cannot run now",
-      "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "The platform turned off dedicated management for this plugin, so it cannot be checked now."
+      "INVALID_STATE": "This connection uses the inference credential only, so there is nothing to check",
+      "UNAVAILABLE": "The model gateway is off or unreachable, so the check cannot run now",
+      "MODEL_GATEWAY_DEDICATED_NOT_ALLOWED": "The platform no longer allows the dedicated backend level for this plugin, so it cannot be checked."
     },
     "dedicated": {
-      "bundled_backend": "The connection points at the Sub2API bundled with the platform and can use the inference level only, not the dedicated level."
+      "bundled_backend": "The Sub2API bundled with the platform can only use the inference credential, not the dedicated backend level."
     },
     "keyRotation": {
-      "OPERATION_IN_PROGRESS": "A rotation of this connection is already in progress; wait for it to finish.",
-      "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; rotation is not possible right now."
+      "OPERATION_IN_PROGRESS": "This connection is already being rotated. Wait for it to finish.",
+      "UNAVAILABLE": "The model gateway is off or unreachable, so the key cannot be rotated now."
     },
     "routeHealth": {
-      "CONFLICT": "The published revision or active Gateway replica changed. The health view has been refreshed — review and retry.",
-      "INVALID_STATE": "This route group has not been published yet and has no active cooldowns to reset.",
-      "NOT_FOUND": "No matching route member or account was found. Refresh the page and try again.",
-      "OUTCOME_UNKNOWN": "The cooldown reset may have partially taken effect before the Gateway call failed. The health view has been refreshed — verify current state before retrying.",
-      "UNAVAILABLE": "The model gateway is off or the Gateway is unreachable; cooldown reset is not possible right now."
+      "CONFLICT": "The route group was republished or the model gateway changed. The status has been refreshed. Review it and try again.",
+      "INVALID_STATE": "This route group is not published, so it has no cooldowns to reset.",
+      "NOT_FOUND": "That member or account was not found. Refresh the page and try again.",
+      "OUTCOME_UNKNOWN": "The cooldown reset may be only partly done. The status has been refreshed. Check it before trying again.",
+      "UNAVAILABLE": "The model gateway is off or unreachable, so cooldowns cannot be reset now."
     },
     "capability": {
-      "reason": "This connection lacks the capability: {reason}",
-      "shared_backend": "A connection of another tenant points at the same backend, so this capability is not available."
+      "reason": "This connection cannot use this feature: {reason}",
+      "shared_backend": "Another tenant's connection uses the same backend, so this feature is not available."
     }
   },
   "pluginCatalog": {
     "title": "Model gateway plugins",
-    "description": "Model gateway plugins registered on the platform: the first-party OpenGent provider and four external service connectors (CLIProxyAPI, LiteLLM Proxy, New API, Sub2API). Enable a plugin before creating its connections; once disabled, new requests no longer go through it, while its connections and history are kept.",
-    "platformDescription": "Model gateway plugins registered on the platform, with their build-time digests and compatibility. Once denied, no tenant can enable a plugin and new requests no longer go through it; tenants' settings and connections are kept.",
-    "technicalDetails": "Build digest & contract details",
+    "description": "Choose which provider types this tenant can use. Enable one to create its connections. Once disabled, new requests no longer use it, but its connections and history are kept.",
+    "platformDescription": "Decide which model gateway plugins tenants can enable. Once denied, no tenant's new requests go through it, but tenants' settings and connections are kept.",
+    "technicalDetails": "Technical details",
     "kinds": {
-      "native": "First-party",
+      "native": "Built-in",
       "external_connector": "External service"
     },
     "kindHelp": {
-      "native": "Built and released with the platform; no external service to deploy.",
-      "external_connector": "Calls an external service deployed by your operators; OpenGent maintains the integration and compatibility tests."
+      "native": "Included with the platform. No external service to deploy.",
+      "external_connector": "Connects to an external service your operators deploy separately."
     },
     "fields": {
       "version": "Version",
-      "contract": "Contract",
+      "contract": "Interface version",
       "digest": "Digest",
       "protocols": "Protocols",
       "credentials": "Credential purposes",
-      "lockedVersions": "Locked backend versions",
+      "lockedVersions": "Verified backend versions",
       "source": "Source",
       "verifiedAt": "Verified on",
       "capabilities": "Capabilities",
@@ -909,7 +909,7 @@
       "platformStatus": "Platform",
       "status": "This tenant"
     },
-    "digestHelp": "SHA-256 of the manifest and its compatibility record, generated at build time and verified at startup; services refuse to start on a mismatch.",
+    "digestHelp": "SHA-256 of the plugin manifest and compatibility record. It is checked at startup, and a plugin that does not match cannot be used.",
     "noLockedVersions": "Not applicable (released with the platform)",
     "otherVersions": "Other versions are not verified.",
     "noKnownIssues": "None",
@@ -927,41 +927,41 @@
       "unsupportedWithReason": "Unsupported: {reason}",
       "unsupportedList": "Unsupported ({reason}): {list}",
       "reasons": {
-        "not_verified": "Not verified on the locked version",
+        "not_verified": "Not verified yet",
         "tenant_disabled": "Not enabled for this tenant",
         "platform_denied": "Denied by the platform",
-        "digest_mismatch": "digest mismatch at startup"
+        "digest_mismatch": "Digest mismatch at startup"
       }
     },
     "unavailable": {
-      "tenant_disabled": "Not enabled for this tenant: its connections cannot be created, and its members in published route groups receive no requests.",
-      "platform_denied": "The platform denied this plugin: it cannot be enabled for this tenant and no new requests go through it. Contact your platform administrator.",
-      "digest_mismatch": "The plugin's manifest digest did not match the build at startup, so it is disabled for every tenant. Contact your platform admin."
+      "tenant_disabled": "This plugin is not enabled for this tenant. Its connections cannot be created, and its members in published route groups receive no requests.",
+      "platform_denied": "The platform denied this plugin. It cannot be enabled, and new requests do not go through it. Contact your platform admin.",
+      "digest_mismatch": "This plugin failed its integrity check at startup and is disabled for every tenant. Contact your platform admin."
     },
     "knownIssues": {
-      "upstream_error_text_logged": "On upstream errors the external service writes the upstream error text to its own logs (no setting turns it off); prompts and replies are not written.",
-      "optional_deployment": "Deployed only when the operator enables it (Compose profile sub2api / Helm sub2api.enabled).",
-      "messages_dispatch_disabled": "Sub2API openai-platform groups refuse Messages by default (allow_messages_dispatch off): when the backend does the protocol conversion (conversion=backend) and Messages clients such as Claude Code use the connection, turn allow_messages_dispatch on for the group. Until then Messages requests get 403 and the connection rests for Messages clients only (30 minutes); Chat and Responses clients are not affected.",
-      "messages_stream_missing_stop": "On New API OpenAI channels, streaming replies to Messages clients such as Claude Code end without message_stop when the backend does the protocol conversion (conversion=backend), and are recorded as broken streams with partial usage. Choose \"OpenGent converts\" (conversion=opengent) for such channels when Messages clients use them.",
-      "unknown_model_bad_request": "A model CLIProxyAPI has not configured is answered 400 model_not_found: it is treated as a bad request and does not switch to another member of the route group. Make sure the member backend model is in the CLIProxyAPI model list.",
-      "responses_continuation_unsupported": "Stateful continuation (Responses previous_response_id) is not available through this external service: it cannot guarantee that a continuation returns to the upstream account that stored the reply, so OpenGent does not record its replies for continuation. Continuing one gets CONTINUATION_EXPIRED; clients send the full input (store=false), as Codex does by default."
+      "upstream_error_text_logged": "When the upstream fails, the external service writes the error text to its own logs. This cannot be turned off. Prompts and replies are not written.",
+      "optional_deployment": "Must be deployed by your operators (Compose profile sub2api / Helm sub2api.enabled).",
+      "messages_dispatch_disabled": "Messages clients such as Claude Code get 403, and the connection cools down for them for 30 minutes; other clients are unaffected. Happens when the backend converts protocols. Turn on allow_messages_dispatch for the openai platform group in Sub2API.",
+      "messages_stream_missing_stop": "Streaming replies to Messages clients such as Claude Code are recorded as interrupted, with incomplete usage. This happens on New API OpenAI channels when the backend converts protocols. Set protocol conversion to \"OpenGent converts\".",
+      "unknown_model_bad_request": "A model not configured in CLIProxyAPI returns 400 model_not_found, and other members are not tried. Make sure the backend model is in the CLIProxyAPI model list.",
+      "responses_continuation_unsupported": "Continuing a Responses conversation returns CONTINUATION_EXPIRED, because this service cannot guarantee the same upstream account. Have clients send the full input (store=false, the Codex default)."
     },
     "knownIssuesByPlugin": {
       "cliproxyapi": {
-        "upstream_error_text_logged": "On upstream errors CLIProxyAPI writes the upstream error text to its own stdout (cannot be turned off). Keep request logging and log files off as recommended.",
-        "responses_continuation_unsupported": "CLIProxyAPI calls OpenAI-compatible upstreams with Chat Completions: Responses requests are converted, store and previous_response_id are dropped. Stateful continuation is not available through it; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input."
+        "upstream_error_text_logged": "When the upstream fails, CLIProxyAPI writes the error text to its stdout. This cannot be turned off. Keep its request logging and log files off.",
+        "responses_continuation_unsupported": "Continuing a Responses conversation returns CONTINUATION_EXPIRED, because CLIProxyAPI drops the continuation data. Have clients send the full input (store=false)."
       },
       "litellm": {
-        "optional_deployment": "LiteLLM Proxy is deployed independently by the operator. OpenGent connects over HTTP(S) using a tenant-scoped virtual inference key for read-only budget (/key/info) and pricing (/model/info) queries, and never requires a LiteLLM master key.",
-        "responses_continuation_unsupported": "LiteLLM Proxy routes across configured deployments per request and cannot guarantee stateful continuations return to the same upstream. OpenGent records no continuation bindings for this plugin, so continuing a reply gets CONTINUATION_EXPIRED and clients send the full input."
+        "optional_deployment": "LiteLLM Proxy is deployed separately by your operators. Enter a key for this tenant; no master key is needed. OpenGent only reads that key's budget and model prices.",
+        "responses_continuation_unsupported": "Continuing a Responses conversation returns CONTINUATION_EXPIRED, because LiteLLM Proxy may send it to another upstream. Have clients send the full input (store=false)."
       },
       "new-api": {
-        "upstream_error_text_logged": "On upstream errors New API writes upstream error messages and non-JSON error bodies to its own stdout (cannot be turned off); prompts and answers are not written. DEBUG=false and ERROR_LOG_ENABLED=false are recommended.",
-        "responses_continuation_unsupported": "New API passes store and previous_response_id through but picks the channel per request (channel affinity only by prompt_cache_key, for 1 hour; a disabled channel is replaced), so a continuation can reach another upstream account. Stateful continuation is not available through it by default; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input. When the connection's models have a single channel, confirm \"Single upstream account on the backend\" on the connection to enable continuations."
+        "upstream_error_text_logged": "When the upstream fails, New API writes the error text to its stdout. This cannot be turned off. Prompts and answers are not written. Set DEBUG=false and ERROR_LOG_ENABLED=false.",
+        "responses_continuation_unsupported": "Continuing a Responses conversation returns CONTINUATION_EXPIRED by default, because New API may switch channels. Have clients send the full input (store=false). If the models have a single channel, turn on \"Single upstream account on the backend\" for the connection."
       },
       "sub2api": {
-        "upstream_error_text_logged": "On upstream errors Sub2API writes the upstream error text to its own stdout and system log table (cannot be turned off); prompts and answers are not written.",
-        "responses_continuation_unsupported": "Sub2API passes store and previous_response_id through and keeps a continuation on the account that stored the reply for 1 hour only; when that account is unschedulable it uses another one. Stateful continuation is not available through it by default; continuing a reply gets CONTINUATION_EXPIRED, so clients send the full input. When the group has a single account, confirm \"Single upstream account on the backend\" on the connection to enable continuations."
+        "upstream_error_text_logged": "When the upstream fails, Sub2API writes the error text to its stdout and system log table. This cannot be turned off. Prompts and answers are not written.",
+        "responses_continuation_unsupported": "Continuing a Responses conversation returns CONTINUATION_EXPIRED by default, because Sub2API may switch accounts. Have clients send the full input (store=false). If the group has a single account, turn on \"Single upstream account on the backend\" for the connection."
       }
     },
     "actions": {
@@ -973,13 +973,13 @@
     },
     "confirm": {
       "enableTitle": "Enable {name}?",
-      "enableDescription": "You can then create {name} connections, and its members in published route groups receive requests from the next request on.",
+      "enableDescription": "You can then create {name} connections. Its members in published route groups start receiving requests from the next request.",
       "disableTitle": "Disable {name}?",
-      "disableDescription": "New requests no longer go through {name} connections ({connections}), and its connections cannot be created or changed. Requests in progress are not cut off; connections, model catalogs, route groups and usage history are kept, and enabling it again restores them.",
+      "disableDescription": "New requests no longer go through {name} ({connections}), and its connections cannot be created or changed. Requests in progress continue. Connections, route groups and usage history are kept, and enabling it again restores them.",
       "allowTitle": "Allow {name}?",
-      "allowDescription": "Tenant admins can then enable {name}; tenants that had enabled it use it again.",
+      "allowDescription": "Tenant admins can enable {name}. Tenants that had enabled it can use it again right away.",
       "denyTitle": "Deny {name} on the platform?",
-      "denyDescription": "No tenant can enable {name} and new requests no longer go through it ({tenants}). Tenants' settings, connections and history are kept, and allowing it again restores them. Type the plugin key to confirm."
+      "denyDescription": "No tenant can use {name}, and new requests no longer go through it ({tenants}). Tenants' settings, connections and history are kept, and allowing it again restores them. Type the plugin key to confirm."
     },
     "toast": {
       "enabled": "{name} enabled",
@@ -996,18 +996,18 @@
     "supportedTitle": "Compatible version and known issues",
     "version": "Verified backend version: {version}. Other versions are not verified.",
     "knownTitle": "Known issues and deployment conditions:",
-    "knownUnavailable": "The known issues in the plugin catalog cannot be read right now; check them later under \"Model gateway plugins\".",
-    "unsupported": "The management capabilities available to the connection are shown as badges under \"Quota and usage\" below (they depend on the plugin and the management tier); backend-reported figures are read-only and not for settlement. Models can be fetched from the backend when adding them."
+    "knownUnavailable": "Known issues cannot be loaded right now. Check them later under \"Model gateway plugins\".",
+    "unsupported": "Available management capabilities are listed under \"Quota and usage\" below. Figures reported by the backend are not for settlement."
   },
   "external": {
     "title": "Quota and usage (backend reported, not for settlement)",
-    "description": "Read live through the Gateway from the external backend's own figures when you open this page, in the backend's own units; never added to the OpenGent ledger or split across members.",
+    "description": "Reads the backend's own figures live when you open this page, in the backend's units. They are not added to the OpenGent ledger or split across members.",
     "refresh": "Read again",
     "capabilitiesLabel": "Management capabilities",
-    "empty": "The connection has no backend data to read at its management level (with the inference credential only, CLIProxyAPI offers nothing; a New API single-user credential, or a dedicated level checked on any backend, gives more).",
+    "empty": "This connection has no readable data at its current management level.",
     "observedAt": "Read at {time}",
-    "backendVersion": "backend version {version}",
-    "versionMismatch": "the backend version differs from the locked version; figures are indicative",
+    "backendVersion": "Backend version {version}",
+    "versionMismatch": "The backend version differs from the verified version; figures are for reference only",
     "capabilities": {
       "quota.read": "Quota",
       "usage.read": "Usage",
@@ -1030,19 +1030,19 @@
       "unsupported": "Unavailable: {reason} (needs: {tier})"
     },
     "reasons": {
-      "not_offered": "not offered by the backend at the locked version",
-      "not_verified": "not implemented or verified yet",
-      "tier_unavailable": "the connection lacks the required management tier",
-      "credential_scope_missing": "The management credential lacks a permission this capability needs (New API: api_key:reveal)",
-      "tenant_disabled": "plugin not enabled for this tenant",
-      "platform_denied": "denied by the platform",
-      "digest_mismatch": "digest mismatch",
-      "connection_disabled": "connection disabled"
+      "not_offered": "Not offered by the backend",
+      "not_verified": "Not implemented or verified yet",
+      "tier_unavailable": "The connection lacks the required management level",
+      "credential_scope_missing": "The management credential lacks a required permission (New API: api_key:reveal)",
+      "tenant_disabled": "Plugin not enabled for this tenant",
+      "platform_denied": "Denied by the platform",
+      "digest_mismatch": "Plugin failed its integrity check",
+      "connection_disabled": "Connection disabled"
     },
     "classes": {
       "auth": "Credential rejected",
       "rate_limited": "Rate-limited by the backend",
-      "upstream_http": "The backend returned an error status",
+      "upstream_http": "The backend returned an error",
       "upstream_unreachable": "Cannot reach the backend",
       "timeout": "Read timed out (10 s)",
       "bad_request": "The backend rejected the request",
@@ -1051,11 +1051,11 @@
       "disabled": "The connection or plugin is disabled",
       "no_credential": "No usable credential",
       "no_address": "No usable backend address",
-      "plugin_unavailable": "The Gateway does not have this plugin",
-      "internal": "Gateway internal error",
-      "management_not_configured": "Needs a management credential; none is configured",
-      "management_forbidden": "The backend rejected the credential; no further reads until it is updated",
-      "isolation_required": "Needs the single-user or dedicated-backend isolation conditions",
+      "plugin_unavailable": "The model gateway does not have this plugin",
+      "internal": "Model gateway internal error",
+      "management_not_configured": "No management credential configured",
+      "management_forbidden": "The backend rejected the credential. No further reads until it is updated",
+      "isolation_required": "Requires single-user or dedicated-backend isolation",
       "backend_precondition": "A backend precondition is not met"
     },
     "units": {
@@ -1148,7 +1148,7 @@
       "truncated": "Only the first 500 models are shown."
     },
     "requests": {
-      "title": "Recent requests (backend log, at most 100)",
+      "title": "Recent requests (at most 100)",
       "filter": "Filter by request ID",
       "filterPlaceholder": "Backend request ID",
       "apply": "Filter",
@@ -1164,7 +1164,7 @@
       "useTime": "Duration",
       "useTimeValue": "{n} s",
       "useTimeStream": "{n} s, streaming",
-      "truncated": "There are older requests in the range; filter by request ID to find one.",
+      "truncated": "Older requests exist. Filter by request ID.",
       "cost": "Cost",
       "cache": "Cache read / write {read} / {write}",
       "account": "Account {id}",
@@ -1184,7 +1184,7 @@
     },
     "accounts": {
       "title": "External accounts (backend reported)",
-      "description": "Upstream accounts / channels of a dedicated backend: only the masked name, the provider and the status are shown, no emails, account identifiers or credentials. Read live when opened.",
+      "description": "The backend's upstream accounts and channels. Only names, providers and statuses are shown, never emails, identifiers or credentials. Read live when opened.",
       "label": "Name",
       "provider": "Provider",
       "status": "Status",
@@ -1194,20 +1194,20 @@
     },
     "reconcile": {
       "title": "Reconciliation report",
-      "description": "Compares the backend's per-request records with the OpenGent ledger by backend request ID. Read live when you generate it, never stored or polled; the report is read-only and never corrects the OpenGent ledger, and backend-reported figures are not for settlement.",
+      "description": "Compares the backend's records with the OpenGent ledger by backend request ID. Read live when generated, never stored. The report is read-only, never changes the ledger, and backend figures are not for settlement.",
       "unavailable": "A reconciliation report cannot be generated for this connection: {reason}",
       "from": "From (UTC)",
       "to": "To (UTC)",
       "generate": "Generate report",
-      "rangeHelp": "Dates are UTC: at most {days} days, starting within the last {retention} days (attempt records are kept {retention} days).",
-      "hint": "Choose a date range and click “Generate report”. Each report reads the backend live.",
+      "rangeHelp": "Dates are UTC. The range can be at most {days} days, within the last {retention} days (records are kept for {retention} days).",
+      "hint": "Pick a date range, then click \"Generate report\". Each report reads the backend live.",
       "errors": {
         "required": "Choose a date",
         "future": "The end date cannot be after today (UTC)",
         "order": "The start date cannot be after the end date",
         "tooOld": "The start date cannot be more than {retention} days ago",
         "tooLong": "The range can be at most {days} days",
-        "server": "Invalid date range: start within the last {retention} days, end no later than today (UTC), at most {days} days"
+        "server": "Invalid range: within the last {retention} days, ending no later than today (UTC), at most {days} days"
       },
       "countsLabel": "Reconciliation counts",
       "counts": {
@@ -1222,12 +1222,12 @@
         "ledger_attempts": "OpenGent attempts",
         "backend_records": "Backend records"
       },
-      "countsHelp": "No request ID: attempts for which the backend returned no request ID cannot be matched one by one. Unbilled failed attempts: the backend only records billed requests, so this is expected. Not compared: records skipped because a read was truncated, they started outside the range or started just now.",
+      "countsHelp": "No request ID: the backend returned none, so they cannot be matched one by one. Unbilled failed attempts: the backend only records billed requests; expected. Not compared: skipped due to truncated reads, starting outside the range, or having just started.",
       "window": "Compared {since} – {until}",
       "unit": "Backend amounts in {unit}",
-      "ledgerTruncated": "Many OpenGent attempts; only the period that was read is compared.",
-      "backendTruncated": "Many backend records; only the period that was read is compared.",
-      "costNotCompared": "Costs are not compared: the backend's unit is {unit}, not USD.",
+      "ledgerTruncated": "Many OpenGent records; only the part that was read is compared.",
+      "backendTruncated": "Many backend records; only the part that was read is compared.",
+      "costNotCompared": "Costs were not compared: the backend amounts are in {unit}, not USD.",
       "differences": "Differences",
       "filterKind": "Filter by difference type",
       "allKinds": "All types",
@@ -1249,10 +1249,10 @@
       "convertedCost": "Converted {cost} USD",
       "actualCost": "Actual deduction {cost} {unit}",
       "notes": {
-        "quota_per_unit_unavailable": "The backend didn't report a usable QuotaPerUnit, so costs weren't compared this time.",
-        "rotated_tokens_missing": "Only the current inference token's records were read: requests sent with tokens replaced by a managed rotation show up as missing on the backend."
+        "quota_per_unit_unavailable": "The backend reported no usable QuotaPerUnit, so costs were not compared.",
+        "rotated_tokens_missing": "Only the current inference key's records were read. Requests sent with keys replaced by rotation show up as missing on the backend."
       },
-      "costConverted": "Costs were compared after converting quota points to US dollars at a QuotaPerUnit of {qpu} (quota points per dollar).",
+      "costConverted": "Costs were compared after converting to US dollars at QuotaPerUnit {qpu} (quota points per dollar).",
       "scopeLabel": "Records read: {scope}"
     }
   },
@@ -1262,9 +1262,9 @@
       "self": "Single-user credential (New API common-user PAT)",
       "dedicated": "Dedicated backend"
     },
-    "help": "The management level decides which backend data can be read. \"Inference credential only\" needs no management credential; \"Dedicated backend\" uses the backend's global management credential and is only for a backend that serves this tenant alone.",
-    "selfHelp": "In New API, create a common user just for this connection, sign in to the console as that user and create a personal access token (nap_…, permissions profile, usage, api_key and wallet); enter it as the management credential and that user's ID or username as the isolation scope. After saving, the Gateway checks which user owns the token; the level is enabled only if it matches and the user is not an administrator.",
-    "notOffered": "This type can read with the inference credential only.",
+    "help": "The management level decides which backend data can be read. \"Inference credential only\" needs no management credential. \"Dedicated backend\" uses the backend's global management credential and only applies to a backend serving this tenant alone.",
+    "selfHelp": "In New API, create a common user just for this connection. Sign in to its console and create a personal access token (nap_…, permissions profile, usage, api_key, wallet). Enter it as the management credential and that user's ID or username as the isolation scope. After saving, the model gateway checks which user owns the token; the level is enabled only if it matches and the user is not an admin.",
+    "notOffered": "This type can use the inference credential only.",
     "label": "Management level",
     "identity": "Backend identity: user {id}",
     "checkedAt": "Checked {time}",
@@ -1274,26 +1274,26 @@
     "failedReason": "Reason: {reason}",
     "results": {
       "pending": "Saved; waiting for the check result.",
-      "ok": "The token belongs to the user named by the isolation scope; the connection has the single-user level.",
-      "identity_mismatch": "The token belongs to another user ({id}), not the isolation scope; the connection has the inference level only.",
-      "privileged_credential": "The token belongs to a New API administrator or root. That is a global credential and cannot be used as a single-user credential.",
-      "unavailable": "The check could not run through the Gateway when saving (the model gateway is off or the Gateway is unreachable). Check again later.",
-      "failed": "The check failed; the connection has the inference level only.",
-      "not_privileged": "The credential is not the backend's global management credential (for example a common user's token); the connection does not have the dedicated level.",
-      "shared_backend": "A connection of another tenant points at the same backend, so the connection does not have the dedicated level; check again once the backend is no longer shared.",
-      "bundled_backend": "The connection points at the Sub2API bundled with the platform and can use the inference level only."
+      "ok": "The token matches the user in the isolation scope; the single-user level is enabled.",
+      "identity_mismatch": "The token belongs to another user ({id}), not the isolation scope. The connection stays at the inference level.",
+      "privileged_credential": "This token is a New API admin token, a global credential. It cannot be used as a single-user credential.",
+      "unavailable": "The model gateway was off or unreachable when saving, so the check could not run. Check again later.",
+      "failed": "The check failed. The connection stays at the inference level.",
+      "not_privileged": "This credential is not the backend's global management credential (for example, a common user's token). The connection does not get the dedicated level.",
+      "shared_backend": "Another tenant's connection points at the same backend, so the dedicated level is not granted. Check again once the backend is no longer shared.",
+      "bundled_backend": "This connection uses the Sub2API bundled with the platform and can use the inference level only."
     },
-    "dedicatedHelp": "Enter the backend's global management credential (the CLIProxyAPI management key, the Sub2API Admin API key, or a New API administrator's access token with profile, channel:read, group:read and log:read). After saving, the Gateway checks the credential and the platform checks that no other tenant's connection points at the same backend.",
-    "dedicatedNotAllowed": "The platform has not allowed dedicated management for this plugin; a super admin can turn it on under Model gateway plugins.",
+    "dedicatedHelp": "Enter the backend's global management credential: the CLIProxyAPI management key, the Sub2API Admin API key, or a New API admin personal access token (permissions profile, channel:read, group:read, log:read). After saving, the model gateway checks the credential and that no other tenant's connection points at the same backend.",
+    "dedicatedNotAllowed": "The platform has not allowed the dedicated backend level for this plugin. A super admin can turn it on under Model gateway plugins.",
     "dedicatedWarningTitle": "A global management credential controls the whole backend",
-    "dedicatedWarning": "This credential can read and change the backend's whole configuration, accounts and logs. Use it only for a backend deployed for this tenant alone, not shared with other tenants or teams. The platform's uniqueness check compares addresses only and cannot see DNS aliases and similar setups; it is best effort.",
+    "dedicatedWarning": "This credential can read and change the backend's whole configuration, accounts and logs. Use it only for a backend deployed for this tenant alone. The platform's duplicate check compares addresses only and cannot catch DNS aliases and similar setups.",
     "attestationLabel": "Type the connection name to confirm",
     "attestationHelp": "Type \"{name}\" to confirm that the backend serves this tenant only. Who confirmed and when is recorded.",
     "attested": "{by} confirmed at {time} that the backend serves this tenant only"
   },
   "keyRotation": {
     "title": "Inference key rotation",
-    "description": "The platform creates a new inference key on the backend, verifies it with an inference probe, stores it, then deletes the old key. If any step fails the old key keeps working and a partially created key is cleaned up. The new key is never shown.",
+    "description": "The platform creates a new inference key on the backend, verifies it, stores it, then deletes the old key. If a step fails, the old key keeps working and a partly created key is cleaned up. The new key is never shown.",
     "rotate": "Rotate inference key",
     "unavailable": "The inference key of this connection cannot be rotated: {reason}",
     "accepted": "Started rotating the inference key of {name}",
@@ -1301,12 +1301,12 @@
     "confirmIntro": "The platform will:",
     "steps": {
       "create": "Create a new inference key on the backend (named opengent-<connection>-<seq>)",
-      "verify": "Verify the new key with an inference probe",
+      "verify": "Verify the new key with a test request",
       "store": "Store the new key encrypted and start using it",
       "revoke": "Delete the old key",
-      "keep": "Keep the original inference key (the connection is set not to delete it)"
+      "keep": "Keep the original key (the connection is set not to delete it)"
     },
-    "confirmSafety": "If any step fails the old key keeps working and a partially created key is cleaned up. The new key is never shown to anyone.",
+    "confirmSafety": "If any step fails, the old key keeps working and a partly created key is cleaned up. The new key is never shown to anyone.",
     "latest": "Latest rotation",
     "never": "The inference key has not been rotated yet",
     "startedAt": "Started {time}",
@@ -1315,54 +1315,54 @@
     "succeeded": "The new key is active and the inference credential is updated.",
     "failed": "Rotation failed: {reason}. The old key keeps working.",
     "warnings": {
-      "old_key_not_revoked": "The new key is active, but the old key could not be deleted (it still works); deletion is retried on the next rotation.",
-      "cleanup_pending": "A key left by a failure was not cleaned up; cleanup is retried on the next rotation.",
-      "original_key_kept": "The new key is in use. As the connection is set to, the original inference key was kept and is still usable on the backend."
+      "old_key_not_revoked": "The new key is active, but the old key could not be deleted and still works. Deletion is retried on the next rotation.",
+      "cleanup_pending": "A key left by a failure was not cleaned up. Cleanup is retried on the next rotation.",
+      "original_key_kept": "The new key is in use. As configured, the original key was kept and still works on the backend."
     },
     "errorCodes": {
-      "old_key_not_found": "The backend cannot find the inference key the connection uses",
+      "old_key_not_found": "The backend cannot find the inference key this connection uses",
       "old_key_ambiguous": "Several backend keys match the current inference key, so the one to replace is unclear",
-      "version_mismatch": "The backend version is not the locked version; nothing was changed",
-      "verification_failed": "The new key failed the inference probe",
+      "version_mismatch": "The backend version differs from the verified version; nothing was changed",
+      "verification_failed": "The new key failed the test request",
       "connection_changed": "The connection's inference credential was changed during the rotation",
       "interrupted": "The rotation was interrupted",
-      "capability_unavailable": "The connection no longer has the rotation capability",
-      "unavailable": "The Gateway is unreachable",
+      "capability_unavailable": "The connection no longer supports rotation",
+      "unavailable": "The model gateway is unreachable",
       "unknown": "unknown reason ({code})"
     }
   },
   "connectionOptions": {
     "saved": "Connection options saved",
     "quotaPerUnit": "Compare costs using QuotaPerUnit",
-    "quotaPerUnitHelp": "Off by default: New API's quota points aren't compared with OpenGent's estimates. When on, quota points are converted to US dollars with the QuotaPerUnit the backend reports (quota points per dollar), and a gap of more than 1% is a cost mismatch. The converted amount includes the backend's group ratios, so it may not match how catalog estimates are calculated. If the backend doesn't report a QuotaPerUnit, the report says so and skips the cost comparison.",
+    "quotaPerUnitHelp": "Off by default: New API's quota points are not compared with OpenGent's estimates. When on, they are converted at the QuotaPerUnit the backend reports (quota points per dollar), and a gap over 1% is a cost mismatch. The converted amount includes the backend's group multipliers, so it may differ from catalog estimates. If the backend reports no QuotaPerUnit, the report says so and skips the cost comparison.",
     "scope": "Backend records to reconcile",
     "scopes": {
       "backend_user": "Whole backend user (default)",
-      "current_token": "Current inference token only"
+      "current_token": "Current inference key only"
     },
     "scopeHelp": {
-      "backend_user": "Reads every consumption log entry of the backend user the management credential belongs to. Requests made with that user's other tokens show up as missing in OpenGent.",
-      "current_token": "Reads only the entries of the connection's current inference token. Requests made with the user's other tokens no longer show up, but requests sent with tokens replaced by a managed rotation show up as missing on the backend."
+      "backend_user": "Reads every consumption log of the backend user the management credential belongs to. Requests made with that user's other keys show up as missing in OpenGent.",
+      "current_token": "Reads only the current inference key's records. Other keys' requests no longer appear, but requests sent with keys replaced by rotation show up as missing on the backend."
     },
     "deleteOriginalKey": "Delete the original inference key after the first rotation",
     "deleteOriginalKeyOn": "On by default: once the new key is in use, the first rotation deletes the inference key the admin originally entered.",
-    "deleteOriginalKeyOff": "Off: the first rotation keeps the original inference key, which stays usable on the backend (delete it yourself if needed). Later rotations delete only keys OpenGent created."
+    "deleteOriginalKeyOff": "Off: the first rotation keeps the original key, which still works on the backend (delete it yourself if needed). Later rotations delete only keys OpenGent created."
   },
   "backendCostSync": {
     "title": "Sync backend actual costs",
-    "description": "Records the backend's per-request actual costs against the matching requests by backend request ID (a separate cost type that only tenant admins see under Model usage / Backend actual costs), where the matching request's catalog estimate is shown as reversed. The ledger and the numbers members see do not change and nothing is written to the backend; the backend is only read when you click.",
+    "description": "Records the backend's per-request actual costs on matching requests. Only tenant admins see them under Model usage / Actual backend costs; the ledger and backend are unchanged.",
     "off": "Turn on \"Record external backend actual costs\" in Model gateway settings to sync.",
-    "unavailable": "This connection cannot reconcile (New API needs a single-user credential or a dedicated backend, Sub2API a dedicated backend), so backend costs cannot be synced.",
+    "unavailable": "This connection cannot reconcile, so backend costs cannot be synced. New API needs a single-user credential or dedicated backend; Sub2API needs a dedicated backend.",
     "from": "From (UTC)",
     "to": "To (UTC)",
     "sync": "Sync backend costs",
     "invalidRange": "Choose a range of at most {days} days within the last {retention} days (UTC).",
-    "result": "Recorded {recorded} backend costs (unit: {unit}); {unmatched} backend records had no matching request; {records} read in total.",
+    "result": "Recorded {recorded} backend costs (unit {unit}); {unmatched} backend records had no matching request; {records} read in total.",
     "truncated": "The backend had more records than the read limit; only the most recent were synced."
   },
   "providerPresets": {
     "title": "Quick presets",
-    "description": "Pick an official vendor or popular aggregator to pre-fill multi-protocol endpoints. Paste an API key and save — every field stays editable.",
+    "description": "Pick an official vendor or common relay to prefill each protocol's URL. Paste an API key and save. Every URL stays editable.",
     "searchPlaceholder": "Search vendors or relays…",
     "categories": {
       "all": "All",
@@ -1382,43 +1382,43 @@
     },
     "officialDocs": "Docs",
     "getApiKey": "Get API key",
-    "recommendedLoaded": "Loaded {count} recommended plan models — toggle or add more below.",
-    "keysCleared": "Destination changed — cleared unsaved API key(s) so credentials are never sent to the wrong provider. Please re-enter."
+    "recommendedLoaded": "Loaded {count} recommended models for this plan. Adjust them as needed.",
+    "keysCleared": "The destination changed. Unsaved API keys were cleared so credentials are never sent to the wrong party. Enter them again."
   },
   "routeHealth": {
     "unpublishedTitle": "Not published yet",
-    "unpublishedDescription": "Publish this route group to inspect live per-member and per-account cooldowns, TTFT/TPS latency, concurrency, and RPM load in the Gateway.",
-    "gatewayOnline": "Gateway online",
-    "gatewayOffline": "Gateway unreachable",
-    "gatewayOfflineBanner": "Cannot reach the Gateway runtime endpoint right now. Showing published static topology and disabled diagnostics only — live cooldowns and metrics are unavailable.",
-    "legacyGatewayBanner": "The sampled Gateway replica did not report an instance ID (legacy Gateway version). Live health remains read-only and cooldown resets are disabled until Gateway replicas are upgraded.",
+    "unpublishedDescription": "After you publish this route group, live cooldowns, first-token latency, output speed, concurrency and RPM load appear for each member and account.",
+    "gatewayOnline": "Model gateway online",
+    "gatewayOffline": "Model gateway unreachable",
+    "gatewayOfflineBanner": "The model gateway cannot be reached right now. Only the published configuration and disable reasons are shown; cooldowns and live metrics are unavailable.",
+    "legacyGatewayBanner": "The connected model gateway is an older version. Live health is read-only and cooldowns cannot be reset until it is upgraded.",
     "checkedAt": "Checked {time}",
     "revisionTag": "Revision v{n}",
     "autoRefresh": "Auto-refresh 10s",
     "refresh": "Refresh",
     "resetAll": "Reset all cooldowns",
-    "resetDrain": "Reset drain cursor",
+    "resetDrain": "Reset use-up position",
     "resetMember": "Reset member",
     "resetAccount": "Reset",
-    "resetDone": "Cleared {cooldowns} cooldown(s), {sunk} sunk marker(s), and {slowStarts} slow-start counter(s).",
-    "resetDoneWithDrain": "Cleared {cooldowns} cooldown(s), {sunk} sunk marker(s), {slowStarts} slow-start counter(s), and reset the drain cursor.",
-    "resetDrainOnlyDone": "Reset the drain cursor (account cooldowns unchanged).",
-    "resetDrainNoop": "The drain cursor is already at its initial position.",
-    "resetNoop": "No active cooldowns, sunk markers, or slow-start counters to clear.",
-    "inMemoryNotice": "Runtime cooldowns and speed metrics live in memory on the active Gateway instance and are not persisted.",
-    "drainActive": "Drain active",
-    "sunkTag": "Rate-limit sunk",
+    "resetDone": "Cleared {cooldowns} cooldown(s), {sunk} rate-limit reordering(s), and {slowStarts} slow-start counter(s).",
+    "resetDoneWithDrain": "Cleared {cooldowns} cooldown(s), {sunk} rate-limit reordering(s), and {slowStarts} slow-start counter(s), and reset the use-up position.",
+    "resetDrainOnlyDone": "Reset the use-up position. Account cooldowns are unchanged.",
+    "resetDrainNoop": "The use-up position is already at the start.",
+    "resetNoop": "No cooldowns, rate-limit reorderings or slow-start counters are active.",
+    "inMemoryNotice": "Cooldown and speed data is kept in the model gateway process and resets when it restarts.",
+    "drainActive": "Draining current member",
+    "sunkTag": "Rate-limit moved to end",
     "slowStarts": "Slow start {count}/2",
     "recovering": "Recovering",
     "failures": "{count} failure(s)",
     "unlimited": "Unlimited",
-    "noAccounts": "No active credentialed accounts on this provider.",
+    "noAccounts": "No enabled accounts on this connection.",
     "columns": {
       "account": "Account",
       "status": "Status",
       "cooldown": "Cooldown / flags",
       "speed": "Recent speed",
-      "load": "Concurrency / RPM / usage",
+      "load": "Concurrency / RPM / recent usage",
       "actions": "Actions"
     },
     "accountKind": {
@@ -1451,31 +1451,31 @@
     },
     "cooldownBy": {
       "cooldown": "Default cooldown",
-      "backoff": "Backoff",
+      "backoff": "Growing delay",
       "retry-after": "Retry-After",
-      "auth": "Auth circuit"
+      "auth": "Repeated auth failures"
     },
     "loadInflight": "In-flight {inflight}/{max}",
     "loadInflightUnlimited": "In-flight {inflight} (unlimited)",
     "loadQueued": "Queued {queued}",
     "loadRpm": "RPM {rpm}/{max}",
     "loadRpmUnlimited": "RPM unlimited (unmetered)",
-    "loadTokens": "Decayed {tokens} tok",
+    "loadTokens": "Recent {tokens} tokens",
     "loadUnknown": "Live load unknown",
     "limitConcConfigured": "Concurrency cap {max} (live unknown)",
     "limitRpmConfigured": "RPM cap {max} (live unknown)",
     "unavailable": "Unavailable",
-    "ttftValue": "TTFT {ms} ms",
-    "tpsValue": "{tps} tok/s",
-    "noSpeed": "No samples",
+    "ttftValue": "First token {ms} ms",
+    "tpsValue": "{tps} tokens/s",
+    "noSpeed": "No speed data yet",
     "noCooldown": "Ready"
   },
   "policies": {
-    "subtitle": "Evaluate declarative, bounded, purely in-memory guardrail and routing preference rules before upstream dispatch (no regex or prompt storage by default; optional bounded regex and system prompt injection when enabled).",
-    "readOnlyNotice": "Read-only view (auditor role): you can inspect active policies and run the dry-run simulator, but cannot create, edit or delete rules.",
+    "subtitle": "Tenant deny and rewrite rules run by priority before requests reach the upstream. By default only request metadata is matched; opt-in switches enable content and regex matching.",
+    "readOnlyNotice": "Read-only view (auditor role): you can inspect policies and run the simulator, but not create, edit or delete rules.",
     "actions": {
       "create": "New policy",
-      "simulate": "Dry-run simulator",
+      "simulate": "Simulate",
       "edit": "Edit",
       "delete": "Delete"
     },
@@ -1488,7 +1488,7 @@
       "virtual_key": "Model API key"
     },
     "efforts": {
-      "none": "None",
+      "none": "Off",
       "low": "Low",
       "medium": "Medium",
       "high": "High",
@@ -1537,11 +1537,11 @@
     },
     "empty": {
       "title": "No policy rules yet",
-      "description": "Create declarative policies to cap output tokens, deny specific models or UTC windows, prefer providers or force in-memory PII redaction."
+      "description": "Create policies to cap output tokens, deny models or time windows, prefer providers, or force PII masking."
     },
     "deleteConfirm": {
       "title": "Delete policy \"{name}\"?",
-      "description": "This takes effect immediately on subsequent model gateway requests and cannot be undone."
+      "description": "Takes effect immediately on subsequent model gateway requests and cannot be undone."
     },
     "toast": {
       "created": "Policy rule created",
@@ -1553,7 +1553,7 @@
     "dialog": {
       "createTitle": "New policy rule",
       "editTitle": "Edit policy rule",
-      "description": "Evaluated in memory by ascending priority (lower numbers run first). Changes take effect immediately on the next /m/ request.",
+      "description": "Evaluated by priority; lower numbers run first. Changes take effect on the next request.",
       "name": "Policy name",
       "namePlaceholder": "e.g. Cap overnight output tokens",
       "desc": "Description (optional)",
@@ -1578,14 +1578,14 @@
       "timeWindow": "UTC time window (hours 0–23, optional; start > end wraps past midnight)",
       "startHour": "Start hour",
       "endHour": "End hour",
-      "contentSection": "Ephemeral request-shape signals (only evaluated in memory when tenant content routing is enabled)",
+      "contentSection": "Request content signals (requires tenant \"Auto-route by content\")",
       "hasTools": "Contains tools",
       "hasImages": "Contains images or files",
       "minMessageChars": "Min message chars",
       "maxMessageChars": "Max message chars",
       "promptRegexes": "Prompt regexes (one per line, max 8)",
       "promptRegexesPlaceholder": "(?i)confidential|secret-project",
-      "promptRegexesDisabled": "Enable policy regex in platform & tenant gateway settings to save regex conditions.",
+      "promptRegexesDisabled": "Turn on the policy regex switch in platform and tenant model gateway settings first.",
       "injectSystemPrompt": "Inject system prompt",
       "injectSystemPromptUnset": "Do not inject",
       "injectSystemPromptPrepend": "Prepend to system prompt",
@@ -1593,19 +1593,19 @@
       "injectSystemPromptReplace": "Replace system prompt",
       "injectSystemPromptContent": "System prompt text",
       "injectSystemPromptPlaceholder": "Always respond in accordance with company security guidelines.",
-      "injectSystemPromptDisabled": "Enable system prompt injection in platform & tenant gateway settings to save this action.",
+      "injectSystemPromptDisabled": "Turn on the system prompt switch in platform and tenant model gateway settings first.",
       "actionsHeading": "Actions (configure at least one)",
       "actionKind": "Action type",
       "actionGuardrail": "Guardrail rewrite / routing preference",
       "actionDeny": "Deny pre-dispatch (403 POLICY_DENIED)",
-      "denyHelp": "Rejects matching requests before upstream dispatch with fixed code POLICY_DENIED (never echoes prompts). Deny cannot be combined with mutating actions.",
+      "denyHelp": "Matching requests are denied with the fixed code POLICY_DENIED; the upstream is not called and prompts are never echoed. Deny cannot be combined with rewrite actions.",
       "capMaxTokens": "Cap output tokens (1–1000000)",
       "setReasoningEffort": "Override reasoning effort",
       "effortUnset": "Do not override",
-      "preferProviders": "Prefer providers (ordered by selection; preserves context-window and cooldown partitioning)",
-      "unavailableRef": "{id} (unavailable — click to remove)",
-      "refsLoadWarning": "Some project, route-group, or provider lists failed to load; selected IDs not in the loaded list are shown neutrally so they are not removed by mistake.",
-      "requirePii": "Require in-memory PII auto-masking (mutually exclusive with stateful session continuations)",
+      "preferProviders": "Prefer providers (in selection order)",
+      "unavailableRef": "{id} (unavailable, click to remove)",
+      "refsLoadWarning": "Some lists failed to load. Selected items not in a loaded list are kept so they are not removed by mistake.",
+      "requirePii": "Require PII masking (mutually exclusive with Responses continuations)",
       "validationName": "Enter a valid policy name (1–80 printable characters).",
       "validationDescription": "Description must be at most 256 printable characters with no control characters.",
       "validationPriority": "Priority must be an integer between 0 and 10000.",
@@ -1620,8 +1620,8 @@
       "validationWindow": "Provide both UTC start and end hours and ensure they differ."
     },
     "simulator": {
-      "title": "Policy dry-run simulator",
-      "description": "Test synthetic request metadata and optional shape signals in memory against active tenant policies without calling any upstream LLM.",
+      "title": "Policy simulator",
+      "description": "Enter a simulated request to see which active policies match and what the final actions are. No upstream model is called.",
       "callerKind": "Caller kind",
       "protocol": "Client protocol",
       "modelSlug": "Model slug",
@@ -1632,11 +1632,11 @@
       "projectQuickPick": "Quick fill my projects:",
       "routeGroupId": "Route group (optional)",
       "routeGroupIdPlaceholder": "Optional route group ID (e.g. mrg_...)",
-      "routeGroupReadOnlyHint": "Your role cannot list route groups; when entering a route group ID, match its model slug for full routing simulation, or clear the model slug to evaluate policies only.",
+      "routeGroupReadOnlyHint": "Your role cannot list route groups. When entering a route group ID, also enter its model slug for full routing, or clear the model slug to evaluate policies only.",
       "anyOption": "Any",
       "stream": "Streaming request",
       "requestBytes": "Request body size (bytes)",
-      "evaluatedAt": "Simulated UTC timestamp (ISO-8601, blank for now)",
+      "evaluatedAt": "Simulated UTC time (ISO-8601, blank for now)",
       "hasTools": "Has tools",
       "hasImages": "Has images/files",
       "messageChars": "Message characters",
@@ -1647,16 +1647,16 @@
       "validationPromptBytes": "Sample prompt must be at most {max} bytes (UTF-8).",
       "run": "Run simulation",
       "resultHeading": "Simulation result",
-      "matchedKeywords": "Simulated matched keywords (comma-separated, dry-run only)",
+      "matchedKeywords": "Simulated matched keywords (comma-separated, for testing routing rules only, not saved)",
       "matchedKeywordsPlaceholder": "e.g. urgent, translate",
-      "promptText": "Sample prompt text (optional, in-memory only for testing regex rules; never stored or logged)",
-      "promptTextPlaceholder": "Enter sample prompt text to test prompt_regexes matching",
+      "promptText": "Sample prompt (optional, for testing regex rules only, never saved or logged)",
+      "promptTextPlaceholder": "Enter sample prompt text to test prompt regex matching",
       "simulateRouteBtn": "Simulate routing",
       "stageContentRoute": "Content routing",
       "contentRouteMatched": "Matched rule \"{name}\" / member #{index}",
       "contentRouteNoMatch": "No content rule matched (uses default route strategy order)",
       "stageCandidates": "Final candidate order",
-      "noCandidates": "No published route group matched this model slug (policy evaluation only).",
+      "noCandidates": "No published route group matches this model slug (policy evaluation only).",
       "promotedByRule": "Content rule",
       "promotedByPolicy": "Policy preferred",
       "stageOutcome": "Effective outcome",
@@ -1665,20 +1665,20 @@
       "piiEffectiveOn": "In-memory PII masking: active",
       "overridesHeading": "Precedence & overrides",
       "overrides": {
-        "policy_prefer_overrides_content_rule": "Policy prefer_provider_ids overrides the member promoted by the content rule.",
-        "policy_effort_overrides_content_rule": "Policy reasoning effort override takes precedence over the effort set by the content rule.",
-        "content_routing_disabled_by_tenant": "Tenant content routing is disabled; content rules and decision models will not run on live traffic.",
-        "decision_model_not_invoked_in_dry_run": "A decision model is configured on this route group; dry-run simulation skips live LLM calls.",
-        "policy_pii_overrides_route_bypass": "A tenant policy enforces require_pii_redaction, which takes precedence over this route group's bypass override.",
-        "project_not_allowed_on_route_group": "The selected project is outside this route group's allowed projects; the live gateway returns 404."
+        "policy_prefer_overrides_content_rule": "The policy's preferred provider overrides the member chosen by the content rule.",
+        "policy_effort_overrides_content_rule": "The policy's reasoning effort overrides the one set by the content rule.",
+        "content_routing_disabled_by_tenant": "Tenant content routing is off, so content rules and decision models do not run on live requests.",
+        "decision_model_not_invoked_in_dry_run": "This route group has a decision model. The simulation does not call it and shows only rule results.",
+        "policy_pii_overrides_route_bypass": "A tenant policy forces PII masking, which outranks this route group's skip-masking override.",
+        "project_not_allowed_on_route_group": "The selected project is outside this route group's allowed projects; live requests get 404."
       },
       "outcomeDenied": "Denied (403 POLICY_DENIED)",
-      "outcomeBlockedProject": "Denied (404 — project not allowed on route group)",
+      "outcomeBlockedProject": "Denied (404: project outside the route group's allowed projects)",
       "outcomeAllowed": "Allowed",
       "deniedBy": "Denied by: {name} ({id})",
       "contentOn": "Tenant content inspection enabled",
       "contentOff": "Tenant content inspection disabled",
-      "skippedContent": "Skipped {count} policy rule(s) requiring request-shape inspection or regex matching (enable content routing or the policy regex switch).",
+      "skippedContent": "Skipped {count} policy rule(s) that need content signals or regex matching (turn on content routing or the policy regex switch).",
       "effectiveActions": "Effective merged actions",
       "noEffectiveActions": "No rewrite actions (dispatched with original request and route-group defaults).",
       "matchedHeading": "Matched policies (priority order)",
@@ -1686,19 +1686,19 @@
     }
   },
   "gatewaySettings": {
-    "trigger": "Gateway settings",
+    "trigger": "Model gateway settings",
     "title": "Model gateway settings",
-    "description": "Quickly adjust model-gateway switches here; changes are saved directly to tenant security policy.",
+    "description": "Adjust the model gateway's security and runtime switches. Changes take effect immediately.",
     "sections": {
       "protection": "Inference guardrails & privacy",
       "d129": "Governance & Diagnostics (opt-in)",
-      "runtime": "Runtime & rollout behavior",
-      "keys": "Model API keys (virtual keys)"
+      "runtime": "Runtime and rollout",
+      "keys": "Model API keys"
     },
     "piiEnabled": "Enabled",
     "piiDisabled": "Disabled",
     "piiManage": "Configure PII rules",
-    "discardForPiiTitle": "Discard unsaved gateway settings?",
+    "discardForPiiTitle": "Discard unsaved model gateway settings?",
     "discardForPiiDescription": "You have unsaved changes in this drawer. Navigating to PII masking will close the drawer and discard them.",
     "discardForPiiConfirm": "Discard & continue",
     "routeViews": {
@@ -1709,16 +1709,16 @@
       "rules": "Policy rules",
       "pii": "PII masking"
     },
-    "legacyHint": "Full tenant security policy or legacy single-connection providers:",
+    "legacyHint": "More security settings and legacy providers:",
     "openLegacy": "Legacy providers",
     "openSecurity": "All security settings"
   },
   "healthOverview": {
     "openRequests": "Request log",
     "emptyTitle": "No published route groups",
-    "emptyDescription": "Once at least one route group is published, live member health, cooldown countdowns and active load appear here.",
-    "goToRouteGroups": "Go to routing & policies",
-    "liveHint": "State below is read from live model-gateway memory; open any group for full member and account diagnostics.",
+    "emptyDescription": "After route groups are published, live member health, cooldown countdowns and active load are summarized here.",
+    "goToRouteGroups": "Go to route groups",
+    "liveHint": "This state comes from live model gateway data. Open a route group for full member and account details.",
     "inspect": "Details",
     "inflightSummary": "{inflight} in-flight, {queued} queued",
     "cards": {
@@ -1732,25 +1732,25 @@
       "healthy": "Healthy",
       "degraded": "Degraded",
       "cooling": "All cooling",
-      "offline": "Gateway offline",
+      "offline": "Model gateway offline",
       "unknown": "Unknown"
     }
   },
   "autoGroups": {
     "title": "Auto-Groups",
-    "description": "Automatically group and publish matching models across providers on provider/catalog changes. Manual edits convert an auto group to manual mode; turning this off pauses future syncs without disrupting existing routes.",
+    "description": "Groups models with the same name across providers into route groups and publishes them. A manually edited group becomes manual; turning this off pauses future syncs without affecting existing routes.",
     "enable": "Enable Auto-Groups",
     "minProviders": "Min providers",
     "minProvidersOption": "≥ {count} provider(s)",
     "strategy": "Default strategy",
     "syncNow": "Sync now",
-    "syncDone": "Auto-Groups synced: {created} created, {updated} updated, {disabled} disabled, {skipped} manual skipped.",
+    "syncDone": "Auto route groups synced: {created} created, {updated} updated, {disabled} disabled, {skipped} manual skipped.",
     "badge": "Auto",
-    "badgeTitle": "Managed by Auto-Groups; saving manual edits switches this group to manual mode"
+    "badgeTitle": "Maintained by automatic route groups. Saving manual edits switches it to manual"
   },
   "defaultModels": {
     "title": "Agent default models",
-    "description": "Pin the preferred route group first in each Agent protocol list when provisioning instances; projects can override these defaults.",
+    "description": "Sets the preferred route group for each agent protocol when provisioning instances (first in the model list). Projects can override these defaults.",
     "autoOption": "Automatic (route group order)",
     "claudeCode": "Claude Code (Anthropic)",
     "codex": "Codex (Responses)",
@@ -1759,36 +1759,36 @@
   },
   "piiOverride": {
     "label": "PII masking override",
-    "hint": "Override the tenant-wide PII masking toggle for this route group; security policies enforcing require_pii_redaction always win.",
+    "hint": "Sets whether this route group overrides the tenant's PII masking toggle. Security policies that force PII masking always win.",
     "inherit": "Inherit tenant default",
     "force_on": "Force masking on",
-    "bypass": "Bypass masking (trusted internal model)"
+    "bypass": "Skip masking (trusted model)"
   },
   "piiPage": {
     "title": "PII masking",
-    "description": "Mask sensitive data in Gateway memory before upstream calls and restore placeholders in streaming replies. Custom and allowlist terms use exact literal matching; dry-run tests run in Gateway memory without logging.",
+    "description": "Masks content before it reaches the upstream and restores it in streaming replies. Custom and allowlist terms match literally. Test runs are never stored or logged.",
     "masterToggle": "Enable tenant default PII masking",
-    "masterHint": "When enabled, every route group set to Inherit masks matching content before forwarding to upstreams.",
+    "masterHint": "When enabled, every route group set to \"Inherit tenant default\" masks content before it reaches the upstream.",
     "categoriesHeading": "Built-in detection categories",
     "categories": {
-      "emails": "Email addresses (EMAIL)",
-      "phones": "Phone numbers (CN_PHONE)",
-      "ips": "IPv4 addresses (IP)",
+      "emails": "Email addresses",
+      "phones": "Phone numbers",
+      "ips": "IPv4 addresses",
       "secrets": "Secrets & tokens (sk- / AKIA / ghp_ / glpat-)",
-      "credit_cards": "Credit card numbers (Luhn validated)",
-      "national_ids": "National IDs / SSN (CN_ID / SSN)",
+      "credit_cards": "Credit card numbers",
+      "national_ids": "National IDs / SSN",
       "custom_terms": "Custom terms"
     },
     "customTerms": {
       "label": "Custom terms (exact literal match)",
-      "hint": "Matched longest-first as literal strings and replaced with placeholders (up to 100 terms, ≤ 128 bytes each). Useful for codenames or internal hostnames.",
+      "hint": "Matched literally and replaced with placeholders, longest first. Up to 100 terms, at most 128 bytes each. Useful for codenames, internal hostnames or customer names.",
       "placeholder": "Enter a literal term and press Add or Enter",
       "add": "Add",
       "empty": "No custom terms configured"
     },
     "allowlistTerms": {
       "label": "Allowlist terms (never mask)",
-      "hint": "Exact substrings matching the allowlist stay untouched (up to 100 terms). Useful for synthetic emails or documentation IPs.",
+      "hint": "Text that exactly matches an allowlisted term is not masked. Up to 100 terms. Useful for test emails or sample addresses.",
       "placeholder": "Enter an allowlisted term and press Add or Enter",
       "add": "Add",
       "empty": "No allowlist terms configured"
@@ -1797,8 +1797,8 @@
     "duplicateTerm": "\"{term}\" is already in the list.",
     "limitReached": "Up to 100 terms can be configured.",
     "tryIt": {
-      "title": "Try it (live dry run)",
-      "description": "Test the current form rules directly in Gateway memory without saving first; no plaintext is logged or persisted.",
+      "title": "Try it",
+      "description": "Test the rules currently in the form without saving first. Nothing is logged or stored.",
       "inputLabel": "Sample text",
       "inputPlaceholder": "e.g. Reach alice@example.com at 10.20.30.40 with key sk-1234567890abcdefghij",
       "run": "Run dry test",
@@ -1811,36 +1811,36 @@
   "magpiePlugins": {
     "button": "Magpie plugins",
     "title": "Magpie provider plugins",
-    "description": "Install platform-allowlisted OpenCode v1 / Magpie third-party provider plugins in an isolated Gateway sandbox to connect additional model vendors (tenants are responsible for upstream Terms of Service compliance).",
+    "description": "Install platform-allowlisted OpenCode v1 / Magpie third-party provider plugins to connect more model vendors. You are responsible for the upstream Terms of Service.",
     "websiteLink": "Open {name} website",
     "tabs": {
       "installed": "Installed ({count})",
       "catalog": "Community catalog"
     },
     "gate": {
-      "platformOff": "Platform provider plugin support is currently disabled. Ask a super-admin to enable it under Platform Settings / Model gateway.",
-      "tenantOff": "Magpie provider plugins are disabled for this tenant. Enable “Allow Magpie / OpenCode v1 provider plugins” in Model Gateway Settings.",
-      "openSettings": "Open gateway settings"
+      "platformOff": "Provider plugins are not enabled on the platform. Ask a super admin to turn them on under Platform admin, Settings / Model gateway.",
+      "tenantOff": "Magpie provider plugins are not enabled for this tenant. Turn them on in Model gateway settings.",
+      "openSettings": "Open Model gateway settings"
     },
     "install": {
       "placeholder": "@scope/provider-plugin or github:owner/repo",
       "action": "Install",
       "installing": "Installing…",
       "success": "Installed plugin {name}",
-      "hint": "Installed inside Gateway with --ignore-scripts and verified SHA-256 package digest. Account credentials are stored envelope-encrypted in PostgreSQL."
+      "hint": "Packages are verified by digest and installed without running scripts. Account credentials are stored encrypted."
     },
     "catalog": {
       "searchPlaceholder": "Search Magpie community provider plugins…",
       "offlineNotice": "Remote Magpie registry is unavailable; enter a platform-allowlisted plugin spec manually.",
       "installed": "Installed",
       "notAllowed": "Not allowlisted",
-      "notAllowedHint": "Not on the platform Magpie provider plugin allowlist. Ask a super admin to approve this spec in Platform Settings / Model Gateway.",
+      "notAllowedHint": "Not on the platform Magpie provider plugin allowlist. Ask a super admin to approve this spec in Platform admin, Settings / Model gateway.",
       "website": "Website",
       "empty": "No matching provider plugins found."
     },
     "installed": {
       "emptyTitle": "No Magpie provider plugins installed",
-      "emptyDescription": "Browse the Community catalog tab or enter an npm / GitHub plugin spec to connect a plugin-backed provider.",
+      "emptyDescription": "Browse the Community catalog, or enter an npm / GitHub package spec directly.",
       "modelsCount": "{count} discovered model(s)",
       "optionsHeading": "Plugin options",
       "filtersModels": "Filters models",
@@ -1855,7 +1855,7 @@
       "uninstall": "Uninstall",
       "uninstalled": "Uninstalled plugin {name}",
       "uninstallTitle": "Uninstall {name}?",
-      "uninstallDescription": "Removes this plugin registration from the tenant and automatically removes any providers backed by it along with their route group and policy references.",
+      "uninstallDescription": "Removes this plugin and deletes any providers still using it, along with their route group and policy references.",
       "status": {
         "installed": "Installed",
         "ready": "Ready",
@@ -1865,9 +1865,9 @@
     },
     "signIn": {
       "title": "Sign in to {name}",
-      "description": "Credentials are exchanged in Gateway memory and saved envelope-encrypted to the selected Model Gateway provider account.",
+      "description": "Credentials are stored encrypted on the selected model gateway provider account.",
       "providerLabel": "Target provider",
-      "noProvider": "No Model Gateway provider is bound to this plugin yet. Click “Create provider” first.",
+      "noProvider": "No provider uses this plugin yet. Click \"Create provider\" first.",
       "methodLabel": "Sign-in method",
       "accountLabel": "Account label (optional)",
       "accountLabelPlaceholder": "e.g. team-primary",
@@ -1888,17 +1888,17 @@
       "approvedBadge": "Approved for AgentEval",
       "approve": "Approve for AgentEval",
       "approveTitle": "Approve {name} for AgentEval?",
-      "approveDescription": "Records an append-only, digest-pinned approval for tenant evaluation runs only. Runtime verification stays excluded; if the plugin digest changes after sync, re-approval is required.",
-      "tosAck": "I confirm this tenant accepts upstream Terms of Service (ToS) and compliance responsibility when using this plugin in AgentEval",
+      "approveDescription": "Records an approval of the exact version and package digest, for tenant evaluation runs only. Runtime verification stays excluded. If the plugin changes, approve it again.",
+      "tosAck": "I confirm that this tenant accepts the upstream Terms of Service (ToS) and compliance responsibility when using this plugin in evaluations",
       "approveConfirm": "Approve for Eval",
       "approvedToast": "Approved for AgentEval (approval ID: {id})",
       "revoke": "Revoke Eval approval",
       "revokeTitle": "Revoke AgentEval approval for {name}?",
-      "revokeDescription": "Revoking immediately blocks all queued or running AgentEval trials pinned to this approval in the same transaction.",
+      "revokeDescription": "Revoking immediately stops all queued and running trials that use this approval.",
       "revokeReason": "Revocation reason (optional)",
       "revokeReasonPlaceholder": "e.g. policy update or package upgrade",
       "revokeConfirm": "Revoke approval",
-      "revokedToast": "Revoked {approvals} approval(s) and blocked {trials} in-flight trial(s)"
+      "revokedToast": "Revoked {approvals} approval(s) and stopped {trials} in-flight trial(s)"
     }
   }
 }

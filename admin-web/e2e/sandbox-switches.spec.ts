@@ -29,7 +29,7 @@ test.describe("sandbox instance switches", () => {
   test("tenant admin chooses how upgrades apply on sandbox machines", async ({ page }) => {
     const state = await mockApi(page, { persona: "tenantAdmin" });
     await page.goto("./t/acme/settings?tab=security");
-    const select = page.getByRole("combobox", { name: "沙箱目标上的升级生效方式" });
+    const select = page.getByRole("combobox", { name: "沙箱机器上的升级生效方式" });
     await expect(select).toContainText("重建后生效（默认）");
     await select.click();
     await page.getByRole("option", { name: "下次启动时自动重建" }).click();
@@ -59,7 +59,7 @@ test.describe("sandbox instance switches", () => {
     await expect(page.getByText("出站已收紧为只允许访问平台")).toBeVisible();
     await expect(page.getByText(/60 秒内未生效/)).toBeVisible();
     await expect(page.getByText("升级待重建后生效")).toBeVisible();
-    await expect(page.getByText(/重建实例后才实际运行/)).toBeVisible();
+    await expect(page.getByText(/重建实例后才会使用新的/)).toBeVisible();
   });
 
   test("tenant admin re-applies egress rules to existing sandboxes", async ({ page }) => {

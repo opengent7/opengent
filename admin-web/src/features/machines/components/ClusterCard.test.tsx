@@ -33,13 +33,13 @@ describe("ClusterCard", () => {
       />,
     );
     expect(screen.getByText(/501 \/ 501/)).toBeVisible();
-    expect(screen.getByText(/仅展示前 2 个节点/)).toBeVisible();
+    expect(screen.getByText(/仅展示前 2 个。/)).toBeVisible();
   });
 
   it("avoids reporting 500 as the full cluster total on legacy truncated snapshots without node_count", () => {
     const nodes = Array.from({ length: 500 }, (_, i) => makeNode(`n-${i}`));
     render(<ClusterCard cluster={{ version: "v1.31.0", nodes_truncated: true, nodes }} />);
-    expect(screen.getByText(/前 500 个节点中 500 个就绪（节点列表已截断）/)).toBeVisible();
+    expect(screen.getByText(/仅展示前 500 个节点，其中 500 个就绪/)).toBeVisible();
     expect(screen.queryByText(/500 \/ 500/)).toBeNull();
   });
 
@@ -52,7 +52,7 @@ describe("ClusterCard", () => {
         }}
       />,
     );
-    expect(screen.getByText(/未上报成员节点/)).toBeVisible();
+    expect(screen.getByText(/未上报节点明细/)).toBeVisible();
     expect(screen.queryByText(/0 \/ 0/)).toBeNull();
   });
 });

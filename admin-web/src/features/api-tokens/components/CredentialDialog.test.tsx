@@ -29,7 +29,7 @@ it("shows and copies a created token once, then discards it on dismissal without
   await user.click(screen.getByRole("button", { name: "创建" }));
 
   expect(await screen.findByDisplayValue(secret)).toHaveAttribute("readonly");
-  expect(screen.getByText("请立即复制此 Token，关闭后将无法再次查看。")).toBeVisible();
+  expect(screen.getByText("请立即复制此令牌，关闭后将无法再次查看。")).toBeVisible();
   expect(create).toHaveBeenCalledExactlyOnceWith({
     name: "deploy",
     scopes: ["read", "write"],
@@ -111,7 +111,7 @@ it("retains manual copying after clipboard failure and clears the field on Escap
   vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("unavailable"));
   render(<SecretOnceDialog value="ogt_copy-fallback" onClose={onClose} />);
   await user.click(screen.getByRole("button", { name: "复制" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("复制失败，请选中 Token 手动复制。");
+  expect(await screen.findByRole("alert")).toHaveTextContent("复制失败，请选中令牌手动复制。");
   expect(screen.getByDisplayValue("ogt_copy-fallback")).toBeVisible();
   await user.keyboard("{Escape}");
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());

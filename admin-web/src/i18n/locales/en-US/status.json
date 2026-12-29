@@ -244,16 +244,16 @@
     "running": "Running",
     "passed": "Passed",
     "failed": "Failed",
-    "infra_error": "Infra error",
+    "infra_error": "Infrastructure error",
     "blocked": "Blocked",
     "cancelled": "Cancelled"
   },
   "evalDrive": {
     "queued": "Queued",
-    "waiting_sandbox": "Waiting sandbox",
-    "running": "Driving",
-    "completed": "Driven",
-    "failed": "Drive failed"
+    "waiting_sandbox": "Waiting for sandbox",
+    "running": "Executing",
+    "completed": "Executed",
+    "failed": "Execution failed"
   },
   "evalSeed": {
     "pending": "Pending",
@@ -293,10 +293,10 @@
     "rolling_back": "Rolling back",
     "rolled_back": "Rolled back",
     "failed": "Rollback failed",
-    "skipped_incompatible": "Skipped (incompatible V2 migration)",
+    "skipped_incompatible": "Skipped (can't return to the previous version)",
     "skipped_overridden": "Skipped (overridden)",
     "skipped_not_applied": "Skipped (not applied)",
-    "waiting_active_op": "Waiting active operation"
+    "waiting_active_op": "Waiting for active operation"
   },
   "capability": {
     "active": "Active",

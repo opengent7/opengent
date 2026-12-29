@@ -3,44 +3,44 @@
     "label": "Upgrades on sandbox machines",
     "onRebuild": "Apply after rebuild (default)",
     "autoRebuild": "Rebuild automatically on next start",
-    "help": "A sandbox gets its image only when it is created. By default, after a Runtime upgrade or image change the sandbox keeps running the old image until a member or admin rebuilds the instance. With automatic rebuild, the next start, wake or restart takes a pre-rebuild snapshot, rebuilds the sandbox with the new image and restores the data. Node-based machines are not affected."
+    "help": "By default, a sandbox keeps its old image after a Runtime upgrade or image change until a member or admin rebuilds it. With automatic rebuild, the next start, wake or restart takes a snapshot, rebuilds with the new image and restores the data. Node machines are unaffected."
   },
   "upgradePending": {
     "title": "Upgrade applies after rebuild",
-    "onRebuild": "The sandbox still runs the previous Runtime version or image ({version}). The new version or image only runs after the instance is rebuilt.",
-    "autoRebuild": "The sandbox still runs the previous Runtime version or image ({version}). Per the tenant policy, the next start, wake or restart takes a snapshot and rebuilds it automatically.",
+    "onRebuild": "The sandbox still runs the previous Runtime version or image ({version}). Rebuild the instance to use the new one.",
+    "autoRebuild": "The sandbox still runs the previous Runtime version or image ({version}). The next start, wake or restart takes a snapshot and rebuilds it automatically.",
     "unknownVersion": "the version before the upgrade"
   },
   "egressWarning": {
     "egress_policy_fallback": {
       "title": "Egress restricted to platform addresses",
-      "description": "The tightened egress rules could not be applied to the sandbox platform in time ({reason}), so the instance can only reach the platform for now. The rules are retried automatically and this notice clears once they apply. Occurred: {when}."
+      "description": "The new egress rules did not take effect on the sandbox platform in time ({reason}), so the instance can only reach platform addresses for now. The platform retries automatically, and this notice clears once they apply. Occurred: {when}."
     },
     "egress_policy_unenforced": {
       "title": "Egress rules could not be enforced; instance stopped",
-      "description": "The sandbox platform rejected every egress policy ({reason}), so the instance was stopped. Check the sandbox platform, or switch the machine back to egress through the platform, then start the instance. Occurred: {when}."
+      "description": "The sandbox platform rejected all egress rules ({reason}), so the instance was stopped. Check the sandbox platform, or switch the machine back to egress through the platform, then start the instance. Occurred: {when}."
     },
     "reasons": {
       "tighten_timeout": "not applied within 60 seconds",
-      "minimal_policy_failed": "the platform-only policy failed too"
+      "minimal_policy_failed": "the rule allowing only platform addresses failed too"
     }
   },
   "settings": {
     "title": "Sandbox instances",
-    "description": "Notifications for forced restarts before the sandbox run limit, and the egress rules of existing sandboxes.",
+    "description": "Set restart notifications before a sandbox reaches its run limit, and the egress rules of existing sandboxes.",
     "notifyAdmins": "Also notify tenant admins of forced restarts",
-    "notifyAdminsHelp": "By default only the instance owner is notified. Planned restarts while idle are only audited.",
+    "notifyAdminsHelp": "By default only the instance owner is notified. Planned restarts while idle send no notification and are only audited.",
     "warningMinutes": "Warn before a forced restart (minutes)",
-    "warningMinutesHelp": "Warn the owner once this many minutes before a forced restart (in-app notification and client notice); 0 turns it off, at most 240.",
+    "warningMinutesHelp": "How many minutes before a forced restart to warn the instance owner once (in-app notification and client notice). 0 turns it off; the maximum is 240.",
     "warningMinutesInvalid": "Enter a whole number from 0 to 240.",
-    "reapplyOnStartup": "Re-apply egress rules when the control plane starts",
-    "reapplyOnStartupHelp": "About a minute after start, re-apply the current egress rules once to running sandboxes on tunnel-egress sandbox targets whose driver supports in-place updates. Turn it off once old sandboxes are handled.",
+    "reapplyOnStartup": "Re-apply egress rules when the platform starts",
+    "reapplyOnStartupHelp": "About a minute after the platform starts, sends the current rules once to running sandboxes with egress through the platform. Only works on sandbox platforms that can update rules in place. Turn it off once older sandboxes are updated.",
     "advancedOps": "Advanced operations",
-    "advancedOpsDescription": "Only needed during upgrades or when reconciling egress rules on older sandboxes."
+    "advancedOpsDescription": "Only needed during upgrades or when fixing egress rules on older sandboxes."
   },
   "reapply": {
     "title": "Re-apply egress rules",
-    "description": "Egress rules are fixed when a sandbox is created and are not updated on resume. Older E2B sandboxes may still allow public DNS (8.8.8.8); re-applying replaces the rules of running sandboxes with the current ones. Platforms without support need the instances rebuilt.",
+    "description": "Updates running sandboxes to the current egress rules. Older E2B sandboxes may still allow public DNS (8.8.8.8). On platforms that can't update rules in place, rebuild the instances.",
     "action": "Re-apply",
     "running": "Re-applying…",
     "unsupported": "This platform cannot update the egress rules of existing sandboxes; rebuild these instances.",

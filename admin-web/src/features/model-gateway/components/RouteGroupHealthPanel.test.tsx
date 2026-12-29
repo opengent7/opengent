@@ -129,15 +129,15 @@ describe("RouteGroupHealthPanel", () => {
     const { resetCooldown } = renderPanel(LIVE_HEALTH);
 
     const panel = await screen.findByTestId("route-group-health-panel");
-    expect(within(panel).getByText("Gateway 在线")).toBeInTheDocument();
+    expect(within(panel).getByText("模型网关在线")).toBeInTheDocument();
     expect(within(panel).getByText("Anthropic Primary")).toBeInTheDocument();
     expect(within(panel).getByText("部分降级")).toBeInTheDocument();
     expect(within(panel).getByText("触发限流")).toBeInTheDocument();
-    expect(within(panel).getByText("限流沉底")).toBeInTheDocument();
+    expect(within(panel).getByText("限流后移")).toBeInTheDocument();
     expect(within(panel).getByText("慢启动 1/2")).toBeInTheDocument();
-    expect(within(panel).getAllByText("Drain 当前位").length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).getAllByText("正在用尽当前成员").length).toBeGreaterThanOrEqual(1);
     expect(within(panel).getAllByText(/410 ms/).length).toBeGreaterThanOrEqual(1);
-    expect(within(panel).getAllByText(/64\.2 tok\/s/).length).toBeGreaterThanOrEqual(1);
+    expect(within(panel).getAllByText(/64\.2 Token\/秒/).length).toBeGreaterThanOrEqual(1);
 
     const alphaRow = within(panel).getByText("key-alpha").closest("tr")!;
     await user.click(within(alphaRow).getByRole("button", { name: "重置冷却" }));
@@ -182,7 +182,7 @@ describe("RouteGroupHealthPanel", () => {
       },
     });
 
-    await user.click(within(panel).getByRole("button", { name: "重置 Drain 游标" }));
+    await user.click(within(panel).getByRole("button", { name: "重置用尽切换" }));
     await waitFor(() => expect(resetCooldown).toHaveBeenCalledTimes(4));
     expect(resetCooldown).toHaveBeenLastCalledWith({
       headers: { "X-OpenGent-Tenant": "acme" },
@@ -212,7 +212,7 @@ describe("RouteGroupHealthPanel", () => {
 
     await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "路由组的已发布版本或当前命中的 Gateway 副本已变更",
+      "路由组已重新发布或模型网关已切换，状态已刷新",
     );
   });
 
@@ -357,9 +357,9 @@ describe("RouteGroupHealthPanel", () => {
     });
 
     const panel = await screen.findByTestId("route-group-health-panel");
-    expect(screen.getByRole("alert")).toHaveTextContent("当前无法连接 Gateway 运行态端点");
+    expect(screen.getByRole("alert")).toHaveTextContent("当前无法连接模型网关");
     expect(screen.getByRole("button", { name: "重置全部冷却" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "重置 Drain 游标" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "重置用尽切换" })).toBeDisabled();
     expect(within(panel).queryByText("正常可调度")).not.toBeInTheDocument();
     expect(within(panel).queryByText(/RPM 不限/)).not.toBeInTheDocument();
     expect(within(panel).getAllByText("暂不可用").length).toBeGreaterThanOrEqual(2);
@@ -373,13 +373,15 @@ describe("RouteGroupHealthPanel", () => {
     });
 
     const panel = await screen.findByTestId("route-group-health-panel");
-    expect(within(panel).getByText("Gateway 在线")).toBeInTheDocument();
+    expect(within(panel).getByText("模型网关在线")).toBeInTheDocument();
     expect(within(panel).getByText("触发限流")).toBeInTheDocument();
-    expect(within(panel).getByText("限流沉底")).toBeInTheDocument();
+    expect(within(panel).getByText("限流后移")).toBeInTheDocument();
 
-    expect(screen.getByRole("alert")).toHaveTextContent("未上报实例标识");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "当前连接的模型网关是旧版本，实时健康视图只读",
+    );
     expect(within(panel).getByRole("button", { name: "重置全部冷却" })).toBeDisabled();
-    expect(within(panel).getByRole("button", { name: "重置 Drain 游标" })).toBeDisabled();
+    expect(within(panel).getByRole("button", { name: "重置用尽切换" })).toBeDisabled();
     expect(within(panel).queryByRole("button", { name: "重置成员冷却" })).not.toBeInTheDocument();
     expect(within(panel).queryByRole("button", { name: "重置冷却" })).not.toBeInTheDocument();
     expect(resetCooldown).not.toHaveBeenCalled();
@@ -401,7 +403,7 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(within(panel).getByRole("button", { name: "重置全部冷却" }));
 
     await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(2));
-    expect(screen.getByRole("alert")).toHaveTextContent("可能已部分生效，已自动刷新运行态健康视图");
+    expect(screen.getByRole("alert")).toHaveTextContent("冷却可能只重置了一部分，状态已刷新");
   });
 
   it("omits protocol for account-wide cooldown resets on legacy external-connector snapshots without member_id (v14 P2-3)", async () => {

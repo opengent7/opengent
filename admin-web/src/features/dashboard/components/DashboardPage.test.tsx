@@ -291,7 +291,7 @@ it("does not query capabilities, operations or audit when the role lacks permiss
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByText("执行目标")).toBeVisible();
+  expect(await screen.findByText("机器")).toBeVisible();
   expect(screen.queryByText("能力与工具")).toBeNull();
   expect(screen.queryByText("待我处理")).toBeNull();
   expect(screen.queryByText("最近任务")).toBeNull();

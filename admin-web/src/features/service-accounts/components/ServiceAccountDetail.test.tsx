@@ -118,7 +118,7 @@ it("rotates a key with the default 24 hour overlap", async () => {
   const row = (await screen.findByText("deploy")).closest("tr")!;
   await waitFor(() => expect(within(row).getByRole("button", { name: "轮换 Key" })).toBeEnabled());
   await user.click(within(row).getByRole("button", { name: "轮换 Key" }));
-  expect(await screen.findByText("替换 deploy。旧 Key 将在并存时间内保持有效。")).toBeVisible();
+  expect(await screen.findByText("替换 deploy。旧 Key 在重叠期内仍然有效。")).toBeVisible();
   await user.type(screen.getByLabelText("名称"), "deploy-2");
   await user.click(screen.getByRole("button", { name: "轮换" }));
 
@@ -138,7 +138,7 @@ it("revokes a key only after confirmation", async () => {
   const row = (await screen.findByText("deploy")).closest("tr")!;
   await user.click(within(row).getByRole("button", { name: "吊销 Key" }));
   const dialog = await screen.findByRole("alertdialog");
-  expect(dialog).toHaveTextContent("确定吊销 deploy？使用此 Key 的请求将立即失效。");
+  expect(dialog).toHaveTextContent("确定吊销 deploy？使用此 Key 的请求会立即失败。");
   expect(revokeKey).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole("button", { name: "吊销 Key" }));
   await waitFor(() =>

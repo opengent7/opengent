@@ -66,7 +66,7 @@ it("turns dedicated management on directly and asks before turning it off", asyn
   const toggle = screen.getByRole("switch", { name: "允许专属管理" });
   expect(toggle).not.toBeChecked();
   await user.click(screen.getByRole("button", { name: "查看说明" }));
-  expect(await screen.findByText(/目前没有连接申请该级别/)).toBeVisible();
+  expect(await screen.findByText(/目前没有连接申请/)).toBeVisible();
   await user.click(toggle);
   await waitFor(() =>
     expect(set).toHaveBeenCalledWith({
@@ -86,7 +86,7 @@ it("turns dedicated management on directly and asks before turning it off", asyn
   );
   await user.click(screen.getByRole("switch", { name: "允许专属管理" }));
   expect(await screen.findByRole("alertdialog")).toHaveTextContent(
-    "2 个连接会从下一个请求起失去专属后端级别",
+    "2 个连接从下一个请求起不能再使用后端的全局管理凭据",
   );
   expect(set).toHaveBeenCalledOnce();
   await user.click(screen.getByRole("button", { name: "关闭" }));

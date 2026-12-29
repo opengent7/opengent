@@ -84,10 +84,10 @@ it("lists and toggles instance capabilities for the owner", async () => {
   );
 
   expect(await screen.findByText("github")).toBeVisible();
-  expect(screen.getByText("仅托管条目")).toBeVisible();
+  expect(screen.getByText("仅组织下发")).toBeVisible();
   expect(screen.getByText("同步版 #7")).toBeVisible();
 
-  await user.click(screen.getByRole("switch", { name: "切换能力 github 启停状态" }));
+  await user.click(screen.getByRole("switch", { name: "启用或停用能力 github" }));
   await waitFor(() =>
     expect(setInstance).toHaveBeenCalledWith({
       path: { instance: "ins_1" },

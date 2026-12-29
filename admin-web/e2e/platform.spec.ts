@@ -17,9 +17,9 @@ test.describe("platform area", () => {
     await expect(page.getByText("1 个正常，1 个已暂停")).toBeVisible();
     await expect(page.getByText("租户 Globex 已暂停")).toBeVisible();
     await expect(page.getByText("各租户实例与资源排行")).toBeVisible();
-    await expect(page.getByText("平台底层组件状态")).toBeVisible();
-    await expect(page.getByText("控制面数据库")).toBeVisible();
-    await expect(page.getByText("生命周期任务队列")).toBeVisible();
+    await expect(page.getByText("平台组件状态")).toBeVisible();
+    await expect(page.getByText("平台数据库")).toBeVisible();
+    await expect(page.getByText("实例任务队列")).toBeVisible();
     await page.getByRole("button", { name: "30 天" }).click();
     await expect(page.getByText("全平台近 30 天运行时长")).toBeVisible();
   });

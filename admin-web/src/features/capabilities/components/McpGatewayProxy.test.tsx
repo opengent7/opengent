@@ -97,7 +97,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await user.type(screen.getByLabelText(/名称|Name/), "linear");
     await user.click(screen.getByRole("button", { name: /远程|Remote/ }));
     await user.type(screen.getByLabelText(/地址|URL/), "https://mcp.linear.app/mcp");
-    await user.click(screen.getByRole("button", { name: /Gateway/ }));
+    await user.click(screen.getByRole("button", { name: /平台网关代理|Platform gateway proxy/ }));
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
 
     await waitFor(() => expect(createGatewaySpy).toHaveBeenCalledTimes(1));
@@ -201,7 +201,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={directMcp} onClose={vi.fn()} />);
     await waitFor(() => expect(screen.getByLabelText(/说明|描述|Description/)).toHaveFocus());
-    await user.click(screen.getByRole("button", { name: /Gateway/ }));
+    await user.click(screen.getByRole("button", { name: /平台网关代理|Platform gateway proxy/ }));
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
     await waitFor(() => expect(updateGatewaySpy).toHaveBeenCalledTimes(1));
     expect(updateSpy).not.toHaveBeenCalled();
@@ -379,8 +379,9 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     renderWithQueryClient(<McpTable tenant="acme" />);
     await screen.findByText("linear");
     expect(screen.getByText("local-fs")).toBeInTheDocument();
-    expect(screen.getByText(/Gateway 代理|Gateway proxy/)).toBeInTheDocument();
-    expect(screen.getByText(/stdio 本地|Local stdio/)).toBeInTheDocument();
+    expect(screen.getByText(/平台网关代理|Platform gateway proxy/)).toBeInTheDocument();
+    expect(screen.getByText(/本地（stdio）|Local \(stdio\)/)).toBeInTheDocument();
+    expect(screen.getByText(/实例内运行|In-instance/)).toBeInTheDocument();
 
     const row = screen.getByRole("row", { name: /linear/ });
     const actionsBtn = within(row).getByRole("button", {
@@ -394,7 +395,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     expect(toastSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "success",
-        title: expect.stringMatching(/Gateway 可访问 linear|Gateway can reach linear/),
+        title: expect.stringMatching(/平台网关可以访问 linear|platform gateway can reach linear/),
         description: undefined,
       }),
     );
@@ -425,14 +426,14 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await screen.findByText("jira");
     const row = screen.getByRole("row", { name: /jira/ });
     await user.click(within(row).getByRole("button", { name: /jira 的操作|Actions for jira/ }));
-    expect(screen.queryByRole("menuitem", { name: /代理审计|Proxy audit/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /请求记录|Request log/ })).toBeNull();
     await user.click(await screen.findByRole("menuitem", { name: /测试连通性|Test connection/ }));
     await waitFor(() => expect(testSpy).toHaveBeenCalledTimes(1));
     expect(toastSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "success",
-        title: expect.stringMatching(/Gateway 可访问 jira|Gateway can reach jira/),
-        description: expect.stringMatching(/出站策略约束|egress policy/),
+        title: expect.stringMatching(/平台网关可以访问 jira|platform gateway can reach jira/),
+        description: expect.stringMatching(/出站规则|egress rules/),
       }),
     );
   });
@@ -512,7 +513,9 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     renderWithQueryClient(<McpProxyAuditSheet tenant="acme" mcp={GATEWAY_MCP} onClose={vi.fn()} />);
     await screen.findByText("ins_page1");
     await user.click(screen.getByRole("button", { name: /下一页|Next/ }));
-    await screen.findByText(/还没有经 Gateway 代理发出的请求记录|No proxy requests/);
+    await screen.findByText(
+      /还没有经平台网关代理的请求|No requests through the platform gateway proxy/,
+    );
     const prevBtn = screen.getByRole("button", { name: /上一页|Previous/ });
     expect(prevBtn).toBeEnabled();
     await user.click(prevBtn);
@@ -539,7 +542,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       }),
     );
     await screen.findByRole("menuitem", { name: /编辑|Edit/ });
-    expect(screen.queryByRole("menuitem", { name: /代理审计|Proxy audit/ })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /请求记录|Request log/ })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: /测试连通性|Test connection/ })).toBeNull();
   });
 
@@ -565,7 +568,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       }),
     );
     expect(
-      await screen.findByRole("menuitem", { name: /代理审计|Proxy audit/ }),
+      await screen.findByRole("menuitem", { name: /请求记录|Request log/ }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("menuitem", { name: /测试连通性|Test connection/ }),
@@ -580,7 +583,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     await user.type(screen.getByLabelText(/名称|Name/), "search-mcp");
     await user.click(screen.getByRole("button", { name: /远程|Remote/ }));
     await user.type(screen.getByLabelText(/地址|URL/), "https://stale.example.com/mcp");
-    await user.click(screen.getByRole("button", { name: /内置联网搜索 MCP|Web search/ }));
+    await user.click(screen.getByRole("button", { name: /内置联网搜索|Web search/ }));
     await user.click(screen.getByRole("button", { name: "JSON" }));
 
     const editor = (await screen.findByLabelText(

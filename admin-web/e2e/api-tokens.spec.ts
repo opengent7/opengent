@@ -39,7 +39,9 @@ test("creates a project service account and shows generated and rotated keys onl
   await generate.getByRole("button", { name: "Create", exact: true }).click();
 
   const once = page.getByRole("dialog", { name: "Save your token", exact: true });
-  await expect(once.getByText("Copy this token now. It will not be shown again.")).toBeVisible();
+  await expect(
+    once.getByText("Copy this token now. You won't be able to see it again."),
+  ).toBeVisible();
   await expect(once.getByLabel("Token", { exact: true })).toHaveValue(
     "ogk_test_only_shown_once_0001",
   );
@@ -91,7 +93,7 @@ for (const persona of ["tenantAdmin", "superAdmin"] as const) {
     const state = await mockApi(page, { persona });
     await page.goto(persona === "tenantAdmin" ? "./t/acme" : "./platform");
     await page.getByRole("button", { name: "User menu", exact: true }).click();
-    await page.getByRole("menuitem", { name: "API Token", exact: true }).click();
+    await page.getByRole("menuitem", { name: "API tokens", exact: true }).click();
     await expect(page).toHaveURL(/\/admin\/account\/api-tokens$/);
     await page.getByRole("button", { name: "Create API token", exact: true }).first().click();
     const create = page.getByRole("dialog", { name: "Create API token", exact: true });

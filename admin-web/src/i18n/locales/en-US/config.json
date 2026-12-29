@@ -12,22 +12,22 @@
     "sandbox": "Sandbox platform"
   },
   "classes": {
-    "create": "New class",
-    "edit": "Edit class",
-    "description": "Resource sizes members can choose when creating instances. Existing instances keep their resources.",
+    "create": "New size",
+    "edit": "Edit size",
+    "description": "Sizes members can choose when creating instances. Changes do not affect existing instances.",
     "default": "Default",
     "makeDefault": "Make default",
     "makeDefaultTitle": "Make default and open to all projects?",
-    "makeDefaultDescription": "“{name}” is currently restricted to {count, plural, one {# project} other {# projects}}. Setting it as the default class will clear its project restrictions and make it available to all projects.",
-    "defaultSet": "{name} is now the default class",
-    "created": "Class created",
-    "updated": "Class updated",
-    "deleted": "Class deleted",
-    "deleteTitle": "Delete class?",
-    "deleteDescription": "{name} can no longer be used for new instances; existing ones are unaffected.",
-    "empty": "No classes yet",
-    "sandboxHelp": "Docker and sandbox platforms support standard by default; gvisor / kata require Kubernetes or Docker nodes with the matching runtime.",
-    "sshSandboxHelp": "SSH hosts share the host kernel, so classes that allow SSH must use standard. gvisor and kata require Kubernetes machines.",
+    "makeDefaultDescription": "“{name}” is currently limited to {count, plural, one {# project} other {# projects}}. Making it the default removes this limit and opens it to all projects in the tenant.",
+    "defaultSet": "{name} is now the default size",
+    "created": "Size created",
+    "updated": "Size updated",
+    "deleted": "Size deleted",
+    "deleteTitle": "Delete size?",
+    "deleteDescription": "{name} can no longer be used for new instances. Existing instances are not affected.",
+    "empty": "No sizes yet",
+    "sandboxHelp": "Docker and sandbox platforms support standard by default. gvisor and kata need nodes with the matching container runtime.",
+    "sshSandboxHelp": "Instances on SSH hosts share the host kernel, so sizes that allow SSH must use standard.",
     "capableTargets": "{count, plural, =0 {No ready machines support} one {# ready machine supports} other {# ready machines support}} {level}.",
     "fields": {
       "name": "Name",
@@ -39,38 +39,38 @@
       "sandbox": "Sandbox level",
       "targetTypes": "Allowed machine types",
       "projects": "Projects",
-      "default": "Default class (must be available to all projects)"
+      "default": "Default size (must be available to all projects)"
     },
     "validation": {
       "key": "1–63 lowercase letters, digits or hyphens, starting with a letter or digit",
       "targetTypes": "Choose at least one machine type",
-      "dockerStandard": "Classes that allow Docker cannot use kata",
-      "sshStandard": "Classes that allow SSH must use the standard sandbox because SSH hosts share the host kernel",
-      "defaultAllProjects": "The default class must be available to all projects",
+      "dockerStandard": "Sizes that allow Docker cannot use kata",
+      "sshStandard": "Sizes that allow SSH must use the standard sandbox level",
+      "defaultAllProjects": "The default size must be available to all projects",
       "belowTenantMin": "Sandbox level cannot be lower than the tenant minimum ({level})"
     },
     "tenantMinSandboxHelp": "The tenant minimum sandbox level is {level}.",
-    "dockerGvisorHelp": "Docker machines need gVisor (runsc) installed and registered as a Docker runtime on their nodes; nodes without it are not used for these instances.",
-    "sandboxOnlyStandardHelp": "Managed sandbox platform targets only accept the standard level and will not schedule gvisor or kata classes.",
+    "dockerGvisorHelp": "Docker nodes need gVisor (runsc) installed and registered as a Docker runtime; otherwise these instances are not scheduled to them.",
+    "sandboxOnlyStandardHelp": "Sandbox platforms only support standard. gvisor and kata sizes are not scheduled there.",
     "sandboxDriversTitle": "Available sandbox drivers",
-    "sandboxDriversCompatible": "Fits resource limits on {drivers}.",
-    "sandboxDriversIncompatible": "Exceeds per-instance limits on {drivers}.",
+    "sandboxDriversCompatible": "Within the per-instance limits of {drivers}.",
+    "sandboxDriversIncompatible": "Exceeds the per-instance limits of {drivers} and is not scheduled there.",
     "sandboxDriverLimitItem": "{name} (max {limits})",
-    "sandboxDriversNone": "No sandbox drivers are currently offered for this tenant.",
-    "targetsLoadFailed": "Couldn't load machines, so the number that can run this sandbox level is unknown.",
-    "defaultLockedHelp": "This is currently the default class. To change the default, set another class as default from the list."
+    "sandboxDriversNone": "No sandbox drivers are available to this tenant.",
+    "targetsLoadFailed": "Couldn't load machines, so the number that support this sandbox level is unknown.",
+    "defaultLockedHelp": "This is the tenant's default size. To change it, make another size the default in the list."
   },
   "lifecycle": {
     "tenantTitle": "Tenant policy",
-    "tenantDescription": "Fields you don't set use the platform defaults. Projects, machines and classes can override them; members may adjust their own instances' idle timeout when allowed.",
+    "tenantDescription": "Fields you leave unset use the platform defaults. Projects, machines and sizes can override these settings.",
     "saved": "Policy saved",
     "removed": "Override removed",
     "updatedAt": "Last changed {when}",
     "overridesTitle": "Overrides",
-    "overridesDescription": "Merged in the order tenant < project < machine < class < instance; later layers override earlier ones.",
+    "overridesDescription": "Applied in the order tenant < project < machine < size < instance. Later layers override earlier ones.",
     "addOverride": "Add override",
     "editOverride": "Edit override",
-    "overrideHelp": "Check the fields to set at this layer; unchecked fields are inherited.",
+    "overrideHelp": "Check the fields to set at this layer. Unchecked fields are inherited.",
     "noOverrides": "No overrides yet",
     "removeTitle": "Remove override?",
     "removeDescription": "{scope} will inherit the policy of the layer above.",
@@ -84,11 +84,11 @@
       "tenant": "Tenant",
       "project": "Project",
       "target": "Machine",
-      "instance_class": "Class",
+      "instance_class": "Size",
       "instance": "Instance"
     },
     "effectiveTitle": "Effective policy preview",
-    "effectiveDescription": "Pick a project (optionally a machine and class) to see the merged values and where they come from.",
+    "effectiveDescription": "Choose a project, and optionally a machine and size, to see the effective values and their sources.",
     "noProjects": "No projects yet.",
     "field": "Field",
     "value": "Effective value",
@@ -98,14 +98,14 @@
     "override": "Set {field} at this layer",
     "never": "Never hibernate",
     "off": "Disable scheduled snapshots",
-    "overrideEmptyHint": "Override at least one field; to remove all overrides and inherit from above, delete this override entry.",
-    "overrideCreateEmptyHint": "Override at least one field before saving.",
+    "overrideEmptyHint": "Check at least one field. To inherit everything again, delete this override.",
+    "overrideCreateEmptyHint": "Check at least one field.",
     "yes": "Yes",
     "no": "No",
     "range": "Between {min} and {max}",
-    "aboveUpper": "Cannot exceed the tenant effective limit ({max})",
-    "aboveUpperNever": "Cannot disable hibernation when the tenant limit is {max} minutes",
-    "aboveUpperBool": "Cannot allow member adjustment when disabled by the tenant policy",
+    "aboveUpper": "Cannot exceed the tenant limit ({max})",
+    "aboveUpperNever": "The tenant limit is {max} minutes, so a project cannot use “Never hibernate”",
+    "aboveUpperBool": "The tenant does not allow member adjustment, so a project cannot enable it",
     "daysInvalid": "Up to 5 comma-separated days, each 1 – 90, for example 7, 1",
     "fields": {
       "idle_timeout_minutes": "Idle timeout (minutes)",
@@ -124,33 +124,33 @@
     },
     "help": {
       "idle_timeout_minutes": "Hibernate after this long without active sessions, terminal commands or pending approvals.",
-      "member_adjustable": "Let members adjust their instances' idle timeout within the limits above.",
+      "member_adjustable": "Let members adjust their own instances' idle timeout within the limits above.",
       "keep_awake_max_hours": "How long members can keep an instance awake at once (1–49).",
-      "pending_approval_hold_minutes": "Longest a pending permission request delays hibernation; 0 disables.",
-      "hibernate_grace_seconds": "Time processes get to exit gracefully before hibernation.",
+      "pending_approval_hold_minutes": "How long a pending permission request can delay hibernation. 0 means no delay.",
+      "hibernate_grace_seconds": "Time processes get to exit before hibernation.",
       "member_pin_allowed": "Pinned instances are never reclaimed for being unused.",
       "deletion_grace_hours": "How long a deletion can be undone.",
-      "reclaim_after_days": "Hibernated or stopped instances unused for this many days are reclaimed; pinned instances are not.",
+      "reclaim_after_days": "Hibernated or stopped instances unused for this many days are reclaimed, except pinned ones.",
       "reclaim_notice_days": "Notify the owner this many days before reclaiming.",
       "snapshot_on_reclaim": "Keep a snapshot before reclaiming so it can be restored.",
       "archive_retention_days": "How long archived instances are kept.",
-      "snapshot_interval_hours": "Create snapshots every 6–720 hours; 0 disables scheduled snapshots.",
-      "snapshot_retain": "Keep the latest 1–30 available scheduled snapshots; manual, pre-rebuild, and reclaim snapshots are unaffected."
+      "snapshot_interval_hours": "Create a snapshot every 6–720 hours. 0 turns scheduled snapshots off.",
+      "snapshot_retain": "Keep the latest 1–30 scheduled snapshots. Manual, pre-rebuild and reclaim snapshots are not affected."
     },
     "projectTitle": "Project policy",
-    "projectDescription": "Overrides the lifecycle policy for this project; unset fields are inherited from the tenant.",
-    "projectAdminDescription": "Project admins can set the idle timeout, keep-awake limit and whether members may adjust it, up to the tenant's effective values.",
-    "lockedByTenantAdmin": "This project's lifecycle policy was set by a tenant admin and is read-only for project admins."
+    "projectDescription": "Overrides the lifecycle policy for this project. Unset fields are inherited from the tenant.",
+    "projectAdminDescription": "You can set the idle timeout, the keep-awake limit and whether members may adjust it, up to the tenant limits.",
+    "lockedByTenantAdmin": "A tenant admin set this project's lifecycle policy. Project admins can only view it."
   },
   "quotas": {
     "tenantTitle": "Tenant limits and usage",
-    "tenantDescription": "Limits come from the plan and platform overrides; read-only.",
+    "tenantDescription": "Limits are set by the plan and the platform and are read-only.",
     "defaultsTitle": "Default member quota",
-    "defaultsDescription": "Default limits per member; leave empty to use the plan defaults (shown as placeholders).",
+    "defaultsDescription": "Default limits for each member. Leave empty to use the plan defaults.",
     "projectsTitle": "Project quotas",
-    "projectsDescription": "Totals across all members of a project; empty means no project-level limit.",
+    "projectsDescription": "Combined limits for all members of a project. Empty means no limit.",
     "membersTitle": "Member quotas",
-    "membersDescription": "Effective = plan default < member default < individual override.",
+    "membersDescription": "An individual quota comes first, then the default member quota, then the plan default.",
     "project": "Project",
     "member": "Member",
     "saved": "Quota saved",
@@ -161,7 +161,7 @@
     "searchProjects": "Search project name or slug…",
     "searchMembers": "Search member name or email…",
     "editProject": "Quota of {name}",
-    "editProjectHelp": "Replaces the project quota; empty fields aren't limited at the project level. Custom images count only this project's own images (tenant-wide images are not limited by project quotas).",
+    "editProjectHelp": "Empty fields are not limited. Custom images count only this project's own images, without tenant-wide images.",
     "editMember": "Individual quota of {name}",
     "editMemberHelp": "Empty fields use the default member quota.",
     "keys": {
@@ -174,19 +174,19 @@
     }
   },
   "providers": {
-    "tab": "Single-connection providers (legacy)",
+    "tab": "Legacy providers",
     "gatewayDefaultBanner": {
-      "title": "This tenant uses the built-in model gateway by default",
-      "description": "Agents in instances use published route groups through the model gateway (supporting multiple providers per protocol, multi-account pools, failover and cross-protocol translation). Legacy single-connection providers here only take effect when \"Instances use the model gateway\" is explicitly turned off in Security policy.",
+      "title": "This tenant uses the model gateway",
+      "description": "Agents in instances use route groups published in the model gateway. The providers here only take effect after \"Instances use the model gateway\" is turned off in Model gateway settings.",
       "goGateway": "Go to model gateway",
       "goRouteGroups": "View route groups"
     },
     "legacyLimitBanner": {
-      "title": "Legacy single-connection mode allows at most 1 provider per protocol",
-      "description": "To add multiple OpenAI, Anthropic, Gemini or OpenAI-compatible providers with account pools and failover, configure them in Model gateway and enable \"Instances use the model gateway\".",
+      "title": "At most 1 legacy provider per protocol",
+      "description": "To use several providers of the same type, account pools or failover, configure them in the model gateway and turn on \"Instances use the model gateway\".",
       "goGateway": "Go to model gateway"
     },
-    "singleConnectionLimitHint": "Legacy single-connection mode supports at most 1 provider per protocol; use Model gateway for multiple providers of the same type or account pools.",
+    "singleConnectionLimitHint": "At most 1 legacy provider per protocol. Use the model gateway for multiple providers or account pools.",
     "create": "Add provider",
     "edit": "Edit {name}",
     "description": "Members can only choose models listed here. Changes sync automatically to running instances.",
@@ -194,7 +194,7 @@
     "updated": "Provider updated",
     "deleted": "Provider deleted",
     "deleteTitle": "Delete provider?",
-    "deleteDescription": "Running instances sync automatically and lose access to {name}.",
+    "deleteDescription": "Running instances sync automatically and can no longer use {name}.",
     "empty": "No model providers yet",
     "emptyDescription": "Add an Anthropic (Claude Code) or OpenAI (Codex) provider so instances can call models.",
     "types": {
@@ -205,9 +205,9 @@
       "anthropic": "Used by Claude Code.",
       "openai": "Used by Codex."
     },
-    "baseUrlHelp": "Leave empty for the official endpoint, or enter a compatible gateway.",
-    "apiKeyHelp": "Stored as a tenant secret; write-only.",
-    "rebindKeyRequired": "Destination changed. Enter a new API key or select an unbound secret.",
+    "baseUrlHelp": "Leave empty for the official endpoint, or enter a compatible one.",
+    "apiKeyHelp": "Stored as a tenant secret. Only the last 4 characters are shown after saving.",
+    "rebindKeyRequired": "The base URL changed. Enter the API key again, or choose a secret that is not tied to another address.",
     "rebindKeyPlaceholder": "Enter new API key (was ****{last4})",
     "keySource": {
       "label": "API key source",
@@ -234,12 +234,12 @@
       "credentialMode": "Credential mode"
     },
     "credentialModes": {
-      "substitute": "Substitute (recommended)",
-      "direct": "Inject directly"
+      "substitute": "Platform proxy (recommended)",
+      "direct": "Direct injection"
     },
     "credentialModeHelp": {
-      "substitute": "Instances only hold a placeholder; the platform Gateway adds the real key to model requests. Neither members nor processes in the instance can read the key.",
-      "direct": "Inject the key into the instance (compatibility option): processes in the instance can read it. Machines that cannot isolate users still use substitution."
+      "substitute": "The platform adds the real key when it forwards model requests. Neither members nor processes in the instance can read it.",
+      "direct": "The key is injected into the instance, where processes can read it. Machines without user isolation still use platform proxy."
     },
     "test": {
       "button": "Test",
@@ -252,15 +252,15 @@
     "create": "New secret",
     "searchPlaceholder": "Search by name, variable, or file…",
     "edit": "Edit {name}",
-    "writeOnly": "Secret values are write-only; only the last 4 characters are shown after saving.",
+    "writeOnly": "Only the last 4 characters of a secret are shown after saving.",
     "created": "Secret created",
     "updated": "Secret updated",
     "rotated": "Secret rotated",
     "deleted": "Secret deleted",
     "deleteTitle": "Delete secret?",
-    "deleteDescription": "Bindings of {name} on instances are removed and it won't be injected on the next start.",
+    "deleteDescription": "{name} is unbound from the instances that use it and is no longer injected when they next start.",
     "empty": "No secrets yet",
-    "emptyDescription": "Secrets are injected into instances as environment variables or files; plaintext only exists in instance memory.",
+    "emptyDescription": "Secrets are provided to instances as environment variables or files.",
     "keepValue": "Leave empty to keep the current value (ends in {last4})",
     "fileHelp": "Written to /run/opengent/secrets/{name} inside the instance.",
     "editLabel": "Edit {name}",
@@ -271,12 +271,12 @@
       "api_key": "API key"
     },
     "typeHelp": {
-      "env": "Injected as an environment variable (also written to the secrets directory).",
-      "file": "Only written to the instance's secrets directory.",
-      "api_key": "Referenced by model providers; can't be bound to instances."
+      "env": "Injected as an environment variable and also written to a secret file.",
+      "file": "Only written to a secret file inside the instance.",
+      "api_key": "Used by model providers. Cannot be bound to instances."
     },
-    "directInjectionRiskTitle": "Directly injected secrets are readable inside instances",
-    "directInjectionRisk": "Environment and file secrets are mounted in instance memory and can be read by the instance owner and Agent processes inside bound instances (write-only API only prevents UI exposure). Prefer Model Gateway credential substitution for LLM keys and Gateway-proxied mode for remote MCP credentials.",
+    "directInjectionRiskTitle": "Injected secrets are readable inside instances",
+    "directInjectionRisk": "The instance owner and agents inside the instance can read environment and file secrets in plain text. For provider API keys, prefer the model gateway. For remote MCP credentials, prefer the platform gateway proxy.",
     "fields": {
       "type": "Type",
       "name": "Name",
@@ -301,18 +301,18 @@
       "requests": "Requests",
       "blocks": "Blocked"
     },
-    "presetsHelp": "One-click allowances for model providers, Git hosting, package managers and other common destinations. When off, these domains need their own rules.",
+    "presetsHelp": "Allow common destinations such as model providers, Git hosting and package managers. Domains in a disabled preset need their own rules.",
     "presetDomainsLabel": "Show domains in {name}",
     "pendingBanner": {
       "title": "{count, plural, one {# egress request awaits review} other {# egress requests await review}}",
-      "description": "Members file these after being blocked inside an instance; approving one creates an allowlist rule.",
+      "description": "Members submit these after a connection is blocked. Approving one creates an allowlist rule.",
       "review": "Review"
     },
     "requestsSheet": {
-      "description": "Review egress requests from members, or browse approved and rejected history."
+      "description": "Review access requests from members, or browse past decisions."
     },
     "addRule": "Add rule",
-    "ruleHelp": "Egress is denied by default and only the allowlist is let through; deny rules win. Rules reach nodes within 60 seconds.",
+    "ruleHelp": "Egress is denied by default and only the allowlist is let through. Deny rules take priority. Changes apply within 60 seconds.",
     "ruleCreated": "Rule added",
     "ruleDeleted": "Rule deleted",
     "deleteTitle": "Delete rule?",
@@ -321,12 +321,12 @@
     "tenantScope": "Tenant-wide",
     "permanent": "Permanent",
     "private": "Private range",
-    "privateWarning": "This is a private or local address range; allowing it lets instances reach internal services. Cloud metadata addresses are never allowed.",
+    "privateWarning": "Allowing a private or local address lets instances reach internal services. Cloud metadata addresses are always blocked.",
     "targetHelp": "Domain (*. wildcards allowed) or IP / CIDR.",
     "invalidTarget": "Enter a domain, IP or CIDR",
     "invalidPorts": "Comma-separated ports (1–65535)",
     "invalidDateTime": "Enter a time that exists in your selected time zone",
-    "expiresTimeZoneHelp": "Interpreted in {timeZone}. Repeated daylight-saving times use the earlier instant.",
+    "expiresTimeZoneHelp": "Uses the {timeZone} time zone. Repeated daylight-saving times use the earlier one.",
     "noRules": "No rules yet",
     "noRulesDescription": "Built-in presets already allow model providers, Git hosting and package managers.",
     "actions": {
@@ -337,7 +337,7 @@
       "manual": "Manual",
       "request": "Request",
       "capability": "Skill / MCP / plugin",
-      "provider_preset": "Provider preset"
+      "provider_preset": "T3 provider request"
     },
     "fields": {
       "scope": "Scope",
@@ -367,8 +367,8 @@
     },
     "presetHelp": {
       "model_providers": "Generated from the configured model providers.",
-      "agent_packages": "Package sources of the enabled ACP agents (npm registry or download hosts).",
-      "agent_endpoints": "Service endpoints of Claude Code, Codex and other agents.",
+      "agent_packages": "Download addresses of the enabled ACP agents, including the npm registry.",
+      "agent_endpoints": "Service addresses of Claude Code, Codex and other agents.",
       "git_hosting": "GitHub, GitLab and other code hosting.",
       "package_managers": "npm, PyPI, Go modules and other registries.",
       "system_sources": "Operating system package mirrors."
@@ -394,8 +394,8 @@
     "rejectTitle": "Reject egress request",
     "decisionSummary": "{project} requests access to {target}.",
     "narrowHelp": "You can narrow the scope, for example replace a wildcard with a specific domain.",
-    "requestExpiredWarning": "This request's expiry time has already passed and can no longer be approved; reject it or ask the member to submit a new request.",
-    "expiresExpandError": "Approved expiry cannot extend past the requested expiry or remove it.",
+    "requestExpiredWarning": "The requested expiry has passed, so this cannot be approved. Reject it or ask the member to submit a new request.",
+    "expiresExpandError": "The expiry cannot be later than requested and cannot be empty.",
     "expiresPastError": "Expiry time must be in the future.",
     "toTenant": "Promote to a tenant-wide rule (applies to all projects)",
     "rejectReason": "Reason (sent to the requester)",
@@ -420,11 +420,11 @@
       "resolve_failed": "Resolution failed"
     },
     "projectRules": "Rules that apply to this project",
-    "projectAllowHelp": "Project admins can add deny rules or narrow destinations already allowed by the tenant; use Request access for destinations outside the tenant allowlist.",
-    "allowFromBlock": "Allowlist",
+    "projectAllowHelp": "You can add deny rules or narrow targets the tenant already allows. For other addresses, use “Request access”.",
+    "allowFromBlock": "Add to allowlist",
     "allowFromBlockLabel": "Add {target} to allowlist",
     "request": "Request access",
-    "requestHelp": "Request an address outside the tenant allowlist; it takes effect after a tenant admin approves.",
+    "requestHelp": "Request an address outside the tenant allowlist. It takes effect after a tenant admin approves it.",
     "requested": "Request submitted",
     "submitRequest": "Submit request"
   }

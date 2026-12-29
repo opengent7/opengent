@@ -56,14 +56,14 @@ it("preserves model_gateway_pii_masking on save and guards unsaved changes befor
   await user.click(screen.getByRole("switch", { name: "输出中途断流时自动续写（最多 2 次）" }));
   await user.click(manageBtn);
   expect(onOpenPii).toHaveBeenCalledTimes(1);
-  const prompt = await screen.findByRole("region", { name: "放弃未保存的网关设置？" });
+  const prompt = await screen.findByRole("region", { name: "放弃未保存的模型网关设置？" });
   expect(screen.queryByRole("alertdialog")).toBeNull();
-  expect(prompt).toHaveTextContent("放弃未保存的网关设置？");
+  expect(prompt).toHaveTextContent("放弃未保存的模型网关设置？");
   await user.click(screen.getByRole("button", { name: "取消" }));
   expect(onOpenPii).toHaveBeenCalledTimes(1);
 
   await user.click(manageBtn);
-  await screen.findByRole("region", { name: "放弃未保存的网关设置？" });
+  await screen.findByRole("region", { name: "放弃未保存的模型网关设置？" });
   await user.click(screen.getByRole("button", { name: "放弃并前往" }));
   expect(onOpenPii).toHaveBeenCalledTimes(2);
 

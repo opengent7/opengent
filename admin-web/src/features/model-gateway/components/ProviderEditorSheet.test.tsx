@@ -570,7 +570,7 @@ describe("ProviderEditorSheet", () => {
 
     expect(await screen.findByText("Team")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "添加另一个密钥" }));
-    await user.type(screen.getByPlaceholderText("账号名称（如 Key 1）"), "Team");
+    await user.type(screen.getByPlaceholderText("账户名称（如 Key 1）"), "Team");
     await user.type(screen.getByPlaceholderText(/输入 API Key/), "sk-team-a-1111,sk-team-b-2222");
     await user.click(screen.getByRole("button", { name: "添加" }));
 
@@ -773,10 +773,10 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     vi.spyOn(api.modelGatewayPlugins, "list").mockResolvedValue({ items: [] });
     setup(null);
     await user.type(await screen.findByLabelText("名称"), "My relay");
-    await user.click(screen.getByRole("button", { name: "外部网关连接" }));
+    await user.click(screen.getByRole("button", { name: "外部连接" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "放弃修改" }));
-    expect(await screen.findByText("新增外部网关连接")).toBeInTheDocument();
+    expect(await screen.findByText("新增外部连接")).toBeInTheDocument();
   });
 
   it("allows editing Base URL, probing same-origin with saved credentials and cross-host without saved credentials, and saving directly", async () => {
@@ -869,9 +869,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     expect(screen.getByLabelText("Responses 地址")).toHaveValue("https://proxy.example.com/ai/v1");
     expect(screen.getByLabelText("Anthropic 地址")).toHaveValue("https://proxy.example.com/ai");
-    expect(screen.getByLabelText("Gemini 原生地址")).toHaveValue(
-      "https://proxy.example.com/ai/v1beta",
-    );
+    expect(screen.getByLabelText("Gemini 地址")).toHaveValue("https://proxy.example.com/ai/v1beta");
     expect(screen.getByLabelText("模型列表地址")).toHaveValue(
       "https://proxy.example.com/ai/v1/models",
     );
@@ -907,7 +905,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
 
     expect(screen.getByLabelText("Responses 地址")).toHaveValue("https://relay-a.example.com/v1");
     expect(screen.getByLabelText("Anthropic 地址")).toHaveValue("https://relay-a.example.com");
-    expect(screen.getByLabelText("Gemini 原生地址")).toHaveValue("");
+    expect(screen.getByLabelText("Gemini 地址")).toHaveValue("");
     expect(screen.getByLabelText("模型列表地址")).toHaveValue("");
 
     const anthInput = screen.getByLabelText("Anthropic 地址");
@@ -921,7 +919,7 @@ describe("ProviderEditorSheet unsaved draft guard", () => {
     expect(screen.getByLabelText("Anthropic 地址")).toHaveValue(
       "https://relay-b.example.com/anthropic",
     );
-    expect(screen.getByLabelText("Gemini 原生地址")).toHaveValue("");
+    expect(screen.getByLabelText("Gemini 地址")).toHaveValue("");
     expect(screen.getByLabelText("模型列表地址")).toHaveValue("");
   });
 

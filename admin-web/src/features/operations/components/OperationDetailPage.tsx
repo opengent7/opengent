@@ -19,6 +19,7 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { toast } from "~/components/ui/toast";
 import { useCan } from "~/features/access/useCan";
 import { getSessionEpoch } from "~/features/auth/session";
+import { describeFailure } from "~/features/instances/failure";
 import { invalidateInstanceViews } from "~/features/instances/useInstanceAction";
 import { operationKeys, operationQuery } from "~/features/operations/api";
 import { useMemberNames } from "~/features/projects/api";
@@ -159,9 +160,7 @@ export function OperationDetailPage({ tenant, operationId }: OperationDetailPage
               ) : null}
               {operation.error_code ? (
                 <Field label={t("operation.error")}>
-                  <span className="text-destructive">
-                    {operation.error_code}: {operation.error_message}
-                  </span>
+                  <FailureDetail code={operation.error_code} message={operation.error_message} />
                 </Field>
               ) : null}
             </dl>
@@ -230,6 +229,23 @@ function CancelWaitingButton({ tenant, operation }: CancelWaitingButtonProps) {
         onConfirm={() => cancel.mutateAsync()}
       />
     </>
+  );
+}
+
+type FailureDetailProps = { code: string; message?: string };
+
+function FailureDetail({ code, message }: FailureDetailProps) {
+  const failure = describeFailure(code, message);
+  return (
+    <div className="flex flex-col gap-1">
+      <span className="text-destructive">{failure.reason}</span>
+      {failure.action ? <span>{failure.action}</span> : null}
+      {failure.detail ? (
+        <span className="font-mono text-xs break-words text-muted-foreground">
+          {failure.detail}
+        </span>
+      ) : null}
+    </div>
   );
 }
 

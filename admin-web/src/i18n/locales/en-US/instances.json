@@ -1,48 +1,48 @@
 {
-  "capabilityRestartRequiredTitle": "Restart required to apply MCP / capability environment changes",
-  "capabilityRestartRequiredDescription": "Your organization updated MCP or capability environment configuration while this instance was running. Restart manually to apply the updated process environment and clear any stale credentials (automatic idle restart only runs for unpinned instances on Runtimes supporting conditional drain, at most once every 24 hours).",
+  "capabilityRestartRequiredTitle": "Restart required to apply capability changes",
+  "capabilityRestartRequiredDescription": "Your organization changed MCP or capability environment variables. Restart to apply them and clear old credentials. Eligible unpinned instances may also restart automatically when idle, at most once every 24 hours.",
   "modelRestartRequiredTitle": "Restart required to apply model configuration changes",
-  "modelRestartRequiredDescription": "Model gateway mode or provider configuration changed while this instance was running (since {when}). Restart the instance to apply the updated model configuration.",
-  "policyRestartRequiredTitle": "Restart required to apply T3 ManagedPolicy changes",
-  "policyRestartRequiredDescription": "The organization's T3 ManagedPolicy changed while this instance was running (since {when}). Restart the instance so the new run generation loads and confirms the desired policy.",
-  "hibernateColdStartNotice": "This sandbox target hibernates by stopping the sandbox. Waking performs a cold start (files are preserved, running processes restart).",
+  "modelRestartRequiredDescription": "The model gateway mode or model provider settings changed (since {when}). Restart the instance to apply them.",
+  "policyRestartRequiredTitle": "Restart required to apply T3 managed policy changes",
+  "policyRestartRequiredDescription": "Your organization's T3 managed policy changed (since {when}). Restart the instance to apply it.",
+  "hibernateColdStartNotice": "Hibernating on this sandbox platform stops the sandbox. Files are kept, but processes start again on wake.",
   "capabilityDisabled": {
-    "hibernate_unsupported": "This target does not support hibernation.",
-    "snapshot_unsupported": "This target does not support workspace snapshots.",
-    "fork_unsupported": "This target does not support instance forking.",
-    "port_preview_unsupported": "This target does not support port preview."
+    "hibernate_unsupported": "This machine does not support hibernation.",
+    "snapshot_unsupported": "This machine does not support workspace snapshots.",
+    "fork_unsupported": "This machine does not support instance forking.",
+    "port_preview_unsupported": "This machine does not support port preview."
   },
   "rebuildWarning": {
-    "title": "Rebuild blocked to protect workspace data",
-    "confirmationRequired": "Current data could not be backed up before rebuild (occurred {when}). You can restore from snapshot {snapshot} (completed {completedAt}) into fresh volumes; changes after that snapshot remain on the previous volumes.",
-    "confirmationRequiredNoTime": "Current data could not be backed up before rebuild (occurred {when}). You can restore from snapshot {snapshot} into fresh volumes.",
-    "noSnapshot": "Rebuild was rejected because no restorable snapshot exists for this instance (occurred {when}). Export or repair workspace data before retrying.",
-    "volumesNotRetained": "Rebuild was rejected because this target cannot retain previous volumes on sandbox deletion (occurred {when}). Export workspace data before retrying.",
-    "generic": "Rebuild was blocked to protect data ({reason}, occurred {when}).",
+    "title": "Rebuild stopped to protect your data",
+    "confirmationRequired": "Current data couldn't be backed up before the rebuild ({when}). You can restore snapshot {snapshot} (completed {completedAt}) to new volumes. Later changes stay on the old volumes.",
+    "confirmationRequiredNoTime": "Current data couldn't be backed up before the rebuild ({when}). You can restore snapshot {snapshot} to new volumes.",
+    "noSnapshot": "The rebuild was stopped because this instance has no snapshot to restore ({when}). Export or repair its data before retrying.",
+    "volumesNotRetained": "The rebuild was stopped because this sandbox platform doesn't keep volumes when it deletes a sandbox ({when}). Export workspace data before retrying.",
+    "generic": "The rebuild was stopped to protect data ({reason}, {when}).",
     "confirmFallback": "Rebuild from snapshot"
   },
   "t3": {
-    "title": "T3 environment and policy sync",
-    "adminMetadataNote": "Read-only control-plane metadata. Member workspace files and per-instance capability toggles remain private.",
+    "title": "T3 environment and policy",
+    "adminMetadataNote": "Member workspace files and per-instance capability settings are not shown here.",
     "environmentId": "T3 environment ID",
     "environmentUrl": "Environment URL",
     "environmentStatus": "Environment status",
-    "environmentPendingHint": "Clients must wait until the runtime confirms the environment ID before auto-connecting.",
+    "environmentPendingHint": "Clients can connect automatically once the instance confirms the environment ID.",
     "statuses": {
       "applied": "Applied",
       "confirming": "Confirming",
       "outdated": "Outdated"
     },
-    "policySync": "ManagedPolicy sync",
-    "policyLimited": "Policy loaded with MCP limitations",
+    "policySync": "T3 managed policy sync",
+    "policyLimited": "Policy applied, some MCP servers unavailable",
     "policyFailed": "Policy application failed",
     "policyInSync": "In sync",
-    "policyOutOfSync": "Pending restart",
+    "policyOutOfSync": "Applies after restart",
     "policyUnreported": "Not reported",
     "desiredPolicyDigest": "Desired policy digest",
     "appliedPolicyDigest": "Applied policy digest",
-    "restartMarkers": "Pending restarts",
-    "noRestartPending": "No pending restarts",
+    "restartMarkers": "Changes pending restart",
+    "noRestartPending": "No changes pending restart",
     "restartBadge": {
       "capability": "Capability restart",
       "model": "Model restart",
@@ -53,11 +53,11 @@
       "egress": "Egress warning",
       "rebuild": "Rebuild blocked"
     },
-    "restartRequiredSince": "Required since {when}",
+    "restartRequiredSince": "Restart required since {when}",
     "minimum": "Minimum client",
     "unknown": "Unknown",
     "connection": "Connection",
-    "connectionUnknown": "Connection evidence unavailable",
+    "connectionUnknown": "No connection information",
     "application": "Policy application",
     "mcpUnsupported": "Unsupported MCP servers",
     "mcpUnsupportedCount": "{count, plural, one {# remote MCP server skipped} other {# remote MCP servers skipped}}",
@@ -75,18 +75,18 @@
     "nameHelp": "1 to 100 characters; unique per owner within the project.",
     "shuffleName": "Suggest another name",
     "stepTemplateTitle": "Runtime and image",
-    "stepTemplateDescription": "Choose the base environment and preinstalled tooling.",
+    "stepTemplateDescription": "Sets the preinstalled tools and base image.",
     "stepSizeTitle": "Instance size",
     "stepSizeDescription": "CPU, memory, and disk reserved for this instance.",
-    "stepPlacementTitle": "Project and target",
-    "stepPlacementDescription": "Choose the owning project and scheduling target.",
+    "stepPlacementTitle": "Project and machine",
+    "stepPlacementDescription": "Choose the instance's project and the machine it runs on.",
     "searchTemplates": "Search images…",
     "showAllTemplates": "Show all images ({count})",
     "showFewerTemplates": "Show fewer images",
     "templateDefaultDesc": "Follow project or tenant default policy",
-    "templateStandardDesc": "Platform standard Runtime with built-in CLIs",
+    "templateStandardDesc": "Platform standard image with built-in Agent CLIs",
     "classDefaultDesc": "Uses tenant or project default size",
-    "targetAutoDesc": "Automatically selects the best ready target",
+    "targetAutoDesc": "Picks a machine by available capacity and health",
     "summaryTitle": "Summary",
     "summaryReady": "Ready to create",
     "summaryIncomplete": "Complete required fields",
@@ -95,9 +95,9 @@
     "apiSnippetTitle": "Create with API / CLI",
     "apiSnippetCurl": "cURL",
     "apiSnippetOgctl": "ogctl",
-    "apiSnippetNote": "Replace the token placeholder locally; real tokens are never shown here.",
-    "projectPlaceholder": "Select an active project",
-    "noProjects": "No active projects are available. Create or join a project first.",
+    "apiSnippetNote": "Replace the token yourself. Real tokens are not shown here.",
+    "projectPlaceholder": "Select a project",
+    "noProjects": "No projects are available. Create or join a project first.",
     "selectionUnavailable": "The selected option is no longer available. Refresh the list and choose again.",
     "classLabel": "Size",
     "classDefault": "Tenant default",
@@ -109,17 +109,17 @@
     "defaultRuntimeHint": "Default Runtime: {version}",
     "imageDefault": "Project / tenant default image",
     "imageStandard": "Platform standard image",
-    "coldStartTargetNotice": "Selected target hibernates by stopping; waking will cold-start running processes.",
+    "coldStartTargetNotice": "This machine stops the sandbox when it hibernates. Processes start again on wake.",
     "emptyDependency": "No available options for {label}.",
-    "targetCustomImageUnsupported": "The selected target does not support custom images. Switch to auto-schedule, pick another target, or use the standard image.",
-    "classTargetTypeMismatch": "The selected size does not allow the chosen target type. Pick a compatible size or switch to auto-schedule.",
+    "targetCustomImageUnsupported": "The selected machine doesn't support custom images. Use auto-schedule, another machine, or the standard image.",
+    "classTargetTypeMismatch": "The selected size can't run on this machine type. Choose another size or use auto-schedule.",
     "targetIncompatibleImage": "Does not support custom images",
     "targetIncompatibleClass": "Not allowed by selected size",
-    "classIncompatibleTarget": "Does not allow selected target type",
-    "templateIncompatibleTarget": "Unsupported by selected target"
+    "classIncompatibleTarget": "Does not allow selected machine type",
+    "templateIncompatibleTarget": "Unsupported by selected machine"
   },
-  "mcpGatewayUnsupportedTitle": "Runtime upgrade required for gateway-proxied MCP servers",
-  "mcpGatewayUnsupportedDescription": "This instance is running an older Runtime that does not support MCP Gateway proxying; the following remote MCP servers were skipped: {servers}. Upgrade the instance Runtime to enable them.",
+  "mcpGatewayUnsupportedTitle": "Upgrade Runtime to use some MCP servers",
+  "mcpGatewayUnsupportedDescription": "This Runtime version doesn't support MCP servers accessed through the platform gateway. Skipped: {servers}. Upgrade the instance's Runtime to use them.",
   "actions": {
     "start": {
       "label": "Start",
@@ -177,7 +177,7 @@
       "done": "Deletion requested for {name}",
       "failed": "Couldn't delete {name}",
       "title": "Delete instance?",
-      "description": "Permanently purges {name} and its workspace data immediately by default (this cannot be undone unless a deletion grace period is configured in the lifecycle policy)."
+      "description": "By default, {name} and its workspace data are deleted immediately and can't be recovered. If the lifecycle policy sets a deletion grace period, you can undo it during that period."
     },
     "forceDelete": {
       "label": "Delete now",
@@ -185,7 +185,7 @@
       "done": "{name} deleted",
       "failed": "Couldn't delete {name}",
       "title": "Delete instance now?",
-      "description": "Skips the grace period and immediately purges all data of {name}. This cannot be undone."
+      "description": "Skips the grace period and immediately deletes all data of {name}. This can't be undone."
     },
     "undelete": {
       "label": "Undo delete",
@@ -211,7 +211,7 @@
       "done": "Snapshot of {name} created",
       "failed": "Snapshot of {name} did not complete",
       "title": "Create a snapshot?",
-      "description": "If {name} is running it is drained and its runtime briefly stopped, interrupting active sessions; it returns to its current state afterwards."
+      "description": "If {name} is running, it stops briefly and active sessions are interrupted. It returns to its current state afterwards."
     },
     "rebuild": {
       "label": "Rebuild",
@@ -219,8 +219,8 @@
       "done": "{name} rebuilt",
       "failed": "Rebuilding {name} failed",
       "title": "Rebuild instance?",
-      "description": "{name} is snapshotted first, then its compute and volumes are destroyed, recreated with the current class and restored from the snapshot.",
-      "descriptionFrom": "{name} is snapshotted first, then its compute and volumes are destroyed, recreated and restored to the selected snapshot. Later changes are lost (they remain in the pre-rebuild snapshot)."
+      "description": "{name} is snapshotted first. Its compute and volumes are then deleted, recreated with the current size, and restored from the snapshot.",
+      "descriptionFrom": "{name} is snapshotted first. Its compute and volumes are then deleted, recreated, and restored to the selected snapshot. Later changes are not restored but remain in the pre-rebuild snapshot."
     },
     "restore": {
       "label": "Restore",
@@ -228,7 +228,7 @@
       "done": "{name} restored",
       "failed": "Couldn't restore {name}",
       "title": "Restore archived instance?",
-      "description": "Restores {name}'s workspace data from its archive snapshot and allocates fresh compute resources."
+      "description": "Restores {name}'s workspace data from its archive snapshot and allocates new compute resources."
     },
     "archive": {
       "label": "Archive",
@@ -247,8 +247,8 @@
       "done": "Ownership of {name} transferred",
       "failed": "Couldn't transfer {name}",
       "title": "Transfer instance?",
-      "description": "Choose another member of this project to take ownership of {name} (only allowed after the current owner is removed from the project or disabled, and you cannot transfer to yourself; use Break-glass for temporary access). The current owner will lose access to the instance.",
-      "activeOwnerWarning": "The current owner is still listed in this project's member list. Unless their account is disabled, the server will reject the transfer; remove them from the project or disable their membership first, or use Break-glass for temporary access.",
+      "description": "The current owner loses access. {name} can be transferred only after its owner is removed from the project or disabled, and not to yourself. For temporary access, use controlled access.",
+      "activeOwnerWarning": "The owner is still in this project, so the transfer may be rejected. Remove or disable them first. For temporary access, use controlled access.",
       "ownerLabel": "New owner",
       "ownerPlaceholder": "Select a project member",
       "ownerRequired": "Select a project member",
@@ -257,7 +257,7 @@
     "rename": {
       "label": "Rename",
       "title": "Rename instance",
-      "description": "Change the instance display name without interrupting the running workspace. Names must be unique per owner within a project.",
+      "description": "The running workspace and connection address stay the same. Names must be unique per owner within a project.",
       "nameLabel": "Instance name",
       "nameInvalid": "Enter 1–100 characters.",
       "done": "Instance renamed to {name}"
@@ -265,10 +265,10 @@
     "revokeSessions": {
       "label": "Revoke all sessions",
       "title": "Revoke all sessions on {name}?",
-      "descriptionRunning": "Immediately disconnects every paired client session (including Break-glass) inside this running instance. Clients must reconnect through the platform.",
-      "descriptionStopped": "This instance is not running. A pending revocation will be recorded and applied before the next start.",
+      "descriptionRunning": "Immediately disconnects every client, including controlled access sessions. Clients must reconnect through the platform.",
+      "descriptionStopped": "The instance isn't running. Existing sessions are cleared before its next start.",
       "revoked": "Revoked {count} active sessions on {name}",
-      "pending": "Scheduled session revocation for {name} on next start"
+      "pending": "Sessions on {name} will be revoked before its next start"
     },
     "upgrade": {
       "label": "Upgrade Runtime",
@@ -282,7 +282,7 @@
   "operation": {
     "id": "Operation ID",
     "listTitle": "Operations",
-    "listDescription": "Track asynchronous instance lifecycle operations and their execution status.",
+    "listDescription": "View the status and results of instance operations.",
     "allStatuses": "All statuses",
     "allActors": "All actors",
     "title": "Operation details",
@@ -312,7 +312,7 @@
     "cancel": {
       "action": "Cancel waiting",
       "confirmTitle": "Cancel waiting operation?",
-      "confirmDescription": "Request cancellation for this waiting operation so the instance returns to its previous state.",
+      "confirmDescription": "The instance returns to its previous state.",
       "requested": "Cancellation requested; the instance returns to its previous state",
       "pending": "Cancelling…"
     },
@@ -344,9 +344,9 @@
     "project": "Project",
     "owner": "Owner",
     "state": "State",
-    "target": "Target",
+    "target": "Machine",
     "node": "Node",
-    "class": "Class",
+    "class": "Size",
     "resources": "Resources",
     "runtime": "Runtime version",
     "lastActive": "Last active",
@@ -367,15 +367,15 @@
   },
   "capabilities": {
     "title": "Instance capabilities",
-    "description": "Skills, MCP servers, plugins, managed instructions, and subagents delivered to this instance. Default and optional items can be toggled per instance or reset to the organization default.",
-    "managedOnly": "Managed only",
-    "managedOnlyDescription": "This tenant enforces managed-only capabilities: only organization-provided items below are kept on sync, and self-added items inside the instance are removed.",
+    "description": "Capabilities delivered to this instance. You can turn default and optional items on or off, or reset them to your organization's defaults.",
+    "managedOnly": "Organization only",
+    "managedOnlyDescription": "This tenant allows only organization-provided capabilities. Items that members add inside the instance are removed on sync.",
     "syncRevision": "Rev #{rev}",
     "version": "v{version}",
     "empty": "No platform capabilities are assigned to this instance.",
     "updated": "Instance capability updated",
     "resetDefault": "Reset default",
-    "toggle": "Toggle capability {name}",
+    "toggle": "Turn capability {name} on or off",
     "types": {
       "skill": "Skill",
       "mcp": "MCP",
@@ -394,12 +394,12 @@
   },
   "secretBindings": {
     "title": "Secret bindings",
-    "description": "Bind project-visible environment variable or file secrets to this instance. Plaintext values are only injected into the running instance environment or temporary memory files.",
-    "restartNotice": "This instance is currently running; secret binding changes take effect on the next restart.",
+    "description": "Choose the environment variable or file secrets this instance can use. Only the running instance can read their plaintext.",
+    "restartNotice": "Secret binding changes take effect after the next restart.",
     "empty": "No bindable secrets are available in this project.",
     "updated": "Instance secret bindings updated",
     "unusable": "Unavailable",
-    "toggle": "Toggle secret binding {name}",
+    "toggle": "Turn secret binding {name} on or off",
     "scopes": {
       "tenant": "Tenant",
       "project": "Project",
@@ -412,20 +412,20 @@
   },
   "agentVersions": {
     "title": "Agent CLI versions",
-    "description": "Shows each agent version retained by this instance and the latest compatible version allowed by policy. Upgrades take effect on next start, wake, or restart.",
-    "resolved": "Retained",
+    "description": "Upgrades take effect on the next start, wake, or restart. The latest available version depends on policy.",
+    "resolved": "Current",
     "selected": "Selected",
     "delivered": "Delivered",
     "installed": "Installed",
     "invalid": {
-      "artifact": "No matching artifact is available for the selected version.",
+      "artifact": "No matching package is available for the selected version.",
       "policy": "Policy prevents use of the selected version.",
       "unavailable": "The selected version is unavailable."
     },
     "latest": "Latest available",
     "upgradeAvailable": "Upgrade available",
     "upToDate": "Up to date",
-    "notStarted": "Resolves on first start",
+    "notStarted": "Determined on first start",
     "upgradeOne": "Upgrade",
     "upgradeAll": "Upgrade all",
     "upgraded": "Scheduled Agent version upgrade on next start",
@@ -437,16 +437,16 @@
     "running": "Running",
     "stopped": "Stopped"
   },
-  "sessionRestartHint": "From the planned restart time the instance restarts when it is idle, before the sandbox platform's run limit; if it stays busy it is drained and restarted shortly before the limit. Data is kept, running processes restart.",
+  "sessionRestartHint": "The sandbox platform limits how long an instance can run. After the planned time it restarts when idle, or is forced to restart before the limit if still in use. Data is kept, but processes start again.",
   "pinned": "Pinned",
   "status": "Status",
   "sections": {
     "ownership": "Ownership and activity",
-    "placement": "Class and placement"
+    "placement": "Size and placement"
   },
   "deletePending": {
     "title": "Pending deletion",
-    "description": "Data will be purged at {when}. You can undo the deletion until then."
+    "description": "Data will be permanently deleted at {when}. You can undo the deletion until then."
   },
   "search": "Search instance name",
   "select": "Select {name}",
@@ -457,17 +457,17 @@
     "allStates": "All states",
     "states": "{count, plural, one {# state} other {# states}}",
     "allOwners": "All owners",
-    "allTargets": "All targets",
+    "allTargets": "All machines",
     "clear": "Clear filters"
   },
   "empty": {
     "title": "No instances yet",
-    "description": "Members launch instances from the desktop client (T3 Code) or CLI (ogctl) inside their projects; created instances appear here for lifecycle management.",
+    "description": "Instances that members create from the desktop client (T3 Code) or CLI (ogctl) appear here.",
     "filtered": "No instances match the filters"
   },
   "snapshots": {
     "title": "Snapshots",
-    "description": "Encrypted snapshots of the instance volumes, used to restore when rebuilding.",
+    "description": "Encrypted workspace snapshots that can be restored during a rebuild.",
     "empty": "No snapshots yet",
     "columns": {
       "created": "Created",
@@ -492,14 +492,14 @@
     "referenced": "references {size}"
   },
   "upgrade": {
-    "description": "Choose a published Runtime version. The platform default is selected initially. Running instances restart; stopped or hibernated instances apply it on their next start.",
+    "description": "Running instances restart. Stopped or hibernated instances apply the version on their next start.",
     "version": "Target Runtime version",
     "defaultVersion": "{version} (platform default)",
     "currentVersion": "{version} (current)",
     "sameVersion": "Choose a Runtime different from the current and pending versions.",
     "noChanges": "Choose a different Runtime version or switch the custom image.",
     "customImage": "Custom image",
-    "customImageHelp": "Switch to a custom image available in this project or revert to the standard platform image (persistent volumes stay intact).",
+    "customImageHelp": "Switch to a custom image available in this project, or back to the platform standard image. Workspace data is kept.",
     "keepImage": "Keep current image",
     "standardImage": "Platform standard image",
     "confirmImageRunning": "Switch {name} to image \"{image}\" and restart it now?",
@@ -510,28 +510,28 @@
     "pending": "Pending: {version}",
     "nextStart": "Will take effect on next start",
     "waitingImage": "Takes effect once the image is ready",
-    "waitingImageHelp": "The image has no ready build on the target version yet; a build is queued and the change applies on the next start after it is ready. Running instances are not restarted.",
+    "waitingImageHelp": "The image is being built for the target Runtime version and applies on the next start after it is ready. Running instances don't restart.",
     "confirmRunning": "Upgrade {name} to Runtime {version} and restart it now?",
     "confirmNextStart": "Upgrade {name} to Runtime {version}? It will take effect on next start."
   },
   "rebuildFallback": {
     "title": "Restore from an earlier snapshot?",
-    "description": "The current data of {name} could not be backed up. Rebuilding again restores the latest snapshot into fresh volumes; changes after that snapshot stay in the old volumes, which are kept and can be exported by an administrator.",
+    "description": "The current data of {name} couldn't be backed up. Continuing restores the latest snapshot to new volumes. Later changes stay on the old volumes, which an administrator can export.",
     "confirm": "Restore snapshot",
     "failed": "{name} needs confirmation to restore an earlier snapshot"
   },
   "targetSelect": {
-    "label": "Execution target",
-    "keepCurrent": "Keep current target",
-    "autoSchedule": "Original target or auto-schedule",
+    "label": "Machine",
+    "keepCurrent": "Keep current machine",
+    "autoSchedule": "Original machine or auto-schedule",
     "current": "current",
     "currentOption": "{name} ({type}, current)",
     "option": "{name} ({type})",
-    "hint": "Leave on the default to stay on the current target, or pick another ready target available to this project to migrate across targets."
+    "hint": "The original machine is used by default. Choosing another machine migrates the instance."
   },
   "activity": {
     "title": "Activity",
-    "description": "Lifecycle operations and recent state changes of the instance. No session content.",
+    "description": "Instance operations and recent state changes. Session content is not included.",
     "tabs": {
       "operations": "Operations",
       "events": "Events"
@@ -552,7 +552,7 @@
   },
   "logs": {
     "title": "Runtime logs",
-    "description": "Recent system logs of the instance runtime (og-init, Runtime Agent, T3). No session content; cleared when the instance restarts. Viewing is audited.",
+    "description": "Recent instance system logs, without session content. Cleared on restart. Viewing is audited.",
     "load": "View logs",
     "refresh": "Refresh",
     "notRunning": "Runtime logs are available while the instance is running.",
@@ -569,20 +569,20 @@
     "quota_exceeded": "Quota limit exceeded",
     "admin_action": "Administrator action",
     "runtime_blocked": "Runtime version blocked",
-    "capacity_unavailable": "Target capacity unavailable",
-    "NO_CAPACITY": "No execution target with available capacity",
+    "capacity_unavailable": "Machine capacity unavailable",
+    "NO_CAPACITY": "No machine has room for this instance",
     "CANCELLED": "Operation cancelled",
     "NODE_UNAVAILABLE": "Assigned node is offline or unreachable",
     "NODE_OPERATION_FAILED": "Node failed to execute the operation",
     "NODE_TIMEOUT": "Timed out waiting for the node",
-    "RUNTIME_NOT_READY": "Instance runtime did not become ready in time",
+    "RUNTIME_NOT_READY": "Instance Runtime did not become ready in time",
     "SESSION_REVOKE_FAILED": "Failed to revoke active instance sessions",
     "NODE_REMOVED": "Assigned node was removed",
     "INSTANCE_NOT_FOUND": "Instance workload was not found on the node",
     "HOST_FIREWALL_UNHEALTHY": "Host egress firewall is unhealthy",
-    "INSTANCE_CLASS_DELETED": "Instance class no longer exists",
+    "INSTANCE_CLASS_DELETED": "Size no longer exists",
     "POOL_GRANT_REVOKED": "Platform shared pool grant was revoked",
-    "REGISTRY_SECRET_FORBIDDEN": "Image registry pull credential was rejected",
+    "REGISTRY_SECRET_FORBIDDEN": "The cluster doesn't allow writing the image pull credential",
     "IMAGE_PREPARE_FAILED": "Failed to pull or prepare the container image",
     "SNAPSHOT_FAILED": "Workspace snapshot failed",
     "RESTORE_FAILED": "Failed to restore from workspace snapshot",
@@ -590,7 +590,57 @@
     "SNAPSHOT_FALLBACK_NOT_CONFIRMED": "Rebuilding without a recent snapshot requires explicit confirmation",
     "CAPABILITY_RESTART_DEFERRED": "Capability restart deferred while the instance is busy",
     "IDLE_HIBERNATE_DEFERRED": "Idle hibernation deferred while active work is running",
-    "IDLE_SNAPSHOT_DEFERRED": "Scheduled snapshot deferred while active work is running"
+    "IDLE_SNAPSHOT_DEFERRED": "Scheduled snapshot deferred while active work is running",
+    "IDLE_RESTART_DEFERRED": "Idle restart deferred while active work is running",
+    "INTERNAL": "Internal platform error",
+    "OPERATION_FAILED": "The platform didn't report a reason",
+    "ACTIVATION_FAILED": "Failed to start at the new location after migration",
+    "OFFLINE_PARK_FAILED": "Failed to stop at the new location after migration"
+  },
+  "failureActions": {
+    "NO_CAPACITY": "Add a node or stop idle instances, then retry. You can also create an instance with a smaller size.",
+    "NODE_UNAVAILABLE": "Check on the Nodes page that the node is online, then retry.",
+    "NODE_OPERATION_FAILED": "Fix the problem in the error details, then retry.",
+    "NODE_TIMEOUT": "Check on the Nodes page that the node is online, then retry.",
+    "RUNTIME_NOT_READY": "Retry. If it fails again, check the error details.",
+    "SESSION_REVOKE_FAILED": "Retry in a moment.",
+    "NODE_REMOVED": "Rebuild the instance from a snapshot.",
+    "INSTANCE_NOT_FOUND": "Refresh the page and check whether the instance still exists.",
+    "HOST_FIREWALL_UNHEALTHY": "Repair the host firewall on this node, then retry.",
+    "INSTANCE_CLASS_DELETED": "Create a new instance with an available size.",
+    "POOL_GRANT_REVOKED": "Ask a platform admin to grant access again, or rebuild the instance to move it to another machine.",
+    "REGISTRY_SECRET_FORBIDDEN": "Get the cluster's RBAC manifest again and re-apply it, then retry.",
+    "IMAGE_PREPARE_FAILED": "Check the image address, registry credentials and node network, then retry.",
+    "SNAPSHOT_FAILED": "Fix the problem in the error details, then create the snapshot again.",
+    "RESTORE_FAILED": "Fix the problem in the error details and retry, or choose another snapshot.",
+    "DATA_NOT_PROTECTED": "Nothing was deleted. Create a snapshot or export the data before rebuilding.",
+    "SNAPSHOT_FALLBACK_NOT_CONFIRMED": "Nothing was deleted. Rebuild again and confirm using the earlier snapshot.",
+    "INTERNAL": "Retry. If it fails again, send the operation ID to a platform admin.",
+    "OPERATION_FAILED": "Retry. If it fails again, send the operation ID to a platform admin.",
+    "ACTIVATION_FAILED": "Fix the problem in the error details, then retry.",
+    "OFFLINE_PARK_FAILED": "Fix the problem in the error details, then retry."
+  },
+  "failureSummary": "{reason}. {action}",
+  "failureWithDetail": "{summary} ({detail})",
+  "warningReasons": {
+    "acp_agent_unavailable": "ACP agent unavailable",
+    "acp_install_failed": "ACP agent installation failed",
+    "no_model_route": "No model route group available",
+    "agent_package_unavailable": "Agent package unavailable",
+    "image_cli_unverified": "Agent CLI in the image is unverified",
+    "agent_version_changed": "Agent CLI version changed",
+    "model_restart_required": "Restart to apply the new model settings",
+    "capability_restart_required": "Restart to apply the new capabilities",
+    "mcp_gateway_unsupported": "Some MCP servers don't support access through the platform gateway",
+    "rebuild_data_not_protected": "Rebuild stopped because the data wasn't backed up",
+    "rebuild_from_earlier_snapshot": "Rebuilt from an earlier snapshot",
+    "platform_entry_rebuild_skipped": "Platform entry changed, but the instance wasn't rebuilt",
+    "sandbox_upgrade_rebuild_skipped": "Image updated, but the instance wasn't rebuilt",
+    "platform_session_limit": "Reached the sandbox platform's session limit",
+    "platform_session_restart_soon": "Restarting soon because of the sandbox platform's session limit",
+    "egress_policy_fallback": "Egress temporarily limited to the platform",
+    "egress_policy_unenforced": "Egress rules not applied",
+    "custom_image_unavailable": "Custom image unavailable"
   },
   "bulk": {
     "confirm": "{action} ({count})",
@@ -605,7 +655,7 @@
     "failed": "“{action}” failed for {count, plural, one {# instance} other {# instances}}",
     "hibernate": {
       "title": "Hibernate {count, plural, one {# instance} other {# instances}}?",
-      "description": "Compute resources will be released; instances resume when members explicitly enter or wake them."
+      "description": "Compute resources are released. Instances resume when members open or wake them."
     },
     "stop": {
       "title": "Stop {count, plural, one {# instance} other {# instances}}?",
@@ -613,15 +663,15 @@
     },
     "delete": {
       "title": "Delete {count, plural, one {# instance} other {# instances}}?",
-      "description": "By default, compute resources and workspace data for these {count, plural, one {# instance} other {# instances}} are permanently purged immediately and cannot be undone. Deletion can only be undone within a grace period if the applicable lifecycle policy configures one."
+      "description": "By default, {count, plural, one {# instance} other {# instances}} and all workspace data are deleted immediately and can't be recovered. If the lifecycle policy sets a deletion grace period, you can undo it during that period."
     },
     "deletePreview": {
-      "title": "Server delete impact preview",
-      "immediatePurge": "Immediate permanent purge (cannot be undone): {count}",
-      "gracePeriod": "Soft delete with grace period (undoable): {count}",
-      "recoveryProtected": "Recovery-protected (converted to ≥24h soft delete): {count}",
-      "recoveryBlocked": "Blocked by unfinished recovery (must rebuild first): {count}",
-      "ineligible": "Ineligible due to state or permission (skipped): {count}"
+      "title": "Deletion impact",
+      "immediatePurge": "Deleted immediately, can't be undone: {count}",
+      "gracePeriod": "Enter the deletion grace period, can be undone: {count}",
+      "recoveryProtected": "Kept at least 24 hours because data recovery is unfinished: {count}",
+      "recoveryBlocked": "Can't be deleted until the unfinished rebuild is complete: {count}",
+      "ineligible": "Skipped because of state or permissions: {count}"
     }
   }
 }

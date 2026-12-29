@@ -122,7 +122,7 @@ describe("McpDialog Magpie parity features", () => {
     await user.type(screen.getByLabelText("名称"), "fs");
     await user.type(screen.getByLabelText("命令"), "npx -y @acme/fs@1.2.3");
 
-    const chip = await screen.findByRole("button", { name: /检测到固定版本包/ });
+    const chip = await screen.findByRole("button", { name: /命令中包含固定版本的包/ });
     await user.click(chip);
     await user.click(screen.getByRole("button", { name: "保存" }));
 
@@ -309,10 +309,10 @@ describe("McpDialog Magpie parity features", () => {
     await user.type(screen.getByLabelText("名称"), "shell-edge");
     await user.type(screen.getByLabelText("命令"), "npx foo | cat");
 
-    expect(screen.getByText(/不支持管道或重定向/)).toBeVisible();
+    expect(screen.getByText(/不支持管道、重定向/)).toBeVisible();
     expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 
-    await user.click(screen.getByRole("button", { name: "展开逐行参数" }));
+    await user.click(screen.getByRole("button", { name: "逐行编辑参数" }));
     const cmdInput = screen.getByLabelText("命令");
     await user.clear(cmdInput);
     await user.type(cmdInput, "npx");

@@ -1,11 +1,11 @@
 {
   "title": "Controlled access",
-  "description": "Request read-only, time-limited access to another member’s instance. All actions are audited.",
+  "description": "Request read-only, time-limited access to another member’s instance. Actions are audited.",
   "empty": "No controlled access grants",
   "emptyDescription": "Requests and their decisions will appear here.",
   "approval": {
     "title": "Controlled access approval",
-    "description": "Review this read-only, time-limited access request. All actions are audited."
+    "description": "Approving gives the requester read-only access to the instance for a limited time. Actions are audited."
   },
   "fields": {
     "instance": "Instance",
@@ -26,7 +26,7 @@
   "filesIncluded": "Read-only file access allowed",
   "filesExcluded": "File access not allowed",
   "noDeadline": "Not applicable",
-  "notAvailable": "—",
+  "notAvailable": "Not applicable",
   "actions": {
     "request": "Request controlled access",
     "approve": "Approve",
@@ -36,7 +36,7 @@
   },
   "revoke": {
     "title": "Revoke controlled access",
-    "description": "This grant will become invalid immediately and the requester will lose access to the instance."
+    "description": "The requester immediately loses access to the instance."
   },
   "errors": {
     "invalidLink": "This link is invalid or you do not have access to this request.",
@@ -52,7 +52,7 @@
   "request": {
     "title": "Request controlled access",
     "description": "Explain why you need access and select a duration.",
-    "note": "Access is read-only and time-limited. All actions are audited.",
+    "note": "Access is read-only and time-limited. Actions are audited.",
     "notify": "The request takes effect immediately and notifies the instance owner.",
     "ownerApproval": "The instance owner must approve within 30 minutes; otherwise the request is automatically denied.",
     "reasonHelp": "Enter a specific reason of 10–500 characters.",
@@ -65,9 +65,9 @@
   "decision": {
     "by": "Decided by: {name}",
     "at": "Decided at: {time}",
-    "automatic": "Automatic system decision",
+    "automatic": "Decided automatically",
     "pending": "Awaiting owner approval",
-    "notRequired": "Effective immediately; approval not required",
+    "notRequired": "Effective immediately, no approval needed",
     "revokedBy": "Revoked by: {name}",
     "revokedAt": "Revoked at: {time}"
   }

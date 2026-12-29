@@ -3,7 +3,7 @@
   "addNode": "添加节点",
   "comingSoon": "即将支持",
   "nodesReady": "{ready} / {total} 就绪",
-  "managedNoNodes": "—（托管）",
+  "managedNoNodes": "托管",
   "sandboxLevels": {
     "standard": "标准（standard）",
     "gvisor": "gVisor",
@@ -23,9 +23,9 @@
     "builder": "构建机"
   },
   "classMismatch": {
-    "title": "部分机器类型尚未被任何实例规格允许",
-    "description": "当前已接入 {types}，但没有任何实例规格勾选允许该机器类型，创建实例时将无法调度到这里。",
-    "action": "前往实例规格勾选"
+    "title": "部分机器类型没有可用的规格",
+    "description": "没有规格允许 {types}，实例无法调度到这些机器。请在规格中勾选对应的机器类型。",
+    "action": "前往规格"
   },
   "fields": {
     "name": "名称",
@@ -46,15 +46,15 @@
   },
   "typeHelp": {
     "docker": "在 Linux 主机上安装 Node Agent，实例以容器运行。",
-    "kubernetes": "安装 Operator 或通过 K8s API 直连集群，实例以 Pod 运行。",
+    "kubernetes": "安装 Operator 或通过 Kubernetes API 直连集群，实例以 Pod 运行。",
     "ssh": "需要 Linux 主机、systemd ≥ 245 与 cgroup v2，无需 Docker。",
-    "sandbox": "实例运行在 OpenSandbox 等沙箱平台上（需要可用的驱动）。"
+    "sandbox": "实例运行在 OpenSandbox、E2B 等沙箱平台上。"
   },
   "trustedHost": {
     "label": "可信主机",
-    "description": "实例以 systemd 服务运行，共享宿主机内核，隔离弱于 Docker。请仅使用可信主机并按项目收窄可见范围；主机有 Docker 时建议使用 Docker 模式。SSH 主机不可加入平台资源池或共享计算池。"
+    "description": "实例共享宿主机内核，隔离弱于 Docker。请只接入可信主机，并把可见范围限定到可信项目；主机有 Docker 时建议选 Docker。SSH 主机不能加入平台资源池。"
   },
-  "labelsHelp": "用逗号分隔的 key=value，例如 env=prod, zone=sh-a；最多 50 个，键最长 63 个字符且不含空格，值最长 255 个字符。",
+  "labelsHelp": "用逗号分隔的 key=value，例如 env=prod, zone=sh-a。最多 50 个；键最长 63 个字符且不含空格，值最长 255 个字符。",
   "minSandboxHelp": "调度到这台机器的实例必须满足的最低沙箱隔离等级。",
   "settingsDescription": "最低沙箱等级：{level}。",
   "actions": {
@@ -74,7 +74,7 @@
   },
   "visibility": {
     "label": "可见范围",
-    "description": "决定哪些项目可以在这台机器上创建实例。收回后已有实例继续运行，但不能再新建。",
+    "description": "决定哪些项目可以在这台机器上创建实例。收回后不能新建，已有实例继续运行。",
     "tenant": "租户共享",
     "projects": "指定项目",
     "tenantHelp": "本租户的全部项目都可以使用。",
@@ -93,7 +93,7 @@
     "waitConnected": "等待节点连接平台",
     "waitReady": "节点上报并就绪",
     "issue": "生成安装命令",
-    "issueHelp": "生成一次性令牌与安装命令，在新主机上执行即可加入这台机器。",
+    "issueHelp": "生成一次性安装命令，在新主机上执行即可加入这台机器。",
     "finish": "查看机器",
     "later": "稍后完成",
     "steps": {
@@ -106,7 +106,7 @@
         "description": "在主机上执行安装命令，节点注册后即可使用。"
       }
     },
-    "tokenExpiresKubernetes": "在能访问目标集群、装有 helm 与 curl 的终端执行，Operator 安装在 opengent-system 命名空间。令牌只能使用一次，{when} 过期。",
+    "tokenExpiresKubernetes": "在能访问目标集群、装有 helm 与 curl 的终端执行，Operator 会装到 opengent-system 命名空间。令牌只能使用一次，{when} 过期。",
     "waitConnectedKubernetes": "等待 Operator 连接平台",
     "waitReadyKubernetes": "集群上报并就绪",
     "advanced": "高级选项",
@@ -114,7 +114,7 @@
     "testOnly": "仅测试",
     "testAndSave": "测试并保存",
     "saved": "机器已接入",
-    "savedWithWarnings": "机器已接入，存在待处理的连接提示",
+    "savedWithWarnings": "机器已接入，但有连接警告需要处理",
     "createdSummary": "已创建机器「{name}」（{type}，{visibility}）",
     "visibilityProjectsCount": "指定 {count} 个项目"
   },
@@ -130,8 +130,8 @@
     "actionsFor": "{name} 的操作",
     "firewall": "出站防护",
     "firewallHelp": {
-      "unknown": "尚未上报，暂停调度。请检查或升级 Node Agent。",
-      "unhealthy": "防护故障，暂停调度。请检查节点日志并恢复防火墙。"
+      "unknown": "节点尚未上报防护状态，已暂停调度。请检查或升级 Node Agent。",
+      "unhealthy": "出站防护故障，已暂停调度。请检查节点日志并恢复防火墙。"
     }
   },
   "formFactor": {
@@ -149,17 +149,17 @@
     "drainDone": "{name} 正在排空",
     "removeDone": "{name} 已移除",
     "cordonTitle": "封锁节点？",
-    "cordonDescription": "{name} 将不再接收新实例调度，已有运行中的实例不受影响。",
+    "cordonDescription": "{name} 将不再接收新实例，运行中的实例不受影响。",
     "drainTitle": "排空节点？",
-    "drainDescription": "{name} 上当前正在运行的 {count} 个实例将被停止或迁移，节点同时进入封锁状态。",
+    "drainDescription": "{name} 将不再接收新实例，其上 {count} 个运行中的实例会逐个休眠，不会迁移到其他节点。解除封锁前，这些实例不能启动或唤醒。",
     "removeTitle": "移除节点？",
-    "removeDescription": "{name} 的证书将失效，不能再连上平台。节点上的实例需要先处理。"
+    "removeDescription": "{name} 的证书将失效，不能再连上平台。请先处理节点上的实例。"
   },
   "delete": {
     "title": "删除机器",
     "description": "删除后不能恢复。",
     "hasNodes": "机器上还有节点，先移除全部节点才能删除。",
-    "hasInstances": "请先移除或清除该沙箱目标上的所有活跃实例，再删除目标。",
+    "hasInstances": "请先移除或清除这台机器上的所有活跃实例。",
     "action": "删除机器",
     "confirmTitle": "删除机器？",
     "confirmDescription": "将永久删除 {name}。"
@@ -176,10 +176,10 @@
   },
   "cluster": {
     "title": "集群",
-    "summary": "Kubernetes {version}，{ready} / {total} 个节点就绪。总容量按就绪节点合计，调度同时校验同架构就绪节点的单机剩余容量。",
-    "summaryNoNodes": "Kubernetes {version}，未上报成员节点。容量按集群上报总量计算。",
-    "summaryTruncated": "Kubernetes {version}，{ready} / {total} 个节点就绪（仅展示前 {shown} 个节点）。总容量按就绪节点合计；列表截断时单节点容量由集群调度器判定。",
-    "summaryTruncatedUnknown": "Kubernetes {version}，前 {shown} 个节点中 {ready} 个就绪（节点列表已截断）。总容量按就绪节点合计；列表截断时单节点容量由集群调度器判定。",
+    "summary": "Kubernetes {version}，{ready} / {total} 个节点就绪。总容量只计就绪节点；实例还须能放进单个架构相符的节点。",
+    "summaryNoNodes": "Kubernetes {version}，未上报节点明细，容量为集群上报的总量。",
+    "summaryTruncated": "Kubernetes {version}，{ready} / {total} 个节点就绪，仅展示前 {shown} 个。总容量只计就绪节点；单个节点能否放下实例由集群决定。",
+    "summaryTruncatedUnknown": "Kubernetes {version}，仅展示前 {shown} 个节点，其中 {ready} 个就绪。总容量只计就绪节点；单个节点能否放下实例由集群决定。",
     "node": "集群节点",
     "ready": "就绪",
     "notReady": "未就绪",
@@ -191,24 +191,24 @@
   },
   "k8sApi": {
     "title": "API 直连凭据",
-    "description": "平台以受限 ServiceAccount 直接管理集群；凭据只写不读。",
+    "description": "平台用受限的 ServiceAccount 管理集群。凭据保存后不能再查看。",
     "accessMode": "接入方式",
     "accessModes": {
       "agent": "Operator（执行安装命令）",
       "api": "API 直连（填写凭据）"
     },
     "accessModeHelp": {
-      "agent": "在集群中执行一条 helm 命令；集群只需能出站访问平台。",
-      "api": "平台直接访问集群 API Server，集群内组件由平台部署；平台必须能访问 API Server。"
+      "agent": "在集群中执行一条 helm 命令。集群只需能访问平台。",
+      "api": "平台直接访问集群并部署所需组件。平台须能访问集群的 API Server。"
     },
     "rbac": "最小权限 RBAC 清单",
-    "rbacHelp": "在集群中执行（kubectl apply -f），然后用 Secret opengent-platform-token 中的 token 与 ca.crt 填写下面的凭据。",
+    "rbacHelp": "在集群中执行 kubectl apply -f，再把 Secret opengent-platform-token 中的 token 与 ca.crt 填到下面。",
     "kind": "凭据形式",
     "kinds": {
       "kubeconfig": "kubeconfig",
       "token": "API Server + Token"
     },
-    "kubeconfigHelp": "取当前上下文；只接受内嵌的 ServiceAccount Token 与 CA。",
+    "kubeconfigHelp": "使用当前上下文，其中须直接包含 ServiceAccount Token 与 CA 证书。",
     "apiServer": "API Server 地址",
     "ca": "CA 证书（PEM）",
     "token": "ServiceAccount Token",
@@ -227,33 +227,33 @@
     "warnings": {
       "custom_image_pull_secret": {
         "title": "自定义镜像的实例无法在该集群启动",
-        "help": "集群内的隧道组件没有写入镜像拉取 Secret og-registry 的权限（RBAC 清单早于该权限或被改动），使用自定义镜像的实例会以 REGISTRY_SECRET_FORBIDDEN 启动失败；标准镜像的实例不受影响，机器仍可用。请在上方重新获取 RBAC 清单并在集群中执行（kubectl apply -f），之后重新校验。"
+        "help": "集群缺少写入镜像拉取 Secret og-registry 的权限，使用自定义镜像的实例会启动失败（REGISTRY_SECRET_FORBIDDEN），标准镜像不受影响。请在上方重新获取 RBAC 清单，在集群中执行 kubectl apply -f，再重新校验。"
       },
       "ephemeral_pod_create": {
         "title": "轻量临时实例无法在该集群启动",
-        "help": "平台账号缺少在实例命名空间创建裸 Pod（pods create）的权限（RBAC 清单早于轻量临时实例支持或被改动），临时实例无法在该集群启动；持久实例不受影响，机器仍可用。请在上方重新获取 RBAC 清单并在集群中执行（kubectl apply -f），之后重新校验。"
+        "help": "平台账号缺少在实例命名空间创建 Pod（pods create）的权限，临时实例无法启动，持久实例不受影响。请在上方重新获取 RBAC 清单，在集群中执行 kubectl apply -f，再重新校验。"
       }
     }
   },
   "managedSandboxes": {
-    "title": "托管沙箱平台目标",
-    "description": "沙箱平台目标由控制面直接通过平台 API 管理，不注册宿主机节点。"
+    "title": "托管沙箱平台",
+    "description": "沙箱机器由沙箱平台托管，没有节点。"
   },
   "sandbox": {
     "title": "沙箱平台",
-    "description": "实例运行在第三方沙箱平台上，经实例主动隧道访问；平台账号的 API Key 只写不读。",
+    "description": "实例运行在第三方沙箱平台上。平台账号的 API Key 保存后不能再查看。",
     "driver": "驱动",
-    "driverHelp": "列出当前平台已启用的沙箱平台驱动。",
+    "driverHelp": "可选择平台已启用的沙箱驱动。",
     "driverOptions": "驱动专用选项",
     "driverOptionRequired": "此驱动要求填写。",
-    "driverOptionOptional": "可选，留空使用驱动默认值。",
+    "driverOptionOptional": "可选，留空使用默认值。",
     "driverOptionMissing": "请输入有效的驱动选项（最多 {max} 个字符）。",
-    "selectionLost": "当前目录已不再提供所选驱动 {driver}。",
-    "unsupported": "当前部署不支持该驱动能力。",
-    "loading": "正在加载驱动目录…",
+    "selectionLost": "所选驱动 {driver} 已不可用，请选择其他驱动。",
+    "unsupported": "当前部署不支持该驱动的这项能力。",
+    "loading": "正在加载驱动…",
     "stale": "驱动配置已在其他位置变更，请重新加载后再保存。",
-    "unregistered": "该扩展驱动已不再注册。",
-    "publicEntry": "该驱动要求平台入口可从公网访问。",
+    "unregistered": "平台上已没有这个扩展驱动。",
+    "publicEntry": "该驱动要求能从公网访问平台入口。",
     "revision": "配置修订 {revision}",
     "reload": "重新加载当前配置",
     "drivers": {
@@ -283,9 +283,9 @@
     "saasAckEdit": "修改",
     "saasAckDone": "收起",
     "checkApiOk": "平台 API 检查通过",
-    "checkTrafficDeferred": "沙箱流量地址将在首次启动实例时验证。",
+    "checkTrafficDeferred": "沙箱流量地址会在首次启动实例时验证。",
     "switchToRelay": "切换为公网中继",
-    "spaceRequirements": "Perplexity SPACE 不支持私有仓库自定义镜像，模板镜像须来自公开 Docker Hub 或已在 SPACE 登记的 AWS ECR 仓库，且出站仅支持经平台隧道。",
+    "spaceRequirements": "自定义镜像不能使用需要认证的私有仓库；模板镜像须来自公开的 Docker Hub，或已在 SPACE 登记的 AWS ECR 仓库。出站只能经平台。",
     "hosting": "托管方式",
     "hostings": {
       "self-hosted": "自托管",
@@ -293,11 +293,11 @@
     },
     "endpoint": "平台 API 地址",
     "sandboxUrl": "沙箱流量地址",
-    "sandboxUrlHelp": "自托管的 E2B / CubeSandbox / SPACE 平台填写其数据面流量入口地址；E2B 云留空。",
+    "sandboxUrlHelp": "自托管平台填写沙箱流量入口地址，E2B 云留空。",
     "sandboxUrlHelpByDriver": {
-      "e2b": "自托管的 E2B Embed 填写其 client-proxy 地址（例如 http://<主机>:3002）；E2B 云留空。",
-      "cubesandbox": "填写 CubeProxy 入口地址（单机版默认宿主机 80 端口，例如 http://<主机>:80）。",
-      "space": "填写 Perplexity SPACE 数据面入口地址（参考 Kind 部署为 http://<主机>:8090）。"
+      "e2b": "自托管 E2B Embed 填写 client-proxy 地址（例如 http://<主机>:3002），E2B 云留空。",
+      "cubesandbox": "填写 CubeProxy 地址。单机版默认使用主机的 80 端口，例如 http://<主机>:80。",
+      "space": "填写 Perplexity SPACE 的沙箱流量地址，参考 Kind 部署为 http://<主机>:8090。"
     },
     "egressPolicy": "出站网络限制",
     "egressPolicies": {
@@ -305,22 +305,22 @@
       "cluster": "集群执行"
     },
     "egressPolicyHelp": {
-      "sandbox": "平台创建沙箱时下发网络策略，只放行平台地址（默认）。",
-      "cluster": "平台不下发网络策略（OpenSandbox 的 gVisor 运行时不支持），由你在集群中用 NetworkPolicy 把沙箱的出站限制为平台地址。实例的出站规则仍由平台执行。"
+      "sandbox": "默认。创建沙箱时由沙箱平台限制出站，只放行平台地址。",
+      "cluster": "OpenSandbox 使用 gVisor 时选择此项。你需要在集群中用 NetworkPolicy 把沙箱出站限制为平台地址；实例的出站规则仍然生效。"
     },
     "plainHttp": "请使用 HTTPS。仅私有 IP 或回环 IP 地址可使用 HTTP。",
     "httpsOnly": "此平台要求使用 HTTPS 地址。",
-    "schemaUnavailable": "缺少此驱动的配置规则，请刷新驱动目录后重试。",
+    "schemaUnavailable": "无法读取此驱动的配置项，请刷新页面后重试。",
     "concurrency": "并发限额",
-    "concurrencyHelp": "平台账号可同时运行的实例数；自有机器没有容量时实例才调度到这里。",
+    "concurrencyHelp": "平台账号可同时运行的实例数。自有机器没有容量时，实例才会调度到这里。",
     "concurrencyInvalid": "并发限额需为 1 至 10000 之间的整数。",
     "concurrencyValue": "{running} / {max}",
     "region": "数据驻留地域",
-    "regionRequired": "SaaS 托管模式必须填写数据驻留地域（不超过 100 字）。",
+    "regionRequired": "使用 SaaS 时必须填写数据驻留地域（不超过 100 字）。",
     "dataProcessor": "数据处理方",
-    "dataProcessorRequired": "SaaS 托管模式必须填写数据处理方（不超过 200 字）。",
+    "dataProcessorRequired": "使用 SaaS 时必须填写数据处理方（不超过 200 字）。",
     "acknowledge": "我确认实例中的代码、会话与密钥将进入该第三方平台。",
-    "saasRequiredHint": "请填写数据驻留地域、数据处理方并勾选第三方平台数据处理确认，才能继续下一步。",
+    "saasRequiredHint": "请填写数据驻留地域与数据处理方，并勾选确认。",
     "apiKey": "API Key",
     "apiKeyHelp": "保存后只显示末 4 位。",
     "saveAndCheck": "保存并校验",
@@ -333,16 +333,16 @@
     "replace": "更换 API Key",
     "editConfig": "编辑配置",
     "configSaved": "沙箱平台配置已保存",
-    "configRecheckHint": "修改驱动、托管方式、地址或驱动选项后，如已配置 API Key 将自动重新校验。",
-    "driverLockedWithInstances": "目标上仍有未清除的实例时，不能修改驱动、托管方式或寻址选项（Team / Project / 区域）。",
+    "configRecheckHint": "修改驱动、托管方式、地址或驱动选项后，会用已保存的 API Key 自动重新校验。",
+    "driverLockedWithInstances": "机器上还有实例时，不能修改驱动、托管方式、Team、Project 或区域。",
     "errors": {
-      "targetHasInstances": "目标上仍有未清除的实例，不能修改驱动、托管方式或寻址选项。",
+      "targetHasInstances": "机器上还有实例，不能修改驱动、托管方式、Team、Project 或区域。",
       "saasNotAllowed": "当前套餐未开放 SaaS 托管的沙箱平台。"
     },
     "noDriver": "暂无可用驱动",
-    "saasPlanDisabled": "当前套餐未开放 SaaS 托管沙箱（仅支持自托管）。如需接入 E2B 云，请联系超级管理员在「平台管理 / 套餐定义」中开启「允许接入 SaaS 托管沙箱平台」。",
+    "saasPlanDisabled": "当前套餐只支持自托管沙箱。要接入 E2B 云，请联系超级管理员在平台管理的「套餐与资源池 / 套餐」中开启「允许接入 SaaS 托管沙箱平台」。",
     "templates": "模板",
-    "templatesHelp": "实例由 Runtime 镜像构建的模板创建。校验通过后预先构建默认版本与默认规格的模板，其余在首次启动时构建。",
+    "templatesHelp": "实例由 Runtime 镜像构建的模板创建。校验通过后会预先构建默认版本与默认规格的模板，其余在首次启动时构建。",
     "templateResources": "{cpu} vCPU / {memory} MiB",
     "platformEntry": "平台入口",
     "platformEntries": {
@@ -350,56 +350,56 @@
       "relay": "公网中继"
     },
     "platformEntryHelp": {
-      "direct": "实例按平台公布的地址访问注册服务、隧道与凭据代换端点。沙箱平台能访问这些地址时使用（默认）。",
-      "relay": "实例经本部署配置的公网中继访问平台。平台无法对公网开放、而沙箱平台只允许访问公网地址（例如 E2B 云）时使用。中继只转发加密流量，看不到内容。"
+      "direct": "默认。沙箱平台能访问本平台的地址时使用。",
+      "relay": "平台不能对公网开放，而沙箱平台只能访问公网地址（例如 E2B 云）时使用。中继只转发加密流量，看不到内容。"
     },
-    "relayNotConfigured": "本部署没有配置公网中继。请先联系平台运维配置中继地址，再选择它。",
-    "platformEntryEffect": "只有之后新建的沙箱使用新入口。已有实例在重建前沿用原入口；E2B 上重建会从快照恢复数据，请先告知成员。",
+    "relayNotConfigured": "本部署没有配置公网中继，请先联系平台运维配置。",
+    "platformEntryEffect": "只对之后新建的沙箱生效，已有实例在重建前沿用原入口。在 E2B 上重建会从快照恢复数据，请先告知成员。",
     "platformEntrySaved": "平台入口已保存",
     "instancesOnOtherEntry": "{count, plural, other {# 个实例}}在重建前仍使用原入口。",
     "checkWarnings": {
       "platform_entry_private": {
         "title": "平台地址是私有地址",
-        "description": "这个 E2B / Perplexity SPACE / Daytona 目标使用直连入口，但平台服务端公布的注册 / 隧道 / 凭据地址（OPENGENT_ENROLL_PUBLIC_ADDR、OPENGENT_HUB_PUBLIC_ADDR、OPENGENT_CREDENTIAL_PUBLIC_ADDR）是私有或回环地址，这些平台的默认网络策略访问不到私有地址，实例将无法启动。请在平台宿主机部署配置中开放公网地址与监听（注意：不是在机器标签中填写），或把平台入口改为公网中继。"
+        "description": "沙箱平台默认访问不到私有地址，实例将无法启动。请在平台的部署配置中（不是机器标签）把 OPENGENT_ENROLL_PUBLIC_ADDR、OPENGENT_HUB_PUBLIC_ADDR、OPENGENT_CREDENTIAL_PUBLIC_ADDR 改为公网可访问的地址，或把平台入口改为公网中继。"
       },
       "daytona_network_tier_unknown": {
         "title": "无法确认 Daytona 组织的网络分级",
-        "description": "API Key 读不到组织信息，无法确认组织为 Tier 3 及以上。Tier 1 / 2 的组织网络限制会让实例连不上平台、一直停在启动中；请在 Daytona 控制台确认分级。"
+        "description": "这个 API Key 读不到组织分级。Tier 1 / 2 的网络限制会让实例连不上平台、一直停在启动中；请在 Daytona 控制台确认组织为 Tier 3 及以上。"
       },
       "daytona_api_key_expiring": {
         "title": "API Key 即将到期",
-        "description": "这个 Daytona API Key 将在 30 天内到期，到期后实例无法启动或休眠。请及时更换。"
+        "description": "这个 API Key 将在 30 天内到期，到期后实例无法启动或休眠。请在到期前更换。"
       },
       "daytona_registry_permission": {
         "title": "API Key 不能登记镜像仓库",
-        "description": "这个 Daytona API Key 没有 write:registries 权限，平台无法把镜像仓库登记到组织中：使用自定义镜像的实例在这台机器上会启动失败（IMAGE_PREPARE_FAILED），标准镜像的实例不受影响。需要自定义镜像时，请换用带该权限的 API Key。"
+        "description": "这个 API Key 没有 write:registries 权限，使用自定义镜像的实例会启动失败（IMAGE_PREPARE_FAILED），标准镜像不受影响。需要自定义镜像时，请换用带该权限的 API Key。"
       },
       "vercel_plan_unknown": {
         "title": "无法确认 Vercel team 的套餐",
-        "description": "Access Token 读不到 team 的套餐信息，单实例上限按 Pro（8 vCPU / 16 GB）处理。Hobby team 不能承载常驻实例，请在 Vercel 控制台确认为 Pro 或 Enterprise。"
+        "description": "这个 Access Token 读不到 team 的套餐，单实例上限暂按 Pro（8 vCPU / 16 GB）处理。Hobby team 不能承载常驻实例，请在 Vercel 控制台确认为 Pro 或 Enterprise。"
       },
       "vercel_token_no_expiry": {
         "title": "Access Token 没有过期时间",
-        "description": "Vercel Access Token 覆盖整个 team。建议在 Vercel 中重新创建一个设置了过期时间的 Token，并在到期前更换。"
+        "description": "Vercel Access Token 可以访问整个 team。建议换成有过期时间的 Token，并在到期前更换。"
       },
       "vercel_platform_ip": {
         "title": "平台地址是 IP",
-        "description": "Vercel 沙箱只能按域名（TLS SNI）放行平台地址；按 IP 放行会放开全部 DNS 解析，平台因此拒绝这样做。以直连入口启动的实例会失败，请用域名公布注册服务、Tunnel Hub 与凭据代换端点，或改用以域名公布的公网中继。"
+        "description": "Vercel 沙箱只能按域名放行平台地址，以直连入口启动的实例会失败。请把平台的注册、隧道与凭据地址改为域名，或改用以域名公布的公网中继。"
       }
     },
-    "hibernateStopHelp": "这个平台的休眠是停止：唤醒为冷启动，正在运行的进程会重启（数据保留）。",
-    "driverLimits": "单个实例最多 {limits}；规格超出的实例不会调度到这里。",
+    "hibernateStopHelp": "休眠会停止沙箱：数据保留，进程不保留，唤醒为冷启动。",
+    "driverLimits": "单个实例最多 {limits}，超出的规格不会调度到这里。",
     "options": {
       "team_id": "Vercel Team ID",
       "project_id": "Vercel Project ID",
       "region": "平台区域",
-      "vercelHelp": "Access Token 覆盖整个 team，建议为 OpenGent 单独建 team 与 project。",
+      "vercelHelp": "Access Token 可以访问整个 team，建议为 OpenGent 单独建 team 与 project。",
       "daytonaHelp": "留空时使用组织的默认区域。",
-      "daytonaRequirements": "Daytona 组织须为 Tier 3 及以上（Tier 1 / 2 的网络限制让沙箱连不上平台）；API Key 需要 write / delete:sandboxes 与 write / delete:snapshots 权限，使用自定义镜像另需 write:registries。单个实例最多 4 vCPU / 8 GiB / 10 GiB 磁盘，磁盘更大的规格（例如默认的 standard-2c4g，20 GiB）不会调度到这里。Runtime 镜像须能被 Daytona 公开拉取（linux/amd64）。",
+      "daytonaRequirements": "Daytona 组织须为 Tier 3 及以上。API Key 需要 write / delete:sandboxes 与 write / delete:snapshots 权限，使用自定义镜像另需 write:registries。单个实例最多 4 vCPU / 8 GiB / 10 GiB 磁盘，超出的规格（例如默认的 standard-2c4g，磁盘 20 GiB）不会调度到这里。Runtime 镜像须能被 Daytona 公开拉取（linux/amd64）。",
       "session_cap": "单次运行上限",
       "sessionCapHelp": {
-        "saas": "可选。E2B 云按账号套餐限制一次运行的时长（留空为部署默认值，通常 24 小时，即 Pro；Base 账号填 1h）。到上限前平台在实例空闲时计划内重启。0 表示不限。",
-        "selfHosted": "可选。自托管的 E2B Embed、CubeSandbox 与 Perplexity SPACE 默认不限时长，不做计划内重启；平台实际限制了时长时填写（例如 6h）。"
+        "saas": "可选。留空使用部署默认值，通常为 24 小时，适用于 Pro；Base 账号填 1h。到上限前，平台会在实例空闲时重启它。0 表示不限。",
+        "selfHosted": "可选。默认不限时长，也不做计划内重启。你的沙箱平台限制了运行时长时才需要填写，例如 6h。"
       },
       "sessionCapInvalid": "填写 0，或小时 / 分钟，例如 24h、90m、1h30m。"
     },
@@ -426,7 +426,7 @@
     },
     "capabilities": {
       "label": "平台能力",
-      "ephemeral": "非持久临时实例",
+      "ephemeral": "临时实例",
       "fork": "实例分叉",
       "warm_pool": "热池预热",
       "egress_profiles": "原生出站策略",
@@ -437,17 +437,17 @@
       "none": "基础沙箱"
     },
     "customImageHelp": {
-      "supported": "该沙箱目标支持运行租户自定义镜像。",
-      "vercel": "控制面从平台镜像仓库拉取构建，用这台机器的 Access Token 推送到租户的 Vercel Container Registry（opengent-images）；平台仓库的凭据不发给 Vercel。",
-      "daytona": "平台镜像仓库以只能拉取本租户镜像的凭据登记到 Daytona 组织（需要 write:registries），凭据每 60 天轮换并随之更新；Daytona 须能访问平台镜像仓库。",
-      "e2b": "模板构建请求带只能拉取本租户镜像的仓库凭据（fromImageRegistry）；沙箱平台须能访问平台镜像仓库。",
-      "cubesandbox": "模板构建请求带只能拉取本租户镜像的仓库凭据（registryUsername / registryPassword）；CubeSandbox 须能访问平台镜像仓库。",
-      "space": "Perplexity SPACE 不支持私有仓库认证（仅支持公开 Docker Hub 镜像或已在 SPACE 登记的 AWS ECR 仓库）；使用自定义镜像的实例不会调度到这里。",
-      "opensandbox": "创建请求的 image.auth 带只能拉取本租户镜像的仓库凭据；OpenSandbox 所在的主机或集群须能访问平台镜像仓库。",
-      "unsupported": "这台机器不能运行自定义镜像：使用自定义镜像的实例不会调度到这里。"
+      "supported": "可以运行租户的自定义镜像。",
+      "vercel": "自定义镜像会用这台机器的 Access Token 复制到租户的 Vercel Container Registry（opengent-images）。平台仓库的凭据不会发给 Vercel。",
+      "daytona": "需要 write:registries 权限，且 Daytona 须能访问平台镜像仓库。交给 Daytona 的凭据只能拉取本租户的镜像，每 60 天自动更换。",
+      "e2b": "沙箱平台须能访问平台镜像仓库，它收到的凭据只能拉取本租户的镜像。",
+      "cubesandbox": "CubeSandbox 须能访问平台镜像仓库，它收到的凭据只能拉取本租户的镜像。",
+      "space": "Perplexity SPACE 只支持公开的 Docker Hub 镜像或已在 SPACE 登记的 AWS ECR 仓库；使用自定义镜像的实例不会调度到这里。",
+      "opensandbox": "OpenSandbox 所在的主机或集群须能访问平台镜像仓库，它收到的凭据只能拉取本租户的镜像。",
+      "unsupported": "使用自定义镜像的实例不会调度到这里。"
     },
     "customImageUnsupportedHelp": {
-      "space": "Perplexity SPACE 不支持私有仓库认证（仅支持公开 Docker Hub 镜像或已在 SPACE 登记的 AWS ECR 仓库）；使用自定义镜像的实例不会调度到这里。"
+      "space": "Perplexity SPACE 只支持公开的 Docker Hub 镜像或已在 SPACE 登记的 AWS ECR 仓库；使用自定义镜像的实例不会调度到这里。"
     },
     "egressMode": {
       "label": "出站方式",
@@ -456,42 +456,42 @@
         "platform": "平台原生"
       },
       "help": {
-        "tunnel": "出站经实例隧道由平台判定，出站规则、审批与拦截记录全部可用（默认）。",
-        "platform": "出站规则翻译为沙箱平台自己的网络策略，实例直连互联网，不占用平台带宽。平台不能精确表达的规则只会收窄或丢弃，不会放宽。"
+        "tunnel": "默认。实例的出站流量经过平台，出站规则、审批与拦截记录全部可用。",
+        "platform": "实例直连互联网，不占用平台带宽，出站规则由沙箱平台执行。沙箱平台不能精确表达的规则会收窄或丢弃，不会放宽。"
       },
-      "unsupported": "该沙箱驱动不能下发原生网络策略，只能经平台出站。",
-      "pending": "{count} 个运行中实例的策略更新尚未被沙箱平台接受。",
+      "unsupported": "该沙箱驱动不支持原生出站策略，出站只能经平台。",
+      "pending": "{count} 个运行中实例的策略更新尚未生效。",
       "effect": {
-        "tunnel": "运行中的实例在 60 秒内收回为只放行平台地址，之后继续经隧道出站。",
-        "platform": "运行中的实例在 60 秒内获得翻译后的策略，新建与唤醒的实例启动时即带上。收紧后的策略 60 秒内无法下发时，实例改为只能访问平台；仍失败则停止实例。"
+        "tunnel": "运行中的实例会在 60 秒内改为经平台出站。",
+        "platform": "运行中的实例在 60 秒内生效，新建与唤醒的实例启动时生效。收紧后的策略 60 秒内未能生效时，实例只能访问平台；仍失败则停止实例。"
       },
-      "acknowledge": "我接受下方的翻译损失，并知晓该目标上不再有拦截记录，成员也不能从拦截记录申请放行。",
+      "acknowledge": "我接受下方的规则差异，并知晓这台机器不再有拦截记录，成员也不能据此申请放行。",
       "saved": "出站方式已保存",
-      "previewTitle": "租户规则与预设的翻译结果",
-      "previewFailed": "无法翻译出站规则",
+      "previewTitle": "租户规则与预设的转换结果",
+      "previewFailed": "无法转换出站规则",
       "summary": "放行 {domains} 个域名，另放行 {platform} 个平台地址。",
-      "noLosses": "所有规则都能精确翻译。",
-      "lossesLabel": "翻译损失",
+      "noLosses": "所有规则都能精确转换。",
+      "lossesLabel": "规则差异",
       "dropped": "已丢弃",
       "narrowed": "有差异",
       "noBlockRecords": {
         "title": "没有拦截记录",
-        "description": "沙箱平台不报告被拦截的连接，该目标上出站页面无法展示拦截记录，成员也不能从拦截记录申请放行。"
+        "description": "沙箱平台不报告被拦截的连接，成员也不能从拦截记录申请放行。"
       },
       "errors": {
         "egress_policy_too_large": {
           "title": "规则超过平台上限",
-          "description": "翻译后的策略超过平台上限 {max} 条。请删减规则或预设，或继续经平台出站。"
+          "description": "转换后的规则超过沙箱平台上限 {max} 条。请删减规则或预设，或改为经平台出站。"
         },
         "egress_red_line_unenforceable": {
           "title": "平台无法拦截元数据与私有地址",
-          "description": "该平台不能保证云元数据地址与私有地址始终被拦截，不能使用平台原生出站。"
+          "description": "该沙箱平台不能保证始终拦截云元数据地址与私有地址，因此不能使用原生出站。"
         }
       },
       "losses": {
         "port_not_enforced": "端口不受限：平台的域名规则在其检查的所有端口上生效",
         "port_unreachable": "部分端口不可达：平台只在 80 与 443 端口上按域名匹配",
-        "plain_http_unsupported": "明文 HTTP 不可达：平台只按 TLS SNI 匹配域名",
+        "plain_http_unsupported": "明文 HTTP 不可达：平台只能识别加密（TLS）连接的域名",
         "cidr_ports": "IP 段规则已丢弃：平台不能把 IP 段限定到端口",
         "deny_not_expressible": "放行规则已丢弃：其中的拒绝规则在该平台上不能优先",
         "wildcard_includes_apex": "在该平台上通配同时放行上级域名本身",
@@ -500,7 +500,7 @@
         "private_not_supported": "私有地址规则已丢弃",
         "ipv6_unsupported": "IPv6 规则已丢弃",
         "metadata_host": "通配规则已丢弃：可能匹配云元数据主机名",
-        "dns_resolver_open": "列出域名时平台完全放行一个公共 DNS 解析器，可能经 DNS 查询外传少量数据",
+        "dns_resolver_open": "平台会完全放行一个公共 DNS 解析器，少量数据可能经 DNS 查询外传",
         "rule_invalid": "无效规则已丢弃"
       }
     },
@@ -513,28 +513,28 @@
       "vercel_project_not_found": "在该 team 中找不到这个 Vercel project"
     },
     "vercel": {
-      "requirements": "只支持 Pro / Enterprise team（每次会话最长 24 小时，到达上限时平台停止沙箱，下一次进入时冷启动）。Runtime 镜像会用这个 Token 同步到该 project 的 Vercel Container Registry；休眠为停止，唤醒是冷启动，数据随 Vercel 快照保留（永不过期，只保留最近 1 份）。",
-      "regionHelp": "Vercel 区域（例如 iad1、fra1、sin1）；留空时使用 project 的默认区域。快照只在所在区域，目标上有实例后不能修改。"
+      "requirements": "需要 Pro 或 Enterprise team。每次会话最长 24 小时，到时沙箱停止，下次进入时冷启动；休眠后唤醒也是冷启动。数据保存在 Vercel 快照中（默认永不过期，保留最近 1 份）。Runtime 镜像会用这个 Token 复制到该 project 的 Vercel Container Registry。",
+      "regionHelp": "Vercel 区域，例如 iad1、fra1、sin1；留空使用 project 的默认区域。快照只保存在该区域，机器上有实例后不能修改。"
     },
     "imageSync": "镜像同步到 Vercel Container Registry",
-    "platformEntryLocked": "只有超级管理员可以修改沙箱目标的平台入口（平台的中继设置）。",
-    "relayNotAllowed": "平台的中继设置不允许你为这个租户选择公网中继（只有超级管理员可以，或租户的套餐未开放中继）。",
+    "platformEntryLocked": "只有超级管理员可以修改沙箱机器的平台入口。",
+    "relayNotAllowed": "你不能为这个租户选择公网中继：只有超级管理员可以选择，或租户套餐未开放中继。",
     "platformEntryMigration": "修改入口后的已有实例",
     "platformEntryMigrations": {
       "keep_until_rebuild": "重建前沿用原入口（默认）",
       "rebuild_on_next_wake": "下一次启动或唤醒时自动重建"
     },
     "platformEntryMigrationHelp": {
-      "keep_until_rebuild": "已有实例继续使用创建沙箱时的入口，直到成员或管理员重建。",
-      "rebuild_on_next_wake": "使用另一个入口的实例下一次启动或唤醒时改为重建：先做重建前快照，再按新入口创建沙箱并从快照恢复数据（与手动重建相同）。没有配置快照存储时按原入口启动并给出实例警告。"
+      "keep_until_rebuild": "已有实例沿用原入口，直到成员或管理员重建。",
+      "rebuild_on_next_wake": "实例下次启动或唤醒时先创建快照，再用新入口重建并恢复数据。没有配置快照存储时，实例仍用原入口启动并显示警告。"
     },
-    "platformEntryMigrationSaved": "已保存修改入口后的处理方式"
+    "platformEntryMigrationSaved": "已有实例的处理方式已保存"
   },
   "sshInstall": {
     "method": "安装方式",
     "manual": "手动安装命令",
     "ssh": "经 SSH 安装",
-    "description": "可手动执行安装命令，或由平台经 SSH 连接主机安装 Node Agent。",
+    "description": "手动执行安装命令，或由平台通过 SSH 安装 Node Agent。",
     "host": "主机地址",
     "port": "端口",
     "username": "用户名",
@@ -542,9 +542,9 @@
     "privateKey": "私钥",
     "password": "密码",
     "fingerprint": "主机密钥指纹",
-    "fingerprintHelp": "生产部署必须填写，须以 SHA256: 开头，可在目标主机上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 获取。仅开发模式下可以留空：信任首次连接的主机密钥，并固定该指纹用于后续连接校验。",
+    "fingerprintHelp": "以 SHA256: 开头，在主机上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 获取。生产部署必填；开发模式可留空，首次连接时信任并固定主机密钥。",
     "keepCredential": "保留凭据以便重新安装",
-    "keepCredentialHelp": "凭据会加密保存，默认在安装结束后删除；选择保留后可用于重新安装。",
+    "keepCredentialHelp": "凭据加密保存，默认在安装结束后删除。选择保留后可用于重新安装。",
     "submit": "开始 SSH 安装",
     "started": "SSH 安装已加入队列",
     "recordedFingerprint": "已记录的主机密钥指纹",
@@ -555,7 +555,7 @@
       "host": "请输入主机名或 IP 地址（不含空格、/ 或 @）",
       "port": "请输入 1 至 65535 之间的整数端口",
       "username": "请输入用户名（不含空格、@ 或 :）",
-      "credential": "请提供且仅提供与所选认证方式对应的一项凭据。",
+      "credential": "请填写所选认证方式对应的凭据。",
       "fingerprint": "主机密钥指纹须以 SHA256: 开头。",
       "fingerprintRequired": "生产部署必须填写主机密钥指纹（以 SHA256: 开头）。"
     },
@@ -567,27 +567,27 @@
   },
   "pool": {
     "badge": "资源池",
-    "badgeHelp": "平台资源池的机器：由超级管理员分配给本租户，只读。实例至少运行在 gVisor 中，模型凭据只允许代换。",
+    "badgeHelp": "由超级管理员分配给本租户的平台机器，只读。实例至少运行在 gVisor 中，且读不到模型密钥。",
     "visibility": "平台分配",
     "detailTitle": "平台资源池机器",
-    "detailDescription": "这台机器由平台托管并分配给本租户，只读：节点、标签与凭据由平台维护，不在这里显示。实例至少运行在 gVisor 中，模型凭据只允许代换。",
+    "detailDescription": "由平台维护并分配给本租户，只读，不显示节点、标签与凭据。实例至少运行在 gVisor 中，且读不到模型密钥。",
     "effectiveSandbox": "实际沙箱等级",
     "wizardTitle": "接入资源池机器",
-    "wizardHelp": "资源池只接受 Docker 与 Kubernetes / K3s 机器，实例至少运行在 gVisor 中。接入后在\"分配\"中把机器分配给租户或套餐。",
+    "wizardHelp": "只能接入 Docker 与 Kubernetes / K3s 机器，实例至少运行在 gVisor 中。接入后在「分配」中把机器分配给租户或套餐。",
     "sandboxHelp": "资源池机器的最低沙箱等级至少为 gVisor。"
   },
   "builder": {
     "title": "自定义镜像构建机",
-    "poolDescription": "把这台资源池机器设为构建机后，它只执行自定义镜像构建，不再运行实例，也不应分配给租户。多租户部署要求 Docker 机器把 gVisor（runsc）注册为 Docker 运行时，K8s / K3s 集群有 gVisor 或 Kata 的 RuntimeClass（Docker 机器上的 Kata 不用于构建）。",
-    "tenantDescription": "单租户部署可以让这台机器兼作本租户的构建机（需要部署配置允许租户构建机）。",
-    "kubernetesHelp": "K8s / K3s 集群需要以 builds.enabled=true 安装 Operator Chart（模式 B 重新执行 RBAC 清单），构建在命名空间 opengent-builds 中以一次性 Pod 运行。",
+    "poolDescription": "设为构建机后只构建自定义镜像，不再运行实例，请勿分配给租户。多租户部署中，Docker 机器须把 gVisor（runsc）注册为 Docker 运行时，K8s / K3s 集群须有 gVisor 或 Kata 的 RuntimeClass。Docker 机器上的 Kata 不能用于构建。",
+    "tenantDescription": "单租户部署中，这台机器可以兼作本租户的构建机，需要部署配置允许。",
+    "kubernetesHelp": "K8s / K3s 集群须以 builds.enabled=true 安装 Operator Chart；使用 API 直连的集群须重新执行 RBAC 清单。构建在命名空间 opengent-builds 中运行。",
     "role": "用途",
     "roles": {
       "instances": "运行实例",
       "builder": "构建机"
     },
     "roleHelp": {
-      "instances": "参与实例调度（默认）。",
+      "instances": "默认。可以在这台机器上创建实例。",
       "builder": "只执行构建；机器上仍有实例时不能切换。"
     },
     "buildEnabled": "兼作本租户的构建机",
@@ -598,33 +598,33 @@
     }
   },
   "targetSettings": {
-    "title": "目标设置",
-    "description": "创建后可以随时修改；默认值就是平台确认的行为。修改写审计。",
-    "saved": "目标设置已保存",
-    "effect": "严格账号校验按最近一次校验结果立即生效；其余设置影响之后的调度，Vercel 的快照保留在实例下一次启动或唤醒时改为新值。",
+    "title": "机器设置",
+    "description": "可以随时修改，修改会记入审计日志。",
+    "saved": "机器设置已保存",
+    "effect": "严格账号校验立即生效，其余设置影响之后的调度。Vercel 快照设置在每个实例下次启动或唤醒时生效。",
     "strictAccountChecks": "严格账号校验",
     "strictAccountChecksHelp": {
-      "off": "默认：平台无法确认的账号条件（Daytona 网络分级、write:registries 权限，Vercel 套餐）只作为提示，目标仍可调度。",
-      "on": "无法确认的账号条件按校验失败处理，目标为不可用（not_ready），直到条件确认或关闭此项。"
+      "off": "默认。平台无法确认的账号条件（Daytona 网络分级、write:registries 权限、Vercel 套餐）只显示警告，机器仍可使用。",
+      "on": "有账号条件无法确认时，机器变为未就绪，直到确认或关闭此项。"
     },
     "strictReasons": {
-      "daytona_network_tier_unknown": "严格账号校验：读不到 Daytona 组织的网络分级，无法确认 Tier 3 及以上",
+      "daytona_network_tier_unknown": "严格账号校验：无法确认 Daytona 组织为 Tier 3 及以上",
       "daytona_registry_permission": "严格账号校验：Daytona API Key 缺少 write:registries",
-      "vercel_plan_unknown": "严格账号校验：读不到 Vercel team 的套餐，无法确认为 Pro 或 Enterprise"
+      "vercel_plan_unknown": "严格账号校验：无法确认 Vercel team 为 Pro 或 Enterprise"
     },
     "customImages": "运行自定义镜像",
     "customImagesHelp": {
-      "on": "默认：使用自定义镜像的实例可以调度到这里，也可以指定这台机器创建。",
-      "off": "使用自定义镜像的实例不会调度到这里，也不能指定这台机器创建（例如私有仓库拉取尚未在该平台上验证）；已有实例不受影响。"
+      "on": "默认。使用自定义镜像的实例可以在这台机器上运行。",
+      "off": "不能在这台机器上新建使用自定义镜像的实例，已有实例不受影响。"
     },
-    "customImagesDisabled": "管理员已关闭这台机器的自定义镜像：使用自定义镜像的实例不会调度到这里。",
+    "customImagesDisabled": "管理员已关闭这台机器的自定义镜像，使用自定义镜像的实例不会调度到这里。",
     "snapshotRetention": "保留快照份数",
-    "snapshotRetentionHelp": "每个实例的持久沙箱保留最近几份快照（1–10，默认 1），淘汰的快照立即删除。份数越多，Vercel 存储费用越高。",
+    "snapshotRetentionHelp": "每个实例保留最近几份快照（1–10，默认 1），超出的立即删除。份数越多，Vercel 存储费用越高。",
     "snapshotExpirationDays": "快照过期天数",
-    "snapshotExpirationDaysHelp": "快照自最后一次使用起多少天后过期（0–365，0 为永不过期，默认）。",
+    "snapshotExpirationDaysHelp": "快照在最后一次使用后多少天过期（0–365）。默认 0，永不过期。",
     "snapshotExpiryRisk": {
       "title": "长期休眠的实例可能丢失数据",
-      "description": "快照过期后实例无法唤醒，数据只能从 OpenGent 快照重建。建议同时开启定时快照。"
+      "description": "快照过期后实例无法唤醒，只能从 OpenGent 快照重建。建议同时开启定时快照。"
     },
     "resourceShape": "规格与 Vercel 配比不符时",
     "resourceShapes": {
@@ -632,12 +632,12 @@
       "reject": "不调度到这里"
     },
     "resourceShapeHelp": {
-      "round_up": "Vercel 只支持 1 或偶数个 vCPU、每 vCPU 2 GB 内存：取能满足规格的最小配比，可能大于规格（按 vCPU 计费，配额仍按规格计算）。",
-      "reject": "不符合配比的规格不调度到这里，实例失败原因为容量不足（NO_CAPACITY），并写明会取整成的资源；已有实例照常启动。"
+      "round_up": "Vercel 只支持 1 或偶数个 vCPU，每 vCPU 2 GB 内存。实例会使用能满足规格的最小配比，按实际 vCPU 计费，配额仍按规格计算。",
+      "reject": "不符合配比的规格不调度到这里，实例会因容量不足而失败，并提示取整后的资源。已有实例照常启动。"
     },
     "driverNotOffered": {
       "title": "平台已不再提供这个驱动",
-      "description": "超级管理员已停止提供 {driver}：不能再用它接入新机器，这台机器与其上的实例照常工作。"
+      "description": "超级管理员已停用 {driver}，不能再用它接入新机器。这台机器与其上的实例照常工作。"
     }
   }
 }

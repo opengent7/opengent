@@ -1,6 +1,6 @@
 {
   "title": "模型用量",
-  "description": "查看模型网关请求、Token 与美元（USD）内部估算费用。",
+  "description": "查看模型请求数、Token 用量和估算费用（USD）。",
   "filters": {
     "from": "开始日期",
     "to": "结束日期",
@@ -30,7 +30,7 @@
   },
   "models": {
     "requested": "请求模型",
-    "served": "服务模型"
+    "served": "实际模型"
   },
   "metrics": {
     "requests": "请求数",
@@ -59,7 +59,7 @@
     "unpriced": "未计价请求",
     "subscription": "订阅内请求",
     "subscriptionBadge": "订阅内",
-    "note": "费用为按模型目录价格的美元（USD）内部估算，不用于结算；订阅账户请求记为“订阅内”且不计入美元预算；未计价请求的费用未知。Token 与费用包括失败切换中被替换的上游尝试（计入该尝试的连接），请求数不重复计算。",
+    "note": "费用按模型目录价格估算，不用于结算。订阅账户的请求不计入美元预算，未计价请求的费用未知。故障切换前的失败尝试也计入 Token 与费用，但不重复计算请求数。",
     "badge": "内部估算"
   },
   "totals": "模型用量合计",
@@ -78,17 +78,17 @@
     "requestsHourly": "每小时请求数",
     "tokensHourly": "每小时 Token",
     "costHourly": "每小时费用（USD）",
-    "description": "按统计时区的自然日汇总；Token 只来自报告了用量的请求。"
+    "description": "按统计时区汇总，只包含返回了用量的请求的 Token。"
   },
   "mine": {
     "title": "我的模型用量",
-    "description": "查看你在各实例及模型 API Key 下经模型网关发起的请求、Token 与美元估算费用。",
-    "noTenantTitle": "尚未加入任何有效租户",
-    "noTenantDescription": "个人模型用量按所属租户统计；加入租户后即可在此查看你的模型调用、Token 与费用明细。"
+    "description": "查看你在实例中和使用模型 API Key 发起的请求、Token 与估算费用。",
+    "noTenantTitle": "尚未加入租户",
+    "noTenantDescription": "加入租户后，可以在这里查看你的模型用量。"
   },
   "empty": {
     "title": "暂无模型用量记录",
-    "description": "当前日期范围和项目筛选下没有模型用量，请尝试调整筛选条件。"
+    "description": "当前筛选条件下没有模型用量，请调整筛选条件。"
   },
   "views": {
     "report": "汇总",
@@ -96,7 +96,7 @@
     "backend_costs": "后端实际费用"
   },
   "requests": {
-    "description": "每个请求一行，按时间倒序，时间按统计时区显示；原始请求记录保留 30 天。只显示元数据，不含提示词、回答与密钥；应用由客户端协议推断。速度 = 输出 Token ÷ 首字之后的耗时。",
+    "description": "请求记录保留 30 天，不含提示词、回答与密钥。速度 = 输出 Token ÷ 首字之后的耗时。",
     "columns": {
       "tenant": "租户",
       "project": "项目",
@@ -155,51 +155,51 @@
       "none": "无",
       "denied": "已拒绝",
       "bad_request": "请求无效",
-      "upstream_http": "上游错误",
-      "upstream_unreachable": "上游不可达",
-      "upstream_stream": "流中断",
+      "upstream_http": "供应商返回错误",
+      "upstream_unreachable": "无法连接供应商",
+      "upstream_stream": "响应中断",
       "client_aborted": "客户端中止",
       "internal": "内部错误",
       "plugin_disabled": "插件未启用",
-      "loop_detected": "检测到死循环"
+      "loop_detected": "检测到循环调用"
     },
     "servedBy": "实际：{model}",
     "attempts": "{count} 次尝试",
-    "failoverTokens": "失败切换消耗 {tokens} Token",
-    "failoverCost": "另含失败切换 {amount}",
+    "failoverTokens": "故障切换消耗 {tokens} Token",
+    "failoverCost": "另含故障切换费用 {amount}",
     "diagnostics": {
-      "trigger": "排障",
-      "title": "请求故障切换与路由排障",
-      "description": "展示单次模型网关请求的逐次上游尝试、策略命中与内容路由决策（仅元数据，不含正文或凭据）。",
-      "empty": "未找到该请求的网关尝试记录（可能为兼容直连路径或已超 30 天保留期）。",
+      "trigger": "详情",
+      "title": "请求详情",
+      "description": "查看此请求的每次尝试、命中的策略和路由结果。",
+      "empty": "没有此请求的尝试记录。请求可能未经过模型网关，或记录已超过 30 天。",
       "attemptLabel": "第 {no} 次尝试",
-      "continuationTag": "会话续传",
-      "contentRouteRule": "内容规则路由",
-      "contentRouteDecision": "决策模型路由",
+      "continuationTag": "继续会话",
+      "contentRouteRule": "由内容规则选择",
+      "contentRouteDecision": "由决策模型选择",
       "contentRouteRuleId": "规则 {id}",
       "contentRouteConfidence": {
         "exact_rule": "精确规则",
         "high": "置信度：高",
         "medium": "置信度：中",
         "low": "置信度：低",
-        "fallback": "决策降级"
+        "fallback": "使用默认路由"
       },
       "sessionHash": "会话 {hash}",
-      "contextSegments": "上下文段：系统 {system}，工具 {tools}，消息 {messages}",
+      "contextSegments": "上下文：系统 {system}，工具 {tools}，消息 {messages}",
       "matchedPolicies": "命中策略",
-      "traceId": "上游追踪 ID",
-      "traceCopied": "已复制上游追踪 ID",
+      "traceId": "供应商追踪 ID",
+      "traceCopied": "已复制供应商追踪 ID",
       "copyTrace": "复制",
-      "openRouteGroup": "查看路由组健康",
+      "openRouteGroup": "查看路由组状态",
       "firstByte": "首字 {ms}",
       "latency": "耗时 {ms}",
       "httpCode": "HTTP {code}",
-      "wroteBody": "已写响应",
+      "wroteBody": "已返回内容",
       "streamTag": "流式",
       "stopReason": "停止原因：{reason}",
-      "bytes": "上行 {in} / 下行 {out}",
-      "virtualKey": "虚拟 Key {id}",
-      "virtualKeyTableOnlyNote": "当前仅对下方请求明细按此虚拟 Key 筛选；上方汇总卡片与趋势图展示当前时间范围内全部个人请求。",
+      "bytes": "发送 {in} / 接收 {out}",
+      "virtualKey": "模型 API Key {id}",
+      "virtualKeyTableOnlyNote": "只有下方的请求明细按此模型 API Key 筛选，上方的汇总和趋势仍包含你的全部请求。",
       "requestId": "请求 ID {id}",
       "tokensLine": "输入 {in}，输出 {out}",
       "cacheRead": "缓存命中 {tokens}",
@@ -207,37 +207,37 @@
       "reasoning": "推理 {tokens}",
       "webSearch": "联网搜索 {count}",
       "cost": "费用 {amount}",
-      "payloadHeading": "留存正文与 PII 脱敏对照",
-      "loadPayload": "加载留存正文（写入审计）",
-      "payloadEmpty": "该请求没有留存正文或 PII 对照记录（发起时未开启对应开关或记录已过期）。",
-      "requestPreview": "请求预览（已清洗凭据）",
-      "responsePreview": "响应预览（已清洗凭据）",
+      "payloadHeading": "已保存的请求内容",
+      "loadPayload": "查看请求内容（会记录审计日志）",
+      "payloadEmpty": "此请求没有已保存的内容。当时可能未开启保存，或内容已过期。",
+      "requestPreview": "请求预览（已移除凭据）",
+      "responsePreview": "响应预览（已移除凭据）",
       "truncated": "已截断",
-      "upstreamErrorDetail": "脱敏后的上游错误详情",
-      "piiAuditHeading": "PII 脱敏掩码对照（已排除 SECRET）",
+      "upstreamErrorDetail": "供应商错误详情（已脱敏）",
+      "piiAuditHeading": "PII 脱敏记录（不含密钥）",
       "piiCategory": "类别",
       "piiPlaceholder": "占位符",
-      "piiMasked": "掩码原文",
+      "piiMasked": "脱敏后的原文",
       "piiCount": "次数"
     },
     "empty": {
       "title": "暂无请求记录",
-      "description": "当前筛选条件下没有请求；原始请求记录只保留 30 天。"
+      "description": "当前筛选条件下没有请求，记录保留 30 天。"
     }
   },
   "backendCosts": {
     "timezone": "统计时区：UTC，日期包含起止两端，保留最近 30 天。",
-    "description": "外部后端上报、已同步的实际费用（{from} 至 {to}，UTC；只保留 30 天）。只有租户管理员看得到，不分摊到成员；每条记录对应请求的目录估算在这里标为已冲销，账本与其他报表中的估算不变。",
+    "description": "外部后端上报的实际费用（{from} 至 {to}，UTC，保留 30 天）。仅租户管理员可见，不分摊到成员，也不改变其他报表中的估算费用。",
     "rangeClamped": "后端费用仅保留最近 {days} 天（UTC），当前显示 {from} 至 {to}。",
-    "rangeOutOfRetention": "所选日期范围完全超出最近 {days} 天（UTC，{oldest} 至 {today}）的保留窗口。请选择该窗口内的日期以查看后端费用。",
-    "off": "模型网关设置中未开启“记录外部后端实际费用”，不会同步新的后端费用。",
+    "rangeOutOfRetention": "所选日期超出保留期。请选择最近 {days} 天内的日期（UTC，{oldest} 至 {today}）。",
+    "off": "未开启“记录外部后端实际费用”，不会同步新费用。请在模型网关设置中启用。",
     "totals": "按连接合计",
-    "totalsDescription": "不同单位分别合计（额度点数与美元不相加）；“已冲销的估算”是这些请求原来的目录估算。",
+    "totalsDescription": "不同单位分别合计。“被替代的估算”是这些请求原来的估算费用。",
     "emptyTotals": "这段时间没有记录的后端费用。",
     "empty": "没有后端费用记录",
-    "emptyDescription": "在外部连接的“对账”标签中同步后端费用后，这里会列出对上的请求。",
+    "emptyDescription": "在外部连接的“对账”标签中同步费用后，匹配的请求会显示在这里。",
     "allProviders": "全部连接",
-    "reversed": "已冲销",
+    "reversed": "已被替代",
     "quotaPoints": "{amount} 点",
     "units": {
       "usd": "美元",
@@ -252,7 +252,7 @@
       "actual": "实际扣除",
       "standard": "标准费用",
       "actualUSD": "实际扣除（美元）",
-      "estimate": "已冲销的估算"
+      "estimate": "被替代的估算"
     }
   }
 }

@@ -118,7 +118,7 @@
   },
   "llmBudget": {
     "title": "Project LLM budget",
-    "description": "Cap daily/monthly estimated USD spend and daily tokens across all instances and virtual keys in this project; the model gateway returns 429 once exceeded (refreshed per replica every ~15s as a soft real-time guardrail). Leave blank or enter 0 for unlimited.",
+    "description": "Cap daily and monthly spend and daily tokens across all instances and model API keys in this project. Model requests are rejected once a cap is exceeded. Leave blank or enter 0 for no limit.",
     "budgetUsdDaily": "Daily USD cap",
     "budgetUsdMonthly": "Monthly USD cap",
     "budgetTokensDaily": "Daily token cap",

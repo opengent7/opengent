@@ -1,14 +1,14 @@
 {
-  "title": "API Token",
-  "description": "在 CLI 和脚本中以本人权限调用 API。Token 无法进入实例或访问会话。",
-  "create": "创建 API Token",
+  "title": "API 令牌",
+  "description": "供 CLI 和脚本以你的权限调用 API，不能进入实例或访问会话。",
+  "create": "创建 API 令牌",
   "rotate": "轮换",
-  "revoked": "Token 已吊销",
+  "revoked": "令牌已吊销",
   "neverUsed": "从未使用",
   "expired": "已过期",
   "fields": {
     "name": "名称",
-    "token": "Token",
+    "token": "令牌",
     "scopes": "权限范围",
     "expiryDays": "有效期（天）",
     "overlapHours": "重叠期（小时）",
@@ -17,13 +17,13 @@
   },
   "scopes": { "read": "读", "write": "写" },
   "empty": {
-    "title": "暂无 API Token",
-    "description": "创建 Token 供 CLI 工具或脚本进行身份认证。"
+    "title": "暂无 API 令牌",
+    "description": "创建令牌，供 CLI 工具或脚本登录。"
   },
   "once": {
-    "title": "保存 Token",
-    "warning": "请立即复制此 Token，关闭后将无法再次查看。",
-    "copyFailed": "复制失败，请选中 Token 手动复制。"
+    "title": "保存令牌",
+    "warning": "请立即复制此令牌，关闭后将无法再次查看。",
+    "copyFailed": "复制失败，请选中令牌手动复制。"
   },
   "validation": {
     "name": "请输入 1 至 100 个字符的名称。",
@@ -33,7 +33,7 @@
   },
   "revoke": {
     "action": "吊销",
-    "title": "吊销 API Token",
-    "description": "确认吊销 {name}？使用此 Token 的脚本将立即失去访问权限。"
+    "title": "吊销 API 令牌",
+    "description": "确认吊销 {name}？使用此令牌的脚本将立即失去访问权限。"
   }
 }

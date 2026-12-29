@@ -65,6 +65,7 @@ import {
   InstanceRebuildWarningAlert,
   SandboxUpgradePendingAlert,
 } from "~/features/instances/components/SandboxInstanceNotices";
+import { describeFailure } from "~/features/instances/failure";
 import { formatResources } from "~/features/instances/format";
 import { useInstanceActionUI } from "~/features/instances/useInstanceActionUI";
 import { targetsQuery } from "~/features/machines/api";
@@ -100,7 +101,7 @@ type InstanceDetailPageProps = { tenant: string; instanceId: string };
 
 export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPageProps) {
   const { formatDateTime } = useTimeZoneFormats();
-  const { t, i18n } = useTranslation(["instances", "nav", "common"]);
+  const { t } = useTranslation(["instances", "nav", "common"]);
   const access = useCurrentAccess();
   const currentTenant = useCurrentTenant();
   const me = useMe();
@@ -203,6 +204,10 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   }
   const inst = query.data;
   const s = inst.state;
+  const statusAction =
+    (s === "failed" || s === "unavailable") && inst.status_reason
+      ? describeFailure(inst.status_reason).action
+      : undefined;
   const admin = access !== null && can(access, "project.manage", { projectId: inst.project_id });
   const tenantAdmin = access !== null && isTenantAdmin(access);
   const owner = members.member(inst.owner_id);
@@ -450,12 +455,15 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
           <InfoIcon />
           <AlertTitle>
             {inst.status_reason
-              ? i18n.exists(`instances:statusReasons.${inst.status_reason}`)
-                ? t(`instances:statusReasons.${inst.status_reason}` as never)
-                : inst.status_reason
+              ? describeFailure(inst.status_reason).reason
               : t("instances:status")}
           </AlertTitle>
-          {inst.status_message ? <AlertDescription>{inst.status_message}</AlertDescription> : null}
+          {statusAction || inst.status_message ? (
+            <AlertDescription>
+              {statusAction ? <p>{statusAction}</p> : null}
+              {inst.status_message ? <p>{inst.status_message}</p> : null}
+            </AlertDescription>
+          ) : null}
         </Alert>
       ) : null}
       <InstanceImageAlert instance={inst} imageName={imageName} />

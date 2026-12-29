@@ -136,7 +136,7 @@ describe("CustomImagesPage policy drawer", () => {
     expect(screen.getByText("Python 与 uv")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "查看 Python 与 uv 详情" }));
-    expect(await screen.findByText("预置工具与依赖")).toBeInTheDocument();
+    expect(await screen.findByText("预装工具与依赖")).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
     await user.click(screen.getByRole("button", { name: "表格视图" }));

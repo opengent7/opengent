@@ -71,8 +71,8 @@ function renderCard(provider: GatewayProvider = PROVIDER) {
 async function confirmRotation(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: "轮换推理 Key" }));
   const dialog = await screen.findByRole("alertdialog");
-  expect(dialog).toHaveTextContent("用新 Key 发起推理探测验证");
-  expect(dialog).toHaveTextContent("旧 Key 照常可用");
+  expect(dialog).toHaveTextContent("用新 Key 发送测试请求验证");
+  expect(dialog).toHaveTextContent("旧 Key 都继续可用");
   await user.click(within(dialog).getByRole("button", { name: "轮换推理 Key" }));
 }
 
@@ -117,7 +117,7 @@ it("rotates after confirmation, polls the operation and shows the result", async
   });
   expect(get.mock.calls.length).toBeGreaterThanOrEqual(2);
   expect(latest).toHaveTextContent("新 Key 已生效");
-  expect(latest).toHaveTextContent("旧 Key 没能删除");
+  expect(latest).toHaveTextContent("旧 Key 未能删除");
   expect(screen.getByRole("button", { name: "轮换推理 Key" })).toBeEnabled();
   expect(document.body.textContent).not.toMatch(/sk-/);
 });
@@ -138,8 +138,8 @@ it("shows a failed rotation with the error code text", async () => {
   renderCard();
   const latest = await screen.findByTestId("key-rotation-latest");
   expect(latest).toHaveTextContent("失败");
-  expect(latest).toHaveTextContent("轮换失败：新 Key 没有通过推理探测。旧 Key 照常可用。");
-  expect(latest).toHaveTextContent("下次轮换时重试清理");
+  expect(latest).toHaveTextContent("轮换失败：新 Key 未通过测试请求。旧 Key 照常可用。");
+  expect(latest).toHaveTextContent("失败遗留的 Key 未清理，下次轮换时会重试。");
   expect(get).not.toHaveBeenCalled();
 });
 
@@ -172,7 +172,7 @@ it("shows why the capability is unavailable on a 409", async () => {
   renderCard();
   await confirmRotation(user);
   const dialog = screen.getByRole("alertdialog");
-  expect(await within(dialog).findByText(/管理令牌缺少该能力需要的权限/)).toBeInTheDocument();
+  expect(await within(dialog).findByText(/管理凭据缺少所需权限/)).toBeInTheDocument();
 });
 
 it("disables the button and explains why when tokens.issue is unsupported", async () => {
@@ -202,12 +202,10 @@ it("tells that the original key is kept when the connection says so", async () =
     ],
   } as never);
   renderCard({ ...PROVIDER, rotation_delete_original_key: false });
-  expect(await screen.findByTestId("key-rotation-latest")).toHaveTextContent(
-    "保留了原有的推理 Key",
-  );
-  expect(screen.getByRole("switch", { name: "第一次轮换后删除原有的推理 Key" })).not.toBeChecked();
+  expect(await screen.findByTestId("key-rotation-latest")).toHaveTextContent("原有 Key 被保留");
+  expect(screen.getByRole("switch", { name: "首次轮换后删除原有推理 Key" })).not.toBeChecked();
   await user.click(await screen.findByRole("button", { name: "轮换推理 Key" }));
   expect(await screen.findByRole("alertdialog")).toHaveTextContent(
-    "保留原有的推理 Key（按连接设置，不删除）",
+    "保留原有 Key（按连接设置不删除）",
   );
 });

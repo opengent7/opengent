@@ -162,6 +162,30 @@ describe("useInstanceAction", () => {
     );
   });
 
+  it("explains a failed operation with a reason, next step and raw detail", async () => {
+    mocks.rebuild.mockResolvedValue({ operation: { id: "op_rebuild", status: "queued" } });
+    mocks.getOperation.mockResolvedValueOnce({
+      id: "op_rebuild",
+      status: "failed",
+      error_code: "NODE_TIMEOUT",
+      error_message: "no reply",
+    });
+    const { result } = renderHook(() => useInstanceAction("acme"));
+
+    await act(() => result.current("rebuild", { id: "ins_1", name: "Development" }));
+
+    await waitFor(() =>
+      expect(mocks.toastUpdate).toHaveBeenCalledWith(
+        "toast",
+        expect.objectContaining({
+          type: "error",
+          description:
+            "等待节点响应超时。请到节点页确认该节点在线，然后重试。（NODE_TIMEOUT: no reply）",
+        }),
+      ),
+    );
+  });
+
   it("restores an archived instance without a request body", async () => {
     const { result } = renderHook(() => useInstanceAction("acme"));
 
@@ -322,7 +346,7 @@ describe("Runtime upgrade responses", () => {
       expect.objectContaining({
         type: "info",
         title: "镜像就绪后生效",
-        description: expect.stringContaining("已排队构建"),
+        description: expect.stringContaining("镜像正在为目标 Runtime 版本构建"),
       }),
     );
   });
@@ -464,7 +488,12 @@ describe("Runtime upgrade responses", () => {
     mocks.getOperation.mockImplementation(async (args: { path: { operation: string } }) => {
       if (args.path.operation === "op_ok") return { id: "op_ok", status: "succeeded" };
       if (args.path.operation === "op_fail") {
-        return { id: "op_fail", status: "failed", error_code: "FAILED", error_message: "boom" };
+        return {
+          id: "op_fail",
+          status: "failed",
+          error_code: "NO_CAPACITY",
+          error_message: "boom",
+        };
       }
       throw new Error("network offline");
     });
@@ -482,6 +511,7 @@ describe("Runtime upgrade responses", () => {
       expect.objectContaining({
         type: "warning",
         title: expect.stringMatching(/1.*1.*1/),
+        description: expect.stringContaining("Two：没有机器放得下这个实例（NO_CAPACITY: boom）"),
       }),
     );
   });

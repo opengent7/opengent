@@ -69,7 +69,7 @@
     "profile": "Profile",
     "timeZone": "Time zone",
     "changePassword": "Change password",
-    "apiTokens": "API Token",
+    "apiTokens": "API tokens",
     "modelKeys": "Model API keys",
     "myLlmUsage": "My model usage",
     "sessions": "Active sessions"

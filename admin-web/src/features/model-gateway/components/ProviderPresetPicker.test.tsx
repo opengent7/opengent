@@ -179,7 +179,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(screen.getByLabelText("Base URL")).toHaveValue(
       "https://ark.cn-beijing.volces.com/api/coding/v3",
     );
-    expect(within(picker).getByText(/已预填 2 个套餐推荐模型/)).toBeInTheDocument();
+    expect(within(picker).getByText(/已填入 2 个该套餐推荐的模型/)).toBeInTheDocument();
     expect(within(picker).getByRole("link", { name: /获取 API Key/ })).toHaveAttribute(
       "href",
       "https://ark.volcengine.com/region:cn-beijing/apikey",
@@ -189,7 +189,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     expect(screen.getByLabelText("Base URL")).toHaveValue(
       "https://ark.cn-beijing.volces.com/api/v3",
     );
-    expect(within(picker).queryByText(/已预填 2 个套餐推荐模型/)).not.toBeInTheDocument();
+    expect(within(picker).queryByText(/已填入 2 个该套餐推荐的模型/)).not.toBeInTheDocument();
 
     await user.click(within(picker).getByRole("button", { name: "Coding Plan" }));
     await fillText(user, screen.getByLabelText("API Key 1"), "sk-volc-test-123456");
@@ -311,7 +311,7 @@ describe("ProviderPresetPicker inside ProviderEditorSheet", () => {
     await user.click(within(picker).getByRole("button", { name: /火山方舟/ }));
 
     expect(screen.getByRole("button", { name: "获取模型列表" })).toBeDisabled();
-    expect(screen.getByText(/已关闭上游 \/models 拉取/)).toBeInTheDocument();
+    expect(screen.getByText(/已关闭模型列表获取/)).toBeInTheDocument();
 
     await fillText(user, screen.getByLabelText("API Key 1"), "sk-volc-probe-key");
     await user.click(screen.getByRole("button", { name: "检测协议" }));

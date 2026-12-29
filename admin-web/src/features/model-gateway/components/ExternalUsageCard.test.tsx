@@ -140,8 +140,8 @@ it("reads the supported backend figures and labels them as backend reported", as
   expect(within(quota).getByText("推理 Key")).toBeInTheDocument();
   const usage = await screen.findByTestId("external-usage");
   expect(within(usage).getByText(/标准费用 0\.75 美元, 实际扣除 0\.375 美元/)).toBeInTheDocument();
-  expect(within(usage).getByText(/后端版本与锁定版本不同/)).toBeInTheDocument();
-  expect(await screen.findByText("后端拒绝了凭据；更新凭据前不再读取")).toBeInTheDocument();
+  expect(within(usage).getByText(/后端版本与验证版本不同/)).toBeInTheDocument();
+  expect(await screen.findByText("后端拒绝了凭据，更新凭据前不再读取")).toBeInTheDocument();
   expect(spies.quota).toHaveBeenCalledWith({
     headers: { "X-OpenGent-Tenant": "acme" },
     path: { provider: "mgw_s2a" },
@@ -151,7 +151,7 @@ it("reads the supported backend figures and labels them as backend reported", as
   expect(within(badges).getAllByRole("listitem")).toHaveLength(9);
   expect(within(badges).getByText("外部账户")).toHaveAttribute(
     "title",
-    "不可用：尚未实现或未验收（需要：专属后端）",
+    "不可用：尚未实现或未验证（需要：专属后端）",
   );
 });
 
@@ -267,7 +267,7 @@ it("shows the New API single-user reads: wallet, requests with a filter, pricing
   expect(within(requests).getByText("20261025REQ1")).toBeInTheDocument();
   expect(within(requests).getByText("700 / 300")).toBeInTheDocument();
   expect(within(requests).getByText("2 秒，流式")).toBeInTheDocument();
-  expect(within(requests).getByText(/范围内还有更早的请求/)).toBeInTheDocument();
+  expect(within(requests).getByText(/还有更早的请求/)).toBeInTheDocument();
   expect(screen.getByText(/后端的聚合只上报 Token 总数/)).toBeInTheDocument();
   expect(screen.getByText(/所选范围/)).toBeInTheDocument();
 

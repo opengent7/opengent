@@ -1,7 +1,7 @@
 import { ErrorCodes, OpenGentApiError } from "@opengent/sdk";
 import { describe, expect, it } from "vite-plus/test";
 
-import { errorMessage } from "~/api/errors";
+import { API_ONLY_FIELDS, errorMessage, fieldLabel, KNOWN_ERROR_FIELDS } from "~/api/errors";
 import { i18n, LOCALES } from "~/i18n";
 
 describe("errorMessage", () => {
@@ -114,12 +114,12 @@ describe("errorMessage", () => {
     const fieldErr = new OpenGentApiError(400, "INVALID_ARGUMENT", "bad", {
       field: "project_id",
     });
-    expect(errorMessage(fieldErr)).toContain("project_id");
+    expect(errorMessage(fieldErr)).toContain("「项目」");
 
     const conflictErr = new OpenGentApiError(409, "CONFLICT", "dup", {
       field: "slug",
     });
-    expect(errorMessage(conflictErr)).toContain("slug");
+    expect(errorMessage(conflictErr)).toContain("「标识」");
 
     const permErr = new OpenGentApiError(403, "PERMISSION_DENIED", "denied", {
       reason: "super_admin_read_only",
@@ -144,22 +144,25 @@ describe("errorMessage", () => {
     const indexedErr = new OpenGentApiError(400, "INVALID_ARGUMENT", "bad member", {
       field: "members[0].provider_id",
     });
-    expect(errorMessage(indexedErr)).toContain("members[0].provider_id");
+    expect(errorMessage(indexedErr)).toContain("「第 1 个成员的供应商」");
 
-    for (const field of [
-      "upstream_base_url",
-      "upstream_config.aws_region",
-      "model_slug",
-      "affinity_mode",
-      "to",
-      "version_policy",
-      "version_policy.range",
-      "version_policy.auto_publish",
-      "version_policy.cooldown_hours",
-    ]) {
+    for (const [field, label] of [
+      ["upstream_base_url", "上游地址"],
+      ["upstream_config.aws_region", "AWS 区域"],
+      ["model_slug", "对外模型名"],
+      ["affinity_mode", "会话粘连"],
+      ["to", "结束日期"],
+      ["version_policy", "版本策略"],
+      ["version_policy.range", "平台版本范围（SemVer）"],
+      ["version_policy.auto_publish", "自动发布通道"],
+      ["version_policy.cooldown_hours", "冷却时长（小时）"],
+      ["credential.api_key", "API Key"],
+      ["accounts[2]", "第 3 个账户"],
+      ["Idempotency-Key", "Idempotency-Key"],
+    ] as const) {
       expect(
         errorMessage(new OpenGentApiError(400, "INVALID_ARGUMENT", "bad", { field })),
-      ).toContain(field);
+      ).toContain(`「${label}」`);
     }
 
     const reservedKnown = new OpenGentApiError(400, "INVALID_ARGUMENT", "reserved", {
@@ -273,15 +276,51 @@ describe("errorMessage", () => {
       ).not.toBe(genericState);
     }
 
-    for (const field of [
-      "arm_key",
-      "eval_approval_id",
-      "prompt_text",
-      "remote.builtin_web_search.base_url",
-    ]) {
+    for (const [field, label] of [
+      ["arm_key", "对比组标识"],
+      ["eval_approval_id", "插件审批 ID"],
+      ["prompt_text", "提示词"],
+      ["remote.builtin_web_search.base_url", "Base URL"],
+    ] as const) {
       expect(
         errorMessage(new OpenGentApiError(400, "INVALID_ARGUMENT", "bad", { field })),
-      ).toContain(field);
+      ).toContain(`「${label}」`);
+    }
+  });
+
+  it("gives every known field a form label unless only API callers can send it", () => {
+    const sameAsName = new Set(["kubeconfig"]);
+    const missing = [...KNOWN_ERROR_FIELDS].filter(
+      (field) =>
+        !API_ONLY_FIELDS.has(field) && !sameAsName.has(field) && fieldLabel(field) === field,
+    );
+    expect(missing).toEqual([]);
+    expect([...API_ONLY_FIELDS].filter((field) => fieldLabel(field) !== field)).toEqual([]);
+    expect([...API_ONLY_FIELDS].filter((field) => !KNOWN_ERROR_FIELDS.has(field))).toEqual([]);
+    for (const item of [
+      ...[
+        "id",
+        "provider_id",
+        "account_id",
+        "backend_model",
+        "protocol",
+        "weight",
+        "priority",
+        "enabled",
+      ].map((f) => `members[0].${f}`),
+      ...["auth_kind", "account_label", "api_key", "weight", "priority", "enabled"].map(
+        (f) => `accounts[0].${f}`,
+      ),
+      ...[
+        "model_slug",
+        "backend_model",
+        "backend_route_ref",
+        "display_name",
+        "protocols",
+        "context_tokens",
+      ].map((f) => `models[0].${f}`),
+    ]) {
+      expect(fieldLabel(item), item).not.toMatch(/[a-z]_[a-z]|的id$/);
     }
   });
 });

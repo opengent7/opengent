@@ -67,11 +67,11 @@ describe("RepoSkillsInstallDialog", () => {
     );
 
     await screen.findByText("skills/beta");
-    const betaName = screen.getByLabelText("Beta 的目标名称");
+    const betaName = screen.getByLabelText("Beta 导入后的名称");
     await user.clear(betaName);
     await user.type(betaName, "alpha");
 
-    expect(screen.getByText(/重复的目标名称/)).toBeVisible();
+    expect(screen.getByText(/所选 Skill 的名称重复/)).toBeVisible();
     expect(screen.getByRole("button", { name: "导入 2 个 Skill" })).toBeDisabled();
     expect(importSpy).not.toHaveBeenCalled();
   });
@@ -130,12 +130,12 @@ describe("RepoSkillsInstallDialog", () => {
     await user.click(screen.getByRole("button", { name: "取消全选" }));
     expect(screen.getByRole("checkbox", { name: /Beta/ })).not.toBeChecked();
 
-    await user.click(screen.getByRole("button", { name: "全选未冲突项" }));
+    await user.click(screen.getByRole("button", { name: "全选可导入项" }));
     expect(screen.getByRole("checkbox", { name: /Alpha/ })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: /Beta/ })).toBeChecked();
     expect(screen.getByRole("button", { name: "取消全选" })).toBeVisible();
 
-    const betaName = screen.getByLabelText("Beta 的目标名称");
+    const betaName = screen.getByLabelText("Beta 导入后的名称");
     await user.clear(betaName);
     await user.type(betaName, "beta-fixed");
     await user.click(screen.getByRole("button", { name: "导入 1 个 Skill" }));
