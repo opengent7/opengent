@@ -68,6 +68,77 @@ func (s *benchBudgetStore) GetVirtualKeyUsageWindow(ctx context.Context, _, _ st
 	return s.vkUsage, nil
 }
 
+type hotColdSeq struct {
+	hotSet    int
+	coldCount int
+	hotIdx    int
+	coldIdx   int
+	step      int
+}
+
+func newHotColdSeq(active, hotSet int) hotColdSeq {
+	coldCount := active - hotSet
+	return hotColdSeq{
+		hotSet:    hotSet,
+		coldCount: coldCount,
+		coldIdx:   coldCount - 1,
+	}
+}
+
+func (g *hotColdSeq) next() int {
+	s := g.step
+	g.step++
+	if s%10 == 0 {
+		idx := g.hotSet + g.coldIdx
+		g.coldIdx++
+		if g.coldIdx >= g.coldCount {
+			g.coldIdx = 0
+		}
+		return idx
+	}
+	idx := g.hotIdx
+	g.hotIdx++
+	if g.hotIdx >= g.hotSet {
+		g.hotIdx = 0
+	}
+	return idx
+}
+
+func verifyHotColdCoverage(b *testing.B, active, hotSet int) {
+	b.Helper()
+	gen := newHotColdSeq(active, hotSet)
+	seen := make([]bool, active)
+	distinct := 0
+	coldCount := active - hotSet
+	for range 10 * coldCount {
+		idx := gen.next()
+		if !seen[idx] {
+			seen[idx] = true
+			distinct++
+		}
+	}
+	if distinct != active {
+		b.Fatalf("hotColdSeq(%d, %d) covered %d distinct keys, want %d", active, hotSet, distinct, active)
+	}
+}
+
+func verifyUniformCycleCoverage(b *testing.B, active int) {
+	b.Helper()
+	seen := make([]bool, active)
+	distinct := 0
+	start := active - 1
+	for i := range active {
+		idx := (start + i) % active
+		if !seen[idx] {
+			seen[idx] = true
+			distinct++
+		}
+	}
+	if distinct != active {
+		b.Fatalf("uniformCycle(%d) covered %d distinct keys, want %d", active, distinct, active)
+	}
+}
+
 func BenchmarkBudgetGuardBeginPendingSpend_Serial(b *testing.B) {
 	for _, inflight := range []int{0, 100, 1000, 5000} {
 		b.Run(fmt.Sprintf("inflight=%d", inflight), func(b *testing.B) {
@@ -188,22 +259,35 @@ func BenchmarkBudgetGuardBeginPendingSpend_ParallelWithCheckAndAcquire(b *testin
 
 func BenchmarkBudgetGuardCacheCapacityCliff(b *testing.B) {
 	type cliffCase struct {
-		name    string
-		active  int
-		dbDelay time.Duration
-		checkVK bool
+		name        string
+		active      int
+		dbDelay     time.Duration
+		checkVK     bool
+		uniformOnly bool
 	}
 	cases := []cliffCase{
-		{name: "projects=19999_db=0ms", active: 19_999, dbDelay: 0, checkVK: false},
-		{name: "projects=20001_db=0ms", active: 20_001, dbDelay: 0, checkVK: false},
-		{name: "projects=19999_db=1ms", active: 19_999, dbDelay: time.Millisecond, checkVK: false},
-		{name: "projects=20001_db=1ms", active: 20_001, dbDelay: time.Millisecond, checkVK: false},
-		{name: "vks=19999_db=0ms", active: 19_999, dbDelay: 0, checkVK: true},
-		{name: "vks=20001_db=0ms", active: 20_001, dbDelay: 0, checkVK: true},
+		{name: "hotcold_projects=19999_db=0ms", active: 19_999, dbDelay: 0},
+		{name: "hotcold_projects=20001_db=0ms", active: 20_001, dbDelay: 0},
+		{name: "hotcold_projects=25000_db=0ms", active: 25_000, dbDelay: 0},
+		{name: "hotcold_projects=19999_db=1ms", active: 19_999, dbDelay: time.Millisecond},
+		{name: "hotcold_projects=20001_db=1ms", active: 20_001, dbDelay: time.Millisecond},
+		{name: "hotcold_projects=25000_db=1ms", active: 25_000, dbDelay: time.Millisecond},
+		{name: "hotcold_vks=19999_db=0ms", active: 19_999, dbDelay: 0, checkVK: true},
+		{name: "hotcold_vks=20001_db=0ms", active: 20_001, dbDelay: 0, checkVK: true},
+		{name: "hotcold_vks=25000_db=0ms", active: 25_000, dbDelay: 0, checkVK: true},
+		{name: "uniform_cycle_projects=19999_db=0ms", active: 19_999, dbDelay: 0, uniformOnly: true},
+		{name: "uniform_cycle_projects=20001_db=0ms", active: 20_001, dbDelay: 0, uniformOnly: true},
 	}
 
+	const hotSet = 1000
 	for _, tc := range cases {
 		b.Run(tc.name, func(b *testing.B) {
+			if tc.uniformOnly {
+				verifyUniformCycleCoverage(b, tc.active)
+			} else {
+				verifyHotColdCoverage(b, tc.active, hotSet)
+			}
+
 			baseNow := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
 			clk := newAtomicBenchClock(baseNow)
 			st := &benchBudgetStore{
@@ -236,26 +320,31 @@ func BenchmarkBudgetGuardCacheCapacityCliff(b *testing.B) {
 				}
 				d.Release()
 			}
+			if !tc.uniformOnly {
+				for i := range hotSet {
+					d, err := guard.CheckAndAcquire(ctx, callers[i])
+					if err != nil || !d.Allowed {
+						b.Fatalf("hot warmup[%d] failed: (%+v, %v)", i, d, err)
+					}
+					d.Release()
+				}
+			}
 
 			st.projFetches.Store(0)
 			st.vkFetches.Store(0)
 			st.delayNanos.Store(int64(tc.dbDelay))
 
-			const hotSet = 1000
+			gen := newHotColdSeq(tc.active, hotSet)
+			uniformStart := tc.active - 1
+
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := range b.N {
 				var idx int
-				if tc.active > maxBudgetCacheEntries {
-					if i == 0 || i%256 == 0 {
-						idx = tc.active - 1
-					} else if i%10 != 0 {
-						idx = (i * 2654435761) % hotSet
-					} else {
-						idx = hotSet + ((i * 7919) % (tc.active - hotSet - 1))
-					}
+				if tc.uniformOnly {
+					idx = (uniformStart + i) % tc.active
 				} else {
-					idx = (i * 7919) % tc.active
+					idx = gen.next()
 				}
 				d, err := guard.CheckAndAcquire(ctx, callers[idx])
 				if err != nil || !d.Allowed {
@@ -434,7 +523,7 @@ func BenchmarkBudgetGuardBadConditions(b *testing.B) {
 		bgWG.Wait()
 	})
 
-	b.Run("canceled_ctx_during_slow_budget_fetch", func(b *testing.B) {
+	b.Run("pre_canceled_ctx_warm_cache", func(b *testing.B) {
 		baseNow := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
 		clk := newAtomicBenchClock(baseNow)
 		st := &benchBudgetStore{
@@ -442,25 +531,80 @@ func BenchmarkBudgetGuardBadConditions(b *testing.B) {
 			projUsage: BudgetWindowUsage{USDDaily: 1.0, USDMonthly: 1.0},
 			vkUsage:   BudgetWindowUsage{USDDaily: 0.5, USDMonthly: 0.5},
 		}
-		st.delayNanos.Store(int64(20 * time.Millisecond))
 		guard := NewBudgetGuard(st, clk)
 		mc := ModelCaller{
-			Upstream:       Upstream{TenantID: "tnt_cancel", ProjectID: "prj_cancel"},
-			VirtualKeyID:   "mvk_cancel",
+			Upstream:       Upstream{TenantID: "tnt_precancel", ProjectID: "prj_precancel"},
+			VirtualKeyID:   "mvk_precancel",
 			BudgetUSDDaily: f64p(1_000_000),
+			MaxConcurrency: i32p(4),
 		}
+		dWarm, err := guard.CheckAndAcquire(context.Background(), mc)
+		if err != nil || !dWarm.Allowed {
+			b.Fatalf("warmup failed: (%+v, %v)", dWarm, err)
+		}
+		dWarm.Release()
+
+		cctx, cancel := context.WithCancel(context.Background())
+		cancel()
 
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			cctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			_, err := guard.CheckAndAcquire(cctx, mc)
+			d, err := guard.CheckAndAcquire(cctx, mc)
 			if !errors.Is(err, context.Canceled) {
-				clk.Set(clk.Now().Add(defaultBudgetCacheTTL + time.Second))
+				if d.Release != nil {
+					d.Release()
+				}
+				b.Fatalf("expected context.Canceled, got (%+v, %v)", d, err)
+			}
+		}
+	})
+
+	b.Run("mid_fetch_canceled_ctx_slow_db", func(b *testing.B) {
+		baseNow := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+		clk := newAtomicBenchClock(baseNow)
+		started := make(chan struct{}, 2)
+		gate := make(chan struct{})
+		st := &blockingBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(1_000_000)},
+			projUsage: BudgetWindowUsage{USDDaily: 1.0, USDMonthly: 1.0},
+			vkUsage:   BudgetWindowUsage{USDDaily: 0.5, USDMonthly: 0.5},
+			started:   started,
+			gate:      gate,
+		}
+		guard := NewBudgetGuard(st, clk)
+		mc := ModelCaller{
+			Upstream:       Upstream{TenantID: "tnt_midcancel", ProjectID: "prj_midcancel"},
+			VirtualKeyID:   "mvk_midcancel",
+			BudgetUSDDaily: f64p(1_000_000),
+			MaxConcurrency: i32p(4),
+		}
+
+		bgDone := make(chan struct{})
+		go func() {
+			defer close(bgDone)
+			d, err := guard.CheckAndAcquire(context.Background(), mc)
+			if err == nil && d.Release != nil {
+				d.Release()
+			}
+		}()
+		<-started
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			cctx, cancel := context.WithTimeout(context.Background(), 20*time.Microsecond)
+			d, err := guard.CheckAndAcquire(cctx, mc)
+			cancel()
+			if !errors.Is(err, context.DeadlineExceeded) {
+				if d.Release != nil {
+					d.Release()
+				}
+				b.Fatalf("expected context.DeadlineExceeded while shared fetch blocked, got (%+v, %v)", d, err)
 			}
 		}
 		b.StopTimer()
-		st.delayNanos.Store(0)
+		close(gate)
+		<-bgDone
 	})
 }

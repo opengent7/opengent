@@ -489,6 +489,51 @@ func verifyScopeTableIntegrity(t *testing.T, name string, tbl *budgetScopeTable,
 			sh.mu.Unlock()
 			t.Fatalf("%s shard %d listLen=%d != mapLen=%d", name, i, listLen, mapLen)
 		}
+		committedScopesInMap := 0
+		for k, sc := range sh.pending {
+			if sc.key != k {
+				sh.mu.Unlock()
+				t.Fatalf("%s shard %d pending scope key mismatch: got %+v want %+v", name, i, sc.key, k)
+			}
+			for ci := 1; ci < len(sc.committed); ci++ {
+				parent := (ci - 1) / 2
+				if sc.committed[parent].occurredAtMicros > sc.committed[ci].occurredAtMicros {
+					sh.mu.Unlock()
+					t.Fatalf("%s shard %d inner committed min-heap violated at %d", name, i, ci)
+				}
+			}
+			if len(sc.committed) > 0 {
+				committedScopesInMap++
+				if sc.committedHeapIdx < 0 || sc.committedHeapIdx >= len(sh.committedHeap) || sh.committedHeap[sc.committedHeapIdx] != sc {
+					sh.mu.Unlock()
+					t.Fatalf("%s shard %d scope with committed entries not linked in committedHeap", name, i)
+				}
+			} else if sc.committedHeapIdx != -1 {
+				sh.mu.Unlock()
+				t.Fatalf("%s shard %d scope without committed entries still has committedHeapIdx=%d", name, i, sc.committedHeapIdx)
+			}
+		}
+		if len(sh.committedHeap) != committedScopesInMap {
+			sh.mu.Unlock()
+			t.Fatalf("%s shard %d committedHeap len=%d != committedScopesInMap=%d", name, i, len(sh.committedHeap), committedScopesInMap)
+		}
+		for hi, sc := range sh.committedHeap {
+			if sc == nil || sc.committedHeapIdx != hi || len(sc.committed) == 0 {
+				sh.mu.Unlock()
+				t.Fatalf("%s shard %d invalid committedHeap entry at %d", name, i, hi)
+			}
+			if sh.pending[sc.key] != sc {
+				sh.mu.Unlock()
+				t.Fatalf("%s shard %d committedHeap entry %+v missing from pending map", name, i, sc.key)
+			}
+			if hi > 0 {
+				parent := (hi - 1) / 2
+				if sh.committedHeap[parent].committed[0].occurredAtMicros > sc.committed[0].occurredAtMicros {
+					sh.mu.Unlock()
+					t.Fatalf("%s shard %d outer committedHeap min-heap violated at %d", name, i, hi)
+				}
+			}
+		}
 		sumEntries += mapLen
 		sh.mu.Unlock()
 	}
@@ -887,39 +932,91 @@ func TestBudgetGuardLRUEvictionPreservesHotEntriesPastCapacity(t *testing.T) {
 		base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
 		clk := &fakeClock{now: base}
 		st := &fakeBudgetStore{
-			projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
-			projUsage: BudgetWindowUsage{USDDaily: 2.0, USDMonthly: 2.0},
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0), BudgetTokensDaily: i64p(10000)},
+			projUsage: BudgetWindowUsage{USDDaily: 2.0, USDMonthly: 2.0, TokensDaily: 200},
 		}
 		guard := NewBudgetGuard(st, clk)
-		guard.proj.maxEntries = 4
+		guard.proj.maxEntries = 1
 
 		target := ModelCaller{Upstream: Upstream{TenantID: "tnt_target", ProjectID: "prj_target"}, InstanceID: "ins_1"}
+		targetKey := budgetScopeKey{tenantID: target.TenantID, scopeID: target.ProjectID}
+		targetShardIdx := guard.proj.shardIndex(targetKey)
+
+		var evictor ModelCaller
+		for i := range 5000 {
+			cand := ModelCaller{Upstream: Upstream{TenantID: fmt.Sprintf("tnt_evict_%d", i), ProjectID: "prj_x"}, InstanceID: "ins_1"}
+			if guard.proj.shardIndex(budgetScopeKey{tenantID: cand.TenantID, scopeID: cand.ProjectID}) != targetShardIdx {
+				evictor = cand
+				break
+			}
+		}
+		if evictor.TenantID == "" {
+			t.Fatalf("failed to find evictor in a different shard")
+		}
+
 		d0, err := guard.CheckAndAcquire(t.Context(), target)
 		if err != nil || !d0.Allowed {
 			t.Fatalf("initial target CheckAndAcquire = (%+v, %v)", d0, err)
 		}
 		d0.Release()
+		if got := st.projQueries.Load(); got != 1 {
+			t.Fatalf("projQueries after initial load = %d, want 1", got)
+		}
 
 		finishPending := guard.BeginPendingSpend("tnt_target", "prj_target", "", base, 8.5, 500)
-		for i := range 20 {
-			d, err := guard.CheckAndAcquire(t.Context(), ModelCaller{
-				Upstream:   Upstream{TenantID: fmt.Sprintf("tnt_evict_%d", i), ProjectID: "prj_x"},
-				InstanceID: "ins_1",
-			})
-			if err != nil || !d.Allowed {
-				t.Fatalf("evictor[%d] failed: (%+v, %v)", i, d, err)
-			}
-			d.Release()
+
+		dEvict, err := guard.CheckAndAcquire(t.Context(), evictor)
+		if err != nil || !dEvict.Allowed {
+			t.Fatalf("evictor CheckAndAcquire = (%+v, %v)", dEvict, err)
+		}
+		dEvict.Release()
+		if got := st.projQueries.Load(); got != 2 {
+			t.Fatalf("projQueries after evictor load = %d, want 2", got)
 		}
 
-		dDenied, err := guard.CheckAndAcquire(t.Context(), target)
-		if err != nil || dDenied.Allowed || dDenied.Reason != "project_budget_exceeded" {
-			t.Fatalf("evicted target with active uncommitted pending spend must still deny (2.0 + 8.5 >= 10.0), got (%+v, %v)", dDenied, err)
+		targetShard := &guard.proj.shards[targetShardIdx]
+		targetShard.mu.Lock()
+		_, targetCached := targetShard.cache.entries[targetKey]
+		targetPending := targetShard.pending[targetKey]
+		targetShard.mu.Unlock()
+		if targetCached {
+			t.Fatalf("expected target cache entry to be evicted at cap=1")
 		}
-		finishPending(false)
+		if targetPending == nil {
+			t.Fatalf("expected target pending scope to survive cache eviction")
+		}
+		verifyScopeTableIntegrity(t, "proj_evict_cap1", &guard.proj, 1)
+
+		dDeniedUSD, err := guard.CheckAndAcquire(t.Context(), target)
+		if err != nil || dDeniedUSD.Allowed || dDeniedUSD.Reason != "project_budget_exceeded" {
+			t.Fatalf("evicted target with active uncommitted USD pending spend must deny (2.0 + 8.5 >= 10.0), got (%+v, %v)", dDeniedUSD, err)
+		}
+		if got := st.projQueries.Load(); got != 3 {
+			t.Fatalf("projQueries after evicted target reload = %d, want 3", got)
+		}
+
+		dEvict2, err := guard.CheckAndAcquire(t.Context(), evictor)
+		if err != nil || !dEvict2.Allowed {
+			t.Fatalf("second evictor CheckAndAcquire = (%+v, %v)", dEvict2, err)
+		}
+		dEvict2.Release()
+
+		st.projLimit = BudgetLimit{BudgetUSDDaily: f64p(100.0), BudgetTokensDaily: i64p(600)}
+		queriesBeforeTokens := st.projQueries.Load()
+		dDeniedTokens, err := guard.CheckAndAcquire(t.Context(), target)
+		if err != nil || dDeniedTokens.Allowed || dDeniedTokens.Reason != "project_budget_exceeded" {
+			t.Fatalf("evicted target with active uncommitted token pending spend must deny (200 + 500 >= 600), got (%+v, %v)", dDeniedTokens, err)
+		}
+		if got := st.projQueries.Load(); got != queriesBeforeTokens+1 {
+			t.Fatalf("projQueries after token reload = %d, want %d", got, queriesBeforeTokens+1)
+		}
+
+		clk.now = base.Add(time.Second)
+		finishPending(true)
 		if leaked := guard.pendingScopeCount(); leaked != 0 {
-			t.Fatalf("expected 0 pending scopes after finish(false), got %d", leaked)
+			t.Fatalf("expected 0 pending scopes after commit, got %d", leaked)
 		}
+		verifyScopeTableIntegrity(t, "proj_evict_post", &guard.proj, 1)
 	})
 }
 
@@ -1039,26 +1136,425 @@ func TestBudgetGuardCanceledContextAndFetchErrorCleanup(t *testing.T) {
 		t.Fatalf("refreshing map leaked %d trackers after shared fetch", leaked)
 	}
 
-	errStore := &errorBudgetStore{err: errors.New("db unavailable")}
-	guardErr := NewBudgetGuard(errStore, clk)
-	if _, err := guardErr.CheckAndAcquire(t.Context(), caller); err == nil {
-		t.Fatalf("expected error from errorBudgetStore")
+	failOnceStore := &failOnceBudgetStore{
+		err:       errors.New("transient db unavailable"),
+		projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
+		projUsage: BudgetWindowUsage{USDDaily: 1.0},
+	}
+	guardErr := NewBudgetGuard(failOnceStore, clk)
+	callerWithConc := ModelCaller{
+		Upstream:       Upstream{TenantID: "tnt_c", ProjectID: "prj_c"},
+		VirtualKeyID:   "mvk_c",
+		MaxConcurrency: i32p(2),
+	}
+	if dFail, err := guardErr.CheckAndAcquire(t.Context(), callerWithConc); err == nil {
+		dFail.Release()
+		t.Fatalf("expected error on first call from failOnceBudgetStore")
+	}
+	if got := failOnceStore.projFetches.Load(); got != 1 {
+		t.Fatalf("projFetches after failed call = %d, want 1", got)
+	}
+	if cached := verifyScopeTableIntegrity(t, "fail_once_after_err", &guardErr.proj, maxBudgetCacheEntries); cached != 0 {
+		t.Fatalf("failed fetch must not populate cache, got %d entries", cached)
 	}
 	if leaked := guardErr.refreshingTotalCount(); leaked != 0 {
 		t.Fatalf("refreshing map leaked %d trackers after fetch error", leaked)
 	}
+	if inf := guardErr.inflightTotalCount(); inf != 0 {
+		t.Fatalf("failed CheckAndAcquire leaked %d inflight reservations", inf)
+	}
+
+	d2, err := guardErr.CheckAndAcquire(t.Context(), callerWithConc)
+	if err != nil || !d2.Allowed {
+		t.Fatalf("second CheckAndAcquire after transient error = (%+v, %v), want allowed", d2, err)
+	}
+	d2.Release()
+	if got := failOnceStore.projFetches.Load(); got != 2 {
+		t.Fatalf("projFetches after recovery call = %d, want 2", got)
+	}
+	if inf := guardErr.inflightTotalCount(); inf != 0 {
+		t.Fatalf("inflight after second call release = %d, want 0", inf)
+	}
+
+	d3, err := guardErr.CheckAndAcquire(t.Context(), callerWithConc)
+	if err != nil || !d3.Allowed {
+		t.Fatalf("third CheckAndAcquire warm cache = (%+v, %v), want allowed", d3, err)
+	}
+	d3.Release()
+	if got := failOnceStore.projFetches.Load(); got != 2 {
+		t.Fatalf("third call should hit warm cache; projFetches = %d, want 2", got)
+	}
+	if inf := guardErr.inflightTotalCount(); inf != 0 {
+		t.Fatalf("inflight after third call release = %d, want 0", inf)
+	}
 }
 
-type errorBudgetStore struct {
-	err error
+type failOnceBudgetStore struct {
+	err         error
+	projLimit   BudgetLimit
+	projUsage   BudgetWindowUsage
+	vkUsage     BudgetWindowUsage
+	projFetches atomic.Int32
 }
 
-func (s *errorBudgetStore) GetProjectBudgetAndUsage(_ context.Context, _, _ string, _, _, _ time.Time) (BudgetLimit, BudgetWindowUsage, error) {
-	return BudgetLimit{}, BudgetWindowUsage{}, s.err
+func (s *failOnceBudgetStore) GetProjectBudgetAndUsage(_ context.Context, _, _ string, _, _, _ time.Time) (BudgetLimit, BudgetWindowUsage, error) {
+	if s.projFetches.Add(1) == 1 {
+		return BudgetLimit{}, BudgetWindowUsage{}, s.err
+	}
+	return s.projLimit, s.projUsage, nil
 }
 
-func (s *errorBudgetStore) GetVirtualKeyUsageWindow(_ context.Context, _, _ string, _, _, _ time.Time) (BudgetWindowUsage, error) {
-	return BudgetWindowUsage{}, s.err
+func (s *failOnceBudgetStore) GetVirtualKeyUsageWindow(_ context.Context, _, _ string, _, _, _ time.Time) (BudgetWindowUsage, error) {
+	return s.vkUsage, nil
+}
+
+func TestBudgetGuardRecordSpendAtSameMicrosecondNotDropped(t *testing.T) {
+	cutoff := time.Date(2026, 12, 30, 10, 0, 0, 999, time.UTC)
+	sameMicroEarlierNs := time.Date(2026, 12, 30, 10, 0, 0, 100, time.UTC)
+	priorMicro := time.Date(2026, 12, 30, 9, 59, 59, 999999999, time.UTC)
+
+	t.Run("project_same_microsecond_preserved", func(t *testing.T) {
+		clk := &fakeClock{now: cutoff}
+		started := make(chan struct{}, 1)
+		gate := make(chan struct{})
+		st := &blockingBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
+			projUsage: BudgetWindowUsage{USDDaily: 6.0, USDMonthly: 6.0},
+			started:   started,
+			gate:      gate,
+		}
+		guard := NewBudgetGuard(st, clk)
+		instCaller := ModelCaller{Upstream: Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}, InstanceID: "ins_1"}
+
+		done := make(chan BudgetDecision, 1)
+		go func() {
+			d, err := guard.CheckAndAcquire(t.Context(), instCaller)
+			if err != nil {
+				t.Errorf("CheckAndAcquire: %v", err)
+				return
+			}
+			done <- d
+		}()
+		<-started
+		guard.RecordSpendAt("tnt_1", "prj_1", "", sameMicroEarlierNs, 4.5, 100)
+		close(gate)
+
+		d := <-done
+		if d.Allowed || d.Reason != "project_budget_exceeded" {
+			t.Fatalf("same-microsecond RecordSpendAt must not be dropped (6.0 + 4.5 >= 10.0), got %+v", d)
+		}
+	})
+
+	t.Run("virtual_key_same_microsecond_preserved", func(t *testing.T) {
+		clk := &fakeClock{now: cutoff}
+		started := make(chan struct{}, 1)
+		gate := make(chan struct{})
+		st := &blockingBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(100.0)},
+			vkUsage:   BudgetWindowUsage{USDDaily: 2.0, USDMonthly: 2.0},
+			started:   started,
+			gate:      gate,
+		}
+		guard := NewBudgetGuard(st, clk)
+		vkCaller := ModelCaller{
+			Upstream:       Upstream{TenantID: "tnt_1", ProjectID: "prj_1"},
+			VirtualKeyID:   "mvk_1",
+			BudgetUSDDaily: f64p(5.0),
+		}
+
+		done := make(chan BudgetDecision, 1)
+		go func() {
+			d, err := guard.CheckAndAcquire(t.Context(), vkCaller)
+			if err != nil {
+				t.Errorf("CheckAndAcquire vk: %v", err)
+				return
+			}
+			done <- d
+		}()
+		<-started
+		guard.RecordSpendAt("tnt_1", "prj_1", "mvk_1", sameMicroEarlierNs, 3.5, 100)
+		close(gate)
+
+		d := <-done
+		if d.Allowed || d.Reason != "virtual_key_budget_exceeded" {
+			t.Fatalf("same-microsecond VK RecordSpendAt must not be dropped (2.0 + 3.5 >= 5.0), got %+v", d)
+		}
+	})
+
+	t.Run("prior_microsecond_covered_by_sql_not_double_counted", func(t *testing.T) {
+		clk := &fakeClock{now: cutoff}
+		started := make(chan struct{}, 1)
+		gate := make(chan struct{})
+		st := &blockingBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(10.0)},
+			projUsage: BudgetWindowUsage{USDDaily: 8.0, USDMonthly: 8.0},
+			started:   started,
+			gate:      gate,
+		}
+		guard := NewBudgetGuard(st, clk)
+		instCaller := ModelCaller{Upstream: Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}, InstanceID: "ins_1"}
+
+		done := make(chan BudgetDecision, 1)
+		go func() {
+			d, err := guard.CheckAndAcquire(t.Context(), instCaller)
+			if err != nil {
+				t.Errorf("CheckAndAcquire prior micro: %v", err)
+				return
+			}
+			done <- d
+		}()
+		<-started
+		guard.RecordSpendAt("tnt_1", "prj_1", "", priorMicro, 3.0, 100)
+		close(gate)
+
+		d := <-done
+		if !d.Allowed {
+			t.Fatalf("prior-microsecond RecordSpendAt already covered by SQL must not double-count (8.0 < 10.0), got %+v", d)
+		}
+		d.Release()
+	})
+}
+
+func TestBudgetGuardDormantCommittedScopesReclaimedByUnrelatedShardTraffic(t *testing.T) {
+	base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	clk := &fakeClock{now: base}
+	st := &fakeBudgetStore{
+		projLimit: BudgetLimit{BudgetUSDDaily: f64p(1000.0)},
+		projUsage: BudgetWindowUsage{USDDaily: 1.0, USDMonthly: 1.0},
+	}
+	guard := NewBudgetGuard(st, clk)
+
+	const dormantCount = 25
+	shardKeys := make([]ModelCaller, 0, dormantCount+3)
+	for i := range 20000 {
+		tid := fmt.Sprintf("tnt_dormant_%d", i)
+		pid := "prj_1"
+		if guard.proj.shardIndex(budgetScopeKey{tenantID: tid, scopeID: pid}) == 0 {
+			shardKeys = append(shardKeys, ModelCaller{
+				Upstream:   Upstream{TenantID: tid, ProjectID: pid},
+				InstanceID: "ins_1",
+			})
+			if len(shardKeys) == dormantCount+3 {
+				break
+			}
+		}
+	}
+	if len(shardKeys) < dormantCount+3 {
+		t.Fatalf("failed to collect %d keys in shard 0", dormantCount+3)
+	}
+
+	dormantCallers := shardKeys[:dormantCount]
+	uncommittedCaller := shardKeys[dormantCount]
+	futureCaller := shardKeys[dormantCount+1]
+	probeCaller := shardKeys[dormantCount+2]
+
+	for i, c := range dormantCallers {
+		fin := guard.BeginPendingSpend(c.TenantID, c.ProjectID, "", base.Add(time.Duration(i%5)*time.Microsecond), 1.0, 10)
+		fin(true)
+	}
+	finUncommittedCommitted := guard.BeginPendingSpend(uncommittedCaller.TenantID, uncommittedCaller.ProjectID, "", base, 2.0, 10)
+	finUncommittedCommitted(true)
+	finUncommittedActive := guard.BeginPendingSpend(uncommittedCaller.TenantID, uncommittedCaller.ProjectID, "", base, 3.0, 10)
+
+	finFuture := guard.BeginPendingSpend(futureCaller.TenantID, futureCaller.ProjectID, "", base.Add(10*time.Second), 4.0, 10)
+	finFuture(true)
+
+	if got := guard.pendingScopeCount(); got != dormantCount+2 {
+		t.Fatalf("pending scopes before clock advance = %d, want %d", got, dormantCount+2)
+	}
+	verifyScopeTableIntegrity(t, "dormant_before", &guard.proj, maxBudgetCacheEntries)
+
+	clk.now = base.Add(time.Second)
+	for range 6 {
+		d, err := guard.CheckAndAcquire(t.Context(), probeCaller)
+		if err != nil || !d.Allowed {
+			t.Fatalf("probe CheckAndAcquire failed: (%+v, %v)", d, err)
+		}
+		d.Release()
+	}
+
+	sh := &guard.proj.shards[0]
+	sh.mu.Lock()
+	for _, c := range dormantCallers {
+		k := budgetScopeKey{tenantID: c.TenantID, scopeID: c.ProjectID}
+		if _, exists := sh.pending[k]; exists {
+			sh.mu.Unlock()
+			t.Fatalf("dormant committed scope %+v was not reclaimed", k)
+		}
+	}
+	uncommittedScope := sh.pending[budgetScopeKey{tenantID: uncommittedCaller.TenantID, scopeID: uncommittedCaller.ProjectID}]
+	futureScope := sh.pending[budgetScopeKey{tenantID: futureCaller.TenantID, scopeID: futureCaller.ProjectID}]
+	uncommittedHasActive := uncommittedScope != nil && (uncommittedScope.hasSingle || len(uncommittedScope.uncommitted) > 0)
+	uncommittedCommittedLen := 0
+	if uncommittedScope != nil {
+		uncommittedCommittedLen = len(uncommittedScope.committed)
+	}
+	futureCommittedLen := 0
+	if futureScope != nil {
+		futureCommittedLen = len(futureScope.committed)
+	}
+	sh.mu.Unlock()
+
+	if !uncommittedHasActive || uncommittedCommittedLen != 0 {
+		t.Fatalf("uncommitted scope must keep active uncommitted spend while pruning covered committed spend (hasActive=%v committedLen=%d)", uncommittedHasActive, uncommittedCommittedLen)
+	}
+	if futureCommittedLen != 1 {
+		t.Fatalf("uncovered future committed scope must be preserved, got committedLen=%d", futureCommittedLen)
+	}
+	verifyScopeTableIntegrity(t, "dormant_mid", &guard.proj, maxBudgetCacheEntries)
+
+	clk.now = base.Add(11 * time.Second)
+	dProbe, err := guard.CheckAndAcquire(t.Context(), probeCaller)
+	if err != nil || !dProbe.Allowed {
+		t.Fatalf("second probe CheckAndAcquire failed: (%+v, %v)", dProbe, err)
+	}
+	dProbe.Release()
+
+	if got := guard.pendingScopeCount(); got != 1 {
+		t.Fatalf("expected only active uncommitted scope remaining after future commit expires, got %d", got)
+	}
+
+	finUncommittedActive(true)
+	if got := guard.pendingScopeCount(); got != 0 {
+		t.Fatalf("expected 0 pending scopes after finishing last uncommitted spend, got %d", got)
+	}
+	verifyScopeTableIntegrity(t, "dormant_after", &guard.proj, maxBudgetCacheEntries)
+}
+
+type cancelOnFetchBudgetStore struct {
+	projLimit BudgetLimit
+	projUsage BudgetWindowUsage
+	vkUsage   BudgetWindowUsage
+	onFetch   func()
+}
+
+func (s *cancelOnFetchBudgetStore) GetProjectBudgetAndUsage(_ context.Context, _, _ string, _, _, _ time.Time) (BudgetLimit, BudgetWindowUsage, error) {
+	if s.onFetch != nil {
+		s.onFetch()
+	}
+	return s.projLimit, s.projUsage, nil
+}
+
+func (s *cancelOnFetchBudgetStore) GetVirtualKeyUsageWindow(_ context.Context, _, _ string, _, _, _ time.Time) (BudgetWindowUsage, error) {
+	if s.onFetch != nil {
+		s.onFetch()
+	}
+	return s.vkUsage, nil
+}
+
+func TestBudgetGuardCanceledContextNeverAcquiresConcurrency(t *testing.T) {
+	base := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+
+	t.Run("pre_canceled_on_warm_cache_hit", func(t *testing.T) {
+		clk := &fakeClock{now: base}
+		st := &fakeBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(100.0)},
+			projUsage: BudgetWindowUsage{USDDaily: 1.0},
+			vkUsage:   BudgetWindowUsage{USDDaily: 0.5},
+		}
+		guard := NewBudgetGuard(st, clk)
+		mc := ModelCaller{
+			Upstream:       Upstream{TenantID: "tnt_1", ProjectID: "prj_1"},
+			VirtualKeyID:   "mvk_1",
+			BudgetUSDDaily: f64p(50.0),
+			MaxConcurrency: i32p(1),
+		}
+
+		dWarm, err := guard.CheckAndAcquire(t.Context(), mc)
+		if err != nil || !dWarm.Allowed {
+			t.Fatalf("warmup failed: (%+v, %v)", dWarm, err)
+		}
+		dWarm.Release()
+
+		cctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		dCancel, err := guard.CheckAndAcquire(cctx, mc)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("pre-canceled warm hit err = %v, want context.Canceled", err)
+		}
+		if dCancel.Release == nil {
+			t.Fatalf("expected non-nil noop Release on canceled error")
+		}
+		dCancel.Release()
+		if inf := guard.inflightTotalCount(); inf != 0 {
+			t.Fatalf("pre-canceled warm hit acquired %d inflight slots", inf)
+		}
+
+		dLive, err := guard.CheckAndAcquire(t.Context(), mc)
+		if err != nil || !dLive.Allowed {
+			t.Fatalf("subsequent live call must succeed, got (%+v, %v)", dLive, err)
+		}
+		dLive.Release()
+	})
+
+	t.Run("pre_canceled_with_max_concurrency_only", func(t *testing.T) {
+		clk := &fakeClock{now: base}
+		guard := NewBudgetGuard(nil, clk)
+		mc := ModelCaller{
+			VirtualKeyID:   "mvk_conc_only",
+			MaxConcurrency: i32p(1),
+		}
+
+		cctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		dCancel, err := guard.CheckAndAcquire(cctx, mc)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("pre-canceled max-concurrency-only err = %v, want context.Canceled", err)
+		}
+		if dCancel.Release == nil {
+			t.Fatalf("expected non-nil noop Release on canceled error")
+		}
+		dCancel.Release()
+		if inf := guard.inflightTotalCount(); inf != 0 {
+			t.Fatalf("pre-canceled max-concurrency-only acquired %d inflight slots", inf)
+		}
+
+		dLive, err := guard.CheckAndAcquire(t.Context(), mc)
+		if err != nil || !dLive.Allowed {
+			t.Fatalf("subsequent live concurrency-only call must succeed, got (%+v, %v)", dLive, err)
+		}
+		dLive.Release()
+	})
+
+	t.Run("simultaneous_singleflight_completion_and_cancel", func(t *testing.T) {
+		clk := newAtomicBenchClock(base)
+		var cancelFn atomic.Value
+		st := &cancelOnFetchBudgetStore{
+			projLimit: BudgetLimit{BudgetUSDDaily: f64p(100.0)},
+			projUsage: BudgetWindowUsage{USDDaily: 1.0},
+			vkUsage:   BudgetWindowUsage{USDDaily: 0.5},
+			onFetch: func() {
+				if fn, ok := cancelFn.Load().(context.CancelFunc); ok && fn != nil {
+					fn()
+				}
+			},
+		}
+		guard := NewBudgetGuard(st, clk)
+
+		for i := range 100 {
+			ctx, cancel := context.WithCancel(t.Context())
+			cancelFn.Store(cancel)
+			mc := ModelCaller{
+				Upstream:       Upstream{TenantID: fmt.Sprintf("tnt_race_%d", i), ProjectID: "prj_1"},
+				VirtualKeyID:   fmt.Sprintf("mvk_race_%d", i),
+				BudgetUSDDaily: f64p(50.0),
+				MaxConcurrency: i32p(1),
+			}
+			d, err := guard.CheckAndAcquire(ctx, mc)
+			if !errors.Is(err, context.Canceled) {
+				if d.Release != nil {
+					d.Release()
+				}
+				t.Fatalf("iter %d: simultaneous fetch completion + cancel = (%+v, %v), want context.Canceled", i, d, err)
+			}
+			if inf := guard.inflightTotalCount(); inf != 0 {
+				t.Fatalf("iter %d: leaked %d inflight slots after simultaneous cancel", i, inf)
+			}
+		}
+		if ref := guard.refreshingTotalCount(); ref != 0 {
+			t.Fatalf("leaked %d refreshing trackers after simultaneous cancels", ref)
+		}
+	})
 }
 
 func TestBudgetGuardConcurrentMultiTenantStress(t *testing.T) {
