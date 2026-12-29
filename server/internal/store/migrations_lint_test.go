@@ -26,7 +26,7 @@ var (
 	pgScopeHelperNestedRE      = regexp.MustCompile(`(?is)\(\s*SELECT\s+\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?(?:app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)`)
 )
 
-const rlsInitPlanEnforcedAfterVersion = "20261230020000"
+const rlsInitPlanEnforcedAfterVersion = "20261230030000"
 
 func redactQuotedIdentsExceptPublic(sql string) string {
 	if !strings.ContainsRune(sql, '"') {

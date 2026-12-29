@@ -4,11 +4,17 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -193,7 +199,7 @@ func TestRLSInitPlanMigrationEmptySearchPathAndStringLiterals(t *testing.T) {
 	ctx := context.Background()
 	_, url := startPostgres(t)
 
-	raw, err := fs.ReadFile(migrations, "migrations/20261230020000_rls_initplan_policies.sql")
+	raw, err := fs.ReadFile(migrations, "migrations/20261230030000_rls_initplan_policies.sql")
 	if err != nil {
 		t.Fatalf("read migration: %v", err)
 	}
@@ -385,5 +391,372 @@ func TestRLSInitPlanMigrationEmptySearchPathAndStringLiterals(t *testing.T) {
 	}
 	if mixQualDown2 != mixQualDown || mixCheckDown2 != mixCheckDown {
 		t.Fatalf("second down diverged from first down:\nqual1:  %s\nqual2:  %s\ncheck1: %s\ncheck2: %s", mixQualDown, mixQualDown2, mixCheckDown, mixCheckDown2)
+	}
+}
+
+type policyCatalogMeta struct {
+	schema     string
+	table      string
+	policy     string
+	permissive string
+	roles      string
+	cmd        string
+}
+
+type policyCatalogEntry struct {
+	meta      policyCatalogMeta
+	qual      string
+	withCheck string
+}
+
+type rlsProbeOutcome struct {
+	name      string
+	rows      int64
+	rlsDenied bool
+	errCode   string
+}
+
+type rlsEquivalenceFixture struct {
+	tenantA    string
+	tenantB    string
+	userA      string
+	projA      string
+	poolTarget string
+	poolNode   string
+	grantA     string
+}
+
+func snapshotPublicPolicies(ctx context.Context, t *testing.T, db *sql.DB) ([]policyCatalogMeta, []policyCatalogEntry) {
+	t.Helper()
+	rows, err := db.QueryContext(ctx, `
+		SELECT schemaname, tablename, policyname, permissive,
+		       array_to_string(roles, ','), cmd,
+		       COALESCE(qual, ''), COALESCE(with_check, '')
+		  FROM pg_catalog.pg_policies
+		 WHERE schemaname = 'public'
+		 ORDER BY tablename, policyname`)
+	if err != nil {
+		t.Fatalf("snapshot pg_policies: %v", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var metas []policyCatalogMeta
+	var entries []policyCatalogEntry
+	for rows.Next() {
+		var e policyCatalogEntry
+		if err := rows.Scan(&e.meta.schema, &e.meta.table, &e.meta.policy, &e.meta.permissive, &e.meta.roles, &e.meta.cmd, &e.qual, &e.withCheck); err != nil {
+			t.Fatalf("scan pg_policies: %v", err)
+		}
+		metas = append(metas, e.meta)
+		entries = append(entries, e)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("iterate pg_policies: %v", err)
+	}
+	return metas, entries
+}
+
+var errRollbackProbe = errors.New("rollback rls equivalence probe")
+
+func runRLSProbe(ctx context.Context, t *testing.T, s *Store, scope Scope, name string, fn func(pgx.Tx) (int64, error)) rlsProbeOutcome {
+	t.Helper()
+	var out rlsProbeOutcome
+	out.name = name
+	err := s.WithScopeTx(ctx, scope, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		n, execErr := fn(tx)
+		out.rows = n
+		if execErr != nil {
+			return execErr
+		}
+		return errRollbackProbe
+	})
+	if err == nil || errors.Is(err, errRollbackProbe) {
+		return out
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		out.errCode = pgErr.Code
+		if pgErr.Code == "42501" && strings.Contains(pgErr.Message, "row-level security") {
+			out.rlsDenied = true
+			return out
+		}
+	}
+	t.Fatalf("probe %s returned unexpected non-RLS error: %v", name, err)
+	return out
+}
+
+func captureRLSBehaviorMatrix(ctx context.Context, t *testing.T, s *Store, fx rlsEquivalenceFixture) []rlsProbeOutcome {
+	t.Helper()
+	scopes := []struct {
+		label string
+		scope Scope
+	}{
+		{label: "same_tenant", scope: Scope{TenantID: fx.tenantA, UserID: fx.userA}},
+		{label: "cross_tenant", scope: Scope{TenantID: fx.tenantB, UserID: fx.userA}},
+		{label: "empty_scope", scope: Scope{}},
+		{label: "platform_scope", scope: Scope{Platform: true}},
+	}
+
+	const poolTenant = "tnt_0000000000000000000000000p"
+	var results []rlsProbeOutcome
+	for _, sc := range scopes {
+		pfx := sc.label + "/"
+
+		results = append(results,
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"tenant_projects_select_a", func(tx pgx.Tx) (int64, error) {
+				var n int64
+				err := tx.QueryRow(ctx, `SELECT count(*) FROM projects WHERE id = $1`, fx.projA).Scan(&n)
+				return n, err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"tenant_projects_insert_a", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, name, slug) VALUES ($1, $2, 'probe-a', 'probe-a')`, ids.New(ids.Project), fx.tenantA)
+				return tag.RowsAffected(), err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"tenant_projects_insert_b", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, name, slug) VALUES ($1, $2, 'probe-b', 'probe-b')`, ids.New(ids.Project), fx.tenantB)
+				return tag.RowsAffected(), err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"tenant_projects_update_a", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `UPDATE projects SET name = 'renamed' WHERE id = $1`, fx.projA)
+				return tag.RowsAffected(), err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"tenant_projects_update_reassign_tenant", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `UPDATE projects SET tenant_id = $1 WHERE id = $2`, fx.tenantB, fx.projA)
+				return tag.RowsAffected(), err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"tenant_projects_delete_a", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `DELETE FROM projects WHERE id = $1`, fx.projA)
+				return tag.RowsAffected(), err
+			}),
+
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"platform_pool_grants_select_a", func(tx pgx.Tx) (int64, error) {
+				var n int64
+				err := tx.QueryRow(ctx, `SELECT count(*) FROM target_pool_grants WHERE id = $1`, fx.grantA).Scan(&n)
+				return n, err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"platform_pool_grants_insert", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `INSERT INTO target_pool_grants (id, target_id, tenant_id) VALUES ($1, $2, $3)`, ids.New(ids.Target), fx.poolTarget, fx.tenantB)
+				return tag.RowsAffected(), err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"platform_pool_grants_update_a", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `UPDATE target_pool_grants SET updated_at = now() WHERE id = $1`, fx.grantA)
+				return tag.RowsAffected(), err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"platform_pool_grants_delete_a", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `DELETE FROM target_pool_grants WHERE id = $1`, fx.grantA)
+				return tag.RowsAffected(), err
+			}),
+
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"pool_targets_select", func(tx pgx.Tx) (int64, error) {
+				var n int64
+				err := tx.QueryRow(ctx, `SELECT count(*) FROM execution_targets WHERE id = $1`, fx.poolTarget).Scan(&n)
+				return n, err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"pool_nodes_select", func(tx pgx.Tx) (int64, error) {
+				var n int64
+				err := tx.QueryRow(ctx, `SELECT count(*) FROM target_nodes WHERE id = $1`, fx.poolNode).Scan(&n)
+				return n, err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"pool_nodes_for_share", func(tx pgx.Tx) (int64, error) {
+				var id string
+				err := tx.QueryRow(ctx, `SELECT id FROM target_nodes WHERE id = $1 FOR SHARE`, fx.poolNode).Scan(&id)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return 0, nil
+				}
+				return 1, err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"pool_nodes_insert", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'probe-node')`, ids.New(ids.Node), poolTenant, fx.poolTarget)
+				return tag.RowsAffected(), err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"pool_nodes_update", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `UPDATE target_nodes SET hostname = 'mutated' WHERE id = $1`, fx.poolNode)
+				return tag.RowsAffected(), err
+			}),
+			runRLSProbe(ctx, t, s, sc.scope, pfx+"pool_nodes_delete", func(tx pgx.Tx) (int64, error) {
+				tag, err := tx.Exec(ctx, `DELETE FROM target_nodes WHERE id = $1`, fx.poolNode)
+				return tag.RowsAffected(), err
+			}),
+		)
+	}
+	return results
+}
+
+func TestRLSInitPlanFullSchemaEquivalenceAndZeroDrift(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+
+	const (
+		preVersion     int64 = 20261230020000
+		initPlanTarget int64 = 20261230030000
+		poolTenant           = "tnt_0000000000000000000000000p"
+	)
+
+	url := startEmptyPostgres(t)
+	cfg, err := pgx.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	adminDB := stdlib.OpenDB(*cfg)
+	t.Cleanup(func() { _ = adminDB.Close() })
+
+	provider, err := goose.NewProvider(goose.DialectPostgres, adminDB, mustSub(migrations, "migrations"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, preVersion); err != nil {
+		t.Fatalf("migrate up to pre-initplan %d: %v", preVersion, err)
+	}
+
+	s, err := Open(ctx, url, 5, "opengent_app")
+	if err != nil {
+		t.Fatalf("open app store: %v", err)
+	}
+	t.Cleanup(s.Close)
+
+	tenantA, tenantB, userA := seed(t, s)
+	fx := rlsEquivalenceFixture{
+		tenantA:    tenantA,
+		tenantB:    tenantB,
+		userA:      userA,
+		projA:      ids.New(ids.Project),
+		poolTarget: ids.New(ids.Target),
+		poolNode:   ids.New(ids.Node),
+		grantA:     "tpg_" + ids.New(ids.Target)[4:],
+	}
+	if err := s.WithScopeTx(ctx, Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, name, slug) VALUES ($1, $2, 'eq-probe-a', 'eq-probe-a')`, fx.projA, tenantA); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type) VALUES ($1, $2, 'pool-target-eq', 'docker')`, fx.poolTarget, poolTenant); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'pool-node-eq')`, fx.poolNode, poolTenant, fx.poolTarget); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO target_pool_grants (id, target_id, tenant_id) VALUES ($1, $2, $3)`, fx.grantA, fx.poolTarget, tenantA); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("seed equivalence fixtures: %v", err)
+	}
+
+	preMeta, preFull := snapshotPublicPolicies(ctx, t, adminDB)
+	if len(preMeta) < 130 {
+		t.Fatalf("expected >=130 public RLS policies before migration, got %d", len(preMeta))
+	}
+	preBehavior := captureRLSBehaviorMatrix(ctx, t, s, fx)
+
+	byName := make(map[string]rlsProbeOutcome, len(preBehavior))
+	for _, r := range preBehavior {
+		byName[r.name] = r
+	}
+	assertOutcome := func(name string, wantRows int64, wantDenied bool) {
+		t.Helper()
+		got, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing probe %s", name)
+		}
+		if got.rows != wantRows || got.rlsDenied != wantDenied {
+			t.Fatalf("sanity check %s: got rows=%d denied=%v, want rows=%d denied=%v", name, got.rows, got.rlsDenied, wantRows, wantDenied)
+		}
+	}
+	assertOutcome("same_tenant/tenant_projects_select_a", 1, false)
+	assertOutcome("same_tenant/tenant_projects_insert_a", 1, false)
+	assertOutcome("same_tenant/tenant_projects_insert_b", 0, true)
+	assertOutcome("same_tenant/tenant_projects_update_reassign_tenant", 0, true)
+	assertOutcome("same_tenant/platform_pool_grants_select_a", 1, false)
+	assertOutcome("same_tenant/platform_pool_grants_insert", 0, true)
+	assertOutcome("same_tenant/pool_targets_select", 1, false)
+	assertOutcome("same_tenant/pool_nodes_select", 1, false)
+	assertOutcome("same_tenant/pool_nodes_for_share", 1, false)
+	assertOutcome("same_tenant/pool_nodes_update", 0, true)
+	assertOutcome("same_tenant/pool_nodes_delete", 0, false)
+	assertOutcome("cross_tenant/tenant_projects_select_a", 0, false)
+	assertOutcome("cross_tenant/tenant_projects_insert_a", 0, true)
+	assertOutcome("cross_tenant/platform_pool_grants_select_a", 0, false)
+	assertOutcome("cross_tenant/pool_targets_select", 0, false)
+	assertOutcome("cross_tenant/pool_nodes_select", 0, false)
+	assertOutcome("cross_tenant/pool_nodes_for_share", 0, false)
+	assertOutcome("empty_scope/tenant_projects_select_a", 0, false)
+	assertOutcome("empty_scope/tenant_projects_insert_a", 0, true)
+	assertOutcome("empty_scope/platform_pool_grants_select_a", 0, false)
+	assertOutcome("empty_scope/pool_targets_select", 0, false)
+	assertOutcome("empty_scope/pool_nodes_select", 0, false)
+	assertOutcome("platform_scope/tenant_projects_select_a", 1, false)
+	assertOutcome("platform_scope/tenant_projects_delete_a", 1, false)
+	assertOutcome("platform_scope/platform_pool_grants_insert", 1, false)
+	assertOutcome("platform_scope/platform_pool_grants_delete_a", 1, false)
+	assertOutcome("platform_scope/pool_nodes_update", 1, false)
+	assertOutcome("platform_scope/pool_nodes_delete", 1, false)
+
+	if _, err := provider.UpTo(ctx, initPlanTarget); err != nil {
+		t.Fatalf("first up to %d: %v", initPlanTarget, err)
+	}
+	up1Meta, up1Full := snapshotPublicPolicies(ctx, t, adminDB)
+	if !slices.Equal(up1Meta, preMeta) {
+		t.Fatalf("first up altered policy metadata (count/names/permissive/roles/cmd): pre=%d up1=%d", len(preMeta), len(up1Meta))
+	}
+	for _, e := range up1Full {
+		if e.qual != "" && hasUnwrappedScopeHelper(stripSQLCommentsAndStrings(e.qual)) {
+			t.Errorf("first up left unwrapped helper in %s.%s USING: %s", e.meta.table, e.meta.policy, e.qual)
+		}
+		if e.withCheck != "" && hasUnwrappedScopeHelper(stripSQLCommentsAndStrings(e.withCheck)) {
+			t.Errorf("first up left unwrapped helper in %s.%s WITH CHECK: %s", e.meta.table, e.meta.policy, e.withCheck)
+		}
+	}
+	up1Behavior := captureRLSBehaviorMatrix(ctx, t, s, fx)
+	if !slices.Equal(up1Behavior, preBehavior) {
+		for i := range preBehavior {
+			if up1Behavior[i] != preBehavior[i] {
+				t.Errorf("behavior drift after first up on %s: pre=%+v up1=%+v", preBehavior[i].name, preBehavior[i], up1Behavior[i])
+			}
+		}
+	}
+
+	if _, err := provider.DownTo(ctx, preVersion); err != nil {
+		t.Fatalf("down to %d: %v", preVersion, err)
+	}
+	downMeta, downFull := snapshotPublicPolicies(ctx, t, adminDB)
+	if !slices.Equal(downMeta, preMeta) {
+		t.Fatalf("down altered policy metadata: pre=%d down=%d", len(preMeta), len(downMeta))
+	}
+	if !slices.Equal(downFull, preFull) {
+		for i := range preFull {
+			if downFull[i] != preFull[i] {
+				t.Errorf("policy expression drift after down on %s.%s:\npre:  %+v\ndown: %+v", preFull[i].meta.table, preFull[i].meta.policy, preFull[i], downFull[i])
+			}
+		}
+	}
+	downBehavior := captureRLSBehaviorMatrix(ctx, t, s, fx)
+	if !slices.Equal(downBehavior, preBehavior) {
+		for i := range preBehavior {
+			if downBehavior[i] != preBehavior[i] {
+				t.Errorf("behavior drift after down on %s: pre=%+v down=%+v", preBehavior[i].name, preBehavior[i], downBehavior[i])
+			}
+		}
+	}
+
+	if _, err := provider.UpTo(ctx, initPlanTarget); err != nil {
+		t.Fatalf("second up to %d: %v", initPlanTarget, err)
+	}
+	up2Meta, up2Full := snapshotPublicPolicies(ctx, t, adminDB)
+	if !slices.Equal(up2Meta, preMeta) {
+		t.Fatalf("second up altered policy metadata: pre=%d up2=%d", len(preMeta), len(up2Meta))
+	}
+	if !slices.Equal(up2Full, up1Full) {
+		for i := range up1Full {
+			if up2Full[i] != up1Full[i] {
+				t.Errorf("policy expression drift after Up->Down->Up on %s.%s:\nup1: %+v\nup2: %+v", up1Full[i].meta.table, up1Full[i].meta.policy, up1Full[i], up2Full[i])
+			}
+		}
+	}
+	up2Behavior := captureRLSBehaviorMatrix(ctx, t, s, fx)
+	if !slices.Equal(up2Behavior, preBehavior) {
+		for i := range preBehavior {
+			if up2Behavior[i] != preBehavior[i] {
+				t.Errorf("behavior drift after second up on %s: pre=%+v up2=%+v", preBehavior[i].name, preBehavior[i], up2Behavior[i])
+			}
+		}
 	}
 }
