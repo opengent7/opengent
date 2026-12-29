@@ -114,7 +114,8 @@ async function fetchInfinitePageReusingTail<
   if (ctx.pageParam === undefined) {
     const firstPage = await fetchPage(undefined);
     const cached = ctx.client.getQueryData<InfiniteData<TPage, string | undefined>>(ctx.queryKey);
-    if (cached && cached.pages.length > 1) {
+    const state = ctx.client.getQueryState(ctx.queryKey);
+    if (cached && cached.pages.length > 1 && !state?.isInvalidated && state?.status !== "error") {
       const seenIds = new Set<string | number>(firstPage.items.map(getItemId));
       const displacedFromFirst: TItem[] = [];
       if (options?.preserveDisplaced) {

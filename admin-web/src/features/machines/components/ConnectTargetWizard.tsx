@@ -195,6 +195,7 @@ export function ConnectTargetWizard({
     if (!activeTargetId || (!connected && !ready)) return;
     void queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) });
     void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, activeTargetId) });
+    void queryClient.invalidateQueries({ queryKey: machineKeys.allNodes(tenant) });
   }, [activeTargetId, connected, ready, queryClient, tenant]);
 
   function invalidateProbes() {
@@ -469,6 +470,7 @@ export function ConnectTargetWizard({
       void queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(tenant) });
       void queryClient.invalidateQueries({ queryKey: machineKeys.target(tenant, closingTargetId) });
       void queryClient.invalidateQueries({ queryKey: machineKeys.nodes(tenant, closingTargetId) });
+      void queryClient.invalidateQueries({ queryKey: machineKeys.allNodes(tenant) });
     }
     sessionSeqRef.current += 1;
     probeSeqRef.current += 1;

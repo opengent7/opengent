@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { toast } from "~/components/ui/toast";
+import { getSessionEpoch } from "~/features/auth/session";
 import { dashboardKeys } from "~/features/dashboard/api";
 import type { InstanceAction } from "~/features/instances/actions";
 import { instanceKeys, instanceSummaryFilters } from "~/features/instances/api";
@@ -427,6 +428,7 @@ async function executeInstanceAction(args: {
     }
     return invalidateInstanceViews(queryClient, tenant, [inst.id], { action });
   };
+  const sessionEpoch = getSessionEpoch();
   const { ac, release } = registerPoller(tenant, controllersByTenant);
   let result: unknown;
   try {
@@ -544,6 +546,8 @@ async function executeInstanceAction(args: {
       release();
       if (!ac.signal.aborted) {
         void refresh();
+      } else if (getSessionEpoch() === sessionEpoch && action !== "pin" && action !== "unpin") {
+        void queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) });
       }
     }
   })();
@@ -604,10 +608,12 @@ async function executeBulkInstanceAction(args: {
     title: t("bulk.running", { action: actionLabel, count: targets.length }),
     timeout: 0,
   });
+  const sessionEpoch = getSessionEpoch();
   const { ac, release } = registerPoller(tenant, controllersByTenant);
   const failures: string[] = [];
   const unknown: string[] = [];
   let succeeded = 0;
+  let dispatched = false;
   try {
     const outcomes = new Array<BulkTargetOutcome | undefined>(targets.length);
     const pendingOps: PendingBulkOp[] = [];
@@ -624,6 +630,7 @@ async function executeBulkInstanceAction(args: {
             const result = (await callInstanceAction(tenant, action, inst, {})) as
               | { operation?: { id: string; status: string } }
               | undefined;
+            dispatched = true;
             if (ac.signal.aborted) return;
             const op = result?.operation;
             if (op && op.status !== "succeeded") {
@@ -762,6 +769,13 @@ async function executeBulkInstanceAction(args: {
         targets.map((target) => target.id),
         { action },
       );
+    } else if (
+      dispatched &&
+      getSessionEpoch() === sessionEpoch &&
+      action !== "pin" &&
+      action !== "unpin"
+    ) {
+      void queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) });
     }
   }
   if (failures.length === 0 && unknown.length === 0) {

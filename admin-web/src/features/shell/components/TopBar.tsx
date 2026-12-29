@@ -3,12 +3,14 @@ import { Link } from "@tanstack/react-router";
 import { LayersIcon, SearchIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
+import { backoffPollInterval } from "~/api/polling";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { Kbd } from "~/components/ui/kbd";
 import { SidebarTrigger } from "~/components/ui/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "~/components/ui/tooltip";
 import { can } from "~/features/access/permissions";
 import { dashboardInstanceStatsQuery } from "~/features/dashboard/api";
+import { isTransitional } from "~/features/instances/actions";
 import { NotificationsMenu } from "~/features/notifications/components/NotificationsMenu";
 import { LocaleThemeToggles } from "~/features/shell/components/LocaleThemeToggles";
 import { TenantSwitcher } from "~/features/shell/components/TenantSwitcher";
@@ -32,7 +34,15 @@ function RunningInstancesCapsule() {
     ...dashboardInstanceStatsQuery(tenantSlug),
     enabled: enabled && Boolean(tenantSlug),
     staleTime: 60_000,
-    refetchInterval: false,
+    refetchInterval: (q) =>
+      backoffPollInterval(
+        Object.entries(q.state.data?.by_state ?? {}).some(
+          ([state, count]) => count > 0 && isTransitional(state as never),
+        )
+          ? 15_000
+          : false,
+        q,
+      ),
     retry: false,
   });
 

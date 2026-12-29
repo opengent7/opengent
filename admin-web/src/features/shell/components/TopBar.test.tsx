@@ -95,6 +95,45 @@ describe("TopBar RunningInstancesCapsule", () => {
     client.clear();
   });
 
+  it("polls every 15s while transitional instances exist and stops once settled", async () => {
+    vi.useFakeTimers();
+    mocks.access = ADMIN_ACCESS;
+    mocks.platform = false;
+    const getStats = vi
+      .spyOn(api.instances, "getStats")
+      .mockResolvedValueOnce({ total: 3, by_state: { running: 2, starting: 1 } })
+      .mockResolvedValueOnce({ total: 3, by_state: { running: 3, starting: 0 } });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <TopBar />
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(getStats).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("link", { name: /2 \/ 3/ })).toBeVisible();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_200);
+    });
+    expect(getStats).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("link", { name: /3 \/ 3/ })).toBeVisible();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(getStats).toHaveBeenCalledTimes(2);
+
+    unmount();
+    client.clear();
+  });
+
   it("does not query instance stats in platform area or when lacking instances.view", async () => {
     const getStats = vi.spyOn(api.instances, "getStats");
 

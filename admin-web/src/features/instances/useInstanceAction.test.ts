@@ -388,6 +388,49 @@ describe("invalidateInstanceViews", () => {
     unsubDel();
     qc.clear();
   });
+
+  it("refetches all loaded infinite pages on direct invalidateQueries instead of serving stale tail pages", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let version = 1;
+    mocks.listSnapshots.mockImplementation(async (args: { query?: { page_token?: string } }) => {
+      const token = args.query?.page_token;
+      if (!token) {
+        return {
+          items: [{ id: `snp_0_v${version}`, status: "available" }],
+          next_page_token: "p1",
+        };
+      }
+      if (token === "p1") {
+        return {
+          items: [{ id: `snp_1_v${version}`, status: "available" }],
+          next_page_token: "p2",
+        };
+      }
+      return {
+        items: [{ id: `snp_2_v${version}`, status: "available" }],
+      };
+    });
+
+    const obs = new InfiniteQueryObserver(qc, instanceSnapshotsQuery("acme", "ins_inv"));
+    const unsub = obs.subscribe(() => {});
+    await waitFor(() => expect(obs.getCurrentResult().isSuccess).toBe(true));
+    await obs.fetchNextPage();
+    await obs.fetchNextPage();
+    expect(obs.getCurrentResult().data?.pages).toHaveLength(3);
+
+    mocks.listSnapshots.mockClear();
+    version = 2;
+    await qc.invalidateQueries({ queryKey: instanceKeys.detail("acme", "ins_inv") });
+
+    expect(mocks.listSnapshots).toHaveBeenCalledTimes(3);
+    expect(obs.getCurrentResult().data?.pages.flatMap((p) => p.items.map((s) => s.id))).toEqual([
+      "snp_0_v2",
+      "snp_1_v2",
+      "snp_2_v2",
+    ]);
+    unsub();
+    qc.clear();
+  });
 });
 
 describe("useInstanceAction", () => {
@@ -887,5 +930,29 @@ describe("Runtime upgrade responses", () => {
     expect(mocks.invalidateQueries).toHaveBeenCalledWith({
       queryKey: operationKeys.lists("acme"),
     });
+  });
+
+  it("invalidates dashboard instance stats when unmounting mid-async-operation so TopBar stays fresh", async () => {
+    mocks.stop.mockResolvedValueOnce({ operation: { id: "op_unmount", status: "queued" } });
+    mocks.getOperation.mockImplementationOnce(
+      (opts?: { signal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("Aborted", "AbortError")),
+          );
+        }),
+    );
+
+    const { result, unmount } = renderHook(() => useInstanceAction("acme"));
+    await act(() => result.current("stop", { id: "ins_1", name: "Development" }));
+
+    mocks.invalidateQueries.mockClear();
+    unmount();
+
+    await waitFor(() =>
+      expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: dashboardKeys.instanceStats("acme"),
+      }),
+    );
   });
 });
