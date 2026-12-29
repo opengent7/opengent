@@ -65,6 +65,7 @@
   },
   "create": {
     "button": "新建实例",
+    "browseTemplates": "浏览模板",
     "title": "新建实例",
     "description": "在项目中启动一台新的 T3 开发实例。",
     "submit": "创建实例",

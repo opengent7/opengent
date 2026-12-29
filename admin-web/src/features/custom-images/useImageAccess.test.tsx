@@ -10,6 +10,7 @@ import {
   useCanApproveImages,
   useCanCreateImage,
   useCanManageImage,
+  useCanReadImageRevisions,
   useCanViewImageBuilds,
   useImageAccessStatus,
   useImageReadOnly,
@@ -151,5 +152,110 @@ describe("super admin image access state matrix", () => {
       create: true,
     });
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe("useCanReadImageRevisions role and scope matrix", () => {
+  const cases: {
+    name: string;
+    access: TenantAccess | null;
+    image: { scope: "tenant" | "project"; project_id?: string; allowed_project_ids: string[] };
+    expected: boolean;
+  }[] = [
+    {
+      name: "null access cannot read revisions",
+      access: null,
+      image: { scope: "tenant", allowed_project_ids: [] },
+      expected: false,
+    },
+    {
+      name: "tenant admin reads any project image revisions",
+      access: {
+        ...VIA_PLATFORM,
+        isSuperAdmin: false,
+        tenantRole: "tenant_admin",
+        viaPlatform: false,
+      },
+      image: { scope: "project", project_id: "prj_b", allowed_project_ids: [] },
+      expected: true,
+    },
+    {
+      name: "project A admin reads own project A image revisions",
+      access: {
+        ...VIA_PLATFORM,
+        isSuperAdmin: false,
+        tenantRole: "member",
+        viaPlatform: false,
+        managedProjectIds: ["prj_a"],
+      },
+      image: { scope: "project", project_id: "prj_a", allowed_project_ids: [] },
+      expected: true,
+    },
+    {
+      name: "project A admin cannot read project B image revisions",
+      access: {
+        ...VIA_PLATFORM,
+        isSuperAdmin: false,
+        tenantRole: "member",
+        viaPlatform: false,
+        managedProjectIds: ["prj_a"],
+      },
+      image: { scope: "project", project_id: "prj_b", allowed_project_ids: [] },
+      expected: false,
+    },
+    {
+      name: "project A admin reads unrestricted tenant image revisions",
+      access: {
+        ...VIA_PLATFORM,
+        isSuperAdmin: false,
+        tenantRole: "member",
+        viaPlatform: false,
+        managedProjectIds: ["prj_a"],
+      },
+      image: { scope: "tenant", allowed_project_ids: [] },
+      expected: true,
+    },
+    {
+      name: "project A admin reads tenant image shared with project A",
+      access: {
+        ...VIA_PLATFORM,
+        isSuperAdmin: false,
+        tenantRole: "member",
+        viaPlatform: false,
+        managedProjectIds: ["prj_a"],
+      },
+      image: { scope: "tenant", allowed_project_ids: ["prj_b", "prj_a"] },
+      expected: true,
+    },
+    {
+      name: "project A admin cannot read tenant image restricted to project B",
+      access: {
+        ...VIA_PLATFORM,
+        isSuperAdmin: false,
+        tenantRole: "member",
+        viaPlatform: false,
+        managedProjectIds: ["prj_a"],
+      },
+      image: { scope: "tenant", allowed_project_ids: ["prj_b"] },
+      expected: false,
+    },
+    {
+      name: "auditor without managed projects cannot read revisions",
+      access: {
+        ...VIA_PLATFORM,
+        isSuperAdmin: false,
+        tenantRole: "auditor",
+        viaPlatform: false,
+        managedProjectIds: [],
+      },
+      image: { scope: "tenant", allowed_project_ids: [] },
+      expected: false,
+    },
+  ];
+
+  it.each(cases)("$name", ({ access, image, expected }) => {
+    mocks.access.mockReturnValue(access);
+    const { result } = renderHook(() => useCanReadImageRevisions(image));
+    expect(result.current).toBe(expected);
   });
 });

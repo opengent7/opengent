@@ -12,14 +12,23 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { Route as InstancesRoute } from "~/routes/_app/t/$tenantSlug/instances/index";
 
+const mocks = vi.hoisted(() => ({
+  access: vi.fn(),
+  tableProps: vi.fn(),
+}));
+
 vi.mock("~/features/access/guard", () => ({
   requireCan: () => () => undefined,
 }));
 vi.mock("~/features/shell/context", () => ({
   useCurrentTenant: () => ({ id: "tnt_acme", slug: "acme", name: "Acme", status: "active" }),
+  useCurrentAccess: mocks.access,
 }));
 vi.mock("~/features/instances/components/InstancesTable", () => ({
-  InstancesTable: () => <div data-testid="instances-table" />,
+  InstancesTable: (props: Record<string, unknown>) => {
+    mocks.tableProps(props);
+    return <div data-testid="instances-table" />;
+  },
 }));
 vi.mock("~/features/instances/components/CreateInstanceDialog", () => ({
   CreateInstanceWorkspace: ({ initialTemplate }: { initialTemplate?: string }) => (
@@ -29,31 +38,55 @@ vi.mock("~/features/instances/components/CreateInstanceDialog", () => ({
   ),
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  mocks.tableProps.mockReset();
+});
 
-describe("InstancesRoute create search param sync", () => {
+function setupRoute(initialEntry = "/t/acme/instances") {
+  const rootRoute = createRootRoute({ component: Outlet });
+  const instancesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/t/$tenantSlug/instances",
+    validateSearch: InstancesRoute.options.validateSearch,
+    component: InstancesRoute.options.component,
+  });
+  const templatesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/t/$tenantSlug/config/custom-images",
+    component: () => null,
+  });
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([instancesRoute, templatesRoute]),
+    history: createMemoryHistory({ initialEntries: [initialEntry] }),
+  });
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+
+describe("InstancesRoute create search param sync and template shortcut", () => {
   it("opens and closes CreateInstanceWorkspace when search.create changes while mounted", async () => {
-    const rootRoute = createRootRoute({ component: Outlet });
-    const instancesRoute = createRoute({
-      getParentRoute: () => rootRoute,
-      path: "/t/$tenantSlug/instances",
-      validateSearch: InstancesRoute.options.validateSearch,
-      component: InstancesRoute.options.component,
+    mocks.access.mockReturnValue({
+      tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      isSuperAdmin: false,
+      tenantRole: "tenant_admin",
+      viaPlatform: false,
+      managedProjectIds: [],
     });
-    const router = createRouter({
-      routeTree: rootRoute.addChildren([instancesRoute]),
-      history: createMemoryHistory({ initialEntries: ["/t/acme/instances"] }),
-    });
-    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-
-    render(
-      <QueryClientProvider client={qc}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    );
+    const router = setupRoute("/t/acme/instances?project=prj_1");
 
     expect(await screen.findByTestId("instances-table")).toBeInTheDocument();
     expect(screen.queryByTestId("create-workspace")).toBeNull();
+    const browseLink = screen.getByRole("link", { name: "浏览模板" });
+    expect(browseLink).toHaveAttribute("href", "/t/acme/config/custom-images?project=prj_1");
+    expect(mocks.tableProps).toHaveBeenCalledWith(
+      expect.objectContaining({ emptyCreateVariant: "outline" }),
+    );
 
     await act(async () => {
       await router.navigate({
@@ -74,5 +107,18 @@ describe("InstancesRoute create search param sync", () => {
       });
     });
     await waitFor(() => expect(screen.queryByTestId("create-workspace")).toBeNull());
+  });
+
+  it("hides Browse templates when user lacks custom_images.view", async () => {
+    mocks.access.mockReturnValue({
+      tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      isSuperAdmin: false,
+      tenantRole: "auditor",
+      viaPlatform: false,
+      managedProjectIds: [],
+    });
+    setupRoute();
+    expect(await screen.findByTestId("instances-table")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "浏览模板" })).toBeNull();
   });
 });

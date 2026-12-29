@@ -32,6 +32,7 @@ export type CustomImageFilters = z.infer<typeof customImageSearch>;
 export const newCustomImageSearch = z.object({
   project: optionalSearchString(),
   preset: optionalSearchString(),
+  from: optionalSearchString(),
 });
 export type NewCustomImageSearch = z.infer<typeof newCustomImageSearch>;
 

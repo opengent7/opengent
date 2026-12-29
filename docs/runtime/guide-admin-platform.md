@@ -1,10 +1,10 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-12-19（基线提交 e2906517；对齐平台总闸开关清单）
+> 最后核对：2026-12-29（对齐平台区精简导航标签与租户视图镜像只读权限 fail-closed 行为）
 > 关联代码：admin-web/src/features/platform/、admin-web/src/features/agents/、admin-web/src/routes/_app/platform/、server/internal/service/platform_overview.go、server/internal/service/relay_policy.go、server/internal/service/catalog.go、server/internal/service/agent_version_sync.go、server/internal/service/agent_artifact.go、server/internal/service/runtime_verification.go、server/internal/domain/agent_version_resolve.go、server/internal/domain/model_gateway_switches.go、server/cmd/ogctl/
 
-平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏与顶栏与租户区有明显区分。平台日常自动化运维也可使用命令行工具 `ogctl platform`（需 `OPENGENT_PLATFORM_TOKEN`，与租户令牌严格隔离，完整操作见 [opengent-ops/SKILL.md](../../.agents/skills/opengent-ops/SKILL.md)）。部署与首次登录见 [ops-deploy-compose.md](ops-deploy-compose.md)；租户内的日常管理见 [guide-admin-tenant.md](guide-admin-tenant.md)。
+平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏精简为「平台管理（概览）、租户与用户（租户：全部租户 / 注册审批，目录：项目 / 用户）、Agent 与运行时（套餐与资源池：套餐 / 资源池，智能体目录、运行时、镜像构建）、安全与系统（审计日志、设置）」，与租户区有明显区分（命令面板 `⌘K` 仍兼容历史全称检索）。平台日常自动化运维也可使用命令行工具 `ogctl platform`（需 `OPENGENT_PLATFORM_TOKEN`，与租户令牌严格隔离，完整操作见 [opengent-ops/SKILL.md](../../.agents/skills/opengent-ops/SKILL.md)）。部署与首次登录见 [ops-deploy-compose.md](ops-deploy-compose.md)；租户内的日常管理见 [guide-admin-tenant.md](guide-admin-tenant.md)。
 
 ## 平台概览
 
@@ -18,9 +18,9 @@
 
 新实例能创建的前提是：有一个**已发布并设为默认**的 Runtime 版本，以及至少一个租户。平台概览会在缺少默认 Runtime 时提示。
 
-1. **Runtime 版本 → 添加版本（或自动登记）**：填写版本号与镜像引用，或通过 `ogctl platform runtime register --from-image`（`POST /api/v1/runtimes:register-from-image`，D-131）从已推送镜像的 OCI 标签自动读取版本、能力与支持列表并幂等登记。镜像必须用摘要固定（`…@sha256:<64 位十六进制>`），版本创建后处于"测试中"；配合平台设置 `auto_verify_on_register` 与 `auto_promote`（`manual` / `on_verified`）可在登记后自动触发验证并在通过后晋升默认。手动流程为验证后**发布**，再**设为默认**。默认版本不能弃用或拉黑，需要先把其他版本设为默认。用包含受信签发方（R9）的 t3 制品构建的镜像，登记时打开"接受平台连接断言"（即 `features` 中的 `trusted_issuer`）：使用它的实例在连接时由控制面直接签发凭据，不再经实例内的 og-init。
+1. **运行时 → 添加版本（或自动登记）**：填写版本号与镜像引用，或通过 `ogctl platform runtime register --from-image`（`POST /api/v1/runtimes:register-from-image`，D-131）从已推送镜像的 OCI 标签自动读取版本、能力与支持列表并幂等登记。镜像必须用摘要固定（`…@sha256:<64 位十六进制>`），版本创建后处于"测试中"；配合平台设置 `auto_verify_on_register` 与 `auto_promote`（`manual` / `on_verified`）可在登记后自动触发验证并在通过后晋升默认。手动流程为验证后**发布**，再**设为默认**。默认版本不能弃用或拉黑，需要先把其他版本设为默认。用包含受信签发方（R9）的 t3 制品构建的镜像，登记时打开"接受平台连接断言"（即 `features` 中的 `trusted_issuer`）：使用它的实例在连接时由控制面直接签发凭据，不再经实例内的 og-init。
    列表的"兼容 Agent 范围"与"最低客户端版本"列显示登记时填写的兼容约束（`agent_constraints`、`min_client_version`），即兼容矩阵；Agent 版本的"兼容 Runtime"列是另一侧的约束。
-2. **系统设置**：
+2. **设置**（`/admin/platform/settings`）：
    - **平台品牌与基础**：平台品牌（未设置品牌的租户使用这里的名称、Logo 与主色）、平台默认语言与时区。控制台地址与实例域名来自部署配置（只读）；二者相同或互为子域名时页面会提示风险——实例内的页面可以读写控制台的部分 Cookie，生产部署应为实例使用独立域名（PRD §7.7）。
    - **实例日志**："替换日志中的 Key 与令牌"（默认关闭，记录审计）让实例详情的运行日志在返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer / Basic / `Authorization: Token` 凭据、AWS Secret Access Key、OpenGent 令牌、URL 编码后的这些令牌、`password=` / `api_key=` / `"client_secret": "…"` 之类的密码与密钥赋值、URL 中的密码、整块 PEM 私钥（跨行时起始行到结束行都替换）等；正则为 RE2，线性时间）替换为 `[REDACTED]`（实例内的占位凭据 `og-ph-…` 不替换）；Runtime 本身不写会话内容与密钥，这只是尽力而为的额外一层，格式未知的密钥挡不住。
    - **公网中继**：设置谁可以为沙箱目标选择平台入口（租户管理员（默认）/ 只有超级管理员 / 按套餐）与中继证书续期方式（自动（默认）/ 需要超级管理员批准）；人工批准时下方列出续期申请，当前证书剩余不到 14 天的申请会突出显示，批准后中继在下一次请求（最多一小时）时取得新证书（`ops-sandbox-target.md`"平台的中继设置"）。
@@ -28,7 +28,7 @@
    - **沙箱平台驱动**：列出部署中注册的驱动，默认全部提供；关闭的驱动不能用于新接入的沙箱目标，已接入的目标与实例照常工作。Daytona Cloud（Phase 0 实机验收推进中）与 Vercel Sandbox 可按实际验收情况按需启停（`ops-sandbox-target.md`"管理员开关"）。
    - **沙箱实例**（D-084）：沙箱平台单次运行上限前一直不空闲的实例会被强制重启，默认只通知所有者，可以同时通知租户管理员；可以设置强制重启前多少分钟提前提醒所有者一次（0 为不提醒，最大 240）；“控制面启动时重新下发出站规则”打开后，控制面每次启动约 1 分钟后对经平台出站的沙箱机器上运行中的沙箱重新下发一次当前出站规则（只支持 E2B 云，用于处理早期创建、仍放开公共 DNS 的沙箱），处理完后关闭（`ops-sandbox-target.md`"E2B"）。
    - **模型网关与 D-129 / D-134 / D-142 平台总闸**：基础项（D-084）包含新租户默认允许模型 API Key、允许个人 API Token 管理模型 API Key、审计每个模型 API Key 推理请求、推理强度取舍方向（`arch-model-gateway.md`"推理强度的映射"）。隐私与高危扩展总闸**出厂全部关闭**（详见 [spec-opt-in-switches.md](spec-opt-in-switches.md)）：`allow_body_capture`（允许租户开启正文捕获，关闭时原子物理清除全平台已留存正文，D-142）、`allow_otlp_body_export`（允许 OTLP 导出携带正文）、`allow_pii_audit_records`（允许租户留存 PII 命中审计片段）、`allow_upstream_error_echo`（允许租户开启上游错误脱敏摘要）、`allow_policy_system_prompt` / `allow_policy_regex`（允许策略规则改写系统提示词或使用有界 RE2 正则）、`allow_subscription_providers`（允许租户启用 ChatGPT / GitHub Copilot 原生订阅供应商）、`allow_provider_plugins` / `allow_tenant_subscription_plugin_approval` 与 `provider_plugin_allowed_specs`（允许安装 Magpie 供应商插件与租户逐项审批社区订阅插件，默认空白名单严格拒绝，且宽泛通配符无法匹配 6 个未批准社区订阅认证插件，D-142 / D-144），以及智能体个人订阅登录总闸 `allow_personal_provider_login`（D-129 / D-131）。
-3. **套餐定义**：套餐的名称、项目数上限与默认配额（实例数、运行中实例、CPU、内存、存储、每成员实例数）。留空表示不限。"允许公网中继"只在中继设置为"按套餐"时生效（默认关闭）。
+3. **套餐**：套餐的名称、项目数上限与默认配额（实例数、运行中实例、CPU、内存、存储、每成员实例数）。留空表示不限。"允许公网中继"只在中继设置为"按套餐"时生效（默认关闭）。
 4. **模型网关插件**（`/admin/platform/model-gateway-plugins`）：三个外部服务各有“允许专属管理”开关（默认关）：打开后租户才能把该插件的连接设为“专属后端”管理级别——使用后端的全局管理凭据（CLIProxyAPI 管理密钥、Sub2API Admin API Key、New API 管理员 PAT）读取账号、分组与全局用量，租户还要输入连接名确认该后端只服务本租户，平台另做跨租户唯一性检查（尽力而为）；平台自带的 Sub2API 始终不能这样使用。关闭需确认，卡片显示受影响的专属连接数：它们保留设置，但立即失去该级别，读取返回“需要隔离”，不再使用全局凭据。每次修改写跨租户审计。除允许 / 禁止外，每个插件有"租户默认"——没有为该插件做过设置的租户使用的状态（出厂为 OpenGent 内置启用、外部服务停用），修改需确认并立即影响这些租户，已启用或停用过的租户不变。部署配置 `model_gateway.plugin_digest_mismatch=disable_plugin` 时，摘要与构建期记录不一致的插件在卡片顶部显示"摘要校验失败，插件已停用"与构建期摘要，对所有租户不可用，重新 `make gen` 并发布后恢复。
 
 ## Runtime 自动验证（M5 V3）
@@ -105,8 +105,8 @@
   - 已注册的邮箱同样显示"已发送"，但只收到"已有账号"的邮件，不会暴露邮箱是否已注册。
   - slug 在申请时和验证时各检查一次；`approval` 模式下，验证后待审批的申请也占用 slug。
   - 创建内容与超级管理员创建租户相同：租户、申请人作为首个租户管理员、默认规格与默认项目。
-- **审批：** `approval` 模式下，每位超级管理员都会收到站内通知。在平台侧边栏 **注册申请**（`/admin/platform/signup-requests`）中按状态筛选并批准或拒绝，默认显示待平台审批，拒绝可以填写原因，结果以邮件通知申请人。
-- **自助套餐：** 在 **套餐定义** 编辑中开启 **允许租户自助切换**（`self_service`）后，租户管理员可以在 **租户设置 → 套餐与用量** 中确认切换到该套餐（`POST /tenants/{tenant}:change-plan`）。
+- **审批：** `approval` 模式下，每位超级管理员都会收到站内通知。在平台侧边栏 **注册审批**（`/admin/platform/signup-requests`）中按状态筛选并批准或拒绝，默认显示待平台审批，拒绝可以填写原因，结果以邮件通知申请人。
+- **自助套餐：** 在 **套餐** 编辑中开启 **允许租户自助切换**（`self_service`）后，租户管理员可以在 **配额与套餐**（或 **设置 → 套餐与用量**）中确认切换到该套餐（`POST /tenants/{tenant}:change-plan`）。
   - 已设置的配额覆盖保持不变；
   - 切换不涉及计费；
   - 每次切换都记录审计 `changeTenantPlan`。
@@ -116,7 +116,7 @@
 平台区"镜像构建 → 设置"（`PUT /platform/image-build-settings`）除构建限额、架构与扫描下限外，还有以下管理开关（默认值即此前的行为，完整说明见 `ops-image-build.md`"管理开关"）：
 
 - **租户开关的平台限制**：在线验证频率的下限（默认"每个修订的首个构建"，设为"不做"后租户才能关闭在线验证）；是否允许租户在 Runtime 被拉黑时保留原版本（默认不允许）与回退等待时长的上限（默认 24 小时）。下限提高后，租户已保存的更宽松的值在执行时按下限处理。
-- **超级管理员在租户视图中的镜像权限**：默认与租户管理员相同；设为只读后，超级管理员（本身是该租户管理员的除外）在租户视图中不能新建、修改、构建、审批、发布或删除自定义镜像，也不能修改租户镜像策略。
+- **超级管理员在租户视图中的镜像权限**：默认与租户管理员相同；设为只读后，超级管理员（本身是该租户管理员的除外）在租户视图中不能新建、复制、修改、构建、审批、发布或删除自定义镜像，也不能修改租户镜像策略（权限校验加载中或异常时前端默认 fail-closed 禁用写入）。
 - **逐次审计仓库令牌签发**（默认关：kubelet 每次拉取都会签发，只写 Debug 日志）。
 - **开启构建服务后补发 K8s 凭据告警通知**（默认关）：打开后，下次控制面启动时如果构建服务由关闭变为开启，对已经存在的"自定义镜像拉取 Secret 权限缺失"告警给租户管理员补发一次通知。
 - **节点镜像回收**：Docker 节点上未使用的租户镜像的最短保留时间、最长保留时间与合计上限，SSH 节点上未引用的展平 rootfs 的保留时间；保存后 30 秒内下发到在线节点，下一轮回收（每小时）生效。

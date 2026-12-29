@@ -179,3 +179,52 @@ function canonicalSpecForm(v: SpecFormValues) {
 export function specFormEquals(a: SpecFormValues, b: SpecFormValues): boolean {
   return JSON.stringify(canonicalSpecForm(a)) === JSON.stringify(canonicalSpecForm(b));
 }
+
+const CLONE_KEY_MAX_LEN = 63;
+
+function buildCloneKey(stem: string, suffix: string): string {
+  const maxStem = CLONE_KEY_MAX_LEN - suffix.length;
+  const trimmed = stem.slice(0, maxStem).replace(/-+$/g, "");
+  return trimmed ? `${trimmed}${suffix}` : `template${suffix}`.slice(0, CLONE_KEY_MAX_LEN);
+}
+
+export function suggestCloneKey(sourceKey: string): string {
+  const rawLower = sourceKey.trim().toLowerCase();
+  const normalized = rawLower
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  if (!normalized) return "template-copy";
+
+  const copyMatch = /^(.*?)-copy(?:-(\d+))?$/.exec(normalized);
+  let candidate: string;
+  if (copyMatch && copyMatch[1]) {
+    const stem = copyMatch[1];
+    const currentNum = copyMatch[2] ? Number(copyMatch[2]) : 1;
+    const nextNum =
+      Number.isSafeInteger(currentNum) && currentNum >= 1 && currentNum < 999_999
+        ? currentNum + 1
+        : 2;
+    candidate = buildCloneKey(stem, `-copy-${nextNum}`);
+  } else {
+    candidate = buildCloneKey(normalized, "-copy");
+  }
+
+  if (candidate === rawLower) {
+    candidate = buildCloneKey(normalized, "-copy-2");
+    if (candidate === rawLower) {
+      candidate = buildCloneKey(normalized, "-copy-3");
+    }
+  }
+  return candidate;
+}
+
+export function clampTemplateName(name: string): string {
+  const trimmed = name.trim();
+  let out = "";
+  for (const cp of trimmed) {
+    if (out.length + cp.length > 100) break;
+    out += cp;
+  }
+  return out.trimEnd();
+}

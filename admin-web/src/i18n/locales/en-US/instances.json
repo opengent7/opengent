@@ -65,6 +65,7 @@
   },
   "create": {
     "button": "New instance",
+    "browseTemplates": "Browse templates",
     "title": "Create instance",
     "description": "Launch a new T3 workspace instance in a project.",
     "submit": "Create instance",

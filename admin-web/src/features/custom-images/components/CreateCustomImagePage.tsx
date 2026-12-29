@@ -26,27 +26,36 @@ import {
 } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import { RadioCardGroup, RadioCardItem } from "~/components/ui/radio-card-group";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Switch } from "~/components/ui/switch";
 import { Textarea } from "~/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
-import { customImageKeys, imagePolicyQuery } from "~/features/custom-images/api";
+import {
+  type CustomImage,
+  customImageKeys,
+  type CustomImageRevision,
+  imagePolicyQuery,
+} from "~/features/custom-images/api";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { SpecErrorAlert } from "~/features/custom-images/components/SpecErrorAlert";
 import { SpecFields } from "~/features/custom-images/components/SpecFields";
 import { SpecPreview } from "~/features/custom-images/components/SpecPreview";
 import {
   type BuilderPresetSelection,
+  clampTemplateName,
   clonePresetSpec,
   findTemplatePreset,
   resolveStarterPresetId,
   specFormEquals,
   STARTER_TEMPLATE_PRESETS,
+  suggestCloneKey,
 } from "~/features/custom-images/presets";
 import {
   EMPTY_SPEC_FORM,
+  fromSpec,
   imageMetadataShape,
   KEY_RE,
   type SpecFormValues,
@@ -73,7 +82,31 @@ type CreateCustomImagePageProps = {
   tenant: string;
   project?: string;
   preset?: string;
+  from?: string;
 };
+
+type BuilderSelection = "clone" | BuilderPresetSelection;
+
+type CloneSource = {
+  id: string;
+  name: string;
+  key: string;
+  description: string;
+  scope: "tenant" | "project";
+  projectId?: string;
+  revision?: number;
+  spec: SpecFormValues;
+};
+
+function cloneSpecValues(spec: SpecFormValues): SpecFormValues {
+  return {
+    ...spec,
+    providers: [...spec.providers],
+    env: spec.env.map((e) => ({ ...e })),
+    files: spec.files.map((f) => ({ ...f })),
+    run: spec.run.map((r) => ({ ...r })),
+  };
+}
 
 type AutoFilledMeta = {
   name: string;
@@ -216,15 +249,175 @@ function HowBuildsWorkCard() {
   );
 }
 
-export function CreateCustomImagePage({ tenant, project, preset }: CreateCustomImagePageProps) {
+let cloneSessionSeq = 0;
+
+function nextCloneSessionId() {
+  return ++cloneSessionSeq;
+}
+
+function isNonRetryableCloneError(err: unknown): boolean {
+  return (
+    isApiError(err, "PERMISSION_DENIED") ||
+    isApiError(err, "NOT_FOUND") ||
+    (isApiError(err) && (err.status === 403 || err.status === 404))
+  );
+}
+
+function CloneTemplateSession({
+  tenant,
+  project,
+  from,
+  accessStatus,
+}: {
+  tenant: string;
+  project?: string;
+  from: string;
+  accessStatus: ImageAccessStatus;
+}) {
+  const { t } = useTranslation(["customImages", "nav", "common"]);
+  const [sessionId] = useState(nextCloneSessionId);
+  const cloneQuery = useQuery({
+    queryKey: customImageKeys.cloneSession(tenant, from, sessionId),
+    queryFn: async ({ signal }): Promise<CloneSource> => {
+      const [imageResult, revisionsResult] = await Promise.allSettled([
+        api.customImages.get({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { custom_image: from },
+          signal,
+        }),
+        api.customImages.listRevisions({
+          headers: { "X-OpenGent-Tenant": tenant },
+          path: { custom_image: from },
+          signal,
+        }),
+      ]);
+      const cloneErrors: unknown[] = [];
+      if (imageResult.status === "rejected") cloneErrors.push(imageResult.reason);
+      if (revisionsResult.status === "rejected") cloneErrors.push(revisionsResult.reason);
+      if (cloneErrors.length > 0) {
+        throw cloneErrors.find(isNonRetryableCloneError) ?? cloneErrors[0];
+      }
+      const image = (imageResult as PromiseFulfilledResult<CustomImage>).value;
+      const revisionItems = (
+        revisionsResult as PromiseFulfilledResult<{ items: CustomImageRevision[] }>
+      ).value.items;
+      const latestRevision = revisionItems.reduce<CustomImageRevision | undefined>(
+        (best, r) => (!best || r.revision > best.revision ? r : best),
+        undefined,
+      );
+      return {
+        id: image.id,
+        name: image.name,
+        key: image.key,
+        description: image.description,
+        scope: image.scope,
+        projectId: image.project_id,
+        revision: latestRevision?.revision,
+        spec: fromSpec(latestRevision?.spec),
+      };
+    },
+    retry: false,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+  if (!cloneQuery.data) {
+    if (cloneQuery.isPending) {
+      return (
+        <div className="flex flex-col gap-6" aria-busy="true">
+          <div className="flex flex-col gap-2">
+            <BackLink to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }}>
+              {t("nav:items.customImages")}
+            </BackLink>
+            <PageHeader title={t("customImages:create")} />
+          </div>
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,28rem)]">
+            <Skeleton className="h-96" />
+            <Skeleton className="h-80" />
+          </div>
+        </div>
+      );
+    }
+    const nonRetryable = isNonRetryableCloneError(cloneQuery.error);
+    return (
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-2">
+          <BackLink to="/t/$tenantSlug/config/custom-images" params={{ tenantSlug: tenant }}>
+            {t("nav:items.customImages")}
+          </BackLink>
+          <PageHeader title={t("customImages:create")} />
+        </div>
+        <ErrorAlert
+          error={cloneQuery.error}
+          title={
+            nonRetryable
+              ? t("customImages:builder.cloneLoadUnavailable")
+              : t("customImages:builder.cloneLoadFailed")
+          }
+          onRetry={nonRetryable ? undefined : () => void cloneQuery.refetch()}
+        />
+        <div>
+          <Button
+            variant="outline"
+            nativeButton={false}
+            render={
+              <Link
+                to="/t/$tenantSlug/config/custom-images/new"
+                params={{ tenantSlug: tenant }}
+                search={project ? { project } : {}}
+              />
+            }
+          >
+            {t("customImages:builder.cloneStartBlank")}
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const effectiveProject =
+    project ?? (cloneQuery.data.scope === "project" ? cloneQuery.data.projectId : undefined);
+  return (
+    <CreateCustomImageForm
+      key={JSON.stringify([tenant, project ?? "", "clone", from])}
+      tenant={tenant}
+      project={effectiveProject}
+      initialSelection="clone"
+      initialCloneSource={cloneQuery.data}
+      accessStatus={accessStatus}
+    />
+  );
+}
+
+export function CreateCustomImagePage({
+  tenant,
+  project,
+  preset,
+  from,
+}: CreateCustomImagePageProps) {
   const accessStatus = useImageAccessStatus();
   const initialPresetId = resolveStarterPresetId(preset);
+
+  if (from) {
+    return (
+      <CloneTemplateSession
+        key={JSON.stringify([tenant, from])}
+        tenant={tenant}
+        project={project}
+        from={from}
+        accessStatus={accessStatus}
+      />
+    );
+  }
+
   return (
     <CreateCustomImageForm
       key={JSON.stringify([tenant, project ?? "", initialPresetId])}
       tenant={tenant}
       project={project}
-      initialPresetId={initialPresetId}
+      initialSelection={initialPresetId}
       accessStatus={accessStatus}
     />
   );
@@ -233,12 +426,14 @@ export function CreateCustomImagePage({ tenant, project, preset }: CreateCustomI
 function CreateCustomImageForm({
   tenant,
   project,
-  initialPresetId,
+  initialSelection,
+  initialCloneSource,
   accessStatus,
 }: {
   tenant: string;
   project?: string;
-  initialPresetId: BuilderPresetSelection;
+  initialSelection: BuilderSelection;
+  initialCloneSource?: CloneSource;
   accessStatus: ImageAccessStatus;
 }) {
   const { t } = useTranslation(["customImages", "nav", "common"]);
@@ -246,13 +441,29 @@ function CreateCustomImageForm({
   const queryClient = useQueryClient();
   const writeBlocked = useImageWriteBlocked();
   const scopes = useImageScopes();
+  const [cloneSource] = useState<CloneSource | undefined>(() =>
+    initialCloneSource
+      ? { ...initialCloneSource, spec: cloneSpecValues(initialCloneSource.spec) }
+      : undefined,
+  );
   const [scopeValid, setScopeValid] = useState(true);
   const tenantScopeInitializedRef = useRef(scopes.tenantScope && !project);
-  const [selectedPreset, setSelectedPreset] = useState<BuilderPresetSelection>(initialPresetId);
-  const [pendingPreset, setPendingPreset] = useState<BuilderPresetSelection | null>(null);
+  const [selectedPreset, setSelectedPreset] = useState<BuilderSelection>(initialSelection);
+  const [pendingPreset, setPendingPreset] = useState<BuilderSelection | null>(null);
 
-  const presetMeta = (selection: BuilderPresetSelection): AutoFilledMeta => {
-    if (selection === "blank") return { name: "", key: "", description: "" };
+  const presetMeta = (selection: BuilderSelection): AutoFilledMeta => {
+    if (selection === "clone" && cloneSource) {
+      return {
+        name: clampTemplateName(
+          String(t("customImages:builder.cloneName", { name: cloneSource.name })),
+        ),
+        key: suggestCloneKey(cloneSource.key),
+        description: cloneSource.description,
+      };
+    }
+    if (selection === "blank" || selection === "clone") {
+      return { name: "", key: "", description: "" };
+    }
     const found = findTemplatePreset(selection);
     if (!found) return { name: "", key: "", description: "" };
     return {
@@ -262,13 +473,14 @@ function CreateCustomImageForm({
     };
   };
 
-  const presetBaseSpec = (selection: BuilderPresetSelection): SpecFormValues => {
-    if (selection === "blank") return EMPTY_SPEC_FORM;
+  const presetBaseSpec = (selection: BuilderSelection): SpecFormValues => {
+    if (selection === "clone" && cloneSource) return cloneSpecValues(cloneSource.spec);
+    if (selection === "blank" || selection === "clone") return EMPTY_SPEC_FORM;
     const found = findTemplatePreset(selection);
     return found ? clonePresetSpec(found) : EMPTY_SPEC_FORM;
   };
 
-  const initialMeta = presetMeta(initialPresetId);
+  const initialMeta = presetMeta(initialSelection);
   const [lastAutoMeta, setLastAutoMeta] = useState<AutoFilledMeta>(initialMeta);
 
   const projects = useQuery({ ...tenantProjectsQuery(tenant), retry: false });
@@ -315,7 +527,7 @@ function CreateCustomImageForm({
       description: initialMeta.description,
       allowed_project_ids: [],
       auto_rebuild: true,
-      spec: presetBaseSpec(initialPresetId),
+      spec: presetBaseSpec(initialSelection),
     },
   });
   const { errors } = form.formState;
@@ -353,7 +565,7 @@ function CreateCustomImageForm({
     scope !== "project" ||
     (projects.isSuccess && Boolean(projectIdValue) && manageableProjectIds.has(projectIdValue));
 
-  const commitPreset = (next: BuilderPresetSelection) => {
+  const commitPreset = (next: BuilderSelection) => {
     setSelectedPreset(next);
     const nextSpec = presetBaseSpec(next);
     form.setValue("spec", nextSpec, { shouldDirty: true, shouldValidate: true });
@@ -384,10 +596,7 @@ function CreateCustomImageForm({
     setLastAutoMeta(nextMeta);
   };
 
-  const handlePresetChange = (
-    next: BuilderPresetSelection,
-    eventDetails: { cancel: () => void },
-  ) => {
+  const handlePresetChange = (next: BuilderSelection, eventDetails: { cancel: () => void }) => {
     if (writeBlocked || next === selectedPreset) return;
     const currentSpec = form.getValues("spec");
     const currentBaseSpec = presetBaseSpec(selectedPreset);
@@ -483,6 +692,21 @@ function CreateCustomImageForm({
                 </AlertAction>
               </Alert>
             ) : null}
+            {cloneSource && selectedPreset === "clone" ? (
+              <Alert>
+                <InfoIcon />
+                <AlertDescription>
+                  {cloneSource.revision
+                    ? t("customImages:builder.cloneBanner", {
+                        name: cloneSource.name,
+                        revision: cloneSource.revision,
+                      })
+                    : t("customImages:builder.cloneBannerNoRevision", {
+                        name: cloneSource.name,
+                      })}
+                </AlertDescription>
+              </Alert>
+            ) : null}
             {error ? <SpecErrorAlert error={error} context="save" /> : null}
 
             <Card>
@@ -496,14 +720,29 @@ function CreateCustomImageForm({
                 </FieldDescription>
               </CardHeader>
               <CardContent>
-                <RadioCardGroup<BuilderPresetSelection>
+                <RadioCardGroup<BuilderSelection>
                   aria-label={t("customImages:builder.stepPresetTitle")}
                   value={selectedPreset}
                   disabled={writeBlocked}
                   onValueChange={handlePresetChange}
                   className="sm:grid-cols-2 lg:grid-cols-3"
                 >
-                  <RadioCardItem<BuilderPresetSelection> value="blank" disabled={writeBlocked}>
+                  {cloneSource ? (
+                    <RadioCardItem<BuilderSelection> value="clone" disabled={writeBlocked}>
+                      <div className="flex w-full items-center justify-between gap-2">
+                        <span className="truncate text-sm font-medium">
+                          {t("customImages:builder.clonePresetName", { name: cloneSource.name })}
+                        </span>
+                        {selectedPreset === "clone" ? (
+                          <CheckIcon className="size-4 shrink-0" />
+                        ) : null}
+                      </div>
+                      <span className="line-clamp-2 text-xs text-muted-foreground">
+                        {t("customImages:builder.clonePresetDescription")}
+                      </span>
+                    </RadioCardItem>
+                  ) : null}
+                  <RadioCardItem<BuilderSelection> value="blank" disabled={writeBlocked}>
                     <div className="flex w-full items-center justify-between gap-2">
                       <span className="text-sm font-medium">
                         {t("customImages:builder.blankPresetName")}
@@ -520,7 +759,7 @@ function CreateCustomImageForm({
                     const presetId = item.id as Exclude<BuilderPresetSelection, "blank">;
                     const selected = selectedPreset === presetId;
                     return (
-                      <RadioCardItem<BuilderPresetSelection>
+                      <RadioCardItem<BuilderSelection>
                         key={item.id}
                         value={presetId}
                         disabled={writeBlocked}
