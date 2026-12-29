@@ -790,8 +790,8 @@ func TestAllBuiltInAndExtensionDriversMigrationHandleContracts(t *testing.T) {
 			mu.Lock()
 			state = "running"
 			mu.Unlock()
-			if err := drv.Delete(ctx, tgt, provider.DeleteRequest{Instance: inst, ProviderHandle: sbxID}); err != nil {
-				t.Fatalf("%s Delete by handle: %v", kind, err)
+			if err := drv.Delete(ctx, tgt, provider.DeleteRequest{Instance: inst, ProviderHandle: sbxID}); err == nil || !strings.Contains(err.Error(), sbxID) {
+				t.Fatalf("%s Delete by handle getting 202 while deleting must fail referencing %q, got %v", kind, sbxID, err)
 			}
 			if len(deleteTargets) != 1 || deleteTargets[0] != sbxID {
 				t.Fatalf("%s deleteTargets=%v, want [%s]", kind, deleteTargets, sbxID)
@@ -804,6 +804,9 @@ func TestAllBuiltInAndExtensionDriversMigrationHandleContracts(t *testing.T) {
 			mu.Lock()
 			exists = false
 			mu.Unlock()
+			if err := drv.Delete(ctx, tgt, provider.DeleteRequest{Instance: inst, ProviderHandle: sbxID}); err != nil {
+				t.Fatalf("%s Delete by handle after absence: %v", kind, err)
+			}
 			absent, err = ver.VerifyEphemeralAbsent(ctx, tgt, inst, sbxID)
 			if err != nil || !absent {
 				t.Fatalf("%s VerifyEphemeralAbsent after 404 = (%v, %v), want (true, nil)", kind, absent, err)
@@ -1160,8 +1163,8 @@ func TestComputeSDKAndNativeSandboxCodexR1Boundaries(t *testing.T) {
 				Instance:       inst,
 				Rebuild:        true,
 				ProviderHandle: cbHandle,
-			}); err != nil {
-				t.Fatalf("%s bound Delete(%q): %v", kind, cbHandle, err)
+			}); err == nil || !strings.Contains(err.Error(), handleID) {
+				t.Fatalf("%s bound Delete(%q) getting 202 while deleting must fail referencing %q, got %v", kind, cbHandle, handleID, err)
 			}
 			mu.Lock()
 			paths := append([]string(nil), deletePaths...)

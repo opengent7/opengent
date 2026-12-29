@@ -1,25 +1,20 @@
 package nativesandbox
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/restclient"
 )
 
 const (
-	callTimeout     = 45 * time.Second
 	modalMaxRun     = 24 * time.Hour
 	OptionAccountID = "account_id"
 	OptionEnvID     = "environment_id"
@@ -272,10 +267,7 @@ var nativeProfiles = []Profile{
 	},
 }
 
-var (
-	defaultHTTPClient      = &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
-	nativeProfilesByDriver map[string]Profile
-)
+var nativeProfilesByDriver map[string]Profile
 
 func init() {
 	nativeProfilesByDriver = make(map[string]Profile, len(nativeProfiles))
@@ -418,132 +410,30 @@ func (d *SessionCappedDriver) MaxRunFor(t sandbox.Target) time.Duration {
 	return d.effectiveMaxRun(t)
 }
 
-func (d *Driver) endpoint(t sandbox.Target) string {
-	ep := strings.TrimRight(strings.TrimSpace(t.Endpoint), "/")
-	if ep != "" {
-		return ep
+func (d *Driver) rest() restclient.Client {
+	return restclient.Client{
+		Driver:           d.Profile.Descriptor.Driver,
+		DefaultEndpoint:  d.Profile.DefaultEndpoint,
+		ResourcePath:     "/v1/sandboxes",
+		ResourceNoun:     "sandbox",
+		ErrMissing:       ErrSandboxMissing,
+		HTTP:             d.SaaSHTTP,
+		SelfHostedHTTP:   d.SelfHostedHTTP,
+		Production:       d.Production,
+		Quarantine:       d.Quarantine,
+		SupportsKeepData: d.Profile.SupportsKeepData,
 	}
-	return d.Profile.DefaultEndpoint
 }
 
-func noRedirect(*http.Request, []*http.Request) error {
-	return http.ErrUseLastResponse
-}
-
-func (d *Driver) clientFor(t sandbox.Target) *http.Client {
-	if t.Hosting == domain.SandboxSelfHosted && d.SelfHostedHTTP != nil {
-		cp := *d.SelfHostedHTTP
-		cp.CheckRedirect = noRedirect
-		return &cp
-	}
-	if d.SaaSHTTP != nil {
-		cp := *d.SaaSHTTP
-		cp.CheckRedirect = noRedirect
-		return &cp
-	}
-	return defaultHTTPClient
-}
-
-func (d *Driver) checkAdmission(ctx context.Context) error {
-	var quarantined []string
-	if d.Quarantine != nil {
-		var err error
-		quarantined, err = d.Quarantine(ctx)
-		if err != nil {
-			return fmt.Errorf("load quarantined drivers policy: %w", err)
-		}
-	}
-	return domain.RequireProductionSchedulable(d.Profile.Descriptor.Driver, d.Production, quarantined)
-}
-
-func redactSecretsError(err error, apiKey string, extraSecrets []string) error {
-	if err == nil {
-		return nil
-	}
-	if len(extraSecrets) == 0 {
-		return sandbox.RedactError(err, apiKey)
-	}
-	secrets := make([]string, 0, 1+len(extraSecrets))
-	secrets = append(secrets, apiKey)
-	secrets = append(secrets, extraSecrets...)
-	return sandbox.RedactError(err, secrets...)
-}
-
-func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any, extraSecrets ...string) (int, error) {
-	cctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	var reqBody io.Reader
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return 0, err
-		}
-		reqBody = bytes.NewReader(raw)
-	}
-	req, err := http.NewRequestWithContext(cctx, method, d.endpoint(t)+path, reqBody)
-	if err != nil {
-		return 0, redactSecretsError(err, t.APIKey, extraSecrets)
-	}
-	if t.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+t.APIKey)
-	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := d.clientFor(t).Do(req)
-	if err != nil {
-		return 0, redactSecretsError(err, t.APIKey, extraSecrets)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if out == nil {
-		if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)); err != nil {
-			return resp.StatusCode, redactSecretsError(err, t.APIKey, extraSecrets)
-		}
-		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-			return resp.StatusCode, redactSecretsError(fmt.Errorf("%s %s %s: status %d",
-				d.Profile.Descriptor.Driver, method, path, resp.StatusCode), t.APIKey, extraSecrets)
-		}
-		return resp.StatusCode, nil
-	}
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return resp.StatusCode, redactSecretsError(err, t.APIKey, extraSecrets)
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return resp.StatusCode, redactSecretsError(fmt.Errorf("%s %s %s: status %d",
-			d.Profile.Descriptor.Driver, method, path, resp.StatusCode), t.APIKey, extraSecrets)
-	}
-	if len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return resp.StatusCode, err
-		}
-	}
-	return resp.StatusCode, nil
-}
-
-func (d *Driver) validateTargetOptions(t sandbox.Target) error {
-	if err := domain.ValidateSandboxOptionsWithDescriptor(d.Profile.Descriptor, t.Options); err != nil {
+func (d *Driver) preCheck(ctx context.Context, t sandbox.Target) error {
+	if err := d.rest().CheckAdmission(ctx); err != nil {
 		return err
 	}
-	return domain.ValidateSandboxExtraOptionsWithDescriptor(d.Profile.Descriptor, t.ExtraOptions)
+	return restclient.ValidateTargetOptions(d.Profile.Descriptor, t)
 }
 
 func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
-	if err := d.checkAdmission(ctx); err != nil {
-		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
-	}
-	if err := d.validateTargetOptions(t); err != nil {
-		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
-	}
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/health", nil, nil)
-	if err != nil {
-		if status == http.StatusUnauthorized || status == http.StatusForbidden {
-			return provider.SandboxCheck{Reachable: true, Authorized: false, Error: err.Error()}
-		}
-		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
-	}
-	return provider.SandboxCheck{Reachable: true, Authorized: true}
+	return d.rest().Check(ctx, t, d.preCheck)
 }
 
 type ensurePayload struct {
@@ -559,341 +449,72 @@ type ensurePayload struct {
 	MaxRunSecs int64             `json:"max_run_seconds,omitempty"`
 }
 
-type sandboxWire struct {
-	ID    string `json:"id"`
-	State string `json:"state"`
-}
-
-func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, expectedHandle string) error {
-	var existing sandboxWire
-	status, getErr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(expectedHandle), nil, &existing)
-	if status == http.StatusNotFound {
-		return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrSandboxMissing, expectedHandle)
-	}
-	if getErr != nil {
-		return getErr
-	}
-	obsID := strings.TrimSpace(existing.ID)
-	if obsID == "" || obsID != expectedHandle {
-		return fmt.Errorf("%s: sandbox handle mismatch: got %q, want %q", d.Profile.Descriptor.Driver, obsID, expectedHandle)
-	}
-	switch strings.ToLower(strings.TrimSpace(existing.State)) {
-	case "running":
-		if r.OnCreatedHandle != nil {
-			r.OnCreatedHandle(obsID)
-		}
-		return nil
-	case "stopped", "paused", "suspended", "exited":
-		if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(expectedHandle)+"/start", nil, nil); serr != nil {
-			return serr
-		}
-		var after sandboxWire
-		if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(expectedHandle), nil, &after); gerr != nil {
-			return gerr
-		}
-		afterID := strings.TrimSpace(after.ID)
-		if afterID == "" || afterID != expectedHandle {
-			return fmt.Errorf("%s: sandbox handle changed on start: got %q, want %q", d.Profile.Descriptor.Driver, afterID, expectedHandle)
-		}
-		if strings.ToLower(strings.TrimSpace(after.State)) != "running" {
-			return fmt.Errorf("%s: sandbox %s is not running after start (state=%q)", d.Profile.Descriptor.Driver, expectedHandle, after.State)
-		}
-		if r.OnCreatedHandle != nil {
-			r.OnCreatedHandle(afterID)
-		}
-		return nil
-	default:
-		return fmt.Errorf("%s: sandbox %s is not running (state=%q)", d.Profile.Descriptor.Driver, expectedHandle, existing.State)
-	}
-}
-
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
-	if err := d.checkAdmission(ctx); err != nil {
+	if err := d.preCheck(ctx, t); err != nil {
 		return err
 	}
-	if err := d.validateTargetOptions(t); err != nil {
-		return err
-	}
-	if expectedHandle := strings.TrimSpace(r.ExpectedProviderHandle); expectedHandle != "" {
-		return d.ensureByHandle(ctx, t, r, expectedHandle)
-	}
-	var existing sandboxWire
-	status, getErr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing)
-	if getErr == nil {
-		handle := strings.TrimSpace(existing.ID)
-		state := strings.ToLower(strings.TrimSpace(existing.State))
-		if r.OnCreatedHandle != nil {
-			if handle == "" {
-				return errors.New(d.Profile.Descriptor.Driver + ": existing sandbox response missing sandbox id")
+	_, err := d.rest().EnsureHandle(ctx, t, r, restclient.EnsureOptions{
+		CreatePayload: func(_ context.Context, t sandbox.Target, r provider.EnsureRequest) (any, []string, error) {
+			env := maps.Clone(r.Env)
+			delete(env, sandbox.TokenEnv)
+			var maxSecs int64
+			if maxRun := d.effectiveMaxRun(t); maxRun > 0 {
+				maxSecs = int64(maxRun / time.Second)
 			}
-			switch state {
-			case "running":
-				r.OnCreatedHandle(handle)
-				return nil
-			case "stopped", "paused", "suspended", "exited":
-				if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(handle)+"/start", nil, nil); serr != nil {
-					return serr
-				}
-				var after sandboxWire
-				if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(handle), nil, &after); gerr != nil {
-					return gerr
-				}
-				afterID := strings.TrimSpace(after.ID)
-				if afterID == "" || afterID != handle {
-					return fmt.Errorf("%s: sandbox handle changed on start: got %q, want %q", d.Profile.Descriptor.Driver, afterID, handle)
-				}
-				if strings.ToLower(strings.TrimSpace(after.State)) != "running" {
-					return fmt.Errorf("%s: sandbox %s is not running after start (state=%q)", d.Profile.Descriptor.Driver, handle, after.State)
-				}
-				r.OnCreatedHandle(afterID)
-				return nil
-			default:
-				return fmt.Errorf("%s: sandbox %s is not running (state=%q)", d.Profile.Descriptor.Driver, handle, existing.State)
-			}
-		}
-		switch state {
-		case "running", "starting", "provisioning":
-			return nil
-		default:
-			if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID)+"/start", nil, nil); serr != nil {
-				return serr
-			}
-			return nil
-		}
-	}
-	if status != http.StatusNotFound {
-		return getErr
-	}
-	if !r.AllowCreateData || r.InPlaceIdentityRepair {
-		return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrSandboxMissing, r.Instance.ID)
-	}
-	env := maps.Clone(r.Env)
-	delete(env, sandbox.TokenEnv)
-	var maxSecs int64
-	if maxRun := d.effectiveMaxRun(t); maxRun > 0 {
-		maxSecs = int64(maxRun / time.Second)
-	}
-	payload := ensurePayload{
-		Name:       r.Instance.ID,
-		Driver:     d.Profile.Descriptor.Driver,
-		Image:      r.Image,
-		Env:        env,
-		Options:    t.Options,
-		ExtraOpts:  t.ExtraOptions,
-		Ephemeral:  r.Instance.IsEphemeral(),
-		AttemptID:  r.AttemptID,
-		FenceSeq:   r.FenceSeq,
-		MaxRunSecs: maxSecs,
-	}
-	var out sandboxWire
-	if _, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes", payload, &out); err != nil {
-		return err
-	}
-	handle := strings.TrimSpace(out.ID)
-	if handle == "" {
-		return errors.New(d.Profile.Descriptor.Driver + ": create response missing sandbox id")
-	}
-	if r.OnCreatedHandle != nil {
-		r.OnCreatedHandle(handle)
-	}
-	return nil
+			return ensurePayload{
+				Name:       r.Instance.ID,
+				Driver:     d.Profile.Descriptor.Driver,
+				Image:      r.Image,
+				Env:        env,
+				Options:    t.Options,
+				ExtraOpts:  t.ExtraOptions,
+				Ephemeral:  r.Instance.IsEphemeral(),
+				AttemptID:  r.AttemptID,
+				FenceSeq:   r.FenceSeq,
+				MaxRunSecs: maxSecs,
+			}, nil, nil
+		},
+	})
+	return err
 }
 
 func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
-	if err := d.checkAdmission(ctx); err != nil {
-		return err
+	c := d.rest()
+	if err := c.CheckAdmission(ctx); err != nil {
+		return restclient.RedactSecretsError(err, t.APIKey, token)
 	}
-	if token == "" {
-		return errors.New(d.Profile.Descriptor.Driver + ": bootstrap token is empty")
-	}
-	body := map[string]string{"path": sandbox.TokenFile, "content": token}
-	_, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(inst.ID)+"/bootstrap-token", body, nil, token)
-	return err
+	return c.DeliverBootstrapToken(ctx, t, inst.ID, token)
 }
 
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
-	targetID := strings.TrimSpace(r.ProviderHandle)
-	if targetID == "" {
-		targetID = r.Instance.ID
+	actions := make([]string, 0, 2)
+	if d.Profile.DrainBeforeStop {
+		actions = append(actions, "drain")
 	}
-	key := ""
-	if r.AttemptID != "" {
-		key = fmt.Sprintf("stop\x00%s\x00%s\x00%s\x00%d", t.ID, targetID, r.AttemptID, r.FenceSeq)
+	if d.Profile.SuspendOnStop {
+		actions = append(actions, "suspend")
+	} else {
+		actions = append(actions, "stop")
 	}
-	return d.stopGate.DoRetryOnError(ctx, key, func() error {
-		escaped := url.PathEscape(targetID)
-		if d.Profile.DrainBeforeStop {
-			status, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+escaped+"/drain", nil, nil)
-			if status == http.StatusNotFound {
-				if !r.AllowAbsent && strings.TrimSpace(r.ProviderHandle) != "" {
-					return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrSandboxMissing, targetID)
-				}
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-		}
-		action := "/stop"
-		if d.Profile.SuspendOnStop {
-			action = "/suspend"
-		}
-		status, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+escaped+action, nil, nil)
-		if status == http.StatusNotFound {
-			if !r.AllowAbsent && strings.TrimSpace(r.ProviderHandle) != "" {
-				return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrSandboxMissing, targetID)
-			}
-			return nil
-		}
-		return err
-	})
+	return d.rest().Stop(ctx, t, r, &d.stopGate, restclient.StopOptions{Actions: actions})
 }
 
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
-	if r.KeepData && !d.Profile.SupportsKeepData {
-		return provider.ErrDataNotProtected
-	}
-	suffix := ""
-	if r.KeepData {
-		suffix = "?keep_data=1"
-	}
-	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
-		status, err := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(handle)+suffix, nil, nil)
-		if status == http.StatusNotFound {
-			return nil
-		}
-		return err
-	}
-	var existing sandboxWire
-	gstatus, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing)
-	if gstatus == http.StatusNotFound {
-		return nil
-	}
-	if gerr != nil {
-		return gerr
-	}
-	if discovered := strings.TrimSpace(existing.ID); discovered != "" {
-		if r.OnDiscoveredHandle != nil {
-			r.OnDiscoveredHandle(discovered)
-			return fmt.Errorf("%w: %s", provider.ErrDiscoveredHandleRequiresPersist, discovered)
-		}
-		status, derr := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(discovered)+suffix, nil, nil)
-		if status == http.StatusNotFound {
-			return nil
-		}
-		if derr != nil {
-			return derr
-		}
-		if status == http.StatusAccepted {
-			absent, verr := d.VerifyEphemeralAbsent(ctx, t, r.Instance, discovered)
-			if verr != nil {
-				return verr
-			}
-			if !absent {
-				return fmt.Errorf("%s: sandbox %s still present after delete accepted", d.Profile.Descriptor.Driver, discovered)
-			}
-		}
-		return nil
-	}
-	if r.OnDiscoveredHandle != nil {
-		return errors.New(d.Profile.Descriptor.Driver + ": discovered sandbox missing provider handle; refusing alias delete")
-	}
-	status, err := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID)+suffix, nil, nil)
-	if status == http.StatusNotFound {
-		return nil
-	}
-	return err
+	return d.rest().Delete(ctx, t, r)
 }
 
 func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
-	var out sandboxWire
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(inst.ID), nil, &out)
-	if status == http.StatusNotFound {
-		return true, true, nil
-	}
-	if err != nil {
-		return false, false, err
-	}
-	switch strings.ToLower(strings.TrimSpace(out.State)) {
-	case "stopped", "paused", "suspended", "terminated", "exited":
-		return true, true, nil
-	case "running":
-		return false, true, nil
-	default:
-		return false, false, nil
-	}
+	return d.rest().IsStopped(ctx, t, inst)
 }
 
 func (d *Driver) DiscoverHandle(ctx context.Context, t sandbox.Target, inst provider.Instance) (string, bool, error) {
-	var out sandboxWire
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(inst.ID), nil, &out)
-	if status == http.StatusNotFound {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	switch strings.ToLower(strings.TrimSpace(out.State)) {
-	case "deleted", "terminated", "destroyed":
-		return "", false, nil
-	}
-	id := strings.TrimSpace(out.ID)
-	if id == "" {
-		return "", false, errors.New(d.Profile.Descriptor.Driver + ": discovered sandbox response missing id")
-	}
-	return id, true, nil
+	return d.rest().DiscoverHandle(ctx, t, inst)
 }
 
-func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, _ provider.Instance, providerHandle string) (sandbox.HandleState, error) {
-	handle := strings.TrimSpace(providerHandle)
-	if handle == "" {
-		return sandbox.HandleStateUnknown, errors.New(d.Profile.Descriptor.Driver + ": provider handle is required to inspect state")
-	}
-	var out sandboxWire
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(handle), nil, &out)
-	if status == http.StatusNotFound {
-		return sandbox.HandleStateAbsent, nil
-	}
-	if err != nil {
-		return sandbox.HandleStateUnknown, err
-	}
-	obsID := strings.TrimSpace(out.ID)
-	if obsID == "" || obsID != handle {
-		return sandbox.HandleStateUnknown, fmt.Errorf("%s: sandbox handle mismatch: got %q, want %q", d.Profile.Descriptor.Driver, obsID, handle)
-	}
-	switch strings.ToLower(strings.TrimSpace(out.State)) {
-	case "running":
-		return sandbox.HandleStateRunning, nil
-	case "stopped", "paused", "suspended", "exited":
-		return sandbox.HandleStateStopped, nil
-	case "deleted", "terminated", "destroyed":
-		return sandbox.HandleStateAbsent, nil
-	case "starting", "provisioning", "pending", "creating", "stopping", "pausing", "resuming", "deleting", "terminating":
-		return sandbox.HandleStateTransitioning, nil
-	case "failed", "error":
-		return sandbox.HandleStateFailed, nil
-	default:
-		return sandbox.HandleStateUnknown, nil
-	}
+func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (sandbox.HandleState, error) {
+	return d.rest().InspectHandleState(ctx, t, inst, providerHandle)
 }
 
 func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (bool, error) {
-	lookupID := strings.TrimSpace(providerHandle)
-	if lookupID == "" {
-		lookupID = inst.ID
-	}
-	var out sandboxWire
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(lookupID), nil, &out)
-	if status == http.StatusNotFound {
-		return true, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	switch strings.ToLower(strings.TrimSpace(out.State)) {
-	case "deleted", "terminated", "destroyed":
-		return true, nil
-	default:
-		return false, nil
-	}
+	return d.rest().VerifyEphemeralAbsent(ctx, t, inst, providerHandle)
 }
