@@ -171,20 +171,36 @@ func (s *TenantService) Get(ctx context.Context) (*TenantView, error) {
 	if err != nil {
 		return nil, err
 	}
-	var v *TenantView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		v, err = loadView(ctx, q, sc.TenantID)
-		if err != nil {
-			return err
-		}
-		if mgSettings, serr := modelGatewaySettings(ctx, q); serr == nil {
-			v.PlatformModelGatewayD129 = &mgSettings
-		}
-		return nil
-	})
+	sc.ReadOnly = true
+	var (
+		v          *TenantView
+		mgSettings *domain.ModelGatewaySettings
+	)
+	err = withScopeReadBatch(ctx, s.store, sc,
+		func(q *sqlc.Queries) error {
+			row, qerr := q.GetTenantWithPlan(ctx, sc.TenantID)
+			if qerr != nil {
+				return fmt.Errorf("load tenant %s: %w", sc.TenantID, qerr)
+			}
+			v, qerr = newTenantView(row.Tenant, row.Plan)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			got, qerr := modelGatewaySettings(ctx, q)
+			if qerr != nil {
+				if errors.Is(qerr, pgx.ErrNoRows) {
+					return nil
+				}
+				return qerr
+			}
+			mgSettings = &got
+			return nil
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("get tenant %s: %w", sc.TenantID, err)
 	}
+	v.PlatformModelGatewayD129 = mgSettings
 	return v, nil
 }
 
