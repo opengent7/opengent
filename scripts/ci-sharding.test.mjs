@@ -1508,4 +1508,83 @@ test("ci.yml dorny/paths-filter uses some-with-excludes and e2e-fixtures so e2e 
     assert.equal(matchesE2E(p), true, `expected e2e filter TO match ${p}`);
   }
 });
+
+test("go-test-shard.sh shards factoryctl tests at function granularity without drops or duplicates and propagates phase exit codes", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-ci-fc-int-shard-"));
+  try {
+    const testDir = join(work, "test");
+    const svcDir = join(work, "svc");
+    const fcDir = join(work, "fc");
+    mkdirSync(testDir, { recursive: true });
+    mkdirSync(svcDir, { recursive: true });
+    mkdirSync(fcDir, { recursive: true });
+
+    writeFileSync(join(testDir, "t_test.go"), 'package test\nimport "testing"\nfunc TestTop(t *testing.T) {}\n');
+    writeFileSync(join(svcDir, "s_test.go"), 'package service\nimport "testing"\nfunc TestSvc(t *testing.T) {}\n');
+    writeFileSync(
+      join(fcDir, "factoryctl_test.go"),
+      `package factoryctl
+import "testing"
+func TestRound28FinalRegressions(t *testing.T) {}
+func TestRound29FinalRegressions(t *testing.T) {}
+func TestRound27FinalRegressions(t *testing.T) {}
+func TestValidateResultReviewContract(t *testing.T) {}
+`,
+    );
+
+    const okGo = makeFakeGo(
+      work,
+      "fake-go-fc-ok",
+      `
+if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ]; then
+  printf 'github.com/opengent7/opengent/server/test\\t%s\\tt_test.go\\t\\n' ${JSON.stringify(testDir)}
+  printf 'github.com/opengent7/opengent/server/internal/service\\t%s\\ts_test.go\\t\\n' ${JSON.stringify(svcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/tools/factoryctl\\t%s\\tfactoryctl_test.go\\t\\n' ${JSON.stringify(fcDir)}
+  printf 'github.com/opengent7/opengent/server/internal/domain\\t/tmp/domain\\t\\t\\n'
+  exit 0
+fi
+if [ "$1" = "test" ]; then
+  if [[ "$*" == *"./internal/tools/factoryctl"* ]] && [ "\${FAIL_FC:-0}" = "1" ]; then
+    echo "simulated factoryctl failure" >&2
+    exit 11
+  fi
+  echo "--- PASS: TestOk (0.01s)"
+  exit 0
+fi
+exit 99
+`,
+    );
+
+    const seenFc = [];
+    const seenPkg = [];
+    for (let i = 0; i < 4; i++) {
+      const res = await spawnAsync("bash", [testShardScript, "4", String(i)], {
+        cwd: repoRoot,
+        env: { ...process.env, GO_BIN: okGo, GO_SHARD_DRY_RUN: "1" },
+        encoding: "utf8",
+      });
+      assert.equal(res.status, 0, `shard ${i} failed: ${res.stderr}`);
+      for (const line of res.stdout.split(/\r?\n/)) {
+        if (line.startsWith("FC ")) seenFc.push(line.slice(3));
+        if (line.startsWith("PKG ")) seenPkg.push(line.slice(4));
+      }
+    }
+    assert.deepEqual(seenFc.sort(), [
+      "TestRound27FinalRegressions",
+      "TestRound28FinalRegressions",
+      "TestRound29FinalRegressions",
+      "TestValidateResultReviewContract",
+    ]);
+    assert.deepEqual(seenPkg, ["github.com/opengent7/opengent/server/internal/domain"]);
+
+    const failRes = await spawnAsync("bash", [testShardScript, "1", "0"], {
+      cwd: repoRoot,
+      env: { ...process.env, GO_BIN: okGo, FAIL_FC: "1" },
+      encoding: "utf8",
+    });
+    assert.equal(failRes.status, 11, `expected factoryctl phase exit code 11, got ${failRes.status}: ${failRes.stderr}`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
 });

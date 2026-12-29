@@ -745,6 +745,17 @@ func TestWorkflowsAndDockerfileContracts(t *testing.T) {
 		if !strings.Contains(doc.Jobs["runtime"].If, "needs.plan.outputs.need_runtime == 'true'") {
 			t.Errorf("images.yml runtime job must be gated on plan.outputs.need_runtime, got %q", doc.Jobs["runtime"].If)
 		}
+		text := string(raw)
+		for _, want := range []string{
+			"key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}",
+			"key: go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}",
+			"key: go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}",
+			"inspect_dir=$(mktemp -d)",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("images.yml missing expected compute optimization marker %q", want)
+			}
+		}
 	})
 
 	t.Run("dockerfile-per-component-stages", func(t *testing.T) {
@@ -878,9 +889,15 @@ if out_dir:
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "amd64:./cmd/gateway\namd64:./cmd/node\narm64:./cmd/node\n"
+		want := "amd64:./cmd/gateway ./cmd/node\narm64:./cmd/node\n"
 		if string(raw) != want {
 			t.Fatalf("go calls = %q, want %q", string(raw), want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".build", "images", "linux-amd64", "node")); !os.IsNotExist(err) {
+			t.Fatalf("expected unrequested node binary to be moved out of .build/images/linux-amd64")
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".build", "images", "linux-amd64", "gateway")); err != nil {
+			t.Fatalf("missing expected gateway binary in .build/images/linux-amd64: %v", err)
 		}
 		for _, f := range []string{
 			"opengent-node-linux-amd64",

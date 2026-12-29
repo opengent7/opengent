@@ -342,8 +342,22 @@ jobs:
           alias_refs=()
           if [ -n "$ALIAS_FROM" ] && [ "$ALIAS_FROM" != "$VERSION" ] && [ -n "$PLAN_ALIAS" ]; then
             read -r -a candidates <<< "$PLAN_ALIAS"
+            inspect_dir=$(mktemp -d)
+            trap 'rm -rf "$inspect_dir"' EXIT
+            pids=()
             for c in "${candidates[@]}"; do
-              digest=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${NAMESPACE}/${c}:${ALIAS_FROM}" 2>/dev/null | tr -d '"' || true)
+              (
+                d=$(docker buildx imagetools inspect --format '{{json .Manifest.Digest}}' "${NAMESPACE}/${c}:${ALIAS_FROM}" 2>/dev/null | tr -d '"' || true)
+                printf '%s' "$d" > "${inspect_dir}/${c}.digest"
+              ) &
+              pids+=("$!")
+            done
+            for pid in "${pids[@]}"; do
+              wait "$pid" || true
+            done
+            for c in "${candidates[@]}"; do
+              digest=""
+              [ -f "${inspect_dir}/${c}.digest" ] && digest=$(cat "${inspect_dir}/${c}.digest")
               if [ -n "$digest" ] && [[ "$digest" == sha256:* ]]; then
                 alias_list+=("$c")
                 alias_refs+=("${c}=${NAMESPACE}/${c}@${digest}")
@@ -382,15 +396,33 @@ jobs:
             echo "need_qemu=$need_qemu"
             echo "need_gateway=$need_gateway"
           } >> "$GITHUB_OUTPUT"
-      # 仅在确实有需要编译的平台组件时安装 Go 与交叉编译对应二进制。
+      # 仅在确实有需要编译的平台组件时安装 Go 与交叉编译对应二进制；
+      # 与 ci.yml 共享 go-mod 缓存并独立滚动缓存 go-build，避免单体 setup-go 缓存失配触发 4+ 分钟全量冷编译。
       - uses: actions/setup-go@v7
         if: steps.resolve.outputs.need_go == 'true'
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            scripts/build-image-binaries.sh
-            deploy/docker/docker-bake.hcl
+          cache: false
+      - name: cache Go modules
+        if: steps.resolve.outputs.need_go == 'true'
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore rolling Go build cache
+        id: go-images-cache
+        if: steps.resolve.outputs.need_go == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-images-${{ runner.os }}-${{ runner.arch }}-
+            go-build-e2e-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-int-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - name: Go binaries (changed targets, amd64 & arm64, parallel)
         if: steps.resolve.outputs.need_go == 'true'
         env:
@@ -398,6 +430,12 @@ jobs:
           COMMIT: ${{ github.sha }}
           BUILD_TARGETS: ${{ steps.resolve.outputs.build_targets }}
         run: scripts/build-image-binaries.sh --parallel --targets "$BUILD_TARGETS" amd64 arm64
+      - name: save rolling Go build cache
+        if: steps.resolve.outputs.need_go == 'true' && steps.go-images-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-images-cache.outputs.cache-primary-key }}
       # 只有 node 目标的 apk add 需要在 arm64 模拟下执行；未改动 node 时跳过 QEMU 安装。
       - uses: docker/setup-qemu-action@v4
         if: steps.resolve.outputs.need_qemu == 'true'
@@ -567,9 +605,24 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: server/go.mod
-          cache-dependency-path: |
-            server/go.sum
-            scripts/build-runtime-multiarch.sh
+          cache: false
+      - name: cache Go modules
+        uses: actions/cache@v6
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}
+          restore-keys: |
+            go-mod-${{ runner.os }}-${{ runner.arch }}-
+      - name: restore rolling Go build cache
+        id: go-runtime-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/go-build
+          key: go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
+            go-build-runtime-${{ runner.os }}-${{ runner.arch }}-
+            go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-
       - uses: docker/setup-buildx-action@v4
       - uses: crazy-max/ghaction-github-runtime@v4
       - uses: docker/login-action@v4
@@ -599,6 +652,12 @@ jobs:
           [ -s "$RUNTIME_LABELS_FILE" ] || { echo "missing exported runtime labels file for $ARCH" >&2; exit 1; }
           printf '%s\n' "$ref" > "$RUNNER_TEMP/runtime-ref/${ARCH}.ref"
           echo "Published native ${ARCH} Runtime image: $ref"
+      - name: save rolling Go build cache
+        if: steps.go-runtime-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.cache/go-build
+          key: ${{ steps.go-runtime-cache.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v7
         with:
           name: runtime-ref-${{ matrix.arch }}
