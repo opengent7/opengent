@@ -239,10 +239,13 @@ func preparePinnedMCPRevocation(t *testing.T, lp *lifecyclePlatform, instanceID,
 	h := tenantHeader(w.slugA)
 	if mcpID == "" {
 		r := c.do(http.MethodPost, "/mcp-servers", map[string]any{
-			"scope": "tenant", "name": "pinned-stdio", "kind": "stdio", "stdio": map[string]any{"command": "echo"},
+			"scope": "tenant", "mode": "optional", "name": "pinned-stdio", "kind": "stdio", "stdio": map[string]any{"command": "echo"},
 		}, bearer(w.adminA), h)
 		expect(t, r, http.StatusCreated, "")
 		mcpID = r.str("id")
+		expect(t, c.do(http.MethodPatch, "/instances/"+instanceID+"/capabilities", map[string]any{
+			"items": []map[string]any{{"capability_type": "mcp", "capability_id": mcpID, "enabled": true}},
+		}, bearer(w.memberA), h), http.StatusOK, "")
 	}
 	execPlatform(t, `UPDATE agent_instances SET pinned=true, policy_generation=1,
 		capability_desired_revision=1, capability_sync_revision=1, capability_desired_digest=sha256(convert_to($2::text, 'UTF8')),
@@ -279,6 +282,7 @@ func TestGatewayPinnedCapabilityRevocation(t *testing.T) {
 		return id
 	}
 	id, other := create("pinned"), create("peer")
+	execPlatform(t, `UPDATE agent_instances SET capability_desired_grants = '{}'::text[] WHERE id = $1`, other)
 	revoke := preparePinnedMCPRevocation(t, lp, id, "")
 	gw := startGatewayWithReauthorizeInterval(t, lp, 100*time.Millisecond)
 	host := id + "." + envDomain
