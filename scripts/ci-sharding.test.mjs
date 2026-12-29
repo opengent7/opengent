@@ -56,6 +56,14 @@ function spawnAsync(cmd, args, opts = {}) {
   });
 }
 
+async function awaitAllSettledOrThrow(promises) {
+  const settled = await Promise.allSettled(promises);
+  const errors = settled.filter((r) => r.status === "rejected").map((r) => r.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, `${errors.length} parallel tasks failed`);
+  return settled.map((r) => r.value);
+}
+
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const testShardScript = join(repoRoot, "scripts/ci/go-test-shard.sh");
 const raceShardScript = join(repoRoot, "scripts/ci/go-race-shard.sh");
@@ -1136,7 +1144,7 @@ echo "$2" >> ${JSON.stringify(cCreateLog)}
     // 1) Dry-run determinism & 100% lifecycle/store partitioning without drops or duplicates
     const okGoDry = makeShardGo(work, "fake-go-ok-dry", join(work, "dry-env.log"));
     const runDryPartition = async () => {
-      const shardResults = await Promise.all(
+      const shardResults = await awaitAllSettledOrThrow(
         [0, 1, 2].map((i) =>
           spawnAsync("bash", [testShardScript, "3", String(i)], {
             cwd: repoRoot,
@@ -1186,12 +1194,12 @@ echo "$2" >> ${JSON.stringify(cCreateLog)}
       runFailSt,
       rFailFirst,
       rFailSecond,
-    ] = await Promise.all([
+    ] = await awaitAllSettledOrThrow([
       runDryPartition(),
       runDryPartition(),
       runWithSharedDBCase("ok-A"),
       runWithSharedDBCase("ok-B"),
-      Promise.all(dedicatedFailureCases.map((tc) => runWithSharedDBCase(tc.label, tc.rules))),
+      awaitAllSettledOrThrow(dedicatedFailureCases.map((tc) => runWithSharedDBCase(tc.label, tc.rules))),
       runWithSharedDBCase("fail-lc-13", [["./internal/lifecycle", 13]]),
       runWithSharedDBCase("fail-st-15", [["./internal/store", 15]]),
       runWithSharedDBCase("create-fail-1", [], { failCreateOnCall: 1 }),

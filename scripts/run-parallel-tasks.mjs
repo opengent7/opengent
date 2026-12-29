@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
-import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { accessSync, constants as fsConstants, copyFileSync, existsSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -88,10 +88,58 @@ export function splitCommandString(raw) {
   return { cmd: parts[0], args: parts.slice(1) };
 }
 
+const NOT_FOUND_OR_NONEXEC_CODES = new Set(["ENOENT", "ENOTDIR", "EACCES", "EPERM", "ELOOP", "ENAMETOOLONG"]);
+
+function isExecutableFilePath(candidate) {
+  let st;
+  try {
+    st = statSync(candidate);
+  } catch (err) {
+    if (err && NOT_FOUND_OR_NONEXEC_CODES.has(err.code)) return false;
+    throw err;
+  }
+  if (!st.isFile()) return false;
+  if (process.platform === "win32") return true;
+  try {
+    accessSync(candidate, fsConstants.X_OK);
+    return true;
+  } catch (err) {
+    if (err && NOT_FOUND_OR_NONEXEC_CODES.has(err.code)) return false;
+    throw err;
+  }
+}
+
 export function commandExists(name, env = process.env) {
-  const checker = process.platform === "win32" ? "where" : "which";
-  const res = spawnSync(checker, [name], { env, stdio: "ignore" });
-  return res.status === 0;
+  if (typeof name !== "string" || name.length === 0) {
+    return false;
+  }
+  const hasSep = name.includes("/") || (process.platform === "win32" && name.includes("\\"));
+  const exts =
+    process.platform === "win32"
+      ? (env?.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
+      : [""];
+
+  const checkWithExts = (base) => {
+    if (process.platform === "win32") {
+      if (isExecutableFilePath(base)) return true;
+      for (const ext of exts) {
+        if (isExecutableFilePath(`${base}${ext}`)) return true;
+      }
+      return false;
+    }
+    return isExecutableFilePath(base);
+  };
+
+  if (hasSep) {
+    return checkWithExts(name);
+  }
+  const rawPath = env && typeof env.PATH === "string" ? env.PATH : "";
+  if (!rawPath) return false;
+  for (const dir of rawPath.split(path.delimiter)) {
+    if (!dir) continue;
+    if (checkWithExts(path.join(dir, name))) return true;
+  }
+  return false;
 }
 
 export function resolveConcurrency(env = process.env) {

@@ -47,7 +47,21 @@ import {
   sanitizedNodeTestEnv,
   verifyAllowlistedTests,
 } from "./harness-audit.mjs";
+import {
+  checkAuditLabels as checkAuditLabelsDirect,
+  collectGoAuditLiteralsFromSource,
+  DYNAMIC_SYSTEM_ACTIONS,
+  parseOpenApiWriteOps,
+} from "../admin-web/scripts/audit-labels-contract.mjs";
 import { checkAuditLabels } from "../admin-web/scripts/check-audit-labels.mjs";
+
+async function awaitAllSettledOrThrow(promises) {
+  const settled = await Promise.allSettled(promises);
+  const errors = settled.filter((r) => r.status === "rejected").map((r) => r.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, `${errors.length} parallel tasks failed`);
+  return settled.map((r) => r.value);
+}
 
 for (const key of GIT_HOOK_ENV_VARS) {
   delete process.env[key];
@@ -532,34 +546,31 @@ test("buildPreflightPlan schedules comment-hygiene (skipping testdata/gen and bl
   const realAuditRes = auditParity.runner(repoRoot, { env: cleanBaseEnv });
   assert.equal(realAuditRes.status, "PASS", `real repo admin-web-audit-parity failed: ${realAuditRes.reason}`);
 
-  const tmpWithNodeModules = mkdtempSync(join(tmpdir(), "og-audit-with-nm-"));
+  // Missing checker or contract file when admin-web/ exists MUST still be planned and MUST FAIL closed (never omitted or NOT RUN).
+  const tmpMissingContract = mkdtempSync(join(tmpdir(), "og-audit-missing-contract-"));
   try {
-    mkdirSync(join(tmpWithNodeModules, "admin-web/node_modules"), { recursive: true });
-    assert.equal(
-      auditParity.runner(tmpWithNodeModules, { env: { PATH: "" } }).status,
-      "BLOCKED",
-      "present admin-web/node_modules without pnpm on PATH must return BLOCKED",
-    );
-  } finally {
-    rmSync(tmpWithNodeModules, { recursive: true, force: true });
-  }
+    mkdirSync(join(tmpMissingContract, "admin-web/scripts"), { recursive: true });
+    writeFileSync(join(tmpMissingContract, "admin-web/scripts/check-i18n.mjs"), "process.exit(0);\n");
+    const missingPlan = buildPreflightPlan(tmpMissingContract, ["server/internal/service/custom_image.go"]);
+    const missingAudit = missingPlan.find((c) => c.id === "admin-web-audit-parity");
+    assert.ok(missingAudit, "admin-web-audit-parity must not be silently omitted when checker/contract is missing");
+    const missingRes = missingAudit.runner(tmpMissingContract, { env: cleanBaseEnv });
+    assert.equal(missingRes.status, "FAIL", `missing checker/contract must FAIL closed, got ${JSON.stringify(missingRes)}`);
+    assert.match(missingRes.reason, /check-audit-labels\.mjs/);
+    assert.match(missingRes.reason, /audit-labels-contract\.mjs/);
 
-  const tmpNoNodeModules = mkdtempSync(join(tmpdir(), "og-audit-no-nm-"));
-  try {
-    const mockPnpmBin = join(tmpNoNodeModules, "mock-bin");
-    mkdirSync(mockPnpmBin, { recursive: true });
-    writeFileSync(join(mockPnpmBin, "pnpm"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
-    assert.equal(
-      auditParity.runner(tmpNoNodeModules, { env: { ...cleanBaseEnv, PATH: mockPnpmBin } }).status,
-      "NOT RUN",
-    );
-    assert.equal(
-      auditParity.runner(tmpNoNodeModules, { env: { PATH: "" } }).status,
-      "NOT RUN",
-      "missing admin-web/node_modules must return NOT RUN consistently even when pnpm is also absent",
-    );
+    // Even when check-audit-labels.mjs exists, missing audit-labels-contract.mjs must still FAIL closed.
+    writeFileSync(join(tmpMissingContract, "admin-web/scripts/check-audit-labels.mjs"), "process.exit(0);\n");
+    const missingContractOnlyRes = missingAudit.runner(tmpMissingContract, { env: cleanBaseEnv });
+    assert.equal(missingContractOnlyRes.status, "FAIL");
+    assert.match(missingContractOnlyRes.reason, /audit-labels-contract\.mjs/);
+
+    // When all 3 pure-Node scripts exist and admin-web/node_modules is absent, runner still executes directly via Node (no pnpm/vitest needed).
+    writeFileSync(join(tmpMissingContract, "admin-web/scripts/audit-labels-contract.mjs"), "export {};\n");
+    const pureNodeRes = missingAudit.runner(tmpMissingContract, { env: { PATH: "" } });
+    assert.equal(pureNodeRes.status, "PASS", `pure-Node audit parity should pass without node_modules or pnpm: ${pureNodeRes.reason}`);
   } finally {
-    rmSync(tmpNoNodeModules, { recursive: true, force: true });
+    rmSync(tmpMissingContract, { recursive: true, force: true });
   }
 
   const commentCheck = backendOnlyPlan.find((c) => c.id === "comment-hygiene");
@@ -1597,7 +1608,7 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
       GIT_INDEX_FILE: callerIndex,
     };
 
-    const [directTestRun, offlinePopulatedRun, offlineAbsentIndexRun] = await Promise.all([
+    const [directTestRun, offlinePopulatedRun, offlineAbsentIndexRun] = await awaitAllSettledOrThrow([
       spawnAsync(
         process.execPath,
         [
@@ -2039,12 +2050,12 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       changed: "# OpenGent Changed-Surface Routing",
     };
     const runModes = async ({ root = outerRepo, cwd = outerRepo, extraArgs = [], dryRun = true, withMd = false }, assertFn) => {
-      await Promise.all(
+      await awaitAllSettledOrThrow(
         ["preflight", "changed"].map(async (mode) => {
           const modeArgs = [auditCliPath, "--root", root, "--mode", mode, ...extraArgs];
           if (mode === "preflight" && dryRun) modeArgs.push("--dry-run");
           if (withMd) {
-            const [jsonRun, mdRun] = await Promise.all([
+            const [jsonRun, mdRun] = await awaitAllSettledOrThrow([
               spawnAsync(process.execPath, [...modeArgs, "--json"], { cwd, env: cleanBaseEnv, encoding: "utf8" }),
               spawnAsync(process.execPath, modeArgs, { cwd, env: cleanBaseEnv, encoding: "utf8" }),
             ]);
@@ -2321,7 +2332,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3IndexOnlySha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    await Promise.all([
+    await awaitAllSettledOrThrow([
       runModes({ extraArgs: ["--base", outerBaseSha] }, (mode, idxJsonRun) => {
         assert.equal(idxJsonRun.status, 0, `${mode} staged outer index gitlink JSON failed: ${idxJsonRun.stderr}`);
         const idxReport = JSON.parse(idxJsonRun.stdout);
@@ -2814,7 +2825,7 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
       GIT_COMMITTER_EMAIL: "test@example.com",
     };
 
-    await Promise.all(
+    await awaitAllSettledOrThrow(
       [
         ["--scope"],
         ["--scope", "bogus"],
@@ -3870,8 +3881,6 @@ test("runPreflightAsync parallelizes intra-check subcommands within concurrency 
   const fakeBin = join(work, "bin");
   mkdirSync(join(repo, "server/internal/pkg"), { recursive: true });
   mkdirSync(join(repo, "server/test"), { recursive: true });
-  mkdirSync(join(repo, "admin-web/scripts"), { recursive: true });
-  mkdirSync(join(repo, "admin-web/src/lib"), { recursive: true });
   mkdirSync(join(repo, "scripts"), { recursive: true });
   mkdirSync(fakeBin, { recursive: true });
 
@@ -3892,8 +3901,6 @@ test("runPreflightAsync parallelizes intra-check subcommands within concurrency 
     writeFileSync(join(repo, "server/go.mod"), "module example.com/test\n\ngo 1.26\n");
     writeFileSync(join(repo, "server/internal/pkg/pkg.go"), "package pkg\nfunc Ping() {}\n");
     writeFileSync(join(repo, "server/test/int_test.go"), "//go:build integration\npackage test\n");
-    writeFileSync(join(repo, "admin-web/scripts/check-i18n.mjs"), "process.exit(0);\n");
-    writeFileSync(join(repo, "admin-web/src/lib/util.ts"), "export const a = 1;\n");
     await runGit(["add", "."]);
     await runGit(["commit", "-q", "-m", "init"]);
 
@@ -4107,7 +4114,7 @@ exec ${JSON.stringify(realGit)} "$@"
     assert.ok(docCheck && t3Check);
 
     const lim = createConcurrencyLimiter(1);
-    await Promise.all([
+    await awaitAllSettledOrThrow([
       docCheck.asyncRunner(repo, { env: runEnv, runLimited: lim }),
       t3Check.asyncRunner(repo, { env: runEnv, runLimited: lim }),
     ]);
@@ -4120,37 +4127,102 @@ exec ${JSON.stringify(realGit)} "$@"
   }
 });
 
-test("check-audit-labels.mjs verifies real repo and fails closed on missing actions, resourceTypes, prototype keys, and malformed contract", async () => {
+test("check-audit-labels.mjs shares direct contract module and passes full OpenAPI YAML + Go lexer boundary matrix", async () => {
+  assert.equal(checkAuditLabels, checkAuditLabelsDirect, "check-audit-labels.mjs must re-export shared audit-labels-contract.mjs");
+
   const realRes = checkAuditLabels(repoRoot);
   assert.equal(realRes.ok, true, `real repo audit labels failed: ${realRes.problems.join("; ")}`);
   assert.ok(realRes.counts.openApiWriteOps > 200);
   assert.ok(realRes.counts.goActions > 50);
   assert.ok(realRes.counts.goResourceTypes > 20);
 
+  // 1) OpenAPI YAML parser boundary matrix: inline trailing comments (# ...), quoted scalars, block & flow tags, CRLF.
+  const parsedYaml = parseOpenApiWriteOps(
+    [
+      "paths: # root comment",
+      '  "/v1/items": # quoted path',
+      "    post: # new write op",
+      "      operationId: createItem # trailing comment",
+      "      tags: [items, 'billing-items'] # inline tags comment",
+      "    patch: # update",
+      '      operationId: "patchItem" # quoted op',
+      "      tags: # block list",
+      "        - domains # mapped tag",
+      "        - \"api-keys\" # quoted block item",
+      "    get: # read op must still collect tags, not write opId",
+      "      operationId: listItems # read only",
+      "      tags: [read-only-tag]",
+      "components: # end paths",
+      "  schemas:",
+      "    post:",
+      "      operationId: notAnOp",
+    ].join("\r\n") + "\r\n",
+  );
+  assert.deepEqual([...parsedYaml.opIds].sort(), ["createItem", "patchItem"]);
+  assert.deepEqual([...parsedYaml.tags].sort(), ["api-keys", "billing-items", "domains", "items", "read-only-tag"]);
+
+  // 2) Go audit.Entry{...} balanced-brace + lexer boundary matrix:
+  //    - nested composite literals before Action/ResourceType (including a nested map key "Action": "fakeNested")
+  //    - raw backtick strings
+  //    - escaped quotes and closing braces inside interpreted strings
+  //    - line/block comments and string literals containing fake audit.Entry{...}
+  //    - inline comments inside audit.Entry{...}
+  const goMatrixSrc = [
+    "package service",
+    '// audit.Entry{Action: "fakeLineComment", ResourceType: "fakeLineType"}',
+    '/* audit.Entry{Action: "fakeBlockComment", ResourceType: "fakeBlockType"} */',
+    'const fakeStr = `audit.Entry{Action: "fakeRawStr", ResourceType: "fakeRawType"}`',
+    'const fakeInterp = "audit.Entry{Action: \\"fakeInterpStr\\", ResourceType: \\"fakeInterpType\\"}"',
+    "func f() {",
+    "  _ = audit.Entry{",
+    '    Metadata: map[string]any{"Action": "fakeNested", "k": struct{}{}, "brace": "}\\""},',
+    '    /* comment */ Action: "nestedAction", // trailing',
+    '    ResourceType: "nested_type",',
+    "  }",
+    "  _ = audit.Entry{",
+    "    Action: `rawBacktickAction`,",
+    "    ResourceType: `raw_backtick_type`,",
+    "  }",
+    "  _ = audit.Entry{",
+    '    Detail: "escaped \\" } quote",',
+    '    Action: "afterEscapedBrace",',
+    "  }",
+    "}",
+  ].join("\n");
+  const goCollected = collectGoAuditLiteralsFromSource(goMatrixSrc);
+  assert.deepEqual(
+    [...goCollected.actions].sort(),
+    ["afterEscapedBrace", "nestedAction", "rawBacktickAction"],
+  );
+  assert.deepEqual(
+    [...goCollected.resourceTypes].sort(),
+    ["nested_type", "raw_backtick_type"],
+  );
+
+  // 3) End-to-end fixture matrix (missing keys, whitespace-only values, prototype keys, missing OpenAPI/locale files).
   const work = mkdtempSync(join(tmpdir(), "og-audit-labels-"));
   try {
     mkdirSync(join(work, "server/api"), { recursive: true });
     mkdirSync(join(work, "server/internal/service"), { recursive: true });
-    mkdirSync(join(work, "admin-web/src/features/audit"), { recursive: true });
     mkdirSync(join(work, "admin-web/src/i18n/locales/en-US"), { recursive: true });
     mkdirSync(join(work, "admin-web/src/i18n/locales/zh-CN"), { recursive: true });
 
-    const writeFixture = ({ enActions, zhActions, enTypes, zhTypes, goSrc, testSrc }) => {
+    const writeFixture = ({ enActions, zhActions, enTypes, zhTypes, goSrc, openApiSrc }) => {
       writeFileSync(
         join(work, "server/api/openapi.yaml"),
-        [
-          "paths:",
-          "  /v1/items:",
-          "    post:",
-          "      operationId: createItem",
-          "      tags: [items]",
-          "    get:",
-          "      operationId: listItems",
-          "      tags: [domains]",
-        ].join("\n") + "\n",
+        openApiSrc ??
+          [
+            "paths:",
+            "  /v1/items:",
+            "    post: # new",
+            "      operationId: createItem # op comment",
+            "      tags: [items]",
+            "    get:",
+            "      operationId: listItems",
+            "      tags: [domains]",
+          ].join("\n") + "\n",
       );
       writeFileSync(join(work, "server/internal/service/item.go"), goSrc);
-      writeFileSync(join(work, "admin-web/src/features/audit/auditLabels.test.ts"), testSrc);
       writeFileSync(
         join(work, "admin-web/src/i18n/locales/en-US/audit.json"),
         JSON.stringify({ actions: enActions, resourceTypes: enTypes }),
@@ -4161,65 +4233,86 @@ test("check-audit-labels.mjs verifies real repo and fails closed on missing acti
       );
     };
 
-    const validTestSrc = `
-function tagToAuditResourceType(tag: string): string {
-  switch (tag) {
-    case "domains":
-      return "tenant_domain";
-    default:
-      return tag.replace(/s$/, "").replace(/-/g, "_");
-  }
-}
-const DYNAMIC_SYSTEM_ACTIONS = ["oidcLogin"] as const;
-`;
-    const validGoSrc = `package service\nfunc f() { _ = audit.Entry{Action: "createItem", ResourceType: "item"} }\n`;
+    const validGoSrc = [
+      "package service",
+      "func f() {",
+      '  _ = audit.Entry{Metadata: map[string]any{}, Action: "createItem", ResourceType: `item`}',
+      "}",
+    ].join("\n");
+    const opts = {
+      minOpIds: 0,
+      minGoActions: 0,
+      minGoResourceTypes: 0,
+    };
+    const allDynamicEn = Object.fromEntries(DYNAMIC_SYSTEM_ACTIONS.map((a) => [a, `EN ${a}`]));
+    const allDynamicZh = Object.fromEntries(DYNAMIC_SYSTEM_ACTIONS.map((a) => [a, `ZH ${a}`]));
+    const sampleDynamic = DYNAMIC_SYSTEM_ACTIONS[0];
+
     writeFixture({
-      enActions: { createItem: "Create item", oidcLogin: "OIDC login" },
-      zhActions: { createItem: "创建条目", oidcLogin: "OIDC 登录" },
+      enActions: { ...allDynamicEn, createItem: "Create item" },
+      zhActions: { ...allDynamicZh, createItem: "创建条目" },
       enTypes: { item: "Item", tenant_domain: "Tenant domain" },
       zhTypes: { item: "条目", tenant_domain: "租户域名" },
       goSrc: validGoSrc,
-      testSrc: validTestSrc,
     });
-    const okRes = checkAuditLabels(work, { minOpIds: 0, minGoActions: 0, minGoResourceTypes: 0 });
+    const okRes = checkAuditLabels(work, opts);
     assert.equal(okRes.ok, true, `expected synthetic fixture pass: ${okRes.problems.join("; ")}`);
+
+    // Missing action after nested composite literal must be caught (not truncated by nested `}`).
+    writeFixture({
+      enActions: { ...allDynamicEn, createItem: "Create item" },
+      zhActions: { ...allDynamicZh, createItem: "创建条目" },
+      enTypes: { item: "Item", tenant_domain: "Tenant domain" },
+      zhTypes: { item: "条目", tenant_domain: "租户域名" },
+      goSrc: 'package service\nfunc f() { _ = audit.Entry{Metadata: map[string]any{}, Action: "missingAfterNested"} }\n',
+    });
+    const nestedMissRes = checkAuditLabels(work, opts);
+    assert.equal(nestedMissRes.ok, false);
+    assert.ok(nestedMissRes.problems.some((p) => p.includes("missingAfterNested")));
+
+    // Raw backtick Action literal missing from locale must fail closed.
+    writeFixture({
+      enActions: { ...allDynamicEn, createItem: "Create item" },
+      zhActions: { ...allDynamicZh, createItem: "创建条目" },
+      enTypes: { item: "Item", tenant_domain: "Tenant domain" },
+      zhTypes: { item: "条目", tenant_domain: "租户域名" },
+      goSrc: "package service\nfunc f() { _ = audit.Entry{Action: `missingRawBacktick`, ResourceType: `missing_raw_type`} }\n",
+    });
+    const rawMissRes = checkAuditLabels(work, opts);
+    assert.equal(rawMissRes.ok, false);
+    assert.ok(rawMissRes.problems.some((p) => p.includes("missingRawBacktick")));
+    assert.ok(rawMissRes.problems.some((p) => p.includes("missing_raw_type")));
 
     // Prototype key "toString" must NOT falsely pass as a defined action label.
     writeFixture({
-      enActions: { createItem: "Create item", oidcLogin: "OIDC login" },
-      zhActions: { createItem: "创建条目", oidcLogin: "OIDC 登录" },
+      enActions: { ...allDynamicEn, createItem: "Create item" },
+      zhActions: { ...allDynamicZh, createItem: "创建条目" },
       enTypes: { item: "Item", tenant_domain: "Tenant domain" },
       zhTypes: { item: "条目", tenant_domain: "租户域名" },
-      goSrc: `package service\nfunc f() { _ = audit.Entry{Action: "toString", ResourceType: "item"} }\n`,
-      testSrc: validTestSrc,
+      goSrc: 'package service\nfunc f() { _ = audit.Entry{Action: "toString", ResourceType: "item"} }\n',
     });
-    const protoRes = checkAuditLabels(work, { minOpIds: 0, minGoActions: 0, minGoResourceTypes: 0 });
+    const protoRes = checkAuditLabels(work, opts);
     assert.equal(protoRes.ok, false);
     assert.ok(protoRes.problems.some((p) => p.includes("toString")));
 
-    // Missing zh-CN key must fail closed.
+    // Missing zh-CN dynamic key and whitespace-only value must fail closed.
+    const zhMissingSample = { ...allDynamicZh, createItem: "创建条目" };
+    delete zhMissingSample[sampleDynamic];
     writeFixture({
-      enActions: { createItem: "Create item", oidcLogin: "OIDC login" },
-      zhActions: { createItem: "创建条目" },
+      enActions: { ...allDynamicEn, createItem: "   " },
+      zhActions: zhMissingSample,
       enTypes: { item: "Item", tenant_domain: "Tenant domain" },
       zhTypes: { item: "条目", tenant_domain: "租户域名" },
       goSrc: validGoSrc,
-      testSrc: validTestSrc,
     });
-    const missingDynamic = checkAuditLabels(work, { minOpIds: 0, minGoActions: 0, minGoResourceTypes: 0 });
+    const missingDynamic = checkAuditLabels(work, opts);
     assert.equal(missingDynamic.ok, false);
-    assert.ok(missingDynamic.problems.some((p) => p.includes("missing dynamic system action oidcLogin")));
+    assert.ok(missingDynamic.problems.some((p) => p.includes("en-US") && p.includes("createItem")));
+    assert.ok(missingDynamic.problems.some((p) => p.includes(`missing dynamic system action ${sampleDynamic}`)));
 
-    // Unparseable auditLabels.test.ts must throw (fail closed).
-    writeFixture({
-      enActions: {},
-      zhActions: {},
-      enTypes: {},
-      zhTypes: {},
-      goSrc: validGoSrc,
-      testSrc: "export const broken = true;\n",
-    });
-    assert.throws(() => checkAuditLabels(work, { minOpIds: 0, minGoActions: 0, minGoResourceTypes: 0 }));
+    // Missing OpenAPI file must throw (fail closed).
+    rmSync(join(work, "server/api/openapi.yaml"));
+    assert.throws(() => checkAuditLabels(work, opts));
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

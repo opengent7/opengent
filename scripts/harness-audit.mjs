@@ -2119,68 +2119,55 @@ function buildAdminWebPreflightCheck(repoRoot, changedFiles) {
   );
 }
 
-function buildAdminWebAuditParityCheck(repoRoot) {
-  const hasPureNodeChecker = (root) => existsSync(join(root, "admin-web/scripts/check-audit-labels.mjs"));
-  const buildCommands = (root) => {
-    const cmds = [
-      {
-        command: process.execPath,
-        args: ["admin-web/scripts/check-i18n.mjs"],
-        displayCommand: "node admin-web/scripts/check-i18n.mjs",
-        displayArgs: [],
-      },
-    ];
-    if (hasPureNodeChecker(root)) {
-      cmds.push({
-        command: process.execPath,
-        args: ["admin-web/scripts/check-audit-labels.mjs", "--root", root],
-        displayCommand: "node admin-web/scripts/check-audit-labels.mjs",
-        displayArgs: [],
-      });
-    } else {
-      cmds.push({
-        command: "pnpm",
-        args: ["-C", "admin-web", "exec", "vp", "test", "run", "--passWithNoTests", "src/features/audit/auditLabels.test.ts"],
-        displayCommand: "pnpm -C admin-web exec vp test run --passWithNoTests",
-        displayArgs: ["src/features/audit/auditLabels.test.ts"],
-      });
-    }
-    return cmds;
-  };
-  const planCommands = buildCommands(repoRoot);
+const AUDIT_PARITY_REQUIRED_FILES = [
+  "admin-web/scripts/check-i18n.mjs",
+  "admin-web/scripts/check-audit-labels.mjs",
+  "admin-web/scripts/audit-labels-contract.mjs",
+];
+
+function buildAdminWebAuditParityCheck() {
+  const missingRequired = (root) => AUDIT_PARITY_REQUIRED_FILES.filter((rel) => !existsSync(join(root, rel)));
+  const buildCommands = (root) => [
+    {
+      command: process.execPath,
+      args: ["admin-web/scripts/check-i18n.mjs"],
+      displayCommand: "node admin-web/scripts/check-i18n.mjs",
+      displayArgs: [],
+    },
+    {
+      command: process.execPath,
+      args: ["admin-web/scripts/check-audit-labels.mjs", "--root", root],
+      displayCommand: "node admin-web/scripts/check-audit-labels.mjs",
+      displayArgs: [],
+    },
+  ];
   return plannedCheck(
     {
       id: "admin-web-audit-parity",
       layer: "L2/L3",
-      command: planCommands.map((item) => commandText(item.displayCommand, item.displayArgs)).join(" && "),
+      command: "node admin-web/scripts/check-i18n.mjs && node admin-web/scripts/check-audit-labels.mjs",
       reason: "server/internal production Go files changed; verify audit.Entry action/resourceType i18n parity before full suite",
     },
     (root, { env = process.env } = {}) => {
-      if (hasPureNodeChecker(root)) {
-        return runCommandSequence(root, buildCommands(root), { env });
-      }
-      if (!existsSync(join(root, "admin-web/node_modules"))) {
+      const missing = missingRequired(root);
+      if (missing.length > 0) {
         return {
-          status: "NOT RUN",
+          status: "FAIL",
           durationMs: 0,
-          reason: "admin-web/node_modules not installed; audit label parity deferred to frontend gate",
+          reason: `missing required audit label parity checker/contract file(s): ${missing.join(", ")}`,
         };
       }
-      if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
       return runCommandSequence(root, buildCommands(root), { env });
     },
     async (root, { env = process.env, runLimited } = {}) => {
-      if (hasPureNodeChecker(root)) {
-        return runCommandsParallelAsync(root, buildCommands(root), { env, runLimited });
-      }
-      if (!existsSync(join(root, "admin-web/node_modules"))) {
+      const missing = missingRequired(root);
+      if (missing.length > 0) {
         return {
-          status: "NOT RUN",
+          status: "FAIL",
           durationMs: 0,
-          reason: "admin-web/node_modules not installed; audit label parity deferred to frontend gate",
+          reason: `missing required audit label parity checker/contract file(s): ${missing.join(", ")}`,
         };
       }
-      if (!commandExists("pnpm", env)) return { status: "BLOCKED", durationMs: 0, reason: "pnpm toolchain not found in PATH" };
       return runCommandsParallelAsync(root, buildCommands(root), { env, runLimited });
     },
   );
@@ -3410,9 +3397,9 @@ export function buildPreflightPlan(repoRoot, changedFiles, { baseRef = null, env
     checks.push(buildAdminWebPreflightCheck(repoRoot, mainChangedFiles));
   } else if (
     mainChangedFiles.some((f) => hasPathUnder(f, "server/internal") && f.endsWith(".go") && !f.endsWith("_test.go")) &&
-    existsSync(join(repoRoot, "admin-web/src/features/audit/auditLabels.test.ts"))
+    existsSync(join(repoRoot, "admin-web"))
   ) {
-    checks.push(buildAdminWebAuditParityCheck(repoRoot));
+    checks.push(buildAdminWebAuditParityCheck());
   }
 
   const commentHygieneCheck = buildCommentHygieneCheck(repoRoot, mainChangedFiles);

@@ -54,6 +54,7 @@ import re
 import shlex
 import subprocess
 import sys
+import unicodedata
 
 (
     root,
@@ -96,62 +97,258 @@ def is_valid_commit(ref):
     return git("cat-file", "-e", f"{ref}^{{commit}}", check=False).returncode == 0
 
 
-_COMMENT_OR_STRING_RE = re.compile(
-    r'//[^\n]*|/\*[\s\S]*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
-    re.MULTILINE,
-)
-_IMPORT_HEADER_TOK_RE = re.compile(
-    r'//[^\n]*|/\*[\s\S]*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[()]|[A-Za-z_][A-Za-z0-9_]*|\.'
-)
+def _is_go_ident_start(ch):
+    if ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ch == "_":
+        return True
+    return ord(ch) >= 128 and unicodedata.category(ch)[0] == "L"
+
+
+def _is_go_ident_cont(ch):
+    if ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ("0" <= ch <= "9") or ch == "_":
+        return True
+    if ord(ch) < 128:
+        return False
+    cat = unicodedata.category(ch)
+    return cat[0] == "L" or cat == "Nd"
+
+
+def _scan_go_interpreted_string(src, start):
+    n = len(src)
+    i = start + 1
+    out = []
+    while i < n:
+        ch = src[i]
+        if ch == '"':
+            return "".join(out), i + 1, True
+        if ch == "\n":
+            return "", i, False
+        if ch == "\\":
+            i += 1
+            if i >= n:
+                return "", i, False
+            esc = src[i]
+            simple = {
+                "a": "\a",
+                "b": "\b",
+                "f": "\f",
+                "n": "\n",
+                "r": "\r",
+                "t": "\t",
+                "v": "\v",
+                "\\": "\\",
+                '"': '"',
+            }
+            if esc in simple:
+                out.append(simple[esc])
+                i += 1
+            elif esc == "x" and i + 2 < n:
+                try:
+                    out.append(chr(int(src[i + 1 : i + 3], 16)))
+                except ValueError:
+                    return "", i, False
+                i += 3
+            elif esc == "u" and i + 4 < n:
+                try:
+                    out.append(chr(int(src[i + 1 : i + 5], 16)))
+                except ValueError:
+                    return "", i, False
+                i += 5
+            elif esc == "U" and i + 8 < n:
+                try:
+                    cp = int(src[i + 1 : i + 9], 16)
+                    if cp > 0x10FFFF:
+                        return "", i, False
+                    out.append(chr(cp))
+                except ValueError:
+                    return "", i, False
+                i += 9
+            elif "0" <= esc <= "7" and i + 2 < n and all("0" <= c <= "7" for c in src[i : i + 3]):
+                val = int(src[i : i + 3], 8)
+                if val > 255:
+                    return "", i, False
+                out.append(chr(val))
+                i += 3
+            else:
+                return "", i, False
+            continue
+        out.append(ch)
+        i += 1
+    return "", n, False
+
+
+def _scan_go_rune(src, start):
+    n = len(src)
+    i = start + 1
+    while i < n:
+        ch = src[i]
+        if ch == "'":
+            return i + 1, True
+        if ch == "\n":
+            return i, False
+        if ch == "\\":
+            i += 2
+            continue
+        i += 1
+    return n, False
 
 
 def strip_go_comments_and_strings(src):
-    return _COMMENT_OR_STRING_RE.sub(" ", src)
+    if src.startswith("\ufeff"):
+        src = src[1:]
+    out = []
+    n = len(src)
+    i = 0
+    while i < n:
+        ch = src[i]
+        nxt = src[i + 1] if i + 1 < n else ""
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and src[i] != "\n":
+                i += 1
+            out.append(" ")
+            continue
+        if ch == "/" and nxt == "*":
+            end = src.find("*/", i + 2)
+            if end < 0:
+                return None
+            out.append(" ")
+            i = end + 2
+            continue
+        if ch == "`":
+            end = src.find("`", i + 1)
+            if end < 0:
+                return None
+            out.append(" ")
+            i = end + 1
+            continue
+        if ch == '"':
+            _, next_i, ok = _scan_go_interpreted_string(src, i)
+            if not ok:
+                return None
+            out.append(" ")
+            i = next_i
+            continue
+        if ch == "'":
+            next_i, ok = _scan_go_rune(src, i)
+            if not ok:
+                return None
+            out.append(" ")
+            i = next_i
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
 
 
-def parse_go_imports(src):
-    if MOD_PREFIX not in src:
-        return set()
-    imports = set()
-    state = "before_package"
-    for m in _IMPORT_HEADER_TOK_RE.finditer(src):
-        tok = m.group(0)
-        c0 = tok[0]
-        if c0 == "/" or c0 == "'":
-            continue
-        if state == "before_package":
-            if tok == "package":
-                state = "package_name"
-            continue
-        if state == "package_name":
-            state = "top"
-            continue
-        if state == "top":
-            if tok == "import":
-                state = "import_head"
+def parse_go_header_imports(src):
+    if src.startswith("\ufeff"):
+        src = src[1:]
+    n = len(src)
+    i = 0
+
+    def next_token():
+        nonlocal i
+        while i < n:
+            ch = src[i]
+            if ch in (" ", "\t", "\r", "\n"):
+                i += 1
                 continue
-            if tok in ("func", "type", "var", "const"):
-                break
-            continue
-        if state == "import_head":
-            if tok == "(":
-                state = "import_group"
+            if ch == "/" and i + 1 < n and src[i + 1] == "/":
+                i += 2
+                while i < n and src[i] != "\n":
+                    i += 1
                 continue
-            if c0 == '"' or c0 == "`":
-                q = tok[1:-1]
-                if q.startswith(MOD_PREFIX):
-                    imports.add(q[len(MOD_PREFIX) :])
-                state = "top"
-            continue
-        if state == "import_group":
-            if tok == ")":
-                state = "top"
+            if ch == "/" and i + 1 < n and src[i + 1] == "*":
+                end = src.find("*/", i + 2)
+                if end < 0:
+                    return ("error", "unterminated block comment")
+                i = end + 2
                 continue
-            if c0 == '"' or c0 == "`":
-                q = tok[1:-1]
-                if q.startswith(MOD_PREFIX):
-                    imports.add(q[len(MOD_PREFIX) :])
-    return imports
+            if ch == "`":
+                end = src.find("`", i + 1)
+                if end < 0:
+                    return ("error", "unterminated raw string")
+                val = src[i + 1 : end].replace("\r", "")
+                i = end + 1
+                return ("string", val)
+            if ch == '"':
+                val, next_i, ok = _scan_go_interpreted_string(src, i)
+                if not ok:
+                    return ("error", "invalid string literal")
+                i = next_i
+                return ("string", val)
+            if ch == "'":
+                next_i, ok = _scan_go_rune(src, i)
+                if not ok:
+                    return ("error", "invalid rune literal")
+                i = next_i
+                return ("rune", "")
+            if ch in ("(", ")", ";", "."):
+                i += 1
+                return ("punct", ch)
+            if _is_go_ident_start(ch):
+                start = i
+                i += 1
+                while i < n and _is_go_ident_cont(src[i]):
+                    i += 1
+                return ("ident", src[start:i])
+            i += 1
+            return ("other", ch)
+        return ("eof", "")
+
+    def record(path_val, alias):
+        if path_val.startswith(MOD_PREFIX):
+            import_aliases.append((path_val[len(MOD_PREFIX) :], alias))
+
+    import_aliases = []
+
+    tok = next_token()
+    if tok != ("ident", "package"):
+        return [], False
+    pkg_tok = next_token()
+    if pkg_tok[0] != "ident" or pkg_tok[1] in ("package", "import", "func", "type", "var", "const"):
+        return [], False
+
+    while True:
+        tok = next_token()
+        while tok == ("punct", ";"):
+            tok = next_token()
+        if tok[0] == "eof":
+            return import_aliases, True
+        if tok[0] == "error":
+            return [], False
+        if tok[0] == "ident" and tok[1] in ("func", "type", "var", "const"):
+            return import_aliases, True
+        if tok != ("ident", "import"):
+            return [], False
+
+        nxt = next_token()
+        if nxt[0] == "error":
+            return [], False
+        if nxt == ("punct", "("):
+            while True:
+                item = next_token()
+                while item == ("punct", ";"):
+                    item = next_token()
+                if item[0] == "error" or item[0] == "eof":
+                    return [], False
+                if item == ("punct", ")"):
+                    break
+                alias = None
+                if item == ("punct", ".") or item[0] == "ident":
+                    alias = item[1]
+                    item = next_token()
+                if item[0] != "string":
+                    return [], False
+                record(item[1], alias)
+        else:
+            alias = None
+            if nxt == ("punct", ".") or nxt[0] == "ident":
+                alias = nxt[1]
+                nxt = next_token()
+            if nxt[0] != "string":
+                return [], False
+            record(nxt[1], alias)
 
 
 def parse_go_embeds(src):
@@ -171,6 +368,8 @@ def parse_go_embeds(src):
 
 
 def is_ignored_go_build(src):
+    if src.startswith("\ufeff"):
+        src = src[1:]
     for line in src.splitlines()[:12]:
         s = line.strip()
         if s.startswith("//go:build"):
@@ -187,9 +386,12 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
     pkg_imports = collections.defaultdict(set)
     pkg_files = collections.defaultdict(list)
     pkg_embeds = collections.defaultdict(list)
+    pkg_file_import_aliases = {}
     file_sources = {}
+    unparseable_pkgs = set()
+    unparseable_files = set()
     if not os.path.isdir(server_dir):
-        return {}, {}, {}
+        return {}, {}, {}, set()
 
     track_sources = bool(needed_shared_pkgs)
     for dirpath, dirnames, filenames in os.walk(server_dir):
@@ -210,10 +412,25 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
             pkg_files[rel_dir].append(fp)
             if track_sources:
                 file_sources[fp] = src
-            pkg_imports[rel_dir].update(parse_go_imports(src))
+            import_aliases, parse_ok = parse_go_header_imports(src)
+            if not parse_ok:
+                unparseable_pkgs.add(rel_dir)
+                unparseable_files.add(fp)
+            else:
+                if track_sources and import_aliases:
+                    pkg_file_import_aliases[fp] = import_aliases
+                for imp_pkg, _ in import_aliases:
+                    pkg_imports[rel_dir].add(imp_pkg)
             if need_embeds:
                 for pat in parse_go_embeds(src):
                     pkg_embeds[rel_dir].append(pat)
+
+    # Fail closed: if any production package has an unparseable Go header, conservatively treat it as
+    # potentially importing every discovered package so no affected binary is ever dropped.
+    if unparseable_pkgs:
+        all_discovered_pkgs = set(pkg_files.keys())
+        for bad_pkg in unparseable_pkgs:
+            pkg_imports[bad_pkg].update(all_discovered_pkgs)
 
     cmds = ["server", "gateway", "node", "egress", "operator", "relay", "og-init", "runtime-agent"]
     cmd_deps = {}
@@ -234,6 +451,7 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
     # 对跨组件共享的大包（internal/config、internal/domain）按需做文件/符号级传递闭包分析，
     # 避免修改单个控制面模型文件误触 3.6 GB 的 Runtime 或无关组件。
     shared_file_cmds = {}
+    ident_pat = r"[^\W\d]\w*"
     for pkg_rel, pkg_name in (("internal/config", "config"), ("internal/domain", "domain")):
         if pkg_rel not in needed_shared_pkgs:
             continue
@@ -242,13 +460,24 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
             continue
         file_defs = {}
         file_has_init = {}
+        file_unprovable = {}
         file_tokens = {}
         for fp in files:
+            if fp in unparseable_files:
+                file_unprovable[fp] = True
+                file_defs[fp] = set()
+                file_tokens[fp] = set()
+                continue
             raw = file_sources[fp]
             clean = strip_go_comments_and_strings(raw)
+            if clean is None:
+                file_unprovable[fp] = True
+                file_defs[fp] = set()
+                file_tokens[fp] = set()
+                continue
             defs = set()
             # 顶层函数（非方法）
-            for m in re.finditer(r"(?m)^func\s+([A-Za-z_][A-Za-z0-9_]*)\s*[\[(]", clean):
+            for m in re.finditer(rf"(?m)^func\s+({ident_pat})\s*[\[(]", clean):
                 name = m.group(1)
                 if name == "init":
                     file_has_init[fp] = True
@@ -256,27 +485,27 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
                     defs.add(name)
             # 方法归属到接收者类型名，保证引用某类型时会覆盖其所有方法文件
             for m in re.finditer(
-                r"(?m)^func\s*\(\s*(?:[A-Za-z_][A-Za-z0-9_]*\s+)?\*?([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\]]*\])?\s*\)",
+                rf"(?m)^func\s*\(\s*(?:{ident_pat}\s+)?\*?({ident_pat})(?:\[[^\]]*\])?\s*\)",
                 clean,
             ):
                 defs.add(m.group(1))
-            for m in re.finditer(r"(?m)^type\s+([A-Za-z_][A-Za-z0-9_]*)\b", clean):
+            for m in re.finditer(rf"(?m)^type\s+({ident_pat})\b", clean):
                 defs.add(m.group(1))
             for m in re.finditer(r"(?m)^type\s*\(([\s\S]*?)^\s*\)", clean):
-                for lm in re.finditer(r"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)\b", m.group(1)):
+                for lm in re.finditer(rf"(?m)^\s*({ident_pat})\b", m.group(1)):
                     defs.add(lm.group(1))
-            for m in re.finditer(r"(?m)^(?:var|const)\s+([A-Za-z_][A-Za-z0-9_]*)\b", clean):
+            for m in re.finditer(rf"(?m)^(?:var|const)\s+({ident_pat})\b", clean):
                 defs.add(m.group(1))
             for m in re.finditer(r"(?m)^(?:var|const)\s*\(([\s\S]*?)^\s*\)", clean):
                 for lm in re.finditer(
-                    r"(?m)^\s*([A-Za-z_][A-Za-z0-9_]*)(?:\s*,|\s+[A-Za-z_*\[\]]|\s*=|\s*$)",
+                    rf"(?m)^\s*({ident_pat})(?:\s*,|\s+[^\W\d*\[\]]|\s*[*.\[\]=]|\s*$)",
                     m.group(1),
                 ):
                     tok = lm.group(1)
                     if tok != "_":
                         defs.add(tok)
             file_defs[fp] = defs
-            file_tokens[fp] = set(re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", clean))
+            file_tokens[fp] = set(re.findall(rf"\b{ident_pat}\b", clean))
 
         sym_to_files = collections.defaultdict(set)
         for fp, defs in file_defs.items():
@@ -294,39 +523,60 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
         for p, pfiles in pkg_files.items():
             if p == pkg_rel or pkg_rel not in pkg_imports.get(p, ()):
                 continue
+            if p in unparseable_pkgs:
+                pkg_used_files[p] = set(files)
+                continue
             used = set()
+            fallback_all = False
             for fp in pfiles:
-                raw = file_sources[fp]
-                alias = pkg_name
-                m = re.search(
-                    rf'(?m)^\s*([A-Za-z_][A-Za-z0-9_]*|\.)\s+"{re.escape(MOD_PREFIX + pkg_rel)}"',
-                    raw,
-                )
-                clean = strip_go_comments_and_strings(raw)
-                if m and m.group(1) == ".":
-                    used.update(files)
+                if fp in unparseable_files:
+                    fallback_all = True
                     break
-                if m:
-                    alias = m.group(1)
-                for sm in re.finditer(rf"\b{re.escape(alias)}\.([A-Za-z_][A-Za-z0-9_]*)\b", clean):
-                    used.update(sym_to_files.get(sm.group(1), ()))
-            for fp, has_init in file_has_init.items():
-                if has_init:
-                    used.add(fp)
-            stack = list(used)
-            while stack:
-                cur = stack.pop()
-                for dep in intra_deps.get(cur, ()):
-                    if dep not in used:
-                        used.add(dep)
-                        stack.append(dep)
+                aliases = [alias for imp_pkg, alias in pkg_file_import_aliases.get(fp, ()) if imp_pkg == pkg_rel]
+                if not aliases:
+                    continue
+                if "." in aliases:
+                    fallback_all = True
+                    break
+                effective_aliases = [pkg_name if a is None else a for a in aliases if a != "_"]
+                if not effective_aliases:
+                    continue
+                clean = strip_go_comments_and_strings(file_sources[fp])
+                if clean is None:
+                    fallback_all = True
+                    break
+                for alias in effective_aliases:
+                    for sm in re.finditer(rf"(?<![.\w]){re.escape(alias)}\s*\.\s*({ident_pat})", clean):
+                        sym = sm.group(1)
+                        owners = sym_to_files.get(sym)
+                        if not owners:
+                            fallback_all = True
+                            break
+                        used.update(owners)
+                    if fallback_all:
+                        break
+                if fallback_all:
+                    break
+            if fallback_all:
+                used.update(files)
+            else:
+                for fp, has_init in file_has_init.items():
+                    if has_init:
+                        used.add(fp)
+                stack = list(used)
+                while stack:
+                    cur = stack.pop()
+                    for dep in intra_deps.get(cur, ()):
+                        if dep not in used:
+                            used.add(dep)
+                            stack.append(dep)
             pkg_used_files[p] = used
 
         all_importers = {c for c in cmds if pkg_rel in cmd_deps[c]}
         for fp in files:
             rel_repo = os.path.relpath(fp, root).replace(os.sep, "/")
             matched_cmds = set()
-            if file_has_init.get(fp) or not file_defs.get(fp):
+            if file_unprovable.get(fp) or file_has_init.get(fp) or not file_defs.get(fp):
                 matched_cmds = set(all_importers)
             else:
                 for c in cmds:
@@ -336,7 +586,7 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
                             break
             shared_file_cmds[rel_repo] = matched_cmds
 
-    return cmd_deps, pkg_embeds, shared_file_cmds
+    return cmd_deps, pkg_embeds, shared_file_cmds, unparseable_pkgs
 
 
 def is_test_or_doc_path(path):
@@ -487,12 +737,12 @@ else:
                     pkg_rel = os.path.dirname(p[len("server/") :]).replace("\\", "/")
                     if pkg_rel in ("internal/config", "internal/domain"):
                         needed_shared_pkgs.add(pkg_rel)
-            cmd_deps, pkg_embeds, shared_file_cmds = build_go_graph(
+            cmd_deps, pkg_embeds, shared_file_cmds, unparseable_pkgs = build_go_graph(
                 needed_shared_pkgs=needed_shared_pkgs,
                 need_embeds=need_embeds,
             )
         else:
-            cmd_deps, pkg_embeds, shared_file_cmds = {}, {}, {}
+            cmd_deps, pkg_embeds, shared_file_cmds, unparseable_pkgs = {}, {}, {}, set()
         all_cmds = list(cmd_deps.keys())
 
         for path in changed_files:
@@ -581,7 +831,9 @@ else:
                 matched_cmds = set()
 
                 if path.endswith(".go"):
-                    if pkg_rel in ("internal/config", "internal/domain"):
+                    if pkg_rel in unparseable_pkgs:
+                        matched_cmds.update(all_cmds)
+                    elif pkg_rel in ("internal/config", "internal/domain"):
                         if path in shared_file_cmds:
                             matched_cmds.update(shared_file_cmds[path])
                         else:

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, test } from "node:test";
@@ -15,6 +15,7 @@ import {
   buildSdkTasks,
   buildTestRaceTasks,
   buildTestTasks,
+  commandExists,
   resolveConcurrency,
   runTasks,
   signalExitCode,
@@ -545,5 +546,56 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
     assert.match(raceDry, /\[dry-run\] server-go-test-race: go test -race -timeout 30m \.\/\.\.\./);
     assert.match(raceDry, /\[dry-run\] sdk-go-test-race: go test -race \.\/\.\.\./);
     assert.match(sdkDry, /\[dry-run\] sdk-typescript-build \(after: sdk-typescript-prepare\):/);
+  });
+
+  test("commandExists resolves tools via pure-Node PATH lookup even when external `which` is absent from PATH", () => {
+    const isolatedBin = mkdtempSync(path.join(tmpdir(), "og-isolated-path-"));
+    try {
+      const uvPath = path.join(isolatedBin, "uv");
+      const pnpmPath = path.join(isolatedBin, "pnpm");
+      const nonExecPath = path.join(isolatedBin, "nonexec");
+      const dirAsCmd = path.join(isolatedBin, "actionlint");
+
+      writeFileSync(uvPath, "#!/usr/bin/env sh\nexit 0\n");
+      chmodSync(uvPath, 0o755);
+      writeFileSync(pnpmPath, "#!/usr/bin/env sh\nexit 0\n");
+      chmodSync(pnpmPath, 0o755);
+      writeFileSync(nonExecPath, "#!/usr/bin/env sh\nexit 0\n");
+      chmodSync(nonExecPath, 0o644);
+      mkdirSync(dirAsCmd);
+
+      // Minimal PATH containing only our stub directory (no /usr/bin/which anywhere).
+      const isolatedEnv = { PATH: `:${isolatedBin}:` };
+
+      assert.equal(commandExists("uv", isolatedEnv), true);
+      assert.equal(commandExists("pnpm", isolatedEnv), true);
+      assert.equal(commandExists(uvPath, isolatedEnv), true);
+      assert.equal(commandExists("which", isolatedEnv), false);
+      assert.equal(commandExists("nonexec", isolatedEnv), false, "non-executable file must not match");
+      assert.equal(commandExists("actionlint", isolatedEnv), false, "directory must not match");
+      assert.equal(commandExists("missing-tool", isolatedEnv), false);
+      assert.equal(commandExists("", isolatedEnv), false);
+      assert.equal(commandExists("uv", { PATH: "" }), false);
+
+      // Verify task builders actually schedule uv & pnpm tasks under this minimal PATH without `which`.
+      const genRes = buildGenTasks("/repo", isolatedEnv);
+      assert.equal(genRes.tasks.some((t) => t.id === "sdk-typescript"), true);
+      assert.equal(genRes.tasks.some((t) => t.id === "sdk-python"), true);
+      assert.deepEqual(genRes.skippedMessages, []);
+
+      const testRes = buildTestTasks("/repo", isolatedEnv);
+      assert.equal(testRes.tasks.some((t) => t.id === "sdk-python-test"), true);
+      assert.equal(testRes.tasks.some((t) => t.id === "admin-web-test"), true);
+      assert.equal(testRes.tasks.some((t) => t.id === "dependency-security"), true);
+
+      const lintRes = buildLintTasks("/repo", isolatedEnv, {
+        pathExists: () => true,
+        listDir: () => ["ci.yml"],
+      });
+      assert.equal(lintRes.tasks.some((t) => t.id === "admin-web-lint"), true);
+      assert.equal(lintRes.tasks.some((t) => t.id === "actionlint"), false);
+    } finally {
+      rmSync(isolatedBin, { recursive: true, force: true });
+    }
   });
 });
