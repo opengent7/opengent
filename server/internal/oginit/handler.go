@@ -2,12 +2,15 @@ package oginit
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"log/slog"
 	"maps"
@@ -228,6 +231,15 @@ func projectionInputDigest(p *domain.ManagedProjection) [sha256.Size]byte {
 }
 
 func (s *Server) validateProjectionRequest(req Request) error {
+	var plan *capabilityPlanInfo
+	if req.Op == OpStartRuntime && req.ManagedProjection != nil {
+		info := inspectCapabilityPlan(req.Capabilities)
+		plan = &info
+	}
+	return s.validateProjectionRequestWithPlan(req, plan)
+}
+
+func (s *Server) validateProjectionRequestWithPlan(req Request, plan *capabilityPlanInfo) error {
 	p := req.ManagedProjection
 	s.policyMu.Lock()
 	defer s.policyMu.Unlock()
@@ -248,11 +260,13 @@ func (s *Server) validateProjectionRequest(req Request) error {
 		return errors.New("invalid managed projection digest")
 	}
 	if req.Op == OpStartRuntime {
-		var plan struct {
-			Revision int64
-			MCP      []json.RawMessage
+		var info capabilityPlanInfo
+		if plan != nil {
+			info = *plan
+		} else {
+			info = inspectCapabilityPlan(req.Capabilities)
 		}
-		if (len(req.Capabilities) > 0 && json.Unmarshal(req.Capabilities, &plan) != nil) || plan.Revision != p.CapabilityRevision || len(plan.MCP) != 0 {
+		if !info.projectionMetaOK || info.revision != p.CapabilityRevision || info.hasMCP {
 			return errors.New("managed capability plan does not match projection")
 		}
 	} else if s.drain.RunOpID() != p.RunOpID || !s.Runtime.Status().RuntimeRunning ||
@@ -864,10 +878,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if curSeq := s.lastConfigSeq.Load(); curSeq > 0 && req.ConfigSeq < curSeq {
 			return s.staleStartResponse(curSeq)
 		}
-		if s.isStaleCapabilityRevision(req.Capabilities) {
+		planInfo := inspectCapabilityPlan(req.Capabilities)
+		if s.isStaleCapabilityRevisionInfo(planInfo) {
 			return s.staleStartResponse(s.lastConfigSeq.Load())
 		}
-		if err := s.validateProjectionRequest(req); err != nil {
+		if err := s.validateProjectionRequestWithPlan(req, &planInfo); err != nil {
 			return fail(err)
 		}
 		startEnv := maps.Clone(req.Env)
@@ -879,7 +894,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			startEnv[EnvT3ReservedPorts] = ports
 		}
 		req.Env = startEnv
-		digest := warmStartDigest(req, personalLoginDrivers)
+		digest := warmStartDigestWithPlan(req, personalLoginDrivers, planInfo.digest)
 		prevDigest, prevRestarts, prevRunOpID, prevRemoved, prevScrubbed := s.getWarmState()
 		if req.AllowWarm {
 			rtStatus := s.Runtime.Status()
@@ -902,7 +917,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 				}
 			}
 			if canWarm {
-				s.commitCapabilityRevision(req.Capabilities)
+				s.commitCapabilityRevisionInfo(planInfo)
 				if req.ConfigSeq > 0 && req.PolicyGeneration == 0 {
 					s.lastConfigSeq.Store(req.ConfigSeq)
 				}
@@ -980,7 +995,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			}
 		}
 		if projection == nil {
-			s.commitCapabilityRevision(req.Capabilities)
+			s.commitCapabilityRevisionInfo(planInfo)
 		}
 		s.markProjectionPending(projection, "start_failed")
 		if projection != nil && (s.Runtime.Status().RuntimeRunning || (s.revokedProjection != nil && req.ColdStartReservationID == "")) {
@@ -1158,7 +1173,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		s.setCapabilityBaseline(req.CapabilityBaseline)
 		s.appliedPlan = ""
 		if applyErr == nil {
-			s.appliedPlan = planDigest(req.Capabilities)
+			s.appliedPlan = planInfo.digest
 			s.setWarmState(digest, s.Runtime.Status().Restarts, req.RunOpID, removed, scrubbed)
 		}
 		if applyErr != nil {
@@ -1197,20 +1212,22 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			return fail(err)
 		}
 		if p := s.projection; p != nil || s.projectionPending != nil {
-			var meta struct {
-				Revision int64
-				MCP      []json.RawMessage
+			if p == nil || s.projectionPending != nil || req.RunOpID != p.RunOpID || req.ConfigSeq != p.ConfigSeq || s.drain.RunOpID() != p.RunOpID {
+				return fail(errors.New("managed capabilities require the active projection"))
 			}
-			if p == nil || s.projectionPending != nil || req.RunOpID != p.RunOpID || req.ConfigSeq != p.ConfigSeq || s.drain.RunOpID() != p.RunOpID || json.Unmarshal(req.Capabilities, &meta) != nil || meta.Revision != p.CapabilityRevision || len(meta.MCP) != 0 || !projectionMatches(s.managedProjectionReceipt(), p) {
+		}
+		planInfo := inspectCapabilityPlan(req.Capabilities)
+		if p := s.projection; p != nil {
+			if !planInfo.projectionMetaOK || planInfo.revision != p.CapabilityRevision || planInfo.hasMCP || !projectionMatches(s.managedProjectionReceipt(), p) {
 				return fail(errors.New("managed capabilities require the active projection"))
 			}
 		}
 		managedProjectionActive := s.projection != nil
 		var stale bool
 		if managedProjectionActive {
-			stale = s.isStaleCapabilityRevision(req.Capabilities)
+			stale = s.isStaleCapabilityRevisionInfo(planInfo)
 		} else {
-			stale = s.acceptCapabilityRevision(req.Capabilities)
+			stale = s.acceptCapabilityRevisionInfo(planInfo)
 		}
 		if stale {
 			return Response{OK: true, Stale: true}
@@ -1220,7 +1237,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		if len(report.Removed) > 0 {
 			s.appliedPlan = ""
 		}
-		if w := s.reloadAfterSync(ctx, req.Capabilities, err); w != "" {
+		if w := s.reloadAfterSyncWithPlan(ctx, planInfo, err); w != "" {
 			report.Warnings = append(report.Warnings, w)
 		}
 		if err != nil {
@@ -1243,7 +1260,7 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 			res.AppliedPolicyRunOpID = s.getAppliedPolicyRunOpID()
 			res.OgInitBootEpoch = s.bootEpoch()
 			res.ObservedConfigSeq = s.lastConfigSeq.Load()
-			s.commitCapabilityRevision(req.Capabilities)
+			s.commitCapabilityRevisionInfo(planInfo)
 		}
 		return res
 	case OpSyncModels:
@@ -1885,77 +1902,828 @@ func (s *Server) migrateSubscriptionState(ctx context.Context, allowDrivers []st
 	return removed, nil
 }
 
-func (s *Server) isStaleCapabilityRevision(plan json.RawMessage) bool {
-	var meta struct {
-		Revision int64 `json:"revision"`
-	}
-	if len(plan) > 0 && json.Unmarshal(plan, &meta) != nil {
+type capabilityPlanInfo struct {
+	digest           string
+	revision         int64
+	revisionOK       bool
+	projectionMetaOK bool
+	hasMCP           bool
+}
+
+type capabilityPlanField struct {
+	keyStart             int
+	keyEnd               int
+	valStart             int
+	valEnd               int
+	needsCompactOrEscape bool
+}
+
+const (
+	capPlanMaxFastDepth = 64
+
+	jsonContainerObject byte = iota
+	jsonContainerArray
+)
+
+const (
+	swarLo1        uint64 = 0x0101010101010101
+	swarHi80       uint64 = 0x8080808080808080
+	swarMinSafe    uint64 = 0x2727272727272727
+	swarAngleMask  uint64 = 0x9d9d9d9d9d9d9d9d
+	swarAngleMatch uint64 = 0x1c1c1c1c1c1c1c1c
+)
+
+const (
+	strCharPlain uint8 = iota
+	strCharControl
+	strCharQuote
+	strCharEscape
+	strCharHTML
+	strCharE2
+)
+
+const emptyJSONObjectSHA256 = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+
+var (
+	keyRevisionBytes = []byte("revision")
+	keyMCPBytes      = []byte("mcp")
+	literalNullBytes = []byte("null")
+
+	jsonOpenBrace  = []byte("{")
+	jsonCloseBrace = []byte("}")
+	jsonQuote      = []byte("\"")
+	jsonCommaQuote = []byte(",\"")
+	jsonQuoteColon = []byte("\":")
+
+	escHTMLlt = []byte(`\u003c`)
+	escHTMLgt = []byte(`\u003e`)
+	escHTMLam = []byte(`\u0026`)
+	escU2028  = []byte(`\u2028`)
+	escU2029  = []byte(`\u2029`)
+)
+
+var jsonStringSpecial = [256]uint8{
+	0x00: strCharControl, 0x01: strCharControl, 0x02: strCharControl, 0x03: strCharControl,
+	0x04: strCharControl, 0x05: strCharControl, 0x06: strCharControl, 0x07: strCharControl,
+	0x08: strCharControl, 0x09: strCharControl, 0x0a: strCharControl, 0x0b: strCharControl,
+	0x0c: strCharControl, 0x0d: strCharControl, 0x0e: strCharControl, 0x0f: strCharControl,
+	0x10: strCharControl, 0x11: strCharControl, 0x12: strCharControl, 0x13: strCharControl,
+	0x14: strCharControl, 0x15: strCharControl, 0x16: strCharControl, 0x17: strCharControl,
+	0x18: strCharControl, 0x19: strCharControl, 0x1a: strCharControl, 0x1b: strCharControl,
+	0x1c: strCharControl, 0x1d: strCharControl, 0x1e: strCharControl, 0x1f: strCharControl,
+	'"':  strCharQuote,
+	'&':  strCharHTML,
+	'<':  strCharHTML,
+	'>':  strCharHTML,
+	'\\': strCharEscape,
+	0xe2: strCharE2,
+}
+
+func isJSONSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\r' || c == '\n'
+}
+
+func isHexByte(c byte) bool {
+	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+func equalFoldASCII(a, b []byte) bool {
+	if len(a) != len(b) {
 		return false
 	}
-	if meta.Revision < s.latestRevision {
-		s.Logger.Info("skipped stale capability plan", "revision", meta.Revision, "latest_revision", s.latestRevision)
-		return true
+	for i := range a {
+		ca, cb := a[i], b[i]
+		if ca == cb {
+			continue
+		}
+		if ca >= 'A' && ca <= 'Z' {
+			ca += 'a' - 'A'
+		}
+		if cb >= 'A' && cb <= 'Z' {
+			cb += 'a' - 'A'
+		}
+		if ca != cb {
+			return false
+		}
 	}
-	return false
+	return true
 }
 
-func (s *Server) commitCapabilityRevision(plan json.RawMessage) {
-	var meta struct {
+func inspectCapabilityPlan(plan json.RawMessage) capabilityPlanInfo {
+	if len(plan) == 0 {
+		return capabilityPlanInfo{revisionOK: true, projectionMetaOK: true}
+	}
+	if info, ok := inspectCapabilityPlanFast(plan); ok {
+		return info
+	}
+	return inspectCapabilityPlanSlow(plan)
+}
+
+func inspectCapabilityPlanSlow(plan json.RawMessage) capabilityPlanInfo {
+	if len(plan) == 0 {
+		return capabilityPlanInfo{revisionOK: true, projectionMetaOK: true}
+	}
+	var info capabilityPlanInfo
+	var revMeta struct {
 		Revision int64 `json:"revision"`
 	}
-	if len(plan) > 0 && json.Unmarshal(plan, &meta) != nil {
-		return
+	revErr := json.Unmarshal(plan, &revMeta)
+	info.revision = revMeta.Revision
+	info.revisionOK = revErr == nil
+
+	var projMeta struct {
+		Revision int64
+		MCP      []json.RawMessage
 	}
-	if meta.Revision > s.latestRevision {
-		s.latestRevision = meta.Revision
+	if json.Unmarshal(plan, &projMeta) == nil {
+		info.projectionMetaOK = true
+		info.hasMCP = len(projMeta.MCP) > 0
+	}
+
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(plan, &fields) == nil && fields != nil {
+		delete(fields, "revision")
+		if canonical, err := json.Marshal(fields); err == nil {
+			sum := sha256.Sum256(canonical)
+			info.digest = hex.EncodeToString(sum[:])
+		}
+	}
+	return info
+}
+
+func inspectCapabilityPlanFast(plan json.RawMessage) (capabilityPlanInfo, bool) {
+	n := len(plan)
+	i := 0
+	for i < n && isJSONSpace(plan[i]) {
+		i++
+	}
+	if i >= n || plan[i] != '{' {
+		return capabilityPlanInfo{}, false
+	}
+	i++
+	for i < n && isJSONSpace(plan[i]) {
+		i++
+	}
+	if i >= n {
+		return capabilityPlanInfo{}, false
+	}
+	if plan[i] == '}' {
+		i++
+		for i < n && isJSONSpace(plan[i]) {
+			i++
+		}
+		if i != n {
+			return capabilityPlanInfo{}, false
+		}
+		return capabilityPlanInfo{
+			digest:           emptyJSONObjectSHA256,
+			revisionOK:       true,
+			projectionMetaOK: true,
+		}, true
+	}
+
+	var fieldsArr [16]capabilityPlanField
+	fields := fieldsArr[:0]
+
+	var (
+		revision         int64
+		seenRevision     bool
+		seenMCP          bool
+		projectionMetaOK = true
+		hasMCP           bool
+	)
+
+	for {
+		if i >= n || plan[i] != '"' {
+			return capabilityPlanInfo{}, false
+		}
+		keyStart := i + 1
+		i++
+		for i < n {
+			c := plan[i]
+			if c == '"' {
+				break
+			}
+			if c < 0x20 || c >= 0x80 || c == '\\' || c == '<' || c == '>' || c == '&' {
+				return capabilityPlanInfo{}, false
+			}
+			i++
+		}
+		if i >= n || plan[i] != '"' {
+			return capabilityPlanInfo{}, false
+		}
+		keyEnd := i
+		i++
+
+		for i < n && isJSONSpace(plan[i]) {
+			i++
+		}
+		if i >= n || plan[i] != ':' {
+			return capabilityPlanInfo{}, false
+		}
+		i++
+
+		for i < n && isJSONSpace(plan[i]) {
+			i++
+		}
+		if i >= n {
+			return capabilityPlanInfo{}, false
+		}
+
+		valStart := i
+		valEnd, needsCompact, ok := scanJSONValue(plan, i)
+		if !ok {
+			return capabilityPlanInfo{}, false
+		}
+		i = valEnd
+
+		key := plan[keyStart:keyEnd]
+		switch {
+		case bytes.Equal(key, keyRevisionBytes):
+			if seenRevision {
+				return capabilityPlanInfo{}, false
+			}
+			seenRevision = true
+			rev, ok := parseFastRevision(plan[valStart:valEnd])
+			if !ok {
+				return capabilityPlanInfo{}, false
+			}
+			revision = rev
+		case equalFoldASCII(key, keyRevisionBytes):
+			return capabilityPlanInfo{}, false
+		default:
+			if bytes.Equal(key, keyMCPBytes) {
+				if seenMCP {
+					return capabilityPlanInfo{}, false
+				}
+				seenMCP = true
+				projectionMetaOK, hasMCP = inspectFastMCP(plan[valStart:valEnd])
+			} else if equalFoldASCII(key, keyMCPBytes) {
+				return capabilityPlanInfo{}, false
+			}
+			fields = append(fields, capabilityPlanField{
+				keyStart:             keyStart,
+				keyEnd:               keyEnd,
+				valStart:             valStart,
+				valEnd:               valEnd,
+				needsCompactOrEscape: needsCompact,
+			})
+		}
+
+		for i < n && isJSONSpace(plan[i]) {
+			i++
+		}
+		if i >= n {
+			return capabilityPlanInfo{}, false
+		}
+		if plan[i] == ',' {
+			i++
+			for i < n && isJSONSpace(plan[i]) {
+				i++
+			}
+			continue
+		}
+		if plan[i] == '}' {
+			i++
+			break
+		}
+		return capabilityPlanInfo{}, false
+	}
+
+	for i < n && isJSONSpace(plan[i]) {
+		i++
+	}
+	if i != n {
+		return capabilityPlanInfo{}, false
+	}
+
+	if len(fields) == 0 {
+		return capabilityPlanInfo{
+			digest:           emptyJSONObjectSHA256,
+			revision:         revision,
+			revisionOK:       true,
+			projectionMetaOK: projectionMetaOK,
+			hasMCP:           hasMCP,
+		}, true
+	}
+
+	if len(fields) > 1 {
+		sorted := true
+		for j := 1; j < len(fields); j++ {
+			c := bytes.Compare(plan[fields[j-1].keyStart:fields[j-1].keyEnd], plan[fields[j].keyStart:fields[j].keyEnd])
+			if c == 0 {
+				return capabilityPlanInfo{}, false
+			}
+			if c > 0 {
+				sorted = false
+			}
+		}
+		if !sorted {
+			slices.SortFunc(fields, func(a, b capabilityPlanField) int {
+				return bytes.Compare(plan[a.keyStart:a.keyEnd], plan[b.keyStart:b.keyEnd])
+			})
+			for j := 1; j < len(fields); j++ {
+				if bytes.Equal(plan[fields[j-1].keyStart:fields[j-1].keyEnd], plan[fields[j].keyStart:fields[j].keyEnd]) {
+					return capabilityPlanInfo{}, false
+				}
+			}
+		}
+	}
+
+	h := sha256.New()
+	_, _ = h.Write(jsonOpenBrace)
+	for idx, f := range fields {
+		if idx == 0 {
+			_, _ = h.Write(jsonQuote)
+		} else {
+			_, _ = h.Write(jsonCommaQuote)
+		}
+		_, _ = h.Write(plan[f.keyStart:f.keyEnd])
+		_, _ = h.Write(jsonQuoteColon)
+		val := plan[f.valStart:f.valEnd]
+		if f.needsCompactOrEscape {
+			writeCompactedJSONToHash(h, val)
+		} else {
+			_, _ = h.Write(val)
+		}
+	}
+	_, _ = h.Write(jsonCloseBrace)
+
+	var sum [sha256.Size]byte
+	h.Sum(sum[:0])
+	var hexBuf [sha256.Size * 2]byte
+	hex.Encode(hexBuf[:], sum[:])
+	return capabilityPlanInfo{
+		digest:           string(hexBuf[:]),
+		revision:         revision,
+		revisionOK:       true,
+		projectionMetaOK: projectionMetaOK,
+		hasMCP:           hasMCP,
+	}, true
+}
+
+func parseFastRevision(val []byte) (int64, bool) {
+	if bytes.Equal(val, literalNullBytes) {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(string(val), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func inspectFastMCP(val []byte) (projectionMetaOK, hasMCP bool) {
+	if bytes.Equal(val, literalNullBytes) {
+		return true, false
+	}
+	if len(val) == 0 || val[0] != '[' {
+		return false, false
+	}
+	j := 1
+	for j < len(val) && isJSONSpace(val[j]) {
+		j++
+	}
+	if j < len(val) && val[j] == ']' {
+		return true, false
+	}
+	return true, true
+}
+
+func scanJSONValue(data []byte, i int) (end int, needsCompact bool, ok bool) {
+	n := len(data)
+	var stack [capPlanMaxFastDepth]byte
+	depth := 0
+
+expectValue:
+	if i >= n {
+		return 0, false, false
+	}
+	switch data[i] {
+	case '"':
+		var strNeedsEscape bool
+		i, strNeedsEscape, ok = scanJSONString(data, i)
+		if !ok {
+			return 0, false, false
+		}
+		if strNeedsEscape {
+			needsCompact = true
+		}
+	case '{':
+		i++
+		if i < n && isJSONSpace(data[i]) {
+			needsCompact = true
+			for i < n && isJSONSpace(data[i]) {
+				i++
+			}
+		}
+		if i >= n {
+			return 0, false, false
+		}
+		if data[i] == '}' {
+			i++
+			break
+		}
+		if depth >= capPlanMaxFastDepth {
+			return 0, false, false
+		}
+		stack[depth] = jsonContainerObject
+		depth++
+		goto expectObjectKey
+	case '[':
+		i++
+		if i < n && isJSONSpace(data[i]) {
+			needsCompact = true
+			for i < n && isJSONSpace(data[i]) {
+				i++
+			}
+		}
+		if i >= n {
+			return 0, false, false
+		}
+		if data[i] == ']' {
+			i++
+			break
+		}
+		if depth >= capPlanMaxFastDepth {
+			return 0, false, false
+		}
+		stack[depth] = jsonContainerArray
+		depth++
+		goto expectValue
+	case 't':
+		if i+4 > n || data[i+1] != 'r' || data[i+2] != 'u' || data[i+3] != 'e' {
+			return 0, false, false
+		}
+		i += 4
+	case 'f':
+		if i+5 > n || data[i+1] != 'a' || data[i+2] != 'l' || data[i+3] != 's' || data[i+4] != 'e' {
+			return 0, false, false
+		}
+		i += 5
+	case 'n':
+		if i+4 > n || data[i+1] != 'u' || data[i+2] != 'l' || data[i+3] != 'l' {
+			return 0, false, false
+		}
+		i += 4
+	case '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
+		i, ok = scanJSONNumber(data, i)
+		if !ok {
+			return 0, false, false
+		}
+	default:
+		return 0, false, false
+	}
+
+	for depth > 0 {
+		if i < n && isJSONSpace(data[i]) {
+			needsCompact = true
+			for i < n && isJSONSpace(data[i]) {
+				i++
+			}
+		}
+		if i >= n {
+			return 0, false, false
+		}
+		if stack[depth-1] == jsonContainerArray {
+			if data[i] == ',' {
+				i++
+				if i < n && isJSONSpace(data[i]) {
+					needsCompact = true
+					for i < n && isJSONSpace(data[i]) {
+						i++
+					}
+				}
+				goto expectValue
+			}
+			if data[i] == ']' {
+				i++
+				depth--
+				continue
+			}
+			return 0, false, false
+		}
+		if data[i] == ',' {
+			i++
+			if i < n && isJSONSpace(data[i]) {
+				needsCompact = true
+				for i < n && isJSONSpace(data[i]) {
+					i++
+				}
+			}
+			goto expectObjectKey
+		}
+		if data[i] == '}' {
+			i++
+			depth--
+			continue
+		}
+		return 0, false, false
+	}
+	return i, needsCompact, true
+
+expectObjectKey:
+	if i >= n || data[i] != '"' {
+		return 0, false, false
+	}
+	{
+		var strNeedsEscape bool
+		i, strNeedsEscape, ok = scanJSONString(data, i)
+		if !ok {
+			return 0, false, false
+		}
+		if strNeedsEscape {
+			needsCompact = true
+		}
+	}
+	if i < n && isJSONSpace(data[i]) {
+		needsCompact = true
+		for i < n && isJSONSpace(data[i]) {
+			i++
+		}
+	}
+	if i >= n || data[i] != ':' {
+		return 0, false, false
+	}
+	i++
+	if i < n && isJSONSpace(data[i]) {
+		needsCompact = true
+		for i < n && isJSONSpace(data[i]) {
+			i++
+		}
+	}
+	goto expectValue
+}
+
+func specialStringMask64(w uint64) uint64 {
+	masked := (w & swarAngleMask) ^ swarAngleMatch
+	return w | (w - swarMinSafe) | (masked - swarLo1)
+}
+
+func hasPotentialSpecialStringByte64(w uint64) bool {
+	return specialStringMask64(w)&swarHi80 != 0
+}
+
+func scanJSONString(data []byte, i int) (int, bool, bool) {
+	n := len(data)
+	i++
+	needsEscape := false
+	for {
+		for i+16 <= n {
+			s := data[i : i+16]
+			w0 := binary.LittleEndian.Uint64(s)
+			w1 := binary.LittleEndian.Uint64(s[8:])
+			if (specialStringMask64(w0)|specialStringMask64(w1))&swarHi80 != 0 {
+				break
+			}
+			i += 16
+		}
+		for i+8 <= n {
+			if hasPotentialSpecialStringByte64(binary.LittleEndian.Uint64(data[i:])) {
+				break
+			}
+			i += 8
+		}
+		for i < n && jsonStringSpecial[data[i]] == strCharPlain {
+			i++
+		}
+		if i >= n {
+			return 0, false, false
+		}
+		switch jsonStringSpecial[data[i]] {
+		case strCharQuote:
+			return i + 1, needsEscape, true
+		case strCharEscape:
+			i++
+			if i >= n {
+				return 0, false, false
+			}
+			switch data[i] {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				i++
+			case 'u':
+				if i+4 >= n || !isHexByte(data[i+1]) || !isHexByte(data[i+2]) || !isHexByte(data[i+3]) || !isHexByte(data[i+4]) {
+					return 0, false, false
+				}
+				i += 5
+			default:
+				return 0, false, false
+			}
+		case strCharHTML:
+			needsEscape = true
+			i++
+		case strCharE2:
+			if i+2 < n && data[i+1] == 0x80 && (data[i+2] == 0xA8 || data[i+2] == 0xA9) {
+				needsEscape = true
+				i += 3
+			} else {
+				i++
+			}
+		default:
+			return 0, false, false
+		}
 	}
 }
 
-func (s *Server) acceptCapabilityRevision(plan json.RawMessage) bool {
-	if s.isStaleCapabilityRevision(plan) {
+func scanJSONNumber(data []byte, i int) (int, bool) {
+	n := len(data)
+	if i < n && data[i] == '-' {
+		i++
+	}
+	if i >= n {
+		return 0, false
+	}
+	if data[i] == '0' {
+		i++
+	} else if data[i] >= '1' && data[i] <= '9' {
+		i++
+		for i < n && data[i] >= '0' && data[i] <= '9' {
+			i++
+		}
+	} else {
+		return 0, false
+	}
+	if i < n && data[i] == '.' {
+		i++
+		if i >= n || data[i] < '0' || data[i] > '9' {
+			return 0, false
+		}
+		i++
+		for i < n && data[i] >= '0' && data[i] <= '9' {
+			i++
+		}
+	}
+	if i < n && (data[i] == 'e' || data[i] == 'E') {
+		i++
+		if i < n && (data[i] == '+' || data[i] == '-') {
+			i++
+		}
+		if i >= n || data[i] < '0' || data[i] > '9' {
+			return 0, false
+		}
+		i++
+		for i < n && data[i] >= '0' && data[i] <= '9' {
+			i++
+		}
+	}
+	return i, true
+}
+
+func writeCompactedJSONToHash(h hash.Hash, raw []byte) {
+	var buf [4096]byte
+	w := 0
+	flush := func() {
+		if w > 0 {
+			_, _ = h.Write(buf[:w])
+			w = 0
+		}
+	}
+	writeBytes := func(p []byte) {
+		if len(p) == 0 {
+			return
+		}
+		if len(p) >= len(buf)-w {
+			flush()
+			if len(p) >= len(buf) {
+				_, _ = h.Write(p)
+				return
+			}
+		}
+		w += copy(buf[w:], p)
+	}
+
+	inString := false
+	start := 0
+	n := len(raw)
+	for i := 0; i < n; {
+		if !inString {
+			c := raw[i]
+			if isJSONSpace(c) {
+				writeBytes(raw[start:i])
+				i++
+				for i < n && isJSONSpace(raw[i]) {
+					i++
+				}
+				start = i
+				continue
+			}
+			if c == '"' {
+				inString = true
+			}
+			i++
+			continue
+		}
+		for i+16 <= n {
+			s := raw[i : i+16]
+			w0 := binary.LittleEndian.Uint64(s)
+			w1 := binary.LittleEndian.Uint64(s[8:])
+			if (specialStringMask64(w0)|specialStringMask64(w1))&swarHi80 != 0 {
+				break
+			}
+			i += 16
+		}
+		for i+8 <= n {
+			if hasPotentialSpecialStringByte64(binary.LittleEndian.Uint64(raw[i:])) {
+				break
+			}
+			i += 8
+		}
+		for i < n && jsonStringSpecial[raw[i]] == strCharPlain {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		switch jsonStringSpecial[raw[i]] {
+		case strCharQuote:
+			inString = false
+			i++
+		case strCharEscape:
+			i += 2
+		case strCharHTML:
+			writeBytes(raw[start:i])
+			switch raw[i] {
+			case '<':
+				writeBytes(escHTMLlt)
+			case '>':
+				writeBytes(escHTMLgt)
+			case '&':
+				writeBytes(escHTMLam)
+			}
+			i++
+			start = i
+		case strCharE2:
+			if i+2 < n && raw[i+1] == 0x80 && (raw[i+2] == 0xA8 || raw[i+2] == 0xA9) {
+				writeBytes(raw[start:i])
+				if raw[i+2] == 0xA8 {
+					writeBytes(escU2028)
+				} else {
+					writeBytes(escU2029)
+				}
+				i += 3
+				start = i
+			} else {
+				i++
+			}
+		default:
+			i++
+		}
+	}
+	writeBytes(raw[start:])
+	flush()
+}
+
+func (s *Server) isStaleCapabilityRevisionInfo(info capabilityPlanInfo) bool {
+	if !info.revisionOK {
+		return false
+	}
+	if info.revision < s.latestRevision {
+		s.Logger.Info("skipped stale capability plan", "revision", info.revision, "latest_revision", s.latestRevision)
 		return true
 	}
-	s.commitCapabilityRevision(plan)
 	return false
 }
 
-func (s *Server) reloadAfterSync(ctx context.Context, plan json.RawMessage, syncErr error) string {
+func (s *Server) commitCapabilityRevisionInfo(info capabilityPlanInfo) {
+	if !info.revisionOK {
+		return
+	}
+	if info.revision > s.latestRevision {
+		s.latestRevision = info.revision
+	}
+}
+
+func (s *Server) acceptCapabilityRevisionInfo(info capabilityPlanInfo) bool {
+	if s.isStaleCapabilityRevisionInfo(info) {
+		return true
+	}
+	s.commitCapabilityRevisionInfo(info)
+	return false
+}
+
+func (s *Server) reloadAfterSyncWithPlan(ctx context.Context, info capabilityPlanInfo, syncErr error) string {
 	var applyErr *CapabilityApplyError
 	if syncErr != nil && !errors.As(syncErr, &applyErr) {
 		return ""
 	}
-	digest := planDigest(plan)
+	digest := info.digest
 	if syncErr == nil && digest != "" && digest == s.appliedPlan {
 		return ""
 	}
 	s.appliedPlan = ""
-	var meta struct {
-		Revision int64 `json:"revision"`
-	}
-	_ = json.Unmarshal(plan, &meta)
-	if err := s.Agent.SignalProviderReload(ctx, meta.Revision); err != nil {
+	if err := s.Agent.SignalProviderReload(ctx, info.revision); err != nil {
 		s.Logger.Warn("signal provider session reload", "error", err)
 		return "provider session reload was not signalled; agent sessions pick up the new configuration when they restart: " + err.Error()
 	}
 	if syncErr == nil {
 		s.appliedPlan = digest
 	}
-	s.Logger.Info("provider session reload signalled", "revision", meta.Revision)
+	s.Logger.Info("provider session reload signalled", "revision", info.revision)
 	return ""
 }
 
 func planDigest(plan json.RawMessage) string {
-	var fields map[string]json.RawMessage
-	if len(plan) == 0 || json.Unmarshal(plan, &fields) != nil || fields == nil {
-		return ""
-	}
-	delete(fields, "revision")
-	canonical, err := json.Marshal(fields)
-	if err != nil {
-		return ""
-	}
-	sum := sha256.Sum256(canonical)
-	return hex.EncodeToString(sum[:])
+	return inspectCapabilityPlan(plan).digest
 }
 
 func (s *Server) syncCapabilities(ctx context.Context, plan json.RawMessage) (CapabilityReport, error) {
@@ -1999,6 +2767,10 @@ func previewPortsEnv(ports []int) string {
 }
 
 func warmStartDigest(req Request, personalLoginDrivers []string) string {
+	return warmStartDigestWithPlan(req, personalLoginDrivers, planDigest(req.Capabilities))
+}
+
+func warmStartDigestWithPlan(req Request, personalLoginDrivers []string, capabilityDigest string) string {
 	h := sha256.New()
 	writeStr := func(v string) {
 		_, _ = io.WriteString(h, strconv.Itoa(len(v))+":")
@@ -2051,7 +2823,7 @@ func warmStartDigest(req Request, personalLoginDrivers []string) string {
 		writeStr(sec.Name)
 		writeStr(sec.Content)
 	}
-	writeStr("plan:" + planDigest(req.Capabilities))
+	writeStr("plan:" + capabilityDigest)
 	writeStr("policy:" + string(req.ManagedPolicy))
 	if req.T3SecretStoreKey != "" {
 		keySum := sha256.Sum256([]byte(req.T3SecretStoreKey))
