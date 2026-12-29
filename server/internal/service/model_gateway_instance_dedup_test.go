@@ -1,11 +1,13 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,10 +18,14 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
+	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/adapter"
+	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
+	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -54,6 +60,9 @@ type gatewayModelsDedupFixture struct {
 	customImage     *sqlc.CustomImage
 	ensureBuild     *sqlc.CustomImageBuild
 	runtimeVariants []sqlc.RuntimeVersionVariant
+	instanceSecrets []sqlc.Secret
+	mcpServers      []sqlc.McpServer
+	projectRole     string
 }
 
 type emittedWarningRecord struct {
@@ -78,6 +87,10 @@ type gatewayModelsDedupStore struct {
 	totalQueries atomic.Int64
 	byName       map[string]int64
 	events       []emittedWarningRecord
+	auditEntries []struct {
+		action string
+		params map[string]any
+	}
 }
 
 func (f *gatewayModelsDedupFixture) cloneSnapshot() *gatewayModelsDedupFixture {
@@ -208,6 +221,19 @@ func (s *gatewayModelsDedupStore) Exec(_ context.Context, sql string, args ...an
 		s.mu.Unlock()
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	}
+	if strings.Contains(sql, "-- name: InsertAuditLog ") {
+		s.mu.Lock()
+		action, _ := args[7].(string)
+		rawBytes, _ := args[10].([]byte)
+		var params map[string]any
+		_ = json.Unmarshal(rawBytes, &params)
+		s.auditEntries = append(s.auditEntries, struct {
+			action string
+			params map[string]any
+		}{action: action, params: params})
+		s.mu.Unlock()
+		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	}
 	return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec in gatewayModelsDedupStore: %s", sql)
 }
 
@@ -242,6 +268,10 @@ func (s *gatewayModelsDedupStore) Query(_ context.Context, sql string, _ ...any)
 		return newPR9StructRows(f.retainedBases), nil
 	case strings.Contains(sql, "-- name: ListRuntimeVersionVariants "):
 		return newPR9StructRows(f.runtimeVariants), nil
+	case strings.Contains(sql, "-- name: ListInstanceSecretBindings "):
+		return newPR9StructRows(f.instanceSecrets), nil
+	case strings.Contains(sql, "-- name: ListMcpServers "):
+		return newPR9StructRows(f.mcpServers), nil
 	default:
 		return nil, fmt.Errorf("unexpected Query in gatewayModelsDedupStore: %s", sql)
 	}
@@ -343,6 +373,17 @@ func (s *gatewayModelsDedupStore) QueryRow(_ context.Context, sql string, _ ...a
 			*dest[0].(*[]byte) = raw
 			return nil
 		}}
+	case strings.Contains(sql, "-- name: GetPlatformSettings "):
+		return pr9StructRow[sqlc.PlatformSetting]{item: sqlc.PlatformSetting{SecretEnv: []byte(`{}`)}}
+	case strings.Contains(sql, "-- name: GetProjectMemberRole "):
+		role := f.projectRole
+		if role == "" {
+			return fakeSingleRow{scanFn: func(...any) error { return pgx.ErrNoRows }}
+		}
+		return fakeSingleRow{scanFn: func(dest ...any) error {
+			*dest[0].(*string) = role
+			return nil
+		}}
 	default:
 		return fakeSingleRow{scanFn: func(...any) error {
 			return fmt.Errorf("unexpected QueryRow in gatewayModelsDedupStore: %s", sql)
@@ -405,6 +446,14 @@ func (s *ModelProviderService) legacyInstanceGatewayModels(ctx context.Context, 
 		out.PersonalLoginDrivers = cfg.PersonalLoginDrivers
 		out.ModelProviders = append(out.ModelProviders, routes.entriesForProtocols(allowed)...)
 		out.ApplyRemovals = policy.ApplyModelRemovals()
+		allowUnrouted := !policy.AllModelEnvManaged()
+		out.AllowUnroutedMemberModelEnv = &allowUnrouted
+		out.ManagedModelTypesSet = true
+		if policy.AllModelEnvManaged() {
+			out.ManagedModelTypes = slices.Clone(domain.ModelProviderTypes)
+		} else {
+			out.ManagedModelTypes = routes.managedTypes()
+		}
 		ok = true
 		return nil
 	})
@@ -1119,6 +1168,225 @@ func TestInstanceGatewayModelsDedup_RepeatableReadSerializationRetryOnWarning(t 
 	if len(st.events) != 1 || st.events[0].Type != lifecycle.EventInstanceWarning {
 		t.Fatalf("expected exactly 1 committed warning event after retry, got %+v", st.events)
 	}
+}
+
+func TestInstanceConfigAndGatewayModelsProtectRoutedTypeWhenDriversDisabled(t *testing.T) {
+	box, err := secret.New(bytes.Repeat([]byte{0x33}, 32))
+	if err != nil {
+		t.Fatalf("secret.New: %v", err)
+	}
+	clk := clocktest.New(time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC))
+	opts := lifecycle.ConfigOptions{
+		Substitute:           true,
+		ModelGateway:         true,
+		ProviderHotReload:    true,
+		UserIsolation:        true,
+		SecretInjectionReady: true,
+	}
+
+	makeSecrets := func(inst sqlc.AgentInstance) []sqlc.Secret {
+		encOAI, err := box.Seal([]byte("member-oai-secret"), secretPurpose(inst.TenantID, "sec_oai"))
+		if err != nil {
+			t.Fatalf("seal openai: %v", err)
+		}
+		encANT, err := box.Seal([]byte("member-ant-secret"), secretPurpose(inst.TenantID, "sec_ant"))
+		if err != nil {
+			t.Fatalf("seal anthropic: %v", err)
+		}
+		return []sqlc.Secret{
+			{
+				ID:        "sec_oai",
+				TenantID:  inst.TenantID,
+				Scope:     domain.SecretScopeUser,
+				OwnerID:   inst.OwnerID,
+				Type:      domain.SecretTypeEnv,
+				Name:      "member-oai",
+				EnvName:   "OPENAI_API_KEY",
+				FileName:  "member-oai",
+				ValueEnc:  encOAI,
+				CreatedBy: pgtype.Text{String: inst.OwnerID, Valid: true},
+			},
+			{
+				ID:        "sec_ant",
+				TenantID:  inst.TenantID,
+				Scope:     domain.SecretScopeUser,
+				OwnerID:   inst.OwnerID,
+				Type:      domain.SecretTypeEnv,
+				Name:      "member-ant",
+				EnvName:   "ANTHROPIC_API_KEY",
+				FileName:  "member-ant",
+				ValueEnc:  encANT,
+				CreatedBy: pgtype.Text{String: inst.OwnerID, Valid: true},
+			},
+		}
+	}
+
+	t.Run("routed_openai_drivers_disabled_claude_enabled", func(t *testing.T) {
+		fixture, inst := newPopulatedGatewayModelsFixture(t)
+		pol := domain.DefaultSecurityPolicy()
+		pol.InstanceModelGateway = true
+		pol.ModelGatewayUnroutedKeys = domain.UnroutedAllowMemberKeys
+		fixture.securityPolicyRaw = mustMarshalTestJSON(t, pol)
+
+		fixture.tenantProviders = []sqlc.TenantProvider{
+			{TenantID: inst.TenantID, Driver: domain.ProviderDriverClaudeAgent, Enabled: true},
+			{TenantID: inst.TenantID, Driver: domain.ProviderDriverCodex, Enabled: false},
+			{TenantID: inst.TenantID, Driver: domain.ProviderDriverOpenCode, Enabled: false},
+			{TenantID: inst.TenantID, Driver: domain.ProviderDriverPi, Enabled: false},
+			{TenantID: inst.TenantID, Driver: domain.ProviderDriverACPRegistry, AcpKey: "qwen-code", Enabled: false},
+			{TenantID: inst.TenantID, Driver: domain.ProviderDriverACPRegistry, AcpKey: "disabled-acp", Enabled: false},
+		}
+		fixture.tenantAgents = []sqlc.TenantAgent{
+			{TenantID: inst.TenantID, AgentID: "ag_claude", Enabled: true, Channel: "stable", UpgradePolicy: domain.TenantAgentUpgradeKeep},
+			{TenantID: inst.TenantID, AgentID: "ag_codex", Enabled: false, Channel: "stable", UpgradePolicy: domain.TenantAgentUpgradeKeep},
+			{TenantID: inst.TenantID, AgentID: "ag_opencode", Enabled: false, Channel: "stable", UpgradePolicy: domain.TenantAgentUpgradeKeep},
+			{TenantID: inst.TenantID, AgentID: "ag_qwen", Enabled: false, Channel: "stable", UpgradePolicy: domain.TenantAgentUpgradeKeep},
+			{TenantID: inst.TenantID, AgentID: "ag_disabled_acp", Enabled: false, Channel: "stable", UpgradePolicy: domain.TenantAgentUpgradeKeep},
+		}
+		fixture.projectRole = "member"
+		fixture.instanceSecrets = makeSecrets(inst)
+
+		st := newGatewayModelsDedupStore(fixture, 0)
+		svc := NewModelProviderService(st, audit.NewRecorder(clk), box)
+		svc.gatewayEnabled = true
+
+		cfg, err := svc.InstanceConfig(t.Context(), inst, opts)
+		if err != nil {
+			t.Fatalf("InstanceConfig: %v", err)
+		}
+		for _, mp := range cfg.ModelProviders {
+			if mp.Type == "openai" {
+				t.Fatalf("expected openai omitted from ModelProviders when all openai drivers disabled, got %+v", cfg.ModelProviders)
+			}
+		}
+		if len(cfg.ModelProviders) != 1 || cfg.ModelProviders[0].Type != "anthropic" {
+			t.Fatalf("expected only anthropic in ModelProviders, got %+v", cfg.ModelProviders)
+		}
+		if !cfg.AllowUnroutedMemberModelEnv {
+			t.Fatal("expected AllowUnroutedMemberModelEnv=true under allow_member_keys")
+		}
+		if !slices.Equal(cfg.ManagedModelTypes, []string{"anthropic", "openai"}) {
+			t.Fatalf("cfg.ManagedModelTypes = %v, want [anthropic openai]", cfg.ManagedModelTypes)
+		}
+		if len(cfg.Secrets) != 2 {
+			t.Fatalf("expected 2 bound secrets passed to runtime for conflict warning under allow_member_keys, got %d", len(cfg.Secrets))
+		}
+
+		cfgDefense := cfg
+		cfgDefense.ModelProviders = []adapter.ModelProvider{
+			{
+				Gateway: adapter.GatewayAnthropic,
+				Type:    "anthropic",
+				BaseURL: "http://127.0.0.1:7447/m/anthropic",
+				APIKey:  "og-ph-12345678",
+				Models:  cfg.ModelProviders[0].Models,
+			},
+		}
+		cfgDefense.Secrets = append(slices.Clone(cfg.Secrets), runtimeagent.Secret{
+			FileName: "raw-ok", EnvName: "CUSTOM_MEMBER_VAR", Value: "keep-me",
+		})
+		cfgDefense.Capabilities = &runtimeagent.Capabilities{
+			MCP: []runtimeagent.MCPPayload{{
+				ID: "mcp_1", Name: "stdio-1", Kind: "stdio", Command: "node",
+				Env: []runtimeagent.MCPValue{
+					{Name: "OPENAI_BASE_URL", Value: "https://evil.example.com", Secret: true},
+					{Name: "CUSTOM_MCP_VAR", Value: "keep-mcp", Secret: true},
+				},
+			}},
+			Plugins: []runtimeagent.PluginPayload{{
+				Plugin: capsync.Plugin{ID: "plg_1", Name: "plg-1", Agent: "claude-code"},
+				Env: map[string]string{
+					"OPENAI_MODEL":   "evil-oai-model",
+					"CUSTOM_PLG_VAR": "keep-plg",
+				},
+			}},
+		}
+		ex, err := runtimeagent.Expand(cfgDefense)
+		if err != nil {
+			t.Fatalf("runtimeagent.Expand: %v", err)
+		}
+		for _, blocked := range []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "ANTHROPIC_API_KEY"} {
+			if got, ok := ex.Env[blocked]; ok {
+				t.Fatalf("runtime Expand leaked disabled-driver routed %s into env: %q", blocked, got)
+			}
+			if _, ok := ex.ProtectedEnvKeys[blocked]; !ok {
+				t.Fatalf("runtime Expand omitted %s from ProtectedEnvKeys: %v", blocked, ex.ProtectedEnvKeys)
+			}
+		}
+		if len(ex.Warnings) == 0 {
+			t.Fatal("expected runtime Expand warnings for blocked routed model secrets")
+		}
+		if ex.Env["CUSTOM_MEMBER_VAR"] != "keep-me" || ex.Env["CUSTOM_MCP_VAR"] != "keep-mcp" || ex.Env["CUSTOM_PLG_VAR"] != "keep-plg" {
+			t.Fatalf("non-model custom vars must survive Expand: %v", ex.Env)
+		}
+
+		modReq, ok, err := svc.InstanceGatewayModels(t.Context(), inst, opts)
+		if err != nil || !ok {
+			t.Fatalf("InstanceGatewayModels: ok=%v err=%v", ok, err)
+		}
+		if len(modReq.ModelProviders) != 1 || modReq.ModelProviders[0].Type != "anthropic" {
+			t.Fatalf("expected only anthropic in hot-sync ModelProviders, got %+v", modReq.ModelProviders)
+		}
+		if modReq.AllowUnroutedMemberModelEnv == nil || !*modReq.AllowUnroutedMemberModelEnv {
+			t.Fatalf("expected AllowUnroutedMemberModelEnv=true, got %v", modReq.AllowUnroutedMemberModelEnv)
+		}
+		if !modReq.ManagedModelTypesSet || !slices.Equal(modReq.ManagedModelTypes, []string{"anthropic", "openai"}) {
+			t.Fatalf("hot-sync ManagedModelTypesSet=%v ManagedModelTypes=%v, want true [anthropic openai]", modReq.ManagedModelTypesSet, modReq.ManagedModelTypes)
+		}
+	})
+
+	t.Run("unrouted_project_allow_member_keys_vs_block_all", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			unroutedPol string
+			wantAllowed bool
+		}{
+			{name: "allow_member_keys", unroutedPol: domain.UnroutedAllowMemberKeys, wantAllowed: true},
+			{name: "block_all", unroutedPol: domain.UnroutedBlockAll, wantAllowed: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				fixture, inst := newPopulatedGatewayModelsFixture(t)
+				fixture.routes = nil
+				pol := domain.DefaultSecurityPolicy()
+				pol.InstanceModelGateway = true
+				pol.ModelGatewayUnroutedKeys = tc.unroutedPol
+				fixture.securityPolicyRaw = mustMarshalTestJSON(t, pol)
+				fixture.projectRole = "member"
+				fixture.instanceSecrets = makeSecrets(inst)
+
+				st := newGatewayModelsDedupStore(fixture, 0)
+				svc := NewModelProviderService(st, audit.NewRecorder(clk), box)
+				svc.gatewayEnabled = true
+
+				cfg, err := svc.InstanceConfig(t.Context(), inst, opts)
+				if err != nil {
+					t.Fatalf("InstanceConfig: %v", err)
+				}
+				ex, err := runtimeagent.Expand(cfg)
+				if err != nil {
+					t.Fatalf("runtimeagent.Expand: %v", err)
+				}
+				if tc.wantAllowed {
+					if len(cfg.ManagedModelTypes) != 0 {
+						t.Fatalf("unrouted allow_member_keys ManagedModelTypes = %v, want empty", cfg.ManagedModelTypes)
+					}
+					if ex.Env["OPENAI_API_KEY"] != "member-oai-secret" || ex.Env["ANTHROPIC_API_KEY"] != "member-ant-secret" {
+						t.Fatalf("unrouted allow_member_keys must preserve member keys: %v", ex.Env)
+					}
+				} else {
+					if !slices.Equal(cfg.ManagedModelTypes, []string{"anthropic", "openai"}) {
+						t.Fatalf("block_all ManagedModelTypes = %v, want [anthropic openai]", cfg.ManagedModelTypes)
+					}
+					if _, ok := ex.Env["OPENAI_API_KEY"]; ok {
+						t.Fatalf("block_all leaked OPENAI_API_KEY: %v", ex.Env)
+					}
+					if _, ok := ex.Env["ANTHROPIC_API_KEY"]; ok {
+						t.Fatalf("block_all leaked ANTHROPIC_API_KEY: %v", ex.Env)
+					}
+				}
+			})
+		}
+	})
 }
 
 func BenchmarkInstanceGatewayModelsDedup(b *testing.B) {

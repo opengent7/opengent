@@ -22,6 +22,22 @@ func TestSecretSpecNormalize(t *testing.T) {
 		{"env lower case", SecretSpec{Scope: "tenant", Type: "env", Name: "a", EnvName: "gh_token"}, false, "", ""},
 		{"env reserved", SecretSpec{Scope: "tenant", Type: "env", Name: "a", EnvName: "PATH"}, false, "", ""},
 		{"env reserved prefix", SecretSpec{Scope: "tenant", Type: "env", Name: "a", EnvName: "OPENGENT_TOKEN"}, false, "", ""},
+		{"env reserved claude config dir", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "CLAUDE_CONFIG_DIR"}, false, "", ""},
+		{"env reserved codex home", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "CODEX_HOME"}, false, "", ""},
+		{"env reserved codex sqlite home", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "CODEX_SQLITE_HOME"}, false, "", ""},
+		{"env reserved pi agent dir", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "PI_CODING_AGENT_DIR"}, false, "", ""},
+		{"env reserved opencode config", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "OPENCODE_CONFIG"}, false, "", ""},
+		{"env reserved opencode config dir", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "OPENCODE_CONFIG_DIR"}, false, "", ""},
+		{"env reserved opencode config content", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "OPENCODE_CONFIG_CONTENT"}, false, "", ""},
+		{"env reserved qwen auth type", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "QWEN_DEFAULT_AUTH_TYPE"}, false, "", ""},
+		{"env reserved qwen system settings", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "QWEN_CODE_SYSTEM_SETTINGS_PATH"}, false, "", ""},
+		{"env reserved node path", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "NODE_PATH"}, false, "", ""},
+		{"env reserved pythonpath", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "PYTHONPATH"}, false, "", ""},
+		{"env reserved pythonstartup", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "PYTHONSTARTUP"}, false, "", ""},
+		{"env reserved bash env", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "BASH_ENV"}, false, "", ""},
+		{"env reserved posix env", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "ENV"}, false, "", ""},
+		{"env reserved ld prefix", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "LD_AUDIT"}, false, "", ""},
+		{"env reserved dyld prefix", SecretSpec{Scope: "user", Type: "env", Name: "a", EnvName: "DYLD_INSERT_LIBRARIES"}, false, "", ""},
 		{"bad scope", SecretSpec{Scope: "global", Type: "env", Name: "a", EnvName: "A"}, false, "", ""},
 		{"bad type", SecretSpec{Scope: "tenant", Type: "ssh", Name: "a"}, false, "", ""},
 		{"bad name", SecretSpec{Scope: "tenant", Type: "file", Name: "../etc"}, false, "", ""},
@@ -93,6 +109,8 @@ func TestValidBindingEnvName(t *testing.T) {
 		{"openai not managed", "OPENAI_API_KEY", []string{"anthropic"}, true},
 		{"openai managed", "OPENAI_BASE_URL", []string{"openai"}, false},
 		{"openai key managed", "OPENAI_API_KEY", []string{"openai"}, false},
+		{"openai model managed", "OPENAI_MODEL", []string{"openai"}, false},
+		{"openai model unmanaged", "OPENAI_MODEL", []string{"anthropic"}, true},
 		{"other variable", "GH_TOKEN", []string{"anthropic", "openai"}, true},
 		{"similar name", "OPENAI_ORG_ID", []string{"openai"}, true},
 	}
@@ -102,7 +120,7 @@ func TestValidBindingEnvName(t *testing.T) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
 	}
-	if ModelEnvType("ANTHROPIC_MODEL") != "anthropic" || ModelEnvType("OPENAI_API_KEY") != "openai" || ModelEnvType("PATH") != "" {
+	if ModelEnvType("ANTHROPIC_MODEL") != "anthropic" || ModelEnvType("OPENAI_API_KEY") != "openai" || ModelEnvType("OPENAI_MODEL") != "openai" || ModelEnvType("PATH") != "" {
 		t.Fatal("model env types")
 	}
 }

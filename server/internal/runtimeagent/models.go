@@ -19,17 +19,20 @@ import (
 )
 
 type ModelsRequest struct {
-	RunOpID                string                  `json:"run_op_id,omitempty"`
-	ConfigSeq              int64                   `json:"config_seq,omitempty"`
-	PolicyGeneration       int64                   `json:"policy_generation,omitempty"`
-	ModelProviders         []adapter.ModelProvider `json:"model_providers"`
-	ApplyRemovals          bool                    `json:"apply_removals,omitempty"`
-	DriverPolicyEnforced   bool                    `json:"driver_policy_enforced,omitempty"`
-	DriverPolicies         []adapter.DriverPolicy  `json:"driver_policies,omitempty"`
-	PersonalLoginPolicySet bool                    `json:"personal_login_policy_set,omitempty"`
-	PersonalLoginDrivers   []string                `json:"personal_login_drivers,omitempty"`
-	ACPAgentsSet           bool                    `json:"acp_agents_set,omitempty"`
-	ACPAgents              []adapter.ACPAgent      `json:"acp_agents,omitempty"`
+	RunOpID                     string                  `json:"run_op_id,omitempty"`
+	ConfigSeq                   int64                   `json:"config_seq,omitempty"`
+	PolicyGeneration            int64                   `json:"policy_generation,omitempty"`
+	ModelProviders              []adapter.ModelProvider `json:"model_providers"`
+	ApplyRemovals               bool                    `json:"apply_removals,omitempty"`
+	DriverPolicyEnforced        bool                    `json:"driver_policy_enforced,omitempty"`
+	DriverPolicies              []adapter.DriverPolicy  `json:"driver_policies,omitempty"`
+	PersonalLoginPolicySet      bool                    `json:"personal_login_policy_set,omitempty"`
+	PersonalLoginDrivers        []string                `json:"personal_login_drivers,omitempty"`
+	AllowUnroutedMemberModelEnv *bool                   `json:"allow_unrouted_member_model_env,omitempty"`
+	ManagedModelTypesSet        bool                    `json:"managed_model_types_set,omitempty"`
+	ManagedModelTypes           []string                `json:"managed_model_types,omitempty"`
+	ACPAgentsSet                bool                    `json:"acp_agents_set,omitempty"`
+	ACPAgents                   []adapter.ACPAgent      `json:"acp_agents,omitempty"`
 }
 
 var defaultModelEnv = []string{"ANTHROPIC_MODEL", qwencode.EnvModel}
@@ -148,6 +151,12 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 	if req.PersonalLoginPolicySet {
 		next.PersonalLoginDrivers = nextPersonal
 	}
+	if req.AllowUnroutedMemberModelEnv != nil {
+		next.AllowUnroutedMemberModelEnv = *req.AllowUnroutedMemberModelEnv
+	}
+	if req.ManagedModelTypesSet {
+		next.ManagedModelTypes = slices.Clone(req.ManagedModelTypes)
+	}
 	var nextOrigACP []adapter.ACPAgent
 	var keptACP []adapter.ACPAgent
 	var toInstallACP []adapter.ACPAgent
@@ -247,10 +256,10 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		rawBaseline  json.RawMessage
 	)
 	if a.capBaseline != nil {
-		updated := a.capBaseline.withCodexProvider(ex.Plan.CodexProvider)
+		updated := a.capBaseline.withModelSync(ex.Plan.CodexProvider, ex.ProtectedEnvKeys)
 		nextBaseline = &updated
 	} else {
-		updated, berr := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, ex.Plan.CodexProvider, a.applied != nil)
+		updated, berr := buildCapabilityBaseline(a.runEnv, a.baseEnv, a.pkgEnv, a.modelSubstituted, a.capEnvKeys, ex.ProtectedEnvKeys, ex.Plan.CodexProvider, a.applied != nil)
 		if berr != nil {
 			a.cfg.Logger.Warn("build capability baseline after model sync", "error", berr)
 			writeErrorWithSync(http.StatusInternalServerError, errors.New("build capability baseline"), false)
@@ -258,6 +267,7 @@ func (a *Agent) putModels(w http.ResponseWriter, r *http.Request) {
 		}
 		nextBaseline = &updated
 	}
+	a.protectedEnvKeys = ex.ProtectedEnvKeys
 	if b, merr := json.Marshal(nextBaseline); merr == nil {
 		rawBaseline = b
 	}

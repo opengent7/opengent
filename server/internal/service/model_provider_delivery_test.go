@@ -17,6 +17,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
+	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -41,8 +42,10 @@ func (s *fakeProviderDeliveryStore) WithScopeTx(_ context.Context, _ store.Scope
 }
 
 type fakeProviderDeliveryDB struct {
-	providerRow sqlc.ListModelProvidersWithKeysRow
-	policyJSON  []byte
+	providerRow     sqlc.ListModelProvidersWithKeysRow
+	policyJSON      []byte
+	instanceSecrets []sqlc.Secret
+	projectRole     string
 }
 
 func (db *fakeProviderDeliveryDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -53,6 +56,8 @@ func (db *fakeProviderDeliveryDB) Query(_ context.Context, query string, _ ...an
 	switch {
 	case strings.Contains(query, "model_providers"):
 		return &fakeModelProviderRows{rows: []sqlc.ListModelProvidersWithKeysRow{db.providerRow}}, nil
+	case strings.Contains(query, "-- name: ListInstanceSecretBindings "):
+		return newPR9StructRows(db.instanceSecrets), nil
 	default:
 		return &secretEmptyRows{}, nil
 	}
@@ -64,6 +69,13 @@ func (db *fakeProviderDeliveryDB) QueryRow(_ context.Context, query string, _ ..
 		return secretSingleRow{vals: []any{db.policyJSON}}
 	case strings.Contains(query, "provider_policy"):
 		return secretSingleRow{vals: []any{[]byte(`{}`)}}
+	case strings.Contains(query, "-- name: GetPlatformSettings "):
+		return pr9StructRow[sqlc.PlatformSetting]{item: sqlc.PlatformSetting{SecretEnv: []byte(`{}`)}}
+	case strings.Contains(query, "-- name: GetProjectMemberRole "):
+		if db.projectRole == "" {
+			return secretSingleRow{err: pgx.ErrNoRows}
+		}
+		return secretSingleRow{vals: []any{db.projectRole}}
 	case strings.Contains(query, "SELECT EXISTS"):
 		return secretSingleRow{vals: []any{false}}
 	case strings.Contains(query, "INSERT INTO audit_logs"):
@@ -209,5 +221,70 @@ func TestModelProviderDirectKeysAndT3SecretStoreKeyFailClosedOnReadiness(t *test
 		_, err := svc.InstanceConfig(context.Background(), inst, lifecycle.ConfigOptions{UserIsolation: true, SecretInjectionReady: true})
 		require.Error(t, err)
 		require.False(t, errors.Is(err, pgx.ErrNoRows))
+	})
+
+	t.Run("legacy_substitute_fallback_to_direct_preserves_member_key_override", func(t *testing.T) {
+		encMemberKey, err := box.Seal([]byte("sk-member-override"), secretPurpose("tnt_1", "sec_member_oai"))
+		require.NoError(t, err)
+		instWithOwner := sqlc.AgentInstance{ID: "ins_1", TenantID: "tnt_1", ProjectID: "prj_1", OwnerID: "usr_1"}
+		memberSecret := sqlc.Secret{
+			ID:        "sec_member_oai",
+			TenantID:  "tnt_1",
+			Scope:     domain.SecretScopeUser,
+			OwnerID:   "usr_1",
+			Type:      domain.SecretTypeEnv,
+			Name:      "member-oai",
+			EnvName:   "OPENAI_API_KEY",
+			FileName:  "member-oai",
+			ValueEnc:  encMemberKey,
+			CreatedBy: pgtype.Text{String: "usr_1", Valid: true},
+		}
+
+		subRow := row
+		subRow.CredentialMode = domain.CredentialSubstitute
+
+		dbDirectFallback := &fakeProviderDeliveryDB{
+			providerRow:     subRow,
+			policyJSON:      policyJSON,
+			instanceSecrets: []sqlc.Secret{memberSecret},
+			projectRole:     "member",
+		}
+		svcDirectFallback := NewModelProviderService(&fakeProviderDeliveryStore{db: dbDirectFallback}, audit.NewRecorder(clk), box)
+		cfgDirect, err := svcDirectFallback.InstanceConfig(context.Background(), instWithOwner, lifecycle.ConfigOptions{
+			Substitute:           false,
+			UserIsolation:        true,
+			SecretInjectionReady: true,
+		})
+		require.NoError(t, err)
+		require.Empty(t, cfgDirect.ManagedModelTypes, "DeliverDirect fallback must not mark type as managed")
+		require.Len(t, cfgDirect.ModelProviders, 1)
+		require.False(t, cfgDirect.ModelProviders[0].Substitute)
+		require.Len(t, cfgDirect.Secrets, 1)
+		require.Equal(t, "OPENAI_API_KEY", cfgDirect.Secrets[0].EnvName)
+		exDirect, err := runtimeagent.Expand(cfgDirect)
+		require.NoError(t, err)
+		require.Equal(t, "sk-member-override", exDirect.Env["OPENAI_API_KEY"], "direct fallback must preserve member key override")
+
+		dbSub := &fakeProviderDeliveryDB{
+			providerRow:     subRow,
+			policyJSON:      policyJSON,
+			instanceSecrets: []sqlc.Secret{memberSecret},
+			projectRole:     "member",
+		}
+		svcSub := NewModelProviderService(&fakeProviderDeliveryStore{db: dbSub}, audit.NewRecorder(clk), box)
+		cfgSub, err := svcSub.InstanceConfig(context.Background(), instWithOwner, lifecycle.ConfigOptions{
+			Substitute:           true,
+			UserIsolation:        true,
+			SecretInjectionReady: true,
+		})
+		require.NoError(t, err)
+		require.Equal(t, []string{"openai"}, cfgSub.ManagedModelTypes)
+		require.Len(t, cfgSub.ModelProviders, 1)
+		require.True(t, cfgSub.ModelProviders[0].Substitute)
+		require.Len(t, cfgSub.Secrets, 1)
+		exSub, err := runtimeagent.Expand(cfgSub)
+		require.NoError(t, err)
+		require.NotEqual(t, "sk-member-override", exSub.Env["OPENAI_API_KEY"], "DeliverSubstitute must protect OPENAI_API_KEY in Expand")
+		require.NotEmpty(t, exSub.Warnings, "DeliverSubstitute must warn about conflicting member OPENAI_API_KEY")
 	})
 }

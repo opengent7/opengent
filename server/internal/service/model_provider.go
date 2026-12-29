@@ -1012,12 +1012,20 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		}
 		cfg.ModelGatewayOnly = source != domain.ModelSourceProviders
 		cfg.ModelGatewayUnavailable = source == domain.ModelSourceNone
+		cfg.AllowUnroutedMemberModelEnv = cfg.ModelGatewayOnly && !policy.AllModelEnvManaged()
 		cfg.EntryModelEnv = opts.ProviderHotReload && cfg.ModelGatewayOnly
 		if cfg.ModelGatewayOnly {
 			if source == domain.ModelSourceGateway {
 				if routes, err = listInstanceGatewayRoutes(ctx, q, inst); err != nil {
 					return err
 				}
+				cfg.ManagedModelTypes = routes.managedTypes()
+			} else if policy.InstanceModelGateway && !policy.AllModelEnvManaged() {
+				configuredRoutes, err := listInstanceGatewayRoutes(ctx, q, inst)
+				if err != nil {
+					return err
+				}
+				cfg.ManagedModelTypes = configuredRoutes.managedTypes()
 			}
 			providerPol, err := resolveInstanceProviderPolicy(ctx, q, inst.TenantID, routes.availableProtocols(), onPool)
 			if err != nil {
@@ -1070,6 +1078,9 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 				delivery := domain.ModelProviderDelivery(r.CredentialMode, opts.Substitute, directAllowed)
 				if delivery == domain.DeliverNone {
 					continue
+				}
+				if delivery == domain.DeliverSubstitute && !slices.Contains(cfg.ManagedModelTypes, r.Type) {
+					cfg.ManagedModelTypes = append(cfg.ManagedModelTypes, r.Type)
 				}
 				var models []adapter.Model
 				if err := json.Unmarshal(r.Models, &models); err != nil {
@@ -1141,6 +1152,11 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 					return err
 				}
 			}
+		}
+		if policy.AllModelEnvManaged() {
+			cfg.ManagedModelTypes = slices.Clone(domain.ModelProviderTypes)
+		} else {
+			slices.Sort(cfg.ManagedModelTypes)
 		}
 		secrets, secretIDs, skipped, err := instanceSecrets(ctx, q, s.box, inst, readiness)
 		if err != nil {

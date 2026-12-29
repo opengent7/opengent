@@ -21,6 +21,7 @@ type capabilityBaseline struct {
 	PkgEnv                map[string]string      `json:"pkg_env,omitempty"`
 	ModelSubstituted      bool                   `json:"model_substituted,omitempty"`
 	CapEnvKeys            []string               `json:"cap_env_keys,omitempty"`
+	ProtectedEnvKeys      []string               `json:"protected_env_keys,omitempty"`
 	CodexProvider         *capsync.CodexProvider `json:"codex_provider,omitempty"`
 	ApplyFinalize         bool                   `json:"apply_finalize,omitempty"`
 }
@@ -49,6 +50,7 @@ func buildCapabilityBaseline(
 	runEnv, baseEnv, pkgEnv map[string]string,
 	modelSubstituted bool,
 	capEnvKeys map[string]struct{},
+	protectedEnvKeys map[string]struct{},
 	provider *capsync.CodexProvider,
 	applyFinalize bool,
 ) (capabilityBaseline, error) {
@@ -56,7 +58,19 @@ func buildCapabilityBaseline(
 	if err != nil {
 		return capabilityBaseline{}, err
 	}
-	return buildCapabilityBaselineWithNonce(nonce, runEnv, baseEnv, pkgEnv, modelSubstituted, capEnvKeys, provider, applyFinalize), nil
+	return buildCapabilityBaselineWithNonce(nonce, runEnv, baseEnv, pkgEnv, modelSubstituted, capEnvKeys, protectedEnvKeys, provider, applyFinalize), nil
+}
+
+func sortedEnvKeys(keys map[string]struct{}) []string {
+	if len(keys) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(keys))
+	for k := range keys {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func buildCapabilityBaselineWithNonce(
@@ -64,6 +78,7 @@ func buildCapabilityBaselineWithNonce(
 	runEnv, baseEnv, pkgEnv map[string]string,
 	modelSubstituted bool,
 	capEnvKeys map[string]struct{},
+	protectedEnvKeys map[string]struct{},
 	provider *capsync.CodexProvider,
 	applyFinalize bool,
 ) capabilityBaseline {
@@ -72,6 +87,8 @@ func buildCapabilityBaselineWithNonce(
 		RunEnvHash:            make(map[string]string, len(runEnv)),
 		RunHasLoopbackNoProxy: hasNoProxyEntry(runEnv["NO_PROXY"], "127.0.0.1") && hasNoProxyEntry(runEnv["NO_PROXY"], "localhost"),
 		ModelSubstituted:      modelSubstituted,
+		CapEnvKeys:            sortedEnvKeys(capEnvKeys),
+		ProtectedEnvKeys:      sortedEnvKeys(protectedEnvKeys),
 		ApplyFinalize:         applyFinalize,
 	}
 	for k, v := range runEnv {
@@ -86,13 +103,6 @@ func buildCapabilityBaselineWithNonce(
 	if len(pkgEnv) > 0 {
 		b.PkgEnv = maps.Clone(pkgEnv)
 	}
-	if len(capEnvKeys) > 0 {
-		b.CapEnvKeys = make([]string, 0, len(capEnvKeys))
-		for k := range capEnvKeys {
-			b.CapEnvKeys = append(b.CapEnvKeys, k)
-		}
-		slices.Sort(b.CapEnvKeys)
-	}
 	if provider != nil {
 		cp := *provider
 		b.CodexProvider = &cp
@@ -100,7 +110,7 @@ func buildCapabilityBaselineWithNonce(
 	return b
 }
 
-func (b capabilityBaseline) withCodexProvider(provider *capsync.CodexProvider) capabilityBaseline {
+func (b capabilityBaseline) withModelSync(provider *capsync.CodexProvider, protectedEnvKeys map[string]struct{}) capabilityBaseline {
 	out := b
 	if provider != nil {
 		cp := *provider
@@ -108,6 +118,7 @@ func (b capabilityBaseline) withCodexProvider(provider *capsync.CodexProvider) c
 	} else {
 		out.CodexProvider = nil
 	}
+	out.ProtectedEnvKeys = sortedEnvKeys(protectedEnvKeys)
 	return out
 }
 
@@ -140,7 +151,11 @@ func capabilityPlanAgainstBaseline(
 		managed[name] = struct{}{}
 		return true
 	}
-	plan := buildCapabilityPlan(c, set)
+	protected := make(map[string]bool, len(b.ProtectedEnvKeys))
+	for _, k := range b.ProtectedEnvKeys {
+		protected[k] = true
+	}
+	plan := buildCapabilityPlan(c, set, protected, warn)
 	if b.CodexProvider != nil {
 		cp := *b.CodexProvider
 		plan.CodexProvider = &cp

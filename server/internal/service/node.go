@@ -620,7 +620,7 @@ func (s *NodeService) recoverStoppedInstances(ctx context.Context, tenantID, nod
 				reason string
 				params map[string]any
 			)
-			if inst.ActualState == "running" && inst.ActualDetail == "identity_missing" {
+			if inst.ActualState == "running" && inst.ActualDetail == "identity_missing" && inst.SessionRevokeVersion == 0 {
 				op, _, err = lifecycle.BeginIdentityRepair(ctx, q, tx, s.queue, inst, lifecycle.Actor{System: true}, "")
 				action, reason = "startInstance", "identity_missing"
 				params = map[string]any{

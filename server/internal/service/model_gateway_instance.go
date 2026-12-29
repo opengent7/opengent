@@ -79,6 +79,16 @@ func (r instanceGatewayRoutes) entries() []adapter.ModelProvider {
 	return r.entriesForProtocols(nil)
 }
 
+func (r instanceGatewayRoutes) managedTypes() []string {
+	var out []string
+	for _, e := range r.entries() {
+		if !slices.Contains(out, e.Type) {
+			out = append(out, e.Type)
+		}
+	}
+	return out
+}
+
 func (r instanceGatewayRoutes) entriesForProtocols(allowed map[string]bool) []adapter.ModelProvider {
 	var out []adapter.ModelProvider
 	for _, proto := range instanceGatewayProtocols {
@@ -167,6 +177,14 @@ func (s *ModelProviderService) InstanceGatewayModels(ctx context.Context, inst s
 			out.PersonalLoginDrivers = cfg.PersonalLoginDrivers
 			out.ModelProviders = append(out.ModelProviders, routes.entriesForProtocols(allowed)...)
 			out.ApplyRemovals = policy.ApplyModelRemovals()
+			allowUnrouted := !policy.AllModelEnvManaged()
+			out.AllowUnroutedMemberModelEnv = &allowUnrouted
+			out.ManagedModelTypesSet = true
+			if policy.AllModelEnvManaged() {
+				out.ManagedModelTypes = slices.Clone(domain.ModelProviderTypes)
+			} else {
+				out.ManagedModelTypes = routes.managedTypes()
+			}
 			ok = true
 			return nil
 		})

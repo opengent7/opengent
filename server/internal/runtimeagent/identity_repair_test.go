@@ -581,3 +581,45 @@ func TestPutConfigInPlaceIdentityRepairPhaseBAndReleaseOnFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestPutConfigInPlaceIdentityRepairRespectsAllowWarmFalse(t *testing.T) {
+	t.Parallel()
+	init := &repairFakeInit{
+		installsMatched: true,
+		reservationID:   "res_cold",
+		status:          oginit.Status{RuntimeRunning: true},
+	}
+	a := &Agent{cfg: Config{Init: init, Logger: quiet}}
+	body, err := json.Marshal(ConfigRequest{
+		RunOpID:               "op_cold_repair",
+		ConfigSeq:             1,
+		InPlaceIdentityRepair: true,
+		AllowWarm:             false,
+		T3SecretStoreKey:      "ephemeral-key-cold",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	a.putConfig(rec, httptest.NewRequest(http.MethodPut, "/v1/config", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on cold identity repair, got %d body=%s", rec.Code, rec.Body.String())
+	}
+	var sawReserveOnly, sawPhaseBStart bool
+	for _, r := range init.reqs {
+		if r.Op != oginit.OpStartRuntime {
+			continue
+		}
+		if r.AllowWarm || r.WarmOrReserveOnly {
+			t.Fatalf("AllowWarm=false must never send warm adoption request: %+v", r)
+		}
+		if r.ReserveOnly {
+			sawReserveOnly = true
+		} else if r.ColdStartReservationID == "res_cold" {
+			sawPhaseBStart = true
+		}
+	}
+	if !sawReserveOnly || !sawPhaseBStart {
+		t.Fatalf("expected ReserveOnly followed by cold Phase B start, got %+v", init.reqs)
+	}
+}

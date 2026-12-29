@@ -115,7 +115,7 @@ func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentVie
 
 func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in TenantAgentUpdate) (TenantAgentView, error) {
 	var out TenantAgentView
-	err := s.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, userID string) error {
+	err := s.tenantAgentsWrite(ctx, func(q *sqlc.Queries, tx pgx.Tx, tenantID, userID string) error {
 		a, err := agentByRef(ctx, q, ref)
 		if err != nil {
 			return err
@@ -244,14 +244,21 @@ func (s *CatalogService) UpdateTenantAgent(ctx context.Context, ref string, in T
 		if err := s.loadTenantAgent(ctx, q, tenantID, a, &out); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, q, audit.Entry{Action: "updateTenantAgent", ResourceType: "tenant_agent", ResourceID: a.ID, Params: params})
+		if err := s.audit.Record(ctx, q, audit.Entry{Action: "updateTenantAgent", ResourceType: "tenant_agent", ResourceID: a.ID, Params: params}); err != nil {
+			return err
+		}
+		if a.Kind == domain.AgentKindACP && s.instanceSync != nil &&
+			(in.Enabled != nil || in.PinnedVersion != nil || in.Channel != nil || in.VersionRange != nil || in.UpgradePolicy != nil) {
+			return s.instanceSync.EnqueueCapabilitySync(ctx, tx, tenantID, "")
+		}
+		return nil
 	})
 	return out, err
 }
 
 func (s *CatalogService) UpgradeTenantAgentInstances(ctx context.Context, ref string) (UpgradeTenantAgentInstancesResult, error) {
 	var out UpgradeTenantAgentInstancesResult
-	err := s.tenantAgents(ctx, func(q *sqlc.Queries, tenantID, _ string) error {
+	err := s.tenantAgentsWrite(ctx, func(q *sqlc.Queries, tx pgx.Tx, tenantID, _ string) error {
 		a, err := agentByRef(ctx, q, ref)
 		if err != nil {
 			return err
@@ -264,12 +271,18 @@ func (s *CatalogService) UpgradeTenantAgentInstances(ctx context.Context, ref st
 			return err
 		}
 		out = UpgradeTenantAgentInstancesResult{AgentKey: a.Key, AffectedInstances: affected}
-		return s.audit.Record(ctx, q, audit.Entry{
+		if err := s.audit.Record(ctx, q, audit.Entry{
 			Action:       "upgradeTenantAgentInstances",
 			ResourceType: "tenant_agent",
 			ResourceID:   a.ID,
 			Params:       map[string]any{"agent": a.Key, "affected_instances": affected},
-		})
+		}); err != nil {
+			return err
+		}
+		if a.Kind == domain.AgentKindACP && affected > 0 && s.instanceSync != nil {
+			return s.instanceSync.EnqueueCapabilitySync(ctx, tx, tenantID, "")
+		}
+		return nil
 	})
 	return out, err
 }
@@ -306,6 +319,27 @@ func (s *CatalogService) tenantAgents(ctx context.Context, fn func(q *sqlc.Queri
 	}
 	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
 		return fn(q, sc.TenantID, p.UserID)
+	}); err != nil {
+		return fmt.Errorf("tenant agents: %w", err)
+	}
+	return nil
+}
+
+func (s *CatalogService) tenantAgentsWrite(ctx context.Context, fn func(q *sqlc.Queries, tx pgx.Tx, tenantID, userID string) error) error {
+	sc, p, err := tenantAuth(ctx, authz.AgentManage)
+	if err != nil {
+		return err
+	}
+	if s.instanceSync != nil {
+		if err := s.store.WithScopeTx(ctx, sc, func(q *sqlc.Queries, tx pgx.Tx) error {
+			return fn(q, tx, sc.TenantID, p.UserID)
+		}); err != nil {
+			return fmt.Errorf("tenant agents: %w", err)
+		}
+		return nil
+	}
+	if err := s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
+		return fn(q, nil, sc.TenantID, p.UserID)
 	}); err != nil {
 		return fmt.Errorf("tenant agents: %w", err)
 	}

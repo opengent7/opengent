@@ -92,7 +92,11 @@ func BeginIdentityRepair(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, queue 
 	if idempotencyKey == "" || !strings.HasPrefix(idempotencyKey, IdentityRepairIdempotencyPrefix) {
 		idempotencyKey = IdentityRepairIdempotencyPrefix + ids.New(ids.Operation)
 	}
-	return Begin(ctx, q, tx, queue, inst, OpStart, domain.StateRunning, actor, idempotencyKey)
+	targetState := domain.StateRunning
+	if inst.SessionRevokeVersion > 0 {
+		targetState = domain.StateRestarting
+	}
+	return Begin(ctx, q, tx, queue, inst, OpStart, targetState, actor, idempotencyKey)
 }
 
 func IsSystemInPlaceIdentityRepair(op sqlc.Operation) bool {

@@ -265,7 +265,7 @@ ARG RUNTIME_VERSION=""
 ARG RUNTIME_AGENT_VERSION=""
 ARG MIN_CLIENT_VERSION=""
 ARG SETTINGS_DEFAULTS_DIGEST=""
-ARG RUNTIME_FEATURES="ide:code-server,acp:qwen-code,agent-packages,managed_policy"
+ARG RUNTIME_FEATURES="ide:code-server,acp:qwen-code,agent-packages,managed_policy,provider_hot_reload"
 RUN --mount=type=bind,source=scripts/write-runtime-manifest.py,target=/tmp/write-runtime-manifest.py,ro \
     --mount=type=bind,source=scripts/detect-controlled-access-v2.py,target=/tmp/detect-controlled-access-v2.py,ro \
     set -eu; \

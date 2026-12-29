@@ -44,6 +44,7 @@ type Expanded struct {
 	ACPAgents                    []string
 	BaseEnv                      map[string]string
 	CapEnvKeys                   map[string]struct{}
+	ProtectedEnvKeys             map[string]struct{}
 	ManagedProjection            *domain.ManagedProjection
 	LegacyUnsupportedMCPs        []string
 }
@@ -141,6 +142,19 @@ func toProviderEnvList(env map[string]string) []map[string]any {
 		})
 	}
 	return out
+}
+
+func protectManagedModelTypeEnv(protected map[string]bool, modelType string) {
+	switch modelType {
+	case "anthropic":
+		for _, k := range claudecode.EnvNames {
+			protected[k] = true
+		}
+	case "openai":
+		for _, k := range codex.EnvNames {
+			protected[k] = true
+		}
+	}
 }
 
 func protectAllGatewayModelEnv(protected map[string]bool) {
@@ -299,8 +313,17 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	if req.EntryModelEnv && req.ModelBaseURL != "" && domain.SafeManagedPolicyLoopbackURL(req.ModelBaseURL) {
 		out.Env[EnvModelProxyURL] = req.ModelBaseURL
 	}
-	if req.EntryModelEnv && req.ModelGatewayOnly {
+	if req.EntryModelEnv && req.ModelGatewayOnly && !req.AllowUnroutedMemberModelEnv {
 		protectAllGatewayModelEnv(protected)
+	}
+	for _, modelType := range req.ManagedModelTypes {
+		protectManagedModelTypeEnv(protected, modelType)
+	}
+	for _, p := range sources {
+		if !p.Managed() {
+			continue
+		}
+		protectManagedModelTypeEnv(protected, p.Type)
 	}
 	var enabledDrivers []string
 	var allowedInstalledDrivers []string
@@ -480,11 +503,21 @@ func Expand(req ConfigRequest) (Expanded, error) {
 	if hasGatewayProxyMCP(req.Capabilities) {
 		protected[MCPGatewayAuthEnv] = true
 	}
+	if len(protected) > 0 {
+		out.ProtectedEnvKeys = make(map[string]struct{}, len(protected))
+		for k, on := range protected {
+			if on {
+				out.ProtectedEnvKeys[k] = struct{}{}
+			}
+		}
+	}
 	for _, s := range req.Secrets {
 		switch {
 		case s.EnvName == "":
 		case protected[s.EnvName]:
 			out.Warnings = append(out.Warnings, fmt.Sprintf("secret %s not injected as %s: the variable is managed by the platform model configuration", s.FileName, s.EnvName))
+		case domain.ValidEnvNameAllowing(s.EnvName, domain.BindableT3EnvCandidates) != nil:
+			out.Warnings = append(out.Warnings, fmt.Sprintf("secret %s not injected as %s: the environment variable is reserved by the platform", s.FileName, s.EnvName))
 		case s.EnvName == codex.LaunchArgsEnv && codex.TokenSharingLaunchArgs(s.Value):
 			out.Warnings = append(out.Warnings, fmt.Sprintf("secret %s not injected as %s: personal subscription launch arguments are not allowed", s.FileName, s.EnvName))
 		default:
@@ -499,7 +532,7 @@ func Expand(req ConfigRequest) (Expanded, error) {
 		out.LegacyUnsupportedMCPs = slices.Clone(req.Capabilities.LegacyUnsupportedMCPs)
 		capabilities := authorizedCapabilities(req.Capabilities, out.ManagedProjection)
 		var conflict bool
-		plan, capKeys := capabilityPlan(capabilities, out.Env, func(format string, args ...any) {
+		plan, capKeys := capabilityPlan(capabilities, out.Env, protected, func(format string, args ...any) {
 			out.Warnings = append(out.Warnings, fmt.Sprintf(format, args...))
 			conflict = true
 		})

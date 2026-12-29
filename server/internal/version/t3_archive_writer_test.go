@@ -679,7 +679,7 @@ sys.exit(1)
 		for _, want := range []string{
 			"T3_VERSION=1.2.3",
 			"RUNTIME_VERSION=v0.1.15",
-			"RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy",
+			"RUNTIME_FEATURES=trusted_issuer,mcp_assertion,ide:code-server,acp:qwen-code,agent-packages,managed_policy,provider_hot_reload",
 		} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("dry-run output missing %q: %s", want, text)

@@ -581,7 +581,7 @@ func TestOldControlPlaneBootGeneratesVerifiableBootDrainRunID(t *testing.T) {
 	origBaseRand := baselineRandReader
 	baselineRandReader = errRandReader{err: errors.New("no entropy")}
 	t.Cleanup(func() { baselineRandReader = origBaseRand })
-	if _, err := buildCapabilityBaseline(map[string]string{"K": "V"}, nil, nil, false, nil, nil, false); err == nil {
+	if _, err := buildCapabilityBaseline(map[string]string{"K": "V"}, nil, nil, false, nil, nil, nil, false); err == nil {
 		t.Fatal("buildCapabilityBaseline must fail closed when entropy source fails")
 	}
 }

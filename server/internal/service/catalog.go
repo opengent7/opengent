@@ -35,6 +35,7 @@ type CatalogService struct {
 	runtimeInspector   func(ctx context.Context, imageRef string) (domain.RuntimeManifest, error)
 	autoVerifier       func(ctx context.Context, runtimeID string, revision int64, actorID string, system bool) (string, error)
 	upstreamSyncer     *AgentVersionSyncer
+	instanceSync       CapabilitySyncer
 }
 
 func (s *CatalogService) SetRuntimePublishedHook(fn func(ctx context.Context, rv sqlc.RuntimeVersion)) {
@@ -51,6 +52,10 @@ func (s *CatalogService) SetRuntimeInspector(fn func(ctx context.Context, imageR
 
 func (s *CatalogService) SetRuntimeAutoVerifier(fn func(ctx context.Context, runtimeID string, revision int64, actorID string, system bool) (string, error)) {
 	s.autoVerifier = fn
+}
+
+func (s *CatalogService) SetInstanceSyncer(syncer CapabilitySyncer) {
+	s.instanceSync = syncer
 }
 
 func NewCatalogService(s Store, rec *audit.Recorder, c clock.Clock) *CatalogService {

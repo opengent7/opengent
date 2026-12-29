@@ -83,6 +83,7 @@ type catalogTenantFakeDB struct {
 	upserted      []sqlc.UpsertTenantAgentParams
 	lockedTenants []string
 	auditActions  []string
+	clearedAgents int64
 }
 
 func catalogSQLName(query string) string {
@@ -120,6 +121,8 @@ func (db *catalogTenantFakeDB) Exec(_ context.Context, query string, args ...any
 			db.mu.Unlock()
 		}
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
+	case "ClearTenantResolvedAgentVersion":
+		return pgconn.NewCommandTag(fmt.Sprintf("UPDATE %d", db.clearedAgents)), nil
 	default:
 		return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec %q: %s", name, query)
 	}
@@ -331,6 +334,33 @@ func (db *catalogTenantFakeDB) QueryRow(_ context.Context, query string, args ..
 			return scanStructFields(row, dest...)
 		}}
 
+	case "GetAgentVersion":
+		agentID := fmt.Sprint(args[0])
+		ver := fmt.Sprint(args[1])
+		for _, v := range db.agentVersions {
+			if v.AgentID == agentID && v.Version == ver {
+				row := v
+				return funcRow{scan: func(dest ...any) error {
+					return scanStructFields(row, dest...)
+				}}
+			}
+		}
+		return errRow{err: pgx.ErrNoRows}
+
+	case "GetTenantProvider":
+		return errRow{err: pgx.ErrNoRows}
+
+	case "UpsertTenantProvider":
+		row := sqlc.TenantProvider{
+			TenantID: fmt.Sprint(args[0]),
+			Driver:   fmt.Sprint(args[1]),
+			AcpKey:   fmt.Sprint(args[2]),
+			Enabled:  args[3].(bool),
+		}
+		return funcRow{scan: func(dest ...any) error {
+			return scanStructFields(row, dest...)
+		}}
+
 	default:
 		return errRow{err: fmt.Errorf("unexpected QueryRow %q: %s", name, query)}
 	}
@@ -350,6 +380,7 @@ type catalogTenantStore struct {
 	directQueryNames []string
 	openBatches      atomic.Int64
 	closedBatches    atomic.Int64
+	lastTx           *catalogBatchTx
 
 	withScopeCalls   atomic.Int64
 	withScopeTxCalls atomic.Int64
@@ -395,8 +426,19 @@ func (s *catalogTenantStore) WithScopeTx(_ context.Context, scope store.Scope, f
 	s.addRTT(2)
 	var err error
 	if s.enableTx {
+		savedAgents := slices.Clone(s.db.tenantAgents)
+		savedUpserted := slices.Clone(s.db.upserted)
 		tx := &catalogBatchTx{store: s}
+		s.mu.Lock()
+		s.lastTx = tx
+		s.mu.Unlock()
 		err = fn(sqlc.New(tx), tx)
+		if err != nil {
+			s.db.mu.Lock()
+			s.db.tenantAgents = savedAgents
+			s.db.upserted = savedUpserted
+			s.db.mu.Unlock()
+		}
 	} else {
 		err = fn(sqlc.New(&catalogDirectDBTX{store: s}), nil)
 	}
@@ -1405,4 +1447,198 @@ func TestCatalogUpdateTenantAgent_UnaffectedWritePath(t *testing.T) {
 	if !reflect.DeepEqual(db.auditActions, []string{"updateTenantAgent"}) {
 		t.Fatalf("auditActions = %v, want [updateTenantAgent]", db.auditActions)
 	}
+}
+
+type recordingCatalogSyncer struct {
+	mu    sync.Mutex
+	calls []string
+	txs   []pgx.Tx
+	err   error
+}
+
+func (r *recordingCatalogSyncer) EnqueueCapabilitySync(_ context.Context, tx pgx.Tx, tenantID, instanceID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.calls = append(r.calls, tenantID+":"+instanceID)
+	r.txs = append(r.txs, tx)
+	return r.err
+}
+
+func TestCatalogUpdateAndUpgradeTenantAgent_CapabilitySyncMatrix(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	boolPtr := func(v bool) *bool { return &v }
+	strPtr := func(v string) *string { return &v }
+
+	cases := []struct {
+		name        string
+		agentRef    string
+		dropQwenRow bool
+		update      TenantAgentUpdate
+		wantSyncs   []string
+	}{
+		{
+			name:      "acp enable enqueues capability sync",
+			agentRef:  "qwen-code",
+			update:    TenantAgentUpdate{Enabled: boolPtr(true)},
+			wantSyncs: []string{"tnt_1:"},
+		},
+		{
+			name:      "acp disable enqueues capability sync",
+			agentRef:  "qwen-code",
+			update:    TenantAgentUpdate{Enabled: boolPtr(false)},
+			wantSyncs: []string{"tnt_1:"},
+		},
+		{
+			name:      "acp pinned version enqueues capability sync",
+			agentRef:  "qwen-code",
+			update:    TenantAgentUpdate{PinnedVersion: strPtr("1.5.0")},
+			wantSyncs: []string{"tnt_1:"},
+		},
+		{
+			name:      "acp version range update enqueues capability sync",
+			agentRef:  "qwen-code",
+			update:    TenantAgentUpdate{VersionRange: strPtr("^1.0.0")},
+			wantSyncs: []string{"tnt_1:"},
+		},
+		{
+			name:      "acp upgrade policy update enqueues capability sync",
+			agentRef:  "qwen-code",
+			update:    TenantAgentUpdate{UpgradePolicy: strPtr(domain.TenantAgentUpgradeFollowLatest)},
+			wantSyncs: []string{"tnt_1:"},
+		},
+		{
+			name:        "acp unconfigured noop does not enqueue capability sync",
+			agentRef:    "qwen-code",
+			dropQwenRow: true,
+			update:      TenantAgentUpdate{},
+			wantSyncs:   nil,
+		},
+		{
+			name:      "acp configured empty update does not enqueue capability sync",
+			agentRef:  "qwen-code",
+			update:    TenantAgentUpdate{},
+			wantSyncs: nil,
+		},
+		{
+			name:      "cli agent channel update does not enqueue acp capability sync",
+			agentRef:  "codex",
+			update:    TenantAgentUpdate{Channel: strPtr("beta")},
+			wantSyncs: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			db := sampleCatalogTenantFixture(t, false)
+			if tc.dropQwenRow {
+				db.tenantAgents = slices.DeleteFunc(db.tenantAgents, func(row sqlc.TenantAgent) bool {
+					return row.AgentID == "agt_qwen"
+				})
+			}
+			st := &catalogTenantStore{db: db, enableTx: true}
+			rec := audit.NewRecorder(clocktest.New(now))
+			syncer := &recordingCatalogSyncer{}
+			svc := NewCatalogService(st, rec, clocktest.New(now))
+			svc.SetInstanceSyncer(syncer)
+
+			ctx := catalogTenantAdminCtx("tnt_1", "usr_admin")
+			if _, err := svc.UpdateTenantAgent(ctx, tc.agentRef, tc.update); err != nil {
+				t.Fatalf("UpdateTenantAgent: %v", err)
+			}
+			if st.withScopeTxCalls.Load() != 1 || st.withScopeCalls.Load() != 0 {
+				t.Fatalf("wired syncer must run inside WithScopeTx: tx=%d scope=%d", st.withScopeTxCalls.Load(), st.withScopeCalls.Load())
+			}
+			if !reflect.DeepEqual(syncer.calls, tc.wantSyncs) {
+				t.Fatalf("syncer calls = %v, want %v", syncer.calls, tc.wantSyncs)
+			}
+			for i, tx := range syncer.txs {
+				if tx == nil || tx != st.lastTx {
+					t.Fatalf("syncer.txs[%d] = %v, want active transaction %p", i, tx, st.lastTx)
+				}
+			}
+		})
+	}
+
+	t.Run("enqueue failure fails UpdateTenantAgent and rolls back transaction", func(t *testing.T) {
+		t.Parallel()
+		db := sampleCatalogTenantFixture(t, false)
+		origEnabled := false
+		for _, row := range db.tenantAgents {
+			if row.AgentID == "agt_qwen" {
+				origEnabled = row.Enabled
+			}
+		}
+		st := &catalogTenantStore{db: db, enableTx: true}
+		rec := audit.NewRecorder(clocktest.New(now))
+		wantErr := errors.New("river enqueue unavailable")
+		syncer := &recordingCatalogSyncer{err: wantErr}
+		svc := NewCatalogService(st, rec, clocktest.New(now))
+		svc.SetInstanceSyncer(syncer)
+
+		nextEnabled := !origEnabled
+		_, err := svc.UpdateTenantAgent(catalogTenantAdminCtx("tnt_1", "usr_admin"), "qwen-code", TenantAgentUpdate{Enabled: &nextEnabled})
+		if !errors.Is(err, wantErr) {
+			t.Fatalf("err = %v, want %v", err, wantErr)
+		}
+		if len(syncer.txs) != 1 || syncer.txs[0] == nil || syncer.txs[0] != st.lastTx {
+			t.Fatalf("expected syncer to receive active tx on failure: %+v", syncer.txs)
+		}
+		for _, row := range db.tenantAgents {
+			if row.AgentID == "agt_qwen" && row.Enabled != origEnabled {
+				t.Fatalf("expected rolled-back enabled=%v, got %v", origEnabled, row.Enabled)
+			}
+		}
+	})
+
+	t.Run("upgrade instances enqueues capability sync in tx and propagates errors", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			name       string
+			agentRef   string
+			affected   int64
+			enqueueErr error
+			wantSyncs  []string
+		}{
+			{"acp affected>0", "qwen-code", 2, nil, []string{"tnt_1:"}},
+			{"acp affected=0", "qwen-code", 0, nil, nil},
+			{"cli affected>0", "codex", 2, nil, nil},
+			{"acp enqueue error propagates", "qwen-code", 1, errors.New("queue down"), []string{"tnt_1:"}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				db := sampleCatalogTenantFixture(t, false)
+				db.clearedAgents = tc.affected
+				st := &catalogTenantStore{db: db, enableTx: true}
+				rec := audit.NewRecorder(clocktest.New(now))
+				syncer := &recordingCatalogSyncer{err: tc.enqueueErr}
+				svc := NewCatalogService(st, rec, clocktest.New(now))
+				svc.SetInstanceSyncer(syncer)
+
+				got, err := svc.UpgradeTenantAgentInstances(catalogTenantAdminCtx("tnt_1", "usr_admin"), tc.agentRef)
+				if tc.enqueueErr != nil {
+					if !errors.Is(err, tc.enqueueErr) {
+						t.Fatalf("err = %v, want %v", err, tc.enqueueErr)
+					}
+				} else {
+					if err != nil {
+						t.Fatalf("UpgradeTenantAgentInstances: %v", err)
+					}
+					if got.AffectedInstances != tc.affected {
+						t.Fatalf("affected = %d, want %d", got.AffectedInstances, tc.affected)
+					}
+				}
+				if !reflect.DeepEqual(syncer.calls, tc.wantSyncs) {
+					t.Fatalf("syncer calls = %v, want %v", syncer.calls, tc.wantSyncs)
+				}
+				for i, tx := range syncer.txs {
+					if tx == nil || tx != st.lastTx {
+						t.Fatalf("syncer.txs[%d] = %v, want active transaction %p", i, tx, st.lastTx)
+					}
+				}
+			})
+		}
+	})
 }

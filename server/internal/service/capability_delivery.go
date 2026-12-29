@@ -144,6 +144,7 @@ func (d *delivery) populate(ctx context.Context, out *runtimeagent.Capabilities)
 	if err != nil {
 		return err
 	}
+	d.secPolicy, d.secPolicyLoaded = secPol, true
 	out.ManagedOnly = secPol.CapabilitiesManagedOnly()
 	items, subagents, rows, err := instanceCapabilitiesWithRows(ctx, q, inst)
 	if err != nil {
@@ -220,21 +221,25 @@ func instanceSecurityPolicy(ctx context.Context, q *sqlc.Queries, inst sqlc.Agen
 }
 
 type delivery struct {
-	s                     *CapabilityService
-	q                     *sqlc.Queries
-	inst                  sqlc.AgentInstance
-	mcpGateway            bool
-	readiness             domain.SecretDeliveryReadiness
-	blockHighRiskSkills   bool
-	gwSecrets             map[string]bool
-	preloadedSecretIDs    map[string]struct{}
-	preloadedSecrets      map[string]sqlc.Secret
-	secretIDs             []string
-	pluginSecretRefs      map[string]map[string]string
-	skipped               []string
-	skippedPlugins        []string
-	skippedHighRiskSkills []string
-	skippedHighRiskMCPs   []string
+	s                       *CapabilityService
+	q                       *sqlc.Queries
+	inst                    sqlc.AgentInstance
+	mcpGateway              bool
+	readiness               domain.SecretDeliveryReadiness
+	blockHighRiskSkills     bool
+	secPolicy               domain.SecurityPolicy
+	secPolicyLoaded         bool
+	managedModelTypes       []string
+	managedModelTypesLoaded bool
+	gwSecrets               map[string]bool
+	preloadedSecretIDs      map[string]struct{}
+	preloadedSecrets        map[string]sqlc.Secret
+	secretIDs               []string
+	pluginSecretRefs        map[string]map[string]string
+	skipped                 []string
+	skippedPlugins          []string
+	skippedHighRiskSkills   []string
+	skippedHighRiskMCPs     []string
 }
 
 func (d *delivery) desiredDigest(caps runtimeagent.Capabilities) ([]byte, error) {
@@ -479,6 +484,13 @@ func (d *delivery) preloadSecrets(ctx context.Context, items []InstanceCapabilit
 			switch {
 			case cfg.Stdio != nil:
 				for _, v := range cfg.Stdio.Env {
+					ok, err := d.allowedCapabilityEnv(ctx, v.Name)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						continue
+					}
 					addID(v.SecretID)
 				}
 			case cfg.Remote.IsGatewayProxied():
@@ -500,6 +512,13 @@ func (d *delivery) preloadSecrets(ctx context.Context, items []InstanceCapabilit
 			continue
 		}
 		for _, ref := range refs {
+			ok, err := d.allowedCapabilityEnv(ctx, ref.EnvName)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
 			addID(ref.SecretID)
 		}
 	}
@@ -597,11 +616,51 @@ func (d *delivery) values(ctx context.Context, vals []domain.MCPValue) ([]runtim
 	return out, nil
 }
 
+func (d *delivery) allowedCapabilityEnv(ctx context.Context, name string) (bool, error) {
+	if domain.ValidEnvName(name) != nil {
+		return false, nil
+	}
+	if domain.ModelEnvType(name) == "" {
+		return true, nil
+	}
+	if !d.managedModelTypesLoaded {
+		if d.secPolicyLoaded && d.secPolicy.AllModelEnvManaged() {
+			d.managedModelTypes = slices.Clone(domain.ModelProviderTypes)
+		} else {
+			managed, err := managedModelTypes(ctx, d.q, d.inst)
+			if err != nil {
+				return false, err
+			}
+			d.managedModelTypes = managed
+		}
+		d.managedModelTypesLoaded = true
+	}
+	return domain.ValidBindingEnvName(name, d.managedModelTypes) == nil, nil
+}
+
+func (d *delivery) envValues(ctx context.Context, vals []domain.MCPValue) ([]runtimeagent.MCPValue, error) {
+	filtered := make([]domain.MCPValue, 0, len(vals))
+	for _, v := range vals {
+		ok, err := d.allowedCapabilityEnv(ctx, v.Name)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			if v.SecretID != "" {
+				d.skipped = append(d.skipped, v.SecretID)
+			}
+			continue
+		}
+		filtered = append(filtered, v)
+	}
+	return d.values(ctx, filtered)
+}
+
 func (d *delivery) materializeMCP(ctx context.Context, cfg domain.MCPConfig, m *runtimeagent.MCPPayload) error {
 	var err error
 	switch {
 	case cfg.Stdio != nil:
-		m.Env, err = d.values(ctx, cfg.Stdio.Env)
+		m.Env, err = d.envValues(ctx, cfg.Stdio.Env)
 	case m.GatewayProxy:
 		m.URL = ""
 	case cfg.Remote != nil:
@@ -651,6 +710,14 @@ func (d *delivery) plugins(ctx context.Context, enabled map[string]bool, rows []
 		var available []PluginSecretRef
 		var versions map[string]string
 		for _, ref := range refs {
+			ok, err := d.allowedCapabilityEnv(ctx, ref.EnvName)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				d.skipped = append(d.skipped, ref.SecretID)
+				continue
+			}
 			v, version, ok, err := d.secretValue(ctx, ref.SecretID)
 			if err != nil {
 				return err

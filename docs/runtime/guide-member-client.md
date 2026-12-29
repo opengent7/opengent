@@ -1,8 +1,8 @@
 # 成员客户端使用指南（用户 Web 与桌面端）
 
 > 状态：有效
-> 最后核对：2026-12-19（基线提交 e2906517；清理正文中残留的旧双模式措辞，统一为 D-147 本机/云端共存表述）
-> 关联代码：`t3code/apps/web/src/opengent/`、`t3code/apps/desktop/src/opengent/`、`t3code/apps/server/src/opengent/`、`server/internal/gateway/`、`server/internal/service/instance_ide.go`
+> 最后核对：2026-12-29（同步 §7.5 / §10 真机在线实测口径：明确休眠只读历史边界、CLI 配置目录/托管模型保留环境变量限制与成员个人密钥边界）
+> 关联代码：`t3code/apps/web/src/opengent/`、`t3code/apps/desktop/src/opengent/`、`t3code/apps/server/src/opengent/`、`server/internal/gateway/`、`server/internal/service/instance_ide.go`、`server/internal/domain/secret.go`
 
 成员使用 OpenGent 改造版的 T3 Code 客户端在**本机（第一环境）**与组织托管的**云端环境**中协作：浏览器打开平台地址即为**用户 Web**（纯云端环境），也可以安装**桌面端**（本机第一环境与云端环境共存，无需模式切换）。管理员的操作见 `guide-admin-tenant.md`；原理见 `arch-client.md`。
 
@@ -76,7 +76,7 @@
   - 选择在本机环境与云端环境之间共享；
   - 已登录平台账号时同时保存到平台账号，多台设备以最后一次修改为准；
   - "跟随系统与账号"依次取账号语言、租户默认语言、系统语言，都没有时为简体中文。
-- **个人模型密钥与 Git 凭据**：以环境变量或文件的形式提供给你的实例；只写不读，保存后只显示末 4 位，实例重启后生效。
+- **个人模型密钥与 Git 凭据**：以环境变量或文件的形式提供给你的实例；只写不读，保存后只显示末 4 位，实例重启后生效。平台保留的 CLI 配置目录、运行注入变量（如 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`NODE_PATH`、`LD_*`/`DYLD_*`）以及当前项目已由平台模型网关/供应商托管的模型变量（含 `OPENAI_MODEL`、`ANTHROPIC_MODEL` 等）不允许成员密钥覆盖。
 - **API Token**：创建、查看与吊销个人 API Token（名称、只读或读写、7–365 天有效期）；新 Token 只显示一次，列表只显示前缀与末 4 位。
 - **模型 Key**：租户开启模型虚拟 Key 且平台配置了公开推理入口时，可以为自己所在的项目创建、轮换与吊销模型 Key（有效期不超过租户上限），在实例外经模型网关调用模型；新 Key 与 Anthropic Messages、OpenAI Responses、Chat Completions 地址只显示一次。未开启时说明原因，已有的 Key 仍可吊销。
 - **登录设备**：查看登录会话并撤销；撤销当前会话即退出登录。
