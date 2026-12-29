@@ -9,8 +9,11 @@ import (
 	"sync"
 
 	"github.com/minio/minio-go/v7"
+	"github.com/minio/minio-go/v7/pkg/s3utils"
 	"golang.org/x/sync/errgroup"
 )
+
+var ErrUnconfirmedDelete = errors.New("delete batch response omitted confirmation")
 
 const (
 	maxDeleteBatchSize        = 1000
@@ -78,6 +81,15 @@ func (s *Store) DeleteBatch(ctx context.Context, scope Scope, keys []string) err
 		return err
 	}
 
+	if endpointURL := s.cli.EndpointURL(); endpointURL != nil && s3utils.IsGoogleEndpoint(*endpointURL) {
+		failed := make(map[string]error)
+		s.deleteKeysIndividually(ctx, unique, failed)
+		if len(failed) > 0 {
+			return &DeleteBatchError{Failed: failed}
+		}
+		return nil
+	}
+
 	var failed map[string]error
 	recordFailed := func(k string, err error) {
 		if failed == nil {
@@ -122,8 +134,10 @@ func (s *Store) DeleteBatch(ctx context.Context, scope Scope, keys []string) err
 }
 
 func (s *Store) deleteChunk(ctx context.Context, chunk []string) (chunkFailed map[string]error, unsupported bool, abortErr error) {
+	requested := make(map[string]struct{}, len(chunk))
 	objCh := make(chan minio.ObjectInfo, len(chunk))
 	for _, k := range chunk {
+		requested[k] = struct{}{}
 		objCh <- minio.ObjectInfo{Key: k}
 	}
 	close(objCh)
@@ -135,21 +149,27 @@ func (s *Store) deleteChunk(ctx context.Context, chunk []string) (chunkFailed ma
 	)
 
 	for res := range s.cli.RemoveObjectsWithResult(ctx, s.bucket, objCh, minio.RemoveObjectsOptions{}) {
+		_, inChunk := requested[res.ObjectName]
 		if res.Err == nil {
-			if res.ObjectName != "" {
-				confirmed[res.ObjectName] = struct{}{}
+			if inChunk {
+				if _, alreadyFailed := chunkFailed[res.ObjectName]; !alreadyFailed {
+					confirmed[res.ObjectName] = struct{}{}
+				}
 			}
 			continue
 		}
 		if isNoSuchKeyErr(res.Err) {
-			if res.ObjectName != "" {
-				confirmed[res.ObjectName] = struct{}{}
+			if inChunk {
+				if _, alreadyFailed := chunkFailed[res.ObjectName]; !alreadyFailed {
+					confirmed[res.ObjectName] = struct{}{}
+				}
 			}
 			continue
 		}
 		if isBatchDeleteUnsupported(res.Err) {
 			unsupported = true
-			if res.ObjectName != "" {
+			if inChunk {
+				delete(confirmed, res.ObjectName)
 				if chunkFailed == nil {
 					chunkFailed = make(map[string]error)
 				}
@@ -160,12 +180,16 @@ func (s *Store) deleteChunk(ctx context.Context, chunk []string) (chunkFailed ma
 			continue
 		}
 		otherErr = true
-		if res.ObjectName == "" {
+		if !inChunk {
 			if genericErr == nil {
 				genericErr = res.Err
 			}
+			if !isPerKeyDeleteError(res.Err) && abortErr == nil {
+				abortErr = res.Err
+			}
 			continue
 		}
+		delete(confirmed, res.ObjectName)
 		if chunkFailed == nil {
 			chunkFailed = make(map[string]error)
 		}
@@ -209,6 +233,24 @@ func (s *Store) deleteChunk(ctx context.Context, chunk []string) (chunkFailed ma
 			}
 		}
 		abortErr = cerr
+	}
+
+	var omittedCount int
+	for _, k := range chunk {
+		if _, ok := confirmed[k]; ok {
+			continue
+		}
+		if _, already := chunkFailed[k]; already {
+			continue
+		}
+		if chunkFailed == nil {
+			chunkFailed = make(map[string]error)
+		}
+		chunkFailed[k] = fmt.Errorf("%w: %q", ErrUnconfirmedDelete, k)
+		omittedCount++
+	}
+	if omittedCount > 0 && len(confirmed) == 0 && abortErr == nil {
+		abortErr = ErrUnconfirmedDelete
 	}
 
 	return chunkFailed, false, abortErr

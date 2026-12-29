@@ -79,7 +79,9 @@ type svcMockS3 struct {
 	listKeys         []string
 	lastModified     time.Time
 	rtt              time.Duration
+	deleteRTT        time.Duration
 	failKeys         map[string]string
+	rawDeleteBody    string
 	totalReqs        atomic.Int64
 	deleteHTTPReqs   atomic.Int64
 	singleDeleteReqs atomic.Int64
@@ -173,6 +175,19 @@ func (m *svcMockS3) handle(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Query().Has("delete"):
 		m.deleteHTTPReqs.Add(1)
 		m.batchDeleteReqs.Add(1)
+		if m.deleteRTT > 0 {
+			select {
+			case <-time.After(m.deleteRTT):
+			case <-r.Context().Done():
+				return
+			}
+		}
+		if m.rawDeleteBody != "" {
+			w.Header().Set("Content-Type", "application/xml")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, m.rawDeleteBody)
+			return
+		}
 		var req svcMockS3DeleteReq
 		if err := xml.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

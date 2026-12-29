@@ -404,6 +404,114 @@ func TestObjectStoreDeleteBatchPartialAndMalformedFailures(t *testing.T) {
 			t.Fatalf("batchDeleteReqs = %d, want 1 (abort chunk 2)", got)
 		}
 	})
+
+	t.Run("empty DeleteResult XML fails closed for every requested key and aborts chunk 2", func(t *testing.T) {
+		keys := makeBenchKeys(t, scope, 1200)
+		srv := newMockS3Server(mockS3Config{
+			batchRawBody: `<?xml version="1.0" encoding="UTF-8"?><DeleteResult></DeleteResult>`,
+		})
+		defer srv.close()
+		st := srv.store(t)
+
+		err := st.DeleteBatch(context.Background(), scope, keys)
+		var batchErr *DeleteBatchError
+		if !errors.As(err, &batchErr) {
+			t.Fatalf("expected *DeleteBatchError, got %v", err)
+		}
+		if !errors.Is(err, ErrUnconfirmedDelete) {
+			t.Fatalf("expected ErrUnconfirmedDelete, got %v", err)
+		}
+		if len(batchErr.Failed) != len(keys) {
+			t.Fatalf("failed count = %d, want %d (all keys)", len(batchErr.Failed), len(keys))
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 1 {
+			t.Fatalf("batchDeleteReqs = %d, want 1 (abort chunk 2 when server confirms nothing)", got)
+		}
+	})
+
+	t.Run("partial DeleteResult confirming 2 of 5 keys marks the 3 omitted keys failed", func(t *testing.T) {
+		keys := makeBenchKeys(t, scope, 5)
+		srv := newMockS3Server(mockS3Config{
+			batchRawBody: fmt.Sprintf(
+				`<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>%s</Key></Deleted><Deleted><Key>%s</Key></Deleted></DeleteResult>`,
+				keys[1], keys[3],
+			),
+		})
+		defer srv.close()
+		st := srv.store(t)
+
+		err := st.DeleteBatch(context.Background(), scope, keys)
+		var batchErr *DeleteBatchError
+		if !errors.As(err, &batchErr) {
+			t.Fatalf("expected *DeleteBatchError, got %v", err)
+		}
+		if !errors.Is(err, ErrUnconfirmedDelete) {
+			t.Fatalf("expected ErrUnconfirmedDelete, got %v", err)
+		}
+		if len(batchErr.Failed) != 3 {
+			t.Fatalf("failed count = %d, want 3: %v", len(batchErr.Failed), batchErr.Failed)
+		}
+		for _, idx := range []int{0, 2, 4} {
+			if !errors.Is(batchErr.Failed[keys[idx]], ErrUnconfirmedDelete) {
+				t.Fatalf("omitted key %s err = %v, want ErrUnconfirmedDelete", keys[idx], batchErr.Failed[keys[idx]])
+			}
+		}
+		for _, idx := range []int{1, 3} {
+			if _, failed := batchErr.Failed[keys[idx]]; failed {
+				t.Fatalf("confirmed key %s must not be in Failed", keys[idx])
+			}
+		}
+	})
+
+	t.Run("spurious unexpected Deleted key is ignored and omitted requested keys fail closed", func(t *testing.T) {
+		keys := makeBenchKeys(t, scope, 3)
+		otherScope, _ := TenantScope(tenantB)
+		spuriousKey, _ := otherScope.Key("instances", "ins_other", "packs", "evil.pack")
+		srv := newMockS3Server(mockS3Config{
+			batchRawBody: fmt.Sprintf(
+				`<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>%s</Key></Deleted><Deleted><Key>%s</Key></Deleted></DeleteResult>`,
+				spuriousKey, keys[0],
+			),
+		})
+		defer srv.close()
+		st := srv.store(t)
+
+		err := st.DeleteBatch(context.Background(), scope, keys)
+		var batchErr *DeleteBatchError
+		if !errors.As(err, &batchErr) {
+			t.Fatalf("expected *DeleteBatchError, got %v", err)
+		}
+		if len(batchErr.Failed) != 2 {
+			t.Fatalf("failed count = %d, want 2: %v", len(batchErr.Failed), batchErr.Failed)
+		}
+		if _, exists := batchErr.Failed[spuriousKey]; exists {
+			t.Fatalf("spurious key must not leak into Failed: %v", batchErr.Failed)
+		}
+		if batchErr.Failed[keys[1]] == nil || batchErr.Failed[keys[2]] == nil || batchErr.Failed[keys[0]] != nil {
+			t.Fatalf("unexpected Failed map: %v", batchErr.Failed)
+		}
+	})
+
+	t.Run("contradictory Deleted and Error for same key fails closed", func(t *testing.T) {
+		keys := makeBenchKeys(t, scope, 2)
+		srv := newMockS3Server(mockS3Config{
+			batchRawBody: fmt.Sprintf(
+				`<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>%s</Key></Deleted><Deleted><Key>%s</Key></Deleted><Error><Key>%s</Key><Code>AccessDenied</Code><Message>denied</Message></Error></DeleteResult>`,
+				keys[0], keys[1], keys[1],
+			),
+		})
+		defer srv.close()
+		st := srv.store(t)
+
+		err := st.DeleteBatch(context.Background(), scope, keys)
+		var batchErr *DeleteBatchError
+		if !errors.As(err, &batchErr) {
+			t.Fatalf("expected *DeleteBatchError, got %v", err)
+		}
+		if len(batchErr.Failed) != 1 || batchErr.Failed[keys[1]] == nil {
+			t.Fatalf("expected only keys[1] failed, got %v", batchErr.Failed)
+		}
+	})
 }
 
 func TestObjectStoreDeleteBatchUnsupportedFallback(t *testing.T) {

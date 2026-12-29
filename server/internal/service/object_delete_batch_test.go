@@ -278,6 +278,71 @@ func TestSnapshotCollectPacksRealStorePartialAndScopeIsolation(t *testing.T) {
 			t.Fatalf("DB rows must NOT be deleted when scope check fails: batchCalls=%d deleted=%v", batchCalls, deletedInDB)
 		}
 	})
+
+	t.Run("empty DeleteResult XML marks all packs unconfirmed with zero DB rows deleted", func(t *testing.T) {
+		orphans := make([]sqlc.SnapshotPack, 5)
+		for i := range orphans {
+			id := fmt.Sprintf("pck_%03d", i)
+			k, _ := scopeA.Key("instances", instID, "packs", id+".pack")
+			orphans[i] = sqlc.SnapshotPack{
+				ID: id, TenantID: tenantA, ProjectID: "prj_1", InstanceID: instID, ObjectKey: k, Deleting: true,
+			}
+		}
+
+		srv := newSvcMockS3(nil, time.Now(), 0, nil)
+		srv.rawDeleteBody = `<?xml version="1.0" encoding="UTF-8"?><DeleteResult></DeleteResult>`
+		defer srv.close()
+
+		var (
+			deletedInDB []string
+			batchCalls  int
+		)
+		svc := NewSnapshotService(bothScopeMockStore{q: buildQueries(t, orphans, &deletedInDB, &batchCalls)}, nil, srv.store(t))
+		err := svc.CollectInstancePacks(context.Background(), tenantA, instID)
+		if !errors.Is(err, objectstore.ErrUnconfirmedDelete) {
+			t.Fatalf("CollectInstancePacks() err = %v, want ErrUnconfirmedDelete", err)
+		}
+		if batchCalls != 0 || len(deletedInDB) != 0 {
+			t.Fatalf("zero DB pack rows must be deleted on empty DeleteResult: batchCalls=%d deleted=%v", batchCalls, deletedInDB)
+		}
+	})
+
+	t.Run("partial DeleteResult omitting 3 of 5 keys only deletes the 2 confirmed pack rows in DB", func(t *testing.T) {
+		orphans := make([]sqlc.SnapshotPack, 5)
+		for i := range orphans {
+			id := fmt.Sprintf("pck_%03d", i)
+			k, _ := scopeA.Key("instances", instID, "packs", id+".pack")
+			orphans[i] = sqlc.SnapshotPack{
+				ID: id, TenantID: tenantA, ProjectID: "prj_1", InstanceID: instID, ObjectKey: k, Deleting: true,
+			}
+		}
+
+		spuriousKey, _ := scopeB.Key("instances", instID, "packs", "evil.pack")
+		srv := newSvcMockS3(nil, time.Now(), 0, nil)
+		srv.rawDeleteBody = fmt.Sprintf(
+			`<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>%s</Key></Deleted><Deleted><Key>%s</Key></Deleted><Deleted><Key>%s</Key></Deleted></DeleteResult>`,
+			orphans[1].ObjectKey, orphans[4].ObjectKey, spuriousKey,
+		)
+		defer srv.close()
+
+		var (
+			deletedInDB []string
+			batchCalls  int
+		)
+		svc := NewSnapshotService(bothScopeMockStore{q: buildQueries(t, orphans, &deletedInDB, &batchCalls)}, nil, srv.store(t))
+		err := svc.CollectInstancePacks(context.Background(), tenantA, instID)
+		if !errors.Is(err, objectstore.ErrUnconfirmedDelete) {
+			t.Fatalf("CollectInstancePacks() err = %v, want ErrUnconfirmedDelete", err)
+		}
+		if batchCalls != 1 {
+			t.Fatalf("DeleteSnapshotPacksBatch calls = %d, want 1", batchCalls)
+		}
+		slices.Sort(deletedInDB)
+		want := []string{"pck_001", "pck_004"}
+		if !slices.Equal(deletedInDB, want) {
+			t.Fatalf("DB deleted pack IDs = %v, want %v", deletedInDB, want)
+		}
+	})
 }
 
 type fakePresignerNoBatch struct {
@@ -708,7 +773,7 @@ func TestAgentArtifactGCMultiChunkAndCancellation(t *testing.T) {
 		})
 	}
 
-	t.Run("300 eligible objects run in 2 chunk transactions and 2 POST ?delete= requests", func(t *testing.T) {
+	t.Run("300 eligible objects run in bounded chunk transactions and POST ?delete= requests", func(t *testing.T) {
 		srv := newSvcMockS3(listKeys, oldMod, 0, nil)
 		defer srv.close()
 		var txCount int
@@ -726,11 +791,12 @@ func TestAgentArtifactGCMultiChunkAndCancellation(t *testing.T) {
 		if deleted != total {
 			t.Fatalf("deleted = %d, want %d", deleted, total)
 		}
-		if got := srv.batchDeleteReqs.Load(); got != 2 {
-			t.Fatalf("batchDeleteReqs = %d, want 2", got)
+		wantChunks := (total + artifactGCBatchSize - 1) / artifactGCBatchSize
+		if got := srv.batchDeleteReqs.Load(); got != int64(wantChunks) {
+			t.Fatalf("batchDeleteReqs = %d, want %d", got, wantChunks)
 		}
-		if txCount != 3 {
-			t.Fatalf("txCount = %d, want 3", txCount)
+		if txCount != wantChunks+1 {
+			t.Fatalf("txCount = %d, want %d", txCount, wantChunks+1)
 		}
 	})
 
@@ -763,6 +829,210 @@ func TestAgentArtifactGCMultiChunkAndCancellation(t *testing.T) {
 		}
 		if got := srv.batchDeleteReqs.Load(); got != 1 {
 			t.Fatalf("batchDeleteReqs = %d, want 1", got)
+		}
+	})
+}
+
+type fakeBatchCollector struct {
+	listObjs       []objectstore.ObjectInfo
+	deleteBatchErr error
+}
+
+func (f *fakeBatchCollector) List(context.Context, objectstore.Scope, string) ([]objectstore.ObjectInfo, error) {
+	return f.listObjs, nil
+}
+
+func (f *fakeBatchCollector) Delete(context.Context, objectstore.Scope, string) error {
+	return f.deleteBatchErr
+}
+
+func (f *fakeBatchCollector) DeleteBatch(context.Context, objectstore.Scope, []string) error {
+	return f.deleteBatchErr
+}
+
+func TestAgentArtifactGCFatalErrorOmittedConfirmationAndTimeout(t *testing.T) {
+	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	oldMod := now.Add(-72 * time.Hour)
+	markedOld := now.Add(-48 * time.Hour)
+
+	shas := make([]string, 5)
+	keys := make([]string, 5)
+	objs := make([]objectstore.ObjectInfo, 5)
+	for i := range 5 {
+		shas[i] = fmt.Sprintf("%064x", i+1)
+		k, err := agentartifact.ObjectKey(shas[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys[i] = k
+		objs[i] = objectstore.ObjectInfo{Key: k, Size: 1024, LastModified: oldMod}
+	}
+
+	buildGC := func(t *testing.T, collector ArtifactObjectCollector, deletedHolds *[]string, auditCount *int) *AgentArtifactGC {
+		t.Helper()
+		q := sqlc.New(mockQueryDB{
+			queryRow: func(query string, args ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetAgentPackageSettings "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*[]byte) = []byte(`{"gc_unreferenced_objects":true}`)
+						return nil
+					}}
+				case strings.Contains(query, "-- name: AgentArtifactObjectReferenced "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*bool) = false
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetAgentArtifactHold "):
+					sha := args[0].(string)
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = sha
+						*dest[1].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: oldMod, Valid: true}
+						*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: markedOld, Valid: true}
+						return nil
+					}}
+				default:
+					t.Fatalf("unexpected QueryRow: %s", query)
+					return nil
+				}
+			},
+			exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+				switch {
+				case strings.Contains(query, "-- name: LockAgentArtifactObject "),
+					strings.Contains(query, "-- name: DeleteExpiredAgentArtifactHolds "):
+					return pgconn.NewCommandTag("OK 1"), nil
+				case strings.Contains(query, "-- name: DeleteAgentArtifactHold "):
+					*deletedHolds = append(*deletedHolds, args[0].(string))
+					return pgconn.NewCommandTag("DELETE 1"), nil
+				case strings.Contains(query, "-- name: InsertAuditLog "):
+					*auditCount++
+					return pgconn.NewCommandTag("INSERT 1"), nil
+				default:
+					t.Fatalf("unexpected Exec: %s", query)
+					return pgconn.CommandTag{}, nil
+				}
+			},
+		})
+		return NewAgentArtifactGC(
+			benchArtifactGCStore{q: q},
+			audit.NewRecorder(fixedClock(now)),
+			fixedClock(now),
+			collector,
+			slog.New(slog.NewTextHandler(io.Discard, nil)),
+		)
+	}
+
+	unclassifiedErr := errors.New("storage backend fatal error")
+	for _, tc := range []struct {
+		name    string
+		retErr  error
+		wantErr error
+	}{
+		{name: "ErrOutOfScope fatal error", retErr: fmt.Errorf("%w: bad", objectstore.ErrOutOfScope), wantErr: objectstore.ErrOutOfScope},
+		{name: "unclassified storage fatal error", retErr: unclassifiedErr, wantErr: unclassifiedErr},
+		{name: "DeleteBatchError with unrelated failed key fails closed", retErr: &objectstore.DeleteBatchError{Failed: map[string]error{"other/key": unclassifiedErr}}, wantErr: unclassifiedErr},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				deletedHolds []string
+				auditCount   int
+			)
+			gc := buildGC(t, &fakeBatchCollector{listObjs: objs, deleteBatchErr: tc.retErr}, &deletedHolds, &auditCount)
+			deleted, err := gc.CollectAgentArtifactObjects(context.Background())
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("CollectAgentArtifactObjects() err = %v, want %v", err, tc.wantErr)
+			}
+			if deleted != 0 {
+				t.Fatalf("deleted = %d, want 0", deleted)
+			}
+			if len(deletedHolds) != 0 {
+				t.Fatalf("zero holds must be deleted on fatal error, got %v", deletedHolds)
+			}
+			if auditCount != 0 {
+				t.Fatalf("auditCount = %d, want 0", auditCount)
+			}
+		})
+	}
+
+	t.Run("empty DeleteResult XML leaves zero holds deleted and zero delete audits", func(t *testing.T) {
+		srv := newSvcMockS3(keys, oldMod, 0, nil)
+		srv.rawDeleteBody = `<?xml version="1.0" encoding="UTF-8"?><DeleteResult></DeleteResult>`
+		defer srv.close()
+
+		var (
+			deletedHolds []string
+			auditCount   int
+		)
+		gc := buildGC(t, srv.store(t), &deletedHolds, &auditCount)
+		deleted, err := gc.CollectAgentArtifactObjects(context.Background())
+		if err != nil {
+			t.Fatalf("CollectAgentArtifactObjects() err = %v", err)
+		}
+		if deleted != 0 {
+			t.Fatalf("deleted = %d, want 0", deleted)
+		}
+		if len(deletedHolds) != 0 {
+			t.Fatalf("zero holds must be deleted on empty DeleteResult, got %v", deletedHolds)
+		}
+		if auditCount != 0 {
+			t.Fatalf("auditCount = %d, want 0", auditCount)
+		}
+	})
+
+	t.Run("partial DeleteResult confirming 2 of 5 keys only deletes 2 holds", func(t *testing.T) {
+		srv := newSvcMockS3(keys, oldMod, 0, nil)
+		srv.rawDeleteBody = fmt.Sprintf(
+			`<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>%s</Key></Deleted><Deleted><Key>%s</Key></Deleted></DeleteResult>`,
+			keys[0], keys[3],
+		)
+		defer srv.close()
+
+		var (
+			deletedHolds []string
+			auditCount   int
+		)
+		gc := buildGC(t, srv.store(t), &deletedHolds, &auditCount)
+		deleted, err := gc.CollectAgentArtifactObjects(context.Background())
+		if err != nil {
+			t.Fatalf("CollectAgentArtifactObjects() err = %v", err)
+		}
+		if deleted != 2 {
+			t.Fatalf("deleted = %d, want 2", deleted)
+		}
+		slices.Sort(deletedHolds)
+		want := []string{shas[0], shas[3]}
+		if !slices.Equal(deletedHolds, want) {
+			t.Fatalf("deletedHolds = %v, want %v", deletedHolds, want)
+		}
+		if auditCount != 1 {
+			t.Fatalf("auditCount = %d, want 1", auditCount)
+		}
+	})
+
+	t.Run("hung S3 server trips bounded per-chunk deleteTimeout without deleting holds", func(t *testing.T) {
+		srv := newSvcMockS3(keys, oldMod, 0, nil)
+		defer srv.close()
+
+		var (
+			deletedHolds []string
+			auditCount   int
+		)
+		gc := buildGC(t, srv.store(t), &deletedHolds, &auditCount)
+		gc.deleteTimeout = 25 * time.Millisecond
+
+		srv.deleteRTT = 2 * time.Second
+		deleted, err := gc.CollectAgentArtifactObjects(context.Background())
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("CollectAgentArtifactObjects() err = %v, want context.DeadlineExceeded", err)
+		}
+		if deleted != 0 {
+			t.Fatalf("deleted = %d, want 0", deleted)
+		}
+		if len(deletedHolds) != 0 {
+			t.Fatalf("zero holds must be deleted on hung S3 timeout, got %v", deletedHolds)
+		}
+		if auditCount != 0 {
+			t.Fatalf("auditCount = %d, want 0", auditCount)
 		}
 	})
 }

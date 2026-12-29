@@ -25,18 +25,20 @@ type ArtifactObjectCollector interface {
 }
 
 type AgentArtifactGC struct {
-	store   Store
-	audit   *audit.Recorder
-	clock   clock.Clock
-	objects ArtifactObjectCollector
-	logger  *slog.Logger
+	store         Store
+	audit         *audit.Recorder
+	clock         clock.Clock
+	objects       ArtifactObjectCollector
+	logger        *slog.Logger
+	deleteTimeout time.Duration
 }
 
 const (
-	artifactGCMinAge     = 24 * time.Hour
-	artifactGCGrace      = 24 * time.Hour
-	artifactGCAuditLimit = 100
-	artifactGCBatchSize  = 256
+	artifactGCMinAge               = 24 * time.Hour
+	artifactGCGrace                = 24 * time.Hour
+	artifactGCAuditLimit           = 100
+	artifactGCBatchSize            = 64
+	defaultArtifactGCDeleteTimeout = 30 * time.Second
 )
 
 type artifactGCCandidate struct {
@@ -46,7 +48,14 @@ type artifactGCCandidate struct {
 }
 
 func NewAgentArtifactGC(s Store, rec *audit.Recorder, c clock.Clock, objects ArtifactObjectCollector, logger *slog.Logger) *AgentArtifactGC {
-	return &AgentArtifactGC{store: s, audit: rec, clock: c, objects: objects, logger: logger}
+	return &AgentArtifactGC{
+		store:         s,
+		audit:         rec,
+		clock:         c,
+		objects:       objects,
+		logger:        logger,
+		deleteTimeout: defaultArtifactGCDeleteTimeout,
+	}
 }
 
 func (g *AgentArtifactGC) CollectAgentArtifactObjects(ctx context.Context) (int, error) {
@@ -90,8 +99,9 @@ func (g *AgentArtifactGC) CollectAgentArtifactObjects(ctx context.Context) (int,
 	})
 
 	var (
-		deleted []string
-		bytes   int64
+		deleted  []string
+		bytes    int64
+		firstErr error
 	)
 	for start := 0; start < len(candidates); start += artifactGCBatchSize {
 		if err := ctx.Err(); err != nil {
@@ -100,8 +110,11 @@ func (g *AgentArtifactGC) CollectAgentArtifactObjects(ctx context.Context) (int,
 		end := min(start+artifactGCBatchSize, len(candidates))
 		chunkDeleted, chunkBytes, err := g.collectChunk(ctx, candidates[start:end])
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			if ctx.Err() != nil {
 				return len(deleted), err
+			}
+			if firstErr == nil {
+				firstErr = err
 			}
 			g.logger.WarnContext(ctx, "collect agent artifact objects", "count", end-start, "error", err)
 			continue
@@ -129,7 +142,7 @@ func (g *AgentArtifactGC) CollectAgentArtifactObjects(ctx context.Context) (int,
 			g.logger.ErrorContext(ctx, "audit agent artifact object collection", "error", err)
 		}
 	}
-	return len(deleted), nil
+	return len(deleted), firstErr
 }
 
 func (g *AgentArtifactGC) collectChunk(ctx context.Context, chunk []artifactGCCandidate) ([]string, int64, error) {
@@ -184,13 +197,19 @@ func (g *AgentArtifactGC) collectChunk(ctx context.Context, chunk []artifactGCCa
 		for i, cand := range toDelete {
 			keys[i] = cand.key
 		}
-		failed, fatalErr := deleteObjectsBatchPartial(ctx, g.objects, objectstore.PlatformScope(), keys)
+		timeout := g.deleteTimeout
+		if timeout <= 0 {
+			timeout = defaultArtifactGCDeleteTimeout
+		}
+		delCtx, cancel := context.WithTimeout(ctx, timeout)
+		failed, fatalErr := deleteObjectsBatchPartial(delCtx, g.objects, objectstore.PlatformScope(), keys)
+		delCtxErr := delCtx.Err()
+		cancel()
 		if fatalErr != nil {
-			if ctx.Err() != nil {
-				return fatalErr
-			}
-			g.logger.WarnContext(ctx, "collect agent artifact objects batch delete", "count", len(toDelete), "error", fatalErr)
-			return nil
+			return fatalErr
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
 		for _, cand := range toDelete {
 			if delErr, isFailed := failed[cand.key]; isFailed {
@@ -202,6 +221,9 @@ func (g *AgentArtifactGC) collectChunk(ctx context.Context, chunk []artifactGCCa
 			}
 			chunkDeleted = append(chunkDeleted, cand.sha)
 			chunkBytes += cand.size
+		}
+		if delCtxErr != nil && len(chunkDeleted) == 0 {
+			return delCtxErr
 		}
 		return nil
 	})

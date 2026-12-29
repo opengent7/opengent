@@ -90,7 +90,7 @@ func deleteObjectsBatchPartial(ctx context.Context, objects objectDeleter, scope
 			return nil, nil
 		}
 		var batchErr *objectstore.DeleteBatchError
-		if errors.As(err, &batchErr) && len(batchErr.Failed) > 0 {
+		if errors.As(err, &batchErr) && hasAnyFailedKey(batchErr.Failed, keys) {
 			return batchErr.Failed, nil
 		}
 		return nil, err
@@ -154,6 +154,18 @@ func dedupObjectKeys(keys []string) []string {
 		unique = append(unique, k)
 	}
 	return unique
+}
+
+func hasAnyFailedKey(failed map[string]error, keys []string) bool {
+	if len(failed) == 0 {
+		return false
+	}
+	for _, k := range keys {
+		if failed[k] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 type SnapshotService struct {
