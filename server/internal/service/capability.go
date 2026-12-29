@@ -1311,24 +1311,15 @@ func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, 
 		for _, item := range current {
 			previous[capabilityRef{item.Type, item.ID}] = item.Enabled
 		}
-		params := make([]map[string]any, 0, len(toggles))
-		for _, t := range toggles {
+		params := make([]map[string]any, len(toggles))
+		for i, t := range toggles {
 			if _, ok := previous[capabilityRef{t.Type, t.ID}]; !ok {
 				return invalidArgument("items", fmt.Errorf("%s %s is not available to this instance", t.Type, t.ID))
 			}
-			if t.Enabled == nil {
-				err = q.DeleteInstanceCapability(ctx, sqlc.DeleteInstanceCapabilityParams{
-					TenantID: a.tenantID, InstanceID: inst.ID, CapabilityType: t.Type, CapabilityID: t.ID,
-				})
-			} else {
-				err = q.UpsertInstanceCapability(ctx, sqlc.UpsertInstanceCapabilityParams{
-					TenantID: a.tenantID, InstanceID: inst.ID, CapabilityType: t.Type, CapabilityID: t.ID, Enabled: *t.Enabled,
-				})
-			}
-			if err != nil {
-				return err
-			}
-			params = append(params, map[string]any{"type": t.Type, "id": t.ID, "enabled": t.Enabled})
+			params[i] = map[string]any{"type": t.Type, "id": t.ID, "enabled": t.Enabled}
+		}
+		if err := applyInstanceToggles(ctx, a.tx, q, a.tenantID, inst.ID, toggles); err != nil {
+			return err
 		}
 		if out, err = instanceCapabilityList(ctx, q, inst); err != nil {
 			return err
@@ -1357,4 +1348,44 @@ func (s *CapabilityService) SetInstance(ctx context.Context, instanceID string, 
 		return InstanceCapabilityList{}, fmt.Errorf("set instance capabilities: %w", err)
 	}
 	return out, nil
+}
+
+func applyInstanceToggle(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string, t InstanceToggle) error {
+	if t.Enabled == nil {
+		return q.DeleteInstanceCapability(ctx, sqlc.DeleteInstanceCapabilityParams{
+			TenantID: tenantID, InstanceID: instanceID, CapabilityType: t.Type, CapabilityID: t.ID,
+		})
+	}
+	return q.UpsertInstanceCapability(ctx, sqlc.UpsertInstanceCapabilityParams{
+		TenantID: tenantID, InstanceID: instanceID, CapabilityType: t.Type, CapabilityID: t.ID, Enabled: *t.Enabled,
+	})
+}
+
+func applyInstanceToggles(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, tenantID, instanceID string, toggles []InstanceToggle) error {
+	switch len(toggles) {
+	case 0:
+		return nil
+	case 1:
+		return applyInstanceToggle(ctx, q, tenantID, instanceID, toggles[0])
+	default:
+		steps := make([]func(q *sqlc.Queries) error, len(toggles))
+		for i, t := range toggles {
+			if t.Enabled == nil {
+				arg := sqlc.DeleteInstanceCapabilityParams{
+					TenantID: tenantID, InstanceID: instanceID, CapabilityType: t.Type, CapabilityID: t.ID,
+				}
+				steps[i] = func(bq *sqlc.Queries) error {
+					return bq.DeleteInstanceCapability(ctx, arg)
+				}
+			} else {
+				arg := sqlc.UpsertInstanceCapabilityParams{
+					TenantID: tenantID, InstanceID: instanceID, CapabilityType: t.Type, CapabilityID: t.ID, Enabled: *t.Enabled,
+				}
+				steps[i] = func(bq *sqlc.Queries) error {
+					return bq.UpsertInstanceCapability(ctx, arg)
+				}
+			}
+		}
+		return store.Batch(ctx, tx, q, steps...)
+	}
 }

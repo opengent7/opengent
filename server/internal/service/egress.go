@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
 
@@ -1393,7 +1394,12 @@ func deliveryPackageDomainsFromData(registry string, rows []sqlc.RuntimeCliOverr
 		runtimes = []sqlc.ListEgressPackageRuntimesRow{{}}
 	}
 	platforms := egressPackagePlatforms(targets)
-	var domains []string
+	hasACP := hasACPAgent(catalog.agents)
+	var (
+		acpKeys  []string
+		domains  []string
+		recorded map[string]string
+	)
 	for _, row := range runtimes {
 		rt, err := deliveryRuntimeFromMetadata(sqlc.RuntimeVersion{Version: row.Version, AgentConstraints: row.AgentConstraints}, nil)
 		if err != nil {
@@ -1405,15 +1411,13 @@ func deliveryPackageDomainsFromData(registry string, rows []sqlc.RuntimeCliOverr
 				return nil, err
 			}
 		}
-		for _, raw := range append(versions, nil) {
-			agents, err := catalog.resolveACPAgents(providers, rt.runtimeVersionContext, domain.ParseMemberAgentVersions(raw))
+		if hasACP {
+			if len(versions) > 1 && len(acpKeys) == 0 {
+				acpKeys = collectACPAgentKeys(catalog.agents)
+			}
+			domains, recorded, err = appendRuntimeACPDomains(domains, catalog, providers, acpKeys, rt.runtimeVersionContext, versions, platforms, registry, recorded)
 			if err != nil {
 				return nil, err
-			}
-			for _, a := range agents {
-				if a.enabled && a.version != "" {
-					domains = addPackageHosts(domains, a.packages, platforms, registry)
-				}
 			}
 		}
 		for _, platform := range platforms {
@@ -1434,6 +1438,139 @@ func deliveryPackageDomainsFromData(registry string, rows []sqlc.RuntimeCliOverr
 		}
 	}
 	return domains, nil
+}
+
+func hasACPAgent(agents []sqlc.AgentDefinition) bool {
+	for _, a := range agents {
+		if a.Kind == domain.AgentKindACP {
+			return true
+		}
+	}
+	return false
+}
+
+func collectACPAgentKeys(agents []sqlc.AgentDefinition) []string {
+	var keys []string
+	for _, a := range agents {
+		if a.Kind != domain.AgentKindACP {
+			continue
+		}
+		if !slices.Contains(keys, a.Key) {
+			keys = append(keys, a.Key)
+		}
+	}
+	return keys
+}
+
+func appendRuntimeACPDomains(
+	domains []string,
+	catalog agentDeliveryCatalog,
+	providers []sqlc.TenantProvider,
+	acpKeys []string,
+	rtCtx runtimeVersionContext,
+	versions []json.RawMessage,
+	platforms []string,
+	registry string,
+	recorded map[string]string,
+) ([]string, map[string]string, error) {
+	resolveOne := func(rec map[string]string) error {
+		agents, err := catalog.resolveACPAgents(providers, rtCtx, rec)
+		if err != nil {
+			return err
+		}
+		for _, a := range agents {
+			if a.enabled && a.version != "" {
+				domains = addPackageHosts(domains, a.packages, platforms, registry)
+			}
+		}
+		return nil
+	}
+	switch len(versions) {
+	case 0:
+		recorded = clearRecordedAgentVersions(recorded)
+		if err := resolveOne(recorded); err != nil {
+			return nil, recorded, err
+		}
+	case 1:
+		recorded = parseRecordedAgentVersionsInto(recorded, versions[0])
+		if err := resolveOne(recorded); err != nil {
+			return nil, recorded, err
+		}
+		if hasAnyACPKey(recorded, catalog.agents) {
+			recorded = clearRecordedAgentVersions(recorded)
+			if err := resolveOne(recorded); err != nil {
+				return nil, recorded, err
+			}
+		}
+	default:
+		seen := make(map[string]struct{})
+		var keyBuf []byte
+		for i := 0; i <= len(versions); i++ {
+			if i < len(versions) {
+				recorded = parseRecordedAgentVersionsInto(recorded, versions[i])
+			} else {
+				recorded = clearRecordedAgentVersions(recorded)
+			}
+			keyBuf = appendACPVersionProjectionKey(keyBuf[:0], acpKeys, recorded)
+			if _, dup := seen[string(keyBuf)]; dup {
+				continue
+			}
+			seen[string(keyBuf)] = struct{}{}
+			if err := resolveOne(recorded); err != nil {
+				return nil, recorded, err
+			}
+		}
+	}
+	return domains, recorded, nil
+}
+
+func clearRecordedAgentVersions(dst map[string]string) map[string]string {
+	if dst == nil {
+		return map[string]string{}
+	}
+	clear(dst)
+	return dst
+}
+
+func parseRecordedAgentVersionsInto(dst map[string]string, raw []byte) map[string]string {
+	dst = clearRecordedAgentVersions(dst)
+	if len(raw) == 0 {
+		return dst
+	}
+	if err := json.Unmarshal(raw, &dst); err != nil {
+		return clearRecordedAgentVersions(dst)
+	}
+	if dst == nil {
+		return map[string]string{}
+	}
+	return dst
+}
+
+func hasAnyACPKey(recorded map[string]string, agents []sqlc.AgentDefinition) bool {
+	for _, a := range agents {
+		if a.Kind != domain.AgentKindACP {
+			continue
+		}
+		if _, ok := recorded[a.Key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func appendACPVersionProjectionKey(dst []byte, acpKeys []string, recorded map[string]string) []byte {
+	for _, k := range acpKeys {
+		v, ok := recorded[k]
+		if !ok {
+			dst = append(dst, '0')
+			continue
+		}
+		dst = append(dst, '1')
+		dst = strconv.AppendInt(dst, int64(len(v)), 10)
+		dst = append(dst, ':')
+		dst = append(dst, v...)
+	}
+	return dst
 }
 
 func (c agentDeliveryCatalog) appendManagedDomains(domains []string, rt agentDeliveryRuntime, platform, registry string) ([]string, error) {
@@ -1469,11 +1606,15 @@ func appendPackageDomains(domains []string, v sqlc.AgentVersion, platform, regis
 
 func addPackageHosts(domains []string, pkgs domain.AgentPackages, platforms []string, registry string) []string {
 	binaries := pkgs.Binary
-	pkgs.Binary = make(map[string]domain.BinaryPackage)
-	for _, platform := range platforms {
-		if binary, ok := binaries[platform]; ok {
-			pkgs.Binary[platform] = binary
+	if len(binaries) > 0 {
+		pkgs.Binary = make(map[string]domain.BinaryPackage, len(platforms))
+		for _, platform := range platforms {
+			if binary, ok := binaries[platform]; ok {
+				pkgs.Binary[platform] = binary
+			}
 		}
+	} else {
+		pkgs.Binary = nil
 	}
 	for _, host := range domain.AgentPackageDomains(pkgs, registry) {
 		if !slices.Contains(domains, host) {
