@@ -286,6 +286,17 @@ func writeTokenDropResponse(w io.Writer, resp TokenDropResponse) {
 	_ = json.NewEncoder(w).Encode(resp)
 }
 
+func finishTokenDropConnResponse(conn net.Conn, resp TokenDropResponse) {
+	writeTokenDropResponse(conn, resp)
+	if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(50 * time.Millisecond))
+	var drain [MaxTokenDropFrameBytes + 64]byte
+	defer clear(drain[:])
+	_, _ = io.CopyBuffer(io.Discard, io.LimitReader(conn, MaxTokenDropFrameBytes+64), drain[:])
+}
+
 func redactTokenString(msg, secret string) string {
 	if secret == "" || msg == "" {
 		return msg
@@ -302,7 +313,7 @@ func (s *TokenDropServer) handleConn(conn net.Conn) {
 		if s.Logger != nil {
 			s.Logger.Warn("rejected tokendrop.sock peer", "error", err)
 		}
-		writeTokenDropResponse(conn, TokenDropResponse{OK: false, ErrorCode: ErrCodeTokenDropUnauthorized, Error: "peer unauthorized"})
+		finishTokenDropConnResponse(conn, TokenDropResponse{OK: false, ErrorCode: ErrCodeTokenDropUnauthorized, Error: "peer unauthorized"})
 		return
 	}
 
@@ -314,7 +325,7 @@ func (s *TokenDropServer) handleConn(conn net.Conn) {
 			code = ErrCodeTokenDropFrameTooLarge
 			msg = "tokendrop frame exceeds 512 bytes"
 		}
-		writeTokenDropResponse(conn, TokenDropResponse{OK: false, ErrorCode: code, Error: msg})
+		finishTokenDropConnResponse(conn, TokenDropResponse{OK: false, ErrorCode: code, Error: msg})
 		return
 	}
 	defer clear(line)
@@ -325,16 +336,16 @@ func (s *TokenDropServer) handleConn(conn net.Conn) {
 		if errors.Is(err, ErrTokenDropFrameTooLarge) {
 			code = ErrCodeTokenDropFrameTooLarge
 		}
-		writeTokenDropResponse(conn, TokenDropResponse{OK: false, ErrorCode: code, Error: err.Error()})
+		finishTokenDropConnResponse(conn, TokenDropResponse{OK: false, ErrorCode: code, Error: err.Error()})
 		return
 	}
 
 	if s.ExpectedInstanceID == "" || frame.InstanceID != s.ExpectedInstanceID {
-		writeTokenDropResponse(conn, TokenDropResponse{OK: false, ErrorCode: ErrCodeTokenDropInstanceMismatch, Error: "instance_id mismatch"})
+		finishTokenDropConnResponse(conn, TokenDropResponse{OK: false, ErrorCode: ErrCodeTokenDropInstanceMismatch, Error: "instance_id mismatch"})
 		return
 	}
 	if s.ExpectedPlacementID == "" || frame.PlacementID != s.ExpectedPlacementID {
-		writeTokenDropResponse(conn, TokenDropResponse{OK: false, ErrorCode: ErrCodeTokenDropPlacementMismatch, Error: "placement_id mismatch"})
+		finishTokenDropConnResponse(conn, TokenDropResponse{OK: false, ErrorCode: ErrCodeTokenDropPlacementMismatch, Error: "placement_id mismatch"})
 		return
 	}
 
@@ -346,7 +357,7 @@ func (s *TokenDropServer) handleConn(conn net.Conn) {
 		if s.Logger != nil {
 			s.Logger.Warn("tokendrop write failed", "peer_uid", cred.UID, "instance_id", frame.InstanceID, "placement_id", frame.PlacementID, "run_id", frame.RunID, "error_code", errCode)
 		}
-		writeTokenDropResponse(conn, TokenDropResponse{OK: false, ErrorCode: errCode, Error: safeErr})
+		finishTokenDropConnResponse(conn, TokenDropResponse{OK: false, ErrorCode: errCode, Error: safeErr})
 		return
 	}
 
@@ -355,7 +366,7 @@ func (s *TokenDropServer) handleConn(conn net.Conn) {
 		redacted.Token = ""
 		s.OnDelivered(redacted)
 	}
-	writeTokenDropResponse(conn, TokenDropResponse{OK: true})
+	finishTokenDropConnResponse(conn, TokenDropResponse{OK: true})
 }
 
 func (s *TokenDropServer) writeBootstrapToken(token []byte) (string, error) {
@@ -491,12 +502,25 @@ func SendTokenDropUnix(ctx context.Context, socketPath string, frame TokenDropFr
 	}
 	_ = conn.SetDeadline(deadline)
 
-	if _, err := conn.Write(wire); err != nil {
-		return fmt.Errorf("write tokendrop frame: %w", err)
+	_, writeErr := conn.Write(wire)
+	if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
 	}
-	rawResp, err := io.ReadAll(io.LimitReader(conn, maxTokenDropResponseBytes+1))
-	if err != nil {
-		return fmt.Errorf("read tokendrop response: %w", err)
+	rawResp, readErr := io.ReadAll(io.LimitReader(conn, maxTokenDropResponseBytes+1))
+	if readErr == nil && len(rawResp) > 0 && len(rawResp) <= maxTokenDropResponseBytes {
+		var resp TokenDropResponse
+		if json.Unmarshal(bytes.TrimSpace(rawResp), &resp) == nil && !resp.OK {
+			if resp.ErrorCode != "" {
+				return fmt.Errorf("tokendrop rejected (%s): %s", resp.ErrorCode, resp.Error)
+			}
+			return fmt.Errorf("tokendrop rejected: %s", resp.Error)
+		}
+	}
+	if writeErr != nil {
+		return fmt.Errorf("write tokendrop frame: %w", writeErr)
+	}
+	if readErr != nil {
+		return fmt.Errorf("read tokendrop response: %w", readErr)
 	}
 	if len(rawResp) > maxTokenDropResponseBytes {
 		return errors.New("tokendrop response exceeds maximum size")

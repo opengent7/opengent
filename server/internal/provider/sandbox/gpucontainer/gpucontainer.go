@@ -459,9 +459,7 @@ func redactSecretsError(err error, apiKey string, extraSecrets []string) error {
 	if len(extraSecrets) == 0 {
 		return sandbox.RedactError(err, apiKey)
 	}
-	secrets := make([]string, 0, 1+len(extraSecrets))
-	secrets = append(secrets, apiKey)
-	secrets = append(secrets, extraSecrets...)
+	secrets := append([]string{apiKey}, extraSecrets...)
 	return sandbox.RedactError(err, secrets...)
 }
 
