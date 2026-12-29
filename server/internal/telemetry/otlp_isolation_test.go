@@ -45,49 +45,51 @@ func TestTargetQueueBoundaryMatrix(t *testing.T) {
 
 	t.Run("empty_and_zero_enqueue", func(t *testing.T) {
 		var q targetQueue
-		_, _, ok := q.popBatch(64)
+		_, _, _, ok := q.popBatch(64)
 		require.False(t, ok)
-		require.Equal(t, 0, q.enqueue(Target{Endpoint: "https://a.example"}, nil, 10))
-		_, _, ok = q.popBatch(64)
+		require.Equal(t, 0, q.enqueue(Target{Endpoint: "https://a.example"}, nil, 0, 10))
+		_, _, _, ok = q.popBatch(64)
 		require.False(t, ok)
 	})
 
 	t.Run("capacity_boundaries_and_partial_drop", func(t *testing.T) {
 		var q targetQueue
 		tgt := Target{ID: "exp_1", Endpoint: "https://a.example", ExportTraces: true}
-		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 0, 6), 10))
+		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 0, 6), 1, 10))
 		require.Equal(t, 6, q.queuedEvents)
-		require.Equal(t, 3, q.enqueue(tgt, makeTestEvents("t1", 6, 7), 10))
+		require.Equal(t, 3, q.enqueue(tgt, makeTestEvents("t1", 6, 7), 1, 10))
 		require.Equal(t, 10, q.queuedEvents)
-		require.Equal(t, 5, q.enqueue(tgt, makeTestEvents("t1", 13, 5), 10))
+		require.Equal(t, 5, q.enqueue(tgt, makeTestEvents("t1", 13, 5), 1, 10))
 		require.Equal(t, 10, q.queuedEvents)
 
-		gotTgt, gotEvs, ok := q.popBatch(64)
+		gotTgt, gotEvs, gotEpoch, ok := q.popBatch(64)
 		require.True(t, ok)
 		require.Equal(t, tgt, gotTgt)
+		require.Equal(t, uint64(1), gotEpoch)
 		require.Len(t, gotEvs, 10)
 		for i := range 10 {
 			require.Equal(t, fmt.Sprintf("lrq_t1_%d", i), gotEvs[i].RequestID)
 		}
 		require.Equal(t, 0, q.queuedEvents)
-		_, _, ok = q.popBatch(64)
+		_, _, _, ok = q.popBatch(64)
 		require.False(t, ok)
 	})
 
 	t.Run("oversized_split_and_coalesce_up_to_batch_size", func(t *testing.T) {
 		var q targetQueue
 		tgt := Target{ID: "exp_1", Endpoint: "https://a.example", ExportTraces: true}
-		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 0, 10), 100))
-		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 10, 5), 100))
-		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 15, 4), 100))
+		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 0, 10), 2, 100))
+		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 10, 5), 2, 100))
+		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 15, 4), 2, 100))
 
 		var gotIDs []string
 		var batchLens []int
 		for {
-			_, evs, ok := q.popBatch(4)
+			_, evs, ep, ok := q.popBatch(4)
 			if !ok {
 				break
 			}
+			require.Equal(t, uint64(2), ep)
 			require.LessOrEqual(t, len(evs), 4)
 			batchLens = append(batchLens, len(evs))
 			for _, ev := range evs {
@@ -102,7 +104,7 @@ func TestTargetQueueBoundaryMatrix(t *testing.T) {
 		require.Equal(t, 0, q.queuedEvents)
 	})
 
-	t.Run("does_not_coalesce_across_any_target_config_change", func(t *testing.T) {
+	t.Run("does_not_coalesce_across_any_target_config_or_epoch_change", func(t *testing.T) {
 		base := Target{
 			ID:            "exp_1",
 			Endpoint:      "https://v1.example",
@@ -132,42 +134,55 @@ func TestTargetQueueBoundaryMatrix(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				var q targetQueue
 				other := tc.mod(base)
-				require.Equal(t, 0, q.enqueue(base, makeTestEvents("t1", 0, 2), 64))
-				require.Equal(t, 0, q.enqueue(other, makeTestEvents("t1", 2, 2), 64))
+				require.Equal(t, 0, q.enqueue(base, makeTestEvents("t1", 0, 2), 0, 64))
+				require.Equal(t, 0, q.enqueue(other, makeTestEvents("t1", 2, 2), 0, 64))
 
-				tgt1, ev1, ok := q.popBatch(64)
+				tgt1, ev1, _, ok := q.popBatch(64)
 				require.True(t, ok)
 				require.Equal(t, base, tgt1)
 				require.Len(t, ev1, 2)
 
-				tgt2, ev2, ok := q.popBatch(64)
+				tgt2, ev2, _, ok := q.popBatch(64)
 				require.True(t, ok)
 				require.Equal(t, other, tgt2)
 				require.Len(t, ev2, 2)
 
-				_, _, ok = q.popBatch(64)
+				_, _, _, ok = q.popBatch(64)
 				require.False(t, ok)
 			})
 		}
 
+		var qEpoch targetQueue
+		require.Equal(t, 0, qEpoch.enqueue(base, makeTestEvents("t1", 0, 2), 1, 64))
+		require.Equal(t, 0, qEpoch.enqueue(base, makeTestEvents("t1", 2, 2), 2, 64))
+		_, ev1, ep1, ok := qEpoch.popBatch(64)
+		require.True(t, ok)
+		require.Equal(t, uint64(1), ep1)
+		require.Len(t, ev1, 2)
+		_, ev2, ep2, ok := qEpoch.popBatch(64)
+		require.True(t, ok)
+		require.Equal(t, uint64(2), ep2)
+		require.Len(t, ev2, 2)
+
 		var q targetQueue
 		tNil := Target{ID: "exp_1", Endpoint: "https://v1.example", Headers: nil, ExportTraces: true}
 		tEmpty := Target{ID: "exp_1", Endpoint: "https://v1.example", Headers: map[string]string{}, ExportTraces: true}
-		require.Equal(t, 0, q.enqueue(tNil, makeTestEvents("t1", 0, 2), 64))
-		require.Equal(t, 0, q.enqueue(tEmpty, makeTestEvents("t1", 2, 2), 64))
-		_, evs, ok := q.popBatch(64)
+		require.Equal(t, 0, q.enqueue(tNil, makeTestEvents("t1", 0, 2), 3, 64))
+		require.Equal(t, 0, q.enqueue(tEmpty, makeTestEvents("t1", 2, 2), 3, 64))
+		_, evs, ep, ok := q.popBatch(64)
 		require.True(t, ok)
+		require.Equal(t, uint64(3), ep)
 		require.Len(t, evs, 4)
 	})
 
-	t.Run("compaction_and_clear", func(t *testing.T) {
+	t.Run("compaction_clear_and_drop_older_epoch", func(t *testing.T) {
 		var q targetQueue
 		tgt := Target{ID: "exp_1", Endpoint: "https://a.example", ExportTraces: true}
 		for i := range 80 {
-			require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", i, 1), 100))
+			require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", i, 1), 0, 100))
 		}
 		for range 45 {
-			_, evs, ok := q.popBatch(1)
+			_, evs, _, ok := q.popBatch(1)
 			require.True(t, ok)
 			require.Len(t, evs, 1)
 		}
@@ -176,6 +191,17 @@ func TestTargetQueueBoundaryMatrix(t *testing.T) {
 		require.Equal(t, 0, q.queuedEvents)
 		require.Empty(t, q.batches)
 		require.Equal(t, 0, q.head)
+
+		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 0, 3), 1, 64))
+		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 3, 4), 2, 64))
+		require.Equal(t, 0, q.enqueue(tgt, makeTestEvents("t1", 7, 5), 3, 64))
+		require.Equal(t, 7, q.dropOlderThanEpoch(3))
+		require.Equal(t, 5, q.queuedEvents)
+		_, evs, ep, ok := q.popBatch(64)
+		require.True(t, ok)
+		require.Equal(t, uint64(3), ep)
+		require.Len(t, evs, 5)
+		require.Equal(t, "lrq_t1_7", evs[0].RequestID)
 	})
 }
 
@@ -550,7 +576,11 @@ func TestExporterCanceledCloseAbortsInFlightHTTPAndDBWithZeroLeak(t *testing.T) 
 }
 
 func TestExporterTenantChurnNoGoroutineOrMemoryLeak(t *testing.T) {
-	const totalTenants = 1500
+	const (
+		waves        = 6
+		waveTenants  = 256
+		totalTenants = waves * waveTenants
+	)
 	loader := &fakeBatchLoader{
 		batchFn: func(_ context.Context, ids []string) (map[string][]Target, error) {
 			out := make(map[string][]Target, len(ids))
@@ -585,22 +615,26 @@ func TestExporterTenantChurnNoGoroutineOrMemoryLeak(t *testing.T) {
 	})
 
 	now := time.Now().UTC()
-	for i := range totalTenants {
-		require.True(t, exp.Emit(LLMSpanEvent{
-			RequestID:  fmt.Sprintf("lrq_churn_%d", i),
-			TenantID:   fmt.Sprintf("tnt_churn_%04d", i),
-			Status:     "ok",
-			StatusCode: 200,
-			OccurredAt: now,
-		}))
-		if (i+1)%64 == 0 {
-			time.Sleep(500 * time.Microsecond)
+	for w := range waves {
+		for i := range waveTenants {
+			idx := w*waveTenants + i
+			require.True(t, exp.Emit(LLMSpanEvent{
+				RequestID:  fmt.Sprintf("lrq_churn_%d", idx),
+				TenantID:   fmt.Sprintf("tnt_churn_%04d", idx),
+				Status:     "ok",
+				StatusCode: 200,
+				OccurredAt: now,
+			}))
 		}
+		want := int64((w + 1) * waveTenants)
+		require.Eventually(t, func() bool {
+			return delivered.Load() == want
+		}, 10*time.Second, 2*time.Millisecond)
 	}
 
-	require.Eventually(t, func() bool {
-		return delivered.Load() == totalTenants
-	}, 10*time.Second, 5*time.Millisecond)
+	require.Equal(t, int64(totalTenants), delivered.Load())
+	require.Equal(t, int64(0), exp.dropped.Load())
+	require.Equal(t, int64(0), exp.tenantTargetDropped.Load())
 
 	require.Eventually(t, func() bool {
 		exp.targetsMu.Lock()
@@ -981,4 +1015,683 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.w.Write(p)
+}
+
+func TestExporterRoundRobinFairnessAndAdmissionPastTrackedCap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("128_continuously_fed_http200_targets_do_not_starve_target_129", func(t *testing.T) {
+		const busyCount = otlpMaxTargetWorkers
+		targets := make(map[string][]Target, busyCount+1)
+		for i := range busyCount {
+			tid := fmt.Sprintf("tnt_busy_%03d", i)
+			targets[tid] = []Target{{ID: "exp_" + tid, Endpoint: "https://busy.example.com/" + tid, ExportTraces: true}}
+		}
+		targets["tnt_fresh_129"] = []Target{{ID: "exp_fresh_129", Endpoint: "https://fresh.example.com/tnt_fresh_129", ExportTraces: true}}
+
+		var (
+			busyInFlight atomic.Int64
+			freshSpans   atomic.Int64
+			stopFeed     = make(chan struct{})
+			feedDone     = make(chan struct{})
+		)
+		client := &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				spans := countRequestSpans(r)
+				if strings.Contains(r.URL.Path, "/tnt_fresh_129/") {
+					freshSpans.Add(spans)
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+				}
+				busyInFlight.Add(1)
+				defer busyInFlight.Add(-1)
+				if err := sleepCtx(r.Context(), 12*time.Millisecond); err != nil {
+					return nil, err
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+			}),
+		}
+
+		exp := NewExporter(ExporterOptions{
+			TenantLoader:  &staticBatchLoader{targets: targets},
+			BatchSize:     16,
+			FlushInterval: 2 * time.Millisecond,
+			TenantClient:  client,
+			Logger:        slog.New(slog.DiscardHandler),
+		})
+
+		go func() {
+			defer close(feedDone)
+			seq := 0
+			for {
+				select {
+				case <-stopFeed:
+					return
+				default:
+				}
+				now := time.Now().UTC()
+				for i := range busyCount {
+					exp.Emit(LLMSpanEvent{
+						RequestID:  fmt.Sprintf("lrq_busy_%d_%d", seq, i),
+						TenantID:   fmt.Sprintf("tnt_busy_%03d", i),
+						OccurredAt: now,
+					})
+				}
+				seq++
+				time.Sleep(4 * time.Millisecond)
+			}
+		}()
+
+		require.Eventually(t, func() bool {
+			return busyInFlight.Load() >= busyCount
+		}, 3*time.Second, 2*time.Millisecond, "all 128 tenant workers must be saturated by busy HTTP-200 targets")
+
+		now := time.Now().UTC()
+		for i := range 4 {
+			require.True(t, exp.Emit(LLMSpanEvent{
+				RequestID:  fmt.Sprintf("lrq_fresh_%d", i),
+				TenantID:   "tnt_fresh_129",
+				OccurredAt: now,
+			}))
+		}
+
+		require.Eventually(t, func() bool {
+			return freshSpans.Load() == 4
+		}, 2*time.Second, 2*time.Millisecond, "target #129 must be served promptly via round-robin while 128 HTTP-200 targets remain continuously fed")
+
+		close(stopFeed)
+		<-feedDone
+		closeCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		require.NoError(t, exp.Close(closeCtx))
+	})
+
+	t.Run("512_continuously_fed_targets_admit_healthy_target_513_via_fair_eviction", func(t *testing.T) {
+		const pinnedCount = otlpMaxTrackedTargets
+		targets := make(map[string][]Target, pinnedCount+1)
+		for i := range pinnedCount {
+			tid := fmt.Sprintf("tnt_pin_%04d", i)
+			targets[tid] = []Target{{ID: "exp_" + tid, Endpoint: "https://pin.example.com/" + tid, ExportTraces: true}}
+		}
+		targets["tnt_fresh_513"] = []Target{{ID: "exp_fresh_513", Endpoint: "https://fresh.example.com/tnt_fresh_513", ExportTraces: true}}
+
+		var (
+			servedAny  atomic.Int64
+			freshSpans atomic.Int64
+			stopFeed   = make(chan struct{})
+			feedDone   = make(chan struct{})
+		)
+		client := &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				spans := countRequestSpans(r)
+				if strings.Contains(r.URL.Path, "/tnt_fresh_513/") {
+					freshSpans.Add(spans)
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+				}
+				if err := sleepCtx(r.Context(), 8*time.Millisecond); err != nil {
+					return nil, err
+				}
+				servedAny.Add(1)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+			}),
+		}
+
+		exp := NewExporter(ExporterOptions{
+			TenantLoader:  &staticBatchLoader{targets: targets},
+			BatchSize:     64,
+			FlushInterval: 2 * time.Millisecond,
+			TenantClient:  client,
+			Logger:        slog.New(slog.DiscardHandler),
+		})
+
+		go func() {
+			defer close(feedDone)
+			seq := 0
+			for {
+				select {
+				case <-stopFeed:
+					return
+				default:
+				}
+				now := time.Now().UTC()
+				for i := range pinnedCount {
+					exp.Emit(LLMSpanEvent{
+						RequestID:  fmt.Sprintf("lrq_pin_%d_%d", seq, i),
+						TenantID:   fmt.Sprintf("tnt_pin_%04d", i),
+						OccurredAt: now,
+					})
+				}
+				seq++
+				time.Sleep(6 * time.Millisecond)
+			}
+		}()
+
+		require.Eventually(t, func() bool {
+			exp.targetsMu.Lock()
+			tracked := len(exp.targets)
+			exp.targetsMu.Unlock()
+			return tracked == pinnedCount && servedAny.Load() >= int64(otlpMaxTargetWorkers)
+		}, 5*time.Second, 5*time.Millisecond, "512 targets must pin table and complete at least one round-robin batch")
+
+		now := time.Now().UTC()
+		require.Eventually(t, func() bool {
+			return exp.Emit(LLMSpanEvent{
+				RequestID:  "lrq_fresh_513",
+				TenantID:   "tnt_fresh_513",
+				OccurredAt: now,
+			})
+		}, 2*time.Second, 1*time.Millisecond)
+
+		require.Eventually(t, func() bool {
+			return freshSpans.Load() == 1
+		}, 5*time.Second, 5*time.Millisecond, "healthy target #513 must be admitted and delivered despite 512 continuously-fed targets")
+
+		exp.targetsMu.Lock()
+		require.LessOrEqual(t, len(exp.targets), otlpMaxTrackedTargets)
+		exp.targetsMu.Unlock()
+		require.Greater(t, exp.tenantTargetDropped.Load(), int64(0), "evicted victim events must be honestly accounted in tenantTargetDropped")
+
+		close(stopFeed)
+		<-feedDone
+		closeCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		_ = exp.Close(closeCtx)
+	})
+}
+
+func TestExporterRouterDrainCapacityMatrixNoHealthyDrops(t *testing.T) {
+	t.Parallel()
+
+	for _, bs := range []int{64, 128, 256, 1024} {
+		t.Run(fmt.Sprintf("batch_size_%d", bs), func(t *testing.T) {
+			t.Parallel()
+			gateHit := make(chan struct{})
+			releaseGate := make(chan struct{})
+			var gateOnce sync.Once
+			loader := &fakeBatchLoader{
+				batchFn: func(_ context.Context, ids []string) (map[string][]Target, error) {
+					gateOnce.Do(func() {
+						close(gateHit)
+						<-releaseGate
+					})
+					out := make(map[string][]Target, len(ids))
+					for _, tid := range ids {
+						out[tid] = []Target{{
+							ID:           "exp_" + tid,
+							Endpoint:     "https://matrix.example.com/" + tid,
+							ExportTraces: true,
+						}}
+					}
+					return out, nil
+				},
+			}
+
+			var delivered atomic.Int64
+			client := &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					delivered.Add(countRequestSpans(r))
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+				}),
+			}
+
+			exp := NewExporter(ExporterOptions{
+				TenantLoader:  loader,
+				BatchSize:     bs,
+				FlushInterval: time.Minute,
+				TenantClient:  client,
+				Logger:        slog.New(slog.DiscardHandler),
+			})
+
+			now := time.Now().UTC()
+			const totalBatches = 5
+			totalEvents := bs * totalBatches
+			for i := range bs {
+				require.True(t, exp.Emit(LLMSpanEvent{
+					RequestID:  fmt.Sprintf("lrq_m0_%d", i),
+					TenantID:   "tnt_probe",
+					OccurredAt: now,
+				}))
+			}
+			<-gateHit
+
+			for bIdx := 1; bIdx < totalBatches; bIdx++ {
+				for i := range bs {
+					require.True(t, exp.Emit(LLMSpanEvent{
+						RequestID:  fmt.Sprintf("lrq_m%d_%d", bIdx, i),
+						TenantID:   "tnt_single_healthy",
+						OccurredAt: now,
+					}))
+				}
+				wantQueued := bs * bIdx
+				require.Eventually(t, func() bool {
+					exp.routerMu.Lock()
+					queued := exp.routerQueuedEvents
+					exp.routerMu.Unlock()
+					return queued == wantQueued
+				}, 3*time.Second, 1*time.Millisecond, "batch %d must reach router queue before next batch", bIdx)
+			}
+
+			close(releaseGate)
+
+			closeCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+			defer cancel()
+			require.NoError(t, exp.Close(closeCtx))
+
+			require.Equal(t, int64(totalEvents), delivered.Load())
+			require.Equal(t, int64(0), exp.dropped.Load())
+			require.Equal(t, int64(0), exp.tenantRouterDropped.Load())
+			require.Equal(t, int64(0), exp.tenantTargetDropped.Load())
+		})
+	}
+}
+
+func TestExporterLoaderErrorRedaction(t *testing.T) {
+	t.Parallel()
+
+	secretBatchMarker := "postgres://admin:super-secret-dsn-pass@db.internal/opengent"
+	secretSingleMarker := "Bearer top-secret-loader-header-token-xyz"
+	secretDeadlineMarker := "dsn-secret-deadline-credential-123"
+
+	var (
+		logMu  sync.Mutex
+		logBuf bytes.Buffer
+	)
+	logger := slog.New(slog.NewTextHandler(&syncWriter{mu: &logMu, w: &logBuf}, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	loader := &fakeBatchLoader{
+		batchFn: func(_ context.Context, _ []string) (map[string][]Target, error) {
+			return nil, fmt.Errorf("db query failed: %s", secretBatchMarker)
+		},
+		singleFn: func(_ context.Context, tid string) ([]Target, error) {
+			if tid == "tnt_deadline" {
+				return nil, fmt.Errorf("%w: %s", context.DeadlineExceeded, secretDeadlineMarker)
+			}
+			return nil, fmt.Errorf("decrypt header failed: %s", secretSingleMarker)
+		},
+	}
+
+	exp := newDirectTestExporter(ExporterOptions{
+		TenantLoader: loader,
+		TenantClient: newInMemoryOTLPClient(nil),
+		Logger:       logger,
+	})
+	_ = exp.resolveTenantTargets(t.Context(), []string{"tnt_secret", "tnt_deadline"})
+
+	logMu.Lock()
+	logs := logBuf.String()
+	logMu.Unlock()
+
+	require.Contains(t, logs, "error_class=loader_error")
+	require.Contains(t, logs, "error_class=deadline_exceeded")
+	require.NotContains(t, logs, secretBatchMarker)
+	require.NotContains(t, logs, secretSingleMarker)
+	require.NotContains(t, logs, secretDeadlineMarker)
+}
+
+func TestExporterConcurrentAndRepeatedCloseSemantics(t *testing.T) {
+	t.Parallel()
+
+	t.Run("two_concurrent_close_callers_both_wait_for_done", func(t *testing.T) {
+		inFlight := make(chan struct{})
+		release := make(chan struct{})
+		var completed atomic.Bool
+		client := &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				_ = countRequestSpans(r)
+				close(inFlight)
+				<-release
+				completed.Store(true)
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+			}),
+		}
+
+		exp := NewExporter(ExporterOptions{
+			PlatformTarget: &Target{Endpoint: "https://platform.example.com", ExportTraces: true},
+			BatchSize:      1,
+			FlushInterval:  time.Minute,
+			PlatformClient: client,
+			Logger:         slog.New(slog.DiscardHandler),
+		})
+		require.True(t, exp.Emit(LLMSpanEvent{RequestID: "lrq_c1", TenantID: "tnt_1", OccurredAt: time.Now().UTC()}))
+		<-inFlight
+
+		errCh := make(chan error, 2)
+		for range 2 {
+			go func() {
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+				defer cancel()
+				errCh <- exp.Close(ctx)
+			}()
+		}
+
+		select {
+		case err := <-errCh:
+			t.Fatalf("Close returned prematurely while worker was still draining: %v", err)
+		case <-time.After(25 * time.Millisecond):
+		}
+
+		close(release)
+		for range 2 {
+			require.NoError(t, <-errCh)
+			require.True(t, completed.Load(), "Close must not return nil before drain finishes")
+		}
+		select {
+		case <-exp.done:
+		default:
+			t.Fatal("exp.done must be closed before Close returns nil")
+		}
+	})
+
+	t.Run("retry_close_after_timeout_waits_for_worker_teardown_and_repeated_close_after_done", func(t *testing.T) {
+		inFlight := make(chan struct{})
+		allowExit := make(chan struct{})
+		var workerExited atomic.Bool
+		client := &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				_ = countRequestSpans(r)
+				close(inFlight)
+				<-r.Context().Done()
+				<-allowExit
+				workerExited.Store(true)
+				return nil, r.Context().Err()
+			}),
+		}
+
+		exp := NewExporter(ExporterOptions{
+			PlatformTarget: &Target{Endpoint: "https://platform.example.com", ExportTraces: true},
+			BatchSize:      1,
+			FlushInterval:  time.Minute,
+			PlatformClient: client,
+			Logger:         slog.New(slog.DiscardHandler),
+		})
+		require.True(t, exp.Emit(LLMSpanEvent{RequestID: "lrq_c2", TenantID: "tnt_1", OccurredAt: time.Now().UTC()}))
+		<-inFlight
+
+		ctx1, cancel1 := context.WithTimeout(t.Context(), 15*time.Millisecond)
+		defer cancel1()
+		require.ErrorIs(t, exp.Close(ctx1), context.DeadlineExceeded)
+
+		retryDone := make(chan error, 1)
+		go func() {
+			ctx2, cancel2 := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel2()
+			retryDone <- exp.Close(ctx2)
+		}()
+
+		select {
+		case err := <-retryDone:
+			t.Fatalf("retry Close returned nil before canceled worker exited: %v", err)
+		case <-time.After(25 * time.Millisecond):
+		}
+
+		close(allowExit)
+		require.NoError(t, <-retryDone)
+		require.True(t, workerExited.Load())
+
+		alreadyCanceled, cancel3 := context.WithCancel(t.Context())
+		cancel3()
+		require.NoError(t, exp.Close(alreadyCanceled))
+	})
+}
+
+func TestExporterInvalidateTenantDropsStaleQueuedBatchesFailClosed(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		initial   []Target
+		updated   []Target
+		checkBody func(t *testing.T, bodiesByURL map[string][]string)
+	}{
+		{
+			name: "disable_include_bodies",
+			initial: []Target{{
+				ID:            "exp_1",
+				Endpoint:      "https://collector.example.com/tnt_inv",
+				ExportTraces:  true,
+				IncludeBodies: true,
+			}},
+			updated: []Target{{
+				ID:            "exp_1",
+				Endpoint:      "https://collector.example.com/tnt_inv",
+				ExportTraces:  true,
+				IncludeBodies: false,
+			}},
+			checkBody: func(t *testing.T, bodiesByURL map[string][]string) {
+				bodies := bodiesByURL["https://collector.example.com/tnt_inv/v1/traces"]
+				require.Len(t, bodies, 2, "only in-flight batch 1 and post-invalidation batch 3 should send; queued batch 2 must drop")
+				require.Contains(t, bodies[0], "batch-1-body")
+				require.NotContains(t, bodies[1], "batch-2-secret-body")
+				require.NotContains(t, bodies[1], "batch-3-secret-body")
+				require.Contains(t, bodies[1], "gpt-5.2")
+			},
+		},
+		{
+			name: "change_endpoint",
+			initial: []Target{{
+				ID:           "exp_1",
+				Endpoint:     "https://old.example.com/tnt_inv",
+				ExportTraces: true,
+			}},
+			updated: []Target{{
+				ID:           "exp_1",
+				Endpoint:     "https://new.example.com/tnt_inv",
+				ExportTraces: true,
+			}},
+			checkBody: func(t *testing.T, bodiesByURL map[string][]string) {
+				require.Len(t, bodiesByURL["https://old.example.com/tnt_inv/v1/traces"], 1, "queued stale batch must not hit old endpoint")
+				require.Len(t, bodiesByURL["https://new.example.com/tnt_inv/v1/traces"], 1, "fresh batch must hit new endpoint")
+			},
+		},
+		{
+			name: "revoke_exporter",
+			initial: []Target{{
+				ID:           "exp_1",
+				Endpoint:     "https://revoked.example.com/tnt_inv",
+				ExportTraces: true,
+			}},
+			updated: nil,
+			checkBody: func(t *testing.T, bodiesByURL map[string][]string) {
+				require.Len(t, bodiesByURL["https://revoked.example.com/tnt_inv/v1/traces"], 1, "queued batch must not export after revocation")
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var (
+				cfgMu      sync.RWMutex
+				currentCfg = tc.initial
+				bodyMu     sync.Mutex
+				bodies     = map[string][]string{}
+				firstHit   = make(chan struct{})
+				release1   = make(chan struct{})
+				hitNum     atomic.Int32
+			)
+			loader := &fakeBatchLoader{
+				batchFn: func(_ context.Context, ids []string) (map[string][]Target, error) {
+					cfgMu.RLock()
+					cfg := currentCfg
+					cfgMu.RUnlock()
+					out := make(map[string][]Target, len(ids))
+					for _, tid := range ids {
+						out[tid] = cfg
+					}
+					return out, nil
+				},
+			}
+			client := &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					raw, _ := io.ReadAll(r.Body)
+					_ = r.Body.Close()
+					if hitNum.Add(1) == 1 {
+						close(firstHit)
+						<-release1
+					}
+					bodyMu.Lock()
+					bodies[r.URL.String()] = append(bodies[r.URL.String()], string(raw))
+					bodyMu.Unlock()
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(nil)), Header: make(http.Header)}, nil
+				}),
+			}
+
+			exp := NewExporter(ExporterOptions{
+				TenantLoader:  loader,
+				BatchSize:     1,
+				FlushInterval: time.Minute,
+				TenantClient:  client,
+				Logger:        slog.New(slog.DiscardHandler),
+			})
+
+			now := time.Now().UTC()
+			require.True(t, exp.Emit(LLMSpanEvent{
+				RequestID:          "lrq_b1",
+				TenantID:           "tnt_inv",
+				RequestedModel:     "gpt-5.2",
+				RequestBodyPreview: "batch-1-body",
+				OccurredAt:         now,
+			}))
+			<-firstHit
+
+			require.True(t, exp.Emit(LLMSpanEvent{
+				RequestID:          "lrq_b2_stale",
+				TenantID:           "tnt_inv",
+				RequestedModel:     "gpt-5.2",
+				RequestBodyPreview: "batch-2-secret-body",
+				OccurredAt:         now,
+			}))
+			require.Eventually(t, func() bool {
+				exp.targetsMu.Lock()
+				defer exp.targetsMu.Unlock()
+				q := exp.targets["tenant:tnt_inv:exp_1"]
+				return q != nil && q.queuedEvents == 1
+			}, 2*time.Second, 1*time.Millisecond, "batch 2 must be queued under old config before InvalidateTenant")
+
+			cfgMu.Lock()
+			currentCfg = tc.updated
+			cfgMu.Unlock()
+			exp.InvalidateTenant("tnt_inv")
+
+			close(release1)
+
+			require.Eventually(t, func() bool {
+				return exp.tenantInvalidatedDropped.Load() == 1
+			}, 2*time.Second, 1*time.Millisecond, "queued stale batch 2 must be dropped fail-closed after InvalidateTenant")
+
+			require.True(t, exp.Emit(LLMSpanEvent{
+				RequestID:          "lrq_b3_fresh",
+				TenantID:           "tnt_inv",
+				RequestedModel:     "gpt-5.2",
+				RequestBodyPreview: "batch-3-secret-body",
+				OccurredAt:         now,
+			}))
+
+			closeCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			require.NoError(t, exp.Close(closeCtx))
+
+			bodyMu.Lock()
+			tc.checkBody(t, bodies)
+			bodyMu.Unlock()
+		})
+	}
+}
+
+func TestExporterCanceledCloseAbortsPendingTargetsAndDualTracesMetrics(t *testing.T) {
+	t.Parallel()
+
+	const numTenants = otlpMaxTargetWorkers + 32
+	targets := make(map[string][]Target, numTenants)
+	for i := range numTenants {
+		tid := fmt.Sprintf("tnt_pend_%03d", i)
+		targets[tid] = []Target{{
+			ID:            "exp_" + tid,
+			Endpoint:      "https://pend.example.com/" + tid,
+			ExportTraces:  true,
+			ExportMetrics: true,
+		}}
+	}
+
+	var (
+		activeReqs      atomic.Int64
+		platformTraces  atomic.Int64
+		platformMetrics atomic.Int64
+	)
+	makeBlockingClient := func(isPlatform bool) *http.Client {
+		return &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				_ = countRequestSpans(r)
+				activeReqs.Add(1)
+				defer activeReqs.Add(-1)
+				if isPlatform {
+					if strings.HasSuffix(r.URL.Path, "/v1/traces") {
+						platformTraces.Add(1)
+					} else if strings.HasSuffix(r.URL.Path, "/v1/metrics") {
+						platformMetrics.Add(1)
+					}
+				}
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}),
+		}
+	}
+
+	exp := NewExporter(ExporterOptions{
+		PlatformTarget: &Target{
+			Endpoint:      "https://platform.example.com",
+			ExportTraces:  true,
+			ExportMetrics: true,
+		},
+		TenantLoader:   &staticBatchLoader{targets: targets},
+		BatchSize:      numTenants,
+		FlushInterval:  10 * time.Millisecond,
+		PlatformClient: makeBlockingClient(true),
+		TenantClient:   makeBlockingClient(false),
+		Logger:         slog.New(slog.DiscardHandler),
+	})
+
+	now := time.Now().UTC()
+	for i := range numTenants {
+		require.True(t, exp.Emit(LLMSpanEvent{
+			RequestID:  fmt.Sprintf("lrq_pend_%d", i),
+			TenantID:   fmt.Sprintf("tnt_pend_%03d", i),
+			OccurredAt: now,
+		}))
+	}
+
+	require.Eventually(t, func() bool {
+		exp.targetsMu.Lock()
+		active := exp.activeTenantWorkers
+		pending := len(exp.pendingTargets) - exp.pendingHead
+		exp.targetsMu.Unlock()
+		return active == otlpMaxTargetWorkers && pending >= 32 && platformTraces.Load() == 1 && platformMetrics.Load() == 1
+	}, 5*time.Second, 2*time.Millisecond, "must observe 128 active tenant workers, >=32 pending targets, and parallel platform traces+metrics in flight")
+
+	closeCtx, cancel := context.WithTimeout(t.Context(), 15*time.Millisecond)
+	defer cancel()
+	require.ErrorIs(t, exp.Close(closeCtx), context.DeadlineExceeded)
+
+	select {
+	case <-exp.done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("exporter did not exit promptly after Close timeout")
+	}
+
+	require.Equal(t, int64(0), activeReqs.Load(), "all in-flight trace+metric HTTP requests must terminate")
+
+	exp.targetsMu.Lock()
+	require.Equal(t, 0, exp.activeTenantWorkers)
+	require.Empty(t, exp.pendingTargets)
+	require.Empty(t, exp.targets)
+	exp.targetsMu.Unlock()
+
+	exp.platformMu.Lock()
+	require.False(t, exp.platformQ.running)
+	require.Equal(t, 0, exp.platformQ.queuedEvents)
+	exp.platformMu.Unlock()
+
+	exp.routerMu.Lock()
+	require.Equal(t, 0, exp.routerQueuedEvents)
+	require.Empty(t, exp.routerBatches)
+	exp.routerMu.Unlock()
 }

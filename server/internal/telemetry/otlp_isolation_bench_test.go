@@ -288,7 +288,7 @@ func BenchmarkExporter_Bad_Slow200Tenant_HealthyLatency(b *testing.B) {
 	}
 }
 
-func BenchmarkExporter_Bad_Burst4096_Slow200(b *testing.B) {
+func benchmarkBurst4096Slow200(b *testing.B, batchPause time.Duration) {
 	const (
 		numTenants = 50
 		numEvents  = 4096
@@ -372,7 +372,7 @@ func BenchmarkExporter_Bad_Burst4096_Slow200(b *testing.B) {
 			},
 			TenantLoader:   loader,
 			BatchSize:      64,
-			FlushInterval:  time.Minute,
+			FlushInterval:  5 * time.Millisecond,
 			PlatformClient: platformClient,
 			TenantClient:   tenantClient,
 			Logger:         discardLogger,
@@ -390,18 +390,34 @@ func BenchmarkExporter_Bad_Burst4096_Slow200(b *testing.B) {
 			} else {
 				emitDropped++
 			}
-			if (i+1)%64 == 0 {
-				time.Sleep(250 * time.Microsecond)
+			if batchPause > 0 && (i+1)%64 == 0 {
+				time.Sleep(batchPause)
 			}
 		}
 		deadline := time.Now().Add(15 * time.Second)
 		for platformSpans.Load() < acceptedPlatform || healthySpans.Load() < acceptedHealthy {
 			if time.Now().After(deadline) {
-				break
+				b.StopTimer()
+				close(releaseSlow)
+				closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				_ = exp.Close(closeCtx)
+				cancel()
+				slowWG.Wait()
+				b.Fatalf("timed out waiting for accepted delivery: platform=%d/%d healthy=%d/%d",
+					platformSpans.Load(), acceptedPlatform, healthySpans.Load(), acceptedHealthy)
 			}
 			time.Sleep(500 * time.Microsecond)
 		}
 		b.StopTimer()
+
+		close(releaseSlow)
+		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		closeErr := exp.Close(closeCtx)
+		cancel()
+		slowWG.Wait()
+		if closeErr != nil {
+			b.Fatalf("Close failed: %v", closeErr)
+		}
 
 		platDropPct := 100.0 * float64(numEvents-platformSpans.Load()) / float64(numEvents)
 		hlthDropPct := 100.0 * float64(expectedHealthy-healthySpans.Load()) / float64(expectedHealthy)
@@ -410,12 +426,6 @@ func BenchmarkExporter_Bad_Burst4096_Slow200(b *testing.B) {
 		sumPlatformDropPct += platDropPct
 		sumHealthyDropPct += hlthDropPct
 		sumEmitDropPct += emitDropPct
-
-		close(releaseSlow)
-		closeCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = exp.Close(closeCtx)
-		cancel()
-		slowWG.Wait()
 	}
 
 	if totalIters > 0 {
@@ -423,6 +433,14 @@ func BenchmarkExporter_Bad_Burst4096_Slow200(b *testing.B) {
 		b.ReportMetric(sumHealthyDropPct/float64(totalIters), "healthy_drop_%")
 		b.ReportMetric(sumEmitDropPct/float64(totalIters), "emit_drop_%")
 	}
+}
+
+func BenchmarkExporter_Bad_Burst4096_Paced_Slow200(b *testing.B) {
+	benchmarkBurst4096Slow200(b, 250*time.Microsecond)
+}
+
+func BenchmarkExporter_Bad_Burst4096_Unthrottled_Slow200(b *testing.B) {
+	benchmarkBurst4096Slow200(b, 0)
 }
 
 func BenchmarkExporter_Bad_TimeoutStorm_16Tenants(b *testing.B) {
@@ -565,10 +583,10 @@ func BenchmarkExporter_Bad_CanceledClose_LeakAndLatency(b *testing.B) {
 	discardLogger := slog.New(slog.DiscardHandler)
 
 	var (
-		totalIters     int64
-		sumLeakedAfter float64
-		sumPostCloseMS float64
-		sumCloseDurMS  float64
+		totalIters         int64
+		sumActiveAfter5ms  float64
+		sumPostCloseDoneMS float64
+		sumCloseDurMS      float64
 	)
 
 	b.ReportAllocs()
@@ -624,30 +642,36 @@ func BenchmarkExporter_Bad_CanceledClose_LeakAndLatency(b *testing.B) {
 		b.StartTimer()
 		closeStart := time.Now()
 		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
-		_ = exp.Close(closeCtx)
+		closeErr := exp.Close(closeCtx)
 		cancel()
 		closeDur := time.Since(closeStart)
+		if !errors.Is(closeErr, context.DeadlineExceeded) {
+			b.StopTimer()
+			b.Fatalf("expected Close to return context.DeadlineExceeded, got %v", closeErr)
+		}
 
-		leaked := int64(0)
+		activeAfter5ms := int64(0)
 		postStart := time.Now()
 		select {
 		case <-reqExited:
+			<-exp.done
 		case <-time.After(5 * time.Millisecond):
-			leaked = activeReqs.Load()
+			activeAfter5ms = activeReqs.Load()
 			<-reqExited
+			<-exp.done
 		}
-		postCloseDur := time.Since(postStart)
+		postCloseDoneDur := time.Since(postStart)
 		b.StopTimer()
 
 		totalIters++
-		sumLeakedAfter += float64(leaked)
-		sumPostCloseMS += float64(postCloseDur) / float64(time.Millisecond)
+		sumActiveAfter5ms += float64(activeAfter5ms)
+		sumPostCloseDoneMS += float64(postCloseDoneDur) / float64(time.Millisecond)
 		sumCloseDurMS += float64(closeDur) / float64(time.Millisecond)
 	}
 
 	if totalIters > 0 {
-		b.ReportMetric(sumLeakedAfter/float64(totalIters), "leaked_workers")
-		b.ReportMetric(sumPostCloseMS/float64(totalIters), "post_close_drain_ms")
+		b.ReportMetric(sumActiveAfter5ms/float64(totalIters), "active_requests_after_5ms")
+		b.ReportMetric(sumPostCloseDoneMS/float64(totalIters), "post_close_done_ms")
 		b.ReportMetric(sumCloseDurMS/float64(totalIters), "close_ms")
 	}
 }

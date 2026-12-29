@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -119,34 +120,107 @@ func TestProbeOTLP(t *testing.T) {
 
 func TestExporterConcurrentEmitAndCloseNoPanic(t *testing.T) {
 	t.Parallel()
+	var (
+		deliveredMu     sync.Mutex
+		platformTraceID = map[string]int{}
+		tenantTraceID   = map[string]int{}
+	)
+	recordSpans := func(dest map[string]int, r *http.Request) {
+		var doc struct {
+			ResourceSpans []struct {
+				ScopeSpans []struct {
+					Spans []struct {
+						TraceID string `json:"traceId"`
+					} `json:"spans"`
+				} `json:"scopeSpans"`
+			} `json:"resourceSpans"`
+		}
+		require.NoError(t, json.NewDecoder(r.Body).Decode(&doc))
+		deliveredMu.Lock()
+		for _, rs := range doc.ResourceSpans {
+			for _, ss := range rs.ScopeSpans {
+				for _, sp := range ss.Spans {
+					dest[sp.TraceID]++
+				}
+			}
+		}
+		deliveredMu.Unlock()
+	}
+
+	makeRecorderClient := func(dest map[string]int) *http.Client {
+		return &http.Client{
+			Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				recordSpans(dest, r)
+				_ = r.Body.Close()
+				return &http.Response{
+					StatusCode: http.StatusOK,
+					Body:       io.NopCloser(strings.NewReader("")),
+					Header:     make(http.Header),
+				}, nil
+			}),
+		}
+	}
+
 	exp := NewExporter(ExporterOptions{
-		BatchSize:     32,
-		FlushInterval: 10 * time.Millisecond,
+		PlatformTarget: &Target{
+			Endpoint:     "https://platform.example.com",
+			ServiceName:  "opengent-test",
+			ExportTraces: true,
+		},
+		TenantLoader: stubTenantLoader{targets: map[string][]Target{
+			"tnt_race": {{ID: "exp_race", Endpoint: "https://tenant.example.com/tnt_race", ServiceName: "opengent-test", ExportTraces: true}},
+		}},
+		BatchSize:      32,
+		FlushInterval:  5 * time.Millisecond,
+		PlatformClient: makeRecorderClient(platformTraceID),
+		TenantClient:   makeRecorderClient(tenantTraceID),
 	})
-	var wg sync.WaitGroup
+
+	var (
+		acceptedMu  sync.Mutex
+		acceptedIDs []string
+		wg          sync.WaitGroup
+	)
 	for g := range 8 {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
-			for i := range 200 {
-				exp.Emit(LLMSpanEvent{
-					RequestID:      "",
+			for i := range 25 {
+				reqID := fmt.Sprintf("lrq_race_%d_%d", id, i)
+				if exp.Emit(LLMSpanEvent{
+					RequestID:      reqID,
 					TenantID:       "tnt_race",
 					RequestedModel: "gpt-5.2",
 					Status:         "ok",
 					StatusCode:     200,
 					InputTokens:    int64(id + i),
 					OccurredAt:     time.Now().UTC(),
-				})
+				}) {
+					acceptedMu.Lock()
+					acceptedIDs = append(acceptedIDs, reqID)
+					acceptedMu.Unlock()
+				}
 			}
 		}(g)
 	}
-	time.Sleep(2 * time.Millisecond)
+	time.Sleep(1 * time.Millisecond)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	require.NoError(t, exp.Close(ctx))
 	wg.Wait()
 	require.False(t, exp.Emit(LLMSpanEvent{TenantID: "tnt_race"}))
+
+	require.NotEmpty(t, acceptedIDs)
+	deliveredMu.Lock()
+	defer deliveredMu.Unlock()
+	require.Len(t, platformTraceID, len(acceptedIDs))
+	require.Len(t, tenantTraceID, len(acceptedIDs))
+	for _, reqID := range acceptedIDs {
+		sum := sha256.Sum256([]byte(reqID))
+		tid := hex.EncodeToString(sum[:16])
+		require.Equal(t, 1, platformTraceID[tid], "platform must deliver accepted event %s exactly once", reqID)
+		require.Equal(t, 1, tenantTraceID[tid], "tenant must deliver accepted event %s exactly once", reqID)
+	}
 }
 
 type stubTenantLoader struct {
