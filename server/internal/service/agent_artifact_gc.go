@@ -1,10 +1,12 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,7 +36,14 @@ const (
 	artifactGCMinAge     = 24 * time.Hour
 	artifactGCGrace      = 24 * time.Hour
 	artifactGCAuditLimit = 100
+	artifactGCBatchSize  = 256
 )
+
+type artifactGCCandidate struct {
+	sha  string
+	key  string
+	size int64
+}
 
 func NewAgentArtifactGC(s Store, rec *audit.Recorder, c clock.Clock, objects ArtifactObjectCollector, logger *slog.Logger) *AgentArtifactGC {
 	return &AgentArtifactGC{store: s, audit: rec, clock: c, objects: objects, logger: logger}
@@ -57,27 +66,48 @@ func (g *AgentArtifactGC) CollectAgentArtifactObjects(ctx context.Context) (int,
 	if err != nil {
 		return 0, fmt.Errorf("list agent artifact objects: %w", err)
 	}
+	if len(objs) > 0 {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+	}
+	now := g.clock.Now()
+	seen := make(map[string]struct{}, len(objs))
+	candidates := make([]artifactGCCandidate, 0, len(objs))
+	for _, o := range objs {
+		sha, ok := agentartifact.SHA256FromObjectKey(o.Key)
+		if !ok || now.Sub(o.LastModified) < artifactGCMinAge {
+			continue
+		}
+		if _, dup := seen[sha]; dup {
+			continue
+		}
+		seen[sha] = struct{}{}
+		candidates = append(candidates, artifactGCCandidate{sha: sha, key: o.Key, size: o.Size})
+	}
+	slices.SortFunc(candidates, func(a, b artifactGCCandidate) int {
+		return cmp.Compare(a.sha, b.sha)
+	})
+
 	var (
 		deleted []string
 		bytes   int64
 	)
-	for _, o := range objs {
+	for start := 0; start < len(candidates); start += artifactGCBatchSize {
 		if err := ctx.Err(); err != nil {
 			return len(deleted), err
 		}
-		sha, ok := agentartifact.SHA256FromObjectKey(o.Key)
-		if !ok || g.clock.Now().Sub(o.LastModified) < artifactGCMinAge {
-			continue
-		}
-		removed, err := g.collectOne(ctx, sha, o.Key)
+		end := min(start+artifactGCBatchSize, len(candidates))
+		chunkDeleted, chunkBytes, err := g.collectChunk(ctx, candidates[start:end])
 		if err != nil {
-			g.logger.WarnContext(ctx, "collect agent artifact object", "sha256", sha, "error", err)
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return len(deleted), err
+			}
+			g.logger.WarnContext(ctx, "collect agent artifact objects", "count", end-start, "error", err)
 			continue
 		}
-		if removed {
-			deleted = append(deleted, sha)
-			bytes += o.Size
-		}
+		deleted = append(deleted, chunkDeleted...)
+		bytes += chunkBytes
 	}
 	if _, err := q.DeleteExpiredAgentArtifactHolds(ctx, ts(g.clock.Now())); err != nil {
 		g.logger.WarnContext(ctx, "delete expired agent artifact holds", "error", err)
@@ -102,38 +132,81 @@ func (g *AgentArtifactGC) CollectAgentArtifactObjects(ctx context.Context) (int,
 	return len(deleted), nil
 }
 
-func (g *AgentArtifactGC) collectOne(ctx context.Context, sha, key string) (bool, error) {
-	removed := false
+func (g *AgentArtifactGC) collectChunk(ctx context.Context, chunk []artifactGCCandidate) ([]string, int64, error) {
+	var (
+		chunkDeleted []string
+		chunkBytes   int64
+	)
 	err := g.store.WithTx(ctx, func(q *sqlc.Queries) error {
-		if err := q.LockAgentArtifactObject(ctx, sha); err != nil {
-			return err
+		chunkDeleted = nil
+		chunkBytes = 0
+		toDelete := make([]artifactGCCandidate, 0, len(chunk))
+		for _, cand := range chunk {
+			if err := q.LockAgentArtifactObject(ctx, cand.sha); err != nil {
+				return err
+			}
+			referenced, err := q.AgentArtifactObjectReferenced(ctx, cand.sha)
+			if err != nil {
+				return err
+			}
+			if referenced {
+				if err := q.ClearAgentArtifactObjectMark(ctx, cand.sha); err != nil {
+					return err
+				}
+				continue
+			}
+			now := g.clock.Now()
+			hold, err := q.GetAgentArtifactHold(ctx, cand.sha)
+			switch {
+			case errors.Is(err, pgx.ErrNoRows):
+				if err := q.MarkAgentArtifactObjectUnreferenced(ctx, sqlc.MarkAgentArtifactObjectUnreferencedParams{Sha256: cand.sha, Now: ts(now)}); err != nil {
+					return err
+				}
+				continue
+			case err != nil:
+				return err
+			case hold.HeldUntil.Valid && hold.HeldUntil.Time.After(now):
+				continue
+			case !hold.GcMarkedAt.Valid:
+				if err := q.MarkAgentArtifactObjectUnreferenced(ctx, sqlc.MarkAgentArtifactObjectUnreferencedParams{Sha256: cand.sha, Now: ts(now)}); err != nil {
+					return err
+				}
+				continue
+			case now.Sub(hold.GcMarkedAt.Time) < artifactGCGrace:
+				continue
+			}
+			toDelete = append(toDelete, cand)
 		}
-		referenced, err := q.AgentArtifactObjectReferenced(ctx, sha)
-		if err != nil {
-			return err
-		}
-		if referenced {
-			return q.ClearAgentArtifactObjectMark(ctx, sha)
-		}
-		now := g.clock.Now()
-		hold, err := q.GetAgentArtifactHold(ctx, sha)
-		switch {
-		case errors.Is(err, pgx.ErrNoRows):
-			return q.MarkAgentArtifactObjectUnreferenced(ctx, sqlc.MarkAgentArtifactObjectUnreferencedParams{Sha256: sha, Now: ts(now)})
-		case err != nil:
-			return err
-		case hold.HeldUntil.Valid && hold.HeldUntil.Time.After(now):
+		if len(toDelete) == 0 {
 			return nil
-		case !hold.GcMarkedAt.Valid:
-			return q.MarkAgentArtifactObjectUnreferenced(ctx, sqlc.MarkAgentArtifactObjectUnreferencedParams{Sha256: sha, Now: ts(now)})
-		case now.Sub(hold.GcMarkedAt.Time) < artifactGCGrace:
+		}
+		keys := make([]string, len(toDelete))
+		for i, cand := range toDelete {
+			keys[i] = cand.key
+		}
+		failed, fatalErr := deleteObjectsBatchPartial(ctx, g.objects, objectstore.PlatformScope(), keys)
+		if fatalErr != nil {
+			if ctx.Err() != nil {
+				return fatalErr
+			}
+			g.logger.WarnContext(ctx, "collect agent artifact objects batch delete", "count", len(toDelete), "error", fatalErr)
 			return nil
 		}
-		if err := g.objects.Delete(ctx, objectstore.PlatformScope(), key); err != nil {
-			return fmt.Errorf("delete object: %w", err)
+		for _, cand := range toDelete {
+			if delErr, isFailed := failed[cand.key]; isFailed {
+				g.logger.WarnContext(ctx, "collect agent artifact object", "sha256", cand.sha, "error", delErr)
+				continue
+			}
+			if err := q.DeleteAgentArtifactHold(ctx, cand.sha); err != nil {
+				return err
+			}
+			chunkDeleted = append(chunkDeleted, cand.sha)
+			chunkBytes += cand.size
 		}
-		removed = true
-		return q.DeleteAgentArtifactHold(ctx, sha)
+		return nil
 	})
-	return removed, err
+	if err != nil {
+		return nil, 0, err
+	}
+	return chunkDeleted, chunkBytes, nil
 }

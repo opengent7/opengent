@@ -1,0 +1,786 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/url"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
+
+	"github.com/opengent7/opengent/server/internal/agentartifact"
+	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/objectstore"
+	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/snapshot"
+	"github.com/opengent7/opengent/server/internal/store"
+	"github.com/opengent7/opengent/server/internal/store/sqlc"
+)
+
+func TestSnapshotRemoveUsesBatchDeleteForSegmentsAndUnregisteredPacks(t *testing.T) {
+	const (
+		tenantID = "tnt_01h00000000000000000000001"
+		instID   = "ins_1"
+		snapID   = "snp_v2"
+	)
+	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	osScope, err := objectstore.TenantScope(tenantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapPrefix, err := osScope.Key("instances", instID, "snapshots", snapID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	packsPrefix, err := osScope.Key("instances", instID, "packs")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var listKeys []string
+	for i := range 25 {
+		listKeys = append(listKeys, fmt.Sprintf("%s/%05d", snapPrefix, i))
+	}
+	regPackName := snapID + "-00001.pack"
+	listKeys = append(listKeys,
+		packsPrefix+"/"+regPackName,
+		packsPrefix+"/"+snapID+"-00002.pack",
+		packsPrefix+"/"+snapID+"-00003.pack",
+		packsPrefix+"/snp_other-00001.pack",
+	)
+
+	srv := newSvcMockS3(listKeys, now, 0, nil)
+	defer srv.close()
+
+	var deletedRow bool
+	q := sqlc.New(mockQueryDB{
+		queryRow: func(query string, _ ...any) pgx.Row {
+			switch {
+			case strings.Contains(query, "-- name: LockSnapshotInstance "):
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*string) = instID
+					*dest[1].(*string) = tenantID
+					return nil
+				}}
+			case strings.Contains(query, "-- name: SnapshotOperationInProgress "),
+				strings.Contains(query, "-- name: InstanceSnapshotRestoreGrantReferenced "):
+				return funcRow{scan: func(dest ...any) error { *dest[0].(*bool) = false; return nil }}
+			case strings.Contains(query, "-- name: GetInstanceRecovery "):
+				return instanceErrorRow{err: pgx.ErrNoRows}
+			default:
+				t.Fatalf("unexpected QueryRow: %s", query)
+				return nil
+			}
+		},
+		query: func(query string, _ ...any) (pgx.Rows, error) {
+			switch {
+			case strings.Contains(query, "-- name: ListInstanceSnapshotPacks "):
+				return &snapshotPackSliceRows{items: []sqlc.SnapshotPack{{ID: regPackName}}}, nil
+			case strings.Contains(query, "-- name: LockSnapshotPacksForGC "):
+				return emptyRows{}, nil
+			case strings.Contains(query, "-- name: ClaimOrphanSnapshotPacks "):
+				return &snapshotPackSliceRows{}, nil
+			default:
+				t.Fatalf("unexpected Query: %s", query)
+				return emptyRows{}, nil
+			}
+		},
+		exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+			switch {
+			case strings.Contains(query, "-- name: DeleteSnapshotPackRefs "):
+				return pgconn.NewCommandTag("DELETE 0"), nil
+			case strings.Contains(query, "-- name: DeleteSnapshot "):
+				deletedRow = true
+				return pgconn.NewCommandTag("DELETE 1"), nil
+			case strings.Contains(query, "-- name: InsertAuditLog "):
+				return pgconn.NewCommandTag("INSERT 1"), nil
+			default:
+				t.Fatalf("unexpected Exec: %s", query)
+				return pgconn.CommandTag{}, nil
+			}
+		},
+	})
+
+	svc := NewSnapshotService(bothScopeMockStore{q: q}, audit.NewRecorder(fixedClock(now)), srv.store(t))
+	err = svc.remove(context.Background(), store.Scope{TenantID: tenantID}, sqlc.Snapshot{
+		ID:            snapID,
+		TenantID:      tenantID,
+		InstanceID:    instID,
+		ObjectKey:     snapPrefix,
+		FormatVersion: snapshot.FormatV2,
+	}, audit.Entry{
+		TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: "system",
+		Action: "deleteInstanceSnapshot", ResourceType: "snapshot", ResourceID: snapID,
+	})
+	if err != nil {
+		t.Fatalf("remove() err = %v", err)
+	}
+	if !deletedRow {
+		t.Fatal("expected DeleteSnapshot DB row deletion")
+	}
+	if got := srv.singleDeleteReqs.Load(); got != 0 {
+		t.Fatalf("singleDeleteReqs = %d, want 0 (expected S3 batch deletes)", got)
+	}
+	if got := srv.batchDeleteReqs.Load(); got != 2 {
+		t.Fatalf("batchDeleteReqs = %d, want 2 (1 for snapshot objects + 1 for unregistered packs)", got)
+	}
+}
+
+func TestSnapshotCollectPacksRealStorePartialAndScopeIsolation(t *testing.T) {
+	const (
+		tenantA = "tnt_01h00000000000000000000001"
+		tenantB = "tnt_01h00000000000000000000002"
+		instID  = "ins_1"
+	)
+	scopeA, err := objectstore.TenantScope(tenantA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopeB, err := objectstore.TenantScope(tenantB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	buildQueries := func(t *testing.T, orphans []sqlc.SnapshotPack, deletedInDB *[]string, batchCalls *int) *sqlc.Queries {
+		t.Helper()
+		return sqlc.New(mockQueryDB{
+			queryRow: func(query string, _ ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: LockSnapshotInstance "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = instID
+						*dest[1].(*string) = tenantA
+						return nil
+					}}
+				case strings.Contains(query, "-- name: SnapshotOperationInProgress "),
+					strings.Contains(query, "-- name: InstanceSnapshotRestoreGrantReferenced "):
+					return funcRow{scan: func(dest ...any) error { *dest[0].(*bool) = false; return nil }}
+				case strings.Contains(query, "-- name: GetInstanceRecovery "):
+					return instanceErrorRow{err: pgx.ErrNoRows}
+				default:
+					t.Fatalf("unexpected QueryRow: %s", query)
+					return nil
+				}
+			},
+			query: func(query string, _ ...any) (pgx.Rows, error) {
+				switch {
+				case strings.Contains(query, "-- name: LockSnapshotPacksForGC "):
+					return &stringSliceRows{items: []string{orphans[0].ID}}, nil
+				case strings.Contains(query, "-- name: ClaimOrphanSnapshotPacks "):
+					return &snapshotPackSliceRows{items: orphans}, nil
+				default:
+					t.Fatalf("unexpected Query: %s", query)
+					return emptyRows{}, nil
+				}
+			},
+			exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+				if strings.Contains(query, "-- name: DeleteSnapshotPacksBatch ") {
+					*batchCalls++
+					*deletedInDB = append(*deletedInDB, args[1].([]string)...)
+					return pgconn.NewCommandTag("DELETE"), nil
+				}
+				t.Fatalf("unexpected Exec: %s", query)
+				return pgconn.CommandTag{}, nil
+			},
+		})
+	}
+
+	t.Run("partial S3 DeleteBatch failure only deletes confirmed pack rows in Postgres", func(t *testing.T) {
+		const numPacks = 100
+		orphans := make([]sqlc.SnapshotPack, 0, numPacks)
+		failKeys := map[string]string{}
+		failIDs := map[string]bool{"pck_005": true, "pck_042": true, "pck_099": true}
+		wantDeleted := make([]string, 0, numPacks-len(failIDs))
+
+		for i := range numPacks {
+			id := fmt.Sprintf("pck_%03d", i)
+			k, kerr := scopeA.Key("instances", instID, "packs", id+".pack")
+			if kerr != nil {
+				t.Fatal(kerr)
+			}
+			orphans = append(orphans, sqlc.SnapshotPack{
+				ID: id, TenantID: tenantA, ProjectID: "prj_1", InstanceID: instID, ObjectKey: k, Deleting: true,
+			})
+			if failIDs[id] {
+				failKeys[k] = "AccessDenied"
+			} else {
+				wantDeleted = append(wantDeleted, id)
+			}
+		}
+
+		srv := newSvcMockS3(nil, time.Now(), 0, failKeys)
+		defer srv.close()
+
+		var (
+			deletedInDB []string
+			batchCalls  int
+		)
+		svc := NewSnapshotService(bothScopeMockStore{q: buildQueries(t, orphans, &deletedInDB, &batchCalls)}, nil, srv.store(t))
+		err := svc.CollectInstancePacks(context.Background(), tenantA, instID)
+		if errs.From(err).Code != errs.CodeUnavailable {
+			t.Fatalf("CollectInstancePacks() err = %v, want UNAVAILABLE", err)
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 1 {
+			t.Fatalf("batchDeleteReqs = %d, want 1", got)
+		}
+		if got := srv.singleDeleteReqs.Load(); got != 0 {
+			t.Fatalf("singleDeleteReqs = %d, want 0", got)
+		}
+		if batchCalls != 1 {
+			t.Fatalf("DeleteSnapshotPacksBatch calls = %d, want 1", batchCalls)
+		}
+		slices.Sort(deletedInDB)
+		slices.Sort(wantDeleted)
+		if !slices.Equal(deletedInDB, wantDeleted) {
+			t.Fatalf("DB deleted pack IDs mismatch: got %d, want %d", len(deletedInDB), len(wantDeleted))
+		}
+		for id := range failIDs {
+			if slices.Contains(deletedInDB, id) {
+				t.Fatalf("failed pack %s must NEVER be deleted from DB", id)
+			}
+		}
+	})
+
+	t.Run("cross-tenant pack key fails closed with zero S3 deletes and zero DB deletes", func(t *testing.T) {
+		goodKey, _ := scopeA.Key("instances", instID, "packs", "pck_001.pack")
+		badKey, _ := scopeB.Key("instances", instID, "packs", "pck_evil.pack")
+		orphans := []sqlc.SnapshotPack{
+			{ID: "pck_001", TenantID: tenantA, ProjectID: "prj_1", InstanceID: instID, ObjectKey: goodKey, Deleting: true},
+			{ID: "pck_evil", TenantID: tenantA, ProjectID: "prj_1", InstanceID: instID, ObjectKey: badKey, Deleting: true},
+		}
+
+		srv := newSvcMockS3(nil, time.Now(), 0, nil)
+		defer srv.close()
+
+		var (
+			deletedInDB []string
+			batchCalls  int
+		)
+		svc := NewSnapshotService(bothScopeMockStore{q: buildQueries(t, orphans, &deletedInDB, &batchCalls)}, nil, srv.store(t))
+		err := svc.CollectInstancePacks(context.Background(), tenantA, instID)
+		if !errors.Is(err, objectstore.ErrOutOfScope) {
+			t.Fatalf("CollectInstancePacks() err = %v, want ErrOutOfScope", err)
+		}
+		if got := srv.totalReqs.Load(); got != 0 {
+			t.Fatalf("totalReqs = %d, want 0", got)
+		}
+		if batchCalls != 0 || len(deletedInDB) != 0 {
+			t.Fatalf("DB rows must NOT be deleted when scope check fails: batchCalls=%d deleted=%v", batchCalls, deletedInDB)
+		}
+	})
+}
+
+type fakePresignerNoBatch struct {
+	mu          sync.Mutex
+	deleted     []string
+	inFlight    atomic.Int32
+	maxInFlight atomic.Int32
+	delay       time.Duration
+}
+
+func (f *fakePresignerNoBatch) PresignPutFor(context.Context, objectstore.Scope, string, time.Duration) (*url.URL, error) {
+	return &url.URL{Scheme: "https", Host: "example.invalid"}, nil
+}
+
+func (f *fakePresignerNoBatch) PresignGetFor(context.Context, objectstore.Scope, string, time.Duration) (*url.URL, error) {
+	return &url.URL{Scheme: "https", Host: "example.invalid"}, nil
+}
+
+func (f *fakePresignerNoBatch) List(context.Context, objectstore.Scope, string) ([]objectstore.ObjectInfo, error) {
+	return nil, nil
+}
+
+func (f *fakePresignerNoBatch) Delete(_ context.Context, _ objectstore.Scope, key string) error {
+	cur := f.inFlight.Add(1)
+	for {
+		prev := f.maxInFlight.Load()
+		if cur <= prev || f.maxInFlight.CompareAndSwap(prev, cur) {
+			break
+		}
+	}
+	defer f.inFlight.Add(-1)
+	if f.delay > 0 {
+		time.Sleep(f.delay)
+	}
+	f.mu.Lock()
+	f.deleted = append(f.deleted, key)
+	f.mu.Unlock()
+	return nil
+}
+
+func TestSnapshotStorageDeleteKeysBatchAndFallback(t *testing.T) {
+	const (
+		tenantA = "tnt_01h00000000000000000000001"
+		tenantB = "tnt_01h00000000000000000000002"
+	)
+	scopeA, _ := objectstore.TenantScope(tenantA)
+	scopeB, _ := objectstore.TenantScope(tenantB)
+
+	t.Run("real objectstore uses DeleteBatch in <=1000 chunks and rejects cross-tenant key", func(t *testing.T) {
+		keys := make([]string, 1200)
+		for i := range keys {
+			k, _ := scopeA.Key("instances", "ins_1", "packs", fmt.Sprintf("pck_%04d.pack", i))
+			keys[i] = k
+		}
+		srv := newSvcMockS3(keys, time.Now(), 0, nil)
+		defer srv.close()
+		st := NewSnapshotStorage(srv.store(t), nil)
+
+		if err := st.DeleteKeys(context.Background(), tenantA, keys); err != nil {
+			t.Fatalf("DeleteKeys() err = %v", err)
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 2 {
+			t.Fatalf("batchDeleteReqs = %d, want 2", got)
+		}
+		if got := srv.singleDeleteReqs.Load(); got != 0 {
+			t.Fatalf("singleDeleteReqs = %d, want 0", got)
+		}
+
+		evilKey, _ := scopeB.Key("instances", "ins_1", "packs", "secret.pack")
+		before := srv.totalReqs.Load()
+		err := st.DeleteKeys(context.Background(), tenantA, []string{keys[0], evilKey})
+		if !errors.Is(err, objectstore.ErrOutOfScope) {
+			t.Fatalf("DeleteKeys(cross-tenant) err = %v, want ErrOutOfScope", err)
+		}
+		if srv.totalReqs.Load() != before {
+			t.Fatal("cross-tenant DeleteKeys must issue zero HTTP requests")
+		}
+	})
+
+	t.Run("non-batch SnapshotPresigner falls back to bounded-concurrent Delete", func(t *testing.T) {
+		keys := make([]string, 32)
+		for i := range keys {
+			k, _ := scopeA.Key("instances", "ins_1", "packs", fmt.Sprintf("pck_%04d.pack", i))
+			keys[i] = k
+		}
+		fake := &fakePresignerNoBatch{delay: 2 * time.Millisecond}
+		st := NewSnapshotStorage(fake, nil)
+		if err := st.DeleteKeys(context.Background(), tenantA, keys); err != nil {
+			t.Fatalf("DeleteKeys() err = %v", err)
+		}
+		if len(fake.deleted) != len(keys) {
+			t.Fatalf("deleted = %d, want %d", len(fake.deleted), len(keys))
+		}
+		if got := fake.maxInFlight.Load(); got < 2 || got > fallbackObjectDeleteConcurrency {
+			t.Fatalf("maxInFlight = %d, want in [2, %d]", got, fallbackObjectDeleteConcurrency)
+		}
+	})
+}
+
+func TestTenantDeletionPurgeBatchDeleteAndContextCancellation(t *testing.T) {
+	const tenantID = "tnt_01h00000000000000000000001"
+	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	osScope, _ := objectstore.TenantScope(tenantID)
+
+	keys := make([]string, 1200)
+	for i := range keys {
+		k, _ := osScope.Key("instances", "ins_1", "packs", fmt.Sprintf("pck_%04d.pack", i))
+		keys[i] = k
+	}
+
+	newPurgeService := func(t *testing.T, objects SnapshotObjects, tenantDeleted *bool) *TenantDeletionService {
+		t.Helper()
+		q := sqlc.New(mockQueryDB{
+			query: func(query string, _ ...any) (pgx.Rows, error) {
+				switch {
+				case strings.Contains(query, "-- name: ListUnpurgedTenantInstances "),
+					strings.Contains(query, "-- name: ListTenantSnapshotIDs "):
+					return emptyRows{}, nil
+				default:
+					t.Fatalf("unexpected Query: %s", query)
+					return emptyRows{}, nil
+				}
+			},
+			exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+				switch {
+				case strings.Contains(query, "-- name: InsertAuditLog "):
+					return pgconn.NewCommandTag("INSERT 1"), nil
+				case strings.Contains(query, "-- name: DeleteTenant "):
+					*tenantDeleted = true
+					return pgconn.NewCommandTag("DELETE 1"), nil
+				default:
+					t.Fatalf("unexpected Exec: %s", query)
+					return pgconn.CommandTag{}, nil
+				}
+			},
+		})
+		return NewTenantDeletionService(
+			bothScopeMockStore{q: q},
+			audit.NewRecorder(fixedClock(now)),
+			fixedClock(now),
+			nil, nil, nil, objects, nil,
+			DefaultTenantDeletionGrace,
+			slog.New(slog.NewTextHandler(io.Discard, nil)),
+		)
+	}
+
+	t.Run("batches 1200 tenant objects into 2 POST ?delete= requests", func(t *testing.T) {
+		srv := newSvcMockS3(keys, now, 0, nil)
+		defer srv.close()
+		tenantDeleted := false
+		svc := newPurgeService(t, srv.store(t), &tenantDeleted)
+
+		if err := svc.purge(context.Background(), sqlc.Tenant{ID: tenantID, Slug: "acme", Name: "Acme"}); err != nil {
+			t.Fatalf("purge() err = %v", err)
+		}
+		if !tenantDeleted {
+			t.Fatal("expected DeleteTenant to run after objects purged")
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 2 {
+			t.Fatalf("batchDeleteReqs = %d, want 2", got)
+		}
+		if got := srv.singleDeleteReqs.Load(); got != 0 {
+			t.Fatalf("singleDeleteReqs = %d, want 0", got)
+		}
+	})
+
+	t.Run("canceled context stops before listing/deleting objects and preserves tenant row", func(t *testing.T) {
+		srv := newSvcMockS3(keys, now, 0, nil)
+		defer srv.close()
+		tenantDeleted := false
+		svc := newPurgeService(t, srv.store(t), &tenantDeleted)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := svc.purge(ctx, sqlc.Tenant{ID: tenantID, Slug: "acme", Name: "Acme"})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("purge(canceled) err = %v, want context.Canceled", err)
+		}
+		if tenantDeleted {
+			t.Fatal("DeleteTenant must NOT run when ctx is canceled")
+		}
+		if got := srv.totalReqs.Load(); got != 0 {
+			t.Fatalf("totalReqs = %d, want 0 on pre-canceled ctx", got)
+		}
+	})
+
+	t.Run("partial S3 delete failure aborts DeleteTenant", func(t *testing.T) {
+		srv := newSvcMockS3(keys[:10], now, 0, map[string]string{keys[4]: "AccessDenied"})
+		defer srv.close()
+		tenantDeleted := false
+		svc := newPurgeService(t, srv.store(t), &tenantDeleted)
+
+		err := svc.purge(context.Background(), sqlc.Tenant{ID: tenantID, Slug: "acme", Name: "Acme"})
+		if err == nil || !strings.Contains(err.Error(), "delete tenant object") {
+			t.Fatalf("purge() err = %v, want delete tenant object error", err)
+		}
+		if tenantDeleted {
+			t.Fatal("DeleteTenant must NOT run when object deletion fails")
+		}
+	})
+}
+
+func TestAgentArtifactGCBatchDeleteLockOrderAndPartialFailure(t *testing.T) {
+	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	oldMod := now.Add(-72 * time.Hour)
+	markedOld := now.Add(-48 * time.Hour)
+	markedRecent := now.Add(-2 * time.Hour)
+
+	makeSHA := func(n int) string { return fmt.Sprintf("%064x", n) }
+	keyOf := func(sha string) string {
+		k, err := agentartifact.ObjectKey(sha)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return k
+	}
+
+	eligibleSHAs := make([]string, 10)
+	for i := range 10 {
+		eligibleSHAs[i] = makeSHA(100 + i)
+	}
+	failSHA1, failSHA2 := eligibleSHAs[2], eligibleSHAs[7]
+	referencedSHA := makeSHA(50)
+	heldSHA := makeSHA(51)
+	unmarkedSHA := makeSHA(52)
+	withinGraceSHA := makeSHA(53)
+
+	allSHAs := append([]string{withinGraceSHA, unmarkedSHA, heldSHA, referencedSHA}, eligibleSHAs...)
+	slices.Reverse(allSHAs)
+	listKeys := make([]string, len(allSHAs))
+	for i, sha := range allSHAs {
+		listKeys[i] = keyOf(sha)
+	}
+
+	srv := newSvcMockS3(listKeys, oldMod, 0, map[string]string{
+		keyOf(failSHA1): "AccessDenied",
+		keyOf(failSHA2): "AccessDenied",
+	})
+	defer srv.close()
+
+	var (
+		lockedOrder  []string
+		clearedMarks []string
+		markedUnref  []string
+		deletedHolds []string
+		auditCount   int
+		txCount      int
+	)
+	q := sqlc.New(mockQueryDB{
+		queryRow: func(query string, args ...any) pgx.Row {
+			switch {
+			case strings.Contains(query, "-- name: GetAgentPackageSettings "):
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*[]byte) = []byte(`{"gc_unreferenced_objects":true}`)
+					return nil
+				}}
+			case strings.Contains(query, "-- name: AgentArtifactObjectReferenced "):
+				sha := args[0].(string)
+				return funcRow{scan: func(dest ...any) error {
+					*dest[0].(*bool) = sha == referencedSHA
+					return nil
+				}}
+			case strings.Contains(query, "-- name: GetAgentArtifactHold "):
+				sha := args[0].(string)
+				switch sha {
+				case unmarkedSHA:
+					return instanceErrorRow{err: pgx.ErrNoRows}
+				case heldSHA:
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = sha
+						*dest[1].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: now.Add(24 * time.Hour), Valid: true}
+						*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: markedOld, Valid: true}
+						return nil
+					}}
+				case withinGraceSHA:
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = sha
+						*dest[1].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: oldMod, Valid: true}
+						*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: markedRecent, Valid: true}
+						return nil
+					}}
+				default:
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = sha
+						*dest[1].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: oldMod, Valid: true}
+						*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: markedOld, Valid: true}
+						return nil
+					}}
+				}
+			default:
+				t.Fatalf("unexpected QueryRow: %s", query)
+				return nil
+			}
+		},
+		exec: func(query string, args ...any) (pgconn.CommandTag, error) {
+			switch {
+			case strings.Contains(query, "-- name: LockAgentArtifactObject "):
+				lockedOrder = append(lockedOrder, args[0].(string))
+				return pgconn.NewCommandTag("SELECT 1"), nil
+			case strings.Contains(query, "-- name: ClearAgentArtifactObjectMark "):
+				clearedMarks = append(clearedMarks, args[0].(string))
+				return pgconn.NewCommandTag("UPDATE 1"), nil
+			case strings.Contains(query, "-- name: MarkAgentArtifactObjectUnreferenced "):
+				markedUnref = append(markedUnref, args[0].(string))
+				return pgconn.NewCommandTag("INSERT 1"), nil
+			case strings.Contains(query, "-- name: DeleteAgentArtifactHold "):
+				deletedHolds = append(deletedHolds, args[0].(string))
+				return pgconn.NewCommandTag("DELETE 1"), nil
+			case strings.Contains(query, "-- name: DeleteExpiredAgentArtifactHolds "):
+				return pgconn.NewCommandTag("DELETE 0"), nil
+			case strings.Contains(query, "-- name: InsertAuditLog "):
+				auditCount++
+				return pgconn.NewCommandTag("INSERT 1"), nil
+			default:
+				t.Fatalf("unexpected Exec: %s", query)
+				return pgconn.CommandTag{}, nil
+			}
+		},
+	})
+
+	st := countingArtifactGCStore{q: q, txCount: &txCount}
+	gc := NewAgentArtifactGC(st, audit.NewRecorder(fixedClock(now)), fixedClock(now), srv.store(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	deleted, err := gc.CollectAgentArtifactObjects(context.Background())
+	if err != nil {
+		t.Fatalf("CollectAgentArtifactObjects() err = %v", err)
+	}
+	if deleted != 8 {
+		t.Fatalf("deleted = %d, want 8 (10 eligible - 2 S3 failures)", deleted)
+	}
+	if !slices.IsSorted(lockedOrder) || len(lockedOrder) != len(allSHAs) {
+		t.Fatalf("advisory locks must be acquired in ascending sha order for all %d candidates; got %d sorted=%v",
+			len(allSHAs), len(lockedOrder), slices.IsSorted(lockedOrder))
+	}
+	if !slices.Equal(clearedMarks, []string{referencedSHA}) {
+		t.Fatalf("clearedMarks = %v, want [%s]", clearedMarks, referencedSHA)
+	}
+	if !slices.Equal(markedUnref, []string{unmarkedSHA}) {
+		t.Fatalf("markedUnref = %v, want [%s]", markedUnref, unmarkedSHA)
+	}
+	if len(deletedHolds) != 8 {
+		t.Fatalf("deletedHolds = %d, want 8", len(deletedHolds))
+	}
+	if slices.Contains(deletedHolds, failSHA1) || slices.Contains(deletedHolds, failSHA2) {
+		t.Fatalf("failed S3 objects must NOT have their hold rows deleted: %v", deletedHolds)
+	}
+	if got := srv.batchDeleteReqs.Load(); got != 1 {
+		t.Fatalf("batchDeleteReqs = %d, want 1", got)
+	}
+	if got := srv.singleDeleteReqs.Load(); got != 0 {
+		t.Fatalf("singleDeleteReqs = %d, want 0", got)
+	}
+	if auditCount != 1 {
+		t.Fatalf("auditCount = %d, want 1", auditCount)
+	}
+	if txCount != 2 {
+		t.Fatalf("txCount = %d, want 2", txCount)
+	}
+}
+
+type countingArtifactGCStore struct {
+	Store
+	q       *sqlc.Queries
+	txCount *int
+}
+
+func (s countingArtifactGCStore) Queries() *sqlc.Queries { return s.q }
+func (s countingArtifactGCStore) WithTx(_ context.Context, fn func(*sqlc.Queries) error) error {
+	*s.txCount++
+	return fn(s.q)
+}
+
+func TestAgentArtifactGCMultiChunkAndCancellation(t *testing.T) {
+	now := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+	oldMod := now.Add(-72 * time.Hour)
+	markedOld := now.Add(-48 * time.Hour)
+
+	const total = 300
+	listKeys := make([]string, total)
+	for i := range total {
+		sha := fmt.Sprintf("%064x", i+1)
+		k, err := agentartifact.ObjectKey(sha)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listKeys[i] = k
+	}
+
+	makeQueries := func(t *testing.T) *sqlc.Queries {
+		t.Helper()
+		return sqlc.New(mockQueryDB{
+			queryRow: func(query string, args ...any) pgx.Row {
+				switch {
+				case strings.Contains(query, "-- name: GetAgentPackageSettings "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*[]byte) = []byte(`{"gc_unreferenced_objects":true}`)
+						return nil
+					}}
+				case strings.Contains(query, "-- name: AgentArtifactObjectReferenced "):
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*bool) = false
+						return nil
+					}}
+				case strings.Contains(query, "-- name: GetAgentArtifactHold "):
+					sha := args[0].(string)
+					return funcRow{scan: func(dest ...any) error {
+						*dest[0].(*string) = sha
+						*dest[1].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: oldMod, Valid: true}
+						*dest[2].(*pgtype.Timestamptz) = pgtype.Timestamptz{Time: markedOld, Valid: true}
+						return nil
+					}}
+				default:
+					t.Fatalf("unexpected QueryRow: %s", query)
+					return nil
+				}
+			},
+			exec: func(query string, _ ...any) (pgconn.CommandTag, error) {
+				switch {
+				case strings.Contains(query, "-- name: LockAgentArtifactObject "),
+					strings.Contains(query, "-- name: DeleteAgentArtifactHold "),
+					strings.Contains(query, "-- name: DeleteExpiredAgentArtifactHolds "),
+					strings.Contains(query, "-- name: InsertAuditLog "):
+					return pgconn.NewCommandTag("OK 1"), nil
+				default:
+					t.Fatalf("unexpected Exec: %s", query)
+					return pgconn.CommandTag{}, nil
+				}
+			},
+		})
+	}
+
+	t.Run("300 eligible objects run in 2 chunk transactions and 2 POST ?delete= requests", func(t *testing.T) {
+		srv := newSvcMockS3(listKeys, oldMod, 0, nil)
+		defer srv.close()
+		var txCount int
+		gc := NewAgentArtifactGC(
+			countingArtifactGCStore{q: makeQueries(t), txCount: &txCount},
+			audit.NewRecorder(fixedClock(now)),
+			fixedClock(now),
+			srv.store(t),
+			slog.New(slog.NewTextHandler(io.Discard, nil)),
+		)
+		deleted, err := gc.CollectAgentArtifactObjects(context.Background())
+		if err != nil {
+			t.Fatalf("CollectAgentArtifactObjects() err = %v", err)
+		}
+		if deleted != total {
+			t.Fatalf("deleted = %d, want %d", deleted, total)
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 2 {
+			t.Fatalf("batchDeleteReqs = %d, want 2", got)
+		}
+		if txCount != 3 {
+			t.Fatalf("txCount = %d, want 3", txCount)
+		}
+	})
+
+	t.Run("context canceled after chunk 1 stops cleanly with chunk 1 count", func(t *testing.T) {
+		srv := newSvcMockS3(listKeys, oldMod, 0, nil)
+		defer srv.close()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		var txCount int
+		st := cancelAfterTxStore{
+			q:           makeQueries(t),
+			txCount:     &txCount,
+			cancelAfter: 1,
+			cancel:      cancel,
+		}
+		gc := NewAgentArtifactGC(
+			st,
+			audit.NewRecorder(fixedClock(now)),
+			fixedClock(now),
+			srv.store(t),
+			slog.New(slog.NewTextHandler(io.Discard, nil)),
+		)
+		deleted, err := gc.CollectAgentArtifactObjects(ctx)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("CollectAgentArtifactObjects() err = %v, want context.Canceled", err)
+		}
+		if deleted != artifactGCBatchSize {
+			t.Fatalf("deleted = %d, want %d (chunk 1 only)", deleted, artifactGCBatchSize)
+		}
+		if got := srv.batchDeleteReqs.Load(); got != 1 {
+			t.Fatalf("batchDeleteReqs = %d, want 1", got)
+		}
+	})
+}
+
+type cancelAfterTxStore struct {
+	Store
+	q           *sqlc.Queries
+	txCount     *int
+	cancelAfter int
+	cancel      context.CancelFunc
+}
+
+func (s cancelAfterTxStore) Queries() *sqlc.Queries { return s.q }
+func (s cancelAfterTxStore) WithTx(_ context.Context, fn func(*sqlc.Queries) error) error {
+	*s.txCount++
+	err := fn(s.q)
+	if *s.txCount == s.cancelAfter && s.cancel != nil {
+		s.cancel()
+	}
+	return err
+}
