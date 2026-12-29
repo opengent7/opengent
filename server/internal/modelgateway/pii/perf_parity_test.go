@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
+	"unsafe"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 	"github.com/opengent7/opengent/server/internal/pkg/proptest"
@@ -191,6 +194,15 @@ func assertJSONSemanticEqual(t *testing.T, label string, got, want []byte) {
 		}
 		return
 	}
+	var gExtra, wExtra any
+	gTrailErr := gdec.Decode(&gExtra)
+	wTrailErr := wdec.Decode(&wExtra)
+	if (gTrailErr == io.EOF) != (wTrailErr == io.EOF) {
+		t.Fatalf("%s: JSON trailing-token mismatch: gotTrail=%v wantTrail=%v\ngot=%q\nwant=%q", label, gTrailErr, wTrailErr, got, want)
+	}
+	if gTrailErr != io.EOF && !bytes.Equal(got, want) {
+		t.Fatalf("%s: trailing-token output diverged:\ngot=%q\nwant=%q", label, got, want)
+	}
 	if !reflect.DeepEqual(gv, wv) {
 		t.Fatalf("%s: JSON semantic mismatch:\n got: %#v\nwant: %#v\n gotRaw=%s\nwantRaw=%s", label, gv, wv, got, want)
 	}
@@ -234,6 +246,7 @@ func TestRestoreJSONBodyFastSlowDifferentialParity(t *testing.T) {
 		{"invalid_number_trailing_dot", `{"n":1.,"a":"` + tokEmail + `"}`, sess},
 		{"invalid_html_markup", `<html>` + tokEmail + `</html>`, sess},
 		{"trailing_garbage_after_valid_json", `{"a":"` + tokEmail + `"} trailing`, sess},
+		{"trailing_json_object_after_valid_json", `{"a":"` + tokEmail + `"}{"b":1}`, sess},
 	}
 
 	for _, tc := range cases {
@@ -244,6 +257,168 @@ func TestRestoreJSONBodyFastSlowDifferentialParity(t *testing.T) {
 			assertJSONSemanticEqual(t, tc.name, got, want)
 		})
 	}
+
+	t.Run("fast_path_rejects_malformed_and_trailing_garbage", func(t *testing.T) {
+		malformed := []struct {
+			name string
+			body string
+		}{
+			{"truncated_json", `{"a":"` + tokEmail},
+			{"unescaped_ctrl", "{\"a\":\"bad\x01" + tokEmail + "\"}"},
+			{"invalid_escape_seq", `{"a":"\q ` + tokEmail + `"}`},
+			{"leading_zero_number", `{"n":01,"a":"` + tokEmail + `"}`},
+			{"trailing_dot_number", `{"n":1.,"a":"` + tokEmail + `"}`},
+			{"html_markup", `<html>` + tokEmail + `</html>`},
+			{"trailing_garbage", `{"a":"` + tokEmail + `"} trailing`},
+			{"trailing_json_value", `{"a":"` + tokEmail + `"}{"b":1}`},
+		}
+		for _, tc := range malformed {
+			t.Run(tc.name, func(t *testing.T) {
+				raw := []byte(tc.body)
+				firstPH := bytes.Index(raw, placeholderPrefixBytes)
+				if _, ok := restoreJSONBodyFast(raw, firstPH, sess); ok {
+					t.Fatalf("%s: restoreJSONBodyFast unexpectedly succeeded on malformed/trailing input", tc.name)
+				}
+				got := restoreJSONBody(raw, sess)
+				want := restoreJSONBodySlow(raw, sess)
+				if !bytes.Equal(got, want) {
+					t.Fatalf("%s: byte mismatch vs slow path:\ngot=%q\nwant=%q", tc.name, got, want)
+				}
+			})
+		}
+	})
+
+	t.Run("unicode_escaped_category_and_digest_spanning_raw_window", func(t *testing.T) {
+		escapeCount := func(tok string, escapeIdxs []int) string {
+			escSet := make(map[int]bool, len(escapeIdxs))
+			for _, idx := range escapeIdxs {
+				escSet[idx] = true
+			}
+			var sb strings.Builder
+			for i := range len(tok) {
+				if escSet[i] {
+					fmt.Fprintf(&sb, `\u%04x`, tok[i])
+				} else {
+					sb.WriteByte(tok[i])
+				}
+			}
+			return sb.String()
+		}
+
+		tokPhone := sess.placeholder("CN_PHONE", "13812345678")
+		tokCard := sess.placeholder("CARD", "4111-1111-1111-1111")
+		escapedCases := []struct {
+			name     string
+			tok      string
+			wantOrig string
+			rawTok   string
+			wantLen  int
+		}{
+			{
+				name:     "raw_len_47_phone_3_escaped",
+				tok:      tokPhone,
+				wantOrig: "13812345678",
+				rawTok:   escapeCount(tokPhone, []int{9, 10, 12}),
+				wantLen:  47,
+			},
+			{
+				name:     "raw_len_48_card_4_escaped",
+				tok:      tokCard,
+				wantOrig: "4111-1111-1111-1111",
+				rawTok:   escapeCount(tokCard, []int{9, 10, 11, 12}),
+				wantLen:  48,
+			},
+			{
+				name:     "raw_len_49_email_4_escaped_splits_suffix_at_47_48",
+				tok:      tokEmail,
+				wantOrig: "alice@corp.example",
+				rawTok:   escapeCount(tokEmail, []int{9, 10, 11, 13}),
+				wantLen:  49,
+			},
+			{
+				name:     "raw_len_50_custom_4_escaped",
+				tok:      tokUnder,
+				wantOrig: "trailing_",
+				rawTok:   escapeCount(tokUnder, []int{9, 10, 11, 12}),
+				wantLen:  50,
+			},
+			{
+				name:     "raw_len_69_email_8_escaped_category_and_digest",
+				tok:      tokEmail,
+				wantOrig: "alice@corp.example",
+				rawTok:   escapeCount(tokEmail, []int{9, 10, 11, 13, 15, 16, 17, 18}),
+				wantLen:  69,
+			},
+			{
+				name:     "raw_len_89_email_all_digest_escaped",
+				tok:      tokEmail,
+				wantOrig: "alice@corp.example",
+				rawTok:   escapeCount(tokEmail, []int{15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26}),
+				wantLen:  89,
+			},
+		}
+		for _, tc := range escapedCases {
+			t.Run(tc.name, func(t *testing.T) {
+				if len(tc.rawTok) != tc.wantLen {
+					t.Fatalf("rawTok len = %d, want %d (%s)", len(tc.rawTok), tc.wantLen, tc.rawTok)
+				}
+				raw := []byte(`{"text":"prefix ` + tc.rawTok + ` suffix","other":"` + tokEmail + `"}`)
+				got := restoreJSONBody(raw, sess)
+				want := restoreJSONBodySlow(raw, sess)
+				assertJSONSemanticEqual(t, tc.name, got, want)
+				if bytes.Contains(got, placeholderPrefixBytes) || !bytes.Contains(got, []byte(tc.wantOrig)) {
+					t.Fatalf("%s: escaped placeholder was not restored: %s", tc.name, got)
+				}
+			})
+		}
+	})
+
+	t.Run("upstream_invalid_utf8_normalized_on_restore", func(t *testing.T) {
+		invalidCases := []struct {
+			name string
+			body []byte
+			rest bool
+		}{
+			{
+				name: "invalid_utf8_in_short_string_with_restore",
+				body: []byte("{\"bad\":\"a\xff\",\"text\":\"" + tokEmail + "\"}"),
+				rest: true,
+			},
+			{
+				name: "invalid_utf8_in_long_swar_string_with_restore",
+				body: []byte("{\"bad\":\"" + strings.Repeat("x", 32) + "\xff\xfe" + strings.Repeat("y", 32) + "\",\"text\":\"" + tokEmail + "\"}"),
+				rest: true,
+			},
+			{
+				name: "invalid_utf8_in_object_key_with_restore",
+				body: []byte("{\"bad\xff\":\"ok\",\"text\":\"" + tokEmail + "\"}"),
+				rest: true,
+			},
+			{
+				name: "invalid_utf8_unchanged_without_issued_placeholder",
+				body: []byte("{\"bad\":\"a\xff\",\"text\":\"__OG_PII_FAKE_000000000000__\"}"),
+				rest: false,
+			},
+			{
+				name: "valid_utf8_stays_on_fast_path",
+				body: []byte("{\"ok\":\"中文🚀\",\"text\":\"" + tokEmail + "\"}"),
+				rest: true,
+			},
+		}
+		for _, tc := range invalidCases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := restoreJSONBody(tc.body, sess)
+				want := restoreJSONBodySlow(tc.body, sess)
+				assertJSONSemanticEqual(t, tc.name, got, want)
+				if tc.rest && !utf8.Valid(got) {
+					t.Fatalf("%s: restored JSON contains invalid UTF-8: %q", tc.name, got)
+				}
+				if !tc.rest && !bytes.Equal(got, want) {
+					t.Fatalf("%s: unchanged body diverged: got=%q want=%q", tc.name, got, want)
+				}
+			})
+		}
+	})
 
 	t.Run("nested_cyclic_and_boundary_forming_sessions", func(t *testing.T) {
 		nested := &Session{orig: map[string]string{
@@ -409,6 +584,59 @@ func TestCustomTermsACDifferentialParity(t *testing.T) {
 		checkParity(t, "max_session_entries_overflow", cfg, sb.String(), false)
 	})
 
+	t.Run("near_full_and_full_session_double_match_parity", func(t *testing.T) {
+		for _, prefill := range []int{maxSessionEntries - 1, maxSessionEntries} {
+			t.Run(fmt.Sprintf("prefill_%d", prefill), func(t *testing.T) {
+				sFast := reg.NewSession("tnt_full_sess_parity")
+				sRef := reg.NewSession("tnt_full_sess_parity")
+				defer sFast.Clear()
+				defer sRef.Clear()
+
+				for i := range prefill {
+					val := fmt.Sprintf("user%04d@corp.example", i)
+					sFast.placeholder("EMAIL", val)
+					sRef.placeholder("EMAIL", val)
+				}
+
+				cfg := Config{CustomTerms: []string{"SecretAlpha", "SecretBeta", "CUSTOM"}}
+				input := "SecretAlpha and SecretBeta"
+				cc := getCompiledConfig(cfg)
+				got, gn := replaceLiteralTermsCompiled(input, cc, sFast)
+				want, wn := replaceLiteralTermsSequential(input, refCompileCustomTerms(cfg), sRef)
+				if got != want || gn != wn {
+					t.Fatalf("prefill=%d mismatch:\n got:  (%q, %d)\n want: (%q, %d)", prefill, got, gn, want, wn)
+				}
+				if !reflect.DeepEqual(sFast.AuditRecords(), sRef.AuditRecords()) {
+					t.Fatalf("prefill=%d audit records mismatch:\n got:  %+v\n want: %+v", prefill, sFast.AuditRecords(), sRef.AuditRecords())
+				}
+			})
+		}
+
+		t.Run("overflow_256_matches_near_full_session_parity", func(t *testing.T) {
+			sFast := reg.NewSession("tnt_ovf_full_parity")
+			sRef := reg.NewSession("tnt_ovf_full_parity")
+			defer sFast.Clear()
+			defer sRef.Clear()
+
+			for i := range maxSessionEntries - 1 {
+				val := fmt.Sprintf("ovf%04d@corp.example", i)
+				sFast.placeholder("EMAIL", val)
+				sRef.placeholder("EMAIL", val)
+			}
+			cfg := Config{CustomTerms: []string{"SecretAlpha", "SecretBeta", "CUSTOM", "aa"}}
+			input := strings.Repeat("aa", 200) + " SecretAlpha SecretBeta"
+			cc := getCompiledConfig(cfg)
+			got, gn := replaceLiteralTermsCompiled(input, cc, sFast)
+			want, wn := replaceLiteralTermsSequential(input, refCompileCustomTerms(cfg), sRef)
+			if got != want || gn != wn {
+				t.Fatalf("overflow near-full mismatch:\n got:  (%q, %d)\n want: (%q, %d)", got, gn, want, wn)
+			}
+			if !reflect.DeepEqual(sFast.AuditRecords(), sRef.AuditRecords()) {
+				t.Fatalf("overflow near-full audit mismatch")
+			}
+		})
+	})
+
 	t.Run("randomized_custom_terms_differential_parity", func(t *testing.T) {
 		alphabet := []string{"a", "b", "c", "ab", "bc", "cd", "abc", "bcd", "bcde", "X", "_", "__", "__OG", "CUSTOM", "EMAIL", "机密", "🔐"}
 		proptest.Check(t, 250, func(t *testing.T, g *proptest.Gen) {
@@ -567,6 +795,130 @@ func TestCompiledConfigCacheIsolationBoundedAndConcurrent(t *testing.T) {
 			if bucketCount != nEntries {
 				t.Fatalf("bucket count %d diverged from order len %d", bucketCount, nEntries)
 			}
+		}
+	})
+
+	t.Run("oversized_raw_keys_never_bypass_caps_or_evict_healthy_entries", func(t *testing.T) {
+		cache := newCompiledConfigCache()
+		healthy1 := Config{Emails: true, CustomTerms: []string{"HealthyAlpha", "HealthyBeta"}}
+		healthy2 := Config{Emails: true, CustomTerms: []string{"HealthyGamma"}, AllowlistTerms: []string{"safe@example.com"}}
+		cc1 := cache.getOrCompile(healthy1)
+		cc2 := cache.getOrCompile(healthy2)
+
+		oversized := []struct {
+			name string
+			cfg  Config
+		}{
+			{
+				name: "giant_whitespace_custom_term_17mib",
+				cfg:  Config{Emails: true, CustomTerms: []string{strings.Repeat(" ", 17<<20)}},
+			},
+			{
+				name: "giant_whitespace_custom_term_5mib",
+				cfg:  Config{Emails: true, CustomTerms: []string{strings.Repeat(" ", 5<<20)}},
+			},
+			{
+				name: "giant_duplicate_custom_terms_5mib",
+				cfg: func() Config {
+					dup := strings.Repeat("A", 5<<10)
+					terms := make([]string, 1024)
+					for i := range terms {
+						terms[i] = dup
+					}
+					return Config{Emails: true, CustomTerms: terms}
+				}(),
+			},
+			{
+				name: "giant_allowlist_5mib",
+				cfg:  Config{Emails: true, AllowlistTerms: []string{strings.Repeat("x", 5<<20)}},
+			},
+			{
+				name: "combined_raw_plus_compiled_exceeds_4mib",
+				cfg: func() Config {
+					terms := make([]string, 500)
+					for i := range terms {
+						terms[i] = fmt.Sprintf("Term_%04d_%s", i, strings.Repeat("z", 120))
+					}
+					return Config{
+						Emails:         true,
+						CustomTerms:    terms,
+						AllowlistTerms: []string{strings.Repeat("w", 1500<<10)},
+					}
+				}(),
+			},
+		}
+
+		combinedCfg := oversized[len(oversized)-1].cfg
+		combinedRaw := configKeyApproxBytes(combinedCfg)
+		combinedCompiled := compileConfigUncached(combinedCfg).approxBytes
+		if combinedRaw > maxCompiledConfigEntryBytes || combinedCompiled > maxCompiledConfigEntryBytes || combinedRaw+combinedCompiled <= maxCompiledConfigEntryBytes {
+			t.Fatalf("combined boundary test setup invalid: raw=%d compiled=%d cap=%d", combinedRaw, combinedCompiled, maxCompiledConfigEntryBytes)
+		}
+
+		for _, tc := range oversized {
+			t.Run(tc.name, func(t *testing.T) {
+				got := cache.getOrCompile(tc.cfg)
+				if got == nil {
+					t.Fatalf("expected valid uncached compiledConfig")
+				}
+				cache.mu.RLock()
+				nEntries := len(cache.order)
+				totalBytes := cache.totalBytes
+				cache.mu.RUnlock()
+				if nEntries != 2 {
+					t.Fatalf("%s: healthy entries evicted or oversized entry cached: len(order)=%d want 2", tc.name, nEntries)
+				}
+				if totalBytes > maxCompiledConfigCacheBytes {
+					t.Fatalf("%s: totalBytes=%d exceeded max %d", tc.name, totalBytes, maxCompiledConfigCacheBytes)
+				}
+				if cache.getOrCompile(healthy1) != cc1 || cache.getOrCompile(healthy2) != cc2 {
+					t.Fatalf("%s: healthy cached pointers were evicted", tc.name)
+				}
+			})
+		}
+	})
+
+	t.Run("ac_matcher_memory_accounting_single_multi_and_dual", func(t *testing.T) {
+		single := compileConfigUncached(Config{CustomTerms: []string{"OnlyOneTerm"}})
+		if single.rawAC == nil || single.rawAC.tables != nil {
+			t.Fatalf("single-pattern acMatcher should not allocate acMultiTables")
+		}
+		if single.rawAC != single.jsonAC {
+			t.Fatalf("non-escaped single pattern should share rawAC and jsonAC")
+		}
+		wantSingleMin := int(unsafe.Sizeof(acMatcher{})) + len("OnlyOneTerm")*2
+		if single.rawAC.approxBytes < wantSingleMin || single.rawAC.approxBytes >= int(unsafe.Sizeof(acMultiTables{})) {
+			t.Fatalf("single-pattern approxBytes=%d out of expected range [%d, %d)",
+				single.rawAC.approxBytes, wantSingleMin, int(unsafe.Sizeof(acMultiTables{})))
+		}
+
+		multi := compileConfigUncached(Config{CustomTerms: []string{"AlphaOne", "BetaTwo", "GammaThree"}})
+		if multi.rawAC == nil || multi.rawAC.tables == nil {
+			t.Fatalf("multi-pattern acMatcher must allocate acMultiTables")
+		}
+		if multi.rawAC != multi.jsonAC {
+			t.Fatalf("non-escaped multi-pattern should share rawAC and jsonAC")
+		}
+		wantMultiExact := int(unsafe.Sizeof(acMatcher{})) +
+			int(unsafe.Sizeof(acMultiTables{})) +
+			cap(multi.rawAC.nodes)*int(unsafe.Sizeof(acNode{})) +
+			cap(multi.rawAC.edgeBytes) +
+			cap(multi.rawAC.edgeNexts)*int(unsafe.Sizeof(int32(0))) +
+			cap(multi.rawAC.termLens)*int(unsafe.Sizeof(int(0)))
+		if multi.rawAC.approxBytes != wantMultiExact {
+			t.Fatalf("multi-pattern approxBytes=%d, want %d", multi.rawAC.approxBytes, wantMultiExact)
+		}
+		if multi.approxBytes < multi.rawAC.approxBytes {
+			t.Fatalf("compiledConfig approxBytes=%d smaller than rawAC approxBytes=%d", multi.approxBytes, multi.rawAC.approxBytes)
+		}
+
+		dual := compileConfigUncached(Config{CustomTerms: []string{`Say "Hi"`, `C:\Vault\Key`, "PlainTerm"}})
+		if dual.rawAC == nil || dual.jsonAC == nil || dual.rawAC == dual.jsonAC {
+			t.Fatalf("escaped custom terms should build distinct rawAC and jsonAC")
+		}
+		if dual.approxBytes < dual.rawAC.approxBytes+dual.jsonAC.approxBytes {
+			t.Fatalf("dual-matcher compiledConfig approxBytes=%d did not account for both rawAC (%d) and jsonAC (%d)",
+				dual.approxBytes, dual.rawAC.approxBytes, dual.jsonAC.approxBytes)
 		}
 	})
 

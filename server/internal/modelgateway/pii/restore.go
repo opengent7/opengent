@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
@@ -1369,15 +1370,18 @@ func skipFastJSONSpace(b []byte, pos int) int {
 	return pos
 }
 
-func scanFastJSONString(b []byte, pos int) (int, bool) {
+func scanFastJSONString(b []byte, pos int) (int, bool, bool) {
 	n := len(b)
 	if pos >= n || b[pos] != '"' {
-		return 0, false
+		return 0, false, false
 	}
 	i := pos + 1
+	var high uint64
+	hasHighByte := false
 	for {
 		for i+8 <= n {
 			w := binary.LittleEndian.Uint64(b[i:])
+			high |= w
 			ctrl := (w - 0x2020202020202020) & ^w
 			xq := w ^ 0x2222222222222222
 			quote := (xq - 0x0101010101010101) & ^xq
@@ -1391,34 +1395,40 @@ func scanFastJSONString(b []byte, pos int) (int, bool) {
 			i += 8
 		}
 		if i >= n {
-			return 0, false
+			return 0, false, false
 		}
 		c := b[i]
 		if c == '"' {
-			return i + 1, true
+			if high&0x8080808080808080 != 0 {
+				hasHighByte = true
+			}
+			return i + 1, hasHighByte, true
 		}
 		if c == '\\' {
 			if i+1 >= n {
-				return 0, false
+				return 0, false, false
 			}
 			switch b[i+1] {
 			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
 				i += 2
 			case 'u':
 				if i+6 > n || !jsonFastHexDigit[b[i+2]] || !jsonFastHexDigit[b[i+3]] || !jsonFastHexDigit[b[i+4]] || !jsonFastHexDigit[b[i+5]] {
-					return 0, false
+					return 0, false, false
 				}
 				if isPlaceholderUnicodeEscapeHex(b[i+2], b[i+3], b[i+4], b[i+5]) {
-					return 0, false
+					return 0, false, false
 				}
 				i += 6
 			default:
-				return 0, false
+				return 0, false, false
 			}
 			continue
 		}
 		if c < 0x20 {
-			return 0, false
+			return 0, false, false
+		}
+		if c >= utf8.RuneSelf {
+			hasHighByte = true
 		}
 		i++
 	}
@@ -1502,8 +1512,7 @@ func collectJSONStringRestoreEdits(
 			endRel = bytes.Index(body[restStart:winEnd], placeholderSuffixBytes)
 		}
 		if endRel < 0 {
-			if restStart < winEnd && bytes.IndexByte(body[restStart:winEnd], '\\') >= 0 &&
-				bytes.Contains(body[winEnd:min(contentEnd, start+maxPlaceholderLen*6)], placeholderSuffixBytes) {
+			if restStart < winEnd && bytes.IndexByte(body[restStart:winEnd], '\\') >= 0 {
 				return true
 			}
 			sawUnmatchedPrefix = true
@@ -1623,6 +1632,7 @@ func restoreJSONBodyFast(body []byte, firstPH int, sess *Session) ([]byte, bool)
 	state := stateValue
 	pos := skipFastJSONSpace(body, 0)
 	nextPH := firstPH
+	anyHighByte := false
 
 	for {
 		switch state {
@@ -1663,9 +1673,12 @@ func restoreJSONBodyFast(body []byte, firstPH int, sess *Session) ([]byte, bool)
 				}
 			case '"':
 				strStart := pos
-				strEnd, ok := scanFastJSONString(body, strStart)
+				strEnd, hasHigh, ok := scanFastJSONString(body, strStart)
 				if !ok {
 					return nil, false
+				}
+				if hasHigh {
+					anyHighByte = true
 				}
 				if nextPH >= 0 && nextPH < strEnd {
 					if nextPH < strStart {
@@ -1715,9 +1728,12 @@ func restoreJSONBodyFast(body []byte, firstPH int, sess *Session) ([]byte, bool)
 			if pos >= n || body[pos] != '"' {
 				return nil, false
 			}
-			keyEnd, ok := scanFastJSONString(body, pos)
+			keyEnd, hasHigh, ok := scanFastJSONString(body, pos)
 			if !ok {
 				return nil, false
+			}
+			if hasHigh {
+				anyHighByte = true
 			}
 			if nextPH >= 0 && nextPH < keyEnd {
 				nextPH = findNextPlaceholderFrom(body, keyEnd)
@@ -1737,6 +1753,9 @@ func restoreJSONBodyFast(body []byte, firstPH int, sess *Session) ([]byte, bool)
 				}
 				if fixedEditLen == 0 {
 					return body, true
+				}
+				if anyHighByte && !utf8.Valid(body) {
+					return nil, false
 				}
 				return applyJSONRestoreEdits(body, editBuf[:fixedEditLen], extraEdits), true
 			}

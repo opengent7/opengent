@@ -5,6 +5,7 @@ import (
 	"math"
 	"sort"
 	"strings"
+	"unsafe"
 )
 
 type acPattern struct {
@@ -28,6 +29,12 @@ type acMatch struct {
 	termIdx int
 }
 
+type acMultiTables struct {
+	rootNext [256]int32
+	rootEdge [256]uint8
+	prefix2  [8192]uint8
+}
+
 type acMatcher struct {
 	singlePat        []byte
 	singleStr        string
@@ -36,9 +43,7 @@ type acMatcher struct {
 	uniqueStartCount int
 	singleStartByte  byte
 	usePrefix2       bool
-	rootNext         [256]int32
-	rootEdge         [256]uint8
-	prefix2          [8192]uint8
+	tables           *acMultiTables
 	nodes            []acNode
 	edgeBytes        []byte
 	edgeNexts        []int32
@@ -63,12 +68,13 @@ func buildACMatcher(pats []acPattern, maxTermIdx int) *acMatcher {
 		p := pats[0]
 		cp := make([]byte, len(p.bytes))
 		copy(cp, p.bytes)
+		s := string(cp)
 		return &acMatcher{
 			singlePat:     cp,
-			singleStr:     string(cp),
+			singleStr:     s,
 			singleTermIdx: p.termIdx,
 			minLen:        len(cp),
-			approxBytes:   len(cp)*2 + 128,
+			approxBytes:   int(unsafe.Sizeof(acMatcher{})) + cap(cp) + len(s),
 		}
 	}
 
@@ -139,9 +145,11 @@ func buildACMatcher(pats []acPattern, maxTermIdx int) *acMatcher {
 		}
 	}
 
+	tbl := &acMultiTables{}
 	ac := &acMatcher{
 		minLen:     minLen,
 		usePrefix2: minLen >= 2,
+		tables:     tbl,
 		nodes:      make([]acNode, len(buildNodes)),
 		edgeBytes:  make([]byte, 0, multiEdges),
 		edgeNexts:  make([]int32, 0, multiEdges),
@@ -155,8 +163,8 @@ func buildACMatcher(pats []acPattern, maxTermIdx int) *acMatcher {
 	}
 	for ch := buildNodes[0].firstChild; ch != 0; ch = buildNodes[ch].nextSibling {
 		b := buildNodes[ch].edgeByte
-		ac.rootNext[b] = ch
-		ac.rootEdge[b] = 1
+		tbl.rootNext[b] = ch
+		tbl.rootEdge[b] = 1
 		ac.uniqueStartCount++
 		ac.singleStartByte = b
 	}
@@ -165,7 +173,7 @@ func buildACMatcher(pats []acPattern, maxTermIdx int) *acMatcher {
 		for i := range sorted {
 			p := sorted[i].bytes
 			pair := uint16(p[0])<<8 | uint16(p[1])
-			ac.prefix2[pair>>3] |= 1 << (pair & 7)
+			tbl.prefix2[pair>>3] |= 1 << (pair & 7)
 		}
 	}
 
@@ -216,7 +224,12 @@ func buildACMatcher(pats []acPattern, maxTermIdx int) *acMatcher {
 		}
 	}
 
-	ac.approxBytes = len(ac.nodes)*20 + len(ac.edgeBytes) + len(ac.edgeNexts)*4 + len(ac.termLens)*4 + 9472
+	ac.approxBytes = int(unsafe.Sizeof(acMatcher{})) +
+		int(unsafe.Sizeof(acMultiTables{})) +
+		cap(ac.nodes)*int(unsafe.Sizeof(acNode{})) +
+		cap(ac.edgeBytes) +
+		cap(ac.edgeNexts)*int(unsafe.Sizeof(int32(0))) +
+		cap(ac.termLens)*int(unsafe.Sizeof(int(0)))
 	return ac
 }
 
@@ -234,7 +247,7 @@ func (ac *acMatcher) linkChild(uFail int32, ch byte, v int32) {
 		}
 		f = ac.nodes[f].fail
 	}
-	nxt := ac.rootNext[ch]
+	nxt := ac.tables.rootNext[ch]
 	ac.nodes[v].fail = nxt
 	if nxt != 0 {
 		if ac.nodes[nxt].termIdx >= 0 {
@@ -286,17 +299,17 @@ func (ac *acMatcher) gotoNonRoot(state int32, ch byte) int32 {
 	}
 }
 
-func (ac *acMatcher) step(state int32, ch byte) int32 {
+func (ac *acMatcher) step(tbl *acMultiTables, state int32, ch byte) int32 {
 	for state != 0 {
 		if nxt := ac.gotoNonRoot(state, ch); nxt != 0 {
 			return nxt
 		}
 		state = ac.nodes[state].fail
 	}
-	return ac.rootNext[ch]
+	return tbl.rootNext[ch]
 }
 
-func (ac *acMatcher) skipFromRootBytes(b []byte, i int) int {
+func (ac *acMatcher) skipFromRootBytes(tbl *acMultiTables, b []byte, i int) int {
 	n := len(b)
 	if ac.uniqueStartCount == 1 {
 		sb := ac.singleStartByte
@@ -313,7 +326,7 @@ func (ac *acMatcher) skipFromRootBytes(b []byte, i int) int {
 				return n
 			}
 			pair := uint16(b[i])<<8 | uint16(b[i+1])
-			if ac.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
+			if tbl.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
 				return i
 			}
 			i++
@@ -326,18 +339,18 @@ func (ac *acMatcher) skipFromRootBytes(b []byte, i int) int {
 		if ac.uniqueStartCount <= 32 {
 			for i < limit {
 				for i+8 <= limit &&
-					ac.rootEdge[b[i]]|ac.rootEdge[b[i+1]]|ac.rootEdge[b[i+2]]|ac.rootEdge[b[i+3]]|
-						ac.rootEdge[b[i+4]]|ac.rootEdge[b[i+5]]|ac.rootEdge[b[i+6]]|ac.rootEdge[b[i+7]] == 0 {
+					tbl.rootEdge[b[i]]|tbl.rootEdge[b[i+1]]|tbl.rootEdge[b[i+2]]|tbl.rootEdge[b[i+3]]|
+						tbl.rootEdge[b[i+4]]|tbl.rootEdge[b[i+5]]|tbl.rootEdge[b[i+6]]|tbl.rootEdge[b[i+7]] == 0 {
 					i += 8
 				}
-				for i < limit && ac.rootEdge[b[i]] == 0 {
+				for i < limit && tbl.rootEdge[b[i]] == 0 {
 					i++
 				}
 				if i >= limit {
 					return n
 				}
 				pair := uint16(b[i])<<8 | uint16(b[i+1])
-				if ac.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
+				if tbl.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
 					return i
 				}
 				i++
@@ -349,7 +362,7 @@ func (ac *acMatcher) skipFromRootBytes(b []byte, i int) int {
 		for i < limit {
 			next := uint16(b[i+1])
 			pair := prev<<8 | next
-			if ac.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
+			if tbl.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
 				return i
 			}
 			prev = next
@@ -359,17 +372,17 @@ func (ac *acMatcher) skipFromRootBytes(b []byte, i int) int {
 	}
 
 	for i+8 <= n &&
-		ac.rootEdge[b[i]]|ac.rootEdge[b[i+1]]|ac.rootEdge[b[i+2]]|ac.rootEdge[b[i+3]]|
-			ac.rootEdge[b[i+4]]|ac.rootEdge[b[i+5]]|ac.rootEdge[b[i+6]]|ac.rootEdge[b[i+7]] == 0 {
+		tbl.rootEdge[b[i]]|tbl.rootEdge[b[i+1]]|tbl.rootEdge[b[i+2]]|tbl.rootEdge[b[i+3]]|
+			tbl.rootEdge[b[i+4]]|tbl.rootEdge[b[i+5]]|tbl.rootEdge[b[i+6]]|tbl.rootEdge[b[i+7]] == 0 {
 		i += 8
 	}
-	for i < n && ac.rootEdge[b[i]] == 0 {
+	for i < n && tbl.rootEdge[b[i]] == 0 {
 		i++
 	}
 	return i
 }
 
-func (ac *acMatcher) skipFromRootString(s string, i int) int {
+func (ac *acMatcher) skipFromRootString(tbl *acMultiTables, s string, i int) int {
 	n := len(s)
 	if ac.uniqueStartCount == 1 {
 		sb := ac.singleStartByte
@@ -386,7 +399,7 @@ func (ac *acMatcher) skipFromRootString(s string, i int) int {
 				return n
 			}
 			pair := uint16(s[i])<<8 | uint16(s[i+1])
-			if ac.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
+			if tbl.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
 				return i
 			}
 			i++
@@ -399,18 +412,18 @@ func (ac *acMatcher) skipFromRootString(s string, i int) int {
 		if ac.uniqueStartCount <= 32 {
 			for i < limit {
 				for i+8 <= limit &&
-					ac.rootEdge[s[i]]|ac.rootEdge[s[i+1]]|ac.rootEdge[s[i+2]]|ac.rootEdge[s[i+3]]|
-						ac.rootEdge[s[i+4]]|ac.rootEdge[s[i+5]]|ac.rootEdge[s[i+6]]|ac.rootEdge[s[i+7]] == 0 {
+					tbl.rootEdge[s[i]]|tbl.rootEdge[s[i+1]]|tbl.rootEdge[s[i+2]]|tbl.rootEdge[s[i+3]]|
+						tbl.rootEdge[s[i+4]]|tbl.rootEdge[s[i+5]]|tbl.rootEdge[s[i+6]]|tbl.rootEdge[s[i+7]] == 0 {
 					i += 8
 				}
-				for i < limit && ac.rootEdge[s[i]] == 0 {
+				for i < limit && tbl.rootEdge[s[i]] == 0 {
 					i++
 				}
 				if i >= limit {
 					return n
 				}
 				pair := uint16(s[i])<<8 | uint16(s[i+1])
-				if ac.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
+				if tbl.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
 					return i
 				}
 				i++
@@ -422,7 +435,7 @@ func (ac *acMatcher) skipFromRootString(s string, i int) int {
 		for i < limit {
 			next := uint16(s[i+1])
 			pair := prev<<8 | next
-			if ac.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
+			if tbl.prefix2[pair>>3]&(1<<(pair&7)) != 0 {
 				return i
 			}
 			prev = next
@@ -432,11 +445,11 @@ func (ac *acMatcher) skipFromRootString(s string, i int) int {
 	}
 
 	for i+8 <= n &&
-		ac.rootEdge[s[i]]|ac.rootEdge[s[i+1]]|ac.rootEdge[s[i+2]]|ac.rootEdge[s[i+3]]|
-			ac.rootEdge[s[i+4]]|ac.rootEdge[s[i+5]]|ac.rootEdge[s[i+6]]|ac.rootEdge[s[i+7]] == 0 {
+		tbl.rootEdge[s[i]]|tbl.rootEdge[s[i+1]]|tbl.rootEdge[s[i+2]]|tbl.rootEdge[s[i+3]]|
+			tbl.rootEdge[s[i+4]]|tbl.rootEdge[s[i+5]]|tbl.rootEdge[s[i+6]]|tbl.rootEdge[s[i+7]] == 0 {
 		i += 8
 	}
-	for i < n && ac.rootEdge[s[i]] == 0 {
+	for i < n && tbl.rootEdge[s[i]] == 0 {
 		i++
 	}
 	return i
@@ -449,22 +462,23 @@ func (ac *acMatcher) containsBytes(b []byte) bool {
 	if ac.singlePat != nil {
 		return bytes.Contains(b, ac.singlePat)
 	}
+	tbl := ac.tables
 	n := len(b)
 	state := int32(0)
 	for i := 0; i < n; {
 		if state == 0 {
-			i = ac.skipFromRootBytes(b, i)
+			i = ac.skipFromRootBytes(tbl, b, i)
 			if i >= n {
 				return false
 			}
-			state = ac.rootNext[b[i]]
+			state = tbl.rootNext[b[i]]
 			if ac.nodes[state].termIdx >= 0 || ac.nodes[state].dictLink >= 0 {
 				return true
 			}
 			i++
 			continue
 		}
-		state = ac.step(state, b[i])
+		state = ac.step(tbl, state, b[i])
 		if state != 0 && (ac.nodes[state].termIdx >= 0 || ac.nodes[state].dictLink >= 0) {
 			return true
 		}
@@ -509,17 +523,18 @@ func (ac *acMatcher) findMatches(s string, maxMatches int, fixed *[16]acMatch) (
 		return fixedLen, extra, false
 	}
 
+	tbl := ac.tables
 	n := len(s)
 	state := int32(0)
 	for i := 0; i < n; {
 		if state == 0 {
-			i = ac.skipFromRootString(s, i)
+			i = ac.skipFromRootString(tbl, s, i)
 			if i >= n {
 				break
 			}
-			state = ac.rootNext[s[i]]
+			state = tbl.rootNext[s[i]]
 		} else {
-			state = ac.step(state, s[i])
+			state = ac.step(tbl, state, s[i])
 		}
 		if state != 0 {
 			nd := &ac.nodes[state]
@@ -547,49 +562,4 @@ func (ac *acMatcher) findMatches(s string, maxMatches int, fixed *[16]acMatch) (
 		i++
 	}
 	return fixedLen, extra, false
-}
-
-func (ac *acMatcher) collectHitTerms(s string, hitBits []uint64) {
-	if ac == nil || len(s) < ac.minLen {
-		return
-	}
-	if ac.singlePat != nil {
-		if ac.singleTermIdx >= 0 && strings.Contains(s, ac.singleStr) {
-			t := uint(ac.singleTermIdx)
-			hitBits[t>>6] |= 1 << (t & 63)
-		}
-		return
-	}
-	n := len(s)
-	state := int32(0)
-	for i := 0; i < n; {
-		if state == 0 {
-			i = ac.skipFromRootString(s, i)
-			if i >= n {
-				break
-			}
-			state = ac.rootNext[s[i]]
-		} else {
-			state = ac.step(state, s[i])
-		}
-		if state != 0 {
-			nd := &ac.nodes[state]
-			if nd.termIdx >= 0 {
-				t := uint(nd.termIdx)
-				hitBits[t>>6] |= 1 << (t & 63)
-			}
-			for d := nd.dictLink; d >= 0; d = ac.nodes[d].dictLink {
-				tIdx := ac.nodes[d].termIdx
-				if tIdx < 0 {
-					continue
-				}
-				t := uint(tIdx)
-				if hitBits[t>>6]&(1<<(t&63)) != 0 {
-					break
-				}
-				hitBits[t>>6] |= 1 << (t & 63)
-			}
-		}
-		i++
-	}
 }

@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"encoding/binary"
 	"hash/maphash"
-	"math/bits"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"unicode"
 	"unicode/utf8"
+	"unsafe"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -245,7 +245,7 @@ func compileConfigUncached(cfg Config) *compiledConfig {
 		cfg: cfg,
 		needBuiltinScan: cfg.Emails || cfg.Phones || cfg.IPs ||
 			cfg.Secrets || cfg.CreditCards || cfg.NationalIDs,
-		approxBytes: 256,
+		approxBytes: int(unsafe.Sizeof(compiledConfig{})),
 	}
 	if len(cfg.AllowlistTerms) > 0 {
 		allowSet := make(map[string]struct{}, len(cfg.AllowlistTerms))
@@ -256,7 +256,7 @@ func compileConfigUncached(cfg Config) *compiledConfig {
 			k := caseFoldKey(a)
 			if _, exists := allowSet[k]; !exists {
 				allowSet[k] = struct{}{}
-				cc.approxBytes += len(k) + 32
+				cc.approxBytes += len(k) + int(unsafe.Sizeof("")) + 16
 			}
 		}
 		if len(allowSet) > 0 {
@@ -285,12 +285,13 @@ func compileConfigUncached(cfg Config) *compiledConfig {
 				anySpecial = true
 			}
 			terms = append(terms, ct)
-			cc.approxBytes += len(ct.raw) + len(ct.jsonBytes) + 48
+			cc.approxBytes += len(ct.raw) + cap(ct.jsonBytes)
 		}
 		if len(terms) > 1 {
 			sort.SliceStable(terms, func(i, j int) bool { return len(terms[i].raw) > len(terms[j].raw) })
 		}
 		cc.customTerms = terms
+		cc.approxBytes += cap(terms) * int(unsafe.Sizeof(compiledCustomTerm{}))
 		if len(terms) > 0 {
 			rawPats := make([]acPattern, len(terms))
 			for i := range terms {
@@ -436,6 +437,32 @@ func cloneConfig(cfg Config) Config {
 	}
 }
 
+func configKeyApproxBytes(cfg Config) int {
+	strHeader := int(unsafe.Sizeof(""))
+	size := int(unsafe.Sizeof(compiledConfigCacheEntry{}))
+	if len(cfg.CustomTerms) > maxCompiledConfigEntryBytes/strHeader {
+		return maxCompiledConfigEntryBytes + 1
+	}
+	size += len(cfg.CustomTerms) * strHeader
+	for _, t := range cfg.CustomTerms {
+		size += len(t)
+		if size > maxCompiledConfigEntryBytes {
+			return size
+		}
+	}
+	if len(cfg.AllowlistTerms) > maxCompiledConfigEntryBytes/strHeader {
+		return maxCompiledConfigEntryBytes + 1
+	}
+	size += len(cfg.AllowlistTerms) * strHeader
+	for _, a := range cfg.AllowlistTerms {
+		size += len(a)
+		if size > maxCompiledConfigEntryBytes {
+			return size
+		}
+	}
+	return size
+}
+
 func (c *compiledConfigCache) getOrCompile(cfg Config) *compiledConfig {
 	h := hashConfig(cfg)
 	c.mu.RLock()
@@ -448,9 +475,15 @@ func (c *compiledConfigCache) getOrCompile(cfg Config) *compiledConfig {
 	}
 	c.mu.RUnlock()
 
+	rawKeyBytes := configKeyApproxBytes(cfg)
+	if rawKeyBytes > maxCompiledConfigEntryBytes || rawKeyBytes > maxCompiledConfigCacheBytes {
+		return compileConfigUncached(cfg)
+	}
+
 	keyCopy := cloneConfig(cfg)
 	compiled := compileConfigUncached(keyCopy)
-	if compiled.approxBytes > maxCompiledConfigEntryBytes {
+	entryBytes := rawKeyBytes + compiled.approxBytes
+	if entryBytes > maxCompiledConfigEntryBytes || entryBytes > maxCompiledConfigCacheBytes {
 		return compiled
 	}
 
@@ -460,13 +493,6 @@ func (c *compiledConfigCache) getOrCompile(cfg Config) *compiledConfig {
 		if configEqual(e.key, keyCopy) {
 			return e.compiled
 		}
-	}
-	entryBytes := compiled.approxBytes
-	for _, t := range keyCopy.CustomTerms {
-		entryBytes += len(t) + 16
-	}
-	for _, a := range keyCopy.AllowlistTerms {
-		entryBytes += len(a) + 16
 	}
 	for len(c.order) > 0 && (len(c.order) >= maxCompiledConfigCacheEntries || c.totalBytes+entryBytes > maxCompiledConfigCacheBytes) {
 		evict := c.order[0]
@@ -717,31 +743,7 @@ func replaceLiteralTermsCompiled(s string, cc *compiledConfig, sess *Session) (s
 
 	totalMatches := fixedLen + len(extra)
 	if overflow || len(sess.orig)+totalMatches >= maxSessionEntries {
-		words := (len(terms) + 63) >> 6
-		var stackBits [16]uint64
-		var hitBits []uint64
-		if words <= len(stackBits) {
-			hitBits = stackBits[:words]
-		} else {
-			hitBits = make([]uint64, words)
-		}
-		cc.rawAC.collectHitTerms(s, hitBits)
-		replaced := 0
-		for wIdx, w := range hitBits {
-			for w != 0 {
-				tz := bits.TrailingZeros64(w)
-				tIdx := (wIdx << 6) + tz
-				if tIdx < len(terms) {
-					ns, n := replaceSingleLiteralTerm(s, terms[tIdx].raw, sess)
-					if n > 0 {
-						s = ns
-						replaced += n
-					}
-				}
-				w &= w - 1
-			}
-		}
-		return s, replaced
+		return replaceLiteralTermsSequential(s, terms, sess)
 	}
 
 	var matches []acMatch
