@@ -685,60 +685,75 @@ test("publish-changed warns on same-commit base and formal-tag alias reuse", asy
 });
 
 test("publish-changed rejects historical --head outside dry-run (shallow-clone safe), promotes egress for explicit --targets node, and propagates custom namespace T3_ARTIFACT_REPO", async () => {
-  // Run historical --head test inside a self-contained 2-commit repo so it succeeds even in depth=1 CI checkouts.
+  // Run historical --head test inside a self-contained 2-commit repo so it succeeds even in depth=1 CI checkouts,
+  // and stub docker for the offline registry.example.test --dry-run check so it never blocks on live DNS timeouts.
   const shallowWork = mkdtempSync(join(tmpdir(), "og-publish-hist-"));
+  const fakeDockerBin = mkdtempSync(join(tmpdir(), "og-publish-fake-docker-"));
   try {
-    await execFileAsync("git", ["init", "-q", shallowWork], { env: cleanBaseEnv });
-    await execFileAsync("git", ["-C", shallowWork, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
-    await execFileAsync("git", ["-C", shallowWork, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
-    await execFileAsync("cp", ["-R", join(root, "scripts"), join(shallowWork, "scripts")], { env: cleanBaseEnv });
-    writeFileSync(join(shallowWork, "README.md"), "v1\n");
-    await execFileAsync("git", ["-C", shallowWork, "add", "."], { env: cleanBaseEnv });
-    await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c1"], { env: cleanBaseEnv });
-    writeFileSync(join(shallowWork, "README.md"), "v2\n");
-    await execFileAsync("git", ["-C", shallowWork, "add", "README.md"], { env: cleanBaseEnv });
-    await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c2"], { env: cleanBaseEnv });
+    writeFileSync(
+      join(fakeDockerBin, "docker"),
+      "#!/usr/bin/env bash\nexit 1\n",
+      { mode: 0o755 },
+    );
+    const offlineEnv = { ...cleanBaseEnv, PATH: `${fakeDockerBin}:${cleanBaseEnv.PATH || ""}` };
 
-    let errOutput = "";
-    try {
-      await execFileAsync(
+    const historicalCheck = (async () => {
+      await execFileAsync("git", ["init", "-q", shallowWork], { env: cleanBaseEnv });
+      await execFileAsync("git", ["-C", shallowWork, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
+      await execFileAsync("git", ["-C", shallowWork, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
+      await execFileAsync("cp", ["-R", join(root, "scripts"), join(shallowWork, "scripts")], { env: cleanBaseEnv });
+      writeFileSync(join(shallowWork, "README.md"), "v1\n");
+      await execFileAsync("git", ["-C", shallowWork, "add", "."], { env: cleanBaseEnv });
+      await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c1"], { env: cleanBaseEnv });
+      writeFileSync(join(shallowWork, "README.md"), "v2\n");
+      await execFileAsync("git", ["-C", shallowWork, "add", "README.md"], { env: cleanBaseEnv });
+      await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c2"], { env: cleanBaseEnv });
+
+      let errOutput = "";
+      try {
+        await execFileAsync(
+          "bash",
+          ["scripts/publish-changed.sh", "--head", "HEAD~1", "--targets", "server"],
+          { cwd: shallowWork, env: offlineEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+        );
+        assert.fail("expected publish-changed to reject --head HEAD~1 outside --dry-run");
+      } catch (err) {
+        errOutput = `${err.stdout ?? ""}${err.stderr ?? ""}`;
+        assert.equal(err.status, 2);
+      }
+      assert.match(errOutput, /refusing to build\/publish with --head 'HEAD~1'/);
+    })();
+
+    const [, nodeRes, nsRes] = await Promise.all([
+      historicalCheck,
+      // Explicit --targets node must still promote egress when matching egress:<version> is absent (P2 #27).
+      execFileAsync(
         "bash",
-        ["scripts/publish-changed.sh", "--head", "HEAD~1", "--targets", "server"],
-        { cwd: shallowWork, env: cleanBaseEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-      );
-      assert.fail("expected publish-changed to reject --head HEAD~1 outside --dry-run");
-    } catch (err) {
-      errOutput = `${err.stdout ?? ""}${err.stderr ?? ""}`;
-      assert.equal(err.status, 2);
-    }
-    assert.match(errOutput, /refusing to build\/publish with --head 'HEAD~1'/);
+        ["scripts/publish-changed.sh", "--targets", "node", "--push", "--dry-run"],
+        { cwd: root, env: offlineEnv, encoding: "utf8" },
+      ),
+      execFileAsync(
+        "bash",
+        [
+          "scripts/publish-changed.sh",
+          "--namespace",
+          "registry.example.test/custom",
+          "--targets",
+          "gateway,runtime",
+          "--dry-run",
+        ],
+        { cwd: root, env: offlineEnv, encoding: "utf8" },
+      ),
+    ]);
+
+    assert.match(nodeRes, /promoting egress to build list/);
+    assert.match(nodeRes, /built=\[node egress\]/);
+    assert.match(nsRes, /T3_ARTIFACT_REPO=registry\.example\.test\/custom\/t3code \.\/scripts\/fetch-t3-runtime\.sh/);
+    assert.match(nsRes, /T3_ARTIFACT=registry\.example\.test\/custom\/t3code:/);
   } finally {
     rmSync(shallowWork, { recursive: true, force: true });
+    rmSync(fakeDockerBin, { recursive: true, force: true });
   }
-
-  // Explicit --targets node must still promote egress when matching egress:<version> is absent (P2 #27).
-  const nodeRes = await execFileAsync(
-    "bash",
-    ["scripts/publish-changed.sh", "--targets", "node", "--push", "--dry-run"],
-    { cwd: root, env: cleanBaseEnv, encoding: "utf8" },
-  );
-  assert.match(nodeRes, /promoting egress to build list/);
-  assert.match(nodeRes, /built=\[node egress\]/);
-
-  const nsRes = await execFileAsync(
-    "bash",
-    [
-      "scripts/publish-changed.sh",
-      "--namespace",
-      "registry.example.test/custom",
-      "--targets",
-      "gateway,runtime",
-      "--dry-run",
-    ],
-    { cwd: root, env: cleanBaseEnv, encoding: "utf8" },
-  );
-  assert.match(nsRes, /T3_ARTIFACT_REPO=registry\.example\.test\/custom\/t3code \.\/scripts\/fetch-t3-runtime\.sh/);
-  assert.match(nsRes, /T3_ARTIFACT=registry\.example\.test\/custom\/t3code:/);
 });
 
 test("build-offline-bundle manifest label extractor parses labels without stdin collision (P2 #26)", async () => {
@@ -2672,6 +2687,95 @@ test("stream-images-ssh.sh: trailing blank records fail closed across all probes
     writeFileSync(join(stateDir, "remote_inspect_raw_override"), "0\n");
   } finally {
     cleanup();
+  }
+});
+
+test("detect-publish-targets.sh lazy Go graph and header import tokenizer preserve exact targets across non-server, service, config, domain, embed, and comment/alias edge cases", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-detect-lazy-"));
+  try {
+    const runReal = async (label, files) => {
+      const f = join(work, `${label}.txt`);
+      writeFileSync(f, `${files.join("\n")}\n`);
+      const stdout = await execFileAsync("bash", ["scripts/detect-publish-targets.sh", "--files-file", f, "--format", "json"], {
+        cwd: root,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      });
+      return JSON.parse(stdout);
+    };
+
+    const [docsRes, adminRes, svcRes, cfgRes, domRes, apiRes] = await Promise.all([
+      runReal("docs", ["docs/README.md"]),
+      runReal("admin", ["admin-web/src/main.tsx"]),
+      runReal("svc", ["server/internal/service/egress_request.go"]),
+      runReal("cfg", ["server/internal/config/config.go"]),
+      runReal("dom", ["server/internal/domain/instance.go"]),
+      runReal("api", ["server/api/openapi.yaml"]),
+    ]);
+
+    assert.deepEqual(docsRes.platform_targets, []);
+    assert.equal(docsRes.has_any_image, false);
+    assert.deepEqual(adminRes.platform_targets, ["gateway"]);
+    assert.equal(adminRes.need_runtime, false);
+    assert.ok(svcRes.platform_targets.includes("server"));
+    assert.equal(svcRes.need_runtime, false);
+    assert.ok(cfgRes.platform_targets.includes("server"));
+    assert.ok(domRes.platform_targets.includes("server"));
+    assert.equal(domRes.need_runtime, true);
+    assert.deepEqual(apiRes.platform_targets, ["server"]);
+    assert.equal(apiRes.need_api_compat, true);
+
+    // Synthetic repo proving header tokenizer handles comments before package, aliased/blank/raw imports,
+    // and ignores fake import strings inside function bodies.
+    const synth = join(work, "synth");
+    mkdirSync(join(synth, "scripts"), { recursive: true });
+    mkdirSync(join(synth, "server/cmd/server"), { recursive: true });
+    mkdirSync(join(synth, "server/cmd/gateway"), { recursive: true });
+    mkdirSync(join(synth, "server/internal/alpha"), { recursive: true });
+    mkdirSync(join(synth, "server/internal/beta"), { recursive: true });
+    mkdirSync(join(synth, "server/internal/unused"), { recursive: true });
+    writeFileSync(join(synth, "scripts/detect-publish-targets.sh"), readFileSync(join(root, "scripts/detect-publish-targets.sh")), {
+      mode: 0o755,
+    });
+    writeFileSync(
+      join(synth, "server/cmd/server/main.go"),
+      [
+        "/* package fake",
+        'import "github.com/opengent7/opengent/server/internal/unused" */',
+        "package main",
+        'import _ "github.com/opengent7/opengent/server/internal/alpha"',
+        "import (",
+        "  b `github.com/opengent7/opengent/server/internal/beta`",
+        ")",
+        'const fake = `import "github.com/opengent7/opengent/server/internal/unused"`',
+        "func main() { _ = b.V }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(join(synth, "server/cmd/gateway/main.go"), "package main\nfunc main() {}\n");
+    writeFileSync(join(synth, "server/internal/alpha/a.go"), "package alpha\nconst V = 1\n");
+    writeFileSync(join(synth, "server/internal/beta/b.go"), "package beta\nconst V = 1\n");
+    writeFileSync(join(synth, "server/internal/unused/u.go"), "package unused\nconst V = 1\n");
+
+    const runSynth = async (label, files) => {
+      const f = join(work, `synth-${label}.txt`);
+      writeFileSync(f, `${files.join("\n")}\n`);
+      const stdout = await execFileAsync("bash", ["scripts/detect-publish-targets.sh", "--files-file", f, "--format", "json"], {
+        cwd: synth,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      });
+      return JSON.parse(stdout);
+    };
+    const [alphaR, betaR, unusedR] = await Promise.all([
+      runSynth("alpha", ["server/internal/alpha/a.go"]),
+      runSynth("beta", ["server/internal/beta/b.go"]),
+      runSynth("unused", ["server/internal/unused/u.go"]),
+    ]);
+    assert.deepEqual(alphaR.platform_targets, ["server"]);
+    assert.deepEqual(betaR.platform_targets, ["server"]);
+    assert.deepEqual(unusedR.platform_targets, []);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 });
 });

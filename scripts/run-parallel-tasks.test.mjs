@@ -12,6 +12,9 @@ const execFileAsync = promisify(execFile);
 import {
   buildGenTasks,
   buildLintTasks,
+  buildSdkTasks,
+  buildTestRaceTasks,
+  buildTestTasks,
   resolveConcurrency,
   runTasks,
   signalExitCode,
@@ -463,8 +466,84 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
       assert.doesNotMatch(lintNoNodeOut, /run-parallel-tasks\.mjs/);
       assert.match(lintNoNodeOut, /golangci-lint run/);
       assert.match(lintNoNodeOut, /factory-check/);
+
+      const { stdout: testNoNodeOut } = await execFileAsync("make", ["-n", "test"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: minimalEnv,
+      });
+      assert.doesNotMatch(testNoNodeOut, /run-parallel-tasks\.mjs/);
+      assert.match(testNoNodeOut, /go test \.\/\.\.\./);
+
+      const { stdout: raceNoNodeOut } = await execFileAsync("make", ["-n", "test-race"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: minimalEnv,
+      });
+      assert.doesNotMatch(raceNoNodeOut, /run-parallel-tasks\.mjs/);
+      assert.match(raceNoNodeOut, /go test -race -timeout 25m \.\/\.\.\./);
+
+      const { stdout: sdkNoNodeOut } = await execFileAsync("make", ["-n", "sdk"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        env: minimalEnv,
+      });
+      assert.doesNotMatch(sdkNoNodeOut, /run-parallel-tasks\.mjs/);
+      assert.match(sdkNoNodeOut, /sdk-go/);
+      assert.match(sdkNoNodeOut, /sdk-python/);
     } finally {
       rmSync(noNodeBin, { recursive: true, force: true });
     }
+  });
+
+  test("buildTestTasks, buildTestRaceTasks, and buildSdkTasks declare exact task DAGs and Makefile DRY_RUN=1 matches", async () => {
+    const fullTest = buildTestTasks("/repo", {}, { hasCommand: () => true });
+    assert.deepEqual(
+      fullTest.tasks.map((t) => t.id),
+      ["server-go-test", "sdk-go-test", "sdk-python-test", "admin-web-test", "dependency-security"],
+    );
+    assert.deepEqual(fullTest.skippedMessages, []);
+
+    const minimalTest = buildTestTasks("/repo", {}, { hasCommand: () => false });
+    assert.deepEqual(
+      minimalTest.tasks.map((t) => t.id),
+      ["server-go-test", "sdk-go-test"],
+    );
+    assert.equal(minimalTest.skippedMessages.length, 2);
+
+    const raceTasks = buildTestRaceTasks("/repo", { TEST_RACE_TIMEOUT: "15m" });
+    assert.deepEqual(
+      raceTasks.tasks.map((t) => t.id),
+      ["server-go-test-race", "sdk-go-test-race"],
+    );
+    assert.deepEqual(raceTasks.tasks[0].steps[0].args, ["test", "-race", "-timeout", "15m", "./..."]);
+
+    const sdkTasks = buildSdkTasks("/repo");
+    assert.deepEqual(
+      sdkTasks.tasks.map((t) => t.id),
+      [
+        "sdk-go",
+        "sdk-python",
+        "sdk-typescript-prepare",
+        "sdk-typescript-typecheck",
+        "sdk-typescript-lint",
+        "sdk-typescript-test",
+        "sdk-typescript-build",
+      ],
+    );
+    for (const id of ["sdk-typescript-typecheck", "sdk-typescript-lint", "sdk-typescript-test", "sdk-typescript-build"]) {
+      assert.deepEqual(sdkTasks.tasks.find((t) => t.id === id).dependsOn, ["sdk-typescript-prepare"]);
+    }
+
+    const [{ stdout: testDry }, { stdout: raceDry }, { stdout: sdkDry }] = await Promise.all([
+      execFileAsync("make", ["test", "DRY_RUN=1"], { cwd: repoRoot, encoding: "utf8" }),
+      execFileAsync("make", ["test-race", "DRY_RUN=1", "TEST_RACE_TIMEOUT=30m"], { cwd: repoRoot, encoding: "utf8" }),
+      execFileAsync("make", ["sdk", "DRY_RUN=1"], { cwd: repoRoot, encoding: "utf8" }),
+    ]);
+    assert.match(testDry, /\[dry-run\] server-go-test: go test \.\/\.\.\./);
+    assert.match(testDry, /\[dry-run\] sdk-go-test: go test \.\/\.\.\./);
+    assert.match(raceDry, /\[dry-run\] server-go-test-race: go test -race -timeout 30m \.\/\.\.\./);
+    assert.match(raceDry, /\[dry-run\] sdk-go-test-race: go test -race \.\/\.\.\./);
+    assert.match(sdkDry, /\[dry-run\] sdk-typescript-build \(after: sdk-typescript-prepare\):/);
   });
 });

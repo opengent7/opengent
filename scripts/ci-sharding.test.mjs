@@ -1039,22 +1039,8 @@ test("go-test-shard.sh shards internal/lifecycle and internal/store deterministi
       "go-test-shard.sh must serialize cluster-wide opengent_app role creation with pg_advisory_xact_lock and duplicate_object guard",
     );
 
-    const createLog = join(work, "created-dbs.log");
-    const dropLog = join(work, "dropped-dbs.log");
-    const envLog = join(work, "phase-envs.log");
-    const fakeCreateDB = makeFakeGo(
-      work,
-      "fake-create-db",
-      `echo "$2" >> ${JSON.stringify(createLog)}`,
-    );
-    const fakeDropDB = makeFakeGo(
-      work,
-      "fake-drop-db",
-      `shift; for d in "$@"; do echo "$d" >> ${JSON.stringify(dropLog)}; done`,
-    );
-
     // failRules is a list of [substringMatch, exitCode] pairs evaluated on `go test` arguments
-    const makeShardGo = (name, failRules = []) => {
+    const makeShardGo = (dir, name, envLogPath, failRules = []) => {
       const ruleChecks = failRules
         .map(
           ([match, code]) => `
@@ -1065,7 +1051,7 @@ test("go-test-shard.sh shards internal/lifecycle and internal/store deterministi
         )
         .join("\n");
       return makeFakeGo(
-        work,
+        dir,
         name,
         `
 if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ]; then
@@ -1082,7 +1068,7 @@ if [ "$1" = "list" ] && [ "$2" = "-tags=integration" ]; then
   exit 0
 fi
 if [ "$1" = "test" ]; then
-  printf 'DB=%s ARGS=%s\\n' "\${OPENGENT_TEST_DATABASE_URL:-UNSET}" "$*" >> ${JSON.stringify(envLog)}
+  printf 'DB=%s ARGS=%s\\n' "\${OPENGENT_TEST_DATABASE_URL:-UNSET}" "$*" >> ${JSON.stringify(envLogPath)}
 ${ruleChecks}
   echo "--- PASS: TestOk (0.01s)"
   exit 0
@@ -1092,16 +1078,76 @@ exit 99
       );
     };
 
+    const baseURL = "postgres://opengent:opengent@127.0.0.1:5432/opengent?sslmode=disable";
+    let caseSeq = 0;
+    const runWithSharedDBCase = async (label, failRules = [], { failCreateOnCall = null } = {}) => {
+      const caseDir = join(work, `case-${caseSeq++}-${label.replace(/[^a-zA-Z0-9_-]/g, "_")}`);
+      mkdirSync(caseDir, { recursive: true });
+      const cCreateLog = join(caseDir, "created-dbs.log");
+      const cDropLog = join(caseDir, "dropped-dbs.log");
+      const cEnvLog = join(caseDir, "phase-envs.log");
+      writeFileSync(cCreateLog, "");
+      writeFileSync(cDropLog, "");
+      writeFileSync(cEnvLog, "");
+      let createBin;
+      if (failCreateOnCall !== null) {
+        const counterFile = join(caseDir, "create.count");
+        writeFileSync(counterFile, "0");
+        createBin = makeFakeGo(
+          caseDir,
+          "fake-create-db",
+          `
+n=$(cat ${JSON.stringify(counterFile)})
+n=$((n + 1))
+echo "$n" > ${JSON.stringify(counterFile)}
+if [ "$n" -eq ${failCreateOnCall} ]; then
+  echo "ERROR: database $2 already exists" >&2
+  exit 23
+fi
+echo "$2" >> ${JSON.stringify(cCreateLog)}
+`,
+        );
+      } else {
+        createBin = makeFakeGo(caseDir, "fake-create-db", `echo "$2" >> ${JSON.stringify(cCreateLog)}`);
+      }
+      const dropBin = makeFakeGo(
+        caseDir,
+        "fake-drop-db",
+        `shift; for d in "$@"; do echo "$d" >> ${JSON.stringify(cDropLog)}; done`,
+      );
+      const goBin = makeShardGo(caseDir, "fake-go", cEnvLog, failRules);
+      const res = await spawnAsync("bash", [testShardScript, "1", "0"], {
+        cwd: repoRoot,
+        env: {
+          ...process.env,
+          GO_BIN: goBin,
+          OPENGENT_TEST_DATABASE_URL: baseURL,
+          PG_CREATE_DB_CMD: createBin,
+          PG_DROP_DB_CMD: dropBin,
+        },
+        encoding: "utf8",
+      });
+      const createdTokens = readFileSync(cCreateLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+      const droppedTokens = readFileSync(cDropLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+      const envLines = readFileSync(cEnvLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
+      return { res, createdTokens, droppedTokens, envLines };
+    };
+
     // 1) Dry-run determinism & 100% lifecycle/store partitioning without drops or duplicates
-    const okGo = makeShardGo("fake-go-ok");
+    const okGoDry = makeShardGo(work, "fake-go-ok-dry", join(work, "dry-env.log"));
     const runDryPartition = async () => {
+      const shardResults = await Promise.all(
+        [0, 1, 2].map((i) =>
+          spawnAsync("bash", [testShardScript, "3", String(i)], {
+            cwd: repoRoot,
+            env: { ...process.env, GO_BIN: okGoDry, GO_SHARD_DRY_RUN: "1" },
+            encoding: "utf8",
+          }),
+        ),
+      );
       const seen = { pkg: [], svc: [], lc: [], st: [], tst: [], sdk: 0 };
-      for (let i = 0; i < 3; i++) {
-        const res = await spawnAsync("bash", [testShardScript, "3", String(i)], {
-          cwd: repoRoot,
-          env: { ...process.env, GO_BIN: okGo, GO_SHARD_DRY_RUN: "1" },
-          encoding: "utf8",
-        });
+      for (let i = 0; i < shardResults.length; i++) {
+        const res = shardResults[i];
         assert.equal(res.status, 0, `dry-run shard ${i} failed: ${res.stderr}`);
         for (const line of res.stdout.split(/\r?\n/)) {
           if (line.startsWith("PKG ")) seen.pkg.push(line.slice(4));
@@ -1114,8 +1160,44 @@ exit 99
       }
       return seen;
     };
-    const firstPass = await runDryPartition();
-    const secondPass = await runDryPartition();
+
+    const dedicatedFailureCases = [
+      { label: "first dedicated pkg (replay)", rules: [["/internal/modelgateway/replay", 14]], wantCode: 14 },
+      { label: "middle dedicated pkg (eval)", rules: [["/internal/eval", 12]], wantCode: 12 },
+      { label: "final dedicated pkg (handler)", rules: [["/internal/http/handler", 11]], wantCode: 11 },
+      {
+        label: "multiple simultaneous dedicated pkg failures",
+        rules: [
+          ["/internal/modelgateway/replay", 14],
+          ["/internal/eval", 12],
+          ["/internal/http/handler", 11],
+        ],
+        wantCode: 14,
+      },
+    ];
+
+    const [
+      firstPass,
+      secondPass,
+      runA,
+      runB,
+      dedicatedRuns,
+      runFailLc,
+      runFailSt,
+      rFailFirst,
+      rFailSecond,
+    ] = await Promise.all([
+      runDryPartition(),
+      runDryPartition(),
+      runWithSharedDBCase("ok-A"),
+      runWithSharedDBCase("ok-B"),
+      Promise.all(dedicatedFailureCases.map((tc) => runWithSharedDBCase(tc.label, tc.rules))),
+      runWithSharedDBCase("fail-lc-13", [["./internal/lifecycle", 13]]),
+      runWithSharedDBCase("fail-st-15", [["./internal/store", 15]]),
+      runWithSharedDBCase("create-fail-1", [], { failCreateOnCall: 1 }),
+      runWithSharedDBCase("create-fail-2", [], { failCreateOnCall: 2 }),
+    ]);
+
     assert.deepEqual(firstPass, secondPass, "GO_SHARD_DRY_RUN=1 must be deterministic");
     assert.deepEqual(firstPass.lc.sort(), [
       "TestCustomImageDispatchEvidence",
@@ -1136,31 +1218,7 @@ exit 99
     // 2) Parallel execution with OPENGENT_TEST_DATABASE_URL:
     //    - unique per-invocation prefixes (S2) & exact scoped cleanup
     //    - both internal/pubsub and internal/store/storetest run with OPENGENT_TEST_DATABASE_URL unset (B3)
-    const baseURL = "postgres://opengent:opengent@127.0.0.1:5432/opengent?sslmode=disable";
-    const runWithSharedDB = async (goBin) => {
-      writeFileSync(createLog, "");
-      writeFileSync(dropLog, "");
-      writeFileSync(envLog, "");
-      const res = await spawnAsync("bash", [testShardScript, "1", "0"], {
-        cwd: repoRoot,
-        env: {
-          ...process.env,
-          GO_BIN: goBin,
-          OPENGENT_TEST_DATABASE_URL: baseURL,
-          PG_CREATE_DB_CMD: fakeCreateDB,
-          PG_DROP_DB_CMD: fakeDropDB,
-        },
-        encoding: "utf8",
-      });
-      const createdTokens = readFileSync(createLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
-      const droppedTokens = readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
-      const envLines = readFileSync(envLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
-      return { res, createdTokens, droppedTokens, envLines };
-    };
-
-    const runA = await runWithSharedDB(okGo);
     assert.equal(runA.res.status, 0, `parallel shard execution A failed: ${runA.res.stderr}`);
-    const runB = await runWithSharedDB(okGo);
     assert.equal(runB.res.status, 0, `parallel shard execution B failed: ${runB.res.stderr}`);
 
     // Extract unique prefixes and confirm runA != runB and cleanup matches exact created list
@@ -1228,23 +1286,9 @@ exit 99
 
     // 3) B1 failure-injection matrix: failures in first, middle, final, and multiple dedicated packages must NEVER be swallowed
     //    Note: LPT sorts replay (22) -> eval (15) -> handler (8) by weight descending.
-    const dedicatedFailureCases = [
-      { label: "first dedicated pkg (replay)", rules: [["/internal/modelgateway/replay", 14]], wantCode: 14 },
-      { label: "middle dedicated pkg (eval)", rules: [["/internal/eval", 12]], wantCode: 12 },
-      { label: "final dedicated pkg (handler)", rules: [["/internal/http/handler", 11]], wantCode: 11 },
-      {
-        label: "multiple simultaneous dedicated pkg failures",
-        rules: [
-          ["/internal/modelgateway/replay", 14],
-          ["/internal/eval", 12],
-          ["/internal/http/handler", 11],
-        ],
-        wantCode: 14,
-      },
-    ];
-    for (const tc of dedicatedFailureCases) {
-      const failGo = makeShardGo(`fake-go-ded-${tc.label.replace(/[^a-zA-Z0-9_-]/g, "_")}`, tc.rules);
-      const runFail = await runWithSharedDB(failGo);
+    for (let i = 0; i < dedicatedFailureCases.length; i++) {
+      const tc = dedicatedFailureCases[i];
+      const runFail = dedicatedRuns[i];
       assert.equal(
         runFail.res.status,
         tc.wantCode,
@@ -1258,80 +1302,27 @@ exit 99
     }
 
     // 4) Parallel failure propagation: failing lifecycle (exit 13) and store (exit 15) phases must fail shard with exact exit code
-    const failLcGo = makeShardGo("fake-go-lc-13", [["./internal/lifecycle", 13]]);
-    const runFailLc = await runWithSharedDB(failLcGo);
     assert.equal(runFailLc.res.status, 13, `must propagate failing lifecycle phase exit code 13, got ${runFailLc.res.status}: ${runFailLc.res.stderr}`);
     assert.ok(runFailLc.res.stdout.includes("TestForcedFailure_13"), "failing phase output must be preserved");
 
-    const failStGo = makeShardGo("fake-go-st-15", [["./internal/store", 15]]);
-    const runFailSt = await runWithSharedDB(failStGo);
     assert.equal(runFailSt.res.status, 15, `must propagate failing store phase exit code 15, got ${runFailSt.res.status}: ${runFailSt.res.stderr}`);
     assert.ok(runFailSt.res.stdout.includes("TestForcedFailure_15"), "failing store phase output must be preserved");
 
     // 5) R2-B1: CREATE DATABASE failure scoping — only DBs whose CREATE succeeded may be dropped on EXIT
-    const makeFailingCreateDB = (name, failOnCallIndex) => {
-      const counterFile = join(work, `${name}.count`);
-      writeFileSync(counterFile, "0");
-      return makeFakeGo(
-        work,
-        name,
-        `
-n=$(cat ${JSON.stringify(counterFile)})
-n=$((n + 1))
-echo "$n" > ${JSON.stringify(counterFile)}
-if [ "$n" -eq ${failOnCallIndex} ]; then
-  echo "ERROR: database $2 already exists" >&2
-  exit 23
-fi
-echo "$2" >> ${JSON.stringify(createLog)}
-`,
-      );
-    };
-
     // 5a) First DB creation fails -> 0 DBs dropped
-    writeFileSync(createLog, "");
-    writeFileSync(dropLog, "");
-    const failFirstCreate = makeFailingCreateDB("fake-create-fail-1", 1);
-    const rFailFirst = await spawnAsync("bash", [testShardScript, "1", "0"], {
-      cwd: repoRoot,
-      env: {
-        ...process.env,
-        GO_BIN: okGo,
-        OPENGENT_TEST_DATABASE_URL: baseURL,
-        PG_CREATE_DB_CMD: failFirstCreate,
-        PG_DROP_DB_CMD: fakeDropDB,
-      },
-      encoding: "utf8",
-    });
-    assert.equal(rFailFirst.status, 23, `expected exit 23 when first DB create fails, got ${rFailFirst.status}`);
+    assert.equal(rFailFirst.res.status, 23, `expected exit 23 when first DB create fails, got ${rFailFirst.res.status}`);
     assert.deepEqual(
-      readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean),
+      rFailFirst.droppedTokens,
       [],
       "when first CREATE DATABASE fails, 0 DBs must be dropped",
     );
 
     // 5b) Second DB creation collides -> ONLY first DB dropped (never the colliding 2nd or unattempted 3rd+)
-    writeFileSync(createLog, "");
-    writeFileSync(dropLog, "");
-    const failSecondCreate = makeFailingCreateDB("fake-create-fail-2", 2);
-    const rFailSecond = await spawnAsync("bash", [testShardScript, "1", "0"], {
-      cwd: repoRoot,
-      env: {
-        ...process.env,
-        GO_BIN: okGo,
-        OPENGENT_TEST_DATABASE_URL: baseURL,
-        PG_CREATE_DB_CMD: failSecondCreate,
-        PG_DROP_DB_CMD: fakeDropDB,
-      },
-      encoding: "utf8",
-    });
-    assert.equal(rFailSecond.status, 23, `expected exit 23 when second DB create fails, got ${rFailSecond.status}`);
-    const createdBeforeCollision = readFileSync(createLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
-    const droppedAfterCollision = readFileSync(dropLog, "utf8").trim().split(/\r?\n/).filter(Boolean);
-    assert.equal(createdBeforeCollision.length, 1, `expected exactly 1 DB created before 2nd failed, got ${JSON.stringify(createdBeforeCollision)}`);
+    assert.equal(rFailSecond.res.status, 23, `expected exit 23 when second DB create fails, got ${rFailSecond.res.status}`);
+    assert.equal(rFailSecond.createdTokens.length, 1, `expected exactly 1 DB created before 2nd failed, got ${JSON.stringify(rFailSecond.createdTokens)}`);
     assert.deepEqual(
-      droppedAfterCollision,
-      createdBeforeCollision,
+      rFailSecond.droppedTokens,
+      rFailSecond.createdTokens,
       "EXIT trap must drop ONLY the first successfully created DB and never the colliding 2nd or unattempted DBs",
     );
   } finally {

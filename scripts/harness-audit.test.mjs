@@ -27,6 +27,7 @@ import {
   computePublishImpact,
   computeReviewSequencingHint,
   createConcurrencyLimiter,
+  DEFAULT_PREFLIGHT_CONCURRENCY,
   evaluateGoBuildExpr,
   buildPreflightPlan,
   EXIT_BLOCKED,
@@ -46,6 +47,7 @@ import {
   sanitizedNodeTestEnv,
   verifyAllowlistedTests,
 } from "./harness-audit.mjs";
+import { checkAuditLabels } from "../admin-web/scripts/check-audit-labels.mjs";
 
 for (const key of GIT_HOOK_ENV_VARS) {
   delete process.env[key];
@@ -526,7 +528,9 @@ test("buildPreflightPlan schedules comment-hygiene (skipping testdata/gen and bl
   assert.equal(backendIds.includes("admin-web-preflight"), false);
 
   const auditParity = backendOnlyPlan.find((c) => c.id === "admin-web-audit-parity");
-  assert.match(auditParity.command, /src\/features\/audit\/auditLabels\.test\.ts/);
+  assert.match(auditParity.command, /admin-web\/scripts\/check-audit-labels\.mjs/);
+  const realAuditRes = auditParity.runner(repoRoot, { env: cleanBaseEnv });
+  assert.equal(realAuditRes.status, "PASS", `real repo admin-web-audit-parity failed: ${realAuditRes.reason}`);
 
   const tmpWithNodeModules = mkdtempSync(join(tmpdir(), "og-audit-with-nm-"));
   try {
@@ -2034,14 +2038,31 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       preflight: "# OpenGent Harness Preflight",
       changed: "# OpenGent Changed-Surface Routing",
     };
+    const runModes = async ({ root = outerRepo, cwd = outerRepo, extraArgs = [], dryRun = true, withMd = false }, assertFn) => {
+      await Promise.all(
+        ["preflight", "changed"].map(async (mode) => {
+          const modeArgs = [auditCliPath, "--root", root, "--mode", mode, ...extraArgs];
+          if (mode === "preflight" && dryRun) modeArgs.push("--dry-run");
+          if (withMd) {
+            const [jsonRun, mdRun] = await Promise.all([
+              spawnAsync(process.execPath, [...modeArgs, "--json"], { cwd, env: cleanBaseEnv, encoding: "utf8" }),
+              spawnAsync(process.execPath, modeArgs, { cwd, env: cleanBaseEnv, encoding: "utf8" }),
+            ]);
+            assertFn(mode, jsonRun, mdRun);
+          } else {
+            const jsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
+              cwd,
+              env: cleanBaseEnv,
+              encoding: "utf8",
+            });
+            assertFn(mode, jsonRun);
+          }
+        }),
+      );
+    };
 
     // 0) Blocked-tree JSON + Markdown parity across preflight and changed: normalized fields & clean Markdown diagnostics.
-    for (const mode of ["preflight", "changed"]) {
-      const blockedRun = await spawnAsync(process.execPath, [auditCliPath, "--root", nonGitDir, "--mode", mode, "--json"], {
-        cwd: nonGitDir,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
+    await runModes({ root: nonGitDir, cwd: nonGitDir, dryRun: false, withMd: true }, (mode, blockedRun, blockedMdRun) => {
       assert.equal(blockedRun.status, EXIT_BLOCKED, `${mode} non-git JSON must return BLOCKED`);
       const blockedReport = JSON.parse(blockedRun.stdout);
       assert.equal(blockedReport.status, "BLOCKED");
@@ -2052,18 +2073,13 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.deepEqual(blockedReport.preCloseoutSuites, []);
       assert.equal(blockedReport.reviewSequencing, null);
 
-      const blockedMdRun = await spawnAsync(process.execPath, [auditCliPath, "--root", nonGitDir, "--mode", mode], {
-        cwd: nonGitDir,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
       assert.equal(blockedMdRun.status, EXIT_BLOCKED, `${mode} non-git Markdown must return BLOCKED`);
       assert.match(blockedMdRun.stdout, new RegExp(`^${modeHeadingPrefix[mode]} \\(BLOCKED\\)`, "m"));
       assert.match(blockedMdRun.stdout, /^> .*git working tree discovery failed/m);
       assert.equal(blockedMdRun.stdout.includes("Pre-review E2E / Integration suites"), false);
       assert.equal(blockedMdRun.stdout.includes("Review & closeout sequencing"), false);
       assert.equal(blockedMdRun.stdout.includes("Post-review closeout suites"), false);
-    }
+    });
 
     const gitEnv = {
       ...cleanBaseEnv,
@@ -2098,12 +2114,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     const outerBaseSha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: outerRepo, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     // 1) Clean-tree JSON + Markdown parity across preflight and changed: normalized fields & zero suite/review sections.
-    for (const mode of ["preflight", "changed"]) {
-      const cleanJsonRun = await spawnAsync(process.execPath, [auditCliPath, "--root", outerRepo, "--mode", mode, "--json"], {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
+    await runModes({ dryRun: false, withMd: true }, (mode, cleanJsonRun, cleanMdRun) => {
       assert.equal(cleanJsonRun.status, 0, `${mode} clean JSON failed: ${cleanJsonRun.stderr}`);
       const cleanReport = JSON.parse(cleanJsonRun.stdout);
       assert.equal(Object.hasOwn(cleanReport, "base"), true, `${mode} clean report missing base`);
@@ -2113,30 +2124,18 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.deepEqual(cleanReport.preCloseoutSuites, []);
       assert.equal(cleanReport.reviewSequencing, null);
 
-      const cleanMdRun = await spawnAsync(process.execPath, [auditCliPath, "--root", outerRepo, "--mode", mode], {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
       assert.equal(cleanMdRun.status, 0, `${mode} clean Markdown failed: ${cleanMdRun.stderr}`);
       assert.match(cleanMdRun.stdout, new RegExp(`^${modeHeadingPrefix[mode]} \\(PASS\\)`, "m"));
       assert.match(cleanMdRun.stdout, /^Changed files \(0\): <none>$/m);
       assert.equal(cleanMdRun.stdout.includes("Pre-review E2E / Integration suites"), false);
       assert.equal(cleanMdRun.stdout.includes("Review & closeout sequencing"), false);
       assert.equal(cleanMdRun.stdout.includes("Post-review closeout suites"), false);
-    }
+    });
 
     mkdirSync(join(t3Dir, "apps/server/src/workspace"), { recursive: true });
     const untrackedOnlyT3File = join(t3Dir, "apps/server/src/workspace/untrackedLexer.ts");
     writeFileSync(untrackedOnlyT3File, "export const lex = 1;\n");
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const untrackedJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
+    await runModes({}, (mode, untrackedJsonRun) => {
       assert.equal(untrackedJsonRun.status, 0, `${mode} untracked-only t3code JSON failed: ${untrackedJsonRun.stderr}`);
       const untrackedReport = JSON.parse(untrackedJsonRun.stdout);
       assert.deepEqual(untrackedReport.changedFiles, ["t3code"]);
@@ -2148,7 +2147,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.deepEqual(untrackedReport.reviewSequencing.boundaryMatrices[0].matchedFiles, [
         "t3code/apps/server/src/workspace/untrackedLexer.ts",
       ]);
-    }
+    });
     rmSync(untrackedOnlyT3File);
 
     // 2) Advance t3code (2 files) AND push to t3code origin/main so git -C t3code merge-base HEAD origin/main === HEAD!
@@ -2219,15 +2218,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       "t3code/packages/client-runtime/src/mcpServerForm.ts",
     ]);
 
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-
-      const jsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
+    await runModes({ extraArgs: ["--base", outerBaseSha], withMd: true }, (mode, jsonRun, mdRun) => {
       assert.equal(jsonRun.status, 0, `${mode} diff JSON failed: ${jsonRun.stderr}`);
       const report = JSON.parse(jsonRun.stdout);
       assert.deepEqual(report.changedFiles, ["admin-web/src/routes/index.tsx", "t3code"]);
@@ -2271,11 +2262,6 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         assert.equal(t3PreflightCheck.command, `./scripts/t3code-fast-check.sh --base ${t3BaseSha}`);
       }
 
-      const mdRun = await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
       assert.equal(mdRun.status, 0, `${mode} diff Markdown failed: ${mdRun.stderr}`);
       const idxPre = mdRun.stdout.indexOf("Pre-review E2E / Integration suites (run BEFORE blind review");
       const idxSeq = mdRun.stdout.indexOf("Review & closeout sequencing (");
@@ -2295,7 +2281,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         false,
         `${mode} Markdown must not contain contradictory pre/post review header`,
       );
-    }
+    });
 
     assert.equal((await spawnAsync("git", ["reset", "-q", "HEAD"], { cwd: t3Dir, env: gitEnv })).status, 0);
     assert.equal((await spawnAsync("git", ["checkout", "-q", "--", "."], { cwd: t3Dir, env: gitEnv })).status, 0);
@@ -2308,14 +2294,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     const t3IndexOnlySha = (await spawnAsync("git", ["rev-parse", "HEAD"], { cwd: t3Dir, env: gitEnv, encoding: "utf8" })).stdout.trim();
 
     assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const staleJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
+    await runModes({ extraArgs: ["--base", outerBaseSha], withMd: true }, (mode, staleJsonRun, staleMdRun) => {
       assert.equal(staleJsonRun.status, 0, `${mode} stale inner checkout JSON failed: ${staleJsonRun.stderr}`);
       const staleReport = JSON.parse(staleJsonRun.stdout);
       assert.equal(staleReport.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
@@ -2333,94 +2312,64 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         ],
       );
 
-      const staleMdRun = await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
       assert.equal(staleMdRun.status, 0, `${mode} stale inner checkout Markdown failed: ${staleMdRun.stderr}`);
       assert.match(staleMdRun.stdout, /`secret-scrubbing-and-destination-binding` \(t3code\/packages\/client-runtime\/src\/mcpServerForm\.ts\)/);
       assert.match(staleMdRun.stdout, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/web\/src\/opengent\/trustDomain\.ts\)/);
-    }
+    });
 
     assert.equal(
       (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3IndexOnlySha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const idxJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
-      assert.equal(idxJsonRun.status, 0, `${mode} staged outer index gitlink JSON failed: ${idxJsonRun.stderr}`);
-      const idxReport = JSON.parse(idxJsonRun.stdout);
-      assert.equal(idxReport.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
-      assert.deepEqual(
-        idxReport.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
-        [
-          {
-            id: "parser-config-grammar",
-            matchedFiles: ["t3code/packages/shared/src/cloneUrl.ts"],
-          },
-          {
-            id: "secret-scrubbing-and-destination-binding",
-            matchedFiles: ["t3code/packages/client-runtime/src/mcpServerForm.ts"],
-          },
-          {
-            id: "trust-domain-draft-and-session-epoch",
-            matchedFiles: ["t3code/apps/web/src/opengent/trustDomain.ts"],
-          },
-        ],
-      );
-
-      const idxNoBaseArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
-      if (mode === "preflight") idxNoBaseArgs.push("--dry-run");
-      const idxNoBaseJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...idxNoBaseArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
-      assert.equal(idxNoBaseJson.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
-      assert.deepEqual(
-        idxNoBaseJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
-        [
-          {
-            id: "parser-config-grammar",
-            matchedFiles: ["t3code/packages/shared/src/cloneUrl.ts"],
-          },
-        ],
-      );
-    }
+    await Promise.all([
+      runModes({ extraArgs: ["--base", outerBaseSha] }, (mode, idxJsonRun) => {
+        assert.equal(idxJsonRun.status, 0, `${mode} staged outer index gitlink JSON failed: ${idxJsonRun.stderr}`);
+        const idxReport = JSON.parse(idxJsonRun.stdout);
+        assert.equal(idxReport.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
+        assert.deepEqual(
+          idxReport.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
+          [
+            {
+              id: "parser-config-grammar",
+              matchedFiles: ["t3code/packages/shared/src/cloneUrl.ts"],
+            },
+            {
+              id: "secret-scrubbing-and-destination-binding",
+              matchedFiles: ["t3code/packages/client-runtime/src/mcpServerForm.ts"],
+            },
+            {
+              id: "trust-domain-draft-and-session-epoch",
+              matchedFiles: ["t3code/apps/web/src/opengent/trustDomain.ts"],
+            },
+          ],
+        );
+      }),
+      runModes({}, (_mode, idxNoBaseRun) => {
+        const idxNoBaseJson = JSON.parse(idxNoBaseRun.stdout);
+        assert.equal(idxNoBaseJson.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
+        assert.deepEqual(
+          idxNoBaseJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
+          [
+            {
+              id: "parser-config-grammar",
+              matchedFiles: ["t3code/packages/shared/src/cloneUrl.ts"],
+            },
+          ],
+        );
+      }),
+    ]);
 
     const missingTargetSha = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
     assert.equal(
       (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${missingTargetSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const missJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({ extraArgs: ["--base", outerBaseSha], withMd: true }, (_mode, missJsonRun, missMdRun) => {
+      const missJson = JSON.parse(missJsonRun.stdout);
       assert.equal(missJson.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
       assert.match(missJson.reviewSequencing.t3BoundaryDiscovery.reason, /outer index gitlink.*not present in t3code submodule/);
-      const missMd = (await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      })).stdout;
-      assert.match(missMd, /Submodule boundary-matrix discovery unavailable.*outer index gitlink/);
-    }
+      assert.match(missMdRun.stdout, /Submodule boundary-matrix discovery unavailable.*outer index gitlink/);
+    });
     assert.equal(
       (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3MergedSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
@@ -2443,54 +2392,28 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       reason: null,
       files: [],
     });
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerAdvancedMainSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const behindCleanJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({ extraArgs: ["--base", outerAdvancedMainSha], withMd: true }, (_mode, behindCleanRun, behindCleanMdRun) => {
+      const behindCleanJson = JSON.parse(behindCleanRun.stdout);
       assert.deepEqual(behindCleanJson.changedFiles, []);
       assert.deepEqual(behindCleanJson.preCloseoutSuites, []);
       assert.equal(behindCleanJson.reviewSequencing, null);
-      const behindCleanMd = (await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      })).stdout;
-      assert.match(behindCleanMd, /^Changed files \(0\): <none>$/m);
-      assert.equal(behindCleanMd.includes("Review & closeout sequencing"), false);
-      assert.equal(behindCleanMd.includes("Post-review closeout suites"), false);
-    }
+      assert.match(behindCleanMdRun.stdout, /^Changed files \(0\): <none>$/m);
+      assert.equal(behindCleanMdRun.stdout.includes("Review & closeout sequencing"), false);
+      assert.equal(behindCleanMdRun.stdout.includes("Post-review closeout suites"), false);
+    });
 
     writeFileSync(join(outerRepo, "README.md"), "# behind advanced main\n");
     assert.equal((await spawnAsync("git", ["add", "README.md"], { cwd: outerRepo, env: gitEnv })).status, 0);
     assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "docs-only-on-behind-branch"], { cwd: outerRepo, env: gitEnv })).status, 0);
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerAdvancedMainSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const behindDivergedJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({ extraArgs: ["--base", outerAdvancedMainSha], withMd: true }, (_mode, behindDivergedRun, behindDivergedMdRun) => {
+      const behindDivergedJson = JSON.parse(behindDivergedRun.stdout);
       assert.deepEqual(behindDivergedJson.changedFiles, ["README.md"]);
       assert.deepEqual(behindDivergedJson.preCloseoutSuites, []);
       assert.equal(behindDivergedJson.reviewSequencing, null);
-      const behindDivergedMd = (await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      })).stdout;
-      assert.match(behindDivergedMd, /^Changed files \(1\): README\.md$/m);
-      assert.equal(behindDivergedMd.includes("Review & closeout sequencing"), false);
-      assert.equal(behindDivergedMd.includes("Post-review closeout suites"), false);
-    }
+      assert.match(behindDivergedMdRun.stdout, /^Changed files \(1\): README\.md$/m);
+      assert.equal(behindDivergedMdRun.stdout.includes("Review & closeout sequencing"), false);
+      assert.equal(behindDivergedMdRun.stdout.includes("Post-review closeout suites"), false);
+    });
 
     assert.equal((await spawnAsync("git", ["checkout", "-q", "-b", "diverge-a", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
     mkdirSync(join(t3Dir, "apps/server/src/opengent"), { recursive: true });
@@ -2522,16 +2445,8 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     })).stdout.trim();
 
     assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3DivergedBSha], { cwd: t3Dir, env: gitEnv })).status, 0);
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const unstagedDivergedJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({}, (_mode, unstagedDivergedRun) => {
+      const unstagedDivergedJson = JSON.parse(unstagedDivergedRun.stdout);
       assert.deepEqual(
         unstagedDivergedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
         [
@@ -2541,7 +2456,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
           },
         ],
       );
-    }
+    });
 
     assert.equal(
       (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedBSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
@@ -2557,52 +2472,26 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         matchedFiles: ["t3code/apps/server/src/auth/PairingGrantStore.ts"],
       },
     ];
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const stagedDivergedJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({ withMd: true }, (_mode, stagedDivergedRun, stagedDivergedMdRun) => {
+      const stagedDivergedJson = JSON.parse(stagedDivergedRun.stdout);
       assert.deepEqual(
         stagedDivergedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
         expectedDivergedMatrices,
       );
-      const stagedDivergedMd = (await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      })).stdout;
-      assert.match(stagedDivergedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
-      assert.match(stagedDivergedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
-    }
+      assert.match(stagedDivergedMdRun.stdout, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
+      assert.match(stagedDivergedMdRun.stdout, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
+    });
 
     assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "switch-to-diverge-b"], { cwd: outerRepo, env: gitEnv })).status, 0);
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerDivergedBaseSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const committedDivergedJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({ extraArgs: ["--base", outerDivergedBaseSha], withMd: true }, (_mode, committedDivergedRun, committedDivergedMdRun) => {
+      const committedDivergedJson = JSON.parse(committedDivergedRun.stdout);
       assert.deepEqual(
         committedDivergedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
         expectedDivergedMatrices,
       );
-      const committedDivergedMd = (await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      })).stdout;
-      assert.match(committedDivergedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
-      assert.match(committedDivergedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
-    }
+      assert.match(committedDivergedMdRun.stdout, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
+      assert.match(committedDivergedMdRun.stdout, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
+    });
 
     const t3ShallowFile = join(t3Dir, ".git/shallow");
     writeFileSync(t3ShallowFile, `${t3DivergedASha}\n${t3DivergedBSha}\n`);
@@ -2612,30 +2501,17 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       "shallow boundary precondition: common ancestor between diverged endpoints must be unavailable",
     );
 
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerDivergedBaseSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const shallowCommittedJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({ extraArgs: ["--base", outerDivergedBaseSha], withMd: true }, (_mode, shallowCommittedRun, shallowCommittedMdRun) => {
+      const shallowCommittedJson = JSON.parse(shallowCommittedRun.stdout);
       assert.equal(shallowCommittedJson.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
       assert.deepEqual(
         shallowCommittedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
         expectedDivergedMatrices,
       );
-      const shallowCommittedMd = (await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      })).stdout;
-      assert.equal(shallowCommittedMd.includes("Submodule boundary-matrix discovery unavailable"), false);
-      assert.match(shallowCommittedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
-      assert.match(shallowCommittedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
-    }
+      assert.equal(shallowCommittedMdRun.stdout.includes("Submodule boundary-matrix discovery unavailable"), false);
+      assert.match(shallowCommittedMdRun.stdout, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
+      assert.match(shallowCommittedMdRun.stdout, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
+    });
 
     assert.equal(
       (await spawnAsync("git", ["checkout", "-q", "-b", "chore/shallow-staged-gitlink", outerDivergedBaseSha], {
@@ -2645,49 +2521,28 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       0,
     );
     assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3DivergedBSha], { cwd: t3Dir, env: gitEnv })).status, 0);
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const shallowImplicitJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({}, (_mode, shallowImplicitRun) => {
+      const shallowImplicitJson = JSON.parse(shallowImplicitRun.stdout);
       assert.equal(shallowImplicitJson.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
       assert.match(shallowImplicitJson.reviewSequencing.t3BoundaryDiscovery.reason, /cannot compute merge-base/);
-    }
+    });
 
     assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3DivergedASha], { cwd: t3Dir, env: gitEnv })).status, 0);
     assert.equal(
       (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedBSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const shallowStagedJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({ withMd: true }, (_mode, shallowStagedRun, shallowStagedMdRun) => {
+      const shallowStagedJson = JSON.parse(shallowStagedRun.stdout);
       assert.equal(shallowStagedJson.reviewSequencing.t3BoundaryDiscovery.status, "resolved");
       assert.deepEqual(
         shallowStagedJson.reviewSequencing.boundaryMatrices.map((m) => ({ id: m.id, matchedFiles: m.matchedFiles })),
         expectedDivergedMatrices,
       );
-      const shallowStagedMd = (await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      })).stdout;
-      assert.equal(shallowStagedMd.includes("Submodule boundary-matrix discovery unavailable"), false);
-      assert.match(shallowStagedMd, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
-      assert.match(shallowStagedMd, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
-    }
+      assert.equal(shallowStagedMdRun.stdout.includes("Submodule boundary-matrix discovery unavailable"), false);
+      assert.match(shallowStagedMdRun.stdout, /`path-symlink-cleanup-containment` \(t3code\/apps\/server\/src\/opengent\/filesystem\.ts\)/);
+      assert.match(shallowStagedMdRun.stdout, /`trust-domain-draft-and-session-epoch` \(t3code\/apps\/server\/src\/auth\/PairingGrantStore\.ts\)/);
+    });
     assert.equal(
       (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3DivergedASha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
@@ -2703,38 +2558,22 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       (await spawnAsync("git", ["update-index", "--cacheinfo", `160000,${t3BaseSha},t3code`], { cwd: outerRepo, env: gitEnv })).status,
       0,
     );
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const stagedRollbackJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({}, (_mode, stagedRollbackRun) => {
+      const stagedRollbackJson = JSON.parse(stagedRollbackRun.stdout);
       assert.deepEqual(
         stagedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
         ["secret-scrubbing-and-destination-binding", "trust-domain-draft-and-session-epoch"],
       );
-    }
+    });
     assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "explicit-t3-rollback"], { cwd: outerRepo, env: gitEnv })).status, 0);
     assert.equal((await spawnAsync("git", ["checkout", "-q", "--detach", t3BaseSha], { cwd: t3Dir, env: gitEnv })).status, 0);
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerAdvancedMainSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const committedRollbackJson = JSON.parse(
-        (await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-          cwd: outerRepo,
-          env: cleanBaseEnv,
-          encoding: "utf8",
-        })).stdout,
-      );
+    await runModes({ extraArgs: ["--base", outerAdvancedMainSha] }, (_mode, committedRollbackRun) => {
+      const committedRollbackJson = JSON.parse(committedRollbackRun.stdout);
       assert.deepEqual(
         committedRollbackJson.reviewSequencing.boundaryMatrices.map((m) => m.id),
         ["secret-scrubbing-and-destination-binding", "trust-domain-draft-and-session-epoch"],
       );
-    }
+    });
 
     assert.equal((await spawnAsync("git", ["checkout", "-q", "main"], { cwd: outerRepo, env: gitEnv })).status, 0);
 
@@ -2746,14 +2585,7 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
     assert.equal((await spawnAsync("git", ["commit", "-q", "-m", "unfetched-shallow-head"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/workspace/WorkspaceFolders.ts"), "export const wf = 1;\n");
 
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const shallowJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
+    await runModes({ extraArgs: ["--base", outerBaseSha], withMd: true }, (mode, shallowJsonRun, shallowMdRun) => {
       assert.equal(shallowJsonRun.status, 0, `${mode} shallow JSON failed: ${shallowJsonRun.stderr}`);
       const shallowReport = JSON.parse(shallowJsonRun.stdout);
       assert.equal(shallowReport.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
@@ -2764,27 +2596,15 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
         ["parser-config-grammar", "path-symlink-cleanup-containment"],
       );
 
-      const shallowMdRun = await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
       assert.equal(shallowMdRun.status, 0, `${mode} shallow Markdown failed: ${shallowMdRun.stderr}`);
       assert.match(shallowMdRun.stdout, /Submodule boundary-matrix discovery unavailable.*not present in t3code submodule/);
       assert.match(shallowMdRun.stdout, /`parser-config-grammar` \(t3code\/apps\/server\/src\/workspace\/WorkspaceFolders\.ts\)/);
-    }
+    });
 
     // 3) Unavailable baseline handling when t3code submodule is deinitialized: explicit baselineStatus='unavailable' + diagnostic.
     rmSync(t3Dir, { recursive: true, force: true });
     mkdirSync(t3Dir, { recursive: true });
-    for (const mode of ["preflight", "changed"]) {
-      const modeArgs = [auditCliPath, "--root", outerRepo, "--mode", mode, "--base", outerBaseSha];
-      if (mode === "preflight") modeArgs.push("--dry-run");
-      const uninitJsonRun = await spawnAsync(process.execPath, [...modeArgs, "--json"], {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
+    await runModes({ extraArgs: ["--base", outerBaseSha], withMd: true }, (_mode, uninitJsonRun, uninitMdRun) => {
       assert.equal(uninitJsonRun.status, 0, uninitJsonRun.stderr);
       const uninitReport = JSON.parse(uninitJsonRun.stdout);
       const uninitT3Suite = uninitReport.preCloseoutSuites.find((s) => s.id === "post-review-t3code-changed");
@@ -2796,14 +2616,9 @@ test("classifyChangedFiles routes t3code submodule and harness-audit emits basel
       assert.equal(uninitReport.reviewSequencing.t3BoundaryDiscovery.status, "unavailable");
       assert.match(uninitReport.reviewSequencing.t3BoundaryDiscovery.reason, /not a valid git working tree|not initialized/);
 
-      const uninitMdRun = await spawnAsync(process.execPath, modeArgs, {
-        cwd: outerRepo,
-        env: cleanBaseEnv,
-        encoding: "utf8",
-      });
       assert.equal(uninitMdRun.status, 0, uninitMdRun.stderr);
       assert.match(uninitMdRun.stdout, /Submodule boundary-matrix discovery unavailable/);
-    }
+    });
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
@@ -2999,21 +2814,23 @@ process.exit(Number(fs.readFileSync(${JSON.stringify(i18nExitFile)}, "utf8").tri
       GIT_COMMITTER_EMAIL: "test@example.com",
     };
 
-    for (const badArgs of [
-      ["--scope"],
-      ["--scope", "bogus"],
-      ["--scope", "--dry-run"],
-      ["--scope", "worktree", "--", "apps/server/src/fork.ts"],
-      ["--scope", "post-merge", "--", "apps/server/src/fork.ts"],
-      ["--scope", "full", "--", "apps/server/src/fork.ts"],
-    ]) {
-      const badRes = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir, ...badArgs], {
-        cwd: outerRepo,
-        env: testEnv,
-        encoding: "utf8",
-      });
-      assert.equal(badRes.status, EXIT_BLOCKED, `bad args ${JSON.stringify(badArgs)} must return BLOCKED (2): ${badRes.stderr}`);
-    }
+    await Promise.all(
+      [
+        ["--scope"],
+        ["--scope", "bogus"],
+        ["--scope", "--dry-run"],
+        ["--scope", "worktree", "--", "apps/server/src/fork.ts"],
+        ["--scope", "post-merge", "--", "apps/server/src/fork.ts"],
+        ["--scope", "full", "--", "apps/server/src/fork.ts"],
+      ].map(async (badArgs) => {
+        const badRes = await spawnAsync(bash32Bin, ["scripts/t3code-fast-check.sh", "--t3-dir", t3Dir, ...badArgs], {
+          cwd: outerRepo,
+          env: testEnv,
+          encoding: "utf8",
+        });
+        assert.equal(badRes.status, EXIT_BLOCKED, `bad args ${JSON.stringify(badArgs)} must return BLOCKED (2): ${badRes.stderr}`);
+      }),
+    );
 
     assert.equal((await spawnAsync("git", ["init", "-q", "-b", "main"], { cwd: t3Dir, env: gitEnv })).status, 0);
     writeFileSync(join(t3Dir, "apps/server/src/fork.ts"), "export const fork = 1;\n");
@@ -3995,7 +3812,7 @@ exit 0
     for (const [caseName, concurrencyOpt, expectedPeak] of [
       ["concurrency=1", 1, 1],
       ["concurrency=2", 2, 2],
-      ["default(3)", undefined, 3],
+      [`default(${DEFAULT_PREFLIGHT_CONCURRENCY})`, undefined, DEFAULT_PREFLIGHT_CONCURRENCY],
     ]) {
       const trackDir = join(work, `track-${expectedPeak}`);
       mkdirSync(trackDir, { recursive: true });
@@ -4298,6 +4115,174 @@ exec ${JSON.stringify(realGit)} "$@"
     const docEndIdx = events.indexOf("doc-end");
     const firstGitIdx = events.indexOf("git-ls-tree");
     assert.ok(docEndIdx >= 0 && firstGitIdx > docEndIdx, `t3code git preparation overlapped doc check: ${JSON.stringify(events)}`);
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("check-audit-labels.mjs verifies real repo and fails closed on missing actions, resourceTypes, prototype keys, and malformed contract", async () => {
+  const realRes = checkAuditLabels(repoRoot);
+  assert.equal(realRes.ok, true, `real repo audit labels failed: ${realRes.problems.join("; ")}`);
+  assert.ok(realRes.counts.openApiWriteOps > 200);
+  assert.ok(realRes.counts.goActions > 50);
+  assert.ok(realRes.counts.goResourceTypes > 20);
+
+  const work = mkdtempSync(join(tmpdir(), "og-audit-labels-"));
+  try {
+    mkdirSync(join(work, "server/api"), { recursive: true });
+    mkdirSync(join(work, "server/internal/service"), { recursive: true });
+    mkdirSync(join(work, "admin-web/src/features/audit"), { recursive: true });
+    mkdirSync(join(work, "admin-web/src/i18n/locales/en-US"), { recursive: true });
+    mkdirSync(join(work, "admin-web/src/i18n/locales/zh-CN"), { recursive: true });
+
+    const writeFixture = ({ enActions, zhActions, enTypes, zhTypes, goSrc, testSrc }) => {
+      writeFileSync(
+        join(work, "server/api/openapi.yaml"),
+        [
+          "paths:",
+          "  /v1/items:",
+          "    post:",
+          "      operationId: createItem",
+          "      tags: [items]",
+          "    get:",
+          "      operationId: listItems",
+          "      tags: [domains]",
+        ].join("\n") + "\n",
+      );
+      writeFileSync(join(work, "server/internal/service/item.go"), goSrc);
+      writeFileSync(join(work, "admin-web/src/features/audit/auditLabels.test.ts"), testSrc);
+      writeFileSync(
+        join(work, "admin-web/src/i18n/locales/en-US/audit.json"),
+        JSON.stringify({ actions: enActions, resourceTypes: enTypes }),
+      );
+      writeFileSync(
+        join(work, "admin-web/src/i18n/locales/zh-CN/audit.json"),
+        JSON.stringify({ actions: zhActions, resourceTypes: zhTypes }),
+      );
+    };
+
+    const validTestSrc = `
+function tagToAuditResourceType(tag: string): string {
+  switch (tag) {
+    case "domains":
+      return "tenant_domain";
+    default:
+      return tag.replace(/s$/, "").replace(/-/g, "_");
+  }
+}
+const DYNAMIC_SYSTEM_ACTIONS = ["oidcLogin"] as const;
+`;
+    const validGoSrc = `package service\nfunc f() { _ = audit.Entry{Action: "createItem", ResourceType: "item"} }\n`;
+    writeFixture({
+      enActions: { createItem: "Create item", oidcLogin: "OIDC login" },
+      zhActions: { createItem: "创建条目", oidcLogin: "OIDC 登录" },
+      enTypes: { item: "Item", tenant_domain: "Tenant domain" },
+      zhTypes: { item: "条目", tenant_domain: "租户域名" },
+      goSrc: validGoSrc,
+      testSrc: validTestSrc,
+    });
+    const okRes = checkAuditLabels(work, { minOpIds: 0, minGoActions: 0, minGoResourceTypes: 0 });
+    assert.equal(okRes.ok, true, `expected synthetic fixture pass: ${okRes.problems.join("; ")}`);
+
+    // Prototype key "toString" must NOT falsely pass as a defined action label.
+    writeFixture({
+      enActions: { createItem: "Create item", oidcLogin: "OIDC login" },
+      zhActions: { createItem: "创建条目", oidcLogin: "OIDC 登录" },
+      enTypes: { item: "Item", tenant_domain: "Tenant domain" },
+      zhTypes: { item: "条目", tenant_domain: "租户域名" },
+      goSrc: `package service\nfunc f() { _ = audit.Entry{Action: "toString", ResourceType: "item"} }\n`,
+      testSrc: validTestSrc,
+    });
+    const protoRes = checkAuditLabels(work, { minOpIds: 0, minGoActions: 0, minGoResourceTypes: 0 });
+    assert.equal(protoRes.ok, false);
+    assert.ok(protoRes.problems.some((p) => p.includes("toString")));
+
+    // Missing zh-CN key must fail closed.
+    writeFixture({
+      enActions: { createItem: "Create item", oidcLogin: "OIDC login" },
+      zhActions: { createItem: "创建条目" },
+      enTypes: { item: "Item", tenant_domain: "Tenant domain" },
+      zhTypes: { item: "条目", tenant_domain: "租户域名" },
+      goSrc: validGoSrc,
+      testSrc: validTestSrc,
+    });
+    const missingDynamic = checkAuditLabels(work, { minOpIds: 0, minGoActions: 0, minGoResourceTypes: 0 });
+    assert.equal(missingDynamic.ok, false);
+    assert.ok(missingDynamic.problems.some((p) => p.includes("missing dynamic system action oidcLogin")));
+
+    // Unparseable auditLabels.test.ts must throw (fail closed).
+    writeFixture({
+      enActions: {},
+      zhActions: {},
+      enTypes: {},
+      zhTypes: {},
+      goSrc: validGoSrc,
+      testSrc: "export const broken = true;\n",
+    });
+    assert.throws(() => checkAuditLabels(work, { minOpIds: 0, minGoActions: 0, minGoResourceTypes: 0 }));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test("admin-web-preflight uses direct node_modules/.bin/{tsc,vp} when executable and preserves pnpm fallback and BLOCKED semantics", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-admin-direct-bin-"));
+  try {
+    mkdirSync(join(work, "admin-web/node_modules/.bin"), { recursive: true });
+    mkdirSync(join(work, "admin-web/scripts"), { recursive: true });
+    mkdirSync(join(work, "admin-web/src"), { recursive: true });
+    const fakeBin = join(work, "fake-bin");
+    mkdirSync(fakeBin, { recursive: true });
+
+    const callLog = join(work, "calls.log");
+    writeFileSync(join(work, "admin-web/scripts/check-i18n.mjs"), "process.exit(0);\n");
+    writeFileSync(join(work, "admin-web/src/App.tsx"), "export const App = () => null;\n");
+    writeFileSync(join(work, "admin-web/src/conventions.test.ts"), "export {};\n");
+    writeFileSync(
+      join(work, "admin-web/node_modules/.bin/tsc"),
+      `#!/usr/bin/env bash\necho "direct-tsc $*" >> ${JSON.stringify(callLog)}\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(work, "admin-web/node_modules/.bin/vp"),
+      `#!/usr/bin/env bash\necho "direct-vp $*" >> ${JSON.stringify(callLog)}\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(fakeBin, "pnpm"),
+      `#!/usr/bin/env bash\necho "pnpm $*" >> ${JSON.stringify(callLog)}\n`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(fakeBin, "node"),
+      `#!/usr/bin/env bash\nexec ${JSON.stringify(process.execPath)} "$@"\n`,
+      { mode: 0o755 },
+    );
+
+    const plan = buildPreflightPlan(work, ["admin-web/src/App.tsx"]);
+    const adminCheck = plan.find((c) => c.id === "admin-web-preflight");
+    assert.ok(adminCheck);
+
+    // Missing pnpm on PATH must remain BLOCKED (fail closed).
+    assert.equal(adminCheck.runner(work, { env: { PATH: "" } }).status, "BLOCKED");
+
+    // With pnpm + node on PATH and executable .bin/{tsc,vp}, direct binaries are invoked without pnpm wrapper overhead.
+    const directRes = adminCheck.runner(work, { env: { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` } });
+    assert.equal(directRes.status, "PASS", `direct bin run failed: ${directRes.reason}`);
+    const logLines = readFileSyncSafe(callLog).trim().split("\n").filter(Boolean);
+    assert.ok(logLines.some((l) => l === "direct-tsc --noEmit"), `expected direct tsc: ${logLines}`);
+    assert.ok(logLines.some((l) => l.startsWith("direct-vp lint ")), `expected direct vp lint: ${logLines}`);
+    assert.ok(logLines.some((l) => l.startsWith("direct-vp fmt --check ")), `expected direct vp fmt: ${logLines}`);
+    assert.ok(logLines.some((l) => l.startsWith("direct-vp test run --passWithNoTests")), `expected direct vp test: ${logLines}`);
+    assert.equal(logLines.some((l) => l.startsWith("pnpm ")), false, `unexpected pnpm wrapper calls: ${logLines}`);
+
+    // Removing .bin shims transparently falls back to pnpm.
+    rmSync(join(work, "admin-web/node_modules/.bin"), { recursive: true, force: true });
+    writeFileSync(callLog, "");
+    const fallbackRes = adminCheck.runner(work, { env: { ...cleanBaseEnv, PATH: `${fakeBin}:${cleanBaseEnv.PATH || ""}` } });
+    assert.equal(fallbackRes.status, "PASS", `pnpm fallback failed: ${fallbackRes.reason}`);
+    const fbLines = readFileSyncSafe(callLog).trim().split("\n").filter(Boolean);
+    assert.ok(fbLines.some((l) => l === "pnpm -C admin-web typecheck"), `expected pnpm fallback: ${fbLines}`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

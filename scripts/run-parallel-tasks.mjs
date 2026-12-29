@@ -345,6 +345,141 @@ export function buildLintTasks(
   return { tasks, skippedMessages };
 }
 
+export function buildTestTasks(repoRoot, env = process.env, { hasCommand = commandExists } = {}) {
+  const serverDir = path.join(repoRoot, "server");
+  const sdkGoDir = path.join(repoRoot, "sdk/go");
+  const sdkPyDir = path.join(repoRoot, "sdk/python");
+
+  const tasks = [
+    {
+      id: "server-go-test",
+      steps: [{ cmd: "go", args: ["test", "./..."], cwd: serverDir }],
+    },
+    {
+      id: "sdk-go-test",
+      steps: [{ cmd: "go", args: ["test", "./..."], cwd: sdkGoDir }],
+    },
+  ];
+
+  const skippedMessages = [];
+  if (hasCommand("uv", env)) {
+    tasks.push({
+      id: "sdk-python-test",
+      steps: [{ cmd: "uv", args: ["run", "--frozen", "pytest", "-q"], cwd: sdkPyDir }],
+    });
+  } else {
+    skippedMessages.push("uv 不可用，跳过 sdk/python");
+  }
+
+  if (hasCommand("pnpm", env)) {
+    tasks.push(
+      {
+        id: "admin-web-test",
+        steps: [{ cmd: "pnpm", args: ["-C", "admin-web", "test"], cwd: repoRoot }],
+      },
+      {
+        id: "dependency-security",
+        steps: [{ cmd: "pnpm", args: ["test:dependency-security"], cwd: repoRoot }],
+      },
+    );
+  } else {
+    skippedMessages.push("pnpm 不可用，跳过 admin-web");
+  }
+
+  return { tasks, skippedMessages };
+}
+
+export function buildTestRaceTasks(repoRoot, env = process.env) {
+  const serverDir = path.join(repoRoot, "server");
+  const sdkGoDir = path.join(repoRoot, "sdk/go");
+  const timeout = env.TEST_RACE_TIMEOUT || "25m";
+
+  return {
+    tasks: [
+      {
+        id: "server-go-test-race",
+        steps: [{ cmd: "go", args: ["test", "-race", "-timeout", timeout, "./..."], cwd: serverDir }],
+      },
+      {
+        id: "sdk-go-test-race",
+        steps: [{ cmd: "go", args: ["test", "-race", "./..."], cwd: sdkGoDir }],
+      },
+    ],
+    skippedMessages: [],
+  };
+}
+
+export function buildSdkTasks(repoRoot) {
+  const serverDir = path.join(repoRoot, "server");
+  const sdkGoDir = path.join(repoRoot, "sdk/go");
+  const sdkPyDir = path.join(repoRoot, "sdk/python");
+
+  const tasks = [
+    {
+      id: "sdk-go",
+      steps: [
+        {
+          cmd: "go",
+          args: ["build", "-o", ".build/golangci-lint", "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"],
+          cwd: serverDir,
+        },
+        {
+          cmd: "go",
+          args: ["run", "./internal/tools/commentlint", "../sdk/go"],
+          cwd: serverDir,
+        },
+        { cmd: "go", args: ["vet", "./..."], cwd: sdkGoDir },
+        {
+          cmd: "../../server/.build/golangci-lint",
+          args: ["run", "--config", "../../server/.golangci.yml", "./..."],
+          cwd: sdkGoDir,
+        },
+        { cmd: "go", args: ["test", "./..."], cwd: sdkGoDir },
+      ],
+    },
+    {
+      id: "sdk-python",
+      steps: [
+        { cmd: process.execPath, args: ["scripts/check-comments.mjs", "sdk/python"], cwd: repoRoot },
+        { cmd: "uv", args: ["sync", "--frozen", "--python", "3.10"], cwd: sdkPyDir },
+        { cmd: "uv", args: ["run", "ruff", "check"], cwd: sdkPyDir },
+        { cmd: "uv", args: ["run", "ruff", "format", "--check"], cwd: sdkPyDir },
+        { cmd: "uv", args: ["run", "pyright"], cwd: sdkPyDir },
+        { cmd: "uv", args: ["run", "pytest", "-q"], cwd: sdkPyDir },
+      ],
+    },
+    {
+      id: "sdk-typescript-prepare",
+      steps: [
+        { cmd: "pnpm", args: ["install", "--frozen-lockfile"], cwd: repoRoot },
+        { cmd: "pnpm", args: ["-C", "sdk/typescript", "gen"], cwd: repoRoot },
+      ],
+    },
+    {
+      id: "sdk-typescript-typecheck",
+      dependsOn: ["sdk-typescript-prepare"],
+      steps: [{ cmd: "pnpm", args: ["-C", "sdk/typescript", "typecheck"], cwd: repoRoot }],
+    },
+    {
+      id: "sdk-typescript-lint",
+      dependsOn: ["sdk-typescript-prepare"],
+      steps: [{ cmd: "pnpm", args: ["-C", "sdk/typescript", "lint"], cwd: repoRoot }],
+    },
+    {
+      id: "sdk-typescript-test",
+      dependsOn: ["sdk-typescript-prepare"],
+      steps: [{ cmd: "pnpm", args: ["-C", "sdk/typescript", "test"], cwd: repoRoot }],
+    },
+    {
+      id: "sdk-typescript-build",
+      dependsOn: ["sdk-typescript-prepare"],
+      steps: [{ cmd: "pnpm", args: ["-C", "sdk/typescript", "build"], cwd: repoRoot }],
+    },
+  ];
+
+  return { tasks, skippedMessages: [] };
+}
+
 function validateTaskGraph(tasks) {
   const indexById = new Map();
   for (let i = 0; i < tasks.length; i++) {
@@ -660,15 +795,21 @@ export async function runTasks(
 
 async function main() {
   const mode = process.argv[2];
-  if (mode !== "gen" && mode !== "lint") {
-    console.error("Usage: node scripts/run-parallel-tasks.mjs <gen|lint>");
+  const builders = {
+    gen: () => buildGenTasks(defaultRepoRoot, process.env),
+    lint: () => buildLintTasks(defaultRepoRoot, process.env),
+    test: () => buildTestTasks(defaultRepoRoot, process.env),
+    "test-race": () => buildTestRaceTasks(defaultRepoRoot, process.env),
+    sdk: () => buildSdkTasks(defaultRepoRoot, process.env),
+  };
+  if (!Object.hasOwn(builders, mode)) {
+    console.error("Usage: node scripts/run-parallel-tasks.mjs <gen|lint|test|test-race|sdk>");
     process.exitCode = 2;
     return;
   }
   const concurrency = resolveConcurrency(process.env);
   const dryRun = process.env.DRY_RUN === "1";
-  const { tasks, skippedMessages } =
-    mode === "gen" ? buildGenTasks(defaultRepoRoot, process.env) : buildLintTasks(defaultRepoRoot, process.env);
+  const { tasks, skippedMessages } = builders[mode]();
 
   for (const msg of skippedMessages) {
     console.log(msg);

@@ -96,29 +96,67 @@ def is_valid_commit(ref):
     return git("cat-file", "-e", f"{ref}^{{commit}}", check=False).returncode == 0
 
 
+_COMMENT_OR_STRING_RE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+    re.MULTILINE,
+)
+_IMPORT_HEADER_TOK_RE = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|[()]|[A-Za-z_][A-Za-z0-9_]*|\.'
+)
+
+
 def strip_go_comments_and_strings(src):
-    pattern = re.compile(
-        r'//[^\n]*|/\*[\s\S]*?\*/|`[^`]*`|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
-        re.MULTILINE,
-    )
-    return pattern.sub(" ", src)
+    return _COMMENT_OR_STRING_RE.sub(" ", src)
 
 
 def parse_go_imports(src):
+    if MOD_PREFIX not in src:
+        return set()
     imports = set()
-    no_comments = re.sub(r"//[^\n]*|/\*[\s\S]*?\*/", "", src)
-    for m in re.finditer(r"\bimport\s*\(([\s\S]*?)\)", no_comments):
-        for q in re.findall(r'"([^"]+)"', m.group(1)):
-            if q.startswith(MOD_PREFIX):
-                imports.add(q[len(MOD_PREFIX) :])
-    for m in re.finditer(r'\bimport\s+(?:[A-Za-z0-9_.]+\s+)?"([^"]+)"', no_comments):
-        q = m.group(1)
-        if q.startswith(MOD_PREFIX):
-            imports.add(q[len(MOD_PREFIX) :])
+    state = "before_package"
+    for m in _IMPORT_HEADER_TOK_RE.finditer(src):
+        tok = m.group(0)
+        c0 = tok[0]
+        if c0 == "/" or c0 == "'":
+            continue
+        if state == "before_package":
+            if tok == "package":
+                state = "package_name"
+            continue
+        if state == "package_name":
+            state = "top"
+            continue
+        if state == "top":
+            if tok == "import":
+                state = "import_head"
+                continue
+            if tok in ("func", "type", "var", "const"):
+                break
+            continue
+        if state == "import_head":
+            if tok == "(":
+                state = "import_group"
+                continue
+            if c0 == '"' or c0 == "`":
+                q = tok[1:-1]
+                if q.startswith(MOD_PREFIX):
+                    imports.add(q[len(MOD_PREFIX) :])
+                state = "top"
+            continue
+        if state == "import_group":
+            if tok == ")":
+                state = "top"
+                continue
+            if c0 == '"' or c0 == "`":
+                q = tok[1:-1]
+                if q.startswith(MOD_PREFIX):
+                    imports.add(q[len(MOD_PREFIX) :])
     return imports
 
 
 def parse_go_embeds(src):
+    if "//go:embed " not in src:
+        return []
     patterns = []
     for line in src.splitlines():
         s = line.strip()
@@ -144,14 +182,16 @@ def is_ignored_go_build(src):
     return False
 
 
-def build_go_graph():
+def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
     server_dir = os.path.join(root, "server")
     pkg_imports = collections.defaultdict(set)
     pkg_files = collections.defaultdict(list)
     pkg_embeds = collections.defaultdict(list)
+    file_sources = {}
     if not os.path.isdir(server_dir):
         return {}, {}, {}
 
+    track_sources = bool(needed_shared_pkgs)
     for dirpath, dirnames, filenames in os.walk(server_dir):
         dirnames[:] = [d for d in dirnames if not d.startswith(".") and d != "testdata"]
         rel_dir = os.path.relpath(dirpath, server_dir).replace(os.sep, "/")
@@ -168,9 +208,12 @@ def build_go_graph():
             if is_ignored_go_build(src):
                 continue
             pkg_files[rel_dir].append(fp)
+            if track_sources:
+                file_sources[fp] = src
             pkg_imports[rel_dir].update(parse_go_imports(src))
-            for pat in parse_go_embeds(src):
-                pkg_embeds[rel_dir].append(pat)
+            if need_embeds:
+                for pat in parse_go_embeds(src):
+                    pkg_embeds[rel_dir].append(pat)
 
     cmds = ["server", "gateway", "node", "egress", "operator", "relay", "og-init", "runtime-agent"]
     cmd_deps = {}
@@ -188,10 +231,12 @@ def build_go_graph():
                     stack.append(dep)
         cmd_deps[c] = seen
 
-    # 对跨组件共享的大包（internal/config、internal/domain）做文件/符号级传递闭包分析，
+    # 对跨组件共享的大包（internal/config、internal/domain）按需做文件/符号级传递闭包分析，
     # 避免修改单个控制面模型文件误触 3.6 GB 的 Runtime 或无关组件。
     shared_file_cmds = {}
     for pkg_rel, pkg_name in (("internal/config", "config"), ("internal/domain", "domain")):
+        if pkg_rel not in needed_shared_pkgs:
+            continue
         files = sorted(pkg_files.get(pkg_rel, []))
         if not files:
             continue
@@ -199,8 +244,7 @@ def build_go_graph():
         file_has_init = {}
         file_tokens = {}
         for fp in files:
-            with open(fp, encoding="utf-8", errors="ignore") as fh:
-                raw = fh.read()
+            raw = file_sources[fp]
             clean = strip_go_comments_and_strings(raw)
             defs = set()
             # 顶层函数（非方法）
@@ -252,8 +296,7 @@ def build_go_graph():
                 continue
             used = set()
             for fp in pfiles:
-                with open(fp, encoding="utf-8", errors="ignore") as fh:
-                    raw = fh.read()
+                raw = file_sources[fp]
                 alias = pkg_name
                 m = re.search(
                     rf'(?m)^\s*([A-Za-z_][A-Za-z0-9_]*|\.)\s+"{re.escape(MOD_PREFIX + pkg_rel)}"',
@@ -429,7 +472,27 @@ else:
         add_target("t3-artifact", fallback_reason)
         add_target("charts", fallback_reason)
     else:
-        cmd_deps, pkg_embeds, shared_file_cmds = build_go_graph()
+        server_graph_paths = [
+            p
+            for p in changed_files
+            if p.startswith("server/")
+            and not is_test_or_doc_path(p)
+            and p not in ("server/go.mod", "server/go.sum")
+        ]
+        if server_graph_paths:
+            need_embeds = any(not p.endswith(".go") for p in server_graph_paths)
+            needed_shared_pkgs = set()
+            for p in server_graph_paths:
+                if p.endswith(".go"):
+                    pkg_rel = os.path.dirname(p[len("server/") :]).replace("\\", "/")
+                    if pkg_rel in ("internal/config", "internal/domain"):
+                        needed_shared_pkgs.add(pkg_rel)
+            cmd_deps, pkg_embeds, shared_file_cmds = build_go_graph(
+                needed_shared_pkgs=needed_shared_pkgs,
+                need_embeds=need_embeds,
+            )
+        else:
+            cmd_deps, pkg_embeds, shared_file_cmds = {}, {}, {}
         all_cmds = list(cmd_deps.keys())
 
         for path in changed_files:
