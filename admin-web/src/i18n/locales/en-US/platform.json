@@ -29,13 +29,8 @@
     "runtimesBlockedHint": "{count} versions ({blocked} blocked), {agents} agents",
     "noDefaultRuntime": "No default Runtime version is set, so new instances cannot be created",
     "blockedRuntimes": "{count, plural, one {# Runtime version is} other {# Runtime versions are}} blocked",
-    "agents": "Agents",
-    "agentsHint": "Agents in the platform catalog",
-    "alertsCount": "Open issues",
     "alerts": "Platform alerts",
-    "alertsDescription": "Tenant, infrastructure and release issues that need attention",
     "allGood": "All good",
-    "needsAttention": "Needs action",
     "suspended": "Tenant {name} is suspended",
     "moreSuspended": "{count, plural, one {# more tenant is} other {# more tenants are}} suspended; see the tenant list",
     "pendingSignups": "{count, plural, one {# tenant signup request is} other {# tenant signup requests are}} waiting for approval",
@@ -45,7 +40,6 @@
     "failedImageBuilds": "{count, plural, one {# custom image build} other {# custom image builds}} failed or were rejected in the last 24h",
     "trend": {
       "title": "All-tenant running time, last {days} days",
-      "description": "Daily hours run by instances across all tenants.",
       "rangeLabel": "Platform trend range",
       "ranges": {
         "7": "7d",
@@ -78,7 +72,6 @@
     },
     "topTenants": {
       "title": "Tenants by instances & compute",
-      "description": "Tenants ranked by running and total instances.",
       "empty": "No tenants yet.",
       "summary": "{projects} projects, {running} running / {total} total",
       "compute": "{cpu} vCPU, {memory}",
@@ -86,7 +79,6 @@
     },
     "systemStatus": {
       "title": "Platform component status",
-      "description": "Status of platform services, tunnels, storage, builds and the resource pool.",
       "readyCount": "{ready} / {total} ready",
       "items": {
         "platform": "Platform services",
@@ -104,7 +96,6 @@
     },
     "feeds": {
       "signupsAndTenants": "Signup requests & tenants",
-      "pendingSignupsBanner": "{count, plural, one {# new tenant request awaiting review} other {# new tenant requests awaiting review}}",
       "reviewSignups": "Review",
       "runtimes": "Runtime versions",
       "defaultBadge": "Default",
@@ -122,7 +113,6 @@
     "allStatuses": "All statuses",
     "allPlans": "All plans",
     "create": "Create tenant",
-    "createDescription": "Create a tenant and set its first tenant admin",
     "created": "Tenant created",
     "name": "Name",
     "slug": "Slug",
@@ -143,7 +133,6 @@
     "enterView": "Open tenant view",
     "changePlan": "Change plan",
     "planTitle": "Change plan for {name}",
-    "planDescription": "Pick a plan and optionally override individual quotas for this tenant",
     "planSaved": "Plan updated",
     "overrides": "Quota overrides",
     "overridesHelp": "Leave empty to use the plan's value",
@@ -190,7 +179,6 @@
     "empty": "No plans yet",
     "emptyDescription": "Create a plan in the platform configuration before adding tenants.",
     "name": "Name",
-    "description": "Description",
     "default": "Default",
     "maxProjects": "Max projects",
     "maxProjectsHelp": "Leave empty for unlimited",
@@ -203,7 +191,6 @@
   },
   "agents": {
     "executable": "Executable {executable}",
-    "updated": "Updated",
     "created": "Added",
     "allStatuses": "All statuses",
     "allChannels": "All channels",
@@ -212,12 +199,9 @@
     "preinstalledFromDefault": "Preinstalled in default Runtime ({runtime}): {version}",
     "preinstalledUnknownFromDefault": "Included in the default Runtime ({runtime}); the image does not list its CLI version",
     "preinstalledNoDefault": "Installed and upgraded with the Runtime image. Set a default Runtime version first",
-    "legacyVersionsToggle": "Advanced: legacy package versions (legacy package mount only)",
-    "legacyVersionsHelp": "By default instances use the CLI preinstalled in the Runtime image, so you don't need to add versions here.",
     "addVersion": "Add version",
     "emptyAction": "Add first version",
     "addVersionTitle": "Add a version of {name}",
-    "addVersionDescription": "New versions start unverified and can be published to a channel once verified",
     "added": "Version {version} added",
     "addedAndPublished": "Version {version} added and published to stable",
     "publishStableNow": "Verify and publish to stable immediately",
@@ -236,7 +220,6 @@
     "upstreamPublished": "Upstream published",
     "cliSource": {
       "title": "Built-in agent CLI source",
-      "description": "Choose where instances get the built-in agent CLIs (Claude Code, Codex, OpenCode, Pi, Antigravity).",
       "mode": "Source",
       "modes": {
         "image": "Preinstalled in the Runtime image (default)",
@@ -264,7 +247,6 @@
     },
     "policy": {
       "title": "Version range & auto-sync",
-      "description": "Set the allowed CLI version range and whether new upstream versions are added and published automatically.",
       "range": "Platform version range (SemVer)",
       "rangePlaceholder": ">=2.1.300 <3.0.0",
       "rangeHelp": "Supports >=, <, !=, ^, ~ and ||. Leave empty for no limit. If you raise the lower bound, older instances upgrade on their next start.",
@@ -293,7 +275,6 @@
     },
     "preview": {
       "title": "Version preview",
-      "description": "Shows the version each channel and active tenant gets with the current default Runtime and published versions.",
       "defaultStable": "Default (stable)",
       "defaultBeta": "Default (beta)",
       "overrideActive": "Emergency CLI override {version} is active and takes priority over the versions below.",
@@ -302,7 +283,6 @@
       "tenant": "Tenant",
       "channel": "Channel",
       "range": "Tenant range",
-      "upgradePolicy": "Upgrade policy",
       "resolved": "Version used",
       "sources": {
         "version": "Version range",
@@ -343,7 +323,6 @@
     },
     "acpInfo": "ACP registry {registry}, model provider {provider}, auth method {auth}",
     "acpTenantEnable": "Enabled per tenant by tenant admins",
-    "addAcpVersionDescription": "Provide the package and digest instances install from. New versions must be verified before they can be published to a channel",
     "packages": {
       "distribution": "Distribution",
       "optionalToggle": "Attach a package (for installing by version range at start)",
@@ -355,8 +334,6 @@
       "integrity": "Integrity",
       "integrityHelp": "The version's dist.integrity from the npm registry (sha512-…)",
       "url": "{platform} download URL",
-      "sha256": "{platform} sha256",
-      "sha256Placeholder": "64 lowercase hex characters",
       "checksum": "{platform} checksum (SHA-256 / SHA-512)",
       "checksumPlaceholder": "64-char SHA-256 or 128-char SHA-512 lowercase hex",
       "command": "{platform} command path",
@@ -384,7 +361,6 @@
         "upload": "uploaded"
       },
       "uploadTitle": "Upload a package for {name} {version}",
-      "uploadDescription": "For offline environments, or agents without an npm source (such as Cursor). An existing package for the same platform is replaced.",
       "platform": "Platform",
       "chooseFile": "Choose a package file",
       "fileHelp": "A tar.gz of at most 1 GiB, with an opengent-package.json manifest at the root (agent, version and platform matching this version) and an executable entry file.",
@@ -596,7 +572,6 @@
   },
   "audit": {
     "title": "Cross-tenant audit",
-    "description": "Audit logs across the platform, including records outside any tenant such as failed sign-ins. Each query is itself audited",
     "tenant": "Tenant",
     "noTenant": "Platform",
     "platformPool": "Platform pool",
@@ -614,19 +589,16 @@
     "sandboxAdvancedDescription": "Choose which T3CODE_ environment variables tenant instances can use.",
     "sandboxAdvancedAllowedBadge": "{count} allowed",
     "domains": "Domains",
-    "domainsDescription": "Set by the deployment configuration; read-only here",
     "publicUrl": "Console URL",
     "envDomain": "Instance environment domain",
     "localEnvDomainTitle": "Instance environment domain still points to localhost",
     "localEnvDomain": "The console is public, but the instance environment domain is still localhost, so remote clients can't open instances. Set up DNS and a TLS certificate for a separate wildcard domain, then update OPENGENT_ENV_DOMAIN on the server.",
     "sameSiteTitle": "Instance domain overlaps the console domain",
     "sameSite": "Pages inside instances can read or set some console cookies. Use a separate domain for instances.",
-    "branding": "Platform branding",
-    "brandingDescription": "Tenants without their own branding use this name, logo and primary color"
+    "branding": "Platform branding"
   },
   "desktop": {
     "title": "Desktop releases",
-    "description": "View registered desktop releases and manage recommended and minimum versions for each channel.",
     "version": "Version",
     "channel": "Channel",
     "platformArch": "Platform / architecture",
@@ -675,7 +647,6 @@
       "linux": "Linux"
     },
     "policyTitle": "{channel} update policy",
-    "policyDescription": "Use SemVer, or leave blank to clear. The minimum version cannot exceed the recommended version.",
     "recommended": "Recommended version",
     "minimum": "Minimum version",
     "updateUrl": "Update source URL",
@@ -716,12 +687,10 @@
     "cancel": "Cancel rollout",
     "cancelHelp": "No more instances are scheduled for upgrade. The platform default, upgrades already scheduled and operations already started are kept.",
     "promote": "Increase canary",
-    "promoteHelp": "Increase the canary percentage, up to 100%.",
     "rollback": "Roll back rollout",
     "rollbackTitle": "Roll back rollout for {version}",
     "rollbackDescription": "Pauses this rollout and returns upgraded instances to their previous Runtime version or custom image. Instances whose data is incompatible with the old version, or whose version was changed separately, are skipped.",
     "rollbackReason": "Rollback reason (optional)",
-    "rollbackStarted": "Started rolling back {version}",
     "rolledBackAt": "Rolled back at {date}",
     "rollbackSummary": "Rollback results",
     "rollbackSummaryItem": "{label}: {count}",
@@ -748,7 +717,6 @@
   },
   "verification": {
     "settingsTitle": "Runtime verification",
-    "settingsHelp": "Choose the tenant, project and owner for temporary verification instances. Verification uses that tenant's quota.",
     "tenant": "Verification tenant",
     "project": "Verification project",
     "owner": "Verification owner",
@@ -762,7 +730,6 @@
     "reports": "Verification reports",
     "reportsTitle": "Verification reports for {version}",
     "autoRefreshing": "Auto-refreshing while verification is in progress",
-    "reportsHelp": "Data of the temporary instance may not be cleaned up yet when a report finishes.",
     "report": "Report",
     "finished": ", Finished {date}",
     "duration": ", Duration {duration} ms",
@@ -848,7 +815,6 @@
     "deploymentTitle": "Deployment configuration",
     "deployment": "Change the build switch (image_build.enabled), registry, sandboxed-builder requirement and vulnerability database source (image_build.trivy_db_repository) in the deployment configuration, then restart the platform. See ops-image-build.md. Set builders in the pool machine details.",
     "limits": "Limits",
-    "limitsHelp": "Resource and time limits per build; tenants can't raise them. The total timeout excludes queueing and can't be shorter than the build step timeout.",
     "fields": {
       "max_concurrent_per_tenant": "Concurrent builds per tenant",
       "build_timeout_minutes": "Build step timeout (minutes)",
@@ -861,9 +827,7 @@
       "log_retention_days": "Log retention (days)"
     },
     "platforms": "Architectures",
-    "platformsHelp": "Each architecture is built separately and needs a builder of that architecture.",
     "floor": "Minimum vulnerability scan requirements",
-    "floorHelp": "Tenant image policies can't be looser than this. Looser existing settings follow these requirements.",
     "minSeverity": "Loosest blocking threshold",
     "minSeverityHelp": "Tenants can only choose the same or a stricter threshold; \"Never block\" lets tenants turn blocking off.",
     "blockUnfixed": "Block vulnerabilities without a fix for all tenants",
@@ -928,7 +892,6 @@
   },
   "relay": {
     "title": "Public relay",
-    "description": "Set how sandbox machines use the public relay. Changes only affect later actions; machines already on the relay and existing instances stay as they are.",
     "notConfigured": "This deployment has no public relay address (tunnel.relay_entry), so sandbox machines can't select the relay. These settings apply once it is configured.",
     "chooser": "Who can choose the platform entry",
     "choosers": {
@@ -951,7 +914,6 @@
       "manual": "Renewals need approval below; the relay gets its new certificate within an hour of approval. Until then it uses the current one, and it disconnects when that expires."
     },
     "renewalsTitle": "Relay certificate renewal requests",
-    "renewalsDescription": "Requests with less than 14 days left are highlighted. Also set an alert on the opengent_relay_cert_expiry_seconds metric.",
     "renewalsEmpty": "No renewal requests",
     "renewalsEmptyOpen": "No open renewal requests",
     "openOnly": "Open only",
@@ -978,12 +940,7 @@
   },
   "sandboxDrivers": {
     "title": "Sandbox platform drivers",
-    "description": "Choose which platforms tenants can use for new sandbox machines. All are available by default. Existing machines are not affected when you turn one off.",
     "empty": "This deployment has no sandbox platforms.",
-    "verifiedHelp": "Tested on the real platform.",
-    "unverifiedHelp": "Only tested in simulation, not yet on the real platform. Turn it on after it has been tested there.",
-    "experimentalTitle": "Experimental sandbox platforms",
-    "experimentalDescription": "Not yet fully tested on the real platforms. Turn on only when needed.",
     "effect": "Only affects machines connected afterwards."
   },
   "multiCloud": {
@@ -1120,7 +1077,6 @@
   },
   "providerPolicy": {
     "title": "Personal subscription login",
-    "description": "Choose whether tenants can let members sign in to agent CLIs with personal subscriptions, and with which drivers.",
     "warningTitle": "Before you turn this on",
     "warningDescription": "After you turn this on and select drivers, each tenant must also turn it on under Agents & Access Policy and is responsible for the CLI's terms of service and data compliance. Turning it off immediately disables personal login for all tenants.",
     "masterSwitch": "Allow tenants to enable personal subscription login",

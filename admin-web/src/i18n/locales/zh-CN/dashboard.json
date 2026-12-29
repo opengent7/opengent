@@ -40,7 +40,6 @@
   },
   "trend": {
     "title": "近 {days} 天运行时长",
-    "description": "每天全部实例的运行小时数。",
     "rangeLabel": "趋势时间范围",
     "ranges": {
       "7": "7 天",
@@ -71,14 +70,12 @@
   },
   "capacity": {
     "title": "各机器容量",
-    "description": "已分配资源占容量的比例。",
     "cpu": "CPU %",
     "memory": "内存 %",
     "empty": "还没有节点。"
   },
   "systemStatus": {
     "title": "系统状态",
-    "description": "平台服务与本租户组件的运行状态。",
     "readyCount": "{ready} / {total} 就绪",
     "items": {
       "platform": "平台服务",

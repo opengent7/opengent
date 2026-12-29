@@ -35,8 +35,6 @@
   "metrics": {
     "requests": "Requests",
     "failed": "Failed",
-    "denied": "Denied",
-    "aborted": "Aborted",
     "tokens": "Total tokens",
     "inputTokens": "Input tokens",
     "outputTokens": "Output tokens",
@@ -46,7 +44,6 @@
     "cacheHitRate": "Cache hit rate",
     "reasoningTokens": "Reasoning tokens",
     "avgLatency": "Avg latency",
-    "webSearch": "Web searches",
     "attempts": "Upstream attempts",
     "failureRate": "{rate} failed",
     "deniedAborted": "{denied} denied, {aborted} aborted",
@@ -59,8 +56,7 @@
     "unpriced": "Unpriced requests",
     "subscription": "Subscription requests",
     "subscriptionBadge": "Subscription",
-    "note": "Costs are estimates based on catalog prices, not bills. Subscription requests don't count toward USD budgets, and unpriced requests have unknown cost. Failed attempts before a failover add tokens and cost but aren't counted as extra requests.",
-    "badge": "Internal estimate"
+    "note": "Costs are estimates based on catalog prices, not bills. Subscription requests don't count toward USD budgets, and unpriced requests have unknown cost. Failed attempts before a failover add tokens and cost but aren't counted as extra requests."
   },
   "totals": "Model usage totals",
   "allProjects": "All projects",
@@ -82,7 +78,6 @@
   },
   "mine": {
     "title": "My model usage",
-    "description": "Your requests, tokens, and estimated cost from instances and model API keys.",
     "noTenantTitle": "You're not in a tenant",
     "noTenantDescription": "Join a tenant to see your model usage here."
   },
@@ -91,14 +86,11 @@
     "description": "No model usage matches the current filters. Try changing them."
   },
   "views": {
-    "report": "Summary",
     "requests": "Request log",
     "backend_costs": "Actual backend costs"
   },
   "requests": {
-    "description": "Request records are kept for 30 days and don't include prompts, replies, or keys. Speed = output tokens ÷ time after the first token.",
     "columns": {
-      "tenant": "Tenant",
       "project": "Project",
       "member": "Member",
       "time": "Time",
@@ -127,8 +119,7 @@
       "errorClass": "Error class filter",
       "allErrorClasses": "All error classes",
       "retriedOnly": "Retried only",
-      "autoRefresh": "Auto-refresh (10s)",
-      "refreshNow": "Refresh"
+      "autoRefresh": "Auto-refresh (10s)"
     },
     "apps": {
       "claude_code": "Claude Code",
@@ -227,12 +218,10 @@
   },
   "backendCosts": {
     "timezone": "Reporting time zone: UTC. Dates are inclusive; retained for the last 30 days.",
-    "description": "Actual costs reported by external backends ({from} to {to}, UTC, kept 30 days). Only tenant admins can see them. They aren't split across members and don't change the estimates in other reports.",
     "rangeClamped": "Backend costs are retained for the last {days} days (UTC). Showing {from} to {to}.",
     "rangeOutOfRetention": "The selected dates are past the retention period. Choose dates within the last {days} days (UTC, {oldest} to {today}).",
     "off": "\"Record external backend actual costs\" is off, so no new costs are synced. Enable it in Model gateway settings.",
     "totals": "Totals by connection",
-    "totalsDescription": "Each unit is totaled separately. \"Replaced estimate\" is the original estimated cost of these requests.",
     "emptyTotals": "No backend costs were recorded in this period.",
     "empty": "No backend costs",
     "emptyDescription": "Sync costs from an external connection's Reconciliation tab to see the matching requests here.",

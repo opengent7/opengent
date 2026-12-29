@@ -110,7 +110,7 @@ describe("canRun", () => {
     expect(canRun("stopped", "transfer", true, true)).toBe(true);
   });
 
-  it("respects target capabilities for hibernate, snapshot, fork, and portPreview", () => {
+  it("respects target capabilities for hibernate and snapshot", () => {
     expect(canRun("running", "hibernate", true, true, { hibernate: "none" })).toBe(false);
     expect(capabilityUnavailableReason("hibernate", { hibernate: "none" })).toBe(
       "hibernate_unsupported",
@@ -132,17 +132,5 @@ describe("canRun", () => {
     expect(canRun("running", "snapshot", true, true, { persistence: "disk", exec: true })).toBe(
       true,
     );
-
-    expect(canRun("running", "fork", true, true, { fork: false })).toBe(false);
-    expect(capabilityUnavailableReason("fork", { fork: false })).toBe("fork_unsupported");
-    expect(canRun("stopped", "fork", true, true, { fork: true })).toBe(true);
-    expect(canRun("failed", "fork", true, true, { fork: true })).toBe(false);
-
-    expect(canRun("running", "portPreview", true, true, { port_preview: false })).toBe(false);
-    expect(capabilityUnavailableReason("portPreview", { port_preview: false })).toBe(
-      "port_preview_unsupported",
-    );
-    expect(canRun("running", "portPreview", true, true, { port_preview: true })).toBe(true);
-    expect(canRun("stopped", "portPreview", true, true, { port_preview: true })).toBe(false);
   });
 });

@@ -64,7 +64,6 @@
   },
   "providers": {
     "title": "T3 Provider 与模型路由",
-    "description": "设置本租户实例启用的 T3 Provider（内置模型网关与 ACP 驱动）、各驱动的模型网关协议与默认模型。各驱动的 Agent CLI 版本在右侧「版本」中设置。",
     "empty": "还没有可用的 Provider 策略。",
     "saved": "Provider 设置已保存，实例下次启动或同步时生效",
     "preinstalled": "镜像预装",
@@ -254,8 +253,6 @@
       "copy": "复制 JSON",
       "copied": "已复制 policy.json",
       "copyFailed": "复制失败，请手动选中复制",
-      "applicationState": "策略应用状态",
-      "applicationStateValue": "应用状态：{state}",
       "applicationFailures": "部分受管设置未能应用。",
       "applicationRetryable": "Runtime 提示该问题可以重试。"
     },
@@ -284,7 +281,6 @@
   },
   "personalLogin": {
     "title": "个人订阅登录与成员申请策略",
-    "description": "设置成员能否在沙箱内用个人订阅账号登录 Agent CLI，以及能否提交 Provider 启用申请。支持模型网关的驱动优先使用已发布的路由；没有路由时才使用个人登录。",
     "platformDisabledTitle": "平台总开关已关闭",
     "platformDisabledDescription": "超级管理员尚未在平台管理开启个人订阅登录，当前无法为本租户启用（平台关闭时，所有个人订阅登录都会被禁用）。",
     "platformDisabledCanTurnOff": "本租户历史曾开启个人订阅登录；您仍可在此将其关闭并保存。",
@@ -302,7 +298,6 @@
   },
   "providerRequests": {
     "title": "Provider 启用申请审批队列",
-    "description": "审批成员提交的模型网关或个人登录 Provider 启用申请。批准个人登录申请时，可同步放行该驱动的官方出站域名。",
     "fields": {
       "provider": "Provider",
       "mode": "申请模式",

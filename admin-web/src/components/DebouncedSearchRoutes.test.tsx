@@ -14,7 +14,6 @@ import { Route as Tenants } from "~/routes/_app/platform/tenants";
 import { Route as Instances } from "~/routes/_app/t/$tenantSlug/instances/index";
 
 vi.mock("~/features/instances/components/CreateInstanceDialog", () => ({
-  CreateInstanceDialog: () => null,
   CreateInstanceWorkspace: () => null,
 }));
 

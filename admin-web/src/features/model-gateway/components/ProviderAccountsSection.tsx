@@ -1,5 +1,5 @@
 import {
-  CheckCircle2Icon,
+  CircleCheckIcon,
   CircleIcon,
   KeyRoundIcon,
   LogInIcon,
@@ -289,7 +289,7 @@ export function ProviderAccountsSection({
                           onClick={() => onToggleAccountStatus(acc)}
                         >
                           {active ? (
-                            <CheckCircle2Icon className="size-4 text-success" />
+                            <CircleCheckIcon className="size-4 text-success" />
                           ) : (
                             <CircleIcon className="size-4" />
                           )}

@@ -1,4 +1,4 @@
-import { CheckIcon, XCircleIcon } from "~/components/icons";
+import { CheckIcon, CircleXIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
@@ -68,7 +68,7 @@ export function ProviderProbeResultsPanel({
                 variant="outline"
                 className="border-destructive/40 bg-destructive/10 text-destructive"
               >
-                <XCircleIcon className="mr-1 size-3" />
+                <CircleXIcon className="mr-1 size-3" />
                 {[
                   r.status_code ? String(r.status_code) : null,
                   r.error_class

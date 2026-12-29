@@ -3,7 +3,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import {
   BarChart3Icon,
   BotIcon,
-  Clock3Icon,
+  ClockIcon,
   KeyIcon,
   KeyRoundIcon,
   LogOutIcon,
@@ -71,7 +71,7 @@ export function UserMenu() {
             {t("shell:userMenu.profile")}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setTimeZoneOpen(true)}>
-            <Clock3Icon />
+            <ClockIcon />
             {t("shell:userMenu.timeZone")}
           </DropdownMenuItem>
           <DropdownMenuItem render={<Link to="/account/api-tokens" preload={false} />}>

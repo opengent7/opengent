@@ -126,10 +126,6 @@
   },
   "version": {
     "title": "上传 {name} 的新版本",
-    "description": {
-      "skill": "上传后立即成为当前版本，实例下次同步时更新。",
-      "plugin": "上传后需要审查并确认才会下发。"
-    },
     "zip": "上传 zip",
     "git": "Git 仓库",
     "chooseZip": "选择 zip 文件",
@@ -157,7 +153,6 @@
   "skill": {
     "create": "新建 Skill",
     "edit": "修改 {name}",
-    "description": "Skill 会以只读方式写入实例，供 Agent 使用。",
     "nameHelp": "小写字母、数字与连字符。",
     "created": "Skill 已创建，请上传内容",
     "createdReady": "Skill 已创建并发布首个版本",
@@ -201,7 +196,6 @@
   "mcp": {
     "create": "新建 MCP Server",
     "edit": "修改 {name}",
-    "description": "本地 Server 在实例内运行命令，远程 Server 通过 HTTPS 连接。需要密钥时可引用平台密钥。",
     "created": "MCP Server 已创建",
     "updated": "MCP Server 已更新",
     "empty": "还没有 MCP Server",
@@ -435,7 +429,6 @@
   "plugin": {
     "create": "新建插件",
     "edit": "修改 {name}",
-    "description": "插件供整个租户使用，上传的版本审查通过后才会下发。",
     "agent": "插件格式",
     "modeHelp": "默认可选，由成员自行开启。",
     "created": "插件已创建，请上传版本",
@@ -464,7 +457,6 @@
   },
   "egress": {
     "title": "{name} 的远程域名",
-    "description": "确认后，勾选的域名会加入出站白名单，未勾选的仍不能访问。项目管理员确认时会提交放行申请。",
     "domains": "远程域名",
     "open": "远程域名",
     "uncovered": "{count} 个域名未放行",

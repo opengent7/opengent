@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIcon,
-  AlertTriangleIcon,
+  TriangleAlertIcon,
   ClockIcon,
   FlameIcon,
   GaugeIcon,
@@ -334,7 +334,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
           role="alert"
           className="flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning-foreground"
         >
-          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
           <span>{t("modelGateway:routeHealth.gatewayOfflineBanner")}</span>
         </div>
       ) : !hasReplicaId ? (
@@ -342,7 +342,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
           role="alert"
           className="flex items-start gap-2.5 rounded-lg border border-warning/30 bg-warning/10 px-4 py-3 text-xs text-warning-foreground"
         >
-          <AlertTriangleIcon className="mt-0.5 size-4 shrink-0" />
+          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0" />
           <span>{t("modelGateway:routeHealth.legacyGatewayBanner")}</span>
         </div>
       ) : null}
