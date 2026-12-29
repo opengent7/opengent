@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -15,8 +16,10 @@ import (
 	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	authorizationv1client "k8s.io/client-go/kubernetes/typed/authorization/v1"
 	"k8s.io/client-go/rest"
 
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
@@ -110,8 +113,261 @@ func TestBuildsReady(t *testing.T) {
 			t.Fatalf("access must be reviewed in %s: %+v", BuildNamespace, a)
 		}
 	}
-	if got := f.reviews[len(f.reviews)-1]; got.Resource != "pods" || got.Verb != "create" {
-		t.Fatalf("the reconciler also needs to create build pods: %+v", f.reviews)
+	for _, want := range reconcilerBuildAccess {
+		found := slices.ContainsFunc(f.reviews, func(a authorizationv1.ResourceAttributes) bool {
+			return a.Group == want.group && a.Resource == want.resource && a.Subresource == want.subresource && a.Verb == want.verb
+		})
+		if !found {
+			t.Fatalf("missing reconciler build access review for %+v in %+v", want, f.reviews)
+		}
+	}
+}
+
+type fakeSSARClient struct {
+	create func(ctx context.Context, review *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error)
+}
+
+var _ authorizationv1client.SelfSubjectAccessReviewInterface = (*fakeSSARClient)(nil)
+
+func (f *fakeSSARClient) Create(ctx context.Context, review *authorizationv1.SelfSubjectAccessReview, _ metav1.CreateOptions) (*authorizationv1.SelfSubjectAccessReview, error) {
+	return f.create(ctx, review)
+}
+
+func TestMissingBuildAccessParallelSemantics(t *testing.T) {
+	t.Run("empty checks", func(t *testing.T) {
+		var calls atomic.Int32
+		cl := &fakeSSARClient{create: func(_ context.Context, _ *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error) {
+			calls.Add(1)
+			return &authorizationv1.SelfSubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true}}, nil
+		}}
+		reason, err := missingBuildAccess(context.Background(), cl, nil)
+		if err != nil || reason != "" || calls.Load() != 0 {
+			t.Fatalf("empty checks = (%q, %v, calls=%d)", reason, err, calls.Load())
+		}
+	})
+
+	t.Run("single check", func(t *testing.T) {
+		single := []buildAccess{{resource: "pods", verb: "create"}}
+		cl := &fakeSSARClient{create: func(_ context.Context, r *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error) {
+			out := r.DeepCopy()
+			out.Status.Allowed = false
+			return out, nil
+		}}
+		reason, err := missingBuildAccess(context.Background(), cl, single)
+		if err != nil || reason != "no permission to create pods in namespace opengent-builds" {
+			t.Fatalf("single check = (%q, %v)", reason, err)
+		}
+	})
+
+	t.Run("deterministic lowest missing index under inverted delays", func(t *testing.T) {
+		cl := &fakeSSARClient{create: func(ctx context.Context, r *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error) {
+			a := r.Spec.ResourceAttributes
+			out := r.DeepCopy()
+			switch {
+			case a.Resource == "imagebuilds" && a.Verb == "watch":
+				time.Sleep(25 * time.Millisecond)
+				out.Status.Allowed = false
+			case a.Resource == "pods" && a.Verb == "create":
+				out.Status.Allowed = false
+			default:
+				out.Status.Allowed = true
+			}
+			return out, ctx.Err()
+		}}
+		for range 3 {
+			reason, err := missingBuildAccess(context.Background(), cl, reconcilerBuildAccess)
+			if err != nil || reason != "no permission to watch imagebuilds in namespace opengent-builds" {
+				t.Fatalf("missingBuildAccess = (%q, %v), want watch imagebuilds", reason, err)
+			}
+		}
+	})
+
+	t.Run("real error wins over sibling cancellation and aborts promptly", func(t *testing.T) {
+		boom := errors.New("apiserver 500")
+		cl := &fakeSSARClient{create: func(ctx context.Context, r *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error) {
+			a := r.Spec.ResourceAttributes
+			if a.Resource == "pods" && a.Verb == "list" {
+				return nil, boom
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(3 * time.Second):
+				return nil, errors.New("sibling was not canceled")
+			}
+		}}
+		start := time.Now()
+		reason, err := missingBuildAccess(context.Background(), cl, reconcilerBuildAccess)
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("took too long to abort siblings: %v", elapsed)
+		}
+		if reason != "" || !errors.Is(err, boom) || !strings.Contains(err.Error(), "list pods") {
+			t.Fatalf("missingBuildAccess = (%q, %v), want list pods boom error", reason, err)
+		}
+	})
+
+	t.Run("denied before later error matches sequential", func(t *testing.T) {
+		boom := errors.New("late boom")
+		deniedReady := make(chan struct{})
+		cl := &fakeSSARClient{create: func(ctx context.Context, r *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error) {
+			a := r.Spec.ResourceAttributes
+			out := r.DeepCopy()
+			switch {
+			case a.Resource == "imagebuilds" && a.Verb == "list":
+				out.Status.Allowed = true
+				return out, nil
+			case a.Resource == "imagebuilds" && a.Verb == "watch":
+				out.Status.Allowed = false
+				close(deniedReady)
+				return out, nil
+			case a.Resource == "pods" && a.Verb == "create":
+				select {
+				case <-deniedReady:
+				case <-ctx.Done():
+					return nil, ctx.Err()
+				}
+				return nil, boom
+			default:
+				out.Status.Allowed = true
+				return out, nil
+			}
+		}}
+		reason, err := missingBuildAccess(context.Background(), cl, reconcilerBuildAccess)
+		if err != nil || reason != "no permission to watch imagebuilds in namespace opengent-builds" {
+			t.Fatalf("missingBuildAccess = (%q, %v), want denied watch imagebuilds", reason, err)
+		}
+	})
+
+	t.Run("error before later denied matches sequential", func(t *testing.T) {
+		boom := errors.New("early boom")
+		cl := &fakeSSARClient{create: func(_ context.Context, r *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error) {
+			a := r.Spec.ResourceAttributes
+			out := r.DeepCopy()
+			switch {
+			case a.Resource == "imagebuilds" && a.Verb == "watch":
+				return nil, boom
+			case a.Resource == "pods" && a.Verb == "create":
+				out.Status.Allowed = false
+				return out, nil
+			default:
+				out.Status.Allowed = true
+				return out, nil
+			}
+		}}
+		reason, err := missingBuildAccess(context.Background(), cl, reconcilerBuildAccess)
+		if reason != "" || !errors.Is(err, boom) || !strings.Contains(err.Error(), "watch imagebuilds") {
+			t.Fatalf("missingBuildAccess = (%q, %v), want early boom on watch imagebuilds", reason, err)
+		}
+	})
+
+	t.Run("pre-canceled context makes zero calls", func(t *testing.T) {
+		var calls atomic.Int32
+		cl := &fakeSSARClient{create: func(_ context.Context, _ *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error) {
+			calls.Add(1)
+			return &authorizationv1.SelfSubjectAccessReview{Status: authorizationv1.SubjectAccessReviewStatus{Allowed: true}}, nil
+		}}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		reason, err := missingBuildAccess(ctx, cl, reconcilerBuildAccess)
+		if reason != "" || !errors.Is(err, context.Canceled) || calls.Load() != 0 {
+			t.Fatalf("pre-canceled = (%q, %v, calls=%d)", reason, err, calls.Load())
+		}
+	})
+
+	t.Run("mid-flight caller cancel never reports allowed", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		started := make(chan struct{}, len(reconcilerBuildAccess))
+		cl := &fakeSSARClient{create: func(callCtx context.Context, _ *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error) {
+			started <- struct{}{}
+			<-callCtx.Done()
+			return nil, callCtx.Err()
+		}}
+		go func() {
+			<-started
+			cancel()
+		}()
+		reason, err := missingBuildAccess(ctx, cl, reconcilerBuildAccess)
+		if reason != "" || !errors.Is(err, context.Canceled) {
+			t.Fatalf("mid-flight cancel = (%q, %v), want context.Canceled", reason, err)
+		}
+	})
+
+	t.Run("concurrency bounded by checkMaxConcurrency", func(t *testing.T) {
+		checks := make([]buildAccess, checkMaxConcurrency+16)
+		for i := range checks {
+			checks[i] = buildAccess{resource: "pods", verb: "get"}
+		}
+		var inFlight, peak atomic.Int32
+		cl := &fakeSSARClient{create: func(_ context.Context, r *authorizationv1.SelfSubjectAccessReview) (*authorizationv1.SelfSubjectAccessReview, error) {
+			cur := inFlight.Add(1)
+			for {
+				prev := peak.Load()
+				if cur <= prev || peak.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+			inFlight.Add(-1)
+			out := r.DeepCopy()
+			out.Status.Allowed = true
+			return out, nil
+		}}
+		reason, err := missingBuildAccess(context.Background(), cl, checks)
+		if err != nil || reason != "" {
+			t.Fatalf("bounded checks = (%q, %v)", reason, err)
+		}
+		if got := int(peak.Load()); got > checkMaxConcurrency {
+			t.Fatalf("peak concurrency = %d, want <= %d", got, checkMaxConcurrency)
+		}
+	})
+}
+
+func TestBuildsReadyRespectsContextCancelDuringDiscovery(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/apis/opengent.io/v1alpha1" {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := BuildsReady(ctx, testRESTConfig(srv.URL))
+		done <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		cancel()
+		t.Fatal("BuildsReady did not reach discovery endpoint")
+	}
+	cancelStart := time.Now()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("BuildsReady err = %v, want context.Canceled", err)
+		}
+		if elapsed := time.Since(cancelStart); elapsed > time.Second {
+			t.Fatalf("BuildsReady took too long to abort discovery: %v", elapsed)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("BuildsReady ignored context cancellation during discovery")
 	}
 }
 

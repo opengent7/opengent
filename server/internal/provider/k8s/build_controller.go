@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/go-logr/logr"
@@ -59,8 +61,22 @@ var tunnelBuildAccess = []buildAccess{
 	{resource: "secrets", verb: "patch"},
 }
 
+type buildAccessOutcome struct {
+	done    bool
+	allowed bool
+	err     error
+	primary bool
+}
+
 func missingBuildAccess(ctx context.Context, reviews authorizationv1client.SelfSubjectAccessReviewInterface, checks []buildAccess) (string, error) {
-	for _, a := range checks {
+	if len(checks) == 0 {
+		return "", nil
+	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("review %s in %s: %w", checks[0], BuildNamespace, err)
+	}
+	if len(checks) == 1 {
+		a := checks[0]
 		review, err := reviews.Create(ctx, &authorizationv1.SelfSubjectAccessReview{
 			Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{
 				Namespace: BuildNamespace, Group: a.group, Resource: a.resource, Subresource: a.subresource, Verb: a.verb,
@@ -72,21 +88,98 @@ func missingBuildAccess(ctx context.Context, reviews authorizationv1client.SelfS
 		if !review.Status.Allowed {
 			return fmt.Sprintf("no permission to %s in namespace %s", a, BuildNamespace), nil
 		}
+		return "", nil
+	}
+
+	outcomes := make([]buildAccessOutcome, len(checks))
+	checkCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	var next atomic.Int64
+	workers := min(len(checks), checkMaxConcurrency)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				if checkCtx.Err() != nil {
+					return
+				}
+				idx := int(next.Add(1) - 1)
+				if idx >= len(checks) {
+					return
+				}
+				a := checks[idx]
+				review, err := reviews.Create(checkCtx, &authorizationv1.SelfSubjectAccessReview{
+					Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: &authorizationv1.ResourceAttributes{
+						Namespace: BuildNamespace, Group: a.group, Resource: a.resource, Subresource: a.subresource, Verb: a.verb,
+					}},
+				}, metav1.CreateOptions{})
+				if err != nil {
+					primary := !errors.Is(context.Cause(checkCtx), errCheckAborted) || sanitizeK8sErrorCategory(err) != ""
+					outcomes[idx] = buildAccessOutcome{done: true, err: err, primary: primary}
+					cancel(errCheckAborted)
+					return
+				}
+				outcomes[idx] = buildAccessOutcome{done: true, allowed: review.Status.Allowed}
+			}
+		}()
+	}
+	wg.Wait()
+
+	sawIncomplete := false
+	for i, o := range outcomes {
+		if o.err != nil && o.primary && !errors.Is(o.err, context.Canceled) {
+			return "", fmt.Errorf("review %s in %s: %w", checks[i], BuildNamespace, o.err)
+		}
+		if !o.done || o.err != nil {
+			sawIncomplete = true
+			continue
+		}
+		if !sawIncomplete && !o.allowed {
+			return fmt.Sprintf("no permission to %s in namespace %s", checks[i], BuildNamespace), nil
+		}
+	}
+	if sawIncomplete {
+		for i, o := range outcomes {
+			if o.err != nil && o.primary {
+				return "", fmt.Errorf("review %s in %s: %w", checks[i], BuildNamespace, o.err)
+			}
+		}
+		for i, o := range outcomes {
+			if o.err != nil {
+				return "", fmt.Errorf("review %s in %s: %w", checks[i], BuildNamespace, o.err)
+			}
+		}
+		for i, o := range outcomes {
+			if !o.done {
+				if err := ctx.Err(); err != nil {
+					return "", fmt.Errorf("review %s in %s: %w", checks[i], BuildNamespace, err)
+				}
+				return "", fmt.Errorf("review %s in %s: %w", checks[i], BuildNamespace, context.Canceled)
+			}
+		}
 	}
 	return "", nil
 }
 
 func BuildsReady(ctx context.Context, cfg *rest.Config) (string, error) {
-	installed, err := ImageBuildsInstalled(cfg)
+	hc, cleanup, err := ephemeralHTTPClient(cfg)
+	if err != nil {
+		return "", err
+	}
+	defer cleanup()
+	cs, err := kubernetes.NewForConfigAndClient(cfg, hc)
+	if err != nil {
+		return "", err
+	}
+	installed, err := imageBuildsInstalled(ctx, cs.DiscoveryClient)
 	if err != nil {
 		return "", err
 	}
 	if !installed {
 		return ErrNoBuildCRD.Error(), nil
-	}
-	cs, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		return "", err
 	}
 	return missingBuildAccess(ctx, cs.AuthorizationV1().SelfSubjectAccessReviews(), reconcilerBuildAccess)
 }
