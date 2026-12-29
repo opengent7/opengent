@@ -494,16 +494,20 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
             for m in re.finditer(r"(?m)^type\s*\(([\s\S]*?)^\s*\)", clean):
                 for lm in re.finditer(rf"(?m)^\s*({ident_pat})\b", m.group(1)):
                     defs.add(lm.group(1))
-            for m in re.finditer(rf"(?m)^(?:var|const)\s+({ident_pat})\b", clean):
-                defs.add(m.group(1))
-            for m in re.finditer(r"(?m)^(?:var|const)\s*\(([\s\S]*?)^\s*\)", clean):
-                for lm in re.finditer(
-                    rf"(?m)^\s*({ident_pat})(?:\s*,|\s+[^\W\d*\[\]]|\s*[*.\[\]=]|\s*$)",
-                    m.group(1),
-                ):
-                    tok = lm.group(1)
+            for m in re.finditer(rf"(?m)^(?:var|const)[ \t]+({ident_pat}(?:[ \t]*,[ \t]*{ident_pat})*)\b", clean):
+                for tok in re.findall(ident_pat, m.group(1)):
                     if tok != "_":
                         defs.add(tok)
+            for m in re.finditer(r"(?m)^(?:var|const)\s*\(([\s\S]*?)^\s*\)", clean):
+                for line in m.group(1).splitlines():
+                    lm = re.match(
+                        rf"^[ \t]*({ident_pat}(?:[ \t]*,[ \t]*{ident_pat})*)(?:[ \t]+[^\W\d*\[\]\r\n]|[ \t]*[*.\[\]=<]|[ \t]*$)",
+                        line,
+                    )
+                    if lm:
+                        for tok in re.findall(ident_pat, lm.group(1)):
+                            if tok != "_":
+                                defs.add(tok)
             file_defs[fp] = defs
             file_tokens[fp] = set(re.findall(rf"\b{ident_pat}\b", clean))
 

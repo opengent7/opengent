@@ -3077,7 +3077,7 @@ test("detect-publish-targets.sh lazy Go graph, Unicode header lexer, fail-closed
       [
         "package main",
         'import d "github.com/opengent7/opengent/server/internal/domain"',
-        "func useRt(v ...d.RuntimeVarT) {}",
+        "func useRt(v ...d.RuntimeVarT) { _ = d.IotaThird; _ = d.MultiConstB }",
         "func main() { useRt() }",
       ].join("\n") + "\n",
     );
@@ -3086,7 +3086,21 @@ test("detect-publish-targets.sh lazy Go graph, Unicode header lexer, fail-closed
     writeFileSync(join(synthVar, "server/internal/domain/spaced_var.go"), "package domain\ntype SpacedVarT struct{}\n");
     writeFileSync(join(synthVar, "server/internal/domain/slice_t.go"), "package domain\ntype SliceT struct{}\n");
     writeFileSync(join(synthVar, "server/internal/domain/relay_only.go"), "package domain\ntype RelayOnlyT struct{}\n");
-    writeFileSync(join(synthVar, "server/internal/domain/runtime_var.go"), "package domain\ntype RuntimeVarT struct{}\n");
+    writeFileSync(
+      join(synthVar, "server/internal/domain/runtime_var.go"),
+      [
+        "package domain",
+        "type RuntimeVarT struct{}",
+        "type IotaEnum int",
+        "const (",
+        "  IotaFirst IotaEnum = iota",
+        "  IotaSecond",
+        "  IotaThird",
+        "  IotaFourth",
+        ")",
+        "const MultiConstA, MultiConstB = 1, 2",
+      ].join("\n") + "\n",
+    );
     writeFileSync(join(synthVar, "server/internal/domain/chained_only.go"), "package domain\ntype ChainedOnly struct{}\n");
 
     const [varDefaultR, varAliasR, varSpacedR, varSliceR, varRuntimeR, varChainedR] = await awaitAllSettledOrThrow([
