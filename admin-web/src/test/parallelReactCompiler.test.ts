@@ -1,3 +1,4 @@
+import { EventEmitter } from "node:events";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -8,25 +9,98 @@ import {
   parserPluginsForId,
   ReactCompilerWorkerPool,
   resolveWorkerCount,
+  type ReactCompilerWorkerLike,
 } from "../../scripts/parallel-react-compiler";
 
 const ADMIN_WEB_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
+class FakeWorker extends EventEmitter implements ReactCompilerWorkerLike {
+  readonly posted: unknown[] = [];
+
+  postMessage(value: unknown): void {
+    this.posted.push(value);
+  }
+
+  terminate(): Promise<number> {
+    return Promise.resolve(0);
+  }
+}
+
 describe("parallelReactCompiler", () => {
-  it("selects parser plugins by module extension and query suffix", () => {
-    expect(parserPluginsForId("/src/App.tsx")).toEqual(["typescript", "jsx"]);
-    expect(parserPluginsForId("/src/routes/index.tsx?tsr-split=component")).toEqual([
-      "typescript",
-      "jsx",
-    ]);
-    expect(parserPluginsForId("/src/hooks/useThing.ts")).toEqual(["typescript"]);
-    expect(parserPluginsForId("/src/legacy.jsx")).toEqual(["jsx"]);
+  it.each([
+    ["/src/App.tsx", ["typescript", "jsx"]],
+    ["/src/routes/index.tsx?tsr-split=component", ["typescript", "jsx"]],
+    ["/src/legacy.jsx", ["typescript", "jsx"]],
+    ["/src/legacy.jsx?v=1", ["typescript", "jsx"]],
+    ["/src/hooks/useThing.ts", ["typescript"]],
+    ["/src/hooks/useThing.ts?v=1", ["typescript"]],
+    ["/src/hooks/useThing.mts", ["typescript"]],
+    ["/src/hooks/useThing.mts?x", ["typescript"]],
+    ["/src/hooks/useThing.cts", ["typescript"]],
+    ["/src/hooks/useThing.cts?v=2", ["typescript"]],
+    ["/src/hooks/useThing.js", ["typescript"]],
+    ["/src/hooks/useThing.js?v=3", ["typescript"]],
+    ["/src/hooks/useThing.mjs", ["typescript"]],
+    ["/src/hooks/useThing.mjs?v=4", ["typescript"]],
+    ["/src/hooks/useThing.cjs", ["typescript"]],
+    ["/src/hooks/useThing.cjs?v=5", ["typescript"]],
+  ])("selects parser plugins for %s", (id, expected) => {
+    expect(parserPluginsForId(id)).toEqual(expected);
   });
 
-  it("respects explicit worker count bounds", () => {
-    expect(resolveWorkerCount(3)).toBe(3);
-    expect(resolveWorkerCount()).toBeGreaterThanOrEqual(1);
-    expect(resolveWorkerCount()).toBeLessThanOrEqual(16);
+  it("compiles angle-bracket type assertions on .mts, .cts, and query-suffixed non-JSX modules", async () => {
+    const pool = new ReactCompilerWorkerPool(ADMIN_WEB_DIR, 2);
+    try {
+      const sample = "export function useFoo(x: unknown) { return <string>x; }";
+      for (const rel of ["src/useFoo.mts", "src/useFoo.cts", "src/useFoo.mts?x"]) {
+        const result = await pool.transform(sample, path.join(ADMIN_WEB_DIR, rel), false);
+        expect(result?.code).toContain("useFoo");
+      }
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("clamps explicit and env worker counts and rejects invalid bounds", () => {
+    const prevEnv = process.env.VITE_REACT_COMPILER_WORKERS;
+    delete process.env.VITE_REACT_COMPILER_WORKERS;
+    try {
+      const autoCount = resolveWorkerCount();
+      expect(autoCount).toBeGreaterThanOrEqual(1);
+      expect(autoCount).toBeLessThanOrEqual(6);
+
+      const cases: readonly (readonly [number | undefined, number])[] = [
+        [1, 1],
+        [3, 3],
+        [16, 16],
+        [999, 16],
+        [0, autoCount],
+        [-4, autoCount],
+        [Number.NaN, autoCount],
+        [Number.POSITIVE_INFINITY, autoCount],
+        [2.5, autoCount],
+      ];
+      for (const [input, expected] of cases) {
+        expect(resolveWorkerCount(input)).toBe(expected);
+      }
+
+      process.env.VITE_REACT_COMPILER_WORKERS = "999";
+      expect(resolveWorkerCount()).toBe(16);
+      process.env.VITE_REACT_COMPILER_WORKERS = "2.5";
+      expect(resolveWorkerCount()).toBe(autoCount);
+      process.env.VITE_REACT_COMPILER_WORKERS = "0";
+      expect(resolveWorkerCount()).toBe(autoCount);
+      process.env.VITE_REACT_COMPILER_WORKERS = "-2";
+      expect(resolveWorkerCount()).toBe(autoCount);
+      process.env.VITE_REACT_COMPILER_WORKERS = "NaN";
+      expect(resolveWorkerCount()).toBe(autoCount);
+    } finally {
+      if (prevEnv === undefined) {
+        delete process.env.VITE_REACT_COMPILER_WORKERS;
+      } else {
+        process.env.VITE_REACT_COMPILER_WORKERS = prevEnv;
+      }
+    }
   });
 
   it("compiles React components in parallel across workers and cleans up cleanly", async () => {
@@ -64,6 +138,58 @@ describe("parallelReactCompiler", () => {
       );
       expect(ok?.code).toContain("react/compiler-runtime");
     } finally {
+      await pool.close();
+    }
+  });
+
+  it("rejects all queued jobs with zero uncaught exceptions when replacement worker spawn throws synchronously", async () => {
+    const uncaught: unknown[] = [];
+    const onUncaught = (err: unknown) => {
+      uncaught.push(err);
+    };
+    process.on("uncaughtException", onUncaught);
+
+    let spawnCount = 0;
+    let firstWorker: FakeWorker | null = null;
+    const pool = new ReactCompilerWorkerPool(ADMIN_WEB_DIR, 1, () => {
+      spawnCount += 1;
+      if (spawnCount === 1) {
+        firstWorker = new FakeWorker();
+        return firstWorker;
+      }
+      const err = new Error("ERR_WORKER_INIT_FAILED: EAGAIN") as Error & { code?: string };
+      err.code = "ERR_WORKER_INIT_FAILED";
+      throw err;
+    });
+
+    try {
+      const p1 = pool.transform("export const A = 1;", "/src/A.tsx", false);
+      const p2 = pool.transform("export const B = 2;", "/src/B.tsx", false);
+      const p3 = pool.transform("export const C = 3;", "/src/C.tsx", false);
+
+      expect(pool.activeWorkerCount).toBe(1);
+      expect(pool.queuedCount).toBe(2);
+      expect(firstWorker).not.toBeNull();
+
+      firstWorker!.emit("exit", 1);
+
+      const settled = await Promise.allSettled([p1, p2, p3]);
+      expect(settled.map((s) => s.status)).toEqual(["rejected", "rejected", "rejected"]);
+      expect(settled[0]?.status === "rejected" ? String(settled[0].reason) : "").toMatch(
+        /exited unexpectedly/,
+      );
+      expect(settled[1]?.status === "rejected" ? String(settled[1].reason) : "").toMatch(
+        /ERR_WORKER_INIT_FAILED/,
+      );
+      expect(settled[2]?.status === "rejected" ? String(settled[2].reason) : "").toMatch(
+        /ERR_WORKER_INIT_FAILED/,
+      );
+
+      expect(pool.queuedCount).toBe(0);
+      expect(pool.activeWorkerCount).toBe(0);
+      expect(uncaught).toEqual([]);
+    } finally {
+      process.off("uncaughtException", onUncaught);
       await pool.close();
     }
   });

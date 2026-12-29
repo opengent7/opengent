@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { Worker } from "node:worker_threads";
+import { Worker, type WorkerOptions } from "node:worker_threads";
 
 export interface ParallelReactCompilerRule {
   name: string;
@@ -17,6 +17,19 @@ export interface ParallelReactCompilerOptions {
   workerCount?: number;
   rules: readonly ParallelReactCompilerRule[];
 }
+
+export interface ReactCompilerWorkerLike {
+  on(event: "message", listener: (msg: TransformResponse) => void): this;
+  on(event: "error", listener: (err: Error) => void): this;
+  on(event: "exit", listener: (exitCode: number) => void): this;
+  postMessage(value: unknown): void;
+  terminate(): Promise<number>;
+}
+
+export type ReactCompilerWorkerFactory = (
+  script: string,
+  options: WorkerOptions,
+) => ReactCompilerWorkerLike;
 
 interface TransformRequest {
   id: number;
@@ -52,11 +65,12 @@ interface QueuedJob {
 }
 
 interface WorkerSlot {
-  worker: Worker;
+  worker: ReactCompilerWorkerLike;
   active: QueuedJob | null;
 }
 
 const DEFAULT_ADMIN_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const MAX_WORKER_COUNT = 16;
 
 const WORKER_SCRIPT = `
 const path = require("node:path");
@@ -106,21 +120,20 @@ parentPort.on("message", (msg) => {
 `;
 
 export function parserPluginsForId(id: string): readonly string[] {
-  if (/\.tsx(?:$|\?)/.test(id)) return ["typescript", "jsx"];
-  if (/\.jsx(?:$|\?)/.test(id)) return ["jsx"];
-  if (/\.ts(?:$|\?)/.test(id)) return ["typescript"];
+  if (/\.[jt]sx(?:$|\?)/.test(id)) return ["typescript", "jsx"];
+  if (/\.[cm]?[jt]s(?:$|\?)/.test(id)) return ["typescript"];
   return ["typescript", "jsx"];
 }
 
 export function resolveWorkerCount(explicit?: number): number {
   if (typeof explicit === "number" && Number.isInteger(explicit) && explicit >= 1) {
-    return explicit;
+    return Math.min(explicit, MAX_WORKER_COUNT);
   }
-  const rawEnv = process.env.VITE_REACT_COMPILER_WORKERS;
+  const rawEnv = process.env.VITE_REACT_COMPILER_WORKERS?.trim();
   if (rawEnv) {
-    const parsed = Number.parseInt(rawEnv, 10);
+    const parsed = Number(rawEnv);
     if (Number.isInteger(parsed) && parsed >= 1) {
-      return Math.min(parsed, 16);
+      return Math.min(parsed, MAX_WORKER_COUNT);
     }
   }
   const parallelism =
@@ -128,18 +141,36 @@ export function resolveWorkerCount(explicit?: number): number {
   return Math.max(1, Math.min(parallelism, 6));
 }
 
+function toError(err: unknown): Error {
+  return err instanceof Error ? err : new Error(String(err));
+}
+
 export class ReactCompilerWorkerPool {
   private readonly adminDir: string;
   private readonly maxWorkers: number;
+  private readonly workerFactory: ReactCompilerWorkerFactory;
   private readonly slots = new Set<WorkerSlot>();
   private readonly idle: WorkerSlot[] = [];
   private readonly queue: QueuedJob[] = [];
   private nextId = 1;
   private closed = false;
 
-  constructor(adminDir: string, maxWorkers: number) {
+  constructor(
+    adminDir: string,
+    maxWorkers: number,
+    workerFactory: ReactCompilerWorkerFactory = (script, options) => new Worker(script, options),
+  ) {
     this.adminDir = adminDir;
-    this.maxWorkers = Math.max(1, maxWorkers);
+    this.maxWorkers = Math.max(1, Math.min(Math.trunc(maxWorkers) || 1, MAX_WORKER_COUNT));
+    this.workerFactory = workerFactory;
+  }
+
+  get activeWorkerCount(): number {
+    return this.slots.size;
+  }
+
+  get queuedCount(): number {
+    return this.queue.length;
   }
 
   transform(
@@ -159,7 +190,13 @@ export class ReactCompilerWorkerPool {
     };
     return new Promise((resolve, reject) => {
       const job: QueuedJob = { request, resolve, reject };
-      const slot = this.acquireWorker();
+      let slot: WorkerSlot | null;
+      try {
+        slot = this.acquireWorker();
+      } catch (err) {
+        reject(toError(err));
+        return;
+      }
       if (slot) {
         this.dispatch(slot, job);
       } else {
@@ -170,10 +207,7 @@ export class ReactCompilerWorkerPool {
 
   async close(): Promise<void> {
     this.closed = true;
-    while (this.queue.length > 0) {
-      const job = this.queue.shift()!;
-      job.reject(new Error("React Compiler worker pool closed before job completed"));
-    }
+    this.rejectQueuedJobs(new Error("React Compiler worker pool closed before job completed"));
     const toTerminate = Array.from(this.slots);
     this.slots.clear();
     this.idle.length = 0;
@@ -188,12 +222,48 @@ export class ReactCompilerWorkerPool {
     );
   }
 
+  private rejectQueuedJobs(err: Error): void {
+    while (this.queue.length > 0) {
+      const job = this.queue.shift()!;
+      job.reject(err);
+    }
+  }
+
+  private removeSlot(slot: WorkerSlot): void {
+    this.slots.delete(slot);
+    const idx = this.idle.indexOf(slot);
+    if (idx !== -1) this.idle.splice(idx, 1);
+  }
+
+  private pumpQueue(): void {
+    while (!this.closed && this.queue.length > 0) {
+      let replacement: WorkerSlot | null;
+      try {
+        replacement = this.acquireWorker();
+      } catch (err) {
+        this.rejectQueuedJobs(toError(err));
+        return;
+      }
+      if (!replacement) return;
+      const next = this.queue.shift()!;
+      this.dispatch(replacement, next);
+    }
+  }
+
+  private handleSlotFailure(slot: WorkerSlot, err: Error): void {
+    this.removeSlot(slot);
+    const job = slot.active;
+    slot.active = null;
+    if (job) job.reject(err);
+    this.pumpQueue();
+  }
+
   private acquireWorker(): WorkerSlot | null {
     const existing = this.idle.pop();
     if (existing) return existing;
     if (this.slots.size >= this.maxWorkers) return null;
 
-    const worker = new Worker(WORKER_SCRIPT, {
+    const worker = this.workerFactory(WORKER_SCRIPT, {
       eval: true,
       workerData: { adminDir: this.adminDir },
     });
@@ -229,26 +299,17 @@ export class ReactCompilerWorkerPool {
       }
     });
 
-    const handleFailure = (err: Error) => {
-      this.slots.delete(slot);
-      const idx = this.idle.indexOf(slot);
-      if (idx !== -1) this.idle.splice(idx, 1);
-      const job = slot.active;
-      slot.active = null;
-      if (job) job.reject(err);
-      if (!this.closed && this.queue.length > 0) {
-        const replacement = this.acquireWorker();
-        if (replacement) {
-          const next = this.queue.shift()!;
-          this.dispatch(replacement, next);
-        }
+    worker.on("error", (err) => {
+      if (this.slots.has(slot)) {
+        this.handleSlotFailure(slot, toError(err));
       }
-    };
-
-    worker.on("error", handleFailure);
+    });
     worker.on("exit", (exitCode) => {
       if (!this.closed && this.slots.has(slot)) {
-        handleFailure(new Error(`React Compiler worker exited unexpectedly (code ${exitCode})`));
+        this.handleSlotFailure(
+          slot,
+          new Error(`React Compiler worker exited unexpectedly (code ${exitCode})`),
+        );
       }
     });
 
@@ -257,7 +318,16 @@ export class ReactCompilerWorkerPool {
 
   private dispatch(slot: WorkerSlot, job: QueuedJob): void {
     slot.active = job;
-    slot.worker.postMessage(job.request);
+    try {
+      slot.worker.postMessage(job.request);
+    } catch (err) {
+      const dispatchErr = toError(err);
+      this.removeSlot(slot);
+      slot.active = null;
+      void Promise.resolve(slot.worker.terminate()).catch(() => undefined);
+      job.reject(dispatchErr);
+      this.pumpQueue();
+    }
   }
 }
 
