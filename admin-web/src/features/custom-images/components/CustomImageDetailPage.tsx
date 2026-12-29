@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import { PlayIcon, RocketIcon } from "~/components/icons";
+import { Link, useNavigate } from "@tanstack/react-router";
+import { CopyIcon, PlayIcon, PlusIcon, RocketIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -14,6 +14,7 @@ import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { useCan } from "~/features/access/useCan";
 import {
   type CustomImage,
   customImageKeys,
@@ -38,7 +39,9 @@ import { imageErrorMessage } from "~/features/custom-images/errors";
 import { IMAGE_TABS, type ImageTab } from "~/features/custom-images/search";
 import {
   useCanApproveImages,
+  useCanCreateImage,
   useCanManageImage,
+  useCanReadImageRevisions,
   useCanViewImageBuilds,
 } from "~/features/custom-images/useImageAccess";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -176,6 +179,12 @@ type ImageHeaderProps = {
 function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: ImageHeaderProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const navigate = useNavigate();
+  const canViewInstances = useCan("instances.view");
+  const canCreateImage = useCanCreateImage();
+  const canReadRevisions = useCanReadImageRevisions(image);
+  const canDuplicate = canCreateImage && canReadRevisions;
+  const canLaunch =
+    canViewInstances && image.status === "active" && Boolean(image.published_revision);
   const projects = useQuery(tenantProjectsQuery(tenant));
   const builds = useQuery({ ...recentBuildsQuery(tenant, image.id), enabled: canManage });
   const revisions = useQuery({ ...revisionsQuery(tenant, image.id), enabled: canManage });
@@ -239,32 +248,81 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
           {image.description ? ` / ${image.description}` : null}
         </p>
       </div>
-      {canManage ? (
+      {canManage || canLaunch || canDuplicate ? (
         <div className="flex flex-wrap gap-2">
-          <DeprecateImageButton tenant={tenant} image={image} />
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setDeleteError(null);
-              setDeleting(true);
-            }}
-          >
-            {t("common:actions.delete")}
-          </Button>
-          <Button
-            size="sm"
-            variant={readyToPublishRevision ? "outline" : "default"}
-            onClick={onBuild}
-          >
-            <PlayIcon data-icon="inline-start" />
-            {t("customImages:build.action")}
-          </Button>
-          {readyToPublishRevision !== null ? (
-            <Button size="sm" onClick={() => setPublishing(readyToPublishRevision)}>
-              <RocketIcon data-icon="inline-start" />
-              {t("customImages:publish.title", { n: readyToPublishRevision })}
+          {canLaunch ? (
+            <Button
+              variant={canManage ? "outline" : "default"}
+              size="sm"
+              nativeButton={false}
+              render={
+                <Link
+                  to="/t/$tenantSlug/instances"
+                  params={{ tenantSlug: tenant }}
+                  search={{
+                    create: true,
+                    template: image.id,
+                    ...(image.scope === "project" && image.project_id
+                      ? { project: image.project_id }
+                      : {}),
+                  }}
+                />
+              }
+            >
+              <PlusIcon data-icon="inline-start" />
+              {t("customImages:catalog.createInstance")}
             </Button>
+          ) : null}
+          {canDuplicate ? (
+            <Button
+              variant="outline"
+              size="sm"
+              nativeButton={false}
+              render={
+                <Link
+                  to="/t/$tenantSlug/config/custom-images/new"
+                  params={{ tenantSlug: tenant }}
+                  search={{
+                    from: image.id,
+                    ...(image.scope === "project" && image.project_id
+                      ? { project: image.project_id }
+                      : {}),
+                  }}
+                />
+              }
+            >
+              <CopyIcon data-icon="inline-start" />
+              {t("customImages:catalog.duplicate")}
+            </Button>
+          ) : null}
+          {canManage ? (
+            <>
+              <DeprecateImageButton tenant={tenant} image={image} />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setDeleteError(null);
+                  setDeleting(true);
+                }}
+              >
+                {t("common:actions.delete")}
+              </Button>
+              <Button
+                size="sm"
+                variant={readyToPublishRevision ? "outline" : "default"}
+                onClick={onBuild}
+              >
+                <PlayIcon data-icon="inline-start" />
+                {t("customImages:build.action")}
+              </Button>
+              {readyToPublishRevision !== null ? (
+                <Button size="sm" onClick={() => setPublishing(readyToPublishRevision)}>
+                  <RocketIcon data-icon="inline-start" />
+                  {t("customImages:publish.title", { n: readyToPublishRevision })}
+                </Button>
+              ) : null}
+            </>
           ) : null}
         </div>
       ) : null}

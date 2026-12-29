@@ -1,5 +1,5 @@
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { PlusIcon } from "~/components/icons";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { PlusIcon, TemplateIcon } from "~/components/icons";
 import { lazy, Suspense } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -7,6 +7,7 @@ import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
 import { Skeleton } from "~/components/ui/skeleton";
 import { requireCan } from "~/features/access/guard";
+import { useCan } from "~/features/access/useCan";
 import { instancesQuery } from "~/features/instances/api";
 import { InstancesTable } from "~/features/instances/components/InstancesTable";
 import { instanceSearch } from "~/features/instances/search";
@@ -44,6 +45,7 @@ function InstancesRoute() {
   const search = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const currentTenant = useCurrentTenant();
+  const canViewTemplates = useCan("custom_images.view");
   const creating = Boolean(search.create);
 
   const handleCreateOpenChange = (open: boolean) => {
@@ -77,10 +79,28 @@ function InstancesRoute() {
       <PageHeader
         title={t("nav:items.instances")}
         actions={
-          <Button onClick={() => handleCreateOpenChange(true)}>
-            <PlusIcon data-icon="inline-start" />
-            {t("instances:create.button")}
-          </Button>
+          <>
+            {canViewTemplates ? (
+              <Button
+                variant="outline"
+                nativeButton={false}
+                render={
+                  <Link
+                    to="/t/$tenantSlug/config/custom-images"
+                    params={{ tenantSlug }}
+                    search={search.project ? { project: search.project } : {}}
+                  />
+                }
+              >
+                <TemplateIcon data-icon="inline-start" />
+                {t("instances:create.browseTemplates")}
+              </Button>
+            ) : null}
+            <Button onClick={() => handleCreateOpenChange(true)}>
+              <PlusIcon data-icon="inline-start" />
+              {t("instances:create.button")}
+            </Button>
+          </>
         }
       />
       <InstancesTable
@@ -98,6 +118,7 @@ function InstancesRoute() {
           })
         }
         onCreateInstance={() => handleCreateOpenChange(true)}
+        emptyCreateVariant="outline"
       />
     </div>
   );

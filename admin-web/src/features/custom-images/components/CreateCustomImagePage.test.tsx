@@ -7,7 +7,12 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
-import type { CustomImage, CustomImageSpec } from "~/features/custom-images/api";
+import {
+  type CustomImage,
+  customImageQuery,
+  type CustomImageSpec,
+  revisionsQuery,
+} from "~/features/custom-images/api";
 import { CreateCustomImagePage } from "~/features/custom-images/components/CreateCustomImagePage";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn(), navigate: vi.fn() }));
@@ -87,13 +92,18 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
-function setup(props: { project?: string; preset?: string } = {}) {
+function setup(props: { project?: string; preset?: string; from?: string } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
   return render(
     <QueryClientProvider client={client}>
-      <CreateCustomImagePage tenant="acme" project={props.project} preset={props.preset} />
+      <CreateCustomImagePage
+        tenant="acme"
+        project={props.project}
+        preset={props.preset}
+        from={props.from}
+      />
     </QueryClientProvider>,
   );
 }
@@ -368,6 +378,387 @@ it("allows switching to project scope immediately after async viaPlatform access
     ),
   );
   expect(screen.getByRole("combobox", { name: "项目" })).toBeVisible();
+});
+
+it("clones an existing template via ?from=, selects the cloned preset card, and prompts before overwriting edits", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.customImages, "get").mockResolvedValue({
+    ...IMAGE,
+    id: "cim_src",
+    key: "ml-base",
+    name: "ML Base",
+    description: "Preloaded Python stack",
+    latest_revision: 2,
+    published_revision: 2,
+  });
+  vi.spyOn(api.customImages, "listRevisions").mockResolvedValue({
+    items: [
+      {
+        id: "rev_1",
+        revision: 1,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git"] },
+        spec_hash: "h1",
+        dockerfile: "FROM base",
+        created_at: "2026-10-20T00:00:00Z",
+      },
+      {
+        id: "rev_2",
+        revision: 2,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git", "ripgrep"], pip: ["uv"] },
+        spec_hash: "h2",
+        dockerfile: "FROM base",
+        created_at: "2026-10-21T00:00:00Z",
+      },
+    ],
+  } as never);
+
+  setup({ from: "cim_src" });
+  expect(await screen.findByText(/已从模板「ML Base」（r2）复制配方/)).toBeVisible();
+  expect(screen.getByLabelText("名称")).toHaveValue("ML Base 副本");
+  expect(screen.getByLabelText("Key")).toHaveValue("ml-base-copy");
+  expect(screen.getByLabelText("说明")).toHaveValue("Preloaded Python stack");
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("git\nripgrep");
+  expect(screen.getByLabelText("pip 包")).toHaveValue("uv");
+  expect(screen.getByRole("radio", { name: /复制自「ML Base」/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+
+  await user.type(screen.getByLabelText("系统包（apt）"), "\njq");
+  await user.click(screen.getByRole("radio", { name: /空白配方/ }));
+  const dlg = await screen.findByRole("alertdialog");
+  expect(within(dlg).getByText("替换当前配方？")).toBeVisible();
+  await user.click(within(dlg).getByRole("button", { name: "取消" }));
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("git\nripgrep\njq");
+});
+
+it("shows non-retryable copy without retry for 404, standalone 403, and mixed 500+403 clone errors", async () => {
+  vi.spyOn(api.customImages, "get").mockRejectedValueOnce(
+    new OpenGentApiError(404, "NOT_FOUND", "not found"),
+  );
+  vi.spyOn(api.customImages, "listRevisions").mockResolvedValueOnce({ items: [] } as never);
+
+  const first = setup({ from: "cim_missing" });
+  expect(
+    await screen.findByText(
+      "无法访问来源模板，请确认模板存在且具有查看修订的权限，或从空白配方新建。",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+  expect(screen.getByRole("link", { name: "从空白配方新建" })).toBeVisible();
+  first.unmount();
+
+  vi.spyOn(api.customImages, "get").mockResolvedValueOnce({
+    ...IMAGE,
+    id: "cim_denied_only",
+  });
+  vi.spyOn(api.customImages, "listRevisions").mockRejectedValueOnce(
+    new OpenGentApiError(403, "PERMISSION_DENIED", "denied"),
+  );
+
+  const second = setup({ from: "cim_denied_only" });
+  expect(
+    await screen.findByText(
+      "无法访问来源模板，请确认模板存在且具有查看修订的权限，或从空白配方新建。",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+  second.unmount();
+
+  vi.spyOn(api.customImages, "get").mockRejectedValueOnce(
+    new OpenGentApiError(500, "INTERNAL", "boom"),
+  );
+  vi.spyOn(api.customImages, "listRevisions").mockRejectedValueOnce(
+    new OpenGentApiError(403, "PERMISSION_DENIED", "denied"),
+  );
+
+  setup({ from: "cim_forbidden" });
+  expect(
+    await screen.findByText(
+      "无法访问来源模板，请确认模板存在且具有查看修订的权限，或从空白配方新建。",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+});
+
+it("fetches fresh revision and permission state on clone entry even when detail cache holds older r2", async () => {
+  const user = userEvent.setup();
+  const cachedImage: CustomImage = {
+    ...IMAGE,
+    id: "cim_cached",
+    key: "cached-base",
+    name: "Cached Base",
+    latest_revision: 2,
+  };
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  client.setQueryData(customImageQuery("acme", "cim_cached").queryKey, cachedImage);
+  client.setQueryData(revisionsQuery("acme", "cim_cached").queryKey, {
+    items: [
+      {
+        custom_image_id: "cim_cached",
+        revision: 2,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git"] },
+        spec_hash: "h2",
+        dockerfile: "FROM base",
+        created_at: "2026-10-21T00:00:00Z",
+      },
+    ],
+  } as never);
+
+  const getImg = vi.spyOn(api.customImages, "get").mockResolvedValueOnce({
+    ...cachedImage,
+    latest_revision: 3,
+  });
+  const listRevs = vi.spyOn(api.customImages, "listRevisions").mockResolvedValueOnce({
+    items: [
+      {
+        id: "rev_2",
+        revision: 2,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git"] },
+        spec_hash: "h2",
+        dockerfile: "FROM base",
+        created_at: "2026-10-21T00:00:00Z",
+      },
+      {
+        id: "rev_3",
+        revision: 3,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git", "htop"] },
+        spec_hash: "h3",
+        dockerfile: "FROM base",
+        created_at: "2026-10-22T00:00:00Z",
+      },
+    ],
+  } as never);
+
+  const first = render(
+    <QueryClientProvider client={client}>
+      <CreateCustomImagePage tenant="acme" from="cim_cached" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/已从模板「Cached Base」（r3）复制配方/)).toBeVisible();
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("git\nhtop");
+  expect(getImg).toHaveBeenCalledTimes(1);
+  expect(listRevs).toHaveBeenCalledTimes(1);
+
+  await user.click(screen.getByRole("radio", { name: /空白配方/ }));
+  expect(screen.queryByText(/已从模板「Cached Base」（r3）复制配方/)).toBeNull();
+  await user.click(screen.getByRole("radio", { name: /复制自「Cached Base」/ }));
+  expect(screen.getByText(/已从模板「Cached Base」（r3）复制配方/)).toBeVisible();
+  first.unmount();
+
+  getImg.mockResolvedValueOnce(cachedImage);
+  listRevs.mockRejectedValueOnce(new OpenGentApiError(403, "PERMISSION_DENIED", "revoked"));
+
+  render(
+    <QueryClientProvider client={client}>
+      <CreateCustomImagePage tenant="acme" from="cim_cached" />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByText(
+      "无法访问来源模板，请确认模板存在且具有查看修订的权限，或从空白配方新建。",
+    ),
+  ).toBeVisible();
+  expect(screen.queryByRole("button", { name: "重试" })).toBeNull();
+});
+
+it("allows retrying transient clone load failures and recovers into the cloned form", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.customImages, "get").mockResolvedValue({
+    ...IMAGE,
+    id: "cim_retry",
+    key: "retry-base",
+    name: "Retry Base",
+  });
+  const listRevs = vi
+    .spyOn(api.customImages, "listRevisions")
+    .mockRejectedValueOnce(new OpenGentApiError(500, "INTERNAL", "temp error"))
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: "rev_1",
+          revision: 1,
+          approval_status: "approved",
+          spec: { version: 1, apt: ["curl"] },
+          spec_hash: "h1",
+          dockerfile: "FROM base",
+          created_at: "2026-10-20T00:00:00Z",
+        },
+      ],
+    } as never);
+
+  setup({ from: "cim_retry" });
+  expect(await screen.findByText("无法加载来源模板，请重试或从空白配方新建。")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "重试" }));
+  expect(await screen.findByText(/已从模板「Retry Base」（r1）复制配方/)).toBeVisible();
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("curl");
+  expect(listRevs).toHaveBeenCalledTimes(2);
+});
+
+it("preserves cloned drafts and initial r2 baseline across background refetch failure and r3 revision bump", async () => {
+  const user = userEvent.setup();
+  const getImg = vi.spyOn(api.customImages, "get").mockResolvedValue({
+    ...IMAGE,
+    id: "cim_bg",
+    key: "bg-base",
+    name: "BG Base",
+    latest_revision: 2,
+  });
+  const listRevs = vi.spyOn(api.customImages, "listRevisions").mockResolvedValue({
+    items: [
+      {
+        id: "rev_2",
+        revision: 2,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git"] },
+        spec_hash: "h2",
+        dockerfile: "FROM base",
+        created_at: "2026-10-21T00:00:00Z",
+      },
+    ],
+  } as never);
+
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
+  render(
+    <QueryClientProvider client={client}>
+      <CreateCustomImagePage tenant="acme" from="cim_bg" preset="python-uv" />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText(/已从模板「BG Base」（r2）复制配方/)).toBeVisible();
+  expect(screen.getByRole("radio", { name: /复制自「BG Base」/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+
+  await user.type(screen.getByLabelText("系统包（apt）"), "\ncurl");
+
+  getImg.mockRejectedValueOnce(new Error("network offline"));
+  listRevs.mockRejectedValueOnce(new Error("network offline"));
+  await client.refetchQueries();
+  expect(screen.queryByText(/无法加载来源模板/)).toBeNull();
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("git\ncurl");
+
+  listRevs.mockResolvedValueOnce({
+    items: [
+      {
+        id: "rev_2",
+        revision: 2,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git"] },
+        spec_hash: "h2",
+        dockerfile: "FROM base",
+        created_at: "2026-10-21T00:00:00Z",
+      },
+      {
+        id: "rev_3",
+        revision: 3,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git", "curl"] },
+        spec_hash: "h3",
+        dockerfile: "FROM base",
+        created_at: "2026-10-22T00:00:00Z",
+      },
+    ],
+  } as never);
+  await client.refetchQueries();
+
+  expect(screen.getByText(/已从模板「BG Base」（r2）复制配方/)).toBeVisible();
+  expect(screen.queryByText(/（r3）/)).toBeNull();
+
+  await user.click(screen.getByRole("radio", { name: /空白配方/ }));
+  const dlg = await screen.findByRole("alertdialog");
+  expect(within(dlg).getByText("替换当前配方？")).toBeVisible();
+  await user.click(within(dlg).getByRole("button", { name: "取消" }));
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("git\ncurl");
+});
+
+it("handles empty revisions, highest pending revision, and highest rejected revision when cloning", async () => {
+  vi.spyOn(api.customImages, "get").mockResolvedValue({
+    ...IMAGE,
+    id: "cim_empty_rev",
+    key: "empty-rev",
+    name: "Empty Rev",
+  });
+  vi.spyOn(api.customImages, "listRevisions").mockResolvedValueOnce({ items: [] } as never);
+
+  const first = setup({ from: "cim_empty_rev" });
+  expect(await screen.findByText(/已从模板「Empty Rev」复制基本信息/)).toBeVisible();
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("");
+  first.unmount();
+
+  vi.spyOn(api.customImages, "listRevisions").mockResolvedValueOnce({
+    items: [
+      {
+        id: "rev_1",
+        revision: 1,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git"] },
+        spec_hash: "h1",
+        dockerfile: "FROM base",
+        created_at: "2026-10-20T00:00:00Z",
+      },
+      {
+        id: "rev_2",
+        revision: 2,
+        approval_status: "pending",
+        spec: { version: 1, apt: ["jq"] },
+        spec_hash: "h2",
+        dockerfile: "FROM base",
+        created_at: "2026-10-21T00:00:00Z",
+      },
+    ],
+  } as never);
+
+  const second = setup({ from: "cim_empty_rev" });
+  expect(await screen.findByText(/已从模板「Empty Rev」（r2）复制配方/)).toBeVisible();
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("jq");
+  second.unmount();
+
+  vi.spyOn(api.customImages, "listRevisions").mockResolvedValueOnce({
+    items: [
+      {
+        id: "rev_1",
+        revision: 1,
+        approval_status: "approved",
+        spec: { version: 1, apt: ["git"] },
+        spec_hash: "h1",
+        dockerfile: "FROM base",
+        created_at: "2026-10-20T00:00:00Z",
+      },
+      {
+        id: "rev_2",
+        revision: 2,
+        approval_status: "pending",
+        spec: { version: 1, apt: ["jq"] },
+        spec_hash: "h2",
+        dockerfile: "FROM base",
+        created_at: "2026-10-21T00:00:00Z",
+      },
+      {
+        id: "rev_3",
+        revision: 3,
+        approval_status: "rejected",
+        spec: { version: 1, apt: ["ripgrep"] },
+        spec_hash: "h3",
+        dockerfile: "FROM base",
+        created_at: "2026-10-22T00:00:00Z",
+      },
+    ],
+  } as never);
+
+  setup({ from: "cim_empty_rev" });
+  expect(await screen.findByText(/已从模板「Empty Rev」（r3）复制配方/)).toBeVisible();
+  expect(screen.getByLabelText("系统包（apt）")).toHaveValue("ripgrep");
 });
 
 it("prompts before overwriting a partially filled env row when switching presets", async () => {

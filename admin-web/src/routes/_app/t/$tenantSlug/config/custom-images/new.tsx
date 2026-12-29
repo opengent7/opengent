@@ -10,6 +10,8 @@ export const Route = createFileRoute("/_app/t/$tenantSlug/config/custom-images/n
 
 function NewCustomImageRoute() {
   const { tenantSlug } = Route.useParams();
-  const { project, preset } = Route.useSearch();
-  return <CreateCustomImagePage tenant={tenantSlug} project={project} preset={preset} />;
+  const { project, preset, from } = Route.useSearch();
+  return (
+    <CreateCustomImagePage tenant={tenantSlug} project={project} preset={preset} from={from} />
+  );
 }

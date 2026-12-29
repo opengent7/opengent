@@ -77,6 +77,8 @@ export const customImageKeys = {
     [...customImageKeys.all(tenant), "project-images", project] as const,
   instances: (tenant: string, id: string) =>
     [...customImageKeys.detail(tenant, id), "instances"] as const,
+  cloneSession: (tenant: string, id: string, sessionId: number) =>
+    [...customImageKeys.detail(tenant, id), "clone-session", sessionId] as const,
 };
 
 export const customImagesQuery = (tenant: string, project?: string) =>

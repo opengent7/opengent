@@ -70,6 +70,7 @@ type InstancesTableProps = {
   onFiltersChange: (patch: Partial<InstanceFilters>) => void;
   fixedProject?: string;
   onCreateInstance?: () => void;
+  emptyCreateVariant?: "default" | "outline";
 };
 
 export function InstancesTable({
@@ -78,11 +79,13 @@ export function InstancesTable({
   onFiltersChange,
   fixedProject,
   onCreateInstance,
+  emptyCreateVariant = "default",
 }: InstancesTableProps) {
   const { t } = useTranslation(["instances", "common", "status"]);
   const navigate = useNavigate();
   const canViewProjects = useCan("projects.view");
   const canViewMachines = useCan("machines.view");
+  const canViewTemplates = useCan("custom_images.view");
   const f = fixedProject ? { ...filters, project: fixedProject } : filters;
   const query = useQuery(instancesQuery(tenant, f));
   const projects = useQuery(tenantProjectsQuery(tenant));
@@ -592,12 +595,36 @@ export function InstancesTable({
                 icon: LayersIcon,
                 title: t("instances:empty.title"),
                 description: t("instances:empty.description"),
-                ...(onCreateInstance
+                ...(onCreateInstance || canViewTemplates
                   ? {
                       action: (
-                        <Button size="sm" onClick={onCreateInstance}>
-                          {t("instances:create.button")}
-                        </Button>
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          {onCreateInstance ? (
+                            <Button
+                              size="sm"
+                              variant={emptyCreateVariant}
+                              onClick={onCreateInstance}
+                            >
+                              {t("instances:create.button")}
+                            </Button>
+                          ) : null}
+                          {canViewTemplates ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              nativeButton={false}
+                              render={
+                                <Link
+                                  to="/t/$tenantSlug/config/custom-images"
+                                  params={{ tenantSlug: tenant }}
+                                  search={f.project ? { project: f.project } : {}}
+                                />
+                              }
+                            >
+                              {t("instances:create.browseTemplates")}
+                            </Button>
+                          ) : null}
+                        </div>
                       ),
                     }
                   : {}),

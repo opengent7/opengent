@@ -60,13 +60,17 @@ describe("URL search param coercion & fallback boundary matrix", () => {
   });
 
   it("parses malformed newCustomImageSearch and customImageSearch params safely", () => {
-    expect(newCustomImageSearch.parse({ preset: true, project: 42 })).toEqual({
+    expect(newCustomImageSearch.parse({ preset: true, project: 42, from: 99 })).toEqual({
       preset: "true",
       project: "42",
+      from: "99",
     });
-    expect(newCustomImageSearch.parse({ preset: ["a", "b"], project: "" })).toEqual({
+    expect(
+      newCustomImageSearch.parse({ preset: ["a", "b"], project: "", from: ["x", "y"] }),
+    ).toEqual({
       preset: undefined,
       project: undefined,
+      from: undefined,
     });
 
     expect(

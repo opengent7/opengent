@@ -14,23 +14,53 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import type { TenantAccess } from "~/features/access/permissions";
 import { InstancesTable } from "~/features/instances/components/InstancesTable";
 import { i18n } from "~/i18n";
 import { Profile, trackSearchRenders } from "~/test/searchRenders";
+
+const accessMock = vi.hoisted(() =>
+  vi.fn<() => TenantAccess | null>(() => ({
+    tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+    isSuperAdmin: false,
+    tenantRole: "tenant_admin",
+    viaPlatform: false,
+    managedProjectIds: [],
+  })),
+);
+
+vi.mock("~/features/shell/context", () => ({
+  useCurrentAccess: accessMock,
+}));
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
-function renderTable(onFiltersChange = vi.fn()) {
+function renderTable(
+  onFiltersChange = vi.fn(),
+  props: {
+    filters?: { project?: string };
+    fixedProject?: string;
+    onCreateInstance?: () => void;
+    emptyCreateVariant?: "default" | "outline";
+  } = {},
+) {
   const rootRoute = createRootRoute({ component: Outlet });
   const listRoute = createRoute({
     getParentRoute: () => rootRoute,
     path: "/t/$tenantSlug/instances",
     component: () => (
       <Profile>
-        <InstancesTable tenant="acme" filters={{}} onFiltersChange={onFiltersChange} />
+        <InstancesTable
+          tenant="acme"
+          filters={props.filters ?? {}}
+          fixedProject={props.fixedProject}
+          onCreateInstance={props.onCreateInstance}
+          emptyCreateVariant={props.emptyCreateVariant}
+          onFiltersChange={onFiltersChange}
+        />
       </Profile>
     ),
   });
@@ -39,8 +69,13 @@ function renderTable(onFiltersChange = vi.fn()) {
     path: "/t/$tenantSlug/instances/$instanceId",
     component: () => null,
   });
+  const templatesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: "/t/$tenantSlug/config/custom-images",
+    component: () => null,
+  });
   const router = createRouter({
-    routeTree: rootRoute.addChildren([listRoute, detailRoute]),
+    routeTree: rootRoute.addChildren([listRoute, detailRoute, templatesRoute]),
     history: createMemoryHistory({ initialEntries: ["/t/acme/instances"] }),
   });
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -149,4 +184,25 @@ it("isolates six keystrokes from table rows", async () => {
   act(() => vi.advanceTimersByTime(300));
   expect(onFiltersChange).toHaveBeenCalledExactlyOnceWith({ q: "abcdef", cursor: undefined });
   expect(screen.getByRole("textbox")).toHaveValue("abcdef");
+});
+
+it("preserves fixedProject over conflicting URL filters in empty-state Browse templates link", async () => {
+  vi.spyOn(api.instances, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+  vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+
+  renderTable(vi.fn(), {
+    fixedProject: "prj_fixed",
+    filters: { project: "prj_url_other" },
+    onCreateInstance: vi.fn(),
+    emptyCreateVariant: "outline",
+  });
+
+  const browse = await screen.findByRole("link", {
+    name: i18n.t("instances:create.browseTemplates"),
+  });
+  expect(browse).toHaveAttribute("href", "/t/acme/config/custom-images?project=prj_fixed");
+  const createBtn = screen.getByRole("button", { name: i18n.t("instances:create.button") });
+  expect(createBtn).toHaveClass("bg-background");
 });

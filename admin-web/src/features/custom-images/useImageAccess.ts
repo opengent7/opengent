@@ -57,6 +57,21 @@ export function useCanCreateImage(): boolean {
   );
 }
 
+export function useCanReadImageRevisions(
+  img: Pick<CustomImage, "scope" | "project_id" | "allowed_project_ids">,
+): boolean {
+  const access = useCurrentAccess();
+  if (!access) return false;
+  if (isTenantAdmin(access)) return true;
+  if (img.scope === "project") {
+    return Boolean(img.project_id && access.managedProjectIds.includes(img.project_id));
+  }
+  const allowed = img.allowed_project_ids ?? [];
+  return allowed.length === 0
+    ? access.managedProjectIds.length > 0
+    : allowed.some((id) => access.managedProjectIds.includes(id));
+}
+
 export function useImageScopes(): { tenantScope: boolean; projectIds: readonly string[] | "all" } {
   const access = useCurrentAccess();
   const blocked = useImageWriteBlocked();
