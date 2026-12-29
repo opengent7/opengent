@@ -59,7 +59,7 @@ describe("SkillDialog 4-tab creation", () => {
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={onClose} />);
 
-    await user.type(screen.getByLabelText("仓库链接或命令"), "acme/skills");
+    await user.type(await screen.findByLabelText("仓库链接或命令"), "acme/skills");
     await user.click(screen.getByRole("button", { name: "查找 Skill" }));
 
     await waitFor(() => expect(probeSpy).toHaveBeenCalledTimes(1));
@@ -106,7 +106,7 @@ describe("SkillDialog 4-tab creation", () => {
     const onClose = vi.fn();
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={onClose} />);
-    await user.click(screen.getByRole("tab", { name: "上传 zip" }));
+    await user.click(await screen.findByRole("tab", { name: "上传 zip" }));
 
     const file = new File(["PK\x03\x04"], "bundle.zip", { type: "application/zip" });
     await user.upload(screen.getByLabelText("选择 zip 文件"), file);
@@ -146,7 +146,7 @@ describe("SkillDialog 4-tab creation", () => {
     });
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.click(screen.getByRole("tab", { name: "手动编写" }));
+    await user.click(await screen.findByRole("tab", { name: "手动编写" }));
     await user.type(screen.getByLabelText("名称"), "release-notes");
     await user.type(screen.getByLabelText("说明"), "Draft release notes");
     await user.type(screen.getByLabelText("SKILL.md 内容（可选）"), "# Instructions\nBe concise.");
@@ -183,7 +183,7 @@ describe("SkillDialog 4-tab creation", () => {
     });
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.click(screen.getByRole("tab", { name: "市场" }));
+    await user.click(await screen.findByRole("tab", { name: "市场" }));
 
     expect(await screen.findByText("Acme Review")).toBeVisible();
     expect(listMarket).toHaveBeenCalled();
@@ -231,7 +231,7 @@ describe("SkillDialog 4-tab creation", () => {
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={onClose} />);
 
-    await user.type(screen.getByLabelText("仓库链接或命令"), "acme/skills");
+    await user.type(await screen.findByLabelText("仓库链接或命令"), "acme/skills");
     await user.click(screen.getByRole("button", { name: "查找 Skill" }));
     await screen.findByText("skills/alpha");
 
@@ -319,7 +319,7 @@ describe("SkillDialog 4-tab creation", () => {
     const onClose = vi.fn();
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={onClose} />);
-    await user.click(screen.getByRole("tab", { name: "上传 zip" }));
+    await user.click(await screen.findByRole("tab", { name: "上传 zip" }));
 
     const file = new File(["PK\x03\x04"], "bundle.zip", { type: "application/zip" });
     await user.upload(screen.getByLabelText("选择 zip 文件"), file);

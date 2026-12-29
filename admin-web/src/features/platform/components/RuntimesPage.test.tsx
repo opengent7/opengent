@@ -465,7 +465,7 @@ describe("RuntimesPage auto-register & legacy fallback", () => {
         <RuntimesPage tab="rollouts" onTabChange={onTabChange} />
       </QueryClientProvider>,
     );
-    expect(screen.getByTestId("mock-runtime-rollouts")).toBeVisible();
+    expect(await screen.findByTestId("mock-runtime-rollouts")).toBeVisible();
 
     await user.click(screen.getByRole("tab", { name: i18n.t("platform:runtimes.tabs.policy") }));
     expect(onTabChange).toHaveBeenCalledWith("policy");

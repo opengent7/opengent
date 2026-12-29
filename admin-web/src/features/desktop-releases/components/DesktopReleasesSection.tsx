@@ -13,6 +13,7 @@ import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { FilterSelect } from "~/components/FilterSelect";
 import { HelpTip } from "~/components/HelpTip";
+import { LazyDeferredDialog } from "~/components/LazyPanelBoundary";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -26,7 +27,6 @@ import {
   desktopReleasePolicyQuery,
   desktopReleasesQuery,
 } from "~/features/desktop-releases/api";
-import { CreateDesktopReleaseDialog } from "~/features/desktop-releases/components/CreateDesktopReleaseDialog";
 import { desktopPolicySchema } from "~/features/desktop-releases/schema";
 import { runtimesQuery } from "~/features/platform/api";
 import { findDesktopPolicyMismatches } from "~/features/platform/desktopPolicyAlignment";
@@ -39,6 +39,11 @@ type PolicyUpdate = components["schemas"]["DesktopChannelPolicyUpdate"];
 
 const CHANNELS: readonly Release["channel"][] = ["stable", "beta"];
 const PLATFORMS: readonly Release["platform"][] = ["mac", "win", "linux"];
+
+const loadCreateDesktopReleaseDialog = () =>
+  import("~/features/desktop-releases/components/CreateDesktopReleaseDialog").then((m) => ({
+    default: m.CreateDesktopReleaseDialog,
+  }));
 
 export function DesktopReleasesSection() {
   const { t } = useTranslation(["platform", "common"]);
@@ -181,7 +186,13 @@ export function DesktopReleasesSection() {
           />
         </CardContent>
       </Card>
-      {creating ? <CreateDesktopReleaseDialog onClose={() => setCreating(false)} /> : null}
+      {creating ? (
+        <LazyDeferredDialog
+          load={loadCreateDesktopReleaseDialog}
+          componentProps={{ onClose: () => setCreating(false) }}
+          onClose={() => setCreating(false)}
+        />
+      ) : null}
       {policies.isPending ? (
         <Skeleton className="h-64" />
       ) : policies.isError ? (
