@@ -464,8 +464,16 @@ func (h *Hub) watchInstance(ctx context.Context, s *session) <-chan struct{} {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
+				serialBefore := effectiveSessionSerial(s)
 				if err := h.checkInstanceSession(ctx, s, true); err != nil {
-					s.cancel()
+					if isCertExpired(s, time.Now()) {
+						s.cancel()
+						return
+					}
+					if effectiveSessionSerial(s) != serialBefore {
+						continue
+					}
+					s.cancelIfSerial(serialBefore, nil)
 					return
 				}
 			}

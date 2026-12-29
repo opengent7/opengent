@@ -506,6 +506,9 @@ func (h *Hub) Connect(stream grpc.BidiStreamingServer[tunnelv1.AgentMessage, tun
 					continue
 				}
 				if msg.GetHeartbeat() == nil && h.checkInstanceSession(ctx, s, false) != nil {
+					if s.replacement.Load() != nil && !isCertExpired(s, time.Now()) {
+						continue
+					}
 					recvErr <- status.Error(codes.PermissionDenied, "instance session replaced")
 					return
 				}

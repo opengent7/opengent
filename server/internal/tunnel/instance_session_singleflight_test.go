@@ -9,8 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/opengent7/opengent/server/internal/cache"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
 type gatedSessionValidator struct {
@@ -181,6 +185,31 @@ func waitForSignal(t *testing.T, ch <-chan struct{}, desc string) {
 	}
 }
 
+func waitForError(t *testing.T, ch <-chan error, desc string) error {
+	t.Helper()
+	select {
+	case err := <-ch:
+		return err
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for %s", desc)
+		return nil
+	}
+}
+
+func waitForGroup(t *testing.T, wg *sync.WaitGroup, desc string) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+}
+
 func waitForPendingWaiters(t *testing.T, h *Hub, s *session, serial string, want int) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -244,7 +273,7 @@ func TestCheckInstanceSessionSingleflightCoalescesStampede(t *testing.T) {
 		waitForPendingWaiters(t, h, s, "ser_1", callers-1)
 
 		close(v.release)
-		wg.Wait()
+		waitForGroup(t, &wg, "200 stampede callers")
 
 		for i, err := range errs {
 			if err != nil {
@@ -303,7 +332,7 @@ func TestCheckInstanceSessionSingleflightCoalescesStampede(t *testing.T) {
 		waitForPendingWaiters(t, h, s, "ser_b1", callers-1)
 
 		close(base.release)
-		wg.Wait()
+		waitForGroup(t, &wg, "100 binding stampede callers")
 
 		for i, err := range errs {
 			if err != nil {
@@ -376,10 +405,10 @@ func TestCheckInstanceSessionLinearizableRevocation(t *testing.T) {
 		owners.mu.Unlock()
 		close(owners.release)
 
-		if err := <-errA; err != nil {
+		if err := waitForError(t, errA, "caller A result"); err != nil {
 			t.Fatalf("caller A (started before revocation) err = %v, want nil", err)
 		}
-		wg.Wait()
+		waitForGroup(t, &wg, "post-revocation callers")
 		for i, err := range lateErrs {
 			if !errors.Is(err, errInstanceSessionStale) {
 				t.Fatalf("post-revocation caller %d err = %v, want errInstanceSessionStale", i, err)
@@ -430,10 +459,10 @@ func TestCheckInstanceSessionLinearizableRevocation(t *testing.T) {
 		waitForPendingWaiters(t, h, s, "ser_1", 1)
 
 		close(v.release)
-		if err := <-errA; err != nil {
+		if err := waitForError(t, errA, "caller A result"); err != nil {
 			t.Fatalf("caller A err = %v, want nil", err)
 		}
-		if err := <-errB; !errors.Is(err, errInstanceSessionStale) {
+		if err := waitForError(t, errB, "caller B result"); !errors.Is(err, errInstanceSessionStale) {
 			t.Fatalf("caller B (started after revocation) err = %v, want errInstanceSessionStale", err)
 		}
 		if got := v.validateCalls.Load(); got != 2 {
@@ -497,17 +526,12 @@ func TestCheckInstanceSessionSingleflightCanceledCallerDoesNotPoisonWaiters(t *t
 		waitForPendingWaiters(t, h, s, "ser_1", waiters)
 
 		leaderCancel()
-		select {
-		case err := <-leaderErr:
-			if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNodeOffline) {
-				t.Fatalf("leader err = %v, want context.Canceled", err)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("canceled leader did not return promptly")
+		if err := waitForError(t, leaderErr, "canceled leader result"); !errors.Is(err, context.Canceled) || errors.Is(err, ErrNodeOffline) {
+			t.Fatalf("leader err = %v, want context.Canceled", err)
 		}
 		waitForSignal(t, v.ctxDone, "solo leader flight ctx cancel")
 
-		wg.Wait()
+		waitForGroup(t, &wg, "promoted pending waiters")
 		for i, err := range waiterErrs {
 			if err != nil {
 				t.Fatalf("waiter %d error = %v, want nil", i, err)
@@ -553,13 +577,13 @@ func TestCheckInstanceSessionSingleflightCanceledCallerDoesNotPoisonWaiters(t *t
 		waitForPendingWaiters(t, h, s, "ser_1", 1)
 
 		bCancel()
-		if err := <-errB; !errors.Is(err, context.Canceled) {
+		if err := waitForError(t, errB, "canceled pending waiter result"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("canceled pending waiter err = %v, want context.Canceled", err)
 		}
 		waitForPendingWaiters(t, h, s, "ser_1", 0)
 
 		close(v.release)
-		if err := <-errA; err != nil {
+		if err := waitForError(t, errA, "caller A result"); err != nil {
 			t.Fatalf("caller A err = %v, want nil", err)
 		}
 		if got := v.validateCalls.Load(); got != 1 {
@@ -603,13 +627,13 @@ func TestCheckInstanceSessionSingleflightCanceledCallerDoesNotPoisonWaiters(t *t
 		v.mu.Unlock()
 		close(firstRelease)
 
-		if err := <-errLeader; err != nil {
+		if err := waitForError(t, errLeader, "first flight result"); err != nil {
 			t.Fatalf("first flight err = %v", err)
 		}
 		waitForSignal(t, v.entered, "shared batch active entry")
 
 		c1Cancel()
-		if err := <-errC1; !errors.Is(err, context.Canceled) {
+		if err := waitForError(t, errC1, "canceled sibling c1 result"); !errors.Is(err, context.Canceled) {
 			t.Fatalf("c1 err = %v, want context.Canceled", err)
 		}
 		select {
@@ -618,7 +642,7 @@ func TestCheckInstanceSessionSingleflightCanceledCallerDoesNotPoisonWaiters(t *t
 		default:
 		}
 		close(batchRelease)
-		if err := <-errC2; err != nil {
+		if err := waitForError(t, errC2, "surviving sibling c2 result"); err != nil {
 			t.Fatalf("c2 err = %v, want nil", err)
 		}
 	})
@@ -664,7 +688,7 @@ func TestCheckInstanceSessionSingleflightErrorCancelOnceAndNoNegativeCaching(t *
 	waitForPendingWaiters(t, h, s, "ser_1", callers-1)
 
 	close(v.release)
-	wg.Wait()
+	waitForGroup(t, &wg, "50 error callers")
 
 	for i, err := range errs {
 		if !errors.Is(err, errInstanceSessionStale) {
@@ -741,10 +765,10 @@ func TestCheckInstanceSessionSingleflightSessionAndTenantIsolation(t *testing.T)
 	waitForSignal(t, v.entered, "sA2 independent flight entry")
 
 	close(v.release)
-	if err := <-errA1; err != nil {
+	if err := waitForError(t, errA1, "sA1 result"); err != nil {
 		t.Fatalf("sA1 err = %v, want nil", err)
 	}
-	if err := <-errA2; !errors.Is(err, errInstanceSessionStale) {
+	if err := waitForError(t, errA2, "sA2 result"); !errors.Is(err, errInstanceSessionStale) {
 		t.Fatalf("sA2 err = %v, want errInstanceSessionStale", err)
 	}
 	if got := v.validateCalls.Load(); got != 3 {
@@ -795,7 +819,7 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 			t.Fatal("setReplacement returned false")
 		}
 		close(v.release)
-		wg.Wait()
+		waitForGroup(t, &wg, "replacement mid-flight callers")
 
 		for i, err := range errs {
 			if !errors.Is(err, errInstanceSessionStale) {
@@ -847,7 +871,7 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 			t.Fatal("setReplacement returned false")
 		}
 		close(v.release)
-		wg.Wait()
+		waitForGroup(t, &wg, "replacement error callers")
 
 		for i, err := range errs {
 			if !errors.Is(err, errInstanceSessionStale) {
@@ -895,7 +919,7 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 		h.mu.Unlock()
 		close(v.release)
 
-		if err := <-errCh; !errors.Is(err, errInstanceSessionStale) {
+		if err := waitForError(t, errCh, "s1 swap result"); !errors.Is(err, errInstanceSessionStale) {
 			t.Fatalf("s1 err = %v, want errInstanceSessionStale after session swap", err)
 		}
 	})
@@ -923,13 +947,8 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 		waitForSignal(t, v.entered, "s validator entry")
 
 		close(s.done)
-		select {
-		case err := <-errCh:
-			if !errors.Is(err, errInstanceSessionStale) {
-				t.Fatalf("err = %v, want errInstanceSessionStale", err)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("waiter did not unblock on s.done")
+		if err := waitForError(t, errCh, "waiter unblock on s.done"); !errors.Is(err, errInstanceSessionStale) {
+			t.Fatalf("err = %v, want errInstanceSessionStale", err)
 		}
 		waitForSignal(t, v.ctxDone, "in-flight validator ctx cancel on s.done")
 	})
@@ -967,6 +986,176 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 		}
 		if got := v.validateCalls.Load(); got != 2 {
 			t.Fatalf("validateCalls = %d, want 2", got)
+		}
+	})
+}
+
+func TestWatchInstanceAndControlStreamPreserveRenewalGrace(t *testing.T) {
+	t.Run("watchInstance_continues_after_mid_flight_replacement_then_cancels_on_new_serial_revocation", func(t *testing.T) {
+		v := newGatedSessionValidator()
+		v.blockAll = true
+		v.blockOnce = true
+		id := ids.New(ids.Instance)
+		v.serials[id] = "ser_new"
+
+		watchCtx, watchCancel := context.WithCancel(t.Context())
+		defer watchCancel()
+
+		var cancelCount atomic.Int64
+		h := NewHub(HubConfig{
+			Logger:    quiet,
+			Instances: v,
+			OwnerTTL:  30 * time.Millisecond,
+		})
+		s := &session{
+			nodeID:        id,
+			certSerial:    "ser_old",
+			certExpiresAt: time.Now().Add(time.Hour),
+			gen:           "1",
+			instance:      true,
+			done:          make(chan struct{}),
+			cancel: func() {
+				cancelCount.Add(1)
+				watchCancel()
+			},
+		}
+		h.sessions[id] = s
+
+		done := h.watchInstance(watchCtx, s)
+		waitForSignal(t, v.entered, "watchInstance first tick entry")
+
+		if !s.setReplacement("ser_new") {
+			t.Fatal("setReplacement returned false")
+		}
+		close(v.release)
+
+		deadline := time.Now().Add(2 * time.Second)
+		for v.validateCalls.Load() < 3 {
+			if time.Now().After(deadline) {
+				t.Fatalf("watchInstance stopped after mid-flight replacement; validateCalls=%d cancelCount=%d", v.validateCalls.Load(), cancelCount.Load())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := cancelCount.Load(); got != 0 {
+			t.Fatalf("watchInstance canceled renewed session %d times, want 0", got)
+		}
+
+		v.instanceRecorder.mu.Lock()
+		v.serials[id] = "ser_revoked"
+		v.instanceRecorder.mu.Unlock()
+
+		waitForSignal(t, done, "watchInstance exit after new serial revocation")
+		if got := cancelCount.Load(); got == 0 {
+			t.Fatal("watchInstance did not cancel session after replacement serial was revoked")
+		}
+	})
+
+	t.Run("watchInstance_cancels_immediately_on_cert_expiry_even_with_replacement", func(t *testing.T) {
+		v := newGatedSessionValidator()
+		v.blockAll = true
+		v.blockOnce = true
+		id := ids.New(ids.Instance)
+		v.serials[id] = "ser_new"
+
+		watchCtx, watchCancel := context.WithCancel(t.Context())
+		defer watchCancel()
+
+		var cancelCount atomic.Int64
+		h := NewHub(HubConfig{
+			Logger:    quiet,
+			Instances: v,
+			OwnerTTL:  30 * time.Millisecond,
+		})
+		s := &session{
+			nodeID:        id,
+			certSerial:    "ser_old",
+			certExpiresAt: time.Now().Add(25 * time.Millisecond),
+			gen:           "1",
+			instance:      true,
+			done:          make(chan struct{}),
+			cancel: func() {
+				cancelCount.Add(1)
+				watchCancel()
+			},
+		}
+		h.sessions[id] = s
+
+		done := h.watchInstance(watchCtx, s)
+		waitForSignal(t, v.entered, "watchInstance cert expiry entry")
+		if !s.setReplacement("ser_new") {
+			t.Fatal("setReplacement returned false")
+		}
+		time.Sleep(35 * time.Millisecond)
+		close(v.release)
+
+		waitForSignal(t, done, "watchInstance exit on expired cert")
+		if got := cancelCount.Load(); got == 0 {
+			t.Fatal("watchInstance did not cancel session when certificate expired")
+		}
+	})
+
+	t.Run("control_stream_recv_continues_after_mid_flight_replacement", func(t *testing.T) {
+		p := startPlatform(t)
+		v := newGatedSessionValidator()
+		v.instanceRecorder = p.instances
+		p.hub.cfg.Instances = v
+
+		id := ids.New(ids.Instance)
+		e := p.enrollInstance(t, id)
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+
+		_, ctl := connectTunnel(ctx, t, p.hubAddr, e)
+		waitFor(t, p.instances.connected, "instance connected")
+
+		p.hub.mu.RLock()
+		s := p.hub.sessions[id]
+		p.hub.mu.RUnlock()
+		if s == nil {
+			t.Fatal("missing hub session")
+		}
+
+		v.mu.Lock()
+		v.blockAll = true
+		v.blockOnce = true
+		v.mu.Unlock()
+		v.instanceRecorder.mu.Lock()
+		v.serials[id] = "ser_new"
+		v.instanceRecorder.mu.Unlock()
+
+		if err := ctl.Send(&tunnelv1.AgentMessage{
+			Payload: &tunnelv1.AgentMessage_NodeInfo{NodeInfo: &tunnelv1.NodeInfo{}},
+		}); err != nil {
+			t.Fatalf("send NodeInfo: %v", err)
+		}
+		waitForSignal(t, v.entered, "control stream checkInstanceSession entry")
+
+		if !s.setReplacement("ser_new") {
+			t.Fatal("setReplacement returned false")
+		}
+		close(v.release)
+
+		if err := ctl.Send(&tunnelv1.AgentMessage{
+			Payload: &tunnelv1.AgentMessage_Heartbeat{Heartbeat: &tunnelv1.Heartbeat{}},
+		}); err != nil {
+			t.Fatalf("send Heartbeat after mid-flight replacement: %v", err)
+		}
+
+		select {
+		case <-s.done:
+			t.Fatal("control stream prematurely closed session during renewal grace")
+		case <-time.After(100 * time.Millisecond):
+		}
+
+		recvDone := make(chan error, 1)
+		go func() {
+			_, err := ctl.Recv()
+			recvDone <- err
+		}()
+		s.cancel()
+		err := waitForError(t, recvDone, "control stream close after explicit cancel")
+		if status.Code(err) != codes.Aborted {
+			t.Fatalf("control stream close code = %v, want Aborted (not PermissionDenied)", err)
 		}
 	})
 }
@@ -1016,7 +1205,7 @@ func TestCheckInstanceSessionKeepAliveBypassesReadCoalescing(t *testing.T) {
 	}
 
 	close(v.release)
-	if err := <-readErr; err != nil {
+	if err := waitForError(t, readErr, "read check result"); err != nil {
 		t.Fatalf("read check err = %v, want nil", err)
 	}
 	if got := owners.getCalls.Load(); got != 1 {
@@ -1056,7 +1245,7 @@ func TestCheckInstanceSessionSingleflightZeroGoroutineLeak(t *testing.T) {
 				_ = h.checkInstanceSession(t.Context(), s, false)
 			}()
 		}
-		wg.Wait()
+		waitForGroup(t, &wg, "goroutine leak wave")
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
