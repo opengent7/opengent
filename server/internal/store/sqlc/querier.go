@@ -977,7 +977,11 @@ type Querier interface {
 	ListLLMAttemptsForReconciliation(ctx context.Context, arg ListLLMAttemptsForReconciliationParams) ([]ListLLMAttemptsForReconciliationRow, error)
 	ListLLMBackendCosts(ctx context.Context, arg ListLLMBackendCostsParams) ([]ListLLMBackendCostsRow, error)
 	// 先在 page CTE 中按过滤条件与游标分页截断到 page_limit 行，再仅对当前页做 llm_attempts / model_providers / LATERAL 聚合。
-	// retried_only=true 走 llm_attempts(attempt_no=2) 局部索引分支，避免扫描全部未重试请求。
+	// 四个互斥分支按 One-Time Filter 路由，保证预编译通用计划（Call #6+）仍命中对应局部索引且不重复不漏行：
+	// 1. page_retried:        retried_only = true -> llm_attempts(attempt_no = 2)
+	// 2. page_error_class:    retried_only = false AND error_class 非空且 <> 'none' -> llm_usage_events_tenant_error_class
+	// 3. page_non_ok_status:  retried_only = false AND error_class 为空或 'none' AND status 非空且 <> 'succeeded' -> llm_usage_events_tenant_non_ok_status
+	// 4. page_all:            其余组合 -> llm_usage_events_tenant_occurred(_event)
 	ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error)
 	ListLatestRuntimeVerificationsByIDs(ctx context.Context, runtimeVersionIds []string) ([]RuntimeVerification, error)
 	// scope: platform 控制面启动时把旧供应商的 Key 迁移为密钥。
