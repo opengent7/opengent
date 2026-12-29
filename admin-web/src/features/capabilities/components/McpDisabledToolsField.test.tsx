@@ -194,4 +194,83 @@ describe("McpDisabledToolsField", () => {
     ).toBeVisible();
     await waitFor(() => expect(screen.getAllByRole("checkbox").length).toBeLessThan(25));
   });
+
+  it("preserves scrollTop and reaches the last row when wrapped descriptions exceed estimated height", async () => {
+    const user = userEvent.setup();
+    const longTools: Tool[] = Array.from({ length: 200 }, (_, i) => ({
+      name: `tool_${String(i).padStart(4, "0")}`,
+      description: `Detailed multi-line description for operation ${i} explaining arguments and remote side effects`,
+    }));
+    const { container } = render(<Harness initialTools={longTools} />);
+
+    const scroller = container.querySelector(".overflow-y-auto") as HTMLDivElement;
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 192 });
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 14000 });
+
+    const realBottom = 14000 - 192;
+    scroller.scrollTop = realBottom;
+    fireEvent.scroll(scroller);
+
+    const lastBox = await screen.findByRole("checkbox", { name: /tool_0199/ });
+    expect(scroller.scrollTop).toBe(realBottom);
+    const lastItem = lastBox.closest('[role="listitem"]');
+    expect(lastItem?.getAttribute("aria-setsize")).toBe("200");
+    expect(lastItem?.getAttribute("aria-posinset")).toBe("200");
+
+    await user.click(lastBox);
+    expect(lastBox).not.toBeChecked();
+    expect(scroller.scrollTop).toBe(realBottom);
+
+    scroller.scrollTop = 15000;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(scroller.scrollTop).toBe(realBottom));
+  });
+
+  it("exposes listitem ARIA positions and navigates off-window items via keyboard", async () => {
+    const user = userEvent.setup();
+    render(<Harness initialTools={makeTools(200)} />);
+
+    const list = screen.getByRole("list", {
+      name: i18n.t("capabilities:mcp.disabledTools.discoveredSummary", { count: 200 }),
+    });
+    const initialItems = list.querySelectorAll('[role="listitem"]');
+    expect(initialItems.length).toBeGreaterThan(0);
+    expect(initialItems.length).toBeLessThan(25);
+    expect(initialItems[0]?.getAttribute("aria-setsize")).toBe("200");
+    expect(initialItems[0]?.getAttribute("aria-posinset")).toBe("1");
+    expect(screen.queryByRole("checkbox", { name: /tool_0199/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /tool_0013/ })).toBeNull();
+
+    const firstBox = screen.getByRole("checkbox", { name: /tool_0000/ });
+    firstBox.focus();
+
+    await user.keyboard("{End}");
+    const lastBox = await screen.findByRole("checkbox", { name: /tool_0199/ });
+    await waitFor(() => expect(lastBox).toHaveFocus());
+    expect(lastBox.closest('[role="listitem"]')?.getAttribute("aria-posinset")).toBe("200");
+
+    await user.keyboard("{ArrowUp}");
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: /tool_0198/ })).toHaveFocus());
+
+    await user.keyboard("{Home}");
+    const topBox = await screen.findByRole("checkbox", { name: /tool_0000/ });
+    await waitFor(() => expect(topBox).toHaveFocus());
+
+    await user.keyboard("{ArrowDown}");
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: /tool_0001/ })).toHaveFocus());
+
+    for (let step = 0; step < 3; step += 1) {
+      await user.keyboard("{PageDown}");
+    }
+    const box13 = await screen.findByRole("checkbox", { name: /tool_0013/ });
+    await waitFor(() => expect(box13).toHaveFocus());
+    expect(box13.closest('[role="listitem"]')?.getAttribute("aria-posinset")).toBe("14");
+
+    await user.keyboard("{PageUp}");
+    const box9 = await screen.findByRole("checkbox", { name: /tool_0009/ });
+    await waitFor(() => expect(box9).toHaveFocus());
+
+    await user.keyboard(" ");
+    expect(box9).not.toBeChecked();
+  });
 });
