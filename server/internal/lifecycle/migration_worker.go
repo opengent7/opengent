@@ -107,6 +107,10 @@ type MigrationVerifyResult struct {
 	VerifyDeadline         time.Time
 }
 
+type MigrationRollbackResult struct {
+	VerifiedState domain.InstanceState
+}
+
 type MigrationDriver interface {
 	FreezeAndCaptureSource(ctx context.Context, mig sqlc.InstanceTargetMigration) (MigrationCaptureResult, error)
 	ProvisionCandidate(ctx context.Context, mig sqlc.InstanceTargetMigration) (MigrationCandidateProvisionResult, error)
@@ -115,7 +119,7 @@ type MigrationDriver interface {
 	ActivateDestination(ctx context.Context, mig sqlc.InstanceTargetMigration) error
 	ParkDestinationOffline(ctx context.Context, mig sqlc.InstanceTargetMigration) (domain.CleanBootWatermark, error)
 	CleanupCandidate(ctx context.Context, mig sqlc.InstanceTargetMigration) error
-	RestoreSourceAfterRollback(ctx context.Context, mig sqlc.InstanceTargetMigration) error
+	RestoreSourceAfterRollback(ctx context.Context, mig sqlc.InstanceTargetMigration) (MigrationRollbackResult, error)
 }
 
 var ErrMigrationDriverNotConfigured = errors.New("target migration driver is not configured")
@@ -1043,13 +1047,23 @@ func (c *Controller) stepMigrationRollbackSource(ctx context.Context, drv Migrat
 	if err != nil {
 		return err
 	}
+	var rollbackRes MigrationRollbackResult
 	if !quarantined {
-		if err := drv.RestoreSourceAfterRollback(ctx, mig); err != nil {
-			return err
+		var rerr error
+		rollbackRes, rerr = drv.RestoreSourceAfterRollback(ctx, mig)
+		if rerr != nil {
+			return rerr
 		}
 	}
 	targetState := domain.InstanceState(mig.SourcePriorState)
-	if !domain.CanTransitionOnMigrationRollback(domain.StateRebuilding, targetState) {
+	if rollbackRes.VerifiedState != "" {
+		targetState = rollbackRes.VerifiedState
+	}
+	if targetState == domain.StateRunning {
+		if rollbackRes.VerifiedState != domain.StateRunning {
+			targetState = domain.StateStopped
+		}
+	} else if !domain.CanTransitionOnMigrationRollback(domain.StateRebuilding, targetState) {
 		targetState = domain.StateStopped
 	}
 	if quarantined {

@@ -268,6 +268,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		dataOwnerOpID                           string
 		dataVerified                            bool
 		allowCreateData                         bool
+		migID                                   string
+		migRole                                 tunnelv1.MigrationLeaseRole
+		migFenceSeq                             uint64
 		run                                     func(ctx context.Context) error
 	)
 	switch m := msg.GetPayload().(type) {
@@ -332,8 +335,15 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 	case *tunnelv1.ControlMessage_Delete:
 		kind = "delete"
 		opID, instanceID, fenceSeq = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), m.Delete.GetFenceSeq()
-		keep := m.Delete.GetKeepVolume()
+		migID, migRole, migFenceSeq = m.Delete.GetMigrationId(), m.Delete.GetMigrationLeaseRole(), m.Delete.GetMigrationFenceSeq()
+		delReq := m.Delete
+		keep := delReq.GetKeepVolume()
 		run = func(ctx context.Context) error {
+			if delReq.GetMigrationLeaseId() != "" || migID != "" {
+				if code, aerr := a.ensureMigrationLeases().AuthorizeDelete(delReq); aerr != nil {
+					return &migrationAuthError{code: code, msg: aerr.Error()}
+				}
+			}
 			if err := a.prov.Delete(ctx, instanceID, keep); err != nil {
 				return err
 			}
@@ -617,6 +627,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				}
 				a.reportOperation(ctx, instanceID, &tunnelv1.OperationResult{
 					OperationId: opID, Ok: false, ErrorCode: "STATE_PERSIST_ERROR", Message: berr.Error(),
+					MigrationId: migID, MigrationLeaseRole: migRole, MigrationFenceSeq: migFenceSeq,
 				})
 				return
 			}
@@ -663,6 +674,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			OperationId:           opID,
 			Ok:                    err == nil,
 			StorageAbsentVerified: err == nil && storageAbsentVerified,
+			MigrationId:           migID,
+			MigrationLeaseRole:    migRole,
+			MigrationFenceSeq:     migFenceSeq,
 		}
 		if err == nil && dataVerified {
 			res.DataGeneration, res.DataOwnerOpId, res.DataVerified = dataGeneration, dataOwnerOpID, true
@@ -987,6 +1001,10 @@ func statusMsg(s docker.Status) *tunnelv1.InstanceStatus {
 }
 
 func errorCode(err error) string {
+	var authErr *migrationAuthError
+	if errors.As(err, &authErr) && authErr.code != "" {
+		return authErr.code
+	}
 	switch {
 	case errors.Is(err, provider.ErrDataProtectionUnsupported):
 		return provider.CodeDataProtectionUnsupported

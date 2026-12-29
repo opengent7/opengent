@@ -259,13 +259,18 @@ func cloneOperationResult(res *tunnelv1.OperationResult) *tunnelv1.OperationResu
 		Message:               res.GetMessage(),
 		StorageAbsentVerified: res.GetStorageAbsentVerified(),
 		DataGeneration:        res.GetDataGeneration(), DataOwnerOpId: res.GetDataOwnerOpId(), DataVerified: res.GetDataVerified(),
+		MigrationId:        res.GetMigrationId(),
+		MigrationLeaseRole: res.GetMigrationLeaseRole(),
+		MigrationFenceSeq:  res.GetMigrationFenceSeq(),
 	}
 }
 
 func sameResult(a, b *tunnelv1.OperationResult) bool {
 	return a.GetOperationId() == b.GetOperationId() && a.GetOk() == b.GetOk() && a.GetErrorCode() == b.GetErrorCode() &&
 		a.GetStorageAbsentVerified() == b.GetStorageAbsentVerified() && a.GetDataVerified() == b.GetDataVerified() &&
-		a.GetDataOwnerOpId() == b.GetDataOwnerOpId() && a.GetDataGeneration() == b.GetDataGeneration()
+		a.GetDataOwnerOpId() == b.GetDataOwnerOpId() && a.GetDataGeneration() == b.GetDataGeneration() &&
+		a.GetMigrationId() == b.GetMigrationId() && a.GetMigrationLeaseRole() == b.GetMigrationLeaseRole() &&
+		a.GetMigrationFenceSeq() == b.GetMigrationFenceSeq()
 }
 
 func opBaseFromAttempt(attemptID string) string {

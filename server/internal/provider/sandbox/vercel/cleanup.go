@@ -105,6 +105,9 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, req provider.Dele
 		return err
 	}
 	defer release()
+	if handle := strings.TrimSpace(req.ProviderHandle); handle != "" && handle != r.proof.Scope.Name && (r.proof.Session == "" || handle != r.proof.Session) {
+		return fmt.Errorf("%w: provider handle %q does not match sandbox %q", ErrOwnership, handle, r.proof.Scope.Name)
+	}
 	if err := r.purge(ctx); err != nil {
 		return fmt.Errorf("%w: %w", ErrDataCleanupRequired, err)
 	}

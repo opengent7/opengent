@@ -321,8 +321,12 @@ var (
 	_ sandbox.StopStateInspector       = (*Driver)(nil)
 	_ sandbox.TokenDeliverer           = (*Driver)(nil)
 	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver    = (*SessionCappedDriver)(nil)
 	_ sandbox.RunLimiter               = (*SessionCappedDriver)(nil)
 )
+
+func (*Driver) SupportsMigrationHandles() bool { return true }
 
 func NewDriver(p Profile, saasHTTP, selfHostedHTTP *http.Client) sandbox.Driver {
 	return NewDriverWithPolicy(p, saasHTTP, selfHostedHTTP, false, nil)
@@ -556,12 +560,58 @@ type sandboxWire struct {
 	State string `json:"state"`
 }
 
+func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, expectedHandle string) error {
+	var existing sandboxWire
+	status, getErr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(expectedHandle), nil, &existing)
+	if status == http.StatusNotFound {
+		return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrSandboxMissing, expectedHandle)
+	}
+	if getErr != nil {
+		return getErr
+	}
+	obsID := strings.TrimSpace(existing.ID)
+	if obsID == "" || obsID != expectedHandle {
+		return fmt.Errorf("%s: sandbox handle mismatch: got %q, want %q", d.Profile.Descriptor.Driver, obsID, expectedHandle)
+	}
+	switch strings.ToLower(strings.TrimSpace(existing.State)) {
+	case "running":
+		if r.OnCreatedHandle != nil {
+			r.OnCreatedHandle(obsID)
+		}
+		return nil
+	case "stopped", "paused", "suspended", "exited":
+		if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+url.PathEscape(expectedHandle)+"/start", nil, nil); serr != nil {
+			return serr
+		}
+		var after sandboxWire
+		if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(expectedHandle), nil, &after); gerr != nil {
+			return gerr
+		}
+		afterID := strings.TrimSpace(after.ID)
+		if afterID == "" || afterID != expectedHandle {
+			return fmt.Errorf("%s: sandbox handle changed on start: got %q, want %q", d.Profile.Descriptor.Driver, afterID, expectedHandle)
+		}
+		if strings.ToLower(strings.TrimSpace(after.State)) != "running" {
+			return fmt.Errorf("%s: sandbox %s is not running after start (state=%q)", d.Profile.Descriptor.Driver, expectedHandle, after.State)
+		}
+		if r.OnCreatedHandle != nil {
+			r.OnCreatedHandle(afterID)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%s: sandbox %s is not running (state=%q)", d.Profile.Descriptor.Driver, expectedHandle, existing.State)
+	}
+}
+
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
 	if err := d.checkAdmission(ctx); err != nil {
 		return err
 	}
 	if err := d.validateTargetOptions(t); err != nil {
 		return err
+	}
+	if expectedHandle := strings.TrimSpace(r.ExpectedProviderHandle); expectedHandle != "" {
+		return d.ensureByHandle(ctx, t, r, expectedHandle)
 	}
 	var existing sandboxWire
 	status, getErr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing)
@@ -637,12 +687,16 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 }
 
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
+	targetID := strings.TrimSpace(r.ProviderHandle)
+	if targetID == "" {
+		targetID = r.Instance.ID
+	}
 	key := ""
 	if r.AttemptID != "" {
-		key = fmt.Sprintf("stop\x00%s\x00%s\x00%s\x00%d", t.ID, r.Instance.ID, r.AttemptID, r.FenceSeq)
+		key = fmt.Sprintf("stop\x00%s\x00%s\x00%s\x00%d", t.ID, targetID, r.AttemptID, r.FenceSeq)
 	}
 	return d.stopGate.DoRetryOnError(ctx, key, func() error {
-		escaped := url.PathEscape(r.Instance.ID)
+		escaped := url.PathEscape(targetID)
 		if d.Profile.DrainBeforeStop {
 			status, err := d.doJSON(ctx, t, http.MethodPost, "/v1/sandboxes/"+escaped+"/drain", nil, nil)
 			if status == http.StatusNotFound {
@@ -668,11 +722,36 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	if r.KeepData && !d.Profile.SupportsKeepData {
 		return provider.ErrDataNotProtected
 	}
-	path := "/v1/sandboxes/" + url.PathEscape(r.Instance.ID)
+	suffix := ""
 	if r.KeepData {
-		path += "?keep_data=1"
+		suffix = "?keep_data=1"
 	}
-	status, err := d.doJSON(ctx, t, http.MethodDelete, path, nil, nil)
+	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
+		status, err := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(handle)+suffix, nil, nil)
+		if status == http.StatusNotFound {
+			return nil
+		}
+		return err
+	}
+	var existing sandboxWire
+	if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &existing); gerr == nil {
+		if discovered := strings.TrimSpace(existing.ID); discovered != "" && discovered != r.Instance.ID {
+			status, derr := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(discovered)+suffix, nil, nil)
+			if derr != nil && status != http.StatusNotFound {
+				return derr
+			}
+			var check sandboxWire
+			if cstatus, cerr := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID), nil, &check); cstatus == http.StatusNotFound {
+				return nil
+			} else if cerr == nil {
+				switch strings.ToLower(strings.TrimSpace(check.State)) {
+				case "deleted", "terminated", "destroyed":
+					return nil
+				}
+			}
+		}
+	}
+	status, err := d.doJSON(ctx, t, http.MethodDelete, "/v1/sandboxes/"+url.PathEscape(r.Instance.ID)+suffix, nil, nil)
 	if status == http.StatusNotFound {
 		return nil
 	}
@@ -703,12 +782,18 @@ func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, in
 	if lookupID == "" {
 		lookupID = inst.ID
 	}
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(lookupID), nil, nil)
+	var out sandboxWire
+	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/sandboxes/"+url.PathEscape(lookupID), nil, &out)
 	if status == http.StatusNotFound {
 		return true, nil
 	}
 	if err != nil {
 		return false, err
 	}
-	return false, nil
+	switch strings.ToLower(strings.TrimSpace(out.State)) {
+	case "deleted", "terminated", "destroyed":
+		return true, nil
+	default:
+		return false, nil
+	}
 }

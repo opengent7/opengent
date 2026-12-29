@@ -359,6 +359,84 @@ func (c *Client) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, in
 	return true, nil
 }
 
+func (c *Client) FindByHandle(ctx context.Context, t sandbox.Target, inst provider.Instance, handle string) (*Listed, error) {
+	handle = strings.TrimSpace(handle)
+	if !ValidID(handle) {
+		return nil, fmt.Errorf("%s: invalid sandbox handle %q", c.prefix(), handle)
+	}
+	tenant := inst.TenantID
+	if tenant == "" {
+		tenant = t.TenantID
+	}
+	if tenant == "" || inst.ID == "" || t.TenantID != "" && tenant != t.TenantID || inst.TargetID != "" && t.ID != "" && inst.TargetID != t.ID {
+		return nil, fmt.Errorf("%s: missing or conflicting sandbox ownership", c.prefix())
+	}
+	var item Listed
+	err := c.Do(ctx, t, http.MethodGet, "/sandboxes/"+url.PathEscape(handle), nil, &item)
+	if NotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if item.SandboxID == "" || item.SandboxID != handle {
+		return nil, fmt.Errorf("%s: sandbox handle mismatch: got %q, want %q", c.prefix(), item.SandboxID, handle)
+	}
+	if item.Metadata[MetaInstance] != inst.ID || item.Metadata[MetaTenant] != tenant {
+		return nil, fmt.Errorf("%s: sandbox handle ownership could not be verified for %s", c.prefix(), handle)
+	}
+	return &item, nil
+}
+
+func (c *Client) ActivateByHandle(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, templateName func(string, provider.Resources) (string, int64, int64)) (Session, error) {
+	handle := strings.TrimSpace(r.ExpectedProviderHandle)
+	s, err := c.FindByHandle(ctx, t, r.Instance, handle)
+	if err != nil {
+		return Session{}, err
+	}
+	if s == nil {
+		return Session{}, fmt.Errorf("%s: %w (%s)", c.prefix(), ErrSandboxMissing, handle)
+	}
+	var sess Session
+	switch strings.ToLower(strings.TrimSpace(s.State)) {
+	case "running":
+		if r.Image != "" && templateName != nil {
+			sess, err = c.ResumeSession(ctx, t, s, r, templateName)
+		} else {
+			sess, err = c.connectOwned(ctx, t, s, s.Metadata[MetaTemplate])
+		}
+		if err != nil {
+			return Session{}, err
+		}
+	case "paused":
+		if r.Image != "" && templateName != nil {
+			sess, err = c.ResumeSession(ctx, t, s, r, templateName)
+		} else {
+			sess, err = c.connectOwned(ctx, t, s, s.Metadata[MetaTemplate])
+		}
+		if err != nil {
+			return Session{}, err
+		}
+	default:
+		return Session{}, fmt.Errorf("%s: sandbox %s is not running (state=%q)", c.prefix(), handle, s.State)
+	}
+	if sess.SandboxID != handle {
+		return Session{}, fmt.Errorf("%s: sandbox handle mismatch after connect: got %q, want %q", c.prefix(), sess.SandboxID, handle)
+	}
+	cur, err := c.FindByHandle(ctx, t, r.Instance, handle)
+	if err != nil {
+		return Session{}, err
+	}
+	if cur == nil || cur.SandboxID != handle || strings.ToLower(strings.TrimSpace(cur.State)) != "running" {
+		state := ""
+		if cur != nil {
+			state = cur.State
+		}
+		return Session{}, fmt.Errorf("%s: sandbox %s is not confirmed running (state=%q)", c.prefix(), handle, state)
+	}
+	return sess, nil
+}
+
 func (c *Client) handleAbsent(ctx context.Context, t sandbox.Target, inst provider.Instance, id string) (bool, error) {
 	if !ValidID(id) {
 		return false, fmt.Errorf("%s: invalid sandbox handle", c.prefix())
@@ -378,7 +456,12 @@ func (c *Client) handleAbsent(ctx context.Context, t sandbox.Target, inst provid
 	if handle.SandboxID != id || handle.Metadata[MetaInstance] != inst.ID || handle.Metadata[MetaTenant] != tenant {
 		return false, fmt.Errorf("%s: sandbox handle ownership could not be verified", c.prefix())
 	}
-	return false, nil
+	switch strings.ToLower(strings.TrimSpace(handle.State)) {
+	case "deleted", "terminated", "destroyed":
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 func (c *Client) ResumeSession(ctx context.Context, t sandbox.Target, s *Listed, r provider.EnsureRequest, templateName func(string, provider.Resources) (string, int64, int64)) (Session, error) {
@@ -477,6 +560,16 @@ func (c *Client) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	if r.KeepData {
 		return provider.ErrDataNotProtected
 	}
+	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
+		s, err := c.FindByHandle(ctx, t, r.Instance, handle)
+		if err != nil || s == nil {
+			return err
+		}
+		if err := c.Do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(handle), nil, nil); err != nil && !NotFound(err) {
+			return err
+		}
+		return nil
+	}
 	s, err := c.findForDeletion(ctx, t, r.Instance)
 	if err != nil || s == nil {
 		return err
@@ -534,7 +627,15 @@ func (c *Client) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 }
 
 func (c *Client) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest, tolerateUnavailable bool) error {
-	s, err := c.findAfterDelay(ctx, t, r.Instance, MissingPolls)
+	var (
+		s   *Listed
+		err error
+	)
+	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
+		s, err = c.FindByHandle(ctx, t, r.Instance, handle)
+	} else {
+		s, err = c.findAfterDelay(ctx, t, r.Instance, MissingPolls)
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
 	}
@@ -963,6 +1064,31 @@ type EnsureSpec struct {
 }
 
 func (c *Client) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string, spec EnsureSpec) error {
+	if expectedHandle := strings.TrimSpace(r.ExpectedProviderHandle); expectedHandle != "" {
+		sess, err := c.ActivateByHandle(ctx, t, r, spec.TemplateName)
+		if err != nil {
+			return err
+		}
+		if token != "" || len(r.Env) > 0 {
+			addrs := sandbox.PlatformAddrs(r.Env, spec.Allow)
+			eg, egErr := c.PlatformEgress(ctx, addrs)
+			env := r.Env
+			if egErr != nil {
+				env = maps.Clone(r.Env)
+				if env == nil {
+					env = map[string]string{}
+				}
+				env[KeepPinsEnv] = "1"
+			}
+			if err := c.StartRuntime(ctx, t, r.Instance, sess, spec.StartScript, env, eg.Pins, token); err != nil {
+				return err
+			}
+		}
+		if r.OnCreatedHandle != nil {
+			r.OnCreatedHandle(sess.SandboxID)
+		}
+		return nil
+	}
 	s, err := c.FindInstance(ctx, t, r.Instance)
 	if err != nil {
 		return err
@@ -1006,7 +1132,13 @@ func (c *Client) EnsureWithToken(ctx context.Context, t sandbox.Target, r provid
 			return err
 		}
 	}
-	return c.StartRuntime(ctx, t, r.Instance, sess, spec.StartScript, env, eg.Pins, token)
+	if err := c.StartRuntime(ctx, t, r.Instance, sess, spec.StartScript, env, eg.Pins, token); err != nil {
+		return err
+	}
+	if r.OnCreatedHandle != nil && sess.SandboxID != "" {
+		r.OnCreatedHandle(sess.SandboxID)
+	}
+	return nil
 }
 
 func (c *Client) DeliverToken(ctx context.Context, t sandbox.Target, instance provider.Instance, token string) error {

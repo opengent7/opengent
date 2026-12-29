@@ -55,7 +55,10 @@ var (
 	_ sandbox.TemplateRemover          = (*Driver)(nil)
 	_ sandbox.StopStateInspector       = (*Driver)(nil)
 	_ sandbox.RunInspector             = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
 )
+
+func (*Driver) SupportsMigrationHandles() bool { return true }
 
 func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
 	desc, _ := domain.LookupSandboxDriverDescriptor(domain.SandboxDriverE2B)
@@ -150,6 +153,41 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 
 func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
 	w := d.wire()
+	if expectedHandle := strings.TrimSpace(r.ExpectedProviderHandle); expectedHandle != "" {
+		sess, err := w.ActivateByHandle(ctx, t, r, TemplateName)
+		if err != nil {
+			return err
+		}
+		var eg e2bwire.PlatformEgress
+		env := r.Env
+		if r.Egress != nil {
+			eg, err = w.PlatformEgress(ctx, d.policyPlatform(r.Egress, r.Env))
+			if err != nil {
+				return err
+			}
+			if err := d.updateNetwork(ctx, t, sess.SandboxID, eg.Allow, r.Egress); err != nil {
+				return err
+			}
+		} else if token != "" || len(r.Env) > 0 {
+			eg, err = w.PlatformEgress(ctx, d.policyPlatform(nil, r.Env))
+			if err != nil {
+				env = maps.Clone(r.Env)
+				if env == nil {
+					env = map[string]string{}
+				}
+				env[e2bwire.KeepPinsEnv] = "1"
+			}
+		}
+		if token != "" || len(r.Env) > 0 {
+			if err := w.StartRuntime(ctx, t, r.Instance, sess, e2bwire.BaseStartScript, env, eg.Pins, token); err != nil {
+				return err
+			}
+		}
+		if r.OnCreatedHandle != nil {
+			r.OnCreatedHandle(sess.SandboxID)
+		}
+		return nil
+	}
 	addrs := d.policyPlatform(r.Egress, r.Env)
 	type egressRes struct {
 		eg  e2bwire.PlatformEgress
@@ -211,7 +249,13 @@ func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provid
 			return err
 		}
 	}
-	return w.StartRuntime(ctx, t, r.Instance, sess, e2bwire.BaseStartScript, env, eg.Pins, token)
+	if err := w.StartRuntime(ctx, t, r.Instance, sess, e2bwire.BaseStartScript, env, eg.Pins, token); err != nil {
+		return err
+	}
+	if r.OnCreatedHandle != nil && sess.SandboxID != "" {
+		r.OnCreatedHandle(sess.SandboxID)
+	}
+	return nil
 }
 
 func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {

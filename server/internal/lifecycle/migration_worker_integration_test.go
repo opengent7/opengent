@@ -84,9 +84,9 @@ func (f *fakeMigrationDriver) CleanupCandidate(_ context.Context, _ sqlc.Instanc
 	return nil
 }
 
-func (f *fakeMigrationDriver) RestoreSourceAfterRollback(_ context.Context, _ sqlc.InstanceTargetMigration) error {
+func (f *fakeMigrationDriver) RestoreSourceAfterRollback(_ context.Context, _ sqlc.InstanceTargetMigration) (MigrationRollbackResult, error) {
 	f.restoreSourceCalls.Add(1)
-	return nil
+	return MigrationRollbackResult{}, nil
 }
 
 type migFixture struct {

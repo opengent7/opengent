@@ -64,7 +64,10 @@ var (
 	_ sandbox.EnsureTokenDriver        = (*Driver)(nil)
 	_ sandbox.StopStateInspector       = (*Driver)(nil)
 	_ sandbox.EphemeralAbsenceVerifier = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
 )
+
+func (*Driver) SupportsMigrationHandles() bool { return true }
 
 func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
 	desc, _ := domain.LookupSandboxDriverDescriptor(domain.SandboxDriverOpenSandbox)
@@ -400,10 +403,58 @@ func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provid
 	return d.ensure(ctx, t, r, token)
 }
 
+func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token, expectedHandle string) error {
+	if err := validPlacement(t, r.Instance); err != nil {
+		return err
+	}
+	s, err := d.readOwned(ctx, t, r.Instance, expectedHandle)
+	if err != nil {
+		if notFound(err) {
+			return fmt.Errorf("%w (%s)", ErrSandboxMissing, expectedHandle)
+		}
+		return err
+	}
+	if s.Metadata[metaStorage] != storageFor(r.Instance) {
+		return fmt.Errorf("opensandbox: sandbox %s storage ownership mismatch; refusing activation", s.ID)
+	}
+	switch s.Status.State {
+	case "Running":
+	case "Paused":
+		if err := d.verifyState(ctx, t, r.Instance, s); err != nil {
+			return err
+		}
+		if err := d.dispatch(ctx, t, r.Instance, r.AttemptID, r.FenceSeq, func(ctx context.Context) error {
+			return d.do(ctx, t, http.MethodPost, "/sandboxes/"+url.PathEscape(s.ID)+"/resume", nil, nil)
+		}); err != nil {
+			return err
+		}
+		if err := d.wait(ctx, t, r.Instance, s, "Running"); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("opensandbox: sandbox %s is not running (state=%s)", expectedHandle, s.Status.State)
+	}
+	if err := d.verifyHandle(ctx, t, r.Instance, expectedHandle); err != nil {
+		return err
+	}
+	if token != "" {
+		if err := d.deliverToken(ctx, t, r, expectedHandle, token); err != nil {
+			return err
+		}
+	}
+	if r.OnCreatedHandle != nil {
+		r.OnCreatedHandle(expectedHandle)
+	}
+	return nil
+}
+
 func (d *Driver) ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
 	ctx = withDispatchAttempt(ctx, r.Instance, r.AttemptID, r.FenceSeq)
 	if token == "" {
 		token = r.Env[sandbox.TokenEnv]
+	}
+	if expectedHandle := strings.TrimSpace(r.ExpectedProviderHandle); expectedHandle != "" {
+		return d.ensureByHandle(ctx, t, r, token, expectedHandle)
 	}
 	s, err := d.findOwned(ctx, t, r.Instance)
 	if err != nil {
@@ -415,7 +466,13 @@ func (d *Driver) ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 		}
 		switch s.Status.State {
 		case "Running":
-			return d.deliverToken(ctx, t, r, s.ID, token)
+			if err := d.deliverToken(ctx, t, r, s.ID, token); err != nil {
+				return err
+			}
+			if r.OnCreatedHandle != nil {
+				r.OnCreatedHandle(s.ID)
+			}
+			return nil
 		case "Paused", "Pausing":
 			if s.Status.State == "Pausing" {
 				if err := d.wait(ctx, t, r.Instance, s, "Paused"); err != nil {
@@ -434,12 +491,24 @@ func (d *Driver) ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 			if err := d.wait(ctx, t, r.Instance, s, "Running"); err != nil {
 				return err
 			}
-			return d.deliverToken(ctx, t, r, s.ID, token)
+			if err := d.deliverToken(ctx, t, r, s.ID, token); err != nil {
+				return err
+			}
+			if r.OnCreatedHandle != nil {
+				r.OnCreatedHandle(s.ID)
+			}
+			return nil
 		case "Pending", "Resuming":
 			if err := d.wait(ctx, t, r.Instance, s, "Running"); err != nil {
 				return err
 			}
-			return d.deliverToken(ctx, t, r, s.ID, token)
+			if err := d.deliverToken(ctx, t, r, s.ID, token); err != nil {
+				return err
+			}
+			if r.OnCreatedHandle != nil {
+				r.OnCreatedHandle(s.ID)
+			}
+			return nil
 		case "Failed":
 			if s.Metadata[metaStorage] != retainedStorage {
 				return fmt.Errorf("opensandbox: legacy sandbox %s may delete its data volumes; refusing automatic replacement; recover its data or rebuild from a verified snapshot", s.ID)
@@ -477,7 +546,13 @@ func (d *Driver) ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	default:
 		return errors.New("opensandbox: unexpected state in create response")
 	}
-	return d.deliverToken(ctx, t, r, created.ID, token)
+	if err := d.deliverToken(ctx, t, r, created.ID, token); err != nil {
+		return err
+	}
+	if r.OnCreatedHandle != nil {
+		r.OnCreatedHandle(created.ID)
+	}
+	return nil
 }
 
 func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) error {
@@ -749,7 +824,21 @@ var ErrSandboxMissing = errors.New("opensandbox: the instance's sandbox was not 
 
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
 	ctx = withDispatchAttempt(ctx, r.Instance, r.AttemptID, r.FenceSeq)
-	s, err := d.findOwned(ctx, t, r.Instance)
+	var (
+		s   *sandboxInfo
+		err error
+	)
+	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
+		if verr := validPlacement(t, r.Instance); verr != nil {
+			return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, verr)
+		}
+		s, err = d.readOwned(ctx, t, r.Instance, handle)
+		if notFound(err) {
+			s, err = nil, nil
+		}
+	} else {
+		s, err = d.findOwned(ctx, t, r.Instance)
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
 	}
@@ -876,6 +965,33 @@ func (d *Driver) pauseKnown(ctx context.Context, t sandbox.Target, r provider.De
 
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
 	ctx = withDispatchAttempt(ctx, r.Instance, r.AttemptID, r.FenceSeq)
+	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
+		if err := validPlacement(t, r.Instance); err != nil {
+			return err
+		}
+		s, err := d.readOwned(ctx, t, r.Instance, handle)
+		if notFound(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if s.Status.State == "Terminated" {
+			return nil
+		}
+		if s.Status.State == "Deleting" || s.Status.State == "Terminating" {
+			return nil
+		}
+		if err := d.verifyState(ctx, t, r.Instance, s); err != nil {
+			return err
+		}
+		if err := d.dispatch(ctx, t, r.Instance, r.AttemptID, r.FenceSeq, func(ctx context.Context) error {
+			return d.do(ctx, t, http.MethodDelete, "/sandboxes/"+url.PathEscape(s.ID), nil, nil)
+		}); err != nil && !notFound(err) {
+			return err
+		}
+		return nil
+	}
 	s, err := d.findOwned(ctx, t, r.Instance)
 	if err != nil {
 		return err

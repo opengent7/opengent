@@ -50,7 +50,10 @@ var (
 	_ sandbox.TemplateRemover          = (*Driver)(nil)
 	_ sandbox.StopStateInspector       = (*Driver)(nil)
 	_ sandbox.RunInspector             = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
 )
+
+func (*Driver) SupportsMigrationHandles() bool { return true }
 
 func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
 	desc, _ := domain.LookupSandboxDriverDescriptor(domain.SandboxDriverCubeSandbox)

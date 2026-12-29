@@ -30,6 +30,7 @@ func (s *opCaptureSender) Send(_ context.Context, msg *tunnelv1.AgentMessage) er
 
 type fakeOpSealer struct {
 	identityMismatch bool
+	releaseReport    *SourceVolumeSealReport
 	acquireCalls     int
 	verifyCalls      int
 	releaseCalls     int
@@ -45,9 +46,12 @@ func (f *fakeOpSealer) VerifyDigest(_ context.Context, _ *tunnelv1.VerifySourceV
 	return SourceVolumeSealReport{IdentityMismatch: f.identityMismatch, ErrorMessage: "CR UID changed"}, nil
 }
 
-func (f *fakeOpSealer) ReleaseSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) error {
+func (f *fakeOpSealer) ReleaseSeal(_ context.Context, _ *tunnelv1.VerifySourceVolumeSeal) (SourceVolumeSealReport, error) {
 	f.releaseCalls++
-	return nil
+	if f.releaseReport != nil {
+		return *f.releaseReport, nil
+	}
+	return SourceVolumeSealReport{SealedCRUID: "cr-uid-1"}, nil
 }
 
 func TestOperatorMigrationLeaseAndSealHandlers(t *testing.T) {
@@ -335,6 +339,146 @@ func TestOperatorMigrationLeaseWALPersistenceAcrossRestart(t *testing.T) {
 		}
 		if sealer.acquireCalls != 0 || sealer.verifyCalls != 0 || sealer.releaseCalls != 0 {
 			t.Fatalf("omitted/wrong identity must never invoke sealer, got acquire=%d verify=%d release=%d", sealer.acquireCalls, sealer.verifyCalls, sealer.releaseCalls)
+		}
+	})
+
+	t.Run("release_receipt_populates_and_enforces_sealed_cr_uid", func(t *testing.T) {
+		logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+		a := &Agent{logger: logger}
+		sender := &opCaptureSender{}
+		sealer := &fakeOpSealer{}
+		a.SetSender(sender)
+		a.SetMigrationHandlers(nil, sealer)
+
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:          "rel-sync-1",
+					InstanceId:         "ins_rel",
+					MigrationId:        "mig_rel",
+					MigrationLeaseId:   "nml_rel",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  5,
+					ExpectedCrUid:      "cr-uid-expected",
+				},
+			},
+		})
+
+		sealer.releaseReport = &SourceVolumeSealReport{SealedCRUID: ""}
+		before := len(sender.msgs)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        "opr_rel.1",
+					InstanceId:         "ins_rel",
+					MigrationId:        "mig_rel",
+					MigrationLeaseId:   "nml_rel",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  5,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE,
+				},
+			},
+		})
+		res := sender.msgs[before].GetResult()
+		if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
+			t.Fatalf("empty CR UID on release must fail closed, got %+v", res)
+		}
+
+		sealer.releaseReport = &SourceVolumeSealReport{SealedCRUID: "cr-uid-wrong"}
+		before = len(sender.msgs)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        "opr_rel.2",
+					InstanceId:         "ins_rel",
+					MigrationId:        "mig_rel",
+					MigrationLeaseId:   "nml_rel",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  5,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE,
+				},
+			},
+		})
+		res = sender.msgs[before].GetResult()
+		if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
+			t.Fatalf("mismatched CR UID on release must fail closed, got %+v", res)
+		}
+
+		sealer.releaseReport = &SourceVolumeSealReport{
+			SealedCRUID:  "cr-uid-expected",
+			SealedPVCUID: "pvc-uid-1",
+			SealedPodUID: "pod-uid-1",
+		}
+		before = len(sender.msgs)
+		a.HandleControl(ctx, &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        "opr_rel.3",
+					InstanceId:         "ins_rel",
+					MigrationId:        "mig_rel",
+					MigrationLeaseId:   "nml_rel",
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+					MigrationFenceSeq:  5,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_RELEASE,
+				},
+			},
+		})
+		res = sender.msgs[before].GetResult()
+		if res == nil || !res.GetOk() || res.GetSealedCrUid() != "cr-uid-expected" || res.GetSealedPvcUid() != "pvc-uid-1" || res.GetSealedPodUid() != "pod-uid-1" {
+			t.Fatalf("expected valid release receipt with UIDs, got %+v", res)
+		}
+	})
+
+	t.Run("authorize_delete_and_stored_result_preserves_migration_fields", func(t *testing.T) {
+		s := NewMigrationLeaseStore()
+		req := &tunnelv1.DeleteInstance{
+			OperationId:        "opr_del.1",
+			InstanceId:         "ins_del",
+			MigrationId:        "mig_del",
+			MigrationLeaseId:   "nml_del",
+			MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+			MigrationFenceSeq:  4,
+		}
+		if code, err := s.AuthorizeDelete(req); err == nil || code != "MIGRATION_LEASE_NOT_ACTIVE" {
+			t.Fatalf("expected MIGRATION_LEASE_NOT_ACTIVE, got code=%q err=%v", code, err)
+		}
+		if err := s.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:         "ins_del",
+			MigrationId:        "mig_del",
+			MigrationLeaseId:   "nml_del",
+			MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_CANDIDATE_RESTORE_ONLY,
+			MigrationFenceSeq:  4,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code, err := s.AuthorizeDelete(req); err == nil || code != "STALE_MIGRATION_FENCE_SEQ" {
+			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ for mismatched role, got code=%q err=%v", code, err)
+		}
+		if err := s.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:         "ins_del",
+			MigrationId:        "mig_del",
+			MigrationLeaseId:   "nml_del",
+			MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+			MigrationFenceSeq:  5,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		req.MigrationFenceSeq = 5
+		if code, err := s.AuthorizeDelete(req); err != nil || code != "" {
+			t.Fatalf("expected authorized migration delete, got code=%q err=%v", code, err)
+		}
+		orig := &tunnelv1.OperationResult{
+			OperationId:           "opr_del.1",
+			Ok:                    true,
+			StorageAbsentVerified: true,
+			MigrationId:           "mig_del",
+			MigrationLeaseRole:    tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+			MigrationFenceSeq:     5,
+		}
+		stored := toStoredOperatorResult(orig, 5, true)
+		replayed := stored.toProto()
+		if !sameResult(orig, replayed) || replayed.GetMigrationId() != "mig_del" || replayed.GetMigrationFenceSeq() != 5 {
+			t.Fatalf("StoredOperatorResult lost migration fields: %+v", replayed)
 		}
 	})
 }

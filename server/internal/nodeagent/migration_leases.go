@@ -91,6 +91,44 @@ func (s *MigrationLeaseStore) lockInstanceOp(instID string) func() {
 	return m.Unlock
 }
 
+type migrationAuthError struct {
+	code string
+	msg  string
+}
+
+func (e *migrationAuthError) Error() string { return e.msg }
+
+func (s *MigrationLeaseStore) AuthorizeDelete(req *tunnelv1.DeleteInstance) (string, error) {
+	if req == nil || (req.GetMigrationLeaseId() == "" && req.GetMigrationId() == "") {
+		return "", nil
+	}
+	if req.GetInstanceId() == "" || req.GetMigrationId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
+		return "INVALID_MIGRATION_LEASE_FENCE", errors.New("instance_id, migration_id, migration_lease_id, and positive migration_fence_seq are required for migration delete")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	instID := req.GetInstanceId()
+	leaseID := req.GetMigrationLeaseId()
+	fenceSeq := req.GetMigrationFenceSeq()
+	if byRev := s.revokedFences[instID]; byRev != nil && fenceSeq <= byRev[leaseID] {
+		return "STALE_MIGRATION_FENCE_SEQ", errors.New("migration lease fence was revoked")
+	}
+	var rec *MigrationLeaseRecord
+	if byLease := s.leases[instID]; byLease != nil {
+		rec = byLease[leaseID]
+	}
+	if rec == nil {
+		return "MIGRATION_LEASE_NOT_ACTIVE", errors.New("migration lease is not active on node")
+	}
+	if rec.MigrationID != req.GetMigrationId() || rec.Role != req.GetMigrationLeaseRole() || rec.FenceSeq != fenceSeq {
+		return "STALE_MIGRATION_FENCE_SEQ", errors.New("migration lease metadata or fence does not match active lease")
+	}
+	if rec.Role != tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP {
+		return "INVALID_MIGRATION_LEASE_ROLE", errors.New("migration delete requires RETIRED_SOURCE_CLEANUP lease role")
+	}
+	return "", nil
+}
+
 func (s *MigrationLeaseStore) AuthorizeSeal(req *tunnelv1.VerifySourceVolumeSeal) (string, error) {
 	if req == nil || req.GetInstanceId() == "" || req.GetMigrationId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
 		return "INVALID_MIGRATION_LEASE_FENCE", errors.New("instance_id, migration_id, migration_lease_id, and positive migration_fence_seq are required")

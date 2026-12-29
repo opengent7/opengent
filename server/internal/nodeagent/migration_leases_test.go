@@ -256,4 +256,44 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 	if sealerBind.verifyCalls != 0 || sealerBind.releaseCalls != 0 {
 		t.Fatalf("omitted/wrong identity must never invoke nodeagent sealer, got verify=%d release=%d", sealerBind.verifyCalls, sealerBind.releaseCalls)
 	}
+
+	t.Run("authorize_delete_and_wal_preserves_migration_fields", func(t *testing.T) {
+		s := NewMigrationLeaseStore()
+		req := &tunnelv1.DeleteInstance{
+			OperationId:        "opr_ndel.1",
+			InstanceId:         "ins_ndel",
+			MigrationId:        "mig_ndel",
+			MigrationLeaseId:   "nml_ndel",
+			MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+			MigrationFenceSeq:  3,
+		}
+		if code, err := s.AuthorizeDelete(req); err == nil || code != "MIGRATION_LEASE_NOT_ACTIVE" {
+			t.Fatalf("expected MIGRATION_LEASE_NOT_ACTIVE, got code=%q err=%v", code, err)
+		}
+		if err := s.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:         "ins_ndel",
+			MigrationId:        "mig_ndel",
+			MigrationLeaseId:   "nml_ndel",
+			MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+			MigrationFenceSeq:  3,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code, err := s.AuthorizeDelete(req); err != nil || code != "" {
+			t.Fatalf("expected authorized delete, got code=%q err=%v", code, err)
+		}
+		orig := &tunnelv1.OperationResult{
+			OperationId:           "opr_ndel.1",
+			Ok:                    true,
+			StorageAbsentVerified: true,
+			MigrationId:           "mig_ndel",
+			MigrationLeaseRole:    tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+			MigrationFenceSeq:     3,
+		}
+		replayed := toStoredResult(orig, 3).toProto()
+		if replayed.GetMigrationId() != "mig_ndel" || replayed.GetMigrationLeaseRole() != orig.GetMigrationLeaseRole() ||
+			replayed.GetMigrationFenceSeq() != 3 || !replayed.GetStorageAbsentVerified() {
+			t.Fatalf("storedResult lost migration fields: %+v", replayed)
+		}
+	})
 }

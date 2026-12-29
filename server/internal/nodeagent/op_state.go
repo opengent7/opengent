@@ -39,6 +39,9 @@ type storedResult struct {
 	DataGeneration        int32  `json:"data_generation,omitempty"`
 	DataVerified          bool   `json:"data_verified,omitempty"`
 	DataOwnerOpID         string `json:"data_owner_op_id,omitempty"`
+	MigrationID           string `json:"migration_id,omitempty"`
+	MigrationLeaseRole    int32  `json:"migration_lease_role,omitempty"`
+	MigrationFenceSeq     uint64 `json:"migration_fence_seq,omitempty"`
 }
 
 func toStoredResult(r *tunnelv1.OperationResult, fenceSeq uint64) storedResult {
@@ -55,6 +58,9 @@ func toStoredResult(r *tunnelv1.OperationResult, fenceSeq uint64) storedResult {
 		DataGeneration:        r.GetDataGeneration(),
 		DataVerified:          r.GetDataVerified(),
 		DataOwnerOpID:         r.GetDataOwnerOpId(),
+		MigrationID:           r.GetMigrationId(),
+		MigrationLeaseRole:    int32(r.GetMigrationLeaseRole()),
+		MigrationFenceSeq:     r.GetMigrationFenceSeq(),
 	}
 }
 
@@ -68,6 +74,9 @@ func (r storedResult) toProto() *tunnelv1.OperationResult {
 		DataGeneration:        r.DataGeneration,
 		DataVerified:          r.DataVerified,
 		DataOwnerOpId:         r.DataOwnerOpID,
+		MigrationId:           r.MigrationID,
+		MigrationLeaseRole:    tunnelv1.MigrationLeaseRole(r.MigrationLeaseRole),
+		MigrationFenceSeq:     r.MigrationFenceSeq,
 	}
 }
 

@@ -94,7 +94,10 @@ var (
 	_ sandbox.TemplatePreparer         = (*Driver)(nil)
 	_ sandbox.TemplateRemover          = (*Driver)(nil)
 	_ sandbox.AccountChecker           = (*Driver)(nil)
+	_ sandbox.MigrationHandleDriver    = (*Driver)(nil)
 )
+
+func (*Driver) SupportsMigrationHandles() bool { return true }
 
 func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
 	desc, _ := domain.LookupSandboxDriverDescriptor(domain.SandboxDriverDaytona)
@@ -450,9 +453,90 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	return d.EnsureWithToken(ctx, t, r, "")
 }
 
+func (d *Driver) getByHandle(ctx context.Context, t sandbox.Target, instanceID, handle string) (*sandboxInfo, error) {
+	if !validResourceKey(handle) {
+		return nil, fmt.Errorf("daytona: invalid sandbox handle %q", handle)
+	}
+	var s sandboxInfo
+	err := d.do(ctx, t, http.MethodGet, "/sandbox/"+url.PathEscape(handle), nil, &s)
+	if statusIs(err, http.StatusNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.checkIdentity(t, instanceID, handle); err != nil {
+		return nil, err
+	}
+	return &s, nil
+}
+
+func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token, expectedHandle string) error {
+	s, err := d.getByHandle(ctx, t, r.Instance.ID, expectedHandle)
+	if err != nil {
+		return err
+	}
+	if s == nil || s.State == stateDestroyed {
+		return fmt.Errorf("%w: %s", ErrSandboxMissing, expectedHandle)
+	}
+	switch s.State {
+	case stateStarted:
+	case stateStopped, stateArchived, statePaused:
+		if err := d.do(ctx, t, http.MethodPost, "/sandbox/"+url.PathEscape(expectedHandle)+"/start", nil, nil); err != nil && !statusIs(err, http.StatusConflict) {
+			return err
+		}
+		after, err := d.getByHandle(ctx, t, r.Instance.ID, expectedHandle)
+		if err != nil {
+			return err
+		}
+		if after == nil || after.State != stateStarted {
+			state := ""
+			if after != nil {
+				state = after.State
+			}
+			return fmt.Errorf("daytona: sandbox %s is not running after start (state=%q)", expectedHandle, state)
+		}
+		s = after
+	default:
+		return fmt.Errorf("daytona: sandbox %s is not running (state=%q)", expectedHandle, s.State)
+	}
+	if r.Image != "" || len(r.Env) > 0 || token != "" {
+		eg, err := d.platformEgress(ctx, sandbox.PlatformAddrs(r.Env, d.Allow))
+		if err != nil {
+			return err
+		}
+		var source *sandbox.Template
+		if r.Image != "" {
+			source, err = d.restartSource(ctx, t, r, s)
+			if err != nil {
+				return sandbox.ImagePrepareError(err)
+			}
+		}
+		s, err = d.reconcile(ctx, t, s, eg)
+		if err != nil {
+			return err
+		}
+		if err := d.startInit(ctx, t, s, r.Env, eg, source); err != nil {
+			return err
+		}
+		if token != "" {
+			if err := d.deliverToken(ctx, t, r.Instance, token, s.ID, &eg, source); err != nil {
+				return err
+			}
+		}
+	}
+	if r.OnCreatedHandle != nil {
+		r.OnCreatedHandle(s.ID)
+	}
+	return nil
+}
+
 func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, token string) error {
 	if r.Instance.TenantID == "" || r.Instance.TenantID != t.TenantID {
 		return errors.New("daytona: sandbox tenant mismatch")
+	}
+	if expectedHandle := strings.TrimSpace(r.ExpectedProviderHandle); expectedHandle != "" {
+		return d.ensureByHandle(ctx, t, r, token, expectedHandle)
 	}
 	eg, err := d.platformEgress(ctx, sandbox.PlatformAddrs(r.Env, d.Allow))
 	if err != nil {
@@ -486,10 +570,18 @@ func (d *Driver) EnsureWithToken(ctx context.Context, t sandbox.Target, r provid
 	if err != nil {
 		return err
 	}
-	if err := d.startInit(ctx, t, s, r.Env, eg, source); err != nil || token == "" {
+	if err := d.startInit(ctx, t, s, r.Env, eg, source); err != nil {
 		return err
 	}
-	return d.deliverToken(ctx, t, r.Instance, token, s.ID, &eg, source)
+	if token != "" {
+		if err := d.deliverToken(ctx, t, r.Instance, token, s.ID, &eg, source); err != nil {
+			return err
+		}
+	}
+	if r.OnCreatedHandle != nil && s != nil && validResourceKey(s.ID) {
+		r.OnCreatedHandle(s.ID)
+	}
+	return nil
 }
 
 func (d *Driver) create(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, eg platformEgress, source *sandbox.Template) (*sandboxInfo, error) {
@@ -707,7 +799,18 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 }
 
 func (d *Driver) stopOnce(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
-	s, err := d.get(ctx, t, r.Instance.ID, "")
+	var (
+		s   *sandboxInfo
+		err error
+	)
+	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
+		s, err = d.getByHandle(ctx, t, r.Instance.ID, handle)
+		if err == nil && s != nil && s.State == stateDestroyed {
+			s = nil
+		}
+	} else {
+		s, err = d.get(ctx, t, r.Instance.ID, "")
+	}
 	if err != nil {
 		return fmt.Errorf("%w: %w", provider.ErrStopNotDispatched, err)
 	}
@@ -784,6 +887,16 @@ func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.
 func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.DeleteRequest) error {
 	if r.KeepData {
 		return provider.ErrDataNotProtected
+	}
+	if handle := strings.TrimSpace(r.ProviderHandle); handle != "" {
+		s, err := d.getByHandle(ctx, t, r.Instance.ID, handle)
+		if err != nil || s == nil || s.State == stateDestroyed || s.State == stateDestroying {
+			return err
+		}
+		if err := d.do(ctx, t, http.MethodDelete, "/sandbox/"+url.PathEscape(handle), nil, nil); err != nil && !statusIs(err, http.StatusNotFound) {
+			return err
+		}
+		return nil
 	}
 	s, err := d.get(ctx, t, r.Instance.ID, "")
 	if err != nil || s == nil {

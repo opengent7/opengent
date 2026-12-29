@@ -995,7 +995,10 @@ func (t *opTracker) markDelivered(instanceID string, res *tunnelv1.OperationResu
 		rec.PendingResult.StorageAbsentVerified != res.GetStorageAbsentVerified() ||
 		rec.PendingResult.DataGeneration != res.GetDataGeneration() ||
 		rec.PendingResult.DataVerified != res.GetDataVerified() ||
-		rec.PendingResult.DataOwnerOpID != res.GetDataOwnerOpId() {
+		rec.PendingResult.DataOwnerOpID != res.GetDataOwnerOpId() ||
+		rec.PendingResult.MigrationID != res.GetMigrationId() ||
+		rec.PendingResult.MigrationLeaseRole != int32(res.GetMigrationLeaseRole()) ||
+		rec.PendingResult.MigrationFenceSeq != res.GetMigrationFenceSeq() {
 		return
 	}
 	prevPending := rec.PendingResult

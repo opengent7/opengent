@@ -422,6 +422,10 @@ func ephemeralAttemptSettled(ai *v1alpha1.AgentInstance) bool {
 }
 
 func errorCode(err error) string {
+	var authErr *migrationAuthError
+	if errors.As(err, &authErr) && authErr.code != "" {
+		return authErr.code
+	}
 	switch {
 	case errors.Is(err, provider.ErrDataAuthorization):
 		return provider.CodeDataAuthorization

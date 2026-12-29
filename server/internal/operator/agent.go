@@ -369,6 +369,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		crBackedStopped                   bool
 		storageAbsentVerified             bool
 		verifiedHome                      *k8s.EnsureSpec
+		migID                             string
+		migRole                           tunnelv1.MigrationLeaseRole
+		migFenceSeq                       uint64
 	)
 	switch m := msg.GetPayload().(type) {
 	case *tunnelv1.ControlMessage_Ensure:
@@ -485,9 +488,16 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		isDelete = true
 		opID, instanceID, fenceSeq = m.Delete.GetOperationId(), m.Delete.GetInstanceId(), m.Delete.GetFenceSeq()
 		tenantID, projectID := m.Delete.GetTenantId(), m.Delete.GetProjectId()
+		migID, migRole, migFenceSeq = m.Delete.GetMigrationId(), m.Delete.GetMigrationLeaseRole(), m.Delete.GetMigrationFenceSeq()
+		delReq := m.Delete
 		preempt = true
 		run = func(ctx context.Context) error {
-			if m.Delete.GetKeepVolume() {
+			if delReq.GetMigrationLeaseId() != "" || migID != "" {
+				if code, aerr := a.ensureMigrationLeases().AuthorizeDelete(delReq); aerr != nil {
+					return &migrationAuthError{code: code, msg: aerr.Error()}
+				}
+			}
+			if delReq.GetKeepVolume() {
 				return provider.ErrDataNotProtected
 			}
 			var err error
@@ -618,6 +628,9 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			OperationId:           opID,
 			Ok:                    err == nil,
 			StorageAbsentVerified: err == nil && isDelete && storageAbsentVerified,
+			MigrationId:           migID,
+			MigrationLeaseRole:    migRole,
+			MigrationFenceSeq:     migFenceSeq,
 		}
 		if verifiedHome != nil && !wasPreempted {
 			res.DataGeneration = verifiedHome.DataGeneration

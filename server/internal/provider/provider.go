@@ -154,24 +154,25 @@ type Resources struct {
 }
 
 type EnsureRequest struct {
-	AttemptID             string
-	Instance              Instance
-	Image                 string
-	Resources             Resources
-	SandboxRuntime        string
-	AllowCreateData       bool
-	DataGeneration        int32
-	DataOwnerOpID         string
-	DataProtection        bool
-	Env                   map[string]string
-	RegistryAuth          *RegistryAuth
-	Arch                  string
-	Egress                *NativeEgress
-	AgentPackages         []AgentPackage
-	AgentPackageOptions   AgentPackageOptions
-	FenceSeq              uint64
-	InPlaceIdentityRepair bool
-	OnCreatedHandle       func(handle string)
+	AttemptID              string
+	Instance               Instance
+	Image                  string
+	Resources              Resources
+	SandboxRuntime         string
+	AllowCreateData        bool
+	DataGeneration         int32
+	DataOwnerOpID          string
+	DataProtection         bool
+	Env                    map[string]string
+	RegistryAuth           *RegistryAuth
+	Arch                   string
+	Egress                 *NativeEgress
+	AgentPackages          []AgentPackage
+	AgentPackageOptions    AgentPackageOptions
+	FenceSeq               uint64
+	InPlaceIdentityRepair  bool
+	ExpectedProviderHandle string
+	OnCreatedHandle        func(handle string)
 }
 
 type AgentPackageOptions struct {
@@ -228,14 +229,16 @@ type StopRequest struct {
 	Timeout               time.Duration
 	RequireDurableStopAck bool
 	FenceSeq              uint64
+	ProviderHandle        string
 }
 
 type DeleteRequest struct {
-	AttemptID string
-	Instance  Instance
-	Rebuild   bool
-	KeepData  bool
-	FenceSeq  uint64
+	AttemptID      string
+	Instance       Instance
+	Rebuild        bool
+	KeepData       bool
+	FenceSeq       uint64
+	ProviderHandle string
 }
 
 const (
