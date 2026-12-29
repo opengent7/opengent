@@ -9,17 +9,93 @@ import (
 	"time"
 )
 
+type sinkNode struct {
+	who  string
+	prev *sinkNode
+	next *sinkNode
+}
+
 type sinking struct {
-	at time.Time
-	n  uint64
+	at   time.Time
+	n    uint64
+	node *sinkNode
 }
 
 const maxSunkEntries = 4096
 
 type sinks struct {
-	mu sync.RWMutex
-	m  map[string]sinking
-	n  uint64
+	mu         sync.RWMutex
+	m          map[string]sinking
+	n          uint64
+	head       *sinkNode
+	tail       *sinkNode
+	listLen    int
+	maxEntries int
+}
+
+func (k *sinks) cap() int {
+	if k.maxEntries > 0 {
+		return k.maxEntries
+	}
+	return maxSunkEntries
+}
+
+func (k *sinks) linkTailLocked(node *sinkNode) {
+	node.prev = k.tail
+	node.next = nil
+	if k.tail != nil {
+		k.tail.next = node
+	} else {
+		k.head = node
+	}
+	k.tail = node
+	k.listLen++
+}
+
+func (k *sinks) unlinkLocked(node *sinkNode) {
+	if node.prev != nil {
+		node.prev.next = node.next
+	} else {
+		k.head = node.next
+	}
+	if node.next != nil {
+		node.next.prev = node.prev
+	} else {
+		k.tail = node.prev
+	}
+	node.prev = nil
+	node.next = nil
+	k.listLen--
+}
+
+func (k *sinks) moveToTailLocked(node *sinkNode) {
+	if node == k.tail {
+		return
+	}
+	k.unlinkLocked(node)
+	k.linkTailLocked(node)
+}
+
+func (k *sinks) maybeCompactLocked() {
+	if len(k.m) == 0 {
+		if k.head != nil {
+			k.head = nil
+			k.tail = nil
+			k.listLen = 0
+		}
+		return
+	}
+	zombies := k.listLen - len(k.m)
+	if zombies <= 0 || zombies < max(len(k.m), 64) {
+		return
+	}
+	for node := k.head; node != nil; {
+		next := node.next
+		if cur, ok := k.m[node.who]; !ok || cur.node != node {
+			k.unlinkLocked(node)
+		}
+		node = next
+	}
 }
 
 func (k *sinks) sink(who string, now time.Time) {
@@ -28,24 +104,55 @@ func (k *sinks) sink(who string, now time.Time) {
 	if k.m == nil {
 		k.m = map[string]sinking{}
 	}
-	if _, exists := k.m[who]; !exists {
-		for len(k.m) >= maxSunkEntries {
-			var oldestKey string
-			var oldestSeq uint64
-			first := true
-			for key, entry := range k.m {
-				if first || entry.n < oldestSeq {
-					oldestKey, oldestSeq, first = key, entry.n, false
-				}
-			}
-			if first {
-				break
-			}
-			delete(k.m, oldestKey)
+	k.maybeCompactLocked()
+	if entry, exists := k.m[who]; exists {
+		node := entry.node
+		if node == nil {
+			node = &sinkNode{who: who}
+			k.linkTailLocked(node)
+		} else {
+			k.moveToTailLocked(node)
 		}
+		k.n++
+		k.m[who] = sinking{at: now, n: k.n, node: node}
+		return
 	}
+	limit := k.cap()
+	var reused *sinkNode
+	for len(k.m) >= limit && k.head != nil {
+		oldest := k.head
+		k.unlinkLocked(oldest)
+		if cur, ok := k.m[oldest.who]; ok && cur.node == oldest {
+			delete(k.m, oldest.who)
+		}
+		reused = oldest
+	}
+	for len(k.m) >= limit {
+		var oldestKey string
+		var oldestSeq uint64
+		first := true
+		for key, entry := range k.m {
+			if first || entry.n < oldestSeq {
+				oldestKey, oldestSeq, first = key, entry.n, false
+			}
+		}
+		if first {
+			break
+		}
+		if entry := k.m[oldestKey]; entry.node != nil {
+			k.unlinkLocked(entry.node)
+		}
+		delete(k.m, oldestKey)
+	}
+	node := reused
+	if node == nil {
+		node = &sinkNode{who: who}
+	} else {
+		node.who = who
+	}
+	k.linkTailLocked(node)
 	k.n++
-	k.m[who] = sinking{now, k.n}
+	k.m[who] = sinking{at: now, n: k.n, node: node}
 }
 
 type sunkCand struct {

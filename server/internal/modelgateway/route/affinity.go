@@ -53,9 +53,114 @@ const autoCacheFreshWindow = 5 * time.Minute
 
 const autoCacheMinTokens int64 = 1024
 
+type stickEntry struct {
+	key     string
+	stick   stick
+	seq     uint64
+	heapIdx int
+}
+
 type stickies struct {
-	mu sync.RWMutex
-	m  map[string]stick
+	mu   sync.RWMutex
+	m    map[string]*stickEntry
+	heap []*stickEntry
+	seq  uint64
+}
+
+func stickEntryLess(a, b *stickEntry) bool {
+	if c := a.stick.until.Compare(b.stick.until); c != 0 {
+		return c < 0
+	}
+	return a.seq < b.seq
+}
+
+func (sk *stickies) siftUpLocked(i int) {
+	item := sk.heap[i]
+	for i > 0 {
+		parent := (i - 1) / 2
+		if !stickEntryLess(item, sk.heap[parent]) {
+			break
+		}
+		sk.heap[i] = sk.heap[parent]
+		sk.heap[i].heapIdx = i
+		i = parent
+	}
+	sk.heap[i] = item
+	item.heapIdx = i
+}
+
+func (sk *stickies) siftDownLocked(i int) bool {
+	n := len(sk.heap)
+	start := i
+	item := sk.heap[i]
+	for {
+		left := 2*i + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && stickEntryLess(sk.heap[right], sk.heap[left]) {
+			smallest = right
+		}
+		if !stickEntryLess(sk.heap[smallest], item) {
+			break
+		}
+		sk.heap[i] = sk.heap[smallest]
+		sk.heap[i].heapIdx = i
+		i = smallest
+	}
+	if i != start {
+		sk.heap[i] = item
+		item.heapIdx = i
+		return true
+	}
+	return false
+}
+
+func (sk *stickies) pushLocked(e *stickEntry) {
+	pos := len(sk.heap)
+	e.heapIdx = pos
+	sk.heap = append(sk.heap, e)
+	sk.siftUpLocked(pos)
+}
+
+func (sk *stickies) popLocked() *stickEntry {
+	top := sk.heap[0]
+	last := len(sk.heap) - 1
+	if last > 0 {
+		moved := sk.heap[last]
+		sk.heap[0] = moved
+		moved.heapIdx = 0
+	}
+	sk.heap[last] = nil
+	sk.heap = sk.heap[:last]
+	top.heapIdx = -1
+	if last > 0 {
+		sk.siftDownLocked(0)
+	}
+	return top
+}
+
+func (sk *stickies) removeLocked(e *stickEntry) {
+	delete(sk.m, e.key)
+	pos := e.heapIdx
+	if pos < 0 || pos >= len(sk.heap) || sk.heap[pos] != e {
+		return
+	}
+	last := len(sk.heap) - 1
+	if pos != last {
+		moved := sk.heap[last]
+		sk.heap[pos] = moved
+		moved.heapIdx = pos
+	}
+	sk.heap[last] = nil
+	sk.heap = sk.heap[:last]
+	e.heapIdx = -1
+	if pos < last {
+		if !sk.siftDownLocked(pos) {
+			sk.siftUpLocked(pos)
+		}
+	}
 }
 
 func (s *State) StickWithUsage(key string, c Candidate, cacheTokens int64) {
@@ -66,47 +171,110 @@ func (s *State) StickWithUsage(key string, c Candidate, cacheTokens int64) {
 	s.sticky.mu.Lock()
 	defer s.sticky.mu.Unlock()
 	if s.sticky.m == nil {
-		s.sticky.m = map[string]stick{}
+		s.sticky.m = map[string]*stickEntry{}
 	}
-	if _, ok := s.sticky.m[key]; !ok && len(s.sticky.m) >= s.opt.MaxSticky {
-		s.evict(now)
+	until := now.Add(s.opt.StickyTTL)
+	if e, ok := s.sticky.m[key]; ok {
+		who := e.stick.who
+		if !whoMatches(c, who) {
+			who = c.Who()
+		}
+		oldUntil := e.stick.until
+		st := stick{
+			who:    who,
+			model:  c.BackendModel,
+			effort: c.ReasoningEffort,
+			until:  until,
+		}
+		if cacheTokens >= autoCacheMinTokens {
+			st.cachedAt = now
+			st.cachedTokens = cacheTokens
+		}
+		s.sticky.seq++
+		e.stick = st
+		e.seq = s.sticky.seq
+		if until.Before(oldUntil) {
+			s.sticky.siftUpLocked(e.heapIdx)
+		} else {
+			s.sticky.siftDownLocked(e.heapIdx)
+		}
+		return
+	}
+	var reused *stickEntry
+	if len(s.sticky.m) >= s.opt.MaxSticky {
+		reused = s.evict(now)
+		if len(s.sticky.m) >= s.opt.MaxSticky && len(s.sticky.heap) > 0 {
+			e := s.sticky.heap[0]
+			delete(s.sticky.m, e.key)
+			who := e.stick.who
+			if !whoMatches(c, who) {
+				who = c.Who()
+			}
+			st := stick{
+				who:    who,
+				model:  c.BackendModel,
+				effort: c.ReasoningEffort,
+				until:  until,
+			}
+			if cacheTokens >= autoCacheMinTokens {
+				st.cachedAt = now
+				st.cachedTokens = cacheTokens
+			}
+			s.sticky.seq++
+			e.key = key
+			e.stick = st
+			e.seq = s.sticky.seq
+			s.sticky.m[key] = e
+			s.sticky.siftDownLocked(0)
+			return
+		}
+	}
+	e := reused
+	var who string
+	if e != nil && whoMatches(c, e.stick.who) {
+		who = e.stick.who
+	} else {
+		who = c.Who()
+	}
+	if e == nil {
+		e = &stickEntry{}
 	}
 	st := stick{
-		who:    c.Who(),
+		who:    who,
 		model:  c.BackendModel,
 		effort: c.ReasoningEffort,
-		until:  now.Add(s.opt.StickyTTL),
+		until:  until,
 	}
 	if cacheTokens >= autoCacheMinTokens {
 		st.cachedAt = now
 		st.cachedTokens = cacheTokens
 	}
-	s.sticky.m[key] = st
+	s.sticky.seq++
+	e.key = key
+	e.stick = st
+	e.seq = s.sticky.seq
+	s.sticky.m[key] = e
+	s.sticky.pushLocked(e)
 }
 
-func (s *State) evict(now time.Time) {
-	oldest, at := "", time.Time{}
-	for k, st := range s.sticky.m {
-		if !now.Before(st.until) {
-			delete(s.sticky.m, k)
-			continue
-		}
-		if oldest == "" || st.until.Before(at) {
-			oldest, at = k, st.until
-		}
+func (s *State) evict(now time.Time) *stickEntry {
+	var reused *stickEntry
+	for len(s.sticky.heap) > 0 && !now.Before(s.sticky.heap[0].stick.until) {
+		top := s.sticky.popLocked()
+		delete(s.sticky.m, top.key)
+		reused = top
 	}
-	if len(s.sticky.m) >= s.opt.MaxSticky && oldest != "" {
-		delete(s.sticky.m, oldest)
-	}
+	return reused
 }
 
 func (s *State) stuckEntry(key string) (stick, bool) {
 	s.sticky.mu.RLock()
-	st, ok := s.sticky.m[key]
+	e, ok := s.sticky.m[key]
 	if !ok {
 		s.sticky.mu.RUnlock()
 		return stick{}, false
 	}
+	st := e.stick
 	if s.now().Before(st.until) {
 		s.sticky.mu.RUnlock()
 		return st, true
@@ -115,15 +283,15 @@ func (s *State) stuckEntry(key string) (stick, bool) {
 
 	s.sticky.mu.Lock()
 	defer s.sticky.mu.Unlock()
-	st, ok = s.sticky.m[key]
+	e, ok = s.sticky.m[key]
 	if !ok {
 		return stick{}, false
 	}
-	if !s.now().Before(st.until) {
-		delete(s.sticky.m, key)
+	if !s.now().Before(e.stick.until) {
+		s.sticky.removeLocked(e)
 		return stick{}, false
 	}
-	return st, true
+	return e.stick, true
 }
 
 func (s *State) stuck(key string) (string, bool) {
