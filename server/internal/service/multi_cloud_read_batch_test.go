@@ -773,8 +773,13 @@ func TestMultiCloudListReclaimableResources_NotFoundPrecedence(t *testing.T) {
 				if items != nil {
 					t.Fatalf("expected nil items on error, got %+v", items)
 				}
-				if got := errs.From(err).Code; got != errs.CodeNotFound {
-					t.Fatalf("err code = %q, want %q (err=%v)", got, errs.CodeNotFound, err)
+				wantNotFound := errs.From(errs.NotFound("target"))
+				gotErr := errs.From(err)
+				if gotErr.Code != wantNotFound.Code {
+					t.Fatalf("err code = %q, want %q (err=%v)", gotErr.Code, wantNotFound.Code, err)
+				}
+				if gotErr.Message != wantNotFound.Message {
+					t.Fatalf("err message = %q, want %q (err=%v)", gotErr.Message, wantNotFound.Message, err)
 				}
 				for _, listErr := range []error{placeErr, orphanErr, transErr, leaseErr} {
 					if errors.Is(err, listErr) {
