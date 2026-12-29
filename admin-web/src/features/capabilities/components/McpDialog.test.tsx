@@ -5,8 +5,26 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api, ApiError } from "~/api/client";
 import * as access from "~/features/access/useCan";
 import { McpDialog } from "~/features/capabilities/components/McpDialog";
+import {
+  isMcpDraftDirty,
+  type McpDraftSnapshot,
+} from "~/features/capabilities/components/McpDialogBody";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
+
+const renderCounts = vi.hoisted(() => ({ stdioFields: 0 }));
+
+vi.mock("~/features/capabilities/components/McpStdioFields", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("~/features/capabilities/components/McpStdioFields")>();
+  return {
+    ...actual,
+    McpStdioFields: (props: Parameters<typeof actual.McpStdioFields>[0]) => {
+      renderCounts.stdioFields += 1;
+      return actual.McpStdioFields(props);
+    },
+  };
+});
 
 vi.mock("~/features/access/useCan", () => ({
   useCan: vi.fn(() => false),
@@ -119,7 +137,7 @@ describe("McpDialog Magpie parity features", () => {
     });
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.type(screen.getByLabelText("名称"), "fs");
+    await user.type(await screen.findByLabelText("名称"), "fs");
     await user.type(screen.getByLabelText("命令"), "npx -y @acme/fs@1.2.3");
 
     const chip = await screen.findByRole("button", { name: /命令中包含固定版本的包/ });
@@ -186,7 +204,7 @@ describe("McpDialog Magpie parity features", () => {
         },
       },
     });
-    fireEvent.paste(screen.getByLabelText("名称"), {
+    fireEvent.paste(await screen.findByLabelText("名称"), {
       clipboardData: { getData: () => snippet },
     });
 
@@ -229,7 +247,7 @@ describe("McpDialog Magpie parity features", () => {
         beta: { url: "https://mcp.beta.dev/mcp" },
       },
     });
-    fireEvent.paste(screen.getByLabelText("名称"), {
+    fireEvent.paste(await screen.findByLabelText("名称"), {
       clipboardData: { getData: () => multi },
     });
 
@@ -243,7 +261,7 @@ describe("McpDialog Magpie parity features", () => {
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.type(screen.getByLabelText("名称"), "demo");
+    await user.type(await screen.findByLabelText("名称"), "demo");
     await user.type(screen.getByLabelText("命令"), "uvx mcp-demo");
 
     await user.click(screen.getByRole("button", { name: "JSON" }));
@@ -293,7 +311,7 @@ describe("McpDialog Magpie parity features", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "保存" })).toBeEnabled();
 
     const urlInput = screen.getByLabelText("地址");
     await user.clear(urlInput);
@@ -306,7 +324,7 @@ describe("McpDialog Magpie parity features", () => {
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.type(screen.getByLabelText("名称"), "shell-edge");
+    await user.type(await screen.findByLabelText("名称"), "shell-edge");
     await user.type(screen.getByLabelText("命令"), "npx foo | cat");
 
     expect(screen.getByText(/不支持管道、重定向/)).toBeVisible();
@@ -325,7 +343,7 @@ describe("McpDialog Magpie parity features", () => {
     const onClose = vi.fn();
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
-    await user.click(screen.getByRole("button", { name: "JSON" }));
+    await user.click(await screen.findByRole("button", { name: "JSON" }));
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -364,7 +382,7 @@ describe("McpDialog Magpie parity features", () => {
       />,
     );
 
-    expect(screen.getByLabelText("名称")).toHaveValue("my-demo-mcp");
+    expect(await screen.findByLabelText("名称")).toHaveValue("my-demo-mcp");
     expect(screen.getByLabelText("命令")).toHaveValue("npx -y @acme/my-demo-mcp");
     await user.click(screen.getByRole("button", { name: "保存" }));
 
@@ -395,7 +413,7 @@ describe("McpDialog Magpie parity features", () => {
       />,
     );
 
-    expect(screen.getByLabelText("名称")).toHaveValue("demo-remote");
+    expect(await screen.findByLabelText("名称")).toHaveValue("demo-remote");
     expect(screen.getByLabelText("地址")).toHaveValue("https://mcp.demo.example/sse");
     await user.click(screen.getByRole("button", { name: "取消" }));
     expect(onClose).toHaveBeenCalledTimes(1);
@@ -477,7 +495,7 @@ describe("McpDialog Magpie parity features", () => {
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
 
-    await user.click(screen.getByRole("button", { name: "JSON" }));
+    await user.click(await screen.findByRole("button", { name: "JSON" }));
     const editor = await screen.findByLabelText("MCP 配置 JSON");
     fireEvent.change(editor, {
       target: {
@@ -575,5 +593,168 @@ describe("McpDialog Magpie parity features", () => {
     expect(managedOnlyAlert).toHaveTextContent(
       i18n.t("capabilities:mcp.managedPolicy.managedOnlyTitle"),
     );
+  });
+});
+
+describe("McpDialog thin-shell lazy split, structural dirty parity, and render isolation", () => {
+  const BASE_DRAFT: McpDraftSnapshot = {
+    name: "linear",
+    description: "Initial desc",
+    kind: "stdio",
+    command: "npx",
+    argsText: "-y\n@acme/linear",
+    env: [{ name: "TOKEN", secret_id: "sec_1" }],
+    install: { type: "npm", package: "@acme/linear", version: "1.0.0" },
+    url: "",
+    transport: "streamable_http",
+    deliveryMode: "gateway",
+    remoteMode: "standard",
+    wsProvider: "tavily",
+    wsSecretId: "",
+    wsBaseUrl: "",
+    wsMaxResults: 5,
+    oauthIssuerUrl: "",
+    oauthAuthUrl: "",
+    oauthTokenUrl: "",
+    oauthClientId: "",
+    oauthClientSecretId: "",
+    oauthScopesText: "",
+    oauthTokenScope: "shared",
+    headers: [],
+    disabledToolsText: "",
+    agents: ["claude-code"],
+    mode: "default",
+    jsonExtraFields: {},
+  };
+
+  it.each([
+    [
+      "identical clone",
+      { ...BASE_DRAFT, env: [{ ...BASE_DRAFT.env[0]! }], agents: [...BASE_DRAFT.agents] },
+      false,
+    ],
+    ["primitive string change", { ...BASE_DRAFT, description: "Edited" }, true],
+    ["wsMaxResults NaN vs number", { ...BASE_DRAFT, wsMaxResults: Number.NaN }, true],
+    ["env secret_id change", { ...BASE_DRAFT, env: [{ name: "TOKEN", secret_id: "sec_2" }] }, true],
+    [
+      "install version change",
+      { ...BASE_DRAFT, install: { type: "npm", package: "@acme/linear", version: "2.0.0" } },
+      true,
+    ],
+    ["install cleared", { ...BASE_DRAFT, install: null }, true],
+    ["agents change", { ...BASE_DRAFT, agents: ["claude-code", "codex"] }, true],
+    ["jsonExtraFields added", { ...BASE_DRAFT, jsonExtraFields: { timeout: 30000 } }, true],
+  ] as [string, McpDraftSnapshot, boolean][])(
+    "isMcpDraftDirty: %s -> %s",
+    (_name, candidate, dirty) => {
+      expect(isMcpDraftDirty(candidate, BASE_DRAFT)).toBe(dirty);
+    },
+  );
+
+  it("treats NaN == NaN cleanly when baseline and current both have NaN wsMaxResults", () => {
+    const nanBase = { ...BASE_DRAFT, wsMaxResults: Number.NaN };
+    expect(isMcpDraftDirty({ ...nanBase }, nanBase)).toBe(false);
+  });
+
+  it("renders null when closed (open=false) without fetching, then opens lazy body and submits cleanly", async () => {
+    const user = userEvent.setup();
+    const listSecrets = vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
+    const createSpy = vi.spyOn(api.mcpServers, "create").mockResolvedValue({
+      id: "mcp_lazy",
+      scope: "tenant",
+      name: "lazy-mcp",
+      description: "",
+      kind: "stdio",
+      stdio: { command: "npx", args: [] },
+      applicable_agents: [],
+      status: "active",
+      mode: "default",
+      config_version: 1,
+      created_by: "usr_1",
+      created_at: "",
+      updated_at: "",
+    });
+    const onClose = vi.fn();
+
+    const { container, rerender } = renderWithQueryClient(
+      <McpDialog open={false} tenant="acme" initial={null} onClose={onClose} />,
+    );
+    expect(container.firstChild).toBeNull();
+    expect(listSecrets).not.toHaveBeenCalled();
+
+    rerender(<McpDialog open tenant="acme" initial={null} onClose={onClose} />);
+    await user.type(await screen.findByLabelText("名称"), "lazy-mcp");
+    await user.type(screen.getByLabelText("命令"), "npx");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("tracks dirty -> revert -> clean and triggers 0 McpStdioFields re-renders or JSON.stringify calls on description keystrokes", async () => {
+    renderCounts.stdioFields = 0;
+    const user = userEvent.setup();
+    const secrets = Array.from({ length: 500 }, (_, i) => ({
+      id: `sec_${i}`,
+      scope: "tenant",
+      name: `secret-${i}`,
+      type: "env",
+      env_name: `SECRET_${i}`,
+      file_name: "",
+      description: "",
+      allowed_project_ids: [],
+      last4: "1234",
+      created_by: "usr_1",
+      created_at: "",
+      updated_at: "",
+    }));
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: secrets as never });
+    vi.spyOn(api.mcpServers, "list").mockResolvedValue({ items: [] });
+    const onClose = vi.fn();
+
+    renderWithQueryClient(
+      <McpDialog
+        tenant="acme"
+        initial={{
+          id: "mcp_edit",
+          scope: "tenant",
+          name: "stable-mcp",
+          description: "Initial",
+          kind: "stdio",
+          stdio: { command: "npx", args: ["-y", "demo"], env: [{ name: "K", secret_id: "sec_1" }] },
+          applicable_agents: [],
+          status: "active",
+          mode: "default",
+          config_version: 1,
+          created_by: "usr_1",
+          created_at: "",
+          updated_at: "",
+        }}
+        onClose={onClose}
+      />,
+    );
+
+    const descInput = await screen.findByLabelText("说明");
+    await waitFor(() => expect(api.secrets.list).toHaveBeenCalled());
+    const stdioRendersAfterMount = renderCounts.stdioFields;
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+
+    let val = "Initial";
+    for (const ch of " edited") {
+      val += ch;
+      fireEvent.change(descInput, { target: { value: val } });
+    }
+    expect(renderCounts.stdioFields).toBe(stdioRendersAfterMount);
+    expect(
+      stringifySpy.mock.calls.filter(([arg]) => Array.isArray(arg) && arg.length > 10),
+    ).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(await screen.findByText("放弃未保存的修改？")).toBeVisible();
+    await user.click(screen.getAllByRole("button", { name: "取消" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
+
+    fireEvent.change(descInput, { target: { value: "Initial" } });
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

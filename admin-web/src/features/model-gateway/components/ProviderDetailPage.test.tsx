@@ -1,0 +1,106 @@
+import { screen, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { GatewayProvider } from "~/features/model-gateway/api";
+import { ProviderDetailPage } from "~/features/model-gateway/components/ProviderDetailPage";
+import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
+import { i18n } from "~/i18n";
+import { renderWithQueryClient } from "~/test/render";
+
+vi.mock("@tanstack/react-router", () => ({
+  Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
+  useNavigate: () => vi.fn(),
+}));
+
+vi.mock("~/features/model-gateway/components/ModelGatewayGate", () => ({
+  ModelGatewayGate: ({ children }: { children: ReactNode }) => <>{children}</>,
+}));
+
+vi.mock("~/features/model-gateway/components/AccountsTable", () => ({
+  AccountsTable: () => <div data-testid="accounts-table" />,
+}));
+
+vi.mock("~/features/model-gateway/components/CatalogTable", () => ({
+  CatalogTable: () => <div data-testid="catalog-table" />,
+}));
+
+vi.mock("~/features/model-gateway/components/ModelSyncCard", () => ({
+  ModelSyncCard: () => null,
+}));
+
+vi.mock("~/features/model-gateway/components/ConnectionTestButton", () => ({
+  ConnectionTestButton: () => null,
+}));
+
+vi.mock("~/features/model-gateway/components/ConnectorCompatNotice", () => ({
+  ConnectorCompatNotice: () => null,
+}));
+
+beforeEach(() => {
+  vi.spyOn(api.modelGateway, "getProvider").mockResolvedValue(
+    makeGatewayProvider({ id: "mgw_1", name: "Primary OpenAI", allowed_project_ids: [] }),
+  );
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("ProviderDetailPage project map lookup and query gating", () => {
+  it("skips tenantProjectsQuery when allowed_project_ids is empty (tenant-wide provider)", async () => {
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+
+    renderWithQueryClient(
+      <ProviderDetailPage tenant="acme" providerId="mgw_1" onTabChange={vi.fn()} />,
+    );
+
+    expect(await screen.findByText("Primary OpenAI")).toBeVisible();
+    expect(screen.getByText(i18n.t("config:allProjects"))).toBeVisible();
+    expect(listProjects).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {
+      label: "matches known project IDs and preserves unknown ID fallback",
+      allowedIds: ["prj_1", "prj_unknown", "prj_3"],
+      projects: [
+        { id: "prj_1", name: "Alpha" },
+        { id: "prj_2", name: "Beta" },
+        { id: "prj_3", name: "Gamma" },
+      ],
+      expected: ["Alpha", "prj_unknown", "Gamma"],
+    },
+    {
+      label: "falls back to raw IDs when project list is empty",
+      allowedIds: ["prj_deleted_1", "prj_deleted_2"],
+      projects: [],
+      expected: ["prj_deleted_1", "prj_deleted_2"],
+    },
+  ])("$label via O(1) Map lookup", async ({ allowedIds, projects, expected }) => {
+    const provider: GatewayProvider = makeGatewayProvider({
+      id: "mgw_scoped",
+      name: "Scoped OpenAI",
+      allowed_project_ids: allowedIds,
+    });
+    vi.spyOn(api.modelGateway, "getProvider").mockResolvedValue(provider);
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: projects.map((p) => ({
+        ...p,
+        tenant_id: "tnt_acme",
+        slug: p.id,
+        description: "",
+        status: "active",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      })) as never,
+    });
+
+    renderWithQueryClient(
+      <ProviderDetailPage tenant="acme" providerId="mgw_scoped" onTabChange={vi.fn()} />,
+    );
+
+    const joined = expected.join(i18n.t("modelGateway:listSeparator"));
+    expect(await screen.findByText(joined)).toBeVisible();
+    await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+  });
+});

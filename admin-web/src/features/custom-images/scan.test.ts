@@ -279,3 +279,96 @@ it("reuses sorted report indexes across filters and sort switches", () => {
   );
   expect(sortedFindings(items.slice(1), "id")).not.toBe(sorted);
 });
+
+describe("scan.ts sort & search boundary matrix", () => {
+  const severityRank: Record<Vulnerability["severity"], number> = {
+    CRITICAL: 4,
+    HIGH: 3,
+    MEDIUM: 2,
+    LOW: 1,
+    UNKNOWN: 0,
+  };
+
+  function naiveLocaleSort(
+    items: readonly Vulnerability[],
+    by: "severity" | "package" | "id",
+  ): Vulnerability[] {
+    const bySev = (a: Vulnerability, b: Vulnerability) =>
+      (severityRank[b.severity] ?? 0) - (severityRank[a.severity] ?? 0);
+    const byLayer = (a: Vulnerability, b: Vulnerability) =>
+      a.layer === b.layer ? 0 : a.layer === "added" ? -1 : 1;
+    const byPkg = (a: Vulnerability, b: Vulnerability) => a.pkg.localeCompare(b.pkg);
+    const byId = (a: Vulnerability, b: Vulnerability) => a.id.localeCompare(b.id);
+    const cmp = {
+      severity: (a: Vulnerability, b: Vulnerability) =>
+        bySev(a, b) || byLayer(a, b) || byPkg(a, b) || byId(a, b),
+      package: (a: Vulnerability, b: Vulnerability) => byPkg(a, b) || bySev(a, b) || byId(a, b),
+      id: (a: Vulnerability, b: Vulnerability) => byId(a, b) || byPkg(a, b),
+    }[by];
+    return items.toSorted(cmp);
+  }
+
+  function buildMatrixItems(n: number): Vulnerability[] {
+    const sevs: Vulnerability["severity"][] = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "UNKNOWN"];
+    const prefixes = ["openssl", "OpenSSL", "@types/node", "zlib-ng", "lib_ssl", "axios"];
+    return Array.from({ length: n }, (_, i) =>
+      vuln({
+        id:
+          i % 3 === 0
+            ? `GHSA-${String((i * 199) % 9999).padStart(4, "0")}`
+            : `CVE-202${i % 6}-${String((i * 7919) % 99999).padStart(5, "0")}`,
+        pkg: `${prefixes[i % prefixes.length]}-${i % 17}`,
+        severity: sevs[i % sevs.length]!,
+        layer: i % 2 === 0 ? "added" : "base",
+        fixed: i % 4 === 0 ? "" : "1.2.3",
+        title: `Issue #${i} in ${prefixes[i % prefixes.length]}`,
+      }),
+    );
+  }
+
+  it.each([0, 1, 5000, 10000])(
+    "matches bare localeCompare sort parity and filter accuracy for N=%i CVEs",
+    (n) => {
+      const items = buildMatrixItems(n);
+      for (const mode of ["severity", "package", "id"] as const) {
+        const fast = sortFindings(items, mode);
+        const expected = naiveLocaleSort(items, mode);
+        expect(fast).toHaveLength(n);
+        expect(fast.map((v) => `${v.id}|${v.pkg}|${v.severity}|${v.layer}`)).toEqual(
+          expected.map((v) => `${v.id}|${v.pkg}|${v.severity}|${v.layer}`),
+        );
+      }
+
+      const filtered = filterFindings(items, { q: "  @TYPES/NODE-2 ", fixable: true });
+      const naiveFiltered = items.filter(
+        (v) =>
+          v.fixed !== "" &&
+          (v.id.toLowerCase().includes("@types/node-2") ||
+            v.pkg.toLowerCase().includes("@types/node-2") ||
+            v.title.toLowerCase().includes("@types/node-2")),
+      );
+      expect(filtered).toEqual(naiveFiltered);
+    },
+  );
+
+  it("handles WeakMap search cache for repeated queries, in-place mutated objects, and cloned objects", () => {
+    const mutable = vuln({ id: "CVE-2025-0001", pkg: "AlphaPkg", title: "Original Title" });
+    const clone = { ...mutable };
+    const list = [mutable];
+
+    expect(filterFindings(list, { q: "alphapkg" })).toEqual([mutable]);
+    expect(filterFindings(list, { q: "original" })).toEqual([mutable]);
+    expect(filterFindings(list, { q: "mutated" })).toEqual([]);
+
+    mutable.pkg = "BetaPkg";
+    mutable.title = "Mutated Advisory";
+    mutable.id = "GHSA-9999";
+    expect(filterFindings(list, { q: "alphapkg" })).toEqual([]);
+    expect(filterFindings(list, { q: "betapkg" })).toEqual([mutable]);
+    expect(filterFindings(list, { q: "mutated" })).toEqual([mutable]);
+    expect(filterFindings(list, { q: "ghsa-9999" })).toEqual([mutable]);
+
+    expect(filterFindings([clone], { q: "alphapkg" })).toEqual([clone]);
+    expect(filterFindings([clone], { q: "betapkg" })).toEqual([]);
+  });
+});

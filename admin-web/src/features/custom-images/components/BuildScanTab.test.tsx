@@ -329,4 +329,32 @@ describe("waiving", () => {
       }),
     );
   });
+
+  it("defers large CVE search filtering without re-rendering ScanSummaryCard on keystrokes", async () => {
+    const user = userEvent.setup();
+    const parseSpy = vi.spyOn(await import("~/features/custom-images/scan"), "parseScanSummary");
+    scan = report({
+      total: 5000,
+      vulnerabilities: Array.from({ length: 5000 }, (_, i) =>
+        vuln({
+          id: `CVE-2025-${String(i).padStart(5, "0")}`,
+          pkg: i === 4999 ? "needle-target-pkg" : `lib-pkg-${i % 100}`,
+          severity: i < 10 ? "CRITICAL" : "LOW",
+          title: i === 4999 ? "Unique needle title" : `Generic issue ${i}`,
+        }),
+      ),
+    });
+    setup();
+    await screen.findByText(/5,?000 条/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "豁免" })).toBeEnabled());
+    const callsAfterMount = parseSpy.mock.calls.length;
+
+    const searchInput = screen.getByRole("textbox", { name: "搜索编号、包名或标题" });
+    await user.type(searchInput, "needle-target-pkg");
+
+    expect(searchInput).toHaveValue("needle-target-pkg");
+    await waitFor(() => expect(screen.getByText("1 条")).toBeVisible());
+    expect(within(findingsTable()).getAllByRole("row")).toHaveLength(2);
+    expect(parseSpy.mock.calls.length).toBe(callsAfterMount);
+  });
 });

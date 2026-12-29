@@ -2,8 +2,8 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { PencilIcon } from "~/components/icons";
-import { useState } from "react";
-import { FormProvider, useForm, useFormState, useWatch } from "react-hook-form";
+import { memo, useState } from "react";
+import { type Control, FormProvider, useForm, useFormState, useWatch } from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
@@ -28,6 +28,7 @@ import {
   toSpec,
 } from "~/features/custom-images/schema";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
 type SpecTabProps = { tenant: string; image: CustomImage; canManage: boolean };
 
@@ -113,6 +114,28 @@ type RevisionEditorProps = {
 const REVISION_SCHEMA = z.object({ spec: specFormSchema() });
 type RevisionValues = z.infer<typeof REVISION_SCHEMA>;
 
+const DebouncedSpecPreview = memo(function DebouncedSpecPreview({
+  tenant,
+  values,
+}: {
+  tenant: string;
+  values: SpecFormValues;
+}) {
+  return <SpecPreview tenant={tenant} spec={toSpec(values)} debounceMs={0} />;
+});
+
+function LiveSpecPreview({
+  tenant,
+  control,
+}: {
+  tenant: string;
+  control: Control<RevisionValues>;
+}) {
+  const specValues = useWatch({ control, name: "spec" }) as SpecFormValues;
+  const debouncedValues = useDebouncedValue(specValues, 400);
+  return <DebouncedSpecPreview tenant={tenant} values={debouncedValues} />;
+}
+
 function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps) {
   const { t } = useTranslation(["customImages", "common"]);
   const [error, setError] = useState<unknown>(null);
@@ -122,7 +145,6 @@ function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps)
     defaultValues: { spec: initial },
   });
   const { isDirty } = useFormState({ control: form.control });
-  const specValues = useWatch({ control: form.control, name: "spec" }) as SpecFormValues;
   const save = useApiMutation({
     mutationFn: (v: RevisionValues) =>
       api.customImages.createRevision({
@@ -185,7 +207,7 @@ function RevisionEditor({ tenant, image, initial, onDone }: RevisionEditorProps)
           </div>
         </div>
         <div className="min-w-0">
-          <SpecPreview tenant={tenant} spec={toSpec(specValues)} />
+          <LiveSpecPreview tenant={tenant} control={form.control} />
         </div>
       </form>
       <ConfirmDialog

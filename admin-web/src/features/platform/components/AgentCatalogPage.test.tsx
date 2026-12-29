@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -8,6 +8,21 @@ import { toast } from "~/components/ui/toast";
 import { AgentCatalogPage } from "~/features/platform/components/AgentCatalogPage";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
+
+const tableRenderCounter = vi.hoisted(() => ({ versionsTableRenders: 0 }));
+
+vi.mock("~/components/DataTable", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/components/DataTable")>();
+  return {
+    ...actual,
+    DataTable: <T,>(props: Parameters<typeof actual.DataTable<T>>[0]) => {
+      if ((props.data?.length ?? 0) >= 200) {
+        tableRenderCounter.versionsTableRenders += 1;
+      }
+      return actual.DataTable(props);
+    },
+  };
+});
 
 type Agent = components["schemas"]["AgentDefinition"];
 type Runtime = components["schemas"]["RuntimeVersion"];
@@ -613,5 +628,47 @@ describe("AgentCatalogPage", () => {
     expect(
       within(cursorPolicy).getByRole("button", { name: i18n.t("platform:agents.policy.syncNow") }),
     ).toBeDisabled();
+  });
+
+  it("isolates draftRange typing so the 200-row versions DataTable triggers 0 re-renders", async () => {
+    tableRenderCounter.versionsTableRenders = 0;
+    const versions = Array.from({ length: 200 }, (_, i) => ({
+      id: `agv_${i}`,
+      agent_key: "claude-code",
+      version: `2.1.${i}`,
+      status: "published" as const,
+      channel: "stable" as const,
+      semver_valid: true,
+      created_at: "2026-12-01T00:00:00Z",
+    }));
+    mockCatalog({ claudeVersions: versions as never });
+
+    renderWithQueryClient(<AgentCatalogPage />);
+
+    const policyCard = await screen.findByTestId("agent-policy-claude-code");
+    await screen.findByText("2.1.0");
+    await screen.findByText("2.1.340");
+    await waitFor(() =>
+      expect(
+        screen.getByText(
+          i18n.t("platform:agents.preinstalledFromDefault", {
+            runtime: "v0.1.15",
+            version: "2.1.300",
+          }),
+        ),
+      ).toBeVisible(),
+    );
+    const rendersAfterMount = tableRenderCounter.versionsTableRenders;
+    expect(rendersAfterMount).toBeGreaterThan(0);
+
+    const rangeInput = within(policyCard).getByLabelText(i18n.t("platform:agents.policy.range"));
+    let val = ">=2.1.300 ";
+    for (const ch of "<3.0.0-rc.1") {
+      val += ch;
+      fireEvent.change(rangeInput, { target: { value: val } });
+    }
+
+    expect(rangeInput).toHaveValue(val);
+    expect(tableRenderCounter.versionsTableRenders).toBe(rendersAfterMount);
   });
 });

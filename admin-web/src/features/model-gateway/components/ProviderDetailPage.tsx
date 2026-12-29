@@ -196,13 +196,17 @@ type ProviderInfoProps = { tenant: string; provider: GatewayProvider };
 
 function ProviderInfo({ tenant, provider: p }: ProviderInfoProps) {
   const { t } = useTranslation(["modelGateway", "config", "gatewaySwitches"]);
-  const projects = useQuery(tenantProjectsQuery(tenant));
-  const projectNames =
-    p.allowed_project_ids.length === 0
-      ? t("config:allProjects")
-      : p.allowed_project_ids
-          .map((id) => projects.data?.find((x) => x.id === id)?.name ?? id)
-          .join(t("modelGateway:listSeparator"));
+  const hasAllowedProjects = (p?.allowed_project_ids?.length ?? 0) > 0;
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: Boolean(tenant) && hasAllowedProjects,
+  });
+  const projectNameById = new Map((projects.data ?? []).map((x) => [x.id, x.name]));
+  const projectNames = !hasAllowedProjects
+    ? t("config:allProjects")
+    : p.allowed_project_ids
+        .map((id) => projectNameById.get(id) ?? id)
+        .join(t("modelGateway:listSeparator"));
   const protoUrlRows: readonly [string, string, string | undefined][] = [
     ["chat", t("modelGateway:providerEditor.chatUrlLabel"), p.chat_base_url],
     ["responses", t("modelGateway:providerEditor.responsesUrlLabel"), p.responses_base_url],

@@ -1,6 +1,6 @@
 import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 
@@ -8,6 +8,37 @@ import { api } from "~/api/client";
 import type { GatewayProvider } from "~/features/model-gateway/api";
 import { ExternalConnectorEditor } from "~/features/model-gateway/components/ExternalConnectorEditor";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
+
+const renderCounts = vi.hoisted(() => ({
+  projectScopePicker: 0,
+  compatNotice: 0,
+}));
+
+vi.mock("~/features/projects/components/ProjectScopePicker", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("~/features/projects/components/ProjectScopePicker")>();
+  return {
+    ...actual,
+    ProjectScopePicker: (props: Parameters<typeof actual.ProjectScopePicker>[0]) => {
+      renderCounts.projectScopePicker += 1;
+      return actual.ProjectScopePicker(props);
+    },
+  };
+});
+
+vi.mock("~/features/model-gateway/components/ConnectorCompatNotice", async (importOriginal) => {
+  const actual =
+    await importOriginal<
+      typeof import("~/features/model-gateway/components/ConnectorCompatNotice")
+    >();
+  return {
+    ...actual,
+    ConnectorCompatNotice: (props: Parameters<typeof actual.ConnectorCompatNotice>[0]) => {
+      renderCounts.compatNotice += 1;
+      return actual.ConnectorCompatNotice(props);
+    },
+  };
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -662,4 +693,34 @@ it("D-150: prompts for inference key rebind when adding management URL for the f
   await user.type(dialog.getByLabelText("推理凭据"), "sk-newapi-rebound-5678");
   await user.click(dialog.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(update).toHaveBeenCalledOnce());
+});
+
+it("tracks dirty state cleanly across edit -> revert -> clean and isolates sibling sections on keystrokes", async () => {
+  renderCounts.projectScopePicker = 0;
+  renderCounts.compatNotice = 0;
+  const user = userEvent.setup();
+  const { onClose } = setup(EXTERNAL);
+  const dialog = within(await screen.findByRole("dialog"));
+  const nameInput = dialog.getByLabelText("名称");
+  await waitFor(() => expect(api.projects.list).toHaveBeenCalled());
+
+  const pickerAfterMount = renderCounts.projectScopePicker;
+  const compatAfterMount = renderCounts.compatNotice;
+
+  let val = EXTERNAL.name;
+  for (const ch of "0123456789") {
+    val += ch;
+    fireEvent.change(nameInput, { target: { value: val } });
+  }
+  expect(renderCounts.projectScopePicker).toBe(pickerAfterMount);
+  expect(renderCounts.compatNotice).toBe(compatAfterMount);
+
+  await user.click(dialog.getByRole("button", { name: "取消" }));
+  expect(await screen.findByText("放弃未保存的修改？")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "取消" }));
+  await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
+
+  fireEvent.change(nameInput, { target: { value: EXTERNAL.name } });
+  await user.click(dialog.getByRole("button", { name: "取消" }));
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

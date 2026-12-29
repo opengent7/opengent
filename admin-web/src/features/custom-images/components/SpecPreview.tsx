@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { CircleAlertIcon, CircleCheckIcon } from "~/components/icons";
+import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -9,15 +10,109 @@ import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { type CustomImageSpec, renderQuery } from "~/features/custom-images/api";
 import { imageErrorMessage } from "~/features/custom-images/errors";
-import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
-type SpecPreviewProps = { tenant: string; spec: CustomImageSpec; sticky?: boolean };
+function sameStringList(a: readonly string[] | undefined, b: readonly string[] | undefined) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
-export function SpecPreview({ tenant, spec, sticky = true }: SpecPreviewProps) {
+function sameStringRecord(
+  a: Record<string, string> | undefined,
+  b: Record<string, string> | undefined,
+) {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) return false;
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i]!;
+    if (!Object.prototype.hasOwnProperty.call(b, k) || a[k] !== b[k]) return false;
+  }
+  return true;
+}
+
+function sameFiles(a: CustomImageSpec["files"], b: CustomImageSpec["files"]) {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (x.path !== y.path || x.content !== y.content || x.mode !== y.mode) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function sameCustomImageSpec(a: CustomImageSpec, b: CustomImageSpec): boolean {
+  if (a === b) return true;
+  return (
+    a.version === b.version &&
+    sameStringList(a.providers, b.providers) &&
+    sameStringList(a.apt, b.apt) &&
+    sameStringList(a.npm, b.npm) &&
+    sameStringList(a.pip, b.pip) &&
+    sameStringList(a.path_prepend, b.path_prepend) &&
+    sameStringRecord(a.env, b.env) &&
+    sameFiles(a.files, b.files) &&
+    sameStringList(a.run, b.run)
+  );
+}
+
+function useDebouncedSpec(spec: CustomImageSpec, delayMs: number): CustomImageSpec {
+  const [debounced, setDebounced] = useState(spec);
+  const committedRef = useRef(spec);
+  const pendingRef = useRef(spec);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => {
+    if (delayMs <= 0) return;
+    if (sameCustomImageSpec(pendingRef.current, spec)) return;
+    pendingRef.current = spec;
+    if (timerRef.current !== undefined) clearTimeout(timerRef.current);
+    if (sameCustomImageSpec(committedRef.current, spec)) {
+      timerRef.current = undefined;
+      return;
+    }
+    timerRef.current = setTimeout(() => {
+      timerRef.current = undefined;
+      committedRef.current = pendingRef.current;
+      setDebounced(pendingRef.current);
+    }, delayMs);
+  }, [spec, delayMs]);
+
+  useEffect(
+    () => () => {
+      if (timerRef.current !== undefined) clearTimeout(timerRef.current);
+    },
+    [],
+  );
+
+  return delayMs <= 0 ? spec : debounced;
+}
+
+type SpecPreviewProps = {
+  tenant: string;
+  spec: CustomImageSpec;
+  sticky?: boolean;
+  debounceMs?: number;
+};
+
+export const SpecPreview = memo(function SpecPreview({
+  tenant,
+  spec,
+  sticky = true,
+  debounceMs = 400,
+}: SpecPreviewProps) {
   const { t } = useTranslation("customImages");
-  const specJSON = useDebouncedValue(JSON.stringify(spec), 400);
+  const debouncedSpec = useDebouncedSpec(spec, debounceMs);
   const query = useQuery({
-    ...renderQuery(tenant, JSON.parse(specJSON) as CustomImageSpec),
+    ...renderQuery(tenant, debouncedSpec),
     placeholderData: (prev) => prev,
   });
   const result = query.data;
@@ -87,4 +182,4 @@ export function SpecPreview({ tenant, spec, sticky = true }: SpecPreviewProps) {
       </CardContent>
     </Card>
   );
-}
+});

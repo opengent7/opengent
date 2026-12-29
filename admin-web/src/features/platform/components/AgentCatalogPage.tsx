@@ -12,7 +12,7 @@ import {
   SearchIcon,
   TriangleAlertIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -286,13 +286,6 @@ function AgentTabPanel({
   const { formatDate } = useTimeZoneFormats();
   const { t } = useTranslation(["platform", "agents", "common", "status"]);
   const versions = useQuery(agentVersionsQuery(agent.key));
-  const serverRange = agent.version_policy?.range ?? "";
-  const [syncedServerRange, setSyncedServerRange] = useState(serverRange);
-  const [draftRange, setDraftRange] = useState(serverRange);
-  if (syncedServerRange !== serverRange) {
-    setSyncedServerRange(serverRange);
-    setDraftRange(serverRange);
-  }
   const [localStatusFilter, setLocalStatusFilter] = useState<Version["status"] | undefined>();
   const [localChannelFilter, setLocalChannelFilter] = useState<"stable" | "beta" | undefined>();
   const statusFilter = onFilterChange ? status : localStatusFilter;
@@ -545,8 +538,6 @@ function AgentTabPanel({
     },
   ];
 
-  const policyKey = JSON.stringify([agent.version_policy, agent.invalid_policy_fields]);
-
   return (
     <div className="flex flex-col gap-6" data-testid={`agent-tab-${agent.key}`}>
       <Card>
@@ -616,15 +607,7 @@ function AgentTabPanel({
         ) : null}
       </Card>
 
-      <div className="grid gap-6 xl:grid-cols-2">
-        <AgentVersionPolicyCard
-          key={policyKey}
-          agent={agent}
-          draftRange={draftRange}
-          onDraftRangeChange={setDraftRange}
-        />
-        <AgentResolutionPreviewCard agent={agent} draftRange={draftRange} />
-      </div>
+      <AgentVersionPolicySection agent={agent} />
 
       <Card>
         <CardContent className="pt-6">
@@ -858,6 +841,30 @@ function EditAgentDisplayNameDialog({ agent, onClose }: { agent: Agent; onClose:
       </DialogContent>
       <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
+  );
+}
+
+function AgentVersionPolicySection({ agent }: { agent: Agent }) {
+  const serverRange = agent.version_policy?.range ?? "";
+  const [syncedServerRange, setSyncedServerRange] = useState(serverRange);
+  const [draftRange, setDraftRange] = useState(serverRange);
+  if (syncedServerRange !== serverRange) {
+    setSyncedServerRange(serverRange);
+    setDraftRange(serverRange);
+  }
+  const debouncedRange = useDebouncedValue(draftRange.trim(), 600);
+  const policyKey = JSON.stringify([agent.version_policy, agent.invalid_policy_fields]);
+
+  return (
+    <div className="grid gap-6 xl:grid-cols-2">
+      <AgentVersionPolicyCard
+        key={policyKey}
+        agent={agent}
+        draftRange={draftRange}
+        onDraftRangeChange={setDraftRange}
+      />
+      <AgentResolutionPreviewCard agent={agent} debouncedRange={debouncedRange} />
+    </div>
   );
 }
 
@@ -1103,12 +1110,17 @@ function looksLikeSemverRange(raw: string): boolean {
   return true;
 }
 
-function AgentResolutionPreviewCard({ agent, draftRange }: { agent: Agent; draftRange: string }) {
+const AgentResolutionPreviewCard = memo(function AgentResolutionPreviewCard({
+  agent,
+  debouncedRange,
+}: {
+  agent: Agent;
+  debouncedRange: string;
+}) {
   const { t } = useTranslation(["platform", "agents"]);
-  const trimmed = useDebouncedValue(draftRange.trim(), 600);
-  const rangeSyntaxOk = looksLikeSemverRange(trimmed);
+  const rangeSyntaxOk = looksLikeSemverRange(debouncedRange);
   const preview = useQuery({
-    ...agentResolutionPreviewQuery(agent.key, trimmed),
+    ...agentResolutionPreviewQuery(agent.key, debouncedRange),
     enabled: rangeSyntaxOk,
   });
   const data = preview.data;
@@ -1213,7 +1225,7 @@ function AgentResolutionPreviewCard({ agent, draftRange }: { agent: Agent; draft
       </CardContent>
     </Card>
   );
-}
+});
 
 function OutcomeBadge({ outcome }: { outcome: ResolutionOutcome }) {
   const { t } = useTranslation(["platform"]);
