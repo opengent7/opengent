@@ -333,7 +333,9 @@
     "recordFromTrial": "Create recorded sample from this trial",
     "requestBody": "Request content",
     "responseBody": "Response content",
-    "truncated": "Truncated"
+    "truncated": "Truncated",
+    "showFull": "Show full",
+    "showLess": "Show less"
   },
   "validation": {
     "projectRequired": "Select a project.",

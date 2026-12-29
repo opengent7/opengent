@@ -66,6 +66,7 @@ type SetupOptions = {
   members?: Member[];
   nextPageToken?: string;
   invitations?: Invitation[];
+  projects?: Project[];
   membersError?: ApiError;
 };
 
@@ -89,7 +90,7 @@ function setup(opts: SetupOptions = {}) {
     .mockResolvedValue({ items: opts.invitations ?? [INVITATION] });
   const revokeInvitation = vi.spyOn(api.members, "revokeInvitation").mockResolvedValue(undefined);
   vi.spyOn(api.projects, "list").mockResolvedValue({
-    items: [{ id: "prj_web", name: "Web", status: "active" }] as Project[],
+    items: opts.projects ?? ([{ id: "prj_web", name: "Web", status: "active" }] as Project[]),
   });
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -276,3 +277,56 @@ it("isolates six keystrokes from table rows", async () => {
   await rowOf("alice@example.com");
   checkSearchRenders();
 });
+
+it.each([
+  { count: 0, expectedOverflow: null },
+  { count: 1, expectedOverflow: null },
+  { count: 3, expectedOverflow: null },
+  { count: 4, expectedOverflow: "+1" },
+  { count: 1000, expectedOverflow: "+997" },
+])(
+  "caps invitation project badges at 3 with overflow badge for $count projects",
+  async ({ count, expectedOverflow }) => {
+    const projectIds = Array.from({ length: count }, (_, i) => `prj_${i}`);
+    const projects = projectIds.map(
+      (id, i) => ({ id, name: `Proj ${i}`, status: "active" }) as Project,
+    );
+    setup({
+      tab: "invitations",
+      projects,
+      invitations: [
+        {
+          ...INVITATION,
+          id: `inv_${count}`,
+          email: `bulk-${count}@example.com`,
+          project_ids: projectIds,
+        },
+      ],
+    });
+
+    const row = await rowOf(`bulk-${count}@example.com`);
+    const cells = within(row).getAllByRole("cell");
+    const projectsCell = cells[2]!;
+
+    if (count === 0) {
+      expect(within(projectsCell).getByText("—")).toBeVisible();
+      expect(projectsCell.querySelectorAll('[data-slot="badge"]')).toHaveLength(0);
+      return;
+    }
+
+    await within(projectsCell).findByText("Proj 0");
+    const badges = projectsCell.querySelectorAll('[data-slot="badge"]');
+    if (expectedOverflow === null) {
+      expect(badges).toHaveLength(count);
+      expect(within(projectsCell).queryByText(/^\+/)).toBeNull();
+    } else {
+      expect(badges).toHaveLength(4);
+      const overflow = within(projectsCell).getByText(expectedOverflow);
+      expect(overflow).toBeVisible();
+      expect(overflow.getAttribute("title")).toContain("Proj 3");
+      if (count === 1000) {
+        expect(overflow.getAttribute("title")).toContain("+977");
+      }
+    }
+  },
+);

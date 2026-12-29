@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -106,5 +106,107 @@ describe("TargetsPage controlled URL filters", () => {
       type: undefined,
       driver: undefined,
     });
+  });
+});
+
+describe("TargetsPage badge caps, project query gating, and lazy wizard", () => {
+  it("skips tenantProjectsQuery when all loaded targets are tenant-scoped", async () => {
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    renderWithQueryClient(<TargetsPage tenant="acme" />);
+    expect(await screen.findByText("docker-1")).toBeVisible();
+    expect(listProjects).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { count: 0, expectedOverflow: null },
+    { count: 1, expectedOverflow: null },
+    { count: 3, expectedOverflow: null },
+    { count: 4, expectedOverflow: "+1" },
+    { count: 1000, expectedOverflow: "+997" },
+  ])(
+    "caps project visibility badges and label badges at 3 for $count items",
+    async ({ count, expectedOverflow }) => {
+      const user = userEvent.setup();
+      const projectIds = Array.from({ length: count }, (_, i) => `prj_${i}`);
+      const projects = projectIds.map((id, i) => ({
+        id,
+        name: `Proj ${i}`,
+        slug: `proj-${i}`,
+        status: "active",
+      }));
+      const labels = Object.fromEntries(
+        Array.from({ length: count }, (_, i) => [`k${i}`, `v${i}`]),
+      );
+      const target = {
+        ...DOCKER_TARGET,
+        id: `tgt_cap_${count}`,
+        name: `cap-target-${count}`,
+        visibility: "projects",
+        project_ids: projectIds,
+        labels,
+      } as unknown as Target;
+
+      vi.spyOn(api.targets, "list").mockResolvedValue({ items: [target] });
+      const listProjects = vi
+        .spyOn(api.projects, "list")
+        .mockResolvedValue({ items: projects } as never);
+
+      renderWithQueryClient(<TargetsPage tenant="acme" />);
+      const row = (await screen.findByText(`cap-target-${count}`)).closest("tr")!;
+      await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+
+      const visibilityCell = within(row).getAllByRole("cell")[4]!;
+      if (count === 0) {
+        expect(within(visibilityCell).getByText("—")).toBeVisible();
+        expect(visibilityCell.querySelectorAll('[data-slot="badge"]')).toHaveLength(0);
+      } else {
+        await within(visibilityCell).findByText("Proj 0");
+        const projBadges = visibilityCell.querySelectorAll('[data-slot="badge"]');
+        if (expectedOverflow === null) {
+          expect(projBadges).toHaveLength(count);
+          expect(within(visibilityCell).queryByText(/^\+/)).toBeNull();
+        } else {
+          expect(projBadges).toHaveLength(4);
+          const overflow = within(visibilityCell).getByText(expectedOverflow);
+          expect(overflow).toBeVisible();
+          expect(overflow.getAttribute("title")).toContain("Proj 3");
+        }
+      }
+
+      await user.click(screen.getByRole("button", { name: i18n.t("common:table.columns") }));
+      await user.click(
+        await screen.findByRole("menuitemcheckbox", { name: i18n.t("machines:fields.labels") }),
+      );
+
+      const updatedRow = screen.getByText(`cap-target-${count}`).closest("tr")!;
+      const labelsCell = within(updatedRow).getAllByRole("cell")[5]!;
+      if (count === 0) {
+        expect(within(labelsCell).getByText("—")).toBeVisible();
+        expect(labelsCell.querySelectorAll('[data-slot="badge"]')).toHaveLength(0);
+      } else {
+        const labelBadges = labelsCell.querySelectorAll('[data-slot="badge"]');
+        if (expectedOverflow === null) {
+          expect(labelBadges).toHaveLength(count);
+        } else {
+          expect(labelBadges).toHaveLength(4);
+          const overflow = within(labelsCell).getByText(expectedOverflow);
+          expect(overflow).toBeVisible();
+          expect(overflow.getAttribute("title")).toContain("k3=v3");
+        }
+      }
+    },
+  );
+
+  it("lazy-loads ConnectTargetWizard via LazyDialogBoundary only when opened", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] } as never);
+    renderWithQueryClient(<TargetsPage tenant="acme" />);
+    await screen.findByText("docker-1");
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(screen.getByRole("button", { name: i18n.t("machines:connect") }));
+    const heading = await screen.findByRole("heading", { name: i18n.t("machines:wizard.title") });
+    expect(heading).toBeVisible();
+    expect(heading.closest('[role="dialog"]')).not.toBeNull();
   });
 });

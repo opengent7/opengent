@@ -333,7 +333,9 @@
     "recordFromTrial": "从此试验生成录制样本",
     "requestBody": "请求内容",
     "responseBody": "响应内容",
-    "truncated": "已截断"
+    "truncated": "已截断",
+    "showFull": "显示全部",
+    "showLess": "收起"
   },
   "validation": {
     "projectRequired": "请选择所属项目。",

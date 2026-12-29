@@ -17,8 +17,9 @@ import { z } from "zod";
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
 import { auditKeys, auditQuery, dashboardAuditQuery } from "~/features/audit/api";
-import { AuditPage } from "~/features/audit/components/AuditPage";
+import { AuditPage, formatJsonPreview } from "~/features/audit/components/AuditPage";
 import { RANGES } from "~/features/audit/range";
+import { i18n } from "~/i18n";
 import { Route as AuditRoute } from "~/routes/_app/t/$tenantSlug/audit";
 import { Route as CapabilitiesRoute } from "~/routes/_app/t/$tenantSlug/capabilities";
 
@@ -368,5 +369,146 @@ describe("Tenant AuditPage MCP proxy audit tab", () => {
     expect(qc.getQueryState(dashQ.queryKey)?.isInvalidated).toBe(true);
     expect(qc.getQueryState(fullQ.queryKey)?.isInvalidated).toBe(true);
     qc.clear();
+  });
+});
+
+describe("AuditDetailSheet bounded params preview", () => {
+  it("matches JSON.stringify(value, null, 2) exactly across edge-case values and truncation boundaries", () => {
+    const edgeCases: unknown[] = [
+      null,
+      true,
+      false,
+      0,
+      42,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      'hello\n"world"\t\\',
+      [],
+      {},
+      [1, undefined, Number.NaN, null, { a: 1, skip: undefined }],
+      { a: 1, b: undefined, c: [], d: {}, e: new Date("2026-12-01T00:00:00.000Z") },
+    ];
+    for (const sample of edgeCases) {
+      const expected = JSON.stringify(sample, null, 2) ?? "";
+      expect(formatJsonPreview(sample, 32_768)).toEqual({ text: expected, truncated: false });
+    }
+
+    expect(formatJsonPreview(undefined, 32_768)).toEqual({ text: "", truncated: false });
+
+    const exactSample = { payload: "x".repeat(32_749) };
+    const exactFull = JSON.stringify(exactSample, null, 2);
+    expect(exactFull.length).toBe(32_768);
+    expect(formatJsonPreview(exactSample, 32_768)).toEqual({ text: exactFull, truncated: false });
+
+    const overByOneSample = { payload: "x".repeat(32_750) };
+    const overByOneFull = JSON.stringify(overByOneSample, null, 2);
+    expect(overByOneFull.length).toBe(32_769);
+    expect(formatJsonPreview(overByOneSample, 32_768)).toEqual({
+      text: overByOneFull.slice(0, 32_768),
+      truncated: true,
+    });
+
+    const hugeObj: Record<string, unknown> = {};
+    for (let i = 0; i < 600; i++) {
+      hugeObj[`k_${i}`] = { v: "z".repeat(1900) };
+    }
+    const hugeFull = JSON.stringify(hugeObj, null, 2);
+    expect(hugeFull.length).toBeGreaterThan(1_100_000);
+    const hugePreview = formatJsonPreview(hugeObj, 32_768);
+    expect(hugePreview.truncated).toBe(true);
+    expect(hugePreview.text).toBe(hugeFull.slice(0, 32_768));
+  });
+
+  it("caps huge params at 32,768 chars, copies full JSON, expands via Show full, and resets when switching entries", async () => {
+    const user = userEvent.setup();
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+
+    accessRef.current = pureAuditorAccess;
+    const hugeParams: Record<string, unknown> = {};
+    for (let i = 0; i < 600; i++) {
+      hugeParams[`entry_${String(i).padStart(4, "0")}`] = { payload: "m".repeat(1900) };
+    }
+    hugeParams.sentinel = "AUDIT_TAIL_SENTINEL";
+    const fullHugeJson = JSON.stringify(hugeParams, null, 2);
+
+    const smallEntry: components["schemas"]["AuditLog"] = {
+      id: "aud_small",
+      actor_type: "user",
+      actor_id: "usr_1",
+      actor_role: "tenant_admin",
+      ip: "127.0.0.1",
+      user_agent: "vitest",
+      action: "createProject",
+      resource_type: "project",
+      resource_id: "prj_1",
+      params: { name: "small-proj" },
+      result: "success",
+      created_at: "2026-12-25T10:00:00Z",
+    };
+    const hugeEntryA: components["schemas"]["AuditLog"] = {
+      ...smallEntry,
+      id: "aud_huge_a",
+      action: "updateModelGatewaySettings",
+      resource_type: "model_gateway",
+      resource_id: "mg_a",
+      params: hugeParams,
+    };
+    const hugeEntryB: components["schemas"]["AuditLog"] = {
+      ...smallEntry,
+      id: "aud_huge_b",
+      action: "updateTenant",
+      resource_type: "tenant",
+      resource_id: "tnt_acme",
+      params: { ...hugeParams, second: "SECOND_TAIL_SENTINEL" },
+    };
+
+    vi.spyOn(api.auditLogs, "list").mockResolvedValue({
+      items: [smallEntry, hugeEntryA, hugeEntryB],
+    });
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] } as never);
+
+    renderTenantAuditRoute("/t/acme/audit");
+
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("audit:actions.createProject") }),
+    );
+    const smallSheet = await screen.findByRole("dialog");
+    expect(smallSheet.querySelector("pre")!.textContent).toContain('"small-proj"');
+    expect(
+      screen.queryByRole("button", { name: i18n.t("audit:paramsPreview.showFull") }),
+    ).toBeNull();
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.close") }));
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("audit:actions.updateModelGatewaySettings") }),
+    );
+    const hugeSheet = await screen.findByRole("dialog");
+    expect(hugeSheet.querySelector("pre")!.textContent).toHaveLength(32_768);
+    expect(hugeSheet.querySelector("pre")!.textContent).not.toContain("AUDIT_TAIL_SENTINEL");
+
+    await user.click(
+      screen.getByRole("button", {
+        name: `${i18n.t("common:actions.copy")} ${i18n.t("audit:fields.params")}`,
+      }),
+    );
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(fullHugeJson));
+
+    await user.click(screen.getByRole("button", { name: i18n.t("audit:paramsPreview.showFull") }));
+    expect(hugeSheet.querySelector("pre")!.textContent).toContain("AUDIT_TAIL_SENTINEL");
+    expect(hugeSheet.querySelector("pre")!.textContent).toBe(fullHugeJson);
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.close") }));
+
+    await user.click(screen.getByRole("button", { name: i18n.t("audit:actions.updateTenant") }));
+    const secondSheet = await screen.findByRole("dialog");
+    expect(secondSheet.querySelector("pre")!.textContent).toHaveLength(32_768);
+    expect(secondSheet.querySelector("pre")!.textContent).not.toContain("SECOND_TAIL_SENTINEL");
+    expect(
+      screen.getByRole("button", { name: i18n.t("audit:paramsPreview.showFull") }),
+    ).toBeVisible();
   });
 });

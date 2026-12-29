@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { SearchInput } from "~/components/SearchInput";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -31,7 +32,6 @@ import {
   targetsQuery,
   tenantHeaders,
 } from "~/features/machines/api";
-import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { PoolBadge } from "~/features/machines/components/PoolBadge";
 import { TrustedHostBadge } from "~/features/machines/components/TrustedHostBadge";
 import { isPoolTenant, isReadOnlyPool } from "~/features/machines/pool";
@@ -46,6 +46,29 @@ type TargetsSearch = {
   type?: string;
   driver?: string;
 };
+
+const MAX_VISIBLE_PROJECT_BADGES = 3;
+const MAX_VISIBLE_LABEL_BADGES = 3;
+const MAX_OVERFLOW_TITLE_ITEMS = 20;
+
+const loadConnectTargetWizard = () =>
+  import("~/features/machines/components/ConnectTargetWizard").then((m) => ({
+    default: m.ConnectTargetWizard,
+  }));
+
+function formatOverflowTitle<T>(
+  items: readonly T[],
+  start: number,
+  formatItem: (item: T) => string,
+): string {
+  const overflowCount = items.length - start;
+  const preview = items
+    .slice(start, start + MAX_OVERFLOW_TITLE_ITEMS)
+    .map(formatItem)
+    .join(", ");
+  const remaining = overflowCount - MAX_OVERFLOW_TITLE_ITEMS;
+  return remaining > 0 ? `${preview}, +${remaining}` : preview;
+}
 
 type TargetsPageProps = {
   tenant: string;
@@ -138,7 +161,12 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
     success: t("machines:deleted"),
     onSuccess: () => setDeleting(null),
   });
-  const baseColumns = useTargetColumns(tenant, { sandboxDrivers });
+  const needsProjectNames = (query.data?.items ?? []).some(
+    (item) =>
+      !isReadOnlyPool(item, tenant) &&
+      (item.visibility === "projects" || item.project_ids.length > 0),
+  );
+  const baseColumns = useTargetColumns(tenant, { sandboxDrivers, needsProjectNames });
   const columns: ColumnDef<Target>[] = [
     ...baseColumns,
     {
@@ -321,7 +349,13 @@ export function TargetsPage({ tenant, search, onSearchChange }: TargetsPageProps
               }
         }
       />
-      <ConnectTargetWizard tenant={tenant} open={wizard} onOpenChange={setWizard} />
+      {wizard ? (
+        <LazyDialogBoundary
+          load={loadConnectTargetWizard}
+          onClose={() => setWizard(false)}
+          componentProps={{ tenant, open: wizard, onOpenChange: setWizard }}
+        />
+      ) : null}
       <ConfirmDialog
         open={deleting !== null}
         onOpenChange={(open) => {
@@ -343,13 +377,18 @@ export function useTargetColumns(
   options?: {
     linkToDetail?: boolean;
     sandboxDrivers?: readonly components["schemas"]["SandboxDriver"][];
+    needsProjectNames?: boolean;
   },
 ): ColumnDef<Target>[] {
   const linkToDetail = options?.linkToDetail ?? true;
   const sandboxDrivers = options?.sandboxDrivers;
+  const needsProjectNames = options?.needsProjectNames ?? true;
   const { formatDate } = useTimeZoneFormats();
   const { t, i18n } = useTranslation("machines");
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: needsProjectNames,
+  });
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
   const projectName = (id: string) => projectNameById.get(id) ?? id;
   const driverName = (driver: string) =>
@@ -414,20 +453,38 @@ export function useTargetColumns(
       id: "visibility",
       header: t("fields.visibility"),
       meta: { label: t("fields.visibility") },
-      cell: ({ row }) =>
-        isReadOnlyPool(row.original, tenant) ? (
-          <span className="text-muted-foreground">{t("pool.visibility")}</span>
-        ) : row.original.visibility === "tenant" ? (
-          <span className="text-muted-foreground">{t("visibility.tenant")}</span>
-        ) : (
+      cell: ({ row }) => {
+        if (isReadOnlyPool(row.original, tenant)) {
+          return <span className="text-muted-foreground">{t("pool.visibility")}</span>;
+        }
+        if (row.original.visibility === "tenant") {
+          return <span className="text-muted-foreground">{t("visibility.tenant")}</span>;
+        }
+        const ids = row.original.project_ids;
+        if (ids.length === 0) {
+          return <span className="text-muted-foreground">—</span>;
+        }
+        const visible = ids.slice(0, MAX_VISIBLE_PROJECT_BADGES);
+        const overflowCount = ids.length - visible.length;
+        return (
           <div className="flex flex-wrap gap-1">
-            {row.original.project_ids.map((id) => (
+            {visible.map((id) => (
               <Badge key={id} variant="outline">
                 {projectName(id)}
               </Badge>
             ))}
+            {overflowCount > 0 ? (
+              <Badge
+                variant="outline"
+                className="tabular-nums"
+                title={formatOverflowTitle(ids, MAX_VISIBLE_PROJECT_BADGES, projectName)}
+              >
+                +{overflowCount}
+              </Badge>
+            ) : null}
           </div>
-        ),
+        );
+      },
     },
     {
       id: "sandbox",
@@ -445,15 +502,36 @@ export function useTargetColumns(
       id: "labels",
       header: t("fields.labels"),
       meta: { label: t("fields.labels") },
-      cell: ({ row }) => (
-        <div className="flex flex-wrap gap-1">
-          {Object.entries(row.original.labels).map(([k, v]) => (
-            <Badge key={k} variant="secondary" className="font-mono">
-              {k}={String(v)}
-            </Badge>
-          ))}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const entries = Object.entries(row.original.labels);
+        if (entries.length === 0) {
+          return <span className="text-muted-foreground">—</span>;
+        }
+        const visible = entries.slice(0, MAX_VISIBLE_LABEL_BADGES);
+        const overflowCount = entries.length - visible.length;
+        return (
+          <div className="flex flex-wrap gap-1">
+            {visible.map(([k, v]) => (
+              <Badge key={k} variant="secondary" className="font-mono">
+                {k}={String(v)}
+              </Badge>
+            ))}
+            {overflowCount > 0 ? (
+              <Badge
+                variant="secondary"
+                className="font-mono tabular-nums"
+                title={formatOverflowTitle(
+                  entries,
+                  MAX_VISIBLE_LABEL_BADGES,
+                  ([k, v]) => `${k}=${String(v)}`,
+                )}
+              >
+                +{overflowCount}
+              </Badge>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "created",

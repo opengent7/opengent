@@ -47,6 +47,22 @@ type ServiceAccountsPageProps = {
 };
 
 const SA_STATUSES: readonly ServiceAccountStatusFilter[] = ["active", "disabled"];
+const MAX_VISIBLE_PROJECT_BADGES = 3;
+const MAX_OVERFLOW_TITLE_ITEMS = 20;
+
+function formatOverflowProjectTitle(
+  ids: readonly string[],
+  start: number,
+  projectName: (id: string) => string,
+): string {
+  const overflowCount = ids.length - start;
+  const preview = ids
+    .slice(start, start + MAX_OVERFLOW_TITLE_ITEMS)
+    .map(projectName)
+    .join(", ");
+  const remaining = overflowCount - MAX_OVERFLOW_TITLE_ITEMS;
+  return remaining > 0 ? `${preview}, +${remaining}` : preview;
+}
 
 export function ServiceAccountsPage({
   tenant,
@@ -60,6 +76,7 @@ export function ServiceAccountsPage({
   const accounts = useQuery(serviceAccountsQuery(tenant));
   const projects = useQuery(tenantProjectsQuery(tenant));
   const projectsById = new Map(projects.data?.map((project) => [project.id, project]));
+  const projectName = (id: string) => projectsById.get(id)?.name ?? id;
   const creatorUserIds = (accounts.data?.items ?? [])
     .map((a) => a.created_by)
     .filter((id): id is string => Boolean(id?.startsWith("usr_")));
@@ -135,18 +152,35 @@ export function ServiceAccountsPage({
       id: "projects",
       header: t("serviceAccounts:fields.projects"),
       meta: { label: t("serviceAccounts:fields.projects") },
-      cell: ({ row }) =>
-        row.original.role === "tenant_admin" ? (
-          t("serviceAccounts:allProjects")
-        ) : (
+      cell: ({ row }) => {
+        if (row.original.role === "tenant_admin") {
+          return t("serviceAccounts:allProjects");
+        }
+        const ids = row.original.project_ids;
+        if (ids.length === 0) {
+          return <span className="text-muted-foreground">—</span>;
+        }
+        const visible = ids.slice(0, MAX_VISIBLE_PROJECT_BADGES);
+        const overflowCount = ids.length - visible.length;
+        return (
           <div className="flex flex-wrap gap-1">
-            {row.original.project_ids.map((id) => (
+            {visible.map((id) => (
               <Badge key={id} variant="outline">
-                {projectsById.get(id)?.name ?? id}
+                {projectName(id)}
               </Badge>
             ))}
+            {overflowCount > 0 ? (
+              <Badge
+                variant="outline"
+                className="tabular-nums"
+                title={formatOverflowProjectTitle(ids, MAX_VISIBLE_PROJECT_BADGES, projectName)}
+              >
+                +{overflowCount}
+              </Badge>
+            ) : null}
           </div>
-        ),
+        );
+      },
     },
     {
       id: "scopes",

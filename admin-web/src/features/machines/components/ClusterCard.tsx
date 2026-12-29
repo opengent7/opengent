@@ -11,9 +11,14 @@ import {
   TableHeader,
   TableRow,
 } from "~/components/ui/table";
+import { useRowWindow } from "~/hooks/useRowWindow";
 import { formatBytes, formatNumber } from "~/lib/format";
 
 type ClusterInfo = components["schemas"]["ClusterInfo"];
+
+const NODE_ROW_HEIGHT = 48;
+const NODE_VIEWPORT_HEIGHT = 512;
+const NODE_VIRTUAL_THRESHOLD = 80;
 
 type ClusterCardProps = { cluster: ClusterInfo };
 
@@ -21,6 +26,19 @@ export function ClusterCard({ cluster }: ClusterCardProps) {
   const { t } = useTranslation("machines");
   const nodes = cluster.nodes ?? [];
   const shown = nodes.length;
+  const {
+    range: rowWindow,
+    ref: scrollerRef,
+    enabled: isVirtualized,
+  } = useRowWindow<HTMLDivElement>(
+    shown,
+    NODE_ROW_HEIGHT,
+    NODE_VIEWPORT_HEIGHT,
+    NODE_VIRTUAL_THRESHOLD,
+  );
+  const visibleNodes = isVirtualized
+    ? nodes.slice(rowWindow.startIndex, rowWindow.endIndex)
+    : nodes;
   const truncated =
     cluster.nodes_truncated === true || (cluster.nodes_truncated === undefined && shown >= 500);
   const readyShown = nodes.filter((n) => n.ready).length;
@@ -55,9 +73,17 @@ export function ClusterCard({ cluster }: ClusterCardProps) {
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {shown > 0 ? (
-          <Table>
-            <TableHeader>
-              <TableRow>
+          <Table
+            containerRef={scrollerRef}
+            containerClassName={isVirtualized ? "max-h-[32rem] overflow-y-auto" : undefined}
+            aria-rowcount={isVirtualized ? shown + 1 : undefined}
+          >
+            <TableHeader
+              className={
+                isVirtualized ? "sticky top-0 z-10 bg-muted in-surface:bg-card" : undefined
+              }
+            >
+              <TableRow aria-rowindex={isVirtualized ? 1 : undefined}>
                 <TableHead>{t("cluster.node")}</TableHead>
                 <TableHead>{t("fields.status")}</TableHead>
                 <TableHead>{t("node.platform")}</TableHead>
@@ -66,8 +92,17 @@ export function ClusterCard({ cluster }: ClusterCardProps) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {nodes.map((n) => (
-                <TableRow key={n.name}>
+              {isVirtualized && rowWindow.topSpacer > 0 ? (
+                <tr aria-hidden="true" data-slot="table-spacer">
+                  <td colSpan={5} style={{ height: rowWindow.topSpacer, padding: 0, border: 0 }} />
+                </tr>
+              ) : null}
+              {visibleNodes.map((n, index) => (
+                <TableRow
+                  key={n.name}
+                  aria-rowindex={isVirtualized ? rowWindow.startIndex + index + 2 : undefined}
+                  style={isVirtualized ? { height: NODE_ROW_HEIGHT } : undefined}
+                >
                   <TableCell className="font-medium">{n.name}</TableCell>
                   <TableCell>
                     <Badge variant={n.ready ? "secondary" : "outline"}>
@@ -84,6 +119,14 @@ export function ClusterCard({ cluster }: ClusterCardProps) {
                   </TableCell>
                 </TableRow>
               ))}
+              {isVirtualized && rowWindow.bottomSpacer > 0 ? (
+                <tr aria-hidden="true" data-slot="table-spacer">
+                  <td
+                    colSpan={5}
+                    style={{ height: rowWindow.bottomSpacer, padding: 0, border: 0 }}
+                  />
+                </tr>
+              ) : null}
             </TableBody>
           </Table>
         ) : null}

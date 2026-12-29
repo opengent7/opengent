@@ -51,6 +51,10 @@
     "userAgent": "Client",
     "params": "Parameters"
   },
+  "paramsPreview": {
+    "showFull": "Show full",
+    "showLess": "Show less"
+  },
   "actions": {
     "createInstance": "Create instance",
     "updateInstance": "Update instance",
