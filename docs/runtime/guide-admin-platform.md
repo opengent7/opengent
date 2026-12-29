@@ -1,8 +1,8 @@
 # 超级管理员使用指南（Admin Web 平台区）
 
 > 状态：有效
-> 最后核对：2026-12-29（基线提交 6687f3cf6；平台区导航恢复 Agent 目录、Runtime 版本标签，修正 Agent 与接入策略入口名）
-> 关联代码：admin-web/src/features/platform/、admin-web/src/features/agents/、admin-web/src/routes/_app/platform/、server/internal/service/platform_overview.go、server/internal/service/relay_policy.go、server/internal/service/catalog.go、server/internal/service/agent_version_sync.go、server/internal/service/agent_artifact.go、server/internal/service/runtime_verification.go、server/internal/domain/agent_version_resolve.go、server/internal/domain/model_gateway_switches.go、server/cmd/ogctl/
+> 最后核对：2026-12-29（补齐多云灰度与驱动熔断控制台面板、应急核销入口及 `ogctl platform multi-cloud` 命令）
+> 关联代码：admin-web/src/features/platform/、admin-web/src/features/agents/、admin-web/src/routes/_app/platform/、server/internal/service/、server/internal/domain/agent_version_resolve.go、server/internal/domain/model_gateway_switches.go、server/cmd/ogctl/
 
 平台区位于 `/admin/platform`，只有超级管理员可见，侧边栏精简为「平台管理（概览）、租户与用户（租户：全部租户 / 注册审批，目录：项目 / 用户）、Agent 与 Runtime（套餐与资源池：套餐 / 资源池，Agent 目录、Runtime 版本、镜像构建）、安全与系统（审计日志、设置）」，与租户区有明显区分（命令面板 `⌘K` 仍兼容历史全称检索）。平台日常自动化运维也可使用命令行工具 `ogctl platform`（需 `OPENGENT_PLATFORM_TOKEN`，与租户令牌严格隔离，完整操作见 [opengent-ops/SKILL.md](../../.agents/skills/opengent-ops/SKILL.md)）。部署与首次登录见 [ops-deploy-compose.md](ops-deploy-compose.md)；租户内的日常管理见 [guide-admin-tenant.md](guide-admin-tenant.md)。
 
@@ -24,6 +24,7 @@
    - **平台品牌与基础**：平台品牌（未设置品牌的租户使用这里的名称、Logo 与主色）、平台默认语言与时区。控制台地址与实例域名来自部署配置（只读）；二者相同或互为子域名时页面会提示风险——实例内的页面可以读写控制台的部分 Cookie，生产部署应为实例使用独立域名（PRD §7.7）。
    - **实例日志**："替换日志中的 Key 与令牌"（默认关闭，记录审计）让实例详情的运行日志在返回前把格式已知的 Key 与令牌（模型供应商 Key、GitHub / AWS / Google / Slack 令牌、JWT、Bearer / Basic / `Authorization: Token` 凭据、AWS Secret Access Key、OpenGent 令牌、URL 编码后的这些令牌、`password=` / `api_key=` / `"client_secret": "…"` 之类的密码与密钥赋值、URL 中的密码、整块 PEM 私钥（跨行时起始行到结束行都替换）等；正则为 RE2，线性时间）替换为 `[REDACTED]`（实例内的占位凭据 `og-ph-…` 不替换）；Runtime 本身不写会话内容与密钥，这只是尽力而为的额外一层，格式未知的密钥挡不住。
    - **公网中继**：设置谁可以为沙箱机器选择平台入口（租户管理员（默认）/ 只有超级管理员 / 按套餐）与中继证书续期方式（自动（默认）/ 需要超级管理员批准）；人工批准时下方列出续期申请，当前证书剩余不到 14 天的申请会突出显示，批准后中继在下一次请求（最多一小时）时取得新证书（`ops-sandbox-target.md`"平台的中继设置"）。
+   - **多云灰度与驱动熔断**（设置 → 沙箱，对应 `GET/PUT /api/v1/platform/multi-cloud-rollout`）：集中管理多云扩展的四态灰度开关（`disabled` → `upgrading` → `enabled` ↔ `draining` → `disabled`，其中 `upgrading` 阶段亦可直接切至 `draining` 中止升级准备）与全部 9 项升降级阻断项计数明细（待完成调度意图、活跃沙箱部署记录、待清理孤儿资源、进行中的迁移任务、活跃节点迁移租约、未核销过渡记录、待清理快照、未绑定升级令牌、未排空旧版令牌）。切至 `enabled` 前须清空未核销过渡记录与未绑定升级令牌；回退至 `disabled` 前须清空所有在途资源与旧版令牌；每次切换状态必须填写变更原因并写入审计。下方**驱动秒级熔断**（`quarantined_drivers`）可即时拦截指定沙箱驱动的新建与迁移请求而不影响已有运行实例。折叠区**应急核销与授权维护**提供按调度修订号核销未终结过渡账本（`POST /api/v1/platform/multi-cloud-rollout/resolve-transition`）及撤销一次性新建数据世代授权（`POST /api/v1/platform/multi-cloud-rollout/clear-fresh-create-grant`）入口。终端只读查看与巡检可用 `ogctl platform multi-cloud status`（亦集成于 `ogctl platform health`）；受控变更命令 `ogctl platform multi-cloud update` 严格遵循高危 `--dry-run` 预览与 `--yes` 确认规范，且仅在交互式登录会话（`ogctl login` 或 Admin Web）下允许执行，不接受 API Token 直接变更。
    - **密钥环境变量**：决定成员的 env 密钥能否使用某个 `T3CODE_` 变量名：这类变量会改变 T3 自身的行为，默认都不放行，只能放行平台评估过的名字（目前只有 `T3CODE_CODEX_LAUNCH_ARGS`，用于追加 Codex 启动参数；启用个人订阅的参数仍会被丢弃）。关闭后已有的密钥不再注入（实例重启后），也不能再绑定。
    - **沙箱平台驱动**：列出部署中注册的驱动，默认全部提供；关闭的驱动不能用于新接入的沙箱机器，已接入的机器与实例照常工作。Daytona Cloud（Phase 0 实机验收推进中）与 Vercel Sandbox 可按实际验收情况按需启停（`ops-sandbox-target.md`"管理员开关"）。
    - **沙箱实例**（D-084）：沙箱平台单次运行上限前一直不空闲的实例会被强制重启，默认只通知所有者，可以同时通知租户管理员；可以设置强制重启前多少分钟提前提醒所有者一次（0 为不提醒，最大 240）；“平台启动时重新下发出站规则”打开后，控制面每次启动约 1 分钟后对经平台出站的沙箱机器上运行中的沙箱重新下发一次当前出站规则（只支持 E2B 云，用于处理早期创建、仍放开公共 DNS 的沙箱），处理完后关闭（`ops-sandbox-target.md`"E2B"）。

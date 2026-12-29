@@ -19,6 +19,7 @@ import { publicBrandingQuery } from "~/features/auth/api";
 import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
 import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
 import { InstanceLogSettingsCard } from "~/features/platform/components/InstanceLogSettingsCard";
+import { MultiCloudRolloutCard } from "~/features/platform/components/MultiCloudRolloutCard";
 import { PlatformModelGatewayPluginsSection } from "~/features/platform/components/ModelGatewayPluginsPage";
 import {
   ModelGatewaySettingsCard,
@@ -115,6 +116,7 @@ export function SystemSettingsPage({ tab, hash, scrollKey, onTabChange }: System
         </TabsContent>
         <TabsContent value="sandbox" className="flex flex-col gap-6 pt-4">
           <RelaySettingsSection />
+          <MultiCloudRolloutCard />
           <SandboxDriverSettingsCard />
           <SandboxInstanceSettingsCard />
           <SandboxAdvancedSection />

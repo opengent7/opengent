@@ -328,7 +328,7 @@
     "disabledToolsBadge": "{count} tools disabled",
     "disabledTools": {
       "label": "Disabled tools",
-      "help": "Enter one tool name per line or separate with commas. Blocking is guaranteed only with the platform gateway proxy; for direct connections and local servers it depends on the agent.",
+      "help": "Enter one tool name per line or separate with commas. Blocking is guaranteed only with the platform Gateway proxy; direct connections and local stdio servers are best-effort and depend on the agent.",
       "placeholder": "delete_repository\ndrop_table",
       "discoverAction": "Test and discover tools",
       "discovering": "Discovering tools…",

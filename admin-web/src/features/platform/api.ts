@@ -33,6 +33,8 @@ export const platformKeys = {
   providerPolicy: () => [...platformKeys.all, "provider-policy"] as const,
   agentPackageSettings: () => [...platformKeys.all, "agent-package-settings"] as const,
   settings: () => [...platformKeys.all, "settings"] as const,
+  sandboxDriverSettings: () => [...platformKeys.all, "sandbox-driver-settings"] as const,
+  multiCloudRollout: () => [...platformKeys.all, "multi-cloud-rollout"] as const,
   imageBuild: () => [...platformKeys.all, "image-build-settings"] as const,
   imageBuilds: (f: object) => [...platformKeys.all, "image-builds", f] as const,
   modelGatewayPlugins: () => [...platformKeys.all, "model-gateway-plugins"] as const,
@@ -354,6 +356,18 @@ export const systemSettingsQuery = () =>
   queryOptions({
     queryKey: platformKeys.settings(),
     queryFn: ({ signal }) => api.platform.getSystemSettings({ signal }),
+  });
+
+export const sandboxDriverSettingsQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.sandboxDriverSettings(),
+    queryFn: ({ signal }) => api.platform.getSandboxDriverSettings({ signal }),
+  });
+
+export const multiCloudRolloutQuery = () =>
+  queryOptions({
+    queryKey: platformKeys.multiCloudRollout(),
+    queryFn: ({ signal }) => api.platform.getMultiCloudRollout({ signal }),
   });
 
 export const rolloutsQuery = () =>

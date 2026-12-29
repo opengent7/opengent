@@ -28,6 +28,8 @@ export const machineKeys = {
   k8sRbacManifest: (tenant: string) => [...machineKeys.targets(tenant), "k8s-rbac"] as const,
   egressTranslation: (tenant: string, target: string) =>
     [...machineKeys.target(tenant, target), "egress-translation"] as const,
+  reclaimable: (tenant: string, target: string) =>
+    [...machineKeys.target(tenant, target), "reclaimable"] as const,
 };
 
 export const nodeMutationFilters = (tenant: string, id: string) => [
@@ -143,6 +145,17 @@ export const egressTranslationQuery = (tenant: string, target: string) =>
     queryKey: machineKeys.egressTranslation(tenant, target),
     queryFn: ({ signal }) =>
       api.targets.getEgressTranslation({
+        path: { target },
+        headers: tenantHeaders(tenant),
+        signal,
+      }),
+  });
+
+export const reclaimablePlacementsQuery = (tenant: string, target: string) =>
+  queryOptions({
+    queryKey: machineKeys.reclaimable(tenant, target),
+    queryFn: ({ signal }) =>
+      api.targets.listReclaimablePlacements({
         path: { target },
         headers: tenantHeaders(tenant),
         signal,

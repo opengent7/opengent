@@ -986,6 +986,138 @@
     "experimentalDescription": "尚未在真实平台上完成测试，建议仅在需要时开启。",
     "effect": "只影响之后新接入的机器。"
   },
+  "multiCloud": {
+    "title": "多云灰度与驱动熔断",
+    "ledgerInstalledAt": "过渡账本启用时间：{when}",
+    "states": {
+      "disabled": "已关闭",
+      "upgrading": "升级准备中",
+      "enabled": "已启用",
+      "draining": "排空中"
+    },
+    "stateDescriptions": {
+      "disabled": "跨机器自动回退与实例跨机器迁移当前处于关闭状态。先进入「升级准备中」建立过渡账本，再切换至「已启用」。",
+      "upgrading": "过渡账本已生效，正在排空旧版令牌。待未核销过渡记录与未绑定升级令牌均归零后，即可切换至「已启用」。",
+      "enabled": "跨机器自动回退与实例跨机器迁移已对符合条件的机器开放。",
+      "draining": "已暂停新的跨机器回退创建与实例迁移。对应阻断项归零后，可回到「已关闭」或恢复为「已启用」。"
+    },
+    "transitions": {
+      "fromToSummary": "将多云灰度状态从「{from}」切换为「{to}」。",
+      "saved": "多云灰度状态已切换为「{state}」",
+      "upgrading": {
+        "action": "进入升级准备",
+        "title": "进入多云升级准备阶段？",
+        "warningTitle": "开启过渡账本并等待旧令牌排空",
+        "warningDescription": "系统将开始记录部署过渡账本并排空升级令牌；在切换为「已启用」前，租户仍不能发起跨机器迁移或自动回退创建。",
+        "confirm": "进入升级准备"
+      },
+      "enabled": {
+        "action": "正式启用多云",
+        "title": "正式启用多云能力？",
+        "warningTitle": "开放跨机器迁移与自动回退",
+        "warningDescription": "启用后，租户可发起实例跨机器迁移，并在创建实例时按需启用沙箱跨机器自动回退。如需回退，可先切换为「排空中」等待在途资源完成。",
+        "confirm": "启用多云"
+      },
+      "draining": {
+        "action": "进入排空",
+        "title": "将多云灰度切换为排空中？",
+        "warningTitle": "立即停止新的多云写入操作",
+        "warningDescription": "切换后立即拒绝新的跨机器迁移与自动回退创建，仅允许在途部署、清理与迁移收敛完成。对应阻断项归零后可回到「已关闭」或恢复为「已启用」。",
+        "confirm": "进入排空"
+      },
+      "disabled": {
+        "action": "关闭多云",
+        "title": "将多云灰度恢复为已关闭？",
+        "warningTitle": "完成向单机器模式的回退",
+        "warningDescription": "关闭所需的活跃资源、过渡记录与旧版令牌均已清零，确认后关闭多云调度与迁移能力。",
+        "confirm": "关闭多云"
+      }
+    },
+    "transitionBlockedTooltip": "以下阻断项必须先归零：{blockers}",
+    "transitionBlockedHint": "部分状态切换需等待对应阻断项计数全部归零后才可执行。",
+    "blockersTitle": "升降级阻断项",
+    "blockersHelp": "切换至「已启用」或回退至「已关闭」前，对应阻断项计数必须全部为 0。",
+    "activeBlockersBadge": "{count} 项待排空",
+    "blockers": {
+      "open_intents": "待完成调度意图",
+      "open_placements": "活跃沙箱部署记录",
+      "open_orphan_cleanups": "待清理孤儿资源",
+      "open_migrations": "进行中的迁移任务",
+      "open_node_leases": "活跃节点迁移租约",
+      "unreconciled_transitions": "未核销过渡记录",
+      "pending_snapshot_cleanups": "待清理快照",
+      "open_unbound_n1_tokens": "未绑定升级令牌",
+      "open_bound_or_revoked_n_tokens": "未排空旧版令牌"
+    },
+    "reasonLabel": "变更原因",
+    "reasonPlaceholder": "说明本次变更或熔断的原因（写入平台审计日志）",
+    "quarantine": {
+      "title": "驱动秒级熔断",
+      "help": "将故障或存在风险的沙箱驱动加入熔断名单后，立即拦截指向该驱动的新建与迁移请求，不影响已运行的实例。",
+      "activeBadge": "已熔断 {count} 个",
+      "empty": "当前尚未注册任何沙箱驱动。",
+      "quarantinedTag": "已熔断",
+      "customLabel": "手动添加待熔断驱动标识",
+      "customPlaceholder": "小写驱动标识，例如 custom-cloud",
+      "customInvalid": "需为 1 至 32 位小写字母、数字或连字符，且以字母开头。",
+      "addCustom": "添加驱动",
+      "reset": "放弃更改",
+      "apply": "应用熔断变更",
+      "confirmTitle": "更新驱动熔断名单？",
+      "confirmDescription": "加入熔断的驱动将立即拒绝新的实例创建与跨机器迁移请求，变更会记录平台审计。",
+      "addingLabel": "新增熔断：",
+      "removingLabel": "解除熔断：",
+      "noneLabel": "无",
+      "unchanged": "当前服务端熔断名单已包含本次变更，无需重复提交。",
+      "conflictTitle": "熔断名单已发生并发变更",
+      "conflictDescription": "提交前检测到其他管理员已更新熔断名单（当前已熔断：{current}）。本次操作已暂停并保留外部新增项，请重新核对最新变更后再确认。",
+      "conflictNoDiff": "提交前检测到其他管理员已更新熔断名单（当前已熔断：{current}），最新名单已满足本次目标状态，无需再次提交。",
+      "reasonPlaceholder": "填写故障单号或熔断调整原因",
+      "confirmAction": "确认更新熔断",
+      "saved": "驱动熔断名单已更新"
+    },
+    "maintenance": {
+      "title": "应急核销与授权维护",
+      "description": "按需核销卡住的过渡账本记录，或撤销实例的一次性新建数据世代授权。",
+      "unreconciledBadge": "{count} 条未核销"
+    },
+    "resolveTransition": {
+      "trigger": "核销过渡记录",
+      "title": "人工核销过渡账本记录",
+      "description": "在云账号或主机侧完成带外核验后，按调度修订号核销未终结的过渡记录。操作写入平台审计。",
+      "tenantLabel": "所属租户",
+      "tenantPlaceholder": "搜索并选择租户",
+      "transitionIdLabel": "过渡记录 ID",
+      "transitionIdPlaceholder": "trp_...",
+      "dispatchRevisionLabel": "预期调度修订号",
+      "dispatchRevisionInvalid": "请输入大于 0 的整数，须与当前调度修订号一致。",
+      "conclusionLabel": "核验结论",
+      "conclusions": {
+        "all_resources_absent": "已确认云端不存在残留资源",
+        "retained_volumes_present": "已确认存在人工保留卷",
+        "other_accounts_verified_clean": "已确认关联账号侧无残留资源"
+      },
+      "noteLabel": "核验说明",
+      "notePlaceholder": "记录在云控制台或主机日志中核实的具体依据",
+      "confirm": "确认核销",
+      "done": "过渡记录已核销"
+    },
+    "clearGrant": {
+      "trigger": "撤销新建授权",
+      "title": "撤销一次性新建数据世代授权",
+      "description": "仅清零实例的一次性新建数据世代授权，保留核销锚点以防止误覆盖。操作写入平台审计。",
+      "tenantLabel": "所属租户",
+      "tenantPlaceholder": "搜索并选择租户",
+      "instanceIdLabel": "实例 ID",
+      "instanceIdPlaceholder": "ins_...",
+      "generationLabel": "预期数据世代",
+      "generationHelp": "须与当前已授予新建权限的数据世代编号一致。",
+      "generationInvalid": "请输入非负整数。",
+      "reasonPlaceholder": "说明撤销一次性新建授权的原因",
+      "confirm": "确认撤销",
+      "done": "一次性新建授权已撤销"
+    }
+  },
   "providerPolicy": {
     "title": "个人订阅登录",
     "description": "设置租户能否让成员用个人订阅登录 Agent CLI，以及哪些驱动可用。",

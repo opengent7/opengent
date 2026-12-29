@@ -149,9 +149,10 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
     );
   });
 
-  it("offers node management, grants, and settings without a visibility tab", async () => {
+  it("offers node management, reclaimable resources, grants, and settings without a visibility tab", async () => {
     vi.spyOn(api.targets, "get").mockResolvedValue(POOL);
     const listNodes = vi.spyOn(api.targets, "listNodes").mockResolvedValue({ items: [] });
+    vi.spyOn(api.targets, "listReclaimablePlacements").mockResolvedValue({ items: [] });
     const onTabChange = vi.fn();
     const user = userEvent.setup();
     setup(
@@ -169,6 +170,7 @@ describe("resource pool machines managed under the platform-pool tenant", () => 
     const tabs = screen.getAllByRole("tab").map((x) => x.textContent);
     expect(tabs).toEqual([
       i18n.t("machines:tabs.nodes"),
+      i18n.t("machines:tabs.reclaimable"),
       i18n.t("machines:tabs.grants"),
       i18n.t("machines:tabs.settings"),
     ]);

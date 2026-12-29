@@ -272,9 +272,27 @@ type preparedRequest struct {
 	ContentType    string
 }
 
+func validateMultiCloudRolloutReason(body any) error {
+	obj, ok := body.(map[string]any)
+	if !ok {
+		return errors.New("operation updateMultiCloudRollout requires a JSON object body with a non-empty string reason")
+	}
+	raw, exists := obj["reason"]
+	if !exists {
+		return errors.New("operation updateMultiCloudRollout requires a non-empty string reason")
+	}
+	reason, ok := raw.(string)
+	if !ok || strings.TrimSpace(reason) == "" {
+		return errors.New("operation updateMultiCloudRollout requires a non-empty string reason")
+	}
+	return nil
+}
+
 func prepareCall(op opSpec, ac authContext, opts callOptions, stdin io.Reader) (preparedRequest, error) {
 	if op.SessionOnly {
-		return preparedRequest{}, fmt.Errorf("operation %s requires an interactive login session (cannot be called with an API token or service account key); perform it in admin-web", op.ID)
+		if !cliSessionBearerAllowedOps[op.ID] || ac.TokenKind != "bearer_token" {
+			return preparedRequest{}, fmt.Errorf("operation %s requires an interactive login session (cannot be called with an API token or service account key); perform it in admin-web", op.ID)
+		}
 	}
 	if op.Streaming {
 		return preparedRequest{}, fmt.Errorf("operation %s is a streaming endpoint (%s) and is not supported by buffered `ogctl call`", op.ID, op.ResponseContentType)
@@ -383,6 +401,12 @@ func prepareCall(op opSpec, ac authContext, opts callOptions, stdin io.Reader) (
 		body = parsed
 		preview = parsed
 		ct = "application/json"
+	}
+
+	if op.ID == "updateMultiCloudRollout" {
+		if err := validateMultiCloudRolloutReason(body); err != nil {
+			return preparedRequest{}, err
+		}
 	}
 
 	if isBinaryResponse(op.ResponseContentType) && !opts.DryRun && opts.OutFile == "" {
@@ -713,6 +737,9 @@ func extractAsyncOperationID(payload any) string {
 		if id, _ := opObj["id"].(string); strings.HasPrefix(id, "op_") {
 			return id
 		}
+	}
+	if id, _ := m["operation_id"].(string); strings.HasPrefix(id, "op_") {
+		return id
 	}
 	if id, _ := m["id"].(string); strings.HasPrefix(id, "op_") {
 		return id

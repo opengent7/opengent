@@ -457,6 +457,37 @@ const REASON_DETAIL_NAMESPACES: Readonly<Record<string, string>> = {
   IMAGE_APPROVAL_REQUIRED: "imageApprovalRequired",
 };
 
+const KNOWN_MULTI_CLOUD_MESSAGES: Readonly<Record<string, readonly string[]>> = {
+  CONFLICT: [
+    "MULTI_CLOUD_V1_NOT_ENABLED",
+    "RECONCILIATION_PENDING",
+    "UNBOUND_N1_TOKENS_DRAINING",
+    "MULTI_CLOUD_V1_RESOURCES_NOT_DRAINED",
+    "BOUND_N_TOKENS_DRAINING",
+    "SAME_TARGET_USE_REBUILD",
+    "SAME_OR_UNPROVEN_PHYSICAL_HOST_USE_REBUILD",
+    "TRACK2B_MIGRATION_DESTINATION_FORBIDDEN",
+    "TRACK2B_ZERO_RPO_CAPTURE_UNSUPPORTED",
+    "INSTANCE_MIGRATION_IN_PROGRESS",
+    "INSTANCE_NOT_PLACED",
+    "EXPLICIT_SNAPSHOT_NOT_AVAILABLE",
+    "TRANSITION_DISPATCH_REVISION_MISMATCH",
+    "TRANSITION_ALREADY_RECONCILED_OR_STALE",
+    "FRESH_CREATE_GRANT_NOT_MATCHING",
+    "PLACEMENT_ALREADY_TERMINAL",
+    "PLACEMENT_NOT_RECLAIMABLE",
+    "NODE_LEASE_NOT_QUARANTINED",
+  ],
+  PERMISSION_DENIED: ["TENANT_CLOUD_ACCOUNT_ADMIN_REQUIRED"],
+};
+
+function multiCloudMessage(code: string, message: string): string | undefined {
+  const allowed = KNOWN_MULTI_CLOUD_MESSAGES[code];
+  if (!allowed || !allowed.includes(message)) return undefined;
+  const key = `common:errors.details.multiCloud.${message}`;
+  return i18n.exists(key) ? String(i18n.t(key as never)) : undefined;
+}
+
 function reasonDetailMessage(code: string, reason: string): string | undefined {
   if (!reason) return undefined;
   const ns = REASON_DETAIL_NAMESPACES[code];
@@ -523,6 +554,8 @@ export function errorMessage(err: unknown): string {
     }
     const reasonMsg = reasonDetailMessage(err.code, reason);
     if (reasonMsg) return reasonMsg;
+    const multiCloudMsg = multiCloudMessage(err.code, err.message);
+    if (multiCloudMsg) return multiCloudMsg;
     if (err.code === "CONFLICT") {
       if (field === "config.headers" || field === "headers") {
         return i18n.t("common:errors.details.originChangeHeaders");

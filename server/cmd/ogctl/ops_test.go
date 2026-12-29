@@ -598,3 +598,678 @@ func TestPlatformRuntimeRegisterCommand(t *testing.T) {
 		t.Fatalf("expected tenant plane rejection, got %v", err)
 	}
 }
+
+func TestMultiCloudAndReclaimableCommands(t *testing.T) {
+	cat, err := loadOpsCatalog()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{
+		"updateMultiCloudRollout",
+		"resolveMultiCloudTransition",
+		"clearMultiCloudFreshCreateGrant",
+	} {
+		if cat.platform[id].Risk != riskHigh {
+			t.Fatalf("platform op %s risk = %q, want high", id, cat.platform[id].Risk)
+		}
+	}
+	for _, id := range []string{
+		"destroyTargetReclaimablePlacement",
+		"migrateInstanceTarget",
+	} {
+		if cat.tenant[id].Risk != riskHigh {
+			t.Fatalf("tenant op %s risk = %q, want high", id, cat.tenant[id].Risk)
+		}
+	}
+
+	var (
+		putCount     atomic.Int32
+		gotPutBody   map[string]any
+		gotPutIdem   string
+		gotPutAuth   string
+		migratePolls atomic.Int32
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/platform/multi-cloud-rollout":
+			if r.Header.Get("Authorization") != "Bearer ogt_plat_secret_9999" {
+				t.Errorf("unexpected platform status auth: %q", r.Header.Get("Authorization"))
+			}
+			_, _ = io.WriteString(w, `{"rollout":"upgrading","quarantined_drivers":["daytona"],"transition_ledger_installed_at":"2026-12-27T12:00:00Z","blockers":{"open_intents":0,"open_placements":0,"open_orphan_cleanups":0,"open_migrations":0,"open_node_leases":0,"unreconciled_transitions":1,"pending_snapshot_cleanups":0,"open_unbound_n1_tokens":0,"open_bound_or_revoked_n_tokens":0}}`)
+
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/platform/multi-cloud-rollout":
+			putCount.Add(1)
+			gotPutIdem = r.Header.Get("Idempotency-Key")
+			gotPutAuth = r.Header.Get("Authorization")
+			_ = json.NewDecoder(r.Body).Decode(&gotPutBody)
+			_, _ = io.WriteString(w, `{"rollout":"draining","quarantined_drivers":["e2b","vercel"],"transition_ledger_installed_at":"2026-12-27T12:00:00Z","blockers":{"open_intents":0,"open_placements":0,"open_orphan_cleanups":0,"open_migrations":0,"open_node_leases":0,"unreconciled_transitions":0,"pending_snapshot_cleanups":0,"open_unbound_n1_tokens":0,"open_bound_or_revoked_n_tokens":0}}`)
+
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/targets":
+			if r.Header.Get("X-OpenGent-Tenant") != "acme" {
+				t.Errorf("unexpected tenant header on listTargets: %q", r.Header.Get("X-OpenGent-Tenant"))
+			}
+			_, _ = io.WriteString(w, `{"items":[{"id":"tgt_own","name":"own","pool":false},{"id":"tgt_pool","name":"shared","pool":true}]}`)
+
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/targets/tgt_own/reclaimable-placements":
+			if r.Header.Get("X-OpenGent-Tenant") != "acme" {
+				t.Errorf("unexpected tenant header on reclaimable: %q", r.Header.Get("X-OpenGent-Tenant"))
+			}
+			_, _ = io.WriteString(w, `{"items":[{"resource_kind":"placement","resource_id":"plm_1","instance_id":"ins_1","target_id":"tgt_own","original_project_id":"prj_1","reclaim_kind":"d079_manual_recovery_volumes","state":"retired_awaiting_recovery_release","data_generation":2,"created_at":"2026-12-27T10:00:00Z"}]}`)
+
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/instances/ins_1:migrate-target":
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = io.WriteString(w, `{"migration_id":"mig_1","operation_id":"op_mig1","instance_id":"ins_1","source_target_id":"tgt_src","destination_target_id":"tgt_dst","activation_mode":"online","rpo_mode":"fresh_capture","phase":"freeze_and_capture"}`)
+
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/operations/op_mig1":
+			if migratePolls.Add(1) == 1 {
+				_, _ = io.WriteString(w, `{"id":"op_mig1","status":"running"}`)
+			} else {
+				_, _ = io.WriteString(w, `{"id":"op_mig1","status":"succeeded"}`)
+			}
+
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.String())
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newClient(srv.URL)
+	env := config.OGCTLEntrypoint{
+		BaseURL:       srv.URL,
+		PlatformToken: "ogt_plat_secret_9999",
+		TenantToken:   "ogsa_tnt_secret_1111",
+		Tenant:        "acme",
+	}
+
+	var out bytes.Buffer
+	if err := runPlaneCommandIO(c, env, planeTenant, []string{"multi-cloud", "status"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "platform command") {
+		t.Fatalf("expected platform command error on tenant plane, got %v", err)
+	}
+	if err := runPlaneCommandIO(c, env, planePlatform, []string{"reclaimable", "--target", "tgt_own"}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "tenant command") {
+		t.Fatalf("expected tenant command error on platform plane, got %v", err)
+	}
+
+	out.Reset()
+	if err := runPlaneCommandIO(c, env, planePlatform, []string{"multi-cloud", "status"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("multi-cloud status: %v", err)
+	}
+	if !strings.Contains(out.String(), `"rollout": "upgrading"`) || !strings.Contains(out.String(), `"unreconciled_transitions": 1`) {
+		t.Fatalf("unexpected status output: %s", out.String())
+	}
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"multi-cloud", "update", "--reason", "x"}, "at least one"},
+		{[]string{"multi-cloud", "update", "--rollout", "upgrading"}, "--reason"},
+		{[]string{"multi-cloud", "update", "--rollout", "bogus", "--reason", "x"}, "invalid --rollout"},
+		{[]string{"multi-cloud", "update", "--quarantine-drivers", "BAD_KEY", "--reason", "x"}, "invalid driver key"},
+		{[]string{"multi-cloud", "update", "--quarantine-drivers", "e2b", "--clear-quarantine", "--reason", "x"}, "cannot specify both"},
+	} {
+		out.Reset()
+		if err := runPlaneCommandIO(c, env, planePlatform, tc.args, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("update %v: want error containing %q, got %v", tc.args, tc.want, err)
+		}
+	}
+
+	out.Reset()
+	if err := runPlaneCommandIO(c, env, planePlatform, []string{
+		"multi-cloud", "update",
+		"--rollout", "draining",
+		"--quarantine-drivers", "vercel,e2b,vercel",
+		"--reason", "incident drill",
+		"--dry-run",
+	}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("multi-cloud update --dry-run: %v", err)
+	}
+	if putCount.Load() != 0 {
+		t.Fatalf("dry-run sent %d PUT requests", putCount.Load())
+	}
+	if strings.Contains(out.String(), "ogt_plat_secret_9999") {
+		t.Fatalf("dry-run leaked full platform token: %s", out.String())
+	}
+	if !strings.Contains(out.String(), `"dry_run": true`) || !strings.Contains(out.String(), `"session_only": true`) || !strings.Contains(out.String(), `"warning"`) {
+		t.Fatalf("unexpected dry-run output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := runPlaneCommandIO(c, env, planePlatform, []string{
+		"multi-cloud", "update", "--rollout", "draining", "--reason", "no yes",
+	}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "--yes") {
+		t.Fatalf("expected --yes requirement, got %v", err)
+	}
+
+	out.Reset()
+	if err := runPlaneCommandIO(c, env, planePlatform, []string{
+		"multi-cloud", "update", "--rollout", "draining", "--reason", "with api token", "--yes",
+	}, strings.NewReader(""), &out); err == nil || !strings.Contains(err.Error(), "interactive login session") {
+		t.Fatalf("expected session-only rejection with API token, got %v", err)
+	}
+	if putCount.Load() != 0 {
+		t.Fatalf("API token update should not hit server, got %d requests", putCount.Load())
+	}
+
+	sessionEnv := env
+	sessionEnv.PlatformToken = "ses_interactive_token_123456"
+	out.Reset()
+	if err := runPlaneCommandIO(c, sessionEnv, planePlatform, []string{
+		"multi-cloud", "update",
+		"--rollout", "draining",
+		"--quarantine-drivers", "vercel, e2b",
+		"--reason", "planned drain",
+		"--idempotency-key", "mc-update-1",
+		"--yes",
+	}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("multi-cloud update with session token: %v", err)
+	}
+	if putCount.Load() != 1 || gotPutIdem != "mc-update-1" || gotPutAuth != "Bearer ses_interactive_token_123456" {
+		t.Fatalf("unexpected PUT metadata: count=%d idem=%q auth=%q", putCount.Load(), gotPutIdem, gotPutAuth)
+	}
+	if gotPutBody["rollout"] != "draining" || gotPutBody["reason"] != "planned drain" {
+		t.Fatalf("unexpected PUT body: %#v", gotPutBody)
+	}
+
+	out.Reset()
+	if err := runPlaneCommandIO(c, env, planeTenant, []string{"reclaimable", "--target", "tgt_own"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("tenant reclaimable --target: %v", err)
+	}
+	if !strings.Contains(out.String(), `"resource_id": "plm_1"`) {
+		t.Fatalf("unexpected reclaimable output: %s", out.String())
+	}
+
+	out.Reset()
+	if err := runPlaneCommandIO(c, env, planeTenant, []string{"reclaimable", "list", "--all-targets"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("tenant reclaimable --all-targets: %v", err)
+	}
+	var agg map[string]any
+	if err := json.Unmarshal(out.Bytes(), &agg); err != nil {
+		t.Fatalf("decode reclaimable aggregate: %v", err)
+	}
+	if agg["targets_checked"].(float64) != 1 || agg["total"].(float64) != 1 {
+		t.Fatalf("unexpected reclaimable aggregate: %+v", agg)
+	}
+
+	ac, _ := resolveTenantAuth(env, "acme", "")
+	out.Reset()
+	if err := executeCall(c, ac, cat.tenant["migrateInstanceTarget"], callOptions{
+		Params:       []string{"instance=ins_1"},
+		Data:         `{"destination_target_id":"tgt_dst","activation_mode":"online"}`,
+		Yes:          true,
+		Wait:         true,
+		WaitTimeout:  5 * time.Second,
+		WaitInterval: 10 * time.Millisecond,
+	}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("migrateInstanceTarget --wait: %v", err)
+	}
+	if !strings.Contains(out.String(), `"status": "succeeded"`) {
+		t.Fatalf("expected polled operation_final succeeded, got: %s", out.String())
+	}
+}
+
+func TestSessionOnlyAllowlistAndRolloutReasonMatrix(t *testing.T) {
+	var hitCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hitCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"rollout":"upgrading","quarantined_drivers":[],"transition_ledger_installed_at":"2026-12-27T12:00:00Z","blockers":{"open_intents":0,"open_placements":0,"open_orphan_cleanups":0,"open_migrations":0,"open_node_leases":0,"unreconciled_transitions":0,"pending_snapshot_cleanups":0,"open_unbound_n1_tokens":0,"open_bound_or_revoked_n_tokens":0}}`)
+	}))
+	defer srv.Close()
+
+	c := newClient(srv.URL)
+	jwtToken := "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfMSJ9.sig"
+
+	for _, tc := range []struct {
+		name  string
+		plane opsPlane
+		token string
+		args  []string
+	}{
+		{
+			name:  "jwt blocked on createServiceAccountKey",
+			plane: planeTenant,
+			token: jwtToken,
+			args:  []string{"call", "createServiceAccountKey", "-p", "service_account=sa_1", "-d", `{"name":"ci"}`, "--yes"},
+		},
+		{
+			name:  "opaque session blocked on createServiceAccountKey",
+			plane: planeTenant,
+			token: "ses_human_session_1234",
+			args:  []string{"call", "createServiceAccountKey", "-p", "service_account=sa_1", "-d", `{"name":"ci"}`, "--yes"},
+		},
+		{
+			name:  "jwt blocked on deleteTenant",
+			plane: planePlatform,
+			token: jwtToken,
+			args:  []string{"call", "deleteTenant", "-p", "tenant=acme", "-d", `{"confirm_slug":"acme"}`, "--yes"},
+		},
+		{
+			name:  "jwt blocked on createBreakGlassGrant",
+			plane: planeTenant,
+			token: jwtToken,
+			args:  []string{"call", "createBreakGlassGrant", "-p", "instance=ins_1", "-d", `{"reason":"debug","duration_minutes":15}`},
+		},
+		{
+			name:  "api token blocked on updateMultiCloudRollout",
+			plane: planePlatform,
+			token: "ogt_plat_api_token_1234",
+			args:  []string{"call", "updateMultiCloudRollout", "-d", `{"rollout":"upgrading","reason":"start"}`, "--yes"},
+		},
+		{
+			name:  "service account blocked on destroyTargetReclaimablePlacement",
+			plane: planeTenant,
+			token: "ogsa_tnt_key_1234",
+			args:  []string{"call", "destroyTargetReclaimablePlacement", "-p", "target=tgt_1", "-p", "resource=plm_1", "-d", `{"resource_kind":"placement","reclaim_kind":"byoc_vm","verification_note":"ok"}`, "--yes"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := config.OGCTLEntrypoint{BaseURL: srv.URL, Tenant: "acme"}
+			if tc.plane == planePlatform {
+				env.PlatformToken = tc.token
+			} else {
+				env.TenantToken = tc.token
+			}
+			var out bytes.Buffer
+			err := runPlaneCommandIO(c, env, tc.plane, tc.args, strings.NewReader(""), &out)
+			if err == nil || !strings.Contains(err.Error(), "interactive login session") {
+				t.Fatalf("%s: want interactive login session error, got %v", tc.name, err)
+			}
+		})
+	}
+	if hitCount.Load() != 0 {
+		t.Fatalf("blocked session-only calls must never hit server, got %d", hitCount.Load())
+	}
+
+	sessionEnv := config.OGCTLEntrypoint{BaseURL: srv.URL, PlatformToken: jwtToken}
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"missing body", []string{"call", "updateMultiCloudRollout", "--dry-run"}},
+		{"missing reason", []string{"call", "updateMultiCloudRollout", "-d", `{"rollout":"upgrading"}`, "--dry-run"}},
+		{"blank reason", []string{"call", "updateMultiCloudRollout", "-d", `{"rollout":"upgrading","reason":"   "}`, "--dry-run"}},
+		{"non-string reason", []string{"call", "updateMultiCloudRollout", "-d", `{"rollout":"upgrading","reason":123}`, "--yes"}},
+		{"null reason", []string{"call", "updateMultiCloudRollout", "-d", `{"rollout":"upgrading","reason":null}`, "--yes"}},
+		{"array body", []string{"call", "updateMultiCloudRollout", "-d", `[]`, "--yes"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := runPlaneCommandIO(c, sessionEnv, planePlatform, tc.args, strings.NewReader(""), &out)
+			if err == nil || !strings.Contains(err.Error(), "reason") {
+				t.Fatalf("%s: want reason validation error, got %v", tc.name, err)
+			}
+		})
+	}
+
+	var out bytes.Buffer
+	if err := runPlaneCommandIO(c, sessionEnv, planePlatform, []string{
+		"call", "updateMultiCloudRollout",
+		"-d", `{"rollout":"upgrading","reason":"authorized rollout"}`,
+		"--yes",
+	}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("valid session call updateMultiCloudRollout failed: %v", err)
+	}
+	if hitCount.Load() != 1 {
+		t.Fatalf("expected 1 server hit for valid updateMultiCloudRollout, got %d", hitCount.Load())
+	}
+}
+
+func TestTenantReclaimableAllTargetsFailureAndMalformedResponses(t *testing.T) {
+	mode := "partial"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/targets":
+			switch mode {
+			case "bad_targets":
+				_, _ = io.WriteString(w, `{"items":"not-an-array"}`)
+			default:
+				_, _ = io.WriteString(w, `{"items":[{"id":"tgt_ok","pool":false},{"id":"tgt_fail","pool":false}]}`)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/targets/tgt_ok/reclaimable-placements":
+			switch mode {
+			case "all_fail":
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"error":{"code":"PERMISSION_DENIED","message":"denied"}}`)
+			case "bad_items":
+				_, _ = io.WriteString(w, `{"items":{"bad":true}}`)
+			default:
+				_, _ = io.WriteString(w, `{"items":[{"resource_id":"plm_ok"}]}`)
+			}
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/targets/tgt_fail/reclaimable-placements":
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"error":{"code":"PERMISSION_DENIED","message":"denied"}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newClient(srv.URL)
+	env := config.OGCTLEntrypoint{
+		BaseURL:     srv.URL,
+		TenantToken: "ogsa_tnt_secret_1111",
+		Tenant:      "acme",
+	}
+
+	var out bytes.Buffer
+	mode = "partial"
+	err := runPlaneCommandIO(c, env, planeTenant, []string{"reclaimable", "--all-targets"}, strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(err.Error(), "1 of 2") {
+		t.Fatalf("partial failure: want non-nil error reporting 1 of 2, got %v", err)
+	}
+	if !strings.Contains(out.String(), `"plm_ok"`) || !strings.Contains(out.String(), `"errors"`) {
+		t.Fatalf("partial failure should preserve items and errors in stdout: %s", out.String())
+	}
+
+	out.Reset()
+	mode = "all_fail"
+	err = runPlaneCommandIO(c, env, planeTenant, []string{"reclaimable", "--all-targets"}, strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(err.Error(), "2 of 2") {
+		t.Fatalf("total failure: want non-nil error reporting 2 of 2, got %v", err)
+	}
+
+	out.Reset()
+	mode = "bad_items"
+	err = runPlaneCommandIO(c, env, planeTenant, []string{"reclaimable", "--all-targets"}, strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(out.String(), "missing items array") {
+		t.Fatalf("malformed reclaimable items: want error & diagnostic, got err=%v out=%s", err, out.String())
+	}
+
+	out.Reset()
+	mode = "bad_targets"
+	err = runPlaneCommandIO(c, env, planeTenant, []string{"reclaimable", "--all-targets"}, strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(err.Error(), "missing items array") {
+		t.Fatalf("malformed listTargets: want missing items array error, got %v", err)
+	}
+}
+
+func TestHighRiskCLIRejectsUnexpectedPositionalArgs(t *testing.T) {
+	var hitCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hitCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{}`)
+	}))
+	defer srv.Close()
+
+	c := newClient(srv.URL)
+	platformEnv := config.OGCTLEntrypoint{
+		BaseURL:       srv.URL,
+		PlatformToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfMSJ9.sig",
+	}
+	tenantEnv := config.OGCTLEntrypoint{
+		BaseURL:     srv.URL,
+		TenantToken: "ogsa_tnt_secret_1111",
+		Tenant:      "acme",
+	}
+
+	for _, tc := range []struct {
+		name  string
+		plane opsPlane
+		env   config.OGCTLEntrypoint
+		args  []string
+	}{
+		{
+			name:  "multi-cloud update unquoted multi-word reason with trailing dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "planned", "maintenance", "--dry-run"},
+		},
+		{
+			name:  "multi-cloud update trailing positional arg",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "planned maintenance", "extra"},
+		},
+		{
+			name:  "multi-cloud status trailing positional arg",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "status", "extra"},
+		},
+		{
+			name:  "generic call stray positional arg before trailing dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"call", "updateMultiCloudRollout", "--yes", "-d", `{"rollout":"draining","reason":"ok"}`, "extra", "--dry-run"},
+		},
+		{
+			name:  "generic call flags before op with trailing args and dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"call", "--yes", "updateMultiCloudRollout", "-d", `{"rollout":"draining","reason":"ok"}`, "--dry-run"},
+		},
+		{
+			name:  "tenant reclaimable all-targets trailing positional arg",
+			plane: planeTenant,
+			env:   tenantEnv,
+			args:  []string{"reclaimable", "--all-targets", "extra"},
+		},
+		{
+			name:  "tenant reclaimable target flag with extra positional arg",
+			plane: planeTenant,
+			env:   tenantEnv,
+			args:  []string{"reclaimable", "--target", "tgt_1", "extra"},
+		},
+		{
+			name:  "tenant reclaimable positional target with trailing flag",
+			plane: planeTenant,
+			env:   tenantEnv,
+			args:  []string{"reclaimable", "tgt_1", "--compact"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := runPlaneCommandIO(c, tc.env, tc.plane, tc.args, strings.NewReader(""), &out)
+			if err == nil || !strings.Contains(err.Error(), "unexpected positional arguments") {
+				t.Fatalf("%s: want unexpected positional arguments error, got %v (stdout=%s)", tc.name, err, out.String())
+			}
+		})
+	}
+
+	var dryOut bytes.Buffer
+	if err := runPlaneCommandIO(c, platformEnv, planePlatform, []string{"call", "--dry-run", "getMultiCloudRollout"}, strings.NewReader(""), &dryOut); err != nil {
+		t.Fatalf("flag before op with no trailing args should remain valid: %v", err)
+	}
+	if hitCount.Load() != 0 {
+		t.Fatalf("rejected positional args and dry-run must send 0 HTTP requests, got %d", hitCount.Load())
+	}
+}
+
+func TestHighRiskCLIDryRunIntegrityAndNoSecretEcho(t *testing.T) {
+	var hitCount atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hitCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"rollout":"draining","quarantined_drivers":[],"transition_ledger_installed_at":"2026-12-27T12:00:00Z","blockers":{"open_intents":0,"open_placements":0,"open_orphan_cleanups":0,"open_migrations":0,"open_node_leases":0,"unreconciled_transitions":0,"pending_snapshot_cleanups":0,"open_unbound_n1_tokens":0,"open_bound_or_revoked_n_tokens":0}}`)
+	}))
+	defer srv.Close()
+
+	c := newClient(srv.URL)
+	platformEnv := config.OGCTLEntrypoint{
+		BaseURL:       srv.URL,
+		PlatformToken: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c3JfMSJ9.sig",
+	}
+	tenantEnv := config.OGCTLEntrypoint{
+		BaseURL:     srv.URL,
+		TenantToken: "ogsa_tnt_secret_1111",
+		Tenant:      "acme",
+	}
+
+	for _, tc := range []struct {
+		name  string
+		plane opsPlane
+		env   config.OGCTLEntrypoint
+		args  []string
+	}{
+		{
+			name:  "multi-cloud update reason consumes --dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "--dry-run"},
+		},
+		{
+			name:  "multi-cloud update reason consumes -dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "-dry-run"},
+		},
+		{
+			name:  "multi-cloud update reason consumes --dry-run=true",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "--dry-run=true"},
+		},
+		{
+			name:  "multi-cloud update idempotency-key consumes --dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "ok", "--idempotency-key", "--dry-run"},
+		},
+		{
+			name:  "multi-cloud update token-file consumes --dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "ok", "--token-file", "--dry-run"},
+		},
+		{
+			name:  "generic call idempotency-key consumes --dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"call", "updateMultiCloudRollout", "-d", `{"rollout":"draining","reason":"ok"}`, "--yes", "--idempotency-key", "--dry-run"},
+		},
+		{
+			name:  "multi-cloud update reason consumes -- then idempotency-key consumes --dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "--", "--idempotency-key", "--dry-run"},
+		},
+		{
+			name:  "multi-cloud update reason consumes -- then idempotency-key consumes -dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "--", "--idempotency-key", "-dry-run"},
+		},
+		{
+			name:  "multi-cloud update reason consumes -- then idempotency-key consumes --dry-run=true",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "--", "--idempotency-key", "--dry-run=true"},
+		},
+		{
+			name:  "multi-cloud update reason consumes -- then idempotency-key consumes --dry-run=1",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "--", "--idempotency-key", "--dry-run=1"},
+		},
+		{
+			name:  "generic call idempotency-key consumes -- then out consumes --dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"call", "updateMultiCloudRollout", "-d", `{"rollout":"draining","reason":"ok"}`, "--yes", "--idempotency-key", "--", "--out", "--dry-run"},
+		},
+		{
+			name:  "generic call idempotency-key consumes -- then out consumes --dry-run=1",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"call", "updateMultiCloudRollout", "-d", `{"rollout":"draining","reason":"ok"}`, "--yes", "--idempotency-key", "--", "--out", "--dry-run=1"},
+		},
+		{
+			name:  "generic call out consumes --dry-run",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"call", "updateMultiCloudRollout", "-d", `{"rollout":"draining","reason":"ok"}`, "--yes", "--out", "--dry-run"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := runPlaneCommandIO(c, tc.env, tc.plane, tc.args, strings.NewReader(""), &out)
+			if err == nil || !strings.Contains(err.Error(), "standalone --dry-run") {
+				t.Fatalf("%s: want standalone --dry-run integrity error, got %v (stdout=%s)", tc.name, err, out.String())
+			}
+		})
+	}
+
+	const canarySecret = "sk-canary-secret-never-echo-98765"
+	for _, tc := range []struct {
+		name  string
+		plane opsPlane
+		env   config.OGCTLEntrypoint
+		args  []string
+	}{
+		{
+			name:  "generic call extra arg before sensitive json body",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"call", "updateMultiCloudRollout", "stray", "-d", `{"api_key":"` + canarySecret + `","reason":"ok"}`, "--yes"},
+		},
+		{
+			name:  "multi-cloud update extra arg containing sensitive value",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason", "planned", canarySecret, "--dry-run"},
+		},
+		{
+			name:  "multi-cloud status extra arg containing sensitive value",
+			plane: planePlatform,
+			env:   platformEnv,
+			args:  []string{"multi-cloud", "status", canarySecret},
+		},
+		{
+			name:  "tenant reclaimable extra arg containing sensitive value",
+			plane: planeTenant,
+			env:   tenantEnv,
+			args:  []string{"reclaimable", "--all-targets", canarySecret},
+		},
+		{
+			name:  "tenant wait extra arg containing sensitive value",
+			plane: planeTenant,
+			env:   tenantEnv,
+			args:  []string{"wait", "op_1", canarySecret},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			err := runPlaneCommandIO(c, tc.env, tc.plane, tc.args, strings.NewReader(""), &out)
+			if err == nil {
+				t.Fatalf("%s: expected error for unexpected positional arguments", tc.name)
+			}
+			if strings.Contains(err.Error(), canarySecret) || strings.Contains(out.String(), canarySecret) {
+				t.Fatalf("%s: error or stdout echoed sensitive input: err=%v stdout=%s", tc.name, err, out.String())
+			}
+		})
+	}
+
+	if hitCount.Load() != 0 {
+		t.Fatalf("swallowed --dry-run and positional-arg rejections must send 0 HTTP requests, got %d", hitCount.Load())
+	}
+
+	var out bytes.Buffer
+	if err := runPlaneCommandIO(c, platformEnv, planePlatform, []string{
+		"call", "--dry-run", "--", "getMultiCloudRollout",
+	}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("real -- terminator before operationId with --dry-run should be accepted: %v", err)
+	}
+	if hitCount.Load() != 0 {
+		t.Fatalf("dry-run with real -- terminator must send 0 HTTP requests, got %d", hitCount.Load())
+	}
+
+	out.Reset()
+	if err := runPlaneCommandIO(c, platformEnv, planePlatform, []string{
+		"multi-cloud", "update", "--rollout", "draining", "--yes", "--reason=--dry-run", "--",
+	}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("explicit --reason=--dry-run syntax with trailing -- terminator should be accepted: %v", err)
+	}
+	out.Reset()
+	if err := runPlaneCommandIO(c, platformEnv, planePlatform, []string{
+		"call", "updateMultiCloudRollout", "-d", `{"rollout":"draining","reason":"ok"}`, "--yes", "--idempotency-key=--dry-run",
+	}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("explicit --idempotency-key=--dry-run syntax should be accepted: %v", err)
+	}
+	if hitCount.Load() != 2 {
+		t.Fatalf("expected 2 valid --flag=value requests, got %d", hitCount.Load())
+	}
+}

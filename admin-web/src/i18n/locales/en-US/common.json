@@ -177,6 +177,27 @@
       },
       "imageApprovalRequired": {
         "build_before_approval_disabled": "A tenant admin must approve this image revision before it can be built."
+      },
+      "multiCloud": {
+        "MULTI_CLOUD_V1_NOT_ENABLED": "Multi-cloud rollout is not enabled yet. Enable it in Platform Settings first.",
+        "RECONCILIATION_PENDING": "Unreconciled transition records must be resolved before enabling multi-cloud rollout.",
+        "UNBOUND_N1_TOKENS_DRAINING": "Unbound upgrade tokens are still draining. Wait for them to reach 0 before enabling.",
+        "MULTI_CLOUD_V1_RESOURCES_NOT_DRAINED": "Active multi-cloud placements, cleanups, transitions, or migrations are still draining. Wait for all blockers to reach 0 before disabling.",
+        "BOUND_N_TOKENS_DRAINING": "Active or revoked legacy tokens are still draining. Wait for them to reach 0 before disabling.",
+        "SAME_TARGET_USE_REBUILD": "The instance is already on that machine. Use Rebuild instead of Migrate.",
+        "SAME_OR_UNPROVEN_PHYSICAL_HOST_USE_REBUILD": "The destination shares a physical host or storage domain with the source, or host separation couldn't be proven. Choose another machine or use Rebuild.",
+        "TRACK2B_MIGRATION_DESTINATION_FORBIDDEN": "This destination machine doesn't meet user-isolation requirements for migration.",
+        "TRACK2B_ZERO_RPO_CAPTURE_UNSUPPORTED": "Automatic zero-loss capture isn't supported from this source machine. Choose an available snapshot and authorize point-in-time migration.",
+        "INSTANCE_MIGRATION_IN_PROGRESS": "Another migration is already running for this instance.",
+        "INSTANCE_NOT_PLACED": "This instance isn't placed on a machine yet, so it can't be migrated.",
+        "EXPLICIT_SNAPSHOT_NOT_AVAILABLE": "The selected snapshot isn't available. Refresh and pick another snapshot.",
+        "TRANSITION_DISPATCH_REVISION_MISMATCH": "The dispatch revision changed concurrently. Refresh the list and verify the latest revision.",
+        "TRANSITION_ALREADY_RECONCILED_OR_STALE": "This transition record was already reconciled or updated. Refresh to view the latest state.",
+        "FRESH_CREATE_GRANT_NOT_MATCHING": "The expected data generation doesn't match the instance's active fresh-create grant.",
+        "PLACEMENT_ALREADY_TERMINAL": "This placement record is already closed.",
+        "PLACEMENT_NOT_RECLAIMABLE": "This placement isn't in a reclaimable state.",
+        "NODE_LEASE_NOT_QUARANTINED": "This node lease isn't in a quarantined state.",
+        "TENANT_CLOUD_ACCOUNT_ADMIN_REQUIRED": "Physical deletion of resources in a tenant-owned cloud account must be authorized by a tenant admin."
       }
     },
     "unexpected": "Something went wrong",

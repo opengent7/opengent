@@ -986,6 +986,138 @@
     "experimentalDescription": "Not yet fully tested on the real platforms. Turn on only when needed.",
     "effect": "Only affects machines connected afterwards."
   },
+  "multiCloud": {
+    "title": "Multi-cloud rollout and driver quarantine",
+    "ledgerInstalledAt": "Ledger active since {when}",
+    "states": {
+      "disabled": "Disabled",
+      "upgrading": "Upgrading",
+      "enabled": "Enabled",
+      "draining": "Draining"
+    },
+    "stateDescriptions": {
+      "disabled": "Multi-cloud placement fallback and cross-machine migration are off. Start upgrading to enable ledger tracking before turning them on.",
+      "upgrading": "Ledger tracking is active while legacy tokens drain. Switch to Enabled once unreconciled transitions and unbound upgrade tokens reach 0.",
+      "enabled": "Multi-cloud placement fallback and cross-machine migration are active for eligible machines.",
+      "draining": "New multi-cloud fallback creations and migrations are paused. Return to Disabled or resume Enabled once their required blockers reach 0."
+    },
+    "transitions": {
+      "fromToSummary": "Change multi-cloud rollout from {from} to {to}.",
+      "saved": "Multi-cloud rollout is now {state}",
+      "upgrading": {
+        "action": "Start upgrading",
+        "title": "Start multi-cloud upgrade?",
+        "warningTitle": "Prepares the platform for multi-cloud features",
+        "warningDescription": "Starts tracking placement transitions and draining legacy tokens. New cross-machine migrations and fallback creations remain off until you switch to Enabled.",
+        "confirm": "Start upgrading"
+      },
+      "enabled": {
+        "action": "Enable multi-cloud",
+        "title": "Enable multi-cloud rollout?",
+        "warningTitle": "Opens cross-machine migration and fallback",
+        "warningDescription": "Tenants can start cross-machine migrations and opt in to sandbox fallback during instance creation. You can drain and turn this off later once active resources finish.",
+        "confirm": "Enable multi-cloud"
+      },
+      "draining": {
+        "action": "Start draining",
+        "title": "Drain multi-cloud rollout?",
+        "warningTitle": "Stops new multi-cloud operations",
+        "warningDescription": "New cross-machine migrations and fallback creations are blocked immediately while in-flight placements, cleanups, and migrations finish. Return to Disabled or resume Enabled once their required blockers reach 0.",
+        "confirm": "Start draining"
+      },
+      "disabled": {
+        "action": "Disable multi-cloud",
+        "title": "Return multi-cloud rollout to disabled?",
+        "warningTitle": "Completes rollback to single-target mode",
+        "warningDescription": "All required active resources, transitions, and legacy tokens have reached 0. Confirm to disable multi-cloud placement workflows.",
+        "confirm": "Disable multi-cloud"
+      }
+    },
+    "transitionBlockedTooltip": "Blocked until these counters reach 0: {blockers}",
+    "transitionBlockedHint": "Some state transitions stay unavailable until their required blocker counters reach 0.",
+    "blockersTitle": "Rollout blockers",
+    "blockersHelp": "All counters for a target state must reach 0 before switching to Enabled or returning to Disabled.",
+    "activeBlockersBadge": "{count, plural, one {# active blocker} other {# active blockers}}",
+    "blockers": {
+      "open_intents": "Open placement intents",
+      "open_placements": "Active sandbox placements",
+      "open_orphan_cleanups": "Pending orphan cleanups",
+      "open_migrations": "In-progress migrations",
+      "open_node_leases": "Active node migration leases",
+      "unreconciled_transitions": "Unreconciled transitions",
+      "pending_snapshot_cleanups": "Pending snapshot cleanups",
+      "open_unbound_n1_tokens": "Unbound upgrade tokens",
+      "open_bound_or_revoked_n_tokens": "Active or revoked legacy tokens"
+    },
+    "reasonLabel": "Reason",
+    "reasonPlaceholder": "Explain why you are making this change (recorded in audit logs)",
+    "quarantine": {
+      "title": "Driver quarantine",
+      "help": "Immediately blocks new creations and migrations targeting quarantined sandbox drivers without disconnecting existing machines.",
+      "activeBadge": "{count, plural, one {# quarantined} other {# quarantined}}",
+      "empty": "No sandbox drivers are registered yet.",
+      "quarantinedTag": "Quarantined",
+      "customLabel": "Quarantine another driver key",
+      "customPlaceholder": "Lowercase driver key, e.g. custom-cloud",
+      "customInvalid": "Use 1 to 32 lowercase letters, digits, or hyphens, starting with a letter.",
+      "addCustom": "Add driver",
+      "reset": "Discard changes",
+      "apply": "Apply quarantine changes",
+      "confirmTitle": "Update quarantined drivers?",
+      "confirmDescription": "Quarantined drivers immediately stop accepting new creations and cross-machine migrations. Changes are audited.",
+      "addingLabel": "Quarantining:",
+      "removingLabel": "Removing quarantine:",
+      "noneLabel": "None",
+      "unchanged": "The server quarantine list already matches these changes.",
+      "conflictTitle": "Quarantine list changed by another admin",
+      "conflictDescription": "The server quarantine list changed before submit (currently quarantined: {current}). Submission was paused with external changes preserved; review the updated diff and confirm again.",
+      "conflictNoDiff": "The server quarantine list changed before submit (currently quarantined: {current}) and already matches the requested state.",
+      "reasonPlaceholder": "Incident ID or reason for changing driver quarantine",
+      "confirmAction": "Update driver quarantine",
+      "saved": "Driver quarantine updated"
+    },
+    "maintenance": {
+      "title": "Emergency reconciliation tools",
+      "description": "Manually reconcile stuck transition records or revoke a one-time fresh-create grant.",
+      "unreconciledBadge": "{count, plural, one {# unreconciled} other {# unreconciled}}"
+    },
+    "resolveTransition": {
+      "trigger": "Reconcile transition",
+      "title": "Reconcile placement transition",
+      "description": "Closes an unreconciled transition record after out-of-band verification in the cloud account. Audited as a platform action.",
+      "tenantLabel": "Tenant",
+      "tenantPlaceholder": "Search and select tenant",
+      "transitionIdLabel": "Transition ID",
+      "transitionIdPlaceholder": "trp_...",
+      "dispatchRevisionLabel": "Expected dispatch revision",
+      "dispatchRevisionInvalid": "Enter a positive integer matching the current dispatch revision.",
+      "conclusionLabel": "Verification conclusion",
+      "conclusions": {
+        "all_resources_absent": "Verified no residual cloud resources exist",
+        "retained_volumes_present": "Verified retained volumes remain for recovery",
+        "other_accounts_verified_clean": "Verified no residual resources in other accounts"
+      },
+      "noteLabel": "Verification note",
+      "notePlaceholder": "Summarize what you checked in the provider console or host logs",
+      "confirm": "Reconcile transition",
+      "done": "Transition record reconciled"
+    },
+    "clearGrant": {
+      "trigger": "Revoke fresh-create grant",
+      "title": "Revoke one-time fresh-create grant",
+      "description": "Clears the pending fresh-create allowance for an instance while preserving its reconciliation anchor. Audited as a platform action.",
+      "tenantLabel": "Tenant",
+      "tenantPlaceholder": "Search and select tenant",
+      "instanceIdLabel": "Instance ID",
+      "instanceIdPlaceholder": "ins_...",
+      "generationLabel": "Expected data generation",
+      "generationHelp": "Must match the instance's currently granted data generation.",
+      "generationInvalid": "Enter a non-negative integer.",
+      "reasonPlaceholder": "Explain why the fresh-create grant is being revoked",
+      "confirm": "Revoke grant",
+      "done": "Fresh-create grant revoked"
+    }
+  },
   "providerPolicy": {
     "title": "Personal subscription login",
     "description": "Choose whether tenants can let members sign in to agent CLIs with personal subscriptions, and with which drivers.",
