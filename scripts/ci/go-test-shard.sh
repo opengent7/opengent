@@ -30,6 +30,7 @@ long="github.com/opengent7/opengent/server/test"
 svc="github.com/opengent7/opengent/server/internal/service"
 lc="github.com/opengent7/opengent/server/internal/lifecycle"
 st="github.com/opengent7/opengent/server/internal/store"
+fc="github.com/opengent7/opengent/server/internal/tools/factoryctl"
 
 tmpdir="$(mktemp -d)"
 base_db_url=""
@@ -117,10 +118,15 @@ if awk -F'\t' -v p="$st" '$1 == p && ($3 != "" || $4 != "") { found = 1 } END { 
 else
   : >"$tmpdir/st_list.raw"
 fi
+if awk -F'\t' -v p="$fc" '$1 == p && ($3 != "" || $4 != "") { found = 1 } END { exit !found }' "$tmpdir/pkg_meta.tsv"; then
+  discover_pkg_tests "$fc" "./internal/tools/factoryctl" "$tmpdir/fc_list.raw"
+else
+  : >"$tmpdir/fc_list.raw"
+fi
 
 # 2) 用 awk 为每项打权（包含 Test*、Fuzz* 与 Example*，避免遗漏模糊种子语料与可执行示例），
 #    随后使用 sort + awk 做确定性 LPT 分片，全部通过临时文件显式传播退出码。
-awk -v long_pkg="$long" -v svc_pkg="$svc" -v lc_pkg="$lc" -v st_pkg="$st" '
+awk -v long_pkg="$long" -v svc_pkg="$svc" -v lc_pkg="$lc" -v st_pkg="$st" -v fc_pkg="$fc" '
   FILENAME == ARGV[1] {
     sub(/#.*/, "")
     if (NF >= 2) dur[$2] = int($1)
@@ -177,31 +183,46 @@ awk -v long_pkg="$long" -v svc_pkg="$svc" -v lc_pkg="$lc" -v st_pkg="$st" '
     next
   }
   FILENAME == ARGV[6] {
-    if ($0 == "" || (has_t && $0 == long_pkg) || (has_s && $0 == svc_pkg) || (has_l && $0 == lc_pkg) || (has_st && $0 == st_pkg)) next
+    if ($0 ~ /^(Test|Fuzz|Example)/) {
+      has_fc = 1
+      if ($0 in dur) {
+        w = dur[$0]
+      } else if ($0 ~ /^TestRound/) {
+        w = 3
+      } else {
+        w = 2
+      }
+      printf "%d f %s\n", w, $0
+    }
+    next
+  }
+  FILENAME == ARGV[7] {
+    if ($0 == "" || (has_t && $0 == long_pkg) || (has_s && $0 == svc_pkg) || (has_l && $0 == lc_pkg) || (has_st && $0 == st_pkg) || (has_fc && $0 == fc_pkg)) next
     w = 1
     if ($0 == "github.com/opengent7/opengent/server/internal/lifecycle") w = 168
     else if ($0 == "github.com/opengent7/opengent/server/internal/store") w = 74
     else if ($0 == "github.com/opengent7/opengent/server/internal/version") w = 63
     else if ($0 == "github.com/opengent7/opengent/server/internal/provider/docker") w = 33
+    else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 30
     else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/replay") w = 22
+    else if ($0 == "github.com/opengent7/opengent/server/internal/pubsub") w = 20
     else if ($0 == "github.com/opengent7/opengent/server/internal/eval") w = 15
     else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 15
-    else if ($0 == "github.com/opengent7/opengent/server/internal/tools/factoryctl") w = 12
-    else if ($0 == "github.com/opengent7/opengent/server/internal/pubsub") w = 12
-    else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 9
+    else if ($0 == "github.com/opengent7/opengent/server/internal/tools/factoryctl") w = 125
+    else if ($0 == "github.com/opengent7/opengent/server/internal/cache") w = 22
     else if ($0 == "github.com/opengent7/opengent/server/internal/http/handler") w = 8
     else if ($0 == "github.com/opengent7/opengent/server/internal/objectstore") w = 8
-    else if ($0 == "github.com/opengent7/opengent/server/internal/cache") w = 7
     else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 6
-    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 6
-    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 8
+    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 8
+    else if ($0 == "github.com/opengent7/opengent/server/internal/runtimeagent") w = 7
     else if ($0 == "github.com/opengent7/opengent/server/internal/domain") w = 5
     else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 5
     else if ($0 == "github.com/opengent7/opengent/server/internal/provider/providertest") w = 5
     else if ($0 == "github.com/opengent7/opengent/server/internal/ratelimit") w = 5
     printf "%d p %s\n", w, $0
   }
-' "$DURATIONS_FILE" "$tmpdir/test_list.raw" "$tmpdir/svc_list.raw" "$tmpdir/lc_list.raw" "$tmpdir/st_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
+' "$DURATIONS_FILE" "$tmpdir/test_list.raw" "$tmpdir/svc_list.raw" "$tmpdir/lc_list.raw" "$tmpdir/st_list.raw" "$tmpdir/fc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"
 
 if [ ! -s "$tmpdir/items.raw" ]; then
   echo "no integration packages or tests discovered" >&2
@@ -215,6 +236,7 @@ awk -v total="$total" -v target="$index" \
     -v svc_out="$tmpdir/shard_svc.txt" \
     -v lc_out="$tmpdir/shard_lc.txt" \
     -v st_out="$tmpdir/shard_st.txt" \
+    -v fc_out="$tmpdir/shard_fc.txt" \
     -v tst_out="$tmpdir/shard_tests.txt" '
   BEGIN {
     for (i = 0; i < total; i++) load[i] = 0
@@ -231,6 +253,7 @@ awk -v total="$total" -v target="$index" \
       else if (kind == "s") print name > svc_out
       else if (kind == "l") print name > lc_out
       else if (kind == "r") print name > st_out
+      else if (kind == "f") print name > fc_out
       else print name > pkg_out
     }
   }
@@ -259,19 +282,24 @@ st_tests=()
 if [ -f "$tmpdir/shard_st.txt" ]; then
   while IFS= read -r line; do [ -n "$line" ] && st_tests+=("$line"); done <"$tmpdir/shard_st.txt"
 fi
+fc_tests=()
+if [ -f "$tmpdir/shard_fc.txt" ]; then
+  while IFS= read -r line; do [ -n "$line" ] && fc_tests+=("$line"); done <"$tmpdir/shard_fc.txt"
+fi
 tests=()
 if [ -f "$tmpdir/shard_tests.txt" ]; then
   while IFS= read -r line; do [ -n "$line" ] && tests+=("$line"); done <"$tmpdir/shard_tests.txt"
 fi
 
 read -r shard_load all_loads <"$tmpdir/load_summary.txt"
-echo "shard $index/$total: ${#pkgs[@]} packages + ${#svc_tests[@]} service tests + ${#lc_tests[@]} lifecycle tests + ${#st_tests[@]} store tests + ${#tests[@]} server/test tests (estimated ${shard_load}s; all shards: $all_loads)"
+echo "shard $index/$total: ${#pkgs[@]} packages + ${#svc_tests[@]} service tests + ${#lc_tests[@]} lifecycle tests + ${#st_tests[@]} store tests + ${#fc_tests[@]} factoryctl tests + ${#tests[@]} server/test tests (estimated ${shard_load}s; all shards: $all_loads)"
 
 if [ "${GO_SHARD_DRY_RUN:-0}" = "1" ]; then
   if [ "${#pkgs[@]}" -gt 0 ]; then for p in "${pkgs[@]}"; do echo "PKG $p"; done; fi
   if [ "${#svc_tests[@]}" -gt 0 ]; then for t in "${svc_tests[@]}"; do echo "SVC $t"; done; fi
   if [ "${#lc_tests[@]}" -gt 0 ]; then for t in "${lc_tests[@]}"; do echo "LC $t"; done; fi
   if [ "${#st_tests[@]}" -gt 0 ]; then for t in "${st_tests[@]}"; do echo "ST $t"; done; fi
+  if [ "${#fc_tests[@]}" -gt 0 ]; then for t in "${fc_tests[@]}"; do echo "FC $t"; done; fi
   if [ "${#tests[@]}" -gt 0 ]; then for t in "${tests[@]}"; do echo "TST $t"; done; fi
   if [ "$index" = "0" ]; then echo "SDK sdk/go"; fi
   exit 0
@@ -390,6 +418,7 @@ active_phases=0
 [ "${#svc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "${#lc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "${#st_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
+[ "${#fc_tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "${#tests[@]}" -gt 0 ] && active_phases=$((active_phases + 1))
 [ "$index" = "0" ] && active_phases=$((active_phases + 1))
 
@@ -482,6 +511,11 @@ if [ "${#st_tests[@]}" -gt 0 ]; then
   else
     start_phase "store" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$st_pattern" ./internal/store
   fi
+fi
+
+if [ "${#fc_tests[@]}" -gt 0 ]; then
+  fc_pattern="^($(IFS='|'; echo "${fc_tests[*]}"))\$"
+  start_phase "factoryctl" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$fc_pattern" ./internal/tools/factoryctl
 fi
 
 if [ "${#tests[@]}" -gt 0 ]; then

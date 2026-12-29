@@ -79,6 +79,24 @@ ldflags="-s -w -X github.com/opengent7/opengent/server/internal/version.Version=
 out=$PWD/.build/images
 rm -rf "$out"
 
+has_node_cmd=0
+for existing in "${cmds[@]+"${cmds[@]}"}"; do
+  [ "$existing" = "node" ] && { has_node_cmd=1; break; }
+done
+
+# 当需要生成 gateway 的双架构 node 安装二进制且本次未显式包含 node 目标时，
+# 仅对 amd64/arm64 把 node 并入同架构的首次 go build 调用（复用单次包加载与公共依赖编译），
+# 编译完成后再将 node 移入 .build/images/install/，不污染 .build/images/linux-<arch>/，
+# 也不为其他自定义架构（如 386）编译多余的 node 二进制。
+bundled_node_install=0
+if [ "$need_install" -eq 1 ] && [ "$has_node_cmd" -eq 0 ]; then
+  bundled_node_install=1
+fi
+
+is_install_arch() {
+  [ "$1" = "amd64" ] || [ "$1" = "arm64" ]
+}
+
 build() { # 架构 输出目录 组件...（一次 go build 并行链接多个组件）
   local arch=$1 dir=$2
   shift 2
@@ -86,12 +104,37 @@ build() { # 架构 输出目录 组件...（一次 go build 并行链接多个�
   (cd server && CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -ldflags "$ldflags" -o "$dir/" "${@/#/./cmd/}")
 }
 
-if [ "$parallel" -eq 1 ] && [ "${#archs[@]}" -gt 1 ]; then
+build_for_arch() {
+  local arch=$1
+  if [ "$bundled_node_install" -eq 1 ] && is_install_arch "$arch"; then
+    build "$arch" "$out/linux-$arch" "${cmds[@]}" node
+  else
+    build "$arch" "$out/linux-$arch" "${cmds[@]}"
+  fi
+}
+
+arch_selected() {
+  local want=$1 a
+  for a in "${archs[@]}"; do
+    [ "$a" = "$want" ] && return 0
+  done
+  return 1
+}
+
+if [ "$parallel" -eq 1 ]; then
   pids=()
   for arch in "${archs[@]}"; do
-    build "$arch" "$out/linux-$arch" "${cmds[@]}" &
+    build_for_arch "$arch" &
     pids+=("$!")
   done
+  if [ "$need_install" -eq 1 ]; then
+    for arch in amd64 arm64; do
+      if ! arch_selected "$arch"; then
+        build "$arch" "$out/node-$arch" node &
+        pids+=("$!")
+      fi
+    done
+  fi
   status=0
   for pid in "${pids[@]}"; do
     wait "$pid" || status=1
@@ -99,29 +142,26 @@ if [ "$parallel" -eq 1 ] && [ "${#archs[@]}" -gt 1 ]; then
   [ "$status" -eq 0 ] || exit "$status"
 else
   for arch in "${archs[@]}"; do
-    build "$arch" "$out/linux-$arch" "${cmds[@]}"
+    build_for_arch "$arch"
   done
+  if [ "$need_install" -eq 1 ]; then
+    for arch in amd64 arm64; do
+      if ! arch_selected "$arch"; then
+        build "$arch" "$out/node-$arch" node
+      fi
+    done
+  fi
 fi
 
 if [ "$need_install" -eq 1 ]; then
   mkdir -p "$out/install"
-  if [ "$parallel" -eq 1 ]; then
-    node_pids=()
-    for arch in amd64 arm64; do
-      if [ ! -f "$out/linux-$arch/node" ]; then
-        build "$arch" "$out/node-$arch" node &
-        node_pids+=("$!")
-      fi
-    done
-    status=0
-    for pid in "${node_pids[@]+"${node_pids[@]}"}"; do
-      wait "$pid" || status=1
-    done
-    [ "$status" -eq 0 ] || exit "$status"
-  fi
   for arch in amd64 arm64; do
     if [ -f "$out/linux-$arch/node" ]; then
-      cp "$out/linux-$arch/node" "$out/install/opengent-node-linux-$arch"
+      if [ "$bundled_node_install" -eq 1 ]; then
+        mv "$out/linux-$arch/node" "$out/install/opengent-node-linux-$arch"
+      else
+        cp "$out/linux-$arch/node" "$out/install/opengent-node-linux-$arch"
+      fi
     elif [ -f "$out/node-$arch/node" ]; then
       mv "$out/node-$arch/node" "$out/install/opengent-node-linux-$arch"
     else
