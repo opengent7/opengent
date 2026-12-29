@@ -612,6 +612,12 @@ type eventStreamFrameReader struct {
 	closeOnce sync.Once
 	closeErr  error
 
+	stateMu     sync.Mutex
+	reading     bool
+	closedState bool
+	closeCalled bool
+	released    bool
+
 	mu            sync.Mutex
 	prelude       [12]byte
 	rbufPtr       *[]byte
@@ -624,6 +630,7 @@ type eventStreamFrameReader struct {
 	outOff        int
 	decodeBufPtr  *[]byte
 	scratchBufPtr *[]byte
+	largeScratch  []byte
 	eof           bool
 	err           error
 }
@@ -636,13 +643,57 @@ func (r *eventStreamFrameReader) closeSrc() {
 	})
 }
 
-func (r *eventStreamFrameReader) Close() error {
-	first := r.closed.CompareAndSwap(false, true)
-	r.closeSrc()
-	if r.mu.TryLock() {
-		r.releaseLocked()
-		r.mu.Unlock()
+func (r *eventStreamFrameReader) beginReadLocked() bool {
+	r.stateMu.Lock()
+	if r.closedState {
+		r.stateMu.Unlock()
+		return false
 	}
+	r.reading = true
+	r.stateMu.Unlock()
+	return true
+}
+
+func (r *eventStreamFrameReader) endReadLocked(panicked bool) {
+	r.stateMu.Lock()
+	r.reading = false
+	if panicked {
+		r.closedState = true
+		r.closed.Store(true)
+	}
+	needRelease := (r.closedState || panicked) && !r.released
+	if needRelease {
+		r.released = true
+	}
+	r.stateMu.Unlock()
+	if needRelease {
+		r.releaseLocked()
+	}
+}
+
+func (r *eventStreamFrameReader) Close() error {
+	r.stateMu.Lock()
+	first := !r.closeCalled
+	r.closeCalled = true
+	r.closedState = true
+	r.closed.Store(true)
+	r.stateMu.Unlock()
+
+	defer func() {
+		r.stateMu.Lock()
+		canRelease := !r.reading && !r.released
+		if canRelease {
+			r.released = true
+		}
+		r.stateMu.Unlock()
+		if canRelease {
+			r.mu.Lock()
+			r.releaseLocked()
+			r.mu.Unlock()
+		}
+	}()
+
+	r.closeSrc()
 	if first {
 		return r.closeErr
 	}
@@ -650,6 +701,7 @@ func (r *eventStreamFrameReader) Close() error {
 }
 
 func (r *eventStreamFrameReader) releaseLocked() {
+	r.prelude = [12]byte{}
 	if r.rbufPtr != nil {
 		putEventStreamReadBuf(r.rbufPtr)
 		r.rbufPtr = nil
@@ -677,6 +729,10 @@ func (r *eventStreamFrameReader) releaseLocked() {
 		putEventStreamBuf(r.scratchBufPtr)
 		r.scratchBufPtr = nil
 	}
+	if r.largeScratch != nil {
+		clear(r.largeScratch)
+		r.largeScratch = nil
+	}
 }
 
 func (r *eventStreamFrameReader) trimLargeFrameLocked() {
@@ -684,6 +740,17 @@ func (r *eventStreamFrameReader) trimLargeFrameLocked() {
 		clear(r.largeFrame)
 		r.largeFrame = nil
 	}
+	if r.largeScratch != nil {
+		clear(r.largeScratch)
+		r.largeScratch = nil
+	}
+}
+
+func commitBufZeroOld(ptr *[]byte, oldFull, next []byte) {
+	if cap(oldFull) > 0 && (cap(next) == 0 || &oldFull[:1][0] != &next[:1][0]) {
+		clear(oldFull)
+	}
+	*ptr = next
 }
 
 func (r *eventStreamFrameReader) resetOutBufLocked() {
@@ -918,16 +985,18 @@ func newBedrockEventStreamSSEReader(src io.ReadCloser) io.ReadCloser {
 
 func (r *bedrockEventStreamSSEReader) Read(p []byte) (int, error) {
 	r.mu.Lock()
-	defer func() {
-		if r.closed.Load() {
-			r.releaseLocked()
-		}
+	if !r.beginReadLocked() {
 		r.mu.Unlock()
-	}()
-
-	if r.closed.Load() {
 		return 0, io.ErrClosedPipe
 	}
+	defer func() {
+		rec := recover()
+		r.endReadLocked(rec != nil)
+		r.mu.Unlock()
+		if rec != nil {
+			panic(rec)
+		}
+	}()
 
 	for {
 		if n, ok := r.drainOutLocked(p); ok {
@@ -949,6 +1018,9 @@ func (r *bedrockEventStreamSSEReader) Read(p []byte) (int, error) {
 
 		hdr, payload, err := r.nextFrameLocked()
 		if errors.Is(err, io.EOF) {
+			if r.closed.Load() {
+				return 0, io.ErrClosedPipe
+			}
 			r.eof = true
 			r.closeSrc()
 			r.releaseLocked()
@@ -1036,26 +1108,46 @@ func (r *bedrockEventStreamSSEReader) handleFrameLocked(hdr eventStreamHeaders, 
 }
 
 func (r *bedrockEventStreamSSEReader) unescapeIntoScratchLocked(raw []byte) ([]byte, bool) {
-	if len(raw) <= eventStreamMaxPooledBufCap {
+	maxNeed := len(raw)
+	if !utf8.Valid(raw) {
+		maxNeed = 3 * len(raw)
+	}
+	if maxNeed <= eventStreamMaxPooledBufCap {
 		if r.scratchBufPtr == nil {
 			r.scratchBufPtr = getEventStreamBuf()
 		}
 		buf := *r.scratchBufPtr
-		if cap(buf) < len(raw) {
+		if cap(buf) < maxNeed {
 			clear(buf[:cap(buf)])
-			buf = make([]byte, 0, len(raw))
+			buf = make([]byte, 0, maxNeed)
+			*r.scratchBufPtr = buf
 		} else {
 			buf = buf[:0]
 		}
+		oldFull := buf[:cap(buf)]
 		out, ok := wire.AppendUnescapedJSONString(buf, raw, 0)
+		commitBufZeroOld(r.scratchBufPtr, oldFull, out)
 		if !ok {
-			*r.scratchBufPtr = buf[:0]
+			*r.scratchBufPtr = (*r.scratchBufPtr)[:0]
 			return nil, false
 		}
-		*r.scratchBufPtr = out
 		return out, true
 	}
-	return wire.AppendUnescapedJSONString(make([]byte, 0, len(raw)), raw, 0)
+	if r.largeScratch != nil {
+		clear(r.largeScratch)
+		r.largeScratch = nil
+	}
+	buf := make([]byte, 0, maxNeed)
+	oldFull := buf[:cap(buf)]
+	out, ok := wire.AppendUnescapedJSONString(buf, raw, 0)
+	if cap(oldFull) > 0 && (cap(out) == 0 || &oldFull[:1][0] != &out[:1][0]) {
+		clear(oldFull)
+	}
+	r.largeScratch = out[:cap(out)]
+	if !ok {
+		return nil, false
+	}
+	return out, true
 }
 
 func (r *bedrockEventStreamSSEReader) extractChunkBytesLocked(payload []byte) ([]byte, bool) {

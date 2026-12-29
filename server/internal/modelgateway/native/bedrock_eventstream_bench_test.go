@@ -108,10 +108,31 @@ func (r *benchFrameReadCloser) Read(p []byte) (int, error) {
 
 func (r *benchFrameReadCloser) Close() error { return nil }
 
+type plainDiscardWriter struct{}
+
+func (plainDiscardWriter) Write(p []byte) (int, error) { return len(p), nil }
+
+func measureExpectedStreamLen(b *testing.B, mk func() io.ReadCloser) int64 {
+	b.Helper()
+	r := mk()
+	n, err := io.Copy(plainDiscardWriter{}, r)
+	_ = r.Close()
+	if err != nil || n == 0 {
+		b.Fatalf("expected length probe failed: n=%d err=%v", n, err)
+	}
+	return n
+}
+
 func BenchmarkBedrockEventStream(b *testing.B) {
 	const numChunks = 5000
 	converseFrames, converseFlat := buildBenchBedrockConverseFrames(numChunks)
 	anthropicFrames, anthropicFlat := buildBenchBedrockAnthropicFrames(numChunks)
+	wantConverseBytes := measureExpectedStreamLen(b, func() io.ReadCloser {
+		return newBedrockConverseSSEReader(io.NopCloser(bytes.NewReader(converseFlat)), "amazon.nova-pro-v1:0")
+	})
+	wantAnthropicBytes := measureExpectedStreamLen(b, func() io.ReadCloser {
+		return newBedrockEventStreamSSEReader(io.NopCloser(bytes.NewReader(anthropicFlat)))
+	})
 
 	b.Run("BedrockConverseSSE_5000Chunks", func(b *testing.B) {
 		buf := make([]byte, copyChunk)
@@ -122,10 +143,10 @@ func BenchmarkBedrockEventStream(b *testing.B) {
 		for range b.N {
 			src.Reset(converseFlat)
 			r := newBedrockConverseSSEReader(io.NopCloser(&src), "amazon.nova-pro-v1:0")
-			n, err := io.CopyBuffer(io.Discard, r, buf)
+			n, err := io.CopyBuffer(plainDiscardWriter{}, r, buf)
 			_ = r.Close()
-			if err != nil || n == 0 {
-				b.Fatalf("copy failed: n=%d err=%v", n, err)
+			if err != nil || n != wantConverseBytes {
+				b.Fatalf("copy failed: n=%d want=%d err=%v", n, wantConverseBytes, err)
 			}
 		}
 	})
@@ -139,10 +160,10 @@ func BenchmarkBedrockEventStream(b *testing.B) {
 		for range b.N {
 			src.Reset(anthropicFlat)
 			r := newBedrockEventStreamSSEReader(io.NopCloser(&src))
-			n, err := io.CopyBuffer(io.Discard, r, buf)
+			n, err := io.CopyBuffer(plainDiscardWriter{}, r, buf)
 			_ = r.Close()
-			if err != nil || n == 0 {
-				b.Fatalf("copy failed: n=%d err=%v", n, err)
+			if err != nil || n != wantAnthropicBytes {
+				b.Fatalf("copy failed: n=%d want=%d err=%v", n, wantAnthropicBytes, err)
 			}
 		}
 	})
@@ -204,8 +225,8 @@ func BenchmarkBedrockEventStream(b *testing.B) {
 				}
 			}
 			_ = r.Close()
-			if total == 0 {
-				b.Fatal("empty fragmented output")
+			if int64(total) != wantConverseBytes {
+				b.Fatalf("fragmented output mismatch: got=%d want=%d", total, wantConverseBytes)
 			}
 		}
 	})
@@ -231,8 +252,8 @@ func BenchmarkBedrockEventStream(b *testing.B) {
 				}
 			}
 			_ = r.Close()
-			if total == 0 {
-				b.Fatal("empty fragmented output")
+			if int64(total) != wantAnthropicBytes {
+				b.Fatalf("fragmented output mismatch: got=%d want=%d", total, wantAnthropicBytes)
 			}
 		}
 	})

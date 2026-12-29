@@ -882,24 +882,97 @@ func TestBedrockDroppedAfter1ChunkZeroExtraFramesZeroGoroutines(t *testing.T) {
 	check(t, "anthropic", anthropicFrames, newBedrockEventStreamSSEReader)
 }
 
-type blockingReadCloser struct {
-	started chan struct{}
-	closed  chan struct{}
-	once    sync.Once
+type twoPhaseBlockingReadCloser struct {
+	started      chan struct{}
+	closeEntered chan struct{}
+	releaseRead  chan struct{}
+	writeBytes   []byte
+	closePanic   any
+	once         sync.Once
 }
 
-func (b *blockingReadCloser) Read([]byte) (int, error) {
+func (b *twoPhaseBlockingReadCloser) Read(p []byte) (int, error) {
 	select {
 	case b.started <- struct{}{}:
 	default:
 	}
-	<-b.closed
+	<-b.releaseRead
+	if len(b.writeBytes) > 0 {
+		n := copy(p, b.writeBytes)
+		return n, nil
+	}
 	return 0, io.ErrClosedPipe
 }
 
-func (b *blockingReadCloser) Close() error {
-	b.once.Do(func() { close(b.closed) })
+func (b *twoPhaseBlockingReadCloser) Close() error {
+	b.once.Do(func() {
+		if b.closeEntered != nil {
+			close(b.closeEntered)
+		}
+	})
+	if b.closePanic != nil {
+		panic(b.closePanic)
+	}
 	return nil
+}
+
+func frameReaderOf(r io.ReadCloser) *eventStreamFrameReader {
+	switch v := r.(type) {
+	case *bedrockConverseSSEReader:
+		return &v.eventStreamFrameReader
+	case *bedrockEventStreamSSEReader:
+		return &v.eventStreamFrameReader
+	default:
+		panic("unexpected reader type")
+	}
+}
+
+func captureFrameReaderBuffers(fr *eventStreamFrameReader) [][]byte {
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	var bufs [][]byte
+	addPtr := func(p *[]byte) {
+		if p != nil && cap(*p) > 0 {
+			bufs = append(bufs, (*p)[:cap(*p)])
+		}
+	}
+	addPtr(fr.rbufPtr)
+	addPtr(fr.frameBufPtr)
+	addPtr(fr.outBufPtr)
+	addPtr(fr.decodeBufPtr)
+	addPtr(fr.scratchBufPtr)
+	if cap(fr.largeFrame) > 0 {
+		bufs = append(bufs, fr.largeFrame[:cap(fr.largeFrame)])
+	}
+	if cap(fr.largeScratch) > 0 {
+		bufs = append(bufs, fr.largeScratch[:cap(fr.largeScratch)])
+	}
+	return bufs
+}
+
+func assertAllZero(t *testing.T, label string, b []byte) {
+	t.Helper()
+	for i, v := range b {
+		if v != 0 {
+			t.Fatalf("%s[%d] = 0x%02x, want 0x00 (buffer not zeroed)", label, i, v)
+		}
+	}
+}
+
+func assertFrameReaderReleased(t *testing.T, fr *eventStreamFrameReader) {
+	t.Helper()
+	fr.mu.Lock()
+	defer fr.mu.Unlock()
+	if fr.rbufPtr != nil || fr.frameBufPtr != nil || fr.largeFrame != nil ||
+		fr.outBufPtr != nil || fr.decodeBufPtr != nil || fr.scratchBufPtr != nil ||
+		fr.largeScratch != nil {
+		t.Fatalf("expected all buffers nil after release: rbuf=%v frame=%v largeFrame=%v out=%v decode=%v scratch=%v largeScratch=%v",
+			fr.rbufPtr != nil, fr.frameBufPtr != nil, fr.largeFrame != nil,
+			fr.outBufPtr != nil, fr.decodeBufPtr != nil, fr.scratchBufPtr != nil, fr.largeScratch != nil)
+	}
+	if fr.prelude != ([12]byte{}) {
+		t.Fatalf("expected prelude zeroed, got %x", fr.prelude)
+	}
 }
 
 func TestBedrockConcurrentCloseDuringBlockedReadRaceFree(t *testing.T) {
@@ -912,32 +985,516 @@ func TestBedrockConcurrentCloseDuringBlockedReadRaceFree(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for range 10 {
-				src := &blockingReadCloser{
-					started: make(chan struct{}, 1),
-					closed:  make(chan struct{}),
+				src := &twoPhaseBlockingReadCloser{
+					started:      make(chan struct{}, 1),
+					closeEntered: make(chan struct{}),
+					releaseRead:  make(chan struct{}),
+					writeBytes:   []byte("SENSITIVE_IN_FLIGHT_BYTES_WRITTEN_AFTER_CLOSE"),
 				}
 				r := tc.mk(src)
+				fr := frameReaderOf(r)
+
 				readDone := make(chan error, 1)
 				go func() {
 					var buf [128]byte
 					_, err := r.Read(buf[:])
 					readDone <- err
 				}()
-				<-src.started
-				if err := r.Close(); err != nil {
-					t.Fatalf("concurrent Close err=%v", err)
+
+				select {
+				case <-src.started:
+				case <-time.After(2 * time.Second):
+					t.Fatal("Read never entered src.Read")
 				}
+
+				closeDone := make(chan error, 1)
+				go func() {
+					closeDone <- r.Close()
+				}()
+
+				select {
+				case err := <-closeDone:
+					if err != nil {
+						t.Fatalf("concurrent Close err=%v", err)
+					}
+				case <-time.After(2 * time.Second):
+					close(src.releaseRead)
+					t.Fatal("Close blocked waiting on active src.Read")
+				}
+
+				close(src.releaseRead)
+
 				select {
 				case err := <-readDone:
 					if !errors.Is(err, io.ErrClosedPipe) {
 						t.Fatalf("expected io.ErrClosedPipe from unblocked Read, got %v", err)
 					}
 				case <-time.After(2 * time.Second):
-					t.Fatal("Read deadlocked after concurrent Close")
+					t.Fatal("Read deadlocked after release")
 				}
+
+				assertFrameReaderReleased(t, fr)
 				if err := r.Close(); err != nil {
 					t.Fatalf("second Close err=%v", err)
 				}
+			}
+		})
+	}
+}
+
+func TestBedrockCloseHandoffWindowDeterministicAndStress(t *testing.T) {
+	converseFrame1 := buildEventStreamFrame(t, "event", "contentBlockDelta", []byte(`{"contentBlockIndex":0,"delta":{"text":"SECRET_CONVERSE_TOKEN_1"}}`))
+	converseFrame2 := buildEventStreamFrame(t, "event", "contentBlockDelta", []byte(`{"contentBlockIndex":0,"delta":{"text":"SECRET_CONVERSE_TOKEN_2"}}`))
+	b64Esc := strings.ReplaceAll(base64.StdEncoding.EncodeToString([]byte(`{"type":"content_block_delta","delta":{"text":"SECRET_ANTHROPIC_a/b"}}`)), "/", `\/`)
+	anthropicFrame1 := buildEventStreamFrame(t, "event", "chunk", []byte(`{"bytes":"`+b64Esc+`"}`))
+	anthropicFrame2 := buildEventStreamFrame(t, "event", "chunk", []byte(`{"bytes":"`+b64Esc+`"}`))
+
+	for _, tc := range []struct {
+		name   string
+		frames [][]byte
+		mk     func(io.ReadCloser) io.ReadCloser
+	}{
+		{"converse", [][]byte{converseFrame1, converseFrame2}, func(src io.ReadCloser) io.ReadCloser { return newBedrockConverseSSEReader(src, "nova") }},
+		{"anthropic", [][]byte{anthropicFrame1, anthropicFrame2}, newBedrockEventStreamSSEReader},
+	} {
+		t.Run(tc.name+"/deterministic_post_endRead_pre_muUnlock_window", func(t *testing.T) {
+			closeEntered := make(chan struct{})
+			src := &twoPhaseBlockingReadCloser{closeEntered: closeEntered, releaseRead: make(chan struct{})}
+			r := tc.mk(&trackedEventStreamSource{frames: tc.frames})
+			fr := frameReaderOf(r)
+
+			var small [16]byte
+			if n, err := r.Read(small[:]); err != nil || n == 0 {
+				t.Fatalf("seed read failed: n=%d err=%v", n, err)
+			}
+			captured := captureFrameReaderBuffers(fr)
+			if len(captured) == 0 {
+				t.Fatal("expected populated buffers after partial read")
+			}
+
+			fr.mu.Lock()
+			fr.src = src
+			closeDone := make(chan error, 1)
+			go func() {
+				closeDone <- r.Close()
+			}()
+
+			select {
+			case <-closeEntered:
+			case <-time.After(2 * time.Second):
+				fr.mu.Unlock()
+				t.Fatal("Close never reached closeSrc")
+			}
+			fr.mu.Unlock()
+
+			select {
+			case err := <-closeDone:
+				if err != nil {
+					t.Fatalf("Close err=%v", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("Close deadlocked waiting for mu release")
+			}
+
+			assertFrameReaderReleased(t, fr)
+			for i, b := range captured {
+				assertAllZero(t, "handoff_buf_"+strconv.Itoa(i), b)
+			}
+		})
+
+		t.Run(tc.name+"/concurrent_read_close_handoff_stress", func(t *testing.T) {
+			for range 100 {
+				r := tc.mk(&trackedEventStreamSource{frames: tc.frames})
+				fr := frameReaderOf(r)
+
+				var small [16]byte
+				if n, err := r.Read(small[:]); err != nil || n == 0 {
+					t.Fatalf("seed read failed: n=%d err=%v", n, err)
+				}
+				captured := captureFrameReaderBuffers(fr)
+
+				start := make(chan struct{})
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					<-start
+					var buf [64]byte
+					_, _ = r.Read(buf[:])
+				}()
+				go func() {
+					defer wg.Done()
+					<-start
+					_ = r.Close()
+				}()
+				close(start)
+				wg.Wait()
+
+				assertFrameReaderReleased(t, fr)
+				for i, b := range captured {
+					assertAllZero(t, "stress_buf_"+strconv.Itoa(i), b)
+				}
+			}
+		})
+	}
+}
+
+func TestBedrockImplicitGrowthZeroesAbandonedBackingArrays(t *testing.T) {
+	t.Run("converse_appendDeltaString_control_char_expansion", func(t *testing.T) {
+		r := newBedrockConverseSSEReader(nil, "nova").(*bedrockConverseSSEReader)
+		seed := make([]byte, 1024)
+		for i := range seed {
+			seed[i] = 0xAB
+		}
+		seedSlice := seed[:0]
+		r.outBufPtr = &seedSlice
+
+		r.appendDeltaStringFieldLocked(`"content":`, strings.Repeat("\x00", 300))
+		if cap(*r.outBufPtr) == cap(seed) {
+			t.Fatalf("expected backing array to grow beyond %d", cap(seed))
+		}
+		assertAllZero(t, "orig_delta_out", seed)
+		_ = r.Close()
+	})
+
+	t.Run("converse_appendToolDeltaString_control_char_expansion", func(t *testing.T) {
+		r := newBedrockConverseSSEReader(nil, "nova").(*bedrockConverseSSEReader)
+		seed := make([]byte, 1024)
+		for i := range seed {
+			seed[i] = 0xCD
+		}
+		seedSlice := seed[:0]
+		r.outBufPtr = &seedSlice
+
+		r.appendToolDeltaStringLocked(0, strings.Repeat("\x00", 300))
+		if cap(*r.outBufPtr) == cap(seed) {
+			t.Fatalf("expected backing array to grow beyond %d", cap(seed))
+		}
+		assertAllZero(t, "orig_tool_delta_out", seed)
+		_ = r.Close()
+	})
+
+	t.Run("converse_appendToolStart_control_char_expansion", func(t *testing.T) {
+		r := newBedrockConverseSSEReader(nil, "nova").(*bedrockConverseSSEReader)
+		seed := make([]byte, 1024)
+		for i := range seed {
+			seed[i] = 0xEF
+		}
+		seedSlice := seed[:0]
+		r.outBufPtr = &seedSlice
+
+		r.appendToolStartLocked(0, strings.Repeat("\x00", 180), strings.Repeat("\x00", 180))
+		if cap(*r.outBufPtr) == cap(seed) {
+			t.Fatalf("expected backing array to grow beyond %d", cap(seed))
+		}
+		assertAllZero(t, "orig_tool_start_out", seed)
+		_ = r.Close()
+	})
+
+	t.Run("anthropic_unescapeIntoScratch_invalid_utf8_3x_expansion", func(t *testing.T) {
+		r := newBedrockEventStreamSSEReader(nil).(*bedrockEventStreamSSEReader)
+		seed := make([]byte, 1024)
+		for i := range seed {
+			seed[i] = 0x5A
+		}
+		seedSlice := seed[:0]
+		r.scratchBufPtr = &seedSlice
+
+		raw := make([]byte, 0, 410)
+		raw = append(raw, '"', '\\', '/')
+		for range 400 {
+			raw = append(raw, 0xff)
+		}
+		raw = append(raw, '"')
+
+		unesc, ok := r.unescapeIntoScratchLocked(raw)
+		if !ok || len(unesc) <= 1024 {
+			t.Fatalf("expected >1024 expanded bytes, ok=%v len=%d", ok, len(unesc))
+		}
+		assertAllZero(t, "orig_scratch_buf", seed)
+		_ = r.Close()
+	})
+
+	t.Run("commitBufZeroOld_clears_when_backing_changes", func(t *testing.T) {
+		orig := make([]byte, 32)
+		for i := range orig {
+			orig[i] = 0x77
+		}
+		s := orig[:16]
+		next := append(s, make([]byte, 64)...)
+		commitBufZeroOld(&s, orig, next)
+		assertAllZero(t, "commit_old", orig)
+	})
+}
+
+type panickingReadCloser struct {
+	frames     [][]byte
+	idx        int
+	off        int
+	readPanic  any
+	closePanic any
+	closeCalls atomic.Int32
+}
+
+func (p *panickingReadCloser) Read(dst []byte) (int, error) {
+	if p.idx >= len(p.frames) {
+		if p.readPanic != nil {
+			panic(p.readPanic)
+		}
+		return 0, io.EOF
+	}
+	cur := p.frames[p.idx]
+	n := copy(dst, cur[p.off:])
+	p.off += n
+	if p.off >= len(cur) {
+		p.idx++
+		p.off = 0
+	}
+	return n, nil
+}
+
+func (p *panickingReadCloser) Close() error {
+	p.closeCalls.Add(1)
+	if p.closePanic != nil {
+		panic(p.closePanic)
+	}
+	return nil
+}
+
+func TestBedrockPanicInReadAndCloseZeroesAndReleasesBuffers(t *testing.T) {
+	converseFrame := buildEventStreamFrame(t, "event", "contentBlockDelta", []byte(`{"contentBlockIndex":0,"delta":{"text":"SECRET_BEFORE_PANIC"}}`))
+	b64Esc := strings.ReplaceAll(base64.StdEncoding.EncodeToString([]byte(`{"type":"content_block_delta","delta":{"text":"SECRET_BEFORE_PANIC_a/b"}}`)), "/", `\/`)
+	anthropicFrame := buildEventStreamFrame(t, "event", "chunk", []byte(`{"bytes":"`+b64Esc+`"}`))
+
+	for _, tc := range []struct {
+		name  string
+		frame []byte
+		mk    func(io.ReadCloser) io.ReadCloser
+	}{
+		{"converse", converseFrame, func(src io.ReadCloser) io.ReadCloser { return newBedrockConverseSSEReader(src, "nova") }},
+		{"anthropic", anthropicFrame, newBedrockEventStreamSSEReader},
+	} {
+		t.Run(tc.name+"/src_read_panics", func(t *testing.T) {
+			sentinel := "boom-src-read"
+			src := &panickingReadCloser{frames: [][]byte{tc.frame}, readPanic: sentinel}
+			r := tc.mk(src)
+			fr := frameReaderOf(r)
+
+			var small [16]byte
+			if n, err := r.Read(small[:]); err != nil || n == 0 {
+				t.Fatalf("first read failed: n=%d err=%v", n, err)
+			}
+			captured := captureFrameReaderBuffers(fr)
+			if len(captured) == 0 {
+				t.Fatal("expected populated buffers before panic")
+			}
+
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				var buf [4096]byte
+				for {
+					_, err := r.Read(buf[:])
+					if err != nil {
+						return
+					}
+				}
+			}()
+			if recovered != sentinel {
+				t.Fatalf("recovered panic = %v, want %v", recovered, sentinel)
+			}
+			assertFrameReaderReleased(t, fr)
+			for i, b := range captured {
+				assertAllZero(t, "read_panic_buf_"+strconv.Itoa(i), b)
+			}
+			var buf [16]byte
+			if _, err := r.Read(buf[:]); !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatalf("Read after panic err=%v, want io.ErrClosedPipe", err)
+			}
+			if err := r.Close(); err != nil {
+				t.Fatalf("Close after read panic err=%v", err)
+			}
+			if src.closeCalls.Load() != 1 {
+				t.Fatalf("expected src.Close called once, got %d", src.closeCalls.Load())
+			}
+		})
+
+		t.Run(tc.name+"/src_close_panics_on_direct_close", func(t *testing.T) {
+			sentinel := "boom-src-close"
+			src := &panickingReadCloser{frames: [][]byte{tc.frame}, closePanic: sentinel}
+			r := tc.mk(src)
+			fr := frameReaderOf(r)
+
+			var small [16]byte
+			if n, err := r.Read(small[:]); err != nil || n == 0 {
+				t.Fatalf("first read failed: n=%d err=%v", n, err)
+			}
+			captured := captureFrameReaderBuffers(fr)
+			if len(captured) == 0 {
+				t.Fatal("expected populated buffers before close panic")
+			}
+
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				_ = r.Close()
+			}()
+			if recovered != sentinel {
+				t.Fatalf("recovered close panic = %v, want %v", recovered, sentinel)
+			}
+			assertFrameReaderReleased(t, fr)
+			for i, b := range captured {
+				assertAllZero(t, "close_panic_buf_"+strconv.Itoa(i), b)
+			}
+			if err := r.Close(); err != nil {
+				t.Fatalf("second Close after panic err=%v", err)
+			}
+		})
+
+		t.Run(tc.name+"/src_close_panics_on_eof", func(t *testing.T) {
+			sentinel := "boom-eof-close"
+			src := &panickingReadCloser{frames: [][]byte{tc.frame}, closePanic: sentinel}
+			r := tc.mk(src)
+			fr := frameReaderOf(r)
+
+			var small [16]byte
+			if n, err := r.Read(small[:]); err != nil || n == 0 {
+				t.Fatalf("first read failed: n=%d err=%v", n, err)
+			}
+			captured := captureFrameReaderBuffers(fr)
+
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				_, _ = io.ReadAll(r)
+			}()
+			if recovered != sentinel {
+				t.Fatalf("recovered eof close panic = %v, want %v", recovered, sentinel)
+			}
+			assertFrameReaderReleased(t, fr)
+			for i, b := range captured {
+				assertAllZero(t, "eof_close_panic_buf_"+strconv.Itoa(i), b)
+			}
+		})
+
+		t.Run(tc.name+"/src_close_panics_concurrent_with_blocked_read", func(t *testing.T) {
+			sentinel := "boom-concurrent-close"
+			src := &twoPhaseBlockingReadCloser{
+				started:      make(chan struct{}, 1),
+				closeEntered: make(chan struct{}),
+				releaseRead:  make(chan struct{}),
+				writeBytes:   []byte("CONCURRENT_CLOSE_PANIC_PAYLOAD"),
+				closePanic:   sentinel,
+			}
+			r := tc.mk(src)
+			fr := frameReaderOf(r)
+
+			readDone := make(chan error, 1)
+			go func() {
+				var buf [128]byte
+				_, err := r.Read(buf[:])
+				readDone <- err
+			}()
+			select {
+			case <-src.started:
+			case <-time.After(2 * time.Second):
+				t.Fatal("Read never entered src.Read")
+			}
+
+			closePanicCh := make(chan any, 1)
+			go func() {
+				defer func() { closePanicCh <- recover() }()
+				_ = r.Close()
+			}()
+			select {
+			case gotPanic := <-closePanicCh:
+				if gotPanic != sentinel {
+					t.Fatalf("close panic = %v, want %v", gotPanic, sentinel)
+				}
+			case <-time.After(2 * time.Second):
+				close(src.releaseRead)
+				t.Fatal("panicking Close blocked waiting on active Read")
+			}
+
+			close(src.releaseRead)
+			select {
+			case err := <-readDone:
+				if !errors.Is(err, io.ErrClosedPipe) {
+					t.Fatalf("Read after panicking Close err=%v, want io.ErrClosedPipe", err)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("Read deadlocked after panicking Close")
+			}
+			assertFrameReaderReleased(t, fr)
+		})
+	}
+}
+
+func TestBedrockBufferZeroingAcrossTerminalPaths(t *testing.T) {
+	converseFrame := buildEventStreamFrame(t, "event", "contentBlockDelta", []byte(`{"contentBlockIndex":0,"delta":{"text":"SECRET_TERMINAL_CONVERSE"}}`))
+	b64Esc := strings.ReplaceAll(base64.StdEncoding.EncodeToString([]byte(`{"type":"content_block_delta","delta":{"text":"SECRET_TERMINAL_a/b"}}`)), "/", `\/`)
+	anthropicFrame := buildEventStreamFrame(t, "event", "chunk", []byte(`{"bytes":"`+b64Esc+`"}`))
+	badCRC := append([]byte(nil), converseFrame...)
+	badCRC[len(badCRC)-1] ^= 0xff
+
+	for _, tc := range []struct {
+		name  string
+		frame []byte
+		mk    func(io.ReadCloser) io.ReadCloser
+	}{
+		{"converse", converseFrame, func(src io.ReadCloser) io.ReadCloser { return newBedrockConverseSSEReader(src, "nova") }},
+		{"anthropic", anthropicFrame, newBedrockEventStreamSSEReader},
+	} {
+		t.Run(tc.name+"/eof", func(t *testing.T) {
+			r := tc.mk(&trackedEventStreamSource{frames: [][]byte{tc.frame}})
+			fr := frameReaderOf(r)
+			var small [16]byte
+			if n, err := r.Read(small[:]); err != nil || n == 0 {
+				t.Fatalf("partial read failed: n=%d err=%v", n, err)
+			}
+			captured := captureFrameReaderBuffers(fr)
+			if _, err := io.ReadAll(r); err != nil {
+				t.Fatalf("drain to EOF failed: %v", err)
+			}
+			assertFrameReaderReleased(t, fr)
+			for i, b := range captured {
+				assertAllZero(t, "eof_buf_"+strconv.Itoa(i), b)
+			}
+			_ = r.Close()
+		})
+
+		t.Run(tc.name+"/crc_error", func(t *testing.T) {
+			r := tc.mk(&trackedEventStreamSource{frames: [][]byte{tc.frame, badCRC}})
+			fr := frameReaderOf(r)
+			var small [16]byte
+			if n, err := r.Read(small[:]); err != nil || n == 0 {
+				t.Fatalf("partial read failed: n=%d err=%v", n, err)
+			}
+			captured := captureFrameReaderBuffers(fr)
+			if _, err := io.ReadAll(r); err == nil {
+				t.Fatal("expected CRC error")
+			}
+			assertFrameReaderReleased(t, fr)
+			for i, b := range captured {
+				assertAllZero(t, "crc_err_buf_"+strconv.Itoa(i), b)
+			}
+			_ = r.Close()
+		})
+
+		t.Run(tc.name+"/early_close", func(t *testing.T) {
+			r := tc.mk(&trackedEventStreamSource{frames: [][]byte{tc.frame, tc.frame}})
+			fr := frameReaderOf(r)
+			var small [16]byte
+			if n, err := r.Read(small[:]); err != nil || n == 0 {
+				t.Fatalf("partial read failed: n=%d err=%v", n, err)
+			}
+			captured := captureFrameReaderBuffers(fr)
+			if err := r.Close(); err != nil {
+				t.Fatalf("early Close err=%v", err)
+			}
+			assertFrameReaderReleased(t, fr)
+			for i, b := range captured {
+				assertAllZero(t, "early_close_buf_"+strconv.Itoa(i), b)
 			}
 		})
 	}

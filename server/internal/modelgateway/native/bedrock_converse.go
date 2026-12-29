@@ -805,16 +805,18 @@ func newBedrockConverseSSEReader(src io.ReadCloser, modelID string) io.ReadClose
 
 func (r *bedrockConverseSSEReader) Read(p []byte) (int, error) {
 	r.mu.Lock()
-	defer func() {
-		if r.closed.Load() {
-			r.releaseLocked()
-		}
+	if !r.beginReadLocked() {
 		r.mu.Unlock()
-	}()
-
-	if r.closed.Load() {
 		return 0, io.ErrClosedPipe
 	}
+	defer func() {
+		rec := recover()
+		r.endReadLocked(rec != nil)
+		r.mu.Unlock()
+		if rec != nil {
+			panic(rec)
+		}
+	}()
 
 	for {
 		if n, ok := r.drainOutLocked(p); ok {
@@ -836,6 +838,9 @@ func (r *bedrockConverseSSEReader) Read(p []byte) (int, error) {
 
 		hdr, payload, err := r.nextFrameLocked()
 		if errors.Is(err, io.EOF) {
+			if r.closed.Load() {
+				return 0, io.ErrClosedPipe
+			}
 			r.eof = true
 			r.closeSrc()
 			if !r.sentFinal {
@@ -976,17 +981,33 @@ func (r *bedrockConverseSSEReader) appendDeltaRawFieldLocked(fieldPrefix string,
 	*r.outBufPtr = out
 }
 
+func boundJSONStringLen(s string) int {
+	n := 2 + len(s)
+	for i := range len(s) {
+		c := s[i]
+		if c < 0x20 {
+			n += 5
+		} else if c == '"' || c == '\\' {
+			n++
+		} else if c >= 0x80 {
+			n += 2
+		}
+	}
+	return n
+}
+
 func (r *bedrockConverseSSEReader) appendDeltaStringFieldLocked(fieldPrefix, val string) {
-	out := r.ensureOutBufLocked(len(converseDeltaPrefix) + len(fieldPrefix) + len(val) + len(r.chunkSuffix) + 8)
+	out := r.ensureOutBufLocked(len(converseDeltaPrefix) + len(fieldPrefix) + boundJSONStringLen(val) + len(r.chunkSuffix))
+	oldFull := out[:cap(out)]
 	out = append(out, converseDeltaPrefix...)
 	out = append(out, fieldPrefix...)
 	out = wire.AppendJSONString(out, val)
 	out = append(out, r.chunkSuffix...)
-	*r.outBufPtr = out
+	commitBufZeroOld(r.outBufPtr, oldFull, out)
 }
 
 func (r *bedrockConverseSSEReader) appendToolDeltaRawLocked(toolIdx int, rawJSONInput []byte) {
-	out := r.ensureOutBufLocked(len(converseToolDeltaPrefix) + len(rawJSONInput) + 32 + len(r.chunkSuffix))
+	out := r.ensureOutBufLocked(len(converseToolDeltaPrefix) + len(rawJSONInput) + 40 + len(r.chunkSuffix))
 	out = append(out, converseToolDeltaPrefix...)
 	out = append(out, rawJSONInput...)
 	out = append(out, `},"index":`...)
@@ -997,31 +1018,37 @@ func (r *bedrockConverseSSEReader) appendToolDeltaRawLocked(toolIdx int, rawJSON
 }
 
 func (r *bedrockConverseSSEReader) appendToolDeltaStringLocked(toolIdx int, input string) {
-	out := r.ensureOutBufLocked(len(converseToolDeltaPrefix) + len(input) + 40 + len(r.chunkSuffix))
+	out := r.ensureOutBufLocked(len(converseToolDeltaPrefix) + boundJSONStringLen(input) + 40 + len(r.chunkSuffix))
+	oldFull := out[:cap(out)]
 	out = append(out, converseToolDeltaPrefix...)
 	out = wire.AppendJSONString(out, input)
 	out = append(out, `},"index":`...)
 	out = strconv.AppendInt(out, int64(toolIdx), 10)
 	out = append(out, `}]`...)
 	out = append(out, r.chunkSuffix...)
-	*r.outBufPtr = out
+	commitBufZeroOld(r.outBufPtr, oldFull, out)
 }
 
 func (r *bedrockConverseSSEReader) appendToolStartLocked(toolIdx int, toolUseID, name string) {
-	out := r.ensureOutBufLocked(len(converseToolStartPrefix) + len(name) + len(toolUseID) + 64 + len(r.chunkSuffix))
+	out := r.ensureOutBufLocked(len(converseToolStartPrefix) + boundJSONStringLen(name) + boundJSONStringLen(toolUseID) + 64 + len(r.chunkSuffix))
+	oldFull := out[:cap(out)]
 	out = append(out, converseToolStartPrefix...)
 	out = wire.AppendJSONString(out, name)
+	commitBufZeroOld(r.outBufPtr, oldFull, out)
+	oldFull = out[:cap(out)]
 	out = append(out, `},"id":`...)
 	out = wire.AppendJSONString(out, toolUseID)
+	commitBufZeroOld(r.outBufPtr, oldFull, out)
+	oldFull = out[:cap(out)]
 	out = append(out, `,"index":`...)
 	out = strconv.AppendInt(out, int64(toolIdx), 10)
 	out = append(out, `,"type":"function"}]`...)
 	out = append(out, r.chunkSuffix...)
-	*r.outBufPtr = out
+	commitBufZeroOld(r.outBufPtr, oldFull, out)
 }
 
 func (r *bedrockConverseSSEReader) appendFinalChunkLocked(finishReason string, hasUsage bool, inputTokens, outputTokens, cacheReadTokens int64) {
-	out := r.ensureOutBufLocked(len(converseFinalPrefix) + len(finishReason) + len(converseFinalMid) + len(r.modelJSON) + len(converseFinalObjTail) + 192)
+	out := r.ensureOutBufLocked(len(converseFinalPrefix) + len(finishReason) + len(converseFinalMid) + len(r.modelJSON) + len(converseFinalObjTail) + 256)
 	out = append(out, converseFinalPrefix...)
 	out = append(out, finishReason...)
 	out = append(out, converseFinalMid...)
