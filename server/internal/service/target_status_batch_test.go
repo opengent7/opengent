@@ -216,13 +216,16 @@ func (db *targetBatchFakeDB) Query(ctx context.Context, sql string, args ...any)
 
 	case "ListTargetK8sCredentialsByTargets":
 		tid, targetIDs := args[0].(string), args[1].([]string)
-		var out []sqlc.TargetK8sCredential
+		var out []sqlc.ListTargetK8sCredentialsByTargetsRow
 		for _, id := range targetIDs {
 			if c, ok := db.k8sByTarget[targetBatchKey{tid, id}]; ok {
-				out = append(out, c)
+				out = append(out, sqlc.ListTargetK8sCredentialsByTargetsRow{
+					TargetID: c.TargetID,
+					Healthy:  c.Healthy,
+				})
 			}
 		}
-		return &structRows[sqlc.TargetK8sCredential]{rows: out, idx: -1}, nil
+		return &structRows[sqlc.ListTargetK8sCredentialsByTargetsRow]{rows: out, idx: -1}, nil
 
 	case "ListTargetSandboxConfigsByTargets":
 		tid, targetIDs := args[0].(string), args[1].([]string)

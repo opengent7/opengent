@@ -1913,7 +1913,7 @@ func (q *Queries) ListTargetAssignmentsByTargets(ctx context.Context, arg ListTa
 }
 
 const listTargetK8sCredentialsByTargets = `-- name: ListTargetK8sCredentialsByTargets :many
-SELECT target_id, tenant_id, kind, api_server, token_last4, insecure, credential_enc, check_result, checked_at, created_by, created_at, updated_at, healthy FROM target_k8s_credentials
+SELECT target_id, healthy FROM target_k8s_credentials
 WHERE tenant_id = $1 AND target_id = ANY($2::text[])
 `
 
@@ -1922,30 +1922,21 @@ type ListTargetK8sCredentialsByTargetsParams struct {
 	TargetIds []string
 }
 
-func (q *Queries) ListTargetK8sCredentialsByTargets(ctx context.Context, arg ListTargetK8sCredentialsByTargetsParams) ([]TargetK8sCredential, error) {
+type ListTargetK8sCredentialsByTargetsRow struct {
+	TargetID string
+	Healthy  bool
+}
+
+func (q *Queries) ListTargetK8sCredentialsByTargets(ctx context.Context, arg ListTargetK8sCredentialsByTargetsParams) ([]ListTargetK8sCredentialsByTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listTargetK8sCredentialsByTargets, arg.TenantID, arg.TargetIds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []TargetK8sCredential{}
+	items := []ListTargetK8sCredentialsByTargetsRow{}
 	for rows.Next() {
-		var i TargetK8sCredential
-		if err := rows.Scan(
-			&i.TargetID,
-			&i.TenantID,
-			&i.Kind,
-			&i.ApiServer,
-			&i.TokenLast4,
-			&i.Insecure,
-			&i.CredentialEnc,
-			&i.CheckResult,
-			&i.CheckedAt,
-			&i.CreatedBy,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.Healthy,
-		); err != nil {
+		var i ListTargetK8sCredentialsByTargetsRow
+		if err := rows.Scan(&i.TargetID, &i.Healthy); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

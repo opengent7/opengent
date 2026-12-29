@@ -334,7 +334,7 @@ func (s *Service) TenantListRecordedFixtures(ctx context.Context, suiteID string
 	if err != nil {
 		return nil, err
 	}
-	var rows []sqlc.EvalRecordedFixture
+	var rows []sqlc.ListEvalRecordedFixturesBySuiteRow
 	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tid, UserID: uid, ReadOnly: true},
 		func(q *sqlc.Queries) error {
 			if _, qerr := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tid, ID: suiteID}); qerr != nil {
@@ -362,7 +362,7 @@ func (s *Service) TenantListRecordedFixtures(ctx context.Context, suiteID string
 	}
 	out := make([]RecordedFixture, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, mapRecordedFixtureRow(r))
+		out = append(out, mapRecordedFixtureListRow(r))
 	}
 	return out, nil
 }

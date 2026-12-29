@@ -389,13 +389,28 @@ func (db *evalReadFakeDB) Query(ctx context.Context, query string, args ...any) 
 		}
 		tenantID, _ := args[0].(string)
 		suiteID, _ := args[1].(string)
-		out := make([]sqlc.EvalRecordedFixture, 0, len(db.fixtures))
+		out := make([]sqlc.ListEvalRecordedFixturesBySuiteRow, 0, len(db.fixtures))
 		for _, f := range db.fixtures {
 			if f.TenantID == tenantID && f.SuiteID == suiteID {
-				out = append(out, f)
+				out = append(out, sqlc.ListEvalRecordedFixturesBySuiteRow{
+					ID:                 f.ID,
+					TenantID:           f.TenantID,
+					SuiteID:            f.SuiteID,
+					SourceTrialID:      f.SourceTrialID,
+					SourceKind:         f.SourceKind,
+					Name:               f.Name,
+					SecretScanStatus:   f.SecretScanStatus,
+					SecretScanFindings: f.SecretScanFindings,
+					ApprovedBy:         f.ApprovedBy,
+					ApprovedAt:         f.ApprovedAt,
+					FixtureDigest:      f.FixtureDigest,
+					CreatedBy:          f.CreatedBy,
+					CreatedAt:          f.CreatedAt,
+					UpdatedAt:          f.UpdatedAt,
+				})
 			}
 		}
-		return &evalStructRows[sqlc.EvalRecordedFixture]{rows: out}, nil
+		return &evalStructRows[sqlc.ListEvalRecordedFixturesBySuiteRow]{rows: out}, nil
 
 	case strings.Contains(query, "-- name: ListPendingAsyncEvalTrials :many"):
 		if db.listPendingErr != nil {

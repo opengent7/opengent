@@ -92,7 +92,7 @@ WHERE tenant_id = $1 AND id = $2;
 -- name: ListEvalRecordedFixturesBySuite :many
 SELECT id, tenant_id, suite_id, source_trial_id, source_kind, name,
        secret_scan_status, secret_scan_findings, approved_by, approved_at,
-       fixture_digest, encrypted_fixture, created_by, created_at, updated_at
+       fixture_digest, created_by, created_at, updated_at
 FROM eval_recorded_fixtures
 WHERE tenant_id = $1 AND suite_id = $2
 ORDER BY created_at DESC, id DESC;
