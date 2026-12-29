@@ -171,42 +171,27 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 	}
 
 	out := &UsageReport{GroupBy: in.GroupBy, From: from, To: to, TZ: win.Loc.String()}
-	byKey := make(map[string]*UsageReportRow, len(rows))
-	var keys []string
-	for _, r := range rows {
-		row, ok := byKey[r.Key]
-		if !ok {
-			row = &UsageReportRow{Key: r.Key, Label: r.Key}
-			byKey[r.Key] = row
-			keys = append(keys, r.Key)
+	if len(rows) > 0 {
+		byKey := make(map[string]int, len(rows))
+		out.Items = make([]UsageReportRow, 0, len(rows))
+		for _, r := range rows {
+			idx, ok := byKey[r.Key]
+			if !ok {
+				idx = len(out.Items)
+				byKey[r.Key] = idx
+				out.Items = append(out.Items, UsageReportRow{Key: r.Key, Label: r.Key})
+			}
+			out.Items[idx].Metrics.add(r.Metric, r.Total)
+			out.Totals.add(r.Metric, r.Total)
 		}
-		row.Metrics.add(r.Metric, r.Total)
-		out.Totals.add(r.Metric, r.Total)
+		sort.SliceStable(out.Items, func(i, j int) bool {
+			a, b := out.Items[i], out.Items[j]
+			if a.Metrics.InstanceRunningSeconds != b.Metrics.InstanceRunningSeconds {
+				return a.Metrics.InstanceRunningSeconds > b.Metrics.InstanceRunningSeconds
+			}
+			return a.Key < b.Key
+		})
 	}
-
-	var labels map[string]string
-	if usageGroupNeedsLabels(in.GroupBy) && len(keys) > 0 {
-		if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
-			var err error
-			labels, err = usageLabels(ctx, q, sc.TenantID, in.GroupBy, keys)
-			return err
-		}); err != nil {
-			return nil, fmt.Errorf("usage report: %w", err)
-		}
-	}
-	for _, k := range keys {
-		if l, ok := labels[k]; ok && l != "" {
-			byKey[k].Label = l
-		}
-		out.Items = append(out.Items, *byKey[k])
-	}
-	sort.SliceStable(out.Items, func(i, j int) bool {
-		a, b := out.Items[i], out.Items[j]
-		if a.Metrics.InstanceRunningSeconds != b.Metrics.InstanceRunningSeconds {
-			return a.Metrics.InstanceRunningSeconds > b.Metrics.InstanceRunningSeconds
-		}
-		return a.Key < b.Key
-	})
 	if in.PageSize > 0 || in.PageToken != "" {
 		items, next, err := paginateUsageRows(out.Items, in.PageSize, in.PageToken)
 		if err != nil {
@@ -214,7 +199,31 @@ func (s *UsageService) Report(ctx context.Context, in UsageReportInput, now time
 		}
 		out.Items, out.NextPageToken = items, next
 	}
+	if usageGroupNeedsLabels(in.GroupBy) && len(out.Items) > 0 {
+		pageKeys := make([]string, len(out.Items))
+		for i := range out.Items {
+			pageKeys[i] = out.Items[i].Key
+		}
+		var labels map[string]string
+		if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
+			var err error
+			labels, err = usageLabels(ctx, q, sc.TenantID, in.GroupBy, pageKeys)
+			return err
+		}); err != nil {
+			return nil, fmt.Errorf("usage report: %w", err)
+		}
+		for i := range out.Items {
+			if l, ok := labels[out.Items[i].Key]; ok && l != "" {
+				out.Items[i].Label = l
+			}
+		}
+	}
 	return out, nil
+}
+
+type usageReportCursor struct {
+	runningSeconds float64
+	key            string
 }
 
 func paginateUsageRows(items []UsageReportRow, requested int, token string) ([]UsageReportRow, string, error) {
@@ -222,12 +231,16 @@ func paginateUsageRows(items []UsageReportRow, requested int, token string) ([]U
 		func(r UsageReportRow) pagination.Cursor {
 			return pagination.Cursor{CreatedAt: strconv.FormatFloat(r.Metrics.InstanceRunningSeconds, 'g', -1, 64), ID: r.Key}
 		},
-		func(r UsageReportRow, c pagination.Cursor) (bool, error) {
+		func(c pagination.Cursor) (usageReportCursor, error) {
 			v, err := strconv.ParseFloat(c.CreatedAt, 64)
 			if err != nil {
-				return false, err
+				return usageReportCursor{}, err
 			}
-			return r.Metrics.InstanceRunningSeconds < v || (r.Metrics.InstanceRunningSeconds == v && r.Key > c.ID), nil
+			return usageReportCursor{runningSeconds: v, key: c.ID}, nil
+		},
+		func(r UsageReportRow, c usageReportCursor) bool {
+			return r.Metrics.InstanceRunningSeconds < c.runningSeconds ||
+				(r.Metrics.InstanceRunningSeconds == c.runningSeconds && r.Key > c.key)
 		})
 }
 
@@ -254,8 +267,13 @@ func decodeReportCursor(token string) (*pagination.Cursor, error) {
 	return &pagination.Cursor{CreatedAt: c.CreatedAt, ID: *c.ID}, nil
 }
 
-func pageReportRows[T any](items []T, requested int, token string, cursorOf func(T) pagination.Cursor,
-	after func(T, pagination.Cursor) (bool, error),
+func pageReportRows[T any, C any](
+	items []T,
+	requested int,
+	token string,
+	cursorOf func(T) pagination.Cursor,
+	parseCursor func(pagination.Cursor) (C, error),
+	after func(T, C) bool,
 ) ([]T, string, error) {
 	size := pagination.PageSize(requested)
 	start := 0
@@ -264,17 +282,13 @@ func pageReportRows[T any](items []T, requested int, token string, cursorOf func
 		if err != nil {
 			return nil, "", errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
 		}
-		start = len(items)
-		for i, item := range items {
-			ok, err := after(item, *c)
-			if err != nil {
-				return nil, "", errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
-			}
-			if ok {
-				start = i
-				break
-			}
+		parsed, err := parseCursor(*c)
+		if err != nil {
+			return nil, "", errs.Wrap(errs.CodeInvalidArgument, "invalid page_token", err)
 		}
+		start = sort.Search(len(items), func(i int) bool {
+			return after(items[i], parsed)
+		})
 	}
 	if start >= len(items) {
 		return []T{}, "", nil
@@ -386,10 +400,10 @@ func managedProjects(ctx context.Context, q *sqlc.Queries, tenantID string, p au
 }
 
 func usageLabels(ctx context.Context, q *sqlc.Queries, tenantID, group string, keys []string) (map[string]string, error) {
-	out := map[string]string{}
 	if len(keys) == 0 {
-		return out, nil
+		return map[string]string{}, nil
 	}
+	out := make(map[string]string, len(keys))
 	switch group {
 	case "project":
 		rows, err := q.UsageProjectLabels(ctx, sqlc.UsageProjectLabelsParams{TenantID: tenantID, Ids: keys})

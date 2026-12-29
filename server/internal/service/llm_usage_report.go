@@ -363,37 +363,38 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 	}
 
 	var (
-		byKey  map[string]*LLMUsageReportRow
-		costs  map[string]*costAcc
-		keys   []string
-		total  costAcc
-		labels map[string]string
-		hrows  []sqlc.LLMUsageReportRow
+		mainRows []sqlc.LLMUsageReportRow
+		items    []LLMUsageReportRow
+		total    costAcc
+		labels   map[string]string
+		hrows    []sqlc.LLMUsageReportRow
 	)
 	decodeMain := func(rows []sqlc.LLMUsageReportRow) error {
-		byKey = make(map[string]*LLMUsageReportRow, len(rows))
-		costs = make(map[string]*costAcc, len(rows))
-		keys = nil
+		mainRows = rows
+		byKey := make(map[string]int, len(rows))
+		items = nil
+		if len(rows) > 0 {
+			items = make([]LLMUsageReportRow, 0, len(rows))
+		}
 		total = costAcc{}
 		out.Totals = LLMUsageMetrics{}
 		for _, r := range rows {
-			row, ok := byKey[r.Key]
+			idx, ok := byKey[r.Key]
 			if !ok {
-				row = &LLMUsageReportRow{Key: r.Key, Label: r.Key}
+				idx = len(items)
+				byKey[r.Key] = idx
+				row := LLMUsageReportRow{Key: r.Key, Label: r.Key}
 				if in.GroupBy == LLMGroupModel {
 					row.RequestedModel, row.ServedModel = r.RequestedModel, r.ServedModel
 				}
-				byKey[r.Key], costs[r.Key] = row, &costAcc{}
-				keys = append(keys, r.Key)
+				items = append(items, row)
 			}
+			row := &items[idx]
 			if in.GroupBy == LLMGroupModel && row.ServedModel != r.ServedModel {
 				row.ServedModel = ""
 			}
 			row.Metrics.add(r)
 			out.Totals.add(r)
-			if err := costs[r.Key].add(r); err != nil {
-				return err
-			}
 			if err := total.add(r); err != nil {
 				return err
 			}
@@ -402,10 +403,34 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 			for d := win.From; !d.After(win.To); d = d.AddDate(0, 0, 1) {
 				k := d.Format(time.DateOnly)
 				if _, ok := byKey[k]; !ok {
-					byKey[k], costs[k] = &LLMUsageReportRow{Key: k, Label: k}, &costAcc{}
-					keys = append(keys, k)
+					byKey[k] = len(items)
+					items = append(items, LLMUsageReportRow{Key: k, Label: k})
 				}
 			}
+		}
+		return nil
+	}
+
+	sortAndPage := func() error {
+		if len(items) > 0 {
+			sort.SliceStable(items, func(i, j int) bool {
+				a, b := items[i], items[j]
+				if in.GroupBy == LLMGroupDay {
+					return a.Key < b.Key
+				}
+				if a.Metrics.RequestCount != b.Metrics.RequestCount {
+					return a.Metrics.RequestCount > b.Metrics.RequestCount
+				}
+				return a.Key < b.Key
+			})
+		}
+		out.Items = items
+		if in.PageSize > 0 || in.PageToken != "" {
+			paged, next, err := paginateLLMRows(out.Items, in.GroupBy, in.PageSize, in.PageToken)
+			if err != nil {
+				return err
+			}
+			out.Items, out.NextPageToken = paged, next
 		}
 		return nil
 	}
@@ -433,6 +458,9 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 		if err != nil {
 			return nil, fmt.Errorf("llm usage report: %w", err)
 		}
+		if err := sortAndPage(); err != nil {
+			return nil, err
+		}
 	} else {
 		if err := withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
 			rows, err := q.LLMUsageReport(ctx, mainParams)
@@ -443,12 +471,19 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 		}); err != nil {
 			return nil, fmt.Errorf("llm usage report: %w", err)
 		}
+		if err := sortAndPage(); err != nil {
+			return nil, err
+		}
 
 		var stage2Steps []func(q *sqlc.Queries) error
-		if needLabels && len(keys) > 0 {
+		if needLabels && len(out.Items) > 0 {
+			pageKeys := make([]string, len(out.Items))
+			for i := range out.Items {
+				pageKeys[i] = out.Items[i].Key
+			}
 			stage2Steps = append(stage2Steps, func(q *sqlc.Queries) error {
 				var err error
-				labels, err = llmUsageLabels(ctx, q, sc.TenantID, in.GroupBy, keys)
+				labels, err = llmUsageLabels(ctx, q, sc.TenantID, in.GroupBy, pageKeys)
 				return err
 			})
 		}
@@ -466,17 +501,31 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 		}
 	}
 
-	for _, k := range keys {
-		row := byKey[k]
-		if l, ok := labels[k]; ok && l != "" {
-			row.Label = l
+	if len(labels) > 0 {
+		for i := range out.Items {
+			if l, ok := labels[out.Items[i].Key]; ok && l != "" {
+				out.Items[i].Label = l
+			}
 		}
-		if v.cost {
-			row.Cost = costs[k].costs()
-		}
-		out.Items = append(out.Items, *row)
 	}
 	if v.cost {
+		if len(out.Items) > 0 {
+			pageIdx := make(map[string]int, len(out.Items))
+			for i := range out.Items {
+				pageIdx[out.Items[i].Key] = i
+			}
+			pageCosts := make([]costAcc, len(out.Items))
+			for _, r := range mainRows {
+				if idx, ok := pageIdx[r.Key]; ok {
+					if err := pageCosts[idx].add(r); err != nil {
+						return nil, fmt.Errorf("llm usage report: %w", err)
+					}
+				}
+			}
+			for i := range out.Items {
+				out.Items[i].Cost = pageCosts[i].costs()
+			}
+		}
 		out.TotalCost = total.costs()
 	}
 	if wantHourly {
@@ -485,23 +534,6 @@ func (s *LLMUsageService) report(ctx context.Context, in LLMUsageReportInput, no
 			return nil, fmt.Errorf("llm usage report: %w", err)
 		}
 		out.Hourly = hourly
-	}
-	sort.SliceStable(out.Items, func(i, j int) bool {
-		a, b := out.Items[i], out.Items[j]
-		if in.GroupBy == LLMGroupDay {
-			return a.Key < b.Key
-		}
-		if a.Metrics.RequestCount != b.Metrics.RequestCount {
-			return a.Metrics.RequestCount > b.Metrics.RequestCount
-		}
-		return a.Key < b.Key
-	})
-	if in.PageSize > 0 || in.PageToken != "" {
-		items, next, err := paginateLLMRows(out.Items, in.GroupBy, in.PageSize, in.PageToken)
-		if err != nil {
-			return nil, err
-		}
-		out.Items, out.NextPageToken = items, next
 	}
 	return out, nil
 }
@@ -524,22 +556,31 @@ func alignedUTCHourBounds(since, until, now time.Time) (time.Time, time.Time) {
 	return sinceH, untilH
 }
 
+type llmReportCursor struct {
+	requestCount int64
+	key          string
+}
+
 func paginateLLMRows(items []LLMUsageReportRow, groupBy string, requested int, token string) ([]LLMUsageReportRow, string, error) {
 	if groupBy == LLMGroupDay {
 		return pageReportRows(items, requested, token,
 			func(r LLMUsageReportRow) pagination.Cursor { return pagination.Cursor{ID: r.Key} },
-			func(r LLMUsageReportRow, c pagination.Cursor) (bool, error) { return r.Key > c.ID, nil })
+			func(c pagination.Cursor) (string, error) { return c.ID, nil },
+			func(r LLMUsageReportRow, id string) bool { return r.Key > id })
 	}
 	return pageReportRows(items, requested, token,
 		func(r LLMUsageReportRow) pagination.Cursor {
 			return pagination.Cursor{CreatedAt: strconv.FormatInt(r.Metrics.RequestCount, 10), ID: r.Key}
 		},
-		func(r LLMUsageReportRow, c pagination.Cursor) (bool, error) {
+		func(c pagination.Cursor) (llmReportCursor, error) {
 			n, err := strconv.ParseInt(c.CreatedAt, 10, 64)
 			if err != nil {
-				return false, err
+				return llmReportCursor{}, err
 			}
-			return r.Metrics.RequestCount < n || (r.Metrics.RequestCount == n && r.Key > c.ID), nil
+			return llmReportCursor{requestCount: n, key: c.ID}, nil
+		},
+		func(r LLMUsageReportRow, c llmReportCursor) bool {
+			return r.Metrics.RequestCount < c.requestCount || (r.Metrics.RequestCount == c.requestCount && r.Key > c.key)
 		})
 }
 
@@ -637,10 +678,10 @@ func llmUsageLabels(ctx context.Context, q *sqlc.Queries, tenantID, group string
 	case LLMGroupMember, LLMGroupProject:
 		return usageLabels(ctx, q, tenantID, group, keys)
 	}
-	out := map[string]string{}
 	if len(keys) == 0 {
-		return out, nil
+		return map[string]string{}, nil
 	}
+	out := make(map[string]string, len(keys))
 	switch group {
 	case LLMGroupProvider:
 		rows, err := q.LLMUsageProviderLabels(ctx, sqlc.LLMUsageProviderLabelsParams{TenantID: tenantID, Ids: keys})
