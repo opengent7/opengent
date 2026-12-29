@@ -79,6 +79,46 @@ var benchCustomTerms12 = []string{
 	"Apollo",
 }
 
+func makeBenchTerms(prefix string, n int) []string {
+	terms := make([]string, n)
+	for i := range n {
+		terms[i] = fmt.Sprintf("%s_%04d_ConfidentialToken", prefix, i)
+	}
+	return terms
+}
+
+func makeDiverseBenchTerms(n int) []string {
+	const starts = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+	terms := make([]string, n)
+	for i := range n {
+		c0 := starts[i%len(starts)]
+		c1 := starts[(i*7+3)%len(starts)]
+		terms[i] = fmt.Sprintf("%c%cSecretTerm_%04d_Vault", c0, c1, i)
+	}
+	return terms
+}
+
+func buildAnthropicCodeSSEChunks(n int) [][]byte {
+	snippets := []string{
+		`def __init__(self, x): `,
+		`obj.__proto__ = null; `,
+		`if a \u003c b \u0026\u0026 c \u003e d { `,
+		`**__bold__** and __name__ == '__main__' `,
+		`return __dirname + '/src' `,
+	}
+	chunks := make([][]byte, 0, n+3)
+	chunks = append(chunks, []byte("event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"))
+	for i := range n {
+		chunks = append(chunks, []byte(fmt.Sprintf(
+			"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"%s\"}}\n\n",
+			snippets[i%len(snippets)],
+		)))
+	}
+	chunks = append(chunks, []byte("event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"))
+	chunks = append(chunks, []byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
+	return chunks
+}
+
 func BenchmarkMaskRequestBody(b *testing.B) {
 	reg := NewRegistry(16)
 	clean512 := buildPIIBenchPayload(512<<10, false)
@@ -86,6 +126,12 @@ func BenchmarkMaskRequestBody(b *testing.B) {
 	clean1M := buildPIIBenchPayload(1<<20, false)
 	dirtyCustom1M := buildDirtyCustomAndIPPayload(1 << 20)
 	codingFP512 := buildCodingFalsePositivePayload(512 << 10)
+	codingFP1M := buildCodingFalsePositivePayload(1 << 20)
+	customTerms100 := makeBenchTerms("CustomSecret", 100)
+	allowTerms50 := makeBenchTerms("AllowTerm", 50)
+	customTerms1000 := makeBenchTerms("CustomSecret", 1000)
+	customTerms1000Diverse := makeDiverseBenchTerms(1000)
+	allowTerms500 := makeBenchTerms("AllowTerm", 500)
 
 	b.Run("Clean_512KB", func(b *testing.B) {
 		b.SetBytes(int64(len(clean512)))
@@ -205,6 +251,75 @@ func BenchmarkMaskRequestBody(b *testing.B) {
 		for range b.N {
 			sess := reg.NewSession("tnt_bench_coding_fp")
 			_, chg := MaskRequestBodyWithConfig(wire.Anthropic, codingFP512, sess, cfg)
+			sess.Clear()
+			if chg {
+				b.Fatal("expected coding false positives unchanged")
+			}
+		}
+	})
+
+	b.Run("Clean_1MB_Custom100", func(b *testing.B) {
+		cfg := DefaultConfig()
+		cfg.CustomTerms = customTerms100
+		cfg.AllowlistTerms = allowTerms50
+		b.SetBytes(int64(len(clean1M)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			sess := reg.NewSession("tnt_bench_1m_ct100")
+			_, chg := MaskRequestBodyWithConfig(wire.Anthropic, clean1M, sess, cfg)
+			sess.Clear()
+			if chg {
+				b.Fatal("expected clean payload unchanged")
+			}
+		}
+	})
+
+	b.Run("Clean_1MB_Custom1000", func(b *testing.B) {
+		cfg := DefaultConfig()
+		cfg.CustomTerms = customTerms1000
+		cfg.AllowlistTerms = allowTerms500
+		b.SetBytes(int64(len(clean1M)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			sess := reg.NewSession("tnt_bench_1m_ct1000")
+			_, chg := MaskRequestBodyWithConfig(wire.Anthropic, clean1M, sess, cfg)
+			sess.Clear()
+			if chg {
+				b.Fatal("expected clean payload unchanged")
+			}
+		}
+	})
+
+	b.Run("Clean_1MB_Custom1000_Diverse", func(b *testing.B) {
+		cfg := DefaultConfig()
+		cfg.CustomTerms = customTerms1000Diverse
+		cfg.AllowlistTerms = allowTerms500
+		b.SetBytes(int64(len(clean1M)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			sess := reg.NewSession("tnt_bench_1m_ct1000_div")
+			_, chg := MaskRequestBodyWithConfig(wire.Anthropic, clean1M, sess, cfg)
+			sess.Clear()
+			if chg {
+				b.Fatal("expected clean payload unchanged")
+			}
+		}
+	})
+
+	b.Run("CodingFalsePositive_1MB_Custom100", func(b *testing.B) {
+		cfg := DefaultConfig()
+		cfg.IPs = true
+		cfg.CustomTerms = customTerms100
+		cfg.AllowlistTerms = allowTerms50
+		b.SetBytes(int64(len(codingFP1M)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			sess := reg.NewSession("tnt_bench_1m_fp_ct100")
+			_, chg := MaskRequestBodyWithConfig(wire.Anthropic, codingFP1M, sess, cfg)
 			sess.Clear()
 			if chg {
 				b.Fatal("expected coding false positives unchanged")
@@ -394,6 +509,11 @@ func BenchmarkRestore(b *testing.B) {
 	chat5000 := buildChatSSEChunks(5000)
 	ant1000 := buildAnthropicSSEChunks(1000)
 	ant5000 := buildAnthropicSSEChunks(5000)
+	ant5000Code := buildAnthropicCodeSSEChunks(5000)
+	ant5000CodeBad := buildAnthropicCodeSSEChunks(5000)
+	ant5000CodeBad[2500] = []byte("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"def __init__(self): _\"}}\n\n")
+	ant5000CodeBad[2501] = []byte(fmt.Sprintf("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"%s\"}}\n\n", tok[1:]))
+	ant5000CodeBad[3500] = []byte(fmt.Sprintf("event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"esc \\u005f%s ok\"}}\n\n", tok[1:]))
 	gem1000 := buildGeminiSSEChunks(1000)
 	resp1000 := buildResponsesSSEChunks(1000)
 
@@ -411,6 +531,9 @@ func BenchmarkRestore(b *testing.B) {
 	json512Clean := buildPIIBenchPayload(512<<10, false)
 	json512WithTok := append([]byte(nil), json512Clean...)
 	json512WithTok = bytes.Replace(json512WithTok, []byte("refactor Go services"), []byte("refactor "+tok), 1)
+	json2MClean := buildPIIBenchPayload(2<<20, false)
+	json2MWithTok := append([]byte(nil), json2MClean...)
+	json2MWithTok = bytes.Replace(json2MWithTok, []byte("refactor Go services"), []byte("refactor "+tok), 1)
 
 	runSSEBench := func(b *testing.B, proto wire.Protocol, chunks [][]byte) {
 		var total int64
@@ -455,6 +578,12 @@ func BenchmarkRestore(b *testing.B) {
 	b.Run("Anthropic_SSE_5000Chunks_NoPlaceholder", func(b *testing.B) {
 		runSSEBench(b, wire.Anthropic, ant5000)
 	})
+	b.Run("Anthropic_SSE_5000Chunks_Code", func(b *testing.B) {
+		runSSEBench(b, wire.Anthropic, ant5000Code)
+	})
+	b.Run("Anthropic_SSE_5000Chunks_Code_SplitAndEscaped", func(b *testing.B) {
+		runSSEBench(b, wire.Anthropic, ant5000CodeBad)
+	})
 	b.Run("Gemini_SSE_1000Chunks_NoPlaceholder", func(b *testing.B) {
 		runSSEBench(b, wire.Gemini, gem1000)
 	})
@@ -498,6 +627,17 @@ func BenchmarkRestore(b *testing.B) {
 		b.ResetTimer()
 		for range b.N {
 			out := restoreJSONBody(json512WithTok, sess)
+			if !bytes.Contains(out, []byte("alice@corp.example")) {
+				b.Fatal("expected restored email")
+			}
+		}
+	})
+	b.Run("JSON_2MB_1Placeholder", func(b *testing.B) {
+		b.SetBytes(int64(len(json2MWithTok)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			out := restoreJSONBody(json2MWithTok, sess)
 			if !bytes.Contains(out, []byte("alice@corp.example")) {
 				b.Fatal("expected restored email")
 			}

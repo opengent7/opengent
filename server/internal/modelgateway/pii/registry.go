@@ -175,6 +175,14 @@ func (s *Session) lookup(token string) (string, bool) {
 	return v, ok
 }
 
+func (s *Session) lookupBytes(token []byte) (string, bool) {
+	if s == nil || len(s.orig) == 0 {
+		return "", false
+	}
+	v, ok := s.orig[string(token)]
+	return v, ok
+}
+
 func (s *Session) hasPlaceholder(token string) bool {
 	if s == nil || len(s.orig) == 0 {
 		return false
