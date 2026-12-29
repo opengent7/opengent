@@ -552,31 +552,108 @@ def extract_go_top_level_defs(src):
             if alias_tok[0] == "ident" and alias_tok[1] != "_":
                 import_aliases[alias_tok[1]] = spec_toks[1][1]
 
+    def skip_balanced_in(toks, idx):
+        m = len(toks)
+        if idx >= m or toks[idx][0] != "punct" or toks[idx][1] not in matching:
+            return -1
+        stack = [matching[toks[idx][1]]]
+        j = idx + 1
+        while j < m and stack:
+            tk, tv = toks[j]
+            if tk == "punct":
+                if tv in matching:
+                    stack.append(matching[tv])
+                elif tv in (")", "]", "}"):
+                    if stack[-1] != tv:
+                        return -1
+                    stack.pop()
+            j += 1
+        return j if not stack else -1
+
+    def skip_go_type(toks, idx):
+        m = len(toks)
+        if idx >= m:
+            return -1
+        tk, tv = toks[idx]
+        if tk == "op" and tv == "*":
+            return skip_go_type(toks, idx + 1)
+        if tk == "punct" and tv == "[":
+            end_br = skip_balanced_in(toks, idx)
+            return skip_go_type(toks, end_br) if end_br >= 0 else -1
+        if tk == "op" and tv == "<-":
+            if idx + 1 < m and toks[idx + 1] == ("kw", "chan"):
+                return skip_go_type(toks, idx + 2)
+            return -1
+        if tk == "kw" and tv == "chan":
+            nxt = idx + 1
+            if nxt < m and toks[nxt] == ("op", "<-"):
+                nxt += 1
+            return skip_go_type(toks, nxt)
+        if tk == "kw" and tv == "map":
+            end_br = skip_balanced_in(toks, idx + 1)
+            return skip_go_type(toks, end_br) if end_br >= 0 else -1
+        if tk == "kw" and tv in ("struct", "interface"):
+            return skip_balanced_in(toks, idx + 1)
+        if tk == "kw" and tv == "func":
+            return skip_func_sig(toks, idx + 1)
+        if tk == "punct" and tv == "(":
+            return skip_balanced_in(toks, idx)
+        if tk == "ident":
+            j = idx + 1
+            if j + 1 < m and toks[j] == ("punct", ".") and toks[j + 1][0] == "ident":
+                j += 2
+            if j < m and toks[j] == ("punct", "["):
+                j = skip_balanced_in(toks, j)
+                if j < 0:
+                    return -1
+            return j
+        return -1
+
+    def skip_func_sig(toks, idx):
+        j = skip_balanced_in(toks, idx)
+        if j < 0:
+            return -1
+        m = len(toks)
+        if j >= m or toks[j] in (
+            ("punct", "{"),
+            ("punct", ","),
+            ("punct", ")"),
+            ("punct", "]"),
+            ("punct", "}"),
+            ("semi", ";"),
+            ("op", "="),
+        ):
+            return j
+        res_end = skip_go_type(toks, j)
+        return res_end if res_end >= 0 else j
+
     def rhs_has_impure_call(rhs_toks, has_blank_lhs):
         m = len(rhs_toks)
         k = 0
         while k < m:
             tk, tv = rhs_toks[k]
             if tk == "kw" and tv == "func":
-                # Skip function literal signature and body; only flag if immediately invoked (`func() { ... }()`).
-                j = k + 1
-                depth = 0
-                found_body = False
-                while j < m:
-                    jk, jv = rhs_toks[j]
-                    if jk == "punct" and jv in ("(", "[", "{"):
-                        if jv == "{" and depth == 0:
-                            found_body = True
-                        depth += 1
-                    elif jk == "punct" and jv in (")", "]", "}"):
-                        depth -= 1
-                        if depth == 0 and found_body:
-                            j += 1
-                            break
-                    j += 1
-                if found_body and j < m and rhs_toks[j] == ("punct", "("):
+                prev_tok = rhs_toks[k - 1] if k > 0 else None
+                is_type_context = prev_tok in (
+                    ("punct", "]"),
+                    ("op", "*"),
+                    ("kw", "chan"),
+                    ("op", "<-"),
+                )
+                sig_end = skip_func_sig(rhs_toks, k + 1)
+                if sig_end < 0:
                     return True
-                k = j
+                if not is_type_context and sig_end < m and rhs_toks[sig_end] == ("punct", "{"):
+                    body_end = skip_balanced_in(rhs_toks, sig_end)
+                    if body_end < 0:
+                        return True
+                    if body_end < m and rhs_toks[body_end] == ("punct", "("):
+                        return True
+                    k = body_end
+                    continue
+                # Function type (e.g. `[]func()`, `make([]func(), register())`, `[]func(){ makeFn() }`):
+                # advance only past the signature so trailing args / composite literal elements are still scanned.
+                k = sig_end
                 continue
             if tk == "punct" and tv == "(" and k > 0:
                 pk, pv = rhs_toks[k - 1]

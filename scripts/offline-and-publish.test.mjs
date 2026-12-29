@@ -3373,6 +3373,74 @@ test("detect-publish-targets.sh lazy Go graph, Unicode header lexer, fail-closed
     assert.deepEqual(leafBlankR.platform_targets, ["server"]);
     assert.equal(leafBlankR.need_runtime, true, "var _ = registerBlank() must trigger runtime on leaf_blank.go");
 
+    // 1f) Function TYPE vs function LITERAL matrix inside package-level var initializers:
+    //     1. `var Unused = make([]func(), register())` -> impure
+    //     2. `var Unused2 = make([]func(int) (string, error), register())` -> impure
+    //     3. `var Unused3 = []func(){ makeFn() }` -> impure (composite literal body MUST be scanned)
+    //     4. `var Unused4 = func() int { return register() }()` -> IIFE impure
+    //     5. `var Unused5 = func() int { return 1 }` -> non-called func literal, NOT impure (isolated!)
+    const synthFnCases = [
+      {
+        name: "make-slice-func",
+        initSrc: "package domain\nconst Other = 0\nvar Unused = make([]func(), registerFn())\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc registerFn() int { return 1 }\n",
+        wantRuntime: true,
+      },
+      {
+        name: "make-slice-func-sig",
+        initSrc: "package domain\nconst Other = 0\nvar Unused2 = make([]func(int) (string, error), registerFn())\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc registerFn() int { return 1 }\n",
+        wantRuntime: true,
+      },
+      {
+        name: "composite-slice-func",
+        initSrc: "package domain\nconst Other = 0\nvar Unused3 = []func(){ makeFn() }\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc makeFn() func() { return func() {} }\n",
+        wantRuntime: true,
+      },
+      {
+        name: "iife-func-literal",
+        initSrc: "package domain\nconst Other = 0\nvar Unused4 = func() int { return registerFn() }()\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc registerFn() int { return 1 }\n",
+        wantRuntime: true,
+      },
+      {
+        name: "uncalled-func-literal",
+        initSrc: "package domain\nconst Other = 0\nvar Unused5 = func() int { return helperPure() }\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc helperPure() int { return 1 }\n",
+        wantRuntime: false,
+      },
+    ];
+    const fnCaseResults = await awaitAllSettledOrThrow(
+      synthFnCases.map(async (tc) => {
+        const dir = join(work, `synth-fn-${tc.name}`);
+        for (const rel of ["scripts", "server/cmd/og-init", "server/internal/domain"]) {
+          mkdirSync(join(dir, rel), { recursive: true });
+        }
+        writeFileSync(
+          join(dir, "scripts/detect-publish-targets.sh"),
+          readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+          { mode: 0o755 },
+        );
+        writeFileSync(
+          join(dir, "server/cmd/og-init/main.go"),
+          'package main\nimport "github.com/opengent7/opengent/server/internal/domain"\nfunc main() { _ = domain.Anchor }\n',
+        );
+        writeFileSync(join(dir, "server/internal/domain/anchor.go"), "package domain\nconst Anchor = 1\n");
+        writeFileSync(join(dir, "server/internal/domain/init_case.go"), tc.initSrc);
+        writeFileSync(join(dir, "server/internal/domain/leaf_case.go"), tc.leafSrc);
+        const res = await runSynth(dir, `fn-${tc.name}`, ["server/internal/domain/leaf_case.go"]);
+        return { tc, res };
+      }),
+    );
+    for (const { tc, res } of fnCaseResults) {
+      assert.equal(
+        res.need_runtime,
+        tc.wantRuntime,
+        `func-type/literal case ${tc.name}: expected need_runtime=${tc.wantRuntime}, got ${JSON.stringify(res)}`,
+      );
+    }
+
     // 2) Unparseable Go fail-closed fallback:
     //    (a) Unterminated block comment in cmd/server/main.go conservatively treats cmd/server as importing all pkgs.
     //    (b) Unterminated raw string in changed internal/broken/b.go conservatively triggers ALL cmds (including runtime).
