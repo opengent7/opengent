@@ -69,7 +69,7 @@ WITH stale AS (
     JOIN runtime_rollout_instances ri ON ri.tenant_id = i.tenant_id AND ri.instance_id = i.id
       AND ri.rollout_id = i.last_runtime_rollout_id AND ri.applied_mutation_seq = i.runtime_version_mutation_seq
     JOIN runtime_rollouts r ON r.id = ri.rollout_id
-    WHERE (i.tenant_id = @tenant_id OR app_platform_scope()) AND i.pending_runtime_version_id IS NOT NULL
+    WHERE (i.tenant_id = @tenant_id OR (SELECT app_platform_scope())) AND i.pending_runtime_version_id IS NOT NULL
       AND ((r.rollback_status = '' AND r.status IN ('completed', 'active', 'paused') AND ri.status = 'failed'
             AND i.pending_runtime_version_id = r.runtime_version_id AND i.pending_image IS NULL)
         OR (ri.rollback_state = 'failed' AND r.rollback_status IN ('rolling_back','rolled_back')
@@ -99,7 +99,7 @@ WHERE id = $1 RETURNING *;
 -- name: ListRuntimeRolloutCandidates :many
 -- scope: platform Runtime 灰度发布任务在平台作用域扫描各租户候选实例。
 SELECT i.* FROM agent_instances i
-WHERE (i.tenant_id = $1 OR app_platform_scope())
+WHERE (i.tenant_id = $1 OR (SELECT app_platform_scope()))
   AND i.runtime_version_id <> $2
   AND (i.state IN ('running', 'hibernated', 'stopped')
        OR (i.pending_runtime_version_id IS NOT NULL AND i.last_runtime_rollout_id <> ''
@@ -107,7 +107,8 @@ WHERE (i.tenant_id = $1 OR app_platform_scope())
                 AND o.instance_id = i.id AND o.status IN ('pending', 'running'))))
   AND NOT EXISTS (
     SELECT 1 FROM runtime_verifications rv
-    WHERE rv.instance_id = i.id
+    WHERE rv.tenant_id = i.tenant_id
+      AND rv.instance_id = i.id
   )
   AND i.id > sqlc.arg('after_id') ORDER BY i.id LIMIT sqlc.arg('max_rows');
 
@@ -115,7 +116,7 @@ WHERE (i.tenant_id = $1 OR app_platform_scope())
 -- scope: platform 暂停期间只核对已派发的重启、已兑现或归属变化的登记和已清除的实例，取消前回收仍归原计划的失败登记。
 SELECT ri.* FROM runtime_rollout_instances ri
 JOIN agent_instances i ON i.tenant_id = ri.tenant_id AND i.id = ri.instance_id
-WHERE (ri.tenant_id = @tenant_id OR app_platform_scope())
+WHERE (ri.tenant_id = @tenant_id OR (SELECT app_platform_scope()))
   AND ri.rollout_id = @rollout_id AND ri.rollback_state = ''
   AND ((ri.status = 'failed' AND @cancelling::boolean
         AND i.last_runtime_rollout_id = ri.rollout_id AND i.runtime_version_mutation_seq = ri.applied_mutation_seq
@@ -135,7 +136,7 @@ SELECT ri.* FROM runtime_rollout_instances ri
 JOIN runtime_rollouts r ON r.id = ri.rollout_id
 JOIN runtime_versions v ON v.id = r.runtime_version_id
 JOIN agent_instances i ON i.tenant_id = ri.tenant_id AND i.id = ri.instance_id
-WHERE (ri.tenant_id = @tenant_id OR app_platform_scope())
+WHERE (ri.tenant_id = @tenant_id OR (SELECT app_platform_scope()))
   AND r.status = 'cancelled' AND r.rollback_status = '' AND ri.rollback_state = ''
   AND (ri.status = 'upgrading'
        OR (ri.status = 'waiting_image' AND (i.state = 'purged' OR i.last_runtime_rollout_id <> r.id
@@ -159,7 +160,7 @@ SELECT count(*) FILTER (WHERE status = 'pending')::bigint AS pending,
        count(*) FILTER (WHERE status = 'upgrading')::bigint AS upgrading,
        count(*) FILTER (WHERE status = 'applied')::bigint AS applied,
        count(*) FILTER (WHERE status = 'failed')::bigint AS failed
-FROM runtime_rollout_instances WHERE (tenant_id = $1 OR app_platform_scope()) AND rollout_id = $2;
+FROM runtime_rollout_instances WHERE (tenant_id = $1 OR (SELECT app_platform_scope())) AND rollout_id = $2;
 
 -- name: GetRuntimeRolloutInstance :one
 SELECT * FROM runtime_rollout_instances WHERE tenant_id = $1 AND rollout_id = $2 AND instance_id = $3;
@@ -176,7 +177,7 @@ RETURNING *;
 -- name: ListBlockedRuntimeInstances :many
 -- scope: platform Runtime 拉黑处理任务在平台作用域扫描受影响实例。
 SELECT i.* FROM agent_instances i JOIN runtime_versions v ON v.id = i.runtime_version_id
-WHERE (i.tenant_id = $1 OR app_platform_scope()) AND v.status = 'blocked'
+WHERE (i.tenant_id = $1 OR (SELECT app_platform_scope())) AND v.status = 'blocked'
   AND i.state IN ('running', 'hibernated', 'stopped')
   AND i.id > sqlc.arg('after_id') ORDER BY i.id LIMIT sqlc.arg('max_rows');
 
@@ -240,7 +241,7 @@ WHERE tenant_id = sqlc.arg('tenant_id')
 -- name: ListRuntimeRolloutInstancesForRollout :many
 -- scope: platform 按灰度计划扫描追踪行以推进升级或回滚。
 SELECT * FROM runtime_rollout_instances
-WHERE (tenant_id = sqlc.arg('tenant_id') OR app_platform_scope())
+WHERE (tenant_id = sqlc.arg('tenant_id') OR (SELECT app_platform_scope()))
   AND rollout_id = sqlc.arg('rollout_id')
 ORDER BY instance_id;
 

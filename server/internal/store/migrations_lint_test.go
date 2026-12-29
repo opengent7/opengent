@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,7 +20,31 @@ var (
 	pgTimestampTZRE            = regexp.MustCompile(`(?i)\bTIMESTAMP(?:\s*\(\s*\d+\s*\))?\s+WITH\s+TIME\s+ZONE\b`)
 	pgPlatformScopeLiteralRE   = regexp.MustCompile(`(?is)\bset_config\s*\(\s*'app\.platform_scope'\s*,\s*'([^']*)'`)
 	pgCompositeFKSetNullBareRE = regexp.MustCompile(`(?is)\bFOREIGN\s+KEY\s*\([^)]*,[^)]*\)\s*REFERENCES\s+[^(]+\([^)]+\)\s*ON\s+DELETE\s+SET\s+NULL(?:\s*[^(\s]|$)`)
+	pgPolicyStmtRE             = regexp.MustCompile(`(?is)\b(?:CREATE|ALTER)\s+POLICY\b[^;]*`)
+	pgScopeHelperWrappedRE     = regexp.MustCompile(`(?is)\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?(?:app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)(?:\s+AS\s+(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*))?\s*\)`)
+	pgScopeHelperBareRE        = regexp.MustCompile(`(?is)(?:^|[^A-Za-z0-9_$."'])(?:(?:"public"|public)\s*\.\s*)?(app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)`)
+	pgScopeHelperNestedRE      = regexp.MustCompile(`(?is)\(\s*SELECT\s+\(\s*SELECT\s+(?:(?:"public"|public)\s*\.\s*)?(?:app_platform_scope|app_tenant_id|app_user_id)\s*\(\s*\)`)
 )
+
+const rlsInitPlanEnforcedAfterVersion = "20261230020000"
+
+func hasUnwrappedScopeHelper(sql string) bool {
+	if pgScopeHelperNestedRE.MatchString(sql) {
+		return true
+	}
+	masked := pgScopeHelperWrappedRE.ReplaceAllString(sql, " __initplan_ok__ ")
+	return pgScopeHelperBareRE.MatchString(masked)
+}
+
+func findUnwrappedPolicyScopeHelpers(upCode string) []string {
+	var bad []string
+	for _, stmt := range pgPolicyStmtRE.FindAllString(upCode, -1) {
+		if hasUnwrappedScopeHelper(stmt) {
+			bad = append(bad, strings.Join(strings.Fields(stmt), " "))
+		}
+	}
+	return bad
+}
 
 func stripSQLCommentsAndStrings(src string) string {
 	var b strings.Builder
@@ -163,6 +188,122 @@ func TestMigrationsStaticConventions(t *testing.T) {
 				}
 			}
 		}
+		if ver, _, ok := strings.Cut(name, "_"); ok && len(ver) == 14 && ver > rlsInitPlanEnforcedAfterVersion {
+			for _, stmt := range findUnwrappedPolicyScopeHelpers(upCode) {
+				t.Errorf("%s: RLS policy calls app_platform_scope()/app_tenant_id()/app_user_id() without scalar InitPlan wrapper (or double-wraps it); wrap as (SELECT app_platform_scope()) / (SELECT app_tenant_id()) / (SELECT app_user_id()): %s", name, stmt)
+			}
+		}
+	}
+}
+
+func TestQueriesWrapScopeHelpersInInitPlan(t *testing.T) {
+	files, err := filepath.Glob("queries/*.sql")
+	if err != nil {
+		t.Fatalf("glob queries: %v", err)
+	}
+	if len(files) == 0 {
+		t.Fatal("no SQL query files found")
+	}
+	slices.Sort(files)
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatalf("read %s: %v", f, err)
+		}
+		code := stripSQLCommentsAndStrings(string(raw))
+		if hasUnwrappedScopeHelper(code) {
+			t.Errorf("%s: calls app_platform_scope()/app_tenant_id()/app_user_id() without scalar InitPlan wrapper (or double-wraps it); wrap as (SELECT app_platform_scope()) / (SELECT app_tenant_id()) / (SELECT app_user_id())", f)
+		}
+	}
+}
+
+func TestRLSInitPlanGuardBoundaryMatrix(t *testing.T) {
+	badPolicies := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "bare_platform_scope_create_policy",
+			sql:  "CREATE POLICY foo_scope ON foo USING (app_platform_scope() OR tenant_id = (SELECT app_tenant_id()));",
+		},
+		{
+			name: "bare_tenant_id_create_policy",
+			sql:  "CREATE POLICY foo_scope ON foo USING ((SELECT app_platform_scope()) OR tenant_id = app_tenant_id());",
+		},
+		{
+			name: "bare_user_id_select_policy",
+			sql:  "CREATE POLICY foo_self ON foo FOR SELECT USING (user_id = app_user_id());",
+		},
+		{
+			name: "bare_with_check_insert_policy",
+			sql:  "CREATE POLICY foo_ins ON foo FOR INSERT WITH CHECK (app_platform_scope() OR tenant_id = app_tenant_id());",
+		},
+		{
+			name: "bare_alter_policy_multiline",
+			sql:  "ALTER POLICY foo_scope ON public.foo\n  USING ((SELECT app_platform_scope())\n    OR tenant_id = public.app_tenant_id());",
+		},
+		{
+			name: "quoted_public_schema_bare",
+			sql:  `CREATE POLICY foo_scope ON foo USING ("public".app_platform_scope());`,
+		},
+		{
+			name: "double_wrapped_initplan",
+			sql:  "CREATE POLICY foo_scope ON foo USING ((SELECT (SELECT app_platform_scope())));",
+		},
+		{
+			name: "comment_string_smuggling",
+			sql:  "SELECT '--'; CREATE POLICY foo_scope ON foo USING (app_platform_scope());",
+		},
+		{
+			name: "mixed_wrapped_and_bare_in_subquery",
+			sql:  "CREATE POLICY foo_scope ON foo FOR SELECT USING ((tenant_id = (SELECT app_tenant_id())) OR plan_id = (SELECT t.plan_id FROM tenants t WHERE t.id = app_tenant_id()));",
+		},
+	}
+	for _, tc := range badPolicies {
+		t.Run("reject_"+tc.name, func(t *testing.T) {
+			upCode := stripSQLCommentsAndStrings(tc.sql)
+			if got := findUnwrappedPolicyScopeHelpers(upCode); len(got) == 0 {
+				t.Fatalf("expected guard to reject %s:\n%s", tc.name, tc.sql)
+			}
+		})
+	}
+
+	goodPolicies := []struct {
+		name string
+		sql  string
+	}{
+		{
+			name: "wrapped_standard_all",
+			sql:  "CREATE POLICY foo_scope ON foo USING ((SELECT app_platform_scope()) OR tenant_id = (SELECT app_tenant_id()));",
+		},
+		{
+			name: "wrapped_schema_qualified_with_alias",
+			sql:  `ALTER POLICY foo_scope ON public.foo USING (( SELECT public.app_platform_scope() AS app_platform_scope) OR (tenant_id = ( SELECT "public".app_tenant_id() AS app_tenant_id)));`,
+		},
+		{
+			name: "wrapped_case_insensitive_multiline",
+			sql:  "CREATE POLICY foo_scope ON foo FOR SELECT\n  USING (user_id = (\n    select app_user_id()\n  ));",
+		},
+		{
+			name: "constant_true_and_false_policies",
+			sql:  "CREATE POLICY foo_ins ON foo FOR INSERT WITH CHECK (true); CREATE POLICY foo_upd ON foo FOR UPDATE USING (tenant_id = app_pool_tenant() AND (SELECT app_tenant_id()) IS NOT NULL AND app_pool_target_readable(target_id)) WITH CHECK (false);",
+		},
+		{
+			name: "other_schema_or_prefix_identifier_not_matched",
+			sql:  "CREATE POLICY foo_scope ON foo USING (other.app_tenant_id() = tenant_id AND my_app_platform_scope() AND app_user_id_v2() = user_id);",
+		},
+		{
+			name: "comment_and_string_literals_ignored",
+			sql:  "-- CREATE POLICY foo ON bar USING (app_platform_scope());\n/* app_tenant_id() */\nCREATE POLICY foo_scope ON foo USING ((SELECT app_platform_scope()) OR note = 'app_tenant_id()');",
+		},
+	}
+	for _, tc := range goodPolicies {
+		t.Run("accept_"+tc.name, func(t *testing.T) {
+			upCode := stripSQLCommentsAndStrings(tc.sql)
+			if got := findUnwrappedPolicyScopeHelpers(upCode); len(got) != 0 {
+				t.Fatalf("unexpected guard rejection for %s: %v", tc.name, got)
+			}
+		})
 	}
 }
 
