@@ -36,6 +36,8 @@ export type PlatformUsersSearch = {
 };
 type PlatformUsersPageProps = { search: PlatformUsersSearch };
 const USER_STATUSES: readonly PlatformUserStatusFilter[] = ["active", "disabled"];
+const MAX_INLINE_TENANT_BADGES = 3;
+const MAX_OVERFLOW_TOOLTIP_ITEMS = 20;
 
 export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
   const { formatDate } = useTimeZoneFormats();
@@ -98,28 +100,48 @@ export function PlatformUsersPage({ search }: PlatformUsersPageProps) {
     {
       id: "tenants",
       header: t("platform:users.tenants"),
-      cell: ({ row }) => (
-        <div className="flex flex-wrap gap-1">
-          {row.original.tenants.length === 0 ? (
-            <span className="text-muted-foreground">—</span>
-          ) : null}
-          {row.original.tenants.map((x) => (
-            <Badge
-              key={x.id}
-              variant="outline"
-              render={
-                <Link
-                  to="/t/$tenantSlug/users"
-                  params={{ tenantSlug: x.slug }}
-                  search={{ q: row.original.email }}
-                />
-              }
-            >
-              {x.slug} / {t(`users:roles.${x.role}`)}
-            </Badge>
-          ))}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const tenants = row.original.tenants;
+        if (tenants.length === 0) {
+          return <span className="text-muted-foreground">—</span>;
+        }
+        const visibleTenants = tenants.slice(0, MAX_INLINE_TENANT_BADGES);
+        const hiddenCount = tenants.length - visibleTenants.length;
+        let overflowTitle: string | undefined;
+        if (hiddenCount > 0) {
+          const hiddenLabels = tenants
+            .slice(MAX_INLINE_TENANT_BADGES, MAX_INLINE_TENANT_BADGES + MAX_OVERFLOW_TOOLTIP_ITEMS)
+            .map((x) => `${x.slug} / ${t(`users:roles.${x.role}`)}`);
+          overflowTitle =
+            hiddenCount > MAX_OVERFLOW_TOOLTIP_ITEMS
+              ? `${hiddenLabels.join(", ")} (+${hiddenCount - MAX_OVERFLOW_TOOLTIP_ITEMS})`
+              : hiddenLabels.join(", ");
+        }
+        return (
+          <div className="flex flex-wrap gap-1">
+            {visibleTenants.map((x) => (
+              <Badge
+                key={x.id}
+                variant="outline"
+                render={
+                  <Link
+                    to="/t/$tenantSlug/users"
+                    params={{ tenantSlug: x.slug }}
+                    search={{ q: row.original.email }}
+                  />
+                }
+              >
+                {x.slug} / {t(`users:roles.${x.role}`)}
+              </Badge>
+            ))}
+            {hiddenCount > 0 ? (
+              <Badge variant="secondary" className="tabular-nums" title={overflowTitle}>
+                +{hiddenCount}
+              </Badge>
+            ) : null}
+          </div>
+        );
+      },
     },
     {
       id: "lastLogin",

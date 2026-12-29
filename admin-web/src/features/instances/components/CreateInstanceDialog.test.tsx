@@ -1106,4 +1106,140 @@ describe("CreateInstanceDialog", () => {
     await client.invalidateQueries();
     expect(await dialog.findByRole("switch", { name: switchName })).not.toBeChecked();
   });
+
+  it("progressively batches large template lists on search and Show more while keeping the selected template visible", async () => {
+    const user = userEvent.setup();
+    const images = Array.from({ length: 1000 }, (_, i) => ({
+      id: `img_${i}`,
+      key: `dev-image-${String(i).padStart(4, "0")}`,
+      name: `Dev Image ${String(i).padStart(4, "0")}`,
+    }));
+
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "Core API", slug: "core-api", status: "active" }],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+      items: [],
+      relay_available: false,
+      relay_selectable: false,
+    });
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: images,
+      can_choose: true,
+      can_choose_standard: true,
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace
+          tenant="acme"
+          tenantId="tnt_acme"
+          initialTemplate="img_900"
+          onCancel={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+
+    const templateGroup = await screen.findByRole("radiogroup", {
+      name: i18n.t("instances:create.runtimeLabel"),
+    });
+    expect(within(templateGroup).getAllByRole("radio")).toHaveLength(7);
+    const selectedRadio = within(templateGroup).getByRole("radio", { name: /Dev Image 0900/ });
+    expect(selectedRadio).toHaveAttribute("aria-checked", "true");
+    expect(
+      screen.getByText(i18n.t("common:table.showingOf", { shown: 7, total: 1002 })),
+    ).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(within(templateGroup).getAllByRole("radio")).toHaveLength(31);
+    expect(within(templateGroup).getByRole("radio", { name: /Dev Image 0900/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    const searchInput = screen.getByPlaceholderText(i18n.t("instances:create.searchTemplates"));
+    await user.type(searchInput, "d");
+    await waitFor(() => expect(within(templateGroup).getAllByRole("radio")).toHaveLength(25));
+    expect(within(templateGroup).getByRole("radio", { name: /Dev Image 0900/ })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(within(templateGroup).getAllByRole("radio")).toHaveLength(49);
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("instances:create.showFewerTemplates") }),
+    );
+    expect(within(templateGroup).getAllByRole("radio")).toHaveLength(25);
+
+    await user.clear(searchInput);
+    await waitFor(() => expect(within(templateGroup).getAllByRole("radio")).toHaveLength(7));
+  });
+
+  it("hides Show more at the exact 6-card boundary and reveals the 7th card cleanly", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "Core API", slug: "core-api", status: "active" }],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({
+      items: [],
+      relay_available: false,
+      relay_selectable: false,
+    });
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({ items: [] } as never);
+    const listImages = vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: Array.from({ length: 4 }, (_, i) => ({
+        id: `img_${i}`,
+        key: `img-${i}`,
+        name: `Image ${i}`,
+      })),
+      can_choose: true,
+      can_choose_standard: true,
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { unmount } = render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace tenant="acme" tenantId="tnt_acme" onCancel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const group6 = await screen.findByRole("radiogroup", {
+      name: i18n.t("instances:create.runtimeLabel"),
+    });
+    expect(within(group6).getAllByRole("radio")).toHaveLength(6);
+    expect(screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })).toBeNull();
+    unmount();
+
+    listImages.mockResolvedValue({
+      items: Array.from({ length: 5 }, (_, i) => ({
+        id: `img_${i}`,
+        key: `img-${i}`,
+        name: `Image ${i}`,
+      })),
+      can_choose: true,
+      can_choose_standard: true,
+    } as never);
+    const client2 = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client2}>
+        <CreateInstanceWorkspace tenant="acme" tenantId="tnt_acme" onCancel={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    const group7 = await screen.findByRole("radiogroup", {
+      name: i18n.t("instances:create.runtimeLabel"),
+    });
+    expect(within(group7).getAllByRole("radio")).toHaveLength(6);
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(within(group7).getAllByRole("radio")).toHaveLength(7);
+    expect(screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })).toBeNull();
+  });
 });

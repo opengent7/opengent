@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -247,5 +247,76 @@ describe("CustomImagesPage policy drawer", () => {
     await user.click(await screen.findByRole("button", { name: "查看 标准 Runtime 详情" }));
     const customizeLink = await screen.findByRole("link", { name: "基于此定制" });
     expect(JSON.parse(customizeLink.getAttribute("data-search") ?? "{}")).toEqual({});
+  });
+
+  it("caps card grid at 24 boundaries, paginates with Show more, and debounces search", async () => {
+    const makeImages = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        id: `cim_${i}`,
+        key: `dev-image-${String(i).padStart(4, "0")}`,
+        name: `Dev Image ${String(i).padStart(4, "0")}`,
+        description: `Runtime image ${i}`,
+        scope: "tenant" as const,
+        status: "active" as const,
+        latest_revision: 1,
+        published_revision: 1,
+        pending_revisions: 0,
+        auto_rebuild: true,
+        allowed_project_ids: [],
+        verification: {},
+        created_at: "2026-10-23T08:00:00Z",
+        updated_at: "2026-10-23T08:00:00Z",
+      }));
+
+    vi.spyOn(api.customImages, "list").mockResolvedValueOnce({ items: makeImages(24) } as never);
+    const { unmount } = render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <CustomImagesPage
+          tenant="acme"
+          filters={{ tab: "images", catalog: "custom", view: "cards" }}
+          onFiltersChange={vi.fn()}
+        />
+      </QueryClientProvider>,
+    );
+    const region24 = await screen.findByRole("region", { name: "自定义镜像" });
+    expect(await within(region24).findAllByRole("link", { name: /Dev Image/ })).toHaveLength(24);
+    expect(screen.queryByRole("button", { name: "显示更多" })).toBeNull();
+    unmount();
+
+    const user = userEvent.setup();
+    vi.spyOn(api.customImages, "list").mockResolvedValue({ items: makeImages(1000) } as never);
+    setup({ catalog: "custom", view: "cards" });
+
+    const region1000 = await screen.findByRole("region", { name: "自定义镜像" });
+    expect(await within(region1000).findAllByRole("link", { name: /Dev Image/ })).toHaveLength(24);
+    expect(within(region1000).getByText("当前显示 24 / 1000 项")).toBeVisible();
+
+    await user.click(within(region1000).getByRole("button", { name: "显示更多" }));
+    expect(within(region1000).getAllByRole("link", { name: /Dev Image/ })).toHaveLength(48);
+    expect(within(region1000).getByText("当前显示 48 / 1000 项")).toBeVisible();
+
+    const searchInput = screen.getByLabelText("搜索名称或 Key");
+    vi.useFakeTimers();
+    try {
+      fireEvent.change(searchInput, { target: { value: "dev-image-099" } });
+      expect(within(region1000).getAllByRole("link", { name: /Dev Image/ })).toHaveLength(48);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(350);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+
+    await waitFor(() =>
+      expect(within(region1000).getAllByRole("link", { name: /Dev Image/ })).toHaveLength(10),
+    );
+    expect(within(region1000).queryByRole("button", { name: "显示更多" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "清空" }));
+    await waitFor(() =>
+      expect(within(region1000).getAllByRole("link", { name: /Dev Image/ })).toHaveLength(24),
+    );
   });
 });

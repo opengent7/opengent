@@ -16,7 +16,7 @@ import {
   ShuffleIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -75,6 +75,7 @@ export { STANDARD_IMAGE_VALUE };
 
 const DEFAULT_VALUE = "__default__";
 const TEMPLATE_PREVIEW_LIMIT = 6;
+const TEMPLATE_BATCH_SIZE = 24;
 
 type CreateInstanceBaseProps = {
   tenant: string;
@@ -220,7 +221,9 @@ function CreateInstanceForm({
   const [allowTargetFallback, setAllowTargetFallback] = useState(false);
   const [imageChoice, setImageChoice] = useState(initialTemplate || DEFAULT_VALUE);
   const [templateSearch, setTemplateSearch] = useState("");
-  const [showAllTemplates, setShowAllTemplates] = useState(false);
+  const deferredTemplateSearch = useDeferredValue(templateSearch);
+  const [extraTemplates, setExtraTemplates] = useState(0);
+  const [prevTemplateScopeKey, setPrevTemplateScopeKey] = useState("");
   const [apiOpen, setApiOpen] = useState(false);
   const [snippetTab, setSnippetTab] = useState<"curl" | "ogctl">("curl");
 
@@ -504,52 +507,6 @@ function CreateInstanceForm({
       : target.type;
   };
 
-  const classOptions = [
-    {
-      value: DEFAULT_VALUE,
-      label: t("instances:create.classDefault"),
-      disabled: !compatibility.defaultClassAllowedByTarget && instanceClass !== DEFAULT_VALUE,
-    },
-    ...(classes.data?.items ?? []).map((cls) => ({
-      value: cls.key,
-      label: `${cls.name} (${cls.key}, ${formatResources({
-        cpu_millis: cls.cpu_millis,
-        memory_bytes: cls.memory_bytes,
-        disk_bytes: cls.disk_bytes,
-      })})`,
-      disabled: !compatibility.classAllowedByTarget(cls) && instanceClass !== cls.key,
-    })),
-  ];
-
-  const targetOptions = [
-    { value: DEFAULT_VALUE, label: t("instances:create.targetAuto") },
-    ...readyTargets.map((target) => ({
-      value: target.id,
-      label: targetTypeLabel(target),
-      disabled:
-        (!compatibility.targetSupportsImage(target) ||
-          !compatibility.targetAllowedByClass(target)) &&
-        targetId !== target.id,
-    })),
-  ];
-
-  const imageOptions = [
-    {
-      value: DEFAULT_VALUE,
-      label: t("instances:create.imageDefault"),
-      disabled:
-        !compatibility.imageChoiceAllowedByTarget(DEFAULT_VALUE) && imageChoice !== DEFAULT_VALUE,
-    },
-    ...(canChooseStandard
-      ? [{ value: STANDARD_IMAGE_VALUE, label: t("instances:create.imageStandard") }]
-      : []),
-    ...availableImages.map((img) => ({
-      value: img.id,
-      label: `${img.name} (${img.key})`,
-      disabled: !compatibility.imageChoiceAllowedByTarget(img.id) && imageChoice !== img.id,
-    })),
-  ];
-
   const canSubmit =
     nameValid &&
     Boolean(projectId) &&
@@ -648,6 +605,52 @@ function CreateInstanceForm({
     : t("instances:create.targetAuto");
 
   if (mode === "dialog") {
+    const classOptions = [
+      {
+        value: DEFAULT_VALUE,
+        label: t("instances:create.classDefault"),
+        disabled: !compatibility.defaultClassAllowedByTarget && instanceClass !== DEFAULT_VALUE,
+      },
+      ...(classes.data?.items ?? []).map((cls) => ({
+        value: cls.key,
+        label: `${cls.name} (${cls.key}, ${formatResources({
+          cpu_millis: cls.cpu_millis,
+          memory_bytes: cls.memory_bytes,
+          disk_bytes: cls.disk_bytes,
+        })})`,
+        disabled: !compatibility.classAllowedByTarget(cls) && instanceClass !== cls.key,
+      })),
+    ];
+
+    const targetOptions = [
+      { value: DEFAULT_VALUE, label: t("instances:create.targetAuto") },
+      ...readyTargets.map((target) => ({
+        value: target.id,
+        label: targetTypeLabel(target),
+        disabled:
+          (!compatibility.targetSupportsImage(target) ||
+            !compatibility.targetAllowedByClass(target)) &&
+          targetId !== target.id,
+      })),
+    ];
+
+    const imageOptions = [
+      {
+        value: DEFAULT_VALUE,
+        label: t("instances:create.imageDefault"),
+        disabled:
+          !compatibility.imageChoiceAllowedByTarget(DEFAULT_VALUE) && imageChoice !== DEFAULT_VALUE,
+      },
+      ...(canChooseStandard
+        ? [{ value: STANDARD_IMAGE_VALUE, label: t("instances:create.imageStandard") }]
+        : []),
+      ...availableImages.map((img) => ({
+        value: img.id,
+        label: `${img.name} (${img.key})`,
+        disabled: !compatibility.imageChoiceAllowedByTarget(img.id) && imageChoice !== img.id,
+      })),
+    ];
+
     return (
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="sm:max-w-lg">
@@ -913,7 +916,8 @@ function CreateInstanceForm({
     })),
   ];
 
-  const normalizedQuery = templateSearch.trim().toLowerCase();
+  const normalizedQuery = deferredTemplateSearch.trim().toLowerCase();
+  const urgentTemplateQuery = templateSearch.trim().toLowerCase();
   const filteredTemplateCards = normalizedQuery
     ? allTemplateCards.filter(
         (card) =>
@@ -921,10 +925,24 @@ function CreateInstanceForm({
           card.subtitle.toLowerCase().includes(normalizedQuery),
       )
     : allTemplateCards;
-  const cappedTemplateCards =
-    showAllTemplates || normalizedQuery
-      ? filteredTemplateCards
-      : filteredTemplateCards.slice(0, TEMPLATE_PREVIEW_LIMIT);
+  const templateScopeKey = `${projectId}\0${urgentTemplateQuery}`;
+  if (prevTemplateScopeKey !== templateScopeKey) {
+    setPrevTemplateScopeKey(templateScopeKey);
+    if (extraTemplates !== 0) {
+      setExtraTemplates(0);
+    }
+  }
+  const baseTemplateLimit = normalizedQuery ? TEMPLATE_BATCH_SIZE : TEMPLATE_PREVIEW_LIMIT;
+  const effectiveExtraTemplates = prevTemplateScopeKey === templateScopeKey ? extraTemplates : 0;
+  const templateCap = baseTemplateLimit + effectiveExtraTemplates;
+  const slicedTemplateCards = filteredTemplateCards.slice(0, templateCap);
+  const selectedTemplateCard =
+    imageChoice && !slicedTemplateCards.some((card) => card.value === imageChoice)
+      ? filteredTemplateCards.find((card) => card.value === imageChoice)
+      : undefined;
+  const cappedTemplateCards = selectedTemplateCard
+    ? [...slicedTemplateCards, selectedTemplateCard]
+    : slicedTemplateCards;
   const hiddenTemplateCount = filteredTemplateCards.length - cappedTemplateCards.length;
 
   const snippets = buildCreateInstanceSnippets({ tenant, body: requestBody });
@@ -1094,21 +1112,37 @@ function CreateInstanceForm({
                       })}
                     </RadioCardGroup>
                   )}
-                  {hiddenTemplateCount > 0 ||
-                  (showAllTemplates && allTemplateCards.length > TEMPLATE_PREVIEW_LIMIT) ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="w-fit text-muted-foreground"
-                      onClick={() => setShowAllTemplates((prev) => !prev)}
-                    >
-                      {showAllTemplates
-                        ? t("instances:create.showFewerTemplates")
-                        : t("instances:create.showAllTemplates", {
-                            count: filteredTemplateCards.length,
-                          })}
-                    </Button>
+                  {hiddenTemplateCount > 0 || effectiveExtraTemplates > 0 ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {hiddenTemplateCount > 0 ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="w-fit text-muted-foreground"
+                          onClick={() => setExtraTemplates((prev) => prev + TEMPLATE_BATCH_SIZE)}
+                        >
+                          {t("common:actions.showMore")}
+                        </Button>
+                      ) : null}
+                      {effectiveExtraTemplates > 0 ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="w-fit text-muted-foreground"
+                          onClick={() => setExtraTemplates(0)}
+                        >
+                          {t("instances:create.showFewerTemplates")}
+                        </Button>
+                      ) : null}
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {t("common:table.showingOf", {
+                          shown: cappedTemplateCards.length,
+                          total: filteredTemplateCards.length,
+                        })}
+                      </span>
+                    </div>
                   ) : null}
                 </>
               ) : (
@@ -1267,7 +1301,7 @@ function CreateInstanceForm({
                           setAllowTargetFallback(false);
                           setImageChoice(DEFAULT_VALUE);
                           setTemplateSearch("");
-                          setShowAllTemplates(false);
+                          setExtraTemplates(0);
                         }}
                       />
                     )}

@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { CheckCircle2Icon, TriangleAlertIcon, XCircleIcon } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -13,8 +13,14 @@ import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import type { ProbeSkillCandidate } from "~/features/capabilities/api";
 import { AgentPicker, type AgentKind } from "~/features/capabilities/components/AgentPicker";
 import { CAPABILITY_NAME_RE } from "~/features/capabilities/limits";
+import { computeVirtualWindow } from "~/lib/virtualWindow";
 
 type ImportItemResult = components["schemas"]["ImportSkillItemResult"];
+
+const SKILL_VIRTUAL_THRESHOLD = 40;
+const SKILL_VIEWPORT_HEIGHT = 240;
+const SKILL_ROW_HEIGHT = 84;
+const SKILL_OVERSCAN = 6;
 
 export function DeliveryFields({
   tenant,
@@ -85,103 +91,109 @@ export function validateSelection(
   return { valid: allValid, duplicates };
 }
 
-export function SkillCandidateList({
+function SkillCandidateRows({
   idPrefix,
   candidates,
+  filterKey,
   selectedPaths,
   customNames,
   duplicateNames,
   results,
   disabled,
   onToggle,
-  onSelectAll,
-  onClearAll,
   onNameChange,
 }: {
   idPrefix: string;
   candidates: readonly ProbeSkillCandidate[];
+  filterKey: string;
   selectedPaths: ReadonlySet<string>;
   customNames: Record<string, string>;
   duplicateNames: ReadonlySet<string>;
   results: Record<string, ImportItemResult>;
   disabled?: boolean;
   onToggle: (path: string, checked: boolean) => void;
-  onSelectAll: () => void;
-  onClearAll: () => void;
   onNameChange: (path: string, name: string) => void;
 }) {
   const { t } = useTranslation(["capabilities"]);
-  const [filter, setFilter] = useState("");
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const [scrollMetrics, setScrollMetrics] = useState({
+    filterKey: "",
+    scrollTop: 0,
+    viewportHeight: SKILL_VIEWPORT_HEIGHT,
+  });
+  const totalCount = candidates.length;
+  const isVirtualized = totalCount > SKILL_VIRTUAL_THRESHOLD;
 
-  const filterTerm = filter.trim().toLowerCase();
-  const filtered = filterTerm
-    ? candidates.filter((c) =>
-        `${c.name} ${c.suggested_name} ${c.description} ${c.path}`
-          .toLowerCase()
-          .includes(filterTerm),
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    scroller.scrollTop = 0;
+    if (!isVirtualized) return;
+    let rafId: number | null = null;
+    let lastStart = -1;
+    let lastEnd = -1;
+    const sync = () => {
+      const viewportHeight = scroller.clientHeight || SKILL_VIEWPORT_HEIGHT;
+      const maxScrollTop = Math.max(0, totalCount * SKILL_ROW_HEIGHT - viewportHeight);
+      if (scroller.scrollTop > maxScrollTop) {
+        scroller.scrollTop = maxScrollTop;
+      }
+      const next = computeVirtualWindow(
+        scroller.scrollTop,
+        viewportHeight,
+        totalCount,
+        SKILL_ROW_HEIGHT,
+        SKILL_OVERSCAN,
+      );
+      if (next.startIndex !== lastStart || next.endIndex !== lastEnd) {
+        lastStart = next.startIndex;
+        lastEnd = next.endIndex;
+        setScrollMetrics({
+          filterKey,
+          scrollTop: scroller.scrollTop,
+          viewportHeight,
+        });
+      }
+    };
+    const onScroll = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        sync();
+      });
+    };
+    sync();
+    scroller.addEventListener("scroll", onScroll, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(sync) : null;
+    observer?.observe(scroller);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scroller.removeEventListener("scroll", onScroll);
+      observer?.disconnect();
+    };
+  }, [isVirtualized, totalCount, filterKey]);
+
+  const effectiveScrollTop = scrollMetrics.filterKey === filterKey ? scrollMetrics.scrollTop : 0;
+  const virtualWindow = isVirtualized
+    ? computeVirtualWindow(
+        effectiveScrollTop,
+        scrollMetrics.viewportHeight,
+        totalCount,
+        SKILL_ROW_HEIGHT,
+        SKILL_OVERSCAN,
       )
+    : null;
+  const visibleCandidates = virtualWindow
+    ? candidates.slice(virtualWindow.startIndex, virtualWindow.endIndex)
     : candidates;
 
-  if (candidates.length === 0) {
-    return (
-      <Alert>
-        <TriangleAlertIcon />
-        <AlertDescription>{t("capabilities:skill.import.noCandidates")}</AlertDescription>
-      </Alert>
-    );
-  }
-
-  const nonConflict = candidates.filter(
-    (c) => !c.conflict && results[c.path]?.status !== "created",
-  );
-  const allFreshSelected =
-    nonConflict.length > 0 && nonConflict.every((c) => selectedPaths.has(c.path));
-
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-muted-foreground">
-          {t("capabilities:skill.import.foundCount", {
-            selected: selectedPaths.size,
-            total: candidates.length,
-          })}
-        </span>
-        {candidates.length > 1 ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={disabled}
-            onClick={allFreshSelected ? onClearAll : onSelectAll}
-          >
-            {allFreshSelected
-              ? t("capabilities:skill.import.selectNone")
-              : t("capabilities:skill.import.selectAll")}
-          </Button>
-        ) : null}
-      </div>
-
-      {candidates.length > 8 ? (
-        <Input
-          placeholder={t("capabilities:skill.import.filterPlaceholder")}
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-        />
+    <div ref={scrollerRef} className="max-h-60 overflow-y-auto rounded-lg border">
+      {virtualWindow && virtualWindow.topSpacer > 0 ? (
+        <div aria-hidden="true" style={{ height: virtualWindow.topSpacer }} />
       ) : null}
-
-      {duplicateNames.size > 0 ? (
-        <Alert variant="destructive">
-          <TriangleAlertIcon />
-          <AlertDescription>
-            {t("capabilities:skill.import.duplicateNames", {
-              names: [...duplicateNames].join(", "),
-            })}
-          </AlertDescription>
-        </Alert>
-      ) : null}
-
-      <div className="flex max-h-60 flex-col divide-y overflow-y-auto rounded-lg border">
-        {filtered.map((c) => {
+      <div className="flex flex-col divide-y">
+        {visibleCandidates.map((c) => {
           const checked = selectedPaths.has(c.path);
           const targetName = customNames[c.path] ?? c.suggested_name;
           const trimmed = targetName.trim();
@@ -255,6 +267,133 @@ export function SkillCandidateList({
           );
         })}
       </div>
+      {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+        <div aria-hidden="true" style={{ height: virtualWindow.bottomSpacer }} />
+      ) : null}
+    </div>
+  );
+}
+
+export function SkillCandidateList({
+  idPrefix,
+  candidates,
+  selectedPaths,
+  customNames,
+  duplicateNames,
+  results,
+  disabled,
+  onToggle,
+  onSelectAll,
+  onClearAll,
+  onNameChange,
+}: {
+  idPrefix: string;
+  candidates: readonly ProbeSkillCandidate[];
+  selectedPaths: ReadonlySet<string>;
+  customNames: Record<string, string>;
+  duplicateNames: ReadonlySet<string>;
+  results: Record<string, ImportItemResult>;
+  disabled?: boolean;
+  onToggle: (path: string, checked: boolean) => void;
+  onSelectAll: () => void;
+  onClearAll: () => void;
+  onNameChange: (path: string, name: string) => void;
+}) {
+  const { t } = useTranslation(["capabilities", "common"]);
+  const [filter, setFilter] = useState("");
+  const deferredFilter = useDeferredValue(filter);
+
+  const filterTerm = deferredFilter.trim().toLowerCase();
+  const filtered = filterTerm
+    ? candidates.filter((c) =>
+        `${c.name} ${c.suggested_name} ${c.description} ${c.path}`
+          .toLowerCase()
+          .includes(filterTerm),
+      )
+    : candidates;
+
+  if (candidates.length === 0) {
+    return (
+      <Alert>
+        <TriangleAlertIcon />
+        <AlertDescription>{t("capabilities:skill.import.noCandidates")}</AlertDescription>
+      </Alert>
+    );
+  }
+
+  let hasFresh = false;
+  let allFreshSelected = true;
+  for (const c of candidates) {
+    if (c.conflict || results[c.path]?.status === "created") continue;
+    hasFresh = true;
+    if (!selectedPaths.has(c.path)) {
+      allFreshSelected = false;
+      break;
+    }
+  }
+  allFreshSelected = hasFresh && allFreshSelected;
+
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-xs text-muted-foreground">
+          {t("capabilities:skill.import.foundCount", {
+            selected: selectedPaths.size,
+            total: candidates.length,
+          })}
+        </span>
+        {candidates.length > 1 ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={allFreshSelected ? onClearAll : onSelectAll}
+          >
+            {allFreshSelected
+              ? t("capabilities:skill.import.selectNone")
+              : t("capabilities:skill.import.selectAll")}
+          </Button>
+        ) : null}
+      </div>
+
+      {candidates.length > 8 ? (
+        <Input
+          placeholder={t("capabilities:skill.import.filterPlaceholder")}
+          value={filter}
+          onChange={(e) => setFilter(e.target.value)}
+        />
+      ) : null}
+
+      {duplicateNames.size > 0 ? (
+        <Alert variant="destructive">
+          <TriangleAlertIcon />
+          <AlertDescription>
+            {t("capabilities:skill.import.duplicateNames", {
+              names: [...duplicateNames].join(", "),
+            })}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      {filtered.length === 0 ? (
+        <div className="rounded-lg border p-3 text-xs text-muted-foreground">
+          {t("common:table.noMatch")}
+        </div>
+      ) : (
+        <SkillCandidateRows
+          idPrefix={idPrefix}
+          candidates={filtered}
+          filterKey={filterTerm}
+          selectedPaths={selectedPaths}
+          customNames={customNames}
+          duplicateNames={duplicateNames}
+          results={results}
+          disabled={disabled}
+          onToggle={onToggle}
+          onNameChange={onNameChange}
+        />
+      )}
     </div>
   );
 }
