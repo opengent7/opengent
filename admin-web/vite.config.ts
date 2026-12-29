@@ -6,12 +6,15 @@ import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import { defineConfig } from "vite-plus";
 
+import { parallelReactCompilerPlugins } from "./scripts/parallel-react-compiler";
+
 const apiTarget = process.env.OPENGENT_API_URL?.trim() || "http://localhost:8080";
 const isVitest = Boolean(process.env.VITEST);
 const enableSourcemap = process.env.VITE_SOURCEMAP !== "false";
 
 const babelExclude =
   /[\/\\]node_modules[\/\\]|routeTree\.gen\.ts|sdk[\/\\]typescript[\/\\]src[\/\\]|src[\/\\]components[\/\\]icons\.ts$|\.json(?:$|\?)/;
+const reactJsxCodeFilter = /forwardRef|memo|\b(?:[A-Z]|use[A-Z0-9])/;
 const reactTsCodeFilter =
   /\buse[A-Z0-9]|\buse\s*\(|["']use memo["']|createElement|\bReact\.|\bforwardRef\b|\bmemo\(|\bjsx(?:s|DEV)?\(/;
 const baseReactCompilerPreset = reactCompilerPreset();
@@ -47,6 +50,10 @@ const jsdomTsTests = [
   "src/theme/theme.test.ts",
 ];
 
+async function serveOnly<T extends object>(plugin: Promise<T>): Promise<T & { apply: "serve" }> {
+  return { ...(await plugin), apply: "serve" };
+}
+
 export default defineConfig({
   base: "/admin/",
   plugins: [
@@ -70,20 +77,41 @@ export default defineConfig({
     ...(isVitest
       ? []
       : [
-          babel({
-            include: /\.[jt]sx(?:$|\?)/,
-            exclude: babelExclude,
+          ...parallelReactCompilerPlugins({
             sourceMap: enableSourcemap,
-            parserOpts: { plugins: ["typescript", "jsx"] },
-            presets: [baseReactCompilerPreset],
+            rules: [
+              {
+                name: "opengent:parallel-react-compiler-jsx",
+                include: /^[^?#]*\.[jt]sx(?:[?#]|$)/,
+                exclude: babelExclude,
+                codeFilter: reactJsxCodeFilter,
+              },
+              {
+                name: "opengent:parallel-react-compiler-ts",
+                include: /^[^?#]*\.[cm]?[jt]s(?:[?#]|$)/,
+                exclude: babelExclude,
+                codeFilter: reactTsCodeFilter,
+              },
+            ],
           }),
-          babel({
-            include: /\.[cm]?[jt]s(?:$|\?)/,
-            exclude: babelExclude,
-            sourceMap: enableSourcemap,
-            parserOpts: { plugins: ["typescript"] },
-            presets: [reactCompilerTsPreset],
-          }),
+          serveOnly(
+            babel({
+              include: /^[^?#]*\.[jt]sx(?:[?#]|$)/,
+              exclude: babelExclude,
+              sourceMap: enableSourcemap,
+              parserOpts: { plugins: ["typescript", "jsx"] },
+              presets: [baseReactCompilerPreset],
+            }),
+          ),
+          serveOnly(
+            babel({
+              include: /^[^?#]*\.[cm]?[jt]s(?:[?#]|$)/,
+              exclude: babelExclude,
+              sourceMap: enableSourcemap,
+              parserOpts: { plugins: ["typescript"] },
+              presets: [reactCompilerTsPreset],
+            }),
+          ),
         ]),
     tailwindcss(),
   ],
@@ -339,6 +367,8 @@ export default defineConfig({
     ],
   },
   test: {
+    pool: "vmThreads",
+    vmMemoryLimit: "384Mb",
     // external: i18next-icu ESM entry imports intl-messageformat CJS default export and needs Vite transform in Vitest.
     server: { deps: { inline: ["i18next-icu"] } },
     projects: [

@@ -44,7 +44,26 @@ function readCssSources(): Record<string, string> {
   };
 }
 
+const strippedCommentsCache = new Map<string, string>();
+const parsedSourceFileCache = new Map<string, ts.SourceFile>();
+
+function getSourceFile(file: string, source: string): ts.SourceFile {
+  const cached = parsedSourceFileCache.get(file);
+  if (cached) return cached;
+  const sf = ts.createSourceFile(
+    file,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+  );
+  parsedSourceFileCache.set(file, sf);
+  return sf;
+}
+
 function stripComments(source: string): string {
+  const cached = strippedCommentsCache.get(source);
+  if (cached !== undefined) return cached;
   let out = "";
   let i = 0;
   let quote: string | null = null;
@@ -83,6 +102,7 @@ function stripComments(source: string): string {
     out += ch;
     i++;
   }
+  strippedCommentsCache.set(source, out);
   return out;
 }
 
@@ -252,7 +272,7 @@ describe("admin-web conventions", () => {
 
     for (const [file, source] of Object.entries(appSources)) {
       if (!file.endsWith(".tsx") || !source.includes("useApiMutation")) continue;
-      const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const sf = getSourceFile(file, source);
 
       const visit = (node: ts.Node) => {
         if (
@@ -717,13 +737,7 @@ describe("admin-web conventions", () => {
 
     for (const [file, source] of Object.entries(allSources)) {
       if (!source.includes("api.")) continue;
-      const sf = ts.createSourceFile(
-        file,
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      );
+      const sf = getSourceFile(file, source);
 
       const visit = (node: ts.Node) => {
         if (ts.isPropertyAccessExpression(node)) {
@@ -841,7 +855,7 @@ describe("admin-web conventions", () => {
     expect(searchFiles.length).toBeGreaterThan(0);
     const bad: string[] = [];
     for (const [file, source] of searchFiles) {
-      const sf = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+      const sf = getSourceFile(file, source);
       for (const stmt of sf.statements) {
         if (!ts.isImportDeclaration(stmt) || !ts.isStringLiteral(stmt.moduleSpecifier)) continue;
         const spec = stmt.moduleSpecifier.text;
@@ -865,13 +879,7 @@ describe("admin-web conventions", () => {
   it("routes all icons through ~/components/icons without direct lucide-react or @tabler/icons-react imports", () => {
     const bad: string[] = [];
     for (const [file, source] of Object.entries(allSources)) {
-      const sf = ts.createSourceFile(
-        file,
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      );
+      const sf = getSourceFile(file, source);
       for (const stmt of sf.statements) {
         if (ts.isImportDeclaration(stmt) && ts.isStringLiteral(stmt.moduleSpecifier)) {
           const spec = stmt.moduleSpecifier.text;
@@ -1010,13 +1018,7 @@ describe("admin-web conventions", () => {
         bad.push(`${file}: uses SidebarGroupLabel`);
       }
       if (!source.includes("PageHeader")) continue;
-      const sf = ts.createSourceFile(
-        file,
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      );
+      const sf = getSourceFile(file, source);
       const visit = (n: ts.Node) => {
         if (
           (ts.isJsxSelfClosingElement(n) || ts.isJsxOpeningElement(n)) &&
@@ -1051,13 +1053,7 @@ describe("admin-web conventions", () => {
       if (forbiddenArrowIcon.test(code)) {
         bad.push(`${file}: uses forbidden arrow icon`);
       }
-      const sf = ts.createSourceFile(
-        file,
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      );
+      const sf = getSourceFile(file, source);
       const visit = (node: ts.Node) => {
         if (
           ts.isStringLiteral(node) ||
@@ -1281,13 +1277,7 @@ describe("admin-web conventions", () => {
 
     for (const [file, source] of Object.entries(appSources)) {
       if (!source.includes("queryFn")) continue;
-      const sf = ts.createSourceFile(
-        file,
-        source,
-        ts.ScriptTarget.Latest,
-        true,
-        file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
-      );
+      const sf = getSourceFile(file, source);
 
       const visit = (node: ts.Node) => {
         const isQueryFnProp =
