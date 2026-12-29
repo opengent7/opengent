@@ -112,7 +112,7 @@ export function mergeInfiniteFirstPage<
   getItemId: (item: TPage["items"][number]) => string | number,
   options?: { preserveDisplaced?: boolean },
 ): MergeFirstPageResult<TPage> {
-  if (firstPage.next_page_token == null) {
+  if (firstPage.items.length === 0 || firstPage.next_page_token == null) {
     return {
       kind: "merged",
       data: {
@@ -121,34 +121,60 @@ export function mergeInfiniteFirstPage<
       },
     };
   }
+  if (!options?.preserveDisplaced) {
+    const cachedIndexById = new Map<string | number, number>();
+    let globalIdx = 0;
+    for (const page of cached.pages) {
+      for (const item of page.items) {
+        const id = getItemId(item);
+        if (!cachedIndexById.has(id)) {
+          cachedIndexById.set(id, globalIdx);
+        }
+        globalIdx += 1;
+      }
+    }
+    let lastCoveredIdx = -1;
+    for (const item of firstPage.items) {
+      const idx = cachedIndexById.get(getItemId(item));
+      if (idx === undefined || idx <= lastCoveredIdx) {
+        return { kind: "refetch" };
+      }
+      lastCoveredIdx = idx;
+    }
+    const pages: TPage[] = [firstPage];
+    const pageParams: (string | undefined)[] = [cached.pageParams[0]];
+    let cursorIdx = cached.pages[0]?.items.length ?? 0;
+    for (let pageIdx = 1; pageIdx < cached.pages.length; pageIdx += 1) {
+      const cachedPage = cached.pages[pageIdx]!;
+      const kept: TItem[] = [];
+      for (const item of cachedPage.items) {
+        const itemIdx = cursorIdx;
+        cursorIdx += 1;
+        if (itemIdx > lastCoveredIdx) {
+          kept.push(item);
+        }
+      }
+      if (kept.length > 0) {
+        pages.push({ ...cachedPage, items: kept });
+        pageParams.push(cached.pageParams[pageIdx]);
+      }
+    }
+    return {
+      kind: "merged",
+      data: { pages, pageParams },
+    };
+  }
   const oldFirstItems = cached.pages[0]?.items ?? [];
-  const oldFirstIds = new Set<string | number>(oldFirstItems.map(getItemId));
   const seenIds = new Set<string | number>(firstPage.items.map(getItemId));
-  if (options?.preserveDisplaced) {
-    if (oldFirstItems.length > 0 && !oldFirstItems.some((item) => seenIds.has(getItemId(item)))) {
-      return { kind: "refetch" };
-    }
-  } else {
-    const oldTailIds = new Set<string | number>(
-      cached.pages.slice(1).flatMap((page) => page.items.map(getItemId)),
-    );
-    const hasDroppedFromFirst = oldFirstItems.some((item) => !seenIds.has(getItemId(item)));
-    const hasUnknownNewItem = firstPage.items.some((item) => {
-      const id = getItemId(item);
-      return !oldFirstIds.has(id) && !oldTailIds.has(id);
-    });
-    if (hasDroppedFromFirst && hasUnknownNewItem) {
-      return { kind: "refetch" };
-    }
+  if (oldFirstItems.length > 0 && !oldFirstItems.some((item) => seenIds.has(getItemId(item)))) {
+    return { kind: "refetch" };
   }
   const displacedFromFirst: TItem[] = [];
-  if (options?.preserveDisplaced) {
-    for (const item of oldFirstItems) {
-      const id = getItemId(item);
-      if (!seenIds.has(id)) {
-        seenIds.add(id);
-        displacedFromFirst.push(item);
-      }
+  for (const item of oldFirstItems) {
+    const id = getItemId(item);
+    if (!seenIds.has(id)) {
+      seenIds.add(id);
+      displacedFromFirst.push(item);
     }
   }
   const tailPages = cached.pages.slice(1).map((cachedPage, idx) => {

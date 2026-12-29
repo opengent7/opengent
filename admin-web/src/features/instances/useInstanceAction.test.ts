@@ -298,29 +298,31 @@ describe("invalidateInstanceViews", () => {
   });
 
   it("merges fresh page 0 across the full boundary matrix and requests full refetch on ambiguous boundary shifts", () => {
+    const twoPageBase = {
+      pages: [
+        {
+          items: [
+            { id: "6", status: "uploading" },
+            { id: "5", status: "available" },
+          ],
+          next_page_token: "t1",
+        },
+        {
+          items: [
+            { id: "4", status: "available" },
+            { id: "3", status: "available" },
+          ],
+        },
+      ],
+      pageParams: [undefined, "t1"] as (string | undefined)[],
+    };
+
     const inPlaceUpdate = mergeInfiniteFirstPage(
-      {
-        pages: [
-          {
-            items: [
-              { id: "4", status: "uploading" },
-              { id: "3", status: "available" },
-            ],
-            next_page_token: "t1",
-          },
-          {
-            items: [
-              { id: "2", status: "available" },
-              { id: "1", status: "available" },
-            ],
-          },
-        ],
-        pageParams: [undefined, "t1"],
-      },
+      twoPageBase,
       {
         items: [
-          { id: "4", status: "available" },
-          { id: "3", status: "available" },
+          { id: "6", status: "available" },
+          { id: "5", status: "available" },
         ],
         next_page_token: "t1",
       },
@@ -329,57 +331,135 @@ describe("invalidateInstanceViews", () => {
     expect(inPlaceUpdate.kind).toBe("merged");
     if (inPlaceUpdate.kind === "merged") {
       expect(inPlaceUpdate.data.pages.flatMap((p) => p.items)).toEqual([
+        { id: "6", status: "available" },
+        { id: "5", status: "available" },
         { id: "4", status: "available" },
         { id: "3", status: "available" },
-        { id: "2", status: "available" },
-        { id: "1", status: "available" },
       ]);
+      expect(inPlaceUpdate.data.pageParams).toEqual([undefined, "t1"]);
     }
 
-    const headInsertion = mergeInfiniteFirstPage(
+    const singlePage0Delete = mergeInfiniteFirstPage(
+      twoPageBase,
       {
-        pages: [
-          { items: [{ id: "4" }, { id: "3" }], next_page_token: "t1" },
-          { items: [{ id: "2" }, { id: "1" }] },
+        items: [
+          { id: "5", status: "available" },
+          { id: "4", status: "available" },
         ],
-        pageParams: [undefined, "t1"],
+        next_page_token: "t1_del",
       },
-      { items: [{ id: "5" }, { id: "4" }], next_page_token: "t1_shifted" },
       (s) => s.id,
     );
-    expect(headInsertion).toEqual({ kind: "refetch" });
-
-    const realDeletion = mergeInfiniteFirstPage(
-      {
-        pages: [
-          { items: [{ id: "4" }, { id: "3" }], next_page_token: "t1" },
-          { items: [{ id: "2" }, { id: "1" }] },
-        ],
-        pageParams: [undefined, "t1"],
-      },
-      { items: [{ id: "3" }, { id: "2" }], next_page_token: "t1_del" },
-      (s) => s.id,
-    );
-    expect(realDeletion.kind).toBe("merged");
-    if (realDeletion.kind === "merged") {
-      expect(realDeletion.data.pages.map((p) => p.items.map((s) => s.id))).toEqual([
-        ["3", "2"],
-        ["1"],
+    expect(singlePage0Delete.kind).toBe("merged");
+    if (singlePage0Delete.kind === "merged") {
+      expect(singlePage0Delete.data.pages.map((p) => p.items.map((s) => s.id))).toEqual([
+        ["5", "4"],
+        ["3"],
       ]);
+      expect(singlePage0Delete.data.pageParams).toEqual([undefined, "t1"]);
+    }
+
+    const crossPageDelete = mergeInfiniteFirstPage(
+      twoPageBase,
+      {
+        items: [
+          { id: "5", status: "available" },
+          { id: "3", status: "available" },
+        ],
+        next_page_token: "t_after_3",
+      },
+      (s) => s.id,
+    );
+    expect(crossPageDelete.kind).toBe("merged");
+    if (crossPageDelete.kind === "merged") {
+      expect(crossPageDelete.data.pages.map((p) => p.items.map((s) => s.id))).toEqual([["5", "3"]]);
+      expect(crossPageDelete.data.pageParams).toEqual([undefined]);
+    }
+
+    const crossPageDeleteThreePages = mergeInfiniteFirstPage(
+      {
+        pages: [
+          { items: [{ id: "6" }, { id: "5" }], next_page_token: "t1" },
+          { items: [{ id: "4" }, { id: "3" }], next_page_token: "t2" },
+          { items: [{ id: "2" }, { id: "1" }], next_page_token: "t3" },
+        ],
+        pageParams: [undefined, "t1", "t2"],
+      },
+      { items: [{ id: "5" }, { id: "3" }], next_page_token: "t2" },
+      (s) => s.id,
+    );
+    expect(crossPageDeleteThreePages.kind).toBe("merged");
+    if (crossPageDeleteThreePages.kind === "merged") {
+      expect(crossPageDeleteThreePages.data.pages.map((p) => p.items.map((s) => s.id))).toEqual([
+        ["5", "3"],
+        ["2", "1"],
+      ]);
+      expect(crossPageDeleteThreePages.data.pageParams).toEqual([undefined, "t2"]);
+      expect(crossPageDeleteThreePages.data.pages[1]?.next_page_token).toBe("t3");
+    }
+
+    const fullPage0Delete = mergeInfiniteFirstPage(
+      twoPageBase,
+      {
+        items: [
+          { id: "4", status: "available" },
+          { id: "3", status: "available" },
+        ],
+        next_page_token: "t_after_3",
+      },
+      (s) => s.id,
+    );
+    expect(fullPage0Delete.kind).toBe("merged");
+    if (fullPage0Delete.kind === "merged") {
+      expect(fullPage0Delete.data.pages.map((p) => p.items.map((s) => s.id))).toEqual([["4", "3"]]);
+      expect(fullPage0Delete.data.pageParams).toEqual([undefined]);
     }
 
     const massDeletionWithUnloaded = mergeInfiniteFirstPage(
       {
         pages: [
-          { items: [{ id: "4" }, { id: "3" }], next_page_token: "t1" },
-          { items: [{ id: "2" }, { id: "1" }], next_page_token: "t2" },
+          { items: [{ id: "6" }, { id: "5" }], next_page_token: "t1" },
+          { items: [{ id: "4" }, { id: "3" }], next_page_token: "t2" },
         ],
         pageParams: [undefined, "t1"],
       },
-      { items: [{ id: "1" }, { id: "0" }], next_page_token: "t3" },
+      { items: [{ id: "3" }, { id: "2" }], next_page_token: "t3" },
       (s) => s.id,
     );
     expect(massDeletionWithUnloaded).toEqual({ kind: "refetch" });
+
+    const deleteAll = mergeInfiniteFirstPage(twoPageBase, { items: [] }, (s) => s.id);
+    expect(deleteAll.kind).toBe("merged");
+    if (deleteAll.kind === "merged") {
+      expect(deleteAll.data.pages.map((p) => p.items)).toEqual([[]]);
+      expect(deleteAll.data.pageParams).toEqual([undefined]);
+    }
+
+    const headInsertion = mergeInfiniteFirstPage(
+      twoPageBase,
+      {
+        items: [
+          { id: "7", status: "available" },
+          { id: "6", status: "available" },
+        ],
+        next_page_token: "t1_shifted",
+      },
+      (s) => s.id,
+    );
+    expect(headInsertion).toEqual({ kind: "refetch" });
+
+    const reordered = mergeInfiniteFirstPage(
+      twoPageBase,
+      {
+        items: [
+          { id: "5", status: "available" },
+          { id: "6", status: "available" },
+        ],
+        next_page_token: "t1",
+      },
+      (s) => s.id,
+    );
+    expect(reordered).toEqual({ kind: "refetch" });
 
     const mergedAppend = mergeInfiniteFirstPage(
       {
