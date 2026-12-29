@@ -351,6 +351,297 @@ def parse_go_header_imports(src):
             record(nxt[1], alias)
 
 
+_GO_KEYWORDS = frozenset({
+    "break", "case", "chan", "const", "continue",
+    "default", "defer", "else", "fallthrough", "for",
+    "func", "go", "goto", "if", "import",
+    "interface", "map", "package", "range", "return",
+    "select", "struct", "switch", "type", "var",
+})
+_GO_ASI_KEYWORDS = frozenset({"break", "continue", "fallthrough", "return"})
+
+
+def _token_triggers_asi(tok):
+    kind, val = tok
+    if kind in ("ident", "lit"):
+        return True
+    if kind == "kw" and val in _GO_ASI_KEYWORDS:
+        return True
+    if kind == "punct" and val in (")", "]", "}"):
+        return True
+    if kind == "op" and val in ("++", "--"):
+        return True
+    return False
+
+
+def tokenize_go_with_asi(src):
+    if src.startswith("\ufeff"):
+        src = src[1:]
+    tokens = []
+    n = len(src)
+    i = 0
+
+    def maybe_asi():
+        if tokens and _token_triggers_asi(tokens[-1]):
+            tokens.append(("semi", ";"))
+
+    while i < n:
+        ch = src[i]
+        if ch in (" ", "\t", "\r"):
+            i += 1
+            continue
+        if ch == "\n":
+            maybe_asi()
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "/":
+            i += 2
+            while i < n and src[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and src[i + 1] == "*":
+            end = src.find("*/", i + 2)
+            if end < 0:
+                return None
+            if "\n" in src[i + 2 : end]:
+                maybe_asi()
+            i = end + 2
+            continue
+        if ch == "`":
+            end = src.find("`", i + 1)
+            if end < 0:
+                return None
+            tokens.append(("lit", ""))
+            i = end + 1
+            continue
+        if ch == '"':
+            _, next_i, ok = _scan_go_interpreted_string(src, i)
+            if not ok:
+                return None
+            tokens.append(("lit", ""))
+            i = next_i
+            continue
+        if ch == "'":
+            next_i, ok = _scan_go_rune(src, i)
+            if not ok:
+                return None
+            tokens.append(("lit", ""))
+            i = next_i
+            continue
+        if ch.isdigit() or (ch == "." and i + 1 < n and src[i + 1].isdigit()):
+            i += 1
+            while i < n:
+                c = src[i]
+                if c in ("e", "E", "p", "P") and i + 1 < n and src[i + 1] in ("+", "-"):
+                    i += 2
+                elif c.isalnum() or c in ("_", "."):
+                    i += 1
+                else:
+                    break
+            tokens.append(("lit", ""))
+            continue
+        if _is_go_ident_start(ch):
+            start = i
+            i += 1
+            while i < n and _is_go_ident_cont(src[i]):
+                i += 1
+            word = src[start:i]
+            tokens.append(("kw" if word in _GO_KEYWORDS else "ident", word))
+            continue
+        if ch == ";":
+            tokens.append(("semi", ";"))
+            i += 1
+            continue
+        if ch == "." and src[i : i + 3] == "...":
+            tokens.append(("op", "..."))
+            i += 3
+            continue
+        if i + 1 < n:
+            two = src[i : i + 2]
+            if two in ("++", "--", "<-"):
+                tokens.append(("op", two))
+                i += 2
+                continue
+        if ch in ("(", ")", "[", "]", "{", "}", ",", "."):
+            tokens.append(("punct", ch))
+            i += 1
+            continue
+        tokens.append(("op", ch))
+        i += 1
+
+    maybe_asi()
+    return tokens
+
+
+def extract_go_top_level_defs(src):
+    tokens = tokenize_go_with_asi(src)
+    if tokens is None:
+        return set(), False, set(), False
+
+    defs = set()
+    has_init = False
+    ident_tokens = {val for kind, val in tokens if kind == "ident"}
+    n = len(tokens)
+    matching = {"(": ")", "[": "]", "{": "}"}
+
+    def skip_balanced(start_idx):
+        if start_idx >= n or tokens[start_idx][0] != "punct" or tokens[start_idx][1] not in matching:
+            return -1
+        stack = [matching[tokens[start_idx][1]]]
+        j = start_idx + 1
+        while j < n and stack:
+            kind, val = tokens[j]
+            if kind == "punct":
+                if val in matching:
+                    stack.append(matching[val])
+                elif val in (")", "]", "}"):
+                    if stack[-1] != val:
+                        return -1
+                    stack.pop()
+            j += 1
+        return j if not stack else -1
+
+    def skip_to_semi(start_idx, in_group=False):
+        stack = []
+        j = start_idx
+        while j < n:
+            kind, val = tokens[j]
+            if not stack:
+                if kind == "semi":
+                    return j + 1
+                if in_group and kind == "punct" and val == ")":
+                    return j
+            if kind == "punct":
+                if val in matching:
+                    stack.append(matching[val])
+                elif val in (")", "]", "}"):
+                    if not stack or stack[-1] != val:
+                        return -1
+                    stack.pop()
+            j += 1
+        return j if not stack else -1
+
+    def parse_value_spec(idx, in_group):
+        if idx >= n or tokens[idx][0] != "ident":
+            return -1
+        if tokens[idx][1] != "_":
+            defs.add(tokens[idx][1])
+        idx += 1
+        while idx < n and tokens[idx] == ("punct", ","):
+            idx += 1
+            if idx >= n or tokens[idx][0] != "ident":
+                return -1
+            if tokens[idx][1] != "_":
+                defs.add(tokens[idx][1])
+            idx += 1
+        return skip_to_semi(idx, in_group=in_group)
+
+    def parse_type_spec(idx, in_group):
+        if idx >= n or tokens[idx][0] != "ident":
+            return -1
+        if tokens[idx][1] != "_":
+            defs.add(tokens[idx][1])
+        return skip_to_semi(idx + 1, in_group=in_group)
+
+    i = 0
+    while i < n:
+        if tokens[i][0] == "semi":
+            i += 1
+            continue
+        kind, val = tokens[i]
+        if kind != "kw":
+            return set(), False, set(), False
+        if val in ("package", "import"):
+            i = skip_to_semi(i + 1, in_group=False)
+            if i < 0:
+                return set(), False, set(), False
+            continue
+        if val in ("const", "var"):
+            i += 1
+            if i >= n:
+                return set(), False, set(), False
+            if tokens[i] == ("punct", "("):
+                i += 1
+                while i < n:
+                    while i < n and tokens[i][0] == "semi":
+                        i += 1
+                    if i >= n:
+                        return set(), False, set(), False
+                    if tokens[i] == ("punct", ")"):
+                        i += 1
+                        break
+                    i = parse_value_spec(i, in_group=True)
+                    if i < 0:
+                        return set(), False, set(), False
+                else:
+                    return set(), False, set(), False
+            else:
+                i = parse_value_spec(i, in_group=False)
+                if i < 0:
+                    return set(), False, set(), False
+            continue
+        if val == "type":
+            i += 1
+            if i >= n:
+                return set(), False, set(), False
+            if tokens[i] == ("punct", "("):
+                i += 1
+                while i < n:
+                    while i < n and tokens[i][0] == "semi":
+                        i += 1
+                    if i >= n:
+                        return set(), False, set(), False
+                    if tokens[i] == ("punct", ")"):
+                        i += 1
+                        break
+                    i = parse_type_spec(i, in_group=True)
+                    if i < 0:
+                        return set(), False, set(), False
+                else:
+                    return set(), False, set(), False
+            else:
+                i = parse_type_spec(i, in_group=False)
+                if i < 0:
+                    return set(), False, set(), False
+            continue
+        if val == "func":
+            i += 1
+            if i >= n:
+                return set(), False, set(), False
+            if tokens[i] == ("punct", "("):
+                recv_end = skip_balanced(i)
+                if recv_end < 0:
+                    return set(), False, set(), False
+                recv_type = None
+                for rk, rv in tokens[i + 1 : recv_end - 1]:
+                    if rk == "punct" and rv == "[":
+                        break
+                    if rk == "ident":
+                        recv_type = rv
+                if not recv_type:
+                    return set(), False, set(), False
+                if recv_type != "_":
+                    defs.add(recv_type)
+                i = skip_to_semi(recv_end, in_group=False)
+                if i < 0:
+                    return set(), False, set(), False
+            elif tokens[i][0] == "ident":
+                fn_name = tokens[i][1]
+                if fn_name == "init":
+                    has_init = True
+                elif fn_name != "_":
+                    defs.add(fn_name)
+                i = skip_to_semi(i + 1, in_group=False)
+                if i < 0:
+                    return set(), False, set(), False
+            else:
+                return set(), False, set(), False
+            continue
+        return set(), False, set(), False
+
+    return defs, has_init, ident_tokens, True
+
+
 def parse_go_embeds(src):
     if "//go:embed " not in src:
         return []
@@ -469,47 +760,16 @@ def build_go_graph(needed_shared_pkgs=(), need_embeds=True):
                 file_tokens[fp] = set()
                 continue
             raw = file_sources[fp]
-            clean = strip_go_comments_and_strings(raw)
-            if clean is None:
+            defs, has_init, idents, parse_ok = extract_go_top_level_defs(raw)
+            if not parse_ok:
                 file_unprovable[fp] = True
                 file_defs[fp] = set()
                 file_tokens[fp] = set()
                 continue
-            defs = set()
-            # 顶层函数（非方法）
-            for m in re.finditer(rf"(?m)^func\s+({ident_pat})\s*[\[(]", clean):
-                name = m.group(1)
-                if name == "init":
-                    file_has_init[fp] = True
-                else:
-                    defs.add(name)
-            # 方法归属到接收者类型名，保证引用某类型时会覆盖其所有方法文件
-            for m in re.finditer(
-                rf"(?m)^func\s*\(\s*(?:{ident_pat}\s+)?\*?({ident_pat})(?:\[[^\]]*\])?\s*\)",
-                clean,
-            ):
-                defs.add(m.group(1))
-            for m in re.finditer(rf"(?m)^type\s+({ident_pat})\b", clean):
-                defs.add(m.group(1))
-            for m in re.finditer(r"(?m)^type\s*\(([\s\S]*?)^\s*\)", clean):
-                for lm in re.finditer(rf"(?m)^\s*({ident_pat})\b", m.group(1)):
-                    defs.add(lm.group(1))
-            for m in re.finditer(rf"(?m)^(?:var|const)[ \t]+({ident_pat}(?:[ \t]*,[ \t]*{ident_pat})*)\b", clean):
-                for tok in re.findall(ident_pat, m.group(1)):
-                    if tok != "_":
-                        defs.add(tok)
-            for m in re.finditer(r"(?m)^(?:var|const)\s*\(([\s\S]*?)^\s*\)", clean):
-                for line in m.group(1).splitlines():
-                    lm = re.match(
-                        rf"^[ \t]*({ident_pat}(?:[ \t]*,[ \t]*{ident_pat})*)(?:[ \t]+[^\W\d*\[\]\r\n]|[ \t]*[*.\[\]=<]|[ \t]*$)",
-                        line,
-                    )
-                    if lm:
-                        for tok in re.findall(ident_pat, lm.group(1)):
-                            if tok != "_":
-                                defs.add(tok)
+            if has_init:
+                file_has_init[fp] = True
             file_defs[fp] = defs
-            file_tokens[fp] = set(re.findall(rf"\b{ident_pat}\b", clean))
+            file_tokens[fp] = idents
 
         sym_to_files = collections.defaultdict(set)
         for fp, defs in file_defs.items():

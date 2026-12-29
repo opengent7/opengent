@@ -3124,6 +3124,153 @@ test("detect-publish-targets.sh lazy Go graph, Unicode header lexer, fail-closed
     assert.deepEqual(varChainedR.platform_targets, [], "chained selector x.d.ChainedOnly must NOT match package alias d");
     assert.equal(varChainedR.need_runtime, false);
 
+    // 1d) Token-stream declaration matrix for multiline/nested Go const/var/type/func declarations
+    //     using transitive intra-package deps (each target file also defines `const Other = 0` so
+    //     empty-defs fallback can NEVER mask a missed declaration).
+    const synthDecls = join(work, "synth-decls");
+    for (const rel of [
+      "scripts",
+      "server/cmd/server",
+      "server/cmd/og-init",
+      "server/internal/domain",
+    ]) {
+      mkdirSync(join(synthDecls, rel), { recursive: true });
+    }
+    writeFileSync(
+      join(synthDecls, "scripts/detect-publish-targets.sh"),
+      readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(synthDecls, "server/cmd/server/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = domain.ServerOnly }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthDecls, "server/cmd/og-init/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() {",
+        "  _ = domain.UsedMultilineConst",
+        "  _ = domain.UsedCommentVar",
+        "  _ = domain.UsedNestedParenVar",
+        "  _ = domain.UsedIotaAndChan",
+        "  _ = domain.UsedGenericBox[int]{}",
+        "}",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/server_only.go"),
+      "package domain\nconst ServerOnly = 1\n",
+    );
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/bridge.go"),
+      [
+        "package domain",
+        "var UsedMultilineConst = MultiLineA",
+        "var UsedCommentVar = AfterCommentVar",
+        "var UsedNestedParenVar = AfterNestedParenB",
+        "var UsedIotaAndChan = int(IotaThree) + len(RecvChan)",
+        "type UsedGenericBox[T any] struct{ V GenericItem[T] }",
+      ].join("\n") + "\n",
+    );
+    // (1) Multiline const spec with comment after comma: `const (\n A, // comment\n B = 1, 2\n)`
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/multiline_const.go"),
+      [
+        "package domain",
+        "const OtherMultiline = 0",
+        "const (",
+        "  MultiLineA, // comment",
+        "  MultiLineB = 1, 2",
+        ")",
+      ].join("\n") + "\n",
+    );
+    // (2) Single var with inline comment + newline before ident: `var // comment\nAfterCommentVar = 1`
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/comment_var.go"),
+      [
+        "package domain",
+        "const OtherCommentVar = 0",
+        "var // comment",
+        "AfterCommentVar = 1",
+      ].join("\n") + "\n",
+    );
+    // (3) Grouped var block with nested multi-line `append(...)` whose `)` must NOT terminate the group
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/nested_paren_var.go"),
+      [
+        "package domain",
+        "const OtherNestedParen = 0",
+        "var (",
+        "  NestedParenA = append([]int{},",
+        "    1,",
+        "  )",
+        "  AfterNestedParenB = 2",
+        ")",
+      ].join("\n") + "\n",
+    );
+    // (4) Continuous iota block + receive-only channel + multi-ident single line
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/iota_chan.go"),
+      [
+        "package domain",
+        "const OtherIota = 0",
+        "type Step int",
+        "const (",
+        "  IotaOne Step = iota",
+        "  IotaTwo",
+        "  IotaThree",
+        "  IotaFour",
+        ")",
+        "var RecvChan <-chan int",
+      ].join("\n") + "\n",
+    );
+    // (5) Generic type + generic receiver method
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/generic_type.go"),
+      [
+        "package domain",
+        "const OtherGeneric = 0",
+        "type (",
+        "  GenericItem[T any] struct {",
+        "    Val T",
+        "  }",
+        ")",
+        "func (g *GenericItem[T]) Get() T { return g.Val }",
+      ].join("\n") + "\n",
+    );
+    // (6) Unreferenced control file with non-empty defs: must NOT trigger runtime or server
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/unused_decl.go"),
+      "package domain\nconst UnusedDecl = 99\n",
+    );
+
+    const [declMultiR, declCommentR, declNestedR, declIotaR, declGenericR, declUnusedR] = await awaitAllSettledOrThrow([
+      runSynth(synthDecls, "decl-multiline-const", ["server/internal/domain/multiline_const.go"]),
+      runSynth(synthDecls, "decl-comment-var", ["server/internal/domain/comment_var.go"]),
+      runSynth(synthDecls, "decl-nested-paren", ["server/internal/domain/nested_paren_var.go"]),
+      runSynth(synthDecls, "decl-iota-chan", ["server/internal/domain/iota_chan.go"]),
+      runSynth(synthDecls, "decl-generic", ["server/internal/domain/generic_type.go"]),
+      runSynth(synthDecls, "decl-unused", ["server/internal/domain/unused_decl.go"]),
+    ]);
+    assert.deepEqual(declMultiR.platform_targets, []);
+    assert.equal(declMultiR.need_runtime, true, "multiline const A, // comment\\n B = 1, 2 must transitively trigger runtime");
+    assert.deepEqual(declCommentR.platform_targets, []);
+    assert.equal(declCommentR.need_runtime, true, "var // comment\\n A = 1 must transitively trigger runtime");
+    assert.deepEqual(declNestedR.platform_targets, []);
+    assert.equal(declNestedR.need_runtime, true, "grouped var with nested append(...) must not stop before B");
+    assert.deepEqual(declIotaR.platform_targets, []);
+    assert.equal(declIotaR.need_runtime, true, "iota block + <-chan var must transitively trigger runtime");
+    assert.deepEqual(declGenericR.platform_targets, []);
+    assert.equal(declGenericR.need_runtime, true, "grouped generic type + generic receiver must transitively trigger runtime");
+    assert.deepEqual(declUnusedR.platform_targets, []);
+    assert.equal(declUnusedR.need_runtime, false, "unreferenced domain file must stay isolated (no false fallback_all)");
+
     // 2) Unparseable Go fail-closed fallback:
     //    (a) Unterminated block comment in cmd/server/main.go conservatively treats cmd/server as importing all pkgs.
     //    (b) Unterminated raw string in changed internal/broken/b.go conservatively triggers ALL cmds (including runtime).
