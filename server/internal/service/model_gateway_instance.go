@@ -678,11 +678,13 @@ func managedModelTypes(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInst
 	return out, nil
 }
 
-func withholdModelEnv(policy domain.SecurityPolicy, managedTypes []string, secrets []runtimeagent.Secret) []string {
+func withholdModelEnv(policy domain.SecurityPolicy, secrets []runtimeagent.Secret) []string {
+	if !policy.AllModelEnvManaged() {
+		return nil
+	}
 	var out []string
 	for i := range secrets {
-		if policy.AllModelEnvManaged() && domain.ModelEnvType(secrets[i].EnvName) != "" ||
-			domain.ValidBindingEnvName(secrets[i].EnvName, managedTypes) != nil {
+		if domain.ModelEnvType(secrets[i].EnvName) != "" {
 			out = append(out, secrets[i].EnvName)
 			secrets[i].EnvName = ""
 		}

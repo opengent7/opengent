@@ -1162,7 +1162,7 @@ func (s *ModelProviderService) InstanceConfig(ctx context.Context, inst sqlc.Age
 		if err != nil {
 			return err
 		}
-		withheld := withholdModelEnv(policy, cfg.ManagedModelTypes, secrets)
+		withheld := withholdModelEnv(policy, secrets)
 		cfg.Secrets = secrets
 		if readiness.CanDeliverT3SecretStoreKey() && s.box != nil && s.box.Configured() {
 			t3Key, err := deriveInstanceT3SecretStoreKey(s.box, inst)

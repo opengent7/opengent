@@ -282,10 +282,9 @@ func TestModelProviderDirectKeysAndT3SecretStoreKeyFailClosedOnReadiness(t *test
 		require.Len(t, cfgSub.ModelProviders, 1)
 		require.True(t, cfgSub.ModelProviders[0].Substitute)
 		require.Len(t, cfgSub.Secrets, 1)
-		require.Empty(t, cfgSub.Secrets[0].EnvName, "DeliverSubstitute must withhold member OPENAI_API_KEY")
-		cfgSub.Secrets[0].EnvName = "OPENAI_API_KEY"
 		exSub, err := runtimeagent.Expand(cfgSub)
 		require.NoError(t, err)
 		require.NotEqual(t, "sk-member-override", exSub.Env["OPENAI_API_KEY"], "DeliverSubstitute must protect OPENAI_API_KEY in Expand")
+		require.NotEmpty(t, exSub.Warnings, "DeliverSubstitute must warn about conflicting member OPENAI_API_KEY")
 	})
 }

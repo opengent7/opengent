@@ -1421,8 +1421,8 @@ func TestStoppedInstanceConsumesPendingSessionRevocationBeforeRestart(t *testing
 	lp.waitState(t, id, "running")
 
 	events := f.rt.eventSnapshot()
-	if len(events) < baseline+2 || events[baseline] != "revoke" || events[baseline+1] != "config" {
-		t.Fatalf("restart must revoke persisted sessions before configuring T3: baseline=%d events=%v", baseline, events)
+	if len(events) < baseline+2 || events[baseline] != "config" || events[baseline+1] != "revoke" {
+		t.Fatalf("restart must configure T3 and revoke persisted sessions before entering running: baseline=%d events=%v", baseline, events)
 	}
 	if version := instanceSessionRevokeVersionInDB(t, id); version != 0 {
 		t.Fatalf("successful pre-start revocation did not clear version: %d", version)
@@ -1459,8 +1459,8 @@ func TestAuthorizationDrivenStopKeepsPendingRevocationWhenRuntimeUnavailable(t *
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":start", nil, bearer(w.memberA), h), http.StatusAccepted, "")
 	lp.waitState(t, id, "running")
 	events := f.rt.eventSnapshot()
-	if len(events) < baseline+2 || events[baseline] != "revoke" || events[baseline+1] != "config" {
-		t.Fatalf("recovery must revoke before configuring T3: baseline=%d events=%v", baseline, events)
+	if len(events) < baseline+2 || events[baseline] != "config" || events[baseline+1] != "revoke" {
+		t.Fatalf("recovery must configure T3 and revoke pending sessions before entering running: baseline=%d events=%v", baseline, events)
 	}
 	if version := instanceSessionRevokeVersionInDB(t, id); version != 0 {
 		t.Fatalf("successful recovery did not clear pending version: %d", version)

@@ -1268,21 +1268,8 @@ func TestInstanceConfigAndGatewayModelsProtectRoutedTypeWhenDriversDisabled(t *t
 		if !slices.Equal(cfg.ManagedModelTypes, []string{"anthropic", "openai"}) {
 			t.Fatalf("cfg.ManagedModelTypes = %v, want [anthropic openai]", cfg.ManagedModelTypes)
 		}
-		for _, s := range cfg.Secrets {
-			if s.EnvName != "" {
-				t.Fatalf("control plane must withhold routed model env binding %s (%s)", s.FileName, s.EnvName)
-			}
-		}
-		var sawWithheldAudit bool
-		for _, a := range st.auditEntries {
-			if a.action == "useInstanceSecrets" {
-				if raw, ok := a.params["withheld_env_names"].([]any); ok && len(raw) == 2 {
-					sawWithheldAudit = true
-				}
-			}
-		}
-		if !sawWithheldAudit {
-			t.Fatalf("expected useInstanceSecrets audit with both withheld_env_names, got %+v", st.auditEntries)
+		if len(cfg.Secrets) != 2 {
+			t.Fatalf("expected 2 bound secrets passed to runtime for conflict warning under allow_member_keys, got %d", len(cfg.Secrets))
 		}
 
 		cfgDefense := cfg
@@ -1295,10 +1282,9 @@ func TestInstanceConfigAndGatewayModelsProtectRoutedTypeWhenDriversDisabled(t *t
 				Models:  cfg.ModelProviders[0].Models,
 			},
 		}
-		cfgDefense.Secrets = []runtimeagent.Secret{
-			{FileName: "raw-oai", EnvName: "OPENAI_API_KEY", Value: "bypass-oai"},
-			{FileName: "raw-ok", EnvName: "CUSTOM_MEMBER_VAR", Value: "keep-me"},
-		}
+		cfgDefense.Secrets = append(slices.Clone(cfg.Secrets), runtimeagent.Secret{
+			FileName: "raw-ok", EnvName: "CUSTOM_MEMBER_VAR", Value: "keep-me",
+		})
 		cfgDefense.Capabilities = &runtimeagent.Capabilities{
 			MCP: []runtimeagent.MCPPayload{{
 				ID: "mcp_1", Name: "stdio-1", Kind: "stdio", Command: "node",
@@ -1319,13 +1305,16 @@ func TestInstanceConfigAndGatewayModelsProtectRoutedTypeWhenDriversDisabled(t *t
 		if err != nil {
 			t.Fatalf("runtimeagent.Expand: %v", err)
 		}
-		for _, blocked := range []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL"} {
+		for _, blocked := range []string{"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "ANTHROPIC_API_KEY"} {
 			if got, ok := ex.Env[blocked]; ok {
 				t.Fatalf("runtime Expand leaked disabled-driver routed %s into env: %q", blocked, got)
 			}
 			if _, ok := ex.ProtectedEnvKeys[blocked]; !ok {
 				t.Fatalf("runtime Expand omitted %s from ProtectedEnvKeys: %v", blocked, ex.ProtectedEnvKeys)
 			}
+		}
+		if len(ex.Warnings) == 0 {
+			t.Fatal("expected runtime Expand warnings for blocked routed model secrets")
 		}
 		if ex.Env["CUSTOM_MEMBER_VAR"] != "keep-me" || ex.Env["CUSTOM_MCP_VAR"] != "keep-mcp" || ex.Env["CUSTOM_PLG_VAR"] != "keep-plg" {
 			t.Fatalf("non-model custom vars must survive Expand: %v", ex.Env)
