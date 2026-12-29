@@ -120,8 +120,9 @@ parentPort.on("message", (msg) => {
 `;
 
 export function parserPluginsForId(id: string): readonly string[] {
-  if (/\.[jt]sx(?:$|\?)/.test(id)) return ["typescript", "jsx"];
-  if (/\.[cm]?[jt]s(?:$|\?)/.test(id)) return ["typescript"];
+  const pathname = id.split(/[?#]/, 1)[0] ?? "";
+  if (/\.[jt]sx$/i.test(pathname)) return ["typescript", "jsx"];
+  if (/\.[cm]?[jt]s$/i.test(pathname)) return ["typescript"];
   return ["typescript", "jsx"];
 }
 

@@ -82,13 +82,13 @@ export default defineConfig({
             rules: [
               {
                 name: "opengent:parallel-react-compiler-jsx",
-                include: /\.[jt]sx(?:$|\?)/,
+                include: /^[^?#]*\.[jt]sx(?:[?#]|$)/,
                 exclude: babelExclude,
                 codeFilter: reactJsxCodeFilter,
               },
               {
                 name: "opengent:parallel-react-compiler-ts",
-                include: /\.[cm]?[jt]s(?:$|\?)/,
+                include: /^[^?#]*\.[cm]?[jt]s(?:[?#]|$)/,
                 exclude: babelExclude,
                 codeFilter: reactTsCodeFilter,
               },
@@ -96,7 +96,7 @@ export default defineConfig({
           }),
           serveOnly(
             babel({
-              include: /\.[jt]sx(?:$|\?)/,
+              include: /^[^?#]*\.[jt]sx(?:[?#]|$)/,
               exclude: babelExclude,
               sourceMap: enableSourcemap,
               parserOpts: { plugins: ["typescript", "jsx"] },
@@ -105,7 +105,7 @@ export default defineConfig({
           ),
           serveOnly(
             babel({
-              include: /\.[cm]?[jt]s(?:$|\?)/,
+              include: /^[^?#]*\.[cm]?[jt]s(?:[?#]|$)/,
               exclude: babelExclude,
               sourceMap: enableSourcemap,
               parserOpts: { plugins: ["typescript"] },

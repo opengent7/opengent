@@ -44,17 +44,35 @@ describe("parallelReactCompiler", () => {
     ["/src/hooks/useThing.mjs?v=4", ["typescript"]],
     ["/src/hooks/useThing.cjs", ["typescript"]],
     ["/src/hooks/useThing.cjs?v=5", ["typescript"]],
+    ["foo.ts?source=bar.tsx", ["typescript"]],
+    ["foo.mts?source=bar.jsx", ["typescript"]],
+    ["foo.ts#bar.tsx", ["typescript"]],
+    ["foo.tsx?source=bar.ts", ["typescript", "jsx"]],
+    ["foo.jsx?source=bar.mts", ["typescript", "jsx"]],
   ])("selects parser plugins for %s", (id, expected) => {
     expect(parserPluginsForId(id)).toEqual(expected);
   });
 
-  it("compiles angle-bracket type assertions on .mts, .cts, and query-suffixed non-JSX modules", async () => {
+  it("compiles angle-bracket type assertions on .mts, .cts, and query/hash-suffixed non-JSX modules", async () => {
     const pool = new ReactCompilerWorkerPool(ADMIN_WEB_DIR, 2);
     try {
       const sample = "export function useFoo(x: unknown) { return <string>x; }";
-      for (const rel of ["src/useFoo.mts", "src/useFoo.cts", "src/useFoo.mts?x"]) {
+      for (const rel of [
+        "src/useFoo.mts",
+        "src/useFoo.cts",
+        "src/useFoo.mts?x",
+        "src/useFoo.ts?source=bar.tsx",
+        "src/useFoo.mts?source=bar.jsx",
+        "src/useFoo.ts#bar.tsx",
+      ]) {
         const result = await pool.transform(sample, path.join(ADMIN_WEB_DIR, rel), false);
         expect(result?.code).toContain("useFoo");
+      }
+
+      const jsxSample = "export function Comp() { return <span />; }";
+      for (const rel of ["src/Foo.tsx?source=bar.ts", "src/Foo.jsx?source=bar.mts"]) {
+        const result = await pool.transform(jsxSample, path.join(ADMIN_WEB_DIR, rel), false);
+        expect(result?.code).toContain("react/compiler-runtime");
       }
     } finally {
       await pool.close();
