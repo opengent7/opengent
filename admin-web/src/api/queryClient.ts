@@ -95,7 +95,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
         if (!value) continue;
         totalBytes += value.byteLength;
         if (totalBytes > maxBytes) {
-          await reader.cancel().catch(() => undefined);
+          void reader.cancel().catch(() => undefined);
           return null;
         }
         text += decoder.decode(value, { stream: true });
@@ -103,7 +103,7 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
       text += decoder.decode();
       return text;
     } catch {
-      await reader.cancel().catch(() => undefined);
+      void reader.cancel().catch(() => undefined);
       return null;
     } finally {
       reader.releaseLock();

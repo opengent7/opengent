@@ -534,6 +534,51 @@ describe("backoffPollInterval", () => {
       retry_after_seconds: 50,
     });
   });
+
+  it("does not hang when an oversized 429 stream cancel() promise never settles", async () => {
+    const encoder = new TextEncoder();
+    const bigChunk = encoder.encode("x".repeat(70_000));
+    let cancelCalled = false;
+    let index = 0;
+    const hangingCancelStream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          if (index === 0) {
+            index += 1;
+            controller.enqueue(bigChunk);
+          } else {
+            controller.close();
+          }
+        },
+        cancel() {
+          cancelCalled = true;
+          return new Promise<void>(() => {});
+        },
+      },
+      { highWaterMark: 0 },
+    );
+
+    const client = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(
+        async () =>
+          new Response(hangingCancelStream, {
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: { "Content-Type": "application/json", "Retry-After": "35" },
+          }),
+      ),
+    });
+
+    const err = await client.tenants.list().catch((e: unknown) => e);
+    expect(cancelCalled).toBe(true);
+    expect(err).toBeInstanceOf(OpenGentApiError);
+    expect((err as OpenGentApiError).status).toBe(429);
+    expect((err as OpenGentApiError).code).toBe("UNKNOWN");
+    expect((err as OpenGentApiError).details).toEqual({ retry_after_seconds: 35 });
+    expect(hangingCancelStream.locked).toBe(false);
+  });
 });
 
 describe("shouldRetry & ensureRouteQueryData", () => {
