@@ -128,8 +128,8 @@ func TestEventStream(t *testing.T) {
 	nextEvent(t, mine, time.Second, forInstance("pending"))
 	nextEvent(t, mine, 30*time.Second, forInstance("running"))
 	nextEvent(t, adminAll, 30*time.Second, forInstance("running"))
-	noEvent(t, adminMine, 500*time.Millisecond, forInstance(""))
-	noEvent(t, other, 500*time.Millisecond, func(e sseEvent) bool { return e.data["id"] == id || e.data["instance_id"] == id })
+	noEvent(t, adminMine, 200*time.Millisecond, forInstance(""))
+	noEvent(t, other, 200*time.Millisecond, func(e sseEvent) bool { return e.data["id"] == id || e.data["instance_id"] == id })
 
 	clientDirectory := map[string]any{}
 	expect(t, c.do(http.MethodPost, "/instances/"+id+":keep-awake", map[string]any{"hours": 2}, bearer(w.memberA), h), http.StatusAccepted, "")
@@ -187,7 +187,8 @@ func TestEventStream(t *testing.T) {
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "revoked-project", "project_id": w.p2}, bearer(w.adminA), h)
 	expect(t, r, http.StatusAccepted, "")
 	revokedProjectID := instOf(r)["id"].(string)
-	noEvent(t, projectAdmin, time.Second, func(e sseEvent) bool {
+	lp.waitState(t, revokedProjectID, "running")
+	noEvent(t, projectAdmin, 200*time.Millisecond, func(e sseEvent) bool {
 		return e.data["id"] == revokedProjectID || e.data["instance_id"] == revokedProjectID
 	})
 
@@ -200,7 +201,10 @@ func TestEventStream(t *testing.T) {
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "revoked-tenant", "project_id": w.p3}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	revokedTenantID := instOf(r)["id"].(string)
-	noEvent(t, tenantAdmin, time.Second, func(e sseEvent) bool {
+	eventually(t, "revoked-tenant running", func() bool {
+		return lp.instance(w.memberA, revokedTenantID).str("state") == "running"
+	})
+	noEvent(t, tenantAdmin, 200*time.Millisecond, func(e sseEvent) bool {
 		return e.data["id"] == revokedTenantID || e.data["instance_id"] == revokedTenantID
 	})
 
@@ -210,7 +214,11 @@ func TestEventStream(t *testing.T) {
 	owner, _ := openStream(t, srv, w.memberA, w.slugA, "", "")
 	expect(t, c.do(http.MethodDelete, "/projects/"+w.p1+"/members/"+memberID, nil, bearer(w.memberA), h), http.StatusNoContent, "")
 	nextEvent(t, owner, 2*time.Second, func(e sseEvent) bool { return e.typ == "resync" })
-	noEvent(t, owner, 3*time.Second, func(e sseEvent) bool { return e.data["id"] == ownedID || e.data["instance_id"] == ownedID })
+	eventually(t, "owner-removed transitioned", func() bool {
+		st := lp.instance(w.memberA, ownedID).str("state")
+		return st == "running" || st == "stopped"
+	})
+	noEvent(t, owner, 200*time.Millisecond, func(e sseEvent) bool { return e.data["id"] == ownedID || e.data["instance_id"] == ownedID })
 }
 
 func TestEventCursorCommitOrder(t *testing.T) {

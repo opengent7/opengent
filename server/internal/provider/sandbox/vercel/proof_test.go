@@ -85,6 +85,7 @@ func (x *fixture) rewrite(t *testing.T, path string, edit func(map[string]any)) 
 }
 
 func TestRejectMismatchedSessionBeforeDelivery(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	req := x.req("ins_a", "")
 	require.NoError(t, x.d.Ensure(t.Context(), x.target, req))
@@ -97,6 +98,7 @@ func TestRejectMismatchedSessionBeforeDelivery(t *testing.T) {
 }
 
 func TestRejectForeignSnapshotBeforeDeletingSandbox(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	req := x.req("ins_a", "")
 	require.NoError(t, x.d.Ensure(t.Context(), x.target, req))
@@ -114,8 +116,10 @@ func TestRejectForeignSnapshotBeforeDeletingSandbox(t *testing.T) {
 }
 
 func TestRetryBusySnapshotOnlyAfterRecheck(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{http.StatusConflict, http.StatusUnprocessableEntity} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			x.f.KeepOrphans = true
 			req := x.req("ins_a", "")
@@ -130,6 +134,7 @@ func TestRetryBusySnapshotOnlyAfterRecheck(t *testing.T) {
 }
 
 func TestRejectUnprovenOrphansWithoutProofStore(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := t.Context()
 	x.f.KeepOrphans = true
@@ -152,8 +157,10 @@ func (x *fixture) restart() {
 }
 
 func TestProofSurvivesCleanupFailuresAndRestart(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"load", "intent", "after primary", "orphan", "clear"} {
 		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			x.f.KeepOrphans = true
 			store := &proofStore{}
@@ -209,6 +216,7 @@ func TestProofSurvivesCleanupFailuresAndRestart(t *testing.T) {
 }
 
 func TestProofFollowsAutomaticSnapshotsAndRetention(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.target.Settings.SnapshotRetention = 3
 	x.f.KeepOrphans = true
@@ -236,8 +244,10 @@ func TestProofFollowsAutomaticSnapshotsAndRetention(t *testing.T) {
 }
 
 func TestProofRejectsChangedSourceAndSameNameReplacement(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"expired", "stopped", "orphan", "session", "changed id"} {
 		t.Run(stage, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			store := &proofStore{}
 			x.d.Proofs = store
@@ -292,6 +302,7 @@ func TestProofRejectsChangedSourceAndSameNameReplacement(t *testing.T) {
 }
 
 func TestLegacyOwnershipRequiresCompleteEvidence(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := t.Context()
 	req := x.req("ins_a", "")
@@ -349,6 +360,7 @@ func TestLegacyOwnershipRequiresCompleteEvidence(t *testing.T) {
 }
 
 func TestProofRejectsMalformedStateAndScopeDrift(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := t.Context()
 	store := &proofStore{}
@@ -395,6 +407,7 @@ func TestProofRejectsMalformedStateAndScopeDrift(t *testing.T) {
 }
 
 func TestSameInstanceConcurrencyAndProofCAS(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := t.Context()
 	store := &proofStore{}
@@ -423,8 +436,10 @@ func TestSameInstanceConcurrencyAndProofCAS(t *testing.T) {
 }
 
 func TestConflictCannotAdoptUnrelatedResources(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"foreign owner", "unrelated conflict", "owned"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			req := x.req("ins_a", "")
 			require.NoError(t, x.d.Ensure(t.Context(), x.target, req))
@@ -471,6 +486,7 @@ func TestConflictCannotAdoptUnrelatedResources(t *testing.T) {
 }
 
 func TestRouterRefusesReplacementBetweenInitAndDelivery(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	var afterInit atomic.Bool
 	x.intercept(t, func(w http.ResponseWriter, r *http.Request) bool {
@@ -497,8 +513,10 @@ func TestRouterRefusesReplacementBetweenInitAndDelivery(t *testing.T) {
 }
 
 func TestPrimaryDeleteBusyRechecksAndDoesNotTouchSnapshots(t *testing.T) {
+	t.Parallel()
 	for _, status := range []int{409, 422, 503} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			x.f.KeepOrphans = true
 			x.d.Proofs = &proofStore{}
@@ -519,6 +537,7 @@ func TestPrimaryDeleteBusyRechecksAndDoesNotTouchSnapshots(t *testing.T) {
 }
 
 func TestDeleteCancellationLeavesIntentAndSnapshot(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	store := &proofStore{}
 	x.d.Proofs = store
@@ -544,6 +563,7 @@ func TestDeleteCancellationLeavesIntentAndSnapshot(t *testing.T) {
 }
 
 func TestRevalidateOrphanImmediatelyBeforeDelete(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.d.Proofs = &proofStore{}
 	x.f.KeepOrphans = true
@@ -563,8 +583,10 @@ func TestRevalidateOrphanImmediatelyBeforeDelete(t *testing.T) {
 }
 
 func TestDeliveryRejectsUnboundSnapshotsAndUnknownPagination(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"id", "sourceSessionId", "sandboxName", "teamId", "projectId", "status", "unknown source", "cursor"} {
 		t.Run(field, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			req := x.req("ins_a", "")
 			require.NoError(t, x.d.Ensure(t.Context(), x.target, req))
@@ -587,6 +609,7 @@ func TestDeliveryRejectsUnboundSnapshotsAndUnknownPagination(t *testing.T) {
 }
 
 func TestDeleteRejectsMismatchedAcknowledgment(t *testing.T) {
+	t.Parallel()
 	for _, snapshot := range []bool{false, true} {
 		x := setup(t)
 		x.d.Proofs = &proofStore{}
@@ -612,6 +635,7 @@ func TestDeleteRejectsMismatchedAcknowledgment(t *testing.T) {
 }
 
 func TestEnsureWaitsForStoppingSession(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.d.Proofs = &proofStore{}
 	var busy atomic.Bool
@@ -629,6 +653,7 @@ func TestEnsureWaitsForStoppingSession(t *testing.T) {
 }
 
 func TestCommandsRejectChangedOrMissingHandles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ command, session string }{
 		{"cmd_changed", "sbx_current"},
 		{"cmd_original", "sbx_replaced"},
@@ -653,6 +678,7 @@ func TestCommandsRejectChangedOrMissingHandles(t *testing.T) {
 }
 
 func TestEphemeralAbsenceRequiresVerifiedHandleAndNoResidualObject(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	req := x.req("ins_ephemeral", "")
 	req.Instance.DataClass = "ephemeral"
@@ -669,6 +695,7 @@ func TestEphemeralAbsenceRequiresVerifiedHandleAndNoResidualObject(t *testing.T)
 }
 
 func TestMissingSnapshotOrChangedResumeNeverStartsAnotherSession(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.d.Proofs = &proofStore{}
 	var resume atomic.Bool
@@ -703,6 +730,7 @@ func TestMissingSnapshotOrChangedResumeNeverStartsAnotherSession(t *testing.T) {
 }
 
 func TestTransientNotFoundCannotTombstoneALiveSandbox(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	store := &proofStore{}
 	x.d.Proofs = store
@@ -718,6 +746,7 @@ func TestTransientNotFoundCannotTombstoneALiveSandbox(t *testing.T) {
 }
 
 func TestStopMustVerifyReceiptAndSourceSession(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.d.Proofs = &proofStore{}
 	x.intercept(t, func(w http.ResponseWriter, r *http.Request) bool {
@@ -738,6 +767,7 @@ func TestStopMustVerifyReceiptAndSourceSession(t *testing.T) {
 }
 
 func TestReplayedStopAttemptCannotStopResumedSession(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.d.Proofs = &proofStore{}
 	req := x.req("ins_a", "")
@@ -756,8 +786,10 @@ func TestReplayedStopAttemptCannotStopResumedSession(t *testing.T) {
 }
 
 func TestProofCannotReplaceLiveOwnershipEvidence(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"tags", "sourceSandboxName", "project", "account", "missing account"} {
 		t.Run(field, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			store := &proofStore{}
 			x.d.Proofs = store
@@ -806,6 +838,7 @@ func TestProofCannotReplaceLiveOwnershipEvidence(t *testing.T) {
 }
 
 func TestStoppedSessionCannotRevertToAnOlderSnapshot(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.target.Settings.SnapshotRetention = 3
 	x.d.Proofs = &proofStore{}
@@ -830,6 +863,7 @@ func TestStoppedSessionCannotRevertToAnOlderSnapshot(t *testing.T) {
 }
 
 func TestStoppedSessionMayReferToItsPreviousBootSnapshot(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.d.Proofs = &proofStore{}
 	var source atomic.Value
@@ -852,8 +886,10 @@ func TestStoppedSessionMayReferToItsPreviousBootSnapshot(t *testing.T) {
 }
 
 func TestRecheckRefusesTransitionalSessionBeforeToken(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"pending", "snapshotting"} {
 		t.Run(status, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			req := x.req("ins_a", "")
 			require.NoError(t, x.d.Ensure(t.Context(), x.target, req))
@@ -872,8 +908,10 @@ func TestRecheckRefusesTransitionalSessionBeforeToken(t *testing.T) {
 }
 
 func TestLegacyRunningSnapshotRequiresAnOwnedSourceSession(t *testing.T) {
+	t.Parallel()
 	for _, defect := range []string{"foreign", "missing", "unverified", "valid"} {
 		t.Run(defect, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			ctx := t.Context()
 			req := x.req("ins_a", "")
@@ -923,6 +961,7 @@ func TestLegacyRunningSnapshotRequiresAnOwnedSourceSession(t *testing.T) {
 }
 
 func TestDeleteDoesNotFollowAReplacementWhileBusy(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	ctx := t.Context()
 	req := x.req("ins_a", "")
@@ -940,6 +979,7 @@ func TestDeleteDoesNotFollowAReplacementWhileBusy(t *testing.T) {
 }
 
 func TestCleanupRejectsConflictingFinalSnapshot(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	x.d.Proofs = &proofStore{}
 	x.intercept(t, func(w http.ResponseWriter, r *http.Request) bool {
@@ -967,9 +1007,11 @@ func TestCleanupRejectsConflictingFinalSnapshot(t *testing.T) {
 }
 
 func TestCreateAndResumePinPendingSession(t *testing.T) {
+	t.Parallel()
 	for _, stage := range []string{"create", "resume"} {
 		for _, outcome := range []string{"ready", "replaced", "no tags"} {
 			t.Run(stage+" "+outcome, func(t *testing.T) {
+				t.Parallel()
 				x := setup(t)
 				x.d.Proofs = &proofStore{}
 				var starts atomic.Int32
@@ -1017,8 +1059,10 @@ func TestCreateAndResumePinPendingSession(t *testing.T) {
 }
 
 func TestSnapshotListRejectsContradictoryScopeAndCount(t *testing.T) {
+	t.Parallel()
 	for _, field := range []string{"teamId", "projectId", "sandboxName", "count"} {
 		t.Run(field, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			x.rewrite(t, "/v2/sandboxes/snapshots", func(body map[string]any) {
 				item := map[string]any{"id": "snap_1", "sourceSessionId": "sbx_1", "status": "created"}

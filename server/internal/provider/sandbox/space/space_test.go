@@ -188,8 +188,10 @@ func TestSpaceTemplateRemoverAndEphemeral(t *testing.T) {
 }
 
 func TestSpaceDeleteDuringPause(t *testing.T) {
+	t.Parallel()
 	for _, hidden := range []int{3, 4, e2bwire.MissingPolls} {
 		t.Run(fmt.Sprintf("hidden_for_%d", hidden), func(t *testing.T) {
+			t.Parallel()
 			f, d, target, _ := setup(t)
 			ctx := t.Context()
 			req := ensureReq("ins_hidden")
@@ -213,6 +215,7 @@ func TestSpaceDeleteDuringPause(t *testing.T) {
 	}
 
 	t.Run("interrupted verification", func(t *testing.T) {
+		t.Parallel()
 		f, d, target, _ := setup(t)
 		req := ensureReq("ins_interrupt")
 		require.NoError(t, d.Ensure(t.Context(), target, req))
@@ -244,8 +247,10 @@ func (r *spaceRegistry) ClaimSandboxTemplateBuild(context.Context, sandbox.Targe
 }
 
 func TestSpaceRecoverRegisteredBuild(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"ready", "waiting", "building", "failed", "replaced", "different build", "unavailable"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			f, d, target, _ := setup(t)
 			registry := &spaceRegistry{}
 			d.Templates = registry
@@ -300,9 +305,11 @@ func TestSpaceRecoverRegisteredBuild(t *testing.T) {
 }
 
 func TestSpaceFailedBuildRetry(t *testing.T) {
+	t.Parallel()
 	for _, old := range []string{"failed", "error", "waiting", "building", "ready", "unknown", "mismatch", "unavailable", "missing", "legacy", "republished", "replaced", "alias unavailable"} {
 		for _, next := range []string{"same", "different", "replay"} {
 			t.Run(old+"/"+next, func(t *testing.T) {
+				t.Parallel()
 				req := ensureReq("ins_retry")
 				name, _, _ := TemplateName(req.Image, req.Resources)
 				original := sandbox.Template{Name: name, ResourceID: "a", BuildID: "j", Status: "failed"}

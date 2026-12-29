@@ -258,7 +258,14 @@ func newNodeHarness(t *testing.T, prov Provider, stateDir string) *nodeHarness {
 
 func (h *nodeHarness) reload(prov Provider) *nodeHarness {
 	h.t.Helper()
-	return newNodeHarness(h.t, prov, h.dir)
+	nh := newNodeHarness(h.t, prov, h.dir)
+	if h.a.ops.maxInstances > 0 {
+		nh.a.ops.maxInstances = h.a.ops.maxInstances
+	}
+	if h.a.ops.maxTombstones > 0 {
+		nh.a.ops.maxTombstones = h.a.ops.maxTombstones
+	}
+	return nh
 }
 
 func (h *nodeHarness) drain() {
@@ -748,11 +755,13 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 
 	genOps := newOrderedOps(2)
 	opOldGen, opNewGen := genOps[0], genOps[1]
+	const testInstCap = 32
 	fCap := newFake()
 	hCap := newNodeHarness(t, fCap, t.TempDir())
+	hCap.a.ops.maxInstances = testInstCap
 	fCap.instances["ins_cap_0000"] = docker.StateRunning
 	mustBegin(t, hCap.a.ops, "ins_cap_0000", "ensure", opNewGen+".1", 1)
-	for i := 1; i < maxTrackedInstances; i++ {
+	for i := 1; i < testInstCap; i++ {
 		id := fmt.Sprintf("ins_cap_%04d", i)
 		hCap.a.ops.instances[id] = &instanceOpRecord{
 			LastEnsureOpBase: opNewGen, LastOpBase: opNewGen,
@@ -761,10 +770,10 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		hCap.a.ops.order = append(hCap.a.ops.order, id)
 	}
 	if err := hCap.a.ops.persistLocked(); err != nil {
-		t.Fatalf("persist 4096 live instances: %v", err)
+		t.Fatalf("persist %d live instances: %v", testInstCap, err)
 	}
 	if err := hCap.a.ops.begin("ins_cap_4096", "ensure", opNewGen+".1", 1); !errors.Is(err, errOpTrackerCapacityExceeded) {
-		t.Fatalf("4097th insert with 4096 live instances must fail closed, got %v", err)
+		t.Fatalf("cap+1 insert with %d live instances must fail closed, got %v", testInstCap, err)
 	}
 	hCapR := hCap.reload(fCap)
 	assertResErr(t, hCapR.run(stopOp(opOldGen+".1", "ins_cap_0000", opOldGen, false, 0)), provider.CodeStaleStop, "stale Stop on live instance 0 after WAL reload")
@@ -775,11 +784,11 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	origPath := hCapR.a.ops.statePath
 	hCapR.a.ops.statePath = filepath.Join(newBlockerFile(t), opStateFileName)
 	if err := hCapR.a.ops.begin("ins_cap_4096", "stop", opNewGen+".2", 1); err == nil {
-		t.Fatal("expected persist failure on 4097th instance evicting deleted slot")
+		t.Fatal("expected persist failure on cap+1 instance evicting deleted slot")
 	}
-	if len(hCapR.a.ops.instances) != maxTrackedInstances || len(hCapR.a.ops.order) != maxTrackedInstances {
+	if len(hCapR.a.ops.instances) != testInstCap || len(hCapR.a.ops.order) != testInstCap {
 		t.Fatalf("tracker sizes after failed eviction rollback = (%d, %d), want (%d, %d)",
-			len(hCapR.a.ops.instances), len(hCapR.a.ops.order), maxTrackedInstances, maxTrackedInstances)
+			len(hCapR.a.ops.instances), len(hCapR.a.ops.order), testInstCap, testInstCap)
 	}
 	if rec := hCapR.a.ops.instances["ins_cap_0000"]; rec == nil || rec.LastEnsureOpBase != opNewGen {
 		t.Fatalf("evicted deleted instance ins_cap_0000 not restored on WAL failure: %+v", rec)
@@ -981,9 +990,12 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		assertResOK(t, next(t, hNT.ch).GetResult(), "op_nt.1", transientDetail+"->exited replay")
 	}
 
+	const testTombCap = 64
 	fTomb := newFake()
 	hTomb1 := newNodeHarness(t, fTomb, t.TempDir())
-	for i := range maxTrackedInstances {
+	hTomb1.a.ops.maxInstances = testInstCap
+	hTomb1.a.ops.maxTombstones = testTombCap
+	for i := range testInstCap {
 		id := fmt.Sprintf("ins_del_active_%04d", i)
 		hTomb1.a.ops.instances[id] = &instanceOpRecord{
 			Deleted: true, MaxFenceSeq: uint64(100000 + i), LastOpBase: opNewGen,
@@ -991,7 +1003,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		}
 		hTomb1.a.ops.order = append(hTomb1.a.ops.order, id)
 	}
-	for i := range maxDeletedTombstones {
+	for i := range testTombCap {
 		id := fmt.Sprintf("ins_tomb_%05d", i)
 		hTomb1.a.ops.deletedTombstones[id] = deletedTombstone{MaxFenceSeq: uint64(i + 1), LastOpBase: opNewGen, LastAttempt: 1}
 	}
@@ -1004,9 +1016,9 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	if err := hTomb2.a.ops.begin("ins_brand_new_fail", "ensure", opNewGen+".1", 1); err == nil {
 		t.Fatal("expected persist failure during full tombstone eviction")
 	}
-	if len(hTomb2.a.ops.deletedTombstones) != maxDeletedTombstones || len(hTomb2.a.ops.tombstoneOrder) != maxDeletedTombstones {
+	if len(hTomb2.a.ops.deletedTombstones) != testTombCap || len(hTomb2.a.ops.tombstoneOrder) != testTombCap {
 		t.Fatalf("tombstone rollback sizes = (%d, %d), want (%d, %d)",
-			len(hTomb2.a.ops.deletedTombstones), len(hTomb2.a.ops.tombstoneOrder), maxDeletedTombstones, maxDeletedTombstones)
+			len(hTomb2.a.ops.deletedTombstones), len(hTomb2.a.ops.tombstoneOrder), testTombCap, testTombCap)
 	}
 	if _, keptOldest := hTomb2.a.ops.deletedTombstones["ins_tomb_00000"]; !keptOldest {
 		t.Fatal("failed WAL write rollback must restore popped oldest tombstone ins_tomb_00000")
@@ -1014,9 +1026,9 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	hTomb2.a.ops.statePath = origTombPath
 	assertResOK(t, hTomb2.run(ensureOp(opOldGen+".1", "ins_brand_new_after_cap", "", 1)), "", "first Ensure at full tombstone cap")
 	fTomb.assertState(t, "ins_brand_new_after_cap", docker.StateRunning, "new instance at cap")
-	if len(hTomb2.a.ops.deletedTombstones) != maxDeletedTombstones || len(hTomb2.a.ops.tombstoneOrder) != maxDeletedTombstones {
+	if len(hTomb2.a.ops.deletedTombstones) != testTombCap || len(hTomb2.a.ops.tombstoneOrder) != testTombCap {
 		t.Fatalf("post-eviction tombstone count = (%d, %d), want (%d, %d)",
-			len(hTomb2.a.ops.deletedTombstones), len(hTomb2.a.ops.tombstoneOrder), maxDeletedTombstones, maxDeletedTombstones)
+			len(hTomb2.a.ops.deletedTombstones), len(hTomb2.a.ops.tombstoneOrder), testTombCap, testTombCap)
 	}
 	assertResErr(t, hTomb2.run(ensureOp(opNewGen+".1", "ins_del_active_0000", "", 100000)), "ATTEMPT_SUPERSEDED", "replayed Ensure on evicted deleted instance")
 
@@ -1362,12 +1374,12 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 
 	fStarve := &starvationFakeProvider{
 		fakeProvider: newFake(),
-		hangIDs:      map[string]bool{"ins_rr_1": true, "ins_rr_2": true, "ins_rr_3": true},
-		hangDur:      40 * time.Millisecond,
+		failIDs:      map[string]bool{"ins_rr_1": true, "ins_rr_2": true},
+		blockIDs:     map[string]bool{"ins_rr_3": true},
 		counts:       map[string]int{},
 	}
 	hStarve := newNodeHarness(t, fStarve, "")
-	hStarve.a.reconcileBudget = 115 * time.Millisecond
+	hStarve.a.reconcileBudget = 30 * time.Millisecond
 	for _, id := range []string{"ins_rr_1", "ins_rr_2", "ins_rr_3", "ins_rr_4"} {
 		mustBegin(t, hStarve.a.ops, id, "stop", "op_"+id+".1", 1)
 	}
@@ -1978,23 +1990,22 @@ func (p *blockingStopProvider) StopContainer(_ context.Context, _, expectedConta
 
 type starvationFakeProvider struct {
 	*fakeProvider
-	hangIDs map[string]bool
-	hangDur time.Duration
-	counts  map[string]int
+	failIDs  map[string]bool
+	blockIDs map[string]bool
+	counts   map[string]int
 }
 
 func (p *starvationFakeProvider) Status(ctx context.Context, id string) (docker.Status, error) {
 	p.mu.Lock()
 	p.counts[id]++
-	hang, dur := p.hangIDs[id], p.hangDur
+	fail, block := p.failIDs[id], p.blockIDs[id]
 	p.mu.Unlock()
-	if hang {
-		select {
-		case <-time.After(dur):
-			return docker.Status{}, context.DeadlineExceeded
-		case <-ctx.Done():
-			return docker.Status{}, ctx.Err()
-		}
+	if fail {
+		return docker.Status{}, context.DeadlineExceeded
+	}
+	if block {
+		<-ctx.Done()
+		return docker.Status{}, ctx.Err()
 	}
 	return p.fakeProvider.Status(ctx, id)
 }

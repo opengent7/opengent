@@ -12,6 +12,7 @@ import (
 )
 
 func TestSSHPreflightRequiresAndReportsSystemdCapabilityBoundary(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, systemctl, want string
 		v2, success           bool
@@ -25,6 +26,7 @@ func TestSSHPreflightRequiresAndReportsSystemdCapabilityBoundary(t *testing.T) {
 		{"current version", "echo 'systemd 257 (257.8)'; echo '+PAM'", "systemd: 257", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			root, err := os.OpenRoot(dir)
 			if err != nil {

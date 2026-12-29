@@ -192,6 +192,22 @@ type opTracker struct {
 	fs                walFS
 	syncDirFn         func(string) error
 	commitTxFn        func(string) error
+	maxInstances      int
+	maxTombstones     int
+}
+
+func (t *opTracker) instanceCap() int {
+	if t.maxInstances > 0 {
+		return t.maxInstances
+	}
+	return maxTrackedInstances
+}
+
+func (t *opTracker) tombstoneCap() int {
+	if t.maxTombstones > 0 {
+		return t.maxTombstones
+	}
+	return maxDeletedTombstones
 }
 
 func newOpTracker() *opTracker {
@@ -324,7 +340,7 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 		return cur, recordMutation{}, nil
 	}
 	var mut recordMutation
-	if len(t.order) >= maxTrackedInstances {
+	if len(t.order) >= t.instanceCap() {
 		evictIdx := -1
 		var (
 			evictTomb    deletedTombstone
@@ -380,7 +396,7 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 				mut.prevEvictedTomb = prev
 				mut.hadEvictedTomb = true
 			} else {
-				if len(t.deletedTombstones) >= maxDeletedTombstones {
+				if len(t.deletedTombstones) >= t.tombstoneCap() {
 					if len(t.tombstoneOrder) != len(t.deletedTombstones) {
 						t.tombstoneOrder = sortTombstoneKeysOldestFirst(t.deletedTombstones)
 					}

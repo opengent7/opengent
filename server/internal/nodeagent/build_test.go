@@ -340,6 +340,7 @@ func TestBuildRunnerBuildsAndPublishes(t *testing.T) {
 }
 
 func TestBuildRunnerFailures(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, mode   string
 		mutate       func(*tunnelv1.RunImageBuild)
@@ -355,6 +356,7 @@ func TestBuildRunnerFailures(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			env := newBuildEnv(t, c.mode)
 			m := buildMsg(t, env, "cib_x", testSpec)
 			if c.mutate != nil {
@@ -377,6 +379,7 @@ func TestBuildRunnerFailures(t *testing.T) {
 }
 
 func TestBuildRunnerFailureMessages(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name, mode, code, want, notWant string
 	}{
@@ -386,6 +389,7 @@ func TestBuildRunnerFailureMessages(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			env := newBuildEnv(t, c.mode)
 			m := buildMsg(t, env, "cib_x", testSpec)
 			env.agent.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_RunImageBuild{RunImageBuild: m}})
@@ -402,11 +406,13 @@ func TestBuildRunnerFailureMessages(t *testing.T) {
 }
 
 func TestBuildRunnerCancel(t *testing.T) {
+	t.Parallel()
 	for reason, want := range map[string][2]string{
 		"cancelled": {domain.BuildCancelled, ""},
 		"timeout":   {domain.BuildFailed, domain.BuildErrTimeout},
 	} {
 		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
 			env := newBuildEnv(t, "block")
 			m := buildMsg(t, env, "cib_c", testSpec)
 			env.agent.HandleControl(context.Background(), &tunnelv1.ControlMessage{Payload: &tunnelv1.ControlMessage_RunImageBuild{RunImageBuild: m}})

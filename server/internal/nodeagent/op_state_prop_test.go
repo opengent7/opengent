@@ -788,7 +788,9 @@ func TestOpTrackerCapacityEvictionAndNonWedgingProp(t *testing.T) {
 			tr.order = append(tr.order, id)
 		}
 
-		rem := maxTrackedInstances - len(tr.order)
+		const testInstCap = 32
+		tr.maxInstances = testInstCap
+		rem := testInstCap - len(tr.order)
 		for i := range rem {
 			id := fmt.Sprintf("ins_unk_rej_%04d", i)
 			opRej := fmt.Sprintf("%s.%d", makeOp(10+i%100), 1)
@@ -853,7 +855,7 @@ func TestOpTrackerCapacityEvictionAndNonWedgingProp(t *testing.T) {
 			}
 
 			tr.mu.Lock()
-			if len(tr.instances) != len(tr.order) || len(tr.instances) > maxTrackedInstances {
+			if len(tr.instances) != len(tr.order) || len(tr.instances) > testInstCap {
 				tr.mu.Unlock()
 				t.Fatalf("step %d: cap violated instances=%d order=%d", step, len(tr.instances), len(tr.order))
 			}

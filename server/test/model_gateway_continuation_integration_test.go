@@ -355,9 +355,9 @@ func TestModelGatewayContinuation(t *testing.T) {
 	}
 	refused(identity, addr, cont(unstored), http.StatusBadRequest, "CONTINUATION_EXPIRED")
 
-	short := serve(time.Second)
+	short := serve(80 * time.Millisecond)
 	rShort := ok(identity, short, body("gpt-slug", ""), keyB, "")
-	time.Sleep(1200 * time.Millisecond)
+	time.Sleep(120 * time.Millisecond)
 	refused(identity, short, cont(rShort), http.StatusBadRequest, "CONTINUATION_EXPIRED")
 	if _, err := service.NewLLMUsageService(db, discard).PruneUsage(ctx, time.Now()); err != nil {
 		t.Fatal(err)

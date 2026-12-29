@@ -92,6 +92,7 @@ func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
 	}
 	for _, tc := range blockedCases {
 		t.Run(tc.wrapper+" "+strings.Join(tc.args, " "), func(t *testing.T) {
+			t.Parallel()
 			cmd := exec.CommandContext(t.Context(), "sh", append([]string{filepath.Join(binDir, tc.wrapper)}, tc.args...)...)
 			out, err := cmd.CombinedOutput()
 			if err == nil {
@@ -115,6 +116,7 @@ func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
 	}
 	for _, tc := range overrideCases {
 		t.Run("override/"+tc.wrapper, func(t *testing.T) {
+			t.Parallel()
 			home := t.TempDir()
 			curDir := filepath.Join(home, ".opengent", "cli", tc.key, "current")
 			if err := os.MkdirAll(curDir, 0o700); err != nil {
@@ -147,6 +149,7 @@ func TestRuntimeWrapperScriptsR8Guards(t *testing.T) {
 	}
 
 	t.Run("allowed non-login invocations pass through", func(t *testing.T) {
+		t.Parallel()
 		home := t.TempDir()
 		for _, pathParts := range [][]string{
 			{".opengent", "cli", "claude-code", "current", "opengent-entry"},

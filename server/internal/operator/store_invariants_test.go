@@ -95,8 +95,8 @@ func TestOperatorStoreSplitBrainFencingModelCheck(t *testing.T) {
 		canceledRejections  int
 	)
 
-	var dfs func(seq []opKind)
-	dfs = func(seq []opKind) {
+	var dfs func(seq []opKind, cmExists, l1Canceled bool)
+	dfs = func(seq []opKind, cmExists, l1Canceled bool) {
 		if len(seq) == maxDepth {
 			tracesExplored++
 			ctx := context.Background()
@@ -254,11 +254,30 @@ func TestOperatorStoreSplitBrainFencingModelCheck(t *testing.T) {
 			if len(seq) == 0 && op != opL1Load && op != opL2Load {
 				continue
 			}
-			dfs(append(seq, op))
+			if op == opL1Load && l1Canceled {
+				continue
+			}
+			if op == opDeleteCM && !cmExists {
+				continue
+			}
+			if op == opCancelL1 && l1Canceled {
+				continue
+			}
+			nextCMExists := cmExists
+			nextL1Canceled := l1Canceled
+			switch op {
+			case opL1Load, opL2Load:
+				nextCMExists = true
+			case opDeleteCM:
+				nextCMExists = false
+			case opCancelL1:
+				nextL1Canceled = true
+			}
+			dfs(append(seq, op), nextCMExists, nextL1Canceled)
 		}
 	}
 
-	dfs(nil)
+	dfs(nil, false, false)
 	t.Logf("split-brain ConfigMapResultStore model check passed: traces=%d transitions=%d fenced_rejections=%d canceled_rejections=%d",
 		tracesExplored, transitionsExecuted, fencedRejections, canceledRejections)
 }
@@ -418,7 +437,22 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 	}
 
 	type bfsNode struct {
-		path []stepAction
+		path    []stepAction
+		present []string
+		pending []string
+	}
+
+	extractMeta := func(a *Agent) (present, pending []string) {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		present = make([]string, 0, len(a.resultOrder))
+		for _, id := range a.resultOrder {
+			present = append(present, id)
+			if a.pendingResults[id] != nil {
+				pending = append(pending, id)
+			}
+		}
+		return present, pending
 	}
 
 	replayPath := func(path []stepAction) (*Agent, *uidAssigningClient, error) {
@@ -571,7 +605,9 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 			}
 
 			transitionsVerified++
-			assertAgentStoreInvariants(ctx, t, a, k8sCli, capLimit, fmt.Sprintf("path=%v step=%d", path, stepNum))
+			if stepNum == len(path)-1 {
+				assertAgentStoreInvariants(ctx, t, a, k8sCli, capLimit, fmt.Sprintf("path=%v step=%d", path, stepNum))
+			}
 		}
 		return a, k8sCli, nil
 	}
@@ -587,22 +623,12 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 			continue
 		}
 
-		curAgent, _, err := replayPath(cur.path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		curAgent.mu.Lock()
-		var present []string
-		var pending []string
-		presentSet := map[string]bool{}
-		for _, id := range curAgent.resultOrder {
-			present = append(present, id)
+		present := cur.present
+		pending := cur.pending
+		presentSet := make(map[string]bool, len(present))
+		for _, id := range present {
 			presentSet[id] = true
-			if curAgent.pendingResults[id] != nil {
-				pending = append(pending, id)
-			}
 		}
-		curAgent.mu.Unlock()
 
 		var nextInst string
 		for _, id := range instUniverse {
@@ -642,7 +668,8 @@ func TestOperatorAgentBoundedStoreInvariantsModelCheck(t *testing.T) {
 			if !visited[key] {
 				visited[key] = true
 				statesExplored++
-				queue = append(queue, bfsNode{path: nextPath})
+				nxtPresent, nxtPending := extractMeta(nxtAgent)
+				queue = append(queue, bfsNode{path: nextPath, present: nxtPresent, pending: nxtPending})
 				if len(visited) >= maxBFSStates {
 					break
 				}

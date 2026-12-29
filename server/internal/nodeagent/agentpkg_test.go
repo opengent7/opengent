@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,6 +56,8 @@ func TestPackageCachePrepare(t *testing.T) {
 	other, otherSHA := packageTarball(t, "codex", "0.162.1", nodePlatform())
 	slow, slowSHA := packageTarball(t, "opencode", "1.0.0", nodePlatform())
 	release := make(chan struct{})
+	var releaseOnce sync.Once
+	closeRelease := func() { releaseOnce.Do(func() { close(release) }) }
 	var downloads atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		downloads.Add(1)
@@ -71,6 +74,7 @@ func TestPackageCachePrepare(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	defer closeRelease()
 	dir := t.TempDir()
 	c := &PackageCache{Dir: dir, Logger: slog.New(slog.DiscardHandler), Wait: 300 * time.Millisecond}
 	file := func(path, sha string, size int) []*tunnelv1.AgentPackageFile {
@@ -98,7 +102,7 @@ func TestPackageCachePrepare(t *testing.T) {
 		t.Fatalf("tampered package cached: %v", err)
 	}
 
-	close(release)
+	closeRelease()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if _, err := os.Stat(filepath.Join(dir, slowSHA)); err == nil {
@@ -129,6 +133,7 @@ func TestPackageCachePrepare(t *testing.T) {
 }
 
 func TestPackageCacheDownloadTimeouts(t *testing.T) {
+	t.Parallel()
 	tr := (&PackageCache{}).transport()
 	if tr.TLSHandshakeTimeout != defaultPackageConnectTimeout || tr.ResponseHeaderTimeout != defaultPackageHeaderTimeout || tr.Proxy == nil {
 		t.Fatalf("default transport: tls=%s header=%s", tr.TLSHandshakeTimeout, tr.ResponseHeaderTimeout)
@@ -145,7 +150,7 @@ func TestPackageCacheDownloadTimeouts(t *testing.T) {
 	_, sha := packageTarball(t, "claude-code", "2.1.300", nodePlatform())
 	c := &PackageCache{
 		Dir: t.TempDir(), Logger: slog.New(slog.DiscardHandler), Wait: time.Minute,
-		ConnectTimeout: 200 * time.Millisecond, HeaderTimeout: 300 * time.Millisecond,
+		ConnectTimeout: 60 * time.Millisecond, HeaderTimeout: 80 * time.Millisecond,
 	}
 	start := time.Now()
 	mounts := c.Prepare(context.Background(), []*tunnelv1.AgentPackage{{Agent: "claude-code", Version: "2.1.300", Files: []*tunnelv1.AgentPackageFile{
@@ -169,13 +174,17 @@ func TestPackageCacheDownloadTimeouts(t *testing.T) {
 }
 
 func TestPackageCachePrepareWaitModes(t *testing.T) {
+	t.Parallel()
 	tarball, sha := packageTarball(t, "claude-code", "2.1.300", nodePlatform())
 	delay := make(chan struct{})
+	var delayOnce sync.Once
+	closeDelay := func() { delayOnce.Do(func() { close(delay) }) }
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		<-delay
 		_, _ = w.Write(tarball)
 	}))
 	defer srv.Close()
+	defer closeDelay()
 	pkgs := []*tunnelv1.AgentPackage{{Agent: "claude-code", Version: "2.1.300", Files: []*tunnelv1.AgentPackageFile{
 		{Platform: nodePlatform(), Sha256: sha, SizeBytes: int64(len(tarball)), Url: srv.URL + "/p"},
 	}}}
@@ -185,7 +194,7 @@ func TestPackageCachePrepareWaitModes(t *testing.T) {
 	if m := c.Prepare(context.Background(), pkgs, PrepareOptions{Wait: PackageWaitNever}); len(m) != 0 || time.Since(start) > 2*time.Second {
 		t.Fatalf("never: %+v after %s", m, time.Since(start))
 	}
-	close(delay)
+	closeDelay()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if m := c.Prepare(context.Background(), pkgs, PrepareOptions{Wait: PackageWaitNever}); len(m) == 1 {
@@ -201,7 +210,7 @@ func TestPackageCachePrepareWaitModes(t *testing.T) {
 	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		select {
 		case <-slow:
-		case <-time.After(300 * time.Millisecond):
+		case <-time.After(150 * time.Millisecond):
 		}
 		_, _ = w.Write(tarball)
 	}))

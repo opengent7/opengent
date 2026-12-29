@@ -59,10 +59,10 @@ awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" '
   FILENAME == ARGV[1] {
     if (has_fc == 1 && $0 ~ /^(Test|Fuzz|Example)/) {
       has_fc_funcs = 1
-      w = 18
-      if ($0 ~ /^TestRound(1[7-9]|2[0-9])/) w = 30
-      else if ($0 ~ /^TestRound/) w = 15
-      else if ($0 == "TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA") w = 30
+      w = 3
+      if ($0 ~ /^TestRound(1[7-9]|2[0-9])/) w = 5
+      else if ($0 ~ /^TestRound/) w = 3
+      else if ($0 == "TestLedgerGateModeEmptyCycleProjectIsolationAndZeroApplicableNA") w = 5
       printf "%d f %s\n", w, $0
     }
     next
@@ -70,26 +70,26 @@ awk -v fc_pkg="$fc_pkg" -v has_fc="$has_fc" '
   FILENAME == ARGV[2] {
     if ($0 == "" || (has_fc_funcs == 1 && $0 == fc_pkg)) next
     w = 2
-    # Weights refreshed from live CI Run #1719 go-race package durations.
-    if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 67
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 39
-    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 36
+    # Weights refreshed from live CI go-race durations and post-optimization -race measurements.
+    if ($0 == "github.com/opengent7/opengent/server/internal/provider/k8s") w = 39
+    else if ($0 == "github.com/opengent7/opengent/server/internal/operator") w = 34
     else if ($0 == "github.com/opengent7/opengent/server/internal/service") w = 32
     else if ($0 == "github.com/opengent7/opengent/server/internal/version") w = 28
-    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 25
     else if ($0 == "github.com/opengent7/opengent/server/internal/http") w = 24
     else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/wire") w = 23
-    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 20
+    else if ($0 == "github.com/opengent7/opengent/server/internal/nodeagent") w = 20
     else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/native") w = 19
     else if ($0 == "github.com/opengent7/opengent/server/cmd/ogctl") w = 18
+    else if ($0 == "github.com/opengent7/opengent/server/internal/oginit") w = 16
     else if ($0 == "github.com/opengent7/opengent/server/internal/modelgateway/translate") w = 16
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 14
+    else if ($0 == "github.com/opengent7/opengent/server/internal/gateway") w = 13
     else if ($0 == "github.com/opengent7/opengent/server/internal/domain") w = 12
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/systemd") w = 12
     else if ($0 == "github.com/opengent7/opengent/server/internal/snapshot") w = 11
-    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire") w = 10
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/systemd") w = 9
     else if ($0 == "github.com/opengent7/opengent/server/internal/tunnel") w = 8
     else if ($0 == "github.com/opengent7/opengent/server/internal/http/handler") w = 8
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/vercel") w = 6
+    else if ($0 == "github.com/opengent7/opengent/server/internal/provider/sandbox/e2bwire") w = 5
     printf "%d p %s\n", w, $0
   }
 ' "$tmpdir/fc_list.raw" "$tmpdir/pkg_list.raw" >"$tmpdir/items.raw"

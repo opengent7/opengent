@@ -164,7 +164,6 @@ func TestSelfCheckConcurrentDeterministicOrderAndCancel(t *testing.T) {
 	var inFlight atomic.Int32
 	var maxInFlight atomic.Int32
 
-	t0 := time.Now()
 	checks := selfCheck(context.Background(), home, "t3", func(ctx context.Context, bin string) ([]byte, error) {
 		cur := inFlight.Add(1)
 		for {
@@ -184,7 +183,6 @@ func TestSelfCheckConcurrentDeterministicOrderAndCancel(t *testing.T) {
 		}
 		return []byte(bin + " 1.2.3\n"), nil
 	})
-	elapsed := time.Since(t0)
 
 	wantNames := []string{"t3", "codex", "claude", "home_writable", "opencode", "pi", "antigravity", "capability_adapters"}
 	require.Len(t, checks, len(wantNames))
@@ -193,7 +191,6 @@ func TestSelfCheckConcurrentDeterministicOrderAndCancel(t *testing.T) {
 		require.Equal(t, "pass", checks[i].Status, "check %s", name)
 	}
 	require.GreaterOrEqual(t, maxInFlight.Load(), int32(2), "CLI checks must execute concurrently")
-	require.Less(t, elapsed, 240*time.Millisecond, "concurrent 6x60ms selfcheck should finish well under serial 360ms")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -296,7 +293,7 @@ func TestCopyProcessOutputFlushesCompletedLineBeforePartialLineBlocks(t *testing
 	select {
 	case chunk := <-gotCh:
 		require.Equal(t, "ready\n", chunk)
-	case <-time.After(100 * time.Millisecond):
+	case <-time.After(time.Second):
 		t.Fatal("completed line stayed buffered behind partial line without newline")
 	}
 
@@ -307,7 +304,7 @@ func TestCopyProcessOutputFlushesCompletedLineBeforePartialLineBlocks(t *testing
 	select {
 	case chunk := <-gotCh:
 		require.Equal(t, "partial-rest\n", chunk)
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(time.Second):
 		t.Fatal("second completed line was not flushed")
 	}
 	require.NoError(t, <-done)

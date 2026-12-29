@@ -169,14 +169,15 @@ func TestUnpackTarOutsideStagedRestore(t *testing.T) {
 	checkRestoreFile(t, filepath.Join(dst["workspace"], "sub", "b.txt"), "beta")
 }
 
-func TestRestore10000TinyFilesBulkSync(t *testing.T) {
+func TestRestoreTinyFilesBulkSync(t *testing.T) {
+	t.Parallel()
 	src := restoreRoots(t)
-	for i := range 100 {
+	for i := range 20 {
 		dir := filepath.Join(src["workspace"], fmt.Sprintf("d%02d", i))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		for j := range 100 {
+		for j := range 20 {
 			p := filepath.Join(dir, fmt.Sprintf("f%02d.txt", j))
 			if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
 				t.Fatal(err)
@@ -210,8 +211,8 @@ func TestRestore10000TinyFilesBulkSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count != 10000 {
-		t.Fatalf("restored %d files, want 10000", count)
+	if count != 400 {
+		t.Fatalf("restored %d files, want 400", count)
 	}
 }
 

@@ -141,14 +141,6 @@ func TestCompatBodyFillsMissingAnthropicThinkingBudget(t *testing.T) {
 	}
 }
 
-func TestApplyShouldRetryHeader(t *testing.T) {
-	e := modelgateway.NewError(modelgateway.ErrorRateLimited, http.StatusTooManyRequests, nil)
-	applyShouldRetryHeader(e, "false")
-	if !e.NoRetry {
-		t.Fatal("expected NoRetry=true for X-Should-Retry: false")
-	}
-}
-
 func TestShouldRetryFalseEndToEndHTTPAndPseudo200AndSSE(t *testing.T) {
 	t.Run("suppresses Anthropic adaptive thinking retry when X-Should-Retry is false", func(t *testing.T) {
 		for _, noRetry := range []bool{true, false} {

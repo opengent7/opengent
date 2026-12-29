@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -363,14 +362,18 @@ func TestK8sAPIRunnerSyncChangeTrackingAndDriftReconcile(t *testing.T) {
 }
 
 func TestK8sAPIRunnerStalledClusterDoesNotBlockReconcileOrHealthyDeploys(t *testing.T) {
-	before := runtime.NumGoroutine()
 	now := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
 	r, _, _ := newTestK8sRunner(t, 10, now)
 	r.deployTimeout = 150 * time.Millisecond
 
 	var healthyDeployed atomic.Int64
+	stalledEntered := make(chan struct{})
+	var stalledOnce sync.Once
+	var stalledDone atomic.Bool
 	r.deployFn = func(ctx context.Context, row sqlc.ListK8sAPITargetsRow, _ *k8s.Parsed) (bool, error) {
 		if row.ID == "tgt_00" {
+			stalledOnce.Do(func() { close(stalledEntered) })
+			defer stalledDone.Store(true)
 			r.mu.Lock()
 			runningCount := len(r.running)
 			r.mu.Unlock()
@@ -384,7 +387,6 @@ func TestK8sAPIRunnerStalledClusterDoesNotBlockReconcileOrHealthyDeploys(t *test
 				return true, nil
 			}
 		}
-		time.Sleep(15 * time.Millisecond)
 		healthyDeployed.Add(1)
 		return true, nil
 	}
@@ -395,22 +397,45 @@ func TestK8sAPIRunnerStalledClusterDoesNotBlockReconcileOrHealthyDeploys(t *test
 	}
 	elapsed := time.Since(start)
 
+	select {
+	case <-stalledEntered:
+	default:
+		t.Fatal("stalled cluster deploy never started")
+	}
+	if !stalledDone.Load() {
+		t.Fatal("stalled cluster deploy did not exit when deployTimeout elapsed")
+	}
 	if got := healthyDeployed.Load(); got != 9 {
 		t.Fatalf("expected 9 healthy clusters deployed despite stalled tgt_00, got %d", got)
 	}
-	if elapsed > 600*time.Millisecond {
-		t.Fatalf("stalled cluster blocked Sync for %v (want <600ms)", elapsed)
+	if elapsed > 1500*time.Millisecond {
+		t.Fatalf("stalled cluster blocked Sync for %v (want <1.5s)", elapsed)
+	}
+
+	r.mu.Lock()
+	reconcilerDones := make([]<-chan struct{}, 0, len(r.running))
+	for _, c := range r.running {
+		reconcilerDones = append(reconcilerDones, c.done)
+	}
+	r.mu.Unlock()
+	if len(reconcilerDones) != 10 {
+		t.Fatalf("expected 10 active reconcilers before stopAll, got %d", len(reconcilerDones))
 	}
 
 	r.stopAll()
-	deadline := time.Now().Add(time.Second)
-	for time.Now().Before(deadline) {
-		if runtime.NumGoroutine() <= before+4 {
-			return
+	for i, done := range reconcilerDones {
+		select {
+		case <-done:
+		default:
+			t.Fatalf("reconciler %d goroutine did not exit before stopAll returned", i)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("goroutine leak after K8sAPIRunner.stopAll: before=%d after=%d", before, runtime.NumGoroutine())
+	r.mu.Lock()
+	remaining := len(r.running)
+	r.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("expected all reconcilers cleared after stopAll, got %d remaining", remaining)
+	}
 }
 
 func TestK8sAPIRunnerDetectsLostTunnelRegistrationWithCachedClient(t *testing.T) {

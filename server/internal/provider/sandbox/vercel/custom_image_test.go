@@ -31,6 +31,7 @@ import (
 )
 
 func TestSourceLayerFailureRedactsRegistryPasswordBeforeRecording(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	p := newPrivateRegistry(t)
 	image, _ := p.push(t, "amd64")
@@ -124,6 +125,7 @@ func robotAuth(p *privateRegistry) *provider.RegistryAuth {
 }
 
 func TestEnsurePushesTheCustomImageBuildToTheTeamVCR(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	p := newPrivateRegistry(t)
 	image, digest := p.push(t, "amd64")
@@ -177,6 +179,7 @@ func TestEnsurePushesTheCustomImageBuildToTheTeamVCR(t *testing.T) {
 }
 
 func TestCustomImageMustBeAMD64(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	p := newPrivateRegistry(t)
 	image, _ := p.push(t, "arm64")
@@ -200,8 +203,10 @@ func (w *imageWaiter) Done() <-chan struct{} {
 }
 
 func TestSyncImageIsolatesCredentialsAndCancellation(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"rotated-key", "robot", "cancel-first"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			var blocked atomic.Bool
 			started, release := make(chan struct{}), make(chan struct{})
@@ -263,6 +268,7 @@ func vcrHas(t *testing.T, x *fixture, ref string) bool {
 }
 
 func TestSyncImageMultiArchIndexResolvesAMD64DigestAndCachesResolution(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	var originHits atomic.Int32
 	reg := registry.New()
@@ -318,6 +324,7 @@ func TestSyncImageMultiArchIndexResolvesAMD64DigestAndCachesResolution(t *testin
 }
 
 func TestImageFlightKeyAndCacheBoundaries(t *testing.T) {
+	t.Parallel()
 	x := setup(t)
 	auth := provider.RegistryAuth{Server: "source", Scope: "repo|name", Username: robotUser, Password: robotPass, Token: "short-lived"}
 	key := imageFlightKey(x.target, x.image, &auth)
@@ -365,12 +372,14 @@ func TestImageFlightKeyAndCacheBoundaries(t *testing.T) {
 }
 
 func TestCustomTemplateIdentity(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{
 		"retag", "team", "project", "repository", "legacy", "invalid-tag", "invalid-id",
 		"missing", "missing-unchanged", "delete-missing", "canceled", "rotation",
 		"head-error", "delete-error", "project-missing",
 	} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			p := newPrivateRegistry(t)
 			image, digest := p.push(t, "amd64")
@@ -454,8 +463,10 @@ func TestCustomTemplateIdentity(t *testing.T) {
 }
 
 func TestCustomTemplatePublicationEvidence(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"existing", "tag-conflict", "changed-after-push"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			p := newPrivateRegistry(t)
 			image, digest := p.push(t, "amd64")
@@ -528,6 +539,7 @@ func (r *failingImageRecorder) RecordSandboxTemplate(_ context.Context, _ sandbo
 }
 
 func TestCustomTemplateRegistrationFailure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, status string
 		bound        bool
@@ -539,6 +551,7 @@ func TestCustomTemplateRegistrationFailure(t *testing.T) {
 		{"transient", "building", true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			p := newPrivateRegistry(t)
 			image, digest := p.push(t, "amd64")
@@ -635,6 +648,7 @@ func TestCustomTemplateMissingTag(t *testing.T) {
 }
 
 func TestImagePreparationRequiresReady(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, body string
 		code       int
@@ -660,6 +674,7 @@ func TestImagePreparationRequiresReady(t *testing.T) {
 		{name: "different legacy digest", body: `{"status":"ready","manifestDigest":"other"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			p := newPrivateRegistry(t)
 			image, digest := p.push(t, "amd64")
@@ -715,8 +730,10 @@ func TestImagePreparationRequiresReady(t *testing.T) {
 }
 
 func TestImagePreparationStatusCompatibility(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"legacy", "unoptimized", "retagged"} {
 		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
 			x := setup(t)
 			var observed atomic.Bool
 			x.d.HTTP.Transport = responseTransport(func(r *http.Request) (*http.Response, error) {

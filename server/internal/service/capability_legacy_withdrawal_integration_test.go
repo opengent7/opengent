@@ -105,6 +105,7 @@ func TestLegacyMCPFirstDeliveryAfterRestriction(t *testing.T) {
 }
 
 func TestLegacyMCPUnconfirmedGrantLifetime(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name       string
 		cold       bool
@@ -116,6 +117,7 @@ func TestLegacyMCPUnconfirmedGrantLifetime(t *testing.T) {
 		{name: "confirmed cold replacement", cold: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			db, f, id := seedT3PolicyInstance(t)
 			ctx := tenantUserCtx(t.Context(), f.tenantA, f.adminA, authz.TenantAdmin)
 			scope := store.Scope{TenantID: f.tenantA}
@@ -192,6 +194,7 @@ func TestLegacyMCPUnconfirmedGrantLifetime(t *testing.T) {
 }
 
 func TestLegacyMCPOrdinaryWithdrawal(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		change string
 		retain bool
@@ -210,6 +213,7 @@ func TestLegacyMCPOrdinaryWithdrawal(t *testing.T) {
 		{change: "description", retain: true},
 	} {
 		t.Run(tc.change, func(t *testing.T) {
+			t.Parallel()
 			db, f, id := seedT3PolicyInstance(t)
 			ctx := tenantUserCtx(t.Context(), f.tenantA, f.adminA, authz.TenantAdmin)
 			owner := tenantUserCtx(t.Context(), f.tenantA, f.memberA, authz.Member)
@@ -349,6 +353,7 @@ func TestLegacyMCPProjectOverrideDuringFirstDelivery(t *testing.T) {
 }
 
 func TestLegacyMCPIndirectWithdrawal(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		change string
 		retain bool
@@ -364,6 +369,7 @@ func TestLegacyMCPIndirectWithdrawal(t *testing.T) {
 		{change: "managed only empty"},
 	} {
 		t.Run(tc.change, func(t *testing.T) {
+			t.Parallel()
 			db, f, id := seedT3PolicyInstance(t)
 			ctx := tenantUserCtx(t.Context(), f.tenantA, f.adminA, authz.TenantAdmin)
 			rec, box := audit.NewRecorder(clock.Real{}), newTestSecretBox(t)

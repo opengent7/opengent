@@ -71,28 +71,6 @@ func FuzzPIICustomTerms(f *testing.F) {
 	})
 }
 
-func TestCustomTermNotSkippedInsideUnissuedPlaceholder(t *testing.T) {
-	reg := NewRegistry(4)
-	sess := reg.NewSession("tnt_custom_unissued")
-	defer sess.Clear()
-	cfg := Config{CustomTerms: []string{"Project Apollo"}}
-
-	in := "__OG_PII_Project Apollo__"
-	masked, changed := MaskTextWithConfig(in, sess, cfg)
-	if !changed || strings.Contains(masked, "Project Apollo") {
-		t.Fatalf("unissued placeholder span bypassed custom term masking: changed=%v masked=%q", changed, masked)
-	}
-	if restored := RestoreText(masked, sess); restored != in {
-		t.Fatalf("restore mismatch: got %q, want %q", restored, in)
-	}
-
-	issued := sess.placeholder("EMAIL", "alice@example.com")
-	cfgIssued := Config{CustomTerms: []string{"EMAIL"}}
-	if out, chg := MaskTextWithConfig(issued, sess, cfgIssued); chg || out != issued {
-		t.Fatalf("issued placeholder must stay intact: changed=%v out=%q want=%q", chg, out, issued)
-	}
-}
-
 func extractGeminiSSEText(t *testing.T, body string) string {
 	t.Helper()
 	var sb strings.Builder

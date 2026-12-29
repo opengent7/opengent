@@ -820,12 +820,6 @@ func (s *httpBenchStore) WithScopeReadBatch(_ context.Context, _ store.Scope, st
 	return nil
 }
 
-type authOnlyWrapper struct{ inner Authenticator }
-
-func (w authOnlyWrapper) Authenticate(ctx context.Context, token string) (auth.Identity, error) {
-	return w.inner.Authenticate(ctx, token)
-}
-
 func TestHTTPRealAuthAndTenantServiceSingleRTT(t *testing.T) {
 	t.Parallel()
 
@@ -897,97 +891,6 @@ func TestHTTPRealAuthAndTenantServiceSingleRTT(t *testing.T) {
 			if api.lastScope.TenantID != validTID || api.lastID.UserID != userID {
 				t.Fatalf("scope=%+v id=%+v", api.lastScope, api.lastID)
 			}
-		})
-	}
-}
-
-func BenchmarkHTTPAuthTenantMiddleware1msRTT(b *testing.B) {
-	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-	seed, err := auth.GenerateSeed()
-	if err != nil {
-		b.Fatal(err)
-	}
-	clk := clocktest.New(now)
-	signer, err := auth.NewTokenSigner(seed, 15*time.Minute, clk)
-	if err != nil {
-		b.Fatal(err)
-	}
-	validTID := ids.New(ids.Tenant)
-	const (
-		userID    = "usr_01j9z3k6x8q2w5e7r9t1y3u5i7"
-		sessionID = "ses_01j9z3k6x8q2w5e7r9t1y3u5i7"
-		tokID     = "apt_01j9z3k6x8q2w5e7r9t1y3u5i7"
-	)
-	jwtTok, _, err := signer.Issue(userID, sessionID)
-	if err != nil {
-		b.Fatal(err)
-	}
-	apiTok := service.APITokenPrefix + "bench-http-token"
-	recentTouch := pgtype.Timestamptz{Time: now.Add(-15 * time.Second), Valid: true}
-
-	makeDB := func() *httpBenchDB {
-		return &httpBenchDB{
-			sessionUser: sqlc.User{ID: userID, Email: "bench@example.test", Status: "active"},
-			tenantByID: sqlc.ResolveTenantByIDRow{
-				ID: validTID, Slug: "acme", Status: domain.TenantActive, Role: authz.Member, MembershipStatus: "active",
-			},
-			apiToken: sqlc.GetActiveApiTokenUserRow{
-				TokenID: tokID, Scopes: []string{service.ScopeRead}, LastUsedAt: recentTouch,
-				ID: userID, Email: "bench@example.test", Status: "active",
-			},
-			apiTokenTenant: sqlc.GetActiveApiTokenUserWithTenantByIDRow{
-				TokenID: tokID, Scopes: []string{service.ScopeRead}, LastUsedAt: recentTouch,
-				ID: userID, Email: "bench@example.test", Status: "active",
-				TenantID: validTID, TenantSlug: "acme", TenantStatus: domain.TenantActive,
-				Role: authz.Member, MembershipStatus: "active",
-			},
-		}
-	}
-
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	cases := []struct {
-		name  string
-		token string
-		fused bool
-	}{
-		{"JWT_TenantID_Before_2RTTs", jwtTok, false},
-		{"JWT_TenantID_After_1RTT", jwtTok, true},
-		{"APIToken_TenantID_Before_2RTTs", apiTok, false},
-		{"APIToken_TenantID_After_1RTT", apiTok, true},
-	}
-
-	for _, tc := range cases {
-		b.Run(tc.name, func(b *testing.B) {
-			db := makeDB()
-			st := &httpBenchStore{db: db, rttDelay: time.Millisecond}
-			authSvc := service.NewAuthService(st, nil, signer, nil, nil, clk, service.AuthConfig{})
-			tenantSvc := service.NewTenantService(st, nil, nil, nil)
-			var authn Authenticator = authSvc
-			if !tc.fused {
-				authn = authOnlyWrapper{inner: authSvc}
-			}
-			h, err := NewHandler(logger, &middlewareProbeAPI{}, Options{
-				Authenticator: authn,
-				Tenants:       tenantSvc,
-			})
-			if err != nil {
-				b.Fatal(err)
-			}
-
-			b.ResetTimer()
-			for range b.N {
-				req := httptest.NewRequest(http.MethodGet, BaseURL+"/projects", nil)
-				req.Header.Set("Authorization", "Bearer "+tc.token)
-				req.Header.Set(TenantHeader, validTID)
-				rec := httptest.NewRecorder()
-				h.ServeHTTP(rec, req)
-				if rec.Code != http.StatusOK {
-					b.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
-				}
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
 		})
 	}
 }

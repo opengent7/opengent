@@ -39,6 +39,7 @@ func (f *rolloutFixture) previewRuntime(id string) string {
 }
 
 func TestRuntimeRolloutImageRepublish(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"same", "new", "restore", "active_restore", "cancelled_restore", "cancel", "missing", "cancel_missing", "cancel_then_missing", "default_changed", "rollback_pending"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -162,6 +163,7 @@ func TestRuntimeRolloutImageRepublish(t *testing.T) {
 }
 
 func TestRuntimeRolloutCancelledPending(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	id := f.create()
 	f.action(id, "stop")
@@ -183,6 +185,7 @@ func TestRuntimeRolloutCancelledPending(t *testing.T) {
 }
 
 func TestRuntimeRolloutCancelledPendingReplacement(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"new_plan", "blocked_source", "stale_metadata", "manual"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -240,6 +243,7 @@ func TestRuntimeRolloutCancelledPendingReplacement(t *testing.T) {
 }
 
 func TestRuntimeRolloutCancelledPendingDuringRestart(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	id := f.create()
 	f.active(id, nil, false)
@@ -264,6 +268,7 @@ func TestRuntimeRolloutCancelledPendingDuringRestart(t *testing.T) {
 }
 
 func TestRuntimeRolloutBlockedAfterRollback(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	lp := f.lp
 	id := f.create()
@@ -297,6 +302,7 @@ func TestRuntimeRolloutBlockedAfterRollback(t *testing.T) {
 }
 
 func TestRuntimeRolloutCancelledRestartFailure(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"before", "after", "default_changed", "cancel_after_failure", "retry_before_sweep"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -409,6 +415,7 @@ func stoppedRolloutImage(t *testing.T) (*rolloutFixture, imageFixture, string, s
 }
 
 func TestRuntimeRolloutWaitingPublish(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"active", "paused", "restore", "cancelled"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -480,6 +487,7 @@ func TestRuntimeRolloutWaitingPublish(t *testing.T) {
 }
 
 func TestRuntimeRolloutBlockedDuringPlan(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"active", "paused", "applied", "auto_pause"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -531,6 +539,7 @@ func (f *rolloutFixture) replaceWithIdleRollout(target string) {
 }
 
 func TestRuntimeRolloutReplaceStrategy(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	lp := f.lp
 	id := f.create()
@@ -548,6 +557,7 @@ func TestRuntimeRolloutReplaceStrategy(t *testing.T) {
 }
 
 func TestRuntimeRolloutConcurrentEnsure(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"start", "cancelled", "rollback"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -613,6 +623,7 @@ func TestRuntimeRolloutConcurrentEnsure(t *testing.T) {
 }
 
 func TestRuntimeRolloutFailedOperationCleanup(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"forward", "rollback"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -663,6 +674,7 @@ func TestRuntimeRolloutFailedOperationCleanup(t *testing.T) {
 }
 
 func TestRuntimeRolloutRetryBeforeSweep(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"before_sweep", "in_flight", "resume", "historical_cancel", "manual"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -753,6 +765,7 @@ func TestRuntimeRolloutRetryBeforeSweep(t *testing.T) {
 }
 
 func TestRuntimeRolloutRestartEvidence(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"missing", "other_instance", "wrong_type", "historical", "member", "deferred", "succeeded"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -811,6 +824,7 @@ func TestRuntimeRolloutRestartEvidence(t *testing.T) {
 }
 
 func TestRuntimeRolloutReplaceDuringStop(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	id := f.create()
 	first := f.begin("on_next_start", 100)
@@ -838,6 +852,7 @@ func TestRuntimeRolloutReplaceDuringStop(t *testing.T) {
 }
 
 func TestRuntimeRolloutRepublishDuringRestart(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"cancel_first", "publish_first", "active", "pause_cancel", "pause_sweep_cancel", "pause_resume_cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -905,6 +920,7 @@ func TestRuntimeRolloutRepublishDuringRestart(t *testing.T) {
 }
 
 func TestRuntimeRolloutCancelledFailureTakeover(t *testing.T) {
+	t.Parallel()
 	f, images, img, _, id := stoppedRolloutImage(t)
 	lp := f.lp
 	f.action(id, "start")
@@ -943,6 +959,7 @@ func TestRuntimeRolloutCancelledFailureTakeover(t *testing.T) {
 }
 
 func TestRuntimeRolloutBlockedRepairCompatibility(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	lp := f.lp
 	id := f.create()
@@ -966,6 +983,7 @@ func TestRuntimeRolloutBlockedRepairCompatibility(t *testing.T) {
 }
 
 func TestRuntimeRolloutReplaceDuringImageBuild(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"cancel_first", "publish_first", "active_idle", "waiting_only", "metadata_changed", "default_changed", "repeat", "manual", "build_disabled", "stale_before"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -1088,6 +1106,7 @@ func TestRuntimeRolloutReplaceDuringImageBuild(t *testing.T) {
 }
 
 func TestRuntimeRolloutReplaceLockedOwner(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	id := f.create()
 	f.action(id, "stop")
@@ -1120,6 +1139,7 @@ func TestRuntimeRolloutReplaceLockedOwner(t *testing.T) {
 }
 
 func TestRuntimeRolloutCanaryFailureCleanup(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	lp := f.lp
 	failed := []string{f.create(), f.create(), f.create()}
@@ -1181,6 +1201,7 @@ func TestRuntimeRolloutCanaryFailureCleanup(t *testing.T) {
 }
 
 func TestRuntimeRolloutPausedRestart(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"sweep", "cancel", "resume_cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -1256,6 +1277,7 @@ func TestRuntimeRolloutPausedRestart(t *testing.T) {
 }
 
 func TestRuntimeRolloutPausedProgress(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	id, held := f.create(), f.create()
 	f.active(id, nil, false)
@@ -1284,6 +1306,7 @@ func TestRuntimeRolloutPausedProgress(t *testing.T) {
 }
 
 func TestRuntimeRolloutCancelledPurge(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"pending", "waiting_image", "upgrading", "failed"} {
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
@@ -1373,6 +1396,7 @@ func (f *rolloutFixture) checkTransition(id, rollout, phase, from, to, op string
 }
 
 func TestRuntimeRolloutPausedMemberProgress(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	lp := f.lp
 	stopped := func() string {
@@ -1464,6 +1488,7 @@ func (f *rolloutFixture) checkRetryAuditRollback(id string, before sqlc.RuntimeR
 }
 
 func TestRuntimeRolloutDispatchAuditRollback(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	id := f.create()
 	f.active(id, nil, true)
@@ -1515,6 +1540,7 @@ func TestRuntimeRolloutDispatchAuditRollback(t *testing.T) {
 }
 
 func TestRuntimeRolloutIncompatibleAfterTracking(t *testing.T) {
+	t.Parallel()
 	for _, status := range []string{"pending", "waiting_image"} {
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
@@ -1558,6 +1584,7 @@ func (f *rolloutFixture) checkRolloutEvidence(id, phase, from, to, reason, op st
 }
 
 func TestRuntimeRolloutRollbackMemberOperationAudit(t *testing.T) {
+	t.Parallel()
 	for _, strategy := range []string{"on_next_start", "when_idle"} {
 		t.Run(strategy, func(t *testing.T) {
 			t.Parallel()
@@ -1628,6 +1655,7 @@ func TestRuntimeRolloutRollbackMemberOperationAudit(t *testing.T) {
 }
 
 func TestRuntimeRolloutPrepareFailureAudit(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	f.lp.built.Lifecycle.Controller.SetRegistryAuth(func(_ context.Context, inst sqlc.AgentInstance) (*provider.RegistryAuth, error) {
 		if inst.LastRuntimeRolloutID != "" {
@@ -1715,6 +1743,7 @@ func TestRuntimeRolloutPrepareFailureAudit(t *testing.T) {
 }
 
 func TestRuntimeRolloutOfflineRollbackAudit(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	id := f.create()
 	f.active(id, nil, false)
@@ -1769,6 +1798,7 @@ func (f *rolloutFixture) actionAcrossSweep(id, action string) string {
 }
 
 func TestRuntimeRolloutMemberTransactionOrder(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                 string
 		failStart, failRetry bool
@@ -1851,6 +1881,7 @@ func (f *rolloutFixture) stopInstance(id string) {
 }
 
 func TestRuntimeRolloutSnapshotEvidence(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{
 		"start", "snapshot_failure", "restart", "rollback", "retry", "start_failure",
 		"superseded", "legacy", "second_start", "second_snapshot", "restart_superseded", "rollback_failure", "legacy_rollback",
@@ -1985,6 +2016,7 @@ func TestRuntimeRolloutSnapshotEvidence(t *testing.T) {
 }
 
 func TestRuntimeRolloutSubsequentOperation(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                                                 string
 		action                                               string
@@ -2125,6 +2157,7 @@ func TestRuntimeRolloutSubsequentOperation(t *testing.T) {
 }
 
 func TestRuntimeRolloutRecoveredExecution(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"forward", "rollback", "bound_rollback", "forward_restart"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -2179,6 +2212,7 @@ func TestRuntimeRolloutRecoveredExecution(t *testing.T) {
 }
 
 func TestRuntimeRolloutMemberOverride(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                               string
 		automatic, bindEarly, image, start bool
@@ -2304,6 +2338,7 @@ func TestRuntimeRolloutMemberOverride(t *testing.T) {
 }
 
 func TestRuntimeRolloutAutomaticRecovery(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, strategy                                  string
 		rollback, inFlight, restart, failAgain, noRetry bool
@@ -2414,6 +2449,7 @@ func TestRuntimeRolloutAutomaticRecovery(t *testing.T) {
 }
 
 func TestRuntimeRolloutCanaryRecoveredBatch(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	batch := []string{f.create(), f.create(), f.create()}
 	for _, id := range batch {
@@ -2454,6 +2490,7 @@ func TestRuntimeRolloutCanaryRecoveredBatch(t *testing.T) {
 }
 
 func TestRuntimeRolloutRollbackDuringMemberOperation(t *testing.T) {
+	t.Parallel()
 	for _, action := range []string{"restart", "retry"} {
 		t.Run(action, func(t *testing.T) {
 			t.Parallel()

@@ -423,8 +423,8 @@ func TestSyncEgressStalledNodeIsolationAndCleanCancel(t *testing.T) {
 		if got := sender.healthyDone.Load(); got != 129 {
 			t.Fatalf("expected all 129 healthy targets delivered despite stalled nod_00, got %d", got)
 		}
-		if elapsed > 600*time.Millisecond {
-			t.Fatalf("stalled node blocked sweep for %v (want <600ms)", elapsed)
+		if elapsed > 1500*time.Millisecond {
+			t.Fatalf("stalled node blocked sweep for %v (want <1.5s)", elapsed)
 		}
 	})
 

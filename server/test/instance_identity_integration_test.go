@@ -387,7 +387,10 @@ func TestInstanceConfigSubstitutesModelKeys(t *testing.T) {
 	r = c.do(http.MethodPost, "/instances", map[string]any{"name": "subst", "project_id": w.p1}, bearer(w.memberA), h)
 	expect(t, r, http.StatusAccepted, "")
 	id := instOf(r)["id"].(string)
-	time.Sleep(3 * time.Second)
+	eventually(t, "instance enters starting state while awaiting credential proxy", func() bool {
+		return lp.instance(w.adminA, id).str("state") == "starting"
+	})
+	time.Sleep(400 * time.Millisecond)
 	if f.rt.configs.Load() != 0 || lp.instance(w.adminA, id).str("state") == "running" {
 		t.Fatal("configuration must wait until credential substitution is ready")
 	}

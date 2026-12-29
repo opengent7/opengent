@@ -19,12 +19,22 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unicode"
 
 	"gopkg.in/yaml.v3"
 )
+
+var skipLedgerSyncForTest atomic.Bool
+
+func syncLedgerFile(f *os.File) error {
+	if skipLedgerSyncForTest.Load() {
+		return nil
+	}
+	return f.Sync()
+}
 
 const (
 	ledgerDirPerm  = 0o700
@@ -4997,7 +5007,7 @@ func appendLedgerEventsWithPlanLockedWithHook(root *os.Root, loaded *LoadedFacto
 		_ = f.Close()
 		return nil, werr
 	}
-	if err := f.Sync(); err != nil {
+	if err := syncLedgerFile(f); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
@@ -5194,7 +5204,7 @@ func stageAtomicJSONLocked(root *os.Root, name string, v any) (string, error) {
 		_ = root.Remove(tmpName)
 		return "", err
 	}
-	if err := f.Sync(); err != nil {
+	if err := syncLedgerFile(f); err != nil {
 		_ = f.Close()
 		_ = root.Remove(tmpName)
 		return "", err
@@ -5813,7 +5823,7 @@ func MigrateV1Ledger(loaded *LoadedFactory, ledgerDir, projectID string, dryRun 
 				return cerr
 			}
 			_, werr := bf.Write(rawV1)
-			serr := bf.Sync()
+			serr := syncLedgerFile(bf)
 			cerr := bf.Close()
 			if werr != nil {
 				return fmt.Errorf("write v1 backup: %w", werr)

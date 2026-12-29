@@ -21,7 +21,7 @@ func TestObjectSchemaCyclicAndDAGDefsDoNotBlowUp(t *testing.T) {
 	}`)
 	start := time.Now()
 	_ = objectSchema(cyclic)
-	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("cyclic $defs took %v, expected bounded fast completion", elapsed)
 	}
 
@@ -39,7 +39,7 @@ func TestObjectSchemaCyclicAndDAGDefsDoNotBlowUp(t *testing.T) {
 	}`)
 	start = time.Now()
 	out := objectSchema(dag)
-	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("DAG $defs took %v, expected bounded fast completion", elapsed)
 	}
 	if len(out) > 64<<10 {

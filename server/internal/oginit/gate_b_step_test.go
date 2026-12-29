@@ -246,6 +246,7 @@ func TestGateBThreadCreateProbe(t *testing.T) {
 		{"compat shell unavailable", legacy, "ok", 503, "", 28},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			tmp := t.TempDir()
 			fake := filepath.Join(tmp, "t3")
 			const stub = `#!/bin/sh
@@ -350,7 +351,7 @@ func TestGateBFailureOutput(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	defer srv.Close()
+	t.Cleanup(srv.Close)
 	for _, tc := range []struct {
 		cli, step, stage string
 		exit             int
@@ -359,20 +360,24 @@ func TestGateBFailureOutput(t *testing.T) {
 		{"t3", "thread_create", "git_init", 35},
 		{"t3", "stream_output", "replay_502", 43},
 	} {
-		cmd := exec.Command("../../../runtime/bin/og-gate-b-step", "--cli", tc.cli, "--step", tc.step)
-		cmd.Env = []string{
-			"PATH=" + tmp + string(os.PathListSeparator) + os.Getenv("PATH"),
-			"HOME=" + tmp, "OPENGENT_T3_BIN=" + filepath.Join(tmp, "t3"),
-			"OPENGENT_T3_ADDR=" + srv.URL, "OPENGENT_MODEL_GATEWAY_URL=" + srv.URL,
-			"OPENGENT_MODEL_GATEWAY_TOKEN=private-sentinel",
-		}
-		out, err := cmd.CombinedOutput()
-		if cmd.ProcessState == nil {
-			t.Fatal(err)
-		}
-		if cmd.ProcessState.ExitCode() != tc.exit || string(out) != "og-gate-b-step: "+tc.stage+"\n" {
-			t.Errorf("%s: wrong exit code or unsafe output", tc.stage)
-		}
+		t.Run(tc.stage, func(t *testing.T) {
+			t.Parallel()
+			subHome := t.TempDir()
+			cmd := exec.Command("../../../runtime/bin/og-gate-b-step", "--cli", tc.cli, "--step", tc.step)
+			cmd.Env = []string{
+				"PATH=" + tmp + string(os.PathListSeparator) + os.Getenv("PATH"),
+				"HOME=" + subHome, "OPENGENT_T3_BIN=" + filepath.Join(tmp, "t3"),
+				"OPENGENT_T3_ADDR=" + srv.URL, "OPENGENT_MODEL_GATEWAY_URL=" + srv.URL,
+				"OPENGENT_MODEL_GATEWAY_TOKEN=private-sentinel",
+			}
+			out, err := cmd.CombinedOutput()
+			if cmd.ProcessState == nil {
+				t.Fatal(err)
+			}
+			if cmd.ProcessState.ExitCode() != tc.exit || string(out) != "og-gate-b-step: "+tc.stage+"\n" {
+				t.Errorf("%s: wrong exit code or unsafe output", tc.stage)
+			}
+		})
 	}
 }
 

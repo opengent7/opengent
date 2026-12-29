@@ -18,9 +18,6 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
     await card.getByRole("checkbox", { name: "本地浏览器" }).click();
     await expect(card.getByRole("button", { name: "保存" })).toBeDisabled();
     await expect(page.getByRole("listbox")).toHaveCount(0);
-    await card
-      .getByTestId("platform-t3-policy-conflicts")
-      .screenshot({ animations: "disabled", path: test.info().outputPath("platform-policy.png") });
     await card.getByRole("button", { name: "恢复所需客户端形态" }).press("Enter");
     await expect(card.getByRole("checkbox", { name: "本地浏览器" })).toBeChecked();
     await card.getByRole("switch", { name: "允许关联环境（linkedEnvironments）" }).click();
@@ -147,18 +144,12 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
     const section = page.getByTestId("tenant-t3-policy-section");
     const preview = section.getByTestId("t3-policy-preview-button");
     await expect(preview).toBeDisabled();
-    await section
-      .getByTestId("t3-policy-conflicts")
-      .screenshot({ animations: "disabled", path: test.info().outputPath("tenant-conflicts.png") });
     await section.getByRole("button", { name: "将冲突项恢复为继承" }).press("Enter");
     await expect(preview).toBeFocused();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("t3-policy-preview-json")).toContainText(
       '"maxRuntimeMode": "auto"',
     );
-    await page
-      .getByTestId("t3-policy-preview-sheet")
-      .screenshot({ animations: "disabled", path: test.info().outputPath("tenant-preview.png") });
     const draft = {
       allowed_clients: [],
       max_runtime_mode: "inherit",
@@ -185,10 +176,6 @@ test.describe("platform runtimes, T3 policy baseline & rollout rollback", () => 
     await page.addInitScript(() => localStorage.setItem("opengent:locale", "en-US"));
     await page.goto("./");
     await expect(page.getByText("No admin access")).toBeVisible();
-    await page.screenshot({
-      animations: "disabled",
-      path: test.info().outputPath("member-access.png"),
-    });
     await page.goto("./t/acme/agents?tab=t3-policy");
     await expect(page).toHaveURL(/no-access/);
     await expect(page.getByTestId("tenant-t3-policy-section")).toHaveCount(0);

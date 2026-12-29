@@ -19,7 +19,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway"
@@ -786,48 +786,51 @@ func TestVertexAccessTokenCancelDoesNotPoisonCoalescedCaller(t *testing.T) {
 		TokenURI:    vertexDefaultTokenURI,
 	})
 
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var calls atomic.Int32
-	client := &http.Client{
-		Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-			if calls.Add(1) == 1 {
-				close(entered)
-			}
-			<-release
-			return nil, errors.New("dial reset")
-		}),
-	}
-	p := New(Options{Client: client, Clock: clock.Real{}})
+	synctest.Test(t, func(t *testing.T) {
+		entered := make(chan struct{})
+		release := make(chan struct{})
+		var calls atomic.Int32
+		client := &http.Client{
+			Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+				if calls.Add(1) == 1 {
+					close(entered)
+				}
+				<-release
+				return nil, errors.New("dial reset")
+			}),
+		}
+		p := New(Options{Client: client, Clock: clock.Real{}})
 
-	ctxA, cancelA := context.WithCancel(context.Background())
-	defer cancelA()
+		ctxA, cancelA := context.WithCancel(context.Background())
+		defer cancelA()
 
-	var wg sync.WaitGroup
-	var errA, errB error
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_, errA = p.vertexAccessToken(ctxA, "ten_sf", string(saJSON))
-	}()
-	<-entered
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		_, errB = p.vertexAccessToken(context.Background(), "ten_sf", string(saJSON))
-	}()
-	time.Sleep(30 * time.Millisecond)
-	cancelA()
-	close(release)
-	wg.Wait()
+		var wg sync.WaitGroup
+		var errA, errB error
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errA = p.vertexAccessToken(ctxA, "ten_sf", string(saJSON))
+		}()
+		<-entered
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errB = p.vertexAccessToken(context.Background(), "ten_sf", string(saJSON))
+		}()
+		synctest.Wait()
+		cancelA()
+		synctest.Wait()
+		close(release)
+		wg.Wait()
 
-	if calls.Load() != 1 {
-		t.Fatalf("expected singleflight to coalesce both callers, got %d HTTP calls", calls.Load())
-	}
-	if modelgateway.Classify(errA) != modelgateway.ErrorClientAborted {
-		t.Fatalf("expected canceled caller A to get client_aborted, got %v", errA)
-	}
-	if modelgateway.Classify(errB) != modelgateway.ErrorUpstreamUnreachable {
-		t.Fatalf("expected non-canceled caller B to get upstream_unreachable, got %v", errB)
-	}
+		if calls.Load() != 1 {
+			t.Fatalf("expected singleflight to coalesce both callers, got %d HTTP calls", calls.Load())
+		}
+		if modelgateway.Classify(errA) != modelgateway.ErrorClientAborted {
+			t.Fatalf("expected canceled caller A to get client_aborted, got %v", errA)
+		}
+		if modelgateway.Classify(errB) != modelgateway.ErrorUpstreamUnreachable {
+			t.Fatalf("expected non-canceled caller B to get upstream_unreachable, got %v", errB)
+		}
+	})
 }

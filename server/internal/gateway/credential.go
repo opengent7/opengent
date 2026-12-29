@@ -154,13 +154,15 @@ type CredentialProxy struct {
 	mcpRLAuditMu sync.Mutex
 	mcpRLAudit   map[string]time.Time
 
-	watchMu          sync.RWMutex
-	watches          map[credentialIdentity]*credentialWatch
-	revocationStop   chan struct{}
-	revocationCancel context.CancelFunc
-	closed           bool
-	recheckSemOnce   sync.Once
-	recheckSem       chan struct{}
+	watchMu            sync.RWMutex
+	watches            map[credentialIdentity]*credentialWatch
+	revocationStop     chan struct{}
+	revocationCancel   context.CancelFunc
+	closed             bool
+	recheckSemOnce     sync.Once
+	recheckSem         chan struct{}
+	recheckInterval    time.Duration
+	mcpSSEProbeTimeout time.Duration
 
 	errLogOnce sync.Once
 	errLog     *log.Logger
@@ -180,24 +182,26 @@ func (p *CredentialProxy) Clone() *CredentialProxy {
 		return nil
 	}
 	return &CredentialProxy{
-		Resolver:         p.Resolver,
-		Renewer:          p.Renewer,
-		CA:               p.CA,
-		CertTTL:          p.CertTTL,
-		Limiter:          p.Limiter,
-		Transport:        p.Transport,
-		Logger:           p.Logger,
-		Usage:            p.Usage,
-		UsageTimeout:     p.UsageTimeout,
-		Clock:            p.Clock,
-		ModelGateway:     p.ModelGateway,
-		Providers:        p.Providers,
-		MCPProxy:         p.MCPProxy,
-		MCPUsage:         p.MCPUsage,
-		MCPProber:        p.MCPProber,
-		MCPTransport:     p.MCPTransport,
-		SSEEndpointKey:   p.SSEEndpointKey,
-		AllowLoopbackMCP: p.AllowLoopbackMCP,
+		Resolver:           p.Resolver,
+		Renewer:            p.Renewer,
+		CA:                 p.CA,
+		CertTTL:            p.CertTTL,
+		Limiter:            p.Limiter,
+		Transport:          p.Transport,
+		Logger:             p.Logger,
+		Usage:              p.Usage,
+		UsageTimeout:       p.UsageTimeout,
+		Clock:              p.Clock,
+		ModelGateway:       p.ModelGateway,
+		Providers:          p.Providers,
+		MCPProxy:           p.MCPProxy,
+		MCPUsage:           p.MCPUsage,
+		MCPProber:          p.MCPProber,
+		MCPTransport:       p.MCPTransport,
+		SSEEndpointKey:     p.SSEEndpointKey,
+		AllowLoopbackMCP:   p.AllowLoopbackMCP,
+		recheckInterval:    p.recheckInterval,
+		mcpSSEProbeTimeout: p.mcpSSEProbeTimeout,
 	}
 }
 

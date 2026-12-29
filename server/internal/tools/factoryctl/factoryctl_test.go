@@ -195,6 +195,7 @@ func assertCLISecretPayloadsRejected(t *testing.T, repo string, loaded *LoadedFa
 }
 
 func TestMain(m *testing.M) {
+	skipLedgerSyncForTest.Store(true)
 	code := m.Run()
 	if sharedFactoryctlBinDir != "" {
 		_ = os.RemoveAll(sharedFactoryctlBinDir)

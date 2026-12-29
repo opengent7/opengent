@@ -152,6 +152,7 @@ func (f *rolloutFixture) waitApplied(id, target string) {
 }
 
 func TestRuntimeRollouts(t *testing.T) {
+	t.Parallel()
 	t.Run("on_next_start and permissions", func(t *testing.T) {
 		t.Parallel()
 		f := newRolloutFixture(t)

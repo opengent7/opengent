@@ -1433,7 +1433,7 @@ func TestModelContinuationExpiryDuringPoolWaitAndBatches(t *testing.T) {
 			binding := gateway.ContinuationBinding{
 				ResponseHash: hash, RouteGroupID: "mrg_1", RevisionID: "mrr_v1",
 				MemberIndex: 0, ProviderID: "mgw_v1", AccountID: "mga_v1_b",
-				ExpiresAt: wallNow.Add(40 * time.Millisecond),
+				ExpiresAt: wallNow.Add(200 * time.Millisecond),
 			}
 			st := &contBatchStore{
 				db: db,
@@ -1651,81 +1651,6 @@ func TestModelContinuationCrossBatchSnapshotConsistency(t *testing.T) {
 	})
 }
 
-func legacyContinuationLookupAndResolve(
-	ctx context.Context,
-	svc *CredentialService,
-	c gateway.ContinuationCaller,
-	model, responseHash string,
-	now time.Time,
-) (gateway.ModelRoute, error) {
-	callerID, ok := continuationCallerID(c)
-	if !ok || len(responseHash) != 64 {
-		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
-	}
-	var bindRow sqlc.GetModelContinuationBindingRow
-	err := svc.store.WithScope(ctx, store.Scope{TenantID: c.TenantID}, func(q *sqlc.Queries) error {
-		var err error
-		bindRow, err = q.GetModelContinuationBinding(ctx, sqlc.GetModelContinuationBindingParams{
-			TenantID: c.TenantID, ResponseHash: responseHash, ProjectID: c.ProjectID, UserID: c.UserID, CallerKind: c.CallerKind,
-			CallerID: callerID, Now: ts(now.UTC()),
-		})
-		return err
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return gateway.ModelRoute{}, gateway.ErrContinuationNotFound
-	}
-	if err != nil {
-		return gateway.ModelRoute{}, err
-	}
-	b := gateway.ContinuationBinding{
-		ResponseHash: responseHash, RouteGroupID: bindRow.RouteGroupID, RevisionID: bindRow.RevisionID,
-		MemberIndex: int(bindRow.MemberIndex), ProviderID: bindRow.ProviderID, AccountID: bindRow.AccountID,
-		ExpiresAt: bindRow.ExpiresAt.Time.UTC(),
-	}
-	caller := gateway.Upstream{TenantID: c.TenantID, ProjectID: c.ProjectID, UserID: c.UserID}
-	var out gateway.ModelRoute
-	err = svc.store.WithScopeTx(ctx, store.Scope{TenantID: caller.TenantID, ReadOnly: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
-		g, err := q.GetModelRouteGroup(ctx, sqlc.GetModelRouteGroupParams{TenantID: caller.TenantID, ID: b.RouteGroupID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return gateway.ErrContinuationRevoked
-		}
-		if err != nil {
-			return err
-		}
-		if g.Status != domain.RouteGroupPublished || !domain.ProjectAllowed(g.AllowedProjectIds, caller.ProjectID) {
-			return gateway.ErrContinuationRevoked
-		}
-		if g.ModelSlug != model {
-			policy, err := loadSecurityPolicy(ctx, q, caller.TenantID)
-			if err != nil {
-				return err
-			}
-			if !policy.IgnoreContinuationModelMismatch() {
-				return gateway.ErrContinuationModelMismatch
-			}
-		}
-		rev, err := q.GetModelRouteRevision(ctx, sqlc.GetModelRouteRevisionParams{TenantID: caller.TenantID, RouteGroupID: g.ID, ID: b.RevisionID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return gateway.ErrContinuationRevoked
-		}
-		if err != nil {
-			return err
-		}
-		rt, err := svc.buildModelRoute(ctx, q, tx, caller, g.ID, g.ModelSlug, rev.ID, rev.StrategySnapshot, rev.MembersSnapshot)
-		if err != nil {
-			return err
-		}
-		rt.PIIMaskingOverride = domain.NormalizeRoutePIIOverride(g.PiiMaskingOverride)
-		member, ok := boundMember(rt, b)
-		if !ok {
-			return gateway.ErrContinuationRevoked
-		}
-		out = member
-		return nil
-	})
-	return out, err
-}
-
 func configureBenchmarkPluginDB(db *contFakeDB) {
 	cfgRaw, _ := json.Marshal(domain.UpstreamCloudConfig{
 		PluginID:   "mpp_1",
@@ -1744,97 +1669,5 @@ func configureBenchmarkPluginDB(db *contFakeDB) {
 			DefaultApiUrl: "https://plugin-override.example.com/v1",
 			Status:        domain.ProviderPluginStatusReady,
 		},
-	}
-}
-
-func BenchmarkContinuationRouteComparison(b *testing.B) {
-	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
-	caller := gateway.ContinuationCaller{
-		TenantID: "tnt_1", ProjectID: "prj_1", UserID: "usr_1",
-		CallerKind: domain.LLMCallerInstance, InstanceID: "ins_1",
-	}
-	hash := domain.ContinuationHash("resp_live_v1")
-	ctx := context.Background()
-
-	for _, rtt := range []struct {
-		name  string
-		delay time.Duration
-	}{
-		{name: "0msRTT", delay: 0},
-		{name: "1msRTT", delay: time.Millisecond},
-	} {
-		b.Run(rtt.name, func(b *testing.B) {
-			b.Run("Before_Legacy_NoPlugins_9RTTs", func(b *testing.B) {
-				db := newContFakeDB(now)
-				st := &contBatchStore{db: db, rttDelay: rtt.delay, skipHistory: true}
-				svc := NewCredentialService(st, nil)
-
-				b.ResetTimer()
-				for range b.N {
-					rt, err := legacyContinuationLookupAndResolve(ctx, svc, caller, "gpt-5", hash, now)
-					if err != nil || rt.RevisionID != "mrr_v1" {
-						b.Fatalf("legacy: rt=%+v err=%v", rt, err)
-					}
-				}
-				b.StopTimer()
-				b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "simulated_rtts/op")
-				b.ReportMetric(float64(db.queryCount.Load())/float64(b.N), "queries/op")
-			})
-
-			b.Run("After_ReadBatch_NoPlugins_2RTTs", func(b *testing.B) {
-				db := newContFakeDB(now)
-				st := &contBatchStore{db: db, rttDelay: rtt.delay, skipHistory: true}
-				svc := NewCredentialService(st, nil)
-				nowFn := func() time.Time { return now }
-
-				b.ResetTimer()
-				for range b.N {
-					rt, err := svc.LookupAndResolveContinuation(ctx, caller, "gpt-5", hash, nowFn)
-					if err != nil || rt.RevisionID != "mrr_v1" {
-						b.Fatalf("fast: rt=%+v err=%v", rt, err)
-					}
-				}
-				b.StopTimer()
-				b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "simulated_rtts/op")
-				b.ReportMetric(float64(db.queryCount.Load())/float64(b.N), "queries/op")
-			})
-
-			b.Run("Before_Legacy_WithPlugins_10RTTs", func(b *testing.B) {
-				db := newContFakeDB(now)
-				configureBenchmarkPluginDB(db)
-				st := &contBatchStore{db: db, rttDelay: rtt.delay, skipHistory: true}
-				svc := NewCredentialService(st, nil)
-
-				b.ResetTimer()
-				for range b.N {
-					rt, err := legacyContinuationLookupAndResolve(ctx, svc, caller, "gpt-5", hash, now)
-					if err != nil || rt.RevisionID != "mrr_v1" {
-						b.Fatalf("legacy plugins: rt=%+v err=%v", rt, err)
-					}
-				}
-				b.StopTimer()
-				b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "simulated_rtts/op")
-				b.ReportMetric(float64(db.queryCount.Load())/float64(b.N), "queries/op")
-			})
-
-			b.Run("After_ReadBatch_WithPlugins_3RTTs", func(b *testing.B) {
-				db := newContFakeDB(now)
-				configureBenchmarkPluginDB(db)
-				st := &contBatchStore{db: db, rttDelay: rtt.delay, skipHistory: true}
-				svc := NewCredentialService(st, nil)
-				nowFn := func() time.Time { return now }
-
-				b.ResetTimer()
-				for range b.N {
-					rt, err := svc.LookupAndResolveContinuation(ctx, caller, "gpt-5", hash, nowFn)
-					if err != nil || rt.RevisionID != "mrr_v1" {
-						b.Fatalf("fast plugins: rt=%+v err=%v", rt, err)
-					}
-				}
-				b.StopTimer()
-				b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "simulated_rtts/op")
-				b.ReportMetric(float64(db.queryCount.Load())/float64(b.N), "queries/op")
-			})
-		})
 	}
 }

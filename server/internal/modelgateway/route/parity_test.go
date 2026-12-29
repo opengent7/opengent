@@ -396,7 +396,7 @@ func TestMemberWeightedCheapestTieBreakStrictModelRoomyAndPatienceBudget(t *test
 		t.Fatalf("expected single-entry eviction keeping %d entries, got rounds=%d turns=%d", maxPoolEntries, len(stEvict.rounds.m), len(stEvict.turns.m))
 	}
 
-	stLane := NewRegistry(Options{QueueWait: 25 * time.Millisecond}).Tenant("tnt_lanemate")
+	stLane := NewRegistry(Options{QueueWait: 250 * time.Millisecond}).Tenant("tnt_lanemate")
 	fitBusy := Candidate{Member: 0, ProviderID: "p_fit", AccountID: "a1", BackendModel: "m-200k", ContextTokens: 200_000, Limits: Limits{MaxConcurrency: 1}}
 	tooSmallIdle := Candidate{Member: 1, ProviderID: "p_small", AccountID: "a2", BackendModel: "m-8k", ContextTokens: 8_000}
 	relFit, err := stLane.acquire(context.Background(), fitBusy)

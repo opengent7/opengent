@@ -347,6 +347,13 @@ func TestVercelTargetSwitches(t *testing.T) {
 	}
 	f.Plan = "pro"
 	expect(t, c.do(http.MethodPost, "/targets/"+target+"/sandbox-credential:verify", nil, bearer(w.adminA), h), http.StatusOK, "")
+	eventually(t, "default vercel template publication settled", func() bool {
+		var building int
+		err := db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM sandbox_templates WHERE target_id = $1 AND status = 'building'`, target).Scan(&building)
+		})
+		return err == nil && building == 0
+	})
 
 	create := func(name string, extra map[string]any) string {
 		t.Helper()

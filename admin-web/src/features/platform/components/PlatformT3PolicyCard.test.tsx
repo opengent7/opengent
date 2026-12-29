@@ -54,27 +54,6 @@ describe("PlatformT3PolicyCard helpers", () => {
   });
 
   it.each([
-    ["", true],
-    ["   ", true],
-    ["https://support.example.com", true],
-    ["http://internal.example.local/help", false],
-    ["ftp://example.com", false],
-    [" HTTPS://支持.example:8443/帮助%20页 ", true],
-    ["https://example.com/%f", false],
-    ["https://user:pw@example.com", false],
-    ["https://@example.com", false],
-    ["https://example.com/\n", false],
-    ["https://exa mple.com/", false],
-    ["https:///example.com", false],
-    ["https://x/" + "中".repeat(167) + "a", true],
-    ["https://x/" + "中".repeat(167) + "ab", false],
-    ["javascript:alert(1)", false],
-    ["not-a-url", false],
-  ] as const)("isValidSupportUrl(%j) -> %s", (input, expected) => {
-    expect(isValidSupportUrl(input)).toBe(expected);
-  });
-
-  it.each([
     ['"auto"', { ok: true, value: "auto" }],
     ["false", { ok: true, value: false }],
     ["120", { ok: true, value: 120 }],

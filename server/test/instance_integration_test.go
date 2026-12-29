@@ -1385,7 +1385,7 @@ func TestPolicyStopsInstances(t *testing.T) {
 	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugA+":suspend", map[string]any{"reason": "test"}, bearer(w.super)), http.StatusOK, "")
 	eventually(t, "instances stopped after suspension", func() bool { return instanceStateInDB(t, inP2) == "stopped" })
 	expect(t, c.do(http.MethodPost, "/tenants/"+w.slugA+":resume", map[string]any{}, bearer(w.super)), http.StatusOK, "")
-	time.Sleep(2 * time.Second)
+	time.Sleep(400 * time.Millisecond)
 	if lp.instance(w.adminA, inP2).str("state") != "stopped" {
 		t.Fatal("instances stay stopped after the tenant is resumed")
 	}

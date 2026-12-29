@@ -1001,22 +1001,29 @@ func TestObserveProjectionProgressiveReadinessPoll(t *testing.T) {
 	s, req := projectionServer(t)
 	a := &observingProjectionAgent{fakeAgent: &fakeAgent{}, path: s.ManagedProjectionPath}
 	s.Agent = a
-	var ready atomic.Bool
-	s.RuntimeReady = func(context.Context) bool { return ready.Load() }
+	var probeMu sync.Mutex
+	var probeTimes []time.Time
+	s.RuntimeReady = func(context.Context) bool {
+		probeMu.Lock()
+		probeTimes = append(probeTimes, time.Now())
+		n := len(probeTimes)
+		probeMu.Unlock()
+		return n >= 3
+	}
 	require.NoError(t, writeManagedProjectionFile(s.ManagedProjectionPath, req.ManagedProjection))
 	require.NoError(t, s.Runtime.Start(nil, nil))
 
-	go func() {
-		time.Sleep(25 * time.Millisecond)
-		ready.Store(true)
-	}()
-
-	start := time.Now()
 	obs, err := s.observeProjection(context.Background(), req.ManagedProjection)
-	elapsed := time.Since(start)
 	require.NoError(t, err)
 	require.NotNil(t, obs)
-	require.Less(t, elapsed, 110*time.Millisecond, "progressive readiness poll should beat fixed 150ms interval (took %v)", elapsed)
+	probeMu.Lock()
+	times := append([]time.Time(nil), probeTimes...)
+	probeMu.Unlock()
+	require.Len(t, times, 3)
+	firstGap := times[1].Sub(times[0])
+	totalPoll := times[2].Sub(times[0])
+	require.Less(t, firstGap, 120*time.Millisecond, "first progressive poll gap should be well under legacy fixed 150ms interval (got %v)", firstGap)
+	require.Less(t, totalPoll, 250*time.Millisecond, "first two progressive poll gaps should complete under legacy 2x150ms (got %v)", totalPoll)
 }
 
 func TestReadManagedProjectionInvalidatesCachedTokenOnSecond401And403(t *testing.T) {

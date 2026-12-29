@@ -374,7 +374,6 @@ func TestOgEvalRunHeadlessCLIDriversAndRedaction(t *testing.T) {
 	)
 
 	binDir := t.TempDir()
-	ws := t.TempDir()
 	script := filepath.Join(repoRootFromOGInit(t), "runtime", "bin", "og-eval-run")
 
 	writeMockCLI := func(name, body string) {
@@ -447,6 +446,8 @@ printf '{"result":"`+sentinelReply+`"}\n'
 
 	for _, tc := range cases {
 		t.Run(tc.driver, func(t *testing.T) {
+			t.Parallel()
+			ws := t.TempDir()
 			cmd := exec.CommandContext(t.Context(), script,
 				"--driver", tc.driver,
 				"--model", tc.model,

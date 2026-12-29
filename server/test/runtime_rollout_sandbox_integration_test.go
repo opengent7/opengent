@@ -220,6 +220,7 @@ func checkRetainedSandbox(t *testing.T, repairFirst bool) {
 }
 
 func TestRuntimeRolloutRejectsExpiredMetadataGeneration(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	id := f.create()
 	target := f.begin("on_next_start", 100)
@@ -265,6 +266,7 @@ func TestRuntimeRolloutRejectsExpiredMetadataGeneration(t *testing.T) {
 }
 
 func TestRuntimeRolloutEmergencyRollback(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"default_changed", "blocked", "blocked_before_sweep"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
@@ -298,6 +300,7 @@ func TestRuntimeRolloutEmergencyRollback(t *testing.T) {
 }
 
 func TestRuntimeRolloutDeadlineKeepsOperationEvidence(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	id := f.create()
 	f.begin("on_next_start", 100)
@@ -343,6 +346,7 @@ func TestRuntimeRolloutDeadlineKeepsOperationEvidence(t *testing.T) {
 }
 
 func TestRuntimeRolloutRestorePriorVersionAfterDefaultChange(t *testing.T) {
+	t.Parallel()
 	f := newRolloutFixture(t)
 	lp := f.lp
 	running, stopped, legacy, overridden := f.create(), f.create(), f.create(), f.create()

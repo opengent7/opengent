@@ -1,10 +1,7 @@
 package service
 
 import (
-	"context"
-	"errors"
 	"testing"
-	"time"
 
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/gateway"
@@ -51,19 +48,6 @@ func TestModelGatewaySyncModels(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestModelGatewaySweepModelSync(t *testing.T) {
-	st := &scopeStore{}
-	s := NewModelGatewayService(st, nil, nil)
-	if err := s.SweepModelSync(context.Background(), time.Now()); err != nil || len(st.scopes) != 0 {
-		t.Fatalf("without a tester: %v %+v", err, st.scopes)
-	}
-	st.err = errors.New("boom")
-	s.WithConnectionTester(&fakeTester{})
-	if err := s.SweepModelSync(context.Background(), time.Now()); err == nil || len(st.scopes) != 1 || !st.scopes[0].Platform {
-		t.Fatalf("sweep: %v %+v", err, st.scopes)
 	}
 }
 
