@@ -9,6 +9,8 @@ overrides:
   ansi-regex@5.0.0: 5.0.1
   # GHSA-333x-w4r6-6crp and related fast-uri advisories: ajv's range still resolved to 3.1.8.
   fast-uri@<3.1.9: 3.1.9
+  # GHSA-mc5p-3gj7-h877: es-toolkit compat template injection (<1.53.1) via recharts.
+  es-toolkit@<1.53.1: ^1.53.1
 
 patchedDependencies:
   # CVE-2026-93687: bound recursive brace/paren nesting until an upstream fix is released.
