@@ -286,9 +286,14 @@ const (
 	touchQueueLimit          = 4096
 )
 
+type touchKey struct {
+	tenantID   string
+	instanceID string
+}
+
 type touchShard struct {
 	mu        sync.Mutex
-	entries   map[string]time.Time
+	entries   map[touchKey]time.Time
 	lastSweep time.Time
 	_         [88]byte
 }
@@ -627,29 +632,35 @@ func isWebSocketUpgrade(r *http.Request) bool {
 	return len(tokens) == 1 && strings.EqualFold(tokens[0], "websocket")
 }
 
-func touchShardIndex(id string) uint64 {
+func touchShardIndex(tenantID, instanceID string) uint64 {
 	const (
 		offset64 = 14695981039346656037
 		prime64  = 1099511628211
 	)
 	var h uint64 = offset64
-	for i := range len(id) {
-		h ^= uint64(id[i])
+	for i := range len(tenantID) {
+		h ^= uint64(tenantID[i])
+		h *= prime64
+	}
+	h ^= 0
+	h *= prime64
+	for i := range len(instanceID) {
+		h ^= uint64(instanceID[i])
 		h *= prime64
 	}
 	return h & (touchShardCount - 1)
 }
 
-func (s *touchShard) record(instanceID string, now time.Time, force bool) bool {
+func (s *touchShard) record(key touchKey, now time.Time, force bool) bool {
 	s.mu.Lock()
 	if s.entries == nil {
-		s.entries = make(map[string]time.Time)
+		s.entries = make(map[touchKey]time.Time)
 	}
-	if last, ok := s.entries[instanceID]; ok && !force && now.Sub(last) < activityInterval {
+	if last, ok := s.entries[key]; ok && !force && now.Sub(last) < activityInterval {
 		s.mu.Unlock()
 		return false
 	}
-	s.entries[instanceID] = now
+	s.entries[key] = now
 	if len(s.entries) > touchShardEvictThreshold {
 		elapsed := now.Sub(s.lastSweep)
 		if s.lastSweep.IsZero() || elapsed >= touchShardSweepInterval || elapsed < 0 {
@@ -672,7 +683,7 @@ func (s *touchShard) record(instanceID string, now time.Time, force bool) bool {
 		if len(s.entries) > touchShardHardMax {
 			evicted := 0
 			for k := range s.entries {
-				if k == instanceID {
+				if k == key {
 					continue
 				}
 				delete(s.entries, k)
@@ -696,8 +707,12 @@ func (p *instanceProxy) touch(route Route, force bool) {
 		nowFn = time.Now
 	}
 	now := nowFn()
-	shard := &p.touched[touchShardIndex(route.InstanceID)]
-	if !shard.record(route.InstanceID, now, force) {
+	key := touchKey{
+		tenantID:   route.TenantID,
+		instanceID: route.InstanceID,
+	}
+	shard := &p.touched[touchShardIndex(key.tenantID, key.instanceID)]
+	if !shard.record(key, now, force) {
 		return
 	}
 	p.enqueueTouch(touchJob{

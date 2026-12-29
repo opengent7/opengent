@@ -42,12 +42,13 @@ func (benchFastAuthorizer) ReauthorizeSession(ctx context.Context, userID, sessi
 
 func benchSeedTouched(p *instanceProxy, routes []Route, fn func(i int) time.Time) {
 	for i, r := range routes {
-		shard := &p.touched[touchShardIndex(r.InstanceID)]
+		key := touchKey{tenantID: r.TenantID, instanceID: r.InstanceID}
+		shard := &p.touched[touchShardIndex(key.tenantID, key.instanceID)]
 		shard.mu.Lock()
 		if shard.entries == nil {
-			shard.entries = make(map[string]time.Time)
+			shard.entries = make(map[touchKey]time.Time)
 		}
-		shard.entries[r.InstanceID] = fn(i)
+		shard.entries[key] = fn(i)
 		shard.mu.Unlock()
 	}
 }

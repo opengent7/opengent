@@ -67,6 +67,42 @@ func TestTouchIsThrottledPerInstance(t *testing.T) {
 	}
 }
 
+func TestTouchDebounceIsTenantScoped(t *testing.T) {
+	rec := &recordingActivity{done: make(chan struct{}, 10)}
+	now := time.Date(2026, 12, 30, 8, 0, 0, 0, time.UTC)
+	p := NewInstanceProxy(InstanceOptions{
+		Logger: slog.New(slog.DiscardHandler), EnvDomain: "env.test", Activity: rec,
+		Now: func() time.Time { return now },
+	}).(*instanceProxy)
+
+	tenantA := Route{TenantID: "tenant-a", InstanceID: "ins_shared"}
+	tenantB := Route{TenantID: "tenant-b", InstanceID: "ins_shared"}
+
+	p.touch(tenantA, false)
+	p.touch(tenantB, false)
+	p.touch(tenantA, false)
+	p.touch(tenantB, false)
+
+	for range 2 {
+		select {
+		case <-rec.done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("expected TouchActivity for both tenant-a and tenant-b")
+		}
+	}
+	waitTouchWorkersIdle(t, p)
+
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	count := map[string]int{}
+	for _, c := range rec.calls {
+		count[c]++
+	}
+	if len(rec.calls) != 2 || count["tenant-a/ins_shared"] != 1 || count["tenant-b/ins_shared"] != 1 {
+		t.Fatalf("tenant-scoped touches = %v, want 1 each for tenant-a/ins_shared and tenant-b/ins_shared", rec.calls)
+	}
+}
+
 func countTouchedEntries(p *instanceProxy) int {
 	total := 0
 	for i := range touchShardCount {
@@ -115,15 +151,15 @@ func TestTouchOver10kActiveDebounceAndBoundedEviction(t *testing.T) {
 	for i := range total {
 		routes[i] = Route{TenantID: "tnt_1", InstanceID: fmt.Sprintf("ins_%026d", i)}
 	}
-	for i, r := range routes {
-		s := &p.touched[touchShardIndex(r.InstanceID)]
+	for _, r := range routes {
+		key := touchKey{tenantID: r.TenantID, instanceID: r.InstanceID}
+		s := &p.touched[touchShardIndex(key.tenantID, key.instanceID)]
 		s.mu.Lock()
 		if s.entries == nil {
-			s.entries = make(map[string]time.Time)
+			s.entries = make(map[touchKey]time.Time)
 		}
-		s.entries[r.InstanceID] = baseNow
+		s.entries[key] = baseNow
 		s.mu.Unlock()
-		_ = i
 	}
 
 	clockNano.Store(baseNow.Add(10 * time.Second).UnixNano())
@@ -159,12 +195,12 @@ func TestTouchOver10kActiveDebounceAndBoundedEviction(t *testing.T) {
 	t.Run("backward_clock_step_does_not_wedge_eviction", func(t *testing.T) {
 		var s touchShard
 		t0 := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
-		s.entries = make(map[string]time.Time, touchShardEvictThreshold+40)
+		s.entries = make(map[touchKey]time.Time, touchShardEvictThreshold+40)
 		for i := range touchShardEvictThreshold + 40 {
-			s.entries[fmt.Sprintf("ins_%d", i)] = t0
+			s.entries[touchKey{tenantID: "tnt_1", instanceID: fmt.Sprintf("ins_%d", i)}] = t0
 		}
 		s.lastSweep = t0.Add(time.Hour)
-		s.record("ins_new", t0.Add(2*activityInterval), false)
+		s.record(touchKey{tenantID: "tnt_1", instanceID: "ins_new"}, t0.Add(2*activityInterval), false)
 		if len(s.entries) >= touchShardEvictThreshold+40 {
 			t.Fatalf("backward clock step wedged sweep: len=%d", len(s.entries))
 		}
@@ -174,7 +210,7 @@ func TestTouchOver10kActiveDebounceAndBoundedEviction(t *testing.T) {
 		var s touchShard
 		t0 := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
 		for i := range touchShardHardMax + 250 {
-			s.record(fmt.Sprintf("ins_%d", i), t0, false)
+			s.record(touchKey{tenantID: "tnt_1", instanceID: fmt.Sprintf("ins_%d", i)}, t0, false)
 		}
 		if len(s.entries) > touchShardHardMax {
 			t.Fatalf("shard exceeded hard cap: len=%d, cap=%d", len(s.entries), touchShardHardMax)
