@@ -1,6 +1,6 @@
 [project]
 name = "opengent"
-version = "0.1.17"
+version = "0.1.18"
 description = "OpenGent Platform API client"
 readme = "README.md"
 requires-python = ">=3.10"
