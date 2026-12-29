@@ -223,7 +223,6 @@ function matchSingleToken(tok: PathToken, ch: string): boolean {
   if (tok.kind === "lit") return ch === tok.char;
   if (tok.kind === "any") return ch !== "/";
   if (tok.kind === "class") {
-    if (ch === "/") return false;
     const cp = ch.codePointAt(0)!;
     let matched = false;
     for (const [lo, hi] of tok.ranges) {
