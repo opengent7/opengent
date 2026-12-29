@@ -115,8 +115,14 @@ func TestJSONCompleteTrackerMatchesJSONValid(t *testing.T) {
 				if got2 := tr.complete(buf); got2 != got {
 					t.Fatalf("input=%q prefix=%q: non-idempotent complete: %v then %v", in, string(buf), got, got2)
 				}
+				gotContainer := tr.completeContainer(buf)
+				wantContainer := want && (trimmed[0] == '{' || trimmed[0] == '[') && !bytes.HasPrefix(buf, []byte("\u00a0"))
+				if gotContainer != wantContainer {
+					t.Fatalf("input=%q chunkSize=%d prefix=%q: tracker.completeContainer=%v, want %v",
+						in, cs, string(buf), gotContainer, wantContainer)
+				}
 			}
-			if len(in) == 0 && tr.complete(nil) {
+			if len(in) == 0 && (tr.complete(nil) || tr.completeContainer(nil)) {
 				t.Fatal("empty buffer must not be complete")
 			}
 		}
@@ -462,6 +468,137 @@ func TestResponsesDecoderInterleavedToolArgsEdgeCases(t *testing.T) {
 		_ = d.decode(`{"type":"response.output_item.done","item":{"type":"function_call","call_id":"c1","name":"f","arguments":"{\"a\":1}"}}`, emit)
 		if len(d.deferred) != 0 {
 			t.Fatal("deferred deltas should flush on output_item.done")
+		}
+	})
+
+	t.Run("waiting call with anonymous scalar prefix waits for explicit completion", func(t *testing.T) {
+		type call struct{ id, name, args string }
+		cases := []struct {
+			name   string
+			chunks []string
+			want   []call
+		}{
+			{
+				name: "split numeric scalar 1 then 2 interleaved with anonymous call",
+				chunks: []string{
+					`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+					`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+					`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"1"}`,
+					`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+					`{"type":"response.function_call_arguments.delta","item_id":"fc_b","output_index":1,"delta":"2"}`,
+					`{"type":"response.output_item.done","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b","arguments":"12"}}`,
+					`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+				},
+				want: []call{
+					{id: "call_a", name: "tool_a", args: `{"a":1}`},
+					{id: "call_c", name: "tool_c", args: `{"c":3}`},
+					{id: "call_b", name: "tool_b", args: `12`},
+				},
+			},
+			{
+				name: "boolean scalar prefix true then trailing x interleaved with anonymous call",
+				chunks: []string{
+					`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+					`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+					`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"true"}`,
+					`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+					`{"type":"response.function_call_arguments.delta","item_id":"fc_b","output_index":1,"delta":"x"}`,
+					`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+				},
+				want: []call{
+					{id: "call_a", name: "tool_a", args: `{"a":1}`},
+					{id: "call_c", name: "tool_c", args: `{"c":3}`},
+					{id: "call_b", name: "tool_b", args: `truex`},
+				},
+			},
+			{
+				name: "string scalar prefix quoted x waits until explicit arguments.done",
+				chunks: []string{
+					`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+					`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+					`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"\"x\""}`,
+					`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+					`{"type":"response.function_call_arguments.done","item_id":"fc_b","output_index":1,"arguments":"\"xy\""}`,
+					`{"type":"response.output_item.done","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b","arguments":"\"xy\""}}`,
+					`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+				},
+				want: []call{
+					{id: "call_a", name: "tool_a", args: `{"a":1}`},
+					{id: "call_c", name: "tool_c", args: `{"c":3}`},
+					{id: "call_b", name: "tool_b", args: `"xy"`},
+				},
+			},
+			{
+				name: "scalar with explicit arguments.done before anonymous call is released in order",
+				chunks: []string{
+					`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+					`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+					`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"42"}`,
+					`{"type":"response.function_call_arguments.done","item_id":"fc_b","output_index":1,"arguments":"42"}`,
+					`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+					`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+				},
+				want: []call{
+					{id: "call_a", name: "tool_a", args: `{"a":1}`},
+					{id: "call_b", name: "tool_b", args: `42`},
+					{id: "call_c", name: "tool_c", args: `{"c":3}`},
+				},
+			},
+			{
+				name: "complete JSON array container root with anonymous delta is released in order",
+				chunks: []string{
+					`{"type":"response.output_item.added","output_index":0,"item":{"id":"fc_a","type":"function_call","call_id":"call_a","name":"tool_a"}}`,
+					`{"type":"response.function_call_arguments.delta","item_id":"fc_a","output_index":0,"delta":"{\"a\":1}"}`,
+					`{"type":"response.output_item.added","output_index":1,"item":{"id":"fc_b","type":"function_call","call_id":"call_b","name":"tool_b"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"[1,2]"}`,
+					`{"type":"response.output_item.added","item":{"type":"function_call","call_id":"call_c","name":"tool_c"}}`,
+					`{"type":"response.function_call_arguments.delta","delta":"{\"c\":3}"}`,
+					`{"type":"response.completed","response":{"id":"r1","status":"completed","output":[]}}`,
+				},
+				want: []call{
+					{id: "call_a", name: "tool_a", args: `{"a":1}`},
+					{id: "call_b", name: "tool_b", args: `[1,2]`},
+					{id: "call_c", name: "tool_c", args: `{"c":3}`},
+				},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				var d responsesDecoder
+				var got []call
+				emit := func(ev Event) {
+					switch ev.Kind {
+					case KToolStart:
+						got = append(got, call{id: ev.ID, name: ev.Name})
+					case KToolArgs:
+						if len(got) == 0 {
+							t.Fatalf("unexpected KToolArgs %q before KToolStart", ev.Text)
+						}
+						got[len(got)-1].args += ev.Text
+					}
+				}
+				for _, ch := range tc.chunks {
+					if err := d.decode(ch, emit); err != nil {
+						t.Fatalf("decode(%q): %v", ch, err)
+					}
+				}
+				if len(got) != len(tc.want) {
+					t.Fatalf("got calls=%+v, want %+v", got, tc.want)
+				}
+				for i := range tc.want {
+					if got[i] != tc.want[i] {
+						t.Fatalf("call[%d]=%+v, want %+v (all=%+v)", i, got[i], tc.want[i], got)
+					}
+				}
+			})
 		}
 	})
 }

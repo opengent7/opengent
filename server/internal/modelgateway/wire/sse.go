@@ -194,7 +194,7 @@ func (t *bareJSONTracker) feedByte(c byte) {
 		t.braceDepth++
 	case '}':
 		t.braceDepth--
-		if t.braceDepth < 0 {
+		if t.braceDepth < 0 || (t.braceDepth == 0 && t.bracketDepth > 0) {
 			t.invalid = true
 		} else if t.braceDepth == 0 && t.bracketDepth == 0 {
 			t.closed = true

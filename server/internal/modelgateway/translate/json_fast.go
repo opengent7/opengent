@@ -406,18 +406,18 @@ func (t *jsonCompleteTracker) feedByte(c byte) {
 		t.braceDepth++
 	case '}':
 		t.braceDepth--
-		if t.braceDepth < 0 {
+		if t.braceDepth < 0 || (t.rootKind == '{' && t.braceDepth == 0 && t.bracketDepth > 0) {
 			t.invalid = true
-		} else if t.rootKind == '{' && t.braceDepth == 0 && t.bracketDepth == 0 {
+		} else if (t.rootKind == '{' || t.rootKind == '[') && t.braceDepth == 0 && t.bracketDepth == 0 {
 			t.rootClosed = true
 		}
 	case '[':
 		t.bracketDepth++
 	case ']':
 		t.bracketDepth--
-		if t.bracketDepth < 0 {
+		if t.bracketDepth < 0 || (t.rootKind == '[' && t.bracketDepth == 0 && t.braceDepth > 0) {
 			t.invalid = true
-		} else if t.rootKind == '[' && t.braceDepth == 0 && t.bracketDepth == 0 {
+		} else if (t.rootKind == '{' || t.rootKind == '[') && t.braceDepth == 0 && t.bracketDepth == 0 {
 			t.rootClosed = true
 		}
 	}
@@ -438,4 +438,11 @@ func (t *jsonCompleteTracker) complete(buf []byte) bool {
 		t.invalid = true
 	}
 	return ok
+}
+
+func (t *jsonCompleteTracker) completeContainer(buf []byte) bool {
+	if (t.rootKind != '{' && t.rootKind != '[') || !t.rootClosed {
+		return false
+	}
+	return t.complete(buf)
 }

@@ -833,7 +833,7 @@ type rCall struct {
 }
 
 func (c *rCall) argsReady() bool {
-	return c.done || (c.anonArgs && c.argTracker.complete(c.argBuf))
+	return c.done || (c.anonArgs && c.argTracker.completeContainer(c.argBuf))
 }
 
 func (c *rCall) mergeIdentity(itemID string, index *int) {
