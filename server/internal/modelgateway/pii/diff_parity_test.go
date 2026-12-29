@@ -385,10 +385,12 @@ func TestPIIFastPathDifferentialParity(t *testing.T) {
 				t.Fatalf("iter %d (prefill=%d): MaskText parity mismatch:\n cfg=%+v\n in=%q\n got=(%q, %d)\n want=(%q, %d)",
 					iter, prefill, cfg, text, got, gotCount, want, wantCount)
 			}
-			if !reflect.DeepEqual(sFast.AuditRecords(), sRef.AuditRecords()) {
+			gotAudits := sFast.AuditRecords()
+			wantAudits := sRef.AuditRecords()
+			if !reflect.DeepEqual(gotAudits, wantAudits) {
 				sFast.Clear()
 				sRef.Clear()
-				t.Fatalf("iter %d: AuditRecords parity mismatch:\n got=%+v\n want=%+v", iter, sFast.AuditRecords(), sRef.AuditRecords())
+				t.Fatalf("iter %d: AuditRecords parity mismatch:\n got=%+v\n want=%+v", iter, gotAudits, wantAudits)
 			}
 			if len(sFast.orig) < maxSessionEntries && prefill == 0 {
 				wantRestored := text
@@ -772,8 +774,10 @@ func TestPIIFastPathDifferentialParity(t *testing.T) {
 			`backslash \\ and quote \" `,
 		}
 
+		comboCounts := make(map[string]int, 7)
 		for iter := range 400 {
 			proto := protocols[iter%len(protocols)]
+			textVariant := (iter/len(protocols))%2 == 0
 			sess := reg.NewSession(fmt.Sprintf("tnt_sse_diff_%d", iter%8))
 			tokEmail, _ := MaskText("alice@corp.example", sess)
 			tokSecret, _ := MaskText("sk-1234567890abcdefghij1234", sess)
@@ -846,13 +850,15 @@ func TestPIIFastPathDifferentialParity(t *testing.T) {
 			var stream bytes.Buffer
 			switch proto {
 			case wire.Anthropic:
-				if iter%2 == 0 {
+				if textVariant {
+					comboCounts["anthropic:text_delta"]++
 					stream.WriteString("event: content_block_start" + eol + `data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}` + eol + eol)
 					for _, p := range parts {
 						j := encodeDeltaRaw(p, rng.IntN(2) == 0)
 						stream.WriteString("event: content_block_delta" + eol + `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":` + j + `}}` + eol + eol)
 					}
 				} else {
+					comboCounts["anthropic:input_json_delta"]++
 					stream.WriteString("event: content_block_start" + eol + `data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"tu_1","name":"run","input":{}}}` + eol + eol)
 					for _, p := range parts {
 						j := encodeDeltaRaw(p, rng.IntN(2) == 0)
@@ -863,12 +869,14 @@ func TestPIIFastPathDifferentialParity(t *testing.T) {
 				stream.WriteString("event: message_stop" + eol + `data: {"type":"message_stop"}` + eol + eol)
 
 			case wire.Chat:
-				if iter%2 == 0 {
+				if textVariant {
+					comboCounts["chat:content"]++
 					for _, p := range parts {
 						j := encodeDeltaRaw(p, rng.IntN(2) == 0)
 						stream.WriteString(`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"content":` + j + `},"finish_reason":null}]}` + eol + eol)
 					}
 				} else {
+					comboCounts["chat:tool_calls"]++
 					for _, p := range parts {
 						j := encodeDeltaRaw(p, rng.IntN(2) == 0)
 						stream.WriteString(`data: {"id":"c1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":` + j + `}}]},"finish_reason":null}]}` + eol + eol)
@@ -878,7 +886,8 @@ func TestPIIFastPathDifferentialParity(t *testing.T) {
 				stream.WriteString("data: [DONE]" + eol + eol)
 
 			case wire.Responses:
-				if iter%2 == 0 {
+				if textVariant {
+					comboCounts["responses:output_text"]++
 					for _, p := range parts {
 						j := encodeDeltaRaw(p, rng.IntN(2) == 0)
 						stream.WriteString("event: response.output_text.delta" + eol + `data: {"type":"response.output_text.delta","output_index":0,"content_index":0,"delta":` + j + `}` + eol + eol)
@@ -887,6 +896,7 @@ func TestPIIFastPathDifferentialParity(t *testing.T) {
 					jFull := encodeDeltaRaw(fullJoined, rng.IntN(2) == 0)
 					stream.WriteString("event: response.output_text.done" + eol + `data: {"type":"response.output_text.done","output_index":0,"content_index":0,"text":` + jFull + `}` + eol + eol)
 				} else {
+					comboCounts["responses:function_call_arguments"]++
 					for _, p := range parts {
 						j := encodeDeltaRaw(p, rng.IntN(2) == 0)
 						stream.WriteString("event: response.function_call_arguments.delta" + eol + `data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":` + j + `}` + eol + eol)
@@ -898,6 +908,7 @@ func TestPIIFastPathDifferentialParity(t *testing.T) {
 				stream.WriteString("event: response.completed" + eol + `data: {"type":"response.completed","response":{"id":"r1","output":[]}}` + eol + eol)
 
 			case wire.Gemini:
+				comboCounts["gemini:text"]++
 				for i, p := range parts {
 					j := encodeDeltaRaw(p, rng.IntN(2) == 0)
 					if i == len(parts)-1 {
@@ -943,6 +954,22 @@ func TestPIIFastPathDifferentialParity(t *testing.T) {
 			}
 
 			sess.Clear()
+		}
+		for _, combo := range []struct {
+			key  string
+			want int
+		}{
+			{"anthropic:text_delta", 50},
+			{"anthropic:input_json_delta", 50},
+			{"chat:content", 50},
+			{"chat:tool_calls", 50},
+			{"responses:output_text", 50},
+			{"responses:function_call_arguments", 50},
+			{"gemini:text", 100},
+		} {
+			if got := comboCounts[combo.key]; got != combo.want {
+				t.Fatalf("SSE coverage combo %q = %d, want %d", combo.key, got, combo.want)
+			}
 		}
 	})
 }
