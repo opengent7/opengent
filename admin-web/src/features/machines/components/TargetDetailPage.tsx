@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { LayersIcon, PlusIcon, ShareIcon } from "~/components/icons";
@@ -81,6 +81,7 @@ type SettingsCardProps = {
   tenant: string;
   target: Target;
   hasNodes: boolean;
+  nodesDeleteBlocked: boolean;
   pool: boolean;
   onDeleted: () => void;
 };
@@ -105,7 +106,16 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
     ...baseNodesQuery,
     enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox" && isNodesTab,
     refetchInterval: isNodesTab ? baseNodesQuery.refetchInterval : false,
+    staleTime: 0,
   });
+  const hasNodes =
+    query.data !== undefined &&
+    query.data.type !== "sandbox" &&
+    (nodes.data ? nodes.data.items.length > 0 : query.data.nodes_total > 0);
+  const nodesDeleteBlocked =
+    query.data !== undefined &&
+    query.data.type !== "sandbox" &&
+    (!nodes.isSuccess || nodes.isFetching || hasNodes);
   const reclaimable = useQuery({
     ...reclaimablePlacementsQuery(tenant, targetId),
     enabled: query.data !== undefined && !readOnly,
@@ -267,7 +277,8 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
               key={query.data.id}
               tenant={tenant}
               target={query.data}
-              hasNodes={nodes.data ? nodes.data.items.length > 0 : query.data.nodes_total > 0}
+              hasNodes={hasNodes}
+              nodesDeleteBlocked={nodesDeleteBlocked}
               pool={managePool}
               onDeleted={() => void backToList()}
             />
@@ -370,8 +381,16 @@ function AccessCard({ tenant, target }: AccessCardProps) {
   );
 }
 
-function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCardProps) {
+function SettingsCard({
+  tenant,
+  target,
+  hasNodes,
+  nodesDeleteBlocked,
+  pool,
+  onDeleted,
+}: SettingsCardProps) {
   const { t } = useTranslation(["machines", "common"]);
+  const queryClient = useQueryClient();
   const access = useCurrentAccess();
   const superAdmin = pool || access?.isSuperAdmin === true;
   const [name, setName] = useState(target.name);
@@ -381,6 +400,9 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
   const labels = parseLabels(labelsText);
   const editableSandboxLevel = pool || target.type === "docker" || target.type === "kubernetes";
   const sandboxLevelOptions = pool ? POOL_SANDBOX_LEVELS : SANDBOX_LEVELS;
+  const sandboxHasInstances =
+    target.type === "sandbox" && (target.sandbox?.running_instances ?? 0) > 0;
+  const deleteDisabled = nodesDeleteBlocked || sandboxHasInstances;
   const update = useApiMutation({
     mutationFn: () =>
       api.targets.update({
@@ -481,19 +503,12 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
           <CardTitle>{t("machines:delete.title")}</CardTitle>
           {hasNodes ? (
             <CardDescription>{t("machines:delete.hasNodes")}</CardDescription>
-          ) : target.type === "sandbox" && (target.sandbox?.running_instances ?? 0) > 0 ? (
+          ) : sandboxHasInstances ? (
             <CardDescription>{t("machines:delete.hasInstances")}</CardDescription>
           ) : null}
         </CardHeader>
         <CardFooter className="justify-end border-destructive/30 bg-destructive/5">
-          <Button
-            variant="destructive"
-            disabled={
-              hasNodes ||
-              (target.type === "sandbox" && (target.sandbox?.running_instances ?? 0) > 0)
-            }
-            onClick={() => setDeleting(true)}
-          >
+          <Button variant="destructive" disabled={deleteDisabled} onClick={() => setDeleting(true)}>
             {t("machines:delete.action")}
           </Button>
         </CardFooter>
@@ -504,9 +519,28 @@ function SettingsCard({ tenant, target, hasNodes, pool, onDeleted }: SettingsCar
         title={t("machines:delete.confirmTitle")}
         description={t("machines:delete.confirmDescription", { name: target.name })}
         confirmLabel={t("machines:delete.action")}
+        confirmDisabled={deleteDisabled}
         destructive
         typeToConfirm={target.name}
-        onConfirm={() => remove.mutateAsync()}
+        onConfirm={() => {
+          if (deleteDisabled) {
+            return Promise.reject(new Error("Target deletion is currently blocked"));
+          }
+          if (target.type !== "sandbox") {
+            const state = queryClient.getQueryState<{ items: unknown[] }>(
+              machineKeys.nodes(tenant, target.id),
+            );
+            if (
+              !state ||
+              state.status !== "success" ||
+              state.fetchStatus === "fetching" ||
+              (state.data?.items.length ?? 0) > 0
+            ) {
+              return Promise.reject(new Error("Target deletion requires confirmed empty nodes"));
+            }
+          }
+          return remove.mutateAsync();
+        }}
       />
     </div>
   );
