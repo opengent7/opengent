@@ -309,7 +309,7 @@ func (e *upSimEnv) evalExpr(expr ast.Expr) simVal {
 			var sb strings.Builder
 			for _, elt := range x.Elts {
 				ev := e.evalExpr(elt)
-				if ev.kind == simInt {
+				if ev.kind == simInt && ev.intVal >= 0 && ev.intVal <= 255 {
 					sb.WriteByte(byte(ev.intVal))
 				} else {
 					sb.WriteByte('?')
