@@ -728,6 +728,30 @@ describe("McpDialog thin-shell lazy split, structural dirty parity, and render i
       { n: Object(42), s: Object("ok"), b: Object(false) },
       false,
     ],
+    [
+      "boxed primitive with overridden valueOf matches JSON.stringify ToNumber",
+      { n: 2 },
+      { n: Object.assign(Object(1), { valueOf: () => 2 }) },
+      false,
+    ],
+    [
+      "boxed primitive with overridden valueOf differs from original primitive",
+      { n: 1 },
+      { n: Object.assign(Object(1), { valueOf: () => 2 }) },
+      true,
+    ],
+    [
+      "boxed primitive with custom Symbol.toStringTag matches JSON.stringify",
+      { n: 42 },
+      { n: Object.assign(Object(42), { [Symbol.toStringTag]: "CustomNumber" }) },
+      false,
+    ],
+    [
+      "empty object with non-enumerable toJSON differs from plain empty object",
+      {},
+      Object.defineProperty({}, "toJSON", { value: () => ({ custom: 1 }) }),
+      true,
+    ],
   ] as [string, Record<string, unknown>, Record<string, unknown>, boolean][])(
     "isMcpDraftDirty jsonExtraFields JSON.stringify parity: %s -> %s",
     (_name, baseExtra, curExtra, expectedDirty) => {

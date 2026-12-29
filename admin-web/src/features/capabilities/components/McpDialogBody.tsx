@@ -454,83 +454,17 @@ function sameInstall(a: Install | null, b: Install | null): boolean {
   return a.type === b.type && a.package === b.package && a.version === b.version;
 }
 
-function isJsonOmitted(v: unknown): boolean {
-  return v === undefined || typeof v === "function" || typeof v === "symbol";
-}
-
-function unwrapJsonValue(v: unknown, key = ""): unknown {
-  let current = v;
-  if ((typeof current === "object" && current !== null) || typeof current === "function") {
-    const toJSON = (current as { toJSON?: unknown }).toJSON;
-    if (typeof toJSON === "function") {
-      current = toJSON.call(current, key);
-    }
-  }
-  if (typeof current === "object" && current !== null && !(Symbol.toStringTag in current)) {
-    const tag = Object.prototype.toString.call(current);
-    if (tag === "[object Number]") return Number(current);
-    if (tag === "[object String]") return String(current);
-    if (tag === "[object Boolean]") return Boolean.prototype.valueOf.call(current);
-  }
-  return current;
-}
-
-function normalizeJsonScalar(v: unknown): unknown {
-  if (typeof v === "number") {
-    if (!Number.isFinite(v)) return null;
-    return v === 0 ? 0 : v;
-  }
-  return v;
-}
-
-function sameNormalizedJsonValue(ua: unknown, ub: unknown): boolean {
-  const na = normalizeJsonScalar(ua);
-  const nb = normalizeJsonScalar(ub);
-  if (na === nb) return true;
-  if (isJsonOmitted(na) || isJsonOmitted(nb)) return isJsonOmitted(na) && isJsonOmitted(nb);
-  if (na === null || nb === null || typeof na !== "object" || typeof nb !== "object") return false;
-  if (Array.isArray(na) || Array.isArray(nb)) {
-    if (!Array.isArray(na) || !Array.isArray(nb) || na.length !== nb.length) return false;
-    for (let i = 0; i < na.length; i++) {
-      const ea = unwrapJsonValue(na[i], String(i));
-      const eb = unwrapJsonValue(nb[i], String(i));
-      if (!sameNormalizedJsonValue(isJsonOmitted(ea) ? null : ea, isJsonOmitted(eb) ? null : eb)) {
-        return false;
-      }
-    }
+function sameJsonExtraFields(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  if (Object.is(a, b)) return true;
+  if (
+    !("toJSON" in a) &&
+    !("toJSON" in b) &&
+    Object.keys(a).length === 0 &&
+    Object.keys(b).length === 0
+  ) {
     return true;
   }
-  const recA = na as Record<string, unknown>;
-  const recB = nb as Record<string, unknown>;
-  const keysA: string[] = [];
-  const valsA: unknown[] = [];
-  for (const k of Object.keys(recA)) {
-    const v = unwrapJsonValue(recA[k], k);
-    if (!isJsonOmitted(v)) {
-      keysA.push(k);
-      valsA.push(v);
-    }
-  }
-  const keysB: string[] = [];
-  const valsB: unknown[] = [];
-  for (const k of Object.keys(recB)) {
-    const v = unwrapJsonValue(recB[k], k);
-    if (!isJsonOmitted(v)) {
-      keysB.push(k);
-      valsB.push(v);
-    }
-  }
-  if (keysA.length !== keysB.length) return false;
-  for (let i = 0; i < keysA.length; i++) {
-    if (keysA[i] !== keysB[i]) return false;
-    if (!sameNormalizedJsonValue(valsA[i], valsB[i])) return false;
-  }
-  return true;
-}
-
-function sameJsonValue(a: unknown, b: unknown): boolean {
-  if (Object.is(a, b)) return true;
-  return sameNormalizedJsonValue(unwrapJsonValue(a, ""), unwrapJsonValue(b, ""));
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 export function isMcpDraftDirty(current: McpDraftSnapshot, baseline: McpDraftSnapshot): boolean {
@@ -561,7 +495,7 @@ export function isMcpDraftDirty(current: McpDraftSnapshot, baseline: McpDraftSna
     !sameValueRefs(current.env, baseline.env) ||
     !sameValueRefs(current.headers, baseline.headers) ||
     !sameStringArray(current.agents, baseline.agents) ||
-    !sameJsonValue(current.jsonExtraFields, baseline.jsonExtraFields)
+    !sameJsonExtraFields(current.jsonExtraFields, baseline.jsonExtraFields)
   );
 }
 
