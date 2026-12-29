@@ -109,12 +109,13 @@ func BenchmarkAgentOpenStreamFairness(b *testing.B) {
 		b.Run(name, func(b *testing.B) {
 			releaseNoisy := make(chan struct{})
 			var (
-				noisyStarted  atomic.Int64
+				noisyInflight atomic.Int64
 				noisyRejected atomic.Int64
 			)
 			dial := func(dctx context.Context, instanceID string, _ uint32) (net.Conn, error) {
 				if instanceID == "ins_noisy" {
-					noisyStarted.Add(1)
+					noisyInflight.Add(1)
+					defer noisyInflight.Add(-1)
 					select {
 					case <-releaseNoisy:
 						return nil, errors.New("released")
@@ -149,18 +150,25 @@ func BenchmarkAgentOpenStreamFairness(b *testing.B) {
 					noisyWg.Add(1)
 					go func() {
 						defer noisyWg.Done()
-						c, err := hub.OpenStream(noisyCtx, nodeID, "ins_noisy", 3774)
-						if err != nil {
-							noisyRejected.Add(1)
-							return
+						for noisyCtx.Err() == nil {
+							c, err := hub.OpenStream(noisyCtx, nodeID, "ins_noisy", 3774)
+							if err != nil {
+								noisyRejected.Add(1)
+								select {
+								case <-time.After(20 * time.Millisecond):
+								case <-noisyCtx.Done():
+									return
+								}
+								continue
+							}
+							_ = c.Close()
 						}
-						_ = c.Close()
 					}()
 				}
 				deadline := time.Now().Add(5 * time.Second)
-				for noisyStarted.Load()+noisyRejected.Load() < noisyBurst {
+				for noisyInflight.Load() < maxPerInstanceDataOpens || noisyRejected.Load() < int64(noisyBurst-maxPerInstanceDataOpens) {
 					if time.Now().After(deadline) {
-						b.Fatalf("noisy flood did not settle: started=%d rejected=%d", noisyStarted.Load(), noisyRejected.Load())
+						b.Fatalf("noisy flood did not settle: inflight=%d rejected=%d", noisyInflight.Load(), noisyRejected.Load())
 					}
 					time.Sleep(time.Millisecond)
 				}
@@ -197,6 +205,7 @@ func BenchmarkAgentOpenStreamFairness(b *testing.B) {
 				wg.Wait()
 			}
 			elapsed := time.Since(start)
+			endInflight := noisyInflight.Load()
 			b.StopTimer()
 
 			totalAttempts := float64(healthyBatch * b.N)
@@ -204,7 +213,7 @@ func BenchmarkAgentOpenStreamFairness(b *testing.B) {
 			b.ReportMetric(okCount/totalAttempts*100, "healthy_ok_%")
 			b.ReportMetric(okCount/elapsed.Seconds(), "healthy_opens/s")
 			b.ReportMetric(float64(healthyRejected.Load())/float64(b.N), "healthy_rej/op")
-			b.ReportMetric(float64(noisyStarted.Load()), "noisy_inflight")
+			b.ReportMetric(float64(endInflight), "noisy_inflight")
 		})
 	}
 }

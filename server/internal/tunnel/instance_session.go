@@ -4,13 +4,10 @@ import (
 	"context"
 	"fmt"
 	"hash/crc32"
-	"reflect"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/peer"
 )
 
@@ -72,12 +69,31 @@ type instanceWatcher struct {
 	stopCancel  context.CancelFunc
 	watcherDone chan struct{}
 
-	checkFlights [sessionCheckFlightShards]singleflight.Group
+	checkShards [sessionCheckFlightShards]sessionCheckShard
 }
 
-type sessionCheckOutcome struct {
+type sessionCheckKey struct {
+	sess        *session
+	serial      string
+	certBinding string
+}
+
+type sessionCheckFlight struct {
+	done       chan struct{}
+	waiters    int
+	cancelCtx  context.CancelFunc
 	err        error
 	cancelOnce sync.Once
+}
+
+type sessionCheckSlot struct {
+	active  *sessionCheckFlight
+	pending *sessionCheckFlight
+}
+
+type sessionCheckShard struct {
+	mu    sync.Mutex
+	slots map[sessionCheckKey]*sessionCheckSlot
 }
 
 var errInstanceSessionStale = fmt.Errorf("%w: %w: instance session is no longer current", ErrExplicitRejection, ErrNodeOffline)
@@ -165,16 +181,137 @@ func (h *Hub) runInstanceSessionCheck(ctx context.Context, s *session, serial st
 	return err
 }
 
-func sessionCheckFlightKey(s *session, serial string) (uint64, string) {
-	ptr := uint64(reflect.ValueOf(s).Pointer())
-	shard := (ptr >> 4) & (sessionCheckFlightShards - 1)
-	var buf [96]byte
-	b := strconv.AppendUint(buf[:0], ptr, 16)
-	b = append(b, 0)
-	b = append(b, serial...)
-	b = append(b, 0)
-	b = append(b, s.certBinding...)
-	return shard, string(b)
+func (h *Hub) sessionCheckShardFor(nodeID string) *sessionCheckShard {
+	return &h.watcher.checkShards[crc32.ChecksumIEEE([]byte(nodeID))&(sessionCheckFlightShards-1)]
+}
+
+func (h *Hub) pendingSessionCheckWaiters(s *session, serial string) int {
+	shard := h.sessionCheckShardFor(s.nodeID)
+	key := sessionCheckKey{sess: s, serial: serial, certBinding: s.certBinding}
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	if slot := shard.slots[key]; slot != nil && slot.pending != nil {
+		return slot.pending.waiters
+	}
+	return 0
+}
+
+func (h *Hub) leaveSessionCheckFlight(shard *sessionCheckShard, slot *sessionCheckSlot, f *sessionCheckFlight) {
+	shard.mu.Lock()
+	if f.waiters > 0 {
+		f.waiters--
+	}
+	var cancelToCall context.CancelFunc
+	if f.waiters == 0 {
+		if slot.pending == f {
+			slot.pending = nil
+		} else if slot.active == f && f.cancelCtx != nil {
+			cancelToCall = f.cancelCtx
+		}
+	}
+	shard.mu.Unlock()
+	if cancelToCall != nil {
+		cancelToCall()
+	}
+}
+
+func (h *Hub) runSessionCheckLoop(shard *sessionCheckShard, key sessionCheckKey, slot *sessionCheckSlot, f *sessionCheckFlight) {
+	for {
+		flightCtx, flightCancel := context.WithTimeout(context.Background(), instanceWatchCheckTimeout)
+		shard.mu.Lock()
+		aborted := f.waiters == 0
+		if !aborted {
+			f.cancelCtx = flightCancel
+		}
+		shard.mu.Unlock()
+
+		if aborted {
+			flightCancel()
+			f.err = context.Canceled
+			close(f.done)
+		} else {
+			select {
+			case <-key.sess.done:
+				flightCancel()
+				f.err = errInstanceSessionStale
+			default:
+				stopWatch := make(chan struct{})
+				watchDone := make(chan struct{})
+				go func() {
+					defer close(watchDone)
+					select {
+					case <-key.sess.done:
+						flightCancel()
+					case <-stopWatch:
+					}
+				}()
+				f.err = h.runInstanceSessionCheck(flightCtx, key.sess, key.serial, false)
+				close(stopWatch)
+				<-watchDone
+				flightCancel()
+			}
+			close(f.done)
+		}
+
+		shard.mu.Lock()
+		f.cancelCtx = nil
+		next := slot.pending
+		if next == nil || next.waiters == 0 {
+			slot.pending = nil
+			slot.active = nil
+			delete(shard.slots, key)
+			shard.mu.Unlock()
+			return
+		}
+		slot.active = next
+		slot.pending = nil
+		shard.mu.Unlock()
+		f = next
+	}
+}
+
+func (h *Hub) coalescedSessionCheck(ctx context.Context, s *session, serial string) (error, *sync.Once, error) {
+	shard := h.sessionCheckShardFor(s.nodeID)
+	key := sessionCheckKey{sess: s, serial: serial, certBinding: s.certBinding}
+
+	shard.mu.Lock()
+	if shard.slots == nil {
+		shard.slots = make(map[sessionCheckKey]*sessionCheckSlot)
+	}
+	slot := shard.slots[key]
+	var (
+		f           *sessionCheckFlight
+		startFlight *sessionCheckFlight
+	)
+	if slot == nil {
+		f = &sessionCheckFlight{done: make(chan struct{}), waiters: 1}
+		slot = &sessionCheckSlot{active: f}
+		shard.slots[key] = slot
+		startFlight = f
+	} else {
+		if slot.pending == nil {
+			slot.pending = &sessionCheckFlight{done: make(chan struct{})}
+		}
+		slot.pending.waiters++
+		f = slot.pending
+	}
+	shard.mu.Unlock()
+
+	if startFlight != nil {
+		//nolint:gosec // G118: shared check loop outlives individual callers and bounds each flight by instanceWatchCheckTimeout and s.done.
+		go h.runSessionCheckLoop(shard, key, slot, startFlight)
+	}
+
+	select {
+	case <-f.done:
+		return f.err, &f.cancelOnce, nil
+	case <-s.done:
+		h.leaveSessionCheckFlight(shard, slot, f)
+		return nil, nil, errInstanceSessionStale
+	case <-ctx.Done():
+		h.leaveSessionCheckFlight(shard, slot, f)
+		return nil, nil, ctx.Err()
+	}
 }
 
 func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bool) error {
@@ -215,49 +352,28 @@ func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bo
 			err = h.runInstanceSessionCheck(checkCtx, s, serial, true)
 			cancel()
 		} else {
-			shard, key := sessionCheckFlightKey(s, serial)
-			ch := h.watcher.checkFlights[shard].DoChan(key, func() (any, error) {
-				flightCtx, flightCancel := context.WithTimeout(context.Background(), instanceWatchCheckTimeout)
-				stopWatch := make(chan struct{})
-				go func() {
-					select {
-					case <-s.done:
-						flightCancel()
-					case <-stopWatch:
-					}
-				}()
-				defer func() {
-					close(stopWatch)
-					flightCancel()
-				}()
-				return &sessionCheckOutcome{
-					err: h.runInstanceSessionCheck(flightCtx, s, serial, false),
-				}, nil
-			})
-			select {
-			case res := <-ch:
-				if outcome, ok := res.Val.(*sessionCheckOutcome); ok && outcome != nil {
-					err = outcome.err
-					cancelOnce = &outcome.cancelOnce
-				} else {
-					err = res.Err
-				}
-			case <-s.done:
-				return errInstanceSessionStale
-			case <-ctx.Done():
-				return ctx.Err()
+			var waitErr error
+			err, cancelOnce, waitErr = h.coalescedSessionCheck(ctx, s, serial)
+			if waitErr != nil {
+				return waitErr
 			}
 		}
 	}
 
-	if err != nil || isCertExpired(s, time.Now()) {
+	if isCertExpired(s, time.Now()) {
+		if ctx.Err() == nil {
+			s.cancel()
+		}
+		return errInstanceSessionStale
+	}
+	if err != nil {
 		if ctx.Err() == nil {
 			if cancelOnce != nil {
-				cancelOnce.Do(s.cancel)
+				cancelOnce.Do(func() { s.cancelIfSerial(serial, nil) })
 			} else {
-				s.cancel()
+				s.cancelIfSerial(serial, nil)
 			}
-		} else if err != nil {
+		} else {
 			return ctx.Err()
 		}
 		return errInstanceSessionStale

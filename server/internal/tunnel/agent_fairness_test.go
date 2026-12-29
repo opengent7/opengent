@@ -227,10 +227,10 @@ func TestAgentOpenStreamNoisyNeighborDoesNotStarveHealthyInstances(t *testing.T)
 			defer noisyWg.Done()
 			c, oerr := p.hub.OpenStream(noisyCtx, e.NodeID, "ins_noisy", 3774)
 			if oerr != nil {
-				noisyRejected.Add(1)
 				if bytes.Contains([]byte(oerr.Error()), []byte("busy")) {
 					noisyBusyErrs.Add(1)
 				}
+				noisyRejected.Add(1)
 				return
 			}
 			_ = c.Close()
@@ -345,10 +345,10 @@ func TestAgentControlPortPerInstanceFairness(t *testing.T) {
 			defer noisyWg.Done()
 			c, oerr := p.hub.OpenStream(noisyCtx, e.NodeID, "ins_noisy_ctrl", controlStreamPort)
 			if oerr != nil {
-				noisyRejected.Add(1)
 				if bytes.Contains([]byte(oerr.Error()), []byte("busy")) {
 					noisyBusy.Add(1)
 				}
+				noisyRejected.Add(1)
 				return
 			}
 			_ = c.Close()

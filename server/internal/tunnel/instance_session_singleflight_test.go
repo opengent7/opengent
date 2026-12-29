@@ -18,13 +18,15 @@ type gatedSessionValidator struct {
 	validateCalls atomic.Int64
 	bindingCalls  atomic.Int64
 
-	mu       sync.Mutex
-	entered  chan struct{}
-	release  chan struct{}
-	ctxDone  chan struct{}
-	failErr  error
-	blockMap map[string]bool
-	blockAll bool
+	mu           sync.Mutex
+	entered      chan struct{}
+	release      chan struct{}
+	ctxDone      chan struct{}
+	failErr      error
+	blockMap     map[string]bool
+	blockAll     bool
+	blockOnce    bool
+	returnNilFor map[int64]bool
 }
 
 func newGatedSessionValidator() *gatedSessionValidator {
@@ -34,12 +36,18 @@ func newGatedSessionValidator() *gatedSessionValidator {
 		release:          make(chan struct{}),
 		ctxDone:          make(chan struct{}, 16),
 		blockMap:         make(map[string]bool),
+		returnNilFor:     make(map[int64]bool),
 	}
 }
 
 func (v *gatedSessionValidator) maybeBlock(ctx context.Context, id string) error {
 	v.mu.Lock()
 	shouldBlock := v.blockAll || v.blockMap[id]
+	if shouldBlock && v.blockOnce {
+		v.blockAll = false
+		delete(v.blockMap, id)
+		v.blockOnce = false
+	}
 	entered := v.entered
 	release := v.release
 	ctxDone := v.ctxDone
@@ -64,13 +72,17 @@ func (v *gatedSessionValidator) maybeBlock(ctx context.Context, id string) error
 }
 
 func (v *gatedSessionValidator) ValidateInstanceTunnel(ctx context.Context, id, serial string) error {
-	v.validateCalls.Add(1)
+	callNum := v.validateCalls.Add(1)
 	if err := v.maybeBlock(ctx, id); err != nil {
 		return err
 	}
 	v.mu.Lock()
 	failErr := v.failErr
+	forceNil := v.returnNilFor[callNum]
 	v.mu.Unlock()
+	if forceNil {
+		return nil
+	}
 	if failErr != nil {
 		return failErr
 	}
@@ -125,10 +137,33 @@ type countingGetOwners struct {
 	*cache.Memory
 	getCalls           atomic.Int64
 	compareExpireCalls atomic.Int64
+
+	mu      sync.Mutex
+	block   bool
+	entered chan struct{}
+	release chan struct{}
 }
 
 func (o *countingGetOwners) Get(ctx context.Context, key string) (string, bool, error) {
 	o.getCalls.Add(1)
+	o.mu.Lock()
+	block := o.block
+	entered := o.entered
+	release := o.release
+	o.mu.Unlock()
+	if block {
+		if entered != nil {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
+		}
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return "", false, ctx.Err()
+		}
+	}
 	return o.Memory.Get(ctx, key)
 }
 
@@ -137,10 +172,32 @@ func (o *countingGetOwners) CompareAndExpire(ctx context.Context, key, value str
 	return o.Memory.CompareAndExpire(ctx, key, value, ttl)
 }
 
+func waitForSignal(t *testing.T, ch <-chan struct{}, desc string) {
+	t.Helper()
+	select {
+	case <-ch:
+	case <-time.After(2 * time.Second):
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+}
+
+func waitForPendingWaiters(t *testing.T, h *Hub, s *session, serial string, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for h.pendingSessionCheckWaiters(s, serial) != want {
+		if time.Now().After(deadline) {
+			t.Fatalf("pending waiters = %d, want %d", h.pendingSessionCheckWaiters(s, serial), want)
+		}
+		runtime.Gosched()
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestCheckInstanceSessionSingleflightCoalescesStampede(t *testing.T) {
 	t.Run("standard_validator_200_concurrent", func(t *testing.T) {
 		v := newGatedSessionValidator()
 		v.blockAll = true
+		v.blockOnce = true
 		id := ids.New(ids.Instance)
 		v.serials[id] = "ser_1"
 
@@ -168,25 +225,24 @@ func TestCheckInstanceSessionSingleflightCoalescesStampede(t *testing.T) {
 		h.sessions[id] = s
 
 		const callers = 200
-		start := make(chan struct{})
 		errs := make([]error, callers)
 		var wg sync.WaitGroup
-		for i := range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[0] = h.checkInstanceSession(t.Context(), s, false)
+		}()
+		waitForSignal(t, v.entered, "leader validator entry")
+
+		for i := 1; i < callers; i++ {
 			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
-				<-start
 				errs[idx] = h.checkInstanceSession(t.Context(), s, false)
 			}(i)
 		}
-		close(start)
+		waitForPendingWaiters(t, h, s, "ser_1", callers-1)
 
-		select {
-		case <-v.entered:
-		case <-time.After(2 * time.Second):
-			t.Fatal("validator was never entered")
-		}
-		time.Sleep(15 * time.Millisecond)
 		close(v.release)
 		wg.Wait()
 
@@ -195,17 +251,18 @@ func TestCheckInstanceSessionSingleflightCoalescesStampede(t *testing.T) {
 				t.Fatalf("caller %d error = %v, want nil", i, err)
 			}
 		}
-		if got := v.validateCalls.Load(); got != 1 {
-			t.Fatalf("ValidateInstanceTunnel calls = %d, want 1", got)
+		if got := v.validateCalls.Load(); got != 2 {
+			t.Fatalf("ValidateInstanceTunnel calls = %d, want 2 (1 active + 1 linearizable batch)", got)
 		}
-		if got := owners.getCalls.Load(); got != 1 {
-			t.Fatalf("Owners.Get calls = %d, want 1", got)
+		if got := owners.getCalls.Load(); got != 2 {
+			t.Fatalf("Owners.Get calls = %d, want 2", got)
 		}
 	})
 
 	t.Run("binding_validator_100_concurrent", func(t *testing.T) {
 		base := newGatedSessionValidator()
 		base.blockAll = true
+		base.blockOnce = true
 		id := ids.New(ids.Instance)
 		base.serials[id] = "ser_b1"
 		v := &gatedBindingSessionValidator{
@@ -229,20 +286,22 @@ func TestCheckInstanceSessionSingleflightCoalescesStampede(t *testing.T) {
 		const callers = 100
 		errs := make([]error, callers)
 		var wg sync.WaitGroup
-		for i := range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[0] = h.checkInstanceSession(t.Context(), s, false)
+		}()
+		waitForSignal(t, base.entered, "binding leader entry")
+
+		for i := 1; i < callers; i++ {
 			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
 				errs[idx] = h.checkInstanceSession(t.Context(), s, false)
 			}(i)
 		}
+		waitForPendingWaiters(t, h, s, "ser_b1", callers-1)
 
-		select {
-		case <-base.entered:
-		case <-time.After(2 * time.Second):
-			t.Fatal("binding validator was never entered")
-		}
-		time.Sleep(15 * time.Millisecond)
 		close(base.release)
 		wg.Wait()
 
@@ -251,101 +310,324 @@ func TestCheckInstanceSessionSingleflightCoalescesStampede(t *testing.T) {
 				t.Fatalf("caller %d error = %v, want nil", i, err)
 			}
 		}
-		if got := base.bindingCalls.Load(); got != 1 {
-			t.Fatalf("ValidateInstanceTunnelWithBinding calls = %d, want 1", got)
+		if got := base.bindingCalls.Load(); got != 2 {
+			t.Fatalf("ValidateInstanceTunnelWithBinding calls = %d, want 2", got)
+		}
+	})
+}
+
+func TestCheckInstanceSessionLinearizableRevocation(t *testing.T) {
+	t.Run("revocation_while_active_flight_blocked_in_owners_get", func(t *testing.T) {
+		v := newGatedSessionValidator()
+		id := ids.New(ids.Instance)
+		v.serials[id] = "ser_1"
+
+		owners := &countingGetOwners{
+			Memory:  cache.NewMemory(),
+			block:   true,
+			entered: make(chan struct{}, 4),
+			release: make(chan struct{}),
+		}
+		if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+
+		var cancelCount atomic.Int64
+		h := NewHub(HubConfig{
+			Logger:    quiet,
+			Instances: v,
+			Owners:    owners,
+			Self:      "hub-1",
+			OwnerTTL:  time.Hour,
+		})
+		s := &session{
+			nodeID:        id,
+			certSerial:    "ser_1",
+			certExpiresAt: time.Now().Add(time.Hour),
+			gen:           "1",
+			instance:      true,
+			done:          make(chan struct{}),
+			cancel:        func() { cancelCount.Add(1) },
+		}
+		h.sessions[id] = s
+
+		errA := make(chan error, 1)
+		go func() { errA <- h.checkInstanceSession(t.Context(), s, false) }()
+		waitForSignal(t, owners.entered, "caller A Owners.Get entry")
+
+		v.instanceRecorder.mu.Lock()
+		v.serials[id] = "ser_revoked"
+		v.instanceRecorder.mu.Unlock()
+
+		const lateCallers = 20
+		lateErrs := make([]error, lateCallers)
+		var wg sync.WaitGroup
+		for i := range lateCallers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				lateErrs[idx] = h.checkInstanceSession(t.Context(), s, false)
+			}(i)
+		}
+		waitForPendingWaiters(t, h, s, "ser_1", lateCallers)
+
+		owners.mu.Lock()
+		owners.block = false
+		owners.mu.Unlock()
+		close(owners.release)
+
+		if err := <-errA; err != nil {
+			t.Fatalf("caller A (started before revocation) err = %v, want nil", err)
+		}
+		wg.Wait()
+		for i, err := range lateErrs {
+			if !errors.Is(err, errInstanceSessionStale) {
+				t.Fatalf("post-revocation caller %d err = %v, want errInstanceSessionStale", i, err)
+			}
+		}
+		if got := v.validateCalls.Load(); got != 2 {
+			t.Fatalf("ValidateInstanceTunnel calls = %d, want 2 (1 pre-revocation + 1 post-revocation batch)", got)
+		}
+		if got := owners.getCalls.Load(); got != 1 {
+			t.Fatalf("Owners.Get calls = %d, want 1 (post-revocation batch must fail in validator)", got)
+		}
+		if got := cancelCount.Load(); got != 1 {
+			t.Fatalf("session cancel calls = %d, want 1", got)
+		}
+	})
+
+	t.Run("revocation_mid_validator_flight_never_leaks_to_post_revocation_caller", func(t *testing.T) {
+		v := newGatedSessionValidator()
+		v.blockAll = true
+		v.blockOnce = true
+		v.returnNilFor[1] = true
+		id := ids.New(ids.Instance)
+		v.serials[id] = "ser_1"
+
+		var cancelCount atomic.Int64
+		h := NewHub(HubConfig{Logger: quiet, Instances: v})
+		s := &session{
+			nodeID:        id,
+			certSerial:    "ser_1",
+			certExpiresAt: time.Now().Add(time.Hour),
+			gen:           "1",
+			instance:      true,
+			done:          make(chan struct{}),
+			cancel:        func() { cancelCount.Add(1) },
+		}
+		h.sessions[id] = s
+
+		errA := make(chan error, 1)
+		go func() { errA <- h.checkInstanceSession(t.Context(), s, false) }()
+		waitForSignal(t, v.entered, "caller A validator entry")
+
+		v.instanceRecorder.mu.Lock()
+		v.serials[id] = "ser_revoked"
+		v.instanceRecorder.mu.Unlock()
+
+		errB := make(chan error, 1)
+		go func() { errB <- h.checkInstanceSession(t.Context(), s, false) }()
+		waitForPendingWaiters(t, h, s, "ser_1", 1)
+
+		close(v.release)
+		if err := <-errA; err != nil {
+			t.Fatalf("caller A err = %v, want nil", err)
+		}
+		if err := <-errB; !errors.Is(err, errInstanceSessionStale) {
+			t.Fatalf("caller B (started after revocation) err = %v, want errInstanceSessionStale", err)
+		}
+		if got := v.validateCalls.Load(); got != 2 {
+			t.Fatalf("ValidateInstanceTunnel calls = %d, want 2", got)
+		}
+		if got := cancelCount.Load(); got != 1 {
+			t.Fatalf("session cancel calls = %d, want 1", got)
 		}
 	})
 }
 
 func TestCheckInstanceSessionSingleflightCanceledCallerDoesNotPoisonWaiters(t *testing.T) {
-	v := newGatedSessionValidator()
-	v.blockAll = true
-	id := ids.New(ids.Instance)
-	v.serials[id] = "ser_1"
+	t.Run("canceled_leader_unblocks_pending_waiters_without_canceling_session", func(t *testing.T) {
+		v := newGatedSessionValidator()
+		v.blockAll = true
+		v.blockOnce = true
+		id := ids.New(ids.Instance)
+		v.serials[id] = "ser_1"
 
-	owners := &countingGetOwners{Memory: cache.NewMemory()}
-	if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Hour); err != nil {
-		t.Fatal(err)
-	}
+		owners := &countingGetOwners{Memory: cache.NewMemory()}
+		if err := owners.Set(t.Context(), ownerKey(id), "hub-1", time.Hour); err != nil {
+			t.Fatal(err)
+		}
 
-	var canceled atomic.Int64
-	h := NewHub(HubConfig{
-		Logger:    quiet,
-		Instances: v,
-		Owners:    owners,
-		Self:      "hub-1",
-		OwnerTTL:  time.Hour,
+		var canceled atomic.Int64
+		h := NewHub(HubConfig{
+			Logger:    quiet,
+			Instances: v,
+			Owners:    owners,
+			Self:      "hub-1",
+			OwnerTTL:  time.Hour,
+		})
+		s := &session{
+			nodeID:        id,
+			certSerial:    "ser_1",
+			certExpiresAt: time.Now().Add(time.Hour),
+			gen:           "1",
+			instance:      true,
+			done:          make(chan struct{}),
+			cancel:        func() { canceled.Add(1) },
+		}
+		h.sessions[id] = s
+
+		leaderCtx, leaderCancel := context.WithCancel(t.Context())
+		leaderErr := make(chan error, 1)
+		go func() {
+			leaderErr <- h.checkInstanceSession(leaderCtx, s, false)
+		}()
+		waitForSignal(t, v.entered, "leader validator entry")
+
+		const waiters = 20
+		waiterErrs := make([]error, waiters)
+		var wg sync.WaitGroup
+		for i := range waiters {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				waiterErrs[idx] = h.checkInstanceSession(t.Context(), s, false)
+			}(i)
+		}
+		waitForPendingWaiters(t, h, s, "ser_1", waiters)
+
+		leaderCancel()
+		select {
+		case err := <-leaderErr:
+			if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNodeOffline) {
+				t.Fatalf("leader err = %v, want context.Canceled", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("canceled leader did not return promptly")
+		}
+		waitForSignal(t, v.ctxDone, "solo leader flight ctx cancel")
+
+		wg.Wait()
+		for i, err := range waiterErrs {
+			if err != nil {
+				t.Fatalf("waiter %d error = %v, want nil", i, err)
+			}
+		}
+		if got := v.validateCalls.Load(); got != 2 {
+			t.Fatalf("ValidateInstanceTunnel calls = %d, want 2 (canceled leader + promoted pending batch)", got)
+		}
+		if got := owners.getCalls.Load(); got != 1 {
+			t.Fatalf("Owners.Get calls = %d, want 1", got)
+		}
+		if canceled.Load() != 0 {
+			t.Fatalf("session cancel called %d times, want 0", canceled.Load())
+		}
 	})
-	s := &session{
-		nodeID:        id,
-		certSerial:    "ser_1",
-		certExpiresAt: time.Now().Add(time.Hour),
-		gen:           "1",
-		instance:      true,
-		done:          make(chan struct{}),
-		cancel:        func() { canceled.Add(1) },
-	}
-	h.sessions[id] = s
 
-	leaderCtx, leaderCancel := context.WithCancel(t.Context())
-	leaderErr := make(chan error, 1)
-	go func() {
-		leaderErr <- h.checkInstanceSession(leaderCtx, s, false)
-	}()
-	select {
-	case <-v.entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("leader did not enter validator")
-	}
+	t.Run("all_pending_waiters_canceled_skips_second_rpc", func(t *testing.T) {
+		v := newGatedSessionValidator()
+		v.blockAll = true
+		v.blockOnce = true
+		id := ids.New(ids.Instance)
+		v.serials[id] = "ser_1"
 
-	const waiters = 20
-	waiterErrs := make([]error, waiters)
-	var wg sync.WaitGroup
-	for i := range waiters {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			waiterErrs[idx] = h.checkInstanceSession(t.Context(), s, false)
-		}(i)
-	}
-	time.Sleep(15 * time.Millisecond)
-
-	leaderCancel()
-	select {
-	case err := <-leaderErr:
-		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrNodeOffline) {
-			t.Fatalf("leader err = %v, want context.Canceled", err)
+		h := NewHub(HubConfig{Logger: quiet, Instances: v})
+		s := &session{
+			nodeID:        id,
+			certSerial:    "ser_1",
+			certExpiresAt: time.Now().Add(time.Hour),
+			gen:           "1",
+			instance:      true,
+			done:          make(chan struct{}),
+			cancel:        func() {},
 		}
-	case <-time.After(time.Second):
-		t.Fatal("canceled leader did not return promptly")
-	}
-	select {
-	case <-v.ctxDone:
-		t.Fatal("leader cancellation poisoned shared flight context")
-	default:
-	}
+		h.sessions[id] = s
 
-	close(v.release)
-	wg.Wait()
-	for i, err := range waiterErrs {
-		if err != nil {
-			t.Fatalf("waiter %d error = %v, want nil", i, err)
+		errA := make(chan error, 1)
+		go func() { errA <- h.checkInstanceSession(t.Context(), s, false) }()
+		waitForSignal(t, v.entered, "caller A entry")
+
+		bCtx, bCancel := context.WithCancel(t.Context())
+		errB := make(chan error, 1)
+		go func() { errB <- h.checkInstanceSession(bCtx, s, false) }()
+		waitForPendingWaiters(t, h, s, "ser_1", 1)
+
+		bCancel()
+		if err := <-errB; !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled pending waiter err = %v, want context.Canceled", err)
 		}
-	}
-	if got := v.validateCalls.Load(); got != 1 {
-		t.Fatalf("ValidateInstanceTunnel calls = %d, want 1", got)
-	}
-	if got := owners.getCalls.Load(); got != 1 {
-		t.Fatalf("Owners.Get calls = %d, want 1", got)
-	}
-	if canceled.Load() != 0 {
-		t.Fatalf("session cancel called %d times, want 0", canceled.Load())
-	}
+		waitForPendingWaiters(t, h, s, "ser_1", 0)
+
+		close(v.release)
+		if err := <-errA; err != nil {
+			t.Fatalf("caller A err = %v, want nil", err)
+		}
+		if got := v.validateCalls.Load(); got != 1 {
+			t.Fatalf("ValidateInstanceTunnel calls = %d, want 1 (abandoned pending batch skipped)", got)
+		}
+	})
+
+	t.Run("one_canceled_waiter_in_shared_active_batch_does_not_poison_siblings", func(t *testing.T) {
+		v := newGatedSessionValidator()
+		v.blockAll = true
+		id := ids.New(ids.Instance)
+		v.serials[id] = "ser_1"
+
+		h := NewHub(HubConfig{Logger: quiet, Instances: v})
+		s := &session{
+			nodeID:        id,
+			certSerial:    "ser_1",
+			certExpiresAt: time.Now().Add(time.Hour),
+			gen:           "1",
+			instance:      true,
+			done:          make(chan struct{}),
+			cancel:        func() {},
+		}
+		h.sessions[id] = s
+
+		errLeader := make(chan error, 1)
+		go func() { errLeader <- h.checkInstanceSession(t.Context(), s, false) }()
+		waitForSignal(t, v.entered, "first flight entry")
+
+		batchRelease := make(chan struct{})
+		c1Ctx, c1Cancel := context.WithCancel(t.Context())
+		errC1 := make(chan error, 1)
+		errC2 := make(chan error, 1)
+		go func() { errC1 <- h.checkInstanceSession(c1Ctx, s, false) }()
+		go func() { errC2 <- h.checkInstanceSession(t.Context(), s, false) }()
+		waitForPendingWaiters(t, h, s, "ser_1", 2)
+
+		v.mu.Lock()
+		firstRelease := v.release
+		v.release = batchRelease
+		v.mu.Unlock()
+		close(firstRelease)
+
+		if err := <-errLeader; err != nil {
+			t.Fatalf("first flight err = %v", err)
+		}
+		waitForSignal(t, v.entered, "shared batch active entry")
+
+		c1Cancel()
+		if err := <-errC1; !errors.Is(err, context.Canceled) {
+			t.Fatalf("c1 err = %v, want context.Canceled", err)
+		}
+		select {
+		case <-v.ctxDone:
+			t.Fatal("canceling one waiter poisoned shared active batch ctx")
+		default:
+		}
+		close(batchRelease)
+		if err := <-errC2; err != nil {
+			t.Fatalf("c2 err = %v, want nil", err)
+		}
+	})
 }
 
 func TestCheckInstanceSessionSingleflightErrorCancelOnceAndNoNegativeCaching(t *testing.T) {
 	v := newGatedSessionValidator()
 	v.blockAll = true
+	v.blockOnce = true
 	id := ids.New(ids.Instance)
 	v.serials[id] = "ser_other"
 
@@ -365,19 +647,22 @@ func TestCheckInstanceSessionSingleflightErrorCancelOnceAndNoNegativeCaching(t *
 	const callers = 50
 	errs := make([]error, callers)
 	var wg sync.WaitGroup
-	for i := range callers {
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		errs[0] = h.checkInstanceSession(t.Context(), s, false)
+	}()
+	waitForSignal(t, v.entered, "leader validator entry")
+
+	for i := 1; i < callers; i++ {
 		wg.Add(1)
 		go func(idx int) {
 			defer wg.Done()
 			errs[idx] = h.checkInstanceSession(t.Context(), s, false)
 		}(i)
 	}
-	select {
-	case <-v.entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("validator not entered")
-	}
-	time.Sleep(15 * time.Millisecond)
+	waitForPendingWaiters(t, h, s, "ser_1", callers-1)
+
 	close(v.release)
 	wg.Wait()
 
@@ -386,16 +671,13 @@ func TestCheckInstanceSessionSingleflightErrorCancelOnceAndNoNegativeCaching(t *
 			t.Fatalf("caller %d err = %v, want errInstanceSessionStale", i, err)
 		}
 	}
-	if got := v.validateCalls.Load(); got != 1 {
-		t.Fatalf("ValidateInstanceTunnel calls = %d, want 1", got)
+	if got := v.validateCalls.Load(); got != 2 {
+		t.Fatalf("ValidateInstanceTunnel calls = %d, want 2", got)
 	}
-	if got := cancelCount.Load(); got != 1 {
-		t.Fatalf("session cancel called %d times across %d coalesced waiters, want 1", got, callers)
+	if got := cancelCount.Load(); got != 2 {
+		t.Fatalf("session cancel called %d times across 2 flights (50 callers), want 2", got)
 	}
 
-	v.mu.Lock()
-	v.blockAll = false
-	v.mu.Unlock()
 	v.instanceRecorder.mu.Lock()
 	v.serials[id] = "ser_1"
 	v.instanceRecorder.mu.Unlock()
@@ -403,8 +685,8 @@ func TestCheckInstanceSessionSingleflightErrorCancelOnceAndNoNegativeCaching(t *
 	if err := h.checkInstanceSession(t.Context(), s, false); err != nil {
 		t.Fatalf("post-recovery checkInstanceSession err = %v, want nil", err)
 	}
-	if got := v.validateCalls.Load(); got != 2 {
-		t.Fatalf("ValidateInstanceTunnel calls after recovery = %d, want 2", got)
+	if got := v.validateCalls.Load(); got != 3 {
+		t.Fatalf("ValidateInstanceTunnel calls after recovery = %d, want 3", got)
 	}
 }
 
@@ -448,11 +730,7 @@ func TestCheckInstanceSessionSingleflightSessionAndTenantIsolation(t *testing.T)
 
 	errA1 := make(chan error, 1)
 	go func() { errA1 <- h.checkInstanceSession(t.Context(), sA1, false) }()
-	select {
-	case <-v.entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("sA1 did not enter validator")
-	}
+	waitForSignal(t, v.entered, "sA1 validator entry")
 
 	if err := h.checkInstanceSession(t.Context(), sB, false); !errors.Is(err, errInstanceSessionStale) {
 		t.Fatalf("sB err = %v, want errInstanceSessionStale", err)
@@ -460,11 +738,7 @@ func TestCheckInstanceSessionSingleflightSessionAndTenantIsolation(t *testing.T)
 
 	errA2 := make(chan error, 1)
 	go func() { errA2 <- h.checkInstanceSession(t.Context(), sA2, false) }()
-	select {
-	case <-v.entered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("sA2 did not start an independent flight (collided with sA1)")
-	}
+	waitForSignal(t, v.entered, "sA2 independent flight entry")
 
 	close(v.release)
 	if err := <-errA1; err != nil {
@@ -482,6 +756,7 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 	t.Run("replacement_serial_mid_flight", func(t *testing.T) {
 		v := newGatedSessionValidator()
 		v.blockAll = true
+		v.blockOnce = true
 		id := ids.New(ids.Instance)
 		v.serials[id] = "ser_old"
 
@@ -500,15 +775,21 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 		const callers = 10
 		errs := make([]error, callers)
 		var wg sync.WaitGroup
-		for i := range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[0] = h.checkInstanceSession(t.Context(), s, false)
+		}()
+		waitForSignal(t, v.entered, "leader validator entry")
+
+		for i := 1; i < callers; i++ {
 			wg.Add(1)
 			go func(idx int) {
 				defer wg.Done()
 				errs[idx] = h.checkInstanceSession(t.Context(), s, false)
 			}(i)
 		}
-		<-v.entered
-		time.Sleep(10 * time.Millisecond)
+		waitForPendingWaiters(t, h, s, "ser_old", callers-1)
 
 		if !s.setReplacement("ser_new") {
 			t.Fatal("setReplacement returned false")
@@ -520,6 +801,61 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 			if !errors.Is(err, errInstanceSessionStale) {
 				t.Fatalf("caller %d err = %v, want errInstanceSessionStale after mid-flight replacement", i, err)
 			}
+		}
+	})
+
+	t.Run("replacement_serial_mid_flight_error_preserves_renewal_grace", func(t *testing.T) {
+		v := newGatedSessionValidator()
+		v.blockAll = true
+		v.blockOnce = true
+		id := ids.New(ids.Instance)
+		v.serials[id] = "ser_new"
+
+		var cancelCount atomic.Int64
+		h := NewHub(HubConfig{Logger: quiet, Instances: v})
+		s := &session{
+			nodeID:        id,
+			certSerial:    "ser_old",
+			certExpiresAt: time.Now().Add(time.Hour),
+			gen:           "1",
+			instance:      true,
+			done:          make(chan struct{}),
+			cancel:        func() { cancelCount.Add(1) },
+		}
+		h.sessions[id] = s
+
+		const callers = 10
+		errs := make([]error, callers)
+		var wg sync.WaitGroup
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[0] = h.checkInstanceSession(t.Context(), s, false)
+		}()
+		waitForSignal(t, v.entered, "leader validator entry")
+
+		for i := 1; i < callers; i++ {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				errs[idx] = h.checkInstanceSession(t.Context(), s, false)
+			}(i)
+		}
+		waitForPendingWaiters(t, h, s, "ser_old", callers-1)
+
+		if !s.setReplacement("ser_new") {
+			t.Fatal("setReplacement returned false")
+		}
+		close(v.release)
+		wg.Wait()
+
+		for i, err := range errs {
+			if !errors.Is(err, errInstanceSessionStale) {
+				t.Fatalf("caller %d err = %v, want errInstanceSessionStale", i, err)
+			}
+		}
+		if got := cancelCount.Load(); got != 0 {
+			t.Fatalf("old serial validation failure canceled renewed session %d times, want 0", got)
 		}
 	})
 
@@ -552,7 +888,7 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 
 		errCh := make(chan error, 1)
 		go func() { errCh <- h.checkInstanceSession(t.Context(), s1, false) }()
-		<-v.entered
+		waitForSignal(t, v.entered, "s1 validator entry")
 
 		h.mu.Lock()
 		h.sessions[id] = s2
@@ -584,7 +920,7 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 
 		errCh := make(chan error, 1)
 		go func() { errCh <- h.checkInstanceSession(t.Context(), s, false) }()
-		<-v.entered
+		waitForSignal(t, v.entered, "s validator entry")
 
 		close(s.done)
 		select {
@@ -595,11 +931,7 @@ func TestCheckInstanceSessionSingleflightInvalidationFencing(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("waiter did not unblock on s.done")
 		}
-		select {
-		case <-v.ctxDone:
-		case <-time.After(time.Second):
-			t.Fatal("in-flight validator ctx was not canceled when s.done closed")
-		}
+		waitForSignal(t, v.ctxDone, "in-flight validator ctx cancel on s.done")
 	})
 
 	t.Run("post_flight_revocation_detected_immediately_without_stale_cache", func(t *testing.T) {
@@ -670,7 +1002,7 @@ func TestCheckInstanceSessionKeepAliveBypassesReadCoalescing(t *testing.T) {
 
 	readErr := make(chan error, 1)
 	go func() { readErr <- h.checkInstanceSession(t.Context(), s, false) }()
-	<-v.entered
+	waitForSignal(t, v.entered, "read check entry")
 
 	v.mu.Lock()
 	v.blockAll = false

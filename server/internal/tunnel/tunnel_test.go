@@ -779,11 +779,23 @@ func TestSaturatedDataHandshakesReturnBusyErrorWhileControlPortSucceeds(t *testi
 	})
 	p.waitForNodeSession(e.NodeID)
 
-	const dataLimit = maxConcurrentDataOpens
+	const (
+		dataLimit            = 128
+		perInstanceDataLimit = 32
+		ctrlLimit            = 32
+		perInstanceCtrlLimit = 8
+	)
+	if maxConcurrentDataOpens != dataLimit || maxPerInstanceDataOpens != perInstanceDataLimit ||
+		maxConcurrentControlOpens != ctrlLimit || maxPerInstanceControlOpens != perInstanceCtrlLimit {
+		t.Fatalf("unexpected open limits: data=%d/%d ctrl=%d/%d, want %d/%d %d/%d",
+			maxConcurrentDataOpens, maxPerInstanceDataOpens,
+			maxConcurrentControlOpens, maxPerInstanceControlOpens,
+			dataLimit, perInstanceDataLimit, ctrlLimit, perInstanceCtrlLimit)
+	}
 	openCtx, cancelOpens := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelOpens()
 	var wg sync.WaitGroup
-	numInstances := dataLimit / maxPerInstanceDataOpens
+	numInstances := dataLimit / perInstanceDataLimit
 	for i := range dataLimit {
 		wg.Add(1)
 		go func(idx int) {
