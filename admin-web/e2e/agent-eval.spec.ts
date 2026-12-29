@@ -14,7 +14,7 @@ test("tenant admin runs end-to-end AgentEval suite, 3-tier capture, async multi-
   const evalState = await mockAgentEval(page);
 
   await page.goto("./t/acme/eval");
-  await expect(page.getByRole("heading", { name: "Agent Eval" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Evals" })).toBeVisible();
   await expect(page.getByText("No eval suites yet")).toBeVisible();
 
   await page.getByRole("button", { name: "New eval suite" }).first().click();

@@ -1,15 +1,18 @@
 import { z } from "zod";
 
+import { optionalSearchString } from "~/lib/searchParams";
+
 export const instanceSearch = z.object({
-  project: z.string().optional(),
+  project: optionalSearchString(),
   state: z
     .preprocess((v) => (typeof v === "string" ? [v] : v), z.array(z.string()))
     .optional()
     .catch(undefined),
-  owner: z.string().optional(),
-  target: z.string().optional(),
-  target_id: z.string().optional(),
-  q: z.string().optional(),
-  cursor: z.string().optional(),
+  owner: optionalSearchString(),
+  target: optionalSearchString(),
+  target_id: optionalSearchString(),
+  q: optionalSearchString(),
+  cursor: optionalSearchString(),
   create: z.boolean().optional().catch(undefined),
+  template: optionalSearchString(),
 });

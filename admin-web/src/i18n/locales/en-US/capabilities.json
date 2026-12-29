@@ -31,8 +31,8 @@
     "subagentPendingBadge": "No subagent sync",
     "showDisabled": "Show disabled agents ({count})",
     "hideDisabled": "Hide disabled agents",
-    "syncedWithPolicy": "Synced with Agent CLIs backed by enabled T3 Providers in Agents & Access Policy.",
-    "noneEnabled": "No capability-synced T3 Providers are currently enabled in Agents & Access Policy. Expand below to pick Agent CLIs or leave empty to apply to all.",
+    "syncedWithPolicy": "Synced with Agent CLIs backed by enabled T3 Providers in Agents.",
+    "noneEnabled": "No capability-synced T3 Providers are currently enabled in Agents. Expand below to pick Agent CLIs or leave empty to apply to all.",
     "mcpSyncNote": "Automatic MCP sync covers all 7 managed Agent CLIs (Claude Code, Codex, OpenCode, Pi, Antigravity, Qwen Code, and Cursor).",
     "subagentSyncNote": "Automatic managed subagent sync supports Claude Code, Codex (.toml), Cursor, OpenCode, Antigravity, and Qwen Code; Agent CLIs marked \"No subagent sync\" skip subagent files inside instances.",
     "unsupportedEnabled": "Enabled T3 Providers without automatic capability sync yet: {agents}."
@@ -305,7 +305,7 @@
       "managedOnlyTitle": "Locked by T3 ManagedPolicy (managed-only mode)",
       "managedOnlyDescription": "Member-added skills and MCP servers are disabled for this tenant. T3 ManagedPolicy locks mcpServers at instance startup so members cannot add personal MCP servers or re-enable locked-off entries in threads; lock changes apply on next instance restart.",
       "lockedTitle": "Protected by T3 ManagedPolicy startup locks",
-      "lockedDescription": "Managed MCP server transport and disabled locks are enforced through T3 ManagedPolicy.settings (mcpServers) at instance startup, preventing members or thread overrides from tampering with transport or re-enabling disabled entries. Preview effective policy.json under Agents & Access Policy / T3 Policy."
+      "lockedDescription": "Managed MCP server transport and disabled locks are enforced through T3 ManagedPolicy.settings (mcpServers) at instance startup, preventing members or thread overrides from tampering with transport or re-enabling disabled entries. Preview effective policy.json under Agents / T3 Policy."
     },
     "pasteMany": {
       "title": "Batch import {count} MCP servers",

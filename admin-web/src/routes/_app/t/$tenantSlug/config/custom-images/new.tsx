@@ -1,15 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { CreateCustomImagePage } from "~/features/custom-images/components/CreateCustomImagePage";
+import { newCustomImageSearch } from "~/features/custom-images/search";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/custom-images/new")({
-  validateSearch: z.object({ project: z.string().optional() }),
+  validateSearch: newCustomImageSearch,
   component: NewCustomImageRoute,
 });
 
 function NewCustomImageRoute() {
   const { tenantSlug } = Route.useParams();
-  const { project } = Route.useSearch();
-  return <CreateCustomImagePage tenant={tenantSlug} project={project} />;
+  const { project, preset } = Route.useSearch();
+  return <CreateCustomImagePage tenant={tenantSlug} project={project} preset={preset} />;
 }

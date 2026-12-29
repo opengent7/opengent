@@ -247,6 +247,30 @@ it("is read-only for super admins when the platform restricts them", async () =>
   expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
 });
 
+it("disables policy controls while platform image settings are pending or fail for viaPlatform super admins", async () => {
+  mocks.access.mockReturnValue({
+    tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+    isSuperAdmin: true,
+    tenantRole: null,
+    viaPlatform: true,
+    managedProjectIds: [],
+  });
+  vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue(view());
+  vi.spyOn(api.platform, "getImageBuildSettings").mockRejectedValue(new Error("offline"));
+  setup();
+
+  expect(await screen.findByRole("switch", { name: "项目自用镜像的修订需要审批" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(screen.getByRole("switch", { name: "待审批的修订可以先构建" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+  expect(screen.queryByText("只读")).toBeNull();
+});
+
 it("explains the super admin read-only rejection", async () => {
   const user = userEvent.setup();
   vi.spyOn(api.tenants, "getImagePolicy").mockResolvedValue(view());

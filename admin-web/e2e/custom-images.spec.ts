@@ -10,11 +10,12 @@ test.describe("custom images", () => {
     await mockApi(page, { persona: "tenantAdmin" });
     const images = await mockCustomImages(page);
     await page.goto("./t/acme");
-    await page.getByRole("link", { name: "镜像与模板" }).click();
+    await page.getByRole("link", { name: "模板" }).click();
     await expect(page).toHaveURL(/\/t\/acme\/config\/custom-images$/);
     await expect(page.getByText("还没有自定义镜像", { exact: true })).toBeVisible();
+    await expect(page.getByText("官方预设模板", { exact: true })).toBeVisible();
 
-    await page.getByRole("link", { name: "新建镜像" }).click();
+    await page.getByRole("link", { name: "新建模板" }).click();
     await expect(page).toHaveURL(/\/config\/custom-images\/new$/);
     await page.getByLabel("名称", { exact: true }).fill("Java 21");
     await page.getByLabel("Key", { exact: true }).fill("java-21");
@@ -402,7 +403,7 @@ test.describe("custom images", () => {
     const { image } = seedBlockedImage(images);
     await page.goto("./t/acme/config/custom-images");
     await expect(page.getByText("只读", { exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "新建镜像" })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "新建模板" })).toHaveCount(0);
 
     await page.goto(`./t/acme/config/custom-images/${image.id}?tab=builds`);
     await expect(page.getByRole("row", { name: /cib_seed/ })).toBeVisible();
@@ -423,12 +424,45 @@ test.describe("custom images", () => {
     await mockApi(page, { persona: "projectAdmin" });
     await mockCustomImages(page);
     await page.goto("./t/acme/config/custom-images");
-    await expect(page.getByRole("link", { name: "自定义镜像", exact: true })).toBeVisible();
-    await page.getByRole("link", { name: "新建镜像" }).click();
+    await expect(page.getByRole("link", { name: "模板", exact: true }).first()).toBeVisible();
+    await page.getByRole("link", { name: "新建模板" }).click();
     await expect(page).toHaveURL(/\/config\/custom-images\/new$/);
     await expect(page.getByRole("button", { name: "租户公用" })).toBeDisabled();
     await expect(page.getByRole("button", { name: "项目自用" })).toHaveAttribute(
       "aria-pressed",
+      "true",
+    );
+  });
+
+  test("launches template builder pre-filled from a starter preset card and launches create instance from standard runtime card", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await mockCustomImages(page);
+    await page.goto("./t/acme/config/custom-images");
+
+    const presetsSection = page.getByRole("region", { name: "官方预设模板" });
+    await expect(presetsSection).toBeVisible();
+    await presetsSection.getByRole("button", { name: "查看 Python 与 uv 详情" }).click();
+    const sheet = page.getByRole("dialog");
+    await expect(sheet.getByText("预置工具与依赖")).toBeVisible();
+    await sheet.getByRole("link", { name: "使用预设" }).click();
+
+    await expect(page).toHaveURL(/\/config\/custom-images\/new\?preset=python-uv$/);
+    await expect(page.getByLabel("名称", { exact: true })).toHaveValue("Python 与 uv");
+    await expect(page.getByLabel("Key", { exact: true })).toHaveValue("python-uv");
+    await expect(page.getByLabel("系统包（apt）")).toHaveValue("python3-venv");
+
+    await page.goto("./t/acme/config/custom-images?catalog=presets");
+    await page
+      .getByRole("region", { name: "官方预设模板" })
+      .getByRole("link", { name: "创建实例" })
+      .first()
+      .click();
+    await expect(page).toHaveURL(/\/t\/acme\/instances\?create=true&template=__standard__/);
+    await expect(page.getByRole("heading", { name: "新建实例" })).toBeVisible();
+    await expect(page.getByRole("radio", { name: /平台标准镜像/ })).toHaveAttribute(
+      "aria-checked",
       "true",
     );
   });

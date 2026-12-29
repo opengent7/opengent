@@ -13,7 +13,19 @@ import { DEFAULT_IMAGE_SWITCHES } from "~/test/imagePolicy";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn() }));
 vi.mock("@tanstack/react-router", () => ({
-  Link: ({ children }: { children?: ReactNode }) => <a href="/">{children}</a>,
+  Link: ({
+    children,
+    to,
+    search,
+  }: {
+    children?: ReactNode;
+    to?: string;
+    search?: Record<string, unknown>;
+  }) => (
+    <a href={to ?? "/"} data-search={search ? JSON.stringify(search) : undefined}>
+      {children}
+    </a>
+  ),
   useNavigate: () => vi.fn(),
 }));
 vi.mock("~/features/shell/context", () => ({ useCurrentAccess: mocks.access }));
@@ -53,7 +65,12 @@ afterEach(() => vi.restoreAllMocks());
 function setup(initial: Partial<CustomImageFilters> = {}) {
   const changes: CustomImageFilters[] = [];
   function Harness() {
-    const [filters, setFilters] = useState<CustomImageFilters>({ tab: "images", ...initial });
+    const [filters, setFilters] = useState<CustomImageFilters>({
+      tab: "images",
+      catalog: "all",
+      view: "cards",
+      ...initial,
+    });
     return (
       <CustomImagesPage
         tenant="acme"
@@ -110,5 +127,125 @@ describe("CustomImagesPage policy drawer", () => {
     expect(await screen.findByText("还没有自定义镜像")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "镜像策略" })).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "自定义镜像策略" })).not.toBeInTheDocument();
+  });
+
+  it("renders starter template cards, opens preset details sheet, and toggles view mode", async () => {
+    const user = userEvent.setup();
+    const { changes } = setup();
+    expect(await screen.findByText("官方预设模板")).toBeInTheDocument();
+    expect(screen.getByText("Python 与 uv")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "查看 Python 与 uv 详情" }));
+    expect(await screen.findByText("预置工具与依赖")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+
+    await user.click(screen.getByRole("button", { name: "表格视图" }));
+    expect(changes.at(-1)?.view).toBe("table");
+  });
+
+  it("never shows a blank result area when switching to presets from filtered private templates or via conflicting URL", async () => {
+    const user = userEvent.setup();
+    const { changes } = setup({ catalog: "custom", status: "active", project: "prj_1" });
+
+    await user.click(await screen.findByRole("button", { name: "官方预设" }));
+    expect(changes.at(-1)).toMatchObject({
+      catalog: "presets",
+      status: undefined,
+      project: undefined,
+      scope: undefined,
+      approval: undefined,
+    });
+    expect(await screen.findByText("官方预设模板")).toBeVisible();
+  });
+
+  it("still renders starter presets for a direct conflicting URL and switches approval banner to custom", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.customImages, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cim_pending",
+          key: "team-py",
+          name: "Team Py",
+          description: "",
+          scope: "project",
+          project_id: "prj_1",
+          status: "active",
+          latest_revision: 2,
+          pending_revisions: 1,
+          auto_rebuild: true,
+          allowed_project_ids: [],
+          verification: {},
+          created_at: "2026-10-23T08:00:00Z",
+          updated_at: "2026-10-23T08:00:00Z",
+        },
+      ],
+    } as never);
+    const { changes } = setup({ catalog: "presets", status: "active" });
+    expect(await screen.findByText("官方预设模板")).toBeVisible();
+
+    await user.click(await screen.findByRole("button", { name: "只看待审批" }));
+    expect(changes.at(-1)).toMatchObject({ catalog: "custom", approval: "pending" });
+  });
+
+  it("preserves project filter on tenant template launch links and omits preset=standard on customize", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.customImages, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cim_tenant",
+          key: "tenant-go",
+          name: "Tenant Go",
+          description: "",
+          scope: "tenant",
+          status: "active",
+          latest_revision: 1,
+          published_revision: 1,
+          pending_revisions: 0,
+          auto_rebuild: true,
+          allowed_project_ids: ["prj_b"],
+          verification: {},
+          created_at: "2026-10-23T08:00:00Z",
+          updated_at: "2026-10-23T08:00:00Z",
+        },
+        {
+          id: "cim_proj",
+          key: "proj-py",
+          name: "Proj Py",
+          description: "",
+          scope: "project",
+          project_id: "prj_a",
+          status: "active",
+          latest_revision: 1,
+          published_revision: 1,
+          pending_revisions: 0,
+          auto_rebuild: true,
+          allowed_project_ids: [],
+          verification: {},
+          created_at: "2026-10-23T08:00:00Z",
+          updated_at: "2026-10-23T08:00:00Z",
+        },
+      ],
+    } as never);
+    setup({ catalog: "custom", project: "prj_b" });
+
+    const launchLinks = await screen.findAllByRole("link", { name: "创建实例" });
+    const parsedSearches = launchLinks.map((el) =>
+      JSON.parse(el.getAttribute("data-search") ?? "{}"),
+    );
+    expect(parsedSearches).toContainEqual({
+      create: true,
+      template: "cim_tenant",
+      project: "prj_b",
+    });
+    expect(parsedSearches).toContainEqual({
+      create: true,
+      template: "cim_proj",
+      project: "prj_a",
+    });
+
+    await user.click(screen.getByRole("button", { name: "官方预设" }));
+    await user.click(await screen.findByRole("button", { name: "查看 标准全能运行时 详情" }));
+    const customizeLink = await screen.findByRole("link", { name: "基于此定制" });
+    expect(JSON.parse(customizeLink.getAttribute("data-search") ?? "{}")).toEqual({});
   });
 });

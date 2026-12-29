@@ -5,19 +5,19 @@ import { mockApi, PASSWORD, type Persona } from "./mockApi";
 const TENANT_MENU = [
   "概览",
   "项目",
-  "Skill、MCP 与插件",
-  "Agent 与接入策略",
-  "Agent 评测（Eval）",
+  "能力中心",
+  "智能体",
+  "评测",
   "模型",
-  "环境密钥",
+  "密钥",
   "实例",
-  "机器",
-  "镜像与模板",
-  "网络出站策略",
-  "成员与访问",
+  "算力目标",
+  "模板",
+  "出站网络",
+  "成员",
   "用量与配额",
   "审计日志",
-  "租户设置",
+  "设置",
 ];
 
 const TENANT_GROUPS = ["工作台", "智能体资源", "运行与环境", "组织与治理"];
@@ -98,13 +98,13 @@ test.describe("menus by role", () => {
       persona: "projectAdmin",
       start: "./",
       url: /\/t\/acme\/projects$/,
-      items: ["项目", "Web", "自定义镜像", "用量"],
+      items: ["项目", "Web", "模板", "用量"],
     },
     {
       persona: "auditor",
       start: "./",
       url: /\/t\/acme\/audit$/,
-      items: ["策略与防护", "用量", "审计日志"],
+      items: ["护栏策略", "用量", "审计日志"],
     },
   ];
   for (const c of cases) {
@@ -154,18 +154,18 @@ test.describe("menus by role", () => {
     await expect
       .poll(() => menu(page))
       .toEqual([
-        "平台概览",
-        "租户与审批",
-        "全平台目录",
+        "概览",
+        "租户",
+        "目录",
         "套餐与资源池",
-        "Agent 目录",
-        "Runtime 版本",
+        "智能体目录",
+        "运行时",
         "镜像构建",
-        "跨租户审计",
-        "系统设置",
+        "审计日志",
+        "设置",
       ]);
 
-    await page.getByRole("link", { name: "Runtime 版本" }).click();
+    await page.getByRole("link", { name: "运行时" }).click();
     await expect(page).toHaveURL(/\/platform\/runtimes$/);
 
     await page.getByRole("button", { name: "切换租户" }).click();
@@ -176,7 +176,7 @@ test.describe("menus by role", () => {
     expect(state.enterViewCalls).toEqual(["tnt_globex"]);
 
     await page.getByRole("link", { name: "用量与配额" }).click();
-    await page.getByRole("link", { name: "套餐与配额" }).click();
+    await page.getByRole("link", { name: "配额与套餐" }).click();
     await expect(page).toHaveURL(/\/t\/globex\/config\/quotas$/);
     await page.reload();
     await expect(page.getByText("正在以超级管理员身份管理租户 Globex")).toBeVisible();
@@ -206,7 +206,7 @@ test.describe("shell", () => {
     await page.getByPlaceholder("输入页面、租户或命令…").fill("配额");
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(/\/t\/acme\/config\/quotas$/);
-    await expect(page.getByRole("heading", { name: "套餐与配额" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "配额与套餐" })).toBeVisible();
 
     await page.keyboard.press("ControlOrMeta+k");
     await page.getByPlaceholder("输入页面、租户或命令…").fill("sso");
@@ -360,5 +360,21 @@ test.describe("shell", () => {
 
     await page.reload();
     await expect(page.locator("[data-slot=sidebar]")).toHaveAttribute("data-state", "collapsed");
+  });
+
+  test("top bar running instances capsule links to running instances and command palette opens quick create", async ({
+    page,
+  }) => {
+    await mockApi(page, { persona: "tenantAdmin" });
+    await page.goto("./t/acme");
+    const capsule = page.locator("header").getByRole("link", { name: /运行中/ });
+    await expect(capsule).toBeVisible();
+    await capsule.click();
+    await expect(page).toHaveURL(/\/t\/acme\/instances/);
+
+    await page.keyboard.press("ControlOrMeta+k");
+    await page.getByPlaceholder("输入页面、租户或命令…").fill("构建模板");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/t\/acme\/config\/custom-images\/new$/);
   });
 });
