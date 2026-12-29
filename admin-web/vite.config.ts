@@ -61,7 +61,8 @@ export default defineConfig({
       autoCodeSplitting: true,
       codeSplittingOptions: {
         defaultBehavior: [
-          ["loader", "component"],
+          ["loader"],
+          ["component"],
           ["pendingComponent"],
           ["errorComponent"],
           ["notFoundComponent"],
@@ -69,6 +70,9 @@ export default defineConfig({
         splitBehavior: ({ routeId }) => {
           if (routeId === "__root__") {
             return [["component"], ["pendingComponent"], ["errorComponent"], ["notFoundComponent"]];
+          }
+          if (routeId === "/_app") {
+            return [["loader"], ["component"], ["errorComponent"], ["notFoundComponent"]];
           }
         },
       },
@@ -164,8 +168,22 @@ export default defineConfig({
               priority: 30,
             },
             {
+              name: "i18n-shell-zh-CN",
+              test: /src\/i18n\/locales\/zh-CN\/(common|nav|shell|status)\.json$/,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 26,
+            },
+            {
+              name: "i18n-shell-en-US",
+              test: /src\/i18n\/locales\/en-US\/(common|nav|shell|status)\.json$/,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 26,
+            },
+            {
               name: "vendor-i18n",
-              test: /node_modules\/(i18next|react-i18next|i18next-icu|intl-messageformat|@formatjs)\//,
+              test: /node_modules\/(i18next|react-i18next)\//,
               includeDependenciesRecursively: false,
               priority: 25,
             },
@@ -180,8 +198,15 @@ export default defineConfig({
               priority: 25,
             },
             {
+              name: "vendor-zod-util",
+              test: /node_modules\/zod\/v4\/core\/(?:core|util)\.js$/,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 23,
+            },
+            {
               name: "vendor-zod",
-              test: /node_modules\/zod\/(?!v4\/locales\/zh-CN\.js$)/,
+              test: /node_modules\/zod\/(?!v4\/locales\/(?:zh-CN|en)\.js$)/,
               includeDependenciesRecursively: false,
               priority: 22,
             },
@@ -217,7 +242,14 @@ export default defineConfig({
             },
             {
               name: "vendor-baseui-core",
-              test: /node_modules\/(@base-ui\/utils|@floating-ui)\/|node_modules\/@base-ui\/react\/(utils|internals|floating-ui-react|button|merge-props|use-render|toast|tooltip|separator|input|field|toolbar|menubar|context-menu|direction-provider|csp-provider)\//,
+              test: /node_modules\/@floating-ui\/utils\/|node_modules\/@base-ui\/utils\/(useStableCallback|useRefWithInit|reactVersion|error|safeReact|useIsoLayoutEffect|mergeObjects|formatErrorMessage|owner|useMergedRefs|getReactElementRef|warn|empty)\b|node_modules\/@base-ui\/react\/(utils\/(dispatchClickWithModifiers|resolveClassName|resolveStyle|useFocusableWhenDisabled)|button|merge-props|use-render|internals\/(use-button|useRenderElement|getStateAttributesProps|composite\/root\/CompositeRootContext))/,
+              includeDependenciesRecursively: false,
+              minSize: 0,
+              priority: 19,
+            },
+            {
+              name: "vendor-baseui-floating",
+              test: /node_modules\/(@base-ui\/utils|@floating-ui)\/|node_modules\/@base-ui\/react\/(utils|internals|floating-ui-react|toast|tooltip|separator|input|field|toolbar|menubar|context-menu|direction-provider|csp-provider)\//,
               includeDependenciesRecursively: false,
               priority: 17,
             },
@@ -229,7 +261,7 @@ export default defineConfig({
             },
             {
               name: "app-ui",
-              test: /src\/(lib\/status|hooks\/(?!useApiMutation\.ts$)[^/]+)\.ts$|src\/components\/(?!ui\/(chart|command|button|alert|card|empty|field|input|label|separator|skeleton|spinner|tabs|toast|tooltip|dropdown-menu)\.tsx$|DataTable\.tsx$|SearchPicker\.tsx$|LocaleTimeZoneFields\.tsx$|ErrorAlert\.tsx$|CopyButton\.tsx$|BrandMark\.tsx$|icons\.ts$)/,
+              test: /src\/(lib\/status|hooks\/(?!useApiMutation\.ts$)[^/]+)\.ts$|src\/components\/(?!ui\/(chart|command|button|alert|card|empty|field|input|label|separator|skeleton|spinner|tabs|toast|tooltip|dropdown-menu)\.tsx$|DataTable\.tsx$|FilterSelect\.tsx$|SearchPicker\.tsx$|LocaleTimeZoneFields\.tsx$|ErrorAlert\.tsx$|CopyButton\.tsx$|BrandMark\.tsx$|icons\.ts$)/,
               includeDependenciesRecursively: false,
               minShareCount: 2,
               priority: 14,
@@ -243,7 +275,7 @@ export default defineConfig({
             },
             {
               name: "entry-core",
-              test: /sdk\/typescript\/src\/|node_modules\/openapi-fetch\/|src\/(api\/(client|errors|queryClient|pagination)|hooks\/useApiMutation|lib\/(format|utils|timezones|zodCsp)|i18n\/(index|routeNamespaces|bundles\/namespaces)|features\/(auth\/(api|crossTab|redirect|session)|tenants\/api|shell\/store|access\/(guard|permissions)|audit\/range|platform\/verification|instances\/operationPollers|custom-images\/constants|[^/]+\/search))\.ts$|src\/components\/(ErrorAlert|CopyButton|ui\/(button|alert|empty|skeleton|toast|tooltip))\.tsx$/,
+              test: /sdk\/typescript\/src\/|node_modules\/openapi-fetch\/|src\/(api\/(client|errors|queryClient|pagination)|hooks\/useApiMutation|lib\/(format|utils|timezones|zodCsp)|i18n\/(index|routeNamespaces|bundles\/namespaces)|features\/(auth\/(api|crossTab|redirect|session)|tenants\/api|shell\/store|access\/(guard|permissions)|audit\/range|platform\/verification|instances\/operationPollers|custom-images\/constants|[^/]+\/search))\.ts$|src\/components\/(ErrorAlert|CopyButton|ui\/(button|alert|empty|skeleton|toast))\.tsx$/,
               includeDependenciesRecursively: false,
               priority: 10,
             },

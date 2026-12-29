@@ -1,12 +1,16 @@
-import { z } from "zod";
-
 import {
   FINDING_SORTS,
   IMAGE_SCOPES,
   IMAGE_STATUSES,
   SEVERITIES,
 } from "~/features/custom-images/constants";
-import { optionalSearchString } from "~/lib/searchParams";
+import {
+  defineSearchSchema,
+  type InferSearch,
+  parseBoolean,
+  parseEnum,
+  parseTrimmedString,
+} from "~/lib/searchParams";
 
 export const CUSTOM_IMAGE_LIST_TABS = ["images", "policy"] as const;
 export type CustomImageListTab = (typeof CUSTOM_IMAGE_LIST_TABS)[number];
@@ -17,24 +21,27 @@ export type TemplateCatalogFilter = (typeof TEMPLATE_CATALOG_FILTERS)[number];
 export const TEMPLATE_VIEW_MODES = ["cards", "table"] as const;
 export type TemplateViewMode = (typeof TEMPLATE_VIEW_MODES)[number];
 
-export const customImageSearch = z.object({
-  tab: z.enum(CUSTOM_IMAGE_LIST_TABS).catch("images").default("images"),
-  catalog: z.enum(TEMPLATE_CATALOG_FILTERS).catch("all").default("all"),
-  view: z.enum(TEMPLATE_VIEW_MODES).catch("cards").default("cards"),
-  project: optionalSearchString(),
-  scope: z.enum(IMAGE_SCOPES).optional().catch(undefined),
-  status: z.enum(IMAGE_STATUSES).optional().catch(undefined),
-  q: optionalSearchString(),
-  approval: z.enum(["pending"]).optional().catch(undefined),
-});
-export type CustomImageFilters = z.infer<typeof customImageSearch>;
+const APPROVAL_FILTERS = ["pending"] as const;
+const FINDING_LAYERS = ["base", "added"] as const;
 
-export const newCustomImageSearch = z.object({
-  project: optionalSearchString(),
-  preset: optionalSearchString(),
-  from: optionalSearchString(),
-});
-export type NewCustomImageSearch = z.infer<typeof newCustomImageSearch>;
+export const customImageSearch = defineSearchSchema((raw) => ({
+  tab: parseEnum(CUSTOM_IMAGE_LIST_TABS, raw.tab, "images"),
+  catalog: parseEnum(TEMPLATE_CATALOG_FILTERS, raw.catalog, "all"),
+  view: parseEnum(TEMPLATE_VIEW_MODES, raw.view, "cards"),
+  project: parseTrimmedString(raw.project),
+  scope: parseEnum(IMAGE_SCOPES, raw.scope),
+  status: parseEnum(IMAGE_STATUSES, raw.status),
+  q: parseTrimmedString(raw.q),
+  approval: parseEnum(APPROVAL_FILTERS, raw.approval),
+}));
+export type CustomImageFilters = InferSearch<typeof customImageSearch>;
+
+export const newCustomImageSearch = defineSearchSchema((raw) => ({
+  project: parseTrimmedString(raw.project),
+  preset: parseTrimmedString(raw.preset),
+  from: parseTrimmedString(raw.from),
+}));
+export type NewCustomImageSearch = InferSearch<typeof newCustomImageSearch>;
 
 export function hasCustomOnlyFilters(
   filters: Pick<CustomImageFilters, "project" | "scope" | "status" | "approval">,
@@ -89,13 +96,13 @@ export type ImageTab = (typeof IMAGE_TABS)[number];
 export const BUILD_TABS = ["overview", "scan"] as const;
 export type BuildTab = (typeof BUILD_TABS)[number];
 
-export const buildSearch = z.object({
-  tab: z.enum(BUILD_TABS).catch("overview").default("overview"),
-  severity: z.enum(SEVERITIES).optional().catch(undefined),
-  layer: z.enum(["base", "added"]).optional().catch(undefined),
-  fixable: z.boolean().optional().catch(undefined),
-  q: optionalSearchString(),
-  sort: z.enum(FINDING_SORTS).optional().catch(undefined),
-});
-export type BuildSearch = z.infer<typeof buildSearch>;
+export const buildSearch = defineSearchSchema((raw) => ({
+  tab: parseEnum(BUILD_TABS, raw.tab, "overview"),
+  severity: parseEnum(SEVERITIES, raw.severity),
+  layer: parseEnum(FINDING_LAYERS, raw.layer),
+  fixable: parseBoolean(raw.fixable),
+  q: parseTrimmedString(raw.q),
+  sort: parseEnum(FINDING_SORTS, raw.sort),
+}));
+export type BuildSearch = InferSearch<typeof buildSearch>;
 export type FindingSearch = Omit<BuildSearch, "tab">;

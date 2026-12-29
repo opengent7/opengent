@@ -155,7 +155,7 @@ it.each([60, 10000])("selects and clears with %i options", async (count) => {
   expect(open.mock.calls.at(-1)?.[0]).toBe(false);
   view.unmount();
   render(<FilterSelect {...props} allLabel="All" />);
-  const filter = screen.getByRole("combobox", { name: "Choice" });
+  const filter = await screen.findByRole("combobox", { name: "Choice" });
   expect(filter).toHaveTextContent("Option " + value);
   filter.focus();
   await user.keyboard("{Enter}");
@@ -212,16 +212,17 @@ it("preserves placeholder and keyboard selection of an empty value in a large se
   expect(change).toHaveBeenCalledWith("");
 });
 
-it.each([60, 61])("echoes unknown values and sentinels at %i options", (count) => {
+it.each([60, 61])("echoes unknown values and sentinels at %i options", async (count) => {
   const options = Array.from({ length: count }, (_, i) => ({
     label: "Choice " + i,
     value: String(i),
   }));
   const props = { label: "Test", options, onChange: vi.fn() };
   const view = render(<FilterSelect {...props} allLabel="All" />);
+  await screen.findByRole("combobox");
   for (const value of ["missing", "", "__all__", undefined]) {
     view.rerender(<FilterSelect {...props} value={value} allLabel="All" />);
-    expect(screen.getByRole("combobox").firstElementChild?.textContent).toBe(
+    expect((await screen.findByRole("combobox")).firstElementChild?.textContent).toBe(
       value === undefined || value === "__all__" ? "All" : value,
     );
     view.rerender(<OptionSelect {...props} value={value} placeholder="Choose" />);
@@ -255,7 +256,7 @@ it("expands duplicate labels in batches and resets on query changes and close", 
   const user = userEvent.setup();
   const onChange = vi.fn();
   render(<FilterSelect label="Choices" options={options} allLabel="All" onChange={onChange} />);
-  const trigger = screen.getByRole("combobox");
+  const trigger = await screen.findByRole("combobox");
   await user.click(trigger);
   const input = screen.getByPlaceholderText("输入关键词搜索…");
   const more = () => screen.getByRole("button", { name: "显示更多" });

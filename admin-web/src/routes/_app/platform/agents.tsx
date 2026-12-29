@@ -1,17 +1,24 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { AgentCatalogPage } from "~/features/platform/components/AgentCatalogPage";
+import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
+
+const AGENT_STATUSES = [
+  "discovered",
+  "testing",
+  "verified",
+  "published",
+  "deprecated",
+  "blocked",
+] as const;
+const AGENT_CHANNELS = ["stable", "beta"] as const;
 
 export const Route = createFileRoute("/_app/platform/agents")({
-  validateSearch: z.object({
-    agent: z.string().optional().catch(undefined),
-    status: z
-      .enum(["discovered", "testing", "verified", "published", "deprecated", "blocked"])
-      .optional()
-      .catch(undefined),
-    channel: z.enum(["stable", "beta"]).optional().catch(undefined),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    agent: parseOptionalString(raw.agent),
+    status: parseEnum(AGENT_STATUSES, raw.status),
+    channel: parseEnum(AGENT_CHANNELS, raw.channel),
+  })),
   component: AgentCatalogRoute,
 });
 

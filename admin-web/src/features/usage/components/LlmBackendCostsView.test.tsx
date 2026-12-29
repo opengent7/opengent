@@ -9,12 +9,13 @@ import { backendCostRange } from "~/features/usage/components/LlmBackendCostsVie
 import { UsagePage } from "~/features/usage/components/UsagePage";
 import { type UsageSearch, usageSearch } from "~/features/usage/search";
 
-beforeAll(() => {
+beforeAll(async () => {
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
+  await import("~/features/usage/components/LlmUsagePage");
 });
 afterEach(() => vi.restoreAllMocks());
 

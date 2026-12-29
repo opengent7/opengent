@@ -1,13 +1,13 @@
 import { createFileRoute, stripSearchParams, useLocation } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { SystemSettingsPage } from "~/features/platform/components/SystemSettingsPage";
 import { SYSTEM_SETTINGS_TABS } from "~/features/platform/search";
+import { defineSearchSchema, parseEnum } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/platform/settings")({
-  validateSearch: z.object({
-    tab: z.enum(SYSTEM_SETTINGS_TABS).catch("general").default("general"),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(SYSTEM_SETTINGS_TABS, raw.tab, "general"),
+  })),
   search: { middlewares: [stripSearchParams({ tab: "general" as const })] },
   component: SystemSettingsRoute,
 });

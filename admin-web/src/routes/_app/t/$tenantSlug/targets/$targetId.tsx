@@ -1,11 +1,13 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { TargetDetailPage } from "~/features/machines/components/TargetDetailPage";
 import { TARGET_TABS } from "~/features/machines/search";
+import { defineSearchSchema, parseEnum } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/targets/$targetId")({
-  validateSearch: z.object({ tab: z.enum(TARGET_TABS).catch("nodes").default("nodes") }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(TARGET_TABS, raw.tab, "nodes"),
+  })),
   search: { middlewares: [stripSearchParams({ tab: "nodes" as const })] },
   component: TargetRoute,
 });

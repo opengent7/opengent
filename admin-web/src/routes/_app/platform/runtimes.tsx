@@ -1,14 +1,16 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { RuntimesPage } from "~/features/platform/components/RuntimesPage";
 import { RUNTIME_TABS } from "~/features/platform/search";
+import { defineSearchSchema, parseEnum } from "~/lib/searchParams";
+
+const RUNTIME_STATUSES = ["testing", "published", "deprecated", "blocked"] as const;
 
 export const Route = createFileRoute("/_app/platform/runtimes")({
-  validateSearch: z.object({
-    tab: z.enum(RUNTIME_TABS).catch("versions").default("versions"),
-    status: z.enum(["testing", "published", "deprecated", "blocked"]).optional().catch(undefined),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(RUNTIME_TABS, raw.tab, "versions"),
+    status: parseEnum(RUNTIME_STATUSES, raw.status),
+  })),
   search: { middlewares: [stripSearchParams({ tab: "versions" as const })] },
   component: RuntimesRoute,
 });

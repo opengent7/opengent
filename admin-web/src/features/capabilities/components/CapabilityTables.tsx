@@ -20,6 +20,7 @@ import { useTranslation } from "react-i18next";
 import { api } from "~/api/client";
 import { errorMessage, errorRequestId } from "~/api/errors";
 import { DataTable } from "~/components/DataTable";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { SearchInput } from "~/components/SearchInput";
 import { StatusBadge } from "~/components/StatusBadge";
 import { VendorLogo } from "~/components/VendorLogo";
@@ -44,18 +45,52 @@ import {
 } from "~/features/capabilities/api";
 import type { CustomMcpPrefill } from "~/features/capabilities/components/CapabilityDiscoverSection";
 import { CapabilityMenu } from "~/features/capabilities/components/CapabilityMenu";
-import { EgressConfirmDialog } from "~/features/capabilities/components/EgressConfirmDialog";
-import { InstructionDialog } from "~/features/capabilities/components/InstructionDialog";
-import { McpDialog } from "~/features/capabilities/components/McpDialog";
-import { McpOAuthDialog } from "~/features/capabilities/components/McpOAuthDialog";
-import { McpProxyAuditSheet } from "~/features/capabilities/components/McpProxyAuditSheet";
 import { type Mode, ModeSelect } from "~/features/capabilities/components/ModeSelect";
-import { PluginDialog } from "~/features/capabilities/components/PluginDialog";
-import { PluginReviewDialog } from "~/features/capabilities/components/PluginReviewDialog";
-import { SkillDialog } from "~/features/capabilities/components/SkillDialog";
-import { SubagentDialog } from "~/features/capabilities/components/SubagentDialog";
-import { VersionDialog } from "~/features/capabilities/components/VersionDialog";
-import { VersionsSheet } from "~/features/capabilities/components/VersionsSheet";
+
+const loadSkillDialog = () =>
+  import("~/features/capabilities/components/SkillDialog").then((m) => ({
+    default: m.SkillDialog,
+  }));
+const loadVersionDialog = () =>
+  import("~/features/capabilities/components/VersionDialog").then((m) => ({
+    default: m.VersionDialog,
+  }));
+const loadVersionsSheet = () =>
+  import("~/features/capabilities/components/VersionsSheet").then((m) => ({
+    default: m.VersionsSheet,
+  }));
+const loadMcpDialog = () =>
+  import("~/features/capabilities/components/McpDialog").then((m) => ({
+    default: m.McpDialog,
+  }));
+const loadEgressConfirmDialog = () =>
+  import("~/features/capabilities/components/EgressConfirmDialog").then((m) => ({
+    default: m.EgressConfirmDialog,
+  }));
+const loadMcpProxyAuditSheet = () =>
+  import("~/features/capabilities/components/McpProxyAuditSheet").then((m) => ({
+    default: m.McpProxyAuditSheet,
+  }));
+const loadMcpOAuthDialog = () =>
+  import("~/features/capabilities/components/McpOAuthDialog").then((m) => ({
+    default: m.McpOAuthDialog,
+  }));
+const loadPluginDialog = () =>
+  import("~/features/capabilities/components/PluginDialog").then((m) => ({
+    default: m.PluginDialog,
+  }));
+const loadPluginReviewDialog = () =>
+  import("~/features/capabilities/components/PluginReviewDialog").then((m) => ({
+    default: m.PluginReviewDialog,
+  }));
+const loadInstructionDialog = () =>
+  import("~/features/capabilities/components/InstructionDialog").then((m) => ({
+    default: m.InstructionDialog,
+  }));
+const loadSubagentDialog = () =>
+  import("~/features/capabilities/components/SubagentDialog").then((m) => ({
+    default: m.SubagentDialog,
+  }));
 
 type Skill = components["schemas"]["Skill"];
 type Mcp = components["schemas"]["McpServer"];
@@ -267,39 +302,51 @@ export function SkillsTable({ tenant, projectId }: CapabilityTableProps) {
         }
       />
       {editing ? (
-        <SkillDialog
-          tenant={tenant}
-          projectId={projectId}
-          initial={editing === "new" ? null : editing}
+        <LazyDialogBoundary
+          load={loadSkillDialog}
           onClose={() => setEditing(null)}
-          onCreated={(s) => {
-            if (s.current_version === 0) setUploading(s);
+          componentProps={{
+            tenant,
+            projectId,
+            initial: editing === "new" ? null : editing,
+            onClose: () => setEditing(null),
+            onCreated: (s) => {
+              if (s.current_version === 0) setUploading(s);
+            },
           }}
         />
       ) : null}
       {uploading ? (
-        <VersionDialog
-          tenant={tenant}
-          projectId={projectId}
-          kind="skill"
-          id={uploading.id}
-          name={uploading.name}
-          invalidate={[capKeys.kind(tenant, "skill")]}
+        <LazyDialogBoundary
+          load={loadVersionDialog}
           onClose={() => setUploading(null)}
+          componentProps={{
+            tenant,
+            projectId,
+            kind: "skill",
+            id: uploading.id,
+            name: uploading.name,
+            invalidate: [capKeys.kind(tenant, "skill")],
+            onClose: () => setUploading(null),
+          }}
         />
       ) : null}
       {history ? (
-        <VersionsSheet
-          tenant={tenant}
-          kind="skill"
-          id={history.id}
-          name={history.name}
-          current={history.current_version}
+        <LazyDialogBoundary
+          load={loadVersionsSheet}
           onClose={() => setHistory(null)}
-          onUpload={() => {
-            const target = history;
-            setHistory(null);
-            setUploading(target);
+          componentProps={{
+            tenant,
+            kind: "skill",
+            id: history.id,
+            name: history.name,
+            current: history.current_version,
+            onClose: () => setHistory(null),
+            onUpload: () => {
+              const target = history;
+              setHistory(null);
+              setUploading(target);
+            },
           }}
         />
       ) : null}
@@ -611,7 +658,7 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
         }
       />
       {editing || prefill ? (
-        <McpDialog
+        <LazyDialogBoundary
           key={
             editing && editing !== "new"
               ? editing.id
@@ -619,33 +666,60 @@ export function McpTable({ tenant, projectId, prefill, onClearPrefill }: McpTabl
                 ? `prefill:${prefill.name}:${prefill.url}`
                 : "new"
           }
-          tenant={tenant}
-          projectId={projectId}
-          initial={editing && editing !== "new" ? editing : null}
-          prefill={editing && editing !== "new" ? null : prefill}
+          load={loadMcpDialog}
           onClose={() => {
             setEditing(null);
             onClearPrefill?.();
           }}
-          onCreated={(m) => {
-            if (m.delivery_mode !== "gateway" && m.uncovered_domains?.length) setEgress(m);
+          componentProps={{
+            tenant,
+            projectId,
+            initial: editing && editing !== "new" ? editing : null,
+            prefill: editing && editing !== "new" ? null : prefill,
+            onClose: () => {
+              setEditing(null);
+              onClearPrefill?.();
+            },
+            onCreated: (m) => {
+              if (m.delivery_mode !== "gateway" && m.uncovered_domains?.length) setEgress(m);
+            },
           }}
         />
       ) : null}
       {egress ? (
-        <EgressConfirmDialog
-          tenant={tenant}
-          kind="mcp"
-          id={egress.id}
-          name={egress.name}
+        <LazyDialogBoundary
+          load={loadEgressConfirmDialog}
           onClose={() => setEgress(null)}
+          componentProps={{
+            tenant,
+            kind: "mcp",
+            id: egress.id,
+            name: egress.name,
+            onClose: () => setEgress(null),
+          }}
         />
       ) : null}
       {auditMcp ? (
-        <McpProxyAuditSheet tenant={tenant} mcp={auditMcp} onClose={() => setAuditMcp(null)} />
+        <LazyDialogBoundary
+          load={loadMcpProxyAuditSheet}
+          onClose={() => setAuditMcp(null)}
+          componentProps={{
+            tenant,
+            mcp: auditMcp,
+            onClose: () => setAuditMcp(null),
+          }}
+        />
       ) : null}
       {oauthMcp ? (
-        <McpOAuthDialog tenant={tenant} mcp={oauthMcp} onClose={() => setOauthMcp(null)} />
+        <LazyDialogBoundary
+          load={loadMcpOAuthDialog}
+          onClose={() => setOauthMcp(null)}
+          componentProps={{
+            tenant,
+            mcp: oauthMcp,
+            onClose: () => setOauthMcp(null),
+          }}
+        />
       ) : null}
       {scanMcp ? (
         <Dialog open onOpenChange={(open) => !open && setScanMcp(null)}>
@@ -867,58 +941,78 @@ export function PluginsTable({ tenant }: PluginsTableProps) {
         }
       />
       {editing ? (
-        <PluginDialog
-          tenant={tenant}
-          initial={editing === "new" ? null : editing}
+        <LazyDialogBoundary
+          load={loadPluginDialog}
           onClose={() => setEditing(null)}
-          onCreated={(p) => setUploading(p)}
+          componentProps={{
+            tenant,
+            initial: editing === "new" ? null : editing,
+            onClose: () => setEditing(null),
+            onCreated: (p) => setUploading(p),
+          }}
         />
       ) : null}
       {uploading ? (
-        <VersionDialog
-          tenant={tenant}
-          kind="plugin"
-          id={uploading.id}
-          name={uploading.name}
-          invalidate={[capKeys.kind(tenant, "plugin")]}
+        <LazyDialogBoundary
+          load={loadVersionDialog}
           onClose={() => setUploading(null)}
-          onCreated={(v) => setReview({ plugin: uploading, version: v as PluginVersion })}
+          componentProps={{
+            tenant,
+            kind: "plugin",
+            id: uploading.id,
+            name: uploading.name,
+            invalidate: [capKeys.kind(tenant, "plugin")],
+            onClose: () => setUploading(null),
+            onCreated: (v) => setReview({ plugin: uploading, version: v as PluginVersion }),
+          }}
         />
       ) : null}
       {history ? (
-        <VersionsSheet
-          tenant={tenant}
-          kind="plugin"
-          id={history.id}
-          name={history.name}
-          current={history.current_version}
+        <LazyDialogBoundary
+          load={loadVersionsSheet}
           onClose={() => setHistory(null)}
-          onReview={(v) => {
-            setHistory(null);
-            setReview({ plugin: history, version: v });
-          }}
-          onUpload={() => {
-            const target = history;
-            setHistory(null);
-            setUploading(target);
+          componentProps={{
+            tenant,
+            kind: "plugin",
+            id: history.id,
+            name: history.name,
+            current: history.current_version,
+            onClose: () => setHistory(null),
+            onReview: (v) => {
+              setHistory(null);
+              setReview({ plugin: history, version: v });
+            },
+            onUpload: () => {
+              const target = history;
+              setHistory(null);
+              setUploading(target);
+            },
           }}
         />
       ) : null}
       {egress ? (
-        <EgressConfirmDialog
-          tenant={tenant}
-          kind="plugin"
-          id={egress.id}
-          name={egress.name}
+        <LazyDialogBoundary
+          load={loadEgressConfirmDialog}
           onClose={() => setEgress(null)}
+          componentProps={{
+            tenant,
+            kind: "plugin",
+            id: egress.id,
+            name: egress.name,
+            onClose: () => setEgress(null),
+          }}
         />
       ) : null}
       {review ? (
-        <PluginReviewDialog
-          tenant={tenant}
-          plugin={review.plugin}
-          version={review.version}
+        <LazyDialogBoundary
+          load={loadPluginReviewDialog}
           onClose={() => setReview(null)}
+          componentProps={{
+            tenant,
+            plugin: review.plugin,
+            version: review.version,
+            onClose: () => setReview(null),
+          }}
         />
       ) : null}
     </>
@@ -1031,11 +1125,15 @@ export function InstructionsTable({ tenant, projectId }: CapabilityTableProps) {
         }
       />
       {editing ? (
-        <InstructionDialog
-          tenant={tenant}
-          projectId={projectId}
-          initial={editing === "new" ? null : editing}
+        <LazyDialogBoundary
+          load={loadInstructionDialog}
           onClose={() => setEditing(null)}
+          componentProps={{
+            tenant,
+            projectId,
+            initial: editing === "new" ? null : editing,
+            onClose: () => setEditing(null),
+          }}
         />
       ) : null}
     </>
@@ -1167,11 +1265,15 @@ export function SubagentsTable({ tenant, projectId }: CapabilityTableProps) {
         }
       />
       {editing ? (
-        <SubagentDialog
-          tenant={tenant}
-          projectId={projectId}
-          initial={editing === "new" ? null : editing}
+        <LazyDialogBoundary
+          load={loadSubagentDialog}
           onClose={() => setEditing(null)}
+          componentProps={{
+            tenant,
+            projectId,
+            initial: editing === "new" ? null : editing,
+            onClose: () => setEditing(null),
+          }}
         />
       ) : null}
     </>

@@ -1,14 +1,14 @@
 import { createFileRoute, redirect, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
 import { TenantSettingsPage } from "~/features/settings/components/TenantSettingsPage";
 import { LEGACY_SETTINGS_TABS, type SettingsTab } from "~/features/settings/search";
+import { defineSearchSchema, parseEnum } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/settings")({
-  validateSearch: z.object({
-    tab: z.enum(LEGACY_SETTINGS_TABS).catch("general").default("general"),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(LEGACY_SETTINGS_TABS, raw.tab, "general"),
+  })),
   search: { middlewares: [stripSearchParams({ tab: "general" as const })] },
   beforeLoad: (ctx) => {
     requireCan("settings.view")(ctx);

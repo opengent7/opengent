@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 
 import { SidebarInset, SidebarProvider } from "~/components/ui/sidebar";
 import { toast } from "~/components/ui/toast";
+import { TooltipProvider } from "~/components/ui/tooltip";
 import { AppSidebar } from "~/features/shell/components/AppSidebar";
 import { SectionTabs } from "~/features/shell/components/SectionTabs";
 import { TenantViewBanner } from "~/features/shell/components/TenantViewBanner";
@@ -91,34 +92,36 @@ export function AppShell() {
   }, [permissionDeniedNotice, t]);
 
   return (
-    <SidebarProvider defaultOpen={readSidebarDefaultOpen()}>
-      <AppSidebar />
-      <SidebarInset>
-        <div className="relative flex min-w-0 flex-1 flex-col">
-          <TopBar />
-          <NavigationProgress />
-          <TenantViewBanner />
-          <div className="@container flex w-full min-w-0 flex-1 flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
-            <SectionTabs />
-            <Outlet />
+    <TooltipProvider>
+      <SidebarProvider defaultOpen={readSidebarDefaultOpen()}>
+        <AppSidebar />
+        <SidebarInset>
+          <div className="relative flex min-w-0 flex-1 flex-col">
+            <TopBar />
+            <NavigationProgress />
+            <TenantViewBanner />
+            <div className="@container flex w-full min-w-0 flex-1 flex-col gap-6 px-4 py-6 sm:px-6 lg:px-8">
+              <SectionTabs />
+              <Outlet />
+            </div>
           </div>
-        </div>
-      </SidebarInset>
-      {commandOpen || commandLoaded ? (
-        <Suspense fallback={null}>
-          <LazyCommandMenu listenShortcut={false} />
-        </Suspense>
-      ) : null}
-      {profileOpen ? (
-        <Suspense fallback={null}>
-          <LazyProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
-        </Suspense>
-      ) : null}
-      {timeZoneOpen ? (
-        <Suspense fallback={null}>
-          <LazyTimeZoneDialog open={timeZoneOpen} onOpenChange={setTimeZoneOpen} />
-        </Suspense>
-      ) : null}
-    </SidebarProvider>
+        </SidebarInset>
+        {commandOpen || commandLoaded ? (
+          <Suspense fallback={null}>
+            <LazyCommandMenu listenShortcut={false} />
+          </Suspense>
+        ) : null}
+        {profileOpen ? (
+          <Suspense fallback={null}>
+            <LazyProfileDialog open={profileOpen} onOpenChange={setProfileOpen} />
+          </Suspense>
+        ) : null}
+        {timeZoneOpen ? (
+          <Suspense fallback={null}>
+            <LazyTimeZoneDialog open={timeZoneOpen} onOpenChange={setTimeZoneOpen} />
+          </Suspense>
+        ) : null}
+      </SidebarProvider>
+    </TooltipProvider>
   );
 }

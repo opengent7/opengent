@@ -1,19 +1,19 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { TargetsPage } from "~/features/machines/components/TargetsPage";
+import { defineSearchSchema, parseOptionalString } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/targets/")({
-  validateSearch: z
-    .object({
-      q: z.string().optional().catch(undefined),
-      type: z.string().optional().catch(undefined),
-      driver: z.string().optional().catch(undefined),
-    })
-    .transform((s) => ({
-      ...s,
-      driver: !s.type || s.type === "sandbox" ? s.driver : undefined,
-    })),
+  validateSearch: defineSearchSchema((raw) => {
+    const q = parseOptionalString(raw.q);
+    const type = parseOptionalString(raw.type);
+    const driver = parseOptionalString(raw.driver);
+    return {
+      q,
+      type,
+      driver: !type || type === "sandbox" ? driver : undefined,
+    };
+  }),
   component: TargetsRoute,
 });
 

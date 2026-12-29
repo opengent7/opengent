@@ -1,16 +1,16 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { ensureRouteQueryData } from "~/api/queryClient";
 import { meQuery } from "~/features/auth/api";
 import { ChangePasswordPage } from "~/features/auth/components/ChangePasswordPage";
 import { safeRedirect } from "~/features/auth/redirect";
 import { restoreSession } from "~/features/auth/session";
+import { defineSearchSchema, parseOptionalString } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/change-password")({
-  validateSearch: z.object({
-    redirect: z.string().optional(),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    redirect: parseOptionalString(raw.redirect),
+  })),
   beforeLoad: async ({ context, location, search }) => {
     if (!(await restoreSession())) {
       throw redirect({ to: "/login", search: { redirect: location.href } });

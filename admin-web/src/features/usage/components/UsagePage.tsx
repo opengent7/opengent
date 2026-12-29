@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { ChartNoAxesCombinedIcon, DownloadIcon } from "~/components/icons";
-import { type ReactNode, useEffect } from "react";
+import { lazy, type ReactNode, Suspense, useEffect } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
@@ -12,6 +12,7 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "~/components/ui/card";
 import { Field, FieldError, FieldGroup, FieldLabel, FieldTitle } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
+import { Skeleton } from "~/components/ui/skeleton";
 import { can, type TenantAccess, isTenantAdmin } from "~/features/access/permissions";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { tenantProjectsQuery } from "~/features/tenants/api";
@@ -24,7 +25,6 @@ import {
   type UsageSearch,
   validUsageRange,
 } from "~/features/usage/search";
-import { LlmUsagePage } from "~/features/usage/components/LlmUsagePage";
 import { type UnifiedUsageTab, UsageTabs } from "~/features/usage/components/UsageTabs";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
@@ -49,6 +49,12 @@ const METRICS = [
   "imageStorage",
 ] as const;
 const IMAGE_METRICS = ["imageBuild", "imageStorage"] as const;
+
+const LazyLlmUsagePage = lazy(() =>
+  import("~/features/usage/components/LlmUsagePage").then((m) => ({
+    default: m.LlmUsagePage,
+  })),
+);
 
 export function UsagePage({ access, search, onSearch }: UsagePageProps) {
   const canResources = can(access, "resource_usage.view");
@@ -95,12 +101,22 @@ export function UsagePage({ access, search, onSearch }: UsagePageProps) {
     />
   );
   return view === "llm" ? (
-    <LlmUsagePage
-      access={access}
-      search={canResources ? search : { ...search, view: "llm" }}
-      onSearch={onSearch}
-      tabs={tabs}
-    />
+    <Suspense
+      fallback={
+        <div className="flex flex-col gap-6">
+          <Skeleton className="h-8 w-40" />
+          {tabs}
+          <Skeleton className="h-64 w-full" />
+        </div>
+      }
+    >
+      <LazyLlmUsagePage
+        access={access}
+        search={canResources ? search : { ...search, view: "llm" }}
+        onSearch={onSearch}
+        tabs={tabs}
+      />
+    </Suspense>
   ) : (
     <ResourceUsagePage access={access} search={search} onSearch={onSearch} tabs={tabs} />
   );

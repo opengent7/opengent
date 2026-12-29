@@ -11,13 +11,14 @@ import { type UsageSearch, usageSearch } from "~/features/usage/search";
 
 type Request = components["schemas"]["LlmUsageRequest"];
 
-beforeAll(() => {
+beforeAll(async () => {
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
   Element.prototype.scrollIntoView ??= () => {};
+  await import("~/features/usage/components/LlmUsagePage");
 });
 afterEach(() => {
   vi.restoreAllMocks();

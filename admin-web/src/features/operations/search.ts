@@ -1,4 +1,9 @@
-import { z } from "zod";
+import {
+  defineSearchSchema,
+  type InferSearch,
+  parseEnum,
+  parseOptionalString,
+} from "~/lib/searchParams";
 
 export const OPERATION_STATUSES = ["pending", "running", "succeeded", "failed"] as const;
 export const OPERATION_ACTOR_TYPES = ["user", "system"] as const;
@@ -6,11 +11,11 @@ export const OPERATION_ACTOR_TYPES = ["user", "system"] as const;
 export type OperationStatusFilter = (typeof OPERATION_STATUSES)[number];
 export type OperationActorTypeFilter = (typeof OPERATION_ACTOR_TYPES)[number];
 
-export const operationSearch = z.object({
-  status: z.enum(OPERATION_STATUSES).optional().catch(undefined),
-  project: z.string().optional().catch(undefined),
-  actor_type: z.enum(OPERATION_ACTOR_TYPES).optional().catch(undefined),
-  cursor: z.string().optional().catch(undefined),
-});
+export const operationSearch = defineSearchSchema((raw) => ({
+  status: parseEnum(OPERATION_STATUSES, raw.status),
+  project: parseOptionalString(raw.project),
+  actor_type: parseEnum(OPERATION_ACTOR_TYPES, raw.actor_type),
+  cursor: parseOptionalString(raw.cursor),
+}));
 
-export type OperationSearch = z.infer<typeof operationSearch>;
+export type OperationSearch = InferSearch<typeof operationSearch>;

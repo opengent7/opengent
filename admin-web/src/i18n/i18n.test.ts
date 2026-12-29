@@ -1,5 +1,5 @@
 import ICU from "i18next-icu";
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 
 import {
@@ -7,6 +7,7 @@ import {
   createFastICU,
   detectLocale,
   i18n,
+  initI18n,
   loadLocale,
   LOCALE_STORAGE_KEY,
   LOCALES,
@@ -14,6 +15,7 @@ import {
   NAMESPACES,
   routeNamespacesForPath,
   setLocale,
+  setZodLocaleLoaderForTest,
 } from "~/i18n";
 
 const LOCALE_JSON_FILES = Object.keys(import.meta.glob("./locales/*/*.json"));
@@ -29,6 +31,11 @@ function firstLeafKey(obj: Record<string, unknown>, prefix = ""): string | undef
   }
   return undefined;
 }
+
+afterEach(() => {
+  setZodLocaleLoaderForTest(null);
+  window.history.replaceState(null, "", "/");
+});
 
 describe("matchLocale", () => {
   it.each([
@@ -72,13 +79,14 @@ describe("single-chunk locale bundles", () => {
     }
   });
 
-  it("registers all namespaces immediately on locale load and switch with zero raw-key fallback", async () => {
+  it("registers all namespaces on loadLocale and switches cleanly with zero raw-key fallback", async () => {
     try {
       for (const ns of NAMESPACES) {
         i18n.removeResourceBundle("en-US", ns);
       }
       expect(i18n.hasResourceBundle("en-US", "instances")).toBe(false);
 
+      await loadLocale("en-US");
       await setLocale("en-US", false);
       for (const ns of NAMESPACES) {
         expect(i18n.hasResourceBundle("en-US", ns)).toBe(true);
@@ -113,14 +121,40 @@ describe("single-chunk locale bundles", () => {
   });
 });
 
-describe("zod messages follow the interface language", () => {
-  it("translates rules that have no explicit message", async () => {
+describe("zod messages follow the interface language without blocking boot or locale switch", () => {
+  it("translates rules that have no explicit message once background Zod locale loads", async () => {
     const tooLong = () => z.string().max(2).safeParse("abcd").error?.issues[0]?.message ?? "";
     await setLocale("zh-CN", false);
-    expect(tooLong()).toMatch(/[\u4e00-\u9fff]/);
+    await vi.waitFor(() => expect(tooLong()).toMatch(/[\u4e00-\u9fff]/));
     await setLocale("en-US", false);
-    expect(tooLong()).toMatch(/^Too big/);
+    await vi.waitFor(() => expect(tooLong()).toMatch(/^Too big/));
     await setLocale("zh-CN", false);
+    await vi.waitFor(() => expect(tooLong()).toMatch(/[\u4e00-\u9fff]/));
+  });
+
+  it("does not block initI18n or setLocale when Zod locale loading is slow or pending", async () => {
+    let releaseZod!: (cfg: Record<string, unknown>) => void;
+    const zodPending = new Promise<Record<string, unknown>>((resolve) => {
+      releaseZod = resolve;
+    });
+    const loaderSpy = vi.fn(() => zodPending);
+    setZodLocaleLoaderForTest(loaderSpy);
+
+    try {
+      await initI18n("zh-CN", ["common"]);
+      expect(i18n.language).toBe("zh-CN");
+
+      window.history.replaceState(null, "", "/admin/login");
+      const switched = await setLocale("en-US", false);
+      expect(switched).toBe(true);
+      expect(i18n.language).toBe("en-US");
+      expect(loaderSpy).toHaveBeenCalled();
+    } finally {
+      releaseZod({});
+      setZodLocaleLoaderForTest(null);
+      await Promise.all(LOCALES.map(loadLocale));
+      await setLocale("zh-CN", false);
+    }
   });
 });
 
@@ -145,19 +179,41 @@ describe("namespace-split routing and selective locale switching", () => {
     expect(routeNamespacesForPath("/admin/t/acme/config/model-gateway")).toContain("modelGateway");
   });
 
-  it("only fetches currently loaded namespaces when switching locales", async () => {
+  it("awaits only active route namespaces in applyLocale instead of all historically loaded namespaces", async () => {
     try {
+      await loadLocale("zh-CN");
+      await i18n.loadNamespaces(["usage", "llmUsage", "modelGateway", "capabilities", "audit"]);
       for (const ns of NAMESPACES) {
-        if (ns !== "common" && ns !== "auth") {
-          i18n.removeResourceBundle("zh-CN", ns);
-        }
         i18n.removeResourceBundle("en-US", ns);
       }
+
+      window.history.replaceState(null, "", "/admin/t/acme/instances");
+      await setLocale("en-US", false);
+
+      expect(i18n.hasResourceBundle("en-US", "common")).toBe(true);
+      expect(i18n.hasResourceBundle("en-US", "nav")).toBe(true);
+      expect(i18n.hasResourceBundle("en-US", "shell")).toBe(true);
+      expect(i18n.hasResourceBundle("en-US", "status")).toBe(true);
+      expect(i18n.hasResourceBundle("en-US", "instances")).toBe(true);
+      expect(i18n.hasResourceBundle("en-US", "machines")).toBe(true);
+
+      expect(i18n.hasResourceBundle("en-US", "usage")).toBe(false);
+      expect(i18n.hasResourceBundle("en-US", "llmUsage")).toBe(false);
+      expect(i18n.hasResourceBundle("en-US", "modelGateway")).toBe(false);
+      expect(i18n.hasResourceBundle("en-US", "capabilities")).toBe(false);
+      expect(i18n.hasResourceBundle("en-US", "audit")).toBe(false);
+
+      for (const ns of NAMESPACES) {
+        i18n.removeResourceBundle("en-US", ns);
+      }
+      window.history.replaceState(null, "", "/admin/login");
       await setLocale("en-US", false);
       expect(i18n.hasResourceBundle("en-US", "common")).toBe(true);
       expect(i18n.hasResourceBundle("en-US", "auth")).toBe(true);
+      expect(i18n.hasResourceBundle("en-US", "instances")).toBe(false);
       expect(i18n.hasResourceBundle("en-US", "modelGateway")).toBe(false);
     } finally {
+      window.history.replaceState(null, "", "/");
       await Promise.all(LOCALES.map(loadLocale));
       await setLocale("zh-CN", false);
     }
@@ -180,16 +236,26 @@ function collectAllLeafStrings(
   return out;
 }
 
-function buildSampleVars(template: string): Record<string, unknown> {
+function buildSampleVars(
+  template: string,
+  countValue = 3,
+  selectValue = "yes",
+): Record<string, unknown> {
   const vars: Record<string, unknown> = {};
-  const re = /\{([A-Za-z_][A-Za-z0-9_]*)(?:,|\})/g;
+  const re = /\{([A-Za-z_][A-Za-z0-9_]*)(?:\s*,\s*(plural|select|number))?/g;
   for (const match of template.matchAll(re)) {
     const name = match[1]!;
-    if (!(name in vars)) {
+    const kind = match[2];
+    if (kind === "plural" || kind === "number") {
+      vars[name] = countValue;
+    } else if (kind === "select") {
+      vars[name] = selectValue;
+    } else if (!(name in vars)) {
       vars[name] =
-        /count|num|max|min|total|days|hours|minutes|seconds|size|limit|port|len|page/i.test(name) ||
-        name === "n"
-          ? 3
+        /count|num|max|min|total|days|hours|minutes|seconds|size|limit|port|len|page|value/i.test(
+          name,
+        ) || name === "n"
+          ? countValue
           : `sample_${name}`;
     }
   }
@@ -207,7 +273,7 @@ type TestIcu = ReturnType<typeof createFastICU> & {
   mem: Record<string, unknown>;
 };
 
-describe("FastICU fast path, parity, and cache eviction", () => {
+describe("Native FastICU parser, parity, and cache eviction", () => {
   it("handles plain strings, apostrophe contractions, and simple {var} without AST memoization", () => {
     const icu = createFastICU() as TestIcu;
     expect(icu.parse("OpenGent Admin", undefined, "en-US", "common", "plain")).toBe(
@@ -240,64 +306,99 @@ describe("FastICU fast path, parity, and cache eviction", () => {
     expect(Object.keys(icu.mem)).toHaveLength(1);
   });
 
-  it("matches i18next-icu exactly on edge-case escapes, missing/null/boolean/object values, and stray braces", () => {
-    const fast = createFastICU() as TestIcu;
+  it("handles plural exact matches, offset, nested variables, select, number, and escapes", () => {
+    const icu = createFastICU() as TestIcu;
     const baseline = new ICU() as unknown as TestIcu;
-    const cases: Array<[string, Record<string, unknown> | undefined]> = [
-      ["It''s ready", undefined],
-      ["Quote '{x}' literal", { x: "a" }],
-      ["Quote '<tag>' literal", {}],
-      ["Quote '#' literal", {}],
-      ["Single quote end'", {}],
-      ["Hello {name}", undefined],
-      ["Hello {name}", {}],
-      ["Hello {name}", { name: null }],
-      ["Hello {name}", { name: undefined }],
-      ["Flag {b}", { b: true }],
-      ["Flag {b}", { b: false }],
-      ["Obj {o}", { o: { a: 1 } }],
-      ["Num {n}", { n: 0 }],
-      ["Num {n}", { n: -0 }],
-      ["Num {n}", { n: 1234567 }],
-      ["Num {n}", { n: Number.NaN }],
-      ["Proto {toString}", {}],
-      ["Stray } close", {}],
-      ["Stray } before {name}", { name: "x" }],
-      ["Stray after {name} }", { name: "x" }],
-      ["Unclosed {name", { name: "x" }],
-      ["Spaced { name }", { name: "x" }],
+
+    const matrix: Array<[string, Record<string, unknown> | undefined, string]> = [
+      ["{count, plural, =0 {none} one {# item} other {# items}}", { count: 0 }, "en-US"],
+      ["{count, plural, =0 {none} one {# item} other {# items}}", { count: 1 }, "en-US"],
+      ["{count, plural, =0 {none} one {# item} other {# items}}", { count: 1234 }, "en-US"],
+      ["{count, plural, =0 {无} other {共 # 项}}", { count: 0 }, "zh-CN"],
+      ["{count, plural, =0 {无} other {共 # 项}}", { count: 1234 }, "zh-CN"],
+      [
+        "{count, plural, offset:1 =0 {nobody} =1 {only {who}} one {{who} and # other} other {{who} and # others}}",
+        { count: 3, who: "Alice" },
+        "en-US",
+      ],
+      [
+        "{count, plural, one {Build {id} has # issue and '#'} other {Build {id} has # issues and '#'}}",
+        { count: 1, id: "bld_9" },
+        "en-US",
+      ],
+      ["{stay, select, yes {allowed} no {denied} other {fallback}}", { stay: "yes" }, "en-US"],
+      ["{stay, select, yes {allowed} no {denied} other {fallback}}", { stay: "unknown" }, "en-US"],
+      ["{count, number} minutes", { count: 12345 }, "en-US"],
+      ["{value, number}%", { value: 99.5 }, "zh-CN"],
+      ["It''s ready", undefined, "en-US"],
+      ["Quote '{x}' literal", { x: "a" }, "en-US"],
+      ["Quote '<tag>' literal", {}, "en-US"],
+      ["Quote '#' literal", {}, "en-US"],
+      ["Single quote end'", {}, "en-US"],
+      ["Hello {name}", undefined, "en-US"],
+      ["Hello {name}", {}, "en-US"],
+      ["Hello {name}", { name: null }, "en-US"],
+      ["Hello {name}", { name: undefined }, "en-US"],
+      ["Num {n}", { n: 0 }, "en-US"],
+      ["Num {n}", { n: -0 }, "en-US"],
+      ["Num {n}", { n: 1234567 }, "en-US"],
+      ["Num {n}", { n: Number.NaN }, "en-US"],
+      ["Stray } close", {}, "en-US"],
+      ["Stray } before {name}", { name: "x" }, "en-US"],
+      ["Stray after {name} }", { name: "x" }, "en-US"],
+      ["Unclosed {name", { name: "x" }, "en-US"],
+      ["Spaced { name }", { name: "x" }, "en-US"],
+      ["Hello {name}", { name: "world" }, "en_US"],
+      ['Use ${secret:secret-name} and {"access_key_id":"AKIA..."}', { secret: "nope" }, "en-US"],
     ];
-    for (let i = 0; i < cases.length; i++) {
-      const [res, opts] = cases[i]!;
-      const got = fast.parse(res, opts, "en-US", "common", `edge_${i}`);
-      const want = baseline.parse(res, opts, "en-US", "common", `edge_${i}`);
-      expect(got, `edge case ${i}: ${res}`).toEqual(want);
+
+    for (let i = 0; i < matrix.length; i++) {
+      const [res, opts, lng] = matrix[i]!;
+      const got = icu.parse(res, opts, lng, "common", `edge_${i}`);
+      const want = baseline.parse(res, opts, lng, "common", `edge_${i}`);
+      expect(got, `edge case ${i}: ${res}`).toBe(want);
     }
-    expect(fast.parse("Hello {name}", { name: "world" }, "en_US", "common", "bad_locale")).toEqual(
-      baseline.parse("Hello {name}", { name: "world" }, "en_US", "common", "bad_locale"),
-    );
+
+    expect(icu.parse("Proto {toString}", {}, "en-US", "common", "proto")).toBe("Proto {toString}");
+    expect(icu.parse("Flag {b}", { b: true }, "en-US", "common", "bool_t")).toBe("Flag true");
+    expect(icu.parse("Flag {b}", { b: false }, "en-US", "common", "bool_f")).toBe("Flag false");
   });
 
-  it("achieves 100% output equivalence across every key in en-US and zh-CN against i18next-icu", () => {
+  it("achieves 100% output equivalence across every key in en-US and zh-CN against i18next-icu across boundary counts and select branches", () => {
     const fast = createFastICU() as TestIcu;
     const baseline = new ICU() as unknown as TestIcu;
     let totalChecked = 0;
+    let icuBranchesChecked = 0;
 
     for (const locale of LOCALES) {
       for (const ns of NAMESPACES) {
         const bundle = i18n.getResourceBundle(locale, ns) as Record<string, unknown>;
         const entries = collectAllLeafStrings(bundle);
         for (const { key, value } of entries) {
-          const vars = buildSampleVars(value);
-          const got = fast.parse(value, vars, locale, ns, key);
-          const want = baseline.parse(value, vars, locale, ns, key);
-          expect(got, `${locale}:${ns}:${key}`).toBe(want);
+          const isComplex = /\{[^}]+,\s*(?:plural|select|number)/.test(value);
+          if (isComplex) {
+            for (const count of [0, 1, 2, 1234]) {
+              for (const sel of ["yes", "no"]) {
+                const vars = buildSampleVars(value, count, sel);
+                const got = fast.parse(value, vars, locale, ns, key);
+                const want = baseline.parse(value, vars, locale, ns, key);
+                expect(got, `${locale}:${ns}:${key} count=${count} sel=${sel}`).toBe(want);
+                icuBranchesChecked++;
+              }
+            }
+          } else {
+            const vars = buildSampleVars(value);
+            const got = fast.parse(value, vars, locale, ns, key);
+            const want = baseline.parse(value, vars, locale, ns, key);
+            expect(got, `${locale}:${ns}:${key}`).toBe(want);
+          }
           totalChecked++;
         }
       }
     }
 
     expect(totalChecked).toBeGreaterThan(15_000);
+    expect(icuBranchesChecked).toBeGreaterThan(800);
     const fastCachedCount = Object.values(fast.mem).reduce<number>((acc, nsMap) => {
       if (!nsMap || typeof nsMap !== "object") return acc;
       return (

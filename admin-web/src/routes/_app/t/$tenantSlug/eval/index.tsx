@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { EvalSuitesPage } from "~/features/agent-eval/components/EvalSuitesPage";
+import { defineSearchSchema, parseOptionalString } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/eval/")({
-  validateSearch: z.object({ project: z.string().optional() }),
+  validateSearch: defineSearchSchema((raw) => ({
+    project: parseOptionalString(raw.project),
+  })),
   component: EvalSuitesRoute,
 });
 

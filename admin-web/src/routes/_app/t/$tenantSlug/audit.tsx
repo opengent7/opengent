@@ -1,5 +1,4 @@
 import { createFileRoute, stripSearchParams, useNavigate } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
 import { can } from "~/features/access/permissions";
@@ -7,23 +6,25 @@ import { auditQuery, mcpProxyAuditQuery } from "~/features/audit/api";
 import { AuditPage } from "~/features/audit/components/AuditPage";
 import { RANGES } from "~/features/audit/range";
 import { serviceAccountsQuery } from "~/features/service-accounts/api";
+import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
+
+const AUDIT_TABS = ["logs", "mcp_proxy"] as const;
+const AUDIT_RESULTS = ["success", "failure"] as const;
+const MCP_STATUSES = ["ok", "denied", "upstream_error", "failed", "aborted"] as const;
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/audit")({
-  validateSearch: z.object({
-    tab: z.enum(["logs", "mcp_proxy"]).optional().catch(undefined),
-    range: z.enum(RANGES).catch("7d").default("7d"),
-    actor: z.string().optional(),
-    action: z.string().optional(),
-    resource_type: z.string().optional(),
-    result: z.enum(["success", "failure"]).optional().catch(undefined),
-    cursor: z.string().optional(),
-    mcp_status: z
-      .enum(["ok", "denied", "upstream_error", "failed", "aborted"])
-      .optional()
-      .catch(undefined),
-    mcp_server_id: z.string().optional(),
-    mcp_cursor: z.string().optional(),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(AUDIT_TABS, raw.tab),
+    range: parseEnum(RANGES, raw.range, "7d"),
+    actor: parseOptionalString(raw.actor),
+    action: parseOptionalString(raw.action),
+    resource_type: parseOptionalString(raw.resource_type),
+    result: parseEnum(AUDIT_RESULTS, raw.result),
+    cursor: parseOptionalString(raw.cursor),
+    mcp_status: parseEnum(MCP_STATUSES, raw.mcp_status),
+    mcp_server_id: parseOptionalString(raw.mcp_server_id),
+    mcp_cursor: parseOptionalString(raw.mcp_cursor),
+  })),
   search: { middlewares: [stripSearchParams({ range: "7d" as const })] },
   beforeLoad: requireCan("audit.view"),
   loaderDeps: ({ search }) => ({ search }),
