@@ -360,15 +360,19 @@ func (s *ImageBuildService) repairDuplicateTags(logCtx, tagCtx context.Context, 
 
 	queryWinners := func(after dupTagCursor) ([]sqlc.ListDuplicateImageBuildTagWinnersRow, bool) {
 		var rows []sqlc.ListDuplicateImageBuildTagWinnersRow
-		err := s.store.WithScope(dupCtx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-			var qErr error
-			rows, qErr = q.ListDuplicateImageBuildTagWinners(dupCtx, sqlc.ListDuplicateImageBuildTagWinnersParams{
-				AfterTenantID:      after.tenantID,
-				AfterCustomImageID: after.customImageID,
-				AfterImageTag:      after.imageTag,
-				MaxRows:            dupBatchSize,
-			})
-			return qErr
+		params := sqlc.ListDuplicateImageBuildTagWinnersParams{
+			AfterTenantID:      after.tenantID,
+			AfterCustomImageID: after.customImageID,
+			AfterImageTag:      after.imageTag,
+			MaxRows:            dupBatchSize,
+		}
+		err := withScopeReadBatch(dupCtx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+			got, qErr := q.ListDuplicateImageBuildTagWinners(dupCtx, params)
+			if qErr != nil {
+				return qErr
+			}
+			rows = got
+			return nil
 		})
 		if err != nil {
 			if dupCtx.Err() == nil {
@@ -447,12 +451,16 @@ func tagCursorBefore(aTime time.Time, aID string, bTime time.Time, bID string) b
 
 func (s *ImageBuildService) queryUntaggedBatch(ctx context.Context, beforeSort pgtype.Timestamptz, beforeID pgtype.Text, batchSize int32) ([]sqlc.ListUntaggedImageBuildsRow, bool) {
 	var rows []sqlc.ListUntaggedImageBuildsRow
-	if err := s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		var err error
-		rows, err = q.ListUntaggedImageBuilds(ctx, sqlc.ListUntaggedImageBuildsParams{
-			BeforeSortAt: beforeSort, BeforeID: beforeID, MaxRows: batchSize,
-		})
-		return err
+	params := sqlc.ListUntaggedImageBuildsParams{
+		BeforeSortAt: beforeSort, BeforeID: beforeID, MaxRows: batchSize,
+	}
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+		got, err := q.ListUntaggedImageBuilds(ctx, params)
+		if err != nil {
+			return err
+		}
+		rows = got
+		return nil
 	}); err != nil {
 		if ctx.Err() == nil {
 			s.logger.WarnContext(ctx, "list untagged image builds", "error", err)
