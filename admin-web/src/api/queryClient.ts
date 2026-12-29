@@ -13,18 +13,7 @@ export const MAX_PINNED_TENANT_QUERIES = 2;
 export const MAX_RETRY_AFTER_SECONDS = 120;
 
 const MAX_INLINE_RETRY_AFTER_MS = 5_000;
-const MAX_RATE_LIMIT_HINTS = 32;
-const UNKEYED_RATE_LIMIT_WINDOW_MS = 5_000;
 const MAX_RETRY_AFTER_JSON_BYTES = 65_536;
-
-type RateLimitHint = {
-  delayMs: number;
-  untilMs: number;
-  recordedAt: number;
-};
-
-const rateLimitHintsByRequestId = new Map<string, RateLimitHint>();
-let lastUnkeyedRateLimitHint: RateLimitHint | undefined;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -51,61 +40,41 @@ export function parseRetryAfterSeconds(
   return Math.min(deltaSeconds, MAX_RETRY_AFTER_SECONDS);
 }
 
-export function recordRateLimitRetryAfter(
-  seconds: number,
-  requestId?: string,
-  nowMs = Date.now(),
-): void {
-  if (!Number.isFinite(seconds) || seconds <= 0) return;
-  const clamped = Math.min(seconds, MAX_RETRY_AFTER_SECONDS);
-  const delayMs = Math.round(clamped * 1000);
-  const hint: RateLimitHint = { delayMs, untilMs: nowMs + delayMs, recordedAt: nowMs };
-  if (requestId) {
-    rateLimitHintsByRequestId.delete(requestId);
-    rateLimitHintsByRequestId.set(requestId, hint);
-    while (rateLimitHintsByRequestId.size > MAX_RATE_LIMIT_HINTS) {
-      const oldestKey = rateLimitHintsByRequestId.keys().next().value;
-      if (oldestKey === undefined) break;
-      rateLimitHintsByRequestId.delete(oldestKey);
-    }
-    return;
-  }
-  lastUnkeyedRateLimitHint = hint;
-}
-
-export function clearRateLimitRetryAfterHints(): void {
-  rateLimitHintsByRequestId.clear();
-  lastUnkeyedRateLimitHint = undefined;
-}
-
-export function retryAfterMs(error: unknown, nowMs = Date.now()): number {
+export function retryAfterMs(error: unknown): number {
   if (!(error instanceof OpenGentApiError)) return 0;
   const details = error.details;
-  if (details && typeof details === "object") {
-    const raw = (details as Record<string, unknown>).retry_after_seconds;
-    if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
-      return Math.round(Math.min(raw, MAX_RETRY_AFTER_SECONDS) * 1000);
-    }
+  if (!details || typeof details !== "object") return 0;
+  const raw = (details as Record<string, unknown>).retry_after_seconds;
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) return 0;
+  return Math.round(Math.min(raw, MAX_RETRY_AFTER_SECONDS) * 1000);
+}
+
+function buildWrapped429Response(response: Response, body: string, forceJsonContentType: boolean) {
+  const headers = new Headers(response.headers);
+  headers.delete("content-length");
+  headers.delete("content-encoding");
+  if (forceJsonContentType) {
+    headers.set("content-type", "application/json");
   }
-  if (error.status !== 429) return 0;
-  if (error.requestId) {
-    const hint = rateLimitHintsByRequestId.get(error.requestId);
-    if (hint) {
-      const remaining = hint.untilMs - nowMs;
-      if (remaining > 0) {
-        return Math.min(remaining, MAX_RETRY_AFTER_SECONDS * 1000);
-      }
-      rateLimitHintsByRequestId.delete(error.requestId);
-    }
-  } else if (lastUnkeyedRateLimitHint) {
-    const remaining = lastUnkeyedRateLimitHint.untilMs - nowMs;
-    if (remaining <= 0) {
-      lastUnkeyedRateLimitHint = undefined;
-    } else if (nowMs - lastUnkeyedRateLimitHint.recordedAt <= UNKEYED_RATE_LIMIT_WINDOW_MS) {
-      return Math.min(remaining, MAX_RETRY_AFTER_SECONDS * 1000);
-    }
+  const wrapped = new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+  for (const key of ["url", "redirected", "type"] as const) {
+    Object.defineProperty(wrapped, key, { value: response[key] });
   }
-  return 0;
+  return wrapped;
+}
+
+function synthesizeRateLimitBody(response: Response, retryAfterSeconds: number): string {
+  return JSON.stringify({
+    error: {
+      code: "UNKNOWN",
+      message: response.statusText || "request failed",
+      details: { retry_after_seconds: retryAfterSeconds },
+    },
+  });
 }
 
 export function wrapFetchWithRetryAfter(baseFetch?: typeof fetch): typeof fetch {
@@ -118,7 +87,6 @@ export function wrapFetchWithRetryAfter(baseFetch?: typeof fetch): typeof fetch 
     if (retryAfterSeconds === undefined) {
       return response;
     }
-    const requestId = response.headers.get("X-Request-ID") ?? undefined;
     const contentType = response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
     const isJson = contentType === "application/json" || Boolean(contentType?.endsWith("+json"));
     const declaredLength = Number(response.headers.get("Content-Length"));
@@ -126,21 +94,23 @@ export function wrapFetchWithRetryAfter(baseFetch?: typeof fetch): typeof fetch 
       !isJson ||
       (Number.isFinite(declaredLength) && declaredLength > MAX_RETRY_AFTER_JSON_BYTES)
     ) {
-      recordRateLimitRetryAfter(retryAfterSeconds, requestId);
-      return response;
+      void response.body?.cancel().catch(() => undefined);
+      return buildWrapped429Response(
+        response,
+        synthesizeRateLimitBody(response, retryAfterSeconds),
+        true,
+      );
     }
     let text: string;
     try {
       text = await response.text();
     } catch {
-      recordRateLimitRetryAfter(retryAfterSeconds, requestId);
-      return response;
+      return buildWrapped429Response(
+        response,
+        synthesizeRateLimitBody(response, retryAfterSeconds),
+        true,
+      );
     }
-    const headers = new Headers(response.headers);
-    headers.delete("content-length");
-    headers.delete("content-encoding");
-    let outBody = text;
-    let enriched = false;
     try {
       const parsed: unknown = JSON.parse(text);
       if (isRecord(parsed) && isRecord(parsed.error) && typeof parsed.error.code === "string") {
@@ -148,28 +118,21 @@ export function wrapFetchWithRetryAfter(baseFetch?: typeof fetch): typeof fetch 
         const existingRetry = existingDetails.retry_after_seconds;
         const hasValidBodyRetry =
           typeof existingRetry === "number" && Number.isFinite(existingRetry) && existingRetry > 0;
-        if (!hasValidBodyRetry) {
-          parsed.error.details = {
-            ...existingDetails,
-            retry_after_seconds: retryAfterSeconds,
-          };
-          outBody = JSON.stringify(parsed);
+        if (hasValidBodyRetry) {
+          return buildWrapped429Response(response, text, false);
         }
-        enriched = true;
+        parsed.error.details = {
+          ...existingDetails,
+          retry_after_seconds: retryAfterSeconds,
+        };
+        return buildWrapped429Response(response, JSON.stringify(parsed), false);
       }
     } catch {}
-    if (!enriched) {
-      recordRateLimitRetryAfter(retryAfterSeconds, requestId);
-    }
-    const wrapped = new Response(outBody, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
-    for (const key of ["url", "redirected", "type"] as const) {
-      Object.defineProperty(wrapped, key, { value: response[key] });
-    }
-    return wrapped;
+    return buildWrapped429Response(
+      response,
+      synthesizeRateLimitBody(response, retryAfterSeconds),
+      true,
+    );
   };
 }
 

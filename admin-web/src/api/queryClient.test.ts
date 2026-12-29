@@ -15,7 +15,6 @@ import { capKeys, modeKeys } from "~/features/capabilities/api";
 import { machineKeys, nodeMutationFilters } from "~/features/machines/api";
 import { buildRuntimesQuery, allRuntimesQuery } from "~/features/custom-images/api";
 import {
-  clearRateLimitRetryAfterHints,
   createQueryClient,
   ensureRouteQueryData,
   keepPreviousPage,
@@ -287,7 +286,6 @@ it("refreshes automatic and affected manual routes without invalidating immutabl
 describe("eviction bypass & timeout boundary matrix", () => {
   afterEach(() => {
     Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
-    clearRateLimitRetryAfterHints();
     vi.useRealTimers();
     vi.restoreAllMocks();
   });

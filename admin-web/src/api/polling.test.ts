@@ -4,7 +4,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { backoffPollInterval, type PollableQuery } from "~/api/polling";
 import {
-  clearRateLimitRetryAfterHints,
   ensureRouteQueryData,
   parseRetryAfterSeconds,
   shouldRetry,
@@ -17,7 +16,6 @@ function setOnline(online: boolean): void {
 
 afterEach(() => {
   setOnline(true);
-  clearRateLimitRetryAfterHints();
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -193,7 +191,7 @@ describe("backoffPollInterval", () => {
     expect(parseRetryAfterSeconds("Wed, 21 Oct 2026 07:27:00 GMT", now)).toBeUndefined();
   });
 
-  it("propagates HTTP 429 Retry-After without mutating non-429, SSE, or non-JSON bodies", async () => {
+  it("propagates HTTP 429 Retry-After per response without touching non-429/SSE responses or cross-contaminating concurrent 429s", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(Date.UTC(2026, 9, 21, 7, 28, 0));
 
@@ -204,23 +202,45 @@ describe("backoffPollInterval", () => {
     const okFetch = wrapFetchWithRetryAfter(async () => sseResponse);
     expect(await okFetch("https://og.test/events/stream")).toBe(sseResponse);
 
+    const plain429WithoutHeader = new Response("Too Many Requests", {
+      status: 429,
+      headers: { "Content-Type": "text/plain" },
+    });
+    const noHeaderFetch = wrapFetchWithRetryAfter(async () => plain429WithoutHeader);
+    expect(await noHeaderFetch("https://og.test/api/v1/tenants")).toBe(plain429WithoutHeader);
+
     const jsonClient = createClient({
       baseUrl: "https://og.test",
       retry: { attempts: 1 },
       fetch: wrapFetchWithRetryAfter(
         async () =>
-          new Response(JSON.stringify({ error: { code: "RATE_LIMITED", message: "slow" } }), {
-            status: 429,
-            headers: {
-              "Content-Type": "application/json; charset=utf-8",
-              "Retry-After": "Wed, 21 Oct 2026 07:28:45 GMT",
+          new Response(
+            JSON.stringify({
+              error: {
+                code: "RATE_LIMITED",
+                message: "slow",
+                details: { scope: "tenant" },
+                request_id: "req_json_1",
+              },
+            }),
+            {
+              status: 429,
+              headers: {
+                "Content-Type": "application/json; charset=utf-8",
+                "Retry-After": "Wed, 21 Oct 2026 07:28:45 GMT",
+              },
             },
-          }),
+          ),
       ),
     });
     const jsonErr = await jsonClient.tenants.list().catch((e: unknown) => e);
     expect(jsonErr).toBeInstanceOf(OpenGentApiError);
-    expect((jsonErr as OpenGentApiError).details).toEqual({ retry_after_seconds: 45 });
+    expect((jsonErr as OpenGentApiError).code).toBe("RATE_LIMITED");
+    expect((jsonErr as OpenGentApiError).requestId).toBe("req_json_1");
+    expect((jsonErr as OpenGentApiError).details).toEqual({
+      scope: "tenant",
+      retry_after_seconds: 45,
+    });
 
     const bodyPriorityClient = createClient({
       baseUrl: "https://og.test",
@@ -245,18 +265,28 @@ describe("backoffPollInterval", () => {
     const bodyErr = await bodyPriorityClient.tenants.list().catch((e: unknown) => e);
     expect((bodyErr as OpenGentApiError).details).toEqual({ retry_after_seconds: 25 });
 
-    const plainResponse = new Response("Too Many Requests", {
-      status: 429,
-      headers: {
-        "Content-Type": "text/plain",
-        "Retry-After": "500",
-        "X-Request-ID": "req_plain_429",
-      },
+    const plainWithHeaderAndReqIdClient = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(
+        async () =>
+          new Response("Too Many Requests", {
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: {
+              "Content-Type": "text/plain",
+              "Retry-After": "500",
+              "X-Request-ID": "req_plain_429",
+            },
+          }),
+      ),
     });
-    const plainWrapped = wrapFetchWithRetryAfter(async () => plainResponse);
-    const plainRes = await plainWrapped("https://og.test/api/v1/tenants");
-    expect(plainRes).toBe(plainResponse);
-    const plainApiErr = await OpenGentApiError.fromResponse(plainRes);
+    const plainApiErr = await plainWithHeaderAndReqIdClient.tenants.list().catch((e: unknown) => e);
+    expect(plainApiErr).toBeInstanceOf(OpenGentApiError);
+    expect((plainApiErr as OpenGentApiError).code).toBe("UNKNOWN");
+    expect((plainApiErr as OpenGentApiError).message).toBe("Too Many Requests");
+    expect((plainApiErr as OpenGentApiError).requestId).toBe("req_plain_429");
+    expect((plainApiErr as OpenGentApiError).details).toEqual({ retry_after_seconds: 120 });
     expect(
       backoffPollInterval(
         3_000,
@@ -267,17 +297,87 @@ describe("backoffPollInterval", () => {
       ),
     ).toBe(120_000);
 
-    const unrelatedErr = new OpenGentApiError(429, "RATE_LIMITED", "other", {}, "req_other");
+    const nonEnvelopeJsonClient = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(
+        async () =>
+          new Response(JSON.stringify({ message: "proxy throttle" }), {
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: { "Content-Type": "application/json", "Retry-After": "40" },
+          }),
+      ),
+    });
+    const nonEnvelopeErr = await nonEnvelopeJsonClient.tenants.list().catch((e: unknown) => e);
+    expect(nonEnvelopeErr).toBeInstanceOf(OpenGentApiError);
+    expect((nonEnvelopeErr as OpenGentApiError).code).toBe("UNKNOWN");
+    expect((nonEnvelopeErr as OpenGentApiError).requestId).toBeUndefined();
+    expect((nonEnvelopeErr as OpenGentApiError).details).toEqual({ retry_after_seconds: 40 });
+
+    const concurrentClient = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(async (input) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes("/tenants")) {
+          return new Response("Too Many Requests", {
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: { "Content-Type": "text/plain", "Retry-After": "60" },
+          });
+        }
+        if (url.includes("/plans")) {
+          return new Response("Too Many Requests", {
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: { "Content-Type": "text/plain", "Retry-After": "5" },
+          });
+        }
+        return new Response("Too Many Requests", {
+          status: 429,
+          statusText: "Too Many Requests",
+          headers: { "Content-Type": "text/plain" },
+        });
+      }),
+    });
+
+    const [err60, err5, errNoHeader] = await Promise.all([
+      concurrentClient.tenants.list().catch((e: unknown) => e),
+      concurrentClient.plans.list().catch((e: unknown) => e),
+      concurrentClient.agents.list().catch((e: unknown) => e),
+    ]);
+
+    for (const err of [err60, err5, errNoHeader]) {
+      expect(err).toBeInstanceOf(OpenGentApiError);
+      expect((err as OpenGentApiError).status).toBe(429);
+      expect((err as OpenGentApiError).code).toBe("UNKNOWN");
+      expect((err as OpenGentApiError).requestId).toBeUndefined();
+    }
+    expect((err60 as OpenGentApiError).details).toEqual({ retry_after_seconds: 60 });
+    expect((err5 as OpenGentApiError).details).toEqual({ retry_after_seconds: 5 });
+    expect((errNoHeader as OpenGentApiError).details).toEqual({});
+
+    expect(
+      backoffPollInterval(
+        3_000,
+        { state: { status: "error", errorUpdateCount: 1, fetchFailureCount: 1, error: err60 } },
+        { random: () => 0.5 },
+      ),
+    ).toBe(60_000);
+    expect(
+      backoffPollInterval(
+        3_000,
+        { state: { status: "error", errorUpdateCount: 1, fetchFailureCount: 1, error: err5 } },
+        { random: () => 0.5 },
+      ),
+    ).toBe(6_000);
     expect(
       backoffPollInterval(
         3_000,
         {
-          state: {
-            status: "error",
-            errorUpdateCount: 1,
-            fetchFailureCount: 1,
-            error: unrelatedErr,
-          },
+          state: { status: "error", errorUpdateCount: 1, fetchFailureCount: 1, error: errNoHeader },
         },
         { random: () => 0.5 },
       ),
