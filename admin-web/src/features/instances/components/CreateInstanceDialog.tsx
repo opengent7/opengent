@@ -59,6 +59,7 @@ import {
   targetSandboxConfig,
   targetSupportsCustomImage,
 } from "~/features/instances/compatibility";
+import { STANDARD_IMAGE_VALUE } from "~/features/instances/constants";
 import { formatResources } from "~/features/instances/format";
 import {
   buildCreateInstanceSnippets,
@@ -70,8 +71,9 @@ import { sandboxDriverDisplayName } from "~/features/machines/sandboxCapabilitie
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
+export { STANDARD_IMAGE_VALUE };
+
 const DEFAULT_VALUE = "__default__";
-export const STANDARD_IMAGE_VALUE = "__standard__";
 const TEMPLATE_PREVIEW_LIMIT = 6;
 
 type CreateInstanceBaseProps = {
