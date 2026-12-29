@@ -345,6 +345,10 @@ func BenchmarkEgressPipeTCPConn(b *testing.B) {
 				wg.Wait()
 
 				b.StopTimer()
+				_ = upPipe.Close()
+				_ = upPeer.Close()
+				_ = clientPipe.Close()
+				_ = clientPeer.Close()
 				pipeCancel()
 				peerCancel()
 				if writeErr != nil || written != tc.size {
@@ -424,6 +428,10 @@ func BenchmarkEgressPipeTCPConn(b *testing.B) {
 			wg.Wait()
 
 			b.StopTimer()
+			_ = clientPipe.Close()
+			_ = upPipe.Close()
+			_ = clientPeer.Close()
+			_ = upPeer.Close()
 			if writeErr != nil || written != size {
 				b.Fatalf("write: n=%d want=%d err=%v", written, size, writeErr)
 			}
