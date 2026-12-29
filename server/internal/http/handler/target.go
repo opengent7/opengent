@@ -495,15 +495,11 @@ func (a *API) CheckK8sCredential(ctx context.Context, req gen.CheckK8sCredential
 }
 
 func (a *API) ListSandboxDrivers(ctx context.Context, _ gen.ListSandboxDriversRequestObject) (gen.ListSandboxDriversResponseObject, error) {
-	drivers, err := a.Targets.ListSandboxDrivers(ctx)
+	v, err := a.Targets.ListSandboxDriversWithRelay(ctx)
 	if err != nil {
 		return nil, err
 	}
-	selectable, err := a.Targets.RelaySelectable(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return sandboxDriverListDTO(drivers, a.Targets.RelayAvailable(), selectable), nil
+	return sandboxDriverListDTO(v.Drivers, v.RelayAvailable, v.RelaySelectable), nil
 }
 
 func sandboxDriverListDTO(drivers []service.SandboxDriverView, available, selectable bool) gen.ListSandboxDrivers200JSONResponse {
