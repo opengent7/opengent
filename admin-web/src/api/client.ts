@@ -1,5 +1,6 @@
 import { createClient, OpenGentApiError } from "@opengent/sdk";
 
+import { wrapFetchWithRetryAfter } from "~/api/queryClient";
 import { withPlatformRefreshLock } from "~/features/auth/crossTab";
 import { i18n } from "~/i18n";
 
@@ -22,6 +23,7 @@ export function setSessionChangedHandler(fn: (() => void) | undefined): void {
 export const api = createClient({
   baseUrl: window.location.origin,
   credentials: "include",
+  fetch: wrapFetchWithRetryAfter(),
   retry: { attempts: 1 },
   tenant: () => currentTenant,
   acceptLanguage: () => i18n.resolvedLanguage || i18n.language || undefined,

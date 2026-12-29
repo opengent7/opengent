@@ -165,6 +165,51 @@ function runSerializedCookieOp<T>(
   return withPlatformRefreshLock((signal) => fn(undefined, signal));
 }
 
+export const PRE_LOGOUT_TIMEOUT_MS = 5_000;
+
+function createTimeoutSignal(
+  parent: AbortSignal,
+  timeoutMs: number,
+  message: string,
+): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  if (parent.aborted) {
+    controller.abort(parent.reason);
+    return { signal: controller.signal, cleanup: () => {} };
+  }
+  const forwardParent = () => controller.abort(parent.reason);
+  parent.addEventListener("abort", forwardParent, { once: true });
+  const timer = setTimeout(
+    () => controller.abort(new DOMException(message, "TimeoutError")),
+    timeoutMs,
+  );
+  return {
+    signal: controller.signal,
+    cleanup() {
+      clearTimeout(timer);
+      parent.removeEventListener("abort", forwardParent);
+    },
+  };
+}
+
+function waitWithSignal<T>(promise: Promise<T> | T, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    Promise.resolve(promise).then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 async function preLogoutBeforeAuth(
   cookieHeaders: Record<string, string> | undefined,
   previousSid: string | undefined,
@@ -177,12 +222,20 @@ async function preLogoutBeforeAuth(
   if (readLoginGen() > tabLoginGen) return { unconfirmedPreviousLogout: false };
   markLocallyLoggedOut(tabLoginGen);
   broadcastAuthEvent({ type: "logged_out", loginGen: tabLoginGen });
+  const { signal: logoutSignal, cleanup } = createTimeoutSignal(
+    signal,
+    PRE_LOGOUT_TIMEOUT_MS,
+    "Pre-logout timed out",
+  );
   try {
-    await api.auth.logout({
-      signal,
-      body: previousSid ? { expected_sid: previousSid } : {},
-      ...(cookieHeaders ? { headers: cookieHeaders } : {}),
-    });
+    await waitWithSignal(
+      api.auth.logout({
+        signal: logoutSignal,
+        body: previousSid ? { expected_sid: previousSid } : {},
+        ...(cookieHeaders ? { headers: cookieHeaders } : {}),
+      }),
+      logoutSignal,
+    );
     signal.throwIfAborted();
     clearLocallyLoggedOutIfGen(tabLoginGen);
     return { unconfirmedPreviousLogout: false };
@@ -197,6 +250,8 @@ async function preLogoutBeforeAuth(
       return { unconfirmedPreviousLogout: false };
     }
     return { unconfirmedPreviousLogout: true };
+  } finally {
+    cleanup();
   }
 }
 

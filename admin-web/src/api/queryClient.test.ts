@@ -1,7 +1,9 @@
+import { createClient, OpenGentApiError } from "@opengent/sdk";
 import { type InvalidateQueryFilters, type QueryKey, QueryObserver } from "@tanstack/react-query";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { backoffPollInterval } from "~/api/polling";
 import {
   instancesQuery,
   instanceKeys,
@@ -12,16 +14,46 @@ import {
 import { capKeys, modeKeys } from "~/features/capabilities/api";
 import { machineKeys, nodeMutationFilters } from "~/features/machines/api";
 import { buildRuntimesQuery, allRuntimesQuery } from "~/features/custom-images/api";
-import { keepPreviousPage, createQueryClient, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import {
+  clearRateLimitRetryAfterHints,
+  createQueryClient,
+  ensureRouteQueryData,
+  keepPreviousPage,
+  LIST_QUERY_GC_TIME_MS,
+  MAX_PINNED_TENANT_QUERIES,
+  queryRetryDelay,
+  setQueryClientActiveTenant,
+  shouldRetry,
+  wrapFetchWithRetryAfter,
+} from "~/api/queryClient";
 import { auditQuery, dashboardAuditQuery, mcpProxyAuditQuery } from "~/features/audit/api";
 import { catalogRouteFilters, modelGatewayKeys } from "~/features/model-gateway/api";
-import { runtimesQuery, tenantPageQuery } from "~/features/platform/api";
-import { projectMembersQuery } from "~/features/projects/api";
+import {
+  myModelKeyModelsQuery,
+  myModelKeysQuery,
+  myProjectInstancesQuery,
+} from "~/features/model-keys/api";
+import { notificationsQuery } from "~/features/notifications/api";
+import {
+  agentResolutionPreviewQuery,
+  catalogKeys,
+  platformKeys,
+  runtimesQuery,
+  tenantPageQuery,
+} from "~/features/platform/api";
+import {
+  projectLlmBudgetQuery,
+  projectMemberSearchQuery,
+  projectMembersQuery,
+  projectQuery,
+} from "~/features/projects/api";
 import { tenantKeys } from "~/features/tenants/api";
 import {
   llmRequestAttemptsQuery,
   llmRequestPayloadQuery,
   llmUsageRequestsQuery,
+  myLlmUsageOverviewQuery,
+  myLlmUsageRequestsQuery,
   usageReportQuery,
 } from "~/features/usage/api";
 import { membersPageQuery } from "~/features/users/api";
@@ -250,4 +282,313 @@ it("refreshes automatic and affected manual routes without invalidating immutabl
     ).toBe(false);
   }
   client.clear();
+});
+
+describe("eviction bypass & timeout boundary matrix", () => {
+  afterEach(() => {
+    Object.defineProperty(navigator, "onLine", { value: true, configurable: true });
+    clearRateLimitRetryAfterHints();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("pins exact singleton keys and evicts paginated me, deep catalog, and project child keys", async () => {
+    const qc = createQueryClient({ maxInactiveQueries: 2 });
+    const pinnedKeys: QueryKey[] = [
+      ["me"],
+      ["me", "profile"],
+      ["me", "notifications"],
+      notificationsQuery(false).queryKey,
+      notificationsQuery(true).queryKey,
+      ["public", "branding"],
+      ["public", "signup-options"],
+      ["catalog", "runtimes"],
+      ["catalog", "agents"],
+      ["catalog", "providers"],
+    ];
+    for (const queryKey of pinnedKeys) {
+      await qc.fetchQuery({ queryKey, queryFn: async () => "pinned" });
+    }
+
+    const evictableKeys: QueryKey[] = [
+      myLlmUsageRequestsQuery(
+        "usr_1",
+        "acme",
+        { from: "2026-10-01", to: "2026-10-22", tz: "UTC" },
+        "c1",
+      ).queryKey,
+      myLlmUsageOverviewQuery("usr_1", "acme", {
+        from: "2026-10-01",
+        to: "2026-10-22",
+        tz: "UTC",
+      }).queryKey,
+      myModelKeysQuery("usr_1", "acme", "c1").queryKey,
+      myModelKeyModelsQuery("acme", "prj_1", "usr_1").queryKey,
+      myProjectInstancesQuery("acme", "prj_1", "usr_1").queryKey,
+      ["me", "usr_1", "api-tokens"],
+      ["me", "sessions"],
+      ["me", "profile", "extra"],
+      ["me", "notifications", "other"],
+      ["public", "other"],
+      ["public", "branding", "extra"],
+      projectQuery("acme", "prj_1").queryKey,
+      projectMembersQuery("acme", "prj_1", "p1").queryKey,
+      projectMemberSearchQuery("acme", "prj_1", "alice").queryKey,
+      projectLlmBudgetQuery("acme", "prj_1").queryKey,
+      ["tenant", "acme", "detail", "extra"],
+      ["tenant", "", "detail"],
+      agentResolutionPreviewQuery("codex", "^1.0.0").queryKey,
+      catalogKeys.versions("codex"),
+      platformKeys.verifications("v1"),
+      ["catalog", { dynamic: true }],
+    ];
+
+    for (const [i, queryKey] of evictableKeys.entries()) {
+      await qc.fetchQuery({ queryKey, queryFn: async () => `val_${i}` });
+    }
+
+    for (const queryKey of pinnedKeys) {
+      expect(qc.getQueryData(queryKey)).toBe("pinned");
+    }
+    const retainedEvictable = evictableKeys.filter((k) => qc.getQueryData(k) !== undefined);
+    expect(retainedEvictable).toHaveLength(2);
+    expect(retainedEvictable).toEqual(evictableKeys.slice(-2));
+    qc.clear();
+  });
+
+  it("caps hovered tenant preload queries in both standalone and router-managed modes", async () => {
+    const standalone = createQueryClient({ maxInactiveQueries: 3 });
+    for (let i = 0; i < 20; i += 1) {
+      await standalone.fetchQuery({
+        queryKey: tenantKeys.detail(`t${i}`),
+        queryFn: async () => ({ slug: `t${i}` }),
+      });
+      await standalone.fetchQuery({
+        queryKey: tenantKeys.projects(`t${i}`),
+        queryFn: async () => [],
+      });
+    }
+    expect(standalone.getQueryCache().getAll().length).toBeLessThanOrEqual(
+      3 + MAX_PINNED_TENANT_QUERIES,
+    );
+    expect(standalone.getQueryData(tenantKeys.detail("t19"))).toEqual({ slug: "t19" });
+    expect(standalone.getQueryData(tenantKeys.projects("t19"))).toEqual([]);
+    standalone.clear();
+
+    const platformClient = createQueryClient({ maxInactiveQueries: 3 });
+    setQueryClientActiveTenant(platformClient, null);
+    for (let i = 0; i < 20; i += 1) {
+      await platformClient.fetchQuery({
+        queryKey: tenantKeys.detail(`p${i}`),
+        queryFn: async () => ({ slug: `p${i}` }),
+      });
+      await platformClient.fetchQuery({
+        queryKey: tenantKeys.projects(`p${i}`),
+        queryFn: async () => [],
+      });
+    }
+    expect(platformClient.getQueryCache().getAll()).toHaveLength(3);
+    platformClient.clear();
+
+    const activeTenantClient = createQueryClient({ maxInactiveQueries: 3 });
+    setQueryClientActiveTenant(activeTenantClient, { id: "tnt_acme", slug: "acme" });
+    await activeTenantClient.fetchQuery({
+      queryKey: tenantKeys.detail("acme"),
+      queryFn: async () => ({ slug: "acme" }),
+    });
+    await activeTenantClient.fetchQuery({
+      queryKey: tenantKeys.projects("acme"),
+      queryFn: async () => ["p_acme"],
+    });
+    for (let i = 0; i < 15; i += 1) {
+      await activeTenantClient.fetchQuery({
+        queryKey: tenantKeys.detail(`other-${i}`),
+        queryFn: async () => ({ slug: `other-${i}` }),
+      });
+      await activeTenantClient.fetchQuery({
+        queryKey: tenantKeys.projects(`other-${i}`),
+        queryFn: async () => [],
+      });
+    }
+    expect(activeTenantClient.getQueryData(tenantKeys.detail("acme"))).toEqual({ slug: "acme" });
+    expect(activeTenantClient.getQueryData(tenantKeys.projects("acme"))).toEqual(["p_acme"]);
+    const otherTenantQueries = activeTenantClient
+      .getQueryCache()
+      .findAll({ predicate: (q) => q.queryKey[0] === "tenant" && q.queryKey[1] !== "acme" });
+    expect(otherTenantQueries).toHaveLength(3);
+
+    setQueryClientActiveTenant(activeTenantClient, { id: "tnt_globex", slug: "globex" });
+    expect(activeTenantClient.getQueryCache().getAll()).toHaveLength(3);
+    activeTenantClient.clear();
+  });
+
+  it("evicts errored, cancelled, invalidated, and post-fetching queries without orphaning fetching entries", async () => {
+    const qc = createQueryClient({ maxInactiveQueries: 3 });
+
+    for (let i = 0; i < 8; i += 1) {
+      await qc
+        .fetchQuery({
+          queryKey: ["platform", "err", i],
+          queryFn: async () => {
+            throw new OpenGentApiError(404, "NOT_FOUND", `e${i}`);
+          },
+          retry: false,
+        })
+        .catch(() => undefined);
+    }
+    expect(qc.getQueryCache().findAll({ queryKey: ["platform", "err"] })).toHaveLength(3);
+
+    for (let i = 0; i < 8; i += 1) {
+      const key = ["platform", "cancel", i];
+      const p = qc.prefetchQuery({
+        queryKey: key,
+        queryFn: ({ signal }) =>
+          new Promise((_resolve, reject) => {
+            signal.addEventListener("abort", () =>
+              reject(new DOMException("Aborted", "AbortError")),
+            );
+          }),
+        retry: false,
+      });
+      await qc.cancelQueries({ queryKey: key });
+      await p.catch(() => undefined);
+    }
+    expect(qc.getQueryCache().getAll()).toHaveLength(3);
+
+    qc.clear();
+    await qc.fetchQuery({ queryKey: ["platform", "f", 1], queryFn: async () => 1 });
+    await qc.fetchQuery({ queryKey: ["platform", "f", 2], queryFn: async () => 2 });
+    await qc.fetchQuery({ queryKey: ["platform", "f", 3], queryFn: async () => 3 });
+
+    await qc.invalidateQueries({ queryKey: ["platform", "f", 1] });
+    expect(qc.getQueryCache().getAll()).toHaveLength(3);
+
+    let finishFetch1!: (v: number) => void;
+    const inflight1 = qc.prefetchQuery({
+      queryKey: ["platform", "f", 1],
+      queryFn: () =>
+        new Promise<number>((resolve) => {
+          finishFetch1 = resolve;
+        }),
+    });
+    expect(qc.getQueryState(["platform", "f", 1])?.fetchStatus).toBe("fetching");
+
+    await qc.fetchQuery({ queryKey: ["platform", "f", 4], queryFn: async () => 4 });
+    expect(qc.getQueryCache().find({ queryKey: ["platform", "f", 1] })).toBeDefined();
+    expect(qc.getQueryCache().find({ queryKey: ["platform", "f", 2] })).toBeUndefined();
+    expect(qc.getQueryCache().getAll()).toHaveLength(3);
+
+    finishFetch1(10);
+    await inflight1;
+
+    await qc.fetchQuery({ queryKey: ["platform", "f", 5], queryFn: async () => 5 });
+    await qc.fetchQuery({ queryKey: ["platform", "f", 6], queryFn: async () => 6 });
+    await qc.fetchQuery({ queryKey: ["platform", "f", 7], queryFn: async () => 7 });
+    expect(qc.getQueryCache().find({ queryKey: ["platform", "f", 1] })).toBeUndefined();
+    expect(qc.getQueryCache().getAll()).toHaveLength(3);
+    qc.clear();
+  });
+
+  it("stops retrying TimeoutError immediately in shouldRetry and ensureRouteQueryData", async () => {
+    const cases: Array<[string, number, unknown, boolean]> = [
+      ["AbortError", 0, new DOMException("Aborted", "AbortError"), false],
+      ["TimeoutError", 0, new DOMException("Timed out", "TimeoutError"), false],
+      [
+        "Error with TimeoutError name",
+        0,
+        Object.assign(new Error("Timed out"), { name: "TimeoutError" }),
+        false,
+      ],
+      ["400", 0, new OpenGentApiError(400, "INVALID_ARGUMENT", "bad"), false],
+      ["401", 0, new OpenGentApiError(401, "UNAUTHENTICATED", "unauth"), false],
+      ["403", 0, new OpenGentApiError(403, "PERMISSION_DENIED", "denied"), false],
+      ["404", 0, new OpenGentApiError(404, "NOT_FOUND", "missing"), false],
+      ["408 attempt 0", 0, new OpenGentApiError(408, "TIMEOUT", "timeout"), true],
+      ["408 attempt 2", 2, new OpenGentApiError(408, "TIMEOUT", "timeout"), false],
+      ["429 no hint attempt 0", 0, new OpenGentApiError(429, "RATE_LIMITED", "limit"), true],
+      ["429 no hint attempt 2", 2, new OpenGentApiError(429, "RATE_LIMITED", "limit"), false],
+      [
+        "429 short Retry-After <= 5s",
+        0,
+        new OpenGentApiError(429, "RATE_LIMITED", "limit", { retry_after_seconds: 3 }),
+        true,
+      ],
+      [
+        "429 long Retry-After > 5s",
+        0,
+        new OpenGentApiError(429, "RATE_LIMITED", "limit", { retry_after_seconds: 30 }),
+        false,
+      ],
+      ["500 attempt 0", 0, new OpenGentApiError(500, "INTERNAL", "err"), true],
+      ["500 attempt 2", 2, new OpenGentApiError(500, "INTERNAL", "err"), false],
+      ["503 attempt 1", 1, new OpenGentApiError(503, "UNAVAILABLE", "down"), true],
+      ["network TypeError attempt 0", 0, new TypeError("Failed to fetch"), true],
+    ];
+    for (const [, failureCount, error, expected] of cases) {
+      expect(shouldRetry(failureCount, error)).toBe(expected);
+    }
+
+    expect(
+      queryRetryDelay(
+        0,
+        new OpenGentApiError(429, "RATE_LIMITED", "limit", { retry_after_seconds: 4 }),
+      ),
+    ).toBe(4_000);
+    expect(queryRetryDelay(0, new OpenGentApiError(503, "UNAVAILABLE", "down"))).toBe(1_000);
+    expect(queryRetryDelay(1, new OpenGentApiError(503, "UNAVAILABLE", "down"))).toBe(2_000);
+
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    const queryFn = vi.fn(
+      () =>
+        new Promise((_resolve, reject) => {
+          setTimeout(() => reject(new DOMException("Timed out", "TimeoutError")), 30_000);
+        }),
+    );
+    const start = Date.now();
+    let elapsed = 0;
+    const req = ensureRouteQueryData(qc, {
+      queryKey: tenantKeys.detail("acme"),
+      queryFn,
+    }).catch((err: unknown) => {
+      elapsed = Date.now() - start;
+      return err;
+    });
+    await vi.advanceTimersByTimeAsync(95_000);
+    const err = await req;
+    expect(err).toMatchObject({ name: "TimeoutError" });
+    expect(queryFn).toHaveBeenCalledTimes(1);
+    expect(elapsed).toBe(30_000);
+    qc.clear();
+  });
+
+  it("caps 429 polling attempts using HTTP Retry-After over a 60s jsdom window", async () => {
+    vi.useFakeTimers();
+    const qc = createQueryClient();
+    let attempts = 0;
+    const sdk = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(async () => {
+        attempts += 1;
+        return new Response(
+          JSON.stringify({ error: { code: "RATE_LIMITED", message: "slow down" } }),
+          {
+            status: 429,
+            headers: { "Content-Type": "application/json", "Retry-After": "30" },
+          },
+        );
+      }),
+    });
+    const observer = new QueryObserver(qc, {
+      queryKey: ["tenant", "acme", "poll-rate-limit"],
+      queryFn: () => sdk.tenants.list(),
+      refetchInterval: (q) => backoffPollInterval(3_000, q, { random: () => 0.5 }),
+    });
+    const unsub = observer.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(attempts).toBe(2);
+    unsub();
+    qc.clear();
+  });
 });

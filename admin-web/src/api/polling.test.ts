@@ -1,9 +1,15 @@
-import { OpenGentApiError } from "@opengent/sdk";
+import { createClient, OpenGentApiError } from "@opengent/sdk";
 import { QueryClient } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { backoffPollInterval, type PollableQuery } from "~/api/polling";
-import { ensureRouteQueryData, shouldRetry } from "~/api/queryClient";
+import {
+  clearRateLimitRetryAfterHints,
+  ensureRouteQueryData,
+  parseRetryAfterSeconds,
+  shouldRetry,
+  wrapFetchWithRetryAfter,
+} from "~/api/queryClient";
 
 function setOnline(online: boolean): void {
   Object.defineProperty(navigator, "onLine", { value: online, configurable: true });
@@ -11,6 +17,8 @@ function setOnline(online: boolean): void {
 
 afterEach(() => {
   setOnline(true);
+  clearRateLimitRetryAfterHints();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -105,6 +113,175 @@ describe("backoffPollInterval", () => {
       },
     };
     expect(backoffPollInterval(10_000, query, { random: () => 0.5 })).toBe(45_000);
+    expect(backoffPollInterval(10_000, query, { random: () => 0 })).toBe(45_000);
+    expect(backoffPollInterval(10_000, query, { random: () => 1 })).toBe(51_750);
+  });
+
+  it("preserves the backoff interval during fetching transitions for both cached and uncached queries", () => {
+    const withData = {
+      status: "error" as "pending" | "error" | "success",
+      fetchStatus: "idle" as "idle" | "fetching",
+      dataUpdateCount: 1,
+      errorUpdateCount: 1,
+      errorUpdatedAt: 1000,
+      fetchFailureCount: 3,
+      error: new OpenGentApiError(503, "UNAVAILABLE", "down") as unknown,
+    };
+    const qWithData: PollableQuery = { state: withData };
+    expect(backoffPollInterval(3_000, qWithData, { random: () => 0.5 })).toBe(24_000);
+
+    withData.fetchStatus = "fetching";
+    withData.fetchFailureCount = 0;
+    expect(backoffPollInterval(3_000, qWithData, { random: () => 0.5 })).toBe(24_000);
+
+    withData.fetchFailureCount = 1;
+    expect(backoffPollInterval(3_000, qWithData, { random: () => 0.5 })).toBe(24_000);
+
+    withData.status = "success";
+    withData.fetchStatus = "idle";
+    withData.dataUpdateCount = 2;
+    withData.fetchFailureCount = 0;
+    withData.error = null;
+    expect(backoffPollInterval(3_000, qWithData, { random: () => 0.5 })).toBe(3_000);
+
+    const noPriorData = {
+      status: "error" as "pending" | "error" | "success",
+      fetchStatus: "idle" as "idle" | "fetching",
+      dataUpdateCount: 0,
+      errorUpdateCount: 1,
+      errorUpdatedAt: 2000,
+      fetchFailureCount: 3,
+      error: new OpenGentApiError(503, "UNAVAILABLE", "down") as unknown,
+    };
+    const qNoData: PollableQuery = { state: noPriorData };
+    expect(backoffPollInterval(3_000, qNoData, { random: () => 0.5 })).toBe(24_000);
+
+    noPriorData.status = "pending";
+    noPriorData.fetchStatus = "fetching";
+    noPriorData.fetchFailureCount = 0;
+    noPriorData.error = null;
+    expect(backoffPollInterval(3_000, qNoData, { random: () => 0.5 })).toBe(24_000);
+
+    noPriorData.status = "success";
+    noPriorData.fetchStatus = "idle";
+    noPriorData.dataUpdateCount = 1;
+    expect(backoffPollInterval(3_000, qNoData, { random: () => 0.5 })).toBe(3_000);
+  });
+
+  it("parses Retry-After headers across delta-seconds, HTTP-date, invalid, negative, and >120s bounds", () => {
+    const now = Date.UTC(2026, 9, 21, 7, 28, 0);
+    expect(parseRetryAfterSeconds(null, now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("   ", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("0", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("0.0", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("-10", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("+10", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("abc", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("30s", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("1e5", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("Infinity", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("not:a:date", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("30", now)).toBe(30);
+    expect(parseRetryAfterSeconds(" 45 ", now)).toBe(45);
+    expect(parseRetryAfterSeconds("1.5", now)).toBe(1.5);
+    expect(parseRetryAfterSeconds("120", now)).toBe(120);
+    expect(parseRetryAfterSeconds("999", now)).toBe(120);
+    expect(parseRetryAfterSeconds("Wed, 21 Oct 2026 07:28:45 GMT", now)).toBe(45);
+    expect(parseRetryAfterSeconds("Wed, 21 Oct 2026 07:35:00 GMT", now)).toBe(120);
+    expect(parseRetryAfterSeconds("Wed, 21 Oct 2026 07:28:00 GMT", now)).toBeUndefined();
+    expect(parseRetryAfterSeconds("Wed, 21 Oct 2026 07:27:00 GMT", now)).toBeUndefined();
+  });
+
+  it("propagates HTTP 429 Retry-After without mutating non-429, SSE, or non-JSON bodies", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 9, 21, 7, 28, 0));
+
+    const sseResponse = new Response("data: ok\n\n", {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream", "Retry-After": "30" },
+    });
+    const okFetch = wrapFetchWithRetryAfter(async () => sseResponse);
+    expect(await okFetch("https://og.test/events/stream")).toBe(sseResponse);
+
+    const jsonClient = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(
+        async () =>
+          new Response(JSON.stringify({ error: { code: "RATE_LIMITED", message: "slow" } }), {
+            status: 429,
+            headers: {
+              "Content-Type": "application/json; charset=utf-8",
+              "Retry-After": "Wed, 21 Oct 2026 07:28:45 GMT",
+            },
+          }),
+      ),
+    });
+    const jsonErr = await jsonClient.tenants.list().catch((e: unknown) => e);
+    expect(jsonErr).toBeInstanceOf(OpenGentApiError);
+    expect((jsonErr as OpenGentApiError).details).toEqual({ retry_after_seconds: 45 });
+
+    const bodyPriorityClient = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(
+        async () =>
+          new Response(
+            JSON.stringify({
+              error: {
+                code: "RATE_LIMITED",
+                message: "slow",
+                details: { retry_after_seconds: 25 },
+              },
+            }),
+            {
+              status: 429,
+              headers: { "Content-Type": "application/json", "Retry-After": "90" },
+            },
+          ),
+      ),
+    });
+    const bodyErr = await bodyPriorityClient.tenants.list().catch((e: unknown) => e);
+    expect((bodyErr as OpenGentApiError).details).toEqual({ retry_after_seconds: 25 });
+
+    const plainResponse = new Response("Too Many Requests", {
+      status: 429,
+      headers: {
+        "Content-Type": "text/plain",
+        "Retry-After": "500",
+        "X-Request-ID": "req_plain_429",
+      },
+    });
+    const plainWrapped = wrapFetchWithRetryAfter(async () => plainResponse);
+    const plainRes = await plainWrapped("https://og.test/api/v1/tenants");
+    expect(plainRes).toBe(plainResponse);
+    const plainApiErr = await OpenGentApiError.fromResponse(plainRes);
+    expect(
+      backoffPollInterval(
+        3_000,
+        {
+          state: { status: "error", errorUpdateCount: 1, fetchFailureCount: 1, error: plainApiErr },
+        },
+        { random: () => 0.5 },
+      ),
+    ).toBe(120_000);
+
+    const unrelatedErr = new OpenGentApiError(429, "RATE_LIMITED", "other", {}, "req_other");
+    expect(
+      backoffPollInterval(
+        3_000,
+        {
+          state: {
+            status: "error",
+            errorUpdateCount: 1,
+            fetchFailureCount: 1,
+            error: unrelatedErr,
+          },
+        },
+        { random: () => 0.5 },
+      ),
+    ).toBe(6_000);
   });
 });
 
