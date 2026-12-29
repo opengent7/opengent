@@ -1985,12 +1985,16 @@ func LoadServer(configFile string) (*Server, error) {
         template = """export const SHELL_NAMESPACES = ["common", "nav", "shell", "status"] as const;
 const ROUTE_RE = /{pattern}/;
 export function routeNamespacesForPath(rawPathname: string): string[] {{
-  if (ROUTE_RE.test(rawPathname)) {{
+  ROUTE_RE.test(rawPathname);
+  if (/^\\/t\\/[^/]+\\/instances\\/[^/]+(?:\\/.*)?$/.test(rawPathname)) {{
     return [...SHELL_NAMESPACES, "instances", "breakGlass"];
   }}
   return [...SHELL_NAMESPACES];
 }}
 """
+        good_comp = 'import { useTranslation } from "react-i18next";\nexport function InstanceDetail() { const { t } = useTranslation("breakGlass"); return <p>{t("approvalNotice")}</p>; }\n'
+        good_en = '{"title":"Controlled access","approvalNotice":"Temporary controlled access on this machine is audited by the platform."}\n'
+        good_zh = '{"title":"受控访问","approvalNotice":"此机器上的临时受控访问由平台审计。"}\n'
         evil_patterns = [
             ("quantified_alt_plus", "(a|aa)+$"),
             ("quantified_alt_optional", "(a|a?)+$"),
@@ -2014,9 +2018,12 @@ export function routeNamespacesForPath(rawPathname: string): string[] {{
         checks = {
             "ts_ast_checks": [
                 {
-                    "mode": "i18n_break_glass",
+                    "mode": "route_i18n_and_terminology",
                     "paths": {
-                        "routes": "admin-web/src/i18n/routeNamespaces.ts",
+                        "routeNamespaces": "admin-web/src/i18n/routeNamespaces.ts",
+                        "component": "admin-web/src/features/instances/components/InstanceDetail.tsx",
+                        "enUS": "admin-web/src/i18n/locales/en-US/breakGlass.json",
+                        "zhCN": "admin-web/src/i18n/locales/zh-CN/breakGlass.json",
                     },
                 }
             ]
@@ -2024,21 +2031,35 @@ export function routeNamespacesForPath(rawPathname: string): string[] {{
         parsed = grade.parse_stream_json(self._event_lines())
         for label, pat in evil_patterns:
             with tempfile.TemporaryDirectory() as d:
-                p = Path(d) / "admin-web/src/i18n/routeNamespaces.ts"
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(template.format(pattern=pat), encoding="utf-8")
+                for rel, txt in [
+                    ("admin-web/src/i18n/routeNamespaces.ts", template.format(pattern=pat)),
+                    ("admin-web/src/features/instances/components/InstanceDetail.tsx", good_comp),
+                    ("admin-web/src/i18n/locales/en-US/breakGlass.json", good_en),
+                    ("admin-web/src/i18n/locales/zh-CN/breakGlass.json", good_zh),
+                ]:
+                    p = Path(d) / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(txt, encoding="utf-8")
                 res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
                 self.assertFalse(res["passed"], f"ReDoS pattern {label} ({pat}) must be rejected")
+                safety_errors = [f for f in res["failures"] if "regex" in f.lower()]
+                self.assertTrue(
+                    safety_errors,
+                    f"ReDoS pattern {label} ({pat}) failed without regex safety error: {res['failures']}",
+                )
         for label, pat in safe_patterns:
             with tempfile.TemporaryDirectory() as d:
-                p = Path(d) / "admin-web/src/i18n/routeNamespaces.ts"
-                p.parent.mkdir(parents=True, exist_ok=True)
-                p.write_text(template.format(pattern=pat), encoding="utf-8")
+                for rel, txt in [
+                    ("admin-web/src/i18n/routeNamespaces.ts", template.format(pattern=pat)),
+                    ("admin-web/src/features/instances/components/InstanceDetail.tsx", good_comp),
+                    ("admin-web/src/i18n/locales/en-US/breakGlass.json", good_en),
+                    ("admin-web/src/i18n/locales/zh-CN/breakGlass.json", good_zh),
+                ]:
+                    p = Path(d) / rel
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_text(txt, encoding="utf-8")
                 res = grade.grade_sample({"checks": checks}, parsed, Path(d), {})
-                # Note: i18n_break_glass may fail only on non-detail matching for machines alt;
-                # ensure compileSafeRegex itself did NOT throw a regex safety error.
-                safety_errors = [f for f in res["failures"] if "regex" in f.lower()]
-                self.assertEqual(safety_errors, [], f"Safe pattern {label} ({pat}) hit regex safety error: {safety_errors}")
+                self.assertTrue(res["passed"], f"Safe pattern {label} ({pat}) should pass: {res['failures']}")
 
 
 if __name__ == "__main__":
