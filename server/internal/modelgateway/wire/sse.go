@@ -140,6 +140,95 @@ func ReadSSE(r io.Reader, fn func(event, data string) error) error {
 	return ReadSSEAlive(r, fn, nil)
 }
 
+func ReadSSEBytes(r io.Reader, fn func(event string, data []byte) error) error {
+	return ReadSSEAliveBytes(r, fn, nil)
+}
+
+type bareJSONTracker struct {
+	braceDepth   int
+	bracketDepth int
+	inStr        bool
+	esc          bool
+	closed       bool
+	invalid      bool
+}
+
+func (t *bareJSONTracker) reset() {
+	*t = bareJSONTracker{}
+}
+
+func (t *bareJSONTracker) feedByte(c byte) {
+	if t.invalid {
+		return
+	}
+	if t.inStr {
+		if c < 0x20 {
+			t.invalid = true
+			return
+		}
+		if t.esc {
+			t.esc = false
+			return
+		}
+		switch c {
+		case '\\':
+			t.esc = true
+		case '"':
+			t.inStr = false
+		}
+		return
+	}
+	if t.closed {
+		switch c {
+		case ' ', '\t', '\r', '\n', '\v', '\f':
+			return
+		default:
+			t.invalid = true
+			return
+		}
+	}
+	switch c {
+	case '"':
+		t.inStr = true
+	case '{':
+		t.braceDepth++
+	case '}':
+		t.braceDepth--
+		if t.braceDepth < 0 {
+			t.invalid = true
+		} else if t.braceDepth == 0 && t.bracketDepth == 0 {
+			t.closed = true
+		}
+	case '[':
+		t.bracketDepth++
+	case ']':
+		t.bracketDepth--
+		if t.bracketDepth < 0 {
+			t.invalid = true
+		}
+	}
+}
+
+func (t *bareJSONTracker) feed(b []byte) {
+	if t.invalid {
+		return
+	}
+	for _, c := range b {
+		t.feedByte(c)
+		if t.invalid {
+			return
+		}
+	}
+}
+
+func (t *bareJSONTracker) readyForValidCheck() bool {
+	return t.closed && !t.invalid && !t.inStr && t.braceDepth == 0 && t.bracketDepth == 0
+}
+
+func (t *bareJSONTracker) balanced() bool {
+	return !t.inStr && t.braceDepth == 0 && t.bracketDepth == 0
+}
+
 func scanSSELines() bufio.SplitFunc {
 	skipLF := false
 	scanned := 0
@@ -160,22 +249,28 @@ func scanSSELines() bufio.SplitFunc {
 		if scanned < start || scanned > len(data) {
 			scanned = start
 		}
-		for i := scanned; i < len(data); i++ {
-			switch data[i] {
-			case '\n':
+		rem := data[scanned:]
+		if lf := bytes.IndexByte(rem, '\n'); lf >= 0 {
+			if cr := bytes.IndexByte(rem[:lf], '\r'); cr >= 0 {
+				end := scanned + cr
 				scanned = 0
-				return i + 1, data[start:i], nil
-			case '\r':
-				scanned = 0
-				if i+1 < len(data) {
-					if data[i+1] == '\n' {
-						return i + 2, data[start:i], nil
-					}
-					return i + 1, data[start:i], nil
+				if cr == lf-1 {
+					return end + 2, data[start:end], nil
 				}
-				skipLF = true
-				return i + 1, data[start:i], nil
+				return end + 1, data[start:end], nil
 			}
+			end := scanned + lf
+			scanned = 0
+			return end + 1, data[start:end], nil
+		}
+		if cr := bytes.IndexByte(rem, '\r'); cr >= 0 {
+			end := scanned + cr
+			scanned = 0
+			if end+1 < len(data) {
+				return end + 1, data[start:end], nil
+			}
+			skipLF = true
+			return end + 1, data[start:end], nil
 		}
 		if atEOF && len(data) > start {
 			scanned = 0
@@ -191,6 +286,12 @@ func scanSSELines() bufio.SplitFunc {
 }
 
 func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) error {
+	return ReadSSEAliveBytes(r, func(event string, data []byte) error {
+		return fn(event, string(data))
+	}, alive)
+}
+
+func ReadSSEAliveBytes(r io.Reader, fn func(event string, data []byte) error, alive func()) error {
 	held := readSSELines.Get().(*[]byte)
 	defer func() {
 		if cap(*held) <= 256<<10 {
@@ -206,12 +307,22 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 	var hasData bool
 	var bare []byte
 	var inBare bool
+	var bareTrack bareJSONTracker
+	resetBare := func() {
+		inBare = false
+		bareTrack.reset()
+		if cap(bare) > 256<<10 {
+			bare = nil
+		} else {
+			bare = bare[:0]
+		}
+	}
 	flush := func() error {
 		if !hasData {
 			event = ""
 			return nil
 		}
-		err := fn(event, string(data))
+		err := fn(event, data)
 		event, hasData = "", false
 		if cap(data) > 256<<10 {
 			data = nil
@@ -228,18 +339,22 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 			return nil
 		}
 		raw := bytes.TrimSpace(bare)
+		balanced := bareTrack.balanced()
 		inBare = false
-		if bytes.Contains(raw, sseErrorQuoted) && json.Valid(raw) {
-			s := string(raw)
-			bare = bare[:0]
-			err := fn("error", s)
+		bareTrack.reset()
+		var err error
+		if balanced && bytes.Contains(raw, sseErrorQuoted) && json.Valid(raw) {
+			err = fn("error", raw)
 			if err == nil && alive != nil {
 				alive()
 			}
-			return err
 		}
-		bare = bare[:0]
-		return nil
+		if cap(bare) > 256<<10 {
+			bare = nil
+		} else {
+			bare = bare[:0]
+		}
+		return err
 	}
 	for sc.Scan() {
 		line := sc.Bytes()
@@ -250,14 +365,19 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 				}
 			} else {
 				if len(bare)+len(line)+1 > maxBareError {
-					inBare = false
-					bare = bare[:0]
+					resetBare()
 				} else {
 					bare = append(bare, '\n')
 					bare = append(bare, line...)
-					if json.Valid(bare) {
-						if err := flushBare(); err != nil {
-							return err
+					bareTrack.feedByte('\n')
+					bareTrack.feed(line)
+					if bareTrack.readyForValidCheck() {
+						if json.Valid(bare) {
+							if err := flushBare(); err != nil {
+								return err
+							}
+						} else {
+							bareTrack.invalid = true
 						}
 					}
 					continue
@@ -295,9 +415,15 @@ func ReadSSEAlive(r io.Reader, fn func(event, data string) error, alive func()) 
 				if len(trimmed) > 0 && trimmed[0] == '{' && len(trimmed) <= maxBareError {
 					bare = append(bare[:0], trimmed...)
 					inBare = true
-					if json.Valid(trimmed) {
-						if err := flushBare(); err != nil {
-							return err
+					bareTrack.reset()
+					bareTrack.feed(trimmed)
+					if bareTrack.readyForValidCheck() {
+						if json.Valid(trimmed) {
+							if err := flushBare(); err != nil {
+								return err
+							}
+						} else {
+							bareTrack.invalid = true
 						}
 					}
 				}
@@ -319,6 +445,8 @@ type SSEWriter struct {
 	clock clock.Clock
 	begun bool
 	wrote time.Time
+	err   error
+	buf   []byte
 }
 
 func NewSSEWriter(w http.ResponseWriter, clk clock.Clock) *SSEWriter {
@@ -329,8 +457,12 @@ func NewSSEWriter(w http.ResponseWriter, clk clock.Clock) *SSEWriter {
 	return &SSEWriter{w: w, f: f, clock: clk}
 }
 
+func (s *SSEWriter) Err() error {
+	return s.err
+}
+
 func (s *SSEWriter) Begin() {
-	if s.begun {
+	if s.begun || s.err != nil {
 		return
 	}
 	s.begun = true
@@ -357,36 +489,95 @@ func (s *SSEWriter) Quiet() time.Duration {
 	return s.clock.Now().Sub(s.wrote)
 }
 
-// external: openai-go v2 (Crush) parses a blank line after an SSE comment as an empty event and fails JSON decode.
-func (s *SSEWriter) Comment(text string) {
-	s.Begin()
-	_, _ = io.WriteString(s.w, ": "+text+"\n")
+func (s *SSEWriter) writeFrame(frame []byte) error {
+	n, err := s.w.Write(frame)
+	if cap(frame) > 512<<10 {
+		s.buf = nil
+	} else {
+		s.buf = frame[:0]
+	}
+	if err != nil {
+		s.err = err
+		return err
+	}
+	if n < len(frame) {
+		s.err = io.ErrShortWrite
+		return s.err
+	}
 	s.flush()
 	s.wrote = s.clock.Now()
+	return nil
+}
+
+// external: openai-go v2 (Crush) parses a blank line after an SSE comment as an empty event and fails JSON decode.
+func (s *SSEWriter) Comment(text string) {
+	if s.err != nil {
+		return
+	}
+	s.Begin()
+	b := append(s.buf[:0], ':', ' ')
+	b = append(b, text...)
+	b = append(b, '\n')
+	_ = s.writeFrame(b)
 }
 
 func (s *SSEWriter) Event(name string, v any) {
+	_ = s.EventErr(name, v)
+}
+
+func (s *SSEWriter) EventBytes(name string, data []byte) error {
+	if s.err != nil {
+		return s.err
+	}
 	s.Begin()
-	var b bytes.Buffer
+	b := s.buf[:0]
 	if name != "" {
-		b.WriteString("event: ")
-		b.WriteString(name)
-		b.WriteByte('\n')
+		b = append(b, "event: "...)
+		b = append(b, name...)
+		b = append(b, '\n')
 	}
-	b.WriteString("data: ")
+	b = append(b, "data: "...)
+	b = append(b, data...)
+	b = append(b, '\n', '\n')
+	return s.writeFrame(b)
+}
+
+func (s *SSEWriter) EventErr(name string, v any) error {
+	if s.err != nil {
+		return s.err
+	}
 	switch x := v.(type) {
-	case string:
-		b.WriteString(x)
 	case []byte:
-		b.Write(x)
+		return s.EventBytes(name, x)
 	case json.RawMessage:
-		b.Write(x)
-	default:
-		j, _ := json.Marshal(x)
-		b.Write(j)
+		return s.EventBytes(name, x)
+	case string:
+		s.Begin()
+		b := s.buf[:0]
+		if name != "" {
+			b = append(b, "event: "...)
+			b = append(b, name...)
+			b = append(b, '\n')
+		}
+		b = append(b, "data: "...)
+		b = append(b, x...)
+		b = append(b, '\n', '\n')
+		return s.writeFrame(b)
 	}
-	b.WriteString("\n\n")
-	_, _ = s.w.Write(b.Bytes())
-	s.flush()
-	s.wrote = s.clock.Now()
+	s.Begin()
+	b := s.buf[:0]
+	if name != "" {
+		b = append(b, "event: "...)
+		b = append(b, name...)
+		b = append(b, '\n')
+	}
+	b = append(b, "data: "...)
+	var jb bytes.Buffer
+	enc := json.NewEncoder(&jb)
+	enc.SetEscapeHTML(false)
+	if enc.Encode(v) == nil {
+		b = append(b, bytes.TrimSuffix(jb.Bytes(), []byte("\n"))...)
+	}
+	b = append(b, '\n', '\n')
+	return s.writeFrame(b)
 }

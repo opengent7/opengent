@@ -128,6 +128,8 @@ const (
 type Event struct {
 	Kind     EventKind
 	Text     string
+	textBuf  []byte
+	rawJSON  []byte
 	ID       string
 	Name     string
 	MsgID    string
@@ -135,6 +137,83 @@ type Event struct {
 	Stop     string
 	Usage    Usage
 	hasInput bool
+}
+
+func (e Event) hasText() bool {
+	return len(e.textBuf) > 0 || e.Text != ""
+}
+
+func (e Event) textLen() int {
+	if len(e.textBuf) > 0 {
+		return len(e.textBuf)
+	}
+	return len(e.Text)
+}
+
+func (e Event) textString() string {
+	if e.Text != "" {
+		return e.Text
+	}
+	if len(e.textBuf) > 0 {
+		return string(e.textBuf)
+	}
+	return ""
+}
+
+func (e Event) writeTextTo(b *strings.Builder) {
+	if len(e.textBuf) > 0 {
+		b.Write(e.textBuf)
+		return
+	}
+	b.WriteString(e.Text)
+}
+
+func (e Event) appendJSONText(dst []byte) []byte {
+	if len(e.rawJSON) > 0 {
+		return append(dst, e.rawJSON...)
+	}
+	if len(e.textBuf) > 0 {
+		return appendJSONStringBytes(dst, e.textBuf)
+	}
+	return appendJSONString(dst, e.Text)
+}
+
+func (e Event) materialize() Event {
+	if len(e.textBuf) > 0 {
+		e.Text = string(e.textBuf)
+		e.textBuf = nil
+	}
+	e.rawJSON = nil
+	return e
+}
+
+type streamMeta struct {
+	stop    string
+	hasTool bool
+	usage   Usage
+}
+
+func (m *streamMeta) add(ev Event) {
+	switch ev.Kind {
+	case KStart:
+		m.usage.add(ev.Usage)
+	case KToolStart:
+		m.hasTool = true
+	case KStop:
+		m.stop = ev.Stop
+	case KUsage:
+		m.usage.addStreamed(ev.Usage, ev.hasInput)
+	}
+}
+
+func (m *streamMeta) finalStop() string {
+	if m.stop == "" || m.stop == "stop" {
+		if m.hasTool {
+			return "tool"
+		}
+		return "stop"
+	}
+	return m.stop
 }
 
 type Usage struct {
@@ -297,39 +376,39 @@ func (c *collector) add(ev Event) {
 		c.res.Usage.add(ev.Usage)
 	case KText:
 		if c.openKind == Text {
-			c.textBuf.WriteString(ev.Text)
+			ev.writeTextTo(&c.textBuf)
 		} else {
 			c.closeTool()
 			c.res.Parts = append(c.res.Parts, Part{Kind: Text})
 			c.openKind = Text
-			c.textBuf.WriteString(ev.Text)
+			ev.writeTextTo(&c.textBuf)
 		}
 	case KThinkStart:
 		c.fresh = true
 		return
 	case KThink:
 		if !c.fresh && c.openKind == Thinking {
-			c.textBuf.WriteString(ev.Text)
+			ev.writeTextTo(&c.textBuf)
 		} else {
 			c.closeTool()
 			c.res.Parts = append(c.res.Parts, Part{Kind: Thinking})
 			c.openKind = Thinking
-			c.textBuf.WriteString(ev.Text)
+			ev.writeTextTo(&c.textBuf)
 		}
 	case KSig:
 		if !c.fresh && c.openKind == Thinking {
-			c.sigBuf.WriteString(ev.Text)
+			ev.writeTextTo(&c.sigBuf)
 		} else if c.fresh {
 			c.closeTool()
 			c.res.Parts = append(c.res.Parts, Part{Kind: Thinking})
 			c.openKind = Thinking
-			c.sigBuf.WriteString(ev.Text)
+			ev.writeTextTo(&c.sigBuf)
 		}
 	case KToolStart:
 		c.closeTool()
 		c.res.Parts = append(c.res.Parts, Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name})
 	case KToolArgs:
-		c.args.WriteString(ev.Text)
+		ev.writeTextTo(&c.args)
 	case KStop:
 		c.closeTool()
 		c.res.Stop = ev.Stop

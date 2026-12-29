@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
@@ -624,7 +625,8 @@ type responsesDecoder struct {
 	emittedCallIDs    map[string]struct{}
 	emittedIndices    map[int]struct{}
 	activeCallID      string
-	args              strings.Builder
+	args              []byte
+	argsTracker       jsonCompleteTracker
 	full              string
 	deferred          []Event
 	deferredBytes     int
@@ -634,6 +636,8 @@ type responsesDecoder struct {
 	active            *rCall
 	releasedIDs       map[string]struct{}
 	releasedIdx       map[int]struct{}
+	strBuf            []byte
+	idBuf             []byte
 }
 
 func (d *responsesDecoder) markEmitted(itemID string, index *int) {
@@ -648,6 +652,23 @@ func (d *responsesDecoder) markEmitted(itemID string, index *int) {
 			d.emittedIndices = make(map[int]struct{})
 		}
 		d.emittedIndices[*index] = struct{}{}
+	}
+}
+
+func (d *responsesDecoder) markEmittedBytes(itemID []byte, hasIdx bool, idx int) {
+	if len(itemID) > 0 {
+		if d.emittedItemIDs == nil {
+			d.emittedItemIDs = make(map[string]struct{})
+		}
+		if _, ok := d.emittedItemIDs[string(itemID)]; !ok {
+			d.emittedItemIDs[string(itemID)] = struct{}{}
+		}
+	}
+	if hasIdx {
+		if d.emittedIndices == nil {
+			d.emittedIndices = make(map[int]struct{})
+		}
+		d.emittedIndices[idx] = struct{}{}
 	}
 }
 
@@ -798,20 +819,21 @@ func (d *responsesDecoder) emitListedOutput(output []rItem, allowCalls bool, emi
 }
 
 type rCall struct {
-	itemID    string
-	callID    string
-	index     int
-	hasIndex  bool
-	lines     []string
-	argBuf    strings.Builder
-	finalArgs string
-	done      bool
-	anonArgs  bool
-	ended     bool
+	itemID     string
+	callID     string
+	index      int
+	hasIndex   bool
+	lines      [][]byte
+	argBuf     []byte
+	argTracker jsonCompleteTracker
+	finalArgs  string
+	done       bool
+	anonArgs   bool
+	ended      bool
 }
 
 func (c *rCall) argsReady() bool {
-	return c.done || (c.anonArgs && json.Valid([]byte(strings.TrimSpace(c.argBuf.String()))))
+	return c.done || (c.anonArgs && c.argTracker.complete(c.argBuf))
 }
 
 func (c *rCall) mergeIdentity(itemID string, index *int) {
@@ -832,6 +854,16 @@ func (c *rCall) matchesExplicit(itemID string, index *int) bool {
 		return false
 	}
 	return (itemID != "" && c.itemID == itemID) || (index != nil && c.hasIndex && c.index == *index)
+}
+
+func (c *rCall) matchesExplicitBytes(itemID []byte, hasIdx bool, idx int) bool {
+	if len(itemID) > 0 && c.itemID != "" && string(itemID) != c.itemID {
+		return false
+	}
+	if hasIdx && c.hasIndex && c.index != idx {
+		return false
+	}
+	return (len(itemID) > 0 && c.itemID == string(itemID)) || (hasIdx && c.hasIndex && c.index == idx)
 }
 
 func (d *responsesDecoder) isReleased(itemID string, index *int) bool {
@@ -895,7 +927,7 @@ func (d *responsesDecoder) give(c *rCall, emit func(Event)) error {
 	d.giving = c
 	defer func() { d.giving = nil }()
 	for _, line := range c.lines {
-		if err := d.decode(line, emit); err != nil {
+		if _, err := d.decodeFull(line, emit); err != nil {
 			return err
 		}
 	}
@@ -931,18 +963,18 @@ func (d *responsesDecoder) callIncomplete() bool {
 	if !d.calling || d.full != "" {
 		return false
 	}
-	s := strings.TrimSpace(d.args.String())
-	return s == "" || !json.Valid([]byte(s))
+	return !d.argsTracker.complete(d.args)
 }
 
 func (d *responsesDecoder) deferWhileCalling(ev Event, emit func(Event)) bool {
 	if !d.callIncomplete() {
 		return false
 	}
-	if d.deferredBytes+len(ev.Text) > maxDeferredResponsesBytes {
+	if d.deferredBytes+ev.textLen() > maxDeferredResponsesBytes {
 		d.endCall(emit)
 		return false
 	}
+	ev = ev.materialize()
 	d.deferred = append(d.deferred, ev)
 	d.deferredBytes += len(ev.Text)
 	return true
@@ -981,8 +1013,13 @@ func (d *responsesDecoder) endCall(emit func(Event)) {
 		}
 		d.active = nil
 	}
-	args := pickArgs(d.args.String(), d.full)
-	d.args.Reset()
+	args := pickArgs(string(d.args), d.full)
+	if cap(d.args) > 256<<10 {
+		d.args = nil
+	} else {
+		d.args = d.args[:0]
+	}
+	d.argsTracker.reset()
 	d.full = ""
 	d.activeCallID = ""
 	if args != "" {
@@ -992,11 +1029,15 @@ func (d *responsesDecoder) endCall(emit func(Event)) {
 }
 
 func pickArgs(streamed, done string) string {
-	s, f := strings.TrimSpace(streamed), strings.TrimSpace(done)
+	f := strings.TrimSpace(done)
+	if f == "" {
+		return streamed
+	}
+	s := strings.TrimSpace(streamed)
 	switch sv, fv := json.Valid([]byte(s)), json.Valid([]byte(f)); {
 	case fv && (!sv || len(f) > len(s)):
 		return done
-	case sv || f == "":
+	case sv:
 		return streamed
 	default:
 		return done
@@ -1004,6 +1045,214 @@ func pickArgs(streamed, done string) string {
 }
 
 func (d *responsesDecoder) decode(data string, emit func(Event)) error {
+	_, err := d.decodeBytes([]byte(data), false, emit)
+	return err
+}
+
+func (d *responsesDecoder) decodeBytes(data []byte, borrow bool, emit func(Event)) (bool, error) {
+	var topBuf [12]wire.TopLevelField
+	n, overflow, ok := wire.ScanTopLevelFields(data, topBuf[:])
+	if !ok {
+		return false, nil
+	}
+	if overflow {
+		return d.decodeFull(data, emit)
+	}
+	var typeRaw, deltaRaw, itemIDRaw, outputIndexRaw []byte
+	var hasType, hasDelta, hasItemID, hasOutIdx, hasFold bool
+	for i := range n {
+		f := topBuf[i]
+		switch {
+		case f.KeyEquals(data, "type"):
+			typeRaw, hasType = f.ValRaw(data), true
+		case f.KeyEquals(data, "delta"):
+			deltaRaw, hasDelta = f.ValRaw(data), true
+		case f.KeyEquals(data, "item_id"):
+			itemIDRaw, hasItemID = f.ValRaw(data), true
+		case f.KeyEquals(data, "output_index"):
+			outputIndexRaw, hasOutIdx = f.ValRaw(data), true
+		case f.KeyEquals(data, "item") || f.KeyEquals(data, "arguments") || f.KeyEquals(data, "response"):
+			hasFold = true
+		case fieldMayFold(data, f):
+			if f.KeyEqualFold(data, "type") || f.KeyEqualFold(data, "delta") ||
+				f.KeyEqualFold(data, "item_id") || f.KeyEqualFold(data, "output_index") ||
+				f.KeyEqualFold(data, "item") || f.KeyEqualFold(data, "arguments") ||
+				f.KeyEqualFold(data, "response") {
+				hasFold = true
+			}
+		}
+	}
+	if hasFold {
+		return d.decodeFull(data, emit)
+	}
+	if !hasType {
+		return false, nil
+	}
+	ended := isUpstreamEndType(typeRaw)
+	if len(typeRaw) < 2 || typeRaw[0] != '"' {
+		return ended, nil
+	}
+	switch {
+	case wire.JSONStringEquals(typeRaw, "response.output_text.delta"):
+		return d.decodeFastTextDelta(data, KText, deltaRaw, hasDelta, itemIDRaw, hasItemID, outputIndexRaw, hasOutIdx, borrow, emit)
+	case wire.JSONStringEquals(typeRaw, "response.reasoning_summary_text.delta"),
+		wire.JSONStringEquals(typeRaw, "response.reasoning_text.delta"),
+		wire.JSONStringEquals(typeRaw, "response.reasoning.delta"),
+		wire.JSONStringEquals(typeRaw, "response.reasoning_summary.delta"):
+		return d.decodeFastTextDelta(data, KThink, deltaRaw, hasDelta, itemIDRaw, hasItemID, outputIndexRaw, hasOutIdx, borrow, emit)
+	case wire.JSONStringEquals(typeRaw, "response.function_call_arguments.delta"):
+		if d.giving != nil || len(d.waiting) > 0 {
+			return d.decodeFull(data, emit)
+		}
+		var itemIDBytes []byte
+		if hasItemID && !isJSONNull(itemIDRaw) {
+			nextIDBuf, idb, iok := decodeScratchValidatedString(d.idBuf, itemIDRaw)
+			if !iok {
+				return d.decodeFull(data, emit)
+			}
+			d.idBuf = nextIDBuf
+			itemIDBytes = idb
+		}
+		hasIdx := false
+		idx := 0
+		if hasOutIdx && !isJSONNull(outputIndexRaw) {
+			var iok bool
+			idx, iok = parseJSONInt(outputIndexRaw)
+			if !iok {
+				return d.decodeFull(data, emit)
+			}
+			hasIdx = true
+		}
+		if d.calling && d.active != nil {
+			if d.active.matchesExplicitBytes(itemIDBytes, hasIdx, idx) {
+				if d.active.itemID == "" && len(itemIDBytes) > 0 {
+					d.active.itemID = string(itemIDBytes)
+				}
+				if !d.active.hasIndex && hasIdx {
+					d.active.index = idx
+					d.active.hasIndex = true
+				}
+			} else if len(itemIDBytes) > 0 || hasIdx {
+				return false, nil
+			}
+		} else if len(d.releasedIDs) > 0 || len(d.releasedIdx) > 0 {
+			if len(itemIDBytes) > 0 {
+				if _, rel := d.releasedIDs[string(itemIDBytes)]; rel {
+					return false, nil
+				}
+			} else if hasIdx {
+				if _, rel := d.releasedIdx[idx]; rel {
+					return false, nil
+				}
+			}
+		}
+		if d.calling {
+			nextDst, val, tok := decodeScratchValidatedString(d.strBuf, deltaRaw)
+			if !tok {
+				d.idBuf = capScratch(d.idBuf)
+				return d.decodeFull(data, emit)
+			}
+			d.strBuf = nextDst
+			if len(val) > 0 {
+				d.args = append(d.args, val...)
+				d.argsTracker.feedBytes(val)
+			}
+			d.strBuf = capScratch(d.strBuf)
+			d.idBuf = capScratch(d.idBuf)
+			return false, nil
+		}
+		nextDst, txt, txtBuf, rawJSON, tok := decodeValidatedEventText(d.strBuf, deltaRaw, borrow)
+		if !tok {
+			d.idBuf = capScratch(d.idBuf)
+			return d.decodeFull(data, emit)
+		}
+		d.strBuf = nextDst
+		emit(Event{Kind: KToolArgs, Text: txt, textBuf: txtBuf, rawJSON: rawJSON})
+		d.strBuf = capScratch(d.strBuf)
+		d.idBuf = capScratch(d.idBuf)
+		return false, nil
+	case wire.JSONStringEquals(typeRaw, "response.created"),
+		wire.JSONStringEquals(typeRaw, "response.output_item.added"),
+		wire.JSONStringEquals(typeRaw, "response.function_call_arguments.done"),
+		wire.JSONStringEquals(typeRaw, "response.output_item.done"),
+		wire.JSONStringEquals(typeRaw, "response.completed"),
+		wire.JSONStringEquals(typeRaw, "response.incomplete"),
+		wire.JSONStringEquals(typeRaw, "response.failed"),
+		wire.JSONStringEquals(typeRaw, "error"):
+		fullEnded, err := d.decodeFull(data, emit)
+		return ended || fullEnded, err
+	default:
+		return ended, nil
+	}
+}
+
+func (d *responsesDecoder) decodeFastTextDelta(
+	data []byte,
+	kind EventKind,
+	deltaRaw []byte,
+	hasDelta bool,
+	itemIDRaw []byte,
+	hasItemID bool,
+	outputIndexRaw []byte,
+	hasOutIdx bool,
+	borrow bool,
+	emit func(Event),
+) (bool, error) {
+	var itemIDBytes []byte
+	if hasItemID && !isJSONNull(itemIDRaw) {
+		nextIDBuf, idb, iok := decodeScratchValidatedString(d.idBuf, itemIDRaw)
+		if !iok {
+			return d.decodeFull(data, emit)
+		}
+		d.idBuf = nextIDBuf
+		itemIDBytes = idb
+	}
+	hasIdx := false
+	idx := 0
+	if hasOutIdx && !isJSONNull(outputIndexRaw) {
+		var iok bool
+		idx, iok = parseJSONInt(outputIndexRaw)
+		if !iok {
+			return d.decodeFull(data, emit)
+		}
+		hasIdx = true
+	}
+	var txt string
+	var txtBuf, rawJSON []byte
+	if hasDelta {
+		var tok bool
+		d.strBuf, txt, txtBuf, rawJSON, tok = decodeValidatedEventText(d.strBuf, deltaRaw, borrow)
+		if !tok {
+			return d.decodeFull(data, emit)
+		}
+	}
+	ev := Event{Kind: kind, Text: txt, textBuf: txtBuf, rawJSON: rawJSON}
+	if ev.hasText() {
+		if len(itemIDBytes) == 0 && !hasIdx {
+			if kind == KText {
+				d.streamedAnonText = true
+			} else {
+				d.streamedAnonThink = true
+			}
+		} else {
+			d.markEmittedBytes(itemIDBytes, hasIdx, idx)
+		}
+	}
+	if d.calling && d.deferWhileCalling(ev, emit) {
+		d.strBuf = capScratch(d.strBuf)
+		d.idBuf = capScratch(d.idBuf)
+		return false, nil
+	}
+	if d.calling || len(d.deferred) > 0 {
+		d.endCall(emit)
+	}
+	emit(ev)
+	d.strBuf = capScratch(d.strBuf)
+	d.idBuf = capScratch(d.idBuf)
+	return false, nil
+}
+
+func (d *responsesDecoder) decodeFull(data []byte, emit func(Event)) (bool, error) {
 	var ev struct {
 		Type        string `json:"type"`
 		Delta       string `json:"delta"`
@@ -1023,8 +1272,22 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			Output []rItem         `json:"output"`
 		} `json:"response"`
 	}
-	if json.Unmarshal([]byte(data), &ev) != nil {
-		return nil
+	if json.Unmarshal(data, &ev) != nil {
+		var typOnly struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(data, &typOnly) == nil {
+			switch typOnly.Type {
+			case "message_stop", "error", "response.completed", "response.incomplete", "response.failed":
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	ended := false
+	switch ev.Type {
+	case "message_stop", "error", "response.completed", "response.incomplete", "response.failed":
+		ended = true
 	}
 	switch ev.Type {
 	case "response.created":
@@ -1035,27 +1298,27 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 	case "response.output_item.added":
 		if ev.Item.Type == "function_call" && d.giving == nil {
 			if ev.Item.ID != "" || ev.OutputIndex != nil {
-				c := &rCall{itemID: ev.Item.ID, callID: ev.Item.CallID, lines: []string{data}}
+				c := &rCall{itemID: ev.Item.ID, callID: ev.Item.CallID, lines: [][]byte{append([]byte(nil), data...)}}
 				if ev.OutputIndex != nil {
 					c.index = *ev.OutputIndex
 					c.hasIndex = true
 				}
 				d.waiting = append(d.waiting, c)
 				d.lastAdded = c
-				return nil
+				return ended, nil
 			}
 			if err := d.giveWaitingWhere(false, true, emit); err != nil {
-				return err
+				return ended, err
 			}
 			d.lastAdded = nil
 		}
 		if ev.Item.Type == "reasoning" {
 			if d.deferWhileCalling(Event{Kind: KThinkStart, ID: ev.Item.ID}, emit) {
-				return nil
+				return ended, nil
 			}
 		}
 		if ev.Item.Type == "message" && d.callIncomplete() {
-			return nil
+			return ended, nil
 		}
 		d.endCall(emit)
 		if ev.Item.Type == "function_call" {
@@ -1078,7 +1341,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			}
 		}
 		if d.deferWhileCalling(Event{Kind: KText, Text: ev.Delta}, emit) {
-			return nil
+			return ended, nil
 		}
 		d.endCall(emit)
 		emit(Event{Kind: KText, Text: ev.Delta})
@@ -1092,7 +1355,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			}
 		}
 		if d.deferWhileCalling(Event{Kind: KThink, Text: ev.Delta}, emit) {
-			return nil
+			return ended, nil
 		}
 		d.endCall(emit)
 		emit(Event{Kind: KThink, Text: ev.Delta})
@@ -1100,22 +1363,24 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
 				c.mergeIdentity(ev.ItemID, ev.OutputIndex)
-				c.lines = append(c.lines, data)
-				c.argBuf.WriteString(ev.Delta)
+				c.lines = append(c.lines, append([]byte(nil), data...))
+				c.argBuf = append(c.argBuf, ev.Delta...)
+				c.argTracker.feed(ev.Delta)
 				if ev.ItemID == "" && ev.OutputIndex == nil {
 					c.anonArgs = true
 				}
 				if d.calling {
-					return nil
+					return ended, nil
 				}
-				return d.give(c, emit)
+				return ended, d.give(c, emit)
 			}
 			if d.skipEvent(ev.ItemID, ev.OutputIndex) {
-				return nil
+				return ended, nil
 			}
 		}
 		if d.calling {
-			d.args.WriteString(ev.Delta)
+			d.args = append(d.args, ev.Delta...)
+			d.argsTracker.feed(ev.Delta)
 		} else {
 			emit(Event{Kind: KToolArgs, Text: ev.Delta})
 		}
@@ -1123,15 +1388,15 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if d.giving == nil {
 			if c := d.waitingCall(ev.ItemID, ev.OutputIndex); c != nil {
 				c.mergeIdentity(ev.ItemID, ev.OutputIndex)
-				c.lines = append(c.lines, data)
+				c.lines = append(c.lines, append([]byte(nil), data...))
 				c.done = true
 				if ev.ItemID == "" && ev.OutputIndex == nil {
 					c.anonArgs = true
 				}
-				return nil
+				return ended, nil
 			}
 			if d.skipEvent(ev.ItemID, ev.OutputIndex) {
-				return nil
+				return ended, nil
 			}
 		}
 		if d.calling && ev.Arguments != "" {
@@ -1142,18 +1407,18 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			if d.giving == nil {
 				if c := d.waitingCall(ev.Item.ID, ev.OutputIndex); c != nil {
 					c.mergeIdentity(ev.Item.ID, ev.OutputIndex)
-					c.lines = append(c.lines, data)
+					c.lines = append(c.lines, append([]byte(nil), data...))
 					c.ended = true
 					if d.lastAdded == c {
 						d.lastAdded = nil
 					}
 					if d.calling {
-						return nil
+						return ended, nil
 					}
-					return d.give(c, emit)
+					return ended, d.give(c, emit)
 				}
 				if d.skipEvent(ev.Item.ID, ev.OutputIndex) {
-					return nil
+					return ended, nil
 				}
 			}
 			if ev.Item.Arguments != "" {
@@ -1162,7 +1427,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 			d.endCall(emit)
 			if d.giving == nil {
 				if err := d.giveWaiting(false, emit); err != nil {
-					return err
+					return ended, err
 				}
 			}
 		}
@@ -1170,12 +1435,12 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		if ev.Type == "response.failed" || len(ev.Response.Error) > 0 && string(ev.Response.Error) != "null" {
 			d.endCall(emit)
 			emit(Event{Kind: KError})
-			return nil
+			return ended, nil
 		}
 		d.supplementCallArgs(ev.Response.Output)
 		d.endCall(emit)
 		if err := d.giveWaiting(true, emit); err != nil {
-			return err
+			return ended, err
 		}
 		if len(ev.Response.Output) > 0 {
 			d.emitListedOutput(ev.Response.Output, ev.Type == "response.completed" && ev.Response.Status != "incomplete", emit)
@@ -1195,7 +1460,7 @@ func (d *responsesDecoder) decode(data string, emit func(Event)) error {
 		d.endCall(emit)
 		emit(Event{Kind: KError})
 	}
-	return nil
+	return ended, nil
 }
 
 // external: OpenAI validates that tool_search_call and custom_tool_call item ID prefixes match their type.
@@ -1205,23 +1470,30 @@ var openaiItemPrefix = map[string]string{
 }
 
 type responsesEncoder struct {
-	w        *wire.SSEWriter
-	clk      clock.Clock
-	model    string
-	id       string
-	created  int64
-	seq      int
-	started  bool
-	item     int
-	open     Kind
-	itemID   string
-	text     strings.Builder
-	thinkNew bool
-	thinkID  string
-	output   []any
-	col      collector
-	named    map[string]nsTool
-	call     Part
+	w          *wire.SSEWriter
+	clk        clock.Clock
+	model      string
+	id         string
+	created    int64
+	seq        int
+	started    bool
+	item       int
+	open       Kind
+	itemID     string
+	itemIDJSON []byte
+	text       strings.Builder
+	thinkNew   bool
+	thinkID    string
+	output     []any
+	meta       streamMeta
+	named      map[string]nsTool
+	call       Part
+	buf        []byte
+}
+
+func (e *responsesEncoder) emitBuf(typ string, b []byte) {
+	_ = e.w.EventBytes(typ, b)
+	e.buf = capScratch(b)
 }
 
 func callTo(item map[string]any, name string, named map[string]nsTool) map[string]any {
@@ -1297,24 +1569,132 @@ func (e *responsesEncoder) start(ev Event) {
 	e.send("response.in_progress", map[string]any{"response": e.response("in_progress", nil)})
 }
 
+func appendResponsesUsage(b []byte, u Usage) []byte {
+	in := u.prompt()
+	b = append(b, `{"input_tokens":`...)
+	b = strconv.AppendInt(b, int64(in), 10)
+	b = append(b, `,"input_tokens_details":{"cache_write_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.CacheWrite), 10)
+	b = append(b, `,"cached_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.CacheRead), 10)
+	b = append(b, `},"output_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.Output), 10)
+	b = append(b, `,"output_tokens_details":{"reasoning_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.Reasoning), 10)
+	b = append(b, `},"total_tokens":`...)
+	b = strconv.AppendInt(b, int64(in+u.Output), 10)
+	return append(b, '}')
+}
+
 func (e *responsesEncoder) closeItem() {
 	if e.open == "" {
 		return
 	}
-	var item any
 	switch e.open {
 	case Text:
 		t := e.text.String()
-		e.send("response.output_text.done", map[string]any{"item_id": e.itemID, "output_index": e.item, "content_index": 0, "text": t, "logprobs": []any{}})
-		part := map[string]any{"type": "output_text", "text": t, "annotations": []any{}, "logprobs": []any{}}
-		e.send("response.content_part.done", map[string]any{"item_id": e.itemID, "output_index": e.item, "content_index": 0, "part": part})
-		item = map[string]any{"id": e.itemID, "type": "message", "role": "assistant", "status": "completed", "content": []map[string]any{part}}
+		textJSON := appendJSONString(make([]byte, 0, len(t)+2), t)
+		need := len(textJSON) + len(e.itemIDJSON) + 200
+		if cap(e.buf) < need {
+			e.buf = make([]byte, 0, need)
+		}
+		b := append(e.buf[:0], `{"content_index":0,"item_id":`...)
+		b = append(b, e.itemIDJSON...)
+		b = append(b, `,"logprobs":[],"output_index":`...)
+		b = strconv.AppendInt(b, int64(e.item), 10)
+		b = append(b, `,"sequence_number":`...)
+		b = strconv.AppendInt(b, int64(e.seq), 10)
+		b = append(b, `,"text":`...)
+		b = append(b, textJSON...)
+		b = append(b, `,"type":"response.output_text.done"}`...)
+		e.seq++
+		_ = e.w.EventBytes("response.output_text.done", b)
+
+		b = append(b[:0], `{"content_index":0,"item_id":`...)
+		b = append(b, e.itemIDJSON...)
+		b = append(b, `,"output_index":`...)
+		b = strconv.AppendInt(b, int64(e.item), 10)
+		b = append(b, `,"part":{"annotations":[],"logprobs":[],"text":`...)
+		b = append(b, textJSON...)
+		b = append(b, `,"type":"output_text"},"sequence_number":`...)
+		b = strconv.AppendInt(b, int64(e.seq), 10)
+		b = append(b, `,"type":"response.content_part.done"}`...)
+		e.seq++
+		_ = e.w.EventBytes("response.content_part.done", b)
+
+		itemBytes := make([]byte, 0, len(textJSON)+len(e.itemIDJSON)+128)
+		itemBytes = append(itemBytes, `{"content":[{"annotations":[],"logprobs":[],"text":`...)
+		itemBytes = append(itemBytes, textJSON...)
+		itemBytes = append(itemBytes, `,"type":"output_text"}],"id":`...)
+		itemBytes = append(itemBytes, e.itemIDJSON...)
+		itemBytes = append(itemBytes, `,"role":"assistant","status":"completed","type":"message"}`...)
+
+		b = append(b[:0], `{"item":`...)
+		b = append(b, itemBytes...)
+		b = append(b, `,"output_index":`...)
+		b = strconv.AppendInt(b, int64(e.item), 10)
+		b = append(b, `,"sequence_number":`...)
+		b = strconv.AppendInt(b, int64(e.seq), 10)
+		b = append(b, `,"type":"response.output_item.done"}`...)
+		e.seq++
+		_ = e.w.EventBytes("response.output_item.done", b)
+		e.buf = b[:0]
+
+		e.output = append(e.output, json.RawMessage(itemBytes))
+		e.open, e.text = "", strings.Builder{}
+		return
 	case Thinking:
 		t := e.text.String()
-		e.send("response.reasoning_summary_text.done", map[string]any{"item_id": e.itemID, "output_index": e.item, "summary_index": 0, "text": t})
-		part := map[string]any{"type": "summary_text", "text": t}
-		e.send("response.reasoning_summary_part.done", map[string]any{"item_id": e.itemID, "output_index": e.item, "summary_index": 0, "part": part})
-		item = map[string]any{"id": e.itemID, "type": "reasoning", "status": "completed", "summary": []map[string]any{part}}
+		textJSON := appendJSONString(make([]byte, 0, len(t)+2), t)
+		need := len(textJSON) + len(e.itemIDJSON) + 200
+		if cap(e.buf) < need {
+			e.buf = make([]byte, 0, need)
+		}
+		b := append(e.buf[:0], `{"item_id":`...)
+		b = append(b, e.itemIDJSON...)
+		b = append(b, `,"output_index":`...)
+		b = strconv.AppendInt(b, int64(e.item), 10)
+		b = append(b, `,"sequence_number":`...)
+		b = strconv.AppendInt(b, int64(e.seq), 10)
+		b = append(b, `,"summary_index":0,"text":`...)
+		b = append(b, textJSON...)
+		b = append(b, `,"type":"response.reasoning_summary_text.done"}`...)
+		e.seq++
+		_ = e.w.EventBytes("response.reasoning_summary_text.done", b)
+
+		b = append(b[:0], `{"item_id":`...)
+		b = append(b, e.itemIDJSON...)
+		b = append(b, `,"output_index":`...)
+		b = strconv.AppendInt(b, int64(e.item), 10)
+		b = append(b, `,"part":{"text":`...)
+		b = append(b, textJSON...)
+		b = append(b, `,"type":"summary_text"},"sequence_number":`...)
+		b = strconv.AppendInt(b, int64(e.seq), 10)
+		b = append(b, `,"summary_index":0,"type":"response.reasoning_summary_part.done"}`...)
+		e.seq++
+		_ = e.w.EventBytes("response.reasoning_summary_part.done", b)
+
+		itemBytes := make([]byte, 0, len(textJSON)+len(e.itemIDJSON)+112)
+		itemBytes = append(itemBytes, `{"id":`...)
+		itemBytes = append(itemBytes, e.itemIDJSON...)
+		itemBytes = append(itemBytes, `,"status":"completed","summary":[{"text":`...)
+		itemBytes = append(itemBytes, textJSON...)
+		itemBytes = append(itemBytes, `,"type":"summary_text"}],"type":"reasoning"}`...)
+
+		b = append(b[:0], `{"item":`...)
+		b = append(b, itemBytes...)
+		b = append(b, `,"output_index":`...)
+		b = strconv.AppendInt(b, int64(e.item), 10)
+		b = append(b, `,"sequence_number":`...)
+		b = strconv.AppendInt(b, int64(e.seq), 10)
+		b = append(b, `,"type":"response.output_item.done"}`...)
+		e.seq++
+		_ = e.w.EventBytes("response.output_item.done", b)
+		e.buf = b[:0]
+
+		e.output = append(e.output, json.RawMessage(itemBytes))
+		e.open, e.text = "", strings.Builder{}
+		return
 	case ToolCall:
 		args := strings.TrimSpace(e.text.String())
 		if args == "" {
@@ -1324,11 +1704,11 @@ func (e *responsesEncoder) closeItem() {
 		if q := e.named[p.Name]; !q.Search && !q.Custom {
 			e.send("response.function_call_arguments.done", callTo(map[string]any{"item_id": e.itemID, "output_index": e.item, "call_id": p.ID, "arguments": args}, p.Name, e.named))
 		}
-		item = callTo(map[string]any{"id": e.itemID, "type": "function_call", "status": "completed", "call_id": p.ID, "arguments": args}, p.Name, e.named)
+		item := callTo(map[string]any{"id": e.itemID, "type": "function_call", "status": "completed", "call_id": p.ID, "arguments": args}, p.Name, e.named)
+		e.send("response.output_item.done", map[string]any{"output_index": e.item, "item": item})
+		e.output = append(e.output, item)
+		e.open, e.text = "", strings.Builder{}
 	}
-	e.send("response.output_item.done", map[string]any{"output_index": e.item, "item": item})
-	e.output = append(e.output, item)
-	e.open, e.text = "", strings.Builder{}
 }
 
 func (e *responsesEncoder) openItem(k Kind, prefix string, item map[string]any) {
@@ -1338,6 +1718,7 @@ func (e *responsesEncoder) openItem(k Kind, prefix string, item map[string]any) 
 	if k == Thinking && e.thinkID != "" {
 		e.itemID = e.thinkID
 	}
+	e.itemIDJSON = appendJSONString(e.itemIDJSON[:0], e.itemID)
 	e.thinkNew, e.thinkID = false, ""
 	item["id"] = e.itemID
 	item["status"] = "in_progress"
@@ -1352,7 +1733,7 @@ func (e *responsesEncoder) event(ev Event) {
 	case KStart:
 		e.start(ev)
 	case KText:
-		if ev.Text == "" {
+		if !ev.hasText() {
 			return
 		}
 		if e.open != Text {
@@ -1362,10 +1743,20 @@ func (e *responsesEncoder) event(ev Event) {
 				"part": map[string]any{"type": "output_text", "text": "", "annotations": []any{}, "logprobs": []any{}},
 			})
 		}
-		e.text.WriteString(ev.Text)
-		e.send("response.output_text.delta", map[string]any{"item_id": e.itemID, "output_index": e.item, "content_index": 0, "delta": ev.Text, "logprobs": []any{}})
+		ev.writeTextTo(&e.text)
+		b := append(e.buf[:0], `{"content_index":0,"delta":`...)
+		b = ev.appendJSONText(b)
+		b = append(b, `,"item_id":`...)
+		b = append(b, e.itemIDJSON...)
+		b = append(b, `,"logprobs":[],"output_index":`...)
+		b = strconv.AppendInt(b, int64(e.item), 10)
+		b = append(b, `,"sequence_number":`...)
+		b = strconv.AppendInt(b, int64(e.seq), 10)
+		b = append(b, `,"type":"response.output_text.delta"}`...)
+		e.seq++
+		e.emitBuf("response.output_text.delta", b)
 	case KThink:
-		if ev.Text == "" {
+		if !ev.hasText() {
 			return
 		}
 		if e.open != Thinking || e.thinkNew {
@@ -1375,8 +1766,18 @@ func (e *responsesEncoder) event(ev Event) {
 				"part": map[string]any{"type": "summary_text", "text": ""},
 			})
 		}
-		e.text.WriteString(ev.Text)
-		e.send("response.reasoning_summary_text.delta", map[string]any{"item_id": e.itemID, "output_index": e.item, "summary_index": 0, "delta": ev.Text})
+		ev.writeTextTo(&e.text)
+		b := append(e.buf[:0], `{"delta":`...)
+		b = ev.appendJSONText(b)
+		b = append(b, `,"item_id":`...)
+		b = append(b, e.itemIDJSON...)
+		b = append(b, `,"output_index":`...)
+		b = strconv.AppendInt(b, int64(e.item), 10)
+		b = append(b, `,"sequence_number":`...)
+		b = strconv.AppendInt(b, int64(e.seq), 10)
+		b = append(b, `,"summary_index":0,"type":"response.reasoning_summary_text.delta"}`...)
+		e.seq++
+		e.emitBuf("response.reasoning_summary_text.delta", b)
 	case KThinkStart:
 		e.thinkNew, e.thinkID = true, ""
 		if strings.HasPrefix(ev.ID, "rs_") {
@@ -1389,20 +1790,30 @@ func (e *responsesEncoder) event(ev Event) {
 		item := callTo(map[string]any{"type": "function_call", "call_id": ev.ID, "arguments": ""}, ev.Name, e.named)
 		e.openItem(ToolCall, itemPrefix(item), item)
 		e.call = Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name}
-		e.col.add(ev)
+		e.meta.add(ev)
 		return
 	case KToolArgs:
-		if e.open == ToolCall && ev.Text != "" {
-			e.text.WriteString(ev.Text)
+		if e.open == ToolCall && ev.hasText() {
+			ev.writeTextTo(&e.text)
 			if !e.named[e.call.Name].Custom {
-				e.send("response.function_call_arguments.delta", map[string]any{"item_id": e.itemID, "output_index": e.item, "delta": ev.Text})
+				b := append(e.buf[:0], `{"delta":`...)
+				b = ev.appendJSONText(b)
+				b = append(b, `,"item_id":`...)
+				b = append(b, e.itemIDJSON...)
+				b = append(b, `,"output_index":`...)
+				b = strconv.AppendInt(b, int64(e.item), 10)
+				b = append(b, `,"sequence_number":`...)
+				b = strconv.AppendInt(b, int64(e.seq), 10)
+				b = append(b, `,"type":"response.function_call_arguments.delta"}`...)
+				e.seq++
+				e.emitBuf("response.function_call_arguments.delta", b)
 			}
 		}
 	case KError:
 		e.closeItem()
 		e.send("response.failed", map[string]any{"response": e.response("failed", map[string]any{"error": map[string]any{"code": "server_error", "message": errorEventText(ev)}})})
 	}
-	e.col.add(ev)
+	e.meta.add(ev)
 }
 
 // external: Codex idle timeouts count only SSE events and ignore SSE comments, so re-emit response.in_progress.
@@ -1419,18 +1830,50 @@ func (e *responsesEncoder) finish() {
 		e.start(Event{})
 	}
 	e.closeItem()
-	res := e.col.finish()
+	stop := e.meta.finalStop()
 	status, typ := "completed", "response.completed"
-	extra := map[string]any{"usage": res.Usage.responses(), "incomplete_details": nil}
-	if res.Stop == "length" || res.Stop == "filter" {
+	incompleteReason := ""
+	if stop == "length" || stop == "filter" {
 		status, typ = "incomplete", "response.incomplete"
-		reason := "max_output_tokens"
-		if res.Stop == "filter" {
-			reason = "content_filter"
+		incompleteReason = "max_output_tokens"
+		if stop == "filter" {
+			incompleteReason = "content_filter"
 		}
-		extra["incomplete_details"] = map[string]any{"reason": reason}
 	}
-	e.send(typ, map[string]any{"response": e.response(status, extra)})
+	b := append(e.buf[:0], `{"response":{"created_at":`...)
+	b = strconv.AppendInt(b, e.created, 10)
+	b = append(b, `,"id":`...)
+	b = appendJSONString(b, e.id)
+	if incompleteReason == "" {
+		b = append(b, `,"incomplete_details":null,"model":`...)
+	} else {
+		b = append(b, `,"incomplete_details":{"reason":`...)
+		b = appendJSONString(b, incompleteReason)
+		b = append(b, `},"model":`...)
+	}
+	b = appendJSONString(b, e.model)
+	b = append(b, `,"object":"response","output":[`...)
+	for i, it := range e.output {
+		if i > 0 {
+			b = append(b, ',')
+		}
+		if raw, ok := it.(json.RawMessage); ok {
+			b = append(b, raw...)
+		} else {
+			b = append(b, marshal(it)...)
+		}
+	}
+	b = append(b, `],"parallel_tool_calls":true,"status":`...)
+	b = appendJSONString(b, status)
+	b = append(b, `,"tool_choice":"auto","tools":[],"usage":`...)
+	b = appendResponsesUsage(b, e.meta.usage)
+	b = append(b, `},"sequence_number":`...)
+	b = strconv.AppendInt(b, int64(e.seq), 10)
+	b = append(b, `,"type":`...)
+	b = appendJSONString(b, typ)
+	b = append(b, '}')
+	e.seq++
+	e.emitBuf(typ, b)
 }
 
 func renderResponses(res Result, model string, named map[string]nsTool, clk clock.Clock) []byte {

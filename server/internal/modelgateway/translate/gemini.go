@@ -943,20 +943,169 @@ type geminiDecoder struct {
 	stopped bool
 	usage   *Usage
 	prompt  meter.PromptCount
+	strBuf  []byte
 }
 
 func (d *geminiDecoder) decode(data string, emit func(Event)) error {
+	_, err := d.decodeBytes([]byte(data), false, emit)
+	return err
+}
+
+func (d *geminiDecoder) decodeBytes(data []byte, borrow bool, emit func(Event)) (bool, error) {
+	if !d.started || d.stopped {
+		return d.decodeFull(data, emit)
+	}
+	var topBuf [10]wire.TopLevelField
+	n, overflow, ok := wire.ScanTopLevelFields(data, topBuf[:])
+	if !ok {
+		return false, nil
+	}
+	if overflow {
+		return d.decodeFull(data, emit)
+	}
+	var candsRaw, usageRaw, respRaw, errRaw []byte
+	var hasCands, hasFold bool
+	for i := range n {
+		f := topBuf[i]
+		switch {
+		case f.KeyEquals(data, "candidates"):
+			candsRaw, hasCands = f.ValRaw(data), true
+		case f.KeyEquals(data, "usageMetadata"):
+			usageRaw = f.ValRaw(data)
+		case f.KeyEquals(data, "response"):
+			respRaw = f.ValRaw(data)
+		case f.KeyEquals(data, "error"):
+			errRaw = f.ValRaw(data)
+		case f.KeyEquals(data, "modelVersion") || f.KeyEquals(data, "responseId"):
+			if v := f.ValRaw(data); !isJSONNull(v) && (len(v) < 2 || v[0] != '"') {
+				hasFold = true
+			}
+		case f.KeyEqualFold(data, "candidates") || f.KeyEqualFold(data, "usagemetadata") ||
+			f.KeyEqualFold(data, "response") || f.KeyEqualFold(data, "error") ||
+			f.KeyEqualFold(data, "modelversion") || f.KeyEqualFold(data, "responseid"):
+			hasFold = true
+		}
+	}
+	if hasFold || (len(errRaw) > 0 && !isJSONNull(errRaw)) || (len(respRaw) > 0 && !isJSONNull(respRaw)) || (len(usageRaw) > 0 && !isJSONNull(usageRaw)) {
+		return d.decodeFull(data, emit)
+	}
+	if !hasCands || isJSONNull(candsRaw) {
+		return false, nil
+	}
+	var cSpans [2]wire.Span
+	cn, cOver, cok := wire.ScanArraySpans(candsRaw, cSpans[:])
+	if !cok || cOver || cn != 1 {
+		return d.decodeFull(data, emit)
+	}
+	candRaw := candsRaw[cSpans[0].Start:cSpans[0].End]
+	var candBuf [8]wire.TopLevelField
+	cfn, cfOver, cfok := wire.ScanTopLevelFields(candRaw, candBuf[:])
+	if !cfok || cfOver {
+		return d.decodeFull(data, emit)
+	}
+	var contentRaw, finishRaw []byte
+	var hasContent, candFold bool
+	for i := range cfn {
+		f := candBuf[i]
+		switch {
+		case f.KeyEquals(candRaw, "content"):
+			contentRaw, hasContent = f.ValRaw(candRaw), true
+		case f.KeyEquals(candRaw, "finishReason"):
+			finishRaw = f.ValRaw(candRaw)
+		case f.KeyEqualFold(candRaw, "content") || f.KeyEqualFold(candRaw, "finishreason"):
+			candFold = true
+		}
+	}
+	if candFold || (len(finishRaw) > 0 && !isJSONNull(finishRaw) && !wire.JSONStringEquals(finishRaw, "")) {
+		return d.decodeFull(data, emit)
+	}
+	if !hasContent || isJSONNull(contentRaw) {
+		return false, nil
+	}
+	var ctBuf [6]wire.TopLevelField
+	ctn, ctOver, ctok := wire.ScanTopLevelFields(contentRaw, ctBuf[:])
+	if !ctok || ctOver {
+		return d.decodeFull(data, emit)
+	}
+	var partsRaw []byte
+	var hasParts, ctFold bool
+	for i := range ctn {
+		f := ctBuf[i]
+		switch {
+		case f.KeyEquals(contentRaw, "parts"):
+			partsRaw, hasParts = f.ValRaw(contentRaw), true
+		case f.KeyEqualFold(contentRaw, "parts"):
+			ctFold = true
+		}
+	}
+	if ctFold {
+		return d.decodeFull(data, emit)
+	}
+	if !hasParts || isJSONNull(partsRaw) {
+		return false, nil
+	}
+	var pSpans [2]wire.Span
+	pn, pOver, pok := wire.ScanArraySpans(partsRaw, pSpans[:])
+	if !pok || pOver || pn != 1 {
+		return d.decodeFull(data, emit)
+	}
+	partRaw := partsRaw[pSpans[0].Start:pSpans[0].End]
+	var pBuf [8]wire.TopLevelField
+	pfn, pfOver, pfok := wire.ScanTopLevelFields(partRaw, pBuf[:])
+	if !pfok || pfOver {
+		return d.decodeFull(data, emit)
+	}
+	var textRaw, thoughtRaw []byte
+	for i := range pfn {
+		f := pBuf[i]
+		switch {
+		case f.KeyEquals(partRaw, "text"):
+			textRaw = f.ValRaw(partRaw)
+		case f.KeyEquals(partRaw, "thought"):
+			thoughtRaw = f.ValRaw(partRaw)
+		default:
+			return d.decodeFull(data, emit)
+		}
+	}
+	isThought := false
+	if len(thoughtRaw) > 0 && !isJSONNull(thoughtRaw) {
+		switch string(thoughtRaw) {
+		case "true":
+			isThought = true
+		case "false":
+			isThought = false
+		default:
+			return d.decodeFull(data, emit)
+		}
+	}
+	nextDst, txt, txtBuf, rawJSON, tok := decodeValidatedEventText(d.strBuf, textRaw, borrow)
+	if !tok {
+		return d.decodeFull(data, emit)
+	}
+	d.strBuf = nextDst
+	if len(txtBuf) > 0 || txt != "" {
+		kind := KText
+		if isThought {
+			kind = KThink
+		}
+		emit(Event{Kind: kind, Text: txt, textBuf: txtBuf, rawJSON: rawJSON})
+	}
+	d.strBuf = capScratch(d.strBuf)
+	return false, nil
+}
+
+func (d *geminiDecoder) decodeFull(data []byte, emit func(Event)) (bool, error) {
 	var ch struct {
 		Response *geminiChunk    `json:"response"`
 		Error    json.RawMessage `json:"error"`
 		geminiChunk
 	}
-	if json.Unmarshal([]byte(data), &ch) != nil {
-		return nil
+	if json.Unmarshal(data, &ch) != nil {
+		return geminiChunkEndsBytes(data), nil
 	}
 	if len(ch.Error) > 0 && !bytes.Equal(bytes.TrimSpace(ch.Error), []byte("null")) {
 		emit(Event{Kind: KError})
-		return nil
+		return true, nil
 	}
 	c := ch.geminiChunk
 	if ch.Response != nil {
@@ -981,6 +1130,7 @@ func (d *geminiDecoder) decode(data string, emit func(Event)) error {
 		}
 		emit(Event{Kind: KStart, MsgID: c.ResponseID, Model: c.ModelVersion, Usage: prompt})
 	}
+	ended := false
 	for _, cand := range c.Candidates {
 		for _, p := range cand.Content.Parts {
 			switch {
@@ -1011,30 +1161,40 @@ func (d *geminiDecoder) decode(data string, emit func(Event)) error {
 				emit(Event{Kind: KText, Text: p.Text})
 			}
 		}
-		if cand.FinishReason != "" && !d.stopped {
-			d.stopped = true
-			stop := stopFromGemini(cand.FinishReason)
-			if d.tools && stop == "stop" {
-				stop = "tool"
+		if cand.FinishReason != "" {
+			ended = true
+			if !d.stopped {
+				d.stopped = true
+				stop := stopFromGemini(cand.FinishReason)
+				if d.tools && stop == "stop" {
+					stop = "tool"
+				}
+				emit(Event{Kind: KStop, Stop: stop})
 			}
-			emit(Event{Kind: KStop, Stop: stop})
 		}
 	}
 	if d.stopped && d.usage != nil {
 		emit(Event{Kind: KUsage, Usage: *d.usage})
 		d.usage = nil
 	}
-	return nil
+	return ended, nil
 }
 
 type geminiEncoder struct {
-	w       *wire.SSEWriter
-	model   string
-	id      string
-	started bool
-	tool    *Part
-	args    strings.Builder
-	col     collector
+	w         *wire.SSEWriter
+	model     string
+	id        string
+	started   bool
+	tool      *Part
+	args      strings.Builder
+	meta      streamMeta
+	chunkTail []byte
+	buf       []byte
+}
+
+func (e *geminiEncoder) emitBuf(b []byte) {
+	_ = e.w.EventBytes("", b)
+	e.buf = capScratch(b)
 }
 
 func (e *geminiEncoder) chunk(parts []map[string]any, finish string, usage map[string]any) {
@@ -1070,6 +1230,13 @@ func (e *geminiEncoder) start(ev Event) {
 	if ev.Model != "" {
 		e.model = ev.Model
 	}
+	tail := make([]byte, 0, 64+len(e.model)+len(e.id))
+	tail = append(tail, `,"role":"model"},"index":0}],"modelVersion":`...)
+	tail = appendJSONString(tail, e.model)
+	tail = append(tail, `,"responseId":`...)
+	tail = appendJSONString(tail, e.id)
+	tail = append(tail, '}')
+	e.chunkTail = tail
 	e.w.Begin()
 }
 
@@ -1092,30 +1259,45 @@ func (e *geminiEncoder) event(ev Event) {
 		e.start(ev)
 	case KText:
 		e.flushTool()
-		e.chunk(geminiParts([]Part{{Kind: Text, Text: ev.Text}}), "", nil)
+		if ev.hasText() {
+			b := append(e.buf[:0], `{"candidates":[{"content":{"parts":[{"text":`...)
+			b = ev.appendJSONText(b)
+			b = append(b, `}]`...)
+			b = append(b, e.chunkTail...)
+			e.emitBuf(b)
+		}
 	case KThink:
 		e.flushTool()
-		e.chunk(geminiParts([]Part{{Kind: Thinking, Text: ev.Text}}), "", nil)
+		if ev.hasText() {
+			b := append(e.buf[:0], `{"candidates":[{"content":{"parts":[{"text":`...)
+			b = ev.appendJSONText(b)
+			b = append(b, `,"thought":true}]`...)
+			b = append(b, e.chunkTail...)
+			e.emitBuf(b)
+		}
 	case KSig:
 		e.flushTool()
-		e.chunk([]map[string]any{{"text": "", "thought": true, "thoughtSignature": ev.Text}}, "", nil)
+		b := append(e.buf[:0], `{"candidates":[{"content":{"parts":[{"text":"","thought":true,"thoughtSignature":`...)
+		b = ev.appendJSONText(b)
+		b = append(b, `}]`...)
+		b = append(b, e.chunkTail...)
+		e.emitBuf(b)
 	case KToolStart:
 		e.flushTool()
 		e.tool = &Part{Kind: ToolCall, ID: ev.ID, Name: ev.Name}
 	case KToolArgs:
 		if e.tool != nil {
-			e.args.WriteString(ev.Text)
+			ev.writeTextTo(&e.args)
 		}
 	case KError:
-		e.w.Event("", map[string]any{
-			"error": map[string]any{
-				"code":    http.StatusBadGateway,
-				"message": errorEventText(ev),
-				"status":  "INTERNAL",
-			},
-		})
+		b := append(e.buf[:0], `{"error":{"code":`...)
+		b = strconv.AppendInt(b, http.StatusBadGateway, 10)
+		b = append(b, `,"message":`...)
+		b = appendJSONString(b, errorEventText(ev))
+		b = append(b, `,"status":"INTERNAL"}}`...)
+		e.emitBuf(b)
 	}
-	e.col.add(ev)
+	e.meta.add(ev)
 }
 
 func (e *geminiEncoder) finish() {
@@ -1123,8 +1305,7 @@ func (e *geminiEncoder) finish() {
 		e.start(Event{})
 	}
 	e.flushTool()
-	res := e.col.finish()
-	e.chunk(nil, stopToGemini(res.Stop), res.Usage.gemini())
+	e.chunk(nil, stopToGemini(e.meta.finalStop()), e.meta.usage.gemini())
 }
 
 func renderGemini(res Result, model string) []byte {
@@ -1165,8 +1346,8 @@ func GeminiUpstreamPathAndQuery(model string, stream bool, baseQuery string) (pa
 	return path, q.Encode()
 }
 
-func geminiChunkEnds(data string) bool {
-	if !strings.Contains(data, `"finishReason"`) && !strings.Contains(data, `"error"`) {
+func geminiChunkEndsBytes(data []byte) bool {
+	if !bytes.Contains(data, []byte(`"finishReason"`)) && !bytes.Contains(data, []byte(`"error"`)) {
 		return false
 	}
 	var ch struct {
@@ -1180,7 +1361,7 @@ func geminiChunkEnds(data string) bool {
 			FinishReason string `json:"finishReason"`
 		} `json:"candidates"`
 	}
-	if json.Unmarshal([]byte(data), &ch) != nil {
+	if json.Unmarshal(data, &ch) != nil {
 		return false
 	}
 	if len(ch.Error) > 0 && !bytes.Equal(bytes.TrimSpace(ch.Error), []byte("null")) {

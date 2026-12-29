@@ -564,6 +564,7 @@ type chatDecoder struct {
 	pendingTools map[int]*pendingChatTool
 	pendingOrder []int
 	pendingBytes int
+	strBuf       []byte
 }
 
 const (
@@ -894,13 +895,206 @@ func (d *chatDecoder) end(emit func(Event)) {
 }
 
 func (d *chatDecoder) decode(data string, emit func(Event)) error {
-	if strings.TrimSpace(data) == "[DONE]" {
+	_, err := d.decodeBytes([]byte(data), false, emit)
+	return err
+}
+
+func (d *chatDecoder) decodeBytes(data []byte, borrow bool, emit func(Event)) (bool, error) {
+	if bytes.Equal(bytes.TrimSpace(data), chatDoneBytes) {
 		if !d.flushPendingTools(emit) {
-			return nil
+			return true, nil
 		}
 		d.end(emit)
-		return nil
+		return true, nil
 	}
+	if !d.started {
+		return d.decodeFull(data, emit)
+	}
+	var topBuf [12]wire.TopLevelField
+	n, overflow, ok := wire.ScanTopLevelFields(data, topBuf[:])
+	if !ok {
+		return false, nil
+	}
+	if overflow {
+		return d.decodeFull(data, emit)
+	}
+	var choicesRaw, usageRaw, errorRaw []byte
+	var hasChoices, hasFold bool
+	for i := range n {
+		f := topBuf[i]
+		switch {
+		case f.KeyEquals(data, "choices"):
+			choicesRaw, hasChoices = f.ValRaw(data), true
+		case f.KeyEquals(data, "usage"):
+			usageRaw = f.ValRaw(data)
+		case f.KeyEquals(data, "error"):
+			errorRaw = f.ValRaw(data)
+		case f.KeyEquals(data, "id") || f.KeyEquals(data, "model"):
+			if v := f.ValRaw(data); !isJSONNull(v) && (len(v) < 2 || v[0] != '"') {
+				hasFold = true
+			}
+		case fieldMayFold(data, f):
+			if f.KeyEqualFold(data, "choices") || f.KeyEqualFold(data, "usage") ||
+				f.KeyEqualFold(data, "error") || f.KeyEqualFold(data, "id") || f.KeyEqualFold(data, "model") {
+				hasFold = true
+			}
+		}
+	}
+	if hasFold {
+		return d.decodeFull(data, emit)
+	}
+	if len(errorRaw) > 0 && !isJSONNull(errorRaw) {
+		return d.decodeFull(data, emit)
+	}
+	if len(usageRaw) > 0 && !isJSONNull(usageRaw) {
+		return d.decodeFull(data, emit)
+	}
+	if !hasChoices || isJSONNull(choicesRaw) {
+		return false, nil
+	}
+	var cSpans [1]wire.Span
+	cn, cOver, cok := wire.ScanArraySpans(choicesRaw, cSpans[:])
+	if !cok || cOver {
+		return d.decodeFull(data, emit)
+	}
+	if cn == 0 {
+		return false, nil
+	}
+	cRaw := choicesRaw[cSpans[0].Start:cSpans[0].End]
+	if isJSONNull(cRaw) {
+		return false, nil
+	}
+	var cBuf [8]wire.TopLevelField
+	cfn, cfOver, cfok := wire.ScanTopLevelFields(cRaw, cBuf[:])
+	if !cfok || cfOver {
+		return d.decodeFull(data, emit)
+	}
+	var indexRaw, deltaRaw, finishRaw []byte
+	var hasIndex, hasDelta, cFold bool
+	for i := range cfn {
+		f := cBuf[i]
+		switch {
+		case f.KeyEquals(cRaw, "index"):
+			indexRaw, hasIndex = f.ValRaw(cRaw), true
+		case f.KeyEquals(cRaw, "delta"):
+			deltaRaw, hasDelta = f.ValRaw(cRaw), true
+		case f.KeyEquals(cRaw, "finish_reason"):
+			finishRaw = f.ValRaw(cRaw)
+		case fieldMayFold(cRaw, f):
+			if f.KeyEqualFold(cRaw, "index") || f.KeyEqualFold(cRaw, "delta") || f.KeyEqualFold(cRaw, "finish_reason") {
+				cFold = true
+			}
+		}
+	}
+	if cFold {
+		return d.decodeFull(data, emit)
+	}
+	if len(finishRaw) > 0 && !isJSONNull(finishRaw) && !wire.JSONStringEquals(finishRaw, "") {
+		return d.decodeFull(data, emit)
+	}
+	if hasIndex && !isJSONNull(indexRaw) {
+		if !isNonNegJSONInt(indexRaw) {
+			return d.decodeFull(data, emit)
+		}
+		if d.choice == "" {
+			d.choice = string(indexRaw)
+		} else if string(indexRaw) != d.choice {
+			return false, nil
+		}
+	}
+	if !hasDelta || isJSONNull(deltaRaw) {
+		return false, nil
+	}
+	var dlBuf [10]wire.TopLevelField
+	dn, dOver, dok := wire.ScanTopLevelFields(deltaRaw, dlBuf[:])
+	if !dok || dOver {
+		return d.decodeFull(data, emit)
+	}
+	var contentRaw, rcRaw, rRaw, rtRaw, tcRaw []byte
+	var hasContent, hasRC, hasR, hasRT, hasTC, dFold bool
+	for i := range dn {
+		f := dlBuf[i]
+		switch {
+		case f.KeyEquals(deltaRaw, "content"):
+			contentRaw, hasContent = f.ValRaw(deltaRaw), true
+		case f.KeyEquals(deltaRaw, "reasoning_content"):
+			rcRaw, hasRC = f.ValRaw(deltaRaw), true
+		case f.KeyEquals(deltaRaw, "reasoning"):
+			rRaw, hasR = f.ValRaw(deltaRaw), true
+		case f.KeyEquals(deltaRaw, "reasoning_text"):
+			rtRaw, hasRT = f.ValRaw(deltaRaw), true
+		case f.KeyEquals(deltaRaw, "tool_calls"):
+			tcRaw, hasTC = f.ValRaw(deltaRaw), true
+		case fieldMayFold(deltaRaw, f):
+			if f.KeyEqualFold(deltaRaw, "content") || f.KeyEqualFold(deltaRaw, "reasoning_content") ||
+				f.KeyEqualFold(deltaRaw, "reasoning") || f.KeyEqualFold(deltaRaw, "reasoning_text") ||
+				f.KeyEqualFold(deltaRaw, "tool_calls") {
+				dFold = true
+			}
+		}
+	}
+	if dFold {
+		return d.decodeFull(data, emit)
+	}
+	if hasTC && !isJSONNull(tcRaw) && !isJSONEmptyArray(tcRaw) {
+		return d.decodeFull(data, emit)
+	}
+	if hasRC && !isJSONNull(rcRaw) && (len(rcRaw) < 2 || rcRaw[0] != '"') {
+		return d.decodeFull(data, emit)
+	}
+	if hasR && !isJSONNull(rRaw) && (len(rRaw) < 2 || rRaw[0] != '"') {
+		return d.decodeFull(data, emit)
+	}
+	if hasRT && !isJSONNull(rtRaw) && (len(rtRaw) < 2 || rtRaw[0] != '"') {
+		return d.decodeFull(data, emit)
+	}
+	if hasContent && !isJSONNull(contentRaw) && (len(contentRaw) < 2 || contentRaw[0] != '"') {
+		return d.decodeFull(data, emit)
+	}
+	var thinkRaw []byte
+	for _, cand := range [3][]byte{rcRaw, rRaw, rtRaw} {
+		if len(cand) > 2 && cand[0] == '"' {
+			thinkRaw = cand
+			break
+		}
+	}
+	if len(thinkRaw) > 0 {
+		nextDst, txt, txtBuf, rawJSON, tok := decodeValidatedEventText(d.strBuf, thinkRaw, borrow)
+		if !tok {
+			return d.decodeFull(data, emit)
+		}
+		d.strBuf = nextDst
+		if len(txtBuf) > 0 || txt != "" {
+			emit(Event{Kind: KThink, Text: txt, textBuf: txtBuf, rawJSON: rawJSON})
+		}
+		d.strBuf = capScratch(d.strBuf)
+	}
+	if hasContent && len(contentRaw) > 2 && contentRaw[0] == '"' {
+		if d.past && !d.thought {
+			nextDst, txt, txtBuf, rawJSON, tok := decodeValidatedEventText(d.strBuf, contentRaw, borrow)
+			if !tok {
+				return d.decodeFull(data, emit)
+			}
+			d.strBuf = nextDst
+			if len(txtBuf) > 0 || txt != "" {
+				emit(Event{Kind: KText, Text: txt, textBuf: txtBuf, rawJSON: rawJSON})
+			}
+			d.strBuf = capScratch(d.strBuf)
+		} else {
+			nextDst, txt, _, _, tok := decodeValidatedEventText(d.strBuf, contentRaw, false)
+			if !tok {
+				return d.decodeFull(data, emit)
+			}
+			d.strBuf = nextDst
+			if txt != "" {
+				d.text(txt, emit)
+			}
+		}
+	}
+	return false, nil
+}
+
+func (d *chatDecoder) decodeFull(data []byte, emit func(Event)) (bool, error) {
 	var ch struct {
 		ID      string `json:"id"`
 		Model   string `json:"model"`
@@ -918,12 +1112,12 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		Usage *meter.ChatUsage `json:"usage"`
 		Error json.RawMessage  `json:"error"`
 	}
-	if json.Unmarshal([]byte(data), &ch) != nil {
-		return nil
+	if json.Unmarshal(data, &ch) != nil {
+		return false, nil
 	}
 	if len(ch.Error) > 0 && string(ch.Error) != "null" {
 		emit(Event{Kind: KError})
-		return nil
+		return false, nil
 	}
 	if !d.started {
 		d.started, d.tool = true, -1
@@ -968,13 +1162,13 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 			if pt, ok := d.pendingTools[idx]; ok {
 				if d.tool < 0 && tc.Function.Name != "" {
 					if !d.bufferPendingTool(idx, tc.ID, tc.Function.Name, "", emit) {
-						return nil
+						return false, nil
 					}
 					d.emitPendingTool(pt, tc.Function.Arguments, emit)
 					continue
 				}
 				if !d.bufferPendingTool(idx, tc.ID, tc.Function.Name, tc.Function.Arguments, emit) {
-					return nil
+					return false, nil
 				}
 				continue
 			}
@@ -983,7 +1177,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 			} else if idx != d.tool || (tc.ID != "" && tc.ID != d.toolID) {
 				if tc.Function.Name == "" || (d.tool >= 0 && d.activeJSON.incomplete()) {
 					if !d.bufferPendingTool(idx, tc.ID, tc.Function.Name, tc.Function.Arguments, emit) {
-						return nil
+						return false, nil
 					}
 					continue
 				}
@@ -998,7 +1192,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		}
 		if c.FinishReason != "" {
 			if !d.flushPendingTools(emit) {
-				return nil
+				return false, nil
 			}
 			d.end(emit)
 			emit(Event{Kind: KStop, Stop: stopFromChat(c.FinishReason)})
@@ -1008,7 +1202,7 @@ func (d *chatDecoder) decode(data string, emit func(Event)) error {
 		u, hasInput := ch.Usage.Streamed(&d.prompt)
 		emit(Event{Kind: KUsage, Usage: fromMeterUsage(u), hasInput: hasInput})
 	}
-	return nil
+	return false, nil
 }
 
 func partsText(raw json.RawMessage) (text, think string, ok bool) {
@@ -1097,29 +1291,40 @@ func stopToChat(s string) string {
 	return "stop"
 }
 
-type chatEncoder struct {
-	w       *wire.SSEWriter
-	clk     clock.Clock
-	model   string
-	id      string
-	created int64
-	started bool
-	tool    int
-	col     collector
+func appendChatUsage(b []byte, u Usage) []byte {
+	in := u.prompt()
+	b = append(b, `{"completion_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.Output), 10)
+	b = append(b, `,"completion_tokens_details":{"reasoning_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.Reasoning), 10)
+	b = append(b, `},"prompt_tokens":`...)
+	b = strconv.AppendInt(b, int64(in), 10)
+	b = append(b, `,"prompt_tokens_details":{"cache_write_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.CacheWrite), 10)
+	b = append(b, `,"cached_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.CacheRead), 10)
+	b = append(b, `},"total_tokens":`...)
+	b = strconv.AppendInt(b, int64(in+u.Output), 10)
+	return append(b, '}')
 }
 
-func (e *chatEncoder) chunk(delta map[string]any, finish, usage any) {
-	choices := []map[string]any{}
-	if delta != nil || finish != nil {
-		if delta == nil {
-			delta = map[string]any{}
-		}
-		choices = append(choices, map[string]any{"index": 0, "delta": delta, "finish_reason": finish})
-	}
-	e.w.Event("", map[string]any{
-		"id": e.id, "object": "chat.completion.chunk", "created": e.created,
-		"model": e.model, "choices": choices, "usage": usage,
-	})
+type chatEncoder struct {
+	w          *wire.SSEWriter
+	clk        clock.Clock
+	model      string
+	id         string
+	created    int64
+	started    bool
+	tool       int
+	meta       streamMeta
+	metaSuffix []byte
+	chunkTail  []byte
+	buf        []byte
+}
+
+func (e *chatEncoder) emitBuf(b []byte) {
+	_ = e.w.EventBytes("", b)
+	e.buf = capScratch(b)
 }
 
 func (e *chatEncoder) start(ev Event) {
@@ -1137,7 +1342,25 @@ func (e *chatEncoder) start(ev Event) {
 	if ev.Model != "" {
 		e.model = ev.Model
 	}
-	e.chunk(map[string]any{"role": "assistant", "content": ""}, nil, nil)
+	ms := make([]byte, 0, 96+len(e.id)+len(e.model))
+	ms = append(ms, `,"created":`...)
+	ms = strconv.AppendInt(ms, e.created, 10)
+	ms = append(ms, `,"id":`...)
+	ms = appendJSONString(ms, e.id)
+	ms = append(ms, `,"model":`...)
+	ms = appendJSONString(ms, e.model)
+	ms = append(ms, `,"object":"chat.completion.chunk"`...)
+	e.metaSuffix = ms
+
+	ct := make([]byte, 0, len(ms)+48)
+	ct = append(ct, `,"finish_reason":null,"index":0}]`...)
+	ct = append(ct, ms...)
+	ct = append(ct, `,"usage":null}`...)
+	e.chunkTail = ct
+
+	b := append(e.buf[:0], `{"choices":[{"delta":{"content":"","role":"assistant"}`...)
+	b = append(b, e.chunkTail...)
+	e.emitBuf(b)
 }
 
 func (e *chatEncoder) event(ev Event) {
@@ -1148,12 +1371,20 @@ func (e *chatEncoder) event(ev Event) {
 	case KStart:
 		e.start(ev)
 	case KText:
-		if ev.Text != "" {
-			e.chunk(map[string]any{"content": ev.Text}, nil, nil)
+		if ev.hasText() {
+			b := append(e.buf[:0], `{"choices":[{"delta":{"content":`...)
+			b = ev.appendJSONText(b)
+			b = append(b, '}')
+			b = append(b, e.chunkTail...)
+			e.emitBuf(b)
 		}
 	case KThink:
-		if ev.Text != "" {
-			e.chunk(map[string]any{"reasoning_content": ev.Text}, nil, nil)
+		if ev.hasText() {
+			b := append(e.buf[:0], `{"choices":[{"delta":{"reasoning_content":`...)
+			b = ev.appendJSONText(b)
+			b = append(b, '}')
+			b = append(b, e.chunkTail...)
+			e.emitBuf(b)
 		}
 	case KToolStart:
 		e.tool++
@@ -1161,21 +1392,32 @@ func (e *chatEncoder) event(ev Event) {
 		if id == "" {
 			id = "call_" + newID()
 		}
-		e.chunk(map[string]any{"tool_calls": []map[string]any{{
-			"index": e.tool, "id": id, "type": "function",
-			"function": map[string]any{"name": ev.Name, "arguments": ""},
-		}}}, nil, nil)
+		b := append(e.buf[:0], `{"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"","name":`...)
+		b = appendJSONString(b, ev.Name)
+		b = append(b, `},"id":`...)
+		b = appendJSONString(b, id)
+		b = append(b, `,"index":`...)
+		b = strconv.AppendInt(b, int64(e.tool), 10)
+		b = append(b, `,"type":"function"}]}`...)
+		b = append(b, e.chunkTail...)
+		e.emitBuf(b)
 	case KToolArgs:
-		if e.tool >= 0 && ev.Text != "" {
-			e.chunk(map[string]any{"tool_calls": []map[string]any{{
-				"index":    e.tool,
-				"function": map[string]any{"arguments": ev.Text},
-			}}}, nil, nil)
+		if e.tool >= 0 && ev.hasText() {
+			b := append(e.buf[:0], `{"choices":[{"delta":{"tool_calls":[{"function":{"arguments":`...)
+			b = ev.appendJSONText(b)
+			b = append(b, `},"index":`...)
+			b = strconv.AppendInt(b, int64(e.tool), 10)
+			b = append(b, `}]}`...)
+			b = append(b, e.chunkTail...)
+			e.emitBuf(b)
 		}
 	case KError:
-		e.w.Event("", map[string]any{"error": map[string]any{"message": errorEventText(ev), "type": "api_error"}})
+		b := append(e.buf[:0], `{"error":{"message":`...)
+		b = appendJSONString(b, errorEventText(ev))
+		b = append(b, `,"type":"api_error"}}`...)
+		e.emitBuf(b)
 	}
-	e.col.add(ev)
+	e.meta.add(ev)
 }
 
 func (e *chatEncoder) keepalive() { e.w.Comment("keepalive") }
@@ -1184,10 +1426,21 @@ func (e *chatEncoder) finish() {
 	if !e.started {
 		e.start(Event{})
 	}
-	res := e.col.finish()
-	e.chunk(nil, stopToChat(res.Stop), nil)
-	e.chunk(nil, nil, res.Usage.chat())
-	e.w.Event("", "[DONE]")
+	b := append(e.buf[:0], `{"choices":[{"delta":{},"finish_reason":`...)
+	b = appendJSONString(b, stopToChat(e.meta.finalStop()))
+	b = append(b, `,"index":0}]`...)
+	b = append(b, e.metaSuffix...)
+	b = append(b, `,"usage":null}`...)
+	e.emitBuf(b)
+
+	b = append(e.buf[:0], `{"choices":[]`...)
+	b = append(b, e.metaSuffix...)
+	b = append(b, `,"usage":`...)
+	b = appendChatUsage(b, e.meta.usage)
+	b = append(b, '}')
+	e.emitBuf(b)
+
+	_ = e.w.EventBytes("", chatDoneBytes)
 }
 
 func renderChat(res Result, model string, clk clock.Clock) []byte {
