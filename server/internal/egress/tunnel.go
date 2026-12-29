@@ -44,9 +44,10 @@ type TunnelEgress struct {
 	batcher *BlockBatcher
 	now     func() time.Time
 
-	matcherSF    singleflight.Group
-	matcherMu    sync.RWMutex
-	matcherCache map[[32]byte]*Matcher
+	compileRulesFn func(*tunnelv1.EgressRules) (*Matcher, error)
+	matcherSF      singleflight.Group
+	matcherMu      sync.RWMutex
+	matcherCache   map[[32]byte]*Matcher
 
 	mu       sync.RWMutex
 	policies map[string]*flowPolicy
@@ -184,26 +185,6 @@ func (s *rulesDigestScratch) writeUint64(v uint64) {
 	s.buf = binary.LittleEndian.AppendUint64(s.buf, v)
 }
 
-func (s *rulesDigestScratch) writeBytes(b []byte) {
-	if len(b) == 0 {
-		return
-	}
-	if len(b) <= cap(s.buf)-len(s.buf) {
-		s.buf = append(s.buf, b...)
-		return
-	}
-	s.flush()
-	if len(b) <= cap(s.buf) {
-		s.buf = append(s.buf, b...)
-		return
-	}
-	if !s.flushed {
-		s.h.Reset()
-		s.flushed = true
-	}
-	_, _ = s.h.Write(b)
-}
-
 func (s *rulesDigestScratch) writeString(str string) {
 	if len(str) == 0 {
 		return
@@ -233,18 +214,6 @@ func (s *rulesDigestScratch) writeString(str string) {
 func (s *rulesDigestScratch) writeLenString(str string) {
 	s.writeUint32(uint32(len(str))) //nolint:gosec // 字符串长度远小于 uint32 上限
 	s.writeString(str)
-}
-
-func (s *rulesDigestScratch) finalize() [sha256.Size]byte {
-	if !s.flushed {
-		return sha256.Sum256(s.buf)
-	}
-	if len(s.buf) > 0 {
-		_, _ = s.h.Write(s.buf)
-		s.buf = s.buf[:0]
-	}
-	s.h.Sum(s.sum[:0])
-	return s.sum
 }
 
 func (s *rulesDigestScratch) writeOversizedRule(pr *tunnelv1.EgressRule) {
@@ -353,6 +322,17 @@ func digestEgressRules(r *tunnelv1.EgressRules) [32]byte {
 	return sum
 }
 
+func compileProtoRules(rules *tunnelv1.EgressRules) (*Matcher, error) {
+	pol, err := PolicyFromProto(rules)
+	if err == nil {
+		err = pol.Validate()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pol.Compile(), nil
+}
+
 func (t *TunnelEgress) compileCachedRules(rules *tunnelv1.EgressRules) (*Matcher, error) {
 	digest := digestEgressRules(rules)
 	t.matcherMu.RLock()
@@ -369,14 +349,14 @@ func (t *TunnelEgress) compileCachedRules(rules *tunnelv1.EgressRules) (*Matcher
 		}
 		t.matcherMu.RUnlock()
 
-		pol, err := PolicyFromProto(rules)
-		if err == nil {
-			err = pol.Validate()
+		compileFn := t.compileRulesFn
+		if compileFn == nil {
+			compileFn = compileProtoRules
 		}
+		compiled, err := compileFn(rules)
 		if err != nil {
 			return nil, err
 		}
-		compiled := pol.Compile()
 
 		t.matcherMu.Lock()
 		if t.matcherCache == nil {

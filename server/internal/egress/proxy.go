@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -29,6 +31,7 @@ const (
 	defaultProxyDNSCacheTTL    = 5 * time.Second
 	maxProxyDNSCacheEntries    = 4096
 	maxProxyPolicyCacheEntries = 256
+	maxProxyPolicyCacheScore   = 3
 	connectBufPoolInitSize     = 4096
 )
 
@@ -38,8 +41,19 @@ var (
 )
 
 type cachedPolicyMatcher struct {
+	hash    uint64
 	rules   []Rule
 	matcher *Matcher
+	score   uint32
+}
+
+func bumpPolicyScore(e *cachedPolicyMatcher) {
+	for {
+		s := atomic.LoadUint32(&e.score)
+		if s >= maxProxyPolicyCacheScore || atomic.CompareAndSwapUint32(&e.score, s, s+1) {
+			return
+		}
+	}
 }
 
 type proxyDNSKey struct {
@@ -60,18 +74,21 @@ type Proxy struct {
 	BlockPrivate    bool
 	DisableDNSCache bool
 
-	dnsTTL         time.Duration
-	dnsSF          singleflight.Group
-	dnsMu          sync.RWMutex
-	dnsCache       map[proxyDNSKey]int
-	dnsSlots       []dnsCacheSlot[proxyDNSKey]
-	dnsHand        int
-	policySF       singleflight.Group
-	policyMu       sync.RWMutex
-	policyMRU      *cachedPolicyMatcher
-	policyCache    map[uint64][]*cachedPolicyMatcher
-	policyCacheLen int
-	sweeper        flowSweeper
+	dnsTTL          time.Duration
+	dnsSF           singleflight.Group
+	dnsMu           sync.RWMutex
+	dnsCache        map[proxyDNSKey]int
+	dnsSlots        []dnsCacheSlot[proxyDNSKey]
+	dnsHand         int
+	dnsMinExp       time.Time
+	policyCompileFn func(Policy) *Matcher
+	policySF        singleflight.Group
+	policyMRU       atomic.Pointer[cachedPolicyMatcher]
+	policyMu        sync.RWMutex
+	policyCache     map[uint64][]*cachedPolicyMatcher
+	policySlots     []*cachedPolicyMatcher
+	policyHand      int
+	sweeper         flowSweeper
 }
 
 func (p *Proxy) Close() {
@@ -130,7 +147,7 @@ func canCacheProxyAddrs(addrs []netip.Addr, blockPrivate bool) bool {
 func (p *Proxy) storeCachedProxyAddrs(key proxyDNSKey, addrs []netip.Addr, now time.Time) {
 	ttl := p.effectiveDNSTTL()
 	p.dnsMu.Lock()
-	storeDNSCacheSlot(&p.dnsCache, &p.dnsSlots, &p.dnsHand, maxProxyDNSCacheEntries, key, addrs, now.Add(ttl), now)
+	storeDNSCacheSlot(&p.dnsCache, &p.dnsSlots, &p.dnsHand, &p.dnsMinExp, maxProxyDNSCacheEntries, key, addrs, now.Add(ttl), now)
 	p.dnsMu.Unlock()
 }
 
@@ -354,169 +371,404 @@ func clonePolicyRules(rules []Rule) []Rule {
 func hashPolicyRules(rules []Rule) uint64 {
 	var h maphash.Hash
 	h.SetSeed(proxyPolicyHashSeed)
-	var num [16]byte
-	binary.LittleEndian.PutUint32(num[:4], uint32(len(rules))) //nolint:gosec // 策略规则数远小于 uint32 上限
-	_, _ = h.Write(num[:4])
+	var stackBuf [4096]byte
+	buf := stackBuf[:0]
+	const flushAt = len(stackBuf) - 512
+
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(rules))) //nolint:gosec // 策略规则数远小于 uint32 上限
 	for i := range rules {
+		if len(buf) >= flushAt {
+			_, _ = h.Write(buf)
+			buf = buf[:0]
+		}
 		r := &rules[i]
-		binary.LittleEndian.PutUint32(num[:4], uint32(len(r.Domain))) //nolint:gosec // 域名长度远小于 uint32 上限
-		_, _ = h.Write(num[:4])
-		_, _ = h.WriteString(r.Domain)
-		if !r.CIDR.IsValid() {
-			_ = h.WriteByte(0)
-		} else {
-			addr := r.CIDR.Addr()
-			if addr.Is4() {
-				_ = h.WriteByte(1)
-				a4 := addr.As4()
-				_, _ = h.Write(a4[:])
-			} else {
-				_ = h.WriteByte(2)
-				a16 := addr.As16()
-				_, _ = h.Write(a16[:])
-				zone := addr.Zone()
-				binary.LittleEndian.PutUint32(num[:4], uint32(len(zone))) //nolint:gosec // zone 长度远小于 uint32 上限
-				_, _ = h.Write(num[:4])
-				_, _ = h.WriteString(zone)
+		if len(r.Domain) <= 512 && len(r.Action) <= 64 && len(r.Ports) <= 64 {
+			zone := ""
+			if r.CIDR.IsValid() && !r.CIDR.Addr().Is4() {
+				zone = r.CIDR.Addr().Zone()
 			}
-			binary.LittleEndian.PutUint16(num[:2], uint16(r.CIDR.Bits())) //nolint:gosec // 前缀位长在 [0,128]
-			_, _ = h.Write(num[:2])
+			if len(zone) <= 64 {
+				need := 4 + len(r.Domain) + 1 + 16 + 4 + len(zone) + 2 + 4 + len(r.Action) + 13 + 1 + 4 + 2*len(r.Ports)
+				if need <= cap(buf) {
+					if cap(buf)-len(buf) < need {
+						_, _ = h.Write(buf)
+						buf = buf[:0]
+					}
+					buf = binary.LittleEndian.AppendUint32(buf, uint32(len(r.Domain))) //nolint:gosec // 域名长度远小于 uint32 上限
+					buf = append(buf, r.Domain...)
+					if !r.CIDR.IsValid() {
+						buf = append(buf, 0)
+					} else {
+						addr := r.CIDR.Addr()
+						if addr.Is4() {
+							buf = append(buf, 1)
+							a4 := addr.As4()
+							buf = append(buf, a4[:]...)
+						} else {
+							buf = append(buf, 2)
+							a16 := addr.As16()
+							buf = append(buf, a16[:]...)
+							buf = binary.LittleEndian.AppendUint32(buf, uint32(len(zone))) //nolint:gosec // zone 长度远小于 uint32 上限
+							buf = append(buf, zone...)
+						}
+						buf = binary.LittleEndian.AppendUint16(buf, uint16(r.CIDR.Bits())) //nolint:gosec // 前缀位长在 [0,128]
+					}
+					buf = binary.LittleEndian.AppendUint32(buf, uint32(len(r.Action))) //nolint:gosec // 动作字符串长度远小于 uint32 上限
+					buf = append(buf, r.Action...)
+					if r.ExpiresAt.IsZero() {
+						buf = append(buf, 0)
+					} else {
+						buf = append(buf, 1)
+						buf = binary.LittleEndian.AppendUint64(buf, uint64(r.ExpiresAt.Unix()))       //nolint:gosec // 按原始位模式编码时间戳
+						buf = binary.LittleEndian.AppendUint32(buf, uint32(r.ExpiresAt.Nanosecond())) //nolint:gosec // 纳秒在 [0, 1e9)
+					}
+					if r.Platform {
+						buf = append(buf, 1)
+					} else {
+						buf = append(buf, 0)
+					}
+					buf = binary.LittleEndian.AppendUint32(buf, uint32(len(r.Ports))) //nolint:gosec // 端口数量远小于 uint32 上限
+					for _, port := range r.Ports {
+						buf = binary.LittleEndian.AppendUint16(buf, port)
+					}
+					continue
+				}
+			}
 		}
-		binary.LittleEndian.PutUint32(num[:4], uint32(len(r.Action))) //nolint:gosec // 动作字符串长度远小于 uint32 上限
-		_, _ = h.Write(num[:4])
-		_, _ = h.WriteString(r.Action)
-		if r.ExpiresAt.IsZero() {
-			_ = h.WriteByte(0)
-		} else {
-			_ = h.WriteByte(1)
-			binary.LittleEndian.PutUint64(num[:8], uint64(r.ExpiresAt.Unix()))         //nolint:gosec // 按原始位模式编码时间戳
-			binary.LittleEndian.PutUint32(num[8:12], uint32(r.ExpiresAt.Nanosecond())) //nolint:gosec // 纳秒在 [0, 1e9)
-			_, _ = h.Write(num[:12])
+		if len(buf) > 0 {
+			_, _ = h.Write(buf)
+			buf = buf[:0]
 		}
-		if r.Platform {
-			_ = h.WriteByte(1)
-		} else {
-			_ = h.WriteByte(0)
-		}
-		binary.LittleEndian.PutUint32(num[:4], uint32(len(r.Ports))) //nolint:gosec // 端口数量远小于 uint32 上限
-		_, _ = h.Write(num[:4])
-		for _, port := range r.Ports {
-			binary.LittleEndian.PutUint16(num[:2], port)
-			_, _ = h.Write(num[:2])
-		}
+		hashSinglePolicyRule(&h, r)
+	}
+	if len(buf) > 0 {
+		_, _ = h.Write(buf)
 	}
 	return h.Sum64()
 }
 
+func hashSinglePolicyRule(h *maphash.Hash, r *Rule) {
+	var num [16]byte
+	binary.LittleEndian.PutUint32(num[:4], uint32(len(r.Domain))) //nolint:gosec // 域名长度远小于 uint32 上限
+	_, _ = h.Write(num[:4])
+	_, _ = h.WriteString(r.Domain)
+	if !r.CIDR.IsValid() {
+		_ = h.WriteByte(0)
+	} else {
+		addr := r.CIDR.Addr()
+		if addr.Is4() {
+			_ = h.WriteByte(1)
+			a4 := addr.As4()
+			_, _ = h.Write(a4[:])
+		} else {
+			_ = h.WriteByte(2)
+			a16 := addr.As16()
+			_, _ = h.Write(a16[:])
+			zone := addr.Zone()
+			binary.LittleEndian.PutUint32(num[:4], uint32(len(zone))) //nolint:gosec // zone 长度远小于 uint32 上限
+			_, _ = h.Write(num[:4])
+			_, _ = h.WriteString(zone)
+		}
+		binary.LittleEndian.PutUint16(num[:2], uint16(r.CIDR.Bits())) //nolint:gosec // 前缀位长在 [0,128]
+		_, _ = h.Write(num[:2])
+	}
+	binary.LittleEndian.PutUint32(num[:4], uint32(len(r.Action))) //nolint:gosec // 动作字符串长度远小于 uint32 上限
+	_, _ = h.Write(num[:4])
+	_, _ = h.WriteString(r.Action)
+	if r.ExpiresAt.IsZero() {
+		_ = h.WriteByte(0)
+	} else {
+		_ = h.WriteByte(1)
+		binary.LittleEndian.PutUint64(num[:8], uint64(r.ExpiresAt.Unix()))         //nolint:gosec // 按原始位模式编码时间戳
+		binary.LittleEndian.PutUint32(num[8:12], uint32(r.ExpiresAt.Nanosecond())) //nolint:gosec // 纳秒在 [0, 1e9)
+		_, _ = h.Write(num[:12])
+	}
+	if r.Platform {
+		_ = h.WriteByte(1)
+	} else {
+		_ = h.WriteByte(0)
+	}
+	binary.LittleEndian.PutUint32(num[:4], uint32(len(r.Ports))) //nolint:gosec // 端口数量远小于 uint32 上限
+	_, _ = h.Write(num[:4])
+	for _, port := range r.Ports {
+		binary.LittleEndian.PutUint16(num[:2], port)
+		_, _ = h.Write(num[:2])
+	}
+}
+
 func digestPolicyRules(rules []Rule) [32]byte {
 	s := getRulesDigestScratch()
-	s.writeUint32(uint32(len(rules))) //nolint:gosec // 策略规则数远小于 uint32 上限
+	buf := s.buf[:0]
+	h := s.h
+	flushed := false
+
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(rules))) //nolint:gosec // 策略规则数远小于 uint32 上限
 	for i := range rules {
-		r := &rules[i]
-		s.writeLenString(r.Domain)
-		if !r.CIDR.IsValid() {
-			s.writeByte(0)
-		} else {
-			addr := r.CIDR.Addr()
-			if addr.Is4() {
-				s.writeByte(1)
-				a4 := addr.As4()
-				s.writeBytes(a4[:])
-			} else {
-				s.writeByte(2)
-				a16 := addr.As16()
-				s.writeBytes(a16[:])
-				s.writeLenString(addr.Zone())
+		if len(buf) >= rulesDigestFlushThreshold {
+			if !flushed {
+				h.Reset()
+				flushed = true
 			}
-			s.writeUint32(uint32(r.CIDR.Bits())) //nolint:gosec // 前缀位长在 [0,128]
+			_, _ = h.Write(buf)
+			buf = buf[:0]
 		}
-		s.writeLenString(r.Action)
-		if r.ExpiresAt.IsZero() {
-			s.writeByte(0)
-		} else {
-			s.writeByte(1)
-			s.writeUint64(uint64(r.ExpiresAt.Unix()))       //nolint:gosec // 按原始位模式编码时间戳
-			s.writeUint32(uint32(r.ExpiresAt.Nanosecond())) //nolint:gosec // 纳秒在 [0, 1e9)
+		r := &rules[i]
+		if len(r.Domain) <= rulesDigestChunkSize && len(r.Action) <= rulesDigestChunkSize && len(r.Ports) <= rulesDigestChunkSize/4 {
+			zone := ""
+			if r.CIDR.IsValid() && !r.CIDR.Addr().Is4() {
+				zone = r.CIDR.Addr().Zone()
+			}
+			if len(zone) <= rulesDigestChunkSize {
+				need := 4 + len(r.Domain) + 1 + 16 + 4 + len(zone) + 4 + 4 + len(r.Action) + 13 + 1 + 4 + 4*len(r.Ports)
+				if need <= cap(buf) {
+					if cap(buf)-len(buf) < need {
+						if !flushed {
+							h.Reset()
+							flushed = true
+						}
+						_, _ = h.Write(buf)
+						buf = buf[:0]
+					}
+					buf = binary.LittleEndian.AppendUint32(buf, uint32(len(r.Domain))) //nolint:gosec // 域名长度远小于 uint32 上限
+					buf = append(buf, r.Domain...)
+					if !r.CIDR.IsValid() {
+						buf = append(buf, 0)
+					} else {
+						addr := r.CIDR.Addr()
+						if addr.Is4() {
+							buf = append(buf, 1)
+							a4 := addr.As4()
+							buf = append(buf, a4[:]...)
+						} else {
+							buf = append(buf, 2)
+							a16 := addr.As16()
+							buf = append(buf, a16[:]...)
+							buf = binary.LittleEndian.AppendUint32(buf, uint32(len(zone))) //nolint:gosec // zone 长度远小于 uint32 上限
+							buf = append(buf, zone...)
+						}
+						buf = binary.LittleEndian.AppendUint32(buf, uint32(r.CIDR.Bits())) //nolint:gosec // 前缀位长在 [0,128]
+					}
+					buf = binary.LittleEndian.AppendUint32(buf, uint32(len(r.Action))) //nolint:gosec // 动作字符串长度远小于 uint32 上限
+					buf = append(buf, r.Action...)
+					if r.ExpiresAt.IsZero() {
+						buf = append(buf, 0)
+					} else {
+						buf = append(buf, 1)
+						buf = binary.LittleEndian.AppendUint64(buf, uint64(r.ExpiresAt.Unix()))       //nolint:gosec // 按原始位模式编码时间戳
+						buf = binary.LittleEndian.AppendUint32(buf, uint32(r.ExpiresAt.Nanosecond())) //nolint:gosec // 纳秒在 [0, 1e9)
+					}
+					if r.Platform {
+						buf = append(buf, 1)
+					} else {
+						buf = append(buf, 0)
+					}
+					buf = binary.LittleEndian.AppendUint32(buf, uint32(len(r.Ports))) //nolint:gosec // 端口数量远小于 uint32 上限
+					for _, port := range r.Ports {
+						buf = binary.LittleEndian.AppendUint32(buf, uint32(port))
+					}
+					continue
+				}
+			}
 		}
-		if r.Platform {
-			s.writeByte(1)
-		} else {
-			s.writeByte(0)
+		if len(buf) > 0 {
+			if !flushed {
+				h.Reset()
+				flushed = true
+			}
+			_, _ = h.Write(buf)
+			buf = buf[:0]
 		}
-		s.writeUint32(uint32(len(r.Ports))) //nolint:gosec // 端口数量远小于 uint32 上限
-		for _, port := range r.Ports {
-			s.writeUint32(uint32(port))
-		}
+		s.buf = buf
+		s.flushed = flushed
+		s.writePolicyRule(r)
+		buf = s.buf
+		flushed = s.flushed
 	}
-	sum := s.finalize()
+
+	var sum [sha256.Size]byte
+	if !flushed {
+		sum = sha256.Sum256(buf)
+	} else {
+		if len(buf) > 0 {
+			_, _ = h.Write(buf)
+		}
+		h.Sum(s.sum[:0])
+		sum = s.sum
+	}
+	s.buf = buf[:0]
+	s.flushed = flushed
 	putRulesDigestScratch(s)
 	return sum
 }
 
-func (p *Proxy) lookupCachedPolicy(h uint64, rules []Rule) *Matcher {
+func (s *rulesDigestScratch) writePolicyRule(r *Rule) {
+	s.writeLenString(r.Domain)
+	if !r.CIDR.IsValid() {
+		s.writeByte(0)
+	} else {
+		addr := r.CIDR.Addr()
+		if addr.Is4() {
+			s.writeByte(1)
+			a4 := addr.As4()
+			s.ensure(4)
+			s.buf = append(s.buf, a4[:]...)
+		} else {
+			s.writeByte(2)
+			a16 := addr.As16()
+			s.ensure(16)
+			s.buf = append(s.buf, a16[:]...)
+			s.writeLenString(addr.Zone())
+		}
+		s.writeUint32(uint32(r.CIDR.Bits())) //nolint:gosec // 前缀位长在 [0,128]
+	}
+	s.writeLenString(r.Action)
+	if r.ExpiresAt.IsZero() {
+		s.writeByte(0)
+	} else {
+		s.writeByte(1)
+		s.writeUint64(uint64(r.ExpiresAt.Unix()))       //nolint:gosec // 按原始位模式编码时间戳
+		s.writeUint32(uint32(r.ExpiresAt.Nanosecond())) //nolint:gosec // 纳秒在 [0, 1e9)
+	}
+	if r.Platform {
+		s.writeByte(1)
+	} else {
+		s.writeByte(0)
+	}
+	s.writeUint32(uint32(len(r.Ports))) //nolint:gosec // 端口数量远小于 uint32 上限
+	for _, port := range r.Ports {
+		s.writeUint32(uint32(port))
+	}
+}
+
+func (p *Proxy) lookupCachedPolicyLocked(h uint64, rules []Rule) *cachedPolicyMatcher {
 	for _, e := range p.policyCache[h] {
 		if policyRulesEqual(rules, e.rules) {
-			return e.matcher
+			return e
 		}
 	}
 	return nil
+}
+
+func (p *Proxy) removePolicyFromBucketLocked(old *cachedPolicyMatcher) {
+	bucket := p.policyCache[old.hash]
+	for i, e := range bucket {
+		if e == old {
+			last := len(bucket) - 1
+			bucket[i] = bucket[last]
+			bucket[last] = nil
+			bucket = bucket[:last]
+			if len(bucket) == 0 {
+				delete(p.policyCache, old.hash)
+			} else {
+				p.policyCache[old.hash] = bucket
+			}
+			return
+		}
+	}
+}
+
+func (p *Proxy) insertPolicyLocked(entry *cachedPolicyMatcher) *cachedPolicyMatcher {
+	if p.policyCache == nil {
+		p.policyCache = make(map[uint64][]*cachedPolicyMatcher)
+	}
+	if existing := p.lookupCachedPolicyLocked(entry.hash, entry.rules); existing != nil {
+		bumpPolicyScore(existing)
+		return existing
+	}
+	if len(p.policySlots) < maxProxyPolicyCacheEntries {
+		p.policySlots = append(p.policySlots, entry)
+		p.policyCache[entry.hash] = append(p.policyCache[entry.hash], entry)
+		return entry
+	}
+	n := len(p.policySlots)
+	h := p.policyHand
+	if h < 0 || h >= n {
+		h = n - 1
+	}
+	var victim int
+	for {
+		slot := p.policySlots[h]
+		sc := atomic.LoadUint32(&slot.score)
+		if sc == 0 {
+			victim = h
+			break
+		}
+		atomic.StoreUint32(&slot.score, sc-1)
+		h--
+		if h < 0 {
+			h = n - 1
+		}
+	}
+	old := p.policySlots[victim]
+	p.removePolicyFromBucketLocked(old)
+	p.policySlots[victim] = entry
+	p.policyCache[entry.hash] = append(p.policyCache[entry.hash], entry)
+	h = victim - 1
+	if h < 0 {
+		h = n - 1
+	}
+	p.policyHand = h
+	return entry
+}
+
+func (p *Proxy) runPolicyCompile(pol Policy) *Matcher {
+	if p.policyCompileFn != nil {
+		return p.policyCompileFn(pol)
+	}
+	return pol.Compile()
 }
 
 func (p *Proxy) compilePolicy(pol Policy) *Matcher {
 	if len(pol.Rules) == 0 {
 		return emptyPolicyMatcher
 	}
-	p.policyMu.RLock()
-	mru := p.policyMRU
-	hasCache := p.policyCacheLen > 0
-	p.policyMu.RUnlock()
-	if mru != nil && policyRulesEqual(pol.Rules, mru.rules) {
+	if mru := p.policyMRU.Load(); mru != nil && policyRulesEqual(pol.Rules, mru.rules) {
+		bumpPolicyScore(mru)
 		return mru.matcher
 	}
 
 	h := hashPolicyRules(pol.Rules)
-	if hasCache {
-		p.policyMu.RLock()
-		m := p.lookupCachedPolicy(h, pol.Rules)
-		p.policyMu.RUnlock()
-		if m != nil {
-			return m
-		}
+	p.policyMu.RLock()
+	entry := p.lookupCachedPolicyLocked(h, pol.Rules)
+	p.policyMu.RUnlock()
+	if entry != nil {
+		bumpPolicyScore(entry)
+		p.policyMRU.Store(entry)
+		return entry.matcher
 	}
 
-	cloned := clonePolicyRules(pol.Rules)
-	ch := hashPolicyRules(cloned)
-	digest := digestPolicyRules(cloned)
+	digest := digestPolicyRules(pol.Rules)
 	v, _, _ := p.policySF.Do(string(digest[:]), func() (any, error) {
 		p.policyMu.RLock()
-		if existing := p.lookupCachedPolicy(ch, cloned); existing != nil {
+		if existing := p.lookupCachedPolicyLocked(h, pol.Rules); existing != nil {
 			p.policyMu.RUnlock()
+			bumpPolicyScore(existing)
+			p.policyMRU.Store(existing)
 			return existing, nil
 		}
 		p.policyMu.RUnlock()
 
-		compiled := (Policy{Rules: cloned}).Compile()
-		entry := &cachedPolicyMatcher{rules: cloned, matcher: compiled}
+		cloned := clonePolicyRules(pol.Rules)
+		ch := hashPolicyRules(cloned)
+		compiled := p.runPolicyCompile(Policy{Rules: cloned})
+		candidate := &cachedPolicyMatcher{
+			hash:    ch,
+			rules:   cloned,
+			matcher: compiled,
+		}
 
 		p.policyMu.Lock()
-		if p.policyCache == nil {
-			p.policyCache = make(map[uint64][]*cachedPolicyMatcher)
-		}
-		if existing := p.lookupCachedPolicy(ch, cloned); existing != nil {
-			p.policyMu.Unlock()
-			return existing, nil
-		}
-		if p.policyCacheLen >= maxProxyPolicyCacheEntries {
-			clear(p.policyCache)
-			p.policyCacheLen = 0
-		}
-		p.policyCache[ch] = append(p.policyCache[ch], entry)
-		p.policyCacheLen++
-		p.policyMRU = entry
+		stored := p.insertPolicyLocked(candidate)
 		p.policyMu.Unlock()
-		return compiled, nil
+		p.policyMRU.Store(stored)
+		return stored, nil
 	})
-	return v.(*Matcher)
+	shared := v.(*cachedPolicyMatcher)
+	if policyRulesEqual(pol.Rules, shared.rules) {
+		return shared.matcher
+	}
+	fallback := clonePolicyRules(pol.Rules)
+	return p.runPolicyCompile(Policy{Rules: fallback})
 }
 
 func (p *Proxy) policyFor(c Client, pol Policy) *flowPolicy {

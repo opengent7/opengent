@@ -232,6 +232,8 @@ func Benchmark10WH_TunnelEgress_SetPolicy_RefreshAfterExpiredRule(b *testing.B) 
 
 func Benchmark10WH_ProxyPolicyFor_5000Rules(b *testing.B) {
 	pol := buildLargePolicy(5000)
+	polAlt := buildLargePolicy(5000)
+	polAlt.Rules[0].Domain = "alt-0000.prod.example.net"
 	hello13 := tls13ClientHello(b, "api.github.com")
 	p := &Proxy{
 		Resolve: func(context.Context, string) ([]netip.Addr, error) {
@@ -258,7 +260,36 @@ func Benchmark10WH_ProxyPolicyFor_5000Rules(b *testing.B) {
 		}
 	})
 
-	b.Run("policyFor_domainAllowed", func(b *testing.B) {
+	b.Run("policyFor_same_policy_mru", func(b *testing.B) {
+		_ = p.policyFor(client, pol)
+		var ok bool
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			fp := p.policyFor(client, pol)
+			ok = fp.domainAllowed("api.github.com", 443, now)
+		}
+		bench10WHBoolSink = ok
+	})
+
+	b.Run("policyFor_alternating_2_policies", func(b *testing.B) {
+		_ = p.policyFor(client, pol)
+		_ = p.policyFor(client, polAlt)
+		var ok bool
+		b.ReportAllocs()
+		b.ResetTimer()
+		for i := range b.N {
+			cur := pol
+			if i&1 == 1 {
+				cur = polAlt
+			}
+			fp := p.policyFor(client, cur)
+			ok = fp.domainAllowed("api.github.com", 443, now)
+		}
+		bench10WHBoolSink = ok
+	})
+
+	b.Run("matcher_domainAllowed_only", func(b *testing.B) {
 		fp := p.policyFor(client, pol)
 		var ok bool
 		b.ReportAllocs()
@@ -267,6 +298,124 @@ func Benchmark10WH_ProxyPolicyFor_5000Rules(b *testing.B) {
 			ok = fp.domainAllowed("api.github.com", 443, now)
 		}
 		bench10WHBoolSink = ok
+	})
+}
+
+func Benchmark10WH_ProxyCompilePolicy_ColdStampede100_5000Rules(b *testing.B) {
+	const concurrency = 100
+	pol := buildLargePolicy(5000)
+	var compiles atomic.Int64
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		b.StopTimer()
+		p := &Proxy{
+			Now:          func() time.Time { return now },
+			Logger:       slog.New(slog.DiscardHandler),
+			Report:       discardReporter{},
+			BlockPrivate: true,
+			policyCompileFn: func(in Policy) *Matcher {
+				compiles.Add(1)
+				return in.Compile()
+			},
+		}
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		wg.Add(concurrency)
+		for range concurrency {
+			go func() {
+				defer wg.Done()
+				<-start
+				_ = p.compilePolicy(pol)
+			}()
+		}
+		b.StartTimer()
+		close(start)
+		wg.Wait()
+	}
+	b.ReportMetric(float64(compiles.Load())/float64(b.N), "compiles/op")
+}
+
+func Benchmark10WH_ProxyPolicyCache_Eviction(b *testing.B) {
+	b.Run("cyclic_257_policies", func(b *testing.B) {
+		policies := make([]Policy, maxProxyPolicyCacheEntries+1)
+		for i := range policies {
+			policies[i] = buildLargePolicy(128)
+			policies[i].Rules[0].Domain = fmt.Sprintf("cyc-%03d.prod.example.net", i)
+		}
+		var (
+			measuring atomic.Bool
+			compiles  atomic.Int64
+		)
+		p := &Proxy{
+			Now:          func() time.Time { return now },
+			Logger:       slog.New(slog.DiscardHandler),
+			Report:       discardReporter{},
+			BlockPrivate: true,
+			policyCompileFn: func(in Policy) *Matcher {
+				if measuring.Load() {
+					compiles.Add(1)
+				}
+				return in.Compile()
+			},
+		}
+		for _, pol := range policies {
+			_ = p.compilePolicy(pol)
+		}
+		measuring.Store(true)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			for _, pol := range policies {
+				_ = p.compilePolicy(pol)
+			}
+		}
+		b.ReportMetric(float64(compiles.Load())/float64(b.N), "compiles/round")
+	})
+
+	b.Run("hot_5000rules_interleaved_300_cold", func(b *testing.B) {
+		hotPol := buildLargePolicy(5000)
+		coldPolicies := make([]Policy, 300)
+		for i := range coldPolicies {
+			coldPolicies[i] = Policy{Rules: []Rule{{
+				Domain: fmt.Sprintf("cold-%04d.example.net", i),
+				Action: ActionAllow,
+				Ports:  []uint16{443},
+			}}}
+		}
+		var (
+			measuring   atomic.Bool
+			hotCompiles atomic.Int64
+		)
+		p := &Proxy{
+			Now:          func() time.Time { return now },
+			Logger:       slog.New(slog.DiscardHandler),
+			Report:       discardReporter{},
+			BlockPrivate: true,
+			policyCompileFn: func(in Policy) *Matcher {
+				if measuring.Load() && len(in.Rules) == 5000 {
+					hotCompiles.Add(1)
+				}
+				return in.Compile()
+			},
+		}
+		for range 5 {
+			_ = p.compilePolicy(hotPol)
+		}
+		measuring.Store(true)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			for i, cp := range coldPolicies {
+				_ = p.compilePolicy(cp)
+				if i%16 == 0 {
+					_ = p.compilePolicy(hotPol)
+				}
+			}
+			_ = p.compilePolicy(hotPol)
+		}
+		b.ReportMetric(float64(hotCompiles.Load())/float64(b.N), "hot_compiles/op")
 	})
 }
 

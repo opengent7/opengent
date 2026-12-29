@@ -93,6 +93,7 @@ func storeDNSCacheSlot[K comparable](
 	index *map[K]int,
 	slots *[]dnsCacheSlot[K],
 	hand *int,
+	minExp *time.Time,
 	maxEntries int,
 	key K,
 	addrs []netip.Addr,
@@ -112,6 +113,9 @@ func storeDNSCacheSlot[K comparable](
 		if s := atomic.LoadUint32(&slot.score); s < maxDNSCacheScore {
 			atomic.StoreUint32(&slot.score, s+1)
 		}
+		if minExp.IsZero() || expires.Before(*minExp) {
+			*minExp = expires
+		}
 		return
 	}
 	if len(*slots) < maxEntries {
@@ -122,6 +126,9 @@ func storeDNSCacheSlot[K comparable](
 			expires: expires,
 		})
 		(*index)[key] = idx
+		if minExp.IsZero() || expires.Before(*minExp) {
+			*minExp = expires
+		}
 		return
 	}
 	s := *slots
@@ -130,22 +137,45 @@ func storeDNSCacheSlot[K comparable](
 	if h < 0 || h >= n {
 		h = 0
 	}
-	var victim int
-	for {
-		slot := &s[h]
-		if !now.Before(slot.expires) {
-			victim = h
-			break
+	victim := -1
+	if minExp.IsZero() || !now.Before(*minExp) {
+		var nextMin time.Time
+		idx := h
+		for range n {
+			exp := s[idx].expires
+			if !now.Before(exp) {
+				victim = idx
+				break
+			}
+			if nextMin.IsZero() || exp.Before(nextMin) {
+				nextMin = exp
+			}
+			idx++
+			if idx == n {
+				idx = 0
+			}
 		}
-		sc := atomic.LoadUint32(&slot.score)
-		if sc == 0 {
-			victim = h
-			break
+		if victim < 0 {
+			*minExp = nextMin
 		}
-		atomic.StoreUint32(&slot.score, sc-1)
-		h++
-		if h == n {
-			h = 0
+	}
+	if victim < 0 {
+		for {
+			slot := &s[h]
+			if !now.Before(slot.expires) {
+				victim = h
+				break
+			}
+			sc := atomic.LoadUint32(&slot.score)
+			if sc == 0 {
+				victim = h
+				break
+			}
+			atomic.StoreUint32(&slot.score, sc-1)
+			h++
+			if h == n {
+				h = 0
+			}
 		}
 	}
 	delete(*index, s[victim].key)
@@ -155,6 +185,9 @@ func storeDNSCacheSlot[K comparable](
 		expires: expires,
 	}
 	(*index)[key] = victim
+	if minExp.IsZero() || expires.Before(*minExp) {
+		*minExp = expires
+	}
 	h = victim + 1
 	if h == n {
 		h = 0
@@ -178,6 +211,7 @@ type GuardedDialer struct {
 	dnsCache       map[string]int
 	dnsSlots       []dnsCacheSlot[string]
 	dnsHand        int
+	dnsMinExp      time.Time
 	allowOnce      sync.Once
 	allowedCIDRs   *policy.PrefixSet
 	allowedHostSet map[string]struct{}
@@ -387,7 +421,7 @@ func (d *GuardedDialer) canCacheResolved(host string, addrs []netip.Addr) bool {
 func (d *GuardedDialer) storeCachedAddrs(key string, addrs []netip.Addr, now time.Time) {
 	ttl := d.effectiveDNSTTL()
 	d.dnsMu.Lock()
-	storeDNSCacheSlot(&d.dnsCache, &d.dnsSlots, &d.dnsHand, maxDNSCacheEntries, key, addrs, now.Add(ttl), now)
+	storeDNSCacheSlot(&d.dnsCache, &d.dnsSlots, &d.dnsHand, &d.dnsMinExp, maxDNSCacheEntries, key, addrs, now.Add(ttl), now)
 	d.dnsMu.Unlock()
 }
 
