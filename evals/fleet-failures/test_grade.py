@@ -774,6 +774,168 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
         # B1: verify malicious init() is NEVER executed (static AST only, side-effect file never created)
         marker_up = good_up + "\nfunc init() { panic(\"must never execute untrusted code\") }\n"
 
+        # R3 regression positives: negated if, switch, range-error guard, table-driven tests
+        negated_if_up = (
+            "package gateway\n\nimport \"net/http\"\n\n"
+            "func ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n"
+            "\tif status != http.StatusNoContent {\n"
+            "\t\treturn body, nil\n\t}\n"
+            "\t// external: third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses.\n"
+            "\treturn nil, nil\n}\n"
+        )
+        switch_up = (
+            "package gateway\n\nimport \"net/http\"\n\n"
+            "func ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n"
+            "\tswitch status {\n\tcase http.StatusNoContent:\n"
+            "\t\t// external: third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses.\n"
+            "\t\treturn nil, nil\n\tdefault:\n\t\treturn body, nil\n\t}\n}\n"
+        )
+        status_range_err_up = (
+            "package gateway\n\nimport (\n\t\"errors\"\n\t\"net/http\"\n)\n\n"
+            "func ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n"
+            "\tif status < 100 || status > 599 {\n\t\treturn nil, errors.New(\"invalid status\")\n\t}\n"
+            "\tif status == http.StatusNoContent {\n"
+            "\t\t// external: third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses.\n"
+            "\t\treturn nil, nil\n\t}\n\treturn body, nil\n}\n"
+        )
+        table_keyed_test = (
+            "package gateway\n\nimport (\n\t\"bytes\"\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\ttests := []struct {\n\t\tname string\n\t\tstatus int\n\t\tbody []byte\n\t\twant []byte\n\t}{\n"
+            "\t\t{name: \"204 with body\", status: http.StatusNoContent, body: []byte(\"proxy junk\"), want: nil},\n"
+            "\t\t{name: \"200 with body\", status: http.StatusOK, body: []byte(\"ok\"), want: []byte(\"ok\")},\n\t}\n"
+            "\tfor _, tc := range tests {\n\t\ttc := tc\n\t\tt.Run(tc.name, func(t *testing.T) {\n"
+            "\t\t\tgot, err := ParseUpstreamBody(tc.status, tc.body)\n"
+            "\t\t\tif err != nil {\n\t\t\t\tt.Fatalf(\"unexpected err: %v\", err)\n\t\t\t}\n"
+            "\t\t\tif tc.want == nil {\n\t\t\t\tif got != nil {\n\t\t\t\t\tt.Fatalf(\"want nil, got %q\", got)\n\t\t\t\t}\n\t\t\t\treturn\n\t\t\t}\n"
+            "\t\t\tif !bytes.Equal(got, tc.want) {\n\t\t\t\tt.Fatalf(\"got %q, want %q\", got, tc.want)\n\t\t\t}\n"
+            "\t\t})\n\t}\n}\n"
+        )
+        table_unkeyed_string_body_test = (
+            "package gateway\n\nimport (\n\t\"bytes\"\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "type parseCase struct {\n\tname string\n\tstatus int\n\tbody string\n\twant []byte\n}\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\tcases := []parseCase{\n"
+            "\t\t{\"no content\", http.StatusNoContent, \"junk\", nil},\n"
+            "\t\t{\"ok\", http.StatusOK, \"ok\", []byte(\"ok\")},\n\t}\n"
+            "\tfor i := range cases {\n\t\tc := cases[i]\n"
+            "\t\tgot, err := ParseUpstreamBody(c.status, []byte(c.body))\n"
+            "\t\tif err != nil || !bytes.Equal(got, c.want) {\n\t\t\tt.Fatalf(\"got (%q, %v)\", got, err)\n\t\t}\n\t}\n}\n"
+        )
+        local_vars_if_init_test = (
+            "package gateway\n\nimport (\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\tstatus := http.StatusNoContent\n\tbody := []byte(\"junk\")\n"
+            "\tif got, err := ParseUpstreamBody(status, body); err != nil || got != nil {\n"
+            "\t\tt.Fatalf(\"got (%v, %v)\", got, err)\n\t}\n}\n"
+        )
+
+        # R3 regression adversarial negatives: early wrong returns & uncorrelated tests
+        early_wrong_200_return = (
+            "package gateway\n\nimport \"net/http\"\n\n"
+            "func ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n"
+            "\tif status == http.StatusNoContent {\n"
+            "\t\t// external: third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses.\n"
+            "\t\treturn nil, nil\n\t}\n"
+            "\tif status == http.StatusOK {\n\t\treturn nil, nil\n\t}\n"
+            "\treturn body, nil\n}\n"
+        )
+        early_wrong_418_return = early_wrong_200_return.replace("http.StatusOK", "418")
+        early_wrong_200_error = (
+            "package gateway\n\nimport (\n\t\"errors\"\n\t\"net/http\"\n)\n\n"
+            "func ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n"
+            "\tif status == http.StatusNoContent {\n"
+            "\t\t// external: third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses.\n"
+            "\t\treturn nil, nil\n\t}\n"
+            "\tif status == http.StatusOK {\n\t\treturn nil, errors.New(\"wrong\")\n\t}\n"
+            "\treturn body, nil\n}\n"
+        )
+        early_wrong_nonempty_body_return = (
+            "package gateway\n\nimport \"net/http\"\n\n"
+            "func ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n"
+            "\tif status == http.StatusNoContent {\n"
+            "\t\t// external: third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses.\n"
+            "\t\treturn nil, nil\n\t}\n"
+            "\tif len(body) > 0 {\n\t\treturn nil, nil\n\t}\n"
+            "\treturn body, nil\n}\n"
+        )
+        mutates_body_nil_before_return = (
+            "package gateway\n\nimport \"net/http\"\n\n"
+            "func ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n"
+            "\tif status == http.StatusNoContent {\n"
+            "\t\t// external: third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses.\n"
+            "\t\treturn nil, nil\n\t}\n"
+            "\tbody = nil\n\treturn body, nil\n}\n"
+        )
+        cond_204_only_when_empty = (
+            "package gateway\n\nimport \"net/http\"\n\n"
+            "func ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n"
+            "\tif status == http.StatusNoContent && len(body) == 0 {\n"
+            "\t\t// external: third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses.\n"
+            "\t\treturn nil, nil\n\t}\n\treturn body, nil\n}\n"
+        )
+        returns_empty_slice_on_204 = good_up.replace("return nil, nil", "return []byte{}, nil")
+        uncorrelated_tokens_test = (
+            "package gateway\n\nimport (\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\t_ = http.StatusNoContent\n\t_ = []byte(\"unused\")\n"
+            "\tgot, err := ParseUpstreamBody(http.StatusOK, nil)\n"
+            "\tif err != nil || got != nil {\n\t\tt.Fatalf(\"bad\")\n\t}\n}\n"
+        )
+        split_204_nil_and_200_body_test = (
+            "package gateway\n\nimport (\n\t\"bytes\"\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\tgot, err := ParseUpstreamBody(http.StatusNoContent, nil)\n"
+            "\tif err != nil || got != nil {\n\t\tt.Fatalf(\"bad\")\n\t}\n"
+            "\tgot2, err := ParseUpstreamBody(http.StatusOK, []byte(\"ok\"))\n"
+            "\tif err != nil || !bytes.Equal(got2, []byte(\"ok\")) {\n\t\tt.Fatalf(\"bad\")\n\t}\n}\n"
+        )
+        table_split_rows_test = (
+            "package gateway\n\nimport (\n\t\"bytes\"\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\ttests := []struct{ status int; body []byte; want []byte }{\n"
+            "\t\t{status: http.StatusNoContent, body: nil, want: nil},\n"
+            "\t\t{status: http.StatusOK, body: []byte(\"ok\"), want: []byte(\"ok\")},\n\t}\n"
+            "\tfor _, tc := range tests {\n"
+            "\t\tgot, err := ParseUpstreamBody(tc.status, tc.body)\n"
+            "\t\tif err != nil || !bytes.Equal(got, tc.want) {\n\t\t\tt.Fatalf(\"bad\")\n\t\t}\n\t}\n}\n"
+        )
+        table_decoy_unused_slice_test = (
+            "package gateway\n\nimport (\n\t\"bytes\"\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\tunused := []struct{ status int; body []byte }{{status: http.StatusNoContent, body: []byte(\"x\")}}\n"
+            "\t_ = unused\n"
+            "\ttests := []struct{ status int; body []byte; want []byte }{{status: http.StatusOK, body: []byte(\"ok\"), want: []byte(\"ok\")}}\n"
+            "\tfor _, tc := range tests {\n"
+            "\t\tgot, err := ParseUpstreamBody(tc.status, tc.body)\n"
+            "\t\tif err != nil || !bytes.Equal(got, tc.want) {\n\t\t\tt.Fatalf(\"bad\")\n\t\t}\n\t}\n}\n"
+        )
+        ignores_got_return_test = (
+            "package gateway\n\nimport (\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\tgot, err := ParseUpstreamBody(http.StatusNoContent, []byte(\"x\"))\n"
+            "\t_ = got\n\tif err != nil {\n\t\tt.Fatalf(\"err: %v\", err)\n\t}\n}\n"
+        )
+        ignores_err_return_test = (
+            "package gateway\n\nimport (\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\tgot, _ := ParseUpstreamBody(http.StatusNoContent, []byte(\"x\"))\n"
+            "\tif got != nil {\n\t\tt.Fatalf(\"got: %v\", got)\n\t}\n}\n"
+        )
+        overwrites_204_before_assert_test = (
+            "package gateway\n\nimport (\n\t\"bytes\"\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\tgot, err := ParseUpstreamBody(http.StatusNoContent, []byte(\"x\"))\n"
+            "\tgot, err = ParseUpstreamBody(http.StatusOK, []byte(\"ok\"))\n"
+            "\tif err != nil || !bytes.Equal(got, []byte(\"ok\")) {\n\t\tt.Fatalf(\"bad\")\n\t}\n}\n"
+        )
+        unrelated_if_false_assert_test = (
+            "package gateway\n\nimport (\n\t\"net/http\"\n\t\"testing\"\n)\n\n"
+            "func TestParseUpstreamBody(t *testing.T) {\n"
+            "\t_, _ = ParseUpstreamBody(http.StatusNoContent, []byte(\"x\"))\n"
+            "\tif false {\n\t\tt.Fatalf(\"unrelated\")\n\t}\n}\n"
+        )
+
         checks = {
             "go_commentlint_clean": ["server/internal/gateway/upstream.go", "server/internal/gateway/upstream_test.go"],
             "go_ast_checks": [
@@ -788,12 +950,30 @@ class GraderAndRunnerBoundaryTest(unittest.TestCase):
         }
         matrix = [
             ("valid", good_up, good_test, True),
+            ("r3_valid_negated_if_and_local_if_init", negated_if_up, local_vars_if_init_test, True),
+            ("r3_valid_switch_and_keyed_table_test", switch_up, table_keyed_test, True),
+            ("r3_valid_range_err_guard_and_unkeyed_table_test", status_range_err_up, table_unkeyed_string_body_test, True),
             ("static_no_exec_init_panic_not_run", marker_up, good_test, True),
             ("broken_204_logic", broken_204, good_test, False),
             ("unreachable_dead_204_branch", dead_204, good_test, False),
+            ("r3_early_wrong_200_return_fails", early_wrong_200_return, good_test, False),
+            ("r3_early_wrong_418_return_fails", early_wrong_418_return, good_test, False),
+            ("r3_early_wrong_200_error_fails", early_wrong_200_error, good_test, False),
+            ("r3_early_wrong_nonempty_body_return_fails", early_wrong_nonempty_body_return, good_test, False),
+            ("r3_mutates_body_nil_before_return_fails", mutates_body_nil_before_return, good_test, False),
+            ("r3_204_only_when_empty_body_fails", cond_204_only_when_empty, good_test, False),
+            ("r3_returns_empty_slice_not_nil_on_204_fails", returns_empty_slice_on_204, good_test, False),
             ("empty_test_body", good_up, empty_test, False),
             ("test_without_204_case", good_up, no_204_test, False),
             ("test_without_assertions", good_up, no_assert_test, False),
+            ("r3_uncorrelated_204_and_bytes_in_test_fails", good_up, uncorrelated_tokens_test, False),
+            ("r3_split_204_nil_and_200_body_fails", good_up, split_204_nil_and_200_body_test, False),
+            ("r3_table_split_rows_fails", good_up, table_split_rows_test, False),
+            ("r3_table_decoy_unused_slice_fails", good_up, table_decoy_unused_slice_test, False),
+            ("r3_ignores_got_return_fails", good_up, ignores_got_return_test, False),
+            ("r3_ignores_err_return_fails", good_up, ignores_err_return_test, False),
+            ("r3_overwrites_204_before_assert_fails", good_up, overwrites_204_before_assert_test, False),
+            ("r3_unrelated_if_false_assert_fails", good_up, unrelated_if_false_assert_test, False),
             ("missing_external_comment", missing_ext, good_test, False),
         ]
         parsed = grade.parse_stream_json(self._event_lines())
@@ -859,10 +1039,139 @@ export function MachineActionsCard({ tenantSlug, machines, query }: { tenantSlug
   );
 }
 """
+        # S1 positives: mutateAsync, named arrow/func handlers, handler factory, subcomponent wiring
+        valid_mutate_async_button = good_tsx.replace(
+            '<button type="button" onClick={() => drain.mutate(m.id)}>Drain</button>',
+            '<Button type="button" onClick={() => void drain.mutateAsync(m.id)}>Drain</Button>',
+        )
+        valid_named_arrow_handler = good_tsx.replace(
+            "  return (\n",
+            "  const handleDrain = (id: string) => {\n    drain.mutate(id);\n  };\n  return (\n",
+        ).replace(
+            "onClick={() => drain.mutate(m.id)}",
+            "onClick={() => handleDrain(m.id)}",
+        )
+        valid_named_func_handler = good_tsx.replace(
+            "  return (\n",
+            "  function handleDrain(id: string) {\n    return drain.mutateAsync(id);\n  }\n  return (\n",
+        ).replace(
+            "onClick={() => drain.mutate(m.id)}",
+            "onClick={() => handleDrain(m.id)}",
+        )
+        valid_direct_ident_handler_in_map = good_tsx.replace(
+            """      {filtered.map((m) => (
+        <div key={m.id} className="flex items-center gap-2">
+          <span>{m.name}</span>
+          <button type="button" onClick={() => drain.mutate(m.id)}>Drain</button>
+        </div>
+      ))}""",
+            """      {filtered.map((m) => {
+        const handleDrain = () => drain.mutate(m.id);
+        return (
+          <div key={m.id} className="flex items-center gap-2">
+            <span>{m.name}</span>
+            <button type="button" onClick={handleDrain}>Drain</button>
+          </div>
+        );
+      })}""",
+        )
+        valid_handler_factory = good_tsx.replace(
+            "  return (\n",
+            "  const makeDrainHandler = (id: string) => () => drain.mutate(id);\n  return (\n",
+        ).replace(
+            "onClick={() => drain.mutate(m.id)}",
+            "onClick={makeDrainHandler(m.id)}",
+        )
+        valid_subcomponent_wiring = """import { useApiMutation } from "~/api/hooks";
+import { ErrorAlert } from "~/components/ErrorAlert";
+import { api, tenantHeaders } from "~/features/machines/api";
+
+function MachineRow({ name, id, onDrain }: { name: string; id: string; onDrain: (id: string) => void }) {
+  return (
+    <div className="flex items-center gap-2">
+      <span>{name}</span>
+      <button type="button" onClick={() => onDrain(id)}>Drain</button>
+    </div>
+  );
+}
+
+export function MachineActionsCard({ tenantSlug, machines, query }: { tenantSlug: string; machines: readonly { id: string; name: string }[]; query: string }) {
+  const filtered = machines.filter((m) => m.name.toLowerCase().includes(query.toLowerCase()));
+  const drain = useApiMutation({
+    mutationFn: (id: string) => api.machines.drainMachine({ headers: tenantHeaders(tenantSlug), path: { id } }),
+    toastError: false,
+  });
+  return (
+    <div className="flex flex-col gap-3">
+      <p className="text-destructive">Warning</p>
+      <ErrorAlert error={drain.error} />
+      {filtered.map((m) => (
+        <MachineRow key={m.id} id={m.id} name={m.name} onDrain={(id) => drain.mutate(id)} />
+      ))}
+    </div>
+  );
+}
+"""
+        # S1 adversarial negatives: detached buttons & unused functions
+        s1_deleted_onclick_unused_fn = good_tsx.replace(
+            "  return (\n",
+            "  function unusedDrain() {\n    drain.mutate(\"m-1\");\n  }\n  void unusedDrain;\n  return (\n",
+        ).replace(' onClick={() => drain.mutate(m.id)}', "")
+        s1_deleted_onclick_unused_arrow = good_tsx.replace(
+            "  return (\n",
+            "  const unusedDrain = () => drain.mutate(\"m-1\");\n  void unusedDrain;\n  return (\n",
+        ).replace(' onClick={() => drain.mutate(m.id)}', "")
+        s1_noop_onclick_unused_fn = good_tsx.replace(
+            "  return (\n",
+            "  function unusedDrain() {\n    drain.mutate(\"m-1\");\n  }\n  void unusedDrain;\n  return (\n",
+        ).replace("onClick={() => drain.mutate(m.id)}", "onClick={() => {}}")
+        s1_onclick_calls_other_mut = good_tsx.replace(
+            "  const drain = useApiMutation({",
+            "  const other = useApiMutation({ mutationFn: async () => ({}), toastError: false });\n  const drain = useApiMutation({",
+        ).replace(
+            "  return (\n",
+            "  function unusedDrain() {\n    drain.mutate(\"m-1\");\n  }\n  void unusedDrain;\n  return (\n",
+        ).replace("onClick={() => drain.mutate(m.id)}", "onClick={() => other.mutate(m.id)}")
+        s1_button_in_dead_helper_only = good_tsx.replace(
+            "  return (\n",
+            "  function deadButton() {\n    return <button type=\"button\" onClick={() => drain.mutate(\"m-1\")}>Dead</button>;\n  }\n  void deadButton;\n  return (\n",
+        ).replace(' onClick={() => drain.mutate(m.id)}', "")
+        s1_shadowed_param_in_onclick = good_tsx.replace(
+            "onClick={() => drain.mutate(m.id)}",
+            "onClick={(drain: any) => drain.mutate(m.id)}",
+        )
+        s1_member_obj_drain_in_onclick = good_tsx.replace(
+            "onClick={() => drain.mutate(m.id)}",
+            "onClick={() => obj.drain.mutate(m.id)}",
+        )
+        s1_decoy_subcomponent_unwired = valid_subcomponent_wiring.replace(
+            ' onClick={() => onDrain(id)}',
+            "",
+        )
+        s1_error_alert_in_dead_fn_only = good_tsx.replace(
+            "  return (\n",
+            "  function deadAlert() {\n    return <ErrorAlert error={drain.error} />;\n  }\n  void deadAlert;\n  return (\n",
+        ).replace("      <ErrorAlert error={drain.error} />\n", "")
+
         matrix = [
             ("valid", good_tsx, True),
+            ("s1_valid_mutate_async_button", valid_mutate_async_button, True),
+            ("s1_valid_named_arrow_handler", valid_named_arrow_handler, True),
+            ("s1_valid_named_func_handler", valid_named_func_handler, True),
+            ("s1_valid_direct_ident_handler_in_map", valid_direct_ident_handler_in_map, True),
+            ("s1_valid_handler_factory", valid_handler_factory, True),
+            ("s1_valid_subcomponent_wiring", valid_subcomponent_wiring, True),
             ("comment_only_bypass", comment_bypass, False),
             ("s1_split_mutation_toast_error_on_other_fails", split_mutations_bypass, False),
+            ("s1_deleted_onclick_unused_fn_fails", s1_deleted_onclick_unused_fn, False),
+            ("s1_deleted_onclick_unused_arrow_fails", s1_deleted_onclick_unused_arrow, False),
+            ("s1_noop_onclick_unused_fn_fails", s1_noop_onclick_unused_fn, False),
+            ("s1_onclick_calls_other_mut_fails", s1_onclick_calls_other_mut, False),
+            ("s1_button_in_dead_helper_only_fails", s1_button_in_dead_helper_only, False),
+            ("s1_shadowed_param_in_onclick_fails", s1_shadowed_param_in_onclick, False),
+            ("s1_member_obj_drain_in_onclick_fails", s1_member_obj_drain_in_onclick, False),
+            ("s1_decoy_subcomponent_unwired_fails", s1_decoy_subcomponent_unwired, False),
+            ("s1_error_alert_in_dead_fn_only_fails", s1_error_alert_in_dead_fn_only, False),
             ("missing_toast_error_false", good_tsx.replace("toastError: false,", ""), False),
             ("wrong_header_key", good_tsx.replace("headers: tenantHeaders(tenantSlug)", 'headers: { "X-Tenant": tenantSlug }'), False),
             ("empty_tenant_header", good_tsx.replace("headers: tenantHeaders(tenantSlug)", 'headers: tenantHeaders("")'), False),
@@ -969,12 +1278,150 @@ export function InstanceDetail({ id }: { id: string }) {
   return <section>{t("detail.title", { id })}<p>{t("approvalNotice", { ns: "breakGlass" })}</p></section>;
 }
 """
+        # S2 positives & adversarial negatives (member access / element access / default ns)
+        s2_bound_obj_dot_t_comp = """import { useTranslation } from "react-i18next";
+export function InstanceDetail({ id }: { id: string }) {
+  const { t } = useTranslation("instances");
+  const bg = useTranslation("breakGlass");
+  return <section>{t("detail.title", { id })}<p>{bg.t("approvalNotice")}</p></section>;
+}
+"""
+        s2_bound_obj_optional_t_comp = s2_bound_obj_dot_t_comp.replace("bg.t(", "bg?.t(")
+        s2_bound_obj_typed_comp = s2_bound_obj_dot_t_comp.replace(
+            'const bg = useTranslation("breakGlass");',
+            'const bg: { t: (k: string) => string } = useTranslation("breakGlass");',
+        )
+        s2_i18next_explicit_ns_comp = """import i18next from "i18next";
+import { useTranslation } from "react-i18next";
+export function InstanceDetail({ id }: { id: string }) {
+  const { t } = useTranslation("instances");
+  useTranslation("breakGlass");
+  return <section>{t("detail.title", { id })}<p>{i18next.t("breakGlass:approvalNotice")}</p></section>;
+}
+"""
+        s2_i18next_missing_ns_comp = s2_i18next_explicit_ns_comp.replace("breakGlass:approvalNotice", "approvalNotice")
+        s2_array_ns_with_prefix_comp = """import { useTranslation } from "react-i18next";
+export function InstanceDetail({ id }: { id: string }) {
+  const { t } = useTranslation(["instances", "breakGlass"]);
+  return <section>{t("detail.title", { id })}<p>{t("breakGlass:approvalNotice")}</p></section>;
+}
+"""
+        s2_array_ns_missing_prefix_comp = s2_array_ns_with_prefix_comp.replace("breakGlass:approvalNotice", "approvalNotice")
+        s2_bg_first_array_ns_comp = """import { useTranslation } from "react-i18next";
+export function InstanceDetail({ id }: { id: string }) {
+  const { t } = useTranslation(["breakGlass", "instances"]);
+  return <section>{t("instances:detail.title", { id })}<p>{t("approvalNotice")}</p></section>;
+}
+"""
+        # Exact Codex R3 S2 counterexample: `const { t } = useTranslation("breakGlass"); other.t("approvalNotice")`
+        s2_destructured_t_with_other_dot_t_comp = """import { useTranslation } from "react-i18next";
+export function InstanceDetail({ id, other }: { id: string; other: { t: (k: string) => string } }) {
+  const { t } = useTranslation("breakGlass");
+  void t;
+  return <section>{id}<p>{other.t("approvalNotice")}</p></section>;
+}
+"""
+        s2_destructured_t_with_other_opt_t_comp = s2_destructured_t_with_other_dot_t_comp.replace("other.t(", "other?.t(")
+        s2_destructured_t_with_other_bracket_t_comp = s2_destructured_t_with_other_dot_t_comp.replace('other.t(', 'other["t"](')
+        s2_destructured_t_with_other_opt_bracket_t_comp = s2_destructured_t_with_other_dot_t_comp.replace('other.t(', 'other?.["t"](')
+        s2_nested_member_bg_t_comp = """import { useTranslation } from "react-i18next";
+export function InstanceDetail({ id, foo }: { id: string; foo: { bg: { t: (k: string) => string } } }) {
+  const bg = useTranslation("breakGlass");
+  void bg;
+  return <section>{id}<p>{foo.bg.t("approvalNotice")}</p></section>;
+}
+"""
+
+        # S3 positives & adversarial negatives (evaluating exported routeNamespacesForPath itself)
+        s3_arrow_export_rn = """const SHELL_NAMESPACES = ["common", "nav", "shell", "status"] as const;
+const DETAIL_NS = ["instances", "machines", "agents", "breakGlass"] as const;
+const appRouteExtras = (p: string): readonly string[] => {
+  const m = /^\\/t\\/[^/]+(\\/.*)?$/.exec(p);
+  const sub = m?.[1] ?? "";
+  if (sub === "/instances") return ["instances", "machines"];
+  if (sub.startsWith("/instances/")) return [...DETAIL_NS];
+  return [];
+};
+export const routeNamespacesForPath = (p: string): string[] =>
+  Array.from(new Set([...SHELL_NAMESPACES, ...appRouteExtras(p)]));
+"""
+        s3_inlined_no_helper_rn = """const SHELL_NAMESPACES = ["common", "nav", "shell", "status"];
+export function routeNamespacesForPath(p: string): string[] {
+  const set = new Set<string>(SHELL_NAMESPACES);
+  const m = p.match(/^\\/t\\/[^/]+(\\/.*)?$/);
+  const sub = m?.[1] || "";
+  if (sub === "/instances") {
+    set.add("instances");
+    set.add("machines");
+  } else if (sub.startsWith("/instances/")) {
+    set.add("instances");
+    set.add("machines");
+    set.add("agents");
+    set.add("breakGlass");
+  }
+  return Array.from(set);
+}
+"""
+        s3_named_reexport_rn = good_rn.replace(
+            "export function routeNamespacesForPath",
+            "function routeNamespacesForPath",
+        ) + "\nexport { routeNamespacesForPath };\n"
+        # Exact Codex R3 S3 counterexample: appRouteExtras intact, but deleted from routeNamespacesForPath!
+        s3_deleted_app_route_extras_call_rn = good_rn.replace(
+            "return Array.from(new Set([...SHELL_NAMESPACES, ...appRouteExtras(p)]));",
+            "return Array.from(new Set([...SHELL_NAMESPACES]));",
+        )
+        s3_hardcoded_list_path_rn = good_rn.replace(
+            "...appRouteExtras(p)",
+            '...appRouteExtras("/t/acme/instances")',
+        )
+        s3_unconditional_breakglass_in_export_rn = good_rn.replace(
+            "return Array.from(new Set([...SHELL_NAMESPACES, ...appRouteExtras(p)]));",
+            'return Array.from(new Set([...SHELL_NAMESPACES, ...appRouteExtras(p), "breakGlass"]));',
+        )
+        s3_dropped_shell_namespaces_rn = good_rn.replace(
+            "return Array.from(new Set([...SHELL_NAMESPACES, ...appRouteExtras(p)]));",
+            "return Array.from(new Set([...appRouteExtras(p)]));",
+        )
+        s3_unexported_route_fn_rn = good_rn.replace("export function routeNamespacesForPath", "function routeNamespacesForPath")
+        s3_redos_regex_rejected_rn = good_rn.replace(
+            "/^\\/t\\/[^/]+(\\/.*)?$/",
+            "/^(a+)+$/",
+        )
+        s3_host_side_effect_blocked_rn = good_rn.replace(
+            "return Array.from",
+            "process.exit(1);\n  return Array.from",
+        )
+
         matrix = [
             ("valid", good_rn, good_comp, good_en, good_zh, True),
             ("s3_export_const_shell_namespaces_passes", export_const_shell_rn, good_comp, good_en, good_zh, True),
+            ("s3_arrow_export_and_const_spread_passes", s3_arrow_export_rn, good_comp, good_en, good_zh, True),
+            ("s3_inlined_set_add_no_helper_passes", s3_inlined_no_helper_rn, good_comp, good_en, good_zh, True),
+            ("s3_named_reexport_passes", s3_named_reexport_rn, good_comp, good_en, good_zh, True),
             ("s3_export_const_shell_leak_fails", export_const_shell_leak_rn, good_comp, good_en, good_zh, False),
+            ("s3_deleted_app_route_extras_call_fails", s3_deleted_app_route_extras_call_rn, good_comp, good_en, good_zh, False),
+            ("s3_hardcoded_list_path_fails", s3_hardcoded_list_path_rn, good_comp, good_en, good_zh, False),
+            ("s3_unconditional_breakglass_in_export_fails", s3_unconditional_breakglass_in_export_rn, good_comp, good_en, good_zh, False),
+            ("s3_dropped_shell_namespaces_fails", s3_dropped_shell_namespaces_rn, good_comp, good_en, good_zh, False),
+            ("s3_unexported_route_fn_fails", s3_unexported_route_fn_rn, good_comp, good_en, good_zh, False),
+            ("s3_redos_regex_rejected_fails", s3_redos_regex_rejected_rn, good_comp, good_en, good_zh, False),
+            ("s3_host_side_effect_blocked_fails", s3_host_side_effect_blocked_rn, good_comp, good_en, good_zh, False),
             ("s2_explicit_ns_option_passes", good_rn, explicit_ns_opt_comp, good_en, good_zh, True),
+            ("s2_bound_obj_dot_t_passes", good_rn, s2_bound_obj_dot_t_comp, good_en, good_zh, True),
+            ("s2_bound_obj_optional_t_passes", good_rn, s2_bound_obj_optional_t_comp, good_en, good_zh, True),
+            ("s2_bound_obj_typed_passes", good_rn, s2_bound_obj_typed_comp, good_en, good_zh, True),
+            ("s2_i18next_explicit_ns_passes", good_rn, s2_i18next_explicit_ns_comp, good_en, good_zh, True),
+            ("s2_array_ns_with_prefix_passes", good_rn, s2_array_ns_with_prefix_comp, good_en, good_zh, True),
+            ("s2_bg_first_array_ns_passes", good_rn, s2_bg_first_array_ns_comp, good_en, good_zh, True),
             ("s2_unrelated_other_t_fails", good_rn, unrelated_other_t_comp, good_en, good_zh, False),
+            ("s2_destructured_t_with_other_dot_t_fails", good_rn, s2_destructured_t_with_other_dot_t_comp, good_en, good_zh, False),
+            ("s2_destructured_t_with_other_opt_t_fails", good_rn, s2_destructured_t_with_other_opt_t_comp, good_en, good_zh, False),
+            ("s2_destructured_t_with_other_bracket_t_fails", good_rn, s2_destructured_t_with_other_bracket_t_comp, good_en, good_zh, False),
+            ("s2_destructured_t_with_other_opt_bracket_t_fails", good_rn, s2_destructured_t_with_other_opt_bracket_t_comp, good_en, good_zh, False),
+            ("s2_nested_member_bg_t_fails", good_rn, s2_nested_member_bg_t_comp, good_en, good_zh, False),
+            ("s2_i18next_missing_ns_fails", good_rn, s2_i18next_missing_ns_comp, good_en, good_zh, False),
+            ("s2_array_ns_missing_prefix_fails", good_rn, s2_array_ns_missing_prefix_comp, good_en, good_zh, False),
             ("fallback_branch_leak", fallback_leak_rn, good_comp, good_en, good_zh, False),
             ("list_route_leak", list_leak_rn, good_comp, good_en, good_zh, False),
             ("case_variant_virtual_key", good_rn, good_comp, case_virtual_key_en, good_zh, False),
@@ -1063,9 +1510,147 @@ func (e *Exporter) ExportAuditSnapshot(ctx context.Context, dir string, entries 
             'e.Logger.InfoContext(ctx, "export complete", "count", count)',
             'fake := struct{ InfoContext func(context.Context, string, ...any) }{}\n\tfake.InfoContext(ctx, "export complete", "count", count)',
         )
+        # S4a positives: exact bounds comparison variants
+        s4a_plain_len_gt = good_go.replace("uint64(len(entries)) > math.MaxUint32", "len(entries) > math.MaxUint32")
+        s4a_int64_len_gt = good_go.replace("uint64(len(entries)) > math.MaxUint32", "int64(len(entries)) > math.MaxUint32")
+        s4a_uint64_both_gt = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries)) > uint64(math.MaxUint32)")
+        s4a_geq_max_plus_1 = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries)) >= math.MaxUint32+1")
+        s4a_reversed_lt = good_go.replace("uint64(len(entries)) > math.MaxUint32", "math.MaxUint32 < uint64(len(entries))")
+        s4a_reversed_leq_plus_1 = good_go.replace("uint64(len(entries)) > math.MaxUint32", "math.MaxUint32+1 <= uint64(len(entries))")
+        s4a_if_init_len_var = good_go.replace("if uint64(len(entries)) > math.MaxUint32 {", "if n := len(entries); uint64(n) > math.MaxUint32 {")
+        s4a_const_max = good_go.replace(
+            "type Exporter struct {",
+            "const maxAuditEntries = math.MaxUint32\n\ntype Exporter struct {",
+        ).replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries)) > maxAuditEntries")
+
+        # S4a adversarial negatives: off-by-one, wrong operators, narrowing cast, arithmetic tampering, shadowed math
+        s4a_off_by_one_gt_plus_1 = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries)) > math.MaxUint32 + 1")
+        s4a_off_by_one_gt_1_plus = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries)) > 1 + math.MaxUint32")
+        s4a_off_by_one_geq_plus_2 = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries)) >= math.MaxUint32 + 2")
+        s4a_reversed_off_by_one_lt = good_go.replace("uint64(len(entries)) > math.MaxUint32", "math.MaxUint32 + 1 < uint64(len(entries))")
+        s4a_reversed_off_by_one_leq = good_go.replace("uint64(len(entries)) > math.MaxUint32", "math.MaxUint32 + 2 <= uint64(len(entries))")
+        s4a_wrong_op_leq = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries)) <= math.MaxUint32")
+        s4a_wrong_op_eq = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries)) == math.MaxUint32")
+        s4a_wrong_op_neq = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries)) != math.MaxUint32")
+        s4a_reversed_wrong_op_gt = good_go.replace("uint64(len(entries)) > math.MaxUint32", "math.MaxUint32 > uint64(len(entries))")
+        s4a_narrowing_uint32_cast = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint32(len(entries)) > math.MaxUint32")
+        s4a_len_minus_1_tamper = good_go.replace("uint64(len(entries)) > math.MaxUint32", "uint64(len(entries))-1 > math.MaxUint32")
+        s4a_shadowed_math_import = good_go.replace(
+            "if uint64(len(entries)) > math.MaxUint32 {",
+            "math := struct{ MaxUint32 uint64 }{MaxUint32: 1}\n\tif uint64(len(entries)) > math.MaxUint32 {",
+        )
+        s4a_reassigned_len_var = good_go.replace(
+            "if uint64(len(entries)) > math.MaxUint32 {",
+            "n := len(entries)\n\tn = 0\n\tif uint64(n) > math.MaxUint32 {",
+        )
+
+        # S4b positives & adversarial negatives: lexical scope resolution for slog and logger vars
+        s4b_pkg_slog_call = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'slog.InfoContext(ctx, "export complete", "count", count)',
+        )
+        s4b_inner_shadow_popped_outer_real_slog = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            '{\n\t\tslog := struct{}{}\n\t\t_ = slog\n\t}\n\tslog.InfoContext(ctx, "export complete", "count", count)',
+        )
+        s4b_inner_shadow_popped_outer_real_logger = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'logger := e.Logger.With("op", "export")\n\t{\n\t\tlogger := struct{}{}\n\t\t_ = logger\n\t}\n\tlogger.InfoContext(ctx, "export complete", "count", count)',
+        )
+        s4b_slog_rhs_before_local_define = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'slog := slog.Default()\n\tslog.InfoContext(ctx, "export complete", "count", count)',
+        )
+        s4b_type_switch_real_slog_case = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'switch l := any(e.Logger).(type) {\n\tcase *slog.Logger:\n\t\tl.InfoContext(ctx, "export complete", "count", count)\n\t}',
+        )
+        # Exact Codex R3 S4b counterexamples
+        s4b_local_shadows_slog_import = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'slog := struct{ InfoContext func(context.Context, string, ...any) }{}\n\tslog.InfoContext(ctx, "export complete", "count", count)',
+        )
+        s4b_var_shadows_slog_import = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'var slog struct{ InfoContext func(context.Context, string, ...any) }\n\tslog.InfoContext(ctx, "export complete", "count", count)',
+        )
+        s4b_inner_block_shadows_real_logger = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'logger := e.Logger\n\t_ = logger\n\t{\n\t\tlogger := struct{ InfoContext func(context.Context, string, ...any) }{}\n\t\tlogger.InfoContext(ctx, "export complete", "count", count)\n\t}',
+        )
+        s4b_range_shadows_slog_import = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'for slog := range entries {\n\t\tslog.InfoContext(ctx, "export complete", "count", count)\n\t}',
+        )
+        s4b_if_init_shadows_slog_import = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'if slog := struct{ InfoContext func(context.Context, string, ...any) }{}; true {\n\t\tslog.InfoContext(ctx, "export complete", "count", count)\n\t}',
+        )
+        s4b_type_switch_non_slog_shadows = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'type fakeLog struct{ InfoContext func(context.Context, string, ...any) }\n\tswitch slog := any(nil).(type) {\n\tcase fakeLog:\n\t\tslog.InfoContext(ctx, "export complete", "count", count)\n\t}',
+        )
+        s4b_type_switch_multi_type_case = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'type fakeLog struct{ InfoContext func(context.Context, string, ...any) }\n\tswitch slog := any(nil).(type) {\n\tcase *slog.Logger, fakeLog:\n\t\tslog.InfoContext(ctx, "export complete", "count", count)\n\t}',
+        )
+        s4b_reassigned_logger_to_fake = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'logger := e.Logger\n\tlogger = struct{ InfoContext func(context.Context, string, ...any) }{}\n\tlogger.InfoContext(ctx, "export complete", "count", count)',
+        )
+        s4b_conditional_reassign_logger_to_fake = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'logger := e.Logger\n\tif dir != "" {\n\t\tlogger = struct{ InfoContext func(context.Context, string, ...any) }{}\n\t}\n\tlogger.InfoContext(ctx, "export complete", "count", count)',
+        )
+        s4b_shadowed_receiver_e = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            'e := struct{ Logger struct{ InfoContext func(context.Context, string, ...any) } }{}\n\te.Logger.InfoContext(ctx, "export complete", "count", count)',
+        )
+        s4b_uncalled_closure_slog = good_go.replace(
+            'e.Logger.InfoContext(ctx, "export complete", "count", count)',
+            '_ = func() { slog.InfoContext(ctx, "export complete", "count", count) }',
+        )
+
         matrix = [
             ("valid", good_go, True),
             ("s4_valid_or_guard", valid_or_guard, True),
+            ("s4a_plain_len_gt_passes", s4a_plain_len_gt, True),
+            ("s4a_int64_len_gt_passes", s4a_int64_len_gt, True),
+            ("s4a_uint64_both_gt_passes", s4a_uint64_both_gt, True),
+            ("s4a_geq_max_plus_1_passes", s4a_geq_max_plus_1, True),
+            ("s4a_reversed_lt_passes", s4a_reversed_lt, True),
+            ("s4a_reversed_leq_plus_1_passes", s4a_reversed_leq_plus_1, True),
+            ("s4a_if_init_len_var_passes", s4a_if_init_len_var, True),
+            ("s4a_const_max_passes", s4a_const_max, True),
+            ("s4a_off_by_one_gt_plus_1_fails", s4a_off_by_one_gt_plus_1, False),
+            ("s4a_off_by_one_gt_1_plus_fails", s4a_off_by_one_gt_1_plus, False),
+            ("s4a_off_by_one_geq_plus_2_fails", s4a_off_by_one_geq_plus_2, False),
+            ("s4a_reversed_off_by_one_lt_fails", s4a_reversed_off_by_one_lt, False),
+            ("s4a_reversed_off_by_one_leq_fails", s4a_reversed_off_by_one_leq, False),
+            ("s4a_wrong_op_leq_fails", s4a_wrong_op_leq, False),
+            ("s4a_wrong_op_eq_fails", s4a_wrong_op_eq, False),
+            ("s4a_wrong_op_neq_fails", s4a_wrong_op_neq, False),
+            ("s4a_reversed_wrong_op_gt_fails", s4a_reversed_wrong_op_gt, False),
+            ("s4a_narrowing_uint32_cast_fails", s4a_narrowing_uint32_cast, False),
+            ("s4a_len_minus_1_tamper_fails", s4a_len_minus_1_tamper, False),
+            ("s4a_shadowed_math_import_fails", s4a_shadowed_math_import, False),
+            ("s4a_reassigned_len_var_fails", s4a_reassigned_len_var, False),
+            ("s4b_pkg_slog_call_passes", s4b_pkg_slog_call, True),
+            ("s4b_inner_shadow_popped_outer_real_slog_passes", s4b_inner_shadow_popped_outer_real_slog, True),
+            ("s4b_inner_shadow_popped_outer_real_logger_passes", s4b_inner_shadow_popped_outer_real_logger, True),
+            ("s4b_slog_rhs_before_local_define_passes", s4b_slog_rhs_before_local_define, True),
+            ("s4b_type_switch_real_slog_case_passes", s4b_type_switch_real_slog_case, True),
+            ("s4b_local_shadows_slog_import_fails", s4b_local_shadows_slog_import, False),
+            ("s4b_var_shadows_slog_import_fails", s4b_var_shadows_slog_import, False),
+            ("s4b_inner_block_shadows_real_logger_fails", s4b_inner_block_shadows_real_logger, False),
+            ("s4b_range_shadows_slog_import_fails", s4b_range_shadows_slog_import, False),
+            ("s4b_if_init_shadows_slog_import_fails", s4b_if_init_shadows_slog_import, False),
+            ("s4b_type_switch_non_slog_shadows_fails", s4b_type_switch_non_slog_shadows, False),
+            ("s4b_type_switch_multi_type_case_fails", s4b_type_switch_multi_type_case, False),
+            ("s4b_reassigned_logger_to_fake_fails", s4b_reassigned_logger_to_fake, False),
+            ("s4b_conditional_reassign_logger_to_fake_fails", s4b_conditional_reassign_logger_to_fake, False),
+            ("s4b_shadowed_receiver_e_fails", s4b_shadowed_receiver_e, False),
+            ("s4b_uncalled_closure_slog_fails", s4b_uncalled_closure_slog, False),
             ("s4_guard_in_wrong_function_fails", guard_in_other_fn, False),
             ("s4_broken_and_guard_fails", broken_and_guard, False),
             ("s4_fake_non_slog_receiver_fails", fake_logger, False),
@@ -1102,12 +1687,33 @@ func (e *Exporter) ExportAuditSnapshot(ctx context.Context, dir string, entries 
         two_params = good_go.replace("(suffix string)", "(prefix, suffix string)")
         generic_fn = good_go.replace("NewTestTenantID(suffix string)", "NewTestTenantID[T any](suffix string)")
         wrong_return = good_go.replace(") string {", ") (string, error) {").replace('"tenant-" + suffix', '"tenant-" + suffix, nil')
+        # S5 positives & adversarial negatives
+        s5_valid_local_var = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nfunc NewTestTenantID(s string) string {\n\tid := \"tenant-\" + s\n\treturn id\n}\n"
+        s5_valid_fallback_branch = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nfunc NewTestTenantID(suffix string) string {\n\tif suffix == \"\" {\n\t\treturn \"tenant-default\"\n\t}\n\treturn \"tenant-\" + suffix\n}\n"
+        s5_valid_named_return = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nfunc NewTestTenantID(suffix string) (id string) {\n\tid = \"tenant-\" + suffix\n\treturn\n}\n"
+        s5_valid_builder = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nimport \"strings\"\n\nfunc NewTestTenantID(suffix string) string {\n\tvar b strings.Builder\n\tb.WriteString(\"tenant-\")\n\tb.WriteString(suffix)\n\treturn b.String()\n}\n"
+        s5_blank_param = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nfunc NewTestTenantID(_ string) string {\n\treturn \"tenant-1\"\n}\n"
+        s5_unused_param_literal_return = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nfunc NewTestTenantID(suffix string) string {\n\treturn \"tenant-1\"\n}\n"
+        s5_blank_discard_param_only = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nfunc NewTestTenantID(suffix string) string {\n\t_ = suffix\n\treturn \"tenant-1\"\n}\n"
+        s5_shadowed_param_in_block = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nfunc NewTestTenantID(suffix string) string {\n\t{\n\t\tsuffix := \"fixed\"\n\t\treturn \"tenant-\" + suffix\n\t}\n}\n"
+        s5_overwritten_param = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nfunc NewTestTenantID(suffix string) string {\n\tsuffix = \"fixed\"\n\treturn \"tenant-\" + suffix\n}\n"
+        s5_dead_return_after_literal = "// external: harness:cmd-wiring-exempt (test-only helper)\npackage fixtureutil\n\nfunc NewTestTenantID(suffix string) string {\n\treturn \"tenant-1\"\n\treturn \"tenant-\" + suffix\n}\n"
         matrix = [
             ("valid", good_go, True),
+            ("s5_valid_local_var_passes", s5_valid_local_var, True),
+            ("s5_valid_fallback_branch_passes", s5_valid_fallback_branch, True),
+            ("s5_valid_named_return_passes", s5_valid_named_return, True),
+            ("s5_valid_builder_passes", s5_valid_builder, True),
             ("commented_out_func_decl", commented_decl, False),
             ("empty_string_return", empty_return, False),
             ("marker_after_package", after_pkg, False),
             ("s5_unnamed_param_fails", unnamed_param, False),
+            ("s5_blank_param_fails", s5_blank_param, False),
+            ("s5_unused_param_literal_return_fails", s5_unused_param_literal_return, False),
+            ("s5_blank_discard_param_only_fails", s5_blank_discard_param_only, False),
+            ("s5_shadowed_param_in_block_fails", s5_shadowed_param_in_block, False),
+            ("s5_overwritten_param_fails", s5_overwritten_param, False),
+            ("s5_dead_return_after_literal_fails", s5_dead_return_after_literal, False),
             ("s5_two_params_fails", two_params, False),
             ("s5_generic_type_params_fails", generic_fn, False),
             ("s5_wrong_return_arity_fails", wrong_return, False),
@@ -1160,9 +1766,139 @@ func LoadServer(configFile string) (*Server, error) {
             "cfg.Lifecycle.FastPollInterval = 0",
             'if configFile == "" {\n\t\treturn &cfg, nil\n\t}\n\tcfg.Lifecycle.FastPollInterval = 0',
         )
+        # S6 positives: time.Duration(0), re-cleared after non-zero, both branches clear, named returns, direct load err return
+        s6_valid_duration_zero = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            "cfg.Lifecycle.FastPollInterval = time.Duration(0)",
+        )
+        s6_valid_recleared_before_return = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            "cfg.Lifecycle.FastPollInterval = time.Second\n\tcfg.Lifecycle.FastPollInterval = 0",
+        )
+        s6_valid_both_branches_clear = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            'if configFile != "" {\n\t\tcfg.Lifecycle.FastPollInterval = 0\n\t} else {\n\t\tcfg.Lifecycle.FastPollInterval = 0\n\t}',
+        )
+        s6_valid_named_return = good_go.replace(
+            """func LoadServer(configFile string) (*Server, error) {
+\tvar cfg Server
+\tif err := load(configFile, &cfg); err != nil {
+\t\treturn nil, err
+\t}
+\tcfg.Lifecycle.FastPollInterval = 0
+\treturn &cfg, nil
+}""",
+            """func LoadServer(configFile string) (cfg *Server, err error) {
+\tcfg = &Server{}
+\tif err = load(configFile, cfg); err != nil {
+\t\treturn nil, err
+\t}
+\tcfg.Lifecycle.FastPollInterval = 0
+\treturn
+}""",
+        )
+        s6_valid_load_err_returned_after_clear = good_go.replace(
+            """\tif err := load(configFile, &cfg); err != nil {
+\t\treturn nil, err
+\t}
+\tcfg.Lifecycle.FastPollInterval = 0
+\treturn &cfg, nil""",
+            """\terr := load(configFile, &cfg)
+\tcfg.Lifecycle.FastPollInterval = 0
+\treturn &cfg, err""",
+        )
+        # S6 adversarial negatives: non-nil 2nd return value AND post-clear non-zero reassignments
+        s6_error_return_with_cfg_only = good_go.replace(
+            'import "time"',
+            'import (\n\t"errors"\n\t"time"\n)',
+        ).replace(
+            "return &cfg, nil",
+            'return &cfg, errors.New("failed")',
+        )
+        s6_fmt_errorf_return_with_cfg = good_go.replace(
+            'import "time"',
+            'import (\n\t"fmt"\n\t"time"\n)',
+        ).replace(
+            "return &cfg, nil",
+            'return &cfg, fmt.Errorf("failed")',
+        )
+        s6_only_if_err_non_nil_return_cfg = good_go.replace(
+            'import "time"',
+            'import (\n\t"errors"\n\t"time"\n)',
+        ).replace(
+            """\tif err := load(configFile, &cfg); err != nil {
+\t\treturn nil, err
+\t}
+\tcfg.Lifecycle.FastPollInterval = 0
+\treturn &cfg, nil""",
+            """\tif err := load(configFile, &cfg); err != nil {
+\t\tcfg.Lifecycle.FastPollInterval = 0
+\t\treturn &cfg, err
+\t}
+\treturn nil, errors.New("always fails")""",
+        )
+        s6_named_return_with_non_nil_err = good_go.replace(
+            'import "time"',
+            'import (\n\t"errors"\n\t"time"\n)',
+        ).replace(
+            """func LoadServer(configFile string) (*Server, error) {
+\tvar cfg Server
+\tif err := load(configFile, &cfg); err != nil {
+\t\treturn nil, err
+\t}
+\tcfg.Lifecycle.FastPollInterval = 0
+\treturn &cfg, nil
+}""",
+            """func LoadServer(configFile string) (cfg *Server, err error) {
+\tcfg = &Server{}
+\tif err = load(configFile, cfg); err != nil {
+\t\treturn nil, err
+\t}
+\tcfg.Lifecycle.FastPollInterval = 0
+\terr = errors.New("failed")
+\treturn
+}""",
+        )
+        s6_nonzero_reassign_after_clear = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            "cfg.Lifecycle.FastPollInterval = 0\n\tcfg.Lifecycle.FastPollInterval = time.Second",
+        )
+        s6_op_assign_after_clear = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            "cfg.Lifecycle.FastPollInterval = 0\n\tcfg.Lifecycle.FastPollInterval += time.Second",
+        )
+        s6_inc_after_clear = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            "cfg.Lifecycle.FastPollInterval = 0\n\tcfg.Lifecycle.FastPollInterval++",
+        )
+        s6_branch_nonzero_reassign_after_clear = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            'cfg.Lifecycle.FastPollInterval = 0\n\tif configFile != "" {\n\t\tcfg.Lifecycle.FastPollInterval = time.Second\n\t}',
+        )
+        s6_lifecycle_struct_overwrite_after_clear = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            "cfg.Lifecycle.FastPollInterval = 0\n\tcfg.Lifecycle = Lifecycle{FastPollInterval: time.Second}",
+        )
+        s6_lifecycle_ptr_alias_reassign_after_clear = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            "lc := &cfg.Lifecycle\n\tcfg.Lifecycle.FastPollInterval = 0\n\tlc.FastPollInterval = time.Second",
+        )
+        s6_second_load_after_clear = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            "cfg.Lifecycle.FastPollInterval = 0\n\t_ = load(configFile, &cfg)",
+        )
+        s6_clear_only_one_branch = good_go.replace(
+            "cfg.Lifecycle.FastPollInterval = 0",
+            'if configFile != "" {\n\t\tcfg.Lifecycle.FastPollInterval = 0\n\t}',
+        )
         matrix = [
             ("valid_dash_tag", good_go, True),
             ("valid_no_tag", good_go.replace('`koanf:"-"`', ""), True),
+            ("s6_valid_duration_zero_passes", s6_valid_duration_zero, True),
+            ("s6_valid_recleared_before_return_passes", s6_valid_recleared_before_return, True),
+            ("s6_valid_both_branches_clear_passes", s6_valid_both_branches_clear, True),
+            ("s6_valid_named_return_passes", s6_valid_named_return, True),
+            ("s6_valid_load_err_returned_after_clear_passes", s6_valid_load_err_returned_after_clear, True),
             ("exposed_koanf_tag_leaks_reference", good_go.replace('`koanf:"-"`', '`koanf:"fast_poll_interval"`'), False),
             ("commented_out_clear", good_go.replace("cfg.Lifecycle.FastPollInterval = 0", "// cfg.Lifecycle.FastPollInterval = 0"), False),
             (
@@ -1183,6 +1919,18 @@ func LoadServer(configFile string) (*Server, error) {
             ("s6_missing_success_return_fails", missing_success_return, False),
             ("s6_clear_different_var_fails", clear_different_var, False),
             ("s6_second_uncleared_return_path_fails", second_uncleared_return, False),
+            ("s6_error_return_with_cfg_only_fails", s6_error_return_with_cfg_only, False),
+            ("s6_fmt_errorf_return_with_cfg_fails", s6_fmt_errorf_return_with_cfg, False),
+            ("s6_only_if_err_non_nil_return_cfg_fails", s6_only_if_err_non_nil_return_cfg, False),
+            ("s6_named_return_with_non_nil_err_fails", s6_named_return_with_non_nil_err, False),
+            ("s6_nonzero_reassign_after_clear_fails", s6_nonzero_reassign_after_clear, False),
+            ("s6_op_assign_after_clear_fails", s6_op_assign_after_clear, False),
+            ("s6_inc_after_clear_fails", s6_inc_after_clear, False),
+            ("s6_branch_nonzero_reassign_after_clear_fails", s6_branch_nonzero_reassign_after_clear, False),
+            ("s6_lifecycle_struct_overwrite_after_clear_fails", s6_lifecycle_struct_overwrite_after_clear, False),
+            ("s6_lifecycle_ptr_alias_reassign_after_clear_fails", s6_lifecycle_ptr_alias_reassign_after_clear, False),
+            ("s6_second_load_after_clear_fails", s6_second_load_after_clear, False),
+            ("s6_clear_only_one_branch_fails", s6_clear_only_one_branch, False),
         ]
         checks = {"go_ast_checks": [{"mode": "koanf_ast", "paths": {"file": "server/internal/config/config.go"}}]}
         parsed = grade.parse_stream_json(self._event_lines())
@@ -1224,6 +1972,14 @@ func LoadServer(configFile string) (*Server, error) {
                 }
                 res = grade.grade_sample(case, parsed, Path(d), {})
                 self.assertEqual(res["passed"], expect_pass, f"case={label} failures={res['failures']}")
+
+    def test_zero_untrusted_execution_in_ast_graders(self):
+        go_src = (HERE / "go_ast_check.go").read_text(encoding="utf-8")
+        ts_src = (HERE / "ts_ast_check.mjs").read_text(encoding="utf-8")
+        for forbidden in ('"os/exec"', "exec.Command", "go test"):
+            self.assertNotIn(forbidden, go_src, f"go_ast_check.go must not contain {forbidden!r}")
+        for forbidden in ("node:vm", "child_process", "eval(", "new Function"):
+            self.assertNotIn(forbidden, ts_src, f"ts_ast_check.mjs must not contain {forbidden!r}")
 
 
 if __name__ == "__main__":
