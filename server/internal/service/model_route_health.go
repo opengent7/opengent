@@ -44,6 +44,10 @@ type ModelRouteHealthClient interface {
 	ResetRouteGroupCooldown(ctx context.Context, req gateway.RouteResetCooldownRequest) (gateway.RouteResetCooldownResponse, error)
 }
 
+type ModelRouteHealthBatchClient interface {
+	RouteGroupHealthBatch(ctx context.Context, req gateway.RouteHealthBatchRequest) (gateway.RouteHealthBatchResponse, error)
+}
+
 type RouteCooldownView struct {
 	Scope            string
 	Reason           string
@@ -447,27 +451,31 @@ func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalR
 	}
 
 	catalog := newCatalogIndex(deps.entries)
-	sem := make(chan struct{}, globalHealthConcurrencyLimit)
-	var wg sync.WaitGroup
-	for idx, gd := range items {
-		wg.Add(1)
-		sem <- struct{}{}
-		go func(i int, d groupData) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			hv := s.buildPublishedGroupHealthView(ctx, sc.TenantID, d.group, d.rev, d.strategy, d.members, deps.providerByID, deps.acctsByProvider, catalog, deps.plugins, now)
-			out.Items[i] = GlobalRouteHealthItem{
-				RouteGroupID: d.group.ID,
-				Name:         d.group.Name,
-				ModelSlug:    d.group.ModelSlug,
-				Strategy:     hv.Strategy,
-				Status:       d.group.Status,
-				ManagedMode:  d.group.ManagedMode,
-				Health:       hv,
-			}
-		}(idx, gd)
+	prepared := make([]preparedGroupHealth, len(items))
+	queries := make([]globalHealthGroupQuery, len(items))
+	for i, d := range items {
+		prep := preparePublishedGroupHealth(d.group, d.members, deps.providerByID, deps.acctsByProvider, catalog, deps.plugins)
+		prepared[i] = prep
+		queries[i] = globalHealthGroupQuery{
+			revisionID:   d.rev.ID,
+			execStrategy: d.strategy.Strategy,
+			queryCands:   prep.queryCands,
+		}
 	}
-	wg.Wait()
+
+	fetchedList := s.fetchGlobalHealthSnapshots(ctx, sc.TenantID, queries)
+	for i, d := range items {
+		hv := finalizePublishedGroupHealth(d.group, d.rev, d.strategy, prepared[i], fetchedList[i], now)
+		out.Items[i] = GlobalRouteHealthItem{
+			RouteGroupID: d.group.ID,
+			Name:         d.group.Name,
+			ModelSlug:    d.group.ModelSlug,
+			Strategy:     hv.Strategy,
+			Status:       d.group.Status,
+			ManagedMode:  d.group.ManagedMode,
+			Health:       hv,
+		}
+	}
 
 	for _, it := range out.Items {
 		if it.Health != nil && it.Health.GatewayReachable {
@@ -483,6 +491,24 @@ func (s *ModelRouteGroupService) ListGlobalHealth(ctx context.Context) (*GlobalR
 	return out, nil
 }
 
+type routeAccountRef struct {
+	memberIdx int
+	acctIdx   int
+	active    bool
+}
+
+type preparedGroupHealth struct {
+	members    []RouteMemberHealthView
+	queryCands []gateway.RouteHealthCandidateQuery
+	refs       []routeAccountRef
+}
+
+type globalHealthGroupQuery struct {
+	revisionID   string
+	execStrategy string
+	queryCands   []gateway.RouteHealthCandidateQuery
+}
+
 func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 	ctx context.Context,
 	tenantID string,
@@ -496,14 +522,25 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 	plugins map[string]string,
 	now time.Time,
 ) *RouteGroupHealthView {
-	type acctRef struct {
-		memberIdx int
-		acctIdx   int
-		active    bool
+	prep := preparePublishedGroupHealth(group, members, providerByID, acctsByProvider, catalog, plugins)
+	var fetched healthSnapshotFetch
+	if s.healthClient != nil {
+		fetched = s.fetchHealthSnapshots(ctx, tenantID, rev.ID, strategy.Strategy, prep.queryCands)
 	}
+	return finalizePublishedGroupHealth(group, rev, strategy, prep, fetched, now)
+}
+
+func preparePublishedGroupHealth(
+	group sqlc.ModelRouteGroup,
+	members []domain.RouteMember,
+	providerByID map[string]sqlc.ListModelRouteProvidersRow,
+	acctsByProvider map[string][]sqlc.ListModelRouteAccountsForHealthRow,
+	catalog catalogIndex,
+	plugins map[string]string,
+) preparedGroupHealth {
 	var (
 		queryCands []gateway.RouteHealthCandidateQuery
-		refs       []acctRef
+		refs       []routeAccountRef
 	)
 	outMembers := make([]RouteMemberHealthView, len(members))
 
@@ -569,7 +606,7 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 				ExternalConnector: true,
 				Conversion:        pr.Conversion,
 			})
-			refs = append(refs, acctRef{memberIdx: i, acctIdx: 0, active: true})
+			refs = append(refs, routeAccountRef{memberIdx: i, acctIdx: 0, active: true})
 		} else if foundProvider {
 			for _, ac := range acctsByProvider[m.ProviderID] {
 				acctStatus := ac.Status
@@ -608,68 +645,84 @@ func (s *ModelRouteGroupService) buildPublishedGroupHealthView(
 					MaxConcurrency: int4Ptr(ac.MaxConcurrency),
 					MaxRPM:         int4Ptr(ac.MaxRpm),
 				})
-				refs = append(refs, acctRef{memberIdx: i, acctIdx: acctIdx, active: isActive})
+				refs = append(refs, routeAccountRef{memberIdx: i, acctIdx: acctIdx, active: isActive})
 			}
 		}
 
 		outMembers[i] = mv
 	}
 
+	return preparedGroupHealth{
+		members:    outMembers,
+		queryCands: queryCands,
+		refs:       refs,
+	}
+}
+
+func finalizePublishedGroupHealth(
+	group sqlc.ModelRouteGroup,
+	rev sqlc.ModelRouteRevision,
+	strategy domain.RouteStrategySnapshot,
+	prep preparedGroupHealth,
+	fetched healthSnapshotFetch,
+	now time.Time,
+) *RouteGroupHealthView {
+	outMembers := prep.members
+	queryCands := prep.queryCands
+	refs := prep.refs
+
 	gatewayReachable := false
 	gatewayInstanceID := ""
 	checkedAt := now
-	if s.healthClient != nil {
-		fetched := s.fetchHealthSnapshots(ctx, tenantID, rev.ID, strategy.Strategy, queryCands)
-		if fetched.Reachable && len(fetched.Candidates) == len(refs) {
-			gatewayReachable = true
-			gatewayInstanceID = fetched.GatewayInstanceID
-			if !fetched.CheckedAt.IsZero() {
-				checkedAt = fetched.CheckedAt.UTC()
+	if fetched.Reachable && len(fetched.Candidates) == len(refs) {
+		gatewayReachable = true
+		gatewayInstanceID = fetched.GatewayInstanceID
+		if !fetched.CheckedAt.IsZero() {
+			checkedAt = fetched.CheckedAt.UTC()
+		}
+		if fetched.BatchCount > 1 && (strategy.Strategy == domain.RouteStrategyDrain || strategy.Strategy == domain.RouteStrategyPaceDrain) {
+			reconcileBatchedDrainActive(queryCands, fetched.Candidates, fetched.DrainActiveKey)
+		}
+		for i, ref := range refs {
+			sn := fetched.Candidates[i]
+			ac := &outMembers[ref.memberIdx].Accounts[ref.acctIdx]
+			ac.Inflight = sn.Inflight
+			ac.Queued = sn.Queued
+			ac.MaxConcurrency = sn.MaxConcurrency
+			ac.RecentRPM = sn.RecentRPM
+			ac.MaxRPM = sn.MaxRPM
+			ac.DecayedTokens = sn.DecayedTokens
+			ac.Sunk = sn.Sunk
+			ac.SlowStarts = sn.SlowStarts
+			ac.DrainActive = sn.DrainActive
+			ac.TTFTMS = sn.TTFTMS
+			ac.TPS = sn.TPS
+			if sn.Cooldown != nil {
+				ac.Cooldown = &RouteCooldownView{
+					Scope:            sn.Cooldown.Scope,
+					Reason:           sn.Cooldown.Reason,
+					By:               sn.Cooldown.By,
+					Protocol:         sn.Cooldown.Protocol,
+					Until:            sn.Cooldown.Until.UTC(),
+					RemainingSeconds: sn.Cooldown.RemainingSeconds,
+					Failures:         sn.Cooldown.Failures,
+				}
 			}
-			if fetched.BatchCount > 1 && (strategy.Strategy == domain.RouteStrategyDrain || strategy.Strategy == domain.RouteStrategyPaceDrain) {
-				reconcileBatchedDrainActive(queryCands, fetched.Candidates, fetched.DrainActiveKey)
+			if !ref.active {
+				ac.Status = "disabled"
+				continue
 			}
-			for i, ref := range refs {
-				sn := fetched.Candidates[i]
-				ac := &outMembers[ref.memberIdx].Accounts[ref.acctIdx]
-				ac.Inflight = sn.Inflight
-				ac.Queued = sn.Queued
-				ac.MaxConcurrency = sn.MaxConcurrency
-				ac.RecentRPM = sn.RecentRPM
-				ac.MaxRPM = sn.MaxRPM
-				ac.DecayedTokens = sn.DecayedTokens
-				ac.Sunk = sn.Sunk
-				ac.SlowStarts = sn.SlowStarts
-				ac.DrainActive = sn.DrainActive
-				ac.TTFTMS = sn.TTFTMS
-				ac.TPS = sn.TPS
-				if sn.Cooldown != nil {
-					ac.Cooldown = &RouteCooldownView{
-						Scope:            sn.Cooldown.Scope,
-						Reason:           sn.Cooldown.Reason,
-						By:               sn.Cooldown.By,
-						Protocol:         sn.Cooldown.Protocol,
-						Until:            sn.Cooldown.Until.UTC(),
-						RemainingSeconds: sn.Cooldown.RemainingSeconds,
-						Failures:         sn.Cooldown.Failures,
-					}
-				}
-				if !ref.active {
-					ac.Status = "disabled"
-					continue
-				}
-				switch {
-				case ac.Cooldown != nil && sn.PartialCooldown:
-					ac.Status = "degraded"
-				case ac.Cooldown != nil:
-					ac.Status = "cooling"
-				case (ac.MaxConcurrency > 0 && ac.Inflight >= ac.MaxConcurrency) ||
-					(ac.MaxRPM > 0 && ac.RecentRPM != nil && *ac.RecentRPM >= ac.MaxRPM) ||
-					ac.Queued > 0:
-					ac.Status = "busy"
-				default:
-					ac.Status = "healthy"
-				}
+			switch {
+			case ac.Cooldown != nil && sn.PartialCooldown:
+				ac.Status = "degraded"
+			case ac.Cooldown != nil:
+				ac.Status = "cooling"
+			case (ac.MaxConcurrency > 0 && ac.Inflight >= ac.MaxConcurrency) ||
+				(ac.MaxRPM > 0 && ac.RecentRPM != nil && *ac.RecentRPM >= ac.MaxRPM) ||
+				ac.Queued > 0:
+				ac.Status = "busy"
+			default:
+				ac.Status = "healthy"
 			}
 		}
 	}
@@ -778,6 +831,197 @@ type healthSnapshotFetch struct {
 	CheckedAt         time.Time
 	BatchCount        int
 	Reachable         bool
+}
+
+func (s *ModelRouteGroupService) fetchGlobalHealthSnapshots(
+	ctx context.Context,
+	tenantID string,
+	queries []globalHealthGroupQuery,
+) []healthSnapshotFetch {
+	results := make([]healthSnapshotFetch, len(queries))
+	if s.healthClient == nil || len(queries) == 0 || ctx.Err() != nil {
+		return results
+	}
+	batchClient, supportsBatch := s.healthClient.(ModelRouteHealthBatchClient)
+	if !supportsBatch || len(queries) <= 1 {
+		allIndices := make([]int, len(queries))
+		for i := range queries {
+			allIndices[i] = i
+		}
+		s.fetchGlobalHealthSingleParallel(ctx, tenantID, queries, allIndices, results)
+		return results
+	}
+
+	type batchChunk struct {
+		indices []int
+		items   []gateway.RouteHealthBatchItem
+	}
+
+	maxSingleItemBytes := maxRouteHealthBatchBytes - routeHealthBatchEnvelopeBytes
+	var (
+		chunks           []batchChunk
+		oversizedIndices []int
+		curIndices       []int
+		curItems         []gateway.RouteHealthBatchItem
+		curCands         int
+		curBytes         = routeHealthBatchEnvelopeBytes
+	)
+	flushChunk := func() {
+		if len(curItems) == 0 {
+			return
+		}
+		chunks = append(chunks, batchChunk{indices: curIndices, items: curItems})
+		curIndices = nil
+		curItems = nil
+		curCands = 0
+		curBytes = routeHealthBatchEnvelopeBytes
+	}
+
+	for i, q := range queries {
+		if len(q.queryCands) > maxRouteHealthBatchSize {
+			oversizedIndices = append(oversizedIndices, i)
+			continue
+		}
+		item := gateway.RouteHealthBatchItem{
+			RevisionID: q.revisionID,
+			Strategy:   q.execStrategy,
+			Candidates: q.queryCands,
+		}
+		itemBytes := estimateBatchItemJSONBytes(item)
+		if itemBytes > maxSingleItemBytes || curBytes+itemBytes > maxRouteHealthBatchBytes {
+			if raw, err := json.Marshal(item); err == nil {
+				itemBytes = len(raw) + 1
+			}
+		}
+		if itemBytes > maxSingleItemBytes {
+			oversizedIndices = append(oversizedIndices, i)
+			continue
+		}
+		if len(curItems) > 0 && (len(curItems) >= gateway.MaxRouteHealthBatchGroups ||
+			curCands+len(item.Candidates) > gateway.MaxRouteHealthBatchCandidates ||
+			curBytes+itemBytes > maxRouteHealthBatchBytes) {
+			flushChunk()
+		}
+		curIndices = append(curIndices, i)
+		curItems = append(curItems, item)
+		curCands += len(item.Candidates)
+		curBytes += itemBytes
+	}
+	flushChunk()
+
+	if len(chunks) == 1 && len(chunks[0].indices) <= 1 {
+		singleIndices := append(oversizedIndices, chunks[0].indices...)
+		s.fetchGlobalHealthSingleParallel(ctx, tenantID, queries, singleIndices, results)
+		return results
+	}
+
+	var fallbackIndices []int
+	for chunkIdx, ch := range chunks {
+		if ctx.Err() != nil {
+			break
+		}
+		resp, err := batchClient.RouteGroupHealthBatch(ctx, gateway.RouteHealthBatchRequest{
+			TenantID: tenantID,
+			Items:    ch.items,
+		})
+		if err != nil {
+			if errors.Is(err, gateway.ErrRouteHealthBatchUnsupported) {
+				for _, rem := range chunks[chunkIdx:] {
+					fallbackIndices = append(fallbackIndices, rem.indices...)
+				}
+				break
+			}
+			continue
+		}
+		if len(resp.Items) != len(ch.items) {
+			continue
+		}
+		for j, itemResp := range resp.Items {
+			if len(itemResp.Candidates) != len(ch.items[j].Candidates) {
+				continue
+			}
+			results[ch.indices[j]] = healthSnapshotFetch{
+				Candidates:        itemResp.Candidates,
+				DrainActiveKey:    itemResp.DrainActiveKey,
+				GatewayInstanceID: resp.GatewayInstanceID,
+				CheckedAt:         resp.CheckedAt,
+				BatchCount:        1,
+				Reachable:         true,
+			}
+		}
+	}
+
+	if len(fallbackIndices) > 0 || len(oversizedIndices) > 0 {
+		singleIndices := make([]int, 0, len(fallbackIndices)+len(oversizedIndices))
+		singleIndices = append(singleIndices, fallbackIndices...)
+		singleIndices = append(singleIndices, oversizedIndices...)
+		s.fetchGlobalHealthSingleParallel(ctx, tenantID, queries, singleIndices, results)
+	}
+	return results
+}
+
+func (s *ModelRouteGroupService) fetchGlobalHealthSingleParallel(
+	ctx context.Context,
+	tenantID string,
+	queries []globalHealthGroupQuery,
+	indices []int,
+	results []healthSnapshotFetch,
+) {
+	if len(indices) == 0 || ctx.Err() != nil {
+		return
+	}
+	if len(indices) == 1 {
+		idx := indices[0]
+		q := queries[idx]
+		results[idx] = s.fetchHealthSnapshots(ctx, tenantID, q.revisionID, q.execStrategy, q.queryCands)
+		return
+	}
+	sem := make(chan struct{}, globalHealthConcurrencyLimit)
+	var wg sync.WaitGroup
+	for _, idx := range indices {
+		if ctx.Err() != nil {
+			break
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return
+		}
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			q := queries[i]
+			results[i] = s.fetchHealthSnapshots(ctx, tenantID, q.revisionID, q.execStrategy, q.queryCands)
+		}(idx)
+	}
+	wg.Wait()
+}
+
+func estimateBatchItemJSONBytes(item gateway.RouteHealthBatchItem) int {
+	n := 64 + estimateJSONStringBytes(item.RevisionID) + estimateJSONStringBytes(item.Strategy)
+	for i := range item.Candidates {
+		c := &item.Candidates[i]
+		n += 220 +
+			estimateJSONStringBytes(c.ProviderID) +
+			estimateJSONStringBytes(c.AccountID) +
+			estimateJSONStringBytes(c.BackendModel) +
+			estimateJSONStringBytes(c.Protocol) +
+			estimateJSONStringBytes(c.Conversion)
+	}
+	return n
+}
+
+func estimateJSONStringBytes(s string) int {
+	n := 2 + len(s)
+	for i := range len(s) {
+		b := s[i]
+		if b < 0x20 || b == '"' || b == '\\' || b == '<' || b == '>' || b == '&' || b >= 0x80 {
+			n += 5
+		}
+	}
+	return n
 }
 
 func (s *ModelRouteGroupService) fetchHealthSnapshots(

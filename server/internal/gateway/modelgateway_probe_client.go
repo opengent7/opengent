@@ -136,6 +136,42 @@ func (c *ConnectionTestClient) RouteGroupHealth(ctx context.Context, req RouteHe
 	return out, nil
 }
 
+func (c *ConnectionTestClient) RouteGroupHealthBatch(ctx context.Context, req RouteHealthBatchRequest) (RouteHealthBatchResponse, error) {
+	var out RouteHealthBatchResponse
+	if err := c.postJSON(ctx, RouteHealthBatchPath, req, maxRouteHealthBatchResponseBytes, routeHealthClientTimeout, &out); err != nil {
+		var se *gatewayStatusError
+		if errors.As(err, &se) && isBatchUnsupportedStatus(se) {
+			return RouteHealthBatchResponse{}, fmt.Errorf("%w: %w", ErrRouteHealthBatchUnsupported, err)
+		}
+		return RouteHealthBatchResponse{}, err
+	}
+	return out, nil
+}
+
+type gatewayStatusError struct {
+	status               int
+	instanceCertRequired bool
+}
+
+func (e *gatewayStatusError) Error() string {
+	return fmt.Sprintf("%s: gateway status %d", ErrModelGatewayUnavailable, e.status)
+}
+
+func (e *gatewayStatusError) Unwrap() error {
+	return ErrModelGatewayUnavailable
+}
+
+func isBatchUnsupportedStatus(se *gatewayStatusError) bool {
+	switch se.status {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	case http.StatusForbidden:
+		return se.instanceCertRequired
+	default:
+		return false
+	}
+}
+
 func (c *ConnectionTestClient) ResetRouteGroupCooldown(ctx context.Context, req RouteResetCooldownRequest) (RouteResetCooldownResponse, error) {
 	var out RouteResetCooldownResponse
 	if err := c.postJSON(ctx, RouteResetCooldownPath, req, 64<<10, routeHealthClientTimeout, &out); err != nil {
@@ -474,7 +510,10 @@ func (c *ConnectionTestClient) postJSONTarget(ctx context.Context, client *http.
 	case resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(raw)) == gatewayInstanceConflictBody:
 		return remoteAddr, ErrGatewayInstanceConflict
 	case resp.StatusCode != http.StatusOK:
-		return remoteAddr, fmt.Errorf("%w: gateway status %d", ErrModelGatewayUnavailable, resp.StatusCode)
+		return remoteAddr, &gatewayStatusError{
+			status:               resp.StatusCode,
+			instanceCertRequired: resp.StatusCode == http.StatusForbidden && strings.TrimSpace(string(raw)) == instanceCertRequiredBody,
+		}
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return remoteAddr, fmt.Errorf("%w: decode response: %w", ErrModelGatewayUnavailable, err)

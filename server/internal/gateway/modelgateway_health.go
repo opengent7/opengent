@@ -1,10 +1,12 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -19,9 +21,12 @@ var ErrGatewayReplicaMismatch = errors.New("gateway replica changed mid-operatio
 
 var ErrGatewayInstanceConflict = errors.New("gateway instance conflict")
 
+var ErrRouteHealthBatchUnsupported = errors.New("route health batch endpoint unsupported")
+
 const (
 	routeRevisionConflictBody   = "route revision conflict"
 	gatewayInstanceConflictBody = "gateway instance conflict"
+	instanceCertRequiredBody    = "instance certificate required"
 )
 
 type RouteRevisionFencer interface {
@@ -30,12 +35,21 @@ type RouteRevisionFencer interface {
 
 const RouteHealthPath = "/internal/model-gateway/route-health"
 
+const RouteHealthBatchPath = "/internal/model-gateway/route-health/batch"
+
 const RouteResetCooldownPath = "/internal/model-gateway/v3/route-cooldown/reset"
 
 const (
-	maxRouteHealthCandidates = 2000
-	maxRouteHealthBodyBytes  = 2 << 20
-	routeHealthClientTimeout = 5 * time.Second
+	MaxRouteHealthBatchGroups     = 256
+	MaxRouteHealthBatchCandidates = 4000
+)
+
+const (
+	maxRouteHealthCandidates         = 2000
+	maxRouteHealthBodyBytes          = 2 << 20
+	maxRouteHealthBatchBodyBytes     = 2 << 20
+	maxRouteHealthBatchResponseBytes = 8 << 20
+	routeHealthClientTimeout         = 5 * time.Second
 )
 
 type RouteHealthCandidateQuery struct {
@@ -92,6 +106,28 @@ type RouteHealthResponse struct {
 	CheckedAt         time.Time                    `json:"checked_at"`
 }
 
+type RouteHealthBatchItem struct {
+	RevisionID string                      `json:"revision_id"`
+	Strategy   string                      `json:"strategy"`
+	Candidates []RouteHealthCandidateQuery `json:"candidates"`
+}
+
+type RouteHealthBatchRequest struct {
+	TenantID string                 `json:"tenant_id"`
+	Items    []RouteHealthBatchItem `json:"items"`
+}
+
+type RouteHealthBatchItemResponse struct {
+	Candidates     []RouteHealthCandidateResult `json:"candidates"`
+	DrainActiveKey string                       `json:"drain_active_key,omitempty"`
+}
+
+type RouteHealthBatchResponse struct {
+	GatewayInstanceID string                         `json:"gateway_instance_id,omitempty"`
+	CheckedAt         time.Time                      `json:"checked_at"`
+	Items             []RouteHealthBatchItemResponse `json:"items"`
+}
+
 type RouteResetCooldownTarget struct {
 	ProviderID        string `json:"provider_id"`
 	AccountID         string `json:"account_id"`
@@ -122,37 +158,15 @@ type RouteResetCooldownResponse struct {
 	ResetAt           time.Time `json:"reset_at"`
 }
 
-func (p *CredentialProxy) serveRouteHealth(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
-	g := p.ModelGateway
-	if g == nil {
-		http.NotFound(w, r)
-		return
-	}
-	if !isControlPlane(leaf) {
-		http.Error(w, "control plane certificate required", http.StatusForbidden)
-		return
-	}
-	if r.Method != http.MethodPost {
-		w.Header().Set("Allow", http.MethodPost)
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	var req RouteHealthRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRouteHealthBodyBytes)).Decode(&req); err != nil ||
-		req.TenantID == "" || req.RevisionID == "" || len(req.Candidates) > maxRouteHealthCandidates {
-		http.Error(w, "invalid route health request", http.StatusBadRequest)
-		return
-	}
-	specs := make([]route.CandidateHealthSpec, len(req.Candidates))
-	for i, c := range req.Candidates {
+func parseRouteHealthSpecs(candidates []RouteHealthCandidateQuery) ([]route.CandidateHealthSpec, string) {
+	specs := make([]route.CandidateHealthSpec, len(candidates))
+	for i, c := range candidates {
 		if c.ProviderID == "" {
-			http.Error(w, "provider_id is required", http.StatusBadRequest)
-			return
+			return nil, "provider_id is required"
 		}
 		proto, ok := wire.ParseProtocol(c.Protocol)
 		if !ok {
-			http.Error(w, "invalid protocol", http.StatusBadRequest)
-			return
+			return nil, "invalid protocol"
 		}
 		specs[i] = route.CandidateHealthSpec{
 			SnapshotIndex:     c.SnapshotIndex,
@@ -166,15 +180,20 @@ func (p *CredentialProxy) serveRouteHealth(w http.ResponseWriter, r *http.Reques
 			Conversion:        c.Conversion,
 		}
 	}
+	return specs, ""
+}
 
-	var state *route.State
-	if g.Registry != nil {
-		state = g.Registry.PeekTenant(req.TenantID)
-	}
-	snaps := state.SnapshotCandidates(req.RevisionID, req.Strategy, specs)
+func evaluateRouteHealth(
+	g *ModelGateway,
+	state *route.State,
+	revisionID, strategy string,
+	candidates []RouteHealthCandidateQuery,
+	specs []route.CandidateHealthSpec,
+) ([]RouteHealthCandidateResult, string) {
+	snaps := state.SnapshotCandidates(revisionID, strategy, specs)
 	out := make([]RouteHealthCandidateResult, len(snaps))
 	for i, sn := range snaps {
-		c := req.Candidates[i]
+		c := candidates[i]
 		conc, rpm := domain.AccountLimits{
 			MaxConcurrency: c.MaxConcurrency,
 			MaxRPM:         c.MaxRPM,
@@ -214,13 +233,133 @@ func (p *CredentialProxy) serveRouteHealth(w http.ResponseWriter, r *http.Reques
 		}
 		out[i] = item
 	}
+	return out, state.DrainActiveKey(revisionID)
+}
+
+func (p *CredentialProxy) serveRouteHealth(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
+	g := p.ModelGateway
+	if g == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !isControlPlane(leaf) {
+		http.Error(w, "control plane certificate required", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req RouteHealthRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxRouteHealthBodyBytes)).Decode(&req); err != nil ||
+		req.TenantID == "" || req.RevisionID == "" || len(req.Candidates) > maxRouteHealthCandidates {
+		http.Error(w, "invalid route health request", http.StatusBadRequest)
+		return
+	}
+	specs, errMsg := parseRouteHealthSpecs(req.Candidates)
+	if errMsg != "" {
+		http.Error(w, errMsg, http.StatusBadRequest)
+		return
+	}
+
+	var state *route.State
+	if g.Registry != nil {
+		state = g.Registry.PeekTenant(req.TenantID)
+	}
+	out, drainKey := evaluateRouteHealth(g, state, req.RevisionID, req.Strategy, req.Candidates, specs)
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(RouteHealthResponse{
 		GatewayInstanceID: g.instanceID(),
 		Candidates:        out,
-		DrainActiveKey:    state.DrainActiveKey(req.RevisionID),
+		DrainActiveKey:    drainKey,
 		CheckedAt:         p.now().UTC(),
+	})
+}
+
+func (p *CredentialProxy) serveRouteHealthBatch(w http.ResponseWriter, r *http.Request, leaf *x509.Certificate) {
+	g := p.ModelGateway
+	if g == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if !isControlPlane(leaf) {
+		http.Error(w, "control plane certificate required", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if r.ContentLength > maxRouteHealthBatchBodyBytes {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	rawBody, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRouteHealthBatchBodyBytes))
+	if err != nil {
+		var maxBytesErr *http.MaxBytesError
+		if errors.As(err, &maxBytesErr) {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		http.Error(w, "invalid route health batch request", http.StatusBadRequest)
+		return
+	}
+	var req RouteHealthBatchRequest
+	dec := json.NewDecoder(bytes.NewReader(rawBody))
+	if err := dec.Decode(&req); err != nil {
+		http.Error(w, "invalid route health batch request", http.StatusBadRequest)
+		return
+	}
+	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
+		http.Error(w, "invalid route health batch request", http.StatusBadRequest)
+		return
+	}
+	if req.TenantID == "" || len(req.Items) > MaxRouteHealthBatchGroups {
+		http.Error(w, "invalid route health batch request", http.StatusBadRequest)
+		return
+	}
+
+	specsPerItem := make([][]route.CandidateHealthSpec, len(req.Items))
+	totalCandidates := 0
+	for i, item := range req.Items {
+		if item.RevisionID == "" || len(item.Candidates) > maxRouteHealthCandidates {
+			http.Error(w, "invalid route health batch request", http.StatusBadRequest)
+			return
+		}
+		totalCandidates += len(item.Candidates)
+		if totalCandidates > MaxRouteHealthBatchCandidates {
+			http.Error(w, "invalid route health batch request", http.StatusBadRequest)
+			return
+		}
+		specs, errMsg := parseRouteHealthSpecs(item.Candidates)
+		if errMsg != "" {
+			http.Error(w, errMsg, http.StatusBadRequest)
+			return
+		}
+		specsPerItem[i] = specs
+	}
+
+	var state *route.State
+	if g.Registry != nil {
+		state = g.Registry.PeekTenant(req.TenantID)
+	}
+	outItems := make([]RouteHealthBatchItemResponse, len(req.Items))
+	for i, item := range req.Items {
+		cands, drainKey := evaluateRouteHealth(g, state, item.RevisionID, item.Strategy, item.Candidates, specsPerItem[i])
+		outItems[i] = RouteHealthBatchItemResponse{
+			Candidates:     cands,
+			DrainActiveKey: drainKey,
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(RouteHealthBatchResponse{
+		GatewayInstanceID: g.instanceID(),
+		CheckedAt:         p.now().UTC(),
+		Items:             outItems,
 	})
 }
 
