@@ -390,22 +390,26 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
   const [kind, setKind] = useState<string>("all");
   const scrollerRef = useRef<HTMLDivElement>(null);
   const measuredHeightsRef = useRef<Map<number, number>>(new Map());
-  const lastResetRef = useRef<unknown>(null);
+  const lastResetRef = useRef<{
+    differences: ReconciliationReport["differences"];
+    kind: string;
+  } | null>(null);
   const lastWindowRef = useRef<VirtualWindow | null>(null);
   const scheduleSyncRef = useRef<(() => void) | null>(null);
 
-  const rows = kind === "all" ? r.differences : r.differences.filter((d) => d.kind === kind);
+  const differences = r.differences;
+  const rows = kind === "all" ? differences : differences.filter((d) => d.kind === kind);
   const totalCount = rows.length;
   const isVirtualized = totalCount > DEFAULT_VIRTUAL_THRESHOLD;
-  const resetKey = `${r.observed_at}:${r.compared_since}:${r.compared_until}:${kind}:${totalCount}`;
 
   const [windowState, setWindowState] = useState<{
-    key: string;
+    differences: ReconciliationReport["differences"];
+    kind: string;
     window: VirtualWindow;
   } | null>(null);
 
   const virtualWindow = isVirtualized
-    ? windowState?.key === resetKey
+    ? windowState?.differences === differences && windowState.kind === kind
       ? windowState.window
       : computeMeasuredWindow(
           0,
@@ -425,8 +429,8 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
     }
     const scroller = scrollerRef.current;
     if (!scroller) return;
-    if (lastResetRef.current !== resetKey) {
-      lastResetRef.current = resetKey;
+    if (lastResetRef.current?.differences !== differences || lastResetRef.current?.kind !== kind) {
+      lastResetRef.current = { differences, kind };
       measuredHeightsRef.current.clear();
       lastWindowRef.current = null;
     }
@@ -464,7 +468,7 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
         next.bottomSpacer !== prev.bottomSpacer
       ) {
         lastWindowRef.current = next;
-        setWindowState({ key: resetKey, window: next });
+        setWindowState({ differences, kind, window: next });
       }
     };
     const scheduleSync = () => {
@@ -487,7 +491,7 @@ function Differences({ report: r, unit, converted }: DifferencesProps) {
       scroller.removeEventListener("scroll", scheduleSync);
       observer?.disconnect();
     };
-  }, [isVirtualized, totalCount, resetKey]);
+  }, [isVirtualized, totalCount, differences, kind]);
 
   const startOffset = virtualWindow?.startIndex ?? 0;
   const endOffset = virtualWindow?.endIndex ?? totalCount;
