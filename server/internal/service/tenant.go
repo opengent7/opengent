@@ -389,41 +389,49 @@ func (s *TenantService) List(ctx context.Context, in TenantListInput) (*TenantPa
 	}
 	page := &TenantPage{}
 	qText, status, planID := optText(likeEscape(in.Query)), optText(in.Status), optText(in.PlanID)
-	err = s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		rows, err := q.ListTenants(ctx, sqlc.ListTenantsParams{
+	var (
+		rows  []sqlc.Tenant
+		total int64
+		plans []sqlc.Plan
+	)
+	steps := make([]func(q *sqlc.Queries) error, 0, 3)
+	steps = append(steps, func(q *sqlc.Queries) error {
+		var qerr error
+		rows, qerr = q.ListTenants(ctx, sqlc.ListTenantsParams{
 			Q: qText, Status: status, PlanID: planID, Ids: in.IDs, AfterCreatedAt: afterAt, AfterID: afterID, PageLimit: pageLimit(size),
 		})
-		if err != nil {
-			return err
-		}
-		if in.IncludeTotal {
-			total, err := q.CountTenants(ctx, sqlc.CountTenantsParams{Q: qText, Status: status, PlanID: planID, Ids: in.IDs})
-			if err != nil {
-				return err
-			}
-			page.Total = &total
-		}
-		plans, err := q.ListPlans(ctx)
-		if err != nil {
-			return err
-		}
-		byID := make(map[string]sqlc.Plan, len(plans))
-		for _, pl := range plans {
-			byID[pl.ID] = pl
-		}
-		p, err := buildPageErr(rows, size,
-			func(t sqlc.Tenant) (time.Time, string) { return t.CreatedAt.Time, t.ID },
-			func(t sqlc.Tenant) (*TenantView, error) { return newTenantView(t, byID[t.PlanID]) },
-		)
-		if err != nil {
-			return err
-		}
-		page.Items, page.NextPageToken = p.Items, p.NextPageToken
-		return nil
+		return qerr
 	})
+	if in.IncludeTotal {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			var qerr error
+			total, qerr = q.CountTenants(ctx, sqlc.CountTenantsParams{Q: qText, Status: status, PlanID: planID, Ids: in.IDs})
+			return qerr
+		})
+	}
+	steps = append(steps, func(q *sqlc.Queries) error {
+		var qerr error
+		plans, qerr = q.ListPlans(ctx)
+		return qerr
+	})
+	if err := withScopeReadBatch(ctx, s.store, store.Scope{Platform: true, ReadOnly: true}, steps...); err != nil {
+		return nil, fmt.Errorf("list tenants: %w", err)
+	}
+	if in.IncludeTotal {
+		page.Total = &total
+	}
+	byID := make(map[string]sqlc.Plan, len(plans))
+	for _, pl := range plans {
+		byID[pl.ID] = pl
+	}
+	p, err := buildPageErr(rows, size,
+		func(t sqlc.Tenant) (time.Time, string) { return t.CreatedAt.Time, t.ID },
+		func(t sqlc.Tenant) (*TenantView, error) { return newTenantView(t, byID[t.PlanID]) },
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list tenants: %w", err)
 	}
+	page.Items, page.NextPageToken = p.Items, p.NextPageToken
 	return page, nil
 }
 
