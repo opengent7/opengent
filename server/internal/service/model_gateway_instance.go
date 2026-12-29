@@ -415,7 +415,43 @@ func projectScopesOverlap(a, b []string) bool {
 	if len(a) == 0 || len(b) == 0 {
 		return true
 	}
-	return slices.ContainsFunc(a, func(id string) bool { return slices.Contains(b, id) })
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if len(a) == 1 {
+		return slices.Contains(b, a[0])
+	}
+	if len(a) <= 64/len(b) {
+		for _, id := range a {
+			if slices.Contains(b, id) {
+				return true
+			}
+		}
+		return false
+	}
+	if slices.IsSorted(a) && slices.IsSorted(b) {
+		for i, j := 0, 0; i < len(a) && j < len(b); {
+			switch {
+			case a[i] < b[j]:
+				i++
+			case a[i] > b[j]:
+				j++
+			default:
+				return true
+			}
+		}
+		return false
+	}
+	set := make(map[string]struct{}, len(a))
+	for _, id := range a {
+		set[id] = struct{}{}
+	}
+	for _, id := range b {
+		if _, ok := set[id]; ok {
+			return true
+		}
+	}
+	return false
 }
 
 func tenantAvailableModelProviderTypes(ctx context.Context, q *sqlc.Queries, tenantID string) ([]string, error) {

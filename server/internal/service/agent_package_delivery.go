@@ -215,7 +215,7 @@ func (d *AgentPackageDelivery) resolve(ctx context.Context, inst sqlc.AgentInsta
 			enabled := ok && drivers[spec.Driver] && applies
 			var plan agentDeliveryPlan
 			if enabled {
-				plan, err = catalog.deliveryPlan(a, versionsForAgent(catalog.versions, a.ID), rt, ready, false)
+				plan, err = catalog.deliveryPlan(a, catalog.agentVersions(a.ID), rt, ready, false)
 				if err != nil {
 					return err
 				}

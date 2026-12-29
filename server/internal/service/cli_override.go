@@ -412,7 +412,7 @@ func (d *CLIOverrideDelivery) resolveCLIOverrides(ctx context.Context, q *sqlc.Q
 		if a.Kind != domain.AgentKindBuiltin || !ok || overridden[spec.Driver] || (!result.unavailable[spec.Driver] && allowed != nil && !allowed[spec.Driver]) {
 			continue
 		}
-		agentVersions := versionsForAgent(catalog.versions, a.ID)
+		agentVersions := catalog.agentVersions(a.ID)
 		var plan agentDeliveryPlan
 		if !result.unavailable[spec.Driver] {
 			plan, err = catalog.deliveryPlan(a, agentVersions, rt, nil, true)
@@ -475,7 +475,7 @@ func (r *cliDeliveryResult) checkCLIInventory(catalog agentDeliveryCatalog, rt a
 		}
 		image := rt.installedCLIs[a.Key]
 		if source == domain.AgentCLISourceImage {
-			blocked := domain.BlockedAgentBuilds(buildAgentCandidates(versionsForAgent(catalog.versions, a.ID), ""))
+			blocked := domain.BlockedAgentBuilds(buildAgentCandidates(catalog.agentVersions(a.ID), ""))
 			overrides := catalog.overrideBlocks[a.ID]
 			if image == "" {
 				if rt.inventoryKnown {
@@ -491,7 +491,7 @@ func (r *cliDeliveryResult) checkCLIInventory(catalog agentDeliveryCatalog, rt a
 			}
 			continue
 		}
-		plan, err := catalog.deliveryPlan(a, versionsForAgent(catalog.versions, a.ID), rt, nil, true)
+		plan, err := catalog.deliveryPlan(a, catalog.agentVersions(a.ID), rt, nil, true)
 		if err != nil {
 			return err
 		}
@@ -632,7 +632,7 @@ func (c agentDeliveryCatalog) allowsObservedVersion(key, version string, rt agen
 		if a.Key != key || a.Kind != domain.AgentKindBuiltin {
 			continue
 		}
-		versions := versionsForAgent(c.versions, a.ID)
+		versions := c.agentVersions(a.ID)
 		plan, err := c.deliveryPlan(a, versions, rt, nil, managed)
 		if err != nil {
 			return false, err
@@ -670,7 +670,7 @@ func projectPlannedCLIs(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 		if a.Kind != domain.AgentKindBuiltin || replacements[a.Key] != "" || (!managed && !slices.Contains(domain.AgentPackageAgents, a.Key)) {
 			continue
 		}
-		plan, err := catalog.deliveryPlan(a, versionsForAgent(catalog.versions, a.ID), rt, ready, managed)
+		plan, err := catalog.deliveryPlan(a, catalog.agentVersions(a.ID), rt, ready, managed)
 		if err != nil {
 			return err
 		}

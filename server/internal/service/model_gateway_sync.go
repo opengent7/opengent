@@ -256,25 +256,36 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 			return err
 		}
 		disabled := []SyncDisabledEntry{}
-		for _, eid := range plan.Disable {
-			e, err := q.AutoDisableModelCatalogEntry(ctx, sqlc.AutoDisableModelCatalogEntryParams{
-				TenantID: tenantID, ProviderID: id, ID: eid, DisabledAt: pgtype.Timestamptz{Time: now, Valid: true},
+		auditEntries := make([]audit.Entry, 0, len(plan.Disable)+1)
+		if len(plan.Disable) > 0 {
+			updated, err := q.AutoDisableModelCatalogEntriesBatch(ctx, sqlc.AutoDisableModelCatalogEntriesBatchParams{
+				TenantID:   tenantID,
+				ProviderID: id,
+				Ids:        plan.Disable,
+				DisabledAt: pgtype.Timestamptz{Time: now, Valid: true},
 			})
-			if errors.Is(err, pgx.ErrNoRows) {
-				continue
-			}
 			if err != nil {
 				return err
 			}
-			disabled = append(disabled, SyncDisabledEntry{ID: e.ID, BackendModel: e.BackendModel, ModelSlug: e.ModelSlug})
-			if err := s.audit.Record(ctx, q, audit.Entry{
-				TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: modelSyncActor, Action: "autoDisableModelCatalogEntry",
-				ResourceType: "model_catalog_entry", ResourceID: e.ID,
-				Params: map[string]any{
-					"provider_id": id, "backend_model": e.BackendModel, "model_slug": e.ModelSlug, "reason": domain.CatalogDisabledUpstreamMissing,
-				},
-			}); err != nil {
-				return err
+			byID := make(map[string]sqlc.AutoDisableModelCatalogEntriesBatchRow, len(updated))
+			for _, u := range updated {
+				byID[u.ID] = u
+			}
+			disabled = make([]SyncDisabledEntry, 0, len(updated))
+			for _, eid := range plan.Disable {
+				e, ok := byID[eid]
+				if !ok {
+					continue
+				}
+				delete(byID, eid)
+				disabled = append(disabled, SyncDisabledEntry{ID: e.ID, BackendModel: e.BackendModel, ModelSlug: e.ModelSlug})
+				auditEntries = append(auditEntries, audit.Entry{
+					TenantID: tenantID, ActorType: audit.ActorSystem, ActorID: modelSyncActor, Action: "autoDisableModelCatalogEntry",
+					ResourceType: "model_catalog_entry", ResourceID: e.ID,
+					Params: map[string]any{
+						"provider_id": id, "backend_model": e.BackendModel, "model_slug": e.ModelSlug, "reason": domain.CatalogDisabledUpstreamMissing,
+					},
+				})
 			}
 		}
 		params := map[string]any{
@@ -289,7 +300,8 @@ func (s *ModelGatewayService) syncProvider(ctx context.Context, tenantID, id str
 			entry.TenantID, entry.ActorType, entry.ActorID = tenantID, audit.ActorSystem, modelSyncActor
 			params["trigger"] = "schedule"
 		}
-		if err := s.audit.Record(ctx, q, entry); err != nil {
+		auditEntries = append(auditEntries, entry)
+		if err := s.audit.RecordBatch(ctx, q, auditEntries); err != nil {
 			return err
 		}
 		if len(disabled) > 0 {

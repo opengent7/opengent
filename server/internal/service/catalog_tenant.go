@@ -93,16 +93,21 @@ func (s *CatalogService) ListTenantAgents(ctx context.Context) ([]TenantAgentVie
 			return err
 		}
 		rtCtx.overrideBlocks = applyOverrideBlocks(agents, versions, overrides)
-		activeOverrideByKey := catalogOverrides(overrides, rtCtx, agentDeliveryCatalog{agents: agents, versions: versions})
+		versionsByAgent := groupVersionsByAgent(versions)
+		activeOverrideByKey := catalogOverrides(overrides, rtCtx, agentDeliveryCatalog{
+			agents:          agents,
+			versions:        versions,
+			versionsByAgent: versionsByAgent,
+		})
 
-		byAgent := map[string]sqlc.TenantAgent{}
+		byAgent := make(map[string]sqlc.TenantAgent, len(rows))
 		for _, r := range rows {
 			byAgent[r.AgentID] = r
 		}
 		out = make([]TenantAgentView, 0, len(agents))
 		for _, a := range agents {
 			row, configured := byAgent[a.ID]
-			v, err := tenantAgentView(a, row, configured, versionsForAgent(versions, a.ID), types, rtCtx, activeOverrideByKey[a.Key].version)
+			v, err := tenantAgentView(a, row, configured, versionsByAgent[a.ID], types, rtCtx, activeOverrideByKey[a.Key].version)
 			if err != nil {
 				return err
 			}
@@ -361,12 +366,24 @@ func (s *CatalogService) tenantAgentsReadTx(ctx context.Context, fn func(q *sqlc
 	return nil
 }
 
-func agentVersionRefs(versions []sqlc.AgentVersion, agentID string) []domain.AgentVersionRef {
-	out := []domain.AgentVersionRef{}
-	for _, v := range versions {
-		if v.AgentID == agentID {
-			out = append(out, domain.AgentVersionRef{ID: v.ID, Version: v.Version, Status: v.Status, Channel: v.Channel.String})
-		}
+func groupVersionsByAgent(versions []sqlc.AgentVersion) map[string][]sqlc.AgentVersion {
+	if len(versions) == 0 {
+		return nil
+	}
+	counts := make(map[string]int)
+	for i := range versions {
+		counts[versions[i].AgentID]++
+	}
+	buf := make([]sqlc.AgentVersion, len(versions))
+	out := make(map[string][]sqlc.AgentVersion, len(counts))
+	pos := 0
+	for id, n := range counts {
+		out[id] = buf[pos : pos : pos+n]
+		pos += n
+	}
+	for i := range versions {
+		id := versions[i].AgentID
+		out[id] = append(out[id], versions[i])
 	}
 	return out
 }

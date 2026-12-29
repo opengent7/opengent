@@ -68,6 +68,7 @@ func checkAgentVersions(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 	if err != nil {
 		return nil, err
 	}
+	versionsByAgent := groupVersionsByAgent(allVersions)
 	for key, version := range out {
 		a, err := q.GetAgentDefinition(ctx, key)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && a.Kind != domain.AgentKindBuiltin) {
@@ -104,7 +105,7 @@ func checkAgentVersions(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 		} else if !errors.Is(taErr, pgx.ErrNoRows) {
 			return nil, taErr
 		}
-		versions := versionsForAgent(allVersions, a.ID)
+		versions := versionsByAgent[a.ID]
 		applyOverrideBlocks([]sqlc.AgentDefinition{a}, versions, overrides)
 		candidates := buildAgentCandidates(versions, "")
 		checkBuild := source == domain.AgentCLISourceManaged || (source == domain.AgentCLISourcePackage && slices.Contains(domain.AgentPackageAgents, key))

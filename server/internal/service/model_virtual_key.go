@@ -875,13 +875,22 @@ func RevokeModelVirtualKeysFor(ctx context.Context, q *sqlc.Queries, tenantID, p
 	if err != nil {
 		return 0, fmt.Errorf("revoke model virtual keys: %w", err)
 	}
-	for _, id := range revoked {
-		if err := q.InsertModelVirtualKeyEvent(ctx, sqlc.InsertModelVirtualKeyEventParams{
-			ID: ids.New(ids.ModelVirtualKeyEvent), TenantID: tenantID, VirtualKeyID: id, Action: "revoke",
-			ActorID: optText(actorID), Reason: reason,
-		}); err != nil {
-			return 0, fmt.Errorf("record model virtual key event: %w", err)
-		}
+	if len(revoked) == 0 {
+		return 0, nil
+	}
+	eventIDs := make([]string, len(revoked))
+	for i := range revoked {
+		eventIDs[i] = ids.New(ids.ModelVirtualKeyEvent)
+	}
+	if err := q.InsertModelVirtualKeyEventsBatch(ctx, sqlc.InsertModelVirtualKeyEventsBatchParams{
+		Ids:           eventIDs,
+		TenantID:      tenantID,
+		VirtualKeyIds: revoked,
+		Action:        "revoke",
+		ActorID:       optText(actorID),
+		Reason:        reason,
+	}); err != nil {
+		return 0, fmt.Errorf("record model virtual key event: %w", err)
 	}
 	return len(revoked), nil
 }

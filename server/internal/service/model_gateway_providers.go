@@ -469,15 +469,8 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 		label, authKind, apiKey, last4, status string
 		limits                                 domain.AccountLimits
 	}
-	type initModel struct {
-		spec        domain.CatalogEntrySpec
-		enabled     bool
-		price       *domain.ModelPrice
-		priceRaw    []byte
-		priceSource string
-	}
 	var initAccounts []initAccount
-	var initModels []initModel
+	var initModels []catalogEntryBatchItem
 	if len(in.Accounts) > 0 {
 		if kind != domain.GatewayKindNative {
 			return nil, invalidArgument("accounts", errors.New("inline accounts are only supported for opengent native providers"))
@@ -542,7 +535,9 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				defaultProto = domain.GatewayProtocolChat
 			}
 		}
-		seenModels := map[string]bool{}
+		seenModels := make(map[string]bool, len(in.Models))
+		hint := providerMetaHint(spec.UpstreamProvider, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, spec.GeminiBaseURL)
+		initModels = make([]catalogEntryBatchItem, 0, len(in.Models))
 		for i, m := range in.Models {
 			field := fmt.Sprintf("models[%d]", i)
 			ms := domain.CatalogEntrySpec{BackendModel: m.BackendModel, BackendRouteRef: m.BackendRouteRef}
@@ -572,9 +567,8 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 			if err != nil {
 				return nil, invalidArgument(field+".price", err)
 			}
-			hint := providerMetaHint(spec.UpstreamProvider, spec.UpstreamBaseURL, spec.ChatBaseURL, spec.ResponsesBaseURL, spec.AnthropicBaseURL, spec.GeminiBaseURL)
 			ms, pr, prRaw, prSrc := enrichCatalogFromModelsDev(ms, hint, pr, prRaw, false)
-			initModels = append(initModels, initModel{spec: ms, enabled: en, price: pr, priceRaw: prRaw, priceSource: prSrc})
+			initModels = append(initModels, catalogEntryBatchItem{spec: ms, enabled: en, price: pr, priceRaw: prRaw, priceSource: prSrc})
 		}
 	}
 	fetchModels := in.FetchModels == nil || *in.FetchModels
@@ -682,10 +676,8 @@ func (s *ModelGatewayService) CreateProvider(ctx context.Context, in GatewayProv
 				return err
 			}
 		}
-		for _, m := range initModels {
-			if _, err := s.insertCatalogEntryTx(ctx, q, tenantID, userID, id, m.spec, m.enabled, m.price, m.priceRaw, m.priceSource, false); err != nil {
-				return err
-			}
+		if err := s.insertCatalogEntriesBatchTx(ctx, q, tenantID, userID, id, initModels, false); err != nil {
+			return err
 		}
 		if p, err = s.applyProviderExtras(ctx, q, tenantID, userID, p, providerExtraUpdates{
 			syncChanged: syncOpts != (domain.ModelSyncOptions{}), syncOpts: syncOpts,

@@ -49,6 +49,7 @@ type Querier interface {
 	ApproveAgentPluginVersion(ctx context.Context, arg ApproveAgentPluginVersionParams) error
 	ApproveEvalRecordedFixture(ctx context.Context, arg ApproveEvalRecordedFixtureParams) (EvalRecordedFixture, error)
 	ArchiveInstance(ctx context.Context, arg ArchiveInstanceParams) (AgentInstance, error)
+	AutoDisableModelCatalogEntriesBatch(ctx context.Context, arg AutoDisableModelCatalogEntriesBatchParams) ([]AutoDisableModelCatalogEntriesBatchRow, error)
 	AutoDisableModelCatalogEntry(ctx context.Context, arg AutoDisableModelCatalogEntryParams) (ModelCatalogEntry, error)
 	BatchMarkInstancePolicyRestartRequired(ctx context.Context, arg BatchMarkInstancePolicyRestartRequiredParams) error
 	BatchSetInstanceManagedPolicyStateClearRestart(ctx context.Context, arg BatchSetInstanceManagedPolicyStateClearRestartParams) error
@@ -231,6 +232,7 @@ type Querier interface {
 	CreateMCPOAuthState(ctx context.Context, arg CreateMCPOAuthStateParams) error
 	CreateMcpServer(ctx context.Context, arg CreateMcpServerParams) (McpServer, error)
 	CreateMembership(ctx context.Context, arg CreateMembershipParams) (Membership, error)
+	CreateModelCatalogEntriesBatch(ctx context.Context, arg CreateModelCatalogEntriesBatchParams) error
 	CreateModelCatalogEntry(ctx context.Context, arg CreateModelCatalogEntryParams) (ModelCatalogEntry, error)
 	// 同一响应 ID 已有绑定时不改写（先登记者有效，防止其他调用方覆盖）。
 	CreateModelContinuationBinding(ctx context.Context, arg CreateModelContinuationBindingParams) (int64, error)
@@ -760,6 +762,7 @@ type Querier interface {
 	InsertAuditLog(ctx context.Context, arg InsertAuditLogParams) error
 	// 租户或平台作用域内的幂等审计追加（用于固定 ULID 的断连补记去重；PostgreSQL 对 ON CONFLICT 会校验 SELECT RLS 策略，因此仅在已设定租户或平台作用域的事务内调用）。
 	InsertAuditLogIdempotent(ctx context.Context, arg InsertAuditLogIdempotentParams) error
+	InsertAuditLogsBatch(ctx context.Context, arg InsertAuditLogsBatchParams) error
 	// 在向 Runtime 发出条件排空前预写持有者记录，确保进程崩溃、503 或补偿队列短暂不可用时仍可复用原 holder 释放（D-126）。
 	InsertCapabilityDrainHolder(ctx context.Context, arg InsertCapabilityDrainHolderParams) error
 	InsertEvalTrialPayload(ctx context.Context, arg InsertEvalTrialPayloadParams) (EvalTrialPayload, error)
@@ -777,6 +780,7 @@ type Querier interface {
 	// 小时级模型用量汇总批量写入：可空文本列以 '+' 前缀编码非空值、空串经 array_replace 转为 NULL，再经 substr 还原精确 NULL/空串语义。
 	InsertModelUsageHourlyBatch(ctx context.Context, arg InsertModelUsageHourlyBatchParams) error
 	InsertModelVirtualKeyEvent(ctx context.Context, arg InsertModelVirtualKeyEventParams) error
+	InsertModelVirtualKeyEventsBatch(ctx context.Context, arg InsertModelVirtualKeyEventsBatchParams) error
 	// scope: platform 节点批量上报镜像构建出站拦截记录；关联 custom_image_builds 与 target_nodes 校验构建归属本节点及租户关系。
 	InsertNodeImageBuildEgressBlocksBatch(ctx context.Context, arg InsertNodeImageBuildEgressBlocksBatchParams) (int64, error)
 	// scope: platform 节点批量上报实例出站拦截记录；关联 agent_instances 与 target_nodes 校验实例归属本节点及租户关系。

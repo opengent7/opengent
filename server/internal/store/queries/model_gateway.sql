@@ -303,6 +303,27 @@ INSERT INTO model_catalog_entries (id, tenant_id, provider_id, backend_model, ba
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, sqlc.narg('price_snapshot'), sqlc.arg('price_source'))
 RETURNING *;
 
+-- name: CreateModelCatalogEntriesBatch :exec
+INSERT INTO model_catalog_entries (
+    id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name,
+    protocols, context_tokens, source, enabled, created_by, price_snapshot, price_source
+)
+SELECT
+    unnest(sqlc.arg('ids')::text[]),
+    sqlc.arg('tenant_id')::text,
+    sqlc.arg('provider_id')::text,
+    unnest(sqlc.arg('backend_models')::text[]),
+    unnest(sqlc.arg('backend_route_refs')::text[]),
+    unnest(sqlc.arg('model_slugs')::text[]),
+    unnest(sqlc.arg('display_names')::text[]),
+    string_to_array(unnest(sqlc.arg('protocols_csv')::text[]), ','),
+    nullif(unnest(sqlc.arg('context_tokens')::integer[]), 0),
+    sqlc.arg('source')::text,
+    unnest(sqlc.arg('enableds')::boolean[]),
+    sqlc.narg('created_by')::text,
+    nullif(unnest(sqlc.arg('price_snapshots')::text[]), '')::jsonb,
+    unnest(sqlc.arg('price_sources')::text[]);
+
 -- name: UpdateModelCatalogEntry :one
 UPDATE model_catalog_entries
 SET backend_model = sqlc.arg('backend_model'),
@@ -359,3 +380,12 @@ UPDATE model_catalog_entries
 SET enabled = false, disabled_reason = 'upstream_missing', disabled_at = sqlc.arg('disabled_at'), updated_at = now()
 WHERE tenant_id = sqlc.arg('tenant_id') AND provider_id = sqlc.arg('provider_id') AND id = sqlc.arg('id') AND enabled
 RETURNING *;
+
+-- name: AutoDisableModelCatalogEntriesBatch :many
+UPDATE model_catalog_entries
+SET enabled = false, disabled_reason = 'upstream_missing', disabled_at = sqlc.arg('disabled_at'), updated_at = now()
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND provider_id = sqlc.arg('provider_id')
+  AND id = ANY(sqlc.arg('ids')::text[])
+  AND enabled
+RETURNING id, backend_model, model_slug;

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -43,6 +44,14 @@ func loadCatalogEntry(ctx context.Context, q *sqlc.Queries, tenantID, providerID
 	return e, notFoundOrWrap(err, "model catalog entry", "load model catalog entry "+id)
 }
 
+type catalogEntryBatchItem struct {
+	spec        domain.CatalogEntrySpec
+	enabled     bool
+	price       *domain.ModelPrice
+	priceRaw    []byte
+	priceSource string
+}
+
 func (s *ModelGatewayService) insertCatalogEntryTx(
 	ctx context.Context, q *sqlc.Queries, tenantID, userID, providerID string,
 	spec domain.CatalogEntrySpec, enabled bool, price *domain.ModelPrice, priceRaw []byte, priceSource string, auditPrice bool,
@@ -69,6 +78,73 @@ func (s *ModelGatewayService) insertCatalogEntryTx(
 	return out, s.audit.Record(ctx, q, audit.Entry{
 		Action: "createModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: out.ID, Params: params,
 	})
+}
+
+func (s *ModelGatewayService) insertCatalogEntriesBatchTx(
+	ctx context.Context, q *sqlc.Queries, tenantID, userID, providerID string,
+	items []catalogEntryBatchItem, auditPrice bool,
+) error {
+	if len(items) == 0 {
+		return nil
+	}
+	if len(items) == 1 {
+		it := items[0]
+		_, err := s.insertCatalogEntryTx(ctx, q, tenantID, userID, providerID, it.spec, it.enabled, it.price, it.priceRaw, it.priceSource, auditPrice)
+		return err
+	}
+	n := len(items)
+	arg := sqlc.CreateModelCatalogEntriesBatchParams{
+		Ids:              make([]string, n),
+		TenantID:         tenantID,
+		ProviderID:       providerID,
+		BackendModels:    make([]string, n),
+		BackendRouteRefs: make([]string, n),
+		ModelSlugs:       make([]string, n),
+		DisplayNames:     make([]string, n),
+		ProtocolsCsv:     make([]string, n),
+		ContextTokens:    make([]int32, n),
+		Source:           "manual",
+		Enableds:         make([]bool, n),
+		CreatedBy:        text(userID),
+		PriceSnapshots:   make([]string, n),
+		PriceSources:     make([]string, n),
+	}
+	audits := make([]audit.Entry, n)
+	for i, it := range items {
+		id := ids.New(ids.ModelCatalogEntry)
+		priceSource := it.priceSource
+		if priceSource == "" {
+			priceSource = domain.PriceSourceManual
+		}
+		arg.Ids[i] = id
+		arg.BackendModels[i] = it.spec.BackendModel
+		arg.BackendRouteRefs[i] = it.spec.BackendRouteRef
+		arg.ModelSlugs[i] = it.spec.ModelSlug
+		arg.DisplayNames[i] = it.spec.DisplayName
+		arg.ProtocolsCsv[i] = strings.Join(it.spec.Protocols, ",")
+		if it.spec.ContextTokens > 0 {
+			arg.ContextTokens[i] = int32(it.spec.ContextTokens) //nolint:gosec // bounded by domain.MaxContextTokens
+		}
+		arg.Enableds[i] = it.enabled
+		if len(it.priceRaw) > 0 {
+			arg.PriceSnapshots[i] = string(it.priceRaw)
+		}
+		arg.PriceSources[i] = priceSource
+		params := map[string]any{
+			"provider_id": providerID, "backend_model": it.spec.BackendModel, "backend_route_ref": it.spec.BackendRouteRef,
+			"model_slug": it.spec.ModelSlug, "protocols": it.spec.Protocols, "enabled": it.enabled,
+		}
+		if auditPrice {
+			params["price"] = it.price
+		}
+		audits[i] = audit.Entry{
+			Action: "createModelCatalogEntry", ResourceType: "model_catalog_entry", ResourceID: id, Params: params,
+		}
+	}
+	if err := q.CreateModelCatalogEntriesBatch(ctx, arg); err != nil {
+		return conflictOr(err, "this backend model is already in the catalog", "backend_model")
+	}
+	return s.audit.RecordBatch(ctx, q, audits)
 }
 
 func contextTokens(n int64) pgtype.Int4 {

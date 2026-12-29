@@ -35,6 +35,10 @@ type idempotentWriter interface {
 	InsertAuditLogIdempotent(ctx context.Context, arg sqlc.InsertAuditLogIdempotentParams) error
 }
 
+type batchWriter interface {
+	InsertAuditLogsBatch(ctx context.Context, arg sqlc.InsertAuditLogsBatchParams) error
+}
+
 type Entry struct {
 	ID           string
 	TenantID     string
@@ -54,13 +58,18 @@ type Recorder struct {
 
 func NewRecorder(c clock.Clock) *Recorder { return &Recorder{clock: c} }
 
-func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
+func (r *Recorder) buildParams(
+	e Entry,
+	ident auth.Identity, hasAuth bool,
+	sc tenant.Scope, hasTenant bool,
+	ci clientinfo.Info,
+) (sqlc.InsertAuditLogParams, error) {
 	if e.ActorType == "" {
 		e.ActorType = ActorSystem
 		e.ActorID = "system"
-		if id, ok := auth.FromContext(ctx); ok {
-			e.ActorType, e.ActorID = ActorUser, id.UserID
-			if id.IsServiceAccount() {
+		if hasAuth {
+			e.ActorType, e.ActorID = ActorUser, ident.UserID
+			if ident.IsServiceAccount() {
 				e.ActorType = ActorServiceAccount
 			}
 		}
@@ -68,37 +77,36 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 	if e.Result == "" {
 		e.Result = ResultSuccess
 	}
-	if sc, ok := tenant.FromContext(ctx); ok {
+	if hasTenant {
 		if e.TenantID == "" {
 			e.TenantID = sc.TenantID
 		}
 		if e.ActorRole == "" && (e.ActorType == ActorUser || e.ActorType == ActorServiceAccount) {
 			e.ActorRole = sc.ActorRole()
 		}
-	} else if id, ok := auth.FromContext(ctx); ok && id.IsSuperAdmin && e.ActorRole == "" && e.ActorType == ActorUser {
+	} else if hasAuth && ident.IsSuperAdmin && e.ActorRole == "" && e.ActorType == ActorUser {
 		e.ActorRole = "super_admin"
 	}
-	if id, ok := auth.FromContext(ctx); ok && id.TokenID != "" && e.ActorType != ActorSystem && e.ActorID == id.UserID {
+	if hasAuth && ident.TokenID != "" && e.ActorType != ActorSystem && e.ActorID == ident.UserID {
 		merged := make(map[string]any, len(e.Params)+1)
 		for k, v := range e.Params {
 			merged[k] = v
 		}
-		merged["api_token_id"] = id.TokenID
+		merged["api_token_id"] = ident.TokenID
 		e.Params = merged
 	}
 	params := []byte("{}")
 	if len(e.Params) > 0 {
 		var err error
 		if params, err = json.Marshal(e.Params); err != nil {
-			return fmt.Errorf("encode audit params: %w", err)
+			return sqlc.InsertAuditLogParams{}, fmt.Errorf("encode audit params: %w", err)
 		}
 	}
-	ci := clientinfo.From(ctx)
 	id := e.ID
 	if id == "" {
 		id = ids.New(ids.AuditLog)
 	}
-	p := sqlc.InsertAuditLogParams{
+	return sqlc.InsertAuditLogParams{
 		ID:           id,
 		TenantID:     pgtype.Text{String: e.TenantID, Valid: e.TenantID != ""},
 		ActorType:    e.ActorType,
@@ -112,8 +120,17 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 		ParamsDigest: params,
 		Result:       e.Result,
 		CreatedAt:    pgtype.Timestamptz{Time: r.clock.Now(), Valid: true},
+	}, nil
+}
+
+func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
+	ident, hasAuth := auth.FromContext(ctx)
+	sc, hasTenant := tenant.FromContext(ctx)
+	ci := clientinfo.From(ctx)
+	p, err := r.buildParams(e, ident, hasAuth, sc, hasTenant, ci)
+	if err != nil {
+		return err
 	}
-	var err error
 	if iw, ok := w.(idempotentWriter); e.ID != "" && ok {
 		err = iw.InsertAuditLogIdempotent(ctx, sqlc.InsertAuditLogIdempotentParams(p))
 	} else {
@@ -123,7 +140,88 @@ func (r *Recorder) Record(ctx context.Context, w Writer, e Entry) error {
 		return fmt.Errorf("insert audit log %s: %w", e.Action, err)
 	}
 	if t, ok := ctx.Value(trackerKey{}).(*Tracker); ok {
-		t.mark(e.Result)
+		t.mark(p.Result)
+	}
+	return nil
+}
+
+func (r *Recorder) RecordBatch(ctx context.Context, w Writer, entries []Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	if len(entries) == 1 {
+		return r.Record(ctx, w, entries[0])
+	}
+	ident, hasAuth := auth.FromContext(ctx)
+	sc, hasTenant := tenant.FromContext(ctx)
+	ci := clientinfo.From(ctx)
+	built := make([]sqlc.InsertAuditLogParams, len(entries))
+	anyExplicitID := false
+	for i, e := range entries {
+		if e.ID != "" {
+			anyExplicitID = true
+		}
+		p, err := r.buildParams(e, ident, hasAuth, sc, hasTenant, ci)
+		if err != nil {
+			return err
+		}
+		built[i] = p
+	}
+	if bw, ok := w.(batchWriter); ok && !anyExplicitID {
+		n := len(built)
+		arg := sqlc.InsertAuditLogsBatchParams{
+			Ids:           make([]string, n),
+			TenantIds:     make([]string, n),
+			ActorTypes:    make([]string, n),
+			ActorIds:      make([]string, n),
+			ActorRoles:    make([]string, n),
+			Ips:           make([]string, n),
+			UserAgents:    make([]string, n),
+			Actions:       make([]string, n),
+			ResourceTypes: make([]string, n),
+			ResourceIds:   make([]string, n),
+			ParamsDigests: make([]string, n),
+			Results:       make([]string, n),
+			CreatedAts:    make([]pgtype.Timestamptz, n),
+		}
+		for i, p := range built {
+			arg.Ids[i] = p.ID
+			if p.TenantID.Valid {
+				arg.TenantIds[i] = p.TenantID.String
+			}
+			arg.ActorTypes[i] = p.ActorType
+			arg.ActorIds[i] = p.ActorID
+			arg.ActorRoles[i] = p.ActorRole
+			arg.Ips[i] = p.Ip
+			arg.UserAgents[i] = p.UserAgent
+			arg.Actions[i] = p.Action
+			arg.ResourceTypes[i] = p.ResourceType
+			arg.ResourceIds[i] = p.ResourceID
+			arg.ParamsDigests[i] = string(p.ParamsDigest)
+			arg.Results[i] = p.Result
+			arg.CreatedAts[i] = p.CreatedAt
+		}
+		if err := bw.InsertAuditLogsBatch(ctx, arg); err != nil {
+			return fmt.Errorf("insert audit logs batch: %w", err)
+		}
+	} else {
+		iw, hasIdem := w.(idempotentWriter)
+		for i, p := range built {
+			var err error
+			if entries[i].ID != "" && hasIdem {
+				err = iw.InsertAuditLogIdempotent(ctx, sqlc.InsertAuditLogIdempotentParams(p))
+			} else {
+				err = w.InsertAuditLog(ctx, p)
+			}
+			if err != nil {
+				return fmt.Errorf("insert audit log %s: %w", entries[i].Action, err)
+			}
+		}
+	}
+	if t, ok := ctx.Value(trackerKey{}).(*Tracker); ok {
+		for _, p := range built {
+			t.mark(p.Result)
+		}
 	}
 	return nil
 }
