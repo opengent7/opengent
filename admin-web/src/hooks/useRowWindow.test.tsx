@@ -212,7 +212,6 @@ describe("useRowWindow", () => {
         scroller.scrollTop = 64_000;
         fireEvent.scroll(scroller);
       });
-      expect(scroller.scrollTop).toBe(1_000 * 64 - 400);
       expect(latestRange).toEqual(computeVirtualWindow(63_600, 400, 1_000, 64));
 
       rerender(
@@ -341,6 +340,81 @@ describe("useRowWindow", () => {
       vi.stubGlobal("requestAnimationFrame", origRaf);
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
       vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
+
+  it("preserves full bottom scroll and scrollToRow with a sticky thead offset without snapping back", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      let latestRange: VirtualWindow | null = null;
+      let scrollToRowFn: ((index: number) => void) | null = null;
+      const { rerender } = render(
+        <WindowProbe
+          count={100}
+          rowHeight={64}
+          height={400}
+          threshold={50}
+          onRender={({ range, scrollToRow }) => {
+            latestRange = range;
+            scrollToRowFn = scrollToRow;
+          }}
+        />,
+      );
+      const scroller = screen.getByTestId("row-window-scroller");
+      let scrollHeightVal = 100 * 64 + 40;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 400 });
+      Object.defineProperty(scroller, "scrollHeight", {
+        configurable: true,
+        get: () => scrollHeightVal,
+      });
+
+      const bottomScrollTop = 100 * 64 + 40 - 400;
+      act(() => {
+        scroller.scrollTop = bottomScrollTop;
+        fireEvent.scroll(scroller);
+      });
+      expect(scroller.scrollTop).toBe(bottomScrollTop);
+      expect(latestRange).toEqual(computeVirtualWindow(bottomScrollTop, 400, 100, 64));
+      expect(latestRange!.endIndex).toBe(100);
+      expect(latestRange!.bottomSpacer).toBe(0);
+
+      act(() => {
+        scrollToRowFn?.(0);
+      });
+      expect(scroller.scrollTop).toBe(0);
+
+      act(() => {
+        scrollToRowFn?.(99);
+      });
+      expect(scroller.scrollTop).toBe(bottomScrollTop);
+      expect(latestRange!.endIndex).toBe(100);
+
+      scrollHeightVal = 60 * 64 + 40;
+      rerender(
+        <WindowProbe
+          count={60}
+          rowHeight={64}
+          height={400}
+          threshold={50}
+          onRender={({ range, scrollToRow }) => {
+            latestRange = range;
+            scrollToRowFn = scrollToRow;
+          }}
+        />,
+      );
+      expect(scroller.scrollTop).toBe(60 * 64 + 40 - 400);
+      expect(latestRange!.endIndex).toBe(60);
+      expect(latestRange!.bottomSpacer).toBe(0);
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
     }
   });
 });

@@ -186,6 +186,7 @@ function DataTableSurfaceImpl<T>({
 }: DataTableSurfaceProps<T>) {
   const scrollerRef = useRef<HTMLDivElement>(null);
   const [hasRightOverflow, setHasRightOverflow] = useState(false);
+  const lastOverflowRef = useRef(false);
   const [scrollMetrics, setScrollMetrics] = useState({
     scrollTop: 0,
     viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
@@ -195,6 +196,8 @@ function DataTableSurfaceImpl<T>({
     viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
   });
   const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
+  const prevRowCountRef = useRef(0);
+  const hasResizeObserverRef = useRef(false);
   const scheduleOverflowCheckRef = useRef<(() => void) | null>(null);
 
   const rowCount = rows.length;
@@ -207,6 +210,8 @@ function DataTableSurfaceImpl<T>({
         estimatedRowHeight,
       )
     : null;
+  const virtualStart = virtualWindow?.startIndex ?? -1;
+  const virtualEnd = virtualWindow?.endIndex ?? -1;
   const startOffset = virtualWindow?.startIndex ?? 0;
   const visibleData = virtualWindow
     ? rows.slice(virtualWindow.startIndex, virtualWindow.endIndex)
@@ -232,7 +237,10 @@ function DataTableSurfaceImpl<T>({
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scroller) {
-      setHasRightOverflow(false);
+      if (lastOverflowRef.current) {
+        lastOverflowRef.current = false;
+        setHasRightOverflow(false);
+      }
       return;
     }
     let rafId: number | null = null;
@@ -240,10 +248,11 @@ function DataTableSurfaceImpl<T>({
     let needsOverflowCheck = false;
     let needsVirtualSync = false;
     let lastScrollLeft = 0;
-    let lastOverflow: boolean | null = null;
     let lastScrollerWidth = -1;
     let lastScrollerHeight = -1;
     let lastTableWidth = -1;
+    let pendingShrinkClamp = rowCount < prevRowCountRef.current;
+    prevRowCountRef.current = rowCount;
     const cancelScheduledFrame = () => {
       if (rafId !== null) {
         cancelAnimationFrame(rafId);
@@ -255,6 +264,7 @@ function DataTableSurfaceImpl<T>({
     };
     const syncVirtualWindow = () => {
       if (!isVirtualized) {
+        pendingShrinkClamp = false;
         if (lastMetricsRef.current.scrollTop !== 0) {
           const updated = { ...lastMetricsRef.current, scrollTop: 0 };
           lastMetricsRef.current = updated;
@@ -263,10 +273,18 @@ function DataTableSurfaceImpl<T>({
         return;
       }
       const viewportHeight = scroller.clientHeight || DEFAULT_VIEWPORT_HEIGHT;
-      const maxScrollTop = Math.max(0, rowCount * estimatedRowHeight - viewportHeight);
-      if (scroller.scrollTop > maxScrollTop) {
-        scroller.scrollTop = maxScrollTop;
+      if (scroller.scrollHeight > 0) {
+        const domMaxScrollTop = Math.max(0, scroller.scrollHeight - viewportHeight);
+        if (scroller.scrollTop > domMaxScrollTop) {
+          scroller.scrollTop = domMaxScrollTop;
+        }
+      } else if (pendingShrinkClamp) {
+        const estimatedMaxScrollTop = Math.max(0, rowCount * estimatedRowHeight - viewportHeight);
+        if (scroller.scrollTop > estimatedMaxScrollTop) {
+          scroller.scrollTop = estimatedMaxScrollTop;
+        }
       }
+      pendingShrinkClamp = false;
       const nextScrollTop = scroller.scrollTop;
       const next = computeVirtualWindow(
         nextScrollTop,
@@ -289,8 +307,8 @@ function DataTableSurfaceImpl<T>({
       const nextScrollLeft = scrollLeft ?? scroller.scrollLeft;
       lastScrollLeft = nextScrollLeft;
       const next = scroller.scrollWidth - scroller.clientWidth - nextScrollLeft > 1;
-      if (next !== lastOverflow) {
-        lastOverflow = next;
+      if (next !== lastOverflowRef.current) {
+        lastOverflowRef.current = next;
         setHasRightOverflow(next);
       }
     };
@@ -321,7 +339,7 @@ function DataTableSurfaceImpl<T>({
       updateOverflow();
       syncVirtualWindow();
     };
-    const tableEl = isVirtualized ? null : scroller.querySelector("table");
+    const tableEl = scroller.querySelector("table");
     const handleResize: ResizeObserverCallback = (entries) => {
       if (entries.length === 0) {
         updateAll();
@@ -332,16 +350,28 @@ function DataTableSurfaceImpl<T>({
       for (const entry of entries) {
         const { width, height } = getResizeEntrySize(entry);
         if (entry.target === scroller) {
-          if (width === undefined || width !== lastScrollerWidth) {
+          if (
+            width === undefined ||
+            lastScrollerWidth < 0 ||
+            Math.abs(width - lastScrollerWidth) >= 0.5
+          ) {
             if (width !== undefined) lastScrollerWidth = width;
             shouldCheckOverflow = true;
           }
-          if (height === undefined || height !== lastScrollerHeight) {
+          if (
+            height === undefined ||
+            lastScrollerHeight < 0 ||
+            Math.abs(height - lastScrollerHeight) >= 0.5
+          ) {
             if (height !== undefined) lastScrollerHeight = height;
             shouldSyncVirtual = true;
           }
         } else if (entry.target === tableEl) {
-          if (width === undefined || width !== lastTableWidth) {
+          if (
+            width === undefined ||
+            lastTableWidth < 0 ||
+            Math.abs(width - lastTableWidth) >= 0.5
+          ) {
             if (width !== undefined) lastTableWidth = width;
             shouldCheckOverflow = true;
           }
@@ -379,10 +409,12 @@ function DataTableSurfaceImpl<T>({
     const observer = typeof ResizeObserver === "function" ? new ResizeObserver(handleResize) : null;
     observer?.observe(scroller);
     if (tableEl) observer?.observe(tableEl);
+    hasResizeObserverRef.current = observer !== null;
     needsOverflowCheck = true;
     needsVirtualSync = true;
     scheduleFlush();
     return () => {
+      hasResizeObserverRef.current = false;
       scheduleOverflowCheckRef.current = null;
       cancelScheduledFrame();
       scroller.removeEventListener("scroll", onScroll);
@@ -393,6 +425,12 @@ function DataTableSurfaceImpl<T>({
   useEffect(() => {
     scheduleOverflowCheckRef.current?.();
   }, [rows, columns, visibility]);
+
+  useEffect(() => {
+    if (!hasResizeObserverRef.current && virtualStart >= 0) {
+      scheduleOverflowCheckRef.current?.();
+    }
+  }, [virtualStart, virtualEnd]);
 
   return (
     <Table

@@ -19,10 +19,13 @@ export function useRowWindow<T extends HTMLElement>(
   });
   const lastMetricsRef = useRef<WindowMetrics>({ scrollTop: 0, viewportHeight: null });
   const lastWindowRef = useRef({ startIndex: -1, endIndex: -1 });
+  const prevCountRef = useRef(0);
   const enabled = count > threshold;
 
   useLayoutEffect(() => {
     const node = ref.current;
+    let pendingShrinkClamp = count < prevCountRef.current;
+    prevCountRef.current = count;
     if (!node || !enabled) {
       lastWindowRef.current = { startIndex: -1, endIndex: -1 };
       if (lastMetricsRef.current.scrollTop === 0) return;
@@ -46,10 +49,18 @@ export function useRowWindow<T extends HTMLElement>(
     const sync = () => {
       const measuredHeight = node.clientHeight > 0 ? node.clientHeight : null;
       const viewportHeight = measuredHeight ?? height;
-      const maxScrollTop = Math.max(0, count * rowHeight - viewportHeight);
-      if (node.scrollTop > maxScrollTop) {
-        node.scrollTop = maxScrollTop;
+      if (node.scrollHeight > 0) {
+        const domMaxScrollTop = Math.max(0, node.scrollHeight - viewportHeight);
+        if (node.scrollTop > domMaxScrollTop) {
+          node.scrollTop = domMaxScrollTop;
+        }
+      } else if (pendingShrinkClamp) {
+        const estimatedMaxScrollTop = Math.max(0, count * rowHeight - viewportHeight);
+        if (node.scrollTop > estimatedMaxScrollTop) {
+          node.scrollTop = estimatedMaxScrollTop;
+        }
       }
+      pendingShrinkClamp = false;
       const nextScrollTop = node.scrollTop;
       const next = computeVirtualWindow(nextScrollTop, viewportHeight, count, rowHeight);
       const prev = lastWindowRef.current;
@@ -100,8 +111,11 @@ export function useRowWindow<T extends HTMLElement>(
     if (!node) return;
     const measuredHeight = node.clientHeight > 0 ? node.clientHeight : null;
     const viewportHeight = measuredHeight ?? height;
-    const maxScrollTop = Math.max(0, count * rowHeight - viewportHeight);
-    const clamped = Math.max(0, Math.min(index * rowHeight, maxScrollTop));
+    const target = Math.max(0, index * rowHeight);
+    const clamped =
+      node.scrollHeight > 0
+        ? Math.min(target, Math.max(0, node.scrollHeight - viewportHeight))
+        : target;
     node.scrollTop = clamped;
     const actualTop = node.scrollTop;
     if (!enabled) {
