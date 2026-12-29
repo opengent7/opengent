@@ -66,6 +66,7 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
       full.tasks.map((t) => t.id),
       [
         "openapi-server",
+        "http-operations",
         "openapi-sdk-go",
         "sqlc",
         "proto",
@@ -404,6 +405,7 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
       ],
       { cwd: repoRoot, encoding: "utf8" },
     );
+    assert.match(genOut, /\[dry-run\] http-operations: go run \.\/internal\/tools\/httpopsgen api\/openapi\.yaml internal\/http\/operations_gen\.go/);
     assert.match(genOut, /\[dry-run\] sqlc: \/opt\/my tools\/sqlc generate/);
     assert.match(genOut, /\[dry-run\] proto: \/opt\/my tools\/buf lint && \/opt\/my tools\/buf generate/);
     assert.match(genOut, /\[dry-run\] mgdigest \(after: sqlc, proto\):/);
@@ -451,6 +453,7 @@ describe("scripts-suite: run-parallel-tasks", { concurrency: true }, () => {
         env: minimalEnv,
       });
       assert.doesNotMatch(genNoNodeOut, /run-parallel-tasks\.mjs/);
+      assert.match(genNoNodeOut, /go run \.\/internal\/tools\/httpopsgen api\/openapi\.yaml internal\/http\/operations_gen\.go/);
       assert.match(genNoNodeOut, /go tool sqlc generate/);
       assert.match(genNoNodeOut, /go run \.\/internal\/tools\/mgdigest/);
       const sqlcIdx = genNoNodeOut.indexOf("sqlc generate");

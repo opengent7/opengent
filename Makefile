@@ -119,6 +119,7 @@ else
 gen: ## oapi-codegen + sqlc + buf + controller-gen（K8s CRD）+ 模型网关插件摘要 + 配置参考（server/internal/config/REFERENCE.md）生成；有 pnpm/uv 时同时生成 TypeScript/Python SDK
 	cd $(SERVER_DIR) && go run ./internal/tools/specrewrite api/openapi.yaml .build/openapi.server.yaml
 	cd $(SERVER_DIR) && go tool oapi-codegen -config api/oapi-codegen.yaml .build/openapi.server.yaml
+	cd $(SERVER_DIR) && go run ./internal/tools/httpopsgen api/openapi.yaml internal/http/operations_gen.go
 	cd $(SERVER_DIR) && go tool oapi-codegen -config ../sdk/go/oapi-codegen.yaml api/openapi.yaml
 	cd $(SERVER_DIR) && go run ./internal/tools/gensdk api/openapi.yaml ../sdk/go
 	cd $(SERVER_DIR) && $(SQLC) generate

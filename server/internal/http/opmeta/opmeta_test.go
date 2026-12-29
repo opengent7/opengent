@@ -1,0 +1,454 @@
+package opmeta
+
+import (
+	"math"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/getkin/kin-openapi/openapi3"
+)
+
+func TestTenantSourceGoIdent(t *testing.T) {
+	tests := []struct {
+		name    string
+		src     TenantSource
+		want    string
+		wantErr bool
+	}{
+		{name: "none", src: TenantNone, want: "tenantNone"},
+		{name: "header", src: TenantFromHeader, want: "tenantFromHeader"},
+		{name: "path", src: TenantFromPath, want: "tenantFromPath"},
+		{name: "invalid_negative", src: TenantSource(-1), wantErr: true},
+		{name: "invalid_out_of_range", src: TenantSource(99), wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := tc.src.GoIdent()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("GoIdent(%d) = %q, want error", tc.src, got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("GoIdent(%d) error: %v", tc.src, err)
+			}
+			if got != tc.want {
+				t.Fatalf("GoIdent(%d) = %q, want %q", tc.src, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGinPath(t *testing.T) {
+	tests := []struct {
+		in   string
+		want string
+	}{
+		{in: "", want: ""},
+		{in: "/health", want: "/health"},
+		{in: "/projects/{project}", want: "/projects/:project"},
+		{in: "/projects/{project}/instances/{instance}", want: "/projects/:project/instances/:instance"},
+		{in: "/instances/{instance}/_actions/wake", want: "/instances/:instance/_actions/wake"},
+		{in: "/unclosed/{param", want: "/unclosed/{param"},
+		{in: "/empty/{}", want: "/empty/:"},
+	}
+	for _, tc := range tests {
+		if got := GinPath(tc.in); got != tc.want {
+			t.Errorf("GinPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestAuditResourceParamAndType(t *testing.T) {
+	paramTests := []struct {
+		opID     string
+		fallback string
+		want     string
+	}{
+		{opID: "ApproveCustomImageRevision", fallback: "revision", want: "custom_image"},
+		{opID: "RejectCustomImageRevision", fallback: "revision", want: "custom_image"},
+		{opID: "UpdateProjectMember", fallback: "user", want: "project"},
+		{opID: "RemoveProjectMember", fallback: "user", want: "project"},
+		{opID: "RevokeServiceAccountKey", fallback: "key", want: "service_account"},
+		{opID: "ApproveAgentPluginVersion", fallback: "version", want: "plugin"},
+		{opID: "DestroyTargetReclaimablePlacement", fallback: "placement", want: "target"},
+		{opID: "GetProject", fallback: "project", want: "project"},
+		{opID: "ListProjects", fallback: "", want: ""},
+	}
+	for _, tc := range paramTests {
+		if got := AuditResourceParam(tc.opID, tc.fallback); got != tc.want {
+			t.Errorf("AuditResourceParam(%q, %q) = %q, want %q", tc.opID, tc.fallback, got, tc.want)
+		}
+	}
+
+	typeTests := []struct {
+		tag  string
+		opID string
+		want string
+	}{
+		{tag: "break-glass", opID: "ApproveBreakGlassGrant", want: "break_glass"},
+		{tag: "instance-classes", opID: "CreateInstanceClass", want: "instance_class"},
+		{tag: "egress", opID: "CreateEgressRule", want: "egress_rule"},
+		{tag: "egress", opID: "ApproveEgressRuleRequest", want: "egress_rule_request"},
+		{tag: "egress", opID: "SetEgressPreset", want: "egress_preset"},
+		{tag: "domains", opID: "CreateTenantDomain", want: "tenant_domain"},
+		{tag: "me", opID: "UpdateMe", want: "user"},
+		{tag: "capabilities", opID: "ListCapabilities", want: "capability"},
+		{tag: "lifecycle-policies", opID: "SetLifecyclePolicy", want: "lifecycle_policy"},
+		{tag: "model-gateway-policies", opID: "CreateModelGatewayPolicy", want: "model_gateway_policy"},
+		{tag: "projects", opID: "CreateProject", want: "project"},
+		{tag: "custom-images", opID: "CancelCustomImageBuild", want: "custom_image_build"},
+		{tag: "settings", opID: "UpdateSystemSettings", want: "system_settings"},
+		{tag: "settings", opID: "UpdatePlatformT3Policy", want: "platform_settings"},
+	}
+	for _, tc := range typeTests {
+		if got := AuditResourceType(tc.tag, tc.opID); got != tc.want {
+			t.Errorf("AuditResourceType(%q, %q) = %q, want %q", tc.tag, tc.opID, got, tc.want)
+		}
+	}
+}
+
+func TestLoadFromYAMLAndExtractBoundaryMatrix(t *testing.T) {
+	t.Run("valid spec covers public, auth, write, read, header/path tenant, action path, tags, and body limits", func(t *testing.T) {
+		yamlSpec := `openapi: 3.0.3
+info:
+  title: test
+  version: "1.0"
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      security: []
+      responses:
+        "200":
+          description: ok
+    head:
+      operationId: headHealth
+      security: []
+      responses:
+        "200":
+          description: ok
+  /tenants/{tenant}:suspend:
+    parameters:
+      - name: tenant
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: suspendTenant
+      tags: [tenants]
+      x-max-body-bytes: 16384
+      responses:
+        "200":
+          description: ok
+  /projects/{project}/members/{user}:
+    parameters:
+      - name: x-opengent-tenant
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: project
+        in: path
+        required: true
+        schema:
+          type: string
+    patch:
+      operationId: updateProjectMember
+      tags: [projects]
+      parameters:
+        - name: user
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ok
+  /instances/{instance}/files:
+    parameters:
+      - name: X-OpenGent-Tenant
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: instance
+        in: path
+        required: true
+        schema:
+          type: string
+    put:
+      operationId: uploadFile
+      tags: [instances]
+      x-max-body-bytes: 1073741824
+      responses:
+        "200":
+          description: ok
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+`
+		got, err := LoadFromYAML([]byte(yamlSpec))
+		if err != nil {
+			t.Fatalf("LoadFromYAML: %v", err)
+		}
+		want := SpecMetadata{
+			Ops: map[string]Operation{
+				"GetHealth": {
+					ID:     "getHealth",
+					Route:  "GET /api/v1/health",
+					Public: true,
+					Tenant: TenantNone,
+					Write:  false,
+				},
+				"HeadHealth": {
+					ID:     "headHealth",
+					Route:  "HEAD /api/v1/health",
+					Public: true,
+					Tenant: TenantNone,
+					Write:  false,
+				},
+				"SuspendTenant": {
+					ID:            "suspendTenant",
+					Route:         "POST /api/v1/tenants/:tenant/_actions/suspend",
+					Public:        false,
+					Tenant:        TenantFromPath,
+					Write:         true,
+					ResourceType:  "tenant",
+					ResourceParam: "tenant",
+				},
+				"UpdateProjectMember": {
+					ID:            "updateProjectMember",
+					Route:         "PATCH /api/v1/projects/:project/members/:user",
+					Public:        false,
+					Tenant:        TenantFromHeader,
+					Write:         true,
+					ResourceType:  "project",
+					ResourceParam: "project",
+				},
+				"UploadFile": {
+					ID:            "uploadFile",
+					Route:         "PUT /api/v1/instances/:instance/files",
+					Public:        false,
+					Tenant:        TenantFromHeader,
+					Write:         true,
+					ResourceType:  "instance",
+					ResourceParam: "instance",
+				},
+			},
+			Limits: map[string]int64{
+				"POST /api/v1/tenants/:tenant/_actions/suspend": 16384,
+				"PUT /api/v1/instances/:instance/files":         1073741824,
+			},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("LoadFromYAML mismatch:\ngot:  %+v\nwant: %+v", got, want)
+		}
+	})
+
+	t.Run("parameter precedence follows item parameters then operation parameters", func(t *testing.T) {
+		yamlSpec := `openapi: 3.0.3
+info:
+  title: test
+  version: "1.0"
+paths:
+  /tenants/{tenant}/items/{item}:
+    parameters:
+      - name: tenant
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: item
+        in: path
+        required: true
+        schema:
+          type: string
+    post:
+      operationId: touchTenantItem
+      parameters:
+        - name: X-OpenGent-Tenant
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: ok
+`
+		got, err := LoadFromYAML([]byte(yamlSpec))
+		if err != nil {
+			t.Fatalf("LoadFromYAML: %v", err)
+		}
+		op := got.Ops["TouchTenantItem"]
+		if op.Tenant != TenantFromHeader || op.ResourceParam != "item" {
+			t.Fatalf("unexpected precedence result: %+v", op)
+		}
+	})
+
+	invalidYAML := []struct {
+		name    string
+		yaml    string
+		wantSub string
+	}{
+		{name: "empty_document", yaml: "   \n", wantSub: "empty document"},
+		{name: "malformed_yaml", yaml: "paths: [", wantSub: "load OpenAPI spec"},
+		{
+			name: "missing_operation_id",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /x:
+    get:
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "missing operationId",
+		},
+		{
+			name: "duplicate_operation_id",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /a:
+    get:
+      operationId: sameOp
+      responses: {"200": {description: ok}}
+  /b:
+    post:
+      operationId: SameOp
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "duplicate operationId",
+		},
+		{
+			name: "action_path_collision",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /items/{item}:wake:
+    post:
+      operationId: wakeA
+      responses: {"200": {description: ok}}
+  /items/{item}/_actions/wake:
+    post:
+      operationId: wakeB
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "duplicate internal path",
+		},
+		{
+			name: "zero_body_limit",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /x:
+    post:
+      operationId: postX
+      x-max-body-bytes: 0
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "x-max-body-bytes",
+		},
+		{
+			name: "negative_body_limit",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /x:
+    post:
+      operationId: postX
+      x-max-body-bytes: -10
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "x-max-body-bytes",
+		},
+		{
+			name: "fractional_body_limit",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /x:
+    post:
+      operationId: postX
+      x-max-body-bytes: 12.5
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "x-max-body-bytes",
+		},
+		{
+			name: "string_body_limit",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /x:
+    post:
+      operationId: postX
+      x-max-body-bytes: "1024"
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "x-max-body-bytes",
+		},
+		{
+			name: "overflow_body_limit",
+			yaml: `openapi: 3.0.3
+info: {title: t, version: "1"}
+paths:
+  /x:
+    post:
+      operationId: postX
+      x-max-body-bytes: 1e30
+      responses: {"200": {description: ok}}
+`,
+			wantSub: "x-max-body-bytes",
+		},
+	}
+	for _, tc := range invalidYAML {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := LoadFromYAML([]byte(tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+				t.Fatalf("LoadFromYAML error = %v, want substring %q", err, tc.wantSub)
+			}
+		})
+	}
+}
+
+func TestExtractFromSpecStructuralEdgeCases(t *testing.T) {
+	if _, err := ExtractFromSpec(nil); err == nil {
+		t.Fatal("ExtractFromSpec(nil) succeeded, want error")
+	}
+	if err := RewriteActionPaths(nil); err == nil {
+		t.Fatal("RewriteActionPaths(nil) succeeded, want error")
+	}
+
+	emptyMeta, err := ExtractFromSpec(&openapi3.T{})
+	if err != nil {
+		t.Fatalf("ExtractFromSpec(empty): %v", err)
+	}
+	if len(emptyMeta.Ops) != 0 || len(emptyMeta.Limits) != 0 {
+		t.Fatalf("expected empty metadata, got %+v", emptyMeta)
+	}
+
+	unresolved := &openapi3.T{Paths: openapi3.NewPaths()}
+	unresolved.Paths.Set("/broken", &openapi3.PathItem{
+		Get: &openapi3.Operation{
+			OperationID: "getBroken",
+			Parameters:  openapi3.Parameters{{Ref: "#/components/parameters/Missing"}},
+		},
+	})
+	if _, err := ExtractFromSpec(unresolved); err == nil || !strings.Contains(err.Error(), "unresolved parameter") {
+		t.Fatalf("unresolved param err = %v, want unresolved parameter error", err)
+	}
+
+	for _, bad := range []any{math.NaN(), math.Inf(1), math.Inf(-1), float64(uint64(1) << 63), int64(1024)} {
+		if _, err := parseMaxBodyBytes(bad); err == nil {
+			t.Errorf("parseMaxBodyBytes(%v) succeeded, want error", bad)
+		}
+	}
+}

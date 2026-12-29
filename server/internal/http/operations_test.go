@@ -2,15 +2,20 @@ package http
 
 import (
 	"bytes"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,14 +23,295 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/opengent7/opengent/server/api"
+	"github.com/opengent7/opengent/server/internal/auth"
+	"github.com/opengent7/opengent/server/internal/http/gen"
+	"github.com/opengent7/opengent/server/internal/http/handler"
+	"github.com/opengent7/opengent/server/internal/http/opmeta"
+	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
+func loadSpecMetadataFromSpec() (specMetadata, error) {
+	spec, err := gen.GetSpec()
+	if err != nil {
+		return specMetadata{}, fmt.Errorf("load embedded spec: %w", err)
+	}
+	meta, err := opmeta.ExtractFromSpec(spec)
+	if err != nil {
+		return specMetadata{}, err
+	}
+	return specMetadataFromOpMeta(meta), nil
+}
+
+func specMetadataFromOpMeta(meta opmeta.SpecMetadata) specMetadata {
+	ops := make(map[string]operation, len(meta.Ops))
+	for name, op := range meta.Ops {
+		ops[name] = operation{
+			id:            op.ID,
+			route:         op.Route,
+			public:        op.Public,
+			tenant:        op.Tenant,
+			write:         op.Write,
+			resourceType:  op.ResourceType,
+			resourceParam: op.ResourceParam,
+		}
+	}
+	return specMetadata{ops: ops, limits: maps.Clone(meta.Limits)}
+}
+
+func TestGeneratedSpecMetadataMatchesOpenAPI(t *testing.T) {
+	live, err := loadSpecMetadataFromSpec()
+	if err != nil {
+		t.Fatalf("loadSpecMetadataFromSpec: %v", err)
+	}
+	if len(live.ops) == 0 {
+		t.Fatal("live OpenAPI spec produced zero operations")
+	}
+	if len(live.limits) == 0 {
+		t.Fatal("live OpenAPI spec produced zero x-max-body-bytes limits")
+	}
+
+	gotOps, err := loadOperations()
+	if err != nil {
+		t.Fatalf("loadOperations: %v", err)
+	}
+	gotLimits, err := bodyLimits()
+	if err != nil {
+		t.Fatalf("bodyLimits: %v", err)
+	}
+
+	if !reflect.DeepEqual(gotOps, live.ops) {
+		for _, name := range slices.Sorted(maps.Keys(live.ops)) {
+			got, ok := gotOps[name]
+			if !ok {
+				t.Errorf("generated operations missing %q (run `make gen`)", name)
+			} else if got != live.ops[name] {
+				t.Errorf("generated operation %q = %+v, live = %+v (run `make gen`)", name, got, live.ops[name])
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(gotOps)) {
+			if _, ok := live.ops[name]; !ok {
+				t.Errorf("generated operations has stale %q (run `make gen`)", name)
+			}
+		}
+		t.Fatalf("generatedOperations in operations_gen.go drifted from server/api/openapi.yaml (got %d ops, live %d ops); run `make gen`", len(gotOps), len(live.ops))
+	}
+
+	if !reflect.DeepEqual(gotLimits, live.limits) {
+		t.Fatalf("generatedBodyLimits in operations_gen.go drifted from server/api/openapi.yaml;\ngot:  %v\nlive: %v\nrun `make gen`", gotLimits, live.limits)
+	}
+
+	fromYAML, err := opmeta.LoadFromYAML(api.OpenAPIYAML)
+	if err != nil {
+		t.Fatalf("opmeta.LoadFromYAML: %v", err)
+	}
+	yamlMeta := specMetadataFromOpMeta(fromYAML)
+	if !reflect.DeepEqual(yamlMeta, live) {
+		t.Fatalf("opmeta.LoadFromYAML(api.OpenAPIYAML) diverged from gen.GetSpec() + opmeta.ExtractFromSpec")
+	}
+}
+
+func TestLoadOperationsAndBodyLimitsReturnDefensiveCopies(t *testing.T) {
+	ops1, err := loadOperations()
+	if err != nil {
+		t.Fatalf("loadOperations: %v", err)
+	}
+	origCount := len(ops1)
+	origHealth := ops1["GetHealth"]
+	ops1["GetHealth"] = operation{id: "mutated"}
+	ops1["InjectedOp"] = operation{id: "injected"}
+	delete(ops1, "Login")
+
+	ops2, err := loadOperations()
+	if err != nil {
+		t.Fatalf("second loadOperations: %v", err)
+	}
+	if len(ops2) != origCount {
+		t.Fatalf("ops count mutated: got %d, want %d", len(ops2), origCount)
+	}
+	if ops2["GetHealth"] != origHealth {
+		t.Fatalf("GetHealth mutated: got %+v, want %+v", ops2["GetHealth"], origHealth)
+	}
+	if _, ok := ops2["InjectedOp"]; ok {
+		t.Fatal("InjectedOp leaked into precompiled operations")
+	}
+	if _, ok := ops2["Login"]; !ok {
+		t.Fatal("Login deletion leaked into precompiled operations")
+	}
+
+	limits1, err := bodyLimits()
+	if err != nil {
+		t.Fatalf("bodyLimits: %v", err)
+	}
+	origLimitCount := len(limits1)
+	var sampleRoute string
+	var sampleLimit int64
+	for route, lim := range limits1 {
+		sampleRoute, sampleLimit = route, lim
+		break
+	}
+	limits1[sampleRoute] = 1
+	limits1["POST /api/v1/injected"] = 999
+
+	limits2, err := bodyLimits()
+	if err != nil {
+		t.Fatalf("second bodyLimits: %v", err)
+	}
+	if len(limits2) != origLimitCount || limits2[sampleRoute] != sampleLimit {
+		t.Fatalf("bodyLimits mutation leaked: got %v", limits2)
+	}
+	if _, ok := limits2["POST /api/v1/injected"]; ok {
+		t.Fatal("injected limit leaked into precompiled bodyLimits")
+	}
+}
+
+func TestHTTPProductionFilesDoNotParseOpenAPISpec(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatalf("readdir: %v", err)
+	}
+	forbiddenImports := map[string]bool{
+		"github.com/getkin/kin-openapi/openapi3":   true,
+		"github.com/opengent7/opengent/server/api": true,
+	}
+	forbiddenCalls := map[string]map[string]bool{
+		"gen":    {"GetSpec": true},
+		"opmeta": {"ExtractFromSpec": true, "LoadFromYAML": true, "RewriteActionPaths": true},
+	}
+
+	fset := token.NewFileSet()
+	checked := 0
+	for _, ent := range entries {
+		name := ent.Name()
+		if ent.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		checked++
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		pkgAliases := map[string]string{}
+		for _, imp := range file.Imports {
+			importPath, err := strconv.Unquote(imp.Path.Value)
+			if err != nil {
+				t.Fatalf("%s: unquote import %s: %v", name, imp.Path.Value, err)
+			}
+			if forbiddenImports[importPath] {
+				t.Errorf("%s imports forbidden runtime OpenAPI package %q", name, importPath)
+			}
+			alias := filepath.Base(importPath)
+			if imp.Name != nil && imp.Name.Name == "." &&
+				(importPath == "github.com/opengent7/opengent/server/internal/http/gen" ||
+					importPath == "github.com/opengent7/opengent/server/internal/http/opmeta") {
+				t.Errorf("%s uses disallowed dot import for %q", name, importPath)
+			}
+			if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
+				alias = imp.Name.Name
+			}
+			switch importPath {
+			case "github.com/opengent7/opengent/server/internal/http/gen":
+				pkgAliases[alias] = "gen"
+			case "github.com/opengent7/opengent/server/internal/http/opmeta":
+				pkgAliases[alias] = "opmeta"
+			}
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			ident, ok := sel.X.(*ast.Ident)
+			if !ok {
+				return true
+			}
+			canonical, ok := pkgAliases[ident.Name]
+			if !ok {
+				return true
+			}
+			if forbiddenCalls[canonical][sel.Sel.Name] {
+				pos := fset.Position(sel.Pos())
+				t.Errorf("%s:%d references %s.%s in production code; startup must use precompiled operations_gen.go",
+					name, pos.Line, canonical, sel.Sel.Name)
+			}
+			return true
+		})
+	}
+	if checked == 0 {
+		t.Fatal("expected to inspect at least one non-test Go file in internal/http")
+	}
+}
+
+func TestNewHandlerColdPathDoesNotParseOpenAPI(t *testing.T) {
+	const coldProbeEnv = "OPENGENT_TEST_COLD_NEW_HANDLER_PROBE"
+	if os.Getenv(coldProbeEnv) != "1" {
+		exe, err := os.Executable()
+		if err != nil {
+			t.Fatalf("os.Executable: %v", err)
+		}
+		cmd := exec.Command(exe, "-test.run=^TestNewHandlerColdPathDoesNotParseOpenAPI$", "-test.count=1")
+		cmd.Env = append(os.Environ(), coldProbeEnv+"=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("cold-process NewHandler probe failed: %v\n%s", err, out)
+		}
+		return
+	}
+
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	tr := i18n.MustNew()
+	opts := Options{
+		Authenticator: stubAuth{id: auth.Identity{UserID: "usr_1", SessionID: "ses_1"}},
+		Tenants:       stubTenants{scope: tenant.Scope{TenantID: "tnt_1", Role: "tenant_admin"}},
+		Translator:    tr,
+	}
+
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	h, err := NewHandler(logger, &handler.API{}, opts)
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatalf("NewHandler: %v", err)
+	}
+
+	allocCount := after.Mallocs - before.Mallocs
+	allocBytes := after.TotalAlloc - before.TotalAlloc
+	if allocCount > 100_000 || allocBytes > 16<<20 {
+		t.Fatalf("cold first NewHandler allocated %d objects / %d bytes (want <= 100000 objects and <= 16 MiB; OpenAPI YAML parsing allocates ~1.57M objects / ~105 MiB)",
+			allocCount, allocBytes)
+	}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/livez", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/livez status = %d, want 200", rec.Code)
+	}
+
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/projects", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /api/v1/projects status = %d, want 401", rec.Code)
+	}
+
+	oversized := bytes.Repeat([]byte("a"), 16385)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/model-gateway/pii:test", bytes.NewReader(oversized))
+	req.Header.Set("Authorization", "Bearer tok")
+	req.Header.Set(TenantHeader, "tnt_1")
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("POST /api/v1/model-gateway/pii:test (>16384B) status = %d, want 413 (body=%s)", rec.Code, rec.Body.String())
+	}
+}
+
 func TestAuditResourceType(t *testing.T) {
-	if got := auditResourceType("break-glass", "ApproveBreakGlassGrant"); got != "break_glass" {
+	if got := opmeta.AuditResourceType("break-glass", "ApproveBreakGlassGrant"); got != "break_glass" {
 		t.Fatalf("break-glass resource type = %q, want break_glass", got)
 	}
-	if got := auditResourceType("instance-classes", "CreateInstanceClass"); got != "instance_class" {
+	if got := opmeta.AuditResourceType("instance-classes", "CreateInstanceClass"); got != "instance_class" {
 		t.Fatalf("instance-classes resource type = %q, want instance_class", got)
 	}
 	ops, err := loadOperations()
