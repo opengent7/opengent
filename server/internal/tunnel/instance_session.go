@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"hash/crc32"
+	"reflect"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/peer"
 )
 
@@ -16,6 +19,7 @@ const (
 	instanceWatchDBConcurrency    = 8
 	instanceWatchOwnerConcurrency = 32
 	instanceWatchCheckTimeout     = 2 * time.Second
+	sessionCheckFlightShards      = 16
 )
 
 type InstanceTunnelCheck struct {
@@ -67,6 +71,13 @@ type instanceWatcher struct {
 	watched     map[*session]*watchedInstanceSession
 	stopCancel  context.CancelFunc
 	watcherDone chan struct{}
+
+	checkFlights [sessionCheckFlightShards]singleflight.Group
+}
+
+type sessionCheckOutcome struct {
+	err        error
+	cancelOnce sync.Once
 }
 
 var errInstanceSessionStale = fmt.Errorf("%w: %w: instance session is no longer current", ErrExplicitRejection, ErrNodeOffline)
@@ -130,6 +141,42 @@ func (h *Hub) releaseInstance(ctx context.Context, id string) {
 	}
 }
 
+func (h *Hub) hasInstanceSessionCheckers() bool {
+	if h.tracksOwners() {
+		return true
+	}
+	if _, ok := h.cfg.Instances.(InstanceBindingSessionValidator); ok {
+		return true
+	}
+	_, ok := h.cfg.Instances.(InstanceSessionValidator)
+	return ok
+}
+
+func (h *Hub) runInstanceSessionCheck(ctx context.Context, s *session, serial string, keepAlive bool) error {
+	var err error
+	if validator, ok := h.cfg.Instances.(InstanceBindingSessionValidator); ok {
+		err = validator.ValidateInstanceTunnelWithBinding(ctx, s.nodeID, serial, s.certBinding)
+	} else if validator, ok := h.cfg.Instances.(InstanceSessionValidator); ok {
+		err = validator.ValidateInstanceTunnel(ctx, s.nodeID, serial)
+	}
+	if err == nil {
+		err = h.checkInstanceOwner(ctx, s, keepAlive)
+	}
+	return err
+}
+
+func sessionCheckFlightKey(s *session, serial string) (uint64, string) {
+	ptr := uint64(reflect.ValueOf(s).Pointer())
+	shard := (ptr >> 4) & (sessionCheckFlightShards - 1)
+	var buf [96]byte
+	b := strconv.AppendUint(buf[:0], ptr, 16)
+	b = append(b, 0)
+	b = append(b, serial...)
+	b = append(b, 0)
+	b = append(b, s.certBinding...)
+	return shard, string(b)
+}
+
 func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bool) error {
 	if !s.instance {
 		return nil
@@ -143,34 +190,73 @@ func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bo
 	if replacement != nil && !keepAlive {
 		return errInstanceSessionStale
 	}
-	if !s.certExpiresAt.IsZero() && !time.Now().Before(s.certExpiresAt) {
+	if isCertExpired(s, time.Now()) {
 		if ctx.Err() == nil {
 			s.cancel()
 		}
 		return errInstanceSessionStale
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	var err error
-	if validator, ok := h.cfg.Instances.(InstanceBindingSessionValidator); ok {
-		serial := s.certSerial
-		if replacement != nil {
-			serial = *replacement
-		}
-		err = validator.ValidateInstanceTunnelWithBinding(checkCtx, s.nodeID, serial, s.certBinding)
-	} else if validator, ok := h.cfg.Instances.(InstanceSessionValidator); ok {
-		serial := s.certSerial
-		if replacement != nil {
-			serial = *replacement
-		}
-		err = validator.ValidateInstanceTunnel(checkCtx, s.nodeID, serial)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if err == nil {
-		err = h.checkInstanceOwner(checkCtx, s, keepAlive)
+
+	serial := s.certSerial
+	if replacement != nil {
+		serial = *replacement
 	}
-	if err != nil || (!s.certExpiresAt.IsZero() && !time.Now().Before(s.certExpiresAt)) {
+
+	var (
+		err        error
+		cancelOnce *sync.Once
+	)
+	if h.hasInstanceSessionCheckers() {
+		if keepAlive {
+			checkCtx, cancel := context.WithTimeout(ctx, instanceWatchCheckTimeout)
+			err = h.runInstanceSessionCheck(checkCtx, s, serial, true)
+			cancel()
+		} else {
+			shard, key := sessionCheckFlightKey(s, serial)
+			ch := h.watcher.checkFlights[shard].DoChan(key, func() (any, error) {
+				flightCtx, flightCancel := context.WithTimeout(context.Background(), instanceWatchCheckTimeout)
+				stopWatch := make(chan struct{})
+				go func() {
+					select {
+					case <-s.done:
+						flightCancel()
+					case <-stopWatch:
+					}
+				}()
+				defer func() {
+					close(stopWatch)
+					flightCancel()
+				}()
+				return &sessionCheckOutcome{
+					err: h.runInstanceSessionCheck(flightCtx, s, serial, false),
+				}, nil
+			})
+			select {
+			case res := <-ch:
+				if outcome, ok := res.Val.(*sessionCheckOutcome); ok && outcome != nil {
+					err = outcome.err
+					cancelOnce = &outcome.cancelOnce
+				} else {
+					err = res.Err
+				}
+			case <-s.done:
+				return errInstanceSessionStale
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+	}
+
+	if err != nil || isCertExpired(s, time.Now()) {
 		if ctx.Err() == nil {
-			s.cancel()
+			if cancelOnce != nil {
+				cancelOnce.Do(s.cancel)
+			} else {
+				s.cancel()
+			}
 		} else if err != nil {
 			return ctx.Err()
 		}

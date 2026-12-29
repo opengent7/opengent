@@ -37,7 +37,77 @@ const (
 	resumeClockJumpThreshold    = 5 * time.Second
 	tunnelInitialWindowSize     = 1 << 20
 	tunnelInitialConnWindowSize = 16 << 20
+
+	maxConcurrentDataOpens     = 128
+	maxPerInstanceDataOpens    = 32
+	maxConcurrentControlOpens  = 32
+	maxPerInstanceControlOpens = 8
+	rejectWorkerCount          = 16
+	rejectQueueDepth           = 512
+	controlRejectQueueDepth    = 512
+	controlStreamPort          = uint32(7444)
 )
+
+type openRejectReason uint8
+
+const (
+	openAdmitted openRejectReason = iota
+	openRejectedGlobalLimit
+	openRejectedInstanceLimit
+)
+
+type openLimiter struct {
+	globalLimit      int
+	perInstanceLimit int
+
+	mu          sync.Mutex
+	total       int
+	perInstance map[string]int
+}
+
+func newOpenLimiter(globalLimit, perInstanceLimit int) *openLimiter {
+	if perInstanceLimit <= 0 || perInstanceLimit > globalLimit {
+		perInstanceLimit = globalLimit
+	}
+	return &openLimiter{
+		globalLimit:      globalLimit,
+		perInstanceLimit: perInstanceLimit,
+		perInstance:      make(map[string]int),
+	}
+}
+
+func (l *openLimiter) tryAcquire(instanceID string) (func(), openRejectReason) {
+	l.mu.Lock()
+	if l.globalLimit <= 0 {
+		l.mu.Unlock()
+		return nil, openRejectedGlobalLimit
+	}
+	if l.perInstance[instanceID] >= l.perInstanceLimit {
+		l.mu.Unlock()
+		return nil, openRejectedInstanceLimit
+	}
+	if l.total >= l.globalLimit {
+		l.mu.Unlock()
+		return nil, openRejectedGlobalLimit
+	}
+	l.total++
+	l.perInstance[instanceID]++
+	l.mu.Unlock()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			l.mu.Lock()
+			l.total--
+			if n := l.perInstance[instanceID] - 1; n <= 0 {
+				delete(l.perInstance, instanceID)
+			} else {
+				l.perInstance[instanceID] = n
+			}
+			l.mu.Unlock()
+		})
+	}, openAdmitted
+}
 
 var errReconnectRequested = errors.New("tunnel reconnect requested")
 
@@ -388,16 +458,8 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 			}
 		}
 	}()
-	const (
-		maxConcurrentDataOpens    = 128
-		maxConcurrentControlOpens = 32
-		rejectWorkerCount         = 16
-		rejectQueueDepth          = 512
-		controlRejectQueueDepth   = 512
-		controlStreamPort         = uint32(7444)
-	)
-	openSem := make(chan struct{}, maxConcurrentDataOpens)
-	controlOpenSem := make(chan struct{}, maxConcurrentControlOpens)
+	openLim := newOpenLimiter(maxConcurrentDataOpens, maxPerInstanceDataOpens)
+	controlOpenLim := newOpenLimiter(maxConcurrentControlOpens, maxPerInstanceControlOpens)
 	var (
 		controlRejectCh chan *tunnelv1.OpenStream
 		rejectCh        chan *tunnelv1.OpenStream
@@ -442,23 +504,28 @@ func (a *Agent) session(ctx context.Context, client tunnelv1.TunnelServiceClient
 				return
 			}
 			if open := msg.GetOpenStream(); open != nil {
-				sem := openSem
-				limit := maxConcurrentDataOpens
-				if open.GetPort() == controlStreamPort {
-					sem = controlOpenSem
-					limit = maxConcurrentControlOpens
+				if ctx.Err() != nil {
+					return
 				}
-				select {
-				case sem <- struct{}{}:
-					var releaseOnce sync.Once
-					release := func() { releaseOnce.Do(func() { <-sem }) }
+				lim := openLim
+				if open.GetPort() == controlStreamPort {
+					lim = controlOpenLim
+				}
+				release, rejectReason := lim.tryAcquire(open.GetInstanceId())
+				if rejectReason == openAdmitted {
 					go func(req *tunnelv1.OpenStream, rel func()) {
 						defer rel()
 						a.openData(ctx, sess, client, req, rel, supportsControlReject)
 					}(open, release)
-				default:
+				} else {
+					scope := "global"
+					limit := lim.globalLimit
+					if rejectReason == openRejectedInstanceLimit {
+						scope = "instance"
+						limit = lim.perInstanceLimit
+					}
 					a.cfg.Logger.WarnContext(ctx, "rejecting open stream request: open handshake concurrency limit reached",
-						"stream_id", open.GetStreamId(), "port", open.GetPort(), "limit", limit)
+						"stream_id", open.GetStreamId(), "instance_id", open.GetInstanceId(), "port", open.GetPort(), "scope", scope, "limit", limit)
 					if supportsControlReject {
 						select {
 						case controlRejectCh <- open:

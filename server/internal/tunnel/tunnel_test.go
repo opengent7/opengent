@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -778,16 +779,17 @@ func TestSaturatedDataHandshakesReturnBusyErrorWhileControlPortSucceeds(t *testi
 	})
 	p.waitForNodeSession(e.NodeID)
 
-	const dataLimit = 128
+	const dataLimit = maxConcurrentDataOpens
 	openCtx, cancelOpens := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancelOpens()
 	var wg sync.WaitGroup
-	for range dataLimit {
+	numInstances := dataLimit / maxPerInstanceDataOpens
+	for i := range dataLimit {
 		wg.Add(1)
-		go func() {
+		go func(idx int) {
 			defer wg.Done()
-			_, _ = p.hub.OpenStream(openCtx, e.NodeID, "ins_1", 3774)
-		}()
+			_, _ = p.hub.OpenStream(openCtx, e.NodeID, fmt.Sprintf("ins_%d", idx%numInstances), 3774)
+		}(i)
 	}
 	for i := range dataLimit {
 		select {
@@ -806,7 +808,7 @@ func TestSaturatedDataHandshakesReturnBusyErrorWhileControlPortSucceeds(t *testi
 		overflowWg.Add(1)
 		go func(idx int) {
 			defer overflowWg.Done()
-			_, overflowErrs[idx] = p.hub.OpenStream(busyCtx, e.NodeID, "ins_1", 3774)
+			_, overflowErrs[idx] = p.hub.OpenStream(busyCtx, e.NodeID, "ins_overflow", 3774)
 		}(i)
 	}
 	overflowWg.Wait()
