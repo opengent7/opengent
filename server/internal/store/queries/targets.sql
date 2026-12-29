@@ -535,6 +535,11 @@ SELECT * FROM target_nodes
 WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[])
 ORDER BY target_id, created_at, id;
 
+-- name: ListTargetNodeStatusSummariesByTargets :many
+SELECT target_id, last_heartbeat_at, cordoned, firewall_status FROM target_nodes
+WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[])
+ORDER BY target_id, created_at, id;
+
 -- name: ListTargetK8sCredentialsByTargets :many
 SELECT target_id, healthy FROM target_k8s_credentials
 WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);
@@ -545,7 +550,12 @@ WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids
 ORDER BY target_id, project_id;
 
 -- name: ListTargetSandboxConfigsByTargets :many
-SELECT * FROM target_sandbox_configs
+SELECT target_id, tenant_id, driver, hosting, endpoint, region, data_processor, max_concurrency,
+       key_last4, check_result, checked_at, healthy, sandbox_url, egress_policy, platform_entry,
+       options, egress_mode, platform_entry_migration, settings, extra_options,
+       configuration_revision, current_credential_version_id,
+       coalesce(octet_length(credential_enc) > 0 OR key_last4 <> '', false)::boolean AS has_credential
+FROM target_sandbox_configs
 WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[]);
 
 -- name: ListTargetSandboxReadinessByTargets :many

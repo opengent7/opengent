@@ -394,6 +394,24 @@ func (d *secretBatchFakeDB) Query(_ context.Context, sql string, args ...any) (p
 		}
 		return &structRows[sqlc.McpServer]{rows: out, idx: -1}, nil
 
+	case strings.Contains(sql, "name: ListInstanceSecretBindingViews :many"):
+		d.recordQuery("ListInstanceSecretBindingViews")
+		d.listBindingsCalls.Add(1)
+		tenantID, _ := args[0].(string)
+		instanceID, _ := args[1].(string)
+		d.mu.Lock()
+		qErr := d.listBindingsErr
+		rows := slices.Clone(d.bindings[tenantID+":"+instanceID])
+		d.mu.Unlock()
+		if qErr != nil {
+			return nil, qErr
+		}
+		out := make([]sqlc.ListInstanceSecretBindingViewsRow, 0, len(rows))
+		for _, s := range rows {
+			out = append(out, projectSecretBindingViewRow(s))
+		}
+		return &structRows[sqlc.ListInstanceSecretBindingViewsRow]{rows: out, idx: -1}, nil
+
 	case strings.Contains(sql, "name: ListInstanceSecretBindings :many"):
 		d.recordQuery("ListInstanceSecretBindings")
 		d.listBindingsCalls.Add(1)
@@ -1652,7 +1670,7 @@ func TestSecretListBindingsReadBatchParity(t *testing.T) {
 					"ListProjectRolesOfUser",
 					"GetInstance",
 					"GetProjectMemberRole",
-					"ListInstanceSecretBindings",
+					"ListInstanceSecretBindingViews",
 					"ListMcpServers",
 					"GetProjectMemberRole",
 				}

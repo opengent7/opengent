@@ -211,7 +211,7 @@ func (s *TargetService) SandboxCapabilitiesByTargets(ctx context.Context, q *sql
 			out[cfg.TargetID] = provider.Capabilities{}
 			continue
 		}
-		out[cfg.TargetID] = s.driverCapabilities(cfg.Driver, sandboxConfigTarget(cfg, ""))
+		out[cfg.TargetID] = s.driverCapabilities(cfg.Driver, sandboxConfigListTarget(cfg))
 	}
 	return out, nil
 }
@@ -245,11 +245,50 @@ func (s *TargetService) SandboxWakeKindsByTargets(ctx context.Context, q *sqlc.Q
 		if _, ok := s.sandboxDriver(cfg.Driver); !ok {
 			continue
 		}
-		if k := domain.WakeKind(s.driverCapabilities(cfg.Driver, sandboxConfigTarget(cfg, ""))); k != "" {
+		if k := domain.WakeKind(s.driverCapabilities(cfg.Driver, sandboxConfigListTarget(cfg))); k != "" {
 			out[cfg.TargetID] = k
 		}
 	}
 	return out, nil
+}
+
+func sandboxConfigListRow(cfg sqlc.TargetSandboxConfig) sqlc.ListTargetSandboxConfigsByTargetsRow {
+	return sqlc.ListTargetSandboxConfigsByTargetsRow{
+		TargetID:                   cfg.TargetID,
+		TenantID:                   cfg.TenantID,
+		Driver:                     cfg.Driver,
+		Hosting:                    cfg.Hosting,
+		Endpoint:                   cfg.Endpoint,
+		Region:                     cfg.Region,
+		DataProcessor:              cfg.DataProcessor,
+		MaxConcurrency:             cfg.MaxConcurrency,
+		KeyLast4:                   cfg.KeyLast4,
+		CheckResult:                cfg.CheckResult,
+		CheckedAt:                  cfg.CheckedAt,
+		Healthy:                    cfg.Healthy,
+		SandboxUrl:                 cfg.SandboxUrl,
+		EgressPolicy:               cfg.EgressPolicy,
+		PlatformEntry:              cfg.PlatformEntry,
+		Options:                    cfg.Options,
+		EgressMode:                 cfg.EgressMode,
+		PlatformEntryMigration:     cfg.PlatformEntryMigration,
+		Settings:                   cfg.Settings,
+		ExtraOptions:               cfg.ExtraOptions,
+		ConfigurationRevision:      cfg.ConfigurationRevision,
+		CurrentCredentialVersionID: cfg.CurrentCredentialVersionID,
+		HasCredential:              len(cfg.CredentialEnc) > 0 || cfg.KeyLast4 != "",
+	}
+}
+
+func sandboxConfigListTarget(cfg sqlc.ListTargetSandboxConfigsByTargetsRow) sandbox.Target {
+	return sandbox.Target{
+		ID: cfg.TargetID, TenantID: cfg.TenantID, Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint,
+		ConfigurationRevision: cfg.ConfigurationRevision,
+		CredentialVersionID:   cfg.CurrentCredentialVersionID.String,
+		Options:               sandboxOptions(cfg.Options), ExtraOptions: sandboxOptions(cfg.ExtraOptions), SandboxURL: cfg.SandboxUrl,
+		ClusterEgress: cfg.EgressPolicy == domain.SandboxEgressCluster,
+		EgressMode:    cfg.EgressMode, Settings: sandbox.SettingsFrom(domain.ParseSandboxTargetSettings(cfg.Settings)),
+	}
 }
 
 func sandboxConfigTarget(cfg sqlc.TargetSandboxConfig, apiKey string) sandbox.Target {
@@ -1130,13 +1169,13 @@ func (s *TargetService) fillSandboxWithConfig(ctx context.Context, q *sqlc.Queri
 	}
 	editable := relayCfg.PlatformEntryEditable(super)
 	selectable := s.install.RelayAvailable() && relayCfg.RelaySelectable(super, planAllows)
-	s.applySandboxView(v, cfg, running, templates, other, pending, editable, selectable, offering)
+	s.applySandboxView(v, sandboxConfigListRow(cfg), running, templates, other, pending, editable, selectable, offering)
 	return nil
 }
 
 func (s *TargetService) applySandboxView(
 	v *TargetView,
-	cfg sqlc.TargetSandboxConfig,
+	cfg sqlc.ListTargetSandboxConfigsByTargetsRow,
 	running int64,
 	templates []sqlc.SandboxTemplate,
 	other int64,
@@ -1145,7 +1184,7 @@ func (s *TargetService) applySandboxView(
 	selectable bool,
 	offering domain.SandboxDriverSettings,
 ) {
-	d, st := s.sandboxDriverFor(cfg.Driver), sandboxConfigTarget(cfg, "")
+	d, st := s.sandboxDriverFor(cfg.Driver), sandboxConfigListTarget(cfg)
 	sv := &SandboxTargetView{
 		PlatformEntryEditable: editable, RelaySelectable: selectable,
 		Driver: cfg.Driver, Hosting: cfg.Hosting, Endpoint: cfg.Endpoint, Region: cfg.Region, DataProcessor: cfg.DataProcessor,
@@ -1164,12 +1203,12 @@ func (s *TargetService) applySandboxView(
 	if cfg.CheckedAt.Valid {
 		var c provider.SandboxCheck
 		if json.Unmarshal(cfg.CheckResult, &c) == nil {
-			c = s.effectiveCheck(cfg, displayedCheck(c, cfg.PlatformEntry))
+			c = s.effectiveCheckFor(cfg.Driver, cfg.Settings, displayedCheck(c, cfg.PlatformEntry))
 			sv.Check = &c
 		}
 	}
 	v.Sandbox = sv
-	v.Status = domain.SandboxTargetStatus(len(cfg.CredentialEnc) > 0 || cfg.KeyLast4 != "", cfg.Healthy)
+	v.Status = domain.SandboxTargetStatus(cfg.HasCredential, cfg.Healthy)
 	if _, registered := s.sandboxDriver(cfg.Driver); !registered {
 		sv.Capabilities.Egress = provider.EgressNone
 		sv.EgressModes = []string{}

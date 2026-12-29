@@ -325,4 +325,150 @@ func TestHotListQueriesNarrowProjections(t *testing.T) {
 			t.Errorf("ListEnabledTenantOTLPExporters should remain untouched (SELECT *), got %v", enabledCols)
 		}
 	})
+
+	t.Run("ListTargetNodeStatusSummariesByTargets omits wide node JSONB columns and keeps ListTargetNodesByTargets intact", func(t *testing.T) {
+		t.Parallel()
+		query := findNamedSQLQuery(t, "queries/targets.sql", "ListTargetNodeStatusSummariesByTargets")
+		cols := extractProjectedColumns(t, query)
+
+		if slices.Contains(cols, "*") {
+			t.Fatalf("ListTargetNodeStatusSummariesByTargets must not use SELECT *:\n%s", query)
+		}
+		for _, forbidden := range []string{"cluster", "capacity", "used", "external", "hostname", "agent_version"} {
+			if slices.Contains(cols, forbidden) {
+				t.Errorf("ListTargetNodeStatusSummariesByTargets must omit column %q", forbidden)
+			}
+		}
+
+		wantCols := []string{"target_id", "last_heartbeat_at", "cordoned", "firewall_status"}
+		if !slices.Equal(cols, wantCols) {
+			t.Errorf("ListTargetNodeStatusSummariesByTargets columns = %v (count=%d), want %v (count=%d)", cols, len(cols), wantCols, len(wantCols))
+		}
+		if !strings.Contains(query, "WHERE tenant_id = sqlc.arg('tenant_id') AND target_id = ANY(sqlc.arg('target_ids')::text[])") {
+			t.Errorf("ListTargetNodeStatusSummariesByTargets must match ListTargetNodesByTargets WHERE predicate:\n%s", query)
+		}
+		if !strings.Contains(query, "ORDER BY target_id, created_at, id") {
+			t.Errorf("ListTargetNodeStatusSummariesByTargets must match ListTargetNodesByTargets ORDER BY:\n%s", query)
+		}
+
+		wideFields := reflect.TypeOf(sqlc.TargetNode{}).NumField()
+		narrowType := reflect.TypeOf(sqlc.ListTargetNodeStatusSummariesByTargetsRow{})
+		if narrowType.NumField() != len(wantCols) {
+			t.Errorf("sqlc.ListTargetNodeStatusSummariesByTargetsRow field count = %d, want %d", narrowType.NumField(), len(wantCols))
+		}
+		if narrowType.NumField() >= wideFields {
+			t.Errorf("narrow row field count (%d) should be strictly less than full model (%d)", narrowType.NumField(), wideFields)
+		}
+		for _, forbiddenField := range []string{"Cluster", "Capacity", "Used", "External"} {
+			if _, ok := narrowType.FieldByName(forbiddenField); ok {
+				t.Errorf("sqlc.ListTargetNodeStatusSummariesByTargetsRow must not contain field %q", forbiddenField)
+			}
+		}
+
+		fullNodesQuery := findNamedSQLQuery(t, "queries/targets.sql", "ListTargetNodesByTargets")
+		fullNodesCols := extractProjectedColumns(t, fullNodesQuery)
+		if !slices.Equal(fullNodesCols, []string{"*"}) {
+			t.Errorf("ListTargetNodesByTargets should remain untouched (SELECT *), got %v", fullNodesCols)
+		}
+	})
+
+	t.Run("ListTargetSandboxConfigsByTargets omits credential_enc and projects has_credential", func(t *testing.T) {
+		t.Parallel()
+		query := findNamedSQLQuery(t, "queries/targets.sql", "ListTargetSandboxConfigsByTargets")
+		cols := extractProjectedColumns(t, query)
+
+		if slices.Contains(cols, "*") {
+			t.Fatalf("ListTargetSandboxConfigsByTargets must not use SELECT *:\n%s", query)
+		}
+		for _, forbidden := range []string{"credential_enc", "created_by", "created_at", "updated_at", "credential_revision", "credential_changed_at"} {
+			if slices.Contains(cols, forbidden) {
+				t.Errorf("ListTargetSandboxConfigsByTargets must omit column %q", forbidden)
+			}
+		}
+		wantExpr := "coalesce(octet_length(credential_enc) > 0 OR key_last4 <> '', false)::boolean AS has_credential"
+		if !strings.Contains(query, wantExpr) {
+			t.Errorf("ListTargetSandboxConfigsByTargets must use exact readiness expression %q:\n%s", wantExpr, query)
+		}
+
+		wantCols := []string{
+			"target_id", "tenant_id", "driver", "hosting", "endpoint", "region", "data_processor", "max_concurrency",
+			"key_last4", "check_result", "checked_at", "healthy", "sandbox_url", "egress_policy", "platform_entry",
+			"options", "egress_mode", "platform_entry_migration", "settings", "extra_options",
+			"configuration_revision", "current_credential_version_id", "has_credential",
+		}
+		if !slices.Equal(cols, wantCols) {
+			t.Errorf("ListTargetSandboxConfigsByTargets columns = %v (count=%d), want %v (count=%d)", cols, len(cols), wantCols, len(wantCols))
+		}
+
+		wideFields := reflect.TypeOf(sqlc.TargetSandboxConfig{}).NumField()
+		narrowType := reflect.TypeOf(sqlc.ListTargetSandboxConfigsByTargetsRow{})
+		if narrowType.NumField() != len(wantCols) {
+			t.Errorf("sqlc.ListTargetSandboxConfigsByTargetsRow field count = %d, want %d", narrowType.NumField(), len(wantCols))
+		}
+		if narrowType.NumField() >= wideFields {
+			t.Errorf("narrow row field count (%d) should be strictly less than full model (%d)", narrowType.NumField(), wideFields)
+		}
+		if _, ok := narrowType.FieldByName("CredentialEnc"); ok {
+			t.Errorf("sqlc.ListTargetSandboxConfigsByTargetsRow must not contain field CredentialEnc")
+		}
+		if _, ok := narrowType.FieldByName("HasCredential"); !ok {
+			t.Errorf("sqlc.ListTargetSandboxConfigsByTargetsRow must contain field HasCredential")
+		}
+
+		getQuery := findNamedSQLQuery(t, "queries/targets.sql", "GetTargetSandboxConfig")
+		getCols := extractProjectedColumns(t, getQuery)
+		if !slices.Equal(getCols, []string{"*"}) {
+			t.Errorf("GetTargetSandboxConfig should remain untouched (SELECT *), got %v", getCols)
+		}
+	})
+
+	t.Run("ListInstanceSecretBindingViews omits value_enc and keeps runtime ListInstanceSecretBindings and ListTenantSecrets intact", func(t *testing.T) {
+		t.Parallel()
+		query := findNamedSQLQuery(t, "queries/secrets.sql", "ListInstanceSecretBindingViews")
+		cols := extractProjectedColumns(t, query)
+
+		if slices.Contains(cols, "*") {
+			t.Fatalf("ListInstanceSecretBindingViews must not use SELECT *:\n%s", query)
+		}
+		for _, forbidden := range []string{"value_enc", "tenant_id", "value_version", "project_ref_id", "bound_destination", "aad_version"} {
+			if slices.Contains(cols, forbidden) {
+				t.Errorf("ListInstanceSecretBindingViews must omit column %q", forbidden)
+			}
+		}
+
+		wantCols := []string{
+			"id", "scope", "project_id", "owner_id", "name", "type", "env_name", "file_name",
+			"description", "last4", "allowed_project_ids", "created_by", "created_at", "updated_at", "purpose",
+		}
+		if !slices.Equal(cols, wantCols) {
+			t.Errorf("ListInstanceSecretBindingViews columns = %v (count=%d), want %v (count=%d)", cols, len(cols), wantCols, len(wantCols))
+		}
+
+		wideFields := reflect.TypeOf(sqlc.Secret{}).NumField()
+		narrowType := reflect.TypeOf(sqlc.ListInstanceSecretBindingViewsRow{})
+		if narrowType.NumField() != len(wantCols) {
+			t.Errorf("sqlc.ListInstanceSecretBindingViewsRow field count = %d, want %d", narrowType.NumField(), len(wantCols))
+		}
+		if narrowType.NumField() >= wideFields {
+			t.Errorf("narrow row field count (%d) should be strictly less than full model (%d)", narrowType.NumField(), wideFields)
+		}
+		if _, ok := narrowType.FieldByName("ValueEnc"); ok {
+			t.Errorf("sqlc.ListInstanceSecretBindingViewsRow must not contain field ValueEnc")
+		}
+		if _, ok := narrowType.FieldByName("Purpose"); !ok {
+			t.Errorf("sqlc.ListInstanceSecretBindingViewsRow must contain field Purpose")
+		}
+
+		runtimeQuery := findNamedSQLQuery(t, "queries/secrets.sql", "ListInstanceSecretBindings")
+		runtimeCols := extractProjectedColumns(t, runtimeQuery)
+		if !slices.Equal(runtimeCols, []string{"*"}) {
+			t.Errorf("ListInstanceSecretBindings should remain untouched (SELECT s.*), got %v", runtimeCols)
+		}
+
+		tenantSecretsQuery := findNamedSQLQuery(t, "queries/secrets.sql", "ListTenantSecrets")
+		tenantSecretsCols := extractProjectedColumns(t, tenantSecretsQuery)
+		if !slices.Equal(tenantSecretsCols, []string{"*"}) {
+			t.Errorf("ListTenantSecrets should remain untouched (SELECT *), got %v", tenantSecretsCols)
+		}
+	})
 }

@@ -214,6 +214,21 @@ func (db *targetBatchFakeDB) Query(ctx context.Context, sql string, args ...any)
 		}
 		return &structRows[sqlc.TargetNode]{rows: out, idx: -1}, nil
 
+	case "ListTargetNodeStatusSummariesByTargets":
+		tid, targetIDs := args[0].(string), args[1].([]string)
+		var out []sqlc.ListTargetNodeStatusSummariesByTargetsRow
+		for _, id := range targetIDs {
+			for _, n := range db.nodesByTarget[targetBatchKey{tid, id}] {
+				out = append(out, sqlc.ListTargetNodeStatusSummariesByTargetsRow{
+					TargetID:        n.TargetID,
+					LastHeartbeatAt: n.LastHeartbeatAt,
+					Cordoned:        n.Cordoned,
+					FirewallStatus:  n.FirewallStatus,
+				})
+			}
+		}
+		return &structRows[sqlc.ListTargetNodeStatusSummariesByTargetsRow]{rows: out, idx: -1}, nil
+
 	case "ListTargetK8sCredentialsByTargets":
 		tid, targetIDs := args[0].(string), args[1].([]string)
 		var out []sqlc.ListTargetK8sCredentialsByTargetsRow
@@ -229,13 +244,13 @@ func (db *targetBatchFakeDB) Query(ctx context.Context, sql string, args ...any)
 
 	case "ListTargetSandboxConfigsByTargets":
 		tid, targetIDs := args[0].(string), args[1].([]string)
-		var out []sqlc.TargetSandboxConfig
+		var out []sqlc.ListTargetSandboxConfigsByTargetsRow
 		for _, id := range targetIDs {
 			if c, ok := db.sandboxByTarget[targetBatchKey{tid, id}]; ok {
-				out = append(out, c)
+				out = append(out, sandboxConfigListRow(c))
 			}
 		}
-		return &structRows[sqlc.TargetSandboxConfig]{rows: out, idx: -1}, nil
+		return &structRows[sqlc.ListTargetSandboxConfigsByTargetsRow]{rows: out, idx: -1}, nil
 
 	case "ListTargetSandboxReadinessByTargets":
 		tid, targetIDs := args[0].(string), args[1].([]string)
@@ -1013,7 +1028,7 @@ func TestListStatusTargetsAndSystemStatusParity(t *testing.T) {
 		if bs.rtts.Load() != 1 {
 			t.Fatalf("empty ListStatusTargets rtts = %d, want 1", bs.rtts.Load())
 		}
-		if db.countQuery("ListTargetNodesByTargets") != 0 || db.countQuery("ListTargetSandboxReadinessByTargets") != 0 {
+		if db.countQuery("ListTargetNodeStatusSummariesByTargets") != 0 || db.countQuery("ListTargetNodesByTargets") != 0 || db.countQuery("ListTargetSandboxReadinessByTargets") != 0 {
 			t.Fatalf("empty tenant must skip Stage 2 queries, got %v", db.queryNames)
 		}
 		if got.Status != ComponentStatusOK {
@@ -1130,10 +1145,14 @@ func TestListStatusTargetsAndSystemStatusParity(t *testing.T) {
 				if mode == "batched" && base.rtts.Load() != 2 {
 					t.Fatalf("mixed ListStatusTargets rtts = %d, want 2", base.rtts.Load())
 				}
+				if db.countQuery("ListTargetNodeStatusSummariesByTargets") != 2 {
+					t.Fatalf("expected 2 ListTargetNodeStatusSummariesByTargets queries, got %d", db.countQuery("ListTargetNodeStatusSummariesByTargets"))
+				}
 				if db.countQuery("ListTargetSandboxReadinessByTargets") != 1 {
 					t.Fatalf("expected 1 ListTargetSandboxReadinessByTargets query, got %d", db.countQuery("ListTargetSandboxReadinessByTargets"))
 				}
 				for _, unused := range []string{
+					"ListTargetNodesByTargets",
 					"ListTargetSandboxConfigsByTargets",
 					"ListSandboxTemplatesByTargets",
 					"CountTargetInstancesByTargets",
