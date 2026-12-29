@@ -286,6 +286,21 @@ describe("errorMessage", () => {
         errorMessage(new OpenGentApiError(400, "INVALID_ARGUMENT", "bad", { field })),
       ).toContain(`「${label}」`);
     }
+
+    const genericConflict = errorMessage(new OpenGentApiError(409, "CONFLICT", "raw"));
+    expect(
+      errorMessage(new OpenGentApiError(409, "CONFLICT", "MULTI_CLOUD_V1_NOT_ENABLED")),
+    ).not.toBe(genericConflict);
+    expect(
+      errorMessage(
+        new OpenGentApiError(409, "CONFLICT", "SAME_OR_UNPROVEN_PHYSICAL_HOST_USE_REBUILD"),
+      ),
+    ).not.toBe(genericConflict);
+    expect(
+      errorMessage(
+        new OpenGentApiError(403, "PERMISSION_DENIED", "TENANT_CLOUD_ACCOUNT_ADMIN_REQUIRED"),
+      ),
+    ).not.toBe(errorMessage(new OpenGentApiError(403, "PERMISSION_DENIED", "raw")));
   });
 
   it("gives every known field a form label unless only API callers can send it", () => {

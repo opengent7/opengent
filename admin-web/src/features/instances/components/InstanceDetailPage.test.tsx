@@ -321,4 +321,30 @@ describe("InstanceDetailPage revokeSessions", () => {
       i18n.t("instances:fields.capabilitySyncRevision"),
     );
   });
+
+  it("opens migrate machine dialog from overflow menu for placed instances and hides it when unplaced", async () => {
+    const user = userEvent.setup();
+    const { targetsSpy } = mockInstanceDependencies({ target_id: "tgt_src" });
+    targetsSpy.mockResolvedValue({
+      items: [
+        { id: "tgt_src", name: "src-box", type: "docker", status: "ready" },
+        { id: "tgt_dst", name: "dst-box", type: "docker", status: "ready" },
+      ],
+    } as never);
+    vi.spyOn(api.snapshots, "listInstance").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.lifecyclePolicies, "getEffective").mockResolvedValue({
+      values: { deletion_grace_hours: 0 },
+    } as never);
+
+    renderPage();
+    expect(await screen.findByText("dev-box")).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: "更多操作" }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: i18n.t("instances:migrate.action") }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: i18n.t("instances:migrate.title") }),
+    ).toBeVisible();
+  });
 });

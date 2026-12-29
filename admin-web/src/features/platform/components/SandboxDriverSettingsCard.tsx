@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -10,7 +10,7 @@ import { Badge } from "~/components/ui/badge";
 import { Field, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Switch } from "~/components/ui/switch";
 import { isBuiltinDriver } from "~/features/machines/api";
-import { platformKeys } from "~/features/platform/api";
+import { platformKeys, sandboxDriverSettingsQuery } from "~/features/platform/api";
 import {
   QuerySettingsCard,
   SettingsCardForm,
@@ -19,14 +19,6 @@ import { tenantKeys } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Settings = components["schemas"]["SandboxDriverSettings"];
-
-const sandboxDriverSettingsKey = () => [...platformKeys.all, "sandbox-driver-settings"] as const;
-
-const sandboxDriverSettingsQuery = () =>
-  queryOptions({
-    queryKey: sandboxDriverSettingsKey(),
-    queryFn: ({ signal }) => api.platform.getSandboxDriverSettings({ signal }),
-  });
 
 export function SandboxDriverSettingsCard() {
   const { t } = useTranslation("platform");
@@ -80,7 +72,7 @@ export function SandboxDriverSettingsForm({ settings, onReload }: SandboxDriverS
               }),
         },
       }),
-    invalidate: [sandboxDriverSettingsKey(), tenantKeys.root],
+    invalidate: [platformKeys.sandboxDriverSettings(), tenantKeys.root],
     success: t("settings:saved"),
     toastError: false,
   });

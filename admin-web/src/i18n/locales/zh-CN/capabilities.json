@@ -328,7 +328,7 @@
     "disabledToolsBadge": "已禁用 {count} 个工具",
     "disabledTools": {
       "label": "禁用的工具",
-      "help": "每行填写一个工具名，也可用逗号分隔。只有平台网关代理能保证拦截；实例直连与本地 Server 取决于 Agent 是否支持。",
+      "help": "每行填写一个工具名，也可用逗号分隔。只有平台 Gateway 代理能保证拦截；实例直连与本地 stdio Server 取决于 Agent 支持，属尽力拦截。",
       "placeholder": "delete_repository\ndrop_table",
       "discoverAction": "测试并发现工具",
       "discovering": "正在发现工具…",

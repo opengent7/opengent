@@ -68,6 +68,7 @@
   "tabs": {
     "nodes": "Nodes",
     "sandbox": "Sandbox & credentials",
+    "reclaimable": "Leftover resources",
     "access": "Visibility",
     "grants": "Grants",
     "settings": "Settings"
@@ -638,6 +639,86 @@
     "driverNotOffered": {
       "title": "This driver is no longer offered",
       "description": "A super administrator stopped offering {driver}, so it cannot be used to connect new machines. This machine and its instances keep working."
+    }
+  },
+  "reclaimable": {
+    "description": "Retired BYOC VMs, manual recovery volumes, unreconciled transitions, orphan cleanups, and quarantined node leases waiting for explicit disposal or reconciliation on this machine.",
+    "emptyTitle": "No leftover resources",
+    "emptyDescription": "There are no retired placements, retained volumes, or quarantined leases awaiting action on this machine.",
+    "resolveAction": "Resolve",
+    "columns": {
+      "resource": "Resource ID",
+      "instance": "Instance",
+      "resourceKind": "Record type",
+      "reclaimKind": "Category",
+      "state": "State",
+      "dataGeneration": "Generation",
+      "dispatchRevision": "Dispatch rev",
+      "createdAt": "Created"
+    },
+    "resourceKinds": {
+      "placement": "Placement",
+      "transition": "Transition ledger",
+      "orphan_cleanup": "Orphan cleanup",
+      "node_migration_lease": "Node migration lease"
+    },
+    "reclaimKinds": {
+      "byoc_vm": "Retired BYOC VM",
+      "retained_sandbox_volumes": "Retained sandbox volumes",
+      "d079_manual_recovery_volumes": "Manual recovery volumes",
+      "historical_mismatched_residual": "Historical mismatched residual",
+      "active_placement_storage_lost": "Active placement storage lost",
+      "orphan_transition": "Orphan transition",
+      "orphan_cleanup": "Orphan cleanup",
+      "destination_drifted_resource": "Destination drifted resource",
+      "credential_scope_drifted_resource": "Credential scope drifted resource",
+      "purged_residual_resource": "Purged instance residual",
+      "quarantined_node_lease": "Quarantined node lease"
+    },
+    "states": {
+      "retired_awaiting_rebuild_verify": "Awaiting rebuild verification",
+      "retired_awaiting_recovery_release": "Retained for manual recovery",
+      "retired_byoc_pending_confirm": "BYOC pending disposal confirmation",
+      "abandoned_pending_reconcile": "Abandoned pending reconciliation",
+      "pending": "Pending",
+      "retrying": "Retrying",
+      "destroying": "Destroying",
+      "unknown": "Unverified",
+      "quarantined_post_cutover_modified": "Quarantined after cutover modification"
+    },
+    "conclusions": {
+      "physical_destroy": "Authorize platform physical deletion in provider",
+      "d079_data_exported_or_disposal_authorized": "Data exported or disposal authorized (delete volumes via platform)",
+      "d079_oob_exported_and_destroyed": "Data exported and volumes already deleted out-of-band",
+      "byoc_oob_drifted_resources_absent": "Confirmed drifted BYOC resources absent in cloud console",
+      "byoc_oob_purged_destroyed_manually": "Confirmed purged BYOC VM already deleted manually",
+      "quarantined_retired_storage_resolved": "Retired storage resolved on quarantined node",
+      "quarantined_candidate_storage_resolved": "Candidate storage resolved on quarantined node",
+      "quarantined_source_abort_to_failed": "Source aborted to failed after inspection",
+      "quarantined_source_restored_offline": "Source restored offline and verified",
+      "purged_residual_destroyed_manually": "Confirmed purged instance residuals deleted manually",
+      "all_resources_absent": "Confirmed all cloud resources are absent",
+      "retained_volumes_present": "Confirmed retained volumes exist for manual handling",
+      "other_accounts_verified_clean": "Confirmed no residual resources in other accounts"
+    },
+    "dialog": {
+      "title": "Resolve leftover resource",
+      "description": "Select the verification conclusion for this {resourceKind} ({reclaimKind}). This action is audited.",
+      "providerHandle": "Provider handle",
+      "physicalDestroyTitle": "Triggers irreversible cloud resource deletion",
+      "physicalDestroyDescription": "The platform will schedule physical destruction of the remote VM or volumes. Verify any needed workspace backups have been exported before proceeding.",
+      "oobReconcileTitle": "Closes platform tracking without remote deletion",
+      "oobReconcileDescription": "The platform will mark this record terminal based on your out-of-band verification and will not call the provider to delete resources.",
+      "conclusionLabel": "Verification conclusion",
+      "dispatchRevisionLabel": "Expected dispatch revision",
+      "dispatchRevisionInvalid": "Enter a positive integer matching the current dispatch revision.",
+      "noteLabel": "Verification note",
+      "notePlaceholder": "Record the backup check, cloud console check, or ticket reference",
+      "confirmHelp": "High-risk operation. Type the exact resource ID above to unlock confirmation.",
+      "confirmDestroy": "Authorize deletion",
+      "confirmReconcile": "Close record",
+      "destroyedSuccess": "Physical deletion authorized for {id}",
+      "reconciledSuccess": "Leftover record {id} reconciled"
     }
   }
 }

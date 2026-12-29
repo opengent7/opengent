@@ -20,7 +20,12 @@ function TargetRoute() {
       targetId={targetId}
       tab={tab}
       onTabChange={(next) => {
-        if (next === "nodes" || next === "access" || next === "settings") {
+        if (
+          next === "nodes" ||
+          next === "reclaimable" ||
+          next === "access" ||
+          next === "settings"
+        ) {
           void navigate({ search: { tab: next }, replace: true });
         }
       }}

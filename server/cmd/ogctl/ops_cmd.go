@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 
@@ -63,6 +64,16 @@ func runPlaneCommandIO(c *client, env config.OGCTLEntrypoint, plane opsPlane, ar
 			return errors.New("`runtime` is a platform command; use `ogctl platform runtime register --from-image ...`")
 		}
 		return runPlatformRuntime(c, env, cat, args[1:], stdin, stdout)
+	case "multi-cloud":
+		if plane != planePlatform {
+			return errors.New("`multi-cloud` is a platform command; use `ogctl platform multi-cloud status|update`")
+		}
+		return runPlatformMultiCloud(c, env, cat, args[1:], stdin, stdout)
+	case "reclaimable":
+		if plane != planeTenant {
+			return errors.New("`reclaimable` is a tenant command; use `ogctl tenant reclaimable --target <tgt_...>`")
+		}
+		return runTenantReclaimable(c, env, cat, args[1:], stdin, stdout)
 	case "wait":
 		if plane != planeTenant {
 			return errors.New("`wait` polls tenant-scoped async operations (`op_...`); use `ogctl tenant wait <op_id>`")
@@ -95,7 +106,9 @@ Platform super-admin operations (strictly uses OPENGENT_PLATFORM_TOKEN, never OP
   runtime   register --from-image <ref@sha256:...> [--manifest-file FILE]
             [--version VER] [--no-auto-verify] [--idempotency-key KEY]
             [--dry-run] [--token-file FILE] [--compact]
-            Register a Runtime version from OCI image labels or runtime.json`)
+            Register a Runtime version from OCI image labels or runtime.json
+  multi-cloud <status|update> [flags]
+            Inspect multi-cloud rollout blockers or perform a guarded rollout/quarantine update`)
 		return
 	}
 	_, _ = fmt.Fprintln(w, `usage: ogctl tenant <subcommand> [flags]
@@ -114,6 +127,8 @@ Tenant management operations (strictly uses OPENGENT_TENANT_TOKEN + OPENGENT_TEN
   call      <operationId> [--tenant SLUG|ID] [-p k=v]... [-d JSON|@FILE] [-o FILE]
             [--all-pages] [--max-pages N] [--wait] [--wait-timeout 5m]
             [--idempotency-key KEY] [--dry-run] [--yes] [--token-file FILE] [--compact]
+  reclaimable [list] (--target TARGET_ID | --all-targets) [--tenant SLUG|ID] [--token-file FILE] [--compact]
+            List leftover reclaimable resources on a tenant target or across all tenant-owned targets
   wait      <op_id> [--tenant SLUG|ID] [--timeout 5m] [--token-file FILE] [--compact]
             Poll an async operation until terminal state`)
 }
@@ -265,6 +280,7 @@ func runPlatformHealth(c *client, env config.OGCTLEntrypoint, args []string, std
 		"recent_image_builds": fetch("/platform/image-builds?page_size=10"),
 		"runtime_rollouts":    fetch("/runtime-rollouts?page_size=20"),
 		"runtimes":            fetch("/runtimes"),
+		"multi_cloud_rollout": fetch("/platform/multi-cloud-rollout"),
 		"suspended_tenants":   fetch("/tenants?status=suspended&page_size=20&include_total=true"),
 	}
 	return writeJSON(stdout, out, *compact)
@@ -504,6 +520,31 @@ func runDescribe(cat *opsCatalog, plane opsPlane, args []string, stdout io.Write
 	return writeJSON(stdout, doc, false)
 }
 
+func isDryRunPreviewToken(arg string) bool {
+	if arg == "--dry-run" || arg == "-dry-run" {
+		return true
+	}
+	for _, prefix := range []string{"--dry-run=", "-dry-run="} {
+		if val, ok := strings.CutPrefix(arg, prefix); ok {
+			b, err := strconv.ParseBool(val)
+			return err == nil && b
+		}
+	}
+	return false
+}
+
+func validateDryRunFlagIntegrity(flagArgs []string, dryRun bool) error {
+	if dryRun {
+		return nil
+	}
+	for _, arg := range flagArgs {
+		if isDryRunPreviewToken(arg) {
+			return errors.New("standalone --dry-run flag was consumed as another flag's value; pass an explicit value or use --flag=value syntax")
+		}
+	}
+	return nil
+}
+
 func runCall(c *client, env config.OGCTLEntrypoint, cat *opsCatalog, plane opsPlane, args []string, stdin io.Reader, stdout io.Writer) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: ogctl %s call <operationId> [flags]", plane)
@@ -539,8 +580,16 @@ func runCall(c *client, env config.OGCTLEntrypoint, cat *opsCatalog, plane opsPl
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
+	extraStart := 0
 	if opID == "" && fs.NArg() > 0 {
 		opID = fs.Arg(0)
+		extraStart = 1
+	}
+	if fs.NArg() > extraStart {
+		return fmt.Errorf("unexpected positional arguments (%d extra argument(s); place flags after operationId and quote multi-word flag values)", fs.NArg()-extraStart)
+	}
+	if err := validateDryRunFlagIntegrity(flagArgs, opts.DryRun); err != nil {
+		return err
 	}
 	if opID == "" {
 		return fmt.Errorf("usage: ogctl %s call <operationId> [flags]", plane)
@@ -594,8 +643,13 @@ func runWait(c *client, env config.OGCTLEntrypoint, args []string, stdout io.Wri
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
+	extraStart := 0
 	if opID == "" && fs.NArg() > 0 {
 		opID = fs.Arg(0)
+		extraStart = 1
+	}
+	if fs.NArg() > extraStart {
+		return fmt.Errorf("unexpected positional arguments (%d extra argument(s))", fs.NArg()-extraStart)
 	}
 	if opID == "" {
 		return errors.New("usage: ogctl tenant wait <op_id> [--tenant SLUG|ID] [--timeout 5m]")

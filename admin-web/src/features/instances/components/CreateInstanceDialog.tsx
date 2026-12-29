@@ -47,6 +47,7 @@ import {
 } from "~/components/ui/input-group";
 import { RadioCardGroup, RadioCardItem } from "~/components/ui/radio-card-group";
 import { Spinner } from "~/components/ui/spinner";
+import { Switch } from "~/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { instanceClassesQuery } from "~/features/config/api";
 import { OptionSelect } from "~/features/config/components/OptionSelect";
@@ -214,6 +215,7 @@ function CreateInstanceForm({
   const [selectedProject, setSelectedProject] = useState(fixedProject ?? initialProject ?? "");
   const [instanceClass, setInstanceClass] = useState(DEFAULT_VALUE);
   const [targetId, setTargetId] = useState(DEFAULT_VALUE);
+  const [allowTargetFallback, setAllowTargetFallback] = useState(false);
   const [imageChoice, setImageChoice] = useState(initialTemplate || DEFAULT_VALUE);
   const [templateSearch, setTemplateSearch] = useState("");
   const [showAllTemplates, setShowAllTemplates] = useState(false);
@@ -320,6 +322,92 @@ function CreateInstanceForm({
     defaultImageIsCustom,
   });
 
+  const targetImageCompatVerified = (target: components["schemas"]["Target"]) =>
+    targetSupportsCustomImage(target) || imageChoice !== DEFAULT_VALUE || projectImages.isSuccess;
+  const eligibleSandboxTargets = targets.isSuccess
+    ? readyTargets.filter(
+        (target) =>
+          target.type === "sandbox" &&
+          classes.isSuccess &&
+          targetImageCompatVerified(target) &&
+          compatibility.targetSupportsImage(target) &&
+          compatibility.targetAllowedByClass(target),
+      )
+    : [];
+  const allowTargetFallbackApplicable =
+    !compatibilityUnverified &&
+    !selectedClassUnavailable &&
+    !selectedImageUnavailable &&
+    (targetId === DEFAULT_VALUE
+      ? eligibleSandboxTargets.length > 0
+      : Boolean(selectedTarget && eligibleSandboxTargets.some((t) => t.id === selectedTarget.id)));
+  if (allowTargetFallback && !allowTargetFallbackApplicable) {
+    setAllowTargetFallback(false);
+  }
+  const effectiveAllowTargetFallback = allowTargetFallback && allowTargetFallbackApplicable;
+
+  const isFallbackStillEligible = (next: {
+    nextTargetId?: string;
+    nextClassKey?: string;
+    nextImageChoice?: string;
+  }): boolean => {
+    const resolvedTargetId = next.nextTargetId ?? targetId;
+    const resolvedClassKey = next.nextClassKey ?? instanceClass;
+    const resolvedImageChoice = next.nextImageChoice ?? imageChoice;
+    const resolvedTarget =
+      resolvedTargetId !== DEFAULT_VALUE
+        ? readyTargets.find((x) => x.id === resolvedTargetId)
+        : undefined;
+    if (
+      resolvedTargetId !== DEFAULT_VALUE &&
+      (!resolvedTarget || resolvedTarget.type !== "sandbox")
+    ) {
+      return false;
+    }
+    const resolvedClass =
+      resolvedClassKey !== DEFAULT_VALUE
+        ? classes.data?.items.find((item) => item.key === resolvedClassKey)
+        : undefined;
+    if (resolvedClassKey !== DEFAULT_VALUE && !resolvedClass) {
+      return false;
+    }
+    const nextCompat = evaluateCreateCompatibility({
+      selectedClass: resolvedClass,
+      defaultClass,
+      selectedTarget: resolvedTarget,
+      imageChoice: resolvedImageChoice,
+      defaultValue: DEFAULT_VALUE,
+      standardValue: STANDARD_IMAGE_VALUE,
+      defaultImageIsCustom,
+    });
+    const candidates = resolvedTarget ? [resolvedTarget] : readyTargets;
+    return candidates.some(
+      (target) =>
+        target.type === "sandbox" &&
+        classes.isSuccess &&
+        (targetSupportsCustomImage(target) ||
+          resolvedImageChoice !== DEFAULT_VALUE ||
+          projectImages.isSuccess) &&
+        nextCompat.targetSupportsImage(target) &&
+        nextCompat.targetAllowedByClass(target),
+    );
+  };
+
+  const handleTargetChange = (nextTargetId: string) => {
+    setTargetId(nextTargetId);
+    if (!isFallbackStillEligible({ nextTargetId })) setAllowTargetFallback(false);
+  };
+
+  const handleClassChange = (nextClassKey: string) => {
+    setInstanceClass(nextClassKey);
+    if (!isFallbackStillEligible({ nextClassKey })) setAllowTargetFallback(false);
+  };
+
+  const handleImageChange = (nextImageChoice: string) => {
+    setImageChoice(nextImageChoice);
+    if (!isFallbackStillEligible({ nextImageChoice })) setAllowTargetFallback(false);
+  };
+
   const trimmedName = name.trim();
   const nameValid = trimmedName.length >= 1 && trimmedName.length <= 100;
 
@@ -328,6 +416,7 @@ function CreateInstanceForm({
     project_id: projectId || "<PROJECT_ID>",
     ...(instanceClass !== DEFAULT_VALUE ? { instance_class: instanceClass } : {}),
     ...(targetId !== DEFAULT_VALUE ? { target_id: targetId } : {}),
+    ...(effectiveAllowTargetFallback ? { allow_target_fallback: true } : {}),
     ...(imageChoice === STANDARD_IMAGE_VALUE
       ? { use_standard_image: true }
       : imageChoice !== DEFAULT_VALUE
@@ -342,6 +431,7 @@ function CreateInstanceForm({
         project_id: projectId,
         ...(instanceClass !== DEFAULT_VALUE ? { instance_class: instanceClass } : {}),
         ...(targetId !== DEFAULT_VALUE ? { target_id: targetId } : {}),
+        ...(effectiveAllowTargetFallback ? { allow_target_fallback: true } : {}),
         ...(imageChoice === STANDARD_IMAGE_VALUE
           ? { use_standard_image: true }
           : imageChoice !== DEFAULT_VALUE
@@ -363,6 +453,7 @@ function CreateInstanceForm({
       setName(mode === "page" ? generateWorkspaceName() : "");
       setInstanceClass(DEFAULT_VALUE);
       setTargetId(DEFAULT_VALUE);
+      setAllowTargetFallback(false);
       setImageChoice(DEFAULT_VALUE);
       onOpenChange(false);
       void navigate({
@@ -484,7 +575,7 @@ function CreateInstanceForm({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setTargetId(DEFAULT_VALUE)}
+                onClick={() => handleTargetChange(DEFAULT_VALUE)}
               >
                 {t("instances:create.targetAuto")}
               </Button>
@@ -493,7 +584,7 @@ function CreateInstanceForm({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => setImageChoice(STANDARD_IMAGE_VALUE)}
+                  onClick={() => handleImageChange(STANDARD_IMAGE_VALUE)}
                 >
                   {t("instances:create.imageStandard")}
                 </Button>
@@ -503,7 +594,7 @@ function CreateInstanceForm({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => setImageChoice(DEFAULT_VALUE)}
+                  onClick={() => handleImageChange(DEFAULT_VALUE)}
                 >
                   {t("instances:create.imageDefault")}
                 </Button>
@@ -519,7 +610,7 @@ function CreateInstanceForm({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => setTargetId(DEFAULT_VALUE)}
+                onClick={() => handleTargetChange(DEFAULT_VALUE)}
               >
                 {t("instances:create.targetAuto")}
               </Button>
@@ -528,7 +619,7 @@ function CreateInstanceForm({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => setInstanceClass(DEFAULT_VALUE)}
+                  onClick={() => handleClassChange(DEFAULT_VALUE)}
                 >
                   {t("instances:create.classDefault")}
                 </Button>
@@ -632,6 +723,7 @@ function CreateInstanceForm({
                         setSelectedProject(nextProject);
                         setInstanceClass(DEFAULT_VALUE);
                         setTargetId(DEFAULT_VALUE);
+                        setAllowTargetFallback(false);
                         setImageChoice(DEFAULT_VALUE);
                       }}
                     />
@@ -653,7 +745,7 @@ function CreateInstanceForm({
                     value={instanceClass}
                     disabled={create.isPending || !projectId || !classes.isSuccess}
                     options={classOptions}
-                    onChange={setInstanceClass}
+                    onChange={handleClassChange}
                   />
                 ) : null}
                 {projectId && !selectedClassUnavailable && !classes.isSuccess ? (
@@ -662,7 +754,7 @@ function CreateInstanceForm({
                 {selectedClassUnavailable ? (
                   <SelectionUnavailableAlert
                     resetLabel={t("instances:create.classDefault")}
-                    onReset={() => setInstanceClass(DEFAULT_VALUE)}
+                    onReset={() => handleClassChange(DEFAULT_VALUE)}
                   />
                 ) : null}
               </Field>
@@ -681,7 +773,7 @@ function CreateInstanceForm({
                     value={targetId}
                     disabled={create.isPending || !projectId || !targets.isSuccess}
                     options={targetOptions}
-                    onChange={setTargetId}
+                    onChange={handleTargetChange}
                   />
                 ) : null}
                 {projectId && !selectedTargetUnavailable && !targets.isSuccess ? (
@@ -690,7 +782,7 @@ function CreateInstanceForm({
                 {selectedTargetUnavailable ? (
                   <SelectionUnavailableAlert
                     resetLabel={t("instances:create.targetAuto")}
-                    onReset={() => setTargetId(DEFAULT_VALUE)}
+                    onReset={() => handleTargetChange(DEFAULT_VALUE)}
                   />
                 ) : null}
                 <DependencyStatus
@@ -707,6 +799,24 @@ function CreateInstanceForm({
                   </Alert>
                 ) : null}
               </Field>
+              {allowTargetFallbackApplicable ? (
+                <Field orientation="horizontal">
+                  <Switch
+                    id="create-instance-allow-target-fallback"
+                    checked={allowTargetFallback}
+                    disabled={create.isPending}
+                    onCheckedChange={setAllowTargetFallback}
+                  />
+                  <div className="flex flex-col gap-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <FieldLabel htmlFor="create-instance-allow-target-fallback">
+                        {t("instances:create.allowTargetFallbackLabel")}
+                      </FieldLabel>
+                      <HelpTip content={t("instances:create.allowTargetFallbackHelp")} />
+                    </div>
+                  </div>
+                </Field>
+              ) : null}
               <Field>
                 <FieldLabel>{t("instances:create.runtimeLabel")}</FieldLabel>
                 {projectId ? (
@@ -722,7 +832,7 @@ function CreateInstanceForm({
                     value={imageChoice}
                     disabled={create.isPending || !projectId || !projectImages.isSuccess}
                     options={imageOptions}
-                    onChange={setImageChoice}
+                    onChange={handleImageChange}
                   />
                 ) : null}
                 {projectId &&
@@ -733,7 +843,7 @@ function CreateInstanceForm({
                 {selectedImageUnavailable ? (
                   <SelectionUnavailableAlert
                     resetLabel={t("instances:create.imageDefault")}
-                    onReset={() => setImageChoice(DEFAULT_VALUE)}
+                    onReset={() => handleImageChange(DEFAULT_VALUE)}
                   />
                 ) : null}
                 <DependencyStatus
@@ -947,7 +1057,7 @@ function CreateInstanceForm({
                       aria-label={t("instances:create.runtimeLabel")}
                       value={imageChoice}
                       disabled={create.isPending}
-                      onValueChange={(next) => setImageChoice(next)}
+                      onValueChange={handleImageChange}
                       className="sm:grid-cols-2 lg:grid-cols-3"
                     >
                       {cappedTemplateCards.map((card) => {
@@ -1005,7 +1115,7 @@ function CreateInstanceForm({
               {selectedImageUnavailable ? (
                 <SelectionUnavailableAlert
                   resetLabel={t("instances:create.imageDefault")}
-                  onReset={() => setImageChoice(DEFAULT_VALUE)}
+                  onReset={() => handleImageChange(DEFAULT_VALUE)}
                 />
               ) : null}
               <DependencyStatus
@@ -1042,7 +1152,7 @@ function CreateInstanceForm({
                   aria-label={t("instances:create.classLabel")}
                   value={instanceClass}
                   disabled={create.isPending || !projectId}
-                  onValueChange={(next) => setInstanceClass(next)}
+                  onValueChange={handleClassChange}
                   className="sm:grid-cols-2 lg:grid-cols-3"
                 >
                   <RadioCardItem
@@ -1107,7 +1217,7 @@ function CreateInstanceForm({
               {selectedClassUnavailable ? (
                 <SelectionUnavailableAlert
                   resetLabel={t("instances:create.classDefault")}
-                  onReset={() => setInstanceClass(DEFAULT_VALUE)}
+                  onReset={() => handleClassChange(DEFAULT_VALUE)}
                 />
               ) : null}
             </CardContent>
@@ -1152,6 +1262,7 @@ function CreateInstanceForm({
                           setSelectedProject(nextProject);
                           setInstanceClass(DEFAULT_VALUE);
                           setTargetId(DEFAULT_VALUE);
+                          setAllowTargetFallback(false);
                           setImageChoice(DEFAULT_VALUE);
                           setTemplateSearch("");
                           setShowAllTemplates(false);
@@ -1175,7 +1286,7 @@ function CreateInstanceForm({
                       aria-label={t("instances:create.targetLabel")}
                       value={targetId}
                       disabled={create.isPending || !projectId}
-                      onValueChange={(next) => setTargetId(next)}
+                      onValueChange={handleTargetChange}
                       className="sm:grid-cols-2"
                     >
                       <RadioCardItem
@@ -1233,7 +1344,7 @@ function CreateInstanceForm({
                   {selectedTargetUnavailable ? (
                     <SelectionUnavailableAlert
                       resetLabel={t("instances:create.targetAuto")}
-                      onReset={() => setTargetId(DEFAULT_VALUE)}
+                      onReset={() => handleTargetChange(DEFAULT_VALUE)}
                     />
                   ) : null}
                   <DependencyStatus
@@ -1250,6 +1361,24 @@ function CreateInstanceForm({
                     </Alert>
                   ) : null}
                 </Field>
+                {allowTargetFallbackApplicable ? (
+                  <Field orientation="horizontal">
+                    <Switch
+                      id="create-instance-allow-target-fallback"
+                      checked={allowTargetFallback}
+                      disabled={create.isPending}
+                      onCheckedChange={setAllowTargetFallback}
+                    />
+                    <div className="flex flex-col gap-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <FieldLabel htmlFor="create-instance-allow-target-fallback">
+                          {t("instances:create.allowTargetFallbackLabel")}
+                        </FieldLabel>
+                        <HelpTip content={t("instances:create.allowTargetFallbackHelp")} />
+                      </div>
+                    </div>
+                  </Field>
+                ) : null}
               </FieldGroup>
             </CardContent>
           </Card>
@@ -1313,6 +1442,16 @@ function CreateInstanceForm({
                   <dt className="text-muted-foreground">{t("instances:create.targetLabel")}</dt>
                   <dd className="truncate text-right text-foreground">{selectedTargetLabel}</dd>
                 </div>
+                {effectiveAllowTargetFallback ? (
+                  <div className="flex items-start justify-between gap-3">
+                    <dt className="text-muted-foreground">
+                      {t("instances:create.allowTargetFallbackSummaryLabel")}
+                    </dt>
+                    <dd className="truncate text-right text-foreground">
+                      {t("instances:create.allowTargetFallbackEnabled")}
+                    </dd>
+                  </div>
+                ) : null}
               </dl>
 
               {compatibilityAlerts}

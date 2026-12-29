@@ -116,7 +116,11 @@
     "targetIncompatibleImage": "不支持所选自定义镜像",
     "targetIncompatibleClass": "当前规格不支持该机器类型",
     "classIncompatibleTarget": "不支持所选机器类型",
-    "templateIncompatibleTarget": "当前机器不支持自定义镜像"
+    "templateIncompatibleTarget": "当前机器不支持自定义镜像",
+    "allowTargetFallbackLabel": "首次创建允许跨沙箱机器自动回退",
+    "allowTargetFallbackHelp": "首次创建若首选沙箱机器开通失败，平台将按单赢家机制在最多 4 台可用沙箱机器间自动回退重试（仅沙箱机器有效，且需平台已启用多云灰度）。",
+    "allowTargetFallbackSummaryLabel": "沙箱自动回退",
+    "allowTargetFallbackEnabled": "已开启（最多 4 台）"
   },
   "mcpGatewayUnsupportedTitle": "升级 Runtime 后才能使用部分 MCP 服务",
   "mcpGatewayUnsupportedDescription": "当前 Runtime 版本不支持经平台网关访问的 MCP 服务，已跳过：{servers}。请升级实例的 Runtime。",
@@ -663,7 +667,7 @@
     },
     "delete": {
       "title": "批量删除 {count} 台实例？",
-      "description": "默认立即删除这 {count} 台实例及其工作区数据，不可撤销。如果适用的生命周期策略设置了删除宽限期，可在宽限期内撤销。"
+      "description": "默认立即删除这 {count} 台实例及其工作区数据，不可撤销。仅当适用的生命周期策略设置了删除宽限期时，才可在宽限期内撤销。"
     },
     "deletePreview": {
       "title": "删除影响",
@@ -673,5 +677,40 @@
       "recoveryBlocked": "数据恢复未完成，需先完成重建才能删除：{count} 台",
       "ineligible": "状态或权限不允许，将跳过：{count} 台"
     }
+  },
+  "migrate": {
+    "action": "迁移机器",
+    "title": "跨机器迁移实例",
+    "description": "将 {name} 从 {source} 迁移到本项目可用的另一台就绪机器。",
+    "zeroLossTitle": "停写冻结与零丢数保护",
+    "zeroLossDescription": "运行中的实例会先短暂冻结写入并捕获最新干净快照（或复用已校验干净快照）后再切换；切换前若发生失败，源侧数据保持完整不受影响。",
+    "pointInTimeTitle": "按时间点快照迁移",
+    "pointInTimeDescription": "目标机器将从所选历史快照恢复数据，该快照之后的写入不会迁移到目标机器，并保留在源机器上等待后续人工处置。",
+    "destinationLabel": "目标机器",
+    "destinationPlaceholder": "选择目标机器",
+    "destinationHelp": "仅列出本项目可用的其他就绪计算机器。跨主机迁移要求源与目标位于不同物理主机。",
+    "noDestinations": "当前项目没有其他可用的就绪机器。",
+    "targetUnsupportedOption": "{name}（{type}，不支持作为迁移目的地）",
+    "activationModeLabel": "切换后状态",
+    "modes": {
+      "online": "切换后立即在目标机器启动（online）",
+      "offline_park": "切换后在目标机器停机待命（offline_park）"
+    },
+    "modeDescriptions": {
+      "online": "数据切换完成后立即在目标机器拉起实例对外服务。",
+      "offline_park": "数据切换完成后将实例停放在目标机器，等待管理员或成员手动启动。"
+    },
+    "snapshotLabel": "数据来源",
+    "snapshotAuto": "自动零丢数捕获（推荐）",
+    "snapshotOption": "{id}（{when}）",
+    "snapshotHelp": "默认自动捕获当前最新数据；仅在明确需要回退至历史时间点时选择已有快照。",
+    "loadMoreSnapshots": "加载更多快照",
+    "snapshotsLoadFailedTitle": "无法加载历史快照列表",
+    "snapshotsLoadFailedHint": "可重试加载历史快照，或保持默认的自动零丢数捕获继续迁移。",
+    "snapshotUnavailable": "所选快照已不可用，请改选其他快照或切回自动零丢数捕获。",
+    "allowPointInTimeLabel": "确认授权按该时间点快照迁移",
+    "allowPointInTimeHelp": "指定历史快照时必须开启，确认接受按该快照时间点在目标机器恢复。",
+    "confirm": "开始迁移",
+    "started": "已开始将 {name} 迁移到 {target}"
   }
 }

@@ -195,6 +195,13 @@ var sessionOnlyOps = map[string]bool{
 	"createInstanceShare":               true,
 }
 
+var cliSessionBearerAllowedOps = map[string]bool{
+	"updateMultiCloudRollout":           true,
+	"resolveMultiCloudTransition":       true,
+	"clearMultiCloudFreshCreateGrant":   true,
+	"destroyTargetReclaimablePlacement": true,
+}
+
 var highRiskOps = map[string]bool{
 	"suspendTenant":                            true,
 	"deleteTenant":                             true,
@@ -223,6 +230,9 @@ var highRiskOps = map[string]bool{
 	"updateInstanceLogSettings":                true,
 	"updateSandboxInstanceSettings":            true,
 	"updateSandboxDriverSettings":              true,
+	"updateMultiCloudRollout":                  true,
+	"resolveMultiCloudTransition":              true,
+	"clearMultiCloudFreshCreateGrant":          true,
 	"updateAgentPackageSettings":               true,
 	"updateRuntimeRegistrationSettings":        true,
 	"createRuntimeCliOverride":                 true,
@@ -248,7 +258,9 @@ var highRiskOps = map[string]bool{
 	"setTargetK8sCredential":                   true,
 	"setTargetSandboxCredential":               true,
 	"reapplyTargetSandboxEgress":               true,
+	"destroyTargetReclaimablePlacement":        true,
 	"deleteInstance":                           true,
+	"migrateInstanceTarget":                    true,
 	"rebuildInstance":                          true,
 	"restoreInstance":                          true,
 	"archiveInstance":                          true,

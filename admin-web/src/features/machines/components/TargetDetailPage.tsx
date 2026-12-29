@@ -34,6 +34,7 @@ import {
   machineKeys,
   nodeMutationFilters,
   nodesQuery,
+  reclaimablePlacementsQuery,
   sandboxDriversQuery,
   targetQuery,
   tenantHeaders,
@@ -42,6 +43,7 @@ import { BuilderCard } from "~/features/machines/components/BuilderCard";
 import { ClusterCard } from "~/features/machines/components/ClusterCard";
 import { ConnectTargetWizard } from "~/features/machines/components/ConnectTargetWizard";
 import { K8sCredentialCard } from "~/features/machines/components/K8sCredentialCard";
+import { ReclaimablePlacementsCard } from "~/features/machines/components/ReclaimablePlacementsCard";
 import { SandboxTargetCard } from "~/features/machines/components/SandboxTargetCard";
 import { EgressReapplyCard } from "~/features/machines/components/EgressReapplyCard";
 import { NodesTable } from "~/features/machines/components/NodesTable";
@@ -99,6 +101,12 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
     ...nodesQuery(tenant, targetId),
     enabled: query.data !== undefined && !readOnly && query.data.type !== "sandbox",
   });
+  const reclaimable = useQuery({
+    ...reclaimablePlacementsQuery(tenant, targetId),
+    enabled: query.data !== undefined && !readOnly,
+    retry: false,
+  });
+  const reclaimableCount = reclaimable.data?.items.length ?? 0;
   const [addNode, setAddNode] = useState(false);
   const tabs: readonly AnyTargetTab[] = managePool ? POOL_TARGET_TABS : TARGET_TABS;
   const current = tabs.includes(tab) ? tab : "nodes";
@@ -178,6 +186,14 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
                 {x === "nodes" && query.data.type === "sandbox"
                   ? t("machines:tabs.sandbox")
                   : t(`machines:tabs.${x}`)}
+                {x === "reclaimable" && reclaimableCount > 0 ? (
+                  <Badge
+                    variant="ghost"
+                    className="bg-warning/10 text-warning-foreground tabular-nums"
+                  >
+                    {reclaimableCount}
+                  </Badge>
+                ) : null}
               </TabsTrigger>
             ))}
           </TabsList>
@@ -230,6 +246,9 @@ export function TargetDetailPage({ tenant, targetId, tab, onTabChange }: TargetD
             {nodes.data?.items[0]?.cluster ? (
               <ClusterCard cluster={nodes.data.items[0].cluster} />
             ) : null}
+          </TabsContent>
+          <TabsContent value="reclaimable" className="pt-4">
+            <ReclaimablePlacementsCard tenant={tenant} targetId={targetId} />
           </TabsContent>
           {managePool ? (
             <TabsContent value="grants" className="pt-4">

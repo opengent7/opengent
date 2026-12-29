@@ -59,6 +59,7 @@ import { InstanceLogsCard } from "~/features/instances/components/InstanceLogsCa
 import { InstanceSecretBindingsCard } from "~/features/instances/components/InstanceSecretBindingsCard";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
 import { InstanceT3SyncCard } from "~/features/instances/components/InstanceT3SyncCard";
+import { MigrateInstanceDialog } from "~/features/instances/components/MigrateInstanceDialog";
 import { RenameInstanceDialog } from "~/features/instances/components/RenameInstanceDialog";
 import {
   InstanceEgressWarningAlert,
@@ -111,6 +112,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   const targets = useQuery(targetsQuery(tenant));
   const ui = useInstanceActionUI(tenant, currentTenant?.id);
   const [renaming, setRenaming] = useState(false);
+  const [migrating, setMigrating] = useState(false);
   const [revokingSessions, setRevokingSessions] = useState(false);
   const revokeSessions = useApiMutation({
     mutationFn: () =>
@@ -165,6 +167,15 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
     canRenameInstanceState(loadedInst.state) &&
     (loadedAdmin || me.user.id === loadedInst.owner_id);
   if (renaming && !canRename) setRenaming(false);
+  const canMigrate =
+    loadedInst !== undefined &&
+    Boolean(loadedInst.target_id) &&
+    (loadedInst.state === "running" ||
+      loadedInst.state === "hibernated" ||
+      loadedInst.state === "stopped" ||
+      loadedInst.state === "failed") &&
+    (loadedAdmin || loadedTenantAdmin || me.user.id === loadedInst.owner_id);
+  if (migrating && !canMigrate) setMigrating(false);
   const loadedProject = query.data
     ? projects.data?.find((p) => p.id === query.data.project_id)
     : undefined;
@@ -267,6 +278,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
   );
   const hasOverflowActions =
     canRename ||
+    canMigrate ||
     adminOverflowActions.length > 0 ||
     canRevokeSessions ||
     destructiveOverflowActions.length > 0;
@@ -327,11 +339,16 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
               {t("common:actions.more")}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-44">
-              {canRename || adminOverflowActions.length > 0 ? (
+              {canRename || canMigrate || adminOverflowActions.length > 0 ? (
                 <DropdownMenuGroup>
                   {canRename ? (
                     <DropdownMenuItem onClick={() => setRenaming(true)}>
                       {t("instances:actions.rename.label")}
+                    </DropdownMenuItem>
+                  ) : null}
+                  {canMigrate ? (
+                    <DropdownMenuItem onClick={() => setMigrating(true)}>
+                      {t("instances:migrate.action")}
                     </DropdownMenuItem>
                   ) : null}
                   {adminOverflowActions.map((a) => (
@@ -341,7 +358,7 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
                   ))}
                 </DropdownMenuGroup>
               ) : null}
-              {(canRename || adminOverflowActions.length > 0) &&
+              {(canRename || canMigrate || adminOverflowActions.length > 0) &&
               (canRevokeSessions || destructiveOverflowActions.length > 0) ? (
                 <DropdownMenuSeparator />
               ) : null}
@@ -697,6 +714,14 @@ export function InstanceDetailPage({ tenant, instanceId }: InstanceDetailPagePro
       {ui.dialog}
       {renaming && canRename ? (
         <RenameInstanceDialog tenant={tenant} instance={inst} onClose={() => setRenaming(false)} />
+      ) : null}
+      {migrating && canMigrate ? (
+        <MigrateInstanceDialog
+          tenant={tenant}
+          instance={inst}
+          sourceTargetName={target?.name}
+          onClose={() => setMigrating(false)}
+        />
       ) : null}
       <ConfirmDialog
         open={revokingSessions}

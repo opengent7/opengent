@@ -21,7 +21,12 @@ function PoolTargetRoute() {
       targetId={targetId}
       tab={tab}
       onTabChange={(next) => {
-        if (next === "nodes" || next === "grants" || next === "settings") {
+        if (
+          next === "nodes" ||
+          next === "reclaimable" ||
+          next === "grants" ||
+          next === "settings"
+        ) {
           void navigate({ search: { tab: next }, replace: true });
         }
       }}

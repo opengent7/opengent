@@ -116,7 +116,11 @@
     "targetIncompatibleImage": "Does not support custom images",
     "targetIncompatibleClass": "Not allowed by selected size",
     "classIncompatibleTarget": "Does not allow selected machine type",
-    "templateIncompatibleTarget": "Unsupported by selected machine"
+    "templateIncompatibleTarget": "Unsupported by selected machine",
+    "allowTargetFallbackLabel": "Allow sandbox machine fallback on first creation",
+    "allowTargetFallbackHelp": "If provisioning fails on the first sandbox machine, the platform tries up to 4 eligible sandbox machines so only one succeeds. Requires multi-cloud rollout enabled by a platform admin.",
+    "allowTargetFallbackSummaryLabel": "Sandbox fallback",
+    "allowTargetFallbackEnabled": "Enabled (up to 4 machines)"
   },
   "mcpGatewayUnsupportedTitle": "Upgrade Runtime to use some MCP servers",
   "mcpGatewayUnsupportedDescription": "This Runtime version doesn't support MCP servers accessed through the platform gateway. Skipped: {servers}. Upgrade the instance's Runtime to use them.",
@@ -663,7 +667,7 @@
     },
     "delete": {
       "title": "Delete {count, plural, one {# instance} other {# instances}}?",
-      "description": "By default, {count, plural, one {# instance} other {# instances}} and all workspace data are deleted immediately and can't be recovered. If the lifecycle policy sets a deletion grace period, you can undo it during that period."
+      "description": "By default, {count, plural, one {# instance} other {# instances}} and all workspace data are deleted immediately and can't be recovered. You can undo it during the grace period only if the lifecycle policy sets a deletion grace period."
     },
     "deletePreview": {
       "title": "Deletion impact",
@@ -673,5 +677,40 @@
       "recoveryBlocked": "Can't be deleted until the unfinished rebuild is complete: {count}",
       "ineligible": "Skipped because of state or permissions: {count}"
     }
+  },
+  "migrate": {
+    "action": "Migrate machine",
+    "title": "Migrate instance to another machine",
+    "description": "Move {name} from {source} to another ready machine available to this project.",
+    "zeroLossTitle": "Write freeze and data protection",
+    "zeroLossDescription": "A running instance briefly freezes writes while capturing a clean snapshot (or reuses a verified clean snapshot) before switching over. If migration fails before cutover, your source data stays intact.",
+    "pointInTimeTitle": "Point-in-time snapshot migration",
+    "pointInTimeDescription": "The destination machine restores from the selected snapshot. Changes made after that snapshot will not move to the destination and remain retained on the source machine until resolved.",
+    "destinationLabel": "Destination machine",
+    "destinationPlaceholder": "Select destination machine",
+    "destinationHelp": "Only other ready compute machines in this project are listed. Cross-host migrations require distinct physical hosts.",
+    "noDestinations": "No other eligible machines are ready in this project.",
+    "targetUnsupportedOption": "{name} ({type}, unsupported destination)",
+    "activationModeLabel": "After cutover",
+    "modes": {
+      "online": "Start immediately on destination (online)",
+      "offline_park": "Keep stopped on destination (offline park)"
+    },
+    "modeDescriptions": {
+      "online": "Activates the instance on the destination machine right after cutover finishes.",
+      "offline_park": "Completes data cutover and parks the instance stopped on the destination until you start it manually."
+    },
+    "snapshotLabel": "Data source",
+    "snapshotAuto": "Automatic zero-data-loss capture (recommended)",
+    "snapshotOption": "{id} ({when})",
+    "snapshotHelp": "Leave automatic unless you explicitly need to migrate from an earlier available snapshot.",
+    "loadMoreSnapshots": "Load more snapshots",
+    "snapshotsLoadFailedTitle": "Couldn't load historical snapshots",
+    "snapshotsLoadFailedHint": "You can retry loading snapshots, or keep automatic zero-data-loss capture.",
+    "snapshotUnavailable": "The selected snapshot is no longer available. Choose another snapshot or switch back to automatic capture.",
+    "allowPointInTimeLabel": "Authorize point-in-time snapshot migration",
+    "allowPointInTimeHelp": "Required when choosing an explicit snapshot. Confirms you accept migrating to that snapshot's state.",
+    "confirm": "Migrate machine",
+    "started": "Migrating {name} to {target}"
   }
 }

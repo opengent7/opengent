@@ -493,6 +493,8 @@ export type MockState = {
   modelGatewaySettings: S["ModelGatewaySettings"];
   relayRenewals: S["RelayCertRenewal"][];
   sandboxDriverSettings: S["SandboxDriverSettings"];
+  multiCloudRollout: S["MultiCloudRolloutStatus"];
+  reclaimablePlacements: Record<string, S["ReclaimablePlacementItem"][]>;
   extensionDrivers?: S["SandboxDriver"][];
   runtimeRegistrationSettings: S["RuntimeRegistrationSettings"];
   platformT3Policy: S["PlatformT3Policy"];
@@ -762,6 +764,23 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       start_wait_seconds: 180,
       fail_on_noncompliant_image: false,
     },
+    multiCloudRollout: {
+      rollout: "disabled",
+      quarantined_drivers: [],
+      transition_ledger_installed_at: NOW,
+      blockers: {
+        open_intents: 0,
+        open_placements: 0,
+        open_orphan_cleanups: 0,
+        open_migrations: 0,
+        open_node_leases: 0,
+        unreconciled_transitions: 0,
+        pending_snapshot_cleanups: 0,
+        open_unbound_n1_tokens: 0,
+        open_bound_or_revoked_n_tokens: 0,
+      },
+    } as S["MultiCloudRolloutStatus"],
+    reclaimablePlacements: {} as Record<string, S["ReclaimablePlacementItem"][]>,
     agents: [
       {
         id: "agt_cc",
@@ -1137,6 +1156,29 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         })),
       };
       return c.ok(state.sandboxDriverSettings);
+    },
+    "GET /platform/multi-cloud-rollout": (c) => c.ok(state.multiCloudRollout),
+    "PUT /platform/multi-cloud-rollout": (c) => {
+      const b = c.body<S["UpdateMultiCloudRolloutRequest"]>();
+      state.multiCloudRollout = {
+        ...state.multiCloudRollout,
+        ...(b.rollout ? { rollout: b.rollout } : {}),
+        ...(b.quarantined_drivers !== undefined
+          ? { quarantined_drivers: [...b.quarantined_drivers].sort() }
+          : {}),
+      };
+      return c.ok(state.multiCloudRollout);
+    },
+    "POST /platform/multi-cloud-rollout/resolve-transition": (c) => {
+      c.body<S["ResolveMultiCloudTransitionRequest"]>();
+      if (state.multiCloudRollout.blockers.unreconciled_transitions > 0) {
+        state.multiCloudRollout.blockers.unreconciled_transitions -= 1;
+      }
+      return c.noContent();
+    },
+    "POST /platform/multi-cloud-rollout/clear-fresh-create-grant": (c) => {
+      c.body<S["ClearMultiCloudFreshCreateGrantRequest"]>();
+      return c.noContent();
     },
     "GET /t3-policy": (c) => c.ok(state.tenantT3Policy),
     "PATCH /t3-policy": (c) => {
@@ -2345,6 +2387,16 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
           : `(set +x; set -euo pipefail; umask 077; og_token_file=$(mktemp); trap 'rm -f "$og_token_file"' EXIT; printf '%s' 'ogn_test' > "$og_token_file"; curl -fsSL --proto '=https' --proto-redir '=https' https://opengent.example.com/install/node.sh | sudo bash -s -- --url https://opengent.example.com --mode '${targetType === "ssh" ? "ssh" : "docker"}' --enroll opengent.example.com:8443 --hub opengent.example.com:8444 --server-name opengent.example.com --ca-fingerprint abc123 --token-file "$og_token_file")`;
       return c.created({ token: "ogn_test", expires_at: "2099-01-01T00:00:00Z", install_command });
     },
+    "GET /targets/{id}/reclaimable-placements": (c) =>
+      c.list(state.reclaimablePlacements[c.params[0]!] ?? []),
+    "DELETE /targets/{id}/reclaimable-placements/{rid}": (c) => {
+      c.body<S["DestroyTargetReclaimablePlacementRequest"]>();
+      const [tid, rid] = c.params;
+      state.reclaimablePlacements[tid!] = (state.reclaimablePlacements[tid!] ?? []).filter(
+        (item) => item.resource_id !== rid,
+      );
+      return c.noContent();
+    },
     "GET /targets/{id}/nodes": (c) => {
       const tid = c.params[0]!;
       const list = (state.nodes[tid] ??= []);
@@ -2397,6 +2449,20 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
       );
       return c.ok(paginate(items, c.url, { fallbackSize: items.length }));
     },
+    "POST /instances": (c) => {
+      const b = c.body<S["CreateInstanceRequest"]>();
+      const created = mkInstance(`ins_${b.name}`, {
+        name: b.name,
+        project_id: b.project_id,
+        owner_id: "usr_1",
+        state: "pending",
+        desired_state: "running",
+        target_id: b.target_id ?? state.targets[0]?.id,
+        instance_class: b.instance_class ?? "standard-2c4g",
+      });
+      state.instances.push(created);
+      return c.accepted({ instance: created, operation: startOp(created, "create").operation });
+    },
     "(GET|DELETE) /instances/{id}/snapshots(?:/{sid})?": (c) => {
       const list = state.snapshots[c.params[1]!] ?? [];
       if (c.method === "GET") return c.list(list);
@@ -2418,6 +2484,22 @@ export async function mockApi(page: Page, opts: MockOptions): Promise<MockState>
         if (i.state !== "running") return c.ok({ instance: i });
         i.state = "restarting";
         return c.accepted(startOp(i, "restart", false));
+      }
+      if (action === "migrate-target") {
+        const b = c.rawBody<S["MigrateInstanceTargetRequest"]>();
+        const sourceTargetId = i.target_id ?? "tgt_main";
+        i.state = "rebuilding";
+        const op = startOp(i, "rebuild", false).operation;
+        return c.accepted({
+          migration_id: `mig_${i.id}`,
+          operation_id: op.id,
+          instance_id: i.id,
+          source_target_id: sourceTargetId,
+          destination_target_id: b.destination_target_id,
+          activation_mode: b.activation_mode ?? "online",
+          rpo_mode: b.source_snapshot_id ? "explicit_snapshot" : "fresh_capture",
+          phase: "freeze_and_capture",
+        } satisfies S["MigrateInstanceTargetResponse"]);
       }
       if (action === "pin" || action === "unpin")
         return c.ok(Object.assign(i, { pinned: action === "pin" }));

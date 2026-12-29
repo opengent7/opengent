@@ -68,6 +68,7 @@
   "tabs": {
     "nodes": "节点",
     "sandbox": "沙箱概览与凭据",
+    "reclaimable": "可回收资源",
     "access": "可见范围",
     "grants": "分配",
     "settings": "设置"
@@ -638,6 +639,86 @@
     "driverNotOffered": {
       "title": "平台已不再提供这个驱动",
       "description": "超级管理员已停用 {driver}，不能再用它接入新机器。这台机器与其上的实例照常工作。"
+    }
+  },
+  "reclaimable": {
+    "description": "列出当前机器上尚未终结的退役 BYOC 虚拟机、人工恢复保留卷、孤儿清理、未核销过渡记录与隔离节点租约。",
+    "emptyTitle": "没有待处置的可回收资源",
+    "emptyDescription": "这台机器当前没有待销毁的退役资源、保留卷或隔离节点租约。",
+    "resolveAction": "处置",
+    "columns": {
+      "resource": "资源 ID",
+      "instance": "关联实例",
+      "resourceKind": "记录类型",
+      "reclaimKind": "回收类别",
+      "state": "状态",
+      "dataGeneration": "数据世代",
+      "dispatchRevision": "调度修订",
+      "createdAt": "创建时间"
+    },
+    "resourceKinds": {
+      "placement": "部署记录",
+      "transition": "过渡账本",
+      "orphan_cleanup": "孤儿清理",
+      "node_migration_lease": "节点迁移租约"
+    },
+    "reclaimKinds": {
+      "byoc_vm": "退役 BYOC 虚拟机",
+      "retained_sandbox_volumes": "保留的沙箱持久卷",
+      "d079_manual_recovery_volumes": "人工恢复保留卷",
+      "historical_mismatched_residual": "历史未匹配残留",
+      "active_placement_storage_lost": "活跃部署存储丢失",
+      "orphan_transition": "孤儿过渡记录",
+      "orphan_cleanup": "孤儿清理记录",
+      "destination_drifted_resource": "目标漂移资源",
+      "credential_scope_drifted_resource": "凭据范围漂移资源",
+      "purged_residual_resource": "已清除实例残留资源",
+      "quarantined_node_lease": "已隔离节点租约"
+    },
+    "states": {
+      "retired_awaiting_rebuild_verify": "等待重建校验",
+      "retired_awaiting_recovery_release": "人工恢复保护中",
+      "retired_byoc_pending_confirm": "BYOC 待确认销毁",
+      "abandoned_pending_reconcile": "已放弃待核销",
+      "pending": "待处理",
+      "retrying": "重试中",
+      "destroying": "销毁中",
+      "unknown": "待核验",
+      "quarantined_post_cutover_modified": "切换后检测到写入已隔离"
+    },
+    "conclusions": {
+      "physical_destroy": "授权平台调用驱动物理销毁远端资源",
+      "d079_data_exported_or_disposal_authorized": "已导出备份或授权销毁（由平台物理删除保留卷）",
+      "d079_oob_exported_and_destroyed": "已完成带外导出并手动销毁保留卷（仅核销记录）",
+      "byoc_oob_drifted_resources_absent": "已核验漂移的 BYOC 资源在云控制台不存在",
+      "byoc_oob_purged_destroyed_manually": "已手动销毁已清除实例的 BYOC 虚拟机",
+      "quarantined_retired_storage_resolved": "已处理隔离节点上的退役存储",
+      "quarantined_candidate_storage_resolved": "已处理隔离节点上的候选存储",
+      "quarantined_source_abort_to_failed": "已核查并将源侧中止为失败状态",
+      "quarantined_source_restored_offline": "已将源侧离线恢复并核验完毕",
+      "purged_residual_destroyed_manually": "已手动销毁已清除实例的残留资源",
+      "all_resources_absent": "已确认云端不存在残留资源",
+      "retained_volumes_present": "已确认存在人工保留卷",
+      "other_accounts_verified_clean": "已确认关联账号侧无残留资源"
+    },
+    "dialog": {
+      "title": "处置可回收资源",
+      "description": "请为该{resourceKind}（{reclaimKind}）选择核验结论并填写说明，操作将写入审计日志。",
+      "providerHandle": "远端资源句柄",
+      "physicalDestroyTitle": "将触发不可逆的物理销毁",
+      "physicalDestroyDescription": "平台将向云端或沙箱驱动下发物理删除指令，删除远端虚拟机或持久卷且不可恢复。请确认已完成所需数据导出。",
+      "oobReconcileTitle": "仅关闭平台账本记录，不执行远端删除",
+      "oobReconcileDescription": "平台将按你的带外核验结论终结此记录，不再调用驱动删除远端资源。请确认已在云控制台或主机侧核实完毕。",
+      "conclusionLabel": "核验结论",
+      "dispatchRevisionLabel": "预期调度修订号",
+      "dispatchRevisionInvalid": "请输入大于 0 的整数，须与当前调度修订号一致。",
+      "noteLabel": "核验说明",
+      "notePlaceholder": "说明备份导出核对情况、云控制台核查结果或工单编号",
+      "confirmHelp": "高危操作。请输入上方完整的资源 ID 以解锁确认按钮。",
+      "confirmDestroy": "授权物理销毁",
+      "confirmReconcile": "确认核销记录",
+      "destroyedSuccess": "已授权物理销毁 {id}",
+      "reconciledSuccess": "已核销可回收记录 {id}"
     }
   }
 }

@@ -177,6 +177,27 @@
       },
       "imageApprovalRequired": {
         "build_before_approval_disabled": "租户管理员批准此镜像修订后才能构建。"
+      },
+      "multiCloud": {
+        "MULTI_CLOUD_V1_NOT_ENABLED": "平台尚未启用多云灰度，请先在平台设置中切换至「已启用」。",
+        "RECONCILIATION_PENDING": "存在未核销的过渡记录，须全部清零后才能启用多云灰度。",
+        "UNBOUND_N1_TOKENS_DRAINING": "仍有未绑定升级令牌在排空中，须归零后才能启用。",
+        "MULTI_CLOUD_V1_RESOURCES_NOT_DRAINED": "仍有活跃的多云部署、清理、过渡记录或迁移在途，须全部阻断项归零后才能关闭。",
+        "BOUND_N_TOKENS_DRAINING": "仍有旧版令牌尚未排空，须归零后才能关闭。",
+        "SAME_TARGET_USE_REBUILD": "实例当前已运行在所选机器上，如需同机重建请使用「重建」。",
+        "SAME_OR_UNPROVEN_PHYSICAL_HOST_USE_REBUILD": "源机器与目标机器共享物理主机或存储域，或无法证明物理隔离，请更换目标机器或改用「重建」。",
+        "TRACK2B_MIGRATION_DESTINATION_FORBIDDEN": "所选目标机器不满足迁移所需的用户隔离要求，不能作为迁移目的地。",
+        "TRACK2B_ZERO_RPO_CAPTURE_UNSUPPORTED": "当前源机器不支持自动零丢数捕获，请指定可用快照并授权按时间点迁移。",
+        "INSTANCE_MIGRATION_IN_PROGRESS": "该实例已有进行中的迁移任务，请等待完成。",
+        "INSTANCE_NOT_PLACED": "实例尚未落位到具体机器，无法发起迁移。",
+        "EXPLICIT_SNAPSHOT_NOT_AVAILABLE": "所选快照当前不可用，请刷新后重新选择。",
+        "TRANSITION_DISPATCH_REVISION_MISMATCH": "调度修订号已发生并发变更，请刷新列表核对最新修订号后再试。",
+        "TRANSITION_ALREADY_RECONCILED_OR_STALE": "该过渡记录已被核销或已过期，请刷新查看最新状态。",
+        "FRESH_CREATE_GRANT_NOT_MATCHING": "预期数据世代与实例当前生效的一次性新建授权不匹配。",
+        "PLACEMENT_ALREADY_TERMINAL": "该部署记录已处于终态。",
+        "PLACEMENT_NOT_RECLAIMABLE": "该部署记录当前不处于可回收状态。",
+        "NODE_LEASE_NOT_QUARANTINED": "该节点租约当前不处于隔离状态。",
+        "TENANT_CLOUD_ACCOUNT_ADMIN_REQUIRED": "物理销毁租户自有云账号内的资源必须由该租户管理员亲自授权。"
       }
     },
     "unexpected": "页面出错了",

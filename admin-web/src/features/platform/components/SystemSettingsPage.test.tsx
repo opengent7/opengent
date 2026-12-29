@@ -92,6 +92,22 @@ describe("SystemSettingsPage", () => {
       public_url: "",
       secret_configured: false,
     } as never);
+    vi.spyOn(api.platform, "getMultiCloudRollout").mockResolvedValue({
+      rollout: "disabled",
+      quarantined_drivers: [],
+      transition_ledger_installed_at: "2026-12-27T12:00:00Z",
+      blockers: {
+        open_intents: 0,
+        open_placements: 0,
+        open_orphan_cleanups: 0,
+        open_migrations: 0,
+        open_node_leases: 0,
+        unreconciled_transitions: 0,
+        pending_snapshot_cleanups: 0,
+        open_unbound_n1_tokens: 0,
+        open_bound_or_revoked_n_tokens: 0,
+      },
+    });
     vi.spyOn(api.platform, "getSandboxDriverSettings").mockResolvedValue({
       hidden_drivers: [],
       registered_drivers: [],

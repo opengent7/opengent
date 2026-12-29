@@ -771,4 +771,339 @@ describe("CreateInstanceDialog", () => {
       expect(screen.getByRole("button", { name: i18n.t("instances:create.submit") })).toBeEnabled(),
     );
   });
+
+  it("exposes allow_target_fallback only when sandbox targets apply and sends it on create", async () => {
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "App", slug: "app", status: "active" }],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cls_1",
+          key: "std",
+          name: "Standard",
+          cpu_millis: 2000,
+          memory_bytes: 4 * 1024 ** 3,
+          disk_bytes: 20 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker", "sandbox"],
+          allowed_project_ids: [],
+          default: true,
+        },
+      ],
+    } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({
+      items: [
+        { id: "tgt_dk", name: "dk-1", type: "docker", status: "ready", role: "instances" },
+        {
+          id: "tgt_sb",
+          name: "sb-1",
+          type: "sandbox",
+          status: "ready",
+          role: "instances",
+          sandbox: { driver: "drv-a", hosting: "saas", capabilities: { custom_image: true } },
+        },
+      ],
+    } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({
+      items: [{ id: "rt_1", version: "1.0.0", status: "published", is_default: true }],
+    } as never);
+    vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: [],
+      can_choose: false,
+      can_choose_standard: true,
+    } as never);
+    const createSpy = vi
+      .spyOn(api.instances, "create")
+      .mockResolvedValue({ instance: { id: "ins_new", name: "fb-box" } } as never);
+
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace tenant="acme" onCancel={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    const fallbackSwitch = await screen.findByRole("switch", {
+      name: i18n.t("instances:create.allowTargetFallbackLabel"),
+    });
+    expect(fallbackSwitch).not.toBeChecked();
+    await user.click(fallbackSwitch);
+    expect(fallbackSwitch).toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: /dk-1/ }));
+    expect(
+      screen.queryByRole("switch", { name: i18n.t("instances:create.allowTargetFallbackLabel") }),
+    ).not.toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole("radio", { name: new RegExp(i18n.t("instances:create.targetAuto")) }),
+    );
+    const autoFallback = await screen.findByRole("switch", {
+      name: i18n.t("instances:create.allowTargetFallbackLabel"),
+    });
+    expect(autoFallback).not.toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: /sb-1/ }));
+    const sbFallback = await screen.findByRole("switch", {
+      name: i18n.t("instances:create.allowTargetFallbackLabel"),
+    });
+    expect(sbFallback).not.toBeChecked();
+    await user.click(sbFallback);
+    expect(sbFallback).toBeChecked();
+
+    const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
+    await user.clear(nameInput);
+    await user.type(nameInput, "fb-box");
+    await user.click(screen.getByRole("button", { name: i18n.t("instances:create.submit") }));
+
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            name: "fb-box",
+            project_id: "prj_1",
+            target_id: "tgt_sb",
+            allow_target_fallback: true,
+          }),
+        }),
+      ),
+    );
+  });
+
+  it("hides and omits allow_target_fallback on auto-schedule when size or custom image excludes all sandbox targets", async () => {
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "App", slug: "app", status: "active" }],
+    } as never);
+    vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
+      items: [
+        {
+          id: "cls_any",
+          key: "std",
+          name: "Any",
+          cpu_millis: 2000,
+          memory_bytes: 4 * 1024 ** 3,
+          disk_bytes: 20 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker", "sandbox"],
+          allowed_project_ids: [],
+          default: true,
+        },
+        {
+          id: "cls_dk",
+          key: "docker-only",
+          name: "Docker Only",
+          cpu_millis: 4000,
+          memory_bytes: 8 * 1024 ** 3,
+          disk_bytes: 40 * 1024 ** 3,
+          sandbox_level: "standard",
+          allowed_target_types: ["docker"],
+          allowed_project_ids: [],
+          default: false,
+        },
+      ],
+    } as never);
+    vi.spyOn(api.targets, "list").mockResolvedValue({
+      items: [
+        { id: "tgt_dk", name: "dk-1", type: "docker", status: "ready", role: "instances" },
+        {
+          id: "tgt_sb",
+          name: "sb-no-img",
+          type: "sandbox",
+          status: "ready",
+          role: "instances",
+          sandbox: { driver: "drv-a", hosting: "saas", capabilities: { custom_image: false } },
+        },
+      ],
+    } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({
+      items: [{ id: "rt_1", version: "1.0.0", status: "published", is_default: true }],
+    } as never);
+    vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: [{ id: "img_1", key: "py-dev", name: "Python Dev" }],
+      can_choose: true,
+      can_choose_standard: true,
+    } as never);
+    const createSpy = vi
+      .spyOn(api.instances, "create")
+      .mockResolvedValue({ instance: { id: "ins_no_fb", name: "no-fb-box" } } as never);
+
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceWorkspace tenant="acme" onCancel={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    const fallbackSwitch = await screen.findByRole("switch", {
+      name: i18n.t("instances:create.allowTargetFallbackLabel"),
+    });
+    await user.click(fallbackSwitch);
+    expect(fallbackSwitch).toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: /Docker Only/ }));
+    expect(
+      screen.queryByRole("switch", { name: i18n.t("instances:create.allowTargetFallbackLabel") }),
+    ).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("radio", { name: /Any/ }));
+    expect(
+      await screen.findByRole("switch", {
+        name: i18n.t("instances:create.allowTargetFallbackLabel"),
+      }),
+    ).not.toBeChecked();
+
+    await user.click(screen.getByRole("radio", { name: /Python Dev/ }));
+    expect(
+      screen.queryByRole("switch", { name: i18n.t("instances:create.allowTargetFallbackLabel") }),
+    ).not.toBeInTheDocument();
+
+    const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
+    await user.clear(nameInput);
+    await user.type(nameInput, "no-fb-box");
+    await user.click(screen.getByRole("button", { name: i18n.t("instances:create.submit") }));
+
+    await waitFor(() =>
+      expect(createSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: {
+            name: "no-fb-box",
+            project_id: "prj_1",
+            instance_class: "std",
+            custom_image_id: "img_1",
+          },
+        }),
+      ),
+    );
+  });
+
+  it("clears allow_target_fallback when async refreshes drop eligibility and never resurrects it on recovery", async () => {
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: [{ id: "prj_1", name: "App", slug: "app", status: "active" }],
+    } as never);
+    const compatClass = {
+      id: "cls_any",
+      key: "std",
+      name: "Any",
+      cpu_millis: 2000,
+      memory_bytes: 4 * 1024 ** 3,
+      disk_bytes: 20 * 1024 ** 3,
+      sandbox_level: "standard",
+      allowed_target_types: ["docker", "sandbox"],
+      allowed_project_ids: [],
+      default: true,
+    };
+    const dockerOnlyClass = { ...compatClass, allowed_target_types: ["docker"] };
+    const classesSpy = vi
+      .spyOn(api.instanceClasses, "list")
+      .mockResolvedValue({ items: [compatClass] } as never);
+    const readySandbox = {
+      id: "tgt_sb",
+      name: "sb-no-img",
+      type: "sandbox",
+      status: "ready",
+      role: "instances",
+      sandbox: { driver: "drv-a", hosting: "saas", capabilities: { custom_image: false } },
+    };
+    const targetsSpy = vi.spyOn(api.targets, "list").mockResolvedValue({
+      items: [
+        { id: "tgt_dk", name: "dk-1", type: "docker", status: "ready", role: "instances" },
+        readySandbox,
+      ],
+    } as never);
+    vi.spyOn(api.targets, "listSandboxDrivers").mockResolvedValue({ items: [] } as never);
+    vi.spyOn(api.runtimes, "list").mockResolvedValue({
+      items: [{ id: "rt_1", version: "1.0.0", status: "published", is_default: true }],
+    } as never);
+    const imagesSpy = vi.spyOn(api.projects, "listImages").mockResolvedValue({
+      items: [{ id: "img_1", key: "py-dev", name: "Python Dev" }],
+      effective_default: { source: "standard" },
+      can_choose: true,
+      can_choose_standard: true,
+    } as never);
+
+    const user = userEvent.setup();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CreateInstanceDialog tenant="acme" open onOpenChange={() => {}} />
+      </QueryClientProvider>,
+    );
+
+    const dialog = within(await screen.findByRole("dialog"));
+    const switchName = i18n.t("instances:create.allowTargetFallbackLabel");
+
+    const enableFallback = async () => {
+      const sw = await dialog.findByRole("switch", { name: switchName });
+      expect(sw).not.toBeChecked();
+      await user.click(sw);
+      expect(sw).toBeChecked();
+    };
+
+    await enableFallback();
+    classesSpy.mockResolvedValue({ items: [dockerOnlyClass] } as never);
+    await client.invalidateQueries();
+    await waitFor(() =>
+      expect(dialog.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
+    );
+    classesSpy.mockResolvedValue({ items: [compatClass] } as never);
+    await client.invalidateQueries();
+    expect(await dialog.findByRole("switch", { name: switchName })).not.toBeChecked();
+
+    await enableFallback();
+    targetsSpy.mockRejectedValueOnce(new Error("targets unreachable"));
+    await client.invalidateQueries();
+    await waitFor(() =>
+      expect(dialog.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
+    );
+    targetsSpy.mockResolvedValue({
+      items: [
+        { id: "tgt_dk", name: "dk-1", type: "docker", status: "ready", role: "instances" },
+        readySandbox,
+      ],
+    } as never);
+    await client.invalidateQueries();
+    expect(await dialog.findByRole("switch", { name: switchName })).not.toBeChecked();
+
+    await enableFallback();
+    targetsSpy.mockResolvedValue({
+      items: [{ id: "tgt_dk", name: "dk-1", type: "docker", status: "ready", role: "instances" }],
+    } as never);
+    await client.invalidateQueries();
+    await waitFor(() =>
+      expect(dialog.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
+    );
+    targetsSpy.mockResolvedValue({
+      items: [
+        { id: "tgt_dk", name: "dk-1", type: "docker", status: "ready", role: "instances" },
+        readySandbox,
+      ],
+    } as never);
+    await client.invalidateQueries();
+    expect(await dialog.findByRole("switch", { name: switchName })).not.toBeChecked();
+
+    await enableFallback();
+    imagesSpy.mockResolvedValue({
+      items: [{ id: "img_1", key: "py-dev", name: "Python Dev" }],
+      effective_default: { custom_image_id: "img_1", source: "project_default" },
+      can_choose: true,
+      can_choose_standard: true,
+    } as never);
+    await client.invalidateQueries();
+    await waitFor(() =>
+      expect(dialog.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
+    );
+    imagesSpy.mockResolvedValue({
+      items: [{ id: "img_1", key: "py-dev", name: "Python Dev" }],
+      effective_default: { source: "standard" },
+      can_choose: true,
+      can_choose_standard: true,
+    } as never);
+    await client.invalidateQueries();
+    expect(await dialog.findByRole("switch", { name: switchName })).not.toBeChecked();
+  });
 });
