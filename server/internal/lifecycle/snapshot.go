@@ -1028,19 +1028,40 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 		}
 	}
 	var referenced int64
-	for _, name := range st.Packs {
-		size, ok := sizes[name]
-		if !ok {
-			return fmt.Errorf("%w: the snapshot references an unknown pack %q", errSnapshotResult, name)
+	if len(st.Packs) > 0 {
+		seenPacks := make(map[string]struct{}, len(st.Packs))
+		uniquePacks := make([]string, 0, len(st.Packs))
+		for _, name := range st.Packs {
+			size, ok := sizes[name]
+			if !ok {
+				return fmt.Errorf("%w: the snapshot references an unknown pack %q", errSnapshotResult, name)
+			}
+			if _, dup := seenPacks[name]; dup {
+				continue
+			}
+			seenPacks[name] = struct{}{}
+			uniquePacks = append(uniquePacks, name)
+			referenced += size
 		}
-		n, err := q.CreateSnapshotPackRef(ctx, sqlc.CreateSnapshotPackRefParams{TenantID: inst.TenantID, SnapshotID: snap.ID, PackID: name})
-		if err != nil {
-			return err
+		slices.Sort(uniquePacks)
+		for start := 0; start < len(uniquePacks); start += snapshotPackInsertBatchSize {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			end := min(start+snapshotPackInsertBatchSize, len(uniquePacks))
+			chunk := uniquePacks[start:end]
+			n, err := q.CreateSnapshotPackRefsBatch(ctx, sqlc.CreateSnapshotPackRefsBatchParams{
+				SnapshotID: snap.ID,
+				TenantID:   inst.TenantID,
+				PackIds:    chunk,
+			})
+			if err != nil {
+				return err
+			}
+			if n != int64(len(chunk)) {
+				return fmt.Errorf("%w: snapshot pack is no longer available (referenced %d of %d)", errSnapshotResult, n, len(chunk))
+			}
 		}
-		if n != 1 {
-			return fmt.Errorf("%w: pack %q is no longer available", errSnapshotResult, name)
-		}
-		referenced += size
 	}
 	_, err = q.CompleteSnapshotV2(ctx, sqlc.CompleteSnapshotV2Params{
 		TenantID: inst.TenantID, ID: snap.ID, SizeBytes: added + st.IndexBytes, IndexBytes: st.IndexBytes,

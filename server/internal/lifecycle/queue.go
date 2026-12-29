@@ -507,6 +507,9 @@ func (q *Queue) insertManyTx(ctx context.Context, tx pgx.Tx, params []river.Inse
 		return nil
 	}
 	for start := 0; start < len(params); start += insertManyChunkSize {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("%s: %w", label, err)
+		}
 		end := min(start+insertManyChunkSize, len(params))
 		if _, err := q.client.InsertManyTx(ctx, tx, params[start:end]); err != nil {
 			return fmt.Errorf("%s: %w", label, err)

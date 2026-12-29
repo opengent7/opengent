@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,31 +44,72 @@ func (w *failedSnapshotCleanupSweepWorker) Work(ctx context.Context, _ *river.Jo
 	return w.c.SweepFailedSnapshotCleanups(ctx)
 }
 
+const failedSnapshotSweepPageLimit = 100
+
 func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 	if c == nil || c.o.Store == nil {
 		return nil
 	}
 	now := timeNow()
-	var sweepErrs []error
-	afterID := ""
-	for {
-		var batch []sqlc.Snapshot
-		err := c.o.Store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+	var (
+		sweepErrs         []error
+		phase1Page        []sqlc.Snapshot
+		initialPhase2Page []sqlc.Snapshot
+		haveInitialPhase2 bool
+		quiescedAny       bool
+	)
+
+	if err := withScopeReadBatch(ctx, c.o.Store, store.Scope{Platform: true, ReadOnly: true},
+		func(q *sqlc.Queries) error {
 			var qerr error
-			batch, qerr = q.ListPendingFailedSnapshotCleanups(ctx, sqlc.ListPendingFailedSnapshotCleanupsParams{
-				AfterID:   afterID,
-				PageLimit: 100,
+			phase1Page, qerr = q.ListPendingFailedSnapshotCleanups(ctx, sqlc.ListPendingFailedSnapshotCleanupsParams{
+				AfterID:   "",
+				PageLimit: failedSnapshotSweepPageLimit,
 			})
 			return qerr
-		})
-		if err != nil {
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			initialPhase2Page, qerr = q.ListUnpinnedDeferredDeleteSnapshots(ctx, sqlc.ListUnpinnedDeferredDeleteSnapshotsParams{
+				AfterID:   "",
+				PageLimit: failedSnapshotSweepPageLimit,
+			})
+			return qerr
+		},
+	); err != nil {
+		return err
+	}
+	haveInitialPhase2 = true
+
+	afterID := ""
+	for pageIdx := 0; ; pageIdx++ {
+		if err := ctx.Err(); err != nil {
 			return errors.Join(append(sweepErrs, err)...)
+		}
+		var batch []sqlc.Snapshot
+		if pageIdx == 0 {
+			batch = phase1Page
+		} else {
+			if err := withScopeReadBatch(ctx, c.o.Store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var qerr error
+				batch, qerr = q.ListPendingFailedSnapshotCleanups(ctx, sqlc.ListPendingFailedSnapshotCleanupsParams{
+					AfterID:   afterID,
+					PageLimit: failedSnapshotSweepPageLimit,
+				})
+				return qerr
+			}); err != nil {
+				return errors.Join(append(sweepErrs, err)...)
+			}
 		}
 		if len(batch) == 0 {
 			break
 		}
+		afterID = batch[len(batch)-1].ID
+
+		quiesced := make([]sqlc.Snapshot, 0, len(batch))
+		v2InstancesByTenant := map[string]map[string]struct{}{}
+		var v2TenantOrder []string
 		for _, snap := range batch {
-			afterID = snap.ID
 			var maxExp *time.Time
 			if snap.MaxUploadUrlExpiresAt.Valid {
 				t := snap.MaxUploadUrlExpiresAt.Time
@@ -88,27 +130,78 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 			if !verdict.Quiesced {
 				continue
 			}
+			if snap.ObjectKey != "" && c.o.Snapshots == nil {
+				continue
+			}
+			quiesced = append(quiesced, snap)
+			if snap.ObjectKey != "" && c.o.Snapshots != nil && snap.FormatVersion >= 2 {
+				insts, ok := v2InstancesByTenant[snap.TenantID]
+				if !ok {
+					insts = map[string]struct{}{}
+					v2InstancesByTenant[snap.TenantID] = insts
+					v2TenantOrder = append(v2TenantOrder, snap.TenantID)
+				}
+				insts[snap.InstanceID] = struct{}{}
+			}
+		}
+
+		type tenantInstanceKey struct {
+			tenantID   string
+			instanceID string
+		}
+		regPacksByInstance := make(map[tenantInstanceKey]map[string]bool)
+		failedPackLookupTenant := map[string]bool{}
+		for _, tenantID := range v2TenantOrder {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(sweepErrs, err)...)
+			}
+			instSet := v2InstancesByTenant[tenantID]
+			instIDs := make([]string, 0, len(instSet))
+			for id := range instSet {
+				instIDs = append(instIDs, id)
+			}
+			slices.Sort(instIDs)
+			var packRows []sqlc.ListInstancesSnapshotPackIDsRow
+			if perr := withScopeReadBatch(ctx, c.o.Store, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var err error
+				packRows, err = q.ListInstancesSnapshotPackIDs(ctx, sqlc.ListInstancesSnapshotPackIDsParams{
+					TenantID:    tenantID,
+					InstanceIds: instIDs,
+				})
+				return err
+			}); perr != nil {
+				sweepErrs = append(sweepErrs, perr)
+				failedPackLookupTenant[tenantID] = true
+				continue
+			}
+			for _, id := range instIDs {
+				regPacksByInstance[tenantInstanceKey{tenantID: tenantID, instanceID: id}] = map[string]bool{}
+			}
+			for _, row := range packRows {
+				key := tenantInstanceKey{tenantID: tenantID, instanceID: row.InstanceID}
+				m := regPacksByInstance[key]
+				if m == nil {
+					m = map[string]bool{}
+					regPacksByInstance[key] = m
+				}
+				m[row.ID] = true
+			}
+		}
+
+		readyByTenant := map[string][]string{}
+		var readyTenantOrder []string
+		for _, snap := range quiesced {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(sweepErrs, err)...)
+			}
 			if snap.ObjectKey != "" && c.o.Snapshots != nil {
-				var regPacks map[string]bool
 				isV2 := snap.FormatVersion >= 2
+				var regPacks map[string]bool
 				if isV2 {
-					regPacks = map[string]bool{}
-					if perr := c.o.Store.WithScope(ctx, store.Scope{TenantID: snap.TenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
-						packs, err := q.ListInstanceSnapshotPacks(ctx, sqlc.ListInstanceSnapshotPacksParams{
-							TenantID:   snap.TenantID,
-							InstanceID: snap.InstanceID,
-						})
-						if err != nil {
-							return err
-						}
-						for _, pk := range packs {
-							regPacks[pk.ID] = true
-						}
-						return nil
-					}); perr != nil {
-						sweepErrs = append(sweepErrs, perr)
+					if failedPackLookupTenant[snap.TenantID] {
 						continue
 					}
+					regPacks = regPacksByInstance[tenantInstanceKey{tenantID: snap.TenantID, instanceID: snap.InstanceID}]
 				}
 				absent, _, serr := SweepFailedSnapshotObjects(ctx, c.o.Snapshots, snap.TenantID, isV2, snap.InstanceID, snap.ID, snap.ObjectKey, regPacks)
 				if serr != nil {
@@ -118,72 +211,169 @@ func (c *Controller) SweepFailedSnapshotCleanups(ctx context.Context) error {
 				if !absent {
 					continue
 				}
-			} else if snap.ObjectKey != "" && c.o.Snapshots == nil {
-				continue
 			}
-			if qerr := c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: snap.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-				_, err := q.MarkSnapshotObjectCleanupQuiesced(ctx, sqlc.MarkSnapshotObjectCleanupQuiescedParams{
-					TenantID: snap.TenantID,
-					ID:       snap.ID,
+			if _, ok := readyByTenant[snap.TenantID]; !ok {
+				readyTenantOrder = append(readyTenantOrder, snap.TenantID)
+			}
+			readyByTenant[snap.TenantID] = append(readyByTenant[snap.TenantID], snap.ID)
+		}
+
+		for _, tenantID := range readyTenantOrder {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(sweepErrs, err)...)
+			}
+			ids := readyByTenant[tenantID]
+			var affected int64
+			if qerr := c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+				var err error
+				affected, err = q.MarkSnapshotObjectCleanupQuiescedBatch(ctx, sqlc.MarkSnapshotObjectCleanupQuiescedBatchParams{
+					TenantID: tenantID,
+					Ids:      ids,
 				})
 				return err
 			}); qerr != nil {
 				sweepErrs = append(sweepErrs, qerr)
+			} else if affected > 0 {
+				quiescedAny = true
 			}
 		}
-		if len(batch) < 100 {
+
+		if len(batch) < failedSnapshotSweepPageLimit {
 			break
 		}
 	}
 
 	delAfterID := ""
-	for {
-		var batch []sqlc.Snapshot
-		err := c.o.Store.WithScope(ctx, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
-			var qerr error
-			batch, qerr = q.ListDeferredDeleteSnapshots(ctx, sqlc.ListDeferredDeleteSnapshotsParams{
-				AfterID:   delAfterID,
-				PageLimit: 100,
-			})
-			return qerr
-		})
-		if err != nil {
+	for pageIdx := 0; ; pageIdx++ {
+		if err := ctx.Err(); err != nil {
 			return errors.Join(append(sweepErrs, err)...)
+		}
+		var batch []sqlc.Snapshot
+		if pageIdx == 0 && haveInitialPhase2 && !quiescedAny {
+			batch = initialPhase2Page
+		} else {
+			if err := withScopeReadBatch(ctx, c.o.Store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
+				var qerr error
+				batch, qerr = q.ListUnpinnedDeferredDeleteSnapshots(ctx, sqlc.ListUnpinnedDeferredDeleteSnapshotsParams{
+					AfterID:   delAfterID,
+					PageLimit: failedSnapshotSweepPageLimit,
+				})
+				return qerr
+			}); err != nil {
+				return errors.Join(append(sweepErrs, err)...)
+			}
 		}
 		if len(batch) == 0 {
 			return errors.Join(sweepErrs...)
 		}
+		delAfterID = batch[len(batch)-1].ID
+
+		type instGroupKey struct {
+			tenantID   string
+			instanceID string
+		}
+		groups := map[instGroupKey][]string{}
+		var groupOrder []instGroupKey
 		for _, snap := range batch {
-			delAfterID = snap.ID
-			if derr := c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: snap.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-				if _, err := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{
-					TenantID: snap.TenantID, ID: snap.InstanceID,
-				}); err != nil {
-					return err
+			key := instGroupKey{tenantID: snap.TenantID, instanceID: snap.InstanceID}
+			if _, ok := groups[key]; !ok {
+				groupOrder = append(groupOrder, key)
+			}
+			groups[key] = append(groups[key], snap.ID)
+		}
+
+		for _, key := range groupOrder {
+			if err := ctx.Err(); err != nil {
+				return errors.Join(append(sweepErrs, err)...)
+			}
+			snapIDs := groups[key]
+			if len(snapIDs) == 1 {
+				if derr := c.deleteDeferredSnapshotSingle(ctx, key.tenantID, key.instanceID, snapIDs[0]); derr != nil {
+					sweepErrs = append(sweepErrs, derr)
 				}
-				if _, err := q.LockOperationsReferencingSnapshot(ctx, sqlc.LockOperationsReferencingSnapshotParams{
-					TenantID: snap.TenantID, SnapshotID: pgtype.Text{String: snap.ID, Valid: true},
-				}); err != nil {
-					return err
+				continue
+			}
+			if derr := c.deleteDeferredSnapshotsInstanceBatch(ctx, key.tenantID, key.instanceID, snapIDs); derr != nil {
+				for _, snapID := range snapIDs {
+					if err := ctx.Err(); err != nil {
+						return errors.Join(append(sweepErrs, err)...)
+					}
+					if serr := c.deleteDeferredSnapshotSingle(ctx, key.tenantID, key.instanceID, snapID); serr != nil {
+						sweepErrs = append(sweepErrs, serr)
+					}
 				}
-				pinned, err := q.HasActiveCopyProofPin(ctx, sqlc.HasActiveCopyProofPinParams{
-					TenantID: snap.TenantID, SnapshotID: pgtype.Text{String: snap.ID, Valid: true},
-				})
-				if err != nil || pinned {
-					return err
-				}
-				_, err = q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{
-					TenantID: snap.TenantID, ID: snap.ID,
-				})
-				return err
-			}); derr != nil {
-				sweepErrs = append(sweepErrs, derr)
 			}
 		}
-		if len(batch) < 100 {
+		if len(batch) < failedSnapshotSweepPageLimit {
 			return errors.Join(sweepErrs...)
 		}
 	}
+}
+
+func (c *Controller) deleteDeferredSnapshotSingle(ctx context.Context, tenantID, instanceID, snapID string) error {
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{
+			TenantID: tenantID, ID: instanceID,
+		}); err != nil {
+			return err
+		}
+		if _, err := q.LockOperationsReferencingSnapshot(ctx, sqlc.LockOperationsReferencingSnapshotParams{
+			TenantID: tenantID, SnapshotID: pgtype.Text{String: snapID, Valid: true},
+		}); err != nil {
+			return err
+		}
+		pinned, err := q.HasActiveCopyProofPin(ctx, sqlc.HasActiveCopyProofPinParams{
+			TenantID: tenantID, SnapshotID: pgtype.Text{String: snapID, Valid: true},
+		})
+		if err != nil || pinned {
+			return err
+		}
+		_, err = q.DeleteSnapshot(ctx, sqlc.DeleteSnapshotParams{
+			TenantID: tenantID, ID: snapID,
+		})
+		return err
+	})
+}
+
+func (c *Controller) deleteDeferredSnapshotsInstanceBatch(ctx context.Context, tenantID, instanceID string, snapIDs []string) error {
+	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		if _, err := q.LockInstanceAnyState(ctx, sqlc.LockInstanceAnyStateParams{
+			TenantID: tenantID, ID: instanceID,
+		}); err != nil {
+			return err
+		}
+		if _, err := q.LockOperationsReferencingSnapshots(ctx, sqlc.LockOperationsReferencingSnapshotsParams{
+			TenantID: tenantID, SnapshotIds: snapIDs,
+		}); err != nil {
+			return err
+		}
+		pinnedIDs, err := q.ListTenantActiveCopyProofPinnedSnapshotIDs(ctx, sqlc.ListTenantActiveCopyProofPinnedSnapshotIDsParams{
+			TenantID: tenantID, SnapshotIds: snapIDs,
+		})
+		if err != nil {
+			return err
+		}
+		toDelete := snapIDs
+		if len(pinnedIDs) > 0 {
+			pinnedSet := make(map[string]struct{}, len(pinnedIDs))
+			for _, id := range pinnedIDs {
+				pinnedSet[id] = struct{}{}
+			}
+			toDelete = make([]string, 0, len(snapIDs))
+			for _, id := range snapIDs {
+				if _, pinned := pinnedSet[id]; !pinned {
+					toDelete = append(toDelete, id)
+				}
+			}
+		}
+		if len(toDelete) == 0 {
+			return nil
+		}
+		_, err = q.DeleteSnapshotsBatch(ctx, sqlc.DeleteSnapshotsBatchParams{
+			TenantID: tenantID, Ids: toDelete,
+		})
+		return err
+	})
 }
 
 const (

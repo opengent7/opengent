@@ -299,6 +299,33 @@ func (q *Queries) CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotP
 	return result.RowsAffected(), nil
 }
 
+const createSnapshotPackRefsBatch = `-- name: CreateSnapshotPackRefsBatch :execrows
+INSERT INTO snapshot_pack_refs (tenant_id, snapshot_id, pack_id)
+SELECT p.tenant_id, $1, p.id
+FROM snapshot_packs p
+JOIN snapshots s ON s.tenant_id = p.tenant_id AND s.instance_id = p.instance_id AND s.id = $1
+WHERE p.tenant_id = $2
+  AND p.id = ANY($3::text[])
+  AND NOT p.deleting
+ORDER BY p.id ASC
+ON CONFLICT (snapshot_id, pack_id) DO UPDATE SET tenant_id = excluded.tenant_id
+`
+
+type CreateSnapshotPackRefsBatchParams struct {
+	SnapshotID string
+	TenantID   string
+	PackIds    []string
+}
+
+// 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；返回行数少于去重后 pack_ids 长度表示存在不可引用 pack。
+func (q *Queries) CreateSnapshotPackRefsBatch(ctx context.Context, arg CreateSnapshotPackRefsBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createSnapshotPackRefsBatch, arg.SnapshotID, arg.TenantID, arg.PackIds)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createSnapshotPacksBatch = `-- name: CreateSnapshotPacksBatch :exec
 INSERT INTO snapshot_packs (id, tenant_id, project_id, instance_id, owner_id, object_key, size_bytes)
 SELECT

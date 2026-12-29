@@ -728,17 +728,19 @@ func (c *Controller) enqueuePendingDrainHolders(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("list pending drain holders: %w", err)
 		}
-		for _, h := range holders {
-			if err := c.queue.EnqueueCapabilityDrainReleaseTx(ctx, tx, CapabilityDrainReleaseArgs{
+		if len(holders) == 0 {
+			return nil
+		}
+		releases := make([]CapabilityDrainReleaseArgs, len(holders))
+		for i, h := range holders {
+			releases[i] = CapabilityDrainReleaseArgs{
 				TenantID:    h.TenantID,
 				InstanceID:  h.InstanceID,
 				RunOpID:     h.RunOpID,
 				Holder:      h.Holder,
 				RestartOpID: h.RestartOpID,
-			}); err != nil {
-				return err
 			}
 		}
-		return nil
+		return c.queue.EnqueueCapabilityDrainReleaseManyTx(ctx, tx, releases)
 	})
 }
