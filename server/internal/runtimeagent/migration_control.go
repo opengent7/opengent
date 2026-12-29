@@ -127,7 +127,7 @@ func (c *MigrationJobCoordinator) CancelSnapshot(ctx context.Context, snapshotID
 	}
 	return CancelSnapshotResponse{
 		UploadQuiesced:     true,
-		TombstonePersisted: true,
+		TombstonePersisted: c.store != nil,
 		BootEpoch:          c.bootEpoch,
 	}, nil
 }
@@ -138,20 +138,11 @@ func (c *MigrationJobCoordinator) StartRestore(ctx context.Context, incoming dom
 		oldCancel context.CancelFunc
 		oldDone   chan struct{}
 	)
-	if c.store != nil {
-		cmp, committed, err := c.store.PrepareRestoreFence(incoming)
-		if err != nil {
+	if c.running {
+		if c.activeKind != "restore" || c.activeRest == nil {
 			c.mu.Unlock()
-			return nil, nil, nil, false, err
+			return nil, nil, nil, false, errors.New("another snapshot or restore is running")
 		}
-		if cmp == domain.RestoreIdempotentReplay && committed {
-			st := &JobStatus{SnapshotID: incoming.SnapshotID, State: JobSucceeded}
-			c.last["restore"] = st
-			c.mu.Unlock()
-			return nil, nil, nil, true, nil
-		}
-	}
-	if c.running && c.activeKind == "restore" && c.activeRest != nil {
 		cmp := domain.CompareRestoreIdentity(*c.activeRest, incoming)
 		switch cmp {
 		case domain.RestoreIdempotentReplay:
@@ -167,39 +158,53 @@ func (c *MigrationJobCoordinator) StartRestore(ctx context.Context, incoming dom
 			c.mu.Unlock()
 			return nil, nil, nil, false, oginit.ErrRestoreStale
 		}
-	} else if c.running {
-		c.mu.Unlock()
-		return nil, nil, nil, false, errors.New("another snapshot or restore is running")
-	}
-	c.mu.Unlock()
-
-	if oldCancel != nil {
-		oldCancel()
-	}
-	if oldDone != nil {
-		select {
-		case <-oldDone:
-		case <-ctx.Done():
-			return nil, nil, nil, false, ctx.Err()
-		}
-	}
-
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.running {
-		return nil, nil, nil, false, errors.New("restore slot busy after preemption drain")
 	}
 	if c.store != nil {
 		cmp, committed, err := c.store.PrepareRestoreFence(incoming)
 		if err != nil {
+			c.mu.Unlock()
 			return nil, nil, nil, false, err
 		}
 		if cmp == domain.RestoreIdempotentReplay && committed {
 			st := &JobStatus{SnapshotID: incoming.SnapshotID, State: JobSucceeded}
 			c.last["restore"] = st
+			c.mu.Unlock()
 			return nil, nil, nil, true, nil
 		}
 	}
+	if oldCancel != nil || oldDone != nil {
+		c.mu.Unlock()
+		if oldCancel != nil {
+			oldCancel()
+		}
+		if oldDone != nil {
+			select {
+			case <-oldDone:
+			case <-ctx.Done():
+				return nil, nil, nil, false, ctx.Err()
+			}
+		}
+
+		c.mu.Lock()
+		if c.running {
+			c.mu.Unlock()
+			return nil, nil, nil, false, errors.New("restore slot busy after preemption drain")
+		}
+		if c.store != nil {
+			cmp, committed, err := c.store.PrepareRestoreFence(incoming)
+			if err != nil {
+				c.mu.Unlock()
+				return nil, nil, nil, false, err
+			}
+			if cmp == domain.RestoreIdempotentReplay && committed {
+				st := &JobStatus{SnapshotID: incoming.SnapshotID, State: JobSucceeded}
+				c.last["restore"] = st
+				c.mu.Unlock()
+				return nil, nil, nil, true, nil
+			}
+		}
+	}
+	defer c.mu.Unlock()
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan struct{})
 	idCopy := incoming

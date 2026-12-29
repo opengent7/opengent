@@ -438,6 +438,42 @@ func (c *Controller) quarantineSourceMigrationLeases(ctx context.Context, mig sq
 	})
 }
 
+type sourcePlacementRetirementPlan struct {
+	role                      string
+	cleanupState              string
+	retainedForManualRecovery bool
+	retirementReason          string
+	pinCopyProofSnapshot      bool
+}
+
+func planSourcePlacementRetirement(sandboxDriver string, isExplicitSnapshot bool) sourcePlacementRetirementPlan {
+	srcIsBYOC := domain.IsBYOCVMDriver(sandboxDriver)
+	if isExplicitSnapshot {
+		role := "retired_awaiting_recovery_release"
+		if srcIsBYOC {
+			role = "retired_byoc_pending_confirm"
+		}
+		return sourcePlacementRetirementPlan{
+			role:                      role,
+			cleanupState:              "pending_confirm",
+			retainedForManualRecovery: true,
+			retirementReason:          "d079_explicit_snapshot_migration_source",
+		}
+	}
+	if srcIsBYOC {
+		return sourcePlacementRetirementPlan{
+			role:                 "retired_byoc_pending_confirm",
+			cleanupState:         "pending_confirm",
+			retirementReason:     "post_cutover_retired_source",
+			pinCopyProofSnapshot: true,
+		}
+	}
+	return sourcePlacementRetirementPlan{
+		role:             "retired_awaiting_recovery_release",
+		retirementReason: "post_cutover_retired_source",
+	}
+}
+
 func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.InstanceTargetMigration) error {
 	nextPhase := domain.MigrationPhaseActivatingDestination
 	if domain.MigrationActivationMode(mig.ActivationMode) == domain.MigrationActivationOfflinePark {
@@ -602,15 +638,16 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_SEAL_MISSING", "node source migration requires exactly one verified source seal lease")
 		}
 
-		srcIsBYOC := false
+		srcSandboxDriver := ""
 		if srcTgt, serr := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
 			TenantID: lockedMig.TenantID,
 			TargetID: lockedMig.SourceTargetID,
 		}); serr == nil {
-			srcIsBYOC = srcTgt.SandboxDriver == "cloudvm"
+			srcSandboxDriver = srcTgt.SandboxDriver
 		} else if !errors.Is(serr, pgx.ErrNoRows) {
 			return serr
 		}
+		retirePlan := planSourcePlacementRetirement(srcSandboxDriver, isExplicitSnapshot)
 
 		staleTokenIDs := make([]string, 0, len(tokens))
 		for _, tok := range tokens {
@@ -636,17 +673,13 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			if plm.Role == "active" && plm.TargetID == lockedMig.SourceTargetID {
 				var tag pgconn.CommandTag
 				var err error
-				if isExplicitSnapshot {
-					targetRole := "retired_awaiting_recovery_release"
-					if srcIsBYOC {
-						targetRole = "retired_byoc_pending_confirm"
-					}
+				if retirePlan.retainedForManualRecovery {
 					tag, err = tx.Exec(ctx, `
 						UPDATE sandbox_instance_placements
 						SET role = $3,
-						    cleanup_state = 'pending_confirm',
+						    cleanup_state = $7,
 						    retained_for_manual_recovery = true,
-						    retirement_reason = 'd079_explicit_snapshot_migration_source',
+						    retirement_reason = $8,
 						    origin_resource_kind = 'placement',
 						    origin_migration_id = $4,
 						    origin_source_target_id = $5,
@@ -655,14 +688,14 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 						    p6_auth_category = NULL,
 						    updated_at = now()
 						WHERE tenant_id = $1 AND id = $2 AND role = 'active' AND finished_at IS NULL`,
-						lockedMig.TenantID, plm.ID, targetRole, lockedMig.ID, lockedMig.SourceTargetID, lockedMig.SourceGeneration)
-				} else if srcIsBYOC {
+						lockedMig.TenantID, plm.ID, retirePlan.role, lockedMig.ID, lockedMig.SourceTargetID, lockedMig.SourceGeneration, retirePlan.cleanupState, retirePlan.retirementReason)
+				} else if retirePlan.pinCopyProofSnapshot {
 					tag, err = tx.Exec(ctx, `
 						UPDATE sandbox_instance_placements
-						SET role = 'retired_byoc_pending_confirm',
-						    cleanup_state = 'pending_confirm',
+						SET role = $7,
+						    cleanup_state = $8,
 						    retained_for_manual_recovery = false,
-						    retirement_reason = 'post_cutover_retired_source',
+						    retirement_reason = $9,
 						    origin_resource_kind = 'placement',
 						    origin_migration_id = $3,
 						    origin_source_target_id = $4,
@@ -672,13 +705,13 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 						    p6_auth_category = NULL,
 						    updated_at = now()
 						WHERE tenant_id = $1 AND id = $2 AND role = 'active' AND finished_at IS NULL`,
-						lockedMig.TenantID, plm.ID, lockedMig.ID, lockedMig.SourceTargetID, lockedMig.SourceGeneration, lockedMig.SourceCleanSnapshotID)
+						lockedMig.TenantID, plm.ID, lockedMig.ID, lockedMig.SourceTargetID, lockedMig.SourceGeneration, lockedMig.SourceCleanSnapshotID, retirePlan.role, retirePlan.cleanupState, retirePlan.retirementReason)
 				} else {
 					tag, err = tx.Exec(ctx, `
 						UPDATE sandbox_instance_placements
-						SET role = 'retired_awaiting_recovery_release',
+						SET role = $7,
 						    retained_for_manual_recovery = false,
-						    retirement_reason = 'post_cutover_retired_source',
+						    retirement_reason = $8,
 						    origin_resource_kind = 'placement',
 						    origin_migration_id = $3,
 						    origin_source_target_id = $4,
@@ -687,7 +720,7 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 						    p6_auth_category = NULL,
 						    updated_at = now()
 						WHERE tenant_id = $1 AND id = $2 AND role = 'active' AND finished_at IS NULL`,
-						lockedMig.TenantID, plm.ID, lockedMig.ID, lockedMig.SourceTargetID, lockedMig.SourceGeneration, lockedMig.SourceCleanSnapshotID)
+						lockedMig.TenantID, plm.ID, lockedMig.ID, lockedMig.SourceTargetID, lockedMig.SourceGeneration, lockedMig.SourceCleanSnapshotID, retirePlan.role, retirePlan.retirementReason)
 				}
 				if err != nil {
 					return err
