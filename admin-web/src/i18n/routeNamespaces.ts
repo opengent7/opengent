@@ -9,7 +9,6 @@ const AUTH_PATHS = new Set([
   "/sso/complete",
   "/sso/verify",
   "/change-password",
-  "/no-access",
 ]);
 
 const SHELL_NAMESPACES: readonly Namespace[] = ["common", "nav", "shell", "status"];
@@ -35,13 +34,13 @@ function appRouteExtras(p: string): readonly Namespace[] {
   if (p === "/platform") return ["platform"];
   if (p === "/platform/agents") return ["platform", "agents", "visibilitySwitches"];
   if (p === "/platform/audit") return ["audit", "capabilities", "platform"];
-  if (p === "/platform/image-build") return ["platform", "customImages"];
-  if (p === "/platform/plans") return ["platform"];
+  if (p === "/platform/image-build") return ["platform", "customImages", "settings"];
+  if (p === "/platform/plans") return ["platform", "config"];
   if (p === "/platform/pool" || p.startsWith("/platform/pool/")) {
     return ["platform", "machines", "sandboxSwitches"];
   }
   if (p === "/platform/projects") return ["platform", "projects"];
-  if (p === "/platform/runtimes") return ["platform", "machines"];
+  if (p === "/platform/runtimes") return ["platform", "machines", "agents", "settings"];
   if (p === "/platform/settings" || p === "/platform/model-gateway-plugins") {
     return [
       "platform",
@@ -53,6 +52,7 @@ function appRouteExtras(p: string): readonly Namespace[] {
       "agents",
       "config",
       "customImages",
+      "machines",
     ];
   }
   if (p === "/platform/signup-requests" || p === "/platform/users") return ["platform", "users"];
@@ -64,16 +64,27 @@ function appRouteExtras(p: string): readonly Namespace[] {
     if (sub === "" || sub === "/") return ["dashboard"];
     if (sub === "/agents") return ["agents", "visibilitySwitches"];
     if (sub === "/audit") return ["audit", "capabilities", "platform"];
-    if (sub === "/capabilities") return ["capabilities", "agents"];
+    if (sub === "/capabilities") return ["capabilities", "agents", "audit"];
     if (sub === "/eval" || sub.startsWith("/eval/")) return ["agentEval", "instances"];
-    if (sub === "/instances" || sub.startsWith("/instances/")) {
+    if (sub === "/instances") {
       return ["instances", "machines", "sandboxSwitches", "visibilitySwitches", "customImages"];
+    }
+    if (sub.startsWith("/instances/")) {
+      return [
+        "instances",
+        "machines",
+        "sandboxSwitches",
+        "visibilitySwitches",
+        "customImages",
+        "agents",
+        "breakGlass",
+      ];
     }
     if (sub === "/nodes" || sub === "/targets" || sub.startsWith("/targets/")) {
       return ["machines", "platform", "sandboxSwitches"];
     }
     if (sub === "/operations" || sub.startsWith("/operations/")) return ["instances"];
-    if (sub === "/projects" || sub.startsWith("/projects/")) {
+    if (sub === "/projects") {
       return [
         "projects",
         "capabilities",
@@ -85,22 +96,42 @@ function appRouteExtras(p: string): readonly Namespace[] {
         "instances",
       ];
     }
-    if (sub === "/service-accounts") return ["serviceAccounts"];
+    if (sub.startsWith("/projects/")) {
+      return [
+        "projects",
+        "capabilities",
+        "config",
+        "customImages",
+        "gatewaySwitches",
+        "machines",
+        "modelGateway",
+        "instances",
+        "agents",
+        "audit",
+      ];
+    }
+    if (sub === "/service-accounts") return ["serviceAccounts", "apiTokens", "projects"];
     if (sub === "/settings") {
-      return ["settings", "gatewaySwitches", "sandboxSwitches", "users", "visibilitySwitches"];
+      return [
+        "settings",
+        "gatewaySwitches",
+        "sandboxSwitches",
+        "users",
+        "visibilitySwitches",
+        "modelGateway",
+      ];
     }
     if (sub === "/usage") return ["usage", "llmUsage"];
-    if (sub === "/users") return ["users"];
+    if (sub === "/users") return ["users", "projects"];
 
     if (sub === "/config/custom-images" || sub.startsWith("/config/custom-images/")) {
-      return ["customImages", "config", "instances", "settings"];
+      return ["customImages", "config", "instances", "machines", "projects", "settings"];
     }
-    if (sub === "/config/egress" || sub === "/config/instance-classes") {
-      return ["config", "machines"];
-    }
-    if (sub === "/config/lifecycle" || sub === "/config/quotas" || sub === "/config/secrets") {
-      return ["config"];
-    }
+    if (sub === "/config/egress") return ["config", "machines"];
+    if (sub === "/config/instance-classes") return ["config", "machines", "projects"];
+    if (sub === "/config/lifecycle") return ["config"];
+    if (sub === "/config/quotas") return ["config", "customImages", "settings"];
+    if (sub === "/config/secrets") return ["config", "projects"];
     if (
       sub === "/config/model-gateway" ||
       sub.startsWith("/config/model-gateway/") ||
@@ -111,31 +142,30 @@ function appRouteExtras(p: string): readonly Namespace[] {
       sub === "/config/route-groups" ||
       sub.startsWith("/config/route-groups/")
     ) {
-      return ["modelGateway", "config", "gatewaySwitches", "settings"];
+      return ["modelGateway", "config", "gatewaySwitches", "projects", "settings"];
     }
     if (sub === "/config/model-providers") {
-      return ["config", "modelGateway", "visibilitySwitches"];
+      return ["config", "modelGateway", "projects", "settings", "visibilitySwitches"];
     }
-    if (sub === "/config/model-virtual-keys") return ["modelKeys"];
+    if (sub === "/config/model-virtual-keys") {
+      return ["modelKeys", "gatewaySwitches", "modelGateway", "settings"];
+    }
   }
 
   return [];
 }
 
-export function bootNamespacesForPath(rawPathname: string): Namespace[] {
-  const p = normalizeAppPath(rawPathname);
+function namespacesForNormalizedPath(p: string): Namespace[] {
+  if (p === "/no-access") return ["common", "auth", "shell"];
   if (AUTH_PATHS.has(p)) return ["common", "auth"];
-  if (p.startsWith("/break-glass/")) return ["common", "breakGlass", "status"];
-  const extras = appRouteExtras(p);
-  if (extras[0] === "dashboard") {
-    return uniqueNamespaces([...SHELL_NAMESPACES, "dashboard"]);
-  }
-  return uniqueNamespaces([...SHELL_NAMESPACES, ...extras]);
+  if (p.startsWith("/break-glass/")) return ["common", "auth", "breakGlass", "status"];
+  return uniqueNamespaces([...SHELL_NAMESPACES, ...appRouteExtras(p)]);
+}
+
+export function bootNamespacesForPath(rawPathname: string): Namespace[] {
+  return namespacesForNormalizedPath(normalizeAppPath(rawPathname));
 }
 
 export function routeNamespacesForPath(rawPathname: string): Namespace[] {
-  const p = normalizeAppPath(rawPathname);
-  if (AUTH_PATHS.has(p)) return ["common", "auth"];
-  if (p.startsWith("/break-glass/")) return ["common", "breakGlass", "status"];
-  return uniqueNamespaces([...SHELL_NAMESPACES, ...appRouteExtras(p)]);
+  return namespacesForNormalizedPath(normalizeAppPath(rawPathname));
 }
