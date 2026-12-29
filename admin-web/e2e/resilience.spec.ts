@@ -7,9 +7,9 @@ test.describe("query cache, network, and auth lock resilience", () => {
     browser,
   }) => {
     const context = await browser.newContext();
-    const page1 = await context.newPage();
-    const page2 = await context.newPage();
     const lockProbe = await context.newPage();
+    const page2 = await context.newPage();
+    const page1 = await context.newPage();
     const pageErrors: string[] = [];
     page1.on("pageerror", (err) => pageErrors.push(err.message));
     page2.on("pageerror", (err) => pageErrors.push(err.message));
@@ -18,17 +18,18 @@ test.describe("query cache, network, and auth lock resilience", () => {
       await mockApi(page1, { persona: "tenantAdmin", loggedIn: true });
       await mockApi(page2, { persona: "tenantAdmin", loggedIn: true });
 
-      await page1.goto("./t/acme");
-      await expect(page1.getByRole("heading", { name: "概览" })).toBeVisible();
+      await lockProbe.goto("./boot.js");
       await page2.goto("./t/acme");
       await expect(page2.getByRole("heading", { name: "概览" })).toBeVisible();
-      await lockProbe.goto("./boot.js");
+      await page1.goto("./t/acme");
+      await expect(page1.getByRole("heading", { name: "概览" })).toBeVisible();
 
       await page1.evaluate(() => {
         localStorage.setItem("opengent:login-gen", "1");
         localStorage.setItem("opengent:logged-out:gen:1", "1");
       });
 
+      let logoutStartedAt = 0;
       let logoutStarted!: () => void;
       const logoutInFlight = new Promise<void>((resolve) => {
         logoutStarted = resolve;
@@ -43,6 +44,7 @@ test.describe("query cache, network, and auth lock resilience", () => {
       });
 
       await page1.route("**/api/v1/auth/logout", async () => {
+        logoutStartedAt = Date.now();
         logoutStarted();
         await new Promise(() => {});
       });
@@ -55,31 +57,38 @@ test.describe("query cache, network, and auth lock resilience", () => {
       await page1.getByLabel("邮箱").fill("alice@example.com");
       await page1.getByLabel("密码", { exact: true }).fill(PASSWORD);
 
-      const startedAt = Date.now();
       await page1.getByRole("button", { name: "登录", exact: true }).click();
       await logoutInFlight;
 
-      await expect(page2).toHaveURL(/\/admin\/login/, { timeout: 5_000 });
-
-      const lockHeldByTab1 = await lockProbe.evaluate(async () => {
-        const snapshot = await navigator.locks.query();
-        return Boolean(snapshot.held?.some((l) => l.name === "opengent:platform-refresh"));
+      const lockQueueState = await lockProbe.evaluate(async () => {
+        const w = window as unknown as { __tab2LockWait?: Promise<number> };
+        const before = await navigator.locks.query();
+        const held = Boolean(before.held?.some((l) => l.name === "opengent:platform-refresh"));
+        w.__tab2LockWait = new Promise<number>((resolve) => {
+          void navigator.locks.request("opengent:platform-refresh", async () => {
+            resolve(Date.now());
+          });
+        });
+        const after = await navigator.locks.query();
+        const pending = Boolean(after.pending?.some((l) => l.name === "opengent:platform-refresh"));
+        return { held, pending };
       });
-      expect(lockHeldByTab1).toBe(true);
+      expect(lockQueueState).toEqual({ held: true, pending: true });
 
-      const tab2WaitPromise = lockProbe.evaluate(
-        () =>
-          new Promise<number>((resolve) => {
-            void navigator.locks.request("opengent:platform-refresh", async () => {
-              resolve(Date.now());
-            });
-          }),
-      );
+      await page2.bringToFront();
 
-      await expect(page1).toHaveURL(/\/admin\/t\/acme$/, { timeout: 12_000 });
-      const tab2AcquiredAt = await tab2WaitPromise;
-      const unblockElapsedMs = tab2AcquiredAt - startedAt;
+      const [, , tab2AcquiredAt] = await Promise.all([
+        expect(page2).toHaveURL(/\/admin\/login/, { timeout: 10_000 }),
+        expect(page1).toHaveURL(/\/admin\/t\/acme$/, { timeout: 12_000 }),
+        lockProbe.evaluate(async () => {
+          const w = window as unknown as { __tab2LockWait?: Promise<number> };
+          return await w.__tab2LockWait!;
+        }),
+      ]);
 
+      const unblockElapsedMs = tab2AcquiredAt - logoutStartedAt;
+
+      expect(logoutStartedAt).toBeGreaterThan(0);
       expect(logoutAborted).toBe(true);
       expect(loginCalls).toBe(1);
       expect(unblockElapsedMs).toBeGreaterThanOrEqual(4_500);
@@ -145,12 +154,13 @@ test.describe("query cache, network, and auth lock resilience", () => {
     await page.goto("./t/acme");
     await expect(page.getByRole("heading", { name: "概览" })).toBeVisible();
 
-    await expect.poll(() => statusCalls, { timeout: 6_000 }).toBeGreaterThanOrEqual(2);
-    await page.waitForTimeout(1_500);
+    await expect.poll(() => statsCalls, { timeout: 5_000 }).toBe(1);
+    await expect.poll(() => notifCalls, { timeout: 5_000 }).toBe(1);
+    await expect.poll(() => statusCalls, { timeout: 8_000 }).toBe(3);
 
     expect(statsCalls).toBe(1);
     expect(notifCalls).toBe(1);
-    expect(statusCalls).toBeGreaterThanOrEqual(2);
+    expect(statusCalls).toBe(3);
     expect(pageErrors).toEqual([]);
   });
 
@@ -198,25 +208,41 @@ test.describe("query cache, network, and auth lock resilience", () => {
       await mockApi(page, { persona: "tenantAdmin" });
 
       let listInstancesCalls = 0;
+      let firstRequestAt = 0;
+      let firstFailedAt = 0;
+      page.on("requestfailed", (req) => {
+        if (
+          req.method() === "GET" &&
+          req.url().includes("/api/v1/instances") &&
+          firstFailedAt === 0
+        ) {
+          firstFailedAt = Date.now();
+        }
+      });
+
       await page.route("**/api/v1/instances*", async (route) => {
         if (route.request().method() === "GET") {
           listInstancesCalls += 1;
+          if (listInstancesCalls === 1) {
+            firstRequestAt = Date.now();
+          }
           await new Promise(() => {});
           return;
         }
         await route.fallback();
       });
 
-      const startedAt = Date.now();
       await page.goto("./t/acme/instances");
       await expect(page.locator("[data-api-error]").first()).toBeVisible({ timeout: 40_000 });
-      const elapsedMs = Date.now() - startedAt;
+      const alertVisibleAt = Date.now();
 
       await page.waitForTimeout(3_500);
 
+      expect(firstRequestAt).toBeGreaterThan(0);
+      expect(firstFailedAt).toBeGreaterThan(0);
       expect(listInstancesCalls).toBe(1);
-      expect(elapsedMs).toBeGreaterThanOrEqual(29_000);
-      expect(elapsedMs).toBeLessThan(40_000);
+      expect(alertVisibleAt - firstRequestAt).toBeGreaterThanOrEqual(29_000);
+      expect(alertVisibleAt - firstRequestAt).toBeLessThan(40_000);
       expect(pageErrors).toEqual([]);
     } finally {
       await page.unrouteAll({ behavior: "ignoreErrors" });

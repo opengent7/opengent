@@ -1,5 +1,6 @@
 import { createClient, OpenGentApiError } from "@opengent/sdk";
 import { type InvalidateQueryFilters, type QueryKey, QueryObserver } from "@tanstack/react-query";
+import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
@@ -732,17 +733,417 @@ describe("eviction bypass & timeout boundary matrix", () => {
       ["../**/*.{ts,tsx}", "!../**/*.test.{ts,tsx}", "!../routeTree.gen.ts"],
       { query: "?raw", import: "default", eager: true },
     );
-    const foundPublicSeconds = new Set<string>();
-    const foundCatalogSeconds = new Set<string>();
-    for (const source of Object.values(sources)) {
-      for (const [, second] of source.matchAll(/\[\s*"public"\s*,\s*"([^"]+)"/g)) {
-        foundPublicSeconds.add(second!);
-      }
-      for (const [, second] of source.matchAll(/\[\s*"catalog"\s*,\s*"([^"]+)"/g)) {
-        foundCatalogSeconds.add(second!);
-      }
+    expect(auditPinnedQueryKeysInSources(sources)).toEqual([]);
+  });
+
+  it("rejects unclassified, dynamic, constant-ref, and spread keys while ignoring comments in AST audit", () => {
+    const baseFixtures = {
+      "../features/auth/api.ts": `
+        export const meKeys = {
+          all: ["me"] as const,
+          me: () => [...meKeys.all, "profile"] as const,
+        };
+      `,
+      "../features/tenants/api.ts": `
+        export const tenantKeys = {
+          all: (tenant: string) => ["tenant", tenant] as const,
+        };
+      `,
+    };
+
+    expect(
+      auditPinnedQueryKeysInSources({
+        ...baseFixtures,
+        "../features/demo/comments.ts": `
+          // ["catalog", "unused"]
+          /* queryKey: ["public", "unused"] */
+          export const safe = 1;
+        `,
+      }),
+    ).toEqual([]);
+
+    const counterexamples: Array<[string, string, RegExp]> = [
+      [
+        "new literal under catalog",
+        `export const q = { queryKey: ["catalog", "new"] };`,
+        /unclassified catalog key/i,
+      ],
+      [
+        "dynamic identifier under catalog",
+        `export const q = (name: string) => ({ queryKey: ["catalog", name] });`,
+        /unresolved\/dynamic/i,
+      ],
+      [
+        "constant reference under public",
+        `const BRAND = "branding"; export const q = { queryKey: ["public", BRAND] };`,
+        /unresolved\/dynamic/i,
+      ],
+      [
+        "spread key under meKeys.all",
+        `export const q = { queryKey: [...meKeys.all, "new"] };`,
+        /unclassified me key/i,
+      ],
+      [
+        "dynamic 3rd segment under tenantKeys.all",
+        `export const badKeys = { dyn: (t: string, k: string) => [...tenantKeys.all(t), k] };`,
+        /unresolved\/dynamic/i,
+      ],
+      [
+        "unresolved spread in key factory",
+        `export const badKeys = { dyn: () => [...unknownPrefix, "detail"] };`,
+        /unresolved spread/i,
+      ],
+    ];
+
+    for (const [label, code, pattern] of counterexamples) {
+      const violations = auditPinnedQueryKeysInSources({
+        ...baseFixtures,
+        "../features/demo/bad.ts": code,
+      });
+      expect(violations.length, `${label} must be flagged`).toBeGreaterThan(0);
+      expect(violations.join("\n"), `${label} mismatch`).toMatch(pattern);
     }
-    expect([...foundPublicSeconds].sort()).toEqual(["branding", "signup-options"]);
-    expect([...foundCatalogSeconds].sort()).toEqual(["agents", "providers", "runtimes"]);
   });
 });
+
+type KeySegment =
+  | { kind: "literal"; value: string }
+  | { kind: "dynamic"; text: string }
+  | { kind: "unresolvedSpread"; text: string };
+
+const ALLOWED_PUBLIC_KEYS = new Set(["branding", "signup-options"]);
+const ALLOWED_CATALOG_SINGLETONS = new Set(["agents", "providers", "runtimes"]);
+const ALLOWED_CATALOG_DEEP_PATTERNS = new Set([
+  "catalog/runtimes/<dyn>/verifications",
+  "catalog/agents/<dyn>/versions",
+  "catalog/agents/<dyn>/resolution-preview",
+  "catalog/agents/<dyn>/resolution-preview/<dyn>",
+]);
+const ALLOWED_ME_PATTERNS = new Set([
+  "me",
+  "me/profile",
+  "me/notifications",
+  "me/notifications/all",
+  "me/notifications/unread",
+  "me/sessions",
+  "me/<dyn>/api-tokens",
+  "me/<dyn>/model-keys/<dyn>",
+  "me/<dyn>/model-keys/<dyn>/<dyn>",
+  "me/<dyn>/model-key-models/<dyn>/<dyn>",
+  "me/<dyn>/model-key-instances/<dyn>/<dyn>",
+  "me/<dyn>/llm-usage/<dyn>",
+  "me/<dyn>/llm-usage/<dyn>/overview/<dyn>",
+  "me/<dyn>/llm-usage/<dyn>/requests/<dyn>/<dyn>",
+]);
+
+function unwrapTsExpr(expr: ts.Expression): ts.Expression {
+  let cur = expr;
+  while (
+    ts.isAsExpression(cur) ||
+    ts.isSatisfiesExpression(cur) ||
+    ts.isParenthesizedExpression(cur)
+  ) {
+    cur = cur.expression;
+  }
+  return cur;
+}
+
+function returnExprOfFunction(fn: ts.ArrowFunction | ts.FunctionExpression): ts.Expression | null {
+  if (!ts.isBlock(fn.body)) return fn.body;
+  for (const stmt of fn.body.statements) {
+    if (ts.isReturnStatement(stmt) && stmt.expression) return stmt.expression;
+  }
+  return null;
+}
+
+function formatKeyPattern(segments: readonly KeySegment[]): string {
+  return segments
+    .map((s) =>
+      s.kind === "literal" ? s.value : s.kind === "dynamic" ? "<dyn>" : `<spread:${s.text}>`,
+    )
+    .join("/");
+}
+
+function auditPinnedQueryKeysInSources(sources: Record<string, string>): string[] {
+  const parsedFiles = new Map<string, ts.SourceFile>();
+  const keySymbols = new Map<string, ts.Expression>();
+  const fileLocalArrays = new Map<string, ts.Expression>();
+
+  for (const [file, code] of Object.entries(sources)) {
+    const sf = ts.createSourceFile(
+      file,
+      code,
+      ts.ScriptTarget.Latest,
+      true,
+      file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS,
+    );
+    parsedFiles.set(file, sf);
+
+    const collectSymbols = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        const init = unwrapTsExpr(node.initializer);
+        if (/Keys$/.test(node.name.text) && ts.isObjectLiteralExpression(init)) {
+          for (const prop of init.properties) {
+            if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name)) {
+              const val = unwrapTsExpr(prop.initializer);
+              const targetExpr =
+                ts.isArrowFunction(val) || ts.isFunctionExpression(val)
+                  ? returnExprOfFunction(val)
+                  : val;
+              if (targetExpr) {
+                keySymbols.set(`${node.name.text}.${prop.name.text}`, targetExpr);
+              }
+            }
+          }
+        } else if (/Key$/.test(node.name.text)) {
+          const targetExpr =
+            ts.isArrowFunction(init) || ts.isFunctionExpression(init)
+              ? returnExprOfFunction(init)
+              : init;
+          if (targetExpr) {
+            keySymbols.set(node.name.text, targetExpr);
+          }
+        } else if (ts.isArrayLiteralExpression(init)) {
+          fileLocalArrays.set(`${file}::${node.name.text}`, init);
+        }
+      }
+      ts.forEachChild(node, collectSymbols);
+    };
+    collectSymbols(sf);
+  }
+
+  const resolveSymbolRef = (
+    expr: ts.Expression,
+    currentFile: string,
+  ): ts.Expression | undefined => {
+    const unwrapped = unwrapTsExpr(expr);
+    if (ts.isIdentifier(unwrapped)) {
+      return (
+        keySymbols.get(unwrapped.text) ?? fileLocalArrays.get(`${currentFile}::${unwrapped.text}`)
+      );
+    }
+    if (
+      ts.isPropertyAccessExpression(unwrapped) &&
+      ts.isIdentifier(unwrapped.expression) &&
+      ts.isIdentifier(unwrapped.name)
+    ) {
+      return keySymbols.get(`${unwrapped.expression.text}.${unwrapped.name.text}`);
+    }
+    if (ts.isCallExpression(unwrapped)) {
+      return resolveSymbolRef(unwrapped.expression, currentFile);
+    }
+    return undefined;
+  };
+
+  const expandArrayExpr = (
+    rawExpr: ts.Expression,
+    currentFile: string,
+    depth = 0,
+  ): KeySegment[][] | null => {
+    if (depth > 20) return null;
+    const expr = unwrapTsExpr(rawExpr);
+    if (ts.isConditionalExpression(expr)) {
+      const t = expandArrayExpr(expr.whenTrue, currentFile, depth + 1);
+      const f = expandArrayExpr(expr.whenFalse, currentFile, depth + 1);
+      if (!t && !f) return null;
+      return [...(t ?? []), ...(f ?? [])];
+    }
+    const resolved = resolveSymbolRef(expr, currentFile);
+    if (resolved) {
+      return expandArrayExpr(resolved, currentFile, depth + 1);
+    }
+    if (!ts.isArrayLiteralExpression(expr)) return null;
+
+    let variants: KeySegment[][] = [[]];
+    for (const el of expr.elements) {
+      if (ts.isSpreadElement(el)) {
+        const spreadExpanded = expandArrayExpr(el.expression, currentFile, depth + 1);
+        if (spreadExpanded) {
+          const next: KeySegment[][] = [];
+          for (const base of variants) {
+            for (const branch of spreadExpanded) {
+              next.push([...base, ...branch]);
+            }
+          }
+          variants = next;
+        } else {
+          variants = variants.map((base) => [
+            ...base,
+            { kind: "unresolvedSpread", text: el.expression.getText() },
+          ]);
+        }
+        continue;
+      }
+      const item = unwrapTsExpr(el);
+      if (ts.isStringLiteral(item) || ts.isNoSubstitutionTemplateLiteral(item)) {
+        variants = variants.map((base) => [...base, { kind: "literal", value: item.text }]);
+      } else if (ts.isConditionalExpression(item)) {
+        const left = unwrapTsExpr(item.whenTrue);
+        const right = unwrapTsExpr(item.whenFalse);
+        const branchSeg = (b: ts.Expression): KeySegment =>
+          ts.isStringLiteral(b) || ts.isNoSubstitutionTemplateLiteral(b)
+            ? { kind: "literal", value: b.text }
+            : { kind: "dynamic", text: b.getText() };
+        const next: KeySegment[][] = [];
+        for (const base of variants) {
+          next.push([...base, branchSeg(left)], [...base, branchSeg(right)]);
+        }
+        variants = next;
+      } else {
+        variants = variants.map((base) => [...base, { kind: "dynamic", text: item.getText() }]);
+      }
+    }
+    return variants;
+  };
+
+  const violations: string[] = [];
+
+  const checkVariants = (
+    location: string,
+    variants: KeySegment[][],
+    strictFactoryContext: boolean,
+  ) => {
+    for (const segs of variants) {
+      if (segs.length === 0) continue;
+      const first = segs[0]!;
+      if (first.kind === "unresolvedSpread") {
+        if (strictFactoryContext) {
+          violations.push(`${location}: unresolved spread ...${first.text}`);
+        }
+        continue;
+      }
+      if (first.kind !== "literal") continue;
+
+      const root = first.value;
+      const pattern = formatKeyPattern(segs);
+
+      if (root === "public") {
+        const second = segs[1];
+        if (segs.length !== 2 || !second) {
+          violations.push(`${location}: unclassified public key [${pattern}]`);
+        } else if (second.kind !== "literal") {
+          violations.push(
+            `${location}: unresolved/dynamic segment "${second.text}" under pinned prefix "public"`,
+          );
+        } else if (!ALLOWED_PUBLIC_KEYS.has(second.value)) {
+          violations.push(`${location}: unclassified public key [${pattern}]`);
+        }
+        continue;
+      }
+
+      if (root === "catalog") {
+        const second = segs[1];
+        if (!second) {
+          violations.push(`${location}: unclassified catalog key [${pattern}]`);
+        } else if (second.kind !== "literal") {
+          violations.push(
+            `${location}: unresolved/dynamic segment "${second.text}" under pinned prefix "catalog"`,
+          );
+        } else if (segs.length === 2) {
+          if (!ALLOWED_CATALOG_SINGLETONS.has(second.value)) {
+            violations.push(`${location}: unclassified catalog key [${pattern}]`);
+          }
+        } else if (!ALLOWED_CATALOG_DEEP_PATTERNS.has(pattern)) {
+          violations.push(`${location}: unclassified catalog key [${pattern}]`);
+        }
+        continue;
+      }
+
+      if (root === "me") {
+        if (segs.length === 2 && segs[1]?.kind !== "literal") {
+          violations.push(
+            `${location}: unresolved/dynamic segment "${segs[1]?.kind === "dynamic" ? segs[1].text : ""}" under pinned prefix "me"`,
+          );
+        } else if (
+          segs.length === 3 &&
+          segs[1]?.kind === "literal" &&
+          segs[1].value === "notifications" &&
+          segs[2]?.kind !== "literal"
+        ) {
+          violations.push(
+            `${location}: unresolved/dynamic segment "${segs[2]?.kind === "dynamic" ? segs[2].text : ""}" under pinned prefix "me/notifications"`,
+          );
+        } else if (!ALLOWED_ME_PATTERNS.has(pattern)) {
+          violations.push(`${location}: unclassified me key [${pattern}]`);
+        }
+        continue;
+      }
+
+      if (root === "tenant" && segs.length === 3) {
+        const third = segs[2]!;
+        if (third.kind !== "literal") {
+          violations.push(
+            `${location}: unresolved/dynamic 3rd segment "${third.kind === "dynamic" ? third.text : third.text}" under tenant key could collide with pinned detail/projects`,
+          );
+        }
+      }
+    }
+  };
+
+  for (const [file, sf] of parsedFiles) {
+    const lineOf = (n: ts.Node) => sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1;
+    const visit = (node: ts.Node) => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        const init = unwrapTsExpr(node.initializer);
+        if (/Keys$/.test(node.name.text) && ts.isObjectLiteralExpression(init)) {
+          for (const prop of init.properties) {
+            if (ts.isPropertyAssignment(prop) && ts.isIdentifier(prop.name)) {
+              const val = unwrapTsExpr(prop.initializer);
+              const targetExpr =
+                ts.isArrowFunction(val) || ts.isFunctionExpression(val)
+                  ? returnExprOfFunction(val)
+                  : val;
+              if (targetExpr) {
+                const variants = expandArrayExpr(targetExpr, file);
+                if (variants) {
+                  checkVariants(
+                    `${file}:${lineOf(prop)} (${node.name.text}.${prop.name.text})`,
+                    variants,
+                    true,
+                  );
+                }
+              }
+            }
+          }
+        } else if (/Key$/.test(node.name.text)) {
+          const targetExpr =
+            ts.isArrowFunction(init) || ts.isFunctionExpression(init)
+              ? returnExprOfFunction(init)
+              : init;
+          if (targetExpr) {
+            const variants = expandArrayExpr(targetExpr, file);
+            if (variants) {
+              checkVariants(`${file}:${lineOf(node)} (${node.name.text})`, variants, true);
+            }
+          }
+        }
+      }
+      if (
+        ts.isPropertyAssignment(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === "queryKey"
+      ) {
+        const variants = expandArrayExpr(node.initializer, file);
+        if (variants) {
+          checkVariants(`${file}:${lineOf(node)} (queryKey)`, variants, true);
+        }
+      }
+      if (ts.isArrayLiteralExpression(node) && node.elements.length > 0) {
+        const firstEl = unwrapTsExpr(node.elements[0]!);
+        if (
+          (ts.isStringLiteral(firstEl) || ts.isNoSubstitutionTemplateLiteral(firstEl)) &&
+          (firstEl.text === "public" || firstEl.text === "catalog")
+        ) {
+          const variants = expandArrayExpr(node, file);
+          if (variants) {
+            checkVariants(`${file}:${lineOf(node)} (array)`, variants, false);
+          }
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sf);
+  }
+
+  return violations;
+}
