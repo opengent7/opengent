@@ -5,7 +5,17 @@ import { buildQuery, buildsQuery, recentBuildsPageQuery } from "~/features/custo
 import { sshInstallQuery } from "~/features/machines/api";
 import { AutoRefreshToggle } from "./AutoRefreshToggle";
 
+function setDocumentHidden(hidden: boolean) {
+  Object.defineProperty(document, "hidden", { value: hidden, configurable: true });
+  Object.defineProperty(document, "visibilityState", {
+    value: hidden ? "hidden" : "visible",
+    configurable: true,
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
 afterEach(() => {
+  setDocumentHidden(false);
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -68,5 +78,50 @@ it("skips offline, fetching and backed-off usage ticks and resumes", async () =>
   await tick();
   await tick();
   expect(refetch).toHaveBeenCalled();
+  unmount();
+});
+
+it("clears the interval timer when the tab is hidden and resumes when visible again", async () => {
+  vi.useFakeTimers();
+  let intervalCallbackCalls = 0;
+  const origSetInterval = window.setInterval.bind(window);
+  vi.spyOn(window, "setInterval").mockImplementation(((fn: TimerHandler, ms?: number) => {
+    return origSetInterval(() => {
+      intervalCallbackCalls += 1;
+      if (typeof fn === "function") fn();
+    }, ms);
+  }) as typeof window.setInterval);
+
+  const queryKey = ["tenant", "a", "usage-visibility"];
+  const { queryClient, unmount } = renderWithQueryClient(
+    <AutoRefreshToggle queryKey={queryKey} label="Refresh" intervalMs={10_000} />,
+  );
+  const refetch = vi.spyOn(queryClient, "refetchQueries").mockResolvedValue();
+  queryClient.setQueryData(queryKey, 1);
+
+  setDocumentHidden(true);
+  fireEvent.click(screen.getByRole("button"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(intervalCallbackCalls).toBe(0);
+  expect(refetch).not.toHaveBeenCalled();
+
+  setDocumentHidden(false);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(intervalCallbackCalls).toBe(1);
+  expect(refetch).toHaveBeenCalledTimes(1);
+
+  setDocumentHidden(true);
+  intervalCallbackCalls = 0;
+  refetch.mockClear();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(60_000);
+  });
+  expect(intervalCallbackCalls).toBe(0);
+  expect(refetch).not.toHaveBeenCalled();
+
   unmount();
 });

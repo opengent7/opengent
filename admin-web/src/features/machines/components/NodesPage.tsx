@@ -29,7 +29,7 @@ export function NodesPage({ tenant }: NodesPageProps) {
     enabled: sandboxTargets.length > 0,
     retry: false,
   });
-  const all = useAllNodes(tenant, ownTargets);
+  const all = useAllNodes(tenant, ownTargets, { poll: true });
 
   const driverName = (driver: string) =>
     sandboxDriverDisplayName(driver, driversQuery.data?.items, (key) =>

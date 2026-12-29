@@ -366,4 +366,59 @@ describe("PoliciesPage", () => {
       } as never),
     ).not.toThrow();
   });
+
+  it("skips policy, project, provider, and route group fetches on the PII tab and defers provider/route group fetches until a dialog opens", async () => {
+    const listPolicies = vi
+      .spyOn(api.modelGatewayPolicies, "list")
+      .mockResolvedValue({ items: [POLICY] });
+    const listProjects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    const listProviders = vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({
+      items: [],
+    });
+    const listRouteGroups = vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({
+      items: [],
+    });
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      security_policy: {
+        min_sandbox_level: "standard",
+        allow_member_capabilities: true,
+        model_gateway_pii_masking: false,
+      },
+    } as never);
+
+    mocks.access.mockReturnValue(ADMIN);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" tab="pii" />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("运行试测")).toBeVisible();
+    expect(listPolicies).not.toHaveBeenCalled();
+    expect(listProjects).not.toHaveBeenCalled();
+    expect(listProviders).not.toHaveBeenCalled();
+    expect(listRouteGroups).not.toHaveBeenCalled();
+
+    rerender(
+      <QueryClientProvider client={client}>
+        <PoliciesPage tenant="acme" tab="rules" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Cap overnight tokens")).toBeVisible();
+    expect(listPolicies).toHaveBeenCalledTimes(1);
+    expect(listProjects).toHaveBeenCalledTimes(1);
+    expect(listProviders).not.toHaveBeenCalled();
+    expect(listRouteGroups).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "新建策略" }));
+    await waitFor(() => {
+      expect(listProviders).toHaveBeenCalledTimes(1);
+      expect(listRouteGroups).toHaveBeenCalledTimes(1);
+    });
+  });
 });

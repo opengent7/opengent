@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
@@ -68,5 +68,48 @@ describe("RuntimeVerificationsDialog polling", () => {
       await vi.advanceTimersByTimeAsync(VERIFICATION_POLL_INTERVAL_MS * 3);
     });
     expect(list).toHaveBeenCalledTimes(2);
+  });
+
+  it("polls only page 1 even when multi-page history exists, and stops polling while browsing older pages", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const list = vi.spyOn(api.runtimes, "listVerifications").mockImplementation(async (args) =>
+      args.query?.page_token === "p2"
+        ? {
+            items: [{ ...makeVerification("passed"), id: "rvf_old" }],
+          }
+        : {
+            items: [{ ...makeVerification("running"), id: "rvf_live" }],
+            next_page_token: "p2",
+          },
+    );
+
+    renderWithQueryClient(<RuntimeVerificationsDialog version="0.5.0" onClose={vi.fn()} />);
+
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        path: { runtime_version: "0.5.0" },
+        query: { page_size: 100 },
+      }),
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERIFICATION_POLL_INTERVAL_MS + 100);
+    });
+    expect(list).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(screen.getByRole("button", { name: i18n.t("common:table.next") }));
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(3));
+    expect(list).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        query: { page_size: 100, page_token: "p2" },
+      }),
+    );
+    expect(screen.queryByTestId("verification-auto-refresh")).toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(VERIFICATION_POLL_INTERVAL_MS * 3);
+    });
+    expect(list).toHaveBeenCalledTimes(3);
   });
 });

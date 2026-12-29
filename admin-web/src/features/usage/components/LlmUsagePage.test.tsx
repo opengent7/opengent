@@ -291,3 +291,13 @@ it("supports hourly granularity toggle, quick date presets, and USD cost trend c
     expect.objectContaining({ view: "llm", llm_cursor: undefined }),
   );
 });
+
+it("filters project options to managedProjectIds via Set for project admins", async () => {
+  const user = userEvent.setup();
+  setup(ROLES.projectAdmin!, true);
+  await screen.findByText("Alice");
+
+  await user.click(screen.getByRole("combobox", { name: "项目筛选" }));
+  expect(await screen.findByRole("option", { name: "Alpha" })).toBeVisible();
+  expect(screen.queryByRole("option", { name: "Beta" })).toBeNull();
+});

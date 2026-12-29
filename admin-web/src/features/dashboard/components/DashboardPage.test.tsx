@@ -12,6 +12,12 @@ import { afterEach, beforeAll, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
+import * as dashboardAlertsMod from "~/features/dashboard/alerts";
+import {
+  CAPACITY_MAX_TARGETS,
+  DashboardCapacityChart,
+  selectTopCapacityTargets,
+} from "~/features/dashboard/components/DashboardCharts";
 import { DashboardPage } from "~/features/dashboard/components/DashboardPage";
 
 const accessRef = vi.hoisted(() => ({ current: null as TenantAccess | null }));
@@ -514,4 +520,143 @@ it("clears stale DashboardFeeds namespace error and renders localized content on
     await loadLocale("en-US");
     await setLocale("zh-CN", false);
   }
+});
+
+it("computes targetUtilization once per render, maps alert target links via Map, and does not idle-poll listNodes", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    setupMocks();
+    vi.spyOn(api.targets, "list").mockResolvedValue({
+      items: [
+        {
+          id: "tgt_hot",
+          name: "hot-cluster",
+          type: "docker",
+          visibility: "tenant",
+          project_ids: [],
+          min_sandbox_level: "standard",
+          labels: {},
+          status: "ready",
+          nodes_total: 1,
+          nodes_ready: 0,
+          created_at: "2026-12-01T08:00:00Z",
+        },
+        {
+          id: "tgt_hot_dup",
+          name: "hot-cluster",
+          type: "docker",
+          visibility: "tenant",
+          project_ids: [],
+          min_sandbox_level: "standard",
+          labels: {},
+          status: "ready",
+          nodes_total: 1,
+          nodes_ready: 1,
+          created_at: "2026-12-01T08:00:00Z",
+        },
+      ],
+    } as never);
+    const listNodes = vi.spyOn(api.targets, "listNodes").mockImplementation(
+      async (args) =>
+        ({
+          items:
+            args.path.target === "tgt_hot"
+              ? [
+                  {
+                    id: "nod_hot",
+                    hostname: "hot-1",
+                    status: "not_ready",
+                    capacity: {
+                      cpu_millis: 4000,
+                      memory_bytes: 8 * 1024 ** 3,
+                      disk_bytes: 40 * 1024 ** 3,
+                    },
+                    used: {
+                      cpu_millis: 3800,
+                      memory_bytes: 7 * 1024 ** 3,
+                      disk_bytes: 10 * 1024 ** 3,
+                    },
+                  },
+                ]
+              : [],
+        }) as never,
+    );
+    const utilSpy = vi.spyOn(dashboardAlertsMod, "targetUtilization");
+    const alertsSpy = vi.spyOn(dashboardAlertsMod, "dashboardAlerts");
+
+    renderDashboard();
+
+    const alertList = await screen.findByRole("list", { name: "告警" });
+    const links = Array.from(alertList.querySelectorAll("a"));
+    expect(links.length).toBeGreaterThanOrEqual(2);
+    expect(links.every((a) => a.getAttribute("href")?.includes("/t/acme/targets/tgt_hot"))).toBe(
+      true,
+    );
+    expect(alertsSpy).not.toHaveBeenCalled();
+    expect(utilSpy).toHaveBeenCalled();
+
+    const callsAfterMount = listNodes.mock.calls.length;
+    expect(callsAfterMount).toBe(2);
+
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(listNodes.mock.calls.length).toBe(callsAfterMount);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("caps DashboardCapacityChart to top 20 utilized targets while preserving order for <= 20 targets", () => {
+  const small = Array.from({ length: 5 }, (_, i) => ({
+    name: `small-${i}`,
+    cpu: i * 10,
+    memory: 10,
+  }));
+  expect(selectTopCapacityTargets(small)).toEqual(small);
+
+  const large = Array.from({ length: 1000 }, (_, i) => ({
+    name: `target-${i}`,
+    cpu: i === 500 ? 99 : i % 80,
+    memory: i === 750 ? 98 : (i * 3) % 70,
+  }));
+  const top = selectTopCapacityTargets(large);
+  expect(top).toHaveLength(CAPACITY_MAX_TARGETS);
+  expect(top[0]?.name).toBe("target-500");
+  expect(top[1]?.name).toBe("target-750");
+
+  const origBcr = Element.prototype.getBoundingClientRect;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (
+      this.getAttribute("data-slot") === "chart" ||
+      this.classList.contains("recharts-responsive-container")
+    ) {
+      return {
+        width: 640,
+        height: 192,
+        top: 0,
+        left: 0,
+        right: 640,
+        bottom: 192,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      } as DOMRect;
+    }
+    return origBcr.call(this);
+  });
+
+  const { container, unmount } = render(
+    <DashboardCapacityChart
+      data={large}
+      config={{
+        cpu: { label: "CPU", color: "var(--chart-1)" },
+        memory: { label: "Memory", color: "var(--chart-2)" },
+      }}
+      ariaLabel="Capacity"
+    />,
+  );
+  expect(container.querySelectorAll(".recharts-bar-rectangle").length).toBe(
+    CAPACITY_MAX_TARGETS * 2,
+  );
+  expect(container.querySelectorAll("svg *").length).toBeLessThan(300);
+  unmount();
 });

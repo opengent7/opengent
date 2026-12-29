@@ -94,11 +94,12 @@ export const instanceSnapshotsQuery = (tenant: string, id: string) =>
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) => {
       const pages = q.state.data?.pages ?? [];
-      const hasTransitional = pages.some((p) =>
-        p.items.some((s) => ["pending", "uploading", "deleting"].includes(s.status)),
+      if (pages.length > 1) return false;
+      const hasTransitional = pages[0]?.items.some((s) =>
+        ["pending", "uploading", "deleting"].includes(s.status),
       );
       if (!hasTransitional) return false;
-      return backoffPollInterval(pages.length > 1 ? 15_000 : 3000, q);
+      return backoffPollInterval(3000, q);
     },
   });
 
@@ -134,10 +135,7 @@ export const instanceOperationsQuery = (tenant: string, id: string, transitional
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) =>
-      backoffPollInterval(
-        !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
-        q,
-      ),
+      backoffPollInterval(!transitional || (q.state.data?.pages.length ?? 0) > 1 ? false : 3000, q),
   });
 
 export const instanceEventsQuery = (tenant: string, id: string, transitional: boolean) =>
@@ -157,10 +155,7 @@ export const instanceEventsQuery = (tenant: string, id: string, transitional: bo
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_page_token,
     refetchInterval: (q) =>
-      backoffPollInterval(
-        !transitional ? false : (q.state.data?.pages.length ?? 0) > 1 ? 15_000 : 3000,
-        q,
-      ),
+      backoffPollInterval(!transitional || (q.state.data?.pages.length ?? 0) > 1 ? false : 3000, q),
   });
 
 export const instanceLogsQuery = (tenant: string, id: string, tail: number) =>

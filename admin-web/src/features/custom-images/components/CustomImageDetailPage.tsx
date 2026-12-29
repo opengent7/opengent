@@ -186,7 +186,10 @@ function ImageHeader({ tenant, image, canManage, onBuild, onReviewPending }: Ima
   const canLaunch =
     canViewInstances && image.status === "active" && Boolean(image.published_revision);
   const projects = useQuery(tenantProjectsQuery(tenant));
-  const builds = useQuery({ ...recentBuildsQuery(tenant, image.id), enabled: canManage });
+  const builds = useQuery({
+    ...recentBuildsQuery(tenant, image.id, { poll: false }),
+    enabled: canManage,
+  });
   const revisions = useQuery({ ...revisionsQuery(tenant, image.id), enabled: canManage });
   const [deleting, setDeleting] = useState(false);
   const [publishing, setPublishing] = useState<number | null>(null);

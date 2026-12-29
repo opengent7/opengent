@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { EgressPage, type EgressSearch } from "~/features/config/components/EgressPage";
@@ -27,6 +27,15 @@ const PENDING = {
   created_at: "2026-10-10T00:00:00Z",
 };
 
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ??= () => {};
+});
+
 beforeEach(() => {
   vi.spyOn(api.egress, "listRuleRequests").mockImplementation((async (args: {
     query?: { status?: string };
@@ -46,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   mockNavigateImpl = undefined;
 });
@@ -100,5 +110,30 @@ describe("EgressPage", () => {
       "aria-selected",
       "true",
     );
+  });
+
+  it("does not fetch or poll instances on Blocks tab until the instance picker opens", async () => {
+    vi.useFakeTimers();
+    const listInstances = vi.spyOn(api.instances, "list").mockResolvedValue({
+      items: [{ id: "ins_1", name: "dev-box", state: "starting" }],
+    } as never);
+
+    setup({ tab: "blocks", status: "pending" });
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(listInstances).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("combobox", { name: "实例" }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(listInstances).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_000);
+    });
+    expect(listInstances).toHaveBeenCalledTimes(1);
   });
 });

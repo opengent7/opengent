@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -47,7 +47,10 @@ const ACTIVE_ROLLOUT: Rollout = {
   },
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("RuntimeRolloutsSection rollback", () => {
   it("opens confirmation dialog with optional reason and calls rollbackRuntimeRollout", async () => {
@@ -97,6 +100,30 @@ describe("RuntimeRolloutsSection rollback", () => {
         path: { rollout: "rrl_1" },
         body: { reason: "target runtime regression" },
       }),
+    );
+  });
+
+  it("polls only the first page of rollouts instead of collecting full multi-page history every 15s", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const listRollouts = vi.spyOn(api.runtimes, "listRollouts").mockResolvedValue({
+      items: [ACTIVE_ROLLOUT],
+      next_page_token: "p2",
+    });
+
+    renderWithQueryClient(<RuntimeRolloutsSection versions={[VERSION]} />);
+
+    await waitFor(() => expect(listRollouts).toHaveBeenCalledTimes(1));
+    expect(listRollouts).toHaveBeenLastCalledWith(
+      expect.objectContaining({ query: { page_size: 200 } }),
+    );
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(15_200);
+    });
+
+    expect(listRollouts).toHaveBeenCalledTimes(2);
+    expect(listRollouts.mock.calls.every(([args]) => args?.query?.page_token === undefined)).toBe(
+      true,
     );
   });
 });

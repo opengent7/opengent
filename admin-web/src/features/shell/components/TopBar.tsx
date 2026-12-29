@@ -31,6 +31,8 @@ function RunningInstancesCapsule() {
   const stats = useQuery({
     ...dashboardInstanceStatsQuery(tenantSlug),
     enabled: enabled && Boolean(tenantSlug),
+    staleTime: 60_000,
+    refetchInterval: false,
     retry: false,
   });
 

@@ -246,17 +246,79 @@ function registerPoller(
   };
 }
 
+const SNAPSHOT_AFFECTING_ACTIONS = new Set<InstanceAction>([
+  "snapshot",
+  "rebuild",
+  "restore",
+  "archive",
+  "delete",
+  "forceDelete",
+]);
+const AGENT_VERSION_AFFECTING_ACTIONS = new Set<InstanceAction>(["upgrade", "rebuild"]);
+const INFINITE_DETAIL_FEEDS = new Set(["snapshots", "operations", "events"]);
+
+export type InvalidateInstanceViewsOptions = {
+  action?: InstanceAction;
+};
+
+type InfinitePagesShape = {
+  pages: readonly unknown[];
+  pageParams: readonly unknown[];
+};
+
+function isMultiPageInfiniteData(data: unknown): data is InfinitePagesShape {
+  if (!data || typeof data !== "object") return false;
+  const candidate = data as Partial<InfinitePagesShape>;
+  return (
+    Array.isArray(candidate.pages) &&
+    Array.isArray(candidate.pageParams) &&
+    candidate.pages.length > 1
+  );
+}
+
 export async function invalidateInstanceViews(
   queryClient: QueryClient,
   tenant: string,
   ids: readonly string[] = [],
+  options?: InvalidateInstanceViewsOptions,
 ): Promise<void> {
   const affected = new Set(ids);
+  const includeSnapshots = !options?.action || SNAPSHOT_AFFECTING_ACTIONS.has(options.action);
+  const includeAgentVersions =
+    options?.action !== undefined && AGENT_VERSION_AFFECTING_ACTIONS.has(options.action);
+  const allowedDetailSubkeys = new Set<string>(["operations", "events"]);
+  if (includeSnapshots) allowedDetailSubkeys.add("snapshots");
+  if (includeAgentVersions) allowedDetailSubkeys.add("agent-versions");
+
+  if (affected.size > 0 && typeof queryClient.setQueriesData === "function") {
+    queryClient.setQueriesData(
+      {
+        queryKey: [...instanceKeys.all(tenant), "detail"],
+        predicate: ({ queryKey }) =>
+          affected.has(String(queryKey[4])) &&
+          typeof queryKey[5] === "string" &&
+          INFINITE_DETAIL_FEEDS.has(queryKey[5]) &&
+          allowedDetailSubkeys.has(queryKey[5]),
+      },
+      (old: unknown) =>
+        isMultiPageInfiniteData(old)
+          ? {
+              pages: old.pages.slice(0, 1),
+              pageParams: old.pageParams.slice(0, 1),
+            }
+          : old,
+    );
+  }
+
   await Promise.all([
     queryClient.invalidateQueries({ queryKey: instanceKeys.lists(tenant) }),
     queryClient.invalidateQueries({
       queryKey: [...instanceKeys.all(tenant), "detail"],
-      predicate: ({ queryKey }) => affected.has(String(queryKey[4])),
+      predicate: ({ queryKey }) => {
+        if (!affected.has(String(queryKey[4]))) return false;
+        if (queryKey.length === 5) return true;
+        return typeof queryKey[5] === "string" && allowedDetailSubkeys.has(queryKey[5]);
+      },
     }),
     queryClient.invalidateQueries({ queryKey: dashboardKeys.instanceStats(tenant) }),
     queryClient.invalidateQueries({ queryKey: dashboardKeys.operationsAll(tenant) }),
@@ -353,15 +415,17 @@ async function executeInstanceAction(args: {
   controllersByTenant: Map<string, Set<AbortController>>;
 }): Promise<void> {
   const { tenant, action, inst, opts, t, i18n, queryClient, router, controllersByTenant } = args;
+  const refreshSummary = () =>
+    Promise.all(
+      instanceSummaryFilters(tenant, inst.id).map((filter) =>
+        queryClient.invalidateQueries(filter),
+      ),
+    );
   const refresh = () => {
     if (action === "pin" || action === "unpin") {
-      return Promise.all(
-        instanceSummaryFilters(tenant, inst.id).map((filter) =>
-          queryClient.invalidateQueries(filter),
-        ),
-      );
+      return refreshSummary();
     }
-    return invalidateInstanceViews(queryClient, tenant, [inst.id]);
+    return invalidateInstanceViews(queryClient, tenant, [inst.id], { action });
   };
   const { ac, release } = registerPoller(tenant, controllersByTenant);
   let result: unknown;
@@ -385,13 +449,13 @@ async function executeInstanceAction(args: {
     release();
     return;
   }
-  void refresh();
   const res = result as
     | { operation?: { id: string; status: string }; waiting_image?: boolean }
     | undefined;
   const op = res?.operation;
   if (action === "upgrade" && res?.waiting_image) {
     release();
+    void refresh();
     toast.add({
       type: "info",
       title: t("upgrade.waitingImage"),
@@ -401,6 +465,7 @@ async function executeInstanceAction(args: {
   }
   if (!op || op.status === "succeeded") {
     release();
+    void refresh();
     toast.add({
       type: "success",
       title:
@@ -410,6 +475,7 @@ async function executeInstanceAction(args: {
     });
     return;
   }
+  void refreshSummary();
   const progress = toast.add({
     type: "loading",
     title: t(`actions.${action}.running`, { name: inst.name }),
@@ -694,6 +760,7 @@ async function executeBulkInstanceAction(args: {
         queryClient,
         tenant,
         targets.map((target) => target.id),
+        { action },
       );
     }
   }

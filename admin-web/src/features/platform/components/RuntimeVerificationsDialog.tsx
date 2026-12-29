@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { PackageIcon } from "~/components/icons";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { backoffPollInterval } from "~/api/polling";
@@ -8,7 +9,8 @@ import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "~/components/ui/dialog";
 import { Spinner } from "~/components/ui/spinner";
-import { runtimeVerificationsQuery } from "~/features/platform/api";
+import { runtimeVerificationsPageQuery } from "~/features/platform/api";
+import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
@@ -27,19 +29,28 @@ type RuntimeVerificationsDialogProps = { version: string; onClose: () => void };
 export function RuntimeVerificationsDialog({ version, onClose }: RuntimeVerificationsDialogProps) {
   const { t, i18n } = useTranslation(["platform", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
+  const [cursor, setCursor] = useState<string | undefined>();
   const query = useQuery({
-    ...runtimeVerificationsQuery(version),
+    ...runtimeVerificationsPageQuery(version, cursor),
     refetchInterval: (q) =>
       backoffPollInterval(
-        q.state.data?.some((v) => v.status === "pending" || v.status === "running")
+        cursor === undefined &&
+          q.state.data?.items.some((v) => v.status === "pending" || v.status === "running")
           ? VERIFICATION_POLL_INTERVAL_MS
           : false,
         q,
       ),
   });
-  const hasActive = Boolean(
-    query.data?.some((v) => v.status === "pending" || v.status === "running"),
+  const pagination = useCursorPage(
+    cursor,
+    setCursor,
+    query.data?.next_page_token,
+    query.isPlaceholderData,
+    { list: "runtime_verifications", version },
   );
+  const hasActive =
+    cursor === undefined &&
+    Boolean(query.data?.items.some((v) => v.status === "pending" || v.status === "running"));
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[85dvh] overflow-y-auto sm:max-w-3xl">
@@ -130,11 +141,13 @@ export function RuntimeVerificationsDialog({ version, onClose }: RuntimeVerifica
               ),
             },
           ]}
-          data={query.data}
+          data={query.data?.items}
           isPending={query.isPending}
+          isRefreshing={query.isFetching && !query.isPending && query.isPlaceholderData}
           error={query.error}
           onRetry={() => void query.refetch()}
           getRowId={(r) => r.id}
+          pagination={pagination}
           empty={{ icon: PackageIcon, title: t("platform:verification.empty") }}
         />
       </DialogContent>

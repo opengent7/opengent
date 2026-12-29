@@ -191,8 +191,17 @@ export const scanQuery = (tenant: string, buildId: string, version: string) =>
 
 const RECENT_BUILDS = 200;
 
-export const recentBuildsPageQuery = (tenant: string, id: string) =>
-  queryOptions({
+export type RecentBuildsOptions = {
+  poll?: boolean;
+};
+
+export const recentBuildsPageQuery = (
+  tenant: string,
+  id: string,
+  options?: RecentBuildsOptions,
+) => {
+  const poll = options?.poll ?? true;
+  return queryOptions({
     queryKey: customImageKeys.recentBuilds(tenant, id),
     queryFn: ({ signal }) =>
       api.customImages.listBuilds({
@@ -201,16 +210,19 @@ export const recentBuildsPageQuery = (tenant: string, id: string) =>
         query: { page_size: RECENT_BUILDS },
         signal,
       }),
-    refetchInterval: (q) =>
-      backoffPollInterval(
-        q.state.data?.items.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
-        q,
-      ),
+    refetchInterval: poll
+      ? (q) =>
+          backoffPollInterval(
+            q.state.data?.items.some((b) => buildInProgress(b.status)) ? POLL_MS : false,
+            q,
+          )
+      : false,
   });
+};
 
-export const recentBuildsQuery = (tenant: string, id: string) =>
+export const recentBuildsQuery = (tenant: string, id: string, options?: RecentBuildsOptions) =>
   queryOptions({
-    ...recentBuildsPageQuery(tenant, id),
+    ...recentBuildsPageQuery(tenant, id, { poll: options?.poll ?? false }),
     select: (data) => data.items,
   });
 

@@ -238,9 +238,14 @@ function Blocks({ tenant, search, set }: BlocksProps) {
     ports?: string;
     projectId?: string;
   } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
   const [instanceSearch, setInstanceSearch] = useState("");
   const debouncedInstanceSearch = useDebouncedValue(instanceSearch.trim(), 250);
-  const instances = useQuery(instancesQuery(tenant, { q: debouncedInstanceSearch || undefined }));
+  const instances = useQuery({
+    ...instancesQuery(tenant, { q: debouncedInstanceSearch || undefined }),
+    enabled: pickerOpen,
+    refetchInterval: false,
+  });
   const instanceItems = instances.data?.items ?? [];
   const instanceById = new Map(instanceItems.map((inst) => [inst.id, inst]));
   const ALL_INSTANCES = "__all__";
@@ -393,6 +398,7 @@ function Blocks({ tenant, search, set }: BlocksProps) {
                 options={instanceOptions}
                 search={instanceSearch}
                 onSearchChange={setInstanceSearch}
+                onOpenChange={setPickerOpen}
                 onChange={(o) => {
                   setInstanceSearch("");
                   set({

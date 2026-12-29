@@ -80,10 +80,23 @@ export function PoliciesPage({ tenant, cursor, tab, onTabChange }: PoliciesPageP
   const [deleting, setDeleting] = useState<GatewayPolicy | null>(null);
   const [simOpen, setSimOpen] = useState(false);
 
-  const query = useQuery({ ...gatewayPoliciesQuery(tenant, cursor), enabled: canRead });
-  const projectsQuery = useQuery({ ...tenantProjectsQuery(tenant), enabled: canRead });
-  const providersQuery = useQuery({ ...allGatewayProvidersQuery(tenant), enabled: canManage });
-  const routeGroupsQuery = useQuery({ ...allRouteGroupsQuery(tenant), enabled: canManage });
+  const needsDialogRefs = Boolean(editing || simOpen);
+  const query = useQuery({
+    ...gatewayPoliciesQuery(tenant, cursor),
+    enabled: canRead && activeTab === "rules",
+  });
+  const projectsQuery = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: canRead && (activeTab === "rules" || needsDialogRefs),
+  });
+  const providersQuery = useQuery({
+    ...allGatewayProvidersQuery(tenant),
+    enabled: canManage && needsDialogRefs,
+  });
+  const routeGroupsQuery = useQuery({
+    ...allRouteGroupsQuery(tenant),
+    enabled: canManage && needsDialogRefs,
+  });
 
   const pagination = useCursorPage(
     cursor,

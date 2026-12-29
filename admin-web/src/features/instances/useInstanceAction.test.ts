@@ -49,7 +49,12 @@ vi.mock("@tanstack/react-query", async (importOriginal) => {
 });
 
 import { dashboardKeys } from "~/features/dashboard/api";
-import { instanceKeys } from "~/features/instances/api";
+import {
+  instanceEventsQuery,
+  instanceKeys,
+  instanceOperationsQuery,
+  instanceSnapshotsQuery,
+} from "~/features/instances/api";
 import {
   abortActiveOperationPollers,
   BULK_ACTION_CONCURRENCY,
@@ -124,6 +129,107 @@ describe("invalidateInstanceViews", () => {
     expect(queryClient.getQueryState(opsListKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(opDetailKey)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(usageKey)?.isInvalidated).toBe(false);
+  });
+
+  it("narrows detail subqueries per action and trims multi-page infinite feeds to page 0 before invalidating", async () => {
+    const queryClient = new QueryClient();
+    const detail = instanceKeys.detail("acme", "ins_1");
+    const snapshotsKey = [...detail, "snapshots"];
+    const operationsKey = [...detail, "operations"];
+    const eventsKey = [...detail, "events"];
+    const capsKey = [...detail, "capabilities"];
+    const secretsKey = [...detail, "secret-bindings"];
+    const agentVersionsKey = [...detail, "agent-versions"];
+
+    const tenPages = {
+      pages: Array.from({ length: 10 }, (_, i) => ({
+        items: [{ id: `item_${i}` }],
+        next_page_token: i < 9 ? `p${i + 1}` : undefined,
+      })),
+      pageParams: [undefined, ...Array.from({ length: 9 }, (_, i) => `p${i + 1}`)],
+    };
+
+    const seed = () => {
+      queryClient.setQueryData(detail, { id: "ins_1" });
+      queryClient.setQueryData(snapshotsKey, tenPages);
+      queryClient.setQueryData(operationsKey, tenPages);
+      queryClient.setQueryData(eventsKey, tenPages);
+      queryClient.setQueryData(capsKey, { items: [] });
+      queryClient.setQueryData(secretsKey, { items: [] });
+      queryClient.setQueryData(agentVersionsKey, { items: [] });
+    };
+
+    seed();
+    await invalidateInstanceViews(queryClient, "acme", ["ins_1"], { action: "stop" });
+
+    expect(queryClient.getQueryState(detail)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(operationsKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(eventsKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(snapshotsKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(capsKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(secretsKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(agentVersionsKey)?.isInvalidated).toBe(false);
+    expect((queryClient.getQueryData(operationsKey) as typeof tenPages).pages).toHaveLength(1);
+    expect((queryClient.getQueryData(eventsKey) as typeof tenPages).pages).toHaveLength(1);
+    expect((queryClient.getQueryData(snapshotsKey) as typeof tenPages).pages).toHaveLength(10);
+
+    seed();
+    await invalidateInstanceViews(queryClient, "acme", ["ins_1"], { action: "snapshot" });
+    expect(queryClient.getQueryState(snapshotsKey)?.isInvalidated).toBe(true);
+    expect((queryClient.getQueryData(snapshotsKey) as typeof tenPages).pages).toHaveLength(1);
+    expect(queryClient.getQueryState(agentVersionsKey)?.isInvalidated).toBe(false);
+
+    seed();
+    await invalidateInstanceViews(queryClient, "acme", ["ins_1"], { action: "upgrade" });
+    expect(queryClient.getQueryState(agentVersionsKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(snapshotsKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(capsKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(secretsKey)?.isInvalidated).toBe(false);
+  });
+
+  it("stops background infinite query refetchInterval once more than 1 page is loaded", () => {
+    const snapInterval = instanceSnapshotsQuery("acme", "ins_1").refetchInterval;
+    const opsInterval = instanceOperationsQuery("acme", "ins_1", true).refetchInterval;
+    const evtsInterval = instanceEventsQuery("acme", "ins_1", true).refetchInterval;
+    if (
+      typeof snapInterval !== "function" ||
+      typeof opsInterval !== "function" ||
+      typeof evtsInterval !== "function"
+    ) {
+      throw new Error("expected refetchInterval functions");
+    }
+
+    const onePageSnap = {
+      state: {
+        status: "success",
+        data: { pages: [{ items: [{ status: "uploading" }] }], pageParams: [undefined] },
+      },
+    } as never;
+    const twoPageSnap = {
+      state: {
+        status: "success",
+        data: {
+          pages: [{ items: [{ status: "uploading" }] }, { items: [{ status: "available" }] }],
+          pageParams: [undefined, "p2"],
+        },
+      },
+    } as never;
+    expect(snapInterval(onePageSnap)).toBe(3000);
+    expect(snapInterval(twoPageSnap)).toBe(false);
+
+    const onePage = {
+      state: { status: "success", data: { pages: [{ items: [] }], pageParams: [undefined] } },
+    } as never;
+    const twoPages = {
+      state: {
+        status: "success",
+        data: { pages: [{ items: [] }, { items: [] }], pageParams: [undefined, "p2"] },
+      },
+    } as never;
+    expect(opsInterval(onePage)).toBe(3000);
+    expect(opsInterval(twoPages)).toBe(false);
+    expect(evtsInterval(onePage)).toBe(3000);
+    expect(evtsInterval(twoPages)).toBe(false);
   });
 });
 
@@ -586,5 +692,43 @@ describe("Runtime upgrade responses", () => {
       "toast",
       expect.objectContaining({ type: "success" }),
     );
+  });
+
+  it("defers heavy view invalidation until async operation completion instead of blasting twice", async () => {
+    let resolveOp!: (v: unknown) => void;
+    mocks.stop.mockResolvedValueOnce({ operation: { id: "op_stop", status: "queued" } });
+    mocks.getOperation.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveOp = resolve;
+        }),
+    );
+
+    const { result } = renderHook(() => useInstanceAction("acme"));
+    await act(() => result.current("stop", { id: "ins_1", name: "Development" }));
+
+    expect(mocks.invalidateQueries).toHaveBeenCalledTimes(2);
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: instanceKeys.lists("acme"),
+    });
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: instanceKeys.detail("acme", "ins_1"),
+      exact: true,
+    });
+    expect(mocks.invalidateQueries).not.toHaveBeenCalledWith({
+      queryKey: dashboardKeys.instanceStats("acme"),
+    });
+
+    mocks.invalidateQueries.mockClear();
+    resolveOp({ id: "op_stop", status: "succeeded" });
+
+    await waitFor(() =>
+      expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: dashboardKeys.instanceStats("acme"),
+      }),
+    );
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: operationKeys.lists("acme"),
+    });
   });
 });

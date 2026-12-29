@@ -223,17 +223,38 @@ export const signupRequestsQuery = (
     gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
+export const runtimeVerificationsPageQuery = (version: string, cursor?: string) =>
+  queryOptions({
+    queryKey: [...platformKeys.verifications(version), "page", cursor ?? ""] as const,
+    queryFn: ({ signal }) =>
+      api.runtimes.listVerifications({
+        path: { runtime_version: version },
+        query: { page_size: 100, ...(cursor ? { page_token: cursor } : {}) },
+        signal,
+      }),
+    placeholderData: keepPreviousData,
+    gcTime: LIST_QUERY_GC_TIME_MS,
+    refetchInterval: (q) =>
+      backoffPollInterval(
+        cursor === undefined &&
+          q.state.data?.items.some((v) => v.status === "pending" || v.status === "running")
+          ? 15_000
+          : false,
+        q,
+      ),
+  });
+
 export const runtimeVerificationsQuery = (version: string) =>
   queryOptions({
     queryKey: platformKeys.verifications(version),
-    queryFn: ({ signal }) =>
-      collect((page_token) =>
-        api.runtimes.listVerifications({
-          path: { runtime_version: version },
-          query: { page_size: 100, page_token },
-          signal,
-        }),
-      ),
+    queryFn: async ({ signal }) => {
+      const page = await api.runtimes.listVerifications({
+        path: { runtime_version: version },
+        query: { page_size: 100 },
+        signal,
+      });
+      return page.items;
+    },
     refetchInterval: (q) =>
       backoffPollInterval(
         q.state.data?.some((v) => v.status === "pending" || v.status === "running")
@@ -373,10 +394,10 @@ export const multiCloudRolloutQuery = () =>
 export const rolloutsQuery = () =>
   queryOptions({
     queryKey: platformKeys.rollouts(),
-    queryFn: ({ signal }) =>
-      collect((page_token) =>
-        api.runtimes.listRollouts({ query: { page_size: 200, page_token }, signal }),
-      ),
+    queryFn: async ({ signal }) => {
+      const page = await api.runtimes.listRollouts({ query: { page_size: 200 }, signal });
+      return page.items;
+    },
     refetchInterval: (q) =>
       backoffPollInterval(
         q.state.data?.some((r) => r.status === "active" || r.rollback_status === "rolling_back")
