@@ -383,6 +383,157 @@ describe("backoffPollInterval", () => {
       ),
     ).toBe(6_000);
   });
+
+  it("cancels oversized streaming 429 JSON bodies promptly without Content-Length or with spoofed Content-Length", async () => {
+    const encoder = new TextEncoder();
+
+    const makeChunkedStream = (chunks: Uint8Array[]) => {
+      let index = 0;
+      let pulls = 0;
+      let cancelled = false;
+      const stream = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            pulls += 1;
+            const next = chunks[index];
+            index += 1;
+            if (next) {
+              controller.enqueue(next);
+            } else {
+              controller.close();
+            }
+          },
+          cancel() {
+            cancelled = true;
+          },
+        },
+        { highWaterMark: 0 },
+      );
+      return { stream, getPulls: () => pulls, isCancelled: () => cancelled };
+    };
+
+    const bigJson = JSON.stringify({
+      error: {
+        code: "RATE_LIMITED",
+        message: "x".repeat(160_000),
+      },
+    });
+    const bigBytes = encoder.encode(bigJson);
+    const chunkSize = 16_384;
+    const bigChunks: Uint8Array[] = [];
+    for (let offset = 0; offset < bigBytes.byteLength; offset += chunkSize) {
+      bigChunks.push(bigBytes.subarray(offset, offset + chunkSize));
+    }
+
+    const chunkedNoLength = makeChunkedStream(bigChunks);
+    const noLengthClient = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(
+        async () =>
+          new Response(chunkedNoLength.stream, {
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: { "Content-Type": "application/json", "Retry-After": "45" },
+          }),
+      ),
+    });
+    const noLengthErr = await noLengthClient.tenants.list().catch((e: unknown) => e);
+    expect(chunkedNoLength.isCancelled()).toBe(true);
+    expect(chunkedNoLength.getPulls()).toBe(5);
+    expect(chunkedNoLength.getPulls()).toBeLessThan(bigChunks.length);
+    expect(noLengthErr).toBeInstanceOf(OpenGentApiError);
+    expect((noLengthErr as OpenGentApiError).code).toBe("UNKNOWN");
+    expect((noLengthErr as OpenGentApiError).message).toBe("Too Many Requests");
+    expect((noLengthErr as OpenGentApiError).requestId).toBeUndefined();
+    expect((noLengthErr as OpenGentApiError).details).toEqual({ retry_after_seconds: 45 });
+
+    const spoofedLength = makeChunkedStream(bigChunks);
+    const spoofedClient = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(
+        async () =>
+          new Response(spoofedLength.stream, {
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: {
+              "Content-Type": "application/json",
+              "Content-Length": "100",
+              "Retry-After": "30",
+              "X-Request-ID": "req_spoofed_len",
+            },
+          }),
+      ),
+    });
+    const spoofedErr = await spoofedClient.tenants.list().catch((e: unknown) => e);
+    expect(spoofedLength.isCancelled()).toBe(true);
+    expect(spoofedLength.getPulls()).toBe(5);
+    expect(spoofedLength.getPulls()).toBeLessThan(bigChunks.length);
+    expect(spoofedErr).toBeInstanceOf(OpenGentApiError);
+    expect((spoofedErr as OpenGentApiError).code).toBe("UNKNOWN");
+    expect((spoofedErr as OpenGentApiError).requestId).toBe("req_spoofed_len");
+    expect((spoofedErr as OpenGentApiError).details).toEqual({ retry_after_seconds: 30 });
+
+    const declaredHuge = makeChunkedStream(bigChunks);
+    const declaredHugeClient = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(
+        async () =>
+          new Response(declaredHuge.stream, {
+            status: 429,
+            statusText: "Too Many Requests",
+            headers: {
+              "Content-Type": "application/json",
+              "Content-Length": "200000",
+              "Retry-After": "20",
+            },
+          }),
+      ),
+    });
+    const declaredHugeErr = await declaredHugeClient.tenants.list().catch((e: unknown) => e);
+    expect(declaredHuge.isCancelled()).toBe(true);
+    expect(declaredHuge.getPulls()).toBe(0);
+    expect((declaredHugeErr as OpenGentApiError).code).toBe("UNKNOWN");
+    expect((declaredHugeErr as OpenGentApiError).details).toEqual({ retry_after_seconds: 20 });
+
+    const exactEnvelopePrefix = '{"error":{"code":"RATE_LIMITED","message":"';
+    const exactEnvelopeSuffix = '","details":{"scope":"edge"}}}';
+    const paddingLen =
+      65_536 -
+      encoder.encode(exactEnvelopePrefix).byteLength -
+      encoder.encode(exactEnvelopeSuffix).byteLength -
+      3;
+    const exactPayload = `${exactEnvelopePrefix}${"a".repeat(paddingLen)}中${exactEnvelopeSuffix}`;
+    const exactBytes = encoder.encode(exactPayload);
+    expect(exactBytes.byteLength).toBe(65_536);
+    const splitAt = exactBytes.byteLength - encoder.encode(exactEnvelopeSuffix).byteLength - 1;
+    const exactStream = makeChunkedStream([
+      exactBytes.subarray(0, splitAt),
+      exactBytes.subarray(splitAt),
+    ]);
+    const exactClient = createClient({
+      baseUrl: "https://og.test",
+      retry: { attempts: 1 },
+      fetch: wrapFetchWithRetryAfter(
+        async () =>
+          new Response(exactStream.stream, {
+            status: 429,
+            headers: { "Content-Type": "application/json", "Retry-After": "50" },
+          }),
+      ),
+    });
+    const exactErr = await exactClient.tenants.list().catch((e: unknown) => e);
+    expect(exactStream.isCancelled()).toBe(false);
+    expect(exactErr).toBeInstanceOf(OpenGentApiError);
+    expect((exactErr as OpenGentApiError).code).toBe("RATE_LIMITED");
+    expect((exactErr as OpenGentApiError).message.endsWith("中")).toBe(true);
+    expect((exactErr as OpenGentApiError).details).toEqual({
+      scope: "edge",
+      retry_after_seconds: 50,
+    });
+  });
 });
 
 describe("shouldRetry & ensureRouteQueryData", () => {

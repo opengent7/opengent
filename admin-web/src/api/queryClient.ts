@@ -77,6 +77,49 @@ function synthesizeRateLimitBody(response: Response, retryAfterSeconds: number):
   });
 }
 
+async function readBoundedText(response: Response, maxBytes: number): Promise<string | null> {
+  const declaredLength = Number(response.headers.get("Content-Length"));
+  if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+    void response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (response.body) {
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let totalBytes = 0;
+    let text = "";
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          return null;
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+      text += decoder.decode();
+      return text;
+    } catch {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  try {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) {
+      return null;
+    }
+    return text;
+  } catch {
+    return null;
+  }
+}
+
 export function wrapFetchWithRetryAfter(baseFetch?: typeof fetch): typeof fetch {
   return async (input, init) => {
     const response = await (baseFetch ?? globalThis.fetch)(input, init);
@@ -89,11 +132,7 @@ export function wrapFetchWithRetryAfter(baseFetch?: typeof fetch): typeof fetch 
     }
     const contentType = response.headers.get("Content-Type")?.split(";")[0]?.trim().toLowerCase();
     const isJson = contentType === "application/json" || Boolean(contentType?.endsWith("+json"));
-    const declaredLength = Number(response.headers.get("Content-Length"));
-    if (
-      !isJson ||
-      (Number.isFinite(declaredLength) && declaredLength > MAX_RETRY_AFTER_JSON_BYTES)
-    ) {
+    if (!isJson) {
       void response.body?.cancel().catch(() => undefined);
       return buildWrapped429Response(
         response,
@@ -101,10 +140,8 @@ export function wrapFetchWithRetryAfter(baseFetch?: typeof fetch): typeof fetch 
         true,
       );
     }
-    let text: string;
-    try {
-      text = await response.text();
-    } catch {
+    const text = await readBoundedText(response, MAX_RETRY_AFTER_JSON_BYTES);
+    if (text === null) {
       return buildWrapped429Response(
         response,
         synthesizeRateLimitBody(response, retryAfterSeconds),
