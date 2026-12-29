@@ -3271,6 +3271,108 @@ test("detect-publish-targets.sh lazy Go graph, Unicode header lexer, fail-closed
     assert.deepEqual(declUnusedR.platform_targets, []);
     assert.equal(declUnusedR.need_runtime, false, "unreferenced domain file must stay isolated (no false fallback_all)");
 
+    // 1e) Hex/numeric literal boundary matrix (`0xFE+Helper`, `0x1e-Helper`, `0x1p+2`, `1e+2`, `0x1p+Helper` negative)
+    //     AND side-effecting package-level var initializers (`var (Unused = register())`, `var Unused2 = register()`, `var _ = register()`).
+    const synthHexInit = join(work, "synth-hex-init");
+    for (const rel of [
+      "scripts",
+      "server/cmd/server",
+      "server/cmd/og-init",
+      "server/internal/domain",
+    ]) {
+      mkdirSync(join(synthHexInit, rel), { recursive: true });
+    }
+    writeFileSync(
+      join(synthHexInit, "scripts/detect-publish-targets.sh"),
+      readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(synthHexInit, "server/cmd/server/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = domain.ServerOnly }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/cmd/og-init/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = domain.UsedHexPlus; _ = domain.UsedHexMinus; _ = domain.UsedExpNums }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(join(synthHexInit, "server/internal/domain/server_only.go"), "package domain\nconst ServerOnly = 1\n");
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/hex_users.go"),
+      [
+        "package domain",
+        "const UsedHexPlus = 0xFE+HelperHexPlus",
+        "const UsedHexMinus = 0x1e-HelperHexMinus",
+        "const UsedExpNums = 0x1p+2 + 1e+2",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/helper_hex_plus.go"),
+      "package domain\nconst OtherHexPlus = 0\nconst HelperHexPlus = 1\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/helper_hex_minus.go"),
+      "package domain\nconst OtherHexMinus = 0\nconst HelperHexMinus = 1\n",
+    );
+    // Pure stdlib errors.New on an unreferenced file must NOT trigger runtime (keeps alert.go-style isolation).
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/pure_err.go"),
+      'package domain\nimport "errors"\nvar ErrPureUnused = errors.New("pure")\n',
+    );
+    // Side-effecting var initializers: grouped `var (Unused = registerGroup())`, single `var Unused2 = registerSingle()`, blank `var _ = registerBlank()`
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/var_init_group.go"),
+      "package domain\nconst OtherGroup = 0\nvar (\n  UnusedGroup = registerGroup()\n)\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/var_init_single.go"),
+      "package domain\nconst OtherSingle = 0\nvar UnusedSingle = registerSingle()\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/var_init_blank.go"),
+      "package domain\nconst OtherBlank = 0\nvar _ = registerBlank()\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/leaf_group.go"),
+      "package domain\nconst OtherLeafGroup = 0\nfunc registerGroup() int { return 1 }\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/leaf_single.go"),
+      "package domain\nconst OtherLeafSingle = 0\nfunc registerSingle() int { return 1 }\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/leaf_blank.go"),
+      "package domain\nconst OtherLeafBlank = 0\nfunc registerBlank() int { return 1 }\n",
+    );
+
+    const [hexPlusR, hexMinusR, pureErrR, leafGroupR, leafSingleR, leafBlankR] = await awaitAllSettledOrThrow([
+      runSynth(synthHexInit, "hex-plus", ["server/internal/domain/helper_hex_plus.go"]),
+      runSynth(synthHexInit, "hex-minus", ["server/internal/domain/helper_hex_minus.go"]),
+      runSynth(synthHexInit, "pure-err", ["server/internal/domain/pure_err.go"]),
+      runSynth(synthHexInit, "leaf-group", ["server/internal/domain/leaf_group.go"]),
+      runSynth(synthHexInit, "leaf-single", ["server/internal/domain/leaf_single.go"]),
+      runSynth(synthHexInit, "leaf-blank", ["server/internal/domain/leaf_blank.go"]),
+    ]);
+    assert.deepEqual(hexPlusR.platform_targets, []);
+    assert.equal(hexPlusR.need_runtime, true, "0xFE+HelperHexPlus must NOT swallow +HelperHexPlus");
+    assert.deepEqual(hexMinusR.platform_targets, []);
+    assert.equal(hexMinusR.need_runtime, true, "0x1e-HelperHexMinus must NOT swallow -HelperHexMinus");
+    assert.deepEqual(pureErrR.platform_targets, []);
+    assert.equal(pureErrR.need_runtime, false, "unreferenced pure errors.New var must stay isolated");
+    assert.deepEqual(leafGroupR.platform_targets, ["server"]);
+    assert.equal(leafGroupR.need_runtime, true, "var (UnusedGroup = registerGroup()) must trigger runtime on leaf_group.go");
+    assert.deepEqual(leafSingleR.platform_targets, ["server"]);
+    assert.equal(leafSingleR.need_runtime, true, "var UnusedSingle = registerSingle() must trigger runtime on leaf_single.go");
+    assert.deepEqual(leafBlankR.platform_targets, ["server"]);
+    assert.equal(leafBlankR.need_runtime, true, "var _ = registerBlank() must trigger runtime on leaf_blank.go");
+
     // 2) Unparseable Go fail-closed fallback:
     //    (a) Unterminated block comment in cmd/server/main.go conservatively treats cmd/server as importing all pkgs.
     //    (b) Unterminated raw string in changed internal/broken/b.go conservatively triggers ALL cmds (including runtime).

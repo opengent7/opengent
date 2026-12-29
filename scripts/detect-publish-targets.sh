@@ -361,6 +361,31 @@ _GO_KEYWORDS = frozenset({
 _GO_ASI_KEYWORDS = frozenset({"break", "continue", "fallthrough", "return"})
 
 
+_PURE_VAR_CONSTRUCTORS = frozenset({
+    ("errors", "New"),
+    ("fmt", "Errorf"),
+    ("regexp", "MustCompile"),
+    ("net/netip", "MustParsePrefix"),
+    ("net/netip", "MustParseAddr"),
+    ("math/big", "NewRat"),
+    ("math/big", "NewInt"),
+    ("time", "Date"),
+    ("golang.org/x/net/idna", "New"),
+    ("golang.org/x/net/idna", "MapForLookup"),
+    ("golang.org/x/net/idna", "StrictDomainName"),
+    ("golang.org/x/net/idna", "CheckHyphens"),
+    ("golang.org/x/net/idna", "BidiRule"),
+})
+_PURE_GO_BUILTINS = frozenset({
+    "bool", "byte", "rune", "string",
+    "int", "int8", "int16", "int32", "int64",
+    "uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
+    "float32", "float64", "complex64", "complex128",
+    "append", "make", "new", "len", "cap", "complex", "real", "imag", "min", "max",
+})
+_HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
+
+
 def _token_triggers_asi(tok):
     kind, val = tok
     if kind in ("ident", "lit"):
@@ -411,14 +436,14 @@ def tokenize_go_with_asi(src):
             end = src.find("`", i + 1)
             if end < 0:
                 return None
-            tokens.append(("lit", ""))
+            tokens.append(("lit", src[i + 1 : end].replace("\r", "")))
             i = end + 1
             continue
         if ch == '"':
-            _, next_i, ok = _scan_go_interpreted_string(src, i)
+            val, next_i, ok = _scan_go_interpreted_string(src, i)
             if not ok:
                 return None
-            tokens.append(("lit", ""))
+            tokens.append(("lit", val))
             i = next_i
             continue
         if ch == "'":
@@ -429,15 +454,47 @@ def tokenize_go_with_asi(src):
             i = next_i
             continue
         if ch.isdigit() or (ch == "." and i + 1 < n and src[i + 1].isdigit()):
-            i += 1
-            while i < n:
-                c = src[i]
-                if c in ("e", "E", "p", "P") and i + 1 < n and src[i + 1] in ("+", "-"):
-                    i += 2
-                elif c.isalnum() or c in ("_", "."):
+            if ch == "0" and i + 1 < n and src[i + 1] in ("x", "X"):
+                i += 2
+                while i < n and (src[i] in _HEX_DIGITS or src[i] in ("_", ".")):
                     i += 1
-                else:
-                    break
+                if i < n and src[i] in ("p", "P"):
+                    if i + 2 < n and src[i + 1] in ("+", "-") and src[i + 2].isdigit():
+                        i += 3
+                        while i < n and (src[i].isdigit() or src[i] == "_"):
+                            i += 1
+                    elif i + 1 < n and src[i + 1].isdigit():
+                        i += 2
+                        while i < n and (src[i].isdigit() or src[i] == "_"):
+                            i += 1
+            elif ch == "0" and i + 1 < n and src[i + 1] in ("b", "B"):
+                i += 2
+                while i < n and src[i] in ("0", "1", "_"):
+                    i += 1
+            elif ch == "0" and i + 1 < n and src[i + 1] in ("o", "O"):
+                i += 2
+                while i < n and (src[i] in "01234567" or src[i] == "_"):
+                    i += 1
+            else:
+                if ch == ".":
+                    i += 1
+                while i < n and (src[i].isdigit() or src[i] == "_"):
+                    i += 1
+                if i < n and src[i] == ".":
+                    i += 1
+                    while i < n and (src[i].isdigit() or src[i] == "_"):
+                        i += 1
+                if i < n and src[i] in ("e", "E"):
+                    if i + 2 < n and src[i + 1] in ("+", "-") and src[i + 2].isdigit():
+                        i += 3
+                        while i < n and (src[i].isdigit() or src[i] == "_"):
+                            i += 1
+                    elif i + 1 < n and src[i + 1].isdigit():
+                        i += 2
+                        while i < n and (src[i].isdigit() or src[i] == "_"):
+                            i += 1
+            if i < n and src[i] == "i" and (i + 1 >= n or not _is_go_ident_cont(src[i + 1])):
+                i += 1
             tokens.append(("lit", ""))
             continue
         if _is_go_ident_start(ch):
@@ -481,8 +538,80 @@ def extract_go_top_level_defs(src):
     defs = set()
     has_init = False
     ident_tokens = {val for kind, val in tokens if kind == "ident"}
+    import_aliases = {}
     n = len(tokens)
     matching = {"(": ")", "[": "]", "{": "}"}
+
+    def record_import_spec(spec_toks):
+        if len(spec_toks) == 1 and spec_toks[0][0] == "lit" and spec_toks[0][1]:
+            imp_path = spec_toks[0][1]
+            alias = imp_path.rsplit("/", 1)[-1]
+            import_aliases[alias] = imp_path
+        elif len(spec_toks) == 2 and spec_toks[1][0] == "lit" and spec_toks[1][1]:
+            alias_tok = spec_toks[0]
+            if alias_tok[0] == "ident" and alias_tok[1] != "_":
+                import_aliases[alias_tok[1]] = spec_toks[1][1]
+
+    def rhs_has_impure_call(rhs_toks, has_blank_lhs):
+        m = len(rhs_toks)
+        k = 0
+        while k < m:
+            tk, tv = rhs_toks[k]
+            if tk == "kw" and tv == "func":
+                # Skip function literal signature and body; only flag if immediately invoked (`func() { ... }()`).
+                j = k + 1
+                depth = 0
+                found_body = False
+                while j < m:
+                    jk, jv = rhs_toks[j]
+                    if jk == "punct" and jv in ("(", "[", "{"):
+                        if jv == "{" and depth == 0:
+                            found_body = True
+                        depth += 1
+                    elif jk == "punct" and jv in (")", "]", "}"):
+                        depth -= 1
+                        if depth == 0 and found_body:
+                            j += 1
+                            break
+                    j += 1
+                if found_body and j < m and rhs_toks[j] == ("punct", "("):
+                    return True
+                k = j
+                continue
+            if tk == "punct" and tv == "(" and k > 0:
+                pk, pv = rhs_toks[k - 1]
+                if pk == "ident":
+                    if k >= 3 and rhs_toks[k - 2] == ("punct", ".") and rhs_toks[k - 3][0] == "ident":
+                        pkg_alias = rhs_toks[k - 3][1]
+                        imp_path = import_aliases.get(pkg_alias)
+                        if has_blank_lhs or (imp_path, pv) not in _PURE_VAR_CONSTRUCTORS:
+                            return True
+                    else:
+                        if has_blank_lhs or pv not in _PURE_GO_BUILTINS:
+                            return True
+                elif pk == "punct" and pv in ("]", "}"):
+                    return True
+                elif pk == "punct" and pv == ")":
+                    # Distinguish pointer type conversion `(*T)(nil)` from chained call `fn()()`.
+                    pdepth = 1
+                    back = k - 2
+                    while back >= 0 and pdepth > 0:
+                        if rhs_toks[back] == ("punct", ")"):
+                            pdepth += 1
+                        elif rhs_toks[back] == ("punct", "("):
+                            pdepth -= 1
+                        back -= 1
+                    open_idx = back + 1
+                    is_ptr_conv = (
+                        pdepth == 0
+                        and open_idx + 1 < k - 1
+                        and rhs_toks[open_idx + 1] == ("op", "*")
+                        and (open_idx == 0 or rhs_toks[open_idx - 1][0] != "ident")
+                    )
+                    if not is_ptr_conv:
+                        return True
+            k += 1
+        return False
 
     def skip_balanced(start_idx):
         if start_idx >= n or tokens[start_idx][0] != "punct" or tokens[start_idx][1] not in matching:
@@ -521,9 +650,12 @@ def extract_go_top_level_defs(src):
             j += 1
         return j if not stack else -1
 
-    def parse_value_spec(idx, in_group):
+    def parse_value_spec(idx, in_group, is_var=False):
+        nonlocal has_init
         if idx >= n or tokens[idx][0] != "ident":
             return -1
+        lhs_idents = []
+        lhs_idents.append(tokens[idx][1])
         if tokens[idx][1] != "_":
             defs.add(tokens[idx][1])
         idx += 1
@@ -531,10 +663,32 @@ def extract_go_top_level_defs(src):
             idx += 1
             if idx >= n or tokens[idx][0] != "ident":
                 return -1
+            lhs_idents.append(tokens[idx][1])
             if tokens[idx][1] != "_":
                 defs.add(tokens[idx][1])
             idx += 1
-        return skip_to_semi(idx, in_group=in_group)
+        spec_rest_start = idx
+        end_idx = skip_to_semi(idx, in_group=in_group)
+        if end_idx < 0:
+            return -1
+        if is_var and not has_init:
+            spec_end = end_idx - 1 if (end_idx > spec_rest_start and tokens[end_idx - 1][0] == "semi") else end_idx
+            eq_pos = -1
+            depth = 0
+            for j in range(spec_rest_start, spec_end):
+                jk, jv = tokens[j]
+                if jk == "punct" and jv in matching:
+                    depth += 1
+                elif jk == "punct" and jv in (")", "]", "}"):
+                    depth -= 1
+                elif depth == 0 and jk == "op" and jv == "=":
+                    eq_pos = j
+                    break
+            if eq_pos >= 0:
+                rhs = tokens[eq_pos + 1 : spec_end]
+                if rhs_has_impure_call(rhs, "_" in lhs_idents):
+                    has_init = True
+        return end_idx
 
     def parse_type_spec(idx, in_group):
         if idx >= n or tokens[idx][0] != "ident":
@@ -551,12 +705,12 @@ def extract_go_top_level_defs(src):
         kind, val = tokens[i]
         if kind != "kw":
             return set(), False, set(), False
-        if val in ("package", "import"):
+        if val == "package":
             i = skip_to_semi(i + 1, in_group=False)
             if i < 0:
                 return set(), False, set(), False
             continue
-        if val in ("const", "var"):
+        if val == "import":
             i += 1
             if i >= n:
                 return set(), False, set(), False
@@ -570,13 +724,44 @@ def extract_go_top_level_defs(src):
                     if tokens[i] == ("punct", ")"):
                         i += 1
                         break
-                    i = parse_value_spec(i, in_group=True)
+                    spec_start = i
+                    i = skip_to_semi(i, in_group=True)
+                    if i < 0:
+                        return set(), False, set(), False
+                    spec_end = i - 1 if (i > spec_start and tokens[i - 1][0] == "semi") else i
+                    record_import_spec(tokens[spec_start:spec_end])
+                else:
+                    return set(), False, set(), False
+            else:
+                spec_start = i
+                i = skip_to_semi(i, in_group=False)
+                if i < 0:
+                    return set(), False, set(), False
+                spec_end = i - 1 if (i > spec_start and tokens[i - 1][0] == "semi") else i
+                record_import_spec(tokens[spec_start:spec_end])
+            continue
+        if val in ("const", "var"):
+            is_var = val == "var"
+            i += 1
+            if i >= n:
+                return set(), False, set(), False
+            if tokens[i] == ("punct", "("):
+                i += 1
+                while i < n:
+                    while i < n and tokens[i][0] == "semi":
+                        i += 1
+                    if i >= n:
+                        return set(), False, set(), False
+                    if tokens[i] == ("punct", ")"):
+                        i += 1
+                        break
+                    i = parse_value_spec(i, in_group=True, is_var=is_var)
                     if i < 0:
                         return set(), False, set(), False
                 else:
                     return set(), False, set(), False
             else:
-                i = parse_value_spec(i, in_group=False)
+                i = parse_value_spec(i, in_group=False, is_var=is_var)
                 if i < 0:
                     return set(), False, set(), False
             continue
