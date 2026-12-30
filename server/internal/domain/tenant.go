@@ -5,6 +5,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/opengent7/opengent/server/internal/pkg/tzcache"
 )
 
 var SupportedLocales = []string{"zh-CN", "en-US"}
@@ -50,7 +52,7 @@ func ValidateTimezone(tz string) error {
 	if tz == "" || tz == "Local" {
 		return ErrInvalidTimezone
 	}
-	if _, err := time.LoadLocation(tz); err != nil {
+	if _, err := tzcache.Load(tz); err != nil {
 		return ErrInvalidTimezone
 	}
 	return nil

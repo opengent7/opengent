@@ -12,6 +12,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pkg/tzcache"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -238,7 +239,7 @@ func (s *UsageService) Daily(ctx context.Context, days int, tz, projectID string
 	if tz == "" {
 		tz = "UTC"
 	}
-	loc, err := time.LoadLocation(tz)
+	loc, err := tzcache.Load(tz)
 	if err != nil {
 		return nil, invalidArgument("tz", errors.New("unknown time zone"))
 	}
