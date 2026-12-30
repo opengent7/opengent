@@ -829,7 +829,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 					idleOK := false
 					if op.Type == OpHibernate {
 						var act runtimeagent.Activity
-						act, idleOK, _, _ = c.idleHibernateActivityClear(ctx, inst, timeNow())
+						act, idleOK, _, _ = c.idleHibernateActivityClear(ctx, op, inst, timeNow())
 						if idleOK {
 							c.persistNextScheduledRunBestEffort(ctx, op, inst, act.NextScheduledRunAt)
 						}
