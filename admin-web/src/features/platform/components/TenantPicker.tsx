@@ -37,9 +37,14 @@ export function TenantPicker({
   disabled = false,
 }: TenantPickerProps) {
   const { t } = useTranslation("common");
+  const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const q = useDebouncedValue(search.trim());
-  const results = useQuery({ ...platformTenantSearchQuery(q), placeholderData: keepPreviousData });
+  const results = useQuery({
+    ...platformTenantSearchQuery(q),
+    enabled: open,
+    placeholderData: keepPreviousData,
+  });
   const [picked, setPicked] = useState<SearchPickerOption | null>(null);
   const names = useTenantNames(value && picked?.value !== value ? [value] : []);
   const options: SearchPickerOption[] = [
@@ -80,6 +85,12 @@ export function TenantPicker({
       truncated={Boolean(results.data?.next_page_token)}
       emptyText={t("search.noTenants")}
       disabled={disabled}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next && results.isError && !results.isFetching) {
+          void results.refetch({ cancelRefetch: false });
+        }
+      }}
     />
   );
 }

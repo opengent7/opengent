@@ -153,6 +153,53 @@ describe("super admin image access state matrix", () => {
     });
     expect(get).not.toHaveBeenCalled();
   });
+
+  it("caches 404 failures across 5 remounts without re-fetching and honors enabled=false", async () => {
+    mocks.access.mockReturnValue(VIA_PLATFORM);
+    const get = vi
+      .spyOn(api.platform, "getImageBuildSettings")
+      .mockRejectedValue(Object.assign(new Error("not found"), { status: 404 }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    const disabled = renderHook(
+      () => ({
+        status: useImageAccessStatus(false),
+        approve: useCanApproveImages(false),
+      }),
+      { wrapper },
+    );
+    expect(disabled.result.current).toEqual({ status: "pending", approve: false });
+    expect(get).not.toHaveBeenCalled();
+    disabled.unmount();
+
+    for (let i = 0; i < 5; i += 1) {
+      const mounted = renderHook(() => useImageAccessStatus(), { wrapper });
+      await waitFor(() => expect(mounted.result.current).toBe("error"));
+      mounted.unmount();
+    }
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it("caches successful settings across 5 remounts within staleTime", async () => {
+    mocks.access.mockReturnValue(VIA_PLATFORM);
+    const get = vi
+      .spyOn(api.platform, "getImageBuildSettings")
+      .mockResolvedValue({ ...SETTINGS, super_admin_tenant_image_access: "full" });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+
+    for (let i = 0; i < 5; i += 1) {
+      const mounted = renderHook(() => useImageAccessStatus(), { wrapper });
+      await waitFor(() => expect(mounted.result.current).toBe("full"));
+      mounted.unmount();
+    }
+    expect(get).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("useCanReadImageRevisions role and scope matrix", () => {

@@ -260,7 +260,13 @@ function TenantT3PolicyForm({ tenant, policy }: { tenant: string; policy: Tenant
         headers: { "X-OpenGent-Tenant": tenant },
         body: nextPayload,
       }),
-    invalidate: [tenantT3PolicyKeys.all(tenant), instanceKeys.all(tenant)],
+    invalidate: [tenantT3PolicyKeys.all(tenant)],
+    invalidateFilters: () => [
+      {
+        queryKey: [...instanceKeys.all(tenant), "detail"],
+        predicate: ({ queryKey }) => queryKey.length === 5,
+      },
+    ],
     success: t("agents:t3Policy.saved"),
     toastError: false,
   });

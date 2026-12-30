@@ -30,10 +30,12 @@ export function ProjectMemberPicker({
   disabled = false,
 }: ProjectMemberPickerProps) {
   const { t } = useTranslation("common");
+  const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
   const q = useDebouncedValue(search.trim());
   const results = useQuery({
     ...projectMemberSearchQuery(tenant, project, q),
+    enabled: open && Boolean(tenant) && Boolean(project),
     placeholderData: keepPreviousData,
   });
   const [picked, setPicked] = useState<SearchPickerOption | null>(null);
@@ -66,6 +68,12 @@ export function ProjectMemberPicker({
       truncated={Boolean(results.data?.next_page_token)}
       emptyText={t("search.noMembers")}
       disabled={disabled || !project}
+      onOpenChange={(next) => {
+        setOpen(next);
+        if (next && Boolean(tenant) && Boolean(project) && results.isError && !results.isFetching) {
+          void results.refetch({ cancelRefetch: false });
+        }
+      }}
     />
   );
 }

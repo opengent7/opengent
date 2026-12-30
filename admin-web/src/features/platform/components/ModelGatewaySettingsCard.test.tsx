@@ -55,7 +55,39 @@ it("shows the defaults and saves every switch", async () => {
       },
     }),
   );
-  await waitFor(() => expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: tenantKeys.root }));
+  await waitFor(() =>
+    expect(invalidateSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        queryKey: tenantKeys.root,
+        predicate: expect.any(Function),
+      }),
+    ),
+  );
+  const tenantFilter = invalidateSpy.mock.calls.find(
+    ([arg]) =>
+      Array.isArray(arg?.queryKey) &&
+      arg.queryKey.length === 1 &&
+      arg.queryKey[0] === tenantKeys.root[0],
+  )?.[0];
+  expect(tenantFilter?.predicate?.({ queryKey: tenantKeys.detail("acme") } as never)).toBe(true);
+  expect(
+    tenantFilter?.predicate?.({
+      queryKey: [...tenantKeys.all("acme"), "model-gateway", "providers"],
+    } as never),
+  ).toBe(true);
+  expect(
+    tenantFilter?.predicate?.({
+      queryKey: [...tenantKeys.all("acme"), "model-virtual-keys"],
+    } as never),
+  ).toBe(true);
+  expect(
+    tenantFilter?.predicate?.({
+      queryKey: [...tenantKeys.all("acme"), "instances", "list", {}],
+    } as never),
+  ).toBe(false);
+  expect(
+    tenantFilter?.predicate?.({ queryKey: [...tenantKeys.all("acme"), "audit"] } as never),
+  ).toBe(false);
 });
 
 it("requires confirmation before disabling native subscription providers platform-wide", async () => {

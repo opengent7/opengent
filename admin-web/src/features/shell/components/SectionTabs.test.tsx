@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
+import { platformKeys } from "~/features/platform/api";
 import { SectionTabs } from "~/features/shell/components/SectionTabs";
 
 const accessRef = vi.hoisted(() => ({ current: null as TenantAccess | null, platform: false }));
@@ -249,5 +250,51 @@ describe("SectionTabs scroll fade rAF coalescing", () => {
       vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
       vi.stubGlobal("ResizeObserver", origRO);
     }
+  });
+
+  it("attaches zero enabled image-build-settings observers when rendered outside the customImages tab section", async () => {
+    accessRef.current = {
+      tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      isSuperAdmin: true,
+      tenantRole: null,
+      viaPlatform: true,
+      managedProjectIds: [],
+    };
+    const getImageSettings = vi.spyOn(api.platform, "getImageBuildSettings");
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      status: "active",
+      branding: {},
+      security_policy: { instance_model_gateway: true },
+    } as never);
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const root = createRootRoute();
+    const usageRoute = createRoute({
+      getParentRoute: () => root,
+      path: "/t/$tenantSlug/usage",
+      component: () => <SectionTabs />,
+    });
+    const router = createRouter({
+      routeTree: root.addChildren([usageRoute]),
+      history: createMemoryHistory({ initialEntries: ["/t/acme/usage"] }),
+    });
+
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    );
+
+    await vi.waitFor(() => {
+      expect(container.querySelector("nav")).not.toBeNull();
+    });
+    expect(getImageSettings).not.toHaveBeenCalled();
+    const imgQuery = client.getQueryCache().find({ queryKey: platformKeys.imageBuild() });
+    const enabledObservers =
+      imgQuery?.observers.filter((obs) => obs.options.enabled !== false) ?? [];
+    expect(enabledObservers).toHaveLength(0);
   });
 });

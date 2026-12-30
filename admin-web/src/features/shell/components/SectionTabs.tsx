@@ -44,8 +44,10 @@ export function SectionTabs() {
   const params = platform ? {} : { tenantSlug: access?.tenant.slug };
   const activeKey = tabs.find((tab) => isNavActive(tab.to, params, pathname))?.key;
 
+  const hasCustomImagesTab = !platform && tabs.some((tab) => tab.key === "customImages");
   const tenantPending = useTenantPendingCounts(
-    !platform && tabs.some((tab) => tab.key === "customImages") ? access : null,
+    hasCustomImagesTab ? access : null,
+    hasCustomImagesTab ? { scopes: ["customImages"] } : undefined,
   );
   const platformPending = usePlatformPendingCounts(
     platform && tabs.some((tab) => tab.key === "signupRequests"),

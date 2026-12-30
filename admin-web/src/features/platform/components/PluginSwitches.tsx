@@ -37,7 +37,13 @@ export function PluginTenantDefaultField({
         path: { plugin: plugin.id },
         body: { tenant_default_status: status },
       }),
-    invalidate: [platformKeys.modelGatewayPlugins(), tenantKeys.root],
+    invalidate: [platformKeys.modelGatewayPlugins()],
+    invalidateFilters: () => [
+      {
+        queryKey: tenantKeys.root,
+        predicate: ({ queryKey }) => queryKey[2] === "model-gateway",
+      },
+    ],
     success: t("pluginDefault.toast", { name }),
   });
   const label = t("pluginDefault.label");
@@ -95,7 +101,13 @@ export function PluginDedicatedManagementField({
         path: { plugin: plugin.id },
         body: { allow_dedicated_management: allow },
       }),
-    invalidate: [platformKeys.modelGatewayPlugins(), tenantKeys.root],
+    invalidate: [platformKeys.modelGatewayPlugins()],
+    invalidateFilters: () => [
+      {
+        queryKey: tenantKeys.root,
+        predicate: ({ queryKey }) => queryKey[2] === "model-gateway",
+      },
+    ],
     success: (_, allow) => t(allow ? "dedicated.toastOn" : "dedicated.toastOff", { name }),
   });
   if (!offersDedicated(plugin)) return null;
