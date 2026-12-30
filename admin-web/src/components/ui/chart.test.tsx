@@ -1,7 +1,12 @@
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
+import { Bar, BarChart } from "recharts";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
-import { computeAxisTickLayout, sampleAxisTickIndices } from "~/components/ui/chart";
+import {
+  ChartContainer,
+  computeAxisTickLayout,
+  sampleAxisTickIndices,
+} from "~/components/ui/chart";
 import {
   DashboardCapacityChart,
   DashboardTrendChart,
@@ -416,5 +421,167 @@ describe("Recharts width-aware ticks, reduced motion, and O(1) measurement guard
     expect(measuresAt366).toBeLessThan(80);
     expect(measuresAt1000).toBeLessThan(80);
     expect(Math.abs(measuresAt1000 - measuresAt366)).toBeLessThanOrEqual(10);
+  });
+});
+
+describe("ChartContainer resize stabilization and deduplication", () => {
+  it("stabilizes onResize across re-renders, deduplicates identical rounded sizes, and invokes latest callback on real resize", () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    const origResizeObserver = globalThis.ResizeObserver;
+    class ControlledResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
+
+    let rectMeasures = 0;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      if (this.getAttribute("data-slot") === "chart") {
+        rectMeasures += 1;
+        return {
+          width: 640.4,
+          height: 224.2,
+          top: 0,
+          left: 0,
+          right: 640.4,
+          bottom: 224.2,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      if (this.classList.contains("recharts-responsive-container")) {
+        return {
+          width: 640.4,
+          height: 224.2,
+          top: 0,
+          left: 0,
+          right: 640.4,
+          bottom: 224.2,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return ORIG_GET_BCR.call(this);
+    });
+
+    try {
+      const firstOnResize = vi.fn();
+      const secondOnResize = vi.fn();
+      const chartConfig = { v: { label: "Value", color: "var(--chart-1)" } };
+      const sample = [{ x: 0, v: 10 }];
+
+      const { rerender, unmount } = render(
+        <ChartContainer config={chartConfig} debounce={0} onResize={firstOnResize}>
+          <BarChart data={sample}>
+            <Bar dataKey="v" isAnimationActive={false} />
+          </BarChart>
+        </ChartContainer>,
+      );
+
+      expect(rectMeasures).toBe(1);
+      expect(firstOnResize).toHaveBeenCalledTimes(1);
+      expect(firstOnResize).toHaveBeenLastCalledWith(640, 224);
+
+      rerender(
+        <ChartContainer config={chartConfig} debounce={0} onResize={secondOnResize}>
+          <BarChart data={sample}>
+            <Bar dataKey="v" isAnimationActive={false} />
+          </BarChart>
+        </ChartContainer>,
+      );
+
+      expect(rectMeasures).toBe(1);
+      expect(firstOnResize).toHaveBeenCalledTimes(1);
+      expect(secondOnResize).toHaveBeenCalledTimes(0);
+
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 640.3, height: 223.8 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(secondOnResize).toHaveBeenCalledTimes(0);
+
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 480.2, height: 224 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(firstOnResize).toHaveBeenCalledTimes(1);
+      expect(secondOnResize).toHaveBeenCalledTimes(1);
+      expect(secondOnResize).toHaveBeenLastCalledWith(480, 224);
+
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 480.1, height: 224.4 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(secondOnResize).toHaveBeenCalledTimes(1);
+
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 480, height: 300 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(secondOnResize).toHaveBeenCalledTimes(2);
+      expect(secondOnResize).toHaveBeenLastCalledWith(480, 300);
+
+      unmount();
+    } finally {
+      vi.stubGlobal("ResizeObserver", origResizeObserver);
+    }
+  });
+
+  it("ignores non-positive initial dimensions until a real positive resize arrives", () => {
+    let observerCallback: ResizeObserverCallback | null = null;
+    const origResizeObserver = globalThis.ResizeObserver;
+    class ControlledResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observerCallback = cb;
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", ControlledResizeObserver);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    stubChartRect(0, 0);
+
+    try {
+      const onResize = vi.fn();
+      const chartConfig = { v: { label: "Value", color: "var(--chart-1)" } };
+      const { unmount } = render(
+        <ChartContainer config={chartConfig} debounce={0} onResize={onResize}>
+          <BarChart data={[{ x: 0, v: 1 }]}>
+            <Bar dataKey="v" isAnimationActive={false} />
+          </BarChart>
+        </ChartContainer>,
+      );
+
+      expect(onResize).not.toHaveBeenCalled();
+
+      act(() => {
+        observerCallback?.(
+          [{ contentRect: { width: 512, height: 224 } } as ResizeObserverEntry],
+          {} as ResizeObserver,
+        );
+      });
+      expect(onResize).toHaveBeenCalledTimes(1);
+      expect(onResize).toHaveBeenLastCalledWith(512, 224);
+      unmount();
+    } finally {
+      vi.stubGlobal("ResizeObserver", origResizeObserver);
+    }
   });
 });

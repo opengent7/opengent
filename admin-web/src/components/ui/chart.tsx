@@ -192,19 +192,45 @@ function ChartContainer({
   const chartId = `chart-${id ?? uniqueId.replace(/:/g, "")}`;
   const containerRef = React.useRef<HTMLDivElement>(null);
   const measuredRef = React.useRef(false);
+  const onResizeRef = React.useRef(onResize);
+  const lastWidthRef = React.useRef<number | null>(null);
+  const lastHeightRef = React.useRef<number | null>(null);
+  const hasOnResize = Boolean(onResize);
   const contextValue = React.useMemo(() => ({ config }), [config]);
   const mergedStyle = React.useMemo(() => ({ ...chartColors(config), ...style }), [config, style]);
 
   React.useEffect(() => {
-    if (measuredRef.current || !onResize) return;
+    onResizeRef.current = onResize;
+  }, [onResize]);
+
+  const notifyResize = React.useCallback((width: number, height: number) => {
+    const callback = onResizeRef.current;
+    if (!callback) return;
+    const roundedWidth = Math.round(width);
+    const roundedHeight = Math.round(height);
+    if (roundedWidth <= 0 && roundedHeight <= 0) return;
+    if (lastWidthRef.current === roundedWidth && lastHeightRef.current === roundedHeight) {
+      return;
+    }
+    lastWidthRef.current = roundedWidth;
+    lastHeightRef.current = roundedHeight;
+    callback(roundedWidth, roundedHeight);
+  }, []);
+
+  React.useEffect(() => {
+    if (!hasOnResize) {
+      measuredRef.current = false;
+      lastWidthRef.current = null;
+      lastHeightRef.current = null;
+      return;
+    }
+    if (measuredRef.current) return;
     const el = containerRef.current;
     if (!el) return;
     measuredRef.current = true;
     const { width, height } = el.getBoundingClientRect();
-    if (width > 0 || height > 0) {
-      onResize(Math.round(width), Math.round(height));
-    }
-  }, [onResize]);
+    notifyResize(width, height);
+  }, [hasOnResize, notifyResize]);
 
   return (
     <ChartContext.Provider value={contextValue}>
@@ -222,7 +248,7 @@ function ChartContainer({
         <RechartsPrimitive.ResponsiveContainer
           initialDimension={initialDimension}
           debounce={debounce}
-          onResize={onResize}
+          onResize={hasOnResize ? notifyResize : undefined}
         >
           {children}
         </RechartsPrimitive.ResponsiveContainer>

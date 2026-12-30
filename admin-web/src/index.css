@@ -268,3 +268,7 @@
     }
   }
 }
+
+[data-slot="table-row"] [data-slot="row-click-cue"] {
+  transition: none;
+}
