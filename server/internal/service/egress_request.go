@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pkg/tzcache"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
@@ -534,7 +535,7 @@ func (s *EgressService) NotifyEgressExpiry(ctx context.Context, tenantID, ruleID
 			if u.Timezone.Valid && u.Timezone.String != "" {
 				tz = u.Timezone.String
 			}
-			loc, lerr := time.LoadLocation(tz)
+			loc, lerr := tzcache.Load(tz)
 			if lerr != nil {
 				loc = time.UTC
 			}

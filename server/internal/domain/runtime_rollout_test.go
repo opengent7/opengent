@@ -76,6 +76,39 @@ func TestMaintenanceWindowValidation(t *testing.T) {
 	}
 }
 
+func TestMaintenanceWindowContainsTimezoneParity(t *testing.T) {
+	w, err := ParseMaintenanceWindow([]byte(`{"days":[1],"start":"02:00","duration_minutes":60}`))
+	require.NoError(t, err)
+
+	cases := []struct {
+		name string
+		zone string
+		now  string
+		want bool
+	}{
+		{name: "empty_matches_utc", zone: "", now: "2026-10-19T02:30:00Z", want: true},
+		{name: "utc", zone: "UTC", now: "2026-10-19T02:30:00Z", want: true},
+		{name: "los_angeles_inside", zone: "America/Los_Angeles", now: "2026-10-19T09:30:00Z", want: true},
+		{name: "los_angeles_outside", zone: "America/Los_Angeles", now: "2026-10-19T08:59:59Z", want: false},
+		{name: "shanghai_inside", zone: "Asia/Shanghai", now: "2026-10-18T18:30:00Z", want: true},
+		{name: "london_inside", zone: "Europe/London", now: "2026-10-19T01:30:00Z", want: true},
+		{name: "etc_gmt_plus_5_inside", zone: "Etc/GMT+5", now: "2026-10-19T07:30:00Z", want: true},
+		{name: "invalid_mars", zone: "Mars/Olympus", now: "2026-10-19T02:30:00Z", want: false},
+		{name: "path_traversal", zone: "../etc/passwd", now: "2026-10-19T02:30:00Z", want: false},
+		{name: "nul_byte", zone: "\x00", now: "2026-10-19T02:30:00Z", want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			now, err := time.Parse(time.RFC3339, tc.now)
+			require.NoError(t, err)
+			for range 2 {
+				require.Equal(t, tc.want, w.Contains(now, tc.zone))
+			}
+		})
+	}
+}
+
 func TestCheckT3MigrationHistoryCompatible(t *testing.T) {
 	for _, tt := range []struct {
 		name        string

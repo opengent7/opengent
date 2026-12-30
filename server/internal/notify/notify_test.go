@@ -93,6 +93,50 @@ func TestInvitationMail(t *testing.T) {
 	}
 }
 
+func TestSendInvitationTimezoneParity(t *testing.T) {
+	exp := time.Date(2026, 7, 18, 22, 30, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		tz   string
+	}{
+		{name: "empty_defaults_utc", tz: ""},
+		{name: "utc", tz: "UTC"},
+		{name: "local", tz: "Local"},
+		{name: "los_angeles", tz: "America/Los_Angeles"},
+		{name: "shanghai", tz: "Asia/Shanghai"},
+		{name: "london", tz: "Europe/London"},
+		{name: "etc_gmt_plus_5", tz: "Etc/GMT+5"},
+		{name: "invalid_mars_falls_back_utc", tz: "Mars/Olympus"},
+		{name: "path_traversal_falls_back_utc", tz: "../etc/passwd"},
+		{name: "nul_byte_falls_back_utc", tz: "\x00"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			wantLoc, err := time.LoadLocation(tc.tz)
+			if err != nil || tc.tz == "" {
+				wantLoc = time.UTC
+			}
+			wantExpiry := exp.In(wantLoc).Format("2006-01-02 15:04 MST")
+
+			mc := &capture{}
+			n := New(mc, i18n.MustNew(), "https://opengent.example.com")
+			for attempt := range 2 {
+				mc.msgs = nil
+				if err := n.SendInvitation(t.Context(), Invitation{
+					To: "carol@acme.com", Locale: "en-US", TenantName: "Acme", InviterName: "Alice",
+					Role: "member", Token: "ogi_tok", ExpiresAt: exp, Timezone: tc.tz,
+				}); err != nil {
+					t.Fatalf("attempt %d: SendInvitation(%q): %v", attempt, tc.tz, err)
+				}
+				if len(mc.msgs) != 1 || !strings.Contains(mc.msgs[0].Body, wantExpiry) {
+					t.Fatalf("attempt %d: SendInvitation(%q) body missing %q:\n%s", attempt, tc.tz, wantExpiry, mc.msgs[0].Body)
+				}
+			}
+		})
+	}
+}
+
 func TestMailDisabled(t *testing.T) {
 	n := New(nil, i18n.MustNew(), "http://x")
 	if err := n.SendJoined(context.Background(), Joined{To: "a@b.c"}); err != ErrMailDisabled {

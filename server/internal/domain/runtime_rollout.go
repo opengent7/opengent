@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"hash/fnv"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/pkg/tzcache"
 )
 
 const (
@@ -69,7 +71,7 @@ func (w *MaintenanceWindow) Contains(now time.Time, timezone string) bool {
 	if w == nil {
 		return false
 	}
-	loc, err := time.LoadLocation(timezone)
+	loc, err := tzcache.Load(timezone)
 	if err != nil {
 		return false
 	}

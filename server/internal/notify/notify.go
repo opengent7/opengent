@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/url"
 	"time"
+
+	"github.com/opengent7/opengent/server/internal/pkg/tzcache"
 )
 
 var ErrMailDisabled = errors.New("mail is not configured")
@@ -95,7 +97,7 @@ func (n *Notifier) role(role, locale string) string {
 }
 
 func formatTime(t time.Time, tz string) string {
-	loc, err := time.LoadLocation(tz)
+	loc, err := tzcache.Load(tz)
 	if err != nil || tz == "" {
 		loc = time.UTC
 	}
