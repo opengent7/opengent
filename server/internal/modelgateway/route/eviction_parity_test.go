@@ -229,16 +229,16 @@ func TestStickyHeapFullCapAndConcurrency(t *testing.T) {
 		st.StickWithUsage(fmt.Sprintf("k_%05d", i), c, 2048)
 	}
 	assertStickyInvariants(t, st)
-	if _, ok := st.stuck("k_00000"); ok {
+	if _, ok := st.stuckEntry("k_00000"); ok {
 		t.Fatal("expected oldest sticky key k_00000 to be evicted")
 	}
-	if _, ok := st.stuck("k_00499"); ok {
+	if _, ok := st.stuckEntry("k_00499"); ok {
 		t.Fatal("expected k_00499 to be evicted")
 	}
-	if _, ok := st.stuck("k_00500"); !ok {
+	if _, ok := st.stuckEntry("k_00500"); !ok {
 		t.Fatal("expected k_00500 to be retained")
 	}
-	if _, ok := st.stuck("k_10499"); !ok {
+	if _, ok := st.stuckEntry("k_10499"); !ok {
 		t.Fatal("expected newest k_10499 to be retained")
 	}
 
