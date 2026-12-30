@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -127,6 +128,30 @@ func (c *Controller) CreateSandboxHopIntent(ctx context.Context, in SandboxHopIn
 				}); aerr != nil {
 					return aerr
 				}
+				actorType, actorID := opAuditActor(op)
+				var billingState audit.CloudResourceBillingState
+				if prev.State == "dispatched" || strings.TrimSpace(prev.ProviderHandle) != "" {
+					billingState = audit.BillingStateRetiredPendingStop
+				}
+				if aerr := c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+					TenantID:          in.TenantID,
+					ActionKind:        audit.CloudActionRetire,
+					TriggerSource:     opTriggerSource(op),
+					ActorType:         actorType,
+					ActorID:           actorID,
+					TargetID:          prev.TargetID,
+					InstanceID:        in.InstanceID,
+					IntentID:          prev.ID,
+					OperationID:       in.OperationID,
+					FenceSeq:          prev.FenceSeq,
+					ProviderHandle:    strings.TrimSpace(prev.ProviderHandle),
+					BillingState:      billingState,
+					ReservedCompute:   audit.BoolPtr(prev.ReservedCompute),
+					ReservedDiskBytes: audit.Int64Ptr(prev.ReservedDiskBytes),
+					Outcome:           audit.OutcomeSucceeded,
+				}); aerr != nil {
+					return aerr
+				}
 			}
 		}
 		fenceSeq, err := q.BumpInstanceFenceSeq(ctx, sqlc.BumpInstanceFenceSeqParams{
@@ -192,7 +217,26 @@ func (c *Controller) CreateSandboxHopIntent(ctx context.Context, in SandboxHopIn
 			ReservedDiskBytes:        in.ReservedDiskBytes,
 			FenceSeq:                 max(int64(fenceSeq), 1),
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		actorType, actorID := opAuditActor(op)
+		return c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+			TenantID:          in.TenantID,
+			ActionKind:        audit.CloudActionProvision,
+			TriggerSource:     opTriggerSource(op),
+			ActorType:         actorType,
+			ActorID:           actorID,
+			TargetID:          created.TargetID,
+			InstanceID:        created.InstanceID,
+			IntentID:          created.ID,
+			OperationID:       created.OperationID,
+			FenceSeq:          created.FenceSeq,
+			BillingState:      audit.BillingStateRunningBilled,
+			ReservedCompute:   audit.BoolPtr(created.ReservedCompute),
+			ReservedDiskBytes: audit.Int64Ptr(created.ReservedDiskBytes),
+			Outcome:           audit.OutcomeDispatched,
+		})
 	})
 	return created, err
 }
@@ -212,7 +256,26 @@ func (c *Controller) RecordSandboxHopProviderHandle(ctx context.Context, tenantI
 			ID:             intentID,
 			ProviderHandle: providerHandle,
 		})
-		return rerr
+		if rerr != nil {
+			return rerr
+		}
+		return c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+			TenantID:          tenantID,
+			ActionKind:        audit.CloudActionProvision,
+			TriggerSource:     audit.TriggerLifecycleWorker,
+			ActorType:         audit.ActorSystem,
+			ActorID:           "lifecycle",
+			TargetID:          updated.TargetID,
+			InstanceID:        updated.InstanceID,
+			IntentID:          updated.ID,
+			OperationID:       updated.OperationID,
+			FenceSeq:          updated.FenceSeq,
+			ProviderHandle:    strings.TrimSpace(updated.ProviderHandle),
+			BillingState:      audit.BillingStateRunningBilled,
+			ReservedCompute:   audit.BoolPtr(updated.ReservedCompute),
+			ReservedDiskBytes: audit.Int64Ptr(updated.ReservedDiskBytes),
+			Outcome:           audit.OutcomeSucceeded,
+		})
 	})
 	return updated, err
 }

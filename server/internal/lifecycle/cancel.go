@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -231,7 +232,22 @@ func (c *Controller) cancelled(ctx context.Context, op sqlc.Operation, inst sqlc
 		default:
 			var finishErr error
 			finalState, finishErr = finishCancelledTx(ctx, q, op, cur)
-			return finishErr
+			if finishErr != nil {
+				return finishErr
+			}
+			if op.Phase == phaseAwaitStop || op.Phase == phaseAwaitStopPendingRevoke {
+				attemptID := ""
+				if op.Attempts > 0 {
+					attemptID = nodeOpID(op, op.Attempts)
+				}
+				billingState, reservedCompute := resolveStoppedBillingState(ctx, q, cur.TenantID, cur.TargetID.String, cur.NodeID.Valid)
+				return c.recordOpCloudLifecycleAction(
+					ctx, q, op, cur, audit.CloudActionStop, audit.OutcomeSucceeded,
+					billingState, audit.BoolPtr(reservedCompute), optionalDiskBytesPtr(cur.DiskBytes),
+					attemptID, 0, "", "",
+				)
+			}
+			return nil
 		}
 	})
 	if err != nil {

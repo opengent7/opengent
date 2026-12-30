@@ -3,6 +3,7 @@
 package service
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -213,4 +214,42 @@ func TestMultiCloudServiceRolloutMigrationAndReclaimPG(t *testing.T) {
 		SourceTrack: domain.RuntimeTrack1, DestinationTrack: domain.RuntimeTrack1,
 	})
 	require.Error(t, err)
+
+	var d149Count int
+	require.NoError(t, st.WithScopeTx(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		rows, qerr := tx.Query(ctx, `
+			SELECT tenant_id, resource_type, resource_id, params_digest
+			FROM audit_logs
+			WHERE action = $1
+			ORDER BY created_at ASC, id ASC`, audit.ActionCloudResourceLifecycle)
+		if qerr != nil {
+			return qerr
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var tid, rtype, rid string
+			var raw []byte
+			if serr := rows.Scan(&tid, &rtype, &rid, &raw); serr != nil {
+				return serr
+			}
+			require.Equal(t, tenantID, tid)
+			require.Equal(t, audit.ResourceTypeTarget, rtype)
+			require.NotEmpty(t, rid)
+			var params map[string]any
+			require.NoError(t, json.Unmarshal(raw, &params))
+			require.Equal(t, "delete_compute", params["action_kind"])
+			require.Equal(t, "dispatched", params["outcome"])
+			require.Equal(t, rid, params["target_id"])
+			d149Count++
+		}
+		return rows.Err()
+	}))
+	require.Equal(t, 2, d149Count)
+
+	otherTenantID := ids.New(ids.Tenant)
+	var crossTenantCount int
+	require.NoError(t, st.WithScopeTx(ctx, store.Scope{TenantID: otherTenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM audit_logs WHERE action = $1`, audit.ActionCloudResourceLifecycle).Scan(&crossTenantCount)
+	}))
+	require.Equal(t, 0, crossTenantCount)
 }

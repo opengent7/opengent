@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -118,11 +119,13 @@ func (c *Controller) sendCommand(ctx context.Context, op sqlc.Operation, inst sq
 			return provider.ErrDataAuthorization
 		}
 		if trackedHolder {
-			return q.SetCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.SetCapabilityDrainHolderUnackedStopAttemptParams{
+			if err := q.SetCapabilityDrainHolderUnackedStopAttempt(ctx, sqlc.SetCapabilityDrainHolderUnackedStopAttemptParams{
 				UnackedStopAttempt: updated.Attempts,
 				TenantID:           op.TenantID,
 				RestartOpID:        op.ID,
-			})
+			}); err != nil {
+				return err
+			}
 		}
 		if sendPhase == phaseDelete && inst.DataClass == domain.DataClassEphemeral {
 			if _, lerr := q.BindEphemeralLeaseDeleteAttempt(ctx, sqlc.BindEphemeralLeaseDeleteAttemptParams{
@@ -134,6 +137,29 @@ func (c *Controller) sendCommand(ctx context.Context, op sqlc.Operation, inst sq
 				AttemptID:      nodeOpID(updated, updated.Attempts),
 			}); lerr != nil && !errors.Is(lerr, pgx.ErrNoRows) {
 				return lerr
+			}
+		}
+		if kind, ok := opPhaseCloudActionKind(op, inst, sendPhase, ensure); ok {
+			attempt := updated.Attempts
+			if updated.ID == "" {
+				attempt = op.Attempts + 1
+			}
+			var (
+				billingState    audit.CloudResourceBillingState
+				reservedCompute *bool
+				reservedDisk    *int64
+			)
+			if kind == audit.CloudActionProvision || kind == audit.CloudActionStart {
+				billingState = audit.BillingStateRunningBilled
+				reservedCompute = audit.BoolPtr(true)
+				reservedDisk = optionalDiskBytesPtr(inst.DiskBytes)
+			}
+			if aerr := c.recordOpCloudLifecycleAction(
+				ctx, q, op, inst, kind, audit.OutcomeDispatched,
+				billingState, reservedCompute, reservedDisk,
+				nodeOpID(op, attempt), uint64FenceToInt64(fenceSeq), "", "",
+			); aerr != nil {
+				return aerr
 			}
 		}
 		return nil
@@ -229,7 +255,17 @@ func (c *Controller) releaseUndeliveredInstanceData(ctx context.Context, op sqlc
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errSendOperationAborted
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if kind, ok := opPhaseCloudActionKind(op, inst, op.Phase, &ensure); ok {
+			return c.recordOpCloudLifecycleAction(
+				ctx, q, op, inst, kind, audit.OutcomeFailed,
+				"", nil, nil,
+				nodeOpID(op, op.Attempts), uint64FenceToInt64(ensure.FenceSeq), "", ReasonNodeUnavailable,
+			)
+		}
+		return nil
 	})
 }
 
@@ -588,7 +624,7 @@ func (c *Controller) sendStopCommand(ctx context.Context, op sqlc.Operation, ins
 				if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
 					c.o.Logger.InfoContext(ctx, "sandbox already stopped when reading current run id before stop",
 						"instance_id", inst.ID, "operation_id", op.ID)
-					return c.stopped(ctx, op, inst)
+					return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionStop, audit.OutcomeRetryIdempotentNoop, "")
 				}
 				c.o.Logger.WarnContext(ctx, "current sandbox run id unavailable before stop; refusing unfenced stop",
 					"instance_id", inst.ID, "operation_id", op.ID)
@@ -697,12 +733,12 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				stopAttemptDetailMatchesOp(inst.ActualDetail, op) {
 				c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via node stopped_attempt tag",
 					"instance_id", inst.ID, "operation_id", op.ID, "op_type", op.Type, "node_error", op.NodeError, "actual_detail", inst.ActualDetail)
-				return c.stopped(ctx, op, inst)
+				return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, nodeErrorCode(op.NodeError))
 			} else if (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" && !isDefinitiveRejection {
 				if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
 					c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via provider inspection: instance confirmed stopped",
 						"instance_id", inst.ID, "operation_id", op.ID, "node_error", op.NodeError)
-					return c.stopped(ctx, op, inst)
+					return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, nodeErrorCode(op.NodeError))
 				}
 			}
 		}
@@ -751,7 +787,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 		if attemptID, ok := provider.StopAttemptConfirmed(inst.ActualDetail); ok && stopAttemptMatchesOp(attemptID, op) {
 			c.o.Logger.InfoContext(ctx, "stop attempt confirmed via node reconcile tag",
 				"instance_id", inst.ID, "operation_id", op.ID, "attempt_id", attemptID)
-			return c.stopped(ctx, op, inst)
+			return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionStop, audit.OutcomeSucceeded, "")
 		}
 	}
 	if timeNow().Sub(op.PhaseStartedAt.Time) > timeout {
@@ -778,7 +814,7 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				if inspErr == nil && known && stopped {
 					c.o.Logger.WarnContext(ctx, "unacknowledged stop reconciled via provider inspection: instance confirmed stopped",
 						"instance_id", inst.ID, "operation_id", op.ID, "attempts", op.Attempts)
-					return c.stopped(ctx, op, inst)
+					return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, ReasonNodeTimeout)
 				}
 				if !c.providerStopGenerationFenced(ctx, inst) {
 					c.o.Logger.WarnContext(ctx, "keeping unacknowledged stop pending on non-generation-fenced provider: refusing stacked second stop",
@@ -854,7 +890,11 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 							}
 							newAttempt = n
 							advanced = true
-							return nil
+							return c.recordOpCloudLifecycleAction(
+								ctx, q, op, inst, audit.CloudActionStop, audit.OutcomeDispatched,
+								"", nil, nil,
+								nodeOpID(op, newAttempt), uint64FenceToInt64(fenceSeq), "", "",
+							)
 						}); terr != nil {
 							return next{}, fmt.Errorf("advance await stop attempt for %s: %w", op.ID, terr)
 						}
@@ -1000,9 +1040,32 @@ func (c *Controller) retryOrFail(ctx context.Context, op sqlc.Operation, inst sq
 	if int(op.PhaseAttempts) >= c.o.MaxAttempts && op.Type != OpPurge && !mustConfirmStop {
 		return c.fail(ctx, op, inst, code, msg)
 	}
-	if _, err := c.setPhaseFor(ctx, op, inst, retryPhase, op.PhaseAttempts); err != nil {
-		return next{}, err
+	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
+		if _, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
+			TenantID: op.TenantID, ID: op.ID, Phase: retryPhase, PhaseAttempts: op.PhaseAttempts,
+		}); err != nil {
+			return err
+		}
+		if kind, ok := opPhaseCloudActionKind(op, inst, retryPhase, nil); ok && op.Attempts > 0 {
+			outcome := audit.OutcomeFailed
+			if code == ReasonNodeTimeout {
+				outcome = audit.OutcomeUnknownPendingReconcile
+			}
+			return c.recordOpCloudLifecycleAction(
+				ctx, q, op, inst, kind, outcome,
+				"", nil, nil,
+				nodeOpID(op, op.Attempts), 0, "", code,
+			)
+		}
+		return nil
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return finished, nil
 	}
+	if err != nil {
+		return next{}, fmt.Errorf("set phase %s of %s: %w", retryPhase, op.ID, err)
+	}
+	c.observePhaseCompleted(ctx, op, inst, retryPhase)
 	backoff := min(time.Duration(1<<min(op.PhaseAttempts, 6))*time.Second, time.Minute)
 	return waitFor(backoff), nil
 }
@@ -1022,24 +1085,41 @@ func (c *Controller) ensured(ctx context.Context, op sqlc.Operation, inst sqlc.A
 	if err := c.claimSandboxImage(ctx, inst); err != nil {
 		return next{}, err
 	}
-	if op.Type == OpRebuild && inst.State == string(domain.StateRebuilding) {
-		return c.setPhaseFor(ctx, op, inst, phaseRestore, 0)
-	}
-	if op.Type == OpRestore && inst.State == string(domain.StateProvisioning) {
-		return c.setPhaseFor(ctx, op, inst, phaseRestore, 0)
+	kind, hasAudit := opPhaseCloudActionKind(op, inst, phaseEnsure, nil)
+	attemptID := ""
+	if op.Attempts > 0 {
+		attemptID = nodeOpID(op, op.Attempts)
 	}
 	nextPhase := phaseConfigure
+	switch {
+	case op.Type == OpRebuild && inst.State == string(domain.StateRebuilding):
+		nextPhase = phaseRestore
+	case op.Type == OpRestore && inst.State == string(domain.StateProvisioning):
+		nextPhase = phaseRestore
+	}
 	err := c.scope(ctx, inst.TenantID, func(q *sqlc.Queries) error {
-		if inst.State == string(domain.StateProvisioning) {
+		if nextPhase == phaseConfigure && inst.State == string(domain.StateProvisioning) {
 			if _, err := q.UpdateInstanceState(ctx, sqlc.UpdateInstanceStateParams{
 				TenantID: inst.TenantID, ID: inst.ID, State: string(domain.StateStarting),
 			}); err != nil {
 				return err
 			}
 		}
-		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: nextPhase})
-		return err
+		if _, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: nextPhase}); err != nil {
+			return err
+		}
+		if hasAudit {
+			return c.recordOpCloudLifecycleAction(
+				ctx, q, op, inst, kind, audit.OutcomeSucceeded,
+				audit.BillingStateRunningBilled, audit.BoolPtr(true), optionalDiskBytesPtr(inst.DiskBytes),
+				attemptID, 0, "", "",
+			)
+		}
+		return nil
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return finished, nil
+	}
 	if err != nil {
 		return next{}, fmt.Errorf("instance %s started: %w", inst.ID, err)
 	}

@@ -990,6 +990,21 @@ func clearRebuildWarningOnSuccess(ctx context.Context, q *sqlc.Queries, op sqlc.
 }
 
 func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) (next, error) {
+	return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionStop, audit.OutcomeSucceeded, "")
+}
+
+func (c *Controller) stoppedWithOutcome(
+	ctx context.Context,
+	op sqlc.Operation,
+	inst sqlc.AgentInstance,
+	actionKind audit.CloudResourceActionKind,
+	outcome audit.CloudResourceActionOutcome,
+	errCode string,
+) (next, error) {
+	attemptID := ""
+	if op.Attempts > 0 {
+		attemptID = nodeOpID(op, op.Attempts)
+	}
 	switch effectiveWithdrawReason(op, inst) {
 	case WithdrawCancel:
 		return c.cancelled(ctx, op, inst)
@@ -1008,25 +1023,34 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 		return c.fail(ctx, op, inst, ReasonNoCapacity, msg)
 	}
 	if op.Type == OpRestart && inst.DesiredState == "running" {
-		if op.ActorType == "system" {
-			err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
+		err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
+			if op.ActorType == "system" {
 				if err := q.DeleteCapabilityDrainHoldersByRestartOp(ctx, sqlc.DeleteCapabilityDrainHoldersByRestartOpParams{
 					TenantID: op.TenantID, RestartOpID: op.ID,
 				}); err != nil {
 					return err
 				}
-				_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
-					TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure, PhaseAttempts: 0,
-				})
-				return err
-			})
-			if err != nil {
-				return next{}, fmt.Errorf("set phase %s of %s: %w", phaseEnsure, op.ID, err)
 			}
-			c.observePhaseCompleted(ctx, op, inst, phaseEnsure)
-			return proceed, nil
+			if _, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
+				TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure, PhaseAttempts: 0,
+			}); err != nil {
+				return err
+			}
+			billingState, reservedCompute := resolveStoppedBillingState(ctx, q, inst.TenantID, inst.TargetID.String, inst.NodeID.Valid)
+			return c.recordOpCloudLifecycleAction(
+				ctx, q, op, inst, actionKind, outcome,
+				billingState, audit.BoolPtr(reservedCompute), optionalDiskBytesPtr(inst.DiskBytes),
+				attemptID, 0, "", errCode,
+			)
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return finished, nil
 		}
-		return c.setPhaseFor(ctx, op, inst, phaseEnsure, 0)
+		if err != nil {
+			return next{}, fmt.Errorf("set phase %s of %s: %w", phaseEnsure, op.ID, err)
+		}
+		c.observePhaseCompleted(ctx, op, inst, phaseEnsure)
+		return proceed, nil
 	}
 	status := OpStatusSucceeded
 	err := c.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -1089,6 +1113,18 @@ func (c *Controller) stopped(ctx context.Context, op sqlc.Operation, inst sqlc.A
 			}); err != nil {
 				return err
 			}
+		}
+		effectiveOutcome := outcome
+		if op.Attempts == 0 && actionKind == audit.CloudActionStop && outcome == audit.OutcomeSucceeded {
+			effectiveOutcome = audit.OutcomeRetryIdempotentNoop
+		}
+		billingState, reservedCompute := resolveStoppedBillingState(ctx, q, cur.TenantID, cur.TargetID.String, cur.NodeID.Valid)
+		if aerr := c.recordOpCloudLifecycleAction(
+			ctx, q, op, cur, actionKind, effectiveOutcome,
+			billingState, audit.BoolPtr(reservedCompute), optionalDiskBytesPtr(cur.DiskBytes),
+			attemptID, 0, "", errCode,
+		); aerr != nil {
+			return aerr
 		}
 		if op.Type == OpHibernate && cur.DesiredState == "stopped" {
 			_, _, err := BeginStop(ctx, q, tx, c.queue, cur, Actor{System: true}, "")
@@ -1226,8 +1262,20 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 					return ferr
 				}
 			}
-			_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
-			return err
+			if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded}); err != nil {
+				return err
+			}
+			outcome := audit.OutcomeSucceeded
+			auditAttemptID := attemptID
+			if op.Attempts == 0 {
+				outcome = audit.OutcomeRetryIdempotentNoop
+				auditAttemptID = ""
+			}
+			return c.recordOpCloudLifecycleAction(
+				ctx, q, op, inst, audit.CloudActionPurgeVolumes, outcome,
+				audit.BillingStateDeletedVerified, audit.BoolPtr(false), audit.Int64Ptr(0),
+				auditAttemptID, 0, verifiedHandle, "",
+			)
 		})
 		if err != nil {
 			return next{}, fmt.Errorf("instance %s purged: %w", inst.ID, err)
@@ -1253,8 +1301,20 @@ func (c *Controller) purged(ctx context.Context, op sqlc.Operation, inst sqlc.Ag
 		if err := q.NotifyModelGatewayCache(ctx, inst.TenantID); err != nil {
 			return fmt.Errorf("notify model gateway cache: %w", err)
 		}
-		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
-		return err
+		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded}); err != nil {
+			return err
+		}
+		outcome := audit.OutcomeSucceeded
+		auditAttemptID := attemptID
+		if op.Attempts == 0 {
+			outcome = audit.OutcomeRetryIdempotentNoop
+			auditAttemptID = ""
+		}
+		return c.recordOpCloudLifecycleAction(
+			ctx, q, op, inst, audit.CloudActionPurgeVolumes, outcome,
+			audit.BillingStateDeletedVerified, audit.BoolPtr(false), audit.Int64Ptr(0),
+			auditAttemptID, 0, "", "",
+		)
 	})
 	if err != nil {
 		return next{}, fmt.Errorf("instance %s purged: %w", inst.ID, err)
@@ -1348,6 +1408,35 @@ func (c *Controller) failWith(ctx context.Context, op sqlc.Operation, inst sqlc.
 							return err
 						}
 					}
+				}
+			}
+		}
+		if kind, ok := opPhaseCloudActionKind(op, inst, op.Phase, nil); ok {
+			auditAttemptID := ""
+			if op.Attempts > 0 {
+				auditAttemptID = nodeOpID(op, op.Attempts)
+			}
+			if effectiveWithdrawReason(op, inst) == WithdrawUnschedulable &&
+				(op.Phase == phaseAwaitStop || op.Phase == phaseAwaitStopPendingRevoke) {
+				billingState, reservedCompute := resolveStoppedBillingState(ctx, q, inst.TenantID, inst.TargetID.String, inst.NodeID.Valid)
+				if aerr := c.recordOpCloudLifecycleAction(
+					ctx, q, op, inst, audit.CloudActionStop, audit.OutcomeSucceeded,
+					billingState, audit.BoolPtr(reservedCompute), optionalDiskBytesPtr(inst.DiskBytes),
+					auditAttemptID, 0, "", "",
+				); aerr != nil {
+					return aerr
+				}
+			} else {
+				outcome := audit.OutcomeFailed
+				if code == ReasonNodeTimeout {
+					outcome = audit.OutcomeUnknownPendingReconcile
+				}
+				if aerr := c.recordOpCloudLifecycleAction(
+					ctx, q, op, inst, kind, outcome,
+					"", nil, nil,
+					auditAttemptID, 0, "", code,
+				); aerr != nil {
+					return aerr
 				}
 			}
 		}

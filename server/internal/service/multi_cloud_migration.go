@@ -314,6 +314,64 @@ type ResolveReclaimableResourceInput struct {
 	ExpectedDispatchRevision int64
 }
 
+func resolveReclaimAuditActor(ctx context.Context, actorUserID string, isPlatformAdmin bool) (actorType, actorID, actorRole string) {
+	if ident, ok := auth.FromContext(ctx); ok {
+		actorType = audit.ActorUser
+		if ident.IsServiceAccount() {
+			actorType = audit.ActorServiceAccount
+		}
+		actorID = strings.TrimSpace(ident.UserID)
+		if actorID == "" {
+			actorID = strings.TrimSpace(actorUserID)
+		}
+		if isPlatformAdmin {
+			actorRole = "super_admin"
+		}
+		return actorType, actorID, actorRole
+	}
+	if id := strings.TrimSpace(actorUserID); id != "" {
+		if isPlatformAdmin {
+			actorRole = "super_admin"
+		}
+		return audit.ActorUser, id, actorRole
+	}
+	return audit.ActorSystem, "admin_reconcile", ""
+}
+
+func reclaimPhysicalDestroyActionKind(actualKind domain.ReclaimKind, isBYOC, computeAbsent bool) audit.CloudResourceActionKind {
+	if isBYOC && computeAbsent {
+		return audit.CloudActionDeleteDisk
+	}
+	switch actualKind {
+	case domain.ReclaimKindBYOCVM:
+		return audit.CloudActionDeleteCompute
+	case domain.ReclaimKindRetainedSandboxVolumes:
+		return audit.CloudActionPurgeVolumes
+	default:
+		if isBYOC {
+			return audit.CloudActionDeleteCompute
+		}
+		return audit.CloudActionPurgeVolumes
+	}
+}
+
+func reclaimTransitionLifecycleAudit(conclusion string) (
+	actionKind audit.CloudResourceActionKind,
+	outcome audit.CloudResourceActionOutcome,
+	billingState audit.CloudResourceBillingState,
+	reservedCompute *bool,
+	reservedDiskBytes *int64,
+) {
+	switch conclusion {
+	case "all_resources_absent":
+		return audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, audit.BillingStateDeletedVerified, audit.BoolPtr(false), audit.Int64Ptr(0)
+	case "retained_volumes_present":
+		return audit.CloudActionReconcileUnknown, audit.OutcomeOOBReconciled, audit.BillingStateStoppedStorageOnly, audit.BoolPtr(false), nil
+	default:
+		return audit.CloudActionOOBReconcile, audit.OutcomeOOBReconciled, "", nil, nil
+	}
+}
+
 func isReclaimablePlacementRole(role string) bool {
 	switch role {
 	case "retired_awaiting_rebuild_verify", "retired_awaiting_recovery_release",
@@ -459,7 +517,7 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 				}
 			}
 			if s.audit != nil {
-				return s.audit.Record(ctx, q, audit.Entry{
+				if err := s.audit.Record(ctx, q, audit.Entry{
 					ID:           auditID,
 					TenantID:     in.TenantID,
 					Action:       "destroyTargetReclaimablePlacement",
@@ -479,7 +537,45 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 						"reason":                  note,
 						"outcome":                 map[bool]string{true: "destroying", false: "oob_reconciled"}[isPhysicalDestroy],
 					},
-				})
+				}); err != nil {
+					return err
+				}
+				actorType, actorID, actorRole := resolveReclaimAuditActor(ctx, in.ActorUserID, in.ActorIsPlatformAdmin)
+				action := audit.CloudResourceLifecycleAction{
+					TenantID:       in.TenantID,
+					ActorType:      actorType,
+					ActorID:        actorID,
+					ActorRole:      actorRole,
+					TargetID:       plm.TargetID,
+					InstanceID:     plm.InstanceID,
+					PlacementID:    plm.ID,
+					FenceSeq:       plm.FenceSeq,
+					ProviderHandle: strings.TrimSpace(plm.ProviderHandle),
+				}
+				if isPhysicalDestroy {
+					computeAbsent := plm.ByocComputeAbsentVerified || plm.ComputeAbsentVerifiedAt.Valid
+					action.ActionKind = reclaimPhysicalDestroyActionKind(actualKind, isBYOC, computeAbsent)
+					action.TriggerSource = audit.TriggerUserAPI
+					if in.ActorIsPlatformAdmin {
+						action.TriggerSource = audit.TriggerAdminReconcile
+					}
+					if computeAbsent {
+						action.BillingState = audit.BillingStateStoppedStorageOnly
+					} else {
+						action.BillingState = audit.BillingStateRetiredPendingStop
+					}
+					action.ReservedCompute = audit.BoolPtr(plm.ReservedCompute)
+					action.ReservedDiskBytes = audit.Int64Ptr(plm.ReservedDiskBytes)
+					action.Outcome = audit.OutcomeDispatched
+				} else {
+					action.ActionKind = audit.CloudActionOOBReconcile
+					action.TriggerSource = audit.TriggerAdminReconcile
+					action.BillingState = audit.BillingStateDeletedVerified
+					action.ReservedCompute = audit.BoolPtr(false)
+					action.ReservedDiskBytes = audit.Int64Ptr(0)
+					action.Outcome = audit.OutcomeOOBReconciled
+				}
+				return s.RecordCloudResourceLifecycleAction(ctx, q, action)
 			}
 			return nil
 		case domain.ReclaimResourceOrphanCleanup:
@@ -589,7 +685,7 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 				}
 			}
 			if s.audit != nil {
-				return s.audit.Record(ctx, q, audit.Entry{
+				if err := s.audit.Record(ctx, q, audit.Entry{
 					ID:           auditID,
 					TenantID:     in.TenantID,
 					Action:       "destroyTargetReclaimablePlacement",
@@ -607,7 +703,45 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 						"verification_note":       note,
 						"outcome":                 map[bool]string{true: "destroying", false: "oob_reconciled"}[isPhysicalDestroy],
 					},
-				})
+				}); err != nil {
+					return err
+				}
+				actorType, actorID, actorRole := resolveReclaimAuditActor(ctx, in.ActorUserID, in.ActorIsPlatformAdmin)
+				action := audit.CloudResourceLifecycleAction{
+					TenantID:        in.TenantID,
+					ActorType:       actorType,
+					ActorID:         actorID,
+					ActorRole:       actorRole,
+					TargetID:        oc.TargetID,
+					InstanceID:      oc.InstanceID,
+					OrphanCleanupID: oc.ID,
+					FenceSeq:        oc.FenceSeq,
+					ProviderHandle:  strings.TrimSpace(oc.ProviderHandle),
+				}
+				if isPhysicalDestroy {
+					computeAbsent := oc.ComputeAbsentVerifiedAt.Valid
+					action.ActionKind = reclaimPhysicalDestroyActionKind(actualKind, isBYOC, computeAbsent)
+					action.TriggerSource = audit.TriggerUserAPI
+					if in.ActorIsPlatformAdmin {
+						action.TriggerSource = audit.TriggerAdminReconcile
+					}
+					if computeAbsent {
+						action.BillingState = audit.BillingStateStoppedStorageOnly
+					} else {
+						action.BillingState = audit.BillingStateRetiredPendingStop
+					}
+					action.ReservedCompute = audit.BoolPtr(oc.ReservedCompute)
+					action.ReservedDiskBytes = audit.Int64Ptr(oc.ReservedDiskBytes)
+					action.Outcome = audit.OutcomeDispatched
+				} else {
+					action.ActionKind = audit.CloudActionOOBReconcile
+					action.TriggerSource = audit.TriggerAdminReconcile
+					action.BillingState = audit.BillingStateDeletedVerified
+					action.ReservedCompute = audit.BoolPtr(false)
+					action.ReservedDiskBytes = audit.Int64Ptr(0)
+					action.Outcome = audit.OutcomeOOBReconciled
+				}
+				return s.RecordCloudResourceLifecycleAction(ctx, q, action)
 			}
 			return nil
 		case domain.ReclaimResourceTransition:
@@ -675,7 +809,8 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 					resType = "platform_settings"
 					resID = "default"
 				}
-				return s.audit.Record(ctx, q, audit.Entry{
+				conclusion := strings.TrimSpace(in.VerificationConclusion)
+				if err := s.audit.Record(ctx, q, audit.Entry{
 					TenantID:     in.TenantID,
 					Action:       action,
 					ResourceType: resType,
@@ -687,9 +822,27 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 						"target_id":                  tr.TargetID,
 						"data_generation":            tr.DataGeneration,
 						"expected_dispatch_revision": in.ExpectedDispatchRevision,
-						"verification_conclusion":    strings.TrimSpace(in.VerificationConclusion),
+						"verification_conclusion":    conclusion,
 						"verification_note":          note,
 					},
+				}); err != nil {
+					return err
+				}
+				actorType, actorID, actorRole := resolveReclaimAuditActor(ctx, in.ActorUserID, in.ActorIsPlatformAdmin)
+				actionKind, outcome, billingState, reservedCompute, reservedDiskBytes := reclaimTransitionLifecycleAudit(conclusion)
+				return s.RecordCloudResourceLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+					TenantID:          in.TenantID,
+					ActionKind:        actionKind,
+					TriggerSource:     audit.TriggerAdminReconcile,
+					ActorType:         actorType,
+					ActorID:           actorID,
+					ActorRole:         actorRole,
+					TargetID:          tr.TargetID,
+					InstanceID:        tr.InstanceID,
+					BillingState:      billingState,
+					ReservedCompute:   reservedCompute,
+					ReservedDiskBytes: reservedDiskBytes,
+					Outcome:           outcome,
 				})
 			}
 			return nil
@@ -756,7 +909,7 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 				return errs.New(errs.CodeConflict, "NODE_LEASE_NOT_QUARANTINED")
 			}
 			if s.audit != nil {
-				return s.audit.Record(ctx, q, audit.Entry{
+				if err := s.audit.Record(ctx, q, audit.Entry{
 					TenantID:     in.TenantID,
 					Action:       "destroyTargetReclaimablePlacement",
 					ResourceType: "target",
@@ -771,6 +924,28 @@ func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in R
 						"verification_note":   note,
 						"outcome":             "quarantined_resolved_terminal",
 					},
+				}); err != nil {
+					return err
+				}
+				actorType, actorID, actorRole := resolveReclaimAuditActor(ctx, in.ActorUserID, in.ActorIsPlatformAdmin)
+				billingState := audit.BillingStateDeletedVerified
+				if strings.TrimSpace(in.VerificationConclusion) == "quarantined_source_restored_offline" {
+					billingState = audit.BillingStateStoppedStorageOnly
+				}
+				return s.RecordCloudResourceLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+					TenantID:        in.TenantID,
+					ActionKind:      audit.CloudActionOOBReconcile,
+					TriggerSource:   audit.TriggerAdminReconcile,
+					ActorType:       actorType,
+					ActorID:         actorID,
+					ActorRole:       actorRole,
+					TargetID:        lease.TargetID,
+					InstanceID:      lease.InstanceID,
+					MigrationID:     lease.MigrationID,
+					FenceSeq:        lease.FenceSeq,
+					BillingState:    billingState,
+					ReservedCompute: audit.BoolPtr(false),
+					Outcome:         audit.OutcomeOOBReconciled,
 				})
 			}
 			return nil
@@ -1414,16 +1589,8 @@ func (s *MultiCloudService) DestroyReclaimableResourceFromAPI(ctx context.Contex
 	})
 }
 
-func (s *MultiCloudService) RecordCloudResourceLifecycleAction(ctx context.Context, q *sqlc.Queries, targetID string, params map[string]any) error {
-	if s.audit == nil {
-		return nil
-	}
-	return s.audit.Record(ctx, q, audit.Entry{
-		Action:       "recordCloudResourceLifecycleAction",
-		ResourceType: "target",
-		ResourceID:   targetID,
-		Params:       params,
-	})
+func (s *MultiCloudService) RecordCloudResourceLifecycleAction(ctx context.Context, q *sqlc.Queries, action audit.CloudResourceLifecycleAction) error {
+	return audit.RecordCloudResourceLifecycleAction(ctx, s.audit, q, action)
 }
 
 func rolloutStateFromRow(rollout string, quarantinedRaw []byte, installedAt time.Time) MultiCloudRolloutState {
