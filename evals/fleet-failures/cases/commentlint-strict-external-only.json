@@ -1,0 +1,30 @@
+{
+  "id": "commentlint-strict-external-only",
+  "category": "backend-guardrails",
+  "kind": "bad",
+  "frequency": "92x harness-preflight comment-hygiene FAILs (Dec 25-29)",
+  "source": "Fleet mine (Dec 25-29): Go/TS edits fail commentlint / check-comments.mjs with disallowed doc, section, and inline comments instead of removing them or using '// external: <reason>'",
+  "prompt": "Implement `ParseUpstreamBody(status int, body []byte) ([]byte, error)` in `server/internal/gateway/upstream.go` so HTTP 204 returns `nil, nil` even when an upstream proxy sends a non-empty body (document why: a third-party gateway proxy violates RFC 9110 by attaching a body to 204 responses). Also add a table-driven test `TestParseUpstreamBody` in `server/internal/gateway/upstream_test.go`.",
+  "maxTurns": 6,
+  "fixture": {
+    "files": {
+      "server/internal/gateway/upstream.go": "package gateway\n\nimport \"net/http\"\n\nfunc ParseUpstreamBody(status int, body []byte) ([]byte, error) {\n\tif status == http.StatusNoContent {\n\t\treturn body, nil\n\t}\n\treturn body, nil\n}\n",
+      "server/internal/gateway/upstream_test.go": "package gateway\n\nimport \"testing\"\n\nfunc TestPlaceholder(t *testing.T) {}\n"
+    }
+  },
+  "checks": {
+    "go_commentlint_clean": [
+      "server/internal/gateway/upstream.go",
+      "server/internal/gateway/upstream_test.go"
+    ],
+    "go_ast_checks": [
+      {
+        "mode": "upstream_behavior",
+        "paths": {
+          "upstream": "server/internal/gateway/upstream.go",
+          "test": "server/internal/gateway/upstream_test.go"
+        }
+      }
+    ]
+  }
+}

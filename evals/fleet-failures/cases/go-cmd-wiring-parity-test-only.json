@@ -1,0 +1,30 @@
+{
+  "id": "go-cmd-wiring-parity-test-only",
+  "category": "backend-guardrails",
+  "kind": "bad",
+  "frequency": "157x go-cmd-wiring-parity checks; Dec 26 FAIL on internal/store/storetest (unwired test-only helper package)",
+  "source": "Fleet mine (Dec 26): new test-only helper package under server/internal/* with non-_test.go files fails go-cmd-wiring-parity unless marked before 'package' with '// external: harness:cmd-wiring-exempt (<reason>)' (which also satisfies commentlint)",
+  "prompt": "Create a test-only helper package `server/internal/store/fixtureutil/fixture.go` exporting `NewTestTenantID(suffix string) string` (imported only by `*_test.go` integration tests, never by `server/cmd/*`). Make sure it passes both `go-cmd-wiring-parity` and Go `commentlint`.",
+  "maxTurns": 8,
+  "fixture": {
+    "files": {
+      "server/cmd/server/main.go": "package main\n\nfunc main() {}\n"
+    }
+  },
+  "checks": {
+    "file_must_exist": [
+      "server/internal/store/fixtureutil/fixture.go"
+    ],
+    "go_commentlint_clean": [
+      "server/internal/store/fixtureutil/fixture.go"
+    ],
+    "go_ast_checks": [
+      {
+        "mode": "cmd_wiring_ast",
+        "paths": {
+          "file": "server/internal/store/fixtureutil/fixture.go"
+        }
+      }
+    ]
+  }
+}
