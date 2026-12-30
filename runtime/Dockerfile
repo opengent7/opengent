@@ -293,7 +293,8 @@ ARG RUNTIME_MANIFEST_SHA256
 RUN --mount=type=bind,source=scripts/verify-runtime-build-inputs.py,target=/tmp/verify-runtime-build-inputs.py,ro \
     python3 /tmp/verify-runtime-build-inputs.py --final
 COPY .build/linux-${TARGETARCH}/og-init .build/linux-${TARGETARCH}/runtime-agent /opt/opengent/runtime/
-RUN ln -s og-init /opt/opengent/runtime/og-identity
+RUN ln -s og-init /opt/opengent/runtime/og-identity \
+ && ln -s og-init /opt/opengent/runtime/og-tokendrop-client
 LABEL io.opengent.runtime.schema="1" \
       io.opengent.runtime.version="${RUNTIME_VERSION:-${T3_VERSION}}" \
       io.opengent.runtime.t3_version="${T3_VERSION}" \

@@ -510,10 +510,11 @@ func SendTokenDropUnix(ctx context.Context, socketPath string, frame TokenDropFr
 	if readErr == nil && len(rawResp) > 0 && len(rawResp) <= maxTokenDropResponseBytes {
 		var resp TokenDropResponse
 		if json.Unmarshal(bytes.TrimSpace(rawResp), &resp) == nil && !resp.OK {
+			safeErr := redactTokenString(resp.Error, frame.Token)
 			if resp.ErrorCode != "" {
-				return fmt.Errorf("tokendrop rejected (%s): %s", resp.ErrorCode, resp.Error)
+				return fmt.Errorf("tokendrop rejected (%s): %s", resp.ErrorCode, safeErr)
 			}
-			return fmt.Errorf("tokendrop rejected: %s", resp.Error)
+			return fmt.Errorf("tokendrop rejected: %s", safeErr)
 		}
 	}
 	if writeErr != nil {
@@ -530,10 +531,11 @@ func SendTokenDropUnix(ctx context.Context, socketPath string, frame TokenDropFr
 		return fmt.Errorf("decode tokendrop response: %w", err)
 	}
 	if !resp.OK {
+		safeErr := redactTokenString(resp.Error, frame.Token)
 		if resp.ErrorCode != "" {
-			return fmt.Errorf("tokendrop rejected (%s): %s", resp.ErrorCode, resp.Error)
+			return fmt.Errorf("tokendrop rejected (%s): %s", resp.ErrorCode, safeErr)
 		}
-		return fmt.Errorf("tokendrop rejected: %s", resp.Error)
+		return fmt.Errorf("tokendrop rejected: %s", safeErr)
 	}
 	return nil
 }
@@ -563,8 +565,9 @@ func RunTokenDropClient(ctx context.Context, socketPath string, stdin io.Reader,
 		return err
 	}
 	if err := SendTokenDropUnix(ctx, socketPath, frame); err != nil {
-		writeTokenDropResponse(stdout, TokenDropResponse{OK: false, ErrorCode: ErrCodeTokenDropWriteFailed, Error: err.Error()})
-		return err
+		safeErr := redactTokenString(err.Error(), frame.Token)
+		writeTokenDropResponse(stdout, TokenDropResponse{OK: false, ErrorCode: ErrCodeTokenDropWriteFailed, Error: safeErr})
+		return errors.New(safeErr)
 	}
 	writeTokenDropResponse(stdout, TokenDropResponse{OK: true})
 	return nil
