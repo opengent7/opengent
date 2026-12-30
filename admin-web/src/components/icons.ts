@@ -6,7 +6,6 @@ export { default as ActivityIcon } from "@tabler/icons-react/icons/IconActivity"
 export { default as SlidersHorizontalIcon } from "@tabler/icons-react/icons/IconAdjustmentsHorizontal";
 export { default as CircleAlertIcon } from "@tabler/icons-react/icons/IconAlertCircle";
 export { default as OctagonAlertIcon } from "@tabler/icons-react/icons/IconAlertOctagon";
-export { default as AlertTriangleIcon } from "@tabler/icons-react/icons/IconAlertTriangle";
 export { default as TriangleAlertIcon } from "@tabler/icons-react/icons/IconAlertTriangle";
 export { default as ArchiveIcon } from "@tabler/icons-react/icons/IconArchive";
 export { default as ShuffleIcon } from "@tabler/icons-react/icons/IconArrowsShuffle";
@@ -23,7 +22,6 @@ export { default as ChevronLeftIcon } from "@tabler/icons-react/icons/IconChevro
 export { default as ChevronRightIcon } from "@tabler/icons-react/icons/IconChevronRight";
 export { default as ChevronUpIcon } from "@tabler/icons-react/icons/IconChevronUp";
 export { default as CircleIcon } from "@tabler/icons-react/icons/IconCircle";
-export { default as CheckCircle2Icon } from "@tabler/icons-react/icons/IconCircleCheck";
 export { default as CircleCheckIcon } from "@tabler/icons-react/icons/IconCircleCheck";
 export { default as CircleDashedIcon } from "@tabler/icons-react/icons/IconCircleDashed";
 export { default as KeyRoundIcon } from "@tabler/icons-react/icons/IconCircleKey";
@@ -31,9 +29,7 @@ export { default as CircleMinusIcon } from "@tabler/icons-react/icons/IconCircle
 export { default as CirclePauseIcon } from "@tabler/icons-react/icons/IconCirclePause";
 export { default as CirclePlayIcon } from "@tabler/icons-react/icons/IconCirclePlay";
 export { default as CircleXIcon } from "@tabler/icons-react/icons/IconCircleX";
-export { default as XCircleIcon } from "@tabler/icons-react/icons/IconCircleX";
 export { default as ClipboardCheckIcon } from "@tabler/icons-react/icons/IconClipboardCheck";
-export { default as Clock3Icon } from "@tabler/icons-react/icons/IconClock";
 export { default as ClockIcon } from "@tabler/icons-react/icons/IconClock";
 export { default as CloudDownloadIcon } from "@tabler/icons-react/icons/IconCloudDownload";
 export { default as CodeIcon } from "@tabler/icons-react/icons/IconCode";
@@ -71,7 +67,6 @@ export { default as FolderKanbanIcon } from "@tabler/icons-react/icons/IconLayou
 export { default as LayoutGridIcon } from "@tabler/icons-react/icons/IconLayoutGrid";
 export { default as PanelLeftIcon } from "@tabler/icons-react/icons/IconLayoutSidebar";
 export { default as ListIcon } from "@tabler/icons-react/icons/IconList";
-export { default as Loader2Icon } from "@tabler/icons-react/icons/IconLoader2";
 export { default as LoaderCircleIcon } from "@tabler/icons-react/icons/IconLoader2";
 export { default as LockIcon } from "@tabler/icons-react/icons/IconLock";
 export { default as LogInIcon } from "@tabler/icons-react/icons/IconLogin";

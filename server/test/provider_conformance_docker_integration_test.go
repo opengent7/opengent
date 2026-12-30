@@ -14,7 +14,7 @@ import (
 
 	dockerclient "github.com/moby/moby/client"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/nodeapp"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -113,7 +113,7 @@ func TestProviderConformanceDockerNode(t *testing.T) {
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "conformance-docker", "type": "docker"}, bearer(w.adminA), h).str("id")
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 	stateDir := t.TempDir()
-	nodeID, err := app.RegisterNode(ctx, app.NodeRegistration{
+	nodeID, err := nodeapp.RegisterNode(ctx, nodeapp.NodeRegistration{
 		EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr, ServerName: "localhost",
 		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), Token: token, StateDir: stateDir,
 	}, discard)
@@ -123,7 +123,7 @@ func TestProviderConformanceDockerNode(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
-		_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: app.EgressOpen, Development: true, Scope: testNodeScope()}, discard)
+		_ = nodeapp.RunNode(runCtx, nodeapp.NodeOptions{StateDir: stateDir, SubnetPool: testSubnetPool, Egress: nodeapp.EgressOpen, Development: true, Scope: testNodeScope()}, discard)
 		close(done)
 	}()
 	t.Cleanup(func() {

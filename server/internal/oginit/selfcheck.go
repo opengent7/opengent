@@ -48,10 +48,6 @@ func RunSelfCheck(ctx context.Context, home, t3 string) []Check {
 
 var cliVersion = regexp.MustCompile(`\b[0-9]{1,12}\.[0-9]{1,12}\.[0-9]{1,12}(?:[-+][A-Za-z0-9.-]{1,80})?\b`)
 
-func selfCheck(ctx context.Context, home, t3 string, run func(context.Context, string) ([]byte, error)) []Check {
-	return selfCheckWithOptions(ctx, home, t3, "", "", run)
-}
-
 func selfCheckWithOptions(ctx context.Context, home, t3, manifestPath, realBinDir string, run func(context.Context, string) ([]byte, error)) []Check {
 	installedCLIs, hasManifest := loadSelfCheckManifestCLIs(manifestPath)
 	checks := make([]Check, 8)

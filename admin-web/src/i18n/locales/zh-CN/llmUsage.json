@@ -35,8 +35,6 @@
   "metrics": {
     "requests": "请求数",
     "failed": "失败数",
-    "denied": "已拒绝",
-    "aborted": "已中止",
     "tokens": "Token 合计",
     "inputTokens": "输入 Token",
     "outputTokens": "输出 Token",
@@ -46,7 +44,6 @@
     "cacheHitRate": "缓存命中率",
     "reasoningTokens": "推理 Token",
     "avgLatency": "平均耗时",
-    "webSearch": "联网搜索",
     "attempts": "上游尝试数",
     "failureRate": "失败率 {rate}",
     "deniedAborted": "拒绝 {denied}，中止 {aborted}",
@@ -59,8 +56,7 @@
     "unpriced": "未计价请求",
     "subscription": "订阅内请求",
     "subscriptionBadge": "订阅内",
-    "note": "费用按模型目录价格估算，不用于结算。订阅账户的请求不计入美元预算，未计价请求的费用未知。故障切换前的失败尝试也计入 Token 与费用，但不重复计算请求数。",
-    "badge": "内部估算"
+    "note": "费用按模型目录价格估算，不用于结算。订阅账户的请求不计入美元预算，未计价请求的费用未知。故障切换前的失败尝试也计入 Token 与费用，但不重复计算请求数。"
   },
   "totals": "模型用量合计",
   "allProjects": "全部项目",
@@ -82,7 +78,6 @@
   },
   "mine": {
     "title": "我的模型用量",
-    "description": "查看你在实例中和使用模型 API Key 发起的请求、Token 与估算费用。",
     "noTenantTitle": "尚未加入租户",
     "noTenantDescription": "加入租户后，可以在这里查看你的模型用量。"
   },
@@ -91,14 +86,11 @@
     "description": "当前筛选条件下没有模型用量，请调整筛选条件。"
   },
   "views": {
-    "report": "汇总",
     "requests": "请求明细",
     "backend_costs": "后端实际费用"
   },
   "requests": {
-    "description": "请求记录保留 30 天，不含提示词、回答与密钥。速度 = 输出 Token ÷ 首字之后的耗时。",
     "columns": {
-      "tenant": "租户",
       "project": "项目",
       "member": "成员",
       "time": "时间",
@@ -127,8 +119,7 @@
       "errorClass": "错误类型筛选",
       "allErrorClasses": "全部错误类型",
       "retriedOnly": "仅看重试",
-      "autoRefresh": "自动刷新（10s）",
-      "refreshNow": "立即刷新"
+      "autoRefresh": "自动刷新（10s）"
     },
     "apps": {
       "claude_code": "Claude Code",
@@ -227,12 +218,10 @@
   },
   "backendCosts": {
     "timezone": "统计时区：UTC，日期包含起止两端，保留最近 30 天。",
-    "description": "外部后端上报的实际费用（{from} 至 {to}，UTC，保留 30 天）。仅租户管理员可见，不分摊到成员，也不改变其他报表中的估算费用。",
     "rangeClamped": "后端费用仅保留最近 {days} 天（UTC），当前显示 {from} 至 {to}。",
     "rangeOutOfRetention": "所选日期超出保留期。请选择最近 {days} 天内的日期（UTC，{oldest} 至 {today}）。",
     "off": "未开启“记录外部后端实际费用”，不会同步新费用。请在模型网关设置中启用。",
     "totals": "按连接合计",
-    "totalsDescription": "不同单位分别合计。“被替代的估算”是这些请求原来的估算费用。",
     "emptyTotals": "这段时间没有记录的后端费用。",
     "empty": "没有后端费用记录",
     "emptyDescription": "在外部连接的“对账”标签中同步费用后，匹配的请求会显示在这里。",

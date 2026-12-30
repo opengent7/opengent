@@ -292,6 +292,74 @@ func (q *Queries) GetSecretsForUpdateByIDs(ctx context.Context, arg GetSecretsFo
 	return items, nil
 }
 
+const listInstanceSecretBindingViews = `-- name: ListInstanceSecretBindingViews :many
+SELECT s.id, s.scope, s.project_id, s.owner_id, s.name, s.type, s.env_name, s.file_name,
+       s.description, s.last4, s.allowed_project_ids, s.created_by, s.created_at, s.updated_at, s.purpose
+FROM instance_secret_bindings b
+JOIN secrets s ON s.tenant_id = b.tenant_id AND s.id = b.secret_id
+WHERE b.tenant_id = $1 AND b.instance_id = $2
+ORDER BY s.name, s.id
+`
+
+type ListInstanceSecretBindingViewsParams struct {
+	TenantID   string
+	InstanceID string
+}
+
+type ListInstanceSecretBindingViewsRow struct {
+	ID                string
+	Scope             string
+	ProjectID         string
+	OwnerID           string
+	Name              string
+	Type              string
+	EnvName           string
+	FileName          string
+	Description       string
+	Last4             string
+	AllowedProjectIds []string
+	CreatedBy         pgtype.Text
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+	Purpose           string
+}
+
+func (q *Queries) ListInstanceSecretBindingViews(ctx context.Context, arg ListInstanceSecretBindingViewsParams) ([]ListInstanceSecretBindingViewsRow, error) {
+	rows, err := q.db.Query(ctx, listInstanceSecretBindingViews, arg.TenantID, arg.InstanceID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListInstanceSecretBindingViewsRow{}
+	for rows.Next() {
+		var i ListInstanceSecretBindingViewsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Scope,
+			&i.ProjectID,
+			&i.OwnerID,
+			&i.Name,
+			&i.Type,
+			&i.EnvName,
+			&i.FileName,
+			&i.Description,
+			&i.Last4,
+			&i.AllowedProjectIds,
+			&i.CreatedBy,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Purpose,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInstanceSecretBindings = `-- name: ListInstanceSecretBindings :many
 SELECT s.id, s.tenant_id, s.scope, s.project_id, s.owner_id, s.name, s.type, s.env_name, s.file_name, s.description, s.value_enc, s.last4, s.allowed_project_ids, s.created_by, s.created_at, s.updated_at, s.purpose, s.value_version, s.project_ref_id, s.bound_destination, s.aad_version FROM instance_secret_bindings b JOIN secrets s ON s.tenant_id = b.tenant_id AND s.id = b.secret_id
 WHERE b.tenant_id = $1 AND b.instance_id = $2

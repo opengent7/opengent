@@ -1,3 +1,4 @@
+import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { GatewayPreset, GatewayPresetRegion, Protocol } from "~/features/model-gateway/api";
@@ -21,9 +22,9 @@ import {
   transitionProtocolTab,
   transitionProtocolUrl,
   transitionSelectPreset,
-  transitionSetDraftKey,
   urlDestinationKey,
 } from "~/features/model-gateway/providerDraft";
+import { useProviderDraftGuard } from "~/features/model-gateway/useProviderDraftGuard";
 import { arb, type Command, forAll, runCommands } from "~/test/proptest";
 
 const PROTOCOLS: readonly Protocol[] = ["chat", "responses", "anthropic", "gemini"];
@@ -118,6 +119,37 @@ function makeDraftState(over: Partial<ProviderDraftState> = {}): ProviderDraftSt
   };
 }
 
+function createDraftGuardHarness() {
+  const { result, unmount } = renderHook(() => useProviderDraftGuard());
+  const guard = result.current;
+  const applyDraftKey = (
+    state: ProviderDraftState,
+    hasNonEmptyKey: boolean,
+  ): ProviderDraftState => {
+    guard.setKeyBinding(state.keyBinding);
+    guard.setEpoch(state.contextEpoch);
+    const nextEpoch = guard.setEpoch();
+    if (hasNonEmptyKey) {
+      guard.bindKeyDestinationsIfUnbound(
+        state.editing,
+        state.urls,
+        state.selectedPresetId,
+        state.selectedRegionId,
+        state.upstreamProvider,
+      );
+    } else if (!state.editing) {
+      guard.clearKeyBinding();
+    }
+    return {
+      ...state,
+      hasDraftKey: hasNonEmptyKey,
+      keyBinding: guard.getKeyBinding(),
+      contextEpoch: nextEpoch,
+    };
+  };
+  return { applyDraftKey, unmount };
+}
+
 const hostArb = arb.map(
   arb.tuple(
     arb.string({ minLength: 1, maxLength: 10, alphabet: "abcdefghijklmnopqrstuvwxyz0123456789" }),
@@ -148,78 +180,93 @@ const presetAndRegionArb = arb.map(
 
 describe("providerDraft property tests (F10)", () => {
   it("non-exfiltration: changing destination origin or billing-plan path ALWAYS clears draft API key", () => {
-    forAll(
-      arb.tuple(protocolArb, urlArb, urlArb),
-      ([proto, urlA, urlB]) => {
-        const keyA = urlDestinationKey(urlA);
-        const keyB = urlDestinationKey(urlB);
-        if (!keyA || !keyB || keyA === keyB) return;
+    const { applyDraftKey, unmount } = createDraftGuardHarness();
+    try {
+      forAll(
+        arb.tuple(protocolArb, urlArb, urlArb),
+        ([proto, urlA, urlB]) => {
+          const keyA = urlDestinationKey(urlA);
+          const keyB = urlDestinationKey(urlB);
+          if (!keyA || !keyB || keyA === keyB) return;
 
-        let state = makeDraftState({ baseApi: proto });
-        state = transitionProtocolUrl(state, proto, urlA).state;
-        state = transitionSetDraftKey(state, true);
-        expect(state.hasDraftKey).toBe(true);
+          let state = makeDraftState({ baseApi: proto });
+          state = transitionProtocolUrl(state, proto, urlA).state;
+          state = applyDraftKey(state, true);
+          expect(state.hasDraftKey).toBe(true);
 
-        const edited = transitionProtocolUrl(state, proto, urlB);
-        const afterBlur = transitionBlurReconcile(edited.state);
-        expect(afterBlur.state.hasDraftKey).toBe(false);
-        expect(edited.clearedKeys || afterBlur.clearedKeys).toBe(true);
-      },
-      { numRuns: 200, seed: 101 },
-    );
+          const edited = transitionProtocolUrl(state, proto, urlB);
+          const afterBlur = transitionBlurReconcile(edited.state);
+          expect(afterBlur.state.hasDraftKey).toBe(false);
+          expect(edited.clearedKeys || afterBlur.clearedKeys).toBe(true);
+        },
+        { numRuns: 200, seed: 101 },
+      );
+    } finally {
+      unmount();
+    }
   });
 
   it("non-exfiltration: switching preset, switching billing plan/region, or clearing preset ALWAYS clears draft API key", () => {
-    forAll(
-      arb.tuple(presetAndRegionArb, presetAndRegionArb),
-      ([first, second]) => {
-        let state = makeDraftState();
-        state = transitionSelectPreset(state, first.preset, first.region).state;
-        state = transitionSetDraftKey(state, true);
-        expect(state.hasDraftKey).toBe(true);
+    const { applyDraftKey, unmount } = createDraftGuardHarness();
+    try {
+      forAll(
+        arb.tuple(presetAndRegionArb, presetAndRegionArb),
+        ([first, second]) => {
+          let state = makeDraftState();
+          state = transitionSelectPreset(state, first.preset, first.region).state;
+          state = applyDraftKey(state, true);
+          expect(state.hasDraftKey).toBe(true);
 
-        const sameChoice =
-          first.preset.id === second.preset.id &&
-          (first.region?.id ?? null) === (second.region?.id ?? null);
-        const switched = transitionSelectPreset(state, second.preset, second.region);
-        if (!sameChoice) {
-          expect(switched.changed).toBe(true);
-          expect(switched.clearedKeys).toBe(true);
-          expect(switched.state.hasDraftKey).toBe(false);
-        } else {
-          expect(switched.changed).toBe(false);
-          expect(switched.state.hasDraftKey).toBe(true);
-        }
+          const sameChoice =
+            first.preset.id === second.preset.id &&
+            (first.region?.id ?? null) === (second.region?.id ?? null);
+          const switched = transitionSelectPreset(state, second.preset, second.region);
+          if (!sameChoice) {
+            expect(switched.changed).toBe(true);
+            expect(switched.clearedKeys).toBe(true);
+            expect(switched.state.hasDraftKey).toBe(false);
+          } else {
+            expect(switched.changed).toBe(false);
+            expect(switched.state.hasDraftKey).toBe(true);
+          }
 
-        const cleared = transitionClearPreset(state);
-        expect(cleared.clearedKeys).toBe(true);
-        expect(cleared.state.hasDraftKey).toBe(false);
-      },
-      { numRuns: 200, seed: 102 },
-    );
+          const cleared = transitionClearPreset(state);
+          expect(cleared.clearedKeys).toBe(true);
+          expect(cleared.state.hasDraftKey).toBe(false);
+        },
+        { numRuns: 200, seed: 102 },
+      );
+    } finally {
+      unmount();
+    }
   });
 
   it("non-exfiltration: equivalent version suffix (/v1, /v2, /v1beta) preserves key while incomplete /v clears on blur", () => {
-    forAll(
-      arb.tuple(protocolArb, schemeArb, hostArb, planPathArb, versionSuffixArb),
-      ([proto, scheme, host, path, ver]) => {
-        const base = `${scheme}://${host}${path}`;
-        let state = makeDraftState({ baseApi: proto });
-        state = transitionProtocolUrl(state, proto, base).state;
-        state = transitionSetDraftKey(state, true);
+    const { applyDraftKey, unmount } = createDraftGuardHarness();
+    try {
+      forAll(
+        arb.tuple(protocolArb, schemeArb, hostArb, planPathArb, versionSuffixArb),
+        ([proto, scheme, host, path, ver]) => {
+          const base = `${scheme}://${host}${path}`;
+          let state = makeDraftState({ baseApi: proto });
+          state = transitionProtocolUrl(state, proto, base).state;
+          state = applyDraftKey(state, true);
 
-        const withCompleteVer = transitionProtocolUrl(state, proto, `${base}${ver}`);
-        expect(withCompleteVer.clearedKeys).toBe(false);
-        expect(transitionBlurReconcile(withCompleteVer.state).clearedKeys).toBe(false);
+          const withCompleteVer = transitionProtocolUrl(state, proto, `${base}${ver}`);
+          expect(withCompleteVer.clearedKeys).toBe(false);
+          expect(transitionBlurReconcile(withCompleteVer.state).clearedKeys).toBe(false);
 
-        const withIncompletePrefix = transitionProtocolUrl(state, proto, `${base}/v`);
-        expect(withIncompletePrefix.clearedKeys).toBe(false);
-        const onBlur = transitionBlurReconcile(withIncompletePrefix.state);
-        expect(onBlur.clearedKeys).toBe(true);
-        expect(onBlur.state.hasDraftKey).toBe(false);
-      },
-      { numRuns: 150, seed: 103 },
-    );
+          const withIncompletePrefix = transitionProtocolUrl(state, proto, `${base}/v`);
+          expect(withIncompletePrefix.clearedKeys).toBe(false);
+          const onBlur = transitionBlurReconcile(withIncompletePrefix.state);
+          expect(onBlur.clearedKeys).toBe(true);
+          expect(onBlur.state.hasDraftKey).toBe(false);
+        },
+        { numRuns: 150, seed: 103 },
+      );
+    } finally {
+      unmount();
+    }
   });
 
   it("explicit URL clear NEVER resurrects official preset or duplicate upstream_provider URL", () => {
@@ -269,6 +316,7 @@ describe("providerDraft property tests (F10)", () => {
   });
 
   it("state machine: random URL/preset/tab/key/async-fetch interleavings preserve non-exfiltration, no-resurrection, and epoch isolation", () => {
+    const { applyDraftKey, unmount } = createDraftGuardHarness();
     type PendingFetch = {
       id: number;
       epoch: number;
@@ -402,7 +450,7 @@ describe("providerDraft property tests (F10)", () => {
       arb.map(arb.boolean(), (present) => ({
         name: present ? "enterKey" : "clearKey",
         run(model: Model, real: Real) {
-          real.draft = transitionSetDraftKey(real.draft, present);
+          real.draft = applyDraftKey(real.draft, present);
           model.currentEpoch = real.draft.contextEpoch;
           model.hasDraftKey = present;
           model.boundOrigins = real.draft.keyBinding.origins
@@ -477,30 +525,34 @@ describe("providerDraft property tests (F10)", () => {
       })),
     );
 
-    runCommands(cmdArb, {
-      numRuns: 150,
-      minLength: 5,
-      maxLength: 35,
-      seed: 105,
-      setup: () => ({
-        model: {
-          boundOrigins: null,
-          boundPresetPlan: null,
-          hasDraftKey: false,
-          manuallyClearedProtocol: false,
-          currentEpoch: 0,
-          pendingFetches: [],
-          appliedModels: [],
-          appliedEpoch: 0,
-          nextFetchId: 1,
-        },
-        real: {
-          draft: makeDraftState(),
-          discoveredModels: [],
-          discoveredEpoch: 0,
-        },
-      }),
-    });
+    try {
+      runCommands(cmdArb, {
+        numRuns: 150,
+        minLength: 5,
+        maxLength: 35,
+        seed: 105,
+        setup: () => ({
+          model: {
+            boundOrigins: null,
+            boundPresetPlan: null,
+            hasDraftKey: false,
+            manuallyClearedProtocol: false,
+            currentEpoch: 0,
+            pendingFetches: [],
+            appliedModels: [],
+            appliedEpoch: 0,
+            nextFetchId: 1,
+          },
+          real: {
+            draft: makeDraftState(),
+            discoveredModels: [],
+            discoveredEpoch: 0,
+          },
+        }),
+      });
+    } finally {
+      unmount();
+    }
   });
 
   it("preserves enterprise cloud upstreamProvider (azure/bedrock/vertex) when editing placeholder or custom Base URL", () => {

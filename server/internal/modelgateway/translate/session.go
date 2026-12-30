@@ -28,15 +28,15 @@ func scanObjectFields(src []byte, backing []wire.TopLevelField) ([]wire.TopLevel
 	return obj.Fields, true
 }
 
-func lookupField(src []byte, fields []wire.TopLevelField, target string) ([]byte, bool) {
+func lookupField(src []byte, fields []wire.TopLevelField, asciiLowerTarget string) ([]byte, bool) {
 	var exact, alias []byte
 	hasExact, hasAlias := false, false
 	for i := range fields {
 		f := &fields[i]
-		if !f.KeyEqualFold(src, target) {
+		if !f.KeyEqualFold(src, asciiLowerTarget) {
 			continue
 		}
-		if f.KeyEquals(src, target) {
+		if f.KeyEquals(src, asciiLowerTarget) {
 			exact = src[f.ValStart:f.ValEnd]
 			hasExact = true
 		} else {
@@ -185,7 +185,7 @@ func IsNewUserTurn(p wire.Protocol, body []byte) bool {
 			if !bok {
 				return false
 			}
-			if _, ok := lookupField(blk, bFields, "functionResponse"); ok {
+			if _, ok := lookupField(blk, bFields, "functionresponse"); ok {
 				hasFuncResp = true
 				return true
 			}

@@ -319,4 +319,33 @@ describe("CustomImagesPage policy drawer", () => {
       expect(within(region1000).getAllByRole("link", { name: /Dev Image/ })).toHaveLength(24),
     );
   });
+
+  it("renders Customize link without preset=standard on Standard Runtime card for project admins", async () => {
+    mocks.access.mockReturnValue({
+      ...ADMIN,
+      tenantRole: "member",
+      managedProjectIds: ["prj_1"],
+    });
+    setup({ catalog: "presets", project: "prj_1" });
+
+    const presetsRegion = await screen.findByRole("region", { name: "官方预设" });
+    expect(presetsRegion).toBeVisible();
+
+    const customizeLinks = screen.getAllByRole("link", { name: "基于此定制" });
+    expect(customizeLinks).toHaveLength(1);
+    expect(customizeLinks[0]).toHaveAttribute("href", "/t/$tenantSlug/config/custom-images/new");
+    expect(JSON.parse(customizeLinks[0]!.getAttribute("data-search") ?? "{}")).toEqual({
+      project: "prj_1",
+    });
+
+    expect(screen.queryByRole("link", { name: "创建实例" })).not.toBeInTheDocument();
+
+    const starterLinks = screen.getAllByRole("link", { name: "使用预设" });
+    expect(starterLinks.length).toBeGreaterThan(0);
+    const starterSearches = starterLinks.map((el) =>
+      JSON.parse(el.getAttribute("data-search") ?? "{}"),
+    );
+    expect(starterSearches).toContainEqual({ preset: "python-uv", project: "prj_1" });
+    expect(starterSearches.some((s) => s.preset === "standard")).toBe(false);
+  });
 });

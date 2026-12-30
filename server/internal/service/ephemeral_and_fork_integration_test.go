@@ -354,19 +354,27 @@ func TestCrossInstanceForkGrantAndD058CompositeFK(t *testing.T) {
 		t.Fatal("D-058 violation succeeded: child snapshot referenced parent snapshot_pack")
 	}
 
-	forkSvc := NewSnapshotForkService(db, rec, clk)
-	if _, err := forkSvc.IssueRestoreGrant(ctx, CrossInstanceRestoreGrantInput{
+	issueGrant := func(in CrossInstanceRestoreGrantInput) (sqlc.SnapshotRestoreGrant, error) {
+		var grant sqlc.SnapshotRestoreGrant
+		err := db.WithScopeTx(ctx, store.Scope{TenantID: in.TenantID, UserID: in.OwnerID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+			var gerr error
+			grant, gerr = IssueRestoreGrantInTx(ctx, q, clk, rec, in)
+			return gerr
+		})
+		return grant, err
+	}
+	if _, err := issueGrant(CrossInstanceRestoreGrantInput{
 		TenantID: tenantID, OwnerID: owner1ID, SourceSnapshotID: snapID, DestInstanceID: otherOwnerInstID, OperationID: opID,
 	}); errs.From(err).Code != errs.CodePermissionDenied {
 		t.Fatalf("cross-owner grant err = %v (code=%s), want PERMISSION_DENIED", err, errs.From(err).Code)
 	}
-	if _, err := forkSvc.IssueRestoreGrant(ctx, CrossInstanceRestoreGrantInput{
+	if _, err := issueGrant(CrossInstanceRestoreGrantInput{
 		TenantID: tenant2ID, OwnerID: owner1ID, SourceSnapshotID: snapID, DestInstanceID: childID, OperationID: opID,
 	}); errs.From(err).Code != errs.CodeNotFound {
 		t.Fatalf("cross-tenant grant err = %v (code=%s), want NOT_FOUND", err, errs.From(err).Code)
 	}
 
-	grant, err := forkSvc.IssueRestoreGrant(ctx, CrossInstanceRestoreGrantInput{
+	grant, err := issueGrant(CrossInstanceRestoreGrantInput{
 		TenantID: tenantID, OwnerID: owner1ID, SourceSnapshotID: snapID, DestInstanceID: childID, OperationID: opID, ReadOnly: true,
 	})
 	if err != nil {

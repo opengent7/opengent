@@ -21,96 +21,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errLLMRollupBatchQueued = errors.New("test: sqlc query queued into llm usage rollup read batch")
-
-type llmRollupCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type llmRollupCaptureDBTX struct {
-	queries []llmRollupCapturedQuery
-}
-
-func (c *llmRollupCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, llmRollupCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errLLMRollupBatchQueued
-}
-
-func (c *llmRollupCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, llmRollupCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errLLMRollupBatchQueued
-}
-
-func (c *llmRollupCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, llmRollupCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return llmRollupCaptureRow{}
-}
-
-type llmRollupCaptureRow struct{}
-
-func (llmRollupCaptureRow) Scan(_ ...any) error { return errLLMRollupBatchQueued }
-
-type llmRollupReplayDBTX struct {
-	db       *llmRollupFakeDB
-	captured []llmRollupCapturedQuery
-	used     int
-}
-
-func (r *llmRollupReplayDBTX) nextCaptured() (llmRollupCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return llmRollupCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *llmRollupReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *llmRollupReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *llmRollupReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return llmRollupScalarRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type llmRollupCountingDBTX struct {
-	db     *llmRollupFakeDB
-	onCall func()
-}
-
-func (c *llmRollupCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *llmRollupCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *llmRollupCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type llmRollupScalarRow struct {
 	val pgtype.Timestamptz
@@ -216,8 +128,6 @@ type llmRollupFakeDB struct {
 	deleteHourErrs     map[llmRollupPeriodKey]error
 	insertHourlyErrs   map[llmRollupPeriodKey]error
 
-	skipHistory bool
-
 	queries              atomic.Int64
 	listDispatchingCalls atomic.Int64
 	markUnknownCalls     atomic.Int64
@@ -239,9 +149,6 @@ type llmRollupFakeDB struct {
 }
 
 func (d *llmRollupFakeDB) recordOp(query, tenantID string, periodStart time.Time) {
-	if d.skipHistory {
-		return
-	}
 	d.opLog = append(d.opLog, llmRollupDBOp{
 		query:       query,
 		tenantID:    tenantID,
@@ -261,9 +168,9 @@ func (d *llmRollupFakeDB) Exec(_ context.Context, sql string, args ...any) (pgco
 		if err := d.markUnknownErrs[tenantID]; err != nil {
 			return pgconn.CommandTag{}, err
 		}
-		if !d.skipHistory {
-			d.markedUnknownTenants = append(d.markedUnknownTenants, tenantID)
-		}
+
+		d.markedUnknownTenants = append(d.markedUnknownTenants, tenantID)
+
 		var updated int64
 		for i := range d.attempts {
 			a := &d.attempts[i]
@@ -285,9 +192,9 @@ func (d *llmRollupFakeDB) Exec(_ context.Context, sql string, args ...any) (pgco
 		if err := d.deleteMarkErrs[key]; err != nil {
 			return pgconn.CommandTag{}, err
 		}
-		if !d.skipHistory {
-			d.deletedMarks = append(d.deletedMarks, key)
-		}
+
+		d.deletedMarks = append(d.deletedMarks, key)
+
 		var deleted int64
 		if marks := d.rollupMarks[tenantID]; len(marks) > 0 {
 			kept := marks[:0]
@@ -326,9 +233,9 @@ func (d *llmRollupFakeDB) Exec(_ context.Context, sql string, args ...any) (pgco
 		if err := d.insertHourlyErrs[key]; err != nil {
 			return pgconn.CommandTag{}, err
 		}
-		if !d.skipHistory {
-			d.insertedBatches = append(d.insertedBatches, key)
-		}
+
+		d.insertedBatches = append(d.insertedBatches, key)
+
 		if d.hourly == nil {
 			d.hourly = make(map[string][]time.Time)
 		}
@@ -437,9 +344,9 @@ func (d *llmRollupFakeDB) Query(_ context.Context, sql string, args ...any) (pgx
 		if err := d.periodUsageErrs[key]; err != nil {
 			return nil, err
 		}
-		if !d.skipHistory {
-			d.rolledPeriods = append(d.rolledPeriods, key)
-		}
+
+		d.rolledPeriods = append(d.rolledPeriods, key)
+
 		rows := append([]sqlc.ModelUsageForPeriodRow(nil), d.periodUsageRows[key]...)
 		return &structRows[sqlc.ModelUsageForPeriodRow]{rows: rows, idx: -1}, nil
 
@@ -530,9 +437,7 @@ func (d *llmRollupFakeDB) QueryRow(_ context.Context, sql string, args ...any) p
 }
 
 type llmRollupBaseStore struct {
-	db          *llmRollupFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *llmRollupFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -546,29 +451,26 @@ type llmRollupBaseStore struct {
 
 func (s *llmRollupBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *llmRollupBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *llmRollupBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.addRTT(1)
-	err := fn(sqlc.New(&llmRollupCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *llmRollupBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&llmRollupCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -576,7 +478,7 @@ func (s *llmRollupBaseStore) WithScope(_ context.Context, scope store.Scope, fn 
 func (s *llmRollupBaseStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.withTxCalls.Add(1)
 	s.addRTT(1)
-	err := fn(sqlc.New(&llmRollupCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	s.addRTT(1)
 	return err
 }
@@ -595,50 +497,15 @@ func (s *llmRollupBatchStore) WithScopeReadBatch(_ context.Context, scope store.
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.mu.Unlock()
-	}
 
-	capDB := &llmRollupCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errLLMRollupBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &llmRollupReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+	}, steps...)
 }
 
 type llmRollupStoreMode struct {

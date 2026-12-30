@@ -29,7 +29,7 @@ import (
 	ctrlclient "sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/operatorapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
@@ -105,7 +105,7 @@ func TestOperatorDefaultInstallWithoutBuilds(t *testing.T) {
 			runCtx, cancel := context.WithCancel(ctx)
 			exited := make(chan error, 1)
 			go func() {
-				exited <- app.RunOperatorWithConfig(runCtx, restricted, config.OperatorEntrypoint{
+				exited <- operatorapp.RunOperatorWithConfig(runCtx, restricted, config.OperatorEntrypoint{
 					Namespace: opNS, IdentitySecret: "identity", EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr, ServerName: "localhost",
 					CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), TokenFile: tokenFile, ClusterName: "default-install",
 					LeaderElection: true, HealthAddr: healthAddr, MetricsAddr: "0", Image: "registry.example/opengent/operator:test",

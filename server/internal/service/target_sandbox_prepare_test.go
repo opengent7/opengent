@@ -157,10 +157,10 @@ func (db *fakeSandboxPrepareDB) Query(_ context.Context, query string, args ...a
 	case strings.Contains(query, "-- name: ListTargetSandboxConfigsByTargets "):
 		tenantID := args[0].(string)
 		targetIDs := args[1].([]string)
-		var out []sqlc.TargetSandboxConfig
+		var out []sqlc.ListTargetSandboxConfigsByTargetsRow
 		for _, targetID := range targetIDs {
 			if cfg, ok := db.configs[tenantID+"/"+targetID]; ok {
-				out = append(out, cfg)
+				out = append(out, sandboxConfigListRow(cfg))
 			}
 		}
 		return &fakeSandboxConfigRows{rows: out, idx: -1}, nil
@@ -330,7 +330,7 @@ func (r *fakeTenantRows) Scan(dest ...any) error {
 
 type fakeSandboxConfigRows struct {
 	pgx.Rows
-	rows []sqlc.TargetSandboxConfig
+	rows []sqlc.ListTargetSandboxConfigsByTargetsRow
 	idx  int
 }
 
@@ -342,8 +342,7 @@ func (r *fakeSandboxConfigRows) Next() bool {
 }
 
 func (r *fakeSandboxConfigRows) Scan(dest ...any) error {
-	scanSandboxConfig(r.rows[r.idx], dest)
-	return nil
+	return scanStructFields(r.rows[r.idx], dest...)
 }
 
 type fakeSandboxPrepareStore struct{ db *fakeSandboxPrepareDB }

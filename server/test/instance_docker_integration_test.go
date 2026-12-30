@@ -21,7 +21,8 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
+	"github.com/opengent7/opengent/server/internal/app/nodeapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
@@ -112,7 +113,7 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 		"type": "openai", "name": "e2e", "base_url": model.URL + "/v1", "api_key": realKey, "models": []map[string]any{{"slug": "gpt-e2e"}},
 	}, bearer(w.adminA), h)
 	expect(t, pr, http.StatusCreated, "")
-	stopCred, _, err := app.ServeCredentials(&config.Gateway{
+	stopCred, _, err := gatewayapp.ServeCredentials(&config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credListen, ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 	}, db, lp.built.CA, clock.Real{}, discard)
@@ -123,7 +124,7 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "local-docker", "type": "docker"}, bearer(w.adminA), h).str("id")
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 	stateDir := t.TempDir()
-	nodeID, err := app.RegisterNode(ctx, app.NodeRegistration{
+	nodeID, err := nodeapp.RegisterNode(ctx, nodeapp.NodeRegistration{
 		EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr, ServerName: "localhost",
 		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), Token: token, StateDir: stateDir,
 	}, discard)
@@ -134,7 +135,7 @@ func TestInstanceLifecycleOnDocker(t *testing.T) {
 	done := make(chan struct{})
 	runErr := make(chan error, 1)
 	go func() {
-		runErr <- app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: app.EgressOpen, Development: true, Scope: testNodeScope()}, discard)
+		runErr <- nodeapp.RunNode(runCtx, nodeapp.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: nodeapp.EgressOpen, Development: true, Scope: testNodeScope()}, discard)
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })

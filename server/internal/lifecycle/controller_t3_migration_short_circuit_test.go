@@ -53,8 +53,6 @@ type t3MigFakeStore struct {
 	instGone bool
 
 	finishOpErr error
-	rttDelay    time.Duration
-	skipHistory bool
 
 	txCalls           atomic.Int64
 	lockInstanceCalls atomic.Int64
@@ -70,9 +68,6 @@ type t3MigFakeStore struct {
 
 func (s *t3MigFakeStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *t3MigFakeStore) WithScope(_ context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
@@ -109,10 +104,8 @@ func (s *t3MigFakeStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(*
 	s.mu.Lock()
 	s.inst = tx.txInst
 	s.op = tx.txOp
-	if !s.skipHistory {
-		s.advances = append(s.advances, tx.advances...)
-		s.commits = append(s.commits, tx.commits...)
-	}
+	s.advances = append(s.advances, tx.advances...)
+	s.commits = append(s.commits, tx.commits...)
 	s.mu.Unlock()
 	return nil
 }
@@ -150,14 +143,12 @@ func (t *t3MigFakeTx) Exec(_ context.Context, sql string, args ...any) (pgconn.C
 		if unverified != "" {
 			t.txInst.T3MigrationUnverifiedRuntimeID = unverified
 		}
-		if !t.store.skipHistory {
-			t.advances = append(t.advances, t3MigAdvanceRecord{
-				MaxSeenBootID:       maxSeen,
-				UnverifiedRuntimeID: unverified,
-				ExpectedConfigSeq:   expectedSeq,
-				ExpectedBootEpoch:   expectedEpoch,
-			})
-		}
+		t.advances = append(t.advances, t3MigAdvanceRecord{
+			MaxSeenBootID:       maxSeen,
+			UnverifiedRuntimeID: unverified,
+			ExpectedConfigSeq:   expectedSeq,
+			ExpectedBootEpoch:   expectedEpoch,
+		})
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 
 	case strings.Contains(sql, "name: CommitInstanceT3RecordedMigrations :execrows"):
@@ -183,16 +174,14 @@ func (t *t3MigFakeTx) Exec(_ context.Context, sql string, args ...any) (pgconn.C
 			t.txInst.T3MigrationMaxSeenBootID = observedBootID
 		}
 		t.txInst.T3MigrationObservedRunOpID = observedRunOpID
-		if !t.store.skipHistory {
-			t.commits = append(t.commits, t3MigCommitRecord{
-				RecordedMigrations:     recorded,
-				ObservedBootID:         observedBootID,
-				ObservedRunOpID:        observedRunOpID,
-				ExpectedDataGeneration: expectedDataGen,
-				ExpectedConfigSeq:      expectedSeq,
-				ExpectedBootEpoch:      expectedEpoch,
-			})
-		}
+		t.commits = append(t.commits, t3MigCommitRecord{
+			RecordedMigrations:     recorded,
+			ObservedBootID:         observedBootID,
+			ObservedRunOpID:        observedRunOpID,
+			ExpectedDataGeneration: expectedDataGen,
+			ExpectedConfigSeq:      expectedSeq,
+			ExpectedBootEpoch:      expectedEpoch,
+		})
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 
 	case strings.Contains(sql, "name: ClearInstanceModelRestartRequired :exec"),

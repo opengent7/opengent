@@ -535,10 +535,6 @@ func accessLogLevel(allowDemote bool, method, p string, status int) slog.Level {
 	return slog.LevelInfo
 }
 
-func accessLog(logger *slog.Logger, trusted []*net.IPNet, next http.Handler) http.Handler {
-	return accessLogWithDemote(logger, trusted, true, next)
-}
-
 func accessLogWithDemote(logger *slog.Logger, trusted []*net.IPNet, allowDemote bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()

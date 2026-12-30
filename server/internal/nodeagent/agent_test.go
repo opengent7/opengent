@@ -1647,11 +1647,11 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatalf("reconcileStopped failed to promote missing stop: %+v", prom)
 	}
 	if gotFence := hR4.a.ops.instances[instMD].PendingResult.FenceSeq; gotFence != 40 {
-		t.Fatalf("N5: reconcileStopped dropped FenceSeq: got %d, want 40", gotFence)
+		t.Fatalf("reconcileStopped dropped FenceSeq: got %d, want 40", gotFence)
 	}
 	hR4.a.ops.markDelivered(instMD, &tunnelv1.OperationResult{OperationId: opMD + ".1", Ok: false, ErrorCode: "TIMEOUT"})
 	if pr := hR4.a.ops.instances[instMD].PendingResult; pr == nil || !pr.Ok {
-		t.Fatalf("N6: stale TIMEOUT markDelivered wiped promoted Ok=true PendingResult: %+v", pr)
+		t.Fatalf("stale TIMEOUT markDelivered wiped promoted Ok=true PendingResult: %+v", pr)
 	}
 	hR4.a.ops.markDelivered(instMD, &tunnelv1.OperationResult{OperationId: opMD + ".1", Ok: true})
 	if pr := hR4.a.ops.instances[instMD].PendingResult; pr != nil {
@@ -1668,9 +1668,9 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR5.setState(instR5, docker.StateRunning)
 	fR5.setToken(instR5, "ctr-r5-2")
 	stopsBeforeR5 := fR5.getStopCalls()
-	assertResErr(t, hR5.run(stopOp(opR5Stop+".2", instR5, "", false, 21)), provider.CodeStaleStop, "R5-1 replaced-container same-stop retry")
+	assertResErr(t, hR5.run(stopOp(opR5Stop+".2", instR5, "", false, 21)), provider.CodeStaleStop, "replaced-container same-stop retry")
 	if fR5.getStopCalls() != stopsBeforeR5 || fR5.stateOf(instR5) != docker.StateRunning {
-		t.Fatalf("R5-1: replaced container was stopped: stopCalls=%d->%d state=%q", stopsBeforeR5, fR5.getStopCalls(), fR5.stateOf(instR5))
+		t.Fatalf("replaced container was stopped: stopCalls=%d->%d state=%q", stopsBeforeR5, fR5.getStopCalls(), fR5.stateOf(instR5))
 	}
 	const instR5B = "ins_r5_checkstop_first"
 	opR5BE1, opR5BE2, opR5BS := makeULIDOpAt(nowMS, 0xF6), makeULIDOpAt(nowMS+5, 0xF7), makeULIDOpAt(nowMS+10, 0xF8)
@@ -1680,16 +1680,16 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR5.setErrs(errors.New("transient inspect failure"), nil)
 	hR5.exec(stopOp(opR5BS+".1", instR5B, opR5BE1, true, 31))
 	if pr := hR5.a.ops.instances[instR5B].PendingResult; pr == nil || pr.OperationID != opR5BE2+".1" || !pr.Ok {
-		t.Fatalf("R5-2: stale protected Stop during Status error clobbered PendingResult: %+v", pr)
+		t.Fatalf("stale protected Stop during Status error clobbered PendingResult: %+v", pr)
 	}
-	assertResErr(t, hR5.a.ops.completedStop(instR5B, opR5BS+".1"), provider.CodeStaleStop, "R5-2 WAL-stale protected Stop")
+	assertResErr(t, hR5.a.ops.completedStop(instR5B, opR5BS+".1"), provider.CodeStaleStop, "WAL-stale protected Stop")
 	recR5 := hR5.a.ops.instances[instR5]
 	for i := range maxStopsPerInstance + 2 {
 		opFill := fmt.Sprintf("op_fill_%03d.1", i)
 		putCompletedStopLocked(recR5, opFill, storedResult{OperationID: opFill, Ok: false, ErrorCode: provider.CodeStaleStop})
 	}
 	if sr, ok := recR5.CompletedStops[opR5Stop+".1"]; !ok || !sr.Ok {
-		t.Fatalf("R5-4: putCompletedStopLocked evicted active LastStoppedOpID %s.1", opR5Stop)
+		t.Fatalf("putCompletedStopLocked evicted active LastStoppedOpID %s.1", opR5Stop)
 	}
 
 	fR6 := newIDAwareFake()
@@ -1705,10 +1705,10 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.setToken(instR6A, "ctr-r6a-2")
 	hR6.exec(stopOp(opR6AS+".2", instR6A, opR6AE, true, 12))
 	if pr := hR6.a.ops.instances[instR6A].PendingResult; pr == nil || pr.OperationID != opR6AS+".2" || pr.Ok || pr.ErrorCode != provider.CodeStaleStop {
-		t.Fatalf("R6-2: replaced-container op.2 STALE_STOP did not replace PendingResult: %+v", pr)
+		t.Fatalf("replaced-container op.2 STALE_STOP did not replace PendingResult: %+v", pr)
 	}
 	if sr, ok := hR6.a.ops.instances[instR6A].CompletedStops[opR6AS+".1"]; !ok || !sr.Ok {
-		t.Fatalf("R6-2: op.1 must remain pinned in CompletedStops: ok=%v sr=%+v", ok, sr)
+		t.Fatalf("op.1 must remain pinned in CompletedStops: ok=%v sr=%+v", ok, sr)
 	}
 
 	const instR6B = "ins_r6_same_cid_n1"
@@ -1719,14 +1719,14 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.setErrs(nil, errors.New("transient stop failure"))
 	hR6.exec(stopOp(opR6BS1+".1", instR6B, opR6BEB, false, 11))
 	fR6.setErrs(nil, nil)
-	assertResOK(t, hR6.run(stopOp(opR6BS1+".2", instR6B, opR6BEB, false, 12)), opR6BS1+".2", "R6-3 retry Stop S1.2")
+	assertResOK(t, hR6.run(stopOp(opR6BS1+".2", instR6B, opR6BEB, false, 12)), opR6BS1+".2", "retry Stop S1.2")
 
 	const instR6C = "ins_r6_skewed_n1"
 	opR6CEA, opR6CEB, opR6CS := makeULIDOpAt(nowMS+20, 0xC1), makeULIDOpAt(nowMS+15, 0xC2), makeULIDOpAt(nowMS+25, 0xC3)
 	fR6.setToken(instR6C, "ctr-r6c-1")
 	hR6.exec(ensureOp(opR6CEA+".1", instR6C, "", 10))
 	fR6.setToken(instR6C, "ctr-r6c-2")
-	assertResOK(t, hR6.run(stopOp(opR6CS+".1", instR6C, opR6CEB, false, 11)), opR6CS+".1", "R6-4 clock-skewed N-1 Stop")
+	assertResOK(t, hR6.run(stopOp(opR6CS+".1", instR6C, opR6CEB, false, 11)), opR6CS+".1", "clock-skewed N-1 Stop")
 
 	listStarted, listRelease := make(chan struct{}), make(chan struct{})
 	hOrdR6 := newNodeHarness(t, &blockingListProvider{fakeProvider: newFake(), started: listStarted, release: listRelease}, t.TempDir())
@@ -1750,10 +1750,10 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	})
 	close(listRelease)
 	if rep := <-recDone; rep == nil {
-		t.Fatal("R6-1: Reconcile returned nil report")
+		t.Fatal("Reconcile returned nil report")
 	}
 	if preUnlockSent != 0 {
-		t.Fatalf("R6-1: Reconcile leaked %d result(s) before reconcileMu.Unlock()", preUnlockSent)
+		t.Fatalf("Reconcile leaked %d result(s) before reconcileMu.Unlock()", preUnlockSent)
 	}
 	hOrdR6.a.Wait()
 	seenOpOrd := 0
@@ -1763,7 +1763,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		}
 	}
 	if seenOpOrd != 1 {
-		t.Fatalf("R6-1: expected opOrdEnsure delivered once, got %d", seenOpOrd)
+		t.Fatalf("expected opOrdEnsure delivered once, got %d", seenOpOrd)
 	}
 
 	const instR7A = "ins_r7_pending_stop_no_poison"
@@ -1778,7 +1778,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.setOnStop(nil)
 	for _, item := range hR6.a.ops.snapshotReplay(true) {
 		if item.instanceID == instR7A {
-			t.Fatalf("R7-P1-1: snapshotReplay(true) leaked unconfirmed pending-stop error: %+v", item.res)
+			t.Fatalf("snapshotReplay(true) leaked unconfirmed pending-stop error: %+v", item.res)
 		}
 	}
 	fR6.setErrs(nil, nil)
@@ -1787,12 +1787,12 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	hR6.reconnect()
 	hR6.a.OnConnected()
 	hR6.a.Wait()
-	assertNoFailedOp(t, hR6.ch, opR7AS+".1", "R7-P1-1 OnConnected")
+	assertNoFailedOp(t, hR6.ch, opR7AS+".1", "OnConnected")
 	if rep := hR6.a.Reconcile(ctx); rep == nil {
-		t.Fatal("R7-P1-1: Reconcile returned nil")
+		t.Fatal("Reconcile returned nil")
 	}
 	if !channelHasOK(hR6.ch, opR7AS+".1") {
-		t.Fatal("R7-P1-1: Reconcile did not promote and replay Ok=true for stopped container")
+		t.Fatal("Reconcile did not promote and replay Ok=true for stopped container")
 	}
 
 	const instR7B = "ins_r7_post_stop_skew_n1"
@@ -1802,7 +1802,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	hR6.exec(stopOp(opR7BS1+".1", instR7B, opR7BEA, false, 11))
 	fR6.setState(instR7B, docker.StateRunning)
 	fR6.setToken(instR7B, "ctr-r7b-2")
-	assertResOK(t, hR6.run(stopOp(opR7BS2+".1", instR7B, opR7BEB, false, 12)), opR7BS2+".1", "R7-P1-2 skewed N-1 Stop after prior Stop")
+	assertResOK(t, hR6.run(stopOp(opR7BS2+".1", instR7B, opR7BEB, false, 12)), opR7BS2+".1", "skewed N-1 Stop after prior Stop")
 
 	const instR7C = "ins_r7_pending_higher_attempt"
 	opR7CE, opR7CS := makeULIDOpAt(nowMS+70, 0xE7), makeULIDOpAt(nowMS+75, 0xE8)
@@ -1816,7 +1816,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	hR6.exec(stopOp(opR7CS+".2", instR7C, opR7CE, true, 12))
 	if rec := hR6.a.ops.instances[instR7C]; rec == nil || rec.PendingStopOpID != "" || rec.PendingResult == nil ||
 		rec.PendingResult.OperationID != opR7CS+".2" || rec.PendingResult.ErrorCode != provider.CodeStaleStop {
-		t.Fatalf("R7-P2-2: expected cleared PendingStopOpID and replayable op.2 STALE_STOP, got rec=%+v", rec)
+		t.Fatalf("expected cleared PendingStopOpID and replayable op.2 STALE_STOP, got rec=%+v", rec)
 	}
 
 	expiredCtx, expiredCancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
@@ -1824,7 +1824,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	hR6.drain()
 	hR6.reconnect()
 	hR6.a.reportOperation(expiredCtx, instR7B, &tunnelv1.OperationResult{OperationId: opR7BS2 + ".1", Ok: true})
-	assertResOK(t, next(t, hR6.ch).GetResult(), opR7BS2+".1", "R7-P2-3 reportOperation on expired ctx")
+	assertResOK(t, next(t, hR6.ch).GetResult(), opR7BS2+".1", "reportOperation on expired ctx")
 
 	const instR8A = "ins_r8_report_upgrade"
 	opR8AE, opR8AS := makeULIDOpAt(nowMS+80, 0xF1), makeULIDOpAt(nowMS+85, 0xF2)
@@ -1841,11 +1841,11 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	hR6.reconnect()
 	staleTimeoutRes := &tunnelv1.OperationResult{OperationId: opR8AS + ".1", Ok: false, ErrorCode: "TIMEOUT", Message: "stale"}
 	hR6.a.reportOperation(ctx, instR8A, staleTimeoutRes)
-	assertResOK(t, next(t, hR6.ch).GetResult(), opR8AS+".1", "R8-1a reportOperation upgraded TIMEOUT")
+	assertResOK(t, next(t, hR6.ch).GetResult(), opR8AS+".1", "reportOperation upgraded TIMEOUT")
 	hR6.drain()
 	fR6.setStatusErr(errors.New("status down"))
 	hR6.a.reportOperation(ctx, instR8A, staleTimeoutRes)
-	assertResOK(t, next(t, hR6.ch).GetResult(), opR8AS+".1", "R8-1b reportOperation upgraded via completedStop")
+	assertResOK(t, next(t, hR6.ch).GetResult(), opR8AS+".1", "reportOperation upgraded via completedStop")
 	fR6.setStatusErr(nil)
 
 	const instR8B = "ins_r8_retire_n1_run"
@@ -1853,7 +1853,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.setState(instR8B, docker.StateRunning)
 	fR6.setToken(instR8B, "ctr-r8b-1")
 	hR6.exec(stopOp(opR8BS+".1", instR8B, opR8BEB, false, 10))
-	assertResErr(t, hR6.run(ensureOp(opR8BEB+".1", instR8B, "", 0)), "ATTEMPT_SUPERSEDED", "R8-2 delayed unfenced N-1 Ensure")
+	assertResErr(t, hR6.run(ensureOp(opR8BEB+".1", instR8B, "", 0)), "ATTEMPT_SUPERSEDED", "delayed unfenced N-1 Ensure")
 
 	const instR9A = "ins_r9_status_err_withhold"
 	opR9AE, opR9AS := makeULIDOpAt(nowMS+100, 0xF5), makeULIDOpAt(nowMS+105, 0xF6)
@@ -1863,15 +1863,15 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	fR6.setErrs(nil, context.DeadlineExceeded)
 	fR6.setOnStop(func() { fR6.setStatusErr(errors.New("docker daemon temporarily down")) })
 	hR6.exec(stopOp(opR9AS+".1", instR9A, opR9AE, true, 11))
-	assertNoFailedOp(t, hR6.ch, opR9AS+".1", "R9-P1 reportOperation")
+	assertNoFailedOp(t, hR6.ch, opR9AS+".1", "reportOperation")
 	fR6.setOnStop(nil)
 	fR6.setErrs(nil, nil)
 	fR6.setState(instR9A, docker.StateStopped)
 	if rep := hR6.a.Reconcile(ctx); rep == nil {
-		t.Fatal("R9-P1: Reconcile returned nil")
+		t.Fatal("Reconcile returned nil")
 	}
 	if !channelHasOK(hR6.ch, opR9AS+".1") {
-		t.Fatal("R9-P1: Reconcile did not promote and replay Ok=true after daemon recovered")
+		t.Fatal("Reconcile did not promote and replay Ok=true after daemon recovered")
 	}
 
 	const instR9B = "ins_r9_same_op_rollback"
@@ -1881,13 +1881,13 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	hR6.exec(stopOp(opR9BX+".2", instR9B, opR9BX, false, 11))
 	fR6.setState(instR9B, docker.StateRunning)
 	fR6.setToken(instR9B, "ctr-r9b-2")
-	assertResOK(t, hR6.run(stopOp(opR9BZ+".1", instR9B, opR9BY, false, 12)), opR9BZ+".1", "R9-P2 Stop after same-op rollback + N-1 skewed Ensure")
+	assertResOK(t, hR6.run(stopOp(opR9BZ+".1", instR9B, opR9BY, false, 12)), opR9BZ+".1", "Stop after same-op rollback + N-1 skewed Ensure")
 
 	const instR10A = "ins_r10_reuse_cid_skew"
 	opR10AX, opR10AY, opR10AZ := makeULIDOpAt(nowMS+140, 0xA3), makeULIDOpAt(nowMS+130, 0xA4), makeULIDOpAt(nowMS+145, 0xA5)
 	fR6.setToken(instR10A, "ctr-r10-same")
 	hR6.exec(ensureOp(opR10AX+".1", instR10A, "", 10))
-	assertResOK(t, hR6.run(stopOp(opR10AZ+".1", instR10A, opR10AY, false, 13)), opR10AZ+".1", "R10-P2-1 Stop with strictly newer fenceSeq")
+	assertResOK(t, hR6.run(stopOp(opR10AZ+".1", instR10A, opR10AY, false, 13)), opR10AZ+".1", "Stop with strictly newer fenceSeq")
 
 	const instR10B = "ins_r10_stop_not_dispatched_live"
 	opR10BS := makeULIDOpAt(nowMS+150, 0xA6) + ".1"
@@ -1897,7 +1897,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal(err)
 	}
 	if rec := hR6.a.ops.instances[instR10B]; rec == nil || rec.Deleted {
-		t.Fatalf("R10-P2-2: STOP_NOT_DISPATCHED on upgraded live instance set Deleted=true: %+v", rec)
+		t.Fatalf("STOP_NOT_DISPATCHED on upgraded live instance set Deleted=true: %+v", rec)
 	}
 
 	const instR11A = "ins_r11_missing_reemit"
@@ -1911,7 +1911,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 	for round := 1; round <= 2; round++ {
 		rep := hR6.a.Reconcile(ctx)
 		if rep == nil {
-			t.Fatalf("R11-P1 round %d: Reconcile returned nil", round)
+			t.Fatalf("round %d: Reconcile returned nil", round)
 		}
 		foundTag := false
 		for _, st := range rep.GetInstances() {
@@ -1922,7 +1922,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 			}
 		}
 		if !foundTag {
-			t.Fatalf("R11-P1 round %d: Reconcile omitted StateMissing [stopped_attempt=%s.1]", round, opR11AS)
+			t.Fatalf("round %d: Reconcile omitted StateMissing [stopped_attempt=%s.1]", round, opR11AS)
 		}
 	}
 
@@ -1940,7 +1940,7 @@ func TestNodeAgentV32FencingCorruptWALEvictionAndPendingReconcile(t *testing.T) 
 		t.Fatal(err)
 	}
 	if hR6.a.ops.instances[instR11B].Deleted {
-		t.Fatal("R11-P2: STOP_NOT_DISPATCHED on pre-existing Deleted=true record must clear Deleted=false")
+		t.Fatal("STOP_NOT_DISPATCHED on pre-existing Deleted=true record must clear Deleted=false")
 	}
 }
 

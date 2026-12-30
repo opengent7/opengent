@@ -731,16 +731,16 @@ func (p *instanceProxy) InvalidateInstance(instanceID string) {
 
 var emptyCertReqInfo tls.CertificateRequestInfo
 
-func (p *instanceProxy) clientCertSnapshot() (*tls.Certificate, string) {
+func loadClientCertSnapshot(getCert func(*tls.CertificateRequestInfo) (*tls.Certificate, error), staticCert *tls.Certificate, cache *atomic.Pointer[cachedClientCert]) (*tls.Certificate, string) {
 	var raw *tls.Certificate
-	if p.o.GetClientCertificate != nil {
-		c, err := p.o.GetClientCertificate(&emptyCertReqInfo)
+	if getCert != nil {
+		c, err := getCert(&emptyCertReqInfo)
 		if err != nil || c == nil {
 			return nil, ""
 		}
 		raw = c
-	} else if len(p.o.ClientCert.Certificate) > 0 {
-		raw = &p.o.ClientCert
+	} else if len(staticCert.Certificate) > 0 {
+		raw = staticCert
 	} else {
 		return nil, ""
 	}
@@ -749,7 +749,7 @@ func (p *instanceProxy) clientCertSnapshot() (*tls.Certificate, string) {
 		return &cloned, ""
 	}
 	leaf := raw.Certificate[0]
-	if cached := p.certCache.Load(); cached != nil && bytes.Equal(leaf, cached.leaf) {
+	if cached := cache.Load(); cached != nil && bytes.Equal(leaf, cached.leaf) {
 		return cached.cert, cached.fp
 	}
 	cloned := *raw
@@ -760,7 +760,7 @@ func (p *instanceProxy) clientCertSnapshot() (*tls.Certificate, string) {
 		leaf: leafCopy,
 		fp:   hex.EncodeToString(sum[:16]),
 	}
-	p.certCache.Store(entry)
+	cache.Store(entry)
 	return entry.cert, entry.fp
 }
 
@@ -777,7 +777,7 @@ func (p *instanceProxy) transportGenKeyForWithGen(route Route, gen string, hasSt
 			disableKeepAlives = true
 		}
 	}
-	cert, certFP := p.clientCertSnapshot()
+	cert, certFP := loadClientCertSnapshot(p.o.GetClientCertificate, &p.o.ClientCert, &p.certCache)
 	return transportGenKey{
 		run:                route.Run,
 		instanceID:         route.InstanceID,
@@ -806,15 +806,6 @@ const (
 	instancePoolSweepInterval  = time.Minute
 	instancePoolTouchInterval  = time.Second
 )
-
-func (p *instanceProxy) poolFor(route Route) *instanceTransportPool {
-	gp, ok := p.o.Streams.(StreamGenerationProvider)
-	var gen string
-	if ok {
-		gen = gp.StreamGeneration(route.tunnelKey())
-	}
-	return p.poolForWithGen(route, gen, ok)
-}
 
 func (p *instanceProxy) poolForWithGen(route Route, gen string, hasStreamGenProvider bool) *instanceTransportPool {
 	key, cert := p.transportGenKeyForWithGen(route, gen, hasStreamGenProvider)
@@ -942,7 +933,7 @@ func (p *instanceProxy) verifyPoolGeneration(pool *instanceTransportPool, route 
 	if pool.invalidated.Load() {
 		return false
 	}
-	if _, curFP := p.clientCertSnapshot(); curFP != pool.key.certFP {
+	if _, curFP := loadClientCertSnapshot(p.o.GetClientCertificate, &p.o.ClientCert, &p.certCache); curFP != pool.key.certFP {
 		pool.invalidated.Store(true)
 		return false
 	}

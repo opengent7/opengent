@@ -998,10 +998,6 @@ var copyFlushBufPool = sync.Pool{
 	},
 }
 
-func copyFlush(ctx context.Context, w http.ResponseWriter, r io.Reader, settled func() bool, guard *loopguard.Guard) (delivered, looped bool, err error) {
-	return copyFlushWithHooks(ctx, w, r, settled, guard, nil, nil)
-}
-
 func copyFlushWithHooks(
 	ctx context.Context,
 	w http.ResponseWriter,

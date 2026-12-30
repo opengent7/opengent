@@ -252,6 +252,14 @@ func TestSniffTruncated(t *testing.T) {
 }
 
 func TestReadResponsesState(t *testing.T) {
+	readState := func(body []byte) (ResponsesState, error) {
+		var backing [32]wire.TopLevelField
+		fields, ok := scanTopFields(body, backing[:])
+		if !ok {
+			return ResponsesState{}, ErrInvalidRequest
+		}
+		return ReadResponsesStateFromFields(body, fields)
+	}
 	stored := true
 	off := false
 	for _, tc := range []struct {
@@ -267,14 +275,14 @@ func TestReadResponsesState(t *testing.T) {
 		{`{"model":"m","conversation":"SECRET_CONV"}`, ResponsesState{Conversation: true}, true},
 		{`{"model":"m","conversation":null}`, ResponsesState{}, true},
 	} {
-		got, err := ReadResponsesState([]byte(tc.body))
+		got, err := readState([]byte(tc.body))
 		if err != nil || !reflect.DeepEqual(got, tc.want) || got.Stored() != tc.willBeKept {
 			t.Fatalf("%s: %+v (stored %v), %v", tc.body, got, got.Stored(), err)
 		}
 		assertNoLeak(t, got)
 	}
 	for _, bad := range []string{`{"previous_response_id":["SECRET_PROMPT"]}`, `{"store":"SECRET_PROMPT"}`, `SECRET_PROMPT`} {
-		_, err := ReadResponsesState([]byte(bad))
+		_, err := readState([]byte(bad))
 		if !errors.Is(err, ErrInvalidRequest) {
 			t.Fatalf("error for %q: %v", bad, err)
 		}

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   applyQuarantineEdits,
   blockingKeysForTransition,
-  canTransitionRollout,
   isValidSandboxDriverKey,
   MULTI_CLOUD_BLOCKER_KEYS,
   normalizeDriverList,
@@ -27,8 +26,6 @@ const ZERO_BLOCKERS: MultiCloudRolloutBlockers = {
 };
 
 describe("multiCloud rollout state machine", () => {
-  const allStates: MultiCloudRolloutState[] = ["disabled", "upgrading", "enabled", "draining"];
-
   it.each<[MultiCloudRolloutState, MultiCloudRolloutState[]]>([
     ["disabled", ["upgrading"]],
     ["upgrading", ["enabled", "draining"]],
@@ -36,9 +33,6 @@ describe("multiCloud rollout state machine", () => {
     ["draining", ["disabled", "enabled"]],
   ])("allows only legal next states from %s", (from, expected) => {
     expect(ROLLOUT_TRANSITIONS[from]).toEqual(expected);
-    for (const to of allStates) {
-      expect(canTransitionRollout(from, to)).toBe(expected.includes(to));
-    }
   });
 
   it("blocks transition to enabled only on unreconciled_transitions or open_unbound_n1_tokens", () => {

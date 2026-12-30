@@ -132,14 +132,18 @@ export function resolveStarterPresetId(id: string | undefined): BuilderPresetSel
   return found.id as StarterPresetId;
 }
 
-export function clonePresetSpec(preset: TemplatePreset): SpecFormValues {
+export function cloneSpecValues(spec: SpecFormValues): SpecFormValues {
   return {
-    ...preset.spec,
-    providers: [...preset.spec.providers],
-    env: preset.spec.env.map((e) => ({ ...e })),
-    files: preset.spec.files.map((f) => ({ ...f })),
-    run: preset.spec.run.map((r) => ({ ...r })),
+    ...spec,
+    providers: [...spec.providers],
+    env: spec.env.map((e) => ({ ...e })),
+    files: spec.files.map((f) => ({ ...f })),
+    run: spec.run.map((r) => ({ ...r })),
   };
+}
+
+export function clonePresetSpec(preset: TemplatePreset): SpecFormValues {
+  return cloneSpecValues(preset.spec);
 }
 
 function normalizedLines(text: string): string[] {

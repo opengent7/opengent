@@ -94,21 +94,6 @@ func TestSandboxDestinationFingerprintExcludesTopLevelRegion(t *testing.T) {
 	}
 }
 
-func TestTrack2BSnapshotRestorePriority(t *testing.T) {
-	if err := CheckTrack2BSnapshotRestore(2, true); !errors.Is(err, ErrTrack2BSnapshotV2Unsupported) {
-		t.Fatalf("v2 + key: got %v, want ErrTrack2BSnapshotV2Unsupported", err)
-	}
-	if err := CheckTrack2BSnapshotRestore(2, false); !errors.Is(err, ErrTrack2BSnapshotV2Unsupported) {
-		t.Fatalf("v2 + no key: got %v, want ErrTrack2BSnapshotV2Unsupported", err)
-	}
-	if err := CheckTrack2BSnapshotRestore(1, true); !errors.Is(err, ErrTrack2BInstanceHasSnapshotKey) {
-		t.Fatalf("v1 + key: got %v, want ErrTrack2BInstanceHasSnapshotKey", err)
-	}
-	if err := CheckTrack2BSnapshotRestore(1, false); err != nil {
-		t.Fatalf("v1 + no key: got %v, want nil", err)
-	}
-}
-
 func TestIsFailedSnapshotObjectsAbsentV2SharedPacks(t *testing.T) {
 	allPacks := []string{
 		"instances/ins_1/packs/snp_other-00001.pack",
@@ -162,34 +147,51 @@ func TestDeriveAuthoritativeReclaimKindAndValidation(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Nanosecond)
 	wm := CleanBootWatermark{ComputeObjectID: "vm-1", MonotonicBootSeq: 4, LastStartedAt: now.Add(-time.Minute)}
-	parsed, ok := ParseCleanBootWatermark(wm.Canonical())
-	if !ok || !CleanBootWatermarkMatches(wm, parsed, now) {
-		t.Fatalf("watermark roundtrip failed: %+v vs %+v", wm, parsed)
+	if !wm.Valid() || wm.Canonical() == "" {
+		t.Fatalf("watermark canonical encoding failed: %+v", wm)
 	}
 }
 
 func TestCanTransitionOnMigrationRollbackMatrix(t *testing.T) {
-	fromStates := []InstanceState{
-		StateRebuilding, StateRunning, StateStopped, StateHibernated, StateFailed, StatePending, StateStarting,
+	cases := []struct {
+		from, to        InstanceState
+		verifiedRunning bool
+		want            bool
+	}{
+		{StateRebuilding, StateStarting, false, true},
+		{StateRebuilding, StateStarting, true, true},
+		{StateRebuilding, StateStopped, false, true},
+		{StateRebuilding, StateStopped, true, true},
+		{StateRebuilding, StateHibernated, false, true},
+		{StateRebuilding, StateHibernated, true, true},
+		{StateRebuilding, StateFailed, false, true},
+		{StateRebuilding, StateFailed, true, true},
+		{StateRebuilding, StateRunning, false, false},
+		{StateRebuilding, StateRunning, true, true},
+		{StateRebuilding, StateRebuilding, false, false},
+		{StateRebuilding, StateRebuilding, true, false},
+		{StateRebuilding, StatePurged, false, false},
+		{StateRebuilding, StatePurged, true, false},
+	}
+	for _, tc := range cases {
+		if got := CanTransitionOnMigrationRollback(tc.from, tc.to, tc.verifiedRunning); got != tc.want {
+			t.Errorf("CanTransitionOnMigrationRollback(%q, %q, verifiedRunning=%v) = %v, want %v",
+				tc.from, tc.to, tc.verifiedRunning, got, tc.want)
+		}
+	}
+
+	nonRebuildingFrom := []InstanceState{
+		StateRunning, StateStopped, StateHibernated, StateFailed, StatePending, StateStarting,
 	}
 	toStates := []InstanceState{
 		StateStopped, StateHibernated, StateFailed, StateRunning, StateStarting, StateRebuilding, StatePurged,
 	}
-	for _, from := range fromStates {
+	for _, from := range nonRebuildingFrom {
 		for _, to := range toStates {
 			for _, verifiedRunning := range []bool{false, true} {
-				want := false
-				if from == StateRebuilding {
-					switch to {
-					case StateStarting, StateStopped, StateHibernated, StateFailed:
-						want = true
-					case StateRunning:
-						want = verifiedRunning
-					}
-				}
-				if got := CanTransitionOnMigrationRollback(from, to, verifiedRunning); got != want {
-					t.Errorf("CanTransitionOnMigrationRollback(%q, %q, verifiedRunning=%v) = %v, want %v",
-						from, to, verifiedRunning, got, want)
+				if got := CanTransitionOnMigrationRollback(from, to, verifiedRunning); got {
+					t.Errorf("CanTransitionOnMigrationRollback(%q, %q, verifiedRunning=%v) = true, want false",
+						from, to, verifiedRunning)
 				}
 			}
 		}

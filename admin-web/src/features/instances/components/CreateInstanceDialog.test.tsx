@@ -6,10 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api, ApiError } from "~/api/client";
-import {
-  CreateInstanceDialog,
-  CreateInstanceWorkspace,
-} from "~/features/instances/components/CreateInstanceDialog";
+import { CreateInstanceWorkspace } from "~/features/instances/components/CreateInstanceDialog";
 import { i18n } from "~/i18n";
 
 const mocks = vi.hoisted(() => ({ navigate: vi.fn() }));
@@ -23,7 +20,7 @@ afterEach(() => {
   mocks.navigate.mockReset();
 });
 
-function setupDialog(onOpenChange = vi.fn(), fail?: string, status = 503) {
+function setupWorkspace(onCancel = vi.fn(), fail?: string, status = 503) {
   vi.spyOn(api.projects, "list").mockResolvedValue({
     items: [{ id: "prj_1", name: "Core API", slug: "core-api", status: "active", member_count: 2 }],
   } as never);
@@ -116,29 +113,30 @@ function setupDialog(onOpenChange = vi.fn(), fail?: string, status = 503) {
   });
   render(
     <QueryClientProvider client={client}>
-      <CreateInstanceDialog tenant="acme" tenantId="tnt_acme" open onOpenChange={onOpenChange} />
+      <CreateInstanceWorkspace tenant="acme" tenantId="tnt_acme" onCancel={onCancel} />
     </QueryClientProvider>,
   );
-  return { onOpenChange, client };
+  return { onCancel, client };
 }
 
-describe("CreateInstanceDialog", () => {
+describe("CreateInstanceWorkspace", () => {
   it.each(["projects", "classes", "targets", "drivers", "runtimes", "images"])(
     "recovers from %s 503 without changing automatic allocation",
     async (dependency) => {
       const user = userEvent.setup();
-      setupDialog(undefined, dependency);
-      const dialog = within(await screen.findByRole("dialog"));
-      const retry = await dialog.findByRole("button", { name: i18n.t("common:actions.retry") });
-      await user.type(dialog.getByLabelText(i18n.t("instances:fields.name")), "dev");
-      const submit = dialog.getByRole("button", { name: i18n.t("instances:create.submit") });
+      setupWorkspace(undefined, dependency);
+      const retry = await screen.findByRole("button", { name: i18n.t("common:actions.retry") });
+      const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
+      await user.clear(nameInput);
+      await user.type(nameInput, "dev");
+      const submit = screen.getByRole("button", { name: i18n.t("instances:create.submit") });
       if (dependency === "projects") expect(submit).toBeDisabled();
       else expect(submit).toBeEnabled();
       await user.click(retry);
       await waitFor(() => expect(retry).not.toBeInTheDocument());
       await waitFor(() => expect(submit).toBeEnabled());
       expect(
-        await dialog.findByText(
+        await screen.findByText(
           i18n.t("instances:create.defaultRuntimeHint", { version: "2.4.0" }),
         ),
       ).toBeVisible();
@@ -146,21 +144,21 @@ describe("CreateInstanceDialog", () => {
   );
 
   it("does not offer a retry for permission denied", async () => {
-    setupDialog(undefined, "images", 403);
+    setupWorkspace(undefined, "images", 403);
     await screen.findByText(/req_dependency/);
     expect(screen.queryByRole("button", { name: i18n.t("common:actions.retry") })).toBeNull();
   });
 
   it("blocks a selected standard image when the project revokes that choice", async () => {
     const user = userEvent.setup();
-    const { client } = setupDialog();
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.type(dialog.getByLabelText(i18n.t("instances:fields.name")), "dev");
+    const { client } = setupWorkspace();
+    const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
+    await user.clear(nameInput);
+    await user.type(nameInput, "dev");
     await user.click(
-      await dialog.findByRole("combobox", { name: i18n.t("instances:create.runtimeLabel") }),
-    );
-    await user.click(
-      await screen.findByRole("option", { name: i18n.t("instances:create.imageStandard") }),
+      await screen.findByRole("radio", {
+        name: new RegExp(i18n.t("instances:create.imageStandard")),
+      }),
     );
     vi.mocked(api.projects.listImages).mockResolvedValue({
       items: [],
@@ -170,7 +168,7 @@ describe("CreateInstanceDialog", () => {
     await client.invalidateQueries();
     await waitFor(() =>
       expect(
-        dialog.getByRole("button", { name: i18n.t("instances:create.submit") }),
+        screen.getByRole("button", { name: i18n.t("instances:create.submit") }),
       ).toBeDisabled(),
     );
   });
@@ -181,32 +179,22 @@ describe("CreateInstanceDialog", () => {
       instance: { id: "ins_new", name: "dev-t3" },
       operation: { id: "op_1", status: "pending" },
     } as never);
-    const { onOpenChange } = setupDialog();
+    const { onCancel } = setupWorkspace();
 
-    const dialog = within(await screen.findByRole("dialog"));
     expect(
-      await dialog.findByText(i18n.t("instances:create.defaultRuntimeHint", { version: "2.4.0" })),
+      await screen.findByText(i18n.t("instances:create.defaultRuntimeHint", { version: "2.4.0" })),
     ).toBeVisible();
 
-    await user.type(dialog.getByLabelText(i18n.t("instances:fields.name")), "dev-t3");
+    const nameInput = screen.getByLabelText(i18n.t("instances:fields.name"));
+    await user.clear(nameInput);
+    await user.type(nameInput, "dev-t3");
 
-    await user.click(dialog.getByRole("combobox", { name: i18n.t("instances:create.classLabel") }));
-    await user.click(await screen.findByRole("option", { name: /Standard \(standard-2c4g/ }));
+    await user.click(await screen.findByRole("radio", { name: /Standard/ }));
+    await user.click(await screen.findByRole("radio", { name: /vercel-us.*Vercel Cloud Sandbox/ }));
+    expect(await screen.findByText(i18n.t("instances:create.coldStartTargetNotice"))).toBeVisible();
+    await user.click(await screen.findByRole("radio", { name: /Python ML/ }));
 
-    await user.click(
-      dialog.getByRole("combobox", { name: i18n.t("instances:create.targetLabel") }),
-    );
-    await user.click(
-      await screen.findByRole("option", { name: /vercel-us.*Vercel Cloud Sandbox/ }),
-    );
-    expect(await dialog.findByText(i18n.t("instances:create.coldStartTargetNotice"))).toBeVisible();
-
-    await user.click(
-      dialog.getByRole("combobox", { name: i18n.t("instances:create.runtimeLabel") }),
-    );
-    await user.click(await screen.findByRole("option", { name: "Python ML (python-ml)" }));
-
-    await user.click(dialog.getByRole("button", { name: i18n.t("instances:create.submit") }));
+    await user.click(screen.getByRole("button", { name: i18n.t("instances:create.submit") }));
 
     await waitFor(() =>
       expect(createSpy).toHaveBeenCalledWith({
@@ -223,7 +211,7 @@ describe("CreateInstanceDialog", () => {
         },
       }),
     );
-    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+    await waitFor(() => expect(onCancel).toHaveBeenCalledTimes(1));
     expect(mocks.navigate).toHaveBeenCalledWith({
       to: "/t/$tenantSlug/instances/$instanceId",
       params: { tenantSlug: "acme", instanceId: "ins_new" },
@@ -235,13 +223,14 @@ describe("CreateInstanceDialog", () => {
     vi.spyOn(api.instances, "create").mockRejectedValue(
       new ApiError(409, "CONFLICT", "name already taken", {}, "req_ins_409"),
     );
-    setupDialog();
+    setupWorkspace();
 
-    const dialog = within(await screen.findByRole("dialog"));
-    await user.type(dialog.getByLabelText(i18n.t("instances:fields.name")), "dup-box");
-    await user.click(dialog.getByRole("button", { name: i18n.t("instances:create.submit") }));
+    const nameInput = await screen.findByLabelText(i18n.t("instances:fields.name"));
+    await user.clear(nameInput);
+    await user.type(nameInput, "dup-box");
+    await user.click(screen.getByRole("button", { name: i18n.t("instances:create.submit") }));
 
-    expect(await dialog.findByText(/req_ins_409/)).toBeVisible();
+    expect(await screen.findByText(/req_ins_409/)).toBeVisible();
   });
 
   it("renders the full-page CreateInstanceWorkspace with auto-generated name, card pickers, and API snippets", async () => {
@@ -1030,15 +1019,14 @@ describe("CreateInstanceDialog", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <CreateInstanceDialog tenant="acme" open onOpenChange={() => {}} />
+        <CreateInstanceWorkspace tenant="acme" onCancel={() => {}} />
       </QueryClientProvider>,
     );
 
-    const dialog = within(await screen.findByRole("dialog"));
     const switchName = i18n.t("instances:create.allowTargetFallbackLabel");
 
     const enableFallback = async () => {
-      const sw = await dialog.findByRole("switch", { name: switchName });
+      const sw = await screen.findByRole("switch", { name: switchName });
       expect(sw).not.toBeChecked();
       await user.click(sw);
       expect(sw).toBeChecked();
@@ -1048,17 +1036,17 @@ describe("CreateInstanceDialog", () => {
     classesSpy.mockResolvedValue({ items: [dockerOnlyClass] } as never);
     await client.invalidateQueries();
     await waitFor(() =>
-      expect(dialog.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
     );
     classesSpy.mockResolvedValue({ items: [compatClass] } as never);
     await client.invalidateQueries();
-    expect(await dialog.findByRole("switch", { name: switchName })).not.toBeChecked();
+    expect(await screen.findByRole("switch", { name: switchName })).not.toBeChecked();
 
     await enableFallback();
     targetsSpy.mockRejectedValueOnce(new Error("targets unreachable"));
     await client.invalidateQueries();
     await waitFor(() =>
-      expect(dialog.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
     );
     targetsSpy.mockResolvedValue({
       items: [
@@ -1067,7 +1055,7 @@ describe("CreateInstanceDialog", () => {
       ],
     } as never);
     await client.invalidateQueries();
-    expect(await dialog.findByRole("switch", { name: switchName })).not.toBeChecked();
+    expect(await screen.findByRole("switch", { name: switchName })).not.toBeChecked();
 
     await enableFallback();
     targetsSpy.mockResolvedValue({
@@ -1075,7 +1063,7 @@ describe("CreateInstanceDialog", () => {
     } as never);
     await client.invalidateQueries();
     await waitFor(() =>
-      expect(dialog.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
     );
     targetsSpy.mockResolvedValue({
       items: [
@@ -1084,7 +1072,7 @@ describe("CreateInstanceDialog", () => {
       ],
     } as never);
     await client.invalidateQueries();
-    expect(await dialog.findByRole("switch", { name: switchName })).not.toBeChecked();
+    expect(await screen.findByRole("switch", { name: switchName })).not.toBeChecked();
 
     await enableFallback();
     imagesSpy.mockResolvedValue({
@@ -1095,7 +1083,7 @@ describe("CreateInstanceDialog", () => {
     } as never);
     await client.invalidateQueries();
     await waitFor(() =>
-      expect(dialog.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
+      expect(screen.queryByRole("switch", { name: switchName })).not.toBeInTheDocument(),
     );
     imagesSpy.mockResolvedValue({
       items: [{ id: "img_1", key: "py-dev", name: "Python Dev" }],
@@ -1104,7 +1092,7 @@ describe("CreateInstanceDialog", () => {
       can_choose_standard: true,
     } as never);
     await client.invalidateQueries();
-    expect(await dialog.findByRole("switch", { name: switchName })).not.toBeChecked();
+    expect(await screen.findByRole("switch", { name: switchName })).not.toBeChecked();
   });
 
   it("progressively batches large template lists on search and Show more while keeping the selected template visible", async () => {

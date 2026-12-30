@@ -162,7 +162,7 @@ func newAPISelfTierSmoke(ctx context.Context, t *testing.T, raw string, base *ur
 		t.Fatalf("usage by the trace ID: %+v %v", u.Requests, err)
 	}
 	t.Logf("reconciled request: %+v", u.Requests[0])
-	smokeReconcile(t, func(rr modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+	conntest.SmokeReconcile(t, func(rr modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
 		return conn.ReadReconciliation(ctx, self, rr)
 	}, res.BackendTraceID, false)
 
@@ -263,7 +263,7 @@ func newAPIDedicatedTierSmoke(ctx context.Context, t *testing.T, base *url.URL, 
 	}
 	t.Logf("usage: totals %+v, %d requests", u.Totals, len(u.Requests))
 	results = append(results, u)
-	smokeReconcile(t, func(rr modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
+	conntest.SmokeReconcile(t, func(rr modelgateway.ReconcileRange) (modelgateway.BackendRequests, error) {
 		return conn.ReadReconciliation(ctx, ded, rr)
 	}, trace, false)
 

@@ -3,7 +3,7 @@ import ICU, { type IcuInstance } from "i18next-icu";
 import { initReactI18next } from "react-i18next";
 
 import { type Namespace, NAMESPACES } from "./bundles/namespaces";
-import { bootNamespacesForPath, routeNamespacesForPath } from "./routeNamespaces";
+import { routeNamespacesForPath } from "./routeNamespaces";
 
 export const LOCALES = ["zh-CN", "en-US"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -281,7 +281,7 @@ export function onUserLocaleChange(listener: (locale: Locale) => void): () => vo
 export async function initI18n(
   locale: Locale = detectLocale(),
   namespaces: readonly Namespace[] = typeof window !== "undefined"
-    ? bootNamespacesForPath(window.location.pathname)
+    ? routeNamespacesForPath(window.location.pathname)
     : ["common"],
 ) {
   const bootNs = Array.from(new Set<Namespace>(["common", ...namespaces]));
@@ -313,5 +313,5 @@ export async function initI18n(
   return i18n;
 }
 
-export { bootNamespacesForPath, i18n, NAMESPACES, routeNamespacesForPath };
+export { i18n, NAMESPACES, routeNamespacesForPath };
 export type { Namespace };

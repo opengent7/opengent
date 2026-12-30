@@ -3,7 +3,6 @@ package domain
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 )
 
@@ -124,29 +123,4 @@ func NormalizeRoutePIIOverride(v string) string {
 		return RoutePIIInherit
 	}
 	return v
-}
-
-func PIIConfigEqual(a, b *PIIMaskingConfig) bool {
-	return a.EmailsEnabled() == b.EmailsEnabled() &&
-		a.PhonesEnabled() == b.PhonesEnabled() &&
-		a.IPsEnabled() == b.IPsEnabled() &&
-		a.SecretsEnabled() == b.SecretsEnabled() &&
-		a.CreditCardsEnabled() == b.CreditCardsEnabled() &&
-		a.NationalIDsEnabled() == b.NationalIDsEnabled() &&
-		slices.Equal(a.safeCustom(), b.safeCustom()) &&
-		slices.Equal(a.safeAllow(), b.safeAllow())
-}
-
-func (c *PIIMaskingConfig) safeCustom() []string {
-	if c == nil {
-		return nil
-	}
-	return c.CustomTerms
-}
-
-func (c *PIIMaskingConfig) safeAllow() []string {
-	if c == nil {
-		return nil
-	}
-	return c.AllowlistTerms
 }

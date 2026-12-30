@@ -164,7 +164,7 @@ func TestSelfCheckConcurrentDeterministicOrderAndCancel(t *testing.T) {
 	var inFlight atomic.Int32
 	var maxInFlight atomic.Int32
 
-	checks := selfCheck(context.Background(), home, "t3", func(ctx context.Context, bin string) ([]byte, error) {
+	checks := selfCheckWithOptions(context.Background(), home, "t3", "", "", func(ctx context.Context, bin string) ([]byte, error) {
 		cur := inFlight.Add(1)
 		for {
 			prev := maxInFlight.Load()
@@ -194,7 +194,7 @@ func TestSelfCheckConcurrentDeterministicOrderAndCancel(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	canceled := selfCheck(ctx, home, "t3", func(ctx context.Context, _ string) ([]byte, error) {
+	canceled := selfCheckWithOptions(ctx, home, "t3", "", "", func(ctx context.Context, _ string) ([]byte, error) {
 		return nil, ctx.Err()
 	})
 	for _, idx := range []int{0, 1, 2, 4, 5, 6} {

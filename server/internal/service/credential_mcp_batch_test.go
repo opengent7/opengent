@@ -25,9 +25,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errTestMCPBatchQueued = errors.New("test: mcp batch query queued")
 
 type fakeMCPResolveDB struct {
 	mu sync.Mutex
@@ -41,7 +40,6 @@ type fakeMCPResolveDB struct {
 
 	queryCounts  map[string]int
 	rowsReturned atomic.Int64
-	skipCounts   bool
 	getSecretErr error
 }
 
@@ -73,9 +71,6 @@ func (db *fakeMCPResolveDB) count(name string) int {
 }
 
 func (db *fakeMCPResolveDB) record(name string) {
-	if db.skipCounts {
-		return
-	}
 	db.queryCounts[name]++
 }
 
@@ -432,49 +427,6 @@ func (r *fakeMCPSecretRows) Scan(dest ...any) error {
 	return nil
 }
 
-type mcpCaptureDBTX struct {
-	queued int
-}
-
-func (c *mcpCaptureDBTX) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	c.queued++
-	return pgconn.CommandTag{}, errTestMCPBatchQueued
-}
-
-func (c *mcpCaptureDBTX) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	c.queued++
-	return nil, errTestMCPBatchQueued
-}
-
-func (c *mcpCaptureDBTX) QueryRow(context.Context, string, ...any) pgx.Row {
-	c.queued++
-	return mcpCaptureRow{}
-}
-
-type mcpCaptureRow struct{}
-
-func (mcpCaptureRow) Scan(...any) error { return errTestMCPBatchQueued }
-
-type mcpCountingDBTX struct {
-	db     sqlc.DBTX
-	onCall func()
-}
-
-func (c *mcpCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *mcpCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *mcpCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type mcpBatchStore struct {
 	db *fakeMCPResolveDB
 
@@ -488,7 +440,6 @@ type mcpBatchStore struct {
 	mu                   sync.Mutex
 	batchScopes          []store.Scope
 	batchStepCount       []int
-	skipHistory          bool
 	commitErrOnBatchCall int64
 	commitErr            error
 }
@@ -520,9 +471,9 @@ func (s *mcpBatchStore) WithScope(_ context.Context, scope store.Scope, fn func(
 		countQuery = false
 	}
 	rtts.Add(1)
-	err := fn(sqlc.New(&mcpCountingDBTX{
-		db: s.db,
-		onCall: func() {
+	err := fn(sqlc.New(&storetest.CountingDBTX{
+		DB: s.db,
+		OnCall: func() {
 			rtts.Add(1)
 			if countQuery {
 				s.tenantQueries.Add(1)
@@ -540,9 +491,9 @@ func (s *mcpBatchStore) WithScopeTx(_ context.Context, scope store.Scope, fn fun
 		rtts = &s.platformRTTs
 	}
 	rtts.Add(2)
-	err := fn(sqlc.New(&mcpCountingDBTX{
-		db:     s.db,
-		onCall: func() { rtts.Add(1) },
+	err := fn(sqlc.New(&storetest.CountingDBTX{
+		DB:     s.db,
+		OnCall: func() { rtts.Add(1) },
 	}), nil)
 	rtts.Add(1)
 	return err
@@ -558,62 +509,29 @@ func (s *mcpBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope,
 	var callNum int64
 	if !scope.Platform {
 		callNum = s.batchCalls.Add(1)
-		if !s.skipHistory {
-			s.mu.Lock()
-			s.batchScopes = append(s.batchScopes, scope)
-			s.batchStepCount = append(s.batchStepCount, len(steps))
-			s.mu.Unlock()
-		}
+		s.mu.Lock()
+		s.batchScopes = append(s.batchScopes, scope)
+		s.batchStepCount = append(s.batchStepCount, len(steps))
+		s.mu.Unlock()
 	}
 
-	capDB := &mcpCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	captured := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("step %d is nil", i)
-		}
-		before := capDB.queued
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errTestMCPBatchQueued) {
-			return err
-		}
-		delta := capDB.queued - before
-		if delta > 1 {
-			return fmt.Errorf("step %d queued %d queries (max 1)", i, delta)
-		}
-		captured[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
-
-	if scope.Platform {
-		s.platformRTTs.Add(1)
-	} else {
-		s.tenantRTTs.Add(1)
-	}
-
-	replayCalls := 0
-	repQ := sqlc.New(&mcpCountingDBTX{
-		db: s.db,
-		onCall: func() {
-			replayCalls++
+	replayDB := &storetest.CountingDBTX{
+		DB: s.db,
+		OnCall: func() {
 			if !scope.Platform {
 				s.tenantQueries.Add(1)
 			}
 		},
-	})
-	for i, step := range steps {
-		before := replayCalls
-		if err := step(repQ); err != nil {
-			return err
+	}
+	if err := storetest.RunReadBatch(replayDB, func(_ []storetest.CapturedQuery) error {
+		if scope.Platform {
+			s.platformRTTs.Add(1)
+		} else {
+			s.tenantRTTs.Add(1)
 		}
-		if consumed := replayCalls - before; consumed != captured[i] {
-			return fmt.Errorf("step %d consumed %d queries on replay, want %d", i, consumed, captured[i])
-		}
+		return nil
+	}, steps...); err != nil {
+		return err
 	}
 	if !scope.Platform && s.commitErr != nil && callNum == s.commitErrOnBatchCall {
 		return fmt.Errorf("commit tx: %w", s.commitErr)
@@ -1613,250 +1531,6 @@ func TestResolveMCPOAuthClientSecretLookupFailureAbortsRefresh(t *testing.T) {
 					t.Fatalf("original OAuth token was modified or deleted on client-secret lookup failure")
 				}
 			})
-		})
-	}
-}
-
-func legacyResolveMCP(
-	ctx context.Context,
-	svc *CredentialService,
-	instanceID, certSerial, mcpID string,
-	attributionOnly bool,
-) (gateway.MCPUpstream, error) {
-	if !ids.Valid(ids.MCPServer, mcpID) {
-		return gateway.MCPUpstream{}, gateway.ErrCredentialDenied
-	}
-	meta, inst, err := svc.resolveCaller(ctx, instanceID, certSerial)
-	up := gateway.MCPUpstream{
-		TenantID:    meta.TenantID,
-		ProjectID:   meta.ProjectID,
-		UserID:      meta.UserID,
-		MCPServerID: mcpID,
-	}
-	if err != nil {
-		return up, err
-	}
-	err = svc.store.WithScope(ctx, store.Scope{TenantID: inst.TenantID}, func(q *sqlc.Queries) error {
-		r, err := q.GetMcpServer(ctx, sqlc.GetMcpServerParams{TenantID: inst.TenantID, ID: mcpID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			if attributionOnly {
-				return nil
-			}
-			return gateway.ErrCredentialDenied
-		}
-		if err != nil {
-			return err
-		}
-		up.MCPServerName = r.Name
-		up.ConfigVersion = r.ConfigVersion
-		var cfg domain.MCPConfig
-		if err := json.Unmarshal(r.Config, &cfg); err != nil {
-			return err
-		}
-		if r.Kind != "remote" || cfg.Remote == nil {
-			if attributionOnly {
-				return nil
-			}
-			return gateway.ErrCredentialDenied
-		}
-		up.Transport = cfg.Remote.Transport
-		if !cfg.Remote.IsGatewayProxied() || r.Status != domain.CapabilityActive {
-			if attributionOnly {
-				return nil
-			}
-			return gateway.ErrCredentialDenied
-		}
-		modes, err := loadModes(ctx, q, inst.TenantID, inst.ProjectID)
-		if err != nil {
-			return err
-		}
-		overrides, err := q.ListInstanceCapabilityOverrides(ctx, sqlc.ListInstanceCapabilityOverridesParams{
-			TenantID: inst.TenantID, InstanceID: inst.ID,
-		})
-		if err != nil {
-			return err
-		}
-		var memberSetting *bool
-		for _, o := range overrides {
-			if o.CapabilityType == domain.CapabilityMCP && o.CapabilityID == r.ID {
-				v := o.Enabled
-				memberSetting = &v
-				break
-			}
-		}
-		entry := mcpEntry(r)
-		m := modes[capKey(domain.CapabilityMCP, r.ID)]
-		allowed := domain.InstanceVisible(entry, inst.ProjectID, m) && domain.InstanceEnabled(entry, inst.ProjectID, m, memberSetting)
-		if attributionOnly {
-			up.Authorized = allowed
-			return nil
-		}
-		if !allowed {
-			return gateway.ErrCredentialDenied
-		}
-		base, err := parseRemoteMCPURL(cfg.Remote.URL)
-		if err != nil {
-			return gateway.ErrCredentialDenied
-		}
-		headers, err := svc.resolveMCPHeaders(ctx, q, inst.TenantID, cfg.Remote.Headers, func(sec sqlc.Secret) bool {
-			return mcpSecretAllowedForProject(sec, inst.ProjectID)
-		}, gateway.ErrCredentialDenied)
-		if err != nil {
-			return err
-		}
-		if oa := cfg.Remote.OAuth; oa != nil {
-			authHdr, _, err := svc.loadMCPOAuthHeader(ctx, q, inst.TenantID, r.ID, r.Scope, r.ProjectID, inst.ProjectID, "", cfg.Remote.URL, oa, false)
-			if err != nil {
-				return err
-			}
-			headers = setAuthMCPHeader(headers, authHdr)
-		}
-		up.BaseURL = base
-		up.Headers = headers
-		up.DisabledTools = slices.Clone(cfg.DisabledTools)
-		return nil
-	})
-	return up, err
-}
-
-func BenchmarkResolveMCPComparison(b *testing.B) {
-	const (
-		tenantID  = "tnt_bench"
-		projectID = "prj_bench"
-		userID    = "usr_bench"
-		instID    = "ins_bench"
-		serial    = "serial-bench"
-		remoteURL = "https://bench-mcp.example.com/rpc"
-	)
-
-	box := newTestMCPBox(b)
-	mcpNoCreds := ids.New(ids.MCPServer)
-	mcpWithCreds := ids.New(ids.MCPServer)
-	secID := ids.New(ids.Secret)
-
-	oa := &domain.MCPRemoteOAuth{
-		AuthorizationURL: "https://idp.example.com/authorize",
-		TokenURL:         "https://idp.example.com/token",
-		ClientID:         "bench-client",
-		TokenScope:       domain.MCPOAuthTokenScopeShared,
-	}
-	fp := domain.MCPOAuthConfigFingerprint(remoteURL, oa)
-	accessEnc, err := sealMCPOAuthAccessToken(box, tenantID, mcpWithCreds, "", "bench-access-tok", fp)
-	if err != nil {
-		b.Fatalf("sealMCPOAuthAccessToken: %v", err)
-	}
-
-	setup := func() (*CredentialService, *mcpBatchStore, *fakeMCPResolveDB, sqlc.GetInstanceCredentialIdentityRow) {
-		db := newFakeMCPResolveDB()
-		db.skipCounts = true
-		caller := makeActiveCaller(tenantID, projectID, userID, instID, serial)
-		db.callers[instID] = caller
-		db.secrets[secID] = sealTestSecret(b, box, tenantID, secID, domain.SecretScopeTenant, "", domain.SecretTypeEnv, "bench-secret-val", nil)
-		db.oauthTokens[db.oauthKey(tenantID, mcpWithCreds, "")] = sqlc.McpOauthToken{
-			TenantID:       tenantID,
-			McpServerID:    mcpWithCreds,
-			UserID:         "",
-			AccessTokenEnc: accessEnc,
-			TokenType:      "Bearer",
-			ExpiresAt:      ts(time.Now().UTC().Add(time.Hour)),
-			UpdatedAt:      ts(time.Now().UTC()),
-		}
-		db.servers[mcpNoCreds] = makeGatewayMCPServer(b, tenantID, "tenant", "", mcpNoCreds, "bench-static", domain.MCPConfig{
-			Remote: &domain.MCPRemote{
-				URL:          remoteURL,
-				Transport:    "streamable-http",
-				DeliveryMode: domain.MCPDeliveryGateway,
-				Headers:      []domain.MCPValue{{Name: "X-Static", Value: "v1"}},
-			},
-		})
-		db.servers[mcpWithCreds] = makeGatewayMCPServer(b, tenantID, "tenant", "", mcpWithCreds, "bench-creds", domain.MCPConfig{
-			Remote: &domain.MCPRemote{
-				URL:          remoteURL,
-				Transport:    "streamable-http",
-				DeliveryMode: domain.MCPDeliveryGateway,
-				Headers:      []domain.MCPValue{{Name: "X-API-Key", SecretID: secID, Prefix: "Key "}},
-				OAuth:        oa,
-			},
-		})
-		for i := range 200 {
-			db.assignments = append(db.assignments, sqlc.CapabilityAssignment{
-				TenantID:       tenantID,
-				ProjectID:      "",
-				CapabilityType: domain.CapabilityMCP,
-				CapabilityID:   fmt.Sprintf("mcp_other_%03d", i),
-				Mode:           domain.ModeOptional,
-			})
-		}
-		db.assignments = append(db.assignments,
-			sqlc.CapabilityAssignment{TenantID: tenantID, ProjectID: "", CapabilityType: domain.CapabilityMCP, CapabilityID: mcpNoCreds, Mode: domain.ModeOptional},
-			sqlc.CapabilityAssignment{TenantID: tenantID, ProjectID: "", CapabilityType: domain.CapabilityMCP, CapabilityID: mcpWithCreds, Mode: domain.ModeOptional},
-		)
-		for i := range 50 {
-			db.overrides = append(db.overrides, sqlc.InstanceCapability{
-				TenantID:       tenantID,
-				InstanceID:     instID,
-				CapabilityType: domain.CapabilityMCP,
-				CapabilityID:   fmt.Sprintf("mcp_other_%03d", i),
-				Enabled:        false,
-			})
-		}
-		db.overrides = append(db.overrides,
-			sqlc.InstanceCapability{TenantID: tenantID, InstanceID: instID, CapabilityType: domain.CapabilityMCP, CapabilityID: mcpNoCreds, Enabled: true},
-			sqlc.InstanceCapability{TenantID: tenantID, InstanceID: instID, CapabilityType: domain.CapabilityMCP, CapabilityID: mcpWithCreds, Enabled: true},
-		)
-
-		st := &mcpBatchStore{db: db, skipHistory: true}
-		return NewCredentialService(st, box), st, db, caller
-	}
-
-	type scenario struct {
-		name            string
-		mcpID           string
-		attributionOnly bool
-	}
-	scenarios := []scenario{
-		{name: "NoCredentials", mcpID: mcpNoCreds},
-		{name: "HeadersAndOAuth", mcpID: mcpWithCreds},
-		{name: "Attribution", mcpID: mcpWithCreds, attributionOnly: true},
-	}
-
-	for _, sc := range scenarios {
-		b.Run(sc.name+"/Before_SequentialFullScan", func(b *testing.B) {
-			svc, st, db, _ := setup()
-			ctx := b.Context()
-			b.ResetTimer()
-			for b.Loop() {
-				if _, err := legacyResolveMCP(ctx, svc, instID, serial, sc.mcpID, sc.attributionOnly); err != nil {
-					b.Fatalf("legacyResolveMCP: %v", err)
-				}
-			}
-			b.StopTimer()
-			ops := float64(b.N)
-			b.ReportMetric(float64(st.tenantRTTs.Load())/ops, "simulated_rtts/op")
-			b.ReportMetric(float64(st.tenantQueries.Load())/ops, "queries/op")
-			b.ReportMetric(float64(db.rowsReturned.Load()-int64(b.N))/ops, "rows_returned/op")
-		})
-
-		b.Run(sc.name+"/After_TargetedReadBatch", func(b *testing.B) {
-			svc, st, db, _ := setup()
-			ctx := b.Context()
-			b.ResetTimer()
-			for b.Loop() {
-				var err error
-				if sc.attributionOnly {
-					_, err = svc.ResolveMCPAttribution(ctx, instID, serial, sc.mcpID)
-				} else {
-					_, err = svc.ResolveMCP(ctx, instID, serial, sc.mcpID)
-				}
-				if err != nil {
-					b.Fatalf("ResolveMCP: %v", err)
-				}
-			}
-			b.StopTimer()
-			ops := float64(b.N)
-			b.ReportMetric(float64(st.tenantRTTs.Load())/ops, "simulated_rtts/op")
-			b.ReportMetric(float64(st.tenantQueries.Load())/ops, "queries/op")
-			b.ReportMetric(float64(db.rowsReturned.Load()-int64(b.N))/ops, "rows_returned/op")
 		})
 	}
 }

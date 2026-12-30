@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2Icon, TriangleAlertIcon, XCircleIcon } from "~/components/icons";
+import { CircleCheckIcon, TriangleAlertIcon, CircleXIcon } from "~/components/icons";
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -382,12 +382,12 @@ export function McpPasteManyDialog({
                       ) : null}
                       {result?.status === "created" ? (
                         <Badge variant="secondary" className="gap-1 text-xs">
-                          <CheckCircle2Icon className="size-3" />
+                          <CircleCheckIcon className="size-3" />
                           {t("capabilities:skill.import.statusCreated")}
                         </Badge>
                       ) : result?.status === "failed" ? (
                         <Badge variant="destructive" className="gap-1 text-xs">
-                          <XCircleIcon className="size-3" />
+                          <CircleXIcon className="size-3" />
                           {result.error}
                         </Badge>
                       ) : null}

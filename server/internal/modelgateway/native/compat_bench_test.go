@@ -118,7 +118,7 @@ func BenchmarkCopyFlush(b *testing.B) {
 	b.ResetTimer()
 	for range b.N {
 		rec := httptest.NewRecorder()
-		_, looped, err := copyFlush(ctx, rec, bytes.NewReader(payload), nil, nil)
+		_, looped, err := copyFlushWithHooks(ctx, rec, bytes.NewReader(payload), nil, nil, nil, nil)
 		if err != nil || looped {
 			b.Fatalf("copyFlush failed: looped=%v err=%v", looped, err)
 		}

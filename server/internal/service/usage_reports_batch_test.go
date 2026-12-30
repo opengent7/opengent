@@ -21,101 +21,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errUsageReportsBatchQueued = errors.New("test: sqlc query queued into usage reports read batch")
-
-type usageReportsCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type usageReportsCaptureDBTX struct {
-	queries []usageReportsCapturedQuery
-}
-
-func (c *usageReportsCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, usageReportsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errUsageReportsBatchQueued
-}
-
-func (c *usageReportsCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, usageReportsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errUsageReportsBatchQueued
-}
-
-func (c *usageReportsCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, usageReportsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return usageReportsCaptureRow{}
-}
-
-type usageReportsCaptureRow struct{}
-
-func (usageReportsCaptureRow) Scan(_ ...any) error { return errUsageReportsBatchQueued }
 
 type usageReportsErrorRow struct{ err error }
 
 func (r usageReportsErrorRow) Scan(_ ...any) error { return r.err }
-
-type usageReportsReplayDBTX struct {
-	db       *usageReportsFakeDB
-	captured []usageReportsCapturedQuery
-	used     int
-}
-
-func (r *usageReportsReplayDBTX) nextCaptured() (usageReportsCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return usageReportsCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *usageReportsReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *usageReportsReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *usageReportsReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return usageReportsErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type usageReportsCountingDBTX struct {
-	db     *usageReportsFakeDB
-	onCall func()
-}
-
-func (c *usageReportsCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *usageReportsCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *usageReportsCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type usageReportsBaseRows struct{}
 
@@ -328,8 +240,6 @@ type usageReportsFakeDB struct {
 	usageReportErr          error
 	labelsErr               error
 
-	skipHistory bool
-
 	queries          atomic.Int64
 	queryLog         []string
 	llmReportCalls   []recordedLLMReportCall
@@ -338,9 +248,6 @@ type usageReportsFakeDB struct {
 }
 
 func (db *usageReportsFakeDB) record(name string) {
-	if db.skipHistory {
-		return
-	}
 	db.mu.Lock()
 	db.queryLog = append(db.queryLog, name)
 	db.mu.Unlock()
@@ -402,18 +309,18 @@ func (db *usageReportsFakeDB) Query(ctx context.Context, query string, args ...a
 		if raw, ok := args[6].([]string); ok && raw != nil {
 			projectIDs = append([]string(nil), raw...)
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.queryLog = append(db.queryLog, "LLMUsageReport:"+groupBy)
-			db.llmReportCalls = append(db.llmReportCalls, recordedLLMReportCall{
-				groupBy:    groupBy,
-				tenantID:   args[2].(string),
-				projectID:  args[5].(pgtype.Text),
-				projectIDs: projectIDs,
-				userID:     args[7].(pgtype.Text),
-			})
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.queryLog = append(db.queryLog, "LLMUsageReport:"+groupBy)
+		db.llmReportCalls = append(db.llmReportCalls, recordedLLMReportCall{
+			groupBy:    groupBy,
+			tenantID:   args[2].(string),
+			projectID:  args[5].(pgtype.Text),
+			projectIDs: projectIDs,
+			userID:     args[7].(pgtype.Text),
+		})
+		db.mu.Unlock()
+
 		if groupBy == LLMGroupHour {
 			if db.llmHourlyErr != nil {
 				return nil, db.llmHourlyErr
@@ -430,17 +337,17 @@ func (db *usageReportsFakeDB) Query(ctx context.Context, query string, args ...a
 		if raw, ok := args[5].([]string); ok && raw != nil {
 			projectIDs = append([]string(nil), raw...)
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.queryLog = append(db.queryLog, "UsageReport:"+groupBy)
-			db.usageReportCalls = append(db.usageReportCalls, recordedUsageReportCall{
-				groupBy:    groupBy,
-				tenantID:   args[1].(string),
-				projectID:  args[4].(pgtype.Text),
-				projectIDs: projectIDs,
-			})
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.queryLog = append(db.queryLog, "UsageReport:"+groupBy)
+		db.usageReportCalls = append(db.usageReportCalls, recordedUsageReportCall{
+			groupBy:    groupBy,
+			tenantID:   args[1].(string),
+			projectID:  args[4].(pgtype.Text),
+			projectIDs: projectIDs,
+		})
+		db.mu.Unlock()
+
 		if db.usageReportErr != nil {
 			return nil, db.usageReportErr
 		}
@@ -487,9 +394,6 @@ func (db *usageReportsFakeDB) Query(ctx context.Context, query string, args ...a
 }
 
 func (db *usageReportsFakeDB) recordLabels(name string, ids []string) {
-	if db.skipHistory {
-		return
-	}
 	db.mu.Lock()
 	db.queryLog = append(db.queryLog, name)
 	db.labelIDsCalls = append(db.labelIDsCalls, append([]string(nil), ids...))
@@ -497,9 +401,7 @@ func (db *usageReportsFakeDB) recordLabels(name string, ids []string) {
 }
 
 type usageReportsBaseStore struct {
-	db          *usageReportsFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *usageReportsFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -514,9 +416,6 @@ type usageReportsBaseStore struct {
 
 func (s *usageReportsBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *usageReportsBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -531,13 +430,13 @@ func (s *usageReportsBaseStore) WithScope(ctx context.Context, scope store.Scope
 	}
 	s.withScopeCalls.Add(1)
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&usageReportsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -551,11 +450,11 @@ func (s *usageReportsBaseStore) WithScopeTx(ctx context.Context, scope store.Sco
 	}
 	s.withScopeCalls.Add(1)
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -573,58 +472,21 @@ func (s *usageReportsBatchStore) WithScopeReadBatch(ctx context.Context, scope s
 	}
 	scope.ReadOnly = true
 
-	capDB := &usageReportsCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errUsageReportsBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
+		s.txs.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	s.txs.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &usageReportsReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type usageReportsStoreMode struct {
@@ -1313,7 +1175,7 @@ func TestUsageReportsBatch_LLMReport_ErrorPrecedence(t *testing.T) {
 					if !strings.HasPrefix(err.Error(), "llm usage report: ") {
 						t.Fatalf("error %q missing prefix %q", err.Error(), "llm usage report: ")
 					}
-					if errors.Is(err, errUsageReportsBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 					}
 					if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {

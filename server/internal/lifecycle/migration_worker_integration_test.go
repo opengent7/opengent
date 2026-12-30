@@ -866,4 +866,118 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 			t.Fatalf("node empty restore proof got phase=%q code=%q, want failed/CUTOVER_RESTORE_PROOF_MISMATCH", phaseNode, codeNode)
 		}
 	})
+
+	t.Run("byoc_cloudvm_source_retires_pending_confirm_and_pins_copy_proof_while_non_byoc_does_not", func(t *testing.T) {
+		cases := []struct {
+			name            string
+			driver          string
+			explicit        bool
+			wantRole        string
+			wantCleanup     string
+			wantPinSnap     bool
+			wantRetainedRec bool
+		}{
+			{
+				name:        "aliyun_ecs_fresh",
+				driver:      domain.CloudVMDriverAliyunECS,
+				wantRole:    "retired_byoc_pending_confirm",
+				wantCleanup: "pending_confirm",
+				wantPinSnap: true,
+			},
+			{
+				name:        "aws_ec2_fresh",
+				driver:      domain.CloudVMDriverAWSEC2,
+				wantRole:    "retired_byoc_pending_confirm",
+				wantCleanup: "pending_confirm",
+				wantPinSnap: true,
+			},
+			{
+				name:        "gcp_gce_fresh",
+				driver:      domain.CloudVMDriverGCPGCE,
+				wantRole:    "retired_byoc_pending_confirm",
+				wantCleanup: "pending_confirm",
+				wantPinSnap: true,
+			},
+			{
+				name:        "azure_vm_fresh",
+				driver:      domain.CloudVMDriverAzureVM,
+				wantRole:    "retired_byoc_pending_confirm",
+				wantCleanup: "pending_confirm",
+				wantPinSnap: true,
+			},
+			{
+				name:            "aws_ec2_explicit_snapshot",
+				driver:          domain.CloudVMDriverAWSEC2,
+				explicit:        true,
+				wantRole:        "retired_byoc_pending_confirm",
+				wantCleanup:     "pending_confirm",
+				wantRetainedRec: true,
+			},
+			{
+				name:        "e2b_non_byoc_fresh",
+				driver:      domain.SandboxDriverE2B,
+				wantRole:    "retired_awaiting_recovery_release",
+				wantCleanup: "none",
+				wantPinSnap: false,
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
+				if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+					if _, err := tx.Exec(ctx, `UPDATE execution_targets SET type = 'sandbox' WHERE id = $1`, f.srcTgtID); err != nil {
+						return err
+					}
+					if _, err := tx.Exec(ctx, `
+						INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, sandbox_url, egress_policy, max_concurrency, region, data_processor, extra_options)
+						VALUES ($1, $2, $3, 'saas', 'https://api.example.com', 'https://api.example.com', 'sandbox', 10, 'us-east', 'Test', '{}'::jsonb)`,
+						f.srcTgtID, f.tenantID, tc.driver); err != nil {
+						return err
+					}
+					if tc.explicit {
+						if _, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET rpo_mode = 'explicit_snapshot', source_clean_snapshot_id = $2 WHERE id = $1`, f.migID, f.snapID); err != nil {
+							return err
+						}
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+
+				c := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
+				drv := &fakeMigrationDriver{db: db, captureSnapID: f.snapID, destPlacementID: f.dstPlmID}
+				if tc.explicit {
+					empty := ""
+					drv.verifyDigestOverride = &empty
+				}
+				c.SetMigrationDriver(drv)
+				if err := c.DriveTargetMigration(ctx, f.tenantID, f.migID); err != nil {
+					t.Fatalf("DriveTargetMigration(%s): %v", tc.driver, err)
+				}
+
+				var role, cleanupState string
+				var retained bool
+				var pinSnap, supSnap pgtype.Text
+				if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+					return tx.QueryRow(ctx, `
+						SELECT role, cleanup_state, retained_for_manual_recovery, copy_proof_pin_snapshot_id, superseded_backup_snapshot_id
+						FROM sandbox_instance_placements WHERE id = $1`, f.srcPlmID).Scan(&role, &cleanupState, &retained, &pinSnap, &supSnap)
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if role != tc.wantRole || cleanupState != tc.wantCleanup || retained != tc.wantRetainedRec {
+					t.Fatalf("driver=%s retirement mismatch: role=%q cleanup=%q retained=%v, want role=%q cleanup=%q retained=%v",
+						tc.driver, role, cleanupState, retained, tc.wantRole, tc.wantCleanup, tc.wantRetainedRec)
+				}
+				if tc.wantPinSnap {
+					if !pinSnap.Valid || pinSnap.String != f.snapID || !supSnap.Valid || supSnap.String != f.snapID {
+						t.Fatalf("driver=%s expected pinned snapshot %q, got pin=%+v sup=%+v", tc.driver, f.snapID, pinSnap, supSnap)
+					}
+				} else if pinSnap.Valid {
+					t.Fatalf("driver=%s unexpected copy_proof_pin_snapshot_id=%q", tc.driver, pinSnap.String)
+				}
+			})
+		}
+	})
 }

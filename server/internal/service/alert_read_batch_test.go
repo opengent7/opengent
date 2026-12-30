@@ -23,101 +23,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errAlertReadBatchQueued = errors.New("test: sqlc query queued into alert read batch")
-
-type alertReadCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type alertReadCaptureDBTX struct {
-	queries []alertReadCapturedQuery
-}
-
-func (c *alertReadCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, alertReadCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errAlertReadBatchQueued
-}
-
-func (c *alertReadCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, alertReadCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errAlertReadBatchQueued
-}
-
-func (c *alertReadCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, alertReadCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return alertReadCaptureRow{}
-}
-
-type alertReadCaptureRow struct{}
-
-func (alertReadCaptureRow) Scan(_ ...any) error { return errAlertReadBatchQueued }
 
 type alertReadErrorRow struct{ err error }
 
 func (r alertReadErrorRow) Scan(_ ...any) error { return r.err }
-
-type alertReadReplayDBTX struct {
-	db       *alertReadFakeDB
-	captured []alertReadCapturedQuery
-	used     int
-}
-
-func (r *alertReadReplayDBTX) nextCaptured() (alertReadCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return alertReadCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *alertReadReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *alertReadReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *alertReadReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return alertReadErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type alertReadCountingDBTX struct {
-	db     *alertReadFakeDB
-	onCall func()
-}
-
-func (c *alertReadCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *alertReadCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *alertReadCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 func scanAlertChannel(row sqlc.AlertChannel, dest []any) error {
 	if len(dest) != 11 {
@@ -191,6 +103,61 @@ func (r *alertChannelRows) Scan(dest ...any) error {
 	return scanAlertChannel(r.rows[r.idx-1], dest)
 }
 
+func scanAlertChannelListRow(row sqlc.ListAlertChannelsRow, dest []any) error {
+	if len(dest) != 10 {
+		return fmt.Errorf("alert channel list row: got %d scan dests, want 10", len(dest))
+	}
+	*dest[0].(*string) = row.ID
+	*dest[1].(*string) = row.TenantID
+	*dest[2].(*string) = row.Name
+	*dest[3].(*string) = row.ChannelType
+	*dest[4].(*bool) = row.Enabled
+	if row.Events != nil {
+		*dest[5].(*[]string) = slices.Clone(row.Events)
+	} else {
+		*dest[5].(*[]string) = nil
+	}
+	if row.ConfigMeta != nil {
+		*dest[6].(*[]byte) = append([]byte(nil), row.ConfigMeta...)
+	} else {
+		*dest[6].(*[]byte) = nil
+	}
+	*dest[7].(*string) = row.CreatedBy
+	*dest[8].(*pgtype.Timestamptz) = row.CreatedAt
+	*dest[9].(*pgtype.Timestamptz) = row.UpdatedAt
+	return nil
+}
+
+type alertChannelListRows struct {
+	rows    []sqlc.ListAlertChannelsRow
+	idx     int
+	rowsErr error
+	scanErr error
+}
+
+func (*alertChannelListRows) Close()                                       {}
+func (r *alertChannelListRows) Err() error                                 { return r.rowsErr }
+func (*alertChannelListRows) CommandTag() pgconn.CommandTag                { return pgconn.CommandTag{} }
+func (*alertChannelListRows) FieldDescriptions() []pgconn.FieldDescription { return nil }
+func (*alertChannelListRows) RawValues() [][]byte                          { return nil }
+func (*alertChannelListRows) Conn() *pgx.Conn                              { return nil }
+func (*alertChannelListRows) TypeMap() *pgtype.Map                         { return nil }
+func (*alertChannelListRows) Values() ([]any, error)                       { return nil, nil }
+func (r *alertChannelListRows) Next() bool {
+	if r.idx >= len(r.rows) {
+		return false
+	}
+	r.idx++
+	return true
+}
+
+func (r *alertChannelListRows) Scan(dest ...any) error {
+	if r.scanErr != nil {
+		return r.scanErr
+	}
+	return scanAlertChannelListRow(r.rows[r.idx-1], dest)
+}
+
 type alertDeliveryRows struct {
 	rows    []sqlc.AlertDelivery
 	idx     int
@@ -246,7 +213,6 @@ type alertReadFakeDB struct {
 	listDeliveriesErr error
 	rowsErr           error
 	scanErr           error
-	skipHistory       bool
 
 	queries            atomic.Int64
 	listChannelTenants []string
@@ -270,21 +236,32 @@ func (db *alertReadFakeDB) Query(ctx context.Context, query string, args ...any)
 			return nil, fmt.Errorf("ListAlertChannels: got %d args, want 1", len(args))
 		}
 		tenantID := args[0].(string)
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.listChannelTenants = append(db.listChannelTenants, tenantID)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.listChannelTenants = append(db.listChannelTenants, tenantID)
+		db.mu.Unlock()
+
 		if db.listChannelsErr != nil {
 			return nil, db.listChannelsErr
 		}
-		filtered := make([]sqlc.AlertChannel, 0, len(db.channels))
+		filtered := make([]sqlc.ListAlertChannelsRow, 0, len(db.channels))
 		for _, ch := range db.channels {
 			if ch.TenantID == tenantID {
-				filtered = append(filtered, ch)
+				filtered = append(filtered, sqlc.ListAlertChannelsRow{
+					ID:          ch.ID,
+					TenantID:    ch.TenantID,
+					Name:        ch.Name,
+					ChannelType: ch.ChannelType,
+					Enabled:     ch.Enabled,
+					Events:      ch.Events,
+					ConfigMeta:  ch.ConfigMeta,
+					CreatedBy:   ch.CreatedBy,
+					CreatedAt:   ch.CreatedAt,
+					UpdatedAt:   ch.UpdatedAt,
+				})
 			}
 		}
-		return &alertChannelRows{
+		return &alertChannelListRows{
 			rows:    filtered,
 			rowsErr: db.rowsErr,
 			scanErr: db.scanErr,
@@ -299,11 +276,11 @@ func (db *alertReadFakeDB) Query(ctx context.Context, query string, args ...any)
 			Limit:     args[1].(int32),
 			ChannelID: args[2].(pgtype.Text),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.listDeliveryParams = append(db.listDeliveryParams, params)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.listDeliveryParams = append(db.listDeliveryParams, params)
+		db.mu.Unlock()
+
 		if db.listDeliveriesErr != nil {
 			return nil, db.listDeliveriesErr
 		}
@@ -344,11 +321,11 @@ func (db *alertReadFakeDB) QueryRow(ctx context.Context, query string, args ...a
 			TenantID: args[0].(string),
 			ID:       args[1].(string),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.getChannelParams = append(db.getChannelParams, params)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.getChannelParams = append(db.getChannelParams, params)
+		db.mu.Unlock()
+
 		if db.getChannelErr != nil {
 			return alertReadErrorRow{err: db.getChannelErr}
 		}
@@ -363,9 +340,7 @@ func (db *alertReadFakeDB) QueryRow(ctx context.Context, query string, args ...a
 }
 
 type alertReadBaseStore struct {
-	db          *alertReadFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *alertReadFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -379,9 +354,6 @@ type alertReadBaseStore struct {
 
 func (s *alertReadBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *alertReadBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -395,13 +367,13 @@ func (s *alertReadBaseStore) WithScope(ctx context.Context, scope store.Scope, f
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&alertReadCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -414,11 +386,11 @@ func (s *alertReadBaseStore) WithScopeTx(ctx context.Context, scope store.Scope,
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -436,54 +408,20 @@ func (s *alertReadBatchStore) WithScopeReadBatch(ctx context.Context, scope stor
 	}
 	scope.ReadOnly = true
 
-	capDB := &alertReadCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errAlertReadBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &alertReadReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type alertReadStoreMode struct {
@@ -851,7 +789,7 @@ func TestAlertServiceGetChannel_ReadBatchAndFallbackParity(t *testing.T) {
 					if errs.From(err).Code != errs.CodeNotFound {
 						t.Fatalf("error code = %q, want %q (err=%v)", errs.From(err).Code, errs.CodeNotFound, err)
 					}
-					if errors.Is(err, errAlertReadBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 					}
 					if !strings.HasPrefix(err.Error(), "get alert channel: ") {
@@ -1297,7 +1235,7 @@ func TestAlertServiceReadBatch_ErrorPropagationAndContextCanceled(t *testing.T) 
 					if !errors.Is(err, tc.wantErr) {
 						t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErr, err)
 					}
-					if errors.Is(err, errAlertReadBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 					}
 					if !strings.HasPrefix(err.Error(), tc.wantPrefix) {
@@ -1372,110 +1310,4 @@ func TestAlertServiceReadBatch_ErrorPropagationAndContextCanceled(t *testing.T) 
 			}
 		})
 	}
-}
-
-func benchmarkAlertReadModes(b *testing.B, dbFixture func() *alertReadFakeDB, invoke func(svc *AlertService) error) {
-	b.Helper()
-	const rttDelay = 5 * time.Millisecond
-
-	b.Run("5msRTT", func(b *testing.B) {
-		b.Run("Before_WithScope_3RTTs", func(b *testing.B) {
-			db := dbFixture()
-			db.skipHistory = true
-			st := &alertReadFallbackStore{
-				alertReadBaseStore: alertReadBaseStore{
-					db:          db,
-					rttDelay:    rttDelay,
-					skipHistory: true,
-				},
-			}
-			svc := NewAlertService(st, nil, nil, nil, nil, nil)
-
-			b.ResetTimer()
-			for range b.N {
-				if err := invoke(svc); err != nil {
-					b.Fatalf("benchmark invocation failed: %v", err)
-				}
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
-			b.ReportMetric(float64(st.withScopeCalls.Load()+st.batchCalls.Load())/float64(b.N), "txs/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		})
-
-		b.Run("After_WithScopeReadBatch_1RTT", func(b *testing.B) {
-			db := dbFixture()
-			db.skipHistory = true
-			st := &alertReadBatchStore{
-				alertReadBaseStore: alertReadBaseStore{
-					db:          db,
-					rttDelay:    rttDelay,
-					skipHistory: true,
-				},
-			}
-			svc := NewAlertService(st, nil, nil, nil, nil, nil)
-
-			b.ResetTimer()
-			for range b.N {
-				if err := invoke(svc); err != nil {
-					b.Fatalf("benchmark invocation failed: %v", err)
-				}
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
-			b.ReportMetric(float64(st.withScopeCalls.Load()+st.batchCalls.Load())/float64(b.N), "txs/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		})
-	})
-}
-
-func BenchmarkAlertServiceListChannels(b *testing.B) {
-	const (
-		tenantID = "tnt_alert_bench"
-		userID   = "usr_alert_bench"
-	)
-	channels := sampleAlertChannels(b, tenantID)
-	ctx := alertReadCtx(tenantID, userID, authz.TenantAdmin, false)
-
-	benchmarkAlertReadModes(b,
-		func() *alertReadFakeDB { return &alertReadFakeDB{channels: channels} },
-		func(svc *AlertService) error {
-			_, err := svc.ListChannels(ctx)
-			return err
-		},
-	)
-}
-
-func BenchmarkAlertServiceGetChannel(b *testing.B) {
-	const (
-		tenantID = "tnt_alert_bench"
-		userID   = "usr_alert_bench"
-	)
-	channels := sampleAlertChannels(b, tenantID)
-	ctx := alertReadCtx(tenantID, userID, authz.TenantAdmin, false)
-
-	benchmarkAlertReadModes(b,
-		func() *alertReadFakeDB { return &alertReadFakeDB{channels: channels} },
-		func(svc *AlertService) error {
-			_, err := svc.GetChannel(ctx, "ach_webhook_1")
-			return err
-		},
-	)
-}
-
-func BenchmarkAlertServiceListDeliveries(b *testing.B) {
-	const (
-		tenantID = "tnt_alert_bench"
-		userID   = "usr_alert_bench"
-	)
-	deliveries := sampleAlertDeliveries(tenantID)
-	ctx := alertReadCtx(tenantID, userID, authz.TenantAdmin, false)
-
-	benchmarkAlertReadModes(b,
-		func() *alertReadFakeDB { return &alertReadFakeDB{deliveries: deliveries} },
-		func(svc *AlertService) error {
-			_, err := svc.ListDeliveries(ctx, "ach_webhook_1", 50)
-			return err
-		},
-	)
 }

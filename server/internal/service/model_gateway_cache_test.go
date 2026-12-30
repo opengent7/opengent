@@ -997,56 +997,6 @@ func TestRecordModelRequestBatchesWritesAndDeduplicatesLateMark(t *testing.T) {
 	})
 }
 
-func BenchmarkModelGatewayRouteAndCredSlowRTT(b *testing.B) {
-	box := testSecretBox(b)
-	caller := gateway.Upstream{TenantID: "tnt_1", ProjectID: "prj_1"}
-	ctx := context.Background()
-
-	b.Run("before-uncached-1ms-rtt", func(b *testing.B) {
-		st := newSealedCredStore(b, box)
-		st.rttLatency = time.Millisecond
-		creds := NewCredentialService(st, box)
-		creds.SetCacheTTL(-1)
-		defer func() { _ = creds.Close() }()
-		b.ResetTimer()
-		for b.Loop() {
-			rt, err := creds.ResolveModelRoute(ctx, caller, "gpt-4o")
-			if err != nil {
-				b.Fatal(err)
-			}
-			if _, err := creds.ModelCredentialAtVersion(ctx, "tnt_1", "mgw_1", "mga_1", rt.ProviderUpdatedAt["mgw_1"]); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-
-	b.Run("after-cached-1ms-rtt", func(b *testing.B) {
-		st := newSealedCredStore(b, box)
-		st.rttLatency = time.Millisecond
-		creds := NewCredentialService(st, box)
-		creds.SetCacheTTL(5 * time.Second)
-		creds.EnableSingleProcessCache()
-		defer func() { _ = creds.Close() }()
-		rt, err := creds.ResolveModelRoute(ctx, caller, "gpt-4o")
-		if err != nil {
-			b.Fatal(err)
-		}
-		if _, err := creds.ModelCredentialAtVersion(ctx, "tnt_1", "mgw_1", "mga_1", rt.ProviderUpdatedAt["mgw_1"]); err != nil {
-			b.Fatal(err)
-		}
-		b.ResetTimer()
-		for b.Loop() {
-			rt, err := creds.ResolveModelRoute(ctx, caller, "gpt-4o")
-			if err != nil {
-				b.Fatal(err)
-			}
-			if _, err := creds.ModelCredentialAtVersion(ctx, "tnt_1", "mgw_1", "mga_1", rt.ProviderUpdatedAt["mgw_1"]); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-}
-
 type fakeModelGatewayPubSub struct {
 	mu        sync.Mutex
 	subCh     chan []byte

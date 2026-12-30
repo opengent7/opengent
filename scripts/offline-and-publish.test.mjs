@@ -30,6 +30,14 @@ function execFileAsync(cmd, args, opts = {}) {
   });
 }
 
+async function awaitAllSettledOrThrow(promises) {
+  const settled = await Promise.allSettled(promises);
+  const errors = settled.filter((r) => r.status === "rejected").map((r) => r.reason);
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) throw new AggregateError(errors, `${errors.length} parallel tasks failed`);
+  return settled.map((r) => r.value);
+}
+
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 
 function spawnAsync(cmd, args, opts = {}) {
@@ -685,60 +693,75 @@ test("publish-changed warns on same-commit base and formal-tag alias reuse", asy
 });
 
 test("publish-changed rejects historical --head outside dry-run (shallow-clone safe), promotes egress for explicit --targets node, and propagates custom namespace T3_ARTIFACT_REPO", async () => {
-  // Run historical --head test inside a self-contained 2-commit repo so it succeeds even in depth=1 CI checkouts.
+  // Run historical --head test inside a self-contained 2-commit repo so it succeeds even in depth=1 CI checkouts,
+  // and stub docker for the offline registry.example.test --dry-run check so it never blocks on live DNS timeouts.
   const shallowWork = mkdtempSync(join(tmpdir(), "og-publish-hist-"));
+  const fakeDockerBin = mkdtempSync(join(tmpdir(), "og-publish-fake-docker-"));
   try {
-    await execFileAsync("git", ["init", "-q", shallowWork], { env: cleanBaseEnv });
-    await execFileAsync("git", ["-C", shallowWork, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
-    await execFileAsync("git", ["-C", shallowWork, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
-    await execFileAsync("cp", ["-R", join(root, "scripts"), join(shallowWork, "scripts")], { env: cleanBaseEnv });
-    writeFileSync(join(shallowWork, "README.md"), "v1\n");
-    await execFileAsync("git", ["-C", shallowWork, "add", "."], { env: cleanBaseEnv });
-    await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c1"], { env: cleanBaseEnv });
-    writeFileSync(join(shallowWork, "README.md"), "v2\n");
-    await execFileAsync("git", ["-C", shallowWork, "add", "README.md"], { env: cleanBaseEnv });
-    await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c2"], { env: cleanBaseEnv });
+    writeFileSync(
+      join(fakeDockerBin, "docker"),
+      "#!/usr/bin/env bash\nexit 1\n",
+      { mode: 0o755 },
+    );
+    const offlineEnv = { ...cleanBaseEnv, PATH: `${fakeDockerBin}:${cleanBaseEnv.PATH || ""}` };
 
-    let errOutput = "";
-    try {
-      await execFileAsync(
+    const historicalCheck = (async () => {
+      await execFileAsync("git", ["init", "-q", shallowWork], { env: cleanBaseEnv });
+      await execFileAsync("git", ["-C", shallowWork, "config", "user.email", "test@opengent.local"], { env: cleanBaseEnv });
+      await execFileAsync("git", ["-C", shallowWork, "config", "user.name", "OpenGent Test"], { env: cleanBaseEnv });
+      await execFileAsync("cp", ["-R", join(root, "scripts"), join(shallowWork, "scripts")], { env: cleanBaseEnv });
+      writeFileSync(join(shallowWork, "README.md"), "v1\n");
+      await execFileAsync("git", ["-C", shallowWork, "add", "."], { env: cleanBaseEnv });
+      await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c1"], { env: cleanBaseEnv });
+      writeFileSync(join(shallowWork, "README.md"), "v2\n");
+      await execFileAsync("git", ["-C", shallowWork, "add", "README.md"], { env: cleanBaseEnv });
+      await execFileAsync("git", ["-C", shallowWork, "commit", "-q", "-m", "c2"], { env: cleanBaseEnv });
+
+      let errOutput = "";
+      try {
+        await execFileAsync(
+          "bash",
+          ["scripts/publish-changed.sh", "--head", "HEAD~1", "--targets", "server"],
+          { cwd: shallowWork, env: offlineEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+        );
+        assert.fail("expected publish-changed to reject --head HEAD~1 outside --dry-run");
+      } catch (err) {
+        errOutput = `${err.stdout ?? ""}${err.stderr ?? ""}`;
+        assert.equal(err.status, 2);
+      }
+      assert.match(errOutput, /refusing to build\/publish with --head 'HEAD~1'/);
+    })();
+
+    const [, nodeRes, nsRes] = await awaitAllSettledOrThrow([
+      historicalCheck,
+      // Explicit --targets node must still promote egress when matching egress:<version> is absent (P2 #27).
+      execFileAsync(
         "bash",
-        ["scripts/publish-changed.sh", "--head", "HEAD~1", "--targets", "server"],
-        { cwd: shallowWork, env: cleanBaseEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
-      );
-      assert.fail("expected publish-changed to reject --head HEAD~1 outside --dry-run");
-    } catch (err) {
-      errOutput = `${err.stdout ?? ""}${err.stderr ?? ""}`;
-      assert.equal(err.status, 2);
-    }
-    assert.match(errOutput, /refusing to build\/publish with --head 'HEAD~1'/);
+        ["scripts/publish-changed.sh", "--targets", "node", "--push", "--dry-run"],
+        { cwd: root, env: offlineEnv, encoding: "utf8" },
+      ),
+      execFileAsync(
+        "bash",
+        [
+          "scripts/publish-changed.sh",
+          "--namespace",
+          "registry.example.test/custom",
+          "--targets",
+          "gateway,runtime",
+          "--dry-run",
+        ],
+        { cwd: root, env: offlineEnv, encoding: "utf8" },
+      ),
+    ]);
+
+    assert.match(nodeRes, /promoting egress to build list/);
+    assert.match(nodeRes, /built=\[node egress\]/);
+    assert.match(nsRes, /T3_ARTIFACT_REPO=registry\.example\.test\/custom\/t3code \.\/scripts\/fetch-t3-runtime\.sh/);
+    assert.match(nsRes, /T3_ARTIFACT=registry\.example\.test\/custom\/t3code:/);
   } finally {
     rmSync(shallowWork, { recursive: true, force: true });
+    rmSync(fakeDockerBin, { recursive: true, force: true });
   }
-
-  // Explicit --targets node must still promote egress when matching egress:<version> is absent (P2 #27).
-  const nodeRes = await execFileAsync(
-    "bash",
-    ["scripts/publish-changed.sh", "--targets", "node", "--push", "--dry-run"],
-    { cwd: root, env: cleanBaseEnv, encoding: "utf8" },
-  );
-  assert.match(nodeRes, /promoting egress to build list/);
-  assert.match(nodeRes, /built=\[node egress\]/);
-
-  const nsRes = await execFileAsync(
-    "bash",
-    [
-      "scripts/publish-changed.sh",
-      "--namespace",
-      "registry.example.test/custom",
-      "--targets",
-      "gateway,runtime",
-      "--dry-run",
-    ],
-    { cwd: root, env: cleanBaseEnv, encoding: "utf8" },
-  );
-  assert.match(nsRes, /T3_ARTIFACT_REPO=registry\.example\.test\/custom\/t3code \.\/scripts\/fetch-t3-runtime\.sh/);
-  assert.match(nsRes, /T3_ARTIFACT=registry\.example\.test\/custom\/t3code:/);
 });
 
 test("build-offline-bundle manifest label extractor parses labels without stdin collision (P2 #26)", async () => {
@@ -2672,6 +2695,799 @@ test("stream-images-ssh.sh: trailing blank records fail closed across all probes
     writeFileSync(join(stateDir, "remote_inspect_raw_override"), "0\n");
   } finally {
     cleanup();
+  }
+});
+
+test("awaitAllSettledOrThrow waits for all sibling tasks before finally cleanup on immediate rejection", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-settled-cleanup-"));
+  const sentinel = join(work, "fixture.txt");
+  writeFileSync(sentinel, "alive\n");
+
+  let siblingSawFixture = false;
+  let caughtErr = null;
+  try {
+    await awaitAllSettledOrThrow([
+      (async () => {
+        throw new Error("immediate-branch-failure");
+      })(),
+      (async () => {
+        await new Promise((r) => setTimeout(r, 120));
+        siblingSawFixture = existsSync(sentinel) && readFileSync(sentinel, "utf8") === "alive\n";
+      })(),
+    ]);
+  } catch (err) {
+    caughtErr = err;
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+  assert.equal(siblingSawFixture, true, "sibling branch must finish reading fixture before finally cleanup runs");
+  assert.match(String(caughtErr?.message), /immediate-branch-failure/);
+
+  await assert.rejects(
+    () =>
+      awaitAllSettledOrThrow([
+        Promise.reject(new Error("err-1")),
+        Promise.reject(new Error("err-2")),
+      ]),
+    (err) => err instanceof AggregateError && err.errors.length === 2,
+  );
+});
+
+test("detect-publish-targets.sh lazy Go graph, Unicode header lexer, fail-closed fallback, and shared-package import alias matrix", async () => {
+  const work = mkdtempSync(join(tmpdir(), "og-detect-lazy-"));
+  try {
+    const runReal = async (label, files) => {
+      const f = join(work, `${label}.txt`);
+      writeFileSync(f, `${files.join("\n")}\n`);
+      const stdout = await execFileAsync("bash", ["scripts/detect-publish-targets.sh", "--files-file", f, "--format", "json"], {
+        cwd: root,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      });
+      return JSON.parse(stdout);
+    };
+
+    const [docsRes, adminRes, svcRes, cfgRes, domRes, apiRes] = await awaitAllSettledOrThrow([
+      runReal("docs", ["docs/README.md"]),
+      runReal("admin", ["admin-web/src/main.tsx"]),
+      runReal("svc", ["server/internal/service/egress_request.go"]),
+      runReal("cfg", ["server/internal/config/config.go"]),
+      runReal("dom", ["server/internal/domain/instance.go"]),
+      runReal("api", ["server/api/openapi.yaml"]),
+    ]);
+
+    assert.deepEqual(docsRes.platform_targets, []);
+    assert.equal(docsRes.has_any_image, false);
+    assert.deepEqual(adminRes.platform_targets, ["gateway"]);
+    assert.equal(adminRes.need_runtime, false);
+    assert.ok(svcRes.platform_targets.includes("server"));
+    assert.equal(svcRes.need_runtime, false);
+    assert.ok(cfgRes.platform_targets.includes("server"));
+    assert.ok(domRes.platform_targets.includes("server"));
+    assert.equal(domRes.need_runtime, true);
+    assert.deepEqual(apiRes.platform_targets, ["server"]);
+    assert.equal(apiRes.need_api_compat, true);
+
+    // 1) Synthetic repo covering Unicode Go package names (package 中文, package a中type),
+    // UTF-8 BOM, multiline block comments, multiple import blocks, raw backtick imports,
+    // build tags (//go:build ignore vs linux), fake imports inside bodies, AND precision
+    // shared-package (internal/domain) import forms: single-line default, single-line alias,
+    // grouped raw-string alias, grouped double-quoted alias, and blank import.
+    const synth = join(work, "synth");
+    for (const rel of [
+      "scripts",
+      "server/cmd/server",
+      "server/cmd/gateway",
+      "server/cmd/og-init",
+      "server/cmd/relay",
+      "server/cmd/operator",
+      "server/internal/alpha",
+      "server/internal/beta",
+      "server/internal/gamma",
+      "server/internal/delta",
+      "server/internal/ignored",
+      "server/internal/unused",
+      "server/internal/uni1",
+      "server/internal/uni2",
+      "server/internal/domain",
+    ]) {
+      mkdirSync(join(synth, rel), { recursive: true });
+    }
+    writeFileSync(join(synth, "scripts/detect-publish-targets.sh"), readFileSync(join(root, "scripts/detect-publish-targets.sh")), {
+      mode: 0o755,
+    });
+
+    // cmd/server: BOM + multiline comment + multiple import blocks + raw string + single-line default domain import + fake import in const
+    writeFileSync(
+      join(synth, "server/cmd/server/main.go"),
+      "\ufeff" +
+        [
+          "//go:build linux",
+          "",
+          "/* package fake",
+          'import "github.com/opengent7/opengent/server/internal/unused" */',
+          "package main",
+          'import _ "github.com/opengent7/opengent/server/internal/alpha"',
+          'import "github.com/opengent7/opengent/server/internal/domain"',
+          "import (",
+          "  b `github.com/opengent7/opengent/server/internal/beta`",
+          '  _ "github.com/opengent7/opengent/server/internal/uni1"',
+          ")",
+          'const fake = `import "github.com/opengent7/opengent/server/internal/unused"`',
+          "func main() { _ = b.V; _ = domain.ServerSym }",
+        ].join("\n") +
+        "\n",
+    );
+    // //go:build ignore file must be skipped
+    writeFileSync(
+      join(synth, "server/cmd/server/ignored.go"),
+      [
+        "//go:build ignore",
+        "",
+        "package main",
+        'import _ "github.com/opengent7/opengent/server/internal/ignored"',
+      ].join("\n") + "\n",
+    );
+    // Unicode package names: `package 中文` and `package a中type` (identifier ending with Go keyword "type")
+    writeFileSync(
+      join(synth, "server/internal/uni1/u1.go"),
+      [
+        "package 中文",
+        'import "github.com/opengent7/opengent/server/internal/gamma"',
+        'import _ "github.com/opengent7/opengent/server/internal/uni2"',
+        "var X = gamma.V",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synth, "server/internal/uni2/u2.go"),
+      [
+        "package a中type",
+        'import "github.com/opengent7/opengent/server/internal/delta"',
+        "var Y = delta.V",
+      ].join("\n") + "\n",
+    );
+
+    // cmd/gateway: single-line explicit alias for internal/domain
+    writeFileSync(
+      join(synth, "server/cmd/gateway/main.go"),
+      [
+        "package main",
+        'import gw "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = gw.GatewaySym }",
+      ].join("\n") + "\n",
+    );
+    // cmd/og-init (runtime): grouped raw-string alias for internal/domain
+    writeFileSync(
+      join(synth, "server/cmd/og-init/main.go"),
+      [
+        "package main",
+        "import (",
+        "  rt `github.com/opengent7/opengent/server/internal/domain`",
+        ")",
+        "func main() { _ = rt.RuntimeSym }",
+      ].join("\n") + "\n",
+    );
+    // cmd/relay: grouped double-quoted alias for internal/domain
+    writeFileSync(
+      join(synth, "server/cmd/relay/main.go"),
+      [
+        "package main",
+        "import (",
+        '  rl "github.com/opengent7/opengent/server/internal/domain"',
+        ")",
+        "func main() { _ = rl.RelaySym }",
+      ].join("\n") + "\n",
+    );
+    // cmd/operator: blank import only -> does not hit pure symbol files
+    writeFileSync(
+      join(synth, "server/cmd/operator/main.go"),
+      [
+        "package main",
+        'import _ "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() {}",
+      ].join("\n") + "\n",
+    );
+
+    writeFileSync(join(synth, "server/internal/alpha/a.go"), "package alpha\nconst V = 1\n");
+    writeFileSync(join(synth, "server/internal/beta/b.go"), "package beta\nconst V = 1\n");
+    writeFileSync(join(synth, "server/internal/gamma/g.go"), "package gamma\nconst V = 1\n");
+    writeFileSync(join(synth, "server/internal/delta/d.go"), "package delta\nconst V = 1\n");
+    writeFileSync(join(synth, "server/internal/ignored/i.go"), "package ignored\nconst V = 1\n");
+    writeFileSync(join(synth, "server/internal/unused/u.go"), "package unused\nconst V = 1\n");
+
+    writeFileSync(join(synth, "server/internal/domain/server_sym.go"), "package domain\nconst ServerSym = 1\n");
+    writeFileSync(join(synth, "server/internal/domain/gateway_sym.go"), "package domain\nconst GatewaySym = 2\n");
+    writeFileSync(join(synth, "server/internal/domain/runtime_sym.go"), "package domain\nconst RuntimeSym = 3\n");
+    writeFileSync(join(synth, "server/internal/domain/relay_sym.go"), "package domain\nconst RelaySym = 4\n");
+    writeFileSync(join(synth, "server/internal/domain/other_sym.go"), "package domain\nconst OtherSym = 5\n");
+
+    // 1b) Separate fail-closed shared-package fixture verifying dot import (`import . "..."`)
+    //     and unprovable symbol reference (`s.UnknownExternalSym`) conservatively hit ALL domain files
+    //     without spilling into unrelated precise importers.
+    const synthFallback = join(work, "synth-fallback");
+    for (const rel of [
+      "scripts",
+      "server/cmd/server",
+      "server/cmd/gateway",
+      "server/cmd/og-init",
+      "server/cmd/relay",
+      "server/internal/domain",
+    ]) {
+      mkdirSync(join(synthFallback, rel), { recursive: true });
+    }
+    writeFileSync(
+      join(synthFallback, "scripts/detect-publish-targets.sh"),
+      readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(synthFallback, "server/cmd/relay/main.go"),
+      [
+        "package main",
+        'import . "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = GatewaySym }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthFallback, "server/cmd/server/main.go"),
+      [
+        "package main",
+        'import s "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = s.UnknownExternalSym }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthFallback, "server/cmd/gateway/main.go"),
+      [
+        "package main",
+        'import gw "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = gw.GatewaySym }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthFallback, "server/cmd/og-init/main.go"),
+      [
+        "package main",
+        "import (",
+        "  rt `github.com/opengent7/opengent/server/internal/domain`",
+        ")",
+        "func main() { _ = rt.RuntimeSym }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(join(synthFallback, "server/internal/domain/gateway_sym.go"), "package domain\nconst GatewaySym = 1\n");
+    writeFileSync(join(synthFallback, "server/internal/domain/runtime_sym.go"), "package domain\nconst RuntimeSym = 2\n");
+    writeFileSync(join(synthFallback, "server/internal/domain/other_sym.go"), "package domain\nconst OtherSym = 3\n");
+
+    const runSynth = async (dir, label, files) => {
+      const f = join(work, `synth-${label}.txt`);
+      writeFileSync(f, `${files.join("\n")}\n`);
+      const stdout = await execFileAsync("bash", ["scripts/detect-publish-targets.sh", "--files-file", f, "--format", "json"], {
+        cwd: dir,
+        env: cleanBaseEnv,
+        encoding: "utf8",
+      });
+      return JSON.parse(stdout);
+    };
+
+    const [
+      alphaR,
+      betaR,
+      gammaR,
+      deltaR,
+      ignoredR,
+      unusedR,
+      domServerR,
+      domGatewayR,
+      domRuntimeR,
+      domRelayR,
+      domOtherR,
+      domFallbackOtherR,
+    ] = await awaitAllSettledOrThrow([
+      runSynth(synth, "alpha", ["server/internal/alpha/a.go"]),
+      runSynth(synth, "beta", ["server/internal/beta/b.go"]),
+      runSynth(synth, "gamma", ["server/internal/gamma/g.go"]),
+      runSynth(synth, "delta", ["server/internal/delta/d.go"]),
+      runSynth(synth, "ignored", ["server/internal/ignored/i.go"]),
+      runSynth(synth, "unused", ["server/internal/unused/u.go"]),
+      runSynth(synth, "dom-server", ["server/internal/domain/server_sym.go"]),
+      runSynth(synth, "dom-gateway", ["server/internal/domain/gateway_sym.go"]),
+      runSynth(synth, "dom-runtime", ["server/internal/domain/runtime_sym.go"]),
+      runSynth(synth, "dom-relay", ["server/internal/domain/relay_sym.go"]),
+      runSynth(synth, "dom-other", ["server/internal/domain/other_sym.go"]),
+      runSynth(synthFallback, "dom-fallback-other", ["server/internal/domain/other_sym.go"]),
+    ]);
+
+    assert.deepEqual(alphaR.platform_targets, ["server"]);
+    assert.deepEqual(betaR.platform_targets, ["server"]);
+    assert.deepEqual(gammaR.platform_targets, ["server"], "package 中文 must not drop its first import");
+    assert.deepEqual(deltaR.platform_targets, ["server"], "package a中type must not drop its first import");
+    assert.deepEqual(ignoredR.platform_targets, [], "//go:build ignore file must be excluded");
+    assert.deepEqual(unusedR.platform_targets, []);
+
+    // Precision shared-package domain symbol matrix assertions across all 4 import forms + blank import:
+    assert.deepEqual(domServerR.platform_targets, ["server"], "single-line default import must isolate server");
+    assert.equal(domServerR.need_runtime, false);
+
+    assert.deepEqual(domGatewayR.platform_targets, ["gateway"], "single-line alias import must isolate gateway");
+    assert.equal(domGatewayR.need_runtime, false);
+
+    assert.deepEqual(domRuntimeR.platform_targets, []);
+    assert.equal(domRuntimeR.need_runtime, true, "grouped raw-string alias in cmd/og-init must trigger runtime");
+
+    assert.deepEqual(domRelayR.platform_targets, ["relay"], "grouped double-quoted alias must isolate relay");
+    assert.equal(domRelayR.need_runtime, false);
+
+    assert.deepEqual(domOtherR.platform_targets, [], "blank import and unrelated symbols must not trigger targets");
+    assert.equal(domOtherR.need_runtime, false);
+
+    // Fail-closed dot import (relay) + unprovable symbol (server) both trigger on other_sym.go without hitting gateway/runtime:
+    assert.deepEqual(domFallbackOtherR.platform_targets, ["server", "relay"]);
+    assert.equal(domFallbackOtherR.need_runtime, false);
+
+    // 1c) Variadic & slice selector matrix: `...domain.T` (default), `...d.T` (aliased), `... d.T`, `[]d.T`,
+    //     while verifying chained field selector `x.d.T` does NOT falsely match package alias `d`.
+    const synthVar = join(work, "synth-variadic");
+    for (const rel of [
+      "scripts",
+      "server/cmd/server",
+      "server/cmd/gateway",
+      "server/cmd/relay",
+      "server/cmd/og-init",
+      "server/internal/domain",
+    ]) {
+      mkdirSync(join(synthVar, rel), { recursive: true });
+    }
+    writeFileSync(
+      join(synthVar, "scripts/detect-publish-targets.sh"),
+      readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(synthVar, "server/cmd/server/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func useDefaultVariadic(v ...domain.DefaultVarT) {}",
+        "func main() { useDefaultVariadic() }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthVar, "server/cmd/gateway/main.go"),
+      [
+        "package main",
+        'import d "github.com/opengent7/opengent/server/internal/domain"',
+        "type box struct { d struct { ChainedOnly int } }",
+        "func useAliasedVariadic(v ...d.AliasVarT) {}",
+        "func useSpacedVariadic(v ... d.SpacedVarT) {}",
+        "func useSlice(v []d.SliceT) {}",
+        "func main() { var x box; _ = x.d.ChainedOnly; useAliasedVariadic(); useSpacedVariadic(); useSlice(nil) }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthVar, "server/cmd/relay/main.go"),
+      [
+        "package main",
+        'import d "github.com/opengent7/opengent/server/internal/domain"',
+        "type holder struct { d struct { ChainedOnly int } }",
+        "func main() { var x holder; _ = x.d.ChainedOnly; _ = d.RelayOnlyT{} }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthVar, "server/cmd/og-init/main.go"),
+      [
+        "package main",
+        'import d "github.com/opengent7/opengent/server/internal/domain"',
+        "func useRt(v ...d.RuntimeVarT) { _ = d.IotaThird; _ = d.MultiConstB }",
+        "func main() { useRt() }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(join(synthVar, "server/internal/domain/default_var.go"), "package domain\ntype DefaultVarT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/alias_var.go"), "package domain\ntype AliasVarT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/spaced_var.go"), "package domain\ntype SpacedVarT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/slice_t.go"), "package domain\ntype SliceT struct{}\n");
+    writeFileSync(join(synthVar, "server/internal/domain/relay_only.go"), "package domain\ntype RelayOnlyT struct{}\n");
+    writeFileSync(
+      join(synthVar, "server/internal/domain/runtime_var.go"),
+      [
+        "package domain",
+        "type RuntimeVarT struct{}",
+        "type IotaEnum int",
+        "const (",
+        "  IotaFirst IotaEnum = iota",
+        "  IotaSecond",
+        "  IotaThird",
+        "  IotaFourth",
+        ")",
+        "const MultiConstA, MultiConstB = 1, 2",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(join(synthVar, "server/internal/domain/chained_only.go"), "package domain\ntype ChainedOnly struct{}\n");
+
+    const [varDefaultR, varAliasR, varSpacedR, varSliceR, varRuntimeR, varChainedR] = await awaitAllSettledOrThrow([
+      runSynth(synthVar, "var-default", ["server/internal/domain/default_var.go"]),
+      runSynth(synthVar, "var-alias", ["server/internal/domain/alias_var.go"]),
+      runSynth(synthVar, "var-spaced", ["server/internal/domain/spaced_var.go"]),
+      runSynth(synthVar, "var-slice", ["server/internal/domain/slice_t.go"]),
+      runSynth(synthVar, "var-runtime", ["server/internal/domain/runtime_var.go"]),
+      runSynth(synthVar, "var-chained", ["server/internal/domain/chained_only.go"]),
+    ]);
+    assert.deepEqual(varDefaultR.platform_targets, ["server"], "variadic ...domain.T must match default import");
+    assert.equal(varDefaultR.need_runtime, false);
+    assert.deepEqual(varAliasR.platform_targets, ["gateway"], "variadic ...d.T must match aliased import");
+    assert.equal(varAliasR.need_runtime, false);
+    assert.deepEqual(varSpacedR.platform_targets, ["gateway"], "variadic ... d.T must match aliased import");
+    assert.equal(varSpacedR.need_runtime, false);
+    assert.deepEqual(varSliceR.platform_targets, ["gateway"], "slice []d.T must match aliased import");
+    assert.equal(varSliceR.need_runtime, false);
+    assert.deepEqual(varRuntimeR.platform_targets, []);
+    assert.equal(varRuntimeR.need_runtime, true, "variadic ...d.T in cmd/og-init must trigger runtime");
+    assert.deepEqual(varChainedR.platform_targets, [], "chained selector x.d.ChainedOnly must NOT match package alias d");
+    assert.equal(varChainedR.need_runtime, false);
+
+    // 1d) Token-stream declaration matrix for multiline/nested Go const/var/type/func declarations
+    //     using transitive intra-package deps (each target file also defines `const Other = 0` so
+    //     empty-defs fallback can NEVER mask a missed declaration).
+    const synthDecls = join(work, "synth-decls");
+    for (const rel of [
+      "scripts",
+      "server/cmd/server",
+      "server/cmd/og-init",
+      "server/internal/domain",
+    ]) {
+      mkdirSync(join(synthDecls, rel), { recursive: true });
+    }
+    writeFileSync(
+      join(synthDecls, "scripts/detect-publish-targets.sh"),
+      readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(synthDecls, "server/cmd/server/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = domain.ServerOnly }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthDecls, "server/cmd/og-init/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() {",
+        "  _ = domain.UsedMultilineConst",
+        "  _ = domain.UsedCommentVar",
+        "  _ = domain.UsedNestedParenVar",
+        "  _ = domain.UsedIotaAndChan",
+        "  _ = domain.UsedGenericBox[int]{}",
+        "}",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/server_only.go"),
+      "package domain\nconst ServerOnly = 1\n",
+    );
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/bridge.go"),
+      [
+        "package domain",
+        "var UsedMultilineConst = MultiLineA",
+        "var UsedCommentVar = AfterCommentVar",
+        "var UsedNestedParenVar = AfterNestedParenB",
+        "var UsedIotaAndChan = int(IotaThree) + len(RecvChan)",
+        "type UsedGenericBox[T any] struct{ V GenericItem[T] }",
+      ].join("\n") + "\n",
+    );
+    // (1) Multiline const spec with comment after comma: `const (\n A, // comment\n B = 1, 2\n)`
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/multiline_const.go"),
+      [
+        "package domain",
+        "const OtherMultiline = 0",
+        "const (",
+        "  MultiLineA, // comment",
+        "  MultiLineB = 1, 2",
+        ")",
+      ].join("\n") + "\n",
+    );
+    // (2) Single var with inline comment + newline before ident: `var // comment\nAfterCommentVar = 1`
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/comment_var.go"),
+      [
+        "package domain",
+        "const OtherCommentVar = 0",
+        "var // comment",
+        "AfterCommentVar = 1",
+      ].join("\n") + "\n",
+    );
+    // (3) Grouped var block with nested multi-line `append(...)` whose `)` must NOT terminate the group
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/nested_paren_var.go"),
+      [
+        "package domain",
+        "const OtherNestedParen = 0",
+        "var (",
+        "  NestedParenA = append([]int{},",
+        "    1,",
+        "  )",
+        "  AfterNestedParenB = 2",
+        ")",
+      ].join("\n") + "\n",
+    );
+    // (4) Continuous iota block + receive-only channel + multi-ident single line
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/iota_chan.go"),
+      [
+        "package domain",
+        "const OtherIota = 0",
+        "type Step int",
+        "const (",
+        "  IotaOne Step = iota",
+        "  IotaTwo",
+        "  IotaThree",
+        "  IotaFour",
+        ")",
+        "var RecvChan <-chan int",
+      ].join("\n") + "\n",
+    );
+    // (5) Generic type + generic receiver method
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/generic_type.go"),
+      [
+        "package domain",
+        "const OtherGeneric = 0",
+        "type (",
+        "  GenericItem[T any] struct {",
+        "    Val T",
+        "  }",
+        ")",
+        "func (g *GenericItem[T]) Get() T { return g.Val }",
+      ].join("\n") + "\n",
+    );
+    // (6) Unreferenced control file with non-empty defs: must NOT trigger runtime or server
+    writeFileSync(
+      join(synthDecls, "server/internal/domain/unused_decl.go"),
+      "package domain\nconst UnusedDecl = 99\n",
+    );
+
+    const [declMultiR, declCommentR, declNestedR, declIotaR, declGenericR, declUnusedR] = await awaitAllSettledOrThrow([
+      runSynth(synthDecls, "decl-multiline-const", ["server/internal/domain/multiline_const.go"]),
+      runSynth(synthDecls, "decl-comment-var", ["server/internal/domain/comment_var.go"]),
+      runSynth(synthDecls, "decl-nested-paren", ["server/internal/domain/nested_paren_var.go"]),
+      runSynth(synthDecls, "decl-iota-chan", ["server/internal/domain/iota_chan.go"]),
+      runSynth(synthDecls, "decl-generic", ["server/internal/domain/generic_type.go"]),
+      runSynth(synthDecls, "decl-unused", ["server/internal/domain/unused_decl.go"]),
+    ]);
+    assert.deepEqual(declMultiR.platform_targets, []);
+    assert.equal(declMultiR.need_runtime, true, "multiline const A, // comment\\n B = 1, 2 must transitively trigger runtime");
+    assert.deepEqual(declCommentR.platform_targets, []);
+    assert.equal(declCommentR.need_runtime, true, "var // comment\\n A = 1 must transitively trigger runtime");
+    assert.deepEqual(declNestedR.platform_targets, []);
+    assert.equal(declNestedR.need_runtime, true, "grouped var with nested append(...) must not stop before B");
+    assert.deepEqual(declIotaR.platform_targets, []);
+    assert.equal(declIotaR.need_runtime, true, "iota block + <-chan var must transitively trigger runtime");
+    assert.deepEqual(declGenericR.platform_targets, []);
+    assert.equal(declGenericR.need_runtime, true, "grouped generic type + generic receiver must transitively trigger runtime");
+    assert.deepEqual(declUnusedR.platform_targets, []);
+    assert.equal(declUnusedR.need_runtime, false, "unreferenced domain file must stay isolated (no false fallback_all)");
+
+    // 1e) Hex/numeric literal boundary matrix (`0xFE+Helper`, `0x1e-Helper`, `0x1p+2`, `1e+2`, `0x1p+Helper` negative)
+    //     AND side-effecting package-level var initializers (`var (Unused = register())`, `var Unused2 = register()`, `var _ = register()`).
+    const synthHexInit = join(work, "synth-hex-init");
+    for (const rel of [
+      "scripts",
+      "server/cmd/server",
+      "server/cmd/og-init",
+      "server/internal/domain",
+    ]) {
+      mkdirSync(join(synthHexInit, rel), { recursive: true });
+    }
+    writeFileSync(
+      join(synthHexInit, "scripts/detect-publish-targets.sh"),
+      readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(synthHexInit, "server/cmd/server/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = domain.ServerOnly }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/cmd/og-init/main.go"),
+      [
+        "package main",
+        'import "github.com/opengent7/opengent/server/internal/domain"',
+        "func main() { _ = domain.UsedHexPlus; _ = domain.UsedHexMinus; _ = domain.UsedExpNums }",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(join(synthHexInit, "server/internal/domain/server_only.go"), "package domain\nconst ServerOnly = 1\n");
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/hex_users.go"),
+      [
+        "package domain",
+        "const UsedHexPlus = 0xFE+HelperHexPlus",
+        "const UsedHexMinus = 0x1e-HelperHexMinus",
+        "const UsedExpNums = 0x1p+2 + 1e+2",
+      ].join("\n") + "\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/helper_hex_plus.go"),
+      "package domain\nconst OtherHexPlus = 0\nconst HelperHexPlus = 1\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/helper_hex_minus.go"),
+      "package domain\nconst OtherHexMinus = 0\nconst HelperHexMinus = 1\n",
+    );
+    // Pure stdlib errors.New on an unreferenced file must NOT trigger runtime (keeps alert.go-style isolation).
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/pure_err.go"),
+      'package domain\nimport "errors"\nvar ErrPureUnused = errors.New("pure")\n',
+    );
+    // Side-effecting var initializers: grouped `var (Unused = registerGroup())`, single `var Unused2 = registerSingle()`, blank `var _ = registerBlank()`
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/var_init_group.go"),
+      "package domain\nconst OtherGroup = 0\nvar (\n  UnusedGroup = registerGroup()\n)\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/var_init_single.go"),
+      "package domain\nconst OtherSingle = 0\nvar UnusedSingle = registerSingle()\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/var_init_blank.go"),
+      "package domain\nconst OtherBlank = 0\nvar _ = registerBlank()\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/leaf_group.go"),
+      "package domain\nconst OtherLeafGroup = 0\nfunc registerGroup() int { return 1 }\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/leaf_single.go"),
+      "package domain\nconst OtherLeafSingle = 0\nfunc registerSingle() int { return 1 }\n",
+    );
+    writeFileSync(
+      join(synthHexInit, "server/internal/domain/leaf_blank.go"),
+      "package domain\nconst OtherLeafBlank = 0\nfunc registerBlank() int { return 1 }\n",
+    );
+
+    const [hexPlusR, hexMinusR, pureErrR, leafGroupR, leafSingleR, leafBlankR] = await awaitAllSettledOrThrow([
+      runSynth(synthHexInit, "hex-plus", ["server/internal/domain/helper_hex_plus.go"]),
+      runSynth(synthHexInit, "hex-minus", ["server/internal/domain/helper_hex_minus.go"]),
+      runSynth(synthHexInit, "pure-err", ["server/internal/domain/pure_err.go"]),
+      runSynth(synthHexInit, "leaf-group", ["server/internal/domain/leaf_group.go"]),
+      runSynth(synthHexInit, "leaf-single", ["server/internal/domain/leaf_single.go"]),
+      runSynth(synthHexInit, "leaf-blank", ["server/internal/domain/leaf_blank.go"]),
+    ]);
+    assert.deepEqual(hexPlusR.platform_targets, []);
+    assert.equal(hexPlusR.need_runtime, true, "0xFE+HelperHexPlus must NOT swallow +HelperHexPlus");
+    assert.deepEqual(hexMinusR.platform_targets, []);
+    assert.equal(hexMinusR.need_runtime, true, "0x1e-HelperHexMinus must NOT swallow -HelperHexMinus");
+    assert.deepEqual(pureErrR.platform_targets, []);
+    assert.equal(pureErrR.need_runtime, false, "unreferenced pure errors.New var must stay isolated");
+    assert.deepEqual(leafGroupR.platform_targets, ["server"]);
+    assert.equal(leafGroupR.need_runtime, true, "var (UnusedGroup = registerGroup()) must trigger runtime on leaf_group.go");
+    assert.deepEqual(leafSingleR.platform_targets, ["server"]);
+    assert.equal(leafSingleR.need_runtime, true, "var UnusedSingle = registerSingle() must trigger runtime on leaf_single.go");
+    assert.deepEqual(leafBlankR.platform_targets, ["server"]);
+    assert.equal(leafBlankR.need_runtime, true, "var _ = registerBlank() must trigger runtime on leaf_blank.go");
+
+    // 1f) Function TYPE vs function LITERAL matrix inside package-level var initializers:
+    //     1. `var Unused = make([]func(), register())` -> impure
+    //     2. `var Unused2 = make([]func(int) (string, error), register())` -> impure
+    //     3. `var Unused3 = []func(){ makeFn() }` -> impure (composite literal body MUST be scanned)
+    //     4. `var Unused4 = func() int { return register() }()` -> IIFE impure
+    //     5. `var Unused5 = func() int { return 1 }` -> non-called func literal, NOT impure (isolated!)
+    const synthFnCases = [
+      {
+        name: "make-slice-func",
+        initSrc: "package domain\nconst Other = 0\nvar Unused = make([]func(), registerFn())\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc registerFn() int { return 1 }\n",
+        wantRuntime: true,
+      },
+      {
+        name: "make-slice-func-sig",
+        initSrc: "package domain\nconst Other = 0\nvar Unused2 = make([]func(int) (string, error), registerFn())\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc registerFn() int { return 1 }\n",
+        wantRuntime: true,
+      },
+      {
+        name: "composite-slice-func",
+        initSrc: "package domain\nconst Other = 0\nvar Unused3 = []func(){ makeFn() }\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc makeFn() func() { return func() {} }\n",
+        wantRuntime: true,
+      },
+      {
+        name: "iife-func-literal",
+        initSrc: "package domain\nconst Other = 0\nvar Unused4 = func() int { return registerFn() }()\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc registerFn() int { return 1 }\n",
+        wantRuntime: true,
+      },
+      {
+        name: "uncalled-func-literal",
+        initSrc: "package domain\nconst Other = 0\nvar Unused5 = func() int { return helperPure() }\n",
+        leafSrc: "package domain\nconst OtherLeaf = 0\nfunc helperPure() int { return 1 }\n",
+        wantRuntime: false,
+      },
+    ];
+    const fnCaseResults = await awaitAllSettledOrThrow(
+      synthFnCases.map(async (tc) => {
+        const dir = join(work, `synth-fn-${tc.name}`);
+        for (const rel of ["scripts", "server/cmd/og-init", "server/internal/domain"]) {
+          mkdirSync(join(dir, rel), { recursive: true });
+        }
+        writeFileSync(
+          join(dir, "scripts/detect-publish-targets.sh"),
+          readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+          { mode: 0o755 },
+        );
+        writeFileSync(
+          join(dir, "server/cmd/og-init/main.go"),
+          'package main\nimport "github.com/opengent7/opengent/server/internal/domain"\nfunc main() { _ = domain.Anchor }\n',
+        );
+        writeFileSync(join(dir, "server/internal/domain/anchor.go"), "package domain\nconst Anchor = 1\n");
+        writeFileSync(join(dir, "server/internal/domain/init_case.go"), tc.initSrc);
+        writeFileSync(join(dir, "server/internal/domain/leaf_case.go"), tc.leafSrc);
+        const res = await runSynth(dir, `fn-${tc.name}`, ["server/internal/domain/leaf_case.go"]);
+        return { tc, res };
+      }),
+    );
+    for (const { tc, res } of fnCaseResults) {
+      assert.equal(
+        res.need_runtime,
+        tc.wantRuntime,
+        `func-type/literal case ${tc.name}: expected need_runtime=${tc.wantRuntime}, got ${JSON.stringify(res)}`,
+      );
+    }
+
+    // 2) Unparseable Go fail-closed fallback:
+    //    (a) Unterminated block comment in cmd/server/main.go conservatively treats cmd/server as importing all pkgs.
+    //    (b) Unterminated raw string in changed internal/broken/b.go conservatively triggers ALL cmds (including runtime).
+    const brokenRepo = join(work, "broken");
+    for (const rel of [
+      "scripts",
+      "server/cmd/server",
+      "server/cmd/gateway",
+      "server/cmd/og-init",
+      "server/internal/broken",
+      "server/internal/leaf",
+    ]) {
+      mkdirSync(join(brokenRepo, rel), { recursive: true });
+    }
+    writeFileSync(
+      join(brokenRepo, "scripts/detect-publish-targets.sh"),
+      readFileSync(join(root, "scripts/detect-publish-targets.sh")),
+      { mode: 0o755 },
+    );
+    writeFileSync(join(brokenRepo, "server/cmd/server/main.go"), "/* unterminated comment\npackage main\n");
+    writeFileSync(join(brokenRepo, "server/cmd/gateway/main.go"), "package main\nfunc main() {}\n");
+    writeFileSync(join(brokenRepo, "server/cmd/og-init/main.go"), "package main\nfunc main() {}\n");
+    writeFileSync(join(brokenRepo, "server/internal/leaf/leaf.go"), "package leaf\nconst V = 1\n");
+    writeFileSync(join(brokenRepo, "server/internal/broken/b.go"), "package broken\nimport `unterminated\n");
+
+    const [brokenCmdLeafR, brokenPkgChangedR] = await awaitAllSettledOrThrow([
+      runSynth(brokenRepo, "broken-cmd-leaf", ["server/internal/leaf/leaf.go"]),
+      runSynth(brokenRepo, "broken-pkg-changed", ["server/internal/broken/b.go"]),
+    ]);
+    assert.deepEqual(
+      brokenCmdLeafR.platform_targets,
+      ["server"],
+      "unparseable cmd/server must conservatively depend on internal/leaf",
+    );
+    assert.equal(brokenCmdLeafR.need_runtime, false);
+    assert.deepEqual(
+      brokenPkgChangedR.platform_targets,
+      ["server", "gateway", "node", "egress", "operator", "relay"],
+      "changing an unparseable internal package must conservatively trigger all canonical platform cmds",
+    );
+    assert.equal(
+      brokenPkgChangedR.need_runtime,
+      true,
+      "changing an unparseable internal package must conservatively trigger runtime",
+    );
+  } finally {
+    rmSync(work, { recursive: true, force: true });
   }
 });
 });

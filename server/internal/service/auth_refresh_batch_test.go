@@ -57,7 +57,6 @@ type authRefreshFakeDB struct {
 	createSessErr    error
 	auditErr         error
 
-	skipHistory        bool
 	revokeFamilyCalls  []sqlc.RevokeAuthSessionFamilyParams
 	revokeSessionCalls []sqlc.RevokeAuthSessionParams
 	createSessionCalls []sqlc.CreateAuthSessionParams
@@ -123,56 +122,56 @@ func (db *authRefreshFakeDB) Exec(_ context.Context, query string, args ...any) 
 		}
 		return pgconn.NewCommandTag("SELECT 1"), nil
 	case "RevokeAuthSessionFamily":
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.revokeFamilyCalls = append(db.revokeFamilyCalls, sqlc.RevokeAuthSessionFamilyParams{
-				Now:      args[0].(pgtype.Timestamptz),
-				FamilyID: args[1].(string),
-				UserID:   args[2].(string),
-			})
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.revokeFamilyCalls = append(db.revokeFamilyCalls, sqlc.RevokeAuthSessionFamilyParams{
+			Now:      args[0].(pgtype.Timestamptz),
+			FamilyID: args[1].(string),
+			UserID:   args[2].(string),
+		})
+		db.mu.Unlock()
+
 		if db.revokeFamilyErr != nil {
 			return pgconn.NewCommandTag(""), db.revokeFamilyErr
 		}
 		return pgconn.NewCommandTag(fmt.Sprintf("UPDATE %d", db.revokeFamilyRows)), nil
 	case "RevokeAuthSession":
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.revokeSessionCalls = append(db.revokeSessionCalls, sqlc.RevokeAuthSessionParams{
-				ID:        args[0].(string),
-				RevokedAt: args[1].(pgtype.Timestamptz),
-			})
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.revokeSessionCalls = append(db.revokeSessionCalls, sqlc.RevokeAuthSessionParams{
+			ID:        args[0].(string),
+			RevokedAt: args[1].(pgtype.Timestamptz),
+		})
+		db.mu.Unlock()
+
 		if db.revokeSessErr != nil {
 			return pgconn.NewCommandTag(""), db.revokeSessErr
 		}
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 	case "InsertAuditLog":
-		if !db.skipHistory {
-			var params map[string]any
-			if raw, ok := args[10].([]byte); ok && len(raw) > 0 {
-				_ = json.Unmarshal(raw, &params)
-			}
-			db.mu.Lock()
-			db.auditRecords = append(db.auditRecords, authRefreshAuditRecord{
-				ID:           args[0].(string),
-				TenantID:     args[1].(pgtype.Text),
-				ActorType:    args[2].(string),
-				ActorID:      args[3].(string),
-				ActorRole:    args[4].(string),
-				IP:           args[5].(string),
-				UserAgent:    args[6].(string),
-				Action:       args[7].(string),
-				ResourceType: args[8].(string),
-				ResourceID:   args[9].(string),
-				Params:       params,
-				Result:       args[11].(string),
-				CreatedAt:    args[12].(pgtype.Timestamptz),
-			})
-			db.mu.Unlock()
+
+		var params map[string]any
+		if raw, ok := args[10].([]byte); ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &params)
 		}
+		db.mu.Lock()
+		db.auditRecords = append(db.auditRecords, authRefreshAuditRecord{
+			ID:           args[0].(string),
+			TenantID:     args[1].(pgtype.Text),
+			ActorType:    args[2].(string),
+			ActorID:      args[3].(string),
+			ActorRole:    args[4].(string),
+			IP:           args[5].(string),
+			UserAgent:    args[6].(string),
+			Action:       args[7].(string),
+			ResourceType: args[8].(string),
+			ResourceID:   args[9].(string),
+			Params:       params,
+			Result:       args[11].(string),
+			CreatedAt:    args[12].(pgtype.Timestamptz),
+		})
+		db.mu.Unlock()
+
 		if db.auditErr != nil {
 			return pgconn.NewCommandTag(""), db.auditErr
 		}
@@ -256,11 +255,11 @@ func (db *authRefreshFakeDB) QueryRow(_ context.Context, query string, args ...a
 			UserAgent:        args[7].(string),
 			ExpiresAt:        args[8].(pgtype.Timestamptz),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.createSessionCalls = append(db.createSessionCalls, p)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.createSessionCalls = append(db.createSessionCalls, p)
+		db.mu.Unlock()
+
 		if db.createSessErr != nil {
 			return funcRow{scan: func(...any) error { return db.createSessErr }}
 		}
@@ -287,10 +286,8 @@ func (db *authRefreshFakeDB) QueryRow(_ context.Context, query string, args ...a
 }
 
 type authRefreshBatchStore struct {
-	db          *authRefreshFakeDB
-	enableTx    bool
-	rttDelay    time.Duration
-	skipHistory bool
+	db       *authRefreshFakeDB
+	enableTx bool
 
 	mu               sync.Mutex
 	withScopeScopes  []store.Scope
@@ -307,9 +304,6 @@ type authRefreshBatchStore struct {
 
 func (s *authRefreshBatchStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *authRefreshBatchStore) Queries() *sqlc.Queries {
@@ -322,11 +316,11 @@ func (s *authRefreshBatchStore) WithTx(ctx context.Context, fn func(q *sqlc.Quer
 
 func (s *authRefreshBatchStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
 	err := fn(sqlc.New(&authRefreshDirectDBTX{store: s}))
 	if err != nil {
@@ -340,11 +334,10 @@ func (s *authRefreshBatchStore) WithScope(_ context.Context, scope store.Scope, 
 }
 
 func (s *authRefreshBatchStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScope = append(s.withScopeTxScope, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withScopeTxScope = append(s.withScopeTxScope, scope)
+	s.mu.Unlock()
+
 	if !s.enableTx {
 		return s.WithScope(ctx, scope, func(q *sqlc.Queries) error {
 			return fn(q, nil)
@@ -370,11 +363,10 @@ type authRefreshDirectDBTX struct {
 
 func (d *authRefreshDirectDBTX) onDirect(query string) {
 	d.store.addRTT(1)
-	if !d.store.skipHistory {
-		d.store.mu.Lock()
-		d.store.directQueryNames = append(d.store.directQueryNames, authRefreshSQLName(query))
-		d.store.mu.Unlock()
-	}
+
+	d.store.mu.Lock()
+	d.store.directQueryNames = append(d.store.directQueryNames, authRefreshSQLName(query))
+	d.store.mu.Unlock()
 }
 
 func (d *authRefreshDirectDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -412,15 +404,15 @@ func (t *authRefreshBatchTx) QueryRow(ctx context.Context, query string, args ..
 func (t *authRefreshBatchTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
 	t.store.batches.Add(1)
 	t.store.addRTT(1)
-	if !t.store.skipHistory {
-		names := make([]string, 0, len(b.QueuedQueries))
-		for _, qq := range b.QueuedQueries {
-			names = append(names, authRefreshSQLName(qq.SQL))
-		}
-		t.store.mu.Lock()
-		t.store.batchQueryNames = append(t.store.batchQueryNames, names)
-		t.store.mu.Unlock()
+
+	names := make([]string, 0, len(b.QueuedQueries))
+	for _, qq := range b.QueuedQueries {
+		names = append(names, authRefreshSQLName(qq.SQL))
 	}
+	t.store.mu.Lock()
+	t.store.batchQueryNames = append(t.store.batchQueryNames, names)
+	t.store.mu.Unlock()
+
 	return &authRefreshBatchResults{
 		ctx:     ctx,
 		store:   t.store,

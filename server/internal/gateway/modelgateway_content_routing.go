@@ -49,20 +49,6 @@ type contentRouteOutcome struct {
 	Confidence string
 }
 
-func (g *ModelGateway) applyContentRouting(
-	ctx context.Context,
-	p *CredentialProxy,
-	r *http.Request,
-	proto wire.Protocol,
-	mc ModelCaller,
-	rt ModelRoute,
-	ordered []route.Candidate,
-	reqBody []byte,
-	reqTokens int64,
-) ([]route.Candidate, []byte, contentRouteOutcome, bool) {
-	return g.applyContentRoutingWithFeatures(ctx, p, r, proto, mc, rt, ordered, reqBody, reqTokens, nil, nil)
-}
-
 func (g *ModelGateway) applyContentRoutingWithFeatures(
 	ctx context.Context,
 	p *CredentialProxy,

@@ -24,12 +24,12 @@ func newGatewayClient(t *testing.T) (*client, *syncBuffer) {
 	cfg := testConfig()
 	cfg.Secrets.MasterKey = gatewayMasterKey
 	logs := &syncBuffer{}
-	h, err := app.NewServerHandler(context.Background(), cfg, db, fastArgon, newTestLogger(logs))
+	srv, err := app.BuildServer(context.Background(), cfg, db, fastArgon, newTestLogger(logs))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { checkAuditLogs(t, logs) })
-	return &client{t: t, h: h}, logs
+	return &client{t: t, h: srv.Handler}, logs
 }
 
 func items(r response) []map[string]any {

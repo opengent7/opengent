@@ -544,19 +544,7 @@ func ProbeOTLP(ctx context.Context, client *http.Client, endpoint string, header
 	return postOTLPJSON(ctx, client, base+"/v1/traces", headers, json.RawMessage(`{"resourceSpans":[]}`))
 }
 
-func postOTLPJSON(ctx context.Context, client *http.Client, targetURL string, headers map[string]string, payload any) (int, string, error) {
-	var (
-		raw []byte
-		err error
-	)
-	if prebuilt, ok := payload.(json.RawMessage); ok {
-		raw = prebuilt
-	} else {
-		raw, err = json.Marshal(payload)
-		if err != nil {
-			return 0, "internal", errors.New("otlp export failed: internal")
-		}
-	}
+func postOTLPJSON(ctx context.Context, client *http.Client, targetURL string, headers map[string]string, raw json.RawMessage) (int, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(raw))
 	if err != nil {
 		return 0, "invalid_config", errors.New("otlp export failed: invalid_config")

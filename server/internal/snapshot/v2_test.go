@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,22 @@ import (
 )
 
 func smallChunker(r io.Reader) *Chunker { return NewChunkerSizes(r, 1<<10, 4<<10, 16<<10) }
+
+type RangeFetcher func(pack string, offset, length int64) (io.ReadCloser, error)
+
+func Backup(r io.Reader, o BackupOptions) (*BackupResult, error) {
+	return BackupContext(context.Background(), r, o)
+}
+
+func Restore(w io.Writer, x *Index, keys *Keys, fetch RangeFetcher) error {
+	return RestoreContext(context.Background(), w, x, keys, func(_ context.Context, pack string, offset, length int64) (io.ReadCloser, error) {
+		return fetch(pack, offset, length)
+	})
+}
+
+func RestoreContext(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher) error {
+	return RestoreContextWithOptions(ctx, w, x, keys, fetch, RestoreOptions{})
+}
 
 func chunksOf(t *testing.T, data []byte) [][]byte {
 	t.Helper()

@@ -25,18 +25,11 @@ import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
 import { PageHeader } from "~/components/PageHeader";
+import { StepBadge } from "~/components/StepBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "~/components/ui/field";
 import { Input } from "~/components/ui/input";
 import {
@@ -77,56 +70,23 @@ const DEFAULT_VALUE = "__default__";
 const TEMPLATE_PREVIEW_LIMIT = 6;
 const TEMPLATE_BATCH_SIZE = 24;
 
-type CreateInstanceBaseProps = {
+type CreateInstanceWorkspaceProps = {
   tenant: string;
   tenantId?: string;
-  fixedProject?: string;
   initialProject?: string;
   initialTemplate?: string;
-};
-
-type CreateInstanceDialogProps = CreateInstanceBaseProps & {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-};
-
-type CreateInstanceWorkspaceProps = CreateInstanceBaseProps & {
   onCancel: () => void;
 };
-
-export function CreateInstanceDialog(props: CreateInstanceDialogProps) {
-  return (
-    <CreateInstanceForm
-      key={JSON.stringify([
-        "dialog",
-        props.tenant,
-        props.tenantId,
-        props.fixedProject,
-        props.initialProject,
-        props.initialTemplate,
-      ])}
-      mode="dialog"
-      {...props}
-    />
-  );
-}
 
 export function CreateInstanceWorkspace(props: CreateInstanceWorkspaceProps) {
   return (
     <CreateInstanceForm
       key={JSON.stringify([
-        "page",
         props.tenant,
         props.tenantId,
-        props.fixedProject,
         props.initialProject,
         props.initialTemplate,
       ])}
-      mode="page"
-      open
-      onOpenChange={(next) => {
-        if (!next) props.onCancel();
-      }}
       {...props}
     />
   );
@@ -183,39 +143,19 @@ function SelectionUnavailableAlert({
   );
 }
 
-function StepNumber({ step }: { step: number }) {
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full border bg-muted text-xs font-medium text-foreground tabular-nums"
-    >
-      {step}
-    </span>
-  );
-}
-
-type FormProps = CreateInstanceBaseProps & {
-  mode: "dialog" | "page";
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-};
-
 function CreateInstanceForm({
-  mode,
   tenant,
   tenantId = tenant,
-  fixedProject,
   initialProject,
   initialTemplate,
-  open,
-  onOpenChange,
-}: FormProps) {
+  onCancel,
+}: CreateInstanceWorkspaceProps) {
   const { t, i18n } = useTranslation(["instances", "machines", "common"]);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
-  const [name, setName] = useState(() => (mode === "page" ? generateWorkspaceName() : ""));
-  const [selectedProject, setSelectedProject] = useState(fixedProject ?? initialProject ?? "");
+  const [name, setName] = useState(generateWorkspaceName);
+  const [selectedProject, setSelectedProject] = useState(initialProject ?? "");
   const [instanceClass, setInstanceClass] = useState(DEFAULT_VALUE);
   const [targetId, setTargetId] = useState(DEFAULT_VALUE);
   const [allowTargetFallback, setAllowTargetFallback] = useState(false);
@@ -227,10 +167,10 @@ function CreateInstanceForm({
   const [apiOpen, setApiOpen] = useState(false);
   const [snippetTab, setSnippetTab] = useState<"curl" | "ogctl">("curl");
 
-  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: open, retry: false });
+  const projects = useQuery({ ...tenantProjectsQuery(tenant), retry: false });
   const activeProjects = (projects.data ?? []).filter((p) => p.status === "active");
   const firstProject = activeProjects[0]?.id;
-  if (open && !selectedProject && firstProject) setSelectedProject(firstProject);
+  if (!selectedProject && firstProject) setSelectedProject(firstProject);
   const projectAvailable =
     projects.isSuccess && activeProjects.some((p) => p.id === selectedProject);
   const projectId = projectAvailable ? selectedProject : "";
@@ -238,27 +178,25 @@ function CreateInstanceForm({
 
   const classes = useQuery({
     ...instanceClassesQuery(tenant, projectId || undefined),
-    enabled: open && Boolean(projectId),
+    enabled: Boolean(projectId),
     retry: false,
   });
   const targets = useQuery({
     ...targetsQuery(tenant, projectId || undefined),
-    enabled: open && Boolean(projectId),
+    enabled: Boolean(projectId),
     retry: false,
   });
   const drivers = useQuery({
     ...sandboxDriversQuery(tenant),
-    enabled: open,
     retry: false,
   });
   const runtimes = useQuery({
     ...instanceRuntimesQuery(tenantId),
-    enabled: open,
     retry: false,
   });
   const projectImages = useQuery({
     ...projectImagesQuery(tenant, projectId),
-    enabled: open && Boolean(projectId),
+    enabled: Boolean(projectId),
     retry: false,
   });
 
@@ -351,74 +289,12 @@ function CreateInstanceForm({
   }
   const effectiveAllowTargetFallback = allowTargetFallback && allowTargetFallbackApplicable;
 
-  const isFallbackStillEligible = (next: {
-    nextTargetId?: string;
-    nextClassKey?: string;
-    nextImageChoice?: string;
-  }): boolean => {
-    const resolvedTargetId = next.nextTargetId ?? targetId;
-    const resolvedClassKey = next.nextClassKey ?? instanceClass;
-    const resolvedImageChoice = next.nextImageChoice ?? imageChoice;
-    const resolvedTarget =
-      resolvedTargetId !== DEFAULT_VALUE
-        ? readyTargets.find((x) => x.id === resolvedTargetId)
-        : undefined;
-    if (
-      resolvedTargetId !== DEFAULT_VALUE &&
-      (!resolvedTarget || resolvedTarget.type !== "sandbox")
-    ) {
-      return false;
-    }
-    const resolvedClass =
-      resolvedClassKey !== DEFAULT_VALUE
-        ? classes.data?.items.find((item) => item.key === resolvedClassKey)
-        : undefined;
-    if (resolvedClassKey !== DEFAULT_VALUE && !resolvedClass) {
-      return false;
-    }
-    const nextCompat = evaluateCreateCompatibility({
-      selectedClass: resolvedClass,
-      defaultClass,
-      selectedTarget: resolvedTarget,
-      imageChoice: resolvedImageChoice,
-      defaultValue: DEFAULT_VALUE,
-      standardValue: STANDARD_IMAGE_VALUE,
-      defaultImageIsCustom,
-    });
-    const candidates = resolvedTarget ? [resolvedTarget] : readyTargets;
-    return candidates.some(
-      (target) =>
-        target.type === "sandbox" &&
-        classes.isSuccess &&
-        (targetSupportsCustomImage(target) ||
-          resolvedImageChoice !== DEFAULT_VALUE ||
-          projectImages.isSuccess) &&
-        nextCompat.targetSupportsImage(target) &&
-        nextCompat.targetAllowedByClass(target),
-    );
-  };
-
-  const handleTargetChange = (nextTargetId: string) => {
-    setTargetId(nextTargetId);
-    if (!isFallbackStillEligible({ nextTargetId })) setAllowTargetFallback(false);
-  };
-
-  const handleClassChange = (nextClassKey: string) => {
-    setInstanceClass(nextClassKey);
-    if (!isFallbackStillEligible({ nextClassKey })) setAllowTargetFallback(false);
-  };
-
-  const handleImageChange = (nextImageChoice: string) => {
-    setImageChoice(nextImageChoice);
-    if (!isFallbackStillEligible({ nextImageChoice })) setAllowTargetFallback(false);
-  };
-
   const trimmedName = name.trim();
   const nameValid = trimmedName.length >= 1 && trimmedName.length <= 100;
 
-  const requestBody: components["schemas"]["CreateInstanceRequest"] = {
-    name: trimmedName || "my-workspace",
-    project_id: projectId || "<PROJECT_ID>",
+  const submitBody: components["schemas"]["CreateInstanceRequest"] = {
+    name: trimmedName,
+    project_id: projectId,
     ...(instanceClass !== DEFAULT_VALUE ? { instance_class: instanceClass } : {}),
     ...(targetId !== DEFAULT_VALUE ? { target_id: targetId } : {}),
     ...(effectiveAllowTargetFallback ? { allow_target_fallback: true } : {}),
@@ -430,37 +306,24 @@ function CreateInstanceForm({
   };
 
   const create = useApiMutation({
-    mutationFn: () => {
-      const body: components["schemas"]["CreateInstanceRequest"] = {
-        name: trimmedName,
-        project_id: projectId,
-        ...(instanceClass !== DEFAULT_VALUE ? { instance_class: instanceClass } : {}),
-        ...(targetId !== DEFAULT_VALUE ? { target_id: targetId } : {}),
-        ...(effectiveAllowTargetFallback ? { allow_target_fallback: true } : {}),
-        ...(imageChoice === STANDARD_IMAGE_VALUE
-          ? { use_standard_image: true }
-          : imageChoice !== DEFAULT_VALUE
-            ? { custom_image_id: imageChoice }
-            : {}),
-      };
-      return api.instances.create({
+    mutationFn: () =>
+      api.instances.create({
         headers: {
           "X-OpenGent-Tenant": tenant,
           "Idempotency-Key": crypto.randomUUID(),
         },
-        body,
-      });
-    },
+        body: submitBody,
+      }),
     success: (res) => t("instances:create.created", { name: res.instance.name }),
     toastError: false,
     onSuccess: async (res) => {
       await invalidateInstanceViews(queryClient, tenant);
-      setName(mode === "page" ? generateWorkspaceName() : "");
+      setName(generateWorkspaceName());
       setInstanceClass(DEFAULT_VALUE);
       setTargetId(DEFAULT_VALUE);
       setAllowTargetFallback(false);
       setImageChoice(DEFAULT_VALUE);
-      onOpenChange(false);
+      onCancel();
       void navigate({
         to: "/t/$tenantSlug/instances/$instanceId",
         params: { tenantSlug: tenant, instanceId: res.instance.id },
@@ -468,29 +331,11 @@ function CreateInstanceForm({
     },
   });
 
-  const handleOpenChange = (next: boolean) => {
-    if (!next && !create.isPending) {
+  const handleCancel = () => {
+    if (!create.isPending) {
       create.reset();
-      onOpenChange(false);
-    } else if (next) {
-      onOpenChange(true);
+      onCancel();
     }
-  };
-
-  const targetTypeLabel = (target: components["schemas"]["Target"]) => {
-    const sb = targetSandboxConfig(target);
-    if (target.type === "sandbox" && sb) {
-      const driverName = sandboxDriverDisplayName(sb.driver, drivers.data?.items, (key) =>
-        i18n.exists(`machines:sandbox.drivers.${key}`)
-          ? t(`machines:sandbox.drivers.${key}` as never)
-          : undefined,
-      );
-      return t("instances:create.targetSandboxOption", { name: target.name, driver: driverName });
-    }
-    const typeLabel = i18n.exists(`machines:types.${target.type}`)
-      ? t(`machines:types.${target.type}` as never)
-      : target.type;
-    return t("instances:create.targetOption", { name: target.name, type: typeLabel });
   };
 
   const targetMetaLabel = (target: components["schemas"]["Target"]) => {
@@ -505,6 +350,13 @@ function CreateInstanceForm({
     return i18n.exists(`machines:types.${target.type}`)
       ? t(`machines:types.${target.type}` as never)
       : target.type;
+  };
+
+  const targetTypeLabel = (target: components["schemas"]["Target"]) => {
+    const meta = targetMetaLabel(target);
+    return target.type === "sandbox" && targetSandboxConfig(target)
+      ? t("instances:create.targetSandboxOption", { name: target.name, driver: meta })
+      : t("instances:create.targetOption", { name: target.name, type: meta });
   };
 
   const canSubmit =
@@ -534,7 +386,7 @@ function CreateInstanceForm({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => handleTargetChange(DEFAULT_VALUE)}
+                onClick={() => setTargetId(DEFAULT_VALUE)}
               >
                 {t("instances:create.targetAuto")}
               </Button>
@@ -543,7 +395,7 @@ function CreateInstanceForm({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => handleImageChange(STANDARD_IMAGE_VALUE)}
+                  onClick={() => setImageChoice(STANDARD_IMAGE_VALUE)}
                 >
                   {t("instances:create.imageStandard")}
                 </Button>
@@ -553,7 +405,7 @@ function CreateInstanceForm({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => handleImageChange(DEFAULT_VALUE)}
+                  onClick={() => setImageChoice(DEFAULT_VALUE)}
                 >
                   {t("instances:create.imageDefault")}
                 </Button>
@@ -569,7 +421,7 @@ function CreateInstanceForm({
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => handleTargetChange(DEFAULT_VALUE)}
+                onClick={() => setTargetId(DEFAULT_VALUE)}
               >
                 {t("instances:create.targetAuto")}
               </Button>
@@ -578,7 +430,7 @@ function CreateInstanceForm({
                   type="button"
                   size="sm"
                   variant="outline"
-                  onClick={() => handleClassChange(DEFAULT_VALUE)}
+                  onClick={() => setInstanceClass(DEFAULT_VALUE)}
                 >
                   {t("instances:create.classDefault")}
                 </Button>
@@ -603,286 +455,6 @@ function CreateInstanceForm({
   const selectedTargetLabel = selectedTarget
     ? targetTypeLabel(selectedTarget)
     : t("instances:create.targetAuto");
-
-  if (mode === "dialog") {
-    const classOptions = [
-      {
-        value: DEFAULT_VALUE,
-        label: t("instances:create.classDefault"),
-        disabled: !compatibility.defaultClassAllowedByTarget && instanceClass !== DEFAULT_VALUE,
-      },
-      ...(classes.data?.items ?? []).map((cls) => ({
-        value: cls.key,
-        label: `${cls.name} (${cls.key}, ${formatResources({
-          cpu_millis: cls.cpu_millis,
-          memory_bytes: cls.memory_bytes,
-          disk_bytes: cls.disk_bytes,
-        })})`,
-        disabled: !compatibility.classAllowedByTarget(cls) && instanceClass !== cls.key,
-      })),
-    ];
-
-    const targetOptions = [
-      { value: DEFAULT_VALUE, label: t("instances:create.targetAuto") },
-      ...readyTargets.map((target) => ({
-        value: target.id,
-        label: targetTypeLabel(target),
-        disabled:
-          (!compatibility.targetSupportsImage(target) ||
-            !compatibility.targetAllowedByClass(target)) &&
-          targetId !== target.id,
-      })),
-    ];
-
-    const imageOptions = [
-      {
-        value: DEFAULT_VALUE,
-        label: t("instances:create.imageDefault"),
-        disabled:
-          !compatibility.imageChoiceAllowedByTarget(DEFAULT_VALUE) && imageChoice !== DEFAULT_VALUE,
-      },
-      ...(canChooseStandard
-        ? [{ value: STANDARD_IMAGE_VALUE, label: t("instances:create.imageStandard") }]
-        : []),
-      ...availableImages.map((img) => ({
-        value: img.id,
-        label: `${img.name} (${img.key})`,
-        disabled: !compatibility.imageChoiceAllowedByTarget(img.id) && imageChoice !== img.id,
-      })),
-    ];
-
-    return (
-      <Dialog open={open} onOpenChange={handleOpenChange}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>{t("instances:create.title")}</DialogTitle>
-            <DialogDescription>{t("instances:create.description")}</DialogDescription>
-          </DialogHeader>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (canSubmit) create.mutate();
-            }}
-          >
-            <FieldGroup>
-              {create.error ? <ErrorAlert error={create.error} /> : null}
-              <Field data-invalid={name.length > 0 && !nameValid}>
-                <div className="flex items-center gap-1.5">
-                  <FieldLabel htmlFor="create-instance-name">
-                    {t("instances:fields.name")}
-                  </FieldLabel>
-                  <HelpTip content={t("instances:create.nameHelp")} />
-                </div>
-                <div className="flex items-center gap-2">
-                  <Input
-                    id="create-instance-name"
-                    autoFocus
-                    maxLength={100}
-                    placeholder={t("instances:create.namePlaceholder")}
-                    disabled={create.isPending}
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    aria-label={t("instances:create.shuffleName")}
-                    title={t("instances:create.shuffleName")}
-                    disabled={create.isPending}
-                    onClick={() => setName(generateWorkspaceName())}
-                  >
-                    <ShuffleIcon className="size-4" />
-                  </Button>
-                </div>
-                {name.length > 0 && !nameValid ? (
-                  <FieldError>{t("instances:actions.rename.nameInvalid")}</FieldError>
-                ) : null}
-              </Field>
-              {fixedProject && projectAvailable ? null : (
-                <Field>
-                  <FieldLabel>{t("instances:fields.project")}</FieldLabel>
-                  <DependencyStatus
-                    label={t("instances:fields.project")}
-                    query={projects}
-                    empty={false}
-                  />
-                  {projects.isSuccess && selectedProject && !projectAvailable ? (
-                    <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
-                  ) : null}
-                  {projects.isSuccess && activeProjects.length === 0 ? (
-                    <FieldDescription>{t("instances:create.noProjects")}</FieldDescription>
-                  ) : (
-                    <OptionSelect
-                      label={t("instances:fields.project")}
-                      placeholder={t("instances:create.projectPlaceholder")}
-                      value={projectId || undefined}
-                      disabled={
-                        create.isPending ||
-                        !!fixedProject ||
-                        !projects.isSuccess ||
-                        activeProjects.length === 0
-                      }
-                      options={activeProjects.map((p) => ({ value: p.id, label: p.name }))}
-                      onChange={(nextProject) => {
-                        setSelectedProject(nextProject);
-                        setInstanceClass(DEFAULT_VALUE);
-                        setTargetId(DEFAULT_VALUE);
-                        setAllowTargetFallback(false);
-                        setImageChoice(DEFAULT_VALUE);
-                      }}
-                    />
-                  )}
-                </Field>
-              )}
-              <Field>
-                <FieldLabel>{t("instances:create.classLabel")}</FieldLabel>
-                {projectId ? (
-                  <DependencyStatus
-                    query={classes}
-                    label={t("instances:create.classLabel")}
-                    empty={!classes.data?.items.length}
-                  />
-                ) : null}
-                {classes.isSuccess ? (
-                  <OptionSelect
-                    label={t("instances:create.classLabel")}
-                    value={instanceClass}
-                    disabled={create.isPending || !projectId || !classes.isSuccess}
-                    options={classOptions}
-                    onChange={handleClassChange}
-                  />
-                ) : null}
-                {projectId && !selectedClassUnavailable && !classes.isSuccess ? (
-                  <FieldDescription>{t("instances:create.classDefault")}</FieldDescription>
-                ) : null}
-                {selectedClassUnavailable ? (
-                  <SelectionUnavailableAlert
-                    resetLabel={t("instances:create.classDefault")}
-                    onReset={() => handleClassChange(DEFAULT_VALUE)}
-                  />
-                ) : null}
-              </Field>
-              <Field>
-                <FieldLabel>{t("instances:create.targetLabel")}</FieldLabel>
-                {projectId ? (
-                  <DependencyStatus
-                    query={targets}
-                    label={t("instances:create.targetLabel")}
-                    empty={!readyTargets.length}
-                  />
-                ) : null}
-                {targets.isSuccess ? (
-                  <OptionSelect
-                    label={t("instances:create.targetLabel")}
-                    value={targetId}
-                    disabled={create.isPending || !projectId || !targets.isSuccess}
-                    options={targetOptions}
-                    onChange={handleTargetChange}
-                  />
-                ) : null}
-                {projectId && !selectedTargetUnavailable && !targets.isSuccess ? (
-                  <FieldDescription>{t("instances:create.targetAuto")}</FieldDescription>
-                ) : null}
-                {selectedTargetUnavailable ? (
-                  <SelectionUnavailableAlert
-                    resetLabel={t("instances:create.targetAuto")}
-                    onReset={() => handleTargetChange(DEFAULT_VALUE)}
-                  />
-                ) : null}
-                <DependencyStatus
-                  label={t("machines:sandbox.driver")}
-                  query={drivers}
-                  empty={!drivers.data?.items.length}
-                />
-                {coldStartTarget ? (
-                  <Alert>
-                    <InfoIcon />
-                    <AlertDescription>
-                      {t("instances:create.coldStartTargetNotice")}
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-              </Field>
-              {allowTargetFallbackApplicable ? (
-                <Field orientation="horizontal">
-                  <Switch
-                    id="create-instance-allow-target-fallback"
-                    checked={allowTargetFallback}
-                    disabled={create.isPending}
-                    onCheckedChange={setAllowTargetFallback}
-                  />
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex items-center gap-1.5">
-                      <FieldLabel htmlFor="create-instance-allow-target-fallback">
-                        {t("instances:create.allowTargetFallbackLabel")}
-                      </FieldLabel>
-                      <HelpTip content={t("instances:create.allowTargetFallbackHelp")} />
-                    </div>
-                  </div>
-                </Field>
-              ) : null}
-              <Field>
-                <FieldLabel>{t("instances:create.runtimeLabel")}</FieldLabel>
-                {projectId ? (
-                  <DependencyStatus
-                    query={projectImages}
-                    label={t("instances:create.runtimeLabel")}
-                    empty={!showImagePicker}
-                  />
-                ) : null}
-                {showImagePicker && projectImages.isSuccess ? (
-                  <OptionSelect
-                    label={t("instances:create.runtimeLabel")}
-                    value={imageChoice}
-                    disabled={create.isPending || !projectId || !projectImages.isSuccess}
-                    options={imageOptions}
-                    onChange={handleImageChange}
-                  />
-                ) : null}
-                {projectId &&
-                !selectedImageUnavailable &&
-                (!showImagePicker || !projectImages.isSuccess) ? (
-                  <FieldDescription>{t("instances:create.imageDefault")}</FieldDescription>
-                ) : null}
-                {selectedImageUnavailable ? (
-                  <SelectionUnavailableAlert
-                    resetLabel={t("instances:create.imageDefault")}
-                    onReset={() => handleImageChange(DEFAULT_VALUE)}
-                  />
-                ) : null}
-                <DependencyStatus
-                  label={t("instances:fields.runtime")}
-                  query={runtimes}
-                  empty={!defaultRuntime}
-                />
-                {defaultRuntime ? (
-                  <FieldDescription>
-                    {t("instances:create.defaultRuntimeHint", { version: defaultRuntime.version })}
-                  </FieldDescription>
-                ) : null}
-              </Field>
-              {compatibilityAlerts}
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={create.isPending}
-                  onClick={() => handleOpenChange(false)}
-                >
-                  {t("common:actions.cancel")}
-                </Button>
-                <Button type="submit" disabled={!canSubmit}>
-                  {create.isPending ? <Spinner data-icon="inline-start" /> : null}
-                  {t("instances:create.submit")}
-                </Button>
-              </DialogFooter>
-            </FieldGroup>
-          </form>
-        </DialogContent>
-      </Dialog>
-    );
-  }
 
   type TemplateCardOption = {
     value: string;
@@ -945,7 +517,14 @@ function CreateInstanceForm({
     : slicedTemplateCards;
   const hiddenTemplateCount = filteredTemplateCards.length - cappedTemplateCards.length;
 
-  const snippets = buildCreateInstanceSnippets({ tenant, body: requestBody });
+  const snippets = buildCreateInstanceSnippets({
+    tenant,
+    body: {
+      ...submitBody,
+      name: trimmedName || "my-workspace",
+      project_id: projectId || "<PROJECT_ID>",
+    },
+  });
   const activeSnippet = snippetTab === "curl" ? snippets.curl : snippets.ogctl;
 
   return (
@@ -956,7 +535,7 @@ function CreateInstanceForm({
           variant="ghost"
           size="sm"
           className="-ml-2 w-fit text-muted-foreground hover:text-foreground"
-          onClick={() => handleOpenChange(false)}
+          onClick={handleCancel}
         >
           <ChevronLeftIcon data-icon="inline-start" />
           {t("instances:create.backToList")}
@@ -1015,7 +594,7 @@ function CreateInstanceForm({
           <Card>
             <CardHeader className="gap-1">
               <div className="flex items-center gap-2.5">
-                <StepNumber step={1} />
+                <StepBadge step={1} />
                 <CardTitle>{t("instances:create.stepTemplateTitle")}</CardTitle>
               </div>
               <FieldDescription>{t("instances:create.stepTemplateDescription")}</FieldDescription>
@@ -1077,7 +656,7 @@ function CreateInstanceForm({
                       aria-label={t("instances:create.runtimeLabel")}
                       value={imageChoice}
                       disabled={create.isPending}
-                      onValueChange={handleImageChange}
+                      onValueChange={setImageChoice}
                       className="sm:grid-cols-2 lg:grid-cols-3"
                     >
                       {cappedTemplateCards.map((card) => {
@@ -1151,7 +730,7 @@ function CreateInstanceForm({
               {selectedImageUnavailable ? (
                 <SelectionUnavailableAlert
                   resetLabel={t("instances:create.imageDefault")}
-                  onReset={() => handleImageChange(DEFAULT_VALUE)}
+                  onReset={() => setImageChoice(DEFAULT_VALUE)}
                 />
               ) : null}
               <DependencyStatus
@@ -1170,7 +749,7 @@ function CreateInstanceForm({
           <Card>
             <CardHeader className="gap-1">
               <div className="flex items-center gap-2.5">
-                <StepNumber step={2} />
+                <StepBadge step={2} />
                 <CardTitle>{t("instances:create.stepSizeTitle")}</CardTitle>
               </div>
               <FieldDescription>{t("instances:create.stepSizeDescription")}</FieldDescription>
@@ -1188,7 +767,7 @@ function CreateInstanceForm({
                   aria-label={t("instances:create.classLabel")}
                   value={instanceClass}
                   disabled={create.isPending || !projectId}
-                  onValueChange={handleClassChange}
+                  onValueChange={setInstanceClass}
                   className="sm:grid-cols-2 lg:grid-cols-3"
                 >
                   <RadioCardItem
@@ -1253,7 +832,7 @@ function CreateInstanceForm({
               {selectedClassUnavailable ? (
                 <SelectionUnavailableAlert
                   resetLabel={t("instances:create.classDefault")}
-                  onReset={() => handleClassChange(DEFAULT_VALUE)}
+                  onReset={() => setInstanceClass(DEFAULT_VALUE)}
                 />
               ) : null}
             </CardContent>
@@ -1262,51 +841,46 @@ function CreateInstanceForm({
           <Card>
             <CardHeader className="gap-1">
               <div className="flex items-center gap-2.5">
-                <StepNumber step={3} />
+                <StepBadge step={3} />
                 <CardTitle>{t("instances:create.stepPlacementTitle")}</CardTitle>
               </div>
               <FieldDescription>{t("instances:create.stepPlacementDescription")}</FieldDescription>
             </CardHeader>
             <CardContent>
               <FieldGroup>
-                {fixedProject && projectAvailable ? null : (
-                  <Field>
-                    <FieldLabel>{t("instances:fields.project")}</FieldLabel>
-                    <DependencyStatus
+                <Field>
+                  <FieldLabel>{t("instances:fields.project")}</FieldLabel>
+                  <DependencyStatus
+                    label={t("instances:fields.project")}
+                    query={projects}
+                    empty={false}
+                  />
+                  {projects.isSuccess && selectedProject && !projectAvailable ? (
+                    <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
+                  ) : null}
+                  {projects.isSuccess && activeProjects.length === 0 ? (
+                    <FieldDescription>{t("instances:create.noProjects")}</FieldDescription>
+                  ) : (
+                    <OptionSelect
                       label={t("instances:fields.project")}
-                      query={projects}
-                      empty={false}
+                      placeholder={t("instances:create.projectPlaceholder")}
+                      value={projectId || undefined}
+                      disabled={
+                        create.isPending || !projects.isSuccess || activeProjects.length === 0
+                      }
+                      options={activeProjects.map((p) => ({ value: p.id, label: p.name }))}
+                      onChange={(nextProject) => {
+                        setSelectedProject(nextProject);
+                        setInstanceClass(DEFAULT_VALUE);
+                        setTargetId(DEFAULT_VALUE);
+                        setAllowTargetFallback(false);
+                        setImageChoice(DEFAULT_VALUE);
+                        setTemplateSearch("");
+                        setExtraTemplates(0);
+                      }}
                     />
-                    {projects.isSuccess && selectedProject && !projectAvailable ? (
-                      <FieldError>{t("instances:create.selectionUnavailable")}</FieldError>
-                    ) : null}
-                    {projects.isSuccess && activeProjects.length === 0 ? (
-                      <FieldDescription>{t("instances:create.noProjects")}</FieldDescription>
-                    ) : (
-                      <OptionSelect
-                        label={t("instances:fields.project")}
-                        placeholder={t("instances:create.projectPlaceholder")}
-                        value={projectId || undefined}
-                        disabled={
-                          create.isPending ||
-                          !!fixedProject ||
-                          !projects.isSuccess ||
-                          activeProjects.length === 0
-                        }
-                        options={activeProjects.map((p) => ({ value: p.id, label: p.name }))}
-                        onChange={(nextProject) => {
-                          setSelectedProject(nextProject);
-                          setInstanceClass(DEFAULT_VALUE);
-                          setTargetId(DEFAULT_VALUE);
-                          setAllowTargetFallback(false);
-                          setImageChoice(DEFAULT_VALUE);
-                          setTemplateSearch("");
-                          setExtraTemplates(0);
-                        }}
-                      />
-                    )}
-                  </Field>
-                )}
+                  )}
+                </Field>
 
                 <Field>
                   <FieldLabel>{t("instances:create.targetLabel")}</FieldLabel>
@@ -1322,7 +896,7 @@ function CreateInstanceForm({
                       aria-label={t("instances:create.targetLabel")}
                       value={targetId}
                       disabled={create.isPending || !projectId}
-                      onValueChange={handleTargetChange}
+                      onValueChange={setTargetId}
                       className="sm:grid-cols-2"
                     >
                       <RadioCardItem
@@ -1380,7 +954,7 @@ function CreateInstanceForm({
                   {selectedTargetUnavailable ? (
                     <SelectionUnavailableAlert
                       resetLabel={t("instances:create.targetAuto")}
-                      onReset={() => handleTargetChange(DEFAULT_VALUE)}
+                      onReset={() => setTargetId(DEFAULT_VALUE)}
                     />
                   ) : null}
                   <DependencyStatus
@@ -1501,7 +1075,7 @@ function CreateInstanceForm({
                   variant="outline"
                   className="w-full"
                   disabled={create.isPending}
-                  onClick={() => handleOpenChange(false)}
+                  onClick={handleCancel}
                 >
                   {t("common:actions.cancel")}
                 </Button>

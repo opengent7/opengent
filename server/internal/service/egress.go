@@ -362,13 +362,129 @@ func (s *EgressService) ListPresets(ctx context.Context) ([]EgressPresetView, er
 	if err != nil {
 		return nil, err
 	}
-	var out []EgressPresetView
-	err = s.store.WithScope(ctx, sc, func(q *sqlc.Queries) error {
-		out, err = s.presetDomains(ctx, q, sc.TenantID)
-		return err
-	})
+	var (
+		settings        []sqlc.EgressPresetSetting
+		modelProviders  []sqlc.ListModelProviderEndpointsRow
+		overrides       []sqlc.RuntimeCliOverride
+		pkgSettings     domain.AgentPackageSettings
+		tenantPolicy    domain.TenantAgentPackagePolicy
+		agents          []sqlc.AgentDefinition
+		tenantAgents    []sqlc.TenantAgent
+		versions        []sqlc.AgentVersion
+		tenantProviders []sqlc.TenantProvider
+		runtimes        []sqlc.ListEgressPackageRuntimesRow
+		targets         []sqlc.ListEgressPackageTargetsRow
+	)
+	err = withScopeReadBatch(ctx, s.store, store.Scope{TenantID: sc.TenantID, UserID: sc.UserID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			settings, qerr = q.ListEgressPresetSettings(ctx, sc.TenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			modelProviders, qerr = q.ListModelProviderEndpoints(ctx, sc.TenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			overrides, qerr = q.ListRuntimeCLIOverrides(ctx)
+			if qerr != nil {
+				return qerr
+			}
+			if overrides == nil {
+				overrides = []sqlc.RuntimeCliOverride{}
+			}
+			return nil
+		},
+		func(q *sqlc.Queries) error {
+			raw, qerr := q.GetAgentPackageSettings(ctx)
+			if qerr != nil {
+				return qerr
+			}
+			pkgSettings, qerr = domain.ParseAgentPackageSettings(raw)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			raw, qerr := q.GetTenantAgentPackagePolicy(ctx, sc.TenantID)
+			if qerr != nil {
+				return qerr
+			}
+			tenantPolicy, qerr = domain.ParseTenantAgentPackagePolicy(raw)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			agents, qerr = q.ListAgentDefinitions(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			tenantAgents, qerr = q.ListTenantAgents(ctx, sc.TenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			versions, qerr = q.ListAllAgentVersions(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			tenantProviders, qerr = q.ListTenantProviders(ctx, sc.TenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			runtimes, qerr = q.ListEgressPackageRuntimes(ctx, sc.TenantID)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			targets, qerr = q.ListEgressPackageTargets(ctx, sc.TenantID)
+			return qerr
+		},
+	)
 	if err != nil {
 		return nil, fmt.Errorf("list egress presets: %w", err)
+	}
+	enabled := map[string]bool{}
+	for _, st := range settings {
+		enabled[st.Preset] = st.Enabled
+	}
+	out := make([]EgressPresetView, 0, len(domain.EgressPresets))
+	for _, preset := range domain.EgressPresets {
+		v := EgressPresetView{Key: preset.Key, Enabled: true, Domains: slices.Clone(preset.Domains)}
+		if e, ok := enabled[preset.Key]; ok {
+			v.Enabled = e
+		}
+		if preset.Key == domain.PresetModelProviders {
+			for _, provider := range modelProviders {
+				if !domain.ModelProviderReachedDirectly(provider.CredentialMode, s.substitution) {
+					continue
+				}
+				if d := domain.ModelProviderDomain(provider.Type, provider.BaseUrl); d != "" && !slices.Contains(v.Domains, d) {
+					v.Domains = append(v.Domains, d)
+				}
+			}
+		}
+		if preset.Key == domain.PresetAgentPackages {
+			registry := s.npmRegistry
+			if registry == "" {
+				registry = DefaultNPMRegistry
+			}
+			managed := domain.EffectiveAgentCLISource(pkgSettings, tenantPolicy) == domain.AgentCLISourceManaged
+			catalog := buildAgentDeliveryCatalog(agents, tenantAgents, versions, overrides)
+			hosts, err := deliveryPackageDomainsFromData(registry, overrides, catalog, managed, tenantProviders, runtimes, targets)
+			if err != nil {
+				return nil, fmt.Errorf("list egress presets: %w", err)
+			}
+			for _, host := range hosts {
+				if !slices.Contains(v.Domains, host) {
+					v.Domains = append(v.Domains, host)
+				}
+			}
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -474,36 +590,48 @@ func (c *egressSweepCache) preloadPlatform(ctx context.Context) {
 		return
 	}
 	c.platformLoaded = true
-	c.platformErr = c.svc.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		overrides, err := q.ListRuntimeCLIOverrides(ctx)
-		if err != nil {
-			return err
-		}
-		rawSettings, err := q.GetAgentPackageSettings(ctx)
-		if err != nil {
-			return err
-		}
-		pkgSettings, err := domain.ParseAgentPackageSettings(rawSettings)
-		if err != nil {
-			return err
-		}
-		agents, err := q.ListAgentDefinitions(ctx)
-		if err != nil {
-			return err
-		}
-		versions, err := q.ListAllAgentVersions(ctx)
-		if err != nil {
-			return err
-		}
-		c.platform = egressPlatformSnapshot{
-			overrides:      overrides,
-			pkgSettings:    pkgSettings,
-			agents:         agents,
-			versions:       versions,
-			overrideBlocks: applyOverrideBlocks(agents, versions, overrides),
-		}
-		return nil
-	})
+	var (
+		overrides   []sqlc.RuntimeCliOverride
+		pkgSettings domain.AgentPackageSettings
+		agents      []sqlc.AgentDefinition
+		versions    []sqlc.AgentVersion
+	)
+	err := withScopeReadBatch(ctx, c.svc.store, store.Scope{Platform: true, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			overrides, qerr = q.ListRuntimeCLIOverrides(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			rawSettings, qerr := q.GetAgentPackageSettings(ctx)
+			if qerr != nil {
+				return qerr
+			}
+			pkgSettings, qerr = domain.ParseAgentPackageSettings(rawSettings)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			agents, qerr = q.ListAgentDefinitions(ctx)
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			versions, qerr = q.ListAllAgentVersions(ctx)
+			return qerr
+		},
+	)
+	if err != nil {
+		c.platformErr = err
+		return
+	}
+	c.platform = egressPlatformSnapshot{
+		overrides:      overrides,
+		pkgSettings:    pkgSettings,
+		agents:         agents,
+		versions:       versions,
+		overrideBlocks: applyOverrideBlocks(agents, versions, overrides),
+	}
 }
 
 func (c *egressSweepCache) preloadTenants(ctx context.Context, tenantProjects map[string][]string) {
@@ -535,30 +663,44 @@ func (c *egressSweepCache) preloadTenants(ctx context.Context, tenantProjects ma
 
 func (c *egressSweepCache) loadTenant(ctx context.Context, tenantID string, projects []string) *egressTenantSnapshot {
 	snap := &egressTenantSnapshot{projectRules: map[string][]domain.EgressRule{}}
-	snap.err = c.svc.store.WithScope(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries) error {
-		rows, err := q.ListEgressRulesForProjects(ctx, sqlc.ListEgressRulesForProjectsParams{
-			TenantID:   tenantID,
-			ProjectIds: projects,
-		})
-		if err != nil {
-			return err
+	var (
+		rows     []sqlc.EgressRule
+		settings []sqlc.EgressPresetSetting
+	)
+	err := withScopeReadBatch(ctx, c.svc.store, store.Scope{TenantID: tenantID, ReadOnly: true},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			rows, qerr = q.ListEgressRulesForProjects(ctx, sqlc.ListEgressRulesForProjectsParams{
+				TenantID:   tenantID,
+				ProjectIds: projects,
+			})
+			return qerr
+		},
+		func(q *sqlc.Queries) error {
+			var qerr error
+			settings, qerr = q.ListEgressPresetSettings(ctx, tenantID)
+			return qerr
+		},
+	)
+	if err != nil {
+		snap.err = err
+		return snap
+	}
+	domains, err := c.svc.enabledPresetDomainsWithCache(ctx, tenantID, settings, c)
+	if err != nil {
+		snap.err = err
+		return snap
+	}
+	snap.domains = domains
+	for _, r := range rows {
+		rule := ruleFromRow(r)
+		if !r.ProjectID.Valid {
+			snap.tenantRules = append(snap.tenantRules, rule)
+		} else {
+			pid := r.ProjectID.String
+			snap.projectRules[pid] = append(snap.projectRules[pid], rule)
 		}
-		domains, err := c.svc.enabledPresetDomainsWithCache(ctx, q, tenantID, c)
-		if err != nil {
-			return err
-		}
-		snap.domains = domains
-		for _, r := range rows {
-			rule := ruleFromRow(r)
-			if !r.ProjectID.Valid {
-				snap.tenantRules = append(snap.tenantRules, rule)
-			} else {
-				pid := r.ProjectID.String
-				snap.projectRules[pid] = append(snap.projectRules[pid], rule)
-			}
-		}
-		return nil
-	})
+	}
 	return snap
 }
 
@@ -648,31 +790,83 @@ func (c *egressSweepCache) buildNodePolicy(insts []sqlc.ListNodeEgressInstancesR
 	return msg, nil
 }
 
-func (s *EgressService) enabledPresetDomainsWithCache(ctx context.Context, q *sqlc.Queries, tenantID string, cache *egressSweepCache) ([]string, error) {
-	settings, err := q.ListEgressPresetSettings(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
+func (s *EgressService) enabledPresetDomainsWithCache(ctx context.Context, tenantID string, settings []sqlc.EgressPresetSetting, cache *egressSweepCache) ([]string, error) {
 	enabled := make(map[string]bool, len(settings))
 	for _, st := range settings {
 		enabled[st.Preset] = st.Enabled
 	}
+	isPresetEnabled := func(key string) bool {
+		if e, ok := enabled[key]; ok {
+			return e
+		}
+		return true
+	}
+
+	needModelProviders := isPresetEnabled(domain.PresetModelProviders)
+	needAgentPackages := isPresetEnabled(domain.PresetAgentPackages)
+
+	var (
+		modelProviders  []sqlc.ListModelProviderEndpointsRow
+		tenantPolicy    domain.TenantAgentPackagePolicy
+		tenantAgents    []sqlc.TenantAgent
+		tenantProviders []sqlc.TenantProvider
+		runtimes        []sqlc.ListEgressPackageRuntimesRow
+		targets         []sqlc.ListEgressPackageTargetsRow
+	)
+	var steps []func(q *sqlc.Queries) error
+	if needModelProviders {
+		steps = append(steps, func(q *sqlc.Queries) error {
+			var qerr error
+			modelProviders, qerr = q.ListModelProviderEndpoints(ctx, tenantID)
+			return qerr
+		})
+	}
+	if needAgentPackages && cache.platformErr == nil {
+		steps = append(steps,
+			func(q *sqlc.Queries) error {
+				rawTenantPolicy, qerr := q.GetTenantAgentPackagePolicy(ctx, tenantID)
+				if qerr != nil {
+					return qerr
+				}
+				tenantPolicy, qerr = domain.ParseTenantAgentPackagePolicy(rawTenantPolicy)
+				return qerr
+			},
+			func(q *sqlc.Queries) error {
+				var qerr error
+				tenantAgents, qerr = q.ListTenantAgents(ctx, tenantID)
+				return qerr
+			},
+			func(q *sqlc.Queries) error {
+				var qerr error
+				tenantProviders, qerr = q.ListTenantProviders(ctx, tenantID)
+				return qerr
+			},
+			func(q *sqlc.Queries) error {
+				var qerr error
+				runtimes, qerr = q.ListEgressPackageRuntimes(ctx, tenantID)
+				return qerr
+			},
+			func(q *sqlc.Queries) error {
+				var qerr error
+				targets, qerr = q.ListEgressPackageTargets(ctx, tenantID)
+				return qerr
+			},
+		)
+	}
+	if len(steps) > 0 {
+		if err := withScopeReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true}, steps...); err != nil {
+			return nil, err
+		}
+	}
+
 	var domains []string
 	for _, preset := range domain.EgressPresets {
-		isEnabled := true
-		if e, ok := enabled[preset.Key]; ok {
-			isEnabled = e
-		}
-		if !isEnabled {
+		if !isPresetEnabled(preset.Key) {
 			continue
 		}
 		v := EgressPresetView{Key: preset.Key, Enabled: true, Domains: slices.Clone(preset.Domains)}
 		if preset.Key == domain.PresetModelProviders {
-			providers, err := q.ListModelProviderEndpoints(ctx, tenantID)
-			if err != nil {
-				return nil, err
-			}
-			for _, provider := range providers {
+			for _, provider := range modelProviders {
 				if !domain.ModelProviderReachedDirectly(provider.CredentialMode, s.substitution) {
 					continue
 				}
@@ -682,42 +876,27 @@ func (s *EgressService) enabledPresetDomainsWithCache(ctx context.Context, q *sq
 			}
 		}
 		if preset.Key == domain.PresetAgentPackages {
-			if err := s.agentPackageDomainsWithPlatform(ctx, q, tenantID, &v, cache); err != nil {
+			if cache.platformErr != nil {
+				return nil, cache.platformErr
+			}
+			registry := s.npmRegistry
+			if registry == "" {
+				registry = DefaultNPMRegistry
+			}
+			managed := domain.EffectiveAgentCLISource(cache.platform.pkgSettings, tenantPolicy) == domain.AgentCLISourceManaged
+			hosts, err := deliveryPackageDomainsFromPlatformData(registry, cache.platform, managed, tenantAgents, tenantProviders, runtimes, targets)
+			if err != nil {
 				return nil, err
+			}
+			for _, host := range hosts {
+				if !slices.Contains(v.Domains, host) {
+					v.Domains = append(v.Domains, host)
+				}
 			}
 		}
 		domains = append(domains, v.Domains...)
 	}
 	return domains, nil
-}
-
-func (s *EgressService) agentPackageDomainsWithPlatform(ctx context.Context, q *sqlc.Queries, tenantID string, v *EgressPresetView, cache *egressSweepCache) error {
-	if cache.platformErr != nil {
-		return cache.platformErr
-	}
-	registry := s.npmRegistry
-	if registry == "" {
-		registry = DefaultNPMRegistry
-	}
-	rawTenantPolicy, err := q.GetTenantAgentPackagePolicy(ctx, tenantID)
-	if err != nil {
-		return err
-	}
-	tenantPolicy, err := domain.ParseTenantAgentPackagePolicy(rawTenantPolicy)
-	if err != nil {
-		return err
-	}
-	managed := domain.EffectiveAgentCLISource(cache.platform.pkgSettings, tenantPolicy) == domain.AgentCLISourceManaged
-	hosts, err := deliveryPackageDomainsWithPlatform(ctx, q, tenantID, registry, cache.platform, managed)
-	if err != nil {
-		return err
-	}
-	for _, host := range hosts {
-		if !slices.Contains(v.Domains, host) {
-			v.Domains = append(v.Domains, host)
-		}
-	}
-	return nil
 }
 
 func (s *EgressService) SyncEgress(ctx context.Context, now time.Time) error {
@@ -1224,11 +1403,7 @@ func deliveryPackageDomains(ctx context.Context, q *sqlc.Queries, tenantID, regi
 	return deliveryPackageDomainsWithCatalog(ctx, q, tenantID, registry, rows, catalog, managed)
 }
 
-func deliveryPackageDomainsWithPlatform(ctx context.Context, q *sqlc.Queries, tenantID, registry string, platform egressPlatformSnapshot, managed bool) ([]string, error) {
-	tenantAgents, err := q.ListTenantAgents(ctx, tenantID)
-	if err != nil {
-		return nil, err
-	}
+func deliveryPackageDomainsFromPlatformData(registry string, platform egressPlatformSnapshot, managed bool, tenantAgents []sqlc.TenantAgent, providers []sqlc.TenantProvider, runtimes []sqlc.ListEgressPackageRuntimesRow, targets []sqlc.ListEgressPackageTargetsRow) ([]string, error) {
 	byAgent := make(map[string]sqlc.TenantAgent, len(tenantAgents))
 	for _, row := range tenantAgents {
 		byAgent[row.AgentID] = row
@@ -1239,7 +1414,21 @@ func deliveryPackageDomainsWithPlatform(ctx context.Context, q *sqlc.Queries, te
 		byAgent:        byAgent,
 		overrideBlocks: platform.overrideBlocks,
 	}
-	return deliveryPackageDomainsWithCatalog(ctx, q, tenantID, registry, platform.overrides, catalog, managed)
+	return deliveryPackageDomainsFromData(registry, platform.overrides, catalog, managed, providers, runtimes, targets)
+}
+
+func buildAgentDeliveryCatalog(agents []sqlc.AgentDefinition, tenantAgents []sqlc.TenantAgent, versions []sqlc.AgentVersion, overrides []sqlc.RuntimeCliOverride) agentDeliveryCatalog {
+	byAgent := make(map[string]sqlc.TenantAgent, len(tenantAgents))
+	for _, row := range tenantAgents {
+		byAgent[row.AgentID] = row
+	}
+	overrideBlocks := applyOverrideBlocks(agents, versions, overrides)
+	return agentDeliveryCatalog{
+		agents:         agents,
+		versions:       versions,
+		byAgent:        byAgent,
+		overrideBlocks: overrideBlocks,
+	}
 }
 
 func deliveryPackageDomainsWithCatalog(ctx context.Context, q *sqlc.Queries, tenantID, registry string, rows []sqlc.RuntimeCliOverride, catalog agentDeliveryCatalog, managed bool) ([]string, error) {
@@ -1251,12 +1440,16 @@ func deliveryPackageDomainsWithCatalog(ctx context.Context, q *sqlc.Queries, ten
 	if err != nil {
 		return nil, err
 	}
-	if len(runtimes) == 0 {
-		runtimes = []sqlc.ListEgressPackageRuntimesRow{{}}
-	}
 	targets, err := q.ListEgressPackageTargets(ctx, tenantID)
 	if err != nil {
 		return nil, err
+	}
+	return deliveryPackageDomainsFromData(registry, rows, catalog, managed, providers, runtimes, targets)
+}
+
+func deliveryPackageDomainsFromData(registry string, rows []sqlc.RuntimeCliOverride, catalog agentDeliveryCatalog, managed bool, providers []sqlc.TenantProvider, runtimes []sqlc.ListEgressPackageRuntimesRow, targets []sqlc.ListEgressPackageTargetsRow) ([]string, error) {
+	if len(runtimes) == 0 {
+		runtimes = []sqlc.ListEgressPackageRuntimesRow{{}}
 	}
 	platforms := egressPackagePlatforms(targets)
 	var domains []string

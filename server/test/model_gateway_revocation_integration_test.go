@@ -21,7 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -167,7 +167,7 @@ func TestModelGatewayRevocation(t *testing.T) {
 				Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour,
 			},
 		}
-		stop, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
+		stop, _, err := gatewayapp.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
 		if err != nil {
 			t.Fatal(err)
 		}

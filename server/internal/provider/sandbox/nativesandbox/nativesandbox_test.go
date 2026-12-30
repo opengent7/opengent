@@ -15,7 +15,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/restclient"
 )
+
+type sandboxWire = restclient.Resource
 
 func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 	var (
@@ -314,5 +317,154 @@ func TestAllElevenNativeSandboxDriversRegistryAndLifecycle(t *testing.T) {
 	})
 	if err := errModal.Ensure(context.Background(), modalTgt, provider.EnsureRequest{Instance: inst}); err == nil {
 		t.Fatal("expected Ensure to fail closed when quarantine lookup fails")
+	}
+}
+
+func TestNativeSandboxDelete202AbsenceHandleVerifyIsStoppedAndSecretHygiene(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu             sync.Mutex
+		state          = "running"
+		exists         = true
+		respID         = "modal_h1"
+		deleteStatus   = http.StatusAccepted
+		authHeaders    []string
+		forceBadJSON   bool
+		forceTokenFail bool
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+		switch {
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/sandboxes/modal_h1":
+			if deleteStatus == http.StatusAccepted {
+				if state != "deleted" {
+					state = "deleting"
+				}
+			} else {
+				exists = false
+			}
+			w.WriteHeader(deleteStatus)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/bootstrap-token"):
+			if forceTokenFail {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("echoed ogi_bootstrap_secret_999"))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/"):
+			if forceBadJSON {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("{bad-json-sk-native-secret"))
+				return
+			}
+			if !exists {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(sandboxWire{ID: respID, State: state})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	prof, _ := LookupProfile(domain.SandboxDriverModal)
+	drv := NewDriver(prof, srv.Client(), srv.Client())
+	tgt := sandbox.Target{
+		ID:       "tgt_modal_reg",
+		TenantID: "tnt_1",
+		Driver:   domain.SandboxDriverModal,
+		Hosting:  domain.SandboxSaaS,
+		Endpoint: srv.URL,
+		APIKey:   "sk-native-secret",
+	}
+	inst := provider.Instance{ID: "ins_modal_reg", TenantID: "tnt_1", TargetID: tgt.ID}
+
+	if err := drv.Delete(context.Background(), tgt, provider.DeleteRequest{
+		Instance:       inst,
+		ProviderHandle: "modal_h1",
+	}); err == nil || !strings.Contains(err.Error(), "modal_h1") {
+		t.Fatalf("handle-based Delete with 202 while still deleting must fail referencing handle, got %v", err)
+	}
+
+	mu.Lock()
+	state = "deleted"
+	mu.Unlock()
+	if err := drv.Delete(context.Background(), tgt, provider.DeleteRequest{
+		Instance:       inst,
+		ProviderHandle: "modal_h1",
+	}); err != nil {
+		t.Fatalf("handle-based Delete with 202 when state is deleted must succeed, got %v", err)
+	}
+
+	ver := drv.(sandbox.EphemeralAbsenceVerifier)
+	for _, tc := range []struct {
+		name string
+		id   string
+	}{
+		{"mismatched id", "modal_other"},
+		{"empty id", ""},
+	} {
+		t.Run("VerifyEphemeralAbsent/"+tc.name, func(t *testing.T) {
+			mu.Lock()
+			exists = true
+			respID = tc.id
+			state = "deleted"
+			mu.Unlock()
+			absent, err := ver.VerifyEphemeralAbsent(context.Background(), tgt, inst, "modal_h1")
+			if err == nil || absent {
+				t.Fatalf("VerifyEphemeralAbsent(%s) = (%v, %v), want (false, mismatch error)", tc.name, absent, err)
+			}
+		})
+	}
+
+	insp := drv.(sandbox.StopStateInspector)
+	mu.Lock()
+	exists = true
+	respID = "modal_h1"
+	mu.Unlock()
+	for _, st := range []string{"stopped", "paused", "suspended", "terminated", "exited", "deleted", "destroyed"} {
+		mu.Lock()
+		state = st
+		mu.Unlock()
+		stopped, known, err := insp.IsStopped(context.Background(), tgt, inst)
+		if err != nil || !stopped || !known {
+			t.Fatalf("IsStopped(%q) = (%v, %v, %v), want (true, true, nil)", st, stopped, known, err)
+		}
+	}
+
+	noKeyTgt := tgt
+	noKeyTgt.APIKey = ""
+	mu.Lock()
+	authHeaders = nil
+	mu.Unlock()
+	if _, _, err := insp.IsStopped(context.Background(), noKeyTgt, inst); err != nil {
+		t.Fatalf("IsStopped with empty APIKey: %v", err)
+	}
+	mu.Lock()
+	gotAuth := slices.Clone(authHeaders)
+	mu.Unlock()
+	if len(gotAuth) != 1 || gotAuth[0] != "" {
+		t.Fatalf("empty APIKey must omit Authorization header, got %q", gotAuth)
+	}
+
+	mu.Lock()
+	forceTokenFail = true
+	mu.Unlock()
+	td := drv.(sandbox.TokenDeliverer)
+	const secretTok = "ogi_bootstrap_secret_999"
+	if err := td.DeliverToken(context.Background(), tgt, inst, secretTok); err == nil || strings.Contains(err.Error(), secretTok) || strings.Contains(err.Error(), tgt.APIKey) {
+		t.Fatalf("DeliverToken error must redact secrets and omit body, got %v", err)
+	}
+
+	mu.Lock()
+	forceTokenFail = false
+	forceBadJSON = true
+	mu.Unlock()
+	if _, _, err := insp.IsStopped(context.Background(), tgt, inst); err == nil || strings.Contains(err.Error(), tgt.APIKey) {
+		t.Fatalf("invalid JSON error must redact APIKey, got %v", err)
 	}
 }

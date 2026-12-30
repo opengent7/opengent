@@ -194,7 +194,7 @@ func BenchmarkInstanceProxyPoolFor(b *testing.B) {
 						NodeID:     fmt.Sprintf("nod_%d", i),
 						Run:        RunGeneration{RuntimeID: "rt_1", PolicyGeneration: 1},
 					}
-					p.poolFor(routes[i])
+					testInstancePoolFor(p, routes[i])
 				}
 
 				b.ResetTimer()
@@ -203,12 +203,12 @@ func BenchmarkInstanceProxyPoolFor(b *testing.B) {
 					b.RunParallel(func(pb *testing.PB) {
 						for pb.Next() {
 							i := int(idx.Add(1)-1) % len(routes)
-							_ = p.poolFor(routes[i])
+							_ = testInstancePoolFor(p, routes[i])
 						}
 					})
 				} else {
 					for i := 0; i < b.N; i++ {
-						_ = p.poolFor(routes[i%poolCount])
+						_ = testInstancePoolFor(p, routes[i%poolCount])
 					}
 				}
 			})
@@ -969,7 +969,7 @@ func TestInstanceProxyRevocationCertRotationRunBumpDroppedTunnelAndSSE(t *testin
 	}).(*instanceProxy)
 
 	for i := range 1000 {
-		p.poolFor(Route{
+		testInstancePoolFor(p, Route{
 			InstanceID: fmt.Sprintf("ins_%026d", i),
 			NodeID:     fmt.Sprintf("nod_%d", i),
 			Run:        RunGeneration{RuntimeID: "rt_1", PolicyGeneration: 1},

@@ -120,7 +120,7 @@ func newEncryptedSnapshotServer(t *testing.T, format int, id string, key, conten
 		if err != nil {
 			t.Fatal(err)
 		}
-		result, err := snapshot.Backup(bytes.NewReader(contents), snapshot.BackupOptions{
+		result, err := snapshot.BackupContext(t.Context(), bytes.NewReader(contents), snapshot.BackupOptions{
 			Keys:       keys,
 			SnapshotID: id,
 			Packs:      []string{"pack"},

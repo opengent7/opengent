@@ -298,6 +298,24 @@ func (s *TargetService) fillNodes(v *TargetView, nodes []sqlc.TargetNode) {
 	v.Status = domain.TargetStatus(views)
 }
 
+func (s *TargetService) fillNodeStatusSummaries(v *TargetView, nodes []sqlc.ListTargetNodeStatusSummariesByTargetsRow) {
+	now := s.clock.Now()
+	out := make([]NodeInfo, 0, len(nodes))
+	views := make([]domain.NodeView, len(nodes))
+	for i, n := range nodes {
+		status := domain.NodeStatus(timePtr(n.LastHeartbeatAt), now)
+		out = append(out, NodeInfo{
+			Status:          status,
+			Cordoned:        n.Cordoned,
+			FirewallStatus:  n.FirewallStatus,
+			LastHeartbeatAt: utcTimePtr(n.LastHeartbeatAt),
+		})
+		views[i] = domain.NodeView{Status: status, Cordoned: n.Cordoned}
+	}
+	v.Nodes = out
+	v.Status = domain.TargetStatus(views)
+}
+
 func (s *TargetService) List(ctx context.Context, projectID string) ([]*TargetView, error) {
 	sc, p, err := tenantAuth(ctx, authz.TenantRead)
 	if err != nil {
@@ -436,8 +454,8 @@ func (s *TargetService) ListStatusTargets(ctx context.Context) ([]*TargetView, e
 		tenantID string
 		targetID string
 	}
-	nodesByTarget := make(map[targetKey][]sqlc.TargetNode, len(targets))
-	k8sByTarget := make(map[targetKey]sqlc.TargetK8sCredential)
+	nodesByTarget := make(map[targetKey][]sqlc.ListTargetNodeStatusSummariesByTargetsRow, len(targets))
+	k8sByTarget := make(map[targetKey]sqlc.ListTargetK8sCredentialsByTargetsRow)
 	sandboxReadinessByTarget := make(map[targetKey]sqlc.ListTargetSandboxReadinessByTargetsRow)
 
 	steps := make([]func(*sqlc.Queries) error, 0, len(groupOrder)*3)
@@ -445,7 +463,7 @@ func (s *TargetService) ListStatusTargets(ctx context.Context) ([]*TargetView, e
 		tenantID := tid
 		g := groups[tenantID]
 		steps = append(steps, func(bq *sqlc.Queries) error {
-			rows, err := bq.ListTargetNodesByTargets(ctx, sqlc.ListTargetNodesByTargetsParams{
+			rows, err := bq.ListTargetNodeStatusSummariesByTargets(ctx, sqlc.ListTargetNodeStatusSummariesByTargetsParams{
 				TenantID: tenantID, TargetIds: g.allIDs,
 			})
 			if err != nil {
@@ -498,7 +516,7 @@ func (s *TargetService) ListStatusTargets(ctx context.Context) ([]*TargetView, e
 		}
 		v.Pool = t.TenantID == ids.PoolTenant
 		k := targetKey{tenantID: t.TenantID, targetID: t.ID}
-		s.fillNodes(v, nodesByTarget[k])
+		s.fillNodeStatusSummaries(v, nodesByTarget[k])
 		if v.Pool && (!hasScope || tenantScope.TenantID != ids.PoolTenant) {
 			v.Nodes = []NodeInfo{}
 			v.Labels = map[string]string{}
@@ -571,9 +589,9 @@ func (s *TargetService) viewsBatchRun(ctx context.Context, targets []sqlc.Execut
 		targetID string
 	}
 	nodesByTarget := make(map[targetKey][]sqlc.TargetNode, len(targets))
-	k8sByTarget := make(map[targetKey]sqlc.TargetK8sCredential)
+	k8sByTarget := make(map[targetKey]sqlc.ListTargetK8sCredentialsByTargetsRow)
 	assignByTarget := make(map[targetKey][]string)
-	sandboxCfgByTarget := make(map[targetKey]sqlc.TargetSandboxConfig)
+	sandboxCfgByTarget := make(map[targetKey]sqlc.ListTargetSandboxConfigsByTargetsRow)
 	templatesByTarget := make(map[targetKey][]sqlc.SandboxTemplate)
 	runningByTarget := make(map[targetKey]int64)
 	otherByTarget := make(map[targetKey]int64)
@@ -1777,20 +1795,28 @@ func (s *TargetService) manage(ctx context.Context, fn func(q *sqlc.Queries, sc 
 	return s.manageTx(ctx, func(q *sqlc.Queries, _ pgx.Tx, sc tenantScope) error { return fn(q, sc) })
 }
 
-func (s *TargetService) manageTx(ctx context.Context, fn func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error) error {
+func (s *TargetService) manageScope(ctx context.Context) (store.Scope, authz.Principal, error) {
 	sc, p, err := scopeAndPrincipal(ctx)
 	if err != nil {
-		return err
+		return store.Scope{}, authz.Principal{}, err
 	}
 	if err := authz.CanTenant(p, authz.TargetManage); err != nil {
-		return err
+		return store.Scope{}, authz.Principal{}, err
 	}
 	scope := store.Scope{TenantID: sc.TenantID, UserID: p.UserID}
 	if sc.TenantID == ids.PoolTenant {
 		scope.Platform = true
 	}
+	return scope, p, nil
+}
+
+func (s *TargetService) manageTx(ctx context.Context, fn func(q *sqlc.Queries, tx pgx.Tx, sc tenantScope) error) error {
+	scope, p, err := s.manageScope(ctx)
+	if err != nil {
+		return err
+	}
 	if err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
-		return fn(q, tx, tenantScope{tenantID: sc.TenantID, userID: p.UserID})
+		return fn(q, tx, tenantScope{tenantID: scope.TenantID, userID: p.UserID})
 	}); err != nil {
 		return fmt.Errorf("target: %w", err)
 	}

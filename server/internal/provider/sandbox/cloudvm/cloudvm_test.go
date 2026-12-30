@@ -22,6 +22,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 )
 
+type disksResponse struct {
+	Disks []diskWire `json:"disks"`
+}
+
 func extractPlacementIDFromNoCloudMeta(meta []byte) string {
 	for _, line := range strings.Split(string(meta), "\n") {
 		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "placement-id: "); ok {
@@ -333,19 +337,21 @@ func TestAllElevenCloudVMDriversLifecycleBillingAndContracts(t *testing.T) {
 		drv.TokenDropClientSigner = clientSigner
 		drv.SSHDialContext = localDial
 
-		if !drv.IsBYOCVM() || !entry.IsBYOCVM {
+		desc := drv.Descriptor()
+		if !desc.IsBYOCVM || !entry.IsBYOCVM {
 			t.Fatalf("driver %q must be IsBYOCVM=true", name)
 		}
 		if reg.Descriptor.SupportsAtomicConditionalBYOCDelete || drv.Capabilities().SupportsAtomicConditionalBYOCDelete {
 			t.Fatalf("driver %q must not advertise SupportsAtomicConditionalBYOCDelete before conditional delete contract exists", name)
 		}
-		if drv.BillingStopMode() != entry.BillingStopMode || drv.IdleSleepSavesCompute() != entry.IdleSleepSavesCompute {
+		if desc.BillingStopMode != entry.BillingStopMode || drv.Profile.IdleSleepSavesCompute != entry.IdleSleepSavesCompute {
 			t.Fatalf("driver %q billing mismatch: drv=(%s,%v) catalog=(%s,%v)",
-				name, drv.BillingStopMode(), drv.IdleSleepSavesCompute(), entry.BillingStopMode, entry.IdleSleepSavesCompute)
+				name, desc.BillingStopMode, drv.Profile.IdleSleepSavesCompute, entry.BillingStopMode, entry.IdleSleepSavesCompute)
 		}
-		if drv.BillingStopMode() == domain.BillingStopDeallocatedStorageOnly {
+		switch desc.BillingStopMode {
+		case domain.BillingStopDeallocatedStorageOnly:
 			deallocCount++
-		} else if drv.BillingStopMode() == domain.BillingStopPoweredOffFullRate {
+		case domain.BillingStopPoweredOffFullRate:
 			fullRateCount++
 		}
 
@@ -416,7 +422,7 @@ func TestAllElevenCloudVMDriversLifecycleBillingAndContracts(t *testing.T) {
 				t.Fatalf("Stop(%s): %v", name, err)
 			}
 			wantStopAction := "deallocate"
-			if drv.BillingStopMode() == domain.BillingStopPoweredOffFullRate {
+			if drv.Descriptor().BillingStopMode == domain.BillingStopPoweredOffFullRate {
 				wantStopAction = "poweroff"
 			}
 			mu.Lock()
@@ -809,12 +815,14 @@ func TestAllElevenCloudVMDriversLifecycleBillingAndContracts(t *testing.T) {
 	}
 
 	prodProfile, _ := LookupProfile(domain.CloudVMDriverAWSEC2)
-	prodAWS := NewDriverWithPolicy(prodProfile, srv.Client(), true, nil)
+	prodAWS := NewDriverWithOptions(prodProfile, srv.Client(), Options{Production: true})
 	if err := prodAWS.Ensure(context.Background(), targetForCloudVM(domain.CloudVMDriverAWSEC2, srv.URL), provider.EnsureRequest{Instance: azureInst}); !errors.Is(err, domain.ErrDriverStageNotProductionReady) {
 		t.Fatalf("production Stage 1 aws-ec2 err = %v, want ErrDriverStageNotProductionReady", err)
 	}
-	qAWS := NewDriverWithPolicy(prodProfile, srv.Client(), false, func(context.Context) ([]string, error) {
-		return []string{domain.CloudVMDriverAWSEC2}, nil
+	qAWS := NewDriverWithOptions(prodProfile, srv.Client(), Options{
+		Quarantine: func(context.Context) ([]string, error) {
+			return []string{domain.CloudVMDriverAWSEC2}, nil
+		},
 	})
 	if err := qAWS.Ensure(context.Background(), targetForCloudVM(domain.CloudVMDriverAWSEC2, srv.URL), provider.EnsureRequest{Instance: azureInst}); !errors.Is(err, domain.ErrDriverQuarantined) {
 		t.Fatalf("quarantined aws-ec2 err = %v, want ErrDriverQuarantined", err)
@@ -892,7 +900,7 @@ func TestCloudVMExistingBindingDeleteIdentityAndWindowDropGuards(t *testing.T) {
 	if !ok {
 		t.Fatal("missing aws-ec2 profile")
 	}
-	clientSigner, err := DeriveTokenDropClientSigner([]byte("cloudvm-r3-guards-signer-seed-01"))
+	clientSigner, err := DeriveTokenDropClientSigner([]byte("cloudvm-guards-signer-seed-01"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,7 +910,7 @@ func TestCloudVMExistingBindingDeleteIdentityAndWindowDropGuards(t *testing.T) {
 	}
 	defer validHostKey.Zero()
 
-	t.Run("B01 existing VM rejects empty pubkey, invalid pubkey, and placement switch mid-start", func(t *testing.T) {
+	t.Run("existing VM rejects empty pubkey, invalid pubkey, and placement switch mid-start", func(t *testing.T) {
 		var (
 			mu          sync.Mutex
 			vmState     = "running"
@@ -1055,7 +1063,7 @@ func TestCloudVMExistingBindingDeleteIdentityAndWindowDropGuards(t *testing.T) {
 		})
 	})
 
-	t.Run("B02 handleless delete honors persisted physical handle and rejects empty-ID alias", func(t *testing.T) {
+	t.Run("handleless delete honors persisted physical handle and rejects empty-ID alias", func(t *testing.T) {
 		var (
 			mu          sync.Mutex
 			deletePaths []string
@@ -1126,7 +1134,7 @@ func TestCloudVMExistingBindingDeleteIdentityAndWindowDropGuards(t *testing.T) {
 		}
 	})
 
-	t.Run("S01 indeterminate window open drop still executes idempotent close without dialing SSH", func(t *testing.T) {
+	t.Run("indeterminate window open drop still executes idempotent close without dialing SSH", func(t *testing.T) {
 		var (
 			mu        sync.Mutex
 			openHits  int
@@ -1196,7 +1204,7 @@ func TestCloudVMExistingBindingDeleteIdentityAndWindowDropGuards(t *testing.T) {
 		}
 	})
 
-	t.Run("R4-S01 local memory store enforces pubkey immutability and failed create requires reconcile", func(t *testing.T) {
+	t.Run("local memory store enforces pubkey immutability and failed create requires reconcile", func(t *testing.T) {
 		var (
 			mu        sync.Mutex
 			postCount int

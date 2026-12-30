@@ -7,7 +7,9 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -139,8 +141,8 @@ func TestPlacementHostKeyAndNoCloudSeedSecurity(t *testing.T) {
 		t.Fatalf("BuildNoCloudSeed: %v", err)
 	}
 
-	if err := ValidateNoCloudSeedTemplateContract(seed); err != nil {
-		t.Fatalf("ValidateNoCloudSeedTemplateContract: %v", err)
+	if err := validateNoCloudSeedTemplateContract(seed); err != nil {
+		t.Fatalf("validateNoCloudSeedTemplateContract: %v", err)
 	}
 	ud := string(seed.UserData)
 	for _, want := range []string{
@@ -196,7 +198,7 @@ func TestPlacementHostKeyAndNoCloudSeedSecurity(t *testing.T) {
 		MetaData: append([]byte(nil), seed.MetaData...),
 		UserData: append(append([]byte(nil), seed.UserData...), []byte("  - path: /etc/ssh/ssh_host_ed25519_key\n    content: Zm9v\n")...),
 	}
-	if err := ValidateNoCloudSeedTemplateContract(badWriteFilesSeed); !errors.Is(err, ErrNoCloudConfigInvalid) {
+	if err := validateNoCloudSeedTemplateContract(badWriteFilesSeed); !errors.Is(err, ErrNoCloudConfigInvalid) {
 		t.Fatalf("seed placing ssh host key in write_files must be rejected, got %v", err)
 	}
 	wantSSHConfB64 := base64.StdEncoding.EncodeToString([]byte(strings.Join([]string{
@@ -600,4 +602,84 @@ func TestDeriveAndDefaultTokenDropClientSignerRealSSHHandshake(t *testing.T) {
 			}
 		})
 	}
+}
+
+func validateNoCloudSeedTemplateContract(seed *NoCloudSeed) error {
+	if seed == nil || len(seed.UserData) == 0 || len(seed.MetaData) == 0 {
+		return fmt.Errorf("%w: empty nocloud seed", ErrNoCloudConfigInvalid)
+	}
+	ud := string(seed.UserData)
+	for _, requiredLine := range []string{
+		"datasource_list: [ NoCloud ]",
+		"ssh_deletekeys: true",
+		"ssh_genkeytypes: []",
+		"ssh_keys:",
+		"systemctl, enable, --now, opengent-netguard.service",
+		"systemctl, enable, --now, opengent-runtime-mounts.service",
+		"systemctl, enable, --now, opengent-tokendrop.service",
+		"shred -u /var/lib/cloud/instance/user-data.txt",
+	} {
+		if !strings.Contains(ud, requiredLine) {
+			return fmt.Errorf("%w: missing required nocloud directive %q", ErrNoCloudConfigInvalid, requiredLine)
+		}
+	}
+	privPEM, pubAuth, err := ExtractNoCloudHostKey(seed.UserData)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrNoCloudConfigInvalid, err)
+	}
+	defer clear(privPEM)
+	signer, err := ssh.ParsePrivateKey(privPEM)
+	if err != nil {
+		return fmt.Errorf("%w: invalid ssh_keys.ed25519_private: %w", ErrNoCloudConfigInvalid, err)
+	}
+	expectedPub, err := ParseExpectedSSHHostPubKey(pubAuth)
+	if err != nil {
+		return fmt.Errorf("%w: invalid ssh_keys.ed25519_public: %w", ErrNoCloudConfigInvalid, err)
+	}
+	if !bytes.Equal(signer.PublicKey().Marshal(), expectedPub.Marshal()) {
+		return fmt.Errorf("%w: ssh_keys private/public pair mismatch", ErrNoCloudConfigInvalid)
+	}
+	files, err := ExtractNoCloudFiles(seed.UserData)
+	if err != nil {
+		return err
+	}
+	if _, badWrite := files["/etc/ssh/ssh_host_ed25519_key"]; badWrite {
+		return fmt.Errorf("%w: ssh host key must be installed via ssh_keys, not write_files (cc_ssh runs after write_files)", ErrNoCloudConfigInvalid)
+	}
+	if _, badWritePub := files["/etc/ssh/ssh_host_ed25519_key.pub"]; badWritePub {
+		return fmt.Errorf("%w: ssh host pubkey must be installed via ssh_keys, not write_files", ErrNoCloudConfigInvalid)
+	}
+	for _, reqPath := range []string{
+		"/etc/ssh/sshd_config.d/99-opengent-tokendrop.conf",
+		"/home/" + TokenDropUser + "/.ssh/authorized_keys",
+		"/etc/systemd/system/opengent-netguard.service",
+		"/etc/systemd/system/opengent-runtime-mounts.service",
+		"/etc/systemd/system/opengent-tokendrop.service",
+		"/etc/opengent/bootstrap-env.json",
+	} {
+		if len(files[reqPath]) == 0 {
+			return fmt.Errorf("%w: missing required file %s", ErrNoCloudConfigInvalid, reqPath)
+		}
+	}
+	if !strings.Contains(string(files["/etc/ssh/sshd_config.d/99-opengent-tokendrop.conf"]), "ForceCommand "+TokenDropForcedCommand) {
+		return fmt.Errorf("%w: sshd config missing forced tokendrop client command", ErrNoCloudConfigInvalid)
+	}
+	mountsBody := string(files["/etc/systemd/system/opengent-runtime-mounts.service"])
+	for _, dir := range []string{oginit.RuntimeStateDir, oginit.SecretsDir, oginit.T3EphemeralDir, oginit.DefaultControlDir} {
+		if !strings.Contains(mountsBody, dir) {
+			return fmt.Errorf("%w: runtime mounts unit missing %s", ErrNoCloudConfigInvalid, dir)
+		}
+	}
+	tdBody := string(files["/etc/systemd/system/opengent-tokendrop.service"])
+	if !strings.Contains(tdBody, TokenDropServeCommand) || !strings.Contains(tdBody, oginit.DefaultTokenDropSocketPath) {
+		return fmt.Errorf("%w: tokendrop unit missing serve command or socket path", ErrNoCloudConfigInvalid)
+	}
+	var envMap map[string]string
+	if err := json.Unmarshal(files["/etc/opengent/bootstrap-env.json"], &envMap); err != nil {
+		return fmt.Errorf("%w: invalid bootstrap-env.json: %w", ErrNoCloudConfigInvalid, err)
+	}
+	if _, leaked := envMap[sandbox.TokenEnv]; leaked {
+		return fmt.Errorf("%w: bootstrap-env.json leaked bootstrap token", ErrNoCloudConfigInvalid)
+	}
+	return nil
 }

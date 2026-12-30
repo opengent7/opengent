@@ -61,12 +61,10 @@
   "integrity": {
     "title": "摘要校验失败，插件已停用",
     "description": "平台启动时发现 {name} 的清单摘要与构建记录不一致，已按部署配置 plugin_digest_mismatch=disable_plugin 对所有租户停用。请检查部署包或重新部署完整构建的版本。",
-    "builtDigest": "构建时的摘要",
-    "badge": "摘要不一致"
+    "builtDigest": "构建时的摘要"
   },
   "modelKeys": {
     "legend": "模型 API Key",
-    "description": "谁能签发模型 API Key 与每人的数量上限。",
     "issuers": "谁能签发",
     "issuersHelp": "选“只限项目管理员”时，项目成员不能签发或轮换 Key，仍可吊销；服务账号不受限制。项目可以单独设置。",
     "projectAdminsLoosen": "允许项目管理员放宽本项目",
@@ -79,7 +77,6 @@
   },
   "project": {
     "title": "模型 API Key",
-    "description": "本项目中谁能签发模型 API Key（覆盖租户策略）。",
     "label": "谁能签发",
     "inherit": "跟随租户策略（{value}）",
     "help": "项目管理员可以改为“只限项目管理员”。租户策略为“只限项目管理员”时，向所有成员开放需要租户管理员操作，除非租户开启了“允许项目管理员向所有成员开放本项目”。"

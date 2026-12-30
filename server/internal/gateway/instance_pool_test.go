@@ -175,7 +175,7 @@ func TestInstanceProxyTLS13ResumptionAndGenerationIsolation(t *testing.T) {
 			GetClientCertificate: func(*tls.CertificateRequestInfo) (*tls.Certificate, error) { return rotCert.Load(), nil },
 		}).(*instanceProxy)
 
-		pool := rotProxy.poolFor(route)
+		pool := testInstancePoolFor(rotProxy, route)
 		errCh := make(chan error, 1)
 		go func() {
 			ctx := context.WithValue(context.Background(), routeKey{}, route)
@@ -291,17 +291,26 @@ func TestInstanceProxyKeepAliveReuseAndPeerIsolation(t *testing.T) {
 	hsMu.Unlock()
 }
 
+func testInstancePoolFor(p *instanceProxy, route Route) *instanceTransportPool {
+	gp, ok := p.o.Streams.(StreamGenerationProvider)
+	var gen string
+	if ok {
+		gen = gp.StreamGeneration(route.tunnelKey())
+	}
+	return p.poolForWithGen(route, gen, ok)
+}
+
 func TestInstanceTransportPoolsBoundToRun(t *testing.T) {
 	proxy := NewInstanceProxy(InstanceOptions{}).(*instanceProxy)
 	route := Route{InstanceID: "ins_a", Run: RunGeneration{RuntimeID: "runtime_a"}}
-	old := proxy.poolFor(route)
+	old := testInstancePoolFor(proxy, route)
 	current := route
 	current.Run.PolicyGeneration++
-	fresh := proxy.poolFor(current)
+	fresh := testInstancePoolFor(proxy, current)
 	if old == fresh || old.serverName == fresh.serverName || proxy.verifyPoolGeneration(old, current) {
 		t.Fatal("two runtime generations shared a connection pool")
 	}
-	if proxy.poolFor(route) != old || proxy.poolFor(current) != fresh || fresh.invalidated.Load() {
+	if testInstancePoolFor(proxy, route) != old || testInstancePoolFor(proxy, current) != fresh || fresh.invalidated.Load() {
 		t.Fatal("a late request with the prior generation evicted the current connection pool")
 	}
 }

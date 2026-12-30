@@ -254,28 +254,6 @@ export function isCurrentAsyncEpoch(requestEpoch: number, currentEpoch: number):
   return requestEpoch === currentEpoch;
 }
 
-export function transitionSetDraftKey(
-  state: ProviderDraftState,
-  hasNonEmptyKey: boolean,
-): ProviderDraftState {
-  const nextEpoch = state.contextEpoch + 1;
-  if (state.editing) {
-    return { ...state, hasDraftKey: hasNonEmptyKey, contextEpoch: nextEpoch };
-  }
-  const keyBinding = hasNonEmptyKey
-    ? state.keyBinding.origins === null
-      ? bindDraftKeyBinding(
-          state.keyBinding,
-          state.urls,
-          state.selectedPresetId,
-          state.selectedRegionId,
-          state.upstreamProvider,
-        )
-      : state.keyBinding
-    : EMPTY_KEY_BINDING;
-  return { ...state, hasDraftKey: hasNonEmptyKey, keyBinding, contextEpoch: nextEpoch };
-}
-
 export function isCloudUpstreamProvider(
   up: GatewayPreset["upstream_provider"] | string | undefined,
 ): up is "bedrock" | "vertex" | "azure" {
