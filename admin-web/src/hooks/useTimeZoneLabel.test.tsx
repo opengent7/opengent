@@ -254,18 +254,54 @@ describe("time zone labels", () => {
         expect(found?.label).toMatch(/GMT/);
       }
 
+      const baselineMatches = (zones: readonly string[], query: string) => {
+        const needle = query.trim().toLowerCase();
+        const baselineHook = renderHook(() => useTimeZoneOptions(zones));
+        const expected = baselineHook.result.current.filter(
+          (o) => o.label.toLowerCase().includes(needle) || o.value.toLowerCase().includes(needle),
+        );
+        baselineHook.unmount();
+        return expected;
+      };
+
       rerender({ enabled: true, search: "Pacific", eagerLimit: 4, selectedValue: "US/Eastern" });
       expect(result.current.some((o) => o.value === "Pacific/Auckland")).toBe(true);
+      expect(result.current.some((o) => o.value === "America/Los_Angeles")).toBe(false);
       act(() => {
         flushAllIdleChunks();
       });
       expect(result.current.some((o) => o.value === "America/Los_Angeles")).toBe(true);
+      expect(result.current).toEqual(baselineMatches(freshZones, "Pacific"));
 
       rerender({ enabled: true, search: "GMT+8", eagerLimit: 4, selectedValue: "US/Eastern" });
-      expect(result.current.some((o) => o.value === "Asia/Shanghai")).toBe(true);
+      expect(result.current).toEqual(baselineMatches(freshZones, "GMT+8"));
 
       rerender({ enabled: true, search: "", eagerLimit: 4, selectedValue: "US/Eastern" });
       expect(result.current).toHaveLength(freshZones.length);
+
+      const offsetWarmupZones = [
+        "Europe/Dublin",
+        "Europe/Lisbon",
+        "Europe/Madrid",
+        "Europe/Paris",
+        "Asia/Hong_Kong",
+        "Asia/Singapore",
+        "Asia/Taipei",
+      ];
+      const offsetHook = renderHook(() =>
+        useTimeZoneOptions(offsetWarmupZones, { enabled: true, search: "GMT+8", eagerLimit: 2 }),
+      );
+      expect(offsetHook.result.current).toEqual([]);
+      act(() => {
+        flushAllIdleChunks();
+      });
+      expect(offsetHook.result.current.map((o) => o.value)).toEqual([
+        "Asia/Hong_Kong",
+        "Asia/Singapore",
+        "Asia/Taipei",
+      ]);
+      expect(offsetHook.result.current).toEqual(baselineMatches(offsetWarmupZones, "GMT+8"));
+      offsetHook.unmount();
 
       dtfSpy.mockClear();
       await act(async () => {
@@ -274,15 +310,19 @@ describe("time zone labels", () => {
       expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(8);
       expect(queuedCallbacks.size).toBe(1);
 
-      rerender({ enabled: true, search: "东京", eagerLimit: 4, selectedValue: "US/Eastern" });
+      dtfSpy.mockClear();
+      rerender({ enabled: true, search: "中国", eagerLimit: 4, selectedValue: "US/Eastern" });
       expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(8);
       expect(result.current).toEqual([]);
-
-      rerender({ enabled: true, search: "日本", eagerLimit: 4, selectedValue: "US/Eastern" });
       act(() => {
         flushAllIdleChunks();
       });
-      expect(result.current.some((o) => o.value === "Asia/Tokyo")).toBe(true);
+      expect(result.current.map((o) => o.value)).toEqual(["Asia/Shanghai"]);
+      expect(result.current).toEqual(baselineMatches(freshZones, "中国"));
+
+      rerender({ enabled: true, search: "日本", eagerLimit: 4, selectedValue: "US/Eastern" });
+      expect(result.current.map((o) => o.value)).toEqual(["Asia/Tokyo"]);
+      expect(result.current).toEqual(baselineMatches(freshZones, "日本"));
 
       rerender({ enabled: false, search: "", eagerLimit: 4, selectedValue: "US/Eastern" });
       expect(result.current).toEqual([]);

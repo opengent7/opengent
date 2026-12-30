@@ -91,4 +91,35 @@ describe("main boot waterfall", () => {
       process.off("unhandledRejection", unhandled);
     }
   });
+
+  it("suppresses unhandled rejections in __root beforeLoad while propagating namespace load errors in loader", async () => {
+    const loadError = new Error("namespace chunk load failed");
+    const ensureNamespaces = vi.fn(() => Promise.reject(loadError));
+    const routeNamespacesForPath = vi.fn(() => ["common", "platform", "settings"]);
+
+    vi.doMock("~/i18n", () => ({
+      ensureNamespaces,
+      routeNamespacesForPath,
+    }));
+
+    const { Route } = await import("~/routes/__root");
+    const unhandled = vi.fn();
+    process.on("unhandledRejection", unhandled);
+    try {
+      const ctx = { location: { pathname: "/admin/platform/settings" } } as never;
+      expect(typeof Route.options.beforeLoad).toBe("function");
+      expect(typeof Route.options.loader).toBe("function");
+      if (typeof Route.options.beforeLoad === "function") {
+        Route.options.beforeLoad(ctx);
+      }
+      if (typeof Route.options.loader === "function") {
+        await expect(Route.options.loader(ctx)).rejects.toThrow("namespace chunk load failed");
+      }
+      await new Promise((r) => setTimeout(r, 10));
+      expect(ensureNamespaces).toHaveBeenCalledTimes(2);
+      expect(unhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", unhandled);
+    }
+  });
 });

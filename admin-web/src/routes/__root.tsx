@@ -16,7 +16,7 @@ import type { RouterContext } from "~/router";
 
 export const Route = createRootRouteWithContext<RouterContext>()({
   beforeLoad: ({ location }) => {
-    void ensureNamespaces(routeNamespacesForPath(location.pathname));
+    void ensureNamespaces(routeNamespacesForPath(location.pathname)).catch(() => undefined);
   },
   loader: ({ location }) => ensureNamespaces(routeNamespacesForPath(location.pathname)),
   component: Outlet,
