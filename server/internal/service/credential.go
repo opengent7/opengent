@@ -51,22 +51,36 @@ type CredentialService struct {
 	pubsubReadyClosed bool
 
 	sweeperMu      sync.Mutex
-	sweeperStarted bool
+	sweeperStarted atomic.Bool
 	sweeperStop    chan struct{}
 	sweeperDone    chan struct{}
 	sweepInterval  time.Duration
 
-	routeMu    sync.Mutex
-	routeCache map[modelRouteCacheKey]*routeCacheEntry
-	routeSF    singleflight.Group
+	routeMu       sync.RWMutex
+	routeCache    map[modelRouteCacheKey]*routeCacheEntry
+	routeByTenant map[string]*routeCacheEntry
+	routeHeap     []routeHeapNode
+	routeBaseTime time.Time
+	routeSeq      uint64
+	routeSF       singleflight.Group
 
-	credMu    sync.Mutex
-	credCache map[modelCredCacheKey]*credCacheEntry
-	credSF    singleflight.Group
+	credMu         sync.RWMutex
+	credCache      map[modelCredCacheKey]*credCacheEntry
+	credByTenant   map[string]*credCacheEntry
+	credByProvider map[providerCredCacheKey]*credCacheEntry
+	credByAccount  map[credAccountIndexKey]*credCacheEntry
+	credHeap       []credHeapNode
+	credBaseTime   time.Time
+	credSeq        uint64
+	credSF         singleflight.Group
 
-	provCredMu    sync.Mutex
-	provCredCache map[providerCredCacheKey]*providerCredCacheEntry
-	provCredSF    singleflight.Group
+	provCredMu       sync.RWMutex
+	provCredCache    map[providerCredCacheKey]*providerCredCacheEntry
+	provCredByTenant map[string]*providerCredCacheEntry
+	provCredHeap     []provCredHeapNode
+	provCredBaseTime time.Time
+	provCredSeq      uint64
+	provCredSF       singleflight.Group
 }
 
 func (s *CredentialService) lockAccountCred(key string) func() {
@@ -97,12 +111,17 @@ func (s *CredentialService) SetCacheTTL(ttl time.Duration) {
 
 func NewCredentialService(st Store, box *secret.Box) *CredentialService {
 	s := &CredentialService{
-		store:           st,
-		box:             box,
-		cacheMaxEntries: defaultModelGatewayCacheMaxEntries,
-		routeCache:      make(map[modelRouteCacheKey]*routeCacheEntry),
-		credCache:       make(map[modelCredCacheKey]*credCacheEntry),
-		provCredCache:   make(map[providerCredCacheKey]*providerCredCacheEntry),
+		store:            st,
+		box:              box,
+		cacheMaxEntries:  defaultModelGatewayCacheMaxEntries,
+		routeCache:       make(map[modelRouteCacheKey]*routeCacheEntry),
+		routeByTenant:    make(map[string]*routeCacheEntry),
+		credCache:        make(map[modelCredCacheKey]*credCacheEntry),
+		credByTenant:     make(map[string]*credCacheEntry),
+		credByProvider:   make(map[providerCredCacheKey]*credCacheEntry),
+		credByAccount:    make(map[credAccountIndexKey]*credCacheEntry),
+		provCredCache:    make(map[providerCredCacheKey]*providerCredCacheEntry),
+		provCredByTenant: make(map[string]*providerCredCacheEntry),
 	}
 	s.cacheTTL.Store(int64(defaultModelGatewayCacheTTL))
 	gatewayCacheBus.register(s)
