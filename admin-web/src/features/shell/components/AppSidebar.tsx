@@ -42,6 +42,66 @@ import { usePlatformPendingCounts, useTenantPendingCounts } from "~/features/she
 import { parseStoredLocation, useShellStore } from "~/features/shell/store";
 import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
 
+export const MAX_SIDEBAR_MANAGED_PROJECTS = 12;
+
+const EMPTY_PROJECT_ID_SET: ReadonlySet<string> = new Set();
+const managedProjectIdSetCache = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+function getManagedProjectIdSet(ids: readonly string[]): ReadonlySet<string> {
+  if (ids.length === 0) return EMPTY_PROJECT_ID_SET;
+  const cached = managedProjectIdSetCache.get(ids);
+  if (cached) return cached;
+  const set = new Set(ids);
+  managedProjectIdSetCache.set(ids, set);
+  return set;
+}
+
+function isStringArray(v: ReadonlySet<string> | readonly string[]): v is readonly string[] {
+  return Array.isArray(v);
+}
+
+function normalizeLimit(limit: number | undefined, fallback: number): number {
+  if (limit === Number.POSITIVE_INFINITY) return Number.POSITIVE_INFINITY;
+  if (limit === Number.NEGATIVE_INFINITY) return 0;
+  if (typeof limit === "number" && Number.isFinite(limit)) {
+    return Math.max(0, Math.floor(limit));
+  }
+  return fallback;
+}
+
+export function selectSidebarManagedProjects<T extends { id: string }>(
+  projects: readonly T[] | undefined,
+  managedProjectIds: ReadonlySet<string> | readonly string[],
+  activeProjectId?: string,
+  limit = MAX_SIDEBAR_MANAGED_PROJECTS,
+): { visible: T[]; total: number } {
+  const allowed: ReadonlySet<string> = isStringArray(managedProjectIds)
+    ? getManagedProjectIdSet(managedProjectIds)
+    : managedProjectIds;
+  if (!projects || projects.length === 0 || allowed.size === 0) {
+    return { visible: [], total: 0 };
+  }
+  const cap = normalizeLimit(limit, MAX_SIDEBAR_MANAGED_PROJECTS);
+  const visible: T[] = [];
+  let active: T | undefined;
+  let total = 0;
+  for (let i = 0; i < projects.length; i++) {
+    const project = projects[i]!;
+    if (!allowed.has(project.id)) continue;
+    total++;
+    if (visible.length < cap) {
+      visible.push(project);
+    }
+    if (activeProjectId && project.id === activeProjectId) {
+      active = project;
+    }
+  }
+  if (active && visible.length > 0 && !visible.some((p) => p.id === active.id)) {
+    visible[visible.length - 1] = active;
+  }
+  return { visible, total };
+}
+
 type TenantNavProps = { access: TenantAccess };
 
 export function AppSidebar() {
@@ -169,7 +229,16 @@ function TenantNav({ access }: TenantNavProps) {
   const params = { tenantSlug: access.tenant.slug };
   const showManaged = !isTenantAdmin(access) && access.managedProjectIds.length > 0;
   const projects = useQuery({ ...tenantProjectsQuery(access.tenant.slug), enabled: showManaged });
-  const managed = (projects.data ?? []).filter((p) => access.managedProjectIds.includes(p.id));
+  const managedProjectIdSet = showManaged
+    ? getManagedProjectIdSet(access.managedProjectIds)
+    : EMPTY_PROJECT_ID_SET;
+  const projectPrefix = `/t/${access.tenant.slug}/projects/`;
+  const activeProjectId = pathname.startsWith(projectPrefix)
+    ? pathname.slice(projectPrefix.length).split("/")[0] || undefined
+    : undefined;
+  const managed = showManaged
+    ? selectSidebarManagedProjects(projects.data, managedProjectIdSet, activeProjectId)
+    : { visible: [], total: 0 };
   const pending = useTenantPendingCounts(access);
   const pendingCounts: Record<string, number> = {
     egress: pending.egress,
@@ -219,9 +288,9 @@ function TenantNav({ access }: TenantNavProps) {
                       <span>{label}</span>
                     </SidebarMenuButton>
                     <NavPendingBadge count={badgeCount} />
-                    {item.key === "projects" && showManaged && managed.length > 0 ? (
+                    {item.key === "projects" && showManaged && managed.visible.length > 0 ? (
                       <SidebarMenuSub aria-label={t("shell:sidebar.managedProjects")}>
-                        {managed.map((p) => (
+                        {managed.visible.map((p) => (
                           <SidebarMenuSubItem key={p.id}>
                             <SidebarMenuSubButton
                               isActive={pathname === `/t/${access.tenant.slug}/projects/${p.id}`}
@@ -236,6 +305,18 @@ function TenantNav({ access }: TenantNavProps) {
                             </SidebarMenuSubButton>
                           </SidebarMenuSubItem>
                         ))}
+                        {managed.total > managed.visible.length ? (
+                          <SidebarMenuSubItem>
+                            <SidebarMenuSubButton
+                              className="text-muted-foreground"
+                              render={<Link to="/t/$tenantSlug/projects" params={params} />}
+                            >
+                              <span>
+                                {t("shell:sidebar.allManagedProjects", { count: managed.total })}
+                              </span>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        ) : null}
                       </SidebarMenuSub>
                     ) : null}
                   </SidebarMenuItem>

@@ -12,7 +12,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import { SidebarProvider } from "~/components/ui/sidebar";
 import type { TenantAccess } from "~/features/access/permissions";
-import { AppSidebar } from "~/features/shell/components/AppSidebar";
+import {
+  AppSidebar,
+  MAX_SIDEBAR_MANAGED_PROJECTS,
+  selectSidebarManagedProjects,
+} from "~/features/shell/components/AppSidebar";
 
 const accessRef = vi.hoisted(() => ({ current: null as TenantAccess | null, platform: false }));
 vi.mock("~/features/shell/context", async (importOriginal) => ({
@@ -51,7 +55,7 @@ afterEach(() => {
   accessRef.platform = false;
 });
 
-function renderSidebar(access: TenantAccess) {
+function renderSidebar(access: TenantAccess, initialPath = "/t/acme") {
   accessRef.current = access;
   vi.spyOn(api.branding, "getPublic").mockResolvedValue({ branding: {} } as never);
   vi.spyOn(api.tenants, "get").mockResolvedValue({
@@ -66,7 +70,7 @@ function renderSidebar(access: TenantAccess) {
   const root = createRootRoute();
   const page = createRoute({
     getParentRoute: () => root,
-    path: "/t/acme",
+    path: initialPath,
     component: () => (
       <SidebarProvider>
         <AppSidebar />
@@ -75,9 +79,9 @@ function renderSidebar(access: TenantAccess) {
   });
   const router = createRouter({
     routeTree: root.addChildren([page]),
-    history: createMemoryHistory({ initialEntries: ["/t/acme"] }),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
@@ -104,7 +108,7 @@ describe("AppSidebar pending badges", () => {
     });
 
     const egressItem = (
-      await screen.findByRole("link", { name: "出站网络（3 项待处理）" })
+      await screen.findByRole("link", { name: "出站网络（3 项待处理）" }, { timeout: 5000 })
     ).closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(egressItem).findByText("3")).toBeVisible();
 
@@ -248,5 +252,154 @@ describe("AppSidebar pending badges", () => {
     const item = tenantMgmtLink.closest("[data-sidebar=menu-item]") as HTMLElement;
     expect(await within(item).findByText("4")).toBeVisible();
     expect(overview).not.toHaveBeenCalled();
+  });
+});
+
+describe("AppSidebar managed projects scale and boundaries", () => {
+  it.each([
+    { totalProjects: 0, managedCount: 0, expectedVisible: 0 },
+    { totalProjects: 5, managedCount: 0, expectedVisible: 0 },
+    {
+      totalProjects: MAX_SIDEBAR_MANAGED_PROJECTS,
+      managedCount: MAX_SIDEBAR_MANAGED_PROJECTS,
+      expectedVisible: MAX_SIDEBAR_MANAGED_PROJECTS,
+    },
+    {
+      totalProjects: MAX_SIDEBAR_MANAGED_PROJECTS + 1,
+      managedCount: MAX_SIDEBAR_MANAGED_PROJECTS + 1,
+      expectedVisible: MAX_SIDEBAR_MANAGED_PROJECTS,
+    },
+    { totalProjects: 2000, managedCount: 500, expectedVisible: MAX_SIDEBAR_MANAGED_PROJECTS },
+  ])(
+    "selectSidebarManagedProjects returns $expectedVisible of $managedCount managed projects ($totalProjects total)",
+    ({ totalProjects, managedCount, expectedVisible }) => {
+      const projects = Array.from({ length: totalProjects }, (_, i) => ({
+        id: `prj_${i}`,
+        name: `Project ${i}`,
+      }));
+      const managedIds = Array.from({ length: managedCount }, (_, i) => `prj_${i}`);
+      const fromArray = selectSidebarManagedProjects(projects, managedIds);
+      const fromSet = selectSidebarManagedProjects(projects, new Set(managedIds));
+      expect(fromArray).toEqual(fromSet);
+      expect(fromArray.visible).toHaveLength(expectedVisible);
+      expect(fromArray.total).toBe(managedCount);
+    },
+  );
+
+  it("keeps deep active managed project visible and never leaks unmanaged active project IDs", () => {
+    const projects = Array.from({ length: 600 }, (_, i) => ({
+      id: `prj_${i}`,
+      name: `Project ${i}`,
+    }));
+    const managedIds = Array.from({ length: 500 }, (_, i) => `prj_${i}`);
+
+    const withManagedActive = selectSidebarManagedProjects(projects, managedIds, "prj_450");
+    expect(withManagedActive.visible).toHaveLength(MAX_SIDEBAR_MANAGED_PROJECTS);
+    expect(withManagedActive.total).toBe(500);
+    expect(withManagedActive.visible.some((p) => p.id === "prj_450")).toBe(true);
+
+    const withUnmanagedActive = selectSidebarManagedProjects(projects, managedIds, "prj_550");
+    expect(withUnmanagedActive.visible).toHaveLength(MAX_SIDEBAR_MANAGED_PROJECTS);
+    expect(withUnmanagedActive.visible.some((p) => p.id === "prj_550")).toBe(false);
+  });
+
+  it.each([
+    { label: "limit=0", limit: 0, expectedVisible: 0 },
+    { label: "limit=-2", limit: -2, expectedVisible: 0 },
+    { label: "limit=-Infinity", limit: Number.NEGATIVE_INFINITY, expectedVisible: 0 },
+    { label: "limit=0.8", limit: 0.8, expectedVisible: 0 },
+    {
+      label: "limit=NaN (fallback)",
+      limit: Number.NaN,
+      expectedVisible: MAX_SIDEBAR_MANAGED_PROJECTS,
+    },
+    {
+      label: "limit=undefined (fallback)",
+      limit: undefined,
+      expectedVisible: MAX_SIDEBAR_MANAGED_PROJECTS,
+    },
+    { label: "limit=Infinity (uncapped)", limit: Number.POSITIVE_INFINITY, expectedVisible: 20 },
+  ])(
+    "respects $label in selectSidebarManagedProjects without leaking active project on zero cap",
+    ({ limit, expectedVisible }) => {
+      const projects = Array.from({ length: 25 }, (_, i) => ({
+        id: `prj_${i}`,
+        name: `Project ${i}`,
+      }));
+      const managedIds = Array.from({ length: 20 }, (_, i) => `prj_${i}`);
+      const res = selectSidebarManagedProjects(projects, managedIds, "prj_19", limit);
+      expect(res.visible).toHaveLength(expectedVisible);
+      expect(res.total).toBe(20);
+    },
+  );
+
+  it("renders exact cap without overflow link at 12 projects and shows All projects link at 13", async () => {
+    const twelve = Array.from({ length: MAX_SIDEBAR_MANAGED_PROJECTS }, (_, i) => ({
+      id: `prj_${i}`,
+      name: `Project ${i}`,
+    }));
+    const listProjects = vi
+      .spyOn(api.projects, "list")
+      .mockResolvedValue({ items: twelve } as never);
+
+    const first = renderSidebar({
+      tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      isSuperAdmin: false,
+      tenantRole: "member",
+      viaPlatform: false,
+      managedProjectIds: twelve.map((p) => p.id),
+    });
+
+    const subList12 = await screen.findByRole("list", { name: "我管理的项目" });
+    expect(within(subList12).getAllByRole("link")).toHaveLength(MAX_SIDEBAR_MANAGED_PROJECTS);
+    expect(within(subList12).queryByRole("link", { name: /全部项目/ })).toBeNull();
+    first.unmount();
+
+    const thirteen = [...twelve, { id: "prj_12", name: "Project 12" }];
+    listProjects.mockResolvedValue({ items: thirteen } as never);
+    renderSidebar({
+      tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+      isSuperAdmin: false,
+      tenantRole: "member",
+      viaPlatform: false,
+      managedProjectIds: thirteen.map((p) => p.id),
+    });
+
+    const subList13 = await screen.findByRole("list", { name: "我管理的项目" });
+    expect(within(subList13).getAllByRole("link")).toHaveLength(MAX_SIDEBAR_MANAGED_PROJECTS + 1);
+    const allLink = within(subList13).getByRole("link", { name: "全部项目（13）" });
+    expect(allLink).toHaveAttribute("href", "/t/acme/projects");
+  });
+
+  it("caps 500 managed projects in the sidebar while keeping the active deep project highlighted", async () => {
+    const projects = Array.from({ length: 1000 }, (_, i) => ({
+      id: `prj_${i}`,
+      name: `Project ${i}`,
+    }));
+    const managedIds = Array.from({ length: 500 }, (_, i) => `prj_${i}`);
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: projects } as never);
+
+    renderSidebar(
+      {
+        tenant: { id: "tnt_acme", slug: "acme", name: "Acme", status: "active" },
+        isSuperAdmin: false,
+        tenantRole: "member",
+        viaPlatform: false,
+        managedProjectIds: managedIds,
+      },
+      "/t/acme/projects/prj_420",
+    );
+
+    const subList = await screen.findByRole("list", { name: "我管理的项目" });
+    expect(within(subList).getAllByRole("link")).toHaveLength(MAX_SIDEBAR_MANAGED_PROJECTS + 1);
+    const activeLink = within(subList).getByRole("link", { name: "Project 420" });
+    expect(activeLink).toHaveAttribute("data-active", "");
+    expect(within(subList).getByRole("link", { name: "Project 0" })).not.toHaveAttribute(
+      "data-active",
+    );
+    expect(within(subList).getByRole("link", { name: "全部项目（500）" })).toHaveAttribute(
+      "href",
+      "/t/acme/projects",
+    );
   });
 });

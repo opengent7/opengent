@@ -5,7 +5,14 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
-import { CommandMenu, filterCommand } from "~/features/shell/components/CommandMenu";
+import {
+  CommandMenu,
+  filterCommand,
+  normalizeCommandSearch,
+  parseCommandQuery,
+  rankCommandEntries,
+  scoreNormalizedCommand,
+} from "~/features/shell/components/CommandMenu";
 import { useShellStore } from "~/features/shell/store";
 import enNav from "~/i18n/locales/en-US/nav.json";
 import zhNav from "~/i18n/locales/zh-CN/nav.json";
@@ -432,5 +439,186 @@ describe("CommandMenu legacy nav label search regression", () => {
       ?.split(/\s+/)
       .filter(Boolean);
     expect(filterCommand(`page ${title}`, legacyLabel, keywords)).toBeGreaterThan(0);
+  });
+});
+
+describe("CommandMenu pre-normalized query & bucketed ranking boundaries", () => {
+  const SCORE_CASES: Array<{
+    name: string;
+    value: string;
+    keywords?: string[];
+    search: string;
+    expected: number;
+  }> = [
+    { name: "empty query", value: "page Overview", keywords: ["home"], search: "   ", expected: 1 },
+    {
+      name: "exact title",
+      value: "page Overview",
+      keywords: ["home"],
+      search: "overview",
+      expected: 1,
+    },
+    {
+      name: "title prefix",
+      value: "tenant Tenant Org 42",
+      keywords: ["tenant-42"],
+      search: "tenant org",
+      expected: 0.95,
+    },
+    {
+      name: "title substring",
+      value: "tenant Acme Cloud Corp",
+      keywords: ["acme-cloud"],
+      search: "cloud",
+      expected: 0.9,
+    },
+    {
+      name: "exact keyword",
+      value: "page Guardrails",
+      keywords: ["policies", "pii masking"],
+      search: "policies",
+      expected: 0.85,
+    },
+    {
+      name: "multi-token keyword prefixes",
+      value: "page Guardrails",
+      keywords: ["model gateway", "policies", "redaction"],
+      search: "mod pol",
+      expected: 0.75,
+    },
+    {
+      name: "multi-token out-of-order title",
+      value: "tenant Alpha Beta Gamma",
+      keywords: ["slug-1"],
+      search: "gamma alpha",
+      expected: 0.7,
+    },
+    {
+      name: "mixed title and keyword tokens",
+      value: "tenant Alpha Corp",
+      keywords: ["enterprise", "租户"],
+      search: "alpha ent",
+      expected: 0.5,
+    },
+    {
+      name: "single-token keyword substring",
+      value: "page Guardrails",
+      keywords: ["redaction"],
+      search: "dact",
+      expected: 0.5,
+    },
+    {
+      name: "no match",
+      value: "tenant Alpha Corp",
+      keywords: ["alpha-corp"],
+      search: "alpha missing",
+      expected: 0,
+    },
+  ];
+
+  it.each(SCORE_CASES)(
+    "scores $name consistently between filterCommand and pre-normalized pipeline",
+    ({ value, keywords, search, expected }) => {
+      const normalized = normalizeCommandSearch(value, keywords);
+      const parsed = parseCommandQuery(search);
+      expect(scoreNormalizedCommand(normalized, parsed)).toBe(expected);
+      expect(filterCommand(value, search, keywords)).toBe(expected);
+    },
+  );
+
+  it.each([
+    { count: 0, expectedVisible: 0 },
+    { count: 60, expectedVisible: 60 },
+    { count: 61, expectedVisible: 60 },
+    { count: 1000, expectedVisible: 60 },
+  ])(
+    "caps empty-search rankCommandEntries for $count items at $expectedVisible",
+    ({ count, expectedVisible }) => {
+      const entries = Array.from({ length: count }, (_, i) => ({
+        id: `tnt_${i}`,
+        search: normalizeCommandSearch(`tenant Tenant Org ${i}`, [`tenant-${i}`, "tenant"]),
+      }));
+      const res = rankCommandEntries(entries, parseCommandQuery(""));
+      expect(res.visible).toHaveLength(expectedVisible);
+      expect(res.total).toBe(count);
+    },
+  );
+
+  it.each([
+    { label: "limit=0", limit: 0, expectedVisible: 0 },
+    { label: "limit=-3", limit: -3, expectedVisible: 0 },
+    { label: "limit=-Infinity", limit: Number.NEGATIVE_INFINITY, expectedVisible: 0 },
+    { label: "limit=0.5", limit: 0.5, expectedVisible: 0 },
+    { label: "limit=NaN (fallback)", limit: Number.NaN, expectedVisible: 60 },
+    { label: "limit=undefined (fallback)", limit: undefined, expectedVisible: 60 },
+    { label: "limit=Infinity (uncapped)", limit: Number.POSITIVE_INFINITY, expectedVisible: 65 },
+  ])(
+    "handles $label in rankCommandEntries for both empty and matching queries",
+    ({ limit, expectedVisible }) => {
+      const entries = Array.from({ length: 65 }, (_, i) => ({
+        id: `tnt_${i}`,
+        search: normalizeCommandSearch(`tenant Tenant Org ${i}`, [`tenant-${i}`, "tenant"]),
+      }));
+
+      const emptyRes = rankCommandEntries(entries, parseCommandQuery(""), limit);
+      expect(emptyRes.visible).toHaveLength(expectedVisible);
+      expect(emptyRes.total).toBe(65);
+
+      const queryRes = rankCommandEntries(entries, parseCommandQuery("tenant"), limit);
+      expect(queryRes.visible).toHaveLength(expectedVisible);
+      expect(queryRes.total).toBe(65);
+    },
+  );
+
+  it("matches full sort ordering across all score tiers and preserves stable tie-breaking", () => {
+    const raw = [
+      { id: "mix_1", value: "tenant Beta Corp", keywords: ["alpha-tag"] },
+      { id: "title_tokens", value: "tenant Corp Alpha Beta", keywords: ["x"] },
+      { id: "kw_prefix", value: "tenant Unrelated", keywords: ["alpha-one", "beta-two"] },
+      { id: "title_sub", value: "tenant Super Alpha Beta X", keywords: ["y"] },
+      { id: "title_prefix", value: "tenant Alpha Beta Extra", keywords: ["z"] },
+      { id: "exact_1", value: "tenant Alpha Beta", keywords: ["w"] },
+      { id: "exact_2", value: "tenant Alpha Beta", keywords: ["w2"] },
+      { id: "miss", value: "tenant Gamma", keywords: ["delta"] },
+    ];
+    const entries = raw.map((item) => ({
+      ...item,
+      search: normalizeCommandSearch(item.value, item.keywords),
+    }));
+    const query = "alpha beta";
+    const ranked = rankCommandEntries(entries, parseCommandQuery(query), 60);
+    const expectedOrder = raw
+      .map((item, idx) => ({
+        id: item.id,
+        idx,
+        score: filterCommand(item.value, query, item.keywords),
+      }))
+      .filter((x) => x.score > 0)
+      .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+      .map((x) => x.id);
+    expect(ranked.total).toBe(expectedOrder.length);
+    expect(ranked.visible.map((e) => e.id)).toEqual(expectedOrder);
+  });
+
+  it("handles multi-token search across 1000 tenants in CommandMenu without losing deep matches", async () => {
+    const user = userEvent.setup();
+    mocks.tenants = Array.from({ length: 1000 }, (_, i) => ({
+      id: `tnt_${i}`,
+      slug: `org-slug-${i}`,
+      name: `Tenant Org ${i}`,
+      status: "active",
+      role: "tenant_admin",
+      managed_project_ids: [],
+    }));
+    renderMenu();
+
+    const input = await screen.findByRole("combobox");
+    await user.type(input, "org 987");
+    const match = await screen.findByRole("option", { name: "Tenant Org 987" });
+    await user.click(match);
+    expect(mocks.navigate).toHaveBeenCalledWith({
+      to: "/t/$tenantSlug",
+      params: { tenantSlug: "org-slug-987" },
+    });
   });
 });
