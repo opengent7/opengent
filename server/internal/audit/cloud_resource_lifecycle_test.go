@@ -136,7 +136,7 @@ func TestRecordCloudResourceLifecycleActionAllEnumsAndFields(t *testing.T) {
 			ReservedCompute:   BoolPtr(false),
 			ReservedDiskBytes: Int64Ptr(0),
 			Outcome:           OutcomeOOBReconciled,
-			ErrorCode:         "ERR_LINE1\nsecret-token-should-be-stripped",
+			ErrorCode:         "NODE_TIMEOUT",
 		})
 		if err != nil {
 			t.Fatalf("RecordCloudResourceLifecycleAction: %v", err)
@@ -177,7 +177,7 @@ func TestRecordCloudResourceLifecycleActionAllEnumsAndFields(t *testing.T) {
 			"provider_handle":   "i-0abc123",
 			"billing_state":     "deleted_verified",
 			"outcome":           "oob_reconciled",
-			"error_code":        "ERR_LINE1",
+			"error_code":        "NODE_TIMEOUT",
 		}
 		for k, want := range wantStrings {
 			if got, ok := params[k].(string); !ok || got != want {
@@ -255,4 +255,149 @@ func TestRecordCloudResourceLifecycleActionAllEnumsAndFields(t *testing.T) {
 			t.Fatalf("actor = (%q,%q), want (service_account,sa_42)", row.ActorType, row.ActorID)
 		}
 	})
+}
+
+func TestSanitizeAuditErrorCodeBoundaryMatrix(t *testing.T) {
+	baseTime := time.Unix(1_800_000_000, 0).UTC()
+	rec := NewRecorder(&steppingClock{cur: baseTime, step: time.Second})
+
+	cases := []struct {
+		name            string
+		input           string
+		wantCode        string
+		wantOmitted     bool
+		forbiddenSubstr []string
+	}{
+		{name: "empty omitted", input: "", wantOmitted: true},
+		{name: "whitespace omitted", input: "   \t\n ", wantOmitted: true},
+		{name: "upper snake code", input: "NODE_TIMEOUT", wantCode: "NODE_TIMEOUT"},
+		{name: "trimmed upper snake", input: "  CAPTURE_FAILED  ", wantCode: "CAPTURE_FAILED"},
+		{name: "lower snake code", input: "daytona_network_tier", wantCode: "daytona_network_tier"},
+		{name: "canonical registry secret forbidden", input: "REGISTRY_SECRET_FORBIDDEN", wantCode: "REGISTRY_SECRET_FORBIDDEN"},
+		{name: "canonical daytona api key permissions", input: "daytona_api_key_permissions", wantCode: "daytona_api_key_permissions"},
+		{name: "canonical host key mismatch", input: "HOST_KEY_MISMATCH", wantCode: "HOST_KEY_MISMATCH"},
+		{name: "secret prefix rejected", input: "SECRET_DISPLAY", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"SECRET_", "DISPLAY"}},
+		{name: "secret middle segment rejected", input: "FOO_SECRET_BAR", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"SECRET_", "FOO_"}},
+		{name: "secret trailing segment rejected", input: "MY_SECRET", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"MY_SECRET", "SECRET"}},
+		{name: "secret word prefix no underscore", input: "SECRETTOKEN123", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"SECRET"}},
+		{name: "embedded secret suffix without underscore", input: "ERR_SECRET123", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"SECRET"}},
+		{name: "embedded token suffix without underscore", input: "ERR_TOKEN999", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"TOKEN"}},
+		{name: "api key segment pair rejected", input: "API_KEY_LEAKED", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"API_KEY"}},
+		{name: "opengent tunnel token rejected", input: "ogi_1234567890abcdef", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"ogi_", "1234567890"}},
+		{name: "github pat prefix rejected", input: "ghp_1234567890abcdef", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"ghp_"}},
+		{name: "bearer sk raw error rejected", input: "Bearer sk-ant-SECRET123", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"Bearer", "sk-ant", "SECRET"}},
+		{name: "sk hyphen token rejected", input: "sk-ant-api03-1234567890", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"sk-ant", "1234567890"}},
+		{name: "nap pat token rejected", input: "nap_SCOPE-SECRET-SELF42", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"nap_", "SECRET"}},
+		{name: "pairing secret hyphen rejected", input: "PAIRING-SECRET", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"PAIRING", "SECRET"}},
+		{name: "multiline error rejected completely", input: "ERR_LINE1\nsecret-token-should-be-stripped", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"ERR_LINE1", "secret-token"}},
+		{name: "colon prefixed raw error rejected", input: "NODE_TIMEOUT: Bearer sk-12345", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"Bearer", "sk-12345"}},
+		{name: "url with embedded creds rejected", input: "https://user:SECRET_PASS@api.example.com/v1", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"SECRET_", "api.example.com"}},
+		{name: "jwt rejected", input: "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.sig", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"eyJhbGci"}},
+		{name: "mixed case rejected", input: "SecretValue", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"SecretValue"}},
+		{name: "single char rejected", input: "X", wantCode: ErrorCodeUnclassified},
+		{name: "double underscore rejected", input: "NODE__FAILED", wantCode: ErrorCodeUnclassified},
+		{name: "trailing underscore rejected", input: "NODE_FAILED_", wantCode: ErrorCodeUnclassified},
+		{name: "over 64 chars rejected", input: strings.Repeat("A", 65), wantCode: ErrorCodeUnclassified},
+		{name: "64 chars valid", input: strings.Repeat("A", 64), wantCode: strings.Repeat("A", 64)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &singleOnlyAuditWriter{}
+			err := RecordCloudResourceLifecycleAction(context.Background(), rec, w, CloudResourceLifecycleAction{
+				TenantID:      "tnt_sec",
+				ActionKind:    CloudActionProvision,
+				TriggerSource: TriggerLifecycleWorker,
+				TargetID:      "tgt_sec",
+				Outcome:       OutcomeFailed,
+				ErrorCode:     tc.input,
+			})
+			if err != nil {
+				t.Fatalf("RecordCloudResourceLifecycleAction: %v", err)
+			}
+			rawDigest := string(w.calls[0].ParamsDigest)
+			for _, bad := range tc.forbiddenSubstr {
+				if strings.Contains(rawDigest, bad) {
+					t.Fatalf("params_digest leaked %q: %s", bad, rawDigest)
+				}
+			}
+			var params map[string]any
+			if err := json.Unmarshal(w.calls[0].ParamsDigest, &params); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			got, exists := params["error_code"]
+			if tc.wantOmitted {
+				if exists {
+					t.Fatalf("error_code = %#v, want omitted", got)
+				}
+				return
+			}
+			if !exists || got != tc.wantCode {
+				t.Fatalf("error_code = %#v, want %q", got, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestSanitizeAuditProviderHandleBoundaryMatrix(t *testing.T) {
+	baseTime := time.Unix(1_800_000_000, 0).UTC()
+	rec := NewRecorder(&steppingClock{cur: baseTime, step: time.Second})
+
+	cases := []struct {
+		name            string
+		handle          string
+		want            string
+		forbiddenSubstr []string
+	}{
+		{name: "aws ec2 handle", handle: "i-0abc123", want: "i-0abc123"},
+		{name: "aws arn handle", handle: "arn:aws:ec2:us-east-1:123456789012:instance/i-123", want: "arn:aws:ec2:us-east-1:123456789012:instance/i-123"},
+		{name: "azure arm resource id", handle: "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm-1", want: "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm-1"},
+		{name: "gcp resource path", handle: "projects/p1/zones/us-central1-a/instances/vm-7", want: "projects/p1/zones/us-central1-a/instances/vm-7"},
+		{name: "bearer token stripped", handle: "Bearer sk-ant-SECRET123", want: "", forbiddenSubstr: []string{"Bearer", "sk-ant", "SECRET"}},
+		{name: "url with creds stripped", handle: "https://user:SECRET_PASS@cloud.example.com/vm", want: "", forbiddenSubstr: []string{"SECRET_", "cloud.example.com"}},
+		{name: "secret marker stripped", handle: "SECRET_HANDLE_1", want: "", forbiddenSubstr: []string{"SECRET_"}},
+		{name: "embedded secret stripped", handle: "vm-mysecret123", want: "", forbiddenSubstr: []string{"secret"}},
+		{name: "ogi token stripped", handle: "ogi_1234567890abcdef", want: "", forbiddenSubstr: []string{"ogi_"}},
+		{name: "sk token stripped", handle: "sk-ant-1234567890", want: "", forbiddenSubstr: []string{"sk-ant"}},
+		{name: "multiline stripped", handle: "i-0abc123\nsecret=abc", want: "", forbiddenSubstr: []string{"secret=abc"}},
+		{name: "query string stripped", handle: "vm-1?token=SECRET_1", want: "", forbiddenSubstr: []string{"SECRET_1"}},
+		{name: "over 256 chars stripped", handle: strings.Repeat("x", 257), want: ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &singleOnlyAuditWriter{}
+			err := RecordCloudResourceLifecycleAction(context.Background(), rec, w, CloudResourceLifecycleAction{
+				TenantID:       "tnt_sec",
+				ActionKind:     CloudActionProvision,
+				TriggerSource:  TriggerLifecycleWorker,
+				TargetID:       "tgt_sec",
+				ProviderHandle: tc.handle,
+				Outcome:        OutcomeSucceeded,
+			})
+			if err != nil {
+				t.Fatalf("RecordCloudResourceLifecycleAction: %v", err)
+			}
+			rawDigest := string(w.calls[0].ParamsDigest)
+			for _, bad := range tc.forbiddenSubstr {
+				if strings.Contains(rawDigest, bad) {
+					t.Fatalf("params_digest leaked %q: %s", bad, rawDigest)
+				}
+			}
+			var params map[string]any
+			if err := json.Unmarshal(w.calls[0].ParamsDigest, &params); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			got, exists := params["provider_handle"]
+			if tc.want == "" {
+				if exists {
+					t.Fatalf("provider_handle = %#v, want omitted", got)
+				}
+				return
+			}
+			if !exists || got != tc.want {
+				t.Fatalf("provider_handle = %#v, want %q", got, tc.want)
+			}
+		})
+	}
 }

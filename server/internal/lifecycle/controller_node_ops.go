@@ -733,12 +733,12 @@ func (c *Controller) awaitNode(ctx context.Context, op sqlc.Operation, inst sqlc
 				stopAttemptDetailMatchesOp(inst.ActualDetail, op) {
 				c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via node stopped_attempt tag",
 					"instance_id", inst.ID, "operation_id", op.ID, "op_type", op.Type, "node_error", op.NodeError, "actual_detail", inst.ActualDetail)
-				return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, nodeErrorCode(op.NodeError))
+				return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, reconcileNodeStopErrorCode(op.NodeError))
 			} else if (op.Type == OpRestart || op.Type == OpHibernate) && op.ActorType == "system" && !isDefinitiveRejection {
 				if stopped, known, inspErr := c.providerConfirmStopped(ctx, inst); inspErr == nil && known && stopped {
 					c.o.Logger.WarnContext(ctx, "ambiguous stop error reconciled via provider inspection: instance confirmed stopped",
 						"instance_id", inst.ID, "operation_id", op.ID, "node_error", op.NodeError)
-					return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, nodeErrorCode(op.NodeError))
+					return c.stoppedWithOutcome(ctx, op, inst, audit.CloudActionReconcileUnknown, audit.OutcomeReconciledAbsent, reconcileNodeStopErrorCode(op.NodeError))
 				}
 			}
 		}

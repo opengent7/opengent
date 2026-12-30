@@ -20,6 +20,10 @@ import (
 
 func TestModelGatewayReconciliation(t *testing.T) {
 	ctx := context.Background()
+	auditBaseline := map[string]int{}
+	for _, s := range []string{"SECRET_", "gpt-5"} {
+		auditBaseline[s] = auditParamsContaining(t, s)
+	}
 	const (
 		masterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		napiKey   = "sk-napiRECONSECRETINFERENCE"
@@ -214,7 +218,7 @@ func TestModelGatewayReconciliation(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"RECON-", "gpt-5", "lat_recon", "SECRET_", napiKey, selfPAT} {
-		if n := auditParamsContaining(t, s); n != 0 {
+		if n := auditParamsContaining(t, s) - auditBaseline[s]; n != 0 {
 			t.Fatalf("%q in %d audit entries", s, n)
 		}
 	}

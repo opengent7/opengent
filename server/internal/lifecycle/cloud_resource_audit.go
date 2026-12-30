@@ -104,6 +104,41 @@ func optionalDiskBytesPtr(diskBytes int64) *int64 {
 	return audit.Int64Ptr(diskBytes)
 }
 
+func reconcileNodeStopErrorCode(detail string) string {
+	code := nodeErrorCode(detail)
+	if code == "" {
+		return ""
+	}
+	switch code {
+	case ReasonNoCapacity,
+		ReasonCancelled,
+		ReasonNodeUnavailable,
+		ReasonNodeFailed,
+		ReasonNodeTimeout,
+		ReasonRuntimeNotReady,
+		ReasonSessionRevokeFailed,
+		ReasonNodeRemoved,
+		ReasonInstanceNotFound,
+		ReasonHostFirewallUnhealthy,
+		ReasonInstanceClassDeleted,
+		ReasonPoolGrantRevoked,
+		ReasonRegistrySecretForbidden,
+		ReasonImagePrepareFailed,
+		ReasonSnapshotFailed,
+		ReasonRestoreFailed,
+		ReasonDataNotProtected,
+		provider.CodeUnschedulable,
+		provider.CodeUnschedulableWithdrawFailed,
+		provider.CodeStopNotDispatched,
+		provider.CodeStaleStop,
+		provider.CodeDataAuthorization,
+		provider.CodeDataProtectionUnsupported:
+		return code
+	default:
+		return ReasonNodeFailed
+	}
+}
+
 func (c *Controller) recordCloudLifecycleAction(ctx context.Context, q *sqlc.Queries, action audit.CloudResourceLifecycleAction) error {
 	if c == nil || c.o.Audit == nil {
 		return nil

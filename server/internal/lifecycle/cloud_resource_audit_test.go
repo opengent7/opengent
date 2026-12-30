@@ -529,6 +529,80 @@ func TestControllerCloudResourceLifecycleAuditPaths(t *testing.T) {
 		}
 	})
 
+	t.Run("ambiguous stop error with secret or raw message never leaks into audit_logs", func(t *testing.T) {
+		rawErrors := []string{
+			"Bearer sk-ant-SECRET123: upstream rejected stop",
+			"SECRET_TOKEN_LEAKED",
+			"https://user:SECRET_PASS@node.invalid/stop failed",
+		}
+		for _, rawErr := range rawErrors {
+			inst := baseInst
+			inst.State = string(domain.StateStopping)
+			inst.ActualState = "stopped"
+			inst.ActualDetail = "Stopped: [stopped_attempt=op_stop_sec.1]"
+			op := sqlc.Operation{
+				ID: "op_stop_sec", TenantID: "tnt_1", InstanceID: "ins_1", Type: OpStop,
+				Phase: phaseAwaitStop, Attempts: 1, NodeResult: "error", NodeError: rawErr,
+			}
+			db := &lifecycleAuditFakeDB{
+				inst:      inst,
+				op:        op,
+				targetRow: sqlc.GetExecutionTargetWithSandboxConfigRow{ID: "tgt_1", TenantID: "tnt_1", SandboxDriver: domain.SandboxDriverE2B},
+			}
+			c := newAuditTestController(db, &auditMockProvider{}, true)
+			if _, err := c.awaitNode(context.Background(), op, inst, time.Minute, phaseStop, c.stopped); err != nil {
+				t.Fatalf("awaitNode(%q): %v", rawErr, err)
+			}
+			got := filterD149Audits(db.audits)
+			if len(got) != 1 {
+				t.Fatalf("rawErr=%q audits = %d, want 1", rawErr, len(got))
+			}
+			if got[0].Params["error_code"] != ReasonNodeFailed {
+				t.Fatalf("rawErr=%q error_code = %#v, want %q", rawErr, got[0].Params["error_code"], ReasonNodeFailed)
+			}
+			rawJSON, err := json.Marshal(got[0].Params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, bad := range []string{"SECRET_", "Bearer", "sk-ant", "SECRET_PASS"} {
+				if strings.Contains(string(rawJSON), bad) {
+					t.Fatalf("rawErr=%q leaked %q into audit params: %s", rawErr, bad, rawJSON)
+				}
+			}
+		}
+
+		inst := baseInst
+		inst.State = string(domain.StateRestarting)
+		inst.DesiredState = "running"
+		op := sqlc.Operation{
+			ID: "op_rst_sec", TenantID: "tnt_1", InstanceID: "ins_1", Type: OpRestart, ActorType: "system",
+			Phase: phaseAwaitStop, Attempts: 1, NodeResult: "error", NodeError: "Bearer sk-ant-SECRET999: timeout",
+		}
+		db := &lifecycleAuditFakeDB{
+			inst:      inst,
+			op:        op,
+			targetRow: sqlc.GetExecutionTargetWithSandboxConfigRow{ID: "tgt_1", TenantID: "tnt_1", SandboxDriver: domain.SandboxDriverE2B},
+		}
+		prov := &auditMockProvider{stopped: true, stoppedKnown: true}
+		c := newAuditTestController(db, prov, true)
+		if _, err := c.awaitNode(context.Background(), op, inst, time.Minute, phaseStop, c.stopped); err != nil {
+			t.Fatalf("awaitNode(providerConfirmStopped): %v", err)
+		}
+		got := filterD149Audits(db.audits)
+		if len(got) != 1 || got[0].Params["error_code"] != ReasonNodeFailed {
+			t.Fatalf("providerConfirmStopped audits = %+v", got)
+		}
+		rawJSON, err := json.Marshal(got[0].Params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, bad := range []string{"SECRET", "Bearer", "sk-ant"} {
+			if strings.Contains(string(rawJSON), bad) {
+				t.Fatalf("providerConfirmStopped leaked %q into audit params: %s", bad, rawJSON)
+			}
+		}
+	})
+
 	t.Run("already stopped sandbox before OpRestart stop emits retry_idempotent_noop", func(t *testing.T) {
 		inst := baseInst
 		inst.State = string(domain.StateRestarting)

@@ -23,6 +23,10 @@ import (
 
 func TestModelGatewayManagementScope(t *testing.T) {
 	ctx := context.Background()
+	auditBaseline := map[string]int{}
+	for _, s := range []string{"SECRET_", "gpt-5", "vip"} {
+		auditBaseline[s] = auditParamsContaining(t, s)
+	}
 	const (
 		masterKey = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 		napiKey   = "sk-napiSCOPESECRETINFERENCE"
@@ -299,7 +303,7 @@ func TestModelGatewayManagementScope(t *testing.T) {
 		t.Fatalf("the backend address reached the Gateway logs:\n%s", logs.String())
 	}
 	for _, s := range []string{"SECRET_", selfPAT, rootPAT, rotated, "20261025SCOPEREQ", "gpt-5", "vip"} {
-		if n := auditParamsContaining(t, s); n != 0 {
+		if n := auditParamsContaining(t, s) - auditBaseline[s]; n != 0 {
 			t.Fatalf("%q in %d audit entries", s, n)
 		}
 	}

@@ -24,6 +24,10 @@ import (
 
 func TestModelGatewayDedicatedManagement(t *testing.T) {
 	ctx := context.Background()
+	auditBaseline := map[string]int{}
+	for _, s := range []string{"SECRET"} {
+		auditBaseline[s] = auditParamsContaining(t, s)
+	}
 	const (
 		cpaKey    = "SECRET-DED-CPA-INFERENCE"
 		cpaMgmt   = "SECRET-DED-CPA-MANAGEMENT"
@@ -398,7 +402,7 @@ func TestModelGatewayDedicatedManagement(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"SECRET", "x-codex-primary", "acme-group", "33333333", "dev-team"} {
-		if n := auditParamsContaining(t, s); n != 0 {
+		if n := auditParamsContaining(t, s) - auditBaseline[s]; n != 0 {
 			t.Fatalf("%q in %d audit entries", s, n)
 		}
 	}

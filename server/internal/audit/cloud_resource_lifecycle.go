@@ -11,6 +11,7 @@ import (
 const (
 	ActionCloudResourceLifecycle = "recordCloudResourceLifecycleAction"
 	ResourceTypeTarget           = "target"
+	ErrorCodeUnclassified        = "UNCLASSIFIED_ERROR"
 )
 
 type CloudResourceActionKind string
@@ -163,16 +164,209 @@ func defaultCloudLifecycleActorID(trigger CloudResourceTriggerSource) string {
 	}
 }
 
+var (
+	canonicalCloudLifecycleErrorCodes = map[string]struct{}{
+		"REGISTRY_SECRET_FORBIDDEN":   {},
+		"daytona_api_key_permissions": {},
+		"HOST_KEY_BINDING_MISSING":    {},
+		"HOST_KEY_BINDING_MISMATCH":   {},
+		"SSH_HOST_KEY_MISSING":        {},
+		"SSH_HOST_KEY_INVALID":        {},
+		"HOST_KEY_MISMATCH":           {},
+	}
+	secretAuditCodePrefixes = map[string]struct{}{
+		"secret":      {},
+		"sk":          {},
+		"pk":          {},
+		"rk":          {},
+		"ak":          {},
+		"ogi":         {},
+		"ogk":         {},
+		"ogp":         {},
+		"ogt":         {},
+		"ogr":         {},
+		"nap":         {},
+		"pat":         {},
+		"ghp":         {},
+		"gho":         {},
+		"ghu":         {},
+		"ghs":         {},
+		"ghr":         {},
+		"glpat":       {},
+		"xoxb":        {},
+		"xoxp":        {},
+		"akia":        {},
+		"asia":        {},
+		"bearer":      {},
+		"basic":       {},
+		"jwt":         {},
+		"apikey":      {},
+		"passwd":      {},
+		"password":    {},
+		"credential":  {},
+		"credentials": {},
+		"token":       {},
+		"authkey":     {},
+		"privatekey":  {},
+		"accesskey":   {},
+	}
+	secretAuditSubstrings = []string{
+		"secret",
+		"bearer",
+		"password",
+		"passwd",
+		"apikey",
+		"privatekey",
+		"accesskey",
+		"authkey",
+		"token",
+		"credential",
+	}
+	secretHandleSubstrings = []string{
+		"secret",
+		"bearer",
+		"password",
+		"passwd",
+		"apikey",
+		"api_key",
+		"private_key",
+		"credential",
+	}
+	secretHandlePrefixes = []string{
+		"sk-",
+		"sk_",
+		"pk-",
+		"pk_",
+		"rk-",
+		"rk_",
+		"ogi_",
+		"ogk_",
+		"ogp_",
+		"ogt_",
+		"ogr_",
+		"nap_",
+		"pat_",
+		"ghp_",
+		"gho_",
+		"ghu_",
+		"ghs_",
+		"ghr_",
+		"glpat-",
+		"xoxb-",
+		"xoxp-",
+		"eyj",
+		"akia",
+		"asia",
+	}
+)
+
+func isStrictAuditErrorCode(s string) bool {
+	if len(s) < 2 || len(s) > 64 {
+		return false
+	}
+	var upper bool
+	switch {
+	case s[0] >= 'A' && s[0] <= 'Z':
+		upper = true
+	case s[0] >= 'a' && s[0] <= 'z':
+		upper = false
+	default:
+		return false
+	}
+	if s[len(s)-1] == '_' {
+		return false
+	}
+	prevUnderscore := false
+	for i := 1; i < len(s); i++ {
+		b := s[i]
+		if b == '_' {
+			if prevUnderscore {
+				return false
+			}
+			prevUnderscore = true
+			continue
+		}
+		prevUnderscore = false
+		if b >= '0' && b <= '9' {
+			continue
+		}
+		if upper {
+			if b < 'A' || b > 'Z' {
+				return false
+			}
+		} else {
+			if b < 'a' || b > 'z' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func looksLikeSecretAuditCode(s string) bool {
+	low := strings.ToLower(s)
+	for _, sub := range secretAuditSubstrings {
+		if strings.Contains(low, sub) {
+			return true
+		}
+	}
+	segs := strings.Split(low, "_")
+	if _, bad := secretAuditCodePrefixes[segs[0]]; bad {
+		return true
+	}
+	for i := 0; i+1 < len(segs); i++ {
+		if segs[i+1] == "key" {
+			switch segs[i] {
+			case "api", "private", "access", "auth", "secret":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func sanitizeAuditErrorCode(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
 	}
-	if idx := strings.IndexAny(s, "\r\n"); idx >= 0 {
-		s = strings.TrimSpace(s[:idx])
+	if _, ok := canonicalCloudLifecycleErrorCodes[s]; ok {
+		return s
 	}
-	if r := []rune(s); len(r) > 128 {
-		s = string(r[:128])
+	if !isStrictAuditErrorCode(s) || looksLikeSecretAuditCode(s) {
+		return ErrorCodeUnclassified
+	}
+	return s
+}
+
+func sanitizeAuditProviderHandle(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > 256 {
+		return ""
+	}
+	if strings.Contains(s, "://") {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b <= 0x20 || b >= 0x7f {
+			return ""
+		}
+		switch b {
+		case '?', '#', '=', '"', '\'', ';', '\\':
+			return ""
+		}
+	}
+	low := strings.ToLower(s)
+	for _, sub := range secretHandleSubstrings {
+		if strings.Contains(low, sub) {
+			return ""
+		}
+	}
+	for _, pre := range secretHandlePrefixes {
+		if strings.HasPrefix(low, pre) {
+			return ""
+		}
 	}
 	return s
 }
@@ -269,7 +463,7 @@ func BuildCloudResourceLifecycleEntry(ctx context.Context, a CloudResourceLifecy
 	if a.FenceSeq > 0 {
 		params["fence_seq"] = a.FenceSeq
 	}
-	if v := strings.TrimSpace(a.ProviderHandle); v != "" {
+	if v := sanitizeAuditProviderHandle(a.ProviderHandle); v != "" {
 		params["provider_handle"] = v
 	}
 	if a.BillingState != "" {
