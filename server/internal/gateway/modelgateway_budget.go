@@ -2,7 +2,11 @@ package gateway
 
 import (
 	"context"
+	"hash/maphash"
+	"runtime"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -12,10 +16,17 @@ import (
 )
 
 const (
-	defaultBudgetCacheTTL = 15 * time.Second
-	maxBudgetCacheEntries = 20_000
-	budgetFetchTimeout    = 10 * time.Second
+	defaultBudgetCacheTTL    = 15 * time.Second
+	maxBudgetCacheEntries    = 20_000
+	budgetFetchTimeout       = 10 * time.Second
+	budgetGuardShards        = 64
+	maxExpiredEvictProbe     = 8
+	maxDormantCommittedPrune = 8
 )
+
+func noopRelease() {}
+
+func noopFinishPending(bool) {}
 
 type BudgetLimit struct {
 	BudgetUSDDaily    *float64
@@ -57,10 +68,18 @@ type BudgetChecker interface {
 	RecordSpend(tenantID, projectID, virtualKeyID string, usd float64, tokens int64)
 }
 
+type budgetScopeKey struct {
+	tenantID string
+	scopeID  string
+}
+
 type budgetCacheEntry struct {
+	prev             *budgetCacheEntry
+	next             *budgetCacheEntry
+	key              budgetScopeKey
 	fetchedAt        time.Time
-	dayKey           string
-	monthKey         string
+	dayKey           int64
+	monthKey         int64
 	limit            BudgetLimit
 	base             BudgetWindowUsage
 	deltaUSDDaily    float64
@@ -68,48 +87,13 @@ type budgetCacheEntry struct {
 	deltaTokensDaily int64
 }
 
-func (e *budgetCacheEntry) addDelta(dayKey, monthKey string, usd float64, tokens int64) {
+func (e *budgetCacheEntry) addDelta(dayKey, monthKey int64, usd float64, tokens int64) {
 	if e.dayKey == dayKey {
 		e.deltaUSDDaily += usd
 		e.deltaTokensDaily += tokens
 	}
 	if e.monthKey == monthKey {
 		e.deltaUSDMonthly += usd
-	}
-}
-
-func recordPendingScope(pending *map[string]map[uint64]*pendingSpend, cache map[string]*budgetCacheEntry, refreshing map[string][]*budgetRefreshDelta, key string, id uint64, ps *pendingSpend, now time.Time) {
-	if *pending == nil {
-		*pending = map[string]map[uint64]*pendingSpend{}
-	}
-	pruneCommittedPending(*pending, key, now)
-	if (*pending)[key] == nil {
-		(*pending)[key] = map[uint64]*pendingSpend{}
-	}
-	(*pending)[key][id] = ps
-	if e := cache[key]; e != nil {
-		e.addDelta(ps.dayKey, ps.monthKey, ps.usd, ps.tokens)
-	}
-	for _, r := range refreshing[key] {
-		r.addAmount(ps.dayKey, ps.monthKey, ps.usd, ps.tokens)
-	}
-}
-
-func deletePendingScope(pending map[string]map[uint64]*pendingSpend, key string, id uint64) {
-	if m := pending[key]; m != nil {
-		delete(m, id)
-		if len(m) == 0 {
-			delete(pending, key)
-		}
-	}
-}
-
-func recordSpendScope(cache map[string]*budgetCacheEntry, refreshing map[string][]*budgetRefreshDelta, key string, occurredAt time.Time, dayKey, monthKey string, usd float64, tokens int64) {
-	if e := cache[key]; e != nil {
-		e.addDelta(dayKey, monthKey, usd, tokens)
-	}
-	for _, r := range refreshing[key] {
-		r.add(occurredAt, dayKey, monthKey, usd, tokens)
 	}
 }
 
@@ -121,26 +105,197 @@ func (e *budgetCacheEntry) effectiveUsage() BudgetWindowUsage {
 	}
 }
 
-type pendingSpend struct {
-	id         uint64
-	occurredAt time.Time
-	dayKey     string
-	monthKey   string
-	usd        float64
-	tokens     int64
-	committed  bool
+func (e *budgetCacheEntry) applyRefresh(fetchedAt time.Time, dayKey, monthKey int64, lim BudgetLimit, usage BudgetWindowUsage, tracker *budgetRefreshDelta) {
+	e.fetchedAt = fetchedAt
+	e.dayKey = dayKey
+	e.monthKey = monthKey
+	e.limit = lim
+	e.base = usage
+	e.deltaUSDDaily = tracker.usdDaily
+	e.deltaUSDMonthly = tracker.usdMonthly
+	e.deltaTokensDaily = tracker.tokensDaily
+}
+
+type budgetLRUCache struct {
+	entries map[budgetScopeKey]*budgetCacheEntry
+	head    *budgetCacheEntry
+	tail    *budgetCacheEntry
+}
+
+func (c *budgetLRUCache) moveToFront(e *budgetCacheEntry) {
+	if c.head == e {
+		return
+	}
+	c.unlink(e)
+	c.pushFront(e)
+}
+
+func (c *budgetLRUCache) insertFront(e *budgetCacheEntry) {
+	if c.entries == nil {
+		c.entries = map[budgetScopeKey]*budgetCacheEntry{}
+	}
+	c.entries[e.key] = e
+	c.pushFront(e)
+}
+
+func (c *budgetLRUCache) pushFront(e *budgetCacheEntry) {
+	e.prev = nil
+	e.next = c.head
+	if c.head != nil {
+		c.head.prev = e
+	} else {
+		c.tail = e
+	}
+	c.head = e
+}
+
+func (c *budgetLRUCache) unlink(e *budgetCacheEntry) {
+	if e.prev != nil {
+		e.prev.next = e.next
+	} else {
+		c.head = e.next
+	}
+	if e.next != nil {
+		e.next.prev = e.prev
+	} else {
+		c.tail = e.prev
+	}
+	e.prev = nil
+	e.next = nil
+}
+
+func (c *budgetLRUCache) evictForSpace(now time.Time, dayKey, monthKey int64, ttl time.Duration, maxProbe int) int {
+	if c.tail == nil {
+		return 0
+	}
+	evicted := 0
+	cur := c.tail
+	for probed := 0; cur != nil && probed < maxProbe; probed++ {
+		prev := cur.prev
+		if cur.dayKey != dayKey || cur.monthKey != monthKey || now.Sub(cur.fetchedAt) >= ttl {
+			c.unlink(cur)
+			delete(c.entries, cur.key)
+			evicted++
+		}
+		cur = prev
+	}
+	if evicted > 0 {
+		return evicted
+	}
+	victim := c.tail
+	c.unlink(victim)
+	delete(c.entries, victim.key)
+	return 1
+}
+
+type pendingEntry struct {
+	occurredAtMicros int64
+	usd              float64
+	tokens           int64
+	dayKey           int64
+	monthKey         int64
+}
+
+type pendingScope struct {
+	key              budgetScopeKey
+	committedHeapIdx int
+	hasSingle        bool
+	singleID         uint64
+	singleEntry      pendingEntry
+	uncommitted      map[uint64]pendingEntry
+	committed        []pendingEntry
+}
+
+func (s *pendingScope) empty() bool {
+	return !s.hasSingle && len(s.uncommitted) == 0 && len(s.committed) == 0
+}
+
+func (s *pendingScope) addUncommitted(id uint64, entry pendingEntry) {
+	if !s.hasSingle && len(s.uncommitted) == 0 {
+		s.hasSingle = true
+		s.singleID = id
+		s.singleEntry = entry
+		return
+	}
+	if s.uncommitted == nil {
+		s.uncommitted = make(map[uint64]pendingEntry, 4)
+	}
+	s.uncommitted[id] = entry
+}
+
+func (s *pendingScope) takeUncommitted(id uint64) (pendingEntry, bool) {
+	if s.hasSingle && s.singleID == id {
+		s.hasSingle = false
+		return s.singleEntry, true
+	}
+	if len(s.uncommitted) == 0 {
+		return pendingEntry{}, false
+	}
+	entry, ok := s.uncommitted[id]
+	if ok {
+		delete(s.uncommitted, id)
+	}
+	return entry, ok
+}
+
+func (s *pendingScope) pushCommitted(entry pendingEntry) {
+	s.committed = append(s.committed, entry)
+	i := len(s.committed) - 1
+	for i > 0 {
+		parent := (i - 1) / 2
+		if s.committed[parent].occurredAtMicros <= s.committed[i].occurredAtMicros {
+			break
+		}
+		s.committed[parent], s.committed[i] = s.committed[i], s.committed[parent]
+		i = parent
+	}
+}
+
+func (s *pendingScope) popCommittedMin() {
+	n := len(s.committed) - 1
+	if n <= 0 {
+		s.committed = s.committed[:0]
+		return
+	}
+	s.committed[0] = s.committed[n]
+	s.committed = s.committed[:n]
+	i := 0
+	for {
+		left := 2*i + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && s.committed[right].occurredAtMicros < s.committed[left].occurredAtMicros {
+			smallest = right
+		}
+		if s.committed[i].occurredAtMicros <= s.committed[smallest].occurredAtMicros {
+			break
+		}
+		s.committed[i], s.committed[smallest] = s.committed[smallest], s.committed[i]
+		i = smallest
+	}
+}
+
+func (s *pendingScope) pruneCommitted(cutoffMicros int64) {
+	for len(s.committed) > 0 && sqlSnapshotCoversMicros(s.committed[0].occurredAtMicros, cutoffMicros) {
+		s.popCommittedMin()
+	}
+	if len(s.committed) == 0 && cap(s.committed) > 64 {
+		s.committed = nil
+	}
 }
 
 type budgetRefreshDelta struct {
-	dayKey      string
-	monthKey    string
-	cutoff      time.Time
-	usdDaily    float64
-	usdMonthly  float64
-	tokensDaily int64
+	dayKey       int64
+	monthKey     int64
+	cutoffMicros int64
+	usdDaily     float64
+	usdMonthly   float64
+	tokensDaily  int64
 }
 
-func (d *budgetRefreshDelta) addAmount(dayKey, monthKey string, usd float64, tokens int64) {
+func (d *budgetRefreshDelta) addAmount(dayKey, monthKey int64, usd float64, tokens int64) {
 	if d.dayKey == dayKey {
 		d.usdDaily += usd
 		d.tokensDaily += tokens
@@ -150,54 +305,27 @@ func (d *budgetRefreshDelta) addAmount(dayKey, monthKey string, usd float64, tok
 	}
 }
 
-func (d *budgetRefreshDelta) add(occurredAt time.Time, dayKey, monthKey string, usd float64, tokens int64) {
-	if occurredAt.Before(d.cutoff) {
+func (d *budgetRefreshDelta) add(occurredAtMicros, dayKey, monthKey int64, usd float64, tokens int64) {
+	if sqlSnapshotCoversMicros(occurredAtMicros, d.cutoffMicros) {
 		return
 	}
 	d.addAmount(dayKey, monthKey, usd, tokens)
 }
 
+func sqlSnapshotCoversMicros(occurredAtMicros, cutoffMicros int64) bool {
+	return occurredAtMicros < cutoffMicros
+}
+
 func sqlSnapshotCovers(occurredAt, cutoff time.Time) bool {
-	return occurredAt.UTC().Truncate(time.Microsecond).Before(cutoff.UTC().Truncate(time.Microsecond))
+	return sqlSnapshotCoversMicros(occurredAt.UnixMicro(), cutoff.UnixMicro())
 }
 
-func snapshotPendingForRefresh(pending map[string]map[uint64]*pendingSpend, key string, tracker *budgetRefreshDelta) {
-	m := pending[key]
-	if len(m) == 0 {
-		return
-	}
-	for id, ps := range m {
-		if ps.committed && sqlSnapshotCovers(ps.occurredAt, tracker.cutoff) {
-			delete(m, id)
-			continue
-		}
-		tracker.addAmount(ps.dayKey, ps.monthKey, ps.usd, ps.tokens)
-	}
-	if len(m) == 0 {
-		delete(pending, key)
-	}
-}
-
-func pruneCommittedPending(pending map[string]map[uint64]*pendingSpend, key string, now time.Time) {
-	m := pending[key]
-	if len(m) == 0 {
-		return
-	}
-	for id, ps := range m {
-		if ps.committed && sqlSnapshotCovers(ps.occurredAt, now) {
-			delete(m, id)
-		}
-	}
-	if len(m) == 0 {
-		delete(pending, key)
-	}
-}
-
-func removeRefreshDelta(m map[string][]*budgetRefreshDelta, key string, target *budgetRefreshDelta) {
+func removeRefreshDelta(m map[budgetScopeKey][]*budgetRefreshDelta, key budgetScopeKey, target *budgetRefreshDelta) {
 	list := m[key]
 	for i, item := range list {
 		if item == target {
 			list[i] = list[len(list)-1]
+			list[len(list)-1] = nil
 			list = list[:len(list)-1]
 			break
 		}
@@ -209,36 +337,435 @@ func removeRefreshDelta(m map[string][]*budgetRefreshDelta, key string, target *
 	}
 }
 
-type BudgetGuard struct {
-	store    BudgetStore
-	clock    clock.Clock
-	cacheTTL time.Duration
+type budgetScopeShard struct {
+	mu            sync.Mutex
+	nextSpendID   uint64
+	cache         budgetLRUCache
+	pending       map[budgetScopeKey]*pendingScope
+	freeScope     *pendingScope
+	committedHeap []*pendingScope
+	refreshing    map[budgetScopeKey][]*budgetRefreshDelta
+	flight        singleflight.Group
+	_             [24]byte
+}
 
-	mu             sync.Mutex
-	nextSpendID    uint64
-	inflight       map[string]int32
-	projCache      map[string]*budgetCacheEntry
-	vkCache        map[string]*budgetCacheEntry
-	projPending    map[string]map[uint64]*pendingSpend
-	vkPending      map[string]map[uint64]*pendingSpend
-	projRefreshing map[string][]*budgetRefreshDelta
-	vkRefreshing   map[string][]*budgetRefreshDelta
-	projFlight     singleflight.Group
-	vkFlight       singleflight.Group
+func (sh *budgetScopeShard) acquirePendingScopeLocked(key budgetScopeKey) *pendingScope {
+	var sc *pendingScope
+	if sh.freeScope != nil {
+		sc = sh.freeScope
+		sh.freeScope = nil
+	} else {
+		sc = &pendingScope{}
+	}
+	sc.key = key
+	sc.committedHeapIdx = -1
+	return sc
+}
+
+func (sh *budgetScopeShard) releasePendingScopeLocked(key budgetScopeKey, sc *pendingScope) {
+	if sc.committedHeapIdx >= 0 {
+		sh.removeCommittedHeapAtLocked(sc.committedHeapIdx)
+	}
+	delete(sh.pending, key)
+	if sh.freeScope == nil {
+		sc.key = budgetScopeKey{}
+		sc.committedHeapIdx = -1
+		sc.hasSingle = false
+		sc.singleID = 0
+		sc.singleEntry = pendingEntry{}
+		sc.uncommitted = nil
+		if cap(sc.committed) > 64 {
+			sc.committed = nil
+		} else {
+			sc.committed = sc.committed[:0]
+		}
+		sh.freeScope = sc
+	}
+}
+
+func (sh *budgetScopeShard) syncCommittedHeapLocked(sc *pendingScope) {
+	if len(sc.committed) == 0 {
+		if sc.committedHeapIdx >= 0 {
+			sh.removeCommittedHeapAtLocked(sc.committedHeapIdx)
+		}
+		return
+	}
+	if sc.committedHeapIdx < 0 {
+		sc.committedHeapIdx = len(sh.committedHeap)
+		sh.committedHeap = append(sh.committedHeap, sc)
+		sh.siftUpCommittedHeapLocked(sc.committedHeapIdx)
+		return
+	}
+	sh.fixCommittedHeapLocked(sc.committedHeapIdx)
+}
+
+func (sh *budgetScopeShard) removeCommittedHeapAtLocked(idx int) {
+	n := len(sh.committedHeap) - 1
+	removed := sh.committedHeap[idx]
+	removed.committedHeapIdx = -1
+	if idx == n {
+		sh.committedHeap[n] = nil
+		sh.committedHeap = sh.committedHeap[:n]
+		if len(sh.committedHeap) == 0 && cap(sh.committedHeap) > 64 {
+			sh.committedHeap = nil
+		}
+		return
+	}
+	last := sh.committedHeap[n]
+	sh.committedHeap[idx] = last
+	last.committedHeapIdx = idx
+	sh.committedHeap[n] = nil
+	sh.committedHeap = sh.committedHeap[:n]
+	sh.fixCommittedHeapLocked(idx)
+}
+
+func (sh *budgetScopeShard) fixCommittedHeapLocked(idx int) {
+	if !sh.siftDownCommittedHeapLocked(idx) {
+		sh.siftUpCommittedHeapLocked(idx)
+	}
+}
+
+func (sh *budgetScopeShard) siftUpCommittedHeapLocked(i int) {
+	for i > 0 {
+		parent := (i - 1) / 2
+		if sh.committedHeap[parent].committed[0].occurredAtMicros <= sh.committedHeap[i].committed[0].occurredAtMicros {
+			break
+		}
+		sh.committedHeap[parent], sh.committedHeap[i] = sh.committedHeap[i], sh.committedHeap[parent]
+		sh.committedHeap[parent].committedHeapIdx = parent
+		sh.committedHeap[i].committedHeapIdx = i
+		i = parent
+	}
+}
+
+func (sh *budgetScopeShard) siftDownCommittedHeapLocked(i int) bool {
+	start := i
+	n := len(sh.committedHeap)
+	for {
+		left := 2*i + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && sh.committedHeap[right].committed[0].occurredAtMicros < sh.committedHeap[left].committed[0].occurredAtMicros {
+			smallest = right
+		}
+		if sh.committedHeap[i].committed[0].occurredAtMicros <= sh.committedHeap[smallest].committed[0].occurredAtMicros {
+			break
+		}
+		sh.committedHeap[i], sh.committedHeap[smallest] = sh.committedHeap[smallest], sh.committedHeap[i]
+		sh.committedHeap[i].committedHeapIdx = i
+		sh.committedHeap[smallest].committedHeapIdx = smallest
+		i = smallest
+	}
+	return i > start
+}
+
+func (sh *budgetScopeShard) pruneDormantCommittedLocked(nowMicros int64, budget int) {
+	pruned := 0
+	for pruned < budget && len(sh.committedHeap) > 0 {
+		sc := sh.committedHeap[0]
+		if !sqlSnapshotCoversMicros(sc.committed[0].occurredAtMicros, nowMicros) {
+			break
+		}
+		for pruned < budget && len(sc.committed) > 0 && sqlSnapshotCoversMicros(sc.committed[0].occurredAtMicros, nowMicros) {
+			sc.popCommittedMin()
+			pruned++
+		}
+		if len(sc.committed) == 0 {
+			if cap(sc.committed) > 64 {
+				sc.committed = nil
+			}
+			sh.removeCommittedHeapAtLocked(0)
+			if sc.empty() {
+				sh.releasePendingScopeLocked(sc.key, sc)
+			}
+			continue
+		}
+		sh.fixCommittedHeapLocked(0)
+	}
+}
+
+func (sh *budgetScopeShard) recordPending(key budgetScopeKey, entry pendingEntry, nowMicros int64) uint64 {
+	sh.mu.Lock()
+	sh.nextSpendID++
+	id := sh.nextSpendID
+	if sh.pending == nil {
+		sh.pending = map[budgetScopeKey]*pendingScope{}
+	}
+	sc := sh.pending[key]
+	if sc == nil {
+		sc = sh.acquirePendingScopeLocked(key)
+		sh.pending[key] = sc
+	} else {
+		sc.pruneCommitted(nowMicros)
+		sh.syncCommittedHeapLocked(sc)
+	}
+	sc.addUncommitted(id, entry)
+	if len(sh.committedHeap) > 0 {
+		sh.pruneDormantCommittedLocked(nowMicros, maxDormantCommittedPrune)
+	}
+	if e := sh.cache.entries[key]; e != nil {
+		e.addDelta(entry.dayKey, entry.monthKey, entry.usd, entry.tokens)
+	}
+	for _, r := range sh.refreshing[key] {
+		r.addAmount(entry.dayKey, entry.monthKey, entry.usd, entry.tokens)
+	}
+	sh.mu.Unlock()
+	return id
+}
+
+func (sh *budgetScopeShard) finishPending(key budgetScopeKey, id uint64, committed bool, doneAtMicros int64) {
+	sh.mu.Lock()
+	sc := sh.pending[key]
+	if sc == nil {
+		if len(sh.committedHeap) > 0 {
+			sh.pruneDormantCommittedLocked(doneAtMicros, maxDormantCommittedPrune)
+		}
+		sh.mu.Unlock()
+		return
+	}
+	entry, ok := sc.takeUncommitted(id)
+	if !ok {
+		if len(sh.committedHeap) > 0 {
+			sh.pruneDormantCommittedLocked(doneAtMicros, maxDormantCommittedPrune)
+		}
+		sh.mu.Unlock()
+		return
+	}
+	if committed && !sqlSnapshotCoversMicros(entry.occurredAtMicros, doneAtMicros) {
+		sc.pushCommitted(entry)
+		sh.syncCommittedHeapLocked(sc)
+	}
+	if sc.empty() {
+		sh.releasePendingScopeLocked(key, sc)
+	}
+	if len(sh.committedHeap) > 0 {
+		sh.pruneDormantCommittedLocked(doneAtMicros, maxDormantCommittedPrune)
+	}
+	sh.mu.Unlock()
+}
+
+func (sh *budgetScopeShard) recordSpend(key budgetScopeKey, occurredAtMicros, dayKey, monthKey int64, usd float64, tokens int64) {
+	sh.mu.Lock()
+	if e := sh.cache.entries[key]; e != nil {
+		e.addDelta(dayKey, monthKey, usd, tokens)
+	}
+	for _, r := range sh.refreshing[key] {
+		r.add(occurredAtMicros, dayKey, monthKey, usd, tokens)
+	}
+	sh.mu.Unlock()
+}
+
+func (sh *budgetScopeShard) snapshotPendingForRefreshLocked(key budgetScopeKey, tracker *budgetRefreshDelta) {
+	if sc := sh.pending[key]; sc != nil {
+		sc.pruneCommitted(tracker.cutoffMicros)
+		sh.syncCommittedHeapLocked(sc)
+		for i := range sc.committed {
+			ps := sc.committed[i]
+			tracker.addAmount(ps.dayKey, ps.monthKey, ps.usd, ps.tokens)
+		}
+		if sc.hasSingle {
+			tracker.addAmount(sc.singleEntry.dayKey, sc.singleEntry.monthKey, sc.singleEntry.usd, sc.singleEntry.tokens)
+		}
+		for _, ps := range sc.uncommitted {
+			tracker.addAmount(ps.dayKey, ps.monthKey, ps.usd, ps.tokens)
+		}
+		if sc.empty() {
+			sh.releasePendingScopeLocked(key, sc)
+		}
+	}
+	if len(sh.committedHeap) > 0 {
+		sh.pruneDormantCommittedLocked(tracker.cutoffMicros, maxDormantCommittedPrune)
+	}
+}
+
+type budgetScopeTable struct {
+	seedTenant  maphash.Seed
+	seedScope   maphash.Seed
+	maxEntries  int
+	total       atomic.Int64
+	evictCursor atomic.Uint64
+	_           [88]byte
+	shards      [budgetGuardShards]budgetScopeShard
+}
+
+func (t *budgetScopeTable) capacity() int {
+	if t.maxEntries > 0 {
+		return t.maxEntries
+	}
+	return maxBudgetCacheEntries
+}
+
+func fnv1aString(h uint64, s string) uint64 {
+	for i := range len(s) {
+		h ^= uint64(s[i])
+		h *= 1099511628211
+	}
+	return h
+}
+
+func (t *budgetScopeTable) shardIndex(key budgetScopeKey) uint64 {
+	if t.seedTenant != (maphash.Seed{}) {
+		h := maphash.String(t.seedTenant, key.tenantID) ^ maphash.String(t.seedScope, key.scopeID)
+		return h & (budgetGuardShards - 1)
+	}
+	h := fnv1aString(14695981039346656037, key.tenantID)
+	h = fnv1aString(h^0xff, key.scopeID)
+	return h & (budgetGuardShards - 1)
+}
+
+func (t *budgetScopeTable) lookup(sh *budgetScopeShard, key budgetScopeKey, now time.Time, dayKey, monthKey int64, ttl time.Duration) (BudgetLimit, BudgetWindowUsage, bool) {
+	sh.mu.Lock()
+	if len(sh.committedHeap) > 0 {
+		sh.pruneDormantCommittedLocked(now.UnixMicro(), maxDormantCommittedPrune)
+	}
+	if e := sh.cache.entries[key]; e != nil && e.dayKey == dayKey && e.monthKey == monthKey && now.Sub(e.fetchedAt) < ttl {
+		sh.cache.moveToFront(e)
+		lim, usage := e.limit, e.effectiveUsage()
+		sh.mu.Unlock()
+		return lim, usage, true
+	}
+	sh.mu.Unlock()
+	return BudgetLimit{}, BudgetWindowUsage{}, false
+}
+
+func (t *budgetScopeTable) tryReserveSlot() bool {
+	limit := int64(t.capacity())
+	for {
+		cur := t.total.Load()
+		if cur >= limit {
+			return false
+		}
+		if t.total.CompareAndSwap(cur, cur+1) {
+			return true
+		}
+	}
+}
+
+func (t *budgetScopeTable) evictOneFromOtherShard(skipIdx uint64, now time.Time, dayKey, monthKey int64, ttl time.Duration) bool {
+	start := t.evictCursor.Add(1)
+	for offset := range uint64(budgetGuardShards) {
+		idx := (start + offset) & (budgetGuardShards - 1)
+		if idx == skipIdx {
+			continue
+		}
+		other := &t.shards[idx]
+		other.mu.Lock()
+		evicted := other.cache.evictForSpace(now, dayKey, monthKey, ttl, maxExpiredEvictProbe)
+		if evicted > 1 {
+			t.total.Add(-int64(evicted - 1))
+		}
+		other.mu.Unlock()
+		if evicted > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *budgetScopeTable) storeEntry(
+	shardIdx uint64,
+	key budgetScopeKey,
+	fetchedAt time.Time,
+	dayKey, monthKey int64,
+	lim BudgetLimit,
+	usage BudgetWindowUsage,
+	tracker *budgetRefreshDelta,
+	ttl time.Duration,
+) BudgetWindowUsage {
+	sh := &t.shards[shardIdx]
+	sh.mu.Lock()
+	for {
+		if existing := sh.cache.entries[key]; existing != nil {
+			existing.applyRefresh(fetchedAt, dayKey, monthKey, lim, usage, tracker)
+			sh.cache.moveToFront(existing)
+			effective := existing.effectiveUsage()
+			removeRefreshDelta(sh.refreshing, key, tracker)
+			sh.mu.Unlock()
+			return effective
+		}
+
+		reserved := t.tryReserveSlot()
+		if !reserved {
+			if evicted := sh.cache.evictForSpace(fetchedAt, dayKey, monthKey, ttl, maxExpiredEvictProbe); evicted > 0 {
+				if evicted > 1 {
+					t.total.Add(-int64(evicted - 1))
+				}
+				reserved = true
+			}
+		}
+
+		if reserved {
+			entry := &budgetCacheEntry{key: key}
+			entry.applyRefresh(fetchedAt, dayKey, monthKey, lim, usage, tracker)
+			sh.cache.insertFront(entry)
+			effective := entry.effectiveUsage()
+			removeRefreshDelta(sh.refreshing, key, tracker)
+			sh.mu.Unlock()
+			return effective
+		}
+
+		sh.mu.Unlock()
+		claimedFromOther := t.evictOneFromOtherShard(shardIdx, fetchedAt, dayKey, monthKey, ttl)
+		sh.mu.Lock()
+		if claimedFromOther {
+			if existing := sh.cache.entries[key]; existing != nil {
+				t.total.Add(-1)
+				existing.applyRefresh(fetchedAt, dayKey, monthKey, lim, usage, tracker)
+				sh.cache.moveToFront(existing)
+				effective := existing.effectiveUsage()
+				removeRefreshDelta(sh.refreshing, key, tracker)
+				sh.mu.Unlock()
+				return effective
+			}
+			entry := &budgetCacheEntry{key: key}
+			entry.applyRefresh(fetchedAt, dayKey, monthKey, lim, usage, tracker)
+			sh.cache.insertFront(entry)
+			effective := entry.effectiveUsage()
+			removeRefreshDelta(sh.refreshing, key, tracker)
+			sh.mu.Unlock()
+			return effective
+		}
+		sh.mu.Unlock()
+		runtime.Gosched()
+		sh.mu.Lock()
+	}
+}
+
+type inflightShard struct {
+	mu     sync.Mutex
+	counts map[string]int32
+	_      [112]byte
+}
+
+type BudgetGuard struct {
+	store        BudgetStore
+	clock        clock.Clock
+	cacheTTL     time.Duration
+	inflightSeed maphash.Seed
+	_            [88]byte
+	inflight     [budgetGuardShards]inflightShard
+	proj         budgetScopeTable
+	vk           budgetScopeTable
 }
 
 func NewBudgetGuard(store BudgetStore, clk clock.Clock) *BudgetGuard {
 	return &BudgetGuard{
-		store:          store,
-		clock:          clk,
-		cacheTTL:       defaultBudgetCacheTTL,
-		inflight:       map[string]int32{},
-		projCache:      map[string]*budgetCacheEntry{},
-		vkCache:        map[string]*budgetCacheEntry{},
-		projPending:    map[string]map[uint64]*pendingSpend{},
-		vkPending:      map[string]map[uint64]*pendingSpend{},
-		projRefreshing: map[string][]*budgetRefreshDelta{},
-		vkRefreshing:   map[string][]*budgetRefreshDelta{},
+		store:        store,
+		clock:        clk,
+		cacheTTL:     defaultBudgetCacheTTL,
+		inflightSeed: maphash.MakeSeed(),
+		proj: budgetScopeTable{
+			seedTenant: maphash.MakeSeed(),
+			seedScope:  maphash.MakeSeed(),
+			maxEntries: maxBudgetCacheEntries,
+		},
+		vk: budgetScopeTable{
+			seedTenant: maphash.MakeSeed(),
+			seedScope:  maphash.MakeSeed(),
+			maxEntries: maxBudgetCacheEntries,
+		},
 	}
 }
 
@@ -249,11 +776,50 @@ func (g *BudgetGuard) now() time.Time {
 	return time.Now().UTC()
 }
 
-func utcBudgetWindows(now time.Time) (dayStart, monthStart time.Time, dayKey, monthKey string) {
-	u := now.UTC()
-	dayStart = time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
-	monthStart = time.Date(u.Year(), u.Month(), 1, 0, 0, 0, 0, time.UTC)
-	return dayStart, monthStart, dayStart.Format("2006-01-02"), monthStart.Format("2006-01")
+func (g *BudgetGuard) ttl() time.Duration {
+	if g.cacheTTL > 0 {
+		return g.cacheTTL
+	}
+	return defaultBudgetCacheTTL
+}
+
+func (g *BudgetGuard) inflightShardFor(vkID string) *inflightShard {
+	var h uint64
+	if g.inflightSeed != (maphash.Seed{}) {
+		h = maphash.String(g.inflightSeed, vkID)
+	} else {
+		h = fnv1aString(14695981039346656037, vkID)
+	}
+	return &g.inflight[h&(budgetGuardShards-1)]
+}
+
+func utcBudgetWindowKeys(now time.Time) (dayKey, monthKey int64) {
+	y, m, d := now.UTC().Date()
+	monthKey = int64(y)*100 + int64(m)
+	dayKey = monthKey*100 + int64(d)
+	return dayKey, monthKey
+}
+
+func utcBudgetWindowStarts(now time.Time) (dayStart, monthStart time.Time) {
+	y, m, d := now.UTC().Date()
+	dayStart = time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	monthStart = time.Date(y, m, 1, 0, 0, 0, 0, time.UTC)
+	return dayStart, monthStart
+}
+
+func budgetFlightKey(key budgetScopeKey, dayKey, monthKey int64) string {
+	var buf [96]byte
+	b := buf[:0]
+	b = strconv.AppendInt(b, dayKey, 10)
+	b = append(b, '|')
+	b = strconv.AppendInt(b, monthKey, 10)
+	b = append(b, '|')
+	b = strconv.AppendInt(b, int64(len(key.tenantID)), 10)
+	b = append(b, ':')
+	b = append(b, key.tenantID...)
+	b = append(b, ':')
+	b = append(b, key.scopeID...)
+	return string(b)
 }
 
 const budgetWarnThresholdRatio = 0.80
@@ -286,10 +852,13 @@ func budgetExceeded(limit BudgetLimit, usage BudgetWindowUsage) bool {
 
 func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (BudgetDecision, error) {
 	if g == nil {
-		return BudgetDecision{Allowed: true, Release: func() {}}, nil
+		return BudgetDecision{Allowed: true, Release: noopRelease}, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return BudgetDecision{Release: noopRelease}, err
 	}
 	now := g.now()
-	dayStart, monthStart, dayKey, monthKey := utcBudgetWindows(now)
+	dayKey, monthKey := utcBudgetWindowKeys(now)
 
 	var thresholdWarning bool
 	var thresholdScope string
@@ -299,9 +868,9 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 		BudgetTokensDaily: mc.BudgetTokensDaily,
 	}
 	if mc.VirtualKeyID != "" && vkLimit.hasSpendLimit() && g.store != nil {
-		usage, err := g.getVirtualKeyUsage(ctx, mc.TenantID, mc.VirtualKeyID, now, dayStart, monthStart, dayKey, monthKey)
+		usage, err := g.getVirtualKeyUsage(ctx, mc.TenantID, mc.VirtualKeyID, now, dayKey, monthKey)
 		if err != nil {
-			return BudgetDecision{}, err
+			return BudgetDecision{Release: noopRelease}, err
 		}
 		if budgetExceeded(vkLimit, usage) {
 			return BudgetDecision{
@@ -310,7 +879,7 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 				HTTPStatus: 429,
 				ErrCode:    errs.CodeQuotaExceeded,
 				Message:    "model API key budget exceeded",
-				Release:    func() {},
+				Release:    noopRelease,
 			}, nil
 		}
 		if budgetNearThreshold(vkLimit, usage) {
@@ -320,9 +889,9 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 	}
 
 	if mc.TenantID != "" && mc.ProjectID != "" && g.store != nil {
-		projLimit, projUsage, err := g.getProjectBudgetAndUsage(ctx, mc.TenantID, mc.ProjectID, now, dayStart, monthStart, dayKey, monthKey)
+		projLimit, projUsage, err := g.getProjectBudgetAndUsage(ctx, mc.TenantID, mc.ProjectID, now, dayKey, monthKey)
 		if err != nil {
-			return BudgetDecision{}, err
+			return BudgetDecision{Release: noopRelease}, err
 		}
 		if projLimit.hasSpendLimit() && budgetExceeded(projLimit, projUsage) {
 			return BudgetDecision{
@@ -331,7 +900,7 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 				HTTPStatus: 429,
 				ErrCode:    errs.CodeQuotaExceeded,
 				Message:    "project LLM budget exceeded",
-				Release:    func() {},
+				Release:    noopRelease,
 			}, nil
 		}
 		if !thresholdWarning && projLimit.hasSpendLimit() && budgetNearThreshold(projLimit, projUsage) {
@@ -340,36 +909,50 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 		}
 	}
 
-	release := func() {}
+	release := noopRelease
 	if mc.VirtualKeyID != "" && mc.MaxConcurrency != nil && *mc.MaxConcurrency > 0 {
+		if err := ctx.Err(); err != nil {
+			return BudgetDecision{Release: noopRelease}, err
+		}
 		limit := *mc.MaxConcurrency
-		g.mu.Lock()
-		cur := g.inflight[mc.VirtualKeyID]
+		sh := g.inflightShardFor(mc.VirtualKeyID)
+		sh.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			sh.mu.Unlock()
+			return BudgetDecision{Release: noopRelease}, err
+		}
+		cur := sh.counts[mc.VirtualKeyID]
 		if cur >= limit {
-			g.mu.Unlock()
+			sh.mu.Unlock()
 			return BudgetDecision{
 				Allowed:    false,
 				Reason:     "concurrency_exceeded",
 				HTTPStatus: 429,
 				ErrCode:    errs.CodeRateLimited,
 				Message:    "model API key max concurrency exceeded",
-				Release:    func() {},
+				Release:    noopRelease,
 			}, nil
 		}
-		g.inflight[mc.VirtualKeyID] = cur + 1
-		g.mu.Unlock()
-		var once sync.Once
+		if sh.counts == nil {
+			sh.counts = map[string]int32{}
+		}
+		sh.counts[mc.VirtualKeyID] = cur + 1
+		sh.mu.Unlock()
+		released := false
 		vkID := mc.VirtualKeyID
 		release = func() {
-			once.Do(func() {
-				g.mu.Lock()
-				if n := g.inflight[vkID]; n <= 1 {
-					delete(g.inflight, vkID)
-				} else {
-					g.inflight[vkID] = n - 1
-				}
-				g.mu.Unlock()
-			})
+			sh.mu.Lock()
+			if released {
+				sh.mu.Unlock()
+				return
+			}
+			released = true
+			if n := sh.counts[vkID]; n <= 1 {
+				delete(sh.counts, vkID)
+			} else {
+				sh.counts[vkID] = n - 1
+			}
+			sh.mu.Unlock()
 		}
 	}
 
@@ -381,66 +964,66 @@ func (g *BudgetGuard) CheckAndAcquire(ctx context.Context, mc ModelCaller) (Budg
 	}, nil
 }
 
+// external: PostgreSQL BudgetStore queries snapshot by occurred_at without row/event IDs, and upstream LLM tokens are already spent before DB persistence runs.
+// Fail-closed contracts: (1) a concurrent DB commit and budget refresh may temporarily over-count a spend until the next cacheTTL (<=15s) refresh self-heals, and
+// (2) finish(false) releases the pending tracker while intentionally retaining the cached/refresh delta for the current TTL because upstream spend already occurred.
 func (g *BudgetGuard) BeginPendingSpend(tenantID, projectID, virtualKeyID string, occurredAt time.Time, usd float64, tokens int64) func(committed bool) {
-	if g == nil || (usd <= 0 && tokens <= 0) {
-		return func(bool) {}
+	if g == nil || (usd <= 0 && tokens <= 0) || tenantID == "" {
+		return noopFinishPending
 	}
+	hasProj := projectID != ""
+	hasVK := virtualKeyID != ""
+	if !hasProj && !hasVK {
+		return noopFinishPending
+	}
+
 	now := g.now()
 	if occurredAt.IsZero() {
 		occurredAt = now
 	} else {
 		occurredAt = occurredAt.UTC()
 	}
-	_, _, dayKey, monthKey := utcBudgetWindows(occurredAt)
-
-	var pKey, vkKey string
-	if tenantID != "" && projectID != "" {
-		pKey = tenantID + "|" + projectID
-	}
-	if tenantID != "" && virtualKeyID != "" {
-		vkKey = tenantID + "|" + virtualKeyID
-	}
-	if pKey == "" && vkKey == "" {
-		return func(bool) {}
+	dayKey, monthKey := utcBudgetWindowKeys(occurredAt)
+	nowMicros := now.UnixMicro()
+	entry := pendingEntry{
+		occurredAtMicros: occurredAt.UnixMicro(),
+		usd:              usd,
+		tokens:           tokens,
+		dayKey:           dayKey,
+		monthKey:         monthKey,
 	}
 
-	g.mu.Lock()
-	g.nextSpendID++
-	id := g.nextSpendID
-	ps := &pendingSpend{
-		id:         id,
-		occurredAt: occurredAt,
-		dayKey:     dayKey,
-		monthKey:   monthKey,
-		usd:        usd,
-		tokens:     tokens,
+	var pKey, vkKey budgetScopeKey
+	var pShard, vkShard *budgetScopeShard
+	var pID, vkID uint64
+	if hasProj {
+		pKey = budgetScopeKey{tenantID: tenantID, scopeID: projectID}
+		pShard = &g.proj.shards[g.proj.shardIndex(pKey)]
+		pID = pShard.recordPending(pKey, entry, nowMicros)
 	}
-	if pKey != "" {
-		recordPendingScope(&g.projPending, g.projCache, g.projRefreshing, pKey, id, ps, now)
+	if hasVK {
+		vkKey = budgetScopeKey{tenantID: tenantID, scopeID: virtualKeyID}
+		vkShard = &g.vk.shards[g.vk.shardIndex(vkKey)]
+		vkID = vkShard.recordPending(vkKey, entry, nowMicros)
 	}
-	if vkKey != "" {
-		recordPendingScope(&g.vkPending, g.vkCache, g.vkRefreshing, vkKey, id, ps, now)
-	}
-	g.mu.Unlock()
 
-	var once sync.Once
+	var finishMu sync.Mutex
+	finished := false
 	return func(committed bool) {
-		once.Do(func() {
-			doneAt := g.now()
-			g.mu.Lock()
-			defer g.mu.Unlock()
-			drop := !committed || sqlSnapshotCovers(ps.occurredAt, doneAt)
-			if !drop {
-				ps.committed = true
-				return
-			}
-			if pKey != "" {
-				deletePendingScope(g.projPending, pKey, id)
-			}
-			if vkKey != "" {
-				deletePendingScope(g.vkPending, vkKey, id)
-			}
-		})
+		finishMu.Lock()
+		if finished {
+			finishMu.Unlock()
+			return
+		}
+		finished = true
+		doneAtMicros := g.now().UnixMicro()
+		if pShard != nil {
+			pShard.finishPending(pKey, pID, committed, doneAtMicros)
+		}
+		if vkShard != nil {
+			vkShard.finishPending(vkKey, vkID, committed, doneAtMicros)
+		}
+		finishMu.Unlock()
 	}
 }
 
@@ -452,7 +1035,7 @@ func (g *BudgetGuard) RecordSpend(tenantID, projectID, virtualKeyID string, usd 
 }
 
 func (g *BudgetGuard) RecordSpendAt(tenantID, projectID, virtualKeyID string, occurredAt time.Time, usd float64, tokens int64) {
-	if g == nil || (usd <= 0 && tokens <= 0) {
+	if g == nil || (usd <= 0 && tokens <= 0) || tenantID == "" {
 		return
 	}
 	if occurredAt.IsZero() {
@@ -460,14 +1043,15 @@ func (g *BudgetGuard) RecordSpendAt(tenantID, projectID, virtualKeyID string, oc
 	} else {
 		occurredAt = occurredAt.UTC()
 	}
-	_, _, dayKey, monthKey := utcBudgetWindows(occurredAt)
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if tenantID != "" && projectID != "" {
-		recordSpendScope(g.projCache, g.projRefreshing, tenantID+"|"+projectID, occurredAt, dayKey, monthKey, usd, tokens)
+	dayKey, monthKey := utcBudgetWindowKeys(occurredAt)
+	occurredAtMicros := occurredAt.UnixMicro()
+	if projectID != "" {
+		pKey := budgetScopeKey{tenantID: tenantID, scopeID: projectID}
+		g.proj.shards[g.proj.shardIndex(pKey)].recordSpend(pKey, occurredAtMicros, dayKey, monthKey, usd, tokens)
 	}
-	if tenantID != "" && virtualKeyID != "" {
-		recordSpendScope(g.vkCache, g.vkRefreshing, tenantID+"|"+virtualKeyID, occurredAt, dayKey, monthKey, usd, tokens)
+	if virtualKeyID != "" {
+		vkKey := budgetScopeKey{tenantID: tenantID, scopeID: virtualKeyID}
+		g.vk.shards[g.vk.shardIndex(vkKey)].recordSpend(vkKey, occurredAtMicros, dayKey, monthKey, usd, tokens)
 	}
 }
 
@@ -478,40 +1062,42 @@ type projectBudgetResult struct {
 
 func (g *BudgetGuard) loadBudgetEntry(
 	ctx context.Context,
-	cachePtr *map[string]*budgetCacheEntry,
-	pending map[string]map[uint64]*pendingSpend,
-	refreshing map[string][]*budgetRefreshDelta,
-	flight *singleflight.Group,
-	key string,
-	now time.Time,
-	dayKey, monthKey string,
+	table *budgetScopeTable,
+	shardIdx uint64,
+	key budgetScopeKey,
+	dayKey, monthKey int64,
 	fetch func(ctx context.Context, cutoff time.Time) (BudgetLimit, BudgetWindowUsage, error),
 ) (BudgetLimit, BudgetWindowUsage, error) {
-	g.mu.Lock()
-	if e, ok := (*cachePtr)[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && now.Sub(e.fetchedAt) < g.cacheTTL {
-		lim, usage := e.limit, e.effectiveUsage()
-		g.mu.Unlock()
-		return lim, usage, nil
-	}
-	g.mu.Unlock()
-
-	flightKey := key + "|" + dayKey + "|" + monthKey
-	ch := flight.DoChan(flightKey, func() (any, error) {
-		g.mu.Lock()
+	sh := &table.shards[shardIdx]
+	ttl := g.ttl()
+	flightKey := budgetFlightKey(key, dayKey, monthKey)
+	ch := sh.flight.DoChan(flightKey, func() (any, error) {
+		sh.mu.Lock()
 		cutoff := g.now()
-		if e, ok := (*cachePtr)[key]; ok && e.dayKey == dayKey && e.monthKey == monthKey && cutoff.Sub(e.fetchedAt) < g.cacheTTL {
+		if e := sh.cache.entries[key]; e != nil && e.dayKey == dayKey && e.monthKey == monthKey && cutoff.Sub(e.fetchedAt) < ttl {
+			sh.cache.moveToFront(e)
 			res := projectBudgetResult{limit: e.limit, usage: e.effectiveUsage()}
-			g.mu.Unlock()
+			sh.mu.Unlock()
 			return res, nil
 		}
-		tracker := &budgetRefreshDelta{dayKey: dayKey, monthKey: monthKey, cutoff: cutoff}
-		snapshotPendingForRefresh(pending, key, tracker)
-		refreshing[key] = append(refreshing[key], tracker)
-		g.mu.Unlock()
+		tracker := &budgetRefreshDelta{
+			dayKey:       dayKey,
+			monthKey:     monthKey,
+			cutoffMicros: cutoff.UnixMicro(),
+		}
+		sh.snapshotPendingForRefreshLocked(key, tracker)
+		if sh.refreshing == nil {
+			sh.refreshing = map[budgetScopeKey][]*budgetRefreshDelta{}
+		}
+		sh.refreshing[key] = append(sh.refreshing[key], tracker)
+		sh.mu.Unlock()
+		removed := false
 		defer func() {
-			g.mu.Lock()
-			removeRefreshDelta(refreshing, key, tracker)
-			g.mu.Unlock()
+			if !removed {
+				sh.mu.Lock()
+				removeRefreshDelta(sh.refreshing, key, tracker)
+				sh.mu.Unlock()
+			}
 		}()
 
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), budgetFetchTimeout)
@@ -521,29 +1107,17 @@ func (g *BudgetGuard) loadBudgetEntry(
 			return nil, err
 		}
 		fetchedAt := g.now()
-		g.mu.Lock()
-		if len(*cachePtr) >= maxBudgetCacheEntries {
-			*cachePtr = map[string]*budgetCacheEntry{}
-		}
-		entry := &budgetCacheEntry{
-			fetchedAt:        fetchedAt,
-			dayKey:           dayKey,
-			monthKey:         monthKey,
-			limit:            lim,
-			base:             usage,
-			deltaUSDDaily:    tracker.usdDaily,
-			deltaUSDMonthly:  tracker.usdMonthly,
-			deltaTokensDaily: tracker.tokensDaily,
-		}
-		(*cachePtr)[key] = entry
-		effective := entry.effectiveUsage()
-		g.mu.Unlock()
+		effective := table.storeEntry(shardIdx, key, fetchedAt, dayKey, monthKey, lim, usage, tracker, ttl)
+		removed = true
 		return projectBudgetResult{limit: lim, usage: effective}, nil
 	})
 	select {
 	case <-ctx.Done():
 		return BudgetLimit{}, BudgetWindowUsage{}, ctx.Err()
 	case r := <-ch:
+		if err := ctx.Err(); err != nil {
+			return BudgetLimit{}, BudgetWindowUsage{}, err
+		}
 		if r.Err != nil {
 			return BudgetLimit{}, BudgetWindowUsage{}, r.Err
 		}
@@ -552,15 +1126,27 @@ func (g *BudgetGuard) loadBudgetEntry(
 	}
 }
 
-func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, projectID string, now, dayStart, monthStart time.Time, dayKey, monthKey string) (BudgetLimit, BudgetWindowUsage, error) {
-	return g.loadBudgetEntry(ctx, &g.projCache, g.projPending, g.projRefreshing, &g.projFlight, tenantID+"|"+projectID, now, dayKey, monthKey,
+func (g *BudgetGuard) getProjectBudgetAndUsage(ctx context.Context, tenantID, projectID string, now time.Time, dayKey, monthKey int64) (BudgetLimit, BudgetWindowUsage, error) {
+	key := budgetScopeKey{tenantID: tenantID, scopeID: projectID}
+	shardIdx := g.proj.shardIndex(key)
+	if lim, usage, hit := g.proj.lookup(&g.proj.shards[shardIdx], key, now, dayKey, monthKey, g.ttl()); hit {
+		return lim, usage, nil
+	}
+	dayStart, monthStart := utcBudgetWindowStarts(now)
+	return g.loadBudgetEntry(ctx, &g.proj, shardIdx, key, dayKey, monthKey,
 		func(fetchCtx context.Context, cutoff time.Time) (BudgetLimit, BudgetWindowUsage, error) {
 			return g.store.GetProjectBudgetAndUsage(fetchCtx, tenantID, projectID, dayStart, monthStart, cutoff)
 		})
 }
 
-func (g *BudgetGuard) getVirtualKeyUsage(ctx context.Context, tenantID, virtualKeyID string, now, dayStart, monthStart time.Time, dayKey, monthKey string) (BudgetWindowUsage, error) {
-	_, usage, err := g.loadBudgetEntry(ctx, &g.vkCache, g.vkPending, g.vkRefreshing, &g.vkFlight, tenantID+"|"+virtualKeyID, now, dayKey, monthKey,
+func (g *BudgetGuard) getVirtualKeyUsage(ctx context.Context, tenantID, virtualKeyID string, now time.Time, dayKey, monthKey int64) (BudgetWindowUsage, error) {
+	key := budgetScopeKey{tenantID: tenantID, scopeID: virtualKeyID}
+	shardIdx := g.vk.shardIndex(key)
+	if _, usage, hit := g.vk.lookup(&g.vk.shards[shardIdx], key, now, dayKey, monthKey, g.ttl()); hit {
+		return usage, nil
+	}
+	dayStart, monthStart := utcBudgetWindowStarts(now)
+	_, usage, err := g.loadBudgetEntry(ctx, &g.vk, shardIdx, key, dayKey, monthKey,
 		func(fetchCtx context.Context, cutoff time.Time) (BudgetLimit, BudgetWindowUsage, error) {
 			u, err := g.store.GetVirtualKeyUsageWindow(fetchCtx, tenantID, virtualKeyID, dayStart, monthStart, cutoff)
 			return BudgetLimit{}, u, err
