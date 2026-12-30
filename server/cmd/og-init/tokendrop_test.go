@@ -35,14 +35,68 @@ func buildOGInitTestBinary(t *testing.T) (ogInitBin, clientSymlink string) {
 	return ogInitBin, clientSymlink
 }
 
+func isTrustedSubprocessParentDir(dir string) bool {
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	euid := uint32(os.Geteuid()) //nolint:gosec // G115: effective uid is non-negative on Unix
+	cur := string(filepath.Separator)
+	parts := strings.Split(strings.TrimPrefix(filepath.Clean(resolved), string(filepath.Separator)), string(filepath.Separator))
+	for _, part := range append([]string{""}, parts...) {
+		if part != "" {
+			cur = filepath.Join(cur, part)
+		}
+		info, lerr := os.Lstat(cur)
+		if lerr != nil || !info.IsDir() || info.Mode().Perm()&0o022 != 0 {
+			return false
+		}
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return false
+		}
+		if euid == 0 && st.Uid != 0 {
+			return false
+		}
+		if euid != 0 && st.Uid != 0 && st.Uid != euid {
+			return false
+		}
+	}
+	return true
+}
+
 func newShortSubprocessDir(t *testing.T, prefix string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", prefix)
-	if err != nil {
-		t.Fatal(err)
+	candidates := []string{os.TempDir()}
+	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
+		candidates = append(candidates, xdg)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	if os.Geteuid() == 0 {
+		candidates = append(candidates, "/run")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, home)
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		candidates = append(candidates, wd)
+	}
+	for _, base := range candidates {
+		if !isTrustedSubprocessParentDir(base) {
+			continue
+		}
+		dir, err := os.MkdirTemp(base, prefix)
+		if err != nil {
+			continue
+		}
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: private 0700 test directory
+			_ = os.RemoveAll(dir)
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	t.Fatal("no trusted non-group/world-writable test directory available")
+	return ""
 }
 
 func TestOGInitTokenDropClientSubprocessE2E(t *testing.T) {
@@ -393,6 +447,62 @@ func TestOGInitTokenDropServeSubprocessMatrix(t *testing.T) {
 	if parseErr != nil || curUID == 0 || curUID == 10001 || curUID == 10002 {
 		return
 	}
+
+	t.Run("rejects untrusted group/world-writable or symlink socket parent dir", func(t *testing.T) {
+		for _, mode := range []os.FileMode{0o775, 0o777} {
+			d := filepath.Join(base, "unsafe-"+mode.String())
+			if err := os.Mkdir(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(d, mode); err != nil { //nolint:gosec // G302: intentional unsafe parent dir fixture
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(d, 0o700) }) //nolint:gosec // G302: restore cleanup permissions
+
+			cctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			cmd := exec.CommandContext(cctx, ogInitBin,
+				"tokendrop-serve",
+				"--socket", filepath.Join(d, "td.sock"),
+				"--env-file", validEnv,
+				"--peer-user", curUser.Username,
+			)
+			out, err := cmd.CombinedOutput()
+			cancel()
+			if err == nil || !strings.Contains(string(out), "group- or world-writable") {
+				t.Fatalf("mode %#o err=%v out=%q, want group- or world-writable rejection", mode, err, string(out))
+			}
+		}
+
+		cctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		cmd := exec.CommandContext(cctx, ogInitBin,
+			"tokendrop-serve",
+			"--socket", "/tmp/oginit-reject.sock",
+			"--env-file", validEnv,
+			"--peer-user", curUser.Username,
+		)
+		out, err := cmd.CombinedOutput()
+		cancel()
+		if err == nil {
+			t.Fatalf("expected /tmp socket rejection, out=%q", string(out))
+		}
+
+		linkParent := filepath.Join(base, "link-parent")
+		if err := os.Symlink(base, linkParent); err != nil {
+			t.Fatal(err)
+		}
+		cctx2, cancel2 := context.WithTimeout(t.Context(), 5*time.Second)
+		cmd2 := exec.CommandContext(cctx2, ogInitBin,
+			"tokendrop-serve",
+			"--socket", filepath.Join(linkParent, "td.sock"),
+			"--env-file", validEnv,
+			"--peer-user", curUser.Username,
+		)
+		out2, err2 := cmd2.CombinedOutput()
+		cancel2()
+		if err2 == nil || !strings.Contains(string(out2), "symlink") {
+			t.Fatalf("symlink parent err=%v out=%q, want symlink rejection", err2, string(out2))
+		}
+	})
 
 	t.Run("refuses existing regular file at socket path without deleting it", func(t *testing.T) {
 		cctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

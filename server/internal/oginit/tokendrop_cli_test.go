@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,14 +30,255 @@ func writeTestBootstrapEnvFile(t *testing.T, dir, name string, data []byte, perm
 	return p
 }
 
-func newShortTempDir(t *testing.T, prefix string) string {
+func testEffectiveUID() uint32 {
+	return uint32(os.Geteuid()) //nolint:gosec // G115: effective uid is non-negative on Unix
+}
+
+func newTrustedSocketTestDir(t *testing.T, prefix string) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", prefix)
-	if err != nil {
-		t.Fatal(err)
+	euid := testEffectiveUID()
+	candidates := []string{os.TempDir()}
+	if xdg := os.Getenv("XDG_RUNTIME_DIR"); xdg != "" {
+		candidates = append(candidates, xdg)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	return dir
+	if euid == 0 {
+		candidates = append(candidates, "/run")
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		candidates = append(candidates, home)
+	}
+	if wd, err := os.Getwd(); err == nil && wd != "" {
+		candidates = append(candidates, wd)
+	}
+	for _, base := range candidates {
+		if _, err := validateTrustedSocketParentDir(base, euid); err != nil {
+			continue
+		}
+		dir, err := os.MkdirTemp(base, prefix)
+		if err != nil {
+			continue
+		}
+		if err := os.Chmod(dir, 0o700); err != nil { //nolint:gosec // G302: private 0700 test directory
+			_ = os.RemoveAll(dir)
+			continue
+		}
+		if _, err := validateTrustedSocketParentDir(dir, euid); err != nil {
+			_ = os.RemoveAll(dir)
+			continue
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		return dir
+	}
+	t.Fatalf("no trusted non-group/world-writable test directory available for euid %d", euid)
+	return ""
+}
+
+type fakeStatFileInfo struct {
+	name string
+	mode os.FileMode
+	uid  uint32
+	gid  uint32
+}
+
+func (f fakeStatFileInfo) Name() string       { return f.name }
+func (f fakeStatFileInfo) Size() int64        { return 0 }
+func (f fakeStatFileInfo) Mode() os.FileMode  { return f.mode }
+func (f fakeStatFileInfo) ModTime() time.Time { return time.Time{} }
+func (f fakeStatFileInfo) IsDir() bool        { return f.mode.IsDir() }
+func (f fakeStatFileInfo) Sys() any           { return &syscall.Stat_t{Uid: f.uid, Gid: f.gid} }
+
+func TestValidateTrustedSocketParentDirMatrix(t *testing.T) {
+	t.Parallel()
+
+	metaCases := []struct {
+		name    string
+		uid     uint32
+		mode    os.FileMode
+		euid    uint32
+		wantErr string
+	}{
+		{"root 0755 as root", 0, os.ModeDir | 0o755, 0, ""},
+		{"root 0750 as root", 0, os.ModeDir | 0o750, 0, ""},
+		{"root 0700 as root", 0, os.ModeDir | 0o700, 0, ""},
+		{"non-root 0700 as root rejected", 1000, os.ModeDir | 0o700, 0, "owned by uid 0"},
+		{"non-root 0755 as root rejected", 1000, os.ModeDir | 0o755, 0, "owned by uid 0"},
+		{"root 0755 as non-root allowed", 0, os.ModeDir | 0o755, 1000, ""},
+		{"self 0700 as non-root allowed", 1000, os.ModeDir | 0o700, 1000, ""},
+		{"other user 0700 as non-root rejected", 2000, os.ModeDir | 0o700, 1000, "owned by uid 0 or 1000"},
+		{"0770 group-writable as root rejected", 0, os.ModeDir | 0o770, 0, "group- or world-writable"},
+		{"0775 group-writable as root rejected", 0, os.ModeDir | 0o775, 0, "group- or world-writable"},
+		{"0720 group-writable as root rejected", 0, os.ModeDir | 0o720, 0, "group- or world-writable"},
+		{"0777 world-writable as root rejected", 0, os.ModeDir | 0o777, 0, "group- or world-writable"},
+		{"0702 world-writable as root rejected", 0, os.ModeDir | 0o702, 0, "group- or world-writable"},
+		{"sticky 01777 (/tmp) as root rejected", 0, os.ModeDir | os.ModeSticky | 0o777, 0, "group- or world-writable"},
+		{"0770 group-writable as non-root rejected", 1000, os.ModeDir | 0o770, 1000, "group- or world-writable"},
+		{"0775 group-writable as non-root rejected", 1000, os.ModeDir | 0o775, 1000, "group- or world-writable"},
+		{"0720 group-writable as non-root rejected", 1000, os.ModeDir | 0o720, 1000, "group- or world-writable"},
+		{"0777 world-writable as non-root rejected", 1000, os.ModeDir | 0o777, 1000, "group- or world-writable"},
+		{"0702 world-writable as non-root rejected", 1000, os.ModeDir | 0o702, 1000, "group- or world-writable"},
+		{"sticky 01777 as non-root rejected", 0, os.ModeDir | os.ModeSticky | 0o777, 1000, "group- or world-writable"},
+		{"regular file rejected", 0, 0o600, 0, "not a directory"},
+		{"symlink rejected", 0, os.ModeSymlink | 0o777, 0, "not a directory"},
+	}
+
+	for _, tc := range metaCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateTrustedDirMeta("/run/opengent", tc.uid, tc.mode, tc.euid)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+
+	walkCases := []struct {
+		name     string
+		parent   string
+		euid     uint32
+		entries  map[string]fakeStatFileInfo
+		links    map[string]string
+		wantPath string
+		wantErr  string
+	}{
+		{
+			name:   "linux /run/opengent root 0755 allowed",
+			parent: "/run/opengent",
+			euid:   0,
+			entries: map[string]fakeStatFileInfo{
+				"/":             {name: "/", mode: os.ModeDir | 0o755, uid: 0},
+				"/run":          {name: "run", mode: os.ModeDir | 0o755, uid: 0},
+				"/run/opengent": {name: "opengent", mode: os.ModeDir | 0o755, uid: 0},
+			},
+			wantPath: "/run/opengent",
+		},
+		{
+			name:   "linux root-owned intermediate symlink /var/run -> /run allowed",
+			parent: "/var/run/opengent",
+			euid:   0,
+			entries: map[string]fakeStatFileInfo{
+				"/":             {name: "/", mode: os.ModeDir | 0o755, uid: 0},
+				"/var":          {name: "var", mode: os.ModeDir | 0o755, uid: 0},
+				"/var/run":      {name: "run", mode: os.ModeSymlink | 0o777, uid: 0},
+				"/run":          {name: "run", mode: os.ModeDir | 0o755, uid: 0},
+				"/run/opengent": {name: "opengent", mode: os.ModeDir | 0o750, uid: 0},
+			},
+			links:    map[string]string{"/var/run": "/run"},
+			wantPath: "/run/opengent",
+		},
+		{
+			name:   "linux root-owned relative symlink /var/run -> ../run allowed",
+			parent: "/var/run/opengent",
+			euid:   0,
+			entries: map[string]fakeStatFileInfo{
+				"/":             {name: "/", mode: os.ModeDir | 0o755, uid: 0},
+				"/var":          {name: "var", mode: os.ModeDir | 0o755, uid: 0},
+				"/var/run":      {name: "run", mode: os.ModeSymlink | 0o777, uid: 0},
+				"/run":          {name: "run", mode: os.ModeDir | 0o755, uid: 0},
+				"/run/opengent": {name: "opengent", mode: os.ModeDir | 0o700, uid: 0},
+			},
+			links:    map[string]string{"/var/run": "../run"},
+			wantPath: "/run/opengent",
+		},
+		{
+			name:   "root-owned final symlink parent rejected",
+			parent: "/var/run",
+			euid:   0,
+			entries: map[string]fakeStatFileInfo{
+				"/":        {name: "/", mode: os.ModeDir | 0o755, uid: 0},
+				"/var":     {name: "var", mode: os.ModeDir | 0o755, uid: 0},
+				"/var/run": {name: "run", mode: os.ModeSymlink | 0o777, uid: 0},
+				"/run":     {name: "run", mode: os.ModeDir | 0o755, uid: 0},
+			},
+			links:   map[string]string{"/var/run": "/run"},
+			wantErr: "must not be a symlink",
+		},
+		{
+			name:   "non-root intermediate symlink rejected",
+			parent: "/opt/link/sub",
+			euid:   1000,
+			entries: map[string]fakeStatFileInfo{
+				"/":             {name: "/", mode: os.ModeDir | 0o755, uid: 0},
+				"/opt":          {name: "opt", mode: os.ModeDir | 0o755, uid: 0},
+				"/opt/link":     {name: "link", mode: os.ModeSymlink | 0o777, uid: 1000},
+				"/opt/real":     {name: "real", mode: os.ModeDir | 0o700, uid: 1000},
+				"/opt/real/sub": {name: "sub", mode: os.ModeDir | 0o700, uid: 1000},
+			},
+			links:   map[string]string{"/opt/link": "/opt/real"},
+			wantErr: "owned by uid 0",
+		},
+		{
+			name:   "root-owned intermediate symlink pointing to world-writable /tmp rejected",
+			parent: "/var/tmp-link/opengent",
+			euid:   0,
+			entries: map[string]fakeStatFileInfo{
+				"/":             {name: "/", mode: os.ModeDir | 0o755, uid: 0},
+				"/var":          {name: "var", mode: os.ModeDir | 0o755, uid: 0},
+				"/var/tmp-link": {name: "tmp-link", mode: os.ModeSymlink | 0o777, uid: 0},
+				"/tmp":          {name: "tmp", mode: os.ModeDir | os.ModeSticky | 0o777, uid: 0},
+				"/tmp/opengent": {name: "opengent", mode: os.ModeDir | 0o700, uid: 0},
+			},
+			links:   map[string]string{"/var/tmp-link": "/tmp"},
+			wantErr: "group- or world-writable",
+		},
+		{
+			name:   "symlink loop rejected",
+			parent: "/a/sub",
+			euid:   0,
+			entries: map[string]fakeStatFileInfo{
+				"/":  {name: "/", mode: os.ModeDir | 0o755, uid: 0},
+				"/a": {name: "a", mode: os.ModeSymlink | 0o777, uid: 0},
+				"/b": {name: "b", mode: os.ModeSymlink | 0o777, uid: 0},
+			},
+			links:   map[string]string{"/a": "/b", "/b": "/a"},
+			wantErr: "exceeds symlink limit",
+		},
+		{
+			name:   "non-root ancestor rejected for euid 0",
+			parent: "/run/opengent",
+			euid:   0,
+			entries: map[string]fakeStatFileInfo{
+				"/":             {name: "/", mode: os.ModeDir | 0o755, uid: 0},
+				"/run":          {name: "run", mode: os.ModeDir | 0o755, uid: 1000},
+				"/run/opengent": {name: "opengent", mode: os.ModeDir | 0o700, uid: 0},
+			},
+			wantErr: "owned by uid 0",
+		},
+	}
+
+	for _, tc := range walkCases {
+		t.Run(tc.name, func(t *testing.T) {
+			lstatFn := func(p string) (os.FileInfo, error) {
+				if fi, ok := tc.entries[p]; ok {
+					return fi, nil
+				}
+				return nil, os.ErrNotExist
+			}
+			readlinkFn := func(p string) (string, error) {
+				if target, ok := tc.links[p]; ok {
+					return target, nil
+				}
+				return "", os.ErrInvalid
+			}
+			got, _, err := walkTrustedSocketParentDir(tc.parent, tc.euid, false, lstatFn, readlinkFn)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got != tc.wantPath {
+				t.Fatalf("canonical path = %q, want %q", got, tc.wantPath)
+			}
+		})
+	}
 }
 
 func TestTokenDropBootstrapEnvOwnerAndModeMatrix(t *testing.T) {
@@ -180,9 +422,9 @@ func TestTokenDropBootstrapEnvBoundaryMatrix(t *testing.T) {
 		{"leaked tunnel token exact", `{"OPENGENT_INSTANCE_ID":"ins_1","OPENGENT_PLACEMENT_ID":"plm_1","OPENGENT_TUNNEL_TOKEN":"` + secretValue + `"}`, tokenDropEnvTunnelToken},
 		{"leaked tunnel token trimmed", `{"OPENGENT_INSTANCE_ID":"ins_1","OPENGENT_PLACEMENT_ID":"plm_1"," OPENGENT_TUNNEL_TOKEN ":"` + secretValue + `"}`, tokenDropEnvTunnelToken},
 		{"leaked tunnel token empty value", `{"OPENGENT_INSTANCE_ID":"ins_1","OPENGENT_PLACEMENT_ID":"plm_1","OPENGENT_TUNNEL_TOKEN":""}`, tokenDropEnvTunnelToken},
-		{"leaked bootstrap token exact", `{"OPENGENT_INSTANCE_ID":"ins_1","OPENGENT_PLACEMENT_ID":"plm_1","OPENGENT_BOOTSTRAP_TOKEN":"` + secretValue + `"}`, tokenDropEnvBootstrapToken},
-		{"leaked bootstrap token trimmed", `{"OPENGENT_INSTANCE_ID":"ins_1","OPENGENT_PLACEMENT_ID":"plm_1"," OPENGENT_BOOTSTRAP_TOKEN ":"` + secretValue + `"}`, tokenDropEnvBootstrapToken},
-		{"leaked bootstrap token empty value", `{"OPENGENT_INSTANCE_ID":"ins_1","OPENGENT_PLACEMENT_ID":"plm_1","OPENGENT_BOOTSTRAP_TOKEN":""}`, tokenDropEnvBootstrapToken},
+		{"leaked bootstrap token exact", `{"OPENGENT_INSTANCE_ID":"ins_1","OPENGENT_PLACEMENT_ID":"plm_1","OPENGENT_BOOTSTRAP_TOKEN":"` + secretValue + `"}`, tokenDropEnvBootstrapTok},
+		{"leaked bootstrap token trimmed", `{"OPENGENT_INSTANCE_ID":"ins_1","OPENGENT_PLACEMENT_ID":"plm_1"," OPENGENT_BOOTSTRAP_TOKEN ":"` + secretValue + `"}`, tokenDropEnvBootstrapTok},
+		{"leaked bootstrap token empty value", `{"OPENGENT_INSTANCE_ID":"ins_1","OPENGENT_PLACEMENT_ID":"plm_1","OPENGENT_BOOTSTRAP_TOKEN":""}`, tokenDropEnvBootstrapTok},
 	}
 
 	for _, tc := range jsonCases {
@@ -320,13 +562,107 @@ func TestParseTokenDropServeArgsMatrix(t *testing.T) {
 }
 
 func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
-	t.Parallel()
-
-	base := newShortTempDir(t, "ogtdsock-")
+	euid := testEffectiveUID()
+	base := newTrustedSocketTestDir(t, "td-")
 
 	t.Run("relative path rejected", func(t *testing.T) {
-		if _, _, _, err := bindTokenDropSocket("relative.sock", 10050, 1000, tokenDropServeDeps{}); err == nil {
+		if _, err := bindTokenDropSocket("relative.sock", 10050, euid, tokenDropServeDeps{}); err == nil {
 			t.Fatal("relative socket path accepted")
+		}
+	})
+
+	t.Run("group-writable and world-writable parent dirs rejected before creating subdirs or binding", func(t *testing.T) {
+		unsafeModes := []struct {
+			name string
+			mode os.FileMode
+		}{
+			{"0770", 0o770},
+			{"0775", 0o775},
+			{"0720", 0o720},
+			{"0777", 0o777},
+			{"0702", 0o702},
+			{"01777", os.ModeSticky | 0o777},
+		}
+		for _, tc := range unsafeModes {
+			t.Run(tc.name, func(t *testing.T) {
+				d := filepath.Join(base, "unsafe-"+tc.name)
+				if err := os.Mkdir(d, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(d, tc.mode); err != nil { //nolint:gosec // G302: intentional unsafe parent dir fixture
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(d, 0o700) }) //nolint:gosec // G302: restore cleanup permissions
+
+				directSock := filepath.Join(d, "td.sock")
+				if _, err := bindTokenDropSocket(directSock, 10050, euid, tokenDropServeDeps{}); err == nil || !strings.Contains(err.Error(), "group- or world-writable") {
+					t.Fatalf("direct sock in %s err = %v, want group- or world-writable", tc.name, err)
+				}
+				if _, err := os.Lstat(directSock); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("socket created in unsafe dir %s: %v", tc.name, err)
+				}
+
+				nestedParent := filepath.Join(d, "never-created")
+				nestedSock := filepath.Join(nestedParent, "td.sock")
+				if _, err := bindTokenDropSocket(nestedSock, 10050, euid, tokenDropServeDeps{}); err == nil || !strings.Contains(err.Error(), "group- or world-writable") {
+					t.Fatalf("nested sock under %s err = %v, want group- or world-writable", tc.name, err)
+				}
+				if _, err := os.Lstat(nestedParent); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("nested subdir was created under unsafe dir %s: %v", tc.name, err)
+				}
+			})
+		}
+
+		tmpDirect := filepath.Join("/tmp", "ogtd-should-reject.sock")
+		if _, err := bindTokenDropSocket(tmpDirect, 10050, euid, tokenDropServeDeps{}); err == nil {
+			t.Fatal("/tmp socket path accepted")
+		}
+		tmpNestedParent := filepath.Join("/tmp", "ogtd-never-create-nested-dir")
+		if _, err := bindTokenDropSocket(filepath.Join(tmpNestedParent, "td.sock"), 10050, euid, tokenDropServeDeps{}); err == nil {
+			t.Fatal("/tmp nested socket path accepted")
+		}
+		if _, err := os.Lstat(tmpNestedParent); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("subdir created under /tmp: %v", err)
+		}
+	})
+
+	t.Run("symlink parent dir and symlink ancestor rejected", func(t *testing.T) {
+		trustedTarget := filepath.Join(base, "real-trusted")
+		if err := os.Mkdir(trustedTarget, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writableTarget := filepath.Join(base, "real-writable")
+		if err := os.Mkdir(writableTarget, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(writableTarget, 0o777); err != nil { //nolint:gosec // G302: intentional world-writable target fixture
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(writableTarget, 0o700) }) //nolint:gosec // G302: restore cleanup permissions
+
+		linkToTrusted := filepath.Join(base, "parent-link-trusted")
+		if err := os.Symlink(trustedTarget, linkToTrusted); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bindTokenDropSocket(filepath.Join(linkToTrusted, "td.sock"), 10050, euid, tokenDropServeDeps{}); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("symlink parent dir err = %v, want symlink error", err)
+		}
+
+		linkToWritable := filepath.Join(base, "parent-link-writable")
+		if err := os.Symlink(writableTarget, linkToWritable); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := bindTokenDropSocket(filepath.Join(linkToWritable, "td.sock"), 10050, euid, tokenDropServeDeps{}); err == nil || !strings.Contains(err.Error(), "symlink") {
+			t.Fatalf("symlink parent dir to writable err = %v, want symlink error", err)
+		}
+
+		if euid != 0 {
+			if _, err := bindTokenDropSocket(filepath.Join(linkToTrusted, "sub", "td.sock"), 10050, euid, tokenDropServeDeps{}); err == nil || !strings.Contains(err.Error(), "symlink") {
+				t.Fatalf("non-root symlink ancestor err = %v, want symlink error", err)
+			}
+			if _, err := bindTokenDropSocket(filepath.Join(base, "root-reject.sock"), 10050, 0, tokenDropServeDeps{}); err == nil || !strings.Contains(err.Error(), "owned by uid 0") {
+				t.Fatalf("euid=0 on non-root parent dir err = %v, want owned by uid 0", err)
+			}
 		}
 	})
 
@@ -336,7 +672,7 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err := bindTokenDropSocket(p, 10050, 1000, tokenDropServeDeps{}); err == nil {
+		if _, err := bindTokenDropSocket(p, 10050, euid, tokenDropServeDeps{}); err == nil {
 			t.Fatal("existing regular file was replaced")
 		}
 		raw, err := os.ReadFile(p)
@@ -354,7 +690,7 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 		if err := os.Symlink(target, link); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err := bindTokenDropSocket(link, 10050, 1000, tokenDropServeDeps{}); err == nil {
+		if _, err := bindTokenDropSocket(link, 10050, euid, tokenDropServeDeps{}); err == nil {
 			t.Fatal("existing symlink was replaced")
 		}
 		if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -377,7 +713,7 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 		if err := os.Symlink(realSock, link); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err := bindTokenDropSocket(link, 10050, 1000, tokenDropServeDeps{}); err == nil {
+		if _, err := bindTokenDropSocket(link, 10050, euid, tokenDropServeDeps{}); err == nil {
 			t.Fatal("existing symlink to socket was replaced")
 		}
 		if info, err := os.Lstat(link); err != nil || info.Mode()&os.ModeSymlink == 0 {
@@ -390,7 +726,7 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 		if err := os.Mkdir(dirPath, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err := bindTokenDropSocket(dirPath, 10050, 1000, tokenDropServeDeps{}); err == nil {
+		if _, err := bindTokenDropSocket(dirPath, 10050, euid, tokenDropServeDeps{}); err == nil {
 			t.Fatal("existing directory was replaced")
 		}
 		if info, err := os.Lstat(dirPath); err != nil || !info.IsDir() {
@@ -401,7 +737,7 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 		if err := unix.Mkfifo(fifoPath, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, _, err := bindTokenDropSocket(fifoPath, 10050, 1000, tokenDropServeDeps{}); err == nil {
+		if _, err := bindTokenDropSocket(fifoPath, 10050, euid, tokenDropServeDeps{}); err == nil {
 			t.Fatal("existing fifo was replaced")
 		}
 		if info, err := os.Lstat(fifoPath); err != nil || info.Mode()&os.ModeNamedPipe == 0 {
@@ -409,73 +745,114 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("stale socket replaced safely and mode 0660 verified", func(t *testing.T) {
-		stalePath := filepath.Join(base, "stale.sock")
-		staleLis, err := net.Listen("unix", stalePath)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if ul, ok := staleLis.(*net.UnixListener); ok {
-			ul.SetUnlinkOnClose(false)
-		}
-		_ = staleLis.Close()
-		staleInfo, err := os.Lstat(stalePath)
-		if err != nil || staleInfo.Mode()&os.ModeSocket == 0 {
-			t.Fatalf("expected stale socket to remain, info=%v err=%v", staleInfo, err)
-		}
+	t.Run("stale socket in trusted 0700 and 0755 dirs replaced safely and mode 0660 verified", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			perm os.FileMode
+		}{
+			{"d700", 0o700},
+			{"d755", 0o755},
+		} {
+			dir := filepath.Join(base, tc.name)
+			if err := os.Mkdir(dir, tc.perm); err != nil { //nolint:gosec // G301: test fixture checks 0700 and 0755 trusted parent dirs
+				t.Fatal(err)
+			}
+			if err := os.Chmod(dir, tc.perm); err != nil { //nolint:gosec // G302: test fixture sets explicit trusted parent mode
+				t.Fatal(err)
+			}
+			stalePath := filepath.Join(dir, "s.sock")
+			staleLis, err := net.Listen("unix", stalePath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if ul, ok := staleLis.(*net.UnixListener); ok {
+				ul.SetUnlinkOnClose(false)
+			}
+			_ = staleLis.Close()
+			staleInfo, err := os.Lstat(stalePath)
+			if err != nil || staleInfo.Mode()&os.ModeSocket == 0 {
+				t.Fatalf("expected stale socket to remain, info=%v err=%v", staleInfo, err)
+			}
 
-		lis, resolved, boundInfo, err := bindTokenDropSocket(stalePath, 10050, 1000, tokenDropServeDeps{})
-		if err != nil {
-			t.Fatalf("bindTokenDropSocket over stale socket: %v", err)
-		}
-		defer func() {
-			_ = lis.Close()
-			removeSocketIfSameInode(resolved, boundInfo)
-		}()
-		info, err := os.Lstat(resolved)
-		if err != nil || info.Mode()&os.ModeSocket == 0 {
-			t.Fatalf("bound socket missing: info=%v err=%v", info, err)
-		}
-		if info.Mode().Perm() != 0o660 {
-			t.Fatalf("bound socket perm = %#o, want 0660", info.Mode().Perm())
-		}
-		if os.SameFile(staleInfo, info) {
-			t.Fatal("stale socket inode was not replaced")
+			bound, err := bindTokenDropSocket(stalePath, 10050, euid, tokenDropServeDeps{})
+			if err != nil {
+				t.Fatalf("bindTokenDropSocket over stale socket in %#o dir: %v", tc.perm, err)
+			}
+			info, err := os.Lstat(bound.path)
+			if err != nil || info.Mode()&os.ModeSocket == 0 {
+				bound.Close()
+				t.Fatalf("bound socket missing: info=%v err=%v", info, err)
+			}
+			if info.Mode().Perm() != 0o660 {
+				bound.Close()
+				t.Fatalf("bound socket perm = %#o, want 0660", info.Mode().Perm())
+			}
+			if os.SameFile(staleInfo, info) {
+				bound.Close()
+				t.Fatal("stale socket inode was not replaced")
+			}
+			bound.Close()
 		}
 	})
 
-	t.Run("root euid invokes chown to 0:peerGID and cleans up on error", func(t *testing.T) {
-		chownPath := filepath.Join(base, "root-chown.sock")
+	t.Run("root euid invokes directory-relative lchown to 0:peerGID and fails closed on swap or error", func(t *testing.T) {
+		sockPath := filepath.Join(base, "root-lchown.sock")
+		lis, err := listenUnixRestricted(sockPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ul, ok := lis.(*net.UnixListener); ok {
+			ul.SetUnlinkOnClose(false)
+		}
+		parentRoot, err := os.OpenRoot(base)
+		if err != nil {
+			_ = lis.Close()
+			t.Fatal(err)
+		}
+		boundInfo, err := parentRoot.Lstat("root-lchown.sock")
+		if err != nil {
+			_ = lis.Close()
+			_ = parentRoot.Close()
+			t.Fatal(err)
+		}
+		bound := &boundTokenDropSocket{
+			lis:        lis,
+			parentRoot: parentRoot,
+			baseName:   "root-lchown.sock",
+			path:       sockPath,
+			boundInfo:  boundInfo,
+		}
+		defer bound.Close()
+
+		var gotName string
 		var gotUID, gotGID int
-		var gotPath string
-		lis, resolved, boundInfo, err := bindTokenDropSocket(chownPath, 10077, 0, tokenDropServeDeps{
-			chown: func(name string, uid, gid int) error {
-				gotPath, gotUID, gotGID = name, uid, gid
+		var gotRoot *os.Root
+		err = applyTokenDropSocketOwnershipAndMode(bound, 10077, 0, tokenDropServeDeps{
+			lchown: func(root *os.Root, name string, uid, gid int) error {
+				gotRoot, gotName, gotUID, gotGID = root, name, uid, gid
 				return nil
 			},
 		})
 		if err != nil {
-			t.Fatalf("bindTokenDropSocket root chown: %v", err)
+			t.Fatalf("applyTokenDropSocketOwnershipAndMode: %v", err)
 		}
-		if gotPath != resolved || gotUID != 0 || gotGID != 10077 {
-			t.Fatalf("chown args = (%q, %d, %d), want (%q, 0, 10077)", gotPath, gotUID, gotGID, resolved)
+		if gotRoot != parentRoot || gotName != "root-lchown.sock" || gotUID != 0 || gotGID != 10077 {
+			t.Fatalf("lchown args = (%v, %q, %d, %d), want (%v, root-lchown.sock, 0, 10077)", gotRoot, gotName, gotUID, gotGID, parentRoot)
 		}
-		_ = lis.Close()
-		removeSocketIfSameInode(resolved, boundInfo)
+		info, err := parentRoot.Lstat("root-lchown.sock")
+		if err != nil || info.Mode().Perm() != 0o660 {
+			t.Fatalf("post-chmod perm = %v, err = %v; want 0660", info, err)
+		}
 
-		failPath := filepath.Join(base, "root-chown-fail.sock")
-		if _, _, _, err := bindTokenDropSocket(failPath, 10077, 0, tokenDropServeDeps{
-			chown: func(string, int, int) error { return errors.New("eperm") },
-		}); err == nil {
-			t.Fatal("expected chown failure")
-		}
-		if _, err := os.Lstat(failPath); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("socket left behind after chown error: %v", err)
+		if err := applyTokenDropSocketOwnershipAndMode(bound, 10077, 0, tokenDropServeDeps{
+			lchown: func(*os.Root, string, int, int) error { return errors.New("eperm") },
+		}); err == nil || !strings.Contains(err.Error(), "lchown") {
+			t.Fatalf("expected lchown error, got %v", err)
 		}
 	})
 
 	t.Run("graceful ctx cancel exits promptly and removes socket", func(t *testing.T) {
-		runDir := newShortTempDir(t, "ogtdrun-")
+		runDir := newTrustedSocketTestDir(t, "ogtdrun-")
 		stateDir := filepath.Join(runDir, "rt")
 		if err := os.MkdirAll(filepath.Join(stateDir, "identity"), 0o700); err != nil {
 			t.Fatal(err)
@@ -493,7 +870,6 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 				PeerUser:   DefaultTokenDropPeerUser,
 				StateDir:   stateDir,
 			}, tokenDropServeDeps{
-				geteuid:    func() int { return 1000 },
 				lookupUser: func(string) (*user.User, error) { return &user.User{Uid: "10050", Gid: "10050"}, nil },
 				onReady:    func(p string) { ready <- p },
 			})
@@ -520,7 +896,7 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 	})
 
 	t.Run("replaced socket with different inode is not removed on exit", func(t *testing.T) {
-		runDir := newShortTempDir(t, "ogtdino-")
+		runDir := newTrustedSocketTestDir(t, "ogtdino-")
 		stateDir := filepath.Join(runDir, "rt")
 		if err := os.MkdirAll(filepath.Join(stateDir, "identity"), 0o700); err != nil {
 			t.Fatal(err)
@@ -538,7 +914,6 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 				PeerUser:   DefaultTokenDropPeerUser,
 				StateDir:   stateDir,
 			}, tokenDropServeDeps{
-				geteuid:    func() int { return 1000 },
 				lookupUser: func(string) (*user.User, error) { return &user.User{Uid: "10050", Gid: "10050"}, nil },
 				onReady:    func(p string) { ready <- p },
 			})
@@ -579,7 +954,7 @@ func TestTokenDropSocketBindingAndCleanupMatrix(t *testing.T) {
 }
 
 func TestRunTokenDropClientCLIMatrix(t *testing.T) {
-	runDir := newShortTempDir(t, "ogtdcli-")
+	runDir := newTrustedSocketTestDir(t, "ogtdcli-")
 	stateDir := filepath.Join(runDir, "rt")
 	if err := os.MkdirAll(filepath.Join(stateDir, "identity"), 0o700); err != nil {
 		t.Fatal(err)
@@ -597,7 +972,6 @@ func TestRunTokenDropClientCLIMatrix(t *testing.T) {
 			PeerUser:   DefaultTokenDropPeerUser,
 			StateDir:   stateDir,
 		}, tokenDropServeDeps{
-			geteuid:     func() int { return 1000 },
 			lookupUser:  func(string) (*user.User, error) { return &user.User{Uid: "10050", Gid: "10050"}, nil },
 			peerCred:    func(net.Conn) (PeerCred, error) { return PeerCred{UID: 10050, GID: 10050, PID: 1234}, nil },
 			verifyTmpfs: func(string, uint32, uint32) error { return nil },

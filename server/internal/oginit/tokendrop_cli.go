@@ -28,14 +28,13 @@ const (
 	DefaultTokenDropPeerUser = "og-tokendrop"              //nolint:gosec // G101: unix account name, not a credential
 
 	maxTokenDropEnvFileBytes = 256 << 10
-
-	tokenDropEnvInstanceID     = "OPENGENT_INSTANCE_ID"     //nolint:gosec // G101: environment variable name, not a credential
-	tokenDropEnvPlacementID    = "OPENGENT_PLACEMENT_ID"    //nolint:gosec // G101: environment variable name, not a credential
-	tokenDropEnvTunnelToken    = "OPENGENT_TUNNEL_TOKEN"    //nolint:gosec // G101: environment variable name, not a credential
-	tokenDropEnvBootstrapToken = "OPENGENT_BOOTSTRAP_TOKEN" //nolint:gosec // G101: environment variable name, not a credential
-
-	tokenDropRuntimeUID uint32 = 10002
-	tokenDropRuntimeGID uint32 = 10002
+	maxParentDirSymlinkHops  = 16
+	tokenDropEnvInstanceID   = "OPENGENT_INSTANCE_ID"     //nolint:gosec // G101: environment variable name, not a credential
+	tokenDropEnvPlacementID  = "OPENGENT_PLACEMENT_ID"    //nolint:gosec // G101: environment variable name, not a credential
+	tokenDropEnvTunnelToken  = "OPENGENT_TUNNEL_TOKEN"    //nolint:gosec // G101: environment variable name, not a credential
+	tokenDropEnvBootstrapTok = "OPENGENT_BOOTSTRAP_TOKEN" //nolint:gosec // G101: environment variable name, not a credential
+	tokenDropRuntimeUID      = uint32(10002)
+	tokenDropRuntimeGID      = uint32(10002)
 )
 
 var (
@@ -54,7 +53,7 @@ type TokenDropServeConfig struct {
 type tokenDropServeDeps struct {
 	lookupUser  func(username string) (*user.User, error)
 	geteuid     func() int
-	chown       func(name string, uid, gid int) error
+	lchown      func(parentRoot *os.Root, baseName string, uid, gid int) error
 	peerCred    func(net.Conn) (PeerCred, error)
 	verifyTmpfs func(dir string, uid, gid uint32) error
 	onReady     func(socketPath string)
@@ -63,6 +62,27 @@ type tokenDropServeDeps struct {
 type tokenDropBootstrapIdentity struct {
 	InstanceID  string
 	PlacementID string
+}
+
+type boundTokenDropSocket struct {
+	lis        net.Listener
+	parentRoot *os.Root
+	baseName   string
+	path       string
+	boundInfo  os.FileInfo
+}
+
+func (b *boundTokenDropSocket) Close() {
+	if b == nil {
+		return
+	}
+	if b.lis != nil {
+		_ = b.lis.Close()
+	}
+	if b.parentRoot != nil {
+		removeSocketIfSameInode(b.parentRoot, b.baseName, b.boundInfo)
+		_ = b.parentRoot.Close()
+	}
 }
 
 func RunTokenDropClientCLI(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
@@ -192,12 +212,16 @@ func runTokenDropServe(ctx context.Context, cfg TokenDropServeConfig, deps token
 	if err := validateTokenDropServeConfig(cfg); err != nil {
 		return err
 	}
-	euid := os.Geteuid()
+	euidInt := os.Geteuid()
 	if deps.geteuid != nil {
-		euid = deps.geteuid()
+		euidInt = deps.geteuid()
 	}
+	if euidInt < 0 || euidInt > math.MaxInt32 {
+		return fmt.Errorf("invalid effective uid %d", euidInt)
+	}
+	euid := uint32(euidInt)
 
-	identity, err := loadTokenDropBootstrapEnv(cfg.EnvFile, euid)
+	identity, err := loadTokenDropBootstrapEnv(cfg.EnvFile, euidInt)
 	if err != nil {
 		return err
 	}
@@ -211,17 +235,14 @@ func runTokenDropServe(ctx context.Context, cfg TokenDropServeConfig, deps token
 		return err
 	}
 
-	lis, resolvedSocketPath, boundInfo, err := bindTokenDropSocket(cfg.SocketPath, peerGID, euid, deps)
+	bound, err := bindTokenDropSocket(cfg.SocketPath, peerGID, euid, deps)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		_ = lis.Close()
-		removeSocketIfSameInode(resolvedSocketPath, boundInfo)
-	}()
+	defer bound.Close()
 
 	stopClose := context.AfterFunc(ctx, func() {
-		_ = lis.Close()
+		_ = bound.lis.Close()
 	})
 	defer stopClose()
 
@@ -229,7 +250,7 @@ func runTokenDropServe(ctx context.Context, cfg TokenDropServeConfig, deps token
 	if cfg.Logger != nil {
 		cfg.Logger.Info(
 			"tokendrop listener ready",
-			"socket", resolvedSocketPath,
+			"socket", bound.path,
 			"peer_user", cfg.PeerUser,
 			"peer_uid", peerUID,
 			"peer_gid", peerGID,
@@ -238,9 +259,9 @@ func runTokenDropServe(ctx context.Context, cfg TokenDropServeConfig, deps token
 		)
 	}
 	if deps.onReady != nil {
-		deps.onReady(resolvedSocketPath)
+		deps.onReady(bound.path)
 	}
-	return srv.ServeContext(ctx, lis)
+	return srv.ServeContext(ctx, bound.lis)
 }
 
 func buildTokenDropServer(cfg TokenDropServeConfig, identity tokenDropBootstrapIdentity, peerUID, peerGID uint32, deps tokenDropServeDeps) *TokenDropServer {
@@ -356,8 +377,8 @@ func parseTokenDropBootstrapEnvJSON(raw []byte) (tokenDropBootstrapIdentity, err
 		if key == tokenDropEnvTunnelToken || trimmedKey == tokenDropEnvTunnelToken {
 			return tokenDropBootstrapIdentity{}, errors.New("bootstrap env file must not contain " + tokenDropEnvTunnelToken)
 		}
-		if key == tokenDropEnvBootstrapToken || trimmedKey == tokenDropEnvBootstrapToken {
-			return tokenDropBootstrapIdentity{}, errors.New("bootstrap env file must not contain " + tokenDropEnvBootstrapToken)
+		if key == tokenDropEnvBootstrapTok || trimmedKey == tokenDropEnvBootstrapTok {
+			return tokenDropBootstrapIdentity{}, errors.New("bootstrap env file must not contain " + tokenDropEnvBootstrapTok)
 		}
 		if _, dup := seen[key]; dup {
 			return tokenDropBootstrapIdentity{}, errors.New("bootstrap env file contains duplicate key")
@@ -433,95 +454,253 @@ func parseTokenDropUnixID(raw, label string) (uint32, error) {
 	return uint32(v), nil
 }
 
-func bindTokenDropSocket(socketPath string, peerGID uint32, euid int, deps tokenDropServeDeps) (net.Listener, string, os.FileInfo, error) {
+func validateTrustedDirMeta(path string, uid uint32, mode os.FileMode, euid uint32) error {
+	if mode&os.ModeSymlink != 0 || !mode.IsDir() {
+		return fmt.Errorf("socket parent path %s is not a directory", path)
+	}
+	if perm := mode.Perm(); perm&0o022 != 0 {
+		return fmt.Errorf("socket parent directory %s permissions %#o must not be group- or world-writable", path, perm)
+	}
+	if euid == 0 {
+		if uid != 0 {
+			return fmt.Errorf("socket parent directory %s must be owned by uid 0, got uid %d", path, uid)
+		}
+		return nil
+	}
+	if uid != 0 && uid != euid {
+		return fmt.Errorf("socket parent directory %s must be owned by uid 0 or %d, got uid %d", path, euid, uid)
+	}
+	return nil
+}
+
+func validateTrustedDirInfo(path string, info os.FileInfo, euid uint32) error {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return fmt.Errorf("socket parent directory %s ownership metadata unavailable", path)
+	}
+	return validateTrustedDirMeta(path, st.Uid, info.Mode(), euid)
+}
+
+func splitAbsUnixPath(cleanAbs string) []string {
+	trimmed := strings.TrimPrefix(cleanAbs, string(filepath.Separator))
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, string(filepath.Separator))
+}
+
+func validateTrustedSocketParentDir(parentDir string, euid uint32) (string, error) {
+	canonical, _, err := walkTrustedSocketParentDir(parentDir, euid, false, os.Lstat, os.Readlink)
+	return canonical, err
+}
+
+func ensureTrustedSocketParentDir(parentDir string, euid uint32) (string, os.FileInfo, error) {
+	return walkTrustedSocketParentDir(parentDir, euid, true, os.Lstat, os.Readlink)
+}
+
+func walkTrustedSocketParentDir(
+	parentDir string,
+	euid uint32,
+	createMissing bool,
+	lstatFn func(string) (os.FileInfo, error),
+	readlinkFn func(string) (string, error),
+) (string, os.FileInfo, error) {
+	if err := validateAbsoluteDirPath(parentDir, "socket parent directory"); err != nil {
+		return "", nil, err
+	}
+	cleanTarget := filepath.Clean(parentDir)
+	hops := 0
+
+	for {
+		rootInfo, err := lstatFn(string(filepath.Separator))
+		if err != nil {
+			return "", nil, fmt.Errorf("lstat root directory: %w", err)
+		}
+		if err := validateTrustedDirInfo(string(filepath.Separator), rootInfo, euid); err != nil {
+			return "", nil, err
+		}
+
+		parts := splitAbsUnixPath(cleanTarget)
+		cur := string(filepath.Separator)
+		curInfo := rootInfo
+		restarted := false
+
+		for i, part := range parts {
+			isFinal := i == len(parts)-1
+			next := filepath.Join(cur, part)
+			info, err := lstatFn(next)
+			if err != nil {
+				if createMissing && errors.Is(err, os.ErrNotExist) {
+					if mkErr := os.Mkdir(next, 0o755); mkErr != nil && !errors.Is(mkErr, os.ErrExist) { //nolint:gosec // G301: socket parent directory requires 0755 traversal for og-tokendrop
+						return "", nil, fmt.Errorf("create socket parent directory %s: %w", next, mkErr)
+					}
+					info, err = lstatFn(next)
+				}
+				if err != nil {
+					return "", nil, fmt.Errorf("lstat socket parent directory %s: %w", next, err)
+				}
+			}
+
+			if info.Mode()&os.ModeSymlink != 0 {
+				st, ok := info.Sys().(*syscall.Stat_t)
+				if !ok {
+					return "", nil, fmt.Errorf("socket parent symlink %s ownership metadata unavailable", next)
+				}
+				if isFinal {
+					return "", nil, fmt.Errorf("socket parent directory %s must not be a symlink", next)
+				}
+				if st.Uid != 0 {
+					return "", nil, fmt.Errorf("socket parent ancestor symlink %s must be owned by uid 0, got uid %d", next, st.Uid)
+				}
+				hops++
+				if hops > maxParentDirSymlinkHops {
+					return "", nil, fmt.Errorf("socket parent directory %s exceeds symlink limit", parentDir)
+				}
+				linkTarget, rerr := readlinkFn(next)
+				if rerr != nil {
+					return "", nil, fmt.Errorf("readlink socket parent ancestor %s: %w", next, rerr)
+				}
+				rest := parts[i+1:]
+				if filepath.IsAbs(linkTarget) {
+					cleanTarget = filepath.Clean(filepath.Join(append([]string{linkTarget}, rest...)...))
+				} else {
+					cleanTarget = filepath.Clean(filepath.Join(append([]string{cur, linkTarget}, rest...)...))
+				}
+				restarted = true
+				break
+			}
+
+			if err := validateTrustedDirInfo(next, info, euid); err != nil {
+				return "", nil, err
+			}
+			cur = next
+			curInfo = info
+		}
+
+		if !restarted {
+			return cur, curInfo, nil
+		}
+	}
+}
+
+func bindTokenDropSocket(socketPath string, peerGID, euid uint32, deps tokenDropServeDeps) (*boundTokenDropSocket, error) {
 	if err := validateAbsoluteFilePath(socketPath, "--socket"); err != nil {
-		return nil, "", nil, err
+		return nil, err
 	}
 	cleanPath := filepath.Clean(socketPath)
 	parentDir := filepath.Dir(cleanPath)
-	if err := os.MkdirAll(parentDir, 0o755); err != nil { //nolint:gosec // G301: socket parent directory requires 0755 traversal for og-tokendrop
-		return nil, "", nil, fmt.Errorf("create socket parent directory: %w", err)
-	}
-	realParent, err := filepath.EvalSymlinks(parentDir)
+	baseName := filepath.Base(cleanPath)
+
+	trustedParent, validatedInfo, err := ensureTrustedSocketParentDir(parentDir, euid)
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("resolve socket parent directory: %w", err)
-	}
-	parentInfo, err := os.Stat(realParent)
-	if err != nil {
-		return nil, "", nil, fmt.Errorf("stat socket parent directory: %w", err)
-	}
-	if !parentInfo.IsDir() {
-		return nil, "", nil, errors.New("socket parent path is not a directory")
+		return nil, err
 	}
 
-	resolvedPath := filepath.Join(realParent, filepath.Base(cleanPath))
-	if existing, lerr := os.Lstat(resolvedPath); lerr == nil {
-		if existing.Mode()&os.ModeSocket == 0 {
-			return nil, "", nil, errors.New("refusing to replace non-socket path at tokendrop socket location")
+	parentRoot, err := os.OpenRoot(trustedParent)
+	if err != nil {
+		return nil, fmt.Errorf("open trusted socket parent directory: %w", err)
+	}
+	closeParentRoot := true
+	defer func() {
+		if closeParentRoot {
+			_ = parentRoot.Close()
 		}
-		if err := os.Remove(resolvedPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return nil, "", nil, fmt.Errorf("remove stale tokendrop socket: %w", err)
+	}()
+
+	pinnedParentInfo, err := parentRoot.Stat(".")
+	if err != nil {
+		return nil, fmt.Errorf("stat pinned socket parent directory: %w", err)
+	}
+	if !os.SameFile(validatedInfo, pinnedParentInfo) {
+		return nil, errors.New("socket parent directory changed during verification")
+	}
+	if err := validateTrustedDirInfo(trustedParent, pinnedParentInfo, euid); err != nil {
+		return nil, err
+	}
+
+	if existing, lerr := parentRoot.Lstat(baseName); lerr == nil {
+		if existing.Mode()&os.ModeSocket == 0 {
+			return nil, errors.New("refusing to replace non-socket path at tokendrop socket location")
+		}
+		if err := parentRoot.Remove(baseName); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("remove stale tokendrop socket: %w", err)
 		}
 	} else if !errors.Is(lerr, os.ErrNotExist) {
-		return nil, "", nil, fmt.Errorf("lstat tokendrop socket path: %w", lerr)
+		return nil, fmt.Errorf("lstat tokendrop socket path: %w", lerr)
 	}
 
+	resolvedPath := filepath.Join(trustedParent, baseName)
 	lis, err := listenUnixRestricted(resolvedPath)
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("listen tokendrop socket: %w", err)
+		return nil, fmt.Errorf("listen tokendrop socket: %w", err)
 	}
 	if ul, ok := lis.(*net.UnixListener); ok {
 		ul.SetUnlinkOnClose(false)
 	}
 
-	boundInfo, err := os.Lstat(resolvedPath)
+	boundInfo, err := parentRoot.Lstat(baseName)
 	if err != nil || boundInfo.Mode()&os.ModeSocket == 0 {
 		_ = lis.Close()
-		return nil, "", nil, errors.New("failed to verify newly bound tokendrop socket")
+		return nil, errors.New("failed to verify newly bound tokendrop socket")
 	}
 	if _, ok := boundInfo.Sys().(*syscall.Stat_t); !ok {
 		_ = lis.Close()
-		removeSocketIfSameInode(resolvedPath, boundInfo)
-		return nil, "", nil, errors.New("tokendrop socket inode metadata unavailable")
+		removeSocketIfSameInode(parentRoot, baseName, boundInfo)
+		return nil, errors.New("tokendrop socket inode metadata unavailable")
 	}
 
-	cleanupOnErr := func() {
-		_ = lis.Close()
-		removeSocketIfSameInode(resolvedPath, boundInfo)
+	bound := &boundTokenDropSocket{
+		lis:        lis,
+		parentRoot: parentRoot,
+		baseName:   baseName,
+		path:       resolvedPath,
+		boundInfo:  boundInfo,
+	}
+	if err := applyTokenDropSocketOwnershipAndMode(bound, peerGID, euid, deps); err != nil {
+		bound.Close()
+		closeParentRoot = false
+		return nil, err
 	}
 
+	closeParentRoot = false
+	return bound, nil
+}
+
+func applyTokenDropSocketOwnershipAndMode(bound *boundTokenDropSocket, peerGID, euid uint32, deps tokenDropServeDeps) error {
 	if euid == 0 {
-		chownFn := os.Chown
-		if deps.chown != nil {
-			chownFn = deps.chown
+		lchownFn := func(root *os.Root, name string, uid, gid int) error {
+			return root.Lchown(name, uid, gid)
 		}
-		if err := chownFn(resolvedPath, 0, int(peerGID)); err != nil {
-			cleanupOnErr()
-			return nil, "", nil, fmt.Errorf("chown tokendrop socket: %w", err)
+		if deps.lchown != nil {
+			lchownFn = deps.lchown
 		}
-	}
-	if err := os.Chmod(resolvedPath, 0o660); err != nil { //nolint:gosec // G302: tokendrop.sock requires 0660 root:og-tokendrop
-		cleanupOnErr()
-		return nil, "", nil, fmt.Errorf("chmod tokendrop socket: %w", err)
+		if err := lchownFn(bound.parentRoot, bound.baseName, 0, int(peerGID)); err != nil {
+			return fmt.Errorf("lchown tokendrop socket: %w", err)
+		}
 	}
 
-	postInfo, err := os.Lstat(resolvedPath)
-	if err != nil || postInfo.Mode()&os.ModeSocket == 0 || !os.SameFile(boundInfo, postInfo) {
-		cleanupOnErr()
-		return nil, "", nil, errors.New("tokendrop socket changed during binding")
+	preChmodInfo, err := bound.parentRoot.Lstat(bound.baseName)
+	if err != nil || preChmodInfo.Mode()&os.ModeSocket == 0 || !os.SameFile(bound.boundInfo, preChmodInfo) {
+		return errors.New("tokendrop socket changed before chmod")
+	}
+	if err := bound.parentRoot.Chmod(bound.baseName, 0o660); err != nil { //nolint:gosec // G302: tokendrop.sock requires 0660 root:og-tokendrop
+		return fmt.Errorf("chmod tokendrop socket: %w", err)
+	}
+
+	postInfo, err := bound.parentRoot.Lstat(bound.baseName)
+	if err != nil || postInfo.Mode()&os.ModeSocket == 0 || !os.SameFile(bound.boundInfo, postInfo) {
+		return errors.New("tokendrop socket changed during binding")
 	}
 	if postInfo.Mode().Perm() != 0o660 {
-		cleanupOnErr()
-		return nil, "", nil, fmt.Errorf("tokendrop socket mode %#o does not match 0660", postInfo.Mode().Perm())
+		return fmt.Errorf("tokendrop socket mode %#o does not match 0660", postInfo.Mode().Perm())
 	}
-	if euid == 0 && deps.chown == nil {
+	if euid == 0 && deps.lchown == nil {
 		postSt, ok := postInfo.Sys().(*syscall.Stat_t)
 		if !ok || postSt.Uid != 0 || postSt.Gid != peerGID {
-			cleanupOnErr()
-			return nil, "", nil, errors.New("tokendrop socket ownership mismatch after chown")
+			return errors.New("tokendrop socket ownership mismatch after lchown")
 		}
 	}
-	return lis, resolvedPath, boundInfo, nil
+	return nil
 }
 
 func listenUnixRestricted(socketPath string) (net.Listener, error) {
@@ -534,13 +713,13 @@ func listenUnixRestricted(socketPath string) (net.Listener, error) {
 	return net.Listen("unix", socketPath)
 }
 
-func removeSocketIfSameInode(path string, boundInfo os.FileInfo) {
-	if boundInfo == nil {
+func removeSocketIfSameInode(parentRoot *os.Root, baseName string, boundInfo os.FileInfo) {
+	if parentRoot == nil || boundInfo == nil {
 		return
 	}
-	curInfo, err := os.Lstat(path)
+	curInfo, err := parentRoot.Lstat(baseName)
 	if err != nil || curInfo.Mode()&os.ModeSocket == 0 || !os.SameFile(boundInfo, curInfo) {
 		return
 	}
-	_ = os.Remove(path)
+	_ = parentRoot.Remove(baseName)
 }
