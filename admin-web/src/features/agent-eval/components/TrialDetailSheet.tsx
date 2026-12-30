@@ -1,8 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
-import { EyeIcon, FileCode2Icon, ShieldAlertIcon } from "~/components/icons";
+import {
+  ChevronDownIcon,
+  ChevronRightIcon,
+  EyeIcon,
+  FileCode2Icon,
+  ShieldAlertIcon,
+} from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { CopyButton } from "~/components/CopyButton";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Alert, AlertDescription } from "~/components/ui/alert";
@@ -17,9 +24,77 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import { Spinner } from "~/components/ui/spinner";
-import { type EvalTrial, evalTrialPayloadsQuery, evalTrialQuery } from "~/features/agent-eval/api";
+import {
+  type EvalTrial,
+  type EvalTrialPayload,
+  evalTrialPayloadsQuery,
+  evalTrialQuery,
+} from "~/features/agent-eval/api";
 import { RecordFixtureDialog } from "~/features/agent-eval/components/RecordFixtureDialog";
-import { formatDateTime, formatNumber } from "~/lib/format";
+import { formatBytes, formatDateTime, formatNumber } from "~/lib/format";
+
+const PAYLOAD_PAGE_SIZE = 25;
+const PREVIEW_CHAR_LIMIT = 32_768;
+
+type TrialPayloadViewState = {
+  trialId: string;
+  loadPayloads: boolean;
+  visibleCount: number;
+  expandedOverrides: Readonly<Record<string, boolean>>;
+  fullBodies: Readonly<Record<string, boolean>>;
+};
+
+function createInitialViewState(trialId: string): TrialPayloadViewState {
+  return {
+    trialId,
+    loadPayloads: false,
+    visibleCount: PAYLOAD_PAGE_SIZE,
+    expandedOverrides: {},
+    fullBodies: {},
+  };
+}
+
+function payloadBodySize(payload: EvalTrialPayload): number {
+  return payload.request_body.length + payload.response_body.length;
+}
+
+type PayloadBodyPreviewProps = {
+  label: string;
+  body: string;
+  showFull: boolean;
+  onToggleFull: () => void;
+};
+
+function PayloadBodyPreview({ label, body, showFull, onToggleFull }: PayloadBodyPreviewProps) {
+  const { t } = useTranslation(["agentEval", "common"]);
+  const isCapped = body.length > PREVIEW_CHAR_LIMIT;
+  const displayedBody = isCapped && !showFull ? body.slice(0, PREVIEW_CHAR_LIMIT) : body;
+
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-medium">{label}</span>
+        <CopyButton value={body} label={label} />
+      </div>
+      <pre className="max-h-36 overflow-auto rounded bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
+        {displayedBody}
+      </pre>
+      {isCapped ? (
+        <div className="flex items-center justify-between gap-2 text-muted-foreground">
+          <span className="tabular-nums">
+            {t("common:table.showingOf", {
+              shown: formatNumber(showFull ? body.length : PREVIEW_CHAR_LIMIT),
+              total: formatNumber(body.length),
+            })}
+          </span>
+          <Button type="button" size="xs" variant="ghost" onClick={onToggleFull}>
+            {showFull ? t("agentEval:trialSheet.showLess") : t("agentEval:trialSheet.showFull")}
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
 type TrialDetailSheetProps = {
   tenant: string;
@@ -29,8 +104,17 @@ type TrialDetailSheetProps = {
 
 export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailSheetProps) {
   const { t } = useTranslation(["agentEval", "common"]);
-  const [loadPayloads, setLoadPayloads] = useState(false);
+  const [viewState, setViewState] = useState<TrialPayloadViewState>(() =>
+    createInitialViewState(initialTrial.id),
+  );
   const [recordingFixture, setRecordingFixture] = useState(false);
+
+  const state =
+    viewState.trialId === initialTrial.id ? viewState : createInitialViewState(initialTrial.id);
+  const updateViewState = (updater: (cur: TrialPayloadViewState) => TrialPayloadViewState) =>
+    setViewState((prev) =>
+      updater(prev.trialId === initialTrial.id ? prev : createInitialViewState(initialTrial.id)),
+    );
 
   const liveQuery = useQuery({
     ...evalTrialQuery(tenant, initialTrial.id),
@@ -40,8 +124,14 @@ export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailS
 
   const payloadsQuery = useQuery({
     ...evalTrialPayloadsQuery(tenant, trial.id),
-    enabled: loadPayloads,
+    enabled: state.loadPayloads,
   });
+
+  const payloadItems = payloadsQuery.data?.items ?? [];
+  const autoExpandSingle =
+    payloadItems.length === 1 && payloadBodySize(payloadItems[0]!) <= PREVIEW_CHAR_LIMIT;
+  const visiblePayloads = payloadItems.slice(0, state.visibleCount);
+  const hasMorePayloads = payloadItems.length > visiblePayloads.length;
 
   const ledger = trial.ledger_summary;
   const grader = trial.grader_results;
@@ -296,8 +386,12 @@ export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailS
                     <FileCode2Icon data-icon="inline-start" />
                     {t("agentEval:trialSheet.recordFromTrial")}
                   </Button>
-                  {!loadPayloads ? (
-                    <Button size="xs" variant="secondary" onClick={() => setLoadPayloads(true)}>
+                  {!state.loadPayloads ? (
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => updateViewState((cur) => ({ ...cur, loadPayloads: true }))}
+                    >
                       <EyeIcon data-icon="inline-start" />
                       {t("agentEval:trialSheet.loadPayloads")}
                     </Button>
@@ -310,7 +404,7 @@ export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailS
                 <AlertDescription>{t("agentEval:trialSheet.payloadsNotice")}</AlertDescription>
               </Alert>
 
-              {loadPayloads ? (
+              {state.loadPayloads ? (
                 payloadsQuery.isPending ? (
                   <div className="flex items-center gap-2 text-xs text-muted-foreground">
                     <Spinner />
@@ -320,46 +414,118 @@ export function TrialDetailSheet({ tenant, initialTrial, onClose }: TrialDetailS
                     error={payloadsQuery.error}
                     onRetry={() => void payloadsQuery.refetch()}
                   />
-                ) : (payloadsQuery.data?.items.length ?? 0) === 0 ? (
+                ) : payloadItems.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
                     {t("agentEval:trialSheet.payloadsEmpty")}
                   </p>
                 ) : (
                   <div className="flex flex-col gap-3">
-                    {payloadsQuery.data!.items.map((p) => (
-                      <div
-                        key={p.id}
-                        className="flex flex-col gap-2 rounded-lg border border-border p-3 text-xs"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="font-mono text-muted-foreground">{p.request_id}</span>
-                          <div className="flex items-center gap-1.5">
-                            {p.truncated ? (
-                              <Badge variant="outline">{t("agentEval:trialSheet.truncated")}</Badge>
-                            ) : null}
-                            <span className="text-muted-foreground">
-                              {formatDateTime(p.occurred_at)}
-                            </span>
-                          </div>
+                    {visiblePayloads.map((p) => {
+                      const isExpanded = state.expandedOverrides[p.id] ?? autoExpandSingle;
+                      const sizeBytes = payloadBodySize(p);
+                      const reqKey = `${p.id}:req`;
+                      const resKey = `${p.id}:res`;
+                      return (
+                        <div
+                          key={p.id}
+                          className="overflow-hidden rounded-lg border border-border text-xs"
+                        >
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            className="flex w-full items-center justify-between gap-2 p-3 text-left transition-colors hover:bg-muted/40"
+                            onClick={() =>
+                              updateViewState((cur) => ({
+                                ...cur,
+                                expandedOverrides: {
+                                  ...cur.expandedOverrides,
+                                  [p.id]: !isExpanded,
+                                },
+                              }))
+                            }
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              {isExpanded ? (
+                                <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                              ) : (
+                                <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                              )}
+                              <span className="truncate font-mono text-muted-foreground">
+                                {p.request_id}
+                              </span>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span className="font-mono text-muted-foreground tabular-nums">
+                                {formatBytes(sizeBytes)}
+                              </span>
+                              {p.truncated ? (
+                                <Badge variant="outline">
+                                  {t("agentEval:trialSheet.truncated")}
+                                </Badge>
+                              ) : null}
+                              <span className="text-muted-foreground">
+                                {formatDateTime(p.occurred_at)}
+                              </span>
+                            </div>
+                          </button>
+                          {isExpanded ? (
+                            <div className="flex flex-col gap-2 border-t border-border p-3">
+                              <PayloadBodyPreview
+                                label={t("agentEval:trialSheet.requestBody")}
+                                body={p.request_body}
+                                showFull={Boolean(state.fullBodies[reqKey])}
+                                onToggleFull={() =>
+                                  updateViewState((cur) => ({
+                                    ...cur,
+                                    fullBodies: {
+                                      ...cur.fullBodies,
+                                      [reqKey]: !cur.fullBodies[reqKey],
+                                    },
+                                  }))
+                                }
+                              />
+                              <PayloadBodyPreview
+                                label={t("agentEval:trialSheet.responseBody")}
+                                body={p.response_body}
+                                showFull={Boolean(state.fullBodies[resKey])}
+                                onToggleFull={() =>
+                                  updateViewState((cur) => ({
+                                    ...cur,
+                                    fullBodies: {
+                                      ...cur.fullBodies,
+                                      [resKey]: !cur.fullBodies[resKey],
+                                    },
+                                  }))
+                                }
+                              />
+                            </div>
+                          ) : null}
                         </div>
-                        <div className="flex flex-col gap-1">
-                          <span className="font-medium">
-                            {t("agentEval:trialSheet.requestBody")}
-                          </span>
-                          <pre className="max-h-36 overflow-auto rounded bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
-                            {p.request_body}
-                          </pre>
-                        </div>
-                        <div className="flex flex-col gap-1">
-                          <span className="font-medium">
-                            {t("agentEval:trialSheet.responseBody")}
-                          </span>
-                          <pre className="max-h-36 overflow-auto rounded bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
-                            {p.response_body}
-                          </pre>
-                        </div>
+                      );
+                    })}
+                    {hasMorePayloads ? (
+                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span className="tabular-nums">
+                          {t("common:table.showingOf", {
+                            shown: formatNumber(visiblePayloads.length),
+                            total: formatNumber(payloadItems.length),
+                          })}
+                        </span>
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          onClick={() =>
+                            updateViewState((cur) => ({
+                              ...cur,
+                              visibleCount: cur.visibleCount + PAYLOAD_PAGE_SIZE,
+                            }))
+                          }
+                        >
+                          {t("common:actions.showMore")}
+                        </Button>
                       </div>
-                    ))}
+                    ) : null}
                   </div>
                 )
               ) : null}

@@ -6,8 +6,23 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { InstanceCapabilitiesCard } from "~/features/instances/components/InstanceCapabilitiesCard";
+import { i18n } from "~/i18n";
 
 type Instance = components["schemas"]["Instance"];
+type InstanceCapability = components["schemas"]["InstanceCapability"];
+
+function makeCapabilities(count: number): InstanceCapability[] {
+  return Array.from({ length: count }, (_, i) => ({
+    capability_type: "skill",
+    capability_id: `sk_${i}`,
+    name: `skill-${String(i).padStart(4, "0")}`,
+    source: "tenant",
+    mode: "optional",
+    enabled: i % 2 === 0,
+    member_set: i === 499,
+    version: 1,
+  }));
+}
 
 const INSTANCE: Instance = {
   id: "ins_1",
@@ -104,4 +119,91 @@ it("lists and toggles instance capabilities for the owner", async () => {
       body: { items: [{ capability_type: "mcp", capability_id: "mcp_1" }] },
     }),
   );
+});
+
+it.each([
+  { count: 0, expectSearch: false, initialRows: 0, expectShowMore: false },
+  { count: 20, expectSearch: false, initialRows: 20, expectShowMore: false },
+  { count: 50, expectSearch: true, initialRows: 50, expectShowMore: false },
+  { count: 51, expectSearch: true, initialRows: 50, expectShowMore: true },
+  { count: 500, expectSearch: true, initialRows: 50, expectShowMore: true },
+])(
+  "handles $count capabilities with progressive batching and conditional search",
+  async ({ count, expectSearch, initialRows, expectShowMore }) => {
+    const items = makeCapabilities(count);
+    vi.spyOn(api.capabilities, "listInstance").mockResolvedValue({
+      managed_only: false,
+      items,
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <InstanceCapabilitiesCard tenant="acme" instance={INSTANCE} isOwner />
+      </QueryClientProvider>,
+    );
+
+    if (count === 0) {
+      expect(await screen.findByText(i18n.t("instances:capabilities.empty"))).toBeVisible();
+    } else {
+      expect(await screen.findByText("skill-0000")).toBeVisible();
+    }
+
+    expect(container.querySelectorAll("li")).toHaveLength(initialRows);
+    const search = screen.queryByLabelText(i18n.t("instances:capabilities.searchPlaceholder"));
+    expect(Boolean(search)).toBe(expectSearch);
+    const showMore = screen.queryByRole("button", { name: i18n.t("common:actions.showMore") });
+    expect(Boolean(showMore)).toBe(expectShowMore);
+  },
+);
+
+it("paginates via Show more, filters 500 capabilities by search, and toggles filtered items accurately", async () => {
+  const user = userEvent.setup();
+  const items = makeCapabilities(500);
+  vi.spyOn(api.capabilities, "listInstance").mockResolvedValue({
+    managed_only: false,
+    items,
+  });
+  const setInstance = vi.spyOn(api.capabilities, "setInstance").mockResolvedValue({
+    managed_only: false,
+    items,
+  });
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = render(
+    <QueryClientProvider client={client}>
+      <InstanceCapabilitiesCard tenant="acme" instance={INSTANCE} isOwner />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("skill-0000")).toBeVisible();
+  expect(container.querySelectorAll("li")).toHaveLength(50);
+
+  await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+  expect(container.querySelectorAll("li")).toHaveLength(100);
+  expect(screen.getByText("skill-0099")).toBeVisible();
+
+  const searchInput = screen.getByLabelText(i18n.t("instances:capabilities.searchPlaceholder"));
+  await user.type(searchInput, "skill-0499");
+  expect(await screen.findByText("skill-0499")).toBeVisible();
+  expect(container.querySelectorAll("li")).toHaveLength(1);
+
+  await user.click(
+    screen.getByRole("switch", {
+      name: i18n.t("instances:capabilities.toggle", { name: "skill-0499" }),
+    }),
+  );
+  await waitFor(() =>
+    expect(setInstance).toHaveBeenCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "X-OpenGent-Tenant": "acme" },
+      body: { items: [{ capability_type: "skill", capability_id: "sk_499", enabled: true }] },
+    }),
+  );
+
+  await user.clear(searchInput);
+  await user.type(searchInput, "no-such-capability");
+  expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
+  await user.click(screen.getAllByRole("button", { name: i18n.t("common:actions.clear") }).at(-1)!);
+  expect(await screen.findByText("skill-0000")).toBeVisible();
+  expect(container.querySelectorAll("li")).toHaveLength(50);
 });

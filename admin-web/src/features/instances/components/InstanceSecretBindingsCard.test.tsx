@@ -6,8 +6,28 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { InstanceSecretBindingsCard } from "~/features/instances/components/InstanceSecretBindingsCard";
+import { i18n } from "~/i18n";
 
 type Instance = components["schemas"]["Instance"];
+type Secret = components["schemas"]["Secret"];
+
+function makeSecrets(count: number): Secret[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `sec_${i}`,
+    scope: "project",
+    project_id: "prj_1",
+    name: `secret-${String(i).padStart(4, "0")}`,
+    type: "env",
+    env_name: `SECRET_ENV_${i}`,
+    file_name: "",
+    description: `Secret ${i}`,
+    allowed_project_ids: [],
+    last4: "abcd",
+    created_by: "usr_owner",
+    created_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+  }));
+}
 
 const RUNNING_INSTANCE: Instance = {
   id: "ins_1",
@@ -251,4 +271,124 @@ it("hides the running-instance restart hint when stopped and surfaces managed_mo
 
   await user.click(screen.getByRole("switch", { name: "启用或停用密钥绑定 my-openai-key" }));
   expect(await screen.findByText(/环境变量 OPENAI_API_KEY 由平台设置，用于访问模型/)).toBeVisible();
+});
+
+it.each([
+  { count: 0, expectSearch: false, initialRows: 0, expectShowMore: false },
+  { count: 20, expectSearch: false, initialRows: 20, expectShowMore: false },
+  { count: 50, expectSearch: true, initialRows: 50, expectShowMore: false },
+  { count: 51, expectSearch: true, initialRows: 50, expectShowMore: true },
+  { count: 500, expectSearch: true, initialRows: 50, expectShowMore: true },
+])(
+  "handles $count secret bindings with progressive batching and conditional search",
+  async ({ count, expectSearch, initialRows, expectShowMore }) => {
+    vi.spyOn(api.secrets, "list").mockResolvedValue({ items: makeSecrets(count) });
+    vi.spyOn(api.secrets, "listInstanceBindings").mockResolvedValue({ items: [] });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <InstanceSecretBindingsCard tenant="acme" instance={STOPPED_INSTANCE} isOwner />
+      </QueryClientProvider>,
+    );
+
+    if (count === 0) {
+      expect(await screen.findByText(i18n.t("instances:secretBindings.empty"))).toBeVisible();
+    } else {
+      expect(await screen.findByText("secret-0000")).toBeVisible();
+    }
+
+    expect(container.querySelectorAll("li")).toHaveLength(initialRows);
+    const search = screen.queryByLabelText(i18n.t("instances:secretBindings.searchPlaceholder"));
+    expect(Boolean(search)).toBe(expectSearch);
+    const showMore = screen.queryByRole("button", { name: i18n.t("common:actions.showMore") });
+    expect(Boolean(showMore)).toBe(expectShowMore);
+  },
+);
+
+it("paginates, searches 500 secrets, and preserves hidden bound secret IDs when toggling a filtered item", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(api.secrets, "list").mockResolvedValue({ items: makeSecrets(500) });
+  vi.spyOn(api.secrets, "listInstanceBindings").mockResolvedValue({
+    items: [
+      {
+        secret_id: "sec_0",
+        name: "secret-0000",
+        scope: "project",
+        type: "env",
+        usable: true,
+      },
+      {
+        secret_id: "sec_250",
+        name: "secret-0250",
+        scope: "project",
+        type: "env",
+        usable: true,
+      },
+    ],
+  });
+  const setBindings = vi.spyOn(api.secrets, "setInstanceBindings").mockResolvedValue({
+    items: [
+      {
+        secret_id: "sec_0",
+        name: "secret-0000",
+        scope: "project",
+        type: "env",
+        usable: true,
+      },
+      {
+        secret_id: "sec_250",
+        name: "secret-0250",
+        scope: "project",
+        type: "env",
+        usable: true,
+      },
+      {
+        secret_id: "sec_499",
+        name: "secret-0499",
+        scope: "project",
+        type: "env",
+        usable: true,
+      },
+    ],
+  });
+
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { container } = render(
+    <QueryClientProvider client={client}>
+      <InstanceSecretBindingsCard tenant="acme" instance={STOPPED_INSTANCE} isOwner />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("secret-0000")).toBeVisible();
+  expect(container.querySelectorAll("li")).toHaveLength(50);
+
+  await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+  expect(container.querySelectorAll("li")).toHaveLength(100);
+  expect(screen.getByText("secret-0099")).toBeVisible();
+
+  const searchInput = screen.getByLabelText(i18n.t("instances:secretBindings.searchPlaceholder"));
+  await user.type(searchInput, "secret-0499");
+  expect(await screen.findByText("secret-0499")).toBeVisible();
+  expect(container.querySelectorAll("li")).toHaveLength(1);
+
+  await user.click(
+    screen.getByRole("switch", {
+      name: i18n.t("instances:secretBindings.toggle", { name: "secret-0499" }),
+    }),
+  );
+  await waitFor(() =>
+    expect(setBindings).toHaveBeenCalledWith({
+      path: { instance: "ins_1" },
+      headers: { "X-OpenGent-Tenant": "acme" },
+      body: { secret_ids: ["sec_0", "sec_250", "sec_499"] },
+    }),
+  );
+
+  await user.clear(searchInput);
+  await user.type(searchInput, "no-such-secret");
+  expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
+  await user.click(screen.getAllByRole("button", { name: i18n.t("common:actions.clear") }).at(-1)!);
+  expect(await screen.findByText("secret-0000")).toBeVisible();
+  expect(container.querySelectorAll("li")).toHaveLength(50);
 });

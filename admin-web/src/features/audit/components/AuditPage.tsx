@@ -2,7 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
-import { DownloadIcon, ScrollTextIcon, XIcon } from "~/components/icons";
+import { CheckIcon, CopyIcon, DownloadIcon, ScrollTextIcon, XIcon } from "~/components/icons";
 import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -35,6 +35,7 @@ import {
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
+import { toast } from "~/components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
 import { useCan } from "~/features/access/useCan";
 import { useAuditActionLabel, useAuditResourceTypeLabel } from "~/features/audit/actionLabels";
@@ -65,10 +66,171 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 import { useSyncedDebouncedFilter } from "~/hooks/useSyncedDebouncedFilter";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+import { formatNumber } from "~/lib/format";
 
 type Entry = components["schemas"]["AuditLog"];
 export type { AuditSearch } from "~/features/audit/api";
 const ALL = ALL_FILTER_VALUE;
+const PARAMS_PREVIEW_CHAR_LIMIT = 32_768;
+
+function unwrapJsonValue(raw: unknown, key: string): unknown {
+  if (raw && typeof raw === "object" && "toJSON" in raw && typeof raw.toJSON === "function") {
+    return (raw as { toJSON: (k: string) => unknown }).toJSON(key);
+  }
+  return raw;
+}
+
+export function formatJsonPreview(
+  value: unknown,
+  maxChars = PARAMS_PREVIEW_CHAR_LIMIT,
+): { text: string; truncated: boolean } {
+  const parts: string[] = [];
+  let length = 0;
+  let truncated = false;
+
+  const push = (chunk: string) => {
+    if (truncated || chunk.length === 0) return;
+    const remaining = maxChars - length;
+    if (chunk.length <= remaining) {
+      parts.push(chunk);
+      length += chunk.length;
+      return;
+    }
+    parts.push(chunk.slice(0, remaining));
+    length = maxChars;
+    truncated = true;
+  };
+
+  const pushString = (str: string) => {
+    const remaining = maxChars - length;
+    if (str.length + 2 <= remaining) {
+      push(JSON.stringify(str));
+      return;
+    }
+    push(JSON.stringify(str.slice(0, remaining + 16)));
+    truncated = true;
+  };
+
+  const writeResolved = (v: unknown, depth: number, inArray: boolean) => {
+    if (truncated) return;
+    if (v === null) {
+      push("null");
+      return;
+    }
+    const kind = typeof v;
+    if (kind === "string") {
+      pushString(v as string);
+      return;
+    }
+    if (kind === "number") {
+      push(Number.isFinite(v as number) ? String(v) : "null");
+      return;
+    }
+    if (kind === "boolean") {
+      push(v ? "true" : "false");
+      return;
+    }
+    if (kind === "undefined" || kind === "function" || kind === "symbol") {
+      if (inArray) push("null");
+      return;
+    }
+    if (Array.isArray(v)) {
+      if (v.length === 0) {
+        push("[]");
+        return;
+      }
+      const nextIndent = "  ".repeat(depth + 1);
+      const closeIndent = "  ".repeat(depth);
+      push("[\n");
+      for (let i = 0; i < v.length; i++) {
+        if (truncated) return;
+        if (i > 0) push(",\n");
+        push(nextIndent);
+        writeResolved(unwrapJsonValue(v[i], String(i)), depth + 1, true);
+      }
+      if (!truncated) {
+        push(`\n${closeIndent}]`);
+      }
+      return;
+    }
+    const obj = v as Record<string, unknown>;
+    const keys = Object.keys(obj);
+    const nextIndent = "  ".repeat(depth + 1);
+    const closeIndent = "  ".repeat(depth);
+    let wroteAny = false;
+    for (let i = 0; i < keys.length; i++) {
+      if (truncated) return;
+      const k = keys[i]!;
+      const propVal = unwrapJsonValue(obj[k], k);
+      const propKind = typeof propVal;
+      if (propKind === "undefined" || propKind === "function" || propKind === "symbol") {
+        continue;
+      }
+      if (!wroteAny) {
+        push("{\n");
+        wroteAny = true;
+      } else {
+        push(",\n");
+      }
+      push(nextIndent);
+      pushString(k);
+      push(": ");
+      writeResolved(propVal, depth + 1, false);
+    }
+    if (!wroteAny) {
+      push("{}");
+    } else if (!truncated) {
+      push(`\n${closeIndent}}`);
+    }
+  };
+
+  writeResolved(unwrapJsonValue(value, ""), 0, false);
+  return { text: parts.join(""), truncated };
+}
+
+function LazyCopyButton({ getValue, label }: { getValue: () => string; label: string }) {
+  const { t } = useTranslation("common");
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const onCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(getValue());
+      setCopied(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setCopied(false), 1500);
+    } catch {
+      toast.add({ type: "error", title: t("actions.copyFailed") });
+    }
+  };
+
+  const baseLabel = copied ? t("actions.copied") : t("actions.copy");
+  const ariaLabel = `${baseLabel} ${label}`;
+
+  return (
+    <Button
+      type="button"
+      variant="ghost"
+      size="icon-xs"
+      aria-label={ariaLabel}
+      title={ariaLabel}
+      className="shrink-0 text-muted-foreground hover:text-foreground"
+      onClick={() => void onCopy()}
+    >
+      {copied ? (
+        <CheckIcon className="size-3.5 text-success-foreground" />
+      ) : (
+        <CopyIcon className="size-3.5" />
+      )}
+    </Button>
+  );
+}
 
 type AuditPageProps = {
   tenant?: string;
@@ -707,7 +869,7 @@ type AuditDetailSheetProps = {
 
 function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProps) {
   const { formatDateTime } = useTimeZoneFormats();
-  const { t, i18n } = useTranslation(["audit", "platform", "shell"]);
+  const { t, i18n } = useTranslation(["audit", "platform", "shell", "common"]);
   const actionLabel = useAuditActionLabel();
   const resourceTypeLabel = useAuditResourceTypeLabel();
   const roleLabel = (role?: string) => {
@@ -716,10 +878,20 @@ function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProp
     return i18n.exists(key) ? t(key as never) : role;
   };
   const open = inspected?.entry ?? null;
-  const formattedParams = open ? JSON.stringify(open.params, null, 2) : "";
+  const [expandedEntry, setExpandedEntry] = useState<Entry | null>(null);
+  const showFullParams = open !== null && expandedEntry === open;
+  const paramsPreview = open
+    ? showFullParams
+      ? { text: JSON.stringify(open.params, null, 2) ?? "", truncated: true }
+      : formatJsonPreview(open.params, PARAMS_PREVIEW_CHAR_LIMIT)
+    : { text: "", truncated: false };
+  const handleClose = () => {
+    setExpandedEntry(null);
+    onClose();
+  };
 
   return (
-    <Sheet open={open !== null} onOpenChange={(o) => !o && onClose()}>
+    <Sheet open={open !== null} onOpenChange={(o) => !o && handleClose()}>
       <SheetContent className="overflow-y-auto sm:max-w-lg">
         {open && inspected ? (
           <>
@@ -738,7 +910,7 @@ function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProp
                       <Link
                         to="/t/$tenantSlug"
                         params={{ tenantSlug: inspected.tenantSlug }}
-                        onClick={onClose}
+                        onClick={handleClose}
                         className="text-primary underline-offset-4 hover:underline"
                       >
                         {inspected.tenantDisplayName}
@@ -779,7 +951,7 @@ function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProp
                             ? inspected.resourceLink.search
                             : undefined) as never
                         }
-                        onClick={onClose}
+                        onClick={handleClose}
                         className="font-mono text-primary underline-offset-4 hover:underline"
                       >
                         {open.resource_id}
@@ -798,13 +970,44 @@ function AuditDetailSheet({ platform, inspected, onClose }: AuditDetailSheetProp
               <dt className="text-muted-foreground">{t("audit:fields.userAgent")}</dt>
               <dd className="break-all">{open.user_agent || "—"}</dd>
               <dt className="text-muted-foreground">{t("audit:fields.params")}</dt>
-              <dd className="relative">
-                <div className="absolute top-1.5 right-1.5">
-                  <CopyButton value={formattedParams} label={t("audit:fields.params")} />
+              <dd className="flex flex-col gap-1.5">
+                <div className="relative">
+                  <div className="absolute top-1.5 right-1.5">
+                    {paramsPreview.truncated && !showFullParams ? (
+                      <LazyCopyButton
+                        getValue={() => JSON.stringify(open.params, null, 2) ?? ""}
+                        label={t("audit:fields.params")}
+                      />
+                    ) : (
+                      <CopyButton value={paramsPreview.text} label={t("audit:fields.params")} />
+                    )}
+                  </div>
+                  <pre className="max-h-80 overflow-auto rounded-md bg-muted p-2 pr-9 font-mono text-xs whitespace-pre-wrap">
+                    {paramsPreview.text}
+                  </pre>
                 </div>
-                <pre className="max-h-80 overflow-auto rounded-md bg-muted p-2 pr-9 font-mono text-xs whitespace-pre-wrap">
-                  {formattedParams}
-                </pre>
+                {paramsPreview.truncated ? (
+                  <div className="flex items-center justify-end gap-2 text-muted-foreground">
+                    {showFullParams ? (
+                      <span className="mr-auto tabular-nums">
+                        {t("common:table.showingOf", {
+                          shown: formatNumber(paramsPreview.text.length),
+                          total: formatNumber(paramsPreview.text.length),
+                        })}
+                      </span>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setExpandedEntry(showFullParams ? null : open)}
+                    >
+                      {showFullParams
+                        ? t("audit:paramsPreview.showLess")
+                        : t("audit:paramsPreview.showFull")}
+                    </Button>
+                  </div>
+                ) : null}
               </dd>
             </dl>
           </>

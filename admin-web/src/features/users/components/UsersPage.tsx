@@ -54,6 +54,22 @@ type Member = components["schemas"]["TenantMember"];
 type Invitation = components["schemas"]["Invitation"];
 type Role = Member["role"];
 const ROLES: Role[] = ["tenant_admin", "member", "auditor"];
+const MAX_VISIBLE_PROJECT_BADGES = 3;
+const MAX_OVERFLOW_TITLE_ITEMS = 20;
+
+function formatOverflowProjectTitle(
+  ids: readonly string[],
+  start: number,
+  projectName: (id: string) => string,
+): string {
+  const overflowCount = ids.length - start;
+  const preview = ids
+    .slice(start, start + MAX_OVERFLOW_TITLE_ITEMS)
+    .map(projectName)
+    .join(", ");
+  const remaining = overflowCount - MAX_OVERFLOW_TITLE_ITEMS;
+  return remaining > 0 ? `${preview}, +${remaining}` : preview;
+}
 
 type UsersPageProps = {
   tenant: string;
@@ -350,18 +366,32 @@ function InvitationsTable({ tenant, onInvite }: InvitationsTableProps) {
     {
       id: "projects",
       header: t("users:fields.projects"),
-      cell: ({ row }) =>
-        row.original.project_ids.length === 0 ? (
-          <span className="text-muted-foreground">—</span>
-        ) : (
+      cell: ({ row }) => {
+        const ids = row.original.project_ids;
+        if (ids.length === 0) {
+          return <span className="text-muted-foreground">—</span>;
+        }
+        const visible = ids.slice(0, MAX_VISIBLE_PROJECT_BADGES);
+        const overflowCount = ids.length - visible.length;
+        return (
           <div className="flex flex-wrap gap-1">
-            {row.original.project_ids.map((id) => (
+            {visible.map((id) => (
               <Badge key={id} variant="outline">
                 {projectName(id)}
               </Badge>
             ))}
+            {overflowCount > 0 ? (
+              <Badge
+                variant="outline"
+                className="tabular-nums"
+                title={formatOverflowProjectTitle(ids, MAX_VISIBLE_PROJECT_BADGES, projectName)}
+              >
+                +{overflowCount}
+              </Badge>
+            ) : null}
           </div>
-        ),
+        );
+      },
     },
     {
       id: "expires",

@@ -51,6 +51,10 @@
     "userAgent": "客户端",
     "params": "参数"
   },
+  "paramsPreview": {
+    "showFull": "显示全部",
+    "showLess": "收起"
+  },
   "actions": {
     "createInstance": "创建实例",
     "updateInstance": "更新实例",
