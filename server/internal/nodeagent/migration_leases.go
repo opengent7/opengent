@@ -123,6 +123,9 @@ func (f *FileMigrationLeaseWALStore) Load(_ context.Context) (MigrationLeaseWALS
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return MigrationLeaseWALSnapshot{}, err
 	}
+	if err := migrationlease.ValidateWALSnapshot(snap); err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
 	if st.Mode().IsRegular() && st.Size() > 0 && int64(len(raw)) == st.Size() {
 		f.lastStat.Store(&walFileFingerprint{
 			info:    st,
@@ -171,6 +174,7 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 		_ = os.Remove(tmp)
 		return err
 	}
+	st, statErr := file.Stat()
 	if err := file.Close(); err != nil {
 		_ = os.Remove(tmp)
 		return err
@@ -181,7 +185,7 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 		return err
 	}
 	f.dirCreated.Store(true)
-	if st, statErr := os.Stat(target); statErr == nil && st.Mode().IsRegular() && st.Size() == int64(len(data)) && st.Size() > 0 {
+	if statErr == nil && st.Mode().IsRegular() && st.Size() == int64(len(data)) && st.Size() > 0 {
 		f.lastStat.Store(&walFileFingerprint{
 			info:    st,
 			size:    st.Size(),

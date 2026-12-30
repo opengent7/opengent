@@ -175,7 +175,7 @@ func (s *Store) AuthorizeSeal(req *tunnelv1.VerifySourceVolumeSeal) (Record, str
 	return *rec, "", nil
 }
 
-func validateWALSnapshot(snap WALSnapshot) error {
+func ValidateWALSnapshot(snap WALSnapshot) error {
 	for instID, byLease := range snap.ActiveMigrationLeases {
 		for leaseID, rec := range byLease {
 			if rec == nil {
@@ -196,7 +196,7 @@ func (s *Store) LoadFromStore(ctx context.Context, wal WALStore) error {
 	}
 	snap, err := wal.Load(ctx)
 	if err == nil {
-		err = validateWALSnapshot(snap)
+		err = ValidateWALSnapshot(snap)
 	}
 	if err != nil {
 		if s.wal == nil {

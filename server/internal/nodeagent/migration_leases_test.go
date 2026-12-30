@@ -1109,4 +1109,35 @@ func TestFileMigrationLeaseWALExternalReplacementAndPartialTruncation(t *testing
 		t.Fatalf("noop revoke after LoadFromDir + rename replacement: %v", err)
 	}
 	assertFence6RejectedAfterReload(t, "after_load_rename_replacement")
+
+	sameWALDir := t.TempDir()
+	sameWALPath := filepath.Join(sameWALDir, migrationlease.WALFileName)
+	sameWAL := NewFileMigrationLeaseWALStore(sameWALDir)
+	sameStore := NewMigrationLeaseStore()
+	if err := sameStore.LoadFromStore(context.Background(), sameWAL); err != nil {
+		t.Fatalf("initial LoadFromStore(sameWAL): %v", err)
+	}
+	if err := sameStore.Sync(fence6Req); err != nil {
+		t.Fatalf("sameStore active sync: %v", err)
+	}
+	if err := sameStore.Sync(fence7Revoke); err != nil {
+		t.Fatalf("sameStore revoke sync: %v", err)
+	}
+	nullRecordJSON := []byte(`{"version":1,"active_migration_leases":{"ins_tamper":{"nml_tamper":null}}}`)
+	if err := os.WriteFile(sameWALPath, nullRecordJSON, 0o600); err != nil {
+		t.Fatalf("write null-record WAL: %v", err)
+	}
+	if err := sameStore.LoadFromStore(context.Background(), sameWAL); err == nil {
+		t.Fatal("expected reload of null-record WAL via sameWAL to fail")
+	}
+	if err := sameStore.Sync(fence7Revoke); err != nil {
+		t.Fatalf("retry fence7Revoke after failed sameWAL reload: %v", err)
+	}
+	reloadedSame := NewMigrationLeaseStore()
+	if err := reloadedSame.LoadFromDir(sameWALDir); err != nil {
+		t.Fatalf("fresh LoadFromDir after sameWAL recovery failed: %v", err)
+	}
+	if err := reloadedSame.Sync(fence6Req); err == nil || !errors.Is(err, migrationlease.ErrStaleFence) {
+		t.Fatalf("expected stale fence rejection after sameWAL recovery, got %v", err)
+	}
 }
