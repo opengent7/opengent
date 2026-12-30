@@ -67,11 +67,17 @@ export function InstanceAgentVersionsCard({
       });
       if (getSessionEpoch() === epoch) {
         const detailKey = instanceKeys.detail(tenant, instance.id);
-        await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+        const hadInFlightDetail = queryClient.isFetching({ queryKey: detailKey, exact: true }) > 0;
+        if (hadInFlightDetail) {
+          await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+        }
         if (getSessionEpoch() === epoch) {
           queryClient.setQueryData<Instance>(detailKey, (prev) =>
             mergeUpdatedInstance(prev, updated),
           );
+          if (hadInFlightDetail) {
+            void queryClient.invalidateQueries({ queryKey: detailKey, exact: true });
+          }
         }
       }
       return updated;

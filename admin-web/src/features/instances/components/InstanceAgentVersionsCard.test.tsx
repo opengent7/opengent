@@ -473,7 +473,7 @@ describe("InstanceAgentVersionsCard", () => {
     expect(client.getQueryData<Instance>(detailKey)).toEqual(newerCached);
   });
 
-  it("cancels an older in-flight detail query so it cannot clobber the upgrade response", async () => {
+  it("cancels an older in-flight detail query and converges via one exact detail refetch without clobbering", async () => {
     const user = userEvent.setup();
     const staleDetail: Instance = {
       ...INSTANCE,
@@ -487,17 +487,21 @@ describe("InstanceAgentVersionsCard", () => {
     };
 
     let detailAborted = false;
+    let detailCalls = 0;
     let resolveInFlightDetail!: (inst: Instance) => void;
-    vi.spyOn(api.instances, "get").mockImplementation(
-      ({ signal }) =>
-        new Promise<Instance>((resolve, reject) => {
+    const getDetail = vi.spyOn(api.instances, "get").mockImplementation(({ signal }) => {
+      detailCalls += 1;
+      if (detailCalls === 1) {
+        return new Promise<Instance>((resolve, reject) => {
           resolveInFlightDetail = resolve;
           signal?.addEventListener("abort", () => {
             detailAborted = true;
             reject(new DOMException("Aborted", "AbortError"));
           });
-        }),
-    );
+        });
+      }
+      return Promise.resolve(upgradedResp);
+    });
     vi.spyOn(api.instances, "getAgentVersions").mockResolvedValue({
       member_version_choice: true,
       applies: true,
@@ -538,11 +542,125 @@ describe("InstanceAgentVersionsCard", () => {
       screen.getByRole("button", { name: i18n.t("instances:agentVersions.upgradeOne") }),
     );
     const detailKey = instanceKeys.detail("acme", INSTANCE.id);
-    await waitFor(() => expect(client.getQueryData<Instance>(detailKey)).toEqual(upgradedResp));
+    await waitFor(() => expect(getDetail).toHaveBeenCalledTimes(2));
     expect(detailAborted).toBe(true);
+    expect(client.getQueryData<Instance>(detailKey)).toEqual(upgradedResp);
 
     resolveInFlightDetail(staleDetail);
     await new Promise((r) => setTimeout(r, 10));
     expect(client.getQueryData<Instance>(detailKey)).toEqual(upgradedResp);
+  });
+
+  it("re-converges to a newer revision when cancelling a concurrent in-flight detail fetch without refetching siblings", async () => {
+    const user = userEvent.setup();
+    const initialDetail: Instance = { ...INSTANCE, revision: 1, state: "running" };
+    const upgradedResp: Instance = {
+      ...INSTANCE,
+      revision: 2,
+      state: "running",
+      resolved_agent_versions: { codex: "0.162.1" },
+    };
+    const newerServerDetail: Instance = {
+      ...INSTANCE,
+      revision: 3,
+      state: "stopped",
+      resolved_agent_versions: { codex: "0.162.1" },
+    };
+
+    let detailCalls = 0;
+    let cancelledConcurrentFetch = false;
+    const getDetail = vi.spyOn(api.instances, "get").mockImplementation(({ signal }) => {
+      detailCalls += 1;
+      if (detailCalls === 1) return Promise.resolve(initialDetail);
+      if (detailCalls === 2) {
+        return new Promise<Instance>((_resolve, reject) => {
+          signal?.addEventListener("abort", () => {
+            cancelledConcurrentFetch = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        });
+      }
+      return Promise.resolve(newerServerDetail);
+    });
+    const listSnapshots = vi
+      .spyOn(api.snapshots, "listInstance")
+      .mockResolvedValue({ items: [] } as never);
+    const listOperations = vi
+      .spyOn(api.instances, "listOperations")
+      .mockResolvedValue({ items: [] } as never);
+    const listCapabilities = vi
+      .spyOn(api.capabilities, "listInstance")
+      .mockResolvedValue({ items: [], managed_only: false } as never);
+    vi.spyOn(api.instances, "getAgentVersions").mockResolvedValue({
+      member_version_choice: true,
+      applies: true,
+      runtime_version: "0.4.0",
+      agents: [
+        {
+          agent_key: "claude-code",
+          display_name: "Claude Code",
+          selected_version: "",
+          default_version: "2.1.340",
+          resolved_version: "2.1.300",
+          latest_version: "2.1.340",
+          upgrade_available: true,
+          versions: [],
+        },
+      ],
+    });
+    vi.spyOn(api.instances, "upgradeAgentVersions").mockResolvedValue(upgradedResp);
+
+    function WithDetailAndSiblings() {
+      useQuery(instanceQuery("acme", INSTANCE.id));
+      useInfiniteQuery(instanceSnapshotsQuery("acme", INSTANCE.id));
+      useInfiniteQuery(instanceOperationsQuery("acme", INSTANCE.id, false));
+      useQuery(instanceCapabilitiesQuery("acme", INSTANCE.id));
+      return (
+        <InstanceAgentVersionsCard
+          tenant="acme"
+          instance={initialDetail}
+          canManage
+          isOwner={false}
+        />
+      );
+    }
+
+    const detailKey = instanceKeys.detail("acme", INSTANCE.id);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <WithDetailAndSiblings />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Claude Code")).toBeVisible();
+    await waitFor(() => {
+      expect(getDetail).toHaveBeenCalledTimes(1);
+      expect(listSnapshots).toHaveBeenCalledTimes(1);
+      expect(listOperations).toHaveBeenCalledTimes(1);
+      expect(listCapabilities).toHaveBeenCalledTimes(1);
+    });
+
+    listSnapshots.mockClear();
+    listOperations.mockClear();
+    listCapabilities.mockClear();
+
+    void client.refetchQueries({ queryKey: detailKey, exact: true });
+    await waitFor(() => expect(getDetail).toHaveBeenCalledTimes(2));
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("instances:agentVersions.upgradeOne") }),
+    );
+
+    await waitFor(() =>
+      expect(client.getQueryData<Instance>(detailKey)).toEqual(newerServerDetail),
+    );
+    expect(cancelledConcurrentFetch).toBe(true);
+    expect(getDetail).toHaveBeenCalledTimes(3);
+    expect(listSnapshots).toHaveBeenCalledTimes(0);
+    expect(listOperations).toHaveBeenCalledTimes(0);
+    expect(listCapabilities).toHaveBeenCalledTimes(0);
   });
 });
