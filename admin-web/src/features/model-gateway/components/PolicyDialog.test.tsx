@@ -5,7 +5,25 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { api } from "~/api/client";
 import type { GatewayPolicy } from "~/features/model-gateway/api";
 import { PolicyDialog } from "~/features/model-gateway/components/PolicyDialog";
+import {
+  isPolicyDraftDirty,
+  type PolicyDraftSnapshot,
+} from "~/features/model-gateway/components/PolicyDialogBody";
+import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
+
+const renderCounts = vi.hoisted(() => ({ optionSelect: 0 }));
+
+vi.mock("~/features/config/components/OptionSelect", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("~/features/config/components/OptionSelect")>();
+  return {
+    ...actual,
+    OptionSelect: (props: Parameters<typeof actual.OptionSelect>[0]) => {
+      renderCounts.optionSelect += 1;
+      return actual.OptionSelect(props);
+    },
+  };
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -54,7 +72,8 @@ describe("PolicyDialog unsaved draft guard", () => {
   it("closes an untouched policy right away", async () => {
     const user = userEvent.setup();
     const { onClose } = setup();
-    await user.click(await screen.findByRole("button", { name: "取消" }));
+    await screen.findByLabelText("策略名称");
+    await user.click(screen.getByRole("button", { name: "取消" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
@@ -87,4 +106,133 @@ it("bounds large policy lists and saves a project from the last search result", 
   await user.click(screen.getByRole("button", { name: "保存" }));
   await waitFor(() => expect(update).toHaveBeenCalled());
   expect(update.mock.calls[0]?.[0].body.conditions?.project_ids).toEqual(["ref_4999"]);
+});
+
+describe("PolicyDialog thin-shell lazy split, structural dirty parity, and render isolation", () => {
+  const BASE_POLICY_DRAFT: PolicyDraftSnapshot = {
+    name: "Cap overnight tokens",
+    description: "Limit output tokens",
+    priority: "50",
+    mode: "enforce",
+    enabled: true,
+    callerKinds: ["instance"],
+    protocols: ["anthropic"],
+    modelSlugsRaw: "claude-*",
+    projectIds: ["prj_1"],
+    routeGroupIds: ["mrg_1"],
+    stream: "any",
+    requestBytesGt: "",
+    startHour: "22",
+    endHour: "6",
+    hasTools: "any",
+    hasImages: "no",
+    minChars: "",
+    maxChars: "",
+    promptRegexesRaw: "",
+    actionKind: "guardrail",
+    capMaxTokens: "4096",
+    effort: "",
+    preferProviderIds: ["mgw_1"],
+    requirePii: false,
+    sysPromptMode: "",
+    sysPromptContent: "",
+  };
+
+  it.each([
+    [
+      "identical clone",
+      {
+        ...BASE_POLICY_DRAFT,
+        callerKinds: [...BASE_POLICY_DRAFT.callerKinds],
+        protocols: [...BASE_POLICY_DRAFT.protocols],
+        projectIds: [...BASE_POLICY_DRAFT.projectIds],
+        routeGroupIds: [...BASE_POLICY_DRAFT.routeGroupIds],
+        preferProviderIds: [...BASE_POLICY_DRAFT.preferProviderIds],
+      },
+      false,
+    ],
+    ["name modified", { ...BASE_POLICY_DRAFT, name: "Updated" }, true],
+    ["enabled toggled", { ...BASE_POLICY_DRAFT, enabled: false }, true],
+    ["projectIds added", { ...BASE_POLICY_DRAFT, projectIds: ["prj_1", "prj_2"] }, true],
+    ["preferProviderIds reordered", { ...BASE_POLICY_DRAFT, preferProviderIds: ["mgw_2"] }, true],
+    ["actionKind switched", { ...BASE_POLICY_DRAFT, actionKind: "deny" as const }, true],
+  ] as [string, PolicyDraftSnapshot, boolean][])(
+    "isPolicyDraftDirty: %s -> %s",
+    (_name, candidate, dirty) => {
+      expect(isPolicyDraftDirty(candidate, BASE_POLICY_DRAFT)).toBe(dirty);
+    },
+  );
+
+  it("renders null when closed (open=false), then opens lazy body and submits cleanly", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      id: "tnt_acme",
+      slug: "acme",
+      name: "Acme",
+      security_policy: {},
+    } as never);
+    const createSpy = vi.spyOn(api.modelGatewayPolicies, "create").mockResolvedValue(POLICY);
+    const onClose = vi.fn();
+
+    const { container, rerender } = renderWithQueryClient(
+      <PolicyDialog
+        open={false}
+        tenant="acme"
+        policy={null}
+        projects={[]}
+        providers={[]}
+        routeGroups={[]}
+        onClose={onClose}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
+
+    rerender(
+      <PolicyDialog
+        open
+        tenant="acme"
+        policy={null}
+        projects={[]}
+        providers={[]}
+        routeGroups={[]}
+        onClose={onClose}
+      />,
+    );
+    await user.type(await screen.findByLabelText("策略名称"), "Block risky prompts");
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("modelGateway:policies.dialog.actionDeny") }),
+    );
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("tracks dirty -> revert -> clean and triggers 0 OptionSelect re-renders or JSON.stringify calls on name keystrokes", async () => {
+    renderCounts.optionSelect = 0;
+    const user = userEvent.setup();
+    const { onClose } = setup(300);
+
+    const nameInput = await screen.findByLabelText("策略名称");
+    const optionSelectAfterMount = renderCounts.optionSelect;
+    const stringifySpy = vi.spyOn(JSON, "stringify");
+
+    let val = POLICY.name;
+    for (const ch of " v2-extra") {
+      val += ch;
+      fireEvent.change(nameInput, { target: { value: val } });
+    }
+    expect(renderCounts.optionSelect).toBe(optionSelectAfterMount);
+    expect(
+      stringifySpy.mock.calls.filter(([arg]) => Array.isArray(arg) && arg.length > 10),
+    ).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(await screen.findByText("放弃未保存的修改？")).toBeVisible();
+    await user.click(screen.getAllByRole("button", { name: "取消" }).at(-1)!);
+    await waitFor(() => expect(screen.queryByText("放弃未保存的修改？")).not.toBeInTheDocument());
+
+    fireEvent.change(nameInput, { target: { value: POLICY.name } });
+    await user.click(screen.getByRole("button", { name: "取消" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });

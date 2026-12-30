@@ -109,7 +109,8 @@ function EgressRequestsTableContent({
   const [deciding, setDeciding] = useState<{ req: Request; kind: "approve" | "reject" } | null>(
     null,
   );
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const projectName = (id: string) => projectNameById.get(id) ?? id;
   const memberName = (id: string) => members.name(id);
   const columns: ColumnDef<Request>[] = [
     {

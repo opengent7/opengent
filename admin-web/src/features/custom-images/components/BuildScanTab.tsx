@@ -9,7 +9,7 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { memo, useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { DataTable } from "~/components/DataTable";
@@ -48,6 +48,7 @@ import {
   FINDING_SORTS,
   filterFindings,
   findingBlocks,
+  parseScanPolicy,
   parseScanSummary,
   type ScanSummary,
   SEVERITIES,
@@ -135,7 +136,12 @@ type ScanSummaryCardProps = {
   canManage: boolean;
 };
 
-function ScanSummaryCard({ tenant, build: b, report, canManage }: ScanSummaryCardProps) {
+const ScanSummaryCard = memo(function ScanSummaryCard({
+  tenant,
+  build: b,
+  report,
+  canManage,
+}: ScanSummaryCardProps) {
   const { t } = useTranslation(["customImages", "status"]);
   const { formatDateTime } = useTimeZoneFormats();
   const canWaive = useCanApproveImages();
@@ -240,7 +246,7 @@ function ScanSummaryCard({ tenant, build: b, report, canManage }: ScanSummaryCar
       ) : null}
     </Card>
   );
-}
+});
 
 type ScanAlertsProps = {
   summary: ScanSummary;
@@ -339,20 +345,40 @@ type FindingsTableProps = {
   onFiltersChange: (next: FindingSearch) => void;
 };
 
-function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps) {
+const DEFAULT_HIDDEN_COLUMNS = ["target"];
+
+const getFindingRowId = (v: Vulnerability) =>
+  `${v.id}\u0000${v.pkg}\u0000${v.installed}\u0000${v.target}`;
+
+type FindingsResultsProps = {
+  report: ScanReport;
+  sort: NonNullable<FindingSearch["sort"]>;
+  severity?: FindingSearch["severity"];
+  layer?: FindingSearch["layer"];
+  fixable?: boolean;
+  query?: string;
+};
+
+const FindingsResults = memo(function FindingsResults({
+  report,
+  sort,
+  severity,
+  layer,
+  fixable,
+  query,
+}: FindingsResultsProps) {
   const { t } = useTranslation(["customImages", "status", "common"]);
-  const [page, setPage] = useState(0);
-  const policy = parseScanSummary(report.summary).policy;
-  const sort = filters.sort ?? "severity";
-  const rows = filterFindings(sortedFindings(report.vulnerabilities, sort), filters);
+  const filterKey = `${sort}\0${severity ?? ""}\0${layer ?? ""}\0${fixable ? "1" : ""}\0${query ?? ""}`;
+  const [pageState, setPageState] = useState({ key: filterKey, page: 0 });
+  const page = pageState.key === filterKey ? pageState.page : 0;
+  const policy = parseScanPolicy(report.summary);
+
+  const sorted = sortedFindings(report.vulnerabilities, sort);
+  const rows = filterFindings(sorted, { severity, layer, fixable, q: query });
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const current = Math.min(page, pages - 1);
   const visible = rows.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
-  const filtered = Boolean(filters.severity || filters.layer || filters.fixable || filters.q);
-  const set = (patch: Partial<FindingSearch>) => {
-    setPage(0);
-    onFiltersChange({ ...filters, ...patch });
-  };
+  const filtered = Boolean(severity || layer || fixable || query);
 
   const columns: ColumnDef<Vulnerability>[] = [
     {
@@ -436,7 +462,7 @@ function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps)
   ];
 
   return (
-    <section className="flex flex-col gap-3" aria-label={t("customImages:findings.title")}>
+    <>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-sm font-medium">{t("customImages:findings.title")}</h2>
         <p className="text-xs text-muted-foreground tabular-nums">
@@ -453,82 +479,18 @@ function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps)
         data={visible}
         isPending={false}
         error={null}
-        getRowId={(v) => `${v.id}\u0000${v.pkg}\u0000${v.installed}\u0000${v.target}`}
-        defaultHidden={["target"]}
+        getRowId={getFindingRowId}
+        defaultHidden={DEFAULT_HIDDEN_COLUMNS}
         pagination={{
           hasPrev: current > 0,
           hasNext: current < pages - 1,
-          onPrev: () => setPage(current - 1),
-          onNext: () => setPage(current + 1),
+          onPrev: () => setPageState({ key: filterKey, page: Math.max(0, current - 1) }),
+          onNext: () => setPageState({ key: filterKey, page: current + 1 }),
         }}
-        toolbar={
-          <>
-            <InputGroup className="w-56">
-              <InputGroupInput
-                placeholder={t("customImages:findings.search")}
-                aria-label={t("customImages:findings.search")}
-                value={filters.q ?? ""}
-                onChange={(e) => set({ q: e.target.value || undefined })}
-              />
-              <InputGroupAddon>
-                <SearchIcon />
-              </InputGroupAddon>
-            </InputGroup>
-            <FilterSelect
-              label={t("customImages:findings.severity")}
-              allLabel={t("customImages:findings.allSeverities")}
-              value={filters.severity}
-              options={SEVERITIES.map((s) => ({ value: s, label: t(`status:vulnSeverity.${s}`) }))}
-              onChange={(v) => set({ severity: v as FindingSearch["severity"] })}
-            />
-            <FilterSelect
-              label={t("customImages:findings.layer")}
-              allLabel={t("customImages:findings.allLayers")}
-              value={filters.layer}
-              options={(["added", "base"] as const).map((l) => ({
-                value: l,
-                label: t(`customImages:scan.layers.${l}`),
-              }))}
-              onChange={(v) => set({ layer: v as FindingSearch["layer"] })}
-            />
-            <FilterSelect
-              label={t("customImages:findings.fix")}
-              allLabel={t("customImages:findings.allFixes")}
-              value={filters.fixable ? "fixable" : undefined}
-              options={[{ value: "fixable", label: t("customImages:findings.fixable") }]}
-              onChange={(v) => set({ fixable: v === "fixable" ? true : undefined })}
-            />
-            <FilterSelect
-              label={t("customImages:findings.sort")}
-              allLabel={t("customImages:findings.sorts.severity")}
-              value={sort === "severity" ? undefined : sort}
-              options={FINDING_SORTS.filter((s) => s !== "severity").map((s) => ({
-                value: s,
-                label: t(`customImages:findings.sorts.${s}`),
-              }))}
-              onChange={(v) => set({ sort: v as FindingSearch["sort"] })}
-            />
-            {filtered ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  set({ severity: undefined, layer: undefined, fixable: undefined, q: undefined })
-                }
-              >
-                <XIcon data-icon="inline-start" />
-                {t("customImages:filters.clear")}
-              </Button>
-            ) : null}
-          </>
-        }
         empty={
           filtered
             ? { icon: SearchIcon, title: t("customImages:findings.emptyFiltered") }
-            : {
-                icon: ShieldCheckIcon,
-                title: t("customImages:findings.empty"),
-              }
+            : { icon: ShieldCheckIcon, title: t("customImages:findings.empty") }
         }
       />
       {pages > 1 ? (
@@ -536,6 +498,86 @@ function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps)
           {t("customImages:findings.page", { page: current + 1, pages })}
         </p>
       ) : null}
+    </>
+  );
+});
+
+function FindingsTable({ report, filters, onFiltersChange }: FindingsTableProps) {
+  const { t } = useTranslation(["customImages", "status", "common"]);
+  const deferredQ = useDeferredValue(filters.q);
+  const sort = filters.sort ?? "severity";
+  const filtered = Boolean(filters.severity || filters.layer || filters.fixable || filters.q);
+  const set = (patch: Partial<FindingSearch>) => onFiltersChange({ ...filters, ...patch });
+
+  return (
+    <section className="flex flex-col gap-3" aria-label={t("customImages:findings.title")}>
+      <div className="flex flex-wrap items-center gap-2">
+        <InputGroup className="w-56">
+          <InputGroupInput
+            placeholder={t("customImages:findings.search")}
+            aria-label={t("customImages:findings.search")}
+            value={filters.q ?? ""}
+            onChange={(e) => set({ q: e.target.value || undefined })}
+          />
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+        </InputGroup>
+        <FilterSelect
+          label={t("customImages:findings.severity")}
+          allLabel={t("customImages:findings.allSeverities")}
+          value={filters.severity}
+          options={SEVERITIES.map((s) => ({ value: s, label: t(`status:vulnSeverity.${s}`) }))}
+          onChange={(v) => set({ severity: v as FindingSearch["severity"] })}
+        />
+        <FilterSelect
+          label={t("customImages:findings.layer")}
+          allLabel={t("customImages:findings.allLayers")}
+          value={filters.layer}
+          options={(["added", "base"] as const).map((l) => ({
+            value: l,
+            label: t(`customImages:scan.layers.${l}`),
+          }))}
+          onChange={(v) => set({ layer: v as FindingSearch["layer"] })}
+        />
+        <FilterSelect
+          label={t("customImages:findings.fix")}
+          allLabel={t("customImages:findings.allFixes")}
+          value={filters.fixable ? "fixable" : undefined}
+          options={[{ value: "fixable", label: t("customImages:findings.fixable") }]}
+          onChange={(v) => set({ fixable: v === "fixable" ? true : undefined })}
+        />
+        <FilterSelect
+          label={t("customImages:findings.sort")}
+          allLabel={t("customImages:findings.sorts.severity")}
+          value={sort === "severity" ? undefined : sort}
+          options={FINDING_SORTS.filter((s) => s !== "severity").map((s) => ({
+            value: s,
+            label: t(`customImages:findings.sorts.${s}`),
+          }))}
+          onChange={(v) => set({ sort: v as FindingSearch["sort"] })}
+        />
+        {filtered ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() =>
+              set({ severity: undefined, layer: undefined, fixable: undefined, q: undefined })
+            }
+          >
+            <XIcon data-icon="inline-start" />
+            {t("customImages:filters.clear")}
+          </Button>
+        ) : null}
+      </div>
+      <FindingsResults
+        report={report}
+        sort={sort}
+        severity={filters.severity}
+        layer={filters.layer}
+        fixable={filters.fixable}
+        query={deferredQ}
+      />
     </section>
   );
 }

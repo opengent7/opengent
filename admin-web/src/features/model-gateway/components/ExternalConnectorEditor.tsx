@@ -1,8 +1,15 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { PlugIcon, TriangleAlertIcon } from "~/components/icons";
-import { useEffect, useState } from "react";
-import { Controller, useForm, useFormState, useWatch } from "react-hook-form";
+import { memo, useEffect, useState } from "react";
+import {
+  type Control,
+  Controller,
+  type UseFormRegister,
+  useForm,
+  useFormState,
+  useWatch,
+} from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
@@ -34,6 +41,7 @@ import {
   gatewayPluginsQuery,
   modelGatewayKeys,
   type PluginKey,
+  type TenantPlugin,
   validGatewayURL,
 } from "~/features/model-gateway/api";
 import { ConnectorCompatNotice } from "~/features/model-gateway/components/ConnectorCompatNotice";
@@ -57,6 +65,31 @@ export type ExternalPluginKey = (typeof EXTERNAL_PLUGIN_KEYS)[number];
 
 const GROUP_ID_RE = /^[1-9][0-9]{0,18}$/;
 const MANAGEMENT_SCOPES = ["none", "self", "dedicated"] as const;
+type ManagementScope = (typeof MANAGEMENT_SCOPES)[number];
+
+type ExternalConnectorValues = {
+  plugin_key: ExternalPluginKey;
+  conversion: "opengent" | "backend";
+  name: string;
+  status: "active" | "disabled";
+  inference_base_url: string;
+  inference_api_key: string;
+  management_base_url: string;
+  management_api_key: string;
+  backend_version: string;
+  external_scope_ref: string;
+  allowed_project_ids: string[];
+  model_sync: boolean;
+  auto_disable_missing: boolean;
+  disable_on_empty_list: boolean;
+  notify_email: boolean;
+  effort_rounding: (typeof EFFORT_ROUNDINGS)[number];
+  price_rate: string;
+  count_free: boolean;
+  management_scope: ManagementScope;
+  dedicated_attestation: string;
+  single_upstream_account: boolean;
+};
 
 export type ExternalConnectorEditorProps = {
   tenant: string;
@@ -69,6 +102,27 @@ export type ExternalConnectorEditorProps = {
 
 function isExternalPluginKey(k: PluginKey | undefined): k is ExternalPluginKey {
   return k !== undefined && (EXTERNAL_PLUGIN_KEYS as readonly string[]).includes(k);
+}
+
+function isPluginDenied(plugin: TenantPlugin | undefined): boolean {
+  return plugin?.platform_status === "denied" || plugin?.unavailable_reason === "digest_mismatch";
+}
+
+function needsAttestation(
+  wasDedicated: boolean,
+  initial: GatewayProvider | null,
+  v: {
+    management_scope: string;
+    inference_base_url: string;
+    management_base_url: string;
+  },
+): boolean {
+  return (
+    v.management_scope === "dedicated" &&
+    (!wasDedicated ||
+      v.inference_base_url !== (initial?.inference_base_url ?? "") ||
+      v.management_base_url !== (initial?.management_base_url ?? ""))
+  );
 }
 
 function computeRebindFlags(
@@ -99,6 +153,678 @@ function computeRebindFlags(
   };
 }
 
+function CreateConnectorTitle({ control }: { control: Control<ExternalConnectorValues> }) {
+  const { t } = useTranslation("modelGateway");
+  const watchedName = useWatch({ control, name: "name" });
+  return (
+    <SheetTitle className="truncate text-sm font-medium">
+      {watchedName.trim() || t("providerEditor.externalCreateTitle")}
+    </SheetTitle>
+  );
+}
+
+const ExternalPluginStatusAndCompat = memo(function ExternalPluginStatusAndCompat({
+  tenant,
+  control,
+  editing,
+  initialPluginKey,
+  pluginItems,
+}: {
+  tenant: string;
+  control: Control<ExternalConnectorValues>;
+  editing: boolean;
+  initialPluginKey?: PluginKey;
+  pluginItems: readonly TenantPlugin[] | undefined;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const pluginKey = useWatch({ control, name: "plugin_key" });
+  const selectedPlugin = pluginItems?.find((p) => p.plugin_key === pluginKey);
+  const pluginDenied = isPluginDenied(selectedPlugin);
+  const pluginDisabledOnTenant =
+    selectedPlugin !== undefined && selectedPlugin.status === "disabled";
+  const pluginChanged = editing && pluginKey !== initialPluginKey;
+
+  const enablePluginMutation = useApiMutation({
+    mutationFn: (pluginId: string) =>
+      api.modelGatewayPlugins.enable({
+        headers: { "X-OpenGent-Tenant": tenant },
+        path: { plugin: pluginId },
+      }),
+    invalidate: [modelGatewayKeys.plugins(tenant), modelGatewayKeys.providers(tenant)],
+    success: t("pluginCatalog.toast.enabled", {
+      name: t(`plugins.${pluginKey}`),
+    }),
+    error: (err) => gatewayErrorMessage(err, "pluginToggle"),
+  });
+
+  return (
+    <>
+      {(!editing || pluginChanged) && pluginDenied ? (
+        <Alert variant="destructive" data-testid="external-plugin-denied">
+          <TriangleAlertIcon />
+          <AlertTitle>{t("providerEditor.pluginDeniedTitle")}</AlertTitle>
+          <AlertDescription>{t("providerEditor.pluginDeniedDescription")}</AlertDescription>
+        </Alert>
+      ) : (!editing || pluginChanged) && pluginDisabledOnTenant && selectedPlugin ? (
+        <Alert data-testid="external-plugin-disabled">
+          <TriangleAlertIcon className="text-warning-foreground" />
+          <AlertTitle>{t("providerEditor.pluginDisabledTitle")}</AlertTitle>
+          <AlertDescription className="flex flex-col gap-2">
+            <span>{t("providerEditor.pluginDisabledDescription")}</span>
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={enablePluginMutation.isPending}
+                onClick={() => enablePluginMutation.mutate(selectedPlugin.id)}
+              >
+                {enablePluginMutation.isPending ? <Spinner data-icon="inline-start" /> : null}
+                {t("providerEditor.enablePluginInline")}
+              </Button>
+            </div>
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <ConnectorCompatNotice tenant={tenant} pluginKey={pluginKey} />
+    </>
+  );
+});
+
+const EditInferenceApiKeyField = memo(function EditInferenceApiKeyField({
+  control,
+  register,
+  initial,
+  hadManagement,
+}: {
+  control: Control<ExternalConnectorValues>;
+  register: UseFormRegister<ExternalConnectorValues>;
+  initial: GatewayProvider;
+  hadManagement: boolean;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const [pluginKey, watchedInference, watchedManagement] = useWatch({
+    control,
+    name: ["plugin_key", "inference_base_url", "management_base_url"],
+  });
+  const { errors } = useFormState({ control, name: "inference_api_key" });
+  const { inferenceDestChanged, newApiCrossUse } = computeRebindFlags(
+    true,
+    initial,
+    hadManagement,
+    {
+      plugin_key: pluginKey,
+      inference_base_url: watchedInference,
+      management_base_url: watchedManagement,
+    },
+  );
+  const placeholder =
+    inferenceDestChanged || newApiCrossUse
+      ? initial.inference_key_last4
+        ? t("providerEditor.rebindInlineKeyPlaceholder", { last4: initial.inference_key_last4 })
+        : t("keyPlaceholder")
+      : initial.inference_key_last4
+        ? t("keepKey", { last4: initial.inference_key_last4 })
+        : t("keyPlaceholder");
+
+  return (
+    <Field data-invalid={Boolean(errors.inference_api_key)}>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel htmlFor="mgw-inference-key">{t("providers.fields.inferenceKey")}</FieldLabel>
+        <HelpTip content={t("writeOnlyHelp")} />
+      </div>
+      <Input
+        id="mgw-inference-key"
+        type="password"
+        autoComplete="off"
+        placeholder={placeholder}
+        aria-invalid={Boolean(errors.inference_api_key)}
+        {...register("inference_api_key")}
+      />
+      {inferenceDestChanged || newApiCrossUse ? (
+        <FieldDescription>
+          {newApiCrossUse && !inferenceDestChanged
+            ? t("providerEditor.rebindNewApiInferenceHint")
+            : t("providerEditor.rebindInferenceHint")}
+        </FieldDescription>
+      ) : null}
+      <FieldError errors={[errors.inference_api_key]} />
+    </Field>
+  );
+});
+
+const CreateInferenceApiKeyField = memo(function CreateInferenceApiKeyField({
+  control,
+  register,
+}: {
+  control: Control<ExternalConnectorValues>;
+  register: UseFormRegister<ExternalConnectorValues>;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const { errors } = useFormState({ control, name: "inference_api_key" });
+  return (
+    <Field data-invalid={Boolean(errors.inference_api_key)}>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel htmlFor="mgw-inference-key">{t("providers.fields.inferenceKey")}</FieldLabel>
+        <HelpTip content={t("writeOnlyHelp")} />
+      </div>
+      <Input
+        id="mgw-inference-key"
+        type="password"
+        autoComplete="off"
+        aria-invalid={Boolean(errors.inference_api_key)}
+        {...register("inference_api_key")}
+      />
+      <FieldError errors={[errors.inference_api_key]} />
+    </Field>
+  );
+});
+
+const EditManagementApiKeyField = memo(function EditManagementApiKeyField({
+  control,
+  register,
+  initial,
+}: {
+  control: Control<ExternalConnectorValues>;
+  register: UseFormRegister<ExternalConnectorValues>;
+  initial: GatewayProvider;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const [pluginKey, watchedInference, watchedManagement] = useWatch({
+    control,
+    name: ["plugin_key", "inference_base_url", "management_base_url"],
+  });
+  const { errors } = useFormState({ control, name: "management_api_key" });
+  const { managementDestChanged } = computeRebindFlags(true, initial, true, {
+    plugin_key: pluginKey,
+    inference_base_url: watchedInference,
+    management_base_url: watchedManagement,
+  });
+  const placeholder = managementDestChanged
+    ? initial.management_key_last4
+      ? t("providerEditor.rebindInlineKeyPlaceholder", { last4: initial.management_key_last4 })
+      : t("keyPlaceholder")
+    : initial.management_key_last4
+      ? t("keepKey", { last4: initial.management_key_last4 })
+      : t("keyPlaceholder");
+
+  return (
+    <Field data-invalid={Boolean(errors.management_api_key)}>
+      <FieldLabel htmlFor="mgw-management-key">{t("providers.fields.managementKey")}</FieldLabel>
+      <Input
+        id="mgw-management-key"
+        type="password"
+        autoComplete="off"
+        placeholder={placeholder}
+        aria-invalid={Boolean(errors.management_api_key)}
+        {...register("management_api_key")}
+      />
+      {managementDestChanged ? (
+        <FieldDescription>{t("providerEditor.rebindManagementHint")}</FieldDescription>
+      ) : null}
+      <FieldError errors={[errors.management_api_key]} />
+    </Field>
+  );
+});
+
+const PlainManagementApiKeyField = memo(function PlainManagementApiKeyField({
+  control,
+  register,
+}: {
+  control: Control<ExternalConnectorValues>;
+  register: UseFormRegister<ExternalConnectorValues>;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const { errors } = useFormState({ control, name: "management_api_key" });
+  return (
+    <Field data-invalid={Boolean(errors.management_api_key)}>
+      <FieldLabel htmlFor="mgw-management-key">{t("providers.fields.managementKey")}</FieldLabel>
+      <Input
+        id="mgw-management-key"
+        type="password"
+        autoComplete="off"
+        aria-invalid={Boolean(errors.management_api_key)}
+        {...register("management_api_key")}
+      />
+      <FieldError errors={[errors.management_api_key]} />
+    </Field>
+  );
+});
+
+const MemoProjectScopePicker = memo(ProjectScopePicker);
+const MemoEffortRoundingField = memo(EffortRoundingField);
+
+const DedicatedAttestationFieldInner = memo(function DedicatedAttestationFieldInner({
+  control,
+  register,
+  initial,
+  wasDedicated,
+}: {
+  control: Control<ExternalConnectorValues>;
+  register: UseFormRegister<ExternalConnectorValues>;
+  initial: GatewayProvider | null;
+  wasDedicated: boolean;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const [watchedInference, watchedManagement, watchedName] = useWatch({
+    control,
+    name: ["inference_base_url", "management_base_url", "name"],
+  });
+  const { errors } = useFormState({ control, name: "dedicated_attestation" });
+  const mustAttest = needsAttestation(wasDedicated, initial, {
+    management_scope: "dedicated",
+    inference_base_url: watchedInference.trim(),
+    management_base_url: watchedManagement.trim(),
+  });
+  if (!mustAttest) return null;
+  return (
+    <Field data-invalid={Boolean(errors.dedicated_attestation)}>
+      <FieldLabel htmlFor="mgw-attestation">{t("managementScope.attestationLabel")}</FieldLabel>
+      <Input
+        id="mgw-attestation"
+        autoComplete="off"
+        placeholder={watchedName}
+        aria-invalid={Boolean(errors.dedicated_attestation)}
+        {...register("dedicated_attestation")}
+      />
+      <FieldDescription>
+        {t("managementScope.attestationHelp", {
+          name: watchedName,
+        })}
+      </FieldDescription>
+      <FieldError errors={[errors.dedicated_attestation]} />
+    </Field>
+  );
+});
+
+const DedicatedAttestationField = memo(function DedicatedAttestationField({
+  control,
+  register,
+  initial,
+  wasDedicated,
+}: {
+  control: Control<ExternalConnectorValues>;
+  register: UseFormRegister<ExternalConnectorValues>;
+  initial: GatewayProvider | null;
+  wasDedicated: boolean;
+}) {
+  const managementScope = useWatch({ control, name: "management_scope" });
+  if (managementScope !== "dedicated") return null;
+  return (
+    <DedicatedAttestationFieldInner
+      control={control}
+      register={register}
+      initial={initial}
+      wasDedicated={wasDedicated}
+    />
+  );
+});
+
+const ManagementScopeControls = memo(function ManagementScopeControls({
+  control,
+  selfTier,
+  dedicatedTier,
+  canDedicate,
+}: {
+  control: Control<ExternalConnectorValues>;
+  selfTier: boolean;
+  dedicatedTier: boolean;
+  canDedicate: boolean;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const managementScope = useWatch({ control, name: "management_scope" });
+  const dedicated = managementScope === "dedicated" && dedicatedTier;
+
+  return (
+    <>
+      <Field>
+        <div className="flex items-center gap-1.5">
+          <FieldLabel>{t("providers.fields.managementScope")}</FieldLabel>
+          <HelpTip
+            content={
+              managementScope === "self"
+                ? t("managementScope.selfHelp")
+                : managementScope === "dedicated"
+                  ? t("managementScope.dedicatedHelp")
+                  : t("managementScope.help")
+            }
+          />
+        </div>
+        <Controller
+          control={control}
+          name="management_scope"
+          render={({ field }) => (
+            <OptionSelect
+              label={t("providers.fields.managementScope")}
+              value={field.value}
+              options={MANAGEMENT_SCOPES.filter(
+                (k) =>
+                  k === "none" ||
+                  (k === "self" && selfTier) ||
+                  (k === "dedicated" && dedicatedTier),
+              ).map((k) => ({
+                value: k,
+                label: t(`managementScope.scopes.${k}`),
+                disabled: k === "dedicated" && !canDedicate,
+              }))}
+              onChange={(k) => field.onChange(k)}
+            />
+          )}
+        />
+        {dedicatedTier && !canDedicate ? (
+          <FieldDescription data-testid="dedicated-not-allowed">
+            {t("managementScope.dedicatedNotAllowed")}
+          </FieldDescription>
+        ) : null}
+      </Field>
+      {dedicated ? (
+        <Alert variant="destructive" data-testid="dedicated-warning">
+          <TriangleAlertIcon />
+          <AlertTitle>{t("managementScope.dedicatedWarningTitle")}</AlertTitle>
+          <AlertDescription>{t("managementScope.dedicatedWarning")}</AlertDescription>
+        </Alert>
+      ) : null}
+    </>
+  );
+});
+
+const ManagementSection = memo(function ManagementSection({
+  control,
+  register,
+  initial,
+  hadManagement,
+  wasDedicated,
+  pluginItems,
+}: {
+  control: Control<ExternalConnectorValues>;
+  register: UseFormRegister<ExternalConnectorValues>;
+  initial: GatewayProvider | null;
+  hadManagement: boolean;
+  wasDedicated: boolean;
+  pluginItems: readonly TenantPlugin[] | undefined;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const pluginKey = useWatch({ control, name: "plugin_key" });
+  const { errors } = useFormState({ control, name: "management_base_url" });
+  const compat = connectorCompat(pluginKey);
+  const selfTier = compat?.selfTier ?? false;
+  const dedicatedTier = compat?.dedicatedTier ?? false;
+  const canDedicate =
+    dedicatedTier &&
+    pluginItems?.find((p) => p.plugin_key === pluginKey)?.allow_dedicated_management === true;
+
+  if (!selfTier && !dedicatedTier && !hadManagement) {
+    return (
+      <FieldDescription data-testid="management-not-offered">
+        {t("managementScope.notOffered")}
+      </FieldDescription>
+    );
+  }
+
+  return (
+    <FieldSet>
+      <FieldLegend variant="label">{t("providers.managementLegend")}</FieldLegend>
+      <FieldDescription>{t("providers.managementHelp")}</FieldDescription>
+      <Field data-invalid={Boolean(errors.management_base_url)}>
+        <FieldLabel htmlFor="mgw-management-url">{t("providers.fields.managementUrl")}</FieldLabel>
+        <Input
+          id="mgw-management-url"
+          className="font-mono"
+          placeholder="https://"
+          aria-invalid={Boolean(errors.management_base_url)}
+          {...register("management_base_url")}
+        />
+        <FieldError errors={[errors.management_base_url]} />
+      </Field>
+      {initial && hadManagement ? (
+        <EditManagementApiKeyField control={control} register={register} initial={initial} />
+      ) : (
+        <PlainManagementApiKeyField control={control} register={register} />
+      )}
+      {selfTier || dedicatedTier ? (
+        <ManagementScopeControls
+          control={control}
+          selfTier={selfTier}
+          dedicatedTier={dedicatedTier}
+          canDedicate={canDedicate}
+        />
+      ) : (
+        <FieldDescription>{t("managementScope.notOffered")}</FieldDescription>
+      )}
+      {dedicatedTier ? (
+        <DedicatedAttestationField
+          control={control}
+          register={register}
+          initial={initial}
+          wasDedicated={wasDedicated}
+        />
+      ) : null}
+    </FieldSet>
+  );
+});
+
+const ScopeRefField = memo(function ScopeRefField({
+  control,
+  register,
+}: {
+  control: Control<ExternalConnectorValues>;
+  register: UseFormRegister<ExternalConnectorValues>;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const [pluginKey, managementScope] = useWatch({
+    control,
+    name: ["plugin_key", "management_scope"],
+  });
+  const { errors } = useFormState({ control, name: "external_scope_ref" });
+  const dedicatedTier = connectorCompat(pluginKey)?.dedicatedTier ?? false;
+  const dedicated = managementScope === "dedicated" && dedicatedTier;
+
+  return (
+    <Field data-invalid={Boolean(errors.external_scope_ref)}>
+      <div className="flex items-center gap-1.5">
+        <FieldLabel htmlFor="mgw-scope">{t("providers.fields.scopeRef")}</FieldLabel>
+        <HelpTip
+          content={
+            dedicated && pluginKey === "sub2api"
+              ? t("providers.scopeRefGroupHelp")
+              : t("providers.scopeRefHelp")
+          }
+        />
+      </div>
+      <Input
+        id="mgw-scope"
+        className="font-mono"
+        aria-invalid={Boolean(errors.external_scope_ref)}
+        {...register("external_scope_ref")}
+      />
+      <FieldError errors={[errors.external_scope_ref]} />
+    </Field>
+  );
+});
+
+const SingleAccountSection = memo(function SingleAccountSection({
+  control,
+}: {
+  control: Control<ExternalConnectorValues>;
+}) {
+  const pluginKey = useWatch({ control, name: "plugin_key" });
+  if (!SINGLE_ACCOUNT_PLUGINS.includes(pluginKey)) return null;
+  return (
+    <Controller
+      control={control}
+      name="single_upstream_account"
+      render={({ field }) => (
+        <SingleUpstreamAccountField checked={field.value} onChange={field.onChange} />
+      )}
+    />
+  );
+});
+
+const PriceRateField = memo(function PriceRateField({
+  control,
+  register,
+}: {
+  control: Control<ExternalConnectorValues>;
+  register: UseFormRegister<ExternalConnectorValues>;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const countFree = useWatch({ control, name: "count_free" });
+  const { errors } = useFormState({ control, name: "price_rate" });
+
+  return (
+    <Field data-invalid={Boolean(errors.price_rate)}>
+      <FieldLabel htmlFor="mgw-ext-price-rate">{t("providerEditor.priceRateLabel")}</FieldLabel>
+      <Input
+        id="mgw-ext-price-rate"
+        type="number"
+        step="0.05"
+        min={0}
+        max={100}
+        className="w-36 tabular-nums"
+        disabled={countFree}
+        aria-invalid={Boolean(errors.price_rate)}
+        {...register("price_rate")}
+      />
+      <FieldDescription>{t("providerEditor.priceRateHint")}</FieldDescription>
+      <FieldError errors={[errors.price_rate]} />
+    </Field>
+  );
+});
+
+const AutoDisableRefinements = memo(function AutoDisableRefinements({
+  control,
+}: {
+  control: Control<ExternalConnectorValues>;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const autoDisable = useWatch({ control, name: "auto_disable_missing" });
+  if (!autoDisable) return null;
+  return (
+    <>
+      <Field orientation="horizontal">
+        <Controller
+          control={control}
+          name="disable_on_empty_list"
+          render={({ field }) => (
+            <Switch
+              id="mgw-ext-disable-on-empty"
+              checked={field.value}
+              onCheckedChange={field.onChange}
+            />
+          )}
+        />
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor="mgw-ext-disable-on-empty">
+            {t("modelSync.disableOnEmpty")}
+          </FieldLabel>
+          <HelpTip content={t("modelSync.disableOnEmptyHelp")} />
+        </div>
+      </Field>
+      <Field orientation="horizontal">
+        <Controller
+          control={control}
+          name="notify_email"
+          render={({ field }) => (
+            <Switch
+              id="mgw-ext-notify-email"
+              checked={field.value}
+              onCheckedChange={field.onChange}
+            />
+          )}
+        />
+        <div className="flex items-center gap-1.5">
+          <FieldLabel htmlFor="mgw-ext-notify-email">{t("modelSync.notifyEmail")}</FieldLabel>
+          <HelpTip content={t("modelSync.notifyEmailHelp")} />
+        </div>
+      </Field>
+    </>
+  );
+});
+
+const DedicatedConnectorSaveButton = memo(function DedicatedConnectorSaveButton({
+  control,
+  initial,
+  wasDedicated,
+  baseDisabled,
+  isPending,
+}: {
+  control: Control<ExternalConnectorValues>;
+  initial: GatewayProvider | null;
+  wasDedicated: boolean;
+  baseDisabled: boolean;
+  isPending: boolean;
+}) {
+  const { t } = useTranslation("common");
+  const [watchedInference, watchedManagement, watchedName, attestation] = useWatch({
+    control,
+    name: ["inference_base_url", "management_base_url", "name", "dedicated_attestation"],
+  });
+  const mustAttest = needsAttestation(wasDedicated, initial, {
+    management_scope: "dedicated",
+    inference_base_url: watchedInference.trim(),
+    management_base_url: watchedManagement.trim(),
+  });
+  const attested = !mustAttest || attestation.trim() === watchedName.trim();
+  return (
+    <Button type="submit" disabled={baseDisabled || !attested}>
+      {isPending ? <Spinner data-icon="inline-start" /> : null}
+      {t("actions.save")}
+    </Button>
+  );
+});
+
+const ExternalConnectorSaveButton = memo(function ExternalConnectorSaveButton({
+  control,
+  editing,
+  initial,
+  wasDedicated,
+  pluginItems,
+  scopeValid,
+  isPending,
+}: {
+  control: Control<ExternalConnectorValues>;
+  editing: boolean;
+  initial: GatewayProvider | null;
+  wasDedicated: boolean;
+  pluginItems: readonly TenantPlugin[] | undefined;
+  scopeValid: boolean;
+  isPending: boolean;
+}) {
+  const { t } = useTranslation("common");
+  const [pluginKey, managementScope] = useWatch({
+    control,
+    name: ["plugin_key", "management_scope"],
+  });
+  const selectedPlugin = pluginItems?.find((p) => p.plugin_key === pluginKey);
+  const pluginChanged = editing && pluginKey !== initial?.plugin_key;
+  const pluginBlocked =
+    (!editing || pluginChanged) &&
+    (isPluginDenied(selectedPlugin) ||
+      (selectedPlugin !== undefined && selectedPlugin.status === "disabled"));
+  const dedicatedTier = connectorCompat(pluginKey)?.dedicatedTier ?? false;
+  const baseDisabled = !scopeValid || isPending || pluginBlocked;
+
+  if (managementScope === "dedicated" && dedicatedTier) {
+    return (
+      <DedicatedConnectorSaveButton
+        control={control}
+        initial={initial}
+        wasDedicated={wasDedicated}
+        baseDisabled={baseDisabled}
+        isPending={isPending}
+      />
+    );
+  }
+
+  return (
+    <Button type="submit" disabled={baseDisabled}>
+      {isPending ? <Spinner data-icon="inline-start" /> : null}
+      {t("actions.save")}
+    </Button>
+  );
+});
+
 export function ExternalConnectorEditor({
   tenant,
   initial,
@@ -114,8 +840,9 @@ export function ExternalConnectorEditor({
   const wasDedicated = initial?.management_scope === "dedicated";
   const plugins = useQuery(gatewayPluginsQuery(tenant));
 
-  const pluginByKey = new Map((plugins.data?.items ?? []).map((p) => [p.plugin_key, p]));
-  const firstEnabledExternal = (plugins.data?.items ?? []).find(
+  const pluginItems = plugins.data?.items;
+  const pluginByKey = new Map((pluginItems ?? []).map((p) => [p.plugin_key, p]));
+  const firstEnabledExternal = (pluginItems ?? []).find(
     (p) =>
       isExternalPluginKey(p.plugin_key) &&
       p.status === "enabled" &&
@@ -126,19 +853,6 @@ export function ExternalConnectorEditor({
   const defaultPluginKey: ExternalPluginKey = isExternalPluginKey(initial?.plugin_key)
     ? initial.plugin_key
     : (initialPluginKey ?? firstEnabledExternal ?? "cliproxyapi");
-
-  const dedicatedAllowed = (key: string) =>
-    pluginByKey.get(key as PluginKey)?.allow_dedicated_management === true;
-
-  const attestationNeeded = (v: {
-    management_scope: string;
-    inference_base_url: string;
-    management_base_url: string;
-  }) =>
-    v.management_scope === "dedicated" &&
-    (!wasDedicated ||
-      v.inference_base_url !== (initial?.inference_base_url ?? "") ||
-      v.management_base_url !== (initial?.management_base_url ?? ""));
 
   const url = (msg: string) =>
     z
@@ -234,7 +948,10 @@ export function ExternalConnectorEditor({
         if (v.plugin_key === "sub2api" && !GROUP_ID_RE.test(v.external_scope_ref)) {
           issue("external_scope_ref", t("modelGateway:validation.scopeRefGroup"));
         }
-        if (attestationNeeded(v) && v.dedicated_attestation.trim() !== v.name) {
+        if (
+          needsAttestation(wasDedicated, initial, v) &&
+          v.dedicated_attestation.trim() !== v.name
+        ) {
           issue("dedicated_attestation", t("modelGateway:validation.attestation"));
         }
       }
@@ -250,8 +967,7 @@ export function ExternalConnectorEditor({
       }
     });
 
-  type Values = z.infer<typeof schema>;
-  const form = useForm<Values>({
+  const form = useForm<ExternalConnectorValues>({
     resolver: zodResolver(schema),
     defaultValues: {
       plugin_key: defaultPluginKey,
@@ -280,71 +996,25 @@ export function ExternalConnectorEditor({
 
   useEffect(() => {
     if (editing || initialPluginKey || !firstEnabledExternal) return;
-    if (!form.formState.dirtyFields.plugin_key) {
+    if (!form.getFieldState("plugin_key").isDirty) {
       form.setValue("plugin_key", firstEnabledExternal);
     }
   }, [editing, firstEnabledExternal, form, initialPluginKey]);
 
   const [scopeValid, setScopeValid] = useState(true);
-  const pluginKey = useWatch({ control: form.control, name: "plugin_key" });
-  const autoDisable = useWatch({ control: form.control, name: "auto_disable_missing" });
-  const countFree = useWatch({ control: form.control, name: "count_free" });
-  const managementScope = useWatch({ control: form.control, name: "management_scope" });
-  const watchedName = useWatch({ control: form.control, name: "name" });
-  const watchedInference = useWatch({ control: form.control, name: "inference_base_url" });
-  const watchedManagement = useWatch({ control: form.control, name: "management_base_url" });
-  const attestation = useWatch({ control: form.control, name: "dedicated_attestation" });
-
-  const selectedPlugin = pluginByKey.get(pluginKey);
-  const pluginDenied =
-    selectedPlugin?.platform_status === "denied" ||
-    selectedPlugin?.unavailable_reason === "digest_mismatch";
-  const pluginDisabledOnTenant =
-    selectedPlugin !== undefined && selectedPlugin.status === "disabled";
-  const { pluginChanged, inferenceDestChanged, managementDestChanged, newApiCrossUse } =
-    computeRebindFlags(editing, initial, hadManagement, {
-      plugin_key: pluginKey,
-      inference_base_url: watchedInference,
-      management_base_url: watchedManagement,
-    });
-  const pluginBlocked = (!editing || pluginChanged) && (pluginDenied || pluginDisabledOnTenant);
-
-  const enablePluginMutation = useApiMutation({
-    mutationFn: (pluginId: string) =>
-      api.modelGatewayPlugins.enable({
-        headers: { "X-OpenGent-Tenant": tenant },
-        path: { plugin: pluginId },
-      }),
-    invalidate: [modelGatewayKeys.plugins(tenant), modelGatewayKeys.providers(tenant)],
-    success: t("modelGateway:pluginCatalog.toast.enabled", {
-      name: t(`modelGateway:plugins.${pluginKey}`),
-    }),
-    error: (err) => gatewayErrorMessage(err, "pluginToggle"),
-  });
-
-  const singleAccountOffered = SINGLE_ACCOUNT_PLUGINS.includes(pluginKey);
-  const selfTier = connectorCompat(pluginKey)?.selfTier ?? false;
-  const dedicatedTier = connectorCompat(pluginKey)?.dedicatedTier ?? false;
-  const canDedicate = dedicatedTier && dedicatedAllowed(pluginKey);
-  const scopeOf = (v: Values) =>
-    (v.management_scope === "self" && selfTier) ||
-    (v.management_scope === "dedicated" && dedicatedTier)
-      ? v.management_scope
-      : "none";
-  const dedicated = managementScope === "dedicated" && dedicatedTier;
-  const mustAttest =
-    dedicated &&
-    attestationNeeded({
-      management_scope: managementScope,
-      inference_base_url: watchedInference.trim(),
-      management_base_url: watchedManagement.trim(),
-    });
-  const attested = !mustAttest || attestation.trim() === watchedName.trim();
-  const { errors } = form.formState;
 
   const save = useApiMutation({
-    mutationFn: (v: Values) => {
+    mutationFn: (v: ExternalConnectorValues) => {
       const priceRate = Number(v.price_rate.trim() || "1");
+      const compat = connectorCompat(v.plugin_key);
+      const selfTier = compat?.selfTier ?? false;
+      const dedicatedTier = compat?.dedicatedTier ?? false;
+      const singleAccountOffered = SINGLE_ACCOUNT_PLUGINS.includes(v.plugin_key);
+      const scopeOf =
+        (v.management_scope === "self" && selfTier) ||
+        (v.management_scope === "dedicated" && dedicatedTier)
+          ? v.management_scope
+          : "none";
       if (initial) {
         type UrlField =
           | "inference_base_url"
@@ -359,11 +1029,10 @@ export function ExternalConnectorEditor({
         const nextPriceRate = priceRate !== (initial.price_rate ?? 1) ? priceRate : undefined;
         const nextCountFree =
           v.count_free !== (initial.count_free ?? false) ? v.count_free : undefined;
-        const nextScope = scopeOf(v);
         const nextManagementScope =
-          nextScope !== (initial.management_scope ?? "none") ? nextScope : undefined;
+          scopeOf !== (initial.management_scope ?? "none") ? scopeOf : undefined;
         const nextDedicatedAttestation =
-          nextScope === "dedicated" && attestationNeeded(v)
+          scopeOf === "dedicated" && needsAttestation(wasDedicated, initial, v)
             ? v.dedicated_attestation.trim()
             : undefined;
         const nextSingleAccount =
@@ -423,9 +1092,9 @@ export function ExternalConnectorEditor({
             selfTier || dedicatedTier ? v.management_api_key || undefined : undefined,
           backend_version: v.backend_version || undefined,
           external_scope_ref: v.external_scope_ref || undefined,
-          management_scope: scopeOf(v) === "none" ? undefined : scopeOf(v),
+          management_scope: scopeOf === "none" ? undefined : scopeOf,
           dedicated_attestation:
-            scopeOf(v) === "dedicated" ? v.dedicated_attestation.trim() : undefined,
+            scopeOf === "dedicated" ? v.dedicated_attestation.trim() : undefined,
           single_upstream_account:
             singleAccountOffered && v.single_upstream_account ? true : undefined,
         },
@@ -447,7 +1116,7 @@ export function ExternalConnectorEditor({
     },
   });
 
-  const { isDirty } = useFormState({ control: form.control });
+  const { isDirty, errors } = useFormState({ control: form.control });
   const closeGuard = useDirtyGuard({ dirty: isDirty, onClose, blocked: save.isPending });
   const switchGuard = useDirtyGuard({
     dirty: isDirty,
@@ -455,13 +1124,26 @@ export function ExternalConnectorEditor({
     blocked: save.isPending,
   });
 
-  const rebindPlaceholder = (last4: string) =>
-    last4
-      ? t("modelGateway:providerEditor.rebindInlineKeyPlaceholder", { last4 })
-      : t("modelGateway:keyPlaceholder");
+  const pluginOptions = EXTERNAL_PLUGIN_KEYS.map((k) => {
+    const info = pluginByKey.get(k);
+    const denied = isPluginDenied(info);
+    const off = info !== undefined && info.status === "disabled";
+    const suffix = denied
+      ? ` (${t("modelGateway:providerEditor.pluginStatusDenied")})`
+      : off
+        ? ` (${t("modelGateway:providerEditor.pluginStatusDisabled")})`
+        : "";
+    return {
+      value: k,
+      label: `${t(`modelGateway:plugins.${k}`)}${suffix}`,
+      disabled: denied,
+    };
+  });
 
-  const keepHint = (last4: string) =>
-    last4 ? t("modelGateway:keepKey", { last4 }) : t("modelGateway:keyPlaceholder");
+  const conversionOptions = [
+    { value: "opengent", label: t("modelGateway:conversion.opengent") },
+    { value: "backend", label: t("modelGateway:conversion.backend") },
+  ];
 
   return (
     <Sheet open onOpenChange={closeGuard.onOpenChange}>
@@ -476,11 +1158,13 @@ export function ExternalConnectorEditor({
               <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/50 text-foreground">
                 <PlugIcon className="size-4" />
               </div>
-              <SheetTitle className="truncate text-sm font-medium">
-                {initial
-                  ? t("modelGateway:providers.edit", { name: initial.name })
-                  : watchedName.trim() || t("modelGateway:providerEditor.externalCreateTitle")}
-              </SheetTitle>
+              {initial ? (
+                <SheetTitle className="truncate text-sm font-medium">
+                  {t("modelGateway:providers.edit", { name: initial.name })}
+                </SheetTitle>
+              ) : (
+                <CreateConnectorTitle control={form.control} />
+              )}
               {onSwitchToNative ? (
                 <ToggleGroup
                   value={["external"]}
@@ -543,23 +1227,7 @@ export function ExternalConnectorEditor({
                     <OptionSelect
                       label={t("modelGateway:providers.fields.plugin")}
                       value={field.value}
-                      options={EXTERNAL_PLUGIN_KEYS.map((k) => {
-                        const info = pluginByKey.get(k);
-                        const denied =
-                          info?.platform_status === "denied" ||
-                          info?.unavailable_reason === "digest_mismatch";
-                        const off = info !== undefined && info.status === "disabled";
-                        const suffix = denied
-                          ? ` (${t("modelGateway:providerEditor.pluginStatusDenied")})`
-                          : off
-                            ? ` (${t("modelGateway:providerEditor.pluginStatusDisabled")})`
-                            : "";
-                        return {
-                          value: k,
-                          label: `${t(`modelGateway:plugins.${k}`)}${suffix}`,
-                          disabled: denied,
-                        };
-                      })}
+                      options={pluginOptions}
                       onChange={(k) => {
                         const nextKey = k as ExternalPluginKey;
                         field.onChange(nextKey);
@@ -585,39 +1253,13 @@ export function ExternalConnectorEditor({
                 />
               </Field>
 
-              {(!editing || pluginChanged) && pluginDenied ? (
-                <Alert variant="destructive" data-testid="external-plugin-denied">
-                  <TriangleAlertIcon />
-                  <AlertTitle>{t("modelGateway:providerEditor.pluginDeniedTitle")}</AlertTitle>
-                  <AlertDescription>
-                    {t("modelGateway:providerEditor.pluginDeniedDescription")}
-                  </AlertDescription>
-                </Alert>
-              ) : (!editing || pluginChanged) && pluginDisabledOnTenant && selectedPlugin ? (
-                <Alert data-testid="external-plugin-disabled">
-                  <TriangleAlertIcon className="text-warning-foreground" />
-                  <AlertTitle>{t("modelGateway:providerEditor.pluginDisabledTitle")}</AlertTitle>
-                  <AlertDescription className="flex flex-col gap-2">
-                    <span>{t("modelGateway:providerEditor.pluginDisabledDescription")}</span>
-                    <div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={enablePluginMutation.isPending}
-                        onClick={() => enablePluginMutation.mutate(selectedPlugin.id)}
-                      >
-                        {enablePluginMutation.isPending ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : null}
-                        {t("modelGateway:providerEditor.enablePluginInline")}
-                      </Button>
-                    </div>
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-
-              <ConnectorCompatNotice tenant={tenant} pluginKey={pluginKey} />
+              <ExternalPluginStatusAndCompat
+                tenant={tenant}
+                control={form.control}
+                editing={editing}
+                initialPluginKey={initial?.plugin_key}
+                pluginItems={pluginItems}
+              />
 
               <Field data-invalid={Boolean(errors.name)}>
                 <FieldLabel htmlFor="mgw-name">
@@ -643,10 +1285,7 @@ export function ExternalConnectorEditor({
                     <OptionSelect
                       label={t("modelGateway:providers.fields.conversion")}
                       value={field.value}
-                      options={[
-                        { value: "opengent", label: t("modelGateway:conversion.opengent") },
-                        { value: "backend", label: t("modelGateway:conversion.backend") },
-                      ]}
+                      options={conversionOptions}
                       onChange={(v) => field.onChange(v)}
                     />
                   )}
@@ -667,190 +1306,29 @@ export function ExternalConnectorEditor({
                 <FieldError errors={[errors.inference_base_url]} />
               </Field>
 
-              <Field data-invalid={Boolean(errors.inference_api_key)}>
-                <div className="flex items-center gap-1.5">
-                  <FieldLabel htmlFor="mgw-inference-key">
-                    {t("modelGateway:providers.fields.inferenceKey")}
-                  </FieldLabel>
-                  <HelpTip content={t("modelGateway:writeOnlyHelp")} />
-                </div>
-                <Input
-                  id="mgw-inference-key"
-                  type="password"
-                  autoComplete="off"
-                  placeholder={
-                    initial
-                      ? inferenceDestChanged || newApiCrossUse
-                        ? rebindPlaceholder(initial.inference_key_last4)
-                        : keepHint(initial.inference_key_last4)
-                      : undefined
-                  }
-                  aria-invalid={Boolean(errors.inference_api_key)}
-                  {...form.register("inference_api_key")}
+              {initial ? (
+                <EditInferenceApiKeyField
+                  control={form.control}
+                  register={form.register}
+                  initial={initial}
+                  hadManagement={hadManagement}
                 />
-                {inferenceDestChanged || newApiCrossUse ? (
-                  <FieldDescription>
-                    {newApiCrossUse && !inferenceDestChanged
-                      ? t("modelGateway:providerEditor.rebindNewApiInferenceHint")
-                      : t("modelGateway:providerEditor.rebindInferenceHint")}
-                  </FieldDescription>
-                ) : null}
-                <FieldError errors={[errors.inference_api_key]} />
-              </Field>
+              ) : (
+                <CreateInferenceApiKeyField control={form.control} register={form.register} />
+              )}
 
               <FieldSeparator />
 
-              {selfTier || dedicatedTier || hadManagement ? (
-                <FieldSet>
-                  <FieldLegend variant="label">
-                    {t("modelGateway:providers.managementLegend")}
-                  </FieldLegend>
-                  <FieldDescription>{t("modelGateway:providers.managementHelp")}</FieldDescription>
-                  <Field data-invalid={Boolean(errors.management_base_url)}>
-                    <FieldLabel htmlFor="mgw-management-url">
-                      {t("modelGateway:providers.fields.managementUrl")}
-                    </FieldLabel>
-                    <Input
-                      id="mgw-management-url"
-                      className="font-mono"
-                      placeholder="https://"
-                      aria-invalid={Boolean(errors.management_base_url)}
-                      {...form.register("management_base_url")}
-                    />
-                    <FieldError errors={[errors.management_base_url]} />
-                  </Field>
-                  <Field data-invalid={Boolean(errors.management_api_key)}>
-                    <FieldLabel htmlFor="mgw-management-key">
-                      {t("modelGateway:providers.fields.managementKey")}
-                    </FieldLabel>
-                    <Input
-                      id="mgw-management-key"
-                      type="password"
-                      autoComplete="off"
-                      placeholder={
-                        initial && hadManagement
-                          ? managementDestChanged
-                            ? rebindPlaceholder(initial.management_key_last4)
-                            : keepHint(initial.management_key_last4)
-                          : undefined
-                      }
-                      aria-invalid={Boolean(errors.management_api_key)}
-                      {...form.register("management_api_key")}
-                    />
-                    {managementDestChanged ? (
-                      <FieldDescription>
-                        {t("modelGateway:providerEditor.rebindManagementHint")}
-                      </FieldDescription>
-                    ) : null}
-                    <FieldError errors={[errors.management_api_key]} />
-                  </Field>
-                  {selfTier || dedicatedTier ? (
-                    <Field>
-                      <div className="flex items-center gap-1.5">
-                        <FieldLabel>
-                          {t("modelGateway:providers.fields.managementScope")}
-                        </FieldLabel>
-                        <HelpTip
-                          content={
-                            managementScope === "self"
-                              ? t("modelGateway:managementScope.selfHelp")
-                              : managementScope === "dedicated"
-                                ? t("modelGateway:managementScope.dedicatedHelp")
-                                : t("modelGateway:managementScope.help")
-                          }
-                        />
-                      </div>
-                      <Controller
-                        control={form.control}
-                        name="management_scope"
-                        render={({ field }) => (
-                          <OptionSelect
-                            label={t("modelGateway:providers.fields.managementScope")}
-                            value={field.value}
-                            options={MANAGEMENT_SCOPES.filter(
-                              (k) =>
-                                k === "none" ||
-                                (k === "self" && selfTier) ||
-                                (k === "dedicated" && dedicatedTier),
-                            ).map((k) => ({
-                              value: k,
-                              label: t(`modelGateway:managementScope.scopes.${k}`),
-                              disabled: k === "dedicated" && !canDedicate,
-                            }))}
-                            onChange={(k) => field.onChange(k)}
-                          />
-                        )}
-                      />
-                      {dedicatedTier && !canDedicate ? (
-                        <FieldDescription data-testid="dedicated-not-allowed">
-                          {t("modelGateway:managementScope.dedicatedNotAllowed")}
-                        </FieldDescription>
-                      ) : null}
-                    </Field>
-                  ) : (
-                    <FieldDescription>
-                      {t("modelGateway:managementScope.notOffered")}
-                    </FieldDescription>
-                  )}
-                  {dedicated ? (
-                    <Alert variant="destructive" data-testid="dedicated-warning">
-                      <TriangleAlertIcon />
-                      <AlertTitle>
-                        {t("modelGateway:managementScope.dedicatedWarningTitle")}
-                      </AlertTitle>
-                      <AlertDescription>
-                        {t("modelGateway:managementScope.dedicatedWarning")}
-                      </AlertDescription>
-                    </Alert>
-                  ) : null}
-                  {mustAttest ? (
-                    <Field data-invalid={Boolean(errors.dedicated_attestation)}>
-                      <FieldLabel htmlFor="mgw-attestation">
-                        {t("modelGateway:managementScope.attestationLabel")}
-                      </FieldLabel>
-                      <Input
-                        id="mgw-attestation"
-                        autoComplete="off"
-                        placeholder={watchedName}
-                        aria-invalid={Boolean(errors.dedicated_attestation)}
-                        {...form.register("dedicated_attestation")}
-                      />
-                      <FieldDescription>
-                        {t("modelGateway:managementScope.attestationHelp", {
-                          name: watchedName,
-                        })}
-                      </FieldDescription>
-                      <FieldError errors={[errors.dedicated_attestation]} />
-                    </Field>
-                  ) : null}
-                </FieldSet>
-              ) : (
-                <FieldDescription data-testid="management-not-offered">
-                  {t("modelGateway:managementScope.notOffered")}
-                </FieldDescription>
-              )}
+              <ManagementSection
+                control={form.control}
+                register={form.register}
+                initial={initial}
+                hadManagement={hadManagement}
+                wasDedicated={wasDedicated}
+                pluginItems={pluginItems}
+              />
 
-              <Field data-invalid={Boolean(errors.external_scope_ref)}>
-                <div className="flex items-center gap-1.5">
-                  <FieldLabel htmlFor="mgw-scope">
-                    {t("modelGateway:providers.fields.scopeRef")}
-                  </FieldLabel>
-                  <HelpTip
-                    content={
-                      dedicated && pluginKey === "sub2api"
-                        ? t("modelGateway:providers.scopeRefGroupHelp")
-                        : t("modelGateway:providers.scopeRefHelp")
-                    }
-                  />
-                </div>
-                <Input
-                  id="mgw-scope"
-                  className="font-mono"
-                  aria-invalid={Boolean(errors.external_scope_ref)}
-                  {...form.register("external_scope_ref")}
-                />
-                <FieldError errors={[errors.external_scope_ref]} />
-              </Field>
+              <ScopeRefField control={form.control} register={form.register} />
 
               <Field data-invalid={Boolean(errors.backend_version)}>
                 <FieldLabel htmlFor="mgw-backend-version">
@@ -865,15 +1343,7 @@ export function ExternalConnectorEditor({
                 <FieldError errors={[errors.backend_version]} />
               </Field>
 
-              {singleAccountOffered ? (
-                <Controller
-                  control={form.control}
-                  name="single_upstream_account"
-                  render={({ field }) => (
-                    <SingleUpstreamAccountField checked={field.value} onChange={field.onChange} />
-                  )}
-                />
-              ) : null}
+              <SingleAccountSection control={form.control} />
 
               <Field>
                 <FieldLabel>{t("modelGateway:providers.fields.projects")}</FieldLabel>
@@ -881,7 +1351,7 @@ export function ExternalConnectorEditor({
                   control={form.control}
                   name="allowed_project_ids"
                   render={({ field }) => (
-                    <ProjectScopePicker
+                    <MemoProjectScopePicker
                       tenant={tenant}
                       idPrefix="mgw-ext-project"
                       label={t("modelGateway:providers.fields.projects")}
@@ -897,30 +1367,12 @@ export function ExternalConnectorEditor({
                 control={form.control}
                 name="effort_rounding"
                 render={({ field }) => (
-                  <EffortRoundingField value={field.value} onChange={field.onChange} />
+                  <MemoEffortRoundingField value={field.value} onChange={field.onChange} />
                 )}
               />
 
-              <Field data-invalid={Boolean(errors.price_rate)}>
-                <FieldLabel htmlFor="mgw-ext-price-rate">
-                  {t("modelGateway:providerEditor.priceRateLabel")}
-                </FieldLabel>
-                <Input
-                  id="mgw-ext-price-rate"
-                  type="number"
-                  step="0.05"
-                  min={0}
-                  max={100}
-                  className="w-36 tabular-nums"
-                  disabled={countFree}
-                  aria-invalid={Boolean(errors.price_rate)}
-                  {...form.register("price_rate")}
-                />
-                <FieldDescription>
-                  {t("modelGateway:providerEditor.priceRateHint")}
-                </FieldDescription>
-                <FieldError errors={[errors.price_rate]} />
-              </Field>
+              <PriceRateField control={form.control} register={form.register} />
+
               <Field orientation="horizontal">
                 <Controller
                   control={form.control}
@@ -983,48 +1435,7 @@ export function ExternalConnectorEditor({
                     <HelpTip content={t("modelGateway:modelSync.autoDisableHelp")} />
                   </div>
                 </Field>
-                {autoDisable ? (
-                  <>
-                    <Field orientation="horizontal">
-                      <Controller
-                        control={form.control}
-                        name="disable_on_empty_list"
-                        render={({ field }) => (
-                          <Switch
-                            id="mgw-ext-disable-on-empty"
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        )}
-                      />
-                      <div className="flex items-center gap-1.5">
-                        <FieldLabel htmlFor="mgw-ext-disable-on-empty">
-                          {t("modelGateway:modelSync.disableOnEmpty")}
-                        </FieldLabel>
-                        <HelpTip content={t("modelGateway:modelSync.disableOnEmptyHelp")} />
-                      </div>
-                    </Field>
-                    <Field orientation="horizontal">
-                      <Controller
-                        control={form.control}
-                        name="notify_email"
-                        render={({ field }) => (
-                          <Switch
-                            id="mgw-ext-notify-email"
-                            checked={field.value}
-                            onCheckedChange={field.onChange}
-                          />
-                        )}
-                      />
-                      <div className="flex items-center gap-1.5">
-                        <FieldLabel htmlFor="mgw-ext-notify-email">
-                          {t("modelGateway:modelSync.notifyEmail")}
-                        </FieldLabel>
-                        <HelpTip content={t("modelGateway:modelSync.notifyEmailHelp")} />
-                      </div>
-                    </Field>
-                  </>
-                ) : null}
+                <AutoDisableRefinements control={form.control} />
               </FieldSet>
             </FieldGroup>
           </div>
@@ -1038,13 +1449,15 @@ export function ExternalConnectorEditor({
             >
               {t("common:actions.cancel")}
             </Button>
-            <Button
-              type="submit"
-              disabled={!scopeValid || save.isPending || !attested || pluginBlocked}
-            >
-              {save.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {t("common:actions.save")}
-            </Button>
+            <ExternalConnectorSaveButton
+              control={form.control}
+              editing={editing}
+              initial={initial}
+              wasDedicated={wasDedicated}
+              pluginItems={pluginItems}
+              scopeValid={scopeValid}
+              isPending={save.isPending}
+            />
           </SheetFooter>
         </form>
       </SheetContent>

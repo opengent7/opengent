@@ -94,7 +94,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     const onClose = vi.fn();
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={onClose} />);
-    await user.type(screen.getByLabelText(/名称|Name/), "linear");
+    await user.type(await screen.findByLabelText(/名称|Name/), "linear");
     await user.click(screen.getByRole("button", { name: /远程|Remote/ }));
     await user.type(screen.getByLabelText(/地址|URL/), "https://mcp.linear.app/mcp");
     await user.click(screen.getByRole("button", { name: /平台网关代理|Platform gateway proxy/ }));
@@ -134,7 +134,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
       .mockResolvedValue(GATEWAY_MCP);
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={directMcp} onClose={vi.fn()} />);
-    const descInput = screen.getByLabelText(/说明|描述|Description/);
+    const descInput = await screen.findByLabelText(/说明|描述|Description/);
     await user.clear(descInput);
     await user.type(descInput, "Updated desc");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
@@ -226,7 +226,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     const updateSpy = vi.spyOn(api.mcpServers, "update").mockResolvedValue(weirdStdio);
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={weirdStdio} onClose={vi.fn()} />);
-    const descInput = screen.getByLabelText(/说明|描述|Description/);
+    const descInput = await screen.findByLabelText(/说明|描述|Description/);
     await user.clear(descInput);
     await user.type(descInput, "Only description changed");
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
@@ -342,7 +342,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     const updateConfigSpy = vi.spyOn(api.mcpServers, "updateConfig").mockResolvedValue(GATEWAY_MCP);
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={GATEWAY_MCP} onClose={vi.fn()} />);
-    await user.click(screen.getByRole("button", { name: /直连|Direct/ }));
+    await user.click(await screen.findByRole("button", { name: /直连|Direct/ }));
     await user.click(screen.getByRole("button", { name: /保存|Save/ }));
     await waitFor(() => expect(updateConfigSpy).toHaveBeenCalledTimes(1));
     expect(updateConfigSpy.mock.calls[0]?.[0]?.body).toMatchObject({
@@ -580,7 +580,7 @@ describe("Phase 3 Remote MCP Gateway Proxy UI", () => {
     vi.spyOn(api.secrets, "list").mockResolvedValue({ items: [] });
 
     renderWithQueryClient(<McpDialog tenant="acme" initial={null} onClose={vi.fn()} />);
-    await user.type(screen.getByLabelText(/名称|Name/), "search-mcp");
+    await user.type(await screen.findByLabelText(/名称|Name/), "search-mcp");
     await user.click(screen.getByRole("button", { name: /远程|Remote/ }));
     await user.type(screen.getByLabelText(/地址|URL/), "https://stale.example.com/mcp");
     await user.click(screen.getByRole("button", { name: /内置联网搜索|Web search/ }));

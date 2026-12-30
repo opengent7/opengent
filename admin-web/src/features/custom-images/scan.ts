@@ -79,6 +79,12 @@ function policyOf(v: unknown): ScanPolicy | undefined {
   };
 }
 
+export function parseScanPolicy(
+  summary: Record<string, unknown> | undefined,
+): ScanPolicy | undefined {
+  return policyOf(summary?.policy);
+}
+
 export function parseScanSummary(summary: Record<string, unknown> | undefined): ScanSummary {
   const s = summary ?? {};
   return {
@@ -109,57 +115,144 @@ export type FindingFilters = {
   q?: string;
 };
 
+type SearchIndex = {
+  id: string;
+  pkg: string;
+  title: string;
+  idLower: string;
+  pkgLower: string;
+  titleLower: string;
+};
+
+const searchIndexes = new WeakMap<Vulnerability, SearchIndex>();
+
+function searchIndexOf(v: Vulnerability): SearchIndex {
+  const cached = searchIndexes.get(v);
+  if (cached && cached.id === v.id && cached.pkg === v.pkg && cached.title === v.title) {
+    return cached;
+  }
+  const next: SearchIndex = {
+    id: v.id,
+    pkg: v.pkg,
+    title: v.title,
+    idLower: v.id.toLowerCase(),
+    pkgLower: v.pkg.toLowerCase(),
+    titleLower: v.title.toLowerCase(),
+  };
+  searchIndexes.set(v, next);
+  return next;
+}
+
 export function filterFindings(
   items: readonly Vulnerability[],
   f: FindingFilters,
 ): Vulnerability[] {
   const q = f.q?.trim().toLowerCase();
-  return items.filter(
-    (v) =>
-      (!f.severity || v.severity === f.severity) &&
-      (!f.layer || v.layer === f.layer) &&
-      (!f.fixable || v.fixed !== "") &&
-      (!q ||
-        v.id.toLowerCase().includes(q) ||
-        v.pkg.toLowerCase().includes(q) ||
-        v.title.toLowerCase().includes(q)),
-  );
+  const out: Vulnerability[] = [];
+  for (let i = 0; i < items.length; i++) {
+    const v = items[i]!;
+    if (f.severity && v.severity !== f.severity) continue;
+    if (f.layer && v.layer !== f.layer) continue;
+    if (f.fixable && v.fixed === "") continue;
+    if (q) {
+      const idx = searchIndexOf(v);
+      if (!idx.idLower.includes(q) && !idx.pkgLower.includes(q) && !idx.titleLower.includes(q)) {
+        continue;
+      }
+    }
+    out.push(v);
+  }
+  return out;
 }
 
-const sortedReports = new WeakMap<
-  readonly Vulnerability[],
-  Map<FindingSort, readonly Vulnerability[]>
->();
+const compareFindingText = new Intl.Collator().compare;
+
+const compareSeverity = (a: Vulnerability, b: Vulnerability) =>
+  (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0);
+const compareLayer = (a: Vulnerability, b: Vulnerability) =>
+  a.layer === b.layer ? 0 : a.layer === "added" ? -1 : 1;
+const comparePkg = (a: Vulnerability, b: Vulnerability) => compareFindingText(a.pkg, b.pkg);
+const compareID = (a: Vulnerability, b: Vulnerability) => compareFindingText(a.id, b.id);
+
+const FINDING_COMPARATORS: Record<FindingSort, (a: Vulnerability, b: Vulnerability) => number> = {
+  severity: (a, b) =>
+    compareSeverity(a, b) || compareLayer(a, b) || comparePkg(a, b) || compareID(a, b),
+  package: (a, b) => comparePkg(a, b) || compareSeverity(a, b) || compareID(a, b),
+  id: (a, b) => compareID(a, b) || comparePkg(a, b),
+};
+
+type ReportSnapshot = {
+  refs: Vulnerability[];
+  severities: Vulnerability["severity"][];
+  layers: Vulnerability["layer"][];
+  pkgs: string[];
+  ids: string[];
+};
+
+type CachedReport = {
+  snapshot: ReportSnapshot;
+  sorts: Map<FindingSort, readonly Vulnerability[]>;
+};
+
+const sortedReports = new WeakMap<readonly Vulnerability[], CachedReport>();
+
+function captureReportSnapshot(items: readonly Vulnerability[]): ReportSnapshot {
+  const len = items.length;
+  const refs = new Array<Vulnerability>(len);
+  const severities = new Array<Vulnerability["severity"]>(len);
+  const layers = new Array<Vulnerability["layer"]>(len);
+  const pkgs = new Array<string>(len);
+  const ids = new Array<string>(len);
+  for (let i = 0; i < len; i++) {
+    const v = items[i]!;
+    refs[i] = v;
+    severities[i] = v.severity;
+    layers[i] = v.layer;
+    pkgs[i] = v.pkg;
+    ids[i] = v.id;
+  }
+  return { refs, severities, layers, pkgs, ids };
+}
+
+function reportSnapshotMatches(items: readonly Vulnerability[], snapshot: ReportSnapshot): boolean {
+  const { refs, severities, layers, pkgs, ids } = snapshot;
+  if (items.length !== refs.length) return false;
+  for (let i = 0; i < items.length; i++) {
+    const v = items[i]!;
+    if (
+      v !== refs[i] ||
+      v.severity !== severities[i] ||
+      v.layer !== layers[i] ||
+      v.pkg !== pkgs[i] ||
+      v.id !== ids[i]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function sortedFindings(
   items: readonly Vulnerability[],
   by: FindingSort,
 ): readonly Vulnerability[] {
-  let sorts = sortedReports.get(items);
-  if (!sorts) {
-    sorts = new Map();
-    sortedReports.set(items, sorts);
+  let cached = sortedReports.get(items);
+  if (!cached || !reportSnapshotMatches(items, cached.snapshot)) {
+    cached = {
+      snapshot: captureReportSnapshot(items),
+      sorts: new Map(),
+    };
+    sortedReports.set(items, cached);
   }
-  const cached = sorts.get(by);
-  if (cached) return cached;
-  const sorted = sortFindings(items, by);
-  sorts.set(by, sorted);
+  const hit = cached.sorts.get(by);
+  if (hit) return hit;
+  const sorted = Object.freeze(sortFindings(items, by));
+  cached.sorts.set(by, sorted);
   return sorted;
 }
 
 export function sortFindings(items: readonly Vulnerability[], by: FindingSort): Vulnerability[] {
-  const bySeverity = (a: Vulnerability, b: Vulnerability) =>
-    (SEVERITY_RANK[b.severity] ?? 0) - (SEVERITY_RANK[a.severity] ?? 0);
-  const byLayer = (a: Vulnerability, b: Vulnerability) =>
-    a.layer === b.layer ? 0 : a.layer === "added" ? -1 : 1;
-  const byPkg = (a: Vulnerability, b: Vulnerability) => a.pkg.localeCompare(b.pkg);
-  const byID = (a: Vulnerability, b: Vulnerability) => a.id.localeCompare(b.id);
-  const cmp: Record<FindingSort, (a: Vulnerability, b: Vulnerability) => number> = {
-    severity: (a, b) => bySeverity(a, b) || byLayer(a, b) || byPkg(a, b) || byID(a, b),
-    package: (a, b) => byPkg(a, b) || bySeverity(a, b) || byID(a, b),
-    id: (a, b) => byID(a, b) || byPkg(a, b),
-  };
-  return items.toSorted(cmp[by]);
+  return items.toSorted(FINDING_COMPARATORS[by]);
 }
 
 export function findingBlocks(v: Vulnerability, p: ScanPolicy | undefined): boolean {

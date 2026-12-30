@@ -239,4 +239,65 @@ describe("EgressRequestsTable", () => {
     await user.click(screen.getByRole("button", { name: i18n.t("common:table.prev") }));
     await waitFor(() => expect(screen.getByText("utc-p2.example.com")).toBeVisible());
   });
+
+  it.each([
+    {
+      label: "resolves known project names and falls back to unknown IDs via O(1) Map lookup",
+      projects: [{ id: "prj_1", name: "Payments" }],
+      projectIds: ["prj_1", "prj_unknown"],
+      expected: ["Payments", "prj_unknown"],
+    },
+    {
+      label: "falls back to raw IDs when projects list is empty",
+      projects: [],
+      projectIds: ["prj_only"],
+      expected: ["prj_only"],
+    },
+  ])("$label", async ({ projects, projectIds, expected }) => {
+    vi.spyOn(api.projects, "list").mockResolvedValue({
+      items: projects.map((p) => ({
+        ...p,
+        tenant_id: "tnt_acme",
+        slug: p.id,
+        description: "",
+        status: "active",
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      })) as never,
+    });
+    vi.spyOn(api.members, "listTenant").mockResolvedValue({ items: [] });
+    vi.spyOn(api.egress, "listRuleRequests").mockResolvedValue({
+      items: projectIds.map((pid, idx) => ({
+        id: `egr_${idx}`,
+        project_id: pid,
+        domain: `host-${idx}.example.com`,
+        cidr: "",
+        ports: [443],
+        private: false,
+        reason: "need outbound",
+        status: "pending",
+        decision_reason: "",
+        requested_by: "usr_1",
+        created_at: "2026-10-10T00:00:00Z",
+      })),
+    });
+
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <Toaster>
+          <EgressRequestsTable
+            tenant="acme"
+            status="pending"
+            onStatusChange={vi.fn()}
+            canDecide={false}
+          />
+        </Toaster>
+      </QueryClientProvider>,
+    );
+
+    for (const label of expected) {
+      await waitFor(() => expect(screen.getByText(label)).toBeVisible());
+    }
+  });
 });

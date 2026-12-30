@@ -1,10 +1,11 @@
 import type { components } from "@opengent/sdk";
-import { TriangleAlertIcon, FlaskConicalIcon } from "~/components/icons";
-import { useState } from "react";
+import { FlaskConicalIcon, TriangleAlertIcon } from "~/components/icons";
+import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { SearchPicker } from "~/components/SearchPicker";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -35,11 +36,206 @@ type Project = components["schemas"]["Project"];
 type SimulateRoutingResponse = components["schemas"]["SimulateModelGatewayRoutingResponse"];
 
 const ANY = "__any__";
+const MAX_QUICK_PICKS = 12;
 const MAX_REQUEST_BYTES = 104_857_600;
 const MAX_MESSAGE_CHARS = 10_000_000;
 const MAX_PROMPT_BYTES = 16_384;
 const MAX_MATCHED_KEYWORDS = 16;
 const RFC3339_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const PROTOCOL_OPTIONS = PROTOCOLS.map((p) => ({ value: p, label: p }));
+
+type QuickPickItem = { value: string; label: string };
+
+const CallerKindSelect = memo(function CallerKindSelect({
+  value,
+  onChange,
+}: {
+  value: GatewayPolicyCallerKind;
+  onChange: (v: GatewayPolicyCallerKind) => void;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const options = POLICY_CALLER_KINDS.map((ck) => ({
+    value: ck,
+    label: t(`policies.callerKinds.${ck}`),
+  }));
+  return (
+    <OptionSelect
+      label={t("policies.simulator.callerKind")}
+      value={value}
+      onChange={(v) => onChange(v as GatewayPolicyCallerKind)}
+      options={options}
+    />
+  );
+});
+
+const ProtocolSelect = memo(function ProtocolSelect({
+  value,
+  onChange,
+}: {
+  value: Protocol;
+  onChange: (v: Protocol) => void;
+}) {
+  const { t } = useTranslation("modelGateway");
+  return (
+    <OptionSelect
+      label={t("policies.simulator.protocol")}
+      value={value}
+      onChange={(v) => onChange(v as Protocol)}
+      options={PROTOCOL_OPTIONS}
+    />
+  );
+});
+
+const ProjectIdSelect = memo(function ProjectIdSelect({
+  projects,
+  value,
+  onChange,
+}: {
+  projects: readonly Project[];
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const projectIdSet = new Set(projects.map((p) => p.id));
+  const options = [
+    { value: ANY, label: t("policies.simulator.anyOption") },
+    ...projects.map((p) => ({ value: p.id, label: p.name })),
+    ...(value && !projectIdSet.has(value) ? [{ value, label: value }] : []),
+  ];
+  return (
+    <OptionSelect
+      label={t("policies.simulator.projectId")}
+      value={value || ANY}
+      onChange={(v) => onChange(v === ANY ? "" : v)}
+      options={options}
+    />
+  );
+});
+
+const RouteGroupSelect = memo(function RouteGroupSelect({
+  routeGroups,
+  value,
+  onRouteGroupChange,
+  onModelSlugPick,
+}: {
+  routeGroups: readonly RouteGroup[];
+  value: string;
+  onRouteGroupChange: (v: string) => void;
+  onModelSlugPick: (slug: string) => void;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const routeGroupById = new Map(routeGroups.map((rg) => [rg.id, rg]));
+  const options = [
+    { value: ANY, label: t("policies.simulator.anyOption") },
+    ...routeGroups.map((rg) => ({ value: rg.id, label: rg.name })),
+    ...(value && !routeGroupById.has(value) ? [{ value, label: value }] : []),
+  ];
+  return (
+    <OptionSelect
+      label={t("policies.simulator.routeGroupId")}
+      value={value || ANY}
+      onChange={(v) => {
+        const nextId = v === ANY ? "" : v;
+        onRouteGroupChange(nextId);
+        const picked = routeGroupById.get(nextId);
+        if (picked) onModelSlugPick(picked.model_slug);
+      }}
+      options={options}
+    />
+  );
+});
+
+function QuickPickChipBar({
+  label,
+  items,
+  mono = false,
+  onPick,
+}: {
+  label: string;
+  items: readonly QuickPickItem[];
+  mono?: boolean;
+  onPick: (value: string) => void;
+}) {
+  const { t } = useTranslation("common");
+  const [search, setSearch] = useState("");
+  if (items.length === 0) return null;
+  const capped = items.length > MAX_QUICK_PICKS;
+  const visible = capped ? items.slice(0, MAX_QUICK_PICKS) : items;
+  return (
+    <div className="flex flex-wrap items-center gap-1 pt-0.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      {visible.map((item) => (
+        <button
+          key={item.value}
+          type="button"
+          onClick={() => onPick(item.value)}
+          className={
+            mono
+              ? "rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-muted"
+              : "rounded border bg-muted/40 px-1.5 py-0.5 text-xs text-foreground transition-colors hover:bg-muted"
+          }
+        >
+          {item.label}
+        </button>
+      ))}
+      {capped ? (
+        <SearchPicker
+          label={label}
+          triggerLabel={`${label} (${t("actions.showMore")})`}
+          triggerClassName="h-6 w-auto gap-1 px-2 text-xs font-normal"
+          placeholder={t("actions.showMore")}
+          searchPlaceholder={t("search.placeholderGeneric")}
+          emptyText={t("table.noMatch")}
+          value={null}
+          options={items as QuickPickItem[]}
+          search={search}
+          onSearchChange={setSearch}
+          clientFilter
+          onChange={(opt) => onPick(opt.value)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+const ModelSlugQuickPick = memo(function ModelSlugQuickPick({
+  routeGroups,
+  onPick,
+}: {
+  routeGroups: readonly RouteGroup[];
+  onPick: (slug: string) => void;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const items: QuickPickItem[] = [
+    ...new Set(routeGroups.map((rg) => rg.model_slug).filter(Boolean)),
+  ].map((slug) => ({ value: slug, label: slug }));
+  return (
+    <QuickPickChipBar
+      label={t("policies.simulator.modelSlugQuickPick")}
+      items={items}
+      mono
+      onPick={onPick}
+    />
+  );
+});
+
+const ProjectQuickPick = memo(function ProjectQuickPick({
+  projects,
+  onPick,
+}: {
+  projects: readonly Project[];
+  onPick: (id: string) => void;
+}) {
+  const { t } = useTranslation("modelGateway");
+  const items: QuickPickItem[] = projects.map((p) => ({ value: p.id, label: p.name }));
+  return (
+    <QuickPickChipBar
+      label={t("policies.simulator.projectQuickPick")}
+      items={items}
+      onPick={onPick}
+    />
+  );
+});
 
 type PolicySimulatorSheetProps = {
   tenant: string;
@@ -227,25 +423,12 @@ export function PolicySimulatorSheet({
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label>{t("policies.simulator.callerKind")}</Label>
-              <OptionSelect
-                label={t("policies.simulator.callerKind")}
-                value={callerKind}
-                onChange={(v) => setCallerKind(v as GatewayPolicyCallerKind)}
-                options={POLICY_CALLER_KINDS.map((ck) => ({
-                  value: ck,
-                  label: t(`policies.callerKinds.${ck}`),
-                }))}
-              />
+              <CallerKindSelect value={callerKind} onChange={setCallerKind} />
             </div>
 
             <div className="flex flex-col gap-1.5">
               <Label>{t("policies.simulator.protocol")}</Label>
-              <OptionSelect
-                label={t("policies.simulator.protocol")}
-                value={protocol}
-                onChange={(v) => setProtocol(v as Protocol)}
-                options={PROTOCOLS.map((p) => ({ value: p, label: p }))}
-              />
+              <ProtocolSelect value={protocol} onChange={setProtocol} />
             </div>
 
             <div className="flex flex-col gap-1.5 sm:col-span-2">
@@ -256,42 +439,13 @@ export function PolicySimulatorSheet({
                 onChange={(e) => setModelSlug(e.target.value)}
                 placeholder={t("policies.simulator.modelSlugPlaceholder")}
               />
-              {routeGroups.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                  <span className="text-xs text-muted-foreground">
-                    {t("policies.simulator.modelSlugQuickPick")}
-                  </span>
-                  {[...new Set(routeGroups.map((rg) => rg.model_slug).filter(Boolean))].map(
-                    (slug) => (
-                      <button
-                        key={slug}
-                        type="button"
-                        onClick={() => setModelSlug(slug)}
-                        className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-xs text-foreground transition-colors hover:bg-muted"
-                      >
-                        {slug}
-                      </button>
-                    ),
-                  )}
-                </div>
-              ) : null}
+              <ModelSlugQuickPick routeGroups={routeGroups} onPick={setModelSlug} />
             </div>
 
             {canManage && projects.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <Label>{t("policies.simulator.projectId")}</Label>
-                <OptionSelect
-                  label={t("policies.simulator.projectId")}
-                  value={projectId || ANY}
-                  onChange={(v) => setProjectId(v === ANY ? "" : v)}
-                  options={[
-                    { value: ANY, label: t("policies.simulator.anyOption") },
-                    ...projects.map((p) => ({ value: p.id, label: p.name })),
-                    ...(projectId && !projects.some((p) => p.id === projectId)
-                      ? [{ value: projectId, label: projectId }]
-                      : []),
-                  ]}
-                />
+                <ProjectIdSelect projects={projects} value={projectId} onChange={setProjectId} />
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">
@@ -302,45 +456,18 @@ export function PolicySimulatorSheet({
                   onChange={(e) => setProjectId(e.target.value)}
                   placeholder={t("policies.simulator.projectIdPlaceholder")}
                 />
-                {projects.length > 0 ? (
-                  <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                    <span className="text-xs text-muted-foreground">
-                      {t("policies.simulator.projectQuickPick")}
-                    </span>
-                    {projects.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => setProjectId(p.id)}
-                        className="rounded border bg-muted/40 px-1.5 py-0.5 text-xs text-foreground transition-colors hover:bg-muted"
-                      >
-                        {p.name}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
+                <ProjectQuickPick projects={projects} onPick={setProjectId} />
               </div>
             )}
 
             {canManage && routeGroups.length > 0 ? (
               <div className="flex flex-col gap-1.5">
                 <Label>{t("policies.simulator.routeGroupId")}</Label>
-                <OptionSelect
-                  label={t("policies.simulator.routeGroupId")}
-                  value={routeGroupId || ANY}
-                  onChange={(v) => {
-                    const nextId = v === ANY ? "" : v;
-                    setRouteGroupId(nextId);
-                    const picked = routeGroups.find((rg) => rg.id === nextId);
-                    if (picked) setModelSlug(picked.model_slug);
-                  }}
-                  options={[
-                    { value: ANY, label: t("policies.simulator.anyOption") },
-                    ...routeGroups.map((rg) => ({ value: rg.id, label: rg.name })),
-                    ...(routeGroupId && !routeGroups.some((rg) => rg.id === routeGroupId)
-                      ? [{ value: routeGroupId, label: routeGroupId }]
-                      : []),
-                  ]}
+                <RouteGroupSelect
+                  routeGroups={routeGroups}
+                  value={routeGroupId}
+                  onRouteGroupChange={setRouteGroupId}
+                  onModelSlugPick={setModelSlug}
                 />
               </div>
             ) : (

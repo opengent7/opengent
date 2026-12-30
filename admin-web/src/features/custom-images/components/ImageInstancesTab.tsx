@@ -41,7 +41,8 @@ export function ImageInstancesTab({ tenant, image, canViewBuilds = true }: Image
     tenant,
     (query.data?.items ?? []).map((i) => i.owner_id),
   );
-  const projectName = (id: string) => projects.data?.find((p) => p.id === id)?.name ?? id;
+  const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  const projectName = (id: string) => projectNameById.get(id) ?? id;
   const ownerName = (id: string) => members.name(id);
   const columns: ColumnDef<Instance>[] = [
     {
