@@ -78,7 +78,9 @@ SELECT count(*)::bigint
 FROM llm_request_payloads p
 JOIN llm_usage_events e
   ON e.tenant_id = p.tenant_id AND e.request_id = p.request_id
-WHERE p.tenant_id = $1 AND e.instance_id = $2
+WHERE p.tenant_id = $1
+  AND e.instance_id = $2
+  AND e.instance_id <> ''
 `
 
 type CountLLMRequestPayloadsByInstanceParams struct {
@@ -1270,11 +1272,80 @@ WITH page_all AS (
       AND ($8::text IS NULL
            OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
            OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($9::text IS NULL OR $9::text = 'succeeded')
       AND ($9::text IS NULL OR e.status = $9)
       AND ($10::text IS NULL OR e.provider_id = $10)
       AND ($11::text IS NULL OR e.route_group_id = $11)
       AND ($12::text IS NULL OR e.virtual_key_id = $12)
+      AND ($13::text IS NULL OR $13::text = 'none')
       AND ($13::text IS NULL OR e.error_class = $13)
+      AND ($14::int IS NULL OR e.status_code = $14)
+      AND ($15::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT $17
+),
+page_non_ok_status AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce($1::boolean, false) = false
+      AND ($13::text IS NULL OR $13::text = 'none')
+      AND $9::text IS NOT NULL
+      AND $9::text <> 'succeeded'
+      AND e.tenant_id = $2
+      AND e.status = $9
+      AND e.status <> 'succeeded'
+      AND e.occurred_at >= $3 AND e.occurred_at < $4
+      AND ($5::text IS NULL OR e.project_id = $5)
+      AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
+      AND ($7::text IS NULL OR e.user_id = $7)
+      AND ($8::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($10::text IS NULL OR e.provider_id = $10)
+      AND ($11::text IS NULL OR e.route_group_id = $11)
+      AND ($12::text IS NULL OR e.virtual_key_id = $12)
+      AND ($13::text IS NULL OR e.error_class = $13)
+      AND ($14::int IS NULL OR e.status_code = $14)
+      AND ($15::timestamptz IS NULL
+           OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
+    ORDER BY e.occurred_at DESC, e.event_id DESC
+    LIMIT $17
+),
+page_error_class AS (
+    SELECT e.event_id, e.request_id, e.attempt_id, e.tenant_id, e.occurred_at, e.project_id, e.user_id,
+           e.requested_model, e.served_model, e.input_tokens, e.output_tokens, e.cache_read_tokens,
+           e.cache_write_tokens, e.cache_write_1h_tokens, e.reasoning_tokens, e.stop_reason, e.stream,
+           e.provider_id, e.route_group_id, e.virtual_key_id, e.bytes_in, e.bytes_out,
+           e.session_hash, e.system_bytes, e.tools_bytes, e.messages_bytes,
+           e.web_search_requests, e.usage_status, e.status, e.error_class, e.status_code,
+           e.protocol_path, e.client_protocol, e.latency_ms, e.first_byte_ms,
+           e.cost_amount, e.cost_currency, e.cost_status
+    FROM llm_usage_events e
+    WHERE coalesce($1::boolean, false) = false
+      AND $13::text IS NOT NULL
+      AND $13::text <> 'none'
+      AND e.tenant_id = $2
+      AND e.error_class = $13
+      AND e.error_class <> 'none'
+      AND e.occurred_at >= $3 AND e.occurred_at < $4
+      AND ($5::text IS NULL OR e.project_id = $5)
+      AND ($6::text[] IS NULL OR e.project_id = ANY($6::text[]))
+      AND ($7::text IS NULL OR e.user_id = $7)
+      AND ($8::text IS NULL
+           OR strpos(lower(coalesce(e.requested_model, '')), lower($8)) > 0
+           OR strpos(lower(coalesce(e.served_model, '')), lower($8)) > 0)
+      AND ($9::text IS NULL OR e.status = $9)
+      AND ($10::text IS NULL OR e.provider_id = $10)
+      AND ($11::text IS NULL OR e.route_group_id = $11)
+      AND ($12::text IS NULL OR e.virtual_key_id = $12)
       AND ($14::int IS NULL OR e.status_code = $14)
       AND ($15::timestamptz IS NULL
            OR (e.occurred_at, e.event_id) < ($15::timestamptz, $16::text))
@@ -1314,6 +1385,10 @@ page_retried AS (
 ),
 page AS (
     SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_all
+    UNION ALL
+    SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_non_ok_status
+    UNION ALL
+    SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_error_class
     UNION ALL
     SELECT event_id, request_id, attempt_id, tenant_id, occurred_at, project_id, user_id, requested_model, served_model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens, reasoning_tokens, stop_reason, stream, provider_id, route_group_id, virtual_key_id, bytes_in, bytes_out, session_hash, system_bytes, tools_bytes, messages_bytes, web_search_requests, usage_status, status, error_class, status_code, protocol_path, client_protocol, latency_ms, first_byte_ms, cost_amount, cost_currency, cost_status FROM page_retried
 )
@@ -1424,7 +1499,11 @@ type ListLLMUsageRequestsRow struct {
 }
 
 // 先在 page CTE 中按过滤条件与游标分页截断到 page_limit 行，再仅对当前页做 llm_attempts / model_providers / LATERAL 聚合。
-// retried_only=true 走 llm_attempts(attempt_no=2) 局部索引分支，避免扫描全部未重试请求。
+// 四个互斥分支按 One-Time Filter 路由，保证预编译通用计划（Call #6+）仍命中对应局部索引且不重复不漏行：
+// 1. page_retried:        retried_only = true -> llm_attempts(attempt_no = 2)
+// 2. page_error_class:    retried_only = false AND error_class 非空且 <> 'none' -> llm_usage_events_tenant_error_class
+// 3. page_non_ok_status:  retried_only = false AND error_class 为空或 'none' AND status 非空且 <> 'succeeded' -> llm_usage_events_tenant_non_ok_status
+// 4. page_all:            其余组合 -> llm_usage_events_tenant_occurred(_event)
 func (q *Queries) ListLLMUsageRequests(ctx context.Context, arg ListLLMUsageRequestsParams) ([]ListLLMUsageRequestsRow, error) {
 	rows, err := q.db.Query(ctx, listLLMUsageRequests,
 		arg.RetriedOnly,
@@ -1583,7 +1662,7 @@ func (q *Queries) ListModelUsageRollupMarks(ctx context.Context, arg ListModelUs
 }
 
 const listModelUsageRollupWorkPlatform = `-- name: ListModelUsageRollupWorkPlatform :many
-WITH tenant_since AS (
+WITH tenant_since AS MATERIALIZED (
     SELECT t.id AS tenant_id,
            GREATEST(
                $2::timestamptz,

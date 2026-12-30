@@ -1616,6 +1616,7 @@ SELECT
 FROM llm_usage_events
 WHERE tenant_id = $1
   AND instance_id = $2
+  AND instance_id <> ''
   AND caller_kind = 'instance'
 `
 

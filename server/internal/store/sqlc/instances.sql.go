@@ -2954,40 +2954,84 @@ func (q *Queries) GetOperationByIdempotencyKey(ctx context.Context, arg GetOpera
 }
 
 const getPlacedNodeCapacity = `-- name: GetPlacedNodeCapacity :one
+WITH placed_node AS MATERIALIZED (
+    SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at, n.migration_protocol_version, n.linux_machine_id, n.storage_domain_id
+    FROM agent_instances me
+    JOIN target_nodes n
+      ON (n.tenant_id = me.tenant_id OR n.tenant_id = app_pool_tenant())
+     AND n.id = me.node_id
+     AND n.target_id = me.target_id
+    WHERE me.tenant_id = $1
+      AND me.id = $2
+),
+pool_alloc AS (
+    SELECT p.id AS node_id, a.cpu_millis, a.memory_bytes
+    FROM (SELECT pn.id FROM placed_node pn WHERE pn.tenant_id = app_pool_tenant()) p
+    CROSS JOIN LATERAL app_pool_node_claimed(p.id, $3::text[]) a
+),
+tenant_node AS (
+    SELECT pn.id
+    FROM placed_node pn
+    WHERE pn.tenant_id <> app_pool_tenant()
+),
+scheduling_ops AS (
+    SELECT o.instance_id
+    FROM operations o
+    WHERE o.tenant_id = $1
+      AND o.status IN ('pending', 'running')
+      AND o.type IN ('create', 'retry', 'start', 'wake')
+      AND o.phase IN ('', 'schedule')
+),
+tenant_claimed AS (
+    SELECT i.node_id, i.cpu_millis, i.memory_bytes
+    FROM tenant_node tn
+    JOIN agent_instances i
+      ON i.tenant_id = $1
+     AND i.node_id = tn.id
+     AND i.state = ANY($3::text[])
+    WHERE NOT (i.id = ANY (SELECT so.instance_id FROM scheduling_ops so))
+    UNION ALL
+    SELECT lc.node_id, lc.cpu_millis, lc.memory_bytes
+    FROM (
+        SELECT DISTINCT ON (l.node_id, l.instance_id)
+               l.node_id, i.cpu_millis, i.memory_bytes
+        FROM tenant_node tn
+        JOIN node_migration_leases l
+          ON l.tenant_id = $1
+         AND l.node_id = tn.id
+         AND l.finished_at IS NULL
+         AND NOT l.compute_released
+        JOIN agent_instances i
+          ON i.tenant_id = $1
+         AND i.id = l.instance_id
+        WHERE NOT (
+            i.node_id IS NOT NULL
+            AND i.node_id = l.node_id
+            AND coalesce(i.state = ANY($3::text[]), false)
+            AND NOT (i.id = ANY (SELECT so.instance_id FROM scheduling_ops so))
+        )
+        ORDER BY l.node_id, l.instance_id, l.id
+    ) lc
+),
+tenant_alloc AS (
+    SELECT c.node_id,
+           sum(c.cpu_millis)::bigint AS cpu_millis,
+           sum(c.memory_bytes)::bigint AS memory_bytes
+    FROM tenant_claimed c
+    GROUP BY c.node_id
+)
 SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at, n.migration_protocol_version, n.linux_machine_id, n.storage_domain_id,
        coalesce(CASE WHEN n.tenant_id = app_pool_tenant() THEN pool_alloc.cpu_millis ELSE tenant_alloc.cpu_millis END, 0)::bigint AS allocated_cpu_millis,
        coalesce(CASE WHEN n.tenant_id = app_pool_tenant() THEN pool_alloc.memory_bytes ELSE tenant_alloc.memory_bytes END, 0)::bigint AS allocated_memory_bytes
-FROM agent_instances me
-JOIN target_nodes n ON (n.tenant_id = me.tenant_id OR n.tenant_id = app_pool_tenant()) AND n.id = me.node_id AND n.target_id = me.target_id
-LEFT JOIN LATERAL app_pool_node_claimed(n.id, $1::text[]) pool_alloc ON n.tenant_id = app_pool_tenant()
-LEFT JOIN LATERAL (
-    SELECT sum(i.cpu_millis) AS cpu_millis, sum(i.memory_bytes) AS memory_bytes
-    FROM agent_instances i
-    WHERE i.tenant_id = $2
-      AND (
-          (i.node_id = n.id AND i.state = ANY($1::text[])
-           AND NOT EXISTS (
-               SELECT 1 FROM operations o
-               WHERE o.tenant_id = $2 AND o.instance_id = i.id
-                 AND o.status IN ('pending', 'running')
-                 AND o.type IN ('create', 'retry', 'start', 'wake')
-                 AND o.phase IN ('', 'schedule')
-           ))
-          OR EXISTS (
-              SELECT 1 FROM node_migration_leases l
-              WHERE l.tenant_id = $2 AND l.node_id = n.id
-                AND l.instance_id = i.id
-                AND l.finished_at IS NULL AND NOT l.compute_released
-          )
-      )
-) tenant_alloc ON n.tenant_id <> app_pool_tenant()
-WHERE me.tenant_id = $2 AND me.id = $3
+FROM placed_node n
+LEFT JOIN pool_alloc ON n.tenant_id = app_pool_tenant() AND pool_alloc.node_id = n.id
+LEFT JOIN tenant_alloc ON n.tenant_id <> app_pool_tenant() AND tenant_alloc.node_id = n.id
 `
 
 type GetPlacedNodeCapacityParams struct {
-	RunningStates []string
 	TenantID      string
 	InstanceID    string
+	RunningStates []string
 }
 
 type GetPlacedNodeCapacityRow struct {
@@ -3031,7 +3075,7 @@ type GetPlacedNodeCapacityRow struct {
 
 // 已放置实例启动或唤醒时读取原节点及其已取得容量的资源之和（原节点可能属于平台资源池，或目标可见范围/规格允许类型后来变更，D-115）。
 func (q *Queries) GetPlacedNodeCapacity(ctx context.Context, arg GetPlacedNodeCapacityParams) (GetPlacedNodeCapacityRow, error) {
-	row := q.db.QueryRow(ctx, getPlacedNodeCapacity, arg.RunningStates, arg.TenantID, arg.InstanceID)
+	row := q.db.QueryRow(ctx, getPlacedNodeCapacity, arg.TenantID, arg.InstanceID, arg.RunningStates)
 	var i GetPlacedNodeCapacityRow
 	err := row.Scan(
 		&i.ID,
@@ -4637,46 +4681,77 @@ func (q *Queries) ListReclaimCandidates(ctx context.Context, arg ListReclaimCand
 }
 
 const listSchedulableNodes = `-- name: ListSchedulableNodes :many
+WITH candidate_nodes AS MATERIALIZED (
+    SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at, n.migration_protocol_version, n.linux_machine_id, n.storage_domain_id
+    FROM target_nodes n
+    WHERE n.tenant_id = $1
+      AND n.target_id = ANY($2::text[])
+      AND n.firewall_healthy
+      AND EXISTS (SELECT 1 FROM execution_targets bt WHERE bt.tenant_id = n.tenant_id AND bt.id = n.target_id AND bt.role = 'instances')
+      -- 模式 B 集群凭据不健康时不调度新实例。
+      AND NOT EXISTS (
+          SELECT 1 FROM execution_targets t
+          WHERE t.tenant_id = n.tenant_id AND t.id = n.target_id AND t.access_mode = 'api'
+            AND NOT EXISTS (SELECT 1 FROM target_k8s_credentials c WHERE c.tenant_id = t.tenant_id AND c.target_id = t.id AND c.healthy))
+),
+scheduling_ops AS (
+    SELECT o.instance_id
+    FROM operations o
+    WHERE o.tenant_id = $1
+      AND o.status IN ('pending', 'running')
+      AND o.type IN ('create', 'retry', 'start', 'wake')
+      AND o.phase IN ('', 'schedule')
+),
+claimed AS (
+    SELECT i.node_id, i.cpu_millis, i.memory_bytes
+    FROM candidate_nodes cn
+    JOIN agent_instances i
+      ON i.tenant_id = $1
+     AND i.node_id = cn.id
+     AND i.state = ANY($3::text[])
+    WHERE NOT (i.id = ANY (SELECT so.instance_id FROM scheduling_ops so))
+    UNION ALL
+    SELECT lc.node_id, lc.cpu_millis, lc.memory_bytes
+    FROM (
+        SELECT DISTINCT ON (l.node_id, l.instance_id)
+               l.node_id, i.cpu_millis, i.memory_bytes
+        FROM candidate_nodes cn
+        JOIN node_migration_leases l
+          ON l.tenant_id = $1
+         AND l.node_id = cn.id
+         AND l.finished_at IS NULL
+         AND NOT l.compute_released
+        JOIN agent_instances i
+          ON i.tenant_id = $1
+         AND i.id = l.instance_id
+        WHERE NOT (
+            i.node_id IS NOT NULL
+            AND i.node_id = l.node_id
+            AND coalesce(i.state = ANY($3::text[]), false)
+            AND NOT (i.id = ANY (SELECT so.instance_id FROM scheduling_ops so))
+        )
+        ORDER BY l.node_id, l.instance_id, l.id
+    ) lc
+),
+alloc AS (
+    SELECT c.node_id,
+           sum(c.cpu_millis)::bigint AS cpu_millis,
+           sum(c.memory_bytes)::bigint AS memory_bytes
+    FROM claimed c
+    GROUP BY c.node_id
+)
 SELECT n.id, n.tenant_id, n.target_id, n.hostname, n.agent_version, n.os, n.arch, n.kernel, n.form_factor, n.kvm, n.sandbox_runtimes, n.cgroup_version, n.capacity, n.used, n.running_instances, n.cordoned, n.draining, n.last_heartbeat_at, n.connected_at, n.created_at, n.updated_at, n.egress_policy_hash, n.firewall_healthy, n.firewall_incident_id, n.firewall_sequence, n.firewall_status, n.cluster, n.node_settings_hash, n.external, n.durable_stop_ack, n.durable_stop_ack_connected_at, n.migration_protocol_version, n.linux_machine_id, n.storage_domain_id,
        coalesce(alloc.cpu_millis, 0)::bigint AS allocated_cpu_millis,
        coalesce(alloc.memory_bytes, 0)::bigint AS allocated_memory_bytes
-FROM target_nodes n
-LEFT JOIN LATERAL (
-    SELECT sum(i.cpu_millis) AS cpu_millis, sum(i.memory_bytes) AS memory_bytes
-    FROM agent_instances i
-    WHERE i.tenant_id = n.tenant_id
-      AND (
-          (i.node_id = n.id AND i.state = ANY($1::text[])
-           AND NOT EXISTS (
-               SELECT 1 FROM operations o
-               WHERE o.tenant_id = i.tenant_id AND o.instance_id = i.id
-                 AND o.status IN ('pending', 'running')
-                 AND o.type IN ('create', 'retry', 'start', 'wake')
-                 AND o.phase IN ('', 'schedule')
-           ))
-          OR EXISTS (
-              SELECT 1 FROM node_migration_leases l
-              WHERE l.tenant_id = n.tenant_id AND l.node_id = n.id
-                AND l.instance_id = i.id
-                AND l.finished_at IS NULL AND NOT l.compute_released
-          )
-      )
-) alloc ON true
-WHERE n.tenant_id = $2 AND n.target_id = ANY($3::text[])
-  AND n.firewall_healthy
-  AND EXISTS (SELECT 1 FROM execution_targets bt WHERE bt.tenant_id = n.tenant_id AND bt.id = n.target_id AND bt.role = 'instances')
-  -- 模式 B 集群凭据不健康时不调度新实例。
-  AND NOT EXISTS (
-      SELECT 1 FROM execution_targets t
-      WHERE t.tenant_id = n.tenant_id AND t.id = n.target_id AND t.access_mode = 'api'
-        AND NOT EXISTS (SELECT 1 FROM target_k8s_credentials c WHERE c.tenant_id = t.tenant_id AND c.target_id = t.id AND c.healthy))
+FROM candidate_nodes n
+LEFT JOIN alloc ON alloc.node_id = n.id
 ORDER BY n.created_at, n.id
 `
 
 type ListSchedulableNodesParams struct {
-	RunningStates []string
 	TenantID      string
 	TargetIds     []string
+	RunningStates []string
 }
 
 type ListSchedulableNodesRow struct {
@@ -4721,7 +4796,7 @@ type ListSchedulableNodesRow struct {
 // 调度候选：指定目标下的节点及其已取得容量的实例之和（按 (node_id, instance_id) 去重合并
 // agent_instances 与 node_migration_leases WHERE finished_at IS NULL AND NOT compute_released）。
 func (q *Queries) ListSchedulableNodes(ctx context.Context, arg ListSchedulableNodesParams) ([]ListSchedulableNodesRow, error) {
-	rows, err := q.db.Query(ctx, listSchedulableNodes, arg.RunningStates, arg.TenantID, arg.TargetIds)
+	rows, err := q.db.Query(ctx, listSchedulableNodes, arg.TenantID, arg.TargetIds, arg.RunningStates)
 	if err != nil {
 		return nil, err
 	}
