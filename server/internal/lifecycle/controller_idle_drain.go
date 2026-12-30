@@ -237,7 +237,7 @@ func (c *Controller) loadDrainHolderForOp(ctx context.Context, op sqlc.Operation
 	return holderRow, hasHolder, nil
 }
 
-func (c *Controller) idleHibernateActivityClear(ctx context.Context, inst sqlc.AgentInstance, now time.Time) (act runtimeagent.Activity, idle bool, touchAt time.Time, reason string) {
+func (c *Controller) idleHibernateActivityClear(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, now time.Time) (act runtimeagent.Activity, idle bool, touchAt time.Time, reason string) {
 	act, actErr := c.Activity(ctx, inst)
 	if actErr != nil {
 		return act, false, time.Time{}, "activity_unknown"
@@ -249,14 +249,23 @@ func (c *Controller) idleHibernateActivityClear(ctx context.Context, inst sqlc.A
 	if policy.IdleTimeoutMinutes == domain.NeverHibernate {
 		return act, false, time.Time{}, "never_hibernate"
 	}
+	idleTimeout := time.Duration(policy.IdleTimeoutMinutes) * time.Minute
+	if inst.LastActiveAt.Valid && op.CreatedAt.Valid &&
+		inst.LastActiveAt.Time.After(op.CreatedAt.Time) &&
+		!inst.LastActiveAt.Time.After(now) {
+		return act, false, time.Time{}, "recent_activity"
+	}
 	if busy, busyReason := IdleHibernateBusy(act, nil, policy, now); busy {
 		return act, false, now, busyReason
 	}
 	if act.LastWorkEndedAt != nil {
 		ended := clampActivityTime(act.LastWorkEndedAt.UTC(), now)
-		if (!inst.LastActiveAt.Valid || ended.After(inst.LastActiveAt.Time)) &&
-			ended.Add(time.Duration(policy.IdleTimeoutMinutes)*time.Minute).After(now) {
-			return act, false, ended, "recent_work_ended"
+		if ended.Add(idleTimeout).After(now) {
+			var touch time.Time
+			if !inst.LastActiveAt.Valid || ended.After(inst.LastActiveAt.Time) {
+				touch = ended
+			}
+			return act, false, touch, "recent_work_ended"
 		}
 	}
 	return act, true, time.Time{}, ""
@@ -533,7 +542,7 @@ func (c *Controller) verifyIdleHibernateBeforeStop(ctx context.Context, op sqlc.
 		unreachableMsg: "could not confirm whether the instance stopped before retrying idle hibernation",
 		checkIdle: func(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance, _ sqlc.CapabilityDrainHolder, fromUnacked bool) bool {
 			var idleOK bool
-			act, idleOK, touchAt, busyWhy = c.idleHibernateActivityClear(ctx, inst, timeNow())
+			act, idleOK, touchAt, busyWhy = c.idleHibernateActivityClear(ctx, op, inst, timeNow())
 			if !fromUnacked {
 				checkDone = true
 			}
