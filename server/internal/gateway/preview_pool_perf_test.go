@@ -1109,6 +1109,13 @@ func TestPreviewProxyBatchPromotionFastPathAndRebuildBounds(t *testing.T) {
 			pools[i].instElem = p.poolsByInst[pools[i].key.instanceID].lru.PushBack(pools[i])
 		}
 		p.lastLRUTouchNano = base + int64(len(pools))*1000
+		if steps := moveElemByTimestamp(&p.globalLRU, pools[0].globalElem, base+int64(200*time.Millisecond)); steps != 0 {
+			p.poolMu.Unlock()
+			t.Fatalf("expected Front() fast path to take 0 steps, got %d", steps)
+		}
+		p.globalLRU.MoveToBack(pools[0].globalElem)
+		pools[0].lastUsedNano.Store(base)
+		survivorOldElem := pools[len(pools)-1].globalElem
 		p.poolMu.Unlock()
 		assertPreviewPoolInvariants(t, p)
 
@@ -1118,6 +1125,13 @@ func TestPreviewProxyBatchPromotionFastPathAndRebuildBounds(t *testing.T) {
 		}
 		newPool := p.poolForWithGen(incoming, "local:1", true)
 		assertPreviewPoolInvariants(t, p)
+
+		p.poolMu.RLock()
+		survivorCurElem := pools[len(pools)-1].globalElem
+		p.poolMu.RUnlock()
+		if survivorCurElem != survivorOldElem {
+			t.Fatal("sequential Front() fast path unexpectedly triggered full LRU rebuild")
+		}
 
 		if !pools[0].invalidated.Load() {
 			t.Fatal("expected pool[0] (oldest sub-second access) to be evicted")
@@ -1176,6 +1190,11 @@ func TestPreviewProxyBatchPromotionFastPathAndRebuildBounds(t *testing.T) {
 					pools[i].instElem = p.poolsByInst[pools[i].key.instanceID].lru.PushBack(pools[i])
 				}
 				p.lastLRUTouchNano = base + int64(len(pools))*1000
+				survivorIdx := 0
+				if oldestIdx == 0 {
+					survivorIdx = 1
+				}
+				survivorOldElem := pools[survivorIdx].globalElem
 				p.poolMu.Unlock()
 				assertPreviewPoolInvariants(t, p)
 
@@ -1185,6 +1204,13 @@ func TestPreviewProxyBatchPromotionFastPathAndRebuildBounds(t *testing.T) {
 				}
 				_ = p.poolForWithGen(incoming, "local:1", true)
 				assertPreviewPoolInvariants(t, p)
+
+				p.poolMu.RLock()
+				survivorCurElem := pools[survivorIdx].globalElem
+				p.poolMu.RUnlock()
+				if survivorCurElem == survivorOldElem {
+					t.Fatalf("expected walk-budget rebuild to replace globalElem for surviving pool[%d]", survivorIdx)
+				}
 
 				if !pools[oldestIdx].invalidated.Load() {
 					t.Fatalf("expected pool[%d] (min rank %d) to be evicted", oldestIdx, oldestRank)

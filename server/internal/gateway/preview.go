@@ -688,8 +688,9 @@ func (p *previewProxy) touchPoolFrontLocked(pool *previewTransportPool, touchNan
 }
 
 type previewLRUSortEntry struct {
-	pool *previewTransportPool
-	ts   int64
+	pool  *previewTransportPool
+	ts    int64
+	order int
 }
 
 func moveElemByTimestamp(l *list.List, elem *list.Element, ts int64) int {
@@ -751,12 +752,15 @@ func (p *previewProxy) rebuildAllLRUsLocked(clampMax int64) {
 		if ts > maxTS {
 			maxTS = ts
 		}
-		entries = append(entries, previewLRUSortEntry{pool: pool, ts: ts})
+		entries = append(entries, previewLRUSortEntry{pool: pool, ts: ts, order: len(entries)})
 	}
 	p.lastLRUTouchNano = maxTS
 
-	slices.SortStableFunc(entries, func(a, b previewLRUSortEntry) int {
-		return cmp.Compare(b.ts, a.ts)
+	slices.SortFunc(entries, func(a, b previewLRUSortEntry) int {
+		if c := cmp.Compare(b.ts, a.ts); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.order, b.order)
 	})
 
 	p.globalLRU.Init()
