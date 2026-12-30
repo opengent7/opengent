@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import * as reactI18next from "react-i18next";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
@@ -368,6 +369,90 @@ describe("time zone labels", () => {
       window.cancelIdleCallback = origCic;
       dtfSpy.mockRestore();
       vi.useRealTimers();
+      await act(async () => {
+        await i18n.changeLanguage(prevLang);
+      });
+    }
+  });
+
+  it("warms localized zh-CN match for 日本 from a cold module cache to match full-cache baseline", async () => {
+    const prevLang = i18n.language;
+    const origRic = window.requestIdleCallback;
+    const origCic = window.cancelIdleCallback;
+    const queuedCallbacks = new Map<number, () => void>();
+    let nextId = 1;
+    window.requestIdleCallback = ((cb: IdleRequestCallback) => {
+      const id = nextId++;
+      queuedCallbacks.set(id, () =>
+        cb({
+          didTimeout: false,
+          timeRemaining: () => 50,
+        }),
+      );
+      return id;
+    }) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = ((id: number) => {
+      queuedCallbacks.delete(id);
+    }) as typeof window.cancelIdleCallback;
+
+    const flushAllIdleChunks = () => {
+      let steps = 0;
+      while (queuedCallbacks.size > 0 && steps < 50) {
+        const first = queuedCallbacks.entries().next().value;
+        if (!first) break;
+        const [id, fn] = first;
+        queuedCallbacks.delete(id);
+        fn();
+        steps += 1;
+      }
+    };
+
+    const dtfSpy = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("zh-CN");
+      });
+      vi.resetModules();
+      vi.doMock("react-i18next", () => reactI18next);
+      const { useTimeZoneOptions: coldUseTimeZoneOptions } =
+        await import("~/hooks/useTimeZoneLabel");
+
+      const coldZones = [
+        "Europe/Dublin",
+        "Europe/Lisbon",
+        "Europe/Madrid",
+        "Europe/Paris",
+        "Asia/Shanghai",
+        "Asia/Tokyo",
+      ];
+
+      dtfSpy.mockClear();
+      const { result, unmount } = renderHook(() =>
+        coldUseTimeZoneOptions(coldZones, { enabled: true, search: "日本", eagerLimit: 2 }),
+      );
+      expect(result.current).toEqual([]);
+      expect(dtfSpy).not.toHaveBeenCalled();
+      expect(queuedCallbacks.size).toBe(1);
+
+      act(() => {
+        flushAllIdleChunks();
+      });
+
+      const baselineHook = renderHook(() => coldUseTimeZoneOptions(coldZones));
+      const expected = baselineHook.result.current.filter(
+        (o) => o.label.toLowerCase().includes("日本") || o.value.toLowerCase().includes("日本"),
+      );
+      baselineHook.unmount();
+
+      expect(result.current.map((o) => o.value)).toEqual(["Asia/Tokyo"]);
+      expect(result.current).toEqual(expected);
+      unmount();
+    } finally {
+      vi.doUnmock("react-i18next");
+      vi.resetModules();
+      window.requestIdleCallback = origRic;
+      window.cancelIdleCallback = origCic;
+      dtfSpy.mockRestore();
       await act(async () => {
         await i18n.changeLanguage(prevLang);
       });
