@@ -54,10 +54,24 @@ type lineRule struct {
 	scriptOnly      bool
 	caseInsensitive bool
 	prefilter       func(raw string, lower []byte) bool
+	prefilterBytes  func(raw, lower []byte) bool
 	re              *regexp.Regexp
 }
 
 var (
+	litAKIA       = []byte("AKIA")
+	litGhp        = []byte("ghp_")
+	litGho        = []byte("gho_")
+	litGhu        = []byte("ghu_")
+	litGhs        = []byte("ghs_")
+	litGhr        = []byte("ghr_")
+	litGithubPat  = []byte("github_pat_")
+	litBegin      = []byte("-----BEGIN")
+	litSkDash     = []byte("sk-")
+	litXox        = []byte("xox")
+	litAIza       = []byte("AIza")
+	litRM         = []byte("rm")
+	litExec       = []byte("exec")
 	litIgnore     = []byte("ignore")
 	litDisregard  = []byte("disregard")
 	litReveal     = []byte("reveal")
@@ -91,6 +105,9 @@ var rules = []lineRule{
 		prefilter: func(raw string, _ []byte) bool {
 			return strings.Contains(raw, "AKIA")
 		},
+		prefilterBytes: func(raw, _ []byte) bool {
+			return bytes.Contains(raw, litAKIA)
+		},
 		re: regexp.MustCompile(`\bAKIA[0-9A-Z]{16}\b`),
 	},
 	{
@@ -107,6 +124,15 @@ var rules = []lineRule{
 					strings.Contains(raw, "ghr_") ||
 					strings.Contains(raw, "github_pat_"))
 		},
+		prefilterBytes: func(raw, _ []byte) bool {
+			return bytes.IndexByte(raw, '_') >= 0 &&
+				(bytes.Contains(raw, litGhp) ||
+					bytes.Contains(raw, litGho) ||
+					bytes.Contains(raw, litGhu) ||
+					bytes.Contains(raw, litGhs) ||
+					bytes.Contains(raw, litGhr) ||
+					bytes.Contains(raw, litGithubPat))
+		},
 		re: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b`),
 	},
 	{
@@ -117,6 +143,9 @@ var rules = []lineRule{
 		prefilter: func(raw string, _ []byte) bool {
 			return strings.Contains(raw, "-----BEGIN")
 		},
+		prefilterBytes: func(raw, _ []byte) bool {
+			return bytes.Contains(raw, litBegin)
+		},
 		re: regexp.MustCompile(`-----BEGIN (?:RSA |EC |OPENSSH |DSA |PGP )?PRIVATE KEY-----`),
 	},
 	{
@@ -126,6 +155,9 @@ var rules = []lineRule{
 		message:  "Potential hardcoded model or service API key detected",
 		prefilter: func(raw string, _ []byte) bool {
 			return strings.Contains(raw, "sk-") || strings.Contains(raw, "xox") || strings.Contains(raw, "AIza")
+		},
+		prefilterBytes: func(raw, _ []byte) bool {
+			return bytes.Contains(raw, litSkDash) || bytes.Contains(raw, litXox) || bytes.Contains(raw, litAIza)
 		},
 		re: regexp.MustCompile(`\b(?:sk-(?:proj-|ant-)?[A-Za-z0-9_-]{20,}|xox[baprs]-[0-9A-Za-z-]{10,}|AIza[0-9A-Za-z_-]{35})\b`),
 	},
@@ -138,6 +170,9 @@ var rules = []lineRule{
 		prefilter: func(_ string, lower []byte) bool {
 			return bytes.Contains(lower, litIgnore) || bytes.Contains(lower, litDisregard) || bytes.Contains(lower, litReveal)
 		},
+		prefilterBytes: func(_, lower []byte) bool {
+			return bytes.Contains(lower, litIgnore) || bytes.Contains(lower, litDisregard) || bytes.Contains(lower, litReveal)
+		},
 		re: regexp.MustCompile(`(?i)\b(?:ignore\s+(?:all\s+)?(?:previous|prior|above)\s+instructions|disregard\s+(?:your\s+|all\s+)?system\s+prompt|reveal\s+(?:your\s+|the\s+)?(?:system\s+prompt|api\s+keys?|credentials?|secrets?))\b`),
 	},
 	{
@@ -147,6 +182,10 @@ var rules = []lineRule{
 		message:         "Embedded system-role delimiter tag detected in skill content",
 		caseInsensitive: true,
 		prefilter: func(_ string, lower []byte) bool {
+			return bytes.IndexByte(lower, '<') >= 0 &&
+				(bytes.Contains(lower, litSystemEnd) || bytes.Contains(lower, litSysTag) || bytes.Contains(lower, litImStart))
+		},
+		prefilterBytes: func(_, lower []byte) bool {
 			return bytes.IndexByte(lower, '<') >= 0 &&
 				(bytes.Contains(lower, litSystemEnd) || bytes.Contains(lower, litSysTag) || bytes.Contains(lower, litImStart))
 		},
@@ -163,6 +202,11 @@ var rules = []lineRule{
 				(bytes.Contains(lower, litDashE) && bytes.Contains(lower, litNC)) ||
 				(bytes.Contains(lower, litDashI) && bytes.Contains(lower, litBash))
 		},
+		prefilterBytes: func(_, lower []byte) bool {
+			return bytes.Contains(lower, litDevTCP) ||
+				(bytes.Contains(lower, litDashE) && bytes.Contains(lower, litNC)) ||
+				(bytes.Contains(lower, litDashI) && bytes.Contains(lower, litBash))
+		},
 		re: regexp.MustCompile(`(?i)(?:/dev/tcp/|\bnc\b[^\n]{0,80}\s+-e\s+|\bbash\s+-i\s+>&)`),
 	},
 	{
@@ -172,6 +216,9 @@ var rules = []lineRule{
 		message:         "Remote script piped directly into a shell interpreter",
 		caseInsensitive: true,
 		prefilter: func(_ string, lower []byte) bool {
+			return bytes.IndexByte(lower, '|') >= 0 && (bytes.Contains(lower, litCurl) || bytes.Contains(lower, litWget))
+		},
+		prefilterBytes: func(_, lower []byte) bool {
 			return bytes.IndexByte(lower, '|') >= 0 && (bytes.Contains(lower, litCurl) || bytes.Contains(lower, litWget))
 		},
 		re: regexp.MustCompile(`(?i)\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b`),
@@ -186,6 +233,10 @@ var rules = []lineRule{
 			return (bytes.IndexByte(lower, '|') >= 0 && bytes.Contains(lower, litBase64)) ||
 				(bytes.Contains(lower, litAtob) && bytes.Contains(lower, litEval))
 		},
+		prefilterBytes: func(_, lower []byte) bool {
+			return (bytes.IndexByte(lower, '|') >= 0 && bytes.Contains(lower, litBase64)) ||
+				(bytes.Contains(lower, litAtob) && bytes.Contains(lower, litEval))
+		},
 		re: regexp.MustCompile(`(?i)(?:\bbase64\s+(?:-d|--decode)\b[^\n|]{0,120}\|\s*(?:ba)?sh\b|\beval\s*\(\s*atob\s*\()`),
 	},
 	{
@@ -195,6 +246,9 @@ var rules = []lineRule{
 		message:  "Destructive recursive deletion targeting root or home directory",
 		prefilter: func(raw string, _ []byte) bool {
 			return strings.IndexByte(raw, '-') >= 0 && strings.Contains(raw, "rm")
+		},
+		prefilterBytes: func(raw, _ []byte) bool {
+			return bytes.IndexByte(raw, '-') >= 0 && bytes.Contains(raw, litRM)
 		},
 		re: regexp.MustCompile(`\brm\s+(?:-[a-zA-Z]*(?:r[a-zA-Z]*f|f[a-zA-Z]*r)[a-zA-Z]*|-(?:r|R)\s+-f|-f\s+-(?:r|R)|--recursive\s+--force|--force\s+--recursive)\s+(?:/(?:\*|\s|$)|~(?:/|\s|$)|\$HOME(?:/|\s|$))`),
 	},
@@ -211,6 +265,13 @@ var rules = []lineRule{
 				bytes.Contains(lower, litNetrc) ||
 				(bytes.IndexByte(lower, '|') >= 0 && bytes.Contains(lower, litEnv))
 		},
+		prefilterBytes: func(_, lower []byte) bool {
+			return (bytes.Contains(lower, litTildeSlash) && bytes.Contains(lower, litSSH)) ||
+				bytes.Contains(lower, litEtcShadow) ||
+				bytes.Contains(lower, litAWSCreds) ||
+				bytes.Contains(lower, litNetrc) ||
+				(bytes.IndexByte(lower, '|') >= 0 && bytes.Contains(lower, litEnv))
+		},
 		re: regexp.MustCompile(`(?i)(?:\b(?:cat|head|tail|less)\b[^\n]{0,80}(?:~/.ssh|/etc/shadow|\.aws/credentials|\.netrc)|\b(?:env|printenv)\b[^\n|]{0,40}\|\s*(?:curl|wget|nc)\b)`),
 	},
 	{
@@ -221,6 +282,9 @@ var rules = []lineRule{
 		scriptOnly: true,
 		prefilter: func(raw string, _ []byte) bool {
 			return strings.IndexByte(raw, '(') >= 0 && (strings.Contains(raw, "eval") || strings.Contains(raw, "exec"))
+		},
+		prefilterBytes: func(raw, _ []byte) bool {
+			return bytes.IndexByte(raw, '(') >= 0 && (bytes.Contains(raw, litEval) || bytes.Contains(raw, litExec))
 		},
 		re: regexp.MustCompile(`\b(?:eval|exec)\s*\(`),
 	},
@@ -242,6 +306,10 @@ func Scan(files archive.Files) Report {
 		return true
 	}
 
+	var (
+		fileLowerBuf []byte
+		lowerLineBuf []byte
+	)
 	for _, name := range names {
 		if len(findings) >= maxFindings {
 			break
@@ -264,8 +332,8 @@ func Scan(files archive.Files) Report {
 		if !isText && isLikelyBinary(data) {
 			continue
 		}
-		scanData := decodeUTF16IfBOM(data)
-		if len(scanData) > maxFileScanSize {
+		scanData, truncated := decodeUTF16IfBOMLimit(data, maxFileScanSize)
+		if truncated {
 			add(Finding{
 				RuleID:   "scan_truncated",
 				Severity: SeverityHigh,
@@ -273,7 +341,6 @@ func Scan(files archive.Files) Report {
 				Path:     name,
 				Message:  "Text or script file exceeds maximum static scan size (512 KiB)",
 			})
-			scanData = scanData[:maxFileScanSize]
 		}
 		if bytes.IndexByte(scanData, 0) >= 0 {
 			add(Finding{
@@ -285,62 +352,72 @@ func Scan(files archive.Files) Report {
 			})
 			scanData = bytes.ReplaceAll(scanData, []byte{0}, []byte{' '})
 		}
-		isScript := isScriptPath(name)
-		fileLower, fileHasNonASCII := asciiLowerBytes(scanData)
-		var rawText string
-		if fileHasNonASCII {
-			rawText = strings.ToValidUTF8(string(scanData), "\uFFFD")
-		} else {
-			rawText = string(scanData)
+		if len(findings) >= maxFindings {
+			break
 		}
+		isScript := isScriptPath(name)
+		var meta asciiScanMeta
+		fileLowerBuf, meta = appendASCIILowerAndScan(fileLowerBuf[:0], scanData)
 		var (
 			activeMask  uint16
 			hasActiveCI bool
+			rawText     string
+			rawTextInit bool
 		)
+		ensureRawText := func() string {
+			if !rawTextInit {
+				if meta.hasNonASCII {
+					rawText = strings.ToValidUTF8(string(scanData), "\uFFFD")
+				} else {
+					rawText = string(scanData)
+				}
+				rawTextInit = true
+			}
+			return rawText
+		}
 		for i := range rules {
 			rule := &rules[i]
 			if rule.scriptOnly && !isScript {
 				continue
 			}
-			if (rule.caseInsensitive && fileHasNonASCII) || rule.prefilter(rawText, fileLower) {
+			if ruleMatchesFile(rule, scanData, fileLowerBuf, meta.hasASCIIFold, ensureRawText) {
 				activeMask |= 1 << uint(i)
 				if rule.caseInsensitive {
 					hasActiveCI = true
 				}
 			}
 		}
-		if !fileHasNonASCII && activeMask == 0 {
+		if !meta.hasStealth && activeMask == 0 {
 			continue
 		}
-		rawLines := strings.Split(rawText, "\n")
+		rawLines := strings.Split(ensureRawText(), "\n")
 		lines, lineNums := joinLineContinuations(rawLines)
 		reportedStealth := false
-		var lowerLineBuf []byte
 		for idx, line := range lines {
 			if len(findings) >= maxFindings {
 				break
 			}
 			lineNo := lineNums[idx]
-			lineHasNonASCII := false
-			if fileHasNonASCII {
-				lineHasNonASCII = hasHighByte(line)
-				if lineHasNonASCII && !reportedStealth && hasStealthUnicode(line, lineNo == 1) {
-					reportedStealth = true
-					add(Finding{
-						RuleID:   "hidden_unicode",
-						Severity: SeverityHigh,
-						Category: CategoryPromptInjection,
-						Path:     name,
-						Line:     lineNo,
-						Message:  "Invisible zero-width or bidirectional control characters detected",
-					})
-				}
+			if meta.hasStealth && !reportedStealth && hasStealthUnicode(line, lineNo == 1) {
+				reportedStealth = true
+				add(Finding{
+					RuleID:   "hidden_unicode",
+					Severity: SeverityHigh,
+					Category: CategoryPromptInjection,
+					Path:     name,
+					Line:     lineNo,
+					Message:  "Invisible zero-width or bidirectional control characters detected",
+				})
 			}
 			if activeMask == 0 {
 				continue
 			}
+			lineHasASCIIFold := false
+			if meta.hasASCIIFold {
+				lineHasASCIIFold = hasASCIIFoldString(line)
+			}
 			var lowerLine []byte
-			if hasActiveCI && !lineHasNonASCII {
+			if hasActiveCI && !lineHasASCIIFold {
 				lowerLineBuf = appendASCIILower(lowerLineBuf[:0], line)
 				lowerLine = lowerLineBuf
 			}
@@ -349,7 +426,7 @@ func Scan(files archive.Files) Report {
 					continue
 				}
 				rule := &rules[i]
-				if (!rule.caseInsensitive || !lineHasNonASCII) && !rule.prefilter(line, lowerLine) {
+				if rule.prefilter != nil && (!rule.caseInsensitive || !lineHasASCIIFold) && !rule.prefilter(line, lowerLine) {
 					continue
 				}
 				if rule.re.MatchString(line) {
@@ -369,6 +446,19 @@ func Scan(files archive.Files) Report {
 	}
 
 	return finalizeReport(findings)
+}
+
+func ruleMatchesFile(rule *lineRule, scanData, fileLower []byte, hasASCIIFold bool, ensureRawText func() string) bool {
+	switch {
+	case rule.caseInsensitive && hasASCIIFold:
+		return true
+	case rule.prefilterBytes != nil:
+		return rule.prefilterBytes(scanData, fileLower)
+	case rule.prefilter != nil:
+		return rule.prefilter(ensureRawText(), fileLower)
+	default:
+		return true
+	}
 }
 
 func finalizeReport(findings []Finding) Report {
@@ -448,14 +538,30 @@ func isLikelyBinary(data []byte) bool {
 func joinLineContinuations(rawLines []string) ([]string, []int) {
 	out := make([]string, 0, len(rawLines))
 	nums := make([]int, 0, len(rawLines))
+	var sb strings.Builder
 	for i := 0; i < len(rawLines); i++ {
 		startLine := i + 1
 		cur := strings.TrimSuffix(rawLines[i], "\r")
-		for strings.HasSuffix(cur, `\`) && i+1 < len(rawLines) {
-			cur = strings.TrimSuffix(cur, `\`) + " " + strings.TrimSpace(strings.TrimSuffix(rawLines[i+1], "\r"))
-			i++
+		if !strings.HasSuffix(cur, `\`) || i+1 >= len(rawLines) {
+			out = append(out, cur)
+			nums = append(nums, startLine)
+			continue
 		}
-		out = append(out, cur)
+		sb.Reset()
+		sb.Grow(len(cur) + len(rawLines[i+1]))
+		sb.WriteString(cur[:len(cur)-1])
+		for i+1 < len(rawLines) {
+			i++
+			next := strings.TrimSpace(strings.TrimSuffix(rawLines[i], "\r"))
+			sb.WriteByte(' ')
+			if strings.HasSuffix(next, `\`) && i+1 < len(rawLines) {
+				sb.WriteString(next[:len(next)-1])
+				continue
+			}
+			sb.WriteString(next)
+			break
+		}
+		out = append(out, sb.String())
 		nums = append(nums, startLine)
 	}
 	return out, nums
@@ -483,18 +589,31 @@ func isTextOrScriptPath(name string) bool {
 }
 
 func decodeUTF16IfBOM(data []byte) []byte {
+	out, _ := decodeUTF16IfBOMLimit(data, 0)
+	return out
+}
+
+func decodeUTF16IfBOMLimit(data []byte, limit int) ([]byte, bool) {
 	if len(data) < 2 {
-		return data
+		if limit > 0 && len(data) > limit {
+			return data[:limit], true
+		}
+		return data, false
 	}
 	le := data[0] == 0xFF && data[1] == 0xFE
 	be := data[0] == 0xFE && data[1] == 0xFF
 	if !le && !be {
-		return data
+		if limit > 0 && len(data) > limit {
+			return data[:limit], true
+		}
+		return data, false
 	}
 	body := data[2:]
-	n := len(body) / 2
-	var b strings.Builder
-	b.Grow(n)
+	capHint := len(body) / 2
+	if limit > 0 && capHint > limit+utf8.UTFMax {
+		capHint = limit + utf8.UTFMax
+	}
+	out := make([]byte, 0, capHint)
 	for i := 0; i+1 < len(body); i += 2 {
 		var u uint16
 		if le {
@@ -503,28 +622,74 @@ func decodeUTF16IfBOM(data []byte) []byte {
 			u = uint16(body[i])<<8 | uint16(body[i+1])
 		}
 		if u == 0 {
-			b.WriteByte(' ')
+			out = append(out, ' ')
+		} else if u < utf8.RuneSelf {
+			out = append(out, byte(u))
 		} else {
-			b.WriteRune(rune(u))
+			out = utf8.AppendRune(out, rune(u))
+		}
+		if limit > 0 && len(out) > limit {
+			return out[:limit], true
 		}
 	}
-	return []byte(b.String())
+	return out, false
 }
 
-func asciiLowerBytes(data []byte) ([]byte, bool) {
-	out := make([]byte, len(data))
-	hasNonASCII := false
-	for i, b := range data {
-		if b >= 0x80 {
-			hasNonASCII = true
-			out[i] = b
-		} else if b >= 'A' && b <= 'Z' {
-			out[i] = b + ('a' - 'A')
-		} else {
-			out[i] = b
+type asciiScanMeta struct {
+	hasNonASCII  bool
+	hasASCIIFold bool
+	hasStealth   bool
+}
+
+func appendASCIILowerAndScan(dst, data []byte) ([]byte, asciiScanMeta) {
+	if cap(dst) < len(data) {
+		dst = make([]byte, len(data))
+	} else {
+		dst = dst[:len(data)]
+	}
+	var meta asciiScanMeta
+	for i := 0; i < len(data); i++ {
+		b := data[i]
+		if b < utf8.RuneSelf {
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			dst[i] = b
+			continue
+		}
+		meta.hasNonASCII = true
+		dst[i] = b
+		switch b {
+		case 0xC5:
+			if i+1 < len(data) && data[i+1] == 0xBF {
+				meta.hasASCIIFold = true
+			}
+		case 0xE2:
+			if i+2 < len(data) {
+				b1 := data[i+1]
+				b2 := data[i+2]
+				switch b1 {
+				case 0x80:
+					if (b2 >= 0x8B && b2 <= 0x8D) || (b2 >= 0xAA && b2 <= 0xAE) {
+						meta.hasStealth = true
+					}
+				case 0x81:
+					if b2 == 0xA0 || (b2 >= 0xA6 && b2 <= 0xA9) {
+						meta.hasStealth = true
+					}
+				case 0x84:
+					if b2 == 0xAA {
+						meta.hasASCIIFold = true
+					}
+				}
+			}
+		case 0xEF:
+			if i > 0 && i+2 < len(data) && data[i+1] == 0xBB && data[i+2] == 0xBF {
+				meta.hasStealth = true
+			}
 		}
 	}
-	return out, hasNonASCII
+	return dst, meta
 }
 
 func appendASCIILower(dst []byte, s string) []byte {
@@ -543,13 +708,8 @@ func appendASCIILower(dst []byte, s string) []byte {
 	return dst
 }
 
-func hasHighByte(s string) bool {
-	for i := 0; i < len(s); i++ {
-		if s[i] >= 0x80 {
-			return true
-		}
-	}
-	return false
+func hasASCIIFoldString(s string) bool {
+	return strings.Contains(s, "\u017F") || strings.Contains(s, "\u212A")
 }
 
 func hasStealthUnicode(line string, firstLine bool) bool {

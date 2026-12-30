@@ -4,6 +4,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -293,5 +295,190 @@ func TestProbeAndFetchMultiShallowHitAndFullFallback(t *testing.T) {
 	}
 	if multiOld["skills/a"].Err != nil || !strings.Contains(string(multiOld["skills/a"].Files["SKILL.md"].Data), "Alpha v1") {
 		t.Fatalf("expected pinned Alpha v1 after HEAD moved, got: %+v", multiOld["skills/a"])
+	}
+}
+
+func filterSkillDirsReference(dirs []string) []string {
+	slices.Sort(dirs)
+	dirs = slices.Compact(dirs)
+	isCollection := func(outer string) bool {
+		n := 0
+		for _, d := range dirs {
+			var below string
+			if outer == "" {
+				below = d
+			} else if rest, ok := strings.CutPrefix(d, outer+"/"); ok {
+				below = rest
+			}
+			if below == "" || strings.Contains(below, "/") {
+				continue
+			}
+			n++
+			if n > 1 {
+				return true
+			}
+		}
+		return false
+	}
+	out := make([]string, 0, len(dirs))
+	for _, d := range dirs {
+		nested := slices.ContainsFunc(out, func(o string) bool {
+			return (o == "" && d != "" || (o != "" && strings.HasPrefix(d, o+"/"))) && !isCollection(o)
+		})
+		if !nested {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func TestFilterSkillDirsEdgeCases(t *testing.T) {
+	tests := []struct {
+		name string
+		dirs []string
+		want []string
+	}{
+		{
+			name: "nil slice",
+			dirs: nil,
+			want: []string{},
+		},
+		{
+			name: "empty slice",
+			dirs: []string{},
+			want: []string{},
+		},
+		{
+			name: "root only",
+			dirs: []string{""},
+			want: []string{""},
+		},
+		{
+			name: "single dir",
+			dirs: []string{"skills/alpha"},
+			want: []string{"skills/alpha"},
+		},
+		{
+			name: "duplicates",
+			dirs: []string{"a/b", "a", "a", "a/b", "b"},
+			want: []string{"a", "b"},
+		},
+		{
+			name: "root non-collection with single direct child",
+			dirs: []string{"", "a", "a/b", "a/c"},
+			want: []string{""},
+		},
+		{
+			name: "root non-collection with only grandchildren",
+			dirs: []string{"", "a/b", "a/c"},
+			want: []string{""},
+		},
+		{
+			name: "root collection with two direct children",
+			dirs: []string{"", "a", "b", "a/sub", "b/x", "b/y", "b/x/deep"},
+			want: []string{"", "a", "b", "b/x", "b/y"},
+		},
+		{
+			name: "ascii order hyphen and dot before slash",
+			dirs: []string{"code", "code-review", "code-review/sub", "code.v2", "code.v2/sub", "code/sub"},
+			want: []string{"code", "code-review", "code.v2"},
+		},
+		{
+			name: "deep sibling collections vs single-child chains",
+			dirs: []string{
+				"p",
+				"p/c1", "p/c2",
+				"p/c1/s1", "p/c1/s2",
+				"p/c1/s1/deep",
+				"p/c2/only", "p/c2/only/deep", "p/c2/only/deep/deeper",
+			},
+			want: []string{"p", "p/c1", "p/c1/s1", "p/c1/s2", "p/c2"},
+		},
+		{
+			name: "non-collection with zero direct children but multiple grandchildren",
+			dirs: []string{"skills/alpha", "skills/alpha/examples/sub1", "skills/alpha/examples/sub2"},
+			want: []string{"skills/alpha"},
+		},
+		{
+			name: "leading trailing and double slashes",
+			dirs: []string{"/", "//", "/a", "/a/b", "/a/c", "x", "x/", "x//y", "x/z/"},
+			want: []string{"/", "/a", "/a/b", "/a/c", "x"},
+		},
+		{
+			name: "root with leading-slash entries",
+			dirs: []string{"", "/a", "/b"},
+			want: []string{""},
+		},
+		{
+			name: "trailing-slash collection with double-slash children",
+			dirs: []string{"a/", "a//b", "a//c", "a//b/sub"},
+			want: []string{"a/", "a//b", "a//c"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			inFast := slices.Clone(tc.dirs)
+			inRef := slices.Clone(tc.dirs)
+			got := filterSkillDirs(inFast)
+			ref := filterSkillDirsReference(inRef)
+			if !reflect.DeepEqual(got, ref) {
+				t.Fatalf("parity mismatch:\ngot: %#v\nref: %#v", got, ref)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("unexpected result:\ngot:  %#v\nwant: %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestFilterSkillDirsRandomizedDifferentialParity(t *testing.T) {
+	state := 421337
+	nextInt := func(n int) int {
+		state = (state*1103515245 + 12345) & 0x7fffffff
+		return (state >> 16) % n
+	}
+	tokens := []string{"a", "a-1", "a-1-2", "a.2", "a 3", "b", "c", "pack", "sub", "examples", ""}
+
+	for trial := range 1000 {
+		n := nextInt(80)
+		dirs := make([]string, 0, n)
+		pool := []string{"", "a", "a-1", "a-1-2", "a.2", "a 3", "pack", "b"}
+		for range n {
+			var d string
+			switch nextInt(10) {
+			case 0:
+				d = ""
+			case 1:
+				d = "/" + tokens[nextInt(len(tokens))]
+				if nextInt(2) == 0 {
+					d += "/" + tokens[nextInt(len(tokens))]
+				}
+			case 2:
+				if len(dirs) > 0 {
+					d = dirs[nextInt(len(dirs))]
+				}
+			default:
+				parent := pool[nextInt(len(pool))]
+				seg := tokens[nextInt(len(tokens)-1)]
+				if parent == "" {
+					d = seg
+				} else {
+					d = parent + "/" + seg
+				}
+				if len(pool) < 64 {
+					pool = append(pool, d)
+				}
+			}
+			dirs = append(dirs, d)
+		}
+
+		inFast := slices.Clone(dirs)
+		inRef := slices.Clone(dirs)
+		got := filterSkillDirs(inFast)
+		ref := filterSkillDirsReference(inRef)
+		if !reflect.DeepEqual(got, ref) {
+			t.Fatalf("trial %d mismatch on input %#v:\ngot: %#v\nref: %#v", trial, dirs, got, ref)
+		}
 	}
 }

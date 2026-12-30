@@ -515,35 +515,52 @@ func skipSkillRelDir(rel string) bool {
 	return false
 }
 
+func inSlashInterval(d, o string) bool {
+	return len(d) > len(o) && d[len(o)] <= '/' && strings.HasPrefix(d, o)
+}
+
 func filterSkillDirs(dirs []string) []string {
 	slices.Sort(dirs)
 	dirs = slices.Compact(dirs)
-	isCollection := func(outer string) bool {
-		n := 0
-		for _, d := range dirs {
-			var below string
-			if outer == "" {
-				below = d
-			} else if rest, ok := strings.CutPrefix(d, outer+"/"); ok {
-				below = rest
+	if len(dirs) <= 1 {
+		out := make([]string, len(dirs))
+		copy(out, dirs)
+		return out
+	}
+
+	rootChildren := 0
+	childCount := make(map[string]uint8)
+	for _, d := range dirs {
+		idx := strings.LastIndexByte(d, '/')
+		if idx < 0 {
+			if d != "" {
+				rootChildren++
 			}
-			if below == "" || strings.Contains(below, "/") {
-				continue
-			}
-			n++
-			if n > 1 {
-				return true
+			continue
+		}
+		if idx > 0 && idx+1 < len(d) {
+			parent := d[:idx]
+			if childCount[parent] < 2 {
+				childCount[parent]++
 			}
 		}
-		return false
 	}
+	if dirs[0] == "" && rootChildren <= 1 {
+		return []string{""}
+	}
+
 	out := make([]string, 0, len(dirs))
-	for _, d := range dirs {
-		nested := slices.ContainsFunc(out, func(o string) bool {
-			return (o == "" && d != "" || (o != "" && strings.HasPrefix(d, o+"/"))) && !isCollection(o)
-		})
-		if !nested {
-			out = append(out, d)
+	var active []string
+	for i, d := range dirs {
+		for len(active) > 0 && !inSlashInterval(d, active[len(active)-1]) {
+			active = active[:len(active)-1]
+		}
+		if len(active) > 0 && d[len(active[len(active)-1])] == '/' {
+			continue
+		}
+		out = append(out, d)
+		if d != "" && childCount[d] <= 1 && i+1 < len(dirs) && inSlashInterval(dirs[i+1], d) {
+			active = append(active, d)
 		}
 	}
 	return out
