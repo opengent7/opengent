@@ -18,6 +18,14 @@ import (
 
 const propWALDir = "/prop-wal"
 
+func (t *opTracker) begin(instanceID, kind, opID string, fenceSeq uint64) error {
+	return t.beginInternal(instanceID, kind, opID, "", fenceSeq, "", false, nil, nil)
+}
+
+func (t *opTracker) beginInternal(instanceID, kind, opID, expectedRunOpID string, fenceSeq uint64, targetToken string, markInFlight bool, ensure *tunnelv1.EnsureInstance, grant *bool) error {
+	return t.beginWithMeta(instanceID, kind, opID, expectedRunOpID, fenceSeq, targetToken, markInFlight, ensure, grant, migrationResultMeta{})
+}
+
 type opPropMachine struct {
 	t         *testing.T
 	fs        *crashFS
@@ -594,7 +602,7 @@ func (m *opPropMachine) Check(t *testing.T) {
 		t.Fatal("opTracker unexpectedly corrupted during clean state machine step")
 	}
 
-	if err := validatePersistedOpState(&snap); err != nil {
+	if err := validatePersistedOpStateWithCaps(&snap, maxTrackedInstances, maxDeletedTombstones); err != nil {
 		t.Fatalf("validatePersistedOpState failed: %v", err)
 	}
 
@@ -895,7 +903,7 @@ func TestOpTrackerCapacityEvictionAndNonWedgingProp(t *testing.T) {
 			t.Fatalf("reload after capacity eviction test failed: %v", err)
 		}
 		snap := trackerSnapshot(reloaded)
-		if err := validatePersistedOpState(&snap); err != nil {
+		if err := validatePersistedOpStateWithCaps(&snap, maxTrackedInstances, maxDeletedTombstones); err != nil {
 			t.Fatalf("reloaded WAL invalid: %v", err)
 		}
 	})

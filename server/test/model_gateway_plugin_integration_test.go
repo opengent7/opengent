@@ -18,7 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/cliproxyapi/cliproxyapitest"
@@ -80,7 +80,7 @@ func enrollTestInstanceClient(t *testing.T, lp *lifecyclePlatform, tenantID, ins
 
 func startTestCredentialProxy(t *testing.T, addr string, ca *pki.CA, mg config.ModelGateway, logger *slog.Logger) {
 	t.Helper()
-	stop, _, err := app.ServeCredentials(&config.Gateway{
+	stop, _, err := gatewayapp.ServeCredentials(&config.Gateway{
 		Tunnel:       config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets:      config.Secrets{MasterKey: gatewayMasterKey},
 		ModelGateway: mg,

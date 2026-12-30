@@ -23,7 +23,7 @@ func TestCodexOwnBodyKeepsIDsAndNeverSendsOpenAIBeta(t *testing.T) {
 			{"id": "rs_plain", "type": "reasoning", "summary": []}
 		]
 	}`
-	out := RewriteResponsesBody([]byte(codexBody), "")
+	out, _, _ := RewriteResponsesBodyWithMeta([]byte(codexBody), "")
 	var parsed struct {
 		Input []map[string]any `json:"input"`
 	}

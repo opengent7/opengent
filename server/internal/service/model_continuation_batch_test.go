@@ -22,6 +22,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 type contBindingRecord struct {
@@ -461,55 +462,6 @@ func (db *contFakeDB) QueryRow(_ context.Context, query string, args ...any) pgx
 	}
 }
 
-type contCountingDBTX struct {
-	db     sqlc.DBTX
-	onCall func()
-}
-
-func (c *contCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if c.onCall != nil {
-		c.onCall()
-	}
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *contCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if c.onCall != nil {
-		c.onCall()
-	}
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *contCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if c.onCall != nil {
-		c.onCall()
-	}
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
-type contCaptureDBTX struct {
-	queued int
-}
-
-func (c *contCaptureDBTX) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	c.queued++
-	return pgconn.CommandTag{}, errTestBatchQueued
-}
-
-func (c *contCaptureDBTX) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	c.queued++
-	return nil, errTestBatchQueued
-}
-
-func (c *contCaptureDBTX) QueryRow(context.Context, string, ...any) pgx.Row {
-	c.queued++
-	return contCaptureRow{}
-}
-
-type contCaptureRow struct{}
-
-func (contCaptureRow) Scan(...any) error { return errTestBatchQueued }
-
 type contFakeTx struct {
 	pgx.Tx
 	db    *contFakeDB
@@ -551,13 +503,11 @@ func (r *contFakeBatchResults) QueryRow() pgx.Row {
 func (r *contFakeBatchResults) Close() error { return nil }
 
 type contBatchStore struct {
-	db       *contFakeDB
-	rttDelay time.Duration
+	db *contFakeDB
 
-	mu          sync.Mutex
-	scopes      []store.Scope
-	onBatch     func(batchNum int)
-	skipHistory bool
+	mu      sync.Mutex
+	scopes  []store.Scope
+	onBatch func(batchNum int)
 
 	batchCalls     atomic.Int64
 	withScopeCalls atomic.Int64
@@ -566,9 +516,6 @@ type contBatchStore struct {
 
 func (s *contBatchStore) addRTT() {
 	s.rtts.Add(1)
-	if s.rttDelay > 0 {
-		time.Sleep(s.rttDelay)
-	}
 }
 
 func (s *contBatchStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -580,7 +527,7 @@ func (s *contBatchStore) WithTx(ctx context.Context, fn func(q *sqlc.Queries) er
 func (s *contBatchStore) WithScope(_ context.Context, _ store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
 	s.addRTT()
-	err := fn(sqlc.New(&contCountingDBTX{db: s.db, onCall: s.addRTT}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: s.addRTT}))
 	if err == nil {
 		s.addRTT()
 	}
@@ -592,7 +539,7 @@ func (s *contBatchStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(q
 	s.addRTT()
 	s.addRTT()
 	tx := &contFakeTx{db: s.db, onRTT: s.addRTT}
-	err := fn(sqlc.New(&contCountingDBTX{db: s.db, onCall: s.addRTT}), tx)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: s.addRTT}), tx)
 	if err == nil {
 		s.addRTT()
 	}
@@ -604,48 +551,16 @@ func (s *contBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope
 		return nil
 	}
 	batchNum := int(s.batchCalls.Add(1))
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.scopes = append(s.scopes, scope)
-		s.mu.Unlock()
-	}
 
-	capDB := &contCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	captured := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("step %d is nil", i)
-		}
-		before := capDB.queued
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errTestBatchQueued) {
-			return err
-		}
-		delta := capDB.queued - before
-		if delta > 1 {
-			return fmt.Errorf("step %d queued %d queries (max 1)", i, delta)
-		}
-		captured[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.scopes = append(s.scopes, scope)
+	s.mu.Unlock()
+
+	if err := storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT()
 		return nil
-	}
-
-	s.addRTT()
-
-	var replayCalls int
-	repQ := sqlc.New(&contCountingDBTX{db: s.db, onCall: func() { replayCalls++ }})
-	for i, step := range steps {
-		before := replayCalls
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := replayCalls - before; consumed != captured[i] {
-			return fmt.Errorf("step %d consumed %d queries on replay, want %d", i, consumed, captured[i])
-		}
+	}, steps...); err != nil {
+		return err
 	}
 	if s.onBatch != nil {
 		s.onBatch(batchNum)

@@ -25,6 +25,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
@@ -95,7 +96,6 @@ type targetBatchFakeDB struct {
 	tenantRelayMissing  map[string]bool
 	driverSettingsRaw   []byte
 
-	skipHistory           bool
 	queries               atomic.Int64
 	queryNames            []string
 	otherEntryCheckedWith []string
@@ -139,11 +139,10 @@ func targetBatchQueryName(sql string) string {
 
 func (db *targetBatchFakeDB) recordQuery(name string) {
 	db.queries.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.queryNames = append(db.queryNames, name)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.queryNames = append(db.queryNames, name)
+	db.mu.Unlock()
 }
 
 func (db *targetBatchFakeDB) countQuery(name string) int {
@@ -214,25 +213,43 @@ func (db *targetBatchFakeDB) Query(ctx context.Context, sql string, args ...any)
 		}
 		return &structRows[sqlc.TargetNode]{rows: out, idx: -1}, nil
 
-	case "ListTargetK8sCredentialsByTargets":
+	case "ListTargetNodeStatusSummariesByTargets":
 		tid, targetIDs := args[0].(string), args[1].([]string)
-		var out []sqlc.TargetK8sCredential
+		var out []sqlc.ListTargetNodeStatusSummariesByTargetsRow
 		for _, id := range targetIDs {
-			if c, ok := db.k8sByTarget[targetBatchKey{tid, id}]; ok {
-				out = append(out, c)
+			for _, n := range db.nodesByTarget[targetBatchKey{tid, id}] {
+				out = append(out, sqlc.ListTargetNodeStatusSummariesByTargetsRow{
+					TargetID:        n.TargetID,
+					LastHeartbeatAt: n.LastHeartbeatAt,
+					Cordoned:        n.Cordoned,
+					FirewallStatus:  n.FirewallStatus,
+				})
 			}
 		}
-		return &structRows[sqlc.TargetK8sCredential]{rows: out, idx: -1}, nil
+		return &structRows[sqlc.ListTargetNodeStatusSummariesByTargetsRow]{rows: out, idx: -1}, nil
+
+	case "ListTargetK8sCredentialsByTargets":
+		tid, targetIDs := args[0].(string), args[1].([]string)
+		var out []sqlc.ListTargetK8sCredentialsByTargetsRow
+		for _, id := range targetIDs {
+			if c, ok := db.k8sByTarget[targetBatchKey{tid, id}]; ok {
+				out = append(out, sqlc.ListTargetK8sCredentialsByTargetsRow{
+					TargetID: c.TargetID,
+					Healthy:  c.Healthy,
+				})
+			}
+		}
+		return &structRows[sqlc.ListTargetK8sCredentialsByTargetsRow]{rows: out, idx: -1}, nil
 
 	case "ListTargetSandboxConfigsByTargets":
 		tid, targetIDs := args[0].(string), args[1].([]string)
-		var out []sqlc.TargetSandboxConfig
+		var out []sqlc.ListTargetSandboxConfigsByTargetsRow
 		for _, id := range targetIDs {
 			if c, ok := db.sandboxByTarget[targetBatchKey{tid, id}]; ok {
-				out = append(out, c)
+				out = append(out, sandboxConfigListRow(c))
 			}
 		}
-		return &structRows[sqlc.TargetSandboxConfig]{rows: out, idx: -1}, nil
+		return &structRows[sqlc.ListTargetSandboxConfigsByTargetsRow]{rows: out, idx: -1}, nil
 
 	case "ListTargetSandboxReadinessByTargets":
 		tid, targetIDs := args[0].(string), args[1].([]string)
@@ -356,11 +373,11 @@ func (db *targetBatchFakeDB) QueryRow(ctx context.Context, sql string, args ...a
 	case "CountTargetInstancesOnOtherEntry":
 		tid, targetID := args[0].(string), args[1].(pgtype.Text).String
 		entry := args[2].(string)
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.otherEntryCheckedWith = append(db.otherEntryCheckedWith, entry)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.otherEntryCheckedWith = append(db.otherEntryCheckedWith, entry)
+		db.mu.Unlock()
+
 		n := db.otherEntryByTarget[targetBatchKey{tid, targetID}]
 		return funcRow{scan: func(dest ...any) error { *dest[0].(*int64) = n; return nil }}
 
@@ -401,95 +418,6 @@ func (db *targetBatchFakeDB) QueryRow(ctx context.Context, sql string, args ...a
 	default:
 		return errRow{err: fmt.Errorf("unexpected QueryRow %q", name)}
 	}
-}
-
-var errTargetBatchQueued = errors.New("test: sqlc query queued into target read batch")
-
-type targetCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type targetCaptureDBTX struct {
-	queries []targetCapturedQuery
-}
-
-func (c *targetCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, targetCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errTargetBatchQueued
-}
-
-func (c *targetCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, targetCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errTargetBatchQueued
-}
-
-func (c *targetCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, targetCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return targetCaptureRow{}
-}
-
-type targetCaptureRow struct{}
-
-func (targetCaptureRow) Scan(_ ...any) error { return errTargetBatchQueued }
-
-type targetReplayDBTX struct {
-	db       *targetBatchFakeDB
-	captured []targetCapturedQuery
-	used     int
-}
-
-func (r *targetReplayDBTX) next() (targetCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return targetCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *targetReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.next()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *targetReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.next()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *targetReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.next()
-	if err != nil {
-		return errRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type targetCountingDBTX struct {
-	db     *targetBatchFakeDB
-	onCall func()
-}
-
-func (c *targetCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *targetCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *targetCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
 }
 
 type targetFakeTx struct {
@@ -567,8 +495,6 @@ func (r *targetFakeBatchResults) Close() error { return nil }
 
 type targetBatchBaseStore struct {
 	db             *targetBatchFakeDB
-	rttDelay       time.Duration
-	skipHistory    bool
 	txPassNil      bool
 	mu             sync.Mutex
 	withScopes     []store.Scope
@@ -583,9 +509,6 @@ type targetBatchBaseStore struct {
 
 func (s *targetBatchBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *targetBatchBaseStore) resetCounters() {
@@ -612,13 +535,13 @@ func (s *targetBatchBaseStore) WithScope(ctx context.Context, scope store.Scope,
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopes = append(s.withScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopes = append(s.withScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&targetCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -631,15 +554,15 @@ func (s *targetBatchBaseStore) WithScopeTx(ctx context.Context, scope store.Scop
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withTxScopes = append(s.withTxScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withTxScopes = append(s.withTxScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(2)
 	var err error
 	if s.txPassNil {
-		err = fn(sqlc.New(&targetCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+		err = fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	} else {
 		tx := &targetFakeTx{store: s}
 		err = fn(sqlc.New(tx), tx)
@@ -665,53 +588,20 @@ func (s *targetBatchStore) WithScopeReadBatch(ctx context.Context, scope store.S
 	}
 	scope.ReadOnly = true
 
-	capDB := &targetCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errTargetBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.txs.Add(1)
-	s.readBatches.Add(1)
-	if !s.skipHistory {
+		s.txs.Add(1)
+		s.readBatches.Add(1)
+
 		s.mu.Lock()
 		s.readBatchScope = append(s.readBatchScope, scope)
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &targetReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 func targetBatchCtx(userID string, superAdmin bool, tenantID, role string) context.Context {
@@ -1010,7 +900,7 @@ func TestListStatusTargetsAndSystemStatusParity(t *testing.T) {
 		if bs.rtts.Load() != 1 {
 			t.Fatalf("empty ListStatusTargets rtts = %d, want 1", bs.rtts.Load())
 		}
-		if db.countQuery("ListTargetNodesByTargets") != 0 || db.countQuery("ListTargetSandboxReadinessByTargets") != 0 {
+		if db.countQuery("ListTargetNodeStatusSummariesByTargets") != 0 || db.countQuery("ListTargetNodesByTargets") != 0 || db.countQuery("ListTargetSandboxReadinessByTargets") != 0 {
 			t.Fatalf("empty tenant must skip Stage 2 queries, got %v", db.queryNames)
 		}
 		if got.Status != ComponentStatusOK {
@@ -1127,10 +1017,14 @@ func TestListStatusTargetsAndSystemStatusParity(t *testing.T) {
 				if mode == "batched" && base.rtts.Load() != 2 {
 					t.Fatalf("mixed ListStatusTargets rtts = %d, want 2", base.rtts.Load())
 				}
+				if db.countQuery("ListTargetNodeStatusSummariesByTargets") != 2 {
+					t.Fatalf("expected 2 ListTargetNodeStatusSummariesByTargets queries, got %d", db.countQuery("ListTargetNodeStatusSummariesByTargets"))
+				}
 				if db.countQuery("ListTargetSandboxReadinessByTargets") != 1 {
 					t.Fatalf("expected 1 ListTargetSandboxReadinessByTargets query, got %d", db.countQuery("ListTargetSandboxReadinessByTargets"))
 				}
 				for _, unused := range []string{
+					"ListTargetNodesByTargets",
 					"ListTargetSandboxConfigsByTargets",
 					"ListSandboxTemplatesByTargets",
 					"CountTargetInstancesByTargets",

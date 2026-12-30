@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"time"
 
 	"google.golang.org/grpc/metadata"
 
@@ -14,7 +13,6 @@ import (
 
 const (
 	MigrationManagementPort = uint32(7444)
-	FenceLeaseTTL           = 10 * time.Second
 	maxMigrationDialTries   = 3
 
 	dialErrCodeStaleSession      = "STALE_SESSION"
@@ -93,9 +91,6 @@ func (h *Hub) OpenMigrationStream(ctx context.Context, nodeID, instanceID string
 	h.mu.RUnlock()
 	if !ok {
 		return nil, fmt.Errorf("%w: %w", ErrExplicitRejection, ErrNodeOffline)
-	}
-	if s.instance && target.Purpose == tunnelv1.MigrationStreamPurpose_MIGRATION_STREAM_PURPOSE_SANDBOX_PRE_CUTOVER_SOURCE_MANAGE && instanceID != sessionKey {
-		return nil, fmt.Errorf("%w: instance tunnel %s cannot open migration stream to %s", ErrNotPermitted, sessionKey, instanceID)
 	}
 	id := newStreamID()
 	p := &pendingStream{nodeID: sessionKey, session: s, ready: make(chan openResult), done: make(chan struct{})}
@@ -239,26 +234,4 @@ func decodeDialFrameError(nodeID, instanceID string, f *tunnelv1.DataFrame) erro
 		return ErrNodeOffline
 	}
 	return fmt.Errorf("dial %s/%s: %s", nodeID, instanceID, f.GetError())
-}
-
-type FenceLeaseTracker struct {
-	ttl          time.Duration
-	lastVerified time.Time
-}
-
-func NewFenceLeaseTracker(now time.Time, ttl time.Duration) *FenceLeaseTracker {
-	if ttl <= 0 {
-		ttl = FenceLeaseTTL
-	}
-	return &FenceLeaseTracker{ttl: ttl, lastVerified: now}
-}
-
-func (f *FenceLeaseTracker) Refresh(now time.Time) {
-	if now.After(f.lastVerified) {
-		f.lastVerified = now
-	}
-}
-
-func (f *FenceLeaseTracker) Expired(now time.Time) bool {
-	return now.Sub(f.lastVerified) >= f.ttl
 }

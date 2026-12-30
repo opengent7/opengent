@@ -1750,7 +1750,7 @@ func (s *InstanceService) createInTx(ctx context.Context, q *sqlc.Queries, tx pg
 		if actor.System {
 			actorType, actorID = audit.ActorSystem, systemCreateActorID(in)
 		}
-		if _, err := issueRestoreGrantInTx(ctx, q, s.clock, s.audit, CrossInstanceRestoreGrantInput{
+		if _, err := IssueRestoreGrantInTx(ctx, q, s.clock, s.audit, CrossInstanceRestoreGrantInput{
 			TenantID:         sc.TenantID,
 			OwnerID:          ownerID,
 			SourceSnapshotID: in.forkSnapshotID,

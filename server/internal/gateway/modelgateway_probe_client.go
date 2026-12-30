@@ -44,12 +44,6 @@ type ConnectionTestClient struct {
 
 const connectionTestClientTimeout = DefaultConnectionTestTimeout + 5*time.Second
 
-func NewConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *pki.CA) *ConnectionTestClient {
-	return newConnectionTestClient(addr, serverName, &tls.Config{
-		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: ca.Pool(),
-	})
-}
-
 func NewDynamicConnectionTestClient(addr, serverName string, cert *pki.DynamicCertificate, ca *pki.CA) *ConnectionTestClient {
 	return newConnectionTestClient(addr, serverName, &tls.Config{
 		MinVersion: tls.VersionTLS13, GetClientCertificate: cert.GetClientCertificate, RootCAs: ca.Pool(),

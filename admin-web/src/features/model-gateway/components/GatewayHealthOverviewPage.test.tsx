@@ -1,12 +1,14 @@
+import type { components } from "@opengent/sdk";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
-import type { GlobalRouteHealthList } from "~/features/model-gateway/api";
 import { GatewayHealthOverviewBody } from "~/features/model-gateway/components/GatewayHealthOverviewPage";
 import { renderWithQueryClient } from "~/test/render";
+
+type GlobalRouteHealthList = components["schemas"]["ModelRouteGroupGlobalHealthList"];
 
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children, className }: { children?: ReactNode; className?: string }) => (

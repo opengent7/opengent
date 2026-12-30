@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 )
@@ -207,7 +208,7 @@ func TestManagedProjectionHelperHTTP(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"projection": g, "receipt": receipt})
 			}))
 			defer server.Close()
-			got, err := fetchManagedProjection(context.Background(), server.Listener.Addr().(*net.TCPAddr).Port, "fixture", p)
+			got, _, err := fetchManagedProjectionWithClient(context.Background(), NewT3LoopbackClient(10*time.Second), server.Listener.Addr().(*net.TCPAddr).Port, "fixture", p)
 			if (err == nil && got != nil) != (tc.name == "matching") {
 				t.Fatalf("unexpected result: %v", err)
 			}

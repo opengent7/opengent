@@ -54,10 +54,10 @@ func (d *wakeDedupFakeDB) Query(_ context.Context, query string, args ...any) (p
 		return newPR9StructRows(d.instances), nil
 	case strings.Contains(query, "-- name: ListTargetSandboxConfigsByTargets "):
 		targetIDs := args[1].([]string)
-		out := make([]sqlc.TargetSandboxConfig, 0, len(targetIDs))
+		out := make([]sqlc.ListTargetSandboxConfigsByTargetsRow, 0, len(targetIDs))
 		for _, tid := range targetIDs {
 			if cfg, ok := d.sandboxConfigs[tid]; ok {
-				out = append(out, cfg)
+				out = append(out, sandboxConfigListRow(cfg))
 			}
 		}
 		return newPR9StructRows(out), nil
@@ -132,7 +132,6 @@ func (d *wakeDedupFakeDB) QueryRow(_ context.Context, query string, args ...any)
 
 type wakeDedupRTTStore struct {
 	db                   sqlc.DBTX
-	rttDelay             time.Duration
 	mu                   sync.Mutex
 	scopes               []store.Scope
 	byName               map[string]int64
@@ -142,19 +141,15 @@ type wakeDedupRTTStore struct {
 	rtts                 atomic.Int64
 }
 
-func newWakeDedupRTTStore(db sqlc.DBTX, rttDelay time.Duration) *wakeDedupRTTStore {
+func newWakeDedupRTTStore(db sqlc.DBTX) *wakeDedupRTTStore {
 	return &wakeDedupRTTStore{
-		db:       db,
-		rttDelay: rttDelay,
-		byName:   map[string]int64{},
+		db:     db,
+		byName: map[string]int64{},
 	}
 }
 
 func (s *wakeDedupRTTStore) tickRTT() {
 	s.rtts.Add(1)
-	if s.rttDelay > 0 {
-		time.Sleep(s.rttDelay)
-	}
 }
 
 func (s *wakeDedupRTTStore) recordQuery(sql string) {
@@ -505,7 +500,7 @@ func TestInstanceWakeDedup_GetSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			db := buildWakeDedupFixture()
-			st := newWakeDedupRTTStore(db, 0)
+			st := newWakeDedupRTTStore(db)
 			svc := NewInstanceService(st, nil, clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)), nil, ConnectOptions{})
 			counters := wireInstanceServiceWithTargets(svc, ts, true)
 
@@ -531,7 +526,7 @@ func TestInstanceWakeDedup_ListSnapshotMixedBatchParity(t *testing.T) {
 	db := buildWakeDedupFixture()
 	ts := newWakeDedupTargetService()
 
-	st := newWakeDedupRTTStore(db, 0)
+	st := newWakeDedupRTTStore(db)
 	svc := NewInstanceService(st, nil, clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)), nil, ConnectOptions{})
 	counters := wireInstanceServiceWithTargets(svc, ts, true)
 
@@ -578,7 +573,7 @@ func TestInstanceWakeDedup_ListSnapshotMixedBatchParity(t *testing.T) {
 	require.Empty(t, snap.Times["ins_purged"].SandboxWake)
 	require.Nil(t, snap.Times["ins_purged"].WakeEstimateSeconds)
 
-	legacyStore := newWakeDedupRTTStore(db, 0)
+	legacyStore := newWakeDedupRTTStore(db)
 	legacySvc := NewInstanceService(legacyStore, nil, clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)), nil, ConnectOptions{})
 	legacyCounters := wireInstanceServiceWithTargets(legacySvc, ts, true)
 	legacyOut, _ := legacySvc.sessionLifecycleTimes(db.instances)
@@ -596,7 +591,7 @@ func TestInstanceWakeDedup_ListSnapshotSingleSharedTarget(t *testing.T) {
 		db.instances[7],
 	}
 	ts := newWakeDedupTargetService()
-	st := newWakeDedupRTTStore(db, 0)
+	st := newWakeDedupRTTStore(db)
 	svc := NewInstanceService(st, nil, clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)), nil, ConnectOptions{})
 	counters := wireInstanceServiceWithTargets(svc, ts, true)
 
@@ -620,7 +615,7 @@ func TestInstanceWakeDedup_FallbackWhenSandboxCapsNil(t *testing.T) {
 	t.Run("GetSnapshot falls back to sandboxWakeKind", func(t *testing.T) {
 		t.Parallel()
 		db := buildWakeDedupFixture()
-		st := newWakeDedupRTTStore(db, 0)
+		st := newWakeDedupRTTStore(db)
 		svc := NewInstanceService(st, nil, clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)), nil, ConnectOptions{})
 		counters := wireInstanceServiceWithTargets(svc, ts, false)
 
@@ -640,7 +635,7 @@ func TestInstanceWakeDedup_FallbackWhenSandboxCapsNil(t *testing.T) {
 	t.Run("ListSnapshot falls back to sandboxWakeKindBatch", func(t *testing.T) {
 		t.Parallel()
 		db := buildWakeDedupFixture()
-		st := newWakeDedupRTTStore(db, 0)
+		st := newWakeDedupRTTStore(db)
 		svc := NewInstanceService(st, nil, clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)), nil, ConnectOptions{})
 		counters := wireInstanceServiceWithTargets(svc, ts, false)
 
@@ -663,7 +658,7 @@ func TestInstanceWakeDedup_PartialWakeKindsCacheFallbackAndErrors(t *testing.T) 
 	t.Parallel()
 	db := buildWakeDedupFixture()
 	ts := newWakeDedupTargetService()
-	st := newWakeDedupRTTStore(db, 0)
+	st := newWakeDedupRTTStore(db)
 	svc := NewInstanceService(st, nil, clocktest.New(time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)), nil, ConnectOptions{})
 	counters := wireInstanceServiceWithTargets(svc, ts, false)
 

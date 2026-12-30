@@ -21,17 +21,17 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
 type projectFakeDB struct {
-	mu          sync.Mutex
-	projects    []sqlc.Project
-	roles       map[string]string
-	counts      map[string]sqlc.GetProjectCountsRow
-	failQuery   string
-	failErr     error
-	skipHistory bool
+	mu        sync.Mutex
+	projects  []sqlc.Project
+	roles     map[string]string
+	counts    map[string]sqlc.GetProjectCountsRow
+	failQuery string
+	failErr   error
 
 	queriesExecuted []string
 	listAllParams   []sqlc.ListProjectsPageParams
@@ -41,11 +41,9 @@ type projectFakeDB struct {
 
 func (d *projectFakeDB) recordQuery(name string) {
 	d.queries.Add(1)
-	if !d.skipHistory {
-		d.mu.Lock()
-		d.queriesExecuted = append(d.queriesExecuted, name)
-		d.mu.Unlock()
-	}
+	d.mu.Lock()
+	d.queriesExecuted = append(d.queriesExecuted, name)
+	d.mu.Unlock()
 }
 
 func (d *projectFakeDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
@@ -82,11 +80,9 @@ func (d *projectFakeDB) Query(_ context.Context, query string, args ...any) (pgx
 			AfterID:        args[2].(pgtype.Text),
 			PageLimit:      args[3].(int32),
 		}
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.listAllParams = append(d.listAllParams, param)
-			d.mu.Unlock()
-		}
+		d.mu.Lock()
+		d.listAllParams = append(d.listAllParams, param)
+		d.mu.Unlock()
 		rows := make([]sqlc.ListProjectsPageRow, 0, len(d.projects))
 		for _, p := range d.projects {
 			if p.TenantID != param.TenantID {
@@ -131,11 +127,9 @@ func (d *projectFakeDB) Query(_ context.Context, query string, args ...any) (pgx
 			AfterID:        args[3].(pgtype.Text),
 			PageLimit:      args[4].(int32),
 		}
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.listMemParams = append(d.listMemParams, param)
-			d.mu.Unlock()
-		}
+		d.mu.Lock()
+		d.listMemParams = append(d.listMemParams, param)
+		d.mu.Unlock()
 		rows := make([]sqlc.ListProjectsForMemberPageRow, 0, len(d.projects))
 		for _, p := range d.projects {
 			if p.TenantID != param.TenantID {
@@ -226,9 +220,7 @@ func (d *projectFakeDB) QueryRow(_ context.Context, query string, args ...any) p
 }
 
 type projectBatchStore struct {
-	db          *projectFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *projectFakeDB
 
 	mu               sync.Mutex
 	batchScopes      []store.Scope
@@ -242,16 +234,8 @@ type projectBatchStore struct {
 	rtts             atomic.Int64
 }
 
-func (s *projectBatchStore) chargeRTT(ctx context.Context, n int64) {
+func (s *projectBatchStore) chargeRTT(_ context.Context, n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		timer := time.NewTimer(time.Duration(n) * s.rttDelay)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-		case <-timer.C:
-		}
-	}
 }
 
 func (s *projectBatchStore) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error {
@@ -260,26 +244,22 @@ func (s *projectBatchStore) WithTx(ctx context.Context, fn func(q *sqlc.Queries)
 
 func (s *projectBatchStore) WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
 	s.chargeRTT(ctx, 1)
-	err := fn(sqlc.New(&envGateCountingDBTX{db: s.db, onCall: func() { s.chargeRTT(ctx, 1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.chargeRTT(ctx, 1) }}))
 	s.chargeRTT(ctx, 1)
 	return err
 }
 
 func (s *projectBatchStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScope = append(s.withScopeTxScope, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withScopeTxScope = append(s.withScopeTxScope, scope)
+	s.mu.Unlock()
 	s.chargeRTT(ctx, 2)
-	err := fn(sqlc.New(&envGateCountingDBTX{db: s.db, onCall: func() { s.chargeRTT(ctx, 1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.chargeRTT(ctx, 1) }}), nil)
 	s.chargeRTT(ctx, 1)
 	return err
 }
@@ -292,51 +272,15 @@ func (s *projectBatchStore) WithScopeReadBatch(ctx context.Context, scope store.
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCount = append(s.batchStepCount, len(steps))
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCount = append(s.batchStepCount, len(steps))
+	s.mu.Unlock()
 
-	capDB := &notifCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	captured := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("projectBatchStore.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := capDB.queued
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errTestBatchQueued) {
-			return err
-		}
-		delta := capDB.queued - before
-		if delta > 1 {
-			return fmt.Errorf("projectBatchStore.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		captured[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.chargeRTT(ctx, 1)
 		return nil
-	}
-
-	s.chargeRTT(ctx, 1)
-
-	var replayCalls int
-	repQ := sqlc.New(&envGateCountingDBTX{db: s.db, onCall: func() { replayCalls++ }})
-	for i, step := range steps {
-		before := replayCalls
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := replayCalls - before; consumed != captured[i] {
-			return fmt.Errorf("projectBatchStore.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, captured[i])
-		}
-	}
-	return nil
+	}, steps...)
 }
 
 type projectFallbackOnlyStore struct {

@@ -328,16 +328,6 @@ func applyRoutingHintValues(h http.Header, model, serviceTier string, ok bool) {
 	h.Set(RoutingHintHeader, v)
 }
 
-func ApplyRoutingHint(h http.Header, body []byte) {
-	meta, _, ok := extractCodexHeaderMeta(body, false, true)
-	applyRoutingHintValues(h, meta.Model, meta.ServiceTier, ok)
-}
-
-func RewriteResponsesBody(body []byte, modelOverride string) []byte {
-	out, _, _ := RewriteResponsesBodyWithMeta(body, modelOverride)
-	return out
-}
-
 func RewriteResponsesBodyWithMeta(body []byte, modelOverride string) ([]byte, RequestHeaderMeta, bool) {
 	if len(bytes.TrimSpace(body)) == 0 {
 		return body, RequestHeaderMeta{}, false

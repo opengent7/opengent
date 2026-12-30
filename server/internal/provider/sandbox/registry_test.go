@@ -319,3 +319,99 @@ func TestRegistryRuntimeIncompatibleModes(t *testing.T) {
 		})
 	}
 }
+
+func TestRegistryTrackCapabilitiesResolution(t *testing.T) {
+	cases := []struct {
+		name              string
+		driverKey         string
+		track             domain.RuntimeTrack
+		userIsolation     bool
+		runtimeBadUserIso bool
+	}{
+		{
+			name:              "track_1_preserves_capabilities",
+			driverKey:         "track1-drv",
+			track:             domain.RuntimeTrack1,
+			userIsolation:     true,
+			runtimeBadUserIso: false,
+		},
+		{
+			name:              "track_2a_preserves_capabilities",
+			driverKey:         "track2a-drv",
+			track:             domain.RuntimeTrack2A,
+			userIsolation:     true,
+			runtimeBadUserIso: false,
+		},
+		{
+			name:              "track_2b_preserves_capabilities",
+			driverKey:         "track2b-drv",
+			track:             domain.RuntimeTrack2B,
+			userIsolation:     false,
+			runtimeBadUserIso: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			base := &acmeV2Driver{Driver: &opensandbox.Driver{}}
+			d := &registryDriver{Driver: base.Driver, desc: base.Descriptor(), caps: base.Capabilities()}
+			d.desc.Driver = tc.driverKey
+			d.desc.RuntimeTrack = tc.track
+			d.desc.UserIsolation = tc.userIsolation
+			d.caps.UserIsolation = tc.userIsolation
+			d.desc.DefaultMaxRun = 2 * time.Hour
+			d.caps.MaxRun = time.Hour
+
+			registry, err := sandbox.NewRegistry([]sandbox.Registration{{Descriptor: d.desc, Driver: d}})
+			if err != nil {
+				t.Fatalf("NewRegistry(%s): %v", tc.driverKey, err)
+			}
+			reg, ok := registry.Lookup(tc.driverKey)
+			if !ok {
+				t.Fatalf("Lookup(%s) returned false", tc.driverKey)
+			}
+			target := sandbox.Target{Driver: tc.driverKey, ID: "tgt-" + tc.driverKey}
+			want := d.caps
+			if got := reg.CapabilitiesFor(target); !reflect.DeepEqual(got, want) {
+				t.Fatalf("Registration.CapabilitiesFor(%s) = %+v, want %+v", tc.driverKey, got, want)
+			}
+
+			router := &sandbox.Router{Lookup: func(context.Context, string, string) (sandbox.Target, error) {
+				return target, nil
+			}}
+			if err := router.SetRegistry(registry); err != nil {
+				t.Fatal(err)
+			}
+			if got := router.CapabilitiesOf(target); !reflect.DeepEqual(got, want) {
+				t.Fatalf("Router.CapabilitiesOf(%s) = %+v, want %+v", tc.driverKey, got, want)
+			}
+			got, err := router.CapabilitiesFor(t.Context(), provider.Instance{TargetID: target.ID})
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Fatalf("Router.CapabilitiesFor(%s) = (%+v, %v), want (%+v, nil)", tc.driverKey, got, err, want)
+			}
+
+			d.caps.UserIsolation = tc.runtimeBadUserIso
+			if got := reg.CapabilitiesFor(target); !reflect.DeepEqual(got, provider.Capabilities{}) {
+				t.Fatalf("Registration.CapabilitiesFor(%s) with flipped UserIsolation=%v = %+v, want zero", tc.driverKey, tc.runtimeBadUserIso, got)
+			}
+			if got := router.CapabilitiesOf(target); !reflect.DeepEqual(got, provider.Capabilities{}) {
+				t.Fatalf("Router.CapabilitiesOf(%s) with flipped UserIsolation=%v = %+v, want zero", tc.driverKey, tc.runtimeBadUserIso, got)
+			}
+			if _, err := router.CapabilitiesFor(t.Context(), provider.Instance{TargetID: target.ID}); err == nil {
+				t.Fatalf("Router.CapabilitiesFor(%s) accepted flipped UserIsolation=%v", tc.driverKey, tc.runtimeBadUserIso)
+			}
+		})
+	}
+
+	t.Run("track_2b_with_user_isolation_true_rejected_at_registration", func(t *testing.T) {
+		base := &acmeV2Driver{Driver: &opensandbox.Driver{}}
+		d := &registryDriver{Driver: base.Driver, desc: base.Descriptor(), caps: base.Capabilities()}
+		d.desc.Driver = "track2b-bad"
+		d.desc.RuntimeTrack = domain.RuntimeTrack2B
+		d.desc.UserIsolation = true
+		d.caps.UserIsolation = true
+		if _, err := sandbox.NewRegistry([]sandbox.Registration{{Descriptor: d.desc, Driver: d}}); err == nil {
+			t.Fatal("Track 2B driver with UserIsolation=true was accepted")
+		}
+	})
+}

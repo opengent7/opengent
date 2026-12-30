@@ -61,12 +61,10 @@
   "integrity": {
     "title": "Digest check failed: plugin disabled",
     "description": "At startup, the manifest digest of {name} did not match the build, so plugin_digest_mismatch=disable_plugin disabled it for all tenants. Check the deployed package or roll out a freshly built release.",
-    "builtDigest": "Digest at build time",
-    "badge": "Digest mismatch"
+    "builtDigest": "Digest at build time"
   },
   "modelKeys": {
     "legend": "Model API keys",
-    "description": "Who may issue model API keys and how many each member may hold.",
     "issuers": "Who may issue",
     "issuersHelp": "With \"Project admins only\", project members can't issue or rotate keys but can still revoke them. Service accounts are not limited. Projects can override this.",
     "projectAdminsLoosen": "Let project admins loosen their project",
@@ -79,7 +77,6 @@
   },
   "project": {
     "title": "Model API keys",
-    "description": "Who may issue model API keys in this project (overrides the tenant policy).",
     "label": "Who may issue",
     "inherit": "Follow the tenant policy ({value})",
     "help": "Project admins can choose \"Project admins only\". If that is already the tenant policy, opening the project to all members needs a tenant admin, unless the tenant turned on \"Let project admins open their project to all members\"."

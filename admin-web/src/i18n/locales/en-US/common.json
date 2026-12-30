@@ -1,7 +1,6 @@
 {
   "app": {
-    "name": "OpenGent",
-    "console": "Admin console"
+    "name": "OpenGent"
   },
   "appearance": {
     "mode": "Mode",
@@ -539,8 +538,6 @@
     "delete": "Delete",
     "add": "Add",
     "remove": "Remove",
-    "back": "Back",
-    "next": "Next",
     "confirm": "Confirm",
     "continue": "Continue",
     "more": "More actions",

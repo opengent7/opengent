@@ -84,7 +84,7 @@ func TestConnectionTestClientOAuthStickyMultiReplica(t *testing.T) {
 	addrA := replicaA.Listener.Addr().String()
 	addrB := replicaB.Listener.Addr().String()
 
-	client1 := NewConnectionTestClient(addrA, "gateway.internal", cpCert, ca)
+	client1 := testConnectionTestClient(addrA, "gateway.internal", cpCert, ca)
 	client1.resolvePeersFn = func(context.Context) []string { return []string{addrB, addrA} }
 
 	startRes, err := client1.StartProviderPluginOAuth(context.Background(), ProviderPluginOAuthStartRequest{
@@ -106,7 +106,7 @@ func TestConnectionTestClientOAuthStickyMultiReplica(t *testing.T) {
 		t.Fatalf("expected 1 hit on A and 0 on B, got A=%d B=%d", replicaAFinishHits.Load(), replicaBFinishHits.Load())
 	}
 
-	client2 := NewConnectionTestClient(addrB, "gateway.internal", cpCert, ca)
+	client2 := testConnectionTestClient(addrB, "gateway.internal", cpCert, ca)
 	client2.resolvePeersFn = func(context.Context) []string { return []string{addrB, addrA} }
 	finRes2, err := client2.FinishProviderPluginOAuth(context.Background(), ProviderPluginOAuthFinishRequest{
 		TenantID:                  "ten_1",

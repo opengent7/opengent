@@ -21,7 +21,6 @@
     "sub2api": "Sub2API"
   },
   "pluginHelp": {
-    "native": "Choose the upstream provider, then add upstream API keys under \"Accounts\" after saving.",
     "external": "Enter the external platform's inference URL and credential. A management connection is optional. Accounts and groups are maintained on the external platform."
   },
   "upstreams": {
@@ -372,7 +371,6 @@
     "updated": "Saved",
     "deleted": "Deleted",
     "deletedDetached": "Deleted and updated {count, plural, one {# route group} other {# route groups}}",
-    "dialogDescription": "Native providers connect to the upstream directly. External connections use an existing CLIProxyAPI, LiteLLM Proxy, New API or Sub2API.",
     "empty": "No providers or connections yet",
     "emptyDescription": "Add a native provider or an external connection, then add models to its catalog.",
     "searchPlaceholder": "Search providers by name or URL…",
@@ -386,8 +384,6 @@
     "hasManagement": "Management connection",
     "noManagement": "No management connection",
     "inAccounts": "Managed in accounts",
-    "upstreamUrlHelp": "Leave empty for the official URL. Loopback, link-local and cloud metadata addresses are not allowed.",
-    "compatibleUrlHelp": "An OpenAI-compatible upstream requires a URL.",
     "managementLegend": "Management connection (optional)",
     "managementHelp": "Used to read accounts and models from the external platform. Enter the URL and credential together. Clear the URL to remove the connection.",
     "scopeRefHelp": "The part of the external platform this tenant uses, such as a dedicated group. For \"Single-user credential\", enter the New API user ID or username that owns the management credential.",
@@ -524,8 +520,6 @@
     "keySaved": "Saved; the credential ends with {last4}",
     "rotate": "Rotate key",
     "rotateTitle": "Rotate the API key of {name}",
-    "rotateDescription": "Enter a new upstream API key. The platform stops using the old one as soon as you save.",
-    "dialogDescription": "Upstream API keys are stored encrypted. They cannot be viewed after saving, and instances cannot read them.",
     "empty": "No accounts yet",
     "emptyDescription": "Add upstream API keys. Requests to this provider use these accounts.",
     "toggleStatus": "Toggle account {name}",
@@ -545,7 +539,6 @@
     "refreshUsage": "Refresh quota",
     "usageRefreshed": "Subscription quota refreshed",
     "subscriptionEmptyDescription": "Sign in to a subscription account to use it. Credentials are stored encrypted and renewed automatically.",
-    "quotaTitle": "Subscription quota",
     "quotaUnlimited": "Unlimited",
     "quotaCredits": "Extra credits available",
     "quotaUsed": "{percent}% used",
@@ -661,13 +654,7 @@
   },
   "routeGroups": {
     "create": "New route group",
-    "edit": "Edit {name}",
     "editConfig": "Edit members and strategy",
-    "viewTabs": {
-      "groups": "Route groups",
-      "policies": "Policy rules",
-      "pii": "PII masking"
-    },
     "policySummaryTitle": "Strategy and advanced settings",
     "contentRulesSummary": "{count} routing rules",
     "decisionModelSummary": "Decision model: {model}",
@@ -678,8 +665,6 @@
     "disable": "Disable",
     "enabled": "Enabled",
     "disabled": "Disabled",
-    "dialogDescription": "Gives a public model name ordered backend members. It starts as a draft and takes effect after you add members and publish.",
-    "slugHelp": "The name members see when choosing a model. Unique within the tenant.",
     "renameWarningTitle": "Sessions in use must pick the model again",
     "renameWarning": "The new name takes effect on save; the old name {slug} stops working immediately. Sessions using it fail on their next model call until the model is picked again. Policies and model API keys are updated automatically. To switch smoothly, publish a new route group first, then disable this one.",
     "empty": "No route groups yet",
@@ -692,30 +677,18 @@
     "fields": {
       "name": "Name",
       "slug": "Public model name",
-      "description": "Description",
-      "status": "Status",
-      "members": "Members",
-      "draftVersion": "Draft version",
-      "publishedAt": "Published",
-      "strategy": "Strategy"
+      "description": "Description"
     }
   },
   "members": {
     "add": "Add member",
-    "addDescription": "Pick a connection, model and protocol from the model catalog. Save the draft afterwards.",
-    "save": "Save draft",
     "saved": "Draft saved",
-    "discard": "Discard changes",
-    "unsaved": "You have unsaved changes. Save the draft before publishing.",
-    "help": "Members are tried in order. When one is unavailable, the next is used. Changes take effect after you publish.",
     "empty": "No members yet",
     "emptyDescription": "Add at least one member before publishing.",
     "moveUp": "Move member {n} up",
     "moveDown": "Move member {n} down",
     "remove": "Remove member {n}",
-    "selectProvider": "Select a provider or connection",
     "selectModel": "Select a model",
-    "noModels": "This connection has no enabled models in its catalog.",
     "fields": {
       "priority": "Order",
       "provider": "Provider / connection",
@@ -723,20 +696,17 @@
       "protocol": "Protocol",
       "weight": "Weight"
     },
-    "helpWeighted": "Requests are distributed by member weight, shared by all accounts of a member. On failure, the other members are tried in order. Changes take effect after you publish.",
     "weightLabel": "Weight of member {n}"
   },
   "projects": {
     "title": "Projects",
-    "description": "Projects that can use this route group. To publish, every member's connection must cover these projects.",
     "saved": "Projects saved"
   },
   "publish": {
     "action": "Publish",
     "title": "Publish {name}",
     "description": "Publishes draft v{version} ({count, plural, one {# member} other {# members}}) as a new revision, effective immediately.",
-    "done": "Published revision #{n}",
-    "saveFirst": "Save the draft before publishing"
+    "done": "Published revision #{n}"
   },
   "revisions": {
     "number": "#{n}",
@@ -758,10 +728,7 @@
   },
   "validation": {
     "name": "Enter a name (up to 100 characters).",
-    "description": "The description can be up to 1000 characters.",
     "url": "Enter a URL starting with http:// or https://, up to 512 characters, without ?, # or user credentials.",
-    "upstreamProvider": "Select an upstream provider.",
-    "compatibleUrl": "An OpenAI-compatible upstream requires a URL.",
     "inferenceUrl": "Enter the inference URL.",
     "inferenceKey": "Enter the inference credential.",
     "managementUrl": "A management credential needs a management URL.",
@@ -775,14 +742,9 @@
     "modelSlug": "Public model names start with a letter or digit and contain only letters, digits and . _ : / @ + - (up to 128 characters).",
     "protocols": "Select at least one protocol.",
     "contextTokens": "Enter a whole number up to 100000000.",
-    "memberProvider": "Select a provider or connection.",
-    "memberModel": "Select a model.",
-    "memberProtocol": "Select a protocol.",
-    "memberDuplicate": "A member with the same connection, model and protocol already exists.",
     "weight": "Weights must be whole numbers from 1 to 100.",
     "maxConcurrency": "Enter a whole number from 0 to 1000, or leave it empty to use the platform default.",
     "maxRpm": "Enter a whole number from 0 to 10000, or leave it empty to use the platform default.",
-    "currency": "Enter a 3-letter currency code, such as USD.",
     "priceRequired": "Required when setting a price.",
     "price": "Enter a non-negative number up to 1000000 with at most 10 decimal places.",
     "priceRate": "Enter a multiplier between 0 and 100.",
@@ -882,17 +844,10 @@
     }
   },
   "pluginCatalog": {
-    "title": "Model gateway plugins",
-    "description": "Choose which provider types this tenant can use. Enable one to create its connections. Once disabled, new requests no longer use it, but its connections and history are kept.",
-    "platformDescription": "Decide which model gateway plugins tenants can enable. Once denied, no tenant's new requests go through it, but tenants' settings and connections are kept.",
     "technicalDetails": "Technical details",
     "kinds": {
       "native": "Built-in",
       "external_connector": "External service"
-    },
-    "kindHelp": {
-      "native": "Included with the platform. No external service to deploy.",
-      "external_connector": "Connects to an external service your operators deploy separately."
     },
     "fields": {
       "version": "Version",
@@ -904,11 +859,7 @@
       "source": "Source",
       "verifiedAt": "Verified on",
       "capabilities": "Capabilities",
-      "knownIssues": "Known issues",
-      "connections": "Connections",
-      "tenants": "Tenants with connections",
-      "platformStatus": "Platform",
-      "status": "This tenant"
+      "knownIssues": "Known issues"
     },
     "digestHelp": "SHA-256 of the plugin manifest and compatibility record. It is checked at startup, and a plugin that does not match cannot be used.",
     "noLockedVersions": "Not applicable (released with the platform)",
@@ -1002,7 +953,6 @@
   },
   "external": {
     "title": "Quota and usage (backend reported, not for settlement)",
-    "description": "Reads the backend's own figures live when you open this page, in the backend's units. They are not added to the OpenGent ledger or split across members.",
     "refresh": "Read again",
     "capabilitiesLabel": "Management capabilities",
     "empty": "This connection has no readable data at its current management level.",
@@ -1166,7 +1116,6 @@
       "useTimeValue": "{n} s",
       "useTimeStream": "{n} s, streaming",
       "truncated": "Older requests exist. Filter by request ID.",
-      "cost": "Cost",
       "cache": "Cache read / write {read} / {write}",
       "account": "Account {id}",
       "durationValue": "{n} ms",
@@ -1266,7 +1215,6 @@
     "help": "The management level decides which backend data can be read. \"Inference credential only\" needs no management credential. \"Dedicated backend\" uses the backend's global management credential and only applies to a backend serving this tenant alone.",
     "selfHelp": "In New API, create a common user just for this connection. Sign in to its console and create a personal access token (nap_…, permissions profile, usage, api_key, wallet). Enter it as the management credential and that user's ID or username as the isolation scope. After saving, the model gateway checks which user owns the token; the level is enabled only if it matches and the user is not an admin.",
     "notOffered": "This type can use the inference credential only.",
-    "label": "Management level",
     "identity": "Backend identity: user {id}",
     "checkedAt": "Checked {time}",
     "notChecked": "Not checked yet",
@@ -1294,7 +1242,6 @@
   },
   "keyRotation": {
     "title": "Inference key rotation",
-    "description": "The platform creates a new inference key on the backend, verifies it, stores it, then deletes the old key. If a step fails, the old key keeps working and a partly created key is cleaned up. The new key is never shown.",
     "rotate": "Rotate inference key",
     "unavailable": "The inference key of this connection cannot be rotated: {reason}",
     "accepted": "Started rotating the inference key of {name}",
@@ -1373,7 +1320,6 @@
     },
     "subscriptionLockedBadge": "Opt-in required",
     "subscriptionDisabledHint": "Native subscription accounts are disabled by default. Enable both platform and tenant native subscription switches before saving.",
-    "custom": "Custom",
     "selected": "Preset applied: {name}",
     "clear": "Clear preset",
     "empty": "No matching presets",
@@ -1412,7 +1358,6 @@
     "slowStarts": "Slow start {count}/2",
     "recovering": "Recovering",
     "failures": "{count} failure(s)",
-    "unlimited": "Unlimited",
     "noAccounts": "No enabled accounts on this connection.",
     "columns": {
       "account": "Account",
@@ -1472,7 +1417,6 @@
     "noCooldown": "Ready"
   },
   "policies": {
-    "subtitle": "Tenant deny and rewrite rules run by priority before requests reach the upstream. By default only request metadata is matched; opt-in switches enable content and regex matching.",
     "readOnlyNotice": "Read-only view (auditor role): you can inspect policies and run the simulator, but not create, edit or delete rules.",
     "actions": {
       "create": "New policy",
@@ -1596,7 +1540,6 @@
       "injectSystemPromptPlaceholder": "Always respond in accordance with company security guidelines.",
       "injectSystemPromptDisabled": "Turn on the system prompt switch in platform and tenant model gateway settings first.",
       "actionsHeading": "Actions (configure at least one)",
-      "actionKind": "Action type",
       "actionGuardrail": "Guardrail rewrite / routing preference",
       "actionDeny": "Deny pre-dispatch (403 POLICY_DENIED)",
       "denyHelp": "Matching requests are denied with the fixed code POLICY_DENIED; the upstream is not called and prompts are never echoed. Deny cannot be combined with rewrite actions.",
@@ -1689,7 +1632,6 @@
   "gatewaySettings": {
     "trigger": "Model gateway settings",
     "title": "Model gateway settings",
-    "description": "Adjust the model gateway's security and runtime switches. Changes take effect immediately.",
     "sections": {
       "protection": "Inference guardrails & privacy",
       "d129": "Governance & Diagnostics (opt-in)",
@@ -1711,8 +1653,7 @@
       "pii": "PII masking"
     },
     "legacyHint": "More security settings and legacy providers:",
-    "openLegacy": "Legacy providers",
-    "openSecurity": "All security settings"
+    "openLegacy": "Legacy providers"
   },
   "healthOverview": {
     "openRequests": "Request log",
@@ -1766,8 +1707,6 @@
     "bypass": "Skip masking (trusted model)"
   },
   "piiPage": {
-    "title": "PII masking",
-    "description": "Masks content before it reaches the upstream and restores it in streaming replies. Custom and allowlist terms match literally. Test runs are never stored or logged.",
     "masterToggle": "Enable tenant default PII masking",
     "masterHint": "When enabled, every route group set to \"Inherit tenant default\" masks content before it reaches the upstream.",
     "categoriesHeading": "Built-in detection categories",
@@ -1799,7 +1738,6 @@
     "limitReached": "Up to 100 terms can be configured.",
     "tryIt": {
       "title": "Try it",
-      "description": "Test the rules currently in the form without saving first. Nothing is logged or stored.",
       "inputLabel": "Sample text",
       "inputPlaceholder": "e.g. Reach alice@example.com at 10.20.30.40 with key sk-1234567890abcdefghij",
       "run": "Run dry test",
@@ -1850,8 +1788,6 @@
       "createProvider": "Create provider",
       "providerCreated": "Created provider {name} with discovered models",
       "signIn": "Sign in account",
-      "enable": "Enable",
-      "disable": "Disable",
       "updated": "Updated plugin {name}",
       "uninstall": "Uninstall",
       "uninstalled": "Uninstalled plugin {name}",

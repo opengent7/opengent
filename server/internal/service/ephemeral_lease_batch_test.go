@@ -22,96 +22,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errEphemeralLeaseBatchQueued = errors.New("test: sqlc query queued into ephemeral lease read batch")
-
-type ephemeralLeaseCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type ephemeralLeaseCaptureDBTX struct {
-	queries []ephemeralLeaseCapturedQuery
-}
-
-func (c *ephemeralLeaseCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, ephemeralLeaseCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errEphemeralLeaseBatchQueued
-}
-
-func (c *ephemeralLeaseCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, ephemeralLeaseCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errEphemeralLeaseBatchQueued
-}
-
-func (c *ephemeralLeaseCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, ephemeralLeaseCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return ephemeralLeaseCaptureRow{}
-}
-
-type ephemeralLeaseCaptureRow struct{}
-
-func (ephemeralLeaseCaptureRow) Scan(_ ...any) error { return errEphemeralLeaseBatchQueued }
-
-type ephemeralLeaseReplayDBTX struct {
-	db       *ephemeralLeaseFakeDB
-	captured []ephemeralLeaseCapturedQuery
-	used     int
-}
-
-func (r *ephemeralLeaseReplayDBTX) nextCaptured() (ephemeralLeaseCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return ephemeralLeaseCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *ephemeralLeaseReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *ephemeralLeaseReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *ephemeralLeaseReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return ephemeralLeaseRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type ephemeralLeaseCountingDBTX struct {
-	db     *ephemeralLeaseFakeDB
-	onCall func()
-}
-
-func (c *ephemeralLeaseCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *ephemeralLeaseCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *ephemeralLeaseCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type ephemeralLeaseRow struct {
 	val any
@@ -256,7 +168,6 @@ type ephemeralLeaseFakeDB struct {
 	approvals      map[fakeTenantKey]fakePluginEvalApproval
 	plugins        map[fakeTenantKey]fakeGatewayPlugin
 	queryErr       error
-	skipHistory    bool
 
 	queries       atomic.Int64
 	recordedNames []string
@@ -285,10 +196,9 @@ func (db *ephemeralLeaseFakeDB) QueryRow(_ context.Context, query string, args .
 	db.mu.RLock()
 	defer db.mu.RUnlock()
 
-	if !db.skipHistory {
-		firstLine, _, _ := strings.Cut(query, "\n")
-		db.recordedNames = append(db.recordedNames, strings.TrimSpace(firstLine))
-	}
+	firstLine, _, _ := strings.Cut(query, "\n")
+	db.recordedNames = append(db.recordedNames, strings.TrimSpace(firstLine))
+
 	if db.queryErr != nil {
 		return ephemeralLeaseRow{err: db.queryErr}
 	}
@@ -419,10 +329,8 @@ func (db *ephemeralLeaseFakeDB) evalTrialBindingLocked(tenantID, trialID string)
 }
 
 type ephemeralLeaseBaseStore struct {
-	db          *ephemeralLeaseFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
-	commitErr   error
+	db        *ephemeralLeaseFakeDB
+	commitErr error
 
 	withScopeCalls atomic.Int64
 	batchCalls     atomic.Int64
@@ -435,9 +343,6 @@ type ephemeralLeaseBaseStore struct {
 
 func (s *ephemeralLeaseBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *ephemeralLeaseBaseStore) Queries() *sqlc.Queries {
@@ -450,13 +355,13 @@ func (s *ephemeralLeaseBaseStore) WithTx(ctx context.Context, fn func(q *sqlc.Qu
 
 func (s *ephemeralLeaseBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&ephemeralLeaseCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		s.addRTT(1)
 		return err
@@ -486,51 +391,16 @@ func (s *ephemeralLeaseBatchStore) WithScopeReadBatch(_ context.Context, scope s
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.mu.Unlock()
-	}
 
-	capDB := &ephemeralLeaseCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errEphemeralLeaseBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.mu.Unlock()
+
+	if err := storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &ephemeralLeaseReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
+	}, steps...); err != nil {
+		return err
 	}
 	if s.commitErr != nil {
 		return fmt.Errorf("commit tx: %w", s.commitErr)

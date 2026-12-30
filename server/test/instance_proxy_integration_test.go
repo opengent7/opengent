@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 )
@@ -109,7 +109,7 @@ func startGatewayWithReauthorizeInterval(t *testing.T, lp *lifecyclePlatform, in
 		},
 		Auth: config.GatewayAuth{SigningKey: testConfig().Auth.SigningKey},
 	}
-	h, err := app.GatewayHandler(cfg, app.GatewayDeps{
+	h, err := gatewayapp.GatewayHandler(cfg, gatewayapp.GatewayDeps{
 		DB: db, Hub: lp.hub, CA: lp.built.CA, WebSocketReauthorizeInterval: interval,
 	}, discard)
 	if err != nil {

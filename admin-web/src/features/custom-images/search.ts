@@ -8,13 +8,12 @@ import {
 } from "~/features/custom-images/constants";
 import { optionalSearchString } from "~/lib/searchParams";
 
-export const CUSTOM_IMAGE_LIST_TABS = ["images", "policy"] as const;
-export type CustomImageListTab = (typeof CUSTOM_IMAGE_LIST_TABS)[number];
+const CUSTOM_IMAGE_LIST_TABS = ["images", "policy"] as const;
 
 export const TEMPLATE_CATALOG_FILTERS = ["all", "presets", "custom"] as const;
 export type TemplateCatalogFilter = (typeof TEMPLATE_CATALOG_FILTERS)[number];
 
-export const TEMPLATE_VIEW_MODES = ["cards", "table"] as const;
+const TEMPLATE_VIEW_MODES = ["cards", "table"] as const;
 export type TemplateViewMode = (typeof TEMPLATE_VIEW_MODES)[number];
 
 export const customImageSearch = z.object({
@@ -34,7 +33,6 @@ export const newCustomImageSearch = z.object({
   preset: optionalSearchString(),
   from: optionalSearchString(),
 });
-export type NewCustomImageSearch = z.infer<typeof newCustomImageSearch>;
 
 export function hasCustomOnlyFilters(
   filters: Pick<CustomImageFilters, "project" | "scope" | "status" | "approval">,

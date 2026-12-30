@@ -227,7 +227,7 @@ func TestDNSNoLoopbackGuardedClient(t *testing.T) {
 		"localhost":            {"127.0.0.1"},
 	})
 	for name, client := range map[string]*http.Client{
-		"dns_guarded":        NewDNSNoLoopbackGuardedClient(lookup),
+		"dns_guarded":        NewGuardedClientWithOptions(nil, lookup, GuardOptions{BlockDNSLoopback: true}),
 		"direct_dns_guarded": NewDirectDNSNoLoopbackClient(lookup),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -276,7 +276,7 @@ func TestDNSNoLoopbackGuardedClientViaLoopbackProxy(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			proxied = nil
-			client := NewDNSNoLoopbackGuardedClient(lookup)
+			client := NewGuardedClientWithOptions(nil, lookup, GuardOptions{BlockDNSLoopback: true})
 			client.Transport.(*guardedTransport).base.Proxy = http.ProxyURL(proxyURL)
 
 			resp, err := client.Get("http://upstream.test/v1/chat/completions")

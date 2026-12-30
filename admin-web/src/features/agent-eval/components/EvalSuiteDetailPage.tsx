@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
-  CheckCircle2Icon,
+  CircleCheckIcon,
   FileCode2Icon,
   InfoIcon,
   PlayIcon,
@@ -794,7 +794,7 @@ function EvalFixturesTable({
                   }
                   onClick={() => onApprove(fix)}
                 >
-                  <CheckCircle2Icon data-icon="inline-start" />
+                  <CircleCheckIcon data-icon="inline-start" />
                   {t("agentEval:suiteDetail.approveFixture")}
                 </Button>
               ) : null}

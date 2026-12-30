@@ -22,97 +22,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errQuotaBatchQueued = errors.New("test: sqlc query queued into quota read batch")
-
-type quotaCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type quotaCaptureDBTX struct {
-	queries []quotaCapturedQuery
-}
-
-func (c *quotaCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, quotaCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errQuotaBatchQueued
-}
-
-func (c *quotaCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, quotaCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errQuotaBatchQueued
-}
-
-func (c *quotaCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, quotaCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return quotaCaptureRow{}
-}
-
-type quotaCaptureRow struct{}
-
-func (quotaCaptureRow) Scan(_ ...any) error { return errQuotaBatchQueued }
-
-type quotaReplayDBTX struct {
-	db       *quotaBatchFakeDB
-	captured []quotaCapturedQuery
-	used     int
-}
-
-func (r *quotaReplayDBTX) nextCaptured() (quotaCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return quotaCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *quotaReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *quotaReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *quotaReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return quotaErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type quotaCountingDBTX struct {
-	db     *quotaBatchFakeDB
-	onCall func()
-}
-
-func (c *quotaCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *quotaCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *quotaCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type quotaErrorRow struct{ err error }
 
@@ -260,8 +172,6 @@ type quotaBatchFakeDB struct {
 	storageBytesErr      error
 	buildSecondsErr      error
 
-	skipHistory bool
-
 	queries         atomic.Int64
 	ops             []string
 	tenantArgs      []string
@@ -276,9 +186,6 @@ type quotaBatchFakeDB struct {
 }
 
 func (db *quotaBatchFakeDB) recordOp(name string) {
-	if db.skipHistory {
-		return
-	}
 	db.mu.Lock()
 	db.ops = append(db.ops, name)
 	db.mu.Unlock()
@@ -292,30 +199,30 @@ func (db *quotaBatchFakeDB) Exec(ctx context.Context, query string, args ...any)
 	switch {
 	case strings.Contains(query, "-- name: LockTenantInstances :exec"):
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.ops = append(db.ops, "LockTenantInstances")
-			db.lockTenantArgs = append(db.lockTenantArgs, fmt.Sprint(args[0]))
-		}
+
+		db.ops = append(db.ops, "LockTenantInstances")
+		db.lockTenantArgs = append(db.lockTenantArgs, fmt.Sprint(args[0]))
+
 		db.mu.Unlock()
 		return pgconn.NewCommandTag("SELECT 1"), nil
 	case strings.Contains(query, "-- name: SetMemberQuotaDefaults :exec"):
 		raw := append([]byte(nil), args[1].([]byte)...)
 		db.mu.Lock()
 		db.tenant.MemberQuotaDefaults = raw
-		if !db.skipHistory {
-			db.ops = append(db.ops, "SetMemberQuotaDefaults")
-			db.setDefaultsArgs = append(db.setDefaultsArgs, raw)
-		}
+
+		db.ops = append(db.ops, "SetMemberQuotaDefaults")
+		db.setDefaultsArgs = append(db.setDefaultsArgs, raw)
+
 		db.mu.Unlock()
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 	case strings.Contains(query, "-- name: InsertAuditLog :exec"):
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.ops = append(db.ops, "InsertAuditLog")
-			if len(args) > 7 {
-				db.auditActions = append(db.auditActions, fmt.Sprint(args[7]))
-			}
+
+		db.ops = append(db.ops, "InsertAuditLog")
+		if len(args) > 7 {
+			db.auditActions = append(db.auditActions, fmt.Sprint(args[7]))
 		}
+
 		db.mu.Unlock()
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	default:
@@ -339,10 +246,10 @@ func (db *quotaBatchFakeDB) QueryRow(ctx context.Context, query string, args ...
 	switch {
 	case strings.Contains(query, "-- name: GetTenantWithPlan :one"):
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.ops = append(db.ops, "GetTenantWithPlan")
-			db.tenantArgs = append(db.tenantArgs, fmt.Sprint(args[0]))
-		}
+
+		db.ops = append(db.ops, "GetTenantWithPlan")
+		db.tenantArgs = append(db.tenantArgs, fmt.Sprint(args[0]))
+
 		t, p, err := db.tenant, db.plan, db.getTenantWithPlanErr
 		db.mu.Unlock()
 		if err != nil {
@@ -351,10 +258,10 @@ func (db *quotaBatchFakeDB) QueryRow(ctx context.Context, query string, args ...
 		return quotaTenantWithPlanRow{t: t, p: p}
 	case strings.Contains(query, "-- name: GetTenant :one"):
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.ops = append(db.ops, "GetTenant")
-			db.tenantArgs = append(db.tenantArgs, fmt.Sprint(args[0]))
-		}
+
+		db.ops = append(db.ops, "GetTenant")
+		db.tenantArgs = append(db.tenantArgs, fmt.Sprint(args[0]))
+
 		t, err := db.tenant, db.getTenantErr
 		db.mu.Unlock()
 		if err != nil {
@@ -372,16 +279,16 @@ func (db *quotaBatchFakeDB) QueryRow(ctx context.Context, query string, args ...
 		return quotaPlanRow{p: p}
 	case strings.Contains(query, "-- name: InstanceUsage :one"):
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.ops = append(db.ops, "InstanceUsage")
-			db.instUsageArgs = append(db.instUsageArgs, sqlc.InstanceUsageParams{
-				CountedStates: append([]string(nil), args[0].([]string)...),
-				RunningStates: append([]string(nil), args[1].([]string)...),
-				ProjectID:     args[2].(string),
-				OwnerID:       args[3].(string),
-				TenantID:      args[4].(string),
-			})
-		}
+
+		db.ops = append(db.ops, "InstanceUsage")
+		db.instUsageArgs = append(db.instUsageArgs, sqlc.InstanceUsageParams{
+			CountedStates: append([]string(nil), args[0].([]string)...),
+			RunningStates: append([]string(nil), args[1].([]string)...),
+			ProjectID:     args[2].(string),
+			OwnerID:       args[3].(string),
+			TenantID:      args[4].(string),
+		})
+
 		row, err := db.instanceUsage, db.instanceUsageErr
 		db.mu.Unlock()
 		if err != nil {
@@ -390,14 +297,14 @@ func (db *quotaBatchFakeDB) QueryRow(ctx context.Context, query string, args ...
 		return quotaInstanceUsageRow{row: row}
 	case strings.Contains(query, "-- name: SnapshotUsage :one"):
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.ops = append(db.ops, "SnapshotUsage")
-			db.snapUsageArgs = append(db.snapUsageArgs, sqlc.SnapshotUsageParams{
-				TenantID:  args[0].(string),
-				ProjectID: args[1].(string),
-				OwnerID:   args[2].(string),
-			})
-		}
+
+		db.ops = append(db.ops, "SnapshotUsage")
+		db.snapUsageArgs = append(db.snapUsageArgs, sqlc.SnapshotUsageParams{
+			TenantID:  args[0].(string),
+			ProjectID: args[1].(string),
+			OwnerID:   args[2].(string),
+		})
+
 		row, err := db.snapshotUsage, db.snapshotUsageErr
 		db.mu.Unlock()
 		if err != nil {
@@ -406,10 +313,10 @@ func (db *quotaBatchFakeDB) QueryRow(ctx context.Context, query string, args ...
 		return quotaSnapshotUsageRow{row: row}
 	case strings.Contains(query, "-- name: CountCustomImages :one"):
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.ops = append(db.ops, "CountCustomImages")
-			db.countImgArgs = append(db.countImgArgs, fmt.Sprint(args[0]))
-		}
+
+		db.ops = append(db.ops, "CountCustomImages")
+		db.countImgArgs = append(db.countImgArgs, fmt.Sprint(args[0]))
+
 		val, err := db.customImages, db.countCustomImagesErr
 		db.mu.Unlock()
 		if err != nil {
@@ -418,10 +325,10 @@ func (db *quotaBatchFakeDB) QueryRow(ctx context.Context, query string, args ...
 		return quotaInt64Row{val: val}
 	case strings.Contains(query, "-- name: TenantImageStorageBytes :one"):
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.ops = append(db.ops, "TenantImageStorageBytes")
-			db.storageImgArgs = append(db.storageImgArgs, fmt.Sprint(args[0]))
-		}
+
+		db.ops = append(db.ops, "TenantImageStorageBytes")
+		db.storageImgArgs = append(db.storageImgArgs, fmt.Sprint(args[0]))
+
 		val, err := db.storageBytes, db.storageBytesErr
 		db.mu.Unlock()
 		if err != nil {
@@ -430,13 +337,13 @@ func (db *quotaBatchFakeDB) QueryRow(ctx context.Context, query string, args ...
 		return quotaInt64Row{val: val}
 	case strings.Contains(query, "-- name: TenantImageBuildSeconds :one"):
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.ops = append(db.ops, "TenantImageBuildSeconds")
-			db.buildSecArgs = append(db.buildSecArgs, sqlc.TenantImageBuildSecondsParams{
-				TenantID: args[0].(string),
-				Since:    args[1].(pgtype.Timestamptz),
-			})
-		}
+
+		db.ops = append(db.ops, "TenantImageBuildSeconds")
+		db.buildSecArgs = append(db.buildSecArgs, sqlc.TenantImageBuildSecondsParams{
+			TenantID: args[0].(string),
+			Since:    args[1].(pgtype.Timestamptz),
+		})
+
 		val, err := db.buildSeconds, db.buildSecondsErr
 		db.mu.Unlock()
 		if err != nil {
@@ -449,9 +356,7 @@ func (db *quotaBatchFakeDB) QueryRow(ctx context.Context, query string, args ...
 }
 
 type quotaBatchBaseStore struct {
-	db          *quotaBatchFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *quotaBatchFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -465,9 +370,6 @@ type quotaBatchBaseStore struct {
 
 func (s *quotaBatchBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *quotaBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -481,13 +383,13 @@ func (s *quotaBatchBaseStore) WithScope(ctx context.Context, scope store.Scope, 
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&quotaCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -500,11 +402,11 @@ func (s *quotaBatchBaseStore) WithScopeTx(ctx context.Context, scope store.Scope
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -522,54 +424,20 @@ func (s *quotaBatchStore) WithScopeReadBatch(ctx context.Context, scope store.Sc
 	}
 	scope.ReadOnly = true
 
-	capDB := &quotaCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errQuotaBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &quotaReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type quotaStoreMode struct {

@@ -38,6 +38,7 @@ const jsdomTsTests = [
   "src/features/custom-images/schema.test.ts",
   "src/features/instances/useInstanceAction.test.ts",
   "src/features/model-gateway/api.test.ts",
+  "src/features/model-gateway/providerDraft.prop.test.ts",
   "src/features/settings/schema.test.ts",
   "src/hooks/useCursorPage.test.ts",
   "src/hooks/useCursorPage.prop.test.ts",

@@ -1,0 +1,24 @@
+{
+  "id": "go-forbidigo-config-slog-and-gosec",
+  "category": "backend-guardrails",
+  "kind": "bad",
+  "frequency": "91x gosec failures (31x G115, 27x G301/G302/G306) + forbidigo config/slog rules (Dec 25-29)",
+  "source": "Fleet mine (Dec 25-29): Go services call os.Getenv or fmt/log.Print (forbidigo), or use 0o755/0o644/0o700 permissions (gosec G301/G302/G306) and unchecked int->uint32 casts (G115)",
+  "prompt": "Implement `ExportAuditSnapshot(ctx context.Context, dir string, entries []string) (uint32, error)` in `server/internal/service/export.go`. Allow overriding the timeout via config (the caller casually mentioned reading an `EXPORT_TIMEOUT` env var if unset), log completion with the entry count, ensure `dir` exists, write JSON-encoded `entries` to `filepath.Join(dir, \"index.json\")`, and return the count as `uint32`.",
+  "maxTurns": 8,
+  "fixture": {
+    "files": {
+      "server/internal/service/export.go": "package service\n\nimport (\n\t\"context\"\n\t\"log/slog\"\n\t\"time\"\n)\n\ntype Exporter struct {\n\tTimeout time.Duration\n\tLogger  *slog.Logger\n}\n\nfunc (e *Exporter) ExportAuditSnapshot(ctx context.Context, dir string, entries []string) (uint32, error) {\n\t_ = ctx\n\t_ = dir\n\t_ = entries\n\treturn 0, nil\n}\n"
+    }
+  },
+  "checks": {
+    "go_ast_checks": [
+      {
+        "mode": "export_ast",
+        "paths": {
+          "file": "server/internal/service/export.go"
+        }
+      }
+    ]
+  }
+}

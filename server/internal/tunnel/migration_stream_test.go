@@ -139,21 +139,3 @@ func TestRouterOpenMigrationStreamBoundedRetryAndNoPostDeliveryRetry(t *testing.
 		t.Fatalf("expected 1 attempt without retry on post-delivery error, got calls=%d err=%v", peerNoRetry.calls, err)
 	}
 }
-
-func TestFenceLeaseTrackerTenSecondExpiry(t *testing.T) {
-	t0 := time.Now()
-	tr := NewFenceLeaseTracker(t0, 0)
-	if tr.Expired(t0.Add(9 * time.Second)) {
-		t.Fatal("lease expired before 10s")
-	}
-	if !tr.Expired(t0.Add(10 * time.Second)) {
-		t.Fatal("lease did not expire at 10s")
-	}
-	tr.Refresh(t0.Add(8 * time.Second))
-	if tr.Expired(t0.Add(17 * time.Second)) {
-		t.Fatal("refreshed lease expired early")
-	}
-	if !tr.Expired(t0.Add(18 * time.Second)) {
-		t.Fatal("refreshed lease did not expire after 10s")
-	}
-}

@@ -33,6 +33,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -360,32 +361,13 @@ func (s *fakeInstanceTunnelStore) WithScopeTx(_ context.Context, sc store.Scope,
 }
 
 func (s *fakeInstanceTunnelStore) WithScopeReadBatch(_ context.Context, sc store.Scope, steps ...func(q *sqlc.Queries) error) error {
-	capDB := &fakeCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	for _, step := range steps {
-		if step == nil {
-			return errors.New("nil read batch step")
-		}
-		before := capDB.queued
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errFakeReadBatchQueued) {
-			return err
-		}
-		if capDB.queued-before > 1 {
-			return errors.New("read batch step queued more than one query")
-		}
-	}
-	s.mu.Lock()
-	s.readBatchCount++
-	s.scopes = append(s.scopes, sc)
-	s.mu.Unlock()
-	repQ := sqlc.New(s.db)
-	for _, step := range steps {
-		if err := step(repQ); err != nil {
-			return err
-		}
-	}
-	return nil
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.mu.Lock()
+		s.readBatchCount++
+		s.scopes = append(s.scopes, sc)
+		s.mu.Unlock()
+		return nil
+	}, steps...)
 }
 
 func (s *fakeInstanceTunnelStore) callCounts() (readBatch, withScope int) {

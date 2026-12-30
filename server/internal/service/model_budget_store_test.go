@@ -17,96 +17,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errModelBudgetBatchQueued = errors.New("test: sqlc query queued into model budget read batch")
-
-type modelBudgetCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type modelBudgetCaptureDBTX struct {
-	queries []modelBudgetCapturedQuery
-}
-
-func (c *modelBudgetCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, modelBudgetCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errModelBudgetBatchQueued
-}
-
-func (c *modelBudgetCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, modelBudgetCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errModelBudgetBatchQueued
-}
-
-func (c *modelBudgetCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, modelBudgetCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return modelBudgetCaptureRow{}
-}
-
-type modelBudgetCaptureRow struct{}
-
-func (modelBudgetCaptureRow) Scan(_ ...any) error { return errModelBudgetBatchQueued }
-
-type modelBudgetReplayDBTX struct {
-	db       *modelBudgetFakeDB
-	captured []modelBudgetCapturedQuery
-	used     int
-}
-
-func (r *modelBudgetReplayDBTX) nextCaptured() (modelBudgetCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return modelBudgetCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *modelBudgetReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *modelBudgetReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *modelBudgetReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return modelBudgetRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type modelBudgetCountingDBTX struct {
-	db     *modelBudgetFakeDB
-	onCall func()
-}
-
-func (c *modelBudgetCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *modelBudgetCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *modelBudgetCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type modelBudgetRow struct {
 	val any
@@ -157,8 +69,6 @@ type modelBudgetFakeDB struct {
 	projectUsageErr error
 	vkUsageErr      error
 
-	skipHistory bool
-
 	queries           atomic.Int64
 	budgetCalls       atomic.Int64
 	projectUsageCalls atomic.Int64
@@ -188,14 +98,14 @@ func (d *modelBudgetFakeDB) QueryRow(_ context.Context, sql string, args ...any)
 			return modelBudgetRow{err: fmt.Errorf("GetProjectLLMBudget args len=%d, want 2", len(args))}
 		}
 		key := modelBudgetProjectKey{tenantID: fmt.Sprint(args[0]), projectID: fmt.Sprint(args[1])}
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.recordedBudgetParams = append(d.recordedBudgetParams, sqlc.GetProjectLLMBudgetParams{
-				TenantID:  key.tenantID,
-				ProjectID: key.projectID,
-			})
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.recordedBudgetParams = append(d.recordedBudgetParams, sqlc.GetProjectLLMBudgetParams{
+			TenantID:  key.tenantID,
+			ProjectID: key.projectID,
+		})
+		d.mu.Unlock()
+
 		if d.budgetErr != nil {
 			return modelBudgetRow{err: d.budgetErr}
 		}
@@ -217,17 +127,17 @@ func (d *modelBudgetFakeDB) QueryRow(_ context.Context, sql string, args ...any)
 		tenantID := fmt.Sprint(args[2])
 		projectID := fmt.Sprint(args[3])
 		before, _ := args[4].(pgtype.Timestamptz)
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.recordedProjectUsageParams = append(d.recordedProjectUsageParams, modelBudgetRecordedProjectUsageQuery{
-				dayStart:   dayStart,
-				monthStart: monthStart,
-				tenantID:   tenantID,
-				projectID:  projectID,
-				before:     before,
-			})
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.recordedProjectUsageParams = append(d.recordedProjectUsageParams, modelBudgetRecordedProjectUsageQuery{
+			dayStart:   dayStart,
+			monthStart: monthStart,
+			tenantID:   tenantID,
+			projectID:  projectID,
+			before:     before,
+		})
+		d.mu.Unlock()
+
 		if d.projectUsageErr != nil {
 			return modelBudgetRow{err: d.projectUsageErr}
 		}
@@ -246,17 +156,17 @@ func (d *modelBudgetFakeDB) QueryRow(_ context.Context, sql string, args ...any)
 		tenantID := fmt.Sprint(args[2])
 		vkID, _ := args[3].(pgtype.Text)
 		before, _ := args[4].(pgtype.Timestamptz)
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.recordedVKUsageParams = append(d.recordedVKUsageParams, modelBudgetRecordedVKUsageQuery{
-				dayStart:     dayStart,
-				monthStart:   monthStart,
-				tenantID:     tenantID,
-				virtualKeyID: vkID,
-				before:       before,
-			})
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.recordedVKUsageParams = append(d.recordedVKUsageParams, modelBudgetRecordedVKUsageQuery{
+			dayStart:     dayStart,
+			monthStart:   monthStart,
+			tenantID:     tenantID,
+			virtualKeyID: vkID,
+			before:       before,
+		})
+		d.mu.Unlock()
+
 		if d.vkUsageErr != nil {
 			return modelBudgetRow{err: d.vkUsageErr}
 		}
@@ -271,9 +181,7 @@ func (d *modelBudgetFakeDB) QueryRow(_ context.Context, sql string, args ...any)
 }
 
 type modelBudgetBaseStore struct {
-	db          *modelBudgetFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *modelBudgetFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -287,36 +195,33 @@ type modelBudgetBaseStore struct {
 
 func (s *modelBudgetBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *modelBudgetBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *modelBudgetBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.addRTT(1)
-	err := fn(sqlc.New(&modelBudgetCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *modelBudgetBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&modelBudgetCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *modelBudgetBaseStore) WithScopeTx(_ context.Context, _ store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.addRTT(2)
-	err := fn(sqlc.New(&modelBudgetCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	s.addRTT(1)
 	return err
 }
@@ -341,54 +246,16 @@ func (s *modelBudgetBatchStore) WithScopeReadBatch(_ context.Context, scope stor
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &modelBudgetCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errModelBudgetBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &modelBudgetReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type modelBudgetStoreMode struct {

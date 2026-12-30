@@ -28,11 +28,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/telemetry"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errCaptureReadBatchQueued = errors.New("test: sqlc query queued into eval capture read batch")
 
 func captureSQLName(query string) string {
 	const prefix = "-- name: "
@@ -120,8 +119,7 @@ type captureAuditRecord struct {
 }
 
 type captureFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	lockPlatformErr error
 	lockTenantErr   error
@@ -169,11 +167,9 @@ type captureFakeDB struct {
 
 func (db *captureFakeDB) recordExec(name string) {
 	db.queries.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.executedNames = append(db.executedNames, name)
-		db.mu.Unlock()
-	}
+	db.mu.Lock()
+	db.executedNames = append(db.executedNames, name)
+	db.mu.Unlock()
 }
 
 func (db *captureFakeDB) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -206,17 +202,15 @@ func (db *captureFakeDB) Exec(ctx context.Context, query string, args ...any) (p
 		if db.auditErr != nil {
 			return pgconn.CommandTag{}, db.auditErr
 		}
-		if !db.skipHistory {
-			rec := captureAuditRecord{
-				Action:       args[7].(string),
-				ResourceType: args[8].(string),
-				ResourceID:   args[9].(string),
-				ParamsDigest: append([]byte(nil), args[10].([]byte)...),
-			}
-			db.mu.Lock()
-			db.auditRecords = append(db.auditRecords, rec)
-			db.mu.Unlock()
+		rec := captureAuditRecord{
+			Action:       args[7].(string),
+			ResourceType: args[8].(string),
+			ResourceID:   args[9].(string),
+			ParamsDigest: append([]byte(nil), args[10].([]byte)...),
 		}
+		db.mu.Lock()
+		db.auditRecords = append(db.auditRecords, rec)
+		db.mu.Unlock()
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	default:
 		return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec query: %s", name)
@@ -284,7 +278,7 @@ func (db *captureFakeDB) QueryRow(ctx context.Context, query string, args ...any
 		}}
 	case "GetEvalSuite":
 		db.getSuiteQ.Add(1)
-		if !db.skipHistory && len(args) > 1 {
+		if len(args) > 1 {
 			if sid, ok := args[1].(string); ok {
 				db.mu.Lock()
 				db.gotSuiteIDs = append(db.gotSuiteIDs, sid)
@@ -348,11 +342,9 @@ func (db *captureFakeDB) QueryRow(ctx context.Context, query string, args ...any
 			OccurredAt:              args[11].(pgtype.Timestamptz),
 			ExpiresAt:               args[12].(pgtype.Timestamptz),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.insertedRows = append(db.insertedRows, p)
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.insertedRows = append(db.insertedRows, p)
+		db.mu.Unlock()
 		ret := sqlc.EvalTrialPayload{
 			ID:                      p.ID,
 			TenantID:                p.TenantID,
@@ -415,15 +407,13 @@ func (t *captureBatchTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchR
 	t.store.sentBatches.Add(1)
 	t.store.openBatches.Add(1)
 	t.store.addRTT(1)
-	if !t.store.skipHistory {
-		names := make([]string, 0, len(b.QueuedQueries))
-		for _, qq := range b.QueuedQueries {
-			names = append(names, captureSQLName(qq.SQL))
-		}
-		t.store.mu.Lock()
-		t.store.batchQueryNames = append(t.store.batchQueryNames, names)
-		t.store.mu.Unlock()
+	names := make([]string, 0, len(b.QueuedQueries))
+	for _, qq := range b.QueuedQueries {
+		names = append(names, captureSQLName(qq.SQL))
 	}
+	t.store.mu.Lock()
+	t.store.batchQueryNames = append(t.store.batchQueryNames, names)
+	t.store.mu.Unlock()
 	return &captureBatchResults{
 		ctx:     ctx,
 		store:   t.store,
@@ -481,78 +471,9 @@ func (r *captureBatchResults) Close() error {
 	return nil
 }
 
-type captureCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type captureReadCaptureDBTX struct {
-	queries []captureCapturedQuery
-}
-
-func (c *captureReadCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, captureCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errCaptureReadBatchQueued
-}
-
-func (c *captureReadCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, captureCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errCaptureReadBatchQueued
-}
-
-func (c *captureReadCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, captureCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return captureReadCaptureRow{}
-}
-
-type captureReadCaptureRow struct{}
-
-func (captureReadCaptureRow) Scan(_ ...any) error { return errCaptureReadBatchQueued }
-
-type captureReadReplayDBTX struct {
-	db       *captureFakeDB
-	captured []captureCapturedQuery
-	used     int
-}
-
-func (r *captureReadReplayDBTX) nextCaptured() (captureCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return captureCapturedQuery{}, fmt.Errorf("read batch replay consumed more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *captureReadReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *captureReadReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *captureReadReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return captureFakeRow{scan: func(...any) error { return err }}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
 type captureTestBaseStore struct {
-	db          *captureFakeDB
-	pipelineTx  bool
-	rttDelay    time.Duration
-	skipHistory bool
+	db         *captureFakeDB
+	pipelineTx bool
 
 	mu               sync.Mutex
 	withScopeScopes  []store.Scope
@@ -570,9 +491,6 @@ type captureTestBaseStore struct {
 
 func (s *captureTestBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *captureTestBaseStore) WithScope(ctx context.Context, scope store.Scope, fn func(*sqlc.Queries) error) error {
@@ -580,11 +498,9 @@ func (s *captureTestBaseStore) WithScope(ctx context.Context, scope store.Scope,
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
 	s.addRTT(1)
 	err := fn(sqlc.New(&captureDirectDBTX{store: s}))
 	if err != nil {
@@ -599,11 +515,9 @@ func (s *captureTestBaseStore) WithScopeTx(ctx context.Context, scope store.Scop
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
 	s.addRTT(2)
 	var tx pgx.Tx
 	if s.pipelineTx {
@@ -634,60 +548,21 @@ func (s *captureReadBatchStore) WithScopeReadBatch(ctx context.Context, scope st
 	}
 	scope.ReadOnly = true
 	s.readBatchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.readBatchScopes = append(s.readBatchScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.readBatchScopes = append(s.readBatchScopes, scope)
+	s.mu.Unlock()
 
-	capDB := &captureReadCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errCaptureReadBatchQueued) {
-			return err
-		}
-		after := len(capDB.queries)
-		if after-before > 1 {
-			return fmt.Errorf("WithScopeReadBatch: step %d queued %d queries (max 1)", i, after-before)
-		}
-		capturedCounts[i] = after - before
-	}
-	if len(capDB.queries) == 0 {
-		return nil
-	}
-	if !s.skipHistory {
-		names := make([]string, 0, len(capDB.queries))
-		for _, q := range capDB.queries {
-			names = append(names, captureSQLName(q.sql))
+	return storetest.RunReadBatch(s.db, func(captured []storetest.CapturedQuery) error {
+		names := make([]string, 0, len(captured))
+		for _, q := range captured {
+			names = append(names, captureSQLName(q.SQL))
 		}
 		s.mu.Lock()
 		s.readBatchNames = append(s.readBatchNames, names)
 		s.mu.Unlock()
-	}
-
-	s.addRTT(1)
-
-	repDB := &captureReadReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		before := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - before; consumed != capturedCounts[i] {
-			return fmt.Errorf("WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != len(capDB.queries) {
-		return fmt.Errorf("WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, len(capDB.queries))
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type captureTxMode struct {
@@ -1574,7 +1449,7 @@ func TestSnapshotCaptureEpochs_BatchAndFallback(t *testing.T) {
 						if allowed || snap != (CaptureEpochSnapshot{}) {
 							t.Fatalf("expected zero values on error, got (%v, %+v)", allowed, snap)
 						}
-						if errors.Is(err, errCaptureReadBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 						}
 						if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {

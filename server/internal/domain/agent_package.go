@@ -163,36 +163,6 @@ func AgentPackageSkipWarns(reason string, tenantPinned bool) bool {
 	return reason != AgentPackageNoVersion || tenantPinned
 }
 
-func BuiltinAgentVersion(versions []AgentVersionRef, pinnedID, channel string) AgentVersionRef {
-	if pinnedID != "" {
-		for _, v := range versions {
-			if v.ID == pinnedID && v.Status == AgentVersionPublished {
-				return v
-			}
-		}
-	}
-	pick := func(ch string) (AgentVersionRef, bool) {
-		var best AgentVersionRef
-		found := false
-		for _, v := range versions {
-			if v.Status != AgentVersionPublished || v.Channel != ch {
-				continue
-			}
-			if !found || CompareAgentVersionStringsDesc(v.Version, best.Version) < 0 {
-				best, found = v, true
-			}
-		}
-		return best, found
-	}
-	if channel == "beta" {
-		if v, ok := pick("beta"); ok {
-			return v
-		}
-	}
-	v, _ := pick("stable")
-	return v
-}
-
 func versionOf(v string) (*semver.Version, error) {
 	v = strings.TrimSpace(v)
 	if i := strings.IndexFunc(v, func(r rune) bool { return r >= '0' && r <= '9' }); i > 0 && strings.HasSuffix(v[:i], "-") {

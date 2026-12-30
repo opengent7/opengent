@@ -481,42 +481,56 @@ type CompleteTrialInput struct {
 	InfraErr  string
 }
 
-func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Trial, error) {
-	var (
-		tr            Trial
-		suite         Suite
-		instanceBound bool
-		instState     string
-	)
-	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
+type loadedTrialContext struct {
+	trial         Trial
+	suite         Suite
+	instanceBound bool
+	instState     string
+}
+
+func (s *Service) loadTrialContext(ctx context.Context, scope store.Scope, tenantID, trialID string, extra func(*sqlc.Queries, Trial) error) (loadedTrialContext, error) {
+	var out loadedTrialContext
 	if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		trow, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
+		trow, err := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tenantID, ID: trialID})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errs.NotFound("eval trial")
 			}
 			return err
 		}
-		srow, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: in.TenantID, ID: trow.SuiteID})
+		srow, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tenantID, ID: trow.SuiteID})
 		if err != nil {
 			return err
 		}
-		tr = mapTrialRow(trow)
-		suite = mapSuiteRow(srow)
-		if tr.InstanceID != "" {
-			instanceBound, err = trialInstanceLeaseBound(ctx, q, in.TenantID, tr.InstanceID, tr.ID)
+		out.trial = mapTrialRow(trow)
+		out.suite = mapSuiteRow(srow)
+		if out.trial.InstanceID != "" {
+			out.instanceBound, err = trialInstanceLeaseBound(ctx, q, tenantID, out.trial.InstanceID, out.trial.ID)
 			if err != nil {
 				return err
 			}
-			instState, err = loadTrialInstanceState(ctx, q, in.TenantID, tr.InstanceID)
+			out.instState, err = loadTrialInstanceState(ctx, q, tenantID, out.trial.InstanceID)
 			if err != nil {
 				return err
 			}
 		}
+		if extra != nil {
+			return extra(q, out.trial)
+		}
 		return nil
 	}); err != nil {
-		return Trial{}, fmt.Errorf("load eval trial %s: %w", in.TrialID, err)
+		return loadedTrialContext{}, fmt.Errorf("load eval trial %s: %w", trialID, err)
 	}
+	return out, nil
+}
+
+func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Trial, error) {
+	scope := store.Scope{TenantID: in.TenantID, UserID: in.ActorID}
+	loaded, err := s.loadTrialContext(ctx, scope, in.TenantID, in.TrialID, nil)
+	if err != nil {
+		return Trial{}, err
+	}
+	tr, suite, instanceBound, instState := loaded.trial, loaded.suite, loaded.instanceBound, loaded.instState
 	if tr.Status != TrialStatusQueued && tr.Status != TrialStatusRunning {
 		return Trial{}, errs.New(errs.CodeInvalidState, fmt.Sprintf("eval trial is already terminal (%s)", tr.Status)).
 			WithDetails(map[string]any{"status": tr.Status})
@@ -549,7 +563,7 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 	grader := EvaluateDeterministicGraders(verifyRes, in.Mutation, in.Contract)
 	var out Trial
 	instanceReleased := false
-	err := s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
+	err = s.store.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		curRow, err := q.LockEvalTrial(ctx, sqlc.LockEvalTrialParams{TenantID: in.TenantID, ID: in.TrialID})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

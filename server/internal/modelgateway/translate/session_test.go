@@ -79,3 +79,69 @@ func TestIsNewUserTurnMixedBlocksAndSystemNotes(t *testing.T) {
 		})
 	}
 }
+
+func TestIsNewUserTurnGeminiFunctionResponse(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want bool
+	}{
+		{
+			name: "canonical_camelCase_functionResponse",
+			body: `{"contents":[{"role":"user","parts":[{"text":"hi"}]},{"role":"model","parts":[{"functionCall":{"name":"get_weather","args":{}}}]},{"role":"user","parts":[{"functionResponse":{"name":"get_weather","response":{"ok":true}}}]}]}`,
+			want: false,
+		},
+		{
+			name: "lowercase_functionresponse",
+			body: `{"contents":[{"role":"user","parts":[{"functionresponse":{"name":"get_weather","response":{"ok":true}}}]}]}`,
+			want: false,
+		},
+		{
+			name: "mixed_case_FunctionResponse",
+			body: `{"contents":[{"role":"user","parts":[{"FunctionResponse":{"name":"get_weather","response":{"ok":true}}}]}]}`,
+			want: false,
+		},
+		{
+			name: "uppercase_FUNCTIONRESPONSE",
+			body: `{"contents":[{"role":"user","parts":[{"FUNCTIONRESPONSE":{"name":"get_weather","response":{"ok":true}}}]}]}`,
+			want: false,
+		},
+		{
+			name: "escaped_camelCase_functionResponse",
+			body: `{"contents":[{"role":"user","parts":[{"function\u0052esponse":{"name":"get_weather","response":{"ok":true}}}]}]}`,
+			want: false,
+		},
+		{
+			name: "snake_case_function_response",
+			body: `{"contents":[{"role":"user","parts":[{"function_response":{"name":"get_weather","response":{"ok":true}}}]}]}`,
+			want: false,
+		},
+		{
+			name: "mixed_text_and_functionResponse_parts",
+			body: `{"contents":[{"role":"user","parts":[{"text":"note"},{"functionResponse":{"name":"tool","response":{}}}]}]}`,
+			want: false,
+		},
+		{
+			name: "genuine_new_user_turn_after_prior_functionResponse",
+			body: `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"get_weather","response":{"ok":true}}}]},{"role":"model","parts":[{"text":"sunny"}]},{"role":"user","parts":[{"text":"what about tomorrow?"}]}]}`,
+			want: true,
+		},
+		{
+			name: "genuine_initial_user_turn",
+			body: `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`,
+			want: true,
+		},
+		{
+			name: "empty_parts",
+			body: `{"contents":[{"role":"user","parts":[]}]}`,
+			want: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := IsNewUserTurn(wire.Gemini, []byte(tc.body)); got != tc.want {
+				t.Fatalf("IsNewUserTurn(Gemini, %s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+}

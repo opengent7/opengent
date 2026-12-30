@@ -150,13 +150,7 @@ type scheduleFakeDB struct {
 	lockPoolTargetsErr error
 	onLockPoolTargets  func()
 
-	dbRTT        time.Duration
-	skipTracking bool
-
-	queries                atomic.Int64
-	dbRTTs                 atomic.Int64
-	totalPoolTargetsLocked atomic.Int64
-	egressSyncCalls        atomic.Int64
+	egressSyncCalls atomic.Int64
 
 	calls             []string
 	counts            map[string]int
@@ -190,14 +184,6 @@ func (d *scheduleFakeDB) WithScopeTx(_ context.Context, _ store.Scope, fn func(*
 }
 
 func (d *scheduleFakeDB) record(name string) {
-	d.queries.Add(1)
-	d.dbRTTs.Add(1)
-	if d.dbRTT > 0 {
-		time.Sleep(d.dbRTT)
-	}
-	if d.skipTracking {
-		return
-	}
 	d.mu.Lock()
 	d.calls = append(d.calls, name)
 	d.counts[name]++
@@ -223,12 +209,9 @@ func (d *scheduleFakeDB) Exec(_ context.Context, sql string, args ...any) (pgcon
 		}
 		if len(args) > 0 {
 			if targetIDs, ok := args[0].([]string); ok {
-				d.totalPoolTargetsLocked.Add(int64(len(targetIDs)))
-				if !d.skipTracking {
-					d.mu.Lock()
-					d.lockedPoolTargets = append(d.lockedPoolTargets, append([]string(nil), targetIDs...))
-					d.mu.Unlock()
-				}
+				d.mu.Lock()
+				d.lockedPoolTargets = append(d.lockedPoolTargets, append([]string(nil), targetIDs...))
+				d.mu.Unlock()
 			}
 		}
 		if d.lockPoolTargetsErr != nil {
@@ -238,7 +221,7 @@ func (d *scheduleFakeDB) Exec(_ context.Context, sql string, args ...any) (pgcon
 
 	case strings.Contains(sql, "name: SetInstancePlacement :exec"):
 		d.record("SetInstancePlacement")
-		if !d.skipTracking && len(args) >= 2 {
+		if len(args) >= 2 {
 			d.mu.Lock()
 			if t, ok := args[0].(pgtype.Text); ok {
 				d.placedTargetID = t.String
@@ -252,7 +235,7 @@ func (d *scheduleFakeDB) Exec(_ context.Context, sql string, args ...any) (pgcon
 
 	case strings.Contains(sql, "name: SetOperationWaiting :exec"):
 		d.record("SetOperationWaiting")
-		if !d.skipTracking && len(args) >= 1 {
+		if len(args) >= 1 {
 			d.mu.Lock()
 			d.waitingReasons = append(d.waitingReasons, fmt.Sprint(args[0]))
 			d.mu.Unlock()
@@ -291,7 +274,7 @@ func (d *scheduleFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.
 
 	case strings.Contains(sql, "name: ListSchedulableSandboxTargets :many"):
 		d.record("ListSchedulableSandboxTargets")
-		if !d.skipTracking && len(args) >= 4 {
+		if len(args) >= 4 {
 			if targetIDs, ok := args[3].([]string); ok {
 				d.mu.Lock()
 				d.sandboxTargetArgs = append(d.sandboxTargetArgs, append([]string(nil), targetIDs...))
@@ -383,11 +366,9 @@ func (d *scheduleFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 		if len(args) >= 1 {
 			phase := fmt.Sprint(args[0])
 			updated.Phase = phase
-			if !d.skipTracking {
-				d.mu.Lock()
-				d.setPhases = append(d.setPhases, phase)
-				d.mu.Unlock()
-			}
+			d.mu.Lock()
+			d.setPhases = append(d.setPhases, phase)
+			d.mu.Unlock()
 		}
 		return structScanRow{val: updated}
 
@@ -397,11 +378,9 @@ func (d *scheduleFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 		if len(args) >= 1 {
 			state := fmt.Sprint(args[0])
 			updated.State = state
-			if !d.skipTracking {
-				d.mu.Lock()
-				d.updatedStates = append(d.updatedStates, state)
-				d.mu.Unlock()
-			}
+			d.mu.Lock()
+			d.updatedStates = append(d.updatedStates, state)
+			d.mu.Unlock()
 		}
 		return structScanRow{val: updated}
 
@@ -413,12 +392,10 @@ func (d *scheduleFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 			code := fmt.Sprint(args[1])
 			updated.Status = status
 			updated.ErrorCode = code
-			if !d.skipTracking {
-				d.mu.Lock()
-				d.finishedStatus = status
-				d.finishedCode = code
-				d.mu.Unlock()
-			}
+			d.mu.Lock()
+			d.finishedStatus = status
+			d.finishedCode = code
+			d.mu.Unlock()
 		}
 		return structScanRow{val: updated}
 
@@ -1358,204 +1335,4 @@ func TestScheduleFallback_FullPathPreservedForCreateRetryAndUnplacedStartWake(t 
 			}
 		})
 	}
-}
-
-func legacySchedulePlacedOpWake(ctx context.Context, ctrl *Controller, op sqlc.Operation, inst sqlc.AgentInstance) error {
-	return ctrl.tx(ctx, inst.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
-		if err := q.LockTenantInstances(ctx, inst.TenantID); err != nil {
-			return err
-		}
-		if curInst, gerr := q.GetInstance(ctx, sqlc.GetInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); gerr == nil {
-			inst = curInst
-		} else if !errors.Is(gerr, pgx.ErrNoRows) {
-			return gerr
-		}
-		effInst, imageArch, err := EffectiveEnsureInstance(ctx, q, inst)
-		if err != nil {
-			return err
-		}
-		if inst.TargetID.Valid {
-			revoked, err := q.InstancePoolGrantRevoked(ctx, sqlc.InstancePoolGrantRevokedParams{
-				TenantID: inst.TenantID, InstanceID: inst.ID,
-			})
-			if err != nil {
-				return err
-			}
-			if revoked {
-				return errPoolGrantRevoked
-			}
-		}
-		class, err := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{
-			TenantID: inst.TenantID, Key: inst.InstanceClass,
-		})
-		classDeleted := errors.Is(err, pgx.ErrNoRows)
-		if err != nil && !classDeleted {
-			return err
-		}
-		targets, err := q.ListVisibleTargets(ctx, sqlc.ListVisibleTargetsParams{
-			TenantID: inst.TenantID, ProjectIds: []string{inst.ProjectID}, TargetID: inst.TargetID,
-		})
-		if err != nil {
-			return err
-		}
-		runtimes := map[string]string{}
-		var targetIDs, poolIDs []string
-		for _, t := range targets {
-			if !classDeleted && !inst.NodeID.Valid && !domain.TargetTypeAllowed(class.AllowedTargetTypes, t.Type) {
-				continue
-			}
-			if effInst.CustomImageID.Valid && t.Type != "sandbox" && !domain.TargetSupportsCustomImage(t.Type) {
-				continue
-			}
-			level := domain.StrongerSandbox(inst.SandboxLevel, t.MinSandboxLevel)
-			if t.TenantID == ids.PoolTenant {
-				runtimes[t.ID] = domain.SandboxRuntimeFor(domain.PoolSandboxLevel(level))
-				poolIDs = append(poolIDs, t.ID)
-				continue
-			}
-			runtimes[t.ID] = domain.SandboxRuntimeFor(level)
-			if t.Type == "sandbox" {
-				continue
-			}
-			targetIDs = append(targetIDs, t.ID)
-		}
-		nodes, err := q.ListSchedulableNodes(ctx, sqlc.ListSchedulableNodesParams{
-			RunningStates: domain.RunningStates(), TenantID: inst.TenantID, TargetIds: targetIDs,
-		})
-		if err != nil {
-			return err
-		}
-		var poolNodes []sqlc.ListSchedulablePoolNodesRow
-		if len(poolIDs) > 0 {
-			if err := q.LockPoolTargets(ctx, poolIDs); err != nil {
-				return err
-			}
-			if poolNodes, err = q.ListSchedulablePoolNodes(ctx, sqlc.ListSchedulablePoolNodesParams{
-				RunningStates: domain.RunningStates(), TenantID: inst.TenantID, TargetIds: poolIDs,
-			}); err != nil {
-				return err
-			}
-		}
-		for _, n := range poolNodes {
-			nodes = append(nodes, sqlc.ListSchedulableNodesRow(n))
-		}
-		now := timeNow()
-		for _, n := range nodes {
-			var capacity, external nodeResources
-			_ = json.Unmarshal(n.Capacity, &capacity)
-			_ = json.Unmarshal(n.External, &external)
-			_, _ = clusterScheduleFilter(n.Arch, n.Cluster, imageArch)
-			_ = domain.NodeStatus(timePtr(n.LastHeartbeatAt), now)
-		}
-		if inst.TargetID.Valid && !slices.Contains(poolIDs, inst.TargetID.String) {
-			if err := q.LockPoolTargets(ctx, []string{inst.TargetID.String}); err != nil {
-				return err
-			}
-		}
-		placed, err := q.GetPlacedNodeCapacity(ctx, sqlc.GetPlacedNodeCapacityParams{
-			RunningStates: domain.RunningStates(), TenantID: inst.TenantID, InstanceID: inst.ID,
-		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if err == nil && domain.NodeStatus(timePtr(placed.LastHeartbeatAt), now) == domain.NodeReady {
-			var capacity, external nodeResources
-			_ = json.Unmarshal(placed.Capacity, &capacity)
-			_ = json.Unmarshal(placed.External, &external)
-			members, archOK := clusterScheduleFilter(placed.Arch, placed.Cluster, imageArch)
-			if !archOK {
-				return domain.ErrNoCapacity
-			}
-			cand := domain.NodeCandidate{
-				NodeID: placed.ID, TargetID: placed.TargetID, Ready: true,
-				CapacityCPU: capacity.CPUMillis, CapacityMemory: capacity.MemoryBytes,
-				AllocatedCPU:    placed.AllocatedCpuMillis + external.CPUMillis,
-				AllocatedMemory: placed.AllocatedMemoryBytes + external.MemoryBytes,
-				Members:         members,
-			}
-			if !cand.Fits(inst.CpuMillis, inst.MemoryBytes) {
-				return domain.ErrNoCapacity
-			}
-		}
-		if _, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID}); err != nil {
-			return err
-		}
-		curOp, err := q.LockOperation(ctx, sqlc.LockOperationParams{TenantID: op.TenantID, ID: op.ID})
-		if err != nil {
-			return err
-		}
-		if curOp.CancelRequestedAt.Valid {
-			return errCancelRequested
-		}
-		if ctrl.egress != nil && ctrl.queue != nil {
-			if err := ctrl.queue.EnqueueEgressSync(ctx, tx); err != nil {
-				return err
-			}
-		}
-		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseEnsure})
-		return err
-	})
-}
-
-func BenchmarkSchedulePlacedOpWake_1msRTT(b *testing.B) {
-	now := time.Now().UTC()
-	inst := sqlc.AgentInstance{
-		ID:            "ins_bench",
-		TenantID:      "tnt_1",
-		ProjectID:     "prj_1",
-		InstanceClass: "standard",
-		State:         string(domain.StateHibernated),
-		DesiredState:  "running",
-		TargetID:      text("tgt_pool_0"),
-		NodeID:        text("node_pool_00"),
-		CpuMillis:     2000,
-		MemoryBytes:   4 << 30,
-	}
-	op := sqlc.Operation{
-		ID:             "op_bench",
-		TenantID:       "tnt_1",
-		InstanceID:     "ins_bench",
-		Type:           OpWake,
-		Phase:          phaseSchedule,
-		PhaseStartedAt: pgtype.Timestamptz{Time: now, Valid: true},
-	}
-
-	makeFixture := func() (*scheduleFakeDB, *Controller) {
-		db := newScheduleFakeDB(inst, op)
-		populateFleetFixtures(db, now)
-		db.placedNode = readyPlacedNodeRow("node_pool_00", "tgt_pool_0", "amd64", 16000, 32<<30, 2000, 4<<30, 0, 0, now)
-		db.dbRTT = time.Millisecond
-		db.skipTracking = true
-		return db, newTestScheduleController(b, db, nil)
-	}
-
-	b.Run("Before_LegacyFullScan", func(b *testing.B) {
-		db, ctrl := makeFixture()
-		ctx := context.Background()
-		b.ResetTimer()
-		for range b.N {
-			if err := legacySchedulePlacedOpWake(ctx, ctrl, op, inst); err != nil {
-				b.Fatal(err)
-			}
-		}
-		b.StopTimer()
-		b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		b.ReportMetric(float64(db.dbRTTs.Load())/float64(b.N), "db_rtts/op")
-		b.ReportMetric(float64(db.totalPoolTargetsLocked.Load())/float64(b.N), "pool_targets_locked/op")
-	})
-
-	b.Run("After_FastPath", func(b *testing.B) {
-		db, ctrl := makeFixture()
-		ctx := context.Background()
-		b.ResetTimer()
-		for range b.N {
-			if _, err := ctrl.schedule(ctx, op, inst); err != nil {
-				b.Fatal(err)
-			}
-		}
-		b.StopTimer()
-		b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		b.ReportMetric(float64(db.dbRTTs.Load())/float64(b.N), "db_rtts/op")
-		b.ReportMetric(float64(db.totalPoolTargetsLocked.Load())/float64(b.N), "pool_targets_locked/op")
-	})
 }

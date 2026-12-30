@@ -200,17 +200,6 @@ func GatewayPluginKind(pluginKey string) (string, error) {
 	return "", gatewayErr("plugin_key", "must be opengent, cliproxyapi, new-api, sub2api or litellm")
 }
 
-func IsPlatformOnlyGatewayPlugin(pluginKey string) bool {
-	return pluginKey == GatewayPluginReplay
-}
-
-func CatalogPluginKind(pluginKey string) (string, error) {
-	if pluginKey == GatewayPluginReplay {
-		return GatewayKindNative, nil
-	}
-	return GatewayPluginKind(pluginKey)
-}
-
 var (
 	awsRegionRE       = regexp.MustCompile(`^[a-z]{2}(-[a-z0-9]+)+-\d+$`)
 	gcpProjectIDRE    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)

@@ -482,11 +482,7 @@ func ResolveInstanceArchBuild(ctx context.Context, q *sqlc.Queries, inst sqlc.Ag
 	return domain.ImageBuildCandidate{}, false, nil
 }
 
-func ResolveTargetImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) (sqlc.AgentInstance, error) {
-	return resolveTargetImage(ctx, q, inst, "")
-}
-
-func resolveTargetImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, operationID string) (sqlc.AgentInstance, error) {
+func ResolveTargetImage(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, operationID string) (sqlc.AgentInstance, error) {
 	if inst.NodeID.Valid {
 		return inst, nil
 	}

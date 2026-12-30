@@ -529,16 +529,7 @@ func (s *LifecyclePolicyService) Get(ctx context.Context, level domain.PolicyLev
 			}
 			return authz.CanProject(p, role, authz.ProjectRead)
 		}
-		stepAccessRole := func(q *sqlc.Queries) error {
-			_, qerr := q.GetProjectMemberRole(ctx, sqlc.GetProjectMemberRoleParams{
-				TenantID: sc.TenantID, ProjectID: scopeID, UserID: p.UserID,
-			})
-			if qerr != nil && !errors.Is(qerr, pgx.ErrNoRows) {
-				return qerr
-			}
-			return nil
-		}
-		err = withScopeReadBatch(ctx, s.store, readScope, stepProject, stepProjectRole, stepAccessRole, stepGetPolicy)
+		err = withScopeReadBatch(ctx, s.store, readScope, stepProject, stepProjectRole, stepGetPolicy)
 	case domain.PolicyInstance:
 		var inst sqlc.AgentInstance
 		err = withScopeReadBatch(ctx, s.store, readScope, func(q *sqlc.Queries) error {
@@ -560,16 +551,7 @@ func (s *LifecyclePolicyService) Get(ctx context.Context, level domain.PolicyLev
 				_, qerr = authz.CanInstance(p, role, inst.OwnerID == p.UserID)
 				return qerr
 			}
-			stepInstClass := func(q *sqlc.Queries) error {
-				_, qerr := q.GetInstanceClassByKey(ctx, sqlc.GetInstanceClassByKeyParams{
-					TenantID: inst.TenantID, Key: inst.InstanceClass,
-				})
-				if qerr != nil && !errors.Is(qerr, pgx.ErrNoRows) {
-					return qerr
-				}
-				return nil
-			}
-			err = withScopeReadBatch(ctx, s.store, readScope, stepInstAccess, stepInstClass, stepGetPolicy)
+			err = withScopeReadBatch(ctx, s.store, readScope, stepInstAccess, stepGetPolicy)
 		}
 	default:
 		return nil, fmt.Errorf("get lifecycle policy: %w", invalidArgument("level", fmt.Errorf("unknown level %q", level)))

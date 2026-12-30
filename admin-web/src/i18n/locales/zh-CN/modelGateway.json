@@ -21,7 +21,6 @@
     "sub2api": "Sub2API"
   },
   "pluginHelp": {
-    "native": "选择上游供应商，保存后在「账户」中添加上游 API Key。",
     "external": "填写外部平台的推理地址与凭据，管理连接可选。账户与分组在外部平台维护。"
   },
   "upstreams": {
@@ -372,7 +371,6 @@
     "updated": "已保存",
     "deleted": "已删除",
     "deletedDetached": "已删除，并更新了 {count} 个路由组",
-    "dialogDescription": "自有供应商由平台直接连接上游。外部连接使用已有的 CLIProxyAPI、LiteLLM Proxy、New API 或 Sub2API。",
     "empty": "还没有供应商或外部连接",
     "emptyDescription": "添加自有供应商或外部连接，再把模型加入模型目录。",
     "searchPlaceholder": "按名称或地址搜索供应商…",
@@ -386,8 +384,6 @@
     "hasManagement": "有管理连接",
     "noManagement": "没有管理连接",
     "inAccounts": "在账户中维护",
-    "upstreamUrlHelp": "留空使用官方地址。不能填写本机、链路本地或云元数据地址。",
-    "compatibleUrlHelp": "OpenAI 兼容的上游必须填写地址。",
     "managementLegend": "管理连接（可选）",
     "managementHelp": "用于读取外部平台的账户与模型。地址与凭据须同时填写，清空地址即移除管理连接。",
     "scopeRefHelp": "外部平台中给本租户使用的范围，例如专用分组。选择“单用户凭据”时，填写管理凭据所属的 New API 用户 ID 或用户名。",
@@ -524,8 +520,6 @@
     "keySaved": "已保存，凭据末 4 位为 {last4}",
     "rotate": "轮换 Key",
     "rotateTitle": "轮换 {name} 的 API Key",
-    "rotateDescription": "输入新的上游 API Key。保存后平台立即停用旧的 Key。",
-    "dialogDescription": "上游 API Key 加密保存，保存后不能查看，实例也读不到。",
     "empty": "还没有账户",
     "emptyDescription": "添加上游 API Key 后，发往该供应商的请求会使用这些账户。",
     "toggleStatus": "切换账户 {name} 启停状态",
@@ -545,7 +539,6 @@
     "refreshUsage": "刷新额度",
     "usageRefreshed": "已刷新订阅额度",
     "subscriptionEmptyDescription": "登录订阅账户后即可使用。凭据加密保存，并自动续期。",
-    "quotaTitle": "订阅额度",
     "quotaUnlimited": "无限制",
     "quotaCredits": "有额外点数可用",
     "quotaUsed": "已用 {percent}%",
@@ -661,13 +654,7 @@
   },
   "routeGroups": {
     "create": "新建路由组",
-    "edit": "编辑 {name}",
     "editConfig": "编辑成员与策略",
-    "viewTabs": {
-      "groups": "路由组",
-      "policies": "策略规则",
-      "pii": "PII 脱敏"
-    },
     "policySummaryTitle": "路由策略与高级参数",
     "contentRulesSummary": "{count} 条路由规则",
     "decisionModelSummary": "决策模型：{model}",
@@ -678,8 +665,6 @@
     "disable": "停用",
     "enabled": "已启用",
     "disabled": "已停用",
-    "dialogDescription": "为一个对外模型名配置有序的后端成员。新建后是草稿，添加成员并发布后生效。",
-    "slugHelp": "成员选择模型时看到的名称，在租户内唯一。",
     "renameWarningTitle": "正在使用的会话需要重新选择模型",
     "renameWarning": "保存后新名称立即生效，旧名称 {slug} 立即不可用：正在使用它的会话下次调用模型会失败，需要重新选择。策略与模型 API Key 中的旧名称会自动更新。要平滑切换，请先发布一个新路由组，再停用这个。",
     "empty": "还没有路由组",
@@ -692,30 +677,18 @@
     "fields": {
       "name": "名称",
       "slug": "对外模型名",
-      "description": "说明",
-      "status": "状态",
-      "members": "成员",
-      "draftVersion": "草稿版本",
-      "publishedAt": "发布时间",
-      "strategy": "路由策略"
+      "description": "说明"
     }
   },
   "members": {
     "add": "添加成员",
-    "addDescription": "从模型目录中选择连接、模型与协议。添加后需要保存草稿。",
-    "save": "保存草稿",
     "saved": "草稿已保存",
-    "discard": "放弃修改",
-    "unsaved": "有未保存的修改。保存草稿后才能发布。",
-    "help": "按顺序尝试，前一个成员不可用时使用下一个。修改在发布后生效。",
     "empty": "还没有成员",
     "emptyDescription": "添加至少一个成员后才能发布。",
     "moveUp": "上移第 {n} 个成员",
     "moveDown": "下移第 {n} 个成员",
     "remove": "移除第 {n} 个成员",
-    "selectProvider": "选择供应商或连接",
     "selectModel": "选择模型",
-    "noModels": "该连接的模型目录中没有已启用的模型。",
     "fields": {
       "priority": "顺序",
       "provider": "供应商 / 连接",
@@ -723,20 +696,17 @@
       "protocol": "协议",
       "weight": "权重"
     },
-    "helpWeighted": "按成员权重分配请求，同一成员的多个账户共用该权重。失败时按顺序换到其他成员。修改在发布后生效。",
     "weightLabel": "第 {n} 个成员的权重"
   },
   "projects": {
     "title": "可用项目",
-    "description": "可以使用这个路由组的项目。每个成员的连接都要覆盖这些项目才能发布。",
     "saved": "可用项目已保存"
   },
   "publish": {
     "action": "发布",
     "title": "发布 {name}",
     "description": "将草稿 v{version}（{count, plural, other {# 个成员}}）发布为新版本，立即生效。",
-    "done": "已发布版本 #{n}",
-    "saveFirst": "先保存草稿再发布"
+    "done": "已发布版本 #{n}"
   },
   "revisions": {
     "number": "#{n}",
@@ -758,10 +728,7 @@
   },
   "validation": {
     "name": "请输入名称（不超过 100 个字符）。",
-    "description": "说明不能超过 1000 个字符。",
     "url": "请输入以 http:// 或 https:// 开头的地址，最长 512 个字符，不能包含 ?、# 或用户名密码。",
-    "upstreamProvider": "请选择上游供应商。",
-    "compatibleUrl": "OpenAI 兼容的上游必须填写地址。",
     "inferenceUrl": "请填写推理地址。",
     "inferenceKey": "请填写推理凭据。",
     "managementUrl": "填写管理凭据时也要填写管理地址。",
@@ -775,14 +742,9 @@
     "modelSlug": "对外模型名以字母或数字开头，只能包含字母、数字与 . _ : / @ + -，不超过 128 个字符。",
     "protocols": "请至少选择一个协议。",
     "contextTokens": "请输入不超过 100000000 的整数。",
-    "memberProvider": "请选择供应商或连接。",
-    "memberModel": "请选择模型。",
-    "memberProtocol": "请选择协议。",
-    "memberDuplicate": "已有连接、模型与协议都相同的成员。",
     "weight": "权重为 1–100 的整数。",
     "maxConcurrency": "请输入 0–1000 的整数，或留空使用平台默认值。",
     "maxRpm": "请输入 0–10000 的整数，或留空使用平台默认值。",
-    "currency": "请输入 3 位字母的币种代码，例如 USD。",
     "priceRequired": "设置价格时必须填写。",
     "price": "请输入不超过 1000000 的非负数，最多 10 位小数。",
     "priceRate": "请输入 0 到 100 之间的价格倍率。",
@@ -882,17 +844,10 @@
     }
   },
   "pluginCatalog": {
-    "title": "模型网关插件",
-    "description": "选择本租户可以使用哪些供应商类型。启用后才能新建对应的连接，停用后新请求不再经过它，连接与历史保留。",
-    "platformDescription": "决定租户可以启用哪些模型网关插件。禁止后所有租户的新请求不再经过它，租户的设置与连接保留。",
     "technicalDetails": "技术信息",
     "kinds": {
       "native": "内置",
       "external_connector": "外部服务"
-    },
-    "kindHelp": {
-      "native": "随平台提供，不需要部署外部服务。",
-      "external_connector": "连接由运维人员单独部署的外部服务。"
     },
     "fields": {
       "version": "版本",
@@ -904,11 +859,7 @@
       "source": "来源",
       "verifiedAt": "验证日期",
       "capabilities": "能力",
-      "knownIssues": "已知情况",
-      "connections": "连接",
-      "tenants": "有连接的租户",
-      "platformStatus": "平台状态",
-      "status": "本租户"
+      "knownIssues": "已知情况"
     },
     "digestHelp": "插件清单与兼容性记录的 SHA-256。启动时核对，不一致的插件不能使用。",
     "noLockedVersions": "不适用（随平台发布）",
@@ -1002,7 +953,6 @@
   },
   "external": {
     "title": "额度与用量（后端上报，不用于结算）",
-    "description": "打开页面时实时读取后端自己上报的数字，按后端的单位显示。不计入 OpenGent 的账本，也不分摊到成员。",
     "refresh": "重新读取",
     "capabilitiesLabel": "管理能力",
     "empty": "该连接在当前管理级别下没有可读取的数据。",
@@ -1166,7 +1116,6 @@
       "useTimeValue": "{n} 秒",
       "useTimeStream": "{n} 秒，流式",
       "truncated": "还有更早的请求，可按请求 ID 筛选。",
-      "cost": "费用",
       "cache": "缓存读 / 写 {read} / {write}",
       "account": "账户 {id}",
       "durationValue": "{n} 毫秒",
@@ -1266,7 +1215,6 @@
     "help": "管理级别决定能读取哪些后端数据。“仅推理凭据”不需要管理凭据。“专属后端”使用后端的全局管理凭据，且仅限只服务本租户的后端。",
     "selfHelp": "在 New API 中为本连接单独建一个普通用户，用该用户登录控制台并创建个人访问令牌（nap_…，权限勾选 profile、usage、api_key、wallet），填入管理凭据；“隔离范围”填该用户的 ID 或用户名。保存后由模型网关核对令牌所属用户，一致且不是管理员时才启用。",
     "notOffered": "该类型只能使用推理凭据。",
-    "label": "管理级别",
     "identity": "后端身份：用户 {id}",
     "checkedAt": "核对于 {time}",
     "notChecked": "尚未核对",
@@ -1294,7 +1242,6 @@
   },
   "keyRotation": {
     "title": "推理 Key 轮换",
-    "description": "平台在后端创建新的推理 Key，验证后保存，再删除旧 Key。中途失败时旧 Key 继续可用，已创建的新 Key 会被清理。新 Key 不会显示。",
     "rotate": "轮换推理 Key",
     "unavailable": "该连接不能轮换推理 Key：{reason}",
     "accepted": "已开始轮换 {name} 的推理 Key",
@@ -1373,7 +1320,6 @@
     },
     "subscriptionLockedBadge": "需先开启开关",
     "subscriptionDisabledHint": "原生订阅账户默认关闭：需平台与租户同时开启「允许接入原生订阅账户」后才可保存并登录。",
-    "custom": "自定义",
     "selected": "已应用预设：{name}",
     "clear": "取消预设",
     "empty": "没有匹配的预设模板",
@@ -1412,7 +1358,6 @@
     "slowStarts": "慢启动 {count}/2",
     "recovering": "即将恢复",
     "failures": "失败 {count} 次",
-    "unlimited": "不限",
     "noAccounts": "该连接还没有已启用的账户。",
     "columns": {
       "account": "账户",
@@ -1472,7 +1417,6 @@
     "noCooldown": "正常可调度"
   },
   "policies": {
-    "subtitle": "请求发往上游前，按优先级执行租户的拦截与改写规则。默认只按请求元数据匹配，开启开关后可按内容与正则匹配。",
     "readOnlyNotice": "当前为只读视图（审计员权限）：可以查看策略并运行模拟，不能新增、修改或删除规则。",
     "actions": {
       "create": "新建策略",
@@ -1596,7 +1540,6 @@
       "injectSystemPromptPlaceholder": "请始终遵守公司安全规范作答。",
       "injectSystemPromptDisabled": "需先在平台与租户的模型网关设置中开启系统提示词开关。",
       "actionsHeading": "命中动作（至少配置一项）",
-      "actionKind": "动作类型",
       "actionGuardrail": "护栏改写 / 路由偏好",
       "actionDeny": "派发前拒绝（403 POLICY_DENIED）",
       "denyHelp": "命中的请求被拒绝并返回固定错误码 POLICY_DENIED，不调用上游，也不回显提示词。不能与改写动作同时使用。",
@@ -1689,7 +1632,6 @@
   "gatewaySettings": {
     "trigger": "模型网关设置",
     "title": "模型网关设置",
-    "description": "调整模型网关的安全与运行开关，保存后立即生效。",
     "sections": {
       "protection": "推理防护与隐私",
       "d129": "治理与诊断（按需开启）",
@@ -1711,8 +1653,7 @@
       "pii": "PII 脱敏"
     },
     "legacyHint": "更多安全策略与兼容供应商：",
-    "openLegacy": "兼容供应商",
-    "openSecurity": "全部安全设置"
+    "openLegacy": "兼容供应商"
   },
   "healthOverview": {
     "openRequests": "请求明细",
@@ -1766,8 +1707,6 @@
     "bypass": "跳过脱敏（可信模型）"
   },
   "piiPage": {
-    "title": "PII 脱敏配置",
-    "description": "在请求发往上游前实时脱敏，并在流式回复中还原。自定义词与白名单只按字面匹配。试测不保存、不记录。",
     "masterToggle": "启用租户默认 PII 脱敏",
     "masterHint": "开启后，所有设置为“继承租户默认”的路由组都会在请求发往上游前脱敏。",
     "categoriesHeading": "内置检测类别",
@@ -1799,7 +1738,6 @@
     "limitReached": "最多可配置 100 条自定义词项。",
     "tryIt": {
       "title": "在线试测",
-      "description": "用当前表单中的规则直接试测，无需先保存。不记录任何内容。",
       "inputLabel": "样例文本",
       "inputPlaceholder": "例如：联系 alice@example.com，内网地址 10.20.30.40，密钥 sk-1234567890abcdefghij",
       "run": "运行试测",
@@ -1850,8 +1788,6 @@
       "createProvider": "接入为供应商",
       "providerCreated": "已创建供应商 {name} 并导入发现的模型",
       "signIn": "登录账户",
-      "enable": "启用",
-      "disable": "停用",
       "updated": "已更新插件 {name}",
       "uninstall": "卸载",
       "uninstalled": "已卸载插件 {name}",

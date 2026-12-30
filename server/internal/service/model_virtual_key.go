@@ -985,13 +985,6 @@ func (s *ModelVirtualKeyAuthService) SetCacheTTL(d time.Duration) {
 	s.cacheTTL.Store(int64(d))
 }
 
-func (s *ModelVirtualKeyAuthService) SetCacheMaxEntries(n int) {
-	if s == nil {
-		return
-	}
-	s.cacheMaxEntries.Store(int64(n))
-}
-
 func (s *ModelVirtualKeyAuthService) EnableSingleProcessCache() {
 	if s == nil {
 		return

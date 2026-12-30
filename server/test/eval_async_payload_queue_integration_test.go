@@ -18,7 +18,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/require"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -196,7 +196,7 @@ func TestGatewayAsyncEvalPayloadQueueEpochFencingAndGracefulDrain(t *testing.T) 
 			MaxAttempts: 1, AffinityTTL: time.Hour,
 		},
 	}
-	proxy, err := app.NewCredentialProxy(gcfg, db, lp.built.CA, clock.Real{}, discard)
+	proxy, err := gatewayapp.NewCredentialProxy(gcfg, db, lp.built.CA, clock.Real{}, discard)
 	require.NoError(t, err)
 	require.NotNil(t, proxy.ModelGateway)
 	asyncQueue, ok := proxy.ModelGateway.EvalPayloads.(*gateway.AsyncEvalPayloadQueue)

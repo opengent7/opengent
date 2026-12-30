@@ -261,42 +261,38 @@ func BenchmarkExtractPromptText(b *testing.B) {
 	ant1MB := buildHugeAgentPayload(wire.Anthropic, 1<<20, 40)
 	chat1MB := buildHugeAgentPayload(wire.Chat, 1<<20, 40)
 
-	b.Run("Anthropic_1MB_64KB", func(b *testing.B) {
-		b.SetBytes(int64(len(ant1MB)))
-		b.ReportAllocs()
-		b.ResetTimer()
-		for range b.N {
-			s := ExtractPromptText(wire.Anthropic, ant1MB, 64<<10)
-			if len(s) != 64<<10 {
-				b.Fatalf("len=%d want %d", len(s), 64<<10)
-			}
-		}
-	})
-
-	b.Run("Chat_1MB_64KB", func(b *testing.B) {
-		b.SetBytes(int64(len(chat1MB)))
-		b.ReportAllocs()
-		b.ResetTimer()
-		for range b.N {
-			s := ExtractPromptText(wire.Chat, chat1MB, 64<<10)
-			if len(s) != 64<<10 {
-				b.Fatalf("len=%d want %d", len(s), 64<<10)
-			}
-		}
-	})
-
-	var fieldBuf [32]wire.TopLevelField
-	fn, fOver, fok := wire.ScanTopLevelFields(ant1MB, fieldBuf[:])
-	if !fok || fOver {
-		b.Fatalf("scan top fields failed")
+	var antFieldBuf [32]wire.TopLevelField
+	antN, antOver, antOK := wire.ScanTopLevelFields(ant1MB, antFieldBuf[:])
+	if !antOK || antOver {
+		b.Fatalf("scan anthropic top fields failed")
 	}
-	antFields := fieldBuf[:fn]
+	antFields := antFieldBuf[:antN]
+
+	var chatFieldBuf [32]wire.TopLevelField
+	chatN, chatOver, chatOK := wire.ScanTopLevelFields(chat1MB, chatFieldBuf[:])
+	if !chatOK || chatOver {
+		b.Fatalf("scan chat top fields failed")
+	}
+	chatFields := chatFieldBuf[:chatN]
+
 	b.Run("Anthropic_1MB_64KB_FromFields", func(b *testing.B) {
 		b.SetBytes(64 << 10)
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
 			s := ExtractPromptTextFromFields(wire.Anthropic, ant1MB, antFields, 64<<10)
+			if len(s) != 64<<10 {
+				b.Fatalf("len=%d want %d", len(s), 64<<10)
+			}
+		}
+	})
+
+	b.Run("Chat_1MB_64KB_FromFields", func(b *testing.B) {
+		b.SetBytes(64 << 10)
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			s := ExtractPromptTextFromFields(wire.Chat, chat1MB, chatFields, 64<<10)
 			if len(s) != 64<<10 {
 				b.Fatalf("len=%d want %d", len(s), 64<<10)
 			}

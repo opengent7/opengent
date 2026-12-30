@@ -209,7 +209,6 @@
     "trialColumns": {
       "trial": "Trial",
       "arm": "Variant",
-      "target": "Machine",
       "sandbox": "Temporary sandbox",
       "seed": "Starting code",
       "drive": "Background execution",
@@ -307,7 +306,6 @@
     "failed": "Failed",
     "failureReason": "Failure reason",
     "verifyRecipeId": "Verification command",
-    "verifyDigest": "Verification command digest",
     "verifyExit": "Exit code",
     "verifyDuration": "Duration",
     "verifyCounts": "Checks (passed / failed / skipped)",

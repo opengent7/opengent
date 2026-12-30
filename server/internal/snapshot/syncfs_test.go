@@ -162,7 +162,7 @@ func TestUnpackTarOutsideStagedRestore(t *testing.T) {
 	}
 
 	dst := restoreRoots(t)
-	if err := unpackTar(bytes.NewReader(archive.Bytes()), dst); err != nil {
+	if err := unpackTarWithSync(bytes.NewReader(archive.Bytes()), dst, true); err != nil {
 		t.Fatal(err)
 	}
 	checkRestoreFile(t, filepath.Join(dst["home"], "a.txt"), "alpha")

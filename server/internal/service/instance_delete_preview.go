@@ -86,28 +86,6 @@ func classifyInstanceDelete(
 	return DeleteOutcomeGracePeriod, effectiveGrace
 }
 
-func mergePreviewLifecycleRows(rows []sqlc.LifecyclePolicy) (domain.Lifecycle, error) {
-	byLevel := map[domain.PolicyLevel]sqlc.LifecyclePolicy{}
-	for _, r := range rows {
-		if r.ScopeID != "" {
-			byLevel[domain.PolicyLevel(r.Level)] = r
-		}
-	}
-	var layers []domain.PolicyLayer
-	for _, lv := range domain.PolicyLevels {
-		r, ok := byLevel[lv]
-		if !ok {
-			continue
-		}
-		st, err := domain.ParseLifecycleSettings(r.Settings)
-		if err != nil {
-			return domain.Lifecycle{}, fmt.Errorf("policy %s: %w", r.ID, err)
-		}
-		layers = append(layers, domain.PolicyLayer{Level: lv, Settings: st, Bounded: r.Bounded})
-	}
-	return domain.MergeLifecycle(layers), nil
-}
-
 type deletePreviewAuthorizedInstance struct {
 	inst       sqlc.AgentInstance
 	state      domain.InstanceState
@@ -396,11 +374,11 @@ func (s *InstanceService) PreviewDelete(ctx context.Context, instanceIDs []strin
 			if err != nil {
 				return nil, fmt.Errorf("preview delete instances: %w", instanceErr(err))
 			}
-			policy, perr := mergePreviewLifecycleRows(policyRows)
+			layers, perr := parseLifecycleLayers(policyRows, "")
 			if perr != nil {
 				return nil, fmt.Errorf("preview delete instances: %w", instanceErr(perr))
 			}
-			it.graceHours = policy.DeletionGraceHours
+			it.graceHours = domain.MergeLifecycle(layers).DeletionGraceHours
 		} else {
 			var (
 				classes  []sqlc.InstanceClass

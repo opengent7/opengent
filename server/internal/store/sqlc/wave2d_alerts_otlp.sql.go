@@ -268,20 +268,34 @@ func (q *Queries) InsertAlertDelivery(ctx context.Context, arg InsertAlertDelive
 }
 
 const listAlertChannels = `-- name: ListAlertChannels :many
-SELECT id, tenant_id, name, channel_type, enabled, events, config_enc, config_meta, created_by, created_at, updated_at FROM alert_channels
+SELECT id, tenant_id, name, channel_type, enabled, events, config_meta, created_by, created_at, updated_at
+FROM alert_channels
 WHERE tenant_id = $1
 ORDER BY created_at DESC, id DESC
 `
 
-func (q *Queries) ListAlertChannels(ctx context.Context, tenantID string) ([]AlertChannel, error) {
+type ListAlertChannelsRow struct {
+	ID          string
+	TenantID    string
+	Name        string
+	ChannelType string
+	Enabled     bool
+	Events      []string
+	ConfigMeta  []byte
+	CreatedBy   string
+	CreatedAt   pgtype.Timestamptz
+	UpdatedAt   pgtype.Timestamptz
+}
+
+func (q *Queries) ListAlertChannels(ctx context.Context, tenantID string) ([]ListAlertChannelsRow, error) {
 	rows, err := q.db.Query(ctx, listAlertChannels, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []AlertChannel{}
+	items := []ListAlertChannelsRow{}
 	for rows.Next() {
-		var i AlertChannel
+		var i ListAlertChannelsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -289,7 +303,6 @@ func (q *Queries) ListAlertChannels(ctx context.Context, tenantID string) ([]Ale
 			&i.ChannelType,
 			&i.Enabled,
 			&i.Events,
-			&i.ConfigEnc,
 			&i.ConfigMeta,
 			&i.CreatedBy,
 			&i.CreatedAt,
@@ -493,20 +506,37 @@ func (q *Queries) ListEnabledTenantOTLPExportersByTenants(ctx context.Context, d
 }
 
 const listTenantOTLPExporters = `-- name: ListTenantOTLPExporters :many
-SELECT id, tenant_id, name, endpoint, protocol, enabled, headers_enc, headers_meta, export_traces, export_metrics, include_bodies, created_by, created_at, updated_at FROM tenant_otlp_exporters
+SELECT id, tenant_id, name, endpoint, protocol, enabled, headers_meta, export_traces, export_metrics, include_bodies, created_by, created_at, updated_at
+FROM tenant_otlp_exporters
 WHERE tenant_id = $1
 ORDER BY created_at DESC, id DESC
 `
 
-func (q *Queries) ListTenantOTLPExporters(ctx context.Context, tenantID string) ([]TenantOtlpExporter, error) {
+type ListTenantOTLPExportersRow struct {
+	ID            string
+	TenantID      string
+	Name          string
+	Endpoint      string
+	Protocol      string
+	Enabled       bool
+	HeadersMeta   []byte
+	ExportTraces  bool
+	ExportMetrics bool
+	IncludeBodies bool
+	CreatedBy     string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
+func (q *Queries) ListTenantOTLPExporters(ctx context.Context, tenantID string) ([]ListTenantOTLPExportersRow, error) {
 	rows, err := q.db.Query(ctx, listTenantOTLPExporters, tenantID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []TenantOtlpExporter{}
+	items := []ListTenantOTLPExportersRow{}
 	for rows.Next() {
-		var i TenantOtlpExporter
+		var i ListTenantOTLPExportersRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.TenantID,
@@ -514,7 +544,6 @@ func (q *Queries) ListTenantOTLPExporters(ctx context.Context, tenantID string) 
 			&i.Endpoint,
 			&i.Protocol,
 			&i.Enabled,
-			&i.HeadersEnc,
 			&i.HeadersMeta,
 			&i.ExportTraces,
 			&i.ExportMetrics,

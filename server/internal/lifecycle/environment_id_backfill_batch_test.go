@@ -95,7 +95,6 @@ type envBackfillFakeTx struct {
 	rows           []sqlc.ListEnvironmentConfirmingInstancesRow
 	listErr        error
 	insertErr      func(callNum int, batchLen int) error
-	rttDelay       time.Duration
 	countRTTs      bool
 	scopes         []store.Scope
 	listCalls      []envBackfillListCall
@@ -111,9 +110,6 @@ type envBackfillFakeTx struct {
 func (t *envBackfillFakeTx) sleepRTT() {
 	if t.countRTTs {
 		t.dbRTTs.Add(1)
-	}
-	if t.rttDelay > 0 {
-		time.Sleep(t.rttDelay)
 	}
 }
 

@@ -25,10 +25,6 @@ function randomId(): string {
 
 const TAB_ID = randomId();
 
-export function getTabId(): string {
-  return TAB_ID;
-}
-
 function safeLocalStorage(): Storage | undefined {
   try {
     return typeof window !== "undefined" ? window.localStorage : undefined;

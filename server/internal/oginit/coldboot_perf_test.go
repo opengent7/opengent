@@ -1806,7 +1806,7 @@ printf '{"sessionId":"sess-1","token":"tok-bench","expiresAt":"%s"}\n'
 			if err != nil {
 				b.Fatal(err)
 			}
-			if _, err := fetchManagedProjection(ctx, a.Port, tok, p); err != nil {
+			if _, _, err := fetchManagedProjectionWithClient(ctx, NewT3LoopbackClient(10*time.Second), a.Port, tok, p); err != nil {
 				b.Fatal(err)
 			}
 		}

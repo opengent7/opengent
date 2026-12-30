@@ -26,97 +26,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errMGReadBatchQueued = errors.New("test: sqlc query queued into model gateway read batch")
-
-type mgReadCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type mgReadCaptureDBTX struct {
-	queries []mgReadCapturedQuery
-}
-
-func (c *mgReadCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, mgReadCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errMGReadBatchQueued
-}
-
-func (c *mgReadCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, mgReadCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errMGReadBatchQueued
-}
-
-func (c *mgReadCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, mgReadCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return mgReadCaptureRow{}
-}
-
-type mgReadCaptureRow struct{}
-
-func (mgReadCaptureRow) Scan(_ ...any) error { return errMGReadBatchQueued }
-
-type mgReadReplayDBTX struct {
-	db       *mgReadFakeDB
-	captured []mgReadCapturedQuery
-	used     int
-}
-
-func (r *mgReadReplayDBTX) nextCaptured() (mgReadCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return mgReadCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *mgReadReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *mgReadReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *mgReadReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return errRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type mgReadCountingDBTX struct {
-	db     *mgReadFakeDB
-	onCall func()
-}
-
-func (c *mgReadCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *mgReadCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *mgReadCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type mgReadScalarRow[T any] struct {
 	val T
@@ -202,8 +114,7 @@ func (r *mgReadStructRows[T]) Conn() *pgx.Conn        { return nil }
 func (r *mgReadStructRows[T]) TypeMap() *pgtype.Map   { return nil }
 
 type mgReadFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	gatewaySettingsRaw []byte
 	securityPolicyRaw  map[string][]byte
@@ -254,9 +165,7 @@ func (d *mgReadFakeDB) queryErr(name string) error {
 
 func (d *mgReadFakeDB) recordQuery(name string) {
 	d.queries.Add(1)
-	if d.skipHistory {
-		return
-	}
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.queryOrder = append(d.queryOrder, name)
@@ -398,9 +307,9 @@ func (d *mgReadFakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.
 		_, _ = args[0].(string)
 		secretID, _ := args[1].(string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastSecretLookups = append(d.lastSecretLookups, secretID)
-		}
+
+		d.lastSecretLookups = append(d.lastSecretLookups, secretID)
+
 		qErr := d.queryErr("GetModelGatewaySecretLast4")
 		if qErr == nil && d.secretErrByID != nil {
 			qErr = d.secretErrByID[secretID]
@@ -726,9 +635,9 @@ func (d *mgReadFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 		d.recordQuery("ListModelGatewaySecretLast4ByIDs")
 		reqIDs, _ := args[1].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastSecretIDsBatch = slices.Clone(reqIDs)
-		}
+
+		d.lastSecretIDsBatch = slices.Clone(reqIDs)
+
 		qErr := d.queryErr("ListModelGatewaySecretLast4ByIDs")
 		l4Map := make(map[string]string, len(d.secretLast4))
 		for k, v := range d.secretLast4 {
@@ -754,10 +663,10 @@ func (d *mgReadFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 		cursorID, _ := args[3].(string)
 		limit, _ := args[4].(int32)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastOpCursorAt = cursorAt
-			d.lastOpCursorID = cursorID
-		}
+
+		d.lastOpCursorAt = cursorAt
+		d.lastOpCursorID = cursorID
+
 		qErr := d.queryErr("ListModelGatewayProviderOperations")
 		items := slices.Clone(d.gatewayOperations)
 		d.mu.Unlock()
@@ -786,9 +695,9 @@ func (d *mgReadFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 		projectFilter, _ := args[2].(pgtype.Text)
 		limit, _ := args[5].(int32)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastVKListUserFilter = userFilter
-		}
+
+		d.lastVKListUserFilter = userFilter
+
 		qErr := d.queryErr("ListModelVirtualKeys")
 		items := slices.Clone(d.virtualKeys)
 		d.mu.Unlock()
@@ -819,11 +728,11 @@ func (d *mgReadFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 		monthStart, _ := args[1].(pgtype.Timestamptz)
 		keyIDs, _ := args[3].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastVKUsageDayStart = dayStart
-			d.lastVKUsageMonth = monthStart
-			d.lastVKUsageKeyIDs = slices.Clone(keyIDs)
-		}
+
+		d.lastVKUsageDayStart = dayStart
+		d.lastVKUsageMonth = monthStart
+		d.lastVKUsageKeyIDs = slices.Clone(keyIDs)
+
 		qErr := d.queryErr("ListVirtualKeysLLMUsageBudgetWindows")
 		items := slices.Clone(d.virtualKeyUsage)
 		d.mu.Unlock()
@@ -913,9 +822,7 @@ func (d *mgReadFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Ro
 }
 
 type mgReadBaseStore struct {
-	db          *mgReadFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *mgReadFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -930,9 +837,6 @@ type mgReadBaseStore struct {
 
 func (s *mgReadBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *mgReadBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -940,7 +844,7 @@ func (s *mgReadBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 func (s *mgReadBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.txs.Add(1)
 	s.addRTT(1)
-	err := fn(sqlc.New(&mgReadCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -948,13 +852,13 @@ func (s *mgReadBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) err
 func (s *mgReadBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&mgReadCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -988,55 +892,17 @@ func (s *mgReadBatchStore) WithScopeReadBatch(_ context.Context, scope store.Sco
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &mgReadCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errMGReadBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.txs.Add(1)
+		s.addRTT(1)
 		return nil
-	}
-
-	s.txs.Add(1)
-	s.addRTT(1)
-
-	repDB := &mgReadReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type mgReadMode struct {

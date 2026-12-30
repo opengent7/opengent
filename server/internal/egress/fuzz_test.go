@@ -58,7 +58,11 @@ func FuzzSniffHost(f *testing.F) {
 	f.Add([]byte{0x16, 0x03, 0x01, 0xff, 0xff})
 	f.Add([]byte{})
 	f.Fuzz(func(t *testing.T, data []byte) {
-		host, prefix := sniffHost(scriptConn{r: bytes.NewReader(data)})
+		host, prefix, sb := sniffHostPooled(scriptConn{r: bytes.NewReader(data)})
+		if sb != nil {
+			prefix = bytes.Clone(prefix)
+			putTLSSniffBuf(sb)
+		}
 		if len(prefix) > maxSniffBytes {
 			t.Fatalf("read %d bytes, limit %d", len(prefix), maxSniffBytes)
 		}

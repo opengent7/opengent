@@ -25,38 +25,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errAdminReadsBatchQueued = errors.New("test: sqlc query queued into admin read batch")
-
-type adminReadsCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type adminReadsCaptureDBTX struct {
-	queries []adminReadsCapturedQuery
-}
-
-func (c *adminReadsCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, adminReadsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errAdminReadsBatchQueued
-}
-
-func (c *adminReadsCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, adminReadsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errAdminReadsBatchQueued
-}
-
-func (c *adminReadsCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, adminReadsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return adminReadsCaptureRow{}
-}
-
-type adminReadsCaptureRow struct{}
-
-func (adminReadsCaptureRow) Scan(_ ...any) error { return errAdminReadsBatchQueued }
 
 type adminReadsStructRow[T any] struct {
 	val T
@@ -72,65 +43,6 @@ type adminReadsErrRow struct {
 
 func (r adminReadsErrRow) Scan(_ ...any) error { return r.err }
 
-type adminReadsReplayDBTX struct {
-	db       *adminReadsFakeDB
-	captured []adminReadsCapturedQuery
-	used     int
-}
-
-func (r *adminReadsReplayDBTX) nextCaptured() (adminReadsCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return adminReadsCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *adminReadsReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *adminReadsReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *adminReadsReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return adminReadsErrRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type adminReadsCountingDBTX struct {
-	db     *adminReadsFakeDB
-	onCall func()
-}
-
-func (c *adminReadsCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *adminReadsCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *adminReadsCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type adminRecordedAudit struct {
 	ID           string
 	TenantID     string
@@ -145,8 +57,7 @@ type adminRecordedAudit struct {
 }
 
 type adminReadsFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	serviceAccountRows []sqlc.ListServiceAccountsRow
 	serviceAccounts    []sqlc.ServiceAccount
@@ -190,7 +101,7 @@ func (d *adminReadsFakeDB) Exec(ctx context.Context, sql string, args ...any) (p
 		d.insertAuditLogCalls.Add(1)
 		d.mu.Lock()
 		err := d.insertAuditLogErr
-		if err == nil && !d.skipHistory && len(args) == 13 {
+		if err == nil && len(args) == 13 {
 			id, _ := args[0].(string)
 			tid, _ := args[1].(pgtype.Text)
 			actorType, _ := args[2].(string)
@@ -238,9 +149,9 @@ func (d *adminReadsFakeDB) QueryRow(ctx context.Context, sql string, args ...any
 			ID:       args[1].(string),
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastGetSAParams = append(d.lastGetSAParams, p)
-		}
+
+		d.lastGetSAParams = append(d.lastGetSAParams, p)
+
 		qErr := d.getServiceAccountErr
 		sas := slices.Clone(d.serviceAccounts)
 		d.mu.Unlock()
@@ -275,9 +186,9 @@ func (d *adminReadsFakeDB) Query(ctx context.Context, sql string, args ...any) (
 			ID:       args[2].(pgtype.Text),
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastListSAParams = append(d.lastListSAParams, p)
-		}
+
+		d.lastListSAParams = append(d.lastListSAParams, p)
+
 		qErr := d.listServiceAccountsErr
 		src := d.serviceAccountRows
 		d.mu.Unlock()
@@ -306,9 +217,9 @@ func (d *adminReadsFakeDB) Query(ctx context.Context, sql string, args ...any) (
 			Now:    args[1].(pgtype.Timestamptz),
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastListTokenParams = append(d.lastListTokenParams, p)
-		}
+
+		d.lastListTokenParams = append(d.lastListTokenParams, p)
+
 		qErr := d.listUserAPITokensErr
 		src := d.apiTokens
 		d.mu.Unlock()
@@ -341,9 +252,9 @@ func (d *adminReadsFakeDB) Query(ctx context.Context, sql string, args ...any) (
 			PageLimit:      args[5].(int32),
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastListMembersParams = append(d.lastListMembersParams, p)
-		}
+
+		d.lastListMembersParams = append(d.lastListMembersParams, p)
+
 		qErr := d.listMembersErr
 		src := d.members[p.TenantID]
 		d.mu.Unlock()
@@ -389,9 +300,9 @@ func (d *adminReadsFakeDB) Query(ctx context.Context, sql string, args ...any) (
 			Now:      args[1].(pgtype.Timestamptz),
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastListInviteParams = append(d.lastListInviteParams, p)
-		}
+
+		d.lastListInviteParams = append(d.lastListInviteParams, p)
+
 		qErr := d.listInvitationsErr
 		src := d.invitations
 		d.mu.Unlock()
@@ -429,9 +340,9 @@ func (d *adminReadsFakeDB) Query(ctx context.Context, sql string, args ...any) (
 			PageLimit:       args[10].(int32),
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastListAuditParams = append(d.lastListAuditParams, p)
-		}
+
+		d.lastListAuditParams = append(d.lastListAuditParams, p)
+
 		qErr := d.listAuditLogsErr
 		src := d.auditLogs
 		d.mu.Unlock()
@@ -497,9 +408,7 @@ func unescapeLikeForTest(s string) string {
 }
 
 type adminReadsBaseStore struct {
-	db          *adminReadsFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *adminReadsFakeDB
 
 	mu               sync.Mutex
 	withScopeScopes  []store.Scope
@@ -516,9 +425,6 @@ type adminReadsBaseStore struct {
 
 func (s *adminReadsBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *adminReadsBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -532,13 +438,13 @@ func (s *adminReadsBaseStore) WithScope(ctx context.Context, scope store.Scope, 
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&adminReadsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -551,13 +457,13 @@ func (s *adminReadsBaseStore) WithScopeTx(ctx context.Context, scope store.Scope
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScope = append(s.withScopeTxScope, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeTxScope = append(s.withScopeTxScope, scope)
+	s.mu.Unlock()
+
 	s.addRTT(2)
-	err := fn(sqlc.New(&adminReadsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	if err != nil {
 		return err
 	}
@@ -579,62 +485,26 @@ func (s *adminReadsBatchStore) WithScopeReadBatch(ctx context.Context, scope sto
 	}
 	scope.ReadOnly = true
 
-	capDB := &adminReadsCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(captured []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errAdminReadsBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
 
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		capturedSQL := make([]string, len(capDB.queries))
-		for i, q := range capDB.queries {
-			capturedSQL[i] = q.sql
+		s.batchCalls.Add(1)
+
+		capturedSQL := make([]string, len(captured))
+		for i, q := range captured {
+			capturedSQL[i] = q.SQL
 		}
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.batchCapturedSQL = append(s.batchCapturedSQL, capturedSQL)
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &adminReadsReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type adminReadsStoreMode struct {

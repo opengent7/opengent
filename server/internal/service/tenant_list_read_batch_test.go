@@ -20,37 +20,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errTenantListBatchQueued = errors.New("test: sqlc query queued into tenant list read batch")
-
-type tenantListCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type tenantListCaptureDBTX struct {
-	queries []tenantListCapturedQuery
-}
-
-func (c *tenantListCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, tenantListCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errTenantListBatchQueued
-}
-
-func (c *tenantListCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, tenantListCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errTenantListBatchQueued
-}
-
-func (c *tenantListCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, tenantListCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return tenantListCaptureRow{}
-}
-
-type tenantListCaptureRow struct{}
-
-func (tenantListCaptureRow) Scan(_ ...any) error { return errTenantListBatchQueued }
 
 type tenantListErrorRow struct{ err error }
 
@@ -116,65 +87,6 @@ func (r *tenantListSliceRows[T]) Scan(dest ...any) error {
 	return scanTenantListStruct(r.rows[r.idx-1], dest)
 }
 
-type tenantListReplayDBTX struct {
-	db       *tenantListFakeDB
-	captured []tenantListCapturedQuery
-	used     int
-}
-
-func (r *tenantListReplayDBTX) nextCaptured() (tenantListCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return tenantListCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *tenantListReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *tenantListReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *tenantListReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return tenantListErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type tenantListCountingDBTX struct {
-	db     *tenantListFakeDB
-	onCall func()
-}
-
-func (c *tenantListCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *tenantListCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *tenantListCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type tenantListFakeDB struct {
 	mu sync.Mutex
 
@@ -184,7 +96,6 @@ type tenantListFakeDB struct {
 	listTenantsErr  error
 	countTenantsErr error
 	listPlansErr    error
-	skipHistory     bool
 
 	queries          atomic.Int64
 	countTenantCalls atomic.Int64
@@ -251,11 +162,11 @@ func (db *tenantListFakeDB) Query(ctx context.Context, query string, args ...any
 			AfterID:        args[5].(pgtype.Text),
 			PageLimit:      args[6].(int32),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.listParams = append(db.listParams, p)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.listParams = append(db.listParams, p)
+		db.mu.Unlock()
+
 		if db.listTenantsErr != nil {
 			return nil, db.listTenantsErr
 		}
@@ -302,11 +213,11 @@ func (db *tenantListFakeDB) QueryRow(ctx context.Context, query string, args ...
 			PlanID: args[2].(pgtype.Text),
 			Ids:    args[3].([]string),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.countParams = append(db.countParams, p)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.countParams = append(db.countParams, p)
+		db.mu.Unlock()
+
 		if db.countTenantsErr != nil {
 			return tenantListCountRow{err: db.countTenantsErr}
 		}
@@ -317,9 +228,7 @@ func (db *tenantListFakeDB) QueryRow(ctx context.Context, query string, args ...
 }
 
 type tenantListBaseStore struct {
-	db          *tenantListFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *tenantListFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -333,9 +242,6 @@ type tenantListBaseStore struct {
 
 func (s *tenantListBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *tenantListBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -349,13 +255,13 @@ func (s *tenantListBaseStore) WithScope(ctx context.Context, scope store.Scope, 
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&tenantListCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -368,11 +274,11 @@ func (s *tenantListBaseStore) WithScopeTx(ctx context.Context, scope store.Scope
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -390,54 +296,20 @@ func (s *tenantListBatchStore) WithScopeReadBatch(ctx context.Context, scope sto
 	}
 	scope.ReadOnly = true
 
-	capDB := &tenantListCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errTenantListBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &tenantListReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type tenantListStoreMode struct {
@@ -890,68 +762,4 @@ func TestTenantServiceList_AuthInvalidTokenAndCanceledContext(t *testing.T) {
 			}
 		})
 	}
-}
-
-func benchmarkTenantListReadModes(b *testing.B, beforeLabel string, in TenantListInput) {
-	b.Helper()
-	const rttDelay = 2 * time.Millisecond
-	ctx := tenantListPlatformAdminCtx("usr_sa_bench")
-
-	b.Run("2msRTT", func(b *testing.B) {
-		b.Run(beforeLabel, func(b *testing.B) {
-			db := sampleTenantListFixture()
-			db.skipHistory = true
-			st := &tenantListFallbackStore{
-				tenantListBaseStore: tenantListBaseStore{
-					db:          db,
-					rttDelay:    rttDelay,
-					skipHistory: true,
-				},
-			}
-			svc := NewTenantService(st, nil, nil, nil)
-
-			b.ResetTimer()
-			for range b.N {
-				if _, err := svc.List(ctx, in); err != nil {
-					b.Fatalf("TenantService.List failed: %v", err)
-				}
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
-			b.ReportMetric(float64(st.withScopeCalls.Load()+st.batchCalls.Load())/float64(b.N), "txs/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		})
-
-		b.Run("After_WithScopeReadBatch_1RTT", func(b *testing.B) {
-			db := sampleTenantListFixture()
-			db.skipHistory = true
-			st := &tenantListBatchStore{
-				tenantListBaseStore: tenantListBaseStore{
-					db:          db,
-					rttDelay:    rttDelay,
-					skipHistory: true,
-				},
-			}
-			svc := NewTenantService(st, nil, nil, nil)
-
-			b.ResetTimer()
-			for range b.N {
-				if _, err := svc.List(ctx, in); err != nil {
-					b.Fatalf("TenantService.List failed: %v", err)
-				}
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
-			b.ReportMetric(float64(st.withScopeCalls.Load()+st.batchCalls.Load())/float64(b.N), "txs/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		})
-	})
-}
-
-func BenchmarkTenantServiceList_IncludeTotal(b *testing.B) {
-	benchmarkTenantListReadModes(b, "Before_WithScope_5RTTs", TenantListInput{IncludeTotal: true, PageSize: 20})
-}
-
-func BenchmarkTenantServiceList_NoTotal(b *testing.B) {
-	benchmarkTenantListReadModes(b, "Before_WithScope_4RTTs", TenantListInput{IncludeTotal: false, PageSize: 20})
 }

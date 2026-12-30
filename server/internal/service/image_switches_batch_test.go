@@ -22,38 +22,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
-
-var errNodeSettingsBatchQueued = errors.New("test: sqlc query queued into node settings read batch")
-
-type nodeSettingsCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type nodeSettingsCaptureDBTX struct {
-	queries []nodeSettingsCapturedQuery
-}
-
-func (c *nodeSettingsCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, nodeSettingsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errNodeSettingsBatchQueued
-}
-
-func (c *nodeSettingsCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, nodeSettingsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errNodeSettingsBatchQueued
-}
-
-func (c *nodeSettingsCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, nodeSettingsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nodeSettingsCaptureRow{}
-}
-
-type nodeSettingsCaptureRow struct{}
-
-func (nodeSettingsCaptureRow) Scan(_ ...any) error { return errNodeSettingsBatchQueued }
 
 type nodeSettingsRow struct {
 	val any
@@ -97,65 +68,6 @@ func (r *nodeSettingsRows) Scan(dest ...any) error {
 	return scanStructFields(r.rows[r.idx-1], dest...)
 }
 
-type nodeSettingsReplayDBTX struct {
-	db       *nodeSettingsFakeDB
-	captured []nodeSettingsCapturedQuery
-	used     int
-}
-
-func (r *nodeSettingsReplayDBTX) nextCaptured() (nodeSettingsCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return nodeSettingsCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *nodeSettingsReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *nodeSettingsReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *nodeSettingsReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nodeSettingsRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type nodeSettingsCountingDBTX struct {
-	db     *nodeSettingsFakeDB
-	onCall func()
-}
-
-func (c *nodeSettingsCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *nodeSettingsCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *nodeSettingsCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type nodeSettingsBatchUpdateRecord struct {
 	Hash      string
 	TenantIDs []string
@@ -163,8 +75,7 @@ type nodeSettingsBatchUpdateRecord struct {
 }
 
 type nodeSettingsFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	platformSettings sqlc.PlatformSetting
 	settingsErr      error
@@ -190,26 +101,26 @@ func (db *nodeSettingsFakeDB) Exec(ctx context.Context, query string, args ...an
 		return pgconn.CommandTag{}, err
 	}
 	db.queries.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.sqls = append(db.sqls, query)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.sqls = append(db.sqls, query)
+	db.mu.Unlock()
+
 	if strings.Contains(query, "-- name: BatchSetNodeSettingsHash :exec") {
 		db.batchWriteQ.Add(1)
 		if db.batchSetErr != nil {
 			return pgconn.CommandTag{}, db.batchSetErr
 		}
-		if !db.skipHistory {
-			rec := nodeSettingsBatchUpdateRecord{
-				Hash:      args[0].(string),
-				TenantIDs: append([]string(nil), args[1].([]string)...),
-				NodeIDs:   append([]string(nil), args[2].([]string)...),
-			}
-			db.mu.Lock()
-			db.writeBatch = append(db.writeBatch, rec)
-			db.mu.Unlock()
+
+		rec := nodeSettingsBatchUpdateRecord{
+			Hash:      args[0].(string),
+			TenantIDs: append([]string(nil), args[1].([]string)...),
+			NodeIDs:   append([]string(nil), args[2].([]string)...),
 		}
+		db.mu.Lock()
+		db.writeBatch = append(db.writeBatch, rec)
+		db.mu.Unlock()
+
 		return pgconn.NewCommandTag("UPDATE"), nil
 	}
 	return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec in NodeSettingsSyncer.SyncNodeSettings: %s", query)
@@ -220,16 +131,16 @@ func (db *nodeSettingsFakeDB) Query(ctx context.Context, query string, args ...a
 		return nil, err
 	}
 	db.queries.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.sqls = append(db.sqls, query)
-		if len(args) > 0 {
-			if cutoff, ok := args[0].(pgtype.Timestamptz); ok {
-				db.cutoffs = append(db.cutoffs, cutoff)
-			}
+
+	db.mu.Lock()
+	db.sqls = append(db.sqls, query)
+	if len(args) > 0 {
+		if cutoff, ok := args[0].(pgtype.Timestamptz); ok {
+			db.cutoffs = append(db.cutoffs, cutoff)
 		}
-		db.mu.Unlock()
 	}
+	db.mu.Unlock()
+
 	if strings.Contains(query, "-- name: ListNodeSettingsNodes :many") {
 		db.listNodesQ.Add(1)
 		if db.listNodesErr != nil {
@@ -249,11 +160,11 @@ func (db *nodeSettingsFakeDB) QueryRow(ctx context.Context, query string, _ ...a
 		return nodeSettingsRow{err: err}
 	}
 	db.queries.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.sqls = append(db.sqls, query)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.sqls = append(db.sqls, query)
+	db.mu.Unlock()
+
 	if strings.Contains(query, "-- name: GetPlatformSettings :one") {
 		db.settingsQ.Add(1)
 		if db.settingsErr != nil {
@@ -265,9 +176,7 @@ func (db *nodeSettingsFakeDB) QueryRow(ctx context.Context, query string, _ ...a
 }
 
 type nodeSettingsBaseStore struct {
-	db          *nodeSettingsFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *nodeSettingsFakeDB
 
 	mu               sync.Mutex
 	withScopeScopes  []store.Scope
@@ -290,9 +199,6 @@ func (s *nodeSettingsBaseStore) addRTT(readOnly bool, n int64) {
 	} else {
 		s.writeRTTs.Add(n)
 	}
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *nodeSettingsBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -306,15 +212,15 @@ func (s *nodeSettingsBaseStore) WithScope(ctx context.Context, scope store.Scope
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(scope.ReadOnly, 1)
-	err := fn(sqlc.New(&nodeSettingsCountingDBTX{
-		db:     s.db,
-		onCall: func() { s.addRTT(scope.ReadOnly, 1) },
+	err := fn(sqlc.New(&storetest.CountingDBTX{
+		DB:     s.db,
+		OnCall: func() { s.addRTT(scope.ReadOnly, 1) },
 	}))
 	if err != nil {
 		return err
@@ -328,11 +234,11 @@ func (s *nodeSettingsBaseStore) WithScopeTx(ctx context.Context, scope store.Sco
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -350,62 +256,25 @@ func (s *nodeSettingsBatchStore) WithScopeReadBatch(ctx context.Context, scope s
 	}
 	scope.ReadOnly = true
 
-	capDB := &nodeSettingsCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(captured []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errNodeSettingsBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		capturedSQL := make([]string, len(capDB.queries))
-		for i, q := range capDB.queries {
-			capturedSQL[i] = q.sql
+		capturedSQL := make([]string, len(captured))
+		for i, q := range captured {
+			capturedSQL[i] = q.SQL
 		}
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.batchCapturedSQL = append(s.batchCapturedSQL, capturedSQL)
 		s.mu.Unlock()
-	}
-	s.addRTT(true, 1)
 
-	repDB := &nodeSettingsReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+		s.addRTT(true, 1)
+		return nil
+	}, steps...)
 }
 
 type nodeSettingsSentMsg struct {
@@ -842,7 +711,7 @@ func TestNodeSettingsSyncer_ReadBatchErrorsAndPrecedence(t *testing.T) {
 					if tc.wantNotErr != nil && errors.Is(err, tc.wantNotErr) {
 						t.Fatalf("step 2 error %v must not override step 1 error, got %v", tc.wantNotErr, err)
 					}
-					if errors.Is(err, errNodeSettingsBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 					}
 					if tc.wantMsgContain != "" && !strings.Contains(err.Error(), tc.wantMsgContain) {

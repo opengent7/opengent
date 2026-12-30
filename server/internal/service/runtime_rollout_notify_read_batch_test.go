@@ -23,37 +23,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/notify"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errRuntimeRolloutNotifyBatchQueued = errors.New("test: sqlc query queued into runtime rollout notify read batch")
-
-type rolloutNotifyCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type rolloutNotifyCaptureDBTX struct {
-	queries []rolloutNotifyCapturedQuery
-}
-
-func (c *rolloutNotifyCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, rolloutNotifyCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errRuntimeRolloutNotifyBatchQueued
-}
-
-func (c *rolloutNotifyCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, rolloutNotifyCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errRuntimeRolloutNotifyBatchQueued
-}
-
-func (c *rolloutNotifyCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, rolloutNotifyCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return rolloutNotifyCaptureRow{}
-}
-
-type rolloutNotifyCaptureRow struct{}
-
-func (rolloutNotifyCaptureRow) Scan(_ ...any) error { return errRuntimeRolloutNotifyBatchQueued }
 
 type rolloutNotifyRow struct {
 	val any
@@ -98,71 +69,6 @@ func (r *rolloutNotifySliceRows[T]) Scan(dest ...any) error {
 	return scanStructFields(r.rows[r.idx-1], dest...)
 }
 
-type rolloutNotifyReplayDBTX struct {
-	db       *rolloutNotifyFakeDB
-	captured []rolloutNotifyCapturedQuery
-	used     int
-}
-
-func (r *rolloutNotifyReplayDBTX) nextCaptured(sql string, args []any) (rolloutNotifyCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return rolloutNotifyCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	if q.sql != sql {
-		return rolloutNotifyCapturedQuery{}, fmt.Errorf("replay SQL mismatch: got %q, captured %q", sql, q.sql)
-	}
-	if !reflect.DeepEqual(q.args, args) {
-		return rolloutNotifyCapturedQuery{}, fmt.Errorf("replay args mismatch: got %#v, captured %#v", args, q.args)
-	}
-	return q, nil
-}
-
-func (r *rolloutNotifyReplayDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *rolloutNotifyReplayDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *rolloutNotifyReplayDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return rolloutNotifyRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type rolloutNotifyCountingDBTX struct {
-	db     *rolloutNotifyFakeDB
-	onCall func()
-}
-
-func (c *rolloutNotifyCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *rolloutNotifyCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *rolloutNotifyCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type blockedListCall struct {
 	TenantID string
 	AfterID  string
@@ -177,8 +83,7 @@ type rolloutRecordedNotification struct {
 }
 
 type rolloutNotifyFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	blockedCandidates    []sqlc.AgentInstance
 	blockedErrOnPage     map[int]error
@@ -224,9 +129,9 @@ func (db *rolloutNotifyFakeDB) Exec(ctx context.Context, query string, args ...a
 		key := tenantID + "/" + buildID
 		db.markNotifiedCallsN.Add(1)
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.markedBuilds = append(db.markedBuilds, key)
-		}
+
+		db.markedBuilds = append(db.markedBuilds, key)
+
 		already := db.alreadyNotified[key]
 		db.mu.Unlock()
 		if already {
@@ -243,16 +148,16 @@ func (db *rolloutNotifyFakeDB) Exec(ctx context.Context, query string, args ...a
 		notifType := args[3].(string)
 		dataBytes := args[6].([]byte)
 		db.notificationsCallsN.Add(1)
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.notifications = append(db.notifications, rolloutRecordedNotification{
-				UserID:   userID,
-				TenantID: tenantText.String,
-				Type:     notifType,
-				Data:     string(dataBytes),
-			})
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.notifications = append(db.notifications, rolloutRecordedNotification{
+			UserID:   userID,
+			TenantID: tenantText.String,
+			Type:     notifType,
+			Data:     string(dataBytes),
+		})
+		db.mu.Unlock()
+
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 
 	default:
@@ -276,11 +181,11 @@ func (db *rolloutNotifyFakeDB) Query(ctx context.Context, query string, args ...
 			MaxRows:  args[2].(int32),
 		}
 		page := int(db.blockedListCallsN.Add(1))
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.blockedListCalls = append(db.blockedListCalls, call)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.blockedListCalls = append(db.blockedListCalls, call)
+		db.mu.Unlock()
+
 		if db.onBlockedPage != nil {
 			db.onBlockedPage(page, call)
 		}
@@ -329,9 +234,9 @@ func (db *rolloutNotifyFakeDB) Query(ctx context.Context, query string, args ...
 		tenantID := args[0].(string)
 		db.adminLookupCallsN.Add(1)
 		db.mu.Lock()
-		if !db.skipHistory {
-			db.adminLookupCalls = append(db.adminLookupCalls, tenantID)
-		}
+
+		db.adminLookupCalls = append(db.adminLookupCalls, tenantID)
+
 		admins := append([]sqlc.ListTenantAdminContactsRow(nil), db.tenantAdmins[tenantID]...)
 		db.mu.Unlock()
 		return &rolloutNotifySliceRows[sqlc.ListTenantAdminContactsRow]{rows: admins}, nil
@@ -355,11 +260,11 @@ func (db *rolloutNotifyFakeDB) QueryRow(ctx context.Context, query string, args 
 	tenantID := args[0].(string)
 	instID := args[1].(string)
 	db.lockCallsN.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.lockedIDs = append(db.lockedIDs, tenantID+"/"+instID)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.lockedIDs = append(db.lockedIDs, tenantID+"/"+instID)
+	db.mu.Unlock()
+
 	if db.onLockInstance != nil {
 		if err := db.onLockInstance(tenantID, instID); err != nil {
 			return rolloutNotifyRow{err: err}
@@ -402,8 +307,6 @@ func (db *rolloutNotifyFakeDB) notificationsSnapshot() []rolloutRecordedNotifica
 
 type rolloutNotifyBaseStore struct {
 	db             *rolloutNotifyFakeDB
-	rttDelay       time.Duration
-	skipHistory    bool
 	onAfterCapture func(call int)
 
 	mu                sync.Mutex
@@ -424,9 +327,6 @@ type rolloutNotifyBaseStore struct {
 
 func (s *rolloutNotifyBaseStore) addReadRTT(n int64) {
 	s.readRTTs.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *rolloutNotifyBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -440,18 +340,18 @@ func (s *rolloutNotifyBaseStore) WithScope(ctx context.Context, scope store.Scop
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	isPlatformRead := scope.Platform && scope.ReadOnly
 	if isPlatformRead {
 		s.addReadRTT(1)
 	}
-	err := fn(sqlc.New(&rolloutNotifyCountingDBTX{
-		db: s.db,
-		onCall: func() {
+	err := fn(sqlc.New(&storetest.CountingDBTX{
+		DB: s.db,
+		OnCall: func() {
 			if isPlatformRead {
 				s.addReadRTT(1)
 			}
@@ -471,11 +371,11 @@ func (s *rolloutNotifyBaseStore) WithScopeTx(ctx context.Context, scope store.Sc
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScopes = append(s.withScopeTxScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeTxScopes = append(s.withScopeTxScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -493,7 +393,7 @@ func (s *rolloutNotifyBatchStore) WithScopeReadBatch(ctx context.Context, scope 
 	}
 	scope.ReadOnly = true
 
-	capDB := &rolloutNotifyCaptureDBTX{}
+	capDB := &storetest.CaptureDBTX{}
 	capQ := sqlc.New(capDB)
 	capturedCounts := make([]int, len(steps))
 	totalQueued := 0
@@ -501,18 +401,18 @@ func (s *rolloutNotifyBatchStore) WithScopeReadBatch(ctx context.Context, scope 
 		if step == nil {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
 		}
-		before := len(capDB.queries)
+		before := len(capDB.Queries)
 		s.capturePasses.Add(1)
 		err := step(capQ)
 		if err != nil {
-			if !errors.Is(err, errRuntimeRolloutNotifyBatchQueued) {
+			if !errors.Is(err, storetest.ErrBatchQueued) {
 				return err
 			}
-			if err == errRuntimeRolloutNotifyBatchQueued {
+			if err == storetest.ErrBatchQueued {
 				s.captureReturnedSentinel.Add(1)
 			}
 		}
-		delta := len(capDB.queries) - before
+		delta := len(capDB.Queries) - before
 		if delta > 1 {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
 		}
@@ -529,33 +429,33 @@ func (s *rolloutNotifyBatchStore) WithScopeReadBatch(ctx context.Context, scope 
 	if s.onAfterCapture != nil {
 		s.onAfterCapture(call)
 	}
-	if !s.skipHistory {
-		capturedSQL := make([]string, len(capDB.queries))
-		for i, q := range capDB.queries {
-			capturedSQL[i] = q.sql
-		}
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.batchCapturedSQL = append(s.batchCapturedSQL, capturedSQL)
-		s.mu.Unlock()
+
+	capturedSQL := make([]string, len(capDB.Queries))
+	for i, q := range capDB.Queries {
+		capturedSQL[i] = q.SQL
 	}
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.batchCapturedSQL = append(s.batchCapturedSQL, capturedSQL)
+	s.mu.Unlock()
+
 	s.addReadRTT(1)
 
-	repDB := &rolloutNotifyReplayDBTX{db: s.db, captured: capDB.queries}
+	repDB := &storetest.ReplayDBTX{DB: s.db, Captured: capDB.Queries}
 	repQ := sqlc.New(repDB)
 	for i, step := range steps {
-		usedBefore := repDB.used
+		usedBefore := repDB.Used
 		s.replayPasses.Add(1)
 		if err := step(repQ); err != nil {
 			return err
 		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
+		if consumed := repDB.Used - usedBefore; consumed != capturedCounts[i] {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
 		}
 	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
+	if repDB.Used != totalQueued {
+		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.Used, totalQueued)
 	}
 	return nil
 }
@@ -998,7 +898,7 @@ func testSweepBlockedDBErrors(t *testing.T) {
 					if !errors.Is(err, tc.wantErr) {
 						t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErr, err)
 					}
-					if errors.Is(err, errRuntimeRolloutNotifyBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 					}
 					if !strings.HasPrefix(err.Error(), "list blocked runtime instances: ") {
@@ -1246,7 +1146,7 @@ func testSweepBlockedCaptureReplaySafety(t *testing.T) {
 		if !errors.Is(err, replayErr) {
 			t.Fatalf("expected errors.Is(err, %v), got %v", replayErr, err)
 		}
-		if errors.Is(err, errRuntimeRolloutNotifyBatchQueued) {
+		if errors.Is(err, storetest.ErrBatchQueued) {
 			t.Fatalf("capture sentinel leaked: %v", err)
 		}
 		if got := st.capturePasses.Load(); got != 1 {
@@ -1414,7 +1314,7 @@ func testNotifyFailedAutoBuildsDBErrors(t *testing.T) {
 					if !errors.Is(err, tc.wantErr) {
 						t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErr, err)
 					}
-					if errors.Is(err, errRuntimeRolloutNotifyBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 					}
 					if !strings.HasPrefix(err.Error(), "list failed automatic image builds: ") {
@@ -1526,7 +1426,7 @@ func testNotifyFailedAutoBuildsCaptureReplaySafety(t *testing.T) {
 		if !errors.Is(err, replayErr) {
 			t.Fatalf("expected errors.Is(err, %v), got %v", replayErr, err)
 		}
-		if errors.Is(err, errRuntimeRolloutNotifyBatchQueued) {
+		if errors.Is(err, storetest.ErrBatchQueued) {
 			t.Fatalf("capture sentinel leaked: %v", err)
 		}
 		if got := st.capturePasses.Load(); got != 1 {

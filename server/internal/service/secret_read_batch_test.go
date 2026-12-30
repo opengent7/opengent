@@ -23,103 +23,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errSecretBatchQueued = errors.New("test: sqlc query queued into secret read batch")
-
-type secretCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type secretCaptureDBTX struct {
-	queries []secretCapturedQuery
-}
-
-func (c *secretCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, secretCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errSecretBatchQueued
-}
-
-func (c *secretCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, secretCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errSecretBatchQueued
-}
-
-func (c *secretCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, secretCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return secretCaptureRow{}
-}
-
-type secretCaptureRow struct{}
-
-func (secretCaptureRow) Scan(_ ...any) error { return errSecretBatchQueued }
-
-type secretReplayDBTX struct {
-	db           *secretBatchFakeDB
-	captured     []secretCapturedQuery
-	used         int
-	stepIdx      int
-	stepExpected int
-	stepLimit    int
-}
-
-func (r *secretReplayDBTX) nextCaptured() (secretCapturedQuery, error) {
-	if r.stepLimit >= 0 && r.used >= r.stepLimit {
-		return secretCapturedQuery{}, fmt.Errorf("replay step %d issued more queries than captured (%d)", r.stepIdx, r.stepExpected)
-	}
-	if r.used >= len(r.captured) {
-		return secretCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *secretReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *secretReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *secretReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return errRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type secretCountingDBTX struct {
-	db     *secretBatchFakeDB
-	onCall func()
-}
-
-func (c *secretCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *secretCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *secretCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type secretStructRow[T any] struct {
 	val T
@@ -161,8 +67,7 @@ type secretRoleOutcome struct {
 }
 
 type secretBatchFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	projects       map[string]sqlc.Project
 	userRoles      map[string][]sqlc.ListProjectRolesOfUserRow
@@ -201,9 +106,7 @@ type secretBatchFakeDB struct {
 
 func (d *secretBatchFakeDB) recordQuery(name string) {
 	d.queries.Add(1)
-	if d.skipHistory {
-		return
-	}
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.queryOrder = append(d.queryOrder, name)
@@ -248,9 +151,9 @@ func (d *secretBatchFakeDB) QueryRow(_ context.Context, sql string, args ...any)
 		tenantID, _ := args[0].(string)
 		id, _ := args[1].(string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.getProjectIDs = append(d.getProjectIDs, id)
-		}
+
+		d.getProjectIDs = append(d.getProjectIDs, id)
+
 		qErr := d.getProjectErr
 		errID := d.getProjectErrID
 		p, ok := d.projects[id]
@@ -394,6 +297,24 @@ func (d *secretBatchFakeDB) Query(_ context.Context, sql string, args ...any) (p
 		}
 		return &structRows[sqlc.McpServer]{rows: out, idx: -1}, nil
 
+	case strings.Contains(sql, "name: ListInstanceSecretBindingViews :many"):
+		d.recordQuery("ListInstanceSecretBindingViews")
+		d.listBindingsCalls.Add(1)
+		tenantID, _ := args[0].(string)
+		instanceID, _ := args[1].(string)
+		d.mu.Lock()
+		qErr := d.listBindingsErr
+		rows := slices.Clone(d.bindings[tenantID+":"+instanceID])
+		d.mu.Unlock()
+		if qErr != nil {
+			return nil, qErr
+		}
+		out := make([]sqlc.ListInstanceSecretBindingViewsRow, 0, len(rows))
+		for _, s := range rows {
+			out = append(out, projectSecretBindingViewRow(s))
+		}
+		return &structRows[sqlc.ListInstanceSecretBindingViewsRow]{rows: out, idx: -1}, nil
+
 	case strings.Contains(sql, "name: ListInstanceSecretBindings :many"):
 		d.recordQuery("ListInstanceSecretBindings")
 		d.listBindingsCalls.Add(1)
@@ -415,9 +336,7 @@ func (d *secretBatchFakeDB) Query(_ context.Context, sql string, args ...any) (p
 }
 
 type secretBatchBaseStore struct {
-	db          *secretBatchFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *secretBatchFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -432,9 +351,6 @@ type secretBatchBaseStore struct {
 
 func (s *secretBatchBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *secretBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -442,7 +358,7 @@ func (s *secretBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 func (s *secretBatchBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.txs.Add(1)
 	s.addRTT(1)
-	err := fn(sqlc.New(&secretCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -450,13 +366,13 @@ func (s *secretBatchBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries
 func (s *secretBatchBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&secretCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -481,58 +397,17 @@ func (s *secretBatchStore) WithScopeReadBatch(_ context.Context, scope store.Sco
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &secretCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errSecretBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.txs.Add(1)
+		s.addRTT(1)
 		return nil
-	}
-
-	s.txs.Add(1)
-	s.addRTT(1)
-
-	repDB := &secretReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		repDB.stepIdx = i
-		repDB.stepExpected = capturedCounts[i]
-		repDB.stepLimit = usedBefore + capturedCounts[i]
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 func secretTestCtx(tenantID, userID, tenantRole string) context.Context {
@@ -1652,7 +1527,7 @@ func TestSecretListBindingsReadBatchParity(t *testing.T) {
 					"ListProjectRolesOfUser",
 					"GetInstance",
 					"GetProjectMemberRole",
-					"ListInstanceSecretBindings",
+					"ListInstanceSecretBindingViews",
 					"ListMcpServers",
 					"GetProjectMemberRole",
 				}

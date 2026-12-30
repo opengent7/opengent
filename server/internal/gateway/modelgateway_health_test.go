@@ -174,7 +174,7 @@ func TestRouteHealthAndCooldownResetEndpoints(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 
-	client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+	client := testConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 	resetResp, err := client.ResetRouteGroupCooldown(context.Background(), RouteResetCooldownRequest{
 		TenantID:      "tnt_1",
 		RevisionID:    "mrr_1",

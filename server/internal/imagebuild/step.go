@@ -571,10 +571,6 @@ func activateBaseCache(baseDir, root, ref, platform string, b Base) error {
 	return writePublic(filepath.Join(baseDir, Digest), []byte(b.Digest))
 }
 
-func storeBaseCache(root, ref, platform string, img v1.Image, b Base) error {
-	return storeBaseCacheContext(context.Background(), root, ref, platform, img, b)
-}
-
 func storeBaseCacheContext(ctx context.Context, root, ref, platform string, img v1.Image, b Base) error {
 	if err := os.MkdirAll(filepath.Join(root, "base"), 0o755); err != nil { //nolint:gosec // trusted build volume
 		return err

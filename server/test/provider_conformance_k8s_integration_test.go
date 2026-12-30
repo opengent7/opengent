@@ -31,7 +31,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 	"sigs.k8s.io/yaml"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/operatorapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/lifecycle"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -286,7 +286,7 @@ func startTestOperator(t *testing.T, lp *lifecyclePlatform, cfg *rest.Config, to
 	opts.HealthAddr, opts.MetricsAddr = "0", "0"
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- app.RunOperatorWithConfig(ctx, cfg, opts, discard) }()
+	go func() { done <- operatorapp.RunOperatorWithConfig(ctx, cfg, opts, discard) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil && !errors.Is(err, context.Canceled) {

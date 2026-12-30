@@ -699,8 +699,7 @@ func (h *probeHookStore) arm(sweepCtx context.Context, fn func()) {
 	h.mu.Unlock()
 }
 
-func (h *probeHookStore) WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
-	err := h.Store.WithScope(ctx, scope, fn)
+func (h *probeHookStore) afterPlatformSubScope(ctx context.Context, scope store.Scope) {
 	var cb func()
 	h.mu.Lock()
 	if h.onAfterHeadProbe != nil && scope.Platform && ctx != h.sweepCtx {
@@ -714,5 +713,16 @@ func (h *probeHookStore) WithScope(ctx context.Context, scope store.Scope, fn fu
 	if cb != nil {
 		cb()
 	}
+}
+
+func (h *probeHookStore) WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
+	err := h.Store.WithScope(ctx, scope, fn)
+	h.afterPlatformSubScope(ctx, scope)
+	return err
+}
+
+func (h *probeHookStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+	err := h.Store.WithScopeReadBatch(ctx, scope, steps...)
+	h.afterPlatformSubScope(ctx, scope)
 	return err
 }

@@ -21,6 +21,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 type overviewFixture struct {
@@ -108,7 +109,7 @@ func (s *overviewFakeStore) WithScopeReadBatch(ctx context.Context, scope store.
 		}
 		before := batch.Len()
 		err := step(capQ)
-		if err != nil && !errors.Is(err, errTestBatchQueued) {
+		if err != nil && !errors.Is(err, storetest.ErrBatchQueued) {
 			return err
 		}
 		delta := batch.Len() - before
@@ -152,17 +153,17 @@ type overviewCaptureDBTX struct {
 
 func (c *overviewCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	c.batch.Queue(sql, args...)
-	return pgconn.CommandTag{}, errTestBatchQueued
+	return pgconn.CommandTag{}, storetest.ErrBatchQueued
 }
 
 func (c *overviewCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 	c.batch.Queue(sql, args...)
-	return nil, errTestBatchQueued
+	return nil, storetest.ErrBatchQueued
 }
 
 func (c *overviewCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	c.batch.Queue(sql, args...)
-	return funcRow{scan: func(...any) error { return errTestBatchQueued }}
+	return funcRow{scan: func(...any) error { return storetest.ErrBatchQueued }}
 }
 
 type overviewReplayDBTX struct {

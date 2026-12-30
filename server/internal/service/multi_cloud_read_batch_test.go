@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/authz"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
+	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/tenant"
@@ -534,7 +535,7 @@ func sampleRolloutStatusFixture() *multiCloudReadFakeDB {
 	return &multiCloudReadFakeDB{
 		rolloutSettings: sqlc.GetMultiCloudRolloutSettingsRow{
 			MultiCloudV1Rollout:         string(domain.MultiCloudRolloutEnabled),
-			QuarantinedDrivers:          []byte(`["cloudvm","e2b"]`),
+			QuarantinedDrivers:          []byte(`["aws-ec2","e2b"]`),
 			TransitionLedgerInstalledAt: pgtype.Timestamptz{Time: installedAt, Valid: true},
 		},
 		rolloutBlockers: sqlc.CountMultiCloudRolloutBlockersRow{
@@ -567,14 +568,44 @@ func TestMultiCloudListReclaimableResources_BatchRTTAndParity(t *testing.T) {
 		wantOrphanKind domain.ReclaimKind
 	}{
 		{
-			name:           "byoc_cloudvm",
-			driver:         "cloudvm",
+			name:           "byoc_aliyun_ecs",
+			driver:         domain.CloudVMDriverAliyunECS,
+			wantPlm1Kind:   domain.ReclaimKindBYOCVM,
+			wantOrphanKind: domain.ReclaimKindBYOCVM,
+		},
+		{
+			name:           "byoc_aws_ec2",
+			driver:         domain.CloudVMDriverAWSEC2,
+			wantPlm1Kind:   domain.ReclaimKindBYOCVM,
+			wantOrphanKind: domain.ReclaimKindBYOCVM,
+		},
+		{
+			name:           "byoc_gcp_gce",
+			driver:         domain.CloudVMDriverGCPGCE,
+			wantPlm1Kind:   domain.ReclaimKindBYOCVM,
+			wantOrphanKind: domain.ReclaimKindBYOCVM,
+		},
+		{
+			name:           "byoc_azure_vm",
+			driver:         domain.CloudVMDriverAzureVM,
 			wantPlm1Kind:   domain.ReclaimKindBYOCVM,
 			wantOrphanKind: domain.ReclaimKindBYOCVM,
 		},
 		{
 			name:           "non_byoc_e2b",
-			driver:         "e2b",
+			driver:         domain.SandboxDriverE2B,
+			wantPlm1Kind:   domain.ReclaimKindOrphanCleanup,
+			wantOrphanKind: domain.ReclaimKindOrphanCleanup,
+		},
+		{
+			name:           "non_byoc_docker",
+			driver:         "docker",
+			wantPlm1Kind:   domain.ReclaimKindOrphanCleanup,
+			wantOrphanKind: domain.ReclaimKindOrphanCleanup,
+		},
+		{
+			name:           "non_byoc_legacy_cloudvm_unregistered",
+			driver:         "cloudvm",
 			wantPlm1Kind:   domain.ReclaimKindOrphanCleanup,
 			wantOrphanKind: domain.ReclaimKindOrphanCleanup,
 		},
@@ -695,7 +726,7 @@ func TestMultiCloudListReclaimableResources_EmptyListsReturnNil(t *testing.T) {
 				target: sqlc.GetExecutionTargetWithSandboxConfigRow{
 					ID:            targetID,
 					TenantID:      tenantID,
-					SandboxDriver: "cloudvm",
+					SandboxDriver: domain.CloudVMDriverAWSEC2,
 				},
 			}
 			st, base := mode.make(db)
@@ -761,7 +792,7 @@ func TestMultiCloudListReclaimableResources_NotFoundPrecedence(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(mode.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
-				db := sampleReclaimableFixture(tenantID, targetID, "cloudvm")
+				db := sampleReclaimableFixture(tenantID, targetID, domain.CloudVMDriverAWSEC2)
 				tc.configure(db)
 				st, _ := mode.make(db)
 				svc := NewMultiCloudService(st, nil)
@@ -858,7 +889,7 @@ func TestMultiCloudListReclaimableResources_ErrorPropagation(t *testing.T) {
 		for _, tc := range cases {
 			t.Run(mode.name+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
-				db := sampleReclaimableFixture(tenantID, targetID, "cloudvm")
+				db := sampleReclaimableFixture(tenantID, targetID, domain.CloudVMDriverAWSEC2)
 				tc.configure(db)
 				st, _ := mode.make(db)
 				svc := NewMultiCloudService(st, nil)
@@ -880,7 +911,7 @@ func TestMultiCloudListReclaimableResources_AuthAndCanceledContext(t *testing.T)
 
 	t.Run("forbidden_member_no_db_call", func(t *testing.T) {
 		t.Parallel()
-		db := sampleReclaimableFixture("tnt_1", "tgt_1", "cloudvm")
+		db := sampleReclaimableFixture("tnt_1", "tgt_1", domain.CloudVMDriverAWSEC2)
 		st := &multiCloudReadBatchStore{multiCloudReadBaseStore: multiCloudReadBaseStore{db: db}}
 		svc := NewMultiCloudService(st, nil)
 
@@ -899,7 +930,7 @@ func TestMultiCloudListReclaimableResources_AuthAndCanceledContext(t *testing.T)
 	for _, mode := range multiCloudReadStoreModes() {
 		t.Run("canceled_"+mode.name, func(t *testing.T) {
 			t.Parallel()
-			db := sampleReclaimableFixture("tnt_1", "tgt_1", "cloudvm")
+			db := sampleReclaimableFixture("tnt_1", "tgt_1", domain.CloudVMDriverAWSEC2)
 			st, base := mode.make(db)
 			svc := NewMultiCloudService(st, nil)
 
@@ -941,8 +972,8 @@ func TestMultiCloudGetRolloutStatus_BatchRTTAndParity(t *testing.T) {
 			if out.State.Rollout != domain.MultiCloudRolloutEnabled {
 				t.Fatalf("Rollout = %q, want %q", out.State.Rollout, domain.MultiCloudRolloutEnabled)
 			}
-			if !reflect.DeepEqual(out.State.QuarantinedDrivers, []string{"cloudvm", "e2b"}) {
-				t.Fatalf("QuarantinedDrivers = %v, want [cloudvm e2b]", out.State.QuarantinedDrivers)
+			if !reflect.DeepEqual(out.State.QuarantinedDrivers, []string{"aws-ec2", "e2b"}) {
+				t.Fatalf("QuarantinedDrivers = %v, want [aws-ec2 e2b]", out.State.QuarantinedDrivers)
 			}
 			wantInstalled := time.Date(2026, 12, 15, 8, 30, 0, 0, time.UTC)
 			if !out.State.TransitionLedgerInstalled.Equal(wantInstalled) {
@@ -1151,7 +1182,9 @@ func BenchmarkMultiCloudListReclaimableResources(b *testing.B) {
 	ctx := multiCloudTenantAdminCtx(tenantID, userID)
 
 	benchmarkMultiCloudReadModes(b, "Before_WithScope_7RTTs",
-		func() *multiCloudReadFakeDB { return sampleReclaimableFixture(tenantID, targetID, "cloudvm") },
+		func() *multiCloudReadFakeDB {
+			return sampleReclaimableFixture(tenantID, targetID, domain.CloudVMDriverAWSEC2)
+		},
 		func(st Store) error {
 			svc := NewMultiCloudService(st, nil)
 			_, err := svc.ListReclaimableResourcesFromAPI(ctx, targetID)
@@ -1171,4 +1204,49 @@ func BenchmarkMultiCloudGetRolloutStatus(b *testing.B) {
 			return err
 		},
 	)
+}
+
+func TestResolveReclaimTargetMetaBYOCClassification(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	for _, entry := range domain.AllDriverCatalogEntries() {
+		wantBYOC := entry.Family == domain.DriverFamilyCloudVM
+		db := &multiCloudReadFakeDB{
+			target: sqlc.GetExecutionTargetWithSandboxConfigRow{
+				ID:            "tgt_1",
+				TenantID:      "tnt_1",
+				SandboxDriver: entry.Driver,
+			},
+		}
+		isBYOC, isPlatformOwned, err := resolveReclaimTargetMeta(ctx, sqlc.New(db), "tnt_1", "tgt_1")
+		if err != nil {
+			t.Fatalf("driver=%q unexpected err: %v", entry.Driver, err)
+		}
+		if isBYOC != wantBYOC || isPlatformOwned {
+			t.Fatalf("driver=%q got (isBYOC=%v, isPlatformOwned=%v), want (%v, false)", entry.Driver, isBYOC, isPlatformOwned, wantBYOC)
+		}
+	}
+
+	for _, drv := range []string{"docker", "", "cloudvm"} {
+		db := &multiCloudReadFakeDB{
+			target: sqlc.GetExecutionTargetWithSandboxConfigRow{
+				ID:            "tgt_non_byoc",
+				TenantID:      ids.PoolTenant,
+				SandboxDriver: drv,
+			},
+		}
+		isBYOC, isPlatformOwned, err := resolveReclaimTargetMeta(ctx, sqlc.New(db), "tnt_1", "tgt_non_byoc")
+		if err != nil {
+			t.Fatalf("driver=%q unexpected err: %v", drv, err)
+		}
+		if isBYOC || !isPlatformOwned {
+			t.Fatalf("driver=%q got (isBYOC=%v, isPlatformOwned=%v), want (false, true)", drv, isBYOC, isPlatformOwned)
+		}
+	}
+
+	missingDB := &multiCloudReadFakeDB{targetErr: pgx.ErrNoRows}
+	if _, _, err := resolveReclaimTargetMeta(ctx, sqlc.New(missingDB), "tnt_1", "tgt_missing"); err == nil || !strings.Contains(err.Error(), "RECLAIM_TARGET_OWNERSHIP_UNVERIFIED") {
+		t.Fatalf("missing target err = %v, want RECLAIM_TARGET_OWNERSHIP_UNVERIFIED", err)
+	}
 }

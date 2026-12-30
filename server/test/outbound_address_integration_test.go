@@ -20,7 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/egress"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -110,7 +110,7 @@ func TestOutboundAddressRedLine(t *testing.T) {
 		"issuer": "https://metadata.google.internal", "client_id": "opengent", "client_secret": "s", "role_mappings": []any{}, "enabled": false,
 	}, bearer(w.adminA)), "issuer")
 
-	proxy, err := app.NewCredentialProxy(&config.Gateway{
+	proxy, err := gatewayapp.NewCredentialProxy(&config.Gateway{
 		Tunnel:  config.Tunnel{ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 	}, db, lp.built.CA, clock.Real{}, slog.New(slog.DiscardHandler))
