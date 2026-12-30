@@ -1,6 +1,9 @@
 const MAX_VALID_TIME_ZONE_CACHE = 512;
 const MAX_DESCRIPTION_CACHE = 2048;
+const MAX_SHORT_OFFSET_CACHE = 1024;
 const MAX_EXTRA_ZONES_CACHE = 64;
+
+const GMT_SHORT_OFFSET_LOCALES: ReadonlySet<string> = new Set(["en-US", "zh-CN"]);
 
 let cachedTimeZones: string[] | undefined;
 let cachedTimeZoneSet: ReadonlySet<string> | undefined;
@@ -40,6 +43,7 @@ const validTimeZoneCache = new Map<string, boolean>();
 
 export function isValidTimeZone(value?: string): value is string {
   if (!value) return false;
+  if (isKnownTimeZone(value)) return true;
   const cached = validTimeZoneCache.get(value);
   if (cached !== undefined) return cached;
   let valid = false;
@@ -73,24 +77,47 @@ export function resolveTimeZone(...candidates: (string | undefined)[]): string {
 export type TimeZoneDescription = { name: string; offset: string };
 
 const descriptions = new Map<string, TimeZoneDescription>();
+const shortOffsetCache = new Map<string, string>();
+
+function formatTimeZonePart(
+  zone: string,
+  locale: string,
+  timeZoneName: "longGeneric" | "shortOffset",
+  now: number,
+): string {
+  try {
+    return (
+      new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName })
+        .formatToParts(now)
+        .find((p) => p.type === "timeZoneName")?.value ?? ""
+    );
+  } catch {
+    return "";
+  }
+}
+
+function shortOffsetCacheKey(zone: string, locale: string): string {
+  const bucket = GMT_SHORT_OFFSET_LOCALES.has(locale) ? "en-US" : locale;
+  return `${bucket}\u0000${zone}`;
+}
 
 export function describeTimeZone(zone: string, locale: string): TimeZoneDescription {
   const key = `${locale}\u0000${zone}`;
   const cached = descriptions.get(key);
   if (cached) return cached;
   const now = Date.now();
-  const part = (timeZoneName: "longGeneric" | "shortOffset") => {
-    try {
-      return (
-        new Intl.DateTimeFormat(locale, { timeZone: zone, timeZoneName })
-          .formatToParts(now)
-          .find((p) => p.type === "timeZoneName")?.value ?? ""
-      );
-    } catch {
-      return "";
+  const name = formatTimeZonePart(zone, locale, "longGeneric", now);
+  const offsetKey = shortOffsetCacheKey(zone, locale);
+  let offset = shortOffsetCache.get(offsetKey);
+  if (offset === undefined) {
+    offset = formatTimeZonePart(zone, locale, "shortOffset", now);
+    if (shortOffsetCache.size >= MAX_SHORT_OFFSET_CACHE) {
+      const oldest = shortOffsetCache.keys().next().value;
+      if (oldest !== undefined) shortOffsetCache.delete(oldest);
     }
-  };
-  const description = { name: part("longGeneric"), offset: part("shortOffset") };
+    shortOffsetCache.set(offsetKey, offset);
+  }
+  const description = { name, offset };
   if (descriptions.size >= MAX_DESCRIPTION_CACHE) {
     const oldest = descriptions.keys().next().value;
     if (oldest !== undefined) descriptions.delete(oldest);

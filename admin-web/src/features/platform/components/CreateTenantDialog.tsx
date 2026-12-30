@@ -29,13 +29,15 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
 import { useTimeZoneLabel, useTimeZoneOptions } from "~/hooks/useTimeZoneLabel";
 import { LOCALES } from "~/i18n";
-import { getTimeZones, isKnownTimeZone } from "~/lib/timezones";
+import { getTimeZonesWithExtra } from "~/lib/timezones";
 import { TENANT_SLUG } from "~/features/auth/signup";
 
 type Result = components["schemas"]["CreateTenantResponse"];
 const DEFAULT_TENANT_TIMEZONE = "Asia/Shanghai";
 const ADMIN_EMAIL_SCHEMA = z.email().max(254);
 const EMPTY_ZONES: readonly string[] = [];
+const INITIAL_VISIBLE_ZONES = 60;
+const INITIAL_EAGER_ZONES = 16;
 type CreateTenantDialogProps = { onClose: () => void };
 
 export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
@@ -48,29 +50,20 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
   const settings = useQuery(systemSettingsQuery());
   const [locale, setLocale] = useState<"zh-CN" | "en-US" | undefined>();
   const [zone, setZone] = useState<string | undefined>();
-  const [tzLoaded, setTzLoaded] = useState(false);
+  const [tzOpen, setTzOpen] = useState(false);
+  const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ZONES);
   const [zoneSearch, setZoneSearch] = useState("");
   const zoneLabel = useTimeZoneLabel();
-  const timeZoneOptions = useTimeZoneOptions(tzLoaded ? getTimeZones() : EMPTY_ZONES, {
-    enabled: tzLoaded,
-  });
   const effectiveLocale = locale ?? settings.data?.default_locale ?? "zh-CN";
   const effectiveZone = zone ?? settings.data?.default_timezone ?? DEFAULT_TENANT_TIMEZONE;
-  const effectiveTimeZoneOptions = tzLoaded
-    ? isKnownTimeZone(effectiveZone)
-      ? timeZoneOptions
-      : [{ value: effectiveZone, label: zoneLabel(effectiveZone) }, ...timeZoneOptions]
-    : [{ value: effectiveZone, label: zoneLabel(effectiveZone) }];
-  const zoneNeedle = zoneSearch.trim().toLowerCase();
-  const filteredTimeZoneOptions = zoneNeedle
-    ? effectiveTimeZoneOptions.filter(
-        (o) =>
-          o.label.toLowerCase().includes(zoneNeedle) || o.value.toLowerCase().includes(zoneNeedle),
-      )
-    : effectiveTimeZoneOptions;
-  const selectedTimeZoneOption = effectiveTimeZoneOptions.find(
-    (o) => o.value === effectiveZone,
-  ) ?? {
+  const zoneList = tzOpen ? getTimeZonesWithExtra(effectiveZone) : EMPTY_ZONES;
+  const filteredTimeZoneOptions = useTimeZoneOptions(zoneList, {
+    enabled: tzOpen,
+    eagerLimit: visibleLimit > INITIAL_VISIBLE_ZONES ? visibleLimit : INITIAL_EAGER_ZONES,
+    selectedValue: effectiveZone,
+    search: zoneSearch,
+  });
+  const selectedTimeZoneOption = {
     value: effectiveZone,
     label: zoneLabel(effectiveZone),
   };
@@ -210,9 +203,8 @@ export function CreateTenantDialog({ onClose }: CreateTenantDialogProps) {
                     options={filteredTimeZoneOptions}
                     search={zoneSearch}
                     onSearchChange={setZoneSearch}
-                    onOpenChange={(next) => {
-                      if (next) setTzLoaded(true);
-                    }}
+                    onOpenChange={setTzOpen}
+                    onVisibleLimitChange={setVisibleLimit}
                     onChange={(o) => {
                       setZoneSearch("");
                       setZone(o.value);

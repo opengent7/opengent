@@ -10,6 +10,7 @@ import { getTimeZonesWithExtra } from "~/lib/timezones";
 
 const EMPTY_ZONES: readonly string[] = [];
 const INITIAL_VISIBLE_ZONES = 60;
+const INITIAL_EAGER_ZONES = 16;
 
 type LocaleTimeZoneFieldsProps = {
   locale: string;
@@ -28,24 +29,18 @@ export function LocaleTimeZoneFields({
 }: LocaleTimeZoneFieldsProps) {
   const { t } = useTranslation(["settings", "common"]);
   const [zoneSearch, setZoneSearch] = useState("");
-  const [tzLoaded, setTzLoaded] = useState(false);
+  const [tzOpen, setTzOpen] = useState(false);
   const [visibleLimit, setVisibleLimit] = useState(INITIAL_VISIBLE_ZONES);
   const zoneLabel = useTimeZoneLabel();
-  const zoneNeedle = zoneSearch.trim().toLowerCase();
-  const zoneList = tzLoaded
+  const zoneList = tzOpen
     ? getTimeZonesWithExtra(extraTimeZone || timeZone || undefined)
     : EMPTY_ZONES;
-  const timeZoneOptions = useTimeZoneOptions(zoneList, {
-    enabled: tzLoaded,
-    eagerLimit: zoneNeedle ? undefined : visibleLimit,
+  const filteredZoneOptions = useTimeZoneOptions(zoneList, {
+    enabled: tzOpen,
+    eagerLimit: visibleLimit > INITIAL_VISIBLE_ZONES ? visibleLimit : INITIAL_EAGER_ZONES,
     selectedValue: timeZone || undefined,
+    search: zoneSearch,
   });
-  const filteredZoneOptions = zoneNeedle
-    ? timeZoneOptions.filter(
-        (o) =>
-          o.label.toLowerCase().includes(zoneNeedle) || o.value.toLowerCase().includes(zoneNeedle),
-      )
-    : timeZoneOptions;
   const selectedZoneOption = timeZone ? { value: timeZone, label: zoneLabel(timeZone) } : null;
 
   return (
@@ -73,9 +68,7 @@ export function LocaleTimeZoneFields({
             setZoneSearch("");
             onTimeZoneChange(o.value);
           }}
-          onOpenChange={(next) => {
-            if (next) setTzLoaded(true);
-          }}
+          onOpenChange={setTzOpen}
           onVisibleLimitChange={setVisibleLimit}
           emptyText={t("common:search.noTimeZones")}
         />

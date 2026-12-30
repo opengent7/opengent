@@ -121,4 +121,216 @@ describe("time zone labels", () => {
       dtfSpy.mockRestore();
     }
   });
+
+  it("caps synchronous formatting on search-aware cold open and keystroke 1, then warms localized and offset matches in idle chunks", async () => {
+    vi.useFakeTimers();
+    const prevLang = i18n.language;
+    const origRic = window.requestIdleCallback;
+    const origCic = window.cancelIdleCallback;
+    const queuedCallbacks = new Map<number, () => void>();
+    let nextId = 1;
+    window.requestIdleCallback = ((cb: IdleRequestCallback) => {
+      const id = nextId++;
+      queuedCallbacks.set(id, () =>
+        cb({
+          didTimeout: false,
+          timeRemaining: () => 50,
+        }),
+      );
+      return id;
+    }) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = ((id: number) => {
+      queuedCallbacks.delete(id);
+    }) as typeof window.cancelIdleCallback;
+
+    const flushOneIdleChunk = () => {
+      const first = queuedCallbacks.entries().next().value;
+      if (!first) return false;
+      const [id, fn] = first;
+      queuedCallbacks.delete(id);
+      fn();
+      return true;
+    };
+
+    const flushAllIdleChunks = () => {
+      let steps = 0;
+      while (queuedCallbacks.size > 0 && steps < 100) {
+        flushOneIdleChunk();
+        steps += 1;
+      }
+    };
+
+    const freshZones = [
+      "Africa/Abidjan",
+      "Africa/Accra",
+      "Africa/Algiers",
+      "Africa/Bissau",
+      "Africa/Cairo",
+      "Africa/Casablanca",
+      "Africa/Ceuta",
+      "Africa/El_Aaiun",
+      "Africa/Johannesburg",
+      "Africa/Juba",
+      "Africa/Khartoum",
+      "Africa/Lagos",
+      "Africa/Maputo",
+      "Africa/Monrovia",
+      "Africa/Ndjamena",
+      "Africa/Sao_Tome",
+      "Africa/Tripoli",
+      "Africa/Tunis",
+      "Africa/Windhoek",
+      "America/Adak",
+      "America/Anchorage",
+      "America/Araguaina",
+      "America/Los_Angeles",
+      "Asia/Shanghai",
+      "Asia/Tokyo",
+      "Europe/Berlin",
+      "Pacific/Auckland",
+      "US/Eastern",
+    ];
+
+    const dtfSpy = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("en-US");
+      });
+      dtfSpy.mockClear();
+
+      const { result, rerender, unmount } = renderHook(
+        ({
+          enabled,
+          search,
+          eagerLimit,
+          selectedValue,
+        }: {
+          enabled: boolean;
+          search: string;
+          eagerLimit?: number;
+          selectedValue?: string;
+        }) =>
+          useTimeZoneOptions(freshZones, {
+            enabled,
+            search,
+            eagerLimit,
+            selectedValue,
+          }),
+        {
+          initialProps: {
+            enabled: false,
+            search: "",
+            eagerLimit: 4,
+            selectedValue: "US/Eastern",
+          },
+        },
+      );
+
+      expect(result.current).toEqual([]);
+      expect(dtfSpy).not.toHaveBeenCalled();
+      expect(queuedCallbacks.size).toBe(0);
+
+      rerender({ enabled: true, search: "", eagerLimit: 4, selectedValue: "US/Eastern" });
+      expect(result.current).toHaveLength(freshZones.length);
+      expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(10);
+      expect(result.current[0]?.label).toMatch(/GMT/);
+      expect(result.current[27]?.label).toContain("US/Eastern");
+      expect(result.current[10]).toEqual({ value: "Africa/Khartoum", label: "Africa/Khartoum" });
+      expect(queuedCallbacks.size).toBe(1);
+
+      const asciiCases = [
+        { query: "a", expectZone: "Africa/Abidjan", maxNewDtf: 8 },
+        { query: "tok", expectZone: "Asia/Tokyo", maxNewDtf: 4 },
+        { query: "shanghai", expectZone: "Asia/Shanghai", maxNewDtf: 4 },
+        { query: "us/eastern", expectZone: "US/Eastern", maxNewDtf: 4 },
+      ] as const;
+
+      for (const tc of asciiCases) {
+        dtfSpy.mockClear();
+        rerender({ enabled: true, search: tc.query, eagerLimit: 4, selectedValue: "US/Eastern" });
+        expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(tc.maxNewDtf);
+        const found = result.current.find((o) => o.value === tc.expectZone);
+        expect(found).toBeDefined();
+        expect(found?.label).toMatch(/GMT/);
+      }
+
+      rerender({ enabled: true, search: "Pacific", eagerLimit: 4, selectedValue: "US/Eastern" });
+      expect(result.current.some((o) => o.value === "Pacific/Auckland")).toBe(true);
+      act(() => {
+        flushAllIdleChunks();
+      });
+      expect(result.current.some((o) => o.value === "America/Los_Angeles")).toBe(true);
+
+      rerender({ enabled: true, search: "GMT+8", eagerLimit: 4, selectedValue: "US/Eastern" });
+      expect(result.current.some((o) => o.value === "Asia/Shanghai")).toBe(true);
+
+      rerender({ enabled: true, search: "", eagerLimit: 4, selectedValue: "US/Eastern" });
+      expect(result.current).toHaveLength(freshZones.length);
+
+      dtfSpy.mockClear();
+      await act(async () => {
+        await i18n.changeLanguage("zh-CN");
+      });
+      expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(8);
+      expect(queuedCallbacks.size).toBe(1);
+
+      rerender({ enabled: true, search: "东京", eagerLimit: 4, selectedValue: "US/Eastern" });
+      expect(dtfSpy.mock.calls.length).toBeLessThanOrEqual(8);
+      expect(result.current).toEqual([]);
+
+      rerender({ enabled: true, search: "日本", eagerLimit: 4, selectedValue: "US/Eastern" });
+      act(() => {
+        flushAllIdleChunks();
+      });
+      expect(result.current.some((o) => o.value === "Asia/Tokyo")).toBe(true);
+
+      rerender({ enabled: false, search: "", eagerLimit: 4, selectedValue: "US/Eastern" });
+      expect(result.current).toEqual([]);
+      expect(queuedCallbacks.size).toBe(0);
+
+      const secondZones = [
+        "Antarctica/Casey",
+        "Antarctica/Davis",
+        "Antarctica/Macquarie",
+        "Antarctica/Mawson",
+        "Antarctica/Palmer",
+        "Antarctica/Rothera",
+        "Antarctica/Troll",
+        "Antarctica/Vostok",
+        "Arctic/Longyearbyen",
+        "Asia/Almaty",
+        "Asia/Amman",
+        "Asia/Anadyr",
+        "Asia/Aqtau",
+        "Asia/Aqtobe",
+        "Asia/Ashgabat",
+        "Asia/Atyrau",
+        "Asia/Baghdad",
+        "Asia/Baku",
+        "Asia/Bangkok",
+        "Asia/Barnaul",
+      ];
+      const secondHook = renderHook(() =>
+        useTimeZoneOptions(secondZones, { enabled: true, search: "", eagerLimit: 2 }),
+      );
+      expect(queuedCallbacks.size).toBe(1);
+      dtfSpy.mockClear();
+      secondHook.unmount();
+      expect(queuedCallbacks.size).toBe(0);
+      act(() => {
+        flushAllIdleChunks();
+      });
+      expect(dtfSpy).not.toHaveBeenCalled();
+
+      unmount();
+    } finally {
+      window.requestIdleCallback = origRic;
+      window.cancelIdleCallback = origCic;
+      dtfSpy.mockRestore();
+      vi.useRealTimers();
+      await act(async () => {
+        await i18n.changeLanguage(prevLang);
+      });
+    }
+  });
 });
