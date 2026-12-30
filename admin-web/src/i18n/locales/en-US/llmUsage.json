@@ -203,6 +203,8 @@
       "payloadEmpty": "No content is stored for this request. Storage was off at the time, or the content expired.",
       "requestPreview": "Request preview (credentials removed)",
       "responsePreview": "Response preview (credentials removed)",
+      "previewShowing": "Showing {shown} of {total}",
+      "showAll": "Show all",
       "truncated": "Truncated",
       "upstreamErrorDetail": "Provider error details (masked)",
       "piiAuditHeading": "PII masking records (secrets excluded)",

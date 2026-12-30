@@ -1,14 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { PlusIcon, RotateCcwIcon } from "~/components/icons";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
-import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import {
@@ -32,6 +32,8 @@ import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
 
+const ALL_PROJECTS = "__all__";
+
 type TenantModelKeysPageProps = {
   tenant: string;
   projectId?: string;
@@ -53,7 +55,35 @@ export function TenantModelKeysPage({
     void navigate({ to: ".", search: (prev) => ({ ...prev, ...s }), replace: true });
   const setCursor = (c: string | undefined) => setSearch({ cursor: c });
   const query = useQuery(tenantModelKeysQuery(tenant, projectId, cursor, userId));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const [openedProjectsTenant, setOpenedProjectsTenant] = useState<string | null>(null);
+  const lastRetriedProjectsErrorRef = useRef(0);
+  const projectFilterOpened = openedProjectsTenant === tenant;
+  const projectsEnabled = projectFilterOpened || Boolean(projectId);
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: projectsEnabled,
+  });
+  const activateProjects = () => {
+    if (!projectsEnabled) {
+      lastRetriedProjectsErrorRef.current = 0;
+      setOpenedProjectsTenant(tenant);
+      return;
+    }
+    const state = queryClient.getQueryState(tenantProjectsQuery(tenant).queryKey);
+    if (
+      state?.status === "error" &&
+      state.fetchStatus !== "fetching" &&
+      state.errorUpdateCount !== lastRetriedProjectsErrorRef.current
+    ) {
+      lastRetriedProjectsErrorRef.current = state.errorUpdateCount;
+      void projects.refetch();
+    }
+  };
+  const loadedProjectOptions = (projects.data ?? []).map((p) => ({ value: p.id, label: p.name }));
+  const projectOptions =
+    projectId && !loadedProjectOptions.some((o) => o.value === projectId)
+      ? [{ value: projectId, label: projectId }, ...loadedProjectOptions]
+      : loadedProjectOptions;
   const pagination = useCursorPage(
     cursor,
     setCursor,
@@ -111,13 +141,38 @@ export function TenantModelKeysPage({
         onRevoke={setRevoking}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <FilterSelect
-              label={t("modelKeys:fields.project")}
-              allLabel={t("modelKeys:allProjects")}
-              value={projectId}
-              options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
-              onChange={(v) => setSearch({ project: v, cursor: undefined })}
-            />
+            <div
+              className="inline-flex"
+              onPointerDownCapture={activateProjects}
+              onClickCapture={activateProjects}
+              onFocusCapture={activateProjects}
+              onKeyDownCapture={(e) => {
+                if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+                  activateProjects();
+                }
+              }}
+            >
+              <OptionSelect
+                label={t("modelKeys:fields.project")}
+                value={projectId ?? ALL_PROJECTS}
+                className="h-8 min-w-32"
+                searchable
+                loading={projectsEnabled && projects.isFetching}
+                onOpenChange={(open) => {
+                  if (open) activateProjects();
+                }}
+                options={[
+                  { value: ALL_PROJECTS, label: t("modelKeys:allProjects") },
+                  ...projectOptions,
+                ]}
+                onChange={(v) =>
+                  setSearch({
+                    project: !v || v === ALL_PROJECTS ? undefined : v,
+                    cursor: undefined,
+                  })
+                }
+              />
+            </div>
             <MemberFilterPicker
               tenant={tenant}
               label={t("modelKeys:fields.member")}

@@ -203,6 +203,8 @@
       "payloadEmpty": "此请求没有已保存的内容。当时可能未开启保存，或内容已过期。",
       "requestPreview": "请求预览（已移除凭据）",
       "responsePreview": "响应预览（已移除凭据）",
+      "previewShowing": "已显示 {shown} / {total}",
+      "showAll": "显示全部",
       "truncated": "已截断",
       "upstreamErrorDetail": "供应商错误详情（已脱敏）",
       "piiAuditHeading": "PII 脱敏记录（不含密钥）",

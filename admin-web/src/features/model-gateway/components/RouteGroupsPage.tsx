@@ -148,9 +148,14 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
   const setCursor = (c: string | undefined) =>
     void navigate({ to: ".", search: (prev) => ({ ...prev, cursor: c }), replace: true });
 
+  const [simOpen, setSimOpen] = useState(false);
+
   const query = useQuery(routeGroupsPageQuery(tenant, cursor));
   const providersQuery = useQuery(allGatewayProvidersQuery(tenant));
-  const projectsQuery = useQuery(tenantProjectsQuery(tenant));
+  const projectsQuery = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: simOpen,
+  });
   const globalHealthQuery = useQuery(globalRouteHealthQuery(tenant));
   const healthStatusByGroup = new Map<string, SummaryStatus>(
     (globalHealthQuery.data?.items ?? []).map((it) => [
@@ -170,7 +175,6 @@ function RouteGroupsBoard({ tenant, cursor, q, onQueryChange }: RouteGroupsPageP
   const committedQ = onQueryChange ? q : localQ;
   const searchInput = useRef<SearchInputHandle>(null);
   const [editorTarget, setEditorTarget] = useState<"create" | RouteGroup | null>(null);
-  const [simOpen, setSimOpen] = useState(false);
 
   const filterQuery = (committedQ ?? "").trim().toLowerCase();
   const [visibleLimit, setVisibleLimit] = useState(ROUTE_GROUP_CARD_PAGE_SIZE);
