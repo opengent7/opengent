@@ -165,62 +165,76 @@ func defaultCloudLifecycleActorID(trigger CloudResourceTriggerSource) string {
 }
 
 var (
-	canonicalCloudLifecycleErrorCodes = map[string]struct{}{
-		"REGISTRY_SECRET_FORBIDDEN":   {},
-		"daytona_api_key_permissions": {},
-		"HOST_KEY_BINDING_MISSING":    {},
-		"HOST_KEY_BINDING_MISMATCH":   {},
-		"SSH_HOST_KEY_MISSING":        {},
-		"SSH_HOST_KEY_INVALID":        {},
-		"HOST_KEY_MISMATCH":           {},
-	}
-	secretAuditCodePrefixes = map[string]struct{}{
-		"secret":      {},
-		"sk":          {},
-		"pk":          {},
-		"rk":          {},
-		"ak":          {},
-		"ogi":         {},
-		"ogk":         {},
-		"ogp":         {},
-		"ogt":         {},
-		"ogr":         {},
-		"nap":         {},
-		"pat":         {},
-		"ghp":         {},
-		"gho":         {},
-		"ghu":         {},
-		"ghs":         {},
-		"ghr":         {},
-		"glpat":       {},
-		"xoxb":        {},
-		"xoxp":        {},
-		"akia":        {},
-		"asia":        {},
-		"bearer":      {},
-		"basic":       {},
-		"jwt":         {},
-		"apikey":      {},
-		"passwd":      {},
-		"password":    {},
-		"credential":  {},
-		"credentials": {},
-		"token":       {},
-		"authkey":     {},
-		"privatekey":  {},
-		"accesskey":   {},
-	}
-	secretAuditSubstrings = []string{
-		"secret",
-		"bearer",
-		"password",
-		"passwd",
-		"apikey",
-		"privatekey",
-		"accesskey",
-		"authkey",
-		"token",
-		"credential",
+	allowedCloudLifecycleErrorCodes = map[string]struct{}{
+		"NO_CAPACITY":                         {},
+		"CANCELLED":                           {},
+		"NODE_UNAVAILABLE":                    {},
+		"NODE_OPERATION_FAILED":               {},
+		"NODE_TIMEOUT":                        {},
+		"RUNTIME_NOT_READY":                   {},
+		"SESSION_REVOKE_FAILED":               {},
+		"NODE_REMOVED":                        {},
+		"INSTANCE_NOT_FOUND":                  {},
+		"HOST_FIREWALL_UNHEALTHY":             {},
+		"INSTANCE_CLASS_DELETED":              {},
+		"POOL_GRANT_REVOKED":                  {},
+		"REGISTRY_SECRET_FORBIDDEN":           {},
+		"IMAGE_PREPARE_FAILED":                {},
+		"CAPABILITY_RESTART_DEFERRED":         {},
+		"IDLE_HIBERNATE_DEFERRED":             {},
+		"IDLE_RESTART_DEFERRED":               {},
+		"IDLE_SNAPSHOT_DEFERRED":              {},
+		"SNAPSHOT_FAILED":                     {},
+		"RESTORE_FAILED":                      {},
+		"DATA_NOT_PROTECTED":                  {},
+		"SNAPSHOT_FALLBACK_NOT_CONFIRMED":     {},
+		"INTERNAL":                            {},
+		"ATTEMPT_SUPERSEDED":                  {},
+		"UNSCHEDULABLE":                       {},
+		"UNSCHEDULABLE_WITHDRAW_FAILED":       {},
+		"STOP_NOT_DISPATCHED":                 {},
+		"STALE_STOP":                          {},
+		"DATA_AUTHORIZATION":                  {},
+		"DATA_PROTECTION_UNSUPPORTED":         {},
+		"HOST_KEY_BINDING_MISSING":            {},
+		"HOST_KEY_BINDING_MISMATCH":           {},
+		"SSH_HOST_KEY_MISSING":                {},
+		"SSH_HOST_KEY_INVALID":                {},
+		"HOST_KEY_MISMATCH":                   {},
+		"daytona_network_tier":                {},
+		"daytona_api_key_permissions":         {},
+		"daytona_organization_suspended":      {},
+		"daytona_region":                      {},
+		"CLEAN_PROOF_INVALID":                 {},
+		"EXPLICIT_SNAPSHOT_MISSING":           {},
+		"EXPLICIT_SNAPSHOT_UNAVAILABLE":       {},
+		"CAPTURE_FAILED":                      {},
+		"CAPTURE_EMPTY_SNAPSHOT":              {},
+		"CAPTURE_CLEAN_PROOF_INVALID":         {},
+		"CANDIDATE_PROVISION_FAILED":          {},
+		"CANDIDATE_RESTORE_FAILED":            {},
+		"VERIFY_CANDIDATE_FAILED":             {},
+		"VERIFY_SEAL_DIGEST_MISSING":          {},
+		"VERIFY_DEADLINE_MISSING":             {},
+		"VERIFY_DEADLINE_EXPIRED":             {},
+		"SOURCE_VOLUME_MODIFIED_POST_CUTOVER": {},
+		"SOURCE_IDENTITY_MISMATCH":            {},
+		"CUTOVER_CANCELLED":                   {},
+		"CUTOVER_PREDICATE_MISMATCH":          {},
+		"CUTOVER_CLEAN_PROOF_INVALID":         {},
+		"CUTOVER_SOURCE_SEAL_MISSING":         {},
+		"CUTOVER_CANDIDATE_INVALID":           {},
+		"CUTOVER_CANDIDATE_MISSING":           {},
+		"CUTOVER_RESTORE_PROOF_MISMATCH":      {},
+		"CUTOVER_SOURCE_RETIRE_CONFLICT":      {},
+		"CUTOVER_CANDIDATE_PROMOTE_CONFLICT":  {},
+		"CUTOVER_LEASE_PROMOTE_CONFLICT":      {},
+		"CUTOVER_SOURCE_LEASE_CONFLICT":       {},
+		"CUTOVER_ZERO_PROMOTED":               {},
+		"ACTIVATION_FAILED":                   {},
+		"OFFLINE_PARK_FAILED":                 {},
+		"ABANDONED_TO_REBUILD":                {},
+		ErrorCodeUnclassified:                 {},
 	}
 	secretHandleSubstrings = []string{
 		"secret",
@@ -260,83 +274,63 @@ var (
 	}
 )
 
-func isStrictAuditErrorCode(s string) bool {
-	if len(s) < 2 || len(s) > 64 {
-		return false
-	}
-	var upper bool
-	switch {
-	case s[0] >= 'A' && s[0] <= 'Z':
-		upper = true
-	case s[0] >= 'a' && s[0] <= 'z':
-		upper = false
-	default:
-		return false
-	}
-	if s[len(s)-1] == '_' {
-		return false
-	}
-	prevUnderscore := false
-	for i := 1; i < len(s); i++ {
-		b := s[i]
-		if b == '_' {
-			if prevUnderscore {
-				return false
-			}
-			prevUnderscore = true
-			continue
-		}
-		prevUnderscore = false
-		if b >= '0' && b <= '9' {
-			continue
-		}
-		if upper {
-			if b < 'A' || b > 'Z' {
-				return false
-			}
-		} else {
-			if b < 'a' || b > 'z' {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func looksLikeSecretAuditCode(s string) bool {
-	low := strings.ToLower(s)
-	for _, sub := range secretAuditSubstrings {
-		if strings.Contains(low, sub) {
-			return true
-		}
-	}
-	segs := strings.Split(low, "_")
-	if _, bad := secretAuditCodePrefixes[segs[0]]; bad {
-		return true
-	}
-	for i := 0; i+1 < len(segs); i++ {
-		if segs[i+1] == "key" {
-			switch segs[i] {
-			case "api", "private", "access", "auth", "secret":
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func sanitizeAuditErrorCode(raw string) string {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return ""
 	}
-	if _, ok := canonicalCloudLifecycleErrorCodes[s]; ok {
+	if _, ok := allowedCloudLifecycleErrorCodes[s]; ok {
 		return s
 	}
-	if !isStrictAuditErrorCode(s) || looksLikeSecretAuditCode(s) {
-		return ErrorCodeUnclassified
+	return ErrorCodeUnclassified
+}
+
+func isAllowedHandleChar(b byte) bool {
+	return (b >= 'A' && b <= 'Z') ||
+		(b >= 'a' && b <= 'z') ||
+		(b >= '0' && b <= '9') ||
+		b == '.' || b == '_' || b == ':' || b == '/' || b == '-'
+}
+
+func isLowerAlnumHyphen(s string, allowEmpty bool) bool {
+	if s == "" {
+		return allowEmpty
 	}
-	return s
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if (b < 'a' || b > 'z') && (b < '0' || b > '9') && b != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func isDigitsOnly(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isAWSARNHandle(s string) bool {
+	if strings.Count(s, ":") != 5 {
+		return false
+	}
+	parts := strings.Split(s, ":")
+	if parts[0] != "arn" {
+		return false
+	}
+	switch parts[1] {
+	case "aws", "aws-cn", "aws-us-gov":
+	default:
+		return false
+	}
+	if !isLowerAlnumHyphen(parts[2], false) || !isLowerAlnumHyphen(parts[3], true) || !isDigitsOnly(parts[4]) {
+		return false
+	}
+	return parts[5] != ""
 }
 
 func sanitizeAuditProviderHandle(raw string) string {
@@ -344,18 +338,16 @@ func sanitizeAuditProviderHandle(raw string) string {
 	if s == "" || len(s) > 256 {
 		return ""
 	}
-	if strings.Contains(s, "://") {
+	if strings.Contains(s, "//") || strings.Contains(s, "..") {
 		return ""
 	}
 	for i := 0; i < len(s); i++ {
-		b := s[i]
-		if b <= 0x20 || b >= 0x7f {
+		if !isAllowedHandleChar(s[i]) {
 			return ""
 		}
-		switch b {
-		case '?', '#', '=', '"', '\'', ';', '\\':
-			return ""
-		}
+	}
+	if strings.ContainsRune(s, ':') && !isAWSARNHandle(s) {
+		return ""
 	}
 	low := strings.ToLower(s)
 	for _, sub := range secretHandleSubstrings {

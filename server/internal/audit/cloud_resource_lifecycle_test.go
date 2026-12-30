@@ -276,6 +276,9 @@ func TestSanitizeAuditErrorCodeBoundaryMatrix(t *testing.T) {
 		{name: "canonical registry secret forbidden", input: "REGISTRY_SECRET_FORBIDDEN", wantCode: "REGISTRY_SECRET_FORBIDDEN"},
 		{name: "canonical daytona api key permissions", input: "daytona_api_key_permissions", wantCode: "daytona_api_key_permissions"},
 		{name: "canonical host key mismatch", input: "HOST_KEY_MISMATCH", wantCode: "HOST_KEY_MISMATCH"},
+		{name: "canonical migration activation failed", input: "ACTIVATION_FAILED", wantCode: "ACTIVATION_FAILED"},
+		{name: "opaque uppercase hex token rejected", input: "ABCDEF0123456789", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"ABCDEF0123456789"}},
+		{name: "unlisted snake case code rejected", input: "UNKNOWN_UPSTREAM_OPAQUE_99", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"UNKNOWN_UPSTREAM_OPAQUE_99"}},
 		{name: "secret prefix rejected", input: "SECRET_DISPLAY", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"SECRET_", "DISPLAY"}},
 		{name: "secret middle segment rejected", input: "FOO_SECRET_BAR", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"SECRET_", "FOO_"}},
 		{name: "secret trailing segment rejected", input: "MY_SECRET", wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"MY_SECRET", "SECRET"}},
@@ -298,7 +301,7 @@ func TestSanitizeAuditErrorCodeBoundaryMatrix(t *testing.T) {
 		{name: "double underscore rejected", input: "NODE__FAILED", wantCode: ErrorCodeUnclassified},
 		{name: "trailing underscore rejected", input: "NODE_FAILED_", wantCode: ErrorCodeUnclassified},
 		{name: "over 64 chars rejected", input: strings.Repeat("A", 65), wantCode: ErrorCodeUnclassified},
-		{name: "64 chars valid", input: strings.Repeat("A", 64), wantCode: strings.Repeat("A", 64)},
+		{name: "64 chars unlisted rejected", input: strings.Repeat("A", 64), wantCode: ErrorCodeUnclassified, forbiddenSubstr: []string{"AAAA"}},
 	}
 
 	for _, tc := range cases {
@@ -355,6 +358,13 @@ func TestSanitizeAuditProviderHandleBoundaryMatrix(t *testing.T) {
 		{name: "gcp resource path", handle: "projects/p1/zones/us-central1-a/instances/vm-7", want: "projects/p1/zones/us-central1-a/instances/vm-7"},
 		{name: "bearer token stripped", handle: "Bearer sk-ant-SECRET123", want: "", forbiddenSubstr: []string{"Bearer", "sk-ant", "SECRET"}},
 		{name: "url with creds stripped", handle: "https://user:SECRET_PASS@cloud.example.com/vm", want: "", forbiddenSubstr: []string{"SECRET_", "cloud.example.com"}},
+		{name: "scheme-relative url with opaque creds stripped", handle: "//user:opaqueCred99@host/path", want: "", forbiddenSubstr: []string{"opaqueCred99", "host"}},
+		{name: "scheme-relative network path stripped", handle: "//host.internal/vm-1", want: "", forbiddenSubstr: []string{"host.internal"}},
+		{name: "bare userinfo authority stripped", handle: "user:opaqueCred99@host/path", want: "", forbiddenSubstr: []string{"opaqueCred99"}},
+		{name: "bare colon credential stripped", handle: "user:opaqueCred99", want: "", forbiddenSubstr: []string{"opaqueCred99"}},
+		{name: "malformed arn extra colon stripped", handle: "arn:aws:ec2:us-east-1:123456789012:instance/i-1:opaqueCred99", want: "", forbiddenSubstr: []string{"opaqueCred99"}},
+		{name: "percent encoded handle stripped", handle: "vm-1%40opaque", want: "", forbiddenSubstr: []string{"opaque"}},
+		{name: "path traversal stripped", handle: "../etc/passwd", want: "", forbiddenSubstr: []string{"passwd"}},
 		{name: "secret marker stripped", handle: "SECRET_HANDLE_1", want: "", forbiddenSubstr: []string{"SECRET_"}},
 		{name: "embedded secret stripped", handle: "vm-mysecret123", want: "", forbiddenSubstr: []string{"secret"}},
 		{name: "ogi token stripped", handle: "ogi_1234567890abcdef", want: "", forbiddenSubstr: []string{"ogi_"}},
