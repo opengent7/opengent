@@ -388,7 +388,8 @@ type PayloadBodyPreviewProps = {
 };
 
 function PayloadBodyPreview({ heading, body, truncated, testId }: PayloadBodyPreviewProps) {
-  const { t } = useTranslation(["llmUsage", "common"]);
+  const { t, i18n } = useTranslation(["llmUsage", "common"]);
+  const locale = i18n.language;
   const [maxBytes, setMaxBytes] = useState(PREVIEW_INITIAL_BYTES);
   const totalBytes = utf8ByteLength(body);
   const sliced =
@@ -416,8 +417,8 @@ function PayloadBodyPreview({ heading, body, truncated, testId }: PayloadBodyPre
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
           <span className="tabular-nums">
             {t("llmUsage:requests.diagnostics.previewShowing", {
-              shown: formatBytes(sliced.bytes),
-              total: formatBytes(totalBytes),
+              shown: `${formatNumber(sliced.bytes, locale)} B`,
+              total: `${formatNumber(totalBytes, locale)} B`,
             })}
           </span>
           <div className="flex items-center gap-1.5">

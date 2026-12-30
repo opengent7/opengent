@@ -172,12 +172,16 @@ describe("RequestDiagnosticsDrawer", () => {
     expect(utf8ByteLength(reqRendered)).toBe(8190);
     expect(reqRendered.length).toBe(2730);
     expect(hasLoneSurrogate(reqRendered)).toBe(false);
+    expect(reqPreview).toHaveTextContent("8,190 B");
+    expect(reqPreview).toHaveTextContent("12,288 B");
     expect(within(reqPreview).getByRole("button", { name: "显示更多" })).toBeInTheDocument();
 
     const resRendered = resPreview.querySelector("pre")?.textContent ?? "";
     expect(utf8ByteLength(resRendered)).toBe(8191);
     expect(resRendered).toBe("a".repeat(8191));
     expect(hasLoneSurrogate(resRendered)).toBe(false);
+    expect(resPreview).toHaveTextContent("8,191 B");
+    expect(resPreview).toHaveTextContent("8,195 B");
 
     await user.click(within(reqPreview).getByRole("button", { name: /复制/ }));
     expect(writeText).toHaveBeenCalledWith(cjkRequest);

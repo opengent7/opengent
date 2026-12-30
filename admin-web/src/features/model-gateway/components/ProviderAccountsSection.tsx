@@ -9,7 +9,7 @@ import {
   Trash2Icon,
   XIcon,
 } from "~/components/icons";
-import { memo, type RefObject, useLayoutEffect, useRef } from "react";
+import { Fragment, memo, type RefObject, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { StatusBadge } from "~/components/StatusBadge";
@@ -92,6 +92,24 @@ type DraftRowActions = {
   onDraftRpmChange: (tempId: string, val: string) => void;
   onRemove: (tempId: string) => void;
 };
+
+function computeWindowWithPinnedIndices(
+  totalCount: number,
+  startIndex: number,
+  endIndex: number,
+  pinnedIndices: readonly number[],
+): number[] {
+  const indexSet = new Set<number>();
+  for (let i = startIndex; i < endIndex; i += 1) {
+    indexSet.add(i);
+  }
+  for (const idx of pinnedIndices) {
+    if (idx >= 0 && idx < totalCount) {
+      indexSet.add(idx);
+    }
+  }
+  return Array.from(indexSet).sort((a, b) => a - b);
+}
 
 type ExistingAccountRowProps = {
   acc: GatewayAccount;
@@ -400,56 +418,47 @@ const ExistingAccountsList = memo(function ExistingAccountsList({
     );
   }
 
-  const pinnedAbove: GatewayAccount[] = [];
-  const pinnedBelow: GatewayAccount[] = [];
+  const pinnedIndices: number[] = [];
   for (let i = 0; i < existingAccounts.length; i += 1) {
-    const acc = existingAccounts[i]!;
-    if (acc.id !== rotatingAccountId && acc.id !== editingLimitsId) continue;
-    if (i < range.startIndex) {
-      pinnedAbove.push(acc);
-    } else if (i >= range.endIndex) {
-      pinnedBelow.push(acc);
+    const id = existingAccounts[i]!.id;
+    if (id === rotatingAccountId || id === editingLimitsId) {
+      pinnedIndices.push(i);
     }
   }
+  const renderedIndices = computeWindowWithPinnedIndices(
+    existingAccounts.length,
+    range.startIndex,
+    range.endIndex,
+    pinnedIndices,
+  );
+  const lastIndex = renderedIndices[renderedIndices.length - 1] ?? -1;
+  const trailingCount = Math.max(0, existingAccounts.length - 1 - lastIndex);
 
   return (
-    <div className="flex flex-col">
-      {pinnedAbove.length > 0 ? (
-        <div
-          data-testid="existing-accounts-pinned-above"
-          className="flex flex-col gap-2 border-b bg-card p-2"
-        >
-          {pinnedAbove.map((acc) => (
-            <div key={acc.id} className="rounded-md border bg-card shadow-xs">
-              {renderRow(acc, true, false)}
-            </div>
-          ))}
-        </div>
-      ) : null}
-      <div
-        ref={scroller}
-        data-testid="existing-accounts-scroller"
-        className="max-h-96 overflow-y-auto"
-      >
-        <div style={{ paddingTop: range.topSpacer, paddingBottom: range.bottomSpacer }}>
-          {existingAccounts.slice(range.startIndex, range.endIndex).map((acc) => {
-            const pinned = acc.id === rotatingAccountId || acc.id === editingLimitsId;
-            return renderRow(acc, pinned, true);
-          })}
-        </div>
+    <div
+      ref={scroller}
+      data-testid="existing-accounts-scroller"
+      className="max-h-96 overflow-y-auto"
+    >
+      <div>
+        {renderedIndices.map((idx, pos) => {
+          const prevIdx = pos === 0 ? -1 : renderedIndices[pos - 1]!;
+          const gapCount = idx - prevIdx - 1;
+          const acc = existingAccounts[idx]!;
+          const pinned = acc.id === rotatingAccountId || acc.id === editingLimitsId;
+          return (
+            <Fragment key={acc.id}>
+              {gapCount > 0 ? (
+                <div aria-hidden="true" style={{ height: gapCount * rowHeight }} />
+              ) : null}
+              {renderRow(acc, pinned, true)}
+            </Fragment>
+          );
+        })}
+        {trailingCount > 0 ? (
+          <div aria-hidden="true" style={{ height: trailingCount * rowHeight }} />
+        ) : null}
       </div>
-      {pinnedBelow.length > 0 ? (
-        <div
-          data-testid="existing-accounts-pinned-below"
-          className="flex flex-col gap-2 border-t bg-card p-2"
-        >
-          {pinnedBelow.map((acc) => (
-            <div key={acc.id} className="rounded-md border bg-card shadow-xs">
-              {renderRow(acc, true, false)}
-            </div>
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 });

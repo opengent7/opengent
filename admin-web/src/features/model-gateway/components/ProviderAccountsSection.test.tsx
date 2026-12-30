@@ -164,23 +164,19 @@ describe("ProviderAccountsSection", () => {
     fireEvent.scroll(scroller);
 
     await waitFor(() => expect(screen.getByText("Account 060")).toBeInTheDocument());
-    const pinnedAbove = screen.getByTestId("existing-accounts-pinned-above");
-    const pinnedBelow = screen.getByTestId("existing-accounts-pinned-below");
-    expect(pinnedAbove.querySelector('[data-account-id="mga_0"]')).toHaveAttribute(
+    expect(scroller.querySelector('[data-account-id="mga_0"]')).toHaveAttribute(
       "data-pinned",
       "true",
     );
-    expect(pinnedBelow.querySelector('[data-account-id="mga_119"]')).toHaveAttribute(
+    expect(scroller.querySelector('[data-account-id="mga_119"]')).toHaveAttribute(
       "data-pinned",
       "true",
     );
-    expect(scroller.querySelector('[data-account-id="mga_0"]')).toBeNull();
-    expect(scroller.querySelector('[data-account-id="mga_119"]')).toBeNull();
     expect(screen.getByDisplayValue("sk-pinned-top")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Pinned Bottom")).toBeInTheDocument();
   });
 
-  it("stacks simultaneous rotating and editing-limits rows above the viewport without overlapping sticky classes", async () => {
+  it("preserves rotate input DOM identity and focus across bidirectional scrolling with dual pinned rows and zero sticky overlap", async () => {
     const user = userEvent.setup();
     const accounts = Array.from({ length: 120 }, (_, i) => makeAccount(i));
     const ctrl = makeController({
@@ -196,19 +192,26 @@ describe("ProviderAccountsSection", () => {
     render(<ProviderAccountsSection editing savePending={false} accounts={ctrl} />);
 
     const scroller = screen.getByTestId("existing-accounts-scroller");
+    const rotateInput = screen.getByDisplayValue("sk-dual-rotate-0") as HTMLInputElement;
+    rotateInput.focus();
+    expect(document.activeElement).toBe(rotateInput);
+
     scroller.scrollTop = 48 * 60;
     fireEvent.scroll(scroller);
 
     await waitFor(() => expect(screen.getByText("Account 060")).toBeInTheDocument());
-    const pinnedAbove = screen.getByTestId("existing-accounts-pinned-above");
-    const row0 = pinnedAbove.querySelector('[data-account-id="mga_0"]') as HTMLElement;
-    const row1 = pinnedAbove.querySelector('[data-account-id="mga_1"]') as HTMLElement;
+    const row0 = scroller.querySelector('[data-account-id="mga_0"]') as HTMLElement;
+    const row1 = scroller.querySelector('[data-account-id="mga_1"]') as HTMLElement;
     expect(row0).toBeInTheDocument();
     expect(row1).toBeInTheDocument();
     expect(row0.className).not.toContain("sticky");
     expect(row1.className).not.toContain("sticky");
-    expect(scroller.querySelector('[data-account-id="mga_0"]')).toBeNull();
-    expect(scroller.querySelector('[data-account-id="mga_1"]')).toBeNull();
+    expect(document.activeElement).toBe(rotateInput);
+
+    scroller.scrollTop = 0;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(screen.getByText("Account 005")).toBeInTheDocument());
+    expect(document.activeElement).toBe(rotateInput);
 
     const saveButtons = screen.getAllByRole("button", { name: "保存" });
     expect(saveButtons).toHaveLength(2);
