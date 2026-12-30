@@ -32,10 +32,190 @@ type Rest struct {
 	Model    string
 }
 
+type restHeapEntry struct {
+	key   string
+	until time.Time
+	seq   uint64
+}
+
 type rests struct {
 	mu       sync.RWMutex
 	m        map[string]Rest
 	failures map[string]int
+	heap     []restHeapEntry
+	idx      map[string]int
+	seq      uint64
+}
+
+func (r *rests) initLocked() {
+	if r.m == nil {
+		r.m = map[string]Rest{}
+	}
+	if r.failures == nil {
+		r.failures = map[string]int{}
+	}
+	if r.idx == nil {
+		r.idx = map[string]int{}
+	}
+}
+
+func restHeapLess(a, b restHeapEntry) bool {
+	if c := a.until.Compare(b.until); c != 0 {
+		return c < 0
+	}
+	return a.seq < b.seq
+}
+
+func (r *rests) siftUpLocked(i int) {
+	start := i
+	item := r.heap[i]
+	for i > 0 {
+		parent := (i - 1) / 2
+		if !restHeapLess(item, r.heap[parent]) {
+			break
+		}
+		r.heap[i] = r.heap[parent]
+		r.idx[r.heap[i].key] = i
+		i = parent
+	}
+	if i != start {
+		r.heap[i] = item
+		r.idx[item.key] = i
+	}
+}
+
+func (r *rests) siftDownLocked(i int) bool {
+	n := len(r.heap)
+	start := i
+	item := r.heap[i]
+	for {
+		left := 2*i + 1
+		if left >= n {
+			break
+		}
+		smallest := left
+		if right := left + 1; right < n && restHeapLess(r.heap[right], r.heap[left]) {
+			smallest = right
+		}
+		if !restHeapLess(r.heap[smallest], item) {
+			break
+		}
+		r.heap[i] = r.heap[smallest]
+		r.idx[r.heap[i].key] = i
+		i = smallest
+	}
+	if i != start {
+		r.heap[i] = item
+		r.idx[item.key] = i
+		return true
+	}
+	return false
+}
+
+func (r *rests) upsertHeapLocked(key string, until time.Time) {
+	r.seq++
+	if pos, ok := r.idx[key]; ok {
+		old := r.heap[pos]
+		r.heap[pos].until = until
+		r.heap[pos].seq = r.seq
+		if restHeapLess(r.heap[pos], old) {
+			r.siftUpLocked(pos)
+		} else if restHeapLess(old, r.heap[pos]) {
+			r.siftDownLocked(pos)
+		}
+		return
+	}
+	pos := len(r.heap)
+	r.heap = append(r.heap, restHeapEntry{key: key, until: until, seq: r.seq})
+	r.idx[key] = pos
+	r.siftUpLocked(pos)
+}
+
+func (r *rests) popHeapLocked() restHeapEntry {
+	top := r.heap[0]
+	delete(r.idx, top.key)
+	last := len(r.heap) - 1
+	if last > 0 {
+		moved := r.heap[last]
+		r.heap[0] = moved
+		r.idx[moved.key] = 0
+	}
+	r.heap[last] = restHeapEntry{}
+	r.heap = r.heap[:last]
+	if last > 0 {
+		r.siftDownLocked(0)
+	}
+	return top
+}
+
+func (r *rests) removeHeapAtLocked(pos int) {
+	removed := r.heap[pos]
+	delete(r.idx, removed.key)
+	last := len(r.heap) - 1
+	if pos != last {
+		moved := r.heap[last]
+		r.heap[pos] = moved
+		r.idx[moved.key] = pos
+	}
+	r.heap[last] = restHeapEntry{}
+	r.heap = r.heap[:last]
+	if pos < last {
+		if !r.siftDownLocked(pos) {
+			r.siftUpLocked(pos)
+		}
+	}
+}
+
+func (r *rests) deleteKeyLocked(key string) {
+	delete(r.m, key)
+	delete(r.failures, key)
+	if pos, ok := r.idx[key]; ok {
+		r.removeHeapAtLocked(pos)
+	}
+}
+
+func (r *rests) maybeCompactHeapLocked() {
+	if len(r.m) == 0 {
+		if len(r.heap) > 0 {
+			clear(r.heap)
+			r.heap = r.heap[:0]
+			clear(r.idx)
+		}
+		return
+	}
+	zombies := len(r.heap) - len(r.m)
+	if zombies > 0 && zombies >= max(len(r.m), 64) {
+		r.rebuildHeapLocked()
+	}
+}
+
+func (r *rests) rebuildHeapLocked() {
+	live := r.heap[:0]
+	for _, entry := range r.heap {
+		if cur, ok := r.m[entry.key]; ok {
+			entry.until = cur.Until
+			live = append(live, entry)
+		}
+	}
+	clear(r.heap[len(live):])
+	r.heap = live
+	clear(r.idx)
+	for i := range r.heap {
+		r.idx[r.heap[i].key] = i
+	}
+	if len(r.heap) < len(r.m) {
+		for k, cur := range r.m {
+			if _, ok := r.idx[k]; !ok {
+				r.seq++
+				pos := len(r.heap)
+				r.heap = append(r.heap, restHeapEntry{key: k, until: cur.Until, seq: r.seq})
+				r.idx[k] = pos
+			}
+		}
+	}
+	for i := len(r.heap)/2 - 1; i >= 0; i-- {
+		r.siftDownLocked(i)
+	}
 }
 
 func scopedKey(who string, p wire.Protocol) string { return who + "\x00" + string(p) }
@@ -59,24 +239,30 @@ func (s *State) RestUntil(c Candidate, why modelgateway.ErrorClass, until time.T
 	}
 	s.rests.mu.Lock()
 	defer s.rests.mu.Unlock()
-	if s.rests.m == nil {
-		s.rests.m, s.rests.failures = map[string]Rest{}, map[string]int{}
-	}
+	s.rests.initLocked()
 	key := c.Who()
 	r := Rest{Why: why, Until: until, By: by, Failures: 1}
 	return s.storeRestLocked(now, key, r)
 }
 
 func (s *State) storeRestLocked(now time.Time, key string, r Rest) Rest {
-	if prev, ok := s.rests.m[key]; ok && prev.Until.After(r.Until) {
+	s.rests.initLocked()
+	s.rests.maybeCompactHeapLocked()
+	prev, exists := s.rests.m[key]
+	if exists && prev.Until.After(r.Until) {
 		r.Until = prev.Until
 		r.By = prev.By
 		r.Failures = max(r.Failures, prev.Failures)
 	}
-	if _, exists := s.rests.m[key]; !exists && s.opt.MaxRests > 0 && len(s.rests.m) >= s.opt.MaxRests {
+	if !exists && s.opt.MaxRests > 0 && len(s.rests.m) >= s.opt.MaxRests {
 		s.evictRestsLocked(now)
 	}
 	s.rests.m[key] = r
+	if !exists || !prev.Until.Equal(r.Until) {
+		s.rests.upsertHeapLocked(key, r.Until)
+	} else if _, inHeap := s.rests.idx[key]; !inHeap {
+		s.rests.upsertHeapLocked(key, r.Until)
+	}
 	return r
 }
 
@@ -104,9 +290,7 @@ func (s *State) failedWithScopeLocked(c Candidate, class modelgateway.ErrorClass
 	now := s.now()
 	who := c.Who()
 	key := who
-	if s.rests.m == nil {
-		s.rests.m, s.rests.failures = map[string]Rest{}, map[string]int{}
-	}
+	s.rests.initLocked()
 	r := Rest{Why: class, By: "cooldown"}
 	if modelScoped && class != modelgateway.ErrorAuth && c.BackendModel != "" {
 		key, r.Model = modelKey(who, c.BackendModel), c.BackendModel
@@ -151,26 +335,50 @@ func (s *State) failedWithScopeLocked(c Candidate, class modelgateway.ErrorClass
 }
 
 func (s *State) evictRestsLocked(now time.Time) {
-	for k, r := range s.rests.m {
-		if !now.Before(r.Until) {
-			delete(s.rests.m, k)
-			delete(s.rests.failures, k)
-		}
+	if len(s.rests.heap) < len(s.rests.m) {
+		s.rests.rebuildHeapLocked()
 	}
-	for len(s.rests.m) >= s.opt.MaxRests {
-		var oldestKey string
-		var oldestUntil time.Time
-		first := true
-		for k, r := range s.rests.m {
-			if first || r.Until.Before(oldestUntil) {
-				oldestKey, oldestUntil, first = k, r.Until, false
+	for len(s.rests.heap) > 0 {
+		top := s.rests.heap[0]
+		cur, ok := s.rests.m[top.key]
+		if !ok {
+			s.rests.popHeapLocked()
+			continue
+		}
+		if !cur.Until.Equal(top.until) {
+			s.rests.heap[0].until = cur.Until
+			s.rests.siftDownLocked(0)
+			continue
+		}
+		if !now.Before(cur.Until) {
+			s.rests.popHeapLocked()
+			delete(s.rests.m, top.key)
+			delete(s.rests.failures, top.key)
+			continue
+		}
+		break
+	}
+	for s.opt.MaxRests > 0 && len(s.rests.m) >= s.opt.MaxRests {
+		if len(s.rests.heap) == 0 {
+			s.rests.rebuildHeapLocked()
+			if len(s.rests.heap) == 0 {
+				break
 			}
 		}
-		if first {
-			break
+		top := s.rests.heap[0]
+		cur, ok := s.rests.m[top.key]
+		if !ok {
+			s.rests.popHeapLocked()
+			continue
 		}
-		delete(s.rests.m, oldestKey)
-		delete(s.rests.failures, oldestKey)
+		if !cur.Until.Equal(top.until) {
+			s.rests.heap[0].until = cur.Until
+			s.rests.siftDownLocked(0)
+			continue
+		}
+		s.rests.popHeapLocked()
+		delete(s.rests.m, top.key)
+		delete(s.rests.failures, top.key)
 	}
 }
 
@@ -178,18 +386,21 @@ func (s *State) Served(c Candidate) {
 	s.clearSlowStart(c)
 	s.rests.mu.Lock()
 	defer s.rests.mu.Unlock()
+	if len(s.rests.m) == 0 && len(s.rests.failures) == 0 {
+		if len(s.rests.heap) > 0 {
+			clear(s.rests.heap)
+			s.rests.heap = s.rests.heap[:0]
+			clear(s.rests.idx)
+		}
+		return
+	}
 	who := c.Who()
-	delete(s.rests.m, who)
-	delete(s.rests.failures, who)
+	s.rests.deleteKeyLocked(who)
 	if c.ProtocolScope != "" {
-		pk := scopedKey(who, c.ProtocolScope)
-		delete(s.rests.m, pk)
-		delete(s.rests.failures, pk)
+		s.rests.deleteKeyLocked(scopedKey(who, c.ProtocolScope))
 	}
 	if c.BackendModel != "" {
-		mk := modelKey(who, c.BackendModel)
-		delete(s.rests.m, mk)
-		delete(s.rests.failures, mk)
+		s.rests.deleteKeyLocked(modelKey(who, c.BackendModel))
 	}
 }
 

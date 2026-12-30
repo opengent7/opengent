@@ -295,6 +295,118 @@ func candidateProtocol(plugin modelgateway.Plugin, conversion string, client, fa
 	return fallback, false
 }
 
+type pluginManifestMeta struct {
+	key             string
+	isExternal      bool
+	isNative        bool
+	supportsClient  bool
+	keepsContAlways bool
+	keepsContSingle bool
+}
+
+type pluginManifestCache struct {
+	inline   [4]pluginManifestMeta
+	n        int
+	overflow map[string]pluginManifestMeta
+}
+
+func (c *pluginManifestCache) lookup(pluginKey string) (pluginManifestMeta, bool) {
+	for i := range c.n {
+		if c.inline[i].key == pluginKey {
+			return c.inline[i], true
+		}
+	}
+	if c.overflow != nil {
+		meta, ok := c.overflow[pluginKey]
+		return meta, ok
+	}
+	return pluginManifestMeta{}, false
+}
+
+func (c *pluginManifestCache) get(plugins map[string]modelgateway.Plugin, pluginKey string, client wire.Protocol) (pluginManifestMeta, bool) {
+	if meta, ok := c.lookup(pluginKey); ok {
+		return meta, true
+	}
+	plugin, ok := plugins[pluginKey]
+	if !ok || plugin == nil {
+		return pluginManifestMeta{}, false
+	}
+	m := plugin.Manifest()
+	meta := pluginManifestMeta{
+		key:             pluginKey,
+		isExternal:      m.Kind == modelgateway.KindExternalConnector,
+		isNative:        m.Kind == modelgateway.KindNative,
+		supportsClient:  slices.Contains(m.SupportedProtocols, client),
+		keepsContAlways: m.CapabilityStatus(modelgateway.CapabilityResponsesContinuation) == modelgateway.CapabilitySupported,
+		keepsContSingle: m.Kind == modelgateway.KindExternalConnector && domain.SingleUpstreamAccountPlugin(m.PluginKey),
+	}
+	if c.n < len(c.inline) {
+		c.inline[c.n] = meta
+		c.n++
+	} else {
+		if c.overflow == nil {
+			c.overflow = make(map[string]pluginManifestMeta, 4)
+		}
+		c.overflow[pluginKey] = meta
+	}
+	return meta, true
+}
+
+func (m pluginManifestMeta) protocol(conversion string, client, fallback wire.Protocol) (wire.Protocol, bool) {
+	if conversion == domain.GatewayConversionBackend && m.isExternal && m.supportsClient {
+		return client, true
+	}
+	return fallback, false
+}
+
+func (m pluginManifestMeta) keepsContinuations(singleAccount bool) bool {
+	return m.keepsContAlways || (singleAccount && m.keepsContSingle)
+}
+
+func (g *ModelGateway) expandRouteCandidates(
+	rt ModelRoute,
+	proto wire.Protocol,
+	continuation bool,
+) (cands []route.Candidate, stateless bool, manifests pluginManifestCache) {
+	members := make([]route.Member, len(rt.Members))
+	for i, m := range rt.Members {
+		members[i] = g.memberLimits(m, rt.AccountLimits)
+	}
+	cands = route.Candidates(members, func(m route.Member) bool {
+		plugin, plugged := g.Plugins[m.PluginKey]
+		if !plugged || plugin == nil {
+			return false
+		}
+		up := m.Protocol
+		if m.Conversion == domain.GatewayConversionBackend {
+			if meta, ok := manifests.get(g.Plugins, m.PluginKey, proto); ok {
+				up, _ = meta.protocol(m.Conversion, proto, m.Protocol)
+			}
+		}
+		if _, hasURL := rt.upstreamURL(m.ProviderID, up); !hasURL {
+			return false
+		}
+		if !continuation {
+			return up == proto || translate.Supported(proto, up)
+		}
+		if up != proto {
+			return false
+		}
+		meta, ok := manifests.get(g.Plugins, m.PluginKey, proto)
+		if !ok || !meta.keepsContinuations(m.SingleUpstreamAccount) {
+			stateless = true
+			return false
+		}
+		return true
+	})
+	for i := range cands {
+		if meta, ok := manifests.get(g.Plugins, cands[i].PluginKey, proto); ok && meta.isExternal {
+			cands[i].ProtocolScope, _ = meta.protocol(cands[i].Conversion, proto, cands[i].Protocol)
+		}
+	}
+	return cands, stateless, manifests
+}
+
 func (p *CredentialProxy) serveModelGateway(w http.ResponseWriter, r *http.Request, instanceID, serial, rest string) {
 	seg, path, _ := strings.Cut(rest, "/")
 	proto, ok := wire.ParseProtocol(seg)
@@ -639,37 +751,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			"route_group_id", rt.RouteGroupID, "provider_id", skip.ProviderID, "plugin_key", skip.PluginKey, "reason", skip.Reason)
 	}
 
-	members := make([]route.Member, len(rt.Members))
-	for i, m := range rt.Members {
-		members[i] = g.memberLimits(m, rt.AccountLimits)
-	}
-	stateless := false
-	cands := route.Candidates(members, func(m route.Member) bool {
-		plugin, plugged := g.Plugins[m.PluginKey]
-		if !plugged {
-			return false
-		}
-		up, _ := candidateProtocol(plugin, m.Conversion, proto, m.Protocol)
-		if _, hasURL := rt.upstreamURL(m.ProviderID, up); !hasURL {
-			return false
-		}
-		if !continuation {
-			return up == proto || translate.Supported(proto, up)
-		}
-		if up != proto {
-			return false
-		}
-		if !keepsContinuations(plugin, m.SingleUpstreamAccount) {
-			stateless = true
-			return false
-		}
-		return true
-	})
-	for i := range cands {
-		if plugin := g.Plugins[cands[i].PluginKey]; plugin.Manifest().Kind == modelgateway.KindExternalConnector {
-			cands[i].ProtocolScope, _ = candidateProtocol(plugin, cands[i].Conversion, proto, cands[i].Protocol)
-		}
-	}
+	cands, stateless, manifests := g.expandRouteCandidates(rt, proto, continuation)
 	if continuation && len(cands) == 0 && stateless {
 		fail(http.StatusBadRequest, domain.LLMStatusFailed, domain.LLMErrorBadRequest, errs.CodeContinuationUnsupported, continuationUnsupportedMessage)
 		return
@@ -940,7 +1022,14 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			return false, modelgateway.NewError(modelgateway.ErrorInternal, 0, nil)
 		}
 		plugin := g.Plugins[c.PluginKey]
-		upstreamProtocol, direct := candidateProtocol(plugin, c.Conversion, proto, c.Protocol)
+		upstreamProtocol, direct := c.Protocol, false
+		if c.Conversion == domain.GatewayConversionBackend {
+			if meta, ok := manifests.lookup(c.PluginKey); ok {
+				upstreamProtocol, direct = meta.protocol(c.Conversion, proto, c.Protocol)
+			} else {
+				upstreamProtocol, direct = candidateProtocol(plugin, c.Conversion, proto, c.Protocol)
+			}
+		}
 		resolved, _ := rt.upstreamURL(c.ProviderID, upstreamProtocol)
 		if !credentialAllowedForUpstream(cred, resolved) {
 			p.Logger.ErrorContext(ctx, "model gateway credential destination mismatch", "tenant_id", caller.TenantID,
@@ -1018,7 +1107,17 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 			}
 		}
 		var dst http.ResponseWriter = cw
-		wantsContinuation := bindable && upstreamProtocol == wire.Responses && keepsContinuations(plugin, c.SingleUpstreamAccount)
+		var wantsContinuation bool
+		var isNativePlugin bool
+		if bindable && upstreamProtocol == wire.Responses {
+			if meta, ok := manifests.lookup(c.PluginKey); ok {
+				wantsContinuation = meta.keepsContinuations(c.SingleUpstreamAccount)
+				isNativePlugin = meta.isNative
+			} else {
+				wantsContinuation = keepsContinuations(plugin, c.SingleUpstreamAccount)
+				isNativePlugin = plugin.Manifest().Kind == modelgateway.KindNative
+			}
+		}
 		continuationFired := false
 		var onStreamEnded func(string)
 		if wantsContinuation {
@@ -1026,7 +1125,7 @@ func (p *CredentialProxy) dispatchModel(w http.ResponseWriter, r *http.Request, 
 				continuationFired = true
 				g.recordContinuation(ctx, p, bindCaller, rt, c, id)
 			}
-			if plugin.Manifest().Kind == modelgateway.KindNative {
+			if isNativePlugin {
 				onStreamEnded = onEnd
 			} else {
 				dst = &continuationWriter{ResponseWriter: dst, onEnd: onEnd}
