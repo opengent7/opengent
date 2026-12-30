@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { VersionsSheet } from "~/features/capabilities/components/VersionsSheet";
+import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
 
 function makeVersion(version: number, findingsCount = 3) {
@@ -72,9 +73,13 @@ describe("VersionsSheet", () => {
     expect(screen.queryByText("Finding v2 #0")).toBeNull();
   });
 
-  it("windows long version lists above 50 items via useRowWindow", async () => {
-    const versions = Array.from({ length: 150 }, (_, i) => makeVersion(150 - i, 4));
+  it("batches long version lists at 50 without unmounting tall expanded findings and reveals batches on Show more", async () => {
+    const versions = Array.from({ length: 150 }, (_, i) => {
+      const version = 150 - i;
+      return makeVersion(version, version === 150 ? 40 : 4);
+    });
     vi.spyOn(api.skills, "listVersions").mockResolvedValue({ items: versions } as never);
+    const user = userEvent.setup();
 
     renderWithQueryClient(
       <VersionsSheet
@@ -88,8 +93,49 @@ describe("VersionsSheet", () => {
     );
 
     expect(await screen.findByText("v150")).toBeVisible();
+    expect(screen.getByText("Finding v150 #0")).toBeVisible();
+    expect(screen.getByText("Finding v150 #39")).toBeVisible();
+    expect(screen.getByText("v101")).toBeVisible();
+    expect(screen.queryByText("v100")).toBeNull();
+
     const dialog = screen.getByRole("dialog");
-    expect(screen.queryByText("v1")).toBeNull();
-    expect(dialog.querySelectorAll("li").length).toBe(4);
+    expect(dialog.querySelectorAll("li").length).toBe(40);
+
+    const toggles = screen
+      .getAllByRole("button")
+      .filter((btn) => btn.hasAttribute("aria-expanded"));
+    await user.click(toggles[1]!);
+    expect(await screen.findByText("Finding v149 #3")).toBeVisible();
+    expect(screen.getByText("Finding v150 #39")).toBeVisible();
+    expect(dialog.querySelectorAll("li").length).toBe(44);
+
+    const showMore = screen.getByRole("button", { name: i18n.t("common:actions.showMore") });
+    await user.click(showMore);
+    expect(await screen.findByText("v51")).toBeVisible();
+    expect(screen.queryByText("v50")).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(await screen.findByText("v1")).toBeVisible();
+    expect(screen.queryByRole("button", { name: i18n.t("common:actions.showMore") })).toBeNull();
+  });
+
+  it("always includes current version in initial batch even when it appears past index 50", async () => {
+    const versions = Array.from({ length: 70 }, (_, i) => makeVersion(70 - i, 2));
+    vi.spyOn(api.skills, "listVersions").mockResolvedValue({ items: versions } as never);
+
+    renderWithQueryClient(
+      <VersionsSheet
+        tenant="acme"
+        kind="skill"
+        id="sk_1"
+        name="demo"
+        current={1}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("v1")).toBeVisible();
+    expect(screen.getByText("Finding v1 #0")).toBeVisible();
+    expect(screen.getByText("v70")).toBeVisible();
   });
 });

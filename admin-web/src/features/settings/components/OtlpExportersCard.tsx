@@ -84,7 +84,12 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
     range: exporterRows,
     ref: exportersScroller,
     enabled: virtualizeExporters,
-  } = useRowWindow<HTMLDivElement>(items.length, 56, 560, 50);
+  } = useRowWindow<HTMLDivElement>(
+    query.isPending || query.isError ? 0 : items.length,
+    56,
+    560,
+    50,
+  );
   const visibleExporters = items.slice(exporterRows.startIndex, exporterRows.endIndex);
 
   return (

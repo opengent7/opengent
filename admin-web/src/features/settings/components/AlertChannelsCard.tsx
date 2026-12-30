@@ -129,7 +129,12 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
     ref: channelsScroller,
     enabled: virtualizeChannels,
     scrollToRow: scrollChannelsToRow,
-  } = useRowWindow<HTMLDivElement>(filteredChannels.length, 56, 560, 50);
+  } = useRowWindow<HTMLDivElement>(
+    channels.isPending || channels.isError ? 0 : filteredChannels.length,
+    56,
+    560,
+    50,
+  );
   const visibleChannels = filteredChannels.slice(channelRows.startIndex, channelRows.endIndex);
   const resetChannelFilters = () => {
     scrollChannelsToRow(0);

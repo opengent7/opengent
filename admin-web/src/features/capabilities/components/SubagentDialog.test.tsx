@@ -147,4 +147,49 @@ describe("SubagentDialog Base UI Autocomplete", () => {
     await user.click(targetOption);
     expect(modelInput).toHaveValue("model-145");
   });
+
+  it("promotes exact case-insensitive model match ahead of 60 prefix matches", async () => {
+    const user = userEvent.setup();
+    const items = [
+      ...Array.from({ length: 60 }, (_, i) => ({
+        id: `mrg_ext_${i}`,
+        name: `Model Extension ${i}`,
+        model_slug: `model-1-extension-${String(i).padStart(2, "0")}`,
+        description: "",
+        strategy: "order",
+        status: "published",
+        draft_version: 1,
+        members: [],
+        allowed_project_ids: [],
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      })),
+      {
+        id: "mrg_exact",
+        name: "Model 1",
+        model_slug: "model-1",
+        description: "",
+        strategy: "order",
+        status: "published",
+        draft_version: 1,
+        members: [],
+        allowed_project_ids: [],
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-01T00:00:00Z",
+      },
+    ];
+    vi.spyOn(api.modelRouteGroups, "list").mockResolvedValue({ items } as never);
+
+    renderWithQueryClient(<SubagentDialog tenant="acme" initial={null} onClose={() => {}} />);
+
+    const modelInput = screen.getByLabelText(i18n.t("capabilities:subagent.model"));
+    await user.click(modelInput);
+    await user.type(modelInput, "MODEL-1");
+
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(60);
+    expect(options[0]).toHaveTextContent("model-1");
+    await user.click(options[0]!);
+    expect(modelInput).toHaveValue("model-1");
+  });
 });

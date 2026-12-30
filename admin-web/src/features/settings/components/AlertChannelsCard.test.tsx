@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -251,5 +251,35 @@ describe("AlertChannelsCard", () => {
     await user.type(search, "Channel 115");
     expect(await screen.findByText("Channel 115")).toBeVisible();
     expect(screen.queryByText("Channel 000")).toBeNull();
+  });
+
+  it("rebinds virtual scroll listener after error recovery on >50 alert channels", async () => {
+    const many: AlertChannel[] = Array.from({ length: 120 }, (_, idx) => ({
+      ...CHANNELS[idx % 2]!,
+      id: `ac_err_${idx}`,
+      name: `Channel ${String(idx).padStart(3, "0")}`,
+    }));
+    const listChannels = vi
+      .spyOn(api.tenants, "listAlertChannels")
+      .mockResolvedValueOnce({ items: many })
+      .mockRejectedValueOnce(new Error("transient outage"))
+      .mockResolvedValueOnce({ items: many });
+    vi.spyOn(api.tenants, "listAlertDeliveries").mockResolvedValue({ items: [] });
+
+    const user = userEvent.setup();
+    const { container, queryClient } = renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
+    expect(await screen.findByText("Channel 000")).toBeVisible();
+
+    await queryClient.refetchQueries({ queryKey: settingsKeys.alertChannels("acme") });
+    const retryBtn = await screen.findByRole("button", { name: i18n.t("common:actions.retry") });
+    await user.click(retryBtn);
+
+    expect(await screen.findByText("Channel 000")).toBeVisible();
+    expect(listChannels).toHaveBeenCalledTimes(3);
+
+    const scroller = container.querySelector<HTMLDivElement>('[data-slot="table-container"]')!;
+    scroller.scrollTop = 120 * 56;
+    fireEvent.scroll(scroller);
+    expect(await screen.findByText("Channel 119")).toBeVisible();
   });
 });

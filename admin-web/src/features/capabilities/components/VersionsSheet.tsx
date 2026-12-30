@@ -17,7 +17,6 @@ import {
 } from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
 import { capKeys } from "~/features/capabilities/api";
-import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
 
@@ -36,6 +35,8 @@ type Version = {
   scan_status?: ScanStatus;
   scan_report?: ScanReport;
 };
+
+const VERSIONS_BATCH_SIZE = 50;
 
 const SCAN_BADGE_VARIANT: Record<ScanStatus, "secondary" | "outline" | "destructive"> = {
   pending: "outline",
@@ -65,8 +66,13 @@ export function VersionsSheet({
   onUpload,
 }: VersionsSheetProps) {
   const { formatDateTime } = useTimeZoneFormats();
-  const { t } = useTranslation("capabilities");
+  const { t } = useTranslation(["capabilities", "common"]);
+  const scopeKey = `${tenant}:${kind}:${id}`;
   const [expandedFindings, setExpandedFindings] = useState<Record<string, boolean>>({});
+  const [batchState, setBatchState] = useState<{ key: string; count: number }>({
+    key: scopeKey,
+    count: VERSIONS_BATCH_SIZE,
+  });
   const query = useQuery({
     queryKey: capKeys.versions(tenant, kind, id),
     queryFn: ({ signal }) =>
@@ -83,42 +89,35 @@ export function VersionsSheet({
           }),
   });
   const items = (query.data?.items ?? []) as Version[];
-  const {
-    range: rows,
-    ref: scroller,
-    enabled: virtualized,
-  } = useRowWindow<HTMLDivElement>(query.isError ? 0 : items.length, 96, 640, 50);
-  const visibleItems = items.slice(rows.startIndex, rows.endIndex);
+  const visibleCount = batchState.key === scopeKey ? batchState.count : VERSIONS_BATCH_SIZE;
+  const baseSlice = items.slice(0, visibleCount);
+  const currentInSlice = baseSlice.some((v) => v.version === current);
+  const currentItem = currentInSlice ? undefined : items.find((v) => v.version === current);
+  const visibleItems = currentItem ? [currentItem, ...baseSlice] : baseSlice;
+  const hasMore = items.length > visibleItems.length;
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="sm:max-w-lg">
         <SheetHeader>
-          <SheetTitle>{t("versions.title", { name })}</SheetTitle>
-          <SheetDescription>{t("versions.description")}</SheetDescription>
+          <SheetTitle>{t("capabilities:versions.title", { name })}</SheetTitle>
+          <SheetDescription>{t("capabilities:versions.description")}</SheetDescription>
         </SheetHeader>
-        <div ref={scroller} className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4">
+        <div className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4">
           {query.isPending ? (
             <Skeleton className="h-32" />
           ) : query.isError ? (
             <ErrorAlert error={query.error} />
           ) : items.length === 0 ? (
             <div className="flex flex-col items-start gap-2">
-              <p className="text-xs text-muted-foreground">{t("versions.empty")}</p>
+              <p className="text-xs text-muted-foreground">{t("capabilities:versions.empty")}</p>
               {onUpload ? (
                 <Button size="sm" variant="outline" onClick={onUpload}>
-                  {t("uploadVersion")}
+                  {t("capabilities:uploadVersion")}
                 </Button>
               ) : null}
             </div>
           ) : (
-            <div
-              className="flex flex-col gap-3"
-              style={
-                virtualized
-                  ? { paddingTop: rows.topSpacer, paddingBottom: rows.bottomSpacer }
-                  : undefined
-              }
-            >
+            <div className="flex flex-col gap-3">
               {visibleItems.map((v) => {
                 const findingsExpanded = expandedFindings[v.id] ?? v.version === current;
                 return (
@@ -128,10 +127,12 @@ export function VersionsSheet({
                   >
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium">v{v.version}</span>
-                      {v.version === current ? <Badge>{t("versions.current")}</Badge> : null}
+                      {v.version === current ? (
+                        <Badge>{t("capabilities:versions.current")}</Badge>
+                      ) : null}
                       {kind === "skill" && v.scan_status ? (
                         <Badge variant={SCAN_BADGE_VARIANT[v.scan_status]}>
-                          {t(`scan.status.${v.scan_status}`)}
+                          {t(`capabilities:scan.status.${v.scan_status}`)}
                           {v.scan_report && v.scan_report.findings.length > 0
                             ? ` (${v.scan_report.findings.length})`
                             : ""}
@@ -143,7 +144,7 @@ export function VersionsSheet({
                           className="ml-auto text-primary hover:underline"
                           onClick={() => onReview?.(v as never)}
                         >
-                          {t("versions.review")}
+                          {t("capabilities:versions.review")}
                         </button>
                       ) : null}
                     </div>
@@ -153,7 +154,7 @@ export function VersionsSheet({
                     <span className="text-muted-foreground">
                       {v.source.type === "git"
                         ? `${v.source.url}${v.source.path ? ` / ${v.source.path}` : ""} @ ${(v.git_commit || v.source.ref || "").slice(0, 12)}`
-                        : t("versions.uploaded")}{" "}
+                        : t("capabilities:versions.uploaded")}{" "}
                       / {formatBytes(v.size_bytes)} / {formatDateTime(v.created_at)}
                     </span>
                     {kind === "skill" && v.scan_report && v.scan_report.findings.length > 0 ? (
@@ -175,7 +176,7 @@ export function VersionsSheet({
                             <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
                           )}
                           <span>
-                            {t("scan.findingsHeading", {
+                            {t("capabilities:scan.findingsHeading", {
                               count: v.scan_report.findings.length,
                               score: v.scan_report.score,
                             })}
@@ -197,7 +198,7 @@ export function VersionsSheet({
                                     }
                                     className="px-1 py-0 text-xs"
                                   >
-                                    {t(`scan.severity.${f.severity}`)}
+                                    {t(`capabilities:scan.severity.${f.severity}`)}
                                   </Badge>
                                   <span className="font-mono text-muted-foreground">
                                     {f.path}
@@ -217,6 +218,19 @@ export function VersionsSheet({
                   </div>
                 );
               })}
+              {hasMore ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="self-start"
+                  onClick={() =>
+                    setBatchState({ key: scopeKey, count: visibleCount + VERSIONS_BATCH_SIZE })
+                  }
+                >
+                  {t("common:actions.showMore")}
+                </Button>
+              ) : null}
             </div>
           )}
         </div>

@@ -48,6 +48,22 @@ function parseToolsText(raw: string): string[] {
   return [...new Set(parts)];
 }
 
+function filterModelSuggestions(suggestions: readonly string[], rawQuery: string): string[] {
+  const needle = rawQuery.trim().toLowerCase();
+  if (!needle) return [...suggestions];
+  const exact: string[] = [];
+  const partial: string[] = [];
+  for (const slug of suggestions) {
+    const lower = slug.toLowerCase();
+    if (lower === needle) {
+      exact.push(slug);
+    } else if (lower.includes(needle)) {
+      partial.push(slug);
+    }
+  }
+  return [...exact, ...partial];
+}
+
 export function SubagentDialog({ tenant, projectId, initial, onClose }: SubagentDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const canManageGateway = useCan("model_gateway.manage");
@@ -84,10 +100,7 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [model, setModel] = useState(initial?.model ?? "");
-  const modelNeedle = model.trim().toLowerCase();
-  const filteredModelSuggestions = modelNeedle
-    ? modelSuggestions.filter((slug) => slug.toLowerCase().includes(modelNeedle))
-    : modelSuggestions;
+  const filteredModelSuggestions = filterModelSuggestions(modelSuggestions, model);
   const visibleModelSuggestions = filteredModelSuggestions.slice(0, MAX_MODEL_SUGGESTIONS);
   const [effort, setEffort] = useState<SubagentEffort>((initial?.effort as SubagentEffort) ?? "");
   const [toolsText, setToolsText] = useState((initial?.tools ?? []).join(", "));

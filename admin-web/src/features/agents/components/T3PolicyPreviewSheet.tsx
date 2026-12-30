@@ -51,35 +51,40 @@ type PreviewRequestState = {
   nonce: number;
 };
 
-const MAX_PREVIEW_BYTES = 16 * 1024;
-const MAX_PREVIEW_LINES = 250;
+export const MAX_PREVIEW_BYTES = 16_384;
+export const MAX_PREVIEW_LINES = 250;
 
-function truncateJsonPreview(json: string): { text: string; truncated: boolean } {
-  if (json.length <= MAX_PREVIEW_BYTES) {
-    let lines = 1;
-    let idx = -1;
-    while ((idx = json.indexOf("\n", idx + 1)) !== -1) {
-      lines++;
-      if (lines > MAX_PREVIEW_LINES) {
-        return { text: json.slice(0, idx), truncated: true };
-      }
-    }
-    return { text: json, truncated: false };
-  }
+export function truncateJsonPreview(json: string): { text: string; truncated: boolean } {
+  let bytes = 0;
   let lines = 1;
-  let idx = -1;
-  while ((idx = json.indexOf("\n", idx + 1)) !== -1 && idx < MAX_PREVIEW_BYTES) {
-    lines++;
-    if (lines > MAX_PREVIEW_LINES) {
-      return { text: json.slice(0, idx), truncated: true };
+  let lastNewlineCut = -1;
+  let i = 0;
+  while (i < json.length) {
+    const cp = json.codePointAt(i)!;
+    const codeUnits = cp > 0xffff ? 2 : 1;
+    const utf8Bytes = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    if (cp === 0x0a) {
+      if (lines >= MAX_PREVIEW_LINES) {
+        return { text: json.slice(0, i), truncated: true };
+      }
+      if (bytes + 1 > MAX_PREVIEW_BYTES) {
+        const cut = lastNewlineCut >= i / 2 ? lastNewlineCut : i;
+        return { text: json.slice(0, cut), truncated: true };
+      }
+      lines++;
+      bytes += 1;
+      lastNewlineCut = i;
+      i += 1;
+      continue;
     }
+    if (bytes + utf8Bytes > MAX_PREVIEW_BYTES) {
+      const cut = lastNewlineCut >= i / 2 ? lastNewlineCut : i;
+      return { text: json.slice(0, cut), truncated: true };
+    }
+    bytes += utf8Bytes;
+    i += codeUnits;
   }
-  const slice = json.slice(0, MAX_PREVIEW_BYTES);
-  const lastNewline = slice.lastIndexOf("\n");
-  return {
-    text: lastNewline > 0 ? slice.slice(0, lastNewline) : slice,
-    truncated: true,
-  };
+  return { text: json, truncated: false };
 }
 
 export function T3PolicyPreviewSheet({
