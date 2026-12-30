@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -17,6 +18,7 @@ import (
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/yaml"
 )
@@ -901,6 +903,438 @@ func TestCheckVersionValidationAndCancellation(t *testing.T) {
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("Check ignored context cancellation on /version")
+		}
+	})
+}
+
+func TestCheckParallelDeterministicOrdering(t *testing.T) {
+	perms := RequiredPermissions()
+	deniedIdx := []int{0, 17, 42, 65, 91, len(perms) - 1}
+	wantMissing := make([]string, len(deniedIdx))
+	permIndex := make(map[Permission]int, len(perms))
+	for i, p := range perms {
+		permIndex[p] = i
+	}
+	deniedSet := make(map[int]bool, len(deniedIdx))
+	for i, idx := range deniedIdx {
+		deniedSet[idx] = true
+		wantMissing[i] = perms[idx].String()
+	}
+
+	var rpcs atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rpcs.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+			var review authorizationv1.SelfSubjectAccessReview
+			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			ra := review.Spec.ResourceAttributes
+			resName := ra.Resource
+			if ra.Subresource != "" {
+				resName += "/" + ra.Subresource
+			}
+			if ra.Group == "" && resName == "pods" && ra.Verb == "create" && ra.Namespace == "" {
+				review.Status.Allowed = false
+			} else if idx, ok := permIndex[Permission{Group: ra.Group, Resource: resName, Verb: ra.Verb, Namespace: ra.Namespace}]; ok {
+				if delay := time.Duration((len(perms)-idx)/18) * time.Millisecond; delay > 0 {
+					time.Sleep(delay)
+				}
+				review.Status.Allowed = !deniedSet[idx]
+			} else {
+				review.Status.Allowed = true
+			}
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+			var review authorizationv1.SubjectAccessReview
+			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			time.Sleep(4 * time.Millisecond)
+			review.Status.Allowed = review.Spec.ResourceAttributes.Verb != "patch"
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+			_ = json.NewEncoder(w).Encode(review)
+		case strings.HasSuffix(r.URL.Path, "/storageclasses"):
+			_, _ = io.WriteString(w, `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[{"metadata":{"name":"z-sc"}},{"metadata":{"name":"a-sc"}},{"metadata":{"name":"m-sc"}}]}`)
+		case strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
+			_, _ = io.WriteString(w, `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[{"metadata":{"name":"runc"}},{"metadata":{"name":"gvisor"}},{"metadata":{"name":"kata"}}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer srv.Close()
+
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	parsed, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "order-token-1234", CAPEM: caPEM}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantRPCs := int64(1 + len(perms) + len(tunnelRegistrySecretRule.verbs) + 1 + 2)
+	for run := range 30 {
+		rpcs.Store(0)
+		res := Check(context.Background(), parsed.Config, time.Now())
+		if !res.Reachable || res.Error != "" {
+			t.Fatalf("run %d unexpected check error: %+v", run, res)
+		}
+		if rpcs.Load() != wantRPCs {
+			t.Fatalf("run %d executed %d RPCs, want %d", run, rpcs.Load(), wantRPCs)
+		}
+		if !slices.Equal(res.Missing, wantMissing) {
+			t.Fatalf("run %d missing = %v, want %v", run, res.Missing, wantMissing)
+		}
+		if len(res.Warnings) != 2 || res.Warnings[0].Code != WarningCustomImagePullSecret || res.Warnings[1].Code != WarningEphemeralPodCreate {
+			t.Fatalf("run %d warnings = %+v, want [%s, %s]", run, res.Warnings, WarningCustomImagePullSecret, WarningEphemeralPodCreate)
+		}
+		if !slices.Equal(res.StorageClasses, []string{"a-sc", "m-sc", "z-sc"}) {
+			t.Fatalf("run %d storage classes = %v", run, res.StorageClasses)
+		}
+		if !slices.Equal(res.RuntimeClasses, []string{"gvisor", "kata", "runc"}) {
+			t.Fatalf("run %d runtime classes = %v", run, res.RuntimeClasses)
+		}
+	}
+}
+
+func TestCheckSingleSSARErrorAbortsSiblingsAndPreservesRealError(t *testing.T) {
+	perms := RequiredPermissions()
+	targetIdx := 25
+	targetPerm := perms[targetIdx]
+	release := make(chan struct{})
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+			var review authorizationv1.SelfSubjectAccessReview
+			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			ra := review.Spec.ResourceAttributes
+			resName := ra.Resource
+			if ra.Subresource != "" {
+				resName += "/" + ra.Subresource
+			}
+			if ra.Group == targetPerm.Group && resName == targetPerm.Resource && ra.Verb == targetPerm.Verb && ra.Namespace == targetPerm.Namespace {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"kind":"Status","apiVersion":"v1","status":"Failure","code":500,"message":"boom"}`)
+				return
+			}
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		default:
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	parsed, err := Parse(Credential{Kind: CredentialToken, APIServer: srv.URL, Token: "err-token-1234", CAPEM: caPEM}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantErr := "permission check failed (" + targetPerm.String() + "): API server returned HTTP 500"
+	for run := range 30 {
+		start := time.Now()
+		res := Check(context.Background(), parsed.Config, time.Now())
+		if elapsed := time.Since(start); elapsed > time.Second {
+			t.Fatalf("run %d Check took too long to abort siblings after SSAR error: %v", run, elapsed)
+		}
+		if !res.Reachable || res.OK() {
+			t.Fatalf("run %d expected reachable error result, got %+v", run, res)
+		}
+		if res.Error != wantErr {
+			t.Fatalf("run %d res.Error = %q, want %q", run, res.Error, wantErr)
+		}
+		if len(res.Missing) != 0 || len(res.Warnings) != 0 || len(res.StorageClasses) != 0 || len(res.RuntimeClasses) != 0 {
+			t.Fatalf("run %d errored Check must not populate partial missing/warnings/classes: %+v", run, res)
+		}
+	}
+}
+
+func TestFirstPermCheckErrorMatrix(t *testing.T) {
+	http500 := errors.New("http 500")
+	http503 := errors.New("http 503")
+
+	parentCanceled, cancelParent := context.WithCancel(context.Background())
+	cancelParent()
+
+	for _, tc := range []struct {
+		name      string
+		parentCtx context.Context
+		outcomes  []permCheckOutcome
+		wantIdx   int
+		wantErr   error
+	}{
+		{
+			name:      "all done without errors",
+			parentCtx: context.Background(),
+			outcomes:  []permCheckOutcome{{done: true}, {done: true, missing: true}},
+			wantIdx:   -1,
+		},
+		{
+			name:      "real error beats earlier sibling cancel",
+			parentCtx: context.Background(),
+			outcomes: []permCheckOutcome{
+				{done: true, err: context.Canceled, primary: false},
+				{done: true, err: http500, primary: true},
+				{done: false},
+			},
+			wantIdx: 1,
+			wantErr: http500,
+		},
+		{
+			name:      "real error beats earlier sibling transport EOF",
+			parentCtx: context.Background(),
+			outcomes: []permCheckOutcome{
+				{done: true, err: io.EOF, primary: false},
+				{done: true, err: http500, primary: true},
+			},
+			wantIdx: 1,
+			wantErr: http500,
+		},
+		{
+			name:      "lowest index primary error wins",
+			parentCtx: context.Background(),
+			outcomes: []permCheckOutcome{
+				{done: true},
+				{done: true, err: http500, primary: true},
+				{done: true, err: http503, primary: true},
+			},
+			wantIdx: 1,
+			wantErr: http500,
+		},
+		{
+			name:      "deadline exceeded beats earlier sibling abort",
+			parentCtx: context.Background(),
+			outcomes: []permCheckOutcome{
+				{done: true, err: context.Canceled, primary: false},
+				{done: true, err: context.DeadlineExceeded, primary: true},
+			},
+			wantIdx: 1,
+			wantErr: context.DeadlineExceeded,
+		},
+		{
+			name:      "real error beats simultaneous parent cancel",
+			parentCtx: parentCanceled,
+			outcomes: []permCheckOutcome{
+				{done: true, err: context.Canceled, primary: true},
+				{done: true, err: http500, primary: true},
+			},
+			wantIdx: 1,
+			wantErr: http500,
+		},
+		{
+			name:      "parent cancel reports lowest canceled slot",
+			parentCtx: parentCanceled,
+			outcomes: []permCheckOutcome{
+				{done: true},
+				{done: true, err: context.Canceled, primary: true},
+				{done: false},
+			},
+			wantIdx: 1,
+			wantErr: context.Canceled,
+		},
+		{
+			name:      "unexecuted slot under canceled parent never reports ok",
+			parentCtx: parentCanceled,
+			outcomes:  []permCheckOutcome{{done: false}, {done: false}},
+			wantIdx:   0,
+			wantErr:   context.Canceled,
+		},
+		{
+			name:      "unexecuted slot under live parent never reports ok",
+			parentCtx: context.Background(),
+			outcomes:  []permCheckOutcome{{done: true}, {done: false}},
+			wantIdx:   1,
+			wantErr:   context.Canceled,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			idx, err := firstPermCheckError(tc.parentCtx, tc.outcomes)
+			if idx != tc.wantIdx || !errors.Is(err, tc.wantErr) {
+				t.Fatalf("firstPermCheckError() = (%d, %v), want (%d, %v)", idx, err, tc.wantIdx, tc.wantErr)
+			}
+		})
+	}
+}
+
+type spyCloseIdleTransport struct {
+	base           http.RoundTripper
+	closeIdleCalls atomic.Int32
+}
+
+func (s *spyCloseIdleTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	return s.base.RoundTrip(req)
+}
+
+func (s *spyCloseIdleTransport) CloseIdleConnections() {
+	s.closeIdleCalls.Add(1)
+}
+
+func TestCheckTransportCleanupAndWrapperUnwrap(t *testing.T) {
+	t.Run("noRedirectRoundTripper unwraps for CloseIdleConnectionsFor", func(t *testing.T) {
+		spy := &spyCloseIdleTransport{}
+		rt := noRedirectRoundTripper{base: spy}
+		utilnet.CloseIdleConnectionsFor(rt)
+		if got := spy.closeIdleCalls.Load(); got != 1 {
+			t.Fatalf("CloseIdleConnections calls = %d, want 1", got)
+		}
+	})
+
+	t.Run("Check preserves caller-owned custom Transport", func(t *testing.T) {
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch {
+			case r.URL.Path == "/version":
+				_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+			case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+				var review authorizationv1.SelfSubjectAccessReview
+				_ = json.NewDecoder(r.Body).Decode(&review)
+				review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+				review.Status.Allowed = true
+				_ = json.NewEncoder(w).Encode(review)
+			case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+				var review authorizationv1.SubjectAccessReview
+				_ = json.NewDecoder(r.Body).Decode(&review)
+				review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+				review.Status.Allowed = true
+				_ = json.NewEncoder(w).Encode(review)
+			default:
+				_, _ = io.WriteString(w, `{"kind":"List","apiVersion":"v1","items":[]}`)
+			}
+		}))
+		defer srv.Close()
+
+		spy := &spyCloseIdleTransport{base: srv.Client().Transport}
+		cfg := &rest.Config{Host: srv.URL, BearerToken: "tok", Transport: spy}
+		res := Check(context.Background(), cfg, time.Now())
+		if !res.OK() {
+			t.Fatalf("Check with custom transport failed: %+v", res)
+		}
+		if got := spy.closeIdleCalls.Load(); got != 0 {
+			t.Fatalf("Check closed caller-owned custom transport %d times, want 0", got)
+		}
+	})
+
+	t.Run("ownedConnTracker closes dialed connections and rejects late dials", func(t *testing.T) {
+		dialStarted := make(chan struct{})
+		allowDial := make(chan struct{})
+		var lateServerConn net.Conn
+		tracker := newOwnedConnTracker(func(_ context.Context, _, _ string) (net.Conn, error) {
+			close(dialStarted)
+			<-allowDial
+			c1, c2 := net.Pipe()
+			lateServerConn = c2
+			return c1, nil
+		})
+
+		dialErrCh := make(chan error, 1)
+		go func() {
+			_, err := tracker.DialContext(context.Background(), "tcp", "127.0.0.1:443")
+			dialErrCh <- err
+		}()
+		<-dialStarted
+		tracker.CloseAll()
+		close(allowDial)
+
+		if err := <-dialErrCh; !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("late dial err = %v, want net.ErrClosed", err)
+		}
+		if lateServerConn == nil {
+			t.Fatal("expected lateServerConn to be created")
+		}
+		defer func() { _ = lateServerConn.Close() }()
+		if _, err := lateServerConn.Write([]byte("ping")); err == nil {
+			t.Fatal("expected peer pipe conn to be closed immediately after late dial")
+		}
+		if _, err := tracker.DialContext(context.Background(), "tcp", "127.0.0.1:443"); !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("post-close dial err = %v, want net.ErrClosed", err)
+		}
+	})
+
+	t.Run("ephemeralHTTPClient tracks and closes custom Dial when Proxy is nil", func(t *testing.T) {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"opengent.io/v1alpha1","resources":[{"name":"imagebuilds","namespaced":true,"kind":"ImageBuild","verbs":["get","list","watch"]}]}`)
+		}))
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		defer srv.Close()
+
+		var dialCalls atomic.Int32
+		baseDialer := &net.Dialer{Timeout: 5 * time.Second}
+		caPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw})
+		cfg := &rest.Config{
+			Host:            srv.URL,
+			BearerToken:     "tok",
+			TLSClientConfig: rest.TLSClientConfig{CAData: caPEM},
+			Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dialCalls.Add(1)
+				return baseDialer.DialContext(ctx, network, addr)
+			},
+		}
+
+		before := countHTTPTransportGoroutines()
+		hc, cleanup, err := ephemeralHTTPClient(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := hc.Get(srv.URL + "/apis/opengent.io/v1alpha1")
+		if err != nil {
+			cleanup()
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.ProtoMajor != 2 {
+			cleanup()
+			t.Fatalf("expected HTTP/2, got %s", resp.Proto)
+		}
+		if dialCalls.Load() == 0 {
+			cleanup()
+			t.Fatal("expected custom cfg.Dial to be invoked")
+		}
+		if live := countHTTPTransportGoroutines() - before; live < 1 {
+			cleanup()
+			t.Fatalf("expected live HTTP/2 transport goroutine before cleanup, got delta=%d", live)
+		}
+		cleanup()
+		if delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second); delta > 0 {
+			t.Fatalf("ephemeralHTTPClient leaked %d HTTP transport goroutines for Proxy==nil && Dial!=nil", delta)
+		}
+
+		beforeCalls := countHTTPTransportGoroutines()
+		for range 10 {
+			ok, err := ImageBuildsInstalled(cfg)
+			if err != nil || !ok {
+				t.Fatalf("ImageBuildsInstalled(custom Dial, Proxy==nil) = (%v, %v)", ok, err)
+			}
+		}
+		if delta := waitHTTPTransportGoroutineDelta(beforeCalls, 2*time.Second); delta > 0 {
+			t.Fatalf("10 ImageBuildsInstalled(custom Dial, Proxy==nil) calls leaked %d HTTP transport goroutines", delta)
 		}
 	})
 }

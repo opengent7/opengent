@@ -2,20 +2,31 @@ package k8s
 
 import (
 	"context"
+	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	goruntime "runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -504,5 +515,435 @@ func TestK8sReconcileChecksHomePVCBeforeStatefulSetApply(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func newHTTP2CheckBenchServer(tb testing.TB, rtt time.Duration, rpcs *atomic.Int64) (*rest.Config, *atomic.Int64) {
+	tb.Helper()
+	var protoH2 atomic.Int64
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if rpcs != nil {
+			rpcs.Add(1)
+		}
+		if r.ProtoMajor == 2 {
+			protoH2.Add(1)
+		}
+		if rtt > 0 {
+			timer := time.NewTimer(rtt)
+			select {
+			case <-timer.C:
+			case <-r.Context().Done():
+				timer.Stop()
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+			var review authorizationv1.SelfSubjectAccessReview
+			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+			review.Status.Allowed = true
+			_ = json.NewEncoder(w).Encode(review)
+		case strings.HasSuffix(r.URL.Path, "/subjectaccessreviews"):
+			var review authorizationv1.SubjectAccessReview
+			if err := json.NewDecoder(r.Body).Decode(&review); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SubjectAccessReview"
+			review.Status.Allowed = true
+			_ = json.NewEncoder(w).Encode(review)
+		case strings.HasSuffix(r.URL.Path, "/storageclasses"):
+			_, _ = io.WriteString(w, `{"kind":"StorageClassList","apiVersion":"storage.k8s.io/v1","items":[{"metadata":{"name":"standard"},"provisioner":"x"}]}`)
+		case strings.HasSuffix(r.URL.Path, "/runtimeclasses"):
+			_, _ = io.WriteString(w, `{"kind":"RuntimeClassList","apiVersion":"node.k8s.io/v1","items":[{"metadata":{"name":"gvisor"},"handler":"runsc"}]}`)
+		case r.URL.Path == "/apis/opengent.io/v1alpha1":
+			_, _ = io.WriteString(w, `{"kind":"APIResourceList","apiVersion":"v1","groupVersion":"opengent.io/v1alpha1","resources":[{"name":"imagebuilds","namespaced":true,"kind":"ImageBuild","verbs":["get","list","watch"]}]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	tb.Cleanup(srv.Close)
+
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	parsed, err := Parse(Credential{
+		Kind:      CredentialToken,
+		APIServer: srv.URL,
+		Token:     "bench-token-1234",
+		CAPEM:     caPEM,
+	}, false)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	parsed.Config.ContentType = "application/json"
+	parsed.Config.AcceptContentTypes = "application/json"
+	return parsed.Config, &protoH2
+}
+
+func BenchmarkK8sCheck(b *testing.B) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		rtt  time.Duration
+	}{
+		{"rtt_0ms", 0},
+		{"rtt_20ms", 20 * time.Millisecond},
+		{"rtt_100ms", 100 * time.Millisecond},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var rpcs atomic.Int64
+			cfg, protoH2 := newHTTP2CheckBenchServer(b, tc.rtt, &rpcs)
+			now := time.Now()
+			warm := Check(ctx, cfg, now)
+			if !warm.OK() {
+				b.Fatalf("warmup Check failed: %+v", warm)
+			}
+			if protoH2.Load() == 0 {
+				b.Fatal("expected HTTP/2 transport negotiation")
+			}
+			rpcs.Store(0)
+			b.ResetTimer()
+			for range b.N {
+				res := Check(ctx, cfg, now)
+				if !res.OK() {
+					b.Fatalf("Check failed: %+v", res)
+				}
+			}
+			b.ReportMetric(float64(rpcs.Load())/float64(b.N), "rpcs/op")
+		})
+	}
+}
+
+func BenchmarkK8sBuildsReady(b *testing.B) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		rtt  time.Duration
+	}{
+		{"rtt_0ms", 0},
+		{"rtt_20ms", 20 * time.Millisecond},
+		{"rtt_100ms", 100 * time.Millisecond},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var rpcs atomic.Int64
+			cfg, protoH2 := newHTTP2CheckBenchServer(b, tc.rtt, &rpcs)
+			if reason, err := BuildsReady(ctx, cfg); err != nil || reason != "" {
+				b.Fatalf("warmup BuildsReady = (%q, %v)", reason, err)
+			}
+			if protoH2.Load() == 0 {
+				b.Fatal("expected HTTP/2 transport negotiation")
+			}
+			rpcs.Store(0)
+			b.ResetTimer()
+			for range b.N {
+				if reason, err := BuildsReady(ctx, cfg); err != nil || reason != "" {
+					b.Fatalf("BuildsReady = (%q, %v)", reason, err)
+				}
+			}
+			b.ReportMetric(float64(rpcs.Load())/float64(b.N), "rpcs/op")
+		})
+	}
+}
+
+func BenchmarkK8sMissingBuildAccess(b *testing.B) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		rtt  time.Duration
+	}{
+		{"rtt_0ms", 0},
+		{"rtt_20ms", 20 * time.Millisecond},
+		{"rtt_100ms", 100 * time.Millisecond},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			var rpcs atomic.Int64
+			cfg, protoH2 := newHTTP2CheckBenchServer(b, tc.rtt, &rpcs)
+			cfg = rest.CopyConfig(cfg)
+			cfg.QPS = -1
+			hc, err := rest.HTTPClientFor(cfg)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(func() { utilnet.CloseIdleConnectionsFor(hc.Transport) })
+			cs, err := kubernetes.NewForConfigAndClient(cfg, hc)
+			if err != nil {
+				b.Fatal(err)
+			}
+			reviews := cs.AuthorizationV1().SelfSubjectAccessReviews()
+			if reason, err := missingBuildAccess(ctx, reviews, reconcilerBuildAccess); err != nil || reason != "" {
+				b.Fatalf("warmup missingBuildAccess = (%q, %v)", reason, err)
+			}
+			if protoH2.Load() == 0 {
+				b.Fatal("expected HTTP/2 transport negotiation")
+			}
+			rpcs.Store(0)
+			b.ResetTimer()
+			for range b.N {
+				if reason, err := missingBuildAccess(ctx, reviews, reconcilerBuildAccess); err != nil || reason != "" {
+					b.Fatalf("missingBuildAccess = (%q, %v)", reason, err)
+				}
+			}
+			b.ReportMetric(float64(rpcs.Load())/float64(b.N), "rpcs/op")
+		})
+	}
+}
+
+func countHTTPTransportGoroutines() int {
+	buf := make([]byte, 64<<10)
+	for {
+		n := goruntime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, len(buf)*2)
+	}
+	count := 0
+	for block := range strings.SplitSeq(string(buf), "\n\n") {
+		if strings.Contains(block, "net/http/internal/http2.(*ClientConn).readLoop") ||
+			strings.Contains(block, "net/http.(*http2ClientConn).readLoop") ||
+			strings.Contains(block, "golang.org/x/net/http2.(*ClientConn).readLoop") ||
+			strings.Contains(block, "net/http.(*persistConn).readLoop") ||
+			strings.Contains(block, "net/http.(*persistConn).writeLoop") {
+			count++
+		}
+	}
+	return count
+}
+
+func waitHTTPTransportGoroutineDelta(before int, timeout time.Duration) int {
+	deadline := time.Now().Add(timeout)
+	for {
+		goruntime.GC()
+		goruntime.Gosched()
+		delta := countHTTPTransportGoroutines() - before
+		if delta <= 0 || time.Now().After(deadline) {
+			return delta
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+}
+
+func TestCountHTTPTransportGoroutinesSelfCheck(t *testing.T) {
+	t.Run("detects live HTTP/2 ClientConn readLoop and drops to zero on CloseIdleConnections", func(t *testing.T) {
+		srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		srv.EnableHTTP2 = true
+		srv.StartTLS()
+		defer srv.Close()
+
+		tr := srv.Client().Transport.(*http.Transport).Clone()
+		cl := &http.Client{Transport: tr}
+		before := countHTTPTransportGoroutines()
+		resp, err := cl.Get(srv.URL)
+		if err != nil {
+			tr.CloseIdleConnections()
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if resp.ProtoMajor != 2 {
+			tr.CloseIdleConnections()
+			t.Fatalf("expected HTTP/2, got %s", resp.Proto)
+		}
+		if live := countHTTPTransportGoroutines() - before; live < 1 {
+			tr.CloseIdleConnections()
+			t.Fatalf("scoped stack counter did not detect live HTTP/2 ClientConn loop: delta=%d", live)
+		}
+		tr.CloseIdleConnections()
+		if delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second); delta > 0 {
+			t.Fatalf("HTTP/2 ClientConn loop did not exit after CloseIdleConnections: delta=%d", delta)
+		}
+	})
+
+	t.Run("detects live HTTP/1.1 persistConn loops and drops to zero on CloseIdleConnections", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+
+		tr := &http.Transport{}
+		cl := &http.Client{Transport: tr}
+		before := countHTTPTransportGoroutines()
+		resp, err := cl.Get(srv.URL)
+		if err != nil {
+			tr.CloseIdleConnections()
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if live := countHTTPTransportGoroutines() - before; live < 2 {
+			tr.CloseIdleConnections()
+			t.Fatalf("scoped stack counter did not detect live HTTP/1.1 persistConn read/write loops: delta=%d", live)
+		}
+		tr.CloseIdleConnections()
+		if delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second); delta > 0 {
+			t.Fatalf("HTTP/1.1 persistConn loops did not exit after CloseIdleConnections: delta=%d", delta)
+		}
+	})
+}
+
+func TestK8sCheckGoroutineLeak25Calls(t *testing.T) {
+	cfg, protoH2 := newHTTP2CheckBenchServer(t, 0, nil)
+	ctx := context.Background()
+	now := time.Now()
+	before := countHTTPTransportGoroutines()
+	for range 25 {
+		res := Check(ctx, cfg, now)
+		if !res.OK() {
+			t.Fatalf("Check failed: %+v", res)
+		}
+	}
+	if protoH2.Load() == 0 {
+		t.Fatal("expected HTTP/2 transport negotiation")
+	}
+	delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second)
+	t.Logf("25 Check() calls HTTP transport goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
+	if delta > 0 {
+		t.Fatalf("25 Check() calls leaked %d HTTP transport goroutines (before=%d after=%d)", delta, before, before+delta)
+	}
+}
+
+func TestK8sBuildsReadyGoroutineLeak25Calls(t *testing.T) {
+	cfg, protoH2 := newHTTP2CheckBenchServer(t, 0, nil)
+	ctx := context.Background()
+	before := countHTTPTransportGoroutines()
+	for range 25 {
+		reason, err := BuildsReady(ctx, cfg)
+		if err != nil || reason != "" {
+			t.Fatalf("BuildsReady = (%q, %v)", reason, err)
+		}
+	}
+	if protoH2.Load() == 0 {
+		t.Fatal("expected HTTP/2 transport negotiation")
+	}
+	delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second)
+	t.Logf("25 BuildsReady() calls HTTP transport goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
+	if delta > 0 {
+		t.Fatalf("25 BuildsReady() calls leaked %d HTTP transport goroutines (before=%d after=%d)", delta, before, before+delta)
+	}
+}
+
+func TestK8sImageBuildsInstalledGoroutineLeak25Calls(t *testing.T) {
+	cfg, protoH2 := newHTTP2CheckBenchServer(t, 0, nil)
+	before := countHTTPTransportGoroutines()
+	for range 25 {
+		ok, err := ImageBuildsInstalled(cfg)
+		if err != nil || !ok {
+			t.Fatalf("ImageBuildsInstalled = (%v, %v)", ok, err)
+		}
+	}
+	if protoH2.Load() == 0 {
+		t.Fatal("expected HTTP/2 transport negotiation")
+	}
+	delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second)
+	t.Logf("25 ImageBuildsInstalled() calls HTTP transport goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
+	if delta > 0 {
+		t.Fatalf("25 ImageBuildsInstalled() calls leaked %d HTTP transport goroutines (before=%d after=%d)", delta, before, before+delta)
+	}
+}
+
+func TestK8sCheckCanceledMidFlightNoLeak(t *testing.T) {
+	var ssarHits atomic.Int32
+	blocked := make(chan struct{}, 1)
+	release := make(chan struct{})
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.URL.Path == "/version":
+			_, _ = io.WriteString(w, `{"major":"1","minor":"31","gitVersion":"v1.31.2"}`)
+		case strings.HasSuffix(r.URL.Path, "/selfsubjectaccessreviews"):
+			if ssarHits.Add(1) >= 3 {
+				select {
+				case blocked <- struct{}{}:
+				default:
+				}
+				select {
+				case <-r.Context().Done():
+				case <-release:
+				}
+				return
+			}
+			var review authorizationv1.SelfSubjectAccessReview
+			_ = json.NewDecoder(r.Body).Decode(&review)
+			review.APIVersion, review.Kind = "authorization.k8s.io/v1", "SelfSubjectAccessReview"
+			review.Status.Allowed = true
+			_ = json.NewEncoder(w).Encode(review)
+		default:
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+		}
+	}))
+	srv.EnableHTTP2 = true
+	srv.StartTLS()
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
+	parsed, err := Parse(Credential{
+		Kind:      CredentialToken,
+		APIServer: srv.URL,
+		Token:     "cancel-token-1234",
+		CAPEM:     caPEM,
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	before := countHTTPTransportGoroutines()
+
+	for range 10 {
+		ssarHits.Store(0)
+		select {
+		case <-blocked:
+		default:
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan CheckResult, 1)
+		start := time.Now()
+		go func() {
+			done <- Check(ctx, parsed.Config, time.Now())
+		}()
+
+		select {
+		case <-blocked:
+		case <-time.After(3 * time.Second):
+			cancel()
+			t.Fatal("Check did not reach blocked SSAR")
+		}
+		cancelStart := time.Now()
+		cancel()
+
+		select {
+		case res := <-done:
+			abortElapsed := time.Since(cancelStart)
+			if res.OK() || res.Error == "" {
+				t.Fatalf("canceled mid-flight Check must report error, got %+v", res)
+			}
+			if abortElapsed > time.Second {
+				t.Fatalf("canceled Check took too long to abort: %v (total=%v)", abortElapsed, time.Since(start))
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("Check ignored mid-flight context cancellation")
+		}
+	}
+
+	delta := waitHTTPTransportGoroutineDelta(before, 2*time.Second)
+	t.Logf("10 canceled mid-flight Check() calls HTTP transport goroutine delta: before=%d after=%d delta=%+d", before, before+delta, delta)
+	if delta > 0 {
+		t.Fatalf("10 canceled mid-flight Check() calls leaked %d HTTP transport goroutines (before=%d after=%d)", delta, before, before+delta)
 	}
 }

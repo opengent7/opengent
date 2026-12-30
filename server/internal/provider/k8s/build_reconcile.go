@@ -24,12 +24,24 @@ type BuildReconciler struct {
 	Now    func() time.Time
 }
 
+// external: ImageBuildsInstalled runs against both trusted in-cluster configs (ctrl.GetConfig(), targeting ClusterIP/loopback like ctrl.NewManager)
+// and untrusted BYOC configs parsed via ParseWithOptions; ephemeralHTTPClient preserves caller Dial/Proxy/noRedirectRoundTripper
+// while enforcing CheckRedirect against 3xx redirects and closing uncached connections on return.
 func ImageBuildsInstalled(cfg *rest.Config) (bool, error) {
-	dc, err := discovery.NewDiscoveryClientForConfig(cfg)
+	hc, cleanup, err := ephemeralHTTPClient(cfg)
 	if err != nil {
 		return false, err
 	}
-	res, err := dc.ServerResourcesForGroupVersion(v1alpha1.GroupVersion.String())
+	defer cleanup()
+	dc, err := discovery.NewDiscoveryClientForConfigAndClient(cfg, hc)
+	if err != nil {
+		return false, err
+	}
+	return imageBuildsInstalled(context.Background(), dc)
+}
+
+func imageBuildsInstalled(ctx context.Context, dc *discovery.DiscoveryClient) (bool, error) {
+	res, err := dc.ServerResourcesForGroupVersionWithContext(ctx, v1alpha1.GroupVersion.String())
 	if apierrors.IsNotFound(err) {
 		return false, nil
 	}

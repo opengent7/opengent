@@ -11,12 +11,15 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -40,12 +43,15 @@ const (
 	MaxAPIServerChars  = 512
 	MaxCAPEMChars      = 65536
 	MaxTokenChars      = 16384
+
+	checkMaxConcurrency = 32
 )
 
 var (
 	ErrInvalidCredential  = errors.New("invalid kubernetes credential")
 	ErrInsecureCredential = errors.New("skipping TLS verification is only allowed in development mode")
 	errRedirectNotAllowed = errors.New("redirects are not allowed")
+	errCheckAborted       = errors.New("check aborted")
 )
 
 type CredentialFieldError struct {
@@ -64,6 +70,12 @@ func noProxy(*http.Request) (*url.URL, error) { return nil, nil }
 
 type noRedirectRoundTripper struct {
 	base http.RoundTripper
+}
+
+var _ utilnet.RoundTripperWrapper = noRedirectRoundTripper{}
+
+func (t noRedirectRoundTripper) WrappedRoundTripper() http.RoundTripper {
+	return t.base
 }
 
 func (t noRedirectRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -422,6 +434,130 @@ func sanitizeK8sPermissionError(p Permission, err error) string {
 	return fmt.Sprintf("permission check failed (%s): %s", p.String(), cat)
 }
 
+type permCheckOutcome struct {
+	done    bool
+	missing bool
+	err     error
+	primary bool
+}
+
+func firstPermCheckError(parentCtx context.Context, outcomes []permCheckOutcome) (int, error) {
+	for i, o := range outcomes {
+		if o.err != nil && o.primary && !errors.Is(o.err, context.Canceled) {
+			return i, o.err
+		}
+	}
+	for i, o := range outcomes {
+		if o.err != nil && o.primary {
+			return i, o.err
+		}
+	}
+	for i, o := range outcomes {
+		if o.err != nil {
+			return i, o.err
+		}
+	}
+	for i, o := range outcomes {
+		if !o.done {
+			if err := parentCtx.Err(); err != nil {
+				return i, err
+			}
+			return i, context.Canceled
+		}
+	}
+	return -1, nil
+}
+
+type ownedConnTracker struct {
+	base   func(ctx context.Context, network, addr string) (net.Conn, error)
+	mu     sync.Mutex
+	closed bool
+	conns  []net.Conn
+}
+
+func newOwnedConnTracker(base func(ctx context.Context, network, addr string) (net.Conn, error)) *ownedConnTracker {
+	if base == nil {
+		base = (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext
+	}
+	return &ownedConnTracker{base: base}
+}
+
+func (t *ownedConnTracker) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	t.mu.Lock()
+	closed := t.closed
+	t.mu.Unlock()
+	if closed {
+		return nil, net.ErrClosed
+	}
+	conn, err := t.base(ctx, network, addr)
+	if err != nil {
+		return nil, err
+	}
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		_ = conn.Close()
+		return nil, net.ErrClosed
+	}
+	t.conns = append(t.conns, conn)
+	t.mu.Unlock()
+	return conn, nil
+}
+
+func (t *ownedConnTracker) CloseAll() {
+	t.mu.Lock()
+	t.closed = true
+	conns := t.conns
+	t.conns = nil
+	t.mu.Unlock()
+	for _, conn := range conns {
+		_ = conn.Close()
+	}
+}
+
+// external: ephemeralHTTPClient isolates short-lived client-go HTTP clients while preserving each caller's trust boundary.
+// Trusted in-cluster callers (e.g. ctrl.GetConfig()) retain their caller-provided Dial/Proxy (matching ctrl.NewManager),
+// while untrusted credentials parsed via ParseWithOptions retain noProxy, egress.GuardedDialer, and noRedirectRoundTripper.
+// All returned clients clone http.DefaultClient before setting CheckRedirect to block 3xx redirects without global mutation;
+// configs with Proxy or custom Dial bypass client-go's TLS transport cache and are tracked/closed on cleanup to prevent leaks.
+func ephemeralHTTPClient(cfg *rest.Config) (*http.Client, func(), error) {
+	if cfg == nil || cfg.Transport != nil || (cfg.Proxy == nil && cfg.Dial == nil) {
+		hc, err := rest.HTTPClientFor(cfg)
+		if err != nil {
+			return nil, nil, err
+		}
+		if hc == http.DefaultClient {
+			cloned := *hc
+			hc = &cloned
+		}
+		hc.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirectNotAllowed }
+		return hc, func() {}, nil
+	}
+	cfg = rest.CopyConfig(cfg)
+	if cfg.Proxy == nil {
+		// external: client-go keys its TLS transport cache on a fresh DialHolder pointer when Dial != nil;
+		// setting the equivalent http.ProxyFromEnvironment marks the transport uncacheable so ephemeral dials never grow tlsCache.
+		cfg.Proxy = http.ProxyFromEnvironment
+	}
+	tracker := newOwnedConnTracker(cfg.Dial)
+	cfg.Dial = tracker.DialContext
+	hc, err := rest.HTTPClientFor(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	if hc == http.DefaultClient {
+		cloned := *hc
+		hc = &cloned
+	}
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirectNotAllowed }
+	// external: client-go skips its TLS transport cache when Proxy is set, and http2.CloseIdleConnections skips conns with draining canceled streams.
+	cleanup := func() {
+		utilnet.CloseIdleConnectionsFor(hc.Transport)
+		tracker.CloseAll()
+	}
+	return hc, cleanup, nil
+}
+
 func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 	res := CheckResult{CheckedAt: now.UTC()}
 	cfg = rest.CopyConfig(cfg)
@@ -432,12 +568,12 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 	cfg.WarningHandlerWithContext = rest.NoWarnings{}
 	cfg.ContentType, cfg.AcceptContentTypes = "application/json", "application/json"
 	cfg.QPS, cfg.Burst = 100, 200
-	hc, err := rest.HTTPClientFor(cfg)
+	hc, cleanup, err := ephemeralHTTPClient(cfg)
 	if err != nil {
 		res.Error = "invalid kubernetes client configuration"
 		return res
 	}
-	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return errRedirectNotAllowed }
+	defer cleanup()
 	cs, err := kubernetes.NewForConfigAndClient(cfg, hc)
 	if err != nil {
 		res.Error = "invalid kubernetes client configuration"
@@ -449,34 +585,124 @@ func Check(ctx context.Context, cfg *rest.Config, now time.Time) CheckResult {
 		return res
 	}
 	res.Reachable, res.Version = true, v.GitVersion
-	for _, p := range RequiredPermissions() {
-		review, err := cs.AuthorizationV1().SelfSubjectAccessReviews().Create(ctx, &authorizationv1.SelfSubjectAccessReview{
-			Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: resourceAttributes(p)},
-		}, metav1.CreateOptions{})
-		if err != nil {
-			res.Error = sanitizeK8sPermissionError(p, err)
-			return res
+	perms := RequiredPermissions()
+	if err := ctx.Err(); err != nil && len(perms) > 0 {
+		res.Error = sanitizeK8sPermissionError(perms[0], err)
+		return res
+	}
+
+	outcomes := make([]permCheckOutcome, len(perms))
+	var (
+		tunnelDone     bool
+		tunnelWarn     *CheckWarning
+		ephemeralDone  bool
+		ephemeralWarn  *CheckWarning
+		storageClasses []string
+		runtimeClasses []string
+	)
+
+	checkCtx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	ssarClient := cs.AuthorizationV1().SelfSubjectAccessReviews()
+	tasks := make([]func(), 0, len(perms)+4)
+	tunnelTaskIdx := min(len(perms), 2*checkMaxConcurrency)
+	for i, p := range perms {
+		if i == tunnelTaskIdx {
+			tasks = append(tasks, func() {
+				tunnelWarn = checkTunnelRegistrySecret(checkCtx, cs)
+				tunnelDone = true
+			})
 		}
-		if !review.Status.Allowed {
+		idx, perm := i, p
+		tasks = append(tasks, func() {
+			review, err := ssarClient.Create(checkCtx, &authorizationv1.SelfSubjectAccessReview{
+				Spec: authorizationv1.SelfSubjectAccessReviewSpec{ResourceAttributes: resourceAttributes(perm)},
+			}, metav1.CreateOptions{})
+			if err != nil {
+				primary := !errors.Is(context.Cause(checkCtx), errCheckAborted) || sanitizeK8sErrorCategory(err) != ""
+				outcomes[idx] = permCheckOutcome{done: true, err: err, primary: primary}
+				cancel(errCheckAborted)
+				return
+			}
+			outcomes[idx] = permCheckOutcome{done: true, missing: !review.Status.Allowed}
+		})
+	}
+	if tunnelTaskIdx == len(perms) {
+		tasks = append(tasks, func() {
+			tunnelWarn = checkTunnelRegistrySecret(checkCtx, cs)
+			tunnelDone = true
+		})
+	}
+	tasks = append(tasks,
+		func() {
+			ephemeralWarn = checkEphemeralPodCreate(checkCtx, cs)
+			ephemeralDone = true
+		},
+		func() {
+			if scs, err := cs.StorageV1().StorageClasses().List(checkCtx, metav1.ListOptions{}); err == nil {
+				names := make([]string, 0, len(scs.Items))
+				for _, sc := range scs.Items {
+					names = append(names, sc.Name)
+				}
+				storageClasses = names
+			}
+		},
+		func() {
+			if rcs, err := cs.NodeV1().RuntimeClasses().List(checkCtx, metav1.ListOptions{}); err == nil {
+				names := make([]string, 0, len(rcs.Items))
+				for _, rc := range rcs.Items {
+					names = append(names, rc.Name)
+				}
+				runtimeClasses = names
+			}
+		},
+	)
+
+	var nextTask atomic.Int64
+	workers := min(len(tasks), checkMaxConcurrency)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				if checkCtx.Err() != nil {
+					return
+				}
+				idx := int(nextTask.Add(1) - 1)
+				if idx >= len(tasks) {
+					return
+				}
+				tasks[idx]()
+			}
+		}()
+	}
+	wg.Wait()
+
+	if errIdx, err := firstPermCheckError(ctx, outcomes); errIdx >= 0 {
+		res.Error = sanitizeK8sPermissionError(perms[errIdx], err)
+		return res
+	}
+	for i, p := range perms {
+		if outcomes[i].missing {
 			res.Missing = append(res.Missing, p.String())
 		}
 	}
-	if w := checkTunnelRegistrySecret(ctx, cs); w != nil {
-		res.Warnings = append(res.Warnings, *w)
+	if !tunnelDone {
+		tunnelWarn = checkTunnelRegistrySecret(checkCtx, cs)
 	}
-	if w := checkEphemeralPodCreate(ctx, cs); w != nil {
-		res.Warnings = append(res.Warnings, *w)
+	if !ephemeralDone {
+		ephemeralWarn = checkEphemeralPodCreate(checkCtx, cs)
 	}
-	if scs, err := cs.StorageV1().StorageClasses().List(ctx, metav1.ListOptions{}); err == nil {
-		for _, sc := range scs.Items {
-			res.StorageClasses = append(res.StorageClasses, sc.Name)
-		}
+	if tunnelWarn != nil {
+		res.Warnings = append(res.Warnings, *tunnelWarn)
 	}
-	if rcs, err := cs.NodeV1().RuntimeClasses().List(ctx, metav1.ListOptions{}); err == nil {
-		for _, rc := range rcs.Items {
-			res.RuntimeClasses = append(res.RuntimeClasses, rc.Name)
-		}
+	if ephemeralWarn != nil {
+		res.Warnings = append(res.Warnings, *ephemeralWarn)
 	}
+	res.StorageClasses = storageClasses
+	res.RuntimeClasses = runtimeClasses
 	slices.Sort(res.StorageClasses)
 	slices.Sort(res.RuntimeClasses)
 	return res
