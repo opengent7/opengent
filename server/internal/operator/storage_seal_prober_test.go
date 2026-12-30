@@ -140,6 +140,17 @@ func readOnlyGuardFuncs(t *testing.T) interceptor.Funcs {
 		return errors.New("mutating operation forbidden in read-only prober")
 	}
 	return interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			lo := &client.ListOptions{}
+			for _, opt := range opts {
+				opt.ApplyToList(lo)
+			}
+			if lo.Namespace == "" {
+				t.Errorf("K8sStorageSealProber performed cluster-wide unscoped List on %T", list)
+				return errors.New("unscoped cluster-wide list forbidden in tenant-scoped prober")
+			}
+			return c.List(ctx, list, opts...)
+		},
 		Create: func(context.Context, client.WithWatch, client.Object, ...client.CreateOption) error {
 			return failWrite("Create")
 		},
@@ -403,6 +414,59 @@ func TestK8sStorageSealProberMatrix(t *testing.T) {
 		}
 	})
 
+	t.Run("cross_tenant_and_cross_project_objects_strictly_isolated", func(t *testing.T) {
+		for _, tc := range []struct {
+			name        string
+			foreignTnt  string
+			foreignProj string
+		}{
+			{name: "other_tenant_namespace", foreignTnt: testK8sTenantB, foreignProj: testK8sProjectA},
+			{name: "other_project_namespace", foreignTnt: testK8sTenantA, foreignProj: testK8sProjectB},
+		} {
+			t.Run(tc.name+"_absent_in_target_namespace", func(t *testing.T) {
+				_, _, fcr, fpvc, fsts, fpod := newTestK8sFixture(t, tc.foreignTnt, tc.foreignProj, testK8sInstanceA)
+				cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(fcr, fpvc, fsts, fpod).WithInterceptorFuncs(readOnlyGuardFuncs(t)).Build()
+				prober := NewK8sStorageSealProber(cli, newSSARClientset(true, false, nil, nil))
+				resp, err := prober.InspectInstanceResourcesReadOnly(ctx, &tunnelv1.ProbeInstanceStorageSealRequest{
+					RequestId:  "r-iso-absent",
+					TenantId:   testK8sTenantA,
+					ProjectId:  testK8sProjectA,
+					InstanceId: testK8sInstanceA,
+				})
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if !resp.GetOk() || !resp.GetAllObjectsAbsent() || resp.GetCrExists() || resp.GetPvcExists() || resp.GetCrUid() != "" || resp.GetPvcUid() != "" || resp.GetCurrentPodUid() != "" || resp.GetOwnershipVerified() {
+					t.Fatalf("cross-namespace objects must not be disclosed, got %+v", resp)
+				}
+			})
+
+			t.Run(tc.name+"_coexisting_target_objects_unaffected", func(t *testing.T) {
+				_, _, crA, pvcA, stsA, podA := newTestK8sFixture(t, testK8sTenantA, testK8sProjectA, testK8sInstanceA)
+				_, _, crB, pvcB, stsB, podB := newTestK8sFixture(t, tc.foreignTnt, tc.foreignProj, testK8sInstanceA)
+				crB.UID = types.UID("cr-uid-foreign")
+				pvcB.UID = types.UID("pvc-uid-foreign")
+				podB.UID = types.UID("pod-uid-foreign")
+				cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(crA, pvcA, stsA, podA, crB, pvcB, stsB, podB).WithInterceptorFuncs(readOnlyGuardFuncs(t)).Build()
+				prober := NewK8sStorageSealProber(cli, newSSARClientset(true, false, nil, nil))
+				resp, err := prober.InspectInstanceResourcesReadOnly(ctx, &tunnelv1.ProbeInstanceStorageSealRequest{
+					RequestId:              "r-iso-coexist",
+					TenantId:               testK8sTenantA,
+					ProjectId:              testK8sProjectA,
+					InstanceId:             testK8sInstanceA,
+					ExpectedDataGeneration: 3,
+					ExpectedDataOwnerOpId:  "opr_owner_3",
+				})
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if !resp.GetOk() || !resp.GetOwnershipVerified() || resp.GetCrUid() != "cr-uid-1" || resp.GetPvcUid() != "pvc-uid-1" || resp.GetCurrentPodUid() != "pod-uid-1" {
+					t.Fatalf("expected clean target-namespace verification without foreign interference, got %+v", resp)
+				}
+			})
+		}
+	})
+
 	t.Run("ownership_mismatch_matrix_always_false", func(t *testing.T) {
 		for _, tc := range []struct {
 			name   string
@@ -410,9 +474,11 @@ func TestK8sStorageSealProberMatrix(t *testing.T) {
 			wantCR bool
 		}{
 			{
-				name: "cross_tenant_cr_in_other_namespace",
+				name: "in_namespace_cr_wrong_tenant_metadata",
 				build: func(t *testing.T) ([]client.Object, *tunnelv1.ProbeInstanceStorageSealRequest) {
-					_, _, cr, pvc, sts, pod := newTestK8sFixture(t, testK8sTenantB, testK8sProjectA, testK8sInstanceA)
+					_, _, cr, pvc, sts, pod := newTestK8sFixture(t, testK8sTenantA, testK8sProjectA, testK8sInstanceA)
+					cr.Spec.TenantID = testK8sTenantB
+					cr.Labels[k8s.LabelTenant] = testK8sTenantB
 					return []client.Object{cr, pvc, sts, pod}, &tunnelv1.ProbeInstanceStorageSealRequest{
 						RequestId:  "r-xt",
 						TenantId:   testK8sTenantA,
@@ -423,13 +489,15 @@ func TestK8sStorageSealProberMatrix(t *testing.T) {
 				wantCR: true,
 			},
 			{
-				name: "wrong_project_request",
+				name: "in_namespace_cr_wrong_project_metadata",
 				build: func(t *testing.T) ([]client.Object, *tunnelv1.ProbeInstanceStorageSealRequest) {
 					_, _, cr, pvc, sts, pod := newTestK8sFixture(t, testK8sTenantA, testK8sProjectA, testK8sInstanceA)
+					cr.Spec.ProjectID = testK8sProjectB
+					cr.Labels[k8s.LabelProject] = testK8sProjectB
 					return []client.Object{cr, pvc, sts, pod}, &tunnelv1.ProbeInstanceStorageSealRequest{
 						RequestId:  "r-xp",
 						TenantId:   testK8sTenantA,
-						ProjectId:  testK8sProjectB,
+						ProjectId:  testK8sProjectA,
 						InstanceId: testK8sInstanceA,
 					}
 				},
@@ -613,6 +681,18 @@ func TestK8sStorageSealProberMatrix(t *testing.T) {
 				wantCode: "PROBE_FAILED:",
 			},
 			{
+				name: "missing_tenant_and_project_scope",
+				prober: func(t *testing.T) StorageSealProber {
+					cli := fake.NewClientBuilder().WithScheme(scheme).WithInterceptorFuncs(readOnlyGuardFuncs(t)).Build()
+					return NewK8sStorageSealProber(cli, nil)
+				},
+				req: &tunnelv1.ProbeInstanceStorageSealRequest{
+					RequestId:  "err-empty-scope",
+					InstanceId: testK8sInstanceA,
+				},
+				wantCode: "PROBE_FAILED:",
+			},
+			{
 				name: "partial_tenant_without_project",
 				prober: func(*testing.T) StorageSealProber {
 					cli := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -683,11 +763,14 @@ func TestK8sStorageSealProberMatrix(t *testing.T) {
 				wantCode: "PROBE_FAILED:",
 			},
 			{
-				name: "duplicate_cr_fails_closed",
+				name: "duplicate_cr_in_same_namespace_fails_closed",
 				prober: func(t *testing.T) StorageSealProber {
-					_, _, cr1, _, _, _ := newTestK8sFixture(t, testK8sTenantA, testK8sProjectA, testK8sInstanceA)
-					_, _, cr2, _, _, _ := newTestK8sFixture(t, testK8sTenantB, testK8sProjectB, testK8sInstanceA)
-					cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr1, cr2).Build()
+					ns, name, cr1, _, _, _ := newTestK8sFixture(t, testK8sTenantA, testK8sProjectA, testK8sInstanceA)
+					cr2 := cr1.DeepCopy()
+					cr2.Name = name + "-dup"
+					cr2.Namespace = ns
+					cr2.UID = types.UID("cr-uid-dup")
+					cli := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr1, cr2).WithInterceptorFuncs(readOnlyGuardFuncs(t)).Build()
 					return NewK8sStorageSealProber(cli, nil)
 				},
 				req: &tunnelv1.ProbeInstanceStorageSealRequest{

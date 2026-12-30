@@ -58,12 +58,9 @@ func (p *K8sStorageSealProber) InspectInstanceResourcesReadOnly(
 	if err != nil {
 		return nil, err
 	}
-	var targetNS string
-	if req.GetTenantId() != "" || req.GetProjectId() != "" {
-		targetNS, err = k8s.NamespaceName(req.GetTenantId(), req.GetProjectId())
-		if err != nil {
-			return nil, err
-		}
+	targetNS, err := k8s.NamespaceName(req.GetTenantId(), req.GetProjectId())
+	if err != nil {
+		return nil, err
 	}
 	if req.GetExpectedDataGeneration() < 0 {
 		return nil, errors.New("expected_data_generation must be non-negative")
@@ -81,28 +78,22 @@ func (p *K8sStorageSealProber) InspectInstanceResourcesReadOnly(
 		cr = &crs[0]
 	}
 
-	lookupNS := targetNS
-	if lookupNS == "" && cr != nil {
-		lookupNS = cr.Namespace
-	}
-
-	pvcs, err := p.readPVCs(ctx, lookupNS, instName, instanceID)
+	pvcs, err := p.readPVCs(ctx, targetNS, instName, instanceID)
 	if err != nil {
 		return nil, err
 	}
-	pods, err := p.readPods(ctx, lookupNS, instName, instanceID)
+	pods, err := p.readPods(ctx, targetNS, instName, instanceID)
 	if err != nil {
 		return nil, err
 	}
-	sets, err := p.readStatefulSets(ctx, lookupNS, instName, instanceID)
+	sets, err := p.readStatefulSets(ctx, targetNS, instName, instanceID)
 	if err != nil {
 		return nil, err
 	}
 
-	resolvedNS := resolveProbeNamespace(targetNS, cr, pvcs, pods, sets)
-	primaryPVC := selectPrimaryPVC(pvcs, resolvedNS, instName+"-home")
-	primarySTS := selectPrimaryStatefulSet(sets, resolvedNS, instName)
-	activePod := selectActivePod(pods, resolvedNS, instName+"-0")
+	primaryPVC := selectPrimaryPVC(pvcs, targetNS, instName+"-home")
+	primarySTS := selectPrimaryStatefulSet(sets, targetNS, instName)
+	activePod := selectActivePod(pods, targetNS, instName+"-0")
 
 	crExists := cr != nil
 	pvcExists := len(pvcs) > 0
@@ -110,7 +101,7 @@ func (p *K8sStorageSealProber) InspectInstanceResourcesReadOnly(
 	stsExists := len(sets) > 0
 	allObjectsAbsent := !crExists && !pvcExists && !podExists && !stsExists
 
-	secretDeletePermitted, err := p.checkSecretDeletePermitted(ctx, resolvedNS)
+	secretDeletePermitted, err := p.checkSecretDeletePermitted(ctx, targetNS)
 	if err != nil {
 		return nil, err
 	}
@@ -154,17 +145,15 @@ func (p *K8sStorageSealProber) InspectInstanceResourcesReadOnly(
 
 func (p *K8sStorageSealProber) readAgentInstances(ctx context.Context, targetNS, instName, instanceID string) ([]v1alpha1.AgentInstance, error) {
 	seen := map[types.NamespacedName]v1alpha1.AgentInstance{}
-	if targetNS != "" {
-		ai := &v1alpha1.AgentInstance{}
-		err := p.reader.Get(ctx, client.ObjectKey{Namespace: targetNS, Name: instName}, ai)
-		if err == nil {
-			seen[client.ObjectKeyFromObject(ai)] = *ai
-		} else if !apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("get agent instance %s/%s: %w", targetNS, instName, err)
-		}
+	ai := &v1alpha1.AgentInstance{}
+	err := p.reader.Get(ctx, client.ObjectKey{Namespace: targetNS, Name: instName}, ai)
+	if err == nil {
+		seen[client.ObjectKeyFromObject(ai)] = *ai
+	} else if !apierrors.IsNotFound(err) {
+		return nil, fmt.Errorf("get agent instance %s/%s: %w", targetNS, instName, err)
 	}
 	list := &v1alpha1.AgentInstanceList{}
-	if err := p.reader.List(ctx, list, client.MatchingLabels{k8s.LabelInstance: instanceID}); err != nil {
+	if err := p.reader.List(ctx, list, client.InNamespace(targetNS), client.MatchingLabels{k8s.LabelInstance: instanceID}); err != nil {
 		return nil, fmt.Errorf("list agent instances for %s: %w", instanceID, err)
 	}
 	for i := range list.Items {
@@ -183,19 +172,17 @@ func (p *K8sStorageSealProber) readAgentInstances(ctx context.Context, targetNS,
 	return out, nil
 }
 
-func (p *K8sStorageSealProber) readPVCs(ctx context.Context, lookupNS, instName, instanceID string) ([]corev1.PersistentVolumeClaim, error) {
+func (p *K8sStorageSealProber) readPVCs(ctx context.Context, targetNS, instName, instanceID string) ([]corev1.PersistentVolumeClaim, error) {
 	seen := map[types.NamespacedName]corev1.PersistentVolumeClaim{}
-	if lookupNS != "" {
-		pvc := &corev1.PersistentVolumeClaim{}
-		err := p.reader.Get(ctx, client.ObjectKey{Namespace: lookupNS, Name: instName + "-home"}, pvc)
-		if err == nil {
-			seen[client.ObjectKeyFromObject(pvc)] = *pvc
-		} else if !apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("get pvc %s/%s-home: %w", lookupNS, instName, err)
-		}
+	pvc := &corev1.PersistentVolumeClaim{}
+	err := p.reader.Get(ctx, client.ObjectKey{Namespace: targetNS, Name: instName + "-home"}, pvc)
+	if err == nil {
+		seen[client.ObjectKeyFromObject(pvc)] = *pvc
+	} else if !apierrors.IsNotFound(err) {
+		return nil, fmt.Errorf("get pvc %s/%s-home: %w", targetNS, instName, err)
 	}
 	list := &corev1.PersistentVolumeClaimList{}
-	if err := p.reader.List(ctx, list, client.MatchingLabels{k8s.LabelInstance: instanceID}); err != nil {
+	if err := p.reader.List(ctx, list, client.InNamespace(targetNS), client.MatchingLabels{k8s.LabelInstance: instanceID}); err != nil {
 		return nil, fmt.Errorf("list pvcs for %s: %w", instanceID, err)
 	}
 	for i := range list.Items {
@@ -214,19 +201,17 @@ func (p *K8sStorageSealProber) readPVCs(ctx context.Context, lookupNS, instName,
 	return out, nil
 }
 
-func (p *K8sStorageSealProber) readPods(ctx context.Context, lookupNS, instName, instanceID string) ([]corev1.Pod, error) {
+func (p *K8sStorageSealProber) readPods(ctx context.Context, targetNS, instName, instanceID string) ([]corev1.Pod, error) {
 	seen := map[types.NamespacedName]corev1.Pod{}
-	if lookupNS != "" {
-		pod := &corev1.Pod{}
-		err := p.reader.Get(ctx, client.ObjectKey{Namespace: lookupNS, Name: instName + "-0"}, pod)
-		if err == nil {
-			seen[client.ObjectKeyFromObject(pod)] = *pod
-		} else if !apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("get pod %s/%s-0: %w", lookupNS, instName, err)
-		}
+	pod := &corev1.Pod{}
+	err := p.reader.Get(ctx, client.ObjectKey{Namespace: targetNS, Name: instName + "-0"}, pod)
+	if err == nil {
+		seen[client.ObjectKeyFromObject(pod)] = *pod
+	} else if !apierrors.IsNotFound(err) {
+		return nil, fmt.Errorf("get pod %s/%s-0: %w", targetNS, instName, err)
 	}
 	list := &corev1.PodList{}
-	if err := p.reader.List(ctx, list, client.MatchingLabels{k8s.LabelInstance: instanceID}); err != nil {
+	if err := p.reader.List(ctx, list, client.InNamespace(targetNS), client.MatchingLabels{k8s.LabelInstance: instanceID}); err != nil {
 		return nil, fmt.Errorf("list pods for %s: %w", instanceID, err)
 	}
 	for i := range list.Items {
@@ -245,19 +230,17 @@ func (p *K8sStorageSealProber) readPods(ctx context.Context, lookupNS, instName,
 	return out, nil
 }
 
-func (p *K8sStorageSealProber) readStatefulSets(ctx context.Context, lookupNS, instName, instanceID string) ([]appsv1.StatefulSet, error) {
+func (p *K8sStorageSealProber) readStatefulSets(ctx context.Context, targetNS, instName, instanceID string) ([]appsv1.StatefulSet, error) {
 	seen := map[types.NamespacedName]appsv1.StatefulSet{}
-	if lookupNS != "" {
-		sts := &appsv1.StatefulSet{}
-		err := p.reader.Get(ctx, client.ObjectKey{Namespace: lookupNS, Name: instName}, sts)
-		if err == nil {
-			seen[client.ObjectKeyFromObject(sts)] = *sts
-		} else if !apierrors.IsNotFound(err) {
-			return nil, fmt.Errorf("get statefulset %s/%s: %w", lookupNS, instName, err)
-		}
+	sts := &appsv1.StatefulSet{}
+	err := p.reader.Get(ctx, client.ObjectKey{Namespace: targetNS, Name: instName}, sts)
+	if err == nil {
+		seen[client.ObjectKeyFromObject(sts)] = *sts
+	} else if !apierrors.IsNotFound(err) {
+		return nil, fmt.Errorf("get statefulset %s/%s: %w", targetNS, instName, err)
 	}
 	list := &appsv1.StatefulSetList{}
-	if err := p.reader.List(ctx, list, client.MatchingLabels{k8s.LabelInstance: instanceID}); err != nil {
+	if err := p.reader.List(ctx, list, client.InNamespace(targetNS), client.MatchingLabels{k8s.LabelInstance: instanceID}); err != nil {
 		return nil, fmt.Errorf("list statefulsets for %s: %w", instanceID, err)
 	}
 	for i := range list.Items {
@@ -302,31 +285,6 @@ func (p *K8sStorageSealProber) checkSecretDeletePermitted(ctx context.Context, n
 		return false, nil
 	}
 	return review != nil && review.Status.Allowed && !review.Status.Denied, nil
-}
-
-func resolveProbeNamespace(
-	targetNS string,
-	cr *v1alpha1.AgentInstance,
-	pvcs []corev1.PersistentVolumeClaim,
-	pods []corev1.Pod,
-	sets []appsv1.StatefulSet,
-) string {
-	if targetNS != "" {
-		return targetNS
-	}
-	if cr != nil && cr.Namespace != "" {
-		return cr.Namespace
-	}
-	if len(pvcs) > 0 && pvcs[0].Namespace != "" {
-		return pvcs[0].Namespace
-	}
-	if len(pods) > 0 && pods[0].Namespace != "" {
-		return pods[0].Namespace
-	}
-	if len(sets) > 0 && sets[0].Namespace != "" {
-		return sets[0].Namespace
-	}
-	return ""
 }
 
 func selectPrimaryPVC(pvcs []corev1.PersistentVolumeClaim, resolvedNS, canonicalName string) *corev1.PersistentVolumeClaim {
