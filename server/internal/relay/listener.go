@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/tunnel/stream"
@@ -126,6 +127,7 @@ type readDeadline struct {
 	timer  *time.Timer
 	cancel chan struct{}
 	gen    uint64
+	closed bool
 }
 
 func newReadDeadline() *readDeadline {
@@ -135,6 +137,9 @@ func newReadDeadline() *readDeadline {
 func (d *readDeadline) set(t time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if d.closed {
+		return
+	}
 	d.gen++
 	if d.timer != nil {
 		d.timer.Stop()
@@ -161,7 +166,7 @@ func (d *readDeadline) set(t time.Time) {
 	gen := d.gen
 	d.timer = time.AfterFunc(dur, func() {
 		d.mu.Lock()
-		if d.gen == gen && d.cancel == ch && !isClosedChan(ch) {
+		if !d.closed && d.gen == gen && d.cancel == ch && !isClosedChan(ch) {
 			close(ch)
 			d.timer = nil
 		}
@@ -171,6 +176,17 @@ func (d *readDeadline) set(t time.Time) {
 
 func (d *readDeadline) stop() {
 	d.mu.Lock()
+	d.gen++
+	if d.timer != nil {
+		d.timer.Stop()
+		d.timer = nil
+	}
+	d.mu.Unlock()
+}
+
+func (d *readDeadline) shutdown() {
+	d.mu.Lock()
+	d.closed = true
 	d.gen++
 	if d.timer != nil {
 		d.timer.Stop()
@@ -206,6 +222,7 @@ type readDeadlineStreamConn struct {
 	frames    chan recvFrame
 	closed    chan struct{}
 	closeOnce sync.Once
+	aborted   atomic.Bool
 	readMu    sync.Mutex
 	buf       []byte
 	rerr      error
@@ -219,17 +236,36 @@ func newReadDeadlineStreamConn(ctx context.Context, conn *stream.Conn, ds stream
 		closed: make(chan struct{}),
 	}
 	go func() {
-		defer close(rc.frames)
+		framesClosed := false
+		closeFrames := func() {
+			if !framesClosed {
+				close(rc.frames)
+				framesClosed = true
+			}
+		}
+		defer closeFrames()
 		for {
 			f, err := ds.Recv()
-			select {
-			case rc.frames <- recvFrame{frame: f, err: err}:
-			case <-rc.closed:
-				return
-			case <-ctx.Done():
-				return
+			if !framesClosed && isClosedChan(rc.closed) {
+				closeFrames()
 			}
-			if err != nil || f.GetError() != "" || f.GetFin() {
+			if !framesClosed {
+				select {
+				case rc.frames <- recvFrame{frame: f, err: err}:
+				case <-rc.closed:
+					closeFrames()
+				case <-ctx.Done():
+					return
+				}
+			}
+			switch {
+			case err != nil:
+				closeFrames()
+				conn.MarkPeerEOF(true)
+				return
+			case f.GetError() != "" || f.GetFin():
+				closeFrames()
+				conn.MarkPeerEOF(false)
 				return
 			}
 		}
@@ -241,7 +277,14 @@ func (c *readDeadlineStreamConn) Read(p []byte) (int, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 
+	if c.aborted.Load() {
+		return 0, net.ErrClosed
+	}
+
 	for len(c.buf) == 0 {
+		if c.aborted.Load() {
+			return 0, net.ErrClosed
+		}
 		if c.rerr != nil {
 			return 0, c.rerr
 		}
@@ -284,6 +327,9 @@ func (c *readDeadlineStreamConn) Read(p []byte) (int, error) {
 			}
 		}
 	}
+	if c.aborted.Load() {
+		return 0, net.ErrClosed
+	}
 	n := copy(p, c.buf)
 	c.buf = c.buf[n:]
 	return n, nil
@@ -301,8 +347,17 @@ func (c *readDeadlineStreamConn) SetDeadline(t time.Time) error {
 
 func (c *readDeadlineStreamConn) Close() error {
 	c.closeOnce.Do(func() {
-		c.dl.stop()
+		c.dl.shutdown()
 		close(c.closed)
 	})
 	return c.Conn.Close()
+}
+
+func (c *readDeadlineStreamConn) Abort() error {
+	c.aborted.Store(true)
+	c.closeOnce.Do(func() {
+		c.dl.shutdown()
+		close(c.closed)
+	})
+	return c.Conn.Abort()
 }

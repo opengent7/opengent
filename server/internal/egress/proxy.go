@@ -1117,17 +1117,40 @@ var egressPipeBufPool = sync.Pool{
 	},
 }
 
+type (
+	onlyReader struct{ io.Reader }
+	onlyWriter struct{ io.Writer }
+)
+
+func supportsZeroCopyPair(a, b net.Conn) bool {
+	return isSpliceableConn(a) && isSpliceableConn(b)
+}
+
+func isSpliceableConn(c net.Conn) bool {
+	switch c.(type) {
+	case *net.TCPConn, *net.UnixConn:
+		return true
+	default:
+		return false
+	}
+}
+
 func pipe(a, b net.Conn) {
 	var wg sync.WaitGroup
+	zeroCopy := supportsZeroCopyPair(a, b)
 	cp := func(dst, src net.Conn) {
 		defer wg.Done()
-		bufp, _ := egressPipeBufPool.Get().(*[]byte)
-		if bufp == nil {
-			buf := make([]byte, egressPipeBufSize)
-			bufp = &buf
+		if zeroCopy {
+			_, _ = io.Copy(dst, src)
+		} else {
+			bufp, _ := egressPipeBufPool.Get().(*[]byte)
+			if bufp == nil {
+				buf := make([]byte, egressPipeBufSize)
+				bufp = &buf
+			}
+			defer egressPipeBufPool.Put(bufp)
+			_, _ = io.CopyBuffer(onlyWriter{dst}, onlyReader{src}, *bufp)
 		}
-		defer egressPipeBufPool.Put(bufp)
-		_, _ = io.CopyBuffer(dst, src, *bufp)
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		} else {

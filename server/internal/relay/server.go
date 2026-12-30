@@ -88,6 +88,21 @@ type Server struct {
 	closeWorkers int
 }
 
+type aborter interface {
+	Abort() error
+}
+
+func forceCloseConn(c net.Conn) {
+	if c == nil {
+		return
+	}
+	if a, ok := c.(aborter); ok {
+		_ = a.Abort()
+		return
+	}
+	_ = c.Close()
+}
+
 type idleEntry struct {
 	conn   *meteredConn
 	idle   time.Duration
@@ -571,7 +586,7 @@ func (s *Server) open(ctx context.Context, svc relayv1.Service, client string) (
 		r := <-p.ready
 		if ctx.Err() != nil {
 			if r.conn != nil {
-				_ = r.conn.Close()
+				forceCloseConn(r.conn)
 			}
 			return openResult{}, resultNoConnector
 		}
@@ -642,7 +657,7 @@ func (s *Server) forwardWithBuf(ctx context.Context, label, client string, c net
 	defer m.flush()
 	start := time.Now()
 	m.last.Store(start.UnixNano())
-	closeBoth := func() { _ = c.Close(); _ = data.Close() }
+	closeBoth := func() { forceCloseConn(c); forceCloseConn(data) }
 	if ctx.Err() != nil {
 		rawBuf.release()
 		closeBoth()
