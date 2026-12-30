@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
@@ -136,5 +136,84 @@ describe("ContentRoutingEditor", () => {
     expect(screen.getByRole("button", { name: "不含图片" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "移除条件" }));
     expect(onEmit.mock.lastCall?.[0]?.rules?.[0]?.has_images).toBeUndefined();
+  });
+
+  it("defers decision model catalog fetch until open or focus, preserves selected model label, and retries once on error recovery", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      security_policy: { model_gateway_content_routing: true },
+    } as never);
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [NATIVE_PROVIDER] });
+    const listCatalog = vi
+      .spyOn(api.modelGateway, "listModelCatalogEntries")
+      .mockRejectedValueOnce(new Error("temporary catalog outage"))
+      .mockResolvedValueOnce({
+        items: [
+          {
+            id: "mce_1",
+            provider_id: "mgw_native",
+            backend_model: "gpt-5-mini",
+            backend_route_ref: "",
+            model_slug: "gpt-5-mini",
+            display_name: "GPT-5 Mini",
+            protocols: ["chat"],
+            source: "manual",
+            enabled: true,
+            created_at: "2026-12-05T08:00:00Z",
+            updated_at: "2026-12-05T08:00:00Z",
+          },
+          {
+            id: "mce_2",
+            provider_id: "mgw_native",
+            backend_model: "gpt-5-nano",
+            backend_route_ref: "",
+            model_slug: "gpt-5-nano",
+            display_name: "GPT-5 Nano",
+            protocols: ["responses"],
+            source: "manual",
+            enabled: true,
+            created_at: "2026-12-05T08:00:00Z",
+            updated_at: "2026-12-05T08:00:00Z",
+          },
+        ],
+      });
+    const onEmit = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <Harness
+          initial={{
+            rules: [{ name: "r1", target_member_index: 0, target_member_ref: "mrm_1" }],
+            decision_model: {
+              provider_id: "mgw_native",
+              backend_model: "gpt-5-mini",
+              protocol: "chat",
+              timeout_ms: 3000,
+            },
+          }}
+          onEmit={onEmit}
+        />
+      </QueryClientProvider>,
+    );
+
+    const modelSelect = await screen.findByRole("combobox", { name: "选择模型" });
+    expect(modelSelect).toHaveTextContent("gpt-5-mini");
+    expect(listCatalog).toHaveBeenCalledTimes(0);
+
+    fireEvent.focus(modelSelect);
+    await waitFor(() => expect(listCatalog).toHaveBeenCalledTimes(1));
+    expect(modelSelect).toHaveTextContent("gpt-5-mini");
+
+    await user.click(modelSelect);
+    await waitFor(() => expect(listCatalog).toHaveBeenCalledTimes(2));
+    await user.click(await screen.findByRole("option", { name: "gpt-5-nano" }));
+    expect(onEmit.mock.lastCall?.[0]?.decision_model).toMatchObject({
+      provider_id: "mgw_native",
+      backend_model: "gpt-5-nano",
+      protocol: "responses",
+    });
   });
 });

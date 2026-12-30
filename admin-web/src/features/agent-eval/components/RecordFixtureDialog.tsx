@@ -51,6 +51,7 @@ export function RecordFixtureDialog({
     ...evalRunDetailQuery(tenant, activeRunId),
     enabled: !defaultTrialId && Boolean(activeRunId),
     retry: false,
+    refetchInterval: false,
   });
   const runs = runsQuery.data?.items ?? [];
   const trials = runDetailQuery.data?.trials ?? [];

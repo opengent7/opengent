@@ -1,22 +1,23 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ActivityIcon,
-  TriangleAlertIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
   ClockIcon,
   FlameIcon,
   GaugeIcon,
   RefreshCwIcon,
   RotateCcwIcon,
+  TriangleAlertIcon,
   WifiOffIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { backoffPollInterval } from "~/api/polling";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
-import { useCountdownTick } from "~/hooks/useSecondTick";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import {
@@ -45,6 +46,7 @@ import {
   type RouteAccountHealth,
   type RouteCooldown,
   type RouteGroup,
+  type RouteGroupHealth,
   routeGroupHealthQuery,
 } from "~/features/model-gateway/api";
 import {
@@ -53,9 +55,17 @@ import {
   isVersionConflict,
 } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useRowWindow } from "~/hooks/useRowWindow";
+import { useCountdownTick } from "~/hooks/useSecondTick";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 const AUTO_REFRESH_MS = 10_000;
+const HEALTH_ACCOUNTS_VIRTUAL_THRESHOLD = 40;
+const HEALTH_TOTAL_ACCOUNTS_COLLAPSE_THRESHOLD = 100;
+const HEALTH_ACCOUNT_ROW_HEIGHT = 64;
+const HEALTH_TABLE_MAX_HEIGHT = 384;
+
+type RouteMemberHealth = RouteGroupHealth["members"][number];
 
 type RouteGroupHealthPanelProps = {
   tenant: string;
@@ -81,6 +91,13 @@ function formatCompactTokens(tokens: number): string {
 
 function accountHasResettableState(ac: RouteAccountHealth): boolean {
   return Boolean(ac.cooldown || ac.sunk || ac.slow_starts > 0);
+}
+
+function memberHasAttentionState(member: RouteMemberHealth): boolean {
+  return (
+    member.status !== "healthy" ||
+    member.accounts.some((ac) => ac.status !== "healthy" || accountHasResettableState(ac))
+  );
 }
 
 function HealthErrorAlert({
@@ -116,6 +133,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   const queryClient = useQueryClient();
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [resetError, setResetError] = useState<unknown>(null);
+  const [expandedMembers, setExpandedMembers] = useState<Record<string, boolean>>({});
 
   const query = useQuery({
     ...routeGroupHealthQuery(tenant, group.id),
@@ -219,6 +237,8 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
     );
   }
 
+  const totalAccounts = data.members.reduce((sum, m) => sum + m.accounts.length, 0);
+  const collapseEnabled = totalAccounts > HEALTH_TOTAL_ACCOUNTS_COLLAPSE_THRESHOLD;
   const anyResettable = data.members.some((m) => m.accounts.some(accountHasResettableState));
   const hasReplicaId = Boolean(data.gateway_instance_id);
   const canReset = data.gateway_reachable && hasReplicaId && !query.isError;
@@ -360,140 +380,27 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
       ) : null}
 
       <div className="flex flex-col gap-3">
-        {data.members.map((member) => {
-          const memberResettable = member.accounts.some(accountHasResettableState);
+        {data.members.map((member, memberListIdx) => {
+          const memberKey = `${group.id}-${member.member_index}-${member.provider_id}-${member.backend_model}-${member.protocol}`;
+          const collapsible = collapseEnabled && member.accounts.length > 0;
+          const defaultExpanded = memberListIdx === 0 || memberHasAttentionState(member);
+          const expanded = collapsible ? (expandedMembers[memberKey] ?? defaultExpanded) : true;
           return (
-            <div
-              key={`${member.member_index}-${member.provider_id}-${member.backend_model}-${member.protocol}`}
-              className="overflow-hidden rounded-lg border bg-card"
-              data-testid={`route-member-health-${member.member_index}`}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-3">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="font-mono text-xs text-muted-foreground">
-                    #{member.priority + 1}
-                  </span>
-                  <span className="text-sm font-medium">{member.provider_name}</span>
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {member.backend_model}
-                  </span>
-                  <span className="text-xs text-muted-foreground">{member.protocol}</span>
-                  {data.strategy === "weighted" ? (
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      w={member.weight}
-                    </span>
-                  ) : null}
-                  <StatusBadge
-                    kind="routeMemberHealth"
-                    status={member.status}
-                    className="text-xs"
-                  />
-                  {member.drain_active ? (
-                    <Badge
-                      variant="outline"
-                      className="gap-1 border-primary/40 text-primary text-xs"
-                    >
-                      <FlameIcon className="size-3" />
-                      {t("modelGateway:routeHealth.drainActive")}
-                    </Badge>
-                  ) : null}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
-                  {member.ttft_ms !== undefined ? (
-                    <span className="inline-flex items-center gap-1 tabular-nums">
-                      <GaugeIcon className="size-3.5" />
-                      {t("modelGateway:routeHealth.ttftValue", { ms: member.ttft_ms })}
-                      {member.tps !== undefined
-                        ? `, ${t("modelGateway:routeHealth.tpsValue", { tps: member.tps })}`
-                        : ""}
-                    </span>
-                  ) : null}
-                  {memberResettable && canReset ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-xs"
-                      disabled={resetMutation.isPending}
-                      onClick={() =>
-                        triggerReset({
-                          ...(member.member_id
-                            ? { member_id: member.member_id }
-                            : { member_index: member.member_index }),
-                          provider_id: member.provider_id,
-                          backend_model: member.backend_model,
-                          ...(member.provider_kind !== "external_connector"
-                            ? { protocol: member.protocol }
-                            : {}),
-                        })
-                      }
-                    >
-                      <RotateCcwIcon data-icon="inline-start" className="size-3" />
-                      {t("modelGateway:routeHealth.resetMember")}
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-
-              {member.disabled_reason ? (
-                <div className="border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
-                  {t(`modelGateway:routeHealth.disabledReasons.${member.disabled_reason}`)}
-                </div>
-              ) : null}
-
-              {member.accounts.length === 0 ? (
-                <p className="px-4 py-4 text-xs text-muted-foreground">
-                  {t("modelGateway:routeHealth.noAccounts")}
-                </p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t("modelGateway:routeHealth.columns.account")}</TableHead>
-                        <TableHead>{t("modelGateway:routeHealth.columns.status")}</TableHead>
-                        <TableHead>{t("modelGateway:routeHealth.columns.cooldown")}</TableHead>
-                        <TableHead>{t("modelGateway:routeHealth.columns.speed")}</TableHead>
-                        <TableHead>{t("modelGateway:routeHealth.columns.load")}</TableHead>
-                        <TableHead className="text-right">
-                          {t("modelGateway:routeHealth.columns.actions")}
-                        </TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {member.accounts.map((ac) => (
-                        <AccountHealthRow
-                          key={`${member.provider_id}-${ac.account_id || "connection"}`}
-                          account={ac}
-                          dataUpdatedAt={query.dataUpdatedAt}
-                          gatewayReachable={data.gateway_reachable}
-                          canReset={canReset}
-                          resetPending={resetMutation.isPending}
-                          onReset={() => {
-                            const explicitProto =
-                              member.provider_kind === "external_connector"
-                                ? ac.cooldown?.scope === "protocol" && ac.cooldown.protocol
-                                  ? ac.cooldown.protocol
-                                  : undefined
-                                : member.protocol;
-                            triggerReset({
-                              ...(member.member_id
-                                ? { member_id: member.member_id }
-                                : { member_index: member.member_index }),
-                              provider_id: member.provider_id,
-                              backend_model: member.backend_model,
-                              ...(explicitProto ? { protocol: explicitProto } : {}),
-                              ...(ac.account_id ? { account_id: ac.account_id } : {}),
-                            });
-                          }}
-                        />
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
-              )}
-            </div>
+            <RouteMemberHealthCard
+              key={memberKey}
+              member={member}
+              strategy={data.strategy}
+              dataUpdatedAt={query.dataUpdatedAt}
+              gatewayReachable={data.gateway_reachable}
+              canReset={canReset}
+              resetPending={resetMutation.isPending}
+              collapsible={collapsible}
+              expanded={expanded}
+              onToggleExpanded={() =>
+                setExpandedMembers((prev) => ({ ...prev, [memberKey]: !expanded }))
+              }
+              onTriggerReset={triggerReset}
+            />
           );
         })}
       </div>
@@ -505,12 +412,249 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   );
 }
 
+type RouteMemberHealthCardProps = {
+  member: RouteMemberHealth;
+  strategy: RouteGroupHealth["strategy"];
+  dataUpdatedAt: number;
+  gatewayReachable: boolean;
+  canReset: boolean;
+  resetPending: boolean;
+  collapsible: boolean;
+  expanded: boolean;
+  onToggleExpanded: () => void;
+  onTriggerReset: (body: ResetRouteCooldownRequest) => void;
+};
+
+function RouteMemberHealthCard({
+  member,
+  strategy,
+  dataUpdatedAt,
+  gatewayReachable,
+  canReset,
+  resetPending,
+  collapsible,
+  expanded,
+  onToggleExpanded,
+  onTriggerReset,
+}: RouteMemberHealthCardProps) {
+  const { t } = useTranslation(["modelGateway", "common"]);
+  const bodyId = useId();
+  const memberResettable = member.accounts.some(accountHasResettableState);
+
+  return (
+    <div
+      className="overflow-hidden rounded-lg border bg-card"
+      data-testid={`route-member-health-${member.member_index}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b bg-muted/20 px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          {collapsible ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-xs"
+              aria-expanded={expanded}
+              aria-controls={bodyId}
+              aria-label={`${member.provider_name} ${member.backend_model}`}
+              onClick={onToggleExpanded}
+            >
+              {expanded ? (
+                <ChevronDownIcon className="size-3.5" />
+              ) : (
+                <ChevronRightIcon className="size-3.5" />
+              )}
+            </Button>
+          ) : null}
+          <span className="font-mono text-xs text-muted-foreground">#{member.priority + 1}</span>
+          <span className="text-sm font-medium">{member.provider_name}</span>
+          <span className="font-mono text-xs text-muted-foreground">{member.backend_model}</span>
+          <span className="text-xs text-muted-foreground">{member.protocol}</span>
+          {strategy === "weighted" ? (
+            <span className="text-xs text-muted-foreground tabular-nums">w={member.weight}</span>
+          ) : null}
+          <StatusBadge kind="routeMemberHealth" status={member.status} className="text-xs" />
+          {collapsible ? (
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {member.accounts.length} {t("modelGateway:routeHealth.columns.account")}
+            </span>
+          ) : null}
+          {member.drain_active ? (
+            <Badge variant="outline" className="gap-1 border-primary/40 text-xs text-primary">
+              <FlameIcon className="size-3" />
+              {t("modelGateway:routeHealth.drainActive")}
+            </Badge>
+          ) : null}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
+          {member.ttft_ms !== undefined ? (
+            <span className="inline-flex items-center gap-1 tabular-nums">
+              <GaugeIcon className="size-3.5" />
+              {t("modelGateway:routeHealth.ttftValue", { ms: member.ttft_ms })}
+              {member.tps !== undefined
+                ? `, ${t("modelGateway:routeHealth.tpsValue", { tps: member.tps })}`
+                : ""}
+            </span>
+          ) : null}
+          {memberResettable && canReset ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={resetPending}
+              onClick={() =>
+                onTriggerReset({
+                  ...(member.member_id
+                    ? { member_id: member.member_id }
+                    : { member_index: member.member_index }),
+                  provider_id: member.provider_id,
+                  backend_model: member.backend_model,
+                  ...(member.provider_kind !== "external_connector"
+                    ? { protocol: member.protocol }
+                    : {}),
+                })
+              }
+            >
+              <RotateCcwIcon data-icon="inline-start" className="size-3" />
+              {t("modelGateway:routeHealth.resetMember")}
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      {member.disabled_reason ? (
+        <div className="border-b bg-muted/30 px-4 py-2 text-xs text-muted-foreground">
+          {t(`modelGateway:routeHealth.disabledReasons.${member.disabled_reason}`)}
+        </div>
+      ) : null}
+
+      {member.accounts.length === 0 ? (
+        <p className="px-4 py-4 text-xs text-muted-foreground">
+          {t("modelGateway:routeHealth.noAccounts")}
+        </p>
+      ) : expanded ? (
+        <div id={bodyId}>
+          <MemberAccountsTable
+            member={member}
+            dataUpdatedAt={dataUpdatedAt}
+            gatewayReachable={gatewayReachable}
+            canReset={canReset}
+            resetPending={resetPending}
+            onTriggerReset={onTriggerReset}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+type MemberAccountsTableProps = {
+  member: RouteMemberHealth;
+  dataUpdatedAt: number;
+  gatewayReachable: boolean;
+  canReset: boolean;
+  resetPending: boolean;
+  onTriggerReset: (body: ResetRouteCooldownRequest) => void;
+};
+
+function MemberAccountsTable({
+  member,
+  dataUpdatedAt,
+  gatewayReachable,
+  canReset,
+  resetPending,
+  onTriggerReset,
+}: MemberAccountsTableProps) {
+  const { t } = useTranslation("modelGateway");
+  const {
+    range: rows,
+    ref: scroller,
+    enabled: virtualEnabled,
+  } = useRowWindow<HTMLDivElement>(
+    member.accounts.length,
+    HEALTH_ACCOUNT_ROW_HEIGHT,
+    HEALTH_TABLE_MAX_HEIGHT,
+    HEALTH_ACCOUNTS_VIRTUAL_THRESHOLD,
+  );
+  const visibleAccounts = virtualEnabled
+    ? member.accounts.slice(rows.startIndex, rows.endIndex)
+    : member.accounts;
+
+  const tableEl = (
+    <Table
+      containerRef={virtualEnabled ? scroller : undefined}
+      containerClassName={
+        virtualEnabled ? "max-h-96 overflow-y-auto rounded-none border-0" : undefined
+      }
+    >
+      <TableHeader className={virtualEnabled ? "sticky top-0 z-10 bg-muted" : undefined}>
+        <TableRow>
+          <TableHead>{t("routeHealth.columns.account")}</TableHead>
+          <TableHead>{t("routeHealth.columns.status")}</TableHead>
+          <TableHead>{t("routeHealth.columns.cooldown")}</TableHead>
+          <TableHead>{t("routeHealth.columns.speed")}</TableHead>
+          <TableHead>{t("routeHealth.columns.load")}</TableHead>
+          <TableHead className="text-right">{t("routeHealth.columns.actions")}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {virtualEnabled && rows.topSpacer > 0 ? (
+          <tr aria-hidden="true">
+            <td colSpan={6} style={{ height: rows.topSpacer, padding: 0 }} />
+          </tr>
+        ) : null}
+        {visibleAccounts.map((ac) => (
+          <AccountHealthRow
+            key={`${member.provider_id}-${ac.account_id || "connection"}`}
+            account={ac}
+            dataUpdatedAt={dataUpdatedAt}
+            gatewayReachable={gatewayReachable}
+            canReset={canReset}
+            resetPending={resetPending}
+            rowHeight={virtualEnabled ? HEALTH_ACCOUNT_ROW_HEIGHT : undefined}
+            onReset={() => {
+              const explicitProto =
+                member.provider_kind === "external_connector"
+                  ? ac.cooldown?.scope === "protocol" && ac.cooldown.protocol
+                    ? ac.cooldown.protocol
+                    : undefined
+                  : member.protocol;
+              onTriggerReset({
+                ...(member.member_id
+                  ? { member_id: member.member_id }
+                  : { member_index: member.member_index }),
+                provider_id: member.provider_id,
+                backend_model: member.backend_model,
+                ...(explicitProto ? { protocol: explicitProto } : {}),
+                ...(ac.account_id ? { account_id: ac.account_id } : {}),
+              });
+            }}
+          />
+        ))}
+        {virtualEnabled && rows.bottomSpacer > 0 ? (
+          <tr aria-hidden="true">
+            <td colSpan={6} style={{ height: rows.bottomSpacer, padding: 0 }} />
+          </tr>
+        ) : null}
+      </TableBody>
+    </Table>
+  );
+
+  if (virtualEnabled) {
+    return tableEl;
+  }
+
+  return <div className="overflow-x-auto">{tableEl}</div>;
+}
+
 type AccountHealthRowProps = {
   account: RouteAccountHealth;
   dataUpdatedAt: number;
   gatewayReachable: boolean;
   canReset: boolean;
   resetPending: boolean;
+  rowHeight?: number;
   onReset: () => void;
 };
 
@@ -579,13 +723,14 @@ function AccountHealthRow({
   gatewayReachable,
   canReset: resetAllowed,
   resetPending,
+  rowHeight,
   onReset,
 }: AccountHealthRowProps) {
   const { t } = useTranslation("modelGateway");
   const canReset = resetAllowed && accountHasResettableState(ac);
 
   return (
-    <TableRow>
+    <TableRow style={rowHeight ? { height: rowHeight } : undefined}>
       <TableCell className="align-top">
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="font-medium">{ac.account_label}</span>
@@ -595,7 +740,7 @@ function AccountHealthRow({
             </Badge>
           ) : null}
           {ac.drain_active ? (
-            <Badge variant="outline" className="border-primary/40 text-primary text-xs">
+            <Badge variant="outline" className="border-primary/40 text-xs text-primary">
               {t("routeHealth.drainActive")}
             </Badge>
           ) : null}
@@ -618,7 +763,7 @@ function AccountHealthRow({
               {ac.sunk ? (
                 <Badge
                   variant="outline"
-                  className="border-warning/30 bg-warning/10 text-warning-foreground text-xs"
+                  className="border-warning/30 bg-warning/10 text-xs text-warning-foreground"
                 >
                   {t("routeHealth.sunkTag")}
                 </Badge>
@@ -626,7 +771,7 @@ function AccountHealthRow({
               {ac.slow_starts > 0 ? (
                 <Badge
                   variant="outline"
-                  className="border-warning/30 bg-warning/10 text-warning-foreground text-xs"
+                  className="border-warning/30 bg-warning/10 text-xs text-warning-foreground"
                 >
                   {t("routeHealth.slowStarts", { count: ac.slow_starts })}
                 </Badge>

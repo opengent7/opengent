@@ -1,3 +1,4 @@
+import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCwIcon, UsersIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
@@ -28,7 +29,73 @@ import {
   modelGatewayKeys,
   providerCapabilitiesQuery,
 } from "~/features/model-gateway/api";
+import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
+
+const EXTERNAL_ACCOUNTS_VIRTUAL_THRESHOLD = 50;
+const EXTERNAL_ACCOUNT_ROW_HEIGHT = 48;
+const EXTERNAL_ACCOUNTS_VIEWPORT_HEIGHT = 384;
+
+type ExternalAccountItem = NonNullable<
+  components["schemas"]["ModelGatewayExternalAccounts"]["accounts"]
+>["accounts"][number];
+
+function ExternalAccountsTable({ accounts }: { accounts: readonly ExternalAccountItem[] }) {
+  const { t } = useTranslation("modelGateway");
+  const {
+    range,
+    ref: scroller,
+    enabled: virtualEnabled,
+  } = useRowWindow<HTMLDivElement>(
+    accounts.length,
+    EXTERNAL_ACCOUNT_ROW_HEIGHT,
+    EXTERNAL_ACCOUNTS_VIEWPORT_HEIGHT,
+    EXTERNAL_ACCOUNTS_VIRTUAL_THRESHOLD,
+  );
+  const visibleAccounts = virtualEnabled
+    ? accounts.slice(range.startIndex, range.endIndex)
+    : accounts;
+
+  return (
+    <Table
+      aria-label={t("external.accounts.title")}
+      containerRef={virtualEnabled ? scroller : undefined}
+      containerClassName={virtualEnabled ? "max-h-96 overflow-y-auto" : undefined}
+    >
+      <TableHeader className={virtualEnabled ? "sticky top-0 z-10 bg-muted" : undefined}>
+        <TableRow>
+          <TableHead>{t("external.accounts.label")}</TableHead>
+          <TableHead>{t("external.accounts.provider")}</TableHead>
+          <TableHead>{t("external.accounts.status")}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {virtualEnabled && range.topSpacer > 0 ? (
+          <tr aria-hidden="true">
+            <td colSpan={3} style={{ height: range.topSpacer, padding: 0 }} />
+          </tr>
+        ) : null}
+        {visibleAccounts.map((a) => (
+          <TableRow
+            key={a.id}
+            style={virtualEnabled ? { height: EXTERNAL_ACCOUNT_ROW_HEIGHT } : undefined}
+          >
+            <TableCell className="font-mono text-xs">{a.label || "—"}</TableCell>
+            <TableCell>{a.provider || "—"}</TableCell>
+            <TableCell>
+              <StatusBadge kind="externalAccount" status={a.status} />
+            </TableCell>
+          </TableRow>
+        ))}
+        {virtualEnabled && range.bottomSpacer > 0 ? (
+          <tr aria-hidden="true">
+            <td colSpan={3} style={{ height: range.bottomSpacer, padding: 0 }} />
+          </tr>
+        ) : null}
+      </TableBody>
+    </Table>
+  );
+}
 
 type ExternalAccountsCardProps = { tenant: string; provider: GatewayProvider };
 
@@ -99,26 +166,7 @@ export function ExternalAccountsCard({ tenant, provider }: ExternalAccountsCardP
                 </EmptyHeader>
               </Empty>
             ) : (
-              <Table aria-label={t("external.accounts.title")}>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("external.accounts.label")}</TableHead>
-                    <TableHead>{t("external.accounts.provider")}</TableHead>
-                    <TableHead>{t("external.accounts.status")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {report.accounts.map((a) => (
-                    <TableRow key={a.id}>
-                      <TableCell className="font-mono text-xs">{a.label || "—"}</TableCell>
-                      <TableCell>{a.provider || "—"}</TableCell>
-                      <TableCell>
-                        <StatusBadge kind="externalAccount" status={a.status} />
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <ExternalAccountsTable accounts={report.accounts} />
             )}
             {report.truncated ? (
               <p className="text-xs text-muted-foreground">{t("external.accounts.truncated")}</p>

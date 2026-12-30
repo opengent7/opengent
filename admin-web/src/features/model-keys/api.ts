@@ -11,6 +11,25 @@ export type ModelVirtualKeyList = components["schemas"]["ModelVirtualKeyList"];
 export type CreatedModelVirtualKey = components["schemas"]["CreatedModelVirtualKey"];
 export type ModelGatewayEndpoints = components["schemas"]["ModelGatewayEndpoints"];
 export type ModelKeyModel = components["schemas"]["ModelKeyModel"];
+export type InstanceState = components["schemas"]["Instance"]["state"];
+
+export const BINDABLE_INSTANCE_STATES: readonly InstanceState[] = [
+  "pending",
+  "provisioning",
+  "starting",
+  "running",
+  "hibernating",
+  "hibernated",
+  "waking",
+  "restarting",
+  "stopping",
+  "stopped",
+  "reclaiming",
+  "failed",
+  "unavailable",
+  "snapshotting",
+  "rebuilding",
+];
 
 const PAGE_SIZE = 50;
 
@@ -58,7 +77,13 @@ export const myProjectInstancesQuery = (tenant: string, projectId: string, user 
     queryFn: async ({ signal }) => ({
       items: await collect((page_token) =>
         api.instances.list({
-          query: { scope: "mine", project_id: projectId, page_size: 200, page_token },
+          query: {
+            scope: "mine",
+            project_id: projectId,
+            state: [...BINDABLE_INSTANCE_STATES],
+            page_size: 200,
+            page_token,
+          },
           headers: { "X-OpenGent-Tenant": tenant },
           signal,
         }),

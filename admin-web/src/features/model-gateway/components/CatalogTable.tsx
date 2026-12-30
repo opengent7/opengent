@@ -1,14 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { BoxesIcon, PlusIcon } from "~/components/icons";
-import { useDeferredValue, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { ErrorAlert } from "~/components/ErrorAlert";
-import { SearchInput } from "~/components/SearchInput";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -30,6 +30,24 @@ import { useCursorPage } from "~/hooks/useCursorPage";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
 
+type IndexedCatalogEntry = { entry: CatalogEntry; haystack: string };
+
+const catalogSearchIndexCache = new WeakMap<readonly CatalogEntry[], IndexedCatalogEntry[]>();
+
+function getCatalogSearchIndex(entries: readonly CatalogEntry[]): IndexedCatalogEntry[] {
+  const cached = catalogSearchIndexCache.get(entries);
+  if (cached) return cached;
+  const indexed = entries.map((entry) => ({
+    entry,
+    haystack: [entry.model_slug, entry.display_name, entry.backend_model, entry.backend_route_ref]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase(),
+  }));
+  catalogSearchIndexCache.set(entries, indexed);
+  return indexed;
+}
+
 type CatalogTableProps = { tenant: string; provider: GatewayProvider };
 
 export function CatalogTable({ tenant, provider }: CatalogTableProps) {
@@ -47,25 +65,20 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
   );
   const [editing, setEditing] = useState<CatalogEntry | "new" | null>(null);
   const [deleting, setDeleting] = useState<CatalogEntry | null>(null);
-  const [searchText, setSearchText] = useState("");
-  const deferredSearch = useDeferredValue(searchText);
-  const needle = deferredSearch.trim().toLowerCase();
+  const [committedSearch, setCommittedSearch] = useState<string | undefined>(undefined);
+  const searchInput = useRef<SearchInputHandle>(null);
+  const needle = (committedSearch ?? "").trim().toLowerCase();
   const allEntriesQuery = useQuery({
     ...allCatalogEntriesQuery(tenant, provider.id),
     enabled: Boolean(needle),
   });
-  const sourceItems = needle ? allEntriesQuery.data : query.data?.items;
-  const filteredItems = sourceItems
-    ? needle
-      ? sourceItems.filter((m) =>
-          [m.model_slug, m.display_name, m.backend_model, m.backend_route_ref]
-            .filter(Boolean)
-            .join(" ")
-            .toLowerCase()
-            .includes(needle),
-        )
-      : sourceItems
-    : undefined;
+  const filteredItems = needle
+    ? allEntriesQuery.data
+      ? getCatalogSearchIndex(allEntriesQuery.data)
+          .filter((item) => item.haystack.includes(needle))
+          .map((item) => item.entry)
+      : undefined
+    : query.data?.items;
   const [deleteError, setDeleteError] = useState<unknown>(null);
   const routeGroups = useQuery({
     ...allRouteGroupsQuery(tenant),
@@ -255,9 +268,12 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
         pagination={needle ? undefined : pagination}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <SearchInput
-              value={searchText}
-              onChange={setSearchText}
+            <DebouncedSearchInput
+              ref={searchInput}
+              className="w-60"
+              value={committedSearch}
+              onCommit={setCommittedSearch}
+              aria-label={t("modelGateway:models.searchPlaceholder")}
               placeholder={t("modelGateway:models.searchPlaceholder")}
             />
             <Button size="sm" onClick={() => setEditing("new")}>
@@ -267,7 +283,7 @@ export function CatalogTable({ tenant, provider }: CatalogTableProps) {
           </div>
         }
         hasFilters={Boolean(needle)}
-        onResetFilters={() => setSearchText("")}
+        onResetFilters={() => searchInput.current?.clear()}
         empty={{
           icon: BoxesIcon,
           title: t("modelGateway:models.empty"),

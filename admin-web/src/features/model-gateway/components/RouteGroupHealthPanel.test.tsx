@@ -1,6 +1,6 @@
 import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -564,5 +564,142 @@ describe("RouteGroupHealthPanel", () => {
     await user.click(screen.getByRole("button", { name: "刷新" }));
     expect(await screen.findByTestId("route-group-health-panel")).toBeInTheDocument();
     expect(getHealth).toHaveBeenCalledTimes(2);
+  });
+
+  it("virtualizes member accounts above 40 rows with sticky header and updates visible slice on scroll", async () => {
+    const accounts = Array.from({ length: 80 }, (_, idx) => ({
+      account_id: `mga_${idx}`,
+      account_label: `acct-${String(idx).padStart(3, "0")}`,
+      account_status: "active" as const,
+      status: "healthy" as const,
+      inflight: 0,
+      queued: 0,
+      max_concurrency: 10,
+      recent_rpm: 1,
+      max_rpm: 60,
+      decayed_tokens: 0,
+      sunk: false,
+      slow_starts: 0,
+    }));
+
+    const { container } = renderPanel({
+      ...LIVE_HEALTH,
+      members: [
+        {
+          ...LIVE_HEALTH.members[0]!,
+          status: "healthy",
+          accounts,
+        },
+      ],
+    });
+
+    const memberCard = await screen.findByTestId("route-member-health-0");
+    expect(within(memberCard).queryByRole("button", { expanded: true })).not.toBeInTheDocument();
+    expect(within(memberCard).getByText("acct-000")).toBeInTheDocument();
+    expect(within(memberCard).queryByText("acct-079")).not.toBeInTheDocument();
+    const initialRows = memberCard.querySelectorAll("tbody tr:not([aria-hidden='true'])").length;
+    expect(initialRows).toBeLessThan(30);
+
+    const thead = memberCard.querySelector("thead");
+    expect(thead?.className).toContain("sticky");
+    expect(thead?.className).toContain("top-0");
+
+    const scroller = container.querySelector('[data-slot="table-container"]') as HTMLDivElement;
+    expect(scroller.className).toContain("max-h-96");
+    scroller.scrollTop = 64 * 70;
+    fireEvent.scroll(scroller);
+
+    await waitFor(() => expect(within(memberCard).getByText("acct-079")).toBeInTheDocument());
+    expect(within(memberCard).queryByText("acct-000")).not.toBeInTheDocument();
+  });
+
+  it("collapses healthy secondary members when total rows exceed 100 and leaks zero 1Hz countdown timers when unmounted", async () => {
+    vi.useFakeTimers({
+      toFake: ["setInterval", "clearInterval", "Date"],
+    });
+    const makeAccounts = (prefix: string, count: number, cooling: boolean) =>
+      Array.from({ length: count }, (_, idx) => ({
+        account_id: `${prefix}_${idx}`,
+        account_label: `${prefix}-key-${idx}`,
+        account_status: "active" as const,
+        status: cooling ? ("cooling" as const) : ("healthy" as const),
+        inflight: 0,
+        queued: 0,
+        max_concurrency: 10,
+        recent_rpm: 1,
+        max_rpm: 60,
+        decayed_tokens: 0,
+        sunk: false,
+        slow_starts: 0,
+        ...(cooling
+          ? {
+              cooldown: {
+                scope: "model" as const,
+                reason: "rate_limited" as const,
+                by: "retry-after" as const,
+                until: new Date(Date.now() + 90_000).toISOString(),
+                remaining_seconds: 90,
+                failures: 1,
+              },
+            }
+          : {}),
+      }));
+
+    const { unmount } = renderPanel({
+      ...LIVE_HEALTH,
+      members: [
+        {
+          ...LIVE_HEALTH.members[0]!,
+          member_index: 0,
+          provider_id: "mgw_0",
+          provider_name: "Primary Healthy",
+          status: "healthy",
+          accounts: makeAccounts("m0", 40, false),
+        },
+        {
+          ...LIVE_HEALTH.members[0]!,
+          member_index: 1,
+          provider_id: "mgw_1",
+          provider_name: "Secondary Cooling",
+          status: "degraded",
+          accounts: makeAccounts("m1", 35, true),
+        },
+        {
+          ...LIVE_HEALTH.members[0]!,
+          member_index: 2,
+          provider_id: "mgw_2",
+          provider_name: "Secondary Healthy",
+          status: "healthy",
+          accounts: makeAccounts("m2", 40, false),
+        },
+      ],
+    });
+
+    const m0 = await screen.findByTestId("route-member-health-0");
+    const m1 = screen.getByTestId("route-member-health-1");
+    const m2 = screen.getByTestId("route-member-health-2");
+
+    expect(within(m0).getByText("m0-key-0")).toBeInTheDocument();
+    expect(within(m1).getByText("m1-key-0")).toBeInTheDocument();
+    expect(within(m2).queryByText("m2-key-0")).not.toBeInTheDocument();
+
+    const m2Toggle = within(m2).getByRole("button", { name: /Secondary Healthy/ });
+    expect(m2Toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(m2Toggle);
+    expect(m2Toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(m2).getByText("m2-key-0")).toBeInTheDocument();
+
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+
+    const m1Toggle = within(m1).getByRole("button", { name: /Secondary Cooling/ });
+    act(() => {
+      fireEvent.click(m1Toggle);
+    });
+    expect(m1Toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(m1).queryByText("m1-key-0")).not.toBeInTheDocument();
+    expect(vi.getTimerCount()).toBe(0);
+
+    unmount();
+    vi.useRealTimers();
   });
 });
