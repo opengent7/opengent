@@ -1172,6 +1172,11 @@ func (s *Server) Handle(ctx context.Context, req Request) Response {
 		}
 		s.setCapabilityBaseline(req.CapabilityBaseline)
 		s.appliedPlan = ""
+		if projection != nil && len(req.Capabilities) > 0 {
+			if warn := s.reloadAfterSyncWithPlan(ctx, planInfo, nil); warn != "" {
+				report.Warnings = append(report.Warnings, warn)
+			}
+		}
 		if applyErr == nil {
 			s.appliedPlan = planInfo.digest
 			s.setWarmState(digest, s.Runtime.Status().Restarts, req.RunOpID, removed, scrubbed)
