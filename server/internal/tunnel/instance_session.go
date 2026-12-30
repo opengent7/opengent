@@ -16,6 +16,7 @@ const (
 	instanceWatchDBConcurrency    = 8
 	instanceWatchOwnerConcurrency = 32
 	instanceWatchCheckTimeout     = 2 * time.Second
+	sessionCheckFlightShards      = 16
 )
 
 type InstanceTunnelCheck struct {
@@ -67,6 +68,32 @@ type instanceWatcher struct {
 	watched     map[*session]*watchedInstanceSession
 	stopCancel  context.CancelFunc
 	watcherDone chan struct{}
+
+	checkShards [sessionCheckFlightShards]sessionCheckShard
+}
+
+type sessionCheckKey struct {
+	sess        *session
+	serial      string
+	certBinding string
+}
+
+type sessionCheckFlight struct {
+	done       chan struct{}
+	waiters    int
+	cancelCtx  context.CancelFunc
+	err        error
+	cancelOnce sync.Once
+}
+
+type sessionCheckSlot struct {
+	active  *sessionCheckFlight
+	pending *sessionCheckFlight
+}
+
+type sessionCheckShard struct {
+	mu    sync.Mutex
+	slots map[sessionCheckKey]*sessionCheckSlot
 }
 
 var errInstanceSessionStale = fmt.Errorf("%w: %w: instance session is no longer current", ErrExplicitRejection, ErrNodeOffline)
@@ -130,6 +157,163 @@ func (h *Hub) releaseInstance(ctx context.Context, id string) {
 	}
 }
 
+func (h *Hub) hasInstanceSessionCheckers() bool {
+	if h.tracksOwners() {
+		return true
+	}
+	if _, ok := h.cfg.Instances.(InstanceBindingSessionValidator); ok {
+		return true
+	}
+	_, ok := h.cfg.Instances.(InstanceSessionValidator)
+	return ok
+}
+
+func (h *Hub) runInstanceSessionCheck(ctx context.Context, s *session, serial string, keepAlive bool) error {
+	var err error
+	if validator, ok := h.cfg.Instances.(InstanceBindingSessionValidator); ok {
+		err = validator.ValidateInstanceTunnelWithBinding(ctx, s.nodeID, serial, s.certBinding)
+	} else if validator, ok := h.cfg.Instances.(InstanceSessionValidator); ok {
+		err = validator.ValidateInstanceTunnel(ctx, s.nodeID, serial)
+	}
+	if err == nil {
+		err = h.checkInstanceOwner(ctx, s, keepAlive)
+	}
+	return err
+}
+
+func (h *Hub) sessionCheckShardFor(nodeID string) *sessionCheckShard {
+	return &h.watcher.checkShards[crc32.ChecksumIEEE([]byte(nodeID))&(sessionCheckFlightShards-1)]
+}
+
+func (h *Hub) pendingSessionCheckWaiters(s *session, serial string) int {
+	shard := h.sessionCheckShardFor(s.nodeID)
+	key := sessionCheckKey{sess: s, serial: serial, certBinding: s.certBinding}
+	shard.mu.Lock()
+	defer shard.mu.Unlock()
+	if slot := shard.slots[key]; slot != nil && slot.pending != nil {
+		return slot.pending.waiters
+	}
+	return 0
+}
+
+func (h *Hub) leaveSessionCheckFlight(shard *sessionCheckShard, slot *sessionCheckSlot, f *sessionCheckFlight) {
+	shard.mu.Lock()
+	if f.waiters > 0 {
+		f.waiters--
+	}
+	var cancelToCall context.CancelFunc
+	if f.waiters == 0 {
+		if slot.pending == f {
+			slot.pending = nil
+		} else if slot.active == f && f.cancelCtx != nil {
+			cancelToCall = f.cancelCtx
+		}
+	}
+	shard.mu.Unlock()
+	if cancelToCall != nil {
+		cancelToCall()
+	}
+}
+
+func (h *Hub) runSessionCheckLoop(shard *sessionCheckShard, key sessionCheckKey, slot *sessionCheckSlot, f *sessionCheckFlight) {
+	for {
+		flightCtx, flightCancel := context.WithTimeout(context.Background(), instanceWatchCheckTimeout)
+		shard.mu.Lock()
+		aborted := f.waiters == 0
+		if !aborted {
+			f.cancelCtx = flightCancel
+		}
+		shard.mu.Unlock()
+
+		if aborted {
+			flightCancel()
+			f.err = context.Canceled
+			close(f.done)
+		} else {
+			select {
+			case <-key.sess.done:
+				flightCancel()
+				f.err = errInstanceSessionStale
+			default:
+				stopWatch := make(chan struct{})
+				watchDone := make(chan struct{})
+				go func() {
+					defer close(watchDone)
+					select {
+					case <-key.sess.done:
+						flightCancel()
+					case <-stopWatch:
+					}
+				}()
+				f.err = h.runInstanceSessionCheck(flightCtx, key.sess, key.serial, false)
+				close(stopWatch)
+				<-watchDone
+				flightCancel()
+			}
+			close(f.done)
+		}
+
+		shard.mu.Lock()
+		f.cancelCtx = nil
+		next := slot.pending
+		if next == nil || next.waiters == 0 {
+			slot.pending = nil
+			slot.active = nil
+			delete(shard.slots, key)
+			shard.mu.Unlock()
+			return
+		}
+		slot.active = next
+		slot.pending = nil
+		shard.mu.Unlock()
+		f = next
+	}
+}
+
+func (h *Hub) coalescedSessionCheck(ctx context.Context, s *session, serial string) (error, *sync.Once, error) {
+	shard := h.sessionCheckShardFor(s.nodeID)
+	key := sessionCheckKey{sess: s, serial: serial, certBinding: s.certBinding}
+
+	shard.mu.Lock()
+	if shard.slots == nil {
+		shard.slots = make(map[sessionCheckKey]*sessionCheckSlot)
+	}
+	slot := shard.slots[key]
+	var (
+		f           *sessionCheckFlight
+		startFlight *sessionCheckFlight
+	)
+	if slot == nil {
+		f = &sessionCheckFlight{done: make(chan struct{}), waiters: 1}
+		slot = &sessionCheckSlot{active: f}
+		shard.slots[key] = slot
+		startFlight = f
+	} else {
+		if slot.pending == nil {
+			slot.pending = &sessionCheckFlight{done: make(chan struct{})}
+		}
+		slot.pending.waiters++
+		f = slot.pending
+	}
+	shard.mu.Unlock()
+
+	if startFlight != nil {
+		//nolint:gosec // G118: shared check loop outlives individual callers and bounds each flight by instanceWatchCheckTimeout and s.done.
+		go h.runSessionCheckLoop(shard, key, slot, startFlight)
+	}
+
+	select {
+	case <-f.done:
+		return f.err, &f.cancelOnce, nil
+	case <-s.done:
+		h.leaveSessionCheckFlight(shard, slot, f)
+		return nil, nil, errInstanceSessionStale
+	case <-ctx.Done():
+		h.leaveSessionCheckFlight(shard, slot, f)
+		return nil, nil, ctx.Err()
+	}
+}
+
 func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bool) error {
 	if !s.instance {
 		return nil
@@ -143,35 +327,53 @@ func (h *Hub) checkInstanceSession(ctx context.Context, s *session, keepAlive bo
 	if replacement != nil && !keepAlive {
 		return errInstanceSessionStale
 	}
-	if !s.certExpiresAt.IsZero() && !time.Now().Before(s.certExpiresAt) {
+	if isCertExpired(s, time.Now()) {
 		if ctx.Err() == nil {
 			s.cancel()
 		}
 		return errInstanceSessionStale
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	var err error
-	if validator, ok := h.cfg.Instances.(InstanceBindingSessionValidator); ok {
-		serial := s.certSerial
-		if replacement != nil {
-			serial = *replacement
-		}
-		err = validator.ValidateInstanceTunnelWithBinding(checkCtx, s.nodeID, serial, s.certBinding)
-	} else if validator, ok := h.cfg.Instances.(InstanceSessionValidator); ok {
-		serial := s.certSerial
-		if replacement != nil {
-			serial = *replacement
-		}
-		err = validator.ValidateInstanceTunnel(checkCtx, s.nodeID, serial)
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if err == nil {
-		err = h.checkInstanceOwner(checkCtx, s, keepAlive)
+
+	serial := s.certSerial
+	if replacement != nil {
+		serial = *replacement
 	}
-	if err != nil || (!s.certExpiresAt.IsZero() && !time.Now().Before(s.certExpiresAt)) {
+
+	var (
+		err        error
+		cancelOnce *sync.Once
+	)
+	if h.hasInstanceSessionCheckers() {
+		if keepAlive {
+			checkCtx, cancel := context.WithTimeout(ctx, instanceWatchCheckTimeout)
+			err = h.runInstanceSessionCheck(checkCtx, s, serial, true)
+			cancel()
+		} else {
+			var waitErr error
+			err, cancelOnce, waitErr = h.coalescedSessionCheck(ctx, s, serial)
+			if waitErr != nil {
+				return waitErr
+			}
+		}
+	}
+
+	if isCertExpired(s, time.Now()) {
 		if ctx.Err() == nil {
 			s.cancel()
-		} else if err != nil {
+		}
+		return errInstanceSessionStale
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			if cancelOnce != nil {
+				cancelOnce.Do(func() { s.cancelIfSerial(serial, nil) })
+			} else {
+				s.cancelIfSerial(serial, nil)
+			}
+		} else {
 			return ctx.Err()
 		}
 		return errInstanceSessionStale
@@ -262,8 +464,16 @@ func (h *Hub) watchInstance(ctx context.Context, s *session) <-chan struct{} {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
+				serialBefore := effectiveSessionSerial(s)
 				if err := h.checkInstanceSession(ctx, s, true); err != nil {
-					s.cancel()
+					if isCertExpired(s, time.Now()) {
+						s.cancel()
+						return
+					}
+					if effectiveSessionSerial(s) != serialBefore {
+						continue
+					}
+					s.cancelIfSerial(serialBefore, nil)
 					return
 				}
 			}
