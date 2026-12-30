@@ -1,9 +1,11 @@
+import { OpenGentApiError } from "@opengent/sdk";
 import type { components } from "@opengent/sdk";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import { toast } from "~/components/ui/toast";
 import { InstanceSnapshotsCard } from "~/features/instances/components/InstanceSnapshotsCard";
 import { renderWithQueryClient } from "~/test/render";
 
@@ -90,5 +92,73 @@ describe("InstanceSnapshotsCard pagination", () => {
       expect(screen.queryByRole("button", { name: /加载更多|Load more/ })).not.toBeInTheDocument(),
     );
     expect(screen.getAllByRole("row")).toHaveLength(3);
+  });
+
+  it("clears confirm loading state, shows error toast, and invalidates views when snapshot deletion fails", async () => {
+    const user = userEvent.setup();
+    const listSpy = vi.spyOn(api.snapshots, "listInstance").mockResolvedValue({
+      items: [makeSnap("snp_fail", "2026-10-20T00:00:00Z")],
+    });
+    const toastSpy = vi.spyOn(toast, "add");
+    let rejectDelete!: (err: Error) => void;
+    vi.spyOn(api.snapshots, "deleteInstance").mockImplementation(
+      () =>
+        new Promise<never>((_resolve, reject) => {
+          rejectDelete = reject;
+        }),
+    );
+
+    renderWithQueryClient(
+      <InstanceSnapshotsCard tenant="acme" instance={INSTANCE} onRebuildFrom={vi.fn()} />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /snp_fail/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /删除|Delete/ }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    const confirmBtn = dialog.querySelector<HTMLButtonElement>("button:last-of-type")!;
+    expect(confirmBtn).toBeEnabled();
+
+    await user.click(confirmBtn);
+    await waitFor(() => expect(confirmBtn).toBeDisabled());
+
+    rejectDelete(new OpenGentApiError(409, "CONFLICT", "snapshot delete failed"));
+
+    await waitFor(() => expect(confirmBtn).toBeEnabled());
+    expect(screen.getByRole("alertdialog")).toBeVisible();
+    expect(toastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", title: expect.any(String) }),
+    );
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));
+  });
+
+  it("closes confirm dialog, shows success toast, and invalidates views when snapshot deletion succeeds", async () => {
+    const user = userEvent.setup();
+    const listSpy = vi.spyOn(api.snapshots, "listInstance").mockResolvedValue({
+      items: [makeSnap("snp_ok", "2026-10-20T00:00:00Z")],
+    });
+    const toastSpy = vi.spyOn(toast, "add");
+    const deleteSpy = vi
+      .spyOn(api.snapshots, "deleteInstance")
+      .mockResolvedValue(undefined as never);
+
+    renderWithQueryClient(
+      <InstanceSnapshotsCard tenant="acme" instance={INSTANCE} onRebuildFrom={vi.fn()} />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: /snp_ok/ }));
+    await user.click(await screen.findByRole("menuitem", { name: /删除|Delete/ }));
+
+    const dialog = await screen.findByRole("alertdialog");
+    const confirmBtn = dialog.querySelector<HTMLButtonElement>("button:last-of-type")!;
+    await user.click(confirmBtn);
+
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(deleteSpy).toHaveBeenCalledWith({
+      headers: { "X-OpenGent-Tenant": "acme" },
+      path: { instance: "ins_1", snapshot: "snp_ok" },
+    });
+    expect(toastSpy).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
+    await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2));
   });
 });

@@ -653,3 +653,1075 @@ describe("DataTable states", () => {
     }
   });
 });
+
+function makeItems(count: number): Item[] {
+  return Array.from({ length: count }, (_, i) => ({
+    id: `item_${i}`,
+    name: `Item ${i}`,
+    role: i % 2 === 0 ? "Admin" : "Member",
+  }));
+}
+
+describe("DataTable virtualization and memoization boundaries", () => {
+  it("handles N=0, N=80 (non-virtualized boundary), N=81 (virtualized boundary), and N=10,000 cleanly", () => {
+    const observed = new Set<Element>();
+    class TrackingResizeObserver {
+      observe(target: Element) {
+        observed.add(target);
+      }
+      unobserve(target: Element) {
+        observed.delete(target);
+      }
+      disconnect() {
+        observed.clear();
+      }
+    }
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origRO = globalThis.ResizeObserver;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    vi.stubGlobal("ResizeObserver", TrackingResizeObserver);
+
+    try {
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={[]}
+          isPending={false}
+          error={null}
+          empty={{ icon: InboxIcon, title: "No items" }}
+        />,
+      );
+      expect(screen.queryByRole("table")).toBeNull();
+      expect(screen.getByText("No items")).toBeVisible();
+      expect(container.querySelectorAll('[data-slot="table-spacer"]')).toHaveLength(0);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={makeItems(80)}
+          isPending={false}
+          error={null}
+          empty={{ icon: InboxIcon, title: "No items" }}
+        />,
+      );
+      expect(screen.getByRole("table")).not.toHaveAttribute("aria-rowcount");
+      expect(screen.getAllByRole("row")).toHaveLength(81);
+      expect(container.querySelectorAll('[data-slot="table-spacer"]')).toHaveLength(0);
+      expect(observed.size).toBe(2);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={makeItems(81)}
+          isPending={false}
+          error={null}
+          empty={{ icon: InboxIcon, title: "No items" }}
+        />,
+      );
+      expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "82");
+      expect(screen.getAllByRole("row").length).toBeLessThan(40);
+      expect(container.querySelectorAll('[data-slot="table-spacer"]').length).toBeGreaterThan(0);
+      expect(screen.getByText("Item 0").closest("tr")).toHaveAttribute("aria-rowindex", "2");
+      expect(observed.size).toBe(2);
+      const scroller81 = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      expect(observed.has(scroller81)).toBe(true);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={makeItems(10_000)}
+          isPending={false}
+          error={null}
+          empty={{ icon: InboxIcon, title: "No items" }}
+        />,
+      );
+      expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "10001");
+      expect(screen.getAllByRole("row").length).toBeLessThan(40);
+      const scroller10k = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller10k, "clientHeight", { configurable: true, value: 520 });
+      act(() => {
+        scroller10k.scrollTop = 9_990 * 52;
+        fireEvent.scroll(scroller10k);
+      });
+      expect(screen.getByText("Item 9990").closest("tr")).toHaveAttribute("aria-rowindex", "9992");
+      expect(screen.getByText("Item 9999").closest("tr")).toHaveAttribute("aria-rowindex", "10001");
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
+
+  it.each([true, false])(
+    "updates aria-rowindex accurately and preserves stable row DOM nodes across scroll shifts (withGetRowId=%s)",
+    (withGetRowId) => {
+      const origRaf = globalThis.requestAnimationFrame;
+      const origCancelRaf = globalThis.cancelAnimationFrame;
+      vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+        cb(0);
+        return 1;
+      });
+      vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+      try {
+        const rows = makeItems(200);
+        const { container } = renderWithQueryClient(
+          <DataTable
+            columns={COLUMNS}
+            data={rows}
+            isPending={false}
+            error={null}
+            getRowId={withGetRowId ? (r) => r.id : undefined}
+            empty={{ icon: InboxIcon, title: "Empty" }}
+          />,
+        );
+        const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+        Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+
+        act(() => {
+          scroller.scrollTop = 10 * 52;
+          fireEvent.scroll(scroller);
+        });
+        const row15Before = screen.getByText("Item 15").closest("tr")!;
+        expect(row15Before).toHaveAttribute("aria-rowindex", "17");
+
+        act(() => {
+          scroller.scrollTop = 12 * 52;
+          fireEvent.scroll(scroller);
+        });
+        const row15After = screen.getByText("Item 15").closest("tr")!;
+        expect(row15After).toBe(row15Before);
+        expect(row15After).toHaveAttribute("aria-rowindex", "17");
+        expect(screen.getByText("Item 29").closest("tr")).toHaveAttribute("aria-rowindex", "31");
+      } finally {
+        vi.stubGlobal("requestAnimationFrame", origRaf);
+        vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      }
+    },
+  );
+
+  it("clamps scrollTop when filtered data shrinks and resets cleanly across virtualized transitions", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={makeItems(500)}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+
+      act(() => {
+        scroller.scrollTop = 500 * 52;
+        fireEvent.scroll(scroller);
+      });
+      expect(screen.getByText("Item 499").closest("tr")).toHaveAttribute("aria-rowindex", "501");
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={makeItems(120)}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(scroller.scrollTop).toBe(120 * 52 - 520);
+      expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "121");
+      expect(screen.getByText("Item 119").closest("tr")).toHaveAttribute("aria-rowindex", "121");
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={makeItems(10)}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(scroller.scrollTop).toBe(0);
+      expect(screen.getByRole("table")).not.toHaveAttribute("aria-rowcount");
+      expect(screen.getByText("Item 0")).toBeVisible();
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={makeItems(200)}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(screen.getByText("Item 0").closest("tr")).toHaveAttribute("aria-rowindex", "2");
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("toggles column visibility and updates horizontal overflow on column change and scroller resize while ignoring table height-only resize", async () => {
+    const user = userEvent.setup();
+    const colsWithHidden: ColumnDef<Item>[] = [
+      ...COLUMNS,
+      { id: "extra", header: "Extra", accessorKey: "id", meta: { label: "Extra" } },
+      { id: "actions", header: "", cell: () => <button type="button">Edit</button> },
+    ];
+    const callbacksByTarget = new Map<Element, ResizeObserverCallback>();
+    class ControllableRO {
+      private readonly cb: ResizeObserverCallback;
+      private readonly targets = new Set<Element>();
+      constructor(cb: ResizeObserverCallback) {
+        this.cb = cb;
+      }
+      observe(target: Element) {
+        this.targets.add(target);
+        callbacksByTarget.set(target, this.cb);
+      }
+      unobserve(target: Element) {
+        this.targets.delete(target);
+        if (callbacksByTarget.get(target) === this.cb) {
+          callbacksByTarget.delete(target);
+        }
+      }
+      disconnect() {
+        for (const t of this.targets) {
+          if (callbacksByTarget.get(t) === this.cb) {
+            callbacksByTarget.delete(t);
+          }
+        }
+        this.targets.clear();
+      }
+    }
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origRO = globalThis.ResizeObserver;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    vi.stubGlobal("ResizeObserver", ControllableRO);
+
+    try {
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={colsWithHidden}
+          data={makeItems(120)}
+          defaultHidden={["extra"]}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      let scrollWidthVal = 500;
+      let clientWidthVal = 600;
+      let scrollWidthReads = 0;
+      Object.defineProperty(scroller, "scrollWidth", {
+        configurable: true,
+        get: () => {
+          scrollWidthReads += 1;
+          return scrollWidthVal;
+        },
+      });
+      Object.defineProperty(scroller, "clientWidth", {
+        configurable: true,
+        get: () => clientWidthVal,
+      });
+
+      expect(screen.queryByRole("columnheader", { name: "Extra" })).toBeNull();
+      const actionHeader = () => container.querySelectorAll("thead th");
+      expect(actionHeader()[2]!.className).not.toContain("sticky right-0");
+
+      scrollWidthVal = 1100;
+      await user.click(screen.getByRole("button", { name: "列" }));
+      const extraItem = await screen.findByRole("menuitemcheckbox", { name: "Extra" });
+      await user.click(extraItem);
+      expect(screen.getByRole("columnheader", { name: "Extra" })).toBeVisible();
+      expect(actionHeader()[3]!.className).toContain("sticky right-0");
+
+      clientWidthVal = 1200;
+      act(() => {
+        callbacksByTarget.get(scroller)?.(
+          [
+            {
+              target: scroller,
+              contentRect: { width: 1200, height: 520 } as DOMRectReadOnly,
+              borderBoxSize: [{ inlineSize: 1200, blockSize: 520 }],
+              contentBoxSize: [{ inlineSize: 1200, blockSize: 520 }],
+              devicePixelContentBoxSize: [],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+      expect(actionHeader()[3]!.className).not.toContain("sticky right-0");
+
+      rerender(
+        <DataTable
+          columns={colsWithHidden}
+          data={ROWS}
+          defaultHidden={["extra"]}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const tableEl = scroller.querySelector("table")!;
+      act(() => {
+        callbacksByTarget.get(tableEl)?.(
+          [
+            {
+              target: tableEl,
+              contentRect: { width: 900, height: 200 } as DOMRectReadOnly,
+              borderBoxSize: [{ inlineSize: 900, blockSize: 200 }],
+              contentBoxSize: [{ inlineSize: 900, blockSize: 200 }],
+              devicePixelContentBoxSize: [],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+      scrollWidthReads = 0;
+      act(() => {
+        callbacksByTarget.get(tableEl)?.(
+          [
+            {
+              target: tableEl,
+              contentRect: { width: 900, height: 240 } as DOMRectReadOnly,
+              borderBoxSize: [{ inlineSize: 900, blockSize: 240 }],
+              contentBoxSize: [{ inlineSize: 900, blockSize: 240 }],
+              devicePixelContentBoxSize: [],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+      expect(scrollWidthReads).toBe(0);
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
+
+  it("does not re-render visible table cells when only toolbar or outer metadata props change", () => {
+    const cellRenderSpy = vi.fn();
+    const stableCols: ColumnDef<Item>[] = [
+      {
+        id: "name",
+        header: "Name",
+        meta: { label: "Name" },
+        cell: ({ row }) => {
+          cellRenderSpy(row.original.id);
+          return <span>{row.original.name}</span>;
+        },
+      },
+      {
+        id: "role",
+        header: "Role",
+        meta: { label: "Role" },
+        cell: ({ row }) => {
+          cellRenderSpy(row.original.id);
+          return <span>{row.original.role}</span>;
+        },
+      },
+    ];
+    const stableRows = makeItems(200);
+    const getRowId = (r: Item) => r.id;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      const { rerender } = renderWithQueryClient(
+        <DataTable
+          columns={stableCols}
+          data={stableRows}
+          isPending={false}
+          error={null}
+          getRowId={getRowId}
+          toolbar={<input aria-label="Search" value="" readOnly />}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(cellRenderSpy).toHaveBeenCalled();
+      cellRenderSpy.mockClear();
+
+      for (const value of ["a", "ab", "abc", "abcd", "abcde"]) {
+        rerender(
+          <DataTable
+            columns={stableCols}
+            data={stableRows}
+            isPending={false}
+            isRefreshing={value.length % 2 === 0}
+            error={null}
+            getRowId={getRowId}
+            toolbar={<input aria-label="Search" value={value} readOnly />}
+            empty={{ icon: InboxIcon, title: "Empty" }}
+          />,
+        );
+      }
+      expect(screen.getByLabelText("Search")).toHaveValue("abcde");
+      expect(cellRenderSpy).toHaveBeenCalledTimes(0);
+
+      rerender(
+        <DataTable
+          columns={stableCols}
+          data={stableRows.slice(0, 150)}
+          isPending={false}
+          error={null}
+          getRowId={getRowId}
+          toolbar={<input aria-label="Search" value="abcde" readOnly />}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(cellRenderSpy).toHaveBeenCalled();
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("re-checks horizontal overflow after virtualized window shifts and ignores table height-only churn", () => {
+    const actionCols: ColumnDef<Item>[] = [
+      ...COLUMNS,
+      { id: "actions", header: "", cell: () => <button type="button">Edit</button> },
+    ];
+    const stableRows = makeItems(200);
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origRO = globalThis.ResizeObserver;
+
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => {
+      callbacks.delete(id);
+    });
+    const flushStep = () => {
+      const pending = [...callbacks.entries()];
+      callbacks.clear();
+      for (const [, cb] of pending) cb(0);
+    };
+
+    try {
+      const callbacksByTarget = new Map<Element, ResizeObserverCallback>();
+      class TrackingRO {
+        private readonly cb: ResizeObserverCallback;
+        private readonly targets = new Set<Element>();
+        constructor(cb: ResizeObserverCallback) {
+          this.cb = cb;
+        }
+        observe(target: Element) {
+          this.targets.add(target);
+          callbacksByTarget.set(target, this.cb);
+        }
+        unobserve(target: Element) {
+          this.targets.delete(target);
+          if (callbacksByTarget.get(target) === this.cb) callbacksByTarget.delete(target);
+        }
+        disconnect() {
+          for (const t of this.targets) {
+            if (callbacksByTarget.get(t) === this.cb) callbacksByTarget.delete(t);
+          }
+          this.targets.clear();
+        }
+      }
+      vi.stubGlobal("ResizeObserver", TrackingRO);
+
+      const first = renderWithQueryClient(
+        <DataTable
+          columns={actionCols}
+          data={stableRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scrollerRO = first.container.querySelector<HTMLElement>(
+        '[data-slot="table-container"]',
+      )!;
+      const tableRO = scrollerRO.querySelector("table")!;
+      let scrollWidthRO = 500;
+      let scrollWidthReadsRO = 0;
+      Object.defineProperty(scrollerRO, "clientHeight", { configurable: true, value: 520 });
+      Object.defineProperty(scrollerRO, "clientWidth", { configurable: true, value: 600 });
+      Object.defineProperty(scrollerRO, "scrollWidth", {
+        configurable: true,
+        get: () => {
+          scrollWidthReadsRO += 1;
+          return scrollWidthRO;
+        },
+      });
+
+      act(() => flushStep());
+      const actionHeaderRO = () => first.container.querySelectorAll("thead th")[2]!;
+      expect(actionHeaderRO().className).not.toContain("sticky right-0");
+
+      act(() => {
+        callbacksByTarget.get(tableRO)?.(
+          [
+            {
+              target: tableRO,
+              contentRect: { width: 500, height: 1000 } as DOMRectReadOnly,
+              borderBoxSize: [{ inlineSize: 500, blockSize: 1000 }],
+              contentBoxSize: [{ inlineSize: 500, blockSize: 1000 }],
+              devicePixelContentBoxSize: [],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+
+      scrollWidthReadsRO = 0;
+      act(() => {
+        scrollerRO.scrollTop = 8;
+        fireEvent.scroll(scrollerRO);
+        flushStep();
+        callbacksByTarget.get(tableRO)?.(
+          [
+            {
+              target: tableRO,
+              contentRect: { width: 500, height: 1024 } as DOMRectReadOnly,
+              borderBoxSize: [{ inlineSize: 500, blockSize: 1024 }],
+              contentBoxSize: [{ inlineSize: 500, blockSize: 1024 }],
+              devicePixelContentBoxSize: [],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+      expect(scrollWidthReadsRO).toBe(0);
+
+      scrollWidthRO = 950;
+      act(() => {
+        scrollerRO.scrollTop = 100 * 52;
+        fireEvent.scroll(scrollerRO);
+        flushStep();
+        callbacksByTarget.get(tableRO)?.(
+          [
+            {
+              target: tableRO,
+              contentRect: { width: 950, height: 1400 } as DOMRectReadOnly,
+              borderBoxSize: [{ inlineSize: 950, blockSize: 1400 }],
+              contentBoxSize: [{ inlineSize: 950, blockSize: 1400 }],
+              devicePixelContentBoxSize: [],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+      expect(screen.getByText("Item 100")).toBeVisible();
+      expect(actionHeaderRO().className).toContain("sticky right-0");
+
+      scrollWidthRO = 500;
+      act(() => {
+        scrollerRO.scrollTop = 0;
+        fireEvent.scroll(scrollerRO);
+        flushStep();
+        callbacksByTarget.get(tableRO)?.(
+          [
+            {
+              target: tableRO,
+              contentRect: { width: 500, height: 1000 } as DOMRectReadOnly,
+              borderBoxSize: [{ inlineSize: 500, blockSize: 1000 }],
+              contentBoxSize: [{ inlineSize: 500, blockSize: 1000 }],
+              devicePixelContentBoxSize: [],
+            } as unknown as ResizeObserverEntry,
+          ],
+          {} as ResizeObserver,
+        );
+      });
+      expect(screen.getByText("Item 0")).toBeVisible();
+      expect(actionHeaderRO().className).not.toContain("sticky right-0");
+      first.unmount();
+
+      vi.stubGlobal("ResizeObserver", undefined);
+      const second = renderWithQueryClient(
+        <DataTable
+          columns={actionCols}
+          data={stableRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scrollerFallback = second.container.querySelector<HTMLElement>(
+        '[data-slot="table-container"]',
+      )!;
+      let scrollWidthVal = 500;
+      let scrollWidthReads = 0;
+      Object.defineProperty(scrollerFallback, "clientHeight", { configurable: true, value: 520 });
+      Object.defineProperty(scrollerFallback, "clientWidth", { configurable: true, value: 600 });
+      Object.defineProperty(scrollerFallback, "scrollWidth", {
+        configurable: true,
+        get: () => {
+          scrollWidthReads += 1;
+          return scrollWidthVal;
+        },
+      });
+
+      act(() => flushStep());
+      act(() => flushStep());
+      const actionHeaderFallback = () => second.container.querySelectorAll("thead th")[2]!;
+      expect(actionHeaderFallback().className).not.toContain("sticky right-0");
+
+      scrollWidthReads = 0;
+      act(() => {
+        scrollerFallback.scrollTop = 8;
+        fireEvent.scroll(scrollerFallback);
+        flushStep();
+      });
+      act(() => flushStep());
+      expect(scrollWidthReads).toBe(0);
+
+      scrollWidthVal = 950;
+      act(() => {
+        scrollerFallback.scrollTop = 100 * 52;
+        fireEvent.scroll(scrollerFallback);
+        flushStep();
+      });
+      act(() => flushStep());
+      expect(screen.getByText("Item 100")).toBeVisible();
+      expect(actionHeaderFallback().className).toContain("sticky right-0");
+
+      scrollWidthVal = 500;
+      act(() => {
+        scrollerFallback.scrollTop = 0;
+        fireEvent.scroll(scrollerFallback);
+        flushStep();
+      });
+      act(() => flushStep());
+      expect(screen.getByText("Item 0")).toBeVisible();
+      expect(actionHeaderFallback().className).not.toContain("sticky right-0");
+      second.unmount();
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
+
+  it("does not snap back scrollTop at the bottom when a sticky header makes scrollHeight exceed count * estimatedRowHeight", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      const { container } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={makeItems(120)}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+      Object.defineProperty(scroller, "scrollHeight", {
+        configurable: true,
+        value: 120 * 52 + 40,
+      });
+
+      const bottomScrollTop = 120 * 52 + 40 - 520;
+      act(() => {
+        scroller.scrollTop = bottomScrollTop;
+        fireEvent.scroll(scroller);
+      });
+      expect(scroller.scrollTop).toBe(bottomScrollTop);
+      expect(screen.getByText("Item 119").closest("tr")).toHaveAttribute("aria-rowindex", "121");
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("constructs TanStack core row model in O(visible) rather than O(N) on mount, filter, and scroll at N=10,000", () => {
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+
+    try {
+      const fullRows = makeItems(10_000);
+      const filteredRows = fullRows.slice(0, 5_000);
+      const getRowId = vi.fn((r: Item) => r.id);
+
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={fullRows}
+          isPending={false}
+          error={null}
+          getRowId={getRowId}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(getRowId.mock.calls.length).toBeGreaterThan(0);
+      expect(getRowId.mock.calls.length).toBeLessThan(50);
+
+      getRowId.mockClear();
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={filteredRows}
+          isPending={false}
+          error={null}
+          getRowId={getRowId}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(getRowId.mock.calls.length).toBeGreaterThan(0);
+      expect(getRowId.mock.calls.length).toBeLessThan(50);
+
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+      getRowId.mockClear();
+      act(() => {
+        scroller.scrollTop = 4_000 * 52;
+        fireEvent.scroll(scroller);
+      });
+      expect(getRowId.mock.calls.length).toBeGreaterThan(0);
+      expect(getRowId.mock.calls.length).toBeLessThan(50);
+      expect(screen.getByText("Item 4000").closest("tr")).toHaveAttribute("aria-rowindex", "4002");
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+    }
+  });
+
+  it("handles 10,000 -> 0 -> 10,000 transitions cleanly, detaching and re-attaching observers and resetting scroll window", () => {
+    let activeObservers = 0;
+    class CountingRO {
+      private count = 0;
+      observe() {
+        if (this.count === 0) activeObservers += 1;
+        this.count += 1;
+      }
+      unobserve() {}
+      disconnect() {
+        if (this.count > 0) activeObservers -= 1;
+        this.count = 0;
+      }
+    }
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origRO = globalThis.ResizeObserver;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    vi.stubGlobal("ResizeObserver", CountingRO);
+
+    try {
+      const fullRows = makeItems(10_000);
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={fullRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(activeObservers).toBe(1);
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+      act(() => {
+        scroller.scrollTop = 5_000 * 52;
+        fireEvent.scroll(scroller);
+      });
+      expect(screen.getByText("Item 5000").closest("tr")).toHaveAttribute("aria-rowindex", "5002");
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={[]}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "No matches" }}
+        />,
+      );
+      expect(screen.queryByRole("table")).toBeNull();
+      expect(screen.getByText("No matches")).toBeVisible();
+      expect(activeObservers).toBe(0);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={fullRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "No matches" }}
+        />,
+      );
+      expect(activeObservers).toBe(1);
+      expect(screen.getByRole("table")).toHaveAttribute("aria-rowcount", "10001");
+      expect(screen.getByText("Item 0").closest("tr")).toHaveAttribute("aria-rowindex", "2");
+      expect(screen.queryByText("Item 5000")).toBeNull();
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
+
+  it("preserves scroll position, updates spacer colSpan, and keeps defaultHidden stable when toggling columns at row 5,000", async () => {
+    const user = userEvent.setup();
+    const cellRenderSpy = vi.fn();
+    const cols: ColumnDef<Item>[] = [
+      {
+        id: "name",
+        header: "Name",
+        meta: { label: "Name" },
+        cell: ({ row }) => {
+          cellRenderSpy(row.original.id);
+          return <span>{row.original.name}</span>;
+        },
+      },
+      { id: "role", header: "Role", accessorKey: "role", meta: { label: "Role" } },
+      { id: "extra", header: "Extra", accessorKey: "id", meta: { label: "Extra" } },
+    ];
+    let scrollerObserveCount = 0;
+    let scrollerRef: HTMLElement | null = null;
+    class StableRO {
+      observe(target: Element) {
+        if (target === scrollerRef || target.getAttribute("data-slot") === "table-container") {
+          scrollerObserveCount += 1;
+        }
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origRO = globalThis.ResizeObserver;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    vi.stubGlobal("ResizeObserver", StableRO);
+
+    try {
+      const fullRows = makeItems(10_000);
+      const getRowId = (r: Item) => r.id;
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={cols}
+          data={fullRows}
+          defaultHidden={["extra"]}
+          isPending={false}
+          error={null}
+          getRowId={getRowId}
+          toolbar={<input aria-label="Filter" value="" readOnly />}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      scrollerRef = scroller;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+      act(() => {
+        scroller.scrollTop = 5_000 * 52;
+        fireEvent.scroll(scroller);
+      });
+      expect(screen.getByText("Item 5000").closest("tr")).toHaveAttribute("aria-rowindex", "5002");
+      const spacersBefore = container.querySelectorAll<HTMLTableCellElement>(
+        '[data-slot="table-spacer"] td',
+      );
+      expect(spacersBefore).toHaveLength(2);
+      expect(spacersBefore[0]!.colSpan).toBe(2);
+      expect(spacersBefore[1]!.colSpan).toBe(2);
+
+      const observesBeforeToggle = scrollerObserveCount;
+      await user.click(screen.getByRole("button", { name: "列" }));
+      await user.click(await screen.findByRole("menuitemcheckbox", { name: "Extra" }));
+
+      expect(screen.getByRole("columnheader", { name: "Extra" })).toBeVisible();
+      expect(screen.getByText("Item 5000").closest("tr")).toHaveAttribute("aria-rowindex", "5002");
+      expect(scroller.scrollTop).toBe(5_000 * 52);
+      const spacersAfter = container.querySelectorAll<HTMLTableCellElement>(
+        '[data-slot="table-spacer"] td',
+      );
+      expect(spacersAfter[0]!.colSpan).toBe(3);
+      expect(spacersAfter[1]!.colSpan).toBe(3);
+      expect(scrollerObserveCount).toBe(observesBeforeToggle);
+
+      cellRenderSpy.mockClear();
+      rerender(
+        <DataTable
+          columns={cols}
+          data={fullRows}
+          defaultHidden={["extra"]}
+          isPending={false}
+          error={null}
+          getRowId={getRowId}
+          toolbar={<input aria-label="Filter" value="abc" readOnly />}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(screen.getByRole("columnheader", { name: "Extra" })).toBeVisible();
+      expect(cellRenderSpy).toHaveBeenCalledTimes(0);
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
+
+  it("handles accessRevoked (200 -> 403 -> 503 -> refreshing -> 200) cleanly while virtualized at N=10,000", () => {
+    let activeObservers = 0;
+    class CountingRO {
+      private count = 0;
+      observe() {
+        if (this.count === 0) activeObservers += 1;
+        this.count += 1;
+      }
+      unobserve() {}
+      disconnect() {
+        if (this.count > 0) activeObservers -= 1;
+        this.count = 0;
+      }
+    }
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+    const origRO = globalThis.ResizeObserver;
+    vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
+      cb(0);
+      return 1;
+    });
+    vi.stubGlobal("cancelAnimationFrame", () => undefined);
+    vi.stubGlobal("ResizeObserver", CountingRO);
+
+    try {
+      const fullRows = makeItems(10_000);
+      const { container, rerender } = renderWithQueryClient(
+        <DataTable
+          columns={COLUMNS}
+          data={fullRows}
+          isPending={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      const scroller = container.querySelector<HTMLElement>('[data-slot="table-container"]')!;
+      Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 520 });
+      act(() => {
+        scroller.scrollTop = 5_000 * 52;
+        fireEvent.scroll(scroller);
+      });
+      expect(screen.getByText("Item 5000")).toBeVisible();
+      expect(activeObservers).toBe(1);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={fullRows}
+          isPending={false}
+          error={new OpenGentApiError(403, "PERMISSION_DENIED", "forbidden")}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(screen.queryByRole("table")).toBeNull();
+      expect(screen.queryByText("Item 5000")).toBeNull();
+      expect(screen.getByRole("alert")).toBeVisible();
+      expect(screen.getByRole("button", { name: "列" })).toBeDisabled();
+      expect(activeObservers).toBe(0);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={fullRows}
+          isPending={false}
+          error={new OpenGentApiError(503, "UNAVAILABLE", "unavailable")}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(screen.queryByRole("table")).toBeNull();
+      expect(activeObservers).toBe(0);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={fullRows}
+          isPending={false}
+          isRefreshing={true}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(screen.getByRole("progressbar", { name: "加载中" })).toBeVisible();
+      expect(screen.queryByRole("table")).toBeNull();
+      expect(activeObservers).toBe(0);
+
+      rerender(
+        <DataTable
+          columns={COLUMNS}
+          data={fullRows}
+          isPending={false}
+          isRefreshing={false}
+          error={null}
+          getRowId={(r) => r.id}
+          empty={{ icon: InboxIcon, title: "Empty" }}
+        />,
+      );
+      expect(activeObservers).toBe(1);
+      expect(screen.getByRole("button", { name: "列" })).toBeEnabled();
+      expect(screen.getByText("Item 0").closest("tr")).toHaveAttribute("aria-rowindex", "2");
+    } finally {
+      vi.stubGlobal("requestAnimationFrame", origRaf);
+      vi.stubGlobal("cancelAnimationFrame", origCancelRaf);
+      vi.stubGlobal("ResizeObserver", origRO);
+    }
+  });
+});
