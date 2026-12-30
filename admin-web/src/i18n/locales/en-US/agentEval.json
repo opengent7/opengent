@@ -95,7 +95,9 @@
     "captureDisableConfirm": "Disable and delete",
     "tabs": {
       "runs": "Runs ({count})",
-      "fixtures": "Recorded samples ({count})"
+      "runsLabel": "Runs",
+      "fixtures": "Recorded samples ({count})",
+      "fixturesLabel": "Recorded samples"
     },
     "startRun": "Start run",
     "runsEmptyTitle": "No runs yet",

@@ -1,5 +1,5 @@
 import { CheckIcon, PencilIcon, RefreshCwIcon, SearchIcon } from "~/components/icons";
-import type { MouseEvent, ReactNode } from "react";
+import { type MouseEvent, type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
@@ -17,6 +17,7 @@ import type { ProviderModelsController } from "~/features/model-gateway/useProvi
 import { cn } from "~/lib/utils";
 
 const FAMILY_PREVIEW_LIMIT = 12;
+const FAMILY_BATCH_SIZE = 48;
 
 function protoShortTag(p: Protocol): string {
   if (p === "chat") return "C";
@@ -76,6 +77,15 @@ export function ProviderModelsSection({
     onAutoPublishRoutesChange,
   } = models;
   const { t } = useTranslation(["modelGateway", "common"]);
+  const [familyExtraCounts, setFamilyExtraCounts] = useState<Record<string, number>>({});
+  const filterKey = `${modelTab}\u0000${modelFilter}`;
+  const [prevFilterKey, setPrevFilterKey] = useState(filterKey);
+  if (filterKey !== prevFilterKey) {
+    setPrevFilterKey(filterKey);
+    if (Object.keys(familyExtraCounts).length > 0) {
+      setFamilyExtraCounts({});
+    }
+  }
   return (
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-[96px_1fr] sm:items-start sm:gap-4">
       <Label className="text-muted-foreground sm:pt-2">
@@ -167,10 +177,16 @@ export function ProviderModelsSection({
           <div className="flex flex-col gap-3 rounded-lg border bg-muted/15 p-3">
             {familyGroups.map((group) => {
               const expanded = expandedFamilies[group.family] ?? false;
-              const visibleItems = expanded
-                ? group.items
-                : group.items.slice(0, FAMILY_PREVIEW_LIMIT);
+              const extraCount =
+                familyExtraCounts[group.family] ?? (expanded ? FAMILY_BATCH_SIZE : 0);
+              const visibleLimit = FAMILY_PREVIEW_LIMIT + extraCount;
+              const visibleItems =
+                group.items.length > visibleLimit
+                  ? group.items.slice(0, visibleLimit)
+                  : group.items;
               const hiddenCount = group.items.length - visibleItems.length;
+              const nextBatchCount = Math.min(FAMILY_BATCH_SIZE, hiddenCount);
+              const canCollapse = visibleItems.length > FAMILY_PREVIEW_LIMIT;
               return (
                 <div key={group.family} className="flex flex-col gap-1.5">
                   <span className="text-xs font-medium text-muted-foreground">
@@ -237,15 +253,36 @@ export function ProviderModelsSection({
                     {hiddenCount > 0 ? (
                       <button
                         type="button"
-                        onClick={() => onToggleFamilyExpanded(group.family, true)}
+                        onClick={() => {
+                          setFamilyExtraCounts((prev) => ({
+                            ...prev,
+                            [group.family]:
+                              (prev[group.family] ?? (expanded ? FAMILY_BATCH_SIZE : 0)) +
+                              FAMILY_BATCH_SIZE,
+                          }));
+                          onToggleFamilyExpanded(group.family, true);
+                        }}
                         className="inline-flex items-center rounded-full border border-dashed px-2.5 py-1 text-xs text-muted-foreground hover:border-foreground/40 hover:text-foreground"
                       >
-                        {t("modelGateway:providerEditor.showMore", { count: hiddenCount })}
+                        {hiddenCount > FAMILY_BATCH_SIZE
+                          ? t("modelGateway:providerEditor.showMoreBatch", {
+                              next: nextBatchCount,
+                              remaining: hiddenCount,
+                            })
+                          : t("modelGateway:providerEditor.showMore", { count: hiddenCount })}
                       </button>
-                    ) : expanded && group.items.length > FAMILY_PREVIEW_LIMIT ? (
+                    ) : null}
+                    {canCollapse ? (
                       <button
                         type="button"
-                        onClick={() => onToggleFamilyExpanded(group.family, false)}
+                        onClick={() => {
+                          setFamilyExtraCounts((prev) => {
+                            const next = { ...prev };
+                            delete next[group.family];
+                            return next;
+                          });
+                          onToggleFamilyExpanded(group.family, false);
+                        }}
                         className="inline-flex items-center rounded-full border border-dashed px-2.5 py-1 text-xs text-muted-foreground hover:border-foreground/40 hover:text-foreground"
                       >
                         {t("modelGateway:providerEditor.showLess")}

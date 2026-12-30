@@ -6,7 +6,7 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -31,6 +31,107 @@ import { gatewayErrorMessage } from "~/features/model-gateway/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatNumber } from "~/lib/format";
+import type { VirtualWindow } from "~/lib/virtualWindow";
+
+const BATCH_ADD_CONCURRENCY = 6;
+const ADDABLE_VIRTUAL_THRESHOLD = 50;
+const ADDABLE_ROW_HEIGHT = 48;
+const ADDABLE_VIEWPORT_HEIGHT = 256;
+const ADDABLE_OVERSCAN = 6;
+const EMPTY_HEIGHTS: ReadonlyMap<number, number> = new Map();
+
+function computeMeasuredListWindow(
+  scrollTop: number,
+  viewportHeight: number,
+  totalCount: number,
+  estimatedRowHeight: number,
+  overscan: number,
+  measuredHeights: ReadonlyMap<number, number>,
+): VirtualWindow {
+  if (totalCount <= 0) {
+    return { startIndex: 0, endIndex: 0, topSpacer: 0, bottomSpacer: 0 };
+  }
+  const safeViewport = viewportHeight > 0 ? viewportHeight : ADDABLE_VIEWPORT_HEIGHT;
+
+  if (measuredHeights.size === 0) {
+    const totalHeight = totalCount * estimatedRowHeight;
+    const maxScroll = Math.max(0, totalHeight - safeViewport);
+    const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
+    const rawStart = Math.floor(clampedTop / estimatedRowHeight);
+    const visibleCount = Math.ceil(safeViewport / estimatedRowHeight);
+    const startIndex = Math.max(0, rawStart - overscan);
+    const endIndex = Math.min(totalCount, rawStart + visibleCount + overscan);
+    return {
+      startIndex,
+      endIndex,
+      topSpacer: startIndex * estimatedRowHeight,
+      bottomSpacer: Math.max(0, (totalCount - endIndex) * estimatedRowHeight),
+    };
+  }
+
+  let totalHeight = totalCount * estimatedRowHeight;
+  for (const [idx, h] of measuredHeights) {
+    if (idx >= 0 && idx < totalCount) {
+      totalHeight += h - estimatedRowHeight;
+    }
+  }
+  const maxScroll = Math.max(0, totalHeight - safeViewport);
+  const clampedTop = Math.max(0, Math.min(scrollTop, maxScroll));
+  const visibleBottom = clampedTop + safeViewport;
+
+  let rawStart = totalCount;
+  let rawEnd = totalCount;
+  let offset = 0;
+  for (let i = 0; i < totalCount; i++) {
+    const h = measuredHeights.get(i) ?? estimatedRowHeight;
+    const nextOffset = offset + h;
+    if (rawStart === totalCount && nextOffset > clampedTop) {
+      rawStart = i;
+    }
+    if (rawStart !== totalCount && offset >= visibleBottom) {
+      rawEnd = i;
+      break;
+    }
+    offset = nextOffset;
+  }
+  if (rawStart === totalCount) {
+    rawStart = Math.max(0, totalCount - 1);
+  }
+  const startIndex = Math.max(0, rawStart - overscan);
+  const endIndex = Math.min(totalCount, Math.max(rawStart + 1, rawEnd) + overscan);
+
+  let topSpacer = startIndex * estimatedRowHeight;
+  let bottomSpacer = Math.max(0, (totalCount - endIndex) * estimatedRowHeight);
+  for (const [idx, h] of measuredHeights) {
+    if (idx < 0 || idx >= totalCount) continue;
+    const delta = h - estimatedRowHeight;
+    if (idx < startIndex) topSpacer += delta;
+    else if (idx >= endIndex) bottomSpacer += delta;
+  }
+  return {
+    startIndex,
+    endIndex,
+    topSpacer: Math.max(0, topSpacer),
+    bottomSpacer: Math.max(0, bottomSpacer),
+  };
+}
+
+async function runWithConcurrency<T>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T) => Promise<void>,
+): Promise<void> {
+  if (items.length === 0) return;
+  const limit = Math.max(1, Math.min(concurrency, items.length));
+  let nextIndex = 0;
+  const workers = Array.from({ length: limit }, async () => {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      await worker(items[current]!);
+    }
+  });
+  await Promise.all(workers);
+}
 
 type ModelSyncCardProps = {
   tenant: string;
@@ -52,7 +153,7 @@ async function runBatchAddModels(args: {
   let added = 0;
   let failed = 0;
   try {
-    for (const m of args.targets) {
+    await runWithConcurrency(args.targets, BATCH_ADD_CONCURRENCY, async (m) => {
       try {
         await api.modelGateway.createModelCatalogEntry({
           headers: { "X-OpenGent-Tenant": args.tenant },
@@ -70,7 +171,7 @@ async function runBatchAddModels(args: {
       } catch {
         failed++;
       }
-    }
+    });
     args.clearSelected();
     await Promise.all([
       args.queryClient.invalidateQueries({
@@ -351,68 +452,213 @@ export function ModelSyncCard({ tenant, provider, onAdd }: ModelSyncCardProps) {
                 </span>
               ) : null}
               {s.addable.length > 0 ? (
-                <ul
-                  className="flex max-h-64 flex-col divide-y overflow-y-auto border-y"
-                  aria-label={t("modelGateway:modelSync.addableTitle")}
-                >
-                  {s.addable.map((m) => {
-                    const checked = selectedIds.has(m.id);
-                    return (
-                      <li
-                        key={m.id}
-                        className="flex items-center justify-between gap-3 px-3 py-1.5"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          {s.addable.length > 1 ? (
-                            <Checkbox
-                              aria-label={m.id}
-                              checked={checked}
-                              onCheckedChange={(c) =>
-                                setSelectedIds((prev) => {
-                                  const next = new Set(prev);
-                                  if (c) next.add(m.id);
-                                  else next.delete(m.id);
-                                  return next;
-                                })
-                              }
-                            />
-                          ) : null}
-                          <div className="flex min-w-0 flex-col">
-                            <span className="truncate font-mono">{m.id}</span>
-                            {m.display_name || m.context_tokens ? (
-                              <span className="truncate text-xs text-muted-foreground">
-                                {[
-                                  m.display_name,
-                                  m.context_tokens
-                                    ? t("modelGateway:upstreamModels.context", {
-                                        tokens: formatNumber(m.context_tokens, i18n.language),
-                                      })
-                                    : "",
-                                ]
-                                  .filter(Boolean)
-                                  .join(", ")}
-                              </span>
-                            ) : null}
-                          </div>
-                        </div>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          aria-label={t("modelGateway:modelSync.addModel", { model: m.id })}
-                          onClick={() => onAdd(m)}
-                        >
-                          <PlusIcon data-icon="inline-start" />
-                          {t("modelGateway:modelSync.add")}
-                        </Button>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <AddableModelsList
+                  items={s.addable}
+                  selectedIds={selectedIds}
+                  language={i18n.language}
+                  onToggle={(id, checked) =>
+                    setSelectedIds((prev) => {
+                      const next = new Set(prev);
+                      if (checked) next.add(id);
+                      else next.delete(id);
+                      return next;
+                    })
+                  }
+                  onAdd={onAdd}
+                />
               ) : null}
             </div>
           </>
         ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+type AddableModelsListProps = {
+  items: readonly UpstreamModel[];
+  selectedIds: ReadonlySet<string>;
+  language: string;
+  onToggle: (id: string, checked: boolean) => void;
+  onAdd: (model: UpstreamModel) => void;
+};
+
+function AddableModelsList({
+  items,
+  selectedIds,
+  language,
+  onToggle,
+  onAdd,
+}: AddableModelsListProps) {
+  const { t } = useTranslation("modelGateway");
+  const scrollerRef = useRef<HTMLUListElement>(null);
+  const measuredHeightsRef = useRef<Map<number, number>>(new Map());
+  const lastItemsRef = useRef<readonly UpstreamModel[] | null>(null);
+  const lastWindowRef = useRef<VirtualWindow | null>(null);
+  const scheduleSyncRef = useRef<(() => void) | null>(null);
+  const [windowState, setWindowState] = useState<{
+    items: readonly UpstreamModel[];
+    window: VirtualWindow;
+  } | null>(null);
+  const totalCount = items.length;
+  const isVirtualized = totalCount > ADDABLE_VIRTUAL_THRESHOLD;
+  const showCheckboxes = totalCount > 1;
+
+  const virtualWindow = isVirtualized
+    ? windowState?.items === items
+      ? windowState.window
+      : computeMeasuredListWindow(
+          0,
+          ADDABLE_VIEWPORT_HEIGHT,
+          totalCount,
+          ADDABLE_ROW_HEIGHT,
+          ADDABLE_OVERSCAN,
+          EMPTY_HEIGHTS,
+        )
+    : null;
+
+  useEffect(() => {
+    if (!isVirtualized) {
+      scheduleSyncRef.current = null;
+      return;
+    }
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    if (lastItemsRef.current !== items) {
+      lastItemsRef.current = items;
+      measuredHeightsRef.current.clear();
+      lastWindowRef.current = null;
+    }
+    let rafId: number | null = null;
+    const sync = () => {
+      const viewportHeight = scroller.clientHeight || ADDABLE_VIEWPORT_HEIGHT;
+      const rowEls = scroller.querySelectorAll<HTMLElement>("[data-virtual-index]");
+      for (const el of rowEls) {
+        const idx = Number(el.dataset.virtualIndex);
+        if (!Number.isInteger(idx) || idx < 0 || idx >= totalCount) continue;
+        const measured = Math.round(el.getBoundingClientRect().height || el.offsetHeight);
+        if (measured > 0 && measuredHeightsRef.current.get(idx) !== measured) {
+          measuredHeightsRef.current.set(idx, measured);
+        }
+      }
+      const next = computeMeasuredListWindow(
+        scroller.scrollTop,
+        viewportHeight,
+        totalCount,
+        ADDABLE_ROW_HEIGHT,
+        ADDABLE_OVERSCAN,
+        measuredHeightsRef.current,
+      );
+      const prev = lastWindowRef.current;
+      if (
+        !prev ||
+        next.startIndex !== prev.startIndex ||
+        next.endIndex !== prev.endIndex ||
+        next.topSpacer !== prev.topSpacer ||
+        next.bottomSpacer !== prev.bottomSpacer
+      ) {
+        lastWindowRef.current = next;
+        setWindowState({ items, window: next });
+      }
+    };
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        sync();
+      });
+    };
+    scheduleSyncRef.current = scheduleSync;
+    scheduleSync();
+    scroller.addEventListener("scroll", scheduleSync, { passive: true });
+    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(scheduleSync) : null;
+    observer?.observe(scroller);
+    return () => {
+      scheduleSyncRef.current = null;
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      scroller.removeEventListener("scroll", scheduleSync);
+      observer?.disconnect();
+    };
+  }, [isVirtualized, totalCount, items]);
+
+  const startOffset = virtualWindow?.startIndex ?? 0;
+  const endOffset = virtualWindow?.endIndex ?? totalCount;
+
+  useEffect(() => {
+    if (!isVirtualized || startOffset >= endOffset) return;
+    scheduleSyncRef.current?.();
+  }, [isVirtualized, startOffset, endOffset]);
+
+  const visibleItems = virtualWindow
+    ? items.slice(virtualWindow.startIndex, virtualWindow.endIndex)
+    : items;
+
+  return (
+    <ul
+      ref={scrollerRef}
+      className="max-h-64 overflow-y-auto border-y"
+      aria-label={t("modelSync.addableTitle")}
+    >
+      {virtualWindow && virtualWindow.topSpacer > 0 ? (
+        <li
+          aria-hidden="true"
+          data-slot="list-spacer"
+          style={{ height: virtualWindow.topSpacer }}
+        />
+      ) : null}
+      {visibleItems.map((m, i) => {
+        const checked = selectedIds.has(m.id);
+        return (
+          <li
+            key={m.id}
+            data-virtual-index={isVirtualized ? startOffset + i : undefined}
+            className="flex min-h-12 items-center justify-between gap-3 border-b px-3 py-1.5 last:border-b-0"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              {showCheckboxes ? (
+                <Checkbox
+                  aria-label={m.id}
+                  checked={checked}
+                  onCheckedChange={(c) => onToggle(m.id, Boolean(c))}
+                />
+              ) : null}
+              <div className="flex min-w-0 flex-col">
+                <span className="truncate font-mono">{m.id}</span>
+                {m.display_name || m.context_tokens ? (
+                  <span className="truncate text-xs text-muted-foreground">
+                    {[
+                      m.display_name,
+                      m.context_tokens
+                        ? t("upstreamModels.context", {
+                            tokens: formatNumber(m.context_tokens, language),
+                          })
+                        : "",
+                    ]
+                      .filter(Boolean)
+                      .join(", ")}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={t("modelSync.addModel", { model: m.id })}
+              onClick={() => onAdd(m)}
+            >
+              <PlusIcon data-icon="inline-start" />
+              {t("modelSync.add")}
+            </Button>
+          </li>
+        );
+      })}
+      {virtualWindow && virtualWindow.bottomSpacer > 0 ? (
+        <li
+          aria-hidden="true"
+          data-slot="list-spacer"
+          style={{ height: virtualWindow.bottomSpacer }}
+        />
+      ) : null}
+    </ul>
   );
 }

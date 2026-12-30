@@ -95,7 +95,9 @@
     "captureDisableConfirm": "关闭并删除",
     "tabs": {
       "runs": "运行记录（{count}）",
-      "fixtures": "录制样本（{count}）"
+      "runsLabel": "运行记录",
+      "fixtures": "录制样本（{count}）",
+      "fixturesLabel": "录制样本"
     },
     "startRun": "发起运行",
     "runsEmptyTitle": "暂无评测运行",
