@@ -41,28 +41,30 @@ export function McpLimitations({
     reported.size === expected.size && [...reported.keys()].every((key) => expected.has(key));
   return (
     <>
-      <LimitationList items={reported} source={same ? "both" : "actual"} />
-      {!same && <LimitationList items={expected} source="desired" />}
+      <LimitationList items={reported} rawItems={actual} source={same ? "both" : "actual"} />
+      {!same && <LimitationList items={expected} rawItems={desired} source="desired" />}
     </>
   );
 }
 
 function LimitationList({
   items,
+  rawItems,
   source,
 }: {
   items: Map<string, Limitation>;
+  rawItems?: Limitation[];
   source: "actual" | "desired" | "both";
 }) {
   const { t } = useTranslation(["agents", "common"]);
+  const [prev, setPrev] = useState({ rawItems, source });
+  const [visibleCount, setVisibleCount] = useState(LIMITATIONS_BATCH_SIZE);
+  if (prev.rawItems !== rawItems || prev.source !== source) {
+    setPrev({ rawItems, source });
+    setVisibleCount(LIMITATIONS_BATCH_SIZE);
+  }
   const entries = [...items];
-  const listKey = `${source}:${entries.length}:${entries[0]?.[0] ?? ""}:${entries.at(-1)?.[0] ?? ""}`;
-  const [batchState, setBatchState] = useState<{ key: string; count: number }>({
-    key: listKey,
-    count: LIMITATIONS_BATCH_SIZE,
-  });
   if (!entries.length) return null;
-  const visibleCount = batchState.key === listKey ? batchState.count : LIMITATIONS_BATCH_SIZE;
   const title = t(`agents:t3Policy.preview.mcp.${source}`);
   const visible = entries.slice(0, visibleCount);
   const hasMore = entries.length > visible.length;
@@ -95,9 +97,7 @@ function LimitationList({
           variant="outline"
           size="sm"
           className="mt-1 self-start"
-          onClick={() =>
-            setBatchState({ key: listKey, count: visibleCount + LIMITATIONS_BATCH_SIZE })
-          }
+          onClick={() => setVisibleCount((count) => count + LIMITATIONS_BATCH_SIZE)}
         >
           {t("common:actions.showMore")}
         </Button>

@@ -184,5 +184,22 @@ describe("T3PolicyPreviewSheet & PolicyApplication bounds", () => {
     }));
     rerender(<PolicyApplication receipt={{ state: "loaded", mcp_limitations: nextLimitations }} />);
     expect(container.querySelectorAll("li")).toHaveLength(50);
+
+    rerender(<PolicyApplication receipt={{ state: "loaded", mcp_limitations: limitations }} />);
+    expect(container.querySelectorAll("li")).toHaveLength(50);
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(container.querySelectorAll("li")).toHaveLength(100);
+
+    const sameEndsDifferentInterior = limitations.map((item, idx) =>
+      idx === 1 ? { ...item, name: "interior-changed" } : item,
+    );
+    rerender(
+      <PolicyApplication
+        receipt={{ state: "loaded", mcp_limitations: sameEndsDifferentInterior }}
+      />,
+    );
+    expect(container.querySelectorAll("li")).toHaveLength(50);
+    expect(screen.getByText("interior-changed")).toBeVisible();
   });
 });

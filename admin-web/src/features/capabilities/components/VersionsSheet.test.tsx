@@ -138,4 +138,63 @@ describe("VersionsSheet", () => {
     expect(screen.getByText("Finding v1 #0")).toBeVisible();
     expect(screen.getByText("v70")).toBeVisible();
   });
+
+  it("resets batch count and expanded historical findings across A -> B -> A scope switches", async () => {
+    const scopeA = Array.from({ length: 120 }, (_, i) => makeVersion(120 - i, 2));
+    const scopeB = Array.from({ length: 10 }, (_, i) => makeVersion(10 - i, 1));
+    vi.spyOn(api.skills, "listVersions").mockImplementation(
+      async (args) =>
+        ({
+          items: args?.path?.skill === "sk_a" ? scopeA : scopeB,
+        }) as never,
+    );
+    const user = userEvent.setup();
+
+    const { rerender } = renderWithQueryClient(
+      <VersionsSheet
+        tenant="acme"
+        kind="skill"
+        id="sk_a"
+        name="Skill A"
+        current={120}
+        onClose={() => {}}
+      />,
+    );
+
+    expect(await screen.findByText("v120")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.showMore") }));
+    expect(await screen.findByText("v21")).toBeVisible();
+
+    const togglesA = screen
+      .getAllByRole("button")
+      .filter((btn) => btn.hasAttribute("aria-expanded"));
+    await user.click(togglesA[1]!);
+    expect(await screen.findByText("Finding v119 #0")).toBeVisible();
+
+    rerender(
+      <VersionsSheet
+        tenant="acme"
+        kind="skill"
+        id="sk_b"
+        name="Skill B"
+        current={10}
+        onClose={() => {}}
+      />,
+    );
+    expect(await screen.findByText("v10")).toBeVisible();
+
+    rerender(
+      <VersionsSheet
+        tenant="acme"
+        kind="skill"
+        id="sk_a"
+        name="Skill A"
+        current={120}
+        onClose={() => {}}
+      />,
+    );
+    expect(await screen.findByText("v120")).toBeVisible();
+    expect(screen.queryByText("v21")).toBeNull();
+    expect(screen.queryByText("Finding v119 #0")).toBeNull();
+  });
 });
