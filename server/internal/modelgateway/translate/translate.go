@@ -22,6 +22,7 @@ var (
 	ErrUpstreamFailed = errors.New("upstream reported a failed reply")
 	ErrEndedShort     = errors.New("upstream reply ended before it was complete")
 	ErrLoopDetected   = errors.New("model reply entered a repetition loop")
+	errStopRead       = errors.New("stop")
 )
 
 const (
@@ -134,6 +135,22 @@ func encoderFor(p wire.Protocol, w *wire.SSEWriter, r *Request, clk clock.Clock)
 	return &anthropicEncoder{w: w, model: model}
 }
 
+type streamDecoder interface {
+	decodeBytes(data []byte, borrow bool, emit func(Event)) (ended bool, err error)
+}
+
+func streamDecoderFor(p wire.Protocol) streamDecoder {
+	switch p {
+	case wire.Chat:
+		return &chatDecoder{}
+	case wire.Responses:
+		return &responsesDecoder{}
+	case wire.Gemini:
+		return &geminiDecoder{}
+	}
+	return &anthropicDecoder{}
+}
+
 func decoderFor(p wire.Protocol) func(data string, emit func(Event)) error {
 	switch p {
 	case wire.Chat:
@@ -149,35 +166,12 @@ func decoderFor(p wire.Protocol) func(data string, emit func(Event)) error {
 	return newAnthropicDecoder().decode
 }
 
-func upstreamEnds(p wire.Protocol, data string) bool {
-	if p == wire.Chat {
-		return strings.TrimSpace(data) == "[DONE]"
-	}
-	if p == wire.Gemini {
-		return geminiChunkEnds(data)
-	}
-	if !strings.Contains(data, `"type"`) {
-		return false
-	}
-	var v struct {
-		Type string `json:"type"`
-	}
-	if json.Unmarshal([]byte(data), &v) != nil {
-		return false
-	}
-	switch v.Type {
-	case "message_stop", "error", "response.completed", "response.incomplete", "response.failed":
-		return true
-	}
-	return false
-}
-
 func stopEnds(upstream wire.Protocol) bool {
 	return upstream == wire.Chat || upstream == wire.Gemini
 }
 
-func readTranslated(upstream wire.Protocol, body io.Reader, opt Options, onEvent func(Event), alive func()) (Outcome, error) {
-	dec := decoderFor(upstream)
+func readTranslated(upstream wire.Protocol, body io.Reader, opt Options, sw *wire.SSEWriter, onEvent func(Event), alive func()) (Outcome, error) {
+	dec := streamDecoderFor(upstream)
 	var out Outcome
 	var lg *loopguard.Guard
 	if opt.LoopGuard {
@@ -185,25 +179,25 @@ func readTranslated(upstream wire.Protocol, body io.Reader, opt Options, onEvent
 	}
 	looped := false
 	emit := func(ev Event) {
-		if looped {
+		if looped || (sw != nil && sw.Err() != nil) {
 			return
 		}
 		if lg != nil {
 			switch ev.Kind {
 			case KThink:
-				if lg.FeedThink(ev.Text) {
+				if lg.FeedThink(ev.textString()) {
 					looped = true
 					return
 				}
 			case KText:
-				if lg.FeedText(ev.Text) {
+				if lg.FeedText(ev.textString()) {
 					looped = true
 					return
 				}
 			case KToolStart:
 				lg.ResetTool()
 			case KToolArgs:
-				if lg.FeedToolArgs(ev.Text, false) {
+				if lg.FeedToolArgs(ev.textString(), false) {
 					looped = true
 					return
 				}
@@ -219,13 +213,23 @@ func readTranslated(upstream wire.Protocol, body io.Reader, opt Options, onEvent
 		}
 		onEvent(ev)
 	}
-	errStopRead := errors.New("stop")
-	onSSE := func(_, data string) error {
-		if upstreamEnds(upstream, data) {
+	onSSE := func(_ string, data []byte) error {
+		if sw != nil {
+			if werr := sw.Err(); werr != nil {
+				return werr
+			}
+		}
+		ended, derr := dec.decodeBytes(data, true, emit)
+		if ended {
 			out.Ended = true
 		}
-		if derr := dec(data, emit); derr != nil {
+		if derr != nil {
 			return derr
+		}
+		if sw != nil {
+			if werr := sw.Err(); werr != nil {
+				return werr
+			}
 		}
 		if looped {
 			return ErrLoopDetected
@@ -237,9 +241,9 @@ func readTranslated(upstream wire.Protocol, body io.Reader, opt Options, onEvent
 	}
 	var err error
 	if alive != nil {
-		err = wire.ReadSSEAlive(body, onSSE, alive)
+		err = wire.ReadSSEAliveBytes(body, onSSE, alive)
 	} else {
-		err = wire.ReadSSE(body, onSSE)
+		err = wire.ReadSSEBytes(body, onSSE)
 	}
 	if errors.Is(err, errStopRead) {
 		err = nil
@@ -266,7 +270,10 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 			enc.keepalive()
 		}
 	}
-	out, err := readTranslated(upstream, body, opt, enc.event, alive)
+	out, err := readTranslated(upstream, body, opt, sw, enc.event, alive)
+	if werr := sw.Err(); werr != nil {
+		return out, werr
+	}
 	switch {
 	case errors.Is(err, ErrLoopDetected):
 		enc.event(Event{Kind: KError, Text: loopDetectedText})
@@ -283,12 +290,15 @@ func Stream(client, upstream wire.Protocol, r *Request, body io.Reader, w http.R
 		return out, ErrEndedShort
 	}
 	enc.finish()
+	if werr := sw.Err(); werr != nil {
+		return out, werr
+	}
 	return out, nil
 }
 
 func Collect(client, upstream wire.Protocol, r *Request, body io.Reader, opt Options) ([]byte, Outcome, error) {
 	var col collector
-	out, err := readTranslated(upstream, body, opt, col.add, nil)
+	out, err := readTranslated(upstream, body, opt, nil, col.add, nil)
 	out.Said = saidAnything(col.res.Parts)
 	switch {
 	case errors.Is(err, ErrLoopDetected):

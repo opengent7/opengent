@@ -3,6 +3,7 @@
 package translate
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"regexp"
@@ -389,50 +390,342 @@ func buildAnthropic(r *Request, model string) []byte {
 type anthropicDecoder struct {
 	server map[int]bool
 	whole  map[int]bool
+	strBuf []byte
 }
 
 func newAnthropicDecoder() *anthropicDecoder {
-	return &anthropicDecoder{server: map[int]bool{}, whole: map[int]bool{}}
+	return &anthropicDecoder{}
 }
 
 func (d *anthropicDecoder) decode(data string, emit func(Event)) error {
-	var ev struct {
-		Type         string `json:"type"`
-		Index        int    `json:"index"`
-		ContentBlock struct {
-			Type  string          `json:"type"`
-			Input json.RawMessage `json:"input"`
-		} `json:"content_block"`
-		Delta struct {
-			Type string `json:"type"`
-		} `json:"delta"`
+	_, err := d.decodeBytes([]byte(data), false, emit)
+	return err
+}
+
+var (
+	anthDeltaPfx      = []byte(`{"type":"content_block_delta","index":`)
+	anthTextDeltaMid  = []byte(`,"delta":{"type":"text_delta","text":`)
+	anthThinkDeltaMid = []byte(`,"delta":{"type":"thinking_delta","thinking":`)
+	anthToolDeltaMid  = []byte(`,"delta":{"type":"input_json_delta","partial_json":`)
+)
+
+func (d *anthropicDecoder) tryFastDelta(data []byte, borrow bool, emit func(Event)) bool {
+	if len(d.server) > 0 || len(d.whole) > 0 {
+		return false
 	}
-	if json.Unmarshal([]byte(data), &ev) == nil {
-		switch ev.Type {
-		case "content_block_start":
-			d.server[ev.Index] = ev.ContentBlock.Type == "server_tool_use" || ev.ContentBlock.Type == "web_search_tool_result"
-			d.whole[ev.Index] = false
-			if ev.ContentBlock.Type == "tool_use" && fullInput(ev.ContentBlock.Input) {
-				if err := decodeAnthropic(data, emit); err != nil {
-					return err
-				}
-				d.whole[ev.Index] = true
-				emit(Event{Kind: KToolArgs, Text: string(ev.ContentBlock.Input)})
-				return nil
-			}
-			if d.server[ev.Index] {
-				return nil
-			}
-		case "content_block_delta", "content_block_stop":
-			if d.server[ev.Index] {
-				return nil
-			}
-			if d.whole[ev.Index] && ev.Delta.Type == "input_json_delta" {
-				return nil
+	if len(data) < len(anthDeltaPfx)+len(anthTextDeltaMid)+4 ||
+		data[len(data)-1] != '}' || data[len(data)-2] != '}' ||
+		!bytes.HasPrefix(data, anthDeltaPfx) {
+		return false
+	}
+	pos := len(anthDeltaPfx)
+	if pos >= len(data) || data[pos] < '0' || data[pos] > '9' {
+		return false
+	}
+	if data[pos] == '0' {
+		pos++
+	} else {
+		for pos < len(data) && data[pos] >= '0' && data[pos] <= '9' {
+			pos++
+		}
+		if pos-len(anthDeltaPfx) > 18 {
+			return false
+		}
+	}
+	rest := data[pos:]
+	var kind EventKind
+	var valStart int
+	switch {
+	case bytes.HasPrefix(rest, anthTextDeltaMid):
+		kind = KText
+		valStart = pos + len(anthTextDeltaMid)
+	case bytes.HasPrefix(rest, anthThinkDeltaMid):
+		kind = KThink
+		valStart = pos + len(anthThinkDeltaMid)
+	case bytes.HasPrefix(rest, anthToolDeltaMid):
+		kind = KToolArgs
+		valStart = pos + len(anthToolDeltaMid)
+	default:
+		return false
+	}
+	valEnd := len(data) - 2
+	if valEnd-valStart < 2 || data[valStart] != '"' || data[valEnd-1] != '"' {
+		return false
+	}
+	rawVal := data[valStart:valEnd]
+	inner := rawVal[1 : len(rawVal)-1]
+	simple := true
+	for _, c := range inner {
+		if c < 0x20 || c >= 0x80 || c == '"' || c == '\\' {
+			simple = false
+			break
+		}
+	}
+	if simple {
+		if len(inner) == 0 {
+			emit(Event{Kind: kind})
+			return true
+		}
+		if borrow {
+			emit(Event{Kind: kind, textBuf: inner, rawJSON: rawVal})
+		} else {
+			emit(Event{Kind: kind, Text: string(inner)})
+		}
+		return true
+	}
+	end, _, _, valid := wire.ScanJSONStringMeta(data, valStart)
+	if !valid || end != valEnd {
+		return false
+	}
+	out, uok := wire.AppendUnescapedJSONString(d.strBuf[:0], rawVal, 0)
+	if !uok {
+		return false
+	}
+	d.strBuf = out
+	if len(out) == 0 {
+		emit(Event{Kind: kind})
+	} else if borrow {
+		emit(Event{Kind: kind, textBuf: out})
+	} else {
+		emit(Event{Kind: kind, Text: string(out)})
+	}
+	d.strBuf = capScratch(d.strBuf)
+	return true
+}
+
+func (d *anthropicDecoder) decodeBytes(data []byte, borrow bool, emit func(Event)) (bool, error) {
+	if d.tryFastDelta(data, borrow, emit) {
+		return false, nil
+	}
+	var topBuf [12]wire.TopLevelField
+	n, overflow, ok := wire.ScanTopLevelFields(data, topBuf[:])
+	if !ok {
+		return false, nil
+	}
+	if overflow {
+		return d.decodeFull(data, emit)
+	}
+	var typeRaw, indexRaw, deltaRaw []byte
+	var hasType, hasIndex, hasDelta, hasFold bool
+	for i := range n {
+		f := topBuf[i]
+		switch {
+		case f.KeyEquals(data, "type"):
+			typeRaw, hasType = f.ValRaw(data), true
+		case f.KeyEquals(data, "index"):
+			indexRaw, hasIndex = f.ValRaw(data), true
+		case f.KeyEquals(data, "delta"):
+			deltaRaw, hasDelta = f.ValRaw(data), true
+		case f.KeyEquals(data, "message") || f.KeyEquals(data, "content_block") || f.KeyEquals(data, "usage"):
+			hasFold = true
+		case fieldMayFold(data, f):
+			if f.KeyEqualFold(data, "type") || f.KeyEqualFold(data, "index") ||
+				f.KeyEqualFold(data, "delta") || f.KeyEqualFold(data, "message") ||
+				f.KeyEqualFold(data, "content_block") || f.KeyEqualFold(data, "usage") {
+				hasFold = true
 			}
 		}
 	}
-	return decodeAnthropic(data, emit)
+	if hasFold {
+		return d.decodeFull(data, emit)
+	}
+	if !hasType {
+		return false, nil
+	}
+	ended := isUpstreamEndType(typeRaw)
+	if len(typeRaw) < 2 || typeRaw[0] != '"' {
+		return ended, nil
+	}
+	switch {
+	case wire.JSONStringEquals(typeRaw, "content_block_delta"):
+		idx := 0
+		if hasIndex {
+			var iok bool
+			idx, iok = parseJSONInt(indexRaw)
+			if !iok {
+				return d.decodeFull(data, emit)
+			}
+		}
+		if len(d.server) > 0 && d.server[idx] {
+			return false, nil
+		}
+		if !hasDelta || isJSONNull(deltaRaw) {
+			return false, nil
+		}
+		var dBuf [8]wire.TopLevelField
+		dn, dOver, dok := wire.ScanTopLevelFields(deltaRaw, dBuf[:])
+		if !dok || dOver {
+			return d.decodeFull(data, emit)
+		}
+		var dTypeRaw, textRaw, partialRaw, thinkRaw, sigRaw []byte
+		var dFold bool
+		for i := range dn {
+			f := dBuf[i]
+			switch {
+			case f.KeyEquals(deltaRaw, "type"):
+				dTypeRaw = f.ValRaw(deltaRaw)
+			case f.KeyEquals(deltaRaw, "text"):
+				textRaw = f.ValRaw(deltaRaw)
+			case f.KeyEquals(deltaRaw, "partial_json"):
+				partialRaw = f.ValRaw(deltaRaw)
+			case f.KeyEquals(deltaRaw, "thinking"):
+				thinkRaw = f.ValRaw(deltaRaw)
+			case f.KeyEquals(deltaRaw, "signature"):
+				sigRaw = f.ValRaw(deltaRaw)
+			case fieldMayFold(deltaRaw, f):
+				if f.KeyEqualFold(deltaRaw, "type") || f.KeyEqualFold(deltaRaw, "text") ||
+					f.KeyEqualFold(deltaRaw, "partial_json") || f.KeyEqualFold(deltaRaw, "thinking") ||
+					f.KeyEqualFold(deltaRaw, "signature") || f.KeyEqualFold(deltaRaw, "stop_reason") {
+					dFold = true
+				}
+			}
+		}
+		if dFold {
+			return d.decodeFull(data, emit)
+		}
+		switch {
+		case wire.JSONStringEquals(dTypeRaw, "text_delta"):
+			nextDst, txt, txtBuf, rawJSON, tok := decodeValidatedEventText(d.strBuf, textRaw, borrow)
+			if !tok {
+				return d.decodeFull(data, emit)
+			}
+			d.strBuf = nextDst
+			emit(Event{Kind: KText, Text: txt, textBuf: txtBuf, rawJSON: rawJSON})
+			d.strBuf = capScratch(d.strBuf)
+			return false, nil
+		case wire.JSONStringEquals(dTypeRaw, "input_json_delta"):
+			if len(d.whole) > 0 && d.whole[idx] {
+				return false, nil
+			}
+			nextDst, txt, txtBuf, rawJSON, tok := decodeValidatedEventText(d.strBuf, partialRaw, borrow)
+			if !tok {
+				return d.decodeFull(data, emit)
+			}
+			d.strBuf = nextDst
+			emit(Event{Kind: KToolArgs, Text: txt, textBuf: txtBuf, rawJSON: rawJSON})
+			d.strBuf = capScratch(d.strBuf)
+			return false, nil
+		case wire.JSONStringEquals(dTypeRaw, "thinking_delta"):
+			nextDst, txt, txtBuf, rawJSON, tok := decodeValidatedEventText(d.strBuf, thinkRaw, borrow)
+			if !tok {
+				return d.decodeFull(data, emit)
+			}
+			d.strBuf = nextDst
+			emit(Event{Kind: KThink, Text: txt, textBuf: txtBuf, rawJSON: rawJSON})
+			d.strBuf = capScratch(d.strBuf)
+			return false, nil
+		case wire.JSONStringEquals(dTypeRaw, "signature_delta"):
+			nextDst, txt, txtBuf, rawJSON, tok := decodeValidatedEventText(d.strBuf, sigRaw, borrow)
+			if !tok {
+				return d.decodeFull(data, emit)
+			}
+			d.strBuf = nextDst
+			emit(Event{Kind: KSig, Text: txt, textBuf: txtBuf, rawJSON: rawJSON})
+			d.strBuf = capScratch(d.strBuf)
+			return false, nil
+		default:
+			return false, nil
+		}
+	case wire.JSONStringEquals(typeRaw, "content_block_stop"),
+		wire.JSONStringEquals(typeRaw, "ping"),
+		wire.JSONStringEquals(typeRaw, "message_stop"):
+		return ended, nil
+	case wire.JSONStringEquals(typeRaw, "error"):
+		emit(Event{Kind: KError})
+		return true, nil
+	case wire.JSONStringEquals(typeRaw, "message_start"),
+		wire.JSONStringEquals(typeRaw, "content_block_start"),
+		wire.JSONStringEquals(typeRaw, "message_delta"):
+		_, err := d.decodeFull(data, emit)
+		return ended, err
+	default:
+		return ended, nil
+	}
+}
+
+type anthropicStreamEvent struct {
+	Type    string `json:"type"`
+	Message struct {
+		ID    string `json:"id"`
+		Model string `json:"model"`
+		Usage aUsage `json:"usage"`
+	} `json:"message"`
+	Index        int `json:"index"`
+	ContentBlock struct {
+		Type      string          `json:"type"`
+		ID        string          `json:"id"`
+		Name      string          `json:"name"`
+		Text      string          `json:"text"`
+		Thinking  string          `json:"thinking"`
+		Signature string          `json:"signature"`
+		Input     json.RawMessage `json:"input"`
+	} `json:"content_block"`
+	Delta struct {
+		Type        string `json:"type"`
+		Text        string `json:"text"`
+		PartialJSON string `json:"partial_json"`
+		Thinking    string `json:"thinking"`
+		Signature   string `json:"signature"`
+		StopReason  string `json:"stop_reason"`
+	} `json:"delta"`
+	Usage aUsage `json:"usage"`
+}
+
+func (d *anthropicDecoder) decodeFull(data []byte, emit func(Event)) (bool, error) {
+	var ev anthropicStreamEvent
+	if json.Unmarshal(data, &ev) != nil {
+		var typOnly struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(data, &typOnly) == nil {
+			switch typOnly.Type {
+			case "message_stop", "error", "response.completed", "response.incomplete", "response.failed":
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	ended := false
+	switch ev.Type {
+	case "message_stop", "error", "response.completed", "response.incomplete", "response.failed":
+		ended = true
+	}
+	switch ev.Type {
+	case "content_block_start":
+		isSrv := ev.ContentBlock.Type == "server_tool_use" || ev.ContentBlock.Type == "web_search_tool_result"
+		if isSrv {
+			if d.server == nil {
+				d.server = make(map[int]bool)
+			}
+			d.server[ev.Index] = true
+		} else if d.server != nil {
+			delete(d.server, ev.Index)
+		}
+		if d.whole != nil {
+			delete(d.whole, ev.Index)
+		}
+		if ev.ContentBlock.Type == "tool_use" && fullInput(ev.ContentBlock.Input) {
+			emit(Event{Kind: KToolStart, ID: ev.ContentBlock.ID, Name: ev.ContentBlock.Name})
+			if d.whole == nil {
+				d.whole = make(map[int]bool)
+			}
+			d.whole[ev.Index] = true
+			emit(Event{Kind: KToolArgs, Text: string(ev.ContentBlock.Input)})
+			return ended, nil
+		}
+		if isSrv {
+			return ended, nil
+		}
+	case "content_block_delta", "content_block_stop":
+		if len(d.server) > 0 && d.server[ev.Index] {
+			return ended, nil
+		}
+		if len(d.whole) > 0 && d.whole[ev.Index] && ev.Delta.Type == "input_json_delta" {
+			return ended, nil
+		}
+	}
+	emitAnthropicEvent(&ev, emit)
+	return ended, nil
 }
 
 func fullInput(in json.RawMessage) bool {
@@ -441,35 +734,15 @@ func fullInput(in json.RawMessage) bool {
 }
 
 func decodeAnthropic(data string, emit func(Event)) error {
-	var ev struct {
-		Type    string `json:"type"`
-		Message struct {
-			ID    string `json:"id"`
-			Model string `json:"model"`
-			Usage aUsage `json:"usage"`
-		} `json:"message"`
-		Index        int `json:"index"`
-		ContentBlock struct {
-			Type      string `json:"type"`
-			ID        string `json:"id"`
-			Name      string `json:"name"`
-			Text      string `json:"text"`
-			Thinking  string `json:"thinking"`
-			Signature string `json:"signature"`
-		} `json:"content_block"`
-		Delta struct {
-			Type        string `json:"type"`
-			Text        string `json:"text"`
-			PartialJSON string `json:"partial_json"`
-			Thinking    string `json:"thinking"`
-			Signature   string `json:"signature"`
-			StopReason  string `json:"stop_reason"`
-		} `json:"delta"`
-		Usage aUsage `json:"usage"`
-	}
+	var ev anthropicStreamEvent
 	if json.Unmarshal([]byte(data), &ev) != nil {
 		return nil
 	}
+	emitAnthropicEvent(&ev, emit)
+	return nil
+}
+
+func emitAnthropicEvent(ev *anthropicStreamEvent, emit func(Event)) {
 	switch ev.Type {
 	case "message_start":
 		emit(Event{Kind: KStart, MsgID: ev.Message.ID, Model: ev.Message.Model, Usage: ev.Message.Usage.usage()})
@@ -513,7 +786,6 @@ func decodeAnthropic(data string, emit func(Event)) error {
 	case "error":
 		emit(Event{Kind: KError})
 	}
-	return nil
 }
 
 type aUsage struct {
@@ -592,6 +864,30 @@ func stopToAnthropic(s string) string {
 	return "end_turn"
 }
 
+var (
+	anthropicPingPayload        = []byte(`{"type":"ping"}`)
+	anthropicMessageStopPayload = []byte(`{"type":"message_stop"}`)
+)
+
+func appendAnthropicUsage(b []byte, u Usage) []byte {
+	b = append(b, `{"input_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.Input), 10)
+	b = append(b, `,"output_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.Output), 10)
+	b = append(b, `,"cache_read_input_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.CacheRead), 10)
+	b = append(b, `,"cache_creation_input_tokens":`...)
+	b = strconv.AppendInt(b, int64(u.CacheWrite), 10)
+	if h := min(u.CacheWrite1h, u.CacheWrite); h > 0 {
+		b = append(b, `,"cache_creation":{"ephemeral_5m_input_tokens":`...)
+		b = strconv.AppendInt(b, int64(u.CacheWrite-h), 10)
+		b = append(b, `,"ephemeral_1h_input_tokens":`...)
+		b = strconv.AppendInt(b, int64(h), 10)
+		b = append(b, '}')
+	}
+	return append(b, '}')
+}
+
 type anthropicEncoder struct {
 	id      string
 	w       *wire.SSEWriter
@@ -601,7 +897,8 @@ type anthropicEncoder struct {
 	args    bool
 	fresh   bool
 	started bool
-	col     collector
+	meta    streamMeta
+	buf     []byte
 }
 
 func anthropicID(id string) string {
@@ -646,6 +943,11 @@ func rawCallID(mark, id string) string {
 
 var safeIDChars = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
+func (e *anthropicEncoder) emitBuf(name string, b []byte) {
+	_ = e.w.EventBytes(name, b)
+	e.buf = capScratch(b)
+}
+
 func (e *anthropicEncoder) start(ev Event) {
 	if e.started {
 		return
@@ -657,10 +959,14 @@ func (e *anthropicEncoder) start(ev Event) {
 	if model == "" {
 		model = e.model
 	}
-	e.w.Event("message_start", map[string]any{"type": "message_start", "message": map[string]any{
-		"id": id, "type": "message", "role": "assistant", "model": model, "content": []any{},
-		"stop_reason": nil, "stop_sequence": nil, "usage": ev.Usage.anthropic(),
-	}})
+	b := append(e.buf[:0], `{"message":{"content":[],"id":`...)
+	b = appendJSONString(b, id)
+	b = append(b, `,"model":`...)
+	b = appendJSONString(b, model)
+	b = append(b, `,"role":"assistant","stop_reason":null,"stop_sequence":null,"type":"message","usage":`...)
+	b = appendAnthropicUsage(b, ev.Usage)
+	b = append(b, `},"type":"message_start"}`...)
+	e.emitBuf("message_start", b)
 }
 
 func (e *anthropicEncoder) close() {
@@ -668,25 +974,57 @@ func (e *anthropicEncoder) close() {
 		return
 	}
 	if e.open == ToolCall && !e.args {
-		e.w.Event("content_block_delta", map[string]any{
-			"type": "content_block_delta", "index": e.index,
-			"delta": map[string]any{"type": "input_json_delta", "partial_json": "{}"},
-		})
+		b := append(e.buf[:0], `{"delta":{"partial_json":"{}","type":"input_json_delta"},"index":`...)
+		b = strconv.AppendInt(b, int64(e.index), 10)
+		b = append(b, `,"type":"content_block_delta"}`...)
+		e.emitBuf("content_block_delta", b)
 	}
-	e.w.Event("content_block_stop", map[string]any{"type": "content_block_stop", "index": e.index})
+	b := append(e.buf[:0], `{"index":`...)
+	b = strconv.AppendInt(b, int64(e.index), 10)
+	b = append(b, `,"type":"content_block_stop"}`...)
+	e.emitBuf("content_block_stop", b)
 	e.index++
 	e.open = ""
 }
 
-func (e *anthropicEncoder) openBlock(k Kind, block map[string]any) {
-	if e.open == k && k != ToolCall {
+func (e *anthropicEncoder) openTextBlock() {
+	if e.open == Text {
 		return
 	}
 	e.close()
 	e.args, e.fresh = false, false
-	block["type"] = map[Kind]string{Text: "text", Thinking: "thinking", ToolCall: "tool_use"}[k]
-	e.w.Event("content_block_start", map[string]any{"type": "content_block_start", "index": e.index, "content_block": block})
-	e.open = k
+	b := append(e.buf[:0], `{"content_block":{"text":"","type":"text"},"index":`...)
+	b = strconv.AppendInt(b, int64(e.index), 10)
+	b = append(b, `,"type":"content_block_start"}`...)
+	e.emitBuf("content_block_start", b)
+	e.open = Text
+}
+
+func (e *anthropicEncoder) openThinkingBlock() {
+	if e.open == Thinking {
+		return
+	}
+	e.close()
+	e.args, e.fresh = false, false
+	b := append(e.buf[:0], `{"content_block":{"thinking":"","type":"thinking"},"index":`...)
+	b = strconv.AppendInt(b, int64(e.index), 10)
+	b = append(b, `,"type":"content_block_start"}`...)
+	e.emitBuf("content_block_start", b)
+	e.open = Thinking
+}
+
+func (e *anthropicEncoder) openToolBlock(outID, name string) {
+	e.close()
+	e.args, e.fresh = false, false
+	b := append(e.buf[:0], `{"content_block":{"id":`...)
+	b = appendJSONString(b, outID)
+	b = append(b, `,"input":{},"name":`...)
+	b = appendJSONString(b, name)
+	b = append(b, `,"type":"tool_use"},"index":`...)
+	b = strconv.AppendInt(b, int64(e.index), 10)
+	b = append(b, `,"type":"content_block_start"}`...)
+	e.emitBuf("content_block_start", b)
+	e.open = ToolCall
 }
 
 func (e *anthropicEncoder) thinking() {
@@ -694,11 +1032,7 @@ func (e *anthropicEncoder) thinking() {
 		e.close()
 		e.fresh = false
 	}
-	e.openBlock(Thinking, map[string]any{"thinking": ""})
-}
-
-func (e *anthropicEncoder) delta(d map[string]any) {
-	e.w.Event("content_block_delta", map[string]any{"type": "content_block_delta", "index": e.index, "delta": d})
+	e.openThinkingBlock()
 }
 
 func (e *anthropicEncoder) event(ev Event) {
@@ -709,47 +1043,69 @@ func (e *anthropicEncoder) event(ev Event) {
 	case KStart:
 		e.start(ev)
 	case KText:
-		if ev.Text == "" {
+		if !ev.hasText() {
 			return
 		}
-		e.openBlock(Text, map[string]any{"text": ""})
-		e.delta(map[string]any{"type": "text_delta", "text": ev.Text})
+		e.openTextBlock()
+		b := append(e.buf[:0], `{"delta":{"text":`...)
+		b = ev.appendJSONText(b)
+		b = append(b, `,"type":"text_delta"},"index":`...)
+		b = strconv.AppendInt(b, int64(e.index), 10)
+		b = append(b, `,"type":"content_block_delta"}`...)
+		e.emitBuf("content_block_delta", b)
 	case KThinkStart:
 		e.fresh = true
-		e.col.add(ev)
 		return
 	case KThink:
-		if ev.Text == "" {
+		if !ev.hasText() {
 			return
 		}
 		e.thinking()
-		e.delta(map[string]any{"type": "thinking_delta", "thinking": ev.Text})
+		b := append(e.buf[:0], `{"delta":{"thinking":`...)
+		b = ev.appendJSONText(b)
+		b = append(b, `,"type":"thinking_delta"},"index":`...)
+		b = strconv.AppendInt(b, int64(e.index), 10)
+		b = append(b, `,"type":"content_block_delta"}`...)
+		e.emitBuf("content_block_delta", b)
 	case KSig:
 		if e.open == Thinking || e.fresh {
 			e.thinking()
-			e.delta(map[string]any{"type": "signature_delta", "signature": ev.Text})
+			b := append(e.buf[:0], `{"delta":{"signature":`...)
+			b = ev.appendJSONText(b)
+			b = append(b, `,"type":"signature_delta"},"index":`...)
+			b = strconv.AppendInt(b, int64(e.index), 10)
+			b = append(b, `,"type":"content_block_delta"}`...)
+			e.emitBuf("content_block_delta", b)
 		}
 	case KToolStart:
 		id := ev.ID
 		if id == "" {
 			id = "toolu_" + newID()
 		}
-		e.openBlock(ToolCall, map[string]any{"id": anthropicOutID(id), "name": ev.Name, "input": map[string]any{}})
+		e.openToolBlock(anthropicOutID(id), ev.Name)
 	case KToolArgs:
-		if e.open == ToolCall && ev.Text != "" {
+		if e.open == ToolCall && ev.hasText() {
 			e.args = true
-			e.delta(map[string]any{"type": "input_json_delta", "partial_json": ev.Text})
+			b := append(e.buf[:0], `{"delta":{"partial_json":`...)
+			b = ev.appendJSONText(b)
+			b = append(b, `,"type":"input_json_delta"},"index":`...)
+			b = strconv.AppendInt(b, int64(e.index), 10)
+			b = append(b, `,"type":"content_block_delta"}`...)
+			e.emitBuf("content_block_delta", b)
 		}
 	case KError:
 		e.close()
-		e.w.Event("error", map[string]any{"type": "error", "error": map[string]any{"type": "api_error", "message": errorEventText(ev)}})
+		b := append(e.buf[:0], `{"error":{"message":`...)
+		b = appendJSONString(b, errorEventText(ev))
+		b = append(b, `,"type":"api_error"},"type":"error"}`...)
+		e.emitBuf("error", b)
 	}
-	e.col.add(ev)
+	e.meta.add(ev)
 }
 
 // external: Anthropic SSE ping events are skipped by SDKs while resetting Claude Code's stream watchdog.
 func (e *anthropicEncoder) keepalive() {
-	e.w.Event("ping", map[string]any{"type": "ping"})
+	_ = e.w.EventBytes("ping", anthropicPingPayload)
 }
 
 func (e *anthropicEncoder) finish() {
@@ -757,13 +1113,13 @@ func (e *anthropicEncoder) finish() {
 		e.start(Event{})
 	}
 	e.close()
-	res := e.col.finish()
-	e.w.Event("message_delta", map[string]any{
-		"type":  "message_delta",
-		"delta": map[string]any{"stop_reason": stopToAnthropic(res.Stop), "stop_sequence": nil},
-		"usage": res.Usage.anthropic(),
-	})
-	e.w.Event("message_stop", map[string]any{"type": "message_stop"})
+	b := append(e.buf[:0], `{"delta":{"stop_reason":`...)
+	b = appendJSONString(b, stopToAnthropic(e.meta.finalStop()))
+	b = append(b, `,"stop_sequence":null},"type":"message_delta","usage":`...)
+	b = appendAnthropicUsage(b, e.meta.usage)
+	b = append(b, '}')
+	e.emitBuf("message_delta", b)
+	_ = e.w.EventBytes("message_stop", anthropicMessageStopPayload)
 }
 
 const interruptedToolResult = "[The result of this tool call is unavailable: the turn was interrupted.]"

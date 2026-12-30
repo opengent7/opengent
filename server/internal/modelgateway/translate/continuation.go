@@ -90,10 +90,10 @@ func StreamContinued(
 	looped := false
 
 	runRound := func(body io.Reader, round int) (ended, failed bool, readErr error) {
-		dec := decoderFor(upstream)
+		dec := streamDecoderFor(upstream)
 		stripCheck := round > 0
 		emit := func(ev Event) {
-			if looped {
+			if looped || sw.Err() != nil {
 				return
 			}
 			if round > 0 && ev.Kind == KStart {
@@ -102,29 +102,32 @@ func StreamContinued(
 			if ev.Kind == KToolStart || ev.Kind == KToolArgs {
 				hasToolCall = true
 			}
-			if stripCheck && ev.Kind == KText && ev.Text != "" {
+			if stripCheck && ev.Kind == KText && ev.hasText() {
 				stripCheck = false
-				ev.Text = trimContinuationOverlap(acc.String(), ev.Text)
-				if ev.Text == "" {
+				trimmed := trimContinuationOverlap(acc.String(), ev.textString())
+				if trimmed == "" {
 					return
 				}
+				ev.Text = trimmed
+				ev.textBuf = nil
+				ev.rawJSON = nil
 			}
 			if lg != nil {
 				switch ev.Kind {
 				case KThink:
-					if lg.FeedThink(ev.Text) {
+					if lg.FeedThink(ev.textString()) {
 						looped = true
 						return
 					}
 				case KText:
-					if lg.FeedText(ev.Text) {
+					if lg.FeedText(ev.textString()) {
 						looped = true
 						return
 					}
 				case KToolStart:
 					lg.ResetTool()
 				case KToolArgs:
-					if lg.FeedToolArgs(ev.Text, false) {
+					if lg.FeedToolArgs(ev.textString(), false) {
 						looped = true
 						return
 					}
@@ -134,11 +137,11 @@ func StreamContinued(
 			case KText:
 				said = true
 				if !accOverflow {
-					if acc.Len()+len(ev.Text) > maxContinuationAccBytes {
+					if acc.Len()+ev.textLen() > maxContinuationAccBytes {
 						accOverflow = true
 						acc.Reset()
 					} else {
-						acc.WriteString(ev.Text)
+						ev.writeTextTo(&acc)
 					}
 				}
 			case KToolStart:
@@ -155,13 +158,19 @@ func StreamContinued(
 				enc.keepalive()
 			}
 		}
-		errStopRead := errors.New("stop")
-		readErr = wire.ReadSSEAlive(body, func(_, data string) error {
-			if upstreamEnds(upstream, data) {
+		readErr = wire.ReadSSEAliveBytes(body, func(_ string, data []byte) error {
+			if werr := sw.Err(); werr != nil {
+				return werr
+			}
+			chunkEnded, derr := dec.decodeBytes(data, true, emit)
+			if chunkEnded {
 				ended = true
 			}
-			if derr := dec(data, emit); derr != nil {
+			if derr != nil {
 				return derr
+			}
+			if werr := sw.Err(); werr != nil {
+				return werr
 			}
 			if looped {
 				return ErrLoopDetected
@@ -179,7 +188,7 @@ func StreamContinued(
 
 	ended, failed, err := runRound(first, 0)
 	for round := 1; round <= MaxStreamContinuations; round++ {
-		if errors.Is(err, ErrLoopDetected) || failed || (err == nil && ended) {
+		if sw.Err() != nil || errors.Is(err, ErrLoopDetected) || failed || (err == nil && ended) {
 			break
 		}
 		if resume == nil || hasToolCall || accOverflow || acc.Len() == 0 {
@@ -196,6 +205,9 @@ func StreamContinued(
 		Ended:  ended,
 		Failed: failed,
 		Said:   said,
+	}
+	if werr := sw.Err(); werr != nil {
+		return out, werr
 	}
 	switch {
 	case errors.Is(err, ErrLoopDetected):
@@ -214,6 +226,9 @@ func StreamContinued(
 		return out, ErrEndedShort
 	}
 	enc.finish()
+	if werr := sw.Err(); werr != nil {
+		return out, werr
+	}
 	return out, nil
 }
 
