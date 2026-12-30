@@ -1066,3 +1066,315 @@ func TestPreviewProxyPoolLifecycleAndBoundaryMatrix(t *testing.T) {
 		})
 	})
 }
+
+func TestPreviewProxyBatchPromotionFastPathAndRebuildBounds(t *testing.T) {
+	cert := benchSelfSignedCert(t, "preview-batch-rebuild")
+	streams := &benchCountingStreams{addr: "127.0.0.1:1"}
+	streams.gen.Store("local:1")
+
+	build1024 := func(t *testing.T) (*previewProxy, []*previewTransportPool, []previewRoute) {
+		t.Helper()
+		p := newTestPreviewPoolProxy(t, cert, streams)
+		const total = previewPoolMaxGlobal
+		routes := make([]previewRoute, total)
+		pools := make([]*previewTransportPool, total)
+		for i := range total {
+			routes[i] = previewRoute{
+				Route: Route{
+					InstanceID: fmt.Sprintf("ins_%026d", i/16),
+					NodeID:     fmt.Sprintf("nod_%d", i/16),
+					Run:        RunGeneration{RuntimeID: "rt_1"},
+				},
+				port: 3000 + (i % 16),
+			}
+			pools[i] = p.poolForWithGen(routes[i], "local:1", true)
+		}
+		return p, pools, routes
+	}
+
+	t.Run("sequential_1024_subsecond_hits_use_front_fast_path_and_evict_exact_oldest", func(t *testing.T) {
+		p, pools, _ := build1024(t)
+		now := p.monotonicNowNano()
+		base := now - int64(500*time.Millisecond)
+		p.poolMu.Lock()
+		p.globalLRU.Init()
+		for _, instSet := range p.poolsByInst {
+			instSet.lru.Init()
+		}
+		for i := len(pools) - 1; i >= 0; i-- {
+			ts := base + int64(i)*1000
+			pools[i].lastUsedNano.Store(ts)
+			pools[i].accessedNano.Store(base + int64(200*time.Millisecond) + int64(i)*1000)
+			pools[i].globalElem = p.globalLRU.PushBack(pools[i])
+			pools[i].instElem = p.poolsByInst[pools[i].key.instanceID].lru.PushBack(pools[i])
+		}
+		p.lastLRUTouchNano = base + int64(len(pools))*1000
+		p.poolMu.Unlock()
+		assertPreviewPoolInvariants(t, p)
+
+		incoming := previewRoute{
+			Route: Route{InstanceID: ids.New(ids.Instance), NodeID: "nod_new", Run: RunGeneration{RuntimeID: "rt_1"}},
+			port:  5173,
+		}
+		newPool := p.poolForWithGen(incoming, "local:1", true)
+		assertPreviewPoolInvariants(t, p)
+
+		if !pools[0].invalidated.Load() {
+			t.Fatal("expected pool[0] (oldest sub-second access) to be evicted")
+		}
+		for i := 1; i < len(pools); i++ {
+			if pools[i].invalidated.Load() {
+				t.Fatalf("unexpected eviction of newer pool[%d]", i)
+			}
+		}
+		if newPool.invalidated.Load() {
+			t.Fatal("incoming pool unexpectedly invalidated")
+		}
+	})
+
+	t.Run("adversarial_out_of_order_1024_subsecond_hits_trigger_rebuild_and_evict_exact_oldest", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			pattern func(i, n int) int
+		}{
+			{
+				name:    "reversed_access_order",
+				pattern: func(i, n int) int { return n - 1 - i },
+			},
+			{
+				name: "interleaved_access_order",
+				pattern: func(i, n int) int {
+					if i%2 == 0 {
+						return (n - 1) - i/2
+					}
+					return i / 2
+				},
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p, pools, _ := build1024(t)
+				now := p.monotonicNowNano()
+				base := now - int64(500*time.Millisecond)
+				oldestIdx := 0
+				oldestRank := len(pools) + 1
+
+				p.poolMu.Lock()
+				p.globalLRU.Init()
+				for _, instSet := range p.poolsByInst {
+					instSet.lru.Init()
+				}
+				for i := len(pools) - 1; i >= 0; i-- {
+					ts := base + int64(i)*1000
+					rank := tc.pattern(i, len(pools))
+					if rank < oldestRank {
+						oldestRank = rank
+						oldestIdx = i
+					}
+					pools[i].lastUsedNano.Store(ts)
+					pools[i].accessedNano.Store(base + int64(200*time.Millisecond) + int64(rank)*1000)
+					pools[i].globalElem = p.globalLRU.PushBack(pools[i])
+					pools[i].instElem = p.poolsByInst[pools[i].key.instanceID].lru.PushBack(pools[i])
+				}
+				p.lastLRUTouchNano = base + int64(len(pools))*1000
+				p.poolMu.Unlock()
+				assertPreviewPoolInvariants(t, p)
+
+				incoming := previewRoute{
+					Route: Route{InstanceID: ids.New(ids.Instance), NodeID: "nod_new", Run: RunGeneration{RuntimeID: "rt_1"}},
+					port:  5173,
+				}
+				_ = p.poolForWithGen(incoming, "local:1", true)
+				assertPreviewPoolInvariants(t, p)
+
+				if !pools[oldestIdx].invalidated.Load() {
+					t.Fatalf("expected pool[%d] (min rank %d) to be evicted", oldestIdx, oldestRank)
+				}
+				for i := range pools {
+					if i == oldestIdx {
+						continue
+					}
+					if pools[i].invalidated.Load() {
+						t.Fatalf("unexpected eviction of pool[%d] (oldest was %d)", i, oldestIdx)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("adversarial_out_of_order_per_instance_64_cap_rebuild_preserves_both_lrus", func(t *testing.T) {
+		p := newTestPreviewPoolProxy(t, cert, streams)
+		instHot := ids.New(ids.Instance)
+		instPools := make([]*previewTransportPool, previewPoolMaxPerInstance)
+		for portIdx := range previewPoolMaxPerInstance {
+			r := previewRoute{
+				Route: Route{InstanceID: instHot, NodeID: "nod_hot", Run: RunGeneration{RuntimeID: "rt_1"}},
+				port:  3000 + portIdx,
+			}
+			instPools[portIdx] = p.poolForWithGen(r, "local:1", true)
+		}
+		for other := range 512 {
+			r := previewRoute{
+				Route: Route{InstanceID: fmt.Sprintf("ins_%026d", other), NodeID: "nod_bg", Run: RunGeneration{RuntimeID: "rt_1"}},
+				port:  5173,
+			}
+			_ = p.poolForWithGen(r, "local:1", true)
+		}
+
+		now := p.monotonicNowNano()
+		base := now - int64(500*time.Millisecond)
+		bgPools := make([]*previewTransportPool, 0, 512)
+		p.poolMu.Lock()
+		for _, pool := range p.pools {
+			if pool.key.instanceID != instHot {
+				bgPools = append(bgPools, pool)
+			}
+		}
+		p.globalLRU.Init()
+		for _, instSet := range p.poolsByInst {
+			instSet.lru.Init()
+		}
+		bgTS := base + int64(len(instPools))*1000
+		for _, pool := range bgPools {
+			pool.lastUsedNano.Store(bgTS)
+			pool.accessedNano.Store(bgTS)
+			pool.globalElem = p.globalLRU.PushBack(pool)
+			pool.instElem = p.poolsByInst[pool.key.instanceID].lru.PushBack(pool)
+		}
+		for i := len(instPools) - 1; i >= 0; i-- {
+			ts := base + int64(i)*1000
+			acc := base + int64(200*time.Millisecond) + int64(len(instPools)-1-i)*1000
+			instPools[i].lastUsedNano.Store(ts)
+			instPools[i].accessedNano.Store(acc)
+			instPools[i].globalElem = p.globalLRU.PushBack(instPools[i])
+			instPools[i].instElem = p.poolsByInst[instHot].lru.PushBack(instPools[i])
+		}
+		p.lastLRUTouchNano = bgTS
+		p.poolMu.Unlock()
+		assertPreviewPoolInvariants(t, p)
+
+		incoming := previewRoute{
+			Route: Route{InstanceID: instHot, NodeID: "nod_hot", Run: RunGeneration{RuntimeID: "rt_1"}},
+			port:  3000 + previewPoolMaxPerInstance,
+		}
+		_ = p.poolForWithGen(incoming, "local:1", true)
+		assertPreviewPoolInvariants(t, p)
+
+		oldest := instPools[len(instPools)-1]
+		if !oldest.invalidated.Load() {
+			t.Fatal("expected per-instance oldest reversed pool to be evicted")
+		}
+		for i := 0; i < len(instPools)-1; i++ {
+			if instPools[i].invalidated.Load() {
+				t.Fatalf("unexpected per-instance eviction of pool[%d]", i)
+			}
+		}
+	})
+
+	t.Run("adversarial_out_of_order_1024_tail_sweep_zero_and_partial_expired", func(t *testing.T) {
+		for _, expiredCount := range []int{0, 10} {
+			t.Run(fmt.Sprintf("expired=%d", expiredCount), func(t *testing.T) {
+				p, pools, _ := build1024(t)
+				now := p.monotonicNowNano()
+				expiredBase := now - int64(instancePoolIdleEvictAfter) - int64(500*time.Millisecond)
+				freshBase := now - int64(instancePoolIdleEvictAfter) + int64(100*time.Millisecond)
+
+				p.poolMu.Lock()
+				p.globalLRU.Init()
+				for _, instSet := range p.poolsByInst {
+					instSet.lru.Init()
+				}
+				for i := len(pools) - 1; i >= 0; i-- {
+					ts := expiredBase + int64(i)*1000
+					pools[i].lastUsedNano.Store(ts)
+					if i < expiredCount {
+						pools[i].accessedNano.Store(ts)
+					} else {
+						pools[i].accessedNano.Store(freshBase + int64(len(pools)-1-i)*1000)
+					}
+					pools[i].globalElem = p.globalLRU.PushBack(pools[i])
+					pools[i].instElem = p.poolsByInst[pools[i].key.instanceID].lru.PushBack(pools[i])
+				}
+				p.lastLRUTouchNano = expiredBase + int64(len(pools))*1000
+				p.poolMu.Unlock()
+				assertPreviewPoolInvariants(t, p)
+
+				p.lastSweepNano.Store(now - int64(2*instancePoolSweepInterval))
+				p.maybeSweepIdlePools(now)
+				assertPreviewPoolInvariants(t, p)
+
+				p.poolMu.RLock()
+				remaining := len(p.pools)
+				p.poolMu.RUnlock()
+				if remaining != len(pools)-expiredCount {
+					t.Fatalf("remaining = %d, want %d", remaining, len(pools)-expiredCount)
+				}
+				for i := range expiredCount {
+					if !pools[i].invalidated.Load() {
+						t.Fatalf("expected expired pool[%d] evicted", i)
+					}
+				}
+				for i := expiredCount; i < len(pools); i++ {
+					if pools[i].invalidated.Load() {
+						t.Fatalf("expected fresh-accessed pool[%d] retained", i)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("adversarial_out_of_order_1024_pending_invalidated_full_scan_rebuilds", func(t *testing.T) {
+		localStreams := &benchCountingStreams{addr: "127.0.0.1:1"}
+		localStreams.gen.Store("local:1")
+		p := newTestPreviewPoolProxy(t, cert, localStreams)
+		const total = previewPoolMaxGlobal
+		routes := make([]previewRoute, total)
+		pools := make([]*previewTransportPool, total)
+		for i := range total {
+			routes[i] = previewRoute{
+				Route: Route{
+					InstanceID: fmt.Sprintf("ins_%026d", i/16),
+					NodeID:     fmt.Sprintf("nod_%d", i/16),
+					Run:        RunGeneration{RuntimeID: "rt_1"},
+				},
+				port: 3000 + (i % 16),
+			}
+			pools[i] = p.poolForWithGen(routes[i], "local:1", true)
+		}
+
+		now := p.monotonicNowNano()
+		expiredBase := now - int64(instancePoolIdleEvictAfter) - int64(500*time.Millisecond)
+		freshBase := now - int64(instancePoolIdleEvictAfter) + int64(100*time.Millisecond)
+		p.poolMu.Lock()
+		p.globalLRU.Init()
+		for _, instSet := range p.poolsByInst {
+			instSet.lru.Init()
+		}
+		for i := len(pools) - 1; i >= 0; i-- {
+			ts := expiredBase + int64(i)*1000
+			pools[i].lastUsedNano.Store(ts)
+			pools[i].accessedNano.Store(freshBase + int64(len(pools)-1-i)*1000)
+			pools[i].globalElem = p.globalLRU.PushBack(pools[i])
+			pools[i].instElem = p.poolsByInst[pools[i].key.instanceID].lru.PushBack(pools[i])
+		}
+		p.lastLRUTouchNano = expiredBase + int64(len(pools))*1000
+		p.poolMu.Unlock()
+		assertPreviewPoolInvariants(t, p)
+
+		midIdx := 512
+		localStreams.gen.Store("local:2")
+		if p.verifyPoolGeneration(pools[midIdx], routes[midIdx]) {
+			t.Fatal("expected mid pool invalidated")
+		}
+
+		p.lastSweepNano.Store(now - int64(2*instancePoolSweepInterval))
+		p.maybeSweepIdlePools(now)
+		assertPreviewPoolInvariants(t, p)
+
+		p.poolMu.RLock()
+		remaining := len(p.pools)
+		p.poolMu.RUnlock()
+		if remaining != total-1 || !pools[midIdx].invalidated.Load() {
+			t.Fatalf("unexpected pending-scan state: remaining=%d want=%d midInv=%v", remaining, total-1, pools[midIdx].invalidated.Load())
+		}
+	})
+}

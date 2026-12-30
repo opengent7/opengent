@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"container/list"
 	"context"
 	"crypto/hmac"
@@ -686,35 +687,97 @@ func (p *previewProxy) touchPoolFrontLocked(pool *previewTransportPool, touchNan
 	}
 }
 
-func moveElemByTimestamp(l *list.List, elem *list.Element, ts int64) {
+type previewLRUSortEntry struct {
+	pool *previewTransportPool
+	ts   int64
+}
+
+func moveElemByTimestamp(l *list.List, elem *list.Element, ts int64) int {
 	if elem == nil {
-		return
+		return 0
 	}
+	if front := l.Front(); front != nil && front != elem {
+		if ts >= front.Value.(*previewTransportPool).lastUsedNano.Load() {
+			l.MoveToFront(elem)
+			return 0
+		}
+	}
+	steps := 0
 	cursor := elem.Prev()
 	for cursor != nil && cursor.Value.(*previewTransportPool).lastUsedNano.Load() <= ts {
 		cursor = cursor.Prev()
+		steps++
 	}
 	if cursor == nil {
 		l.MoveToFront(elem)
 	} else if cursor != elem.Prev() {
 		l.MoveAfter(elem, cursor)
 	}
+	return steps
 }
 
-func (p *previewProxy) promotePoolToTimestampLocked(pool *previewTransportPool, ts int64) {
+func (p *previewProxy) promotePoolToTimestampLocked(pool *previewTransportPool, ts int64) int {
 	if ts > p.lastLRUTouchNano {
 		p.lastLRUTouchNano = ts
 	}
 	pool.lastUsedNano.Store(ts)
 	recordAccessedNano(pool, ts)
-	moveElemByTimestamp(&p.globalLRU, pool.globalElem, ts)
+	steps := moveElemByTimestamp(&p.globalLRU, pool.globalElem, ts)
 	if instSet := p.poolsByInst[pool.key.instanceID]; instSet != nil {
-		moveElemByTimestamp(&instSet.lru, pool.instElem, ts)
+		steps += moveElemByTimestamp(&instSet.lru, pool.instElem, ts)
+	}
+	return steps
+}
+
+func (p *previewProxy) rebuildAllLRUsLocked(clampMax int64) {
+	n := p.globalLRU.Len()
+	if n == 0 {
+		return
+	}
+	entries := make([]previewLRUSortEntry, 0, n)
+	maxTS := p.lastLRUTouchNano
+	for elem := p.globalLRU.Front(); elem != nil; elem = elem.Next() {
+		pool := elem.Value.(*previewTransportPool)
+		last := pool.lastUsedNano.Load()
+		ts := max(last, pool.accessedNano.Load())
+		if clampMax > 0 && ts > clampMax {
+			ts = clampMax
+		}
+		if ts < last {
+			ts = last
+		}
+		pool.lastUsedNano.Store(ts)
+		recordAccessedNano(pool, ts)
+		if ts > maxTS {
+			maxTS = ts
+		}
+		entries = append(entries, previewLRUSortEntry{pool: pool, ts: ts})
+	}
+	p.lastLRUTouchNano = maxTS
+
+	slices.SortStableFunc(entries, func(a, b previewLRUSortEntry) int {
+		return cmp.Compare(b.ts, a.ts)
+	})
+
+	p.globalLRU.Init()
+	for _, instSet := range p.poolsByInst {
+		instSet.lru.Init()
+	}
+	for _, entry := range entries {
+		pool := entry.pool
+		pool.globalElem = p.globalLRU.PushBack(pool)
+		if instSet := p.poolsByInst[pool.key.instanceID]; instSet != nil {
+			pool.instElem = instSet.lru.PushBack(pool)
+		} else {
+			pool.instElem = nil
+		}
 	}
 }
 
 func (p *previewProxy) evictLRUVictimLocked(lru *list.List, touchNano int64) *previewTransportPool {
 	maxPromotions := lru.Len()
+	walkBudget := max(p.globalLRU.Len(), maxPromotions)
+	walkSteps := 0
 	for range maxPromotions {
 		back := lru.Back()
 		if back == nil {
@@ -732,7 +795,11 @@ func (p *previewProxy) evictLRUVictimLocked(lru *list.List, touchNano int64) *pr
 		}
 		if acc > last {
 			if prev := back.Prev(); prev != nil && acc >= prev.Value.(*previewTransportPool).lastUsedNano.Load() {
-				p.promotePoolToTimestampLocked(victim, acc)
+				walkSteps += p.promotePoolToTimestampLocked(victim, acc)
+				if walkSteps > walkBudget {
+					p.rebuildAllLRUsLocked(touchNano)
+					break
+				}
 				continue
 			}
 		}
@@ -918,6 +985,9 @@ func (p *previewProxy) maybeSweepIdlePools(nowNano int64) {
 	var stale []*previewTransportPool
 	p.poolMu.Lock()
 	if p.hasPendingInvalidated.Swap(false) {
+		walkBudget := p.globalLRU.Len()
+		walkSteps := 0
+		needsRebuild := false
 		for _, candidate := range p.pools {
 			if candidate.invalidated.Load() {
 				if stale == nil {
@@ -935,12 +1005,23 @@ func (p *previewProxy) maybeSweepIdlePools(nowNano int64) {
 				p.removePoolLocked(candidate)
 				stale = append(stale, candidate)
 			} else if time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
-				p.promotePoolToTimestampLocked(candidate, eff)
+				if !needsRebuild {
+					walkSteps += p.promotePoolToTimestampLocked(candidate, eff)
+					if walkSteps > walkBudget {
+						needsRebuild = true
+					}
+				}
 			}
+		}
+		if needsRebuild {
+			p.rebuildAllLRUsLocked(0)
 		}
 	} else {
 		maxPromotions := p.globalLRU.Len()
+		walkBudget := maxPromotions
+		walkSteps := 0
 		promotions := 0
+		rebuilt := false
 		for {
 			elem := p.globalLRU.Back()
 			if elem == nil {
@@ -961,11 +1042,15 @@ func (p *previewProxy) maybeSweepIdlePools(nowNano int64) {
 			}
 			eff := max(last, candidate.accessedNano.Load())
 			if time.Duration(nowNano-eff) <= instancePoolIdleEvictAfter {
-				if promotions >= maxPromotions {
+				if rebuilt || promotions >= maxPromotions {
 					break
 				}
 				promotions++
-				p.promotePoolToTimestampLocked(candidate, eff)
+				walkSteps += p.promotePoolToTimestampLocked(candidate, eff)
+				if walkSteps > walkBudget {
+					p.rebuildAllLRUsLocked(0)
+					rebuilt = true
+				}
 				continue
 			}
 			if stale == nil {

@@ -121,6 +121,118 @@ func BenchmarkPreviewProxyMaybeSweepIdlePools(b *testing.B) {
 			b.StartTimer()
 		}
 	})
+
+	b.Run("N=1024/BatchPromoteOutOfOrderZeroExpired", func(b *testing.B) {
+		p, routes := newBenchPreviewProxy(b, totalPools)
+		pools := make([]*previewTransportPool, totalPools)
+		for i := range routes {
+			pools[i] = p.poolForWithGen(routes[i], "local:1", true)
+		}
+		nowNano := p.monotonicNowNano()
+		expiredBase := nowNano - int64(instancePoolIdleEvictAfter) - int64(500*time.Millisecond)
+		freshBase := nowNano - int64(instancePoolIdleEvictAfter) + int64(100*time.Millisecond)
+		sweepReady := nowNano - int64(instancePoolSweepInterval) - int64(time.Second)
+
+		resetOutOfOrder := func() {
+			p.poolMu.Lock()
+			p.globalLRU.Init()
+			for _, instSet := range p.poolsByInst {
+				instSet.lru.Init()
+			}
+			for i := totalPools - 1; i >= 0; i-- {
+				ts := expiredBase + int64(i)*1000
+				pools[i].lastUsedNano.Store(ts)
+				pools[i].accessedNano.Store(freshBase + int64(totalPools-1-i)*1000)
+				pools[i].globalElem = p.globalLRU.PushBack(pools[i])
+				pools[i].instElem = p.poolsByInst[pools[i].key.instanceID].lru.PushBack(pools[i])
+			}
+			p.lastLRUTouchNano = expiredBase + int64(totalPools)*1000
+			p.poolMu.Unlock()
+			p.lastSweepNano.Store(sweepReady)
+		}
+		resetOutOfOrder()
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			p.maybeSweepIdlePools(nowNano)
+			b.StopTimer()
+			if len(p.pools) != totalPools {
+				b.Fatalf("remaining pools = %d, want %d", len(p.pools), totalPools)
+			}
+			resetOutOfOrder()
+			b.StartTimer()
+		}
+	})
+}
+
+func BenchmarkPreviewProxySubSecondBurstEviction(b *testing.B) {
+	const totalPools = previewPoolMaxGlobal
+	for _, outOfOrder := range []bool{false, true} {
+		name := "N=1024/Sequential"
+		if outOfOrder {
+			name = "N=1024/OutOfOrder"
+		}
+		b.Run(name, func(b *testing.B) {
+			p, routes := newBenchPreviewProxy(b, totalPools)
+			pools := make([]*previewTransportPool, totalPools)
+			for i := range routes {
+				pools[i] = p.poolForWithGen(routes[i], "local:1", true)
+			}
+			nowNano := p.monotonicNowNano()
+			base := nowNano - int64(500*time.Millisecond)
+			extraRoute := previewRoute{
+				Route: Route{
+					InstanceID: "ins_99999999999999999999999999",
+					NodeID:     "nod_extra",
+					Run:        RunGeneration{RuntimeID: "rt_1", PolicyGeneration: 1},
+				},
+				port: 5173,
+			}
+
+			var lastExtra *previewTransportPool
+			resetBurst := func() {
+				if lastExtra != nil {
+					p.evictPool(lastExtra)
+					lastExtra = nil
+				}
+				for i := range routes {
+					if pools[i].invalidated.Load() {
+						pools[i] = p.poolForWithGen(routes[i], "local:1", true)
+					}
+				}
+				p.poolMu.Lock()
+				p.globalLRU.Init()
+				for _, instSet := range p.poolsByInst {
+					instSet.lru.Init()
+				}
+				for i := totalPools - 1; i >= 0; i-- {
+					ts := base + int64(i)*1000
+					rank := i
+					if outOfOrder {
+						rank = totalPools - 1 - i
+					}
+					pools[i].lastUsedNano.Store(ts)
+					pools[i].accessedNano.Store(base + int64(200*time.Millisecond) + int64(rank)*1000)
+					pools[i].globalElem = p.globalLRU.PushBack(pools[i])
+					pools[i].instElem = p.poolsByInst[pools[i].key.instanceID].lru.PushBack(pools[i])
+				}
+				p.lastLRUTouchNano = base + int64(totalPools)*1000
+				p.poolMu.Unlock()
+				p.lastSweepNano.Store(time.Now().Add(time.Hour).UnixNano())
+			}
+			resetBurst()
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				lastExtra = p.poolForWithGen(extraRoute, "local:1", true)
+				b.StopTimer()
+				resetBurst()
+				b.StartTimer()
+			}
+		})
+	}
 }
 
 func BenchmarkPreviewProxyPoolForWithGenParallel(b *testing.B) {
