@@ -20,7 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/authz"
@@ -30,6 +30,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/pki"
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/service"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -179,7 +180,7 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	syncGatewayProviderSecretBindingsForTest(t, w.tenantA, pMain)
 
 	gwLogs := &syncBuffer{}
-	stopGW, _, err := app.ServeCredentials(&config.Gateway{
+	stopGW, _, err := gatewayapp.ServeCredentials(&config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: gatewayMasterKey},
 		ModelGateway: config.ModelGateway{
@@ -547,11 +548,11 @@ func TestModelGatewayPresetsAndRouteGroupHealth(t *testing.T) {
 	if mResp2.StatusCode != http.StatusOK {
 		t.Fatalf("expected failover 200 on second call, got %d", mResp2.StatusCode)
 	}
-	cpCert, err := lp.built.CA.IssuePlatformClient(gateway.ControlPlaneComponent, time.Hour)
+	cpCert, err := pki.NewDynamicPlatformClientCert(lp.built.CA, gateway.ControlPlaneComponent, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	realHealthClient := gateway.NewConnectionTestClient(credAddr, "localhost", cpCert, lp.built.CA)
+	realHealthClient := gateway.NewDynamicConnectionTestClient(credAddr, "localhost", cpCert, lp.built.CA)
 	reqCtx, cancelCaller := context.WithCancel(ctx)
 	adminUID := mustUserID(t, c, w.adminA)
 	reqCtx = auth.WithIdentity(reqCtx, auth.Identity{UserID: adminUID})

@@ -140,7 +140,7 @@ func TestBackfillChatSSEChunkObjectBoundaryMatrix(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			in := []byte(tc.line)
-			got := BackfillChatSSEChunkObject(in)
+			got := appendBackfilledChatSSELine(nil, in)
 			want := backfillSlowReference(in)
 			if !bytes.Equal(got, want) {
 				t.Fatalf("got %q, want %q", got, want)

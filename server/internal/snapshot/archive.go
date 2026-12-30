@@ -601,10 +601,6 @@ func (r *archiveReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func unpackTar(r io.Reader, roots Roots) error {
-	return unpackTarWithSync(r, roots, true)
-}
-
 func unpackTarWithSync(r io.Reader, roots Roots, syncEntries bool) error {
 	opened := map[string]*os.Root{}
 	madeDirs := map[string]map[string]struct{}{}

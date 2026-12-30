@@ -20,7 +20,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/nodeapp"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -101,7 +101,7 @@ func TestEvalForkSnapshotROMinIOEndToEnd(t *testing.T) {
 	targetID := c.do(http.MethodPost, "/targets", map[string]any{"name": "eval-fork-docker", "type": "docker"}, bearer(w.adminA), h).str("id")
 	regToken := c.do(http.MethodPost, "/targets/"+targetID+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 	stateDir := t.TempDir()
-	_, err = app.RegisterNode(ctx, app.NodeRegistration{
+	_, err = nodeapp.RegisterNode(ctx, nodeapp.NodeRegistration{
 		EnrollAddr:    lp.enrollAddr,
 		HubAddr:       lp.hubAddr,
 		ServerName:    "localhost",
@@ -114,10 +114,10 @@ func TestEvalForkSnapshotROMinIOEndToEnd(t *testing.T) {
 	runCtx, cancelNode := context.WithCancel(ctx)
 	nodeDone := make(chan struct{})
 	go func() {
-		_ = app.RunNode(runCtx, app.NodeOptions{
+		_ = nodeapp.RunNode(runCtx, nodeapp.NodeOptions{
 			StateDir:    stateDir,
 			SubnetPool:  reachableSubnetPool,
-			Egress:      app.EgressOpen,
+			Egress:      nodeapp.EgressOpen,
 			Development: true,
 			Scope:       testNodeScope(),
 		}, discard)
@@ -353,24 +353,24 @@ func TestEvalForkSnapshotROMinIOEndToEnd(t *testing.T) {
 	parentSnaps := items(c.do(http.MethodGet, "/instances/"+parentID+"/snapshots", nil, bearer(w.adminA), h))
 	require.Len(t, parentSnaps, 1, "fork_snapshot_ro must NEVER append child snapshots to parent chain")
 
-	forkSvc := service.NewSnapshotForkService(db, audit.NewRecorder(clock.Real{}), clock.Real{})
 	pinOpID := ids.New(ids.Operation)
-	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-		_, execErr := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, actor_type, requested_by)
-			VALUES ($1, $2, $3, $4, 'restore', 'pending', 'user', $5)`, pinOpID, w.tenantA, w.p1, childID, adminID)
-		return execErr
+	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA, UserID: adminID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if _, execErr := tx.Exec(ctx, `INSERT INTO operations (id, tenant_id, project_id, instance_id, type, status, actor_type, requested_by)
+			VALUES ($1, $2, $3, $4, 'restore', 'pending', 'user', $5)`, pinOpID, w.tenantA, w.p1, childID, adminID); execErr != nil {
+			return execErr
+		}
+		_, grantErr := service.IssueRestoreGrantInTx(ctx, q, clock.Real{}, audit.NewRecorder(clock.Real{}), service.CrossInstanceRestoreGrantInput{
+			TenantID:         w.tenantA,
+			OwnerID:          adminID,
+			SourceSnapshotID: parentSnapID,
+			DestInstanceID:   childID,
+			OperationID:      pinOpID,
+			ReadOnly:         true,
+			ActorType:        audit.ActorUser,
+			ActorID:          adminID,
+		})
+		return grantErr
 	}))
-	_, err = forkSvc.IssueRestoreGrant(ctx, service.CrossInstanceRestoreGrantInput{
-		TenantID:         w.tenantA,
-		OwnerID:          adminID,
-		SourceSnapshotID: parentSnapID,
-		DestInstanceID:   childID,
-		OperationID:      pinOpID,
-		ReadOnly:         true,
-		ActorType:        audit.ActorUser,
-		ActorID:          adminID,
-	})
-	require.NoError(t, err)
 	expect(t, c.do(http.MethodDelete, "/instances/"+parentID+"/snapshots/"+parentSnapID, nil, bearer(w.adminA), h), http.StatusConflict, "INVALID_STATE")
 	require.NoError(t, db.WithScopeTx(ctx, store.Scope{TenantID: w.tenantA}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		return q.CancelSnapshotRestoreGrant(ctx, sqlc.CancelSnapshotRestoreGrantParams{

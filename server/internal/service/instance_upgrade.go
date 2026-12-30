@@ -37,17 +37,6 @@ func (v InstanceView) AppliedManagedPolicyDigest() string {
 	return v.row.AppliedManagedPolicyDigest
 }
 
-func (v InstanceView) WithManagedPolicyState(desired, applied string, restartAt *time.Time) InstanceView {
-	v.row.DesiredManagedPolicyDigest = desired
-	v.row.AppliedManagedPolicyDigest = applied
-	if restartAt != nil {
-		v.row.PolicyRestartRequiredAt = ts(*restartAt)
-	} else {
-		v.row.PolicyRestartRequiredAt = pgtype.Timestamptz{}
-	}
-	return v
-}
-
 type runtimeMigrationCompatResult = domain.T3MigrationCompatResult
 
 func checkInstanceRuntimeMigrationCompatibility(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, targetRV sqlc.RuntimeVersion) (runtimeMigrationCompatResult, error) {

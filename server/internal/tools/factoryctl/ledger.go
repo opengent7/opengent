@@ -4131,35 +4131,36 @@ func findMatchingReplayRef(cs *replayCauseState, targetURL string) (string, *rep
 	}
 }
 
+func selectLatestMergedRefEntry[T any](refOrder []string, refs map[string]*T, meta func(*T) (status string, mergedAt time.Time, refURL, refKey string)) (*T, bool) {
+	var best *T
+	var bestMergedAt time.Time
+	var bestID string
+	for _, rk := range refOrder {
+		rr := refs[rk]
+		status, mergedAt, refURL, refKey := meta(rr)
+		if status != "merged" {
+			continue
+		}
+		id := refURL
+		if id == "" {
+			id = refKey
+		}
+		if best == nil || mergedAt.After(bestMergedAt) || (mergedAt.Equal(bestMergedAt) && id > bestID) {
+			best = rr
+			bestMergedAt = mergedAt
+			bestID = id
+		}
+	}
+	return best, best != nil
+}
+
 func selectLatestMergedReplayRef(cs *replayCauseState) (*replayRefRec, bool) {
 	if cs == nil {
 		return nil, false
 	}
-	var best *replayRefRec
-	for _, rk := range cs.refOrder {
-		rr := cs.refs[rk]
-		if rr.status != "merged" {
-			continue
-		}
-		if best == nil || rr.mergedAt.After(best.mergedAt) {
-			best = rr
-			continue
-		}
-		if rr.mergedAt.Equal(best.mergedAt) {
-			aID := rr.refURL
-			if aID == "" {
-				aID = rr.refKey
-			}
-			bID := best.refURL
-			if bID == "" {
-				bID = best.refKey
-			}
-			if aID > bID {
-				best = rr
-			}
-		}
-	}
-	return best, best != nil
+	return selectLatestMergedRefEntry(cs.refOrder, cs.refs, func(rr *replayRefRec) (string, time.Time, string, string) {
+		return rr.status, rr.mergedAt, rr.refURL, rr.refKey
+	})
 }
 
 func hasOpenReplayRef(cs *replayCauseState) bool {
@@ -7143,31 +7144,9 @@ func ComputeLedgerState(loaded *LoadedFactory, events []LedgerEvent, corruptLine
 	}
 
 	selectLatestMergedRef := func(c *causeTracker) (*refRecord, bool) {
-		var best *refRecord
-		for _, rk := range c.refOrder {
-			rr := c.refs[rk]
-			if rr.status != "merged" {
-				continue
-			}
-			if best == nil || rr.mergedAt.After(best.mergedAt) {
-				best = rr
-				continue
-			}
-			if rr.mergedAt.Equal(best.mergedAt) {
-				aID := rr.refURL
-				if aID == "" {
-					aID = rr.refKey
-				}
-				bID := best.refURL
-				if bID == "" {
-					bID = best.refKey
-				}
-				if aID > bID {
-					best = rr
-				}
-			}
-		}
-		return best, best != nil
+		return selectLatestMergedRefEntry(c.refOrder, c.refs, func(rr *refRecord) (string, time.Time, string, string) {
+			return rr.status, rr.mergedAt, rr.refURL, rr.refKey
+		})
 	}
 
 	lastImprovementRef := ""

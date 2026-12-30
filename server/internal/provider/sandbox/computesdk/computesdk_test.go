@@ -13,7 +13,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/restclient"
 )
+
+type sandboxResponse = restclient.Resource
 
 func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	var (
@@ -279,5 +282,151 @@ func TestComputeSDKRegistryAndLifecycle(t *testing.T) {
 	redirTgt.Endpoint = redirSrv.URL
 	if err := defaultClientDrv.Ensure(context.Background(), redirTgt, provider.EnsureRequest{Instance: inst, AllowCreateData: true}); err == nil {
 		t.Fatal("expected default nil HTTP client to reject 302->200 redirect")
+	}
+}
+
+func TestComputeSDKDelete202AbsenceHandleVerifyIsStoppedAndSecretHygiene(t *testing.T) {
+	t.Parallel()
+
+	var (
+		mu             sync.Mutex
+		state          = "running"
+		exists         = true
+		respID         = "csdk_h1"
+		authHeaders    []string
+		hasAuthHeaders []bool
+		forceBadJSON   bool
+		forceTokenFail bool
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		_, hasAuth := r.Header["Authorization"]
+		hasAuthHeaders = append(hasAuthHeaders, hasAuth)
+		authHeaders = append(authHeaders, r.Header.Get("Authorization"))
+		switch {
+		case r.Method == http.MethodDelete && r.URL.Path == "/v1/sandboxes/csdk_h1":
+			if state != "deleted" {
+				state = "deleting"
+			}
+			w.WriteHeader(http.StatusAccepted)
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/bootstrap-token"):
+			if forceTokenFail {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte("echoed ogi_csdk_secret_999"))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/sandboxes/"):
+			if forceBadJSON {
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte("{bad-json-sk-computesdk-secret"))
+				return
+			}
+			if !exists {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(sandboxResponse{ID: respID, State: state})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	drv := &Driver{HTTP: srv.Client()}
+	tgt := sandbox.Target{
+		ID:           "tgt_csdk_reg",
+		TenantID:     "tnt_1",
+		Driver:       domain.SandboxDriverComputeSDK,
+		Hosting:      domain.SandboxSaaS,
+		Endpoint:     srv.URL,
+		APIKey:       "sk-computesdk-secret",
+		ExtraOptions: map[string]string{OptionSubProvider: "beam"},
+	}
+	inst := provider.Instance{ID: "ins_csdk_reg", TenantID: "tnt_1", TargetID: tgt.ID}
+
+	if err := drv.Delete(context.Background(), tgt, provider.DeleteRequest{
+		Instance:       inst,
+		ProviderHandle: "csdk_h1",
+	}); err == nil || !strings.Contains(err.Error(), "csdk_h1") {
+		t.Fatalf("handle-based Delete with 202 while still deleting must fail referencing handle, got %v", err)
+	}
+
+	mu.Lock()
+	state = "deleted"
+	mu.Unlock()
+	if err := drv.Delete(context.Background(), tgt, provider.DeleteRequest{
+		Instance:       inst,
+		ProviderHandle: "csdk_h1",
+	}); err != nil {
+		t.Fatalf("handle-based Delete with 202 when state is deleted must succeed, got %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		id   string
+	}{
+		{"mismatched id", "csdk_other"},
+		{"empty id", ""},
+	} {
+		t.Run("VerifyEphemeralAbsent/"+tc.name, func(t *testing.T) {
+			mu.Lock()
+			exists = true
+			respID = tc.id
+			state = "deleted"
+			mu.Unlock()
+			absent, err := drv.VerifyEphemeralAbsent(context.Background(), tgt, inst, "csdk_h1")
+			if err == nil || absent {
+				t.Fatalf("VerifyEphemeralAbsent(%s) = (%v, %v), want (false, mismatch error)", tc.name, absent, err)
+			}
+		})
+	}
+
+	mu.Lock()
+	exists = true
+	respID = "csdk_h1"
+	mu.Unlock()
+	for _, st := range []string{"stopped", "paused", "suspended", "terminated", "exited", "deleted", "destroyed"} {
+		mu.Lock()
+		state = st
+		mu.Unlock()
+		stopped, known, err := drv.IsStopped(context.Background(), tgt, inst)
+		if err != nil || !stopped || !known {
+			t.Fatalf("IsStopped(%q) = (%v, %v, %v), want (true, true, nil)", st, stopped, known, err)
+		}
+	}
+
+	noKeyTgt := tgt
+	noKeyTgt.APIKey = ""
+	mu.Lock()
+	authHeaders = nil
+	hasAuthHeaders = nil
+	mu.Unlock()
+	if _, _, err := drv.IsStopped(context.Background(), noKeyTgt, inst); err != nil {
+		t.Fatalf("IsStopped with empty APIKey: %v", err)
+	}
+	mu.Lock()
+	gotHasAuth := append([]bool(nil), hasAuthHeaders...)
+	gotAuth := append([]string(nil), authHeaders...)
+	mu.Unlock()
+	if len(gotHasAuth) != 1 || gotHasAuth[0] || gotAuth[0] != "" {
+		t.Fatalf("empty APIKey must not send Authorization header, got present=%v val=%q", gotHasAuth, gotAuth)
+	}
+
+	mu.Lock()
+	forceTokenFail = true
+	mu.Unlock()
+	const secretTok = "ogi_csdk_secret_999"
+	if err := drv.DeliverToken(context.Background(), tgt, inst, secretTok); err == nil || strings.Contains(err.Error(), secretTok) || strings.Contains(err.Error(), tgt.APIKey) {
+		t.Fatalf("DeliverToken error must redact secrets and omit body, got %v", err)
+	}
+
+	mu.Lock()
+	forceTokenFail = false
+	forceBadJSON = true
+	mu.Unlock()
+	if _, _, err := drv.IsStopped(context.Background(), tgt, inst); err == nil || strings.Contains(err.Error(), tgt.APIKey) {
+		t.Fatalf("invalid JSON error must redact APIKey, got %v", err)
 	}
 }

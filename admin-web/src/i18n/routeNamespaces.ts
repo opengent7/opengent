@@ -229,14 +229,6 @@ function namespacesForNormalizedPath(p: string, params: URLSearchParams): Namesp
   return uniqueNamespaces([...SHELL_NAMESPACES, ...appRouteExtras(p, params)]);
 }
 
-export function bootNamespacesForPath(rawPathname: string, rawSearch?: string): Namespace[] {
-  const { pathname } = splitPathAndSearch(rawPathname, rawSearch);
-  return namespacesForNormalizedPath(
-    normalizeAppPath(pathname),
-    resolveSearchParams(rawPathname, rawSearch),
-  );
-}
-
 export function routeNamespacesForPath(rawPathname: string, rawSearch?: string): Namespace[] {
   const { pathname } = splitPathAndSearch(rawPathname, rawSearch);
   return namespacesForNormalizedPath(

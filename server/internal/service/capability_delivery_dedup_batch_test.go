@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -49,16 +47,12 @@ type capabilityDeliveryTraceStore struct {
 	overrides        []sqlc.InstanceCapability
 	secrets          map[string]sqlc.Secret
 	listSecretsErr   error
-	dbLatency        time.Duration
 	sequence         int64
 	lastScope        store.Scope
 	counts           map[string]int
 	listSecretsCalls [][]string
 	audits           []recordedDeliveryAudit
 	legacyGrants     [][]string
-	totalQueries     atomic.Int64
-	tableScans       atomic.Int64
-	secretQueries    atomic.Int64
 }
 
 func (s *capabilityDeliveryTraceStore) queryName(query string) string {
@@ -69,19 +63,9 @@ func (s *capabilityDeliveryTraceStore) queryName(query string) string {
 }
 
 func (s *capabilityDeliveryTraceStore) recordQuery(query string) string {
-	if s.dbLatency > 0 {
-		time.Sleep(s.dbLatency)
-	}
 	name := s.queryName(query)
 	if s.counts != nil {
 		s.counts[name]++
-	}
-	s.totalQueries.Add(1)
-	switch name {
-	case "ListSkills", "ListMcpServers", "ListAgentPlugins", "ListInstructions":
-		s.tableScans.Add(1)
-	case "GetSecret", "ListSecretsByIDs":
-		s.secretQueries.Add(1)
 	}
 	return name
 }
@@ -900,193 +884,5 @@ func TestCapabilityDeliveryPreloadSkipsHighRiskStdioWithRemoteHeaders(t *testing
 		require.Equal(t, 0, db.counts["GetSecret"])
 		require.Equal(t, [][]string{{secSafe.ID}}, db.listSecretsCalls)
 		require.NotContains(t, db.listSecretsCalls[0], secBlocked.ID)
-	})
-}
-
-func newBenchmarkCapabilityFixture(b *testing.B, box *secret.Box, latency time.Duration) *capabilityDeliveryTraceStore {
-	b.Helper()
-	const (
-		tenantID  = "tnt_bench"
-		projectID = "prj_bench"
-		instID    = "ins_bench"
-	)
-	mustMarshal := func(v any) []byte {
-		raw, err := json.Marshal(v)
-		if err != nil {
-			b.Fatal(err)
-		}
-		return raw
-	}
-
-	secrets := map[string]sqlc.Secret{}
-	for i := range 12 {
-		id := fmt.Sprintf("sec_%02d", i)
-		secrets[id] = makeTestSecret(b, box, sqlc.Secret{
-			ID: id, TenantID: tenantID, Scope: domain.SecretScopeTenant,
-			Type: domain.SecretTypeEnv, Purpose: domain.SecretPurposeGeneral, ValueVersion: 1,
-		}, fmt.Sprintf("secret-value-%02d", i))
-	}
-
-	skills := make([]sqlc.Skill, 5)
-	skillPkgs := make(map[string]sqlc.ListSkillPackagesRow, 5)
-	for i := range 5 {
-		verID := fmt.Sprintf("skv_%02d", i)
-		skills[i] = sqlc.Skill{
-			ID: fmt.Sprintf("skl_%02d", i), TenantID: tenantID, Scope: "tenant",
-			Name: fmt.Sprintf("skill-%02d", i), Status: domain.CapabilityActive, CurrentVersionID: text(verID),
-		}
-		skillPkgs[verID] = sqlc.ListSkillPackagesRow{
-			ID: verID, Version: 1, Sha256: fmt.Sprintf("sha-%02d", i), Content: []byte("zip-skill"), ScanStatus: skillscan.StatusClean,
-		}
-	}
-
-	mcps := make([]sqlc.McpServer, 0, 6)
-	mcps = append(mcps, sqlc.McpServer{
-		ID: "mcp_gw", TenantID: tenantID, Scope: "tenant", Name: "gw-mcp", Status: domain.CapabilityActive, Kind: "remote",
-		Config: mustMarshal(domain.MCPConfig{Remote: &domain.MCPRemote{
-			DeliveryMode: domain.MCPDeliveryGateway, Transport: "streamable_http", URL: "https://gw.example.test/mcp",
-		}}),
-	})
-	for i := range 5 {
-		s1 := fmt.Sprintf("sec_%02d", i*2)
-		s2 := fmt.Sprintf("sec_%02d", i*2+1)
-		shared := "sec_00"
-		if i%2 == 0 {
-			mcps = append(mcps, sqlc.McpServer{
-				ID: fmt.Sprintf("mcp_%02d", i), TenantID: tenantID, Scope: "tenant", Name: fmt.Sprintf("direct-stdio-%02d", i),
-				Status: domain.CapabilityActive, Kind: "stdio", ScanStatus: skillscan.StatusClean,
-				SecretIds: []string{s1, s2, shared},
-				Config: mustMarshal(domain.MCPConfig{Stdio: &domain.MCPStdio{
-					Command: "tool",
-					Env: []domain.MCPValue{
-						{Name: "A", SecretID: s1},
-						{Name: "B", SecretID: s2},
-						{Name: "SHARED", SecretID: shared},
-					},
-				}}),
-			})
-		} else {
-			mcps = append(mcps, sqlc.McpServer{
-				ID: fmt.Sprintf("mcp_%02d", i), TenantID: tenantID, Scope: "tenant", Name: fmt.Sprintf("direct-remote-%02d", i),
-				Status: domain.CapabilityActive, Kind: "remote",
-				SecretIds: []string{s1, s2},
-				Config: mustMarshal(domain.MCPConfig{Remote: &domain.MCPRemote{
-					DeliveryMode: domain.MCPDeliveryDirect, Transport: "streamable_http", URL: fmt.Sprintf("https://mcp-%02d.example.test", i),
-					Headers: []domain.MCPValue{
-						{Name: "Authorization", SecretID: s1, Prefix: "Bearer "},
-						{Name: "X-API-Key", SecretID: s2},
-					},
-				}}),
-			})
-		}
-	}
-
-	plugins := make([]sqlc.AgentPlugin, 4)
-	pluginPkgs := make(map[string]sqlc.ListAgentPluginPackagesRow, 4)
-	overrides := make([]sqlc.InstanceCapability, 4)
-	for i := range 4 {
-		id := fmt.Sprintf("plg_%02d", i)
-		verID := fmt.Sprintf("plv_%02d", i)
-		refs := []PluginSecretRef{
-			{EnvName: "TOKEN_A", SecretID: fmt.Sprintf("sec_%02d", 8+i)},
-		}
-		envNames := []string{"TOKEN_A"}
-		if i < 2 {
-			refs = append(refs, PluginSecretRef{EnvName: "SHARED", SecretID: "sec_00"})
-			envNames = append(envNames, "SHARED")
-		}
-		plugins[i] = sqlc.AgentPlugin{
-			ID: id, TenantID: tenantID, Name: fmt.Sprintf("plugin-%02d", i), Agent: "claude-code",
-			Status: domain.CapabilityActive, CurrentVersionID: text(verID), SecretRefs: mustMarshal(refs),
-		}
-		pluginPkgs[verID] = sqlc.ListAgentPluginPackagesRow{
-			ID: verID, Version: 1, Manifest: mustMarshal(capability.Manifest{Version: "1.0.0", Env: envNames}), Content: []byte("zip-plugin"),
-		}
-		overrides[i] = sqlc.InstanceCapability{CapabilityType: domain.CapabilityPlugin, CapabilityID: id, Enabled: true}
-	}
-
-	instructions := make([]sqlc.Instruction, 4)
-	for i := range 4 {
-		instructions[i] = sqlc.Instruction{
-			ID: fmt.Sprintf("ins_rule_%02d", i), TenantID: tenantID, Scope: "tenant",
-			Name: fmt.Sprintf("rule-%02d", i), Status: domain.CapabilityActive, Content: "Rule body.",
-		}
-	}
-	subagents := []sqlc.Subagent{
-		{ID: "sub_01", TenantID: tenantID, Scope: "tenant", Name: "reviewer", Status: domain.CapabilityActive, Prompt: "Review."},
-		{ID: "sub_02", TenantID: tenantID, Scope: "tenant", Name: "tester", Status: domain.CapabilityActive, Prompt: "Test."},
-	}
-
-	return &capabilityDeliveryTraceStore{
-		inst: sqlc.AgentInstance{
-			ID: instID, TenantID: tenantID, ProjectID: projectID, OwnerID: "usr_bench", PolicyGeneration: 1,
-		},
-		skills:       skills,
-		skillPkgs:    skillPkgs,
-		mcps:         mcps,
-		plugins:      plugins,
-		pluginPkgs:   pluginPkgs,
-		instructions: instructions,
-		subagents:    subagents,
-		overrides:    overrides,
-		secrets:      secrets,
-		dbLatency:    latency,
-	}
-}
-
-func BenchmarkCapabilityDeliveryDedupAndBatch(b *testing.B) {
-	box, err := secret.New([]byte("0123456789abcdef0123456789abcdef"))
-	if err != nil {
-		b.Fatal(err)
-	}
-	ready := domain.SecretDeliveryReadiness{UserIsolation: true, SecretInjectionReady: true}
-
-	runBench := func(b *testing.B, latency time.Duration, legacy bool) {
-		db := newBenchmarkCapabilityFixture(b, box, latency)
-		svc := NewCapabilityService(db, audit.NewRecorder(clock.Real{}), box, nil, nil)
-		ctx := b.Context()
-		if legacy {
-			if _, err := svc.legacyInstancePayloadWithReadiness(ctx, db.inst, true, ready); err != nil {
-				b.Fatal(err)
-			}
-		} else {
-			if _, err := svc.InstancePayloadWithReadiness(ctx, db.inst, true, ready); err != nil {
-				b.Fatal(err)
-			}
-		}
-		db.totalQueries.Store(0)
-		db.tableScans.Store(0)
-		db.secretQueries.Store(0)
-		b.ReportAllocs()
-		b.ResetTimer()
-		for range b.N {
-			var err error
-			if legacy {
-				_, err = svc.legacyInstancePayloadWithReadiness(ctx, db.inst, true, ready)
-			} else {
-				_, err = svc.InstancePayloadWithReadiness(ctx, db.inst, true, ready)
-			}
-			if err != nil {
-				b.Fatal(err)
-			}
-		}
-		b.StopTimer()
-		n := float64(b.N)
-		b.ReportMetric(float64(db.totalQueries.Load())/n, "sql_queries/op")
-		b.ReportMetric(float64(db.tableScans.Load())/n, "table_scans/op")
-		b.ReportMetric(float64(db.secretQueries.Load())/n, "secret_queries/op")
-	}
-
-	b.Run("in_memory/before_dup_scans_and_n_plus_1_secrets", func(b *testing.B) {
-		runBench(b, 0, true)
-	})
-	b.Run("in_memory/after_dedup_and_batch_secrets", func(b *testing.B) {
-		runBench(b, 0, false)
-	})
-	b.Run("rtt_200us/before_dup_scans_and_n_plus_1_secrets", func(b *testing.B) {
-		runBench(b, 200*time.Microsecond, true)
-	})
-	b.Run("rtt_200us/after_dedup_and_batch_secrets", func(b *testing.B) {
-		runBench(b, 200*time.Microsecond, false)
 	})
 }

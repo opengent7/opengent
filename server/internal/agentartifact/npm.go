@@ -167,7 +167,7 @@ func newNPMResolveCache() *npmResolveCache {
 	}
 }
 
-func (c *npmResolveCache) getVersion(ctx, fetchCtx context.Context, b *NPMBuilder, name, spec string) (npmVersion, error) {
+func (c *npmResolveCache) getVersion(ctx context.Context, b *NPMBuilder, name, spec string) (npmVersion, error) {
 	key := name + "\x00" + spec
 	c.versionsMu.RLock()
 	if v, ok := c.versions[key]; ok {
@@ -189,7 +189,7 @@ func (c *npmResolveCache) getVersion(ctx, fetchCtx context.Context, b *NPMBuilde
 			return npmVersion{}, err
 		}
 		var meta npmVersion
-		if err := b.getJSON(fetchCtx, u, false, &meta); err != nil {
+		if err := b.getJSON(ctx, u, false, &meta); err != nil {
 			return npmVersion{}, err
 		}
 		if meta.Name != name || meta.Version != spec {
@@ -211,7 +211,7 @@ func (c *npmResolveCache) getVersion(ctx, fetchCtx context.Context, b *NPMBuilde
 	}
 }
 
-func (c *npmResolveCache) getPackument(ctx, fetchCtx context.Context, b *NPMBuilder, name string) (*npmPackument, error) {
+func (c *npmResolveCache) getPackument(ctx context.Context, b *NPMBuilder, name string) (*npmPackument, error) {
 	c.packumentsMu.RLock()
 	if doc, ok := c.packuments[name]; ok {
 		c.packumentsMu.RUnlock()
@@ -232,7 +232,7 @@ func (c *npmResolveCache) getPackument(ctx, fetchCtx context.Context, b *NPMBuil
 			return nil, err
 		}
 		var doc npmPackument
-		if err := b.getJSON(fetchCtx, u, true, &doc); err != nil {
+		if err := b.getJSON(ctx, u, true, &doc); err != nil {
 			return nil, err
 		}
 		c.packumentsMu.Lock()
@@ -291,11 +291,7 @@ func (b *NPMBuilder) getJSON(ctx context.Context, rawURL string, abbreviated boo
 	return nil
 }
 
-func (b *NPMBuilder) resolve(ctx context.Context, name, spec string) (npmVersion, error) {
-	return b.resolveWithCache(ctx, ctx, nil, name, spec)
-}
-
-func (b *NPMBuilder) resolveWithCache(ctx, fetchCtx context.Context, cache *npmResolveCache, name, spec string) (npmVersion, error) {
+func (b *NPMBuilder) resolveWithCache(ctx context.Context, cache *npmResolveCache, name, spec string) (npmVersion, error) {
 	if alias, ok := strings.CutPrefix(spec, "npm:"); ok {
 		at := strings.LastIndex(alias, "@")
 		if at <= 0 {
@@ -306,7 +302,7 @@ func (b *NPMBuilder) resolveWithCache(ctx, fetchCtx context.Context, cache *npmR
 	var meta npmVersion
 	if _, err := semver.StrictNewVersion(spec); err == nil {
 		if cache != nil {
-			return cache.getVersion(ctx, fetchCtx, b, name, spec)
+			return cache.getVersion(ctx, b, name, spec)
 		}
 		u, err := b.registryURL(name, spec)
 		if err != nil {
@@ -326,7 +322,7 @@ func (b *NPMBuilder) resolveWithCache(ctx, fetchCtx context.Context, cache *npmR
 	var doc *npmPackument
 	if cache != nil {
 		var err error
-		doc, err = cache.getPackument(ctx, fetchCtx, b, name)
+		doc, err = cache.getPackument(ctx, b, name)
 		if err != nil {
 			return meta, err
 		}
@@ -471,7 +467,7 @@ func (b *NPMBuilder) collect(ctx context.Context, cache *npmResolveCache, root n
 				fatalErr  error
 			)
 			if len(chunk) == 1 {
-				dep, err := b.resolveWithCache(ctx, ctx, cache, chunk[0].name, chunk[0].spec)
+				dep, err := b.resolveWithCache(ctx, cache, chunk[0].name, chunk[0].spec)
 				results[0] = edgeResult{dep: dep, err: err}
 			} else {
 				waveCtx, waveCancel := context.WithCancel(ctx)
@@ -493,7 +489,7 @@ func (b *NPMBuilder) collect(ctx context.Context, cache *npmResolveCache, root n
 								continue
 							}
 							edge := chunk[idx]
-							dep, err := b.resolveWithCache(waveCtx, waveCtx, cache, edge.name, edge.spec)
+							dep, err := b.resolveWithCache(waveCtx, cache, edge.name, edge.spec)
 							results[idx] = edgeResult{dep: dep, err: err}
 							if err != nil && !edge.optional {
 								fatalOnce.Do(func() {
@@ -601,7 +597,7 @@ func (b *NPMBuilder) Build(ctx context.Context, req BuildRequest, out io.Writer)
 		b = &local
 	}
 	cache := newNPMResolveCache()
-	root, err := b.resolveWithCache(ctx, ctx, cache, req.Package, req.Version)
+	root, err := b.resolveWithCache(ctx, cache, req.Package, req.Version)
 	if err != nil {
 		return BuildResult{}, err
 	}

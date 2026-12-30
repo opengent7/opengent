@@ -270,10 +270,6 @@ func sortTombstoneKeysOldestFirst(tombs map[string]deletedTombstone) []string {
 	return keys
 }
 
-func validatePersistedOpState(st *persistedOpState) error {
-	return validatePersistedOpStateWithCaps(st, maxTrackedInstances, maxDeletedTombstones)
-}
-
 func validatePersistedOpStateWithCaps(st *persistedOpState, instCap, tombCap int) error {
 	if st == nil {
 		return errors.New("nil persisted op state")

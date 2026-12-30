@@ -15,7 +15,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/restclient"
 )
+
+type containerWire = restclient.Resource
 
 func validTmpfsAttestation() TmpfsVerificationResponse {
 	return TmpfsVerificationResponse{
@@ -347,12 +350,14 @@ func TestBothGPUContainerDriversLifecycleTmpfsAndContracts(t *testing.T) {
 	}
 
 	prodProfile, _ := LookupProfile(domain.GPUDriverRunPod)
-	prodRP := NewDriverWithPolicy(prodProfile, srv.Client(), true, nil)
+	prodRP := NewDriverWithOptions(prodProfile, srv.Client(), Options{Production: true})
 	if err := prodRP.Ensure(context.Background(), vastTgt, provider.EnsureRequest{Instance: vastInst}); !errors.Is(err, domain.ErrDriverStageNotProductionReady) {
 		t.Fatalf("production Stage 1 runpod err = %v, want ErrDriverStageNotProductionReady", err)
 	}
-	qRP := NewDriverWithPolicy(prodProfile, srv.Client(), false, func(context.Context) ([]string, error) {
-		return []string{domain.GPUDriverRunPod}, nil
+	qRP := NewDriverWithOptions(prodProfile, srv.Client(), Options{
+		Quarantine: func(context.Context) ([]string, error) {
+			return []string{domain.GPUDriverRunPod}, nil
+		},
 	})
 	if err := qRP.Ensure(context.Background(), vastTgt, provider.EnsureRequest{Instance: vastInst}); !errors.Is(err, domain.ErrDriverQuarantined) {
 		t.Fatalf("quarantined runpod err = %v, want ErrDriverQuarantined", err)

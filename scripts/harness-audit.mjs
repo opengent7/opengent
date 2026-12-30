@@ -465,23 +465,6 @@ export function createConcurrencyLimiter(limit) {
   };
 }
 
-export async function runWithConcurrency(items, concurrency, worker) {
-  validateConcurrency(concurrency);
-  if (items.length === 0) return [];
-  const limit = Math.min(concurrency, items.length);
-  const results = new Array(items.length);
-  let nextIndex = 0;
-  async function loop() {
-    while (true) {
-      const idx = nextIndex++;
-      if (idx >= items.length) return;
-      results[idx] = await worker(items[idx], idx);
-    }
-  }
-  await Promise.all(Array.from({ length: limit }, () => loop()));
-  return results;
-}
-
 function isExecutableFile(candidate) {
   try {
     if (statSync(candidate).isFile()) {
@@ -3551,15 +3534,6 @@ const PREFLIGHT_FAST_CHECK_IDS = new Set([
   "doccontract-go-tests",
   "go-migrations-guards",
 ]);
-
-export function runPreflight(repoRoot, { baseRef = null, dryRun = false, env = process.env } = {}) {
-  const prep = preparePreflightRun(repoRoot, { baseRef, dryRun, env });
-  if (prep.earlyReport) return prep.earlyReport;
-  const checks = dryRun
-    ? dryRunPreflightChecks(prep.plan)
-    : prep.plan.map((check) => ({ ...check, ...check.runner(repoRoot, { env }) }));
-  return finalizePreflightReport(repoRoot, prep.changedFiles, checks, { baseRef, dryRun, env });
-}
 
 export async function runPreflightAsync(
   repoRoot,

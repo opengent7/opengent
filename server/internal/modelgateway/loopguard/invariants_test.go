@@ -137,7 +137,7 @@ func TestInvariantKMPPeriodicityCompleteness(t *testing.T) {
 		p := len(unit)
 		for _, reps := range []int{4, 5, 6} {
 			s := strings.Repeat(unit, reps)
-			if !isRunOnLoop(s) {
+			if !isRunOnLoopBytes([]byte(s)) {
 				t.Fatalf("KMP missed exact periodic string: period=%d reps=%d len=%d", p, reps, len(s))
 			}
 		}
@@ -145,7 +145,7 @@ func TestInvariantKMPPeriodicityCompleteness(t *testing.T) {
 			full := strings.Repeat(unit, 5)
 			for _, rem := range []int{1, p / 2, p - 1} {
 				s := full[:4*p+rem]
-				if !isRunOnLoop(s) {
+				if !isRunOnLoopBytes([]byte(s)) {
 					t.Fatalf("KMP missed periodic prefix: period=%d len=%d (4p+%d)", p, len(s), rem)
 				}
 			}
@@ -157,7 +157,7 @@ func TestInvariantKMPPeriodicityCompleteness(t *testing.T) {
 		window := max(loopWindow/2, 4*p)
 		for i := range window {
 			line := fmt.Sprintf("Cycle entry %d word", i%p)
-			c.add(line, true)
+			c.addBytes([]byte(line), true, false)
 		}
 		if !c.hasPeriod() {
 			t.Fatalf("unitCycle.hasPeriod missed exact cycle of period p=%d (window=%d)", p, window)
@@ -165,7 +165,8 @@ func TestInvariantKMPPeriodicityCompleteness(t *testing.T) {
 
 		var nonWord unitCycle
 		for i := range window {
-			nonWord.add(fmt.Sprintf("0x%02x", i%p), false)
+			raw := fmt.Appendf(nil, "0x%02x", i%p)
+			nonWord.addBytes(raw, false, hasDigitBytes(raw))
 		}
 		if nonWord.hasPeriod() {
 			t.Fatalf("unitCycle.hasPeriod false positive on non-word cycle p=%d", p)

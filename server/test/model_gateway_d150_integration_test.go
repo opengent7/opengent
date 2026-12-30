@@ -167,12 +167,12 @@ func TestModelGatewayD150RealPGHardening(t *testing.T) {
 		cfg.Secrets.MasterKey = gatewayMasterKey
 		cfg.Secrets.LegacyAADWrite = true
 		logs := &syncBuffer{}
-		lh, err := app.NewServerHandler(context.Background(), cfg, db, fastArgon, newTestLogger(logs))
+		lsrv, err := app.BuildServer(context.Background(), cfg, db, fastArgon, newTestLogger(logs))
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { checkAuditLogs(t, logs) })
-		lc := &client{t: t, h: lh}
+		lc := &client{t: t, h: lsrv.Handler}
 		pr := lc.do(http.MethodPost, "/model-gateway/providers", map[string]any{
 			"plugin_key":        "opengent",
 			"name":              "Rolling Compat Provider",

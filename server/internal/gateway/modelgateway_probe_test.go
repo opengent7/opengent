@@ -27,6 +27,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/sub2api/sub2apitest"
 	"github.com/opengent7/opengent/server/internal/modelgateway/native"
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
+	"github.com/opengent7/opengent/server/internal/pki"
 )
 
 const (
@@ -110,13 +111,19 @@ func newProbeEnv(t *testing.T) *probeEnv {
 	return &probeEnv{credEnv: e, fake: fake}
 }
 
+func testConnectionTestClient(addr, serverName string, cert tls.Certificate, ca *pki.CA) *ConnectionTestClient {
+	return newConnectionTestClient(addr, serverName, &tls.Config{
+		MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: ca.Pool(),
+	})
+}
+
 func (e *probeEnv) controlClient(t *testing.T, name string) *ConnectionTestClient {
 	t.Helper()
 	cert, err := e.ca.IssuePlatformClient(name, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewConnectionTestClient(strings.TrimPrefix(e.srv.URL, "https://"), "credentials.test", cert, e.ca)
+	return testConnectionTestClient(strings.TrimPrefix(e.srv.URL, "https://"), "credentials.test", cert, e.ca)
 }
 
 func (e *probeEnv) post(t *testing.T, cert tls.Certificate, body string) (int, string) {

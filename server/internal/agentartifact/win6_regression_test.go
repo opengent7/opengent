@@ -465,7 +465,7 @@ func TestNPMResolveCacheExactEndpointIgnoresPrewarmedPackumentAndChecksIdentity(
 	b := &NPMBuilder{Registry: srv.URL, HTTP: srv.Client()}
 	cache := newNPMResolveCache()
 
-	rangeMeta, err := b.resolveWithCache(context.Background(), context.Background(), cache, "shared", "^1.0.0")
+	rangeMeta, err := b.resolveWithCache(context.Background(), cache, "shared", "^1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -473,7 +473,7 @@ func TestNPMResolveCacheExactEndpointIgnoresPrewarmedPackumentAndChecksIdentity(
 		t.Fatalf("range resolve = (%+v, rangeHits=%d, exactHits=%d)", rangeMeta, rangeHits.Load(), exactHits.Load())
 	}
 
-	exactMeta, err := b.resolveWithCache(context.Background(), context.Background(), cache, "shared", "1.0.0")
+	exactMeta, err := b.resolveWithCache(context.Background(), cache, "shared", "1.0.0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -484,16 +484,16 @@ func TestNPMResolveCacheExactEndpointIgnoresPrewarmedPackumentAndChecksIdentity(
 		t.Fatalf("exact resolve returned packument metadata instead of exact endpoint: %+v", exactMeta)
 	}
 
-	if _, err := b.resolveWithCache(context.Background(), context.Background(), cache, "bad-exact", "^1.0.0"); err != nil {
+	if _, err := b.resolveWithCache(context.Background(), cache, "bad-exact", "^1.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.resolveWithCache(context.Background(), context.Background(), cache, "bad-exact", "1.0.0"); err == nil || !strings.Contains(err.Error(), "npm registry returned") {
+	if _, err := b.resolveWithCache(context.Background(), cache, "bad-exact", "1.0.0"); err == nil || !strings.Contains(err.Error(), "npm registry returned") {
 		t.Fatalf("mismatched exact version must be rejected even with prewarmed packument: err=%v", err)
 	}
-	if _, err := b.resolveWithCache(context.Background(), context.Background(), cache, "bad-name", "^1.0.0"); err != nil {
+	if _, err := b.resolveWithCache(context.Background(), cache, "bad-name", "^1.0.0"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.resolveWithCache(context.Background(), context.Background(), cache, "bad-name", "1.0.0"); err == nil || !strings.Contains(err.Error(), "npm registry returned") {
+	if _, err := b.resolveWithCache(context.Background(), cache, "bad-name", "1.0.0"); err == nil || !strings.Contains(err.Error(), "npm registry returned") {
 		t.Fatalf("mismatched exact name must be rejected even with prewarmed packument: err=%v", err)
 	}
 }

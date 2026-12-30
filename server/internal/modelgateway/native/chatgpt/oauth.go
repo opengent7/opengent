@@ -32,15 +32,12 @@ const (
 
 	OAuthScopes = "openid profile email offline_access api.connectors.read api.connectors.invoke"
 
-	RefreshReasonExpiry    = "proactive_expiry"
-	RefreshReasonRecovery  = "unauthorized_recovery"
-	RefreshReasonScheduled = "scheduled"
-	RefreshReasonForced    = "forced"
+	RefreshReasonExpiry   = "proactive_expiry"
+	RefreshReasonRecovery = "unauthorized_recovery"
 
-	DefaultDeviceCodeWait  = 15 * time.Minute
-	DefaultDevicePollFloor = 5 * time.Second
-	maxOAuthBody           = 1 << 20
-	redactedText           = "[REDACTED]"
+	DefaultDeviceCodeWait = 15 * time.Minute
+	maxOAuthBody          = 1 << 20
+	redactedText          = "[REDACTED]"
 )
 
 var (

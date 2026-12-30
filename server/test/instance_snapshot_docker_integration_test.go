@@ -17,7 +17,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/nodeapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
@@ -88,7 +88,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	target := c.do(http.MethodPost, "/targets", map[string]any{"name": "local-docker", "type": "docker"}, bearer(w.adminA), h).str("id")
 	token := c.do(http.MethodPost, "/targets/"+target+"/registration-tokens", nil, bearer(w.adminA), h).str("token")
 	stateDir := t.TempDir()
-	if _, err := app.RegisterNode(ctx, app.NodeRegistration{
+	if _, err := nodeapp.RegisterNode(ctx, nodeapp.NodeRegistration{
 		EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr, ServerName: "localhost",
 		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), Token: token, StateDir: stateDir,
 	}, discard); err != nil {
@@ -97,7 +97,7 @@ func TestInstanceSnapshotAndRebuildOnDocker(t *testing.T) {
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
-		_ = app.RunNode(runCtx, app.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: app.EgressOpen, Development: true, Scope: testNodeScope()}, discard)
+		_ = nodeapp.RunNode(runCtx, nodeapp.NodeOptions{StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: nodeapp.EgressOpen, Development: true, Scope: testNodeScope()}, discard)
 		close(done)
 	}()
 	t.Cleanup(func() { cancel(); <-done })

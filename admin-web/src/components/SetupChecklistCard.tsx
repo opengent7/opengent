@@ -1,4 +1,4 @@
-import { CheckCircle2Icon, CircleAlertIcon } from "~/components/icons";
+import { CircleCheckIcon, CircleAlertIcon } from "~/components/icons";
 import type { ReactNode } from "react";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "~/components/ui/card";
@@ -34,7 +34,7 @@ export function SetupChecklistCard({ title, description, items, footer }: SetupC
             >
               <div className="flex min-w-0 items-start gap-2.5">
                 {item.done ? (
-                  <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
+                  <CircleCheckIcon className="mt-0.5 size-4 shrink-0 text-success-foreground" />
                 ) : (
                   <CircleAlertIcon className="mt-0.5 size-4 shrink-0 text-warning-foreground" />
                 )}

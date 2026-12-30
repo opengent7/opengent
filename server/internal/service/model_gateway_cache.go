@@ -210,10 +210,6 @@ func notifyModelGatewayConfigChanged(ctx context.Context, st Store, tenantID str
 	}
 }
 
-func InvalidateModelGatewayCache(tenantID string) {
-	notifyModelGatewayConfigChanged(context.Background(), nil, tenantID)
-}
-
 type modelRouteCacheKey struct {
 	tenantID  string
 	projectID string
@@ -412,15 +408,6 @@ func (s *CredentialService) AttachPubSub(bus pubsub.Bus, logger *slog.Logger) {
 	go s.runPubSubLoop(subCtx, bus, logger, done)
 }
 
-func (s *CredentialService) SetOwnedPubSubCloser(fn func()) {
-	if s == nil {
-		return
-	}
-	s.pubsubMu.Lock()
-	s.ownedPubSubClose = fn
-	s.pubsubMu.Unlock()
-}
-
 func (s *CredentialService) WaitPubSubReady(ctx context.Context) error {
 	if s == nil {
 		return errors.New("credential service is nil")
@@ -456,16 +443,6 @@ func (s *CredentialService) stopPubSub() {
 	}
 	if done != nil {
 		<-done
-	}
-}
-
-func (s *CredentialService) closeOwnedPubSub() {
-	s.pubsubMu.Lock()
-	fn := s.ownedPubSubClose
-	s.ownedPubSubClose = nil
-	s.pubsubMu.Unlock()
-	if fn != nil {
-		fn()
 	}
 }
 
@@ -741,7 +718,6 @@ func (s *CredentialService) Close() error {
 	s.stopPubSub()
 	s.stopSweeper()
 	s.InvalidateAll()
-	s.closeOwnedPubSub()
 	return nil
 }
 

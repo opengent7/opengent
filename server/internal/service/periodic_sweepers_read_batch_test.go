@@ -26,96 +26,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errPeriodicSweeperBatchQueued = errors.New("test: sqlc query queued into periodic sweeper read batch")
-
-type periodicSweeperCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type periodicSweeperCaptureDBTX struct {
-	queries []periodicSweeperCapturedQuery
-}
-
-func (c *periodicSweeperCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, periodicSweeperCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errPeriodicSweeperBatchQueued
-}
-
-func (c *periodicSweeperCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, periodicSweeperCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errPeriodicSweeperBatchQueued
-}
-
-func (c *periodicSweeperCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, periodicSweeperCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return periodicSweeperCaptureRow{}
-}
-
-type periodicSweeperCaptureRow struct{}
-
-func (periodicSweeperCaptureRow) Scan(_ ...any) error { return errPeriodicSweeperBatchQueued }
-
-type periodicSweeperReplayDBTX struct {
-	db       *periodicSweeperFakeDB
-	captured []periodicSweeperCapturedQuery
-	used     int
-}
-
-func (r *periodicSweeperReplayDBTX) nextCaptured() (periodicSweeperCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return periodicSweeperCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *periodicSweeperReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *periodicSweeperReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *periodicSweeperReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return periodicSweeperErrRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type periodicSweeperCountingDBTX struct {
-	db     *periodicSweeperFakeDB
-	onCall func()
-}
-
-func (c *periodicSweeperCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *periodicSweeperCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *periodicSweeperCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type periodicSweeperStructRow struct {
 	val any
@@ -186,8 +98,7 @@ type periodicSweeperSubCall struct {
 }
 
 type periodicSweeperFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	k8sTargets    []sqlc.ListK8sAPITargetsRow
 	k8sListErr    error
@@ -239,9 +150,6 @@ type periodicSweeperFakeDB struct {
 }
 
 func (d *periodicSweeperFakeDB) recordEvent(ev string) {
-	if d.skipHistory {
-		return
-	}
 	d.mu.Lock()
 	d.events = append(d.events, ev)
 	d.mu.Unlock()
@@ -262,16 +170,16 @@ func (d *periodicSweeperFakeDB) Exec(_ context.Context, sql string, args ...any)
 		}
 		tid, _ := args[0].(string)
 		aid, _ := args[1].(string)
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.tokenLockCalls = append(d.tokenLockCalls, periodicSweeperSubCall{tenantID: tid, accountID: aid})
-			d.events = append(d.events, "lock_token_refresh:"+tid+":"+aid)
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.tokenLockCalls = append(d.tokenLockCalls, periodicSweeperSubCall{tenantID: tid, accountID: aid})
+		d.events = append(d.events, "lock_token_refresh:"+tid+":"+aid)
+		d.mu.Unlock()
+
 		return pgconn.CommandTag{}, pgx.ErrNoRows
 
 	case strings.Contains(sql, "name: InsertAuditLog"):
-		if !d.skipHistory && len(args) >= 10 {
+		if len(args) >= 10 {
 			if tid, ok := args[1].(pgtype.Text); ok && tid.Valid {
 				d.mu.Lock()
 				d.auditTenantIDs = append(d.auditTenantIDs, tid.String)
@@ -286,12 +194,12 @@ func (d *periodicSweeperFakeDB) Exec(_ context.Context, sql string, args ...any)
 			return pgconn.CommandTag{}, fmt.Errorf("DeleteTenant args len=%d, want 1", len(args))
 		}
 		tid, _ := args[0].(string)
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.deletedTenantIDs = append(d.deletedTenantIDs, tid)
-			d.events = append(d.events, "delete_tenant:"+tid)
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.deletedTenantIDs = append(d.deletedTenantIDs, tid)
+		d.events = append(d.events, "delete_tenant:"+tid)
+		d.mu.Unlock()
+
 		return pgconn.NewCommandTag("DELETE 1"), nil
 
 	default:
@@ -322,14 +230,14 @@ func (d *periodicSweeperFakeDB) Query(_ context.Context, sql string, args ...any
 		afterID, _ := args[0].(string)
 		maxRows, _ := args[1].(int32)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.verifPages = append(d.verifPages, periodicSweeperPageArg{
-				afterID:  afterID,
-				hasAfter: afterID != "",
-				maxRows:  maxRows,
-			})
-			d.events = append(d.events, fmt.Sprintf("list_verifications:after=%s:max=%d", afterID, maxRows))
-		}
+
+		d.verifPages = append(d.verifPages, periodicSweeperPageArg{
+			afterID:  afterID,
+			hasAfter: afterID != "",
+			maxRows:  maxRows,
+		})
+		d.events = append(d.events, fmt.Sprintf("list_verifications:after=%s:max=%d", afterID, maxRows))
+
 		errFn := d.verificationErr
 		all := d.verifications
 		d.mu.Unlock()
@@ -348,13 +256,13 @@ func (d *periodicSweeperFakeDB) Query(_ context.Context, sql string, args ...any
 		refreshBefore, _ := args[0].(pgtype.Timestamptz)
 		pageLimit, _ := args[1].(int32)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.tokenListParams = append(d.tokenListParams, sqlc.ListDueSubscriptionTokenRefreshesParams{
-				RefreshBefore: refreshBefore,
-				PageLimit:     pageLimit,
-			})
-			d.events = append(d.events, "list_due_token_refreshes")
-		}
+
+		d.tokenListParams = append(d.tokenListParams, sqlc.ListDueSubscriptionTokenRefreshesParams{
+			RefreshBefore: refreshBefore,
+			PageLimit:     pageLimit,
+		})
+		d.events = append(d.events, "list_due_token_refreshes")
+
 		err := d.tokenListErr
 		rows := append([]sqlc.ListDueSubscriptionTokenRefreshesRow(nil), d.dueTokenRefreshes...)
 		d.mu.Unlock()
@@ -371,13 +279,13 @@ func (d *periodicSweeperFakeDB) Query(_ context.Context, sql string, args ...any
 		observedBefore, _ := args[0].(pgtype.Timestamptz)
 		pageLimit, _ := args[1].(int32)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.quotaListParams = append(d.quotaListParams, sqlc.ListDueSubscriptionQuotaRefreshesParams{
-				ObservedBefore: observedBefore,
-				PageLimit:      pageLimit,
-			})
-			d.events = append(d.events, "list_due_quota_refreshes")
-		}
+
+		d.quotaListParams = append(d.quotaListParams, sqlc.ListDueSubscriptionQuotaRefreshesParams{
+			ObservedBefore: observedBefore,
+			PageLimit:      pageLimit,
+		})
+		d.events = append(d.events, "list_due_quota_refreshes")
+
 		err := d.quotaListErr
 		rows := append([]sqlc.ListDueSubscriptionQuotaRefreshesRow(nil), d.dueQuotaRefreshes...)
 		d.mu.Unlock()
@@ -393,10 +301,10 @@ func (d *periodicSweeperFakeDB) Query(_ context.Context, sql string, args ...any
 		}
 		nowTS, _ := args[0].(pgtype.Timestamptz)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.expiredArchiveNow = append(d.expiredArchiveNow, nowTS.Time.UTC())
-			d.events = append(d.events, "list_expired_archives")
-		}
+
+		d.expiredArchiveNow = append(d.expiredArchiveNow, nowTS.Time.UTC())
+		d.events = append(d.events, "list_expired_archives")
+
 		err := d.expiredArchivesErr
 		rows := append([]sqlc.AgentInstance(nil), d.expiredArchives...)
 		d.mu.Unlock()
@@ -418,15 +326,15 @@ func (d *periodicSweeperFakeDB) Query(_ context.Context, sql string, args ...any
 			afterID = afterText.String
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.reclaimPages = append(d.reclaimPages, periodicSweeperPageArg{
-				afterID:  afterID,
-				hasAfter: afterText.Valid,
-				maxRows:  maxRows,
-				cutoff:   cutoff.Time.UTC(),
-			})
-			d.events = append(d.events, fmt.Sprintf("list_reclaim_candidates:after=%s:max=%d", afterID, maxRows))
-		}
+
+		d.reclaimPages = append(d.reclaimPages, periodicSweeperPageArg{
+			afterID:  afterID,
+			hasAfter: afterText.Valid,
+			maxRows:  maxRows,
+			cutoff:   cutoff.Time.UTC(),
+		})
+		d.events = append(d.events, fmt.Sprintf("list_reclaim_candidates:after=%s:max=%d", afterID, maxRows))
+
 		errFn := d.reclaimListErr
 		all := d.reclaimCandidates
 		d.mu.Unlock()
@@ -452,10 +360,10 @@ func (d *periodicSweeperFakeDB) Query(_ context.Context, sql string, args ...any
 		}
 		nowTS, _ := args[0].(pgtype.Timestamptz)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.tenantsPurgeNow = append(d.tenantsPurgeNow, nowTS.Time.UTC())
-			d.events = append(d.events, "list_tenants_to_purge")
-		}
+
+		d.tenantsPurgeNow = append(d.tenantsPurgeNow, nowTS.Time.UTC())
+		d.events = append(d.events, "list_tenants_to_purge")
+
 		err := d.tenantsListErr
 		rows := append([]sqlc.Tenant(nil), d.tenantsToPurge...)
 		d.mu.Unlock()
@@ -470,10 +378,10 @@ func (d *periodicSweeperFakeDB) Query(_ context.Context, sql string, args ...any
 		}
 		tid, _ := args[0].(string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.unpurgedCalledTen = append(d.unpurgedCalledTen, tid)
-			d.events = append(d.events, "list_unpurged:"+tid)
-		}
+
+		d.unpurgedCalledTen = append(d.unpurgedCalledTen, tid)
+		d.events = append(d.events, "list_unpurged:"+tid)
+
 		err := d.unpurgedErrByTen[tid]
 		d.mu.Unlock()
 		if err != nil {
@@ -511,10 +419,10 @@ func (d *periodicSweeperFakeDB) QueryRow(_ context.Context, sql string, args ...
 		}
 		id, _ := args[0].(string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lockedVerifIDs = append(d.lockedVerifIDs, id)
-			d.events = append(d.events, "lock_verification:"+id)
-		}
+
+		d.lockedVerifIDs = append(d.lockedVerifIDs, id)
+		d.events = append(d.events, "lock_verification:"+id)
+
 		err := d.lockVerifErrByID[id]
 		cb := d.onLockVerif
 		d.mu.Unlock()
@@ -539,12 +447,12 @@ func (d *periodicSweeperFakeDB) QueryRow(_ context.Context, sql string, args ...
 		tid, _ := args[0].(string)
 		pid, _ := args[1].(string)
 		aid, _ := args[2].(string)
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.quotaCredCalls = append(d.quotaCredCalls, periodicSweeperSubCall{tenantID: tid, providerID: pid, accountID: aid})
-			d.events = append(d.events, "quota_cred:"+tid+":"+pid+":"+aid)
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.quotaCredCalls = append(d.quotaCredCalls, periodicSweeperSubCall{tenantID: tid, providerID: pid, accountID: aid})
+		d.events = append(d.events, "quota_cred:"+tid+":"+pid+":"+aid)
+		d.mu.Unlock()
+
 		return periodicSweeperErrRow{err: pgx.ErrNoRows}
 
 	case strings.Contains(sql, "name: LockSnapshotInstance :one"):
@@ -552,12 +460,12 @@ func (d *periodicSweeperFakeDB) QueryRow(_ context.Context, sql string, args ...
 			return periodicSweeperErrRow{err: fmt.Errorf("LockSnapshotInstance args len=%d, want 2", len(args))}
 		}
 		instID, _ := args[1].(string)
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.lockedSnapshotInstID = append(d.lockedSnapshotInstID, instID)
-			d.events = append(d.events, "lock_snapshot_instance:"+instID)
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.lockedSnapshotInstID = append(d.lockedSnapshotInstID, instID)
+		d.events = append(d.events, "lock_snapshot_instance:"+instID)
+		d.mu.Unlock()
+
 		return periodicSweeperErrRow{err: pgx.ErrNoRows}
 
 	default:
@@ -584,9 +492,7 @@ func sliceVerificationsAfter(all []sqlc.RuntimeVerification, afterID string, lim
 }
 
 type periodicSweeperBaseStore struct {
-	db          *periodicSweeperFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *periodicSweeperFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -600,29 +506,26 @@ type periodicSweeperBaseStore struct {
 
 func (s *periodicSweeperBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *periodicSweeperBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *periodicSweeperBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.addRTT(1)
-	err := fn(sqlc.New(&periodicSweeperCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *periodicSweeperBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&periodicSweeperCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -648,12 +551,12 @@ func (s *periodicSweeperBatchStore) WithScopeReadBatch(_ context.Context, scope 
 	}
 	scope.ReadOnly = true
 	call := s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
 	if s.directBatchErr != nil {
 		if err := s.directBatchErr(scope, call); err != nil {
 			s.addRTT(1)
@@ -661,47 +564,10 @@ func (s *periodicSweeperBatchStore) WithScopeReadBatch(_ context.Context, scope 
 		}
 	}
 
-	capDB := &periodicSweeperCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errPeriodicSweeperBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &periodicSweeperReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type periodicSweeperStoreMode struct {
@@ -1179,7 +1045,7 @@ func TestPeriodicSweepersReadBatchK8sAPICandidatesAndErrors(t *testing.T) {
 				if !strings.Contains(err.Error(), "list kubernetes api targets:") {
 					t.Fatalf("Sync err = %q, want wrap prefix", err.Error())
 				}
-				if errors.Is(err, errPeriodicSweeperBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("Sync leaked capture sentinel")
 				}
 				errMsgs = append(errMsgs, err.Error())
@@ -1260,7 +1126,7 @@ func TestPeriodicSweepersReadBatchRuntimeVerificationsMultiPageAndErrors(t *test
 				if !errors.Is(err, advBoom1) || !errors.Is(err, advBoom2) {
 					t.Fatalf("SweepVerifications err = %v, want both joined errors", err)
 				}
-				if errors.Is(err, errPeriodicSweeperBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("SweepVerifications leaked capture sentinel")
 				}
 
@@ -1376,7 +1242,7 @@ func TestPeriodicSweepersReadBatchRuntimeVerificationsMultiPageAndErrors(t *test
 				if !errors.Is(err, page2Boom) {
 					t.Fatalf("SweepVerifications page2 err = %v, want %v", err, page2Boom)
 				}
-				if errors.Is(err, errPeriodicSweeperBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("SweepVerifications leaked capture sentinel")
 				}
 				listErrMsgs = append(listErrMsgs, err.Error())
@@ -1498,11 +1364,11 @@ func TestPeriodicSweepersReadBatchSubscriptionsCandidatesAndErrors(t *testing.T)
 				svc := newTestPeriodicModelGatewayService(st, now, periodicSweeperStubSubTransport{})
 
 				terr := svc.SweepSubscriptionTokenRefreshes(t.Context())
-				if !errors.Is(terr, tokenBoom) || errors.Is(terr, errPeriodicSweeperBatchQueued) {
+				if !errors.Is(terr, tokenBoom) || errors.Is(terr, storetest.ErrBatchQueued) {
 					t.Fatalf("SweepSubscriptionTokenRefreshes err = %v, want %v", terr, tokenBoom)
 				}
 				qerr := svc.SweepSubscriptionQuotaRefreshes(t.Context())
-				if !errors.Is(qerr, quotaBoom) || errors.Is(qerr, errPeriodicSweeperBatchQueued) {
+				if !errors.Is(qerr, quotaBoom) || errors.Is(qerr, storetest.ErrBatchQueued) {
 					t.Fatalf("SweepSubscriptionQuotaRefreshes err = %v, want %v", qerr, quotaBoom)
 				}
 				if len(db.tokenLockCalls) != 0 || len(db.quotaCredCalls) != 0 {
@@ -1702,7 +1568,7 @@ func TestPeriodicSweepersReadBatchReclaimMultiPageArchiveOrderAndErrors(t *testi
 				if !strings.Contains(err.Error(), "list reclaim candidates:") {
 					t.Fatalf("SweepReclaim err = %q, want wrap prefix", err.Error())
 				}
-				if errors.Is(err, errPeriodicSweeperBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("SweepReclaim leaked capture sentinel")
 				}
 				errMsgs = append(errMsgs, err.Error())
@@ -1803,7 +1669,7 @@ func TestPeriodicSweepersReadBatchTenantDeletionCandidatesAndErrors(t *testing.T
 				if !strings.Contains(err.Error(), "list tenants to purge:") {
 					t.Fatalf("SweepDeletions err = %q, want wrap prefix", err.Error())
 				}
-				if errors.Is(err, errPeriodicSweeperBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("SweepDeletions leaked capture sentinel")
 				}
 				if len(db.unpurgedCalledTen) != 0 || len(db.deletedTenantIDs) != 0 {

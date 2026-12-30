@@ -26,97 +26,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errBreakGlassBatchQueued = errors.New("test: sqlc query queued into break-glass read batch")
-
-type breakGlassCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type breakGlassCaptureDBTX struct {
-	queries []breakGlassCapturedQuery
-}
-
-func (c *breakGlassCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, breakGlassCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errBreakGlassBatchQueued
-}
-
-func (c *breakGlassCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, breakGlassCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errBreakGlassBatchQueued
-}
-
-func (c *breakGlassCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, breakGlassCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return breakGlassCaptureRow{}
-}
-
-type breakGlassCaptureRow struct{}
-
-func (breakGlassCaptureRow) Scan(_ ...any) error { return errBreakGlassBatchQueued }
-
-type breakGlassReplayDBTX struct {
-	db       *breakGlassFakeDB
-	captured []breakGlassCapturedQuery
-	used     int
-}
-
-func (r *breakGlassReplayDBTX) nextCaptured() (breakGlassCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return breakGlassCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *breakGlassReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *breakGlassReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *breakGlassReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return breakGlassScanRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type breakGlassCountingDBTX struct {
-	db     *breakGlassFakeDB
-	onCall func()
-}
-
-func (c *breakGlassCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *breakGlassCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *breakGlassCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type breakGlassScanRow struct {
 	val any
@@ -131,8 +43,7 @@ func (r breakGlassScanRow) Scan(dest ...any) error {
 }
 
 type breakGlassFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	expiredGrants         []sqlc.BreakGlassGrant
 	expireErr             error
@@ -189,9 +100,6 @@ type breakGlassFakeDB struct {
 }
 
 func (d *breakGlassFakeDB) recordEvent(ev string) {
-	if d.skipHistory {
-		return
-	}
 	d.mu.Lock()
 	d.events = append(d.events, ev)
 	d.mu.Unlock()
@@ -213,20 +121,20 @@ func (d *breakGlassFakeDB) Exec(_ context.Context, sql string, args ...any) (pgc
 	case strings.Contains(sql, "-- name: MarkBreakGlassSessionsRevokedWithLegacyResweep :exec"):
 		id, _ := args[2].(string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.markSessionsRevokedIDs = append(d.markSessionsRevokedIDs, id)
-			d.events = append(d.events, "mark_sessions_revoked:"+id)
-		}
+
+		d.markSessionsRevokedIDs = append(d.markSessionsRevokedIDs, id)
+		d.events = append(d.events, "mark_sessions_revoked:"+id)
+
 		d.mu.Unlock()
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 
 	case strings.Contains(sql, "-- name: AdvanceBreakGlassRevokeBackoff :exec"):
 		id, _ := args[3].(string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.backoffGrantIDs = append(d.backoffGrantIDs, id)
-			d.events = append(d.events, "advance_backoff:"+id)
-		}
+
+		d.backoffGrantIDs = append(d.backoffGrantIDs, id)
+		d.events = append(d.events, "advance_backoff:"+id)
+
 		d.mu.Unlock()
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 
@@ -255,10 +163,10 @@ func (d *breakGlassFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 		afterID, _ := args[1].(string)
 		maxRows, _ := args[2].(int32)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.disqualifiedAfterIDs = append(d.disqualifiedAfterIDs, afterID)
-			d.events = append(d.events, "list_disqualified:"+afterID)
-		}
+
+		d.disqualifiedAfterIDs = append(d.disqualifiedAfterIDs, afterID)
+		d.events = append(d.events, "list_disqualified:"+afterID)
+
 		fn := d.disqualifiedFn
 		err := d.disqualifiedErr
 		var page []sqlc.ListDisqualifiedActiveBreakGlassGrantsRow
@@ -352,9 +260,9 @@ func (d *breakGlassFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 			PageLimit:         args[9].(int32),
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.listGrantsCallsParams = append(d.listGrantsCallsParams, params)
-		}
+
+		d.listGrantsCallsParams = append(d.listGrantsCallsParams, params)
+
 		fn := d.listGrantsFn
 		err := d.listGrantsErr
 		rows := append([]sqlc.BreakGlassGrant(nil), d.listGrants...)
@@ -376,10 +284,10 @@ func (d *breakGlassFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 		tenantID, _ := args[0].(string)
 		idsArg, _ := args[1].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.enrichInstArgs = append(d.enrichInstArgs, append([]string(nil), idsArg...))
-			d.events = append(d.events, "enrich_instances")
-		}
+
+		d.enrichInstArgs = append(d.enrichInstArgs, append([]string(nil), idsArg...))
+		d.events = append(d.events, "enrich_instances")
+
 		err := d.instanceNamesErr
 		rows := make([]sqlc.ListInstanceNamesByIDsRow, 0, len(idsArg))
 		for _, id := range idsArg {
@@ -398,10 +306,10 @@ func (d *breakGlassFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 		tenantID, _ := args[0].(string)
 		idsArg, _ := args[1].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.enrichProjArgs = append(d.enrichProjArgs, append([]string(nil), idsArg...))
-			d.events = append(d.events, "enrich_projects")
-		}
+
+		d.enrichProjArgs = append(d.enrichProjArgs, append([]string(nil), idsArg...))
+		d.events = append(d.events, "enrich_projects")
+
 		err := d.projectNamesErr
 		rows := make([]sqlc.ListProjectNamesByIDsRow, 0, len(idsArg))
 		for _, id := range idsArg {
@@ -419,10 +327,10 @@ func (d *breakGlassFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 		d.enrichUserCalls.Add(1)
 		idsArg, _ := args[0].([]string)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.enrichUserArgs = append(d.enrichUserArgs, append([]string(nil), idsArg...))
-			d.events = append(d.events, "enrich_users")
-		}
+
+		d.enrichUserArgs = append(d.enrichUserArgs, append([]string(nil), idsArg...))
+		d.events = append(d.events, "enrich_users")
+
 		err := d.listUsersErr
 		rows := make([]sqlc.User, 0, len(idsArg))
 		for _, id := range idsArg {
@@ -536,10 +444,10 @@ func (d *breakGlassFakeDB) QueryRow(_ context.Context, sql string, args ...any) 
 		g := d.grantsForUpdate[[2]string{tenantID, grantID}]
 		g.Status = domain.BreakGlassRevoked
 		d.grantsForUpdate[[2]string{tenantID, grantID}] = g
-		if !d.skipHistory {
-			d.revokedGrants = append(d.revokedGrants, grantID)
-			d.events = append(d.events, "revoke_grant:"+grantID)
-		}
+
+		d.revokedGrants = append(d.revokedGrants, grantID)
+		d.events = append(d.events, "revoke_grant:"+grantID)
+
 		d.mu.Unlock()
 		return breakGlassScanRow{val: g}
 
@@ -559,9 +467,7 @@ func (d *breakGlassFakeDB) QueryRow(_ context.Context, sql string, args ...any) 
 }
 
 type breakGlassBaseStore struct {
-	db          *breakGlassFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *breakGlassFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -575,9 +481,6 @@ type breakGlassBaseStore struct {
 
 func (s *breakGlassBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *breakGlassBaseStore) totalTxs() int64 {
@@ -588,20 +491,20 @@ func (s *breakGlassBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *breakGlassBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.addRTT(1)
-	err := fn(sqlc.New(&breakGlassCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *breakGlassBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&breakGlassCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -627,12 +530,12 @@ func (s *breakGlassBatchStore) WithScopeReadBatch(_ context.Context, scope store
 	}
 	scope.ReadOnly = true
 	call := s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
 	if s.directBatchErr != nil {
 		if err := s.directBatchErr(scope, call); err != nil {
 			s.addRTT(1)
@@ -640,47 +543,10 @@ func (s *breakGlassBatchStore) WithScopeReadBatch(_ context.Context, scope store
 		}
 	}
 
-	capDB := &breakGlassCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errBreakGlassBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &breakGlassReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type breakGlassStoreMode struct {

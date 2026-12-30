@@ -22,14 +22,6 @@ const (
 	RuntimeTrackLegacyUnknown RuntimeTrack = "legacy_unknown"
 )
 
-func ValidRuntimeTrack(t RuntimeTrack) bool {
-	switch t {
-	case RuntimeTrack1, RuntimeTrack2A, RuntimeTrack2B, RuntimeTrackLegacyUnknown:
-		return true
-	}
-	return false
-}
-
 func TrackAllowsUserIsolation(t RuntimeTrack) bool {
 	return t != RuntimeTrack2B
 }
@@ -148,36 +140,6 @@ func (w CleanBootWatermark) Canonical() string {
 		return ""
 	}
 	return fmt.Sprintf("v1:%s:%d:%d", w.ComputeObjectID, w.MonotonicBootSeq, w.LastStartedAt.UTC().UnixNano())
-}
-
-func ParseCleanBootWatermark(raw string) (CleanBootWatermark, bool) {
-	parts := strings.Split(raw, ":")
-	if len(parts) != 4 || parts[0] != "v1" || parts[1] == "" {
-		return CleanBootWatermark{}, false
-	}
-	seq, err := strconv.ParseInt(parts[2], 10, 64)
-	if err != nil || seq < 0 {
-		return CleanBootWatermark{}, false
-	}
-	ns, err := strconv.ParseInt(parts[3], 10, 64)
-	if err != nil || ns <= 0 {
-		return CleanBootWatermark{}, false
-	}
-	return CleanBootWatermark{
-		ComputeObjectID:  parts[1],
-		MonotonicBootSeq: seq,
-		LastStartedAt:    time.Unix(0, ns).UTC(),
-	}, true
-}
-
-func CleanBootWatermarkMatches(saved, live CleanBootWatermark, verifiedCleanAt time.Time) bool {
-	if !saved.Valid() || !live.Valid() || verifiedCleanAt.IsZero() {
-		return false
-	}
-	return live.ComputeObjectID == saved.ComputeObjectID &&
-		live.MonotonicBootSeq == saved.MonotonicBootSeq &&
-		live.LastStartedAt.Equal(saved.LastStartedAt) &&
-		!live.LastStartedAt.After(verifiedCleanAt)
 }
 
 type CertBindingKind string
@@ -340,21 +302,6 @@ func SandboxDestinationFingerprint(driver, hosting, endpoint, sandboxURL string,
 	})
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
-}
-
-var (
-	ErrTrack2BSnapshotV2Unsupported  = errors.New("TRACK2B_SNAPSHOT_V2_UNSUPPORTED")
-	ErrTrack2BInstanceHasSnapshotKey = errors.New("TRACK2B_INSTANCE_HAS_SNAPSHOT_KEY")
-)
-
-func CheckTrack2BSnapshotRestore(formatVersion int, hasSnapshotKey bool) error {
-	if formatVersion == 2 {
-		return ErrTrack2BSnapshotV2Unsupported
-	}
-	if hasSnapshotKey {
-		return ErrTrack2BInstanceHasSnapshotKey
-	}
-	return nil
 }
 
 func IsFailedSnapshotObjectsAbsent(isV2 bool, snapID string, v1RemainingKeys []string, v2IndexExists bool, allInstancePackKeys []string, registeredPackIDs map[string]bool) bool {

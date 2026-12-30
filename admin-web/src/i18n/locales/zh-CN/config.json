@@ -14,7 +14,6 @@
   "classes": {
     "create": "新建规格",
     "edit": "修改规格",
-    "description": "成员创建实例时可以选择的规格。修改不影响已有实例。",
     "default": "默认",
     "makeDefault": "设为默认",
     "makeDefaultTitle": "设为默认规格并开放给全部项目？",
@@ -52,7 +51,6 @@
     "tenantMinSandboxHelp": "当前租户最低沙箱等级为 {level}。",
     "dockerGvisorHelp": "Docker 节点须安装 gVisor（runsc）并注册为 Docker 运行时，否则这类实例不会调度到该节点。",
     "sandboxOnlyStandardHelp": "沙箱平台只支持 standard，gvisor / kata 规格不会调度到那里。",
-    "sandboxDriversTitle": "可用沙箱驱动",
     "sandboxDriversCompatible": "资源在这些驱动的单实例上限内：{drivers}。",
     "sandboxDriversIncompatible": "资源超出这些驱动的单实例上限，不会调度到那里：{drivers}。",
     "sandboxDriverLimitItem": "{name}（上限 {limits}）",
@@ -144,13 +142,9 @@
   },
   "quotas": {
     "tenantTitle": "租户上限与用量",
-    "tenantDescription": "上限由套餐与平台设置，只读。",
     "defaultsTitle": "成员默认配额",
-    "defaultsDescription": "每个成员的默认上限。留空使用套餐默认值。",
     "projectsTitle": "项目配额",
-    "projectsDescription": "项目内全部成员合计的上限。留空表示不限制。",
     "membersTitle": "成员配额",
-    "membersDescription": "单独设置优先，其次是成员默认配额，最后是套餐默认值。",
     "project": "项目",
     "member": "成员",
     "saved": "配额已保存",
@@ -174,7 +168,6 @@
     }
   },
   "providers": {
-    "tab": "兼容供应商",
     "gatewayDefaultBanner": {
       "title": "当前租户使用模型网关",
       "description": "实例中的 Agent 使用模型网关中已发布的路由组。只有在「模型网关设置」中关闭「实例经模型网关使用模型」后，这里的供应商才生效。",
@@ -189,7 +182,6 @@
     "singleConnectionLimitHint": "每种协议最多 1 个兼容供应商。需要多个供应商或账户池时，请使用模型网关。",
     "create": "添加供应商",
     "edit": "修改 {name}",
-    "description": "成员在实例中只能选择这里列出的模型。修改会自动同步到运行中的实例。",
     "created": "供应商已添加",
     "updated": "供应商已更新",
     "deleted": "供应商已删除",
@@ -248,11 +240,9 @@
     }
   },
   "secrets": {
-    "tab": "租户级密钥",
     "create": "新建密钥",
     "searchPlaceholder": "按名称、环境变量或文件名搜索…",
     "edit": "修改 {name}",
-    "writeOnly": "密钥值保存后只显示末 4 位。",
     "created": "密钥已创建",
     "updated": "密钥已更新",
     "rotated": "密钥已轮换",
@@ -312,7 +302,6 @@
       "description": "审批成员的放行申请，或查看历史记录。"
     },
     "addRule": "添加规则",
-    "ruleHelp": "出站默认拒绝，只放行白名单，拒绝规则优先。修改在 60 秒内生效。",
     "ruleCreated": "规则已添加",
     "ruleDeleted": "规则已删除",
     "deleteTitle": "删除规则？",
@@ -364,14 +353,6 @@
       "git_hosting": "Git 托管",
       "package_managers": "包管理器",
       "system_sources": "系统软件源"
-    },
-    "presetHelp": {
-      "model_providers": "按已配置的模型供应商生成。",
-      "agent_packages": "已启用的 ACP Agent 的下载地址（含 npm 源）。",
-      "agent_endpoints": "Claude Code、Codex 等 Agent 的服务地址。",
-      "git_hosting": "GitHub、GitLab 等代码托管。",
-      "package_managers": "npm、PyPI、Go 模块等包仓库。",
-      "system_sources": "操作系统软件源。"
     },
     "presetEnabled": "预设已启用",
     "presetDisabled": "预设已停用",

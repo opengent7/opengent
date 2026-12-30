@@ -20,6 +20,7 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 type firewallSetPhaseRecord struct {
@@ -42,8 +43,6 @@ type firewallFakeDB struct {
 	setPhaseErr error
 	onClaim     func()
 
-	skipHistory bool
-
 	queries            atomic.Int64
 	getOpCalls         atomic.Int64
 	getInstCalls       atomic.Int64
@@ -57,9 +56,6 @@ type firewallFakeDB struct {
 }
 
 func (d *firewallFakeDB) recordQuery(name string) {
-	if d.skipHistory {
-		return
-	}
 	d.mu.Lock()
 	d.queryOrder = append(d.queryOrder, name)
 	d.mu.Unlock()
@@ -186,16 +182,14 @@ func (d *firewallFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 		phaseAttempts, _ := args[1].(int32)
 		tenantID := fmt.Sprint(args[2])
 		opID := fmt.Sprint(args[3])
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.setPhaseRecords = append(d.setPhaseRecords, firewallSetPhaseRecord{
-				phase:         phase,
-				phaseAttempts: phaseAttempts,
-				tenantID:      tenantID,
-				operationID:   opID,
-			})
-			d.mu.Unlock()
-		}
+		d.mu.Lock()
+		d.setPhaseRecords = append(d.setPhaseRecords, firewallSetPhaseRecord{
+			phase:         phase,
+			phaseAttempts: phaseAttempts,
+			tenantID:      tenantID,
+			operationID:   opID,
+		})
+		d.mu.Unlock()
 		updated := *d.op
 		updated.Phase = phase
 		updated.PhaseAttempts = phaseAttempts
@@ -206,69 +200,8 @@ func (d *firewallFakeDB) QueryRow(_ context.Context, sql string, args ...any) pg
 	}
 }
 
-type firewallCountingDBTX struct {
-	db     *firewallFakeDB
-	onCall func()
-}
-
-func (c *firewallCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *firewallCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *firewallCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
-type firewallReplayDBTX struct {
-	db       *firewallFakeDB
-	captured []capturedStepQuery
-	used     int
-}
-
-func (r *firewallReplayDBTX) nextCaptured() (capturedStepQuery, error) {
-	if r.used >= len(r.captured) {
-		return capturedStepQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *firewallReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *firewallReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *firewallReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return structScanRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
 type firewallBaseStore struct {
 	db             *firewallFakeDB
-	rttDelay       time.Duration
-	skipHistory    bool
 	batchCommitErr error
 
 	mu              sync.Mutex
@@ -286,9 +219,6 @@ type firewallBaseStore struct {
 
 func (s *firewallBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *firewallBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
@@ -296,13 +226,11 @@ func (s *firewallBaseStore) WithScope(_ context.Context, scope store.Scope, fn f
 	if !scope.ReadOnly {
 		s.rwTxCalls.Add(1)
 	}
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
 	s.addRTT(1)
-	err := fn(sqlc.New(&firewallCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -312,13 +240,11 @@ func (s *firewallBaseStore) WithScopeTx(_ context.Context, scope store.Scope, fn
 	if !scope.ReadOnly {
 		s.rwTxCalls.Add(1)
 	}
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withTxScopes = append(s.withTxScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withTxScopes = append(s.withTxScopes, scope)
+	s.mu.Unlock()
 	s.addRTT(2)
-	err := fn(sqlc.New(&firewallCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	s.addRTT(1)
 	return err
 }
@@ -333,49 +259,16 @@ func (s *firewallBatchStore) WithScopeReadBatch(_ context.Context, scope store.S
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
 
-	capDB := &stepCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errStepBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	if err := storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &firewallReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
+	}, steps...); err != nil {
+		return err
 	}
 	if s.batchCommitErr != nil {
 		return fmt.Errorf("commit tx: %w", s.batchCommitErr)

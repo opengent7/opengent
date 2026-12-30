@@ -21,96 +21,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errSandboxRenewBatchQueued = errors.New("test: sqlc query queued into sandbox renew read batch")
-
-type sandboxRenewCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type sandboxRenewCaptureDBTX struct {
-	queries []sandboxRenewCapturedQuery
-}
-
-func (c *sandboxRenewCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, sandboxRenewCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errSandboxRenewBatchQueued
-}
-
-func (c *sandboxRenewCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, sandboxRenewCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errSandboxRenewBatchQueued
-}
-
-func (c *sandboxRenewCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, sandboxRenewCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return sandboxRenewCaptureRow{}
-}
-
-type sandboxRenewCaptureRow struct{}
-
-func (sandboxRenewCaptureRow) Scan(_ ...any) error { return errSandboxRenewBatchQueued }
-
-type sandboxRenewReplayDBTX struct {
-	db       *sandboxRenewFakeDB
-	captured []sandboxRenewCapturedQuery
-	used     int
-}
-
-func (r *sandboxRenewReplayDBTX) nextCaptured() (sandboxRenewCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return sandboxRenewCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *sandboxRenewReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *sandboxRenewReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *sandboxRenewReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return sandboxRenewRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type sandboxRenewCountingDBTX struct {
-	db     *sandboxRenewFakeDB
-	onCall func()
-}
-
-func (c *sandboxRenewCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *sandboxRenewCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *sandboxRenewCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type sandboxRenewRow struct {
 	val any
@@ -160,8 +72,6 @@ type sandboxRenewFakeDB struct {
 	onList func(states, drivers []string)
 	onGet  func(ctx context.Context, tenantID, instanceID string)
 
-	skipHistory bool
-
 	queries             atomic.Int64
 	listCalls           atomic.Int64
 	getCalls            atomic.Int64
@@ -183,15 +93,15 @@ func (d *sandboxRenewFakeDB) Exec(_ context.Context, sql string, args ...any) (p
 		if len(args) != 3 {
 			return pgconn.CommandTag{}, fmt.Errorf("SetInstanceDesiredState args len=%d, want 3", len(args))
 		}
-		if !d.skipHistory {
-			d.mu.Lock()
-			d.desiredStateUpdates = append(d.desiredStateUpdates, sandboxRenewDesiredUpdate{
-				desiredState: fmt.Sprint(args[0]),
-				tenantID:     fmt.Sprint(args[1]),
-				id:           fmt.Sprint(args[2]),
-			})
-			d.mu.Unlock()
-		}
+
+		d.mu.Lock()
+		d.desiredStateUpdates = append(d.desiredStateUpdates, sandboxRenewDesiredUpdate{
+			desiredState: fmt.Sprint(args[0]),
+			tenantID:     fmt.Sprint(args[1]),
+			id:           fmt.Sprint(args[2]),
+		})
+		d.mu.Unlock()
+
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 	}
 	return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec: %s", sql)
@@ -298,9 +208,9 @@ func (d *sandboxRenewFakeDB) QueryRow(ctx context.Context, sql string, args ...a
 		inst.State = upd.state
 		inst.StatusReason = upd.statusReason
 		inst.StatusMessage = upd.statusMessage
-		if !d.skipHistory {
-			d.stateUpdates = append(d.stateUpdates, upd)
-		}
+
+		d.stateUpdates = append(d.stateUpdates, upd)
+
 		d.mu.Unlock()
 		return sandboxRenewRow{val: inst}
 
@@ -310,9 +220,7 @@ func (d *sandboxRenewFakeDB) QueryRow(ctx context.Context, sql string, args ...a
 }
 
 type sandboxRenewBaseStore struct {
-	db          *sandboxRenewFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *sandboxRenewFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -329,44 +237,41 @@ type sandboxRenewBaseStore struct {
 
 func (s *sandboxRenewBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *sandboxRenewBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *sandboxRenewBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.addRTT(1)
-	err := fn(sqlc.New(&sandboxRenewCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *sandboxRenewBaseStore) WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.observedCtxs = append(s.observedCtxs, ctx)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.observedCtxs = append(s.observedCtxs, ctx)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&sandboxRenewCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *sandboxRenewBaseStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.withTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withTxScopes = append(s.withTxScopes, scope)
-		s.observedCtxs = append(s.observedCtxs, ctx)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withTxScopes = append(s.withTxScopes, scope)
+	s.observedCtxs = append(s.observedCtxs, ctx)
+	s.mu.Unlock()
+
 	s.addRTT(2)
-	err := fn(sqlc.New(&sandboxRenewCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	s.addRTT(1)
 	return err
 }
@@ -386,13 +291,13 @@ func (s *sandboxRenewBatchStore) WithScopeReadBatch(ctx context.Context, scope s
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.observedCtxs = append(s.observedCtxs, ctx)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.observedCtxs = append(s.observedCtxs, ctx)
+	s.mu.Unlock()
+
 	if s.directBatchErr != nil {
 		if err := s.directBatchErr(scope); err != nil {
 			s.addRTT(1)
@@ -400,44 +305,10 @@ func (s *sandboxRenewBatchStore) WithScopeReadBatch(ctx context.Context, scope s
 		}
 	}
 
-	capDB := &sandboxRenewCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errSandboxRenewBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &sandboxRenewReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+	}, steps...)
 }
 
 type capturedLogRecord struct {

@@ -21,7 +21,7 @@ func BenchmarkSelfCheck6CLIs(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		checks := selfCheck(context.Background(), home, "t3", run)
+		checks := selfCheckWithOptions(context.Background(), home, "t3", "", "", run)
 		if len(checks) != 8 {
 			b.Fatalf("expected 8 checks, got %d", len(checks))
 		}

@@ -628,13 +628,15 @@ export function CustomImagesPage({ tenant, filters, onFiltersChange }: CustomIma
                           to="/t/$tenantSlug/config/custom-images/new"
                           params={{ tenantSlug: tenant }}
                           search={{
-                            preset: preset.id,
+                            ...(preset.kind === "starter" ? { preset: preset.id } : {}),
                             ...(filters.project ? { project: filters.project } : {}),
                           }}
                         />
                       }
                     >
-                      {t("customImages:catalog.usePreset")}
+                      {preset.kind === "runtime"
+                        ? t("customImages:catalog.customize")
+                        : t("customImages:catalog.usePreset")}
                       <ChevronRightIcon data-icon="inline-end" />
                     </Button>
                   ) : (

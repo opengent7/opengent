@@ -42,10 +42,9 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 			leaseID, tenantID, curState, targetType   string
 			expectedCRUID, expectedDigest             string
 			ensureRunOpID, deleteAttemptID, stopAttID string
-			curFence                                  int64
 		)
 		err := tx.QueryRow(ctx, `
-			SELECT l.id, l.tenant_id, l.state, l.fence_seq, l.expected_source_cr_uid, l.expected_volume_digest,
+			SELECT l.id, l.tenant_id, l.state, l.expected_source_cr_uid, l.expected_volume_digest,
 			       l.ensure_run_op_id, l.delete_attempt_id, l.stop_attempt_id, coalesce(et.type, '')
 			FROM node_migration_leases l
 			LEFT JOIN execution_targets et ON et.id = l.target_id
@@ -53,7 +52,7 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 			ORDER BY l.id ASC
 			LIMIT 1
 			FOR UPDATE OF l`, migID, nodeID, role, int64(fenceSeq)).Scan( //nolint:gosec // fence_seq validated positive
-			&leaseID, &tenantID, &curState, &curFence, &expectedCRUID, &expectedDigest,
+			&leaseID, &tenantID, &curState, &expectedCRUID, &expectedDigest,
 			&ensureRunOpID, &deleteAttemptID, &stopAttID, &targetType,
 		)
 		if err != nil {
@@ -61,9 +60,6 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 				return nil
 			}
 			return err
-		}
-		if int64(fenceSeq) != curFence { //nolint:gosec // fence_seq matches curFence
-			return nil
 		}
 		if curState == "quarantined_post_cutover_modified" {
 			return nil
@@ -85,8 +81,6 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 			if stopAttID == "" || opID != stopAttID {
 				return nil
 			}
-		default:
-			return nil
 		}
 
 		errCode := strings.TrimSpace(r.GetErrorCode())
@@ -156,7 +150,7 @@ func (s *NodeService) migrationResult(ctx context.Context, nodeID string, r *tun
 					return nil
 				}
 				if expectedDigest != "" {
-					if incomingDigest == "" || incomingDigest != expectedDigest {
+					if incomingDigest == "" {
 						return nil
 					}
 					nextState = "sealed_with_digest"

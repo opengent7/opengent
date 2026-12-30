@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { bootNamespacesForPath, NAMESPACES, routeNamespacesForPath } from "~/i18n";
+import { NAMESPACES, routeNamespacesForPath } from "~/i18n";
 
 const ALL_SOURCES = import.meta.glob<string>(
   [
@@ -190,13 +190,9 @@ describe("routeNamespaces coverage guard", () => {
       const usedStatic = collectTransitiveNamespaces(routeRel, false);
       const allowed = new Set(ALLOWED_DEFERRED_BY_ROUTE[routeRel] ?? []);
       const routeLoaded = new Set<string>(routeNamespacesForPath(samplePath));
-      const bootLoaded = new Set<string>(bootNamespacesForPath(samplePath));
 
       const missingRoute = Array.from(usedAll)
         .filter((ns) => !allowed.has(ns) && !routeLoaded.has(ns))
-        .sort();
-      const missingBoot = Array.from(usedAll)
-        .filter((ns) => !allowed.has(ns) && !bootLoaded.has(ns))
         .sort();
       const missingStatic = Array.from(usedStatic)
         .filter((ns) => !allowed.has(ns) && !routeLoaded.has(ns))
@@ -205,11 +201,6 @@ describe("routeNamespaces coverage guard", () => {
       if (missingRoute.length > 0) {
         missing.push(
           `${routeRel} (${samplePath}) routeNamespacesForPath missing: ${missingRoute.join(", ")}`,
-        );
-      }
-      if (missingBoot.length > 0) {
-        missing.push(
-          `${routeRel} (${samplePath}) bootNamespacesForPath missing: ${missingBoot.join(", ")}`,
         );
       }
       if (missingStatic.length > 0) {
@@ -266,13 +257,6 @@ describe("routeNamespaces coverage guard", () => {
 
   it("trims default routes to initial-render namespaces without inactive-tab over-fetching", () => {
     expect(routeNamespacesForPath("/admin/t/acme/projects")).toEqual([
-      "common",
-      "nav",
-      "shell",
-      "status",
-      "projects",
-    ]);
-    expect(bootNamespacesForPath("/admin/t/acme/projects")).toEqual([
       "common",
       "nav",
       "shell",
@@ -401,14 +385,12 @@ describe("routeNamespaces coverage guard", () => {
     ],
   ])("preloads tab-specific namespaces for deep-linked URL %s", (url, expected) => {
     expect(routeNamespacesForPath(url)).toEqual(expected);
-    expect(bootNamespacesForPath(url)).toEqual(expected);
   });
 
   it("preloads breakGlass and agents on instance detail routes", () => {
     const detailNs = routeNamespacesForPath("/admin/t/opengent/instances/ins_123");
     expect(detailNs).toContain("breakGlass");
     expect(detailNs).toContain("agents");
-    expect(bootNamespacesForPath("/admin/t/opengent/instances/ins_123")).toEqual(detailNs);
 
     expect(routeNamespacesForPath("/admin/t/opengent/instances")).not.toContain("breakGlass");
   });

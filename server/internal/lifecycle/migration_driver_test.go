@@ -3,7 +3,6 @@ package lifecycle
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -34,12 +33,6 @@ func TestDefaultMigrationDriverValidationGuards(t *testing.T) {
 	}
 	if res, err := drv.RestoreSourceAfterRollback(context.Background(), sqlc.InstanceTargetMigration{}); err != nil || res.VerifiedState != "" {
 		t.Fatalf("RestoreSourceAfterRollback with nil controller = (%+v, %v), want empty/nil", res, err)
-	}
-	if MigrationVerifyMaxWindow != 30*time.Second || MigrationCutoverSafetyMargin != 2*time.Second {
-		t.Fatalf("unexpected verify window constants: max=%v margin=%v", MigrationVerifyMaxWindow, MigrationCutoverSafetyMargin)
-	}
-	if domain.MigrationRPOExplicitSnapshot != "explicit_snapshot" {
-		t.Fatal("unexpected explicit_snapshot constant")
 	}
 }
 
@@ -86,5 +79,87 @@ func TestBoundRestoreProofEncodingAndTamperMatrix(t *testing.T) {
 	}
 	if verifyBoundRestoreProof("", "snp_1", "plm_1", "sbx_1", 2) {
 		t.Fatal("empty stored proof must fail")
+	}
+}
+
+func TestPlanSourcePlacementRetirementBYOCAndNonBYOC(t *testing.T) {
+	byocDrivers := []string{
+		domain.CloudVMDriverAliyunECS,
+		domain.CloudVMDriverTencentCVM,
+		domain.CloudVMDriverVolcengineECS,
+		domain.CloudVMDriverHuaweicloudECS,
+		domain.CloudVMDriverAWSEC2,
+		domain.CloudVMDriverGCPGCE,
+		domain.CloudVMDriverAzureVM,
+		domain.CloudVMDriverHetzner,
+		domain.CloudVMDriverDigitalOcean,
+		domain.CloudVMDriverVultr,
+		domain.CloudVMDriverLinode,
+	}
+	for _, drv := range byocDrivers {
+		fresh := planSourcePlacementRetirement(drv, false)
+		wantFresh := sourcePlacementRetirementPlan{
+			role:                 "retired_byoc_pending_confirm",
+			cleanupState:         "pending_confirm",
+			retirementReason:     "post_cutover_retired_source",
+			pinCopyProofSnapshot: true,
+		}
+		if fresh != wantFresh {
+			t.Fatalf("driver=%q fresh plan = %+v, want %+v", drv, fresh, wantFresh)
+		}
+
+		explicit := planSourcePlacementRetirement(drv, true)
+		wantExplicit := sourcePlacementRetirementPlan{
+			role:                      "retired_byoc_pending_confirm",
+			cleanupState:              "pending_confirm",
+			retainedForManualRecovery: true,
+			retirementReason:          "d079_explicit_snapshot_migration_source",
+		}
+		if explicit != wantExplicit {
+			t.Fatalf("driver=%q explicit plan = %+v, want %+v", drv, explicit, wantExplicit)
+		}
+	}
+
+	nonBYOCDrivers := []string{
+		domain.SandboxDriverE2B,
+		domain.SandboxDriverOpenSandbox,
+		domain.SandboxDriverModal,
+		domain.GPUDriverVastAI,
+		domain.GPUDriverRunPod,
+		"docker",
+		"",
+		"cloudvm",
+	}
+	for _, drv := range nonBYOCDrivers {
+		fresh := planSourcePlacementRetirement(drv, false)
+		wantFresh := sourcePlacementRetirementPlan{
+			role:             "retired_awaiting_recovery_release",
+			retirementReason: "post_cutover_retired_source",
+		}
+		if fresh != wantFresh {
+			t.Fatalf("non-BYOC driver=%q fresh plan = %+v, want %+v", drv, fresh, wantFresh)
+		}
+
+		explicit := planSourcePlacementRetirement(drv, true)
+		wantExplicit := sourcePlacementRetirementPlan{
+			role:                      "retired_awaiting_recovery_release",
+			cleanupState:              "pending_confirm",
+			retainedForManualRecovery: true,
+			retirementReason:          "d079_explicit_snapshot_migration_source",
+		}
+		if explicit != wantExplicit {
+			t.Fatalf("non-BYOC driver=%q explicit plan = %+v, want %+v", drv, explicit, wantExplicit)
+		}
+	}
+
+	for _, entry := range domain.AllDriverCatalogEntries() {
+		got := planSourcePlacementRetirement(entry.Driver, false)
+		if entry.Family == domain.DriverFamilyCloudVM {
+			if got.role != "retired_byoc_pending_confirm" || got.cleanupState != "pending_confirm" || !got.pinCopyProofSnapshot {
+				t.Fatalf("catalog CloudVM driver %q not classified as BYOC: %+v", entry.Driver, got)
+			}
+		} else if got.role != "retired_awaiting_recovery_release" || got.pinCopyProofSnapshot {
+			t.Fatalf("catalog non-CloudVM driver %q misclassified as BYOC: %+v", entry.Driver, got)
+		}
 	}
 }

@@ -439,10 +439,6 @@ type uploadJob struct {
 	reserved int64
 }
 
-func Backup(r io.Reader, o BackupOptions) (*BackupResult, error) {
-	return BackupContext(context.Background(), r, o)
-}
-
 func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupResult, error) {
 	if o.PackSize < 0 || o.PackSize > MaxPackSize {
 		return nil, ErrPackSizeTooLarge
@@ -835,10 +831,7 @@ func BackupContext(ctx context.Context, r io.Reader, o BackupOptions) (*BackupRe
 	return res, nil
 }
 
-type (
-	RangeFetcher        func(pack string, offset, length int64) (io.ReadCloser, error)
-	ContextRangeFetcher func(ctx context.Context, pack string, offset, length int64) (io.ReadCloser, error)
-)
+type ContextRangeFetcher func(ctx context.Context, pack string, offset, length int64) (io.ReadCloser, error)
 
 type RestoreOptions struct {
 	OnAbort func(err error)
@@ -873,12 +866,6 @@ func buildRestoreSpans(entries []IndexEntry) []restoreSpan {
 	return spans
 }
 
-func Restore(w io.Writer, x *Index, keys *Keys, fetch RangeFetcher) error {
-	return RestoreContext(context.Background(), w, x, keys, func(_ context.Context, pack string, offset, length int64) (io.ReadCloser, error) {
-		return fetch(pack, offset, length)
-	})
-}
-
 type restoreSlot struct {
 	plain []byte
 	cost  int64
@@ -889,10 +876,6 @@ type decodeJob struct {
 	idx   int
 	entry IndexEntry
 	blob  []byte
-}
-
-func RestoreContext(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher) error {
-	return RestoreContextWithOptions(ctx, w, x, keys, fetch, RestoreOptions{})
 }
 
 func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher, o RestoreOptions) error {

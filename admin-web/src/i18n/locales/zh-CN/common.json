@@ -1,7 +1,6 @@
 {
   "app": {
-    "name": "OpenGent",
-    "console": "管理控制台"
+    "name": "OpenGent"
   },
   "appearance": {
     "mode": "明暗模式",
@@ -539,8 +538,6 @@
     "delete": "删除",
     "add": "添加",
     "remove": "移除",
-    "back": "上一步",
-    "next": "下一步",
     "confirm": "确定",
     "continue": "继续",
     "more": "更多操作",

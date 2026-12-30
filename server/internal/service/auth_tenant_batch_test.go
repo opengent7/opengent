@@ -22,6 +22,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
@@ -39,26 +40,6 @@ func (r structScanRow[T]) Scan(dest ...any) error {
 		reflect.ValueOf(dest[i]).Elem().Set(v.Field(i))
 	}
 	return nil
-}
-
-type authBatchCaptureDB struct {
-	sentinel error
-	queued   int
-}
-
-func (c *authBatchCaptureDB) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	c.queued++
-	return pgconn.CommandTag{}, c.sentinel
-}
-
-func (c *authBatchCaptureDB) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	c.queued++
-	return nil, c.sentinel
-}
-
-func (c *authBatchCaptureDB) QueryRow(context.Context, string, ...any) pgx.Row {
-	c.queued++
-	return structScanRow[struct{}]{err: c.sentinel}
 }
 
 type authTenantFakeDB struct {
@@ -79,7 +60,6 @@ type authTenantFakeDB struct {
 	seenQueries []string
 	touchCalls  atomic.Int64
 	queries     atomic.Int64
-	rttDelay    time.Duration
 }
 
 func (db *authTenantFakeDB) recordQuery(name string) {
@@ -103,9 +83,6 @@ func (db *authTenantFakeDB) Query(_ context.Context, query string, _ ...any) (pg
 }
 
 func (db *authTenantFakeDB) QueryRow(_ context.Context, query string, _ ...any) pgx.Row {
-	if db.rttDelay > 0 {
-		time.Sleep(db.rttDelay)
-	}
 	switch {
 	case strings.Contains(query, "-- name: GetActiveSessionUser "):
 		db.recordQuery("GetActiveSessionUser")
@@ -132,7 +109,6 @@ func (db *authTenantFakeDB) QueryRow(_ context.Context, query string, _ ...any) 
 
 type authTenantBaseStore struct {
 	db             *authTenantFakeDB
-	rttDelay       time.Duration
 	beginErr       error
 	commitErr      error
 	mu             sync.Mutex
@@ -152,9 +128,7 @@ func (s *authTenantBaseStore) recordScope(sc store.Scope) {
 func (s *authTenantBaseStore) Queries() *sqlc.Queries {
 	s.directQueries.Add(1)
 	s.rtts.Add(1)
-	if s.rttDelay > 0 {
-		time.Sleep(s.rttDelay)
-	}
+
 	return sqlc.New(s.db)
 }
 
@@ -169,9 +143,7 @@ func (s *authTenantBaseStore) WithScope(_ context.Context, scope store.Scope, fn
 		return fmt.Errorf("begin tx: %w", s.beginErr)
 	}
 	s.rtts.Add(1)
-	if s.rttDelay > 0 {
-		time.Sleep(s.rttDelay)
-	}
+
 	if err := fn(sqlc.New(s.db)); err != nil {
 		return err
 	}
@@ -195,29 +167,14 @@ func (s *authTenantBatchStore) WithScopeReadBatch(_ context.Context, scope store
 	scope.ReadOnly = true
 	s.recordScope(scope)
 
-	sentinel := errors.New("fake batch capture sentinel")
-	capDB := &authBatchCaptureDB{sentinel: sentinel}
-	capQ := sqlc.New(capDB)
-	for _, step := range steps {
-		if err := step(capQ); err != nil && !errors.Is(err, sentinel) {
-			return err
+	if err := storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if s.beginErr != nil {
+			return fmt.Errorf("begin tx: %w", s.beginErr)
 		}
-	}
-	if capDB.queued == 0 {
+		s.rtts.Add(1)
 		return nil
-	}
-	if s.beginErr != nil {
-		return fmt.Errorf("begin tx: %w", s.beginErr)
-	}
-	s.rtts.Add(1)
-	if s.rttDelay > 0 {
-		time.Sleep(s.rttDelay)
-	}
-	repQ := sqlc.New(s.db)
-	for _, step := range steps {
-		if err := step(repQ); err != nil {
-			return err
-		}
+	}, steps...); err != nil {
+		return err
 	}
 	if s.commitErr != nil {
 		return fmt.Errorf("commit tx: %w", s.commitErr)

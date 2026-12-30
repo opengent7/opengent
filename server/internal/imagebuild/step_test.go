@@ -120,7 +120,7 @@ func TestBaseCacheStoreAndReuse(t *testing.T) {
 	for _, l := range mf.Layers {
 		b.Layers = append(b.Layers, l.Digest.String())
 	}
-	if err := storeBaseCache(root, ref, platform, img, b); err != nil {
+	if err := storeBaseCacheContext(t.Context(), root, ref, platform, img, b); err != nil {
 		t.Fatal(err)
 	}
 	got, err := cachedBase(root, ref, platform)

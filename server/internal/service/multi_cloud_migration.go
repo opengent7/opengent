@@ -82,114 +82,6 @@ type MultiCloudRolloutState struct {
 	TransitionLedgerInstalled time.Time
 }
 
-func (s *MultiCloudService) TransitionMultiCloudRollout(ctx context.Context, nextRollout domain.MultiCloudRollout, reason string) (MultiCloudRolloutState, error) {
-	if !domain.ValidMultiCloudRollout(nextRollout) {
-		return MultiCloudRolloutState{}, errs.New(errs.CodeInvalidArgument, "invalid multi_cloud_v1_rollout value")
-	}
-	var out MultiCloudRolloutState
-	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		cur, err := q.LockPlatformSettingsForRollout(ctx)
-		if err != nil {
-			return err
-		}
-		from := domain.MultiCloudRollout(cur.MultiCloudV1Rollout)
-		if from == nextRollout {
-			out = rolloutStateFromRow(cur.MultiCloudV1Rollout, cur.QuarantinedDrivers, cur.TransitionLedgerInstalledAt.Time)
-			return nil
-		}
-		if !domain.CanTransitionMultiCloudRollout(from, nextRollout) {
-			return errs.New(errs.CodeConflict, fmt.Sprintf("cannot transition multi_cloud_v1_rollout from %s to %s", from, nextRollout))
-		}
-		blockers, err := q.CountMultiCloudRolloutBlockers(ctx)
-		if err != nil {
-			return err
-		}
-		switch nextRollout {
-		case domain.MultiCloudRolloutEnabled:
-			if blockers.UnreconciledTransitions > 0 {
-				return errs.New(errs.CodeConflict, "RECONCILIATION_PENDING")
-			}
-			if blockers.OpenUnboundN1Tokens > 0 {
-				return errs.New(errs.CodeConflict, "UNBOUND_N1_TOKENS_DRAINING")
-			}
-		case domain.MultiCloudRolloutDisabled:
-			if blockers.OpenIntents > 0 || blockers.OpenPlacements > 0 || blockers.OpenOrphanCleanups > 0 ||
-				blockers.OpenMigrations > 0 || blockers.OpenNodeLeases > 0 ||
-				blockers.UnreconciledTransitions > 0 || blockers.PendingSnapshotCleanups > 0 {
-				return errs.New(errs.CodeConflict, "MULTI_CLOUD_V1_RESOURCES_NOT_DRAINED")
-			}
-			if blockers.OpenBoundOrRevokedNTokens > 0 {
-				return errs.New(errs.CodeConflict, "BOUND_N_TOKENS_DRAINING")
-			}
-		}
-		updated, err := q.UpdateMultiCloudRollout(ctx, string(nextRollout))
-		if err != nil {
-			return err
-		}
-		out = rolloutStateFromRow(updated.MultiCloudV1Rollout, updated.QuarantinedDrivers, updated.TransitionLedgerInstalledAt.Time)
-		if s.audit != nil {
-			return s.audit.Record(ctx, q, audit.Entry{
-				Action:       "updateQuarantinedSandboxDrivers",
-				ResourceType: "platform_settings",
-				ResourceID:   "default",
-				Params: map[string]any{
-					"action_subtype": "rollout_transition",
-					"rollout_mode":   string(nextRollout),
-					"reason":         strings.TrimSpace(reason),
-				},
-			})
-		}
-		return nil
-	})
-	return out, err
-}
-
-func (s *MultiCloudService) UpdateQuarantinedDrivers(ctx context.Context, drivers []string, reason string) (MultiCloudRolloutState, error) {
-	cleaned := make([]string, 0, len(drivers))
-	for _, d := range drivers {
-		k := strings.TrimSpace(d)
-		if k == "" {
-			continue
-		}
-		if !domain.ValidSandboxDriverKey(k) {
-			return MultiCloudRolloutState{}, errs.New(errs.CodeInvalidArgument, "invalid driver key: "+k)
-		}
-		if !slices.Contains(cleaned, k) {
-			cleaned = append(cleaned, k)
-		}
-	}
-	slices.Sort(cleaned)
-	raw, err := json.Marshal(cleaned)
-	if err != nil {
-		return MultiCloudRolloutState{}, err
-	}
-	var out MultiCloudRolloutState
-	err = s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		if _, err := q.LockPlatformSettingsForRollout(ctx); err != nil {
-			return err
-		}
-		updated, err := q.UpdateQuarantinedSandboxDrivers(ctx, raw)
-		if err != nil {
-			return err
-		}
-		out = rolloutStateFromRow(updated.MultiCloudV1Rollout, updated.QuarantinedDrivers, updated.TransitionLedgerInstalledAt.Time)
-		if s.audit != nil {
-			return s.audit.Record(ctx, q, audit.Entry{
-				Action:       "updateQuarantinedSandboxDrivers",
-				ResourceType: "platform_settings",
-				ResourceID:   "default",
-				Params: map[string]any{
-					"action_subtype":      "quarantine_drivers",
-					"quarantined_drivers": cleaned,
-					"reason":              strings.TrimSpace(reason),
-				},
-			})
-		}
-		return nil
-	})
-	return out, err
-}
-
 type StartTargetMigrationInput struct {
 	TenantID               string
 	ActorUserID            string
@@ -419,8 +311,6 @@ type ResolveReclaimableResourceInput struct {
 	Reason                   string
 	ActorIsPlatformAdmin     bool
 	ActorUserID              string
-	TargetIsBYOCVM           bool
-	TargetIsPlatformOwned    bool
 	ExpectedDispatchRevision int64
 }
 
@@ -444,7 +334,7 @@ func resolveReclaimTargetMeta(ctx context.Context, q *sqlc.Queries, tenantID, ta
 		}
 		return false, false, err
 	}
-	return tgt.SandboxDriver == "cloudvm", tgt.TenantID == ids.PoolTenant, nil
+	return domain.IsBYOCVMDriver(tgt.SandboxDriver), tgt.TenantID == ids.PoolTenant, nil
 }
 
 func (s *MultiCloudService) ResolveReclaimableResource(ctx context.Context, in ResolveReclaimableResourceInput) error {
@@ -1114,7 +1004,6 @@ func (s *MultiCloudService) ResolveTransitionFromAPI(ctx context.Context, in Res
 		VerificationNote:         in.VerificationNote,
 		ActorIsPlatformAdmin:     true,
 		ActorUserID:              id.UserID,
-		TargetIsPlatformOwned:    true,
 		ExpectedDispatchRevision: in.ExpectedDispatchRevision,
 	})
 }
@@ -1401,7 +1290,7 @@ func (s *MultiCloudService) ListReclaimableResourcesFromAPI(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	isBYOC := tgt.SandboxDriver == "cloudvm"
+	isBYOC := domain.IsBYOCVMDriver(tgt.SandboxDriver)
 	var items []ReclaimableResourceItem
 	for _, plm := range placements {
 		rk := domain.DeriveAuthoritativeReclaimKind(domain.ReclaimClassificationInput{
@@ -1492,7 +1381,7 @@ func (s *MultiCloudService) DestroyReclaimableResourceFromAPI(ctx context.Contex
 	if err := authz.CanTenant(p, authz.TargetManage); err != nil {
 		return err
 	}
-	var isBYOC, isPlatformOwned bool
+	var isPlatformOwned bool
 	err = s.store.WithScope(ctx, store.Scope{TenantID: sc.TenantID, UserID: p.UserID}, func(q *sqlc.Queries) error {
 		tgt, err := q.GetExecutionTargetWithSandboxConfig(ctx, sqlc.GetExecutionTargetWithSandboxConfigParams{
 			TenantID: sc.TenantID,
@@ -1504,7 +1393,6 @@ func (s *MultiCloudService) DestroyReclaimableResourceFromAPI(ctx context.Contex
 			}
 			return err
 		}
-		isBYOC = tgt.SandboxDriver == "cloudvm"
 		isPlatformOwned = tgt.TenantID == ids.PoolTenant
 		return nil
 	})
@@ -1522,8 +1410,6 @@ func (s *MultiCloudService) DestroyReclaimableResourceFromAPI(ctx context.Contex
 		Reason:                   in.Reason,
 		ActorIsPlatformAdmin:     p.SuperAdmin && isPlatformOwned,
 		ActorUserID:              p.UserID,
-		TargetIsBYOCVM:           isBYOC,
-		TargetIsPlatformOwned:    isPlatformOwned,
 		ExpectedDispatchRevision: in.ExpectedDispatchRevision,
 	})
 }

@@ -1051,25 +1051,6 @@ func completeSnapshotV2(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentIns
 
 var errSnapshotResult = errors.New("invalid snapshot result")
 
-func DeleteUnregisteredSnapshotObjects(ctx context.Context, st SnapshotStorage, tenantID, instanceID string, snap sqlc.Snapshot, registered map[string]bool) error {
-	prefix, err := packsPrefix(tenantID, instanceID)
-	if err != nil {
-		return err
-	}
-	all, err := st.ListKeys(ctx, tenantID, prefix)
-	if err != nil {
-		return err
-	}
-	keys := []string{snap.ObjectKey + "/index"}
-	for _, k := range all {
-		name := strings.TrimPrefix(k, prefix+"/")
-		if strings.HasPrefix(name, snap.ID+"-") && !registered[name] {
-			keys = append(keys, k)
-		}
-	}
-	return st.DeleteKeys(ctx, tenantID, keys)
-}
-
 func (c *Controller) protectRestoreSource(ctx context.Context, op sqlc.Operation, inst sqlc.AgentInstance) error {
 	if op.Type == OpRebuild {
 		return c.protectRecovery(ctx, op, inst)

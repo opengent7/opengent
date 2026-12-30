@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,10 +19,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tunnel"
 )
-
-var errTunnelBatchQueued = errors.New("test: tunnel batch query queued")
 
 type tunnelBatchFakeDB struct {
 	mu               sync.Mutex
@@ -31,7 +29,6 @@ type tunnelBatchFakeDB struct {
 	activePlacements map[string]sqlc.GetActiveSandboxPlacementForInstanceRow
 	errOnCall        int64
 	queryErr         error
-	skipHistory      bool
 
 	queries       atomic.Int64
 	chunkSizes    []int
@@ -50,11 +47,11 @@ func (db *tunnelBatchFakeDB) Query(_ context.Context, query string, args ...any)
 	idsArg := args[0].([]string)
 	db.mu.Lock()
 	defer db.mu.Unlock()
-	if !db.skipHistory {
-		db.chunkSizes = append(db.chunkSizes, len(idsArg))
-		cp := append([]string(nil), idsArg...)
-		db.queriedChunks = append(db.queriedChunks, cp)
-	}
+
+	db.chunkSizes = append(db.chunkSizes, len(idsArg))
+	cp := append([]string(nil), idsArg...)
+	db.queriedChunks = append(db.queriedChunks, cp)
+
 	if db.errOnCall > 0 && call == db.errOnCall {
 		return nil, db.queryErr
 	}
@@ -162,85 +159,8 @@ func (r *tunnelIdentityBatchRows) Scan(dest ...any) error {
 	return nil
 }
 
-type tunnelBatchCaptureDBTX struct {
-	queries []struct {
-		query string
-		args  []any
-	}
-}
-
-func (c *tunnelBatchCaptureDBTX) Exec(_ context.Context, query string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, struct {
-		query string
-		args  []any
-	}{query: query, args: args})
-	return pgconn.CommandTag{}, errTunnelBatchQueued
-}
-
-func (c *tunnelBatchCaptureDBTX) Query(_ context.Context, query string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, struct {
-		query string
-		args  []any
-	}{query: query, args: args})
-	return nil, errTunnelBatchQueued
-}
-
-func (c *tunnelBatchCaptureDBTX) QueryRow(_ context.Context, query string, args ...any) pgx.Row {
-	c.queries = append(c.queries, struct {
-		query string
-		args  []any
-	}{query: query, args: args})
-	return errRow{err: errTunnelBatchQueued}
-}
-
-type tunnelBatchReplayDBTX struct {
-	db       *tunnelBatchFakeDB
-	captured []struct {
-		query string
-		args  []any
-	}
-	used int
-}
-
-func (r *tunnelBatchReplayDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
-	r.used++
-	return r.db.Exec(ctx, query, args...)
-}
-
-func (r *tunnelBatchReplayDBTX) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
-	r.used++
-	return r.db.Query(ctx, query, args...)
-}
-
-func (r *tunnelBatchReplayDBTX) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
-	r.used++
-	return r.db.QueryRow(ctx, query, args...)
-}
-
-type tunnelBatchCountingDBTX struct {
-	db     *tunnelBatchFakeDB
-	onCall func()
-}
-
-func (c *tunnelBatchCountingDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, query, args...)
-}
-
-func (c *tunnelBatchCountingDBTX) Query(ctx context.Context, query string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, query, args...)
-}
-
-func (c *tunnelBatchCountingDBTX) QueryRow(ctx context.Context, query string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, query, args...)
-}
-
 type tunnelBatchBaseStore struct {
-	db          *tunnelBatchFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *tunnelBatchFakeDB
 
 	mu     sync.Mutex
 	scopes []store.Scope
@@ -253,9 +173,6 @@ type tunnelBatchBaseStore struct {
 
 func (s *tunnelBatchBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *tunnelBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -263,7 +180,7 @@ func (s *tunnelBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 func (s *tunnelBatchBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.txs.Add(1)
 	s.addRTT(1)
-	err := fn(sqlc.New(&tunnelBatchCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -271,26 +188,26 @@ func (s *tunnelBatchBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries
 func (s *tunnelBatchBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.scopes = append(s.scopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.scopes = append(s.scopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&tunnelBatchCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *tunnelBatchBaseStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.scopes = append(s.scopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.scopes = append(s.scopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(2)
-	err := fn(sqlc.New(&tunnelBatchCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	s.addRTT(1)
 	return err
 }
@@ -310,50 +227,15 @@ func (s *tunnelBatchStore) WithScopeReadBatch(_ context.Context, scope store.Sco
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.scopes = append(s.scopes, scope)
-		s.mu.Unlock()
-	}
 
-	capDB := &tunnelBatchCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errTunnelBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.scopes = append(s.scopes, scope)
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &tunnelBatchReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+	}, steps...)
 }
 
 func newBatchStoreModes(db *tunnelBatchFakeDB) []struct {

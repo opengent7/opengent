@@ -1,7 +1,6 @@
 {
   "connect": "Connect machine",
   "addNode": "Add node",
-  "comingSoon": "Coming soon",
   "nodesReady": "{ready} / {total} ready",
   "managedNoNodes": "Managed",
   "sandboxLevels": {
@@ -75,7 +74,6 @@
   },
   "visibility": {
     "label": "Visibility",
-    "description": "Which projects can create instances on this machine. Withdrawing access blocks new instances; existing ones keep running.",
     "tenant": "Shared with the tenant",
     "projects": "Selected projects",
     "tenantHelp": "All projects in this tenant can use it.",
@@ -99,12 +97,10 @@
     "later": "Finish later",
     "steps": {
       "configure": {
-        "title": "Configure",
-        "description": "Choose the machine type and enter connection details."
+        "title": "Configure"
       },
       "install": {
-        "title": "Install",
-        "description": "Run the install command on the host. The node is usable once it registers."
+        "title": "Install"
       }
     },
     "tokenExpiresKubernetes": "Run it in a terminal that can reach the cluster and has helm and curl. The operator is installed in the opengent-system namespace. The token can be used once and expires {when}.",
@@ -158,7 +154,6 @@
   },
   "delete": {
     "title": "Delete machine",
-    "description": "This cannot be undone.",
     "hasNodes": "Remove all nodes before deleting the machine.",
     "hasInstances": "Remove or purge all active instances on this machine first.",
     "action": "Delete machine",
@@ -192,7 +187,6 @@
   },
   "k8sApi": {
     "title": "API credentials",
-    "description": "The platform manages the cluster with a restricted ServiceAccount. Credentials cannot be viewed after saving.",
     "accessMode": "Connection mode",
     "accessModes": {
       "agent": "Operator (run an install command)",
@@ -242,7 +236,6 @@
   },
   "sandbox": {
     "title": "Sandbox platform",
-    "description": "Instances run on a third-party sandbox platform. The platform API key cannot be viewed after saving.",
     "driver": "Driver",
     "driverHelp": "Sandbox drivers enabled on this platform.",
     "driverOptions": "Driver-specific options",
@@ -294,7 +287,6 @@
     },
     "endpoint": "Platform API URL",
     "sandboxUrl": "Sandbox traffic URL",
-    "sandboxUrlHelp": "For a self-hosted platform, enter its sandbox traffic address. Leave empty for E2B Cloud.",
     "sandboxUrlHelpByDriver": {
       "e2b": "For self-hosted E2B Embed, enter the client-proxy address (for example http://<host>:3002). Leave empty for E2B Cloud.",
       "cubesandbox": "Enter the CubeProxy address. Standalone mode uses port 80 on the host by default, for example http://<host>:80.",
@@ -321,7 +313,6 @@
     "dataProcessor": "Data processor",
     "dataProcessorRequired": "Data processor is required for SaaS hosting (up to 200 characters).",
     "acknowledge": "I understand that code, sessions and secrets in instances will be sent to this third-party platform.",
-    "saasRequiredHint": "Enter the data residency region and data processor, and tick the acknowledgment.",
     "apiKey": "API key",
     "apiKeyHelp": "Only the last 4 characters are shown after saving.",
     "saveAndCheck": "Save and check",
@@ -341,9 +332,7 @@
       "saasNotAllowed": "The current plan does not allow SaaS-hosted sandbox platforms."
     },
     "noDriver": "No driver available",
-    "saasPlanDisabled": "Your plan only allows self-hosted sandboxes. To connect E2B Cloud, ask a super admin to enable \"Allow SaaS sandbox platforms\" in Platform admin, Plans & pool / Plans.",
     "templates": "Templates",
-    "templatesHelp": "Instances are created from templates built from the Runtime image. The template for the default version and size is built after the check passes; others are built on first start.",
     "templateResources": "{cpu} vCPU / {memory} MiB",
     "platformEntry": "Platform entry",
     "platformEntries": {
@@ -535,7 +524,6 @@
     "method": "Installation method",
     "manual": "Manual install command",
     "ssh": "Install over SSH",
-    "description": "Run the install command yourself, or let the platform install the Node Agent over SSH.",
     "host": "Host",
     "port": "Port",
     "username": "Username",
@@ -544,8 +532,6 @@
     "password": "Password",
     "fingerprint": "Host key fingerprint",
     "fingerprintHelp": "Starts with SHA256:. Get it by running ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub on the host. Required in production. In development mode it can be left empty: the host key is trusted on first connection and pinned.",
-    "keepCredential": "Keep the credential for reinstalls",
-    "keepCredentialHelp": "The credential is stored encrypted and deleted after installation by default. Keep it to use it for reinstalls.",
     "submit": "Start SSH installation",
     "started": "SSH installation queued",
     "recordedFingerprint": "Recorded host key fingerprint",
@@ -571,7 +557,6 @@
     "badgeHelp": "A platform machine granted to this tenant by a super admin, read-only. Instances run in gVisor or stronger and cannot read provider API keys.",
     "visibility": "Granted by platform",
     "detailTitle": "Platform resource pool machine",
-    "detailDescription": "Maintained by the platform and granted to this tenant. It is read-only, and nodes, labels and credentials are not shown. Instances run in gVisor or stronger and cannot read provider API keys.",
     "effectiveSandbox": "Effective sandbox",
     "wizardTitle": "Connect resource pool machine",
     "wizardHelp": "Only Docker and Kubernetes / K3s machines can be connected, and instances run in gVisor or stronger. After connecting, grant the machine to tenants or plans under Grants.",
@@ -579,8 +564,6 @@
   },
   "builder": {
     "title": "Custom image builder",
-    "poolDescription": "A builder only builds custom images and no longer runs instances, so do not grant it to tenants. In multi-tenant deployments, Docker machines need gVisor (runsc) registered as a Docker runtime, and K8s / K3s clusters need a gVisor or Kata RuntimeClass. Kata on Docker machines cannot be used for builds.",
-    "tenantDescription": "In single-tenant deployments, this machine can also build this tenant's images if the deployment configuration allows it.",
     "kubernetesHelp": "K8s / K3s clusters need the operator chart installed with builds.enabled=true. For clusters connected through the Kubernetes API, apply the RBAC manifest again. Builds run in the opengent-builds namespace.",
     "role": "Role",
     "roles": {
@@ -600,7 +583,6 @@
   },
   "targetSettings": {
     "title": "Machine settings",
-    "description": "Can be changed at any time. Changes are recorded in the audit log.",
     "saved": "Machine settings saved",
     "effect": "Strict account checks apply immediately; other settings affect later scheduling. Vercel snapshot settings apply when each instance next starts or wakes.",
     "strictAccountChecks": "Strict account checks",

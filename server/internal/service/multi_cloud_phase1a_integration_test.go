@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/opengent7/opengent/server/internal/audit"
+	"github.com/opengent7/opengent/server/internal/auth"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
@@ -33,7 +34,9 @@ func TestMultiCloudServiceRolloutMigrationAndReclaimPG(t *testing.T) {
 	rtID := ids.New(ids.RuntimeVersion)
 	srcTgtID := ids.New(ids.Target)
 	dstTgtID := ids.New(ids.Target)
+	byocTgtID := ids.New(ids.Target)
 	instID := ids.New(ids.Instance)
+	platformCtx := auth.WithIdentity(ctx, auth.Identity{UserID: userID, IsSuperAdmin: true})
 
 	require.NoError(t, st.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		if _, err := q.CreateUser(ctx, sqlc.CreateUserParams{ID: userID, Email: "mc@example.com", Name: "MC"}); err != nil {
@@ -54,14 +57,15 @@ func TestMultiCloudServiceRolloutMigrationAndReclaimPG(t *testing.T) {
 		if _, err := tx.Exec(ctx, `INSERT INTO projects (id, tenant_id, slug, name) VALUES ($1, $2, 'p-mc', 'MC')`, projectID, tenantID); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type) VALUES ($1, $2, 'src', 'sandbox'), ($3, $2, 'dst', 'sandbox')`,
-			srcTgtID, tenantID, dstTgtID); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO execution_targets (id, tenant_id, name, type) VALUES ($1, $2, 'src', 'sandbox'), ($3, $2, 'dst', 'sandbox'), ($4, $2, 'byoc-aws', 'sandbox')`,
+			srcTgtID, tenantID, dstTgtID, byocTgtID); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO target_sandbox_configs (target_id, tenant_id, driver, hosting, endpoint, sandbox_url, egress_policy, max_concurrency, region, data_processor, extra_options) VALUES
 			($1, $2, 'e2b', 'saas', 'https://api.e2b.dev', 'https://api.e2b.dev', 'sandbox', 10, 'us-east', 'E2B', '{}'::jsonb),
-			($3, $2, 'e2b', 'saas', 'https://api.e2b.dev', 'https://api.e2b.dev', 'sandbox', 10, 'us-east', 'E2B', '{}'::jsonb)`,
-			srcTgtID, tenantID, dstTgtID); err != nil {
+			($3, $2, 'e2b', 'saas', 'https://api.e2b.dev', 'https://api.e2b.dev', 'sandbox', 10, 'us-east', 'E2B', '{}'::jsonb),
+			($4, $2, 'aws-ec2', 'saas', 'https://ec2.amazonaws.com', 'https://ec2.amazonaws.com', 'sandbox', 10, 'us-east-1', 'AWS', '{}'::jsonb)`,
+			srcTgtID, tenantID, dstTgtID, byocTgtID); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `INSERT INTO agent_instances
@@ -77,11 +81,20 @@ func TestMultiCloudServiceRolloutMigrationAndReclaimPG(t *testing.T) {
 	})
 	require.Error(t, err)
 
-	_, err = svc.TransitionMultiCloudRollout(ctx, domain.MultiCloudRolloutUpgrading, "begin upgrade")
+	rolloutUpgrading := domain.MultiCloudRolloutUpgrading
+	rolloutEnabled := domain.MultiCloudRolloutEnabled
+	rolloutDraining := domain.MultiCloudRolloutDraining
+	rolloutDisabled := domain.MultiCloudRolloutDisabled
+
+	_, err = svc.UpdateMultiCloudRolloutFromAPI(platformCtx, UpdateMultiCloudRolloutAPIInput{
+		Rollout: &rolloutUpgrading, Reason: "begin upgrade",
+	})
 	require.NoError(t, err)
-	state, err := svc.TransitionMultiCloudRollout(ctx, domain.MultiCloudRolloutEnabled, "enable v1")
+	status, err := svc.UpdateMultiCloudRolloutFromAPI(platformCtx, UpdateMultiCloudRolloutAPIInput{
+		Rollout: &rolloutEnabled, Reason: "enable v1",
+	})
 	require.NoError(t, err)
-	require.Equal(t, domain.MultiCloudRolloutEnabled, state.Rollout)
+	require.Equal(t, domain.MultiCloudRolloutEnabled, status.State.Rollout)
 
 	_, err = svc.StartTargetMigration(ctx, StartTargetMigrationInput{
 		TenantID: tenantID, ActorUserID: userID, InstanceID: instID, DestinationTargetID: dstTgtID,
@@ -108,26 +121,40 @@ func TestMultiCloudServiceRolloutMigrationAndReclaimPG(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, string(domain.MigrationPhaseFreezeAndCapture), started.Migration.Phase)
 
-	_, err = svc.TransitionMultiCloudRollout(ctx, domain.MultiCloudRolloutDraining, "start drain")
+	_, err = svc.UpdateMultiCloudRolloutFromAPI(platformCtx, UpdateMultiCloudRolloutAPIInput{
+		Rollout: &rolloutDraining, Reason: "start drain",
+	})
 	require.NoError(t, err)
-	_, err = svc.TransitionMultiCloudRollout(ctx, domain.MultiCloudRolloutDisabled, "try downgrade while migration open")
+	_, err = svc.UpdateMultiCloudRolloutFromAPI(platformCtx, UpdateMultiCloudRolloutAPIInput{
+		Rollout: &rolloutDisabled, Reason: "try downgrade while migration open",
+	})
 	require.ErrorContains(t, err, "MULTI_CLOUD_V1_RESOURCES_NOT_DRAINED")
 
 	plmID := ids.New(ids.Placement)
+	byocAbandonedPlmID := ids.New(ids.Placement)
 	require.NoError(t, st.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		_, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
+		if _, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
 			ID: plmID, TenantID: tenantID, OriginalProjectID: projectID,
 			ProjectID: pgtype.Text{String: projectID, Valid: true}, InstanceID: instID, TargetID: srcTgtID,
 			Role: "retired_byoc_pending_confirm", CleanupState: "pending_confirm", CreateOutcomeState: "created_verified",
 			DataClass: "durable", DataGeneration: 1, ProviderHandle: "vm-1", DestinationFingerprint: "fp-1",
 			QuotaOwner: true, ReservedCompute: true, ReservedInstances: 1, FenceSeq: 1,
+		}); err != nil {
+			return err
+		}
+		_, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
+			ID: byocAbandonedPlmID, TenantID: tenantID, OriginalProjectID: projectID,
+			ProjectID: pgtype.Text{String: projectID, Valid: true}, InstanceID: instID, TargetID: byocTgtID,
+			Role: "abandoned_pending_reconcile", CleanupState: "pending_confirm", CreateOutcomeState: "dispatched_unknown",
+			DataClass: "durable", DataGeneration: 2, ProviderHandle: "i-aws-byoc-1", DestinationFingerprint: "fp-aws-1",
+			FenceSeq: 1,
 		})
 		return err
 	}))
 
 	err = svc.ResolveReclaimableResource(ctx, ResolveReclaimableResourceInput{
 		TenantID: tenantID, TargetID: srcTgtID, ResourceKind: domain.ReclaimResourcePlacement, ResourceID: plmID,
-		ActorIsPlatformAdmin: true, ActorUserID: userID, TargetIsBYOCVM: true, TargetIsPlatformOwned: false,
+		ActorIsPlatformAdmin: true, ActorUserID: userID,
 		VerificationNote: "super admin attempt",
 	})
 	var appErr *errs.Error
@@ -136,8 +163,29 @@ func TestMultiCloudServiceRolloutMigrationAndReclaimPG(t *testing.T) {
 
 	require.NoError(t, svc.ResolveReclaimableResource(ctx, ResolveReclaimableResourceInput{
 		TenantID: tenantID, TargetID: srcTgtID, ResourceKind: domain.ReclaimResourcePlacement, ResourceID: plmID,
-		ActorIsPlatformAdmin: false, ActorUserID: userID, TargetIsBYOCVM: true, TargetIsPlatformOwned: false,
+		ActorIsPlatformAdmin: false, ActorUserID: userID,
 		RequestedReclaimKind: domain.ReclaimKindBYOCVM, VerificationNote: "tenant admin confirmed",
+	}))
+
+	err = svc.ResolveReclaimableResource(ctx, ResolveReclaimableResourceInput{
+		TenantID: tenantID, TargetID: byocTgtID, ResourceKind: domain.ReclaimResourcePlacement, ResourceID: byocAbandonedPlmID,
+		ActorIsPlatformAdmin: false, ActorUserID: userID,
+		RequestedReclaimKind: domain.ReclaimKindOrphanCleanup, VerificationNote: "wrong kind for aws-ec2 BYOC VM",
+	})
+	require.Error(t, err)
+
+	err = svc.ResolveReclaimableResource(ctx, ResolveReclaimableResourceInput{
+		TenantID: tenantID, TargetID: byocTgtID, ResourceKind: domain.ReclaimResourcePlacement, ResourceID: byocAbandonedPlmID,
+		ActorIsPlatformAdmin: true, ActorUserID: userID,
+		RequestedReclaimKind: domain.ReclaimKindBYOCVM, VerificationNote: "platform admin blocked on tenant BYOC VM",
+	})
+	require.ErrorAs(t, err, &appErr)
+	require.Equal(t, errs.CodePermissionDenied, appErr.Code)
+
+	require.NoError(t, svc.ResolveReclaimableResource(ctx, ResolveReclaimableResourceInput{
+		TenantID: tenantID, TargetID: byocTgtID, ResourceKind: domain.ReclaimResourcePlacement, ResourceID: byocAbandonedPlmID,
+		ActorIsPlatformAdmin: false, ActorUserID: userID,
+		RequestedReclaimKind: domain.ReclaimKindBYOCVM, VerificationNote: "tenant admin confirmed aws-ec2 BYOC VM",
 	}))
 
 	ghostPlmID := ids.New(ids.Placement)
@@ -154,7 +202,7 @@ func TestMultiCloudServiceRolloutMigrationAndReclaimPG(t *testing.T) {
 	}))
 	err = svc.ResolveReclaimableResource(ctx, ResolveReclaimableResourceInput{
 		TenantID: tenantID, TargetID: ghostTgtID, ResourceKind: domain.ReclaimResourcePlacement, ResourceID: ghostPlmID,
-		ActorIsPlatformAdmin: true, ActorUserID: userID, TargetIsPlatformOwned: true,
+		ActorIsPlatformAdmin: true, ActorUserID: userID,
 		RequestedReclaimKind: domain.ReclaimKindOrphanCleanup, VerificationNote: "should fail closed when target missing",
 	})
 	require.ErrorContains(t, err, "RECLAIM_TARGET_OWNERSHIP_UNVERIFIED")

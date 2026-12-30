@@ -40,9 +40,7 @@ import {
   resolveT3CloseoutBaseline,
   runCmdAsync,
   runFastChecks,
-  runPreflight,
   runPreflightAsync,
-  runWithConcurrency,
   sanitizedGitEnv,
   sanitizedNodeTestEnv,
   verifyAllowlistedTests,
@@ -1263,12 +1261,12 @@ exit 0
   }
 });
 
-test("runPreflight and t3code-fast-check.sh propagate git discovery failures as BLOCKED (exit 2) while supporting unborn repos", async () => {
+test("runPreflightAsync and t3code-fast-check.sh propagate git discovery failures as BLOCKED (exit 2) while supporting unborn repos", async () => {
   const work = mkdtempSync(join(tmpdir(), "og-git-discovery-"));
   try {
     const nonGitDir = join(work, "not-a-repo");
     mkdirSync(nonGitDir, { recursive: true });
-    const outsideGitRes = runPreflight(nonGitDir);
+    const outsideGitRes = await runPreflightAsync(nonGitDir);
     assert.equal(outsideGitRes.status, "BLOCKED");
     assert.equal(outsideGitRes.exitCode, EXIT_BLOCKED);
     assert.match(outsideGitRes.reason, /git working tree discovery failed/);
@@ -1389,22 +1387,22 @@ exec "${realGit}" "$@"
       });
       assert.equal(outerScriptHeadFail.status, EXIT_BLOCKED);
 
-      const preflightHeadFail = runPreflight(outerRepo, { env: mockEnv });
+      const preflightHeadFail = await runPreflightAsync(outerRepo, { env: mockEnv });
       assert.equal(preflightHeadFail.status, "BLOCKED");
       assert.equal(preflightHeadFail.exitCode, EXIT_BLOCKED);
     }
 
     for (const subcmd of ["diff", "ls-files", "ls-tree"]) {
       writeFileSync(failModeFile, `${subcmd}\n`);
-      const res = runPreflight(outerRepo, { baseRef: outerSha1, env: mockEnv });
-      assert.equal(res.status, "BLOCKED", `expected runPreflight BLOCKED when git ${subcmd} fails`);
+      const res = await runPreflightAsync(outerRepo, { baseRef: outerSha1, env: mockEnv });
+      assert.equal(res.status, "BLOCKED", `expected runPreflightAsync BLOCKED when git ${subcmd} fails`);
       assert.equal(res.exitCode, EXIT_BLOCKED, `expected exitCode 2 when git ${subcmd} fails`);
       assert.match(res.reason || res.checks.map((c) => c.reason).join(" "), new RegExp(`git.*${subcmd}`, "i"));
     }
 
     // Even dryRun must report BLOCKED when git ls-tree fails resolving the outer t3code gitlink.
     writeFileSync(failModeFile, "ls-tree\n");
-    const dryLsTreeFail = runPreflight(outerRepo, { baseRef: outerSha1, dryRun: true, env: mockEnv });
+    const dryLsTreeFail = await runPreflightAsync(outerRepo, { baseRef: outerSha1, dryRun: true, env: mockEnv });
     assert.equal(dryLsTreeFail.status, "BLOCKED");
     assert.equal(dryLsTreeFail.exitCode, EXIT_BLOCKED);
 
@@ -1475,7 +1473,7 @@ exec "${realGit}" "$@"
     assert.equal(hookScriptRes.status, EXIT_BLOCKED, "GIT_DIR/GIT_WORK_TREE from git hook must be unset");
     assert.equal(uninitExplicitPlan.runner(outerRepo, { env: hookEnv }).status, "BLOCKED");
 
-    const uninitPreflightOnSubdir = runPreflight(t3Dir);
+    const uninitPreflightOnSubdir = await runPreflightAsync(t3Dir);
     assert.equal(uninitPreflightOnSubdir.status, "BLOCKED");
     assert.equal(uninitPreflightOnSubdir.exitCode, EXIT_BLOCKED);
 
@@ -1613,7 +1611,7 @@ test("Git fixture tests and scripts-node-tests runner preserve caller GIT_INDEX_
         process.execPath,
         [
           "--test",
-          "--test-name-pattern=^(preflight runners report BLOCKED|t3code-fast-check|runPreflight and t3code|classifyChangedFiles routes t3code)",
+          "--test-name-pattern=^(preflight runners report BLOCKED|t3code-fast-check|runPreflightAsync and t3code|classifyChangedFiles routes t3code)",
           "scripts/harness-audit.test.mjs",
         ],
         { cwd: repoRoot, env: pollutedCallerEnv },
@@ -3490,7 +3488,7 @@ exit 0
   }
 });
 
-test("runWithConcurrency and runPreflightAsync reject invalid concurrency values and handle empty item lists", async () => {
+test("createConcurrencyLimiter and runPreflightAsync reject invalid concurrency values", async () => {
   const invalidValues = [
     NaN,
     "bad",
@@ -3504,15 +3502,10 @@ test("runWithConcurrency and runPreflightAsync reject invalid concurrency values
     Number.MAX_SAFE_INTEGER + 1,
   ];
   for (const bad of invalidValues) {
-    await assert.rejects(
-      () => runWithConcurrency([1, 2], bad, async (x) => x),
+    assert.throws(
+      () => createConcurrencyLimiter(bad),
       RangeError,
-      `expected runWithConcurrency([1, 2], ${String(bad)}) to reject with RangeError`,
-    );
-    await assert.rejects(
-      () => runWithConcurrency([], bad, async (x) => x),
-      RangeError,
-      `expected runWithConcurrency([], ${String(bad)}) to reject with RangeError`,
+      `expected createConcurrencyLimiter(${String(bad)}) to throw RangeError`,
     );
     await assert.rejects(
       () => runPreflightAsync(repoRoot, { dryRun: true, concurrency: bad }),
@@ -3520,19 +3513,6 @@ test("runWithConcurrency and runPreflightAsync reject invalid concurrency values
       `expected runPreflightAsync(..., { concurrency: ${String(bad)} }) to reject with RangeError`,
     );
   }
-
-  let workerCalls = 0;
-  const emptyRes1 = await runWithConcurrency([], 1, async () => {
-    workerCalls++;
-    return "never";
-  });
-  const emptyRes3 = await runWithConcurrency([], 3, async () => {
-    workerCalls++;
-    return "never";
-  });
-  assert.deepEqual(emptyRes1, []);
-  assert.deepEqual(emptyRes3, []);
-  assert.equal(workerCalls, 0);
 });
 
 test("runCmdAsync enforces combined stdout+stderr maxBuffer and waits for child exit before resolving", async () => {
@@ -3614,16 +3594,21 @@ appendFileSync(process.argv[2], "child2-started\\n");
 `,
     );
 
-    const trapSeqResults = await runWithConcurrency(["first", "second"], 1, async (which) => {
-      if (which === "first") {
-        return runCmdAsync(process.execPath, [trapChild, eventsFile], {
-          cwd: work,
-          maxBuffer: 64,
-          killGraceMs: 1000,
-        });
-      }
-      return runCmdAsync(process.execPath, [secondChild, eventsFile], { cwd: work });
-    });
+    const trapLimit = createConcurrencyLimiter(1);
+    const trapSeqResults = await Promise.all(
+      ["first", "second"].map((which) =>
+        trapLimit(async () => {
+          if (which === "first") {
+            return runCmdAsync(process.execPath, [trapChild, eventsFile], {
+              cwd: work,
+              maxBuffer: 64,
+              killGraceMs: 1000,
+            });
+          }
+          return runCmdAsync(process.execPath, [secondChild, eventsFile], { cwd: work });
+        }),
+      ),
+    );
     assert.equal(trapSeqResults[0].ok, false);
     assert.equal(trapSeqResults[0].status, null);
     assert.match(trapSeqResults[0].stderr, /maxBuffer \(64 bytes\) exceeded/);
@@ -3673,24 +3658,29 @@ setInterval(() => {}, 1000);
 `,
     );
     let child1DeadWhenChild2Ran = false;
-    const killSeqResults = await runWithConcurrency(["stubborn", "after"], 1, async (which) => {
-      if (which === "stubborn") {
-        return runCmdAsync(process.execPath, [stubbornChild, pidFile], {
-          cwd: work,
-          maxBuffer: 64,
-          killGraceMs: 120,
-        });
-      }
-      const pid = Number(readFileSyncSafe(pidFile).trim());
-      assert.ok(Number.isInteger(pid) && pid > 0);
-      try {
-        process.kill(pid, 0);
-        child1DeadWhenChild2Ran = false;
-      } catch (err) {
-        child1DeadWhenChild2Ran = err?.code === "ESRCH";
-      }
-      return runCmdAsync(process.execPath, ["-e", "process.exit(0);"], { cwd: work });
-    });
+    const killLimit = createConcurrencyLimiter(1);
+    const killSeqResults = await Promise.all(
+      ["stubborn", "after"].map((which) =>
+        killLimit(async () => {
+          if (which === "stubborn") {
+            return runCmdAsync(process.execPath, [stubbornChild, pidFile], {
+              cwd: work,
+              maxBuffer: 64,
+              killGraceMs: 120,
+            });
+          }
+          const pid = Number(readFileSyncSafe(pidFile).trim());
+          assert.ok(Number.isInteger(pid) && pid > 0);
+          try {
+            process.kill(pid, 0);
+            child1DeadWhenChild2Ran = false;
+          } catch (err) {
+            child1DeadWhenChild2Ran = err?.code === "ESRCH";
+          }
+          return runCmdAsync(process.execPath, ["-e", "process.exit(0);"], { cwd: work });
+        }),
+      ),
+    );
     assert.equal(killSeqResults[0].ok, false);
     assert.match(killSeqResults[0].stderr, /maxBuffer \(64 bytes\) exceeded/);
     assert.equal(killSeqResults[1].ok, true);

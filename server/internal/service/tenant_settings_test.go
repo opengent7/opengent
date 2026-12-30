@@ -1,6 +1,7 @@
 package service
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -69,7 +70,7 @@ func TestApplyModelGatewayPIIConfigOmittedUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatalf("omitted PII config returned error: %v", err)
 	}
-	if !domain.PIIConfigEqual(got, cur) {
+	if !reflect.DeepEqual(got, cur) {
 		t.Fatalf("omitted PII config mutated stored config: got %+v, want %+v", got, cur)
 	}
 	for k, v := range params {

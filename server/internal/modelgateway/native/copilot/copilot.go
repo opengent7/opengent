@@ -593,22 +593,6 @@ func appendBackfilledChatSSELine(dst, line []byte) []byte {
 	return dst
 }
 
-// external: GitHub Copilot Chat SSE chunks sometimes omit top-level "object":"chat.completion.chunk" while containing "choices".
-// when the JSON payload has a "choices" array and omits top-level "object" (Magpie 8229ebf / #7115, #8298).
-// All other lines are returned byte-for-byte unchanged.
-func BackfillChatSSEChunkObject(line []byte) []byte {
-	trimmed, ending, ok := parseBackfillCandidate(line)
-	if !ok {
-		return line
-	}
-	out := make([]byte, 0, len(line)+len(copilotObjectField)+1)
-	out = append(out, "data: {"...)
-	out = append(out, copilotObjectField...)
-	out = append(out, trimmed[1:]...)
-	out = append(out, ending...)
-	return out
-}
-
 const (
 	maxBackfillRetainedBuf = 64 << 10
 	maxBackfillLineBytes   = 1 << 20

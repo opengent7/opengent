@@ -11,11 +11,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +24,10 @@ import (
 	"github.com/opengent7/opengent/server/internal/oginit"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/sandbox"
+	"github.com/opengent7/opengent/server/internal/provider/sandbox/restclient"
 )
 
 const (
-	callTimeout                 = 45 * time.Second
 	OptionRegion                = "region"
 	OptionProjectID             = "project_id"
 	OptionZone                  = "zone"
@@ -261,10 +259,7 @@ var cloudVMProfiles = []Profile{
 	},
 }
 
-var (
-	defaultHTTPClient       = &http.Client{Timeout: callTimeout, CheckRedirect: noRedirect}
-	cloudVMProfilesByDriver map[string]Profile
-)
+var cloudVMProfilesByDriver map[string]Profile
 
 func init() {
 	cloudVMProfilesByDriver = make(map[string]Profile, len(cloudVMProfiles))
@@ -367,18 +362,6 @@ func NewDriver(p Profile, httpClient *http.Client) *Driver {
 	return NewDriverWithOptions(p, httpClient, Options{})
 }
 
-func NewDriverWithPolicy(
-	p Profile,
-	httpClient *http.Client,
-	production bool,
-	quarantine func(ctx context.Context) ([]string, error),
-) *Driver {
-	return NewDriverWithOptions(p, httpClient, Options{
-		Production: production,
-		Quarantine: quarantine,
-	})
-}
-
 func NewDriverWithOptions(p Profile, httpClient *http.Client, opts Options) *Driver {
 	p.Descriptor = p.Descriptor.Clone()
 	return &Driver{
@@ -397,17 +380,6 @@ func Registrations(httpClient *http.Client) []sandbox.Registration {
 	return RegistrationsWithOptions(httpClient, Options{})
 }
 
-func RegistrationsWithPolicy(
-	httpClient *http.Client,
-	production bool,
-	quarantine func(ctx context.Context) ([]string, error),
-) []sandbox.Registration {
-	return RegistrationsWithOptions(httpClient, Options{
-		Production: production,
-		Quarantine: quarantine,
-	})
-}
-
 func RegistrationsWithOptions(httpClient *http.Client, opts Options) []sandbox.Registration {
 	out := make([]sandbox.Registration, 0, len(cloudVMProfiles))
 	for _, p := range cloudVMProfiles {
@@ -422,9 +394,6 @@ func RegistrationsWithOptions(httpClient *http.Client, opts Options) []sandbox.R
 
 func (*Driver) SupportsMigrationHandles() bool { return true }
 func (*Driver) KeepsData() bool                { return true }
-func (d *Driver) IsBYOCVM() bool               { return d.Profile.Descriptor.IsBYOCVM }
-func (d *Driver) BillingStopMode() string      { return d.Profile.Descriptor.BillingStopMode }
-func (d *Driver) IdleSleepSavesCompute() bool  { return d.Profile.IdleSleepSavesCompute }
 
 func (d *Driver) Descriptor() domain.SandboxDriverDescriptor {
 	return d.Profile.Descriptor.Clone()
@@ -456,25 +425,24 @@ func (d *Driver) Capabilities() provider.Capabilities {
 	}
 }
 
-func noRedirect(*http.Request, []*http.Request) error {
-	return http.ErrUseLastResponse
-}
-
-func (d *Driver) client() *http.Client {
-	if d.HTTP != nil {
-		cp := *d.HTTP
-		cp.CheckRedirect = noRedirect
-		return &cp
+func (d *Driver) rest() restclient.Client {
+	return restclient.Client{
+		Driver:           d.Profile.Descriptor.Driver,
+		DefaultEndpoint:  d.Profile.DefaultEndpoint,
+		ResourcePath:     "/v1/vms",
+		ResourceNoun:     "vm",
+		ErrMissing:       ErrVMMissing,
+		HTTP:             d.HTTP,
+		Production:       d.Production,
+		Quarantine:       d.Quarantine,
+		SupportsKeepData: true,
+		IsStoppedState: func(state string) (bool, bool) {
+			return isStoppedVMState(state, d.Profile.RequireDeallocate)
+		},
+		MapHandleState: func(state string) sandbox.HandleState {
+			return mapVMHandleState(state, d.Profile.RequireDeallocate)
+		},
 	}
-	return defaultHTTPClient
-}
-
-func (d *Driver) endpoint(t sandbox.Target) string {
-	ep := strings.TrimRight(strings.TrimSpace(t.Endpoint), "/")
-	if ep != "" {
-		return ep
-	}
-	return d.Profile.DefaultEndpoint
 }
 
 func (d *Driver) tokenDropClientSigner() (ssh.Signer, error) {
@@ -498,23 +466,8 @@ func (d *Driver) tokenDropClientSigner() (ssh.Signer, error) {
 	return d.fallbackSigner, d.signerErr
 }
 
-func (d *Driver) checkAdmission(ctx context.Context) error {
-	var quarantined []string
-	if d.Quarantine != nil {
-		var err error
-		quarantined, err = d.Quarantine(ctx)
-		if err != nil {
-			return fmt.Errorf("load quarantined drivers policy: %w", err)
-		}
-	}
-	return domain.RequireProductionSchedulable(d.Profile.Descriptor.Driver, d.Production, quarantined)
-}
-
 func (d *Driver) validateTargetOptions(t sandbox.Target) error {
-	if err := domain.ValidateSandboxOptionsWithDescriptor(d.Profile.Descriptor, t.Options); err != nil {
-		return err
-	}
-	if err := domain.ValidateSandboxExtraOptionsWithDescriptor(d.Profile.Descriptor, t.ExtraOptions); err != nil {
+	if err := restclient.ValidateTargetOptions(d.Profile.Descriptor, t); err != nil {
 		return err
 	}
 	if raw, ok := t.ExtraOptions[OptionAllowAutoProvisionVMs]; ok && raw != "true" && raw != "false" {
@@ -523,69 +476,11 @@ func (d *Driver) validateTargetOptions(t sandbox.Target) error {
 	return nil
 }
 
-func redactSecretsError(err error, apiKey string, extraSecrets []string) error {
-	if err == nil {
-		return nil
+func (d *Driver) preCheck(ctx context.Context, t sandbox.Target) error {
+	if err := d.rest().CheckAdmission(ctx); err != nil {
+		return err
 	}
-	if len(extraSecrets) == 0 {
-		return sandbox.RedactError(err, apiKey)
-	}
-	secrets := append([]string{apiKey}, extraSecrets...)
-	return sandbox.RedactError(err, secrets...)
-}
-
-func (d *Driver) doJSONRaw(ctx context.Context, t sandbox.Target, method, path string, body any, extraSecrets ...string) (int, []byte, error) {
-	cctx, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	var reqBody io.Reader
-	var marshaled []byte
-	if body != nil {
-		raw, err := json.Marshal(body)
-		if err != nil {
-			return 0, nil, redactSecretsError(err, t.APIKey, extraSecrets)
-		}
-		marshaled = raw
-		defer clear(marshaled)
-		reqBody = bytes.NewReader(marshaled)
-	}
-	req, err := http.NewRequestWithContext(cctx, method, d.endpoint(t)+path, reqBody)
-	if err != nil {
-		return 0, nil, redactSecretsError(err, t.APIKey, extraSecrets)
-	}
-	if t.APIKey != "" {
-		req.Header.Set("Authorization", "Bearer "+t.APIKey)
-	}
-	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/json")
-	}
-	resp, err := d.client().Do(req)
-	if err != nil {
-		return 0, nil, redactSecretsError(err, t.APIKey, extraSecrets)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return resp.StatusCode, nil, redactSecretsError(err, t.APIKey, extraSecrets)
-	}
-	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return resp.StatusCode, nil, redactSecretsError(fmt.Errorf("%s %s %s: status %d",
-			d.Profile.Descriptor.Driver, method, path, resp.StatusCode), t.APIKey, extraSecrets)
-	}
-	return resp.StatusCode, raw, nil
-}
-
-func (d *Driver) doJSON(ctx context.Context, t sandbox.Target, method, path string, body any, out any, extraSecrets ...string) (int, error) {
-	status, raw, err := d.doJSONRaw(ctx, t, method, path, body, extraSecrets...)
-	if err != nil {
-		return status, err
-	}
-	if out != nil && len(bytes.TrimSpace(raw)) > 0 {
-		if err := json.Unmarshal(raw, out); err != nil {
-			return status, redactSecretsError(err, t.APIKey, extraSecrets)
-		}
-	}
-	return status, nil
+	return d.validateTargetOptions(t)
 }
 
 func (d *Driver) bindingKey(t sandbox.Target, inst provider.Instance) string {
@@ -718,20 +613,7 @@ func (d *Driver) updateBindingAddrAndRun(ctx context.Context, t sandbox.Target, 
 }
 
 func (d *Driver) Check(ctx context.Context, t sandbox.Target) provider.SandboxCheck {
-	if err := d.checkAdmission(ctx); err != nil {
-		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
-	}
-	if err := d.validateTargetOptions(t); err != nil {
-		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
-	}
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/health", nil, nil)
-	if err != nil {
-		if status == http.StatusUnauthorized || status == http.StatusForbidden {
-			return provider.SandboxCheck{Reachable: true, Authorized: false, Error: err.Error()}
-		}
-		return provider.SandboxCheck{Reachable: false, Authorized: false, Error: err.Error()}
-	}
-	return provider.SandboxCheck{Reachable: true, Authorized: true}
+	return d.rest().Check(ctx, t, d.preCheck)
 }
 
 type vmEgressPolicy struct {
@@ -774,10 +656,6 @@ type diskWire struct {
 	State string `json:"state"`
 }
 
-type disksResponse struct {
-	Disks []diskWire `json:"disks"`
-}
-
 func isStoppedVMState(state string, requireDeallocate bool) (stopped, known bool) {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "deallocated", "stopped_deallocated", "terminated", "deleted", "destroyed":
@@ -803,6 +681,67 @@ func isStartableVMState(state string) bool {
 	}
 }
 
+func mapVMHandleState(state string, requireDeallocate bool) sandbox.HandleState {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "running":
+		return sandbox.HandleStateRunning
+	case "deallocated", "stopped_deallocated":
+		return sandbox.HandleStateStopped
+	case "stopped", "powered_off", "off", "halted":
+		if requireDeallocate {
+			return sandbox.HandleStateTransitioning
+		}
+		return sandbox.HandleStateStopped
+	case "deleted", "terminated", "destroyed":
+		return sandbox.HandleStateAbsent
+	case "starting", "provisioning", "pending", "creating", "stopping", "deallocating", "deleting", "terminating":
+		return sandbox.HandleStateTransitioning
+	case "failed", "error":
+		return sandbox.HandleStateFailed
+	default:
+		return sandbox.HandleStateUnknown
+	}
+}
+
+func (d *Driver) activateExistingVM(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, handle string, existing vmWire, initialBinding HostKeyBinding) error {
+	c := d.rest()
+	state := strings.ToLower(strings.TrimSpace(existing.State))
+	switch {
+	case state == "running":
+		if err := d.updateBindingAddrAndRun(ctx, t, r.Instance, initialBinding.PlacementID, handle, existing.SSHAddr, r.AttemptID, r.InPlaceIdentityRepair); err != nil {
+			return err
+		}
+		if r.OnCreatedHandle != nil {
+			r.OnCreatedHandle(handle)
+		}
+		return nil
+	case isStartableVMState(state):
+		if _, serr := c.DoJSON(ctx, t, http.MethodPost, c.ItemPath(handle)+"/start", nil, nil); serr != nil {
+			return serr
+		}
+		var after vmWire
+		if _, gerr := c.DoJSON(ctx, t, http.MethodGet, c.ItemPath(handle), nil, &after); gerr != nil {
+			return gerr
+		}
+		afterID := strings.TrimSpace(after.ID)
+		if afterID == "" || afterID != handle {
+			return fmt.Errorf("%s: vm handle changed on start: got %q, want %q", d.Profile.Descriptor.Driver, afterID, handle)
+		}
+		if strings.ToLower(strings.TrimSpace(after.State)) != "running" {
+			return fmt.Errorf("%s: vm %s is not running after start (state=%q)", d.Profile.Descriptor.Driver, handle, after.State)
+		}
+		if err := d.updateBindingAddrAndRun(ctx, t, r.Instance, initialBinding.PlacementID, afterID, after.SSHAddr, r.AttemptID, r.InPlaceIdentityRepair); err != nil {
+			return err
+		}
+		if r.OnCreatedHandle != nil {
+			r.OnCreatedHandle(afterID)
+		}
+		return nil
+	default:
+		return fmt.Errorf("%s: vm %s is in non-startable state %q", d.Profile.Descriptor.Driver, handle, existing.State)
+	}
+}
+
 func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, r provider.EnsureRequest, expectedHandle string) error {
 	initialBinding, err := d.requireBoundHostKey(ctx, t, r.Instance)
 	if err != nil {
@@ -812,7 +751,8 @@ func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, r provide
 		return fmt.Errorf("%s: %w: expected provider handle %q, got %q", d.Profile.Descriptor.Driver, ErrHostKeyBindingMismatch, initialBinding.ProviderHandle, expectedHandle)
 	}
 	var existing vmWire
-	status, getErr := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(expectedHandle), nil, &existing)
+	c := d.rest()
+	status, getErr := c.DoJSON(ctx, t, http.MethodGet, c.ItemPath(expectedHandle), nil, &existing)
 	if status == http.StatusNotFound {
 		return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrVMMissing, expectedHandle)
 	}
@@ -823,48 +763,11 @@ func (d *Driver) ensureByHandle(ctx context.Context, t sandbox.Target, r provide
 	if obsID == "" || obsID != expectedHandle {
 		return fmt.Errorf("%s: vm handle mismatch: got %q, want %q", d.Profile.Descriptor.Driver, obsID, expectedHandle)
 	}
-	state := strings.ToLower(strings.TrimSpace(existing.State))
-	switch {
-	case state == "running":
-		if err := d.updateBindingAddrAndRun(ctx, t, r.Instance, initialBinding.PlacementID, obsID, existing.SSHAddr, r.AttemptID, r.InPlaceIdentityRepair); err != nil {
-			return err
-		}
-		if r.OnCreatedHandle != nil {
-			r.OnCreatedHandle(obsID)
-		}
-		return nil
-	case isStartableVMState(state):
-		if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/vms/"+url.PathEscape(expectedHandle)+"/start", nil, nil); serr != nil {
-			return serr
-		}
-		var after vmWire
-		if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(expectedHandle), nil, &after); gerr != nil {
-			return gerr
-		}
-		afterID := strings.TrimSpace(after.ID)
-		if afterID == "" || afterID != expectedHandle {
-			return fmt.Errorf("%s: vm handle changed on start: got %q, want %q", d.Profile.Descriptor.Driver, afterID, expectedHandle)
-		}
-		if strings.ToLower(strings.TrimSpace(after.State)) != "running" {
-			return fmt.Errorf("%s: vm %s is not running after start (state=%q)", d.Profile.Descriptor.Driver, expectedHandle, after.State)
-		}
-		if err := d.updateBindingAddrAndRun(ctx, t, r.Instance, initialBinding.PlacementID, afterID, after.SSHAddr, r.AttemptID, r.InPlaceIdentityRepair); err != nil {
-			return err
-		}
-		if r.OnCreatedHandle != nil {
-			r.OnCreatedHandle(afterID)
-		}
-		return nil
-	default:
-		return fmt.Errorf("%s: vm %s is not running (state=%q)", d.Profile.Descriptor.Driver, expectedHandle, existing.State)
-	}
+	return d.activateExistingVM(ctx, t, r, obsID, existing, initialBinding)
 }
 
 func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.EnsureRequest) error {
-	if err := d.checkAdmission(ctx); err != nil {
-		return err
-	}
-	if err := d.validateTargetOptions(t); err != nil {
+	if err := d.preCheck(ctx, t); err != nil {
 		return err
 	}
 	if r.Instance.IsEphemeral() {
@@ -875,7 +778,8 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	}
 
 	var existing vmWire
-	status, getErr := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(r.Instance.ID), nil, &existing)
+	c := d.rest()
+	status, getErr := c.DoJSON(ctx, t, http.MethodGet, c.ItemPath(r.Instance.ID), nil, &existing)
 	if getErr == nil {
 		handle := strings.TrimSpace(existing.ID)
 		if handle == "" {
@@ -888,41 +792,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 		if initialBinding.ProviderHandle != "" && initialBinding.ProviderHandle != handle {
 			return fmt.Errorf("%s: %w: expected provider handle %q, got %q", d.Profile.Descriptor.Driver, ErrHostKeyBindingMismatch, initialBinding.ProviderHandle, handle)
 		}
-		state := strings.ToLower(strings.TrimSpace(existing.State))
-		switch {
-		case state == "running":
-			if err := d.updateBindingAddrAndRun(ctx, t, r.Instance, initialBinding.PlacementID, handle, existing.SSHAddr, r.AttemptID, r.InPlaceIdentityRepair); err != nil {
-				return err
-			}
-			if r.OnCreatedHandle != nil {
-				r.OnCreatedHandle(handle)
-			}
-			return nil
-		case isStartableVMState(state):
-			if _, serr := d.doJSON(ctx, t, http.MethodPost, "/v1/vms/"+url.PathEscape(handle)+"/start", nil, nil); serr != nil {
-				return serr
-			}
-			var after vmWire
-			if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(handle), nil, &after); gerr != nil {
-				return gerr
-			}
-			afterID := strings.TrimSpace(after.ID)
-			if afterID == "" || afterID != handle {
-				return fmt.Errorf("%s: vm handle changed on start: got %q, want %q", d.Profile.Descriptor.Driver, afterID, handle)
-			}
-			if strings.ToLower(strings.TrimSpace(after.State)) != "running" {
-				return fmt.Errorf("%s: vm %s is not running after start (state=%q)", d.Profile.Descriptor.Driver, handle, after.State)
-			}
-			if err := d.updateBindingAddrAndRun(ctx, t, r.Instance, initialBinding.PlacementID, afterID, after.SSHAddr, r.AttemptID, r.InPlaceIdentityRepair); err != nil {
-				return err
-			}
-			if r.OnCreatedHandle != nil {
-				r.OnCreatedHandle(afterID)
-			}
-			return nil
-		default:
-			return fmt.Errorf("%s: vm %s is in non-startable state %q", d.Profile.Descriptor.Driver, handle, existing.State)
-		}
+		return d.activateExistingVM(ctx, t, r, handle, existing, initialBinding)
 	}
 	if status != http.StatusNotFound {
 		return getErr
@@ -1022,7 +892,7 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 	}
 	var out vmWire
 	privB64 := base64.StdEncoding.EncodeToString(hostKey.PrivateKeyPEM())
-	if _, err := d.doJSON(ctx, t, http.MethodPost, "/v1/vms", payload, &out, string(hostKey.PrivateKeyPEM()), privB64, payload.NoCloudUserDataBase64); err != nil {
+	if _, err := c.DoJSON(ctx, t, http.MethodPost, c.ResourcePath, payload, &out, string(hostKey.PrivateKeyPEM()), privB64, payload.NoCloudUserDataBase64); err != nil {
 		return err
 	}
 	handle := strings.TrimSpace(out.ID)
@@ -1039,23 +909,20 @@ func (d *Driver) Ensure(ctx context.Context, t sandbox.Target, r provider.Ensure
 }
 
 func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provider.Instance, token string) (retErr error) {
-	if err := d.checkAdmission(ctx); err != nil {
-		return sandbox.RedactError(err, token)
-	}
-	if err := d.validateTargetOptions(t); err != nil {
-		return sandbox.RedactError(err, token)
+	if err := d.preCheck(ctx, t); err != nil {
+		return restclient.RedactSecretsError(err, t.APIKey, token)
 	}
 	if token == "" {
 		return errors.New(d.Profile.Descriptor.Driver + ": bootstrap token is empty")
 	}
 	for _, cidr := range d.TokenDropAllowedCIDRs {
 		if err := ValidateTokenDropAllowedCIDR(cidr); err != nil {
-			return sandbox.RedactError(err, token)
+			return restclient.RedactSecretsError(err, t.APIKey, token)
 		}
 	}
 	binding, ok, err := d.lookupBinding(ctx, t, inst)
 	if err != nil {
-		return sandbox.RedactError(fmt.Errorf("%s: lookup ssh host key binding: %w", d.Profile.Descriptor.Driver, err), token)
+		return restclient.RedactSecretsError(fmt.Errorf("%s: lookup ssh host key binding: %w", d.Profile.Descriptor.Driver, err), t.APIKey, token)
 	}
 	if !ok || strings.TrimSpace(binding.HostPubKey) == "" {
 		return fmt.Errorf("%s: %w (zero-TOFU policy forbids dialing without pre-bound placement key)", d.Profile.Descriptor.Driver, ErrSSHHostKeyMissing)
@@ -1071,16 +938,17 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 	if targetID == "" {
 		targetID = inst.ID
 	}
+	c := d.rest()
 	sshAddr := strings.TrimSpace(binding.SSHAddr)
 	if sshAddr == "" {
 		var cur vmWire
-		if _, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(targetID), nil, &cur, token); gerr != nil {
+		if _, gerr := c.DoJSON(ctx, t, http.MethodGet, c.ItemPath(targetID), nil, &cur, token); gerr != nil {
 			return gerr
 		}
 		sshAddr = strings.TrimSpace(cur.SSHAddr)
 		if sshAddr != "" {
 			if uerr := d.updateBindingAddrAndRun(ctx, t, inst, placementID, strings.TrimSpace(cur.ID), sshAddr, binding.RunID, binding.Repair); uerr != nil {
-				return sandbox.RedactError(uerr, token)
+				return restclient.RedactSecretsError(uerr, t.APIKey, token)
 			}
 			if curID := strings.TrimSpace(cur.ID); curID != "" {
 				targetID = curID
@@ -1092,7 +960,7 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 	}
 	signer, err := d.tokenDropClientSigner()
 	if err != nil {
-		return sandbox.RedactError(fmt.Errorf("%s: tokendrop client signer: %w", d.Profile.Descriptor.Driver, err), token)
+		return restclient.RedactSecretsError(fmt.Errorf("%s: tokendrop client signer: %w", d.Profile.Descriptor.Driver, err), t.APIKey, token)
 	}
 	runID := binding.RunID
 	if runID == "" {
@@ -1102,7 +970,7 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 		defer func() {
 			closeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
-			if _, cerr := d.doJSON(closeCtx, t, http.MethodPost, "/v1/vms/"+url.PathEscape(targetID)+"/tokendrop-window/close", nil, nil, token); cerr != nil {
+			if _, cerr := c.DoJSON(closeCtx, t, http.MethodPost, c.ItemPath(targetID)+"/tokendrop-window/close", nil, nil, token); cerr != nil {
 				closeErr := fmt.Errorf("%s: close tokendrop security window: %w", d.Profile.Descriptor.Driver, cerr)
 				if retErr == nil {
 					retErr = closeErr
@@ -1112,7 +980,7 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 			}
 		}()
 		openBody := map[string]any{"allowed_cidrs": d.TokenDropAllowedCIDRs}
-		if _, oerr := d.doJSON(ctx, t, http.MethodPost, "/v1/vms/"+url.PathEscape(targetID)+"/tokendrop-window/open", openBody, nil, token); oerr != nil {
+		if _, oerr := c.DoJSON(ctx, t, http.MethodPost, c.ItemPath(targetID)+"/tokendrop-window/open", openBody, nil, token); oerr != nil {
 			return fmt.Errorf("%s: open tokendrop security window: %w", d.Profile.Descriptor.Driver, oerr)
 		}
 	}
@@ -1133,33 +1001,16 @@ func (d *Driver) DeliverToken(ctx context.Context, t sandbox.Target, inst provid
 }
 
 func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequest) error {
-	targetID := strings.TrimSpace(r.ProviderHandle)
-	if targetID == "" {
-		targetID = r.Instance.ID
+	action := d.Profile.StopAction
+	if action == "" {
+		action = "deallocate"
 	}
-	key := ""
-	if r.AttemptID != "" {
-		key = fmt.Sprintf("stop\x00%s\x00%s\x00%s\x00%d", t.ID, targetID, r.AttemptID, r.FenceSeq)
-	}
-	return d.stopGate.DoRetryOnError(ctx, key, func() error {
-		escaped := url.PathEscape(targetID)
-		action := d.Profile.StopAction
-		if action == "" {
-			action = "deallocate"
-		}
-		status, err := d.doJSON(ctx, t, http.MethodPost, "/v1/vms/"+escaped+"/"+action, nil, nil)
-		if status == http.StatusNotFound {
-			if !r.AllowAbsent && strings.TrimSpace(r.ProviderHandle) != "" {
-				return fmt.Errorf("%s: %w (%s)", d.Profile.Descriptor.Driver, ErrVMMissing, targetID)
-			}
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		if d.Profile.RequireDeallocate {
+	c := d.rest()
+	opts := restclient.StopOptions{Actions: []string{action}}
+	if d.Profile.RequireDeallocate {
+		opts.AfterStop = func(ctx context.Context, t sandbox.Target, targetID string) error {
 			var after vmWire
-			gstatus, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+escaped, nil, &after)
+			gstatus, gerr := c.DoJSON(ctx, t, http.MethodGet, c.ItemPath(targetID), nil, &after)
 			if gstatus == http.StatusNotFound {
 				return nil
 			}
@@ -1169,13 +1020,15 @@ func (d *Driver) Stop(ctx context.Context, t sandbox.Target, r provider.StopRequ
 			if stopped, known := isStoppedVMState(after.State, true); !known || !stopped {
 				return fmt.Errorf("%s: %w: observed state %q after %s", d.Profile.Descriptor.Driver, ErrAzureDeallocateRequired, after.State, action)
 			}
+			return nil
 		}
-		return nil
-	})
+	}
+	return c.Stop(ctx, t, r, &d.stopGate, opts)
 }
 
 func (d *Driver) deleteByHandle(ctx context.Context, t sandbox.Target, r provider.DeleteRequest, handle, suffix string) error {
-	status, err := d.doJSON(ctx, t, http.MethodDelete, "/v1/vms/"+url.PathEscape(handle)+suffix, nil, nil)
+	c := d.rest()
+	status, err := c.DoJSON(ctx, t, http.MethodDelete, c.ItemPath(handle)+suffix, nil, nil)
 	if status != http.StatusNotFound && err != nil {
 		return err
 	}
@@ -1209,10 +1062,11 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	if hasBinding {
 		boundHandle = strings.TrimSpace(b.ProviderHandle)
 	}
+	c := d.rest()
 	if boundHandle != "" {
 		if r.OnDiscoveredHandle != nil {
 			var boundVM vmWire
-			bstatus, bgerr := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(boundHandle), nil, &boundVM)
+			bstatus, bgerr := c.DoJSON(ctx, t, http.MethodGet, c.ItemPath(boundHandle), nil, &boundVM)
 			if bstatus == http.StatusNotFound {
 				if !r.KeepData {
 					absent, verr := d.VerifyEphemeralAbsent(ctx, t, r.Instance, boundHandle)
@@ -1236,7 +1090,7 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 	}
 
 	var existing vmWire
-	gstatus, gerr := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(r.Instance.ID), nil, &existing)
+	gstatus, gerr := c.DoJSON(ctx, t, http.MethodGet, c.ItemPath(r.Instance.ID), nil, &existing)
 	if gstatus == http.StatusNotFound {
 		if !r.KeepData {
 			absent, verr := d.VerifyEphemeralAbsent(ctx, t, r.Instance, "")
@@ -1265,81 +1119,24 @@ func (d *Driver) Delete(ctx context.Context, t sandbox.Target, r provider.Delete
 }
 
 func (d *Driver) IsStopped(ctx context.Context, t sandbox.Target, inst provider.Instance) (stopped, known bool, err error) {
-	var out vmWire
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(inst.ID), nil, &out)
-	if status == http.StatusNotFound {
-		return true, true, nil
-	}
-	if err != nil {
-		return false, false, err
-	}
-	stopped, known = isStoppedVMState(out.State, d.Profile.RequireDeallocate)
-	return stopped, known, nil
+	return d.rest().IsStopped(ctx, t, inst)
 }
 
 func (d *Driver) DiscoverHandle(ctx context.Context, t sandbox.Target, inst provider.Instance) (string, bool, error) {
-	var out vmWire
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(inst.ID), nil, &out)
-	if status == http.StatusNotFound {
-		return "", false, nil
-	}
-	if err != nil {
-		return "", false, err
-	}
-	switch strings.ToLower(strings.TrimSpace(out.State)) {
-	case "deleted", "terminated", "destroyed":
-		return "", false, nil
-	}
-	id := strings.TrimSpace(out.ID)
-	if id == "" {
-		return "", false, errors.New(d.Profile.Descriptor.Driver + ": discovered vm response missing id")
-	}
-	return id, true, nil
+	return d.rest().DiscoverHandle(ctx, t, inst)
 }
 
-func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, _ provider.Instance, providerHandle string) (sandbox.HandleState, error) {
-	handle := strings.TrimSpace(providerHandle)
-	if handle == "" {
-		return sandbox.HandleStateUnknown, errors.New(d.Profile.Descriptor.Driver + ": provider handle is required to inspect state")
-	}
-	var out vmWire
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(handle), nil, &out)
-	if status == http.StatusNotFound {
-		return sandbox.HandleStateAbsent, nil
-	}
-	if err != nil {
-		return sandbox.HandleStateUnknown, err
-	}
-	obsID := strings.TrimSpace(out.ID)
-	if obsID == "" || obsID != handle {
-		return sandbox.HandleStateUnknown, fmt.Errorf("%s: vm handle mismatch: got %q, want %q", d.Profile.Descriptor.Driver, obsID, handle)
-	}
-	switch strings.ToLower(strings.TrimSpace(out.State)) {
-	case "running":
-		return sandbox.HandleStateRunning, nil
-	case "deallocated", "stopped_deallocated":
-		return sandbox.HandleStateStopped, nil
-	case "stopped", "powered_off", "off", "halted":
-		if d.Profile.RequireDeallocate {
-			return sandbox.HandleStateTransitioning, nil
-		}
-		return sandbox.HandleStateStopped, nil
-	case "deleted", "terminated", "destroyed":
-		return sandbox.HandleStateAbsent, nil
-	case "starting", "provisioning", "pending", "creating", "stopping", "deallocating", "deleting", "terminating":
-		return sandbox.HandleStateTransitioning, nil
-	case "failed", "error":
-		return sandbox.HandleStateFailed, nil
-	default:
-		return sandbox.HandleStateUnknown, nil
-	}
+func (d *Driver) InspectHandleState(ctx context.Context, t sandbox.Target, inst provider.Instance, providerHandle string) (sandbox.HandleState, error) {
+	return d.rest().InspectHandleState(ctx, t, inst, providerHandle)
 }
 
 func (d *Driver) verifyDisksAbsent(ctx context.Context, t sandbox.Target, lookupID string) (bool, error) {
-	status, raw, err := d.doJSONRaw(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(lookupID)+"/disks", nil)
+	c := d.rest()
+	status, raw, err := c.DoJSONRaw(ctx, t, http.MethodGet, c.ItemPath(lookupID)+"/disks", nil)
 	if err != nil {
 		return false, fmt.Errorf("%s: verify disks absent for %s: %w", d.Profile.Descriptor.Driver, lookupID, err)
 	}
+	defer clear(raw)
 	if status != http.StatusOK {
 		return false, fmt.Errorf("%s: verify disks absent for %s: expected status 200, got %d", d.Profile.Descriptor.Driver, lookupID, status)
 	}
@@ -1351,18 +1148,16 @@ func (d *Driver) verifyDisksAbsent(ctx context.Context, t sandbox.Target, lookup
 		Disks *[]diskWire `json:"disks"`
 	}
 	if err := json.Unmarshal(trimmed, &resp); err != nil {
-		return false, fmt.Errorf("%s: verify disks absent for %s: decode response: %w", d.Profile.Descriptor.Driver, lookupID, err)
+		return false, restclient.RedactSecretsError(fmt.Errorf("%s: verify disks absent for %s: decode response: %w", d.Profile.Descriptor.Driver, lookupID, err), t.APIKey)
 	}
 	if resp.Disks == nil {
 		return false, fmt.Errorf("%s: verify disks absent for %s: response missing explicit disks array", d.Profile.Descriptor.Driver, lookupID)
 	}
 	for _, disk := range *resp.Disks {
-		switch strings.ToLower(strings.TrimSpace(disk.State)) {
-		case "deleted", "terminated", "destroyed":
+		if restclient.IsAbsentState(disk.State) {
 			continue
-		default:
-			return false, nil
 		}
+		return false, nil
 	}
 	return true, nil
 }
@@ -1374,7 +1169,8 @@ func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, in
 		lookupID = inst.ID
 	}
 	var out vmWire
-	status, err := d.doJSON(ctx, t, http.MethodGet, "/v1/vms/"+url.PathEscape(lookupID), nil, &out)
+	c := d.rest()
+	status, err := c.DoJSON(ctx, t, http.MethodGet, c.ItemPath(lookupID), nil, &out)
 	if status == http.StatusNotFound {
 		return d.verifyDisksAbsent(ctx, t, lookupID)
 	}
@@ -1382,17 +1178,15 @@ func (d *Driver) VerifyEphemeralAbsent(ctx context.Context, t sandbox.Target, in
 		return false, err
 	}
 	if handle != "" {
-		if obsID := strings.TrimSpace(out.ID); obsID != "" && obsID != handle {
+		if obsID := strings.TrimSpace(out.ID); obsID == "" || obsID != handle {
 			return false, fmt.Errorf("%s: vm handle mismatch during absence verification: got %q, want %q", d.Profile.Descriptor.Driver, obsID, handle)
 		}
 	}
 	if len(out.AttachedDisks) > 0 {
 		return false, nil
 	}
-	switch strings.ToLower(strings.TrimSpace(out.State)) {
-	case "deleted", "terminated", "destroyed":
+	if restclient.IsAbsentState(out.State) {
 		return d.verifyDisksAbsent(ctx, t, lookupID)
-	default:
-		return false, nil
 	}
+	return false, nil
 }

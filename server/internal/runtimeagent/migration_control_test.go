@@ -138,3 +138,72 @@ func TestTunnelConfigValidateMigrationDial(t *testing.T) {
 		t.Fatalf("approved legacy cert rejected: %v", err)
 	}
 }
+
+func TestMigrationJobCoordinatorStartRestoreRejectsActiveSnapshotWithoutPersistingFence(t *testing.T) {
+	dir := t.TempDir()
+	store, err := oginit.OpenControlStateStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	coord := NewMigrationJobCoordinator("epoch-1", store)
+
+	snapSt, _, snapDone, err := coord.StartSnapshot(context.Background(), "snp_active", "epoch-1")
+	if err != nil || snapSt == nil {
+		t.Fatalf("StartSnapshot failed: st=%v err=%v", snapSt, err)
+	}
+
+	highGen := domain.RestoreIdentity{
+		DataGeneration: 5, MigrationID: "mig_high",
+		CandidateAttemptSeq: 1, CandidateFenceSeq: 1, CandidateRestoreSeq: 1,
+		SnapshotID: "snp_high", RestoreJobID: "job_high",
+	}
+	if _, _, _, _, err := coord.StartRestore(context.Background(), highGen); err == nil {
+		t.Fatal("StartRestore must fail while snapshot is active")
+	}
+
+	coord.Finish(snapSt, snapDone, func(s *JobStatus) { s.State = JobSucceeded })
+
+	reopened, err := oginit.OpenControlStateStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lowerGen := domain.RestoreIdentity{
+		DataGeneration: 2, MigrationID: "mig_lower",
+		CandidateAttemptSeq: 1, CandidateFenceSeq: 1, CandidateRestoreSeq: 1,
+		SnapshotID: "snp_lower", RestoreJobID: "job_lower",
+	}
+	coordAfter := NewMigrationJobCoordinator("epoch-1", reopened)
+	st, _, done, committed, err := coordAfter.StartRestore(context.Background(), lowerGen)
+	if err != nil || st == nil || committed {
+		t.Fatalf("StartRestore(lowerGen) failed after rejected highGen during snapshot (fence was polluted): st=%v committed=%v err=%v", st, committed, err)
+	}
+	coordAfter.Finish(st, done, func(s *JobStatus) { s.State = JobSucceeded })
+}
+
+func TestMigrationJobCoordinatorCancelSnapshotNilStoreReportsTombstoneNotPersisted(t *testing.T) {
+	coord := NewMigrationJobCoordinator("epoch-nil", nil)
+	st, runCtx, done, err := coord.StartSnapshot(context.Background(), "snp_nil_store", "epoch-nil")
+	if err != nil || st == nil {
+		t.Fatalf("StartSnapshot failed: st=%v err=%v", st, err)
+	}
+	go func() {
+		<-runCtx.Done()
+		coord.Finish(st, done, func(s *JobStatus) {
+			s.State = JobFailed
+			s.Error = "cancelled"
+		})
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	resp, err := coord.CancelSnapshot(ctx, "snp_nil_store", "epoch-nil")
+	if err != nil {
+		t.Fatalf("CancelSnapshot failed: %v", err)
+	}
+	if !resp.UploadQuiesced || resp.TombstonePersisted || resp.BootEpoch != "epoch-nil" {
+		t.Fatalf("unexpected cancel response with nil store: %+v", resp)
+	}
+	if _, _, _, err := coord.StartSnapshot(context.Background(), "snp_nil_store", "epoch-nil"); !errors.Is(err, ErrSnapshotCancelledTombstone) {
+		t.Fatalf("expected ErrSnapshotCancelledTombstone in-memory after cancel, got %v", err)
+	}
+}

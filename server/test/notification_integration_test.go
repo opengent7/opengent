@@ -253,10 +253,11 @@ func TestNotificationMailFailureIsLoggedOnceWithoutRollingBack(t *testing.T) {
 	cfg := testConfig()
 	cfg.Mail = config.Mail{SMTPAddr: ln.Addr().String(), From: "noreply@opengent.test", Timeout: time.Second}
 	var logs syncBuffer
-	c.h, err = app.NewServerHandler(t.Context(), cfg, db, fastArgon, slog.New(slog.NewJSONHandler(&logs, nil)))
+	srv, err := app.BuildServer(t.Context(), cfg, db, fastArgon, slog.New(slog.NewJSONHandler(&logs, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.h = srv.Handler
 	t.Cleanup(func() { checkAuditLogs(t, &logs) })
 	for _, tc := range []struct{ name, email, status string }{
 		{"invitation", "failure-" + w.slugA + "@example.com", "invited"},

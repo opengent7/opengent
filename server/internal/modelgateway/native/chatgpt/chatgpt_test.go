@@ -228,7 +228,7 @@ func TestRewriteResponsesBodyAndHeaders(t *testing.T) {
 		"reasoning": {"effort": "ultra"}
 	}`)
 
-	rewritten := chatgpt.RewriteResponsesBody(raw, "")
+	rewritten, _, _ := chatgpt.RewriteResponsesBodyWithMeta(raw, "")
 	var out map[string]any
 	if err := json.Unmarshal(rewritten, &out); err != nil {
 		t.Fatalf("unmarshal rewritten: %v", err)

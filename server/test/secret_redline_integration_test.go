@@ -25,7 +25,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/modelgateway/connector/newapi/newapitest"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -435,7 +435,7 @@ current-context: x
 			Enabled: true, MaxRequestBytes: 1 << 20, RequestReadTimeout: time.Minute, MaxAttempts: 3, AffinityTTL: time.Hour, PublicURL: vkPublicURL,
 		},
 	}
-	stop, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, gatewayLogger)
+	stop, _, err := gatewayapp.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, gatewayLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -464,11 +464,11 @@ current-context: x
 	expect(t, r, http.StatusOK, "")
 	vk = r.str("token")
 	rl.issued("rotated virtual key", vk)
-	proxy, err := app.NewCredentialProxy(gcfg, db, lp.built.CA, clock.Real{}, gatewayLogger)
+	proxy, err := gatewayapp.NewCredentialProxy(gcfg, db, lp.built.CA, clock.Real{}, gatewayLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entryHandler, err := app.NewModelKeyEntry(gcfg.ModelGateway, proxy, db, clock.Real{}, gatewayLogger)
+	entryHandler, err := gatewayapp.NewModelKeyEntry(gcfg.ModelGateway, proxy, db, clock.Real{}, gatewayLogger)
 	if err != nil {
 		t.Fatal(err)
 	}

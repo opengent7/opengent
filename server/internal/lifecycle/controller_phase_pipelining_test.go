@@ -60,7 +60,6 @@ type phasePipelineDB struct {
 	beginCommandErr      error
 	setPhaseErr          error
 	hasPlacementHistory  bool
-	skipHistory          bool
 
 	events      *[]string
 	recordEvent func(string)
@@ -109,11 +108,9 @@ func (db *phasePipelineDB) QueryRow(_ context.Context, query string, args ...any
 		if len(args) > 0 {
 			passed, _ = args[0].(int32)
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.pinGraceArgs = append(db.pinGraceArgs, passed)
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.pinGraceArgs = append(db.pinGraceArgs, passed)
+		db.mu.Unlock()
 		if db.pinnedGraceReturning != nil {
 			return phasePipelineInt4Row{val: *db.pinnedGraceReturning}
 		}
@@ -177,9 +174,7 @@ func (c *phasePipelineCountingDB) QueryRow(ctx context.Context, query string, ar
 }
 
 type phasePipelineStore struct {
-	db          *phasePipelineDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *phasePipelineDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -196,18 +191,13 @@ func (s *phasePipelineStore) addRTT(n int64, overhead bool) {
 	if overhead {
 		s.overheadRTTs.Add(n)
 	}
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *phasePipelineStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
 	s.addRTT(1, true)
 	err := fn(sqlc.New(&phasePipelineCountingDB{
 		db: s.db,
@@ -221,11 +211,9 @@ func (s *phasePipelineStore) WithScope(_ context.Context, scope store.Scope, fn 
 
 func (s *phasePipelineStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.withTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withTxScopes = append(s.withTxScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withTxScopes = append(s.withTxScopes, scope)
+	s.mu.Unlock()
 	s.addRTT(2, true)
 	err := fn(sqlc.New(&phasePipelineCountingDB{
 		db: s.db,

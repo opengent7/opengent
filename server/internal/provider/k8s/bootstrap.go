@@ -34,10 +34,6 @@ func ClientScheme() (*runtime.Scheme, error) {
 	return scheme, nil
 }
 
-func WriteBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64, env map[string]string) error {
-	return writeBootstrapSecretForAttemptWithFence(ctx, c, tenantID, projectID, instanceID, attemptID, fenceSeq, env, nil)
-}
-
 func writeBootstrapSecretForAttemptWithFence(ctx context.Context, c client.Client, tenantID, projectID, instanceID, attemptID string, fenceSeq uint64, env map[string]string, wantEphemeral *bool) error {
 	ns, err := RenderNamespace(tenantID, projectID, NamespaceQuota{})
 	if err != nil {
@@ -159,18 +155,6 @@ func attachBootstrapSecretOwner(ctx context.Context, c client.Client, reader cli
 	base := sec.DeepCopy()
 	sec.OwnerReferences = []metav1.OwnerReference{owner}
 	return c.Patch(ctx, sec, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{}), client.FieldOwner(BootstrapFieldOwner))
-}
-
-func applyBootstrapSecretForAttemptWithOwner(
-	ctx context.Context,
-	c client.Client,
-	r client.Reader,
-	tenantID, projectID, instanceID, attemptID string,
-	env map[string]string,
-	owner *metav1.OwnerReference,
-	guard func(ctx context.Context, current *corev1.Secret) error,
-) error {
-	return applyBootstrapSecretForAttemptWithOwnerAndFence(ctx, c, r, tenantID, projectID, instanceID, attemptID, 0, env, owner, guard, nil)
 }
 
 func applyBootstrapSecretForAttemptWithOwnerAndFence(

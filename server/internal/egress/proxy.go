@@ -838,16 +838,6 @@ func parseConnectFast(head []byte) (parsedConnect, bool) {
 	}, true
 }
 
-func sniffHost(conn net.Conn) (string, []byte) {
-	host, prefix, sb := sniffHostPooled(conn)
-	if sb != nil {
-		out := bytes.Clone(prefix)
-		putTLSSniffBuf(sb)
-		return host, out
-	}
-	return host, prefix
-}
-
 func sniffHostPooled(conn net.Conn) (string, []byte, *tlsSniffBuf) {
 	sb := getTLSSniffBuf()
 	capRaw := min(cap(sb.raw), maxSniffBytes)
@@ -989,7 +979,6 @@ const (
 )
 
 type tlsSniffBuf struct {
-	hdr [5]byte
 	raw []byte
 	buf []byte
 }
@@ -1028,60 +1017,6 @@ func putTLSSniffBuf(sb *tlsSniffBuf) {
 		sb.buf = sb.buf[:0]
 	}
 	tlsSniffPool.Put(sb)
-}
-
-func readTLSHandshakeRecord(r io.Reader, sb *tlsSniffBuf) bool {
-	if _, err := io.ReadFull(r, sb.hdr[:]); err != nil {
-		return false
-	}
-	if sb.hdr[0] != tlsRecordTypeHandshake || sb.hdr[1] != 0x03 || sb.hdr[2] > 0x04 {
-		return false
-	}
-	recLen := int(sb.hdr[3])<<8 | int(sb.hdr[4])
-	if recLen == 0 || recLen > tlsMaxRecordLen {
-		return false
-	}
-	oldLen := len(sb.buf)
-	if oldLen+recLen > tlsMaxClientHelloLen {
-		return false
-	}
-	if cap(sb.buf) < oldLen+recLen {
-		grown := make([]byte, oldLen+recLen)
-		copy(grown, sb.buf)
-		sb.buf = grown
-	} else {
-		sb.buf = sb.buf[:oldLen+recLen]
-	}
-	_, err := io.ReadFull(r, sb.buf[oldLen:])
-	return err == nil
-}
-
-func tlsServerName(r io.Reader) string {
-	sb := getTLSSniffBuf()
-	defer putTLSSniffBuf(sb)
-
-	for len(sb.buf) < 4 {
-		if !readTLSHandshakeRecord(r, sb) {
-			return ""
-		}
-	}
-	if sb.buf[0] != tlsHandshakeClientHello {
-		return ""
-	}
-	msgLen := int(sb.buf[1])<<16 | int(sb.buf[2])<<8 | int(sb.buf[3])
-	if msgLen == 0 || 4+msgLen > tlsMaxClientHelloLen {
-		return ""
-	}
-	for len(sb.buf) < 4+msgLen {
-		if !readTLSHandshakeRecord(r, sb) {
-			return ""
-		}
-	}
-	sni, ok := parseClientHelloSNI(sb.buf[4 : 4+msgLen])
-	if !ok || len(sni) == 0 {
-		return ""
-	}
-	return string(sni)
 }
 
 func parseClientHelloSNI(body []byte) ([]byte, bool) {

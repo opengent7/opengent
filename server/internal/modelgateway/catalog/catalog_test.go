@@ -31,18 +31,22 @@ func TestLoad(t *testing.T) {
 		if !digest.MatchString(m.SHA256) || m.SHA256 != builtDigests[m.PluginKey] {
 			t.Errorf("%s digest %q", m.PluginKey, m.SHA256)
 		}
-		kind, err := domain.CatalogPluginKind(m.PluginKey)
-		if err != nil || kind != string(m.Kind) {
-			t.Errorf("%s kind %s, domain %s (%v)", m.PluginKey, m.Kind, kind, err)
-		}
 		_, tenantID := domain.GatewayPluginIDs[m.PluginKey]
 		_, platID := domain.PlatformOnlyGatewayPluginIDs[m.PluginKey]
 		if !tenantID && !platID {
 			t.Errorf("%s has no fixed plugin ID", m.PluginKey)
 		}
-		if domain.IsPlatformOnlyGatewayPlugin(m.PluginKey) {
+		if platID {
+			if string(m.Kind) != domain.GatewayKindNative {
+				t.Errorf("%s kind %s, want %s", m.PluginKey, m.Kind, domain.GatewayKindNative)
+			}
 			if _, err := domain.GatewayPluginKind(m.PluginKey); err == nil {
 				t.Errorf("platform-only plugin %s must be rejected by tenant GatewayPluginKind", m.PluginKey)
+			}
+		} else {
+			kind, err := domain.GatewayPluginKind(m.PluginKey)
+			if err != nil || kind != string(m.Kind) {
+				t.Errorf("%s kind %s, domain %s (%v)", m.PluginKey, m.Kind, kind, err)
 			}
 		}
 		for _, c := range []string{modelgateway.CapabilityInference, modelgateway.CapabilityHealth} {

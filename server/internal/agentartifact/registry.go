@@ -191,7 +191,7 @@ func (b *NPMBuilder) DiscoverVersions(ctx context.Context, pkg, platformRange st
 		workers := min(len(tasks), maxNPMBuildConcurrency)
 		if workers == 1 {
 			t := tasks[0]
-			if dep, err := b.resolveWithCache(ctx, ctx, cache, t.name, t.spec); err == nil {
+			if dep, err := b.resolveWithCache(ctx, cache, t.name, t.spec); err == nil {
 				perVersionDeps[t.verIdx][t.depIdx] = resolvedSlot{dep: dep, ok: true}
 			}
 		} else {
@@ -209,7 +209,7 @@ func (b *NPMBuilder) DiscoverVersions(ctx context.Context, pkg, platformRange st
 						if ctx.Err() != nil {
 							continue
 						}
-						if dep, err := b.resolveWithCache(ctx, ctx, cache, t.name, t.spec); err == nil {
+						if dep, err := b.resolveWithCache(ctx, cache, t.name, t.spec); err == nil {
 							perVersionDeps[t.verIdx][t.depIdx] = resolvedSlot{dep: dep, ok: true}
 						}
 					}

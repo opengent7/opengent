@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/migrationlease"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
 	"github.com/opengent7/opengent/server/internal/provider/k8s/api/v1alpha1"
@@ -473,9 +474,9 @@ func ephemeralAttemptSettled(ai *v1alpha1.AgentInstance) bool {
 }
 
 func errorCode(err error) string {
-	var authErr *migrationAuthError
-	if errors.As(err, &authErr) && authErr.code != "" {
-		return authErr.code
+	var authErr *migrationlease.AuthError
+	if errors.As(err, &authErr) && authErr.Code != "" {
+		return authErr.Code
 	}
 	switch {
 	case errors.Is(err, provider.ErrDataAuthorization):

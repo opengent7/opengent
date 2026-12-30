@@ -840,28 +840,29 @@ func TestCapMaxTokensAnthropicDuplicateFoldedThinkingB0052(t *testing.T) {
 	}
 }
 
+func testExtractPromptText(proto wire.Protocol, body []byte, maxBytes int) string {
+	obj, ok := wire.ParseTopLevelObject(body)
+	if !ok {
+		return ""
+	}
+	return ExtractPromptTextFromFields(proto, obj.Src, obj.Fields, maxBytes)
+}
+
 func TestExtractPromptTextAndApplySystemPromptAcrossProtocols(t *testing.T) {
 	t.Run("ExtractPromptText respects maxBytes and escapes across protocols", func(t *testing.T) {
 		ant := []byte(`{"model":"claude","system":"sys\nline","messages":[{"role":"user","content":[{"type":"text","text":"hello \"world\" \u0041"},{"type":"text","text":"` + strings.Repeat("Z", 1000) + `"}]}]}`)
-		got := ExtractPromptText(wire.Anthropic, ant, 32)
+		got := testExtractPromptText(wire.Anthropic, ant, 32)
 		wantFull := "sys\nline\nhello \"world\" A\n" + strings.Repeat("Z", 1000)
 		if got != wantFull[:32] {
-			t.Fatalf("ExtractPromptText(Anthropic, 32) = %q, want %q", got, wantFull[:32])
-		}
-		obj, ok := wire.ParseTopLevelObject(ant)
-		if !ok {
-			t.Fatal("parse failed")
-		}
-		if got2 := ExtractPromptTextFromFields(wire.Anthropic, obj.Src, obj.Fields, 32); got2 != got {
-			t.Fatalf("FromFields mismatch: %q vs %q", got2, got)
+			t.Fatalf("ExtractPromptTextFromFields(Anthropic, 32) = %q, want %q", got, wantFull[:32])
 		}
 
-		if bad := ExtractPromptText(wire.Chat, []byte(`{"messages":[`), 64); bad != "" {
+		if bad := testExtractPromptText(wire.Chat, []byte(`{"messages":[`), 64); bad != "" {
 			t.Fatalf("malformed json must return empty, got %q", bad)
 		}
 
 		gem := []byte(`{"systemInstruction":{"parts":[{"text":"g-sys"}]},"contents":[{"role":"user","parts":[{"text":"g-user"}]}]}`)
-		if gGot := ExtractPromptText(wire.Gemini, gem, 64); gGot != "g-sys\ng-user" {
+		if gGot := testExtractPromptText(wire.Gemini, gem, 64); gGot != "g-sys\ng-user" {
 			t.Fatalf("Gemini prompt text = %q, want %q", gGot, "g-sys\ng-user")
 		}
 	})
@@ -1135,7 +1136,7 @@ func FuzzExtractFeatures(f *testing.F) {
 			if ok2 && cr.MessageChars < f2.MessageChars {
 				t.Fatalf("proto=%s contentRoute chars %d < policy chars %d", proto, cr.MessageChars, f2.MessageChars)
 			}
-			_ = ExtractPromptText(proto, data, 128)
+			_ = testExtractPromptText(proto, data, 128)
 		}
 	})
 }
