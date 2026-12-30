@@ -5,11 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"hash"
 	"log/slog"
 	"net"
 	"net/netip"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -20,8 +23,10 @@ const (
 )
 
 const (
-	blockFlushInterval     = 10 * time.Second
-	maxMatcherCacheEntries = 1024
+	blockFlushInterval        = 10 * time.Second
+	maxMatcherCacheEntries    = 1024
+	rulesDigestChunkSize      = 32 << 10
+	rulesDigestFlushThreshold = 28 << 10
 )
 
 type TunnelEgressConfig struct {
@@ -39,8 +44,10 @@ type TunnelEgress struct {
 	batcher *BlockBatcher
 	now     func() time.Time
 
-	matcherMu    sync.RWMutex
-	matcherCache map[[32]byte]*Matcher
+	compileRulesFn func(*tunnelv1.EgressRules) (*Matcher, error)
+	matcherSF      singleflight.Group
+	matcherMu      sync.RWMutex
+	matcherCache   map[[32]byte]*Matcher
 
 	mu       sync.RWMutex
 	policies map[string]*flowPolicy
@@ -100,56 +107,230 @@ func (t *TunnelEgress) Run(ctx context.Context) {
 	}
 }
 
-var rulesDigestBufPool = sync.Pool{
+type rulesDigestScratch struct {
+	h       hash.Hash
+	buf     []byte
+	sum     [sha256.Size]byte
+	flushed bool
+}
+
+var rulesDigestPool = sync.Pool{
 	New: func() any {
-		b := make([]byte, 0, 2048)
-		return &b
+		return &rulesDigestScratch{
+			h:   sha256.New(),
+			buf: make([]byte, 0, rulesDigestChunkSize),
+		}
 	},
 }
 
-func digestEgressRules(r *tunnelv1.EgressRules) [32]byte {
-	bp, _ := rulesDigestBufPool.Get().(*[]byte)
-	var buf []byte
-	if bp != nil {
-		buf = (*bp)[:0]
+func getRulesDigestScratch() *rulesDigestScratch {
+	s, _ := rulesDigestPool.Get().(*rulesDigestScratch)
+	if s == nil {
+		return &rulesDigestScratch{
+			h:   sha256.New(),
+			buf: make([]byte, 0, rulesDigestChunkSize),
+		}
 	}
+	s.buf = s.buf[:0]
+	s.flushed = false
+	return s
+}
+
+func putRulesDigestScratch(s *rulesDigestScratch) {
+	if s == nil {
+		return
+	}
+	if s.flushed {
+		s.h.Reset()
+		s.flushed = false
+	}
+	if cap(s.buf) > rulesDigestChunkSize {
+		s.buf = make([]byte, 0, rulesDigestChunkSize)
+	} else {
+		s.buf = s.buf[:0]
+	}
+	rulesDigestPool.Put(s)
+}
+
+func (s *rulesDigestScratch) flush() {
+	if len(s.buf) == 0 {
+		return
+	}
+	if !s.flushed {
+		s.h.Reset()
+		s.flushed = true
+	}
+	_, _ = s.h.Write(s.buf)
+	s.buf = s.buf[:0]
+}
+
+func (s *rulesDigestScratch) ensure(n int) {
+	if cap(s.buf)-len(s.buf) < n {
+		s.flush()
+	}
+}
+
+func (s *rulesDigestScratch) writeByte(b byte) {
+	s.ensure(1)
+	s.buf = append(s.buf, b)
+}
+
+func (s *rulesDigestScratch) writeUint32(v uint32) {
+	s.ensure(4)
+	s.buf = binary.LittleEndian.AppendUint32(s.buf, v)
+}
+
+func (s *rulesDigestScratch) writeUint64(v uint64) {
+	s.ensure(8)
+	s.buf = binary.LittleEndian.AppendUint64(s.buf, v)
+}
+
+func (s *rulesDigestScratch) writeString(str string) {
+	if len(str) == 0 {
+		return
+	}
+	if len(str) <= cap(s.buf)-len(s.buf) {
+		s.buf = append(s.buf, str...)
+		return
+	}
+	s.flush()
+	if len(str) <= cap(s.buf) {
+		s.buf = append(s.buf, str...)
+		return
+	}
+	if !s.flushed {
+		s.h.Reset()
+		s.flushed = true
+	}
+	chunk := s.buf[:cap(s.buf)]
+	for off := 0; off < len(str); {
+		n := copy(chunk, str[off:])
+		_, _ = s.h.Write(chunk[:n])
+		off += n
+	}
+	s.buf = s.buf[:0]
+}
+
+func (s *rulesDigestScratch) writeLenString(str string) {
+	s.writeUint32(uint32(len(str))) //nolint:gosec // 字符串长度远小于 uint32 上限
+	s.writeString(str)
+}
+
+func (s *rulesDigestScratch) writeOversizedRule(pr *tunnelv1.EgressRule) {
+	s.writeByte(1)
+	s.writeLenString(pr.GetDomain())
+	s.writeLenString(pr.GetCidr())
+	s.writeLenString(pr.GetAction())
+	s.writeUint64(uint64(pr.GetExpiresAtUnix())) //nolint:gosec // 按原始位模式编码有符号时间戳
+	if pr.GetPlatform() {
+		s.writeByte(1)
+	} else {
+		s.writeByte(0)
+	}
+	ports := pr.GetPorts()
+	s.writeUint32(uint32(len(ports))) //nolint:gosec // 端口数量远小于 uint32 上限
+	for _, port := range ports {
+		s.writeUint32(port)
+	}
+}
+
+func digestEgressRules(r *tunnelv1.EgressRules) [32]byte {
+	s := getRulesDigestScratch()
+	buf := s.buf[:0]
+	h := s.h
+	flushed := false
+
 	rules := r.GetRules()
 	buf = binary.LittleEndian.AppendUint32(buf, uint32(len(rules))) //nolint:gosec // 策略规则数远小于 uint32 上限
 	for _, pr := range rules {
+		if len(buf) >= rulesDigestFlushThreshold {
+			if !flushed {
+				h.Reset()
+				flushed = true
+			}
+			_, _ = h.Write(buf)
+			buf = buf[:0]
+		}
 		if pr == nil {
 			buf = append(buf, 0)
 			continue
 		}
-		buf = append(buf, 1)
 		domain := pr.GetDomain()
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(domain))) //nolint:gosec // 域名长度远小于 uint32 上限
-		buf = append(buf, domain...)
 		cidr := pr.GetCidr()
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(cidr))) //nolint:gosec // CIDR 字符串长度远小于 uint32 上限
-		buf = append(buf, cidr...)
 		action := pr.GetAction()
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(action))) //nolint:gosec // 动作字符串长度远小于 uint32 上限
-		buf = append(buf, action...)
-		buf = binary.LittleEndian.AppendUint64(buf, uint64(pr.GetExpiresAtUnix())) //nolint:gosec // 按原始位模式编码有符号时间戳
-		if pr.GetPlatform() {
-			buf = append(buf, 1)
-		} else {
-			buf = append(buf, 0)
-		}
 		ports := pr.GetPorts()
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(len(ports))) //nolint:gosec // 端口数量远小于 uint32 上限
-		for _, port := range ports {
-			buf = binary.LittleEndian.AppendUint32(buf, port)
+		if len(domain) <= rulesDigestChunkSize && len(cidr) <= rulesDigestChunkSize &&
+			len(action) <= rulesDigestChunkSize && len(ports) <= rulesDigestChunkSize/4 {
+			need := 1 + 4 + len(domain) + 4 + len(cidr) + 4 + len(action) + 8 + 1 + 4 + 4*len(ports)
+			if need <= cap(buf) {
+				if cap(buf)-len(buf) < need {
+					if !flushed {
+						h.Reset()
+						flushed = true
+					}
+					_, _ = h.Write(buf)
+					buf = buf[:0]
+				}
+				buf = append(buf, 1)
+				buf = binary.LittleEndian.AppendUint32(buf, uint32(len(domain))) //nolint:gosec // 域名长度远小于 uint32 上限
+				buf = append(buf, domain...)
+				buf = binary.LittleEndian.AppendUint32(buf, uint32(len(cidr))) //nolint:gosec // CIDR 字符串长度远小于 uint32 上限
+				buf = append(buf, cidr...)
+				buf = binary.LittleEndian.AppendUint32(buf, uint32(len(action))) //nolint:gosec // 动作字符串长度远小于 uint32 上限
+				buf = append(buf, action...)
+				buf = binary.LittleEndian.AppendUint64(buf, uint64(pr.GetExpiresAtUnix())) //nolint:gosec // 按原始位模式编码有符号时间戳
+				if pr.GetPlatform() {
+					buf = append(buf, 1)
+				} else {
+					buf = append(buf, 0)
+				}
+				buf = binary.LittleEndian.AppendUint32(buf, uint32(len(ports))) //nolint:gosec // 端口数量远小于 uint32 上限
+				for _, port := range ports {
+					buf = binary.LittleEndian.AppendUint32(buf, port)
+				}
+				continue
+			}
 		}
-	}
-	sum := sha256.Sum256(buf)
-	if bp != nil {
-		if cap(buf) <= 64<<10 {
-			*bp = buf[:0]
-			rulesDigestBufPool.Put(bp)
+		if len(buf) > 0 {
+			if !flushed {
+				h.Reset()
+				flushed = true
+			}
+			_, _ = h.Write(buf)
+			buf = buf[:0]
 		}
+		s.buf = buf
+		s.flushed = flushed
+		s.writeOversizedRule(pr)
+		buf = s.buf
+		flushed = s.flushed
 	}
+
+	var sum [sha256.Size]byte
+	if !flushed {
+		sum = sha256.Sum256(buf)
+	} else {
+		if len(buf) > 0 {
+			_, _ = h.Write(buf)
+		}
+		h.Sum(s.sum[:0])
+		sum = s.sum
+	}
+	s.buf = buf[:0]
+	s.flushed = flushed
+	putRulesDigestScratch(s)
 	return sum
+}
+
+func compileProtoRules(rules *tunnelv1.EgressRules) (*Matcher, error) {
+	pol, err := PolicyFromProto(rules)
+	if err == nil {
+		err = pol.Validate()
+	}
+	if err != nil {
+		return nil, err
+	}
+	return pol.Compile(), nil
 }
 
 func (t *TunnelEgress) compileCachedRules(rules *tunnelv1.EgressRules) (*Matcher, error) {
@@ -160,28 +341,42 @@ func (t *TunnelEgress) compileCachedRules(rules *tunnelv1.EgressRules) (*Matcher
 	if m != nil {
 		return m, nil
 	}
-	pol, err := PolicyFromProto(rules)
-	if err == nil {
-		err = pol.Validate()
-	}
+	v, err, _ := t.matcherSF.Do(string(digest[:]), func() (any, error) {
+		t.matcherMu.RLock()
+		if existing := t.matcherCache[digest]; existing != nil {
+			t.matcherMu.RUnlock()
+			return existing, nil
+		}
+		t.matcherMu.RUnlock()
+
+		compileFn := t.compileRulesFn
+		if compileFn == nil {
+			compileFn = compileProtoRules
+		}
+		compiled, err := compileFn(rules)
+		if err != nil {
+			return nil, err
+		}
+
+		t.matcherMu.Lock()
+		if t.matcherCache == nil {
+			t.matcherCache = make(map[[32]byte]*Matcher)
+		}
+		if existing := t.matcherCache[digest]; existing != nil {
+			t.matcherMu.Unlock()
+			return existing, nil
+		}
+		if len(t.matcherCache) >= maxMatcherCacheEntries {
+			clear(t.matcherCache)
+		}
+		t.matcherCache[digest] = compiled
+		t.matcherMu.Unlock()
+		return compiled, nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	compiled := pol.Compile()
-	t.matcherMu.Lock()
-	if t.matcherCache == nil {
-		t.matcherCache = make(map[[32]byte]*Matcher)
-	}
-	if existing := t.matcherCache[digest]; existing != nil {
-		t.matcherMu.Unlock()
-		return existing, nil
-	}
-	if len(t.matcherCache) >= maxMatcherCacheEntries {
-		clear(t.matcherCache)
-	}
-	t.matcherCache[digest] = compiled
-	t.matcherMu.Unlock()
-	return compiled, nil
+	return v.(*Matcher), nil
 }
 
 func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) error {
@@ -222,7 +417,8 @@ func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) er
 			t.mu.RUnlock()
 			return nil
 		}
-		revoked := previous.replaceCollect(matcher, t.now().Add(tunnelPolicyLifetime))
+		now := t.now()
+		revoked := previous.replaceCollectAt(matcher, now.Add(tunnelPolicyLifetime), now)
 		t.mu.RUnlock()
 		closeRevokedFlows(revoked)
 		return nil
@@ -234,7 +430,8 @@ func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) er
 	if previous := t.policies[instanceID]; previous != nil {
 		if previous.matches(client) {
 			if !previous.extendUntil(matcher, tunnelPolicyLifetime, t.now) {
-				revoked = previous.replaceCollect(matcher, t.now().Add(tunnelPolicyLifetime))
+				now := t.now()
+				revoked = previous.replaceCollectAt(matcher, now.Add(tunnelPolicyLifetime), now)
 			}
 			t.mu.Unlock()
 			closeRevokedFlows(revoked)
@@ -242,7 +439,8 @@ func (t *TunnelEgress) SetPolicy(instanceID string, p *tunnelv1.EgressPolicy) er
 		}
 		revoked = previous.replaceCollect(nil, time.Time{})
 	}
-	t.policies[instanceID] = newFlowPolicy(client, matcher, t.now().Add(tunnelPolicyLifetime))
+	now := t.now()
+	t.policies[instanceID] = newFlowPolicyAt(client, matcher, now.Add(tunnelPolicyLifetime), now)
 	t.mu.Unlock()
 	closeRevokedFlows(revoked)
 	return nil

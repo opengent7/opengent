@@ -5,23 +5,40 @@ import (
 	"math/bits"
 	"net/netip"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
 
 type Matcher struct {
-	exact          map[string][]compiledDomainRule
-	wildcard       map[string][]compiledDomainRule
-	v4Trie         cidr4Trie
-	v6Trie         cidr6Trie
-	earliestExpiry time.Time
+	exact    map[string][]compiledDomainRule
+	wildcard map[string][]compiledDomainRule
+	v4Trie   cidr4Trie
+	v6Trie   cidr6Trie
+	expiries []time.Time
 }
 
 func (m *Matcher) EarliestExpiry() time.Time {
-	if m == nil {
+	if m == nil || len(m.expiries) == 0 {
 		return time.Time{}
 	}
-	return m.earliestExpiry
+	return m.expiries[0]
+}
+
+func (m *Matcher) NextExpiryAfter(after time.Time) time.Time {
+	if m == nil || len(m.expiries) == 0 {
+		return time.Time{}
+	}
+	if after.IsZero() {
+		return m.expiries[0]
+	}
+	i := sort.Search(len(m.expiries), func(i int) bool {
+		return after.Before(m.expiries[i])
+	})
+	if i < len(m.expiries) {
+		return m.expiries[i]
+	}
+	return time.Time{}
 }
 
 type compiledPorts struct {
@@ -98,8 +115,8 @@ func (p Policy) Compile() *Matcher {
 		if r.Action != ActionAllow && r.Action != ActionDeny {
 			continue
 		}
-		if !r.ExpiresAt.IsZero() && (m.earliestExpiry.IsZero() || r.ExpiresAt.Before(m.earliestExpiry)) {
-			m.earliestExpiry = r.ExpiresAt
+		if !r.ExpiresAt.IsZero() {
+			m.expiries = append(m.expiries, r.ExpiresAt)
 		}
 		deny := r.Action == ActionDeny
 		ports := compilePorts(r.Ports)
@@ -152,6 +169,13 @@ func (p Policy) Compile() *Matcher {
 		}
 	}
 
+	if len(m.expiries) > 1 {
+		slices.SortFunc(m.expiries, time.Time.Compare)
+		m.expiries = slices.CompactFunc(m.expiries, time.Time.Equal)
+		if len(m.expiries)*2 < cap(m.expiries) {
+			m.expiries = slices.Clone(m.expiries)
+		}
+	}
 	m.v4Trie = flattenV4(v4Root, v4HasDeny)
 	m.v6Trie = flattenV6(v6Root, v6HasDeny)
 	return m
