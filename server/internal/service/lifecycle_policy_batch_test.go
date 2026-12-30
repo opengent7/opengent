@@ -154,7 +154,6 @@ type lifecycleBatchFakeDB struct {
 	getClassByKeyErr      error
 	getProjectErr         error
 	getProjectRoleErr     error
-	getProjectRoleErrAt   map[int64]error
 	getInstanceErr        error
 
 	onListClasses  func(tenantID string)
@@ -444,7 +443,7 @@ func (d *lifecycleBatchFakeDB) QueryRow(_ context.Context, sql string, args ...a
 		return lifecycleStructRow[sqlc.Project]{val: *found}
 
 	case strings.Contains(sql, "name: GetProjectMemberRole :one"):
-		call := d.getProjectRoleCalls.Add(1)
+		d.getProjectRoleCalls.Add(1)
 		if len(args) != 3 {
 			return errRow{err: fmt.Errorf("GetProjectMemberRole args len=%d, want 3", len(args))}
 		}
@@ -453,9 +452,6 @@ func (d *lifecycleBatchFakeDB) QueryRow(_ context.Context, sql string, args ...a
 		userID, _ := args[2].(string)
 		d.mu.Lock()
 		err := d.getProjectRoleErr
-		if callErr, ok := d.getProjectRoleErrAt[call]; ok {
-			err = callErr
-		}
 		role, ok := d.projectRoles[tenantID+":"+projectID+":"+userID]
 		d.mu.Unlock()
 		if err != nil {
@@ -1469,33 +1465,23 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 		},
 		{
 			name: "Project_Member_Found", ctx: ownerCtx, level: domain.PolicyProject, scopeID: "prj_alpha",
-			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 4, wantRoleCalls: 2,
+			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 3, wantRoleCalls: 1,
 		},
 		{
 			name: "Project_Admin_EmptyView", ctx: adminCtx, level: domain.PolicyProject, scopeID: "prj_empty",
-			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 4, wantRoleCalls: 2, wantEmpty: true,
-		},
-		{
-			name: "Project_Member_SecondRoleErrNoRowsContinues", ctx: ownerCtx, level: domain.PolicyProject, scopeID: "prj_alpha",
-			mutateDB:       func(db *lifecycleBatchFakeDB) { db.getProjectRoleErrAt = map[int64]error{2: pgx.ErrNoRows} },
-			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 4, wantRoleCalls: 2,
-		},
-		{
-			name: "Project_Admin_SecondRoleErrNoRowsContinues", ctx: adminCtx, level: domain.PolicyProject, scopeID: "prj_alpha",
-			mutateDB:       func(db *lifecycleBatchFakeDB) { db.getProjectRoleErrAt = map[int64]error{2: pgx.ErrNoRows} },
-			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 4, wantRoleCalls: 2,
+			wantBatchCalls: 1, wantBatchRTTs: 1, wantQueries: 3, wantRoleCalls: 1, wantEmpty: true,
 		},
 		{
 			name: "Instance_Owner_Found", ctx: ownerCtx, level: domain.PolicyInstance, scopeID: "ins_override",
-			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 4, wantRoleCalls: 1,
+			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 3, wantRoleCalls: 1,
 		},
 		{
 			name: "Instance_Owner_EmptyView", ctx: ownerCtx, level: domain.PolicyInstance, scopeID: "ins_no_override",
-			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 4, wantRoleCalls: 1, wantEmpty: true,
+			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 3, wantRoleCalls: 1, wantEmpty: true,
 		},
 		{
 			name: "Instance_MissingClassAllowed", ctx: ownerCtx, level: domain.PolicyInstance, scopeID: "ins_missing_class",
-			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 4, wantRoleCalls: 1, wantEmpty: true,
+			wantBatchCalls: 2, wantBatchRTTs: 2, wantQueries: 3, wantRoleCalls: 1, wantEmpty: true,
 		},
 	}
 
@@ -1537,6 +1523,9 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 					if db.getProjectRoleCalls.Load() != tc.wantRoleCalls {
 						t.Fatalf("getProjectRoleCalls=%d, want %d", db.getProjectRoleCalls.Load(), tc.wantRoleCalls)
 					}
+					if db.getClassByKeyCalls.Load() != 0 {
+						t.Fatalf("getClassByKeyCalls=%d, want 0", db.getClassByKeyCalls.Load())
+					}
 					if mode.batch {
 						if base.batchCalls.Load() != tc.wantBatchCalls || base.rtts.Load() != tc.wantBatchRTTs || base.withScopeCalls.Load() != 0 {
 							t.Fatalf("batch=%d rtts=%d withScope=%d, want %d/%d/0",
@@ -1558,9 +1547,28 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 	}
 
 	errBoomRole := errors.New("project role db boom")
-	errBoomRole2 := errors.New("second project role db boom")
 	errBoomClass := errors.New("instance class db boom")
 	errBoomPolicy := errors.New("policy db boom")
+
+	t.Run("Instance_SkipsUnusedClassLookupEvenOnClassDBError", func(t *testing.T) {
+		for _, mode := range lifecycleStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				db := makeLifecyclePolicyServiceFixture(t)
+				db.getClassByKeyErr = errBoomClass
+				st, _ := mode.make(db)
+				got, err := NewLifecyclePolicyService(st, nil, nil).Get(ownerCtx, domain.PolicyInstance, "ins_override")
+				if err != nil {
+					t.Fatalf("Get(PolicyInstance) should not call GetInstanceClassByKey: %v", err)
+				}
+				if got.ID != "lp_inst_override" {
+					t.Fatalf("got ID=%q, want lp_inst_override", got.ID)
+				}
+				if db.getClassByKeyCalls.Load() != 0 {
+					t.Fatalf("getClassByKeyCalls=%d, want 0", db.getClassByKeyCalls.Load())
+				}
+			})
+		}
+	})
 
 	errCases := []struct {
 		name     string
@@ -1615,34 +1623,22 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 			wantErr:  errBoomRole,
 		},
 		{
-			name: "Project_Member_SecondRoleDBError", ctx: ownerCtx,
-			level: domain.PolicyProject, scopeID: "prj_alpha",
-			mutateDB: func(db *lifecycleBatchFakeDB) { db.getProjectRoleErrAt = map[int64]error{2: errBoomRole2} },
-			wantErr:  errBoomRole2,
-		},
-		{
-			name: "Project_Admin_SecondRoleDBError", ctx: adminCtx,
-			level: domain.PolicyProject, scopeID: "prj_alpha",
-			mutateDB: func(db *lifecycleBatchFakeDB) { db.getProjectRoleErrAt = map[int64]error{2: errBoomRole2} },
-			wantErr:  errBoomRole2,
-		},
-		{
-			name: "Project_Member_SecondRoleDBErrorWinsOverPolicyError", ctx: ownerCtx,
+			name: "Project_Member_RoleDBErrorWinsOverPolicyError", ctx: ownerCtx,
 			level: domain.PolicyProject, scopeID: "prj_alpha",
 			mutateDB: func(db *lifecycleBatchFakeDB) {
-				db.getProjectRoleErrAt = map[int64]error{2: errBoomRole2}
+				db.getProjectRoleErr = errBoomRole
 				db.getPolicyErr = errBoomPolicy
 			},
-			wantErr: errBoomRole2,
+			wantErr: errBoomRole,
 		},
 		{
-			name: "Project_Admin_SecondRoleDBErrorWinsOverPolicyError", ctx: adminCtx,
+			name: "Project_Admin_RoleDBErrorWinsOverPolicyError", ctx: adminCtx,
 			level: domain.PolicyProject, scopeID: "prj_alpha",
 			mutateDB: func(db *lifecycleBatchFakeDB) {
-				db.getProjectRoleErrAt = map[int64]error{2: errBoomRole2}
+				db.getProjectRoleErr = errBoomRole
 				db.getPolicyErr = errBoomPolicy
 			},
-			wantErr: errBoomRole2,
+			wantErr: errBoomRole,
 		},
 		{
 			name: "Instance_MissingSkipsStage2", ctx: adminCtx,
@@ -1659,12 +1655,6 @@ func TestLifecyclePolicyGetAllLevelsBatchParity(t *testing.T) {
 			level: domain.PolicyInstance, scopeID: "ins_override",
 			mutateDB: func(db *lifecycleBatchFakeDB) { db.getProjectRoleErr = errBoomRole },
 			wantErr:  errBoomRole,
-		},
-		{
-			name: "Instance_ClassLookupDBErrorPropagates", ctx: ownerCtx,
-			level: domain.PolicyInstance, scopeID: "ins_override",
-			mutateDB: func(db *lifecycleBatchFakeDB) { db.getClassByKeyErr = errBoomClass },
-			wantErr:  errBoomClass,
 		},
 		{
 			name: "UnknownLevel_InvalidArgument", ctx: adminCtx,

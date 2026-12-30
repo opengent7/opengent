@@ -29,13 +29,8 @@
     "runtimesBlockedHint": "共 {count} 个版本（{blocked} 个拉黑），{agents} 个 Agent",
     "noDefaultRuntime": "尚未设置默认 Runtime 版本，新实例无法创建",
     "blockedRuntimes": "{count} 个 Runtime 版本已被拉黑",
-    "agents": "Agent",
-    "agentsHint": "平台目录中的 Agent",
-    "alertsCount": "待处理",
     "alerts": "平台告警",
-    "alertsDescription": "需要处理的租户、基础设施与版本问题",
     "allGood": "一切正常",
-    "needsAttention": "需要处理",
     "suspended": "租户 {name} 已暂停",
     "moreSuspended": "另有 {count} 个租户已暂停，可在租户列表中查看",
     "pendingSignups": "{count} 条新租户注册申请待审批",
@@ -45,7 +40,6 @@
     "failedImageBuilds": "近 24 小时有 {count} 次自定义镜像构建失败或未通过检查",
     "trend": {
       "title": "全平台近 {days} 天运行时长",
-      "description": "跨全部租户每天实例运行小时数。",
       "rangeLabel": "全平台趋势时间范围",
       "ranges": {
         "7": "7 天",
@@ -78,7 +72,6 @@
     },
     "topTenants": {
       "title": "各租户实例与资源排行",
-      "description": "按运行中实例与总实例排序的租户占用。",
       "empty": "还没有租户。",
       "summary": "{projects} 个项目，运行 {running} / 共 {total} 实例",
       "compute": "{cpu} vCPU，{memory}",
@@ -86,7 +79,6 @@
     },
     "systemStatus": {
       "title": "平台组件状态",
-      "description": "平台服务、隧道、存储、构建与资源池的状态。",
       "readyCount": "{ready} / {total} 就绪",
       "items": {
         "platform": "平台服务",
@@ -104,7 +96,6 @@
     },
     "feeds": {
       "signupsAndTenants": "注册审批与租户概览",
-      "pendingSignupsBanner": "{count} 条新租户申请等待审批",
       "reviewSignups": "前往审批",
       "runtimes": "Runtime 版本状态",
       "defaultBadge": "默认",
@@ -122,7 +113,6 @@
     "allStatuses": "全部状态",
     "allPlans": "全部套餐",
     "create": "创建租户",
-    "createDescription": "创建租户并设置它的第一位租户管理员",
     "created": "租户已创建",
     "name": "名称",
     "slug": "标识",
@@ -143,7 +133,6 @@
     "enterView": "进入租户视图",
     "changePlan": "调整套餐",
     "planTitle": "调整 {name} 的套餐",
-    "planDescription": "选择套餐，并可按租户覆盖个别配额",
     "planSaved": "套餐已更新",
     "overrides": "配额覆盖",
     "overridesHelp": "留空表示沿用套餐的值",
@@ -190,7 +179,6 @@
     "empty": "还没有套餐",
     "emptyDescription": "创建租户前需要先通过平台配置建立套餐。",
     "name": "名称",
-    "description": "说明",
     "default": "默认",
     "maxProjects": "项目数上限",
     "maxProjectsHelp": "留空表示不限",
@@ -203,7 +191,6 @@
   },
   "agents": {
     "executable": "可执行文件 {executable}",
-    "updated": "已更新",
     "created": "添加时间",
     "allStatuses": "全部状态",
     "allChannels": "全部通道",
@@ -212,12 +199,9 @@
     "preinstalledFromDefault": "当前默认 Runtime（{runtime}）预装版本：{version}",
     "preinstalledUnknownFromDefault": "随默认 Runtime（{runtime}）镜像提供，镜像未记录 CLI 版本",
     "preinstalledNoDefault": "随 Runtime 镜像安装与升级，请先在 Runtime 版本页设置默认版本",
-    "legacyVersionsToggle": "高级：旧版安装包的版本（仅用于旧版安装包挂载）",
-    "legacyVersionsHelp": "默认使用 Runtime 镜像预装的 CLI，不需要在这里登记版本。",
     "addVersion": "添加版本",
     "emptyAction": "添加首个版本",
     "addVersionTitle": "为 {name} 添加版本",
-    "addVersionDescription": "新版本处于待验证状态，验证通过后才能发布到通道",
     "added": "版本 {version} 已添加",
     "addedAndPublished": "版本 {version} 已添加并发布到稳定通道",
     "publishStableNow": "添加后立即验证并发布到稳定通道",
@@ -236,7 +220,6 @@
     "upstreamPublished": "上游发布",
     "cliSource": {
       "title": "内置 Agent CLI 的来源",
-      "description": "设置实例使用哪个版本的内置 Agent CLI（Claude Code、Codex、OpenCode、Pi、Antigravity）。",
       "mode": "来源",
       "modes": {
         "image": "Runtime 镜像预装（默认）",
@@ -264,7 +247,6 @@
     },
     "policy": {
       "title": "版本范围与自动同步",
-      "description": "设置允许的 CLI 版本范围，以及是否自动登记和发布上游新版本。",
       "range": "平台版本范围（SemVer）",
       "rangePlaceholder": ">=2.1.300 <3.0.0",
       "rangeHelp": "支持 >=、<、!=、^、~、||，留空表示不限。提高下限后，低于下限的实例会在下次启动时升级。",
@@ -293,7 +275,6 @@
     },
     "preview": {
       "title": "实际版本预览",
-      "description": "按当前默认 Runtime 与已发布版本，显示各通道与活跃租户实际使用的版本。",
       "defaultStable": "默认（stable）",
       "defaultBeta": "默认（beta）",
       "overrideActive": "紧急 CLI 覆盖（{version}）已生效，优先于下方版本。",
@@ -302,7 +283,6 @@
       "tenant": "租户",
       "channel": "通道",
       "range": "租户范围",
-      "upgradePolicy": "升级策略",
       "resolved": "实际版本",
       "sources": {
         "version": "按范围安装",
@@ -343,7 +323,6 @@
     },
     "acpInfo": "ACP 注册表 {registry}，模型供应商 {provider}，认证方式 {auth}",
     "acpTenantEnable": "由租户管理员按租户启用",
-    "addAcpVersionDescription": "填写该版本的安装包与摘要，实例据此安装。新版本需验证后才能发布到通道",
     "packages": {
       "distribution": "分发方式",
       "optionalToggle": "附带安装包（用于启动时按版本范围安装）",
@@ -355,8 +334,6 @@
       "integrity": "integrity",
       "integrityHelp": "npm registry 中该版本的 dist.integrity（sha512-…）",
       "url": "{platform} 下载地址",
-      "sha256": "{platform} sha256",
-      "sha256Placeholder": "64 位小写十六进制 SHA-256",
       "checksum": "{platform} 校验摘要（SHA-256 / SHA-512）",
       "checksumPlaceholder": "64 位 SHA-256 或 128 位 SHA-512 小写十六进制",
       "command": "{platform} 命令路径",
@@ -384,7 +361,6 @@
         "upload": "上传"
       },
       "uploadTitle": "上传 {name} {version} 的制品",
-      "uploadDescription": "用于离线环境或没有 npm 来源的 Agent（例如 Cursor）。已有的同平台制品会被替换。",
       "platform": "平台",
       "chooseFile": "选择制品文件",
       "fileHelp": "tar.gz，不超过 1 GiB。根目录需要 opengent-package.json 清单（Agent、版本与平台与此处一致）和可执行的入口文件。",
@@ -596,7 +572,6 @@
   },
   "audit": {
     "title": "跨租户审计",
-    "description": "全平台的审计日志，包括不属于任何租户的记录（如登录失败）。每次查询本身也会记入审计",
     "tenant": "租户",
     "noTenant": "平台",
     "platformPool": "平台资源池",
@@ -614,19 +589,16 @@
     "sandboxAdvancedDescription": "设置租户的实例可以使用哪些 T3CODE_ 环境变量。",
     "sandboxAdvancedAllowedBadge": "已放行 {count} 项",
     "domains": "访问域名",
-    "domainsDescription": "由部署配置决定，这里只读",
     "publicUrl": "控制台地址",
     "envDomain": "实例环境域名",
     "localEnvDomainTitle": "实例环境域名仍为本机地址",
     "localEnvDomain": "控制台已对外开放，但实例环境域名仍是 localhost，外部客户端无法打开实例。请为单独的泛域名配置 DNS 与 TLS 证书，并在服务端修改 OPENGENT_ENV_DOMAIN。",
     "sameSiteTitle": "实例域名与控制台域名重叠",
     "sameSite": "实例内的页面可以读写控制台的部分 Cookie。请为实例使用独立的域名。",
-    "branding": "平台品牌",
-    "brandingDescription": "未设置品牌的租户使用这里的名称、Logo 与主色"
+    "branding": "平台品牌"
   },
   "desktop": {
     "title": "桌面端版本",
-    "description": "查看已登记的桌面端版本，管理各通道的推荐版本与最低版本。",
     "version": "版本",
     "channel": "通道",
     "platformArch": "平台 / 架构",
@@ -675,7 +647,6 @@
       "linux": "Linux"
     },
     "policyTitle": "{channel}更新策略",
-    "policyDescription": "版本使用 SemVer；留空可清除。最低版本不能高于推荐版本。",
     "recommended": "推荐版本",
     "minimum": "最低版本",
     "updateUrl": "更新源地址",
@@ -716,12 +687,10 @@
     "cancel": "取消计划",
     "cancelHelp": "不再升级更多实例。平台默认版本、已安排的升级与已开始的操作会保留。",
     "promote": "扩大灰度",
-    "promoteHelp": "只能增加灰度比例，最大 100%。",
     "rollback": "回滚发布计划",
     "rollbackTitle": "回滚 {version} 发布计划",
     "rollbackDescription": "暂停该计划，并把已升级的实例恢复到升级前的 Runtime 版本或自定义镜像。数据不兼容旧版本或已另行更改版本的实例会跳过。",
     "rollbackReason": "回滚原因（可选）",
-    "rollbackStarted": "已开始回滚 {version}",
     "rolledBackAt": "回滚于 {date}",
     "rollbackSummary": "回滚结果",
     "rollbackSummaryItem": "{label}：{count}",
@@ -748,7 +717,6 @@
   },
   "verification": {
     "settingsTitle": "Runtime 验证",
-    "settingsHelp": "选择验证时用来创建临时实例的租户、项目与所有者。验证会占用该租户的配额。",
     "tenant": "验证租户",
     "project": "验证项目",
     "owner": "验证所有者",
@@ -762,7 +730,6 @@
     "reports": "验证报告",
     "reportsTitle": "{version} 验证报告",
     "autoRefreshing": "验证进行中，页面自动刷新",
-    "reportsHelp": "报告完成时，临时实例的数据可能还没有清理完。",
     "report": "报告",
     "finished": "，完成于 {date}",
     "duration": "，耗时 {duration} 毫秒",
@@ -848,7 +815,6 @@
     "deploymentTitle": "部署配置",
     "deployment": "构建总开关（image_build.enabled）、镜像仓库、是否只用沙箱构建机与漏洞库来源（image_build.trivy_db_repository）在部署配置中修改，重启平台服务后生效，见 ops-image-build.md。构建机在资源池的机器详情中设置。",
     "limits": "限额",
-    "limitsHelp": "每次构建的资源与时间上限，租户不能提高。整次构建超时不含排队时间，且不能短于构建步骤超时。",
     "fields": {
       "max_concurrent_per_tenant": "每租户并发构建",
       "build_timeout_minutes": "构建步骤超时（分钟）",
@@ -861,9 +827,7 @@
       "log_retention_days": "日志保留（天）"
     },
     "platforms": "可构建的架构",
-    "platformsHelp": "每种架构单独构建，需要有对应架构的构建机。",
     "floor": "漏洞扫描的最低要求",
-    "floorHelp": "租户的镜像策略不能比这里宽松，已有的更宽松设置会按这里的要求执行。",
     "minSeverity": "最宽松的阻断阈值",
     "minSeverityHelp": "租户只能选择相同或更严格的阈值；“不阻断”表示允许租户关闭阻断。",
     "blockUnfixed": "所有租户都阻断没有修复版本的漏洞",
@@ -928,7 +892,6 @@
   },
   "relay": {
     "title": "公网中继",
-    "description": "设置沙箱机器如何使用公网中继。修改只影响之后的操作，已使用中继的机器与已有实例不变。",
     "notConfigured": "本部署没有配置公网中继地址（tunnel.relay_entry），沙箱机器还不能选择中继。配置后，这里的设置才会生效。",
     "chooser": "谁可以选择平台入口",
     "choosers": {
@@ -951,7 +914,6 @@
       "manual": "续期需要在下方批准，批准后一小时内取得新证书。批准前继续使用当前证书，证书到期后中继会断开。"
     },
     "renewalsTitle": "中继证书续期申请",
-    "renewalsDescription": "剩余不到 14 天的申请会突出显示。请同时按指标 opengent_relay_cert_expiry_seconds 设置告警。",
     "renewalsEmpty": "没有续期申请",
     "renewalsEmptyOpen": "没有未结束的续期申请",
     "openOnly": "仅看未结束",
@@ -978,12 +940,7 @@
   },
   "sandboxDrivers": {
     "title": "沙箱平台驱动",
-    "description": "设置租户接入新沙箱机器时可以选择的平台，默认全部可用。关闭后，已有机器不受影响。",
     "empty": "本部署没有可用的沙箱平台。",
-    "verifiedHelp": "已在真实平台上通过测试。",
-    "unverifiedHelp": "只通过了模拟测试，尚未在真实平台上测试。建议测试通过后再开启。",
-    "experimentalTitle": "实验性沙箱平台",
-    "experimentalDescription": "尚未在真实平台上完成测试，建议仅在需要时开启。",
     "effect": "只影响之后新接入的机器。"
   },
   "multiCloud": {
@@ -1120,7 +1077,6 @@
   },
   "providerPolicy": {
     "title": "个人订阅登录",
-    "description": "设置租户能否让成员用个人订阅登录 Agent CLI，以及哪些驱动可用。",
     "warningTitle": "开启前请注意",
     "warningDescription": "开启并选择驱动后，租户还需在「Agent 与接入策略」中自行开启，并负责遵守各 Agent CLI 的服务条款与数据合规要求。关闭后，所有租户的个人订阅登录立即失效。",
     "masterSwitch": "允许租户开启个人订阅登录",

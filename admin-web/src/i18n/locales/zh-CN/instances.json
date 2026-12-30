@@ -8,9 +8,7 @@
   "hibernateColdStartNotice": "在该沙箱平台上休眠会停止沙箱。唤醒后文件保留，但进程会重新启动。",
   "capabilityDisabled": {
     "hibernate_unsupported": "当前机器不支持休眠操作。",
-    "snapshot_unsupported": "当前机器不支持创建工作区快照。",
-    "fork_unsupported": "当前机器不支持分叉实例。",
-    "port_preview_unsupported": "当前机器不支持端口预览。"
+    "snapshot_unsupported": "当前机器不支持创建工作区快照。"
   },
   "rebuildWarning": {
     "title": "为保护数据，重建已停止",
@@ -67,7 +65,6 @@
     "button": "新建实例",
     "browseTemplates": "浏览自定义镜像",
     "title": "新建实例",
-    "description": "在项目中启动一台新的 T3 开发实例。",
     "submit": "创建实例",
     "created": "正在创建实例 {name}",
     "backToList": "返回实例",
@@ -286,11 +283,9 @@
   "operation": {
     "id": "操作 ID",
     "listTitle": "操作记录",
-    "listDescription": "查看实例操作的状态与结果。",
     "allStatuses": "全部状态",
     "allActors": "全部发起方",
     "title": "操作详情",
-    "description": "操作 {id} 的执行状态。",
     "view": "查看详情",
     "pollFailed": "无法确认「{name}」的操作状态",
     "type": "操作类型",
@@ -321,7 +316,6 @@
       "pending": "正在取消…"
     },
     "backToInstance": "返回实例详情",
-    "backToInstances": "返回实例列表",
     "backToOperations": "返回操作记录",
     "types": {
       "create": "创建",
@@ -398,7 +392,6 @@
   },
   "secretBindings": {
     "title": "密钥绑定",
-    "description": "选择提供给此实例的环境变量或文件密钥。只有运行中的实例能读取明文。",
     "restartNotice": "密钥绑定的变更在下次重启后生效。",
     "empty": "当前项目下暂无可绑定的密钥。",
     "updated": "已更新实例密钥绑定",
@@ -416,7 +409,6 @@
   },
   "agentVersions": {
     "title": "Agent CLI 版本",
-    "description": "升级会在实例下次启动、唤醒或重启时生效。最新可用版本由当前策略决定。",
     "resolved": "当前版本",
     "selected": "已选择",
     "delivered": "已下发",
@@ -471,7 +463,6 @@
   },
   "snapshots": {
     "title": "快照",
-    "description": "工作区的加密快照，可在重建时恢复数据。",
     "empty": "还没有快照",
     "columns": {
       "created": "创建时间",
@@ -496,11 +487,9 @@
     "referenced": "共引用 {size}"
   },
   "upgrade": {
-    "description": "运行中的实例会重启，已停止或休眠的实例在下次启动时生效。",
     "version": "目标 Runtime 版本",
     "defaultVersion": "{version}（平台默认）",
     "currentVersion": "{version}（当前）",
-    "sameVersion": "请选择不同于当前和待生效版本的 Runtime。",
     "noChanges": "请选择新的 Runtime 版本或切换自定义镜像。",
     "customImage": "自定义镜像",
     "customImageHelp": "切换到项目可用的自定义镜像，或改回平台标准镜像。工作区数据保留。",
@@ -519,7 +508,6 @@
     "confirmNextStart": "将 {name} 升级到 Runtime {version}？将在下次启动时生效。"
   },
   "rebuildFallback": {
-    "title": "从更早的快照恢复？",
     "description": "{name} 的当前数据无法备份。继续重建会把最近的快照恢复到新卷，之后的改动留在原卷中，可由管理员导出。",
     "confirm": "从快照恢复",
     "failed": "{name} 需要确认后才能从更早的快照恢复"
@@ -535,7 +523,6 @@
   },
   "activity": {
     "title": "活动记录",
-    "description": "实例的操作与最近的状态变化，不含会话内容。",
     "tabs": {
       "operations": "操作记录",
       "events": "事件"
@@ -556,7 +543,6 @@
   },
   "logs": {
     "title": "运行日志",
-    "description": "实例最近的系统日志，不含会话内容，重启后清空。查看会记录在审计日志中。",
     "load": "查看日志",
     "refresh": "刷新",
     "notRunning": "实例运行时才能查看运行日志。",

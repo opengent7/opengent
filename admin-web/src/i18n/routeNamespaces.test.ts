@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { bootNamespacesForPath, NAMESPACES, routeNamespacesForPath } from "~/i18n";
+import { NAMESPACES, routeNamespacesForPath } from "~/i18n";
 
 const ALL_SOURCES = import.meta.glob<string>(
   [
@@ -158,23 +158,14 @@ describe("routeNamespaces coverage guard", () => {
       const used = collectTransitiveNamespaces(routeRel);
       const allowed = new Set(ALLOWED_DEFERRED_BY_ROUTE[routeRel] ?? []);
       const routeLoaded = new Set<string>(routeNamespacesForPath(samplePath));
-      const bootLoaded = new Set<string>(bootNamespacesForPath(samplePath));
 
       const missingRoute = Array.from(used)
         .filter((ns) => !allowed.has(ns) && !routeLoaded.has(ns))
-        .sort();
-      const missingBoot = Array.from(used)
-        .filter((ns) => !allowed.has(ns) && !bootLoaded.has(ns))
         .sort();
 
       if (missingRoute.length > 0) {
         missing.push(
           `${routeRel} (${samplePath}) routeNamespacesForPath missing: ${missingRoute.join(", ")}`,
-        );
-      }
-      if (missingBoot.length > 0) {
-        missing.push(
-          `${routeRel} (${samplePath}) bootNamespacesForPath missing: ${missingBoot.join(", ")}`,
         );
       }
     }
@@ -206,7 +197,6 @@ describe("routeNamespaces coverage guard", () => {
     const detailNs = routeNamespacesForPath("/admin/t/opengent/instances/ins_123");
     expect(detailNs).toContain("breakGlass");
     expect(detailNs).toContain("agents");
-    expect(bootNamespacesForPath("/admin/t/opengent/instances/ins_123")).toEqual(detailNs);
 
     expect(routeNamespacesForPath("/admin/t/opengent/instances")).not.toContain("breakGlass");
   });

@@ -40,7 +40,6 @@
   },
   "trend": {
     "title": "Running time, last {days} days",
-    "description": "Hours run by all instances per day.",
     "rangeLabel": "Trend range",
     "ranges": {
       "7": "7d",
@@ -71,14 +70,12 @@
   },
   "capacity": {
     "title": "Machine capacity",
-    "description": "Allocated resources as a share of capacity.",
     "cpu": "CPU %",
     "memory": "Memory %",
     "empty": "No nodes yet."
   },
   "systemStatus": {
     "title": "System status",
-    "description": "Health of platform services and tenant components.",
     "readyCount": "{ready} / {total} ready",
     "items": {
       "platform": "Platform services",

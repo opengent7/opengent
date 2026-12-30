@@ -1,8 +1,6 @@
 {
   "title": "Model API keys",
   "description": "Let local clients, scripts, and CI call the tenant's models. Usage counts toward you and the selected project.",
-  "tenantTitle": "Model API keys",
-  "tenantDescription": "View and revoke model API keys issued by members and service accounts. Full keys are not shown.",
   "tenantPolicyOff": "Model API keys are off, and all issued keys are rejected. Enable them in Model gateway settings.",
   "create": "Create model API key",
   "issueMine": "Issue my model API key",
@@ -10,7 +8,6 @@
   "createDescription": "The key is shown only once. Copy it before closing.",
   "connect": {
     "title": "Connect a client",
-    "description": "Copy a URL or code example and use it with a model API key outside instances.",
     "tabs": {
       "claudeCode": "Claude Code",
       "codex": "Codex",

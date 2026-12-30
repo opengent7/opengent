@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { CheckCircle2Icon, TriangleAlertIcon, XCircleIcon } from "~/components/icons";
+import { CircleCheckIcon, TriangleAlertIcon, CircleXIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -222,12 +222,12 @@ export function SkillCandidateList({
                   ) : null}
                   {result?.status === "created" ? (
                     <Badge variant="secondary" className="gap-1 text-xs">
-                      <CheckCircle2Icon className="size-3" />
+                      <CircleCheckIcon className="size-3" />
                       {t("capabilities:skill.import.statusCreated")}
                     </Badge>
                   ) : result ? (
                     <Badge variant="destructive" className="gap-1 text-xs">
-                      <XCircleIcon className="size-3" />
+                      <CircleXIcon className="size-3" />
                       {result.error ||
                         (result.status === "exists"
                           ? t("capabilities:skill.import.statusExists")

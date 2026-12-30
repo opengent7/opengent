@@ -2,8 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ActivityIcon,
-  AlertTriangleIcon,
-  CheckCircle2Icon,
+  TriangleAlertIcon,
+  CircleCheckIcon,
   ClockIcon,
   RefreshCwIcon,
   RotateCcwIcon,
@@ -357,11 +357,11 @@ export function GatewayHealthOverviewBody({ tenant }: { tenant: string }) {
               <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3 pb-3">
                 <div className="flex flex-wrap items-center gap-2">
                   {summary.status === "healthy" ? (
-                    <CheckCircle2Icon className="size-4 text-success-foreground" />
+                    <CircleCheckIcon className="size-4 text-success-foreground" />
                   ) : summary.status === "offline" || summary.status === "cooling" ? (
-                    <AlertTriangleIcon className="size-4 text-destructive" />
+                    <TriangleAlertIcon className="size-4 text-destructive" />
                   ) : (
-                    <AlertTriangleIcon className="size-4 text-warning-foreground" />
+                    <TriangleAlertIcon className="size-4 text-warning-foreground" />
                   )}
                   <Link
                     to="/t/$tenantSlug/config/route-groups/$routeGroupId"

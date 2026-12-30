@@ -1,4 +1,4 @@
-import { AlertTriangleIcon, InfinityIcon, WalletCardsIcon } from "~/components/icons";
+import { TriangleAlertIcon, InfinityIcon, WalletCardsIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
@@ -46,7 +46,7 @@ export function SubscriptionQuotaSummary({
         ) : null}
         {account.last_error_code ? (
           <Badge variant="destructive" className="gap-1 px-1.5 py-0 text-xs">
-            <AlertTriangleIcon className="size-2.5" />
+            <TriangleAlertIcon className="size-2.5" />
             {account.last_error_code === "UPSTREAM_ACCOUNT_REVOKED"
               ? t("accounts.revokedHint")
               : account.last_error_code}

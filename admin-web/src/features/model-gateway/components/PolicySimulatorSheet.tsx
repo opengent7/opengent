@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { AlertTriangleIcon, FlaskConicalIcon } from "~/components/icons";
+import { FlaskConicalIcon, TriangleAlertIcon } from "~/components/icons";
 import { memo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -620,7 +620,7 @@ export function PolicySimulatorSheet({
               {unified && unified.overrides.length > 0 ? (
                 <div className="flex flex-col gap-1.5 rounded-md border border-warning/40 bg-warning/10 p-3 text-xs">
                   <div className="flex items-center gap-1.5 font-medium text-warning-foreground">
-                    <AlertTriangleIcon className="size-3.5" />
+                    <TriangleAlertIcon className="size-3.5" />
                     <span>{t("policies.simulator.overridesHeading")}</span>
                   </div>
                   <ul className="flex list-disc flex-col gap-0.5 pl-4 text-muted-foreground">

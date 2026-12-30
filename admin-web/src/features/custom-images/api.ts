@@ -251,10 +251,6 @@ export const imageInstancesQuery = (tenant: string, id: string, cursor?: string)
     placeholderData: keepPreviousPage(customImageKeys.detail(tenant, id)),
   });
 
-export function usesImage(inst: Instance, id: string): boolean {
-  return inst.custom_image_id === id || pendingImageId(inst) === id;
-}
-
 export function pendingImageId(inst: Instance): string | null | undefined {
   if (!inst.pending_image) return undefined;
   return inst.pending_image.custom_image_id ?? null;

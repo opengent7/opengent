@@ -27,7 +27,6 @@
   },
   "settings": {
     "title": "Sandbox instances",
-    "description": "Set restart notifications before a sandbox reaches its run limit, and the egress rules of existing sandboxes.",
     "notifyAdmins": "Also notify tenant admins of forced restarts",
     "notifyAdminsHelp": "By default only the instance owner is notified. Planned restarts while idle send no notification and are only audited.",
     "warningMinutes": "Warn before a forced restart (minutes)",
@@ -40,7 +39,6 @@
   },
   "reapply": {
     "title": "Re-apply egress rules",
-    "description": "Updates running sandboxes to the current egress rules. Older E2B sandboxes may still allow public DNS (8.8.8.8). On platforms that can't update rules in place, rebuild the instances.",
     "action": "Re-apply",
     "running": "Re-applying…",
     "unsupported": "This platform cannot update the egress rules of existing sandboxes; rebuild these instances.",

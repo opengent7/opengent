@@ -1,7 +1,6 @@
 {
   "connect": "接入机器",
   "addNode": "添加节点",
-  "comingSoon": "即将支持",
   "nodesReady": "{ready} / {total} 就绪",
   "managedNoNodes": "托管",
   "sandboxLevels": {
@@ -75,7 +74,6 @@
   },
   "visibility": {
     "label": "可见范围",
-    "description": "决定哪些项目可以在这台机器上创建实例。收回后不能新建，已有实例继续运行。",
     "tenant": "租户共享",
     "projects": "指定项目",
     "tenantHelp": "本租户的全部项目都可以使用。",
@@ -99,12 +97,10 @@
     "later": "稍后完成",
     "steps": {
       "configure": {
-        "title": "配置",
-        "description": "选择机器类型并填写连接信息。"
+        "title": "配置"
       },
       "install": {
-        "title": "安装",
-        "description": "在主机上执行安装命令，节点注册后即可使用。"
+        "title": "安装"
       }
     },
     "tokenExpiresKubernetes": "在能访问目标集群、装有 helm 与 curl 的终端执行，Operator 会装到 opengent-system 命名空间。令牌只能使用一次，{when} 过期。",
@@ -158,7 +154,6 @@
   },
   "delete": {
     "title": "删除机器",
-    "description": "删除后不能恢复。",
     "hasNodes": "机器上还有节点，先移除全部节点才能删除。",
     "hasInstances": "请先移除或清除这台机器上的所有活跃实例。",
     "action": "删除机器",
@@ -192,7 +187,6 @@
   },
   "k8sApi": {
     "title": "API 直连凭据",
-    "description": "平台用受限的 ServiceAccount 管理集群。凭据保存后不能再查看。",
     "accessMode": "接入方式",
     "accessModes": {
       "agent": "Operator（执行安装命令）",
@@ -242,7 +236,6 @@
   },
   "sandbox": {
     "title": "沙箱平台",
-    "description": "实例运行在第三方沙箱平台上。平台账号的 API Key 保存后不能再查看。",
     "driver": "驱动",
     "driverHelp": "可选择平台已启用的沙箱驱动。",
     "driverOptions": "驱动专用选项",
@@ -294,7 +287,6 @@
     },
     "endpoint": "平台 API 地址",
     "sandboxUrl": "沙箱流量地址",
-    "sandboxUrlHelp": "自托管平台填写沙箱流量入口地址，E2B 云留空。",
     "sandboxUrlHelpByDriver": {
       "e2b": "自托管 E2B Embed 填写 client-proxy 地址（例如 http://<主机>:3002），E2B 云留空。",
       "cubesandbox": "填写 CubeProxy 地址。单机版默认使用主机的 80 端口，例如 http://<主机>:80。",
@@ -321,7 +313,6 @@
     "dataProcessor": "数据处理方",
     "dataProcessorRequired": "使用 SaaS 时必须填写数据处理方（不超过 200 字）。",
     "acknowledge": "我确认实例中的代码、会话与密钥将进入该第三方平台。",
-    "saasRequiredHint": "请填写数据驻留地域与数据处理方，并勾选确认。",
     "apiKey": "API Key",
     "apiKeyHelp": "保存后只显示末 4 位。",
     "saveAndCheck": "保存并校验",
@@ -341,9 +332,7 @@
       "saasNotAllowed": "当前套餐未开放 SaaS 托管的沙箱平台。"
     },
     "noDriver": "暂无可用驱动",
-    "saasPlanDisabled": "当前套餐只支持自托管沙箱。要接入 E2B 云，请联系超级管理员在平台管理的「套餐与资源池 / 套餐」中开启「允许接入 SaaS 托管沙箱平台」。",
     "templates": "模板",
-    "templatesHelp": "实例由 Runtime 镜像构建的模板创建。校验通过后会预先构建默认版本与默认规格的模板，其余在首次启动时构建。",
     "templateResources": "{cpu} vCPU / {memory} MiB",
     "platformEntry": "平台入口",
     "platformEntries": {
@@ -535,7 +524,6 @@
     "method": "安装方式",
     "manual": "手动安装命令",
     "ssh": "经 SSH 安装",
-    "description": "手动执行安装命令，或由平台通过 SSH 安装 Node Agent。",
     "host": "主机地址",
     "port": "端口",
     "username": "用户名",
@@ -544,8 +532,6 @@
     "password": "密码",
     "fingerprint": "主机密钥指纹",
     "fingerprintHelp": "以 SHA256: 开头，在主机上运行 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub 获取。生产部署必填；开发模式可留空，首次连接时信任并固定主机密钥。",
-    "keepCredential": "保留凭据以便重新安装",
-    "keepCredentialHelp": "凭据加密保存，默认在安装结束后删除。选择保留后可用于重新安装。",
     "submit": "开始 SSH 安装",
     "started": "SSH 安装已加入队列",
     "recordedFingerprint": "已记录的主机密钥指纹",
@@ -571,7 +557,6 @@
     "badgeHelp": "由超级管理员分配给本租户的平台机器，只读。实例至少运行在 gVisor 中，且读不到模型密钥。",
     "visibility": "平台分配",
     "detailTitle": "平台资源池机器",
-    "detailDescription": "由平台维护并分配给本租户，只读，不显示节点、标签与凭据。实例至少运行在 gVisor 中，且读不到模型密钥。",
     "effectiveSandbox": "实际沙箱等级",
     "wizardTitle": "接入资源池机器",
     "wizardHelp": "只能接入 Docker 与 Kubernetes / K3s 机器，实例至少运行在 gVisor 中。接入后在「分配」中把机器分配给租户或套餐。",
@@ -579,8 +564,6 @@
   },
   "builder": {
     "title": "自定义镜像构建机",
-    "poolDescription": "设为构建机后只构建自定义镜像，不再运行实例，请勿分配给租户。多租户部署中，Docker 机器须把 gVisor（runsc）注册为 Docker 运行时，K8s / K3s 集群须有 gVisor 或 Kata 的 RuntimeClass。Docker 机器上的 Kata 不能用于构建。",
-    "tenantDescription": "单租户部署中，这台机器可以兼作本租户的构建机，需要部署配置允许。",
     "kubernetesHelp": "K8s / K3s 集群须以 builds.enabled=true 安装 Operator Chart；使用 API 直连的集群须重新执行 RBAC 清单。构建在命名空间 opengent-builds 中运行。",
     "role": "用途",
     "roles": {
@@ -600,7 +583,6 @@
   },
   "targetSettings": {
     "title": "机器设置",
-    "description": "可以随时修改，修改会记入审计日志。",
     "saved": "机器设置已保存",
     "effect": "严格账号校验立即生效，其余设置影响之后的调度。Vercel 快照设置在每个实例下次启动或唤醒时生效。",
     "strictAccountChecks": "严格账号校验",
