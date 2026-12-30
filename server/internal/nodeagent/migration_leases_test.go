@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/opengent7/opengent/server/internal/migrationlease"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -1139,5 +1141,83 @@ func TestFileMigrationLeaseWALExternalReplacementAndPartialTruncation(t *testing
 	}
 	if err := reloadedSame.Sync(fence6Req); err == nil || !errors.Is(err, migrationlease.ErrStaleFence) {
 		t.Fatalf("expected stale fence rejection after sameWAL recovery, got %v", err)
+	}
+}
+
+type fakeNodeProber struct {
+	calls int
+	resp  *tunnelv1.ProbeInstanceStorageSealResponse
+	err   error
+}
+
+func (f *fakeNodeProber) InspectInstanceResourcesReadOnly(_ context.Context, req *tunnelv1.ProbeInstanceStorageSealRequest) (*tunnelv1.ProbeInstanceStorageSealResponse, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.resp != nil {
+		cp := proto.Clone(f.resp).(*tunnelv1.ProbeInstanceStorageSealResponse)
+		cp.RequestId = req.GetRequestId()
+		return cp, nil
+	}
+	return &tunnelv1.ProbeInstanceStorageSealResponse{
+		RequestId:       req.GetRequestId(),
+		Ok:              true,
+		StorageSealMode: nodeStorageSealMode,
+	}, nil
+}
+
+func TestNodeAgentProbeNilProberFailsClosedAndExplicitProberSucceeds(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := New(newFake(), "", logger)
+	sender := &captureSender{}
+	a.SetSender(sender)
+
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+			ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+				RequestId:  "node-probe-nil",
+				InstanceId: "ins_n1",
+			},
+		},
+	})
+	if len(sender.msgs) != 1 {
+		t.Fatalf("expected 1 probe response, got %d", len(sender.msgs))
+	}
+	nilRes := sender.msgs[0].GetProbeInstanceStorageSealResult()
+	if nilRes == nil || nilRes.GetOk() || nilRes.GetRequestId() != "node-probe-nil" || nilRes.GetErrorCode() != "STORAGE_SEAL_PROBER_UNSUPPORTED" {
+		t.Fatalf("expected fail-closed STORAGE_SEAL_PROBER_UNSUPPORTED when prober is nil, got %+v", nilRes)
+	}
+
+	prober := &fakeNodeProber{
+		resp: &tunnelv1.ProbeInstanceStorageSealResponse{
+			Ok:                true,
+			StorageSealMode:   nodeStorageSealMode,
+			PvcExists:         true,
+			OwnershipVerified: true,
+			CurrentPodUid:     "cid-1",
+		},
+	}
+	a.SetMigrationHandlers(prober, nil)
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+			ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+				RequestId:  "node-probe-ok",
+				InstanceId: "ins_n1",
+			},
+		},
+	})
+	if len(sender.msgs) != 2 {
+		t.Fatalf("expected 2 probe responses, got %d", len(sender.msgs))
+	}
+	okRes := sender.msgs[1].GetProbeInstanceStorageSealResult()
+	if okRes == nil || !okRes.GetOk() || okRes.GetRequestId() != "node-probe-ok" ||
+		okRes.GetStorageSealMode() != nodeStorageSealMode || !okRes.GetPvcExists() ||
+		!okRes.GetOwnershipVerified() || okRes.GetCurrentPodUid() != "cid-1" {
+		t.Fatalf("expected valid node probe response, got %+v", okRes)
+	}
+	if prober.calls != 1 {
+		t.Fatalf("expected explicit fake prober called once, got %d", prober.calls)
 	}
 }

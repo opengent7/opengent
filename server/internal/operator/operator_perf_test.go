@@ -2013,6 +2013,7 @@ func TestMigrationControlEmptyInstanceIDNeverWedges(t *testing.T) {
 	a := New(newFake(), nil, logger)
 	sender := &opCaptureSender{}
 	a.SetSender(sender)
+	a.SetMigrationHandlers(&delayedProber{}, nil)
 
 	for i := range 2 {
 		a.HandleControl(ctx, &tunnelv1.ControlMessage{

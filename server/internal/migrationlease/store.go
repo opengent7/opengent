@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -496,13 +497,20 @@ func HandleSync(ctx context.Context, store *Store, msg *tunnelv1.SyncMigrationLe
 
 func HandleProbe(ctx context.Context, prober StorageSealProber, defaultMode string, req *tunnelv1.ProbeInstanceStorageSealRequest) *tunnelv1.AgentMessage {
 	var resp *tunnelv1.ProbeInstanceStorageSealResponse
-	if prober == nil {
+	switch {
+	case req == nil || strings.TrimSpace(req.GetInstanceId()) == "":
 		resp = &tunnelv1.ProbeInstanceStorageSealResponse{
-			RequestId:       req.GetRequestId(),
-			Ok:              true,
-			StorageSealMode: defaultMode,
+			RequestId: req.GetRequestId(),
+			Ok:        false,
+			ErrorCode: "PROBE_FAILED: instance_id is required",
 		}
-	} else {
+	case prober == nil:
+		resp = &tunnelv1.ProbeInstanceStorageSealResponse{
+			RequestId: req.GetRequestId(),
+			Ok:        false,
+			ErrorCode: "STORAGE_SEAL_PROBER_UNSUPPORTED",
+		}
+	default:
 		var err error
 		resp, err = prober.InspectInstanceResourcesReadOnly(ctx, req)
 		if err != nil || resp == nil {
@@ -517,6 +525,12 @@ func HandleProbe(ctx context.Context, prober StorageSealProber, defaultMode stri
 			}
 		} else {
 			resp.RequestId = req.GetRequestId()
+			if resp.Ok && resp.StorageSealMode == "" && defaultMode != "" {
+				resp.StorageSealMode = defaultMode
+			}
+			if !resp.Ok && resp.ErrorCode == "" {
+				resp.ErrorCode = "PROBE_FAILED: unknown error"
+			}
 		}
 	}
 	return &tunnelv1.AgentMessage{

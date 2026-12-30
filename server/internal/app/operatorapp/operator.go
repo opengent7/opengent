@@ -170,6 +170,7 @@ func (t *operatorTunnel) Start(ctx context.Context) error {
 	).WithLeaderContext(ctx)); err != nil {
 		return fmt.Errorf("load operator migration leases: %w", err)
 	}
+	agent.SetMigrationHandlers(operator.NewK8sStorageSealProber(t.mgr.GetAPIReader(), t.clientset), nil)
 	proxyIP := func(ctx context.Context) string { return t.egress.ProxyIP(ctx, t.mgr.GetAPIReader()) }
 	agent.SetEgress(t.egress.SetPolicy, proxyIP)
 	if t.opts.Builds != config.OperatorBuildsOff {

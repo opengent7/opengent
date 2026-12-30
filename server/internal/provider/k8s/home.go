@@ -21,11 +21,14 @@ import (
 )
 
 const (
-	initialDataAttempt = "opengent.io/initial-data-attempt"
-	protectedData      = "opengent.io/protected-data"
-	legacyData         = "opengent.io/legacy-home"
-	dataOwner          = "opengent.io/data-owner-op-id"
-	dataGeneration     = "opengent.io/data-generation"
+	initialDataAttempt       = "opengent.io/initial-data-attempt"
+	protectedData            = "opengent.io/protected-data"
+	legacyData               = "opengent.io/legacy-home"
+	dataOwner                = "opengent.io/data-owner-op-id"
+	dataGeneration           = "opengent.io/data-generation"
+	AnnotationLegacyHome     = legacyData
+	AnnotationDataOwner      = dataOwner
+	AnnotationDataGeneration = dataGeneration
 )
 
 var (
