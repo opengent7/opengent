@@ -11,6 +11,16 @@ import (
 
 const WALFileName = "migration-leases.json"
 
+var ErrStaleFence = errors.New("STALE_MIGRATION_FENCE_SEQ")
+
+type BorrowedSnapshotWAL interface {
+	BorrowedSnapshotWAL()
+}
+
+type OwnershipVerifier interface {
+	VerifyOwnership(ctx context.Context) error
+}
+
 type Record struct {
 	LeaseID                string                      `json:"lease_id"`
 	MigrationID            string                      `json:"migration_id"`
@@ -53,10 +63,15 @@ func WithTrackK8sUIDs() StoreOption {
 	return func(s *Store) { s.trackK8sUIDs = true }
 }
 
+type instanceOpLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
 type Store struct {
 	mu            sync.RWMutex
 	opMu          sync.Mutex
-	opLocks       map[string]*sync.Mutex
+	opLocks       map[string]*instanceOpLock
 	subject       string
 	trackK8sUIDs  bool
 	wal           WALStore
@@ -67,7 +82,7 @@ type Store struct {
 func NewStore(subject string, opts ...StoreOption) *Store {
 	s := &Store{
 		subject:       subject,
-		opLocks:       map[string]*sync.Mutex{},
+		opLocks:       map[string]*instanceOpLock{},
 		leases:        map[string]map[string]*Record{},
 		revokedFences: map[string]map[string]uint64{},
 	}
@@ -82,16 +97,25 @@ func NewStore(subject string, opts ...StoreOption) *Store {
 func (s *Store) LockInstanceOp(instID string) func() {
 	s.opMu.Lock()
 	if s.opLocks == nil {
-		s.opLocks = map[string]*sync.Mutex{}
+		s.opLocks = map[string]*instanceOpLock{}
 	}
-	m := s.opLocks[instID]
-	if m == nil {
-		m = &sync.Mutex{}
-		s.opLocks[instID] = m
+	l := s.opLocks[instID]
+	if l == nil {
+		l = &instanceOpLock{}
+		s.opLocks[instID] = l
 	}
+	l.refs++
 	s.opMu.Unlock()
-	m.Lock()
-	return m.Unlock
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.opMu.Lock()
+		l.refs--
+		if l.refs == 0 && s.opLocks[instID] == l {
+			delete(s.opLocks, instID)
+		}
+		s.opMu.Unlock()
+	}
 }
 
 func (s *Store) authorizeActiveLocked(instID, migrationID, leaseID string, role tunnelv1.MigrationLeaseRole, fenceSeq uint64) (*Record, string, error) {
@@ -160,11 +184,16 @@ func (s *Store) LoadFromStore(ctx context.Context, wal WALStore) error {
 	if err != nil {
 		return err
 	}
+	_, borrowed := wal.(BorrowedSnapshotWAL)
 	if snap.ActiveMigrationLeases == nil {
 		snap.ActiveMigrationLeases = map[string]map[string]*Record{}
+	} else if !borrowed {
+		snap.ActiveMigrationLeases = cloneLeaseMap(snap.ActiveMigrationLeases)
 	}
 	if snap.RevokedFences == nil {
 		snap.RevokedFences = map[string]map[string]uint64{}
+	} else if !borrowed {
+		snap.RevokedFences = cloneRevokedMap(snap.RevokedFences)
 	}
 	s.leases = snap.ActiveMigrationLeases
 	s.revokedFences = snap.RevokedFences
@@ -196,6 +225,55 @@ func cloneRevokedMap(in map[string]map[string]uint64) map[string]map[string]uint
 	return out
 }
 
+func (s *Store) snapshotForWALLocked() WALSnapshot {
+	if _, borrowed := s.wal.(BorrowedSnapshotWAL); borrowed {
+		return WALSnapshot{
+			Version:               1,
+			ActiveMigrationLeases: s.leases,
+			RevokedFences:         s.revokedFences,
+		}
+	}
+	return WALSnapshot{
+		Version:               1,
+		ActiveMigrationLeases: cloneLeaseMap(s.leases),
+		RevokedFences:         cloneRevokedMap(s.revokedFences),
+	}
+}
+
+func (s *Store) matchesSync(rec *Record, req *tunnelv1.SyncMigrationLease) bool {
+	if rec == nil ||
+		rec.LeaseID != req.GetMigrationLeaseId() ||
+		rec.InstanceID != req.GetInstanceId() ||
+		rec.FenceSeq != req.GetMigrationFenceSeq() ||
+		rec.MigrationID != req.GetMigrationId() ||
+		rec.Role != req.GetMigrationLeaseRole() ||
+		rec.ExpectedDataGeneration != req.GetExpectedDataGeneration() ||
+		rec.ExpectedDataOwnerOpID != req.GetExpectedDataOwnerOpId() {
+		return false
+	}
+	if s.trackK8sUIDs {
+		return rec.ExpectedCRUID == req.GetExpectedCrUid() &&
+			rec.ExpectedPVCUID == req.GetExpectedPvcUid() &&
+			rec.ExpectedPodUID == req.GetExpectedPodUid()
+	}
+	return true
+}
+
+func (s *Store) verifyNoOpWALLocked(ctx context.Context) error {
+	if s.wal == nil {
+		return nil
+	}
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+	}
+	if verifier, ok := s.wal.(OwnershipVerifier); ok {
+		return verifier.VerifyOwnership(ctx)
+	}
+	return nil
+}
+
 func (s *Store) Sync(req *tunnelv1.SyncMigrationLease) error {
 	return s.SyncContext(context.Background(), req)
 }
@@ -209,66 +287,110 @@ func (s *Store) SyncContext(ctx context.Context, req *tunnelv1.SyncMigrationLeas
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	instID, leaseID, fenceSeq := req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq()
-	var existingFence uint64
-	if byLease := s.leases[instID]; byLease != nil && byLease[leaseID] != nil {
-		existingFence = byLease[leaseID].FenceSeq
+	var (
+		existing      *Record
+		existingFence uint64
+	)
+	if byLease := s.leases[instID]; byLease != nil {
+		existing = byLease[leaseID]
+		if existing != nil {
+			existingFence = existing.FenceSeq
+		}
 	}
-	var revokedFence uint64
+	var (
+		revokedFence uint64
+		hasRevoked   bool
+	)
 	if byRev := s.revokedFences[instID]; byRev != nil {
-		revokedFence = byRev[leaseID]
+		revokedFence, hasRevoked = byRev[leaseID]
 	}
 
-	nextLeases := cloneLeaseMap(s.leases)
-	nextRevoked := cloneRevokedMap(s.revokedFences)
 	if req.GetRevoke() {
 		if fenceSeq < existingFence || fenceSeq < revokedFence {
-			return errors.New("STALE_MIGRATION_FENCE_SEQ")
+			return ErrStaleFence
 		}
-		if byLease := nextLeases[instID]; byLease != nil {
+		if existing == nil && hasRevoked && revokedFence == fenceSeq {
+			return s.verifyNoOpWALLocked(ctx)
+		}
+		if byLease := s.leases[instID]; byLease != nil {
 			delete(byLease, leaseID)
 			if len(byLease) == 0 {
-				delete(nextLeases, instID)
+				delete(s.leases, instID)
 			}
 		}
-		if nextRevoked[instID] == nil {
-			nextRevoked[instID] = map[string]uint64{}
+		if s.revokedFences == nil {
+			s.revokedFences = map[string]map[string]uint64{}
 		}
-		nextRevoked[instID][leaseID] = fenceSeq
-	} else {
-		if fenceSeq < existingFence || fenceSeq <= revokedFence {
-			return errors.New("STALE_MIGRATION_FENCE_SEQ")
+		if s.revokedFences[instID] == nil {
+			s.revokedFences[instID] = map[string]uint64{}
 		}
-		if nextLeases[instID] == nil {
-			nextLeases[instID] = map[string]*Record{}
+		s.revokedFences[instID][leaseID] = fenceSeq
+		if s.wal != nil {
+			if err := s.wal.Save(ctx, s.snapshotForWALLocked()); err != nil {
+				if existing != nil {
+					if s.leases == nil {
+						s.leases = map[string]map[string]*Record{}
+					}
+					if s.leases[instID] == nil {
+						s.leases[instID] = map[string]*Record{}
+					}
+					s.leases[instID][leaseID] = existing
+				}
+				if hasRevoked {
+					s.revokedFences[instID][leaseID] = revokedFence
+				} else {
+					delete(s.revokedFences[instID], leaseID)
+					if len(s.revokedFences[instID]) == 0 {
+						delete(s.revokedFences, instID)
+					}
+				}
+				return err
+			}
 		}
-		rec := &Record{
-			LeaseID:                leaseID,
-			MigrationID:            req.GetMigrationId(),
-			InstanceID:             instID,
-			Role:                   req.GetMigrationLeaseRole(),
-			FenceSeq:               fenceSeq,
-			ExpectedDataGeneration: req.GetExpectedDataGeneration(),
-			ExpectedDataOwnerOpID:  req.GetExpectedDataOwnerOpId(),
-			UpdatedAt:              time.Now().UTC(),
-		}
-		if s.trackK8sUIDs {
-			rec.ExpectedCRUID = req.GetExpectedCrUid()
-			rec.ExpectedPVCUID = req.GetExpectedPvcUid()
-			rec.ExpectedPodUID = req.GetExpectedPodUid()
-		}
-		nextLeases[instID][leaseID] = rec
+		return nil
 	}
+
+	if fenceSeq < existingFence || fenceSeq <= revokedFence {
+		return ErrStaleFence
+	}
+	if s.matchesSync(existing, req) {
+		return s.verifyNoOpWALLocked(ctx)
+	}
+	if s.leases == nil {
+		s.leases = map[string]map[string]*Record{}
+	}
+	if s.leases[instID] == nil {
+		s.leases[instID] = map[string]*Record{}
+	}
+	rec := &Record{
+		LeaseID:                leaseID,
+		MigrationID:            req.GetMigrationId(),
+		InstanceID:             instID,
+		Role:                   req.GetMigrationLeaseRole(),
+		FenceSeq:               fenceSeq,
+		ExpectedDataGeneration: req.GetExpectedDataGeneration(),
+		ExpectedDataOwnerOpID:  req.GetExpectedDataOwnerOpId(),
+		UpdatedAt:              time.Now().UTC(),
+	}
+	if s.trackK8sUIDs {
+		rec.ExpectedCRUID = req.GetExpectedCrUid()
+		rec.ExpectedPVCUID = req.GetExpectedPvcUid()
+		rec.ExpectedPodUID = req.GetExpectedPodUid()
+	}
+	s.leases[instID][leaseID] = rec
 	if s.wal != nil {
-		if err := s.wal.Save(ctx, WALSnapshot{
-			Version:               1,
-			ActiveMigrationLeases: nextLeases,
-			RevokedFences:         nextRevoked,
-		}); err != nil {
+		if err := s.wal.Save(ctx, s.snapshotForWALLocked()); err != nil {
+			if existing != nil {
+				s.leases[instID][leaseID] = existing
+			} else {
+				delete(s.leases[instID], leaseID)
+				if len(s.leases[instID]) == 0 {
+					delete(s.leases, instID)
+				}
+			}
 			return err
 		}
 	}
-	s.leases = nextLeases
-	s.revokedFences = nextRevoked
 	return nil
 }
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opengent7/opengent/server/internal/migrationlease"
 	"github.com/opengent7/opengent/server/internal/provider/docker"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
@@ -758,5 +759,64 @@ func TestNodeAgentAsyncStopReconciliationPreservesMigrationMetadata(t *testing.T
 		completed.GetMigrationLeaseRole() != role ||
 		completed.GetMigrationFenceSeq() != 8 {
 		t.Fatalf("persisted WAL completed stop lost migration metadata: %+v", completed)
+	}
+}
+
+func TestFileMigrationLeaseWALDirRecreationAndNoOpSkip(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested", "leases")
+	s := NewMigrationLeaseStore()
+	if err := s.LoadFromDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	req := &tunnelv1.SyncMigrationLease{
+		InstanceId:             "ins_disk",
+		MigrationId:            "mig_disk",
+		MigrationLeaseId:       "nml_disk",
+		MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+		MigrationFenceSeq:      5,
+		ExpectedDataGeneration: 3,
+		ExpectedDataOwnerOpId:  "op_disk",
+	}
+	if err := s.Sync(req); err != nil {
+		t.Fatalf("initial disk sync: %v", err)
+	}
+	walPath := filepath.Join(dir, migrationlease.WALFileName)
+	rawBefore, err := os.ReadFile(walPath)
+	if err != nil {
+		t.Fatalf("read WAL: %v", err)
+	}
+	if err := s.Sync(req); err != nil {
+		t.Fatalf("noop disk resync: %v", err)
+	}
+	rawAfterNoOp, err := os.ReadFile(walPath)
+	if err != nil {
+		t.Fatalf("read WAL after noop: %v", err)
+	}
+	if string(rawAfterNoOp) != string(rawBefore) {
+		t.Fatalf("noop resync unexpectedly rewrote WAL bytes")
+	}
+
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	req2 := &tunnelv1.SyncMigrationLease{
+		InstanceId:             "ins_disk",
+		MigrationId:            "mig_disk",
+		MigrationLeaseId:       "nml_disk",
+		MigrationLeaseRole:     tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_SOURCE_CUTOVER_SEAL_VERIFY,
+		MigrationFenceSeq:      6,
+		ExpectedDataGeneration: 3,
+		ExpectedDataOwnerOpId:  "op_disk",
+	}
+	if err := s.Sync(req2); err != nil {
+		t.Fatalf("sync after directory removal must recreate dir: %v", err)
+	}
+	reloaded := NewMigrationLeaseStore()
+	if err := reloaded.LoadFromDir(dir); err != nil {
+		t.Fatalf("reload after dir recreation: %v", err)
+	}
+	rec, ok := reloaded.Get("ins_disk", "nml_disk")
+	if !ok || rec.FenceSeq != 6 || rec.ExpectedDataGeneration != 3 || rec.ExpectedDataOwnerOpID != "op_disk" {
+		t.Fatalf("reloaded lease mismatch: ok=%v rec=%+v", ok, rec)
 	}
 }

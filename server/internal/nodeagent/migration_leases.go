@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 
 	"github.com/opengent7/opengent/server/internal/migrationlease"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -43,8 +44,11 @@ type (
 )
 
 type FileMigrationLeaseWALStore struct {
-	dir string
+	dir        string
+	dirCreated atomic.Bool
 }
+
+func (*FileMigrationLeaseWALStore) BorrowedSnapshotWAL() {}
 
 func NewFileMigrationLeaseWALStore(dir string) *FileMigrationLeaseWALStore {
 	return &FileMigrationLeaseWALStore{dir: dir}
@@ -54,6 +58,7 @@ func (f *FileMigrationLeaseWALStore) Load(_ context.Context) (MigrationLeaseWALS
 	if f == nil || f.dir == "" {
 		return MigrationLeaseWALSnapshot{}, nil
 	}
+	f.dirCreated.Store(false)
 	raw, err := os.ReadFile(filepath.Join(f.dir, migrationlease.WALFileName)) //nolint:gosec // state dir configured by operator
 	if errors.Is(err, os.ErrNotExist) {
 		return MigrationLeaseWALSnapshot{}, nil
@@ -72,17 +77,27 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 	if f == nil || f.dir == "" {
 		return nil
 	}
-	if err := os.MkdirAll(f.dir, 0o700); err != nil {
-		return err
+	if !f.dirCreated.Load() {
+		if err := os.MkdirAll(f.dir, 0o700); err != nil {
+			return err
+		}
 	}
-	data, err := json.MarshalIndent(snap, "", "  ")
+	data, err := json.Marshal(snap)
 	if err != nil {
 		return err
 	}
 	target := filepath.Join(f.dir, migrationlease.WALFileName)
 	tmp := target + ".tmp"
 	file, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // state dir path
+	if err != nil && f.dirCreated.Load() && errors.Is(err, os.ErrNotExist) {
+		f.dirCreated.Store(false)
+		if mkErr := os.MkdirAll(f.dir, 0o700); mkErr != nil {
+			return mkErr
+		}
+		file, err = os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600) //nolint:gosec // state dir path
+	}
 	if err != nil {
+		f.dirCreated.Store(false)
 		return err
 	}
 	if _, err := file.Write(data); err != nil {
@@ -99,7 +114,12 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, target)
+	if err := os.Rename(tmp, target); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	f.dirCreated.Store(true)
+	return nil
 }
 
 type MigrationLeaseStore struct {
