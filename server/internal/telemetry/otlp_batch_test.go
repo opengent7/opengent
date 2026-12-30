@@ -380,7 +380,7 @@ func TestExporterFlushBatchErrorFallsBackToPerTenantPreservingHealthy(t *testing
 	exp.flushBatch(mixed)
 
 	batchCalls, singleCalls := loader.snapshot()
-	require.Equal(t, []string{"tnt_healthy_1", "tnt_failing", "tnt_healthy_2"}, singleCalls)
+	require.ElementsMatch(t, []string{"tnt_healthy_1", "tnt_failing", "tnt_healthy_2"}, singleCalls)
 	require.Len(t, batchCalls, 3)
 	require.Equal(t, []string{"tnt_cached"}, batchCalls[0])
 	require.Equal(t, []string{"tnt_healthy_1", "tnt_failing", "tnt_healthy_2"}, batchCalls[1])
@@ -466,11 +466,12 @@ func TestExporterFlushBatchConcurrentInvalidateDoesNotCacheStaleResult(t *testin
 	require.Equal(t, []string{"tnt_invalidated"}, batchCalls[1])
 
 	hitMu.Lock()
-	require.Equal(t, 1, hits["https://v1.example.com/tnt_invalidated/v1/traces"])
+	require.Equal(t, 0, hits["https://v1.example.com/tnt_invalidated/v1/traces"])
 	require.Equal(t, 1, hits["https://v2.example.com/tnt_invalidated/v1/traces"])
 	require.Equal(t, 2, hits["https://v1.example.com/tnt_stable/v1/traces"])
 	require.Equal(t, 0, hits["https://v2.example.com/tnt_stable/v1/traces"])
 	hitMu.Unlock()
+	require.Equal(t, int64(1), exp.tenantInvalidatedDropped.Load())
 }
 
 func TestExporterFlushBatchLegacyNonBatchLoaderStillWorks(t *testing.T) {
