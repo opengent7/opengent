@@ -688,6 +688,7 @@
     "moveUp": "上移第 {n} 个成员",
     "moveDown": "下移第 {n} 个成员",
     "remove": "移除第 {n} 个成员",
+    "selectProvider": "选择供应商或连接",
     "selectModel": "选择模型",
     "fields": {
       "priority": "顺序",
