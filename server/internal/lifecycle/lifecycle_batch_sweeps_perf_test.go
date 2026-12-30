@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 type benchScalarRow struct {
@@ -332,45 +333,6 @@ func (c *benchSweepDBTX) QueryRow(ctx context.Context, sql string, args ...any) 
 	return c.db.QueryRow(ctx, sql, args...)
 }
 
-type benchSweepReplayDBTX struct {
-	db       *benchSweepFakeDB
-	captured []sweepIdleCapturedQuery
-	used     int
-}
-
-func (r *benchSweepReplayDBTX) next(sql string, _ []any) (sweepIdleCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return sweepIdleCapturedQuery{}, fmt.Errorf("replay exhausted at %d: %s", r.used, sql)
-	}
-	got := r.captured[r.used]
-	r.used++
-	return got, nil
-}
-
-func (r *benchSweepReplayDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	q, err := r.next(sql, args)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *benchSweepReplayDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	q, err := r.next(sql, args)
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *benchSweepReplayDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	q, err := r.next(sql, args)
-	if err != nil {
-		return benchScalarRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
 type benchSweepStore struct {
 	db       *benchSweepFakeDB
 	rttDelay time.Duration
@@ -423,26 +385,10 @@ func (s *benchSweepStore) WithScopeReadBatch(_ context.Context, _ store.Scope, s
 		return nil
 	}
 	s.batchCalls.Add(1)
-	capDB := &sweepIdleCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	for _, step := range steps {
-		err := step(capQ)
-		if err != nil && !strings.Contains(err.Error(), "query queued into read batch") {
-			return err
-		}
-	}
-	if len(capDB.queries) == 0 {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-	s.addRTT(1)
-	repDB := &benchSweepReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for _, step := range steps {
-		if err := step(repQ); err != nil {
-			return err
-		}
-	}
-	return nil
+	}, steps...)
 }
 
 func BenchmarkCompleteSnapshotV2PackRefs(b *testing.B) {
@@ -687,14 +633,11 @@ func BenchmarkEnqueuePendingDrainHolders(b *testing.B) {
 	ctx := context.Background()
 
 	cases := []struct {
-		name     string
-		n        int
-		rttDelay time.Duration
+		name string
+		n    int
 	}{
-		{name: "N100_0ms", n: 100, rttDelay: 0},
-		{name: "N1000_0ms", n: 1000, rttDelay: 0},
-		{name: "N100_1ms", n: 100, rttDelay: time.Millisecond},
-		{name: "N1000_1ms", n: 1000, rttDelay: time.Millisecond},
+		{name: "N100", n: 100},
+		{name: "N1000", n: 1000},
 	}
 
 	for _, tc := range cases {
@@ -712,13 +655,10 @@ func BenchmarkEnqueuePendingDrainHolders(b *testing.B) {
 			db := &sweepIdleFakeDB{
 				probeHolders: holders,
 				txHolders:    holders,
-				skipHistory:  true,
 			}
 			st := &sweepIdleBatchStore{
 				sweepIdleBaseStore: sweepIdleBaseStore{
-					db:          db,
-					rttDelay:    tc.rttDelay,
-					skipHistory: true,
+					db: db,
 				},
 			}
 			ctrl := newSweepIdleTestController(b, st)

@@ -556,7 +556,7 @@ func TestRouteHealthBatchEndpointParityWithSingleGroup(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 
-	client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+	client := testConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 	overrideConc := int32(4)
 	zeroRPM := int32(0)
 	items := []RouteHealthBatchItem{
@@ -706,7 +706,7 @@ func TestRouteHealthBatchClientUnsupportedAndAuthErrors(t *testing.T) {
 			srv.StartTLS()
 			defer srv.Close()
 
-			client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+			client := testConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 			_, err := client.RouteGroupHealthBatch(context.Background(), RouteHealthBatchRequest{
 				TenantID: "tnt_1",
 				Items:    []RouteHealthBatchItem{{RevisionID: "mrr_1"}},
@@ -744,7 +744,7 @@ func TestRouteHealthBatchClientUnsupportedAndAuthErrors(t *testing.T) {
 		srv.StartTLS()
 		defer srv.Close()
 
-		client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+		client := testConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 		_, err := client.RouteGroupHealthBatch(context.Background(), RouteHealthBatchRequest{
 			TenantID: "tnt_1",
 			Items:    []RouteHealthBatchItem{{RevisionID: "mrr_1"}},
@@ -787,7 +787,7 @@ func TestRouteHealthBatchClientUnsupportedAndAuthErrors(t *testing.T) {
 				srv.StartTLS()
 				defer srv.Close()
 
-				client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+				client := testConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 				resp, err := client.RouteGroupHealthBatch(context.Background(), RouteHealthBatchRequest{
 					TenantID: "tnt_1",
 					Items:    []RouteHealthBatchItem{{RevisionID: "mrr_1"}},
@@ -906,7 +906,7 @@ func TestRouteHealthBatchClientUnsupportedAndAuthErrors(t *testing.T) {
 				srv.StartTLS()
 				defer srv.Close()
 
-				client := NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+				client := testConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 				_, err := client.RouteGroupHealthBatch(context.Background(), RouteHealthBatchRequest{
 					TenantID: "tnt_1",
 					Items:    []RouteHealthBatchItem{{RevisionID: "mrr_1"}},

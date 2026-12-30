@@ -169,18 +169,16 @@ func (db *rolloutNotifyFakeDB) Exec(ctx context.Context, query string, args ...a
 		notifType := args[3].(string)
 		dataSlice := args[6].([][]byte)
 		db.notificationsCallsN.Add(1)
-		if !db.skipHistory {
-			db.mu.Lock()
-			for i := range userIDs {
-				db.notifications = append(db.notifications, rolloutRecordedNotification{
-					UserID:   userIDs[i],
-					TenantID: tenantText.String,
-					Type:     notifType,
-					Data:     string(dataSlice[i]),
-				})
-			}
-			db.mu.Unlock()
+		db.mu.Lock()
+		for i := range userIDs {
+			db.notifications = append(db.notifications, rolloutRecordedNotification{
+				UserID:   userIDs[i],
+				TenantID: tenantText.String,
+				Type:     notifType,
+				Data:     string(dataSlice[i]),
+			})
 		}
+		db.mu.Unlock()
 		return pgconn.NewCommandTag(fmt.Sprintf("INSERT 0 %d", len(userIDs))), nil
 
 	default:
@@ -261,9 +259,7 @@ func (db *rolloutNotifyFakeDB) Query(ctx context.Context, query string, args ...
 		db.mu.Lock()
 		for _, buildID := range buildIDs {
 			key := tenantID + "/" + buildID
-			if !db.skipHistory {
-				db.markedBuilds = append(db.markedBuilds, key)
-			}
+			db.markedBuilds = append(db.markedBuilds, key)
 			if !db.alreadyNotified[key] {
 				claimed = append(claimed, buildID)
 			}
