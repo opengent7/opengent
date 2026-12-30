@@ -485,7 +485,7 @@ func TestRelayIdleSweepStalledStreamsDoNotStarveHealthyStream(t *testing.T) {
 		fwdWg.Add(1)
 		go func(c net.Conn, d *stream.Conn) {
 			defer fwdWg.Done()
-			srv.forward(ctx, "hub", "127.0.0.1:1234", c, openResult{conn: d, release: func() {}}, []byte{0x16})
+			srv.forwardWithBuf(ctx, "hub", "127.0.0.1:1234", c, openResult{conn: d, release: func() {}}, []byte{0x16}, nil)
 		}(cSrv, data)
 	}
 
@@ -500,7 +500,7 @@ func TestRelayIdleSweepStalledStreamsDoNotStarveHealthyStream(t *testing.T) {
 	fwdWg.Add(1)
 	go func() {
 		defer fwdWg.Done()
-		srv.forward(ctx, "hub", "127.0.0.1:1234", bSrv, openResult{conn: dataB, release: func() {}}, []byte{0x16})
+		srv.forwardWithBuf(ctx, "hub", "127.0.0.1:1234", bSrv, openResult{conn: dataB, release: func() {}}, []byte{0x16}, nil)
 	}()
 
 	waitFor(t, func() bool {

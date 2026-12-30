@@ -702,7 +702,7 @@ it("tracks dirty state cleanly across edit -> revert -> clean and isolates sibli
   const { onClose } = setup(EXTERNAL);
   const dialog = within(await screen.findByRole("dialog"));
   const nameInput = dialog.getByLabelText("名称");
-  await waitFor(() => expect(api.projects.list).toHaveBeenCalled());
+  await waitFor(() => expect(api.modelGatewayPlugins.list).toHaveBeenCalled());
 
   const pickerAfterMount = renderCounts.projectScopePicker;
   const compatAfterMount = renderCounts.compatNotice;
