@@ -5,7 +5,7 @@ import {
   BotIcon,
   Building2Icon,
   ChevronLeftIcon,
-  Clock3Icon,
+  ClockIcon,
   CopyIcon,
   KeyIcon,
   KeyRoundIcon,
@@ -306,7 +306,7 @@ function CommandMenuDialog({ onOpenChange }: { onOpenChange: (open: boolean) => 
       value: `timezone ${t("shell:userMenu.timeZone")}`,
       label: t("shell:userMenu.timeZone"),
       keywords: ["timezone", "time", "zone", "时区"],
-      icon: Clock3Icon,
+      icon: ClockIcon,
       onSelect: () => run(() => setTimeZoneOpen(true)),
     },
     ...LOCALES.filter((l) => l !== i18n.language).map((l) => {

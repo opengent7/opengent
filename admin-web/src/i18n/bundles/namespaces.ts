@@ -30,4 +30,3 @@ export const NAMESPACES = [
 ] as const;
 
 export type Namespace = (typeof NAMESPACES)[number];
-export type LocaleMessages = Record<Namespace, Record<string, unknown>>;

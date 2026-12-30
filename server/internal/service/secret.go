@@ -784,14 +784,28 @@ func ownerOfInstance(ctx context.Context, q *sqlc.Queries, tenantID, instanceID 
 	return inst, nil
 }
 
-func usableForWithGateway(inst sqlc.AgentInstance, s sqlc.Secret, gwSecrets map[string]bool, ownerIsProjectMember bool) bool {
-	if !domain.SecretSelectable(s.Purpose) || gwSecrets[s.ID] {
+func secretUsableWithGateway(
+	inst sqlc.AgentInstance,
+	id, purpose, scope, typ, projectID, ownerID string,
+	allowedProjectIDs []string,
+	gwSecrets map[string]bool,
+	ownerIsProjectMember bool,
+) bool {
+	if !domain.SecretSelectable(purpose) || gwSecrets[id] {
 		return false
 	}
 	return domain.SecretUsable(domain.SecretUse{
-		Scope: s.Scope, Type: s.Type, ProjectID: s.ProjectID, OwnerID: s.OwnerID, AllowedProjectIDs: s.AllowedProjectIds,
+		Scope: scope, Type: typ, ProjectID: projectID, OwnerID: ownerID, AllowedProjectIDs: allowedProjectIDs,
 		InstanceProject: inst.ProjectID, InstanceOwner: inst.OwnerID, OwnerIsProjectMember: ownerIsProjectMember,
 	})
+}
+
+func usableForWithGateway(inst sqlc.AgentInstance, s sqlc.Secret, gwSecrets map[string]bool, ownerIsProjectMember bool) bool {
+	return secretUsableWithGateway(inst, s.ID, s.Purpose, s.Scope, s.Type, s.ProjectID, s.OwnerID, s.AllowedProjectIds, gwSecrets, ownerIsProjectMember)
+}
+
+func bindingUsableWithGateway(inst sqlc.AgentInstance, s sqlc.ListInstanceSecretBindingViewsRow, gwSecrets map[string]bool, ownerIsProjectMember bool) bool {
+	return secretUsableWithGateway(inst, s.ID, s.Purpose, s.Scope, s.Type, s.ProjectID, s.OwnerID, s.AllowedProjectIds, gwSecrets, ownerIsProjectMember)
 }
 
 func (s *SecretService) ListBindings(ctx context.Context, instanceID string) ([]SecretBinding, error) {
@@ -819,7 +833,7 @@ func (s *SecretService) ListBindings(ctx context.Context, instanceID string) ([]
 		return nil, fmt.Errorf("list secret bindings: %w", err)
 	}
 
-	var rows []sqlc.Secret
+	var rows []sqlc.ListInstanceSecretBindingViewsRow
 	if err := withScopeReadBatch(ctx, s.store, sc,
 		func(q *sqlc.Queries) error {
 			role, err := projectRole(ctx, q, sc.TenantID, inst.ProjectID, p.UserID)
@@ -829,7 +843,7 @@ func (s *SecretService) ListBindings(ctx context.Context, instanceID string) ([]
 			return checkOwnerOfInstance(p, inst, role)
 		},
 		func(q *sqlc.Queries) error {
-			r, err := q.ListInstanceSecretBindings(ctx, sqlc.ListInstanceSecretBindingsParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+			r, err := q.ListInstanceSecretBindingViews(ctx, sqlc.ListInstanceSecretBindingViewsParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 			if err != nil {
 				return err
 			}
@@ -871,15 +885,15 @@ func (s *SecretService) ListBindings(ctx context.Context, instanceID string) ([]
 	out := make([]SecretBinding, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SecretBinding{
-			Secret: newSecretView(r),
-			Usable: usableForWithGateway(inst, r, gwSecrets, ownerIsProjectMember),
+			Secret: newSecretBindingView(r),
+			Usable: bindingUsableWithGateway(inst, r, gwSecrets, ownerIsProjectMember),
 		})
 	}
 	return out, nil
 }
 
 func instanceBindings(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance) ([]SecretBinding, error) {
-	rows, err := q.ListInstanceSecretBindings(ctx, sqlc.ListInstanceSecretBindingsParams{TenantID: inst.TenantID, InstanceID: inst.ID})
+	rows, err := q.ListInstanceSecretBindingViews(ctx, sqlc.ListInstanceSecretBindingViewsParams{TenantID: inst.TenantID, InstanceID: inst.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -900,8 +914,8 @@ func instanceBindings(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInsta
 	out := make([]SecretBinding, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SecretBinding{
-			Secret: newSecretView(r),
-			Usable: usableForWithGateway(inst, r, gwSecrets, ownerIsProjectMember),
+			Secret: newSecretBindingView(r),
+			Usable: bindingUsableWithGateway(inst, r, gwSecrets, ownerIsProjectMember),
 		})
 	}
 	return out, nil

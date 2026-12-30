@@ -16,7 +16,7 @@ func TestSelfCheck(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "pass and skip", true: "failure"}[fail], func(t *testing.T) {
 			home := t.TempDir()
-			checks := selfCheck(context.Background(), home, "t3", func(_ context.Context, bin string) ([]byte, error) {
+			checks := selfCheckWithOptions(context.Background(), home, "t3", "", "", func(_ context.Context, bin string) ([]byte, error) {
 				if bin == "claude" {
 					return nil, exec.ErrNotFound
 				}
@@ -37,7 +37,7 @@ func TestSelfCheck(t *testing.T) {
 			}
 		})
 	}
-	checks := selfCheck(context.Background(), filepath.Join(t.TempDir(), "missing"), "t3", func(context.Context, string) ([]byte, error) { return nil, exec.ErrNotFound })
+	checks := selfCheckWithOptions(context.Background(), filepath.Join(t.TempDir(), "missing"), "t3", "", "", func(context.Context, string) ([]byte, error) { return nil, exec.ErrNotFound })
 	require.Equal(t, "fail", checks[0].Status)
 	require.Equal(t, "fail", checks[3].Status)
 }

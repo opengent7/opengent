@@ -23,38 +23,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errUIReadsBatchQueued = errors.New("test: sqlc query queued into ui reads batch")
-
-type uiReadsCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type uiReadsCaptureDBTX struct {
-	queries []uiReadsCapturedQuery
-}
-
-func (c *uiReadsCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, uiReadsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errUIReadsBatchQueued
-}
-
-func (c *uiReadsCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, uiReadsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errUIReadsBatchQueued
-}
-
-func (c *uiReadsCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, uiReadsCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return uiReadsCaptureRow{}
-}
-
-type uiReadsCaptureRow struct{}
-
-func (uiReadsCaptureRow) Scan(_ ...any) error { return errUIReadsBatchQueued }
 
 type uiReadsErrorRow struct{ err error }
 
@@ -158,68 +129,8 @@ func (r *uiReadsScalarRows[T]) Scan(dest ...any) error {
 	return nil
 }
 
-type uiReadsReplayDBTX struct {
-	db       *uiReadsFakeDB
-	captured []uiReadsCapturedQuery
-	used     int
-}
-
-func (r *uiReadsReplayDBTX) nextCaptured() (uiReadsCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return uiReadsCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *uiReadsReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *uiReadsReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *uiReadsReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return uiReadsErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type uiReadsCountingDBTX struct {
-	db     *uiReadsFakeDB
-	onCall func()
-}
-
-func (c *uiReadsCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *uiReadsCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *uiReadsCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type uiReadsFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	projects      map[string]sqlc.Project
 	memberRoles   map[string]string
@@ -263,11 +174,11 @@ func uiReadsQueryName(sql string) string {
 func (db *uiReadsFakeDB) record(sql string) string {
 	db.queries.Add(1)
 	name := uiReadsQueryName(sql)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.queryNames = append(db.queryNames, name)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.queryNames = append(db.queryNames, name)
+	db.mu.Unlock()
+
 	return name
 }
 
@@ -313,11 +224,11 @@ func (db *uiReadsFakeDB) QueryRow(ctx context.Context, query string, args ...any
 		return uiReadsScalarRow[string]{val: role}
 	case "GetProjectLLMBudget":
 		p := sqlc.GetProjectLLMBudgetParams{TenantID: args[0].(string), ProjectID: args[1].(string)}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.budgetQueries = append(db.budgetQueries, p)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.budgetQueries = append(db.budgetQueries, p)
+		db.mu.Unlock()
+
 		b, ok := db.budgets[p.TenantID+":"+p.ProjectID]
 		if !ok {
 			return uiReadsErrorRow{err: pgx.ErrNoRows}
@@ -331,11 +242,11 @@ func (db *uiReadsFakeDB) QueryRow(ctx context.Context, query string, args ...any
 			ProjectID:  args[3].(string),
 			Before:     args[4].(pgtype.Timestamptz),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.usageQueries = append(db.usageQueries, p)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.usageQueries = append(db.usageQueries, p)
+		db.mu.Unlock()
+
 		u := db.usageByKey[p.TenantID+":"+p.ProjectID]
 		return uiReadsStructRow[sqlc.GetProjectLLMUsageBudgetWindowRow]{item: u}
 	case "GetInstanceClassByKey":
@@ -353,11 +264,11 @@ func (db *uiReadsFakeDB) QueryRow(ctx context.Context, query string, args ...any
 			RequestedBy: args[2].(pgtype.Text),
 			Status:      args[3].(pgtype.Text),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.countProviderReqArgs = append(db.countProviderReqArgs, p)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.countProviderReqArgs = append(db.countProviderReqArgs, p)
+		db.mu.Unlock()
+
 		return uiReadsScalarRow[int64]{val: db.providerRequestCount}
 	default:
 		return uiReadsErrorRow{err: fmt.Errorf("unexpected QueryRow %q", name)}
@@ -415,11 +326,11 @@ func (db *uiReadsFakeDB) Query(ctx context.Context, query string, args ...any) (
 			ClassID:    args[3].(string),
 			InstanceID: args[4].(string),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.layersQueries = append(db.layersQueries, p)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.layersQueries = append(db.layersQueries, p)
+		db.mu.Unlock()
+
 		var out []sqlc.LifecyclePolicy
 		for _, pol := range db.policies {
 			if pol.TenantID != p.TenantID {
@@ -477,11 +388,11 @@ func (db *uiReadsFakeDB) Query(ctx context.Context, query string, args ...any) (
 			BeforeID:        args[5].(pgtype.Text),
 			PageLimit:       args[6].(int32),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.listProviderReqArgs = append(db.listProviderReqArgs, p)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.listProviderReqArgs = append(db.listProviderReqArgs, p)
+		db.mu.Unlock()
+
 		return &uiReadsStructRows[sqlc.ProviderEnableRequest]{items: append([]sqlc.ProviderEnableRequest(nil), db.providerRequests...)}, nil
 	case "ListEgressBlocks":
 		var visProjects []string
@@ -500,11 +411,11 @@ func (db *uiReadsFakeDB) Query(ctx context.Context, query string, args ...any) (
 			BeforeID:        args[8].(pgtype.Text),
 			PageLimit:       args[9].(int32),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.listEgressBlocksArgs = append(db.listEgressBlocksArgs, p)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.listEgressBlocksArgs = append(db.listEgressBlocksArgs, p)
+		db.mu.Unlock()
+
 		return &uiReadsStructRows[sqlc.EgressBlock]{items: append([]sqlc.EgressBlock(nil), db.egressBlocks...)}, nil
 	default:
 		return nil, fmt.Errorf("unexpected Query %q", name)
@@ -512,9 +423,7 @@ func (db *uiReadsFakeDB) Query(ctx context.Context, query string, args ...any) (
 }
 
 type uiReadsBaseStore struct {
-	db          *uiReadsFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *uiReadsFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -528,9 +437,6 @@ type uiReadsBaseStore struct {
 
 func (s *uiReadsBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *uiReadsBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -544,13 +450,13 @@ func (s *uiReadsBaseStore) WithScope(ctx context.Context, scope store.Scope, fn 
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&uiReadsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -563,13 +469,13 @@ func (s *uiReadsBaseStore) WithScopeTx(ctx context.Context, scope store.Scope, f
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(2)
-	err := fn(sqlc.New(&uiReadsCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	if err != nil {
 		return err
 	}
@@ -591,57 +497,20 @@ func (s *uiReadsBatchStore) WithScopeReadBatch(ctx context.Context, scope store.
 	}
 	scope.ReadOnly = true
 
-	capDB := &uiReadsCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errUIReadsBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &uiReadsReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type uiReadsStoreMode struct {
@@ -945,7 +814,7 @@ func TestUIReadsBatch_GetLLMBudget_ParityAndShortCircuits(t *testing.T) {
 						if !errors.Is(err, tc.wantErr) {
 							t.Fatalf("err = %v, want %v", err, tc.wantErr)
 						}
-						if errors.Is(err, errUIReadsBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("capture sentinel leaked: %v", err)
 						}
 						if tc.wantStage2Counts == 0 && (db.queryCount("GetProjectLLMBudget") != 0 || db.queryCount("GetProjectLLMUsageBudgetWindow") != 0) {

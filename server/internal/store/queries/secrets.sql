@@ -66,6 +66,14 @@ SELECT s.* FROM instance_secret_bindings b JOIN secrets s ON s.tenant_id = b.ten
 WHERE b.tenant_id = $1 AND b.instance_id = $2
 ORDER BY s.name, s.id;
 
+-- name: ListInstanceSecretBindingViews :many
+SELECT s.id, s.scope, s.project_id, s.owner_id, s.name, s.type, s.env_name, s.file_name,
+       s.description, s.last4, s.allowed_project_ids, s.created_by, s.created_at, s.updated_at, s.purpose
+FROM instance_secret_bindings b
+JOIN secrets s ON s.tenant_id = b.tenant_id AND s.id = b.secret_id
+WHERE b.tenant_id = $1 AND b.instance_id = $2
+ORDER BY s.name, s.id;
+
 -- name: DeleteInstanceSecretBindings :exec
 DELETE FROM instance_secret_bindings WHERE tenant_id = $1 AND instance_id = $2;
 

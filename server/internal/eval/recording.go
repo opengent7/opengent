@@ -323,6 +323,25 @@ func (s *Service) LoadApprovedTenantFixture(ctx context.Context, tenantID, fixtu
 }
 
 func mapRecordedFixtureRow(r sqlc.EvalRecordedFixture) RecordedFixture {
+	return mapRecordedFixtureListRow(sqlc.ListEvalRecordedFixturesBySuiteRow{
+		ID:                 r.ID,
+		TenantID:           r.TenantID,
+		SuiteID:            r.SuiteID,
+		SourceTrialID:      r.SourceTrialID,
+		SourceKind:         r.SourceKind,
+		Name:               r.Name,
+		SecretScanStatus:   r.SecretScanStatus,
+		SecretScanFindings: r.SecretScanFindings,
+		ApprovedBy:         r.ApprovedBy,
+		ApprovedAt:         r.ApprovedAt,
+		FixtureDigest:      r.FixtureDigest,
+		CreatedBy:          r.CreatedBy,
+		CreatedAt:          r.CreatedAt,
+		UpdatedAt:          r.UpdatedAt,
+	})
+}
+
+func mapRecordedFixtureListRow(r sqlc.ListEvalRecordedFixturesBySuiteRow) RecordedFixture {
 	out := RecordedFixture{
 		ID:                 r.ID,
 		TenantID:           r.TenantID,

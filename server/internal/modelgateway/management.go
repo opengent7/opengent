@@ -21,10 +21,6 @@ const (
 	TierDedicated ManagementTier = "dedicated"
 )
 
-func ValidTier(t ManagementTier) bool {
-	return t == TierInference || t == TierSelf || t == TierDedicated
-}
-
 const (
 	CapabilityQuotaRead      = "quota.read"
 	CapabilityUsageReconcile = "usage.reconcile"

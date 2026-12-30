@@ -39,9 +39,13 @@ func checkDriverOffered(ctx context.Context, q *sqlc.Queries, driver string) err
 		WithDetails(map[string]any{"field": "sandbox.driver", "reason": "driver_not_offered"})
 }
 
+func (s *TargetService) effectiveCheckFor(driver string, settings []byte, c provider.SandboxCheck) provider.SandboxCheck {
+	d, _ := s.sandboxDriver(driver)
+	return sandbox.StrictCheck(d, sandbox.SettingsFrom(domain.ParseSandboxTargetSettings(settings)), c)
+}
+
 func (s *TargetService) effectiveCheck(cfg sqlc.TargetSandboxConfig, c provider.SandboxCheck) provider.SandboxCheck {
-	driver, _ := s.sandboxDriver(cfg.Driver)
-	return sandbox.StrictCheck(driver, sandbox.SettingsFrom(domain.ParseSandboxTargetSettings(cfg.Settings)), c)
+	return s.effectiveCheckFor(cfg.Driver, cfg.Settings, c)
 }
 
 func (s *TargetService) setSandboxSettings(ctx context.Context, q *sqlc.Queries, t sqlc.ExecutionTarget, p domain.SandboxTargetSettingsPatch,

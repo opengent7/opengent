@@ -49,7 +49,6 @@ type CredentialService struct {
 	pubsubDone        chan struct{}
 	pubsubReadyCh     chan struct{}
 	pubsubReadyClosed bool
-	ownedPubSubClose  func()
 
 	sweeperMu      sync.Mutex
 	sweeperStarted bool

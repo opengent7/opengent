@@ -15,18 +15,6 @@ const BackendVersion = "v1.0.0-rc.53"
 
 var BackendVersions = []string{BackendVersion, "v1.0.0-rc.44"}
 
-var ManagementScopes = map[string][]string{
-	modelgateway.CapabilityUsageRead:      {"usage:read"},
-	modelgateway.CapabilityUsageReconcile: {"usage:read"},
-	modelgateway.CapabilityPricingRead:    {},
-	modelgateway.CapabilityRoutesRead:     {"profile:read"},
-	modelgateway.CapabilityAccountsRead:   {"channel:read"},
-	modelgateway.CapabilityRoutesWrite:    {"channel:write", "group:write"},
-	modelgateway.CapabilityTokensIssue:    {"api_key:read", "api_key:write"},
-}
-
-const RevealScope = "api_key:reveal"
-
 var CapabilityTiers = map[string]modelgateway.ManagementTier{
 	modelgateway.CapabilityQuotaRead:      modelgateway.TierInference,
 	modelgateway.CapabilityUsageRead:      modelgateway.TierSelf,

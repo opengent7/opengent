@@ -16,7 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/stretchr/testify/require"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/eval"
@@ -220,9 +220,9 @@ func TestEvalProductionWiringEndToEnd(t *testing.T) {
 	_ = resp.Body.Close()
 	require.Equal(t, http.StatusOK, resp.StatusCode, string(gwBody))
 
-	proxy, err := app.NewCredentialProxy(gcfg, db, lp.built.CA, clock.Real{}, discard)
+	proxy, err := gatewayapp.NewCredentialProxy(gcfg, db, lp.built.CA, clock.Real{}, discard)
 	require.NoError(t, err)
-	entryHandler, err := app.NewModelKeyEntry(gcfg.ModelGateway, proxy, db, clock.Real{}, discard)
+	entryHandler, err := gatewayapp.NewModelKeyEntry(gcfg.ModelGateway, proxy, db, clock.Real{}, discard)
 	require.NoError(t, err)
 	entrySrv := httptest.NewServer(entryHandler)
 	t.Cleanup(entrySrv.Close)

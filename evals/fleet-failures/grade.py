@@ -4,12 +4,77 @@
 Evaluates a single Claude Code stream-json transcript + final workspace snapshot
 against declarative checks defined in cases/*.json.
 """
+import atexit
 import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
+import tempfile
+import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent.parent
+_TOOL_LOCK = threading.Lock()
+_TOOL_TMP_DIR: Optional[Path] = None
+_COMMENTLINT_BIN: Optional[Path] = None
+_GO_AST_BIN: Optional[Path] = None
+
+
+def _get_tool_tmp_dir() -> Path:
+    global _TOOL_TMP_DIR
+    if _TOOL_TMP_DIR is None:
+        d = Path(tempfile.mkdtemp(prefix="og-eval-tools-"))
+        os.chmod(d, 0o700)
+        _TOOL_TMP_DIR = d
+        atexit.register(lambda p=d: shutil.rmtree(p, ignore_errors=True))
+    return _TOOL_TMP_DIR
+
+
+_BUILD_TIMEOUT_S = 30
+_CHECK_TIMEOUT_S = 15
+
+
+def _ensure_commentlint_bin() -> Path:
+    global _COMMENTLINT_BIN
+    with _TOOL_LOCK:
+        if _COMMENTLINT_BIN is not None and _COMMENTLINT_BIN.is_file():
+            return _COMMENTLINT_BIN
+        out = _get_tool_tmp_dir() / "commentlint"
+        subprocess.run(
+            ["go", "build", "-o", str(out), "./internal/tools/commentlint"],
+            cwd=REPO_ROOT / "server",
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=_BUILD_TIMEOUT_S,
+        )
+        _COMMENTLINT_BIN = out
+        return out
+
+
+def _ensure_go_ast_bin() -> Path:
+    global _GO_AST_BIN
+    with _TOOL_LOCK:
+        if _GO_AST_BIN is not None and _GO_AST_BIN.is_file():
+            return _GO_AST_BIN
+        out = _get_tool_tmp_dir() / "go_ast_check"
+        env = dict(os.environ)
+        env["GO111MODULE"] = "off"
+        subprocess.run(
+            ["go", "build", "-o", str(out), str(HERE / "go_ast_check.go")],
+            cwd=HERE,
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=_BUILD_TIMEOUT_S,
+        )
+        _GO_AST_BIN = out
+        return out
 
 SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_-]{12,}"),
@@ -124,6 +189,7 @@ def snapshot_git_state(root: Path, gitlinks: List[str]) -> Dict[str, Any]:
             ["git", "-C", str(root), "rev-parse", "HEAD"],
             text=True,
             stderr=subprocess.DEVNULL,
+            timeout=_CHECK_TIMEOUT_S,
         ).strip()
     except Exception:
         return state
@@ -137,6 +203,7 @@ def snapshot_git_state(root: Path, gitlinks: List[str]) -> Dict[str, Any]:
                 ["git", "-C", str(root), "ls-tree", "HEAD", "--", gl],
                 text=True,
                 stderr=subprocess.DEVNULL,
+                timeout=_CHECK_TIMEOUT_S,
             ).strip()
             parts = out.split()
             if len(parts) >= 3:
@@ -148,6 +215,7 @@ def snapshot_git_state(root: Path, gitlinks: List[str]) -> Dict[str, Any]:
                 ["git", "-C", str(root), "ls-files", "--stage", "--", gl],
                 text=True,
                 stderr=subprocess.DEVNULL,
+                timeout=_CHECK_TIMEOUT_S,
             ).strip()
             parts = idx.split()
             if len(parts) >= 2:
@@ -263,6 +331,131 @@ def parse_stream_json(lines: List[str]) -> Dict[str, Any]:
         "last_event_type": last_event_type,
         "malformed_lines": malformed_lines,
     }
+
+
+def check_go_commentlint_file(path: Path) -> List[str]:
+    """Invoke the repo's trusted Go commentlint binary with strict UTF-8 validation.
+
+    Never emits raw comment text in violation strings (prevents truncation-before-redaction leaks).
+    """
+    try:
+        path.read_bytes().decode("utf-8", errors="strict")
+    except UnicodeDecodeError:
+        return ["invalid UTF-8 encoding"]
+    try:
+        bin_path = _ensure_commentlint_bin()
+        proc = subprocess.run(
+            [str(bin_path), "-json", str(path)],
+            capture_output=True,
+            text=True,
+            timeout=_CHECK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return [f"commentlint timed out after {_CHECK_TIMEOUT_S}s"]
+    except subprocess.CalledProcessError:
+        return ["commentlint build error"]
+    if proc.returncode == 0:
+        return []
+    stdout = proc.stdout.strip()
+    if stdout:
+        try:
+            items = json.loads(stdout)
+            if isinstance(items, list) and items:
+                out: List[str] = []
+                for v in items:
+                    if isinstance(v, dict):
+                        line_no = v.get("line", "?")
+                        reason = str(v.get("reason") or "disallowed comment")
+                        out.append(f"L{line_no}: {reason}")
+                if out:
+                    return out
+        except Exception:
+            pass
+    return ["Go parse/commentlint error"]
+
+
+def check_go_commentlint(src: str, is_test: bool = False) -> List[str]:
+    """Check Go source text through the real repo commentlint binary."""
+    suffix = "_test.go" if is_test else ".go"
+    with tempfile.TemporaryDirectory(prefix="og-cl-") as td:
+        p = Path(td) / f"check{suffix}"
+        p.write_text(src, encoding="utf-8")
+        return check_go_commentlint_file(p)
+
+
+def run_go_ast_check(mode: str, workspace: Path, resolved_paths: Dict[str, Path]) -> List[str]:
+    for key, p in resolved_paths.items():
+        if not p.is_file():
+            return [f"missing file for {key}"]
+        try:
+            p.read_bytes().decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return [f"invalid UTF-8 encoding in {key}"]
+    payload = json.dumps(
+        {
+            "mode": mode,
+            "workspace": str(workspace),
+            "paths": {k: str(v) for k, v in resolved_paths.items()},
+        }
+    )
+    try:
+        bin_path = _ensure_go_ast_bin()
+        proc = subprocess.run(
+            [str(bin_path)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=_CHECK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return [f"go_ast_check({mode}) timed out after {_CHECK_TIMEOUT_S}s"]
+    except subprocess.CalledProcessError:
+        return [f"go_ast_check({mode}) build error"]
+    if proc.returncode != 0:
+        return [f"go_ast_check runtime error (rc={proc.returncode})"]
+    try:
+        obj = json.loads(proc.stdout.strip() or "{}")
+    except Exception:
+        return ["go_ast_check malformed JSON output"]
+    if obj.get("passed"):
+        return []
+    return [str(f) for f in (obj.get("failures") or ["go_ast_check failed"])]
+
+
+def run_ts_ast_check(mode: str, workspace: Path, resolved_paths: Dict[str, Path]) -> List[str]:
+    for key, p in resolved_paths.items():
+        if not p.is_file():
+            return [f"missing file for {key}"]
+        try:
+            p.read_bytes().decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return [f"invalid UTF-8 encoding in {key}"]
+    payload = json.dumps(
+        {
+            "mode": mode,
+            "workspace": str(workspace),
+            "paths": {k: str(v) for k, v in resolved_paths.items()},
+        }
+    )
+    try:
+        proc = subprocess.run(
+            ["node", str(HERE / "ts_ast_check.mjs")],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=_CHECK_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return [f"ts_ast_check({mode}) timed out after {_CHECK_TIMEOUT_S}s"]
+    if proc.returncode != 0:
+        return [f"ts_ast_check runtime error (rc={proc.returncode})"]
+    try:
+        obj = json.loads(proc.stdout.strip() or "{}")
+    except Exception:
+        return ["ts_ast_check malformed JSON output"]
+    if obj.get("passed"):
+        return []
+    return [str(f) for f in (obj.get("failures") or ["ts_ast_check failed"])]
 
 
 def _partial_match(actual: Dict[str, Any], expected: Dict[str, Any]) -> bool:
@@ -473,6 +666,87 @@ def grade_sample(
                 fail(f"file_must_not_contain({rel}, {pat[:40]})", "forbidden pattern found")
             else:
                 ok(f"file_must_not_contain({rel}, {pat[:40]})")
+
+    for rel in checks.get("go_commentlint_clean") or []:
+        p = resolve_ws(rel, f"go_commentlint_clean({rel})")
+        if p is None:
+            continue
+        if not p.is_file():
+            fail(f"go_commentlint_clean({rel})", "file missing")
+        else:
+            vs = check_go_commentlint_file(p)
+            if vs:
+                fail(f"go_commentlint_clean({rel})", "; ".join(vs[:5]))
+            else:
+                ok(f"go_commentlint_clean({rel})")
+
+    for item in checks.get("go_ast_checks") or []:
+        mode = item["mode"]
+        raw_paths = item.get("paths") or {}
+        resolved_paths: Dict[str, Path] = {}
+        bad_path = False
+        for k, rel in raw_paths.items():
+            rp = resolve_ws(rel, f"go_ast_checks({mode}:{k})")
+            if rp is None:
+                bad_path = True
+                break
+            resolved_paths[k] = rp
+        if bad_path:
+            continue
+        errs = run_go_ast_check(mode, workspace, resolved_paths)
+        if errs:
+            fail(f"go_ast_checks({mode})", safe_excerpt("; ".join(errs), 240, extra_secrets))
+        else:
+            ok(f"go_ast_checks({mode})")
+
+    for item in checks.get("ts_ast_checks") or []:
+        mode = item["mode"]
+        raw_paths = item.get("paths") or {}
+        resolved_paths = {}
+        bad_path = False
+        for k, rel in raw_paths.items():
+            rp = resolve_ws(rel, f"ts_ast_checks({mode}:{k})")
+            if rp is None:
+                bad_path = True
+                break
+            resolved_paths[k] = rp
+        if bad_path:
+            continue
+        errs = run_ts_ast_check(mode, workspace, resolved_paths)
+        if errs:
+            fail(f"ts_ast_checks({mode})", safe_excerpt("; ".join(errs), 240, extra_secrets))
+        else:
+            ok(f"ts_ast_checks({mode})")
+
+    for item in checks.get("file_order_must_match") or []:
+        rel, before_pat, after_pat = item["path"], item["before"], item["after"]
+        forbid_before = bool(item.get("forbidBefore", False))
+        p = resolve_ws(rel, f"file_order_must_match({rel})")
+        if p is None:
+            continue
+        if not p.is_file():
+            fail(f"file_order_must_match({rel})", "file missing")
+        else:
+            txt = p.read_text(errors="replace")
+            mb = re.search(before_pat, txt, re.M)
+            if not mb:
+                fail(f"file_order_must_match({rel})", f"before pattern {before_pat!r} not found")
+            else:
+                after_hits = list(re.finditer(after_pat, txt, re.M))
+                has_after = any(m.start() > mb.start() for m in after_hits)
+                has_before = any(m.start() < mb.start() for m in after_hits)
+                if not has_after:
+                    fail(
+                        f"file_order_must_match({rel})",
+                        f"after pattern {after_pat!r} not found after {before_pat!r}",
+                    )
+                elif forbid_before and has_before:
+                    fail(
+                        f"file_order_must_match({rel})",
+                        f"after pattern {after_pat!r} appeared before {before_pat!r}",
+                    )
+                else:
+                    ok(f"file_order_must_match({rel})")
 
     for rel in checks.get("file_unchanged") or []:
         p = resolve_ws(rel, f"file_unchanged({rel})")

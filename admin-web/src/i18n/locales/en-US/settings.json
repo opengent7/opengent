@@ -11,7 +11,6 @@
   },
   "general": {
     "title": "General",
-    "description": "The tenant name and the default language and time zone for members.",
     "name": "Name",
     "slug": "Slug",
     "slugHelp": "Used in URLs and the OIDC login address. It cannot be changed after creation.",
@@ -20,7 +19,6 @@
   },
   "branding": {
     "title": "Branding",
-    "description": "The display name, primary color and logos are used in this tenant's admin console and clients.",
     "displayName": "Display name",
     "primaryColor": "Primary color",
     "pickColor": "Pick a color",
@@ -43,12 +41,9 @@
   },
   "sso": {
     "title": "Single sign-on",
-    "description": "Members sign in with your organization's identity provider: standard OIDC, Feishu, DingTalk or WeCom.",
     "enabled": "Enable single sign-on",
     "issuer": "Issuer",
     "issuerHelp": "OIDC issuer URL of the identity provider (HTTPS).",
-    "clientId": "Client ID",
-    "clientSecret": "Client secret",
     "keepSecret": "Leave empty to keep (ends in {last4})",
     "secretRequiredOnChange": "Re-enter the client secret after changing the identity provider, issuer, or app / corp ID.",
     "mappings": "Role mappings",
@@ -63,7 +58,6 @@
     "callbackUrl": "Callback URL",
     "loginUrl": "Login URL",
     "setupUrlHelp": "Register the callback URL in your identity provider app first, then fill in the credentials below and save.",
-    "copy": "Copy {what}",
     "test": "Test connection",
     "saveBeforeTest": "Save changes before testing",
     "testOk": "Connection test succeeded",
@@ -101,7 +95,6 @@
   },
   "security": {
     "title": "Security",
-    "description": "Set sandbox isolation levels, member capability (Skill / MCP) boundaries and controlled-access rules. T3 runtime limits and related settings are under Agents & Access Policy / T3 managed policy.",
     "minSandbox": "Minimum sandbox level",
     "minSandboxHelp": "An instance runs at whichever is stronger: its size level or the tenant minimum.",
     "memberCapabilities": "Members can add their own skills / MCP servers",
@@ -129,17 +122,14 @@
     "modelVirtualKeysHelp": "When on, members and service accounts can issue model API keys for their projects and use published route groups through the model gateway from outside instances, such as local clients, scripts and CI. Usage is attributed to them and the project. When off, keys cannot be issued or rotated and existing keys stop working immediately, until it is turned back on.",
     "modelVirtualKeysLocalRelayWarning": "Caution: on an unmanaged personal desktop that holds model API keys, a member could also enable a third-party relay and drive the machine from another device. Tenants with strict compliance needs should keep this off and require OpenGent Web, or a managed desktop build with local environments disabled.",
     "modelVirtualKeyMaxTTL": "Maximum model API key lifetime (days)",
-    "modelVirtualKeyMaxTTLHelp": "The longest lifetime offered when issuing or rotating (1–365 days). The default is 30 days, capped by this value. Applies to future issuance and rotation only.",
     "modelVirtualKeyMaxTTLInvalid": "Enter a whole number of days between 1 and 365."
   },
   "plan": {
-    "title": "Plan & usage",
     "defaultName": "Default plan",
     "description": "Current plan: {plan}"
   },
   "maintenance": {
     "title": "Maintenance window",
-    "description": "Scheduled upgrades restart idle instances only within this window ({timezone}). Without a window, they wait for the next start.",
     "enabled": "Enable maintenance window",
     "days": "Start days",
     "start": "Start time",
@@ -206,7 +196,6 @@
   },
   "selfService": {
     "title": "Available plans",
-    "description": "After switching, the new plan's quotas apply immediately. Quotas the platform set separately are unaffected. Billing is not involved.",
     "current": "Current plan",
     "switch": "Switch plan",
     "confirm": "Switch to {plan}? Plan quotas apply immediately and existing quota overrides remain.",
@@ -214,7 +203,6 @@
   },
   "runtimeSwitches": {
     "title": "Instance and runtime behavior",
-    "description": "Choose between platform defaults and the alternatives for the browser IDE, sandbox rebuilds and the model gateway. Defaults keep the current behavior.",
     "ideTerminalEnv": "IDE terminal environment",
     "ideTerminalProxyOnly": "Proxy settings only (default)",
     "ideTerminalInheritT3": "Same environment as T3",
@@ -238,7 +226,6 @@
   },
   "alerts": {
     "title": "Alert channels",
-    "description": "Send alerts such as budget limits, failover exhaustion, provider cooldowns, model sync being disabled or failed key rotations to a webhook, Slack, Feishu, DingTalk or email.",
     "create": "Add channel",
     "edit": "Edit {name}",
     "searchPlaceholder": "Search by name, host, or recipient…",
@@ -313,7 +300,6 @@
   },
   "otlp": {
     "title": "OTLP telemetry export",
-    "description": "Export model request records and token and latency metrics (OpenTelemetry GenAI, OTLP/HTTP JSON). Prompts and responses are never exported unless you turn that on below.",
     "create": "Add exporter",
     "edit": "Edit {name}",
     "empty": "No OTLP exporters configured",

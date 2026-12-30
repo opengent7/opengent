@@ -108,7 +108,7 @@ func TestAccessLogRecordsFinalHTTPStatus(t *testing.T) {
 			logs := make(chan string, 1)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var buf bytes.Buffer
-				accessLog(slog.New(slog.NewJSONHandler(&buf, nil)), nil, tt.handler).ServeHTTP(w, r)
+				accessLogWithDemote(slog.New(slog.NewJSONHandler(&buf, nil)), nil, true, tt.handler).ServeHTTP(w, r)
 				logs <- buf.String()
 			}))
 			defer srv.Close()

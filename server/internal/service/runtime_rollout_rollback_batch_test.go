@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -61,7 +60,6 @@ type fakeRollbackFinalizeDB struct {
 	rollout      *sqlc.RuntimeRollout
 	rows         []sqlc.RuntimeRolloutInstance
 	opStatuses   map[rollbackBatchOpKey]string
-	dbLatency    time.Duration
 	lockErr      error
 	listRowsErr  error
 	batchErr     func(callIdx int, tenantID string, ids []string) error
@@ -72,8 +70,6 @@ type fakeRollbackFinalizeDB struct {
 	batchCalls       []rollbackBatchQueryCall
 	getOpCalls       atomic.Int64
 	batchQueryCount  atomic.Int64
-	totalQueryCount  atomic.Int64
-	colsScanned      atomic.Int64
 	updatedStatus    string
 	updatedSummary   RuntimeRolloutRollbackSummary
 	updateCallCount  int
@@ -83,31 +79,13 @@ type fakeRollbackFinalizeDB struct {
 	recordQueryOrder bool
 }
 
-func (f *fakeRollbackFinalizeDB) sleepDB(ctx context.Context) error {
-	if f.dbLatency <= 0 {
-		return nil
-	}
-	t := time.NewTimer(f.dbLatency)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
-}
-
 func (f *fakeRollbackFinalizeDB) recordOp(name string) {
 	if f.recordQueryOrder {
 		f.queryOrder = append(f.queryOrder, name)
 	}
 }
 
-func (f *fakeRollbackFinalizeDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if err := f.sleepDB(ctx); err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	f.totalQueryCount.Add(1)
+func (f *fakeRollbackFinalizeDB) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	if strings.HasPrefix(sql, "-- name: InsertAuditLog ") {
 		f.recordOp("InsertAuditLog")
 		f.auditCallCount++
@@ -126,11 +104,7 @@ func (f *fakeRollbackFinalizeDB) Exec(ctx context.Context, sql string, args ...a
 	return pgconn.CommandTag{}, errors.New("unexpected Exec: " + sql)
 }
 
-func (f *fakeRollbackFinalizeDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if err := f.sleepDB(ctx); err != nil {
-		return nil, err
-	}
-	f.totalQueryCount.Add(1)
+func (f *fakeRollbackFinalizeDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 	switch {
 	case strings.HasPrefix(sql, "-- name: ListRuntimeRolloutInstancesForRollout "):
 		f.recordOp("ListRuntimeRolloutInstancesForRollout")
@@ -156,7 +130,6 @@ func (f *fakeRollbackFinalizeDB) Query(ctx context.Context, sql string, args ...
 				out = append(out, sqlc.ListOperationStatusesByIDsRow{ID: id, Status: st})
 			}
 		}
-		f.colsScanned.Add(int64(len(out) * 2))
 		return &opStatusRows{rows: out, idx: -1, err: f.batchRowsErr}, nil
 
 	default:
@@ -164,11 +137,7 @@ func (f *fakeRollbackFinalizeDB) Query(ctx context.Context, sql string, args ...
 	}
 }
 
-func (f *fakeRollbackFinalizeDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if err := f.sleepDB(ctx); err != nil {
-		return rolloutStructRow{err: err}
-	}
-	f.totalQueryCount.Add(1)
+func (f *fakeRollbackFinalizeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	switch {
 	case strings.HasPrefix(sql, "-- name: LockRuntimeRollout "):
 		f.recordOp("LockRuntimeRollout")
@@ -193,9 +162,7 @@ func (f *fakeRollbackFinalizeDB) QueryRow(ctx context.Context, sql string, args 
 			return rolloutStructRow{err: pgx.ErrNoRows}
 		}
 		op := sqlc.Operation{ID: opID, TenantID: tenantID, Status: st}
-		vals := rolloutStructValues(op)
-		f.colsScanned.Add(int64(len(vals)))
-		return rolloutStructRow{vals: vals}
+		return rolloutStructRow{vals: rolloutStructValues(op)}
 
 	case strings.HasPrefix(sql, "-- name: UpdateRuntimeRolloutRollbackProgress "):
 		f.recordOp("UpdateRuntimeRolloutRollbackProgress")
@@ -783,132 +750,5 @@ func TestFinalizeRollbackProgressEarlyExitsAndErrorPropagation(t *testing.T) {
 		if db.auditCallCount != 0 {
 			t.Fatalf("auditCallCount = %d, want 0", db.auditCallCount)
 		}
-	})
-}
-
-func (s *RuntimeRolloutService) legacyFinalizeRollbackProgress(ctx context.Context, rolloutID string) error {
-	return s.store.WithScope(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries) error {
-		r, err := q.LockRuntimeRollout(ctx, rolloutID)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && r.RollbackStatus != domain.RuntimeRolloutRollbackRollingBack) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		rows, err := q.ListRuntimeRolloutInstancesForRollout(ctx, sqlc.ListRuntimeRolloutInstancesForRolloutParams{RolloutID: r.ID})
-		if err != nil {
-			return err
-		}
-		var activeRolloutOps int64
-		for _, row := range rows {
-			if row.Status != "upgrading" || !row.OperationID.Valid {
-				continue
-			}
-			if row.RollbackState == domain.RuntimeRolloutRollbackStateFailed && row.RollbackReason == "operation_timeout_manual_recovery" {
-				continue
-			}
-			op, oerr := q.GetOperation(ctx, sqlc.GetOperationParams{TenantID: row.TenantID, ID: row.OperationID.String})
-			if errors.Is(oerr, pgx.ErrNoRows) {
-				continue
-			}
-			if oerr != nil {
-				return oerr
-			}
-			if op.Status == lifecycle.OpStatusPending || op.Status == lifecycle.OpStatusRunning {
-				activeRolloutOps++
-			}
-		}
-		summary := summarizeRollback(rows)
-		summaryRaw, err := json.Marshal(summary)
-		if err != nil {
-			return err
-		}
-		done := rollbackFinished(summary, activeRolloutOps)
-		nextStatus := domain.RuntimeRolloutRollbackRollingBack
-		if done {
-			nextStatus = domain.RuntimeRolloutRollbackRolledBack
-		}
-		if _, err := q.UpdateRuntimeRolloutRollbackProgress(ctx, sqlc.UpdateRuntimeRolloutRollbackProgressParams{
-			ID:              r.ID,
-			RollbackStatus:  nextStatus,
-			RollbackSummary: summaryRaw,
-		}); err != nil {
-			return err
-		}
-		if !done {
-			return nil
-		}
-		return s.audit.Record(ctx, q, audit.Entry{
-			ActorType: audit.ActorSystem, ActorID: "system",
-			Action: "completeRuntimeRolloutRollback", ResourceType: "runtime_rollout", ResourceID: r.ID,
-			Params: map[string]any{"runtime_version_id": r.RuntimeVersionID, "summary": summary},
-		})
-	})
-}
-
-func BenchmarkFinalizeRollbackProgress100UpgradingInstances(b *testing.B) {
-	rows := make([]sqlc.RuntimeRolloutInstance, 100)
-	ops := make(map[rollbackBatchOpKey]string, 100)
-	for i := range 100 {
-		opID := fmt.Sprintf("op_%03d", i)
-		rows[i] = sqlc.RuntimeRolloutInstance{
-			TenantID:      "tnt_1",
-			RolloutID:     "rro_1",
-			InstanceID:    fmt.Sprintf("ins_%03d", i),
-			Status:        "upgrading",
-			OperationID:   text(opID),
-			RollbackState: domain.RuntimeRolloutRollbackStateSkippedNotApplied,
-		}
-		status := lifecycle.OpStatusSucceeded
-		if i == 99 {
-			status = lifecycle.OpStatusRunning
-		}
-		ops[rollbackBatchOpKey{tenantID: "tnt_1", opID: opID}] = status
-	}
-
-	runBench := func(b *testing.B, latency time.Duration, legacy bool) {
-		db := &fakeRollbackFinalizeDB{
-			rollout:    baseRollingBackRollout(),
-			rows:       rows,
-			opStatuses: ops,
-			dbLatency:  latency,
-		}
-		svc, _ := newTestRollbackService(db)
-		ctx := b.Context()
-		b.ReportAllocs()
-		b.ResetTimer()
-		for range b.N {
-			db.batchCalls = db.batchCalls[:0]
-			var err error
-			if legacy {
-				err = svc.legacyFinalizeRollbackProgress(ctx, "rro_1")
-			} else {
-				err = svc.finalizeRollbackProgress(ctx, "rro_1")
-			}
-			if err != nil {
-				b.Fatal(err)
-			}
-		}
-		b.StopTimer()
-		n := float64(b.N)
-		opQueries := float64(db.batchQueryCount.Load()+db.getOpCalls.Load()) / n
-		totalQueries := float64(db.totalQueryCount.Load()) / n
-		colsScanned := float64(db.colsScanned.Load()) / n
-		b.ReportMetric(opQueries, "op_queries/op")
-		b.ReportMetric(totalQueries, "sql_queries/op")
-		b.ReportMetric(colsScanned, "op_cols_scanned/op")
-	}
-
-	b.Run("in_memory/before_n_plus_1_get_operation", func(b *testing.B) {
-		runBench(b, 0, true)
-	})
-	b.Run("in_memory/after_batch_list_operation_statuses", func(b *testing.B) {
-		runBench(b, 0, false)
-	})
-	b.Run("rtt_200us/before_n_plus_1_get_operation", func(b *testing.B) {
-		runBench(b, 200*time.Microsecond, true)
-	})
-	b.Run("rtt_200us/after_batch_list_operation_statuses", func(b *testing.B) {
-		runBench(b, 200*time.Microsecond, false)
 	})
 }

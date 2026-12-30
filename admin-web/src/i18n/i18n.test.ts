@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 
 import {
-  bootNamespacesForPath,
   createFastICU,
   detectLocale,
   i18n,
@@ -159,16 +158,9 @@ describe("zod messages follow the interface language without blocking boot or lo
 });
 
 describe("namespace-split routing and selective locale switching", () => {
-  it("maps auth and dashboard routes to minimal boot namespaces", () => {
-    expect(bootNamespacesForPath("/admin/login")).toEqual(["common", "auth"]);
-    expect(bootNamespacesForPath("/admin/sso/verify")).toEqual(["common", "auth"]);
-    expect(bootNamespacesForPath("/admin/t/acme")).toEqual([
-      "common",
-      "nav",
-      "shell",
-      "status",
-      "dashboard",
-    ]);
+  it("maps auth and dashboard routes to minimal namespaces", () => {
+    expect(routeNamespacesForPath("/admin/login")).toEqual(["common", "auth"]);
+    expect(routeNamespacesForPath("/admin/sso/verify")).toEqual(["common", "auth"]);
     expect(routeNamespacesForPath("/admin/t/acme")).toEqual([
       "common",
       "nav",

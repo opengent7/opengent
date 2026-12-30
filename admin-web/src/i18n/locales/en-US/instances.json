@@ -8,9 +8,7 @@
   "hibernateColdStartNotice": "Hibernating on this sandbox platform stops the sandbox. Files are kept, but processes start again on wake.",
   "capabilityDisabled": {
     "hibernate_unsupported": "This machine does not support hibernation.",
-    "snapshot_unsupported": "This machine does not support workspace snapshots.",
-    "fork_unsupported": "This machine does not support instance forking.",
-    "port_preview_unsupported": "This machine does not support port preview."
+    "snapshot_unsupported": "This machine does not support workspace snapshots."
   },
   "rebuildWarning": {
     "title": "Rebuild stopped to protect your data",
@@ -67,7 +65,6 @@
     "button": "New instance",
     "browseTemplates": "Browse custom images",
     "title": "Create instance",
-    "description": "Launch a new T3 workspace instance in a project.",
     "submit": "Create instance",
     "created": "Creating instance {name}",
     "backToList": "Instances",
@@ -286,11 +283,9 @@
   "operation": {
     "id": "Operation ID",
     "listTitle": "Operations",
-    "listDescription": "View the status and results of instance operations.",
     "allStatuses": "All statuses",
     "allActors": "All actors",
     "title": "Operation details",
-    "description": "Execution status for operation {id}.",
     "view": "View details",
     "pollFailed": "Could not confirm operation status for “{name}”",
     "type": "Operation",
@@ -321,7 +316,6 @@
       "pending": "Cancelling…"
     },
     "backToInstance": "Back to instance",
-    "backToInstances": "Back to instances",
     "backToOperations": "Back to operations",
     "types": {
       "create": "Create",
@@ -398,7 +392,6 @@
   },
   "secretBindings": {
     "title": "Secret bindings",
-    "description": "Choose the environment variable or file secrets this instance can use. Only the running instance can read their plaintext.",
     "restartNotice": "Secret binding changes take effect after the next restart.",
     "empty": "No bindable secrets are available in this project.",
     "updated": "Instance secret bindings updated",
@@ -416,7 +409,6 @@
   },
   "agentVersions": {
     "title": "Agent CLI versions",
-    "description": "Upgrades take effect on the next start, wake, or restart. The latest available version depends on policy.",
     "resolved": "Current",
     "selected": "Selected",
     "delivered": "Delivered",
@@ -471,7 +463,6 @@
   },
   "snapshots": {
     "title": "Snapshots",
-    "description": "Encrypted workspace snapshots that can be restored during a rebuild.",
     "empty": "No snapshots yet",
     "columns": {
       "created": "Created",
@@ -496,11 +487,9 @@
     "referenced": "references {size}"
   },
   "upgrade": {
-    "description": "Running instances restart. Stopped or hibernated instances apply the version on their next start.",
     "version": "Target Runtime version",
     "defaultVersion": "{version} (platform default)",
     "currentVersion": "{version} (current)",
-    "sameVersion": "Choose a Runtime different from the current and pending versions.",
     "noChanges": "Choose a different Runtime version or switch the custom image.",
     "customImage": "Custom image",
     "customImageHelp": "Switch to a custom image available in this project, or back to the platform standard image. Workspace data is kept.",
@@ -519,7 +508,6 @@
     "confirmNextStart": "Upgrade {name} to Runtime {version}? It will take effect on next start."
   },
   "rebuildFallback": {
-    "title": "Restore from an earlier snapshot?",
     "description": "The current data of {name} couldn't be backed up. Continuing restores the latest snapshot to new volumes. Later changes stay on the old volumes, which an administrator can export.",
     "confirm": "Restore snapshot",
     "failed": "{name} needs confirmation to restore an earlier snapshot"
@@ -535,7 +523,6 @@
   },
   "activity": {
     "title": "Activity",
-    "description": "Instance operations and recent state changes. Session content is not included.",
     "tabs": {
       "operations": "Operations",
       "events": "Events"
@@ -556,7 +543,6 @@
   },
   "logs": {
     "title": "Runtime logs",
-    "description": "Recent instance system logs, without session content. Cleared on restart. Viewing is audited.",
     "load": "View logs",
     "refresh": "Refresh",
     "notRunning": "Runtime logs are available while the instance is running.",

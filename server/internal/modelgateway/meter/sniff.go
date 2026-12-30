@@ -1923,19 +1923,8 @@ func (s *Sniffer) parseJSON(b []byte) bool {
 				if sawAntDeltaText || deltaType.equals("text_delta") || deltaType.equals("thinking_delta") || deltaType.equals("input_json_delta") {
 					s.firstContent = time.Now()
 				}
-			} else if evType.equals("content_block_start") && len(rawContentBlock) > 0 && rawContentBlock[0] == '{' {
-				var cbBuf [8]wire.TopLevelField
-				if cbn, _, cbok := wire.ScanTopLevelFields(rawContentBlock, cbBuf[:]); cbok {
-					for i := range cbn {
-						cbf := &cbBuf[i]
-						if cbf.KeyEqualFold(rawContentBlock, "type") {
-							if bt, ok := decodeRawStr(rawContentBlock[cbf.ValStart:cbf.ValEnd]); ok && (bt.equals("tool_use") || bt.equals("server_tool_use")) {
-								s.firstContent = time.Now()
-								break
-							}
-						}
-					}
-				}
+			} else if evType.equals("content_block_start") && isAnthropicContentBlockStartContent(rawContentBlock) {
+				s.firstContent = time.Now()
 			}
 		}
 		if !s.sse {
@@ -2289,6 +2278,48 @@ func isResponsesContentEventRaw(t rawStr) bool {
 		return isResponsesContentEvent(t.escaped)
 	}
 	return isResponsesContentEvent(string(t.plain))
+}
+
+func isAnthropicContentBlockStartContent(raw []byte) bool {
+	if len(raw) == 0 || raw[0] != '{' {
+		return false
+	}
+	var cbBuf [8]wire.TopLevelField
+	cbn, cbOver, cbok := wire.ScanTopLevelFields(raw, cbBuf[:])
+	if !cbok {
+		return false
+	}
+	if !cbOver {
+		var (
+			blockType rawStr
+			typeSeen  int
+			fallback  bool
+		)
+		for i := range cbn {
+			cbf := &cbBuf[i]
+			if !cbf.KeyEqualFold(raw, "type") {
+				continue
+			}
+			typeSeen++
+			if typeSeen > 1 || cbf.HasEscape || !cbf.KeyEquals(raw, "type") {
+				fallback = true
+				break
+			}
+			bt, ok := decodeRawStr(raw[cbf.ValStart:cbf.ValEnd])
+			if !ok {
+				fallback = true
+				break
+			}
+			blockType = bt
+		}
+		if !fallback {
+			return typeSeen == 1 && (blockType.equals("tool_use") || blockType.equals("server_tool_use"))
+		}
+	}
+	var cb struct {
+		Type string `json:"type"`
+	}
+	return json.Unmarshal(raw, &cb) == nil && (cb.Type == "tool_use" || cb.Type == "server_tool_use")
 }
 
 func isAnthropicContentEvent(evType, blockType, deltaType, text, thinking, partialJSON string) bool {

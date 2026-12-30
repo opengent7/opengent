@@ -99,16 +99,6 @@ func Classify(err error) ErrorClass {
 	}
 }
 
-func IsQuotaExhausted(err error) bool {
-	var e *Error
-	return errors.As(err, &e) && e.QuotaExhausted
-}
-
-func IsSlowStart(err error) bool {
-	var e *Error
-	return errors.As(err, &e) && e.SlowStart
-}
-
 func IsTokenExpired(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.TokenExpired

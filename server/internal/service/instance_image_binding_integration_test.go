@@ -150,7 +150,7 @@ func TestInstanceImageBindingGC(t *testing.T) {
 						if err != nil {
 							return err
 						}
-						_, err = lifecycle.ResolveTargetImage(ctx, q, cur)
+						_, err = lifecycle.ResolveTargetImage(ctx, q, cur, "")
 						return err
 					})
 				}
@@ -257,7 +257,7 @@ func checkArchBindingBeforeGC(ctx context.Context, t *testing.T, db *store.Store
 	require.NoError(t, db.WithScopeTx(ctx, scope, func(q *sqlc.Queries, tx pgx.Tx) error {
 		cur, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: inst.TenantID, ID: inst.ID})
 		require.NoError(t, err)
-		bound, err := lifecycle.ResolveTargetImage(ctx, q, cur)
+		bound, err := lifecycle.ResolveTargetImage(ctx, q, cur, "")
 		require.NoError(t, err)
 		require.Equal(t, chosen, bound.CustomImageBuildID.String)
 		require.Equal(t, ref, bound.Image)

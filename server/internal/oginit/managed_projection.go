@@ -245,11 +245,6 @@ func (a *AgentExec) readManagedProjection(ctx context.Context, expected *domain.
 	return nil, errProjectionUnconfirmed
 }
 
-func fetchManagedProjection(ctx context.Context, port int, token string, expected *domain.ManagedProjection) (*domain.PolicyReceipt, error) {
-	receipt, _, err := fetchManagedProjectionWithClient(ctx, NewT3LoopbackClient(10*time.Second), port, token, expected)
-	return receipt, err
-}
-
 func fetchManagedProjectionWithClient(ctx context.Context, client *http.Client, port int, token string, expected *domain.ManagedProjection) (*domain.PolicyReceipt, int, error) {
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d%s", port, managedProjectionEndpoint)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)

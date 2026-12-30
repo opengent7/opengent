@@ -18,7 +18,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
@@ -230,7 +230,7 @@ func TestCredentialSubstitution(t *testing.T) {
 		Secrets:      config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 		ModelGateway: config.ModelGateway{Enabled: true},
 	}
-	stop, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
+	stop, _, err := gatewayapp.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, discard)
 	if err != nil {
 		t.Fatal(err)
 	}

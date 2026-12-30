@@ -1639,11 +1639,11 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	resM1 := okRes(opMultiBase + ".1")
 	_, _, _ = aEv.recordResultForReplayOpts(ctx, "ins_o1_multi", 50, resM1, false, false, false, false)
 	if recDup, _, _ := aEv.recordResultForReplayOpts(ctx, "ins_o1_multi", 50, errRes(opMultiBase+".1", "PROVIDER_ERROR"), false, false, false, false); recDup {
-		t.Fatal("O1: duplicate exact-same-attempt failure must NOT overwrite Ok=true")
+		t.Fatal("duplicate exact-same-attempt failure must NOT overwrite Ok=true")
 	}
 	aEv.markResultDelivered("ins_o1_multi", resM1)
 	if recM2, _, _ := aEv.recordResultForReplayOpts(ctx, "ins_o1_multi", 51, errRes(opMultiBase+".2", "UNSCHEDULABLE"), false, false, false, false); !recM2 {
-		t.Fatal("O1: multi-phase same-op failure opA.2 after delivered opA.1(Ok=true) must be recorded")
+		t.Fatal("multi-phase same-op failure opA.2 after delivered opA.1(Ok=true) must be recorded")
 	}
 
 	k8sDel := fake.NewClientBuilder().WithScheme(scheme).Build()
@@ -1655,14 +1655,14 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := storeOld.Save(ctx, ResultSnapshot{}); !errors.Is(err, ErrResultStoreFenced) {
-		t.Fatalf("O2: Save after ConfigMap deletion = %v, want ErrResultStoreFenced", err)
+		t.Fatalf("Save after ConfigMap deletion = %v, want ErrResultStoreFenced", err)
 	}
 	storeNew := NewConfigMapResultStore(k8sDel, k8sDel, "opengent-system", DefaultResultStoreConfigMap).WithLeaderContext(ctx)
 	if _, err := storeNew.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := storeOld.Save(ctx, ResultSnapshot{}); !errors.Is(err, ErrResultStoreFenced) {
-		t.Fatalf("O2: deposed epoch-1 leader Save after recreate = %v, want ErrResultStoreFenced", err)
+		t.Fatalf("deposed epoch-1 leader Save after recreate = %v, want ErrResultStoreFenced", err)
 	}
 
 	aPrio, _ := newAgent(newFake())
@@ -1671,7 +1671,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	seedOpResult(aPrio, "ins_zzzz_durable_last", false, true, &trackedOperatorResult{res: okRes(opCMMiss), durableRequired: true})
 	seedOpResult(aPrio, "ins_zzzz_durable_pend", true, false, &trackedOperatorResult{res: errRes(opCMStale, provider.CodeStaleStop), durableRequired: true})
 	if prioList := aPrio.snapshotReplay(true); len(prioList) != 4 || prioList[0].instanceID != "ins_zzzz_durable_pend" || prioList[1].instanceID != "ins_zzzz_durable_last" {
-		t.Fatalf("O3: durable entries must precede non-durable entries: %+v", prioList)
+		t.Fatalf("durable entries must precede non-durable entries: %+v", prioList)
 	}
 
 	leaderCtx, cancelLeader := context.WithCancel(ctx)
@@ -1687,11 +1687,11 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	select {
 	case <-waitDone:
 	case <-time.After(2 * time.Second):
-		t.Fatal("O4: agent.Wait() hung after leaderCtx cancellation")
+		t.Fatal("agent.Wait() hung after leaderCtx cancellation")
 	}
 	for _, m := range sHang.take() {
 		if r := m.GetResult(); r != nil {
-			t.Fatalf("O4: leaderCtx cancellation emitted spurious OperationResult: %+v", r)
+			t.Fatalf("leaderCtx cancellation emitted spurious OperationResult: %+v", r)
 		}
 	}
 
@@ -1699,7 +1699,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	aFenced := newStoreAgent(ctx, t, newFake(), &failingResultStore{failErr: ErrResultStoreFenced}, sFenced)
 	execCtrl(ctx, aFenced, stopCtrl(ids.New(ids.Operation)+".1", "ins_r5_fenced", ids.New(ids.Operation), true, 20))
 	if got := sFenced.take(); len(got) != 0 {
-		t.Fatalf("R5-1: fenced leader emitted %d messages, want 0", len(got))
+		t.Fatalf("fenced leader emitted %d messages, want 0", len(got))
 	}
 
 	bCtx, bCancel := context.WithCancel(ctx)
@@ -1715,20 +1715,20 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	select {
 	case <-relDone:
 	case <-time.After(time.Second):
-		t.Fatal("R5-2: sendReliable hung after leaderCtx cancellation")
+		t.Fatal("sendReliable hung after leaderCtx cancellation")
 	}
 
 	nowMS := uint64(time.Now().UTC().UnixMilli()) //nolint:gosec // 正数毫秒时间戳
 	opSameA, opSameB := makeOpAt(nowMS, 0x31)+".1", makeOpAt(nowMS, 0x32)+".1"
 	_, _, _ = aEv.recordResultForReplayOpts(ctx, "ins_r5_n1_guard", 20, okRes(opSameB), false, false, false, false)
 	if recN1, _, _ := aEv.recordResultForReplayOpts(ctx, "ins_r5_n1_guard", 0, errRes(opSameA, "PROVIDER_ERROR"), false, false, false, false); recN1 {
-		t.Fatal("R5-4: unfenced N-1 result must NOT overwrite undelivered fenced pendingResults")
+		t.Fatal("unfenced N-1 result must NOT overwrite undelivered fenced pendingResults")
 	}
 	resN1Deliv := okRes(opSameA)
 	_, _, _ = aEv.recordResultForReplayOpts(ctx, "ins_r5_same_ms_stale", 0, resN1Deliv, false, false, false, false)
 	aEv.markResultDelivered("ins_r5_same_ms_stale", resN1Deliv)
 	if recFencedStale, _, _ := aEv.recordResultForReplayOpts(ctx, "ins_r5_same_ms_stale", 20, errRes(opSameB, provider.CodeStaleStop), false, false, false, false); !recFencedStale {
-		t.Fatal("R5-4: same-ms fenced STALE_STOP must replace delivered unfenced N-1 LastResult")
+		t.Fatal("same-ms fenced STALE_STOP must replace delivered unfenced N-1 LastResult")
 	}
 
 	infoCtx, infoCancel := context.WithCancel(ctx)
@@ -1746,11 +1746,11 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	}
 	infoCancel()
 	if got := aInfo.NodeInfo(); got != nil {
-		t.Fatalf("R6-2: canceled leader NodeInfo() = %+v, want nil", got)
+		t.Fatalf("canceled leader NodeInfo() = %+v, want nil", got)
 	}
 	select {
 	case <-infoCalled:
-		t.Fatal("R6-2: NodeInfo() invoked info callback after leaderCtx cancellation")
+		t.Fatal("NodeInfo() invoked info callback after leaderCtx cancellation")
 	default:
 	}
 
@@ -1783,12 +1783,12 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	<-npEntered
 	aNP.HandleControl(ctx, stopCtrl(opBadStop, "ins_r7_no_preempt", "", true, 6))
 	time.Sleep(30 * time.Millisecond)
-	assertNoPreempted(t, aNP, "ins_r7_no_preempt", "R7-2 protected Stop empty expected_run_op_id")
+	assertNoPreempted(t, aNP, "ins_r7_no_preempt", "protected Stop empty expected_run_op_id")
 	close(npRelease)
 	aNP.Wait()
 	msgsNP := sNP.take()
-	assertOpOK(t, findOpResult(msgsNP, opNP), opNP, "R7-2 live Ensure")
-	assertOpErr(t, findOpResult(msgsNP, opBadStop), provider.CodeStopNotDispatched, "R7-2 bad Stop")
+	assertOpOK(t, findOpResult(msgsNP, opNP), opNP, "live Ensure")
+	assertOpErr(t, findOpResult(msgsNP, opBadStop), provider.CodeStopNotDispatched, "bad Stop")
 
 	fR8 := newFake()
 	opR8Ens, opR8Stop := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
@@ -1801,10 +1801,10 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	aR8 := newStoreAgent(ctx, t, fR8, cmR8, &failingOnceSender{fail: true})
 	execCtrl(ctx, aR8, stopCtrl(opR8Stop, "ins_r8_ambig", opBaseFromAttempt(opR8Ens), true, 20))
 	if len(cmR8.lastSaved.Pending) != 0 {
-		t.Fatalf("R8-1: ambiguous Stop TIMEOUT persisted to Pending: %+v", cmR8.lastSaved.Pending)
+		t.Fatalf("ambiguous Stop TIMEOUT persisted to Pending: %+v", cmR8.lastSaved.Pending)
 	}
 	if items := aR8.snapshotReplay(true); len(items) != 0 {
-		t.Fatalf("R8-1: snapshotReplay(true) leaked unconfirmed Stop TIMEOUT: %+v", items)
+		t.Fatalf("snapshotReplay(true) leaked unconfirmed Stop TIMEOUT: %+v", items)
 	}
 	sR8 := &failingOnceSender{}
 	aR8.SetSender(sR8)
@@ -1813,9 +1813,9 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	fR8.items["ins_r8_ambig"] = makeCR("ins_r8_ambig", opR8Stop, false, v1alpha1.PhaseStopped, opR8Stop)
 	fR8.mu.Unlock()
 	if rep := aR8.Reconcile(ctx); rep == nil {
-		t.Fatal("R8-1: Reconcile returned nil")
+		t.Fatal("Reconcile returned nil")
 	}
-	assertOpOK(t, findOpResult(sR8.take(), opR8Stop), opR8Stop, "R8-1 Reconcile promoted Stop")
+	assertOpOK(t, findOpResult(sR8.take(), opR8Stop), opR8Stop, "Reconcile promoted Stop")
 
 	fR9 := newFake()
 	opR9E1, opR9S1 := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
@@ -1825,7 +1825,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	cmR9 := &recordingResultStore{}
 	aR9 := newStoreAgent(ctx, t, fR9, cmR9, &failingOnceSender{})
 	execCtrl(ctx, aR9, stopCtrl(opR9S1, "ins_r9_gone", opBaseFromAttempt(opR9E1), true, 30))
-	assertSavedLastDurableOK(t, cmR9, "ins_r9_gone", "", "R9-1 ErrNotFound promotion")
+	assertSavedLastDurableOK(t, cmR9, "ins_r9_gone", "", "ErrNotFound promotion")
 
 	nowMeta := metav1.Now()
 	opR9E2, opR9S2 := ids.New(ids.Operation)+".1", ids.New(ids.Operation)+".1"
@@ -1843,7 +1843,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	}
 	fR9.mu.Unlock()
 	execCtrl(ctx, aR9, stopCtrl(opR9S2, "ins_r9_deleting", opBaseFromAttempt(opR9E2), true, 31))
-	assertSavedLastDurableOK(t, cmR9, "ins_r9_deleting", "", "R9-2 deleting CR Stop")
+	assertSavedLastDurableOK(t, cmR9, "ins_r9_deleting", "", "deleting CR Stop")
 
 	aR9Ev, _ := newAgent(newFake())
 	seedOpResult(aR9Ev, "ins_durable_keep", false, true, &trackedOperatorResult{res: okRes(opR9S1), fenceSeq: 1, durableRequired: true})
@@ -1857,7 +1857,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	_, stillKept := aR9Ev.lastResults["ins_durable_keep"]
 	aR9Ev.mu.Unlock()
 	if !stillKept {
-		t.Fatal("R9-3: non-durable pending storm evicted delivered durableRequired lastResults entry")
+		t.Fatal("non-durable pending storm evicted delivered durableRequired lastResults entry")
 	}
 
 	fR10 := newFake()
@@ -1871,26 +1871,26 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	aR10 := newStoreAgent(ctx, t, fR10, cmR10, sR10)
 	execCtrl(ctx, aR10, stopCtrl(opR10S, "ins_r10_withhold", opBaseFromAttempt(opR10E), true, 40))
 	if r := findOpResult(sR10.take(), opR10S); r != nil {
-		t.Fatalf("R10-1: reportOperation sent premature error while CR stopping: %+v", r)
+		t.Fatalf("reportOperation sent premature error while CR stopping: %+v", r)
 	}
 	fR10.mu.Lock()
 	fR10.items["ins_r10_withhold"] = makeCR("ins_r10_withhold", opR10S, false, v1alpha1.PhaseStopped, opR10S)
 	fR10.findDirectHook = notFoundDirectHook
 	fR10.mu.Unlock()
 	if rep := aR10.Reconcile(ctx); rep == nil {
-		t.Fatal("R10-3: Reconcile returned nil")
+		t.Fatal("Reconcile returned nil")
 	}
-	assertSavedLastDurableOK(t, cmR10, "ins_r10_withhold", "", "R10-3 stale informer cache")
+	assertSavedLastDurableOK(t, cmR10, "ins_r10_withhold", "", "stale informer cache")
 	aR10.reportOperationWithRun(ctx, "ins_r10_withhold", "", 40, errRes(opR10S, "TIMEOUT"), true, false, false, true)
 	if _, lr10 := getTracked(aR10, "ins_r10_withhold"); lr10 == nil || !lr10.durableRequired || !lr10.res.GetOk() {
-		t.Fatalf("R10-2: duplicate Stop downgraded durableRequired on persisted Ok=true: %+v", lr10)
+		t.Fatalf("duplicate Stop downgraded durableRequired on persisted Ok=true: %+v", lr10)
 	}
 
 	opR11SND := ids.New(ids.Operation) + ".1"
 	_, _, _ = aR10.recordResultForReplayOpts(ctx, "ins_r11_snd", 50, errRes(opR11SND, provider.CodeStopNotDispatched), true, false, false, true)
 	_, _, _ = aR10.recordResultForReplayOpts(ctx, "ins_r11_snd", 50, errRes(opR11SND, "TIMEOUT"), false, false, true, true)
 	if _, sndLast := getTracked(aR10, "ins_r11_snd"); sndLast == nil || sndLast.res.GetErrorCode() != provider.CodeStopNotDispatched || sndLast.ambiguousStopErr {
-		t.Fatalf("R11-P2-2: ambiguous TIMEOUT clobbered durable STOP_NOT_DISPATCHED: %+v", sndLast)
+		t.Fatalf("ambiguous TIMEOUT clobbered durable STOP_NOT_DISPATCHED: %+v", sndLast)
 	}
 
 	sR11 := &failingOnceSender{}
@@ -1900,19 +1900,19 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		res: okRes(opR11Dup), fenceSeq: 60, persisted: true, durableRequired: true,
 	})
 	aR11FailCM.reportOperationWithRun(ctx, "ins_r11_dup_ok", "", 60, errRes(opR11Dup, "TIMEOUT"), true, false, false, true)
-	assertOpOK(t, findOpResult(sR11.take(), opR11Dup), opR11Dup, "R11-P2-3 persisted durable Ok=true on Save err")
+	assertOpOK(t, findOpResult(sR11.take(), opR11Dup), opR11Dup, "persisted durable Ok=true on Save err")
 
 	aR11FailCM.reportOperationWithRun(ctx, "ins_r11_dup_ok", "", 60, errRes(opR11Dup, provider.CodeStopNotDispatched), true, false, false, false)
 	aR11FailCM.reportOperationWithRun(ctx, "ins_r11_dup_ok", "", 60, okRes(opR11Dup), true, false, false, false)
 	okCountR12 := 0
 	for _, m := range sR11.take() {
 		if r := m.GetResult(); r != nil && r.GetOperationId() == opR11Dup {
-			assertOpOK(t, r, opR11Dup, "R12-1/R12-2 cached persisted Ok=true")
+			assertOpOK(t, r, opR11Dup, "cached persisted Ok=true")
 			okCountR12++
 		}
 	}
 	if okCountR12 != 2 {
-		t.Fatalf("R12-1/R12-2: expected 2 Ok=true results, got %d", okCountR12)
+		t.Fatalf("expected 2 Ok=true results, got %d", okCountR12)
 	}
 
 	fR12 := newFake()
@@ -1925,9 +1925,9 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	})
 	execCtrl(ctx, aR12, stopCtrl(opR12S, "ins_r12_snd_shortcircuit", opBaseFromAttempt(opR12E), true, 70))
 	if !fR12.items["ins_r12_snd_shortcircuit"].Spec.Running {
-		t.Fatal("R12-3: duplicate Stop after cached STOP_NOT_DISPATCHED mutated live running CR!")
+		t.Fatal("duplicate Stop after cached STOP_NOT_DISPATCHED mutated live running CR!")
 	}
-	assertOpErr(t, findOpResult(sR12.take(), opR12S), provider.CodeStopNotDispatched, "R12-3 cached STOP_NOT_DISPATCHED")
+	assertOpErr(t, findOpResult(sR12.take(), opR12S), provider.CodeStopNotDispatched, "cached STOP_NOT_DISPATCHED")
 
 	aR11FailCM.mu.Lock()
 	aR11FailCM.pendingResults["ins_r11_dup_ok"] = &trackedOperatorResult{
@@ -1935,14 +1935,14 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	}
 	aR11FailCM.mu.Unlock()
 	aR11FailCM.reportOperationWithRun(ctx, "ins_r11_dup_ok", "", 60, okRes(opR11Dup), true, false, false, false)
-	assertOpOK(t, findOpResult(sR11.take(), opR11Dup), opR11Dup, "R13-P1-1 split pending/last")
+	assertOpOK(t, findOpResult(sR11.take(), opR11Dup), opR11Dup, "split pending/last")
 
 	aR11FailCM.mu.Lock()
 	aR11FailCM.reconcileSavedSnapshotLocked(ResultSnapshot{}, "")
 	evictedLast := aR11FailCM.lastResults["ins_r11_dup_ok"]
 	aR11FailCM.mu.Unlock()
 	if evictedLast == nil || evictedLast.persisted {
-		t.Fatalf("R13-P1-2: reconcileSavedSnapshotLocked failed to clear persisted: %+v", evictedLast)
+		t.Fatalf("reconcileSavedSnapshotLocked failed to clear persisted: %+v", evictedLast)
 	}
 
 	fR13P := newFake()
@@ -1955,7 +1955,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	<-r13Entered
 	aR13P.HandleControl(ctx, stopCtrl(opR13OldStop, "ins_r13_no_preempt_ok", "", false, 10))
 	time.Sleep(20 * time.Millisecond)
-	assertNoPreempted(t, aR13P, "ins_r13_no_preempt_ok", "R13-P2-1 duplicate cached Ok=true Stop")
+	assertNoPreempted(t, aR13P, "ins_r13_no_preempt_ok", "duplicate cached Ok=true Stop")
 	close(r13Release)
 	aR13P.Wait()
 
@@ -1963,7 +1963,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 		&trackedOperatorResult{res: okRes(opSameB), fenceSeq: 0},
 		opSameA, 10, errRes(opSameA, provider.CodeStopNotDispatched), false, true,
 	) {
-		t.Fatal("R13-P2-2: delayed same-ms STOP_NOT_DISPATCHED overwrote undelivered pendingResults")
+		t.Fatal("delayed same-ms STOP_NOT_DISPATCHED overwrote undelivered pendingResults")
 	}
 
 	fR14 := newFake()
@@ -1976,13 +1976,13 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	})
 	execCtrl(ctx, aR14, stopCtrl(opR14Base+".1", "ins_r14_superseded", opBaseFromAttempt(opR14E), true, 20))
 	if !fR14.items["ins_r14_superseded"].Spec.Running {
-		t.Fatal("R14-P1-1: delayed op_R.1 bypassed single-slot cache and stopped live CR!")
+		t.Fatal("delayed op_R.1 bypassed single-slot cache and stopped live CR!")
 	}
-	assertOpErr(t, findOpResult(sR14.take(), opR14Base+".1"), "ATTEMPT_SUPERSEDED", "R14-P1-1 delayed op_R.1")
+	assertOpErr(t, findOpResult(sR14.take(), opR14Base+".1"), "ATTEMPT_SUPERSEDED", "delayed op_R.1")
 
 	seedOpResult(aR14, "ins_r14_failclosed", true, false, &trackedOperatorResult{res: okRes(opSameB), fenceSeq: 0})
 	aR14.reportOperationWithRun(ctx, "ins_r14_failclosed", "", 10, errRes(opSameA, provider.CodeStopNotDispatched), true, false, false, false)
-	assertOpErr(t, findOpResult(sR14.take(), opSameA), "STATE_PERSIST_ERROR", "R14-P1-2 !canPend durable Stop")
+	assertOpErr(t, findOpResult(sR14.take(), opSameA), "STATE_PERSIST_ERROR", "!canPend durable Stop")
 
 	opR14Up := ids.New(ids.Operation) + ".1"
 	seedOpResult(aR14, "ins_r14_upgrade", true, false, &trackedOperatorResult{
@@ -1995,10 +1995,10 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	}, "")
 	aR14.mu.Unlock()
 	if !drifted {
-		t.Fatal("R14-P2-1: reconcileSavedSnapshotLocked failed to detect same-opID TIMEOUT->Ok=true drift")
+		t.Fatal("reconcileSavedSnapshotLocked failed to detect same-opID TIMEOUT->Ok=true drift")
 	}
 	if !aR14.markResultDeliveredInMemory("ins_r14_upgrade", okRes(opR14Up)) {
-		t.Fatal("R14-P2-1: markResultDeliveredInMemory must return true when replacing persisted Pending entry")
+		t.Fatal("markResultDeliveredInMemory must return true when replacing persisted Pending entry")
 	}
 
 	opR15E, opR15S := makeOpAt(nowMS+20, 0x81)+".1", makeOpAt(nowMS+15, 0x82)+".1"
@@ -2006,7 +2006,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	aR15 := newStoreAgent(ctx, t, newFake(), cmR15, sR15)
 	seedOpResult(aR15, "ins_r15_skew_n1", false, true, &trackedOperatorResult{res: okRes(opR15E)})
 	execCtrl(ctx, aR15, stopCtrl(opR15S, "ins_r15_skew_n1", opBaseFromAttempt(opR15E), true, 10))
-	assertSavedLastDurableOK(t, cmR15, "ins_r15_skew_n1", opR15S, "R15-P1 skewed Stop targeting N-1 Ensure")
+	assertSavedLastDurableOK(t, cmR15, "ins_r15_skew_n1", opR15S, "skewed Stop targeting N-1 Ensure")
 
 	opR15P2 := ids.New(ids.Operation) + ".1"
 	seedOpResult(aR15, "ins_r15_promo_flush", true, false, &trackedOperatorResult{
@@ -2014,7 +2014,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	})
 	aR15.reconcileSettledStops(ctx, []v1alpha1.AgentInstance{*makeCR("ins_r15_promo_flush", opR15P2, false, v1alpha1.PhaseStopped, opR15P2)})
 	if !aR15.markResultDeliveredInMemory("ins_r15_promo_flush", okRes(opR15P2)) {
-		t.Fatal("R15-P2: reconcileSettledStops dropped storeHasPending=true on non-durable promotion")
+		t.Fatal("reconcileSettledStops dropped storeHasPending=true on non-durable promotion")
 	}
 
 	seedOpResult(aR15, "ins_r16_undeliv_target", true, false, &trackedOperatorResult{res: okRes(opR15E)})
@@ -2022,7 +2022,7 @@ func TestOperatorReplayEvictionOrderingAndDurableConfigMapStore(t *testing.T) {
 	aR15.reportOperationWithRun(ctx, "ins_r16_undeliv_target", opBaseFromAttempt(opR15E), 10, &tunnelv1.OperationResult{
 		OperationId: opR15S, Ok: false, ErrorCode: provider.CodeStopNotDispatched, Message: "transient 503",
 	}, true, false, false, false)
-	assertOpErr(t, findOpResult(sR15.take(), opR15S), provider.CodeStopNotDispatched, "R16-P2 targeted STOP_NOT_DISPATCHED")
+	assertOpErr(t, findOpResult(sR15.take(), opR15S), provider.CodeStopNotDispatched, "targeted STOP_NOT_DISPATCHED")
 }
 
 type recordingResultStore struct {

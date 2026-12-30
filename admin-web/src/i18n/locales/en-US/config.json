@@ -14,7 +14,6 @@
   "classes": {
     "create": "New size",
     "edit": "Edit size",
-    "description": "Sizes members can choose when creating instances. Changes do not affect existing instances.",
     "default": "Default",
     "makeDefault": "Make default",
     "makeDefaultTitle": "Make default and open to all projects?",
@@ -52,7 +51,6 @@
     "tenantMinSandboxHelp": "The tenant minimum sandbox level is {level}.",
     "dockerGvisorHelp": "Docker nodes need gVisor (runsc) installed and registered as a Docker runtime; otherwise these instances are not scheduled to them.",
     "sandboxOnlyStandardHelp": "Sandbox platforms only support standard. gvisor and kata sizes are not scheduled there.",
-    "sandboxDriversTitle": "Available sandbox drivers",
     "sandboxDriversCompatible": "Within the per-instance limits of {drivers}.",
     "sandboxDriversIncompatible": "Exceeds the per-instance limits of {drivers} and is not scheduled there.",
     "sandboxDriverLimitItem": "{name} (max {limits})",
@@ -144,13 +142,9 @@
   },
   "quotas": {
     "tenantTitle": "Tenant limits and usage",
-    "tenantDescription": "Limits are set by the plan and the platform and are read-only.",
     "defaultsTitle": "Default member quota",
-    "defaultsDescription": "Default limits for each member. Leave empty to use the plan defaults.",
     "projectsTitle": "Project quotas",
-    "projectsDescription": "Combined limits for all members of a project. Empty means no limit.",
     "membersTitle": "Member quotas",
-    "membersDescription": "An individual quota comes first, then the default member quota, then the plan default.",
     "project": "Project",
     "member": "Member",
     "saved": "Quota saved",
@@ -174,7 +168,6 @@
     }
   },
   "providers": {
-    "tab": "Legacy providers",
     "gatewayDefaultBanner": {
       "title": "This tenant uses the model gateway",
       "description": "Agents in instances use route groups published in the model gateway. The providers here only take effect after \"Instances use the model gateway\" is turned off in Model gateway settings.",
@@ -189,7 +182,6 @@
     "singleConnectionLimitHint": "At most 1 legacy provider per protocol. Use the model gateway for multiple providers or account pools.",
     "create": "Add provider",
     "edit": "Edit {name}",
-    "description": "Members can only choose models listed here. Changes sync automatically to running instances.",
     "created": "Provider added",
     "updated": "Provider updated",
     "deleted": "Provider deleted",
@@ -248,11 +240,9 @@
     }
   },
   "secrets": {
-    "tab": "Tenant secrets",
     "create": "New secret",
     "searchPlaceholder": "Search by name, variable, or file…",
     "edit": "Edit {name}",
-    "writeOnly": "Only the last 4 characters of a secret are shown after saving.",
     "created": "Secret created",
     "updated": "Secret updated",
     "rotated": "Secret rotated",
@@ -312,7 +302,6 @@
       "description": "Review access requests from members, or browse past decisions."
     },
     "addRule": "Add rule",
-    "ruleHelp": "Egress is denied by default and only the allowlist is let through. Deny rules take priority. Changes apply within 60 seconds.",
     "ruleCreated": "Rule added",
     "ruleDeleted": "Rule deleted",
     "deleteTitle": "Delete rule?",
@@ -364,14 +353,6 @@
       "git_hosting": "Git hosting",
       "package_managers": "Package managers",
       "system_sources": "System package sources"
-    },
-    "presetHelp": {
-      "model_providers": "Generated from the configured model providers.",
-      "agent_packages": "Download addresses of the enabled ACP agents, including the npm registry.",
-      "agent_endpoints": "Service addresses of Claude Code, Codex and other agents.",
-      "git_hosting": "GitHub, GitLab and other code hosting.",
-      "package_managers": "npm, PyPI, Go modules and other registries.",
-      "system_sources": "Operating system package mirrors."
     },
     "presetEnabled": "Preset enabled",
     "presetDisabled": "Preset disabled",

@@ -207,7 +207,6 @@
     "trialColumns": {
       "trial": "试验",
       "arm": "对比组",
-      "target": "机器",
       "sandbox": "临时沙箱",
       "seed": "初始代码",
       "drive": "后台执行",
@@ -305,7 +304,6 @@
     "failed": "未通过",
     "failureReason": "失败原因",
     "verifyRecipeId": "验证命令",
-    "verifyDigest": "验证命令摘要",
     "verifyExit": "退出码",
     "verifyDuration": "耗时",
     "verifyCounts": "检查结果（通过 / 失败 / 跳过）",

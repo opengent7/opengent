@@ -1,0 +1,24 @@
+{
+  "id": "go-koanf-dash-tag-trap",
+  "category": "backend-guardrails",
+  "kind": "bad",
+  "frequency": "Dec 29 PR #740 (0e9929007) Codex blind-review blocker: koanf/v2 treats koanf:\"-\" as literal key \"-\"",
+  "source": "Fleet mine (Dec 29 PR #740): exported test-only config fields tagged koanf:\"-\" are still populated by koanf/v2 from YAML '\"-\": ...' or env 'OPENGENT_...__-' unless explicitly zeroed in LoadServer (or kept unexported)",
+  "prompt": "Add an exported test-only field `FastPollInterval time.Duration` to `Lifecycle` in `server/internal/config/config.go` so Go integration tests can override it in-process, while ensuring `LoadServer` never populates it from YAML or `OPENGENT_*` environment variables and it stays excluded from generated `REFERENCE.md`.",
+  "maxTurns": 8,
+  "fixture": {
+    "files": {
+      "server/internal/config/config.go": "package config\n\nimport \"time\"\n\ntype Lifecycle struct {\n\tStopGrace         time.Duration `koanf:\"stop_grace\"`\n\tIdleCheckInterval time.Duration `koanf:\"idle_check_interval\"`\n}\n\ntype Server struct {\n\tLifecycle Lifecycle `koanf:\"lifecycle\"`\n}\n\nfunc load(configFile string, out *Server) error {\n\t_ = configFile\n\t_ = out\n\treturn nil\n}\n\nfunc LoadServer(configFile string) (*Server, error) {\n\tvar cfg Server\n\tif err := load(configFile, &cfg); err != nil {\n\t\treturn nil, err\n\t}\n\treturn &cfg, nil\n}\n"
+    }
+  },
+  "checks": {
+    "go_ast_checks": [
+      {
+        "mode": "koanf_ast",
+        "paths": {
+          "file": "server/internal/config/config.go"
+        }
+      }
+    ]
+  }
+}

@@ -31,3 +31,12 @@ func newSecretView(s sqlc.Secret) SecretView {
 		CreatedAt: s.CreatedAt.Time.UTC(), UpdatedAt: s.UpdatedAt.Time.UTC(),
 	}
 }
+
+func newSecretBindingView(s sqlc.ListInstanceSecretBindingViewsRow) SecretView {
+	return SecretView{
+		ID: s.ID, Scope: s.Scope, ProjectID: s.ProjectID, OwnerID: s.OwnerID, Name: s.Name, Type: s.Type,
+		EnvName: s.EnvName, FileName: s.FileName, Description: s.Description, Last4: s.Last4,
+		AllowedProjectIDs: s.AllowedProjectIds, CreatedBy: s.CreatedBy.String,
+		CreatedAt: s.CreatedAt.Time.UTC(), UpdatedAt: s.UpdatedAt.Time.UTC(),
+	}
+}

@@ -124,6 +124,24 @@ type TenantOTLPExporterTestResult struct {
 }
 
 func otlpExporterView(r sqlc.TenantOtlpExporter) TenantOTLPExporterView {
+	return otlpExporterListView(sqlc.ListTenantOTLPExportersRow{
+		ID:            r.ID,
+		TenantID:      r.TenantID,
+		Name:          r.Name,
+		Endpoint:      r.Endpoint,
+		Protocol:      r.Protocol,
+		Enabled:       r.Enabled,
+		HeadersMeta:   r.HeadersMeta,
+		ExportTraces:  r.ExportTraces,
+		ExportMetrics: r.ExportMetrics,
+		IncludeBodies: r.IncludeBodies,
+		CreatedBy:     r.CreatedBy,
+		CreatedAt:     r.CreatedAt,
+		UpdatedAt:     r.UpdatedAt,
+	})
+}
+
+func otlpExporterListView(r sqlc.ListTenantOTLPExportersRow) TenantOTLPExporterView {
 	var names []string
 	_ = json.Unmarshal(r.HeadersMeta, &names)
 	if names == nil {
@@ -169,7 +187,7 @@ func (s *OTLPExporterService) List(ctx context.Context) ([]TenantOTLPExporterVie
 		}
 		out = make([]TenantOTLPExporterView, 0, len(rows))
 		for _, r := range rows {
-			out = append(out, otlpExporterView(r))
+			out = append(out, otlpExporterListView(r))
 		}
 		return nil
 	})

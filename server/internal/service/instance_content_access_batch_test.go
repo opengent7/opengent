@@ -26,38 +26,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errContentAccessBatchQueued = errors.New("test: content access query queued into batch")
-
-type contentAccessCapturedQuery struct {
-	query string
-	args  []any
-}
-
-type contentAccessCaptureRow struct{}
-
-func (contentAccessCaptureRow) Scan(_ ...any) error { return errContentAccessBatchQueued }
-
-type contentAccessCaptureDBTX struct {
-	queries []contentAccessCapturedQuery
-}
-
-func (c *contentAccessCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, contentAccessCapturedQuery{query: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errContentAccessBatchQueued
-}
-
-func (c *contentAccessCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, contentAccessCapturedQuery{query: sql, args: append([]any(nil), args...)})
-	return nil, errContentAccessBatchQueued
-}
-
-func (c *contentAccessCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, contentAccessCapturedQuery{query: sql, args: append([]any(nil), args...)})
-	return contentAccessCaptureRow{}
-}
 
 type contentAccessReplayRow struct {
 	inner   pgx.Row
@@ -72,77 +43,29 @@ func (r contentAccessReplayRow) Scan(dest ...any) error {
 	return err
 }
 
-type contentAccessReplayDBTX struct {
+type contentAccessAbortTrackDBTX struct {
 	db        *contentAccessFakeDB
-	captured  []contentAccessCapturedQuery
-	used      int
-	txAborted bool
+	txAborted *bool
 }
 
-func (r *contentAccessReplayDBTX) next(sql string) (contentAccessCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return contentAccessCapturedQuery{}, fmt.Errorf("store.WithScopeReadBatch: step issued more queries than queued (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	if q.query != sql {
-		return contentAccessCapturedQuery{}, fmt.Errorf("store.WithScopeReadBatch: replay SQL mismatch: got %q, want %q", sql, q.query)
-	}
-	return q, nil
+func (d *contentAccessAbortTrackDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	return d.db.Exec(ctx, sql, args...)
 }
 
-func (r *contentAccessReplayDBTX) Exec(ctx context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.next(sql)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.query, q.args...)
+func (d *contentAccessAbortTrackDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	return d.db.Query(ctx, sql, args...)
 }
 
-func (r *contentAccessReplayDBTX) Query(ctx context.Context, sql string, _ ...any) (pgx.Rows, error) {
-	q, err := r.next(sql)
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.query, q.args...)
-}
-
-func (r *contentAccessReplayDBTX) QueryRow(ctx context.Context, sql string, _ ...any) pgx.Row {
-	q, err := r.next(sql)
-	if err != nil {
-		return instanceErrorRow{err: err}
-	}
+func (d *contentAccessAbortTrackDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	return contentAccessReplayRow{
-		inner: r.db.QueryRow(ctx, q.query, q.args...),
+		inner: d.db.QueryRow(ctx, sql, args...),
 		onError: func(error) {
-			r.txAborted = true
+			*d.txAborted = true
 		},
 	}
 }
 
-type contentAccessCountingDBTX struct {
-	db     *contentAccessFakeDB
-	onCall func()
-}
-
-func (c *contentAccessCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *contentAccessCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *contentAccessCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type contentAccessFakeDB struct {
-	skipHistory bool
-
 	accessRow sqlc.GetInstanceAccessRowRow
 	accessErr error
 
@@ -183,11 +106,11 @@ func (db *contentAccessFakeDB) QueryRow(ctx context.Context, query string, args 
 		return instanceErrorRow{err: err}
 	}
 	db.queries.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.sqls = append(db.sqls, query)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.sqls = append(db.sqls, query)
+	db.mu.Unlock()
+
 	switch {
 	case strings.Contains(query, "-- name: GetInstanceAccessRow "):
 		if db.accessErr != nil {
@@ -310,11 +233,11 @@ func (db *contentAccessFakeDB) QueryRow(ctx context.Context, query string, args 
 		if len(args) > 0 {
 			rtID, _ = args[0].(string)
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.runtimeArgCalled = append(db.runtimeArgCalled, rtID)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.runtimeArgCalled = append(db.runtimeArgCalled, rtID)
+		db.mu.Unlock()
+
 		if db.runtimeVersionErr != nil {
 			return instanceErrorRow{err: db.runtimeVersionErr}
 		}
@@ -328,9 +251,7 @@ func (db *contentAccessFakeDB) QueryRow(ctx context.Context, query string, args 
 }
 
 type contentAccessBaseStore struct {
-	db          *contentAccessFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *contentAccessFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -344,9 +265,6 @@ type contentAccessBaseStore struct {
 
 func (s *contentAccessBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *contentAccessBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -360,13 +278,13 @@ func (s *contentAccessBaseStore) WithScope(ctx context.Context, scope store.Scop
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	if err := fn(sqlc.New(&contentAccessCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }})); err != nil {
+	if err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }})); err != nil {
 		return err
 	}
 	s.addRTT(1)
@@ -394,65 +312,28 @@ func (s *contentAccessBatchStore) WithScopeReadBatch(ctx context.Context, scope 
 		return nil
 	}
 	scope.ReadOnly = true
-
-	capDB := &contentAccessCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	var txAborted bool
+	if err := storetest.RunReadBatch(&contentAccessAbortTrackDBTX{db: s.db, txAborted: &txAborted}, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errContentAccessBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
-
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	call := s.batchCalls.Add(1)
-	if !s.skipHistory {
+		call := s.batchCalls.Add(1)
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	if s.directBatchErr != nil {
-		if err := s.directBatchErr(scope, call); err != nil {
-			s.addRTT(1)
-			return err
+		if s.directBatchErr != nil {
+			if err := s.directBatchErr(scope, call); err != nil {
+				s.addRTT(1)
+				return err
+			}
 		}
+		s.addRTT(1)
+		return nil
+	}, steps...); err != nil {
+		return err
 	}
-
-	s.addRTT(1)
-
-	repDB := &contentAccessReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	if s.simulatePGCommitRollback && repDB.txAborted {
+	if s.simulatePGCommitRollback && txAborted {
 		return fmt.Errorf("commit tx: %w", pgx.ErrTxCommitRollback)
 	}
 	return nil

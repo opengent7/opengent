@@ -22,97 +22,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errEvalReadBatchQueued = errors.New("test: sqlc query queued into eval read batch")
-
-type evalCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type evalCaptureDBTX struct {
-	queries []evalCapturedQuery
-}
-
-func (c *evalCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, evalCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errEvalReadBatchQueued
-}
-
-func (c *evalCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, evalCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errEvalReadBatchQueued
-}
-
-func (c *evalCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, evalCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return evalCaptureRow{}
-}
-
-type evalCaptureRow struct{}
-
-func (evalCaptureRow) Scan(_ ...any) error { return errEvalReadBatchQueued }
-
-type evalReplayDBTX struct {
-	db       *evalReadFakeDB
-	captured []evalCapturedQuery
-	used     int
-}
-
-func (r *evalReplayDBTX) nextCaptured() (evalCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return evalCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *evalReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *evalReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *evalReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return evalStructRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type evalCountingDBTX struct {
-	db     *evalReadFakeDB
-	onCall func()
-}
-
-func (c *evalCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *evalCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *evalCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 func scanEvalStructFields(val any, dest ...any) error {
 	rv := reflect.ValueOf(val)
@@ -183,8 +95,7 @@ type evalInstanceKey struct {
 }
 
 type evalReadFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	suites    map[string]sqlc.EvalSuite
 	runs      map[string]sqlc.EvalRun
@@ -213,9 +124,6 @@ type evalReadFakeDB struct {
 }
 
 func (db *evalReadFakeDB) recordSQL(query string) {
-	if db.skipHistory {
-		return
-	}
 	name := query
 	if nl := strings.IndexByte(query, '\n'); nl >= 0 {
 		name = query[:nl]
@@ -323,11 +231,9 @@ func (db *evalReadFakeDB) Query(ctx context.Context, query string, args ...any) 
 		}
 		tenantID, _ := args[0].(string)
 		projectID, _ := args[1].(string)
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.lastListProjectID = projectID
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.lastListProjectID = projectID
+		db.mu.Unlock()
 		out := make([]sqlc.EvalSuite, 0, len(db.suites))
 		for _, s := range db.suites {
 			if s.TenantID != tenantID {
@@ -389,20 +295,35 @@ func (db *evalReadFakeDB) Query(ctx context.Context, query string, args ...any) 
 		}
 		tenantID, _ := args[0].(string)
 		suiteID, _ := args[1].(string)
-		out := make([]sqlc.EvalRecordedFixture, 0, len(db.fixtures))
+		out := make([]sqlc.ListEvalRecordedFixturesBySuiteRow, 0, len(db.fixtures))
 		for _, f := range db.fixtures {
 			if f.TenantID == tenantID && f.SuiteID == suiteID {
-				out = append(out, f)
+				out = append(out, sqlc.ListEvalRecordedFixturesBySuiteRow{
+					ID:                 f.ID,
+					TenantID:           f.TenantID,
+					SuiteID:            f.SuiteID,
+					SourceTrialID:      f.SourceTrialID,
+					SourceKind:         f.SourceKind,
+					Name:               f.Name,
+					SecretScanStatus:   f.SecretScanStatus,
+					SecretScanFindings: f.SecretScanFindings,
+					ApprovedBy:         f.ApprovedBy,
+					ApprovedAt:         f.ApprovedAt,
+					FixtureDigest:      f.FixtureDigest,
+					CreatedBy:          f.CreatedBy,
+					CreatedAt:          f.CreatedAt,
+					UpdatedAt:          f.UpdatedAt,
+				})
 			}
 		}
-		return &evalStructRows[sqlc.EvalRecordedFixture]{rows: out}, nil
+		return &evalStructRows[sqlc.ListEvalRecordedFixturesBySuiteRow]{rows: out}, nil
 
 	case strings.Contains(query, "-- name: ListPendingAsyncEvalTrials :many"):
 		if db.listPendingErr != nil {
 			return nil, db.listPendingErr
 		}
 		if len(args) > 0 {
-			if ts, ok := args[0].(pgtype.Timestamptz); ok && !db.skipHistory {
+			if ts, ok := args[0].(pgtype.Timestamptz); ok {
 				db.mu.Lock()
 				db.lastStaleBefore = ts
 				db.mu.Unlock()
@@ -484,9 +405,7 @@ func (db *evalReadFakeDB) QueryRow(ctx context.Context, query string, args ...an
 }
 
 type evalReadBaseStore struct {
-	db          *evalReadFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *evalReadFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -501,9 +420,6 @@ type evalReadBaseStore struct {
 
 func (s *evalReadBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *evalReadBaseStore) WithScope(ctx context.Context, scope store.Scope, fn func(*sqlc.Queries) error) error {
@@ -511,13 +427,11 @@ func (s *evalReadBaseStore) WithScope(ctx context.Context, scope store.Scope, fn
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
 	s.addRTT(1)
-	err := fn(sqlc.New(&evalCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -547,57 +461,18 @@ func (s *evalReadBatchStore) WithScopeReadBatch(ctx context.Context, scope store
 	s.inBatch.Store(true)
 	defer s.inBatch.Store(false)
 
-	capDB := &evalCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errEvalReadBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
-
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
+		s.batchCalls.Add(1)
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
-
-	repDB := &evalReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type evalStoreMode struct {
@@ -897,7 +772,7 @@ func TestTenantGetRun_MissingRunPrecedenceAndJoinErrors(t *testing.T) {
 				if errors.Is(err, step2Err) {
 					t.Fatalf("Step 2 error leaked ahead of missing run NotFound: %v", err)
 				}
-				if errors.Is(err, errEvalReadBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("batch capture sentinel leaked: %v", err)
 				}
 				assertEvalScope(t, base, mode, store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: true}, 2)
@@ -955,7 +830,7 @@ func TestTenantGetRun_MissingRunPrecedenceAndJoinErrors(t *testing.T) {
 						if !errors.Is(err, tc.wantErr) {
 							t.Fatalf("TenantGetRun err = %v, want %v", err, tc.wantErr)
 						}
-						if errors.Is(err, errEvalReadBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("batch capture sentinel leaked: %v", err)
 						}
 						assertEvalScope(t, base, mode, store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: true}, 2)
@@ -1078,7 +953,7 @@ func TestTenantGetTrial_BatchAndFallbackParity(t *testing.T) {
 				if !errors.Is(err, boom) {
 					t.Fatalf("err = %v, want %v", err, boom)
 				}
-				if errors.Is(err, errEvalReadBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("batch capture sentinel leaked: %v", err)
 				}
 				assertEvalScope(t, base, mode, store.Scope{TenantID: tenantID, UserID: userID, ReadOnly: true}, 1)
@@ -1576,7 +1451,7 @@ func TestSweepPendingAsyncDrives_BatchAndFallbackParity(t *testing.T) {
 				if !errors.Is(err, boom) {
 					t.Fatalf("err = %v, want %v", err, boom)
 				}
-				if errors.Is(err, errEvalReadBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("batch capture sentinel leaked: %v", err)
 				}
 				if len(queue.enqueued) != 0 {

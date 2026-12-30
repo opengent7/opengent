@@ -2,6 +2,7 @@ package route
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -224,7 +225,8 @@ func TestSlowStartCooldownAndPatienceExclusion(t *testing.T) {
 		calls++
 		return false, qe
 	})
-	if calls != 1 || !modelgateway.IsQuotaExhausted(out.Err) {
+	var mgErr *modelgateway.Error
+	if calls != 1 || !errors.As(out.Err, &mgErr) || !mgErr.QuotaExhausted {
 		t.Fatalf("patience should stop immediately on QuotaExhausted, calls=%d err=%v", calls, out.Err)
 	}
 }

@@ -45,14 +45,10 @@ type mcpPolicyMockState struct {
 	queryCalls    atomic.Int64
 	policyQueries atomic.Int64
 	rtts          atomic.Int64
-	rttDelay      time.Duration
 }
 
 func (m *mcpPolicyMockState) sleepRTT() {
 	m.rtts.Add(1)
-	if m.rttDelay > 0 {
-		time.Sleep(m.rttDelay)
-	}
 }
 
 func (m *mcpPolicyMockState) getPolicy() (bool, bool, error) {

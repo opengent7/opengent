@@ -282,16 +282,6 @@ func pruneEvents(ctx context.Context, db *store.Store, logger *slog.Logger) {
 	}
 }
 
-func NewServerHandler(ctx context.Context, cfg *config.Server, db *store.Store,
-	argon auth.Argon2Params, logger *slog.Logger,
-) (http.Handler, error) {
-	s, err := BuildServer(ctx, cfg, db, argon, logger)
-	if err != nil {
-		return nil, err
-	}
-	return s.Handler, nil
-}
-
 var controllerLoggerOnce sync.Once
 
 func BuildServer(ctx context.Context, cfg *config.Server, db *store.Store,

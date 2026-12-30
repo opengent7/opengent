@@ -16,32 +16,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/gateway"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errFakeReadBatchQueued = errors.New("fake: query queued in read batch")
-
-type fakeCaptureDBTX struct {
-	queued int
-}
-
-func (c *fakeCaptureDBTX) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	c.queued++
-	return pgconn.CommandTag{}, errFakeReadBatchQueued
-}
-
-func (c *fakeCaptureDBTX) Query(context.Context, string, ...any) (pgx.Rows, error) {
-	c.queued++
-	return nil, errFakeReadBatchQueued
-}
-
-func (c *fakeCaptureDBTX) QueryRow(context.Context, string, ...any) pgx.Row {
-	c.queued++
-	return fakeCaptureRow{}
-}
-
-type fakeCaptureRow struct{}
-
-func (fakeCaptureRow) Scan(...any) error { return errFakeReadBatchQueued }
 
 type fakeCredBatchDB struct {
 	mu             sync.Mutex
@@ -181,30 +157,11 @@ func (s *fakeCredBatchStore) WithScopeReadBatch(_ context.Context, sc store.Scop
 	if !sc.Platform || !sc.ReadOnly {
 		return fmt.Errorf("unexpected scope for read batch: %+v", sc)
 	}
-	capDB := &fakeCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("step %d is nil", i)
-		}
-		before := capDB.queued
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errFakeReadBatchQueued) {
-			return err
-		}
-		if capDB.queued-before > 1 {
-			return fmt.Errorf("step %d queued %d queries (max 1)", i, capDB.queued-before)
-		}
-	}
-	s.readBatchCount++
-	s.scopes = append(s.scopes, sc)
-	repQ := sqlc.New(s.db)
-	for _, step := range steps {
-		if err := step(repQ); err != nil {
-			return err
-		}
-	}
-	return nil
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.readBatchCount++
+		s.scopes = append(s.scopes, sc)
+		return nil
+	}, steps...)
 }
 
 func (s *fakeCredBatchStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }

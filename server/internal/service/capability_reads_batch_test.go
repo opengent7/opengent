@@ -24,108 +24,16 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errCapReadBatchQueued = errors.New("test: capability read batch query queued")
-
-type capReadCapturedQuery struct {
-	kind string
-	sql  string
-	args []any
-}
-
-type capReadCaptureDBTX struct {
-	queries []capReadCapturedQuery
-}
-
-func (c *capReadCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, capReadCapturedQuery{kind: "exec", sql: sql, args: args})
-	return pgconn.CommandTag{}, errCapReadBatchQueued
-}
-
-func (c *capReadCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, capReadCapturedQuery{kind: "query", sql: sql, args: args})
-	return nil, errCapReadBatchQueued
-}
-
-func (c *capReadCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, capReadCapturedQuery{kind: "query_row", sql: sql, args: args})
-	return capReadCaptureRow{}
-}
-
-type capReadCaptureRow struct{}
-
-func (capReadCaptureRow) Scan(_ ...any) error { return errCapReadBatchQueued }
-
-type capReadReplayDBTX struct {
-	ctx      context.Context
-	db       sqlc.DBTX
-	captured []capReadCapturedQuery
-	used     int
-}
-
-func (r *capReadReplayDBTX) next(kind, sql string) (capReadCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return capReadCapturedQuery{}, fmt.Errorf("replay consumed more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	if q.kind != kind || q.sql != sql {
-		return capReadCapturedQuery{}, fmt.Errorf("replay mismatch at %d: got (%s) want (%s)", r.used-1, kind, q.kind)
-	}
-	return q, nil
-}
-
-func (r *capReadReplayDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if _, err := r.next("exec", sql); err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, sql, args...)
-}
-
-func (r *capReadReplayDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	if _, err := r.next("query", sql); err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, sql, args...)
-}
-
-func (r *capReadReplayDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	if _, err := r.next("query_row", sql); err != nil {
-		return capReadErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, sql, args...)
-}
 
 type capReadErrorRow struct{ err error }
 
 func (r capReadErrorRow) Scan(_ ...any) error { return r.err }
 
-type capReadCountingDBTX struct {
-	db     sqlc.DBTX
-	onCall func()
-}
-
-func (c *capReadCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *capReadCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *capReadCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type capReadBaseStore struct {
-	db          *capReadFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *capReadFakeDB
 
 	batchCalls       atomic.Int64
 	withScopeCalls   atomic.Int64
@@ -139,15 +47,9 @@ type capReadBaseStore struct {
 
 func (s *capReadBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *capReadBaseStore) recordScope(scope store.Scope) {
-	if s.skipHistory {
-		return
-	}
 	s.mu.Lock()
 	s.scopes = append(s.scopes, scope)
 	s.mu.Unlock()
@@ -166,7 +68,7 @@ func (s *capReadBaseStore) WithScope(_ context.Context, scope store.Scope, fn fu
 	s.txCalls.Add(1)
 	s.recordScope(scope)
 	s.addRTT(2)
-	err := fn(sqlc.New(&capReadCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -176,7 +78,7 @@ func (s *capReadBaseStore) WithScopeTx(_ context.Context, scope store.Scope, fn 
 	s.txCalls.Add(1)
 	s.recordScope(scope)
 	s.addRTT(2)
-	err := fn(sqlc.New(&capReadCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	s.addRTT(1)
 	return err
 }
@@ -189,7 +91,7 @@ type capReadBatchStore struct {
 	capReadBaseStore
 }
 
-func (s *capReadBatchStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+func (s *capReadBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
 	if len(steps) == 0 {
 		return nil
 	}
@@ -198,47 +100,10 @@ func (s *capReadBatchStore) WithScopeReadBatch(ctx context.Context, scope store.
 	s.txCalls.Add(1)
 	s.recordScope(scope)
 
-	capDB := &capReadCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errCapReadBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &capReadReplayDBTX{ctx: ctx, db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type capReadFakeDB struct {
@@ -254,8 +119,7 @@ type capReadFakeDB struct {
 	subagents          []sqlc.Subagent
 	assignments        []sqlc.CapabilityAssignment
 
-	errOnQuery  map[string]error
-	skipHistory bool
+	errOnQuery map[string]error
 
 	queries atomic.Int64
 	mu      sync.Mutex
@@ -264,14 +128,14 @@ type capReadFakeDB struct {
 
 func (d *capReadFakeDB) record(op string) error {
 	d.queries.Add(1)
-	if !d.skipHistory {
-		d.mu.Lock()
-		if d.counts == nil {
-			d.counts = map[string]int64{}
-		}
-		d.counts[op]++
-		d.mu.Unlock()
+
+	d.mu.Lock()
+	if d.counts == nil {
+		d.counts = map[string]int64{}
 	}
+	d.counts[op]++
+	d.mu.Unlock()
+
 	if d.errOnQuery != nil {
 		if err, ok := d.errOnQuery[op]; ok {
 			return err

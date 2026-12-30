@@ -9,6 +9,9 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -27,97 +30,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/registry"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
-
-var errImageBuildBatchQueued = errors.New("test: sqlc query queued into image build read batch")
-
-type imageBuildCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type imageBuildCaptureDBTX struct {
-	queries []imageBuildCapturedQuery
-}
-
-func (c *imageBuildCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, imageBuildCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errImageBuildBatchQueued
-}
-
-func (c *imageBuildCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, imageBuildCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errImageBuildBatchQueued
-}
-
-func (c *imageBuildCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, imageBuildCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return imageBuildCaptureRow{}
-}
-
-type imageBuildCaptureRow struct{}
-
-func (imageBuildCaptureRow) Scan(_ ...any) error { return errImageBuildBatchQueued }
-
-type imageBuildReplayDBTX struct {
-	db       *imageBuildFakeDB
-	captured []imageBuildCapturedQuery
-	used     int
-}
-
-func (r *imageBuildReplayDBTX) nextCaptured() (imageBuildCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return imageBuildCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *imageBuildReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *imageBuildReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *imageBuildReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return imageBuildRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type imageBuildCountingDBTX struct {
-	db     *imageBuildFakeDB
-	onCall func()
-}
-
-func (c *imageBuildCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *imageBuildCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *imageBuildCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type imageBuildRow struct {
 	val any
@@ -171,10 +86,22 @@ type recordedQueuedQuery struct {
 	maxRows         int32
 }
 
+type recordedDupWinnersQuery struct {
+	afterTenantID      pgtype.Text
+	afterCustomImageID pgtype.Text
+	afterImageTag      pgtype.Text
+	maxRows            int32
+}
+
+type recordedUntaggedQuery struct {
+	beforeSortAt pgtype.Timestamptz
+	beforeID     pgtype.Text
+	maxRows      int32
+}
+
 type imageBuildFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
-	now         time.Time
+	mu  sync.Mutex
+	now time.Time
 
 	builders          []sqlc.ListImageBuilderNodesRow
 	listBuildersErr   error
@@ -183,6 +110,14 @@ type imageBuildFakeDB struct {
 	queuedPages       [][]sqlc.CustomImageBuild
 	listQueuedErrAt   map[int]error
 	listQueuedPageIdx int
+
+	dupWinnersPages   [][]sqlc.ListDuplicateImageBuildTagWinnersRow
+	dupWinnersErrAt   map[int]error
+	dupWinnersPageIdx int
+	untaggedPages     [][]sqlc.ListUntaggedImageBuildsRow
+	untaggedErrAt     map[int]error
+	untaggedPageIdx   int
+	clearDupErr       error
 
 	tenants   map[string]sqlc.Tenant
 	plans     map[string]sqlc.Plan
@@ -198,17 +133,23 @@ type imageBuildFakeDB struct {
 	insertLogErr       error
 	recordBytesErr     error
 
-	lastHeartbeatAfter pgtype.Timestamptz
-	queuedQueries      []recordedQueuedQuery
-	claimedBuildIDs    []string
-	appendChunkCalls   []recordedAppendChunkCall
-	recordBytesCalls   []recordedLogBytesCall
-	events             []string
+	lastHeartbeatAfter  pgtype.Timestamptz
+	queuedQueries       []recordedQueuedQuery
+	dupWinnersQueries   []recordedDupWinnersQuery
+	untaggedQueries     []recordedUntaggedQuery
+	clearedDupWinnerIDs []string
+	taggedBuildIDs      []string
+	claimedBuildIDs     []string
+	appendChunkCalls    []recordedAppendChunkCall
+	recordBytesCalls    []recordedLogBytesCall
+	events              []string
 
 	queries          atomic.Int64
 	listBuilderCalls atomic.Int64
 	countActiveCalls atomic.Int64
 	listQueuedCalls  atomic.Int64
+	dupWinnersCalls  atomic.Int64
+	untaggedCalls    atomic.Int64
 	getBuildCalls    atomic.Int64
 	settingsCalls    atomic.Int64
 	appendCalls      atomic.Int64
@@ -235,9 +176,9 @@ func (d *imageBuildFakeDB) Exec(_ context.Context, sql string, args ...any) (pgc
 		chunk, _ := args[3].([]byte)
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if !d.skipHistory {
-			d.events = append(d.events, "insert_image_build_log")
-		}
+
+		d.events = append(d.events, "insert_image_build_log")
+
 		if d.insertLogErr != nil {
 			return pgconn.CommandTag{}, d.insertLogErr
 		}
@@ -262,15 +203,15 @@ func (d *imageBuildFakeDB) Exec(_ context.Context, sql string, args ...any) (pgc
 		buildID, _ := args[3].(string)
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if !d.skipHistory {
-			d.events = append(d.events, "record_image_build_log_bytes")
-			d.recordBytesCalls = append(d.recordBytesCalls, recordedLogBytesCall{
-				bytes:     deltaBytes,
-				truncated: truncated,
-				tenantID:  tenantID,
-				buildID:   buildID,
-			})
-		}
+
+		d.events = append(d.events, "record_image_build_log_bytes")
+		d.recordBytesCalls = append(d.recordBytesCalls, recordedLogBytesCall{
+			bytes:     deltaBytes,
+			truncated: truncated,
+			tenantID:  tenantID,
+			buildID:   buildID,
+		})
+
 		if d.recordBytesErr != nil {
 			return pgconn.CommandTag{}, d.recordBytesErr
 		}
@@ -285,6 +226,47 @@ func (d *imageBuildFakeDB) Exec(_ context.Context, sql string, args ...any) (pgc
 		}
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 
+	case strings.Contains(sql, "name: ClearDuplicateImageBuildTagsForWinner :exec"):
+		if len(args) != 3 {
+			return pgconn.CommandTag{}, fmt.Errorf("ClearDuplicateImageBuildTagsForWinner args len=%d, want 3", len(args))
+		}
+		buildID, _ := args[1].(string)
+		d.mu.Lock()
+		defer d.mu.Unlock()
+
+		d.events = append(d.events, "clear_duplicate_image_build_tags:"+buildID)
+		d.clearedDupWinnerIDs = append(d.clearedDupWinnerIDs, buildID)
+
+		if d.clearDupErr != nil {
+			return pgconn.CommandTag{}, d.clearDupErr
+		}
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+
+	case strings.Contains(sql, "name: SetImageBuildTag :execrows"):
+		if len(args) != 3 {
+			return pgconn.CommandTag{}, fmt.Errorf("SetImageBuildTag args len=%d, want 3", len(args))
+		}
+		buildID, _ := args[2].(string)
+		d.mu.Lock()
+		defer d.mu.Unlock()
+
+		d.events = append(d.events, "set_image_build_tag:"+buildID)
+		d.taggedBuildIDs = append(d.taggedBuildIDs, buildID)
+
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+
+	case strings.Contains(sql, "name: ClearSupersededImageBuildTags :exec"):
+		if len(args) != 3 {
+			return pgconn.CommandTag{}, fmt.Errorf("ClearSupersededImageBuildTags args len=%d, want 3", len(args))
+		}
+		buildID, _ := args[1].(string)
+		d.mu.Lock()
+		defer d.mu.Unlock()
+
+		d.events = append(d.events, "clear_superseded_image_build_tags:"+buildID)
+
+		return pgconn.NewCommandTag("UPDATE 1"), nil
+
 	case strings.Contains(sql, "name: InsertAuditLog :exec"):
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 
@@ -293,7 +275,7 @@ func (d *imageBuildFakeDB) Exec(_ context.Context, sql string, args ...any) (pgc
 	}
 }
 
-func (d *imageBuildFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
+func (d *imageBuildFakeDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	d.queries.Add(1)
 	switch {
 	case strings.Contains(sql, "name: ListImageBuilderNodes :many"):
@@ -303,10 +285,10 @@ func (d *imageBuildFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 		}
 		hb, _ := args[0].(pgtype.Timestamptz)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.lastHeartbeatAfter = hb
-			d.events = append(d.events, "list_image_builder_nodes")
-		}
+
+		d.lastHeartbeatAfter = hb
+		d.events = append(d.events, "list_image_builder_nodes")
+
 		err := d.listBuildersErr
 		rows := append([]sqlc.ListImageBuilderNodesRow(nil), d.builders...)
 		d.mu.Unlock()
@@ -321,9 +303,9 @@ func (d *imageBuildFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 			return nil, fmt.Errorf("CountActiveImageBuildsByTenant args len=%d, want 0", len(args))
 		}
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.events = append(d.events, "count_active_image_builds_by_tenant")
-		}
+
+		d.events = append(d.events, "count_active_image_builds_by_tenant")
+
 		err := d.countActiveErr
 		rows := append([]sqlc.CountActiveImageBuildsByTenantRow(nil), d.activeByTenant...)
 		d.mu.Unlock()
@@ -343,16 +325,16 @@ func (d *imageBuildFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 		afterID, _ := args[3].(pgtype.Text)
 		maxRows, _ := args[4].(int32)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.events = append(d.events, fmt.Sprintf("list_queued_image_builds:%d", callIdx))
-			d.queuedQueries = append(d.queuedQueries, recordedQueuedQuery{
-				platforms:       append([]string(nil), platforms...),
-				excludedTenants: append([]string(nil), excluded...),
-				afterCreatedAt:  afterCreatedAt,
-				afterID:         afterID,
-				maxRows:         maxRows,
-			})
-		}
+
+		d.events = append(d.events, fmt.Sprintf("list_queued_image_builds:%d", callIdx))
+		d.queuedQueries = append(d.queuedQueries, recordedQueuedQuery{
+			platforms:       append([]string(nil), platforms...),
+			excludedTenants: append([]string(nil), excluded...),
+			afterCreatedAt:  afterCreatedAt,
+			afterID:         afterID,
+			maxRows:         maxRows,
+		})
+
 		if err := d.listQueuedErrAt[callIdx]; err != nil {
 			d.mu.Unlock()
 			return nil, err
@@ -364,6 +346,74 @@ func (d *imageBuildFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 		}
 		d.mu.Unlock()
 		return &structRows[sqlc.CustomImageBuild]{rows: rows, idx: -1}, nil
+
+	case strings.Contains(sql, "name: ListDuplicateImageBuildTagWinners :many"):
+		callIdx := int(d.dupWinnersCalls.Add(1))
+		if len(args) != 4 {
+			return nil, fmt.Errorf("ListDuplicateImageBuildTagWinners args len=%d, want 4", len(args))
+		}
+		afterTenantID, _ := args[0].(pgtype.Text)
+		afterCustomImageID, _ := args[1].(pgtype.Text)
+		afterImageTag, _ := args[2].(pgtype.Text)
+		maxRows, _ := args[3].(int32)
+		d.mu.Lock()
+
+		d.events = append(d.events, fmt.Sprintf("list_duplicate_image_build_tag_winners:%d", callIdx))
+		d.dupWinnersQueries = append(d.dupWinnersQueries, recordedDupWinnersQuery{
+			afterTenantID:      afterTenantID,
+			afterCustomImageID: afterCustomImageID,
+			afterImageTag:      afterImageTag,
+			maxRows:            maxRows,
+		})
+
+		if ctx.Err() != nil {
+			d.mu.Unlock()
+			return nil, ctx.Err()
+		}
+		if err := d.dupWinnersErrAt[callIdx]; err != nil {
+			d.mu.Unlock()
+			return nil, err
+		}
+		var rows []sqlc.ListDuplicateImageBuildTagWinnersRow
+		if d.dupWinnersPageIdx < len(d.dupWinnersPages) {
+			rows = append([]sqlc.ListDuplicateImageBuildTagWinnersRow(nil), d.dupWinnersPages[d.dupWinnersPageIdx]...)
+			d.dupWinnersPageIdx++
+		}
+		d.mu.Unlock()
+		return &structRows[sqlc.ListDuplicateImageBuildTagWinnersRow]{rows: rows, idx: -1}, nil
+
+	case strings.Contains(sql, "name: ListUntaggedImageBuilds :many"):
+		callIdx := int(d.untaggedCalls.Add(1))
+		if len(args) != 3 {
+			return nil, fmt.Errorf("ListUntaggedImageBuilds args len=%d, want 3", len(args))
+		}
+		beforeSortAt, _ := args[0].(pgtype.Timestamptz)
+		beforeID, _ := args[1].(pgtype.Text)
+		maxRows, _ := args[2].(int32)
+		d.mu.Lock()
+
+		d.events = append(d.events, fmt.Sprintf("list_untagged_image_builds:%d", callIdx))
+		d.untaggedQueries = append(d.untaggedQueries, recordedUntaggedQuery{
+			beforeSortAt: beforeSortAt,
+			beforeID:     beforeID,
+			maxRows:      maxRows,
+		})
+
+		if ctx.Err() != nil {
+			d.mu.Unlock()
+			return nil, ctx.Err()
+		}
+		if err := d.untaggedErrAt[callIdx]; err != nil {
+			d.mu.Unlock()
+			return nil, err
+		}
+		var rows []sqlc.ListUntaggedImageBuildsRow
+		if d.untaggedPageIdx < len(d.untaggedPages) {
+			rows = append([]sqlc.ListUntaggedImageBuildsRow(nil), d.untaggedPages[d.untaggedPageIdx]...)
+			d.untaggedPageIdx++
+		}
+		d.mu.Unlock()
+		return &structRows[sqlc.ListUntaggedImageBuildsRow]{rows: rows, idx: -1}, nil
 
 	default:
 		return nil, fmt.Errorf("unexpected Query: %s", sql)
@@ -383,9 +433,9 @@ func (d *imageBuildFakeDB) QueryRow(_ context.Context, sql string, args ...any) 
 		nodeID, _ := args[2].(pgtype.Text)
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if !d.skipHistory {
-			d.events = append(d.events, "get_build_of_node")
-		}
+
+		d.events = append(d.events, "get_build_of_node")
+
 		if d.getBuildErr != nil {
 			return imageBuildRow{err: d.getBuildErr}
 		}
@@ -399,9 +449,9 @@ func (d *imageBuildFakeDB) QueryRow(_ context.Context, sql string, args ...any) 
 		d.settingsCalls.Add(1)
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if !d.skipHistory {
-			d.events = append(d.events, "get_platform_settings")
-		}
+
+		d.events = append(d.events, "get_platform_settings")
+
 		if d.platformSettingErr != nil {
 			return imageBuildRow{err: d.platformSettingErr}
 		}
@@ -420,17 +470,17 @@ func (d *imageBuildFakeDB) QueryRow(_ context.Context, sql string, args ...any) 
 		truncated, _ := args[5].(bool)
 		d.mu.Lock()
 		defer d.mu.Unlock()
-		if !d.skipHistory {
-			d.events = append(d.events, "append_image_build_log_chunk")
-			d.appendChunkCalls = append(d.appendChunkCalls, recordedAppendChunkCall{
-				tenantID:  tenantID,
-				buildID:   buildID,
-				seq:       seq,
-				chunk:     append([]byte(nil), chunk...),
-				bytes:     deltaBytes,
-				truncated: truncated,
-			})
-		}
+
+		d.events = append(d.events, "append_image_build_log_chunk")
+		d.appendChunkCalls = append(d.appendChunkCalls, recordedAppendChunkCall{
+			tenantID:  tenantID,
+			buildID:   buildID,
+			seq:       seq,
+			chunk:     append([]byte(nil), chunk...),
+			bytes:     deltaBytes,
+			truncated: truncated,
+		})
+
 		if d.appendChunkErr != nil {
 			return imageBuildRow{err: d.appendChunkErr}
 		}
@@ -522,9 +572,9 @@ func (d *imageBuildFakeDB) QueryRow(_ context.Context, sql string, args ...any) 
 			b.BaseImageRef = baseRef.String
 		}
 		d.builds[buildID] = b
-		if !d.skipHistory {
-			d.claimedBuildIDs = append(d.claimedBuildIDs, buildID)
-		}
+
+		d.claimedBuildIDs = append(d.claimedBuildIDs, buildID)
+
 		return imageBuildRow{val: b}
 
 	default:
@@ -533,14 +583,13 @@ func (d *imageBuildFakeDB) QueryRow(_ context.Context, sql string, args ...any) 
 }
 
 type imageBuildBaseStore struct {
-	db          *imageBuildFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *imageBuildFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
 	batchScopes     []store.Scope
 	batchStepCounts []int
+	ctxDeadlines    []time.Time
 
 	withScopeCalls atomic.Int64
 	batchCalls     atomic.Int64
@@ -549,29 +598,28 @@ type imageBuildBaseStore struct {
 
 func (s *imageBuildBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *imageBuildBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *imageBuildBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.addRTT(1)
-	err := fn(sqlc.New(&imageBuildCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
-func (s *imageBuildBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
+func (s *imageBuildBaseStore) WithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	dl, _ := ctx.Deadline()
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.ctxDeadlines = append(s.ctxDeadlines, dl)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&imageBuildCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -590,59 +638,24 @@ type imageBuildBatchStore struct {
 	imageBuildBaseStore
 }
 
-func (s *imageBuildBatchStore) WithScopeReadBatch(_ context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
+func (s *imageBuildBatchStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
 	if len(steps) == 0 {
 		return nil
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &imageBuildCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errImageBuildBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	dl, _ := ctx.Deadline()
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.ctxDeadlines = append(s.ctxDeadlines, dl)
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-	repDB := &imageBuildReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type imageBuildStoreMode struct {
@@ -1710,6 +1723,623 @@ func TestAppendImageBuildLogErrorsAndGuards(t *testing.T) {
 		}
 		if st.withScopeCalls.Load() != 0 || st.rtts.Load() != 0 {
 			t.Fatalf("invalid inputs touched DB: withScope=%d rtts=%d", st.withScopeCalls.Load(), st.rtts.Load())
+		}
+	})
+}
+
+func newTestImageBuildTagRegistry(t testing.TB, now time.Time) (*RegistryService, func() []string) {
+	t.Helper()
+	var (
+		mu   sync.Mutex
+		tags []string
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			w.Header().Set("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"schemaVersion":2}`))
+		case http.MethodPut:
+			mu.Lock()
+			tags = append(tags, r.URL.Path)
+			mu.Unlock()
+			w.WriteHeader(http.StatusCreated)
+		default:
+			w.WriteHeader(http.StatusMethodNotAllowed)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	baseURL, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatalf("parse registry test server url: %v", err)
+	}
+	keyPEM, certPEM, err := registry.GenerateKeyPair("test", time.Hour, now)
+	if err != nil {
+		t.Fatalf("GenerateKeyPair: %v", err)
+	}
+	signer, err := registry.NewSigner(keyPEM, certPEM, "opengent", "opengent-registry", imageBuildFakeClock{t: now})
+	if err != nil {
+		t.Fatalf("NewSigner: %v", err)
+	}
+	regSvc := NewRegistryService(nil, nil, nil, imageBuildFakeClock{t: now}, RegistryConfig{
+		Enabled:   true,
+		Host:      "registry.example.test",
+		Namespace: "opengent",
+	}, signer, registry.NewClient(baseURL, srv.Client()), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return regSvc, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), tags...)
+	}
+}
+
+func testRegistryImageRef(t testing.TB, tenantID, repo, digestHex string) string {
+	t.Helper()
+	tDir, err := domain.RegistryTenantDir(tenantID)
+	if err != nil {
+		t.Fatalf("RegistryTenantDir(%s): %v", tenantID, err)
+	}
+	return "registry.example.test/opengent/" + tDir + "/" + repo + "@sha256:" + digestHex
+}
+
+func TestImageBuildReconcileTagsIdleReadBatchRTTs(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+
+	type modeOutcome struct {
+		events            []string
+		dupWinnersQueries []recordedDupWinnersQuery
+		untaggedQueries   []recordedUntaggedQuery
+	}
+	results := map[string]modeOutcome{}
+
+	for _, mode := range imageBuildStoreModes() {
+		t.Run(mode.name, func(t *testing.T) {
+			db := &imageBuildFakeDB{}
+			st, base := mode.make(db)
+			regSvc, tagged := newTestImageBuildTagRegistry(t, now)
+			svc := NewImageBuildService(st, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, regSvc, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+			svc.reconcileImageTags(t.Context())
+
+			if got := db.dupWinnersCalls.Load(); got != 1 {
+				t.Fatalf("dupWinnersCalls = %d, want 1", got)
+			}
+			if got := db.untaggedCalls.Load(); got != 1 {
+				t.Fatalf("untaggedCalls = %d, want 1", got)
+			}
+			wantEvents := []string{
+				"list_duplicate_image_build_tag_winners:1",
+				"list_untagged_image_builds:1",
+			}
+			if got := db.eventSnapshot(); !reflect.DeepEqual(got, wantEvents) {
+				t.Fatalf("events = %v, want %v", got, wantEvents)
+			}
+			if len(tagged()) != 0 {
+				t.Fatalf("unexpected registry tags on idle sweep: %v", tagged())
+			}
+
+			wantScopes := []store.Scope{
+				{Platform: true, ReadOnly: true},
+				{Platform: true, ReadOnly: true},
+			}
+			if mode.batch {
+				if got := base.batchCalls.Load(); got != 2 {
+					t.Fatalf("batchCalls = %d, want 2", got)
+				}
+				if got := base.withScopeCalls.Load(); got != 0 {
+					t.Fatalf("withScopeCalls = %d, want 0", got)
+				}
+				if got := base.rtts.Load(); got != 2 {
+					t.Fatalf("rtts = %d, want 2 (6->2 RTTs per idle tick)", got)
+				}
+				if !reflect.DeepEqual(base.batchScopes, wantScopes) {
+					t.Fatalf("batchScopes = %+v, want %+v", base.batchScopes, wantScopes)
+				}
+				if !reflect.DeepEqual(base.batchStepCounts, []int{1, 1}) {
+					t.Fatalf("batchStepCounts = %v, want [1 1]", base.batchStepCounts)
+				}
+			} else {
+				if got := base.batchCalls.Load(); got != 0 {
+					t.Fatalf("batchCalls = %d, want 0", got)
+				}
+				if got := base.withScopeCalls.Load(); got != 2 {
+					t.Fatalf("withScopeCalls = %d, want 2", got)
+				}
+				if got := base.rtts.Load(); got != 6 {
+					t.Fatalf("rtts = %d, want 6", got)
+				}
+				if !reflect.DeepEqual(base.withScopeScopes, wantScopes) {
+					t.Fatalf("withScopeScopes = %+v, want %+v", base.withScopeScopes, wantScopes)
+				}
+			}
+
+			results[mode.name] = modeOutcome{
+				events:            db.eventSnapshot(),
+				dupWinnersQueries: append([]recordedDupWinnersQuery(nil), db.dupWinnersQueries...),
+				untaggedQueries:   append([]recordedUntaggedQuery(nil), db.untaggedQueries...),
+			}
+		})
+	}
+
+	if len(results) == 2 && !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+		t.Fatalf("dual-mode mismatch: batch=%+v fallback=%+v", results["WithScopeReadBatch"], results["FallbackWithScope"])
+	}
+}
+
+func TestImageBuildReconcileTagsDuplicateRepairBeforeUntaggedOrder(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	tenantID := "tnt_00000000000000000000000011"
+	dupRef := testRegistryImageRef(t, tenantID, "dup-app", strings.Repeat("a", 64))
+	untaggedRef := testRegistryImageRef(t, tenantID, "new-app", strings.Repeat("b", 64))
+
+	type modeOutcome struct {
+		events       []string
+		clearedDups  []string
+		taggedBuilds []string
+		registryTags []string
+	}
+	results := map[string]modeOutcome{}
+
+	for _, mode := range imageBuildStoreModes() {
+		t.Run(mode.name, func(t *testing.T) {
+			db := &imageBuildFakeDB{
+				dupWinnersPages: [][]sqlc.ListDuplicateImageBuildTagWinnersRow{{
+					{
+						ID:            "cib_dup_win",
+						TenantID:      tenantID,
+						CustomImageID: "cim_dup",
+						ImageRef:      dupRef,
+						ImageTag:      "r1-1.0.0-amd64",
+					},
+				}},
+				untaggedPages: [][]sqlc.ListUntaggedImageBuildsRow{{
+					{
+						ID:             "cib_untagged_1",
+						TenantID:       tenantID,
+						CustomImageID:  "cim_new",
+						Revision:       2,
+						Platform:       domain.PlatformAMD64,
+						ImageRef:       untaggedRef,
+						SortAt:         ts(now.Add(-time.Minute)),
+						RuntimeVersion: "2.1.0",
+					},
+				}},
+			}
+			st, base := mode.make(db)
+			regSvc, tagged := newTestImageBuildTagRegistry(t, now)
+			svc := NewImageBuildService(st, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, regSvc, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+			svc.reconcileImageTags(t.Context())
+
+			wantEvents := []string{
+				"list_duplicate_image_build_tag_winners:1",
+				"clear_duplicate_image_build_tags:cib_dup_win",
+				"list_untagged_image_builds:1",
+				"set_image_build_tag:cib_untagged_1",
+				"clear_superseded_image_build_tags:cib_untagged_1",
+			}
+			if got := db.eventSnapshot(); !reflect.DeepEqual(got, wantEvents) {
+				t.Fatalf("events = %v, want %v", got, wantEvents)
+			}
+
+			wantReadScopes := []store.Scope{
+				{Platform: true, ReadOnly: true},
+				{Platform: true, ReadOnly: true},
+			}
+			wantWriteScopes := []store.Scope{
+				{TenantID: tenantID},
+				{TenantID: tenantID},
+			}
+			if mode.batch {
+				if got := base.batchCalls.Load(); got != 2 {
+					t.Fatalf("batchCalls = %d, want 2", got)
+				}
+				if got := base.withScopeCalls.Load(); got != 2 {
+					t.Fatalf("withScopeCalls = %d, want 2 (dup clear + untagged tx)", got)
+				}
+				if !reflect.DeepEqual(base.batchScopes, wantReadScopes) {
+					t.Fatalf("batchScopes = %+v, want %+v", base.batchScopes, wantReadScopes)
+				}
+				if !reflect.DeepEqual(base.withScopeScopes, wantWriteScopes) {
+					t.Fatalf("withScopeScopes = %+v, want %+v", base.withScopeScopes, wantWriteScopes)
+				}
+			} else {
+				if got := base.withScopeCalls.Load(); got != 4 {
+					t.Fatalf("withScopeCalls = %d, want 4", got)
+				}
+			}
+
+			results[mode.name] = modeOutcome{
+				events:       db.eventSnapshot(),
+				clearedDups:  append([]string(nil), db.clearedDupWinnerIDs...),
+				taggedBuilds: append([]string(nil), db.taggedBuildIDs...),
+				registryTags: tagged(),
+			}
+		})
+	}
+
+	if len(results) == 2 && !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+		t.Fatalf("dual-mode mismatch: batch=%+v fallback=%+v", results["WithScopeReadBatch"], results["FallbackWithScope"])
+	}
+}
+
+func TestImageBuildRepairDuplicateTagsCursorWraparoundBudgetAndErrors(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	tenantID := "tnt_00000000000000000000000022"
+	dupRef := testRegistryImageRef(t, tenantID, "dup-app", strings.Repeat("c", 64))
+
+	t.Run("CursorWraparound", func(t *testing.T) {
+		t.Parallel()
+		results := map[string][]recordedDupWinnersQuery{}
+		for _, mode := range imageBuildStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				db := &imageBuildFakeDB{
+					dupWinnersPages: [][]sqlc.ListDuplicateImageBuildTagWinnersRow{
+						nil,
+						{{
+							ID:            "cib_wrap_1",
+							TenantID:      tenantID,
+							CustomImageID: "cim_a",
+							ImageRef:      dupRef,
+							ImageTag:      "r1-1.0.0-amd64",
+						}},
+					},
+				}
+				st, base := mode.make(db)
+				regSvc, _ := newTestImageBuildTagRegistry(t, now)
+				svc := NewImageBuildService(st, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, regSvc, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+				svc.dupAfter = dupTagCursor{
+					tenantID:      text(tenantID),
+					customImageID: text("cim_z"),
+					imageTag:      text("r9-9.0.0-amd64"),
+				}
+
+				svc.repairDuplicateTags(t.Context(), t.Context(), 10*time.Second)
+
+				if len(db.dupWinnersQueries) != 2 {
+					t.Fatalf("dupWinnersQueries len = %d, want 2", len(db.dupWinnersQueries))
+				}
+				if db.dupWinnersQueries[0].afterCustomImageID.String != "cim_z" || db.dupWinnersQueries[0].maxRows != 25 {
+					t.Fatalf("query 1 = %+v, want cursor cim_z maxRows=25", db.dupWinnersQueries[0])
+				}
+				if db.dupWinnersQueries[1].afterTenantID.Valid || db.dupWinnersQueries[1].afterCustomImageID.Valid || db.dupWinnersQueries[1].afterImageTag.Valid {
+					t.Fatalf("query 2 should wrap to empty cursor, got %+v", db.dupWinnersQueries[1])
+				}
+				if svc.dupAfter.tenantID.Valid {
+					t.Fatalf("dupAfter should reset after partial wrapped page, got %+v", svc.dupAfter)
+				}
+				if !reflect.DeepEqual(db.clearedDupWinnerIDs, []string{"cib_wrap_1"}) {
+					t.Fatalf("clearedDupWinnerIDs = %v, want [cib_wrap_1]", db.clearedDupWinnerIDs)
+				}
+
+				wantScopes := []store.Scope{
+					{Platform: true, ReadOnly: true},
+					{Platform: true, ReadOnly: true},
+				}
+				if mode.batch {
+					if got := base.batchCalls.Load(); got != 2 {
+						t.Fatalf("batchCalls = %d, want 2", got)
+					}
+					if !reflect.DeepEqual(base.batchScopes, wantScopes) {
+						t.Fatalf("batchScopes = %+v, want %+v", base.batchScopes, wantScopes)
+					}
+				} else {
+					if got := base.withScopeCalls.Load(); got != 3 {
+						t.Fatalf("withScopeCalls = %d, want 3 (2 reads + 1 write)", got)
+					}
+				}
+				results[mode.name] = append([]recordedDupWinnersQuery(nil), db.dupWinnersQueries...)
+			})
+		}
+		if len(results) == 2 && !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+			t.Fatalf("dual-mode cursor mismatch: batch=%+v fallback=%+v", results["WithScopeReadBatch"], results["FallbackWithScope"])
+		}
+	})
+
+	t.Run("FullPageCursorAdvance", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range imageBuildStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				page1 := make([]sqlc.ListDuplicateImageBuildTagWinnersRow, 25)
+				for i := range page1 {
+					page1[i] = sqlc.ListDuplicateImageBuildTagWinnersRow{
+						ID:            fmt.Sprintf("cib_dup_%02d", i),
+						TenantID:      tenantID,
+						CustomImageID: fmt.Sprintf("cim_%02d", i),
+						ImageRef:      dupRef,
+						ImageTag:      fmt.Sprintf("r1-1.0.%d-amd64", i),
+					}
+				}
+				db := &imageBuildFakeDB{
+					dupWinnersPages: [][]sqlc.ListDuplicateImageBuildTagWinnersRow{page1, nil, nil},
+				}
+				st, base := mode.make(db)
+				regSvc, _ := newTestImageBuildTagRegistry(t, now)
+				svc := NewImageBuildService(st, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, regSvc, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+				svc.repairDuplicateTags(t.Context(), t.Context(), 10*time.Second)
+
+				wantCur := dupTagCursor{
+					tenantID:      text(tenantID),
+					customImageID: text("cim_24"),
+					imageTag:      text("r1-1.0.24-amd64"),
+				}
+				if svc.dupAfter != wantCur {
+					t.Fatalf("dupAfter = %+v, want %+v", svc.dupAfter, wantCur)
+				}
+
+				svc.repairDuplicateTags(t.Context(), t.Context(), 10*time.Second)
+				if len(db.dupWinnersQueries) < 2 {
+					t.Fatalf("expected resume query after full page, got %d queries", len(db.dupWinnersQueries))
+				}
+				if db.dupWinnersQueries[1].afterCustomImageID.String != "cim_24" || db.dupWinnersQueries[1].afterImageTag.String != "r1-1.0.24-amd64" {
+					t.Fatalf("resume query cursor = %+v, want cim_24 / r1-1.0.24-amd64", db.dupWinnersQueries[1])
+				}
+				if mode.batch && base.batchCalls.Load() != 3 {
+					t.Fatalf("batchCalls = %d, want 3 (1 full page + 1 resume + 1 wrap)", base.batchCalls.Load())
+				}
+			})
+		}
+	})
+
+	t.Run("HalfBudgetIsolation", func(t *testing.T) {
+		t.Parallel()
+		for _, mode := range imageBuildStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				db := &imageBuildFakeDB{}
+				st, base := mode.make(db)
+				regSvc, _ := newTestImageBuildTagRegistry(t, now)
+				svc := NewImageBuildService(st, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, regSvc, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+				tagCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+				defer cancel()
+				tagDL, _ := tagCtx.Deadline()
+				start := time.Now()
+
+				svc.repairDuplicateTags(t.Context(), tagCtx, 4*time.Second)
+
+				if len(base.ctxDeadlines) != 1 || base.ctxDeadlines[0].IsZero() {
+					t.Fatalf("expected 1 non-zero deadline on queryWinners ctx, got %+v", base.ctxDeadlines)
+				}
+				gotOffset := base.ctxDeadlines[0].Sub(start)
+				if gotOffset <= 0 || gotOffset > 2500*time.Millisecond || !base.ctxDeadlines[0].Before(tagDL.Add(-5*time.Second)) {
+					t.Fatalf("dupCtx deadline %v (offset %v from start) should reflect 2s half-budget isolation relative to tagCtx deadline %v", base.ctxDeadlines[0], gotOffset, tagDL)
+				}
+			})
+		}
+	})
+
+	t.Run("ErrorAndCanceledCtxSuppression", func(t *testing.T) {
+		t.Parallel()
+		queryErr := errors.New("dup winners query failed")
+		for _, mode := range imageBuildStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				var logBuf bytes.Buffer
+				db := &imageBuildFakeDB{dupWinnersErrAt: map[int]error{1: queryErr}}
+				st, _ := mode.make(db)
+				regSvc, tagged := newTestImageBuildTagRegistry(t, now)
+				svc := NewImageBuildService(st, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, regSvc, nil, slog.New(slog.NewTextHandler(&logBuf, nil)))
+				seeded := dupTagCursor{tenantID: text(tenantID), customImageID: text("cim_keep"), imageTag: text("r1-1.0.0-amd64")}
+				svc.dupAfter = seeded
+
+				svc.repairDuplicateTags(t.Context(), t.Context(), 10*time.Second)
+
+				if !strings.Contains(logBuf.String(), "list duplicate image build tags") {
+					t.Fatalf("expected warn log on query error, got %q", logBuf.String())
+				}
+				if svc.dupAfter != seeded {
+					t.Fatalf("dupAfter mutated on query error: got %+v, want %+v", svc.dupAfter, seeded)
+				}
+				if len(tagged()) != 0 {
+					t.Fatalf("unexpected registry tags on query error: %v", tagged())
+				}
+
+				logBuf.Reset()
+				canceledCtx, cancel := context.WithCancel(t.Context())
+				cancel()
+				db2 := &imageBuildFakeDB{}
+				st2, _ := mode.make(db2)
+				svc2 := NewImageBuildService(st2, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, regSvc, nil, slog.New(slog.NewTextHandler(&logBuf, nil)))
+				svc2.dupAfter = seeded
+				svc2.repairDuplicateTags(t.Context(), canceledCtx, 10*time.Second)
+				if logBuf.Len() != 0 {
+					t.Fatalf("expected no warn log when dupCtx is canceled, got %q", logBuf.String())
+				}
+				if svc2.dupAfter != seeded {
+					t.Fatalf("dupAfter mutated on canceled dupCtx: got %+v, want %+v", svc2.dupAfter, seeded)
+				}
+			})
+		}
+	})
+}
+
+func TestImageBuildQueryUntaggedBatchCursorPaginationAndErrors(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	tenantID := "tnt_00000000000000000000000033"
+	untaggedRef := testRegistryImageRef(t, tenantID, "batch-app", strings.Repeat("d", 64))
+
+	t.Run("DirectCursorAndLimit", func(t *testing.T) {
+		t.Parallel()
+		beforeSort := ts(now.Add(-5 * time.Minute))
+		beforeID := text("cib_cursor_0")
+		wantRow := sqlc.ListUntaggedImageBuildsRow{
+			ID:             "cib_row_1",
+			TenantID:       tenantID,
+			CustomImageID:  "cim_1",
+			Revision:       3,
+			Platform:       domain.PlatformAMD64,
+			ImageRef:       untaggedRef,
+			SortAt:         ts(now.Add(-6 * time.Minute)),
+			RuntimeVersion: "1.2.3",
+		}
+		for _, mode := range imageBuildStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				db := &imageBuildFakeDB{
+					untaggedPages: [][]sqlc.ListUntaggedImageBuildsRow{{wantRow}},
+				}
+				st, base := mode.make(db)
+				svc := NewImageBuildService(st, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+				rows, ok := svc.queryUntaggedBatch(t.Context(), beforeSort, beforeID, 25)
+				if !ok {
+					t.Fatalf("queryUntaggedBatch returned ok=false, want true")
+				}
+				if !reflect.DeepEqual(rows, []sqlc.ListUntaggedImageBuildsRow{wantRow}) {
+					t.Fatalf("rows = %+v, want [%+v]", rows, wantRow)
+				}
+				if len(db.untaggedQueries) != 1 {
+					t.Fatalf("untaggedQueries len = %d, want 1", len(db.untaggedQueries))
+				}
+				q0 := db.untaggedQueries[0]
+				if !q0.beforeSortAt.Valid || !q0.beforeSortAt.Time.Equal(beforeSort.Time) || q0.beforeID != beforeID || q0.maxRows != 25 {
+					t.Fatalf("query = %+v, want (%+v, %+v, 25)", q0, beforeSort, beforeID)
+				}
+
+				wantScopes := []store.Scope{{Platform: true, ReadOnly: true}}
+				if mode.batch {
+					if got := base.batchCalls.Load(); got != 1 {
+						t.Fatalf("batchCalls = %d, want 1", got)
+					}
+					if got := base.withScopeCalls.Load(); got != 0 {
+						t.Fatalf("withScopeCalls = %d, want 0", got)
+					}
+					if got := base.rtts.Load(); got != 1 {
+						t.Fatalf("rtts = %d, want 1 (3->1 RTT)", got)
+					}
+					if !reflect.DeepEqual(base.batchScopes, wantScopes) {
+						t.Fatalf("batchScopes = %+v, want %+v", base.batchScopes, wantScopes)
+					}
+				} else {
+					if got := base.withScopeCalls.Load(); got != 1 {
+						t.Fatalf("withScopeCalls = %d, want 1", got)
+					}
+					if got := base.rtts.Load(); got != 3 {
+						t.Fatalf("rtts = %d, want 3", got)
+					}
+					if !reflect.DeepEqual(base.withScopeScopes, wantScopes) {
+						t.Fatalf("withScopeScopes = %+v, want %+v", base.withScopeScopes, wantScopes)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("MultiPagePagination", func(t *testing.T) {
+		t.Parallel()
+		page1 := make([]sqlc.ListUntaggedImageBuildsRow, 50)
+		for i := range page1 {
+			page1[i] = sqlc.ListUntaggedImageBuildsRow{
+				ID:             fmt.Sprintf("cib_p1_%02d", i),
+				TenantID:       tenantID,
+				CustomImageID:  fmt.Sprintf("cim_p1_%02d", i),
+				Revision:       1,
+				Platform:       domain.PlatformAMD64,
+				ImageRef:       untaggedRef,
+				SortAt:         ts(now.Add(-time.Duration(i+1) * time.Second)),
+				RuntimeVersion: "1.0.0",
+			}
+		}
+		page2 := []sqlc.ListUntaggedImageBuildsRow{
+			{
+				ID:             "cib_p2_00",
+				TenantID:       tenantID,
+				CustomImageID:  "cim_p2_00",
+				Revision:       1,
+				Platform:       domain.PlatformAMD64,
+				ImageRef:       untaggedRef,
+				SortAt:         ts(now.Add(-200 * time.Second)),
+				RuntimeVersion: "1.0.0",
+			},
+		}
+
+		results := map[string][]recordedUntaggedQuery{}
+		for _, mode := range imageBuildStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				db := &imageBuildFakeDB{
+					untaggedPages: [][]sqlc.ListUntaggedImageBuildsRow{page1, page2},
+				}
+				st, base := mode.make(db)
+				regSvc, _ := newTestImageBuildTagRegistry(t, now)
+				svc := NewImageBuildService(st, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, regSvc, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+				svc.reconcileImageTags(t.Context())
+
+				if len(db.untaggedQueries) != 2 {
+					t.Fatalf("untaggedQueries len = %d, want 2", len(db.untaggedQueries))
+				}
+				if db.untaggedQueries[0].beforeSortAt.Valid || db.untaggedQueries[0].beforeID.Valid || db.untaggedQueries[0].maxRows != 50 {
+					t.Fatalf("page1 query = %+v, want empty cursor maxRows=50", db.untaggedQueries[0])
+				}
+				lastP1 := page1[len(page1)-1]
+				if !db.untaggedQueries[1].beforeSortAt.Valid || !db.untaggedQueries[1].beforeSortAt.Time.Equal(lastP1.SortAt.Time) || db.untaggedQueries[1].beforeID.String != lastP1.ID {
+					t.Fatalf("page2 cursor = (%+v, %+v), want (%v, %s)", db.untaggedQueries[1].beforeSortAt, db.untaggedQueries[1].beforeID, lastP1.SortAt.Time, lastP1.ID)
+				}
+				if len(db.taggedBuildIDs) != 51 {
+					t.Fatalf("taggedBuildIDs len = %d, want 51", len(db.taggedBuildIDs))
+				}
+				if mode.batch {
+					if got := base.batchCalls.Load(); got != 3 {
+						t.Fatalf("batchCalls = %d, want 3 (1 dup winners + 2 untagged pages)", got)
+					}
+					wantScopes := []store.Scope{
+						{Platform: true, ReadOnly: true},
+						{Platform: true, ReadOnly: true},
+						{Platform: true, ReadOnly: true},
+					}
+					if !reflect.DeepEqual(base.batchScopes, wantScopes) {
+						t.Fatalf("batchScopes = %+v, want %+v", base.batchScopes, wantScopes)
+					}
+				}
+				results[mode.name] = append([]recordedUntaggedQuery(nil), db.untaggedQueries...)
+			})
+		}
+		if len(results) == 2 && !reflect.DeepEqual(results["WithScopeReadBatch"], results["FallbackWithScope"]) {
+			t.Fatalf("dual-mode pagination mismatch: batch=%+v fallback=%+v", results["WithScopeReadBatch"], results["FallbackWithScope"])
+		}
+	})
+
+	t.Run("ErrorAndCanceledCtxSuppression", func(t *testing.T) {
+		t.Parallel()
+		queryErr := errors.New("untagged query failed")
+		for _, mode := range imageBuildStoreModes() {
+			t.Run(mode.name, func(t *testing.T) {
+				var logBuf bytes.Buffer
+				db := &imageBuildFakeDB{untaggedErrAt: map[int]error{1: queryErr}}
+				st, _ := mode.make(db)
+				svc := NewImageBuildService(st, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, nil, nil, slog.New(slog.NewTextHandler(&logBuf, nil)))
+
+				rows, ok := svc.queryUntaggedBatch(t.Context(), pgtype.Timestamptz{}, pgtype.Text{}, 50)
+				if ok || rows != nil {
+					t.Fatalf("got (rows=%+v, ok=%v), want (nil, false)", rows, ok)
+				}
+				if !strings.Contains(logBuf.String(), "list untagged image builds") {
+					t.Fatalf("expected warn log on query error, got %q", logBuf.String())
+				}
+
+				logBuf.Reset()
+				canceledCtx, cancel := context.WithCancel(t.Context())
+				cancel()
+				db2 := &imageBuildFakeDB{}
+				st2, _ := mode.make(db2)
+				svc2 := NewImageBuildService(st2, nil, imageBuildFakeClock{t: now}, ImageBuildConfig{}, nil, nil, nil, slog.New(slog.NewTextHandler(&logBuf, nil)))
+
+				rows, ok = svc2.queryUntaggedBatch(canceledCtx, pgtype.Timestamptz{}, pgtype.Text{}, 50)
+				if ok || rows != nil {
+					t.Fatalf("canceled got (rows=%+v, ok=%v), want (nil, false)", rows, ok)
+				}
+				if logBuf.Len() != 0 {
+					t.Fatalf("expected no warn log when ctx is canceled, got %q", logBuf.String())
+				}
+			})
 		}
 	})
 }

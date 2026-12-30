@@ -22,7 +22,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/gateway"
@@ -165,7 +165,7 @@ func TestModelGatewayContinuation(t *testing.T) {
 			},
 		}
 		logger := slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		stop, _, err := app.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, logger)
+		stop, _, err := gatewayapp.ServeCredentials(gcfg, db, lp.built.CA, clock.Real{}, logger)
 		if err != nil {
 			t.Fatal(err)
 		}

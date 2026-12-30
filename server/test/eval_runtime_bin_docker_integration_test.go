@@ -25,7 +25,8 @@ import (
 	dockerclient "github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
+	"github.com/opengent7/opengent/server/internal/app/nodeapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/eval"
@@ -365,7 +366,7 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 	})
 
 	gwDiscard := slog.New(slog.DiscardHandler)
-	stopCred, _, err := app.ServeCredentials(&config.Gateway{
+	stopCred, _, err := gatewayapp.ServeCredentials(&config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credListen, ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: evalMasterKey},
 		ModelGateway: config.ModelGateway{
@@ -379,7 +380,7 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 	targetID := c.do(http.MethodPost, "/targets", map[string]any{"name": "full-rt-docker", "type": "docker"}, bearer(w.adminA), hA).str("id")
 	regToken := c.do(http.MethodPost, "/targets/"+targetID+"/registration-tokens", nil, bearer(w.adminA), hA).str("token")
 	stateDir := t.TempDir()
-	_, err = app.RegisterNode(ctx, app.NodeRegistration{
+	_, err = nodeapp.RegisterNode(ctx, nodeapp.NodeRegistration{
 		EnrollAddr: lp.enrollAddr, HubAddr: lp.hubAddr, ServerName: "localhost",
 		CAFingerprint: tunnel.CertificateFingerprint(lp.built.CA.Certificate()), Token: regToken, StateDir: stateDir,
 	}, gwDiscard)
@@ -388,8 +389,8 @@ func TestEvalFullRuntimeRealCLIDriversAndGateBEndToEnd(t *testing.T) {
 	runCtx, cancelNode := context.WithCancel(ctx)
 	nodeDone := make(chan struct{})
 	go func() {
-		_ = app.RunNode(runCtx, app.NodeOptions{
-			StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: app.EgressOpen,
+		_ = nodeapp.RunNode(runCtx, nodeapp.NodeOptions{
+			StateDir: stateDir, SubnetPool: reachableSubnetPool, Egress: nodeapp.EgressOpen,
 			Development: true, Scope: testNodeScope(),
 		}, gwDiscard)
 		close(nodeDone)

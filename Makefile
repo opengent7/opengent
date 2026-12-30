@@ -148,18 +148,31 @@ migrate: ## goose up（数据库连接串取自 OPENGENT_DATABASE__URL）
 WEB := @if command -v pnpm >/dev/null 2>&1; then pnpm -C admin-web
 NO_PNPM := ; else echo "pnpm 不可用，跳过 admin-web"; fi
 
+ifneq ($(HAS_NODE),)
+test: ## 并行单元测试：go test（server + sdk/go）+ sdk/python + admin-web vp test + dependency-security（传 SERIAL=1 退回串行，无 Node 时自动退回串行）
+	@DRY_RUN='$(subst ','\'',$(DRY_RUN))' SERIAL='$(subst ','\'',$(SERIAL))' JOBS='$(subst ','\'',$(JOBS))' \
+		node scripts/run-parallel-tasks.mjs test
+else
 test: ## 单元测试：go test（server + sdk/go）+ sdk/python + admin-web vp test
 	cd $(SERVER_DIR) && go test ./...
 	cd sdk/go && go test ./...
 	@if command -v uv >/dev/null 2>&1; then cd sdk/python && uv run --frozen pytest -q; else echo "uv 不可用，跳过 sdk/python"; fi
 	$(WEB) test && pnpm test:dependency-security $(NO_PNPM)
+endif
 
 # factoryctl 的账本回归在 -race 下整包耗时超过 Go 默认的 10 分钟。
 TEST_RACE_TIMEOUT ?= 25m
 
+ifneq ($(HAS_NODE),)
+test-race: ## 并行单元测试加竞态检测（go test -race，server 与 sdk/go；不含集成测试；传 SERIAL=1 退回串行）
+	@DRY_RUN='$(subst ','\'',$(DRY_RUN))' SERIAL='$(subst ','\'',$(SERIAL))' JOBS='$(subst ','\'',$(JOBS))' \
+		TEST_RACE_TIMEOUT='$(subst ','\'',$(TEST_RACE_TIMEOUT))' \
+		node scripts/run-parallel-tasks.mjs test-race
+else
 test-race: ## 单元测试加竞态检测（go test -race，server 与 sdk/go；不含集成测试）
 	cd $(SERVER_DIR) && go test -race -timeout $(TEST_RACE_TIMEOUT) ./...
 	cd sdk/go && go test -race ./...
+endif
 
 .PHONY: test-factory-race
 test-factory-race: ## 单独运行 factoryctl 竞态测试，使用与 server 全量测试相同的包超时
@@ -202,6 +215,11 @@ offline-bundle: ## 离线部署包（M5 D1）：VERSION=v… RUNTIME_IMAGE=<带 
 e2e: ## admin-web Playwright 用例（首次运行前执行 pnpm -C admin-web exec playwright install chromium）
 	pnpm -C admin-web e2e
 
+ifneq ($(HAS_NODE),)
+sdk: ## 并行生成并检查三种 SDK：类型检查、lint、单元测试、构建（传 SERIAL=1 退回串行，无 Node 时自动退回串行）
+	@DRY_RUN='$(subst ','\'',$(DRY_RUN))' SERIAL='$(subst ','\'',$(SERIAL))' JOBS='$(subst ','\'',$(JOBS))' \
+		node scripts/run-parallel-tasks.mjs sdk
+else
 sdk: ## 生成并检查三种 SDK：类型检查、lint、单元测试、构建
 	$(MAKE) sdk-go
 	$(MAKE) sdk-python
@@ -211,6 +229,7 @@ sdk: ## 生成并检查三种 SDK：类型检查、lint、单元测试、构建
 	pnpm -C sdk/typescript lint
 	pnpm -C sdk/typescript test
 	pnpm -C sdk/typescript build
+endif
 
 sdk-go: ## Go SDK：vet、golangci-lint（沿用 server 的配置）、注释守卫、单元测试；设置 OPENGENT_CONTRACT_STATE 时运行契约测试
 	cd $(SERVER_DIR) && go build -o .build/golangci-lint github.com/golangci/golangci-lint/v2/cmd/golangci-lint

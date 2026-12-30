@@ -78,15 +78,6 @@ func (s ResponsesState) Stored() bool {
 	return s.Store == nil || *s.Store
 }
 
-func ReadResponsesState(body []byte) (ResponsesState, error) {
-	var backing [32]wire.TopLevelField
-	fields, ok := scanTopFields(body, backing[:])
-	if !ok {
-		return ResponsesState{}, ErrInvalidRequest
-	}
-	return ReadResponsesStateFromFields(body, fields)
-}
-
 func ReadResponsesStateFromFields(body []byte, fields []wire.TopLevelField) (ResponsesState, error) {
 	var s ResponsesState
 	var prevExact, storeExact, convExact bool

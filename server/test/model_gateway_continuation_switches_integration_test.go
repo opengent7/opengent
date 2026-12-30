@@ -21,7 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
@@ -221,7 +221,7 @@ func TestModelGatewayContinuationSwitches(t *testing.T) {
 	addr := lis.Addr().String()
 	_ = lis.Close()
 	const ttl = 3 * time.Hour
-	stop, _, err := app.ServeCredentials(&config.Gateway{
+	stop, _, err := gatewayapp.ServeCredentials(&config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: addr, ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 		ModelGateway: config.ModelGateway{

@@ -51,7 +51,6 @@
   },
   "request": {
     "title": "Request controlled access",
-    "description": "Explain why you need access and select a duration.",
     "note": "Access is read-only and time-limited. Actions are audited.",
     "notify": "The request takes effect immediately and notifies the instance owner.",
     "ownerApproval": "The instance owner must approve within 30 minutes; otherwise the request is automatically denied.",

@@ -156,7 +156,7 @@ func TestNewModelKeyEntryFailClosedAndPubSubLifecycle(t *testing.T) {
 	}
 
 	var closers []func()
-	hWithPub, err := NewModelKeyEntryWithPubSub(cfg.ModelGateway, proxy, nil, clock.Real{}, bus, func(fn func()) {
+	hWithPub, err := newModelKeyEntryWithLimiters(cfg.ModelGateway, proxy, nil, clock.Real{}, nil, bus, func(fn func()) {
 		closers = append(closers, fn)
 	}, slog.New(slog.DiscardHandler))
 	if err != nil {
@@ -180,7 +180,7 @@ func TestNewModelKeyEntryFailClosedAndPubSubLifecycle(t *testing.T) {
 	}
 
 	bus2 := &stubGatewayBus{}
-	hNoCloser, err := NewModelKeyEntryWithPubSub(cfg.ModelGateway, proxy, nil, clock.Real{}, bus2, nil, slog.New(slog.DiscardHandler))
+	hNoCloser, err := newModelKeyEntryWithLimiters(cfg.ModelGateway, proxy, nil, clock.Real{}, nil, bus2, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("NewModelKeyEntryWithPubSub nil closer: %v", err)
 	}

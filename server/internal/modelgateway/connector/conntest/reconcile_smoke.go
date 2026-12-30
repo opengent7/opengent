@@ -1,6 +1,6 @@
 //go:build integration
 
-package newapi_test
+package conntest
 
 import (
 	"testing"
@@ -10,7 +10,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/modelgateway"
 )
 
-func smokeReconcile(t *testing.T, read func(modelgateway.ReconcileRange) (modelgateway.BackendRequests, error), trace string, usd bool) {
+func SmokeReconcile(t *testing.T, read func(modelgateway.ReconcileRange) (modelgateway.BackendRequests, error), trace string, usd bool) {
 	t.Helper()
 	now := time.Now().UTC()
 	rr := modelgateway.ReconcileRange{Since: now.Add(-time.Hour), Until: now.Add(time.Minute)}

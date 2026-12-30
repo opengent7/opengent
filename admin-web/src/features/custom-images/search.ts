@@ -13,7 +13,6 @@ import {
 } from "~/lib/searchParams";
 
 export const CUSTOM_IMAGE_LIST_TABS = ["images", "policy"] as const;
-export type CustomImageListTab = (typeof CUSTOM_IMAGE_LIST_TABS)[number];
 
 export const TEMPLATE_CATALOG_FILTERS = ["all", "presets", "custom"] as const;
 export type TemplateCatalogFilter = (typeof TEMPLATE_CATALOG_FILTERS)[number];
@@ -41,7 +40,6 @@ export const newCustomImageSearch = defineSearchSchema((raw) => ({
   preset: parseTrimmedString(raw.preset),
   from: parseTrimmedString(raw.from),
 }));
-export type NewCustomImageSearch = InferSearch<typeof newCustomImageSearch>;
 
 export function hasCustomOnlyFilters(
   filters: Pick<CustomImageFilters, "project" | "scope" | "status" | "approval">,

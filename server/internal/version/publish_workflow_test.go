@@ -745,6 +745,17 @@ func TestWorkflowsAndDockerfileContracts(t *testing.T) {
 		if !strings.Contains(doc.Jobs["runtime"].If, "needs.plan.outputs.need_runtime == 'true'") {
 			t.Errorf("images.yml runtime job must be gated on plan.outputs.need_runtime, got %q", doc.Jobs["runtime"].If)
 		}
+		text := string(raw)
+		for _, want := range []string{
+			"key: go-mod-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum', 'sdk/go/go.sum') }}",
+			"key: go-build-images-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}",
+			"key: go-build-runtime-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('server/go.sum') }}-${{ github.sha }}",
+			"inspect_dir=$(mktemp -d)",
+		} {
+			if !strings.Contains(text, want) {
+				t.Errorf("images.yml missing expected compute optimization marker %q", want)
+			}
+		}
 	})
 
 	t.Run("dockerfile-per-component-stages", func(t *testing.T) {
@@ -878,9 +889,15 @@ if out_dir:
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := "amd64:./cmd/gateway\namd64:./cmd/node\narm64:./cmd/node\n"
+		want := "amd64:./cmd/gateway ./cmd/node\narm64:./cmd/node\n"
 		if string(raw) != want {
 			t.Fatalf("go calls = %q, want %q", string(raw), want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".build", "images", "linux-amd64", "node")); !os.IsNotExist(err) {
+			t.Fatalf("expected unrequested node binary to be moved out of .build/images/linux-amd64")
+		}
+		if _, err := os.Stat(filepath.Join(dir, ".build", "images", "linux-amd64", "gateway")); err != nil {
+			t.Fatalf("missing expected gateway binary in .build/images/linux-amd64: %v", err)
 		}
 		for _, f := range []string{
 			"opengent-node-linux-amd64",
@@ -956,4 +973,186 @@ if out_dir:
 			t.Fatalf("expected failure when arm64 background build fails, got success:\n%s", out)
 		}
 	})
+
+	for _, tc := range []struct {
+		name     string
+		parallel bool
+	}{
+		{name: "custom-arch-gateway-only-serial-skips-extra-node", parallel: false},
+		{name: "custom-arch-gateway-only-parallel-skips-extra-node", parallel: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir, goLog, env := setup(t)
+			args := []string{"scripts/build-image-binaries.sh"}
+			if tc.parallel {
+				args = append(args, "--parallel")
+			}
+			args = append(args, "--targets", "gateway", "386")
+			cmd := exec.Command("bash", args...)
+			cmd.Dir = dir
+			cmd.Env = env
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("build-image-binaries.sh failed: %v\n%s", err, out)
+			}
+			raw, err := os.ReadFile(goLog) //nolint:gosec // 读取测试日志
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+			slices.Sort(lines)
+			want := []string{
+				"386:./cmd/gateway",
+				"amd64:./cmd/node",
+				"arm64:./cmd/node",
+			}
+			if !slices.Equal(lines, want) {
+				t.Fatalf("go calls = %v, want %v", lines, want)
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".build", "images", "linux-386", "gateway")); err != nil {
+				t.Fatalf("missing expected 386 gateway binary: %v", err)
+			}
+			if _, err := os.Stat(filepath.Join(dir, ".build", "images", "linux-386", "node")); !os.IsNotExist(err) {
+				t.Fatalf("expected custom arch linux-386 to omit unrequested node binary")
+			}
+			for _, f := range []string{
+				"opengent-node-linux-amd64",
+				"opengent-node-linux-amd64.sha256",
+				"opengent-node-linux-arm64",
+				"opengent-node-linux-arm64.sha256",
+			} {
+				if _, err := os.Stat(filepath.Join(dir, ".build", "images", "install", f)); err != nil {
+					t.Errorf("missing expected gateway install asset %s: %v", f, err)
+				}
+			}
+		})
+	}
+}
+
+func TestImagesWorkflowResolveParallelInspectStrictDigest(t *testing.T) {
+	if raceDetectorEnabled {
+		t.Skip("shell-script subprocess contract test runs in non-race go test")
+	}
+	t.Parallel()
+	repoRoot, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(repoRoot, ".github", "workflows", "images.yml")) //nolint:gosec // 读取仓库工作流
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wf struct {
+		Jobs map[string]struct {
+			Steps []struct {
+				ID  string `yaml:"id"`
+				Run string `yaml:"run"`
+			} `yaml:"steps"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(raw, &wf); err != nil {
+		t.Fatalf("unmarshal images.yml: %v", err)
+	}
+	var resolveScript string
+	for _, s := range wf.Jobs["publish"].Steps {
+		if s.ID == "resolve" {
+			resolveScript = s.Run
+			break
+		}
+	}
+	if resolveScript == "" {
+		t.Fatalf("resolve step not found in images.yml publish job")
+	}
+
+	dir := t.TempDir()
+	binDir := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(binDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	validDigest := "sha256:" + strings.Repeat("a1", 32)
+	mockDocker := filepath.Join(binDir, "docker")
+	mockDockerSrc := `#!/usr/bin/env bash
+ref="${@: -1}"
+case "$ref" in
+  */ok-valid:latest)
+    printf '"%s"\n' "` + validDigest + `"
+    exit 0
+    ;;
+  */fail-partial:latest)
+    printf '"sha256:abcd"\n'
+    exit 1
+    ;;
+  */fail-full:latest)
+    printf '"%s"\n' "` + validDigest + `"
+    exit 1
+    ;;
+  */malformed-short:latest)
+    printf '"sha256:deadbeef"\n'
+    exit 0
+    ;;
+  */malformed-upper:latest)
+    printf '"sha256:` + strings.Repeat("A1", 32) + `"\n'
+    exit 0
+    ;;
+  */malformed-multiline:latest)
+    printf '"sha256:` + strings.Repeat("a1", 16) + `"\n"` + strings.Repeat("b2", 16) + `"\n'
+    exit 0
+    ;;
+  */malformed-unclosed:latest)
+    printf '"%s\n' "` + validDigest + `"
+    exit 0
+    ;;
+  *)
+    exit 1
+    ;;
+esac
+`
+	if err := os.WriteFile(mockDocker, []byte(mockDockerSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(mockDocker, 0o700); err != nil { //nolint:gosec // 测试 mock docker
+		t.Fatal(err)
+	}
+	ghOut := filepath.Join(dir, "github_output.txt")
+	if err := os.WriteFile(ghOut, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := exec.Command("bash", "-euo", "pipefail", "-c", resolveScript)
+	cmd.Dir = dir
+	cmd.Env = append(append([]string{}, os.Environ()...),
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"NAMESPACE=registry.example.com/opengent",
+		"PLAN_BUILD=gateway",
+		"PLAN_ALIAS=ok-valid fail-partial fail-full malformed-short malformed-upper malformed-multiline malformed-unclosed",
+		"ALIAS_FROM=latest",
+		"VERSION=abc1234",
+		"GITHUB_OUTPUT="+ghOut,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("resolve step script failed: %v\n%s", err, out)
+	}
+
+	outBytes, err := os.ReadFile(ghOut) //nolint:gosec // 读取测试输出文件
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(outBytes)), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			outputs[k] = v
+		}
+	}
+	if outputs["alias_targets"] != "ok-valid" {
+		t.Fatalf("alias_targets = %q, want %q", outputs["alias_targets"], "ok-valid")
+	}
+	wantRef := "ok-valid=registry.example.com/opengent/ok-valid@" + validDigest
+	if outputs["alias_refs"] != wantRef {
+		t.Fatalf("alias_refs = %q, want %q", outputs["alias_refs"], wantRef)
+	}
+	wantBuild := "gateway fail-partial fail-full malformed-short malformed-upper malformed-multiline malformed-unclosed"
+	if outputs["build_targets"] != wantBuild {
+		t.Fatalf("build_targets = %q, want %q", outputs["build_targets"], wantBuild)
+	}
 }

@@ -22,101 +22,13 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/pagination"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errTenantDomainReadBatchQueued = errors.New("test: sqlc query queued into tenant domain read batch")
-
-type tenantDomainReadCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type tenantDomainReadCaptureDBTX struct {
-	queries []tenantDomainReadCapturedQuery
-}
-
-func (c *tenantDomainReadCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, tenantDomainReadCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errTenantDomainReadBatchQueued
-}
-
-func (c *tenantDomainReadCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, tenantDomainReadCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errTenantDomainReadBatchQueued
-}
-
-func (c *tenantDomainReadCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, tenantDomainReadCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return tenantDomainReadCaptureRow{}
-}
-
-type tenantDomainReadCaptureRow struct{}
-
-func (tenantDomainReadCaptureRow) Scan(_ ...any) error { return errTenantDomainReadBatchQueued }
 
 type tenantDomainReadErrorRow struct{ err error }
 
 func (r tenantDomainReadErrorRow) Scan(_ ...any) error { return r.err }
-
-type tenantDomainReadReplayDBTX struct {
-	db       *tenantDomainReadFakeDB
-	captured []tenantDomainReadCapturedQuery
-	used     int
-}
-
-func (r *tenantDomainReadReplayDBTX) nextCaptured() (tenantDomainReadCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return tenantDomainReadCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *tenantDomainReadReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *tenantDomainReadReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *tenantDomainReadReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return tenantDomainReadErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type tenantDomainReadCountingDBTX struct {
-	db     *tenantDomainReadFakeDB
-	onCall func()
-}
-
-func (c *tenantDomainReadCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *tenantDomainReadCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *tenantDomainReadCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 func scanTenantDomain(row sqlc.TenantDomain, dest []any) error {
 	if len(dest) != 11 {
@@ -222,7 +134,6 @@ type tenantDomainReadFakeDB struct {
 	insertAuditErr  error
 	rowsErr         error
 	scanErr         error
-	skipHistory     bool
 
 	queries            atomic.Int64
 	getSSORouteParams  []sqlc.GetSSORouteParams
@@ -244,15 +155,15 @@ func (db *tenantDomainReadFakeDB) Exec(ctx context.Context, query string, args .
 		if db.insertAuditErr != nil {
 			return pgconn.CommandTag{}, db.insertAuditErr
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.auditRecords = append(db.auditRecords, recordedTenantDomainAudit{
-				Action:       args[7].(string),
-				ResourceType: args[8].(string),
-				ResourceID:   args[9].(string),
-			})
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.auditRecords = append(db.auditRecords, recordedTenantDomainAudit{
+			Action:       args[7].(string),
+			ResourceType: args[8].(string),
+			ResourceID:   args[9].(string),
+		})
+		db.mu.Unlock()
+
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	}
 	return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec in tenant domain read test: %s", query)
@@ -273,11 +184,11 @@ func (db *tenantDomainReadFakeDB) Query(ctx context.Context, query string, args 
 			AfterID:        args[2].(pgtype.Text),
 			PageLimit:      args[3].(int32),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.listDomainsParams = append(db.listDomainsParams, params)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.listDomainsParams = append(db.listDomainsParams, params)
+		db.mu.Unlock()
+
 		if db.listDomainsErr != nil {
 			return nil, db.listDomainsErr
 		}
@@ -323,11 +234,11 @@ func (db *tenantDomainReadFakeDB) QueryRow(ctx context.Context, query string, ar
 			Domain:       args[0].(string),
 			RequiredOnly: args[1].(bool),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.getSSORouteParams = append(db.getSSORouteParams, params)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.getSSORouteParams = append(db.getSSORouteParams, params)
+		db.mu.Unlock()
+
 		if db.getSSORouteErr != nil {
 			return tenantDomainReadErrorRow{err: db.getSSORouteErr}
 		}
@@ -352,11 +263,11 @@ func (db *tenantDomainReadFakeDB) QueryRow(ctx context.Context, query string, ar
 			TenantID: args[0].(string),
 			ID:       args[1].(string),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.getDomainParams = append(db.getDomainParams, params)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.getDomainParams = append(db.getDomainParams, params)
+		db.mu.Unlock()
+
 		if db.getDomainErr != nil {
 			return tenantDomainReadErrorRow{err: db.getDomainErr}
 		}
@@ -378,11 +289,11 @@ func (db *tenantDomainReadFakeDB) QueryRow(ctx context.Context, query string, ar
 			ID:         args[1].(string),
 			VerifiedAt: args[2].(pgtype.Timestamptz),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.verifyDomainParams = append(db.verifyDomainParams, params)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.verifyDomainParams = append(db.verifyDomainParams, params)
+		db.mu.Unlock()
+
 		if db.verifyDomainErr != nil {
 			return tenantDomainReadErrorRow{err: db.verifyDomainErr}
 		}
@@ -406,9 +317,7 @@ func (db *tenantDomainReadFakeDB) QueryRow(ctx context.Context, query string, ar
 }
 
 type tenantDomainReadBaseStore struct {
-	db          *tenantDomainReadFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *tenantDomainReadFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -422,9 +331,6 @@ type tenantDomainReadBaseStore struct {
 
 func (s *tenantDomainReadBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *tenantDomainReadBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -438,13 +344,13 @@ func (s *tenantDomainReadBaseStore) WithScope(ctx context.Context, scope store.S
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&tenantDomainReadCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -457,11 +363,11 @@ func (s *tenantDomainReadBaseStore) WithScopeTx(ctx context.Context, scope store
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -479,54 +385,20 @@ func (s *tenantDomainReadBatchStore) WithScopeReadBatch(ctx context.Context, sco
 	}
 	scope.ReadOnly = true
 
-	capDB := &tenantDomainReadCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errTenantDomainReadBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &tenantDomainReadReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type tenantDomainReadStoreMode struct {
@@ -912,7 +784,7 @@ func TestSSORouteLookupReadBatchParity(t *testing.T) {
 						if !errors.Is(err, tc.wantErr) {
 							t.Fatalf("err = %v, want %v", err, tc.wantErr)
 						}
-						if errors.Is(err, errTenantDomainReadBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("capture sentinel leaked: %v", err)
 						}
 						if got != (sqlc.GetSSORouteRow{}) {
@@ -1204,7 +1076,7 @@ func TestTenantDomainListReadBatchParity(t *testing.T) {
 						if err == nil {
 							t.Fatalf("expected error, got page=%+v", got)
 						}
-						if errors.Is(err, errTenantDomainReadBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("capture sentinel leaked: %v", err)
 						}
 						if got == nil || len(got.Items) != 0 || got.NextPageToken != "" {
@@ -1558,7 +1430,7 @@ func TestTenantDomainVerifyReadBatchParity(t *testing.T) {
 					if !errors.Is(err, phase1Err) {
 						t.Fatalf("err = %v, want %v", err, phase1Err)
 					}
-					if errors.Is(err, errTenantDomainReadBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("capture sentinel leaked: %v", err)
 					}
 					if got != (TenantDomainView{}) {
@@ -1611,89 +1483,4 @@ func TestTenantDomainVerifyReadBatchParity(t *testing.T) {
 			}
 		})
 	})
-}
-
-func benchmarkTenantDomainReadModes(b *testing.B, dbFixture func() *tenantDomainReadFakeDB, invoke func(st Store) error) {
-	b.Helper()
-	const rttDelay = 5 * time.Millisecond
-
-	b.Run("5msRTT", func(b *testing.B) {
-		b.Run("Before_WithScope_3RTTs", func(b *testing.B) {
-			db := dbFixture()
-			db.skipHistory = true
-			st := &tenantDomainReadFallbackStore{
-				tenantDomainReadBaseStore: tenantDomainReadBaseStore{
-					db:          db,
-					rttDelay:    rttDelay,
-					skipHistory: true,
-				},
-			}
-
-			b.ResetTimer()
-			for range b.N {
-				if err := invoke(st); err != nil {
-					b.Fatalf("benchmark invocation failed: %v", err)
-				}
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
-			b.ReportMetric(float64(st.withScopeCalls.Load()+st.batchCalls.Load())/float64(b.N), "txs/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		})
-
-		b.Run("After_WithScopeReadBatch_1RTT", func(b *testing.B) {
-			db := dbFixture()
-			db.skipHistory = true
-			st := &tenantDomainReadBatchStore{
-				tenantDomainReadBaseStore: tenantDomainReadBaseStore{
-					db:          db,
-					rttDelay:    rttDelay,
-					skipHistory: true,
-				},
-			}
-
-			b.ResetTimer()
-			for range b.N {
-				if err := invoke(st); err != nil {
-					b.Fatalf("benchmark invocation failed: %v", err)
-				}
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
-			b.ReportMetric(float64(st.withScopeCalls.Load()+st.batchCalls.Load())/float64(b.N), "txs/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		})
-	})
-}
-
-func BenchmarkLookupSSORoute(b *testing.B) {
-	routes := sampleSSORoutes()
-	ctx := context.Background()
-
-	benchmarkTenantDomainReadModes(b,
-		func() *tenantDomainReadFakeDB { return &tenantDomainReadFakeDB{ssoRoutes: routes} },
-		func(st Store) error {
-			_, err := lookupSSORoute(ctx, st, "alice@acme.com", false)
-			return err
-		},
-	)
-}
-
-func BenchmarkTenantDomainList(b *testing.B) {
-	const (
-		tenantID = "tnt_domain_bench"
-		userID   = "usr_domain_bench"
-	)
-	domains := sampleTenantDomains(tenantID)
-	ctx := tenantDomainCtx(tenantID, userID, authz.TenantAdmin, false, "")
-	clk := tenantDomainFixedClock{now: time.Date(2026, 12, 26, 16, 0, 0, 0, time.UTC)}
-
-	benchmarkTenantDomainReadModes(b,
-		func() *tenantDomainReadFakeDB { return &tenantDomainReadFakeDB{domains: domains} },
-		func(st Store) error {
-			svc := NewTenantDomainService(st, nil, clk)
-			_, err := svc.List(ctx, 20, "")
-			return err
-		},
-	)
 }

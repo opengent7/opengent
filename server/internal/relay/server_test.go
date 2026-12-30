@@ -219,7 +219,7 @@ func TestRelay500IdleConnsAvoidPerConnWatchIdleGoroutines(t *testing.T) {
 		wg.Add(1)
 		go func(c net.Conn, d *stream.Conn) {
 			defer wg.Done()
-			srv.forward(ctx, "hub", "127.0.0.1:1234", c, openResult{conn: d, release: func() {}}, []byte{0x16})
+			srv.forwardWithBuf(ctx, "hub", "127.0.0.1:1234", c, openResult{conn: d, release: func() {}}, []byte{0x16}, nil)
 		}(server, data)
 	}
 	time.Sleep(50 * time.Millisecond)

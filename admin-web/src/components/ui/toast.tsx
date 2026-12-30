@@ -13,7 +13,7 @@ import { useTranslation } from "react-i18next";
 import {
   CircleCheckIcon,
   InfoIcon,
-  Loader2Icon,
+  LoaderCircleIcon,
   OctagonXIcon,
   TriangleAlertIcon,
   XIcon,
@@ -302,7 +302,7 @@ function ToastIcon({ type }: { type: string | undefined }) {
   }
 
   if (type === "loading") {
-    icon = <Loader2Icon className="animate-spin" aria-hidden="true" />;
+    icon = <LoaderCircleIcon className="animate-spin" aria-hidden="true" />;
   }
 
   if (!icon) {

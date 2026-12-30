@@ -126,10 +126,6 @@
   },
   "version": {
     "title": "Upload a new version of {name}",
-    "description": {
-      "skill": "The new version becomes current right away; instances update on their next sync.",
-      "plugin": "After uploading, review and approve the version before it is delivered."
-    },
     "zip": "Upload zip",
     "git": "Git repository",
     "chooseZip": "Choose a zip file",
@@ -157,7 +153,6 @@
   "skill": {
     "create": "New skill",
     "edit": "Edit {name}",
-    "description": "Skills are written to instances as read-only files for agents to use.",
     "nameHelp": "Lowercase letters, digits and hyphens.",
     "created": "Skill created. Upload its content",
     "createdReady": "Skill created and first version published",
@@ -201,7 +196,6 @@
   "mcp": {
     "create": "New MCP server",
     "edit": "Edit {name}",
-    "description": "Local servers run a command inside the instance; remote servers connect over HTTPS. Reference platform secrets where a secret is needed.",
     "created": "MCP server created",
     "updated": "MCP server updated",
     "empty": "No MCP servers yet",
@@ -435,7 +429,6 @@
   "plugin": {
     "create": "New plugin",
     "edit": "Edit {name}",
-    "description": "Plugins are available to the whole tenant. An uploaded version is delivered only after it is reviewed and approved.",
     "agent": "Plugin format",
     "modeHelp": "Optional by default; members turn it on.",
     "created": "Plugin created. Upload a version",
@@ -464,7 +457,6 @@
   },
   "egress": {
     "title": "Remote domains of {name}",
-    "description": "Checked domains are added to the egress allowlist; the others stay blocked. For project admins, confirming submits an access request instead.",
     "domains": "Remote domains",
     "open": "Remote domains",
     "uncovered": "{count, plural, one {# domain is} other {# domains are}} not allowed yet",

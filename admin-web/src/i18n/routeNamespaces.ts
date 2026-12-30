@@ -162,10 +162,6 @@ function namespacesForNormalizedPath(p: string): Namespace[] {
   return uniqueNamespaces([...SHELL_NAMESPACES, ...appRouteExtras(p)]);
 }
 
-export function bootNamespacesForPath(rawPathname: string): Namespace[] {
-  return namespacesForNormalizedPath(normalizeAppPath(rawPathname));
-}
-
 export function routeNamespacesForPath(rawPathname: string): Namespace[] {
   return namespacesForNormalizedPath(normalizeAppPath(rawPathname));
 }

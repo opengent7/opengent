@@ -40,13 +40,6 @@ export function isValidSandboxDriverKey(key: string): boolean {
   return DRIVER_KEY_RE.test(key.trim());
 }
 
-export function canTransitionRollout(
-  from: MultiCloudRolloutState,
-  to: MultiCloudRolloutState,
-): boolean {
-  return ROLLOUT_TRANSITIONS[from].includes(to);
-}
-
 export function blockingKeysForTransition(
   to: MultiCloudRolloutState,
   blockers: MultiCloudRolloutBlockers,

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -23,37 +22,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errMCPEndpointBatchQueued = errors.New("test: sqlc query queued into mcp endpoint read batch")
-
-type mcpEndpointCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type mcpEndpointCaptureDBTX struct {
-	queries []mcpEndpointCapturedQuery
-}
-
-func (c *mcpEndpointCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, mcpEndpointCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errMCPEndpointBatchQueued
-}
-
-func (c *mcpEndpointCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, mcpEndpointCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errMCPEndpointBatchQueued
-}
-
-func (c *mcpEndpointCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, mcpEndpointCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return mcpEndpointCaptureRow{}
-}
-
-type mcpEndpointCaptureRow struct{}
-
-func (mcpEndpointCaptureRow) Scan(_ ...any) error { return errMCPEndpointBatchQueued }
 
 type mcpEndpointErrorRow struct{ err error }
 
@@ -99,74 +69,8 @@ func (r mcpEndpointStringSliceRow) Scan(dest ...any) error {
 	return nil
 }
 
-type mcpEndpointReplayDBTX struct {
-	db       *mcpEndpointFakeDB
-	captured []mcpEndpointCapturedQuery
-	used     int
-}
-
-func (r *mcpEndpointReplayDBTX) nextCaptured(sql string, args []any) (mcpEndpointCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return mcpEndpointCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	if q.sql != sql {
-		return mcpEndpointCapturedQuery{}, fmt.Errorf("replay SQL mismatch: got %q, captured %q", sql, q.sql)
-	}
-	if !reflect.DeepEqual(q.args, args) {
-		return mcpEndpointCapturedQuery{}, fmt.Errorf("replay args mismatch: got %#v, captured %#v", args, q.args)
-	}
-	return q, nil
-}
-
-func (r *mcpEndpointReplayDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *mcpEndpointReplayDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *mcpEndpointReplayDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return mcpEndpointErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type mcpEndpointCountingDBTX struct {
-	db     *mcpEndpointFakeDB
-	onCall func()
-}
-
-func (c *mcpEndpointCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *mcpEndpointCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *mcpEndpointCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type mcpEndpointFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	policies       map[string][]byte
 	policyErr      error
@@ -206,11 +110,11 @@ func (db *mcpEndpointFakeDB) QueryRow(ctx context.Context, query string, args ..
 		if !ok {
 			return mcpEndpointErrorRow{err: fmt.Errorf("GetTenantSecurityPolicy: arg 0 is %T, want string", args[0])}
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.policyTenants = append(db.policyTenants, tenantID)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.policyTenants = append(db.policyTenants, tenantID)
+		db.mu.Unlock()
+
 		if db.policyErr != nil {
 			return mcpEndpointErrorRow{err: db.policyErr}
 		}
@@ -229,11 +133,11 @@ func (db *mcpEndpointFakeDB) QueryRow(ctx context.Context, query string, args ..
 		if !ok {
 			return mcpEndpointErrorRow{err: fmt.Errorf("GetRuntimeVersionFeatures: arg 0 is %T, want string", args[0])}
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.runtimeIDCalls = append(db.runtimeIDCalls, rtID)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.runtimeIDCalls = append(db.runtimeIDCalls, rtID)
+		db.mu.Unlock()
+
 		if err, exists := db.runtimeErrByID[rtID]; exists && err != nil {
 			return mcpEndpointErrorRow{err: err}
 		}
@@ -252,9 +156,7 @@ func (db *mcpEndpointFakeDB) QueryRow(ctx context.Context, query string, args ..
 }
 
 type mcpEndpointBaseStore struct {
-	db          *mcpEndpointFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *mcpEndpointFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -268,9 +170,6 @@ type mcpEndpointBaseStore struct {
 
 func (s *mcpEndpointBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *mcpEndpointBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -284,13 +183,13 @@ func (s *mcpEndpointBaseStore) WithScope(ctx context.Context, scope store.Scope,
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&mcpEndpointCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		return err
 	}
@@ -303,11 +202,11 @@ func (s *mcpEndpointBaseStore) WithScopeTx(ctx context.Context, scope store.Scop
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -325,54 +224,20 @@ func (s *mcpEndpointBatchStore) WithScopeReadBatch(ctx context.Context, scope st
 	}
 	scope.ReadOnly = true
 
-	capDB := &mcpEndpointCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errMCPEndpointBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
+		s.batchCalls.Add(1)
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &mcpEndpointReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, steps...)
 }
 
 type mcpEndpointReadStoreMode struct {
@@ -588,7 +453,7 @@ func TestMCPEndpointTenantAllowsMCP(t *testing.T) {
 						if got {
 							t.Fatalf("expected allowed=false on error, got true")
 						}
-						if errors.Is(err, errMCPEndpointBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 						}
 						if !strings.HasPrefix(err.Error(), wantPrefix) {
@@ -854,7 +719,7 @@ func TestMCPEndpointEnvEmptyRuntimeVersionID(t *testing.T) {
 						if err == nil {
 							t.Fatalf("expected error, got nil")
 						}
-						if errors.Is(err, errMCPEndpointBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 						}
 						if !strings.HasPrefix(err.Error(), wantPrefix) {
@@ -1149,7 +1014,7 @@ func TestMCPEndpointEnvWithRuntimeVersionID(t *testing.T) {
 						if got != nil {
 							t.Fatalf("expected nil env on error, got %v", got)
 						}
-						if errors.Is(err, errMCPEndpointBatchQueued) {
+						if errors.Is(err, storetest.ErrBatchQueued) {
 							t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 						}
 						if !strings.HasPrefix(err.Error(), wantPrefix) {
@@ -1211,112 +1076,4 @@ func TestMCPEndpointEnvWithRuntimeVersionID(t *testing.T) {
 			}
 		})
 	}
-}
-
-func benchmarkMCPEndpointReadModes(b *testing.B, dbFixture func() *mcpEndpointFakeDB, signer *auth.AssertionSigner, invoke func(svc *MCPEndpointService) error) {
-	b.Helper()
-	const rttDelay = 5 * time.Millisecond
-
-	b.Run("5msRTT", func(b *testing.B) {
-		b.Run("Before_WithScope_3RTTs", func(b *testing.B) {
-			db := dbFixture()
-			db.skipHistory = true
-			st := &mcpEndpointFallbackStore{
-				mcpEndpointBaseStore: mcpEndpointBaseStore{
-					db:          db,
-					rttDelay:    rttDelay,
-					skipHistory: true,
-				},
-			}
-			svc := NewMCPEndpointService(st, signer, nil)
-
-			b.ResetTimer()
-			for range b.N {
-				if err := invoke(svc); err != nil {
-					b.Fatalf("benchmark invocation failed: %v", err)
-				}
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
-			b.ReportMetric(float64(st.withScopeCalls.Load()+st.batchCalls.Load())/float64(b.N), "txs/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		})
-
-		b.Run("After_WithScopeReadBatch_1RTT", func(b *testing.B) {
-			db := dbFixture()
-			db.skipHistory = true
-			st := &mcpEndpointBatchStore{
-				mcpEndpointBaseStore: mcpEndpointBaseStore{
-					db:          db,
-					rttDelay:    rttDelay,
-					skipHistory: true,
-				},
-			}
-			svc := NewMCPEndpointService(st, signer, nil)
-
-			b.ResetTimer()
-			for range b.N {
-				if err := invoke(svc); err != nil {
-					b.Fatalf("benchmark invocation failed: %v", err)
-				}
-			}
-			b.StopTimer()
-			b.ReportMetric(float64(st.rtts.Load())/float64(b.N), "rtts/op")
-			b.ReportMetric(float64(st.withScopeCalls.Load()+st.batchCalls.Load())/float64(b.N), "txs/op")
-			b.ReportMetric(float64(db.queries.Load())/float64(b.N), "queries/op")
-		})
-	})
-}
-
-func BenchmarkMCPEndpointTenantAllowsMCP(b *testing.B) {
-	const tenantID = "tnt_mcp_bench"
-	ctx := context.Background()
-
-	benchmarkMCPEndpointReadModes(b,
-		func() *mcpEndpointFakeDB {
-			return &mcpEndpointFakeDB{
-				policies: map[string][]byte{tenantID: []byte(`{"allow_mcp_endpoint":true}`)},
-			}
-		},
-		nil,
-		func(svc *MCPEndpointService) error {
-			allowed, err := svc.TenantAllowsMCP(ctx, tenantID)
-			if err != nil {
-				return err
-			}
-			if !allowed {
-				return errors.New("expected TenantAllowsMCP=true")
-			}
-			return nil
-		},
-	)
-}
-
-func BenchmarkMCPEndpointEnvEmptyRuntime(b *testing.B) {
-	const (
-		tenantID = "tnt_mcp_bench"
-		instID   = "ins_mcp_bench"
-	)
-	ctx := context.Background()
-	signer := newTestMCPAssertionSigner(b)
-	inst := sqlc.AgentInstance{ID: instID, TenantID: tenantID}
-
-	benchmarkMCPEndpointReadModes(b,
-		func() *mcpEndpointFakeDB {
-			return &mcpEndpointFakeDB{
-				policies: map[string][]byte{tenantID: []byte(`{"allow_mcp_endpoint":true}`)},
-			}
-		},
-		signer,
-		func(svc *MCPEndpointService) error {
-			env, err := svc.Env(ctx, inst)
-			if err != nil {
-				return err
-			}
-			if env != nil {
-				return fmt.Errorf("expected nil env, got %v", env)
-			}
-			return nil
-		},
-	)
 }
