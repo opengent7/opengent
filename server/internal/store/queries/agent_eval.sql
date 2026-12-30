@@ -332,3 +332,75 @@ FROM llm_attempts
 WHERE tenant_id = $1
   AND instance_id = $2
   AND caller_kind = 'instance';
+
+-- name: GetEvalTrialsByIDs :many
+SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+       instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
+FROM eval_trials
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND id = ANY(sqlc.arg('ids')::text[]);
+
+-- name: FinishEvalTrialsBatch :many
+WITH req AS (
+    SELECT
+        unnest(sqlc.arg('ids')::text[]) AS id,
+        unnest(sqlc.arg('ledger_summaries')::text[]) AS ledger_summary
+)
+UPDATE eval_trials t
+SET status = sqlc.arg('status')::text,
+    block_reason = sqlc.arg('block_reason')::text,
+    grader_results = sqlc.arg('grader_results')::jsonb,
+    ledger_summary = req.ledger_summary::jsonb,
+    drive_state = CASE
+        WHEN t.drive_state IN ('queued', 'waiting_sandbox', 'running') THEN
+            CASE WHEN sqlc.arg('status')::text IN ('passed', 'failed') THEN 'completed' ELSE 'failed' END
+        ELSE t.drive_state
+    END,
+    drive_last_error = CASE
+        WHEN t.drive_state IN ('queued', 'waiting_sandbox', 'running') AND sqlc.arg('status')::text NOT IN ('passed', 'failed') AND sqlc.arg('block_reason')::text <> '' THEN sqlc.arg('block_reason')::text
+        ELSE t.drive_last_error
+    END,
+    finished_at = now(),
+    updated_at = now()
+FROM req
+WHERE t.tenant_id = sqlc.arg('tenant_id')
+  AND t.id = req.id
+  AND (t.status IN ('queued', 'running') OR (t.status = 'blocked' AND t.grader_results = '{}'::jsonb))
+RETURNING t.id, t.tenant_id, t.run_id, t.suite_id, t.run_kind, t.arm_key, t.target_id, t.route_group_id, t.agent_version,
+          t.instance_id, t.eval_approval_id, t.eval_approval_digest, t.max_concurrency, t.status, t.block_reason,
+          t.grader_results, t.ledger_summary, t.started_at, t.finished_at, t.created_at, t.updated_at,
+          t.requested_model, t.seed_status, t.seed_digest_observed,
+          t.task_spec, t.drive_state, t.drive_attempts, t.drive_last_error;
+
+-- name: SummarizeInstanceLLMLedgerForEvalBatch :many
+-- Strictly aggregates metadata from mTLS instance traffic (caller_kind = 'instance'); virtual_key traffic is structurally excluded (D-144 M3).
+SELECT
+    instance_id,
+    count(*)::bigint AS request_count,
+    COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+    COALESCE(sum(reasoning_tokens), 0)::bigint AS reasoning_tokens,
+    COALESCE(sum(latency_ms), 0)::bigint AS total_latency_ms,
+    COALESCE(sum(cost_amount), 0)::text AS total_cost_amount,
+    count(*) FILTER (WHERE status <> 'succeeded')::bigint AS error_count
+FROM llm_usage_events
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND instance_id = ANY(sqlc.arg('instance_ids')::text[])
+  AND caller_kind = 'instance'
+GROUP BY instance_id;
+
+-- name: SummarizeInstanceLLMAttemptsForEvalBatch :many
+SELECT
+    instance_id,
+    count(*)::bigint AS attempt_count,
+    count(*) FILTER (WHERE attempt_no > 1)::bigint AS failover_count
+FROM llm_attempts
+WHERE tenant_id = sqlc.arg('tenant_id')
+  AND instance_id = ANY(sqlc.arg('instance_ids')::text[])
+  AND caller_kind = 'instance'
+GROUP BY instance_id;

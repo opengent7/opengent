@@ -442,6 +442,7 @@ type Querier interface {
 	FindSubscriptionAccountByExternalRef(ctx context.Context, arg FindSubscriptionAccountByExternalRefParams) (FindSubscriptionAccountByExternalRefRow, error)
 	FinishEvalRun(ctx context.Context, arg FinishEvalRunParams) (EvalRun, error)
 	FinishEvalTrial(ctx context.Context, arg FinishEvalTrialParams) (EvalTrial, error)
+	FinishEvalTrialsBatch(ctx context.Context, arg FinishEvalTrialsBatchParams) ([]EvalTrial, error)
 	// image_ref 为空串时保留原值（重新扫描的构建在排队时就带着源构建的产物）。
 	FinishImageBuild(ctx context.Context, arg FinishImageBuildParams) (CustomImageBuild, error)
 	// 允许从 dispatching 或已被崩溃扫描标为 unknown 转为终态，已是终态的不再改写。
@@ -512,6 +513,7 @@ type Querier interface {
 	GetEvalSuite(ctx context.Context, arg GetEvalSuiteParams) (EvalSuite, error)
 	GetEvalTrial(ctx context.Context, arg GetEvalTrialParams) (EvalTrial, error)
 	GetEvalTrialWithInstanceState(ctx context.Context, arg GetEvalTrialWithInstanceStateParams) (GetEvalTrialWithInstanceStateRow, error)
+	GetEvalTrialsByIDs(ctx context.Context, arg GetEvalTrialsByIDsParams) ([]EvalTrial, error)
 	GetExecutionTargetWithSandboxConfig(ctx context.Context, arg GetExecutionTargetWithSandboxConfigParams) (GetExecutionTargetWithSandboxConfigRow, error)
 	GetHTTPIdempotency(ctx context.Context, arg GetHTTPIdempotencyParams) (HttpIdempotencyRecord, error)
 	GetImageBuildOfNode(ctx context.Context, arg GetImageBuildOfNodeParams) (CustomImageBuild, error)
@@ -1772,8 +1774,11 @@ type Querier interface {
 	StartSnapshotUpload(ctx context.Context, arg StartSnapshotUploadParams) (Snapshot, error)
 	SumLLMBackendCosts(ctx context.Context, arg SumLLMBackendCostsParams) ([]SumLLMBackendCostsRow, error)
 	SummarizeInstanceLLMAttemptsForEval(ctx context.Context, arg SummarizeInstanceLLMAttemptsForEvalParams) (SummarizeInstanceLLMAttemptsForEvalRow, error)
+	SummarizeInstanceLLMAttemptsForEvalBatch(ctx context.Context, arg SummarizeInstanceLLMAttemptsForEvalBatchParams) ([]SummarizeInstanceLLMAttemptsForEvalBatchRow, error)
 	// Strictly aggregates metadata from mTLS instance traffic (caller_kind = 'instance'); virtual_key traffic is structurally excluded (D-144 M3).
 	SummarizeInstanceLLMLedgerForEval(ctx context.Context, arg SummarizeInstanceLLMLedgerForEvalParams) (SummarizeInstanceLLMLedgerForEvalRow, error)
+	// Strictly aggregates metadata from mTLS instance traffic (caller_kind = 'instance'); virtual_key traffic is structurally excluded (D-144 M3).
+	SummarizeInstanceLLMLedgerForEvalBatch(ctx context.Context, arg SummarizeInstanceLLMLedgerForEvalBatchParams) ([]SummarizeInstanceLLMLedgerForEvalBatchRow, error)
 	// 发布命令批量重置实例环境确认状态时抑制逐行触发器事件，统一发送 environment.resync。
 	SuppressEnvironmentEvents(ctx context.Context) error
 	// 保留规则与 MarkImageBuildPruned 同步：实例、活跃回滚、已发布修订各 Runtime 各架构最新成功和最新可用构建、每镜像最近 3 次成功构建。

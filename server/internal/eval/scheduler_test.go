@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,11 +17,11 @@ import (
 
 type stubTargetLookup struct {
 	targets map[string]TenantTarget
-	calls   int
+	calls   atomic.Int64
 }
 
 func (s *stubTargetLookup) LookupTenantTarget(_ context.Context, tenantID, _, targetID string) (TenantTarget, error) {
-	s.calls++
+	s.calls.Add(1)
 	t, ok := s.targets[tenantID+":"+targetID]
 	if !ok {
 		return TenantTarget{}, errors.New("not found")
@@ -30,11 +31,11 @@ func (s *stubTargetLookup) LookupTenantTarget(_ context.Context, tenantID, _, ta
 
 type stubQuotaChecker struct {
 	remaining int
-	calls     int
+	calls     atomic.Int64
 }
 
 func (s *stubQuotaChecker) CheckTenantQuota(_ context.Context, _, _ string, requested int) error {
-	s.calls++
+	s.calls.Add(1)
 	if requested > s.remaining {
 		return errs.New(errs.CodeQuotaExceeded, "tenant quota exhausted")
 	}

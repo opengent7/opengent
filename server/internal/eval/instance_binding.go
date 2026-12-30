@@ -66,6 +66,61 @@ func trialInstanceLeaseBound(ctx context.Context, q *sqlc.Queries, tenantID, ins
 	return lease.OwnerKind == domain.EphemeralOwnerAgentEval && lease.OwnerRefID == trialID, nil
 }
 
+func trialInstancesLeaseBoundBatch(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID string,
+	trials []Trial,
+	openIndices []int,
+) ([]bool, []string, error) {
+	leaseBound := make([]bool, len(openIndices))
+	instIDs := make([]string, 0, len(openIndices))
+	seenInst := make(map[string]struct{}, len(openIndices))
+	for _, idx := range openIndices {
+		instID := trials[idx].InstanceID
+		if instID == "" {
+			continue
+		}
+		if _, dup := seenInst[instID]; dup {
+			continue
+		}
+		seenInst[instID] = struct{}{}
+		instIDs = append(instIDs, instID)
+	}
+	if len(instIDs) == 0 {
+		return leaseBound, nil, nil
+	}
+	leases, err := q.ListEphemeralLeasesByInstances(ctx, sqlc.ListEphemeralLeasesByInstancesParams{
+		TenantID:    tenantID,
+		InstanceIds: instIDs,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	leaseByInst := make(map[string]sqlc.ListEphemeralLeasesByInstancesRow, len(leases))
+	for _, l := range leases {
+		leaseByInst[l.InstanceID] = l
+	}
+	boundInstIDs := make([]string, 0, len(leases))
+	seenBound := make(map[string]struct{}, len(leases))
+	for pos, idx := range openIndices {
+		tr := trials[idx]
+		if tr.InstanceID == "" {
+			continue
+		}
+		lease, ok := leaseByInst[tr.InstanceID]
+		if !ok || lease.OwnerKind != domain.EphemeralOwnerAgentEval || lease.OwnerRefID != tr.ID {
+			continue
+		}
+		leaseBound[pos] = true
+		if _, dup := seenBound[tr.InstanceID]; !dup {
+			seenBound[tr.InstanceID] = struct{}{}
+			boundInstIDs = append(boundInstIDs, tr.InstanceID)
+		}
+	}
+	return leaseBound, boundInstIDs, nil
+}
+
 func loadTrialInstanceState(ctx context.Context, q *sqlc.Queries, tenantID, instanceID string) (string, error) {
 	if instanceID == "" {
 		return "", nil
