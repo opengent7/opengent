@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -167,5 +167,54 @@ describe("OtlpExportersCard", () => {
         }),
       }),
     );
+  });
+
+  it("virtualizes large OTLP exporter lists with spacer rows", async () => {
+    const many: OtlpExporter[] = Array.from({ length: 120 }, (_, idx) => ({
+      ...EXPORTER_A,
+      id: `otlp_${idx}`,
+      name: `Collector ${String(idx).padStart(3, "0")}`,
+      endpoint: `https://otlp-${idx}.example.com/v1`,
+    }));
+    vi.spyOn(api.tenants, "listOtlpExporters").mockResolvedValue({ items: many });
+
+    const { container } = renderWithQueryClient(<OtlpExportersCard tenant="tenant-a" />);
+    expect(await screen.findByText("Collector 000")).toBeVisible();
+    expect(container.querySelectorAll("tbody tr").length).toBeLessThan(40);
+    expect(container.querySelectorAll('tbody tr[data-slot="table-spacer"]').length).toBeGreaterThan(
+      0,
+    );
+  });
+
+  it("rebinds virtual scroll listener after error recovery on >50 OTLP exporters", async () => {
+    const many: OtlpExporter[] = Array.from({ length: 120 }, (_, idx) => ({
+      ...EXPORTER_A,
+      id: `otlp_err_${idx}`,
+      name: `Collector ${String(idx).padStart(3, "0")}`,
+      endpoint: `https://otlp-${idx}.example.com/v1`,
+    }));
+    const listExporters = vi
+      .spyOn(api.tenants, "listOtlpExporters")
+      .mockResolvedValueOnce({ items: many })
+      .mockRejectedValueOnce(new Error("transient outage"))
+      .mockResolvedValueOnce({ items: many });
+
+    const user = userEvent.setup();
+    const { container, queryClient } = renderWithQueryClient(
+      <OtlpExportersCard tenant="tenant-a" />,
+    );
+    expect(await screen.findByText("Collector 000")).toBeVisible();
+
+    await queryClient.refetchQueries({ queryKey: settingsKeys.otlpExporters("tenant-a") });
+    const retryBtn = await screen.findByRole("button", { name: i18n.t("common:actions.retry") });
+    await user.click(retryBtn);
+
+    expect(await screen.findByText("Collector 000")).toBeVisible();
+    expect(listExporters).toHaveBeenCalledTimes(3);
+
+    const scroller = container.querySelector<HTMLDivElement>('[data-slot="table-container"]')!;
+    scroller.scrollTop = 120 * 56;
+    fireEvent.scroll(scroller);
+    expect(await screen.findByText("Collector 119")).toBeVisible();
   });
 });

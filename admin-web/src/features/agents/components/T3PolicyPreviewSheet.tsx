@@ -51,6 +51,42 @@ type PreviewRequestState = {
   nonce: number;
 };
 
+export const MAX_PREVIEW_BYTES = 16_384;
+export const MAX_PREVIEW_LINES = 250;
+
+export function truncateJsonPreview(json: string): { text: string; truncated: boolean } {
+  let bytes = 0;
+  let lines = 1;
+  let lastNewlineCut = -1;
+  let i = 0;
+  while (i < json.length) {
+    const cp = json.codePointAt(i)!;
+    const codeUnits = cp > 0xffff ? 2 : 1;
+    const utf8Bytes = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+    if (cp === 0x0a) {
+      if (lines >= MAX_PREVIEW_LINES) {
+        return { text: json.slice(0, i), truncated: true };
+      }
+      if (bytes + 1 > MAX_PREVIEW_BYTES) {
+        const cut = lastNewlineCut >= i / 2 ? lastNewlineCut : i;
+        return { text: json.slice(0, cut), truncated: true };
+      }
+      lines++;
+      bytes += 1;
+      lastNewlineCut = i;
+      i += 1;
+      continue;
+    }
+    if (bytes + utf8Bytes > MAX_PREVIEW_BYTES) {
+      const cut = lastNewlineCut >= i / 2 ? lastNewlineCut : i;
+      return { text: json.slice(0, cut), truncated: true };
+    }
+    bytes += utf8Bytes;
+    i += codeUnits;
+  }
+  return { text: json, truncated: false };
+}
+
 export function T3PolicyPreviewSheet({
   tenant,
   open,
@@ -99,6 +135,7 @@ function T3PolicyPreviewPanel({
   const [selectedId, setInstanceId] = useState("");
   const instanceId = canViewInstances ? selectedId : "";
   const [includeDraft, setIncludeDraft] = useState(hasUnsavedChanges && draftValid);
+  const [fullJsonKey, setFullJsonKey] = useState<string | null>(null);
   const [request, setRequest] = useState<PreviewRequestState>(() => ({
     instanceId: "",
     includeDraft: hasUnsavedChanges && draftValid,
@@ -158,6 +195,11 @@ function T3PolicyPreviewPanel({
       ? previewQuery.data
       : undefined;
   const formattedJson = result ? JSON.stringify(result.policy_json, null, 2) : "";
+  const resultKey = result ? `${result.effective_digest}:${request.nonce}` : "";
+  const showFullJson = Boolean(resultKey) && fullJsonKey === resultKey;
+  const jsonPreview = formattedJson
+    ? truncateJsonPreview(formattedJson)
+    : { text: "", truncated: false };
 
   const copyJson = async () => {
     if (!formattedJson) return;
@@ -418,20 +460,34 @@ function T3PolicyPreviewPanel({
           </div>
 
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-muted-foreground">
                 {t("agents:t3Policy.preview.policyJsonLabel")}
               </span>
-              <Button type="button" variant="outline" size="sm" onClick={() => void copyJson()}>
-                <CopyIcon data-icon="inline-start" />
-                {t("agents:t3Policy.preview.copy")}
-              </Button>
+              <div className="flex items-center gap-2">
+                {jsonPreview.truncated ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setFullJsonKey(showFullJson ? null : resultKey)}
+                  >
+                    {showFullJson
+                      ? t("agents:t3Policy.preview.showPreviewJson")
+                      : t("agents:t3Policy.preview.showFullJson")}
+                  </Button>
+                ) : null}
+                <Button type="button" variant="outline" size="sm" onClick={() => void copyJson()}>
+                  <CopyIcon data-icon="inline-start" />
+                  {t("agents:t3Policy.preview.copy")}
+                </Button>
+              </div>
             </div>
             <pre
               data-testid="t3-policy-preview-json"
               className="max-h-96 overflow-auto rounded-lg bg-muted/40 p-3 font-mono text-xs text-foreground"
             >
-              {formattedJson}
+              {showFullJson ? formattedJson : jsonPreview.text}
             </pre>
           </div>
         </div>

@@ -34,6 +34,7 @@ import { useEndpointProbe } from "~/features/settings/components/useEndpointProb
 import { tenantQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { useRowWindow } from "~/hooks/useRowWindow";
 
 type OtlpExporter = components["schemas"]["TenantOtlpExporter"];
 
@@ -79,6 +80,17 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
   });
 
   const items = query.data?.items ?? [];
+  const {
+    range: exporterRows,
+    ref: exportersScroller,
+    enabled: virtualizeExporters,
+  } = useRowWindow<HTMLDivElement>(
+    query.isPending || query.isError ? 0 : items.length,
+    56,
+    560,
+    50,
+  );
+  const visibleExporters = items.slice(exporterRows.startIndex, exporterRows.endIndex);
 
   return (
     <>
@@ -108,9 +120,16 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
               <p className="mt-1 text-xs">{t("settings:otlp.emptyDescription")}</p>
             </div>
           ) : (
-            <div className="overflow-x-auto rounded-md border">
-              <Table>
-                <TableHeader>
+            <div className="rounded-md border">
+              <Table
+                containerRef={exportersScroller}
+                containerClassName={
+                  virtualizeExporters ? "max-h-[560px] overflow-y-auto" : undefined
+                }
+              >
+                <TableHeader
+                  className={virtualizeExporters ? "sticky top-0 z-10 bg-muted" : undefined}
+                >
                   <TableRow>
                     <TableHead>{t("settings:otlp.name")}</TableHead>
                     <TableHead>{t("settings:otlp.endpoint")}</TableHead>
@@ -119,8 +138,16 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {items.map((exp) => (
-                    <TableRow key={exp.id}>
+                  {exporterRows.topSpacer > 0 ? (
+                    <tr aria-hidden="true" data-slot="table-spacer">
+                      <td
+                        colSpan={4}
+                        style={{ height: exporterRows.topSpacer, padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  ) : null}
+                  {visibleExporters.map((exp) => (
+                    <TableRow key={exp.id} style={virtualizeExporters ? { height: 56 } : undefined}>
                       <TableCell>
                         <div className="flex items-center gap-2">
                           <span className="font-medium">{exp.name}</span>
@@ -199,6 +226,14 @@ export function OtlpExportersCard({ tenant }: { tenant: string }) {
                       </TableCell>
                     </TableRow>
                   ))}
+                  {exporterRows.bottomSpacer > 0 ? (
+                    <tr aria-hidden="true" data-slot="table-spacer">
+                      <td
+                        colSpan={4}
+                        style={{ height: exporterRows.bottomSpacer, padding: 0, border: 0 }}
+                      />
+                    </tr>
+                  ) : null}
                 </TableBody>
               </Table>
             </div>

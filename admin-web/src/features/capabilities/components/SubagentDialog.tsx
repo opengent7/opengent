@@ -31,6 +31,7 @@ type Subagent = components["schemas"]["Subagent"];
 type SubagentEffort = NonNullable<Subagent["effort"]>;
 
 const EFFORT_OPTIONS: readonly SubagentEffort[] = ["", "low", "medium", "high", "xhigh", "max"];
+const MAX_MODEL_SUGGESTIONS = 60;
 
 type SubagentDialogProps = {
   tenant: string;
@@ -47,14 +48,43 @@ function parseToolsText(raw: string): string[] {
   return [...new Set(parts)];
 }
 
+function filterModelSuggestions(suggestions: readonly string[], rawQuery: string): string[] {
+  const needle = rawQuery.trim().toLowerCase();
+  if (!needle) return [...suggestions];
+  const exact: string[] = [];
+  const partial: string[] = [];
+  for (const slug of suggestions) {
+    const lower = slug.toLowerCase();
+    if (lower === needle) {
+      exact.push(slug);
+    } else if (lower.includes(needle)) {
+      partial.push(slug);
+    }
+  }
+  return [...exact, ...partial];
+}
+
 export function SubagentDialog({ tenant, projectId, initial, onClose }: SubagentDialogProps) {
   const { t } = useTranslation(["capabilities", "common"]);
   const canManageGateway = useCan("model_gateway.manage");
+  const [modelFocused, setModelFocused] = useState(false);
   const routeGroups = useQuery({
     ...allRouteGroupsQuery(tenant),
-    enabled: canManageGateway,
+    enabled: canManageGateway && modelFocused,
     retry: false,
   });
+  const routeGroupsErrored = routeGroups.isError;
+  const routeGroupsFetching = routeGroups.isFetching;
+  const activateModelSuggestions = () => {
+    if (!canManageGateway) return;
+    if (!modelFocused) {
+      setModelFocused(true);
+      return;
+    }
+    if (routeGroupsErrored && !routeGroupsFetching) {
+      void routeGroups.refetch();
+    }
+  };
   const modelSuggestions = [
     ...new Set(
       (routeGroups.data ?? [])
@@ -70,6 +100,8 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
   const [name, setName] = useState(initial?.name ?? "");
   const [description, setDescription] = useState(initial?.description ?? "");
   const [model, setModel] = useState(initial?.model ?? "");
+  const filteredModelSuggestions = filterModelSuggestions(modelSuggestions, model);
+  const visibleModelSuggestions = filteredModelSuggestions.slice(0, MAX_MODEL_SUGGESTIONS);
   const [effort, setEffort] = useState<SubagentEffort>((initial?.effort as SubagentEffort) ?? "");
   const [toolsText, setToolsText] = useState((initial?.tools ?? []).join(", "));
   const [prompt, setPrompt] = useState(initial?.prompt ?? "");
@@ -174,38 +206,54 @@ export function SubagentDialog({ tenant, projectId, initial, onClose }: Subagent
             <div className="grid gap-3 sm:grid-cols-2">
               <Field>
                 <FieldLabel htmlFor="subagent-model">{t("capabilities:subagent.model")}</FieldLabel>
-                {modelSuggestions.length > 0 ? (
+                {canManageGateway ? (
                   <Autocomplete.Root
-                    items={modelSuggestions}
+                    items={visibleModelSuggestions}
+                    filter={null}
                     value={model}
                     openOnInputClick
                     onValueChange={(next) => setModel(next)}
+                    onOpenChange={(open) => {
+                      if (open) activateModelSuggestions();
+                    }}
                   >
                     <Autocomplete.Input
                       id="subagent-model"
                       placeholder={t("capabilities:subagent.modelPlaceholder")}
+                      onFocus={activateModelSuggestions}
+                      onClick={activateModelSuggestions}
                       render={<Input className="font-mono" />}
                     />
-                    <Autocomplete.Portal>
-                      <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
-                        <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
-                          <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
-                            {t("capabilities:subagent.modelNoMatch")}
-                          </Autocomplete.Empty>
-                          <Autocomplete.List>
-                            {(slug: string) => (
-                              <Autocomplete.Item
-                                key={slug}
-                                value={slug}
-                                className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
-                              >
-                                {slug}
-                              </Autocomplete.Item>
-                            )}
-                          </Autocomplete.List>
-                        </Autocomplete.Popup>
-                      </Autocomplete.Positioner>
-                    </Autocomplete.Portal>
+                    {modelSuggestions.length > 0 ? (
+                      <Autocomplete.Portal>
+                        <Autocomplete.Positioner sideOffset={4} className="isolate z-50">
+                          <Autocomplete.Popup className="max-h-(--available-height) w-(--anchor-width) min-w-48 overflow-y-auto rounded-lg bg-popover p-1 text-popover-foreground shadow-lg ring-1 ring-border">
+                            <Autocomplete.Empty className="px-2 py-1.5 text-xs text-muted-foreground empty:hidden">
+                              {t("capabilities:subagent.modelNoMatch")}
+                            </Autocomplete.Empty>
+                            <Autocomplete.List>
+                              {(slug: string) => (
+                                <Autocomplete.Item
+                                  key={slug}
+                                  value={slug}
+                                  className="flex min-h-8 cursor-default items-center rounded-md px-2 py-1.5 font-mono text-sm outline-hidden select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                                >
+                                  {slug}
+                                </Autocomplete.Item>
+                              )}
+                            </Autocomplete.List>
+                            {filteredModelSuggestions.length > MAX_MODEL_SUGGESTIONS ? (
+                              <div className="px-2 py-1 text-xs text-muted-foreground">
+                                {t("common:search.refineCount", {
+                                  count: visibleModelSuggestions.length,
+                                  total: filteredModelSuggestions.length,
+                                })}
+                              </div>
+                            ) : null}
+                          </Autocomplete.Popup>
+                        </Autocomplete.Positioner>
+                      </Autocomplete.Portal>
+                    ) : null}
                   </Autocomplete.Root>
                 ) : (
                   <Input

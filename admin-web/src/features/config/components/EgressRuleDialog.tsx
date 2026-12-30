@@ -49,7 +49,10 @@ export function EgressRuleDialog({
 }: EgressRuleDialogProps) {
   const { t } = useTranslation(["config", "common"]);
   const canManageTenantEgress = useCan("config.view");
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: !projectId,
+  });
   const initialScope = projectId ?? initialProjectId ?? TENANT;
   const [scope, setScope] = useState(initialScope);
   const [target, setTarget] = useState(initialTarget ?? "");

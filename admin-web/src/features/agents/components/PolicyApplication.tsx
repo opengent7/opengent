@@ -1,9 +1,13 @@
 import type { components } from "@opengent/sdk";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 
 type Limitation = components["schemas"]["T3McpLimitation"];
+
+const LIMITATIONS_BATCH_SIZE = 50;
 
 const reasons = [
   "name_unsupported",
@@ -37,27 +41,38 @@ export function McpLimitations({
     reported.size === expected.size && [...reported.keys()].every((key) => expected.has(key));
   return (
     <>
-      <LimitationList items={reported} source={same ? "both" : "actual"} />
-      {!same && <LimitationList items={expected} source="desired" />}
+      <LimitationList items={reported} rawItems={actual} source={same ? "both" : "actual"} />
+      {!same && <LimitationList items={expected} rawItems={desired} source="desired" />}
     </>
   );
 }
 
 function LimitationList({
   items,
+  rawItems,
   source,
 }: {
   items: Map<string, Limitation>;
+  rawItems?: Limitation[];
   source: "actual" | "desired" | "both";
 }) {
-  const { t } = useTranslation("agents");
-  if (!items.size) return null;
-  const title = t(`t3Policy.preview.mcp.${source}`);
+  const { t } = useTranslation(["agents", "common"]);
+  const [prev, setPrev] = useState({ rawItems, source });
+  const [visibleCount, setVisibleCount] = useState(LIMITATIONS_BATCH_SIZE);
+  if (prev.rawItems !== rawItems || prev.source !== source) {
+    setPrev({ rawItems, source });
+    setVisibleCount(LIMITATIONS_BATCH_SIZE);
+  }
+  const entries = [...items];
+  if (!entries.length) return null;
+  const title = t(`agents:t3Policy.preview.mcp.${source}`);
+  const visible = entries.slice(0, visibleCount);
+  const hasMore = entries.length > visible.length;
   return (
     <div className="flex min-w-0 flex-col gap-1 text-xs break-words">
       <span className="font-medium">{title}</span>
       <ul aria-label={title} className="flex flex-col gap-2">
-        {[...items].map(([key, { name, driver, reason }]) => {
+        {visible.map(([key, { name, driver, reason }]) => {
           const code = reasons.find((item) => item === reason) ?? "unknown";
           return (
             <li key={key} className="flex flex-col gap-1 rounded-md border p-2">
@@ -65,17 +80,28 @@ function LimitationList({
                 <span className="font-medium break-all">{name}</span>
                 <Badge variant="outline">
                   {driver
-                    ? t("t3Policy.preview.mcp.driver", { driver })
-                    : t("t3Policy.preview.mcp.all")}
+                    ? t("agents:t3Policy.preview.mcp.driver", { driver })
+                    : t("agents:t3Policy.preview.mcp.all")}
                 </Badge>
               </div>
               <p>
-                {t(`t3Policy.preview.mcp.${code}`)} <code>{code}</code>
+                {t(`agents:t3Policy.preview.mcp.${code}`)} <code>{code}</code>
               </p>
             </li>
           );
         })}
       </ul>
+      {hasMore ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-1 self-start"
+          onClick={() => setVisibleCount((count) => count + LIMITATIONS_BATCH_SIZE)}
+        >
+          {t("common:actions.showMore")}
+        </Button>
+      ) : null}
     </div>
   );
 }

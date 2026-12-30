@@ -250,6 +250,8 @@
       "lockedSettings": "Locked settings",
       "noLockedSettings": "None",
       "policyJsonLabel": "Rendered policy.json",
+      "showFullJson": "Show full JSON",
+      "showPreviewJson": "Show preview only",
       "copy": "Copy JSON",
       "copied": "Copied policy.json",
       "copyFailed": "Failed to copy JSON",

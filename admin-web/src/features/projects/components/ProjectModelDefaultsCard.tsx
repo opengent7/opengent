@@ -35,10 +35,36 @@ export function ProjectModelDefaultsCard({
 
   const tenantDetail = useQuery(tenantQuery(tenant));
   const tenantDefaults = tenantDetail.data?.security_policy.model_gateway_default_models ?? {};
+  const [openedTenant, setOpenedTenant] = useState<string | null>(null);
+  const pickerOpened = openedTenant === tenant;
   const routeGroupsQuery = useQuery({
     ...allRouteGroupsQuery(tenant),
-    enabled: canListRoutes,
+    enabled: canListRoutes && canEdit && pickerOpened,
   });
+  const activatePicker = () => {
+    if (!canListRoutes || !canEdit) return;
+    if (!pickerOpened) {
+      setOpenedTenant(tenant);
+      return;
+    }
+    if (routeGroupsQuery.isError && !routeGroupsQuery.isFetching) {
+      void routeGroupsQuery.refetch();
+    }
+  };
+  const groupsLoading =
+    canListRoutes &&
+    canEdit &&
+    pickerOpened &&
+    routeGroupsQuery.isFetching &&
+    !routeGroupsQuery.data;
+  const groupsError =
+    canListRoutes &&
+    canEdit &&
+    pickerOpened &&
+    routeGroupsQuery.isError &&
+    !routeGroupsQuery.isFetching
+      ? routeGroupsQuery.error
+      : null;
 
   const saved = project.model_gateway_defaults ?? {};
   const [claudeCode, setClaudeCode] = useState(saved.claude_code ?? "");
@@ -120,7 +146,10 @@ export function ProjectModelDefaultsCard({
         <CardTitle>{t("projects:modelDefaults.title")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        <div className="grid gap-4 sm:grid-cols-3">
+        {groupsError ? (
+          <ErrorAlert error={groupsError} onRetry={() => void routeGroupsQuery.refetch()} />
+        ) : null}
+        <div className="grid gap-4 sm:grid-cols-3" onFocusCapture={activatePicker}>
           {lanes.map((lane) => {
             const inheritLabel = lane.inherited
               ? t("projects:modelDefaults.inherit", { value: lane.inherited })
@@ -137,6 +166,11 @@ export function ProjectModelDefaultsCard({
                     label={lane.label}
                     value={lane.value}
                     disabled={!canEdit}
+                    searchable
+                    loading={groupsLoading}
+                    onOpenChange={(open) => {
+                      if (open) activatePicker();
+                    }}
                     options={[
                       { value: "", label: inheritLabel },
                       ...slugs.map((slug) => ({ value: slug, label: slug })),

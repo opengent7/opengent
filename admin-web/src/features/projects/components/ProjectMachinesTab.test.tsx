@@ -1,12 +1,13 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { TenantAccess } from "~/features/access/permissions";
+import { machineKeys } from "~/features/machines/api";
 import { ProjectMachinesTab } from "~/features/projects/components/ProjectMachinesTab";
 import { i18n } from "~/i18n";
 
@@ -119,5 +120,145 @@ describe("ProjectMachinesTab AssignDialog", () => {
       path: { target: "tgt_a" },
       body: { mode: "projects", project_ids: ["prj_1"] },
     });
+  });
+
+  it("virtualizes and searches large machine lists and saves with bounded concurrency and single predicate invalidation", async () => {
+    const manyTargets = Array.from({ length: 120 }, (_, i) =>
+      makeTarget({
+        id: `tgt_${i}`,
+        name: `Worker ${String(i).padStart(3, "0")}`,
+        project_ids: ["prj_2"],
+      }),
+    );
+    vi.spyOn(api.targets, "list").mockImplementation(async (args) => {
+      const pid = args?.query?.project_id;
+      return {
+        items: pid ? manyTargets.filter((t) => t.project_ids.includes(pid)) : manyTargets,
+      } as never;
+    });
+
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const setVisibility = vi.spyOn(api.targets, "setVisibility").mockImplementation(async () => {
+      inFlight++;
+      if (inFlight > peakInFlight) peakInFlight = inFlight;
+      await new Promise((r) => setTimeout(r, 10));
+      inFlight--;
+      return {} as never;
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(machineKeys.target("acme", "tgt_0"), manyTargets[0]);
+    qc.setQueryData(machineKeys.target("acme", "tgt_115"), manyTargets[115]);
+    qc.setQueryData(machineKeys.target("acme", "tgt_50"), manyTargets[50]);
+    qc.setQueryData(machineKeys.egressTranslation("acme", "tgt_0"), { ok: true });
+    const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={qc}>
+        <ProjectMachinesTab tenant="acme" project={PROJECT} />
+      </QueryClientProvider>,
+    );
+
+    await user.click(
+      await screen.findByRole("button", { name: i18n.t("projects:machines.assign") }),
+    );
+    await screen.findByRole("checkbox", { name: "Worker 000" });
+
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.querySelectorAll('[role="checkbox"]').length).toBeLessThan(40);
+
+    for (let i = 0; i < 10; i++) {
+      const name = `Worker ${String(i).padStart(3, "0")}`;
+      await user.click(screen.getByRole("checkbox", { name }));
+    }
+
+    const search = screen.getByRole("textbox", {
+      name: i18n.t("common:search.placeholderGeneric"),
+    });
+    await user.type(search, "Worker 115");
+    await user.click(await screen.findByRole("checkbox", { name: "Worker 115" }));
+
+    await user.clear(search);
+    await user.type(search, "no-such-machine");
+    expect(await screen.findByText(i18n.t("common:table.noMatch"))).toBeVisible();
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.clear") }));
+    expect(await screen.findByRole("checkbox", { name: "Worker 000" })).toBeChecked();
+
+    invalidateSpy.mockClear();
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() => expect(setVisibility).toHaveBeenCalledTimes(11));
+    expect(peakInFlight).toBeLessThanOrEqual(6);
+    expect(peakInFlight).toBeGreaterThan(1);
+
+    await waitFor(() => expect(invalidateSpy).toHaveBeenCalledTimes(2));
+    expect(qc.getQueryState(machineKeys.target("acme", "tgt_0"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(machineKeys.target("acme", "tgt_115"))?.isInvalidated).toBe(true);
+    expect(qc.getQueryState(machineKeys.target("acme", "tgt_50"))?.isInvalidated).toBe(false);
+    expect(qc.getQueryState(machineKeys.egressTranslation("acme", "tgt_0"))?.isInvalidated).toBe(
+      false,
+    );
+  });
+
+  it("rebinds scroll listener cleanly on cached open and reopen with exact 40px row stride", async () => {
+    const manyTargets = Array.from({ length: 120 }, (_, i) =>
+      makeTarget({
+        id: `tgt_${i}`,
+        name: `Worker ${String(i).padStart(3, "0")}`,
+        project_ids: ["prj_2"],
+      }),
+    );
+    vi.spyOn(api.targets, "list").mockImplementation(async (args) => {
+      const pid = args?.query?.project_id;
+      return {
+        items: pid ? manyTargets.filter((t) => t.project_ids.includes(pid)) : manyTargets,
+      } as never;
+    });
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(machineKeys.targetList("acme"), { items: manyTargets });
+
+    const user = userEvent.setup();
+    render(
+      <QueryClientProvider client={qc}>
+        <ProjectMachinesTab tenant="acme" project={PROJECT} />
+      </QueryClientProvider>,
+    );
+
+    const openDialog = async () => {
+      await user.click(
+        await screen.findByRole("button", { name: i18n.t("projects:machines.assign") }),
+      );
+      await screen.findByRole("checkbox", { name: "Worker 000" });
+      const dialog = screen.getByRole("dialog");
+      const scroller = dialog.querySelector<HTMLDivElement>(".max-h-72.overflow-y-auto")!;
+      return { dialog, scroller };
+    };
+
+    const first = await openDialog();
+    const listWrap = first.scroller.firstElementChild as HTMLDivElement;
+    expect(listWrap.className).not.toContain("gap-");
+    const topPad = Number.parseFloat(listWrap.style.paddingTop || "0");
+    const bottomPad = Number.parseFloat(listWrap.style.paddingBottom || "0");
+    const renderedCount = first.dialog.querySelectorAll('[role="checkbox"]').length;
+    expect(topPad + renderedCount * 40 + bottomPad).toBe(120 * 40);
+
+    first.scroller.scrollTop = 120 * 40;
+    fireEvent.scroll(first.scroller);
+    expect(await screen.findByRole("checkbox", { name: "Worker 119" })).toBeVisible();
+
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.cancel") }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const second = await openDialog();
+    expect(second.scroller.scrollTop).toBe(0);
+    expect(screen.getByRole("checkbox", { name: "Worker 000" })).toBeVisible();
+    expect(screen.queryByRole("checkbox", { name: "Worker 119" })).toBeNull();
+
+    second.scroller.scrollTop = 120 * 40;
+    fireEvent.scroll(second.scroller);
+    expect(await screen.findByRole("checkbox", { name: "Worker 119" })).toBeVisible();
   });
 });

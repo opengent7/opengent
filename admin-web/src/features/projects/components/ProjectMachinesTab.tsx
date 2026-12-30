@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ServerIcon, SlidersHorizontalIcon } from "~/components/icons";
+import { SearchIcon, ServerIcon, SlidersHorizontalIcon, XIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -19,6 +19,12 @@ import {
   DialogTitle,
 } from "~/components/ui/dialog";
 import { Field, FieldDescription, FieldLabel } from "~/components/ui/field";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupInput,
+} from "~/components/ui/input-group";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { useCan } from "~/features/access/useCan";
@@ -26,6 +32,7 @@ import { machineKeys, targetsQuery } from "~/features/machines/api";
 import { useTargetColumns } from "~/features/machines/components/TargetsPage";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { useRowWindow } from "~/hooks/useRowWindow";
 
 type Project = components["schemas"]["Project"];
 type Target = components["schemas"]["Target"];
@@ -36,6 +43,30 @@ type AssignDialogProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 };
+
+const MAX_ASSIGN_CONCURRENCY = 6;
+
+async function runBoundedSettled<T>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<unknown>,
+): Promise<PromiseSettledResult<unknown>[]> {
+  const results = new Array<PromiseSettledResult<unknown>>(items.length);
+  let next = 0;
+  const runWorker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      try {
+        results[index] = { status: "fulfilled", value: await worker(items[index]!) };
+      } catch (reason) {
+        results[index] = { status: "rejected", reason };
+      }
+    }
+  };
+  const workers = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(Array.from({ length: workers }, () => runWorker()));
+  return results;
+}
 
 export function ProjectMachinesTab({ tenant, project }: ProjectMachinesTabProps) {
   const { t } = useTranslation(["projects", "machines"]);
@@ -88,39 +119,56 @@ async function saveProjectMachineAssignments(args: {
   queryClient: ReturnType<typeof useQueryClient>;
 }): Promise<void> {
   try {
-    const results = await Promise.allSettled(
-      args.changed.map((x) => {
-        const ids = args.isChecked(x)
-          ? [...x.project_ids, args.projectId]
-          : x.project_ids.filter((id) => id !== args.projectId);
-        return api.targets.setVisibility({
-          headers: { "X-OpenGent-Tenant": args.tenant },
-          path: { target: x.id },
-          body: { mode: "projects", project_ids: ids },
-        });
-      }),
-    );
+    const results = await runBoundedSettled(args.changed, MAX_ASSIGN_CONCURRENCY, (x) => {
+      const ids = args.isChecked(x)
+        ? [...x.project_ids, args.projectId]
+        : x.project_ids.filter((id) => id !== args.projectId);
+      return api.targets.setVisibility({
+        headers: { "X-OpenGent-Tenant": args.tenant },
+        path: { target: x.id },
+        body: { mode: "projects", project_ids: ids },
+      });
+    });
     const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
     if (failed) throw failed.reason;
   } finally {
+    const changedIds = new Set(args.changed.map((x) => x.id));
+    const detailPrefix = [...machineKeys.targets(args.tenant), "detail"] as const;
     await Promise.all([
       args.queryClient.invalidateQueries({ queryKey: machineKeys.targetLists(args.tenant) }),
-      ...args.changed.map(({ id }) =>
-        args.queryClient.invalidateQueries({
-          queryKey: machineKeys.target(args.tenant, id),
-          exact: true,
-        }),
-      ),
+      ...(changedIds.size > 0
+        ? [
+            args.queryClient.invalidateQueries({
+              queryKey: [...machineKeys.targets(args.tenant), "detail"],
+              predicate: (query) =>
+                query.queryKey.length === detailPrefix.length + 1 &&
+                typeof query.queryKey[detailPrefix.length] === "string" &&
+                changedIds.has(query.queryKey[detailPrefix.length] as string),
+            }),
+          ]
+        : []),
     ]);
   }
 }
 
 function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps) {
+  if (!open) return null;
+  return <AssignDialogOpen tenant={tenant} project={project} onOpenChange={onOpenChange} />;
+}
+
+const ASSIGN_ROW_HEIGHT = 40;
+
+function AssignDialogOpen({ tenant, project, onOpenChange }: Omit<AssignDialogProps, "open">) {
   const { t } = useTranslation(["projects", "common"]);
   const queryClient = useQueryClient();
-  const all = useQuery({ ...targetsQuery(tenant), enabled: open });
+  const all = useQuery(targetsQuery(tenant));
   const assignable = (all.data?.items ?? []).filter((x) => x.visibility === "projects");
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const [search, setSearch] = useState("");
+  const needle = search.trim().toLowerCase();
+  const visible = needle
+    ? assignable.filter((x) => x.name.toLowerCase().includes(needle))
+    : assignable;
   const isChecked = (x: Target) => overrides[x.id] ?? x.project_ids.includes(project.id);
   const changed = assignable.filter((x) => isChecked(x) !== x.project_ids.includes(project.id));
   const save = useApiMutation({
@@ -133,56 +181,37 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
         queryClient,
       }),
     success: t("projects:machines.saved"),
-    onSuccess: () => close(false),
+    onSuccess: () => onOpenChange(false),
     toastError: false,
   });
-  function close(next: boolean) {
-    if (!next) {
-      setOverrides({});
-      save.reset();
-    }
-    onOpenChange(next);
-  }
   const guard = useDirtyGuard({
     dirty: changed.length > 0,
     blocked: save.isPending,
-    onClose: () => close(false),
+    onClose: () => onOpenChange(false),
   });
   const onlyProject = (x: Target) => x.project_ids.length === 1 && x.project_ids[0] === project.id;
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? close(true) : guard.onOpenChange(false))}>
+    <Dialog open onOpenChange={guard.onOpenChange}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t("projects:machines.assign")}</DialogTitle>
           <DialogDescription>{t("projects:machines.assignDescription")}</DialogDescription>
         </DialogHeader>
         {save.error ? <ErrorAlert error={save.error} /> : null}
-        <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
-          {all.isPending ? (
-            <Skeleton className="h-24" />
-          ) : all.isError ? (
-            <ErrorAlert error={all.error} onRetry={() => void all.refetch()} />
-          ) : assignable.length === 0 ? (
-            <FieldDescription>{t("projects:machines.noAssignable")}</FieldDescription>
-          ) : (
-            assignable.map((x) => (
-              <Field key={x.id} orientation="horizontal">
-                <Checkbox
-                  id={`assign-${x.id}`}
-                  checked={isChecked(x)}
-                  disabled={onlyProject(x) || save.isPending}
-                  onCheckedChange={(v) => setOverrides((prev) => ({ ...prev, [x.id]: Boolean(v) }))}
-                />
-                <FieldLabel htmlFor={`assign-${x.id}`} className="font-normal">
-                  {x.name}
-                </FieldLabel>
-                {onlyProject(x) ? (
-                  <FieldDescription>{t("projects:machines.onlyProject")}</FieldDescription>
-                ) : null}
-              </Field>
-            ))
-          )}
-        </div>
+        <AssignDialogBody
+          isPending={all.isPending}
+          isError={all.isError}
+          error={all.error}
+          onRetry={() => void all.refetch()}
+          assignableCount={assignable.length}
+          visible={visible}
+          search={search}
+          onSearchChange={setSearch}
+          isChecked={isChecked}
+          onlyProject={onlyProject}
+          saving={save.isPending}
+          onToggle={(id, checked) => setOverrides((prev) => ({ ...prev, [id]: checked }))}
+        />
         <DialogFooter>
           <Button variant="outline" disabled={save.isPending} onClick={guard.requestClose}>
             {t("common:actions.cancel")}
@@ -195,5 +224,122 @@ function AssignDialog({ tenant, project, open, onOpenChange }: AssignDialogProps
       </DialogContent>
       <ConfirmDialog {...guard.confirmProps} />
     </Dialog>
+  );
+}
+
+function AssignDialogBody({
+  isPending,
+  isError,
+  error,
+  onRetry,
+  assignableCount,
+  visible,
+  search,
+  onSearchChange,
+  isChecked,
+  onlyProject,
+  saving,
+  onToggle,
+}: {
+  isPending: boolean;
+  isError: boolean;
+  error: unknown;
+  onRetry: () => void;
+  assignableCount: number;
+  visible: Target[];
+  search: string;
+  onSearchChange: (next: string) => void;
+  isChecked: (x: Target) => boolean;
+  onlyProject: (x: Target) => boolean;
+  saving: boolean;
+  onToggle: (id: string, checked: boolean) => void;
+}) {
+  const { t } = useTranslation(["projects", "common"]);
+  const {
+    range: rows,
+    ref: scroller,
+    enabled: virtualized,
+    scrollToRow,
+  } = useRowWindow<HTMLDivElement>(
+    isPending || isError ? 0 : visible.length,
+    ASSIGN_ROW_HEIGHT,
+    288,
+    40,
+  );
+  const rendered = visible.slice(rows.startIndex, rows.endIndex);
+  const changeSearch = (next: string) => {
+    scrollToRow(0);
+    onSearchChange(next);
+  };
+  return (
+    <>
+      {!isPending && !isError && assignableCount > 1 ? (
+        <InputGroup className="h-8">
+          <InputGroupInput
+            placeholder={t("common:search.placeholderGeneric")}
+            aria-label={t("common:search.placeholderGeneric")}
+            disabled={saving}
+            value={search}
+            onChange={(e) => changeSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.preventDefault();
+            }}
+          />
+          <InputGroupAddon>
+            <SearchIcon />
+          </InputGroupAddon>
+          {search ? (
+            <InputGroupAddon align="inline-end">
+              <InputGroupButton
+                size="icon-xs"
+                aria-label={t("common:actions.clear")}
+                onClick={() => changeSearch("")}
+              >
+                <XIcon />
+              </InputGroupButton>
+            </InputGroupAddon>
+          ) : null}
+        </InputGroup>
+      ) : null}
+      <div ref={scroller} className="max-h-72 overflow-y-auto">
+        {isPending ? (
+          <Skeleton className="h-24" />
+        ) : isError ? (
+          <ErrorAlert error={error} onRetry={onRetry} />
+        ) : assignableCount === 0 ? (
+          <FieldDescription>{t("projects:machines.noAssignable")}</FieldDescription>
+        ) : visible.length === 0 ? (
+          <FieldDescription>{t("common:table.noMatch")}</FieldDescription>
+        ) : (
+          <div
+            className={virtualized ? "flex flex-col" : "flex flex-col gap-2"}
+            style={
+              virtualized
+                ? { paddingTop: rows.topSpacer, paddingBottom: rows.bottomSpacer }
+                : undefined
+            }
+          >
+            {rendered.map((x) => (
+              <div key={x.id} className={virtualized ? "flex h-10 items-center" : undefined}>
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id={`assign-${x.id}`}
+                    checked={isChecked(x)}
+                    disabled={onlyProject(x) || saving}
+                    onCheckedChange={(v) => onToggle(x.id, Boolean(v))}
+                  />
+                  <FieldLabel htmlFor={`assign-${x.id}`} className="min-w-0 font-normal">
+                    <span className="truncate">{x.name}</span>
+                  </FieldLabel>
+                  {onlyProject(x) ? (
+                    <FieldDescription>{t("projects:machines.onlyProject")}</FieldDescription>
+                  ) : null}
+                </Field>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </>
   );
 }

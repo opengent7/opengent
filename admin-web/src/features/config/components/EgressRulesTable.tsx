@@ -19,7 +19,7 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Rule = components["schemas"]["EgressRule"];
-type EgressRulesTableProps = { tenant: string; projectId?: string };
+type EgressRulesTableProps = { tenant: string; projectId?: string; projectName?: string };
 
 const RULE_ACTIONS: readonly Rule["action"][] = ["allow", "deny"];
 const RULE_SOURCES: readonly Rule["source"][] = [
@@ -30,11 +30,18 @@ const RULE_SOURCES: readonly Rule["source"][] = [
 ];
 const TENANT_SCOPE = "__tenant__";
 
-export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
+export function EgressRulesTable({
+  tenant,
+  projectId,
+  projectName: currentProjectName,
+}: EgressRulesTableProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation(["config", "common"]);
   const query = useQuery(egressRulesQuery(tenant, projectId));
-  const projects = useQuery(tenantProjectsQuery(tenant));
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: !(projectId && currentProjectName),
+  });
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Rule | null>(null);
   const [searchText, setSearchText] = useState("");
@@ -49,6 +56,9 @@ export function EgressRulesTable({ tenant, projectId }: EgressRulesTableProps) {
     success: t("config:egress.ruleDeleted"),
   });
   const projectNameById = new Map((projects.data ?? []).map((p) => [p.id, p.name]));
+  if (projectId && currentProjectName) {
+    projectNameById.set(projectId, currentProjectName);
+  }
   const projectName = (id?: string) =>
     id ? (projectNameById.get(id) ?? id) : t("config:egress.tenantScope");
   const needle = deferredSearch.trim().toLowerCase();

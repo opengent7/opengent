@@ -3,6 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 
 import { api, ApiError } from "~/api/client";
 import { isApiError } from "~/api/errors";
+import { keepPreviousPage, LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
 import { meKeys } from "~/features/auth/api";
 import { configKeys } from "~/features/config/api";
 import { platformKeys } from "~/features/platform/api";
@@ -17,6 +18,8 @@ export const settingsKeys = {
   availablePlans: (tenantId: string) =>
     [...tenantKeys.all(tenantId), "settings", "available-plans"] as const,
   domains: (tenantId: string) => [...tenantKeys.all(tenantId), "settings", "domains"] as const,
+  domainsPage: (tenantId: string, cursor?: string) =>
+    [...settingsKeys.domains(tenantId), "page", cursor ?? ""] as const,
   sso: (tenantSlug: string) => [...tenantKeys.all(tenantSlug), "sso"] as const,
   alertChannels: (tenant: string) =>
     [...tenantKeys.all(tenant), "settings", "alert-channels"] as const,
@@ -98,6 +101,19 @@ export const domainsQuery = (tenantId: string) =>
         }),
       ),
     }),
+  });
+
+export const domainsPageQuery = (tenantId: string, cursor?: string) =>
+  queryOptions({
+    queryKey: settingsKeys.domainsPage(tenantId, cursor),
+    queryFn: ({ signal }) =>
+      api.domains.listTenant({
+        headers: { "X-OpenGent-Tenant": tenantId },
+        query: { page_size: 25, page_token: cursor },
+        signal,
+      }),
+    placeholderData: keepPreviousPage(settingsKeys.domains(tenantId)),
+    gcTime: LIST_QUERY_GC_TIME_MS,
   });
 
 export function useSaveMaintenanceWindow(tenant: Tenant, success: string) {

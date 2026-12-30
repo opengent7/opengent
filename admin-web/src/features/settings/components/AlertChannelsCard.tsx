@@ -9,7 +9,7 @@ import {
   ShieldCheckIcon,
   Trash2Icon,
 } from "~/components/icons";
-import { useState } from "react";
+import { useDeferredValue, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { z } from "zod";
@@ -48,6 +48,7 @@ import {
 import { useEndpointProbe } from "~/features/settings/components/useEndpointProbe";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
+import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type AlertChannel = components["schemas"]["AlertChannel"];
@@ -95,19 +96,27 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
   const [editing, setEditing] = useState<AlertChannel | "new" | null>(null);
   const [deleting, setDeleting] = useState<AlertChannel | null>(null);
   const [searchText, setSearchText] = useState("");
+  const deferredSearch = useDeferredValue(searchText);
   const [typeFilter, setTypeFilter] = useState<AlertChannelType | undefined>();
   const [deliveryChannelFilter, setDeliveryChannelFilter] = useState<string>("__all__");
   const [showAllDeliveries, setShowAllDeliveries] = useState(false);
   const items = channels.data?.items ?? [];
-  const needle = searchText.trim().toLowerCase();
-  const hasChannelFilters = Boolean(needle || typeFilter);
+  const channelTypeLabels: Record<AlertChannelType, string> = {
+    webhook: t("settings:alerts.types.webhook"),
+    slack: t("settings:alerts.types.slack"),
+    feishu: t("settings:alerts.types.feishu"),
+    dingtalk: t("settings:alerts.types.dingtalk"),
+    email: t("settings:alerts.types.email"),
+  };
+  const needle = deferredSearch.trim().toLowerCase();
+  const hasChannelFilters = Boolean(searchText.trim() || typeFilter);
   const filteredChannels = items.filter((ch) => {
     if (typeFilter && ch.channel_type !== typeFilter) return false;
     if (!needle) return true;
     const hay = [
       ch.name,
       ch.channel_type,
-      t(`settings:alerts.types.${ch.channel_type}`),
+      channelTypeLabels[ch.channel_type],
       ch.url_host ?? "",
       ch.recipients.join(" "),
     ]
@@ -115,7 +124,20 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
       .toLowerCase();
     return hay.includes(needle);
   });
+  const {
+    range: channelRows,
+    ref: channelsScroller,
+    enabled: virtualizeChannels,
+    scrollToRow: scrollChannelsToRow,
+  } = useRowWindow<HTMLDivElement>(
+    channels.isPending || channels.isError ? 0 : filteredChannels.length,
+    56,
+    560,
+    50,
+  );
+  const visibleChannels = filteredChannels.slice(channelRows.startIndex, channelRows.endIndex);
   const resetChannelFilters = () => {
+    scrollChannelsToRow(0);
     setSearchText("");
     setTypeFilter(undefined);
   };
@@ -190,7 +212,10 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
               <div className="flex flex-wrap items-center gap-2">
                 <SearchInput
                   value={searchText}
-                  onChange={setSearchText}
+                  onChange={(next) => {
+                    scrollChannelsToRow(0);
+                    setSearchText(next);
+                  }}
                   placeholder={t("settings:alerts.searchPlaceholder")}
                 />
                 <FilterSelect
@@ -199,9 +224,12 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                   value={typeFilter}
                   options={CHANNEL_TYPES.map((ct) => ({
                     value: ct,
-                    label: t(`settings:alerts.types.${ct}`),
+                    label: channelTypeLabels[ct],
                   }))}
-                  onChange={(v) => setTypeFilter(v as AlertChannelType | undefined)}
+                  onChange={(v) => {
+                    scrollChannelsToRow(0);
+                    setTypeFilter(v as AlertChannelType | undefined);
+                  }}
                 />
                 {hasChannelFilters ? (
                   <Button variant="ghost" size="sm" onClick={resetChannelFilters}>
@@ -210,9 +238,16 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                   </Button>
                 ) : null}
               </div>
-              <div className="overflow-x-auto rounded-md border">
-                <Table>
-                  <TableHeader>
+              <div className="rounded-md border">
+                <Table
+                  containerRef={channelsScroller}
+                  containerClassName={
+                    virtualizeChannels ? "max-h-[560px] overflow-y-auto" : undefined
+                  }
+                >
+                  <TableHeader
+                    className={virtualizeChannels ? "sticky top-0 z-10 bg-muted" : undefined}
+                  >
                     <TableRow>
                       <TableHead>{t("settings:alerts.name")}</TableHead>
                       <TableHead>{t("settings:alerts.type")}</TableHead>
@@ -234,8 +269,16 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                         </TableCell>
                       </TableRow>
                     ) : null}
-                    {filteredChannels.map((ch) => (
-                      <TableRow key={ch.id}>
+                    {channelRows.topSpacer > 0 ? (
+                      <tr aria-hidden="true" data-slot="table-spacer">
+                        <td
+                          colSpan={5}
+                          style={{ height: channelRows.topSpacer, padding: 0, border: 0 }}
+                        />
+                      </tr>
+                    ) : null}
+                    {visibleChannels.map((ch) => (
+                      <TableRow key={ch.id} style={virtualizeChannels ? { height: 56 } : undefined}>
                         <TableCell>
                           <div className="flex items-center gap-2">
                             <span className="font-medium">{ch.name}</span>
@@ -248,9 +291,7 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-wrap items-center gap-1">
-                            <Badge variant="outline">
-                              {t(`settings:alerts.types.${ch.channel_type}`)}
-                            </Badge>
+                            <Badge variant="outline">{channelTypeLabels[ch.channel_type]}</Badge>
                             {ch.has_secret ? (
                               <Badge variant="secondary" className="gap-1 text-xs">
                                 <ShieldCheckIcon className="size-3" />
@@ -325,6 +366,14 @@ export function AlertChannelsCard({ tenant }: { tenant: string }) {
                         </TableCell>
                       </TableRow>
                     ))}
+                    {channelRows.bottomSpacer > 0 ? (
+                      <tr aria-hidden="true" data-slot="table-spacer">
+                        <td
+                          colSpan={5}
+                          style={{ height: channelRows.bottomSpacer, padding: 0, border: 0 }}
+                        />
+                      </tr>
+                    ) : null}
                   </TableBody>
                 </Table>
               </div>

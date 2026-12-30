@@ -250,6 +250,8 @@
       "lockedSettings": "已锁定的设置",
       "noLockedSettings": "无锁定项",
       "policyJsonLabel": "渲染后的 policy.json",
+      "showFullJson": "显示完整 JSON",
+      "showPreviewJson": "仅显示预览",
       "copy": "复制 JSON",
       "copied": "已复制 policy.json",
       "copyFailed": "复制失败，请手动选中复制",
