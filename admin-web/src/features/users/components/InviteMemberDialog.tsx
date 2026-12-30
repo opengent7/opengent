@@ -72,7 +72,19 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
   });
   const invite = useApiMutation({
     mutationFn: (v: Values) => api.members.inviteTenant({ path: { tenant }, body: v }),
-    invalidate: [userKeys.members(tenant), userKeys.invitations(tenant), projectKeys.list(tenant)],
+    invalidateFilters: (vars, result) => [
+      { queryKey: userKeys.members(tenant) },
+      { queryKey: userKeys.invitations(tenant) },
+      ...(result.status === "joined" && vars.project_ids.length > 0
+        ? [
+            { queryKey: projectKeys.list(tenant), exact: true },
+            ...vars.project_ids.flatMap((pid) => [
+              { queryKey: projectKeys.detail(tenant, pid), exact: true },
+              { queryKey: projectKeys.members(tenant, pid) },
+            ]),
+          ]
+        : []),
+    ],
     success: (r) => {
       if (r.status === "invited" && !r.email_sent) return undefined;
       return r.status === "joined" ? t("users:invite.joined") : t("users:invite.invited");

@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import { api, ApiError } from "~/api/client";
 import { toast } from "~/components/ui/toast";
+import { projectKeys } from "~/features/projects/api";
 import { userKeys } from "~/features/users/api";
 import { InviteMemberDialog } from "~/features/users/components/InviteMemberDialog";
 
@@ -32,7 +33,7 @@ function setup(result: InviteResult = { status: "joined", email_sent: false }, o
       <InviteMemberDialog tenant="acme" open={open} onOpenChange={onOpenChange} />
     </QueryClientProvider>,
   );
-  return { projects, invite, add, onOpenChange, invalidate };
+  return { projects, invite, add, onOpenChange, invalidate, client };
 }
 
 it("does not load projects while closed", () => {
@@ -75,6 +76,68 @@ it("adds a registered account to the selected active projects and closes", async
   );
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
   expect(add).toHaveBeenCalledExactlyOnceWith({ type: "success", title: "已加入租户" });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.members("acme") });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.invitations("acme") });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: projectKeys.list("acme"), exact: true });
+  expect(invalidate).toHaveBeenCalledWith({
+    queryKey: projectKeys.detail("acme", "prj_web"),
+    exact: true,
+  });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: projectKeys.members("acme", "prj_web") });
+});
+
+it("does not invalidate unrelated project sub-queries when a joined member is added to a project", async () => {
+  const user = userEvent.setup();
+  const { client, onOpenChange } = setup({ status: "joined", email_sent: false });
+  client.setQueryData(projectKeys.detail("acme", "prj_web"), { id: "prj_web" });
+  client.setQueryData([...projectKeys.members("acme", "prj_web"), "page", "", ""], { items: [] });
+  client.setQueryData(projectKeys.llmBudget("acme", "prj_web"), {});
+  client.setQueryData(projectKeys.detail("acme", "prj_other"), { id: "prj_other" });
+  client.setQueryData([...projectKeys.members("acme", "prj_other"), "page", "", ""], {
+    items: [],
+  });
+
+  await user.click(await screen.findByRole("checkbox", { name: "Web" }));
+  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await user.click(screen.getByRole("button", { name: "发送邀请" }));
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+
+  expect(client.getQueryState(projectKeys.detail("acme", "prj_web"))?.isInvalidated).toBe(true);
+  expect(
+    client.getQueryState([...projectKeys.members("acme", "prj_web"), "page", "", ""])
+      ?.isInvalidated,
+  ).toBe(true);
+  expect(client.getQueryState(projectKeys.llmBudget("acme", "prj_web"))?.isInvalidated).toBe(false);
+  expect(client.getQueryState(projectKeys.detail("acme", "prj_other"))?.isInvalidated).toBe(false);
+  expect(
+    client.getQueryState([...projectKeys.members("acme", "prj_other"), "page", "", ""])
+      ?.isInvalidated,
+  ).toBe(false);
+});
+
+it("skips project invalidation when a joined member has no selected projects", async () => {
+  const user = userEvent.setup();
+  const { invalidate, onOpenChange } = setup({ status: "joined", email_sent: false });
+
+  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await user.click(screen.getByRole("button", { name: "发送邀请" }));
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.members("acme") });
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.invitations("acme") });
+});
+
+it("skips project invalidation when status is invited even if projects were selected", async () => {
+  const user = userEvent.setup();
+  const { invalidate, onOpenChange } = setup({ status: "invited", email_sent: true });
+
+  await user.click(await screen.findByRole("checkbox", { name: "Web" }));
+  await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
+  await user.click(screen.getByRole("button", { name: "发送邀请" }));
+  await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
+
+  expect(invalidate).toHaveBeenCalledTimes(2);
   expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.members("acme") });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.invitations("acme") });
 });

@@ -125,6 +125,56 @@ describe("can", () => {
     expect(can(a, "usage.view")).toBe(true);
     expect(can(a, "resource_usage.view")).toBe(false);
   });
+
+  it.each([0, 1, 4, 5, 200])(
+    "checks project-scoped permissions accurately at managedProjectIds length %i",
+    (count) => {
+      const ids = Array.from({ length: count }, (_, i) => `prj_${i}`);
+      const a: TenantAccess = {
+        tenant,
+        isSuperAdmin: false,
+        tenantRole: "member",
+        viaPlatform: false,
+        managedProjectIds: ids,
+      };
+      const actions: Action[] = [
+        "project.manage",
+        "resource_usage.view",
+        "usage.view",
+        "custom_image.manage",
+      ];
+      for (const action of actions) {
+        if (count > 0) {
+          expect(can(a, action, { projectId: "prj_0" })).toBe(true);
+          expect(can(a, action, { projectId: `prj_${count - 1}` })).toBe(true);
+        } else {
+          expect(can(a, action, { projectId: "prj_0" })).toBe(false);
+        }
+        expect(can(a, action, { projectId: "prj_missing" })).toBe(false);
+      }
+      expect(can(a, "projects.view")).toBe(count > 0);
+      expect(can(a, "custom_images.view")).toBe(count > 0);
+    },
+  );
+
+  it("refreshes cached project set if an array length changes in place", () => {
+    const ids = ["prj_0", "prj_1", "prj_2", "prj_3", "prj_4"];
+    const a: TenantAccess = {
+      tenant,
+      isSuperAdmin: false,
+      tenantRole: "member",
+      viaPlatform: false,
+      managedProjectIds: ids,
+    };
+    expect(can(a, "project.manage", { projectId: "prj_4" })).toBe(true);
+    expect(can(a, "project.manage", { projectId: "prj_5" })).toBe(false);
+
+    ids.push("prj_5");
+    expect(can(a, "project.manage", { projectId: "prj_5" })).toBe(true);
+
+    ids.pop();
+    expect(can(a, "project.manage", { projectId: "prj_5" })).toBe(false);
+  });
 });
 
 describe("custom images", () => {

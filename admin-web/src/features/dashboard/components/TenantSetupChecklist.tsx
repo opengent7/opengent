@@ -7,7 +7,7 @@ import { SetupChecklistCard } from "~/components/SetupChecklistCard";
 import { useCan } from "~/features/access/useCan";
 import { instanceClassesQuery, providersQuery } from "~/features/config/api";
 import { gatewayProvidersPageQuery, routeGroupsProbeQuery } from "~/features/model-gateway/api";
-import { tenantProjectsQuery, tenantQuery } from "~/features/tenants/api";
+import { tenantHasActiveProjectWithMemberQuery, tenantQuery } from "~/features/tenants/api";
 
 type Target = components["schemas"]["Target"];
 
@@ -56,7 +56,10 @@ export function TenantSetupChecklist({
   const useGateway = tenantDetail.data?.security_policy.instance_model_gateway ?? true;
   const preferGateway = useGateway && canGateway;
   const classes = useQuery({ ...instanceClassesQuery(tenant), enabled: shouldCheck });
-  const projects = useQuery({ ...tenantProjectsQuery(tenant), enabled: shouldCheck });
+  const hasProjectWithMemberQuery = useQuery({
+    ...tenantHasActiveProjectWithMemberQuery(tenant),
+    enabled: shouldCheck,
+  });
   const providers = useQuery({
     ...providersQuery(tenant),
     enabled: shouldCheck && tenantDetail.data !== undefined && !preferGateway,
@@ -75,10 +78,10 @@ export function TenantSetupChecklist({
     !targets ||
     !tenantDetail.data ||
     !classes.data ||
-    !projects.data ||
+    hasProjectWithMemberQuery.data === undefined ||
     tenantDetail.isError ||
     classes.isError ||
-    projects.isError ||
+    hasProjectWithMemberQuery.isError ||
     (!preferGateway && (!providers.data || providers.isError)) ||
     (preferGateway &&
       (routeGroups.isPending ||
@@ -99,9 +102,7 @@ export function TenantSetupChecklist({
     targetTypes.every((type) =>
       classes.data.items.some((cls) => cls.allowed_target_types.includes(type)),
     );
-  const hasProjectWithMember = projects.data.some(
-    (p) => p.status === "active" && p.member_count > 0,
-  );
+  const hasProjectWithMember = hasProjectWithMemberQuery.data;
   const hasGatewayProvider = (gatewayProviders.data?.items ?? []).length > 0;
   const hasPublishedRouteGroup = (routeGroups.data?.items ?? []).some(
     (g) => g.status === "published",

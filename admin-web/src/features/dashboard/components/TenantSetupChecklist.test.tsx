@@ -55,6 +55,10 @@ function renderChecklist(opts: {
   gatewayProviders?: number;
   publishedRouteGroups?: number;
   instanceCount?: number;
+  projectsPage?: {
+    items: Array<{ id: string; status: string; member_count: number }>;
+    next_page_token?: string;
+  };
 }) {
   accessRef.current = tenantAdminAccess;
   vi.spyOn(api.tenants, "get").mockResolvedValue({
@@ -80,9 +84,11 @@ function renderChecklist(opts: {
   vi.spyOn(api.instanceClasses, "list").mockResolvedValue({
     items: [{ id: "cls_1", allowed_target_types: ["docker"] }],
   } as never);
-  vi.spyOn(api.projects, "list").mockResolvedValue({
-    items: [{ id: "prj_1", status: "active", member_count: 1 }],
-  } as never);
+  vi.spyOn(api.projects, "list").mockResolvedValue(
+    (opts.projectsPage ?? {
+      items: [{ id: "prj_1", status: "active", member_count: 1 }],
+    }) as never,
+  );
   vi.spyOn(api.modelProviders, "list").mockResolvedValue({
     items: Array.from({ length: opts.legacyProviders ?? 0 }, (_, i) => ({ id: `mpr_${i}` })),
   } as never);
@@ -198,5 +204,42 @@ describe("TenantSetupChecklist", () => {
     expect(api.modelProviders.list).not.toHaveBeenCalled();
     expect(api.modelGateway.listProviders).not.toHaveBeenCalled();
     expect(api.modelRouteGroups.list).not.toHaveBeenCalled();
+  });
+
+  it("renders the checklist with the project step incomplete when the probe returns false", async () => {
+    renderChecklist({
+      publishedRouteGroups: 1,
+      projectsPage: { items: [{ id: "prj_empty", status: "active", member_count: 0 }] },
+    });
+    expect(await screen.findByText("至少一个活跃项目已添加成员")).toBeVisible();
+    expect(screen.getByRole("link", { name: "前往项目" })).toHaveAttribute(
+      "href",
+      "/t/acme/projects",
+    );
+    expect(api.projects.list).toHaveBeenCalledTimes(1);
+    expect(api.projects.list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: { page_size: 20 },
+        headers: { "X-OpenGent-Tenant": "acme" },
+      }),
+    );
+  });
+
+  it("stops probing projects after page 1 when an active project with members is found", async () => {
+    renderChecklist({
+      publishedRouteGroups: 0,
+      projectsPage: {
+        items: [{ id: "prj_1", status: "active", member_count: 2 }],
+        next_page_token: "tok_2",
+      },
+    });
+    expect(await screen.findByText("在模型网关中添加供应商并发布路由组")).toBeVisible();
+    expect(api.projects.list).toHaveBeenCalledTimes(1);
+    expect(api.projects.list).toHaveBeenCalledWith(
+      expect.objectContaining({
+        query: { page_size: 20 },
+        headers: { "X-OpenGent-Tenant": "acme" },
+      }),
+    );
   });
 });

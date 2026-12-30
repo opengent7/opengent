@@ -32,6 +32,39 @@ export const tenantProjectsQuery = (slug: string) =>
     staleTime: 60_000,
   });
 
+export const tenantHasActiveProjectWithMemberQuery = (slug: string) =>
+  queryOptions({
+    queryKey: [...tenantKeys.all(slug), "projects-probe", "active-with-member"] as const,
+    queryFn: async ({ signal }) => {
+      let page_token: string | undefined;
+      let pageSize = 20;
+      for (;;) {
+        if (signal?.aborted) {
+          throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+        }
+        const page = await api.projects.list({
+          query: { page_size: pageSize, ...(page_token ? { page_token } : {}) },
+          headers: { "X-OpenGent-Tenant": slug },
+          signal,
+        });
+        if (page.items.some((p) => p.status === "active" && p.member_count > 0)) {
+          return true;
+        }
+        if (
+          !page.next_page_token ||
+          page.items.length === 0 ||
+          page.next_page_token === page_token
+        ) {
+          return false;
+        }
+        page_token = page.next_page_token;
+        pageSize = 200;
+      }
+    },
+    staleTime: 60_000,
+    gcTime: LIST_QUERY_GC_TIME_MS,
+  });
+
 export const platformTenantSearchQuery = (q: string) =>
   queryOptions({
     queryKey: ["platform", "tenants", "switcher", q] as const,

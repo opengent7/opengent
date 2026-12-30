@@ -61,7 +61,6 @@ export function ServiceAccountDialog({
   onSaved,
 }: ServiceAccountDialogProps) {
   const { t } = useTranslation(["serviceAccounts", "common"]);
-  const projects = useQuery(tenantProjectsQuery(tenant));
   const schema = z
     .object({
       name: z
@@ -95,9 +94,14 @@ export function ServiceAccountDialog({
     },
   });
   const role = useWatch({ control: form.control, name: "role" });
+  const projects = useQuery({
+    ...tenantProjectsQuery(tenant),
+    enabled: role !== "tenant_admin",
+  });
   const { errors, isDirty } = form.formState;
+  const assignedProjectIds = new Set(account?.project_ids ?? []);
   const selectableProjects = (projects.data ?? []).filter(
-    (p) => p.status !== "archived" || (account?.project_ids ?? []).includes(p.id),
+    (p) => p.status !== "archived" || assignedProjectIds.has(p.id),
   );
   const save = useApiMutation({
     mutationFn: (values: Values) => {

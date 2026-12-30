@@ -32,8 +32,13 @@ const account = (over: Partial<Account>): Account => ({
   ...over,
 });
 
-function setup(existing?: Account, opts: { projectsError?: ApiError } = {}) {
-  const projects = vi.spyOn(api.projects, "list").mockResolvedValue({ items: PROJECTS });
+function setup(
+  existing?: Account,
+  opts: { projectsError?: ApiError; projectsList?: Project[] } = {},
+) {
+  const projects = vi
+    .spyOn(api.projects, "list")
+    .mockResolvedValue({ items: opts.projectsList ?? PROJECTS });
   if (opts.projectsError) projects.mockRejectedValueOnce(opts.projectsError);
   const create = vi
     .spyOn(api.serviceAccounts, "create")
@@ -178,4 +183,34 @@ it("keeps the dialog open and reports the error when saving fails", async () => 
   expect(onClose).not.toHaveBeenCalled();
   expect(onSaved).not.toHaveBeenCalled();
   expect(screen.getByLabelText("名称")).toHaveValue("ci-bot");
+});
+
+it("does not fetch projects when creating or editing a tenant_admin account, and fetches on demand when switching to a project role", async () => {
+  const user = userEvent.setup();
+  const { projects } = setup();
+  expect(projects).not.toHaveBeenCalled();
+
+  await user.click(screen.getByRole("combobox", { name: "角色" }));
+  await user.click(await screen.findByRole("option", { name: "项目管理员" }));
+  expect(await screen.findByRole("checkbox", { name: "Web" })).toBeVisible();
+  expect(projects).toHaveBeenCalledTimes(1);
+});
+
+it("does not fetch projects when editing an existing tenant_admin account", () => {
+  const { projects } = setup(account({ role: "tenant_admin", project_ids: [] }));
+  expect(projects).not.toHaveBeenCalled();
+});
+
+it("retains assigned archived projects while hiding unassigned archived projects", async () => {
+  const projectsList = [
+    { id: "prj_active", name: "Active", status: "active" },
+    { id: "prj_arch_assigned", name: "Archived Assigned", status: "archived" },
+    { id: "prj_arch_unassigned", name: "Archived Unassigned", status: "archived" },
+  ] as Project[];
+
+  setup(account({ role: "project_admin", project_ids: ["prj_arch_assigned"] }), { projectsList });
+
+  expect(await screen.findByRole("checkbox", { name: "Active" })).not.toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Archived Assigned" })).toBeChecked();
+  expect(screen.queryByRole("checkbox", { name: "Archived Unassigned" })).not.toBeInTheDocument();
 });
