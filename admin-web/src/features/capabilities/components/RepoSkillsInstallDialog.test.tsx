@@ -180,4 +180,63 @@ describe("RepoSkillsInstallDialog", () => {
     expect(screen.getByText("temporary error")).toBeVisible();
     expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
   });
+
+  it("installs marketplace fallback skills with bounded concurrency 6 and preserves partial failure accounting", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(capApi, "probeSkillSource").mockRejectedValue(new Error("probe unavailable"));
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const installSpy = vi
+      .spyOn(api.capabilities, "installMarketplaceItem")
+      .mockImplementation(async ({ body }) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 8));
+        inFlight -= 1;
+        const skillName = body.name ?? "";
+        if (skillName === "skill-4") {
+          throw new Error("install failed 4");
+        }
+        return {
+          kind: "skill",
+          resource_id: `skl_${skillName}`,
+          name: skillName,
+          status: "active",
+        };
+      });
+
+    const largeGroup: SkillRepoGroup = {
+      kind: "repo",
+      repo: "acme/many-skills",
+      totalInstalls: 1000,
+      items: Array.from({ length: 12 }, (_, i) => ({
+        id: `skill:acme/s${i}`,
+        kind: "skill" as const,
+        skill_id: `s${i}`,
+        suggested_name: `skill-${i}`,
+        title: `Skill ${i}`,
+        description: `Skill ${i} desc`,
+        installed: false,
+      })),
+    };
+    const onClose = vi.fn();
+
+    renderWithQueryClient(
+      <RepoSkillsInstallDialog tenant="acme" group={largeGroup} onClose={onClose} />,
+    );
+
+    await screen.findByText(/probe unavailable/);
+    await user.click(screen.getByRole("button", { name: "导入 12 个 Skill" }));
+
+    await waitFor(() => expect(installSpy).toHaveBeenCalledTimes(12));
+    expect(maxInFlight).toBe(6);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(await screen.findByText("install failed 4")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: /Skill 0/ })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(screen.getByRole("checkbox", { name: /Skill 4/ })).toBeChecked();
+  });
 });

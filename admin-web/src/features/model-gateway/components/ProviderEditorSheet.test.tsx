@@ -264,22 +264,27 @@ describe("ProviderEditorSheet", () => {
     await user.type(keyInput, "sk-first-key-1111,sk-second-key-2222,sk-third-key-3333");
     await user.click(screen.getByRole("button", { name: "添加" }));
 
-    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(2));
-    expect((keyInput as HTMLInputElement).value).toBe("sk-second-key-2222,sk-third-key-3333");
-    const firstAttemptForSecondKey = createAccount.mock.calls[1]![0] as {
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(3));
+    expect((keyInput as HTMLInputElement).value).toBe("sk-second-key-2222");
+    const firstAttemptForSecondKey = createAccount.mock.calls.find(
+      ([req]) => req.body.api_key === "sk-second-key-2222",
+    )![0] as {
+      headers?: Record<string, string>;
+      body: { account_label?: string; api_key?: string };
+    };
+    const thirdKey = createAccount.mock.calls.find(
+      ([req]) => req.body.api_key === "sk-third-key-3333",
+    )![0] as {
       headers?: Record<string, string>;
       body: { account_label?: string; api_key?: string };
     };
     expect(firstAttemptForSecondKey.headers?.["Idempotency-Key"]).toBeTruthy();
     expect(firstAttemptForSecondKey.body.account_label).toBe("Key 2");
+    expect(thirdKey.body.account_label).toBe("Key 3");
 
     await user.click(screen.getByRole("button", { name: "添加" }));
     await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(4));
-    const retrySecond = createAccount.mock.calls[2]![0] as {
-      headers?: Record<string, string>;
-      body: { account_label?: string; api_key?: string };
-    };
-    const thirdKey = createAccount.mock.calls[3]![0] as {
+    const retrySecond = createAccount.mock.calls[3]![0] as {
       headers?: Record<string, string>;
       body: { account_label?: string; api_key?: string };
     };
@@ -287,8 +292,53 @@ describe("ProviderEditorSheet", () => {
       firstAttemptForSecondKey.headers?.["Idempotency-Key"],
     );
     expect(retrySecond.body.account_label).toBe("Key 2");
-    expect(thirdKey.body.account_label).toBe("Key 3");
-    expect(thirdKey.body.api_key).toBe("sk-third-key-3333");
+    expect(retrySecond.body.api_key).toBe("sk-second-key-2222");
+  });
+
+  it("does not double-invalidate providers or models queries when saving provider edits", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.projects, "list").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockResolvedValue({ items: [] });
+    vi.spyOn(api.modelGateway, "updateProvider").mockResolvedValue(CREATED_PROVIDER);
+    vi.spyOn(api.modelGateway, "createModelCatalogEntry").mockResolvedValue({
+      id: "mce_new",
+      provider_id: CREATED_PROVIDER.id,
+      backend_model: "gpt-5",
+      backend_route_ref: "",
+      model_slug: "gpt-5",
+      display_name: "GPT-5",
+      protocols: ["chat"],
+      source: "manual",
+      enabled: true,
+      created_at: "2026-12-05T08:00:00Z",
+      updated_at: "2026-12-05T08:00:00Z",
+    });
+
+    const onClose = vi.fn();
+    const { queryClient } = renderWithQueryClient(
+      <ProviderEditorSheet tenant="acme" initial={CREATED_PROVIDER} onClose={onClose} />,
+    );
+    const invSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    const manualInput = await screen.findByPlaceholderText("添加模型 ID...");
+    await user.type(manualInput, "gpt-5");
+    await user.keyboard("{Enter}");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+
+    const providersInv = invSpy.mock.calls.filter(
+      ([filter]) =>
+        JSON.stringify(filter?.queryKey) ===
+        JSON.stringify(["tenant", "acme", "model-gateway", "providers"]),
+    );
+    const modelsInv = invSpy.mock.calls.filter(
+      ([filter]) =>
+        JSON.stringify(filter?.queryKey) ===
+        JSON.stringify(["tenant", "acme", "model-gateway", "models", CREATED_PROVIDER.id]),
+    );
+    expect(providersInv).toHaveLength(1);
+    expect(modelsInv).toHaveLength(1);
   });
 
   it("verifies and reconciles conflicting catalog entries on 409 CONFLICT and preserves desired protocols if PATCH fails", async () => {

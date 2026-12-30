@@ -1,0 +1,171 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+import { api } from "~/api/client";
+import type { CatalogEntry, Protocol } from "~/features/model-gateway/api";
+import { syncProviderCatalogModels } from "~/features/model-gateway/components/providerEditorHelpers";
+import type { ProviderDraftModel } from "~/features/model-gateway/useProviderModels";
+
+afterEach(() => vi.restoreAllMocks());
+
+function makeEntry(idx: number, overrides: Partial<CatalogEntry> = {}): CatalogEntry {
+  return {
+    id: `mce_${idx}`,
+    provider_id: "mgw_1",
+    backend_model: `model-${idx}`,
+    backend_route_ref: "",
+    model_slug: `model-${idx}`,
+    display_name: `Model ${idx}`,
+    protocols: ["chat"],
+    source: "manual",
+    enabled: false,
+    created_at: "2026-12-05T08:00:00Z",
+    updated_at: "2026-12-05T08:00:00Z",
+    ...overrides,
+  };
+}
+
+describe("syncProviderCatalogModels", () => {
+  it("coalesces 25 concurrent 409 CONFLICT recoveries into a single fetchFreshCatalog call and bounds concurrency to 6", async () => {
+    let inFlightCreates = 0;
+    let maxInFlightCreates = 0;
+    let inFlightUpdates = 0;
+    let maxInFlightUpdates = 0;
+
+    const freshItems = Array.from({ length: 1000 }, (_, i) => makeEntry(i, { enabled: false }));
+    const fetchFreshCatalog = vi.fn(async () => {
+      await new Promise((r) => setTimeout(r, 15));
+      return freshItems;
+    });
+
+    vi.spyOn(api.modelGateway, "createModelCatalogEntry").mockImplementation(async () => {
+      inFlightCreates += 1;
+      maxInFlightCreates = Math.max(maxInFlightCreates, inFlightCreates);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlightCreates -= 1;
+      throw { code: "CONFLICT" };
+    });
+
+    const updateSpy = vi
+      .spyOn(api.modelGateway, "updateModelCatalogEntry")
+      .mockImplementation(async ({ path }) => {
+        inFlightUpdates += 1;
+        maxInFlightUpdates = Math.max(maxInFlightUpdates, inFlightUpdates);
+        await new Promise((r) => setTimeout(r, 5));
+        inFlightUpdates -= 1;
+        return makeEntry(0, { id: path.model, enabled: true });
+      });
+
+    const committed = new Set<string>();
+    let protoOverrides: Record<string, Protocol[]> = {};
+    let selOverrides: Record<string, boolean> = {};
+    const invalidateModels = vi.fn();
+
+    const mergedModels: ProviderDraftModel[] = Array.from({ length: 25 }, (_, i) => ({
+      id: `model-${i}`,
+      protocols: ["anthropic"],
+      selected: true,
+    }));
+
+    await syncProviderCatalogModels({
+      tenant: "acme",
+      providerId: "mgw_1",
+      mergedModels,
+      sendPerProtocolUrls: true,
+      routableProtos: (p) => p,
+      committedCatalog: committed,
+      setProtocolOverrides: (u) => {
+        protoOverrides = u(protoOverrides);
+      },
+      setSelectedOverrides: (u) => {
+        selOverrides = u(selOverrides);
+      },
+      fetchFreshCatalog,
+      invalidateModels,
+    });
+
+    expect(fetchFreshCatalog).toHaveBeenCalledTimes(1);
+    expect(updateSpy).toHaveBeenCalledTimes(25);
+    expect(maxInFlightCreates).toBe(6);
+    expect(maxInFlightUpdates).toBeLessThanOrEqual(6);
+    expect(committed.size).toBe(25);
+    expect(Object.keys(protoOverrides)).toHaveLength(25);
+    expect(Object.keys(selOverrides)).toHaveLength(25);
+    expect(invalidateModels).not.toHaveBeenCalled();
+  });
+
+  it("preserves partial commits and overrides and invalidates models on partial failure", async () => {
+    const freshItems = [makeEntry(1, { enabled: false, protocols: ["chat"] })];
+    const fetchFreshCatalog = vi.fn(async () => freshItems);
+
+    vi.spyOn(api.modelGateway, "createModelCatalogEntry").mockImplementation(async ({ body }) => {
+      if (body.backend_model === "model-1") {
+        throw { code: "CONFLICT" };
+      }
+      return makeEntry(0, { backend_model: body.backend_model, enabled: true });
+    });
+
+    vi.spyOn(api.modelGateway, "updateModelCatalogEntry").mockRejectedValue(
+      new Error("patch failed"),
+    );
+
+    const committed = new Set<string>();
+    let protoOverrides: Record<string, Protocol[]> = {};
+    let selOverrides: Record<string, boolean> = {};
+    const invalidateModels = vi.fn();
+
+    await expect(
+      syncProviderCatalogModels({
+        tenant: "acme",
+        providerId: "mgw_1",
+        mergedModels: [
+          { id: "model-0", protocols: ["chat"], selected: true },
+          { id: "model-1", protocols: ["anthropic"], selected: true },
+          { id: "model-2", protocols: ["chat"], selected: true },
+        ],
+        sendPerProtocolUrls: true,
+        routableProtos: (p) => p,
+        committedCatalog: committed,
+        setProtocolOverrides: (u) => {
+          protoOverrides = u(protoOverrides);
+        },
+        setSelectedOverrides: (u) => {
+          selOverrides = u(selOverrides);
+        },
+        fetchFreshCatalog,
+        invalidateModels,
+      }),
+    ).rejects.toThrow("patch failed");
+
+    expect(fetchFreshCatalog).toHaveBeenCalledTimes(1);
+    expect(committed.has("model-0")).toBe(true);
+    expect(committed.has("model-1")).toBe(false);
+    expect(protoOverrides["model-1"]).toEqual(["anthropic"]);
+    expect(selOverrides["model-1"]).toBe(true);
+    expect(invalidateModels).toHaveBeenCalledTimes(1);
+  });
+
+  it("rethrows CONFLICT if fresh catalog does not contain a matching default-route entry", async () => {
+    vi.spyOn(api.modelGateway, "createModelCatalogEntry").mockRejectedValue({ code: "CONFLICT" });
+    const fetchFreshCatalog = vi.fn(async () => [
+      makeEntry(0, { backend_model: "model-0", backend_route_ref: "other-channel" }),
+    ]);
+    const invalidateModels = vi.fn();
+
+    await expect(
+      syncProviderCatalogModels({
+        tenant: "acme",
+        providerId: "mgw_1",
+        mergedModels: [{ id: "model-0", protocols: ["chat"], selected: true }],
+        sendPerProtocolUrls: true,
+        routableProtos: (p) => p,
+        committedCatalog: new Set(),
+        setProtocolOverrides: () => {},
+        setSelectedOverrides: () => {},
+        fetchFreshCatalog,
+        invalidateModels,
+      }),
+    ).rejects.toEqual({ code: "CONFLICT" });
+    expect(invalidateModels).toHaveBeenCalledTimes(1);
+  });
+});

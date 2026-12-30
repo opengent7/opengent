@@ -28,6 +28,7 @@ import type { ValueRef } from "~/features/capabilities/components/ValueRows";
 import { CAPABILITY_NAME_RE, valueRowsValid } from "~/features/capabilities/limits";
 import { type ParsedMcpServer, recordToValueRefs } from "~/features/capabilities/mcpPaste";
 import { detectSensitiveCredential, isEnvPlaceholder } from "~/features/capabilities/secretFilter";
+import { DEFAULT_BULK_CONCURRENCY, mapWithConcurrency } from "~/lib/concurrency";
 
 type ItemResult = { status: "created" | "failed"; error?: string };
 
@@ -60,62 +61,69 @@ async function importSelectedMcpServers(args: {
   agents: AgentKind[];
   mode: "default" | "optional";
 }): Promise<Record<number, ItemResult>> {
-  const out: Record<number, ItemResult> = {};
   const scope = args.projectId ? "project" : "tenant";
-  for (const p of args.selectedItems) {
-    const targetName = (args.names[p.index] ?? p.server.name).trim();
-    try {
-      if (p.server.kind === "remote" && args.deliveryMode === "gateway") {
-        await api.mcpServers.createGateway({
-          headers: { "X-OpenGent-Tenant": args.tenant },
-          body: {
-            scope,
-            project_id: args.projectId,
-            name: targetName,
-            description: "",
-            remote: {
-              url: p.server.url!,
-              transport: p.server.transport ?? "streamable_http",
-              headers: p.headerRows,
+  const entries = await mapWithConcurrency(
+    args.selectedItems,
+    DEFAULT_BULK_CONCURRENCY,
+    async (p): Promise<[number, ItemResult]> => {
+      const targetName = (args.names[p.index] ?? p.server.name).trim();
+      try {
+        if (p.server.kind === "remote" && args.deliveryMode === "gateway") {
+          await api.mcpServers.createGateway({
+            headers: { "X-OpenGent-Tenant": args.tenant },
+            body: {
+              scope,
+              project_id: args.projectId,
+              name: targetName,
+              description: "",
+              remote: {
+                url: p.server.url!,
+                transport: p.server.transport ?? "streamable_http",
+                headers: p.headerRows,
+              },
+              applicable_agents: args.agents,
+              mode: args.mode,
             },
-            applicable_agents: args.agents,
-            mode: args.mode,
-          },
-        });
-      } else {
-        await api.mcpServers.create({
-          headers: { "X-OpenGent-Tenant": args.tenant },
-          body: {
-            scope,
-            project_id: args.projectId,
-            name: targetName,
-            description: "",
-            kind: p.server.kind,
-            stdio:
-              p.server.kind === "stdio"
-                ? {
-                    command: p.server.command!,
-                    args: p.server.args ?? [],
-                    env: p.envRows,
-                  }
-                : undefined,
-            remote:
-              p.server.kind === "remote"
-                ? {
-                    url: p.server.url!,
-                    transport: p.server.transport ?? "streamable_http",
-                    headers: p.headerRows,
-                  }
-                : undefined,
-            applicable_agents: args.agents,
-            mode: args.mode,
-          },
-        });
+          });
+        } else {
+          await api.mcpServers.create({
+            headers: { "X-OpenGent-Tenant": args.tenant },
+            body: {
+              scope,
+              project_id: args.projectId,
+              name: targetName,
+              description: "",
+              kind: p.server.kind,
+              stdio:
+                p.server.kind === "stdio"
+                  ? {
+                      command: p.server.command!,
+                      args: p.server.args ?? [],
+                      env: p.envRows,
+                    }
+                  : undefined,
+              remote:
+                p.server.kind === "remote"
+                  ? {
+                      url: p.server.url!,
+                      transport: p.server.transport ?? "streamable_http",
+                      headers: p.headerRows,
+                    }
+                  : undefined,
+              applicable_agents: args.agents,
+              mode: args.mode,
+            },
+          });
+        }
+        return [p.index, { status: "created" }];
+      } catch (err) {
+        return [p.index, { status: "failed", error: errorMessage(err) }];
       }
-      out[p.index] = { status: "created" };
-    } catch (err) {
-      out[p.index] = { status: "failed", error: errorMessage(err) };
-    }
+    },
+  );
+  const out: Record<number, ItemResult> = {};
+  for (const [index, result] of entries) {
+    out[index] = result;
   }
   return out;
 }

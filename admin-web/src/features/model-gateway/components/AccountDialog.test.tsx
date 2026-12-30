@@ -101,4 +101,65 @@ describe("AccountDialog service_token JSON validation", () => {
     );
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("creates bulk accounts with bounded concurrency 6 without double invalidation on success", async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const createAccount = vi
+      .spyOn(api.modelGateway, "createAccount")
+      .mockImplementation(async ({ body }) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setTimeout(r, 8));
+        inFlight -= 1;
+        return {
+          id: `mga_${body.account_label}`,
+          provider_id: "mgp_1",
+          account_label: body.account_label,
+          auth_kind: "api_key",
+          status: "active",
+          credential_last4: body.api_key.slice(-4),
+          external_account_ref: "",
+          limits: {},
+          created_at: "2026-10-20T08:00:00Z",
+          updated_at: "2026-10-20T08:00:00Z",
+        } as never;
+      });
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+
+    const { queryClient } = renderWithQueryClient(
+      <AccountDialog
+        tenant="acme"
+        providerId="mgp_1"
+        mode="create"
+        account={null}
+        onClose={onClose}
+      />,
+    );
+    const invSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    await user.type(screen.getByLabelText(i18n.t("modelGateway:accounts.fields.label")), "Pool");
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("modelGateway:accounts.bulkMode") }),
+    );
+    const bulkInput = screen.getByLabelText(i18n.t("modelGateway:accounts.fields.apiKey"));
+    const keys = Array.from({ length: 12 }, (_, i) => `sk-key-${String(i + 1).padStart(4, "0")}`);
+    await user.click(bulkInput);
+    await user.paste(keys.join("\n"));
+    await user.click(screen.getByRole("button", { name: i18n.t("common:actions.save") }));
+
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(createAccount).toHaveBeenCalledTimes(12);
+    expect(maxInFlight).toBe(6);
+    expect(createAccount.mock.calls.map(([req]) => req.body.account_label)).toEqual(
+      Array.from({ length: 12 }, (_, i) => `Pool #${i + 1}`),
+    );
+    const accountsInv = invSpy.mock.calls.filter(
+      ([filter]) =>
+        JSON.stringify(filter?.queryKey) ===
+        JSON.stringify(["tenant", "acme", "model-gateway", "accounts", "mgp_1"]),
+    );
+    expect(accountsInv).toHaveLength(1);
+  });
 });

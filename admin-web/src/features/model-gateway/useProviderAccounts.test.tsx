@@ -224,4 +224,84 @@ describe("useProviderAccounts regressions", () => {
       title: expect.stringContaining("internal secret url failed"),
     });
   });
+
+  it("bulk-creates existing accounts with concurrency 6 and preserves failed and unstarted keys in original order", async () => {
+    const provider = makeGatewayProvider({ id: "mgw_1" });
+    vi.spyOn(api.modelGateway, "listAccounts").mockResolvedValue({
+      items: [] as GatewayAccount[],
+    } as never);
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let failKey2 = true;
+    const createAccount = vi
+      .spyOn(api.modelGateway, "createAccount")
+      .mockImplementation(async ({ body }) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        const delay = body.api_key === "sk-key-0002" ? 1 : 12;
+        await new Promise((r) => setTimeout(r, delay));
+        inFlight -= 1;
+        if (body.api_key === "sk-key-0002" && failKey2) {
+          failKey2 = false;
+          throw new Error("transient failure");
+        }
+        return {
+          id: `mga_${body.api_key}`,
+          provider_id: provider.id,
+          account_label: body.account_label,
+          auth_kind: "api_key",
+          credential_last4: body.api_key.slice(-4),
+          external_account_ref: "",
+          status: "active",
+          limits: {},
+          created_at: "",
+          updated_at: "",
+        } as never;
+      });
+
+    const { result } = renderHook(
+      () =>
+        useProviderAccounts({
+          tenant: "acme",
+          initial: provider,
+          editing: true,
+          onBindDraftKeyDestinations: vi.fn(),
+          onAllDraftKeysCleared: vi.fn(),
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    const keys = Array.from({ length: 8 }, (_, i) => `sk-key-${String(i + 1).padStart(4, "0")}`);
+    act(() => {
+      result.current.onStartAddAccount();
+      result.current.onNewAccKeyChange(keys.join(","));
+    });
+    act(() => {
+      result.current.onSubmitAddAccount(false);
+    });
+
+    await waitFor(() => expect(createAccount).toHaveBeenCalledTimes(6));
+    await waitFor(() => expect(result.current.addAccountPending).toBe(false));
+    expect(maxInFlight).toBe(6);
+    expect(result.current.newAccKey).toBe("sk-key-0002,sk-key-0007,sk-key-0008");
+
+    const firstKey2Req = createAccount.mock.calls.find(
+      ([req]) => req.body.api_key === "sk-key-0002",
+    )![0] as { headers?: Record<string, string>; body: { account_label?: string } };
+
+    act(() => {
+      result.current.onSubmitAddAccount(false);
+    });
+    await waitFor(() => expect(result.current.addingAccount).toBe(false));
+
+    const retryKey2Reqs = createAccount.mock.calls.filter(
+      ([req]) => req.body.api_key === "sk-key-0002",
+    );
+    expect(retryKey2Reqs).toHaveLength(2);
+    expect(
+      (retryKey2Reqs[1]![0] as { headers?: Record<string, string> }).headers?.["Idempotency-Key"],
+    ).toBe(firstKey2Req.headers?.["Idempotency-Key"]);
+    expect(retryKey2Reqs[1]![0].body.account_label).toBe(firstKey2Req.body.account_label);
+  });
 });
