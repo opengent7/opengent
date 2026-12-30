@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/modelgateway/magpieplugin"
@@ -128,6 +130,42 @@ func (c *ConnectionTestClient) RouteGroupHealth(ctx context.Context, req RouteHe
 		return RouteHealthResponse{}, err
 	}
 	return out, nil
+}
+
+func (c *ConnectionTestClient) RouteGroupHealthBatch(ctx context.Context, req RouteHealthBatchRequest) (RouteHealthBatchResponse, error) {
+	var out RouteHealthBatchResponse
+	if err := c.postJSONStrict(ctx, RouteHealthBatchPath, req, maxRouteHealthBatchResponseBytes, routeHealthClientTimeout, &out); err != nil {
+		var se *gatewayStatusError
+		if errors.As(err, &se) && isBatchUnsupportedStatus(se) {
+			return RouteHealthBatchResponse{}, fmt.Errorf("%w: %w", ErrRouteHealthBatchUnsupported, err)
+		}
+		return RouteHealthBatchResponse{}, err
+	}
+	return out, nil
+}
+
+type gatewayStatusError struct {
+	status               int
+	instanceCertRequired bool
+}
+
+func (e *gatewayStatusError) Error() string {
+	return fmt.Sprintf("%s: gateway status %d", ErrModelGatewayUnavailable, e.status)
+}
+
+func (e *gatewayStatusError) Unwrap() error {
+	return ErrModelGatewayUnavailable
+}
+
+func isBatchUnsupportedStatus(se *gatewayStatusError) bool {
+	switch se.status {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	case http.StatusForbidden:
+		return se.instanceCertRequired
+	default:
+		return false
+	}
 }
 
 func (c *ConnectionTestClient) ResetRouteGroupCooldown(ctx context.Context, req RouteResetCooldownRequest) (RouteResetCooldownResponse, error) {
@@ -429,7 +467,18 @@ func (c *ConnectionTestClient) postJSON(ctx context.Context, path string, in any
 	return err
 }
 
+func (c *ConnectionTestClient) postJSONStrict(ctx context.Context, path string, in any, limit int64, timeout time.Duration, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	_, err := c.postJSONTargetWithOptions(ctx, c.http, c.base, "", path, in, limit, true, out)
+	return err
+}
+
 func (c *ConnectionTestClient) postJSONTarget(ctx context.Context, client *http.Client, baseURL, hostHeader, path string, in any, limit int64, out any) (string, error) {
+	return c.postJSONTargetWithOptions(ctx, client, baseURL, hostHeader, path, in, limit, false, out)
+}
+
+func (c *ConnectionTestClient) postJSONTargetWithOptions(ctx context.Context, client *http.Client, baseURL, hostHeader, path string, in any, limit int64, strictUniqueKeys bool, out any) (string, error) {
 	body, err := json.Marshal(in)
 	defer clear(body)
 	if err != nil {
@@ -456,9 +505,16 @@ func (c *ConnectionTestClient) postJSONTarget(ctx context.Context, client *http.
 		return remoteAddr, fmt.Errorf("%w: %w", ErrModelGatewayUnavailable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, limit))
+	readLimit := limit
+	if readLimit < math.MaxInt64 {
+		readLimit++
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, readLimit))
 	if err != nil {
 		return remoteAddr, fmt.Errorf("%w: read response: %w", ErrModelGatewayUnavailable, err)
+	}
+	if int64(len(raw)) > limit {
+		return remoteAddr, fmt.Errorf("%w: response body exceeds %d byte limit", ErrModelGatewayUnavailable, limit)
 	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound && strings.TrimSpace(string(raw)) == connectionNotFoundBody:
@@ -468,10 +524,280 @@ func (c *ConnectionTestClient) postJSONTarget(ctx context.Context, client *http.
 	case resp.StatusCode == http.StatusConflict && strings.TrimSpace(string(raw)) == gatewayInstanceConflictBody:
 		return remoteAddr, ErrGatewayInstanceConflict
 	case resp.StatusCode != http.StatusOK:
-		return remoteAddr, fmt.Errorf("%w: gateway status %d", ErrModelGatewayUnavailable, resp.StatusCode)
+		return remoteAddr, &gatewayStatusError{
+			status:               resp.StatusCode,
+			instanceCertRequired: resp.StatusCode == http.StatusForbidden && strings.TrimSpace(string(raw)) == instanceCertRequiredBody,
+		}
+	}
+	if strictUniqueKeys {
+		if err := validateUniqueJSONObject(raw); err != nil {
+			return remoteAddr, fmt.Errorf("%w: decode response: %w", ErrModelGatewayUnavailable, err)
+		}
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
 		return remoteAddr, fmt.Errorf("%w: decode response: %w", ErrModelGatewayUnavailable, err)
 	}
 	return remoteAddr, nil
+}
+
+const maxStrictJSONDepth = 64
+
+type jsonUniqueKeyScanner struct {
+	data     []byte
+	pos      int
+	keyStack [][]byte
+}
+
+func validateUniqueJSONObject(raw []byte) error {
+	s := jsonUniqueKeyScanner{data: raw}
+	s.skipWS()
+	if s.pos >= len(s.data) || s.data[s.pos] != '{' {
+		return errors.New("expected JSON object")
+	}
+	if err := s.scanObject(0); err != nil {
+		return err
+	}
+	s.skipWS()
+	if s.pos != len(s.data) {
+		return errors.New("trailing data after JSON object")
+	}
+	return nil
+}
+
+func (s *jsonUniqueKeyScanner) skipWS() {
+	for s.pos < len(s.data) {
+		switch s.data[s.pos] {
+		case ' ', '\t', '\r', '\n':
+			s.pos++
+		default:
+			return
+		}
+	}
+}
+
+func (s *jsonUniqueKeyScanner) scanObject(depth int) error {
+	if depth >= maxStrictJSONDepth {
+		return errors.New("JSON nesting depth exceeded")
+	}
+	s.pos++
+	s.skipWS()
+	if s.pos < len(s.data) && s.data[s.pos] == '}' {
+		s.pos++
+		return nil
+	}
+	base := len(s.keyStack)
+	err := s.scanObjectMembers(depth, base)
+	s.keyStack = s.keyStack[:base]
+	return err
+}
+
+func (s *jsonUniqueKeyScanner) scanObjectMembers(depth, base int) error {
+	var seenMap map[string]struct{}
+	for {
+		s.skipWS()
+		key, err := s.scanCanonicalKey()
+		if err != nil {
+			return err
+		}
+		if seenMap != nil {
+			if _, dup := seenMap[string(key)]; dup {
+				return fmt.Errorf("duplicate JSON object key %q", string(key))
+			}
+			seenMap[string(key)] = struct{}{}
+		} else {
+			for i := base; i < len(s.keyStack); i++ {
+				if bytes.Equal(s.keyStack[i], key) {
+					return fmt.Errorf("duplicate JSON object key %q", string(key))
+				}
+			}
+			s.keyStack = append(s.keyStack, key)
+			if len(s.keyStack)-base >= 16 {
+				seenMap = make(map[string]struct{}, 32)
+				for i := base; i < len(s.keyStack); i++ {
+					seenMap[string(s.keyStack[i])] = struct{}{}
+				}
+			}
+		}
+		s.skipWS()
+		if s.pos >= len(s.data) || s.data[s.pos] != ':' {
+			return errors.New("expected ':' in JSON object")
+		}
+		s.pos++
+		if err := s.scanValue(depth + 1); err != nil {
+			return err
+		}
+		s.skipWS()
+		if s.pos >= len(s.data) {
+			return io.ErrUnexpectedEOF
+		}
+		switch s.data[s.pos] {
+		case ',':
+			s.pos++
+		case '}':
+			s.pos++
+			return nil
+		default:
+			return errors.New("expected ',' or '}' in JSON object")
+		}
+	}
+}
+
+func (s *jsonUniqueKeyScanner) scanArray(depth int) error {
+	if depth >= maxStrictJSONDepth {
+		return errors.New("JSON nesting depth exceeded")
+	}
+	s.pos++
+	s.skipWS()
+	if s.pos < len(s.data) && s.data[s.pos] == ']' {
+		s.pos++
+		return nil
+	}
+	for {
+		if err := s.scanValue(depth + 1); err != nil {
+			return err
+		}
+		s.skipWS()
+		if s.pos >= len(s.data) {
+			return io.ErrUnexpectedEOF
+		}
+		switch s.data[s.pos] {
+		case ',':
+			s.pos++
+		case ']':
+			s.pos++
+			return nil
+		default:
+			return errors.New("expected ',' or ']' in JSON array")
+		}
+	}
+}
+
+func (s *jsonUniqueKeyScanner) scanValue(depth int) error {
+	s.skipWS()
+	if s.pos >= len(s.data) {
+		return io.ErrUnexpectedEOF
+	}
+	switch s.data[s.pos] {
+	case '{':
+		return s.scanObject(depth)
+	case '[':
+		return s.scanArray(depth)
+	case '"':
+		_, _, err := s.scanStringRaw()
+		return err
+	case 't':
+		return s.expectLiteral("true")
+	case 'f':
+		return s.expectLiteral("false")
+	case 'n':
+		return s.expectLiteral("null")
+	default:
+		return s.scanNumber()
+	}
+}
+
+func (s *jsonUniqueKeyScanner) expectLiteral(lit string) error {
+	if len(s.data)-s.pos < len(lit) || string(s.data[s.pos:s.pos+len(lit)]) != lit {
+		return errors.New("invalid JSON literal")
+	}
+	s.pos += len(lit)
+	return nil
+}
+
+func (s *jsonUniqueKeyScanner) scanNumber() error {
+	start := s.pos
+	for s.pos < len(s.data) {
+		c := s.data[s.pos]
+		if (c >= '0' && c <= '9') || c == '-' || c == '+' || c == '.' || c == 'e' || c == 'E' {
+			s.pos++
+			continue
+		}
+		break
+	}
+	if s.pos == start {
+		return errors.New("invalid JSON value")
+	}
+	return nil
+}
+
+func (s *jsonUniqueKeyScanner) scanStringRaw() ([]byte, bool, error) {
+	if s.pos >= len(s.data) || s.data[s.pos] != '"' {
+		return nil, false, errors.New("expected JSON string")
+	}
+	start := s.pos + 1
+	s.pos = start
+	hasEscape := false
+	for s.pos < len(s.data) {
+		c := s.data[s.pos]
+		if c == '"' {
+			out := s.data[start:s.pos]
+			s.pos++
+			return out, hasEscape, nil
+		}
+		if c == '\\' {
+			hasEscape = true
+			s.pos += 2
+			if s.pos > len(s.data) {
+				return nil, false, io.ErrUnexpectedEOF
+			}
+			continue
+		}
+		if c < 0x20 {
+			return nil, false, errors.New("unescaped control character in JSON string")
+		}
+		s.pos++
+	}
+	return nil, false, io.ErrUnexpectedEOF
+}
+
+func (s *jsonUniqueKeyScanner) scanCanonicalKey() ([]byte, error) {
+	quoteStart := s.pos
+	content, hasEscape, err := s.scanStringRaw()
+	if err != nil {
+		return nil, err
+	}
+	if !hasEscape {
+		needsFold := false
+		for _, b := range content {
+			if b >= 0x80 || (b >= 'A' && b <= 'Z') {
+				needsFold = true
+				break
+			}
+		}
+		if !needsFold {
+			return content, nil
+		}
+		return []byte(canonicalFoldJSONKey(string(content))), nil
+	}
+	var decoded string
+	if err := json.Unmarshal(s.data[quoteStart:s.pos], &decoded); err != nil {
+		return nil, err
+	}
+	return []byte(canonicalFoldJSONKey(decoded)), nil
+}
+
+func canonicalFoldJSONKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r >= 'A' && r <= 'Z' {
+			b.WriteRune(r + ('a' - 'A'))
+			continue
+		}
+		if r < 0x80 {
+			b.WriteRune(r)
+			continue
+		}
+		minR := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f < minR {
+				minR = f
+			}
+		}
+		if minR >= 'A' && minR <= 'Z' {
+			minR += 'a' - 'A'
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
 }

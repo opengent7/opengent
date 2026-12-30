@@ -264,6 +264,10 @@ func (p *CredentialProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.serveRouteHealth(w, r, leaf)
 		return
 	}
+	if r.URL.Path == RouteHealthBatchPath {
+		p.serveRouteHealthBatch(w, r, leaf)
+		return
+	}
 	if r.URL.Path == RouteResetCooldownPath {
 		p.serveRouteResetCooldown(w, r, leaf)
 		return
