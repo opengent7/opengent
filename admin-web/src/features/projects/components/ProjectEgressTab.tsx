@@ -26,7 +26,7 @@ export function ProjectEgressTab({ tenant, project }: ProjectEgressTabProps) {
     <div className="flex flex-col gap-6">
       <section className="flex flex-col gap-2">
         <h2 className="text-sm font-medium">{t("egress.projectRules")}</h2>
-        <EgressRulesTable tenant={tenant} projectId={project.id} />
+        <EgressRulesTable tenant={tenant} projectId={project.id} projectName={project.name} />
       </section>
       <section className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">

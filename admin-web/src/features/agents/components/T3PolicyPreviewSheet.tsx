@@ -51,6 +51,37 @@ type PreviewRequestState = {
   nonce: number;
 };
 
+const MAX_PREVIEW_BYTES = 16 * 1024;
+const MAX_PREVIEW_LINES = 250;
+
+function truncateJsonPreview(json: string): { text: string; truncated: boolean } {
+  if (json.length <= MAX_PREVIEW_BYTES) {
+    let lines = 1;
+    let idx = -1;
+    while ((idx = json.indexOf("\n", idx + 1)) !== -1) {
+      lines++;
+      if (lines > MAX_PREVIEW_LINES) {
+        return { text: json.slice(0, idx), truncated: true };
+      }
+    }
+    return { text: json, truncated: false };
+  }
+  let lines = 1;
+  let idx = -1;
+  while ((idx = json.indexOf("\n", idx + 1)) !== -1 && idx < MAX_PREVIEW_BYTES) {
+    lines++;
+    if (lines > MAX_PREVIEW_LINES) {
+      return { text: json.slice(0, idx), truncated: true };
+    }
+  }
+  const slice = json.slice(0, MAX_PREVIEW_BYTES);
+  const lastNewline = slice.lastIndexOf("\n");
+  return {
+    text: lastNewline > 0 ? slice.slice(0, lastNewline) : slice,
+    truncated: true,
+  };
+}
+
 export function T3PolicyPreviewSheet({
   tenant,
   open,
@@ -99,6 +130,7 @@ function T3PolicyPreviewPanel({
   const [selectedId, setInstanceId] = useState("");
   const instanceId = canViewInstances ? selectedId : "";
   const [includeDraft, setIncludeDraft] = useState(hasUnsavedChanges && draftValid);
+  const [fullJsonKey, setFullJsonKey] = useState<string | null>(null);
   const [request, setRequest] = useState<PreviewRequestState>(() => ({
     instanceId: "",
     includeDraft: hasUnsavedChanges && draftValid,
@@ -158,6 +190,11 @@ function T3PolicyPreviewPanel({
       ? previewQuery.data
       : undefined;
   const formattedJson = result ? JSON.stringify(result.policy_json, null, 2) : "";
+  const resultKey = result ? `${result.effective_digest}:${request.nonce}` : "";
+  const showFullJson = Boolean(resultKey) && fullJsonKey === resultKey;
+  const jsonPreview = formattedJson
+    ? truncateJsonPreview(formattedJson)
+    : { text: "", truncated: false };
 
   const copyJson = async () => {
     if (!formattedJson) return;
@@ -418,20 +455,34 @@ function T3PolicyPreviewPanel({
           </div>
 
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-muted-foreground">
                 {t("agents:t3Policy.preview.policyJsonLabel")}
               </span>
-              <Button type="button" variant="outline" size="sm" onClick={() => void copyJson()}>
-                <CopyIcon data-icon="inline-start" />
-                {t("agents:t3Policy.preview.copy")}
-              </Button>
+              <div className="flex items-center gap-2">
+                {jsonPreview.truncated ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setFullJsonKey(showFullJson ? null : resultKey)}
+                  >
+                    {showFullJson
+                      ? t("agents:t3Policy.preview.showPreviewJson")
+                      : t("agents:t3Policy.preview.showFullJson")}
+                  </Button>
+                ) : null}
+                <Button type="button" variant="outline" size="sm" onClick={() => void copyJson()}>
+                  <CopyIcon data-icon="inline-start" />
+                  {t("agents:t3Policy.preview.copy")}
+                </Button>
+              </div>
             </div>
             <pre
               data-testid="t3-policy-preview-json"
               className="max-h-96 overflow-auto rounded-lg bg-muted/40 p-3 font-mono text-xs text-foreground"
             >
-              {formattedJson}
+              {showFullJson ? formattedJson : jsonPreview.text}
             </pre>
           </div>
         </div>

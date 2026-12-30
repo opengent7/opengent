@@ -2,6 +2,7 @@ import type { components } from "@opengent/sdk";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
+import { useRowWindow } from "~/hooks/useRowWindow";
 
 type Limitation = components["schemas"]["T3McpLimitation"];
 
@@ -51,31 +52,46 @@ function LimitationList({
   source: "actual" | "desired" | "both";
 }) {
   const { t } = useTranslation("agents");
-  if (!items.size) return null;
+  const entries = [...items];
+  const {
+    range: rows,
+    ref: scroller,
+    enabled,
+  } = useRowWindow<HTMLDivElement>(entries.length, 68, 340, 50);
+  if (!entries.length) return null;
   const title = t(`t3Policy.preview.mcp.${source}`);
+  const visible = entries.slice(rows.startIndex, rows.endIndex);
   return (
     <div className="flex min-w-0 flex-col gap-1 text-xs break-words">
       <span className="font-medium">{title}</span>
-      <ul aria-label={title} className="flex flex-col gap-2">
-        {[...items].map(([key, { name, driver, reason }]) => {
-          const code = reasons.find((item) => item === reason) ?? "unknown";
-          return (
-            <li key={key} className="flex flex-col gap-1 rounded-md border p-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium break-all">{name}</span>
-                <Badge variant="outline">
-                  {driver
-                    ? t("t3Policy.preview.mcp.driver", { driver })
-                    : t("t3Policy.preview.mcp.all")}
-                </Badge>
-              </div>
-              <p>
-                {t(`t3Policy.preview.mcp.${code}`)} <code>{code}</code>
-              </p>
-            </li>
-          );
-        })}
-      </ul>
+      <div ref={scroller} style={enabled ? { maxHeight: 340, overflowY: "auto" } : undefined}>
+        <ul
+          aria-label={title}
+          className="flex flex-col gap-2"
+          style={
+            enabled ? { paddingTop: rows.topSpacer, paddingBottom: rows.bottomSpacer } : undefined
+          }
+        >
+          {visible.map(([key, { name, driver, reason }]) => {
+            const code = reasons.find((item) => item === reason) ?? "unknown";
+            return (
+              <li key={key} className="flex flex-col gap-1 rounded-md border p-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium break-all">{name}</span>
+                  <Badge variant="outline">
+                    {driver
+                      ? t("t3Policy.preview.mcp.driver", { driver })
+                      : t("t3Policy.preview.mcp.all")}
+                  </Badge>
+                </div>
+                <p>
+                  {t(`t3Policy.preview.mcp.${code}`)} <code>{code}</code>
+                </p>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </div>
   );
 }

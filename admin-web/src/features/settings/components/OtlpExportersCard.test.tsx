@@ -168,4 +168,21 @@ describe("OtlpExportersCard", () => {
       }),
     );
   });
+
+  it("virtualizes large OTLP exporter lists with spacer rows", async () => {
+    const many: OtlpExporter[] = Array.from({ length: 120 }, (_, idx) => ({
+      ...EXPORTER_A,
+      id: `otlp_${idx}`,
+      name: `Collector ${String(idx).padStart(3, "0")}`,
+      endpoint: `https://otlp-${idx}.example.com/v1`,
+    }));
+    vi.spyOn(api.tenants, "listOtlpExporters").mockResolvedValue({ items: many });
+
+    const { container } = renderWithQueryClient(<OtlpExportersCard tenant="tenant-a" />);
+    expect(await screen.findByText("Collector 000")).toBeVisible();
+    expect(container.querySelectorAll("tbody tr").length).toBeLessThan(40);
+    expect(container.querySelectorAll('tbody tr[data-slot="table-spacer"]').length).toBeGreaterThan(
+      0,
+    );
+  });
 });

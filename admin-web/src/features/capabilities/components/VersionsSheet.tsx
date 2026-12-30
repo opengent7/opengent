@@ -1,5 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
+import { ChevronDownIcon, ChevronRightIcon } from "~/components/icons";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -15,6 +17,7 @@ import {
 } from "~/components/ui/sheet";
 import { Skeleton } from "~/components/ui/skeleton";
 import { capKeys } from "~/features/capabilities/api";
+import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 import { formatBytes } from "~/lib/format";
 
@@ -63,6 +66,7 @@ export function VersionsSheet({
 }: VersionsSheetProps) {
   const { formatDateTime } = useTimeZoneFormats();
   const { t } = useTranslation("capabilities");
+  const [expandedFindings, setExpandedFindings] = useState<Record<string, boolean>>({});
   const query = useQuery({
     queryKey: capKeys.versions(tenant, kind, id),
     queryFn: ({ signal }) =>
@@ -78,6 +82,13 @@ export function VersionsSheet({
             signal,
           }),
   });
+  const items = (query.data?.items ?? []) as Version[];
+  const {
+    range: rows,
+    ref: scroller,
+    enabled: virtualized,
+  } = useRowWindow<HTMLDivElement>(query.isError ? 0 : items.length, 96, 640, 50);
+  const visibleItems = items.slice(rows.startIndex, rows.endIndex);
   return (
     <Sheet open onOpenChange={(o) => !o && onClose()}>
       <SheetContent className="sm:max-w-lg">
@@ -85,12 +96,12 @@ export function VersionsSheet({
           <SheetTitle>{t("versions.title", { name })}</SheetTitle>
           <SheetDescription>{t("versions.description")}</SheetDescription>
         </SheetHeader>
-        <div className="flex flex-col gap-3 overflow-y-auto px-4 pb-4">
+        <div ref={scroller} className="flex flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4">
           {query.isPending ? (
             <Skeleton className="h-32" />
           ) : query.isError ? (
             <ErrorAlert error={query.error} />
-          ) : query.data.items.length === 0 ? (
+          ) : items.length === 0 ? (
             <div className="flex flex-col items-start gap-2">
               <p className="text-xs text-muted-foreground">{t("versions.empty")}</p>
               {onUpload ? (
@@ -100,77 +111,113 @@ export function VersionsSheet({
               ) : null}
             </div>
           ) : (
-            (query.data.items as Version[]).map((v) => (
-              <div key={v.id} className="flex flex-col gap-1 border-b pb-3 text-xs last:border-b-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">v{v.version}</span>
-                  {v.version === current ? <Badge>{t("versions.current")}</Badge> : null}
-                  {kind === "skill" && v.scan_status ? (
-                    <Badge variant={SCAN_BADGE_VARIANT[v.scan_status]}>
-                      {t(`scan.status.${v.scan_status}`)}
-                      {v.scan_report && v.scan_report.findings.length > 0
-                        ? ` (${v.scan_report.findings.length})`
-                        : ""}
-                    </Badge>
-                  ) : null}
-                  {kind === "plugin" && !v.approved ? (
-                    <button
-                      type="button"
-                      className="ml-auto text-primary hover:underline"
-                      onClick={() => onReview?.(v as never)}
-                    >
-                      {t("versions.review")}
-                    </button>
-                  ) : null}
-                </div>
-                <span className="font-mono break-all text-muted-foreground">sha256:{v.sha256}</span>
-                <span className="text-muted-foreground">
-                  {v.source.type === "git"
-                    ? `${v.source.url}${v.source.path ? ` / ${v.source.path}` : ""} @ ${(v.git_commit || v.source.ref || "").slice(0, 12)}`
-                    : t("versions.uploaded")}{" "}
-                  / {formatBytes(v.size_bytes)} / {formatDateTime(v.created_at)}
-                </span>
-                {kind === "skill" && v.scan_report && v.scan_report.findings.length > 0 ? (
-                  <div className="mt-1.5 flex flex-col gap-1 rounded-md border bg-muted/30 p-2">
-                    <span className="font-medium text-xs">
-                      {t("scan.findingsHeading", {
-                        count: v.scan_report.findings.length,
-                        score: v.scan_report.score,
-                      })}
-                    </span>
-                    <ul className="flex flex-col gap-1">
-                      {v.scan_report.findings.map((f) => (
-                        <li
-                          key={`${f.rule_id}:${f.path}:${f.line ?? 0}:${f.message}`}
-                          className="flex flex-col gap-0.5 text-xs"
+            <div
+              className="flex flex-col gap-3"
+              style={
+                virtualized
+                  ? { paddingTop: rows.topSpacer, paddingBottom: rows.bottomSpacer }
+                  : undefined
+              }
+            >
+              {visibleItems.map((v) => {
+                const findingsExpanded = expandedFindings[v.id] ?? v.version === current;
+                return (
+                  <div
+                    key={v.id}
+                    className="flex flex-col gap-1 border-b pb-3 text-xs last:border-b-0"
+                  >
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">v{v.version}</span>
+                      {v.version === current ? <Badge>{t("versions.current")}</Badge> : null}
+                      {kind === "skill" && v.scan_status ? (
+                        <Badge variant={SCAN_BADGE_VARIANT[v.scan_status]}>
+                          {t(`scan.status.${v.scan_status}`)}
+                          {v.scan_report && v.scan_report.findings.length > 0
+                            ? ` (${v.scan_report.findings.length})`
+                            : ""}
+                        </Badge>
+                      ) : null}
+                      {kind === "plugin" && !v.approved ? (
+                        <button
+                          type="button"
+                          className="ml-auto text-primary hover:underline"
+                          onClick={() => onReview?.(v as never)}
                         >
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <Badge
-                              variant={
-                                f.severity === "critical" || f.severity === "high"
-                                  ? "destructive"
-                                  : "outline"
-                              }
-                              className="px-1 py-0 text-xs"
-                            >
-                              {t(`scan.severity.${f.severity}`)}
-                            </Badge>
-                            <span className="font-mono text-muted-foreground">
-                              {f.path}
-                              {f.line ? `:${f.line}` : ""}
-                            </span>
-                            <span className="font-mono text-xs text-muted-foreground">
-                              {f.rule_id}
-                            </span>
-                          </div>
-                          <span>{f.message}</span>
-                        </li>
-                      ))}
-                    </ul>
+                          {t("versions.review")}
+                        </button>
+                      ) : null}
+                    </div>
+                    <span className="font-mono break-all text-muted-foreground">
+                      sha256:{v.sha256}
+                    </span>
+                    <span className="text-muted-foreground">
+                      {v.source.type === "git"
+                        ? `${v.source.url}${v.source.path ? ` / ${v.source.path}` : ""} @ ${(v.git_commit || v.source.ref || "").slice(0, 12)}`
+                        : t("versions.uploaded")}{" "}
+                      / {formatBytes(v.size_bytes)} / {formatDateTime(v.created_at)}
+                    </span>
+                    {kind === "skill" && v.scan_report && v.scan_report.findings.length > 0 ? (
+                      <div className="mt-1.5 flex flex-col gap-1 rounded-md border bg-muted/30 p-2">
+                        <button
+                          type="button"
+                          aria-expanded={findingsExpanded}
+                          className="flex w-full items-center gap-1.5 text-left text-xs font-medium"
+                          onClick={() =>
+                            setExpandedFindings((prev) => ({
+                              ...prev,
+                              [v.id]: !findingsExpanded,
+                            }))
+                          }
+                        >
+                          {findingsExpanded ? (
+                            <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                          ) : (
+                            <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                          )}
+                          <span>
+                            {t("scan.findingsHeading", {
+                              count: v.scan_report.findings.length,
+                              score: v.scan_report.score,
+                            })}
+                          </span>
+                        </button>
+                        {findingsExpanded ? (
+                          <ul className="flex flex-col gap-1">
+                            {v.scan_report.findings.map((f) => (
+                              <li
+                                key={`${f.rule_id}:${f.path}:${f.line ?? 0}:${f.message}`}
+                                className="flex flex-col gap-0.5 text-xs"
+                              >
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <Badge
+                                    variant={
+                                      f.severity === "critical" || f.severity === "high"
+                                        ? "destructive"
+                                        : "outline"
+                                    }
+                                    className="px-1 py-0 text-xs"
+                                  >
+                                    {t(`scan.severity.${f.severity}`)}
+                                  </Badge>
+                                  <span className="font-mono text-muted-foreground">
+                                    {f.path}
+                                    {f.line ? `:${f.line}` : ""}
+                                  </span>
+                                  <span className="font-mono text-xs text-muted-foreground">
+                                    {f.rule_id}
+                                  </span>
+                                </div>
+                                <span>{f.message}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                      </div>
+                    ) : null}
                   </div>
-                ) : null}
-              </div>
-            ))
+                );
+              })}
+            </div>
           )}
         </div>
       </SheetContent>

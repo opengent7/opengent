@@ -226,4 +226,30 @@ describe("AlertChannelsCard", () => {
       }),
     );
   });
+
+  it("virtualizes large alert channel lists with spacer rows while preserving search filtering", async () => {
+    const many: AlertChannel[] = Array.from({ length: 120 }, (_, idx) => ({
+      ...CHANNELS[idx % 2]!,
+      id: `ac_many_${idx}`,
+      name: `Channel ${String(idx).padStart(3, "0")}`,
+    }));
+    vi.spyOn(api.tenants, "listAlertChannels").mockResolvedValue({ items: many });
+    vi.spyOn(api.tenants, "listAlertDeliveries").mockResolvedValue({ items: [] });
+    const user = userEvent.setup();
+
+    const { container } = renderWithQueryClient(<AlertChannelsCard tenant="acme" />);
+    expect(await screen.findByText("Channel 000")).toBeVisible();
+    const initialRows = container.querySelectorAll("tbody tr");
+    expect(initialRows.length).toBeLessThan(40);
+    expect(container.querySelectorAll('tbody tr[data-slot="table-spacer"]').length).toBeGreaterThan(
+      0,
+    );
+
+    const search = screen.getByRole("textbox", {
+      name: i18n.t("settings:alerts.searchPlaceholder"),
+    });
+    await user.type(search, "Channel 115");
+    expect(await screen.findByText("Channel 115")).toBeVisible();
+    expect(screen.queryByText("Channel 000")).toBeNull();
+  });
 });
