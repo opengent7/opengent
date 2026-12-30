@@ -34,6 +34,10 @@ func testEffectiveUID() uint32 {
 	return uint32(os.Geteuid()) //nolint:gosec // G115: effective uid is non-negative on Unix
 }
 
+func testEffectiveGID() uint32 {
+	return uint32(os.Getegid()) //nolint:gosec // G115: effective gid is non-negative on Unix
+}
+
 func newTrustedSocketTestDir(t *testing.T, prefix string) string {
 	t.Helper()
 	euid := testEffectiveUID()
@@ -1118,4 +1122,179 @@ func TestRunTokenDropClientCLIMatrix(t *testing.T) {
 			}
 		})
 	}
+}
+
+type nilSysFileInfo struct {
+	os.FileInfo
+}
+
+func (nilSysFileInfo) Sys() any {
+	return nil
+}
+
+func TestBindTokenDropSocketPostBindFailureCleanupMatrix(t *testing.T) {
+	euid := testEffectiveUID()
+	peerGID := testEffectiveGID()
+
+	t.Run("transient lstat failure cleans up newly bound owned socket", func(t *testing.T) {
+		dir := newTrustedSocketTestDir(t, "ogtd-pbf")
+		sockPath := filepath.Join(dir, "td.sock")
+		_, err := bindTokenDropSocket(sockPath, peerGID, euid, tokenDropServeDeps{
+			postBindLstat: func(_ *os.Root, _ string) (os.FileInfo, error) {
+				return nil, errors.New("transient lstat failure")
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "verify newly bound") {
+			t.Fatalf("err = %v, want verify newly bound error", err)
+		}
+		if _, lerr := os.Lstat(sockPath); !errors.Is(lerr, os.ErrNotExist) {
+			t.Fatalf("expected newly bound socket cleaned up, lstat err = %v", lerr)
+		}
+	})
+
+	t.Run("regular file replacement preserved fail-closed", func(t *testing.T) {
+		dir := newTrustedSocketTestDir(t, "ogtd-pbf")
+		sockPath := filepath.Join(dir, "td.sock")
+		_, err := bindTokenDropSocket(sockPath, peerGID, euid, tokenDropServeDeps{
+			postBindLstat: func(root *os.Root, name string) (os.FileInfo, error) {
+				if rerr := root.Remove(name); rerr != nil {
+					return nil, rerr
+				}
+				if werr := os.WriteFile(sockPath, []byte("keep-regular"), 0o600); werr != nil {
+					return nil, werr
+				}
+				return root.Lstat(name)
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "verify newly bound") {
+			t.Fatalf("err = %v, want verify newly bound error", err)
+		}
+		got, rerr := os.ReadFile(sockPath)
+		if rerr != nil || string(got) != "keep-regular" {
+			t.Fatalf("regular file replacement must be preserved fail-closed, got %q err=%v", string(got), rerr)
+		}
+	})
+
+	t.Run("symlink replacement preserved fail-closed", func(t *testing.T) {
+		dir := newTrustedSocketTestDir(t, "ogtd-pbf")
+		victim := filepath.Join(dir, "victim.txt")
+		if err := os.WriteFile(victim, []byte("untouched"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sockPath := filepath.Join(dir, "td.sock")
+		_, err := bindTokenDropSocket(sockPath, peerGID, euid, tokenDropServeDeps{
+			postBindLstat: func(root *os.Root, name string) (os.FileInfo, error) {
+				if rerr := root.Remove(name); rerr != nil {
+					return nil, rerr
+				}
+				if serr := os.Symlink(victim, sockPath); serr != nil {
+					return nil, serr
+				}
+				return nil, errors.New("lstat failed after symlink swap")
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error after symlink replacement")
+		}
+		if info, lerr := os.Lstat(sockPath); lerr != nil || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatalf("symlink must be preserved fail-closed, info=%v err=%v", info, lerr)
+		}
+		if got, rerr := os.ReadFile(victim); rerr != nil || string(got) != "untouched" {
+			t.Fatalf("victim must remain untouched, got %q err=%v", string(got), rerr)
+		}
+	})
+
+	t.Run("missing stat metadata cleans up real newly bound socket", func(t *testing.T) {
+		dir := newTrustedSocketTestDir(t, "ogtd-pbf")
+		sockPath := filepath.Join(dir, "td.sock")
+		_, err := bindTokenDropSocket(sockPath, peerGID, euid, tokenDropServeDeps{
+			postBindLstat: func(root *os.Root, name string) (os.FileInfo, error) {
+				info, lerr := root.Lstat(name)
+				if lerr != nil {
+					return nil, lerr
+				}
+				return nilSysFileInfo{FileInfo: info}, nil
+			},
+		})
+		if err == nil || !strings.Contains(err.Error(), "inode metadata unavailable") {
+			t.Fatalf("err = %v, want inode metadata unavailable", err)
+		}
+		if _, lerr := os.Lstat(sockPath); !errors.Is(lerr, os.ErrNotExist) {
+			t.Fatalf("expected newly bound socket cleaned up, lstat err = %v", lerr)
+		}
+	})
+
+	t.Run("mode-altered socket preserved fail-closed", func(t *testing.T) {
+		dir := newTrustedSocketTestDir(t, "ogtd-pbf")
+		sockPath := filepath.Join(dir, "td.sock")
+		_, err := bindTokenDropSocket(sockPath, peerGID, euid, tokenDropServeDeps{
+			postBindLstat: func(_ *os.Root, _ string) (os.FileInfo, error) {
+				if cerr := os.Chmod(sockPath, 0o660); cerr != nil { //nolint:gosec // G302: intentionally alters socket mode in test to verify fail-closed cleanup
+					return nil, cerr
+				}
+				return nil, errors.New("mode altered before verification")
+			},
+		})
+		if err == nil {
+			t.Fatal("expected error when mode altered")
+		}
+		if info, lerr := os.Lstat(sockPath); lerr != nil || info.Mode()&os.ModeSocket == 0 {
+			t.Fatalf("mode-altered socket must be preserved fail-closed, info=%v err=%v", info, lerr)
+		}
+		_ = os.Remove(sockPath)
+	})
+
+	t.Run("swapped parent dir cleanup trusts only trusted dirs and fails closed on writable dir", func(t *testing.T) {
+		base := newTrustedSocketTestDir(t, "ogtd-pbf")
+		oldDir := filepath.Join(base, "old")
+		trustedNewDir := filepath.Join(base, "new-trusted")
+		untrustedNewDir := filepath.Join(base, "new-untrusted")
+		for _, d := range []string{oldDir, trustedNewDir, untrustedNewDir} {
+			if err := os.Mkdir(d, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		oldRoot, err := os.OpenRoot(oldDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = oldRoot.Close() }()
+		oldPinned, err := oldRoot.Stat(".")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		trustedSock := filepath.Join(trustedNewDir, "td.sock")
+		lis1, err := listenUnixRestricted(trustedSock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ul, ok := lis1.(*net.UnixListener); ok {
+			ul.SetUnlinkOnClose(false)
+		}
+		_ = lis1.Close()
+		cleanupNewlyBoundSocket(oldRoot, oldPinned, trustedNewDir, "td.sock", euid)
+		if _, lerr := os.Lstat(trustedSock); !errors.Is(lerr, os.ErrNotExist) {
+			t.Fatalf("expected newly bound socket in swapped trusted dir cleaned up, lstat err = %v", lerr)
+		}
+
+		untrustedSock := filepath.Join(untrustedNewDir, "td.sock")
+		lis2, err := listenUnixRestricted(untrustedSock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ul, ok := lis2.(*net.UnixListener); ok {
+			ul.SetUnlinkOnClose(false)
+		}
+		_ = lis2.Close()
+		if err := os.Chmod(untrustedNewDir, 0o777); err != nil { //nolint:gosec // G302: intentionally creates world-writable dir in test to verify fail-closed cleanup
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Chmod(untrustedNewDir, 0o700) }() //nolint:gosec // G302: restores directory mode for TempDir cleanup
+		cleanupNewlyBoundSocket(oldRoot, oldPinned, untrustedNewDir, "td.sock", euid)
+		if info, lerr := os.Lstat(untrustedSock); lerr != nil || info.Mode()&os.ModeSocket == 0 {
+			t.Fatalf("expected untrusted swapped dir cleanup to fail closed, info=%v err=%v", info, lerr)
+		}
+		_ = os.Remove(untrustedSock)
+	})
 }

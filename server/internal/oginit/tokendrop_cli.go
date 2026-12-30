@@ -51,12 +51,13 @@ type TokenDropServeConfig struct {
 }
 
 type tokenDropServeDeps struct {
-	lookupUser  func(username string) (*user.User, error)
-	geteuid     func() int
-	lchown      func(parentRoot *os.Root, baseName string, uid, gid int) error
-	peerCred    func(net.Conn) (PeerCred, error)
-	verifyTmpfs func(dir string, uid, gid uint32) error
-	onReady     func(socketPath string)
+	lookupUser    func(username string) (*user.User, error)
+	geteuid       func() int
+	lchown        func(parentRoot *os.Root, baseName string, uid, gid int) error
+	postBindLstat func(parentRoot *os.Root, baseName string) (os.FileInfo, error)
+	peerCred      func(net.Conn) (PeerCred, error)
+	verifyTmpfs   func(dir string, uid, gid uint32) error
+	onReady       func(socketPath string)
 }
 
 type tokenDropBootstrapIdentity struct {
@@ -638,14 +639,28 @@ func bindTokenDropSocket(socketPath string, peerGID, euid uint32, deps tokenDrop
 		ul.SetUnlinkOnClose(false)
 	}
 
-	boundInfo, err := parentRoot.Lstat(baseName)
-	if err != nil || boundInfo.Mode()&os.ModeSocket == 0 {
+	postParentInfo, perr := os.Lstat(trustedParent)
+	if perr != nil || !os.SameFile(pinnedParentInfo, postParentInfo) {
 		_ = lis.Close()
+		cleanupNewlyBoundSocket(parentRoot, pinnedParentInfo, trustedParent, baseName, euid)
+		return nil, errors.New("socket parent directory changed during binding")
+	}
+
+	lstatBound := func(root *os.Root, name string) (os.FileInfo, error) {
+		return root.Lstat(name)
+	}
+	if deps.postBindLstat != nil {
+		lstatBound = deps.postBindLstat
+	}
+	boundInfo, err := lstatBound(parentRoot, baseName)
+	if err != nil || boundInfo == nil || boundInfo.Mode()&os.ModeSocket == 0 {
+		_ = lis.Close()
+		cleanupNewlyBoundSocket(parentRoot, pinnedParentInfo, trustedParent, baseName, euid)
 		return nil, errors.New("failed to verify newly bound tokendrop socket")
 	}
 	if _, ok := boundInfo.Sys().(*syscall.Stat_t); !ok {
 		_ = lis.Close()
-		removeSocketIfSameInode(parentRoot, baseName, boundInfo)
+		cleanupNewlyBoundSocket(parentRoot, pinnedParentInfo, trustedParent, baseName, euid)
 		return nil, errors.New("tokendrop socket inode metadata unavailable")
 	}
 
@@ -722,4 +737,44 @@ func removeSocketIfSameInode(parentRoot *os.Root, baseName string, boundInfo os.
 		return
 	}
 	_ = parentRoot.Remove(baseName)
+}
+
+func isNewlyBoundOwnedSocket(info os.FileInfo, euid uint32) bool {
+	if info == nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm() != 0o600 {
+		return false
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && st.Uid == euid
+}
+
+func cleanupNewlyBoundSocket(parentRoot *os.Root, pinnedParentInfo os.FileInfo, trustedParent, baseName string, euid uint32) {
+	if parentRoot != nil && pinnedParentInfo != nil {
+		if curParent, err := os.Lstat(trustedParent); err == nil && os.SameFile(pinnedParentInfo, curParent) {
+			if info, err := parentRoot.Lstat(baseName); err == nil && isNewlyBoundOwnedSocket(info, euid) {
+				removeSocketIfSameInode(parentRoot, baseName, info)
+			}
+			return
+		}
+	}
+	canonParent, validatedInfo, err := walkTrustedSocketParentDir(trustedParent, euid, false, os.Lstat, os.Readlink)
+	if err != nil {
+		return
+	}
+	curRoot, err := os.OpenRoot(canonParent)
+	if err != nil {
+		return
+	}
+	defer func() { _ = curRoot.Close() }()
+	curPinned, err := curRoot.Stat(".")
+	if err != nil || !os.SameFile(validatedInfo, curPinned) {
+		return
+	}
+	if err := validateTrustedDirInfo(canonParent, curPinned, euid); err != nil {
+		return
+	}
+	info, err := curRoot.Lstat(baseName)
+	if err != nil || !isNewlyBoundOwnedSocket(info, euid) {
+		return
+	}
+	removeSocketIfSameInode(curRoot, baseName, info)
 }
