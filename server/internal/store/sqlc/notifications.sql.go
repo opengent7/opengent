@@ -54,6 +54,44 @@ func (q *Queries) CreateNotification(ctx context.Context, arg CreateNotification
 	return err
 }
 
+const createNotificationsBatch = `-- name: CreateNotificationsBatch :exec
+INSERT INTO notifications (id, user_id, tenant_id, type, title, body, data, created_at)
+SELECT unnest($1::text[]),
+       unnest($2::text[]),
+       $3::text,
+       $4::text,
+       unnest($5::text[]),
+       unnest($6::text[]),
+       unnest($7::jsonb[]),
+       $8::timestamptz
+`
+
+type CreateNotificationsBatchParams struct {
+	Ids       []string
+	UserIds   []string
+	TenantID  pgtype.Text
+	Type      string
+	Titles    []string
+	Bodies    []string
+	Data      [][]byte
+	CreatedAt pgtype.Timestamptz
+}
+
+// 不用 RETURNING：通知常由他人的操作创建，而 RETURNING 要求新行同时满足只放行接收人本人的读取策略。
+func (q *Queries) CreateNotificationsBatch(ctx context.Context, arg CreateNotificationsBatchParams) error {
+	_, err := q.db.Exec(ctx, createNotificationsBatch,
+		arg.Ids,
+		arg.UserIds,
+		arg.TenantID,
+		arg.Type,
+		arg.Titles,
+		arg.Bodies,
+		arg.Data,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const listNotificationsPage = `-- name: ListNotificationsPage :many
 SELECT id, user_id, tenant_id, type, title, body, data, read_at, created_at, updated_at FROM notifications
 WHERE user_id = $1

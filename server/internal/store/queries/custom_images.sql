@@ -600,6 +600,11 @@ LIMIT 100;
 UPDATE custom_image_builds SET failure_notified_at = now()
 WHERE tenant_id = $1 AND id = $2 AND failure_notified_at IS NULL;
 
+-- name: MarkImageBuildFailuresNotifiedBatch :many
+UPDATE custom_image_builds SET failure_notified_at = sqlc.arg('notified_at')::timestamptz
+WHERE tenant_id = sqlc.arg('tenant_id') AND id = ANY(sqlc.arg('ids')::text[]) AND failure_notified_at IS NULL
+RETURNING id;
+
 -- name: ListPlatformImageBuilds :many
 -- scope: platform 超级管理员查看跨租户镜像构建队列。
 SELECT b.id, b.tenant_id, b.project_id, b.custom_image_id, b.revision, b.runtime_version_id, b.platform, b.trigger, b.status,

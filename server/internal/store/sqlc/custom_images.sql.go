@@ -2814,6 +2814,38 @@ func (q *Queries) MarkImageBuildFailureNotified(ctx context.Context, arg MarkIma
 	return result.RowsAffected(), nil
 }
 
+const markImageBuildFailuresNotifiedBatch = `-- name: MarkImageBuildFailuresNotifiedBatch :many
+UPDATE custom_image_builds SET failure_notified_at = $1::timestamptz
+WHERE tenant_id = $2 AND id = ANY($3::text[]) AND failure_notified_at IS NULL
+RETURNING id
+`
+
+type MarkImageBuildFailuresNotifiedBatchParams struct {
+	NotifiedAt pgtype.Timestamptz
+	TenantID   string
+	Ids        []string
+}
+
+func (q *Queries) MarkImageBuildFailuresNotifiedBatch(ctx context.Context, arg MarkImageBuildFailuresNotifiedBatchParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, markImageBuildFailuresNotifiedBatch, arg.NotifiedAt, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const markImageInstancesForRevision = `-- name: MarkImageInstancesForRevision :execrows
 UPDATE agent_instances i
 SET pending_image = jsonb_build_object('custom_image_id', i.custom_image_id)

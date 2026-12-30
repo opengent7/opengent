@@ -1172,8 +1172,10 @@ func (s *TargetService) Create(ctx context.Context, in CreateTargetInput) (*Targ
 			if err := q.SetTargetVisibility(ctx, sqlc.SetTargetVisibilityParams{TenantID: sc.tenantID, ID: t.ID, Visibility: visMode}); err != nil {
 				return err
 			}
-			for _, pid := range visProjects {
-				if err := q.AddTargetAssignment(ctx, sqlc.AddTargetAssignmentParams{TargetID: t.ID, ProjectID: pid, TenantID: sc.tenantID}); err != nil {
+			if len(visProjects) > 0 {
+				if err := q.AddTargetAssignmentsBatch(ctx, sqlc.AddTargetAssignmentsBatchParams{
+					TargetID: t.ID, ProjectIds: visProjects, TenantID: sc.tenantID,
+				}); err != nil {
 					return err
 				}
 			}
@@ -1463,11 +1465,11 @@ func (s *TargetService) SetVisibility(ctx context.Context, targetID, mode string
 		if err := q.DeleteTargetAssignments(ctx, sqlc.DeleteTargetAssignmentsParams{TenantID: sc.tenantID, TargetID: t.ID}); err != nil {
 			return err
 		}
-		if mode == "projects" {
-			for _, pid := range projectIDs {
-				if err := q.AddTargetAssignment(ctx, sqlc.AddTargetAssignmentParams{TargetID: t.ID, ProjectID: pid, TenantID: sc.tenantID}); err != nil {
-					return err
-				}
+		if mode == "projects" && len(projectIDs) > 0 {
+			if err := q.AddTargetAssignmentsBatch(ctx, sqlc.AddTargetAssignmentsBatchParams{
+				TargetID: t.ID, ProjectIds: projectIDs, TenantID: sc.tenantID,
+			}); err != nil {
+				return err
 			}
 		}
 		if err := s.audit.Record(ctx, q, audit.Entry{

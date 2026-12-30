@@ -160,6 +160,29 @@ func (db *rolloutNotifyFakeDB) Exec(ctx context.Context, query string, args ...a
 
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 
+	case strings.Contains(query, "-- name: CreateNotificationsBatch :exec"):
+		if len(args) != 8 {
+			return pgconn.CommandTag{}, fmt.Errorf("CreateNotificationsBatch args len = %d, want 8", len(args))
+		}
+		userIDs := args[1].([]string)
+		tenantText := args[2].(pgtype.Text)
+		notifType := args[3].(string)
+		dataSlice := args[6].([][]byte)
+		db.notificationsCallsN.Add(1)
+		if !db.skipHistory {
+			db.mu.Lock()
+			for i := range userIDs {
+				db.notifications = append(db.notifications, rolloutRecordedNotification{
+					UserID:   userIDs[i],
+					TenantID: tenantText.String,
+					Type:     notifType,
+					Data:     string(dataSlice[i]),
+				})
+			}
+			db.mu.Unlock()
+		}
+		return pgconn.NewCommandTag(fmt.Sprintf("INSERT 0 %d", len(userIDs))), nil
+
 	default:
 		return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec in runtime rollout notify test: %s", query)
 	}
@@ -226,6 +249,27 @@ func (db *rolloutNotifyFakeDB) Query(ctx context.Context, query string, args ...
 			scanErr: db.failedBuildsScanErr,
 			rowsErr: db.failedBuildsRowsErr,
 		}, nil
+
+	case strings.Contains(query, "-- name: MarkImageBuildFailuresNotifiedBatch :many"):
+		if len(args) != 3 {
+			return nil, fmt.Errorf("MarkImageBuildFailuresNotifiedBatch args len = %d, want 3", len(args))
+		}
+		tenantID := args[1].(string)
+		buildIDs := args[2].([]string)
+		db.markNotifiedCallsN.Add(1)
+		claimed := make([]string, 0, len(buildIDs))
+		db.mu.Lock()
+		for _, buildID := range buildIDs {
+			key := tenantID + "/" + buildID
+			if !db.skipHistory {
+				db.markedBuilds = append(db.markedBuilds, key)
+			}
+			if !db.alreadyNotified[key] {
+				claimed = append(claimed, buildID)
+			}
+		}
+		db.mu.Unlock()
+		return &stringRows{rows: claimed, idx: -1}, nil
 
 	case strings.Contains(query, "-- name: ListTenantAdminContacts :many"):
 		if len(args) != 1 {

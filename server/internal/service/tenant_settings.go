@@ -674,6 +674,56 @@ func (s *TenantService) SetSecurityPolicy(ctx context.Context, p domain.Security
 	return v, nil
 }
 
+const notificationBatchSize = 500
+
+type notificationBatchRow struct {
+	id     string
+	userID string
+	title  string
+	body   string
+	data   []byte
+}
+
+func createNotificationsBatch(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID pgtype.Text,
+	typ string,
+	createdAt pgtype.Timestamptz,
+	rows []notificationBatchRow,
+) error {
+	for start := 0; start < len(rows); start += notificationBatchSize {
+		end := min(start+notificationBatchSize, len(rows))
+		chunk := rows[start:end]
+		n := len(chunk)
+		idsList := make([]string, n)
+		userIDs := make([]string, n)
+		titles := make([]string, n)
+		bodies := make([]string, n)
+		dataList := make([][]byte, n)
+		for i, r := range chunk {
+			idsList[i] = r.id
+			userIDs[i] = r.userID
+			titles[i] = r.title
+			bodies[i] = r.body
+			dataList[i] = r.data
+		}
+		if err := q.CreateNotificationsBatch(ctx, sqlc.CreateNotificationsBatchParams{
+			Ids:       idsList,
+			UserIds:   userIDs,
+			TenantID:  tenantID,
+			Type:      typ,
+			Titles:    titles,
+			Bodies:    bodies,
+			Data:      dataList,
+			CreatedAt: createdAt,
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *TenantService) notifyPolicy(ctx context.Context, q *sqlc.Queries, tenantID, key, typ string, extra map[string]any) ([]pendingNotice, error) {
 	if s.notifier == nil {
 		return nil, nil
@@ -686,25 +736,44 @@ func (s *TenantService) notifyPolicy(ctx context.Context, q *sqlc.Queries, tenan
 	if err != nil {
 		return nil, err
 	}
+	if len(members) == 0 {
+		return []pendingNotice{}, nil
+	}
 	now := time.Now().UTC()
 	data := map[string]any{"Tenant": t.Name, "URL": s.notifier.Link("/")}
 	for k, v := range extra {
 		data[k] = v
 	}
+	type renderedText struct {
+		title string
+		body  string
+	}
+	rendered := make(map[string]renderedText, 2)
+	emptyJSON := []byte(`{}`)
+	rows := make([]notificationBatchRow, 0, len(members))
 	out := make([]pendingNotice, 0, len(members))
 	for _, m := range members {
 		locale := i18n.Resolve(m.Locale.String)
-		title, body, err := s.notifier.Render(key, locale, data)
-		if err != nil {
-			return nil, err
+		rt, ok := rendered[locale]
+		if !ok {
+			title, body, err := s.notifier.Render(key, locale, data)
+			if err != nil {
+				return nil, err
+			}
+			rt = renderedText{title: title, body: body}
+			rendered[locale] = rt
 		}
-		if err := q.CreateNotification(ctx, sqlc.CreateNotificationParams{
-			ID: ids.New(ids.Notification), UserID: m.ID, TenantID: text(tenantID), Type: typ,
-			Title: title, Body: body, Data: []byte(`{}`), CreatedAt: ts(now),
-		}); err != nil {
-			return nil, err
-		}
+		rows = append(rows, notificationBatchRow{
+			id:     ids.New(ids.Notification),
+			userID: m.ID,
+			title:  rt.title,
+			body:   rt.body,
+			data:   emptyJSON,
+		})
 		out = append(out, pendingNotice{to: m.Email, locale: locale, key: key, data: data})
+	}
+	if err := createNotificationsBatch(ctx, q, text(tenantID), typ, ts(now), rows); err != nil {
+		return nil, err
 	}
 	return out, nil
 }
