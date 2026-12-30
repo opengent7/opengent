@@ -2,14 +2,14 @@ import type { components } from "@opengent/sdk";
 import { Link } from "@tanstack/react-router";
 import type { ColumnDef } from "@tanstack/react-table";
 import { CpuIcon, MoreHorizontalIcon, RotateCcwIcon } from "~/components/icons";
-import { useDeferredValue, useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { DataTable } from "~/components/DataTable";
+import { DebouncedSearchInput, type SearchInputHandle } from "~/components/DebouncedSearchInput";
 import { FilterSelect } from "~/components/FilterSelect";
-import { SearchInput } from "~/components/SearchInput";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
@@ -26,6 +26,26 @@ import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatBytes, formatNumber, formatRelative } from "~/lib/format";
 
 type Node = components["schemas"]["Node"] & { target?: { id: string; name: string } };
+
+type IndexedNode = { node: Node; haystack: string };
+
+const nodeIndexCache = new WeakMap<readonly Node[], IndexedNode[]>();
+
+function getIndexedNodes(nodes: readonly Node[] | undefined): IndexedNode[] | undefined {
+  if (!nodes) return undefined;
+  let indexed = nodeIndexCache.get(nodes);
+  if (!indexed) {
+    indexed = nodes.map((n) => ({
+      node: n,
+      haystack: [n.hostname, n.id, n.target?.name, n.status, n.os, n.arch, n.agent_version]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase(),
+    }));
+    nodeIndexCache.set(nodes, indexed);
+  }
+  return indexed;
+}
 
 type NodesTableProps = {
   tenant: string;
@@ -54,11 +74,12 @@ export function NodesTable({
   toolbar,
 }: NodesTableProps) {
   const { t } = useTranslation(["machines", "status", "common"]);
-  const [searchText, setSearchText] = useState("");
-  const deferredSearch = useDeferredValue(searchText);
+  const searchInput = useRef<SearchInputHandle>(null);
+  const [searchText, setSearchText] = useState<string | undefined>();
+  const [hasSearchText, setHasSearchText] = useState(false);
   const [statusFilter, setStatusFilter] = useState<NodeStatusFilter | undefined>();
   const [targetFilter, setTargetFilter] = useState<string | undefined>();
-  const needle = deferredSearch.trim().toLowerCase();
+  const needle = (searchText ?? "").trim().toLowerCase();
   const targetOptions = showTarget
     ? Array.from(
         new Map(
@@ -68,30 +89,32 @@ export function NodesTable({
         ).entries(),
       ).map(([value, label]) => ({ value, label }))
     : [];
-  const hasFilters = Boolean(needle || statusFilter || targetFilter);
-  const filteredNodes = nodes
-    ? nodes.filter((n) => {
-        if (statusFilter === "cordoned" && !n.cordoned) return false;
-        if (statusFilter === "draining" && !n.draining) return false;
-        if (
-          statusFilter &&
-          statusFilter !== "cordoned" &&
-          statusFilter !== "draining" &&
-          n.status !== statusFilter
-        ) {
-          return false;
-        }
-        if (showTarget && targetFilter && n.target?.id !== targetFilter) return false;
-        if (!needle) return true;
-        return [n.hostname, n.id, n.target?.name, n.status, n.os, n.arch, n.agent_version]
-          .filter(Boolean)
-          .join(" ")
-          .toLowerCase()
-          .includes(needle);
-      })
+  const hasFilters = Boolean(hasSearchText || needle || statusFilter || targetFilter);
+  const indexedNodes = getIndexedNodes(nodes);
+  const filteredNodes = indexedNodes
+    ? needle || statusFilter || (showTarget && targetFilter)
+      ? indexedNodes
+          .filter(({ node: n, haystack }) => {
+            if (statusFilter === "cordoned" && !n.cordoned) return false;
+            if (statusFilter === "draining" && !n.draining) return false;
+            if (
+              statusFilter &&
+              statusFilter !== "cordoned" &&
+              statusFilter !== "draining" &&
+              n.status !== statusFilter
+            ) {
+              return false;
+            }
+            if (showTarget && targetFilter && n.target?.id !== targetFilter) return false;
+            if (!needle) return true;
+            return haystack.includes(needle);
+          })
+          .map((entry) => entry.node)
+      : nodes
     : undefined;
   const resetFilters = () => {
-    setSearchText("");
+    searchInput.current?.resetDraft();
+    setSearchText(undefined);
     setStatusFilter(undefined);
     setTargetFilter(undefined);
   };
@@ -307,10 +330,15 @@ export function NodesTable({
         defaultHidden={["agent", "sandbox"]}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
-            <SearchInput
+            <DebouncedSearchInput
+              ref={searchInput}
+              className="w-60"
               value={searchText}
-              onChange={setSearchText}
+              onCommit={setSearchText}
+              onHasTextChange={setHasSearchText}
+              clearSize="icon-xs"
               placeholder={t("machines:searchNodesPlaceholder")}
+              aria-label={t("machines:searchNodesPlaceholder")}
             />
             <FilterSelect
               label={t("machines:fields.status")}

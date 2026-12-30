@@ -3,7 +3,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
 import { CheckIcon, InfoIcon, ShieldCheckIcon } from "~/components/icons";
 import { useEffect, useRef, useState } from "react";
-import { Controller, FormProvider, useForm, useFormState, useWatch } from "react-hook-form";
+import {
+  Controller,
+  FormProvider,
+  useForm,
+  useFormContext,
+  useFormState,
+  useWatch,
+} from "react-hook-form";
 import { useTranslation } from "react-i18next";
 import { z } from "zod";
 
@@ -42,7 +49,7 @@ import {
 } from "~/features/custom-images/api";
 import { ImageReadOnlyNote } from "~/features/custom-images/components/ImageReadOnlyNote";
 import { SpecErrorAlert } from "~/features/custom-images/components/SpecErrorAlert";
-import { SpecFields } from "~/features/custom-images/components/SpecFields";
+import { SpecFields, type WithSpec } from "~/features/custom-images/components/SpecFields";
 import { SpecPreview } from "~/features/custom-images/components/SpecPreview";
 import {
   type BuilderPresetSelection,
@@ -79,6 +86,7 @@ import { suggestSlug } from "~/features/projects/slug";
 import { useCurrentAccess } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useDebouncedValue } from "~/hooks/useDebouncedValue";
 
 type CreateCustomImagePageProps = {
   tenant: string;
@@ -404,6 +412,13 @@ export function CreateCustomImagePage({
   );
 }
 
+function LiveSpecPreview({ tenant }: { tenant: string }) {
+  const form = useFormContext<WithSpec>();
+  const specValues = useWatch({ control: form.control, name: "spec" }) as SpecFormValues;
+  const debouncedSpec = useDebouncedValue(specValues, 150);
+  return <SpecPreview tenant={tenant} spec={toSpec(debouncedSpec)} sticky={false} />;
+}
+
 function CreateCustomImageForm({
   tenant,
   project,
@@ -520,7 +535,6 @@ function CreateCustomImageForm({
   });
   const scope = useWatch({ control: form.control, name: "scope" });
   const projectIdValue = useWatch({ control: form.control, name: "project_id" });
-  const specValues = useWatch({ control: form.control, name: "spec" }) as SpecFormValues;
 
   useEffect(() => {
     if (
@@ -954,7 +968,7 @@ function CreateCustomImageForm({
           <div className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-20 xl:self-start">
             <BuildCapabilitiesCard tenant={tenant} />
             <HowBuildsWorkCard />
-            <SpecPreview tenant={tenant} spec={toSpec(specValues)} sticky={false} />
+            <LiveSpecPreview tenant={tenant} />
           </div>
         </form>
       </FormProvider>

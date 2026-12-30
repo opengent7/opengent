@@ -2,12 +2,13 @@ import "~/i18n";
 
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { NodesTable } from "~/features/machines/components/NodesTable";
+import { Profile, trackSearchRenders } from "~/test/searchRenders";
 
 type Node = components["schemas"]["Node"] & { target?: { id: string; name: string } };
 
@@ -83,5 +84,44 @@ describe("NodesTable high-risk confirmations", () => {
     expect(drainDialog).toHaveTextContent(/3/);
     await user.click(within(drainDialog).getByRole("button", { name: /^排空$|^Drain$/ }));
     await waitFor(() => expect(drainSpy).toHaveBeenCalledTimes(1));
+  });
+
+  it("isolates search keystrokes from table rows and filters via precomputed haystacks", async () => {
+    const checkSearchRenders = trackSearchRenders();
+    const nodes: Node[] = Array.from({ length: 20 }, (_, i) => ({
+      ...NODE,
+      id: `nod_${i}`,
+      hostname: i === 5 ? "abcdef-node" : `worker-${i}`,
+      agent_version: i === 5 ? "0.9.1" : "0.4.0",
+    }));
+
+    wrap(
+      <Profile>
+        <NodesTable
+          tenant="acme"
+          targetId="tgt_1"
+          nodes={nodes}
+          isPending={false}
+          error={null}
+          onRetry={vi.fn()}
+          empty={{ title: "Empty" }}
+        />
+      </Profile>,
+    );
+
+    await screen.findByText("abcdef-node");
+    vi.useFakeTimers();
+    try {
+      checkSearchRenders();
+      act(() => vi.advanceTimersByTime(300));
+      expect(screen.getByText("abcdef-node")).toBeVisible();
+      expect(screen.queryByText("worker-0")).toBeNull();
+
+      const reset = screen.getByRole("button", { name: /重置筛选|Reset filters/ });
+      fireEvent.click(reset);
+      expect(screen.getByText("worker-0")).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

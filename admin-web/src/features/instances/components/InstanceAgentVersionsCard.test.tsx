@@ -1,9 +1,24 @@
 import type { components } from "@opengent/sdk";
-import { screen, waitFor } from "@testing-library/react";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useInfiniteQuery,
+  useQuery,
+} from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
+import {
+  instanceCapabilitiesQuery,
+  instanceEventsQuery,
+  instanceKeys,
+  instanceOperationsQuery,
+  instanceQuery,
+  instanceSecretBindingsQuery,
+  instanceSnapshotsQuery,
+} from "~/features/instances/api";
 import { InstanceAgentVersionsCard } from "~/features/instances/components/InstanceAgentVersionsCard";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
@@ -127,5 +142,104 @@ describe("InstanceAgentVersionsCard", () => {
         body: {},
       }),
     );
+  });
+
+  it("updates detail cache via setQueryData and refetches only agent-versions without cascading to sibling detail queries", async () => {
+    const user = userEvent.setup();
+    const getDetail = vi.spyOn(api.instances, "get").mockResolvedValue(INSTANCE);
+    const listSnapshots = vi
+      .spyOn(api.snapshots, "listInstance")
+      .mockResolvedValue({ items: [] } as never);
+    const listOperations = vi
+      .spyOn(api.instances, "listOperations")
+      .mockResolvedValue({ items: [] } as never);
+    const listEvents = vi
+      .spyOn(api.instances, "listEvents")
+      .mockResolvedValue({ items: [] } as never);
+    const listCapabilities = vi
+      .spyOn(api.capabilities, "listInstance")
+      .mockResolvedValue({ items: [], managed_only: false } as never);
+    const listSecretBindings = vi
+      .spyOn(api.secrets, "listInstanceBindings")
+      .mockResolvedValue({ items: [] } as never);
+    const getAgentVersions = vi.spyOn(api.instances, "getAgentVersions").mockResolvedValue({
+      member_version_choice: true,
+      applies: true,
+      runtime_version: "0.4.0",
+      agents: [
+        {
+          agent_key: "claude-code",
+          display_name: "Claude Code",
+          selected_version: "",
+          default_version: "2.1.340",
+          resolved_version: "2.1.300",
+          latest_version: "2.1.340",
+          upgrade_available: true,
+          versions: [],
+        },
+      ],
+    });
+    const updatedInstance: Instance = {
+      ...INSTANCE,
+      resolved_agent_versions: { codex: "0.162.1" },
+    };
+    vi.spyOn(api.instances, "upgradeAgentVersions").mockResolvedValue(updatedInstance);
+
+    function SiblingObservers() {
+      useQuery(instanceQuery("acme", INSTANCE.id));
+      useInfiniteQuery(instanceSnapshotsQuery("acme", INSTANCE.id));
+      useInfiniteQuery(instanceOperationsQuery("acme", INSTANCE.id, false));
+      useInfiniteQuery(instanceEventsQuery("acme", INSTANCE.id, false));
+      useQuery(instanceCapabilitiesQuery("acme", INSTANCE.id));
+      useQuery(instanceSecretBindingsQuery("acme", INSTANCE.id));
+      return (
+        <InstanceAgentVersionsCard tenant="acme" instance={INSTANCE} canManage isOwner={false} />
+      );
+    }
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <SiblingObservers />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText("Claude Code")).toBeVisible();
+    await waitFor(() => {
+      expect(getDetail).toHaveBeenCalledTimes(1);
+      expect(listSnapshots).toHaveBeenCalledTimes(1);
+      expect(listOperations).toHaveBeenCalledTimes(1);
+      expect(listEvents).toHaveBeenCalledTimes(1);
+      expect(listCapabilities).toHaveBeenCalledTimes(1);
+      expect(listSecretBindings).toHaveBeenCalledTimes(1);
+      expect(getAgentVersions).toHaveBeenCalledTimes(1);
+    });
+
+    getDetail.mockClear();
+    listSnapshots.mockClear();
+    listOperations.mockClear();
+    listEvents.mockClear();
+    listCapabilities.mockClear();
+    listSecretBindings.mockClear();
+    getAgentVersions.mockClear();
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("instances:agentVersions.upgradeOne") }),
+    );
+
+    await waitFor(() => expect(getAgentVersions).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(client.getQueryData<Instance>(instanceKeys.detail("acme", INSTANCE.id))).toEqual(
+        updatedInstance,
+      ),
+    );
+    expect(getDetail).toHaveBeenCalledTimes(0);
+    expect(listSnapshots).toHaveBeenCalledTimes(0);
+    expect(listOperations).toHaveBeenCalledTimes(0);
+    expect(listEvents).toHaveBeenCalledTimes(0);
+    expect(listCapabilities).toHaveBeenCalledTimes(0);
+    expect(listSecretBindings).toHaveBeenCalledTimes(0);
   });
 });

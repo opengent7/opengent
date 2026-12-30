@@ -1,6 +1,6 @@
 import type { components } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
@@ -9,6 +9,7 @@ import { api } from "~/api/client";
 import { TooltipProvider } from "~/components/ui/tooltip";
 import { PoolPage } from "~/features/platform/components/PoolPage";
 import { i18n } from "~/i18n";
+import { Profile, trackSearchRenders } from "~/test/searchRenders";
 
 beforeAll(() => {
   globalThis.ResizeObserver ??= class {
@@ -122,8 +123,14 @@ describe("PoolPage", () => {
     expect(within(grants).getByRole("row", { name: /Default/ })).toHaveTextContent(
       i18n.t("platform:pool.grants.kinds.plan"),
     );
-    expect(mocks.wizard).toHaveBeenCalledWith(
-      expect.objectContaining({ tenant: "platform-pool", pool: true }),
+    expect(mocks.wizard).not.toHaveBeenCalled();
+
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: i18n.t("platform:pool.connect") }));
+    await waitFor(() =>
+      expect(mocks.wizard).toHaveBeenCalledWith(
+        expect.objectContaining({ tenant: "platform-pool", pool: true, open: true }),
+      ),
     );
   });
 
@@ -159,7 +166,9 @@ describe("PoolPage", () => {
     const row = await within(machines).findByRole("row", { name: /pool-gvisor-1/ });
     await user.click(within(row).getByRole("button", { name: i18n.t("platform:pool.grants.add") }));
 
-    const dialog = await screen.findByRole("dialog");
+    const dialog = await screen.findByRole("dialog", {
+      name: i18n.t("platform:pool.grants.addTitle"),
+    });
     const submit = within(dialog).getByRole("button", { name: i18n.t("platform:pool.grants.add") });
     expect(submit).toBeDisabled();
     await user.click(
@@ -230,5 +239,53 @@ describe("PoolPage", () => {
       role: undefined,
       grantTarget: "tgt_pool",
     });
+  });
+
+  it("isolates machine search keystrokes from tables and filters via precomputed haystacks", async () => {
+    const checkSearchRenders = trackSearchRenders();
+    const machines: Target[] = Array.from({ length: 20 }, (_, i) => {
+      const labels: Record<string, string> = i === 7 ? { zone: "ap-east-1" } : {};
+      return {
+        ...POOL_TARGET,
+        id: `tgt_${i}`,
+        name: i === 7 ? "abcdef-host" : `pool-host-${i}`,
+        labels,
+      };
+    });
+    vi.spyOn(api.targets, "list").mockResolvedValue({ items: machines });
+    vi.spyOn(api.poolGrants, "list").mockResolvedValue({ items: [TENANT_GRANT] });
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <TooltipProvider>
+          <Profile>
+            <PoolPage />
+          </Profile>
+        </TooltipProvider>
+      </QueryClientProvider>,
+    );
+
+    const machinesRegion = await screen.findByRole("region", {
+      name: i18n.t("platform:pool.machines.title"),
+    });
+    await within(machinesRegion).findByText("abcdef-host");
+
+    vi.useFakeTimers();
+    try {
+      checkSearchRenders();
+      act(() => vi.advanceTimersByTime(300));
+      expect(within(machinesRegion).getByText("abcdef-host")).toBeVisible();
+      expect(within(machinesRegion).queryByText("pool-host-0")).toBeNull();
+
+      const clearBtn = within(machinesRegion).getByRole("button", {
+        name: i18n.t("common:actions.resetFilters"),
+      });
+      fireEvent.click(clearBtn);
+      expect(within(machinesRegion).getByText("pool-host-0")).toBeVisible();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

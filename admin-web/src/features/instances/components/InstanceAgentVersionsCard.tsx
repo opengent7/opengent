@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RocketIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
@@ -30,6 +30,7 @@ export function InstanceAgentVersionsCard({
   isOwner,
 }: InstanceAgentVersionsCardProps) {
   const { t } = useTranslation(["instances"]);
+  const queryClient = useQueryClient();
   const query = useQuery({
     ...instanceAgentVersionsQuery(tenant, instance.id),
     enabled: instance.state !== "purged",
@@ -42,7 +43,12 @@ export function InstanceAgentVersionsCard({
         headers: { "X-OpenGent-Tenant": tenant },
         body: v.agentKeys ? { agent_keys: v.agentKeys } : {},
       }),
-    invalidate: [instanceKeys.detail(tenant, instance.id)],
+    invalidateFilters: () => [
+      { queryKey: instanceAgentVersionsQuery(tenant, instance.id).queryKey, exact: true },
+    ],
+    onSuccess: (updated) => {
+      queryClient.setQueryData(instanceKeys.detail(tenant, instance.id), updated);
+    },
     success: (_, v) =>
       v.label
         ? t("instances:agentVersions.upgradedOne", { name: v.label })

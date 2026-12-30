@@ -21,9 +21,12 @@ import {
 } from "~/components/ui/table";
 import { tenantHeaders } from "~/features/machines/api";
 import { isPoolTenant } from "~/features/machines/pool";
+import { useRowWindow } from "~/hooks/useRowWindow";
 
 type Result = components["schemas"]["EgressReapply"];
 type Status = components["schemas"]["EgressReapplyItem"]["status"];
+
+const EGRESS_ROW_HEIGHT = 48;
 
 const STATUS_VARIANT: Record<Status, "default" | "secondary" | "outline" | "destructive"> = {
   applied: "default",
@@ -44,7 +47,23 @@ export function EgressReapplyCard({ tenant, targetId }: EgressReapplyCardProps) 
       }),
   });
   const result: Result | undefined = run.data;
-  const count = (s: Status) => result?.items.filter((x) => x.status === s).length ?? 0;
+  const items = result?.items ?? [];
+  const {
+    range: rows,
+    ref: scroller,
+    enabled,
+  } = useRowWindow<HTMLDivElement>(items.length, EGRESS_ROW_HEIGHT);
+  let applied = 0;
+  let notRunning = 0;
+  let unsupported = 0;
+  let failed = 0;
+  for (const item of items) {
+    if (item.status === "applied") applied += 1;
+    else if (item.status === "not_running") notRunning += 1;
+    else if (item.status === "unsupported") unsupported += 1;
+    else if (item.status === "failed") failed += 1;
+  }
+  const visible = items.slice(rows.startIndex, rows.endIndex);
   return (
     <Card>
       <CardHeader>
@@ -64,20 +83,23 @@ export function EgressReapplyCard({ tenant, targetId }: EgressReapplyCardProps) 
               <AlertDescription>{t("reapply.unsupported")}</AlertDescription>
             </Alert>
           ) : null}
-          {result && result.items.length === 0 ? (
+          {result && items.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("reapply.empty")}</p>
           ) : null}
-          {result && result.items.length > 0 ? (
+          {result && items.length > 0 ? (
             <>
               <p className="text-xs text-muted-foreground tabular-nums">
                 {t("reapply.summary", {
-                  applied: count("applied"),
-                  notRunning: count("not_running"),
-                  unsupported: count("unsupported"),
-                  failed: count("failed"),
+                  applied,
+                  notRunning,
+                  unsupported,
+                  failed,
                 })}
               </p>
-              <Table>
+              <Table
+                containerRef={scroller}
+                containerClassName={enabled ? "max-h-[400px] overflow-y-auto" : undefined}
+              >
                 <TableHeader>
                   <TableRow>
                     <TableHead>{t("reapply.columns.instance")}</TableHead>
@@ -86,8 +108,16 @@ export function EgressReapplyCard({ tenant, targetId }: EgressReapplyCardProps) 
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {result.items.map((it) => (
-                    <TableRow key={it.instance_id}>
+                  {rows.topSpacer > 0 ? (
+                    <tr aria-hidden="true">
+                      <td colSpan={3} style={{ height: rows.topSpacer, padding: 0 }} />
+                    </tr>
+                  ) : null}
+                  {visible.map((it) => (
+                    <TableRow
+                      key={it.instance_id}
+                      style={enabled ? { height: EGRESS_ROW_HEIGHT } : undefined}
+                    >
                       <TableCell>
                         {isPoolTenant(tenant) ? (
                           <span className="font-medium">{it.name}</span>
@@ -117,6 +147,11 @@ export function EgressReapplyCard({ tenant, targetId }: EgressReapplyCardProps) 
                       </TableCell>
                     </TableRow>
                   ))}
+                  {rows.bottomSpacer > 0 ? (
+                    <tr aria-hidden="true">
+                      <td colSpan={3} style={{ height: rows.bottomSpacer, padding: 0 }} />
+                    </tr>
+                  ) : null}
                 </TableBody>
               </Table>
             </>
