@@ -884,7 +884,7 @@ type piiReplacer struct {
 	s         string
 	kind      string
 	sess      *Session
-	allowlist *Config
+	allowlist *compiledConfig
 	valid     func(string) bool
 	b         strings.Builder
 	last      int
@@ -926,7 +926,7 @@ func (r *piiReplacer) finish() (string, int) {
 type piiCardReplacer struct {
 	s         string
 	sess      *Session
-	allowlist *Config
+	allowlist *compiledConfig
 	b         strings.Builder
 	last      int
 	count     int
@@ -982,43 +982,43 @@ func (r *piiCardReplacer) finish() (string, int) {
 	return r.b.String(), r.count
 }
 
-func replaceEmails(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+func replaceEmails(s string, lo, hi int, sess *Session, allow *compiledConfig) (string, int) {
 	r := piiReplacer{s: s, kind: "EMAIL", sess: sess, allowlist: allow}
 	findEmailMatches(s, lo, hi, r.onMatch)
 	return r.finish()
 }
 
-func replaceSecrets(s string, hints piiHintMask, lo, hi int, sess *Session, allow *Config) (string, int) {
+func replaceSecrets(s string, hints piiHintMask, lo, hi int, sess *Session, allow *compiledConfig) (string, int) {
 	r := piiReplacer{s: s, kind: "SECRET", sess: sess, allowlist: allow}
 	findSecretMatches(s, hints, lo, hi, r.onMatch)
 	return r.finish()
 }
 
-func replaceCNIDs(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+func replaceCNIDs(s string, lo, hi int, sess *Session, allow *compiledConfig) (string, int) {
 	r := piiReplacer{s: s, kind: "CN_ID", sess: sess, allowlist: allow, valid: validCNID}
 	findCNIDMatches(s, lo, hi, r.onMatch)
 	return r.finish()
 }
 
-func replaceSSNs(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+func replaceSSNs(s string, lo, hi int, sess *Session, allow *compiledConfig) (string, int) {
 	r := piiReplacer{s: s, kind: "SSN", sess: sess, allowlist: allow, valid: validSSN}
 	findSSNMatches(s, lo, hi, r.onMatch)
 	return r.finish()
 }
 
-func replaceCards(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+func replaceCards(s string, lo, hi int, sess *Session, allow *compiledConfig) (string, int) {
 	r := piiCardReplacer{s: s, sess: sess, allowlist: allow}
 	findCardMatches(s, lo, hi, r.onMatch)
 	return r.finish()
 }
 
-func replaceCNPhones(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+func replaceCNPhones(s string, lo, hi int, sess *Session, allow *compiledConfig) (string, int) {
 	r := piiReplacer{s: s, kind: "CN_PHONE", sess: sess, allowlist: allow}
 	findCNPhoneMatches(s, lo, hi, r.onMatch)
 	return r.finish()
 }
 
-func replaceIPv4s(s string, lo, hi int, sess *Session, allow *Config) (string, int) {
+func replaceIPv4s(s string, lo, hi int, sess *Session, allow *compiledConfig) (string, int) {
 	r := piiReplacer{s: s, kind: "IP", sess: sess, allowlist: allow, valid: validIPv4}
 	findIPv4Matches(s, lo, hi, r.onMatch)
 	return r.finish()

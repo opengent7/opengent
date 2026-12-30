@@ -2,10 +2,13 @@ package pii
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"math/bits"
 	"net/http"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/modelgateway/wire"
 )
@@ -18,6 +21,8 @@ const (
 
 var (
 	placeholderPrefixBytes = []byte(placeholderPrefix)
+	placeholderSuffixBytes = []byte(placeholderSuffix)
+	jsonUnicodeEscPrefix   = []byte(`\u`)
 	sseEventPrefix         = []byte("event:")
 	sseDataPrefix          = []byte("data:")
 	sseDataOutPrefix       = []byte("data: ")
@@ -25,15 +30,76 @@ var (
 	sseCR                  = []byte("\r")
 )
 
+var jsonFastHexDigit = func() [256]bool {
+	var t [256]bool
+	for c := '0'; c <= '9'; c++ {
+		t[c] = true
+	}
+	for c := 'a'; c <= 'f'; c++ {
+		t[c] = true
+	}
+	for c := 'A'; c <= 'F'; c++ {
+		t[c] = true
+	}
+	return t
+}()
+
 func hasJSONUnicodeEscape(b []byte) bool {
 	for i := 0; i < len(b); {
-		rel := bytes.IndexByte(b[i:], '\\')
+		rel := bytes.Index(b[i:], jsonUnicodeEscPrefix)
 		if rel < 0 {
 			return false
 		}
 		pos := i + rel
-		if pos+1 < len(b) && b[pos+1] == 'u' {
+		bs := 0
+		for p := pos - 1; p >= 0 && b[p] == '\\'; p-- {
+			bs++
+		}
+		if bs%2 == 0 {
 			return true
+		}
+		i = pos + 2
+	}
+	return false
+}
+
+func isPlaceholderUnicodeEscapeHex(b0, b1, b2, b3 byte) bool {
+	if b0 != '0' || b1 != '0' {
+		return false
+	}
+	return (b2 == '5' && (b3 == 'f' || b3 == 'F' || b3 == '0')) ||
+		(b2 == '4' && (b3 == 'f' || b3 == 'F' || b3 == '7' || b3 == '9'))
+}
+
+func hasPlaceholderUnicodeEscape(b []byte) bool {
+	if len(b) <= 512 {
+		for i := 0; i < len(b); {
+			rel := bytes.IndexByte(b[i:], '\\')
+			if rel < 0 {
+				return false
+			}
+			pos := i + rel
+			if pos+5 < len(b) && b[pos+1] == 'u' && isPlaceholderUnicodeEscapeHex(b[pos+2], b[pos+3], b[pos+4], b[pos+5]) {
+				return true
+			}
+			i = pos + 2
+		}
+		return false
+	}
+	for i := 0; i < len(b); {
+		rel := bytes.Index(b[i:], jsonUnicodeEscPrefix)
+		if rel < 0 {
+			return false
+		}
+		pos := i + rel
+		if pos+5 < len(b) && isPlaceholderUnicodeEscapeHex(b[pos+2], b[pos+3], b[pos+4], b[pos+5]) {
+			bs := 0
+			for p := pos - 1; p >= 0 && b[p] == '\\'; p-- {
+				bs++
+			}
+			if bs%2 == 0 {
+				return true
+			}
 		}
 		i = pos + 2
 	}
@@ -47,15 +113,43 @@ func ssePayloadMayNeedRestore(payload []byte) bool {
 			break
 		}
 		pos := i + rel
-		if pos+1 < len(payload) {
-			next := payload[pos+1]
-			if next == '_' || next == '"' {
+		rem := payload[pos:]
+		if len(rem) < 2 {
+			break
+		}
+		next := rem[1]
+		if next == '"' {
+			return true
+		}
+		if next != '_' {
+			i = pos + 2
+			continue
+		}
+		if len(rem) < 3 {
+			break
+		}
+		third := rem[2]
+		if third == '"' {
+			return true
+		}
+		if third == 'O' {
+			k := 3
+			for k < len(placeholderPrefix) && k < len(rem) && rem[k] == placeholderPrefix[k] {
+				k++
+			}
+			if k == len(placeholderPrefix) || (k < len(rem) && rem[k] == '"') {
 				return true
 			}
+			i = pos + 1
+			continue
+		}
+		if third != '_' {
+			i = pos + 3
+			continue
 		}
 		i = pos + 1
 	}
-	return hasJSONUnicodeEscape(payload)
+	return hasPlaceholderUnicodeEscape(payload)
 }
 
 func indexCRLF(b []byte) int {
@@ -82,6 +176,7 @@ func RestoreText(s string, sess *Session) string {
 }
 
 func restoreTextOnce(s string, sess *Session) (string, bool) {
+	const prefixStep = len(placeholderPrefix) - 1
 	var out strings.Builder
 	out.Grow(len(s))
 	replaced := false
@@ -97,8 +192,8 @@ func restoreTextOnce(s string, sess *Session) (string, bool) {
 		rest := s[start+len(placeholderPrefix):]
 		endRel := strings.Index(rest, placeholderSuffix)
 		if endRel < 0 || len(placeholderPrefix)+endRel+len(placeholderSuffix) > maxPlaceholderLen {
-			out.WriteString(placeholderPrefix)
-			i = start + len(placeholderPrefix)
+			out.WriteString(placeholderPrefix[:prefixStep])
+			i = start + prefixStep
 			continue
 		}
 		end := start + len(placeholderPrefix) + endRel + len(placeholderSuffix)
@@ -111,8 +206,8 @@ func restoreTextOnce(s string, sess *Session) (string, bool) {
 			i = end
 			continue
 		}
-		out.WriteString(placeholderPrefix)
-		i = start + len(placeholderPrefix)
+		out.WriteString(placeholderPrefix[:prefixStep])
+		i = start + prefixStep
 	}
 	return out.String(), replaced
 }
@@ -136,6 +231,7 @@ func (r *streamReplacer) push(delta string) string {
 		}
 		return buf
 	}
+	const prefixStep = len(placeholderPrefix) - 1
 	var out strings.Builder
 	i := 0
 	for i < len(buf) {
@@ -160,14 +256,14 @@ func (r *streamReplacer) push(delta string) string {
 				r.hold = buf[start:]
 				return out.String()
 			}
-			out.WriteString(placeholderPrefix)
-			i = start + len(placeholderPrefix)
+			out.WriteString(placeholderPrefix[:prefixStep])
+			i = start + prefixStep
 			continue
 		}
 		tokLen := len(placeholderPrefix) + endRel + len(placeholderSuffix)
 		if tokLen > maxPlaceholderLen {
-			out.WriteString(placeholderPrefix)
-			i = start + len(placeholderPrefix)
+			out.WriteString(placeholderPrefix[:prefixStep])
+			i = start + prefixStep
 			continue
 		}
 		tok := buf[start : start+tokLen]
@@ -179,8 +275,8 @@ func (r *streamReplacer) push(delta string) string {
 			i = start + tokLen
 			continue
 		}
-		out.WriteString(placeholderPrefix)
-		i = start + len(placeholderPrefix)
+		out.WriteString(placeholderPrefix[:prefixStep])
+		i = start + prefixStep
 	}
 	return out.String()
 }
@@ -1231,13 +1327,472 @@ func jsonInt(v any, def int) int {
 	return def
 }
 
-func restoreJSONBody(body []byte, sess *Session) []byte {
-	if !sess.HasReplacements() || len(body) == 0 {
-		return body
+const maxFastJSONDepth = 10000
+
+const (
+	jsonContainerObj uint8 = 1
+	jsonContainerArr uint8 = 2
+)
+
+type jsonRestoreEdit struct {
+	start   int
+	end     int
+	replStr string
+	replEsc []byte
+}
+
+func isSimpleJSONASCII(s string) bool {
+	for i := range len(s) {
+		c := s[i]
+		if c < 0x20 || c >= 0x80 || c == '"' || c == '\\' {
+			return false
+		}
 	}
-	if !bytes.Contains(body, placeholderPrefixBytes) && !hasJSONUnicodeEscape(body) {
-		return body
+	return true
+}
+
+func trailingPrefixOverlapBytes(b []byte, prefix string) int {
+	limit := min(len(b), len(prefix)-1)
+	for k := limit; k >= 1; k-- {
+		if string(b[len(b)-k:]) == prefix[:k] {
+			return k
+		}
 	}
+	return 0
+}
+
+func skipFastJSONSpace(b []byte, pos int) int {
+	for pos < len(b) {
+		c := b[pos]
+		if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
+			break
+		}
+		pos++
+	}
+	return pos
+}
+
+func scanFastJSONString(b []byte, pos int) (int, bool, bool) {
+	n := len(b)
+	if pos >= n || b[pos] != '"' {
+		return 0, false, false
+	}
+	i := pos + 1
+	var high uint64
+	hasHighByte := false
+	for {
+		for i+8 <= n {
+			w := binary.LittleEndian.Uint64(b[i:])
+			high |= w
+			ctrl := (w - 0x2020202020202020) & ^w
+			xq := w ^ 0x2222222222222222
+			quote := (xq - 0x0101010101010101) & ^xq
+			xb := w ^ 0x5c5c5c5c5c5c5c5c
+			bs := (xb - 0x0101010101010101) & ^xb
+			mask := (ctrl | quote | bs) & 0x8080808080808080
+			if mask != 0 {
+				i += bits.TrailingZeros64(mask) >> 3
+				break
+			}
+			i += 8
+		}
+		if i >= n {
+			return 0, false, false
+		}
+		c := b[i]
+		if c == '"' {
+			if high&0x8080808080808080 != 0 {
+				hasHighByte = true
+			}
+			return i + 1, hasHighByte, true
+		}
+		if c == '\\' {
+			if i+1 >= n {
+				return 0, false, false
+			}
+			switch b[i+1] {
+			case '"', '\\', '/', 'b', 'f', 'n', 'r', 't':
+				i += 2
+			case 'u':
+				if i+6 > n || !jsonFastHexDigit[b[i+2]] || !jsonFastHexDigit[b[i+3]] || !jsonFastHexDigit[b[i+4]] || !jsonFastHexDigit[b[i+5]] {
+					return 0, false, false
+				}
+				if isPlaceholderUnicodeEscapeHex(b[i+2], b[i+3], b[i+4], b[i+5]) {
+					return 0, false, false
+				}
+				i += 6
+			default:
+				return 0, false, false
+			}
+			continue
+		}
+		if c < 0x20 {
+			return 0, false, false
+		}
+		if c >= utf8.RuneSelf {
+			hasHighByte = true
+		}
+		i++
+	}
+}
+
+func scanFastJSONNumber(b []byte, pos int) (int, bool) {
+	n := len(b)
+	i := pos
+	if i < n && b[i] == '-' {
+		i++
+	}
+	if i >= n {
+		return 0, false
+	}
+	if b[i] == '0' {
+		i++
+	} else if b[i] >= '1' && b[i] <= '9' {
+		i++
+		for i < n && b[i] >= '0' && b[i] <= '9' {
+			i++
+		}
+	} else {
+		return 0, false
+	}
+	if i < n && b[i] == '.' {
+		i++
+		if i >= n || b[i] < '0' || b[i] > '9' {
+			return 0, false
+		}
+		for i < n && b[i] >= '0' && b[i] <= '9' {
+			i++
+		}
+	}
+	if i < n && (b[i] == 'e' || b[i] == 'E') {
+		i++
+		if i < n && (b[i] == '+' || b[i] == '-') {
+			i++
+		}
+		if i >= n || b[i] < '0' || b[i] > '9' {
+			return 0, false
+		}
+		for i < n && b[i] >= '0' && b[i] <= '9' {
+			i++
+		}
+	}
+	return i, true
+}
+
+func findNextPlaceholderFrom(b []byte, from int) int {
+	if from >= len(b) {
+		return -1
+	}
+	rel := bytes.Index(b[from:], placeholderPrefixBytes)
+	if rel < 0 {
+		return -1
+	}
+	return from + rel
+}
+
+func collectJSONStringRestoreEdits(
+	body []byte,
+	strStart, strEnd, firstPH int,
+	sess *Session,
+	fixed *[8]jsonRestoreEdit,
+	fixedLen *int,
+	extra *[]jsonRestoreEdit,
+) bool {
+	contentStart := strStart + 1
+	contentEnd := strEnd - 1
+	sawUnmatchedPrefix := false
+	for i := firstPH; i < contentEnd; {
+		rel := bytes.Index(body[i:contentEnd], placeholderPrefixBytes)
+		if rel < 0 {
+			break
+		}
+		start := i + rel
+		restStart := start + len(placeholderPrefix)
+		winEnd := min(contentEnd, start+maxPlaceholderLen)
+		endRel := -1
+		if restStart < winEnd {
+			endRel = bytes.Index(body[restStart:winEnd], placeholderSuffixBytes)
+		}
+		if endRel < 0 {
+			if restStart < winEnd && bytes.IndexByte(body[restStart:winEnd], '\\') >= 0 {
+				return true
+			}
+			sawUnmatchedPrefix = true
+			i = restStart - 1
+			continue
+		}
+		end := restStart + endRel + len(placeholderSuffix)
+		if bytes.IndexByte(body[restStart:end], '\\') >= 0 {
+			return true
+		}
+		orig, ok := sess.lookupBytes(body[start:end])
+		if !ok {
+			sawUnmatchedPrefix = true
+			i = restStart - 1
+			continue
+		}
+		if orig == string(body[start:end]) {
+			i = end
+			continue
+		}
+		if sawUnmatchedPrefix ||
+			strings.Contains(orig, placeholderPrefix) ||
+			trailingPrefixOverlap(orig, placeholderPrefix) > 0 ||
+			trailingPrefixOverlapBytes(body[contentStart:start], placeholderPrefix) > 0 {
+			return true
+		}
+		var edit jsonRestoreEdit
+		if isSimpleJSONASCII(orig) {
+			edit = jsonRestoreEdit{
+				start:   start,
+				end:     end,
+				replStr: orig,
+			}
+		} else {
+			quoted := wire.AppendJSONString(nil, orig)
+			if len(quoted) < 2 {
+				return true
+			}
+			edit = jsonRestoreEdit{
+				start:   start,
+				end:     end,
+				replEsc: quoted[1 : len(quoted)-1],
+			}
+		}
+		if *fixedLen < len(fixed) {
+			fixed[*fixedLen] = edit
+			*fixedLen++
+		} else {
+			*extra = append(*extra, edit)
+		}
+		i = end
+	}
+	return false
+}
+
+func applyJSONRestoreEdits(body []byte, fixed []jsonRestoreEdit, extra []jsonRestoreEdit) []byte {
+	newLen := len(body)
+	for i := range fixed {
+		e := &fixed[i]
+		replLen := len(e.replStr)
+		if e.replEsc != nil {
+			replLen = len(e.replEsc)
+		}
+		newLen += replLen - (e.end - e.start)
+	}
+	for i := range extra {
+		e := &extra[i]
+		replLen := len(e.replStr)
+		if e.replEsc != nil {
+			replLen = len(e.replEsc)
+		}
+		newLen += replLen - (e.end - e.start)
+	}
+	if newLen < 0 {
+		newLen = 0
+	}
+	out := make([]byte, 0, newLen)
+	pos := 0
+	for i := range fixed {
+		e := &fixed[i]
+		out = append(out, body[pos:e.start]...)
+		if e.replEsc != nil {
+			out = append(out, e.replEsc...)
+		} else {
+			out = append(out, e.replStr...)
+		}
+		pos = e.end
+	}
+	for i := range extra {
+		e := &extra[i]
+		out = append(out, body[pos:e.start]...)
+		if e.replEsc != nil {
+			out = append(out, e.replEsc...)
+		} else {
+			out = append(out, e.replStr...)
+		}
+		pos = e.end
+	}
+	out = append(out, body[pos:]...)
+	return out
+}
+
+func restoreJSONBodyFast(body []byte, firstPH int, sess *Session) ([]byte, bool) {
+	n := len(body)
+	var stackBuf [64]uint8
+	stack := stackBuf[:0]
+	var editBuf [8]jsonRestoreEdit
+	fixedEditLen := 0
+	var extraEdits []jsonRestoreEdit
+
+	const (
+		stateValue uint8 = iota
+		stateObjKey
+		stateAfterValue
+	)
+
+	state := stateValue
+	pos := skipFastJSONSpace(body, 0)
+	nextPH := firstPH
+	anyHighByte := false
+
+	for {
+		switch state {
+		case stateValue:
+			if pos >= n {
+				return nil, false
+			}
+			switch body[pos] {
+			case '{':
+				if len(stack) >= maxFastJSONDepth {
+					return nil, false
+				}
+				pos = skipFastJSONSpace(body, pos+1)
+				if pos >= n {
+					return nil, false
+				}
+				if body[pos] == '}' {
+					pos++
+					state = stateAfterValue
+				} else {
+					stack = append(stack, jsonContainerObj)
+					state = stateObjKey
+				}
+			case '[':
+				if len(stack) >= maxFastJSONDepth {
+					return nil, false
+				}
+				pos = skipFastJSONSpace(body, pos+1)
+				if pos >= n {
+					return nil, false
+				}
+				if body[pos] == ']' {
+					pos++
+					state = stateAfterValue
+				} else {
+					stack = append(stack, jsonContainerArr)
+					state = stateValue
+				}
+			case '"':
+				strStart := pos
+				strEnd, hasHigh, ok := scanFastJSONString(body, strStart)
+				if !ok {
+					return nil, false
+				}
+				if hasHigh {
+					anyHighByte = true
+				}
+				if nextPH >= 0 && nextPH < strEnd {
+					if nextPH < strStart {
+						nextPH = findNextPlaceholderFrom(body, strStart)
+					}
+					if nextPH >= 0 && nextPH < strEnd {
+						if collectJSONStringRestoreEdits(body, strStart, strEnd, nextPH, sess, &editBuf, &fixedEditLen, &extraEdits) {
+							return nil, false
+						}
+						nextPH = findNextPlaceholderFrom(body, strEnd)
+					}
+				}
+				pos = strEnd
+				state = stateAfterValue
+			case 't':
+				if pos+4 > n || string(body[pos:pos+4]) != "true" {
+					return nil, false
+				}
+				pos += 4
+				state = stateAfterValue
+			case 'f':
+				if pos+5 > n || string(body[pos:pos+5]) != "false" {
+					return nil, false
+				}
+				pos += 5
+				state = stateAfterValue
+			case 'n':
+				if pos+4 > n || string(body[pos:pos+4]) != "null" {
+					return nil, false
+				}
+				pos += 4
+				state = stateAfterValue
+			default:
+				c := body[pos]
+				if c != '-' && (c < '0' || c > '9') {
+					return nil, false
+				}
+				end, ok := scanFastJSONNumber(body, pos)
+				if !ok {
+					return nil, false
+				}
+				pos = end
+				state = stateAfterValue
+			}
+
+		case stateObjKey:
+			if pos >= n || body[pos] != '"' {
+				return nil, false
+			}
+			keyEnd, hasHigh, ok := scanFastJSONString(body, pos)
+			if !ok {
+				return nil, false
+			}
+			if hasHigh {
+				anyHighByte = true
+			}
+			if nextPH >= 0 && nextPH < keyEnd {
+				nextPH = findNextPlaceholderFrom(body, keyEnd)
+			}
+			pos = skipFastJSONSpace(body, keyEnd)
+			if pos >= n || body[pos] != ':' {
+				return nil, false
+			}
+			pos = skipFastJSONSpace(body, pos+1)
+			state = stateValue
+
+		case stateAfterValue:
+			pos = skipFastJSONSpace(body, pos)
+			if len(stack) == 0 {
+				if pos != n {
+					return nil, false
+				}
+				if fixedEditLen == 0 {
+					return body, true
+				}
+				if anyHighByte && !utf8.Valid(body) {
+					return nil, false
+				}
+				return applyJSONRestoreEdits(body, editBuf[:fixedEditLen], extraEdits), true
+			}
+			if pos >= n {
+				return nil, false
+			}
+			top := stack[len(stack)-1]
+			if top == jsonContainerObj {
+				switch body[pos] {
+				case ',':
+					pos = skipFastJSONSpace(body, pos+1)
+					state = stateObjKey
+				case '}':
+					stack = stack[:len(stack)-1]
+					pos++
+				default:
+					return nil, false
+				}
+			} else {
+				switch body[pos] {
+				case ',':
+					pos = skipFastJSONSpace(body, pos+1)
+					state = stateValue
+				case ']':
+					stack = stack[:len(stack)-1]
+					pos++
+				default:
+					return nil, false
+				}
+			}
+		}
+	}
+}
+
+func restoreJSONBodySlow(body []byte, sess *Session) []byte {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var root any
@@ -1252,6 +1807,23 @@ func restoreJSONBody(body []byte, sess *Session) []byte {
 		return out
 	}
 	return body
+}
+
+func restoreJSONBody(body []byte, sess *Session) []byte {
+	if !sess.HasReplacements() || len(body) == 0 {
+		return body
+	}
+	firstPH := bytes.Index(body, placeholderPrefixBytes)
+	if firstPH < 0 {
+		if !hasPlaceholderUnicodeEscape(body) {
+			return body
+		}
+		return restoreJSONBodySlow(body, sess)
+	}
+	if out, ok := restoreJSONBodyFast(body, firstPH, sess); ok {
+		return out
+	}
+	return restoreJSONBodySlow(body, sess)
 }
 
 func restoreJSONValues(v any, sess *Session) (any, bool) {
