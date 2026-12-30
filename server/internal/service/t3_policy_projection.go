@@ -308,16 +308,12 @@ func (p *t3PolicyPlatformCache) ensureLoaded(ctx context.Context, q *sqlc.Querie
 		poolSet[id] = true
 	}
 	overrideBlocks := applyOverrideBlocks(agents, versions, overrides)
-	versionsByAgent := make(map[string][]sqlc.AgentVersion, len(agents))
-	for _, v := range versions {
-		versionsByAgent[v.AgentID] = append(versionsByAgent[v.AgentID], v)
-	}
 	p.platformProviderPolicy = platPol
 	p.agentPackageSettings = pkgSettings
 	p.cliOverrides = overrides
 	p.agentDefs = agents
 	p.agentVersions = versions
-	p.versionsByAgent = versionsByAgent
+	p.versionsByAgent = groupVersionsByAgent(versions)
 	p.blockedBuildsByAgent = map[string]domain.AgentBuildBlocks{}
 	p.overrideBlocks = overrideBlocks
 	p.poolTargetIDs = poolSet
@@ -782,10 +778,11 @@ func newT3PolicyTenantCache(ctx context.Context, q *sqlc.Queries, tenantID strin
 		return nil, err
 	}
 	deliveryCatalog := agentDeliveryCatalog{
-		agents:         plat.agentDefs,
-		versions:       plat.agentVersions,
-		byAgent:        taByAgent,
-		overrideBlocks: plat.overrideBlocks,
+		agents:          plat.agentDefs,
+		versions:        plat.agentVersions,
+		versionsByAgent: plat.versionsByAgent,
+		byAgent:         taByAgent,
+		overrideBlocks:  plat.overrideBlocks,
 	}
 
 	var (

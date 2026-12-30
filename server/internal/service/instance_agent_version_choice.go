@@ -168,7 +168,7 @@ func (d *AgentPackageDelivery) versionChoice(ctx context.Context, q *sqlc.Querie
 			}
 			continue
 		}
-		agentVersions := versionsForAgent(catalog.versions, a.ID)
+		agentVersions := slices.Clone(catalog.agentVersions(a.ID))
 		plan, err := catalog.deliveryPlan(a, agentVersions, rt, ready, managed)
 		if err != nil {
 			return out, err

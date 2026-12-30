@@ -157,6 +157,17 @@ INSERT INTO model_virtual_key_events (id, tenant_id, virtual_key_id, action, act
 VALUES (sqlc.arg('id'), sqlc.arg('tenant_id'), sqlc.arg('virtual_key_id'), sqlc.arg('action'), sqlc.narg('actor_id'),
         sqlc.arg('reason'), coalesce(sqlc.narg('created_at')::timestamptz, now()));
 
+-- name: InsertModelVirtualKeyEventsBatch :exec
+INSERT INTO model_virtual_key_events (id, tenant_id, virtual_key_id, action, actor_id, reason, created_at)
+SELECT
+    unnest(sqlc.arg('ids')::text[]),
+    sqlc.arg('tenant_id')::text,
+    unnest(sqlc.arg('virtual_key_ids')::text[]),
+    sqlc.arg('action')::text,
+    sqlc.narg('actor_id')::text,
+    sqlc.arg('reason')::text,
+    coalesce(sqlc.narg('created_at')::timestamptz, now());
+
 -- name: GetModelVirtualKeyView :one
 SELECT k.id, k.tenant_id, k.user_id, k.project_id, k.instance_id, k.name, k.route_group_ids, k.model_patterns, k.last4,
        k.expires_at, k.revoked_at, k.revoked_reason, k.rotated_at, k.last_used_at, k.created_at,

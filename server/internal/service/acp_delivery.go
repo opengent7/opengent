@@ -229,11 +229,13 @@ func tenantACPAgentsWithContextTx(ctx context.Context, tx pgx.Tx, q *sqlc.Querie
 	); err != nil {
 		return nil, err
 	}
+	overrideBlocks := applyOverrideBlocks(agents, versions, []sqlc.RuntimeCliOverride{})
 	catalog := agentDeliveryCatalog{
-		agents:         agents,
-		versions:       versions,
-		byAgent:        make(map[string]sqlc.TenantAgent, len(rows)),
-		overrideBlocks: applyOverrideBlocks(agents, versions, []sqlc.RuntimeCliOverride{}),
+		agents:          agents,
+		versions:        versions,
+		versionsByAgent: groupVersionsByAgent(versions),
+		byAgent:         make(map[string]sqlc.TenantAgent, len(rows)),
+		overrideBlocks:  overrideBlocks,
 	}
 	for _, row := range rows {
 		catalog.byAgent[row.AgentID] = row
@@ -248,7 +250,10 @@ func (catalog agentDeliveryCatalog) resolveACPAgents(tpRows []sqlc.TenantProvide
 			tpByACP[tp.AcpKey] = tp
 		}
 	}
-	versions := catalog.versions
+	versionsByAgent := catalog.versionsByAgent
+	if versionsByAgent == nil {
+		versionsByAgent = groupVersionsByAgent(catalog.versions)
+	}
 	var out []acpCandidate
 	for _, a := range catalog.agents {
 		if a.Kind != domain.AgentKindACP {
@@ -280,8 +285,9 @@ func (catalog agentDeliveryCatalog) resolveACPAgents(tpRows []sqlc.TenantProvide
 			if recorded != nil {
 				upgradePolicy = domain.NormalizeTenantAgentUpgradePolicy(row.UpgradePolicy)
 			}
+			agentVersions := versionsByAgent[a.ID]
 			res := domain.ResolveAgentVersion(domain.AgentVersionResolveInput{
-				Candidates:        buildAgentCandidates(versionsForAgent(versions, a.ID), ""),
+				Candidates:        buildAgentCandidates(agentVersions, ""),
 				PlatformRange:     policy.Range,
 				TenantRange:       row.VersionRange,
 				PinnedVersionID:   pinned,
@@ -293,8 +299,8 @@ func (catalog agentDeliveryCatalog) resolveACPAgents(tpRows []sqlc.TenantProvide
 			})
 			c.version = res.Candidate.Version
 			c.recordedInvalid = res.RecordedInvalid
-			for _, v := range versions {
-				if v.AgentID == a.ID && v.Version == c.version && c.version != "" {
+			for _, v := range agentVersions {
+				if v.Version == c.version && c.version != "" {
 					if c.packages, err = PackagesOf(v); err != nil {
 						return nil, err
 					}

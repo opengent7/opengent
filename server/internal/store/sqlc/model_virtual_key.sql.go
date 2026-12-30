@@ -445,6 +445,41 @@ func (q *Queries) InsertModelVirtualKeyEvent(ctx context.Context, arg InsertMode
 	return err
 }
 
+const insertModelVirtualKeyEventsBatch = `-- name: InsertModelVirtualKeyEventsBatch :exec
+INSERT INTO model_virtual_key_events (id, tenant_id, virtual_key_id, action, actor_id, reason, created_at)
+SELECT
+    unnest($1::text[]),
+    $2::text,
+    unnest($3::text[]),
+    $4::text,
+    $5::text,
+    $6::text,
+    coalesce($7::timestamptz, now())
+`
+
+type InsertModelVirtualKeyEventsBatchParams struct {
+	Ids           []string
+	TenantID      string
+	VirtualKeyIds []string
+	Action        string
+	ActorID       pgtype.Text
+	Reason        string
+	CreatedAt     pgtype.Timestamptz
+}
+
+func (q *Queries) InsertModelVirtualKeyEventsBatch(ctx context.Context, arg InsertModelVirtualKeyEventsBatchParams) error {
+	_, err := q.db.Exec(ctx, insertModelVirtualKeyEventsBatch,
+		arg.Ids,
+		arg.TenantID,
+		arg.VirtualKeyIds,
+		arg.Action,
+		arg.ActorID,
+		arg.Reason,
+		arg.CreatedAt,
+	)
+	return err
+}
+
 const listActiveModelVirtualKeysWithBindings = `-- name: ListActiveModelVirtualKeysWithBindings :many
 SELECT id, tenant_id, user_id, project_id, instance_id, name, route_group_ids, model_patterns, secret_hash, last4, expires_at, revoked_at, revoked_reason, revoked_by, rotated_at, last_used_at, created_by, created_at, updated_at, budget_usd_daily, budget_usd_monthly, budget_tokens_daily, max_concurrency FROM model_virtual_keys
 WHERE tenant_id = $1

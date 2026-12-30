@@ -1410,10 +1410,11 @@ func deliveryPackageDomainsFromPlatformData(registry string, platform egressPlat
 		byAgent[row.AgentID] = row
 	}
 	catalog := agentDeliveryCatalog{
-		agents:         platform.agents,
-		versions:       platform.versions,
-		byAgent:        byAgent,
-		overrideBlocks: platform.overrideBlocks,
+		agents:          platform.agents,
+		versions:        platform.versions,
+		versionsByAgent: groupVersionsByAgent(platform.versions),
+		byAgent:         byAgent,
+		overrideBlocks:  platform.overrideBlocks,
 	}
 	return deliveryPackageDomainsFromData(registry, platform.overrides, catalog, managed, providers, runtimes, targets)
 }
@@ -1449,6 +1450,9 @@ func deliveryPackageDomainsWithCatalog(ctx context.Context, q *sqlc.Queries, ten
 }
 
 func deliveryPackageDomainsFromData(registry string, rows []sqlc.RuntimeCliOverride, catalog agentDeliveryCatalog, managed bool, providers []sqlc.TenantProvider, runtimes []sqlc.ListEgressPackageRuntimesRow, targets []sqlc.ListEgressPackageTargetsRow) ([]string, error) {
+	if catalog.versionsByAgent == nil {
+		catalog.versionsByAgent = groupVersionsByAgent(catalog.versions)
+	}
 	if len(runtimes) == 0 {
 		runtimes = []sqlc.ListEgressPackageRuntimesRow{{}}
 	}
@@ -1637,7 +1641,7 @@ func (c agentDeliveryCatalog) appendManagedDomains(domains []string, rt agentDel
 		if a.Kind != domain.AgentKindBuiltin {
 			continue
 		}
-		versions := versionsForAgent(c.versions, a.ID)
+		versions := c.agentVersions(a.ID)
 		plan, err := c.deliveryPlan(a, versions, rt, nil, true)
 		if err != nil {
 			return nil, err

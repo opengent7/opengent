@@ -14,10 +14,18 @@ import (
 )
 
 type agentDeliveryCatalog struct {
-	agents         []sqlc.AgentDefinition
-	versions       []sqlc.AgentVersion
-	byAgent        map[string]sqlc.TenantAgent
-	overrideBlocks map[string]domain.AgentBuildBlocks
+	agents          []sqlc.AgentDefinition
+	versions        []sqlc.AgentVersion
+	versionsByAgent map[string][]sqlc.AgentVersion
+	byAgent         map[string]sqlc.TenantAgent
+	overrideBlocks  map[string]domain.AgentBuildBlocks
+}
+
+func (c agentDeliveryCatalog) agentVersions(agentID string) []sqlc.AgentVersion {
+	if c.versionsByAgent != nil {
+		return c.versionsByAgent[agentID]
+	}
+	return versionsForAgent(c.versions, agentID)
 }
 
 func loadAgentDeliveryCatalog(ctx context.Context, q *sqlc.Queries, tenantID string, overrides []sqlc.RuntimeCliOverride) (agentDeliveryCatalog, error) {
@@ -54,6 +62,7 @@ func loadAgentDeliveryCatalogWithPreloaded(ctx context.Context, q *sqlc.Queries,
 	}
 	c.overrideBlocks = applyOverrideBlocks(agents, versions, overrides)
 	c.agents, c.versions = agents, versions
+	c.versionsByAgent = groupVersionsByAgent(versions)
 	c.byAgent = make(map[string]sqlc.TenantAgent, len(rows))
 	for _, row := range rows {
 		c.byAgent[row.AgentID] = row
@@ -83,10 +92,7 @@ func (c agentDeliveryCatalog) allowsOverride(key, version, runtimeVersion string
 		if a.Key != key || a.Kind != domain.AgentKindBuiltin {
 			continue
 		}
-		for _, v := range c.versions {
-			if v.AgentID != a.ID {
-				continue
-			}
+		for _, v := range c.agentVersions(a.ID) {
 			if v.Version != version {
 				other, err := domain.ParseAgentSemver(v.Version)
 				if err != nil || !domain.SameAgentBuild(sv, other) {
@@ -161,12 +167,13 @@ func packagePlatformsForArches(arches []string) []string {
 }
 
 func readyAgentArtifacts(ctx context.Context, q *sqlc.Queries, agents []sqlc.AgentDefinition, versions []sqlc.AgentVersion, platforms []string) (map[string][]sqlc.AgentArtifact, error) {
+	versionsByAgent := groupVersionsByAgent(versions)
 	var ids []string
 	for _, a := range agents {
 		if a.Kind != domain.AgentKindBuiltin || !slices.Contains(domain.AgentPackageAgents, a.Key) {
 			continue
 		}
-		for _, v := range agentVersionRefs(versions, a.ID) {
+		for _, v := range versionsByAgent[a.ID] {
 			if v.Status == domain.AgentVersionPublished {
 				ids = append(ids, v.ID)
 			}

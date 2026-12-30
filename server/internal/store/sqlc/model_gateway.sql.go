@@ -11,6 +11,54 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const autoDisableModelCatalogEntriesBatch = `-- name: AutoDisableModelCatalogEntriesBatch :many
+UPDATE model_catalog_entries
+SET enabled = false, disabled_reason = 'upstream_missing', disabled_at = $1, updated_at = now()
+WHERE tenant_id = $2
+  AND provider_id = $3
+  AND id = ANY($4::text[])
+  AND enabled
+RETURNING id, backend_model, model_slug
+`
+
+type AutoDisableModelCatalogEntriesBatchParams struct {
+	DisabledAt pgtype.Timestamptz
+	TenantID   string
+	ProviderID string
+	Ids        []string
+}
+
+type AutoDisableModelCatalogEntriesBatchRow struct {
+	ID           string
+	BackendModel string
+	ModelSlug    string
+}
+
+func (q *Queries) AutoDisableModelCatalogEntriesBatch(ctx context.Context, arg AutoDisableModelCatalogEntriesBatchParams) ([]AutoDisableModelCatalogEntriesBatchRow, error) {
+	rows, err := q.db.Query(ctx, autoDisableModelCatalogEntriesBatch,
+		arg.DisabledAt,
+		arg.TenantID,
+		arg.ProviderID,
+		arg.Ids,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AutoDisableModelCatalogEntriesBatchRow{}
+	for rows.Next() {
+		var i AutoDisableModelCatalogEntriesBatchRow
+		if err := rows.Scan(&i.ID, &i.BackendModel, &i.ModelSlug); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const autoDisableModelCatalogEntry = `-- name: AutoDisableModelCatalogEntry :one
 UPDATE model_catalog_entries
 SET enabled = false, disabled_reason = 'upstream_missing', disabled_at = $1, updated_at = now()
@@ -91,6 +139,65 @@ func (q *Queries) CountModelGatewayAccounts(ctx context.Context, arg CountModelG
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const createModelCatalogEntriesBatch = `-- name: CreateModelCatalogEntriesBatch :exec
+INSERT INTO model_catalog_entries (
+    id, tenant_id, provider_id, backend_model, backend_route_ref, model_slug, display_name,
+    protocols, context_tokens, source, enabled, created_by, price_snapshot, price_source
+)
+SELECT
+    unnest($1::text[]),
+    $2::text,
+    $3::text,
+    unnest($4::text[]),
+    unnest($5::text[]),
+    unnest($6::text[]),
+    unnest($7::text[]),
+    string_to_array(unnest($8::text[]), ','),
+    nullif(unnest($9::integer[]), 0),
+    $10::text,
+    unnest($11::boolean[]),
+    $12::text,
+    nullif(unnest($13::text[]), '')::jsonb,
+    unnest($14::text[])
+`
+
+type CreateModelCatalogEntriesBatchParams struct {
+	Ids              []string
+	TenantID         string
+	ProviderID       string
+	BackendModels    []string
+	BackendRouteRefs []string
+	ModelSlugs       []string
+	DisplayNames     []string
+	ProtocolsCsv     []string
+	ContextTokens    []int32
+	Source           string
+	Enableds         []bool
+	CreatedBy        pgtype.Text
+	PriceSnapshots   []string
+	PriceSources     []string
+}
+
+func (q *Queries) CreateModelCatalogEntriesBatch(ctx context.Context, arg CreateModelCatalogEntriesBatchParams) error {
+	_, err := q.db.Exec(ctx, createModelCatalogEntriesBatch,
+		arg.Ids,
+		arg.TenantID,
+		arg.ProviderID,
+		arg.BackendModels,
+		arg.BackendRouteRefs,
+		arg.ModelSlugs,
+		arg.DisplayNames,
+		arg.ProtocolsCsv,
+		arg.ContextTokens,
+		arg.Source,
+		arg.Enableds,
+		arg.CreatedBy,
+		arg.PriceSnapshots,
+		arg.PriceSources,
+	)
+	return err
 }
 
 const createModelCatalogEntry = `-- name: CreateModelCatalogEntry :one

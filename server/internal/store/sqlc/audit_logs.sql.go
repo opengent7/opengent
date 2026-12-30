@@ -93,6 +93,59 @@ func (q *Queries) InsertAuditLogIdempotent(ctx context.Context, arg InsertAuditL
 	return err
 }
 
+const insertAuditLogsBatch = `-- name: InsertAuditLogsBatch :exec
+INSERT INTO audit_logs (id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at)
+SELECT
+    unnest($1::text[]),
+    nullif(unnest($2::text[]), ''),
+    unnest($3::text[]),
+    unnest($4::text[]),
+    unnest($5::text[]),
+    unnest($6::text[]),
+    unnest($7::text[]),
+    unnest($8::text[]),
+    unnest($9::text[]),
+    unnest($10::text[]),
+    unnest($11::text[])::jsonb,
+    unnest($12::text[]),
+    unnest($13::timestamptz[])
+`
+
+type InsertAuditLogsBatchParams struct {
+	Ids           []string
+	TenantIds     []string
+	ActorTypes    []string
+	ActorIds      []string
+	ActorRoles    []string
+	Ips           []string
+	UserAgents    []string
+	Actions       []string
+	ResourceTypes []string
+	ResourceIds   []string
+	ParamsDigests []string
+	Results       []string
+	CreatedAts    []pgtype.Timestamptz
+}
+
+func (q *Queries) InsertAuditLogsBatch(ctx context.Context, arg InsertAuditLogsBatchParams) error {
+	_, err := q.db.Exec(ctx, insertAuditLogsBatch,
+		arg.Ids,
+		arg.TenantIds,
+		arg.ActorTypes,
+		arg.ActorIds,
+		arg.ActorRoles,
+		arg.Ips,
+		arg.UserAgents,
+		arg.Actions,
+		arg.ResourceTypes,
+		arg.ResourceIds,
+		arg.ParamsDigests,
+		arg.Results,
+		arg.CreatedAts,
+	)
+	return err
+}
+
 const listAuditLogsPage = `-- name: ListAuditLogsPage :many
 SELECT id, tenant_id, actor_type, actor_id, actor_role, ip, user_agent, action, resource_type, resource_id, params_digest, result, created_at FROM audit_logs
 WHERE tenant_id = $1

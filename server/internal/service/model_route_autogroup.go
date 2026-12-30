@@ -380,17 +380,69 @@ func intersectAllowedProjects(a, b []string) ([]string, bool) {
 	if len(a) == 0 {
 		out := slices.Clone(b)
 		slices.Sort(out)
-		return out, false
+		return slices.Compact(out), false
 	}
 	if len(b) == 0 {
 		out := slices.Clone(a)
 		slices.Sort(out)
+		return slices.Compact(out), false
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	if len(a) == 1 {
+		if slices.Contains(b, a[0]) {
+			return []string{a[0]}, false
+		}
+		return nil, true
+	}
+	if len(a) <= 64/len(b) {
+		var out []string
+		for _, id := range a {
+			if slices.Contains(b, id) {
+				out = append(out, id)
+			}
+		}
+		if len(out) == 0 {
+			return nil, true
+		}
+		slices.Sort(out)
+		return slices.Compact(out), false
+	}
+	if slices.IsSorted(a) && slices.IsSorted(b) {
+		var out []string
+		for i, j := 0, 0; i < len(a) && j < len(b); {
+			switch {
+			case a[i] < b[j]:
+				i++
+			case a[i] > b[j]:
+				j++
+			default:
+				id := a[i]
+				if len(out) == 0 || out[len(out)-1] != id {
+					out = append(out, id)
+				}
+				i++
+				j++
+			}
+		}
+		if len(out) == 0 {
+			return nil, true
+		}
 		return out, false
 	}
-	var out []string
+	set := make(map[string]struct{}, len(a))
 	for _, id := range a {
-		if slices.Contains(b, id) {
+		set[id] = struct{}{}
+	}
+	var out []string
+	for _, id := range b {
+		if _, ok := set[id]; ok {
 			out = append(out, id)
+			delete(set, id)
+			if len(set) == 0 {
+				break
+			}
 		}
 	}
 	if len(out) == 0 {
