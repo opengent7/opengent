@@ -871,3 +871,98 @@ func TestStoreCustomRetainingWALNoAliasingOrRace(t *testing.T) {
 		t.Fatalf("retained first snapshot mutated by later Sync: got fence=%d want=2", got)
 	}
 }
+
+type fakeStorageSealProber struct {
+	calls int
+	resp  *tunnelv1.ProbeInstanceStorageSealResponse
+	err   error
+}
+
+func (f *fakeStorageSealProber) InspectInstanceResourcesReadOnly(_ context.Context, _ *tunnelv1.ProbeInstanceStorageSealRequest) (*tunnelv1.ProbeInstanceStorageSealResponse, error) {
+	f.calls++
+	return f.resp, f.err
+}
+
+func TestHandleProbeFailClosedAndValidation(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("nil_prober_fails_closed_with_unsupported", func(t *testing.T) {
+		msg := HandleProbe(ctx, nil, "k8s_readonly_probe", &tunnelv1.ProbeInstanceStorageSealRequest{
+			RequestId:  "probe-nil-1",
+			InstanceId: "ins_1",
+		})
+		res := msg.GetProbeInstanceStorageSealResult()
+		if res == nil || res.GetOk() || res.GetRequestId() != "probe-nil-1" || res.GetErrorCode() != "STORAGE_SEAL_PROBER_UNSUPPORTED" {
+			t.Fatalf("expected fail-closed STORAGE_SEAL_PROBER_UNSUPPORTED, got %+v", res)
+		}
+		if res.GetStorageSealMode() != "" {
+			t.Fatalf("nil prober must not fabricate storage_seal_mode, got %q", res.GetStorageSealMode())
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		prober StorageSealProber
+		req    *tunnelv1.ProbeInstanceStorageSealRequest
+	}{
+		{name: "nil_request_with_nil_prober", prober: nil, req: nil},
+		{name: "nil_request_with_prober", prober: &fakeStorageSealProber{resp: &tunnelv1.ProbeInstanceStorageSealResponse{Ok: true}}, req: nil},
+		{name: "empty_instance_id_with_nil_prober", prober: nil, req: &tunnelv1.ProbeInstanceStorageSealRequest{RequestId: "r-empty", InstanceId: ""}},
+		{name: "whitespace_instance_id_with_prober", prober: &fakeStorageSealProber{resp: &tunnelv1.ProbeInstanceStorageSealResponse{Ok: true}}, req: &tunnelv1.ProbeInstanceStorageSealRequest{RequestId: "r-ws", InstanceId: "   \t\n "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			msg := HandleProbe(ctx, tc.prober, "k8s_readonly_probe", tc.req)
+			res := msg.GetProbeInstanceStorageSealResult()
+			if res == nil || res.GetOk() || res.GetErrorCode() != "PROBE_FAILED: instance_id is required" {
+				t.Fatalf("expected PROBE_FAILED instance_id required, got %+v", res)
+			}
+			if res.GetRequestId() != tc.req.GetRequestId() {
+				t.Fatalf("request_id mismatch: got %q want %q", res.GetRequestId(), tc.req.GetRequestId())
+			}
+			if fp, ok := tc.prober.(*fakeStorageSealProber); ok && fp.calls != 0 {
+				t.Fatalf("invalid request must not invoke prober, got calls=%d", fp.calls)
+			}
+		})
+	}
+
+	t.Run("prober_error_and_nil_response_fail_closed", func(t *testing.T) {
+		errProber := &fakeStorageSealProber{err: errors.New("apiserver down")}
+		msg := HandleProbe(ctx, errProber, "k8s_readonly_probe", &tunnelv1.ProbeInstanceStorageSealRequest{
+			RequestId:  "probe-err",
+			InstanceId: "ins_1",
+		})
+		res := msg.GetProbeInstanceStorageSealResult()
+		if res == nil || res.GetOk() || res.GetRequestId() != "probe-err" || res.GetErrorCode() != "PROBE_FAILED: apiserver down" {
+			t.Fatalf("expected PROBE_FAILED error, got %+v", res)
+		}
+
+		nilRespProber := &fakeStorageSealProber{resp: nil, err: nil}
+		msg2 := HandleProbe(ctx, nilRespProber, "k8s_readonly_probe", &tunnelv1.ProbeInstanceStorageSealRequest{
+			RequestId:  "probe-nil-resp",
+			InstanceId: "ins_1",
+		})
+		res2 := msg2.GetProbeInstanceStorageSealResult()
+		if res2 == nil || res2.GetOk() || res2.GetRequestId() != "probe-nil-resp" || res2.GetErrorCode() != "PROBE_FAILED: " {
+			t.Fatalf("expected PROBE_FAILED on nil response, got %+v", res2)
+		}
+	})
+
+	t.Run("prober_success_propagates_request_id_and_default_mode", func(t *testing.T) {
+		okProber := &fakeStorageSealProber{
+			resp: &tunnelv1.ProbeInstanceStorageSealResponse{
+				Ok:                true,
+				CrExists:          true,
+				PvcExists:         true,
+				OwnershipVerified: true,
+			},
+		}
+		msg := HandleProbe(ctx, okProber, "k8s_readonly_probe", &tunnelv1.ProbeInstanceStorageSealRequest{
+			RequestId:  "probe-ok",
+			InstanceId: "ins_1",
+		})
+		res := msg.GetProbeInstanceStorageSealResult()
+		if res == nil || !res.GetOk() || res.GetRequestId() != "probe-ok" || res.GetStorageSealMode() != "k8s_readonly_probe" || !res.GetOwnershipVerified() {
+			t.Fatalf("expected ok probe response, got %+v", res)
+		}
+	})
+}

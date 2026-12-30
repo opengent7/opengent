@@ -1322,7 +1322,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			return
 		}
 		req := m.ProbeInstanceStorageSeal
-		if req.GetInstanceId() == "" {
+		if strings.TrimSpace(req.GetInstanceId()) == "" {
 			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
 				Payload: &tunnelv1.AgentMessage_ProbeInstanceStorageSealResult{
 					ProbeInstanceStorageSealResult: &tunnelv1.ProbeInstanceStorageSealResponse{

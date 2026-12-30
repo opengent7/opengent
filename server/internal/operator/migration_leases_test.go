@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -56,12 +57,36 @@ func (f *fakeOpSealer) ReleaseSeal(_ context.Context, _ *tunnelv1.VerifySourceVo
 	return SourceVolumeSealReport{SealedCRUID: "cr-uid-1"}, nil
 }
 
+type fakeOpProber struct {
+	calls int
+	resp  *tunnelv1.ProbeInstanceStorageSealResponse
+	err   error
+}
+
+func (f *fakeOpProber) InspectInstanceResourcesReadOnly(_ context.Context, req *tunnelv1.ProbeInstanceStorageSealRequest) (*tunnelv1.ProbeInstanceStorageSealResponse, error) {
+	f.calls++
+	if f.err != nil {
+		return nil, f.err
+	}
+	if f.resp != nil {
+		cp := proto.Clone(f.resp).(*tunnelv1.ProbeInstanceStorageSealResponse)
+		cp.RequestId = req.GetRequestId()
+		return cp, nil
+	}
+	return &tunnelv1.ProbeInstanceStorageSealResponse{
+		RequestId:       req.GetRequestId(),
+		Ok:              true,
+		StorageSealMode: "k8s_readonly_probe",
+	}, nil
+}
+
 func TestOperatorMigrationLeaseAndSealHandlers(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	a := &Agent{logger: logger}
 	sender := &opCaptureSender{}
 	a.SetSender(sender)
-	a.SetMigrationHandlers(nil, &fakeOpSealer{identityMismatch: true})
+	prober := &fakeOpProber{}
+	a.SetMigrationHandlers(prober, &fakeOpSealer{identityMismatch: true})
 
 	ctx := context.Background()
 	a.HandleControl(ctx, &tunnelv1.ControlMessage{
@@ -111,6 +136,34 @@ func TestOperatorMigrationLeaseAndSealHandlers(t *testing.T) {
 	res := sender.msgs[2].GetResult()
 	if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
 		t.Fatalf("expected SOURCE_IDENTITY_MISMATCH, got %+v", res)
+	}
+	if prober.calls != 1 {
+		t.Fatalf("expected explicit fake prober to be invoked once, got %d", prober.calls)
+	}
+}
+
+func TestOperatorProbeNilProberFailsClosed(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	a := &Agent{logger: logger}
+	sender := &opCaptureSender{}
+	a.SetSender(sender)
+
+	ctx := context.Background()
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+			ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+				RequestId:  "probe-nil",
+				InstanceId: "ins_k1",
+			},
+		},
+	})
+	a.Wait()
+	if len(sender.msgs) != 1 {
+		t.Fatalf("expected 1 probe response, got %d", len(sender.msgs))
+	}
+	res := sender.msgs[0].GetProbeInstanceStorageSealResult()
+	if res == nil || res.GetOk() || res.GetRequestId() != "probe-nil" || res.GetErrorCode() != "STORAGE_SEAL_PROBER_UNSUPPORTED" {
+		t.Fatalf("expected fail-closed STORAGE_SEAL_PROBER_UNSUPPORTED when prober is nil, got %+v", res)
 	}
 }
 

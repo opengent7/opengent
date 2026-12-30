@@ -235,6 +235,7 @@ func RunNode(ctx context.Context, opts NodeOptions, logger *slog.Logger) error {
 	})
 	agent.CleanupOrphanBuilds(ctx)
 	agent.SetStateDir(opts.StateDir)
+	agent.SetMigrationHandlers(nodeagent.NewProviderStorageSealProber(prov), nil)
 	agent.SetImageGC(func(p nodeagent.ImageGCPolicy) {
 		prov.SetImageCachePolicy(docker.ImageCachePolicy{MaxBytes: p.MaxCacheBytes, MinIdle: p.MinIdle, MaxIdle: p.MaxIdle})
 	})
@@ -289,6 +290,7 @@ func runSSHNode(ctx context.Context, opts NodeOptions, st nodeagent.State, ca *x
 	go hostEgress.Watch(ctx, filepath.Join(opts.EgressDir, "policy.json"))
 	agent := nodeagent.New(prov, version.Version, logger.With("node_id", st.NodeID))
 	agent.SetStateDir(opts.StateDir)
+	agent.SetMigrationHandlers(nodeagent.NewProviderStorageSealProber(prov), nil)
 	agent.SetEgress(writer)
 	agent.SetFirewallHealth(hostFirewallNotRequiredHealth)
 	agent.SetImageGC(func(p nodeagent.ImageGCPolicy) { prov.SetRootfsUnreferencedTTL(p.RootfsTTL) })
