@@ -46,6 +46,7 @@ import {
   getOIDCVerificationInfo,
   getSessionEpoch,
   isSigningOut,
+  PRE_LOGOUT_TIMEOUT_MS,
   primeBootSession,
   restoreSession,
   setSessionCacheClearer,
@@ -1102,6 +1103,107 @@ describe("boot session priming", () => {
       expect(api.session.accessToken).toBe("intab_during_inflight");
     } finally {
       mocks.setTokens.mockReset();
+    }
+  });
+});
+
+describe("preLogoutBeforeAuth bounded timeout", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    clearLocallyLoggedOut();
+    const { api } = await import("~/api/client");
+    (api.session as { accessToken?: string }).accessToken = undefined;
+  });
+
+  it("caps a blackholed pre-logout in signIn at 5s while preserving unconfirmedPreviousLogout and lock serialization", async () => {
+    const tokenA = `h.${btoa(JSON.stringify({ sub: "usr_a", sid: "sid_a" })).replaceAll("=", "")}.s`;
+    const tokenB = `h.${btoa(JSON.stringify({ sub: "usr_b", sid: "sid_b" })).replaceAll("=", "")}.s`;
+    const { api } = await import("~/api/client");
+    mocks.logout.mockResolvedValueOnce(undefined);
+    mocks.login.mockResolvedValueOnce({ access_token: tokenA, must_change_password: false });
+    await signIn("a@acme.test", "secret-a");
+    (api.session as { accessToken?: string }).accessToken = tokenA;
+    vi.clearAllMocks();
+
+    vi.useFakeTimers();
+    let resolveLogin: (() => void) | undefined;
+    try {
+      const { withPlatformRefreshLock } = await import("~/features/auth/crossTab");
+      let logoutSignal: AbortSignal | undefined;
+      mocks.logout.mockImplementationOnce(
+        (opts: { signal?: AbortSignal }) =>
+          new Promise<void>((_resolve, reject) => {
+            logoutSignal = opts.signal;
+            opts.signal?.addEventListener("abort", () => reject(opts.signal?.reason));
+          }),
+      );
+      mocks.login.mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            const finish = () => resolve({ access_token: tokenB, must_change_password: false });
+            resolveLogin = finish;
+            setTimeout(finish, 150);
+          }),
+      );
+
+      const start = Date.now();
+      const loginPromise = signIn("b@acme.test", "secret");
+      let waiterAcquiredAt = -1;
+      const waiterPromise = withPlatformRefreshLock(async () => {
+        waiterAcquiredAt = Date.now() - start;
+        return "tab2";
+      });
+
+      await vi.advanceTimersByTimeAsync(PRE_LOGOUT_TIMEOUT_MS - 1);
+      expect(logoutSignal?.aborted).toBe(false);
+      expect(mocks.login).not.toHaveBeenCalled();
+      expect(waiterAcquiredAt).toBe(-1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      expect(logoutSignal?.aborted).toBe(true);
+      expect((logoutSignal?.reason as { name?: string } | undefined)?.name).toBe("TimeoutError");
+      expect(isLocallyLoggedOut()).toBe(true);
+      expect(mocks.login).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(150);
+      await expect(loginPromise).resolves.toEqual({
+        mustChangePassword: false,
+        unconfirmedPreviousLogout: true,
+      });
+      await expect(waiterPromise).resolves.toBe("tab2");
+      expect(waiterAcquiredAt).toBe(PRE_LOGOUT_TIMEOUT_MS + 150);
+      expect(isLocallyLoggedOut()).toBe(false);
+      expect(mocks.logout).toHaveBeenCalledWith(
+        expect.objectContaining({ body: { expected_sid: "sid_a" } }),
+      );
+    } finally {
+      resolveLogin?.();
+      vi.useRealTimers();
+    }
+  });
+
+  it("caps a blackholed pre-logout in startSSOLogin at 5s and records unconfirmed notice with sentinel preserved", async () => {
+    const tokenA = `h.${btoa(JSON.stringify({ sub: "usr_a", sid: "sid_sso" })).replaceAll("=", "")}.s`;
+    const { api } = await import("~/api/client");
+    mocks.logout.mockResolvedValueOnce(undefined);
+    mocks.login.mockResolvedValueOnce({ access_token: tokenA, must_change_password: false });
+    await signIn("a@acme.test", "secret-a");
+    (api.session as { accessToken?: string }).accessToken = tokenA;
+    vi.clearAllMocks();
+
+    vi.useFakeTimers();
+    try {
+      mocks.logout.mockImplementationOnce(() => new Promise<void>(() => {}));
+
+      const ssoPromise = startSSOLogin("acme", "/admin/t/acme/instances");
+      await vi.advanceTimersByTimeAsync(PRE_LOGOUT_TIMEOUT_MS);
+      const url = await ssoPromise;
+      expect(url).toContain("/api/v1/auth/oidc/acme/authorize?");
+      expect(consumeUnconfirmedPreviousLogoutNotice()).toBe(true);
+      expect(isLocallyLoggedOut()).toBe(true);
+    } finally {
+      clearLocallyLoggedOut();
+      vi.useRealTimers();
     }
   });
 });

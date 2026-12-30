@@ -1,6 +1,6 @@
 import { createClient } from "@opengent/sdk";
 import { expect, it, vi, afterEach } from "vite-plus/test";
-import { withPlatformRefreshLock } from "./crossTab";
+import { LOCK_TIMEOUT_MS, LOCK_WAIT_TIMEOUT_MS, withPlatformRefreshLock } from "./crossTab";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -88,3 +88,84 @@ it.each(["web", "fallback"])(
     expect(commits).toEqual(["second"]);
   },
 );
+
+it("bounds fallbackLockTail wait time at LOCK_WAIT_TIMEOUT_MS without breaking mutex exclusivity", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("navigator", {});
+
+  let releaseHolder!: () => void;
+  const holderDone = new Promise<void>((resolve) => {
+    releaseHolder = resolve;
+  });
+  let holderSignal!: AbortSignal;
+  const order: string[] = [];
+
+  const holder = expect(
+    withPlatformRefreshLock(async (signal) => {
+      holderSignal = signal;
+      order.push("holder:start");
+      await holderDone;
+      signal.throwIfAborted();
+      order.push("holder:commit");
+    }),
+  ).rejects.toMatchObject({ name: "TimeoutError" });
+
+  const waiter2Callback = vi.fn(async () => {
+    order.push("waiter2");
+  });
+  const waiter2 = expect(withPlatformRefreshLock(waiter2Callback)).rejects.toMatchObject({
+    name: "TimeoutError",
+  });
+
+  await vi.advanceTimersByTimeAsync(30_000);
+  const waiter3Callback = vi.fn(async () => {
+    order.push("waiter3");
+    return "third";
+  });
+  const waiter3 = withPlatformRefreshLock(waiter3Callback);
+
+  await vi.advanceTimersByTimeAsync(LOCK_TIMEOUT_MS - 30_000);
+  expect(holderSignal.aborted).toBe(true);
+  expect(waiter2Callback).not.toHaveBeenCalled();
+  expect(waiter3Callback).not.toHaveBeenCalled();
+
+  await vi.advanceTimersByTimeAsync(LOCK_WAIT_TIMEOUT_MS - LOCK_TIMEOUT_MS);
+  await waiter2;
+  expect(waiter2Callback).not.toHaveBeenCalled();
+  expect(waiter3Callback).not.toHaveBeenCalled();
+  expect(order).toEqual(["holder:start"]);
+
+  releaseHolder();
+  await holder;
+  await expect(waiter3).resolves.toBe("third");
+  expect(waiter3Callback).toHaveBeenCalledTimes(1);
+  expect(order).toEqual(["holder:start", "waiter3"]);
+});
+
+it("aborts Web Locks wait request at LOCK_WAIT_TIMEOUT_MS when lock is never granted", async () => {
+  vi.useFakeTimers();
+  let capturedSignal: AbortSignal | undefined;
+  const locks = {
+    request: vi.fn(
+      (_name: string, options: LockOptions, _fn: () => Promise<void>) =>
+        new Promise<void>((_resolve, reject) => {
+          capturedSignal = options.signal;
+          options.signal?.addEventListener("abort", () => reject(options.signal?.reason));
+        }),
+    ),
+  };
+  vi.stubGlobal("navigator", { locks });
+
+  const fn = vi.fn(async () => "never");
+  const pending = expect(withPlatformRefreshLock(fn)).rejects.toMatchObject({
+    name: "TimeoutError",
+  });
+
+  await vi.advanceTimersByTimeAsync(LOCK_WAIT_TIMEOUT_MS - 1);
+  expect(capturedSignal?.aborted).toBe(false);
+
+  await vi.advanceTimersByTimeAsync(1);
+  expect(capturedSignal?.aborted).toBe(true);
+  await pending;
+  expect(fn).not.toHaveBeenCalled();
+});

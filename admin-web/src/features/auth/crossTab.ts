@@ -242,8 +242,10 @@ export function consumeSSOV1ReturnNonceFromLocation(): boolean {
 }
 
 let fallbackLockTail: Promise<void> = Promise.resolve();
+let fallbackLockDepth = 0;
 
-const LOCK_TIMEOUT_MS = 75_000;
+export const LOCK_TIMEOUT_MS = 75_000;
+export const LOCK_WAIT_TIMEOUT_MS = 90_000;
 
 async function runBounded<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const controller = new AbortController();
@@ -269,7 +271,7 @@ export async function withPlatformRefreshLock<T>(
     const timer = setTimeout(
       () =>
         controller.abort(new DOMException("Authentication lock wait timed out", "TimeoutError")),
-      90_000,
+      LOCK_WAIT_TIMEOUT_MS,
     );
     try {
       return await locks.request(PLATFORM_REFRESH_LOCK_NAME, { signal: controller.signal }, () => {
@@ -281,15 +283,39 @@ export async function withPlatformRefreshLock<T>(
     }
   }
   const prev = fallbackLockTail;
+  const needsWait = fallbackLockDepth > 0;
+  fallbackLockDepth += 1;
   let release!: () => void;
   fallbackLockTail = new Promise<void>((resolve) => {
     release = resolve;
   });
-  await prev;
+  const finishLink = () => {
+    fallbackLockDepth -= 1;
+    release();
+  };
+  if (needsWait) {
+    let waitTimer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        waitTimer = setTimeout(
+          () => reject(new DOMException("Authentication lock wait timed out", "TimeoutError")),
+          LOCK_WAIT_TIMEOUT_MS,
+        );
+        void prev.then(() => {
+          clearTimeout(waitTimer);
+          resolve();
+        });
+      });
+    } catch (err) {
+      clearTimeout(waitTimer);
+      void prev.finally(finishLink);
+      throw err;
+    }
+  }
   try {
     return await runBounded(fn);
   } finally {
-    release();
+    finishLink();
   }
 }
 
