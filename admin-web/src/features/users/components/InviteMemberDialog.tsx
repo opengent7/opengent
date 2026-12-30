@@ -39,7 +39,7 @@ import {
 import { Spinner } from "~/components/ui/spinner";
 import { projectKeys } from "~/features/projects/api";
 import { ProjectCheckboxList } from "~/features/projects/components/ProjectCheckboxList";
-import { tenantProjectsQuery } from "~/features/tenants/api";
+import { tenantKeys, tenantProjectsQuery } from "~/features/tenants/api";
 import { userKeys } from "~/features/users/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useDirtyGuard } from "~/hooks/useDirtyGuard";
@@ -72,7 +72,20 @@ export function InviteMemberDialog({ tenant, open, onOpenChange }: InviteMemberD
   });
   const invite = useApiMutation({
     mutationFn: (v: Values) => api.members.inviteTenant({ path: { tenant }, body: v }),
-    invalidate: [userKeys.members(tenant), userKeys.invitations(tenant), projectKeys.list(tenant)],
+    invalidateFilters: (vars, result) => [
+      { queryKey: userKeys.members(tenant) },
+      { queryKey: userKeys.invitations(tenant) },
+      ...(result.status === "joined" && vars.project_ids.length > 0
+        ? [
+            { queryKey: projectKeys.list(tenant), exact: true },
+            { queryKey: tenantKeys.activeProjectWithMemberProbe(tenant), exact: true },
+            ...vars.project_ids.flatMap((pid) => [
+              { queryKey: projectKeys.detail(tenant, pid), exact: true },
+              { queryKey: projectKeys.members(tenant, pid) },
+            ]),
+          ]
+        : []),
+    ],
     success: (r) => {
       if (r.status === "invited" && !r.email_sent) return undefined;
       return r.status === "joined" ? t("users:invite.joined") : t("users:invite.invited");

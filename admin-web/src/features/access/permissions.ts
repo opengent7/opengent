@@ -58,6 +58,18 @@ const TENANT_ADMIN_ACTIONS: ReadonlySet<Action> = new Set([
   "settings.view",
 ]);
 
+const managedProjectSets = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+function hasManagedProject(ids: readonly string[], projectId: string): boolean {
+  if (ids.length <= 4 || !Object.isFrozen(ids)) return ids.includes(projectId);
+  let set = managedProjectSets.get(ids);
+  if (!set) {
+    set = new Set(ids);
+    managedProjectSets.set(ids, set);
+  }
+  return set.has(projectId);
+}
+
 export function isTenantAdmin(a: TenantAccess): boolean {
   return a.isSuperAdmin || a.tenantRole === "tenant_admin";
 }
@@ -72,14 +84,21 @@ export function can(a: TenantAccess, action: Action, resource?: { projectId?: st
     case "resource_usage.view":
       return (
         a.managedProjectIds.length > 0 &&
-        (resource?.projectId === undefined || a.managedProjectIds.includes(resource.projectId))
+        (resource?.projectId === undefined ||
+          hasManagedProject(a.managedProjectIds, resource.projectId))
       );
     case "project.manage":
-      return resource?.projectId !== undefined && a.managedProjectIds.includes(resource.projectId);
+      return (
+        resource?.projectId !== undefined &&
+        hasManagedProject(a.managedProjectIds, resource.projectId)
+      );
     case "custom_images.view":
       return a.managedProjectIds.length > 0;
     case "custom_image.manage":
-      return resource?.projectId !== undefined && a.managedProjectIds.includes(resource.projectId);
+      return (
+        resource?.projectId !== undefined &&
+        hasManagedProject(a.managedProjectIds, resource.projectId)
+      );
     case "audit.view":
       return a.tenantRole === "auditor";
     case "model_gateway_policy.read":
@@ -113,7 +132,9 @@ export function tenantAccess(
     isSuperAdmin: me.user.is_super_admin,
     tenantRole,
     viaPlatform: me.user.is_super_admin && tenantRole !== "tenant_admin",
-    managedProjectIds: projects.filter((p) => p.my_role === "project_admin").map((p) => p.id),
+    managedProjectIds: Object.freeze(
+      projects.filter((p) => p.my_role === "project_admin").map((p) => p.id),
+    ),
   };
 }
 

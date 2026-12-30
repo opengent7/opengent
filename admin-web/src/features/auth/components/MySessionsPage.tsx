@@ -18,6 +18,33 @@ import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type Session = components["schemas"]["Session"];
 
+const MAX_REVOKE_CONCURRENCY = 6;
+
+export async function runSettledWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<unknown>,
+): Promise<{ succeeded: number; failed: number }> {
+  let succeeded = 0;
+  let failed = 0;
+  let nextIndex = 0;
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex;
+      nextIndex += 1;
+      try {
+        await task(items[index]!);
+        succeeded += 1;
+      } catch {
+        failed += 1;
+      }
+    }
+  });
+  await Promise.all(workers);
+  return { succeeded, failed };
+}
+
 export function MySessionsPage() {
   const { t } = useTranslation(["auth", "common"]);
   const { formatDateTime } = useTimeZoneFormats();
@@ -38,12 +65,12 @@ export function MySessionsPage() {
   const revokeOthers = async () => {
     const targets = items.filter((s) => !s.current);
     if (targets.length === 0) return;
-    const results = await Promise.allSettled(
-      targets.map((s) => api.me.revokeMySession({ path: { session: s.id } })),
+    const { succeeded, failed } = await runSettledWithConcurrency(
+      targets,
+      MAX_REVOKE_CONCURRENCY,
+      (s) => api.me.revokeMySession({ path: { session: s.id } }),
     );
     await queryClient.invalidateQueries({ queryKey: meKeys.sessions() });
-    const succeeded = results.filter((r) => r.status === "fulfilled").length;
-    const failed = results.length - succeeded;
     if (failed === 0) {
       toast.add({
         type: "success",
