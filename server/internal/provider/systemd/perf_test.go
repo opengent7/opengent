@@ -2,10 +2,13 @@ package systemd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -150,7 +153,7 @@ func TestSystemdBatch200UnitsMixedAndChunking(t *testing.T) {
 	}
 	run := func(_ context.Context, name string, args ...string) ([]byte, error) {
 		spawns.Add(1)
-		if name != "systemctl" || len(args) < 2 || args[0] != "show" || args[1] != "--property=Id,ActiveState" {
+		if name != "systemctl" || len(args) < 2 || args[0] != "show" || args[1] != systemctlShowUnitProps {
 			return nil, fmt.Errorf("unexpected cmd: %s %v", name, args)
 		}
 		var sb strings.Builder
@@ -164,13 +167,21 @@ func TestSystemdBatch200UnitsMixedAndChunking(t *testing.T) {
 			}
 			first = false
 			state := "inactive"
+			pid := "0"
+			inv := ""
 			if active[u] {
 				state = "active"
+				pid = "1234"
+				inv = "inv-" + u
 			}
 			sb.WriteString("Id=")
 			sb.WriteString(u)
 			sb.WriteString("\nActiveState=")
 			sb.WriteString(state)
+			sb.WriteString("\nMainPID=")
+			sb.WriteString(pid)
+			sb.WriteString("\nInvocationID=")
+			sb.WriteString(inv)
 			sb.WriteByte('\n')
 		}
 		return []byte(sb.String()), nil
@@ -266,4 +277,290 @@ func TestSystemdVolumeUsageCancel10kTree(t *testing.T) {
 	if elapsed > 500*time.Millisecond {
 		t.Fatalf("VolumeUsage(cancelled) took %v, expected prompt exit", elapsed)
 	}
+}
+
+type benchUnitMeta struct {
+	state string
+	pid   string
+	inv   string
+}
+
+func formatSystemctlShowProps(units []string, props []string, meta map[string]benchUnitMeta) []byte {
+	var sb strings.Builder
+	for i, u := range units {
+		if i > 0 {
+			sb.WriteByte('\n')
+		}
+		m, ok := meta[u]
+		if !ok {
+			m = benchUnitMeta{state: "inactive", pid: "0"}
+		}
+		for _, prop := range props {
+			switch prop {
+			case "Id":
+				sb.WriteString("Id=")
+				sb.WriteString(u)
+				sb.WriteByte('\n')
+			case "ActiveState":
+				sb.WriteString("ActiveState=")
+				sb.WriteString(m.state)
+				sb.WriteByte('\n')
+			case "MainPID":
+				sb.WriteString("MainPID=")
+				sb.WriteString(m.pid)
+				sb.WriteByte('\n')
+			case "InvocationID":
+				sb.WriteString("InvocationID=")
+				sb.WriteString(m.inv)
+				sb.WriteByte('\n')
+			}
+		}
+	}
+	return []byte(sb.String())
+}
+
+func benchDataProtectedProvider(tb testing.TB, n int, needsToken bool, realSpawn bool, spawnDelay time.Duration) (*Provider, *atomic.Int64) {
+	tb.Helper()
+	var trueBin string
+	if realSpawn {
+		var err error
+		trueBin, err = exec.LookPath("true")
+		if err != nil {
+			tb.Skipf("true binary not found for real OS spawn benchmark: %v", err)
+		}
+	}
+	base := tb.TempDir()
+	dataDir := filepath.Join(base, "data")
+	instancesDir := filepath.Join(dataDir, "instances")
+	if err := os.MkdirAll(instancesDir, 0o700); err != nil {
+		tb.Fatal(err)
+	}
+	identBase := filepath.Join(base, "identity")
+	if err := os.MkdirAll(identBase, 0o700); err != nil {
+		tb.Fatal(err)
+	}
+
+	var spawns atomic.Int64
+	meta := make(map[string]benchUnitMeta, n)
+	recs := make(map[string]record, n)
+	identDirs := make(map[string]string, n)
+
+	for i := range n {
+		id := fmt.Sprintf("ins_%04d", i)
+		dir := filepath.Join(instancesDir, id)
+		for _, sub := range []string{dir, filepath.Join(dir, "home"), filepath.Join(dir, "workspace")} {
+			if err := os.MkdirAll(sub, 0o700); err != nil {
+				tb.Fatal(err)
+			}
+		}
+		owner, err := inspectData(dir, dataOwnership{
+			Instance:   id,
+			Tenant:     "tnt_bench",
+			Slot:       i,
+			Generation: 0,
+			Owner:      "op_bench",
+		})
+		if err != nil {
+			tb.Fatal(err)
+		}
+		b, err := json.Marshal(owner)
+		if err != nil {
+			tb.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, dataOwnerFile), b, 0o600); err != nil {
+			tb.Fatal(err)
+		}
+
+		identDir := filepath.Join(identBase, id)
+		if err := os.Mkdir(identDir, 0o700); err != nil {
+			tb.Fatal(err)
+		}
+		if needsToken {
+			if err := os.WriteFile(filepath.Join(identDir, ".needs-token"), []byte("1"), 0o600); err != nil {
+				tb.Fatal(err)
+			}
+		}
+		identDirs[dir] = identDir
+
+		recs[id] = record{
+			Slot:        i,
+			TenantID:    "tnt_bench",
+			CPUMillis:   1000,
+			MemoryBytes: 1 << 30,
+			Data:        &owner,
+		}
+		meta[UnitName(id)] = benchUnitMeta{
+			state: "active",
+			pid:   strconv.Itoa(10000 + i),
+			inv:   fmt.Sprintf("inv-%04d", i),
+		}
+	}
+
+	run := func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		spawns.Add(1)
+		if realSpawn {
+			if err := exec.CommandContext(ctx, trueBin).Run(); err != nil {
+				return nil, err
+			}
+		} else if spawnDelay > 0 {
+			timer := time.NewTimer(spawnDelay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		} else if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if name != "systemctl" || len(args) == 0 || args[0] != "show" {
+			return nil, nil
+		}
+		var props []string
+		var units []string
+		for _, a := range args[1:] {
+			if p, ok := strings.CutPrefix(a, "--property="); ok {
+				props = strings.Split(p, ",")
+				continue
+			}
+			if strings.HasPrefix(a, "-") {
+				continue
+			}
+			units = append(units, a)
+		}
+		return formatSystemctlShowProps(units, props, meta), nil
+	}
+
+	p, err := New(Options{DataDir: dataDir, UnitDir: filepath.Join(base, "units"), Run: run})
+	if err != nil {
+		tb.Fatal(err)
+	}
+	p.recs = recs
+	p.openIdentity = func(_ string, dir string, _ record, _ int) (*os.Root, error) {
+		return os.OpenRoot(identDirs[dir])
+	}
+	return p, &spawns
+}
+
+func BenchmarkSystemdListDataProtectedHealthy500RealSpawn(b *testing.B) {
+	p, spawns := benchDataProtectedProvider(b, 500, false, true, 0)
+	ctx := context.Background()
+	spawns.Store(0)
+	b.ResetTimer()
+	for range b.N {
+		list, err := p.List(ctx)
+		if err != nil || len(list) != 500 {
+			b.Fatalf("List = (%d, %v)", len(list), err)
+		}
+		for _, st := range list {
+			if st.State != docker.StateRunning || st.Detail != "active" {
+				b.Fatalf("unexpected status %+v, want running/active", st)
+			}
+		}
+	}
+	b.ReportMetric(float64(spawns.Load())/float64(b.N), "spawns/op")
+}
+
+func BenchmarkSystemdListDataProtectedNeedsToken1000RealSpawn(b *testing.B) {
+	p, spawns := benchDataProtectedProvider(b, 1000, true, true, 0)
+	ctx := context.Background()
+	spawns.Store(0)
+	b.ResetTimer()
+	for range b.N {
+		list, err := p.List(ctx)
+		if err != nil || len(list) != 1000 {
+			b.Fatalf("List = (%d, %v)", len(list), err)
+		}
+		for _, st := range list {
+			if st.State != docker.StateRunning || st.Detail != docker.DetailIdentityMissing {
+				b.Fatalf("unexpected status %+v, want running/%s", st, docker.DetailIdentityMissing)
+			}
+		}
+	}
+	b.ReportMetric(float64(spawns.Load())/float64(b.N), "spawns/op")
+}
+
+func BenchmarkSystemdListDataProtectedHealthy500InMemory(b *testing.B) {
+	p, spawns := benchDataProtectedProvider(b, 500, false, false, 0)
+	ctx := context.Background()
+	spawns.Store(0)
+	b.ResetTimer()
+	for range b.N {
+		list, err := p.List(ctx)
+		if err != nil || len(list) != 500 {
+			b.Fatalf("List = (%d, %v)", len(list), err)
+		}
+		for _, st := range list {
+			if st.State != docker.StateRunning || st.Detail != "active" {
+				b.Fatalf("unexpected status %+v, want running/active", st)
+			}
+		}
+	}
+	b.ReportMetric(float64(spawns.Load())/float64(b.N), "spawns/op")
+}
+
+func BenchmarkSystemdListDataProtectedNeedsToken1000InMemory(b *testing.B) {
+	p, spawns := benchDataProtectedProvider(b, 1000, true, false, 0)
+	ctx := context.Background()
+	spawns.Store(0)
+	b.ResetTimer()
+	for range b.N {
+		list, err := p.List(ctx)
+		if err != nil || len(list) != 1000 {
+			b.Fatalf("List = (%d, %v)", len(list), err)
+		}
+		for _, st := range list {
+			if st.State != docker.StateRunning || st.Detail != docker.DetailIdentityMissing {
+				b.Fatalf("unexpected status %+v, want running/%s", st, docker.DetailIdentityMissing)
+			}
+		}
+	}
+	b.ReportMetric(float64(spawns.Load())/float64(b.N), "spawns/op")
+}
+
+func BenchmarkSystemdListDataProtectedSlowSystemctl500(b *testing.B) {
+	p, spawns := benchDataProtectedProvider(b, 500, false, false, 2*time.Millisecond)
+	ctx := context.Background()
+	spawns.Store(0)
+	b.ResetTimer()
+	for range b.N {
+		list, err := p.List(ctx)
+		if err != nil || len(list) != 500 {
+			b.Fatalf("List = (%d, %v)", len(list), err)
+		}
+		for _, st := range list {
+			if st.State != docker.StateRunning || st.Detail != "active" {
+				b.Fatalf("unexpected status %+v, want running/active", st)
+			}
+		}
+	}
+	b.ReportMetric(float64(spawns.Load())/float64(b.N), "spawns/op")
+}
+
+func BenchmarkSystemdListDataProtectedCancelMidBatch1000(b *testing.B) {
+	p, spawns := benchDataProtectedProvider(b, 1000, true, false, 0)
+	baseRun := p.o.Run
+	var iterSpawns atomic.Int64
+	var cancelFunc context.CancelFunc
+	p.o.Run = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+		n := iterSpawns.Add(1)
+		out, err := baseRun(ctx, name, args...)
+		if n == 4 && cancelFunc != nil {
+			cancelFunc()
+		}
+		return out, err
+	}
+	spawns.Store(0)
+	b.ResetTimer()
+	for range b.N {
+		iterSpawns.Store(0)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancelFunc = cancel
+		_, err := p.List(ctx)
+		cancel()
+		if err != nil && !errors.Is(err, context.Canceled) {
+			b.Fatalf("List unexpected err = %v", err)
+		}
+	}
+	b.ReportMetric(float64(spawns.Load())/float64(b.N), "spawns/op")
 }

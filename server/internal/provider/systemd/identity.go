@@ -30,6 +30,23 @@ type invocation struct {
 	id  string
 }
 
+const defaultIdentityVerifyTimeout = 2 * time.Second
+
+func (p *Provider) verifyTimeout() time.Duration {
+	if p.identityVerifyTimeout > 0 {
+		return p.identityVerifyTimeout
+	}
+	return defaultIdentityVerifyTimeout
+}
+
+func parseInvocation(activeState, mainPID, invocationID string) (invocation, bool) {
+	pid, err := strconv.ParseUint(mainPID, 10, 31)
+	if activeState != "active" || err != nil || pid == 0 || invocationID == "" {
+		return invocation{}, false
+	}
+	return invocation{pid: strconv.FormatUint(pid, 10), id: invocationID}, true
+}
+
 func (p *Provider) runningInvocation(ctx context.Context, instance string) (invocation, error) {
 	out, err := p.o.Run(ctx, "systemctl", "show", "--property=ActiveState,MainPID,InvocationID", UnitName(instance))
 	if err != nil {
@@ -42,11 +59,11 @@ func (p *Provider) runningInvocation(ctx context.Context, instance string) (invo
 			props[k] = v
 		}
 	}
-	pid, err := strconv.ParseUint(props["MainPID"], 10, 31)
-	if props["ActiveState"] != "active" || err != nil || pid == 0 || props["InvocationID"] == "" {
+	inv, ok := parseInvocation(props["ActiveState"], props["MainPID"], props["InvocationID"])
+	if !ok {
 		return invocation{}, errors.New("identity delivery requires an active SSH unit with a verifiable invocation")
 	}
-	return invocation{strconv.FormatUint(pid, 10), props["InvocationID"]}, nil
+	return inv, nil
 }
 
 func (p *Provider) deliverIdentity(ctx context.Context, instance string, r record, token, pin string) error {
@@ -154,11 +171,8 @@ func reservedToken(dir *os.Root, owner *syscall.Stat_t) ([]byte, error) {
 	return nil, nil
 }
 
-func (p *Provider) identityMissing(ctx context.Context, instance string, r record) bool {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	run, err := p.runningInvocation(ctx, instance)
-	if err != nil {
+func (p *Provider) identityCandidateMissing(instance string, r record, run invocation) bool {
+	if r.Data == nil {
 		return false
 	}
 	dir, err := p.openIdentity(run.pid, p.instanceDir(instance), r, p.identity(r).RuntimeUID)
@@ -170,7 +184,10 @@ func (p *Provider) identityMissing(ctx context.Context, instance string, r recor
 	if err != nil {
 		return false
 	}
-	owner := info.Sys().(*syscall.Stat_t)
+	owner, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return false
+	}
 	needs, err := identityFile(dir, runtimeagent.NeedsTokenFile, owner)
 	if err != nil || needs == nil {
 		return false
@@ -179,6 +196,19 @@ func (p *Provider) identityMissing(ctx context.Context, instance string, r recor
 		return false
 	}
 	if err := verifyData(p.instanceDir(instance), *r.Data); err != nil {
+		return false
+	}
+	return true
+}
+
+func (p *Provider) identityMissing(ctx context.Context, instance string, r record) bool {
+	ctx, cancel := context.WithTimeout(ctx, p.verifyTimeout())
+	defer cancel()
+	run, err := p.runningInvocation(ctx, instance)
+	if err != nil {
+		return false
+	}
+	if !p.identityCandidateMissing(instance, r, run) {
 		return false
 	}
 	current, err := p.runningInvocation(ctx, instance)
