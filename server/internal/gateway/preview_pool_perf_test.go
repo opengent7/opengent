@@ -208,7 +208,7 @@ func TestPreviewProxyLRUSubSecondAndStaleAccessSemantics(t *testing.T) {
 		poolA.lastUsedNano.Store(now - int64(9*time.Minute))
 		poolA.accessedNano.Store(now - int64(9*time.Minute) + int64(200*time.Millisecond))
 		poolB.lastUsedNano.Store(now - int64(4*time.Minute))
-		poolB.accessedNano.Store(0)
+		poolB.accessedNano.Store(now - int64(4*time.Minute))
 		p.poolMu.Unlock()
 
 		poolC := p.poolForWithGen(mk(instC), "local:1", true)
@@ -259,7 +259,110 @@ func TestPreviewProxyLRUSubSecondAndStaleAccessSemantics(t *testing.T) {
 		}
 	})
 
-	t.Run("periodic_1s_refresh_promotes_to_front_and_clears_accessed", func(t *testing.T) {
+	t.Run("repeated_subsecond_hits_preserve_latest_access_both_caps", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			perInst  bool
+			aLastHit bool
+		}{
+			{name: "maxPerInst_A_B_A_evicts_B", perInst: true, aLastHit: true},
+			{name: "maxPerInst_B_A_B_evicts_A", perInst: true, aLastHit: false},
+			{name: "maxGlobal_A_B_A_evicts_B", perInst: false, aLastHit: true},
+			{name: "maxGlobal_B_A_B_evicts_A", perInst: false, aLastHit: false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				p := newTestPreviewPoolProxy(t, cert, streams)
+				if tc.perInst {
+					p.maxPerInst = 2
+					p.maxGlobal = 10
+				} else {
+					p.maxPerInst = 10
+					p.maxGlobal = 2
+				}
+				inst := ids.New(ids.Instance)
+				mk := func(idx int) previewRoute {
+					if tc.perInst {
+						return previewRoute{
+							Route: Route{InstanceID: inst, NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+							port:  3200 + idx,
+						}
+					}
+					return previewRoute{
+						Route: Route{InstanceID: fmt.Sprintf("ins_%026d", idx), NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+						port:  5173,
+					}
+				}
+				routeA, routeB, routeC := mk(1), mk(2), mk(3)
+				poolA := p.poolForWithGen(routeA, "local:1", true)
+				time.Sleep(time.Millisecond)
+				poolB := p.poolForWithGen(routeB, "local:1", true)
+				time.Sleep(time.Millisecond)
+
+				if tc.aLastHit {
+					_ = p.poolForWithGen(routeA, "local:1", true)
+					time.Sleep(time.Millisecond)
+					_ = p.poolForWithGen(routeB, "local:1", true)
+					time.Sleep(time.Millisecond)
+					_ = p.poolForWithGen(routeA, "local:1", true)
+				} else {
+					_ = p.poolForWithGen(routeB, "local:1", true)
+					time.Sleep(time.Millisecond)
+					_ = p.poolForWithGen(routeA, "local:1", true)
+					time.Sleep(time.Millisecond)
+					_ = p.poolForWithGen(routeB, "local:1", true)
+				}
+				time.Sleep(time.Millisecond)
+				poolC := p.poolForWithGen(routeC, "local:1", true)
+				assertPreviewPoolInvariants(t, p)
+
+				p.poolMu.RLock()
+				hasA := p.pools[poolA.key] == poolA
+				hasB := p.pools[poolB.key] == poolB
+				hasC := p.pools[poolC.key] == poolC
+				p.poolMu.RUnlock()
+
+				if tc.aLastHit {
+					if !hasA || hasB || !hasC || !poolB.invalidated.Load() {
+						t.Fatalf("A->B->A wrong victim: hasA=%v hasB=%v hasC=%v invB=%v", hasA, hasB, hasC, poolB.invalidated.Load())
+					}
+				} else {
+					if hasA || !hasB || !hasC || !poolA.invalidated.Load() {
+						t.Fatalf("B->A->B wrong victim: hasA=%v hasB=%v hasC=%v invA=%v", hasA, hasB, hasC, poolA.invalidated.Load())
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("recordAccessedNano_monotonic_under_concurrent_updates", func(t *testing.T) {
+		pool := &previewTransportPool{}
+		pool.accessedNano.Store(100)
+		const workers = 8
+		const perWorker = 500
+		var wg sync.WaitGroup
+		for w := range workers {
+			wg.Add(1)
+			go func(id int) {
+				defer wg.Done()
+				for step := range perWorker {
+					ts := int64(200 + step*workers + id)
+					recordAccessedNano(pool, ts)
+					recordAccessedNano(pool, ts-50)
+					if got := pool.accessedNano.Load(); got < ts {
+						t.Errorf("accessedNano regressed below %d: got %d", ts, got)
+						return
+					}
+				}
+			}(w)
+		}
+		wg.Wait()
+		wantMax := int64(200 + (perWorker-1)*workers + (workers - 1))
+		if got := pool.accessedNano.Load(); got != wantMax {
+			t.Fatalf("final accessedNano = %d, want %d", got, wantMax)
+		}
+	})
+
+	t.Run("periodic_1s_refresh_promotes_to_front_and_advances_accessed", func(t *testing.T) {
 		p := newTestPreviewPoolProxy(t, cert, streams)
 		p.maxPerInst = 10
 		p.maxGlobal = 10
@@ -295,11 +398,11 @@ func TestPreviewProxyLRUSubSecondAndStaleAccessSemantics(t *testing.T) {
 		if frontGlobal != poolA || frontInst != poolA {
 			t.Fatalf("expected poolA at front of both LRUs, got global=%v inst=%v (poolB=%v)", frontGlobal == poolA, frontInst == poolA, frontGlobal == poolB)
 		}
-		if poolA.accessedNano.Load() != 0 {
-			t.Fatalf("expected accessedNano reset after periodic refresh, got %d", poolA.accessedNano.Load())
-		}
 		if poolA.lastUsedNano.Load() <= old {
 			t.Fatalf("expected lastUsedNano advanced after refresh: old=%d new=%d", old, poolA.lastUsedNano.Load())
+		}
+		if poolA.accessedNano.Load() < poolA.lastUsedNano.Load() {
+			t.Fatalf("expected accessedNano monotonic >= lastUsedNano after refresh: acc=%d last=%d", poolA.accessedNano.Load(), poolA.lastUsedNano.Load())
 		}
 	})
 }
@@ -387,9 +490,17 @@ func TestPreviewProxyMonotonicClockFallbackAndMidLRUSweep(t *testing.T) {
 		}
 
 		midIdx2 := 8
+		activeCert.Store(&cert1)
+		if !p.verifyPoolGeneration(pools[midIdx2], routes[midIdx2]) {
+			t.Fatal("expected verifyPoolGeneration to pass after restoring cert1 before tunnel gen bump")
+		}
 		localStreams.gen.Store("local:2")
 		if p.verifyPoolGeneration(pools[midIdx2], routes[midIdx2]) {
 			t.Fatal("expected verifyPoolGeneration to fail after tunnel generation bump")
+		}
+		if !pools[midIdx2].invalidated.Load() || !p.hasPendingInvalidated.Load() {
+			t.Fatalf("expected tunnel-gen mid pool invalidated and pending flag set: inv=%v pending=%v",
+				pools[midIdx2].invalidated.Load(), p.hasPendingInvalidated.Load())
 		}
 		now2 := p.monotonicNowNano()
 		p.lastSweepNano.Store(now2 - int64(2*instancePoolSweepInterval))
@@ -427,7 +538,9 @@ func TestPreviewProxyMonotonicClockFallbackAndMidLRUSweep(t *testing.T) {
 		expiredNano := now - int64(instancePoolIdleEvictAfter) - int64(time.Second)
 		p.poolMu.Lock()
 		for i := expiredCount - 1; i >= 0; i-- {
-			pools[i].lastUsedNano.Store(expiredNano - int64(expiredCount-i))
+			ts := expiredNano - int64(expiredCount-i)
+			pools[i].lastUsedNano.Store(ts)
+			pools[i].accessedNano.Store(ts)
 			p.globalLRU.MoveToBack(pools[i].globalElem)
 			if instSet := p.poolsByInst[pools[i].key.instanceID]; instSet != nil {
 				instSet.lru.MoveToBack(pools[i].instElem)
@@ -556,8 +669,10 @@ func TestPreviewProxySweepClosesIdleConnectionsOutsidePoolMu(t *testing.T) {
 			pool := p.poolForWithGen(pr, "local:1", true)
 			now := p.monotonicNowNano()
 			if mode == "tail_expiry" {
+				expired := now - int64(instancePoolIdleEvictAfter) - int64(time.Second)
 				p.poolMu.Lock()
-				pool.lastUsedNano.Store(now - int64(instancePoolIdleEvictAfter) - int64(time.Second))
+				pool.lastUsedNano.Store(expired)
+				pool.accessedNano.Store(expired)
 				p.poolMu.Unlock()
 			} else {
 				streams.gen.Store("local:2")
@@ -776,8 +891,10 @@ func TestPreviewProxyPoolLifecycleAndBoundaryMatrix(t *testing.T) {
 		assertPreviewPoolInvariants(t, p)
 
 		now := p.monotonicNowNano()
+		expired := now - int64(instancePoolIdleEvictAfter) - int64(time.Second)
 		p.poolMu.Lock()
-		pCertRot.lastUsedNano.Store(now - int64(instancePoolIdleEvictAfter) - int64(time.Second))
+		pCertRot.lastUsedNano.Store(expired)
+		pCertRot.accessedNano.Store(expired)
 		p.poolMu.Unlock()
 		pFresh := p.poolForWithGen(baseRoute(5173, 2, "nod_2"), "local:1", true)
 		if pFresh == pCertRot || !pCertRot.invalidated.Load() {
@@ -812,5 +929,140 @@ func TestPreviewProxyPoolLifecycleAndBoundaryMatrix(t *testing.T) {
 			t.Fatalf("empty-LRU sweep did not advance lastSweepNano: got %d want %d", p.lastSweepNano.Load(), later)
 		}
 		assertPreviewPoolInvariants(t, p)
+	})
+
+	t.Run("idle_expiry_respects_accessedNano_in_direct_lookup_tail_sweep_and_pending_scan", func(t *testing.T) {
+		t.Run("direct_lookup_reuses_pool_with_fresh_accessedNano", func(t *testing.T) {
+			p := newTestPreviewPoolProxy(t, cert1, streams)
+			r := previewRoute{
+				Route: Route{InstanceID: ids.New(ids.Instance), NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+				port:  5173,
+			}
+			pool := p.poolForWithGen(r, "local:1", true)
+			now := p.monotonicNowNano()
+			p.poolMu.Lock()
+			pool.lastUsedNano.Store(now - int64(instancePoolIdleEvictAfter) - int64(500*time.Millisecond))
+			pool.accessedNano.Store(now - int64(instancePoolIdleEvictAfter) + int64(400*time.Millisecond))
+			p.poolMu.Unlock()
+
+			got := p.poolForWithGen(r, "local:1", true)
+			if got != pool || pool.invalidated.Load() {
+				t.Fatalf("direct lookup prematurely evicted pool with fresh accessedNano: same=%v inv=%v", got == pool, pool.invalidated.Load())
+			}
+			assertPreviewPoolInvariants(t, p)
+		})
+
+		t.Run("tail_sweep_promotes_fresh_accessed_tail_and_evicts_expired_pool_behind_it", func(t *testing.T) {
+			p := newTestPreviewPoolProxy(t, cert1, streams)
+			mk := func(idx int) previewRoute {
+				return previewRoute{
+					Route: Route{InstanceID: fmt.Sprintf("ins_%026d", idx), NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+					port:  5173,
+				}
+			}
+			subSecFresh := p.poolForWithGen(mk(1), "local:1", true)
+			genExpired := p.poolForWithGen(mk(2), "local:1", true)
+			fresh := p.poolForWithGen(mk(3), "local:1", true)
+
+			now := p.monotonicNowNano()
+			base := now - int64(instancePoolIdleEvictAfter) - int64(500*time.Millisecond)
+			p.poolMu.Lock()
+			subSecFresh.lastUsedNano.Store(base)
+			subSecFresh.accessedNano.Store(base + int64(900*time.Millisecond))
+			genExpired.lastUsedNano.Store(base + int64(200*time.Millisecond))
+			genExpired.accessedNano.Store(base + int64(200*time.Millisecond))
+			fresh.lastUsedNano.Store(now - int64(time.Minute))
+			fresh.accessedNano.Store(now - int64(time.Minute))
+			p.globalLRU.MoveToFront(subSecFresh.globalElem)
+			p.globalLRU.MoveToFront(genExpired.globalElem)
+			p.globalLRU.MoveToFront(fresh.globalElem)
+			p.poolMu.Unlock()
+			assertPreviewPoolInvariants(t, p)
+
+			p.lastSweepNano.Store(now - int64(2*instancePoolSweepInterval))
+			p.maybeSweepIdlePools(now)
+			assertPreviewPoolInvariants(t, p)
+
+			p.poolMu.RLock()
+			hasSubSec := p.pools[subSecFresh.key] == subSecFresh
+			hasExpired := p.pools[genExpired.key] == genExpired
+			hasFresh := p.pools[fresh.key] == fresh
+			p.poolMu.RUnlock()
+			if !hasSubSec || subSecFresh.invalidated.Load() {
+				t.Fatalf("tail sweep wrongly evicted subSecFresh: has=%v inv=%v", hasSubSec, subSecFresh.invalidated.Load())
+			}
+			if hasExpired || !genExpired.invalidated.Load() {
+				t.Fatalf("tail sweep missed genExpired masked behind subSecFresh: has=%v inv=%v", hasExpired, genExpired.invalidated.Load())
+			}
+			if !hasFresh || fresh.invalidated.Load() {
+				t.Fatalf("tail sweep wrongly evicted fresh: has=%v inv=%v", hasFresh, fresh.invalidated.Load())
+			}
+			if subSecFresh.lastUsedNano.Load() != base+int64(900*time.Millisecond) {
+				t.Fatalf("expected subSecFresh promoted to accessedNano %d, got %d", base+int64(900*time.Millisecond), subSecFresh.lastUsedNano.Load())
+			}
+		})
+
+		t.Run("pending_invalidated_full_scan_respects_accessedNano", func(t *testing.T) {
+			localStreams := &benchCountingStreams{addr: "127.0.0.1:1"}
+			localStreams.gen.Store("local:1")
+			p := newTestPreviewPoolProxy(t, cert1, localStreams)
+			mk := func(idx int) previewRoute {
+				return previewRoute{
+					Route: Route{InstanceID: fmt.Sprintf("ins_%026d", idx), NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
+					port:  5173,
+				}
+			}
+			subSecFresh := p.poolForWithGen(mk(1), "local:1", true)
+			genExpired := p.poolForWithGen(mk(2), "local:1", true)
+			midInvRoute := mk(3)
+			midInv := p.poolForWithGen(midInvRoute, "local:1", true)
+			fresh := p.poolForWithGen(mk(4), "local:1", true)
+
+			now := p.monotonicNowNano()
+			base := now - int64(instancePoolIdleEvictAfter) - int64(500*time.Millisecond)
+			p.poolMu.Lock()
+			subSecFresh.lastUsedNano.Store(base)
+			subSecFresh.accessedNano.Store(base + int64(900*time.Millisecond))
+			genExpired.lastUsedNano.Store(base + int64(100*time.Millisecond))
+			genExpired.accessedNano.Store(base + int64(100*time.Millisecond))
+			midInv.lastUsedNano.Store(now - int64(2*time.Minute))
+			midInv.accessedNano.Store(now - int64(2*time.Minute))
+			fresh.lastUsedNano.Store(now - int64(time.Minute))
+			fresh.accessedNano.Store(now - int64(time.Minute))
+			p.globalLRU.MoveToFront(subSecFresh.globalElem)
+			p.globalLRU.MoveToFront(genExpired.globalElem)
+			p.globalLRU.MoveToFront(midInv.globalElem)
+			p.globalLRU.MoveToFront(fresh.globalElem)
+			p.poolMu.Unlock()
+			assertPreviewPoolInvariants(t, p)
+
+			localStreams.gen.Store("local:2")
+			if p.verifyPoolGeneration(midInv, midInvRoute) {
+				t.Fatal("expected midInv invalidated on tunnel gen bump")
+			}
+
+			p.lastSweepNano.Store(now - int64(2*instancePoolSweepInterval))
+			p.maybeSweepIdlePools(now)
+			assertPreviewPoolInvariants(t, p)
+
+			p.poolMu.RLock()
+			hasSubSec := p.pools[subSecFresh.key] == subSecFresh
+			hasExpired := p.pools[genExpired.key] == genExpired
+			hasMidInv := p.pools[midInv.key] == midInv
+			hasFresh := p.pools[fresh.key] == fresh
+			p.poolMu.RUnlock()
+			if !hasSubSec || subSecFresh.invalidated.Load() {
+				t.Fatalf("pending full scan wrongly evicted subSecFresh: has=%v inv=%v", hasSubSec, subSecFresh.invalidated.Load())
+			}
+			if hasExpired || !genExpired.invalidated.Load() {
+				t.Fatalf("pending full scan missed genExpired: has=%v inv=%v", hasExpired, genExpired.invalidated.Load())
+			}
+			if hasMidInv || !midInv.invalidated.Load() {
+				t.Fatalf("pending full scan missed midInv: has=%v inv=%v", hasMidInv, midInv.invalidated.Load())
+			}
+			if !hasFresh || fresh.invalidated.Load() {
+				t.Fatalf("pending full scan wrongly evicted fresh: has=%v inv=%v", hasFresh, fresh.invalidated.Load())
+			}
+		})
 	})
 }

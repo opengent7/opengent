@@ -66,6 +66,7 @@ func BenchmarkPreviewProxyMaybeSweepIdlePools(b *testing.B) {
 				pool := p.poolForWithGen(routes[i], "local:1", true)
 				p.poolMu.Lock()
 				pool.lastUsedNano.Store(expiredNano)
+				pool.accessedNano.Store(expiredNano)
 				if pool.globalElem != nil {
 					p.globalLRU.MoveToBack(pool.globalElem)
 				}
@@ -98,6 +99,7 @@ func BenchmarkPreviewProxyMaybeSweepIdlePools(b *testing.B) {
 			p.poolMu.Lock()
 			for _, pool := range p.pools {
 				pool.lastUsedNano.Store(expiredNano)
+				pool.accessedNano.Store(expiredNano)
 			}
 			p.poolMu.Unlock()
 			p.lastSweepNano.Store(sweepReady)

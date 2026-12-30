@@ -654,9 +654,30 @@ func (p *previewProxy) markPoolInvalidated(pool *previewTransportPool) {
 	p.hasPendingInvalidated.Store(true)
 }
 
+func recordAccessedNano(pool *previewTransportPool, nowNano int64) {
+	for {
+		prev := pool.accessedNano.Load()
+		if nowNano <= prev {
+			return
+		}
+		if pool.accessedNano.CompareAndSwap(prev, nowNano) {
+			return
+		}
+	}
+}
+
+func effectiveLastUsedNano(pool *previewTransportPool) int64 {
+	return max(pool.lastUsedNano.Load(), pool.accessedNano.Load())
+}
+
 func (p *previewProxy) touchPoolFrontLocked(pool *previewTransportPool, touchNano int64) {
-	pool.lastUsedNano.Store(touchNano)
-	pool.accessedNano.Store(0)
+	eff := max(touchNano, pool.accessedNano.Load())
+	if eff < p.lastLRUTouchNano {
+		eff = p.lastLRUTouchNano
+	}
+	p.lastLRUTouchNano = eff
+	pool.lastUsedNano.Store(eff)
+	recordAccessedNano(pool, eff)
 	if pool.globalElem != nil {
 		p.globalLRU.MoveToFront(pool.globalElem)
 	}
@@ -681,7 +702,11 @@ func moveElemByTimestamp(l *list.List, elem *list.Element, ts int64) {
 }
 
 func (p *previewProxy) promotePoolToTimestampLocked(pool *previewTransportPool, ts int64) {
+	if ts > p.lastLRUTouchNano {
+		p.lastLRUTouchNano = ts
+	}
 	pool.lastUsedNano.Store(ts)
+	recordAccessedNano(pool, ts)
 	moveElemByTimestamp(&p.globalLRU, pool.globalElem, ts)
 	if instSet := p.poolsByInst[pool.key.instanceID]; instSet != nil {
 		moveElemByTimestamp(&instSet.lru, pool.instElem, ts)
@@ -700,14 +725,12 @@ func (p *previewProxy) evictLRUVictimLocked(lru *list.List, touchNano int64) *pr
 			p.removePoolLocked(victim)
 			return victim
 		}
-		if acc := victim.accessedNano.Swap(0); acc != 0 {
-			last := victim.lastUsedNano.Load()
-			if acc < last {
-				acc = last
-			}
-			if acc > touchNano {
-				acc = touchNano
-			}
+		last := victim.lastUsedNano.Load()
+		acc := victim.accessedNano.Load()
+		if acc > touchNano {
+			acc = touchNano
+		}
+		if acc > last {
 			if prev := back.Prev(); prev != nil && acc >= prev.Value.(*previewTransportPool).lastUsedNano.Load() {
 				p.promotePoolToTimestampLocked(victim, acc)
 				continue
@@ -736,13 +759,7 @@ func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamG
 				if !cur.invalidated.Load() {
 					last := cur.lastUsedNano.Load()
 					if nowNano-last < int64(instancePoolTouchInterval) {
-						if cur.accessedNano.Load() == 0 {
-							acc := nowNano
-							if acc < last {
-								acc = last
-							}
-							cur.accessedNano.Store(acc)
-						}
+						recordAccessedNano(cur, nowNano)
 						p.maybeSweepIdlePools(nowNano)
 						return cur
 					}
@@ -766,12 +783,12 @@ func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamG
 	touchNano := p.monotonicLRUTouchNanoLocked()
 	if cur := p.pools[key]; cur != nil {
 		if !cur.invalidated.Load() {
-			last := cur.lastUsedNano.Load()
-			if time.Duration(touchNano-last) <= instancePoolIdleEvictAfter {
-				if touchNano-last >= int64(instancePoolTouchInterval) {
+			effLast := effectiveLastUsedNano(cur)
+			if time.Duration(touchNano-effLast) <= instancePoolIdleEvictAfter {
+				if touchNano-cur.lastUsedNano.Load() >= int64(instancePoolTouchInterval) {
 					p.touchPoolFrontLocked(cur, touchNano)
-				} else if cur.accessedNano.Load() == 0 {
-					cur.accessedNano.Store(touchNano)
+				} else {
+					recordAccessedNano(cur, touchNano)
 				}
 				p.poolMu.Unlock()
 				p.maybeSweepIdlePools(touchNano)
@@ -844,6 +861,7 @@ func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamG
 		cert:         cert,
 	}
 	pool.lastUsedNano.Store(touchNano)
+	pool.accessedNano.Store(touchNano)
 	pool.transport = &http.Transport{
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return p.dialWithPool(ctx, pool, network, addr)
@@ -886,9 +904,12 @@ func (p *previewProxy) maybeSweepIdlePools(nowNano int64) {
 	if !p.hasPendingInvalidated.Load() {
 		p.poolMu.RLock()
 		back := p.globalLRU.Back()
-		needsSweep := p.hasPendingInvalidated.Load() ||
-			(back != nil && (back.Value.(*previewTransportPool).invalidated.Load() ||
-				time.Duration(nowNano-back.Value.(*previewTransportPool).lastUsedNano.Load()) > instancePoolIdleEvictAfter))
+		needsSweep := p.hasPendingInvalidated.Load()
+		if !needsSweep && back != nil {
+			tail := back.Value.(*previewTransportPool)
+			needsSweep = tail.invalidated.Load() ||
+				time.Duration(nowNano-tail.lastUsedNano.Load()) > instancePoolIdleEvictAfter
+		}
 		p.poolMu.RUnlock()
 		if !needsSweep {
 			return
@@ -898,27 +919,60 @@ func (p *previewProxy) maybeSweepIdlePools(nowNano int64) {
 	p.poolMu.Lock()
 	if p.hasPendingInvalidated.Swap(false) {
 		for _, candidate := range p.pools {
-			if candidate.invalidated.Load() || time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
+			if candidate.invalidated.Load() {
 				if stale == nil {
 					stale = make([]*previewTransportPool, 0, min(len(p.pools), 16))
 				}
 				p.removePoolLocked(candidate)
 				stale = append(stale, candidate)
+				continue
+			}
+			eff := effectiveLastUsedNano(candidate)
+			if time.Duration(nowNano-eff) > instancePoolIdleEvictAfter {
+				if stale == nil {
+					stale = make([]*previewTransportPool, 0, min(len(p.pools), 16))
+				}
+				p.removePoolLocked(candidate)
+				stale = append(stale, candidate)
+			} else if time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
+				p.promotePoolToTimestampLocked(candidate, eff)
 			}
 		}
 	} else {
-		for elem := p.globalLRU.Back(); elem != nil; {
-			prev := elem.Prev()
-			candidate := elem.Value.(*previewTransportPool)
-			if !candidate.invalidated.Load() && time.Duration(nowNano-candidate.lastUsedNano.Load()) <= instancePoolIdleEvictAfter {
+		maxPromotions := p.globalLRU.Len()
+		promotions := 0
+		for {
+			elem := p.globalLRU.Back()
+			if elem == nil {
 				break
+			}
+			candidate := elem.Value.(*previewTransportPool)
+			if candidate.invalidated.Load() {
+				if stale == nil {
+					stale = make([]*previewTransportPool, 0, min(len(p.pools), 16))
+				}
+				p.removePoolLocked(candidate)
+				stale = append(stale, candidate)
+				continue
+			}
+			last := candidate.lastUsedNano.Load()
+			if time.Duration(nowNano-last) <= instancePoolIdleEvictAfter {
+				break
+			}
+			eff := max(last, candidate.accessedNano.Load())
+			if time.Duration(nowNano-eff) <= instancePoolIdleEvictAfter {
+				if promotions >= maxPromotions {
+					break
+				}
+				promotions++
+				p.promotePoolToTimestampLocked(candidate, eff)
+				continue
 			}
 			if stale == nil {
 				stale = make([]*previewTransportPool, 0, min(len(p.pools), 16))
 			}
 			p.removePoolLocked(candidate)
 			stale = append(stale, candidate)
-			elem = prev
 		}
 	}
 	p.publishDirtyShardsLocked()
