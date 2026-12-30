@@ -27,6 +27,43 @@ import (
 	"github.com/opengent7/opengent/server/internal/telemetry"
 )
 
+func snapshotCaptureEpochsForTest(ctx context.Context, t *testing.T, st *store.Store, tenantID, suiteID string) (bool, eval.CaptureEpochSnapshot) {
+	t.Helper()
+	var (
+		plat  domain.ModelGatewaySettings
+		sec   domain.SecurityPolicy
+		suite sqlc.EvalSuite
+	)
+	if err := st.WithScope(ctx, store.Scope{TenantID: tenantID, ReadOnly: true}, func(q *sqlc.Queries) error {
+		rawPlat, err := q.GetModelGatewaySettings(ctx)
+		if err != nil {
+			return err
+		}
+		plat, err = domain.ParseModelGatewaySettings(rawPlat)
+		if err != nil {
+			return err
+		}
+		rawSec, err := q.GetTenantSecurityPolicy(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		sec, err = domain.ParseSecurityPolicy(rawSec)
+		if err != nil {
+			return err
+		}
+		suite, err = q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tenantID, ID: suiteID})
+		return err
+	}); err != nil {
+		t.Fatalf("snapshotCaptureEpochsForTest(%s, %s): %v", tenantID, suiteID, err)
+	}
+	allowed := domain.EffectiveEvalBodyCapture(plat, sec.ModelGatewayD129Switches, suite.CaptureEnabled)
+	return allowed, eval.CaptureEpochSnapshot{
+		PlatformBodyCaptureEpoch:   plat.BodyCaptureEpoch,
+		TenantEvalBodyCaptureEpoch: sec.EvalBodyCaptureEpoch,
+		SuiteCaptureEpoch:          suite.CaptureEpoch,
+	}
+}
+
 func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipeline(t *testing.T) {
 	const masterKeyB64 = "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
 	c := newClient(t, func(cfg *config.Server) { cfg.Secrets.MasterKey = masterKeyB64 })
@@ -159,13 +196,13 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("enable suiteB capture: %v", err)
 	}
 
-	allowedA, snapA, err := evalSvc.SnapshotCaptureEpochs(ctx, w.tenantA, suiteA)
-	if err != nil || !allowedA {
-		t.Fatalf("SnapshotCaptureEpochs A = (%v, %+v, %v)", allowedA, snapA, err)
+	allowedA, snapA := snapshotCaptureEpochsForTest(ctx, t, db, w.tenantA, suiteA)
+	if !allowedA {
+		t.Fatalf("snapshotCaptureEpochsForTest A = (%v, %+v)", allowedA, snapA)
 	}
-	allowedB, snapB, err := evalSvc.SnapshotCaptureEpochs(ctx, w.tenantB, suiteB)
-	if err != nil || !allowedB {
-		t.Fatalf("SnapshotCaptureEpochs B = (%v, %+v, %v)", allowedB, snapB, err)
+	allowedB, snapB := snapshotCaptureEpochsForTest(ctx, t, db, w.tenantB, suiteB)
+	if !allowedB {
+		t.Fatalf("snapshotCaptureEpochsForTest B = (%v, %+v)", allowedB, snapB)
 	}
 
 	vkRecorded, err := evalSvc.RecordEvalTrialPayload(ctx, eval.RecordEvalPayloadInput{
@@ -292,10 +329,7 @@ func TestEvalBodyCaptureThreeLevelPurgeEpochFenceSecretZeroLeakAndRecordingPipel
 		t.Fatalf("expected body_capture_epoch_fence metric >= 1, got %v", got)
 	}
 
-	_, snapA2, err := evalSvc.SnapshotCaptureEpochs(ctx, w.tenantA, suiteA)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, snapA2 := snapshotCaptureEpochsForTest(ctx, t, db, w.tenantA, suiteA)
 	if ok, err := evalSvc.RecordEvalTrialPayload(ctx, eval.RecordEvalPayloadInput{
 		TenantID: w.tenantA, SuiteID: suiteA, RunID: runA, TrialID: trialA,
 		RequestID: ids.New(ids.ModelRequest), CallerKind: domain.LLMCallerInstance,

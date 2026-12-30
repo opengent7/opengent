@@ -260,25 +260,6 @@ func evalPayloadPurpose(tenantID, trialID, requestID, field string) string {
 	return "eval_trial_payload:" + tenantID + ":" + trialID + ":" + requestID + ":" + field
 }
 
-type captureReadBatcher interface {
-	WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error
-}
-
-func runCaptureReadBatch(ctx context.Context, st Store, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
-	scope.ReadOnly = true
-	if b, ok := st.(captureReadBatcher); ok && b != nil {
-		return b.WithScopeReadBatch(ctx, scope, steps...)
-	}
-	return st.WithScope(ctx, scope, func(q *sqlc.Queries) error {
-		for _, step := range steps {
-			if err := step(q); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 func loadPlatformGatewaySettingsStep(ctx context.Context, dst *domain.ModelGatewaySettings) func(q *sqlc.Queries) error {
 	return func(q *sqlc.Queries) error {
 		rawPlat, err := q.GetModelGatewaySettings(ctx)
@@ -410,36 +391,6 @@ func (s *Service) SetSuiteCaptureEnabled(ctx context.Context, tenantID, suiteID,
 		return Suite{}, 0, fmt.Errorf("set eval suite capture_enabled %s: %w", suiteID, err)
 	}
 	return out, purgedCount, nil
-}
-
-func (s *Service) SnapshotCaptureEpochs(ctx context.Context, tenantID, suiteID string) (bool, CaptureEpochSnapshot, error) {
-	var (
-		plat  domain.ModelGatewaySettings
-		sec   domain.SecurityPolicy
-		suite sqlc.EvalSuite
-	)
-	err := runCaptureReadBatch(ctx, s.store, store.Scope{TenantID: tenantID, ReadOnly: true},
-		loadPlatformGatewaySettingsStep(ctx, &plat),
-		loadTenantSecurityPolicyStep(ctx, tenantID, &sec),
-		func(q *sqlc.Queries) error {
-			row, err := q.GetEvalSuite(ctx, sqlc.GetEvalSuiteParams{TenantID: tenantID, ID: suiteID})
-			if err != nil {
-				return err
-			}
-			suite = row
-			return nil
-		},
-	)
-	if err != nil {
-		return false, CaptureEpochSnapshot{}, fmt.Errorf("snapshot eval capture epochs: %w", err)
-	}
-	allowed := domain.EffectiveEvalBodyCapture(plat, sec.ModelGatewayD129Switches, suite.CaptureEnabled)
-	snap := CaptureEpochSnapshot{
-		PlatformBodyCaptureEpoch:   plat.BodyCaptureEpoch,
-		TenantEvalBodyCaptureEpoch: sec.EvalBodyCaptureEpoch,
-		SuiteCaptureEpoch:          suite.CaptureEpoch,
-	}
-	return allowed, snap, nil
 }
 
 func (s *Service) RecordEvalTrialPayload(ctx context.Context, in RecordEvalPayloadInput) (bool, error) {

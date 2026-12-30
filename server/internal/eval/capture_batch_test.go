@@ -28,7 +28,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
-	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/telemetry"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
@@ -476,13 +475,8 @@ type captureTestBaseStore struct {
 	pipelineTx bool
 
 	mu               sync.Mutex
-	withScopeScopes  []store.Scope
-	readBatchScopes  []store.Scope
 	batchQueryNames  [][]string
-	readBatchNames   [][]string
-	withScopeCalls   atomic.Int64
 	withScopeTxCalls atomic.Int64
-	readBatchCalls   atomic.Int64
 	sentBatches      atomic.Int64
 	openBatches      atomic.Int64
 	closedBatches    atomic.Int64
@@ -493,14 +487,10 @@ func (s *captureTestBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
 }
 
-func (s *captureTestBaseStore) WithScope(ctx context.Context, scope store.Scope, fn func(*sqlc.Queries) error) error {
+func (s *captureTestBaseStore) WithScope(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries) error) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	s.withScopeCalls.Add(1)
-	s.mu.Lock()
-	s.withScopeScopes = append(s.withScopeScopes, scope)
-	s.mu.Unlock()
 	s.addRTT(1)
 	err := fn(sqlc.New(&captureDirectDBTX{store: s}))
 	if err != nil {
@@ -510,14 +500,11 @@ func (s *captureTestBaseStore) WithScope(ctx context.Context, scope store.Scope,
 	return nil
 }
 
-func (s *captureTestBaseStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
+func (s *captureTestBaseStore) WithScopeTx(ctx context.Context, _ store.Scope, fn func(*sqlc.Queries, pgx.Tx) error) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeTxCalls.Add(1)
-	s.mu.Lock()
-	s.withScopeScopes = append(s.withScopeScopes, scope)
-	s.mu.Unlock()
 	s.addRTT(2)
 	var tx pgx.Tx
 	if s.pipelineTx {
@@ -535,36 +522,6 @@ type captureFallbackStore struct {
 	captureTestBaseStore
 }
 
-type captureReadBatchStore struct {
-	captureTestBaseStore
-}
-
-func (s *captureReadBatchStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
-	if len(steps) == 0 {
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	scope.ReadOnly = true
-	s.readBatchCalls.Add(1)
-	s.mu.Lock()
-	s.readBatchScopes = append(s.readBatchScopes, scope)
-	s.mu.Unlock()
-
-	return storetest.RunReadBatch(s.db, func(captured []storetest.CapturedQuery) error {
-		names := make([]string, 0, len(captured))
-		for _, q := range captured {
-			names = append(names, captureSQLName(q.SQL))
-		}
-		s.mu.Lock()
-		s.readBatchNames = append(s.readBatchNames, names)
-		s.mu.Unlock()
-		s.addRTT(1)
-		return nil
-	}, steps...)
-}
-
 type captureTxMode struct {
 	name       string
 	pipelineTx bool
@@ -574,33 +531,6 @@ func captureTxModes() []captureTxMode {
 	return []captureTxMode{
 		{name: "PipelineTx", pipelineTx: true},
 		{name: "Fallback", pipelineTx: false},
-	}
-}
-
-type captureReadMode struct {
-	name      string
-	readBatch bool
-	makeStore func(db *captureFakeDB) (Store, *captureTestBaseStore)
-}
-
-func captureReadModes() []captureReadMode {
-	return []captureReadMode{
-		{
-			name:      "WithScopeReadBatch",
-			readBatch: true,
-			makeStore: func(db *captureFakeDB) (Store, *captureTestBaseStore) {
-				st := &captureReadBatchStore{captureTestBaseStore: captureTestBaseStore{db: db}}
-				return st, &st.captureTestBaseStore
-			},
-		},
-		{
-			name:      "FallbackWithScope",
-			readBatch: false,
-			makeStore: func(db *captureFakeDB) (Store, *captureTestBaseStore) {
-				st := &captureFallbackStore{captureTestBaseStore: captureTestBaseStore{db: db}}
-				return st, &st.captureTestBaseStore
-			},
-		},
 	}
 }
 
@@ -1295,177 +1225,6 @@ func TestSetSuiteCaptureEnabled_BatchAndFallback(t *testing.T) {
 				}
 				if len(errMsgs) == 2 && errMsgs[0] != errMsgs[1] {
 					t.Fatalf("PipelineTx vs Fallback error parity mismatch:\npipeline: %q\nfallback: %q", errMsgs[0], errMsgs[1])
-				}
-			})
-		}
-	})
-}
-
-func TestSnapshotCaptureEpochs_BatchAndFallback(t *testing.T) {
-	t.Parallel()
-	wantOrder := []string{
-		"GetModelGatewaySettings",
-		"GetTenantSecurityPolicy",
-		"GetEvalSuite",
-	}
-
-	t.Run("parity_and_5_to_1_rtt", func(t *testing.T) {
-		t.Parallel()
-		cases := []struct {
-			name        string
-			suiteOn     bool
-			wantAllowed bool
-		}{
-			{name: "allowed_true", suiteOn: true, wantAllowed: true},
-			{name: "allowed_false", suiteOn: false, wantAllowed: false},
-		}
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				type result struct {
-					allowed bool
-					snap    CaptureEpochSnapshot
-				}
-				var results []result
-				for _, mode := range captureReadModes() {
-					t.Run(mode.name, func(t *testing.T) {
-						db := newHappyCaptureFakeDB(t, tc.suiteOn)
-						st, base := mode.makeStore(db)
-						svc := NewService(Options{Store: st})
-
-						allowed, snap, err := svc.SnapshotCaptureEpochs(context.Background(), "tnt_1", "evs_1")
-						if err != nil {
-							t.Fatalf("SnapshotCaptureEpochs failed: %v", err)
-						}
-						wantSnap := CaptureEpochSnapshot{
-							PlatformBodyCaptureEpoch:   7,
-							TenantEvalBodyCaptureEpoch: 11,
-							SuiteCaptureEpoch:          13,
-						}
-						if allowed != tc.wantAllowed || snap != wantSnap {
-							t.Fatalf("got (%v, %+v), want (%v, %+v)", allowed, snap, tc.wantAllowed, wantSnap)
-						}
-						if !slices.Equal(db.executedNames, wantOrder) {
-							t.Fatalf("executed order = %v, want %v", db.executedNames, wantOrder)
-						}
-						if mode.readBatch {
-							if base.readBatchCalls.Load() != 1 || base.withScopeCalls.Load() != 0 {
-								t.Fatalf("readBatch=%d withScope=%d, want 1/0", base.readBatchCalls.Load(), base.withScopeCalls.Load())
-							}
-							if base.rtts.Load() != 1 {
-								t.Fatalf("WithScopeReadBatch RTTs = %d, want 1", base.rtts.Load())
-							}
-							if len(base.readBatchScopes) != 1 || !base.readBatchScopes[0].ReadOnly || base.readBatchScopes[0].TenantID != "tnt_1" {
-								t.Fatalf("unexpected readBatchScopes: %+v", base.readBatchScopes)
-							}
-							if len(base.readBatchNames) != 1 || !slices.Equal(base.readBatchNames[0], wantOrder) {
-								t.Fatalf("readBatchNames = %v, want %v", base.readBatchNames, wantOrder)
-							}
-						} else {
-							if base.withScopeCalls.Load() != 1 || base.readBatchCalls.Load() != 0 {
-								t.Fatalf("withScope=%d readBatch=%d, want 1/0", base.withScopeCalls.Load(), base.readBatchCalls.Load())
-							}
-							if base.rtts.Load() != 5 {
-								t.Fatalf("FallbackWithScope RTTs = %d, want 5", base.rtts.Load())
-							}
-							if len(base.withScopeScopes) != 1 || !base.withScopeScopes[0].ReadOnly || base.withScopeScopes[0].TenantID != "tnt_1" {
-								t.Fatalf("unexpected withScopeScopes: %+v", base.withScopeScopes)
-							}
-						}
-						results = append(results, result{allowed: allowed, snap: snap})
-					})
-				}
-				if len(results) == 2 && results[0] != results[1] {
-					t.Fatalf("WithScopeReadBatch vs FallbackWithScope mismatch: %+v vs %+v", results[0], results[1])
-				}
-			})
-		}
-	})
-
-	t.Run("error_precedence_and_no_rows", func(t *testing.T) {
-		t.Parallel()
-		tenErr := errors.New("tenant err")
-		suiteErr := errors.New("suite err")
-		cases := []struct {
-			name        string
-			mutate      func(db *captureFakeDB)
-			wantErr     error
-			wantNotErr  error
-			wantMsgPart string
-		}{
-			{
-				name: "platform_no_rows_over_tenant_and_suite",
-				mutate: func(db *captureFakeDB) {
-					db.platformSettingsErr = pgx.ErrNoRows
-					db.tenantPolicyErr = tenErr
-					db.suiteErr = suiteErr
-				},
-				wantErr:    pgx.ErrNoRows,
-				wantNotErr: tenErr,
-			},
-			{
-				name: "platform_json_err_over_tenant_and_suite",
-				mutate: func(db *captureFakeDB) {
-					db.platformSettingsRaw = []byte(`{invalid`)
-					db.tenantPolicyErr = tenErr
-					db.suiteErr = suiteErr
-				},
-				wantNotErr:  tenErr,
-				wantMsgPart: "invalid character",
-			},
-			{
-				name: "tenant_json_err_over_suite",
-				mutate: func(db *captureFakeDB) {
-					db.tenantPolicyRaw = []byte(`{invalid`)
-					db.suiteErr = suiteErr
-				},
-				wantNotErr:  suiteErr,
-				wantMsgPart: "invalid character",
-			},
-			{
-				name: "suite_no_rows",
-				mutate: func(db *captureFakeDB) {
-					db.suiteRow = nil
-				},
-				wantErr: pgx.ErrNoRows,
-			},
-		}
-
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				var errMsgs []string
-				for _, mode := range captureReadModes() {
-					t.Run(mode.name, func(t *testing.T) {
-						db := newHappyCaptureFakeDB(t, true)
-						tc.mutate(db)
-						st, _ := mode.makeStore(db)
-						svc := NewService(Options{Store: st})
-
-						allowed, snap, err := svc.SnapshotCaptureEpochs(context.Background(), "tnt_1", "evs_1")
-						if err == nil {
-							t.Fatal("expected error, got nil")
-						}
-						if allowed || snap != (CaptureEpochSnapshot{}) {
-							t.Fatalf("expected zero values on error, got (%v, %+v)", allowed, snap)
-						}
-						if errors.Is(err, storetest.ErrBatchQueued) {
-							t.Fatalf("internal batch-queued sentinel leaked: %v", err)
-						}
-						if tc.wantErr != nil && !errors.Is(err, tc.wantErr) {
-							t.Fatalf("got err=%v, want errors.Is(%v)", err, tc.wantErr)
-						}
-						if tc.wantNotErr != nil && errors.Is(err, tc.wantNotErr) {
-							t.Fatalf("later error %v masked earlier error: %v", tc.wantNotErr, err)
-						}
-						if tc.wantMsgPart != "" && !strings.Contains(err.Error(), tc.wantMsgPart) {
-							t.Fatalf("error %q missing %q", err.Error(), tc.wantMsgPart)
-						}
-						errMsgs = append(errMsgs, err.Error())
-					})
-				}
-				if len(errMsgs) == 2 && errMsgs[0] != errMsgs[1] {
-					t.Fatalf("WithScopeReadBatch vs FallbackWithScope error parity mismatch:\nbatch:    %q\nfallback: %q", errMsgs[0], errMsgs[1])
 				}
 			})
 		}
