@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/migrationlease"
@@ -68,6 +69,10 @@ type Sender interface {
 	Send(ctx context.Context, msg *tunnelv1.AgentMessage) error
 }
 
+type sessionReconnector interface {
+	Reconnect() bool
+}
+
 const (
 	StateRunning  = "running"
 	StateStopped  = "stopped"
@@ -94,6 +99,8 @@ const (
 	maxMigrationControlConcurrency = 16
 	maxMigrationPerInstanceQueue   = 64
 	maxMigrationGlobalQueue        = 1024
+	maxPendingRevokeFences         = 4096
+	defaultMigrationRejectFallback = 50 * time.Millisecond
 )
 
 type migrationTaskKind uint8
@@ -104,22 +111,28 @@ const (
 	migrationTaskLeaseRevoke
 )
 
+type migrationLeaseKey struct {
+	instanceID string
+	leaseID    string
+}
+
 type migrationBarrierHandle struct {
-	done chan struct{}
-	err  error
+	leaseID string
+	done    chan struct{}
+	err     error
 }
 
 type migrationOpBarrier struct {
-	tailDone        <-chan struct{}
-	leaseSyncs      []*migrationBarrierHandle
-	saturatedRevoke bool
+	tailDone   <-chan struct{}
+	leaseSyncs []*migrationBarrierHandle
 }
 
 type migrationControlTask struct {
-	kind           migrationTaskKind
-	enqueuedSatSeq uint64
-	run            func() error
-	barrier        *migrationBarrierHandle
+	kind     migrationTaskKind
+	leaseID  string
+	fenceSeq uint64
+	run      func() error
+	barrier  *migrationBarrierHandle
 }
 
 type migrationInstanceQueue struct {
@@ -175,44 +188,49 @@ type Agent struct {
 	storeMu     sync.Mutex
 	resultStore ResultStore
 
-	mu                  sync.Mutex
-	leaderCtx           context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
-	sender              Sender
-	locks               map[string]*instanceLock
-	ensuring            map[string][]*inFlightEnsure
-	pendingWithdrawals  map[string]pendingWithdrawal
-	pendingResults      map[string]*trackedOperatorResult
-	lastResults         map[string]*trackedOperatorResult
-	storePendingIDs     map[string]struct{}
-	resultOrder         []string
-	resultOrderSet      map[string]struct{}
-	evictCursor0        int
-	evictCursor1        int
-	evictCursor2        int
-	trackedPendLen      int
-	trackedLastLen      int
-	trackedOrderLen     int
-	ambiguousStopIDs    map[string]struct{}
-	maxTracked          int
-	migrationLeases     *MigrationLeaseStore
-	sealProber          StorageSealProber
-	volumeSealer        SourceVolumeSealer
-	migControlLimit     int
-	migPerInstanceLimit int
-	migGlobalLimit      int
-	migQueues           map[string]*migrationInstanceQueue
-	migReady            []string
-	migReadyHead        int
-	migQueuedTotal      int
-	migWorkers          int
-	migRejectWorkers    int
-	migRejectQueue      []func()
-	migRejectHead       int
-	migSatSeq           uint64
-	saturatedRevokes    map[string]uint64
-	wgMu                sync.Mutex
-	wg                  sync.WaitGroup
-	reconcileMu         sync.RWMutex
+	mu                          sync.Mutex
+	leaderCtx                   context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
+	sender                      Sender
+	locks                       map[string]*instanceLock
+	ensuring                    map[string][]*inFlightEnsure
+	pendingWithdrawals          map[string]pendingWithdrawal
+	pendingResults              map[string]*trackedOperatorResult
+	lastResults                 map[string]*trackedOperatorResult
+	storePendingIDs             map[string]struct{}
+	resultOrder                 []string
+	resultOrderSet              map[string]struct{}
+	evictCursor0                int
+	evictCursor1                int
+	evictCursor2                int
+	trackedPendLen              int
+	trackedLastLen              int
+	trackedOrderLen             int
+	ambiguousStopIDs            map[string]struct{}
+	maxTracked                  int
+	migrationLeases             *MigrationLeaseStore
+	sealProber                  StorageSealProber
+	volumeSealer                SourceVolumeSealer
+	migControlLimit             int
+	migPerInstanceLimit         int
+	migGlobalLimit              int
+	migRejectLimit              int
+	migRejectFallbackTimeout    time.Duration
+	migQueues                   map[string]*migrationInstanceQueue
+	migReady                    []string
+	migReadyHead                int
+	migQueuedTotal              int
+	migWorkers                  int
+	migRejectWorkers            int
+	migRejectQueue              []func()
+	migRejectHead               int
+	migRejectSenderWedged       bool
+	migRejectDrops              atomic.Int64
+	pendingRevokeFences         map[migrationLeaseKey]uint64
+	pendingRevokeOverflow       map[string]uint64
+	pendingRevokeGlobalOverflow bool
+	wgMu                        sync.Mutex
+	wg                          sync.WaitGroup
+	reconcileMu                 sync.RWMutex
 
 	egressPolicy func(*tunnelv1.EgressPolicy)
 	egressProxy  func(context.Context) string
@@ -315,6 +333,9 @@ func (a *Agent) leaderContext() context.Context {
 }
 
 func (a *Agent) OnConnected() {
+	a.mu.Lock()
+	a.migRejectSenderWedged = false
+	a.mu.Unlock()
 	lctx := a.leaderContext()
 	a.wgMu.Lock()
 	if lctx.Err() != nil {
@@ -392,6 +413,11 @@ func (a *Agent) SetSender(s Sender) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sender = s
+	a.migRejectSenderWedged = false
+}
+
+func (a *Agent) MigrationRejectDrops() int64 {
+	return a.migRejectDrops.Load()
 }
 
 func (a *Agent) Wait() {
@@ -466,6 +492,114 @@ func (a *Agent) migrationGlobalQueueLimit() int {
 	return maxMigrationGlobalQueue
 }
 
+func (a *Agent) migrationRejectQueueLimit() int {
+	if a.migRejectLimit > 0 {
+		return a.migRejectLimit
+	}
+	return max(a.migrationControlLimit()*8, 64)
+}
+
+func (a *Agent) migrationRejectFallbackTimeout() time.Duration {
+	if a.migRejectFallbackTimeout > 0 {
+		return a.migRejectFallbackTimeout
+	}
+	return defaultMigrationRejectFallback
+}
+
+func (a *Agent) recordPendingRevokeLocked(instanceID, leaseID string, fenceSeq uint64) {
+	if instanceID == "" || leaseID == "" || fenceSeq == 0 {
+		return
+	}
+	if a.pendingRevokeFences == nil {
+		a.pendingRevokeFences = map[migrationLeaseKey]uint64{}
+	}
+	key := migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}
+	if cur, exists := a.pendingRevokeFences[key]; exists {
+		if fenceSeq > cur {
+			a.pendingRevokeFences[key] = fenceSeq
+		}
+		return
+	}
+	if len(a.pendingRevokeFences) < maxPendingRevokeFences {
+		a.pendingRevokeFences[key] = fenceSeq
+		return
+	}
+	if a.pendingRevokeOverflow == nil {
+		a.pendingRevokeOverflow = map[string]uint64{}
+	}
+	if cur, exists := a.pendingRevokeOverflow[instanceID]; exists {
+		if fenceSeq > cur {
+			a.pendingRevokeOverflow[instanceID] = fenceSeq
+		}
+		return
+	}
+	if len(a.pendingRevokeOverflow) < maxPendingRevokeFences {
+		a.pendingRevokeOverflow[instanceID] = fenceSeq
+		return
+	}
+	a.pendingRevokeGlobalOverflow = true
+}
+
+func (a *Agent) recordPendingRevoke(instanceID, leaseID string, fenceSeq uint64) {
+	a.mu.Lock()
+	a.recordPendingRevokeLocked(instanceID, leaseID, fenceSeq)
+	a.mu.Unlock()
+}
+
+func (a *Agent) clearPendingRevokeIfCovered(instanceID, leaseID string, fenceSeq uint64, isRevoke bool) {
+	if instanceID == "" || leaseID == "" || fenceSeq == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key := migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}
+	if cur, ok := a.pendingRevokeFences[key]; ok {
+		if (isRevoke && fenceSeq >= cur) || (!isRevoke && fenceSeq > cur) {
+			delete(a.pendingRevokeFences, key)
+		}
+	}
+}
+
+func (a *Agent) pendingRevokeFenceLocked(instanceID, leaseID string) uint64 {
+	if a.pendingRevokeGlobalOverflow {
+		return ^uint64(0)
+	}
+	var fence uint64
+	if instFence := a.pendingRevokeOverflow[instanceID]; instFence > fence {
+		fence = instFence
+	}
+	if leaseID != "" {
+		if leaseFence := a.pendingRevokeFences[migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}]; leaseFence > fence {
+			fence = leaseFence
+		}
+	}
+	return fence
+}
+
+func (a *Agent) pendingRevokeFence(instanceID, leaseID string) uint64 {
+	a.mu.Lock()
+	fence := a.pendingRevokeFenceLocked(instanceID, leaseID)
+	a.mu.Unlock()
+	return fence
+}
+
+func (a *Agent) pendingRevokeBlockReason(instanceID, leaseID string, fenceSeq uint64) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pendingRevokeGlobalOverflow {
+		return "migration lease revocation watermark overflow; refusing operation"
+	}
+	if instFence := a.pendingRevokeOverflow[instanceID]; instFence > 0 && (fenceSeq == 0 || fenceSeq <= instFence) {
+		return fmt.Sprintf("migration lease revocation backlog overflow (fence %d) for instance %s; refusing operation", instFence, instanceID)
+	}
+	if leaseID != "" {
+		if pendingFence := a.pendingRevokeFences[migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}]; pendingFence > 0 && (fenceSeq == 0 || fenceSeq <= pendingFence) {
+			return fmt.Sprintf("unpersisted migration lease revocation (fence %d) for lease %s; refusing operation", pendingFence, leaseID)
+		}
+	}
+	return ""
+}
+
 func (a *Agent) migrationTaskContext(sessionCtx context.Context) (context.Context, func()) {
 	if sessionCtx == nil {
 		sessionCtx = context.Background()
@@ -492,9 +626,6 @@ func (a *Agent) migrationBarrier(instanceID string) migrationOpBarrier {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	var b migrationOpBarrier
-	if _, sat := a.saturatedRevokes[instanceID]; sat {
-		b.saturatedRevoke = true
-	}
 	if q := a.migQueues[instanceID]; q != nil {
 		if q.tail != nil {
 			b.tailDone = q.tail.done
@@ -506,11 +637,10 @@ func (a *Agent) migrationBarrier(instanceID string) migrationOpBarrier {
 	return b
 }
 
-func (a *Agent) hasSaturatedRevoke(instanceID string) bool {
-	a.mu.Lock()
-	_, sat := a.saturatedRevokes[instanceID]
-	a.mu.Unlock()
-	return sat
+func (a *Agent) logMigrationRejectDrop(ctx context.Context, reason string) {
+	if a.logger != nil {
+		a.logger.WarnContext(ctx, "migration control reject queue saturated; failed to deliver error response", "reason", reason, "drops", a.migRejectDrops.Load())
+	}
 }
 
 func (a *Agent) dispatchMigrationReject(sessionCtx context.Context, msg *tunnelv1.AgentMessage) {
@@ -531,16 +661,54 @@ func (a *Agent) dispatchMigrationReject(sessionCtx context.Context, msg *tunnelv
 	}
 	a.mu.Lock()
 	limit := a.migrationControlLimit()
-	maxRejectBacklog := max(limit*8, 64)
+	maxRejectBacklog := a.migrationRejectQueueLimit()
 	if len(a.migRejectQueue)-a.migRejectHead >= maxRejectBacklog {
+		s := a.sender
+		wedged := a.migRejectSenderWedged
+		fallbackTimeout := a.migrationRejectFallbackTimeout()
 		a.mu.Unlock()
 		a.wgMu.Unlock()
+		if s == nil {
+			a.migRejectDrops.Add(1)
+			a.logMigrationRejectDrop(sessionCtx, "sender disconnected")
+			return
+		}
+		if !wedged {
+			baseCtx, cleanup := a.migrationTaskContext(sessionCtx)
+			fctx, fcancel := context.WithTimeout(baseCtx, fallbackTimeout)
+			err := s.Send(fctx, msg)
+			fcancel()
+			cleanup()
+			if err == nil {
+				return
+			}
+			a.mu.Lock()
+			if a.sender == s {
+				a.migRejectSenderWedged = true
+			}
+			a.mu.Unlock()
+			a.migRejectDrops.Add(1)
+			a.logMigrationRejectDrop(sessionCtx, err.Error())
+			if rc, ok := s.(sessionReconnector); ok {
+				rc.Reconnect()
+			}
+			return
+		}
+		a.migRejectDrops.Add(1)
+		a.logMigrationRejectDrop(sessionCtx, "sender wedged while reject queue saturated")
+		if rc, ok := s.(sessionReconnector); ok {
+			rc.Reconnect()
+		}
 		return
 	}
 	a.migRejectQueue = append(a.migRejectQueue, func() {
 		ctx, cleanup := a.migrationTaskContext(sessionCtx)
 		defer cleanup()
-		a.sendMigrationMsg(ctx, msg)
+		if err := a.sendMigrationMsgErr(ctx, msg); err == nil {
+			a.mu.Lock()
+			a.migRejectSenderWedged = false
+			a.mu.Unlock()
+		}
 	})
 	spawn := a.migRejectWorkers < limit
 	if spawn {
@@ -569,6 +737,7 @@ func (a *Agent) runMigrationRejectWorker() {
 		if a.migRejectHead >= len(a.migRejectQueue) {
 			a.migRejectQueue = a.migRejectQueue[:0]
 			a.migRejectHead = 0
+			a.migRejectSenderWedged = false
 			a.migRejectWorkers--
 			exitedCleanly = true
 			a.mu.Unlock()
@@ -591,7 +760,7 @@ func (a *Agent) runMigrationRejectWorker() {
 	}
 }
 
-func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID string, kind migrationTaskKind, fn func(syncCtx, replyCtx context.Context) error) bool {
+func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID, leaseID string, fenceSeq uint64, kind migrationTaskKind, fn func(syncCtx, replyCtx context.Context) error) bool {
 	if sessionCtx == nil {
 		sessionCtx = context.Background()
 	}
@@ -602,10 +771,12 @@ func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID s
 	if kind == migrationTaskNonCritical && sessionCtx.Err() != nil {
 		return true
 	}
-	barrier := &migrationBarrierHandle{done: make(chan struct{})}
+	barrier := &migrationBarrierHandle{leaseID: leaseID, done: make(chan struct{})}
 	task := &migrationControlTask{
-		kind:    kind,
-		barrier: barrier,
+		kind:     kind,
+		leaseID:  leaseID,
+		fenceSeq: fenceSeq,
+		barrier:  barrier,
 		run: func() error {
 			if kind == migrationTaskNonCritical {
 				taskCtx, cleanup := a.migrationTaskContext(sessionCtx)
@@ -648,11 +819,7 @@ func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID s
 	}
 	if qLen >= perInstLimit || a.migQueuedTotal >= globalLimit {
 		if kind == migrationTaskLeaseRevoke {
-			if a.saturatedRevokes == nil {
-				a.saturatedRevokes = map[string]uint64{}
-			}
-			a.migSatSeq++
-			a.saturatedRevokes[instanceID] = a.migSatSeq
+			a.recordPendingRevokeLocked(instanceID, leaseID, fenceSeq)
 		}
 		a.mu.Unlock()
 		a.wgMu.Unlock()
@@ -660,7 +827,6 @@ func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID s
 		close(barrier.done)
 		return false
 	}
-	task.enqueuedSatSeq = a.migSatSeq
 	if q == nil {
 		q = &migrationInstanceQueue{}
 		a.migQueues[instanceID] = q
@@ -691,10 +857,8 @@ func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID s
 }
 
 func (a *Agent) finishMigrationTaskLocked(instanceID string, task *migrationControlTask, taskErr error) {
-	if task != nil && task.kind != migrationTaskNonCritical && (taskErr == nil || errors.Is(taskErr, migrationlease.ErrStaleFence)) {
-		if satSeq, ok := a.saturatedRevokes[instanceID]; ok && task.enqueuedSatSeq >= satSeq {
-			delete(a.saturatedRevokes, instanceID)
-		}
+	if task != nil && task.kind == migrationTaskLeaseRevoke && taskErr != nil && !errors.Is(taskErr, migrationlease.ErrStaleFence) {
+		a.recordPendingRevokeLocked(instanceID, task.leaseID, task.fenceSeq)
 	}
 	cur := a.migQueues[instanceID]
 	if cur == nil {
@@ -934,8 +1098,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		}
 		run = func(ctx context.Context) error {
 			if delReq.GetMigrationLeaseId() != "" || migID != "" {
-				if prevMig.saturatedRevoke {
-					return &migrationlease.AuthError{Code: "MIGRATION_LEASE_SYNC_FAILED", Msg: "migration lease revocation backlog saturated; refusing delete"}
+				if reason := a.pendingRevokeBlockReason(instanceID, delReq.GetMigrationLeaseId(), delReq.GetMigrationFenceSeq()); reason != "" {
+					return &migrationlease.AuthError{Code: "MIGRATION_LEASE_SYNC_FAILED", Msg: reason}
 				}
 				if prevMig.tailDone != nil {
 					select {
@@ -953,7 +1117,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 					case <-ctx.Done():
 						return ctx.Err()
 					}
-					if b.err != nil && !errors.Is(b.err, migrationlease.ErrStaleFence) {
+					if b.err != nil && !errors.Is(b.err, migrationlease.ErrStaleFence) &&
+						(b.leaseID == "" || b.leaseID == delReq.GetMigrationLeaseId()) {
 						return &migrationlease.AuthError{Code: "MIGRATION_LEASE_SYNC_FAILED", Msg: fmt.Sprintf("preceding migration lease sync failed: %v", b.err)}
 					}
 				}
@@ -966,8 +1131,8 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 				if err := a.leaderContext().Err(); err != nil {
 					return err
 				}
-				if a.hasSaturatedRevoke(instanceID) {
-					return &migrationlease.AuthError{Code: "MIGRATION_LEASE_SYNC_FAILED", Msg: "migration lease revocation backlog saturated; refusing delete"}
+				if reason := a.pendingRevokeBlockReason(instanceID, delReq.GetMigrationLeaseId(), delReq.GetMigrationFenceSeq()); reason != "" {
+					return &migrationlease.AuthError{Code: "MIGRATION_LEASE_SYNC_FAILED", Msg: reason}
 				}
 				if code, aerr := leases.AuthorizeDelete(delReq); aerr != nil {
 					return &migrationlease.AuthError{Code: code, Msg: aerr.Error()}
@@ -1019,7 +1184,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			return
 		}
 		req := m.SyncMigrationLease
-		if req.GetInstanceId() == "" {
+		if req.GetInstanceId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
 			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
 				Payload: &tunnelv1.AgentMessage_SyncMigrationLeaseResult{
 					SyncMigrationLeaseResult: &tunnelv1.SyncMigrationLeaseResult{
@@ -1036,7 +1201,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		if req.GetRevoke() {
 			kind = migrationTaskLeaseRevoke
 		}
-		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), kind, func(syncCtx, replyCtx context.Context) error {
+		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), kind, func(syncCtx, replyCtx context.Context) error {
 			return a.handleSyncMigrationLease(syncCtx, replyCtx, req)
 		}) {
 			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
@@ -1068,7 +1233,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			})
 			return
 		}
-		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), migrationTaskNonCritical, func(ctx, _ context.Context) error {
+		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), "", 0, migrationTaskNonCritical, func(ctx, _ context.Context) error {
 			a.handleProbeInstanceStorageSeal(ctx, req)
 			return nil
 		}) {
@@ -1104,7 +1269,7 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 			})
 			return
 		}
-		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), migrationTaskNonCritical, func(ctx, _ context.Context) error {
+		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), migrationTaskNonCritical, func(ctx, _ context.Context) error {
 			a.handleVerifySourceVolumeSeal(ctx, req)
 			return nil
 		}) {
