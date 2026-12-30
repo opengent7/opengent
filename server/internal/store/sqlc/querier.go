@@ -194,6 +194,7 @@ type Querier interface {
 	CreateAgentPluginVersion(ctx context.Context, arg CreateAgentPluginVersionParams) (CreateAgentPluginVersionRow, error)
 	CreateAgentVersion(ctx context.Context, arg CreateAgentVersionParams) (AgentVersion, error)
 	CreateAgentVersionIfNotExists(ctx context.Context, arg CreateAgentVersionIfNotExistsParams) (AgentVersion, error)
+	CreateAgentVersionsBatchIfNotExists(ctx context.Context, arg CreateAgentVersionsBatchIfNotExistsParams) ([]AgentVersion, error)
 	CreateAlertChannel(ctx context.Context, arg CreateAlertChannelParams) (AlertChannel, error)
 	CreateApiToken(ctx context.Context, arg CreateApiTokenParams) (ApiToken, error)
 	CreateAuthSession(ctx context.Context, arg CreateAuthSessionParams) (AuthSession, error)
@@ -1503,6 +1504,7 @@ type Querier interface {
 	PruneUsageEvents(ctx context.Context, startedAt pgtype.Timestamptz) (int64, error)
 	// scope: platform 定期清理过期的用量记录（分批删除）。
 	PruneUsageRecords(ctx context.Context, periodStart pgtype.Timestamptz) (int64, error)
+	PublishAgentVersionsBatch(ctx context.Context, arg PublishAgentVersionsBatchParams) ([]AgentVersion, error)
 	PublishCustomImage(ctx context.Context, arg PublishCustomImageParams) (CustomImage, error)
 	// 切换发布指针（与插入版本在同一事务内）；draft_version 不等于预期版本时不更新任何行（并发发布 409）。
 	PublishModelRouteGroup(ctx context.Context, arg PublishModelRouteGroupParams) (ModelRouteGroup, error)

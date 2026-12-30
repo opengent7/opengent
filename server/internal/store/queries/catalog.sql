@@ -33,11 +33,32 @@ VALUES ($1, $2, $3, $4, $5, sqlc.narg('upstream_published_at'))
 ON CONFLICT (agent_id, version) DO NOTHING
 RETURNING *;
 
+-- name: CreateAgentVersionsBatchIfNotExists :many
+INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages, upstream_published_at)
+SELECT unnest(sqlc.arg('ids')::text[]),
+       sqlc.arg('agent_id')::text,
+       unnest(sqlc.arg('versions')::text[]),
+       '',
+       unnest(sqlc.arg('packages')::text[])::jsonb,
+       unnest(sqlc.arg('upstream_published_ats')::timestamptz[])
+ON CONFLICT (agent_id, version) DO NOTHING
+RETURNING *;
+
 -- name: UpdateAgentVersionStatus :one
 UPDATE agent_versions
 SET status = sqlc.arg('status'), channel = sqlc.narg('channel'), blocked_reason = sqlc.arg('blocked_reason'),
     released_at = coalesce(released_at, sqlc.narg('released_at')), updated_at = now()
 WHERE id = sqlc.arg('id')
+RETURNING *;
+
+-- name: PublishAgentVersionsBatch :many
+UPDATE agent_versions
+SET status = sqlc.arg('status'),
+    channel = sqlc.narg('channel'),
+    released_at = coalesce(released_at, sqlc.narg('released_at')),
+    updated_at = now()
+WHERE agent_id = sqlc.arg('agent_id')
+  AND id = ANY(sqlc.arg('ids')::text[])
 RETURNING *;
 
 -- name: ListRuntimeVersions :many
