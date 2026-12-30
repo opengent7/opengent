@@ -1,6 +1,6 @@
 import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -14,6 +14,7 @@ import {
   revisionsQuery,
 } from "~/features/custom-images/api";
 import { CreateCustomImagePage } from "~/features/custom-images/components/CreateCustomImagePage";
+import * as specFieldsMod from "~/features/custom-images/components/SpecFields";
 
 const mocks = vi.hoisted(() => ({ access: vi.fn(), navigate: vi.fn() }));
 
@@ -785,4 +786,19 @@ it("distinguishes loading, permission denied, and load error in BuildCapabilitie
   vi.spyOn(api.runtimes, "list").mockRejectedValueOnce(new Error("timeout"));
   setup();
   expect(await screen.findByText("加载失败")).toBeVisible();
+});
+
+it("isolates spec typing inside LiveSpecPreview without re-rendering SpecFields on subsequent keystrokes", async () => {
+  const specFieldsSpy = vi.spyOn(specFieldsMod, "SpecFields");
+  setup();
+  await screen.findByRole("region", { name: "Dockerfile" });
+
+  const apt = screen.getByLabelText("系统包（apt）");
+  fireEvent.change(apt, { target: { value: "g" } });
+  specFieldsSpy.mockClear();
+
+  for (const value of ["gi", "git", "git\nc", "git\ncu", "git\ncur", "git\ncurl"]) {
+    fireEvent.change(apt, { target: { value } });
+  }
+  expect(specFieldsSpy).toHaveBeenCalledTimes(0);
 });

@@ -1,5 +1,5 @@
 import type { components } from "@opengent/sdk";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RocketIcon } from "~/components/icons";
 import { useTranslation } from "react-i18next";
 
@@ -10,11 +10,32 @@ import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
+import { getSessionEpoch } from "~/features/auth/session";
 import { instanceAgentVersionsQuery, instanceKeys } from "~/features/instances/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 
 type Instance = components["schemas"]["Instance"];
 type AgentOption = components["schemas"]["InstanceAgentVersionOptions"];
+
+function isStrictlyNewerTimestamp(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b || a === b) return false;
+  const aMs = Date.parse(a);
+  const bMs = Date.parse(b);
+  if (Number.isFinite(aMs) && Number.isFinite(bMs)) {
+    return aMs > bMs;
+  }
+  return a > b;
+}
+
+export function mergeUpdatedInstance(prev: Instance | undefined, updated: Instance): Instance {
+  if (!prev) return updated;
+  if (typeof prev.revision === "number" && typeof updated.revision === "number") {
+    if (prev.revision > updated.revision) return prev;
+    if (prev.revision < updated.revision) return updated;
+    return isStrictlyNewerTimestamp(prev.updated_at, updated.updated_at) ? prev : updated;
+  }
+  return isStrictlyNewerTimestamp(prev.updated_at, updated.updated_at) ? prev : updated;
+}
 
 type InstanceAgentVersionsCardProps = {
   tenant: string;
@@ -30,19 +51,40 @@ export function InstanceAgentVersionsCard({
   isOwner,
 }: InstanceAgentVersionsCardProps) {
   const { t } = useTranslation(["instances"]);
+  const queryClient = useQueryClient();
   const query = useQuery({
     ...instanceAgentVersionsQuery(tenant, instance.id),
     enabled: instance.state !== "purged",
   });
 
   const upgrade = useApiMutation({
-    mutationFn: (v: { agentKeys?: string[]; label?: string }) =>
-      api.instances.upgradeAgentVersions({
+    mutationFn: async (v: { agentKeys?: string[]; label?: string }) => {
+      const epoch = getSessionEpoch();
+      const updated = await api.instances.upgradeAgentVersions({
         path: { instance: instance.id },
         headers: { "X-OpenGent-Tenant": tenant },
         body: v.agentKeys ? { agent_keys: v.agentKeys } : {},
-      }),
-    invalidate: [instanceKeys.detail(tenant, instance.id)],
+      });
+      if (getSessionEpoch() === epoch) {
+        const detailKey = instanceKeys.detail(tenant, instance.id);
+        const hadInFlightDetail = queryClient.isFetching({ queryKey: detailKey, exact: true }) > 0;
+        if (hadInFlightDetail) {
+          await queryClient.cancelQueries({ queryKey: detailKey, exact: true });
+        }
+        if (getSessionEpoch() === epoch) {
+          queryClient.setQueryData<Instance>(detailKey, (prev) =>
+            mergeUpdatedInstance(prev, updated),
+          );
+          if (hadInFlightDetail) {
+            void queryClient.invalidateQueries({ queryKey: detailKey, exact: true });
+          }
+        }
+      }
+      return updated;
+    },
+    invalidateFilters: () => [
+      { queryKey: instanceAgentVersionsQuery(tenant, instance.id).queryKey, exact: true },
+    ],
     success: (_, v) =>
       v.label
         ? t("instances:agentVersions.upgradedOne", { name: v.label })

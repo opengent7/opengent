@@ -1,7 +1,29 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Badge } from "~/components/ui/badge";
 import type { CustomImageSpec } from "~/features/custom-images/api";
+
+type SpecFile = NonNullable<CustomImageSpec["files"]>[number];
+
+function SpecFileDetails({ file }: { file: SpecFile }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="rounded-md bg-muted/40 px-3 py-2"
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary className="cursor-pointer font-mono text-xs">
+        {file.path} <span className="text-muted-foreground">{file.mode ?? "0644"}</span>
+      </summary>
+      {open ? (
+        <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
+          {file.content}
+        </pre>
+      ) : null}
+    </details>
+  );
+}
 
 type SpecSummaryProps = { spec: CustomImageSpec };
 
@@ -73,14 +95,7 @@ export function SpecSummary({ spec }: SpecSummaryProps) {
           <dt className="text-muted-foreground">{t("spec.files")}</dt>
           <dd className="flex flex-col gap-2">
             {files.map((f) => (
-              <details key={f.path} className="rounded-md bg-muted/40 px-3 py-2">
-                <summary className="cursor-pointer font-mono text-xs">
-                  {f.path} <span className="text-muted-foreground">{f.mode ?? "0644"}</span>
-                </summary>
-                <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted p-2 font-mono text-xs whitespace-pre-wrap">
-                  {f.content}
-                </pre>
-              </details>
+              <SpecFileDetails key={f.path} file={f} />
             ))}
           </dd>
         </div>

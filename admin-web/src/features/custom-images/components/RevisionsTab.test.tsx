@@ -1,6 +1,6 @@
 import { OpenGentApiError } from "@opengent/sdk";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
@@ -193,6 +193,40 @@ it("hides approval from project admins but lets them build their own revisions",
   await user.click(within(row(1)).getByRole("button", { name: "查看" }));
   const dialog = await screen.findByRole("dialog");
   expect(within(dialog).getByText(/# revision 1/)).toBeVisible();
+});
+
+it("line-virtualizes long Dockerfiles (> 100 lines) while CopyButton copies the full text", async () => {
+  const user = userEvent.setup();
+  const longLines = Array.from({ length: 400 }, (_, i) => `RUN echo line-${i}`);
+  const fullDockerfile = longLines.join("\n");
+  revisions = [{ ...rev(1, "approved"), dockerfile: fullDockerfile }];
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText },
+  });
+
+  setup({ canApprove: false, canManage: true });
+  await screen.findByText("r1");
+  await user.click(within(row(1)).getByRole("button", { name: "查看" }));
+
+  const dialog = await screen.findByRole("dialog");
+  const region = within(dialog).getByRole("region", { name: "Dockerfile" });
+  const pre = region.querySelector("pre") as HTMLPreElement;
+  expect(pre).not.toBeNull();
+  expect(pre.textContent).toContain("RUN echo line-0");
+  expect(pre.textContent).not.toContain("RUN echo line-399");
+  expect(pre.textContent!.length).toBeLessThan(fullDockerfile.length / 4);
+
+  Object.defineProperty(pre, "scrollTop", { value: 380 * 20, writable: true });
+  fireEvent.scroll(pre);
+  await waitFor(() => {
+    expect(pre.textContent).toContain("RUN echo line-399");
+  });
+
+  const copyBtn = within(region).getByRole("button", { name: /复制|Copy/ });
+  await user.click(copyBtn);
+  expect(writeText).toHaveBeenCalledWith(fullDockerfile);
 });
 
 it("is read-only for viewers who cannot manage the image", async () => {

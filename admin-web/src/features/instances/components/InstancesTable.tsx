@@ -1,7 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import type { ColumnDef, RowSelectionState } from "@tanstack/react-table";
+import type { ColumnDef } from "@tanstack/react-table";
 import {
   ChevronDownIcon,
   LayersIcon,
@@ -10,7 +10,15 @@ import {
   TriangleAlertIcon,
   XIcon,
 } from "~/components/icons";
-import { useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -55,13 +63,243 @@ import { formatRelative } from "~/lib/format";
 import { STATUS_STYLES } from "~/lib/status";
 
 type Instance = components["schemas"]["Instance"];
+type Target = components["schemas"]["Target"];
 type BulkAction = "hibernate" | "stop" | "delete";
 const STATES = Object.keys(STATUS_STYLES.instance).filter((s) => s !== "purged");
 const BULK: BulkAction[] = ["hibernate", "stop", "delete"];
+const EMPTY_INSTANCES: Instance[] = [];
 let bulkDeletePreviewSeq = 0;
 
 function nextBulkDeletePreviewSeq() {
   return ++bulkDeletePreviewSeq;
+}
+
+export type SelectionCheckState = "none" | "some" | "all";
+
+export type SelectionStore = {
+  subscribe: (listener: () => void) => () => void;
+  isSelected: (id: string) => boolean;
+  getCheckState: () => SelectionCheckState;
+  getSelectedIds: () => ReadonlySet<string>;
+  toggle: (id: string, next?: boolean) => void;
+  toggleAll: (next?: boolean) => void;
+  clear: () => void;
+  syncRows: (nextRowIds: readonly string[]) => void;
+  getListenerCount: () => number;
+};
+
+export function createSelectionStore(): SelectionStore {
+  const listeners = new Set<() => void>();
+  const selected = new Set<string>();
+  let rowIds: readonly string[] = [];
+  let rowIdSet = new Set<string>();
+  let selectedSnapshot: ReadonlySet<string> = new Set();
+
+  const emit = () => {
+    for (const listener of listeners) listener();
+  };
+
+  const rebuildSnapshot = () => {
+    selectedSnapshot = new Set(selected);
+  };
+
+  const getCheckState = (): SelectionCheckState => {
+    if (rowIds.length === 0 || selected.size === 0) return "none";
+    if (selected.size >= rowIds.length) return "all";
+    return "some";
+  };
+
+  return {
+    subscribe: (listener) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    isSelected: (id) => selected.has(id),
+    getCheckState,
+    getSelectedIds: () => selectedSnapshot,
+    toggle: (id, next) => {
+      const has = selected.has(id);
+      const shouldSelect = next ?? !has;
+      if (shouldSelect && !rowIdSet.has(id)) return;
+      if (shouldSelect === has) return;
+      if (shouldSelect) selected.add(id);
+      else selected.delete(id);
+      rebuildSnapshot();
+      emit();
+    },
+    toggleAll: (next) => {
+      if (rowIds.length === 0) {
+        if (selected.size === 0) return;
+        selected.clear();
+        rebuildSnapshot();
+        emit();
+        return;
+      }
+      const shouldSelectAll = next ?? selected.size < rowIds.length;
+      if (shouldSelectAll) {
+        if (selected.size === rowIds.length) return;
+        selected.clear();
+        for (const id of rowIds) selected.add(id);
+      } else {
+        if (selected.size === 0) return;
+        selected.clear();
+      }
+      rebuildSnapshot();
+      emit();
+    },
+    clear: () => {
+      if (selected.size === 0) return;
+      selected.clear();
+      rebuildSnapshot();
+      emit();
+    },
+    syncRows: (nextRowIds) => {
+      const sameRows =
+        nextRowIds.length === rowIds.length &&
+        nextRowIds.every((id, index) => id === rowIds[index]);
+      if (sameRows) return;
+      const prevCheckState = getCheckState();
+      const nextSet = new Set(nextRowIds);
+      rowIds = Array.from(nextSet);
+      rowIdSet = nextSet;
+      let pruned = false;
+      for (const id of selected) {
+        if (!nextSet.has(id)) {
+          selected.delete(id);
+          pruned = true;
+        }
+      }
+      if (pruned) rebuildSnapshot();
+      const nextCheckState = getCheckState();
+      if (pruned || prevCheckState !== nextCheckState) emit();
+    },
+    getListenerCount: () => listeners.size,
+  };
+}
+
+function SelectAllCheckbox({ store, label }: { store: SelectionStore; label: string }) {
+  const checkState = useSyncExternalStore(
+    store.subscribe,
+    store.getCheckState,
+    store.getCheckState,
+  );
+  return (
+    <Checkbox
+      aria-label={label}
+      checked={checkState === "all"}
+      indeterminate={checkState === "some"}
+      onCheckedChange={(v) => store.toggleAll(Boolean(v))}
+    />
+  );
+}
+
+function RowSelectCheckbox({
+  store,
+  id,
+  label,
+}: {
+  store: SelectionStore;
+  id: string;
+  label: string;
+}) {
+  const checked = useSyncExternalStore(
+    store.subscribe,
+    () => store.isSelected(id),
+    () => false,
+  );
+  return (
+    <Checkbox
+      aria-label={label}
+      checked={checked}
+      onCheckedChange={(v) => store.toggle(id, Boolean(v))}
+    />
+  );
+}
+
+type SelectionToolbarProps = {
+  store: SelectionStore;
+  items: readonly Instance[];
+  targetMap: ReadonlyMap<string, Target>;
+  onRequestBulk: (action: BulkAction, selected: Instance[]) => void;
+  searchInput: RefObject<SearchInputHandle | null>;
+  searchValue: string | undefined;
+  onCommitSearch: (q: string | undefined) => void;
+  onHasTextChange: (hasText: boolean) => void;
+  searchPlaceholder: string;
+  filterControls: ReactNode;
+};
+
+function SelectionToolbar({
+  store,
+  items,
+  targetMap,
+  onRequestBulk,
+  searchInput,
+  searchValue,
+  onCommitSearch,
+  onHasTextChange,
+  searchPlaceholder,
+  filterControls,
+}: SelectionToolbarProps) {
+  const { t } = useTranslation(["instances", "common"]);
+  const selectedIds = useSyncExternalStore(
+    store.subscribe,
+    store.getSelectedIds,
+    store.getSelectedIds,
+  );
+  const selected =
+    selectedIds.size > 0 ? items.filter((i) => selectedIds.has(i.id)) : EMPTY_INSTANCES;
+  return (
+    <>
+      <DebouncedSearchInput
+        className={selected.length > 0 ? "hidden" : "w-56"}
+        ref={searchInput}
+        value={searchValue}
+        onCommit={onCommitSearch}
+        clearSize="icon-xs"
+        onHasTextChange={onHasTextChange}
+        placeholder={searchPlaceholder}
+        aria-label={searchPlaceholder}
+      />
+      {selected.length > 0 ? (
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">
+            {t("instances:selected", { count: selected.length })}
+          </span>
+          {BULK.map((a) => {
+            const n = selected.filter((i) =>
+              canRun(
+                i.state,
+                a,
+                true,
+                false,
+                i.target_id ? targetMap.get(i.target_id)?.sandbox?.capabilities : undefined,
+              ),
+            ).length;
+            return (
+              <Button
+                key={a}
+                size="sm"
+                variant={a === "delete" ? "destructive-outline" : "outline"}
+                disabled={n === 0}
+                onClick={() => onRequestBulk(a, selected)}
+              >
+                {t(`instances:actions.${a}.label`)}
+                {n > 0 && n < selected.length ? ` (${n})` : ""}
+              </Button>
+            );
+          })}
+          <Button size="sm" variant="ghost" onClick={() => store.clear()}>
+            {t("common:actions.cancel")}
+          </Button>
+        </div>
+      ) : (
+        filterControls
+      )}
+    </>
+  );
 }
 
 type InstancesTableProps = {
@@ -103,9 +341,30 @@ export function InstancesTable({
     openSeq: number;
   } | null>(null);
   const imageName = useImageNames(tenant, (query.data?.items ?? []).some(involvesCustomImage));
-  const [selection, setSelection] = useState<RowSelectionState>({});
+  const [selectionStore] = useState(createSelectionStore);
+  const items = query.data?.items;
+  useLayoutEffect(() => {
+    selectionStore.syncRows((items ?? EMPTY_INSTANCES).map((i) => i.id));
+  }, [items, selectionStore]);
+  const selectionScopeKey = JSON.stringify([
+    tenant,
+    f.project ?? "",
+    f.owner ?? "",
+    f.target ?? "",
+    f.q ?? "",
+    f.cursor ?? "",
+    f.state ?? [],
+  ]);
+  const prevScopeKeyRef = useRef(selectionScopeKey);
+  useLayoutEffect(() => {
+    if (prevScopeKeyRef.current !== selectionScopeKey) {
+      prevScopeKeyRef.current = selectionScopeKey;
+      selectionStore.clear();
+    }
+  }, [selectionScopeKey, selectionStore]);
+  useEffect(() => () => selectionStore.clear(), [selectionStore]);
   const set = (patch: Partial<InstanceFilters>) => {
-    setSelection({});
+    selectionStore.clear();
     onFiltersChange({ ...patch, cursor: undefined });
   };
   const searchInput = useRef<SearchInputHandle>(null);
@@ -129,24 +388,12 @@ export function InstancesTable({
     {
       id: "select",
       meta: { className: "w-8" },
-      header: () => {
-        const items = query.data?.items ?? [];
-        const all = items.length > 0 && items.every((i) => selection[i.id]);
-        return (
-          <Checkbox
-            aria-label={t("instances:selectAll")}
-            checked={all}
-            onCheckedChange={(v) =>
-              setSelection(v ? Object.fromEntries(items.map((i) => [i.id, true])) : {})
-            }
-          />
-        );
-      },
+      header: () => <SelectAllCheckbox store={selectionStore} label={t("instances:selectAll")} />,
       cell: ({ row }) => (
-        <Checkbox
-          aria-label={t("instances:select", { name: row.original.name })}
-          checked={Boolean(selection[row.original.id])}
-          onCheckedChange={(v) => setSelection((s) => ({ ...s, [row.original.id]: Boolean(v) }))}
+        <RowSelectCheckbox
+          store={selectionStore}
+          id={row.original.id}
+          label={t("instances:select", { name: row.original.name })}
         />
       ),
     },
@@ -375,7 +622,6 @@ export function InstancesTable({
     },
   ];
 
-  const selected = (query.data?.items ?? []).filter((i) => selection[i.id]);
   const deletePreviewIds =
     bulkPending?.action === "delete" ? bulkPending.eligible.map((i) => i.id) : [];
   const deletePreview = useQuery({
@@ -403,7 +649,7 @@ export function InstancesTable({
   const deletePreviewBlocked =
     bulkPending?.action === "delete" &&
     (deletePreviewPending || deletePreview.isError || !deletePreview.data);
-  const requestBulk = (action: BulkAction) => {
+  const requestBulk = (action: BulkAction, selected: Instance[]) => {
     const eligible = selected.filter((i) =>
       canRun(i.state, action, true, false, targetById(i.target_id)?.sandbox?.capabilities),
     );
@@ -440,119 +686,88 @@ export function InstancesTable({
     (!fixedProject && filters.project),
   );
 
-  const toolbar =
-    selected.length > 0 ? (
-      <div className="flex items-center gap-2">
-        <span className="text-xs text-muted-foreground">
-          {t("instances:selected", { count: selected.length })}
-        </span>
-        {BULK.map((a) => {
-          const n = selected.filter((i) =>
-            canRun(i.state, a, true, false, targetById(i.target_id)?.sandbox?.capabilities),
-          ).length;
-          return (
-            <Button
-              key={a}
-              size="sm"
-              variant={a === "delete" ? "destructive-outline" : "outline"}
-              disabled={n === 0}
-              onClick={() => requestBulk(a)}
-            >
-              {t(`instances:actions.${a}.label`)}
-              {n > 0 && n < selected.length ? ` (${n})` : ""}
-            </Button>
-          );
-        })}
-        <Button size="sm" variant="ghost" onClick={() => setSelection({})}>
-          {t("common:actions.cancel")}
-        </Button>
-      </div>
-    ) : (
-      <>
-        {fixedProject ? null : (
-          <FilterSelect
-            label={t("instances:fields.project")}
-            allLabel={t("instances:filters.allProjects")}
-            value={filters.project}
-            options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
-            onChange={(project) => set({ project })}
-          />
-        )}
-        <DropdownMenu>
-          <DropdownMenuTrigger
-            render={
-              <Button
-                variant="outline"
-                size="sm"
-                className="border-input font-normal shadow-none"
-              />
-            }
-          >
-            {filters.state?.length
-              ? t("instances:filters.states", { count: filters.state.length })
-              : t("instances:filters.allStates")}
-            <ChevronDownIcon data-icon="inline-end" className="text-muted-foreground" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" className="max-h-80 w-44 overflow-y-auto">
-            <DropdownMenuGroup>
-              {STATES.map((s) => (
-                <DropdownMenuCheckboxItem
-                  key={s}
-                  checked={filters.state?.includes(s) ?? false}
-                  onCheckedChange={(v) => {
-                    const cur = filters.state ?? [];
-                    const next = v ? [...cur, s] : cur.filter((x) => x !== s);
-                    set({ state: next.length ? next : undefined });
-                  }}
-                >
-                  {t(`status:instance.${s}` as never)}
-                </DropdownMenuCheckboxItem>
-              ))}
-            </DropdownMenuGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <MemberFilterPicker
-          tenant={tenant}
-          projectId={fixedProject}
-          label={t("instances:fields.owner")}
-          allLabel={t("instances:filters.allOwners")}
-          value={filters.owner}
-          onChange={(owner) => set({ owner })}
-        />
+  const filterControls = (
+    <>
+      {fixedProject ? null : (
         <FilterSelect
-          label={t("instances:fields.target")}
-          allLabel={t("instances:filters.allTargets")}
-          value={filters.target}
-          options={(targets.data?.items ?? []).map((x) => ({ value: x.id, label: x.name }))}
-          onChange={(target) => set({ target })}
+          label={t("instances:fields.project")}
+          allLabel={t("instances:filters.allProjects")}
+          value={filters.project}
+          options={(projects.data ?? []).map((p) => ({ value: p.id, label: p.name }))}
+          onChange={(project) => set({ project })}
         />
-        {filtered ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              searchInput.current?.resetDraft();
-              set({
-                q: undefined,
-                owner: undefined,
-                target: undefined,
-                state: undefined,
-                project: undefined,
-              });
-            }}
-          >
-            <XIcon data-icon="inline-start" />
-            {t("instances:filters.clear")}
-          </Button>
-        ) : null}
-      </>
-    );
+      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button variant="outline" size="sm" className="border-input font-normal shadow-none" />
+          }
+        >
+          {filters.state?.length
+            ? t("instances:filters.states", { count: filters.state.length })
+            : t("instances:filters.allStates")}
+          <ChevronDownIcon data-icon="inline-end" className="text-muted-foreground" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="max-h-80 w-44 overflow-y-auto">
+          <DropdownMenuGroup>
+            {STATES.map((s) => (
+              <DropdownMenuCheckboxItem
+                key={s}
+                checked={filters.state?.includes(s) ?? false}
+                onCheckedChange={(v) => {
+                  const cur = filters.state ?? [];
+                  const next = v ? [...cur, s] : cur.filter((x) => x !== s);
+                  set({ state: next.length ? next : undefined });
+                }}
+              >
+                {t(`status:instance.${s}` as never)}
+              </DropdownMenuCheckboxItem>
+            ))}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <MemberFilterPicker
+        tenant={tenant}
+        projectId={fixedProject}
+        label={t("instances:fields.owner")}
+        allLabel={t("instances:filters.allOwners")}
+        value={filters.owner}
+        onChange={(owner) => set({ owner })}
+      />
+      <FilterSelect
+        label={t("instances:fields.target")}
+        allLabel={t("instances:filters.allTargets")}
+        value={filters.target}
+        options={(targets.data?.items ?? []).map((x) => ({ value: x.id, label: x.name }))}
+        onChange={(target) => set({ target })}
+      />
+      {filtered ? (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => {
+            searchInput.current?.resetDraft();
+            set({
+              q: undefined,
+              owner: undefined,
+              target: undefined,
+              state: undefined,
+              project: undefined,
+            });
+          }}
+        >
+          <XIcon data-icon="inline-start" />
+          {t("instances:filters.clear")}
+        </Button>
+      ) : null}
+    </>
+  );
 
   return (
     <>
       <DataTable
         columns={columns}
-        data={query.data?.items}
+        data={items}
         isPending={query.isPending}
         isRefreshing={query.isFetching && !query.isPending}
         error={query.error}
@@ -574,19 +789,18 @@ export function InstancesTable({
           "archiveExpiresAt",
         ]}
         toolbar={
-          <>
-            <DebouncedSearchInput
-              className={selected.length ? "hidden" : "w-56"}
-              ref={searchInput}
-              value={filters.q}
-              onCommit={(q) => set({ q })}
-              clearSize="icon-xs"
-              onHasTextChange={setHasSearchText}
-              placeholder={t("instances:search")}
-              aria-label={t("instances:search")}
-            />
-            {toolbar}
-          </>
+          <SelectionToolbar
+            store={selectionStore}
+            items={items ?? EMPTY_INSTANCES}
+            targetMap={targetMap}
+            onRequestBulk={requestBulk}
+            searchInput={searchInput}
+            searchValue={filters.q}
+            onCommitSearch={(q) => set({ q })}
+            onHasTextChange={setHasSearchText}
+            searchPlaceholder={t("instances:search")}
+            filterControls={filterControls}
+          />
         }
         empty={
           filtered
@@ -648,7 +862,7 @@ export function InstancesTable({
           destructive={bulkPending.action === "stop" || bulkPending.action === "delete"}
           onConfirm={async () => {
             const { action, eligible } = bulkPending;
-            setSelection({});
+            selectionStore.clear();
             void runBulkAction(action, eligible);
           }}
         >

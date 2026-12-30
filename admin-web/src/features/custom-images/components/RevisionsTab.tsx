@@ -9,6 +9,7 @@ import { z } from "zod";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
+import { CopyButton } from "~/components/CopyButton";
 import { DataTable } from "~/components/DataTable";
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { StatusBadge } from "~/components/StatusBadge";
@@ -39,6 +40,7 @@ import { PublishedBuildsCard } from "~/features/custom-images/components/Publish
 import { SpecSummary } from "~/features/custom-images/components/SpecSummary";
 import { imageErrorMessage } from "~/features/custom-images/errors";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import { useRowWindow } from "~/hooks/useRowWindow";
 import { useTimeZoneFormats } from "~/hooks/useTimeZoneFormats";
 
 type RevisionsTabProps = {
@@ -214,6 +216,44 @@ export function RevisionsTab({
   );
 }
 
+const DOCKERFILE_LINE_HEIGHT = 20;
+const DOCKERFILE_VIEWPORT_HEIGHT = 384;
+const DOCKERFILE_VIRTUAL_THRESHOLD = 100;
+
+function DockerfileViewer({ dockerfile }: { dockerfile: string }) {
+  const lines = dockerfile ? dockerfile.split("\n") : [];
+  const {
+    range,
+    ref: scroller,
+    enabled,
+  } = useRowWindow<HTMLPreElement>(
+    lines.length,
+    DOCKERFILE_LINE_HEIGHT,
+    DOCKERFILE_VIEWPORT_HEIGHT,
+    DOCKERFILE_VIRTUAL_THRESHOLD,
+  );
+  if (!enabled) {
+    return (
+      <pre className="overflow-auto rounded-md bg-muted p-3 font-mono text-xs/relaxed whitespace-pre">
+        {dockerfile}
+      </pre>
+    );
+  }
+  return (
+    <pre
+      ref={scroller}
+      tabIndex={0}
+      className="max-h-96 overflow-auto rounded-md bg-muted p-3 font-mono text-xs leading-5 whitespace-pre"
+    >
+      {range.topSpacer > 0 ? <div aria-hidden="true" style={{ height: range.topSpacer }} /> : null}
+      <div>{lines.slice(range.startIndex, range.endIndex).join("\n")}</div>
+      {range.bottomSpacer > 0 ? (
+        <div aria-hidden="true" style={{ height: range.bottomSpacer }} />
+      ) : null}
+    </pre>
+  );
+}
+
 type RevisionDialogProps = { revision: CustomImageRevision; onClose: () => void };
 
 function RevisionDialog({ revision: r, onClose }: RevisionDialogProps) {
@@ -231,12 +271,21 @@ function RevisionDialog({ revision: r, onClose }: RevisionDialogProps) {
             className="flex flex-col gap-1"
             aria-label={t("customImages:preview.dockerfile")}
           >
-            <h3 className="text-xs font-medium text-muted-foreground">
-              {t("customImages:preview.dockerfile")}
-            </h3>
-            <pre className="overflow-auto rounded-md bg-muted p-3 font-mono text-xs/relaxed whitespace-pre">
-              {r.dockerfile}
-            </pre>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-medium text-muted-foreground">
+                {t("customImages:preview.dockerfile")}
+              </h3>
+              {r.dockerfile ? (
+                <CopyButton
+                  value={r.dockerfile}
+                  label={t("customImages:preview.dockerfile")}
+                  showLabel
+                  variant="outline"
+                  size="xs"
+                />
+              ) : null}
+            </div>
+            <DockerfileViewer dockerfile={r.dockerfile} />
           </section>
         </div>
         <DialogFooter>

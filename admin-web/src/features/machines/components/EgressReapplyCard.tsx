@@ -1,6 +1,7 @@
 import type { components } from "@opengent/sdk";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
@@ -21,9 +22,13 @@ import {
 } from "~/components/ui/table";
 import { tenantHeaders } from "~/features/machines/api";
 import { isPoolTenant } from "~/features/machines/pool";
+import { useRowWindow } from "~/hooks/useRowWindow";
 
 type Result = components["schemas"]["EgressReapply"];
-type Status = components["schemas"]["EgressReapplyItem"]["status"];
+type ReapplyItem = components["schemas"]["EgressReapplyItem"];
+type Status = ReapplyItem["status"];
+
+const EGRESS_ROW_HEIGHT = 48;
 
 const STATUS_VARIANT: Record<Status, "default" | "secondary" | "outline" | "destructive"> = {
   applied: "default",
@@ -32,19 +37,97 @@ const STATUS_VARIANT: Record<Status, "default" | "secondary" | "outline" | "dest
   failed: "destructive",
 };
 
+function EgressReapplyTable({ tenant, items }: { tenant: string; items: readonly ReapplyItem[] }) {
+  const { t } = useTranslation("sandboxSwitches");
+  const {
+    range: rows,
+    ref: scroller,
+    enabled,
+  } = useRowWindow<HTMLDivElement>(items.length, EGRESS_ROW_HEIGHT);
+  const visible = items.slice(rows.startIndex, rows.endIndex);
+  return (
+    <Table
+      containerRef={scroller}
+      containerClassName={enabled ? "max-h-[400px] overflow-y-auto" : undefined}
+    >
+      <TableHeader>
+        <TableRow>
+          <TableHead>{t("reapply.columns.instance")}</TableHead>
+          <TableHead>{t("reapply.columns.state")}</TableHead>
+          <TableHead>{t("reapply.columns.result")}</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {rows.topSpacer > 0 ? (
+          <tr aria-hidden="true">
+            <td colSpan={3} style={{ height: rows.topSpacer, padding: 0 }} />
+          </tr>
+        ) : null}
+        {visible.map((it) => (
+          <TableRow
+            key={it.instance_id}
+            style={enabled ? { height: EGRESS_ROW_HEIGHT } : undefined}
+          >
+            <TableCell>
+              {isPoolTenant(tenant) ? (
+                <span className="font-medium">{it.name}</span>
+              ) : (
+                <Link
+                  to="/t/$tenantSlug/instances/$instanceId"
+                  params={{ tenantSlug: tenant, instanceId: it.instance_id }}
+                  className="font-medium hover:underline"
+                >
+                  {it.name}
+                </Link>
+              )}{" "}
+              <span className="font-mono text-xs text-muted-foreground">{it.instance_id}</span>
+            </TableCell>
+            <TableCell>
+              <StatusBadge kind="instance" status={it.state} />
+            </TableCell>
+            <TableCell>
+              <Badge variant={STATUS_VARIANT[it.status]}>{t(`reapply.status.${it.status}`)}</Badge>
+              {it.message ? (
+                <span className="ml-2 text-xs text-muted-foreground">{it.message}</span>
+              ) : null}
+            </TableCell>
+          </TableRow>
+        ))}
+        {rows.bottomSpacer > 0 ? (
+          <tr aria-hidden="true">
+            <td colSpan={3} style={{ height: rows.bottomSpacer, padding: 0 }} />
+          </tr>
+        ) : null}
+      </TableBody>
+    </Table>
+  );
+}
+
 type EgressReapplyCardProps = { tenant: string; targetId: string };
 
 export function EgressReapplyCard({ tenant, targetId }: EgressReapplyCardProps) {
   const { t } = useTranslation("sandboxSwitches");
+  const [resultVersion, setResultVersion] = useState(0);
   const run = useMutation({
     mutationFn: () =>
       api.targets.reapplySandboxEgress({
         path: { target: targetId },
         headers: tenantHeaders(tenant),
       }),
+    onSuccess: () => setResultVersion((v) => v + 1),
   });
   const result: Result | undefined = run.data;
-  const count = (s: Status) => result?.items.filter((x) => x.status === s).length ?? 0;
+  const items = result?.items ?? [];
+  let applied = 0;
+  let notRunning = 0;
+  let unsupported = 0;
+  let failed = 0;
+  for (const item of items) {
+    if (item.status === "applied") applied += 1;
+    else if (item.status === "not_running") notRunning += 1;
+    else if (item.status === "unsupported") unsupported += 1;
+    else if (item.status === "failed") failed += 1;
+  }
   return (
     <Card>
       <CardHeader>
@@ -64,61 +147,20 @@ export function EgressReapplyCard({ tenant, targetId }: EgressReapplyCardProps) 
               <AlertDescription>{t("reapply.unsupported")}</AlertDescription>
             </Alert>
           ) : null}
-          {result && result.items.length === 0 ? (
+          {result && items.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("reapply.empty")}</p>
           ) : null}
-          {result && result.items.length > 0 ? (
+          {result && items.length > 0 ? (
             <>
               <p className="text-xs text-muted-foreground tabular-nums">
                 {t("reapply.summary", {
-                  applied: count("applied"),
-                  notRunning: count("not_running"),
-                  unsupported: count("unsupported"),
-                  failed: count("failed"),
+                  applied,
+                  notRunning,
+                  unsupported,
+                  failed,
                 })}
               </p>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t("reapply.columns.instance")}</TableHead>
-                    <TableHead>{t("reapply.columns.state")}</TableHead>
-                    <TableHead>{t("reapply.columns.result")}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {result.items.map((it) => (
-                    <TableRow key={it.instance_id}>
-                      <TableCell>
-                        {isPoolTenant(tenant) ? (
-                          <span className="font-medium">{it.name}</span>
-                        ) : (
-                          <Link
-                            to="/t/$tenantSlug/instances/$instanceId"
-                            params={{ tenantSlug: tenant, instanceId: it.instance_id }}
-                            className="font-medium hover:underline"
-                          >
-                            {it.name}
-                          </Link>
-                        )}{" "}
-                        <span className="font-mono text-xs text-muted-foreground">
-                          {it.instance_id}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <StatusBadge kind="instance" status={it.state} />
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={STATUS_VARIANT[it.status]}>
-                          {t(`reapply.status.${it.status}`)}
-                        </Badge>
-                        {it.message ? (
-                          <span className="ml-2 text-xs text-muted-foreground">{it.message}</span>
-                        ) : null}
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+              <EgressReapplyTable key={resultVersion} tenant={tenant} items={items} />
             </>
           ) : null}
         </CardContent>
