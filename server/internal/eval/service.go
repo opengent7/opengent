@@ -656,6 +656,38 @@ func (s *Service) CompleteTrial(ctx context.Context, in CompleteTrialInput) (Tri
 	return out, nil
 }
 
+const finishRunIncompleteReason = "run_finished_before_trial_completed"
+
+var (
+	finishRunIncompleteGraderJSON, _ = json.Marshal(GraderResults{Passed: false, FailureReason: finishRunIncompleteReason})
+	emptyLedgerSummaryJSON, _        = json.Marshal(LedgerSummary{})
+	zeroCostLedgerSummaryJSON, _     = json.Marshal(LedgerSummary{TotalCostAmount: "0"})
+	emptyLedgerSummaryStr            = string(emptyLedgerSummaryJSON)
+	zeroCostLedgerSummaryStr         = string(zeroCostLedgerSummaryJSON)
+)
+
+func marshalLedgerSummaryBytes(ledger LedgerSummary, leaseBound bool) []byte {
+	if !leaseBound {
+		return emptyLedgerSummaryJSON
+	}
+	if ledger == (LedgerSummary{TotalCostAmount: "0"}) {
+		return zeroCostLedgerSummaryJSON
+	}
+	b, _ := json.Marshal(ledger)
+	return b
+}
+
+func marshalLedgerSummaryString(ledger LedgerSummary, leaseBound bool) string {
+	if !leaseBound {
+		return emptyLedgerSummaryStr
+	}
+	if ledger == (LedgerSummary{TotalCostAmount: "0"}) {
+		return zeroCostLedgerSummaryStr
+	}
+	b, _ := json.Marshal(ledger)
+	return string(b)
+}
+
 func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string) (Run, error) {
 	var out Run
 	scope := store.Scope{TenantID: tenantID, UserID: actorID}
@@ -679,70 +711,23 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 		if err != nil {
 			return err
 		}
-		trials := make([]Trial, 0, len(trialRows))
-		allBlocked := len(trialRows) > 0
-		anyBlocked := false
-		reconciledTrials := 0
-		releasedInstances := 0
-		for _, r := range trialRows {
+		trials := make([]Trial, len(trialRows))
+		var openIndices []int
+		for i, r := range trialRows {
 			tr := mapTrialRow(r)
+			trials[i] = tr
 			if tr.Status == TrialStatusQueued || tr.Status == TrialStatusRunning {
-				const reason = "run_finished_before_trial_completed"
-				var (
-					ledger     LedgerSummary
-					leaseBound bool
-				)
-				if tr.InstanceID != "" {
-					leaseBound, err = trialInstanceLeaseBound(ctx, q, tenantID, tr.InstanceID, tr.ID)
-					if err != nil {
-						return err
-					}
-					if leaseBound {
-						ledger, err = summarizeInstanceLLMLedger(ctx, q, tenantID, tr.InstanceID)
-						if err != nil {
-							return err
-						}
-					}
-				}
-				graderJSON, _ := json.Marshal(GraderResults{Passed: false, FailureReason: reason})
-				ledgerJSON, _ := json.Marshal(ledger)
-				updated, uerr := q.FinishEvalTrial(ctx, sqlc.FinishEvalTrialParams{
-					TenantID:      tenantID,
-					ID:            tr.ID,
-					Status:        TrialStatusInfraError,
-					BlockReason:   reason,
-					GraderResults: graderJSON,
-					LedgerSummary: ledgerJSON,
-				})
-				if uerr != nil {
-					if errors.Is(uerr, pgx.ErrNoRows) {
-						if latest, lerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tenantID, ID: tr.ID}); lerr == nil {
-							tr = mapTrialRow(latest)
-							trials = append(trials, tr)
-							if tr.Status == TrialStatusBlocked {
-								anyBlocked = true
-							} else {
-								allBlocked = false
-							}
-							continue
-						}
-					}
-					return uerr
-				}
-				tr = mapTrialRow(updated)
-				reconciledTrials++
-				if leaseBound && s.provisioner != nil {
-					rel, rerr := s.provisioner.ReleaseTrialInstance(ctx, q, tx, tenantID, tr.InstanceID, tr.ID)
-					if rerr != nil {
-						return rerr
-					}
-					if rel {
-						releasedInstances++
-					}
-				}
+				openIndices = append(openIndices, i)
 			}
-			trials = append(trials, tr)
-			if tr.Status == TrialStatusBlocked {
+		}
+		reconciledTrials, releasedInstances, err := s.reconcileOpenRunTrials(ctx, q, tx, tenantID, trials, openIndices)
+		if err != nil {
+			return err
+		}
+		allBlocked := len(trials) > 0
+		anyBlocked := false
+		for i := range trials {
+			if trials[i].Status == TrialStatusBlocked {
 				anyBlocked = true
 			} else {
 				allBlocked = false
@@ -777,6 +762,218 @@ func (s *Service) FinishRun(ctx context.Context, tenantID, runID, actorID string
 	})
 	if err != nil {
 		return Run{}, fmt.Errorf("finish eval run %s: %w", runID, err)
+	}
+	return out, nil
+}
+
+func (s *Service) reconcileOpenRunTrials(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tx pgx.Tx,
+	tenantID string,
+	trials []Trial,
+	openIndices []int,
+) (int, int, error) {
+	if len(openIndices) == 0 {
+		return 0, 0, nil
+	}
+	if len(openIndices) == 1 {
+		return s.reconcileSingleOpenRunTrial(ctx, q, tx, tenantID, trials, openIndices[0])
+	}
+	leaseBound, boundInstIDs, err := trialInstancesLeaseBoundBatch(ctx, q, tenantID, trials, openIndices)
+	if err != nil {
+		return 0, 0, err
+	}
+	ledgerByInst, err := summarizeInstanceLLMLedgersBatch(ctx, q, tenantID, boundInstIDs)
+	if err != nil {
+		return 0, 0, err
+	}
+	trialIDs := make([]string, len(openIndices))
+	ledgerSummaries := make([]string, len(openIndices))
+	for pos, idx := range openIndices {
+		tr := trials[idx]
+		trialIDs[pos] = tr.ID
+		var ledger LedgerSummary
+		if leaseBound[pos] {
+			ledger = ledgerByInst[tr.InstanceID]
+		}
+		ledgerSummaries[pos] = marshalLedgerSummaryString(ledger, leaseBound[pos])
+	}
+	updatedRows, err := q.FinishEvalTrialsBatch(ctx, sqlc.FinishEvalTrialsBatchParams{
+		TenantID:        tenantID,
+		Ids:             trialIDs,
+		LedgerSummaries: ledgerSummaries,
+		Status:          TrialStatusInfraError,
+		BlockReason:     finishRunIncompleteReason,
+		GraderResults:   finishRunIncompleteGraderJSON,
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	updatedByID := make(map[string]sqlc.EvalTrial, len(updatedRows))
+	for _, row := range updatedRows {
+		updatedByID[row.ID] = row
+	}
+	var fetchedByID map[string]sqlc.EvalTrial
+	if len(updatedByID) < len(openIndices) {
+		missingIDs := make([]string, 0, len(openIndices)-len(updatedByID))
+		for _, idx := range openIndices {
+			id := trials[idx].ID
+			if _, ok := updatedByID[id]; !ok {
+				missingIDs = append(missingIDs, id)
+			}
+		}
+		if len(missingIDs) == 1 {
+			latest, lerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tenantID, ID: missingIDs[0]})
+			if lerr != nil {
+				return 0, 0, lerr
+			}
+			fetchedByID = map[string]sqlc.EvalTrial{latest.ID: latest}
+		} else {
+			latestRows, lerr := q.GetEvalTrialsByIDs(ctx, sqlc.GetEvalTrialsByIDsParams{TenantID: tenantID, Ids: missingIDs})
+			if lerr != nil {
+				return 0, 0, lerr
+			}
+			fetchedByID = make(map[string]sqlc.EvalTrial, len(latestRows))
+			for _, row := range latestRows {
+				fetchedByID[row.ID] = row
+			}
+			if len(fetchedByID) < len(missingIDs) {
+				return 0, 0, pgx.ErrNoRows
+			}
+		}
+	}
+	reconciledTrials := 0
+	releasedInstances := 0
+	for pos, idx := range openIndices {
+		id := trials[idx].ID
+		if updated, ok := updatedByID[id]; ok {
+			tr := mapTrialRow(updated)
+			trials[idx] = tr
+			reconciledTrials++
+			if leaseBound[pos] && s.provisioner != nil {
+				rel, rerr := s.provisioner.ReleaseTrialInstance(ctx, q, tx, tenantID, tr.InstanceID, tr.ID)
+				if rerr != nil {
+					return 0, 0, rerr
+				}
+				if rel {
+					releasedInstances++
+				}
+			}
+			continue
+		}
+		latest, ok := fetchedByID[id]
+		if !ok {
+			return 0, 0, pgx.ErrNoRows
+		}
+		trials[idx] = mapTrialRow(latest)
+	}
+	return reconciledTrials, releasedInstances, nil
+}
+
+func (s *Service) reconcileSingleOpenRunTrial(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tx pgx.Tx,
+	tenantID string,
+	trials []Trial,
+	idx int,
+) (int, int, error) {
+	tr := trials[idx]
+	var (
+		ledger     LedgerSummary
+		leaseBound bool
+		err        error
+	)
+	if tr.InstanceID != "" {
+		leaseBound, err = trialInstanceLeaseBound(ctx, q, tenantID, tr.InstanceID, tr.ID)
+		if err != nil {
+			return 0, 0, err
+		}
+		if leaseBound {
+			ledger, err = summarizeInstanceLLMLedger(ctx, q, tenantID, tr.InstanceID)
+			if err != nil {
+				return 0, 0, err
+			}
+		}
+	}
+	updated, uerr := q.FinishEvalTrial(ctx, sqlc.FinishEvalTrialParams{
+		TenantID:      tenantID,
+		ID:            tr.ID,
+		Status:        TrialStatusInfraError,
+		BlockReason:   finishRunIncompleteReason,
+		GraderResults: finishRunIncompleteGraderJSON,
+		LedgerSummary: marshalLedgerSummaryBytes(ledger, leaseBound),
+	})
+	if uerr != nil {
+		if errors.Is(uerr, pgx.ErrNoRows) {
+			if latest, lerr := q.GetEvalTrial(ctx, sqlc.GetEvalTrialParams{TenantID: tenantID, ID: tr.ID}); lerr == nil {
+				trials[idx] = mapTrialRow(latest)
+				return 0, 0, nil
+			}
+		}
+		return 0, 0, uerr
+	}
+	tr = mapTrialRow(updated)
+	trials[idx] = tr
+	releasedInstances := 0
+	if leaseBound && s.provisioner != nil {
+		rel, rerr := s.provisioner.ReleaseTrialInstance(ctx, q, tx, tenantID, tr.InstanceID, tr.ID)
+		if rerr != nil {
+			return 0, 0, rerr
+		}
+		if rel {
+			releasedInstances = 1
+		}
+	}
+	return 1, releasedInstances, nil
+}
+
+func summarizeInstanceLLMLedgersBatch(
+	ctx context.Context,
+	q *sqlc.Queries,
+	tenantID string,
+	instanceIDs []string,
+) (map[string]LedgerSummary, error) {
+	if len(instanceIDs) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]LedgerSummary, len(instanceIDs))
+	for _, instID := range instanceIDs {
+		out[instID] = LedgerSummary{TotalCostAmount: "0"}
+	}
+	events, err := q.SummarizeInstanceLLMLedgerForEvalBatch(ctx, sqlc.SummarizeInstanceLLMLedgerForEvalBatchParams{
+		TenantID:    tenantID,
+		InstanceIds: instanceIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, ev := range events {
+		s := out[ev.InstanceID]
+		s.RequestCount = ev.RequestCount
+		s.ErrorCount = ev.ErrorCount
+		s.InputTokens = ev.InputTokens
+		s.OutputTokens = ev.OutputTokens
+		s.CacheReadTokens = ev.CacheReadTokens
+		s.CacheWriteToken = ev.CacheWriteTokens
+		s.ReasoningTokens = ev.ReasoningTokens
+		s.TotalLatencyMS = ev.TotalLatencyMs
+		s.TotalCostAmount = ev.TotalCostAmount
+		out[ev.InstanceID] = s
+	}
+	attempts, err := q.SummarizeInstanceLLMAttemptsForEvalBatch(ctx, sqlc.SummarizeInstanceLLMAttemptsForEvalBatchParams{
+		TenantID:    tenantID,
+		InstanceIds: instanceIDs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	for _, att := range attempts {
+		s := out[att.InstanceID]
+		s.AttemptCount = att.AttemptCount
+		s.FailoverCount = att.FailoverCount
+		out[att.InstanceID] = s
 	}
 	return out, nil
 }

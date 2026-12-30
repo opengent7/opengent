@@ -436,6 +436,104 @@ func (q *Queries) FinishEvalTrial(ctx context.Context, arg FinishEvalTrialParams
 	return i, err
 }
 
+const finishEvalTrialsBatch = `-- name: FinishEvalTrialsBatch :many
+WITH req AS (
+    SELECT
+        unnest($5::text[]) AS id,
+        unnest($6::text[]) AS ledger_summary
+)
+UPDATE eval_trials t
+SET status = $1::text,
+    block_reason = $2::text,
+    grader_results = $3::jsonb,
+    ledger_summary = req.ledger_summary::jsonb,
+    drive_state = CASE
+        WHEN t.drive_state IN ('queued', 'waiting_sandbox', 'running') THEN
+            CASE WHEN $1::text IN ('passed', 'failed') THEN 'completed' ELSE 'failed' END
+        ELSE t.drive_state
+    END,
+    drive_last_error = CASE
+        WHEN t.drive_state IN ('queued', 'waiting_sandbox', 'running') AND $1::text NOT IN ('passed', 'failed') AND $2::text <> '' THEN $2::text
+        ELSE t.drive_last_error
+    END,
+    finished_at = now(),
+    updated_at = now()
+FROM req
+WHERE t.tenant_id = $4
+  AND t.id = req.id
+  AND (t.status IN ('queued', 'running') OR (t.status = 'blocked' AND t.grader_results = '{}'::jsonb))
+RETURNING t.id, t.tenant_id, t.run_id, t.suite_id, t.run_kind, t.arm_key, t.target_id, t.route_group_id, t.agent_version,
+          t.instance_id, t.eval_approval_id, t.eval_approval_digest, t.max_concurrency, t.status, t.block_reason,
+          t.grader_results, t.ledger_summary, t.started_at, t.finished_at, t.created_at, t.updated_at,
+          t.requested_model, t.seed_status, t.seed_digest_observed,
+          t.task_spec, t.drive_state, t.drive_attempts, t.drive_last_error
+`
+
+type FinishEvalTrialsBatchParams struct {
+	Status          string
+	BlockReason     string
+	GraderResults   []byte
+	TenantID        string
+	Ids             []string
+	LedgerSummaries []string
+}
+
+func (q *Queries) FinishEvalTrialsBatch(ctx context.Context, arg FinishEvalTrialsBatchParams) ([]EvalTrial, error) {
+	rows, err := q.db.Query(ctx, finishEvalTrialsBatch,
+		arg.Status,
+		arg.BlockReason,
+		arg.GraderResults,
+		arg.TenantID,
+		arg.Ids,
+		arg.LedgerSummaries,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EvalTrial{}
+	for rows.Next() {
+		var i EvalTrial
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RunID,
+			&i.SuiteID,
+			&i.RunKind,
+			&i.ArmKey,
+			&i.TargetID,
+			&i.RouteGroupID,
+			&i.AgentVersion,
+			&i.InstanceID,
+			&i.EvalApprovalID,
+			&i.EvalApprovalDigest,
+			&i.MaxConcurrency,
+			&i.Status,
+			&i.BlockReason,
+			&i.GraderResults,
+			&i.LedgerSummary,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RequestedModel,
+			&i.SeedStatus,
+			&i.SeedDigestObserved,
+			&i.TaskSpec,
+			&i.DriveState,
+			&i.DriveAttempts,
+			&i.DriveLastError,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getActivePluginEvalApproval = `-- name: GetActivePluginEvalApproval :one
 SELECT id, tenant_id, plugin_id, spec, version, integrity_digest, tos_ack_actor, approved_by, approved_at, revoked_at, revoked_by, revoke_reason
 FROM plugin_eval_approvals
@@ -674,6 +772,71 @@ func (q *Queries) GetEvalTrialWithInstanceState(ctx context.Context, arg GetEval
 		&i.InstanceState,
 	)
 	return i, err
+}
+
+const getEvalTrialsByIDs = `-- name: GetEvalTrialsByIDs :many
+SELECT id, tenant_id, run_id, suite_id, run_kind, arm_key, target_id, route_group_id, agent_version,
+       instance_id, eval_approval_id, eval_approval_digest, max_concurrency, status, block_reason,
+       grader_results, ledger_summary, started_at, finished_at, created_at, updated_at,
+       requested_model, seed_status, seed_digest_observed,
+       task_spec, drive_state, drive_attempts, drive_last_error
+FROM eval_trials
+WHERE tenant_id = $1
+  AND id = ANY($2::text[])
+`
+
+type GetEvalTrialsByIDsParams struct {
+	TenantID string
+	Ids      []string
+}
+
+func (q *Queries) GetEvalTrialsByIDs(ctx context.Context, arg GetEvalTrialsByIDsParams) ([]EvalTrial, error) {
+	rows, err := q.db.Query(ctx, getEvalTrialsByIDs, arg.TenantID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EvalTrial{}
+	for rows.Next() {
+		var i EvalTrial
+		if err := rows.Scan(
+			&i.ID,
+			&i.TenantID,
+			&i.RunID,
+			&i.SuiteID,
+			&i.RunKind,
+			&i.ArmKey,
+			&i.TargetID,
+			&i.RouteGroupID,
+			&i.AgentVersion,
+			&i.InstanceID,
+			&i.EvalApprovalID,
+			&i.EvalApprovalDigest,
+			&i.MaxConcurrency,
+			&i.Status,
+			&i.BlockReason,
+			&i.GraderResults,
+			&i.LedgerSummary,
+			&i.StartedAt,
+			&i.FinishedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.RequestedModel,
+			&i.SeedStatus,
+			&i.SeedDigestObserved,
+			&i.TaskSpec,
+			&i.DriveState,
+			&i.DriveAttempts,
+			&i.DriveLastError,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getPluginEvalApprovalByID = `-- name: GetPluginEvalApprovalByID :one
@@ -1396,6 +1559,49 @@ func (q *Queries) SummarizeInstanceLLMAttemptsForEval(ctx context.Context, arg S
 	return i, err
 }
 
+const summarizeInstanceLLMAttemptsForEvalBatch = `-- name: SummarizeInstanceLLMAttemptsForEvalBatch :many
+SELECT
+    instance_id,
+    count(*)::bigint AS attempt_count,
+    count(*) FILTER (WHERE attempt_no > 1)::bigint AS failover_count
+FROM llm_attempts
+WHERE tenant_id = $1
+  AND instance_id = ANY($2::text[])
+  AND caller_kind = 'instance'
+GROUP BY instance_id
+`
+
+type SummarizeInstanceLLMAttemptsForEvalBatchParams struct {
+	TenantID    string
+	InstanceIds []string
+}
+
+type SummarizeInstanceLLMAttemptsForEvalBatchRow struct {
+	InstanceID    string
+	AttemptCount  int64
+	FailoverCount int64
+}
+
+func (q *Queries) SummarizeInstanceLLMAttemptsForEvalBatch(ctx context.Context, arg SummarizeInstanceLLMAttemptsForEvalBatchParams) ([]SummarizeInstanceLLMAttemptsForEvalBatchRow, error) {
+	rows, err := q.db.Query(ctx, summarizeInstanceLLMAttemptsForEvalBatch, arg.TenantID, arg.InstanceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SummarizeInstanceLLMAttemptsForEvalBatchRow{}
+	for rows.Next() {
+		var i SummarizeInstanceLLMAttemptsForEvalBatchRow
+		if err := rows.Scan(&i.InstanceID, &i.AttemptCount, &i.FailoverCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const summarizeInstanceLLMLedgerForEval = `-- name: SummarizeInstanceLLMLedgerForEval :one
 SELECT
     count(*)::bigint AS request_count,
@@ -1446,6 +1652,75 @@ func (q *Queries) SummarizeInstanceLLMLedgerForEval(ctx context.Context, arg Sum
 		&i.ErrorCount,
 	)
 	return i, err
+}
+
+const summarizeInstanceLLMLedgerForEvalBatch = `-- name: SummarizeInstanceLLMLedgerForEvalBatch :many
+SELECT
+    instance_id,
+    count(*)::bigint AS request_count,
+    COALESCE(sum(input_tokens), 0)::bigint AS input_tokens,
+    COALESCE(sum(output_tokens), 0)::bigint AS output_tokens,
+    COALESCE(sum(cache_read_tokens), 0)::bigint AS cache_read_tokens,
+    COALESCE(sum(cache_write_tokens), 0)::bigint AS cache_write_tokens,
+    COALESCE(sum(reasoning_tokens), 0)::bigint AS reasoning_tokens,
+    COALESCE(sum(latency_ms), 0)::bigint AS total_latency_ms,
+    COALESCE(sum(cost_amount), 0)::text AS total_cost_amount,
+    count(*) FILTER (WHERE status <> 'succeeded')::bigint AS error_count
+FROM llm_usage_events
+WHERE tenant_id = $1
+  AND instance_id = ANY($2::text[])
+  AND caller_kind = 'instance'
+GROUP BY instance_id
+`
+
+type SummarizeInstanceLLMLedgerForEvalBatchParams struct {
+	TenantID    string
+	InstanceIds []string
+}
+
+type SummarizeInstanceLLMLedgerForEvalBatchRow struct {
+	InstanceID       string
+	RequestCount     int64
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	ReasoningTokens  int64
+	TotalLatencyMs   int64
+	TotalCostAmount  string
+	ErrorCount       int64
+}
+
+// Strictly aggregates metadata from mTLS instance traffic (caller_kind = 'instance'); virtual_key traffic is structurally excluded (D-144 M3).
+func (q *Queries) SummarizeInstanceLLMLedgerForEvalBatch(ctx context.Context, arg SummarizeInstanceLLMLedgerForEvalBatchParams) ([]SummarizeInstanceLLMLedgerForEvalBatchRow, error) {
+	rows, err := q.db.Query(ctx, summarizeInstanceLLMLedgerForEvalBatch, arg.TenantID, arg.InstanceIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []SummarizeInstanceLLMLedgerForEvalBatchRow{}
+	for rows.Next() {
+		var i SummarizeInstanceLLMLedgerForEvalBatchRow
+		if err := rows.Scan(
+			&i.InstanceID,
+			&i.RequestCount,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
+			&i.ReasoningTokens,
+			&i.TotalLatencyMs,
+			&i.TotalCostAmount,
+			&i.ErrorCount,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateEvalTrialDriveState = `-- name: UpdateEvalTrialDriveState :one
