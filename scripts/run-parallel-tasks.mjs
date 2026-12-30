@@ -193,6 +193,16 @@ export function buildGenTasks(repoRoot, env = process.env, { hasCommand = comman
       ],
     },
     {
+      id: "http-operations",
+      steps: [
+        {
+          cmd: "go",
+          args: ["run", "./internal/tools/httpopsgen", "api/openapi.yaml", "internal/http/operations_gen.go"],
+          cwd: serverDir,
+        },
+      ],
+    },
+    {
       id: "openapi-sdk-go",
       steps: [
         {

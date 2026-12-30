@@ -25,13 +25,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/http/actionpath"
 	"github.com/opengent7/opengent/server/internal/http/gen"
 	"github.com/opengent7/opengent/server/internal/http/handler"
+	"github.com/opengent7/opengent/server/internal/http/opmeta"
 	"github.com/opengent7/opengent/server/internal/i18n"
 	"github.com/opengent7/opengent/server/internal/pkg/clientinfo"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/logx"
 )
 
-const BaseURL = "/api/v1"
+const BaseURL = opmeta.BaseURL
 
 const requestIDHeader = "X-Request-Id"
 
@@ -66,6 +67,24 @@ const DefaultMaxBodyBytes = 1 << 20
 var defaultTranslator = sync.OnceValue(i18n.MustNew)
 
 func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options) (http.Handler, error) {
+	limits, err := bodyLimits()
+	if err != nil {
+		return nil, err
+	}
+	ops, err := loadOperations()
+	if err != nil {
+		return nil, err
+	}
+	return newHandlerWithMetadata(logger, api, opts, ops, limits)
+}
+
+func newHandlerWithMetadata(
+	logger *slog.Logger,
+	api gen.StrictServerInterface,
+	opts Options,
+	ops map[string]operation,
+	limits map[string]int64,
+) (http.Handler, error) {
 	gin.SetMode(gin.ReleaseMode)
 	tr := opts.Translator
 	if tr == nil {
@@ -87,16 +106,7 @@ func NewHandler(logger *slog.Logger, api gen.StrictServerInterface, opts Options
 	if maxBody <= 0 {
 		maxBody = DefaultMaxBodyBytes
 	}
-	limits, err := bodyLimits()
-	if err != nil {
-		return nil, err
-	}
 	engine.Use(requestID(), clientInfo(), accessLog(logger), recovery(logger, writeError), gzipJSON())
-
-	ops, err := loadOperations()
-	if err != nil {
-		return nil, err
-	}
 	middlewares := []gen.StrictMiddlewareFunc{
 		resolveTenant(opts.Tenants, ops),
 		auditWrites(opts.Audit, logger, ops),

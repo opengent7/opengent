@@ -32,6 +32,7 @@ OpenGent 控制面、Gateway / Tunnel Hub、Node Agent、K8s Operator、Runtime 
 | 目录 / 文件 | 来源 |
 | --- | --- |
 | `server/internal/http/gen/` | `server/api/openapi.yaml`（`oapi-codegen`） |
+| `server/internal/http/operations_gen.go` | `server/api/openapi.yaml`（`httpopsgen`，启动期操作与请求体上限静态表） |
 | `server/internal/store/sqlc/` | `server/internal/store/migrations/` + `queries/`（`sqlc`） |
 | `server/proto/gen/` | `server/proto/`（`buf`） |
 | `server/internal/provider/k8s/crd/` | K8s CRD Go 类型（`controller-gen`） |
