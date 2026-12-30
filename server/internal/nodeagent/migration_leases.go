@@ -50,6 +50,32 @@ type FileMigrationLeaseWALStore struct {
 
 func (*FileMigrationLeaseWALStore) BorrowedSnapshotWAL() {}
 
+func (f *FileMigrationLeaseWALStore) VerifyNoOpPersisted(ctx context.Context) (bool, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+	}
+	if f == nil || f.dir == "" {
+		return true, nil
+	}
+	info, err := os.Stat(filepath.Join(f.dir, migrationlease.WALFileName))
+	if err == nil {
+		if !info.Mode().IsRegular() {
+			return false, errors.New("migration lease wal path is not a regular file")
+		}
+		if info.Size() == 0 {
+			return false, nil
+		}
+		return true, nil
+	}
+	if errors.Is(err, os.ErrNotExist) {
+		f.dirCreated.Store(false)
+		return false, nil
+	}
+	return false, err
+}
+
 func NewFileMigrationLeaseWALStore(dir string) *FileMigrationLeaseWALStore {
 	return &FileMigrationLeaseWALStore{dir: dir}
 }
@@ -115,6 +141,7 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 		return err
 	}
 	if err := os.Rename(tmp, target); err != nil {
+		f.dirCreated.Store(false)
 		_ = os.Remove(tmp)
 		return err
 	}
