@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -42,6 +44,7 @@ func ReadLocalLinuxMachineID() string {
 type (
 	MigrationLeaseRecord      = migrationlease.Record
 	MigrationLeaseWALSnapshot = migrationlease.WALSnapshot
+	MigrationLeaseWALStore    = migrationlease.WALStore
 	StorageSealProber         = migrationlease.StorageSealProber
 )
 
@@ -56,6 +59,12 @@ type FileMigrationLeaseWALStore struct {
 	dirCreated atomic.Bool
 	lastStat   atomic.Pointer[walFileFingerprint]
 }
+
+var (
+	_ migrationlease.WALStore            = (*FileMigrationLeaseWALStore)(nil)
+	_ migrationlease.BorrowedSnapshotWAL = (*FileMigrationLeaseWALStore)(nil)
+	_ migrationlease.NoOpPersistVerifier = (*FileMigrationLeaseWALStore)(nil)
+)
 
 func (*FileMigrationLeaseWALStore) BorrowedSnapshotWAL() {}
 
@@ -199,10 +208,21 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 
 type MigrationLeaseStore struct {
 	*migrationlease.Store
+	logger *slog.Logger
 }
 
 func NewMigrationLeaseStore() *MigrationLeaseStore {
 	return &MigrationLeaseStore{Store: migrationlease.NewStore("node")}
+}
+
+func (s *MigrationLeaseStore) LoadFromStore(ctx context.Context, wal MigrationLeaseWALStore) error {
+	if wal == nil {
+		return s.Store.LoadFromStore(ctx, nil)
+	}
+	if _, wrapped := wal.(panicSafeWAL); !wrapped {
+		wal = wrapMigrationWALObserver(wal, s.logger, nil)
+	}
+	return s.Store.LoadFromStore(ctx, wal)
 }
 
 func (s *MigrationLeaseStore) LoadFromDir(dir string) error {
@@ -242,34 +262,252 @@ func (a *Agent) ensureMigrationLeases() *MigrationLeaseStore {
 	if a.migrationLeases == nil {
 		a.migrationLeases = NewMigrationLeaseStore()
 	}
+	if a.migrationLeases.logger == nil {
+		a.migrationLeases.logger = a.logger
+	}
 	return a.migrationLeases
 }
 
-func (a *Agent) handleSyncMigrationLease(ctx context.Context, msg *tunnelv1.SyncMigrationLease) {
-	if msg == nil {
-		return
+func (a *Agent) sendMigrationMsgErr(ctx context.Context, msg *tunnelv1.AgentMessage) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	_ = a.sendWithErr(ctx, migrationlease.HandleSync(ctx, a.ensureMigrationLeases().Store, msg))
+	a.mu.Lock()
+	s := a.sender
+	a.mu.Unlock()
+	if s == nil {
+		return errors.New("node tunnel sender not connected")
+	}
+	sctx := ctx
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 10*time.Second {
+		var cancel context.CancelFunc
+		sctx, cancel = context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+	}
+	panicked, err := a.sendToSenderSafe(sctx, s, msg)
+	if panicked {
+		a.reconnectSenderSafe(ctx, s)
+	}
+	return err
 }
 
-func (a *Agent) handleProbeInstanceStorageSeal(ctx context.Context, req *tunnelv1.ProbeInstanceStorageSealRequest) {
+func (a *Agent) sendMigrationMsg(ctx context.Context, msg *tunnelv1.AgentMessage) {
+	_ = a.sendMigrationMsgErr(ctx, msg)
+}
+
+type panicSafeWAL interface {
+	panicSafeWAL()
+}
+
+type panicSafeNoOpVerifier struct {
+	verifier migrationlease.NoOpPersistVerifier
+	logger   *slog.Logger
+}
+
+func (v panicSafeNoOpVerifier) VerifyNoOpPersisted(ctx context.Context) (persisted bool, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if v.logger != nil {
+				logCtx := ctx
+				if logCtx == nil {
+					logCtx = context.Background()
+				}
+				v.logger.ErrorContext(logCtx, "migration lease WAL noop verify panicked", "panic_type", fmt.Sprintf("%T", r))
+			}
+			persisted = false
+			err = errMigrationTaskPanicked
+		}
+	}()
+	return v.verifier.VerifyNoOpPersisted(ctx)
+}
+
+type walLoadObserver struct {
+	MigrationLeaseWALStore
+	onLoad func(MigrationLeaseWALSnapshot)
+	logger *slog.Logger
+}
+
+func (*walLoadObserver) panicSafeWAL() {}
+
+func (w *walLoadObserver) Load(ctx context.Context) (MigrationLeaseWALSnapshot, error) {
+	snap, err := w.MigrationLeaseWALStore.Load(ctx)
+	if err == nil && w.onLoad != nil {
+		w.onLoad(snap)
+	}
+	return snap, err
+}
+
+func (w *walLoadObserver) Save(ctx context.Context, snap MigrationLeaseWALSnapshot) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			if w.logger != nil {
+				logCtx := ctx
+				if logCtx == nil {
+					logCtx = context.Background()
+				}
+				w.logger.ErrorContext(logCtx, "migration lease WAL save panicked", "panic_type", fmt.Sprintf("%T", r))
+			}
+			err = errMigrationTaskPanicked
+		}
+	}()
+	return w.MigrationLeaseWALStore.Save(ctx, snap)
+}
+
+func wrapMigrationWALObserver(wal MigrationLeaseWALStore, logger *slog.Logger, onLoad func(MigrationLeaseWALSnapshot)) MigrationLeaseWALStore {
+	obs := &walLoadObserver{MigrationLeaseWALStore: wal, onLoad: onLoad, logger: logger}
+	borrowed, isBorrowed := wal.(migrationlease.BorrowedSnapshotWAL)
+	verifier, isVerifier := wal.(migrationlease.NoOpPersistVerifier)
+	if isVerifier {
+		verifier = panicSafeNoOpVerifier{verifier: verifier, logger: logger}
+	}
+	switch {
+	case isBorrowed && isVerifier:
+		return struct {
+			*walLoadObserver
+			migrationlease.BorrowedSnapshotWAL
+			migrationlease.NoOpPersistVerifier
+		}{obs, borrowed, verifier}
+	case isBorrowed:
+		return struct {
+			*walLoadObserver
+			migrationlease.BorrowedSnapshotWAL
+		}{obs, borrowed}
+	case isVerifier:
+		return struct {
+			*walLoadObserver
+			migrationlease.NoOpPersistVerifier
+		}{obs, verifier}
+	default:
+		return obs
+	}
+}
+
+func summarizeLoadedWALSnapshot(snap MigrationLeaseWALSnapshot) walLoadedSummary {
+	summary := walLoadedSummary{
+		revokedFences:      map[migrationLeaseKey]uint64{},
+		activeMaxFence:     map[migrationLeaseKey]uint64{},
+		instActiveMinFence: map[string]uint64{},
+	}
+	for instID, byRev := range snap.RevokedFences {
+		for leaseID, fence := range byRev {
+			if fence > 0 {
+				summary.revokedFences[migrationLeaseKey{instanceID: instID, leaseID: leaseID}] = fence
+			}
+		}
+	}
+	for instID, byLease := range snap.ActiveMigrationLeases {
+		for leaseID, rec := range byLease {
+			if rec == nil {
+				continue
+			}
+			f := rec.FenceSeq
+			if f == 0 {
+				f = 1
+			}
+			key := migrationLeaseKey{instanceID: instID, leaseID: leaseID}
+			if rec.FenceSeq > summary.activeMaxFence[key] {
+				summary.activeMaxFence[key] = rec.FenceSeq
+			}
+			if cur := summary.instActiveMinFence[instID]; cur == 0 || f < cur {
+				summary.instActiveMinFence[instID] = f
+			}
+			if summary.globalActiveMin == 0 || f < summary.globalActiveMin {
+				summary.globalActiveMin = f
+			}
+		}
+	}
+	return summary
+}
+
+func (a *Agent) SetMigrationLeaseStore(ctx context.Context, wal MigrationLeaseWALStore) error {
+	store := a.ensureMigrationLeases()
+	if wal == nil {
+		return store.LoadFromStore(ctx, nil)
+	}
+	var summary walLoadedSummary
+	wrapped := wrapMigrationWALObserver(wal, a.logger, func(snap MigrationLeaseWALSnapshot) {
+		summary = summarizeLoadedWALSnapshot(snap)
+	})
+	if err := store.LoadFromStore(ctx, wrapped); err != nil {
+		return err
+	}
+	a.reconcilePendingRevokesFromWAL(summary)
+	return nil
+}
+
+func (a *Agent) handleSyncMigrationLease(syncCtx context.Context, msg *tunnelv1.SyncMigrationLease) (*tunnelv1.AgentMessage, error) {
+	if msg == nil {
+		return nil, nil
+	}
+	instID := msg.GetInstanceId()
+	leaseID := msg.GetMigrationLeaseId()
+	fenceSeq := msg.GetMigrationFenceSeq()
+	var err error
+	if !msg.GetRevoke() && instID != "" && leaseID != "" && fenceSeq > 0 {
+		if pendingFence := a.pendingRevokeFence(instID, leaseID); pendingFence > 0 && fenceSeq <= pendingFence {
+			err = fmt.Errorf("unpersisted migration lease revocation (fence %d) blocks lease sync at fence %d", pendingFence, fenceSeq)
+		}
+	}
+	if err == nil {
+		err = a.ensureMigrationLeases().SyncContext(syncCtx, msg)
+	}
+	if err == nil {
+		a.clearPendingRevokeIfCovered(instID, leaseID, fenceSeq, msg.GetRevoke())
+	} else if msg.GetRevoke() && !errors.Is(err, migrationlease.ErrStaleFence) {
+		a.recordPendingRevoke(instID, leaseID, fenceSeq)
+	}
+	res := &tunnelv1.SyncMigrationLeaseResult{
+		RequestId: msg.GetRequestId(),
+		Ok:        err == nil,
+	}
+	if err != nil {
+		res.ErrorCode = "MIGRATION_LEASE_SYNC_FAILED"
+		res.Message = err.Error()
+	}
+	return &tunnelv1.AgentMessage{
+		Payload: &tunnelv1.AgentMessage_SyncMigrationLeaseResult{SyncMigrationLeaseResult: res},
+	}, err
+}
+
+func (a *Agent) handleProbeInstanceStorageSeal(ctx context.Context, req *tunnelv1.ProbeInstanceStorageSealRequest) *tunnelv1.AgentMessage {
 	if req == nil {
-		return
+		return nil
 	}
 	a.mu.Lock()
 	prober := a.sealProber
 	a.mu.Unlock()
-	_ = a.sendWithErr(ctx, migrationlease.HandleProbe(ctx, prober, "local_digest_readonly", req))
+	return migrationlease.HandleProbe(ctx, prober, "local_digest_readonly", req)
 }
 
-func (a *Agent) handleVerifySourceVolumeSeal(ctx context.Context, req *tunnelv1.VerifySourceVolumeSeal) {
+func (a *Agent) handleVerifySourceVolumeSeal(ctx context.Context, req *tunnelv1.VerifySourceVolumeSeal) *tunnelv1.AgentMessage {
 	if req == nil {
-		return
+		return nil
+	}
+	if reason := a.pendingRevokeBlockReason(req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq()); reason != "" {
+		return &tunnelv1.AgentMessage{
+			Payload: &tunnelv1.AgentMessage_Result{
+				Result: &tunnelv1.OperationResult{
+					OperationId:        req.GetOperationId(),
+					MigrationId:        req.GetMigrationId(),
+					MigrationLeaseRole: req.GetMigrationLeaseRole(),
+					MigrationFenceSeq:  req.GetMigrationFenceSeq(),
+					Ok:                 false,
+					ErrorCode:          "MIGRATION_LEASE_SYNC_FAILED",
+					Message:            reason,
+				},
+			},
+		}
 	}
 	a.mu.Lock()
 	sealer := a.volumeSealer
 	a.mu.Unlock()
-	msg := migrationlease.HandleVerifySeal(a.ensureMigrationLeases().Store, req, sealer != nil, func(_ MigrationLeaseRecord, out *tunnelv1.OperationResult) {
+	return migrationlease.HandleVerifySeal(a.ensureMigrationLeases().Store, req, sealer != nil, func(_ MigrationLeaseRecord, out *tunnelv1.OperationResult) {
+		if reason := a.pendingRevokeBlockReason(req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq()); reason != "" {
+			out.Ok = false
+			out.ErrorCode = "MIGRATION_LEASE_SYNC_FAILED"
+			out.Message = reason
+			return
+		}
 		switch req.GetAction() {
 		case tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_ACQUIRE:
 			rep, err := sealer.AcquireSeal(ctx, req)
@@ -296,7 +534,6 @@ func (a *Agent) handleVerifySourceVolumeSeal(ctx context.Context, req *tunnelv1.
 			out.Message = "unsupported source seal action"
 		}
 	})
-	_ = a.sendWithErr(ctx, msg)
 }
 
 func applySealReport(out *tunnelv1.OperationResult, rep SourceVolumeSealReport, err error) {

@@ -201,15 +201,279 @@ type walTxBackup struct {
 	Prev      json.RawMessage `json:"prev,omitempty"`
 }
 
+type opOrderNode struct {
+	id       string
+	prev     *opOrderNode
+	next     *opOrderNode
+	sliceIdx int
+}
+
+type opOrderTouchUndo struct {
+	moved      bool
+	node       *opOrderNode
+	prevBefore *opOrderNode
+}
+
+type opOrderList struct {
+	head        *opOrderNode
+	tail        *opOrderNode
+	nodes       map[string]*opOrderNode
+	trackedLen  int
+	trackedBase *string
+	dirty       bool
+}
+
+func (l *opOrderList) syncTrackedHeader(s []string) {
+	l.trackedLen = len(s)
+	if len(s) == 0 {
+		l.trackedBase = nil
+		return
+	}
+	l.trackedBase = &s[0]
+}
+
+func (l *opOrderList) ensureSynced(slice *[]string) {
+	s := *slice
+	n := len(s)
+	if n == l.trackedLen && (n == 0 || &s[0] == l.trackedBase) {
+		return
+	}
+	l.reconcileExternal(slice)
+}
+
+func (l *opOrderList) prefixMatches(s []string) bool {
+	if len(l.nodes) != l.trackedLen {
+		return false
+	}
+	for i := range l.trackedLen {
+		n, ok := l.nodes[s[i]]
+		if !ok || n.sliceIdx != i {
+			return false
+		}
+	}
+	seenNew := make(map[string]struct{}, len(s)-l.trackedLen)
+	for i := l.trackedLen; i < len(s); i++ {
+		id := s[i]
+		if id == "" {
+			return false
+		}
+		if _, exists := l.nodes[id]; exists {
+			return false
+		}
+		if _, dup := seenNew[id]; dup {
+			return false
+		}
+		seenNew[id] = struct{}{}
+	}
+	return true
+}
+
+func (l *opOrderList) reconcileExternal(slice *[]string) {
+	s := *slice
+	if l.dirty && len(s) > l.trackedLen && l.prefixMatches(s) {
+		if l.nodes == nil {
+			l.nodes = make(map[string]*opOrderNode, len(s))
+		}
+		for i := l.trackedLen; i < len(s); i++ {
+			id := s[i]
+			node := &opOrderNode{id: id, sliceIdx: i}
+			l.linkAfter(node, l.tail)
+			l.nodes[id] = node
+		}
+		l.syncTrackedHeader(s)
+		return
+	}
+	l.rebuildFromSlice(slice)
+}
+
+func (l *opOrderList) rebuildFromSlice(slice *[]string) {
+	l.head = nil
+	l.tail = nil
+	s := *slice
+	if len(s) == 0 {
+		l.nodes = nil
+		l.syncTrackedHeader(nil)
+		l.dirty = false
+		return
+	}
+	l.nodes = make(map[string]*opOrderNode, len(s))
+	skipped := false
+	for i, id := range s {
+		if id == "" {
+			skipped = true
+			continue
+		}
+		if _, dup := l.nodes[id]; dup {
+			skipped = true
+			continue
+		}
+		node := &opOrderNode{id: id, sliceIdx: i}
+		l.linkAfter(node, l.tail)
+		l.nodes[id] = node
+	}
+	l.syncTrackedHeader(s)
+	l.dirty = skipped
+}
+
+func (l *opOrderList) unlink(node *opOrderNode) {
+	if node.prev != nil {
+		node.prev.next = node.next
+	} else {
+		l.head = node.next
+	}
+	if node.next != nil {
+		node.next.prev = node.prev
+	} else {
+		l.tail = node.prev
+	}
+	node.prev = nil
+	node.next = nil
+}
+
+func (l *opOrderList) linkAfter(node, prev *opOrderNode) {
+	node.prev = prev
+	if prev != nil {
+		node.next = prev.next
+		prev.next = node
+	} else {
+		node.next = l.head
+		l.head = node
+	}
+	if node.next != nil {
+		node.next.prev = node
+	} else {
+		l.tail = node
+	}
+}
+
+func (l *opOrderList) touchWithUndo(slice *[]string, id string) opOrderTouchUndo {
+	l.ensureSynced(slice)
+	node := l.nodes[id]
+	if node == nil || node == l.tail {
+		return opOrderTouchUndo{}
+	}
+	undo := opOrderTouchUndo{moved: true, node: node, prevBefore: node.prev}
+	l.unlink(node)
+	l.linkAfter(node, l.tail)
+	l.dirty = true
+	return undo
+}
+
+func (l *opOrderList) rollbackTouch(slice *[]string, undo opOrderTouchUndo) {
+	if !undo.moved || undo.node == nil {
+		return
+	}
+	l.unlink(undo.node)
+	l.linkAfter(undo.node, undo.prevBefore)
+	l.dirty = true
+	l.materialize(slice)
+}
+
+func (l *opOrderList) appendID(slice *[]string, id string) {
+	l.ensureSynced(slice)
+	if existing := l.nodes[id]; existing != nil {
+		l.touchWithUndo(slice, id)
+		return
+	}
+	if l.nodes == nil {
+		l.nodes = map[string]*opOrderNode{}
+	}
+	s := *slice
+	node := &opOrderNode{id: id, sliceIdx: len(s)}
+	l.linkAfter(node, l.tail)
+	l.nodes[id] = node
+	s = append(s, id)
+	*slice = s
+	l.syncTrackedHeader(s)
+}
+
+func (l *opOrderList) removeNode(slice *[]string, node *opOrderNode) {
+	l.unlink(node)
+	delete(l.nodes, node.id)
+	s := *slice
+	idx := node.sliceIdx
+	last := len(s) - 1
+	if idx >= 0 && idx <= last {
+		if idx != last {
+			movedID := s[last]
+			s[idx] = movedID
+			if movedNode := l.nodes[movedID]; movedNode != nil {
+				movedNode.sliceIdx = idx
+			}
+			l.dirty = true
+		}
+		s[last] = ""
+		s = s[:last]
+		if len(s) == 0 {
+			*slice = nil
+			l.syncTrackedHeader(nil)
+		} else {
+			*slice = s
+			l.syncTrackedHeader(s)
+		}
+	}
+}
+
+func (l *opOrderList) insertAfter(slice *[]string, id string, prev *opOrderNode) {
+	if l.nodes == nil {
+		l.nodes = map[string]*opOrderNode{}
+	}
+	s := *slice
+	node := &opOrderNode{id: id, sliceIdx: len(s)}
+	l.linkAfter(node, prev)
+	l.nodes[id] = node
+	s = append(s, id)
+	*slice = s
+	l.syncTrackedHeader(s)
+	l.dirty = true
+}
+
+func (l *opOrderList) materialize(slice *[]string) {
+	l.ensureSynced(slice)
+	if !l.dirty {
+		return
+	}
+	n := len(l.nodes)
+	if n == 0 {
+		*slice = nil
+		l.syncTrackedHeader(nil)
+		l.dirty = false
+		return
+	}
+	prevLen := len(*slice)
+	var s []string
+	if cap(*slice) >= n {
+		s = (*slice)[:n]
+	} else {
+		s = make([]string, n)
+	}
+	i := 0
+	for cur := l.head; cur != nil; cur = cur.next {
+		s[i] = cur.id
+		cur.sliceIdx = i
+		i++
+	}
+	if prevLen > i && cap(*slice) >= prevLen {
+		clear((*slice)[i:prevLen])
+	}
+	s = s[:i]
+	*slice = s
+	l.syncTrackedHeader(s)
+	l.dirty = false
+}
+
 type opTracker struct {
-	mu                sync.Mutex
-	statePath         string
-	corrupted         bool
-	corruptErr        error
-	instances         map[string]*instanceOpRecord
+	mu         sync.Mutex
+	statePath  string
+	corrupted  bool
+	corruptErr error
+	instances  map[string]*instanceOpRecord
+	// external: order and tombstoneOrder are owned by orderList/tombList; unmodified WAL tests initialize/append or read them directly, while in-place element overwrites are unsupported.
 	order             []string
+	orderList         opOrderList
 	deletedTombstones map[string]deletedTombstone
 	tombstoneOrder    []string
+	tombList          opOrderList
 	inFlightStops     map[string]string
 	fs                walFS
 	syncDirFn         func(string) error
@@ -272,12 +536,16 @@ func parseOpULID(opBase string) (ulid.ULID, bool) {
 
 type recordMutation struct {
 	created           bool
+	touch             opOrderTouchUndo
 	evictedID         string
 	evictedRec        *instanceOpRecord
+	evictedPrev       *opOrderNode
 	hadEvictedTomb    bool
 	prevEvictedTomb   deletedTombstone
 	hadInstTomb       bool
 	prevInstTomb      deletedTombstone
+	instTombRemoved   bool
+	instTombPrev      *opOrderNode
 	insertedEvictTomb bool
 	poppedTombID      string
 	poppedTomb        deletedTombstone
@@ -293,17 +561,11 @@ func removeFromSlice(order []string, target string) []string {
 }
 
 func (t *opTracker) touchOrderLocked(instanceID string) {
-	n := len(t.order)
-	if n == 0 || t.order[n-1] == instanceID {
-		return
-	}
-	for i, id := range t.order {
-		if id == instanceID {
-			t.order = append(t.order[:i], t.order[i+1:]...)
-			t.order = append(t.order, instanceID)
-			return
-		}
-	}
+	t.orderList.touchWithUndo(&t.order, instanceID)
+}
+
+func (t *opTracker) touchOrderWithUndoLocked(instanceID string) opOrderTouchUndo {
+	return t.orderList.touchWithUndo(&t.order, instanceID)
 }
 
 func isPreDispatchRejectionOnly(rec *instanceOpRecord) bool {
@@ -322,14 +584,21 @@ func isPreDispatchRejectionOnly(rec *instanceOpRecord) bool {
 	return true
 }
 
-func (t *opTracker) rollbackRecordMutationLocked(instanceID string, prevRec *instanceOpRecord, mut recordMutation, prevOrder, prevTombOrder []string) {
-	if mut.created {
-		delete(t.instances, instanceID)
-	} else {
+func (t *opTracker) rollbackRecordMutationLocked(instanceID string, prevRec *instanceOpRecord, mut recordMutation) {
+	if !mut.created {
 		t.instances[instanceID] = prevRec
+		t.orderList.rollbackTouch(&t.order, mut.touch)
+		return
 	}
+	if n := t.orderList.nodes[instanceID]; n != nil {
+		t.orderList.removeNode(&t.order, n)
+	}
+	delete(t.instances, instanceID)
 	if mut.hadInstTomb {
 		t.deletedTombstones[instanceID] = mut.prevInstTomb
+		if mut.instTombRemoved {
+			t.tombList.insertAfter(&t.tombstoneOrder, instanceID, mut.instTombPrev)
+		}
 	}
 	if mut.evictedID != "" {
 		if mut.evictedRec != nil {
@@ -340,14 +609,19 @@ func (t *opTracker) rollbackRecordMutationLocked(instanceID string, prevRec *ins
 				t.deletedTombstones[mut.evictedID] = mut.prevEvictedTomb
 			} else {
 				delete(t.deletedTombstones, mut.evictedID)
+				if tn := t.tombList.nodes[mut.evictedID]; tn != nil {
+					t.tombList.removeNode(&t.tombstoneOrder, tn)
+				}
 			}
 		}
 		if mut.poppedTombID != "" {
 			t.deletedTombstones[mut.poppedTombID] = mut.poppedTomb
+			t.tombList.insertAfter(&t.tombstoneOrder, mut.poppedTombID, nil)
 		}
+		t.orderList.insertAfter(&t.order, mut.evictedID, mut.evictedPrev)
 	}
-	t.order = prevOrder
-	t.tombstoneOrder = prevTombOrder
+	t.orderList.materialize(&t.order)
+	t.tombList.materialize(&t.tombstoneOrder)
 }
 
 func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, recordMutation, error) {
@@ -357,61 +631,64 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 	if t.deletedTombstones == nil {
 		t.deletedTombstones = map[string]deletedTombstone{}
 	}
+	t.orderList.ensureSynced(&t.order)
+	t.tombList.ensureSynced(&t.tombstoneOrder)
 	if cur, ok := t.instances[instanceID]; ok && cur != nil {
-		t.touchOrderLocked(instanceID)
-		return cur, recordMutation{}, nil
+		return cur, recordMutation{touch: t.orderList.touchWithUndo(&t.order, instanceID)}, nil
 	}
 	var mut recordMutation
-	if len(t.order) >= t.instanceCap() {
-		evictIdx := -1
+	if len(t.orderList.nodes) >= t.instanceCap() {
 		var (
+			evictNode    *opOrderNode
+			evictRec     *instanceOpRecord
 			evictTomb    deletedTombstone
 			hasEvictTomb bool
+			tier1Node    *opOrderNode
+			tier1Rec     *instanceOpRecord
+			tier2Node    *opOrderNode
+			tier2Rec     *instanceOpRecord
 		)
-		for i, id := range t.order {
-			r := t.instances[id]
+		for cur := t.orderList.head; cur != nil; cur = cur.next {
+			r := t.instances[cur.id]
 			if r == nil {
-				evictIdx = i
-				mut.evictedID = id
-				mut.evictedRec = nil
+				evictNode = cur
+				evictRec = nil
 				break
 			}
 			if r.Deleted && r.PendingStopOpID == "" && r.PendingResult == nil {
 				tomb, ok := buildDeletedTombstone(r)
-				evictIdx = i
-				mut.evictedID = id
-				mut.evictedRec = r
+				evictNode = cur
+				evictRec = r
 				evictTomb = tomb
 				hasEvictTomb = ok
 				break
 			}
-		}
-		if evictIdx < 0 {
-			for i, id := range t.order {
-				r := t.instances[id]
-				if isPreDispatchRejectionOnly(r) && r.PendingResult == nil {
-					evictIdx = i
-					mut.evictedID = id
-					mut.evictedRec = r
-					break
+			if tier1Node == nil && isPreDispatchRejectionOnly(r) {
+				if r.PendingResult == nil {
+					tier1Node = cur
+					tier1Rec = r
+				} else if tier2Node == nil {
+					tier2Node = cur
+					tier2Rec = r
 				}
 			}
 		}
-		if evictIdx < 0 {
-			for i, id := range t.order {
-				r := t.instances[id]
-				if isPreDispatchRejectionOnly(r) {
-					evictIdx = i
-					mut.evictedID = id
-					mut.evictedRec = r
-					break
-				}
+		if evictNode == nil {
+			if tier1Node != nil {
+				evictNode = tier1Node
+				evictRec = tier1Rec
+			} else if tier2Node != nil {
+				evictNode = tier2Node
+				evictRec = tier2Rec
 			}
 		}
-		if evictIdx < 0 {
+		if evictNode == nil {
 			return nil, recordMutation{}, errOpTrackerCapacityExceeded
 		}
-		t.order = append(t.order[:evictIdx], t.order[evictIdx+1:]...)
+		mut.evictedID = evictNode.id
+		mut.evictedRec = evictRec
+		mut.evictedPrev = evictNode.prev
+		t.orderList.removeNode(&t.order, evictNode)
 		delete(t.instances, mut.evictedID)
 		if hasEvictTomb {
 			if prev, exists := t.deletedTombstones[mut.evictedID]; exists {
@@ -419,18 +696,19 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 				mut.hadEvictedTomb = true
 			} else {
 				if len(t.deletedTombstones) >= t.tombstoneCap() {
-					if len(t.tombstoneOrder) != len(t.deletedTombstones) {
+					if len(t.tombList.nodes) != len(t.deletedTombstones) {
 						t.tombstoneOrder = sortTombstoneKeysOldestFirst(t.deletedTombstones)
+						t.tombList.rebuildFromSlice(&t.tombstoneOrder)
 					}
-					if len(t.tombstoneOrder) > 0 {
-						oldestID := t.tombstoneOrder[0]
-						t.tombstoneOrder = t.tombstoneOrder[1:]
+					if oldestNode := t.tombList.head; oldestNode != nil {
+						oldestID := oldestNode.id
+						t.tombList.removeNode(&t.tombstoneOrder, oldestNode)
 						mut.poppedTombID = oldestID
 						mut.poppedTomb = t.deletedTombstones[oldestID]
 						delete(t.deletedTombstones, oldestID)
 					}
 				}
-				t.tombstoneOrder = append(t.tombstoneOrder, mut.evictedID)
+				t.tombList.appendID(&t.tombstoneOrder, mut.evictedID)
 			}
 			t.deletedTombstones[mut.evictedID] = evictTomb
 			mut.insertedEvictTomb = true
@@ -451,10 +729,14 @@ func (t *opTracker) ensureRecordLocked(instanceID string) (*instanceOpRecord, re
 			rec.OpOrder = []string{tomb.LastOpBase}
 		}
 		delete(t.deletedTombstones, instanceID)
-		t.tombstoneOrder = removeFromSlice(t.tombstoneOrder, instanceID)
+		if tn := t.tombList.nodes[instanceID]; tn != nil {
+			mut.instTombRemoved = true
+			mut.instTombPrev = tn.prev
+			t.tombList.removeNode(&t.tombstoneOrder, tn)
+		}
 	}
 	t.instances[instanceID] = rec
-	t.order = append(t.order, instanceID)
+	t.orderList.appendID(&t.order, instanceID)
 	mut.created = true
 	return rec, mut, nil
 }

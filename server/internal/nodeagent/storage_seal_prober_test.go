@@ -228,6 +228,7 @@ func TestProviderStorageSealProberMatrix(t *testing.T) {
 					ProbeInstanceStorageSeal: tc.req,
 				},
 			})
+			a.Wait()
 			if len(sender.msgs) != 1 {
 				t.Fatalf("expected 1 message, got %d", len(sender.msgs))
 			}
