@@ -1,13 +1,15 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { ensureRouteQueryData } from "~/api/queryClient";
 import { meQuery } from "~/features/auth/api";
 import { NoAccessPage } from "~/features/auth/components/NoAccessPage";
 import { restoreSession } from "~/features/auth/session";
+import { defineSearchSchema, parseOptionalString } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/no-access")({
-  validateSearch: z.object({ tenant: z.string().optional() }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tenant: parseOptionalString(raw.tenant),
+  })),
   beforeLoad: async ({ context, location }) => {
     if (!(await restoreSession())) {
       throw redirect({ to: "/login", search: { redirect: location.href } });

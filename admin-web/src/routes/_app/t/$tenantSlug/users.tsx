@@ -1,17 +1,19 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { invitationsQuery, membersPageQuery } from "~/features/users/api";
 import { UsersPage } from "~/features/users/components/UsersPage";
+import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
+
+const USER_TABS = ["members", "invitations"] as const;
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/users")({
-  validateSearch: z.object({
-    tab: z.enum(["members", "invitations"]).catch("members").default("members"),
-    q: z.string().optional(),
-    cursor: z.string().optional(),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(USER_TABS, raw.tab, "members"),
+    q: parseOptionalString(raw.q),
+    cursor: parseOptionalString(raw.cursor),
+  })),
   search: { middlewares: [stripSearchParams({ tab: "members" as const })] },
   beforeLoad: requireCan("users.view"),
   loaderDeps: ({ search }) => ({ tab: search.tab, q: search.q, cursor: search.cursor }),

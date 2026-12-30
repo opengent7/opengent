@@ -1,12 +1,14 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { POOL_TENANT } from "~/features/machines/api";
 import { TargetDetailPage } from "~/features/machines/components/TargetDetailPage";
 import { POOL_TARGET_TABS } from "~/features/machines/search";
+import { defineSearchSchema, parseEnum } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/platform/pool/$targetId")({
-  validateSearch: z.object({ tab: z.enum(POOL_TARGET_TABS).catch("nodes").default("nodes") }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(POOL_TARGET_TABS, raw.tab, "nodes"),
+  })),
   search: { middlewares: [stripSearchParams({ tab: "nodes" as const })] },
   component: PoolTargetRoute,
 });

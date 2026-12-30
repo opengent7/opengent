@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import {
   catalogEntriesQuery,
@@ -14,6 +13,7 @@ import {
 import { ProviderDetailPage } from "~/features/model-gateway/components/ProviderDetailPage";
 import { PROVIDER_TABS } from "~/features/model-gateway/search";
 import { tenantProjectsQuery } from "~/features/tenants/api";
+import { defineSearchSchema, parseEnum } from "~/lib/searchParams";
 
 function findCachedProviderKind(
   queryClient: QueryClient,
@@ -35,9 +35,9 @@ function findCachedProviderKind(
 }
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-gateway/$providerId")({
-  validateSearch: z.object({
-    tab: z.enum(PROVIDER_TABS).optional().catch(undefined),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(PROVIDER_TABS, raw.tab),
+  })),
   loaderDeps: ({ search }) => ({ tab: search.tab }),
   loader: ({ context, params, deps, abortController }) => {
     const { queryClient } = context;

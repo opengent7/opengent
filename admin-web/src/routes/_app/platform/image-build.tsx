@@ -1,18 +1,18 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { ImageBuildPage } from "~/features/platform/components/ImageBuildPage";
-import { IMAGE_BUILD_TABS } from "~/features/platform/search";
 import { BUILD_STATUS_FILTERS } from "~/features/platform/imageBuild";
+import { IMAGE_BUILD_TABS } from "~/features/platform/search";
+import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/platform/image-build")({
-  validateSearch: z.object({
-    tab: z.enum(IMAGE_BUILD_TABS).catch("settings").default("settings"),
-    status: z.enum(BUILD_STATUS_FILTERS).optional().catch(undefined),
-    tenant: z.string().optional(),
-    builder: z.string().optional(),
-    cursor: z.string().optional(),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(IMAGE_BUILD_TABS, raw.tab, "settings"),
+    status: parseEnum(BUILD_STATUS_FILTERS, raw.status),
+    tenant: parseOptionalString(raw.tenant),
+    builder: parseOptionalString(raw.builder),
+    cursor: parseOptionalString(raw.cursor),
+  })),
   search: { middlewares: [stripSearchParams({ tab: "settings" as const })] },
   component: ImageBuildRoute,
 });

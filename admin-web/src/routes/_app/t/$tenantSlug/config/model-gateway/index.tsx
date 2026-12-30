@@ -1,14 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { ProvidersPage } from "~/features/model-gateway/components/ProvidersPage";
+import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
+
+const GATEWAY_DRAWERS = ["plugins", "settings", "magpie-plugins"] as const;
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-gateway/")({
-  validateSearch: z.object({
-    cursor: z.string().optional(),
-    q: z.string().optional(),
-    drawer: z.enum(["plugins", "settings", "magpie-plugins"]).optional().catch(undefined),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    cursor: parseOptionalString(raw.cursor),
+    q: parseOptionalString(raw.q),
+    drawer: parseEnum(GATEWAY_DRAWERS, raw.drawer),
+  })),
   component: ModelGatewayRoute,
 });
 

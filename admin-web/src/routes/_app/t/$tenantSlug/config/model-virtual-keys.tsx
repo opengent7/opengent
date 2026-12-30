@@ -1,15 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
 import { TenantModelKeysPage } from "~/features/model-keys/components/TenantModelKeysPage";
+import { defineSearchSchema, parseOptionalString } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-virtual-keys")({
-  validateSearch: z.object({
-    project: z.string().optional(),
-    user: z.string().optional(),
-    cursor: z.string().optional(),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    project: parseOptionalString(raw.project),
+    user: parseOptionalString(raw.user),
+    cursor: parseOptionalString(raw.cursor),
+  })),
   beforeLoad: requireCan("model_gateway.manage"),
   component: ModelVirtualKeysRoute,
 });

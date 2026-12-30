@@ -1,9 +1,14 @@
-import { z } from "zod";
-
 import { formatIsoDateParts } from "~/lib/format";
+import {
+  defineSearchSchema,
+  type InferSearch,
+  isValidIsoDate,
+  parseBoolean,
+  parseEnum,
+  parseOptionalString,
+  parseRefinedString,
+} from "~/lib/searchParams";
 import { isValidTimeZone } from "~/lib/timezones";
-
-const ISO_DATE_SCHEMA = z.iso.date();
 
 export const GROUP_BY = [
   "project",
@@ -39,32 +44,32 @@ export const LLM_GROUP_BY = [
   "day",
 ] as const;
 
-export const usageSearch = z.object({
-  view: z.enum(USAGE_VIEWS).catch("resources").default("resources"),
-  llm_group_by: z.enum(LLM_GROUP_BY).catch("member").default("member"),
-  group_by: z.enum(GROUP_BY).catch("project").default("project"),
-  from: z.string().optional().catch(undefined),
-  to: z.string().optional().catch(undefined),
-  tz: z.string().refine(isValidTimeZone).optional().catch(undefined),
-  project_id: z.string().optional().catch(undefined),
-  cursor: z.string().optional().catch(undefined),
-  llm_cursor: z.string().optional().catch(undefined),
-  llm_view: z.enum(LLM_VIEWS).catch("report").default("report"),
-  llm_granularity: z.enum(LLM_GRANULARITIES).optional().catch(undefined),
-  llm_user: z.string().optional().catch(undefined),
-  llm_model: z.string().optional().catch(undefined),
-  llm_status: z.enum(LLM_REQUEST_STATUSES).optional().catch(undefined),
-  llm_provider: z.string().optional().catch(undefined),
-  llm_route_group: z.string().optional().catch(undefined),
-  llm_virtual_key: z.string().optional().catch(undefined),
-  llm_error_class: z.enum(LLM_ERROR_CLASSES).optional().catch(undefined),
-  llm_retried: z.boolean().optional().catch(undefined),
-  req_cursor: z.string().optional().catch(undefined),
-  bc_provider: z.string().optional().catch(undefined),
-  bc_cursor: z.string().optional().catch(undefined),
-});
+export const usageSearch = defineSearchSchema((raw) => ({
+  view: parseEnum(USAGE_VIEWS, raw.view, "resources"),
+  llm_group_by: parseEnum(LLM_GROUP_BY, raw.llm_group_by, "member"),
+  group_by: parseEnum(GROUP_BY, raw.group_by, "project"),
+  from: parseOptionalString(raw.from),
+  to: parseOptionalString(raw.to),
+  tz: parseRefinedString(raw.tz, isValidTimeZone),
+  project_id: parseOptionalString(raw.project_id),
+  cursor: parseOptionalString(raw.cursor),
+  llm_cursor: parseOptionalString(raw.llm_cursor),
+  llm_view: parseEnum(LLM_VIEWS, raw.llm_view, "report"),
+  llm_granularity: parseEnum(LLM_GRANULARITIES, raw.llm_granularity),
+  llm_user: parseOptionalString(raw.llm_user),
+  llm_model: parseOptionalString(raw.llm_model),
+  llm_status: parseEnum(LLM_REQUEST_STATUSES, raw.llm_status),
+  llm_provider: parseOptionalString(raw.llm_provider),
+  llm_route_group: parseOptionalString(raw.llm_route_group),
+  llm_virtual_key: parseOptionalString(raw.llm_virtual_key),
+  llm_error_class: parseEnum(LLM_ERROR_CLASSES, raw.llm_error_class),
+  llm_retried: parseBoolean(raw.llm_retried),
+  req_cursor: parseOptionalString(raw.req_cursor),
+  bc_provider: parseOptionalString(raw.bc_provider),
+  bc_cursor: parseOptionalString(raw.bc_cursor),
+}));
 
-export type UsageSearch = z.infer<typeof usageSearch>;
+export type UsageSearch = InferSearch<typeof usageSearch>;
 export type UsageView = (typeof USAGE_VIEWS)[number];
 export type LlmUsageGroupBy = (typeof LLM_GROUP_BY)[number];
 export type LlmGranularity = (typeof LLM_GRANULARITIES)[number];
@@ -141,7 +146,7 @@ export function usageRangeDays(from: string, to: string): number {
 }
 
 export function validUsageRange(from: string, to: string): boolean {
-  if (!ISO_DATE_SCHEMA.safeParse(from).success || !ISO_DATE_SCHEMA.safeParse(to).success) {
+  if (!isValidIsoDate(from) || !isValidIsoDate(to)) {
     return false;
   }
   const days = (Date.parse(to) - Date.parse(from)) / 86_400_000;

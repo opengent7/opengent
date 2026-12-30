@@ -1,14 +1,16 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { PlatformProjectsPage } from "~/features/platform/components/PlatformProjectsPage";
+import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
+
+const PROJECT_STATUSES = ["active", "archived"] as const;
 
 export const Route = createFileRoute("/_app/platform/projects")({
-  validateSearch: z.object({
-    q: z.string().optional(),
-    tenant: z.string().optional(),
-    status: z.enum(["active", "archived"]).optional().catch(undefined),
-    cursor: z.string().optional(),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    q: parseOptionalString(raw.q),
+    tenant: parseOptionalString(raw.tenant),
+    status: parseEnum(PROJECT_STATUSES, raw.status),
+    cursor: parseOptionalString(raw.cursor),
+  })),
   component: () => <PlatformProjectsPage search={Route.useSearch()} />,
 });

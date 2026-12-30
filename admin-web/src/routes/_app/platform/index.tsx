@@ -1,16 +1,14 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { PlatformOverviewPage } from "~/features/platform/components/PlatformOverviewPage";
+import { defineSearchSchema, parseNumberEnum } from "~/lib/searchParams";
+
+const TREND_DAYS = [7, 30] as const;
 
 export const Route = createFileRoute("/_app/platform/")({
-  validateSearch: z.object({
-    days: z.coerce
-      .number()
-      .pipe(z.union([z.literal(7), z.literal(30)]))
-      .catch(7)
-      .default(7),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    days: parseNumberEnum(TREND_DAYS, raw.days, 7),
+  })),
   search: { middlewares: [stripSearchParams({ days: 7 as const })] },
   component: PlatformOverviewRoute,
 });

@@ -19,12 +19,16 @@ type Overview = components["schemas"]["LlmUsageOverview"];
 type Report = components["schemas"]["LlmUsageReport"];
 type Metrics = components["schemas"]["LlmUsageMetrics"];
 
-beforeAll(() => {
+beforeAll(async () => {
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
+  await Promise.all([
+    import("~/features/usage/components/LlmUsagePage"),
+    import("~/features/usage/components/LlmTrendChartsGrid"),
+  ]);
 });
 afterEach(() => {
   vi.restoreAllMocks();

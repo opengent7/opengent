@@ -1,13 +1,15 @@
 import type { components } from "@opengent/sdk";
+import type { ComponentProps } from "react";
 import { useTranslation } from "react-i18next";
 
 import { ErrorAlert } from "~/components/ErrorAlert";
 import { HelpTip } from "~/components/HelpTip";
+import { LazyChunkBoundary, type LazyChunkLoader } from "~/components/LazyChunkBoundary";
 import { Button } from "~/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader } from "~/components/ui/card";
 import { Skeleton } from "~/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "~/components/ui/toggle-group";
-import { LlmTrendChartsGrid } from "~/features/usage/components/LlmTrendChartsGrid";
+import type { LlmTrendChartsGrid } from "~/features/usage/components/LlmTrendChartsGrid";
 import {
   cacheHitRate,
   formatCurrency,
@@ -20,6 +22,11 @@ import {
   usagePresetRange,
 } from "~/features/usage/search";
 import { formatNumber } from "~/lib/format";
+
+const loadLlmTrendChartsGrid: LazyChunkLoader<ComponentProps<typeof LlmTrendChartsGrid>> = () =>
+  import("~/features/usage/components/LlmTrendChartsGrid").then((m) => ({
+    default: m.LlmTrendChartsGrid,
+  }));
 
 type LlmMetrics = components["schemas"]["LlmUsageMetrics"];
 type LlmCost = components["schemas"]["LlmUsageCost"];
@@ -276,14 +283,34 @@ export function LlmOverviewSection({
         </section>
       )}
       {error ? null : (
-        <LlmTrendChartsGrid
-          daily={overview?.daily}
-          hourly={overview?.hourly}
-          effectiveGranularity={effectiveGranularity}
-          costVisible={costVisible}
-          isPending={isPending}
-          locale={locale}
-          tz={tz}
+        <LazyChunkBoundary
+          load={loadLlmTrendChartsGrid}
+          componentProps={{
+            daily: overview?.daily,
+            hourly: overview?.hourly,
+            effectiveGranularity,
+            costVisible,
+            isPending,
+            locale,
+            tz,
+          }}
+          fallback={
+            <div
+              className={costVisible ? "grid gap-4 lg:grid-cols-3" : "grid gap-4 lg:grid-cols-2"}
+            >
+              {Array.from({ length: costVisible ? 3 : 2 }, (_, i) => (
+                // oxlint-disable-next-line react/no-array-index-key -- Static skeleton slots while chart chunk loads.
+                <Card key={i}>
+                  <CardHeader>
+                    <Skeleton className="h-5 w-32" />
+                  </CardHeader>
+                  <CardContent>
+                    <Skeleton className="h-56 w-full" />
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          }
         />
       )}
     </>

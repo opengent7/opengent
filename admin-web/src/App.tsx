@@ -5,7 +5,6 @@ import { useEffect, useState } from "react";
 import { api, setSessionChangedHandler, setSessionExpiredHandler } from "~/api/client";
 import { createQueryClient } from "~/api/queryClient";
 import { Toaster } from "~/components/ui/toast";
-import { TooltipProvider } from "~/components/ui/tooltip";
 import { subscribeAuthEvents } from "~/features/auth/crossTab";
 import {
   advanceSessionEpoch,
@@ -117,11 +116,9 @@ export function App() {
   return (
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
-        <TooltipProvider>
-          <Toaster>
-            <RouterProvider router={router} />
-          </Toaster>
-        </TooltipProvider>
+        <Toaster>
+          <RouterProvider router={router} />
+        </Toaster>
       </QueryClientProvider>
     </ThemeProvider>
   );

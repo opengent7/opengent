@@ -1,13 +1,13 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { RouteGroupDetailPage } from "~/features/model-gateway/components/RouteGroupDetailPage";
 import { ROUTE_GROUP_TABS } from "~/features/model-gateway/search";
+import { defineSearchSchema, parseEnum } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/route-groups/$routeGroupId")({
-  validateSearch: z.object({
-    tab: z.enum(ROUTE_GROUP_TABS).catch("members").default("members"),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(ROUTE_GROUP_TABS, raw.tab, "members"),
+  })),
   search: { middlewares: [stripSearchParams({ tab: "members" as const })] },
   component: RouteGroupRoute,
 });

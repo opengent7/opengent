@@ -1,17 +1,17 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { LoginPage } from "~/features/auth/components/LoginPage";
 import { safeRedirect } from "~/features/auth/redirect";
 import { restoreSession } from "~/features/auth/session";
+import { defineSearchSchema, parseOptionalString } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/login")({
-  validateSearch: z.object({
-    redirect: z.string().optional(),
-    sso_error: z.string().optional(),
-    sso_tenant: z.string().optional(),
-    return_to: z.string().optional(),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    redirect: parseOptionalString(raw.redirect),
+    sso_error: parseOptionalString(raw.sso_error),
+    sso_tenant: parseOptionalString(raw.sso_tenant),
+    return_to: parseOptionalString(raw.return_to),
+  })),
   beforeLoad: async ({ search }) => {
     if (search.sso_tenant) return;
     if (await restoreSession().catch(() => false)) {

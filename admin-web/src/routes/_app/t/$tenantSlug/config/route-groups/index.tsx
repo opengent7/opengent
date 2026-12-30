@@ -1,15 +1,15 @@
 import { createFileRoute, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { RouteGroupsPage } from "~/features/model-gateway/components/RouteGroupsPage";
 import { ROUTE_GROUPS_VIEWS } from "~/features/model-gateway/search";
+import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/route-groups/")({
-  validateSearch: z.object({
-    view: z.enum(ROUTE_GROUPS_VIEWS).catch("groups").default("groups"),
-    cursor: z.string().optional(),
-    q: z.string().optional(),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    view: parseEnum(ROUTE_GROUPS_VIEWS, raw.view, "groups"),
+    cursor: parseOptionalString(raw.cursor),
+    q: parseOptionalString(raw.q),
+  })),
   search: { middlewares: [stripSearchParams({ view: "groups" as const })] },
   component: RouteGroupsRoute,
 });

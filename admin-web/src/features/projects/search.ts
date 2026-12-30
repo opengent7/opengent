@@ -20,5 +20,7 @@ const LEGACY_TAB_MAP: Record<string, ProjectTab> = {
 export function normalizeProjectTab(raw: unknown): ProjectTab {
   if (typeof raw !== "string") return "overview";
   if ((PROJECT_TABS as readonly string[]).includes(raw)) return raw as ProjectTab;
-  return LEGACY_TAB_MAP[raw] ?? "overview";
+  return Object.prototype.hasOwnProperty.call(LEGACY_TAB_MAP, raw)
+    ? LEGACY_TAB_MAP[raw]!
+    : "overview";
 }

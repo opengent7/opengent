@@ -1,15 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
 import { ServiceAccountsPage } from "~/features/service-accounts/components/ServiceAccountsPage";
+import { defineSearchSchema, parseEnum, parseOptionalString } from "~/lib/searchParams";
+
+const SERVICE_ACCOUNT_STATUSES = ["active", "disabled"] as const;
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/service-accounts")({
-  validateSearch: z.object({
-    account: z.string().optional(),
-    q: z.string().optional(),
-    status: z.enum(["active", "disabled"]).optional().catch(undefined),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    account: parseOptionalString(raw.account),
+    q: parseOptionalString(raw.q),
+    status: parseEnum(SERVICE_ACCOUNT_STATUSES, raw.status),
+  })),
   beforeLoad: requireCan("service_accounts.view"),
   component: ServiceAccountsRoute,
 });

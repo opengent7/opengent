@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { MyLlmUsagePage } from "~/features/usage/components/MyLlmUsagePage";
 import {
@@ -7,20 +6,26 @@ import {
   LLM_GRANULARITIES,
   LLM_REQUEST_STATUSES,
 } from "~/features/usage/search";
+import {
+  defineSearchSchema,
+  parseBoolean,
+  parseEnum,
+  parseOptionalString,
+} from "~/lib/searchParams";
 
 export const Route = createFileRoute("/_app/account/llm-usage")({
-  validateSearch: z.object({
-    tenant: z.string().optional().catch(undefined),
-    from: z.string().optional().catch(undefined),
-    to: z.string().optional().catch(undefined),
-    granularity: z.enum(LLM_GRANULARITIES).optional().catch(undefined),
-    model: z.string().optional().catch(undefined),
-    virtual_key: z.string().optional().catch(undefined),
-    status: z.enum(LLM_REQUEST_STATUSES).optional().catch(undefined),
-    error_class: z.enum(LLM_ERROR_CLASSES).optional().catch(undefined),
-    retried: z.boolean().optional().catch(undefined),
-    cursor: z.string().optional().catch(undefined),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tenant: parseOptionalString(raw.tenant),
+    from: parseOptionalString(raw.from),
+    to: parseOptionalString(raw.to),
+    granularity: parseEnum(LLM_GRANULARITIES, raw.granularity),
+    model: parseOptionalString(raw.model),
+    virtual_key: parseOptionalString(raw.virtual_key),
+    status: parseEnum(LLM_REQUEST_STATUSES, raw.status),
+    error_class: parseEnum(LLM_ERROR_CLASSES, raw.error_class),
+    retried: parseBoolean(raw.retried),
+    cursor: parseOptionalString(raw.cursor),
+  })),
   component: MyLlmUsageRoute,
 });
 

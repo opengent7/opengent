@@ -1,13 +1,15 @@
 import { createFileRoute, redirect, stripSearchParams } from "@tanstack/react-router";
-import { z } from "zod";
 
 import { requireCan } from "~/features/access/guard";
 import { ProvidersPage } from "~/features/config/components/ProvidersPage";
+import { defineSearchSchema, parseEnum } from "~/lib/searchParams";
+
+const PROVIDER_TABS = ["providers", "secrets"] as const;
 
 export const Route = createFileRoute("/_app/t/$tenantSlug/config/model-providers")({
-  validateSearch: z.object({
-    tab: z.enum(["providers", "secrets"]).catch("providers").default("providers"),
-  }),
+  validateSearch: defineSearchSchema((raw) => ({
+    tab: parseEnum(PROVIDER_TABS, raw.tab, "providers"),
+  })),
   search: { middlewares: [stripSearchParams({ tab: "providers" as const })] },
   beforeLoad: (args) => {
     requireCan("config.view")(args);
