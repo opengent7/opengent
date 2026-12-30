@@ -400,7 +400,7 @@ func TestPreviewProxyConcurrentRevocationCertRotationAndTunnelBumpRace(t *testin
 		},
 	}).(*previewProxy)
 	pr := previewRoute{Route: Route{InstanceID: instID, NodeID: "nod_1"}, port: 5173}
-	pool := midProxy.poolFor(pr)
+	pool := testPreviewPoolFor(midProxy, pr)
 	errCh := make(chan error, 1)
 	go func() {
 		conn, dialErr := midProxy.dialWithPool(context.WithValue(context.Background(), previewRouteKey{}, pr), pool, "tcp", "")
@@ -565,7 +565,7 @@ func TestPreviewProxyPoolCapacityCapsPortChurnAndFailedDialCleanup(t *testing.T)
 
 	instA := ids.New(ids.Instance)
 	for port := 3000; port < 3500; port++ {
-		p.poolFor(previewRoute{
+		testPreviewPoolFor(p, previewRoute{
 			Route: Route{InstanceID: instA, NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
 			port:  port,
 		})
@@ -589,7 +589,7 @@ func TestPreviewProxyPoolCapacityCapsPortChurnAndFailedDialCleanup(t *testing.T)
 	for i := range 10 {
 		inst := fmt.Sprintf("ins_%026d", i)
 		for port := 4000; port < 4005; port++ {
-			p.poolFor(previewRoute{
+			testPreviewPoolFor(p, previewRoute{
 				Route: Route{InstanceID: inst, NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
 				port:  port,
 			})
@@ -647,10 +647,10 @@ func TestPreviewProxyStaleEvictDoesNotDeleteFreshPool(t *testing.T) {
 		Route: Route{InstanceID: ids.New(ids.Instance), NodeID: "nod_1", Run: RunGeneration{RuntimeID: "rt_1"}},
 		port:  5173,
 	}
-	oldPool := p.poolFor(pr)
+	oldPool := testPreviewPoolFor(p, pr)
 	p.evictPool(oldPool)
 
-	newPool := p.poolFor(pr)
+	newPool := testPreviewPoolFor(p, pr)
 	if newPool == oldPool {
 		t.Fatal("expected distinct newPool after evicting oldPool")
 	}
@@ -694,12 +694,12 @@ func TestPreviewProxyLRUEvictionOrderPerInstanceAndGlobal(t *testing.T) {
 				port:  port,
 			}
 		}
-		poolA := p.poolFor(mk(3001))
-		poolB := p.poolFor(mk(3002))
-		if hitA := p.poolFor(mk(3001)); hitA != poolA {
+		poolA := testPreviewPoolFor(p, mk(3001))
+		poolB := testPreviewPoolFor(p, mk(3002))
+		if hitA := testPreviewPoolFor(p, mk(3001)); hitA != poolA {
 			t.Fatal("expected cache hit on port 3001")
 		}
-		poolC := p.poolFor(mk(3003))
+		poolC := testPreviewPoolFor(p, mk(3003))
 
 		p.poolMu.RLock()
 		hasA := p.pools[poolA.key] == poolA
@@ -728,12 +728,12 @@ func TestPreviewProxyLRUEvictionOrderPerInstanceAndGlobal(t *testing.T) {
 			}
 		}
 		instA, instB, instC := ids.New(ids.Instance), ids.New(ids.Instance), ids.New(ids.Instance)
-		poolA := p.poolFor(mk(instA))
-		poolB := p.poolFor(mk(instB))
-		if hitA := p.poolFor(mk(instA)); hitA != poolA {
+		poolA := testPreviewPoolFor(p, mk(instA))
+		poolB := testPreviewPoolFor(p, mk(instB))
+		if hitA := testPreviewPoolFor(p, mk(instA)); hitA != poolA {
 			t.Fatal("expected cache hit on instA")
 		}
-		poolC := p.poolFor(mk(instC))
+		poolC := testPreviewPoolFor(p, mk(instC))
 
 		p.poolMu.RLock()
 		hasA := p.pools[poolA.key] == poolA
@@ -744,4 +744,13 @@ func TestPreviewProxyLRUEvictionOrderPerInstanceAndGlobal(t *testing.T) {
 			t.Fatalf("global LRU wrong victim: hasA=%v hasB=%v hasC=%v invB=%v", hasA, hasB, hasC, poolB.invalidated.Load())
 		}
 	})
+}
+
+func testPreviewPoolFor(p *previewProxy, route previewRoute) *previewTransportPool {
+	gp, ok := p.o.Streams.(StreamGenerationProvider)
+	var gen string
+	if ok {
+		gen = gp.StreamGeneration(route.tunnelKey())
+	}
+	return p.poolForWithGen(route, gen, ok)
 }

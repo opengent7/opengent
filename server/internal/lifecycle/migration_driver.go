@@ -29,7 +29,6 @@ var (
 	ErrMigrationSourceSealUnsupported       = errors.New("MIGRATION_SOURCE_SEAL_UNSUPPORTED")
 	ErrMigrationOfflineParkProofUnsupported = errors.New("MIGRATION_OFFLINE_PARK_PROOF_UNSUPPORTED")
 	ErrMigrationNodeActivationUnsupported   = errors.New("MIGRATION_NODE_ACTIVATION_UNSUPPORTED")
-	ErrMigrationNodeCleanupUnsupported      = errors.New("MIGRATION_NODE_CLEANUP_UNSUPPORTED")
 	ErrMigrationDriverHandleUnsupported     = errors.New("MIGRATION_DRIVER_HANDLE_UNSUPPORTED")
 )
 

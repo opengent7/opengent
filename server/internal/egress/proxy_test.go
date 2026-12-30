@@ -592,8 +592,12 @@ func TestTLSServerNameEdgeCases(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tlsServerName(bytes.NewReader(tc.raw)); got != tc.want {
-				t.Fatalf("tlsServerName() = %q, want %q", got, tc.want)
+			got, _, sb := sniffHostPooled(scriptConn{r: bytes.NewReader(tc.raw)})
+			if sb != nil {
+				putTLSSniffBuf(sb)
+			}
+			if got != tc.want {
+				t.Fatalf("sniffHostPooled() = %q, want %q", got, tc.want)
 			}
 		})
 	}

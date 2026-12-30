@@ -381,18 +381,11 @@ elif [ "${#pkgs[@]}" -gt 0 ]; then
   main_pkgs=("${pkgs[@]}")
 fi
 
-# internal/lifecycle subtests call startQueueDB repeatedly; only route to the shared PG service once
-# queue_integration_test.go has been migrated to storetest.NewPostgresPool (per-test cloned DBs).
-lc_supports_shared_db=0
-if [ -f "internal/lifecycle/queue_integration_test.go" ] && grep -q 'NewPostgresPool' "internal/lifecycle/queue_integration_test.go"; then
-  lc_supports_shared_db=1
-fi
-
 dbs_to_create=()
 if [ -n "$base_db_url" ]; then
   [ "${#main_pkgs[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_pkgs")
   [ "${#svc_tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_svc")
-  [ "${#lc_tests[@]}" -gt 0 ] && [ "$lc_supports_shared_db" -eq 1 ] && dbs_to_create+=("${db_prefix}_lc")
+  [ "${#lc_tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_lc")
   [ "${#st_tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_store")
   [ "${#tests[@]}" -gt 0 ] && dbs_to_create+=("${db_prefix}_test")
   if [ "${#dedicated_pkg_dbs[@]}" -gt 0 ]; then
@@ -493,11 +486,9 @@ fi
 
 if [ "${#lc_tests[@]}" -gt 0 ]; then
   lc_pattern="^($(IFS='|'; echo "${lc_tests[*]}"))\$"
-  if [ -n "$base_db_url" ] && [ "$lc_supports_shared_db" -eq 1 ]; then
+  if [ -n "$base_db_url" ]; then
     lc_url="$(replace_db_url "$base_db_url" "${db_prefix}_lc")"
     start_phase "lifecycle" env OPENGENT_TEST_DATABASE_URL="$lc_url" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$lc_pattern" ./internal/lifecycle
-  elif [ -n "$base_db_url" ]; then
-    start_phase "lifecycle" env -u OPENGENT_TEST_DATABASE_URL "$GO_BIN" test -tags=integration -timeout 20m -v -run "$lc_pattern" ./internal/lifecycle
   else
     start_phase "lifecycle" "$GO_BIN" test -tags=integration -timeout 20m -v -run "$lc_pattern" ./internal/lifecycle
   fi

@@ -16,6 +16,18 @@ import (
 
 const testServerName = "tunnel.example.com"
 
+func readClientHello(conn net.Conn, maxBytes int) (*helloInfo, []byte, error) {
+	info, buf, err := readClientHelloPooled(conn, maxBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	raw := bytes.Clone(buf.bytes())
+	sniCopy := bytes.Clone(info.sni)
+	buf.release()
+	info.sni = sniCopy
+	return &info, raw, nil
+}
+
 type recordingConn struct {
 	net.Conn
 	mu  sync.Mutex

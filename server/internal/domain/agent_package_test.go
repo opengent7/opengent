@@ -5,42 +5,6 @@ import (
 	"testing"
 )
 
-func TestBuiltinAgentVersion(t *testing.T) {
-	vs := []AgentVersionRef{
-		{ID: "v6", Version: "2.6.0", Status: AgentVersionVerified},
-		{ID: "v5", Version: "2.5.0", Status: AgentVersionPublished, Channel: "beta"},
-		{ID: "v4", Version: "2.4.0", Status: AgentVersionBlocked, Channel: "stable"},
-		{ID: "v3", Version: "2.3.0", Status: AgentVersionPublished, Channel: "stable"},
-		{ID: "v2", Version: "2.2.0", Status: AgentVersionDeprecated},
-		{ID: "v1", Version: "2.1.0", Status: AgentVersionPublished, Channel: "stable"},
-	}
-	stableOnly := []AgentVersionRef{vs[3], vs[5]}
-	cases := []struct {
-		name     string
-		versions []AgentVersionRef
-		pinned   string
-		channel  string
-		want     string
-	}{
-		{"stable latest", vs, "", "stable", "2.3.0"},
-		{"beta latest", vs, "", "beta", "2.5.0"},
-		{"beta falls back to stable", stableOnly, "", "beta", "2.3.0"},
-		{"pinned published", vs, "v1", "beta", "2.1.0"},
-		{"pinned deprecated falls back to channel", vs, "v2", "stable", "2.3.0"},
-		{"pinned blocked falls back to channel", vs, "v4", "stable", "2.3.0"},
-		{"pinned unknown falls back", vs, "gone", "beta", "2.5.0"},
-		{"pinned unpublished falls back", vs, "v6", "stable", "2.3.0"},
-		{"no versions", nil, "", "stable", ""},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := BuiltinAgentVersion(c.versions, c.pinned, c.channel).Version; got != c.want {
-				t.Fatalf("got %q, want %q", got, c.want)
-			}
-		})
-	}
-}
-
 func TestAgentVersionCompatible(t *testing.T) {
 	cases := []struct {
 		name                               string

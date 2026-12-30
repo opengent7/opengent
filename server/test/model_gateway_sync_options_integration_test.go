@@ -17,7 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/store"
@@ -134,7 +134,7 @@ func TestModelGatewayModelSyncOptions(t *testing.T) {
 	}
 	setURL(upstream.URL)
 
-	stop, _, err := app.ServeCredentials(&config.Gateway{
+	stop, _, err := gatewayapp.ServeCredentials(&config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 		ModelGateway: config.ModelGateway{

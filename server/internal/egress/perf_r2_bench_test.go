@@ -343,19 +343,6 @@ func BenchmarkActiveFlows_500_WatcherOverhead(b *testing.B) {
 	b.ReportMetric(float64(totalExtraG)/float64(b.N), "peak_goroutines/op")
 }
 
-func BenchmarkSniffHost_TLS13(b *testing.B) {
-	hello13 := tls13ClientHello(b, "api.github.com")
-	b.ReportAllocs()
-	var r bytes.Reader
-	var host string
-	b.ResetTimer()
-	for range b.N {
-		r.Reset(hello13)
-		host, _ = sniffHost(scriptConn{r: &r})
-	}
-	benchSNISink = host
-}
-
 func BenchmarkSniffHostPooled_TLS13(b *testing.B) {
 	hello13 := tls13ClientHello(b, "api.github.com")
 	b.ReportAllocs()

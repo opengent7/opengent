@@ -205,11 +205,6 @@ func ComputeSDKSubProviderCatalog() []ComputeSDKSubProviderEntry {
 	return out
 }
 
-func LookupComputeSDKSubProvider(id string) (ComputeSDKSubProviderEntry, bool) {
-	entry, ok := computeSDKSubProviderByID[strings.TrimSpace(id)]
-	return entry, ok
-}
-
 var (
 	ErrDriverNotRegistered               = errors.New("DRIVER_NOT_REGISTERED")
 	ErrDriverQuarantined                 = errors.New("DRIVER_QUARANTINED")
@@ -220,21 +215,7 @@ var (
 )
 
 func RequireProductionSchedulable(driver string, production bool, quarantined []string) error {
-	key := strings.TrimSpace(driver)
-	if key == "" {
-		return fmt.Errorf("%w: empty driver name", ErrDriverNotRegistered)
-	}
-	if slices.Contains(quarantined, key) {
-		return fmt.Errorf("%w: %q is quarantined by platform policy", ErrDriverQuarantined, key)
-	}
-	entry, ok := driverCatalogByID[key]
-	if !ok {
-		return fmt.Errorf("%w: %q", ErrDriverNotRegistered, key)
-	}
-	if production && entry.Stage < Stage3LiveBillingAndCleanupVerified {
-		return fmt.Errorf("%w: %q is at %s (requires %s)", ErrDriverStageNotProductionReady, key, entry.Stage, Stage3LiveBillingAndCleanupVerified)
-	}
-	return nil
+	return CheckTargetDriverAdmission(driver, production, quarantined, false)
 }
 
 func CheckTargetDriverAdmission(driver string, production bool, quarantined []string, allowUnregisteredInDev bool) error {

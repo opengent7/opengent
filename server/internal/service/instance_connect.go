@@ -67,14 +67,6 @@ func prepareClientVersionEvidence(ctx context.Context) (original, current domain
 	return original, current, current.State != "absent" || original.State != "absent", nil
 }
 
-func validateClientVersionEvidence(ctx context.Context) (original, current domain.ClientVersionEvidence, needRuntime bool, err error) {
-	return prepareClientVersionEvidence(ctx)
-}
-
-func checkClientVersionAgainstRuntime(original, current domain.ClientVersionEvidence, rv sqlc.RuntimeVersion) error {
-	return verifyClientVersionMinimum(rv.MinClientVersion, original, current)
-}
-
 func verifyClientVersionMinimum(minClientVersion string, original, current domain.ClientVersionEvidence) error {
 	if domain.ParseClientVersionEvidence(minClientVersion).State != "valid" {
 		return nil
@@ -103,7 +95,7 @@ func checkClientVersionForInstance(ctx context.Context, q *sqlc.Queries, inst sq
 	if err := checkInstanceRemotePolicy(ctx, q, inst.TenantID, inst.PolicyRemotePending); err != nil {
 		return err
 	}
-	original, current, needRuntime, err := validateClientVersionEvidence(ctx)
+	original, current, needRuntime, err := prepareClientVersionEvidence(ctx)
 	if err != nil || !needRuntime {
 		return err
 	}
@@ -112,7 +104,7 @@ func checkClientVersionForInstance(ctx context.Context, q *sqlc.Queries, inst sq
 	if err != nil {
 		return fmt.Errorf("load runtime %s for client version check: %w", rtID, err)
 	}
-	return checkClientVersionAgainstRuntime(original, current, rv)
+	return verifyClientVersionMinimum(rv.MinClientVersion, original, current)
 }
 
 func checkPreloadedRemotePolicy(
@@ -474,7 +466,7 @@ func evaluatePreloadedSessionAndClientVersion(
 	); err != nil {
 		return err
 	}
-	origVer, curVer, needRuntime, err := validateClientVersionEvidence(ctx)
+	origVer, curVer, needRuntime, err := prepareClientVersionEvidence(ctx)
 	if err != nil {
 		return err
 	}
@@ -500,7 +492,7 @@ func evaluatePreloadedSessionAndClientVersion(
 				return fmt.Errorf("load runtime %s for client version check: %w", rtID, rerr)
 			}
 		}
-		if err := checkClientVersionAgainstRuntime(origVer, curVer, rv); err != nil {
+		if err := verifyClientVersionMinimum(rv.MinClientVersion, origVer, curVer); err != nil {
 			return err
 		}
 	}
@@ -569,7 +561,7 @@ func evaluateOwnedConnectSnapshot(
 	); err != nil {
 		return original, current, false, err
 	}
-	original, current, needRuntime, err = validateClientVersionEvidence(ctx)
+	original, current, needRuntime, err = prepareClientVersionEvidence(ctx)
 	if err != nil {
 		return original, current, false, err
 	}
@@ -674,7 +666,7 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 			case !rvLoaded:
 				return nil, fmt.Errorf("connect %s: %w", instanceID, fmt.Errorf("load runtime %s for client version check: %w", rtID, followErr))
 			}
-			if err := checkClientVersionAgainstRuntime(originalVersion, currentVersion, rv); err != nil {
+			if err := verifyClientVersionMinimum(rv.MinClientVersion, originalVersion, currentVersion); err != nil {
 				return nil, fmt.Errorf("connect %s: %w", instanceID, err)
 			}
 			preloadedRV, preloadedRVLoaded = rv, true
@@ -826,7 +818,7 @@ func (s *InstanceService) Connect(ctx context.Context, instanceID string, wake b
 					return fmt.Errorf("load runtime %s for client version check: %w", rtID, rerr)
 				}
 			}
-			if err := checkClientVersionAgainstRuntime(origVer, curVer, rv); err != nil {
+			if err := verifyClientVersionMinimum(rv.MinClientVersion, origVer, curVer); err != nil {
 				return err
 			}
 		}
@@ -903,7 +895,7 @@ func (s *InstanceService) IssueGatewayTicket(ctx context.Context, instanceID str
 			readNow := s.clock.Now()
 			rtID := effectiveInstanceRuntimeVersionID(inst)
 			speculativeRTID := ""
-			if _, _, wantRT, verErr := validateClientVersionEvidence(ctx); verErr == nil && wantRT && rtID != "" {
+			if _, _, wantRT, verErr := prepareClientVersionEvidence(ctx); verErr == nil && wantRT && rtID != "" {
 				speculativeRTID = rtID
 			}
 			if inst.OwnerID == p.UserID {

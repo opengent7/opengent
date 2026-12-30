@@ -30,7 +30,7 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/domain"
@@ -120,7 +120,7 @@ func TestMCPGatewayProxyEndToEnd(t *testing.T) {
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: masterKey},
 	}
-	proxy, err := app.NewCredentialProxy(gwCfg, db, lp.built.CA, clock.Real{}, gwLogger)
+	proxy, err := gatewayapp.NewCredentialProxy(gwCfg, db, lp.built.CA, clock.Real{}, gwLogger)
 	if err != nil {
 		t.Fatal(err)
 	}

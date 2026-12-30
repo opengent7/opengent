@@ -425,7 +425,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("r2_b06_unsupported_driver_rejected_before_remote_creation", func(t *testing.T) {
+	t.Run("unsupported_driver_rejected_before_remote_creation", func(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
 		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "")
 		noHandle := &noHandleStubDriver{}
@@ -459,9 +459,9 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("r2_b01_sandbox_to_sandbox_online_binds_handle_never_recreates_and_rejects_bad_activation", func(t *testing.T) {
+	t.Run("sandbox_to_sandbox_online_binds_handle_never_recreates_and_rejects_bad_activation", func(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		rtID := seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "crd_b01")
+		rtID := seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "crd_online")
 		router := newDBLookupRouter(t, db, reg, "sk-modal-test")
 		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
 
@@ -593,14 +593,14 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("r2_b03_sandbox_cleanup_deletes_by_handle_verifies_absence_handles_202_and_dispatched_unknown", func(t *testing.T) {
+	t.Run("sandbox_cleanup_deletes_by_handle_verifies_absence_handles_202_and_dispatched_unknown", func(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "crd_b03")
+		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "crd_cleanup")
 		router := newDBLookupRouter(t, db, reg, "sk-modal-test")
 		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
 		drv := NewDefaultMigrationDriver(ctrl, router, nil)
 
-		candHandle := "sbx_cand_b03_" + f.instID
+		candHandle := "sbx_cand_cleanup_" + f.instID
 		candPlmID := ids.New(ids.Placement)
 		fs.mu.Lock()
 		fs.byHandle[candHandle] = "running"
@@ -714,7 +714,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("r2_b04_node_candidate_cleanup_never_dispatched_and_dispatched_tunnel_delete", func(t *testing.T) {
+	t.Run("node_candidate_cleanup_never_dispatched_and_dispatched_tunnel_delete", func(t *testing.T) {
 		fA := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
 		dstNodeA := ids.New(ids.Node)
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: fA.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -906,11 +906,11 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("r2_b05_target_config_credential_and_quarantine_mutation_between_lookup_and_verify_aborts_dispatch", func(t *testing.T) {
+	t.Run("target_config_credential_and_quarantine_mutation_between_lookup_and_verify_aborts_dispatch", func(t *testing.T) {
 		for _, mode := range []string{"config_rev", "cred_version", "quarantine"} {
 			t.Run(mode, func(t *testing.T) {
 				f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-				seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "crd_b05_"+mode)
+				seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "crd_mutate_"+mode)
 				if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 					_, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET phase = 'provision_candidate' WHERE tenant_id = $1 AND id = $2`,
 						f.tenantID, f.migID)
@@ -999,12 +999,12 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("r2_b07_running_source_state_preserved_on_pre_freeze_failure_and_verified_after_freeze", func(t *testing.T) {
+	t.Run("running_source_state_preserved_on_pre_freeze_failure_and_verified_after_freeze", func(t *testing.T) {
 		router := newDBLookupRouter(t, db, reg, "sk-modal-test")
 
 		f1 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, f1, domain.SandboxDriverModal, fs.srv.URL, "crd_b07_1")
-		srcHandle1 := "sbx_b07_1_" + f1.instID
+		seedSandboxTargets(ctx, t, db, f1, domain.SandboxDriverModal, fs.srv.URL, "crd_prefreeze_1")
+		srcHandle1 := "sbx_prefreeze_1_" + f1.instID
 		fs.mu.Lock()
 		fs.byHandle[srcHandle1] = "running"
 		fs.nameToHandle[f1.instID] = srcHandle1
@@ -1042,8 +1042,8 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		fsSrc2 := newFakeNativeSandboxServer(t)
 		fsDst2 := newFakeNativeSandboxServer(t)
 		f2 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		rtID2 := seedSandboxTargets(ctx, t, db, f2, domain.SandboxDriverModal, fsDst2.srv.URL, "crd_b07_2")
-		srcHandle2 := "sbx_b07_2_" + f2.instID
+		rtID2 := seedSandboxTargets(ctx, t, db, f2, domain.SandboxDriverModal, fsDst2.srv.URL, "crd_prefreeze_2")
+		srcHandle2 := "sbx_prefreeze_2_" + f2.instID
 		fsSrc2.mu.Lock()
 		fsSrc2.byHandle[srcHandle2] = "running"
 		fsSrc2.nameToHandle[f2.instID] = srcHandle2
@@ -1087,8 +1087,8 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		fsSrc3 := newFakeNativeSandboxServer(t)
 		fsDst3 := newFakeNativeSandboxServer(t)
 		f3 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		rtID3 := seedSandboxTargets(ctx, t, db, f3, domain.SandboxDriverModal, fsDst3.srv.URL, "crd_b07_3")
-		srcHandle3 := "sbx_b07_3_" + f3.instID
+		rtID3 := seedSandboxTargets(ctx, t, db, f3, domain.SandboxDriverModal, fsDst3.srv.URL, "crd_prefreeze_3")
+		srcHandle3 := "sbx_prefreeze_3_" + f3.instID
 		fsSrc3.mu.Lock()
 		fsSrc3.byHandle[srcHandle3] = "running"
 		fsSrc3.nameToHandle[f3.instID] = srcHandle3
@@ -1165,7 +1165,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("r2_s01_capturer_nil_router_and_restorer_proof_postconditions", func(t *testing.T) {
+	t.Run("capturer_nil_router_and_restorer_proof_postconditions", func(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
 		rtID := seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "")
 		capStub := &stubSourceCapturer{db: db, rtID: rtID, userID: f.userID}
@@ -1187,7 +1187,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 
 		candPlmID := ids.New(ids.Placement)
-		candHandle := "sbx_s01_" + f.instID
+		candHandle := "sbx_proof_" + f.instID
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
 				ID: candPlmID, TenantID: f.tenantID, OriginalProjectID: f.projID,
@@ -1279,24 +1279,24 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("codex_r1_b01_dispatched_unknown_persists_discovered_handle_and_verifies_handle_not_alias", func(t *testing.T) {
-		fsB01 := newFakeNativeSandboxServer(t)
-		regsB01 := nativesandbox.Registrations(fsB01.srv.Client(), fsB01.srv.Client())
-		regB01, err := sandbox.NewRegistry(regsB01)
+	t.Run("dispatched_unknown_persists_discovered_handle_and_verifies_handle_not_alias", func(t *testing.T) {
+		localFS := newFakeNativeSandboxServer(t)
+		localRegs := nativesandbox.Registrations(localFS.srv.Client(), localFS.srv.Client())
+		localReg, err := sandbox.NewRegistry(localRegs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		routerB01 := newDBLookupRouter(t, db, regB01, "sk-modal-test")
+		localRouter := newDBLookupRouter(t, db, localReg, "sk-modal-test")
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fsB01.srv.URL, "crd_r1b01")
+		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, localFS.srv.URL, "crd_disc_handle")
 		realHandle := "sbx_real_B_" + f.instID
 		candPlmID := ids.New(ids.Placement)
-		fsB01.mu.Lock()
-		fsB01.byHandle[realHandle] = "running"
-		fsB01.nameToHandle[f.instID] = realHandle
-		fsB01.mu.Unlock()
-		fsB01.asyncDelete202.Store(true)
-		fsB01.unbindAliasOnDelete202.Store(true)
+		localFS.mu.Lock()
+		localFS.byHandle[realHandle] = "running"
+		localFS.nameToHandle[f.instID] = realHandle
+		localFS.mu.Unlock()
+		localFS.asyncDelete202.Store(true)
+		localFS.unbindAliasOnDelete202.Store(true)
 
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
@@ -1328,14 +1328,14 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		drv := NewDefaultMigrationDriver(ctrl, routerB01, nil)
+		drv := NewDefaultMigrationDriver(ctrl, localRouter, nil)
 
 		if err := drv.CleanupCandidate(ctx, mig); err == nil {
 			t.Fatal("CleanupCandidate MUST NOT close ledger when alias returns 404 while discovered realHandle is still deleting")
 		}
-		fsB01.mu.Lock()
-		targets := append([]string(nil), fsB01.deleteTargets...)
-		fsB01.mu.Unlock()
+		localFS.mu.Lock()
+		targets := append([]string(nil), localFS.deleteTargets...)
+		localFS.mu.Unlock()
 		if len(targets) != 1 || targets[0] != realHandle {
 			t.Fatalf("expected exactly one DELETE on discovered handle %q (never fallback to alias), got %v", realHandle, targets)
 		}
@@ -1351,9 +1351,9 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 			t.Fatalf("mid-cleanup ledger: handle=%q cleanup=%q finished=%v, want %q/destroying/false", persistedHandle, cleanupState, finished, realHandle)
 		}
 
-		fsB01.mu.Lock()
-		delete(fsB01.byHandle, realHandle)
-		fsB01.mu.Unlock()
+		localFS.mu.Lock()
+		delete(localFS.byHandle, realHandle)
+		localFS.mu.Unlock()
 		if err := drv.CleanupCandidate(ctx, mig); err != nil {
 			t.Fatalf("CleanupCandidate after realHandle 404: %v", err)
 		}
@@ -1368,23 +1368,23 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("codex_r1_b03_quarantined_driver_blocks_activate_and_rollback_restart", func(t *testing.T) {
-		fsB03 := newFakeNativeSandboxServer(t)
-		regsB03 := nativesandbox.Registrations(fsB03.srv.Client(), fsB03.srv.Client())
-		regB03, err := sandbox.NewRegistry(regsB03)
+	t.Run("quarantined_driver_blocks_activate_and_rollback_restart", func(t *testing.T) {
+		localFS := newFakeNativeSandboxServer(t)
+		localRegs := nativesandbox.Registrations(localFS.srv.Client(), localFS.srv.Client())
+		localReg, err := sandbox.NewRegistry(localRegs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		routerB03 := newDBLookupRouter(t, db, regB03, "sk-modal-test")
+		localRouter := newDBLookupRouter(t, db, localReg, "sk-modal-test")
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fsB03.srv.URL, "crd_r1b03")
+		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, localFS.srv.URL, "crd_quarantined")
 		candHandle := "sbx_q_act_" + f.instID
 		srcHandle := "sbx_q_src_" + f.instID
 		candPlmID := ids.New(ids.Placement)
-		fsB03.mu.Lock()
-		fsB03.byHandle[candHandle] = "stopped"
-		fsB03.byHandle[srcHandle] = "stopped"
-		fsB03.mu.Unlock()
+		localFS.mu.Lock()
+		localFS.byHandle[candHandle] = "stopped"
+		localFS.byHandle[srcHandle] = "stopped"
+		localFS.mu.Unlock()
 		if err := db.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET provider_handle = $3, role = 'retired_terminal' WHERE tenant_id = $1 AND id = $2`,
 				f.tenantID, f.srcPlmID, srcHandle); err != nil {
@@ -1424,12 +1424,12 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		drv := NewDefaultMigrationDriver(ctrl, routerB03, nil)
+		drv := NewDefaultMigrationDriver(ctrl, localRouter, nil)
 		if err := drv.ActivateDestination(ctx, mig); !errors.Is(err, sandbox.ErrPlacementDispatchUnauthorized) {
 			t.Fatalf("quarantined destination MUST block ActivateDestination, got %v", err)
 		}
-		if fsB03.startCalls.Load() != 0 {
-			t.Fatalf("quarantined ActivateDestination must not call start, got %d", fsB03.startCalls.Load())
+		if localFS.startCalls.Load() != 0 {
+			t.Fatalf("quarantined ActivateDestination must not call start, got %d", localFS.startCalls.Load())
 		}
 
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
@@ -1461,8 +1461,8 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		if err := drv.tryRestartSourceSandboxOnRollback(ctx, mig, srcTgt); !errors.Is(err, sandbox.ErrPlacementDispatchUnauthorized) {
 			t.Fatalf("quarantined source MUST block rollback restart, got %v", err)
 		}
-		if fsB03.startCalls.Load() != 0 {
-			t.Fatalf("quarantined rollback restart must not call start, got %d", fsB03.startCalls.Load())
+		if localFS.startCalls.Load() != 0 {
+			t.Fatalf("quarantined rollback restart must not call start, got %d", localFS.startCalls.Load())
 		}
 		res, err := drv.RestoreSourceAfterRollback(ctx, mig)
 		if err != nil || res.VerifiedState != domain.StateStopped {
@@ -1470,7 +1470,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("codex_r1_b04_rollback_never_commits_false_stopped_or_running", func(t *testing.T) {
+	t.Run("rollback_never_commits_false_stopped_or_running", func(t *testing.T) {
 		fNode := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: fNode.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `UPDATE execution_targets SET type = 'docker' WHERE tenant_id = $1 AND id = $2`, fNode.tenantID, fNode.srcTgtID); err != nil {
@@ -1497,7 +1497,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 
 		fPre := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, fPre, domain.SandboxDriverModal, fs.srv.URL, "crd_r1b04a")
+		seedSandboxTargets(ctx, t, db, fPre, domain.SandboxDriverModal, fs.srv.URL, "crd_rb_pre")
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: fPre.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE instance_target_migrations SET phase = 'rollback_source', source_prior_state = 'running', source_temp_capture_state = 'none', source_post_capture_stopped_at = NULL WHERE tenant_id = $1 AND id = $2`,
 				fPre.tenantID, fPre.migID)
@@ -1526,7 +1526,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 		routerTrans := newDBLookupRouter(t, db, regTrans, "sk-modal-test")
 		fTrans := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, fTrans, domain.SandboxDriverModal, fsTrans.srv.URL, "crd_r1b04b")
+		seedSandboxTargets(ctx, t, db, fTrans, domain.SandboxDriverModal, fsTrans.srv.URL, "crd_rb_trans")
 		transHandle := "sbx_trans_" + fTrans.instID
 		fsTrans.mu.Lock()
 		fsTrans.byHandle[transHandle] = "starting"
@@ -1556,24 +1556,24 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("codex_r1_b05_sandbox_stop_202_polling_and_404_fail_closed", func(t *testing.T) {
-		fsB05 := newFakeNativeSandboxServer(t)
-		regsB05 := nativesandbox.Registrations(fsB05.srv.Client(), fsB05.srv.Client())
-		regB05, err := sandbox.NewRegistry(regsB05)
+	t.Run("sandbox_stop_202_polling_and_404_fail_closed", func(t *testing.T) {
+		localFS := newFakeNativeSandboxServer(t)
+		localRegs := nativesandbox.Registrations(localFS.srv.Client(), localFS.srv.Client())
+		localReg, err := sandbox.NewRegistry(localRegs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		routerB05 := newDBLookupRouter(t, db, regB05, "sk-modal-test")
+		localRouter := newDBLookupRouter(t, db, localReg, "sk-modal-test")
 		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
 
 		fStuck := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		rtStuck := seedSandboxTargets(ctx, t, db, fStuck, domain.SandboxDriverModal, fsB05.srv.URL, "crd_b05a")
+		rtStuck := seedSandboxTargets(ctx, t, db, fStuck, domain.SandboxDriverModal, localFS.srv.URL, "crd_stop_202")
 		stuckHandle := "sbx_stuck_" + fStuck.instID
-		fsB05.mu.Lock()
-		fsB05.byHandle[stuckHandle] = "running"
-		fsB05.stopAsync202State = "stopping"
-		fsB05.stopTransitionAfterPolls = 0
-		fsB05.mu.Unlock()
+		localFS.mu.Lock()
+		localFS.byHandle[stuckHandle] = "running"
+		localFS.stopAsync202State = "stopping"
+		localFS.stopTransitionAfterPolls = 0
+		localFS.mu.Unlock()
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: fStuck.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET provider_handle = $3 WHERE tenant_id = $1 AND id = $2`,
 				fStuck.tenantID, fStuck.srcPlmID, stuckHandle)
@@ -1590,7 +1590,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		capStuck := &stubSourceCapturer{db: db, rtID: rtStuck, userID: fStuck.userID}
-		drvStuck := NewDefaultMigrationDriver(ctrl, routerB05, nil).
+		drvStuck := NewDefaultMigrationDriver(ctrl, localRouter, nil).
 			WithSourceCapturer(capStuck).
 			WithStopPollConfig(10*time.Millisecond, 60*time.Millisecond)
 		if _, err := drvStuck.FreezeAndCaptureSource(ctx, migStuck); err == nil {
@@ -1611,13 +1611,13 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 			t.Fatalf("stuck stop must remain stopping_reconcile with NULL stopped_at, got %q / %v", tempState, stoppedAtSet)
 		}
 
-		fsB05.mu.Lock()
-		fsB05.byHandle[stuckHandle] = "stopping"
-		fsB05.stopAsync202State = "stopping"
-		fsB05.stopTransitionAfterPolls = 2
-		fsB05.stopPolls = 0
-		fsB05.mu.Unlock()
-		drvConv := NewDefaultMigrationDriver(ctrl, routerB05, nil).
+		localFS.mu.Lock()
+		localFS.byHandle[stuckHandle] = "stopping"
+		localFS.stopAsync202State = "stopping"
+		localFS.stopTransitionAfterPolls = 2
+		localFS.stopPolls = 0
+		localFS.mu.Unlock()
+		drvConv := NewDefaultMigrationDriver(ctrl, localRouter, nil).
 			WithSourceCapturer(capStuck).
 			WithStopPollConfig(10*time.Millisecond, 500*time.Millisecond)
 		if res, err := drvConv.FreezeAndCaptureSource(ctx, migStuck); err != nil || !res.CleanProofValid {
@@ -1628,7 +1628,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 
 		f404 := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		rt404 := seedSandboxTargets(ctx, t, db, f404, domain.SandboxDriverModal, fsB05.srv.URL, "crd_b05b")
+		rt404 := seedSandboxTargets(ctx, t, db, f404, domain.SandboxDriverModal, localFS.srv.URL, "crd_stop_404")
 		h404 := "sbx_404_" + f404.instID
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f404.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			_, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET provider_handle = $3 WHERE tenant_id = $1 AND id = $2`,
@@ -1645,28 +1645,28 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		fsB05.stopReturn404.Store(true)
-		defer fsB05.stopReturn404.Store(false)
+		localFS.stopReturn404.Store(true)
+		defer localFS.stopReturn404.Store(false)
 		cap404 := &stubSourceCapturer{db: db, rtID: rt404, userID: f404.userID}
-		drv404 := NewDefaultMigrationDriver(ctrl, routerB05, nil).WithSourceCapturer(cap404)
+		drv404 := NewDefaultMigrationDriver(ctrl, localRouter, nil).WithSourceCapturer(cap404)
 		if _, err := drv404.FreezeAndCaptureSource(ctx, mig404); err == nil {
-			t.Fatal("POST /stop 404 with AllowAbsent=false MUST fail closed")
+			t.Fatal("POST /stop 404 MUST fail closed")
 		}
 		if cap404.calls.Load() != 0 {
 			t.Fatalf("capturer must not run after 404 stop, calls=%d", cap404.calls.Load())
 		}
 	})
 
-	t.Run("codex_r1_s02b_provision_candidate_propagates_image_resources_without_token_leak", func(t *testing.T) {
-		fsS02 := newFakeNativeSandboxServer(t)
-		regsS02 := nativesandbox.Registrations(fsS02.srv.Client(), fsS02.srv.Client())
-		regS02, err := sandbox.NewRegistry(regsS02)
+	t.Run("provision_candidate_propagates_image_resources_without_token_leak", func(t *testing.T) {
+		localFS := newFakeNativeSandboxServer(t)
+		localRegs := nativesandbox.Registrations(localFS.srv.Client(), localFS.srv.Client())
+		localReg, err := sandbox.NewRegistry(localRegs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		routerS02 := newDBLookupRouter(t, db, regS02, "sk-modal-test")
+		localRouter := newDBLookupRouter(t, db, localReg, "sk-modal-test")
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fsS02.srv.URL, "crd_s02b")
+		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, localFS.srv.URL, "crd_prop_img")
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `UPDATE agent_instances SET image = 'registry.example/agent:v9' WHERE tenant_id = $1 AND id = $2`,
 				f.tenantID, f.instID); err != nil {
@@ -1687,13 +1687,13 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		drv := NewDefaultMigrationDriver(ctrl, routerS02, nil)
+		drv := NewDefaultMigrationDriver(ctrl, localRouter, nil)
 		if _, err := drv.ProvisionCandidate(ctx, mig); err != nil {
 			t.Fatalf("ProvisionCandidate: %v", err)
 		}
-		fsS02.mu.Lock()
-		payload := fsS02.lastCreatePayload
-		fsS02.mu.Unlock()
+		localFS.mu.Lock()
+		payload := localFS.lastCreatePayload
+		localFS.mu.Unlock()
 		if gotImg, _ := payload["image"].(string); gotImg != "registry.example/agent:v9" {
 			t.Fatalf("candidate create payload image = %q, want registry.example/agent:v9", gotImg)
 		}
@@ -1702,12 +1702,12 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("codex_r1_s03_handle_mutation_during_or_after_restore_blocks_commit_and_cutover", func(t *testing.T) {
+	t.Run("handle_mutation_during_or_after_restore_blocks_commit_and_cutover", func(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "crd_s03")
+		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fs.srv.URL, "crd_mut_handle")
 		candPlmID := ids.New(ids.Placement)
-		handleA := "sbx_s03_A_" + f.instID
-		handleB := "sbx_s03_B_" + f.instID
+		handleA := "sbx_mut_A_" + f.instID
+		handleB := "sbx_mut_B_" + f.instID
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
 				ID: candPlmID, TenantID: f.tenantID, OriginalProjectID: f.projID,
@@ -1807,16 +1807,16 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("codex_r2_b01_cleanup_cas_conflict_and_persist_before_delete", func(t *testing.T) {
-		fsB01 := newFakeNativeSandboxServer(t)
-		regsB01 := nativesandbox.Registrations(fsB01.srv.Client(), fsB01.srv.Client())
-		regB01, err := sandbox.NewRegistry(regsB01)
+	t.Run("cleanup_cas_conflict_and_persist_before_delete", func(t *testing.T) {
+		localFS := newFakeNativeSandboxServer(t)
+		localRegs := nativesandbox.Registrations(localFS.srv.Client(), localFS.srv.Client())
+		localReg, err := sandbox.NewRegistry(localRegs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		routerB01 := newDBLookupRouter(t, db, regB01, "sk-modal-test")
+		localRouter := newDBLookupRouter(t, db, localReg, "sk-modal-test")
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fsB01.srv.URL, "crd_r2b01")
+		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, localFS.srv.URL, "crd_cas_clean")
 		candPlmID := ids.New(ids.Placement)
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := q.CreateSandboxInstancePlacement(ctx, sqlc.CreateSandboxInstancePlacementParams{
@@ -1836,7 +1836,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		drv := NewDefaultMigrationDriver(ctrl, routerB01, nil)
+		drv := NewDefaultMigrationDriver(ctrl, localRouter, nil)
 
 		if err := drv.persistDiscoveredCandidateHandle(ctx, f.tenantID, candPlmID, "sbx_H1"); err == nil || !strings.Contains(err.Error(), "provider_handle conflict") {
 			t.Fatalf("CAS conflict H1 vs live H2 must fail closed, got %v", err)
@@ -1846,7 +1846,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 
 		fLate := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, fLate, domain.SandboxDriverModal, fsB01.srv.URL, "crd_r2b01b")
+		seedSandboxTargets(ctx, t, db, fLate, domain.SandboxDriverModal, localFS.srv.URL, "crd_late_clean")
 		latePlmID := ids.New(ids.Placement)
 		lateHandle := "sbx_late_" + fLate.instID
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: fLate.tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
@@ -1874,15 +1874,15 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		lateRouter := &sandbox.Router{
 			Lookup: func(lctx context.Context, tenantID, targetID string) (sandbox.Target, error) {
 				if lookupCalls.Add(1) == 2 {
-					fsB01.mu.Lock()
-					fsB01.byHandle[lateHandle] = "running"
-					fsB01.nameToHandle[fLate.instID] = lateHandle
-					fsB01.mu.Unlock()
+					localFS.mu.Lock()
+					localFS.byHandle[lateHandle] = "running"
+					localFS.nameToHandle[fLate.instID] = lateHandle
+					localFS.mu.Unlock()
 				}
-				return routerB01.Lookup(lctx, tenantID, targetID)
+				return localRouter.Lookup(lctx, tenantID, targetID)
 			},
 		}
-		if err := lateRouter.SetRegistry(regB01); err != nil {
+		if err := lateRouter.SetRegistry(localReg); err != nil {
 			t.Fatal(err)
 		}
 		var migLate sqlc.InstanceTargetMigration
@@ -1910,7 +1910,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("codex_r2_s01_source_seal_release_revoke_only_retry", func(t *testing.T) {
+	t.Run("source_seal_release_revoke_only_retry", func(t *testing.T) {
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
 		srcNode := ids.New(ids.Node)
 		leaseID := ids.New(ids.NodeMigrationLease)
@@ -1918,7 +1918,7 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 			if _, err := tx.Exec(ctx, `UPDATE execution_targets SET type = 'kubernetes' WHERE tenant_id = $1 AND id = $2`, f.tenantID, f.srcTgtID); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'k8s-src-s01')`,
+			if _, err := tx.Exec(ctx, `INSERT INTO target_nodes (id, tenant_id, target_id, hostname) VALUES ($1, $2, $3, 'k8s-src-revoke')`,
 				srcNode, f.tenantID, f.srcTgtID); err != nil {
 				return err
 			}
@@ -2004,20 +2004,20 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 		}
 	})
 
-	t.Run("codex_r2_s03_rollback_restart_live_inspects_after_attempt_gate_replay", func(t *testing.T) {
-		fsS03 := newFakeNativeSandboxServer(t)
-		regsS03 := nativesandbox.Registrations(fsS03.srv.Client(), fsS03.srv.Client())
-		regS03, err := sandbox.NewRegistry(regsS03)
+	t.Run("rollback_restart_live_inspects_after_attempt_gate_replay", func(t *testing.T) {
+		localFS := newFakeNativeSandboxServer(t)
+		localRegs := nativesandbox.Registrations(localFS.srv.Client(), localFS.srv.Client())
+		localReg, err := sandbox.NewRegistry(localRegs)
 		if err != nil {
 			t.Fatal(err)
 		}
-		routerS03 := newDBLookupRouter(t, db, regS03, "sk-modal-test")
+		localRouter := newDBLookupRouter(t, db, localReg, "sk-modal-test")
 		f := seedMigrationFixture(t, db, domain.MigrationActivationOnline, false)
-		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, fsS03.srv.URL, "crd_r2s03")
-		srcHandle := "sbx_r2s03_" + f.instID
-		fsS03.mu.Lock()
-		fsS03.byHandle[srcHandle] = "stopped"
-		fsS03.mu.Unlock()
+		seedSandboxTargets(ctx, t, db, f, domain.SandboxDriverModal, localFS.srv.URL, "crd_rb_inspect")
+		srcHandle := "sbx_rb_inspect_" + f.instID
+		localFS.mu.Lock()
+		localFS.byHandle[srcHandle] = "stopped"
+		localFS.mu.Unlock()
 		if err := db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
 			if _, err := tx.Exec(ctx, `UPDATE sandbox_instance_placements SET provider_handle = $3 WHERE tenant_id = $1 AND id = $2`,
 				f.tenantID, f.srcPlmID, srcHandle); err != nil {
@@ -2038,15 +2038,15 @@ func TestDefaultMigrationDriverSandboxAndNodeEndToEndPG(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctrl := NewController(Options{Logger: logger, Store: db, Audit: audit.NewRecorder(clock.Real{})})
-		drv := NewDefaultMigrationDriver(ctrl, routerS03, nil)
+		drv := NewDefaultMigrationDriver(ctrl, localRouter, nil)
 
 		res1, err := drv.RestoreSourceAfterRollback(ctx, mig)
 		if err != nil || res1.VerifiedState != domain.StateRunning {
 			t.Fatalf("1st rollback restart: got (%+v, %v), want running/nil", res1, err)
 		}
-		fsS03.mu.Lock()
-		fsS03.byHandle[srcHandle] = "stopped"
-		fsS03.mu.Unlock()
+		localFS.mu.Lock()
+		localFS.byHandle[srcHandle] = "stopped"
+		localFS.mu.Unlock()
 		res2, err := drv.RestoreSourceAfterRollback(ctx, mig)
 		if err != nil || res2.VerifiedState != domain.StateStopped {
 			t.Fatalf("2nd rollback after remote stopped MUST live-inspect and return stopped (not cached running), got (%+v, %v)", res2, err)

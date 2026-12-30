@@ -126,11 +126,6 @@ func (s *State) stuckEntry(key string) (stick, bool) {
 	return st, true
 }
 
-func (s *State) stuck(key string) (string, bool) {
-	st, ok := s.stuckEntry(key)
-	return st.who, ok
-}
-
 func (s *State) resolveSticky(key string, cs []Candidate, policy Policy) (int, string, bool) {
 	if key == "" {
 		return -1, "", false

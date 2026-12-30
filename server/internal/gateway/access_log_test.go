@@ -201,7 +201,7 @@ func TestAccessLogFilteringAtInfoAndDebugLevels(t *testing.T) {
 				req.RemoteAddr = "10.0.0.5:43210"
 				req.Header.Set("X-Forwarded-For", "198.51.100.25")
 				rec := httptest.NewRecorder()
-				accessLog(logger, trusted, next).ServeHTTP(rec, req)
+				accessLogWithDemote(logger, trusted, true, next).ServeHTTP(rec, req)
 				if rec.Code != tc.status {
 					t.Fatalf("status = %d, want %d", rec.Code, tc.status)
 				}
@@ -382,7 +382,7 @@ func TestAccessLogScopeByRouteOwnership(t *testing.T) {
 func TestAccessLogNilLoggerDoesNotPanic(t *testing.T) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "https://opengent.test/api/v1/projects", nil)
-	accessLog(nil, nil, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	accessLogWithDemote(nil, nil, true, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})).ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -423,7 +423,7 @@ func BenchmarkAccessLogAtInfoLevel(b *testing.B) {
 					_, _ = w.Write(tc.body)
 				}
 			})
-			h := accessLog(logger, trusted, next)
+			h := accessLogWithDemote(logger, trusted, true, next)
 			req, err := http.NewRequest(tc.method, tc.target, nil)
 			if err != nil {
 				b.Fatal(err)

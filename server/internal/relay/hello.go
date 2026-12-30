@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"bytes"
 	"crypto/tls"
 	"errors"
 	"fmt"
@@ -93,18 +92,6 @@ func (b *helloBuf) release() {
 	b.n = 0
 	b.frag = b.frag[:0]
 	helloBufPool.Put(b)
-}
-
-func readClientHello(conn net.Conn, maxBytes int) (*helloInfo, []byte, error) {
-	info, buf, err := readClientHelloPooled(conn, maxBytes)
-	if err != nil {
-		return nil, nil, err
-	}
-	raw := bytes.Clone(buf.bytes())
-	sniCopy := bytes.Clone(info.sni)
-	buf.release()
-	info.sni = sniCopy
-	return &info, raw, nil
 }
 
 func readClientHelloPooled(conn net.Conn, maxBytes int) (helloInfo, *helloBuf, error) {

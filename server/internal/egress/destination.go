@@ -521,10 +521,6 @@ func (t *guardedTransport) check(req *http.Request) (bool, error) {
 
 func (t *guardedTransport) CloseIdleConnections() { t.base.CloseIdleConnections() }
 
-func NewDNSNoLoopbackGuardedClient(lookup Lookup) *http.Client {
-	return NewGuardedClientWithOptions(nil, lookup, GuardOptions{BlockDNSLoopback: true})
-}
-
 func NewDirectDNSNoLoopbackClient(lookup Lookup) *http.Client {
 	return NewGuardedClientWithOptions(nil, lookup, GuardOptions{Direct: true, BlockDNSLoopback: true})
 }

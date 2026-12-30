@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -299,6 +300,56 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 		if replayed.GetMigrationId() != "mig_ndel" || replayed.GetMigrationLeaseRole() != orig.GetMigrationLeaseRole() ||
 			replayed.GetMigrationFenceSeq() != 3 || !replayed.GetStorageAbsentVerified() {
 			t.Fatalf("storedResult lost migration fields: %+v", replayed)
+		}
+	})
+
+	t.Run("file_wal_persists_revoked_fence_across_restart", func(t *testing.T) {
+		walDir := t.TempDir()
+		s1 := NewMigrationLeaseStore()
+		if err := s1.LoadFromDir(walDir); err != nil {
+			t.Fatalf("LoadFromDir: %v", err)
+		}
+		if err := s1.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_n1",
+			MigrationId:       "mig_n1",
+			MigrationLeaseId:  "nml_n1",
+			MigrationFenceSeq: 2,
+		}); err != nil {
+			t.Fatalf("Sync active: %v", err)
+		}
+		if err := s1.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_n1",
+			MigrationId:       "mig_n1",
+			MigrationLeaseId:  "nml_n1",
+			MigrationFenceSeq: 2,
+			Revoke:            true,
+		}); err != nil {
+			t.Fatalf("Sync revoke: %v", err)
+		}
+
+		s2 := NewMigrationLeaseStore()
+		if err := s2.LoadFromDir(walDir); err != nil {
+			t.Fatalf("restart LoadFromDir: %v", err)
+		}
+		if _, ok := s2.Get("ins_n1", "nml_n1"); ok {
+			t.Fatal("revoked lease must remain absent after restart")
+		}
+		err := s2.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_n1",
+			MigrationId:       "mig_n1",
+			MigrationLeaseId:  "nml_n1",
+			MigrationFenceSeq: 2,
+		})
+		if err == nil || !strings.Contains(err.Error(), "STALE_MIGRATION_FENCE_SEQ") {
+			t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ after restart for revoked fence 2, got %v", err)
+		}
+		if err := s2.Sync(&tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_n1",
+			MigrationId:       "mig_n1",
+			MigrationLeaseId:  "nml_n1",
+			MigrationFenceSeq: 3,
+		}); err != nil {
+			t.Fatalf("higher fence 3 after restart should succeed: %v", err)
 		}
 	})
 }

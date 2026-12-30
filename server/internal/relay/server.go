@@ -627,10 +627,6 @@ func (s *Server) pickLocked() *session {
 	return best
 }
 
-func (s *Server) forward(ctx context.Context, label, client string, c net.Conn, r openResult, raw []byte) {
-	s.forwardWithBuf(ctx, label, client, c, r, raw, nil)
-}
-
 func (s *Server) forwardWithBuf(ctx context.Context, label, client string, c net.Conn, r openResult, raw []byte, rawBuf *helloBuf) {
 	data := r.conn
 	defer r.release()

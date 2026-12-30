@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -12,7 +11,6 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
-	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
@@ -34,30 +32,7 @@ type CrossInstanceRestoreGrantInput struct {
 	ActorID          string
 }
 
-type SnapshotForkService struct {
-	store Store
-	audit *audit.Recorder
-	clock clock.Clock
-}
-
-func NewSnapshotForkService(st Store, rec *audit.Recorder, c clock.Clock) *SnapshotForkService {
-	return &SnapshotForkService{store: st, audit: rec, clock: c}
-}
-
-func (s *SnapshotForkService) IssueRestoreGrant(ctx context.Context, in CrossInstanceRestoreGrantInput) (sqlc.SnapshotRestoreGrant, error) {
-	var grant sqlc.SnapshotRestoreGrant
-	err := s.store.WithScopeTx(ctx, store.Scope{TenantID: in.TenantID, UserID: in.OwnerID}, func(q *sqlc.Queries, _ pgx.Tx) error {
-		var gerr error
-		grant, gerr = issueRestoreGrantInTx(ctx, q, s.clock, s.audit, in)
-		return gerr
-	})
-	if err != nil {
-		return sqlc.SnapshotRestoreGrant{}, fmt.Errorf("issue cross-instance restore grant: %w", err)
-	}
-	return grant, nil
-}
-
-func issueRestoreGrantInTx(
+func IssueRestoreGrantInTx(
 	ctx context.Context,
 	q *sqlc.Queries,
 	clk clock.Clock,

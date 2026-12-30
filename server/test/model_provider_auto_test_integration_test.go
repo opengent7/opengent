@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/opengent7/opengent/server/internal/app"
+	"github.com/opengent7/opengent/server/internal/app/gatewayapp"
 	"github.com/opengent7/opengent/server/internal/config"
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 )
@@ -63,7 +63,7 @@ func TestModelProviderAutoTestSwitch(t *testing.T) {
 	}, bearer(w.super), hB), http.StatusCreated, "")
 
 	logs := &syncBuffer{}
-	stop, _, err := app.ServeCredentials(&config.Gateway{
+	stop, _, err := gatewayapp.ServeCredentials(&config.Gateway{
 		Tunnel:  config.Tunnel{CredentialListenAddr: credAddr, ServerName: "localhost", NodeCertTTL: time.Hour},
 		Secrets: config.Secrets{MasterKey: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="},
 	}, db, built.CA, clock.Real{}, slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))

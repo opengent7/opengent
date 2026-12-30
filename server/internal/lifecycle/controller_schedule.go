@@ -72,7 +72,7 @@ func (c *Controller) schedule(ctx context.Context, op sqlc.Operation, inst sqlc.
 					return perr
 				}
 			}
-			cur, err = resolveTargetImage(ctx, q, cur, op.ID)
+			cur, err = ResolveTargetImage(ctx, q, cur, op.ID)
 			if err != nil {
 				return err
 			}
