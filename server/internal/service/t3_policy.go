@@ -180,6 +180,9 @@ func (s *T3PolicyService) UpdatePlatformPolicy(ctx context.Context, in UpdatePla
 	}
 	var out PlatformT3PolicyView
 	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		raw, err := q.LockPlatformT3Policy(ctx)
 		if err != nil {
 			return err
@@ -226,12 +229,18 @@ func (s *T3PolicyService) UpdatePlatformPolicy(ctx context.Context, in UpdatePla
 			return err
 		}
 		if legacyURL != "" || !prev.Equal(persisted) {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			tenantIDs, err := q.ListPolicyTenantIDs(ctx)
 			if err != nil {
 				return err
 			}
 			var platCache *t3PolicyPlatformCache
 			for _, tid := range tenantIDs {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				tenantRaw, err := q.LockTenantT3Policy(ctx, tid)
 				if err != nil {
 					if errors.Is(err, pgx.ErrNoRows) {
@@ -872,6 +881,9 @@ func (s *T3PolicyService) reconcileTenantPolicyDigests(ctx context.Context, q *s
 }
 
 func (s *T3PolicyService) reconcileTenantPolicyDigestsWithCache(ctx context.Context, q *sqlc.Queries, tx pgx.Tx, tenantID string, previous, effective domain.EffectiveT3Policy, platCache *t3PolicyPlatformCache) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	block := !previous.Runnable || !effective.Runnable || !slices.Contains(previous.Clients, domain.T3PolicyClientRemote) || !slices.Contains(effective.Clients, domain.T3PolicyClientRemote)
 	if _, err := q.AdvanceTenantPolicyGeneration(ctx, sqlc.AdvanceTenantPolicyGenerationParams{TenantID: tenantID, BlockRemote: block}); err != nil {
 		return err
@@ -912,6 +924,9 @@ func (s *T3PolicyService) reconcileTenantPolicyDigestsWithCache(ctx context.Cont
 		markDesired  []string
 	)
 	for _, inst := range rows {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		projected, err := s.projectInstancePolicyCached(ctx, q, inst, effective, policyJSON, tenantCache)
 		if err != nil {
 			return err
@@ -927,6 +942,9 @@ func (s *T3PolicyService) reconcileTenantPolicyDigestsWithCache(ctx context.Cont
 			markIDs = append(markIDs, inst.ID)
 			markDesired = append(markDesired, desiredDigest)
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if len(clearIDs) > 0 {
 		if err := q.BatchSetInstanceManagedPolicyStateClearRestart(ctx, sqlc.BatchSetInstanceManagedPolicyStateClearRestartParams{
