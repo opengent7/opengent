@@ -51,7 +51,7 @@ func startFixedClockGatewayServer(
 	if err != nil {
 		tb.Fatal(err)
 	}
-	cpCert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, time.Hour)
+	cpCert, err := pki.NewDynamicPlatformClientCert(ca, gateway.ControlPlaneComponent, time.Hour)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func startFixedClockGatewayServer(
 		ClientCAs:    ca.Pool(),
 	}
 	srv.StartTLS()
-	client := gateway.NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+	client := gateway.NewDynamicConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 	return client, srv.Close
 }
 
@@ -170,7 +170,7 @@ func TestListGlobalHealthBatchParityAcrossGroupCounts(t *testing.T) {
 			})
 			defer closeSrv()
 
-			st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db, skipHistory: true}}
+			st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db}}
 			batchSvc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(client)
 			singleSvc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(&singleOnlyHealthClient{inner: client})
 
@@ -228,7 +228,7 @@ func TestListGlobalHealthBatchRollingUpgradeFallback(t *testing.T) {
 				})
 				defer closeSrv()
 
-				st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db, skipHistory: true}}
+				st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db}}
 				svc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(client)
 				singleSvc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(&singleOnlyHealthClient{inner: client})
 
@@ -274,7 +274,7 @@ func TestListGlobalHealthBatchRollingUpgradeFallback(t *testing.T) {
 		})
 		defer closeSrv()
 
-		st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db, skipHistory: true}}
+		st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db}}
 		svc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(client)
 		singleSvc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(&singleOnlyHealthClient{inner: client})
 
@@ -329,7 +329,7 @@ func TestListGlobalHealthBatchNoFallbackOnAuthOrServerError(t *testing.T) {
 			})
 			defer closeSrv()
 
-			st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db, skipHistory: true}}
+			st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db}}
 			svc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(client)
 
 			got, err := svc.ListGlobalHealth(ctx)
@@ -395,7 +395,6 @@ func TestListGlobalHealthBatchOversizedAndCandidateByteChunking(t *testing.T) {
 		stratDrain := mustRouteHealthJSON(t, domain.RouteStrategySnapshot{Strategy: domain.RouteStrategyDrain})
 		stratOrder := mustRouteHealthJSON(t, domain.RouteStrategySnapshot{Strategy: domain.RouteStrategyOrder})
 		db := &routeHealthBatchFakeDB{
-			skipHistory: true,
 			groups: []sqlc.ModelRouteGroup{
 				{ID: "mrg_giant", TenantID: "tnt_1", Name: "Giant", ModelSlug: "giant", Strategy: domain.RouteStrategyDrain, Status: domain.RouteGroupPublished, PublishedRevisionID: pgtype.Text{String: "mrr_giant", Valid: true}},
 				{ID: "mrg_large_1", TenantID: "tnt_1", Name: "Large1", ModelSlug: "l1", Strategy: domain.RouteStrategyOrder, Status: domain.RouteGroupPublished, PublishedRevisionID: pgtype.Text{String: "mrr_large_1", Valid: true}},
@@ -431,7 +430,7 @@ func TestListGlobalHealthBatchOversizedAndCandidateByteChunking(t *testing.T) {
 		})
 		defer closeSrv()
 
-		st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db, skipHistory: true}}
+		st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db}}
 		batchSvc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(client)
 		singleSvc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(&singleOnlyHealthClient{inner: client})
 
@@ -468,7 +467,6 @@ func TestListGlobalHealthBatchOversizedAndCandidateByteChunking(t *testing.T) {
 		memJSON := mustRouteHealthJSON(t, ms)
 		stratOrder := mustRouteHealthJSON(t, domain.RouteStrategySnapshot{Strategy: domain.RouteStrategyOrder})
 		db := &routeHealthBatchFakeDB{
-			skipHistory: true,
 			providers: []sqlc.ListModelRouteProvidersRow{
 				{ID: "mgw_utf8", Name: "UTF8", PluginKey: domain.GatewayPluginOpenGent, ProviderKind: domain.GatewayKindNative, Status: domain.GatewayStatusActive},
 			},
@@ -507,7 +505,7 @@ func TestListGlobalHealthBatchOversizedAndCandidateByteChunking(t *testing.T) {
 		})
 		defer closeSrv()
 
-		st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db, skipHistory: true}}
+		st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db}}
 		svc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(client)
 		got, err := svc.ListGlobalHealth(ctx)
 		if err != nil {
@@ -589,7 +587,7 @@ func TestListGlobalHealthBatchContextCancellationNoGoroutineLeak(t *testing.T) {
 			}()
 
 			baseGoroutines := runtime.NumGoroutine()
-			st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db, skipHistory: true}}
+			st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db}}
 			svc := NewModelRouteGroupService(st, nil, clocktest.New(fixedNow)).WithHealthClient(client)
 
 			start := time.Now()
@@ -666,7 +664,7 @@ func (m *malformedBatchHealthClient) RouteGroupHealthBatch(_ context.Context, re
 func TestListGlobalHealthBatchMalformedResponseSafeDegradation(t *testing.T) {
 	ctx := routeHealthAdminCtx("tnt_1", "usr_1")
 	db, _, fixedNow := makeRichGlobalHealthFixture(t, 4)
-	st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db, skipHistory: true}}
+	st := &routeHealthBatchStore{routeHealthBatchBaseStore: routeHealthBatchBaseStore{db: db}}
 
 	t.Run("mismatched_item_count", func(t *testing.T) {
 		client := &malformedBatchHealthClient{

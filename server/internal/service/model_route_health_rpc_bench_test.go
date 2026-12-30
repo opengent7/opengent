@@ -110,12 +110,11 @@ func makeGlobalHealthScaleFixture(tb testing.TB, numGroups int) *routeHealthBatc
 	}
 
 	return &routeHealthBatchFakeDB{
-		skipHistory: true,
-		groups:      groups,
-		revisions:   revs,
-		providers:   providers,
-		accounts:    accounts,
-		catalog:     catalog,
+		groups:    groups,
+		revisions: revs,
+		providers: providers,
+		accounts:  accounts,
+		catalog:   catalog,
 		plugins: []sqlc.ListTenantModelGatewayPluginStatesRow{
 			{
 				PluginKey:           domain.GatewayPluginOpenGent,
@@ -139,7 +138,7 @@ func startGatewayHealthTestServer(
 	if err != nil {
 		tb.Fatal(err)
 	}
-	cpCert, err := ca.IssuePlatformClient(gateway.ControlPlaneComponent, time.Hour)
+	cpCert, err := pki.NewDynamicPlatformClientCert(ca, gateway.ControlPlaneComponent, time.Hour)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -183,7 +182,7 @@ func startGatewayHealthTestServer(
 		ClientCAs:    ca.Pool(),
 	}
 	srv.StartTLS()
-	client := gateway.NewConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
+	client := gateway.NewDynamicConnectionTestClient(srv.Listener.Addr().String(), "credentials.test", cpCert, ca)
 	return client, srv.Close
 }
 
@@ -219,8 +218,7 @@ func BenchmarkListGlobalHealthGatewayRPC(b *testing.B) {
 				db := makeGlobalHealthScaleFixture(b, n)
 				storeObj := &routeHealthBatchStore{
 					routeHealthBatchBaseStore: routeHealthBatchBaseStore{
-						db:          db,
-						skipHistory: true,
+						db: db,
 					},
 				}
 				svc := NewModelRouteGroupService(storeObj, nil, clocktest.New(now)).WithHealthClient(client)
