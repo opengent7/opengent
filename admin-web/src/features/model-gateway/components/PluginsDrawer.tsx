@@ -2,6 +2,7 @@ import { PlugIcon } from "~/components/icons";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { Button } from "~/components/ui/button";
 import {
   Sheet,
@@ -11,7 +12,6 @@ import {
   SheetTitle,
 } from "~/components/ui/sheet";
 import type { ExternalPluginKey } from "~/features/model-gateway/components/ExternalConnectorEditor";
-import { PluginList } from "~/features/model-gateway/components/PluginsPage";
 
 type PluginsDrawerButtonProps = {
   tenant: string;
@@ -19,6 +19,11 @@ type PluginsDrawerButtonProps = {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 };
+
+const loadPluginList = () =>
+  import("~/features/model-gateway/components/PluginsPage").then((m) => ({
+    default: m.PluginList,
+  }));
 
 export function PluginsDrawerButton({
   tenant,
@@ -40,24 +45,29 @@ export function PluginsDrawerButton({
         <PlugIcon data-icon="inline-start" />
         {t("nav:items.modelGatewayPlugins")}
       </Button>
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-2xl">
-          <SheetHeader className="border-b">
-            <SheetTitle>{t("nav:items.modelGatewayPlugins")}</SheetTitle>
-            <SheetDescription>{t("nav:descriptions.modelGatewayPlugins")}</SheetDescription>
-          </SheetHeader>
-          <div className="flex-1 overflow-y-auto p-6">
-            <PluginList
-              tenant={tenant}
-              compact
-              onAddConnector={(pluginKey) => {
-                setOpen(false);
-                onAddConnector?.(pluginKey);
-              }}
-            />
-          </div>
-        </SheetContent>
-      </Sheet>
+      {open ? (
+        <Sheet open onOpenChange={setOpen}>
+          <SheetContent side="right" className="flex w-full flex-col p-0 sm:max-w-2xl">
+            <SheetHeader className="border-b">
+              <SheetTitle>{t("nav:items.modelGatewayPlugins")}</SheetTitle>
+              <SheetDescription>{t("nav:descriptions.modelGatewayPlugins")}</SheetDescription>
+            </SheetHeader>
+            <div className="flex-1 overflow-y-auto p-6">
+              <LazyPanelBoundary
+                load={loadPluginList}
+                componentProps={{
+                  tenant,
+                  compact: true,
+                  onAddConnector: (pluginKey) => {
+                    setOpen(false);
+                    onAddConnector?.(pluginKey);
+                  },
+                }}
+              />
+            </div>
+          </SheetContent>
+        </Sheet>
+      ) : null}
     </>
   );
 }

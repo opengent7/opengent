@@ -20,6 +20,32 @@ const VALID_NAMESPACES = new Set<string>(NAMESPACES);
 const ALLOWED_DEFERRED_BY_ROUTE: Readonly<Record<string, readonly string[]>> = {
   "routes/_app/t/$tenantSlug/index.tsx": ["audit", "instances"],
   "routes/login.tsx": ["shell"],
+  "routes/_app/platform/runtimes.tsx": ["agents", "settings"],
+  "routes/_app/platform/settings.tsx": [
+    "gatewaySwitches",
+    "machines",
+    "modelGateway",
+    "sandboxSwitches",
+    "visibilitySwitches",
+  ],
+  "routes/_app/t/$tenantSlug/projects/$projectId.tsx": [
+    "agents",
+    "audit",
+    "capabilities",
+    "config",
+    "customImages",
+    "gatewaySwitches",
+    "instances",
+    "machines",
+  ],
+  "routes/_app/t/$tenantSlug/settings.tsx": [
+    "gatewaySwitches",
+    "modelGateway",
+    "sandboxSwitches",
+    "users",
+    "visibilitySwitches",
+  ],
+  "routes/_app/t/$tenantSlug/targets/$targetId.tsx": ["platform"],
 };
 
 function normalizeSrcKey(globKey: string): string {
@@ -71,7 +97,10 @@ function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
-function extractFileDepsAndNamespaces(source: string): {
+function extractFileDepsAndNamespaces(
+  source: string,
+  includeDynamic: boolean,
+): {
   imports: string[];
   namespaces: Set<string>;
 } {
@@ -85,8 +114,10 @@ function extractFileDepsAndNamespaces(source: string): {
   )) {
     if (!match[1] && match[2]) imports.push(match[2]);
   }
-  for (const match of code.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) {
-    if (match[1]) imports.push(match[1]);
+  if (includeDynamic) {
+    for (const match of code.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) {
+      if (match[1]) imports.push(match[1]);
+    }
   }
 
   const namespaces = new Set<string>();
@@ -112,7 +143,7 @@ function extractFileDepsAndNamespaces(source: string): {
   return { imports, namespaces };
 }
 
-function collectTransitiveNamespaces(entryRel: string): Set<string> {
+function collectTransitiveNamespaces(entryRel: string, includeDynamic = true): Set<string> {
   const visited = new Set<string>();
   const namespaces = new Set<string>();
   const stack = [entryRel];
@@ -122,7 +153,7 @@ function collectTransitiveNamespaces(entryRel: string): Set<string> {
     visited.add(current);
     const src = SOURCE_BY_REL.get(current);
     if (!src) continue;
-    const { imports, namespaces: localNs } = extractFileDepsAndNamespaces(src);
+    const { imports, namespaces: localNs } = extractFileDepsAndNamespaces(src, includeDynamic);
     for (const ns of localNs) namespaces.add(ns);
     for (const spec of imports) {
       const target = resolveLocalImport(current, spec);
@@ -155,17 +186,26 @@ describe("routeNamespaces coverage guard", () => {
     for (const routeRel of routeFiles) {
       const samplePath = routeFileToSamplePath(routeRel);
       if (!samplePath) continue;
-      const used = collectTransitiveNamespaces(routeRel);
+      const usedAll = collectTransitiveNamespaces(routeRel, true);
+      const usedStatic = collectTransitiveNamespaces(routeRel, false);
       const allowed = new Set(ALLOWED_DEFERRED_BY_ROUTE[routeRel] ?? []);
       const routeLoaded = new Set<string>(routeNamespacesForPath(samplePath));
 
-      const missingRoute = Array.from(used)
+      const missingRoute = Array.from(usedAll)
+        .filter((ns) => !allowed.has(ns) && !routeLoaded.has(ns))
+        .sort();
+      const missingStatic = Array.from(usedStatic)
         .filter((ns) => !allowed.has(ns) && !routeLoaded.has(ns))
         .sort();
 
       if (missingRoute.length > 0) {
         missing.push(
           `${routeRel} (${samplePath}) routeNamespacesForPath missing: ${missingRoute.join(", ")}`,
+        );
+      }
+      if (missingStatic.length > 0) {
+        missing.push(
+          `${routeRel} (${samplePath}) static initial render missing: ${missingStatic.join(", ")}`,
         );
       }
     }
@@ -191,6 +231,160 @@ describe("routeNamespaces coverage guard", () => {
 
     const loginPage = SOURCE_BY_REL.get("features/auth/components/LoginPage.tsx") ?? "";
     expect(loginPage).not.toContain('variant="line"');
+
+    const projectDetail =
+      SOURCE_BY_REL.get("features/projects/components/ProjectDetailPage.tsx") ?? "";
+    expect(projectDetail).toContain("COMPUTE_TAB_NAMESPACES");
+    expect(projectDetail).toContain("QUOTA_TAB_NAMESPACES");
+    expect(projectDetail).toContain("CAPABILITIES_TAB_NAMESPACES");
+    expect(projectDetail).toContain("ENVIRONMENT_TAB_NAMESPACES");
+    expect(projectDetail).toContain('ensureNamespaces(["capabilities"])');
+
+    const systemSettings =
+      SOURCE_BY_REL.get("features/platform/components/SystemSettingsPage.tsx") ?? "";
+    expect(systemSettings).toContain("SECURITY_TAB_NAMESPACES");
+    expect(systemSettings).toContain("GATEWAY_TAB_NAMESPACES");
+    expect(systemSettings).toContain("SANDBOX_TAB_NAMESPACES");
+
+    const tenantSettings =
+      SOURCE_BY_REL.get("features/settings/components/TenantSettingsPage.tsx") ?? "";
+    expect(tenantSettings).toContain("SSO_TAB_NAMESPACES");
+    expect(tenantSettings).toContain("SECURITY_TAB_NAMESPACES");
+
+    const runtimesPage = SOURCE_BY_REL.get("features/platform/components/RuntimesPage.tsx") ?? "";
+    expect(runtimesPage).toContain("POLICY_TAB_NAMESPACES");
+  });
+
+  it("trims default routes to initial-render namespaces without inactive-tab over-fetching", () => {
+    expect(routeNamespacesForPath("/admin/t/acme/projects")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "projects",
+    ]);
+
+    expect(routeNamespacesForPath("/admin/t/acme/projects/prj_1")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "projects",
+      "modelGateway",
+    ]);
+
+    expect(routeNamespacesForPath("/admin/platform/settings")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "platform",
+      "settings",
+    ]);
+
+    expect(routeNamespacesForPath("/admin/t/acme/settings")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "settings",
+    ]);
+    expect(routeNamespacesForPath("/admin/t/acme/settings")).not.toContain("modelGateway");
+
+    expect(routeNamespacesForPath("/admin/t/acme/instances")).toEqual([
+      "common",
+      "nav",
+      "shell",
+      "status",
+      "instances",
+      "machines",
+      "customImages",
+    ]);
+    expect(routeNamespacesForPath("/admin/t/acme/instances")).not.toContain("sandboxSwitches");
+    expect(routeNamespacesForPath("/admin/t/acme/instances")).not.toContain("visibilitySwitches");
+  });
+
+  it.each([
+    ["/admin/t/acme/projects/prj_1?tab=members", ["common", "nav", "shell", "status", "projects"]],
+    [
+      "/admin/t/acme/projects/prj_1?tab=compute",
+      ["common", "nav", "shell", "status", "projects", "instances", "machines", "customImages"],
+    ],
+    [
+      "/admin/t/acme/projects/prj_1?tab=machines",
+      ["common", "nav", "shell", "status", "projects", "instances", "machines", "customImages"],
+    ],
+    [
+      "/admin/t/acme/projects/prj_1?tab=quota",
+      ["common", "nav", "shell", "status", "projects", "config", "gatewaySwitches"],
+    ],
+    [
+      "/admin/t/acme/projects/prj_1?tab=capabilities",
+      ["common", "nav", "shell", "status", "projects", "capabilities", "agents", "audit", "config"],
+    ],
+    [
+      "/admin/t/acme/projects/prj_1?tab=secrets",
+      ["common", "nav", "shell", "status", "projects", "capabilities", "agents", "audit", "config"],
+    ],
+    [
+      "/admin/t/acme/projects/prj_1?tab=environment",
+      ["common", "nav", "shell", "status", "projects", "config", "customImages"],
+    ],
+    [
+      "/admin/t/acme/projects/prj_1?tab=egress",
+      ["common", "nav", "shell", "status", "projects", "config", "customImages"],
+    ],
+    [
+      "/admin/t/acme/projects/prj_1?oauth=ok",
+      ["common", "nav", "shell", "status", "projects", "capabilities", "modelGateway"],
+    ],
+    [
+      "/admin/platform/settings?tab=security",
+      ["common", "nav", "shell", "status", "platform", "settings", "visibilitySwitches"],
+    ],
+    [
+      "/admin/platform/settings?tab=gateway#model-gateway-plugins",
+      [
+        "common",
+        "nav",
+        "shell",
+        "status",
+        "platform",
+        "settings",
+        "gatewaySwitches",
+        "modelGateway",
+      ],
+    ],
+    [
+      "/admin/platform/settings?tab=sandbox",
+      ["common", "nav", "shell", "status", "platform", "settings", "machines", "sandboxSwitches"],
+    ],
+    [
+      "/admin/platform/settings?tab=desktop",
+      ["common", "nav", "shell", "status", "platform", "settings"],
+    ],
+    ["/admin/t/acme/settings?tab=sso", ["common", "nav", "shell", "status", "settings", "users"]],
+    [
+      "/admin/t/acme/settings?tab=security",
+      [
+        "common",
+        "nav",
+        "shell",
+        "status",
+        "settings",
+        "gatewaySwitches",
+        "modelGateway",
+        "sandboxSwitches",
+        "visibilitySwitches",
+      ],
+    ],
+    ["/admin/platform/runtimes?tab=versions", ["common", "nav", "shell", "status", "platform"]],
+    [
+      "/admin/platform/runtimes?tab=policy",
+      ["common", "nav", "shell", "status", "platform", "agents", "settings"],
+    ],
+  ])("preloads tab-specific namespaces for deep-linked URL %s", (url, expected) => {
+    expect(routeNamespacesForPath(url)).toEqual(expected);
   });
 
   it("preloads breakGlass and agents on instance detail routes", () => {

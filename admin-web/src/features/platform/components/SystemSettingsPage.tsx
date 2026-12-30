@@ -1,12 +1,12 @@
 import type { components } from "@opengent/sdk";
 import { useQuery } from "@tanstack/react-query";
 import { TriangleAlertIcon } from "~/components/icons";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
-import { AdvancedSection } from "~/components/AdvancedSection";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyPanelBoundary } from "~/components/LazyPanelBoundary";
 import { LocaleTimeZoneFields } from "~/components/LocaleTimeZoneFields";
 import { PageHeader } from "~/components/PageHeader";
 import { Alert, AlertDescription, AlertTitle } from "~/components/ui/alert";
@@ -16,28 +16,60 @@ import { Input } from "~/components/ui/input";
 import { Skeleton } from "~/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "~/components/ui/tabs";
 import { publicBrandingQuery } from "~/features/auth/api";
-import { DesktopReleasesSection } from "~/features/desktop-releases/components/DesktopReleasesSection";
 import { platformKeys, systemSettingsQuery } from "~/features/platform/api";
-import { InstanceLogSettingsCard } from "~/features/platform/components/InstanceLogSettingsCard";
-import { MultiCloudRolloutCard } from "~/features/platform/components/MultiCloudRolloutCard";
-import { PlatformModelGatewayPluginsSection } from "~/features/platform/components/ModelGatewayPluginsPage";
-import {
-  ModelGatewaySettingsCard,
-  modelGatewaySettingsQuery,
-} from "~/features/platform/components/ModelGatewaySettingsCard";
-import { PlatformProviderPolicyCard } from "~/features/platform/components/PlatformProviderPolicyCard";
-import { RelaySettingsSection } from "~/features/platform/components/RelaySettingsSection";
-import { SandboxDriverSettingsCard } from "~/features/platform/components/SandboxDriverSettingsCard";
-import { SandboxInstanceSettingsCard } from "~/features/platform/components/SandboxInstanceSettingsCard";
-import {
-  SecretEnvSettingsCard,
-  secretEnvSettingsQuery,
-} from "~/features/platform/components/SecretEnvSettingsCard";
 import { SettingsCardForm } from "~/features/platform/components/SettingsCardForm";
 import { envDomainIsLocalOnPublicSite, sharesSite } from "~/features/platform/sameSite";
 import { SYSTEM_SETTINGS_TABS, type SystemSettingsTab } from "~/features/platform/search";
 import { BrandingFields, brandingValid } from "~/features/settings/components/BrandingFields";
 import { useApiMutation } from "~/hooks/useApiMutation";
+import type { Namespace } from "~/i18n";
+
+const SECURITY_TAB_NAMESPACES: readonly Namespace[] = ["visibilitySwitches"];
+const GATEWAY_TAB_NAMESPACES: readonly Namespace[] = ["gatewaySwitches", "modelGateway"];
+const SANDBOX_TAB_NAMESPACES: readonly Namespace[] = ["machines", "sandboxSwitches"];
+
+const loadPlatformProviderPolicyCard = () =>
+  import("~/features/platform/components/PlatformProviderPolicyCard").then((m) => ({
+    default: m.PlatformProviderPolicyCard,
+  }));
+const loadInstanceLogSettingsCard = () =>
+  import("~/features/platform/components/InstanceLogSettingsCard").then((m) => ({
+    default: m.InstanceLogSettingsCard,
+  }));
+let gatewayTabMounted = false;
+let gatewayTabMountWaiters: Array<() => void> = [];
+
+function notifyGatewayTabMounted() {
+  gatewayTabMounted = true;
+  const waiters = gatewayTabMountWaiters;
+  gatewayTabMountWaiters = [];
+  for (const fn of waiters) fn();
+}
+
+function waitForGatewayTabMounted(signal?: AbortSignal): Promise<void> {
+  if (gatewayTabMounted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    gatewayTabMountWaiters.push(done);
+    signal?.addEventListener("abort", done, { once: true });
+  });
+}
+
+const loadGatewayTab = () =>
+  import("~/features/platform/components/SystemSettingsGatewayTab").then((m) => ({
+    default: m.SystemSettingsGatewayTab,
+  }));
+const loadSandboxTab = () =>
+  import("~/features/platform/components/SystemSettingsSandboxTab").then((m) => ({
+    default: m.SystemSettingsSandboxTab,
+  }));
+const loadDesktopReleasesSection = () =>
+  import("~/features/desktop-releases/components/DesktopReleasesSection").then((m) => ({
+    default: m.DesktopReleasesSection,
+  }));
 
 type Settings = components["schemas"]["SystemSettings"];
 type SettingsFormProps = { settings: Settings };
@@ -51,26 +83,18 @@ type SystemSettingsPageProps = {
 export function SystemSettingsPage({ tab, hash, scrollKey, onTabChange }: SystemSettingsPageProps) {
   const { t } = useTranslation(["platform", "nav"]);
   const query = useQuery({ ...systemSettingsQuery(), enabled: tab === "general" });
-  const activeHash = (hash ?? (typeof window !== "undefined" ? window.location.hash : "")).replace(
-    /^#/,
-    "",
-  );
-  const gatewaySettings = useQuery({ ...modelGatewaySettingsQuery(), enabled: tab === "gateway" });
-  const gatewaySettled = !gatewaySettings.isPending;
-  const scrolledTokenRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (tab !== "gateway" || activeHash !== "model-gateway-plugins") {
-      scrolledTokenRef.current = null;
-      return;
-    }
-    if (!gatewaySettled) return;
-    const target = document.getElementById("model-gateway-plugins");
-    if (!target) return;
-    const token = scrollKey ?? `${tab}#${activeHash}`;
-    if (scrolledTokenRef.current === token) return;
-    scrolledTokenRef.current = token;
-    target.scrollIntoView?.({ behavior: "smooth", block: "start" });
-  }, [tab, activeHash, scrollKey, gatewaySettled]);
+  const gatewaySettings = useQuery({
+    queryKey: [...platformKeys.all, "model-gateway-settings"] as const,
+    queryFn: async ({ signal }) => {
+      const [data] = await Promise.all([
+        api.platform.getModelGatewaySettings({ signal }),
+        loadGatewayTab().then(() => waitForGatewayTabMounted(signal)),
+      ]);
+      return data;
+    },
+    enabled: tab === "gateway",
+  });
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title={t("nav:items.systemSettings")} />
@@ -99,55 +123,51 @@ export function SystemSettingsPage({ tab, hash, scrollKey, onTabChange }: System
           )}
         </TabsContent>
         <TabsContent value="security" className="flex flex-col gap-6 pt-4">
-          <PlatformProviderPolicyCard />
-          <InstanceLogSettingsCard />
+          {tab === "security" ? (
+            <>
+              <LazyPanelBoundary
+                load={loadPlatformProviderPolicyCard}
+                namespaces={SECURITY_TAB_NAMESPACES}
+                componentProps={{}}
+              />
+              <LazyPanelBoundary
+                load={loadInstanceLogSettingsCard}
+                namespaces={SECURITY_TAB_NAMESPACES}
+                componentProps={{}}
+              />
+            </>
+          ) : null}
         </TabsContent>
         <TabsContent value="gateway" className="flex flex-col gap-6 pt-4">
-          <ModelGatewaySettingsCard />
-          <section id="model-gateway-plugins" className="flex scroll-mt-6 flex-col gap-3">
-            <div className="flex flex-col gap-0.5">
-              <h2 className="text-sm font-medium">{t("nav:items.platformModelGatewayPlugins")}</h2>
-              <p className="text-xs text-muted-foreground">
-                {t("nav:descriptions.platformModelGatewayPlugins")}
-              </p>
-            </div>
-            <PlatformModelGatewayPluginsSection />
-          </section>
+          {tab === "gateway" ? (
+            <LazyPanelBoundary
+              load={loadGatewayTab}
+              namespaces={GATEWAY_TAB_NAMESPACES}
+              componentProps={{
+                hash,
+                scrollKey,
+                gatewaySettled: !gatewaySettings.isPending,
+                onMounted: notifyGatewayTabMounted,
+              }}
+            />
+          ) : null}
         </TabsContent>
         <TabsContent value="sandbox" className="flex flex-col gap-6 pt-4">
-          <RelaySettingsSection />
-          <MultiCloudRolloutCard />
-          <SandboxDriverSettingsCard />
-          <SandboxInstanceSettingsCard />
-          <SandboxAdvancedSection />
+          {tab === "sandbox" ? (
+            <LazyPanelBoundary
+              load={loadSandboxTab}
+              namespaces={SANDBOX_TAB_NAMESPACES}
+              componentProps={{}}
+            />
+          ) : null}
         </TabsContent>
         <TabsContent value="desktop" className="flex flex-col gap-6 pt-4">
-          <DesktopReleasesSection />
+          {tab === "desktop" ? (
+            <LazyPanelBoundary load={loadDesktopReleasesSection} componentProps={{}} />
+          ) : null}
         </TabsContent>
       </Tabs>
     </div>
-  );
-}
-
-function SandboxAdvancedSection() {
-  const { t } = useTranslation("platform");
-  const secretEnv = useQuery(secretEnvSettingsQuery());
-  if (secretEnv.isPending) return <Skeleton className="h-12" />;
-  const allowedCount = secretEnv.data?.bindable_t3code_env_names.length ?? 0;
-  return (
-    <AdvancedSection
-      title={t("system.sandboxAdvancedTitle")}
-      description={t("system.sandboxAdvancedDescription")}
-      badge={
-        allowedCount > 0
-          ? t("system.sandboxAdvancedAllowedBadge", { count: allowedCount })
-          : undefined
-      }
-      defaultOpen={allowedCount > 0}
-      testId="platform-sandbox-advanced"
-    >
-      <SecretEnvSettingsCard />
-    </AdvancedSection>
   );
 }
 

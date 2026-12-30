@@ -13,7 +13,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { Sheet, SheetContent } from "~/components/ui/sheet";
-import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawer";
+import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawerBody";
 import { SecurityCard, securityCardPolicyKey } from "~/features/settings/components/SecurityCard";
 
 const BASE_TENANT = {

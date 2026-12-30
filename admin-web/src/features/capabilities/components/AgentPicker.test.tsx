@@ -236,7 +236,7 @@ describe("AgentPicker aligned with tenant provider policy", () => {
 
     renderWithQueryClient(<SkillDialog tenant="acme" initial={null} onClose={vi.fn()} />);
 
-    await user.click(screen.getByRole("tab", { name: "手动编写" }));
+    await user.click(await screen.findByRole("tab", { name: "手动编写" }));
     await waitFor(() => {
       expect(screen.queryByRole("checkbox", { name: "OpenCode" })).not.toBeInTheDocument();
     });

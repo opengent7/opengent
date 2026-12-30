@@ -14,6 +14,7 @@ import { api } from "~/api/client";
 import { BackLink } from "~/components/BackLink";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
 import { ErrorAlert } from "~/components/ErrorAlert";
+import { LazyDialogBoundary } from "~/components/LazyDialogBoundary";
 import { PageHeader } from "~/components/PageHeader";
 import { StatusBadge } from "~/components/StatusBadge";
 import { Badge } from "~/components/ui/badge";
@@ -45,10 +46,6 @@ import {
   isTrialActive,
   trialTotalTokens,
 } from "~/features/agent-eval/api";
-import { ClaimTrialDialog } from "~/features/agent-eval/components/ClaimTrialDialog";
-import { CompleteTrialDialog } from "~/features/agent-eval/components/CompleteTrialDialog";
-import { DriveTrialDialog } from "~/features/agent-eval/components/DriveTrialDialog";
-import { TrialDetailSheet } from "~/features/agent-eval/components/TrialDetailSheet";
 import { allRouteGroupsQuery } from "~/features/model-gateway/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { formatNumber } from "~/lib/format";
@@ -58,6 +55,23 @@ import {
   DEFAULT_VIEWPORT_HEIGHT,
   DEFAULT_VIRTUAL_THRESHOLD,
 } from "~/lib/virtualWindow";
+
+const loadClaimTrialDialog = () =>
+  import("~/features/agent-eval/components/ClaimTrialDialog").then((m) => ({
+    default: m.ClaimTrialDialog,
+  }));
+const loadDriveTrialDialog = () =>
+  import("~/features/agent-eval/components/DriveTrialDialog").then((m) => ({
+    default: m.DriveTrialDialog,
+  }));
+const loadCompleteTrialDialog = () =>
+  import("~/features/agent-eval/components/CompleteTrialDialog").then((m) => ({
+    default: m.CompleteTrialDialog,
+  }));
+const loadTrialDetailSheet = () =>
+  import("~/features/agent-eval/components/TrialDetailSheet").then((m) => ({
+    default: m.TrialDetailSheet,
+  }));
 
 type EvalRunDetailPageProps = {
   tenant: string;
@@ -295,40 +309,56 @@ export function EvalRunDetailPage({ tenant, runId }: EvalRunDetailPageProps) {
       </Card>
 
       {claiming ? (
-        <ClaimTrialDialog
-          tenant={tenant}
-          suiteId={run.suite_id}
-          runId={run.id}
-          projectId={suiteQuery.data?.project_id}
-          arms={run.arms}
+        <LazyDialogBoundary
+          load={loadClaimTrialDialog}
+          componentProps={{
+            tenant,
+            suiteId: run.suite_id,
+            runId: run.id,
+            projectId: suiteQuery.data?.project_id,
+            arms: run.arms,
+            onClose: () => setClaiming(false),
+          }}
           onClose={() => setClaiming(false)}
         />
       ) : null}
 
       {drivingTrial ? (
-        <DriveTrialDialog
-          tenant={tenant}
-          suiteId={run.suite_id}
-          runId={run.id}
-          trial={drivingTrial}
+        <LazyDialogBoundary
+          load={loadDriveTrialDialog}
+          componentProps={{
+            tenant,
+            suiteId: run.suite_id,
+            runId: run.id,
+            trial: drivingTrial,
+            onClose: () => setDrivingTrial(null),
+          }}
           onClose={() => setDrivingTrial(null)}
         />
       ) : null}
 
       {completingTrial ? (
-        <CompleteTrialDialog
-          tenant={tenant}
-          suiteId={run.suite_id}
-          runId={run.id}
-          trial={completingTrial}
+        <LazyDialogBoundary
+          load={loadCompleteTrialDialog}
+          componentProps={{
+            tenant,
+            suiteId: run.suite_id,
+            runId: run.id,
+            trial: completingTrial,
+            onClose: () => setCompletingTrial(null),
+          }}
           onClose={() => setCompletingTrial(null)}
         />
       ) : null}
 
       {inspectingTrial ? (
-        <TrialDetailSheet
-          tenant={tenant}
-          initialTrial={inspectingTrial}
+        <LazyDialogBoundary
+          load={loadTrialDetailSheet}
+          componentProps={{
+            tenant,
+            initialTrial: inspectingTrial,
+            onClose: () => setInspectingTrial(null),
+          }}
           onClose={() => setInspectingTrial(null)}
         />
       ) : null}

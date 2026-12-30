@@ -3,7 +3,7 @@ import { vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { Sheet, SheetContent } from "~/components/ui/sheet";
-import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawer";
+import { GatewaySettingsForm } from "~/features/model-gateway/components/GatewaySettingsDrawerBody";
 import { renderWithQueryClient } from "~/test/render";
 
 export const GATEWAY_TEST_TENANT = {
