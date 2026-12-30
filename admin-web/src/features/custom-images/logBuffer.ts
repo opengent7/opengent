@@ -32,10 +32,21 @@ export const EMPTY_LOG_BUFFER: LogBufferState = {
 };
 
 const EMPTY_OFFSETS = new Float64Array(0);
-const MAX_CHAIN_TAIL_CACHE = 16;
 
 let nextChainId = 0;
 let nextSnapshotId = 0;
+
+type ChainAnchor = {
+  readonly chainId: number;
+};
+
+type TokenMeta = {
+  readonly anchor: ChainAnchor;
+  readonly lines: readonly string[];
+  readonly lineOrigin: number;
+  readonly headTrimLineOrigin: number;
+  readonly headTrimSnapshotId: number;
+};
 
 type ExactOffsetEntry = {
   offsets: Float64Array;
@@ -47,6 +58,8 @@ type ExactOffsetEntry = {
 type ChainTailEntry = {
   snapshotId: number;
   buffer: Float64Array;
+  head: number;
+  lineOrigin: number;
   lineCount: number;
   lastLine: string;
   lastLineRows: number;
@@ -56,7 +69,8 @@ type ChainTailEntry = {
 
 const exactSnapshotCache = new WeakMap<LogOffsetToken, ExactOffsetEntry>();
 const extendedTokens = new WeakSet<LogOffsetToken>();
-const chainTailCache = new Map<number, ChainTailEntry>();
+const tokenMetaCache = new WeakMap<LogOffsetToken, TokenMeta>();
+const chainTailCache = new WeakMap<ChainAnchor, ChainTailEntry>();
 
 function isHighSurrogate(code: number): boolean {
   return code >= 0xd800 && code <= 0xdbff;
@@ -145,14 +159,6 @@ function linesUtf8ByteLength(lines: readonly string[]): number {
   return bytes;
 }
 
-function setChainTail(chainId: number, entry: ChainTailEntry): void {
-  if (!chainTailCache.has(chainId) && chainTailCache.size >= MAX_CHAIN_TAIL_CACHE) {
-    const oldest = chainTailCache.keys().next().value;
-    if (oldest !== undefined) chainTailCache.delete(oldest);
-  }
-  chainTailCache.set(chainId, entry);
-}
-
 function lineRowCount(line: string, safeChars: number): number {
   const rawLen = line.length;
   const len = rawLen > 0 && line.charCodeAt(rawLen - 1) === 10 ? rawLen - 1 : rawLen;
@@ -198,6 +204,29 @@ function appendTextToLines(lines: string[], text: string): void {
   }
 }
 
+function appendChunksIncremental(
+  lines: string[],
+  chunks: readonly LogChunk[],
+  currentBytes: number,
+): number {
+  let nextBytes = currentBytes;
+  let prevTailCode = -1;
+  if (lines.length > 0) {
+    const tailLine = lines[lines.length - 1]!;
+    if (tailLine.length > 0) prevTailCode = tailLine.charCodeAt(tailLine.length - 1);
+  }
+  for (const chunk of chunks) {
+    if (chunk.text.length === 0) continue;
+    nextBytes += utf8ByteLength(chunk.text);
+    if (isHighSurrogate(prevTailCode) && isLowSurrogate(chunk.text.charCodeAt(0))) {
+      nextBytes -= 2;
+    }
+    prevTailCode = chunk.text.charCodeAt(chunk.text.length - 1);
+    appendTextToLines(lines, chunk.text);
+  }
+  return nextBytes;
+}
+
 function normalizeIncoming(incoming: readonly LogChunk[], lastSeq: number): LogChunk[] {
   const fresh: LogChunk[] = [];
   let sorted = true;
@@ -241,11 +270,20 @@ function enforceLineAndByteCaps(
   totalBytes: number,
   maxLines: number,
   maxBytes: number,
-): { chunks: LogChunk[]; lines: string[]; totalBytes: number; evicted: boolean } {
+): {
+  chunks: LogChunk[];
+  lines: string[];
+  totalBytes: number;
+  evicted: boolean;
+  droppedLines: number;
+  headTrimmed: boolean;
+} {
   let nextChunks = chunks;
   let nextLines = lines;
   let nextBytes = totalBytes;
   let evicted = false;
+  let droppedLines = 0;
+  let headTrimmed = false;
 
   if (nextLines.length > maxLines) {
     const dropLines = nextLines.length - maxLines;
@@ -259,6 +297,7 @@ function enforceLineAndByteCaps(
     nextLines = nextLines.slice(dropLines);
     nextChunks = trimLeadingChunkChars(nextChunks, dropChars);
     nextBytes -= dropBytes;
+    droppedLines += dropLines;
     evicted = true;
   }
 
@@ -276,6 +315,8 @@ function enforceLineAndByteCaps(
       nextLines = nextLines.slice(dropLines);
       nextChunks = trimLeadingChunkChars(nextChunks, dropChars);
       nextBytes -= dropBytes;
+      droppedLines += dropLines;
+      headTrimmed = false;
       evicted = true;
     }
     if (nextBytes > maxBytes && nextLines.length > 0) {
@@ -283,8 +324,15 @@ function enforceLineAndByteCaps(
       const head = nextLines[0]!;
       const { cutIndex, droppedBytes } = findUtf8PrefixCut(head, excessBytes);
       if (cutIndex > 0) {
-        nextLines[0] = head.slice(cutIndex);
-        if (nextLines[0] === "") nextLines.shift();
+        const remainder = head.slice(cutIndex);
+        if (remainder === "") {
+          nextLines.shift();
+          droppedLines += 1;
+          headTrimmed = false;
+        } else {
+          nextLines[0] = remainder;
+          headTrimmed = true;
+        }
         nextChunks = trimLeadingChunkChars(nextChunks, cutIndex);
         nextBytes = Math.max(0, nextBytes - droppedBytes);
         evicted = true;
@@ -292,7 +340,14 @@ function enforceLineAndByteCaps(
     }
   }
 
-  return { chunks: nextChunks, lines: nextLines, totalBytes: nextBytes, evicted };
+  return {
+    chunks: nextChunks,
+    lines: nextLines,
+    totalBytes: nextBytes,
+    evicted,
+    droppedLines,
+    headTrimmed,
+  };
 }
 
 export function appendLogChunks(
@@ -313,28 +368,23 @@ export function appendLogChunks(
   let nextLines: string[];
   let nextBytes = prevBytes;
   let evicted = false;
+  let evictDroppedLines = 0;
+  let evictHeadTrimmed = false;
+  let replacedAll = state.lines.length === 0;
   let pendingHighSurrogate = Boolean(state.evictedTrailingHighSurrogate);
 
   if (total <= maxChunks) {
-    let prevTailCode = -1;
-    if (state.lines.length > 0) {
-      const tailLine = state.lines[state.lines.length - 1]!;
-      if (tailLine.length > 0) prevTailCode = tailLine.charCodeAt(tailLine.length - 1);
-    }
-    for (const chunk of fresh) {
-      if (chunk.text.length === 0) continue;
-      nextBytes += utf8ByteLength(chunk.text);
-      if (isHighSurrogate(prevTailCode) && isLowSurrogate(chunk.text.charCodeAt(0))) {
-        nextBytes -= 2;
-      }
-      prevTailCode = chunk.text.charCodeAt(chunk.text.length - 1);
-    }
     nextChunks = state.chunks.concat(fresh);
     nextLines = state.lines.slice();
-    for (const chunk of fresh) appendTextToLines(nextLines, chunk.text);
+    nextBytes = appendChunksIncremental(nextLines, fresh, nextBytes);
     if (pendingHighSurrogate && nextLines.length > 0) {
+      const prevFirstLen = nextLines[0]!.length;
       if (trimLeadingLowSurrogate(nextChunks, nextLines)) {
-        nextBytes = linesUtf8ByteLength(nextLines);
+        nextBytes -= 3;
+        if (!replacedAll) {
+          if (prevFirstLen === 1) evictDroppedLines += 1;
+          else evictHeadTrimmed = true;
+        }
       }
       pendingHighSurrogate = false;
     }
@@ -342,6 +392,7 @@ export function appendLogChunks(
     evicted = true;
     const evictCount = total - maxChunks;
     if (evictCount >= state.chunks.length) {
+      replacedAll = true;
       const dropFromFresh = fresh.length - maxChunks;
       let evictedTailCode = lastNonEmptyCharCode(fresh, 0, dropFromFresh);
       if (evictedTailCode === -1) {
@@ -351,12 +402,12 @@ export function appendLogChunks(
         evictedTailCode === -1 ? pendingHighSurrogate : isHighSurrogate(evictedTailCode);
       nextChunks = fresh.slice(dropFromFresh);
       nextLines = [];
-      for (const chunk of nextChunks) {
-        appendTextToLines(nextLines, chunk.text);
-      }
+      nextBytes = appendChunksIncremental(nextLines, nextChunks, 0);
       if (evictedHigh) {
         if (nextLines.length > 0) {
-          trimLeadingLowSurrogate(nextChunks, nextLines);
+          if (trimLeadingLowSurrogate(nextChunks, nextLines)) {
+            nextBytes -= 3;
+          }
           pendingHighSurrogate = false;
         } else {
           pendingHighSurrogate = true;
@@ -364,7 +415,6 @@ export function appendLogChunks(
       } else {
         pendingHighSurrogate = false;
       }
-      nextBytes = linesUtf8ByteLength(nextLines);
     } else {
       const evictedTailCode = lastNonEmptyCharCode(state.chunks, 0, evictCount);
       const evictedHigh =
@@ -390,17 +440,47 @@ export function appendLogChunks(
         }
       }
 
-      nextChunks = state.chunks.slice(evictCount).concat(fresh);
+      for (let i = 0; i < dropLines; i++) {
+        nextBytes -= utf8ByteLength(state.lines[i]!);
+      }
+      evictDroppedLines = dropLines;
+      nextChunks = state.chunks.slice(evictCount);
+      for (const chunk of fresh) nextChunks.push(chunk);
       nextLines = state.lines.slice(dropLines);
       if (trimLeadingChars > 0 && nextLines.length > 0) {
-        const remainder = nextLines[0]!.slice(trimLeadingChars);
-        if (remainder === "") nextLines.shift();
-        else nextLines[0] = remainder;
+        const headLine = nextLines[0]!;
+        nextBytes -= utf8ByteLength(headLine.slice(0, trimLeadingChars));
+        if (
+          trimLeadingChars < headLine.length &&
+          isHighSurrogate(headLine.charCodeAt(trimLeadingChars - 1)) &&
+          isLowSurrogate(headLine.charCodeAt(trimLeadingChars))
+        ) {
+          nextBytes += 2;
+        }
+        const remainder = headLine.slice(trimLeadingChars);
+        if (remainder === "") {
+          nextLines.shift();
+          evictDroppedLines += 1;
+        } else {
+          nextLines[0] = remainder;
+          evictHeadTrimmed = true;
+        }
       }
-      for (const chunk of fresh) appendTextToLines(nextLines, chunk.text);
+      nextBytes = appendChunksIncremental(nextLines, fresh, nextBytes);
       if (evictedHigh) {
         if (nextLines.length > 0) {
-          trimLeadingLowSurrogate(nextChunks, nextLines);
+          const prevFirstLen = nextLines[0]!.length;
+          if (trimLeadingLowSurrogate(nextChunks, nextLines)) {
+            nextBytes -= 3;
+            if (evictDroppedLines < state.lines.length) {
+              if (prevFirstLen === 1) {
+                evictDroppedLines += 1;
+                evictHeadTrimmed = false;
+              } else {
+                evictHeadTrimmed = true;
+              }
+            }
+          }
           pendingHighSurrogate = false;
         } else {
           pendingHighSurrogate = true;
@@ -408,7 +488,6 @@ export function appendLogChunks(
       } else {
         pendingHighSurrogate = false;
       }
-      nextBytes = linesUtf8ByteLength(nextLines);
     }
   }
 
@@ -421,15 +500,44 @@ export function appendLogChunks(
     pendingHighSurrogate = capped.lines.length === 0 && isHighSurrogate(preCapTailCode);
   }
   const didEvict = evicted || capped.evicted;
+  const totalDroppedLines = evictDroppedLines + capped.droppedLines;
+  const finalHeadTrimmed =
+    capped.droppedLines > 0 ? capped.headTrimmed : evictHeadTrimmed || capped.headTrimmed;
+  const allOldDropped =
+    replacedAll || state.lines.length === 0 || totalDroppedLines >= state.lines.length;
+
   const prevToken = state.chainKey;
+  const prevMeta = prevToken ? tokenMetaCache.get(prevToken) : undefined;
+  const snapshotId = ++nextSnapshotId;
   let chainId: number;
-  if (didEvict || !prevToken || extendedTokens.has(prevToken)) {
+  let anchor: ChainAnchor;
+  let lineOrigin: number;
+  let headTrimLineOrigin: number;
+  let headTrimSnapshotId: number;
+
+  if (allOldDropped || !prevToken || !prevMeta || extendedTokens.has(prevToken)) {
     chainId = ++nextChainId;
+    anchor = { chainId };
+    lineOrigin = 0;
+    headTrimLineOrigin = -1;
+    headTrimSnapshotId = 0;
   } else {
     extendedTokens.add(prevToken);
     chainId = prevToken.chainId;
+    anchor = prevMeta.anchor;
+    lineOrigin = prevMeta.lineOrigin + totalDroppedLines;
+    headTrimLineOrigin = finalHeadTrimmed ? lineOrigin : prevMeta.headTrimLineOrigin;
+    headTrimSnapshotId = finalHeadTrimmed ? snapshotId : prevMeta.headTrimSnapshotId;
   }
-  const chainKey: LogOffsetToken = { chainId, snapshotId: ++nextSnapshotId };
+
+  const chainKey: LogOffsetToken = { chainId, snapshotId };
+  tokenMetaCache.set(chainKey, {
+    anchor,
+    lines: capped.lines,
+    lineOrigin,
+    headTrimLineOrigin,
+    headTrimSnapshotId,
+  });
   return {
     chunks: capped.chunks,
     lines: capped.lines,
@@ -449,6 +557,8 @@ export function buildLineOffsets(
   if (lines.length <= VIRTUALIZE_THRESHOLD) return EMPTY_OFFSETS;
   const safeChars = Math.max(16, charsPerRow);
 
+  const meta = chainKey ? tokenMetaCache.get(chainKey) : undefined;
+
   if (chainKey) {
     const exact = exactSnapshotCache.get(chainKey);
     if (
@@ -460,62 +570,102 @@ export function buildLineOffsets(
       return exact.offsets;
     }
 
-    const tail = chainTailCache.get(chainKey.chainId);
+    const tail = meta && meta.lines === lines ? chainTailCache.get(meta.anchor) : undefined;
     if (
+      meta &&
       tail &&
       chainKey.snapshotId > tail.snapshotId &&
       tail.lineHeight === lineHeight &&
-      tail.charsPerRow === safeChars &&
-      lines.length >= tail.lineCount
+      tail.charsPerRow === safeChars
     ) {
-      const prevCount = tail.lineCount;
-      const prevTailLine = prevCount > 0 ? lines[prevCount - 1]! : "";
-      const tailModified = prevCount > 0 && prevTailLine !== tail.lastLine;
-
-      let recomputeFrom = prevCount;
-      let mustReallocate = false;
-      if (tailModified) {
-        const updatedRows = lineRowCount(prevTailLine, safeChars);
-        if (updatedRows !== tail.lastLineRows) {
-          recomputeFrom = prevCount - 1;
-          mustReallocate = true;
+      const deltaDrop = meta.lineOrigin - tail.lineOrigin;
+      const survivingOldCount = tail.lineCount - deltaDrop;
+      if (deltaDrop >= 0 && survivingOldCount >= 2 && lines.length >= survivingOldCount) {
+        const oldHead = tail.head + deltaDrop;
+        const headMayHaveChanged =
+          meta.headTrimSnapshotId > tail.snapshotId && meta.headTrimLineOrigin === meta.lineOrigin;
+        let headHeightChanged = false;
+        let newHeadHeight = 0;
+        if (headMayHaveChanged) {
+          newHeadHeight = lineRowCount(lines[0]!, safeChars) * lineHeight;
+          const cachedHeadHeight = tail.buffer[oldHead + 1]! - tail.buffer[oldHead]!;
+          headHeightChanged = Math.abs(cachedHeadHeight - newHeadHeight) > 1e-6;
         }
-      }
 
-      const needed = lines.length + 1;
-      let buffer = tail.buffer;
-      if (mustReallocate || buffer.length < needed) {
-        const nextBuffer = new Float64Array(Math.max(buffer.length, nextCapacity(needed)));
-        nextBuffer.set(buffer.subarray(0, recomputeFrom + 1));
-        buffer = nextBuffer;
-      }
+        const prevTailIdx = survivingOldCount - 1;
+        const prevTailLine = lines[prevTailIdx]!;
+        const tailModified = prevTailLine !== tail.lastLine;
 
-      let y = buffer[recomputeFrom]!;
-      let lastRows = tail.lastLineRows;
-      for (let i = recomputeFrom; i < lines.length; i++) {
-        const rows = lineRowCount(lines[i]!, safeChars);
-        y += rows * lineHeight;
-        buffer[i + 1] = y;
-        lastRows = rows;
-      }
+        let recomputeFrom = survivingOldCount;
+        let mustReallocate = headHeightChanged;
+        if (tailModified) {
+          const updatedRows = lineRowCount(prevTailLine, safeChars);
+          if (updatedRows !== tail.lastLineRows) {
+            recomputeFrom = prevTailIdx;
+            mustReallocate = true;
+          }
+        }
 
-      const offsets = buffer.subarray(0, needed);
-      exactSnapshotCache.set(chainKey, {
-        offsets,
-        lines,
-        lineHeight,
-        charsPerRow: safeChars,
-      });
-      setChainTail(chainKey.chainId, {
-        snapshotId: chainKey.snapshotId,
-        buffer,
-        lineCount: lines.length,
-        lastLine: lines[lines.length - 1]!,
-        lastLineRows: lastRows,
-        lineHeight,
-        charsPerRow: safeChars,
-      });
-      return offsets;
+        const needed = lines.length + 1;
+        let buffer = tail.buffer;
+        let head = oldHead;
+        if (mustReallocate || head + needed > buffer.length) {
+          const targetCap =
+            deltaDrop > 0 || head > 0
+              ? nextCapacity(needed * 2)
+              : Math.max(buffer.length, nextCapacity(needed));
+          const nextBuffer = new Float64Array(targetCap);
+          if (headHeightChanged) {
+            const baseAfterHead = tail.buffer[oldHead + 1]!;
+            nextBuffer[0] = 0;
+            nextBuffer[1] = newHeadHeight;
+            for (let k = 2; k <= recomputeFrom; k++) {
+              nextBuffer[k] = tail.buffer[oldHead + k]! - baseAfterHead + newHeadHeight;
+            }
+          } else {
+            const baseY = tail.buffer[oldHead]!;
+            if (baseY === 0) {
+              nextBuffer.set(tail.buffer.subarray(oldHead, oldHead + recomputeFrom + 1));
+            } else {
+              nextBuffer[0] = 0;
+              for (let k = 1; k <= recomputeFrom; k++) {
+                nextBuffer[k] = tail.buffer[oldHead + k]! - baseY;
+              }
+            }
+          }
+          buffer = nextBuffer;
+          head = 0;
+        }
+
+        let y = buffer[head + recomputeFrom]!;
+        let lastRows = tail.lastLineRows;
+        for (let i = recomputeFrom; i < lines.length; i++) {
+          const rows = lineRowCount(lines[i]!, safeChars);
+          y += rows * lineHeight;
+          buffer[head + i + 1] = y;
+          lastRows = rows;
+        }
+
+        const offsets = buffer.subarray(head, head + needed);
+        exactSnapshotCache.set(chainKey, {
+          offsets,
+          lines,
+          lineHeight,
+          charsPerRow: safeChars,
+        });
+        chainTailCache.set(meta.anchor, {
+          snapshotId: chainKey.snapshotId,
+          buffer,
+          head,
+          lineOrigin: meta.lineOrigin,
+          lineCount: lines.length,
+          lastLine: lines[lines.length - 1]!,
+          lastLineRows: lastRows,
+          lineHeight,
+          charsPerRow: safeChars,
+        });
+        return offsets;
+      }
     }
   }
 
@@ -538,17 +688,21 @@ export function buildLineOffsets(
       lineHeight,
       charsPerRow: safeChars,
     });
-    const existingTail = chainTailCache.get(chainKey.chainId);
-    if (!existingTail || chainKey.snapshotId > existingTail.snapshotId) {
-      setChainTail(chainKey.chainId, {
-        snapshotId: chainKey.snapshotId,
-        buffer,
-        lineCount: lines.length,
-        lastLine: lines[lines.length - 1]!,
-        lastLineRows: lastRows,
-        lineHeight,
-        charsPerRow: safeChars,
-      });
+    if (meta && meta.lines === lines) {
+      const existingTail = chainTailCache.get(meta.anchor);
+      if (!existingTail || chainKey.snapshotId > existingTail.snapshotId) {
+        chainTailCache.set(meta.anchor, {
+          snapshotId: chainKey.snapshotId,
+          buffer,
+          head: 0,
+          lineOrigin: meta.lineOrigin,
+          lineCount: lines.length,
+          lastLine: lines[lines.length - 1]!,
+          lastLineRows: lastRows,
+          lineHeight,
+          charsPerRow: safeChars,
+        });
+      }
     }
     return offsets;
   }
@@ -621,18 +775,20 @@ export function sliceLogWindow(
     };
   }
 
-  const totalHeight = offsets[count] ?? 0;
+  const baseOffset = offsets[0] ?? 0;
+  const endOffset = offsets[count] ?? baseOffset;
+  const totalHeight = Math.max(0, endOffset - baseOffset);
   const effectiveScrollTop = opts.anchorBottom
     ? Math.max(0, totalHeight - opts.viewportHeight)
     : Math.max(0, opts.scrollTop);
   const overscanPx = OVERSCAN_ROWS * opts.lineHeight;
-  const topTarget = Math.max(0, effectiveScrollTop - overscanPx);
-  const bottomTarget = effectiveScrollTop + opts.viewportHeight + overscanPx;
+  const topTarget = baseOffset + Math.max(0, effectiveScrollTop - overscanPx);
+  const bottomTarget = baseOffset + effectiveScrollTop + opts.viewportHeight + overscanPx;
 
   const startIndex = findStartIndex(offsets, topTarget, count);
   const endIndex = Math.max(startIndex + 1, findEndIndex(offsets, bottomTarget, count));
-  const topHeight = offsets[startIndex] ?? 0;
-  const bottomHeight = Math.max(0, totalHeight - (offsets[endIndex] ?? totalHeight));
+  const topHeight = Math.max(0, (offsets[startIndex] ?? baseOffset) - baseOffset);
+  const bottomHeight = Math.max(0, endOffset - (offsets[endIndex] ?? endOffset));
   return {
     virtualized: true,
     startIndex,

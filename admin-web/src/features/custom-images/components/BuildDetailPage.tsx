@@ -259,7 +259,7 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
             </TabsTrigger>
           ))}
         </TabsList>
-        <TabsContent value="overview" className="pt-4">
+        <TabsContent value="overview" keepMounted className="pt-4">
           <div className="grid gap-6 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
             <div className="flex flex-col gap-6">
               <Card>
@@ -284,6 +284,7 @@ function BuildView({ tenant, build: b, search, onSearchChange }: BuildViewProps)
               <BuildLogViewer
                 tenant={tenant}
                 buildId={b.id}
+                paused={search.tab !== "overview"}
                 onEnded={() => {
                   void queryClient.invalidateQueries({
                     queryKey: customImageKeys.build(tenant, b.id),

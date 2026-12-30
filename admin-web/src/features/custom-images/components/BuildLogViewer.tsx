@@ -24,6 +24,7 @@ import { saveDownload } from "~/features/usage/download";
 type BuildLogViewerProps = {
   tenant: string;
   buildId: string;
+  paused?: boolean;
   onEnded?: () => void;
 };
 
@@ -69,9 +70,9 @@ function readViewportMetrics(el: HTMLElement): ViewportMetrics {
   return { viewportHeight, lineHeight, charsPerRow };
 }
 
-export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps) {
+export function BuildLogViewer({ tenant, buildId, paused = false, onEnded }: BuildLogViewerProps) {
   const { t } = useTranslation("customImages");
-  const log = useBuildLog(tenant, buildId);
+  const log = useBuildLog(tenant, buildId, { paused });
   const [autoScroll, setAutoScroll] = useState(true);
   const [metrics, setMetrics] = useState<ViewportMetrics>(DEFAULT_METRICS);
   const [scrollOverride, setScrollOverride] = useState<ScrollOverride | null>(null);
@@ -79,6 +80,8 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
   const scrollRaf = useRef<number | null>(null);
   const linesRef = useRef(log.lines);
   const autoScrollRef = useRef(autoScroll);
+  const savedScrollTopRef = useRef<number | null>(null);
+  const wasPausedRef = useRef(paused);
 
   const offsets = buildLineOffsets(
     log.lines,
@@ -98,7 +101,8 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
   useEffect(() => {
     linesRef.current = log.lines;
     autoScrollRef.current = autoScroll;
-  }, [log.lines, autoScroll]);
+    savedScrollTopRef.current = scrollOverride?.scrollTop ?? null;
+  }, [log.lines, autoScroll, scrollOverride]);
 
   const ended = log.phase === "ended";
   const notifyEnded = useEffectEvent(() => onEnded?.());
@@ -113,6 +117,7 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
     const el = viewport.current;
     if (!el) return;
     const update = () => {
+      if (el.clientWidth === 0 && el.clientHeight === 0) return;
       const next = readViewportMetrics(el);
       setMetrics((prev) =>
         prev.viewportHeight === next.viewportHeight &&
@@ -129,14 +134,30 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
 
   const lastSeq = log.chunks.at(-1)?.seq ?? -1;
   useEffect(() => {
-    if (!autoScroll || !log.hasText || lastSeq < 0) return;
+    if (paused || !autoScroll || !log.hasText || lastSeq < 0) return;
     const rafId = requestAnimationFrame(() => {
       const el = viewport.current;
       if (!el) return;
       el.scrollTop = el.scrollHeight;
     });
     return () => cancelAnimationFrame(rafId);
-  }, [lastSeq, autoScroll, log.hasText]);
+  }, [paused, lastSeq, autoScroll, log.hasText]);
+
+  useEffect(() => {
+    const wasPaused = wasPausedRef.current;
+    wasPausedRef.current = paused;
+    if (!wasPaused || paused || !log.hasText) return;
+    const rafId = requestAnimationFrame(() => {
+      const el = viewport.current;
+      if (!el) return;
+      if (autoScrollRef.current && savedScrollTopRef.current === null) {
+        el.scrollTop = el.scrollHeight;
+      } else if (savedScrollTopRef.current !== null) {
+        el.scrollTop = savedScrollTopRef.current;
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [paused, log.hasText]);
 
   useEffect(
     () => () => {
@@ -176,9 +197,10 @@ export function BuildLogViewer({ tenant, buildId, onEnded }: BuildLogViewerProps
       return;
     }
     const el = viewport.current;
-    const currentTop = anchorBottom
-      ? Math.max(0, win.totalHeight - metrics.viewportHeight)
-      : (el?.scrollTop ?? scrollOverride?.scrollTop ?? 0);
+    const currentTop =
+      win.virtualized && anchorBottom
+        ? Math.max(0, win.totalHeight - metrics.viewportHeight)
+        : (el?.scrollTop ?? scrollOverride?.scrollTop ?? 0);
     setScrollOverride({ atLines: log.lines, scrollTop: currentTop });
   };
 

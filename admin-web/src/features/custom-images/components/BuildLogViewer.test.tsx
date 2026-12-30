@@ -20,21 +20,47 @@ function page(items: Chunk[], complete: boolean, status = "building") {
 
 function sseStream() {
   let controller!: ReadableStreamDefaultController<Uint8Array>;
+  let cancelled = false;
   const body = new ReadableStream<Uint8Array>({
     start(c) {
       controller = c;
+    },
+    cancel() {
+      cancelled = true;
     },
   });
   const enc = new TextEncoder();
   return {
     response: new Response(body, { headers: { "Content-Type": "text/event-stream" } }),
+    isCancelled: () => cancelled,
     log: (c: Chunk) =>
       controller.enqueue(enc.encode(`id: ${c.seq}\nevent: log\ndata: ${JSON.stringify(c)}\n\n`)),
-    end: (status: string) =>
-      controller.enqueue(enc.encode(`event: end\ndata: ${JSON.stringify({ status })}\n\n`)),
+    end: (status: string, truncated = false) => {
+      controller.enqueue(
+        enc.encode(`event: end\ndata: ${JSON.stringify({ status, truncated })}\n\n`),
+      );
+      controller.close();
+    },
     heartbeat: () => controller.enqueue(enc.encode(": heartbeat\n\n")),
     close: () => controller.close(),
   };
+}
+
+function completedSseResponse(items: Chunk[], status = "succeeded"): Response {
+  const enc = new TextEncoder();
+  const body = new ReadableStream<Uint8Array>({
+    start(c) {
+      c.enqueue(enc.encode(": connected\n\n"));
+      for (const item of items) {
+        c.enqueue(enc.encode(`id: ${item.seq}\nevent: log\ndata: ${JSON.stringify(item)}\n\n`));
+      }
+      c.enqueue(
+        enc.encode(`event: end\ndata: ${JSON.stringify({ status, truncated: false })}\n\n`),
+      );
+      c.close();
+    },
+  });
+  return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
 }
 
 function eofSseResponse(): Response {
@@ -77,45 +103,68 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.useRealTimers();
   setDocumentHidden(false);
   setNavigatorOnline(true);
 });
 
-it("reads finished logs page by page without opening a stream", async () => {
-  const first = Array.from({ length: 64 }, (_, i) => ({ seq: i, text: `line ${i}\n` }));
-  const logs = vi
-    .spyOn(api.customImages, "getBuildLogs")
-    .mockResolvedValueOnce(page(first, false))
-    .mockResolvedValueOnce(page([{ seq: 64, text: "done\n" }], true, "failed"));
-  const stream = vi.spyOn(api.raw, "GET");
+it("streams finished logs in a single SSE-first request without JSON pagination", async () => {
+  const items = [
+    ...Array.from({ length: 64 }, (_, i) => ({ seq: i, text: `line ${i}\n` })),
+    { seq: 64, text: "done\n" },
+  ];
+  const stream = vi
+    .spyOn(api.raw, "GET")
+    .mockResolvedValueOnce({ response: completedSseResponse(items, "failed") } as never);
+  const jsonLogs = vi.spyOn(api.customImages, "getBuildLogs");
   render(<BuildLogViewer tenant="acme" buildId="cib_1" />);
 
   expect(await screen.findByText("已结束")).toBeVisible();
   expect(logArea()).toHaveTextContent("line 0");
   expect(logArea()).toHaveTextContent("done");
-  expect(logs).toHaveBeenNthCalledWith(
-    2,
+  expect(stream).toHaveBeenCalledTimes(1);
+  expect(stream).toHaveBeenCalledWith(
+    "/custom-image-builds/{build}/logs",
     expect.objectContaining({
-      path: { build: "cib_1" },
-      query: { after_seq: 63, limit: 64 },
+      params: {
+        path: { build: "cib_1" },
+        query: { follow: true, after_seq: -1 },
+        header: { "X-OpenGent-Tenant": "acme" },
+      },
+      parseAs: "stream",
     }),
   );
-  expect(stream).not.toHaveBeenCalled();
+  expect(jsonLogs).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "下载" })).toBeEnabled();
 });
 
-it("follows a running build over SSE, reconnects from the last seq and stops at end", async () => {
-  vi.spyOn(api.customImages, "getBuildLogs").mockResolvedValue(
-    page(
-      [
-        { seq: 0, text: "[prepare] pulling base\n" },
-        { seq: 1, text: "[build] step 1\n" },
-      ],
-      false,
-    ),
+it("falls back to JSON pagination when SSE returns application/json", async () => {
+  const first = Array.from({ length: 64 }, (_, i) => ({ seq: i, text: `line ${i}\n` }));
+  vi.spyOn(api.raw, "GET").mockResolvedValueOnce({
+    response: new Response(JSON.stringify(page(first, false)), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    }),
+  } as never);
+  const logs = vi
+    .spyOn(api.customImages, "getBuildLogs")
+    .mockResolvedValueOnce(page([{ seq: 64, text: "done\n" }], true, "failed"));
+
+  render(<BuildLogViewer tenant="acme" buildId="cib_json" />);
+
+  expect(await screen.findByText("已结束")).toBeVisible();
+  expect(logArea()).toHaveTextContent("line 0");
+  expect(logArea()).toHaveTextContent("done");
+  expect(logs).toHaveBeenCalledWith(
+    expect.objectContaining({
+      path: { build: "cib_json" },
+      query: { after_seq: 63, limit: 64 },
+    }),
   );
+});
+
+it("follows a running build over SSE, reconnects from the last seq and stops at end", async () => {
   const first = sseStream();
   const second = sseStream();
   const get = vi
@@ -125,13 +174,12 @@ it("follows a running build over SSE, reconnects from the last seq and stops at 
   render(<BuildLogViewer tenant="acme" buildId="cib_1" />);
 
   expect(await screen.findByText("实时")).toBeVisible();
-  expect(screen.getByRole("button", { name: "下载" })).toBeEnabled();
   expect(get).toHaveBeenLastCalledWith(
     "/custom-image-builds/{build}/logs",
     expect.objectContaining({
       params: {
         path: { build: "cib_1" },
-        query: { follow: true, after_seq: 1 },
+        query: { follow: true, after_seq: -1 },
         header: { "X-OpenGent-Tenant": "acme" },
       },
       parseAs: "stream",
@@ -139,9 +187,12 @@ it("follows a running build over SSE, reconnects from the last seq and stops at 
   );
   act(() => {
     first.heartbeat();
+    first.log({ seq: 0, text: "[prepare] pulling base\n" });
+    first.log({ seq: 1, text: "[build] step 1\n" });
     first.log({ seq: 2, text: "[build] step 2\n" });
   });
   await waitFor(() => expect(logArea()).toHaveTextContent("step 2"));
+  expect(screen.getByRole("button", { name: "下载" })).toBeEnabled();
 
   act(() => first.close());
   expect(await screen.findByText("重新连接中")).toBeVisible();
@@ -161,26 +212,27 @@ it("follows a running build over SSE, reconnects from the last seq and stops at 
 });
 
 it("stops on permission errors instead of reconnecting", async () => {
-  vi.spyOn(api.customImages, "getBuildLogs").mockRejectedValue(
-    new OpenGentApiError(404, "NOT_FOUND", "not found"),
-  );
+  const get = vi
+    .spyOn(api.raw, "GET")
+    .mockRejectedValue(new OpenGentApiError(404, "NOT_FOUND", "not found"));
   render(<BuildLogViewer tenant="acme" buildId="cib_gone" />);
   expect(await screen.findByText("构建不存在，或日志已过保留期。")).toBeVisible();
   expect(screen.getByText("无法读取")).toBeVisible();
+  expect(get).toHaveBeenCalledTimes(1);
 });
 
 it("scrolls to the newest output only while auto-scroll is on", async () => {
   const user = userEvent.setup();
-  vi.spyOn(api.customImages, "getBuildLogs").mockResolvedValue(
-    page([{ seq: 0, text: "start\n" }], false),
-  );
   const s = sseStream();
   vi.spyOn(api.raw, "GET").mockResolvedValue({ response: s.response } as never);
   render(<BuildLogViewer tenant="acme" buildId="cib_1" />);
   await screen.findByText("实时");
 
   scrollHeight = 500;
-  act(() => s.log({ seq: 1, text: "more\n" }));
+  act(() => {
+    s.log({ seq: 0, text: "start\n" });
+    s.log({ seq: 1, text: "more\n" });
+  });
   await waitFor(() => expect(logArea().scrollTop).toBe(500));
 
   await user.click(screen.getByRole("switch", { name: "自动滚动" }));
@@ -197,12 +249,9 @@ it("virtualizes large logs while downloading the full log and deferring revokeOb
     seq: i,
     text: `build line ${i}\n`,
   }));
-  vi.spyOn(api.customImages, "getBuildLogs").mockImplementation(async (args) => {
-    const after = args?.query?.after_seq ?? -1;
-    const limit = args?.query?.limit ?? 64;
-    const slice = items.slice(after + 1, after + 1 + limit);
-    return page(slice, after + 1 + slice.length >= items.length, "succeeded");
-  });
+  vi.spyOn(api.raw, "GET").mockResolvedValueOnce({
+    response: completedSseResponse(items, "succeeded"),
+  } as never);
 
   let capturedBlob: Blob | null = null;
   const createUrl = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
@@ -241,7 +290,6 @@ it("virtualizes large logs while downloading the full log and deferring revokeOb
 it("backs off exponentially on immediate-EOF 200 SSE responses", async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0.5);
-  vi.spyOn(api.customImages, "getBuildLogs").mockResolvedValue(page([], false));
   const get = vi
     .spyOn(api.raw, "GET")
     .mockImplementation(async () => ({ response: eofSseResponse() }) as never);
@@ -284,7 +332,6 @@ it("backs off exponentially on immediate-EOF 200 SSE responses", async () => {
 it("pauses SSE reconnects while hidden or offline and resumes immediately on active", async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0.5);
-  vi.spyOn(api.customImages, "getBuildLogs").mockResolvedValue(page([], false));
   const get = vi
     .spyOn(api.raw, "GET")
     .mockImplementation(async () => ({ response: eofSseResponse() }) as never);
@@ -326,7 +373,6 @@ it("pauses SSE reconnects while hidden or offline and resumes immediately on act
 it("does not amplify SSE 503 errors with SDK retries", async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, "random").mockReturnValue(0.5);
-  vi.spyOn(api.customImages, "getBuildLogs").mockResolvedValue(page([], false));
   const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(
     async () =>
       new Response(JSON.stringify({ error: { code: "UNAVAILABLE", message: "down" } }), {

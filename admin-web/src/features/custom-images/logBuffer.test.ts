@@ -1,3 +1,6 @@
+import v8 from "node:v8";
+import vm from "node:vm";
+
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -8,10 +11,22 @@ import {
   DEFAULT_VIEWPORT_HEIGHT,
   EMPTY_LOG_BUFFER,
   type LogChunk,
+  MAX_LOG_CHUNKS,
   sliceLogWindow,
   utf8ByteLength,
   VIRTUALIZE_THRESHOLD,
 } from "~/features/custom-images/logBuffer";
+
+function normalizeOffsets(offsets: Float64Array): Float64Array {
+  if (offsets.length === 0) return offsets;
+  const base = offsets[0]!;
+  if (base === 0) return offsets;
+  const out = new Float64Array(offsets.length);
+  for (let i = 0; i < offsets.length; i++) {
+    out[i] = offsets[i]! - base;
+  }
+  return out;
+}
 
 function fullText(chunks: readonly LogChunk[]): string {
   return chunks.map((c) => c.text).join("");
@@ -254,15 +269,33 @@ describe("logBuffer", () => {
       1_000_000,
     );
     expect(evicted.truncated).toBe(true);
-    expect(evicted.chainKey?.chainId).not.toBe(state.chainKey?.chainId);
+    expect(evicted.chainKey?.chainId).toBe(state.chainKey?.chainId);
     const oEvicted = buildLineOffsets(
       evicted.lines,
       DEFAULT_LINE_HEIGHT,
       DEFAULT_CHARS_PER_ROW,
       evicted.chainKey,
     );
-    expect(oEvicted).toEqual(
-      buildLineOffsets(evicted.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW),
+    const naiveEvicted = buildLineOffsets(
+      evicted.lines,
+      DEFAULT_LINE_HEIGHT,
+      DEFAULT_CHARS_PER_ROW,
+    );
+    expect(normalizeOffsets(oEvicted)).toEqual(naiveEvicted);
+    expect(
+      sliceLogWindow(evicted.lines, oEvicted, {
+        scrollTop: 0,
+        anchorBottom: true,
+        viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+        lineHeight: DEFAULT_LINE_HEIGHT,
+      }),
+    ).toEqual(
+      sliceLogWindow(evicted.lines, naiveEvicted, {
+        scrollTop: 0,
+        anchorBottom: true,
+        viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+        lineHeight: DEFAULT_LINE_HEIGHT,
+      }),
     );
   });
 
@@ -516,5 +549,284 @@ describe("logBuffer", () => {
     expect(buildLineOffsets(branchB.lines, 20, 16, branchB.chainKey)).toEqual(
       buildLineOffsets(branchB.lines, 20, 16),
     );
+  });
+
+  it.each([
+    {
+      name: "ASCII lines with partial merges",
+      chunks: ["alpha ", "beta\ngamma\n", "delta", " epsilon\n", "zeta\n"],
+      maxChunks: 3,
+      maxBytes: 1024,
+    },
+    {
+      name: "CJK multi-byte characters",
+      chunks: ["构建开始\n", "安装依赖：", "postgresql-client\n", "扫描漏洞中\n", "完成\n"],
+      maxChunks: 3,
+      maxBytes: 1024,
+    },
+    {
+      name: "4-byte emoji and mixed UTF-8",
+      chunks: ["🚀 start\n", "🧪 test 😀 ", "done ✅\n", "中😀A\n", "🎉\n"],
+      maxChunks: 3,
+      maxBytes: 1024,
+    },
+    {
+      name: "CRLF line endings including split CR/LF",
+      chunks: ["line1\r\n", "line2\r", "\nline3\r\n", "part", "\r\nline4\r\n"],
+      maxChunks: 3,
+      maxBytes: 1024,
+    },
+    {
+      name: "empty and whitespace-only chunks",
+      chunks: ["", "   ", "\t\n", "", " \r\n", "", "tail"],
+      maxChunks: 3,
+      maxBytes: 1024,
+    },
+    {
+      name: "split surrogate pairs across eviction boundaries",
+      chunks: ["a\uD83D", "\uDE00b", "\uD83D", "\uDE80\nc\uD83D", "\uDE00\uDE00d\n", "e\n"],
+      maxChunks: 2,
+      maxBytes: 1024,
+    },
+    {
+      name: "tight byte cap eviction with CJK and emoji",
+      chunks: ["中".repeat(12) + "\n", "😀".repeat(10) + "\n", "abc\r\n", "🚀中文\n", "end\n"],
+      maxChunks: 10,
+      maxBytes: 36,
+    },
+  ])("preserves exact UTF-8 byte and text parity for $name", ({ chunks, maxChunks, maxBytes }) => {
+    const encoder = new TextEncoder();
+    let state = EMPTY_LOG_BUFFER;
+    for (let i = 0; i < chunks.length; i++) {
+      state = appendLogChunks(state, [{ seq: i, text: chunks[i]! }], maxChunks, 1000, maxBytes);
+      const joined = state.lines.join("");
+      expect(joined).toBe(fullText(state.chunks));
+      expect(state.totalBytes).toBe(encoder.encode(joined).byteLength);
+      expect(state.totalBytes).toBeLessThanOrEqual(maxBytes);
+    }
+  });
+
+  it("maintains exact byte and line-offset parity across 0, 1, 5000, 5001, and 5500 chunks without steady-state buffer reallocation", () => {
+    const encoder = new TextEncoder();
+    const makeChunk = (seq: number): LogChunk => ({
+      seq,
+      text:
+        seq % 17 === 0
+          ? `[${seq}] ${"长".repeat(40)} 🚀 ${"x".repeat(80)}\r\n`
+          : seq % 11 === 0
+            ? `[${seq}] partial-head-`
+            : `[${seq}] normal ascii line ${seq}\n`,
+    });
+
+    const assertParity = (
+      state: ReturnType<typeof appendLogChunks>,
+      offsets: Float64Array,
+    ): void => {
+      const joined = state.lines.join("");
+      expect(joined).toBe(fullText(state.chunks));
+      expect(state.totalBytes).toBe(encoder.encode(joined).byteLength);
+      const naive = buildLineOffsets(state.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW);
+      expect(normalizeOffsets(offsets)).toEqual(naive);
+      for (const opts of [
+        {
+          scrollTop: 0,
+          anchorBottom: true,
+          viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+          lineHeight: DEFAULT_LINE_HEIGHT,
+        },
+        {
+          scrollTop: 0,
+          anchorBottom: false,
+          viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+          lineHeight: DEFAULT_LINE_HEIGHT,
+        },
+        {
+          scrollTop: (naive[state.lines.length] ?? 0) / 2,
+          anchorBottom: false,
+          viewportHeight: DEFAULT_VIEWPORT_HEIGHT,
+          lineHeight: DEFAULT_LINE_HEIGHT,
+        },
+      ]) {
+        expect(sliceLogWindow(state.lines, offsets, opts)).toEqual(
+          sliceLogWindow(state.lines, naive, opts),
+        );
+      }
+    };
+
+    let state = EMPTY_LOG_BUFFER;
+    assertParity(
+      state,
+      buildLineOffsets(state.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW, state.chainKey),
+    );
+
+    state = appendLogChunks(state, [makeChunk(0)]);
+    assertParity(
+      state,
+      buildLineOffsets(state.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW, state.chainKey),
+    );
+
+    const restTo5000 = Array.from({ length: MAX_LOG_CHUNKS - 1 }, (_, i) => makeChunk(i + 1));
+    state = appendLogChunks(state, restTo5000);
+    expect(state.chunks).toHaveLength(MAX_LOG_CHUNKS);
+    const chainAt5000 = state.chainKey?.chainId;
+    const o5000 = buildLineOffsets(
+      state.lines,
+      DEFAULT_LINE_HEIGHT,
+      DEFAULT_CHARS_PER_ROW,
+      state.chainKey,
+    );
+    const o5000Copy = new Float64Array(o5000);
+    assertParity(state, o5000);
+
+    state = appendLogChunks(state, [makeChunk(MAX_LOG_CHUNKS)]);
+    expect(state.truncated).toBe(true);
+    expect(state.chunks).toHaveLength(MAX_LOG_CHUNKS);
+    expect(state.chainKey?.chainId).toBe(chainAt5000);
+    const o5001 = buildLineOffsets(
+      state.lines,
+      DEFAULT_LINE_HEIGHT,
+      DEFAULT_CHARS_PER_ROW,
+      state.chainKey,
+    );
+    expect(o5001.buffer).toBe(o5000.buffer);
+    expect(o5000).toEqual(o5000Copy);
+    assertParity(state, o5001);
+
+    for (let seq = MAX_LOG_CHUNKS + 1; seq < MAX_LOG_CHUNKS + 500; seq += 5) {
+      const batch = Array.from({ length: 5 }, (_, k) => makeChunk(seq + k));
+      state = appendLogChunks(state, batch);
+      expect(state.chainKey?.chainId).toBe(chainAt5000);
+      const oBatch = buildLineOffsets(
+        state.lines,
+        DEFAULT_LINE_HEIGHT,
+        DEFAULT_CHARS_PER_ROW,
+        state.chainKey,
+      );
+      expect(oBatch.buffer).toBe(o5000.buffer);
+    }
+    expect(o5000).toEqual(o5000Copy);
+    assertParity(
+      state,
+      buildLineOffsets(state.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW, state.chainKey),
+    );
+  });
+
+  it("handles skipped snapshots, head-line wrap shrinkage, byte-cap shrink, and sliding buffer compaction", () => {
+    let state = appendLogChunks(
+      EMPTY_LOG_BUFFER,
+      [
+        { seq: 0, text: `${"h".repeat(80)}` },
+        { seq: 1, text: `${"t".repeat(20)}\n` },
+        ...Array.from({ length: VIRTUALIZE_THRESHOLD + 20 }, (_, i) => ({
+          seq: i + 2,
+          text: `line-${i}\n`,
+        })),
+      ],
+      VIRTUALIZE_THRESHOLD + 22,
+      1000,
+      1_000_000,
+    );
+    const oInitial = buildLineOffsets(state.lines, 20, 32, state.chainKey);
+    const oInitialCopy = new Float64Array(oInitial);
+    expect(normalizeOffsets(oInitial)).toEqual(buildLineOffsets(state.lines, 20, 32));
+
+    const trimmedHead = appendLogChunks(
+      state,
+      [{ seq: 500, text: "after-head-trim\n" }],
+      VIRTUALIZE_THRESHOLD + 22,
+      1000,
+      1_000_000,
+    );
+    expect(trimmedHead.lines[0]).toBe(`${"t".repeat(20)}\n`);
+    expect(trimmedHead.chainKey?.chainId).toBe(state.chainKey?.chainId);
+    const oTrimmed = buildLineOffsets(trimmedHead.lines, 20, 32, trimmedHead.chainKey);
+    expect(normalizeOffsets(oTrimmed)).toEqual(buildLineOffsets(trimmedHead.lines, 20, 32));
+    expect(oInitial).toEqual(oInitialCopy);
+
+    let skipped = trimmedHead;
+    for (let i = 1; i <= 5; i++) {
+      skipped = appendLogChunks(
+        skipped,
+        [{ seq: 500 + i, text: `skip-${i}\n` }],
+        VIRTUALIZE_THRESHOLD + 22,
+        1000,
+        1_000_000,
+      );
+    }
+    const oSkipped = buildLineOffsets(skipped.lines, 20, 32, skipped.chainKey);
+    expect(normalizeOffsets(oSkipped)).toEqual(buildLineOffsets(skipped.lines, 20, 32));
+
+    const byteShrunk = appendLogChunks(
+      skipped,
+      [{ seq: 600, text: "tiny\n" }],
+      VIRTUALIZE_THRESHOLD + 22,
+      1000,
+      skipped.totalBytes! - 80,
+    );
+    expect(byteShrunk.lines.length).toBeLessThan(skipped.lines.length);
+    expect(byteShrunk.chainKey?.chainId).toBe(skipped.chainKey?.chainId);
+    const oShrunk = buildLineOffsets(byteShrunk.lines, 20, 32, byteShrunk.chainKey);
+    expect(normalizeOffsets(oShrunk)).toEqual(buildLineOffsets(byteShrunk.lines, 20, 32));
+
+    let compacting = byteShrunk;
+    const preCompactOffsets = buildLineOffsets(compacting.lines, 20, 32, compacting.chainKey);
+    const preCompactCopy = new Float64Array(preCompactOffsets);
+    let sawCompaction = false;
+    let lastBuf = preCompactOffsets.buffer;
+    for (let i = 1; i <= 400; i++) {
+      compacting = appendLogChunks(
+        compacting,
+        [{ seq: 700 + i, text: `c-${i}\n` }],
+        VIRTUALIZE_THRESHOLD + 22,
+        VIRTUALIZE_THRESHOLD + 10,
+        1_000_000,
+      );
+      const oNext = buildLineOffsets(compacting.lines, 20, 32, compacting.chainKey);
+      if (oNext.buffer !== lastBuf) {
+        sawCompaction = true;
+        lastBuf = oNext.buffer;
+      }
+      if (i % 50 === 0 || i === 400) {
+        expect(normalizeOffsets(oNext)).toEqual(buildLineOffsets(compacting.lines, 20, 32));
+      }
+    }
+    expect(sawCompaction).toBe(true);
+    expect(preCompactOffsets).toEqual(preCompactCopy);
+  });
+
+  it("releases cached offset ArrayBuffers for GC once log buffer states are unreferenced", async () => {
+    v8.setFlagsFromString("--expose-gc");
+    const runGc = vm.runInNewContext("gc") as (() => void) | undefined;
+    expect(typeof runGc).toBe("function");
+
+    const refs: WeakRef<ArrayBufferLike>[] = [];
+    const allocateAndDrop = () => {
+      for (let session = 0; session < 8; session++) {
+        let state = appendLogChunks(
+          EMPTY_LOG_BUFFER,
+          Array.from({ length: VIRTUALIZE_THRESHOLD + 50 }, (_, i) => ({
+            seq: i,
+            text: `session-${session}-line-${i}\n`,
+          })),
+        );
+        const offsets = buildLineOffsets(
+          state.lines,
+          DEFAULT_LINE_HEIGHT,
+          DEFAULT_CHARS_PER_ROW,
+          state.chainKey,
+        );
+        refs.push(new WeakRef(offsets.buffer));
+        state = appendLogChunks(state, [{ seq: VIRTUALIZE_THRESHOLD + 50, text: "tail\n" }]);
+        buildLineOffsets(state.lines, DEFAULT_LINE_HEIGHT, DEFAULT_CHARS_PER_ROW, state.chainKey);
+      }
+    };
+    allocateAndDrop();
+
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      runGc!();
+      if (refs.every((ref) => ref.deref() === undefined)) break;
+    }
+    expect(refs.filter((ref) => ref.deref() !== undefined)).toHaveLength(0);
   });
 });
