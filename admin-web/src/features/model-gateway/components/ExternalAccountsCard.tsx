@@ -166,7 +166,10 @@ export function ExternalAccountsCard({ tenant, provider }: ExternalAccountsCardP
                 </EmptyHeader>
               </Empty>
             ) : (
-              <ExternalAccountsTable accounts={report.accounts} />
+              <ExternalAccountsTable
+                key={`${provider.id}:${report.accounts.map((a) => a.id).join("\u0000")}`}
+                accounts={report.accounts}
+              />
             )}
             {report.truncated ? (
               <p className="text-xs text-muted-foreground">{t("external.accounts.truncated")}</p>

@@ -702,4 +702,93 @@ describe("RouteGroupHealthPanel", () => {
     unmount();
     vi.useRealTimers();
   });
+
+  it("auto-expands a manually collapsed healthy member when a refresh transitions it to degraded/cooling", async () => {
+    const makeAccounts = (prefix: string, count: number, cooling: boolean) =>
+      Array.from({ length: count }, (_, idx) => ({
+        account_id: `${prefix}_${idx}`,
+        account_label: `${prefix}-key-${idx}`,
+        account_status: "active" as const,
+        status: cooling && idx === 0 ? ("cooling" as const) : ("healthy" as const),
+        inflight: 0,
+        queued: 0,
+        max_concurrency: 10,
+        recent_rpm: 1,
+        max_rpm: 60,
+        decayed_tokens: 0,
+        sunk: false,
+        slow_starts: 0,
+        ...(cooling && idx === 0
+          ? {
+              cooldown: {
+                scope: "model" as const,
+                reason: "rate_limited" as const,
+                by: "retry-after" as const,
+                until: new Date(Date.now() + 90_000).toISOString(),
+                remaining_seconds: 90,
+                failures: 1,
+              },
+            }
+          : {}),
+      }));
+
+    const buildHealth = (member0Degraded: boolean): RouteGroupHealth => ({
+      ...LIVE_HEALTH,
+      members: [
+        {
+          ...LIVE_HEALTH.members[0]!,
+          member_index: 0,
+          provider_id: "mgw_0",
+          provider_name: "Primary Member",
+          status: member0Degraded ? "degraded" : "healthy",
+          accounts: makeAccounts("m0", 55, member0Degraded),
+        },
+        {
+          ...LIVE_HEALTH.members[0]!,
+          member_index: 1,
+          provider_id: "mgw_1",
+          provider_name: "Backup Member",
+          status: "healthy",
+          accounts: makeAccounts("m1", 55, false),
+        },
+      ],
+    });
+
+    const getHealth = vi
+      .spyOn(api.modelRouteGroups, "getHealth")
+      .mockResolvedValueOnce(buildHealth(false))
+      .mockResolvedValueOnce(buildHealth(false))
+      .mockResolvedValueOnce(buildHealth(true));
+    const qc = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <RouteGroupHealthPanel tenant="acme" group={BASE_GROUP} />
+      </QueryClientProvider>,
+    );
+
+    const m0 = await screen.findByTestId("route-member-health-0");
+    expect(within(m0).getByText("m0-key-0")).toBeInTheDocument();
+
+    const m0Toggle = within(m0).getByRole("button", { name: /Primary Member/ });
+    fireEvent.click(m0Toggle);
+    expect(m0Toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(m0).queryByText("m0-key-0")).not.toBeInTheDocument();
+
+    await qc.invalidateQueries({
+      queryKey: modelGatewayKeys.routeGroupHealth("acme", BASE_GROUP.id),
+    });
+    await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(2));
+    expect(m0Toggle).toHaveAttribute("aria-expanded", "false");
+    expect(within(m0).queryByText("m0-key-0")).not.toBeInTheDocument();
+
+    await qc.invalidateQueries({
+      queryKey: modelGatewayKeys.routeGroupHealth("acme", BASE_GROUP.id),
+    });
+    await waitFor(() => expect(getHealth).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(m0Toggle).toHaveAttribute("aria-expanded", "true"));
+    expect(within(m0).getByText("m0-key-0")).toBeInTheDocument();
+  });
 });

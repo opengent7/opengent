@@ -2,12 +2,21 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import type { RouteContentRouting, RouteMemberInput } from "~/features/model-gateway/api";
 import { ContentRoutingEditor } from "~/features/model-gateway/components/ContentRoutingEditor";
 import { makeGatewayProvider } from "~/features/model-gateway/components/providerTestFixtures";
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ??= () => {};
+});
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -214,6 +223,76 @@ describe("ContentRoutingEditor", () => {
       provider_id: "mgw_native",
       backend_model: "gpt-5-nano",
       protocol: "responses",
+    });
+  });
+
+  it("keeps the decision model picker open without remounting when lazy load resolves more than 60 options", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.tenants, "get").mockResolvedValue({
+      security_policy: { model_gateway_content_routing: true },
+    } as never);
+    vi.spyOn(api.modelGateway, "listProviders").mockResolvedValue({ items: [NATIVE_PROVIDER] });
+
+    let resolveCatalog!: (val: unknown) => void;
+    const listCatalog = vi.spyOn(api.modelGateway, "listModelCatalogEntries").mockImplementation(
+      () =>
+        new Promise<unknown>((resolve) => {
+          resolveCatalog = resolve;
+        }) as ReturnType<typeof api.modelGateway.listModelCatalogEntries>,
+    );
+
+    const onEmit = vi.fn();
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+
+    render(
+      <QueryClientProvider client={client}>
+        <Harness
+          initial={{
+            rules: [{ name: "r1", target_member_index: 0, target_member_ref: "mrm_1" }],
+            decision_model: {
+              provider_id: "mgw_native",
+              backend_model: "",
+              protocol: "chat",
+              timeout_ms: 3000,
+            },
+          }}
+          onEmit={onEmit}
+        />
+      </QueryClientProvider>,
+    );
+
+    const modelSelect = await screen.findByRole("combobox", { name: "选择模型" });
+    expect(listCatalog).toHaveBeenCalledTimes(0);
+
+    await user.click(modelSelect);
+    await waitFor(() => expect(listCatalog).toHaveBeenCalledTimes(1));
+    expect(modelSelect).toHaveAttribute("aria-expanded", "true");
+
+    resolveCatalog({
+      items: Array.from({ length: 70 }, (_, idx) => ({
+        id: `mce_${idx}`,
+        provider_id: "mgw_native",
+        backend_model: `lazy-model-${String(idx).padStart(3, "0")}`,
+        backend_route_ref: "",
+        model_slug: `lazy-model-${String(idx).padStart(3, "0")}`,
+        display_name: `Lazy Model ${idx}`,
+        protocols: ["chat"],
+        source: "manual",
+        enabled: true,
+        created_at: "2026-12-05T08:00:00Z",
+        updated_at: "2026-12-05T08:00:00Z",
+      })),
+    });
+
+    const option = await screen.findByRole("option", { name: "lazy-model-000" });
+    expect(modelSelect).toHaveAttribute("aria-expanded", "true");
+    await user.click(option);
+    expect(onEmit.mock.lastCall?.[0]?.decision_model).toMatchObject({
+      provider_id: "mgw_native",
+      backend_model: "lazy-model-000",
+      protocol: "chat",
     });
   });
 });

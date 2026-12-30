@@ -28,14 +28,47 @@ type LlmRequestAttempt = components["schemas"]["LlmRequestAttempt"];
 type LlmRequestPayload = components["schemas"]["LlmRequestPayload"];
 type PiiRecord = LlmRequestPayload["pii_records"][number];
 
-const PREVIEW_INITIAL_CHARS = 8_192;
-const PREVIEW_CHUNK_CHARS = 16_384;
+const PREVIEW_INITIAL_BYTES = 8_192;
+const PREVIEW_STEP_BYTES = 32_768;
 const PII_VIRTUAL_THRESHOLD = 40;
 const PII_ROW_HEIGHT = 32;
 const PII_VIEWPORT_HEIGHT = 320;
-const ATTEMPTS_VIRTUAL_THRESHOLD = 30;
-const ATTEMPT_CARD_HEIGHT = 152;
-const ATTEMPTS_VIEWPORT_HEIGHT = 480;
+const ATTEMPTS_BATCH_SIZE = 30;
+
+function utf8CodePointBytes(cp: number): number {
+  if (cp <= 0x7f) return 1;
+  if (cp <= 0x7ff) return 2;
+  if (cp <= 0xffff) return 3;
+  return 4;
+}
+
+export function utf8ByteLength(text: string): number {
+  let bytes = 0;
+  for (let i = 0; i < text.length;) {
+    const cp = text.codePointAt(i)!;
+    bytes += utf8CodePointBytes(cp);
+    i += cp > 0xffff ? 2 : 1;
+  }
+  return bytes;
+}
+
+export function sliceUtf8Bytes(
+  text: string,
+  maxBytes: number,
+): { text: string; bytes: number; truncated: boolean } {
+  let bytes = 0;
+  let end = 0;
+  while (end < text.length) {
+    const cp = text.codePointAt(end)!;
+    const stepBytes = utf8CodePointBytes(cp);
+    if (bytes + stepBytes > maxBytes) {
+      return { text: text.slice(0, end), bytes, truncated: true };
+    }
+    bytes += stepBytes;
+    end += cp > 0xffff ? 2 : 1;
+  }
+  return { text, bytes, truncated: false };
+}
 
 type RequestDiagnosticsDrawerProps = {
   tenantId: string;
@@ -52,48 +85,37 @@ type AttemptsTimelineProps = {
 };
 
 function AttemptsTimeline({ items, tenantSlug, locale, onClose }: AttemptsTimelineProps) {
-  const {
-    range,
-    ref: scroller,
-    enabled: virtualEnabled,
-  } = useRowWindow<HTMLDivElement>(
-    items.length,
-    ATTEMPT_CARD_HEIGHT,
-    ATTEMPTS_VIEWPORT_HEIGHT,
-    ATTEMPTS_VIRTUAL_THRESHOLD,
-  );
-  const visibleItems = virtualEnabled ? items.slice(range.startIndex, range.endIndex) : items;
-
-  const cards = visibleItems.map((attempt) => (
-    <AttemptCard
-      key={attempt.attempt_id}
-      attempt={attempt}
-      tenantSlug={tenantSlug}
-      locale={locale}
-      onClose={onClose}
-    />
-  ));
-
-  if (!virtualEnabled) {
-    return (
-      <div className="flex flex-col gap-3" data-testid="request-attempts-timeline">
-        {cards}
-      </div>
-    );
-  }
+  const { t } = useTranslation("common");
+  const [visibleCount, setVisibleCount] = useState(ATTEMPTS_BATCH_SIZE);
+  const shownCount = Math.min(items.length, visibleCount);
+  const visibleItems = shownCount < items.length ? items.slice(0, shownCount) : items;
 
   return (
-    <div
-      ref={scroller}
-      className="max-h-[480px] overflow-y-auto"
-      data-testid="request-attempts-timeline"
-    >
-      <div
-        className="flex flex-col gap-3"
-        style={{ paddingTop: range.topSpacer, paddingBottom: range.bottomSpacer }}
-      >
-        {cards}
-      </div>
+    <div className="flex flex-col gap-3" data-testid="request-attempts-timeline">
+      {visibleItems.map((attempt) => (
+        <AttemptCard
+          key={attempt.attempt_id}
+          attempt={attempt}
+          tenantSlug={tenantSlug}
+          locale={locale}
+          onClose={onClose}
+        />
+      ))}
+      {shownCount < items.length ? (
+        <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+          <span className="tabular-nums">
+            {t("table.showingOf", { shown: shownCount, total: items.length })}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            onClick={() => setVisibleCount((n) => Math.min(items.length, n + ATTEMPTS_BATCH_SIZE))}
+          >
+            {t("actions.showMore")}
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -367,9 +389,12 @@ type PayloadBodyPreviewProps = {
 
 function PayloadBodyPreview({ heading, body, truncated, testId }: PayloadBodyPreviewProps) {
   const { t } = useTranslation(["llmUsage", "common"]);
-  const [shownChars, setShownChars] = useState(PREVIEW_INITIAL_CHARS);
-  const isSliced = body.length > shownChars;
-  const visibleBody = isSliced ? body.slice(0, shownChars) : body;
+  const [maxBytes, setMaxBytes] = useState(PREVIEW_INITIAL_BYTES);
+  const totalBytes = utf8ByteLength(body);
+  const sliced =
+    totalBytes > maxBytes
+      ? sliceUtf8Bytes(body, maxBytes)
+      : { text: body, bytes: totalBytes, truncated: false };
 
   return (
     <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-3" data-testid={testId}>
@@ -385,14 +410,14 @@ function PayloadBodyPreview({ heading, body, truncated, testId }: PayloadBodyPre
         </div>
       </div>
       <pre className="max-h-48 overflow-auto font-mono text-xs whitespace-pre-wrap break-all">
-        {visibleBody}
+        {sliced.text}
       </pre>
-      {isSliced ? (
+      {sliced.truncated ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
           <span className="tabular-nums">
             {t("llmUsage:requests.diagnostics.previewShowing", {
-              shown: formatBytes(shownChars),
-              total: formatBytes(body.length),
+              shown: formatBytes(sliced.bytes),
+              total: formatBytes(totalBytes),
             })}
           </span>
           <div className="flex items-center gap-1.5">
@@ -400,16 +425,11 @@ function PayloadBodyPreview({ heading, body, truncated, testId }: PayloadBodyPre
               type="button"
               variant="outline"
               size="xs"
-              onClick={() => setShownChars((n) => Math.min(body.length, n + PREVIEW_CHUNK_CHARS))}
+              onClick={() => setMaxBytes((n) => Math.min(totalBytes, n + PREVIEW_STEP_BYTES))}
             >
               {t("common:actions.showMore")}
             </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="xs"
-              onClick={() => setShownChars(body.length)}
-            >
+            <Button type="button" variant="ghost" size="xs" onClick={() => setMaxBytes(totalBytes)}>
               {t("llmUsage:requests.diagnostics.showAll")}
             </Button>
           </div>
@@ -548,6 +568,7 @@ export function RequestDiagnosticsDrawer({
             </p>
           ) : (
             <AttemptsTimeline
+              key={request?.request_id ?? ""}
               items={query.data!.items}
               tenantSlug={tenantSlug}
               locale={locale}

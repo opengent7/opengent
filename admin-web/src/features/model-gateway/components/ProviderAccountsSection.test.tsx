@@ -164,18 +164,63 @@ describe("ProviderAccountsSection", () => {
     fireEvent.scroll(scroller);
 
     await waitFor(() => expect(screen.getByText("Account 060")).toBeInTheDocument());
-    expect(screen.getByText("Account 000")).toBeInTheDocument();
+    const pinnedAbove = screen.getByTestId("existing-accounts-pinned-above");
+    const pinnedBelow = screen.getByTestId("existing-accounts-pinned-below");
+    expect(pinnedAbove.querySelector('[data-account-id="mga_0"]')).toHaveAttribute(
+      "data-pinned",
+      "true",
+    );
+    expect(pinnedBelow.querySelector('[data-account-id="mga_119"]')).toHaveAttribute(
+      "data-pinned",
+      "true",
+    );
+    expect(scroller.querySelector('[data-account-id="mga_0"]')).toBeNull();
+    expect(scroller.querySelector('[data-account-id="mga_119"]')).toBeNull();
     expect(screen.getByDisplayValue("sk-pinned-top")).toBeInTheDocument();
-    expect(screen.getByText("Account 119")).toBeInTheDocument();
     expect(screen.getByDisplayValue("Pinned Bottom")).toBeInTheDocument();
-    expect(scroller.querySelector('[data-account-id="mga_0"]')).toHaveAttribute(
-      "data-pinned",
-      "true",
-    );
-    expect(scroller.querySelector('[data-account-id="mga_119"]')).toHaveAttribute(
-      "data-pinned",
-      "true",
-    );
+  });
+
+  it("stacks simultaneous rotating and editing-limits rows above the viewport without overlapping sticky classes", async () => {
+    const user = userEvent.setup();
+    const accounts = Array.from({ length: 120 }, (_, i) => makeAccount(i));
+    const ctrl = makeController({
+      existingAccounts: accounts,
+      rotatingAccountId: "mga_0",
+      rotateKeyValue: "sk-dual-rotate-0",
+      editingLimitsId: "mga_1",
+      editLabelValue: "Dual Edit 1",
+      editConcValue: "12",
+      editRpmValue: "240",
+    });
+
+    render(<ProviderAccountsSection editing savePending={false} accounts={ctrl} />);
+
+    const scroller = screen.getByTestId("existing-accounts-scroller");
+    scroller.scrollTop = 48 * 60;
+    fireEvent.scroll(scroller);
+
+    await waitFor(() => expect(screen.getByText("Account 060")).toBeInTheDocument());
+    const pinnedAbove = screen.getByTestId("existing-accounts-pinned-above");
+    const row0 = pinnedAbove.querySelector('[data-account-id="mga_0"]') as HTMLElement;
+    const row1 = pinnedAbove.querySelector('[data-account-id="mga_1"]') as HTMLElement;
+    expect(row0).toBeInTheDocument();
+    expect(row1).toBeInTheDocument();
+    expect(row0.className).not.toContain("sticky");
+    expect(row1.className).not.toContain("sticky");
+    expect(scroller.querySelector('[data-account-id="mga_0"]')).toBeNull();
+    expect(scroller.querySelector('[data-account-id="mga_1"]')).toBeNull();
+
+    const saveButtons = screen.getAllByRole("button", { name: "保存" });
+    expect(saveButtons).toHaveLength(2);
+    await user.click(saveButtons[0]!);
+    expect(ctrl.onSaveRotateKey).toHaveBeenCalledWith("mga_0", "sk-dual-rotate-0");
+    await user.click(saveButtons[1]!);
+    expect(ctrl.onSaveLimits).toHaveBeenCalledWith({
+      accountId: "mga_1",
+      label: "Dual Edit 1",
+      conc: "12",
+      rpm: "240",
+    });
   });
 
   it("virtualizes rebind accounts above 40 rows and forwards rebind key edits and OAuth hints", async () => {

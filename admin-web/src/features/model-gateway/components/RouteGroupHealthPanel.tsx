@@ -134,6 +134,7 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [resetError, setResetError] = useState<unknown>(null);
   const [expandedMembers, setExpandedMembers] = useState<Record<string, boolean>>({});
+  const [prevMemberAttention, setPrevMemberAttention] = useState<Record<string, boolean>>({});
 
   const query = useQuery({
     ...routeGroupHealthQuery(tenant, group.id),
@@ -239,6 +240,44 @@ export function RouteGroupHealthPanel({ tenant, group }: RouteGroupHealthPanelPr
 
   const totalAccounts = data.members.reduce((sum, m) => sum + m.accounts.length, 0);
   const collapseEnabled = totalAccounts > HEALTH_TOTAL_ACCOUNTS_COLLAPSE_THRESHOLD;
+
+  const currentMemberAttention: Record<string, boolean> = {};
+  const newlyAttentionKeys: string[] = [];
+  let attentionChanged = false;
+  for (const member of data.members) {
+    const memberKey = `${group.id}-${member.member_index}-${member.provider_id}-${member.backend_model}-${member.protocol}`;
+    const needsAttention = memberHasAttentionState(member);
+    currentMemberAttention[memberKey] = needsAttention;
+    const prevAttention = prevMemberAttention[memberKey];
+    if (prevAttention !== needsAttention) {
+      attentionChanged = true;
+      if (prevAttention === false && needsAttention) {
+        newlyAttentionKeys.push(memberKey);
+      }
+    }
+  }
+  if (!attentionChanged) {
+    const prevKeys = Object.keys(prevMemberAttention);
+    if (prevKeys.length !== Object.keys(currentMemberAttention).length) {
+      attentionChanged = true;
+    }
+  }
+  if (attentionChanged) {
+    setPrevMemberAttention(currentMemberAttention);
+    if (newlyAttentionKeys.length > 0) {
+      setExpandedMembers((prev) => {
+        let changed = false;
+        const next = { ...prev };
+        for (const key of newlyAttentionKeys) {
+          if (key in next) {
+            delete next[key];
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+    }
+  }
   const anyResettable = data.members.some((m) => m.accounts.some(accountHasResettableState));
   const hasReplicaId = Boolean(data.gateway_instance_id);
   const canReset = data.gateway_reachable && hasReplicaId && !query.isError;

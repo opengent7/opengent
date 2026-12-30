@@ -583,6 +583,7 @@ const DecisionModelSection = memo(function DecisionModelSection({
                 label={t("modelGateway:members.selectModel")}
                 value={decisionModel.backend_model || undefined}
                 className="w-full"
+                searchable
                 loading={catalogEnabled && decisionCatalogQuery.isFetching}
                 onOpenChange={(open) => {
                   if (open) activateDecisionCatalog();

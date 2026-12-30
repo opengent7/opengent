@@ -6,9 +6,9 @@ import { useTranslation } from "react-i18next";
 
 import { api } from "~/api/client";
 import { ConfirmDialog } from "~/components/ConfirmDialog";
-import { FilterSelect } from "~/components/FilterSelect";
 import { PageHeader } from "~/components/PageHeader";
 import { Button } from "~/components/ui/button";
+import { OptionSelect } from "~/features/config/components/OptionSelect";
 import { GatewayDisabledNotice } from "~/features/model-gateway/components/GatewayDisabledNotice";
 import { GatewaySettingsButton } from "~/features/model-gateway/components/GatewaySettingsDrawer";
 import {
@@ -31,6 +31,8 @@ import { useMe } from "~/features/shell/context";
 import { tenantProjectsQuery } from "~/features/tenants/api";
 import { useApiMutation } from "~/hooks/useApiMutation";
 import { useCursorPage } from "~/hooks/useCursorPage";
+
+const ALL_PROJECTS = "__all__";
 
 type TenantModelKeysPageProps = {
   tenant: string;
@@ -150,12 +152,25 @@ export function TenantModelKeysPage({
                 }
               }}
             >
-              <FilterSelect
+              <OptionSelect
                 label={t("modelKeys:fields.project")}
-                allLabel={t("modelKeys:allProjects")}
-                value={projectId}
-                options={projectOptions}
-                onChange={(v) => setSearch({ project: v, cursor: undefined })}
+                value={projectId ?? ALL_PROJECTS}
+                className="h-8 min-w-32"
+                searchable
+                loading={projectsEnabled && projects.isFetching}
+                onOpenChange={(open) => {
+                  if (open) activateProjects();
+                }}
+                options={[
+                  { value: ALL_PROJECTS, label: t("modelKeys:allProjects") },
+                  ...projectOptions,
+                ]}
+                onChange={(v) =>
+                  setSearch({
+                    project: !v || v === ALL_PROJECTS ? undefined : v,
+                    cursor: undefined,
+                  })
+                }
               />
             </div>
             <MemberFilterPicker

@@ -1,11 +1,20 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vite-plus/test";
 
 import { api } from "~/api/client";
 import { tenantKeys } from "~/features/tenants/api";
 import { TenantModelKeysPage } from "~/features/model-keys/components/TenantModelKeysPage";
+
+beforeAll(() => {
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.scrollIntoView ??= () => {};
+});
 
 const navigateMock = vi.fn();
 
@@ -93,5 +102,38 @@ describe("TenantModelKeysPage", () => {
         "Deep Linked Project",
       ),
     );
+  });
+
+  it("keeps the project filter popover open without remounting when lazy load resolves more than 60 projects", async () => {
+    const user = userEvent.setup();
+    let resolveProjects!: (val: unknown) => void;
+    const listProjects = vi.spyOn(api.projects, "list").mockImplementation(
+      () =>
+        new Promise<unknown>((resolve) => {
+          resolveProjects = resolve;
+        }) as ReturnType<typeof api.projects.list>,
+    );
+
+    setupPage();
+    await waitFor(() => expect(api.modelVirtualKeys.list).toHaveBeenCalled());
+    expect(listProjects).not.toHaveBeenCalled();
+
+    const projectTrigger = screen.getByRole("combobox", { name: "项目" });
+    await user.click(projectTrigger);
+    await waitFor(() => expect(listProjects).toHaveBeenCalledTimes(1));
+    expect(projectTrigger).toHaveAttribute("aria-expanded", "true");
+
+    resolveProjects({
+      items: Array.from({ length: 70 }, (_, idx) => ({
+        id: `prj_${idx}`,
+        name: `Lazy Project ${String(idx).padStart(3, "0")}`,
+        slug: `lazy-project-${idx}`,
+      })),
+    });
+
+    const option = await screen.findByRole("option", { name: "Lazy Project 000" });
+    expect(projectTrigger).toHaveAttribute("aria-expanded", "true");
+    await user.click(option);
+    expect(navigateMock).toHaveBeenCalled();
   });
 });

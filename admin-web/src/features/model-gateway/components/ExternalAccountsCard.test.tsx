@@ -76,4 +76,52 @@ describe("ExternalAccountsCard", () => {
     await waitFor(() => expect(screen.getByText("ext-acc-199")).toBeInTheDocument());
     expect(screen.queryByText("ext-acc-000")).not.toBeInTheDocument();
   });
+
+  it("resets scroll position to top when replaced by a different >50 account dataset of the same length, while preserving scroll for identical IDs", async () => {
+    vi.spyOn(api.modelGateway, "getProviderCapabilities").mockResolvedValue({
+      items: [{ capability: "accounts.read", status: "supported" }],
+    } as never);
+    const makeDataset = (prefix: string) => ({
+      ok: true,
+      checked_at: "2026-12-05T10:00:00Z",
+      accounts: {
+        observed_at: "2026-12-05T10:00:00Z",
+        accounts: Array.from({ length: 80 }, (_, idx) => ({
+          id: `${prefix}_${idx}`,
+          label: `${prefix}-acc-${String(idx).padStart(3, "0")}`,
+          provider: "openai",
+          status: "active",
+        })),
+      },
+    });
+    const getAccounts = vi
+      .spyOn(api.modelGateway, "getProviderExternalAccounts")
+      .mockResolvedValueOnce(makeDataset("setA") as never)
+      .mockResolvedValueOnce(makeDataset("setA") as never)
+      .mockResolvedValueOnce(makeDataset("setB") as never);
+
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={qc}>
+        <ExternalAccountsCard tenant="acme" provider={PROVIDER} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByText("setA-acc-000");
+    const scroller = container.querySelector('[data-slot="table-container"]') as HTMLDivElement;
+    scroller.scrollTop = 48 * 70;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(screen.getByText("setA-acc-079")).toBeInTheDocument());
+
+    await qc.invalidateQueries();
+    await waitFor(() => expect(getAccounts).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("setA-acc-079")).toBeInTheDocument();
+
+    await qc.invalidateQueries();
+    await waitFor(() => expect(getAccounts).toHaveBeenCalledTimes(3));
+    const nextScroller = container.querySelector('[data-slot="table-container"]') as HTMLDivElement;
+    expect(nextScroller.scrollTop).toBe(0);
+    expect(await screen.findByText("setB-acc-000")).toBeInTheDocument();
+    expect(screen.queryByText("setB-acc-079")).not.toBeInTheDocument();
+  });
 });
