@@ -113,6 +113,18 @@ JOIN snapshots s ON s.tenant_id = p.tenant_id AND s.instance_id = p.instance_id 
 WHERE p.tenant_id = sqlc.arg('tenant_id') AND p.id = sqlc.arg('pack_id') AND NOT p.deleting
 ON CONFLICT (snapshot_id, pack_id) DO UPDATE SET tenant_id = excluded.tenant_id;
 
+-- name: CreateSnapshotPackRefsBatch :execrows
+-- 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；返回行数少于去重后 pack_ids 长度表示存在不可引用 pack。
+INSERT INTO snapshot_pack_refs (tenant_id, snapshot_id, pack_id)
+SELECT p.tenant_id, sqlc.arg('snapshot_id'), p.id
+FROM snapshot_packs p
+JOIN snapshots s ON s.tenant_id = p.tenant_id AND s.instance_id = p.instance_id AND s.id = sqlc.arg('snapshot_id')
+WHERE p.tenant_id = sqlc.arg('tenant_id')
+  AND p.id = ANY(sqlc.arg('pack_ids')::text[])
+  AND NOT p.deleting
+ORDER BY p.id ASC
+ON CONFLICT (snapshot_id, pack_id) DO UPDATE SET tenant_id = excluded.tenant_id;
+
 -- name: ListSnapshotPacks :many
 SELECT p.* FROM snapshot_packs p
 JOIN snapshot_pack_refs r ON r.tenant_id = p.tenant_id AND r.pack_id = p.id

@@ -21,7 +21,6 @@ import (
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
-	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 	"github.com/opengent7/opengent/server/internal/store/storetest"
@@ -82,9 +81,9 @@ type sweepIdleFakeDB struct {
 	drainFn       func(call int, staleBefore pgtype.Timestamptz) ([]sqlc.CapabilityDrainHolder, error)
 	riverErr      error
 
-	stuckInstances []sqlc.AgentInstance
+	stuckInstances []sqlc.ListStuckDeletingInstanceCandidatesRow
 	stuckErr       error
-	stuckFn        func(call int, afterAt pgtype.Timestamptz, afterID pgtype.Text, maxRows int32) ([]sqlc.AgentInstance, error)
+	stuckFn        func(call int, afterAt pgtype.Timestamptz, afterID pgtype.Text, maxRows int32) ([]sqlc.ListStuckDeletingInstanceCandidatesRow, error)
 
 	lockInstanceFn func(tenantID, id string) (sqlc.AgentInstance, error)
 
@@ -152,17 +151,17 @@ func (db *sweepIdleFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 		}
 		return &sweepIdleStructRows[sqlc.CapabilityDrainHolder]{rows: rows}, nil
 
-	case strings.Contains(sql, "ListStuckDeletingInstances"):
+	case strings.Contains(sql, "ListStuckDeletingInstanceCandidates"):
 		call := int(db.stuckQueryCalls.Add(1))
 		var (
 			afterAt pgtype.Timestamptz
 			afterID pgtype.Text
 			maxRows int32
 		)
-		if len(args) >= 3 {
-			afterAt, _ = args[0].(pgtype.Timestamptz)
-			afterID, _ = args[1].(pgtype.Text)
-			maxRows, _ = args[2].(int32)
+		if len(args) >= 4 {
+			afterAt, _ = args[1].(pgtype.Timestamptz)
+			afterID, _ = args[2].(pgtype.Text)
+			maxRows, _ = args[3].(int32)
 		}
 		db.mu.Lock()
 		db.events = append(db.events, "stuck_deleting")
@@ -175,12 +174,12 @@ func (db *sweepIdleFakeDB) Query(_ context.Context, sql string, args ...any) (pg
 			if err != nil {
 				return nil, err
 			}
-			return &sweepIdleStructRows[sqlc.AgentInstance]{rows: rows}, nil
+			return &sweepIdleStructRows[sqlc.ListStuckDeletingInstanceCandidatesRow]{rows: rows}, nil
 		}
 		if db.stuckErr != nil {
 			return nil, db.stuckErr
 		}
-		return &sweepIdleStructRows[sqlc.AgentInstance]{rows: db.stuckInstances}, nil
+		return &sweepIdleStructRows[sqlc.ListStuckDeletingInstanceCandidatesRow]{rows: db.stuckInstances}, nil
 
 	case strings.Contains(sql, "river_job"):
 		db.riverCalls.Add(1)
@@ -514,6 +513,9 @@ func TestEnqueuePendingDrainHoldersReadBatch(t *testing.T) {
 		if len(db.riverInserts) != 2 {
 			t.Fatalf("riverInserts = %d, want 2: %+v", len(db.riverInserts), db.riverInserts)
 		}
+		if got := db.riverCalls.Load(); got != 1 {
+			t.Fatalf("riverCalls = %d, want 1 (batched via InsertManyTx)", got)
+		}
 		wantArgs := []CapabilityDrainReleaseArgs{
 			{TenantID: "tnt_1", InstanceID: "ins_1", RunOpID: "op_run_1", Holder: "h_1", RestartOpID: "op_rst_fresh_tx"},
 			{TenantID: "tnt_2", InstanceID: "ins_2", RunOpID: "op_run_2", Holder: "h_2", RestartOpID: ""},
@@ -673,16 +675,16 @@ func TestSweepStuckDeletingReadBatchAndCursorWrapAround(t *testing.T) {
 		t2 := pgtype.Timestamptz{Time: now.Add(-3 * time.Hour), Valid: true}
 		t3 := pgtype.Timestamptz{Time: now.Add(-2 * time.Hour), Valid: true}
 		t4 := pgtype.Timestamptz{Time: now.Add(-1 * time.Hour), Valid: true}
-		all := []sqlc.AgentInstance{
-			{ID: "ins_1", TenantID: "tnt_1", State: string(domain.StateDeleting), StateChangedAt: t1},
-			{ID: "ins_2", TenantID: "tnt_1", State: string(domain.StateDeleting), StateChangedAt: t2},
-			{ID: "ins_3", TenantID: "tnt_1", State: string(domain.StateDeleting), StateChangedAt: t3},
-			{ID: "ins_4", TenantID: "tnt_1", State: string(domain.StateDeleting), StateChangedAt: t4},
+		all := []sqlc.ListStuckDeletingInstanceCandidatesRow{
+			{ID: "ins_1", TenantID: "tnt_1", StateChangedAt: t1},
+			{ID: "ins_2", TenantID: "tnt_1", StateChangedAt: t2},
+			{ID: "ins_3", TenantID: "tnt_1", StateChangedAt: t3},
+			{ID: "ins_4", TenantID: "tnt_1", StateChangedAt: t4},
 		}
 
 		db := &sweepIdleFakeDB{
-			stuckFn: func(_ int, afterAt pgtype.Timestamptz, afterID pgtype.Text, maxRows int32) ([]sqlc.AgentInstance, error) {
-				var out []sqlc.AgentInstance
+			stuckFn: func(_ int, afterAt pgtype.Timestamptz, afterID pgtype.Text, maxRows int32) ([]sqlc.ListStuckDeletingInstanceCandidatesRow, error) {
+				var out []sqlc.ListStuckDeletingInstanceCandidatesRow
 				for _, inst := range all {
 					if afterAt.Valid && afterID.Valid {
 						if inst.StateChangedAt.Time.Before(afterAt.Time) {
@@ -860,5 +862,142 @@ func TestControllerSweepIdleErrorIsolationMatrix(t *testing.T) {
 				t.Fatalf("WithScopeTx calls = %d, want 0", got)
 			}
 		})
+	}
+}
+
+func TestEnqueuePendingDrainHoldersBatchChunkingAndCancel(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	origNow := timeNow
+	timeNow = func() time.Time { return fixedNow }
+	t.Cleanup(func() { timeNow = origNow })
+
+	t.Run("1001_holders_chunked_500_500_1_with_unique_opts", func(t *testing.T) {
+		holders := make([]sqlc.CapabilityDrainHolder, 1001)
+		for i := range holders {
+			holders[i] = sqlc.CapabilityDrainHolder{
+				TenantID:    "tnt_chunk",
+				InstanceID:  fmt.Sprintf("ins_%04d", i),
+				RunOpID:     fmt.Sprintf("op_run_%04d", i),
+				Holder:      fmt.Sprintf("idle:op_%04d", i),
+				RestartOpID: fmt.Sprintf("op_rst_%04d", i),
+			}
+		}
+		db := &sweepIdleFakeDB{probeHolders: holders, txHolders: holders}
+		st := &sweepIdleBatchStore{sweepIdleBaseStore: sweepIdleBaseStore{db: db}}
+		ctrl := newSweepIdleTestController(t, st)
+
+		if err := ctrl.enqueuePendingDrainHolders(context.Background()); err != nil {
+			t.Fatalf("enqueuePendingDrainHolders: %v", err)
+		}
+		if got := db.riverCalls.Load(); got != 3 {
+			t.Fatalf("riverCalls = %d, want 3 (chunks of 500, 500, 1)", got)
+		}
+		if len(db.riverInserts) != 1001 {
+			t.Fatalf("riverInserts = %d, want 1001", len(db.riverInserts))
+		}
+		for i, ins := range db.riverInserts {
+			if ins.Queue != QueueCapabilityAutoRestart || len(ins.UniqueKey) == 0 {
+				t.Fatalf("insert[%d] queue=%q ukeyLen=%d, want %q and non-empty UniqueKey",
+					i, ins.Queue, len(ins.UniqueKey), QueueCapabilityAutoRestart)
+			}
+		}
+	})
+
+	t.Run("cancelled_context_aborts_before_insertMany", func(t *testing.T) {
+		holders := []sqlc.CapabilityDrainHolder{
+			{TenantID: "tnt_c", InstanceID: "ins_c", RunOpID: "op_c", Holder: "idle:c"},
+		}
+		db := &sweepIdleFakeDB{probeHolders: holders, txHolders: holders}
+		st := &sweepIdleBatchStore{sweepIdleBaseStore: sweepIdleBaseStore{db: db}}
+		ctrl := newSweepIdleTestController(t, st)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := ctrl.enqueuePendingDrainHolders(ctx)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v, want context.Canceled", err)
+		}
+		if got := db.riverCalls.Load(); got != 0 {
+			t.Fatalf("riverCalls = %d, want 0 on cancelled ctx", got)
+		}
+	})
+}
+
+func TestSweepStuckDeletingSkipsNonEligibleWithoutWriteTx(t *testing.T) {
+	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+
+	candidates := []sqlc.ListStuckDeletingInstanceCandidatesRow{
+		{
+			ID:                "ins_1_live",
+			TenantID:          "tnt_1",
+			StateChangedAt:    pgtype.Timestamptz{Time: now.Add(-2 * time.Hour), Valid: true},
+			ActiveOpID:        "op_1",
+			ActiveOpType:      OpPurge,
+			ActiveOpUpdatedAt: pgtype.Timestamptz{Time: now.Add(-2 * time.Hour), Valid: true},
+			JobLive:           true,
+		},
+		{
+			ID:             "ins_2_non_purge",
+			TenantID:       "tnt_1",
+			StateChangedAt: pgtype.Timestamptz{Time: now.Add(-2 * time.Hour), Valid: true},
+			ActiveOpID:     "op_2",
+			ActiveOpType:   OpStop,
+		},
+		{
+			ID:                 "ins_3_active_backoff",
+			TenantID:           "tnt_1",
+			StateChangedAt:     pgtype.Timestamptz{Time: now.Add(-2 * time.Hour), Valid: true},
+			ActiveOpID:         "op_3",
+			ActiveOpType:       OpPurge,
+			ActiveOpUpdatedAt:  pgtype.Timestamptz{Time: now.Add(-10 * time.Minute), Valid: true},
+			FailedCount:        1,
+			JobDeadCount:       1,
+			JobLastFinalizedAt: pgtype.Timestamptz{Time: now.Add(-30 * time.Second), Valid: true},
+		},
+		{
+			ID:             "ins_4_fresh_deleting",
+			TenantID:       "tnt_1",
+			StateChangedAt: pgtype.Timestamptz{Time: now.Add(-10 * time.Second), Valid: true},
+		},
+		{
+			ID:             "ins_5_failed_backoff",
+			TenantID:       "tnt_1",
+			StateChangedAt: pgtype.Timestamptz{Time: now.Add(-2 * time.Hour), Valid: true},
+			FailedCount:    3,
+			LastFinishedAt: pgtype.Timestamptz{Time: now.Add(-2 * time.Minute), Valid: true},
+		},
+		{
+			ID:                 "ins_6_eligible_active",
+			TenantID:           "tnt_1",
+			StateChangedAt:     pgtype.Timestamptz{Time: now.Add(-2 * time.Hour), Valid: true},
+			ActiveOpID:         "op_6",
+			ActiveOpType:       OpPurge,
+			ActiveOpUpdatedAt:  pgtype.Timestamptz{Time: now.Add(-10 * time.Minute), Valid: true},
+			FailedCount:        1,
+			JobDeadCount:       1,
+			JobLastFinalizedAt: pgtype.Timestamptz{Time: now.Add(-5 * time.Minute), Valid: true},
+		},
+		{
+			ID:             "ins_7_eligible_no_op",
+			TenantID:       "tnt_1",
+			StateChangedAt: pgtype.Timestamptz{Time: now.Add(-10 * time.Second), Valid: true},
+			FailedCount:    1,
+			LastFinishedAt: pgtype.Timestamptz{Time: now.Add(-5 * time.Minute), Valid: true},
+		},
+	}
+
+	db := &sweepIdleFakeDB{stuckInstances: candidates}
+	st := &sweepIdleBatchStore{sweepIdleBaseStore: sweepIdleBaseStore{db: db}}
+	ctrl := newSweepIdleTestController(t, st)
+
+	if err := ctrl.sweepStuckDeleting(context.Background(), now); err != nil {
+		t.Fatalf("sweepStuckDeleting: %v", err)
+	}
+	if got := st.writeTxCalls.Load(); got != 2 {
+		t.Fatalf("writeTxCalls = %d, want 2 (only ins_6_eligible_active and ins_7_eligible_no_op)", got)
+	}
+	wantLocked := []string{"ins_6_eligible_active", "ins_7_eligible_no_op"}
+	if !slices.Equal(db.lockedIDs, wantLocked) {
+		t.Fatalf("lockedIDs = %v, want %v", db.lockedIDs, wantLocked)
 	}
 }

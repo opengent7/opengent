@@ -124,6 +124,32 @@ func cursorAtOrAfter(aTime pgtype.Timestamptz, aID string, bTime pgtype.Timestam
 	return aID >= bID.String
 }
 
+func stuckDeletingCandidateEligible(cand sqlc.ListStuckDeletingInstanceCandidatesRow, now time.Time) bool {
+	if cand.ActiveOpID != "" {
+		if cand.ActiveOpType != OpPurge {
+			return false
+		}
+		if cand.JobLive {
+			return false
+		}
+		totalFails := cand.FailedCount + cand.JobDeadCount
+		backoff := stuckDeletingBackoff(totalFails)
+		ref := latestTimestamp(
+			cand.StateChangedAt,
+			cand.ActiveOpUpdatedAt,
+			cand.LastFinishedAt,
+			cand.JobLastFinalizedAt,
+		)
+		return ref.IsZero() || !now.Before(ref.Add(backoff))
+	}
+	backoff := stuckDeletingBackoff(cand.FailedCount)
+	ref := cand.StateChangedAt
+	if cand.LastFinishedAt.Valid {
+		ref = cand.LastFinishedAt
+	}
+	return !ref.Valid || !now.Before(ref.Time.Add(backoff))
+}
+
 func (c *Controller) sweepStuckDeleting(ctx context.Context, now time.Time) error {
 	if c.o.Store == nil || c.queue == nil {
 		return nil
@@ -150,15 +176,16 @@ func (c *Controller) sweepStuckDeleting(ctx context.Context, now time.Time) erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		listParams := sqlc.ListStuckDeletingInstancesParams{
+		listParams := sqlc.ListStuckDeletingInstanceCandidatesParams{
+			OperationKind:       OperationArgs{}.Kind(),
 			AfterStateChangedAt: afterStateChangedAt,
 			AfterID:             afterID,
 			MaxRows:             int32(stuckDeletingBatch), //nolint:gosec // bounded small batch size
 		}
-		var candidates []sqlc.AgentInstance
+		var candidates []sqlc.ListStuckDeletingInstanceCandidatesRow
 		if err := withScopeReadBatch(ctx, c.o.Store, store.Scope{Platform: true, ReadOnly: true}, func(q *sqlc.Queries) error {
 			var err error
-			candidates, err = q.ListStuckDeletingInstances(ctx, listParams)
+			candidates, err = q.ListStuckDeletingInstanceCandidates(ctx, listParams)
 			return err
 		}); err != nil {
 			return fmt.Errorf("list stuck deleting instances: %w", err)
@@ -187,7 +214,12 @@ func (c *Controller) sweepStuckDeleting(ctx context.Context, now time.Time) erro
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			didRetry, err := c.retryStuckDeletingInstance(ctx, cand, now)
+			if !stuckDeletingCandidateEligible(cand, now) {
+				afterStateChangedAt = cand.StateChangedAt
+				afterID = pgtype.Text{String: cand.ID, Valid: true}
+				continue
+			}
+			didRetry, err := c.retryStuckDeletingInstance(ctx, cand.TenantID, cand.ID, now)
 			afterStateChangedAt = cand.StateChangedAt
 			afterID = pgtype.Text{String: cand.ID, Valid: true}
 			if err != nil {
@@ -220,10 +252,10 @@ func (c *Controller) sweepStuckDeleting(ctx context.Context, now time.Time) erro
 	return nil
 }
 
-func (c *Controller) retryStuckDeletingInstance(ctx context.Context, cand sqlc.AgentInstance, now time.Time) (bool, error) {
+func (c *Controller) retryStuckDeletingInstance(ctx context.Context, tenantID, instanceID string, now time.Time) (bool, error) {
 	var didRetry bool
-	err := c.tx(ctx, cand.TenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
-		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: cand.TenantID, ID: cand.ID})
+	err := c.tx(ctx, tenantID, func(q *sqlc.Queries, tx pgx.Tx) error {
+		inst, err := q.LockInstance(ctx, sqlc.LockInstanceParams{TenantID: tenantID, ID: instanceID})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && inst.State != string(domain.StateDeleting)) {
 			return nil
 		}

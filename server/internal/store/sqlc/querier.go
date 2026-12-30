@@ -292,6 +292,8 @@ type Querier interface {
 	CreateSnapshotPack(ctx context.Context, arg CreateSnapshotPackParams) error
 	// 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；零行表示 pack 不可引用。
 	CreateSnapshotPackRef(ctx context.Context, arg CreateSnapshotPackRefParams) (int64, error)
+	// 调用方先锁实例（LockSnapshotInstance），与 GC 认领串行化；返回行数少于去重后 pack_ids 长度表示存在不可引用 pack。
+	CreateSnapshotPackRefsBatch(ctx context.Context, arg CreateSnapshotPackRefsBatchParams) (int64, error)
 	CreateSnapshotPacksBatch(ctx context.Context, arg CreateSnapshotPacksBatchParams) error
 	CreateSnapshotRestoreGrant(ctx context.Context, arg CreateSnapshotRestoreGrantParams) (SnapshotRestoreGrant, error)
 	CreateSubagent(ctx context.Context, arg CreateSubagentParams) (Subagent, error)
@@ -391,6 +393,7 @@ type Querier interface {
 	DeleteSnapshotPackRefs(ctx context.Context, arg DeleteSnapshotPackRefsParams) error
 	// 批量删除对象存储已删除成功的已认领孤儿 pack。
 	DeleteSnapshotPacksBatch(ctx context.Context, arg DeleteSnapshotPacksBatchParams) error
+	DeleteSnapshotsBatch(ctx context.Context, arg DeleteSnapshotsBatchParams) (int64, error)
 	// 过期一天以上的授权码不再需要（重放检测只在有效期附近有意义）。
 	DeleteStaleNativeAuthCodes(ctx context.Context, before pgtype.Timestamptz) error
 	DeleteSubagent(ctx context.Context, arg DeleteSubagentParams) (int64, error)
@@ -953,6 +956,8 @@ type Querier interface {
 	ListInstancesAnyStateByTenantAndIDs(ctx context.Context, arg ListInstancesAnyStateByTenantAndIDsParams) ([]AgentInstance, error)
 	ListInstancesByIDs(ctx context.Context, arg ListInstancesByIDsParams) ([]AgentInstance, error)
 	ListInstancesPage(ctx context.Context, arg ListInstancesPageParams) ([]AgentInstance, error)
+	// 按租户批量读取多实例已登记的快照 pack ID，用于失败 V2 快照对象清扫保护。
+	ListInstancesSnapshotPackIDs(ctx context.Context, arg ListInstancesSnapshotPackIDsParams) ([]ListInstancesSnapshotPackIDsRow, error)
 	// scope: platform 排空资源池节点时需跨租户锁定该节点上的全部使用者实例。
 	// 排空节点时锁定仍可能占用该节点计算资源的实例；过渡中的实例先记录期望状态，当前操作完成后再休眠。
 	ListInstancesToDrain(ctx context.Context, arg ListInstancesToDrainParams) ([]AgentInstance, error)
@@ -1142,6 +1147,8 @@ type Querier interface {
 	ListSkillVersions(ctx context.Context, arg ListSkillVersionsParams) ([]ListSkillVersionsRow, error)
 	ListSkills(ctx context.Context, tenantID string) ([]Skill, error)
 	ListSnapshotPacks(ctx context.Context, arg ListSnapshotPacksParams) ([]SnapshotPack, error)
+	// scope: platform 按 (state_changed_at, id) 游标分页扫描卡在 deleting 的实例，并在单次只读查询中预取活跃 purge 操作、失败历史与 River 作业状态，避免对健康运行中或退避期内的实例开启无谓写事务与行锁。
+	ListStuckDeletingInstanceCandidates(ctx context.Context, arg ListStuckDeletingInstanceCandidatesParams) ([]ListStuckDeletingInstanceCandidatesRow, error)
 	// scope: platform 按 (state_changed_at, id) 游标分页扫描卡在 deleting 的实例（含无活跃操作或活跃 purge 作业可能已被 River 丢弃的实例），
 	// 避免队首 100+ 退避中实例饿死后续可执行候选。
 	ListStuckDeletingInstances(ctx context.Context, arg ListStuckDeletingInstancesParams) ([]AgentInstance, error)
@@ -1162,6 +1169,8 @@ type Querier interface {
 	ListTargetSandboxReadinessByTargets(ctx context.Context, arg ListTargetSandboxReadinessByTargetsParams) ([]ListTargetSandboxReadinessByTargetsRow, error)
 	ListTargetTypesByIDs(ctx context.Context, arg ListTargetTypesByIDsParams) ([]ListTargetTypesByIDsRow, error)
 	ListTargets(ctx context.Context, tenantID string) ([]ExecutionTarget, error)
+	// ⑥ 级批量检查同实例快照集合中仍被未终结 intent / placement / orphan_cleanup / migration 钉选的快照 ID。
+	ListTenantActiveCopyProofPinnedSnapshotIDs(ctx context.Context, arg ListTenantActiveCopyProofPinnedSnapshotIDsParams) ([]string, error)
 	ListTenantAdminContacts(ctx context.Context, tenantID string) ([]ListTenantAdminContactsRow, error)
 	// scope: platform 跨租户只读预览指定 Agent 的版本解析结果（超级管理员）。
 	ListTenantAgentConfigsForPreview(ctx context.Context, arg ListTenantAgentConfigsForPreviewParams) ([]ListTenantAgentConfigsForPreviewRow, error)
@@ -1191,6 +1200,8 @@ type Querier interface {
 	ListUnfinishedRuntimeVerifications(ctx context.Context, arg ListUnfinishedRuntimeVerificationsParams) ([]RuntimeVerification, error)
 	// scope: platform 扫描尚未发送失败通知的自动重建记录。
 	ListUnnotifiedFailedAutoBuilds(ctx context.Context) ([]ListUnnotifiedFailedAutoBuildsRow, error)
+	// scope: platform 常驻延迟删除巡检器按键集游标扫描已静默清扫且当前无活跃 copy-proof 钉选的待删快照，避免对仍钉选行开启无谓写事务与实例排他锁。
+	ListUnpinnedDeferredDeleteSnapshots(ctx context.Context, arg ListUnpinnedDeferredDeleteSnapshotsParams) ([]Snapshot, error)
 	ListUnpurgedTenantInstances(ctx context.Context, tenantID string) ([]AgentInstance, error)
 	ListUnreconciledTransitionsForTarget(ctx context.Context, arg ListUnreconciledTransitionsForTargetParams) ([]InstancePlacementTransition, error)
 	// scope: platform 清扫任务扫描已完成但尚未打排查标签的构建。
@@ -1285,6 +1296,8 @@ type Querier interface {
 	LockOperation(ctx context.Context, arg LockOperationParams) (Operation, error)
 	// ③a 外键预锁：删除快照行前一次性按 ID ASC 锁定所有通过 snapshot_id / restore_snapshot_id 引用的操作行。
 	LockOperationsReferencingSnapshot(ctx context.Context, arg LockOperationsReferencingSnapshotParams) ([]Operation, error)
+	// ③a 批量外键预锁：同实例多快照延迟删除前按 id ASC 一次性锁定所有引用这些快照的操作行。
+	LockOperationsReferencingSnapshots(ctx context.Context, arg LockOperationsReferencingSnapshotsParams) ([]Operation, error)
 	// scope: platform 平台关闭 D-129 留存开关并清库时与在途请求正文写入互斥（D-142）。
 	LockPlatformD129Retention(ctx context.Context) error
 	// scope: platform 在途请求写入 D-129 留存正文时持共享锁，并发写入互不阻塞且与平台关闸清库严格串行。
@@ -1423,6 +1436,7 @@ type Querier interface {
 	MarkSandboxCreationIntentDispatched(ctx context.Context, arg MarkSandboxCreationIntentDispatchedParams) (SandboxCreationIntent, error)
 	MarkSandboxTemplateCleanupFailed(ctx context.Context, arg MarkSandboxTemplateCleanupFailedParams) error
 	MarkSnapshotObjectCleanupQuiesced(ctx context.Context, arg MarkSnapshotObjectCleanupQuiescedParams) (int64, error)
+	MarkSnapshotObjectCleanupQuiescedBatch(ctx context.Context, arg MarkSnapshotObjectCleanupQuiescedBatchParams) (int64, error)
 	MarkSnapshotPresigned(ctx context.Context, arg MarkSnapshotPresignedParams) (Snapshot, error)
 	MarkSubscriptionAccountError(ctx context.Context, arg MarkSubscriptionAccountErrorParams) (ModelGatewayAccount, error)
 	MarkTenantDeleting(ctx context.Context, arg MarkTenantDeletingParams) (Tenant, error)

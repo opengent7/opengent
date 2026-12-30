@@ -599,9 +599,11 @@ type completeV2FakeDB struct {
 	existingPacks []sqlc.SnapshotPack
 	sqlDelay      time.Duration
 
-	failBatchAtCall int
-	batchErr        error
-	zeroRowRefPack  string
+	failBatchAtCall    int
+	batchErr           error
+	failRefBatchAtCall int
+	refBatchErr        error
+	zeroRowRefPack     string
 
 	totalQueries      int
 	singleInsertCalls int
@@ -609,6 +611,8 @@ type completeV2FakeDB struct {
 	batchChunkSizes   []int
 	insertedPacks     []insertedPackRecord
 	packRefCalls      []string
+	packRefBatchCalls int
+	packRefChunkSizes []int
 	completeCalls     int
 	completedSize     int64
 	completedIndex    int64
@@ -623,6 +627,8 @@ func (db *completeV2FakeDB) resetCounters() {
 	db.batchChunkSizes = db.batchChunkSizes[:0]
 	db.insertedPacks = db.insertedPacks[:0]
 	db.packRefCalls = db.packRefCalls[:0]
+	db.packRefBatchCalls = 0
+	db.packRefChunkSizes = db.packRefChunkSizes[:0]
 	db.completeCalls = 0
 }
 
@@ -664,6 +670,23 @@ func (db *completeV2FakeDB) Exec(_ context.Context, query string, args ...any) (
 			})
 		}
 		return pgconn.NewCommandTag(fmt.Sprintf("INSERT 0 %d", len(ids))), nil
+	case strings.Contains(query, "CreateSnapshotPackRefsBatch"):
+		db.packRefBatchCalls++
+		if db.failRefBatchAtCall > 0 && db.packRefBatchCalls == db.failRefBatchAtCall {
+			return pgconn.CommandTag{}, db.refBatchErr
+		}
+		packIDs := args[2].([]string)
+		db.packRefChunkSizes = append(db.packRefChunkSizes, len(packIDs))
+		db.packRefCalls = append(db.packRefCalls, packIDs...)
+		affected := len(packIDs)
+		if db.zeroRowRefPack != "" {
+			for _, id := range packIDs {
+				if id == db.zeroRowRefPack {
+					affected--
+				}
+			}
+		}
+		return pgconn.NewCommandTag(fmt.Sprintf("INSERT 0 %d", affected)), nil
 	case strings.Contains(query, "CreateSnapshotPackRef"):
 		packID := args[2].(string)
 		db.packRefCalls = append(db.packRefCalls, packID)
@@ -818,8 +841,9 @@ func TestCompleteSnapshotV2BatchPackInserts(t *testing.T) {
 		if len(db.insertedPacks) != 200 {
 			t.Fatalf("insertedPacks len = %d, want 200", len(db.insertedPacks))
 		}
-		if len(db.packRefCalls) != 200 {
-			t.Fatalf("packRefCalls len = %d, want 200 (CreateSnapshotPackRef loop untouched)", len(db.packRefCalls))
+		if len(db.packRefCalls) != 200 || db.packRefBatchCalls != 1 || !reflect.DeepEqual(db.packRefChunkSizes, []int{200}) {
+			t.Fatalf("packRefs = len:%d batchCalls:%d chunks:%v, want len:200 batchCalls:1 chunks:[200]",
+				len(db.packRefCalls), db.packRefBatchCalls, db.packRefChunkSizes)
 		}
 		if db.completedSize != totalBytes+indexBytes || db.completedRefBytes != totalBytes+indexBytes || db.completedSegments != 200 {
 			t.Fatalf("complete args: size=%d ref=%d seg=%d", db.completedSize, db.completedRefBytes, db.completedSegments)
@@ -988,7 +1012,7 @@ func TestCompleteSnapshotV2BatchPackInserts(t *testing.T) {
 		}
 	})
 
-	t.Run("CreateSnapshotPackRef zero-row detection preserved", func(t *testing.T) {
+	t.Run("CreateSnapshotPackRefsBatch short-row detection preserved", func(t *testing.T) {
 		newPacks, refs, _ := makeNewPacksFixture(snapshotID, 3)
 		db := &completeV2FakeDB{snap: snap, zeroRowRefPack: refs[1]}
 		st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: refs, IndexBytes: indexBytes}
@@ -998,6 +1022,61 @@ func TestCompleteSnapshotV2BatchPackInserts(t *testing.T) {
 		}
 		if db.completeCalls != 0 {
 			t.Fatalf("completeCalls = %d, want 0", db.completeCalls)
+		}
+	})
+
+	t.Run("CreateSnapshotPackRefsBatch deduplicates, sorts ascending, chunks at 500, and propagates errors", func(t *testing.T) {
+		newPacks, refs, totalBytes := makeNewPacksFixture(snapshotID, 5)
+		unsortedWithDups := []string{refs[4], refs[1], refs[3], refs[1], refs[0], refs[2], refs[4]}
+		db := &completeV2FakeDB{snap: snap}
+		st := runtimeagent.JobStatus{NewPacks: newPacks, Packs: unsortedWithDups, IndexBytes: indexBytes}
+		if err := completeSnapshotV2(context.Background(), sqlc.New(db), inst, snap, st); err != nil {
+			t.Fatalf("completeSnapshotV2 unsorted/dups: %v", err)
+		}
+		if db.packRefBatchCalls != 1 || !reflect.DeepEqual(db.packRefCalls, refs) {
+			t.Fatalf("packRefCalls = %v (batchCalls=%d), want sorted deduplicated %v (1 call)", db.packRefCalls, db.packRefBatchCalls, refs)
+		}
+		if db.completedRefBytes != totalBytes+indexBytes {
+			t.Fatalf("completedRefBytes = %d, want %d (must not double-count duplicate refs)", db.completedRefBytes, totalBytes+indexBytes)
+		}
+
+		new4k, refs4k, total4k := makeNewPacksFixture(snapshotID, 4000)
+		db4k := &completeV2FakeDB{snap: snap}
+		if err := completeSnapshotV2(context.Background(), sqlc.New(db4k), inst, snap, runtimeagent.JobStatus{
+			NewPacks: new4k, Packs: refs4k, IndexBytes: indexBytes,
+		}); err != nil {
+			t.Fatalf("completeSnapshotV2 4000: %v", err)
+		}
+		if db4k.packRefBatchCalls != 8 || len(db4k.packRefCalls) != 4000 {
+			t.Fatalf("4000 refs: batchCalls=%d totalRefs=%d, want 8/4000", db4k.packRefBatchCalls, len(db4k.packRefCalls))
+		}
+		if db4k.completedRefBytes != total4k+indexBytes {
+			t.Fatalf("4000 completedRefBytes = %d, want %d", db4k.completedRefBytes, total4k+indexBytes)
+		}
+
+		dbUnk := &completeV2FakeDB{snap: snap}
+		errUnk := completeSnapshotV2(context.Background(), sqlc.New(dbUnk), inst, snap, runtimeagent.JobStatus{
+			NewPacks: newPacks,
+			Packs:    []string{refs[0], "snp_unknown-99999"},
+		})
+		if !errors.Is(errUnk, errSnapshotResult) || !strings.Contains(errUnk.Error(), "unknown pack") {
+			t.Fatalf("unknown pack err = %v, want errSnapshotResult 'unknown pack'", errUnk)
+		}
+		if dbUnk.packRefBatchCalls != 0 || dbUnk.completeCalls != 0 {
+			t.Fatalf("expected 0 ref calls and 0 complete calls on unknown pack, got refs=%d complete=%d", dbUnk.packRefBatchCalls, dbUnk.completeCalls)
+		}
+
+		refErr := errors.New("simulated ref batch failure")
+		new600, refs600, _ := makeNewPacksFixture(snapshotID, 600)
+		dbRefErr := &completeV2FakeDB{snap: snap, failRefBatchAtCall: 2, refBatchErr: refErr}
+		err2 := completeSnapshotV2(context.Background(), sqlc.New(dbRefErr), inst, snap, runtimeagent.JobStatus{
+			NewPacks: new600, Packs: refs600, IndexBytes: indexBytes,
+		})
+		if !errors.Is(err2, refErr) {
+			t.Fatalf("2nd ref chunk err = %v, want %v", err2, refErr)
+		}
+		if dbRefErr.packRefBatchCalls != 2 || dbRefErr.completeCalls != 0 {
+			t.Fatalf("2nd ref chunk calls = %d complete = %d, want 2/0", dbRefErr.packRefBatchCalls, dbRefErr.completeCalls)
 		}
 	})
 }
