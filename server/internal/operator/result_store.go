@@ -146,11 +146,12 @@ type ConfigMapResultStore struct {
 	namespace string
 	name      string
 
-	mu        sync.Mutex
-	leaderCtx context.Context //nolint:containedctx // leader-lease lifecycle context bound to active leadership term
-	epoch     int64
-	fenceID   string
-	cmUID     types.UID
+	mu           sync.Mutex
+	leaderCtx    context.Context //nolint:containedctx // leader-lease lifecycle context bound to active leadership term
+	epoch        int64
+	fenceID      string
+	cmUID        types.UID
+	lastSavedRaw string
 }
 
 func NewConfigMapResultStore(c client.Client, reader client.Reader, namespace, name string) *ConfigMapResultStore {
@@ -195,13 +196,14 @@ func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error)
 			if merr != nil {
 				return ResultSnapshot{}, fmt.Errorf("encode initial operator result configmap: %w", merr)
 			}
+			rawStr := string(raw)
 			created := &corev1.ConfigMap{
 				ObjectMeta: metav1.ObjectMeta{
 					Name:      s.name,
 					Namespace: s.namespace,
 					Labels:    map[string]string{k8s.LabelManagedBy: k8s.ManagedBy},
 				},
-				Data: map[string]string{resultStoreDataKey: string(raw)},
+				Data: map[string]string{resultStoreDataKey: rawStr},
 			}
 			if cerr := s.client.Create(ctx, created); cerr != nil {
 				if apierrors.IsAlreadyExists(cerr) {
@@ -213,6 +215,7 @@ func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error)
 			s.epoch = 1
 			s.fenceID = fenceID
 			s.cmUID = created.UID
+			s.lastSavedRaw = rawStr
 			s.mu.Unlock()
 			return ResultSnapshot{}, nil
 		}
@@ -236,7 +239,8 @@ func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error)
 		if cm.Data == nil {
 			cm.Data = map[string]string{}
 		}
-		cm.Data[resultStoreDataKey] = string(raw)
+		rawStr := string(raw)
+		cm.Data[resultStoreDataKey] = rawStr
 		if uerr := s.client.Update(ctx, cm); uerr != nil {
 			if apierrors.IsConflict(uerr) {
 				continue
@@ -247,6 +251,7 @@ func (s *ConfigMapResultStore) Load(ctx context.Context) (ResultSnapshot, error)
 		s.epoch = newEpoch
 		s.fenceID = fenceID
 		s.cmUID = cm.UID
+		s.lastSavedRaw = rawStr
 		s.mu.Unlock()
 		return ResultSnapshot{Pending: payload.Results, Last: payload.Last}, nil
 	}
@@ -267,6 +272,7 @@ func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) er
 	myEpoch := s.epoch
 	myFenceID := s.fenceID
 	myUID := s.cmUID
+	lastSavedRaw := s.lastSavedRaw
 	s.mu.Unlock()
 	if myEpoch <= 0 || myFenceID == "" {
 		return errors.New("operator result store used before Load")
@@ -278,6 +284,7 @@ func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) er
 	if len(raw) > maxResultStorePayloadBytes {
 		return fmt.Errorf("%w: %d bytes > %d", ErrResultStoreQuotaExceeded, len(raw), maxResultStorePayloadBytes)
 	}
+	rawStr := string(raw)
 	saveCtx, cancel := context.WithTimeout(lctx, 5*time.Second)
 	defer cancel()
 	const maxAttempts = 4
@@ -296,19 +303,31 @@ func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) er
 		if myUID != "" && cm.UID != myUID {
 			return fmt.Errorf("%w: configmap UID changed (%s != %s)", ErrResultStoreFenced, cm.UID, myUID)
 		}
-		existing, derr := decodePersistedOperatorResults([]byte(cm.Data[resultStoreDataKey]))
-		if derr != nil {
-			return fmt.Errorf("decode operator result configmap %s/%s before save: %w", s.namespace, s.name, derr)
+		cmRaw := cm.Data[resultStoreDataKey]
+		if cmRaw == rawStr {
+			s.mu.Lock()
+			if s.epoch == myEpoch && s.fenceID == myFenceID {
+				s.lastSavedRaw = rawStr
+			}
+			s.mu.Unlock()
+			return nil
 		}
-		if existing.Epoch != myEpoch || existing.FenceID != myFenceID {
-			return fmt.Errorf("%w: local (%d/%s) != remote (%d/%s)", ErrResultStoreFenced, myEpoch, myFenceID, existing.Epoch, existing.FenceID)
+		if lastSavedRaw == "" || cmRaw != lastSavedRaw {
+			existing, derr := decodePersistedOperatorResults([]byte(cmRaw))
+			if derr != nil {
+				return fmt.Errorf("decode operator result configmap %s/%s before save: %w", s.namespace, s.name, derr)
+			}
+			if existing.Epoch != myEpoch || existing.FenceID != myFenceID {
+				return fmt.Errorf("%w: local (%d/%s) != remote (%d/%s)", ErrResultStoreFenced, myEpoch, myFenceID, existing.Epoch, existing.FenceID)
+			}
 		}
 		if cm.Data == nil {
 			cm.Data = map[string]string{}
 		}
-		cm.Data[resultStoreDataKey] = string(raw)
+		cm.Data[resultStoreDataKey] = rawStr
 		if uerr := s.client.Update(saveCtx, cm); uerr != nil {
 			if apierrors.IsConflict(uerr) {
+				lastSavedRaw = ""
 				continue
 			}
 			if apierrors.IsNotFound(uerr) {
@@ -316,6 +335,11 @@ func (s *ConfigMapResultStore) Save(ctx context.Context, snap ResultSnapshot) er
 			}
 			return fmt.Errorf("update operator result configmap %s/%s: %w", s.namespace, s.name, uerr)
 		}
+		s.mu.Lock()
+		if s.epoch == myEpoch && s.fenceID == myFenceID {
+			s.lastSavedRaw = rawStr
+		}
+		s.mu.Unlock()
 		return nil
 	}
 	return fmt.Errorf("update operator result configmap %s/%s: too many conflicts", s.namespace, s.name)

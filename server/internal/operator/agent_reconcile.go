@@ -6,6 +6,8 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/migrationlease"
@@ -15,29 +17,108 @@ import (
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
 )
 
-const reconcileTimeout = 30 * time.Second
+const (
+	reconcileTimeout        = 30 * time.Second
+	maxReconcileConcurrency = 16
+)
+
+type withdrawSweepTask struct {
+	instanceID string
+	snapshotAI *v1alpha1.AgentInstance
+	slot       *v1alpha1.AgentInstance
+}
+
+func appendWithdrawTask(tasks []withdrawSweepTask, scheduled *map[string]struct{}, task withdrawSweepTask) []withdrawSweepTask {
+	if len(tasks) > 0 {
+		if *scheduled == nil {
+			m := make(map[string]struct{}, len(tasks)+1)
+			for _, prev := range tasks {
+				m[prev.instanceID] = struct{}{}
+			}
+			*scheduled = m
+		}
+		if _, dup := (*scheduled)[task.instanceID]; dup {
+			return tasks
+		}
+		(*scheduled)[task.instanceID] = struct{}{}
+	}
+	return append(tasks, task)
+}
 
 func (a *Agent) sweepPendingWithdrawals(ctx context.Context, list []v1alpha1.AgentInstance) {
-	seen := make(map[string]struct{}, len(list))
+	a.mu.Lock()
+	var pending map[string]struct{}
+	if len(a.pendingWithdrawals) > 0 {
+		pending = make(map[string]struct{}, len(a.pendingWithdrawals))
+		for id := range a.pendingWithdrawals {
+			pending[id] = struct{}{}
+		}
+	}
+	a.mu.Unlock()
+
+	var (
+		tasks     []withdrawSweepTask
+		scheduled map[string]struct{}
+	)
+
 	for i := range list {
 		ai := &list[i]
-		seen[ai.Spec.InstanceID] = struct{}{}
+		id := ai.Spec.InstanceID
+		hasPending := false
+		if pending != nil {
+			_, hasPending = pending[id]
+			if hasPending {
+				delete(pending, id)
+			}
+		}
 		if !ai.DeletionTimestamp.IsZero() {
 			continue
 		}
-		crAttempt := unfinishedWithdrawAttempt(ai)
-		pendingAttempt := a.pendingWithdrawal(ai.Spec.InstanceID)
-		if crAttempt == "" && pendingAttempt == "" {
+		if !hasPending && unfinishedWithdrawAttempt(ai) == "" {
 			continue
 		}
-		a.tryWithdrawInstance(ctx, ai.Spec.InstanceID, ai, &list[i])
+		tasks = appendWithdrawTask(tasks, &scheduled, withdrawSweepTask{instanceID: id, snapshotAI: ai, slot: &list[i]})
 	}
-	for _, instanceID := range a.pendingWithdrawalIDs() {
-		if _, ok := seen[instanceID]; ok {
-			continue
+	if len(pending) > 0 {
+		missingIDs := make([]string, 0, len(pending))
+		for id := range pending {
+			missingIDs = append(missingIDs, id)
 		}
-		a.tryWithdrawInstance(ctx, instanceID, nil, nil)
+		sort.Strings(missingIDs)
+		for _, id := range missingIDs {
+			tasks = appendWithdrawTask(tasks, &scheduled, withdrawSweepTask{instanceID: id})
+		}
 	}
+	if len(tasks) == 0 {
+		return
+	}
+	if len(tasks) == 1 {
+		if ctx.Err() == nil {
+			a.tryWithdrawInstance(ctx, tasks[0].instanceID, tasks[0].snapshotAI, tasks[0].slot)
+		}
+		return
+	}
+	workers := min(len(tasks), maxReconcileConcurrency)
+	var next atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				if ctx.Err() != nil {
+					return
+				}
+				idx := int(next.Add(1) - 1)
+				if idx >= len(tasks) {
+					return
+				}
+				t := tasks[idx]
+				a.tryWithdrawInstance(ctx, t.instanceID, t.snapshotAI, t.slot)
+			}
+		}()
+	}
+	wg.Wait()
 }
 
 func unfinishedWithdrawAttempt(ai *v1alpha1.AgentInstance) string {
@@ -132,26 +213,35 @@ func (a *Agent) tryWithdrawInstance(ctx context.Context, instanceID string, snap
 	a.rememberPendingWithdrawal(instanceID, expectedAttempt, expectedFenceSeq)
 }
 
+type settledStopPromo struct {
+	instanceID  string
+	opID        string
+	fenceSeq    uint64
+	needDurable bool
+	migID       string
+	migRole     tunnelv1.MigrationLeaseRole
+	migFenceSeq uint64
+}
+
 func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.AgentInstance) {
-	type promoItem struct {
-		instanceID  string
-		opID        string
-		fenceSeq    uint64
-		needDurable bool
-		migID       string
-		migRole     tunnelv1.MigrationLeaseRole
-		migFenceSeq uint64
-	}
-	seen := make(map[string]struct{}, len(list))
-	var (
-		readyPromos   []promoItem
-		missingProbes []promoItem
-	)
 	a.mu.Lock()
+	a.ensureAmbiguousStopIndexLocked()
+	if len(a.ambiguousStopIDs) == 0 {
+		a.mu.Unlock()
+		return
+	}
+	seenAmbig := make(map[string]struct{}, len(a.ambiguousStopIDs))
+	var (
+		readyPromos   []settledStopPromo
+		missingProbes []settledStopPromo
+	)
 	for i := range list {
 		ai := &list[i]
 		id := ai.Spec.InstanceID
-		seen[id] = struct{}{}
+		if _, isAmbig := a.ambiguousStopIDs[id]; !isAmbig {
+			continue
+		}
+		seenAmbig[id] = struct{}{}
 		if !isStoppedAttemptCR(ai, ai.Spec.AttemptID) {
 			continue
 		}
@@ -196,19 +286,7 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 		if fence == 0 {
 			fence = k8s.FenceSeqForAttempt(ai.Annotations, opID)
 		}
-		if reqDurable && crBacked {
-			missingProbes = append(missingProbes, promoItem{
-				instanceID:  id,
-				opID:        opID,
-				fenceSeq:    fence,
-				needDurable: true,
-				migID:       migID,
-				migRole:     migRole,
-				migFenceSeq: migFenceSeq,
-			})
-			continue
-		}
-		readyPromos = append(readyPromos, promoItem{
+		item := settledStopPromo{
 			instanceID:  id,
 			opID:        opID,
 			fenceSeq:    fence,
@@ -216,121 +294,154 @@ func (a *Agent) reconcileSettledStops(ctx context.Context, list []v1alpha1.Agent
 			migID:       migID,
 			migRole:     migRole,
 			migFenceSeq: migFenceSeq,
-		})
-	}
-	checkedMissing := make(map[string]struct{})
-	collectMissing := func(src map[string]*trackedOperatorResult) {
-		for id, tr := range src {
-			if _, ok := seen[id]; ok {
-				continue
-			}
-			if _, dup := checkedMissing[id]; dup {
-				continue
-			}
-			if tr == nil || !tr.ambiguousStopErr || tr.res == nil || tr.res.GetOperationId() == "" {
-				continue
-			}
-			checkedMissing[id] = struct{}{}
-			reqDurable := tr.requireDurableStopAck
-			migID := tr.res.GetMigrationId()
-			migRole := tr.res.GetMigrationLeaseRole()
-			migFenceSeq := tr.res.GetMigrationFenceSeq()
-			if other := a.lastResults[id]; other != nil && other.ambiguousStopErr && other.res != nil && other.res.GetOperationId() == tr.res.GetOperationId() {
-				reqDurable = reqDurable || other.requireDurableStopAck
-				if migID == "" {
-					migID = other.res.GetMigrationId()
-				}
-				if migRole == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
-					migRole = other.res.GetMigrationLeaseRole()
-				}
-				if migFenceSeq == 0 {
-					migFenceSeq = other.res.GetMigrationFenceSeq()
-				}
-			}
-			missingProbes = append(missingProbes, promoItem{
-				instanceID:  id,
-				opID:        tr.res.GetOperationId(),
-				fenceSeq:    tr.fenceSeq,
-				needDurable: reqDurable,
-				migID:       migID,
-				migRole:     migRole,
-				migFenceSeq: migFenceSeq,
-			})
 		}
-	}
-	collectMissing(a.pendingResults)
-	collectMissing(a.lastResults)
-	a.mu.Unlock()
-
-	sort.Slice(missingProbes, func(i, j int) bool { return missingProbes[i].instanceID < missingProbes[j].instanceID })
-	for _, p := range missingProbes {
-		if ctx.Err() != nil {
-			break
-		}
-		fctx, fcancel := context.WithTimeout(ctx, 5*time.Second)
-		ai, err := a.inst.FindDirect(fctx, p.instanceID)
-		fcancel()
-		switch {
-		case errors.Is(err, k8s.ErrNotFound):
-			a.clearPendingWithdrawal(p.instanceID, "")
-			readyPromos = append(readyPromos, promoItem{
-				instanceID:  p.instanceID,
-				opID:        p.opID,
-				fenceSeq:    p.fenceSeq,
-				needDurable: p.needDurable,
-				migID:       p.migID,
-				migRole:     p.migRole,
-				migFenceSeq: p.migFenceSeq,
-			})
-		case err == nil && ai != nil && isStoppedAttemptCR(ai, p.opID):
-			a.clearPendingWithdrawal(p.instanceID, "")
-			readyPromos = append(readyPromos, promoItem{
-				instanceID:  p.instanceID,
-				opID:        p.opID,
-				fenceSeq:    p.fenceSeq,
-				needDurable: p.needDurable,
-				migID:       p.migID,
-				migRole:     p.migRole,
-				migFenceSeq: p.migFenceSeq,
-			})
-		}
-	}
-
-	hasStore := a.hasResultStore()
-	for _, item := range readyPromos {
-		if ctx.Err() != nil {
-			return
-		}
-		okRes := &tunnelv1.OperationResult{
-			OperationId:        item.opID,
-			Ok:                 true,
-			MigrationId:        item.migID,
-			MigrationLeaseRole: item.migRole,
-			MigrationFenceSeq:  item.migFenceSeq,
-		}
-		if item.needDurable && hasStore {
-			if _, _, err := a.recordResultForReplayOpts(a.leaderContext(), item.instanceID, item.fenceSeq, okRes, true, false, false, true); err != nil {
-				a.logger.Warn("persist promoted durable operator stop result failed; keeping pending until next reconcile",
-					"instance_id", item.instanceID, "operation_id", item.opID, "error", err)
-			}
+		if reqDurable && crBacked {
+			missingProbes = append(missingProbes, item)
 			continue
 		}
-		a.mu.Lock()
-		_, preserveStoreHasPending := a.storePendingIDs[item.instanceID]
-		if cur := a.pendingResults[item.instanceID]; cur != nil {
-			preserveStoreHasPending = preserveStoreHasPending || cur.storeHasPending || cur.persisted
+		readyPromos = append(readyPromos, item)
+	}
+	for id := range a.ambiguousStopIDs {
+		if _, ok := seenAmbig[id]; ok {
+			continue
 		}
-		if a.promoteResultOrderForLocked(item.instanceID, item.needDurable) {
-			promoted := &trackedOperatorResult{
-				res:                   okRes,
-				fenceSeq:              item.fenceSeq,
-				storeHasPending:       preserveStoreHasPending,
-				durableRequired:       item.needDurable,
-				requireDurableStopAck: item.needDurable,
+		tr := a.pendingResults[id]
+		if tr == nil || !tr.ambiguousStopErr || tr.res == nil || tr.res.GetOperationId() == "" {
+			tr = a.lastResults[id]
+		}
+		if tr == nil || !tr.ambiguousStopErr || tr.res == nil || tr.res.GetOperationId() == "" {
+			continue
+		}
+		reqDurable := tr.requireDurableStopAck
+		migID := tr.res.GetMigrationId()
+		migRole := tr.res.GetMigrationLeaseRole()
+		migFenceSeq := tr.res.GetMigrationFenceSeq()
+		if other := a.lastResults[id]; other != nil && other != tr && other.ambiguousStopErr && other.res != nil && other.res.GetOperationId() == tr.res.GetOperationId() {
+			reqDurable = reqDurable || other.requireDurableStopAck
+			if migID == "" {
+				migID = other.res.GetMigrationId()
 			}
-			a.pendingResults[item.instanceID] = promoted
-			a.lastResults[item.instanceID] = promoted
+			if migRole == tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_UNSPECIFIED {
+				migRole = other.res.GetMigrationLeaseRole()
+			}
+			if migFenceSeq == 0 {
+				migFenceSeq = other.res.GetMigrationFenceSeq()
+			}
 		}
+		missingProbes = append(missingProbes, settledStopPromo{
+			instanceID:  id,
+			opID:        tr.res.GetOperationId(),
+			fenceSeq:    tr.fenceSeq,
+			needDurable: reqDurable,
+			migID:       migID,
+			migRole:     migRole,
+			migFenceSeq: migFenceSeq,
+		})
+	}
+	a.mu.Unlock()
+
+	if len(missingProbes) > 0 {
+		sort.Slice(missingProbes, func(i, j int) bool { return missingProbes[i].instanceID < missingProbes[j].instanceID })
+		probeOne := func(p settledStopPromo) bool {
+			if ctx.Err() != nil {
+				return false
+			}
+			fctx, fcancel := context.WithTimeout(ctx, 5*time.Second)
+			ai, err := a.inst.FindDirect(fctx, p.instanceID)
+			fcancel()
+			if errors.Is(err, k8s.ErrNotFound) {
+				if a.hasResidualResources(ctx, p.instanceID) {
+					return false
+				}
+				a.clearPendingWithdrawal(p.instanceID, "")
+				return true
+			}
+			if err == nil && ai != nil && isStoppedAttemptCR(ai, p.opID) {
+				a.clearPendingWithdrawal(p.instanceID, "")
+				return true
+			}
+			return false
+		}
+		if len(missingProbes) == 1 {
+			if probeOne(missingProbes[0]) {
+				readyPromos = append(readyPromos, missingProbes[0])
+			}
+		} else {
+			probeReady := make([]bool, len(missingProbes))
+			workers := min(len(missingProbes), maxReconcileConcurrency)
+			var next atomic.Int64
+			var wg sync.WaitGroup
+			wg.Add(workers)
+			for range workers {
+				go func() {
+					defer wg.Done()
+					for {
+						if ctx.Err() != nil {
+							return
+						}
+						idx := int(next.Add(1) - 1)
+						if idx >= len(missingProbes) {
+							return
+						}
+						probeReady[idx] = probeOne(missingProbes[idx])
+					}
+				}()
+			}
+			wg.Wait()
+			for i, ok := range probeReady {
+				if ok {
+					readyPromos = append(readyPromos, missingProbes[i])
+				}
+			}
+		}
+	}
+
+	if len(readyPromos) == 0 || ctx.Err() != nil {
+		return
+	}
+	hasStore := a.hasResultStore()
+	var (
+		durablePromos []settledStopPromo
+		memPromos     []settledStopPromo
+	)
+	for _, item := range readyPromos {
+		if item.needDurable && hasStore {
+			durablePromos = append(durablePromos, item)
+		} else {
+			memPromos = append(memPromos, item)
+		}
+	}
+	if len(durablePromos) > 0 {
+		a.recordPromotedDurableStopsBatch(ctx, durablePromos)
+	}
+	if len(memPromos) > 0 && ctx.Err() == nil {
+		a.mu.Lock()
+		for _, item := range memPromos {
+			okRes := &tunnelv1.OperationResult{
+				OperationId:        item.opID,
+				Ok:                 true,
+				MigrationId:        item.migID,
+				MigrationLeaseRole: item.migRole,
+				MigrationFenceSeq:  item.migFenceSeq,
+			}
+			_, preserveStoreHasPending := a.storePendingIDs[item.instanceID]
+			if cur := a.pendingResults[item.instanceID]; cur != nil {
+				preserveStoreHasPending = preserveStoreHasPending || cur.storeHasPending || cur.persisted
+			}
+			if a.promoteResultOrderForLocked(item.instanceID, item.needDurable) {
+				promoted := &trackedOperatorResult{
+					res:                   okRes,
+					fenceSeq:              item.fenceSeq,
+					storeHasPending:       preserveStoreHasPending,
+					durableRequired:       item.needDurable,
+					requireDurableStopAck: item.needDurable,
+				}
+				a.pendingResults[item.instanceID] = promoted
+				a.lastResults[item.instanceID] = promoted
+				a.syncAmbiguousStopIDLocked(item.instanceID)
+			}
+		}
+		a.updateTrackedLensLocked()
 		a.mu.Unlock()
 	}
 }
@@ -391,12 +502,21 @@ func (a *Agent) Heartbeat() *tunnelv1.Heartbeat {
 		return hb
 	}
 	a.sweepPendingWithdrawals(ctx, list)
+	var pendingAttempts map[string]string
+	a.mu.Lock()
+	if len(a.pendingWithdrawals) > 0 {
+		pendingAttempts = make(map[string]string, len(a.pendingWithdrawals))
+		for id, pw := range a.pendingWithdrawals {
+			pendingAttempts[id] = pw.attemptID
+		}
+	}
+	a.mu.Unlock()
 	used := &tunnelv1.Resources{}
 	var running int32
 	for i := range list {
 		if list[i].Status.Phase == v1alpha1.PhaseRunning && list[i].Spec.Running && list[i].DeletionTimestamp.IsZero() &&
 			ephemeralAttemptSettled(&list[i]) &&
-			(list[i].Spec.AttemptID == "" || a.pendingWithdrawal(list[i].Spec.InstanceID) != list[i].Spec.AttemptID) {
+			(list[i].Spec.AttemptID == "" || pendingAttempts[list[i].Spec.InstanceID] != list[i].Spec.AttemptID) {
 			used.CpuMillis += list[i].Spec.Resources.CPUMillis
 			used.MemoryBytes += list[i].Spec.Resources.MemoryBytes
 			running++

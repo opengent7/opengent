@@ -2,12 +2,13 @@ package operator
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/provider/k8s"
@@ -298,6 +299,97 @@ func sameResult(a, b *tunnelv1.OperationResult) bool {
 		a.GetMigrationFenceSeq() == b.GetMigrationFenceSeq()
 }
 
+func sameStoredResult(st StoredOperatorResult, res *tunnelv1.OperationResult) bool {
+	return st.OperationID == res.GetOperationId() && st.Ok == res.GetOk() && st.ErrorCode == res.GetErrorCode() &&
+		st.StorageAbsentVerified == res.GetStorageAbsentVerified() && st.DataVerified == res.GetDataVerified() &&
+		st.DataOwnerOpID == res.GetDataOwnerOpId() && st.DataGeneration == res.GetDataGeneration() &&
+		st.MigrationID == res.GetMigrationId() && tunnelv1.MigrationLeaseRole(st.MigrationLeaseRole) == res.GetMigrationLeaseRole() &&
+		st.MigrationFenceSeq == res.GetMigrationFenceSeq()
+}
+
+func jsonEncodedStringLen(s string) int {
+	n := 2 + len(s)
+	for i := 0; i < len(s); {
+		b := s[i]
+		if b < utf8.RuneSelf {
+			switch b {
+			case '"', '\\', '\b', '\f', '\n', '\r', '\t':
+				n++
+			case '<', '>', '&':
+				n += 5
+			default:
+				if b < 0x20 {
+					n += 5
+				}
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			n += 2
+		} else if r == '\u2028' || r == '\u2029' {
+			n += 3
+		}
+		i += size
+	}
+	return n
+}
+
+func decimalIntLen(v int64) int {
+	var buf [20]byte
+	return len(strconv.AppendInt(buf[:0], v, 10))
+}
+
+func decimalUintLen(v uint64) int {
+	var buf [20]byte
+	return len(strconv.AppendUint(buf[:0], v, 10))
+}
+
+func storedOperatorResultEntryJSONBytes(id string, st StoredOperatorResult) int {
+	n := jsonEncodedStringLen(id) + 2
+	n += 2 + 15 + jsonEncodedStringLen(st.OperationID) + 6
+	if st.Ok {
+		n += 4
+	} else {
+		n += 5
+	}
+	if st.ErrorCode != "" {
+		n += 14 + jsonEncodedStringLen(st.ErrorCode)
+	}
+	if st.Message != "" {
+		n += 11 + jsonEncodedStringLen(st.Message)
+	}
+	if st.StorageAbsentVerified {
+		n += 31
+	}
+	if st.DataGeneration != 0 {
+		n += 19 + decimalIntLen(int64(st.DataGeneration))
+	}
+	if st.DataOwnerOpID != "" {
+		n += 20 + jsonEncodedStringLen(st.DataOwnerOpID)
+	}
+	if st.DataVerified {
+		n += 21
+	}
+	if st.MigrationID != "" {
+		n += 16 + jsonEncodedStringLen(st.MigrationID)
+	}
+	if st.MigrationLeaseRole != 0 {
+		n += 24 + decimalIntLen(int64(st.MigrationLeaseRole))
+	}
+	if st.MigrationFenceSeq != 0 {
+		n += 23 + decimalUintLen(st.MigrationFenceSeq)
+	}
+	if st.FenceSeq != 0 {
+		n += 13 + decimalUintLen(st.FenceSeq)
+	}
+	if st.Durable {
+		n += 15
+	}
+	return n
+}
+
 func opBaseFromAttempt(attemptID string) string {
 	if base, _, ok := strings.Cut(attemptID, "."); ok && base != "" {
 		return base
@@ -363,57 +455,192 @@ func (a *Agent) maxTrackedResults() int {
 	return maxTrackedOperatorResults
 }
 
+func (a *Agent) syncAmbiguousStopIDLocked(id string) {
+	pr := a.pendingResults[id]
+	lr := a.lastResults[id]
+	isAmbig := (pr != nil && pr.ambiguousStopErr && pr.res != nil && pr.res.GetOperationId() != "") ||
+		(lr != nil && lr.ambiguousStopErr && lr.res != nil && lr.res.GetOperationId() != "")
+	if isAmbig {
+		if a.ambiguousStopIDs == nil {
+			a.ambiguousStopIDs = map[string]struct{}{}
+		}
+		a.ambiguousStopIDs[id] = struct{}{}
+	} else if a.ambiguousStopIDs != nil {
+		delete(a.ambiguousStopIDs, id)
+	}
+}
+
+func (a *Agent) updateTrackedLensLocked() {
+	a.trackedPendLen = len(a.pendingResults)
+	a.trackedLastLen = len(a.lastResults)
+	a.trackedOrderLen = len(a.resultOrder)
+}
+
+func (a *Agent) ensureAmbiguousStopIndexLocked() {
+	if len(a.pendingResults) == a.trackedPendLen &&
+		len(a.lastResults) == a.trackedLastLen &&
+		len(a.resultOrder) == a.trackedOrderLen {
+		return
+	}
+	clear(a.ambiguousStopIDs)
+	for id, pr := range a.pendingResults {
+		if pr != nil && pr.ambiguousStopErr && pr.res != nil && pr.res.GetOperationId() != "" {
+			if a.ambiguousStopIDs == nil {
+				a.ambiguousStopIDs = map[string]struct{}{}
+			}
+			a.ambiguousStopIDs[id] = struct{}{}
+		}
+	}
+	for id, lr := range a.lastResults {
+		if lr != nil && lr.ambiguousStopErr && lr.res != nil && lr.res.GetOperationId() != "" {
+			if a.ambiguousStopIDs == nil {
+				a.ambiguousStopIDs = map[string]struct{}{}
+			}
+			a.ambiguousStopIDs[id] = struct{}{}
+		}
+	}
+	a.updateTrackedLensLocked()
+}
+
+func (a *Agent) syncResultOrderIndexLocked() {
+	if a.resultOrderSet == nil {
+		a.resultOrderSet = make(map[string]struct{}, len(a.resultOrder))
+	}
+	if len(a.resultOrderSet) != len(a.resultOrder) {
+		clear(a.resultOrderSet)
+		for _, id := range a.resultOrder {
+			a.resultOrderSet[id] = struct{}{}
+		}
+		a.evictCursor0 = 0
+		a.evictCursor1 = 0
+		a.evictCursor2 = 0
+	} else if len(a.pendingResults) < a.trackedPendLen {
+		a.evictCursor0 = 0
+		a.evictCursor2 = 0
+	}
+	if a.evictCursor0 > len(a.resultOrder) {
+		a.evictCursor0 = len(a.resultOrder)
+	}
+	if a.evictCursor1 > len(a.resultOrder) {
+		a.evictCursor1 = len(a.resultOrder)
+	}
+	if a.evictCursor2 > len(a.resultOrder) {
+		a.evictCursor2 = len(a.resultOrder)
+	}
+}
+
+func (a *Agent) removeResultOrderAtLocked(i int) {
+	id := a.resultOrder[i]
+	delete(a.resultOrderSet, id)
+	if i == 0 {
+		a.resultOrder[0] = ""
+		a.resultOrder = a.resultOrder[1:]
+	} else {
+		copy(a.resultOrder[i:], a.resultOrder[i+1:])
+		a.resultOrder[len(a.resultOrder)-1] = ""
+		a.resultOrder = a.resultOrder[:len(a.resultOrder)-1]
+	}
+	if a.evictCursor0 > i {
+		a.evictCursor0--
+	}
+	if a.evictCursor1 > i {
+		a.evictCursor1--
+	}
+	if a.evictCursor2 > i {
+		a.evictCursor2--
+	}
+}
+
 func (a *Agent) promoteResultOrderForLocked(instanceID string, incomingDurable bool) bool {
 	capLimit := a.maxTrackedResults()
-	for i, id := range a.resultOrder {
-		if id == instanceID {
-			a.resultOrder = append(append(a.resultOrder[:i], a.resultOrder[i+1:]...), instanceID)
-			return true
+	a.syncResultOrderIndexLocked()
+	if _, exists := a.resultOrderSet[instanceID]; exists {
+		for i := len(a.resultOrder) - 1; i >= 0; i-- {
+			if a.resultOrder[i] == instanceID {
+				last := len(a.resultOrder) - 1
+				if i != last {
+					copy(a.resultOrder[i:], a.resultOrder[i+1:])
+					a.resultOrder[last] = instanceID
+					if a.evictCursor0 > i {
+						a.evictCursor0--
+					}
+					if a.evictCursor1 > i {
+						a.evictCursor1--
+					}
+					if a.evictCursor2 > i {
+						a.evictCursor2--
+					}
+				}
+				if a.evictCursor0 > last {
+					a.evictCursor0 = last
+				}
+				if a.evictCursor1 > last {
+					a.evictCursor1 = last
+				}
+				if a.evictCursor2 > last {
+					a.evictCursor2 = last
+				}
+				return true
+			}
 		}
 	}
 	for len(a.resultOrder) >= capLimit {
 		evicted := false
-		for i, id := range a.resultOrder {
+		for i := a.evictCursor0; i < len(a.resultOrder); i++ {
+			id := a.resultOrder[i]
 			if _, isPending := a.pendingResults[id]; isPending {
 				continue
 			}
 			if lr := a.lastResults[id]; lr != nil && lr.durableRequired {
 				continue
 			}
-			a.resultOrder = append(a.resultOrder[:i], a.resultOrder[i+1:]...)
+			a.evictCursor0 = i
+			a.removeResultOrderAtLocked(i)
 			delete(a.lastResults, id)
+			a.syncAmbiguousStopIDLocked(id)
 			evicted = true
 			break
 		}
 		if evicted {
 			continue
 		}
-		for i, id := range a.resultOrder {
+		a.evictCursor0 = len(a.resultOrder)
+		for i := a.evictCursor1; i < len(a.resultOrder); i++ {
+			id := a.resultOrder[i]
 			pr := a.pendingResults[id]
 			lr := a.lastResults[id]
 			if (pr != nil && pr.durableRequired) || (lr != nil && lr.durableRequired) {
 				continue
 			}
-			a.resultOrder = append(a.resultOrder[:i], a.resultOrder[i+1:]...)
+			a.evictCursor1 = i
+			a.removeResultOrderAtLocked(i)
 			delete(a.pendingResults, id)
 			delete(a.lastResults, id)
+			a.syncAmbiguousStopIDLocked(id)
 			evicted = true
 			break
 		}
 		if evicted {
 			continue
 		}
+		a.evictCursor1 = len(a.resultOrder)
 		if incomingDurable {
-			for i, id := range a.resultOrder {
+			for i := a.evictCursor2; i < len(a.resultOrder); i++ {
+				id := a.resultOrder[i]
 				if _, isPending := a.pendingResults[id]; isPending {
 					continue
 				}
 				if lr := a.lastResults[id]; lr != nil && lr.durableRequired {
-					a.resultOrder = append(a.resultOrder[:i], a.resultOrder[i+1:]...)
+					a.evictCursor2 = i
+					a.removeResultOrderAtLocked(i)
 					delete(a.lastResults, id)
+					a.syncAmbiguousStopIDLocked(id)
 					evicted = true
 					break
 				}
+			}
+			if !evicted {
+				a.evictCursor2 = len(a.resultOrder)
 			}
 		}
 		if !evicted {
@@ -421,6 +648,7 @@ func (a *Agent) promoteResultOrderForLocked(instanceID string, incomingDurable b
 		}
 	}
 	a.resultOrder = append(a.resultOrder, instanceID)
+	a.resultOrderSet[instanceID] = struct{}{}
 	return true
 }
 
@@ -432,6 +660,8 @@ func (a *Agent) putResultLocked(instanceID string, entry *trackedOperatorResult,
 	if setPending {
 		a.pendingResults[instanceID] = entry
 	}
+	a.syncAmbiguousStopIDLocked(instanceID)
+	a.updateTrackedLensLocked()
 }
 
 func (a *Agent) recordResultForReplayOpts(ctx context.Context, instanceID string, fenceSeq uint64, res *tunnelv1.OperationResult, persistBeforeSend, wasPreempted, ambiguousStopErr, requireDurableStopAck bool) (recorded, persisted bool, err error) {
@@ -531,12 +761,133 @@ func (a *Agent) recordResultForReplayWithRun(ctx context.Context, instanceID, ex
 			requireDurableStopAck: requireDurableStopAck,
 		}
 	}
+	a.syncAmbiguousStopIDLocked(instanceID)
+	a.updateTrackedLensLocked()
 	return canPend, preservePendPersisted, nil
 }
 
+type durablePromoCandidate struct {
+	instanceID string
+	entry      *trackedOperatorResult
+}
+
+func (a *Agent) persistPromotedDurableStopsIndividually(ctx, lctx context.Context, items []settledStopPromo) {
+	for _, item := range items {
+		if ctx.Err() != nil {
+			return
+		}
+		okRes := &tunnelv1.OperationResult{
+			OperationId:        item.opID,
+			Ok:                 true,
+			MigrationId:        item.migID,
+			MigrationLeaseRole: item.migRole,
+			MigrationFenceSeq:  item.migFenceSeq,
+		}
+		if _, _, err := a.recordResultForReplayOpts(lctx, item.instanceID, item.fenceSeq, okRes, true, false, false, true); err != nil {
+			a.logger.Warn("persist promoted durable operator stop result failed; keeping pending until next reconcile",
+				"instance_id", item.instanceID, "operation_id", item.opID, "error", err)
+		}
+	}
+}
+
+func (a *Agent) recordPromotedDurableStopsBatch(ctx context.Context, items []settledStopPromo) {
+	if len(items) == 0 {
+		return
+	}
+	if len(items) == 1 {
+		a.persistPromotedDurableStopsIndividually(ctx, a.leaderContext(), items)
+		return
+	}
+	lctx := a.leaderContext()
+	if ctx.Err() != nil || lctx.Err() != nil {
+		return
+	}
+	a.storeMu.Lock()
+	if a.resultStore == nil {
+		a.storeMu.Unlock()
+		return
+	}
+	a.mu.Lock()
+	candidates := make([]durablePromoCandidate, 0, len(items))
+	candidateSet := make(map[string]*trackedOperatorResult, len(items))
+	for _, item := range items {
+		if item.instanceID == "" || item.opID == "" {
+			continue
+		}
+		okRes := &tunnelv1.OperationResult{
+			OperationId:        item.opID,
+			Ok:                 true,
+			MigrationId:        item.migID,
+			MigrationLeaseRole: item.migRole,
+			MigrationFenceSeq:  item.migFenceSeq,
+		}
+		canPend := canReplaceOperatorResultForRun(a.pendingResults[item.instanceID], item.opID, "", item.fenceSeq, okRes, false, true)
+		if canPend && a.pendingResults[item.instanceID] == nil {
+			canPend = canReplaceOperatorResultForRun(a.lastResults[item.instanceID], item.opID, "", item.fenceSeq, okRes, false, false)
+		}
+		if !canPend {
+			continue
+		}
+		cand := &trackedOperatorResult{
+			res:                   okRes,
+			fenceSeq:              item.fenceSeq,
+			persisted:             true,
+			storeHasPending:       true,
+			durableRequired:       true,
+			requireDurableStopAck: true,
+		}
+		if _, dup := candidateSet[item.instanceID]; !dup {
+			candidates = append(candidates, durablePromoCandidate{instanceID: item.instanceID, entry: cand})
+		}
+		candidateSet[item.instanceID] = cand
+	}
+	if len(candidates) == 0 {
+		a.mu.Unlock()
+		a.storeMu.Unlock()
+		return
+	}
+	snap, berr := a.buildBoundedStoreSnapshotBatchLocked(candidateSet)
+	a.mu.Unlock()
+	if berr != nil {
+		a.storeMu.Unlock()
+		if errors.Is(berr, ErrResultStoreQuotaExceeded) {
+			a.persistPromotedDurableStopsIndividually(ctx, lctx, items)
+			return
+		}
+		a.logger.Warn("build batched durable operator stop snapshot failed; keeping pending until next reconcile", "count", len(candidates), "error", berr)
+		return
+	}
+	if serr := a.resultStore.Save(lctx, snap); serr != nil {
+		a.storeMu.Unlock()
+		if errors.Is(serr, ErrResultStoreQuotaExceeded) {
+			a.persistPromotedDurableStopsIndividually(ctx, lctx, items)
+			return
+		}
+		a.logger.Warn("persist batched durable operator stop results failed; keeping pending until next reconcile", "count", len(candidates), "error", serr)
+		return
+	}
+	a.mu.Lock()
+	for _, c := range candidates {
+		a.putResultLocked(c.instanceID, candidateSet[c.instanceID], true)
+	}
+	drifted := a.reconcileSavedSnapshotLocked(snap, "")
+	a.mu.Unlock()
+	if drifted {
+		a.convergeStoreLocked(lctx)
+	}
+	a.storeMu.Unlock()
+}
+
 func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *trackedOperatorResult) (ResultSnapshot, error) {
+	if candidateID != "" && candidate != nil {
+		return a.buildBoundedStoreSnapshotBatchLocked(map[string]*trackedOperatorResult{candidateID: candidate})
+	}
+	return a.buildBoundedStoreSnapshotBatchLocked(nil)
+}
+
+func (a *Agent) buildBoundedStoreSnapshotBatchLocked(candidates map[string]*trackedOperatorResult) (ResultSnapshot, error) {
 	snap := ResultSnapshot{
-		Pending: map[string]StoredOperatorResult{},
+		Pending: make(map[string]StoredOperatorResult, len(candidates)),
 		Last:    map[string]StoredOperatorResult{},
 	}
 
@@ -548,13 +899,16 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 	}
 
 	for id, pr := range a.pendingResults {
-		if id == candidateID || pr == nil || !pr.durableRequired || pr.ambiguousStopErr {
+		if pr == nil || !pr.durableRequired || pr.ambiguousStopErr {
+			continue
+		}
+		if _, overridden := candidates[id]; overridden {
 			continue
 		}
 		addPending(id, pr)
 	}
-	if candidateID != "" && candidate != nil {
-		addPending(candidateID, candidate)
+	for id, cand := range candidates {
+		addPending(id, cand)
 	}
 	capLimit := a.maxTrackedResults()
 	if len(snap.Pending) > capLimit {
@@ -562,18 +916,34 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 			ErrResultStoreQuotaExceeded, len(snap.Pending), capLimit)
 	}
 	const (
-		estEpoch   = int64(1 << 60)
-		estFenceID = "00000000000000000000000000000000"
+		estEpoch         = int64(1 << 60)
+		estFenceID       = "00000000000000000000000000000000"
+		estEnvelopeBytes = 75
 	)
-	baseRaw, err := marshalResultSnapshot(estEpoch, estFenceID, snap)
-	if err != nil {
-		return ResultSnapshot{}, err
+	curSize := estEnvelopeBytes
+	if len(snap.Pending) > 0 {
+		curSize += 13
+		for id, st := range snap.Pending {
+			curSize += storedOperatorResultEntryJSONBytes(id, st)
+		}
+		if curSize > maxResultStorePayloadBytes {
+			baseRaw, err := marshalResultSnapshot(estEpoch, estFenceID, snap)
+			if err != nil {
+				return ResultSnapshot{}, err
+			}
+			if len(baseRaw) > maxResultStorePayloadBytes {
+				return ResultSnapshot{}, fmt.Errorf("%w: durable pending results %d bytes > %d",
+					ErrResultStoreQuotaExceeded, len(baseRaw), maxResultStorePayloadBytes)
+			}
+			curSize = len(baseRaw)
+		}
 	}
-	if len(baseRaw) > maxResultStorePayloadBytes {
-		return ResultSnapshot{}, fmt.Errorf("%w: durable pending results %d bytes > %d",
-			ErrResultStoreQuotaExceeded, len(baseRaw), maxResultStorePayloadBytes)
-	}
-	curSize := len(baseRaw)
+	var (
+		addedLast    []string
+		addedNDPend  []string
+		hasLastField bool
+		hasPendField = len(snap.Pending) > 0
+	)
 
 	for i := len(a.resultOrder) - 1; i >= 0; i-- {
 		if len(snap.Pending)+len(snap.Last) >= capLimit {
@@ -588,15 +958,16 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 			continue
 		}
 		st := toStoredOperatorResult(lr.res, lr.fenceSeq, true)
-		entryRaw, merr := json.Marshal(st)
-		if merr != nil {
-			continue
+		estDelta := storedOperatorResultEntryJSONBytes(id, st)
+		if !hasLastField {
+			estDelta += 18
 		}
-		estDelta := len(id) + len(entryRaw) + 8
 		if curSize+estDelta > maxResultStorePayloadBytes {
 			break
 		}
 		snap.Last[id] = st
+		addedLast = append(addedLast, id)
+		hasLastField = true
 		curSize += estDelta
 	}
 
@@ -613,15 +984,16 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 			continue
 		}
 		st := toStoredOperatorResult(pr.res, pr.fenceSeq, false)
-		entryRaw, merr := json.Marshal(st)
-		if merr != nil {
-			continue
+		estDelta := storedOperatorResultEntryJSONBytes(id, st)
+		if !hasPendField {
+			estDelta += 14
 		}
-		estDelta := len(id) + len(entryRaw) + 8
 		if curSize+estDelta > maxResultStorePayloadBytes {
 			break
 		}
 		snap.Pending[id] = st
+		addedNDPend = append(addedNDPend, id)
+		hasPendField = true
 		curSize += estDelta
 	}
 
@@ -633,24 +1005,27 @@ func (a *Agent) buildBoundedStoreSnapshotLocked(candidateID string, candidate *t
 		if len(exact) <= maxResultStorePayloadBytes {
 			break
 		}
+		excess := len(exact) - maxResultStorePayloadBytes
 		trimmed := false
-		for i := 0; i < len(a.resultOrder); i++ {
-			id := a.resultOrder[i]
+		for len(addedNDPend) > 0 && excess > 0 {
+			id := addedNDPend[len(addedNDPend)-1]
+			addedNDPend = addedNDPend[:len(addedNDPend)-1]
 			if st, ok := snap.Pending[id]; ok && !st.Durable {
+				excess -= storedOperatorResultEntryJSONBytes(id, st)
 				delete(snap.Pending, id)
 				trimmed = true
-				break
 			}
 		}
 		if trimmed {
 			continue
 		}
-		for i := 0; i < len(a.resultOrder); i++ {
-			id := a.resultOrder[i]
-			if _, ok := snap.Last[id]; ok {
+		for len(addedLast) > 0 && excess > 0 {
+			id := addedLast[len(addedLast)-1]
+			addedLast = addedLast[:len(addedLast)-1]
+			if st, ok := snap.Last[id]; ok {
+				excess -= storedOperatorResultEntryJSONBytes(id, st)
 				delete(snap.Last, id)
 				trimmed = true
-				break
 			}
 		}
 		if !trimmed {
@@ -671,7 +1046,7 @@ func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID st
 		}
 		cur, ok := a.pendingResults[id]
 		if !ok || cur == nil || cur.res == nil ||
-			!sameResult(cur.res, saved.toProto()) {
+			!sameStoredResult(saved, cur.res) {
 			drifted = true
 		}
 	}
@@ -681,16 +1056,16 @@ func (a *Agent) reconcileSavedSnapshotLocked(snap ResultSnapshot, skipDriftID st
 		}
 		st, ok := snap.Pending[id]
 		pr.storeHasPending = ok
-		pr.persisted = ok && sameResult(st.toProto(), pr.res)
+		pr.persisted = ok && sameStoredResult(st, pr.res)
 	}
 	for id, lr := range a.lastResults {
 		if lr == nil || lr.res == nil {
 			continue
 		}
 		stLast, okLast := snap.Last[id]
-		inLast := okLast && sameResult(stLast.toProto(), lr.res)
+		inLast := okLast && sameStoredResult(stLast, lr.res)
 		stPend, okPend := snap.Pending[id]
-		inPend := okPend && sameResult(stPend.toProto(), lr.res)
+		inPend := okPend && sameStoredResult(stPend, lr.res)
 		lr.persisted = inLast || inPend
 	}
 	return drifted
@@ -742,6 +1117,10 @@ func (a *Agent) markResultDeliveredInMemory(instanceID string, res *tunnelv1.Ope
 	}
 	needFlush := cur.persisted || cur.storeHasPending
 	delete(a.pendingResults, instanceID)
+	a.evictCursor0 = 0
+	a.evictCursor2 = 0
+	a.syncAmbiguousStopIDLocked(instanceID)
+	a.updateTrackedLensLocked()
 	return needFlush
 }
 
@@ -749,6 +1128,177 @@ func (a *Agent) markResultDelivered(instanceID string, res *tunnelv1.OperationRe
 	if a.markResultDeliveredInMemory(instanceID, res) {
 		a.persistPendingBestEffort(a.leaderContext())
 	}
+}
+
+type replayPlanEntry struct {
+	instanceID  string
+	fromPending bool
+}
+
+func (a *Agent) peekFirstReplayItem(includeLast bool) (operatorReplayItem, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.pendingResults) == 0 && (!includeLast || len(a.lastResults) == 0) {
+		return operatorReplayItem{}, false
+	}
+	var (
+		minDurPend   string
+		minOtherPend string
+	)
+	for id, pr := range a.pendingResults {
+		if pr == nil || pr.res == nil || pr.ambiguousStopErr {
+			continue
+		}
+		if pr.durableRequired {
+			if minDurPend == "" || id < minDurPend {
+				minDurPend = id
+			}
+		} else if minDurPend == "" && (minOtherPend == "" || id < minOtherPend) {
+			minOtherPend = id
+		}
+	}
+	if minDurPend != "" {
+		return operatorReplayItem{instanceID: minDurPend, res: cloneOperationResult(a.pendingResults[minDurPend].res)}, true
+	}
+	var (
+		minDurLast   string
+		minOtherLast string
+	)
+	if includeLast {
+		for id, lr := range a.lastResults {
+			if lr == nil || lr.res == nil || lr.ambiguousStopErr {
+				continue
+			}
+			if _, inPend := a.pendingResults[id]; inPend {
+				continue
+			}
+			if lr.durableRequired {
+				if minDurLast == "" || id < minDurLast {
+					minDurLast = id
+				}
+			} else if minDurLast == "" && minOtherPend == "" && (minOtherLast == "" || id < minOtherLast) {
+				minOtherLast = id
+			}
+		}
+	}
+	if minDurLast != "" {
+		return operatorReplayItem{instanceID: minDurLast, res: cloneOperationResult(a.lastResults[minDurLast].res)}, true
+	}
+	if minOtherPend != "" {
+		return operatorReplayItem{instanceID: minOtherPend, res: cloneOperationResult(a.pendingResults[minOtherPend].res)}, true
+	}
+	if includeLast && minOtherLast != "" {
+		return operatorReplayItem{instanceID: minOtherLast, res: cloneOperationResult(a.lastResults[minOtherLast].res)}, true
+	}
+	return operatorReplayItem{}, false
+}
+
+func (a *Agent) snapshotReplayPlanAfter(includeLast bool, skipID string, skipRes *tunnelv1.OperationResult) []replayPlanEntry {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.pendingResults) == 0 && (!includeLast || len(a.lastResults) == 0) {
+		return nil
+	}
+	var (
+		durablePendIDs []string
+		durableLastIDs []string
+		otherPendIDs   []string
+		otherLastIDs   []string
+	)
+	for id, pr := range a.pendingResults {
+		if pr == nil || pr.res == nil || pr.ambiguousStopErr {
+			continue
+		}
+		if id == skipID && skipRes != nil && sameResult(pr.res, skipRes) {
+			continue
+		}
+		if pr.durableRequired {
+			durablePendIDs = append(durablePendIDs, id)
+		} else {
+			otherPendIDs = append(otherPendIDs, id)
+		}
+	}
+	if includeLast {
+		for id, lr := range a.lastResults {
+			if lr == nil || lr.res == nil || lr.ambiguousStopErr {
+				continue
+			}
+			if _, inPend := a.pendingResults[id]; inPend {
+				continue
+			}
+			if id == skipID && skipRes != nil && sameResult(lr.res, skipRes) {
+				continue
+			}
+			if lr.durableRequired {
+				durableLastIDs = append(durableLastIDs, id)
+			} else {
+				otherLastIDs = append(otherLastIDs, id)
+			}
+		}
+	}
+	total := len(durablePendIDs) + len(durableLastIDs) + len(otherPendIDs) + len(otherLastIDs)
+	if total == 0 {
+		return nil
+	}
+	sort.Strings(durablePendIDs)
+	sort.Strings(durableLastIDs)
+	sort.Strings(otherPendIDs)
+	sort.Strings(otherLastIDs)
+	out := make([]replayPlanEntry, 0, total)
+	appendPlan := func(ids []string, fromPending bool) {
+		for _, id := range ids {
+			out = append(out, replayPlanEntry{instanceID: id, fromPending: fromPending})
+		}
+	}
+	appendPlan(durablePendIDs, true)
+	appendPlan(durableLastIDs, false)
+	appendPlan(otherPendIDs, true)
+	appendPlan(otherLastIDs, false)
+	return out
+}
+
+func (a *Agent) cloneReplayEntryWithSender(instanceID string, fromPending bool, skipID string, skipRes *tunnelv1.OperationResult) (*tunnelv1.OperationResult, Sender) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.sender == nil {
+		return nil, nil
+	}
+	var tr *trackedOperatorResult
+	if fromPending {
+		tr = a.pendingResults[instanceID]
+	} else {
+		if _, inPend := a.pendingResults[instanceID]; inPend {
+			return nil, a.sender
+		}
+		tr = a.lastResults[instanceID]
+	}
+	if tr == nil || tr.res == nil || tr.ambiguousStopErr {
+		return nil, a.sender
+	}
+	if instanceID == skipID && skipRes != nil && sameResult(tr.res, skipRes) {
+		return nil, a.sender
+	}
+	return cloneOperationResult(tr.res), a.sender
+}
+
+func (a *Agent) sendToSender(parent context.Context, s Sender, msg *tunnelv1.AgentMessage) error {
+	if err := parent.Err(); err != nil {
+		return err
+	}
+	if s == nil {
+		return errors.New("operator sender is not connected")
+	}
+	ctx := parent
+	if deadline, ok := parent.Deadline(); !ok || time.Until(deadline) > 10*time.Second {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(parent, 10*time.Second)
+		defer cancel()
+	}
+	if err := s.Send(ctx, msg); err != nil {
+		a.logger.Debug("message not delivered; reconcile/replay will catch up", "error", err)
+		return err
+	}
+	return nil
 }
 
 func (a *Agent) snapshotReplay(includeLast bool) []operatorReplayItem {
@@ -814,14 +1364,5 @@ func (a *Agent) sendWithErr(parent context.Context, msg *tunnelv1.AgentMessage) 
 	a.mu.Lock()
 	s := a.sender
 	a.mu.Unlock()
-	if s == nil {
-		return errors.New("operator sender is not connected")
-	}
-	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
-	defer cancel()
-	if err := s.Send(ctx, msg); err != nil {
-		a.logger.Debug("message not delivered; reconcile/replay will catch up", "error", err)
-		return err
-	}
-	return nil
+	return a.sendToSender(parent, s, msg)
 }

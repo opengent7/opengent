@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/opengent7/opengent/server/internal/migrationlease"
@@ -68,6 +69,10 @@ type Sender interface {
 	Send(ctx context.Context, msg *tunnelv1.AgentMessage) error
 }
 
+type sessionReconnector interface {
+	Reconnect() bool
+}
+
 const (
 	StateRunning  = "running"
 	StateStopped  = "stopped"
@@ -89,7 +94,66 @@ type pendingWithdrawal struct {
 	fenceSeq  uint64
 }
 
-const maxTrackedOperatorResults = 4096
+const (
+	maxTrackedOperatorResults      = 4096
+	maxMigrationControlConcurrency = 16
+	maxMigrationPerInstanceQueue   = 64
+	maxMigrationGlobalQueue        = 1024
+	maxPendingRevokeFences         = 4096
+	defaultMigrationRejectFallback = 50 * time.Millisecond
+)
+
+type migrationTaskKind uint8
+
+const (
+	migrationTaskNonCritical migrationTaskKind = iota
+	migrationTaskLeaseSync
+	migrationTaskLeaseRevoke
+)
+
+type migrationLeaseKey struct {
+	instanceID string
+	leaseID    string
+}
+
+type instanceRevokeOverflow struct {
+	maxFence      uint64
+	singleLeaseID string
+	multiLease    bool
+}
+
+type walLoadedSummary struct {
+	revokedFences      map[migrationLeaseKey]uint64
+	activeMaxFence     map[migrationLeaseKey]uint64
+	instActiveMinFence map[string]uint64
+	globalActiveMin    uint64
+}
+
+type migrationBarrierHandle struct {
+	leaseID string
+	done    chan struct{}
+	err     error
+}
+
+type migrationOpBarrier struct {
+	tailDone   <-chan struct{}
+	leaseSyncs []*migrationBarrierHandle
+}
+
+type migrationControlTask struct {
+	kind     migrationTaskKind
+	leaseID  string
+	fenceSeq uint64
+	run      func() error
+	barrier  *migrationBarrierHandle
+}
+
+type migrationInstanceQueue struct {
+	tasks      []*migrationControlTask
+	tail       *migrationBarrierHandle
+	leaseSyncs []*migrationBarrierHandle
+	active     bool
+}
 
 type trackedOperatorResult struct {
 	res                   *tunnelv1.OperationResult
@@ -137,23 +201,52 @@ type Agent struct {
 	storeMu     sync.Mutex
 	resultStore ResultStore
 
-	mu                 sync.Mutex
-	leaderCtx          context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
-	sender             Sender
-	locks              map[string]*instanceLock
-	ensuring           map[string][]*inFlightEnsure
-	pendingWithdrawals map[string]pendingWithdrawal
-	pendingResults     map[string]*trackedOperatorResult
-	lastResults        map[string]*trackedOperatorResult
-	storePendingIDs    map[string]struct{}
-	resultOrder        []string
-	maxTracked         int
-	migrationLeases    *MigrationLeaseStore
-	sealProber         StorageSealProber
-	volumeSealer       SourceVolumeSealer
-	wgMu               sync.Mutex
-	wg                 sync.WaitGroup
-	reconcileMu        sync.RWMutex
+	mu                       sync.Mutex
+	leaderCtx                context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
+	sender                   Sender
+	locks                    map[string]*instanceLock
+	ensuring                 map[string][]*inFlightEnsure
+	pendingWithdrawals       map[string]pendingWithdrawal
+	pendingResults           map[string]*trackedOperatorResult
+	lastResults              map[string]*trackedOperatorResult
+	storePendingIDs          map[string]struct{}
+	resultOrder              []string
+	resultOrderSet           map[string]struct{}
+	evictCursor0             int
+	evictCursor1             int
+	evictCursor2             int
+	trackedPendLen           int
+	trackedLastLen           int
+	trackedOrderLen          int
+	ambiguousStopIDs         map[string]struct{}
+	maxTracked               int
+	migrationLeases          *MigrationLeaseStore
+	sealProber               StorageSealProber
+	volumeSealer             SourceVolumeSealer
+	migControlLimit          int
+	migPerInstanceLimit      int
+	migGlobalLimit           int
+	migRejectLimit           int
+	migRejectFallbackTimeout time.Duration
+	migQueues                map[string]*migrationInstanceQueue
+	migReady                 []string
+	migReadyHead             int
+	migQueuedTotal           int
+	migWorkers               int
+	migRejectWorkers         int
+	migRejectQueue           []func()
+	migRejectHead            int
+	migRejectSenderWedged    bool
+	migRejectDrops           atomic.Int64
+	pendingRevokeLimit       int
+	pendingRevokeFences      map[migrationLeaseKey]uint64
+	pendingRevokeOverflow    map[string]instanceRevokeOverflow
+	pendingRevokeGlobalFence uint64
+	pendingRevokeGlobalKey   migrationLeaseKey
+	pendingRevokeGlobalMulti bool
+	wgMu                     sync.Mutex
+	wg                       sync.WaitGroup
+	reconcileMu              sync.RWMutex
 
 	egressPolicy func(*tunnelv1.EgressPolicy)
 	egressProxy  func(context.Context) string
@@ -256,6 +349,9 @@ func (a *Agent) leaderContext() context.Context {
 }
 
 func (a *Agent) OnConnected() {
+	a.mu.Lock()
+	a.migRejectSenderWedged = false
+	a.mu.Unlock()
 	lctx := a.leaderContext()
 	a.wgMu.Lock()
 	if lctx.Err() != nil {
@@ -278,20 +374,47 @@ func (a *Agent) OnConnected() {
 }
 
 func (a *Agent) ReplayResults(ctx context.Context, includeLast bool) {
+	if ctx.Err() != nil {
+		return
+	}
+	a.mu.Lock()
+	hasSender := a.sender != nil
+	a.mu.Unlock()
+	if !hasSender {
+		return
+	}
 	needPersist := false
 	defer func() {
 		if needPersist {
 			a.persistPendingBestEffort(a.leaderContext())
 		}
 	}()
-	for _, item := range a.snapshotReplay(includeLast) {
+	first, ok := a.peekFirstReplayItem(includeLast)
+	if !ok {
+		return
+	}
+	if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: first.res}}); err != nil {
+		return
+	}
+	if a.markResultDeliveredInMemory(first.instanceID, first.res) {
+		needPersist = true
+	}
+	for _, entry := range a.snapshotReplayPlanAfter(includeLast, first.instanceID, first.res) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := a.sendWithErr(ctx, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: item.res}}); err == nil {
-			if a.markResultDeliveredInMemory(item.instanceID, item.res) {
-				needPersist = true
-			}
+		res, s := a.cloneReplayEntryWithSender(entry.instanceID, entry.fromPending, first.instanceID, first.res)
+		if s == nil {
+			return
+		}
+		if res == nil {
+			continue
+		}
+		if err := a.sendToSender(ctx, s, &tunnelv1.AgentMessage{Payload: &tunnelv1.AgentMessage_Result{Result: res}}); err != nil {
+			return
+		}
+		if a.markResultDeliveredInMemory(entry.instanceID, res) {
+			needPersist = true
 		}
 	}
 }
@@ -306,6 +429,11 @@ func (a *Agent) SetSender(s Sender) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sender = s
+	a.migRejectSenderWedged = false
+}
+
+func (a *Agent) MigrationRejectDrops() int64 {
+	return a.migRejectDrops.Load()
 }
 
 func (a *Agent) Wait() {
@@ -357,6 +485,577 @@ func (a *Agent) tryLockInstance(instanceID string) (func(), bool) {
 		l.mu.Unlock()
 		release()
 	}, true
+}
+
+func (a *Agent) migrationControlLimit() int {
+	if a.migControlLimit > 0 {
+		return a.migControlLimit
+	}
+	return maxMigrationControlConcurrency
+}
+
+func (a *Agent) migrationPerInstanceQueueLimit() int {
+	if a.migPerInstanceLimit > 0 {
+		return a.migPerInstanceLimit
+	}
+	return maxMigrationPerInstanceQueue
+}
+
+func (a *Agent) migrationGlobalQueueLimit() int {
+	if a.migGlobalLimit > 0 {
+		return a.migGlobalLimit
+	}
+	return maxMigrationGlobalQueue
+}
+
+func (a *Agent) migrationRejectQueueLimit() int {
+	if a.migRejectLimit > 0 {
+		return a.migRejectLimit
+	}
+	return max(a.migrationControlLimit()*8, 64)
+}
+
+func (a *Agent) migrationRejectFallbackTimeout() time.Duration {
+	if a.migRejectFallbackTimeout > 0 {
+		return a.migRejectFallbackTimeout
+	}
+	return defaultMigrationRejectFallback
+}
+
+func (a *Agent) pendingRevokeCap() int {
+	if a.pendingRevokeLimit > 0 {
+		return a.pendingRevokeLimit
+	}
+	return maxPendingRevokeFences
+}
+
+func fenceCoversPending(fenceSeq, pendingFence uint64, isRevoke bool) bool {
+	return (isRevoke && fenceSeq >= pendingFence) || (!isRevoke && fenceSeq > pendingFence)
+}
+
+func (a *Agent) recordPendingRevokeLocked(instanceID, leaseID string, fenceSeq uint64) {
+	if instanceID == "" || leaseID == "" || fenceSeq == 0 {
+		return
+	}
+	limit := a.pendingRevokeCap()
+	if a.pendingRevokeFences == nil {
+		a.pendingRevokeFences = map[migrationLeaseKey]uint64{}
+	}
+	key := migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}
+	if cur, exists := a.pendingRevokeFences[key]; exists {
+		if fenceSeq > cur {
+			a.pendingRevokeFences[key] = fenceSeq
+		}
+		return
+	}
+	if len(a.pendingRevokeFences) < limit {
+		a.pendingRevokeFences[key] = fenceSeq
+		return
+	}
+	if a.pendingRevokeOverflow == nil {
+		a.pendingRevokeOverflow = map[string]instanceRevokeOverflow{}
+	}
+	if ov, exists := a.pendingRevokeOverflow[instanceID]; exists {
+		if fenceSeq > ov.maxFence {
+			ov.maxFence = fenceSeq
+		}
+		if !ov.multiLease && ov.singleLeaseID != leaseID {
+			ov.singleLeaseID = ""
+			ov.multiLease = true
+		}
+		a.pendingRevokeOverflow[instanceID] = ov
+		return
+	}
+	if len(a.pendingRevokeOverflow) < limit {
+		a.pendingRevokeOverflow[instanceID] = instanceRevokeOverflow{
+			maxFence:      fenceSeq,
+			singleLeaseID: leaseID,
+		}
+		return
+	}
+	if a.pendingRevokeGlobalFence == 0 {
+		a.pendingRevokeGlobalFence = fenceSeq
+		a.pendingRevokeGlobalKey = key
+		a.pendingRevokeGlobalMulti = false
+		return
+	}
+	if fenceSeq > a.pendingRevokeGlobalFence {
+		a.pendingRevokeGlobalFence = fenceSeq
+	}
+	if !a.pendingRevokeGlobalMulti && a.pendingRevokeGlobalKey != key {
+		a.pendingRevokeGlobalKey = migrationLeaseKey{}
+		a.pendingRevokeGlobalMulti = true
+	}
+}
+
+func (a *Agent) recordPendingRevoke(instanceID, leaseID string, fenceSeq uint64) {
+	a.mu.Lock()
+	a.recordPendingRevokeLocked(instanceID, leaseID, fenceSeq)
+	a.mu.Unlock()
+}
+
+func (a *Agent) clearPendingRevokeIfCovered(instanceID, leaseID string, fenceSeq uint64, isRevoke bool) {
+	if instanceID == "" || leaseID == "" || fenceSeq == 0 {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	key := migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}
+	if cur, ok := a.pendingRevokeFences[key]; ok && fenceCoversPending(fenceSeq, cur, isRevoke) {
+		delete(a.pendingRevokeFences, key)
+	}
+	if ov, ok := a.pendingRevokeOverflow[instanceID]; ok && !ov.multiLease && ov.singleLeaseID == leaseID && fenceCoversPending(fenceSeq, ov.maxFence, isRevoke) {
+		delete(a.pendingRevokeOverflow, instanceID)
+	}
+	if a.pendingRevokeGlobalFence > 0 && !a.pendingRevokeGlobalMulti && a.pendingRevokeGlobalKey == key && fenceCoversPending(fenceSeq, a.pendingRevokeGlobalFence, isRevoke) {
+		a.pendingRevokeGlobalFence = 0
+		a.pendingRevokeGlobalKey = migrationLeaseKey{}
+		a.pendingRevokeGlobalMulti = false
+	}
+}
+
+func (a *Agent) reconcilePendingRevokesFromWAL(summary walLoadedSummary) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, pendingFence := range a.pendingRevokeFences {
+		if summary.revokedFences[key] >= pendingFence || summary.activeMaxFence[key] > pendingFence {
+			delete(a.pendingRevokeFences, key)
+		}
+	}
+	for instID, ov := range a.pendingRevokeOverflow {
+		if !ov.multiLease {
+			key := migrationLeaseKey{instanceID: instID, leaseID: ov.singleLeaseID}
+			if summary.revokedFences[key] >= ov.maxFence || summary.activeMaxFence[key] > ov.maxFence {
+				delete(a.pendingRevokeOverflow, instID)
+			}
+			continue
+		}
+		if minActive := summary.instActiveMinFence[instID]; minActive > 0 && minActive <= ov.maxFence {
+			continue
+		}
+		hasPendingForInst := false
+		for key := range a.pendingRevokeFences {
+			if key.instanceID == instID {
+				hasPendingForInst = true
+				break
+			}
+		}
+		if !hasPendingForInst {
+			delete(a.pendingRevokeOverflow, instID)
+		}
+	}
+	if a.pendingRevokeGlobalFence > 0 {
+		if !a.pendingRevokeGlobalMulti {
+			key := a.pendingRevokeGlobalKey
+			if summary.revokedFences[key] >= a.pendingRevokeGlobalFence || summary.activeMaxFence[key] > a.pendingRevokeGlobalFence {
+				a.pendingRevokeGlobalFence = 0
+				a.pendingRevokeGlobalKey = migrationLeaseKey{}
+				a.pendingRevokeGlobalMulti = false
+			}
+		} else if len(a.pendingRevokeFences) == 0 && len(a.pendingRevokeOverflow) == 0 &&
+			(summary.globalActiveMin == 0 || summary.globalActiveMin > a.pendingRevokeGlobalFence) {
+			a.pendingRevokeGlobalFence = 0
+			a.pendingRevokeGlobalKey = migrationLeaseKey{}
+			a.pendingRevokeGlobalMulti = false
+		}
+	}
+}
+
+func (a *Agent) pendingRevokeFenceLocked(instanceID, leaseID string) uint64 {
+	var fence uint64
+	if a.pendingRevokeGlobalFence > fence {
+		fence = a.pendingRevokeGlobalFence
+	}
+	if ov, ok := a.pendingRevokeOverflow[instanceID]; ok && ov.maxFence > fence {
+		fence = ov.maxFence
+	}
+	if leaseID != "" {
+		if leaseFence := a.pendingRevokeFences[migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}]; leaseFence > fence {
+			fence = leaseFence
+		}
+	}
+	return fence
+}
+
+func (a *Agent) pendingRevokeFence(instanceID, leaseID string) uint64 {
+	a.mu.Lock()
+	fence := a.pendingRevokeFenceLocked(instanceID, leaseID)
+	a.mu.Unlock()
+	return fence
+}
+
+func (a *Agent) pendingRevokeBlockReason(instanceID, leaseID string, fenceSeq uint64) string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.pendingRevokeGlobalFence > 0 && (fenceSeq == 0 || fenceSeq <= a.pendingRevokeGlobalFence) {
+		return fmt.Sprintf("migration lease revocation global watermark overflow (fence %d); refusing operation", a.pendingRevokeGlobalFence)
+	}
+	if ov, ok := a.pendingRevokeOverflow[instanceID]; ok && ov.maxFence > 0 && (fenceSeq == 0 || fenceSeq <= ov.maxFence) {
+		return fmt.Sprintf("migration lease revocation backlog overflow (fence %d) for instance %s; refusing operation", ov.maxFence, instanceID)
+	}
+	if leaseID != "" {
+		if pendingFence := a.pendingRevokeFences[migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}]; pendingFence > 0 && (fenceSeq == 0 || fenceSeq <= pendingFence) {
+			return fmt.Sprintf("unpersisted migration lease revocation (fence %d) for lease %s; refusing operation", pendingFence, leaseID)
+		}
+	}
+	return ""
+}
+
+func (a *Agent) migrationTaskContext(sessionCtx context.Context) (context.Context, func()) {
+	if sessionCtx == nil {
+		sessionCtx = context.Background()
+	}
+	lctx := a.leaderContext()
+	if lctx == nil || lctx == context.Background() || lctx == sessionCtx {
+		return sessionCtx, func() {}
+	}
+	if lctx.Err() != nil {
+		return lctx, func() {}
+	}
+	if sessionCtx.Err() != nil {
+		return sessionCtx, func() {}
+	}
+	ctx, cancel := context.WithCancel(sessionCtx)
+	stop := context.AfterFunc(lctx, cancel)
+	return ctx, func() {
+		stop()
+		cancel()
+	}
+}
+
+func (a *Agent) migrationBarrier(instanceID string) migrationOpBarrier {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var b migrationOpBarrier
+	if q := a.migQueues[instanceID]; q != nil {
+		if q.tail != nil {
+			b.tailDone = q.tail.done
+		}
+		if len(q.leaseSyncs) > 0 {
+			b.leaseSyncs = append([]*migrationBarrierHandle(nil), q.leaseSyncs...)
+		}
+	}
+	return b
+}
+
+func (a *Agent) logMigrationRejectDrop(ctx context.Context, reason string) {
+	if a.logger != nil {
+		a.logger.WarnContext(ctx, "migration control reject queue saturated; failed to deliver error response", "reason", reason, "drops", a.migRejectDrops.Load())
+	}
+}
+
+func (a *Agent) dispatchMigrationReject(sessionCtx context.Context, msg *tunnelv1.AgentMessage) {
+	if msg == nil {
+		return
+	}
+	if sessionCtx == nil {
+		sessionCtx = context.Background()
+	}
+	lctx := a.leaderContext()
+	if lctx.Err() != nil || sessionCtx.Err() != nil {
+		return
+	}
+	a.wgMu.Lock()
+	if lctx.Err() != nil || sessionCtx.Err() != nil {
+		a.wgMu.Unlock()
+		return
+	}
+	a.mu.Lock()
+	limit := a.migrationControlLimit()
+	maxRejectBacklog := a.migrationRejectQueueLimit()
+	if len(a.migRejectQueue)-a.migRejectHead >= maxRejectBacklog {
+		s := a.sender
+		wedged := a.migRejectSenderWedged
+		fallbackTimeout := a.migrationRejectFallbackTimeout()
+		a.mu.Unlock()
+		a.wgMu.Unlock()
+		if s == nil {
+			a.migRejectDrops.Add(1)
+			a.logMigrationRejectDrop(sessionCtx, "sender disconnected")
+			return
+		}
+		if !wedged {
+			baseCtx, cleanup := a.migrationTaskContext(sessionCtx)
+			fctx, fcancel := context.WithTimeout(baseCtx, fallbackTimeout)
+			err := s.Send(fctx, msg)
+			fcancel()
+			cleanup()
+			if err == nil {
+				return
+			}
+			a.mu.Lock()
+			if a.sender == s {
+				a.migRejectSenderWedged = true
+			}
+			a.mu.Unlock()
+			a.migRejectDrops.Add(1)
+			a.logMigrationRejectDrop(sessionCtx, err.Error())
+			if rc, ok := s.(sessionReconnector); ok {
+				rc.Reconnect()
+			}
+			return
+		}
+		a.migRejectDrops.Add(1)
+		a.logMigrationRejectDrop(sessionCtx, "sender wedged while reject queue saturated")
+		if rc, ok := s.(sessionReconnector); ok {
+			rc.Reconnect()
+		}
+		return
+	}
+	a.migRejectQueue = append(a.migRejectQueue, func() {
+		ctx, cleanup := a.migrationTaskContext(sessionCtx)
+		defer cleanup()
+		if err := a.sendMigrationMsgErr(ctx, msg); err == nil {
+			a.mu.Lock()
+			a.migRejectSenderWedged = false
+			a.mu.Unlock()
+		}
+	})
+	spawn := a.migRejectWorkers < limit
+	if spawn {
+		a.migRejectWorkers++
+		a.wg.Add(1)
+	}
+	a.mu.Unlock()
+	a.wgMu.Unlock()
+	if spawn {
+		go a.runMigrationRejectWorker()
+	}
+}
+
+func (a *Agent) runMigrationRejectWorker() {
+	exitedCleanly := false
+	defer func() {
+		if !exitedCleanly {
+			a.mu.Lock()
+			a.migRejectWorkers--
+			a.mu.Unlock()
+		}
+		a.wg.Done()
+	}()
+	for {
+		a.mu.Lock()
+		if a.migRejectHead >= len(a.migRejectQueue) {
+			a.migRejectQueue = a.migRejectQueue[:0]
+			a.migRejectHead = 0
+			a.migRejectSenderWedged = false
+			a.migRejectWorkers--
+			exitedCleanly = true
+			a.mu.Unlock()
+			return
+		}
+		fn := a.migRejectQueue[a.migRejectHead]
+		a.migRejectQueue[a.migRejectHead] = nil
+		a.migRejectHead++
+		if a.migRejectHead >= len(a.migRejectQueue) {
+			a.migRejectQueue = a.migRejectQueue[:0]
+			a.migRejectHead = 0
+		} else if a.migRejectHead >= 64 && a.migRejectHead*2 >= len(a.migRejectQueue) {
+			n := copy(a.migRejectQueue, a.migRejectQueue[a.migRejectHead:])
+			clear(a.migRejectQueue[n:])
+			a.migRejectQueue = a.migRejectQueue[:n]
+			a.migRejectHead = 0
+		}
+		a.mu.Unlock()
+		fn()
+	}
+}
+
+func (a *Agent) enqueueMigrationControl(sessionCtx context.Context, instanceID, leaseID string, fenceSeq uint64, kind migrationTaskKind, fn func(syncCtx, replyCtx context.Context) error) bool {
+	if sessionCtx == nil {
+		sessionCtx = context.Background()
+	}
+	lctx := a.leaderContext()
+	if lctx.Err() != nil {
+		return true
+	}
+	if kind == migrationTaskNonCritical && sessionCtx.Err() != nil {
+		return true
+	}
+	barrier := &migrationBarrierHandle{leaseID: leaseID, done: make(chan struct{})}
+	task := &migrationControlTask{
+		kind:     kind,
+		leaseID:  leaseID,
+		fenceSeq: fenceSeq,
+		barrier:  barrier,
+		run: func() error {
+			if kind == migrationTaskNonCritical {
+				taskCtx, cleanup := a.migrationTaskContext(sessionCtx)
+				defer cleanup()
+				if err := taskCtx.Err(); err != nil {
+					return err
+				}
+				return fn(taskCtx, taskCtx)
+			}
+			curLeader := a.leaderContext()
+			if err := curLeader.Err(); err != nil {
+				return err
+			}
+			replyCtx, cleanup := a.migrationTaskContext(sessionCtx)
+			defer cleanup()
+			return fn(curLeader, replyCtx)
+		},
+	}
+	a.wgMu.Lock()
+	if lctx.Err() != nil || (kind == migrationTaskNonCritical && sessionCtx.Err() != nil) {
+		a.wgMu.Unlock()
+		barrier.err = context.Canceled
+		close(barrier.done)
+		return true
+	}
+	a.mu.Lock()
+	perInstLimit := a.migrationPerInstanceQueueLimit()
+	globalLimit := a.migrationGlobalQueueLimit()
+	if kind != migrationTaskNonCritical {
+		perInstLimit *= 2
+		globalLimit *= 2
+	}
+	if a.migQueues == nil {
+		a.migQueues = map[string]*migrationInstanceQueue{}
+	}
+	q := a.migQueues[instanceID]
+	qLen := 0
+	if q != nil {
+		qLen = len(q.tasks)
+	}
+	if qLen >= perInstLimit || a.migQueuedTotal >= globalLimit {
+		if kind == migrationTaskLeaseRevoke {
+			a.recordPendingRevokeLocked(instanceID, leaseID, fenceSeq)
+		}
+		a.mu.Unlock()
+		a.wgMu.Unlock()
+		barrier.err = errors.New("operator migration control queue saturated")
+		close(barrier.done)
+		return false
+	}
+	if q == nil {
+		q = &migrationInstanceQueue{}
+		a.migQueues[instanceID] = q
+	}
+	q.tasks = append(q.tasks, task)
+	q.tail = barrier
+	if kind != migrationTaskNonCritical {
+		q.leaseSyncs = append(q.leaseSyncs, barrier)
+	}
+	a.migQueuedTotal++
+	if !q.active {
+		q.active = true
+		a.migReady = append(a.migReady, instanceID)
+	}
+	readyCount := len(a.migReady) - a.migReadyHead
+	limit := a.migrationControlLimit()
+	spawnWorker := a.migWorkers < limit && readyCount > 0
+	if spawnWorker {
+		a.migWorkers++
+		a.wg.Add(1)
+	}
+	a.mu.Unlock()
+	a.wgMu.Unlock()
+	if spawnWorker {
+		go a.runMigrationControlWorker()
+	}
+	return true
+}
+
+func (a *Agent) finishMigrationTaskLocked(instanceID string, task *migrationControlTask, taskErr error) {
+	if task != nil && task.kind == migrationTaskLeaseRevoke && taskErr != nil && !errors.Is(taskErr, migrationlease.ErrStaleFence) {
+		a.recordPendingRevokeLocked(instanceID, task.leaseID, task.fenceSeq)
+	}
+	cur := a.migQueues[instanceID]
+	if cur == nil {
+		return
+	}
+	if task != nil && task.kind != migrationTaskNonCritical && len(cur.leaseSyncs) > 0 {
+		for i, b := range cur.leaseSyncs {
+			if b == task.barrier {
+				cur.leaseSyncs = append(cur.leaseSyncs[:i], cur.leaseSyncs[i+1:]...)
+				break
+			}
+		}
+	}
+	if len(cur.tasks) > 0 {
+		a.migReady = append(a.migReady, instanceID)
+	} else {
+		delete(a.migQueues, instanceID)
+	}
+}
+
+func (a *Agent) runMigrationControlWorker() {
+	exitedCleanly := false
+	var (
+		hasPrev        bool
+		prevInstanceID string
+		prevTask       *migrationControlTask
+		prevErr        error
+	)
+	defer func() {
+		if !exitedCleanly {
+			a.mu.Lock()
+			if hasPrev {
+				a.finishMigrationTaskLocked(prevInstanceID, prevTask, prevErr)
+			}
+			a.migWorkers--
+			a.mu.Unlock()
+		}
+		a.wg.Done()
+	}()
+	for {
+		a.mu.Lock()
+		if hasPrev {
+			a.finishMigrationTaskLocked(prevInstanceID, prevTask, prevErr)
+			hasPrev = false
+			prevInstanceID = ""
+			prevTask = nil
+			prevErr = nil
+		}
+		if a.migReadyHead >= len(a.migReady) {
+			a.migReady = a.migReady[:0]
+			a.migReadyHead = 0
+			a.migWorkers--
+			exitedCleanly = true
+			a.mu.Unlock()
+			return
+		}
+		instanceID := a.migReady[a.migReadyHead]
+		a.migReady[a.migReadyHead] = ""
+		a.migReadyHead++
+		if a.migReadyHead >= len(a.migReady) {
+			a.migReady = a.migReady[:0]
+			a.migReadyHead = 0
+		} else if a.migReadyHead >= 64 && a.migReadyHead*2 >= len(a.migReady) {
+			n := copy(a.migReady, a.migReady[a.migReadyHead:])
+			clear(a.migReady[n:])
+			a.migReady = a.migReady[:n]
+			a.migReadyHead = 0
+		}
+		q := a.migQueues[instanceID]
+		if q == nil || len(q.tasks) == 0 {
+			delete(a.migQueues, instanceID)
+			a.mu.Unlock()
+			continue
+		}
+		task := q.tasks[0]
+		q.tasks[0] = nil
+		q.tasks = q.tasks[1:]
+		if len(q.tasks) == 0 {
+			q.tasks = nil
+		}
+		a.migQueuedTotal--
+		hasPrev = true
+		prevInstanceID = instanceID
+		prevTask = task
+		a.mu.Unlock()
+
+		var runErr error
+		func() {
+			defer func() {
+				task.barrier.err = runErr
+				close(task.barrier.done)
+			}()
+			runErr = task.run()
+		}()
+		prevErr = runErr
+	}
 }
 
 func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlMessage) {
@@ -494,11 +1193,48 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		migID, migRole, migFenceSeq = m.Delete.GetMigrationId(), m.Delete.GetMigrationLeaseRole(), m.Delete.GetMigrationFenceSeq()
 		delReq := m.Delete
 		preempt = true
+		var prevMig migrationOpBarrier
+		if delReq.GetMigrationLeaseId() != "" || migID != "" {
+			prevMig = a.migrationBarrier(instanceID)
+		}
 		run = func(ctx context.Context) error {
 			if delReq.GetMigrationLeaseId() != "" || migID != "" {
+				if reason := a.pendingRevokeBlockReason(instanceID, delReq.GetMigrationLeaseId(), delReq.GetMigrationFenceSeq()); reason != "" {
+					return &migrationlease.AuthError{Code: "MIGRATION_LEASE_SYNC_FAILED", Msg: reason}
+				}
+				if prevMig.tailDone != nil {
+					select {
+					case <-prevMig.tailDone:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				for _, b := range prevMig.leaseSyncs {
+					select {
+					case <-b.done:
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+					if b.err != nil && !errors.Is(b.err, migrationlease.ErrStaleFence) &&
+						(b.leaseID == "" || b.leaseID == delReq.GetMigrationLeaseId()) {
+						return &migrationlease.AuthError{Code: "MIGRATION_LEASE_SYNC_FAILED", Msg: fmt.Sprintf("preceding migration lease sync failed: %v", b.err)}
+					}
+				}
 				leases := a.ensureMigrationLeases()
 				unlockMigOp := leases.LockInstanceOp(instanceID)
 				defer unlockMigOp()
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				if err := a.leaderContext().Err(); err != nil {
+					return err
+				}
+				if reason := a.pendingRevokeBlockReason(instanceID, delReq.GetMigrationLeaseId(), delReq.GetMigrationFenceSeq()); reason != "" {
+					return &migrationlease.AuthError{Code: "MIGRATION_LEASE_SYNC_FAILED", Msg: reason}
+				}
 				if code, aerr := leases.AuthorizeDelete(delReq); aerr != nil {
 					return &migrationlease.AuthError{Code: code, Msg: aerr.Error()}
 				}
@@ -545,13 +1281,113 @@ func (a *Agent) HandleControl(sessionCtx context.Context, msg *tunnelv1.ControlM
 		a.egressPolicy(m.EgressPolicy)
 		return
 	case *tunnelv1.ControlMessage_SyncMigrationLease:
-		a.handleSyncMigrationLease(sessionCtx, m.SyncMigrationLease)
+		if m.SyncMigrationLease == nil {
+			return
+		}
+		req := m.SyncMigrationLease
+		if req.GetInstanceId() == "" || req.GetMigrationLeaseId() == "" || req.GetMigrationFenceSeq() == 0 {
+			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
+				Payload: &tunnelv1.AgentMessage_SyncMigrationLeaseResult{
+					SyncMigrationLeaseResult: &tunnelv1.SyncMigrationLeaseResult{
+						RequestId: req.GetRequestId(),
+						Ok:        false,
+						ErrorCode: "MIGRATION_LEASE_SYNC_FAILED",
+						Message:   "instance_id, migration_lease_id, and positive migration_fence_seq are required",
+					},
+				},
+			})
+			return
+		}
+		kind := migrationTaskLeaseSync
+		if req.GetRevoke() {
+			kind = migrationTaskLeaseRevoke
+		}
+		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), kind, func(syncCtx, replyCtx context.Context) error {
+			return a.handleSyncMigrationLease(syncCtx, replyCtx, req)
+		}) {
+			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
+				Payload: &tunnelv1.AgentMessage_SyncMigrationLeaseResult{
+					SyncMigrationLeaseResult: &tunnelv1.SyncMigrationLeaseResult{
+						RequestId: req.GetRequestId(),
+						Ok:        false,
+						ErrorCode: "MIGRATION_LEASE_SYNC_FAILED",
+						Message:   "operator migration control queue saturated",
+					},
+				},
+			})
+		}
 		return
 	case *tunnelv1.ControlMessage_ProbeInstanceStorageSeal:
-		a.handleProbeInstanceStorageSeal(sessionCtx, m.ProbeInstanceStorageSeal)
+		if m.ProbeInstanceStorageSeal == nil {
+			return
+		}
+		req := m.ProbeInstanceStorageSeal
+		if req.GetInstanceId() == "" {
+			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
+				Payload: &tunnelv1.AgentMessage_ProbeInstanceStorageSealResult{
+					ProbeInstanceStorageSealResult: &tunnelv1.ProbeInstanceStorageSealResponse{
+						RequestId: req.GetRequestId(),
+						Ok:        false,
+						ErrorCode: "PROBE_FAILED: instance_id is required",
+					},
+				},
+			})
+			return
+		}
+		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), "", 0, migrationTaskNonCritical, func(ctx, _ context.Context) error {
+			a.handleProbeInstanceStorageSeal(ctx, req)
+			return nil
+		}) {
+			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
+				Payload: &tunnelv1.AgentMessage_ProbeInstanceStorageSealResult{
+					ProbeInstanceStorageSealResult: &tunnelv1.ProbeInstanceStorageSealResponse{
+						RequestId: req.GetRequestId(),
+						Ok:        false,
+						ErrorCode: "PROBE_FAILED: operator migration control queue saturated",
+					},
+				},
+			})
+		}
 		return
 	case *tunnelv1.ControlMessage_VerifySourceVolumeSeal:
-		a.handleVerifySourceVolumeSeal(sessionCtx, m.VerifySourceVolumeSeal)
+		if m.VerifySourceVolumeSeal == nil {
+			return
+		}
+		req := m.VerifySourceVolumeSeal
+		if req.GetInstanceId() == "" {
+			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
+				Payload: &tunnelv1.AgentMessage_Result{
+					Result: &tunnelv1.OperationResult{
+						OperationId:        req.GetOperationId(),
+						MigrationId:        req.GetMigrationId(),
+						MigrationLeaseRole: req.GetMigrationLeaseRole(),
+						MigrationFenceSeq:  req.GetMigrationFenceSeq(),
+						Ok:                 false,
+						ErrorCode:          "INVALID_MIGRATION_LEASE_FENCE",
+						Message:            "instance_id, migration_id, migration_lease_id, and positive migration_fence_seq are required",
+					},
+				},
+			})
+			return
+		}
+		if !a.enqueueMigrationControl(sessionCtx, req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq(), migrationTaskNonCritical, func(ctx, _ context.Context) error {
+			a.handleVerifySourceVolumeSeal(ctx, req)
+			return nil
+		}) {
+			a.dispatchMigrationReject(sessionCtx, &tunnelv1.AgentMessage{
+				Payload: &tunnelv1.AgentMessage_Result{
+					Result: &tunnelv1.OperationResult{
+						OperationId:        req.GetOperationId(),
+						MigrationId:        req.GetMigrationId(),
+						MigrationLeaseRole: req.GetMigrationLeaseRole(),
+						MigrationFenceSeq:  req.GetMigrationFenceSeq(),
+						Ok:                 false,
+						ErrorCode:          "MIGRATION_CONTROL_BUSY",
+						Message:            "operator migration control queue saturated",
+					},
+				},
+			})
+		}
 		return
 	default:
 		a.logger.Warn("ignoring unknown control message", "type", fmt.Sprintf("%T", msg.GetPayload()))
