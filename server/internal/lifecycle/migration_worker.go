@@ -265,7 +265,21 @@ func (c *Controller) stepMigrationFreezeAndCapture(ctx context.Context, drv Migr
 	default:
 		res, err := drv.FreezeAndCaptureSource(ctx, mig)
 		if err != nil {
-			return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CAPTURE_FAILED", err.Error())
+			return c.transitionMigrationPhaseWithAudit(ctx, mig, domain.MigrationPhaseRollbackSource, "CAPTURE_FAILED", err.Error(), func(_ sqlc.InstanceTargetMigration) *audit.CloudResourceLifecycleAction {
+				return &audit.CloudResourceLifecycleAction{
+					TenantID:      mig.TenantID,
+					ActionKind:    audit.CloudActionStop,
+					TriggerSource: audit.TriggerMigrationWorker,
+					ActorType:     audit.ActorSystem,
+					ActorID:       "migration_worker",
+					TargetID:      mig.SourceTargetID,
+					InstanceID:    mig.InstanceID,
+					OperationID:   mig.OperationID,
+					MigrationID:   mig.ID,
+					Outcome:       audit.OutcomeFailed,
+					ErrorCode:     "CAPTURE_FAILED",
+				}
+			})
 		}
 		if res.SnapshotID == "" {
 			return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CAPTURE_EMPTY_SNAPSHOT", "capture returned empty snapshot id")
@@ -303,8 +317,30 @@ func (c *Controller) recordMigrationCaptureAndAdvance(ctx context.Context, mig s
 func (c *Controller) stepMigrationProvisionCandidate(ctx context.Context, drv MigrationDriver, mig sqlc.InstanceTargetMigration) error {
 	res, err := drv.ProvisionCandidate(ctx, mig)
 	if err != nil {
-		return c.transitionMigrationPhase(ctx, mig, domain.MigrationPhaseRollbackSource, "CANDIDATE_PROVISION_FAILED", err.Error())
+		return c.transitionMigrationPhaseWithAudit(ctx, mig, domain.MigrationPhaseRollbackSource, "CANDIDATE_PROVISION_FAILED", err.Error(), func(locked sqlc.InstanceTargetMigration) *audit.CloudResourceLifecycleAction {
+			outcome := audit.OutcomeFailed
+			placementID := ""
+			if locked.CandidatePlacementID.Valid && strings.TrimSpace(locked.CandidatePlacementID.String) != "" {
+				outcome = audit.OutcomeUnknownPendingReconcile
+				placementID = strings.TrimSpace(locked.CandidatePlacementID.String)
+			}
+			return &audit.CloudResourceLifecycleAction{
+				TenantID:      locked.TenantID,
+				ActionKind:    audit.CloudActionProvision,
+				TriggerSource: audit.TriggerMigrationWorker,
+				ActorType:     audit.ActorSystem,
+				ActorID:       "migration_worker",
+				TargetID:      locked.DestinationTargetID,
+				InstanceID:    locked.InstanceID,
+				PlacementID:   placementID,
+				OperationID:   locked.OperationID,
+				MigrationID:   locked.ID,
+				Outcome:       outcome,
+				ErrorCode:     "CANDIDATE_PROVISION_FAILED",
+			}
+		})
 	}
+	_, isDefaultDriver := drv.(*DefaultMigrationDriver)
 	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		locked, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
 		if err != nil {
@@ -323,7 +359,7 @@ func (c *Controller) stepMigrationProvisionCandidate(ctx context.Context, drv Mi
 		if res.DestinationNodeLeaseID != "" {
 			destLease = pgtype.Text{String: res.DestinationNodeLeaseID, Valid: true}
 		}
-		_, err = tx.Exec(ctx, `
+		if _, err = tx.Exec(ctx, `
 			UPDATE instance_target_migrations
 			SET candidate_placement_id = coalesce($3, candidate_placement_id),
 			    destination_node_id = coalesce($4, destination_node_id),
@@ -333,8 +369,27 @@ func (c *Controller) stepMigrationProvisionCandidate(ctx context.Context, drv Mi
 			    last_error_message = '',
 			    updated_at = now()
 			WHERE tenant_id = $1 AND id = $2`,
-			mig.TenantID, mig.ID, destPlm, destNode, destLease, string(domain.MigrationPhaseRestoreCandidate))
-		return err
+			mig.TenantID, mig.ID, destPlm, destNode, destLease, string(domain.MigrationPhaseRestoreCandidate)); err != nil {
+			return err
+		}
+		if res.DestinationNodeLeaseID != "" || (!isDefaultDriver && res.DestinationPlacementID != "") {
+			return c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:        locked.TenantID,
+				ActionKind:      audit.CloudActionProvision,
+				TriggerSource:   audit.TriggerMigrationWorker,
+				ActorType:       audit.ActorSystem,
+				ActorID:         "migration_worker",
+				TargetID:        locked.DestinationTargetID,
+				InstanceID:      locked.InstanceID,
+				PlacementID:     res.DestinationPlacementID,
+				OperationID:     locked.OperationID,
+				MigrationID:     locked.ID,
+				BillingState:    audit.BillingStateRunningBilled,
+				ReservedCompute: audit.BoolPtr(true),
+				Outcome:         audit.OutcomeSucceeded,
+			})
+		}
+		return nil
 	})
 }
 
@@ -431,6 +486,23 @@ func (c *Controller) quarantineSourceMigrationLeases(ctx context.Context, mig sq
 					WHERE tenant_id = $1 AND id = $2 AND finished_at IS NULL`,
 					mig.TenantID, l.ID, reason); err != nil {
 					return err
+				}
+				if aerr := c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+					TenantID:      mig.TenantID,
+					ActionKind:    audit.CloudActionRetire,
+					TriggerSource: audit.TriggerMigrationWorker,
+					ActorType:     audit.ActorSystem,
+					ActorID:       "migration_worker",
+					TargetID:      l.TargetID,
+					InstanceID:    mig.InstanceID,
+					OperationID:   mig.OperationID,
+					MigrationID:   mig.ID,
+					FenceSeq:      l.FenceSeq,
+					BillingState:  audit.BillingStateRetiredPendingStop,
+					Outcome:       audit.OutcomeAbortedPostRetirementModified,
+					ErrorCode:     reason,
+				}); aerr != nil {
+					return aerr
 				}
 			}
 		}
@@ -666,6 +738,7 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			}
 		}
 
+		var retiredPlacements []sqlc.SandboxInstancePlacement
 		for _, plm := range placements {
 			if plm.FinishedAt.Valid {
 				continue
@@ -728,6 +801,7 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 				if tag.RowsAffected() != 1 {
 					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_RETIRE_CONFLICT", "active source placement changed concurrently")
 				}
+				retiredPlacements = append(retiredPlacements, plm)
 			}
 		}
 		promotedCount := 0
@@ -762,6 +836,7 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			}
 			promotedCount++
 		}
+		var retiredSourceLeaseFences []int64
 		if isExplicitSnapshot {
 			if len(sourceSealLeases) > 0 {
 				for _, l := range sourceSealLeases {
@@ -780,6 +855,7 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 					if tag.RowsAffected() != 1 {
 						return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_LEASE_CONFLICT", "source seal lease changed concurrently")
 					}
+					retiredSourceLeaseFences = append(retiredSourceLeaseFences, l.FenceSeq)
 				}
 			} else if hasNodeSource {
 				if _, err := q.CreateNodeMigrationLease(ctx, sqlc.CreateNodeMigrationLeaseParams{
@@ -798,6 +874,7 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 				}); err != nil {
 					return err
 				}
+				retiredSourceLeaseFences = append(retiredSourceLeaseFences, 1)
 			}
 		} else {
 			for _, l := range sourceSealLeases {
@@ -815,6 +892,7 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 				if tag.RowsAffected() != 1 {
 					return markMigrationRollbackInTx(ctx, tx, lockedMig, "CUTOVER_SOURCE_LEASE_CONFLICT", "source seal lease changed concurrently")
 				}
+				retiredSourceLeaseFences = append(retiredSourceLeaseFences, l.FenceSeq)
 			}
 		}
 		if promotedCount != 1 {
@@ -867,7 +945,7 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 			return errCutoverVerifyDeadlineExpired
 		}
 		if c.o.Audit != nil {
-			return c.o.Audit.Record(ctx, q, audit.Entry{
+			if err := c.o.Audit.Record(ctx, q, audit.Entry{
 				TenantID:     lockedMig.TenantID,
 				Action:       "completeInstanceTargetMigration",
 				ResourceType: "instance",
@@ -881,7 +959,49 @@ func (c *Controller) stepMigrationAtomicCutover(ctx context.Context, mig sqlc.In
 					"destination_generation": lockedMig.DestinationGeneration,
 					"activation_mode":        lockedMig.ActivationMode,
 				},
-			})
+			}); err != nil {
+				return err
+			}
+			for _, plm := range retiredPlacements {
+				if err := c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+					TenantID:          lockedMig.TenantID,
+					ActionKind:        audit.CloudActionRetire,
+					TriggerSource:     audit.TriggerMigrationWorker,
+					ActorType:         audit.ActorSystem,
+					ActorID:           "migration_worker",
+					TargetID:          plm.TargetID,
+					InstanceID:        lockedMig.InstanceID,
+					PlacementID:       plm.ID,
+					OperationID:       lockedMig.OperationID,
+					MigrationID:       lockedMig.ID,
+					FenceSeq:          plm.FenceSeq,
+					ProviderHandle:    strings.TrimSpace(plm.ProviderHandle),
+					BillingState:      audit.BillingStateRetiredPendingStop,
+					ReservedCompute:   audit.BoolPtr(plm.ReservedCompute),
+					ReservedDiskBytes: audit.Int64Ptr(plm.ReservedDiskBytes),
+					Outcome:           audit.OutcomeSucceeded,
+				}); err != nil {
+					return err
+				}
+			}
+			for _, fenceSeq := range retiredSourceLeaseFences {
+				if err := c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+					TenantID:      lockedMig.TenantID,
+					ActionKind:    audit.CloudActionRetire,
+					TriggerSource: audit.TriggerMigrationWorker,
+					ActorType:     audit.ActorSystem,
+					ActorID:       "migration_worker",
+					TargetID:      lockedMig.SourceTargetID,
+					InstanceID:    lockedMig.InstanceID,
+					OperationID:   lockedMig.OperationID,
+					MigrationID:   lockedMig.ID,
+					FenceSeq:      fenceSeq,
+					BillingState:  audit.BillingStateRetiredPendingStop,
+					Outcome:       audit.OutcomeSucceeded,
+				}); err != nil {
+					return err
+				}
+			}
 		}
 		return nil
 	})
@@ -963,14 +1083,33 @@ func (c *Controller) markMigrationActivationFailed(ctx context.Context, mig sqlc
 			WHERE tenant_id = $1 AND id = $2`, mig.TenantID, mig.OperationID, code, msg); err != nil {
 			return err
 		}
-		_, uerr := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+		if _, uerr := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
 			TenantID:         mig.TenantID,
 			ID:               mig.ID,
 			Phase:            string(domain.MigrationPhaseActivationFailed),
 			LastErrorCode:    code,
 			LastErrorMessage: msg,
+		}); uerr != nil {
+			return uerr
+		}
+		actionKind := audit.CloudActionStart
+		if code == "OFFLINE_PARK_FAILED" {
+			actionKind = audit.CloudActionStop
+		}
+		return c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+			TenantID:      mig.TenantID,
+			ActionKind:    actionKind,
+			TriggerSource: audit.TriggerMigrationWorker,
+			ActorType:     audit.ActorSystem,
+			ActorID:       "migration_worker",
+			TargetID:      mig.DestinationTargetID,
+			InstanceID:    mig.InstanceID,
+			PlacementID:   strings.TrimSpace(mig.CandidatePlacementID.String),
+			OperationID:   mig.OperationID,
+			MigrationID:   mig.ID,
+			Outcome:       audit.OutcomeFailed,
+			ErrorCode:     code,
 		})
-		return uerr
 	})
 }
 
@@ -1038,13 +1177,38 @@ func (c *Controller) completeMigrationSuccess(ctx context.Context, mig sqlc.Inst
 			WHERE tenant_id = $1 AND id = $2`, mig.TenantID, mig.OperationID); err != nil {
 			return err
 		}
-		_, err := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+		if _, err := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
 			TenantID:    mig.TenantID,
 			ID:          mig.ID,
 			Phase:       string(domain.MigrationPhaseSucceeded),
 			CompletedAt: pgtype.Timestamptz{Time: now, Valid: true},
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		action := audit.CloudResourceLifecycleAction{
+			TenantID:      mig.TenantID,
+			TriggerSource: audit.TriggerMigrationWorker,
+			ActorType:     audit.ActorSystem,
+			ActorID:       "migration_worker",
+			TargetID:      mig.DestinationTargetID,
+			InstanceID:    mig.InstanceID,
+			PlacementID:   strings.TrimSpace(mig.CandidatePlacementID.String),
+			OperationID:   mig.OperationID,
+			MigrationID:   mig.ID,
+			Outcome:       audit.OutcomeSucceeded,
+		}
+		if finalState == domain.StateRunning {
+			action.ActionKind = audit.CloudActionStart
+			action.BillingState = audit.BillingStateRunningBilled
+			action.ReservedCompute = audit.BoolPtr(true)
+		} else {
+			isNode := mig.DestinationNodeID.Valid && strings.TrimSpace(mig.DestinationNodeID.String) != ""
+			billingState, reservedCompute := resolveStoppedBillingState(ctx, q, mig.TenantID, mig.DestinationTargetID, isNode)
+			action.ActionKind = audit.CloudActionStop
+			action.BillingState = billingState
+			action.ReservedCompute = audit.BoolPtr(reservedCompute)
+		}
+		return c.recordCloudLifecycleAction(ctx, q, action)
 	})
 }
 
@@ -1159,19 +1323,73 @@ func (c *Controller) stepMigrationRollbackSource(ctx context.Context, drv Migrat
 			return err
 		}
 		now := pgtype.Timestamptz{Time: timeNow(), Valid: true}
-		_, err = q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+		if _, err := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
 			TenantID:         lockedMig.TenantID,
 			ID:               lockedMig.ID,
 			Phase:            string(finalPhase),
 			LastErrorCode:    lockedMig.LastErrorCode,
 			LastErrorMessage: lockedMig.LastErrorMessage,
 			CompletedAt:      now,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		_, isDefaultDriver := drv.(*DefaultMigrationDriver)
+		hasCandidate := (lockedMig.CandidatePlacementID.Valid && strings.TrimSpace(lockedMig.CandidatePlacementID.String) != "") ||
+			(lockedMig.CandidateNodeLeaseID.Valid && strings.TrimSpace(lockedMig.CandidateNodeLeaseID.String) != "")
+		if !isDefaultDriver && hasCandidate {
+			if aerr := c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:          lockedMig.TenantID,
+				ActionKind:        audit.CloudActionPurgeVolumes,
+				TriggerSource:     audit.TriggerMigrationWorker,
+				ActorType:         audit.ActorSystem,
+				ActorID:           "migration_worker",
+				TargetID:          lockedMig.DestinationTargetID,
+				InstanceID:        lockedMig.InstanceID,
+				PlacementID:       strings.TrimSpace(lockedMig.CandidatePlacementID.String),
+				OperationID:       lockedMig.OperationID,
+				MigrationID:       lockedMig.ID,
+				BillingState:      audit.BillingStateDeletedVerified,
+				ReservedCompute:   audit.BoolPtr(false),
+				ReservedDiskBytes: audit.Int64Ptr(0),
+				Outcome:           audit.OutcomeSucceeded,
+			}); aerr != nil {
+				return aerr
+			}
+		}
+		sourceWasFrozen := lockedMig.SourceTempCaptureState != "none" || lockedMig.SourcePostCaptureStoppedAt.Valid
+		if sourceWasFrozen && targetState == domain.StateRunning {
+			if aerr := c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:        lockedMig.TenantID,
+				ActionKind:      audit.CloudActionStart,
+				TriggerSource:   audit.TriggerMigrationWorker,
+				ActorType:       audit.ActorSystem,
+				ActorID:         "migration_worker",
+				TargetID:        lockedMig.SourceTargetID,
+				InstanceID:      lockedMig.InstanceID,
+				OperationID:     lockedMig.OperationID,
+				MigrationID:     lockedMig.ID,
+				BillingState:    audit.BillingStateRunningBilled,
+				ReservedCompute: audit.BoolPtr(true),
+				Outcome:         audit.OutcomeSucceeded,
+			}); aerr != nil {
+				return aerr
+			}
+		}
+		return nil
 	})
 }
 
 func (c *Controller) transitionMigrationPhase(ctx context.Context, mig sqlc.InstanceTargetMigration, next domain.MigrationPhase, errCode, errMsg string) error {
+	return c.transitionMigrationPhaseWithAudit(ctx, mig, next, errCode, errMsg, nil)
+}
+
+func (c *Controller) transitionMigrationPhaseWithAudit(
+	ctx context.Context,
+	mig sqlc.InstanceTargetMigration,
+	next domain.MigrationPhase,
+	errCode, errMsg string,
+	buildAudit func(locked sqlc.InstanceTargetMigration) *audit.CloudResourceLifecycleAction,
+) error {
 	return c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 		locked, err := q.LockInstanceTargetMigration(ctx, sqlc.LockInstanceTargetMigrationParams{TenantID: mig.TenantID, ID: mig.ID})
 		if err != nil {
@@ -1180,14 +1398,21 @@ func (c *Controller) transitionMigrationPhase(ctx context.Context, mig sqlc.Inst
 		if locked.CompletedAt.Valid || locked.Phase != mig.Phase {
 			return nil
 		}
-		_, err = q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
+		if _, err := q.UpdateInstanceTargetMigrationPhase(ctx, sqlc.UpdateInstanceTargetMigrationPhaseParams{
 			TenantID:         mig.TenantID,
 			ID:               mig.ID,
 			Phase:            string(next),
 			LastErrorCode:    errCode,
 			LastErrorMessage: errMsg,
-		})
-		return err
+		}); err != nil {
+			return err
+		}
+		if buildAudit != nil {
+			if action := buildAudit(locked); action != nil {
+				return c.recordCloudLifecycleAction(ctx, q, *action)
+			}
+		}
+		return nil
 	})
 }
 

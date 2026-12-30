@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/objectstore"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -127,7 +128,30 @@ func (c *Controller) snapshotEnsured(ctx context.Context, op sqlc.Operation, ins
 	if err := c.claimSandboxImage(ctx, inst); err != nil {
 		return next{}, err
 	}
-	return c.setPhase(ctx, op, phaseSnapshotUpload, 0)
+	attemptID := ""
+	if op.Attempts > 0 {
+		attemptID = nodeOpID(op, op.Attempts)
+	}
+	err := c.scope(ctx, op.TenantID, func(q *sqlc.Queries) error {
+		if _, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{
+			TenantID: op.TenantID, ID: op.ID, Phase: phaseSnapshotUpload, PhaseAttempts: 0,
+		}); err != nil {
+			return err
+		}
+		return c.recordOpCloudLifecycleAction(
+			ctx, q, op, inst, audit.CloudActionStart, audit.OutcomeSucceeded,
+			audit.BillingStateRunningBilled, audit.BoolPtr(true), optionalDiskBytesPtr(inst.DiskBytes),
+			attemptID, 0, "", "",
+		)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return finished, nil
+	}
+	if err != nil {
+		return next{}, fmt.Errorf("set phase %s of %s: %w", phaseSnapshotUpload, op.ID, err)
+	}
+	c.observePhaseCompleted(ctx, op, inst, phaseSnapshotUpload)
+	return proceed, nil
 }
 
 func (c *Controller) loadSnapshot(ctx context.Context, tenantID, id string) (sqlc.Snapshot, error) {
@@ -641,8 +665,21 @@ func (c *Controller) rebuildDeleted(ctx context.Context, op sqlc.Operation, inst
 		}); err != nil {
 			return err
 		}
-		_, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseSchedule})
-		return err
+		if _, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseSchedule}); err != nil {
+			return err
+		}
+		if op.Phase == phaseAwaitRebuildDelete {
+			attemptID := ""
+			if op.Attempts > 0 {
+				attemptID = nodeOpID(op, op.Attempts)
+			}
+			return c.recordOpCloudLifecycleAction(
+				ctx, q, op, inst, audit.CloudActionPurgeVolumes, audit.OutcomeSucceeded,
+				audit.BillingStateDeletedVerified, audit.BoolPtr(false), audit.Int64Ptr(0),
+				attemptID, 0, "", "",
+			)
+		}
+		return nil
 	})
 	if errors.Is(err, errStaleRecoveryTransition) {
 		return finished, nil
@@ -687,8 +724,21 @@ func (c *Controller) reclaimDeleted(ctx context.Context, op sqlc.Operation, inst
 		if _, err := q.ArchiveInstance(ctx, sqlc.ArchiveInstanceParams{TenantID: inst.TenantID, ID: inst.ID, SnapshotID: op.SnapshotID}); err != nil {
 			return err
 		}
-		_, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded})
-		return err
+		if _, err := q.FinishOperation(ctx, sqlc.FinishOperationParams{TenantID: op.TenantID, ID: op.ID, Status: OpStatusSucceeded}); err != nil {
+			return err
+		}
+		outcome := audit.OutcomeSucceeded
+		attemptID := ""
+		if op.Attempts > 0 {
+			attemptID = nodeOpID(op, op.Attempts)
+		} else {
+			outcome = audit.OutcomeRetryIdempotentNoop
+		}
+		return c.recordOpCloudLifecycleAction(
+			ctx, q, op, inst, audit.CloudActionPurgeVolumes, outcome,
+			audit.BillingStateDeletedVerified, audit.BoolPtr(false), audit.Int64Ptr(0),
+			attemptID, 0, "", "",
+		)
 	})
 	if errors.Is(err, errStaleRecoveryTransition) {
 		return finished, nil

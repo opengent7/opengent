@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/provider"
@@ -555,7 +556,20 @@ func (t *TunnelMigrationNodeControl) CleanupNodeCandidate(
 		cur.DeleteAttemptID = opID
 		cur.LastError = ""
 		lockedLease = cur
-		return nil
+		return t.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+			TenantID:      mig.TenantID,
+			ActionKind:    audit.CloudActionPurgeVolumes,
+			TriggerSource: audit.TriggerMigrationWorker,
+			ActorType:     audit.ActorSystem,
+			ActorID:       "migration_worker",
+			TargetID:      cur.TargetID,
+			InstanceID:    mig.InstanceID,
+			OperationID:   mig.OperationID,
+			MigrationID:   mig.ID,
+			AttemptID:     opID,
+			FenceSeq:      nextFence,
+			Outcome:       audit.OutcomeDispatched,
+		})
 	}); err != nil {
 		return err
 	}
@@ -602,7 +616,22 @@ func (t *TunnelMigrationNodeControl) CleanupNodeCandidate(
 			if tag.RowsAffected() != 1 {
 				return errors.New("candidate node lease changed concurrently while marking aborted_terminal")
 			}
-			return nil
+			return t.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:          mig.TenantID,
+				ActionKind:        audit.CloudActionDeleteCompute,
+				TriggerSource:     audit.TriggerMigrationWorker,
+				ActorType:         audit.ActorSystem,
+				ActorID:           "migration_worker",
+				TargetID:          cur.TargetID,
+				InstanceID:        mig.InstanceID,
+				OperationID:       mig.OperationID,
+				MigrationID:       mig.ID,
+				FenceSeq:          cur.FenceSeq,
+				BillingState:      audit.BillingStateDeletedVerified,
+				ReservedCompute:   audit.BoolPtr(false),
+				ReservedDiskBytes: audit.Int64Ptr(0),
+				Outcome:           audit.OutcomeRetryIdempotentNoop,
+			})
 		})
 	}
 	if err := t.SyncNodeMigrationLease(ctx, nodeID, lockedLease, false); err != nil {
@@ -744,8 +773,14 @@ func (d *DefaultMigrationDriver) loadTargetRow(ctx context.Context, tenantID, ta
 	return row, err
 }
 
-func (d *DefaultMigrationDriver) setSourceTempCaptureState(ctx context.Context, mig sqlc.InstanceTargetMigration, state string, markStoppedAt bool) error {
-	return d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+func (d *DefaultMigrationDriver) setSourceTempCaptureState(
+	ctx context.Context,
+	mig sqlc.InstanceTargetMigration,
+	state string,
+	markStoppedAt bool,
+	action *audit.CloudResourceLifecycleAction,
+) error {
+	return d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		var err error
 		if markStoppedAt {
 			_, err = tx.Exec(ctx, `
@@ -763,7 +798,13 @@ func (d *DefaultMigrationDriver) setSourceTempCaptureState(ctx context.Context, 
 				WHERE tenant_id = $1 AND id = $2 AND completed_at IS NULL`,
 				mig.TenantID, mig.ID, state)
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		if action != nil {
+			return d.c.recordCloudLifecycleAction(ctx, q, *action)
+		}
+		return nil
 	})
 }
 
@@ -805,11 +846,26 @@ func (d *DefaultMigrationDriver) FreezeAndCaptureSource(ctx context.Context, mig
 		if srcHandle == "" {
 			return MigrationCaptureResult{}, errors.New("source sandbox placement missing provider_handle for freeze")
 		}
-		if err := d.setSourceTempCaptureState(ctx, mig, "stopping_reconcile", false); err != nil {
-			return MigrationCaptureResult{}, err
-		}
 		fenceSeq := max(srcPlm.FenceSeq, 1)
 		attemptID := fmt.Sprintf("%s.freeze.%d", mig.OperationID, fenceSeq)
+		if err := d.setSourceTempCaptureState(ctx, mig, "stopping_reconcile", false, &audit.CloudResourceLifecycleAction{
+			TenantID:       mig.TenantID,
+			ActionKind:     audit.CloudActionStop,
+			TriggerSource:  audit.TriggerMigrationWorker,
+			ActorType:      audit.ActorSystem,
+			ActorID:        "migration_worker",
+			TargetID:       mig.SourceTargetID,
+			InstanceID:     mig.InstanceID,
+			PlacementID:    srcPlm.ID,
+			OperationID:    mig.OperationID,
+			MigrationID:    mig.ID,
+			AttemptID:      attemptID,
+			FenceSeq:       fenceSeq,
+			ProviderHandle: srcHandle,
+			Outcome:        audit.OutcomeDispatched,
+		}); err != nil {
+			return MigrationCaptureResult{}, err
+		}
 		srcInst := provider.Instance{ID: mig.InstanceID, TenantID: mig.TenantID, ProjectID: mig.ProjectID.String, TargetID: mig.SourceTargetID}
 		stopDisp := sandbox.PlacementDispatch{
 			Action:                 sandbox.PlacementActionStopOrDeallocate,
@@ -850,14 +906,44 @@ func (d *DefaultMigrationDriver) FreezeAndCaptureSource(ctx context.Context, mig
 		if err := d.waitForSandboxHandleStopped(ctx, stopDisp, srcInst, srcHandle, stopVerifyFn); err != nil {
 			return MigrationCaptureResult{}, err
 		}
-		if err := d.setSourceTempCaptureState(ctx, mig, "stopped_verified", true); err != nil {
+		stopBilling, stopReservedCompute := stoppedBillingStateForDriver(srcTarget.SandboxDriver)
+		if err := d.setSourceTempCaptureState(ctx, mig, "stopped_verified", true, &audit.CloudResourceLifecycleAction{
+			TenantID:          mig.TenantID,
+			ActionKind:        audit.CloudActionStop,
+			TriggerSource:     audit.TriggerMigrationWorker,
+			ActorType:         audit.ActorSystem,
+			ActorID:           "migration_worker",
+			TargetID:          mig.SourceTargetID,
+			InstanceID:        mig.InstanceID,
+			PlacementID:       srcPlm.ID,
+			OperationID:       mig.OperationID,
+			MigrationID:       mig.ID,
+			AttemptID:         attemptID,
+			FenceSeq:          fenceSeq,
+			ProviderHandle:    srcHandle,
+			BillingState:      stopBilling,
+			ReservedCompute:   audit.BoolPtr(stopReservedCompute),
+			ReservedDiskBytes: optionalDiskBytesPtr(srcPlm.ReservedDiskBytes),
+			Outcome:           audit.OutcomeSucceeded,
+		}); err != nil {
 			return MigrationCaptureResult{}, err
 		}
 	} else {
 		if d.nodeControl == nil {
 			return MigrationCaptureResult{}, errors.New("node control is required to freeze node source before capture")
 		}
-		if err := d.setSourceTempCaptureState(ctx, mig, "stopping_reconcile", false); err != nil {
+		if err := d.setSourceTempCaptureState(ctx, mig, "stopping_reconcile", false, &audit.CloudResourceLifecycleAction{
+			TenantID:      mig.TenantID,
+			ActionKind:    audit.CloudActionStop,
+			TriggerSource: audit.TriggerMigrationWorker,
+			ActorType:     audit.ActorSystem,
+			ActorID:       "migration_worker",
+			TargetID:      mig.SourceTargetID,
+			InstanceID:    mig.InstanceID,
+			OperationID:   mig.OperationID,
+			MigrationID:   mig.ID,
+			Outcome:       audit.OutcomeDispatched,
+		}); err != nil {
 			return MigrationCaptureResult{}, err
 		}
 	}
@@ -872,7 +958,20 @@ func (d *DefaultMigrationDriver) FreezeAndCaptureSource(ctx context.Context, mig
 		return MigrationCaptureResult{}, err
 	}
 	if srcTarget.Type != "sandbox" {
-		if err := d.setSourceTempCaptureState(ctx, mig, "stopped_verified", true); err != nil {
+		if err := d.setSourceTempCaptureState(ctx, mig, "stopped_verified", true, &audit.CloudResourceLifecycleAction{
+			TenantID:        mig.TenantID,
+			ActionKind:      audit.CloudActionStop,
+			TriggerSource:   audit.TriggerMigrationWorker,
+			ActorType:       audit.ActorSystem,
+			ActorID:         "migration_worker",
+			TargetID:        mig.SourceTargetID,
+			InstanceID:      mig.InstanceID,
+			OperationID:     mig.OperationID,
+			MigrationID:     mig.ID,
+			BillingState:    audit.BillingStateStoppedStorageOnly,
+			ReservedCompute: audit.BoolPtr(false),
+			Outcome:         audit.OutcomeSucceeded,
+		}); err != nil {
 			return MigrationCaptureResult{}, err
 		}
 	}
@@ -907,6 +1006,8 @@ func (d *DefaultMigrationDriver) ProvisionCandidate(ctx context.Context, mig sql
 		var (
 			plmID          string
 			alreadyCreated bool
+			existingHandle string
+			existingFence  int64
 			fenceSeq       int64 = 1
 			configRev      int64
 			credVersionID  string
@@ -965,6 +1066,8 @@ func (d *DefaultMigrationDriver) ProvisionCandidate(ctx context.Context, mig sql
 					plmID = p.ID
 					if p.CreateOutcomeState == "created_verified" && strings.TrimSpace(p.ProviderHandle) != "" {
 						alreadyCreated = true
+						existingHandle = strings.TrimSpace(p.ProviderHandle)
+						existingFence = p.FenceSeq
 						break
 					}
 					fenceSeq = p.FenceSeq + 1
@@ -1029,7 +1132,44 @@ func (d *DefaultMigrationDriver) ProvisionCandidate(ctx context.Context, mig sql
 			if tag.RowsAffected() != 1 {
 				return errors.New("failed to bind candidate placement to active migration")
 			}
-			return nil
+			if alreadyCreated {
+				return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+					TenantID:          mig.TenantID,
+					ActionKind:        audit.CloudActionProvision,
+					TriggerSource:     audit.TriggerMigrationWorker,
+					ActorType:         audit.ActorSystem,
+					ActorID:           "migration_worker",
+					TargetID:          mig.DestinationTargetID,
+					InstanceID:        mig.InstanceID,
+					PlacementID:       plmID,
+					OperationID:       mig.OperationID,
+					MigrationID:       mig.ID,
+					FenceSeq:          existingFence,
+					ProviderHandle:    existingHandle,
+					BillingState:      audit.BillingStateRunningBilled,
+					ReservedCompute:   audit.BoolPtr(true),
+					ReservedDiskBytes: optionalDiskBytesPtr(instRow.DiskBytes),
+					Outcome:           audit.OutcomeRetryIdempotentNoop,
+				})
+			}
+			return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:          mig.TenantID,
+				ActionKind:        audit.CloudActionProvision,
+				TriggerSource:     audit.TriggerMigrationWorker,
+				ActorType:         audit.ActorSystem,
+				ActorID:           "migration_worker",
+				TargetID:          mig.DestinationTargetID,
+				InstanceID:        mig.InstanceID,
+				PlacementID:       plmID,
+				OperationID:       mig.OperationID,
+				MigrationID:       mig.ID,
+				AttemptID:         fmt.Sprintf("%s.cand.%d", mig.OperationID, fenceSeq),
+				FenceSeq:          max(fenceSeq, 1),
+				BillingState:      audit.BillingStateRunningBilled,
+				ReservedCompute:   audit.BoolPtr(true),
+				ReservedDiskBytes: optionalDiskBytesPtr(instRow.DiskBytes),
+				Outcome:           audit.OutcomeDispatched,
+			})
 		}); err != nil {
 			return MigrationCandidateProvisionResult{}, err
 		}
@@ -1095,7 +1235,7 @@ func (d *DefaultMigrationDriver) ProvisionCandidate(ctx context.Context, mig sql
 		if handle == "" {
 			return MigrationCandidateProvisionResult{}, errors.New("candidate provider returned empty sandbox handle; outcome remains dispatched_unknown")
 		}
-		if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			tag, uerr := tx.Exec(ctx, `
 				UPDATE sandbox_instance_placements
 				SET provider_handle = $3, create_outcome_state = 'created_verified', updated_at = now()
@@ -1107,12 +1247,32 @@ func (d *DefaultMigrationDriver) ProvisionCandidate(ctx context.Context, mig sql
 			if tag.RowsAffected() != 1 {
 				return errors.New("candidate placement changed concurrently before handle commit")
 			}
-			_, uerr = tx.Exec(ctx, `
+			if _, uerr = tx.Exec(ctx, `
 				UPDATE instance_target_migrations
 				SET verified_restore_job_id = '', updated_at = now()
 				WHERE tenant_id = $1 AND id = $2 AND completed_at IS NULL`,
-				mig.TenantID, mig.ID)
-			return uerr
+				mig.TenantID, mig.ID); uerr != nil {
+				return uerr
+			}
+			return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:          mig.TenantID,
+				ActionKind:        audit.CloudActionProvision,
+				TriggerSource:     audit.TriggerMigrationWorker,
+				ActorType:         audit.ActorSystem,
+				ActorID:           "migration_worker",
+				TargetID:          mig.DestinationTargetID,
+				InstanceID:        mig.InstanceID,
+				PlacementID:       plmID,
+				OperationID:       mig.OperationID,
+				MigrationID:       mig.ID,
+				AttemptID:         attemptID,
+				FenceSeq:          max(fenceSeq, 1),
+				ProviderHandle:    handle,
+				BillingState:      audit.BillingStateRunningBilled,
+				ReservedCompute:   audit.BoolPtr(true),
+				ReservedDiskBytes: optionalDiskBytesPtr(instRow.DiskBytes),
+				Outcome:           audit.OutcomeSucceeded,
+			})
 		}); err != nil {
 			return MigrationCandidateProvisionResult{}, err
 		}
@@ -1192,7 +1352,25 @@ func (d *DefaultMigrationDriver) ProvisionCandidate(ctx context.Context, mig sql
 		if tag.RowsAffected() != 1 {
 			return errors.New("failed to bind candidate node lease to active migration")
 		}
-		return nil
+		outcome := audit.OutcomeDispatched
+		if foundLease {
+			outcome = audit.OutcomeRetryIdempotentNoop
+		}
+		return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+			TenantID:        mig.TenantID,
+			ActionKind:      audit.CloudActionProvision,
+			TriggerSource:   audit.TriggerMigrationWorker,
+			ActorType:       audit.ActorSystem,
+			ActorID:         "migration_worker",
+			TargetID:        mig.DestinationTargetID,
+			InstanceID:      mig.InstanceID,
+			OperationID:     mig.OperationID,
+			MigrationID:     mig.ID,
+			FenceSeq:        lease.FenceSeq,
+			BillingState:    audit.BillingStateRunningBilled,
+			ReservedCompute: audit.BoolPtr(true),
+			Outcome:         outcome,
+		})
 	}); err != nil {
 		return MigrationCandidateProvisionResult{}, err
 	}
@@ -1490,8 +1668,11 @@ func (d *DefaultMigrationDriver) ActivateDestination(ctx context.Context, mig sq
 			return errors.New("sandbox router not configured for destination activation")
 		}
 		var (
-			plm       sqlc.SandboxInstancePlacement
-			dstTarget sqlc.GetExecutionTargetWithSandboxConfigRow
+			plm            sqlc.SandboxInstancePlacement
+			dstTarget      sqlc.GetExecutionTargetWithSandboxConfigRow
+			expectedHandle string
+			fenceSeq       int64
+			attemptID      string
 		)
 		if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 			var err error
@@ -1506,20 +1687,41 @@ func (d *DefaultMigrationDriver) ActivateDestination(ctx context.Context, mig sq
 				TenantID: mig.TenantID,
 				TargetID: mig.DestinationTargetID,
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			expectedHandle = strings.TrimSpace(plm.ProviderHandle)
+			if plm.FinishedAt.Valid || plm.Role != "active" || plm.TargetID != mig.DestinationTargetID || expectedHandle == "" {
+				return errors.New("destination placement is missing active status or persisted provider_handle")
+			}
+			if !d.sandboxes.DriverSupportsMigrationHandles(dstTarget.SandboxDriver) {
+				return fmt.Errorf("%w: destination sandbox driver %q does not support authenticated migration handles",
+					ErrMigrationDriverHandleUnsupported, dstTarget.SandboxDriver)
+			}
+			fenceSeq = max(plm.FenceSeq, 1)
+			attemptID = fmt.Sprintf("%s.act.%d", mig.OperationID, fenceSeq)
+			return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:          mig.TenantID,
+				ActionKind:        audit.CloudActionStart,
+				TriggerSource:     audit.TriggerMigrationWorker,
+				ActorType:         audit.ActorSystem,
+				ActorID:           "migration_worker",
+				TargetID:          mig.DestinationTargetID,
+				InstanceID:        mig.InstanceID,
+				PlacementID:       plm.ID,
+				OperationID:       mig.OperationID,
+				MigrationID:       mig.ID,
+				AttemptID:         attemptID,
+				FenceSeq:          fenceSeq,
+				ProviderHandle:    expectedHandle,
+				BillingState:      audit.BillingStateRunningBilled,
+				ReservedCompute:   audit.BoolPtr(true),
+				ReservedDiskBytes: optionalDiskBytesPtr(plm.ReservedDiskBytes),
+				Outcome:           audit.OutcomeDispatched,
+			})
 		}); err != nil {
 			return err
 		}
-		expectedHandle := strings.TrimSpace(plm.ProviderHandle)
-		if plm.FinishedAt.Valid || plm.Role != "active" || plm.TargetID != mig.DestinationTargetID || expectedHandle == "" {
-			return errors.New("destination placement is missing active status or persisted provider_handle")
-		}
-		if !d.sandboxes.DriverSupportsMigrationHandles(dstTarget.SandboxDriver) {
-			return fmt.Errorf("%w: destination sandbox driver %q does not support authenticated migration handles",
-				ErrMigrationDriverHandleUnsupported, dstTarget.SandboxDriver)
-		}
-		fenceSeq := max(plm.FenceSeq, 1)
-		attemptID := fmt.Sprintf("%s.act.%d", mig.OperationID, fenceSeq)
 		var observedHandle string
 		if err := d.sandboxes.ExecutePlacementAction(ctx, sandbox.PlacementDispatch{
 			Action:                 sandbox.PlacementActionActivateOrWake,
@@ -1577,12 +1779,33 @@ func (d *DefaultMigrationDriver) ActivateDestination(ctx context.Context, mig sq
 				TenantID: mig.TenantID,
 				ID:       mig.CandidateNodeLeaseID.String,
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			if lease.FinishedAt.Valid || lease.Role != "CANDIDATE_ACTIVATE" {
+				return errors.New("destination node lease is not promoted to CANDIDATE_ACTIVATE")
+			}
+			outcome := audit.OutcomeDispatched
+			if lease.State == "active_running" {
+				outcome = audit.OutcomeRetryIdempotentNoop
+			}
+			return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:        mig.TenantID,
+				ActionKind:      audit.CloudActionStart,
+				TriggerSource:   audit.TriggerMigrationWorker,
+				ActorType:       audit.ActorSystem,
+				ActorID:         "migration_worker",
+				TargetID:        mig.DestinationTargetID,
+				InstanceID:      mig.InstanceID,
+				OperationID:     mig.OperationID,
+				MigrationID:     mig.ID,
+				FenceSeq:        lease.FenceSeq,
+				BillingState:    audit.BillingStateRunningBilled,
+				ReservedCompute: audit.BoolPtr(true),
+				Outcome:         outcome,
+			})
 		}); err != nil {
 			return err
-		}
-		if lease.FinishedAt.Valid || lease.Role != "CANDIDATE_ACTIVATE" {
-			return errors.New("destination node lease is not promoted to CANDIDATE_ACTIVATE")
 		}
 		return d.nodeControl.ActivateNodeCandidate(ctx, mig.DestinationNodeID.String, mig, lease)
 	}
@@ -1600,6 +1823,8 @@ func (d *DefaultMigrationDriver) ParkDestinationOffline(ctx context.Context, mig
 		var (
 			plm       sqlc.SandboxInstancePlacement
 			dstTarget sqlc.GetExecutionTargetWithSandboxConfigRow
+			fenceSeq  int64
+			attemptID string
 		)
 		if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
 			var err error
@@ -1614,12 +1839,30 @@ func (d *DefaultMigrationDriver) ParkDestinationOffline(ctx context.Context, mig
 				TenantID: mig.TenantID,
 				TargetID: mig.DestinationTargetID,
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			fenceSeq = max(plm.FenceSeq, 1)
+			attemptID = fmt.Sprintf("%s.park.%d", mig.OperationID, fenceSeq)
+			return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:       mig.TenantID,
+				ActionKind:     audit.CloudActionStop,
+				TriggerSource:  audit.TriggerMigrationWorker,
+				ActorType:      audit.ActorSystem,
+				ActorID:        "migration_worker",
+				TargetID:       mig.DestinationTargetID,
+				InstanceID:     mig.InstanceID,
+				PlacementID:    plm.ID,
+				OperationID:    mig.OperationID,
+				MigrationID:    mig.ID,
+				AttemptID:      attemptID,
+				FenceSeq:       fenceSeq,
+				ProviderHandle: strings.TrimSpace(plm.ProviderHandle),
+				Outcome:        audit.OutcomeDispatched,
+			})
 		}); err != nil {
 			return domain.CleanBootWatermark{}, err
 		}
-		fenceSeq := max(plm.FenceSeq, 1)
-		attemptID := fmt.Sprintf("%s.park.%d", mig.OperationID, fenceSeq)
 		if err := d.sandboxes.ExecutePlacementAction(ctx, sandbox.PlacementDispatch{
 			Action:                 sandbox.PlacementActionStopOrDeallocate,
 			TenantID:               mig.TenantID,
@@ -1681,7 +1924,22 @@ func (d *DefaultMigrationDriver) ParkDestinationOffline(ctx context.Context, mig
 				TenantID: mig.TenantID,
 				ID:       mig.CandidateNodeLeaseID.String,
 			})
-			return err
+			if err != nil {
+				return err
+			}
+			return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:      mig.TenantID,
+				ActionKind:    audit.CloudActionStop,
+				TriggerSource: audit.TriggerMigrationWorker,
+				ActorType:     audit.ActorSystem,
+				ActorID:       "migration_worker",
+				TargetID:      mig.DestinationTargetID,
+				InstanceID:    mig.InstanceID,
+				OperationID:   mig.OperationID,
+				MigrationID:   mig.ID,
+				FenceSeq:      lease.FenceSeq,
+				Outcome:       audit.OutcomeDispatched,
+			})
 		}); err != nil {
 			return domain.CleanBootWatermark{}, err
 		}
@@ -1719,8 +1977,8 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 	for _, plm := range candidatePlacements {
 		providerHandle := strings.TrimSpace(plm.ProviderHandle)
 		if plm.CreateOutcomeState == "not_dispatched" && !plm.CreateDispatchedAt.Valid && providerHandle == "" {
-			if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-				_, uerr := tx.Exec(ctx, `
+			if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+				tag, uerr := tx.Exec(ctx, `
 					UPDATE sandbox_instance_placements
 					SET cleanup_state = 'deleted_verified',
 					    compute_absent_verified_at = now(),
@@ -1730,7 +1988,29 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 					  AND create_outcome_state = 'not_dispatched' AND create_dispatched_at IS NULL
 					  AND provider_handle = '' AND finished_at IS NULL`,
 					mig.TenantID, plm.ID)
-				return uerr
+				if uerr != nil {
+					return uerr
+				}
+				if tag.RowsAffected() != 1 {
+					return nil
+				}
+				return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+					TenantID:          mig.TenantID,
+					ActionKind:        audit.CloudActionDeleteCompute,
+					TriggerSource:     audit.TriggerMigrationWorker,
+					ActorType:         audit.ActorSystem,
+					ActorID:           "migration_worker",
+					TargetID:          plm.TargetID,
+					InstanceID:        mig.InstanceID,
+					PlacementID:       plm.ID,
+					OperationID:       mig.OperationID,
+					MigrationID:       mig.ID,
+					FenceSeq:          plm.FenceSeq,
+					BillingState:      audit.BillingStateDeletedVerified,
+					ReservedCompute:   audit.BoolPtr(false),
+					ReservedDiskBytes: audit.Int64Ptr(0),
+					Outcome:           audit.OutcomeRetryIdempotentNoop,
+				})
 			}); err != nil {
 				return err
 			}
@@ -1739,13 +2019,32 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 		if d.sandboxes == nil {
 			return errors.New("sandbox router not configured for candidate placement cleanup")
 		}
-		if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
-			_, uerr := tx.Exec(ctx, `
+		fenceSeq := max(plm.FenceSeq, 1)
+		attemptID := fmt.Sprintf("%s.cleanup.%d", mig.OperationID, fenceSeq)
+		if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+			if _, uerr := tx.Exec(ctx, `
 				UPDATE sandbox_instance_placements
 				SET cleanup_state = 'destroying', updated_at = now()
 				WHERE tenant_id = $1 AND id = $2 AND role = 'migration_candidate' AND finished_at IS NULL`,
-				mig.TenantID, plm.ID)
-			return uerr
+				mig.TenantID, plm.ID); uerr != nil {
+				return uerr
+			}
+			return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:       mig.TenantID,
+				ActionKind:     audit.CloudActionPurgeVolumes,
+				TriggerSource:  audit.TriggerMigrationWorker,
+				ActorType:      audit.ActorSystem,
+				ActorID:        "migration_worker",
+				TargetID:       plm.TargetID,
+				InstanceID:     mig.InstanceID,
+				PlacementID:    plm.ID,
+				OperationID:    mig.OperationID,
+				MigrationID:    mig.ID,
+				AttemptID:      attemptID,
+				FenceSeq:       fenceSeq,
+				ProviderHandle: providerHandle,
+				Outcome:        audit.OutcomeDispatched,
+			})
 		}); err != nil {
 			return err
 		}
@@ -1753,8 +2052,6 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 		if err != nil {
 			return err
 		}
-		fenceSeq := max(plm.FenceSeq, 1)
-		attemptID := fmt.Sprintf("%s.cleanup.%d", mig.OperationID, fenceSeq)
 		instRef := provider.Instance{
 			ID:        mig.InstanceID,
 			TenantID:  mig.TenantID,
@@ -1792,7 +2089,7 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 			}
 			if found && strings.TrimSpace(discovered) != "" {
 				providerHandle = strings.TrimSpace(discovered)
-				if perr := d.persistDiscoveredCandidateHandle(ctx, mig.TenantID, plm.ID, providerHandle); perr != nil {
+				if perr := d.persistDiscoveredCandidateHandleWithMigration(ctx, mig, plm.TargetID, plm.ID, fenceSeq, providerHandle); perr != nil {
 					return perr
 				}
 			}
@@ -1816,7 +2113,7 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 			if discoveredInDelete == "" {
 				return delErr
 			}
-			if perr := d.persistDiscoveredCandidateHandle(ctx, mig.TenantID, plm.ID, discoveredInDelete); perr != nil {
+			if perr := d.persistDiscoveredCandidateHandleWithMigration(ctx, mig, plm.TargetID, plm.ID, fenceSeq, discoveredInDelete); perr != nil {
 				return perr
 			}
 			providerHandle = discoveredInDelete
@@ -1840,7 +2137,7 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 		if !absent {
 			return fmt.Errorf("candidate sandbox %s (handle=%q) is still present after delete; awaiting verified absence", plm.ID, providerHandle)
 		}
-		if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+		if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 			tag, uerr := tx.Exec(ctx, `
 				UPDATE sandbox_instance_placements
 				SET cleanup_state = 'deleted_verified',
@@ -1859,7 +2156,31 @@ func (d *DefaultMigrationDriver) CleanupCandidate(ctx context.Context, mig sqlc.
 			if tag.RowsAffected() != 1 {
 				return fmt.Errorf("candidate placement %s mutated concurrently before deleted_verified commit", plm.ID)
 			}
-			return nil
+			actionKind := audit.CloudActionPurgeVolumes
+			outcome := audit.OutcomeSucceeded
+			if providerHandle == "" {
+				actionKind = audit.CloudActionReconcileUnknown
+				outcome = audit.OutcomeReconciledAbsent
+			}
+			return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:          mig.TenantID,
+				ActionKind:        actionKind,
+				TriggerSource:     audit.TriggerMigrationWorker,
+				ActorType:         audit.ActorSystem,
+				ActorID:           "migration_worker",
+				TargetID:          plm.TargetID,
+				InstanceID:        mig.InstanceID,
+				PlacementID:       plm.ID,
+				OperationID:       mig.OperationID,
+				MigrationID:       mig.ID,
+				AttemptID:         attemptID,
+				FenceSeq:          fenceSeq,
+				ProviderHandle:    providerHandle,
+				BillingState:      audit.BillingStateDeletedVerified,
+				ReservedCompute:   audit.BoolPtr(false),
+				ReservedDiskBytes: audit.Int64Ptr(0),
+				Outcome:           outcome,
+			})
 		}); err != nil {
 			return err
 		}
@@ -2080,20 +2401,64 @@ func (d *DefaultMigrationDriver) tryRestartSourceSandboxOnRollback(
 	mig sqlc.InstanceTargetMigration,
 	srcTarget sqlc.GetExecutionTargetWithSandboxConfigRow,
 ) error {
-	srcPlm, err := d.findActiveSourcePlacement(ctx, mig)
-	if err != nil {
+	var (
+		srcPlm         sqlc.SandboxInstancePlacement
+		expectedHandle string
+		fenceSeq       int64
+		attemptID      string
+	)
+	if err := d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, _ pgx.Tx) error {
+		plms, err := q.LockSandboxPlacementsForInstance(ctx, sqlc.LockSandboxPlacementsForInstanceParams{
+			TenantID:   mig.TenantID,
+			InstanceID: mig.InstanceID,
+		})
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, p := range plms {
+			if !p.FinishedAt.Valid && p.Role == "active" && p.TargetID == mig.SourceTargetID &&
+				p.DataGeneration == mig.SourceGeneration && strings.TrimSpace(p.ProviderHandle) != "" {
+				srcPlm = p
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("active source sandbox placement missing or generation mismatch")
+		}
+		expectedHandle = strings.TrimSpace(srcPlm.ProviderHandle)
+		if expectedHandle == "" {
+			return errors.New("source placement missing provider_handle for rollback restart")
+		}
+		if !d.sandboxes.DriverSupportsMigrationHandles(srcTarget.SandboxDriver) {
+			return fmt.Errorf("%w: source sandbox driver %q does not support handle-bound rollback restart",
+				ErrMigrationDriverHandleUnsupported, srcTarget.SandboxDriver)
+		}
+		fenceSeq = max(srcPlm.FenceSeq, 1)
+		attemptID = fmt.Sprintf("%s.restore.%d", mig.OperationID, fenceSeq)
+		return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+			TenantID:          mig.TenantID,
+			ActionKind:        audit.CloudActionStart,
+			TriggerSource:     audit.TriggerMigrationWorker,
+			ActorType:         audit.ActorSystem,
+			ActorID:           "migration_worker",
+			TargetID:          mig.SourceTargetID,
+			InstanceID:        mig.InstanceID,
+			PlacementID:       srcPlm.ID,
+			OperationID:       mig.OperationID,
+			MigrationID:       mig.ID,
+			AttemptID:         attemptID,
+			FenceSeq:          fenceSeq,
+			ProviderHandle:    expectedHandle,
+			BillingState:      audit.BillingStateRunningBilled,
+			ReservedCompute:   audit.BoolPtr(true),
+			ReservedDiskBytes: optionalDiskBytesPtr(srcPlm.ReservedDiskBytes),
+			Outcome:           audit.OutcomeDispatched,
+		})
+	}); err != nil {
 		return err
 	}
-	expectedHandle := strings.TrimSpace(srcPlm.ProviderHandle)
-	if expectedHandle == "" {
-		return errors.New("source placement missing provider_handle for rollback restart")
-	}
-	if !d.sandboxes.DriverSupportsMigrationHandles(srcTarget.SandboxDriver) {
-		return fmt.Errorf("%w: source sandbox driver %q does not support handle-bound rollback restart",
-			ErrMigrationDriverHandleUnsupported, srcTarget.SandboxDriver)
-	}
-	fenceSeq := max(srcPlm.FenceSeq, 1)
-	attemptID := fmt.Sprintf("%s.restore.%d", mig.OperationID, fenceSeq)
 	var observedHandle string
 	if err := d.sandboxes.ExecutePlacementAction(ctx, sandbox.PlacementDispatch{
 		Action:                 sandbox.PlacementActionActivateOrWake,
@@ -2266,25 +2631,51 @@ func placementActionRequiresAdmission(action sandbox.PlacementAction) bool {
 }
 
 func (d *DefaultMigrationDriver) persistDiscoveredCandidateHandle(ctx context.Context, tenantID, plmID, discoveredHandle string) error {
+	return d.persistDiscoveredCandidateHandleWithMigration(ctx, sqlc.InstanceTargetMigration{TenantID: tenantID}, "", plmID, 0, discoveredHandle)
+}
+
+func (d *DefaultMigrationDriver) persistDiscoveredCandidateHandleWithMigration(
+	ctx context.Context,
+	mig sqlc.InstanceTargetMigration,
+	targetID, plmID string,
+	fenceSeq int64,
+	discoveredHandle string,
+) error {
 	handle := strings.TrimSpace(discoveredHandle)
 	if handle == "" {
 		return nil
 	}
-	return d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: tenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
+	return d.c.o.Store.WithScopeTx(ctx, store.Scope{TenantID: mig.TenantID}, func(q *sqlc.Queries, tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `
 			UPDATE sandbox_instance_placements
 			SET provider_handle = $3, updated_at = now()
 			WHERE tenant_id = $1 AND id = $2 AND role = 'migration_candidate'
 			  AND provider_handle = '' AND finished_at IS NULL`,
-			tenantID, plmID, handle)
+			mig.TenantID, plmID, handle)
 		if err != nil {
 			return err
 		}
 		if tag.RowsAffected() == 1 {
-			return nil
+			return d.c.recordCloudLifecycleAction(ctx, q, audit.CloudResourceLifecycleAction{
+				TenantID:        mig.TenantID,
+				ActionKind:      audit.CloudActionReconcileUnknown,
+				TriggerSource:   audit.TriggerMigrationWorker,
+				ActorType:       audit.ActorSystem,
+				ActorID:         "migration_worker",
+				TargetID:        targetID,
+				InstanceID:      mig.InstanceID,
+				PlacementID:     plmID,
+				OperationID:     mig.OperationID,
+				MigrationID:     mig.ID,
+				FenceSeq:        fenceSeq,
+				ProviderHandle:  handle,
+				BillingState:    audit.BillingStateRunningBilled,
+				ReservedCompute: audit.BoolPtr(true),
+				Outcome:         audit.OutcomeReconciledLateArrival,
+			})
 		}
 		cur, lerr := q.LockSandboxPlacementByID(ctx, sqlc.LockSandboxPlacementByIDParams{
-			TenantID: tenantID,
+			TenantID: mig.TenantID,
 			ID:       plmID,
 		})
 		if lerr != nil {

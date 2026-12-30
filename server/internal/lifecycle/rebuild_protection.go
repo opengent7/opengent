@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/opengent7/opengent/server/internal/audit"
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/provider"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -197,8 +198,18 @@ func (c *Controller) rebuildKeptDeleted(ctx context.Context, op sqlc.Operation, 
 		if err := EmitInstanceWarning(ctx, q, cur, data); err != nil {
 			return err
 		}
-		_, err = q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseSchedule})
-		return err
+		if _, err := q.SetOperationPhase(ctx, sqlc.SetOperationPhaseParams{TenantID: op.TenantID, ID: op.ID, Phase: phaseSchedule}); err != nil {
+			return err
+		}
+		attemptID := ""
+		if op.Attempts > 0 {
+			attemptID = nodeOpID(op, op.Attempts)
+		}
+		return c.recordOpCloudLifecycleAction(
+			ctx, q, op, inst, audit.CloudActionDeleteCompute, audit.OutcomeSucceeded,
+			audit.BillingStateStoppedStorageOnly, audit.BoolPtr(false), optionalDiskBytesPtr(inst.DiskBytes),
+			attemptID, 0, "", "",
+		)
 	})
 	if errors.Is(err, errStaleRecoveryTransition) {
 		return finished, nil

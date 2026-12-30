@@ -4,7 +4,9 @@ package lifecycle
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -356,6 +358,40 @@ func TestTargetMigrationWorkerEndToEndPG(t *testing.T) {
 		}
 		if srcRole != "retired_awaiting_recovery_release" || dstRole != "active" {
 			t.Fatalf("placement roles src=%q dst=%q", srcRole, dstRole)
+		}
+		var d149Kinds []string
+		err = db.WithScopeTx(ctx, store.Scope{TenantID: f.tenantID, ReadOnly: true}, func(_ *sqlc.Queries, tx pgx.Tx) error {
+			rows, qerr := tx.Query(ctx, `
+				SELECT tenant_id, resource_type, resource_id, params_digest
+				FROM audit_logs
+				WHERE action = $1
+				ORDER BY created_at ASC, id ASC`, audit.ActionCloudResourceLifecycle)
+			if qerr != nil {
+				return qerr
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var tid, rtype, rid string
+				var raw []byte
+				if serr := rows.Scan(&tid, &rtype, &rid, &raw); serr != nil {
+					return serr
+				}
+				if tid != f.tenantID || rtype != audit.ResourceTypeTarget || rid == "" {
+					return fmt.Errorf("invalid D-149 audit header: tenant=%q type=%q id=%q", tid, rtype, rid)
+				}
+				var params map[string]any
+				if uerr := json.Unmarshal(raw, &params); uerr != nil {
+					return uerr
+				}
+				d149Kinds = append(d149Kinds, fmt.Sprint(params["action_kind"])+":"+fmt.Sprint(params["outcome"]))
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(d149Kinds) < 3 {
+			t.Fatalf("expected provision/retire/start D-149 audits on online migration, got %v", d149Kinds)
 		}
 	})
 

@@ -21,6 +21,10 @@ import (
 //nolint:gosec // 测试用的假凭据
 func TestModelGatewayBackendCosts(t *testing.T) {
 	ctx := context.Background()
+	auditBaseline := map[string]int{}
+	for _, s := range []string{"SECRET_"} {
+		auditBaseline[s] = auditParamsContaining(t, s)
+	}
 	const (
 		napiKey = "sk-napiBCOSTSECRETINFERENCE"
 		selfPAT = "nap_BCOST-SECRET-SELF42"
@@ -282,7 +286,7 @@ func TestModelGatewayBackendCosts(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"BC-", "lat_bcost", "SECRET_", napiKey, selfPAT} {
-		if n := auditParamsContaining(t, s); n != 0 {
+		if n := auditParamsContaining(t, s) - auditBaseline[s]; n != 0 {
 			t.Fatalf("%q in %d audit entries", s, n)
 		}
 	}

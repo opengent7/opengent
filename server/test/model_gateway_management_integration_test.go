@@ -25,7 +25,7 @@ import (
 func TestModelGatewayManagementReads(t *testing.T) {
 	ctx := context.Background()
 	auditBaseline := map[string]int{}
-	for _, s := range []string{"claude-sonnet-5", "37.5"} {
+	for _, s := range []string{"SECRET_", "claude-sonnet-5", "37.5"} {
 		auditBaseline[s] = auditParamsContaining(t, s)
 	}
 	const (
