@@ -445,9 +445,96 @@ func (a *Agent) sendMigrationMsg(ctx context.Context, msg *tunnelv1.AgentMessage
 	_ = a.sendMigrationMsgErr(ctx, msg)
 }
 
+type walLoadObserver struct {
+	MigrationLeaseWALStore
+	onLoad func(MigrationLeaseWALSnapshot)
+}
+
+func (w *walLoadObserver) Load(ctx context.Context) (MigrationLeaseWALSnapshot, error) {
+	snap, err := w.MigrationLeaseWALStore.Load(ctx)
+	if err == nil && w.onLoad != nil {
+		w.onLoad(snap)
+	}
+	return snap, err
+}
+
+func wrapMigrationWALObserver(wal MigrationLeaseWALStore, onLoad func(MigrationLeaseWALSnapshot)) MigrationLeaseWALStore {
+	obs := &walLoadObserver{MigrationLeaseWALStore: wal, onLoad: onLoad}
+	borrowed, isBorrowed := wal.(migrationlease.BorrowedSnapshotWAL)
+	verifier, isVerifier := wal.(migrationlease.NoOpPersistVerifier)
+	switch {
+	case isBorrowed && isVerifier:
+		return struct {
+			*walLoadObserver
+			migrationlease.BorrowedSnapshotWAL
+			migrationlease.NoOpPersistVerifier
+		}{obs, borrowed, verifier}
+	case isBorrowed:
+		return struct {
+			*walLoadObserver
+			migrationlease.BorrowedSnapshotWAL
+		}{obs, borrowed}
+	case isVerifier:
+		return struct {
+			*walLoadObserver
+			migrationlease.NoOpPersistVerifier
+		}{obs, verifier}
+	default:
+		return obs
+	}
+}
+
+func summarizeLoadedWALSnapshot(snap MigrationLeaseWALSnapshot) walLoadedSummary {
+	summary := walLoadedSummary{
+		revokedFences:      map[migrationLeaseKey]uint64{},
+		activeMaxFence:     map[migrationLeaseKey]uint64{},
+		instActiveMinFence: map[string]uint64{},
+	}
+	for instID, byRev := range snap.RevokedFences {
+		for leaseID, fence := range byRev {
+			if fence > 0 {
+				summary.revokedFences[migrationLeaseKey{instanceID: instID, leaseID: leaseID}] = fence
+			}
+		}
+	}
+	for instID, byLease := range snap.ActiveMigrationLeases {
+		for leaseID, rec := range byLease {
+			if rec == nil {
+				continue
+			}
+			f := rec.FenceSeq
+			if f == 0 {
+				f = 1
+			}
+			key := migrationLeaseKey{instanceID: instID, leaseID: leaseID}
+			if rec.FenceSeq > summary.activeMaxFence[key] {
+				summary.activeMaxFence[key] = rec.FenceSeq
+			}
+			if cur := summary.instActiveMinFence[instID]; cur == 0 || f < cur {
+				summary.instActiveMinFence[instID] = f
+			}
+			if summary.globalActiveMin == 0 || f < summary.globalActiveMin {
+				summary.globalActiveMin = f
+			}
+		}
+	}
+	return summary
+}
+
 func (a *Agent) SetMigrationLeaseStore(ctx context.Context, wal MigrationLeaseWALStore) error {
 	store := a.ensureMigrationLeases()
-	return store.LoadFromStore(ctx, wal)
+	if wal == nil {
+		return store.LoadFromStore(ctx, nil)
+	}
+	var summary walLoadedSummary
+	wrapped := wrapMigrationWALObserver(wal, func(snap MigrationLeaseWALSnapshot) {
+		summary = summarizeLoadedWALSnapshot(snap)
+	})
+	if err := store.LoadFromStore(ctx, wrapped); err != nil {
+		return err
+	}
+	a.reconcilePendingRevokesFromWAL(summary)
+	return nil
 }
 
 func (a *Agent) handleSyncMigrationLease(syncCtx, replyCtx context.Context, msg *tunnelv1.SyncMigrationLease) error {

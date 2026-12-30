@@ -116,6 +116,19 @@ type migrationLeaseKey struct {
 	leaseID    string
 }
 
+type instanceRevokeOverflow struct {
+	maxFence      uint64
+	singleLeaseID string
+	multiLease    bool
+}
+
+type walLoadedSummary struct {
+	revokedFences      map[migrationLeaseKey]uint64
+	activeMaxFence     map[migrationLeaseKey]uint64
+	instActiveMinFence map[string]uint64
+	globalActiveMin    uint64
+}
+
 type migrationBarrierHandle struct {
 	leaseID string
 	done    chan struct{}
@@ -188,49 +201,52 @@ type Agent struct {
 	storeMu     sync.Mutex
 	resultStore ResultStore
 
-	mu                          sync.Mutex
-	leaderCtx                   context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
-	sender                      Sender
-	locks                       map[string]*instanceLock
-	ensuring                    map[string][]*inFlightEnsure
-	pendingWithdrawals          map[string]pendingWithdrawal
-	pendingResults              map[string]*trackedOperatorResult
-	lastResults                 map[string]*trackedOperatorResult
-	storePendingIDs             map[string]struct{}
-	resultOrder                 []string
-	resultOrderSet              map[string]struct{}
-	evictCursor0                int
-	evictCursor1                int
-	evictCursor2                int
-	trackedPendLen              int
-	trackedLastLen              int
-	trackedOrderLen             int
-	ambiguousStopIDs            map[string]struct{}
-	maxTracked                  int
-	migrationLeases             *MigrationLeaseStore
-	sealProber                  StorageSealProber
-	volumeSealer                SourceVolumeSealer
-	migControlLimit             int
-	migPerInstanceLimit         int
-	migGlobalLimit              int
-	migRejectLimit              int
-	migRejectFallbackTimeout    time.Duration
-	migQueues                   map[string]*migrationInstanceQueue
-	migReady                    []string
-	migReadyHead                int
-	migQueuedTotal              int
-	migWorkers                  int
-	migRejectWorkers            int
-	migRejectQueue              []func()
-	migRejectHead               int
-	migRejectSenderWedged       bool
-	migRejectDrops              atomic.Int64
-	pendingRevokeFences         map[migrationLeaseKey]uint64
-	pendingRevokeOverflow       map[string]uint64
-	pendingRevokeGlobalOverflow bool
-	wgMu                        sync.Mutex
-	wg                          sync.WaitGroup
-	reconcileMu                 sync.RWMutex
+	mu                       sync.Mutex
+	leaderCtx                context.Context //nolint:containedctx // leader-lease lifecycle context cancelled when leadership is lost
+	sender                   Sender
+	locks                    map[string]*instanceLock
+	ensuring                 map[string][]*inFlightEnsure
+	pendingWithdrawals       map[string]pendingWithdrawal
+	pendingResults           map[string]*trackedOperatorResult
+	lastResults              map[string]*trackedOperatorResult
+	storePendingIDs          map[string]struct{}
+	resultOrder              []string
+	resultOrderSet           map[string]struct{}
+	evictCursor0             int
+	evictCursor1             int
+	evictCursor2             int
+	trackedPendLen           int
+	trackedLastLen           int
+	trackedOrderLen          int
+	ambiguousStopIDs         map[string]struct{}
+	maxTracked               int
+	migrationLeases          *MigrationLeaseStore
+	sealProber               StorageSealProber
+	volumeSealer             SourceVolumeSealer
+	migControlLimit          int
+	migPerInstanceLimit      int
+	migGlobalLimit           int
+	migRejectLimit           int
+	migRejectFallbackTimeout time.Duration
+	migQueues                map[string]*migrationInstanceQueue
+	migReady                 []string
+	migReadyHead             int
+	migQueuedTotal           int
+	migWorkers               int
+	migRejectWorkers         int
+	migRejectQueue           []func()
+	migRejectHead            int
+	migRejectSenderWedged    bool
+	migRejectDrops           atomic.Int64
+	pendingRevokeLimit       int
+	pendingRevokeFences      map[migrationLeaseKey]uint64
+	pendingRevokeOverflow    map[string]instanceRevokeOverflow
+	pendingRevokeGlobalFence uint64
+	pendingRevokeGlobalKey   migrationLeaseKey
+	pendingRevokeGlobalMulti bool
+	wgMu                     sync.Mutex
+	wg                       sync.WaitGroup
+	reconcileMu              sync.RWMutex
 
 	egressPolicy func(*tunnelv1.EgressPolicy)
 	egressProxy  func(context.Context) string
@@ -506,10 +522,22 @@ func (a *Agent) migrationRejectFallbackTimeout() time.Duration {
 	return defaultMigrationRejectFallback
 }
 
+func (a *Agent) pendingRevokeCap() int {
+	if a.pendingRevokeLimit > 0 {
+		return a.pendingRevokeLimit
+	}
+	return maxPendingRevokeFences
+}
+
+func fenceCoversPending(fenceSeq, pendingFence uint64, isRevoke bool) bool {
+	return (isRevoke && fenceSeq >= pendingFence) || (!isRevoke && fenceSeq > pendingFence)
+}
+
 func (a *Agent) recordPendingRevokeLocked(instanceID, leaseID string, fenceSeq uint64) {
 	if instanceID == "" || leaseID == "" || fenceSeq == 0 {
 		return
 	}
+	limit := a.pendingRevokeCap()
 	if a.pendingRevokeFences == nil {
 		a.pendingRevokeFences = map[migrationLeaseKey]uint64{}
 	}
@@ -520,24 +548,44 @@ func (a *Agent) recordPendingRevokeLocked(instanceID, leaseID string, fenceSeq u
 		}
 		return
 	}
-	if len(a.pendingRevokeFences) < maxPendingRevokeFences {
+	if len(a.pendingRevokeFences) < limit {
 		a.pendingRevokeFences[key] = fenceSeq
 		return
 	}
 	if a.pendingRevokeOverflow == nil {
-		a.pendingRevokeOverflow = map[string]uint64{}
+		a.pendingRevokeOverflow = map[string]instanceRevokeOverflow{}
 	}
-	if cur, exists := a.pendingRevokeOverflow[instanceID]; exists {
-		if fenceSeq > cur {
-			a.pendingRevokeOverflow[instanceID] = fenceSeq
+	if ov, exists := a.pendingRevokeOverflow[instanceID]; exists {
+		if fenceSeq > ov.maxFence {
+			ov.maxFence = fenceSeq
+		}
+		if !ov.multiLease && ov.singleLeaseID != leaseID {
+			ov.singleLeaseID = ""
+			ov.multiLease = true
+		}
+		a.pendingRevokeOverflow[instanceID] = ov
+		return
+	}
+	if len(a.pendingRevokeOverflow) < limit {
+		a.pendingRevokeOverflow[instanceID] = instanceRevokeOverflow{
+			maxFence:      fenceSeq,
+			singleLeaseID: leaseID,
 		}
 		return
 	}
-	if len(a.pendingRevokeOverflow) < maxPendingRevokeFences {
-		a.pendingRevokeOverflow[instanceID] = fenceSeq
+	if a.pendingRevokeGlobalFence == 0 {
+		a.pendingRevokeGlobalFence = fenceSeq
+		a.pendingRevokeGlobalKey = key
+		a.pendingRevokeGlobalMulti = false
 		return
 	}
-	a.pendingRevokeGlobalOverflow = true
+	if fenceSeq > a.pendingRevokeGlobalFence {
+		a.pendingRevokeGlobalFence = fenceSeq
+	}
+	if !a.pendingRevokeGlobalMulti && a.pendingRevokeGlobalKey != key {
+		a.pendingRevokeGlobalKey = migrationLeaseKey{}
+		a.pendingRevokeGlobalMulti = true
+	}
 }
 
 func (a *Agent) recordPendingRevoke(instanceID, leaseID string, fenceSeq uint64) {
@@ -553,20 +601,73 @@ func (a *Agent) clearPendingRevokeIfCovered(instanceID, leaseID string, fenceSeq
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	key := migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}
-	if cur, ok := a.pendingRevokeFences[key]; ok {
-		if (isRevoke && fenceSeq >= cur) || (!isRevoke && fenceSeq > cur) {
+	if cur, ok := a.pendingRevokeFences[key]; ok && fenceCoversPending(fenceSeq, cur, isRevoke) {
+		delete(a.pendingRevokeFences, key)
+	}
+	if ov, ok := a.pendingRevokeOverflow[instanceID]; ok && !ov.multiLease && ov.singleLeaseID == leaseID && fenceCoversPending(fenceSeq, ov.maxFence, isRevoke) {
+		delete(a.pendingRevokeOverflow, instanceID)
+	}
+	if a.pendingRevokeGlobalFence > 0 && !a.pendingRevokeGlobalMulti && a.pendingRevokeGlobalKey == key && fenceCoversPending(fenceSeq, a.pendingRevokeGlobalFence, isRevoke) {
+		a.pendingRevokeGlobalFence = 0
+		a.pendingRevokeGlobalKey = migrationLeaseKey{}
+		a.pendingRevokeGlobalMulti = false
+	}
+}
+
+func (a *Agent) reconcilePendingRevokesFromWAL(summary walLoadedSummary) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for key, pendingFence := range a.pendingRevokeFences {
+		if summary.revokedFences[key] >= pendingFence || summary.activeMaxFence[key] > pendingFence {
 			delete(a.pendingRevokeFences, key)
+		}
+	}
+	for instID, ov := range a.pendingRevokeOverflow {
+		if !ov.multiLease {
+			key := migrationLeaseKey{instanceID: instID, leaseID: ov.singleLeaseID}
+			if summary.revokedFences[key] >= ov.maxFence || summary.activeMaxFence[key] > ov.maxFence {
+				delete(a.pendingRevokeOverflow, instID)
+			}
+			continue
+		}
+		if minActive := summary.instActiveMinFence[instID]; minActive > 0 && minActive <= ov.maxFence {
+			continue
+		}
+		hasPendingForInst := false
+		for key := range a.pendingRevokeFences {
+			if key.instanceID == instID {
+				hasPendingForInst = true
+				break
+			}
+		}
+		if !hasPendingForInst {
+			delete(a.pendingRevokeOverflow, instID)
+		}
+	}
+	if a.pendingRevokeGlobalFence > 0 {
+		if !a.pendingRevokeGlobalMulti {
+			key := a.pendingRevokeGlobalKey
+			if summary.revokedFences[key] >= a.pendingRevokeGlobalFence || summary.activeMaxFence[key] > a.pendingRevokeGlobalFence {
+				a.pendingRevokeGlobalFence = 0
+				a.pendingRevokeGlobalKey = migrationLeaseKey{}
+				a.pendingRevokeGlobalMulti = false
+			}
+		} else if len(a.pendingRevokeFences) == 0 && len(a.pendingRevokeOverflow) == 0 &&
+			(summary.globalActiveMin == 0 || summary.globalActiveMin > a.pendingRevokeGlobalFence) {
+			a.pendingRevokeGlobalFence = 0
+			a.pendingRevokeGlobalKey = migrationLeaseKey{}
+			a.pendingRevokeGlobalMulti = false
 		}
 	}
 }
 
 func (a *Agent) pendingRevokeFenceLocked(instanceID, leaseID string) uint64 {
-	if a.pendingRevokeGlobalOverflow {
-		return ^uint64(0)
-	}
 	var fence uint64
-	if instFence := a.pendingRevokeOverflow[instanceID]; instFence > fence {
-		fence = instFence
+	if a.pendingRevokeGlobalFence > fence {
+		fence = a.pendingRevokeGlobalFence
+	}
+	if ov, ok := a.pendingRevokeOverflow[instanceID]; ok && ov.maxFence > fence {
+		fence = ov.maxFence
 	}
 	if leaseID != "" {
 		if leaseFence := a.pendingRevokeFences[migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}]; leaseFence > fence {
@@ -586,11 +687,11 @@ func (a *Agent) pendingRevokeFence(instanceID, leaseID string) uint64 {
 func (a *Agent) pendingRevokeBlockReason(instanceID, leaseID string, fenceSeq uint64) string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.pendingRevokeGlobalOverflow {
-		return "migration lease revocation watermark overflow; refusing operation"
+	if a.pendingRevokeGlobalFence > 0 && (fenceSeq == 0 || fenceSeq <= a.pendingRevokeGlobalFence) {
+		return fmt.Sprintf("migration lease revocation global watermark overflow (fence %d); refusing operation", a.pendingRevokeGlobalFence)
 	}
-	if instFence := a.pendingRevokeOverflow[instanceID]; instFence > 0 && (fenceSeq == 0 || fenceSeq <= instFence) {
-		return fmt.Sprintf("migration lease revocation backlog overflow (fence %d) for instance %s; refusing operation", instFence, instanceID)
+	if ov, ok := a.pendingRevokeOverflow[instanceID]; ok && ov.maxFence > 0 && (fenceSeq == 0 || fenceSeq <= ov.maxFence) {
+		return fmt.Sprintf("migration lease revocation backlog overflow (fence %d) for instance %s; refusing operation", ov.maxFence, instanceID)
 	}
 	if leaseID != "" {
 		if pendingFence := a.pendingRevokeFences[migrationLeaseKey{instanceID: instanceID, leaseID: leaseID}]; pendingFence > 0 && (fenceSeq == 0 || fenceSeq <= pendingFence) {

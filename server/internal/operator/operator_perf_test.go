@@ -3675,3 +3675,278 @@ func TestDispatchMigrationRejectSaturationObservableAndBounded(t *testing.T) {
 		}
 	})
 }
+
+type toggleFailStatefulMigrationWAL struct {
+	mu       sync.Mutex
+	failLoad atomic.Bool
+	failSave atomic.Bool
+	snap     MigrationLeaseWALSnapshot
+}
+
+func (w *toggleFailStatefulMigrationWAL) Load(context.Context) (MigrationLeaseWALSnapshot, error) {
+	if w.failLoad.Load() {
+		return MigrationLeaseWALSnapshot{}, errors.New("simulated wal load failure")
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := MigrationLeaseWALSnapshot{
+		Version:               1,
+		ActiveMigrationLeases: map[string]map[string]*MigrationLeaseRecord{},
+		RevokedFences:         map[string]map[string]uint64{},
+	}
+	for instID, byLease := range w.snap.ActiveMigrationLeases {
+		inner := make(map[string]*MigrationLeaseRecord, len(byLease))
+		for lid, rec := range byLease {
+			cp := *rec
+			inner[lid] = &cp
+		}
+		out.ActiveMigrationLeases[instID] = inner
+	}
+	for instID, byRev := range w.snap.RevokedFences {
+		inner := make(map[string]uint64, len(byRev))
+		for lid, f := range byRev {
+			inner[lid] = f
+		}
+		out.RevokedFences[instID] = inner
+	}
+	return out, nil
+}
+
+func (w *toggleFailStatefulMigrationWAL) Save(_ context.Context, snap MigrationLeaseWALSnapshot) error {
+	if w.failSave.Load() {
+		return errors.New("simulated wal save failure")
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.snap = snap
+	return nil
+}
+
+func TestPendingRevokeOverflowRecoveryBoundaryMatrix(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	findOpResult := func(sender *opCaptureSender, opID string) *tunnelv1.OperationResult {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		for i := len(sender.msgs) - 1; i >= 0; i-- {
+			if r := sender.msgs[i].GetResult(); r != nil && r.GetOperationId() == opID {
+				return r
+			}
+		}
+		return nil
+	}
+
+	syncMsg := func(reqID, instID, leaseID string, fence uint64, revoke bool) *tunnelv1.ControlMessage {
+		return &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+					RequestId:          reqID,
+					InstanceId:         instID,
+					MigrationId:        "mig_" + leaseID,
+					MigrationLeaseId:   leaseID,
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+					MigrationFenceSeq:  fence,
+					Revoke:             revoke,
+				},
+			},
+		}
+	}
+
+	delMsg := func(opID, instID, leaseID string, fence uint64) *tunnelv1.ControlMessage {
+		return &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_Delete{
+				Delete: &tunnelv1.DeleteInstance{
+					OperationId:        opID,
+					InstanceId:         instID,
+					FenceSeq:           fence,
+					MigrationId:        "mig_" + leaseID,
+					MigrationLeaseId:   leaseID,
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+					MigrationFenceSeq:  fence,
+				},
+			},
+		}
+	}
+
+	sealMsg := func(opID, instID, leaseID string, fence uint64) *tunnelv1.ControlMessage {
+		return &tunnelv1.ControlMessage{
+			Payload: &tunnelv1.ControlMessage_VerifySourceVolumeSeal{
+				VerifySourceVolumeSeal: &tunnelv1.VerifySourceVolumeSeal{
+					OperationId:        opID,
+					InstanceId:         instID,
+					MigrationId:        "mig_" + leaseID,
+					MigrationLeaseId:   leaseID,
+					MigrationLeaseRole: tunnelv1.MigrationLeaseRole_MIGRATION_LEASE_ROLE_RETIRED_SOURCE_CLEANUP,
+					MigrationFenceSeq:  fence,
+					Action:             tunnelv1.SourceSealAction_SOURCE_SEAL_ACTION_ACQUIRE,
+				},
+			},
+		}
+	}
+
+	for _, tc := range []struct {
+		name           string
+		globalOverflow bool
+		multiSpill     bool
+		recoverByGrant bool
+	}{
+		{name: "per_instance_single_spill_recovers_on_persisted_revoke", globalOverflow: false, multiSpill: false, recoverByGrant: false},
+		{name: "per_instance_single_spill_recovers_on_superseding_grant", globalOverflow: false, multiSpill: false, recoverByGrant: true},
+		{name: "per_instance_multi_spill_recovers_only_after_wal_verified_reload", globalOverflow: false, multiSpill: true},
+		{name: "global_single_spill_recovers_on_persisted_revoke", globalOverflow: true, multiSpill: false, recoverByGrant: false},
+		{name: "global_single_spill_recovers_on_superseding_grant", globalOverflow: true, multiSpill: false, recoverByGrant: true},
+		{name: "global_multi_spill_recovers_only_after_wal_verified_reload", globalOverflow: true, multiSpill: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			wal := &toggleFailStatefulMigrationWAL{}
+			inst := &countingDeleteInstances{fakeInstances: newFake()}
+			a := New(inst, nil, logger)
+			a.pendingRevokeLimit = 1
+			if err := a.SetMigrationLeaseStore(ctx, wal); err != nil {
+				t.Fatal(err)
+			}
+			sender := &opCaptureSender{}
+			sealer := &fakeOpSealer{}
+			a.SetSender(sender)
+			a.SetMigrationHandlers(nil, sealer)
+
+			seedLeases := [][2]string{
+				{"ins_exact", "nml_exact"},
+				{"ins_ov1", "nml_ov1a"},
+				{"ins_ov1", "nml_ov1b"},
+				{"ins_glob1", "nml_glob1"},
+				{"ins_glob2", "nml_glob2"},
+			}
+			for _, pair := range seedLeases {
+				a.HandleControl(ctx, syncMsg("init_"+pair[1], pair[0], pair[1], 5, false))
+			}
+			a.Wait()
+
+			wal.failSave.Store(true)
+			a.HandleControl(ctx, syncMsg("fail_exact", "ins_exact", "nml_exact", 6, true))
+			a.Wait()
+			a.HandleControl(ctx, syncMsg("fail_ov1a", "ins_ov1", "nml_ov1a", 8, true))
+			a.Wait()
+
+			targetInst, targetLease, targetFence := "ins_ov1", "nml_ov1a", uint64(8)
+			secondInst, secondLease, secondFence := "ins_ov1", "nml_ov1b", uint64(10)
+			if tc.globalOverflow {
+				a.HandleControl(ctx, syncMsg("fail_glob1", "ins_glob1", "nml_glob1", 10, true))
+				a.Wait()
+				targetInst, targetLease, targetFence = "ins_glob1", "nml_glob1", uint64(10)
+				secondInst, secondLease, secondFence = "ins_glob2", "nml_glob2", uint64(12)
+			}
+			if tc.multiSpill {
+				a.HandleControl(ctx, syncMsg("fail_second", secondInst, secondLease, secondFence, true))
+				a.Wait()
+			}
+
+			wantWatermark := targetFence
+			if tc.multiSpill {
+				wantWatermark = secondFence
+			}
+			if got := a.pendingRevokeFence(targetInst, targetLease); got != wantWatermark {
+				t.Fatalf("unexpected overflow watermark for (%s,%s): got %d, want %d", targetInst, targetLease, got, wantWatermark)
+			}
+
+			wal.failSave.Store(false)
+
+			a.HandleControl(ctx, syncMsg("stale_rev", targetInst, targetLease, 4, true))
+			a.HandleControl(ctx, syncMsg("lower_rev", targetInst, targetLease, targetFence-1, true))
+			a.HandleControl(ctx, syncMsg("blocked_grant_eq", targetInst, targetLease, wantWatermark, false))
+			a.HandleControl(ctx, syncMsg("unrelated_rev", "ins_unrelated", "nml_unrelated", wantWatermark+5, true))
+			a.HandleControl(ctx, delMsg("del_blocked.1", targetInst, targetLease, 5))
+			a.HandleControl(ctx, sealMsg("seal_blocked.1", targetInst, targetLease, 5))
+			a.Wait()
+
+			if inst.deletes.Load() != 0 || sealer.acquireCalls != 0 {
+				t.Fatalf("overflow allowed blocked op: deletes=%d sealAcquire=%d", inst.deletes.Load(), sealer.acquireCalls)
+			}
+			if r := findOpResult(sender, "del_blocked.1"); r == nil || r.GetOk() || r.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+				t.Fatalf("expected MIGRATION_LEASE_SYNC_FAILED for overflow Delete, got %+v", r)
+			}
+			if r := findOpResult(sender, "seal_blocked.1"); r == nil || r.GetOk() || r.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+				t.Fatalf("expected MIGRATION_LEASE_SYNC_FAILED for overflow Seal, got %+v", r)
+			}
+			if got := a.pendingRevokeFence(targetInst, targetLease); got != wantWatermark {
+				t.Fatalf("stale/lower/unrelated events cleared overflow watermark: got %d, want %d", got, wantWatermark)
+			}
+
+			if !tc.multiSpill {
+				if tc.recoverByGrant {
+					a.HandleControl(ctx, syncMsg("recover_grant", targetInst, targetLease, targetFence+1, false))
+				} else {
+					a.HandleControl(ctx, syncMsg("recover_rev", targetInst, targetLease, targetFence, true))
+				}
+				a.Wait()
+				if got := a.pendingRevokeFence(targetInst, targetLease); got != 0 {
+					t.Fatalf("single-spill overflow did not recover after covering persistence: got %d", got)
+				}
+				if tc.recoverByGrant {
+					a.HandleControl(ctx, delMsg("del_after_grant.1", targetInst, targetLease, targetFence+1))
+					a.Wait()
+					if r := findOpResult(sender, "del_after_grant.1"); r == nil || !r.GetOk() || inst.deletes.Load() != 1 {
+						t.Fatalf("expected superseding fence Delete ok after recovery, res=%+v deletes=%d", r, inst.deletes.Load())
+					}
+				} else {
+					a.HandleControl(ctx, syncMsg("fresh_new_lease", targetInst, "nml_fresh_after_recover", 1, false))
+					a.HandleControl(ctx, delMsg("del_fresh.1", targetInst, "nml_fresh_after_recover", 1))
+					a.Wait()
+					if r := findOpResult(sender, "del_fresh.1"); r == nil || !r.GetOk() || inst.deletes.Load() != 1 {
+						t.Fatalf("expected fresh fence-1 lease Delete ok after recovery, res=%+v deletes=%d", r, inst.deletes.Load())
+					}
+				}
+				return
+			}
+
+			a.HandleControl(ctx, syncMsg("cover_first_only", targetInst, targetLease, wantWatermark, true))
+			a.Wait()
+			if got := a.pendingRevokeFence(secondInst, secondLease); got != wantWatermark {
+				t.Fatalf("single lease revoke must not clear multi-spill overflow: got %d, want %d", got, wantWatermark)
+			}
+
+			wal.failLoad.Store(true)
+			if err := a.SetMigrationLeaseStore(ctx, wal); err == nil {
+				t.Fatal("expected failed WAL load error")
+			}
+			wal.failLoad.Store(false)
+			if got := a.pendingRevokeFence(secondInst, secondLease); got != wantWatermark {
+				t.Fatalf("failed WAL reload cleared multi-spill overflow: got %d", got)
+			}
+
+			if err := a.SetMigrationLeaseStore(ctx, wal); err != nil {
+				t.Fatalf("authoritative reload with active lease still present failed: %v", err)
+			}
+			if got := a.pendingRevokeFence(secondInst, secondLease); got != wantWatermark {
+				t.Fatalf("WAL reload cleared multi-spill overflow while %s/%s remained active at fence 5: got %d", secondInst, secondLease, got)
+			}
+			a.HandleControl(ctx, delMsg("del_second_still_blocked.1", secondInst, secondLease, 5))
+			a.Wait()
+			if inst.deletes.Load() != 0 {
+				t.Fatalf("second spilled lease bypassed multi-spill overflow before being revoked: deletes=%d", inst.deletes.Load())
+			}
+
+			a.HandleControl(ctx, syncMsg("cover_exact", "ins_exact", "nml_exact", 6, true))
+			if tc.globalOverflow {
+				a.HandleControl(ctx, syncMsg("cover_ov1a", "ins_ov1", "nml_ov1a", 8, true))
+				a.HandleControl(ctx, syncMsg("cover_ov1b", "ins_ov1", "nml_ov1b", 10, true))
+			}
+			a.HandleControl(ctx, syncMsg("cover_second", secondInst, secondLease, secondFence, true))
+			a.Wait()
+
+			if err := a.SetMigrationLeaseStore(ctx, wal); err != nil {
+				t.Fatalf("authoritative WAL reload after full revoke persistence failed: %v", err)
+			}
+			if got := a.pendingRevokeFence(secondInst, secondLease); got != 0 {
+				t.Fatalf("multi-spill overflow did not clear after authoritative WAL reload with zero active <= %d: got %d", wantWatermark, got)
+			}
+			a.HandleControl(ctx, syncMsg("fresh_post_multi", secondInst, "nml_fresh_multi", 1, false))
+			a.HandleControl(ctx, delMsg("del_fresh_multi.1", secondInst, "nml_fresh_multi", 1))
+			a.Wait()
+			if r := findOpResult(sender, "del_fresh_multi.1"); r == nil || !r.GetOk() || inst.deletes.Load() != 1 {
+				t.Fatalf("expected fresh fence-1 lease Delete ok after multi-spill recovery, res=%+v deletes=%d", r, inst.deletes.Load())
+			}
+		})
+	}
+}
