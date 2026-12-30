@@ -8,9 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"syscall"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/runtimeagent/capsync"
@@ -48,10 +49,19 @@ func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) err
 	if err != nil {
 		return err
 	}
-	origDisabled := slices.Clone(disabled)
+	nextDisabled, changed := reconcileManagedSkillLedger(ledger, disabled, states)
+	if changed {
+		if err := writeGlobalDisabledSkills(settingsPath, doc, nextDisabled); err != nil {
+			return err
+		}
+	}
+	return writeManagedSkillLedger(ledgerPath, ledger)
+}
 
+func reconcileManagedSkillLedger(ledger map[string]managedSkillLedgerEntry, disabled []string, states []capsync.ManagedSkillState) ([]string, bool) {
 	incoming := make(map[string]capsync.ManagedSkillState, len(states))
 	incomingKeys := make([]string, 0, len(states))
+	potentialAdds := 0
 	for _, st := range states {
 		name := strings.TrimSpace(st.SkillName)
 		if name == "" {
@@ -64,8 +74,13 @@ func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) err
 		st.SkillName = name
 		incoming[key] = st
 		incomingKeys = append(incomingKeys, key)
+		if st.EffectiveMode == domain.ModeOptional || (st.MemberSet && !st.Enabled) {
+			potentialAdds++
+		}
 	}
-	sort.Strings(incomingKeys)
+	slices.Sort(incomingKeys)
+
+	disabledSet := newDisabledSkillSet(disabled, max(len(disabled), potentialAdds))
 
 	for _, key := range incomingKeys {
 		st := incoming[key]
@@ -78,12 +93,7 @@ func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) err
 		case !st.MemberSet && entry.LastMemberExplicit == nil:
 			if !existed {
 				if st.EffectiveMode == domain.ModeOptional {
-					if hasDisabledSkill(disabled, name) {
-						entry.PlatformOwnsGlobalDisable = false
-					} else {
-						disabled = addDisabledSkill(disabled, name)
-						entry.PlatformOwnsGlobalDisable = true
-					}
+					entry.PlatformOwnsGlobalDisable = disabledSet.add(name)
 				} else {
 					entry.PlatformOwnsGlobalDisable = false
 				}
@@ -92,17 +102,12 @@ func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) err
 				switch {
 				case entry.LastEffectiveMode == domain.ModeOptional && st.EffectiveMode == domain.ModeDefault:
 					if entry.PlatformOwnsGlobalDisable {
-						disabled = removeDisabledSkill(disabled, name)
+						disabledSet.remove(name)
 						entry.PlatformOwnsGlobalDisable = false
 					}
 					entry.LastEffectiveMode = domain.ModeDefault
 				case entry.LastEffectiveMode == domain.ModeDefault && st.EffectiveMode == domain.ModeOptional:
-					if hasDisabledSkill(disabled, name) {
-						entry.PlatformOwnsGlobalDisable = false
-					} else {
-						disabled = addDisabledSkill(disabled, name)
-						entry.PlatformOwnsGlobalDisable = true
-					}
+					entry.PlatformOwnsGlobalDisable = disabledSet.add(name)
 					entry.LastEffectiveMode = domain.ModeOptional
 				default:
 					entry.LastEffectiveMode = st.EffectiveMode
@@ -112,11 +117,10 @@ func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) err
 		case st.MemberSet && st.Enabled:
 			if entry.LastMemberExplicit == nil || !*entry.LastMemberExplicit {
 				if entry.PlatformOwnsGlobalDisable {
-					disabled = removeDisabledSkill(disabled, name)
+					disabledSet.remove(name)
 					entry.PlatformOwnsGlobalDisable = false
-				} else if hasDisabledSkill(disabled, name) {
+				} else if disabledSet.remove(name) {
 					entry.RestoreMemberGlobalDisableOnClear = true
-					disabled = removeDisabledSkill(disabled, name)
 				}
 				v := true
 				entry.LastMemberExplicit = &v
@@ -125,8 +129,7 @@ func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) err
 
 		case st.MemberSet && !st.Enabled:
 			if entry.LastMemberExplicit == nil || *entry.LastMemberExplicit {
-				if !hasDisabledSkill(disabled, name) {
-					disabled = addDisabledSkill(disabled, name)
+				if disabledSet.add(name) {
 					entry.PlatformOwnsGlobalDisable = true
 				}
 				v := false
@@ -139,20 +142,19 @@ func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) err
 			entry.LastEffectiveMode = st.EffectiveMode
 			if st.EffectiveMode == domain.ModeDefault {
 				if entry.PlatformOwnsGlobalDisable {
-					disabled = removeDisabledSkill(disabled, name)
+					disabledSet.remove(name)
 					entry.PlatformOwnsGlobalDisable = false
 				}
 				if entry.RestoreMemberGlobalDisableOnClear {
-					disabled = addDisabledSkill(disabled, name)
+					disabledSet.add(name)
 					entry.RestoreMemberGlobalDisableOnClear = false
 				}
 			} else {
 				if entry.RestoreMemberGlobalDisableOnClear {
-					disabled = addDisabledSkill(disabled, name)
+					disabledSet.add(name)
 					entry.PlatformOwnsGlobalDisable = false
 					entry.RestoreMemberGlobalDisableOnClear = false
-				} else if !hasDisabledSkill(disabled, name) {
-					disabled = addDisabledSkill(disabled, name)
+				} else if disabledSet.add(name) {
 					entry.PlatformOwnsGlobalDisable = true
 				}
 			}
@@ -167,24 +169,23 @@ func syncManagedSkillLedger(home string, states []capsync.ManagedSkillState) err
 			removedKeys = append(removedKeys, key)
 		}
 	}
-	sort.Strings(removedKeys)
+	slices.Sort(removedKeys)
 	for _, key := range removedKeys {
 		entry := ledger[key]
 		if entry.PlatformOwnsGlobalDisable {
-			disabled = removeDisabledSkill(disabled, entry.SkillName)
+			disabledSet.remove(entry.SkillName)
 		}
 		if entry.RestoreMemberGlobalDisableOnClear {
-			disabled = addDisabledSkill(disabled, entry.SkillName)
+			disabledSet.add(entry.SkillName)
 		}
 		delete(ledger, key)
 	}
 
-	if !slices.Equal(origDisabled, disabled) {
-		if err := writeGlobalDisabledSkills(settingsPath, doc, disabled); err != nil {
-			return err
-		}
+	if !disabledSet.mutated {
+		return disabled, false
 	}
-	return writeManagedSkillLedger(ledgerPath, ledger)
+	nextDisabled := disabledSet.slice()
+	return nextDisabled, !slices.Equal(disabled, nextDisabled)
 }
 
 func readManagedSkillLedger(path string) (map[string]managedSkillLedgerEntry, bool, error) {
@@ -298,34 +299,148 @@ func writeAtomicSkillFile(dst string, data []byte, mode os.FileMode) error {
 	return os.Rename(tmp, dst)
 }
 
-func hasDisabledSkill(list []string, name string) bool {
-	target := strings.TrimSpace(name)
-	for _, item := range list {
-		if strings.EqualFold(strings.TrimSpace(item), target) {
-			return true
-		}
-	}
-	return false
+type disabledSkillEntry struct {
+	raw  string
+	next int
+	dead bool
 }
 
-func addDisabledSkill(list []string, name string) []string {
-	target := strings.TrimSpace(name)
-	if target == "" || hasDisabledSkill(list, target) {
-		return list
-	}
-	return append(slices.Clone(list), target)
+type disabledSkillSet struct {
+	entries []disabledSkillEntry
+	byKey   map[string]int
+	alive   int
+	mutated bool
 }
 
-func removeDisabledSkill(list []string, name string) []string {
-	target := strings.TrimSpace(name)
-	out := make([]string, 0, len(list))
-	for _, item := range list {
-		if strings.EqualFold(strings.TrimSpace(item), target) {
-			continue
+func newDisabledSkillSet(initial []string, capHint int) disabledSkillSet {
+	entries := make([]disabledSkillEntry, len(initial), max(len(initial), capHint))
+	byKey := make(map[string]int, max(len(initial), capHint))
+	for i, item := range initial {
+		key := equalFoldKey(strings.TrimSpace(item))
+		prev, exists := byKey[key]
+		if !exists {
+			prev = -1
 		}
-		out = append(out, item)
+		entries[i] = disabledSkillEntry{raw: item, next: prev}
+		byKey[key] = i
+	}
+	return disabledSkillSet{
+		entries: entries,
+		byKey:   byKey,
+		alive:   len(initial),
+	}
+}
+
+func (s *disabledSkillSet) add(name string) bool {
+	target := strings.TrimSpace(name)
+	if target == "" {
+		return false
+	}
+	key := equalFoldKey(target)
+	if _, ok := s.byKey[key]; ok {
+		return false
+	}
+	idx := len(s.entries)
+	s.entries = append(s.entries, disabledSkillEntry{raw: target, next: -1})
+	s.byKey[key] = idx
+	s.alive++
+	s.mutated = true
+	return true
+}
+
+func (s *disabledSkillSet) remove(name string) bool {
+	key := equalFoldKey(strings.TrimSpace(name))
+	head, ok := s.byKey[key]
+	if !ok {
+		return false
+	}
+	delete(s.byKey, key)
+	for idx := head; idx >= 0; idx = s.entries[idx].next {
+		s.entries[idx].dead = true
+		s.alive--
+	}
+	s.mutated = true
+	return true
+}
+
+func (s *disabledSkillSet) slice() []string {
+	out := make([]string, 0, s.alive)
+	for i := range s.entries {
+		if !s.entries[i].dead {
+			out = append(out, s.entries[i].raw)
+		}
 	}
 	return out
+}
+
+func equalFoldKey(s string) string {
+	hasUpper := false
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if b >= utf8.RuneSelf {
+			return equalFoldKeyUnicode(s)
+		}
+		if 'A' <= b && b <= 'Z' {
+			hasUpper = true
+		}
+	}
+	if !hasUpper {
+		return s
+	}
+	buf := make([]byte, len(s))
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if 'A' <= b && b <= 'Z' {
+			b += 'a' - 'A'
+		}
+		buf[i] = b
+	}
+	return string(buf)
+}
+
+func equalFoldKeyUnicode(s string) string {
+	for i, r := range s {
+		if r == utf8.RuneError {
+			_, size := utf8.DecodeRuneInString(s[i:])
+			if size == 1 {
+				return equalFoldKeyUnicodeSlow(s, i)
+			}
+			continue
+		}
+		if canonicalFoldRune(r) != r {
+			return equalFoldKeyUnicodeSlow(s, i)
+		}
+	}
+	return s
+}
+
+func equalFoldKeyUnicodeSlow(s string, firstDiff int) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	b.WriteString(s[:firstDiff])
+	for _, r := range s[firstDiff:] {
+		b.WriteRune(canonicalFoldRune(r))
+	}
+	return b.String()
+}
+
+func canonicalFoldRune(r rune) rune {
+	if r < utf8.RuneSelf {
+		if 'A' <= r && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}
+	minR := r
+	for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+		if next < minR {
+			minR = next
+		}
+	}
+	if 'A' <= minR && minR <= 'Z' {
+		return minR + ('a' - 'A')
+	}
+	return minR
 }
 
 func stripLenientJSON(src []byte) []byte {

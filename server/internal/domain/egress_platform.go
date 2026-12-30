@@ -70,10 +70,24 @@ var redLineDeny = []netip.Prefix{
 
 func RedLineDenyPrefixes() []netip.Prefix { return slices.Clone(redLineDeny) }
 
+const (
+	softPlainHTTPUnsupported uint8 = 1 << iota
+	softPortUnreachable
+	softPortNotEnforced
+)
+
 type platformDomain struct {
-	pattern string
-	label   string
-	soft    []string
+	pattern  string
+	label    string
+	soft     uint8
+	uniqueID int
+}
+
+type uniqueAllowDomain struct {
+	pattern  string
+	label    string
+	base     string
+	wildcard bool
 }
 
 func TranslatePlatformEgress(rules []egress.Rule, platformAddrs []string, spec provider.EgressSpec) (provider.NativeEgress, []EgressLoss, error) {
@@ -84,14 +98,21 @@ func TranslatePlatformEgress(rules []egress.Rule, platformAddrs []string, spec p
 	out := provider.NativeEgress{Platform: platformEntries(platformAddrs)}
 	losses := lossSet{}
 
-	var allows []platformDomain
+	allows := make([]platformDomain, 0, len(rules))
 	var denies []egress.Rule
+	hasWildcardDeny := false
 	for _, r := range rules {
 		if err := r.Validate(); err != nil {
 			losses.add(LossRuleInvalid, true, ruleLabel(r))
 			continue
 		}
 		if r.Action == egress.ActionDeny {
+			if !r.CIDR.IsValid() {
+				r.Domain = strings.ToLower(r.Domain)
+				if strings.HasPrefix(r.Domain, "*.") {
+					hasWildcardDeny = true
+				}
+			}
 			denies = append(denies, r)
 			continue
 		}
@@ -110,58 +131,234 @@ func TranslatePlatformEgress(rules []egress.Rule, platformAddrs []string, spec p
 			allows = append(allows, d)
 		}
 	}
-	dropDomains := map[string]bool{}
-	for _, d := range denies {
-		if d.CIDR.IsValid() {
-			isV6 := d.CIDR.Addr().Is6() && !d.CIDR.Addr().Is4In6()
-			switch {
-			case egress.WithinPrivate(d.CIDR):
-			case canDenyFirst && (!isV6 || spec.IPv6):
-				out.DenyCIDRs = append(out.DenyCIDRs, d.CIDR.Masked().String())
-			default:
-				for _, a := range allows {
-					if !dropDomains[a.pattern] {
-						dropDomains[a.pattern] = true
-						losses.add(LossDenyNotExpressible, true, a.label)
+
+	if len(denies) == 0 {
+		out.AllowDomains = make([]string, 0, len(allows))
+		hasWildcardAllow := false
+		for _, a := range allows {
+			out.AllowDomains = append(out.AllowDomains, a.pattern)
+			recordSoftLosses(losses, a.soft, a.label)
+			if spec.WildcardIncludesApex && strings.HasPrefix(a.pattern, "*.") {
+				hasWildcardAllow = true
+			}
+		}
+		if spec.WildcardIncludesApex && hasWildcardAllow {
+			exactAllows := make(map[string]struct{}, len(allows))
+			for _, a := range allows {
+				if !strings.HasPrefix(a.pattern, "*.") {
+					exactAllows[a.pattern] = struct{}{}
+				}
+			}
+			for _, a := range allows {
+				if apex, ok := strings.CutPrefix(a.pattern, "*."); ok {
+					if _, found := exactAllows[apex]; !found {
+						losses.add(LossWildcardIncludesApex, false, a.label)
 					}
 				}
 			}
-			continue
 		}
-		for _, a := range allows {
-			if dropDomains[a.pattern] || !domainSetsIntersect(a.pattern, spec.WildcardIncludesApex, d.Domain) {
+	} else {
+		uniqueAllows := make([]uniqueAllowDomain, 0, len(allows))
+		exactByBase := make(map[string]int, len(allows))
+		var wildByBase map[string]int
+		for i := range allows {
+			a := &allows[i]
+			base, wildcard := strings.CutPrefix(a.pattern, "*.")
+			if wildcard {
+				if wildByBase == nil {
+					wildByBase = make(map[string]int)
+				}
+				if id, exists := wildByBase[base]; exists {
+					a.uniqueID = id
+					continue
+				}
+				id := len(uniqueAllows)
+				wildByBase[base] = id
+				uniqueAllows = append(uniqueAllows, uniqueAllowDomain{
+					pattern:  a.pattern,
+					label:    a.label,
+					base:     base,
+					wildcard: true,
+				})
+				a.uniqueID = id
 				continue
 			}
-			covered := denyCoversAllow(d.Domain, a.pattern, spec.WildcardIncludesApex) && portsCover(d.Ports, spec)
-			switch {
-			case covered:
-				dropDomains[a.pattern] = true
-			case spec.DenyDomains && spec.DenyOverridesAllow:
-				if !slices.Contains(out.DenyDomains, d.Domain) {
-					out.DenyDomains = append(out.DenyDomains, d.Domain)
+			if id, exists := exactByBase[base]; exists {
+				a.uniqueID = id
+				continue
+			}
+			id := len(uniqueAllows)
+			exactByBase[base] = id
+			uniqueAllows = append(uniqueAllows, uniqueAllowDomain{
+				pattern:  a.pattern,
+				label:    a.label,
+				base:     base,
+				wildcard: false,
+			})
+			a.uniqueID = id
+		}
+
+		var descBySuffix map[string][]int
+		if hasWildcardDeny && len(uniqueAllows) > 0 {
+			descBySuffix = make(map[string][]int, len(uniqueAllows))
+			for id, a := range uniqueAllows {
+				base := a.base
+				for i := 0; i < len(base); i++ {
+					if base[i] == '.' {
+						suf := base[i+1:]
+						descBySuffix[suf] = append(descBySuffix[suf], id)
+					}
 				}
-			default:
-				dropDomains[a.pattern] = true
+			}
+		}
+
+		dropped := make([]bool, len(uniqueAllows))
+		liveAllows := len(uniqueAllows)
+		canDenyDomain := spec.DenyDomains && spec.DenyOverridesAllow
+		var denyDomainSeen map[string]struct{}
+		addDenyDomain := func(dom string) {
+			if denyDomainSeen == nil {
+				denyDomainSeen = make(map[string]struct{})
+			}
+			if _, exists := denyDomainSeen[dom]; !exists {
+				denyDomainSeen[dom] = struct{}{}
+				out.DenyDomains = append(out.DenyDomains, dom)
+			}
+		}
+		applyDeny := func(id int, d egress.Rule, pc bool) {
+			if dropped[id] {
+				return
+			}
+			a := uniqueAllows[id]
+			if pc && denyCoversAllow(d.Domain, a.pattern, spec.WildcardIncludesApex) {
+				dropped[id] = true
+				liveAllows--
+			} else if canDenyDomain {
+				addDenyDomain(d.Domain)
+			} else {
+				dropped[id] = true
+				liveAllows--
 				losses.add(LossDenyNotExpressible, true, a.label)
 			}
 		}
-	}
-	for _, a := range allows {
-		if dropDomains[a.pattern] {
-			continue
+
+		for _, d := range denies {
+			if d.CIDR.IsValid() {
+				isV6 := d.CIDR.Addr().Is6() && !d.CIDR.Addr().Is4In6()
+				switch {
+				case egress.WithinPrivate(d.CIDR):
+				case canDenyFirst && (!isV6 || spec.IPv6):
+					out.DenyCIDRs = append(out.DenyCIDRs, d.CIDR.Masked().String())
+				default:
+					if liveAllows > 0 {
+						for id, a := range uniqueAllows {
+							if !dropped[id] {
+								dropped[id] = true
+								losses.add(LossDenyNotExpressible, true, a.label)
+							}
+						}
+						liveAllows = 0
+					}
+				}
+				continue
+			}
+			if liveAllows == 0 {
+				continue
+			}
+			pc := portsCover(d.Ports, spec)
+			if !pc && canDenyDomain {
+				if _, already := denyDomainSeen[d.Domain]; already {
+					continue
+				}
+			}
+			ds, dw := strings.CutPrefix(d.Domain, "*.")
+			if !dw {
+				if id, ok := exactByBase[ds]; ok {
+					applyDeny(id, d, pc)
+				}
+				if len(wildByBase) > 0 {
+					if spec.WildcardIncludesApex {
+						if id, ok := wildByBase[ds]; ok {
+							applyDeny(id, d, pc)
+						}
+					}
+					for i := 0; i < len(ds); i++ {
+						if ds[i] == '.' {
+							if id, ok := wildByBase[ds[i+1:]]; ok {
+								applyDeny(id, d, pc)
+							}
+						}
+					}
+				}
+				continue
+			}
+			if len(wildByBase) > 0 {
+				if id, ok := wildByBase[ds]; ok {
+					applyDeny(id, d, pc)
+				}
+				for i := 0; i < len(ds); i++ {
+					if ds[i] == '.' {
+						if id, ok := wildByBase[ds[i+1:]]; ok {
+							applyDeny(id, d, pc)
+						}
+					}
+				}
+			}
+			if list := descBySuffix[ds]; len(list) > 0 {
+				switch {
+				case pc:
+					for _, id := range list {
+						if !dropped[id] {
+							dropped[id] = true
+							liveAllows--
+						}
+					}
+					delete(descBySuffix, ds)
+				case canDenyDomain:
+					for len(list) > 0 && dropped[list[len(list)-1]] {
+						list = list[:len(list)-1]
+					}
+					if len(list) == 0 {
+						delete(descBySuffix, ds)
+					} else {
+						descBySuffix[ds] = list
+						addDenyDomain(d.Domain)
+					}
+				default:
+					for _, id := range list {
+						if !dropped[id] {
+							dropped[id] = true
+							liveAllows--
+							losses.add(LossDenyNotExpressible, true, uniqueAllows[id].label)
+						}
+					}
+					delete(descBySuffix, ds)
+				}
+			}
 		}
-		if !slices.Contains(out.AllowDomains, a.pattern) {
-			out.AllowDomains = append(out.AllowDomains, a.pattern)
+
+		out.AllowDomains = make([]string, 0, liveAllows)
+		for id, a := range uniqueAllows {
+			if !dropped[id] {
+				out.AllowDomains = append(out.AllowDomains, a.pattern)
+			}
 		}
-		for _, code := range a.soft {
-			losses.add(code, false, a.label)
-		}
-	}
-	if spec.WildcardIncludesApex {
 		for _, a := range allows {
-			apex, ok := strings.CutPrefix(a.pattern, "*.")
-			if ok && !dropDomains[a.pattern] && !slices.Contains(out.AllowDomains, apex) {
-				losses.add(LossWildcardIncludesApex, false, a.label)
+			if dropped[a.uniqueID] {
+				continue
+			}
+			recordSoftLosses(losses, a.soft, a.label)
+		}
+		if spec.WildcardIncludesApex && len(wildByBase) > 0 && liveAllows > 0 {
+			for _, a := range allows {
+				if dropped[a.uniqueID] {
+					continue
+				}
+				if apex, ok := strings.CutPrefix(a.pattern, "*."); ok {
+					if apexID, hasApex := exactByBase[apex]; !hasApex || dropped[apexID] {
+						losses.add(LossWildcardIncludesApex, false, a.label)
+					}
+				}
 			}
 		}
 	}
@@ -228,18 +425,37 @@ func platformEntries(addrs []string) []string {
 
 func normalizeNative(p provider.NativeEgress) provider.NativeEgress {
 	for _, s := range []*[]string{&p.Platform, &p.AllowDomains, &p.DenyCIDRs, &p.DenyDomains} {
-		v := slices.Clone(*s)
-		slices.Sort(v)
-		*s = slices.Compact(v)
-		if *s == nil {
-			*s = []string{}
+		v := *s
+		if len(v) > 1 {
+			slices.Sort(v)
+			v = slices.Compact(v)
 		}
+		if v == nil {
+			v = []string{}
+		}
+		*s = v
 	}
 	return p
 }
 
+func recordSoftLosses(losses lossSet, flags uint8, label string) {
+	if flags == 0 {
+		return
+	}
+	if flags&softPlainHTTPUnsupported != 0 {
+		losses.add(LossPlainHTTPUnsupported, false, label)
+	}
+	if flags&softPortUnreachable != 0 {
+		losses.add(LossPortUnreachable, false, label)
+	}
+	if flags&softPortNotEnforced != 0 {
+		losses.add(LossPortNotEnforced, false, label)
+	}
+}
+
 func translateDomainAllow(r egress.Rule, spec provider.EgressSpec, losses lossSet) (platformDomain, bool) {
-	label := ruleLabel(r)
+	ports := ruleProxyPorts(r)
+	label := ruleLabelWithPorts(r, ports)
 	pattern := strings.ToLower(r.Domain)
 	suffix, wildcard := strings.CutPrefix(pattern, "*.")
 	switch {
@@ -256,33 +472,38 @@ func translateDomainAllow(r egress.Rule, spec provider.EgressSpec, losses lossSe
 		losses.add(LossMetadataHost, true, label)
 		return platformDomain{}, false
 	}
-	ports := ruleProxyPorts(r)
 	usable := func(p uint16) bool {
 		return (spec.DomainPorts == nil || slices.Contains(spec.DomainPorts, p)) && (spec.PlainHTTP || p != 80)
 	}
-	var reachable, unmatched []uint16
+	hasReachable := false
+	hasUnmatched := false
+	hasPort80 := false
 	for _, p := range ports {
+		if p == 80 {
+			hasPort80 = true
+		}
 		switch {
 		case usable(p):
-			reachable = append(reachable, p)
+			hasReachable = true
 		case p != 80 || spec.PlainHTTP:
-			unmatched = append(unmatched, p)
+			hasUnmatched = true
 		}
 	}
-	dropped := len(reachable) == 0
-	var soft []string
-	note := func(code string) {
+	dropped := !hasReachable
+	var soft uint8
+	if !spec.PlainHTTP && hasPort80 {
 		if dropped {
-			losses.add(code, true, label)
+			losses.add(LossPlainHTTPUnsupported, true, label)
 		} else {
-			soft = append(soft, code)
+			soft |= softPlainHTTPUnsupported
 		}
 	}
-	if !spec.PlainHTTP && slices.Contains(ports, 80) {
-		note(LossPlainHTTPUnsupported)
-	}
-	if len(unmatched) > 0 {
-		note(LossPortUnreachable)
+	if hasUnmatched {
+		if dropped {
+			losses.add(LossPortUnreachable, true, label)
+		} else {
+			soft |= softPortUnreachable
+		}
 	}
 	if dropped {
 		return platformDomain{}, false
@@ -291,17 +512,28 @@ func translateDomainAllow(r egress.Rule, spec provider.EgressSpec, losses lossSe
 	for _, p := range spec.DomainPorts {
 		if usable(p) && !slices.Contains(ports, p) {
 			notEnforced = true
+			break
 		}
 	}
 	if notEnforced {
-		soft = append(soft, LossPortNotEnforced)
+		soft |= softPortNotEnforced
 	}
 	return platformDomain{pattern: pattern, label: label, soft: soft}, true
 }
 
 func ruleProxyPorts(r egress.Rule) []uint16 {
 	if len(r.Ports) == 0 {
-		return slices.Clone(egress.DefaultPorts)
+		return egress.DefaultPorts
+	}
+	sortedUnique := true
+	for i := 1; i < len(r.Ports); i++ {
+		if r.Ports[i] <= r.Ports[i-1] {
+			sortedUnique = false
+			break
+		}
+	}
+	if sortedUnique {
+		return r.Ports
 	}
 	p := slices.Clone(r.Ports)
 	slices.Sort(p)
@@ -309,33 +541,33 @@ func ruleProxyPorts(r egress.Rule) []uint16 {
 }
 
 func ruleLabel(r egress.Rule) string {
+	return ruleLabelWithPorts(r, ruleProxyPorts(r))
+}
+
+func ruleLabelWithPorts(r egress.Rule, ports []uint16) string {
 	s := r.Domain
 	if r.CIDR.IsValid() {
 		s = r.CIDR.String()
 	}
-	ports := ruleProxyPorts(r)
 	if slices.Equal(ports, egress.DefaultPorts) {
 		return s
 	}
-	parts := make([]string, len(ports))
+	var b strings.Builder
+	b.Grow(len(s) + 1 + len(ports)*6)
+	b.WriteString(s)
+	b.WriteByte(':')
+	var buf [8]byte
 	for i, p := range ports {
-		parts[i] = strconv.Itoa(int(p))
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.Write(strconv.AppendUint(buf[:0], uint64(p), 10))
 	}
-	return s + ":" + strings.Join(parts, ",")
+	return b.String()
 }
 
-func domainSetsIntersect(allow string, includeApex bool, deny string) bool {
-	as, aw := strings.CutPrefix(allow, "*.")
-	ds, dw := strings.CutPrefix(deny, "*.")
-	switch {
-	case !aw && !dw:
-		return as == ds
-	case !aw && dw:
-		return strings.HasSuffix(as, "."+ds)
-	case aw && !dw:
-		return strings.HasSuffix(ds, "."+as) || (includeApex && ds == as)
-	}
-	return as == ds || strings.HasSuffix(as, "."+ds) || strings.HasSuffix(ds, "."+as)
+func hasDotSuffix(s, suffix string) bool {
+	return len(s) > len(suffix) && s[len(s)-len(suffix)-1] == '.' && s[len(s)-len(suffix):] == suffix
 }
 
 func denyCoversAllow(deny, allow string, includeApex bool) bool {
@@ -345,12 +577,12 @@ func denyCoversAllow(deny, allow string, includeApex bool) bool {
 		return !aw && as == ds
 	}
 	if !aw {
-		return strings.HasSuffix(as, "."+ds)
+		return hasDotSuffix(as, ds)
 	}
 	if includeApex {
-		return strings.HasSuffix(as, "."+ds)
+		return hasDotSuffix(as, ds)
 	}
-	return as == ds || strings.HasSuffix(as, "."+ds)
+	return as == ds || hasDotSuffix(as, ds)
 }
 
 func portsCover(denyPorts []uint16, spec provider.EgressSpec) bool {
@@ -379,7 +611,7 @@ func (s lossSet) add(code string, dropped bool, rule string) {
 		s[code] = l
 	}
 	l.Dropped = l.Dropped || dropped
-	if rule != "" && !slices.Contains(l.Rules, rule) {
+	if rule != "" {
 		l.Rules = append(l.Rules, rule)
 	}
 }
@@ -387,8 +619,12 @@ func (s lossSet) add(code string, dropped bool, rule string) {
 func (s lossSet) list() []EgressLoss {
 	out := make([]EgressLoss, 0, len(s))
 	for _, l := range s {
-		r := slices.Clone(l.Rules)
-		slices.Sort(r)
+		var r []string
+		if len(l.Rules) > 0 {
+			slices.Sort(l.Rules)
+			l.Rules = slices.Compact(l.Rules)
+			r = l.Rules
+		}
 		out = append(out, EgressLoss{Code: l.Code, Dropped: l.Dropped, Rules: r})
 	}
 	slices.SortFunc(out, func(a, b EgressLoss) int { return strings.Compare(a.Code, b.Code) })
