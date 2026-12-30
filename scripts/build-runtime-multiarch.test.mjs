@@ -553,6 +553,7 @@ test("scratch metadata stays small and base/full retain the identity helper and 
   const e2e = fs.readFileSync(path.join(REPO_ROOT, "deploy/e2e/runtime-test.Dockerfile"), "utf8");
   for (const stage of [base, e2e]) {
     assert.match(stage, /ln -s og-init \/opt\/opengent\/runtime\/og-identity/);
+    assert.match(stage, /ln -s og-init \/opt\/opengent\/runtime\/og-tokendrop-client/);
   }
   const keys = ["claude-code", "codex", "opencode", "pi", "antigravity"];
   assert.deepEqual([...full.matchAll(/^COPY --link --from=cli-(\S+)/gm)].map((match) => match[1]), keys);

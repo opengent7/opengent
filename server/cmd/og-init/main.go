@@ -38,10 +38,22 @@ const (
 )
 
 func main() {
-	if filepath.Base(os.Args[0]) == "og-identity" {
+	if len(os.Args) > 0 && filepath.Base(os.Args[0]) == "og-identity" {
 		if err := oginit.RunDockerIdentity(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 			os.Exit(1)
 		}
+		return
+	}
+	if len(os.Args) > 0 && filepath.Base(os.Args[0]) == "og-tokendrop-client" {
+		runTokenDropClientMain(os.Args[1:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "tokendrop-client" {
+		runTokenDropClientMain(os.Args[2:])
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "tokendrop-serve" {
+		runTokenDropServeMain(os.Args[2:])
 		return
 	}
 	if len(os.Args) == 3 && os.Args[1] == "selfcheck" {
@@ -239,6 +251,26 @@ func main() {
 	logger.Info("starting", "version", version.Version)
 	if err := run(logger, cfg, out, logs); err != nil {
 		logger.Error("og-init exited", "error", err)
+		os.Exit(1)
+	}
+}
+
+func runTokenDropClientMain(args []string) {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	err := oginit.RunTokenDropClientCLI(ctx, args, os.Stdin, os.Stdout)
+	stop()
+	if err != nil {
+		os.Exit(1)
+	}
+}
+
+func runTokenDropServeMain(args []string) {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	logger := logx.New(os.Stderr, "json", "info").With("component", "og-init-tokendrop")
+	err := oginit.RunTokenDropServeCLI(ctx, args, logger)
+	stop()
+	if err != nil {
+		_, _ = os.Stderr.WriteString(err.Error() + "\n")
 		os.Exit(1)
 	}
 }
