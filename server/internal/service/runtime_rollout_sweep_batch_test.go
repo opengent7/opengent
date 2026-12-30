@@ -167,11 +167,9 @@ func (d *runtimeRolloutSweepFakeDB) Query(_ context.Context, sql string, args ..
 		if len(args) >= 3 {
 			idsArg, _ := args[2].([]string)
 			claimed = append(claimed, idsArg...)
-			if !d.skipHistory {
-				d.mu.Lock()
-				d.notifiedBuildIDs = append(d.notifiedBuildIDs, idsArg...)
-				d.mu.Unlock()
-			}
+			d.mu.Lock()
+			d.notifiedBuildIDs = append(d.notifiedBuildIDs, idsArg...)
+			d.mu.Unlock()
 		}
 		return &stringRows{rows: claimed, idx: -1}, nil
 
