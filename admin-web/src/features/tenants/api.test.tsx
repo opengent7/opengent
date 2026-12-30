@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { api, ApiError } from "~/api/client";
 import { LIST_QUERY_GC_TIME_MS } from "~/api/queryClient";
+import { projectKeys } from "~/features/projects/api";
 import { tenantHasActiveProjectWithMemberQuery, tenantKeys } from "~/features/tenants/api";
 
 type ProjectItem = {
@@ -21,15 +22,30 @@ afterEach(() => {
 });
 
 describe("tenantHasActiveProjectWithMemberQuery", () => {
-  it("uses the expected queryKey and bounded gcTime", () => {
+  it("uses the expected queryKey under projects prefix and bounded gcTime", () => {
     const opts = tenantHasActiveProjectWithMemberQuery("acme");
+    expect(opts.queryKey).toEqual(tenantKeys.activeProjectWithMemberProbe("acme"));
     expect(opts.queryKey).toEqual([
       ...tenantKeys.all("acme"),
-      "projects-probe",
+      "projects",
+      "probe",
       "active-with-member",
     ]);
     expect(opts.gcTime).toBe(LIST_QUERY_GC_TIME_MS);
     expect(opts.staleTime).toBe(60_000);
+  });
+
+  it("is automatically invalidated by non-exact projectKeys.list(slug) invalidations", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const probeKey = tenantKeys.activeProjectWithMemberProbe("acme");
+    const otherTenantProbeKey = tenantKeys.activeProjectWithMemberProbe("beta");
+    client.setQueryData(probeKey, false);
+    client.setQueryData(otherTenantProbeKey, false);
+
+    await client.invalidateQueries({ queryKey: projectKeys.list("acme") });
+
+    expect(client.getQueryState(probeKey)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(otherTenantProbeKey)?.isInvalidated).toBe(false);
   });
 
   it.each<{
@@ -107,7 +123,7 @@ describe("tenantHasActiveProjectWithMemberQuery", () => {
       expectedPageSizes: [20],
     },
     {
-      name: "stops when next_page_token repeats instead of looping forever",
+      name: "stops when next_page_token repeats adjacently instead of looping forever",
       pages: [
         {
           items: [{ id: "prj_1", status: "active", member_count: 0 }],
@@ -121,6 +137,26 @@ describe("tenantHasActiveProjectWithMemberQuery", () => {
       expected: false,
       expectedCalls: 2,
       expectedPageSizes: [20, 200],
+    },
+    {
+      name: "stops when next_page_token forms a non-adjacent A -> B -> A cycle",
+      pages: [
+        {
+          items: [{ id: "prj_1", status: "active", member_count: 0 }],
+          next_page_token: "tok_a",
+        },
+        {
+          items: [{ id: "prj_2", status: "active", member_count: 0 }],
+          next_page_token: "tok_b",
+        },
+        {
+          items: [{ id: "prj_3", status: "active", member_count: 0 }],
+          next_page_token: "tok_a",
+        },
+      ],
+      expected: false,
+      expectedCalls: 3,
+      expectedPageSizes: [20, 200, 200],
     },
   ])("$name", async ({ pages, expected, expectedCalls, expectedPageSizes }) => {
     const listSpy = vi.spyOn(api.projects, "list");

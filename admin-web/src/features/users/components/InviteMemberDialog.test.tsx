@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 import { api, ApiError } from "~/api/client";
 import { toast } from "~/components/ui/toast";
 import { projectKeys } from "~/features/projects/api";
+import { tenantKeys } from "~/features/tenants/api";
 import { userKeys } from "~/features/users/api";
 import { InviteMemberDialog } from "~/features/users/components/InviteMemberDialog";
 
@@ -80,15 +81,20 @@ it("adds a registered account to the selected active projects and closes", async
   expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.invitations("acme") });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: projectKeys.list("acme"), exact: true });
   expect(invalidate).toHaveBeenCalledWith({
+    queryKey: tenantKeys.activeProjectWithMemberProbe("acme"),
+    exact: true,
+  });
+  expect(invalidate).toHaveBeenCalledWith({
     queryKey: projectKeys.detail("acme", "prj_web"),
     exact: true,
   });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: projectKeys.members("acme", "prj_web") });
 });
 
-it("does not invalidate unrelated project sub-queries when a joined member is added to a project", async () => {
+it("invalidates the checklist probe and target project queries without invalidating unrelated project sub-queries on join", async () => {
   const user = userEvent.setup();
   const { client, onOpenChange } = setup({ status: "joined", email_sent: false });
+  client.setQueryData(tenantKeys.activeProjectWithMemberProbe("acme"), false);
   client.setQueryData(projectKeys.detail("acme", "prj_web"), { id: "prj_web" });
   client.setQueryData([...projectKeys.members("acme", "prj_web"), "page", "", ""], { items: [] });
   client.setQueryData(projectKeys.llmBudget("acme", "prj_web"), {});
@@ -102,6 +108,9 @@ it("does not invalidate unrelated project sub-queries when a joined member is ad
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
   await waitFor(() => expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false));
 
+  expect(client.getQueryState(tenantKeys.activeProjectWithMemberProbe("acme"))?.isInvalidated).toBe(
+    true,
+  );
   expect(client.getQueryState(projectKeys.detail("acme", "prj_web"))?.isInvalidated).toBe(true);
   expect(
     client.getQueryState([...projectKeys.members("acme", "prj_web"), "page", "", ""])
@@ -115,9 +124,10 @@ it("does not invalidate unrelated project sub-queries when a joined member is ad
   ).toBe(false);
 });
 
-it("skips project invalidation when a joined member has no selected projects", async () => {
+it("skips project and probe invalidation when a joined member has no selected projects", async () => {
   const user = userEvent.setup();
-  const { invalidate, onOpenChange } = setup({ status: "joined", email_sent: false });
+  const { client, invalidate, onOpenChange } = setup({ status: "joined", email_sent: false });
+  client.setQueryData(tenantKeys.activeProjectWithMemberProbe("acme"), false);
 
   await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
   await user.click(screen.getByRole("button", { name: "发送邀请" }));
@@ -126,11 +136,15 @@ it("skips project invalidation when a joined member has no selected projects", a
   expect(invalidate).toHaveBeenCalledTimes(2);
   expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.members("acme") });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.invitations("acme") });
+  expect(client.getQueryState(tenantKeys.activeProjectWithMemberProbe("acme"))?.isInvalidated).toBe(
+    false,
+  );
 });
 
-it("skips project invalidation when status is invited even if projects were selected", async () => {
+it("skips project and probe invalidation when status is invited even if projects were selected", async () => {
   const user = userEvent.setup();
-  const { invalidate, onOpenChange } = setup({ status: "invited", email_sent: true });
+  const { client, invalidate, onOpenChange } = setup({ status: "invited", email_sent: true });
+  client.setQueryData(tenantKeys.activeProjectWithMemberProbe("acme"), false);
 
   await user.click(await screen.findByRole("checkbox", { name: "Web" }));
   await user.type(screen.getByLabelText("邮箱"), "dave@example.com");
@@ -140,6 +154,9 @@ it("skips project invalidation when status is invited even if projects were sele
   expect(invalidate).toHaveBeenCalledTimes(2);
   expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.members("acme") });
   expect(invalidate).toHaveBeenCalledWith({ queryKey: userKeys.invitations("acme") });
+  expect(client.getQueryState(tenantKeys.activeProjectWithMemberProbe("acme"))?.isInvalidated).toBe(
+    false,
+  );
 });
 
 it("confirms an invitation that was e-mailed", async () => {

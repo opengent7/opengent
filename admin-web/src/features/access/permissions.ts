@@ -58,19 +58,16 @@ const TENANT_ADMIN_ACTIONS: ReadonlySet<Action> = new Set([
   "settings.view",
 ]);
 
-const managedProjectSets = new WeakMap<
-  readonly string[],
-  { length: number; set: ReadonlySet<string> }
->();
+const managedProjectSets = new WeakMap<readonly string[], ReadonlySet<string>>();
 
 function hasManagedProject(ids: readonly string[], projectId: string): boolean {
-  if (ids.length <= 4) return ids.includes(projectId);
-  let entry = managedProjectSets.get(ids);
-  if (!entry || entry.length !== ids.length) {
-    entry = { length: ids.length, set: new Set(ids) };
-    managedProjectSets.set(ids, entry);
+  if (ids.length <= 4 || !Object.isFrozen(ids)) return ids.includes(projectId);
+  let set = managedProjectSets.get(ids);
+  if (!set) {
+    set = new Set(ids);
+    managedProjectSets.set(ids, set);
   }
-  return entry.set.has(projectId);
+  return set.has(projectId);
 }
 
 export function isTenantAdmin(a: TenantAccess): boolean {
@@ -135,7 +132,9 @@ export function tenantAccess(
     isSuperAdmin: me.user.is_super_admin,
     tenantRole,
     viaPlatform: me.user.is_super_admin && tenantRole !== "tenant_admin",
-    managedProjectIds: projects.filter((p) => p.my_role === "project_admin").map((p) => p.id),
+    managedProjectIds: Object.freeze(
+      projects.filter((p) => p.my_role === "project_admin").map((p) => p.id),
+    ),
   };
 }
 

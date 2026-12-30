@@ -127,9 +127,89 @@ describe("can", () => {
   });
 
   it.each([0, 1, 4, 5, 200])(
-    "checks project-scoped permissions accurately at managedProjectIds length %i",
+    "checks project-scoped permissions accurately at frozen and unfrozen managedProjectIds length %i",
     (count) => {
-      const ids = Array.from({ length: count }, (_, i) => `prj_${i}`);
+      const mutable = Array.from({ length: count }, (_, i) => `prj_${i}`);
+      const frozen = Object.freeze([...mutable]);
+      for (const ids of [mutable, frozen]) {
+        const a: TenantAccess = {
+          tenant,
+          isSuperAdmin: false,
+          tenantRole: "member",
+          viaPlatform: false,
+          managedProjectIds: ids,
+        };
+        const actions: Action[] = [
+          "project.manage",
+          "resource_usage.view",
+          "usage.view",
+          "custom_image.manage",
+        ];
+        for (const action of actions) {
+          if (count > 0) {
+            expect(can(a, action, { projectId: "prj_0" })).toBe(true);
+            expect(can(a, action, { projectId: `prj_${count - 1}` })).toBe(true);
+          } else {
+            expect(can(a, action, { projectId: "prj_0" })).toBe(false);
+          }
+          expect(can(a, action, { projectId: "prj_missing" })).toBe(false);
+        }
+        expect(can(a, "projects.view")).toBe(count > 0);
+        expect(can(a, "custom_images.view")).toBe(count > 0);
+      }
+    },
+  );
+
+  it.each<{
+    name: string;
+    initial: string[];
+    mutate: (ids: string[]) => void;
+    expectedPresent: string[];
+    expectedAbsent: string[];
+  }>([
+    {
+      name: "equal-length in-place replacement",
+      initial: ["a", "b", "c", "d", "e"],
+      mutate: (ids) => {
+        ids[4] = "f";
+      },
+      expectedPresent: ["a", "f"],
+      expectedAbsent: ["e"],
+    },
+    {
+      name: "equal-length splice replacement",
+      initial: ["a", "b", "c", "d", "e"],
+      mutate: (ids) => {
+        ids.splice(2, 1, "z");
+      },
+      expectedPresent: ["a", "z", "e"],
+      expectedAbsent: ["c"],
+    },
+    {
+      name: "shrink then grow back to the same length",
+      initial: ["a", "b", "c", "d", "e"],
+      mutate: (ids) => {
+        ids.pop();
+        ids.push("x");
+      },
+      expectedPresent: ["a", "d", "x"],
+      expectedAbsent: ["e"],
+    },
+    {
+      name: "push across threshold 4 -> 5 then pop back 5 -> 4",
+      initial: ["a", "b", "c", "d"],
+      mutate: (ids) => {
+        ids.push("e");
+        ids.pop();
+        ids[3] = "w";
+      },
+      expectedPresent: ["a", "w"],
+      expectedAbsent: ["d", "e"],
+    },
+  ])(
+    "matches includes() under mutable array mutation: $name",
+    ({ initial, mutate, expectedPresent, expectedAbsent }) => {
+      const ids = [...initial];
       const a: TenantAccess = {
         tenant,
         isSuperAdmin: false,
@@ -137,28 +217,25 @@ describe("can", () => {
         viaPlatform: false,
         managedProjectIds: ids,
       };
-      const actions: Action[] = [
-        "project.manage",
-        "resource_usage.view",
-        "usage.view",
-        "custom_image.manage",
-      ];
-      for (const action of actions) {
-        if (count > 0) {
-          expect(can(a, action, { projectId: "prj_0" })).toBe(true);
-          expect(can(a, action, { projectId: `prj_${count - 1}` })).toBe(true);
-        } else {
-          expect(can(a, action, { projectId: "prj_0" })).toBe(false);
-        }
-        expect(can(a, action, { projectId: "prj_missing" })).toBe(false);
+      expect(can(a, "project.manage", { projectId: ids[ids.length - 1] })).toBe(true);
+
+      mutate(ids);
+
+      for (const id of expectedPresent) {
+        expect(can(a, "project.manage", { projectId: id })).toBe(true);
+        expect(can(a, "resource_usage.view", { projectId: id })).toBe(true);
+        expect(can(a, "custom_image.manage", { projectId: id })).toBe(true);
       }
-      expect(can(a, "projects.view")).toBe(count > 0);
-      expect(can(a, "custom_images.view")).toBe(count > 0);
+      for (const id of expectedAbsent) {
+        expect(can(a, "project.manage", { projectId: id })).toBe(false);
+        expect(can(a, "resource_usage.view", { projectId: id })).toBe(false);
+        expect(can(a, "custom_image.manage", { projectId: id })).toBe(false);
+      }
     },
   );
 
-  it("refreshes cached project set if an array length changes in place", () => {
-    const ids = ["prj_0", "prj_1", "prj_2", "prj_3", "prj_4"];
+  it("caches frozen managedProjectIds > 4 via WeakMap Set for repeated lookups", () => {
+    const ids = Object.freeze(Array.from({ length: 500 }, (_, i) => `prj_${i}`));
     const a: TenantAccess = {
       tenant,
       isSuperAdmin: false,
@@ -166,14 +243,12 @@ describe("can", () => {
       viaPlatform: false,
       managedProjectIds: ids,
     };
-    expect(can(a, "project.manage", { projectId: "prj_4" })).toBe(true);
-    expect(can(a, "project.manage", { projectId: "prj_5" })).toBe(false);
-
-    ids.push("prj_5");
-    expect(can(a, "project.manage", { projectId: "prj_5" })).toBe(true);
-
-    ids.pop();
-    expect(can(a, "project.manage", { projectId: "prj_5" })).toBe(false);
+    expect(Object.isFrozen(a.managedProjectIds)).toBe(true);
+    for (let round = 0; round < 20; round += 1) {
+      expect(can(a, "project.manage", { projectId: "prj_0" })).toBe(true);
+      expect(can(a, "project.manage", { projectId: "prj_499" })).toBe(true);
+      expect(can(a, "project.manage", { projectId: "prj_500" })).toBe(false);
+    }
   });
 });
 
@@ -208,6 +283,17 @@ describe("tenantAccess", () => {
     expect(tenantAccess(me({ superAdmin: true, role: "member" }), tenant, [])!.viaPlatform).toBe(
       true,
     );
+  });
+
+  it("freezes managedProjectIds on constructed TenantAccess", () => {
+    const manyProjects = Array.from({ length: 10 }, (_, i) => ({
+      id: `prj_${i}`,
+      my_role: "project_admin" as const,
+    }));
+    const access = tenantAccess(me({ role: "member" }), tenant, manyProjects)!;
+    expect(Object.isFrozen(access.managedProjectIds)).toBe(true);
+    expect(can(access, "project.manage", { projectId: "prj_9" })).toBe(true);
+    expect(can(access, "project.manage", { projectId: "prj_10" })).toBe(false);
   });
 });
 
