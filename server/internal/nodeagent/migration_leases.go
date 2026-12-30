@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/opengent7/opengent/server/internal/migrationlease"
 	tunnelv1 "github.com/opengent7/opengent/server/proto/gen/tunnel/v1"
@@ -43,9 +45,16 @@ type (
 	StorageSealProber         = migrationlease.StorageSealProber
 )
 
+type walFileFingerprint struct {
+	info    os.FileInfo
+	size    int64
+	modTime time.Time
+}
+
 type FileMigrationLeaseWALStore struct {
 	dir        string
 	dirCreated atomic.Bool
+	lastStat   atomic.Pointer[walFileFingerprint]
 }
 
 func (*FileMigrationLeaseWALStore) BorrowedSnapshotWAL() {}
@@ -59,21 +68,29 @@ func (f *FileMigrationLeaseWALStore) VerifyNoOpPersisted(ctx context.Context) (b
 	if f == nil || f.dir == "" {
 		return true, nil
 	}
-	info, err := os.Stat(filepath.Join(f.dir, migrationlease.WALFileName))
-	if err == nil {
-		if !info.Mode().IsRegular() {
-			return false, errors.New("migration lease wal path is not a regular file")
-		}
-		if info.Size() == 0 {
+	cur, err := os.Stat(filepath.Join(f.dir, migrationlease.WALFileName))
+	if err != nil {
+		f.lastStat.Store(nil)
+		if errors.Is(err, os.ErrNotExist) {
+			f.dirCreated.Store(false)
 			return false, nil
 		}
-		return true, nil
+		return false, err
 	}
-	if errors.Is(err, os.ErrNotExist) {
-		f.dirCreated.Store(false)
+	if !cur.Mode().IsRegular() {
+		f.lastStat.Store(nil)
+		return false, errors.New("migration lease wal path is not a regular file")
+	}
+	cached := f.lastStat.Load()
+	if cached == nil ||
+		cur.Size() <= 0 ||
+		!os.SameFile(cached.info, cur) ||
+		cur.Size() != cached.size ||
+		!cur.ModTime().Equal(cached.modTime) {
+		f.lastStat.Store(nil)
 		return false, nil
 	}
-	return false, err
+	return true, nil
 }
 
 func NewFileMigrationLeaseWALStore(dir string) *FileMigrationLeaseWALStore {
@@ -85,16 +102,33 @@ func (f *FileMigrationLeaseWALStore) Load(_ context.Context) (MigrationLeaseWALS
 		return MigrationLeaseWALSnapshot{}, nil
 	}
 	f.dirCreated.Store(false)
-	raw, err := os.ReadFile(filepath.Join(f.dir, migrationlease.WALFileName)) //nolint:gosec // state dir configured by operator
+	f.lastStat.Store(nil)
+	file, err := os.Open(filepath.Join(f.dir, migrationlease.WALFileName)) //nolint:gosec // state dir configured by operator
 	if errors.Is(err, os.ErrNotExist) {
 		return MigrationLeaseWALSnapshot{}, nil
 	}
 	if err != nil {
 		return MigrationLeaseWALSnapshot{}, err
 	}
+	defer func() { _ = file.Close() }()
+	st, err := file.Stat()
+	if err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return MigrationLeaseWALSnapshot{}, err
+	}
 	var snap MigrationLeaseWALSnapshot
 	if err := json.Unmarshal(raw, &snap); err != nil {
 		return MigrationLeaseWALSnapshot{}, err
+	}
+	if st.Mode().IsRegular() && st.Size() > 0 && int64(len(raw)) == st.Size() {
+		f.lastStat.Store(&walFileFingerprint{
+			info:    st,
+			size:    st.Size(),
+			modTime: st.ModTime(),
+		})
 	}
 	return snap, nil
 }
@@ -103,6 +137,7 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 	if f == nil || f.dir == "" {
 		return nil
 	}
+	f.lastStat.Store(nil)
 	if !f.dirCreated.Load() {
 		if err := os.MkdirAll(f.dir, 0o700); err != nil {
 			return err
@@ -146,6 +181,15 @@ func (f *FileMigrationLeaseWALStore) Save(_ context.Context, snap MigrationLease
 		return err
 	}
 	f.dirCreated.Store(true)
+	if st, statErr := os.Stat(target); statErr == nil && st.Mode().IsRegular() && st.Size() == int64(len(data)) && st.Size() > 0 {
+		f.lastStat.Store(&walFileFingerprint{
+			info:    st,
+			size:    st.Size(),
+			modTime: st.ModTime(),
+		})
+	} else {
+		f.lastStat.Store(nil)
+	}
 	return nil
 }
 

@@ -16,6 +16,7 @@ type spyWAL struct {
 	mu          sync.Mutex
 	saves       int
 	verifyCalls int
+	loadErr     error
 	saveErr     error
 	verifyErr   error
 	persisted   bool
@@ -27,6 +28,9 @@ type spyWAL struct {
 func (w *spyWAL) Load(context.Context) (WALSnapshot, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.loadErr != nil {
+		return WALSnapshot{}, w.loadErr
+	}
 	return w.loadSnap, nil
 }
 
@@ -657,9 +661,132 @@ func TestStoreLoadFromStoreRejectsNilRecordWithoutMutation(t *testing.T) {
 			if s.wal != origWAL {
 				t.Fatalf("LoadFromStore mutated s.wal on validation failure")
 			}
+			if s.walLoadErr != nil {
+				t.Fatalf("LoadFromStore set walLoadErr on reload failure over valid WAL: %v", s.walLoadErr)
+			}
 			rec, ok := s.Get("ins_keep", "nml_keep")
 			if !ok || rec.FenceSeq != 9 {
 				t.Fatalf("LoadFromStore mutated prior leases on failure: ok=%v rec=%+v", ok, rec)
+			}
+			if err := s.SyncContext(ctx, &tunnelv1.SyncMigrationLease{
+				InstanceId:        "ins_keep",
+				MigrationId:       "mig_keep",
+				MigrationLeaseId:  "nml_keep",
+				MigrationFenceSeq: 10,
+			}); err != nil {
+				t.Fatalf("store with valid prior WAL must keep working after failed reload: %v", err)
+			}
+		})
+	}
+
+	t.Run("reload_load_error_over_valid_wal_preserves_prior_state", func(t *testing.T) {
+		origWAL := &verifyingBorrowedSpyWAL{spyWAL: &spyWAL{}}
+		s := NewStore("node")
+		if err := s.LoadFromStore(ctx, origWAL); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SyncContext(ctx, &tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_keep",
+			MigrationId:       "mig_keep",
+			MigrationLeaseId:  "nml_keep",
+			MigrationFenceSeq: 4,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		loadErr := errors.New("io error")
+		if err := s.LoadFromStore(ctx, &spyWAL{loadErr: loadErr}); !errors.Is(err, loadErr) {
+			t.Fatalf("expected loadErr, got %v", err)
+		}
+		if s.wal != origWAL || s.walLoadErr != nil {
+			t.Fatalf("failed reload over valid WAL corrupted wal/walLoadErr: walMatch=%v err=%v", s.wal == origWAL, s.walLoadErr)
+		}
+		if err := s.SyncContext(ctx, &tunnelv1.SyncMigrationLease{
+			InstanceId:        "ins_keep",
+			MigrationId:       "mig_keep",
+			MigrationLeaseId:  "nml_keep",
+			MigrationFenceSeq: 5,
+		}); err != nil {
+			t.Fatalf("subsequent sync after failed reload over valid WAL failed: %v", err)
+		}
+	})
+}
+
+func TestStoreInitialLoadFailureFailsClosedUntilValidReload(t *testing.T) {
+	ctx := context.Background()
+	loadErr := errors.New("not a directory")
+	badSnap := WALSnapshot{
+		Version: 1,
+		ActiveMigrationLeases: map[string]map[string]*Record{
+			"ins_bad": {"nml_bad": nil},
+		},
+	}
+
+	for _, tc := range []struct {
+		name string
+		wal  WALStore
+	}{
+		{"initial_wal_load_error", &spyWAL{loadErr: loadErr}},
+		{"initial_nil_record_snapshot", &borrowedSpyWAL{spyWAL: &spyWAL{loadSnap: badSnap}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewStore("node")
+			if err := s.LoadFromStore(ctx, tc.wal); err == nil {
+				t.Fatalf("expected initial LoadFromStore error")
+			}
+
+			syncReq := &tunnelv1.SyncMigrationLease{
+				RequestId:         "req-sync-fail",
+				InstanceId:        "ins_fc",
+				MigrationId:       "mig_fc",
+				MigrationLeaseId:  "nml_fc",
+				MigrationFenceSeq: 2,
+			}
+			if err := s.SyncContext(ctx, syncReq); err == nil {
+				t.Fatalf("expected SyncContext to fail closed after initial WAL load error")
+			}
+			revokeReq := &tunnelv1.SyncMigrationLease{
+				RequestId:         "req-revoke-fail",
+				InstanceId:        "ins_fc",
+				MigrationId:       "mig_fc",
+				MigrationLeaseId:  "nml_fc",
+				MigrationFenceSeq: 3,
+				Revoke:            true,
+			}
+			if err := s.SyncContext(ctx, revokeReq); err == nil {
+				t.Fatalf("expected revoke SyncContext to fail closed after initial WAL load error")
+			}
+			msg := HandleSync(ctx, s, syncReq)
+			res := msg.GetSyncMigrationLeaseResult()
+			if res == nil || res.GetOk() || res.GetErrorCode() != "MIGRATION_LEASE_SYNC_FAILED" {
+				t.Fatalf("expected HandleSync MIGRATION_LEASE_SYNC_FAILED, got %+v", res)
+			}
+			if _, ok := s.Get("ins_fc", "nml_fc"); ok {
+				t.Fatalf("failed-closed store must not record in-memory leases")
+			}
+			s.mu.RLock()
+			leasesLen := len(s.leases)
+			revokedLen := len(s.revokedFences)
+			s.mu.RUnlock()
+			if leasesLen != 0 || revokedLen != 0 {
+				t.Fatalf("failed-closed store mutated maps: leases=%d revoked=%d", leasesLen, revokedLen)
+			}
+
+			if err := s.LoadFromStore(ctx, &spyWAL{loadErr: errors.New("still broken")}); err == nil {
+				t.Fatalf("expected second failing LoadFromStore to fail")
+			}
+			if err := s.SyncContext(ctx, syncReq); err == nil {
+				t.Fatalf("store must remain fail-closed after repeated failed LoadFromStore")
+			}
+
+			goodWAL := &verifyingBorrowedSpyWAL{spyWAL: &spyWAL{}}
+			if err := s.LoadFromStore(ctx, goodWAL); err != nil {
+				t.Fatalf("valid LoadFromStore recovery failed: %v", err)
+			}
+			if err := s.SyncContext(ctx, syncReq); err != nil {
+				t.Fatalf("SyncContext after valid reload failed: %v", err)
+			}
+			if err := s.SyncContext(ctx, revokeReq); err != nil {
+				t.Fatalf("revoke after valid reload failed: %v", err)
 			}
 		})
 	}

@@ -76,6 +76,7 @@ type Store struct {
 	subject       string
 	trackK8sUIDs  bool
 	wal           WALStore
+	walLoadErr    error
 	leases        map[string]map[string]*Record
 	revokedFences map[string]map[string]uint64
 }
@@ -190,13 +191,18 @@ func (s *Store) LoadFromStore(ctx context.Context, wal WALStore) error {
 	defer s.mu.Unlock()
 	if wal == nil {
 		s.wal = nil
+		s.walLoadErr = nil
 		return nil
 	}
 	snap, err := wal.Load(ctx)
-	if err != nil {
-		return err
+	if err == nil {
+		err = validateWALSnapshot(snap)
 	}
-	if err := validateWALSnapshot(snap); err != nil {
+	if err != nil {
+		if s.wal == nil {
+			s.wal = wal
+			s.walLoadErr = fmt.Errorf("migration lease wal unavailable: %w", err)
+		}
 		return err
 	}
 	_, borrowed := wal.(BorrowedSnapshotWAL)
@@ -211,6 +217,7 @@ func (s *Store) LoadFromStore(ctx context.Context, wal WALStore) error {
 		snap.RevokedFences = cloneRevokedMap(snap.RevokedFences)
 	}
 	s.wal = wal
+	s.walLoadErr = nil
 	s.leases = snap.ActiveMigrationLeases
 	s.revokedFences = snap.RevokedFences
 	return nil
@@ -365,6 +372,9 @@ func (s *Store) SyncContext(ctx context.Context, req *tunnelv1.SyncMigrationLeas
 	defer unlockOp()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.walLoadErr != nil {
+		return s.walLoadErr
+	}
 	instID, leaseID, fenceSeq := req.GetInstanceId(), req.GetMigrationLeaseId(), req.GetMigrationFenceSeq()
 
 	hadLeasesMap := s.leases != nil
