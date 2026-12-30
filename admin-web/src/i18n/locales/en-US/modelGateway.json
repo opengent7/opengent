@@ -688,6 +688,7 @@
     "moveUp": "Move member {n} up",
     "moveDown": "Move member {n} down",
     "remove": "Remove member {n}",
+    "selectProvider": "Select a provider or connection",
     "selectModel": "Select a model",
     "fields": {
       "priority": "Order",

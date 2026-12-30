@@ -19,6 +19,7 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
 
 func TestCancellableCoversFourHopAndMigration(t *testing.T) {
@@ -282,21 +283,7 @@ func (s *quiesceSweepTestStore) WithScopeTx(_ context.Context, scope store.Scope
 func (s *quiesceSweepTestStore) WithScopeReadBatch(_ context.Context, _ store.Scope, steps ...func(*sqlc.Queries) error) error {
 	s.readBatchCalls++
 	s.rtts++
-	capDB := &sweepIdleCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	for _, step := range steps {
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errSweepIdleBatchQueued) {
-			return err
-		}
-	}
-	repQ := sqlc.New(s.db)
-	for _, step := range steps {
-		if err := step(repQ); err != nil {
-			return err
-		}
-	}
-	return nil
+	return storetest.RunReadBatch(s.db, nil, steps...)
 }
 
 func TestSweepFailedSnapshotCleanupsBatchingAndIsolation(t *testing.T) {
