@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"container/list"
 	"context"
 	"crypto/hmac"
@@ -9,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/bits"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -61,6 +64,7 @@ type previewRoute struct {
 const (
 	previewPoolMaxPerInstance = 64
 	previewPoolMaxGlobal      = 1024
+	previewPoolReadShards     = 256
 )
 
 type previewInstGenSig struct {
@@ -101,6 +105,19 @@ func (k previewTransportGenKey) instPortKey() previewInstPortKey {
 	return previewInstPortKey{instanceID: k.instanceID, port: k.port}
 }
 
+func (k previewTransportGenKey) readShardIndex() uint64 {
+	var h uint64 = 14695981039346656037
+	for i := 0; i < len(k.instanceID); i++ {
+		h ^= uint64(k.instanceID[i])
+		h *= 1099511628211
+	}
+	if k.port > 0 {
+		h ^= uint64(k.port)
+		h *= 1099511628211
+	}
+	return (h ^ (h >> 32)) & (previewPoolReadShards - 1)
+}
+
 type previewInstPoolSet struct {
 	genSig previewInstGenSig
 	pools  map[previewTransportGenKey]*previewTransportPool
@@ -115,27 +132,35 @@ type previewTransportPool struct {
 	invalidated  atomic.Bool
 	everDialed   atomic.Bool
 	lastUsedNano atomic.Int64
+	accessedNano atomic.Int64
 	globalElem   *list.Element
 	instElem     *list.Element
 }
 
 type previewProxy struct {
-	o               PreviewOptions
-	proxy           *httputil.ReverseProxy
-	cookies         cookieCodec
-	errs            *instanceProxy
-	mu              sync.Mutex
-	ws              map[string]int
-	poolMu          sync.RWMutex
-	pools           map[previewTransportGenKey]*previewTransportPool
-	poolsByInstPort map[previewInstPortKey]*previewTransportPool
-	poolsByInst     map[string]*previewInstPoolSet
-	globalLRU       list.List
-	maxPerInst      int
-	maxGlobal       int
-	certCache       atomic.Pointer[cachedClientCert]
-	lastSweepNano   atomic.Int64
-	monitor         streamMonitor
+	o                     PreviewOptions
+	proxy                 *httputil.ReverseProxy
+	cookies               cookieCodec
+	errs                  *instanceProxy
+	mu                    sync.Mutex
+	ws                    map[string]int
+	epoch                 time.Time
+	epochUnixNano         int64
+	readShards            [previewPoolReadShards]atomic.Pointer[[]*previewTransportPool]
+	poolMu                sync.RWMutex
+	pools                 map[previewTransportGenKey]*previewTransportPool
+	shardPools            [previewPoolReadShards][]*previewTransportPool
+	dirtyReadShards       [previewPoolReadShards / 64]uint64
+	poolsByInstPort       map[previewInstPortKey]*previewTransportPool
+	poolsByInst           map[string]*previewInstPoolSet
+	globalLRU             list.List
+	lastLRUTouchNano      int64
+	maxPerInst            int
+	maxGlobal             int
+	certCache             atomic.Pointer[cachedClientCert]
+	lastSweepNano         atomic.Int64
+	hasPendingInvalidated atomic.Bool
+	monitor               streamMonitor
 }
 
 func NewPreviewProxy(o PreviewOptions) http.Handler {
@@ -154,11 +179,14 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 	if o.WebSocketReauthorizeInterval <= 0 {
 		o.WebSocketReauthorizeInterval = activityInterval
 	}
+	now := time.Now()
 	p := &previewProxy{
 		o:               o,
 		cookies:         cookieCodec{key: o.CookieKey},
 		errs:            &instanceProxy{o: InstanceOptions{Logger: o.Logger, Translator: o.Translator}},
 		ws:              map[string]int{},
+		epoch:           now,
+		epochUnixNano:   now.UnixNano(),
 		pools:           map[previewTransportGenKey]*previewTransportPool{},
 		poolsByInstPort: map[previewInstPortKey]*previewTransportPool{},
 		poolsByInst:     map[string]*previewInstPoolSet{},
@@ -172,7 +200,7 @@ func NewPreviewProxy(o PreviewOptions) http.Handler {
 			logMsg:     "closing unauthorized preview stream",
 		},
 	}
-	p.lastSweepNano.Store(time.Now().UnixNano())
+	p.lastSweepNano.Store(p.epochUnixNano)
 	p.proxy = &httputil.ReverseProxy{
 		Rewrite:       p.rewrite,
 		Transport:     roundTripperFunc(p.roundTrip),
@@ -476,6 +504,10 @@ func (p *previewProxy) rewrite(pr *httputil.ProxyRequest) {
 	scrubInstanceForwardRequest(pr.In, pr.Out)
 }
 
+func (p *previewProxy) markReadShardDirtyLocked(shard uint64) {
+	p.dirtyReadShards[shard>>6] |= uint64(1) << (shard & 63)
+}
+
 func (p *previewProxy) removePoolLocked(pool *previewTransportPool) {
 	if pool == nil {
 		return
@@ -483,6 +515,18 @@ func (p *previewProxy) removePoolLocked(pool *previewTransportPool) {
 	pool.invalidated.Store(true)
 	if p.pools[pool.key] == pool {
 		delete(p.pools, pool.key)
+		shard := pool.key.readShardIndex()
+		bucket := p.shardPools[shard]
+		for i, item := range bucket {
+			if item == pool {
+				last := len(bucket) - 1
+				bucket[i] = bucket[last]
+				bucket[last] = nil
+				p.shardPools[shard] = bucket[:last]
+				p.markReadShardDirtyLocked(shard)
+				break
+			}
+		}
 	}
 	pk := pool.key.instPortKey()
 	if p.poolsByInstPort[pk] == pool {
@@ -506,12 +550,37 @@ func (p *previewProxy) removePoolLocked(pool *previewTransportPool) {
 	}
 }
 
+func (p *previewProxy) publishDirtyShardsLocked() {
+	for wordIdx := range p.dirtyReadShards {
+		mask := p.dirtyReadShards[wordIdx]
+		if mask == 0 {
+			continue
+		}
+		p.dirtyReadShards[wordIdx] = 0
+		base := wordIdx * 64
+		for mask != 0 {
+			bit := bits.TrailingZeros64(mask)
+			mask &= mask - 1
+			idx := base + bit
+			src := p.shardPools[idx]
+			if len(src) == 0 {
+				p.shardPools[idx] = nil
+				p.readShards[idx].Store(nil)
+				continue
+			}
+			cloned := slices.Clone(src)
+			p.readShards[idx].Store(&cloned)
+		}
+	}
+}
+
 func (p *previewProxy) evictPool(pool *previewTransportPool) {
 	if pool == nil {
 		return
 	}
 	p.poolMu.Lock()
 	p.removePoolLocked(pool)
+	p.publishDirtyShardsLocked()
 	p.poolMu.Unlock()
 	pool.transport.CloseIdleConnections()
 }
@@ -531,6 +600,7 @@ func (p *previewProxy) InvalidateInstance(instanceID string) {
 			p.removePoolLocked(pool)
 		}
 		delete(p.poolsByInst, instanceID)
+		p.publishDirtyShardsLocked()
 	}
 	p.poolMu.Unlock()
 	for _, pool := range stale {
@@ -564,33 +634,214 @@ func (p *previewProxy) transportGenKeyForWithGen(route previewRoute, gen string,
 	}, cert
 }
 
+func (p *previewProxy) monotonicNowNano() int64 {
+	if p.epoch.IsZero() {
+		return time.Now().UnixNano()
+	}
+	return p.epochUnixNano + int64(time.Since(p.epoch))
+}
+
+func (p *previewProxy) monotonicLRUTouchNanoLocked() int64 {
+	now := p.monotonicNowNano()
+	if now < p.lastLRUTouchNano {
+		now = p.lastLRUTouchNano
+	}
+	p.lastLRUTouchNano = now
+	return now
+}
+
+func (p *previewProxy) markPoolInvalidated(pool *previewTransportPool) {
+	pool.invalidated.Store(true)
+	p.hasPendingInvalidated.Store(true)
+}
+
+func recordAccessedNano(pool *previewTransportPool, nowNano int64) {
+	for {
+		prev := pool.accessedNano.Load()
+		if nowNano <= prev {
+			return
+		}
+		if pool.accessedNano.CompareAndSwap(prev, nowNano) {
+			return
+		}
+	}
+}
+
+func effectiveLastUsedNano(pool *previewTransportPool) int64 {
+	return max(pool.lastUsedNano.Load(), pool.accessedNano.Load())
+}
+
+func (p *previewProxy) touchPoolFrontLocked(pool *previewTransportPool, touchNano int64) {
+	eff := max(touchNano, pool.accessedNano.Load())
+	if eff < p.lastLRUTouchNano {
+		eff = p.lastLRUTouchNano
+	}
+	p.lastLRUTouchNano = eff
+	pool.lastUsedNano.Store(eff)
+	recordAccessedNano(pool, eff)
+	if pool.globalElem != nil {
+		p.globalLRU.MoveToFront(pool.globalElem)
+	}
+	if instSet := p.poolsByInst[pool.key.instanceID]; instSet != nil && pool.instElem != nil {
+		instSet.lru.MoveToFront(pool.instElem)
+	}
+}
+
+type previewLRUSortEntry struct {
+	pool  *previewTransportPool
+	ts    int64
+	order int
+}
+
+func moveElemByTimestamp(l *list.List, elem *list.Element, ts int64) int {
+	if elem == nil {
+		return 0
+	}
+	if front := l.Front(); front != nil && front != elem {
+		if ts >= front.Value.(*previewTransportPool).lastUsedNano.Load() {
+			l.MoveToFront(elem)
+			return 0
+		}
+	}
+	steps := 0
+	cursor := elem.Prev()
+	for cursor != nil && cursor.Value.(*previewTransportPool).lastUsedNano.Load() <= ts {
+		cursor = cursor.Prev()
+		steps++
+	}
+	if cursor == nil {
+		l.MoveToFront(elem)
+	} else if cursor != elem.Prev() {
+		l.MoveAfter(elem, cursor)
+	}
+	return steps
+}
+
+func (p *previewProxy) promotePoolToTimestampLocked(pool *previewTransportPool, ts int64) int {
+	if ts > p.lastLRUTouchNano {
+		p.lastLRUTouchNano = ts
+	}
+	pool.lastUsedNano.Store(ts)
+	recordAccessedNano(pool, ts)
+	steps := moveElemByTimestamp(&p.globalLRU, pool.globalElem, ts)
+	if instSet := p.poolsByInst[pool.key.instanceID]; instSet != nil {
+		steps += moveElemByTimestamp(&instSet.lru, pool.instElem, ts)
+	}
+	return steps
+}
+
+func (p *previewProxy) rebuildAllLRUsLocked(clampMax int64) {
+	n := p.globalLRU.Len()
+	if n == 0 {
+		return
+	}
+	entries := make([]previewLRUSortEntry, 0, n)
+	maxTS := p.lastLRUTouchNano
+	for elem := p.globalLRU.Front(); elem != nil; elem = elem.Next() {
+		pool := elem.Value.(*previewTransportPool)
+		last := pool.lastUsedNano.Load()
+		ts := max(last, pool.accessedNano.Load())
+		if clampMax > 0 && ts > clampMax {
+			ts = clampMax
+		}
+		if ts < last {
+			ts = last
+		}
+		pool.lastUsedNano.Store(ts)
+		recordAccessedNano(pool, ts)
+		if ts > maxTS {
+			maxTS = ts
+		}
+		entries = append(entries, previewLRUSortEntry{pool: pool, ts: ts, order: len(entries)})
+	}
+	p.lastLRUTouchNano = maxTS
+
+	slices.SortFunc(entries, func(a, b previewLRUSortEntry) int {
+		if c := cmp.Compare(b.ts, a.ts); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.order, b.order)
+	})
+
+	p.globalLRU.Init()
+	for _, instSet := range p.poolsByInst {
+		instSet.lru.Init()
+	}
+	for _, entry := range entries {
+		pool := entry.pool
+		pool.globalElem = p.globalLRU.PushBack(pool)
+		if instSet := p.poolsByInst[pool.key.instanceID]; instSet != nil {
+			pool.instElem = instSet.lru.PushBack(pool)
+		} else {
+			pool.instElem = nil
+		}
+	}
+}
+
+func (p *previewProxy) evictLRUVictimLocked(lru *list.List, touchNano int64) *previewTransportPool {
+	maxPromotions := lru.Len()
+	walkBudget := max(p.globalLRU.Len(), maxPromotions)
+	walkSteps := 0
+	for range maxPromotions {
+		back := lru.Back()
+		if back == nil {
+			return nil
+		}
+		victim := back.Value.(*previewTransportPool)
+		if victim.invalidated.Load() {
+			p.removePoolLocked(victim)
+			return victim
+		}
+		last := victim.lastUsedNano.Load()
+		acc := victim.accessedNano.Load()
+		if acc > touchNano {
+			acc = touchNano
+		}
+		if acc > last {
+			if prev := back.Prev(); prev != nil && acc >= prev.Value.(*previewTransportPool).lastUsedNano.Load() {
+				walkSteps += p.promotePoolToTimestampLocked(victim, acc)
+				if walkSteps > walkBudget {
+					p.rebuildAllLRUsLocked(touchNano)
+					break
+				}
+				continue
+			}
+		}
+		p.removePoolLocked(victim)
+		return victim
+	}
+	back := lru.Back()
+	if back == nil {
+		return nil
+	}
+	victim := back.Value.(*previewTransportPool)
+	p.removePoolLocked(victim)
+	return victim
+}
+
 func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamGenProvider bool) *previewTransportPool {
 	key, cert := p.transportGenKeyForWithGen(route, gen, hasStreamGenProvider)
-	nowNano := time.Now().UnixNano()
+	nowNano := p.monotonicNowNano()
+	shard := key.readShardIndex()
+
+	if bucket := p.readShards[shard].Load(); bucket != nil {
+		for _, cur := range *bucket {
+			if cur.key.port == key.port && cur.key.instanceID == key.instanceID && cur.key == key {
+				if !cur.invalidated.Load() {
+					last := cur.lastUsedNano.Load()
+					if nowNano-last < int64(instancePoolTouchInterval) {
+						recordAccessedNano(cur, nowNano)
+						p.maybeSweepIdlePools(nowNano)
+						return cur
+					}
+				}
+				break
+			}
+		}
+	}
 
 	var stale []*previewTransportPool
 	p.poolMu.Lock()
-	if cur := p.pools[key]; cur != nil {
-		if !cur.invalidated.Load() {
-			last := cur.lastUsedNano.Load()
-			if time.Duration(nowNano-last) <= instancePoolIdleEvictAfter {
-				if nowNano-last >= int64(instancePoolTouchInterval) {
-					cur.lastUsedNano.Store(nowNano)
-				}
-				if cur.globalElem != nil {
-					p.globalLRU.MoveToFront(cur.globalElem)
-				}
-				if instSet := p.poolsByInst[key.instanceID]; instSet != nil && cur.instElem != nil {
-					instSet.lru.MoveToFront(cur.instElem)
-				}
-				p.poolMu.Unlock()
-				p.maybeSweepIdlePools(nowNano)
-				return cur
-			}
-		}
-		p.removePoolLocked(cur)
-		stale = append(stale, cur)
-	}
 	if p.pools == nil {
 		p.pools = map[previewTransportGenKey]*previewTransportPool{}
 	}
@@ -599,6 +850,24 @@ func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamG
 	}
 	if p.poolsByInst == nil {
 		p.poolsByInst = map[string]*previewInstPoolSet{}
+	}
+	touchNano := p.monotonicLRUTouchNanoLocked()
+	if cur := p.pools[key]; cur != nil {
+		if !cur.invalidated.Load() {
+			effLast := effectiveLastUsedNano(cur)
+			if time.Duration(touchNano-effLast) <= instancePoolIdleEvictAfter {
+				if touchNano-cur.lastUsedNano.Load() >= int64(instancePoolTouchInterval) {
+					p.touchPoolFrontLocked(cur, touchNano)
+				} else {
+					recordAccessedNano(cur, touchNano)
+				}
+				p.poolMu.Unlock()
+				p.maybeSweepIdlePools(touchNano)
+				return cur
+			}
+		}
+		p.removePoolLocked(cur)
+		stale = append(stale, cur)
 	}
 	maxPerInst := p.maxPerInst
 	if maxPerInst <= 0 {
@@ -633,21 +902,17 @@ func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamG
 		instSet.genSig = sig
 	}
 	for len(instSet.pools) >= maxPerInst {
-		back := instSet.lru.Back()
-		if back == nil {
+		victim := p.evictLRUVictimLocked(&instSet.lru, touchNano)
+		if victim == nil {
 			break
 		}
-		victim := back.Value.(*previewTransportPool)
-		p.removePoolLocked(victim)
 		stale = append(stale, victim)
 	}
 	for len(p.pools) >= maxGlobal {
-		back := p.globalLRU.Back()
-		if back == nil {
+		victim := p.evictLRUVictimLocked(&p.globalLRU, touchNano)
+		if victim == nil {
 			break
 		}
-		victim := back.Value.(*previewTransportPool)
-		p.removePoolLocked(victim)
 		stale = append(stale, victim)
 	}
 	if p.poolsByInst[key.instanceID] == nil {
@@ -666,7 +931,8 @@ func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamG
 		sessionCache: cache,
 		cert:         cert,
 	}
-	pool.lastUsedNano.Store(nowNano)
+	pool.lastUsedNano.Store(touchNano)
+	pool.accessedNano.Store(touchNano)
 	pool.transport = &http.Transport{
 		DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			return p.dialWithPool(ctx, pool, network, addr)
@@ -679,15 +945,18 @@ func (p *previewProxy) poolForWithGen(route previewRoute, gen string, hasStreamG
 		ResponseHeaderTimeout: 300 * time.Second,
 	}
 	p.pools[key] = pool
+	p.shardPools[shard] = append(p.shardPools[shard], pool)
+	p.markReadShardDirtyLocked(shard)
 	p.poolsByInstPort[key.instPortKey()] = pool
 	instSet.pools[key] = pool
 	pool.instElem = instSet.lru.PushFront(pool)
 	pool.globalElem = p.globalLRU.PushFront(pool)
+	p.publishDirtyShardsLocked()
 	p.poolMu.Unlock()
 	for _, old := range stale {
 		old.transport.CloseIdleConnections()
 	}
-	p.maybeSweepIdlePools(nowNano)
+	p.maybeSweepIdlePools(touchNano)
 	return pool
 }
 
@@ -703,16 +972,99 @@ func (p *previewProxy) maybeSweepIdlePools(nowNano int64) {
 	if !p.lastSweepNano.CompareAndSwap(last, nowNano) {
 		return
 	}
+	if !p.hasPendingInvalidated.Load() {
+		p.poolMu.RLock()
+		back := p.globalLRU.Back()
+		needsSweep := p.hasPendingInvalidated.Load()
+		if !needsSweep && back != nil {
+			tail := back.Value.(*previewTransportPool)
+			needsSweep = tail.invalidated.Load() ||
+				time.Duration(nowNano-tail.lastUsedNano.Load()) > instancePoolIdleEvictAfter
+		}
+		p.poolMu.RUnlock()
+		if !needsSweep {
+			return
+		}
+	}
 	var stale []*previewTransportPool
 	p.poolMu.Lock()
-	for _, candidate := range p.pools {
-		if candidate.invalidated.Load() || time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
+	if p.hasPendingInvalidated.Swap(false) {
+		walkBudget := p.globalLRU.Len()
+		walkSteps := 0
+		needsRebuild := false
+		for _, candidate := range p.pools {
+			if candidate.invalidated.Load() {
+				if stale == nil {
+					stale = make([]*previewTransportPool, 0, min(len(p.pools), 16))
+				}
+				p.removePoolLocked(candidate)
+				stale = append(stale, candidate)
+				continue
+			}
+			eff := effectiveLastUsedNano(candidate)
+			if time.Duration(nowNano-eff) > instancePoolIdleEvictAfter {
+				if stale == nil {
+					stale = make([]*previewTransportPool, 0, min(len(p.pools), 16))
+				}
+				p.removePoolLocked(candidate)
+				stale = append(stale, candidate)
+			} else if time.Duration(nowNano-candidate.lastUsedNano.Load()) > instancePoolIdleEvictAfter {
+				if !needsRebuild {
+					walkSteps += p.promotePoolToTimestampLocked(candidate, eff)
+					if walkSteps > walkBudget {
+						needsRebuild = true
+					}
+				}
+			}
+		}
+		if needsRebuild {
+			p.rebuildAllLRUsLocked(0)
+		}
+	} else {
+		maxPromotions := p.globalLRU.Len()
+		walkBudget := maxPromotions
+		walkSteps := 0
+		promotions := 0
+		rebuilt := false
+		for {
+			elem := p.globalLRU.Back()
+			if elem == nil {
+				break
+			}
+			candidate := elem.Value.(*previewTransportPool)
+			if candidate.invalidated.Load() {
+				if stale == nil {
+					stale = make([]*previewTransportPool, 0, min(len(p.pools), 16))
+				}
+				p.removePoolLocked(candidate)
+				stale = append(stale, candidate)
+				continue
+			}
+			last := candidate.lastUsedNano.Load()
+			if time.Duration(nowNano-last) <= instancePoolIdleEvictAfter {
+				break
+			}
+			eff := max(last, candidate.accessedNano.Load())
+			if time.Duration(nowNano-eff) <= instancePoolIdleEvictAfter {
+				if rebuilt || promotions >= maxPromotions {
+					break
+				}
+				promotions++
+				walkSteps += p.promotePoolToTimestampLocked(candidate, eff)
+				if walkSteps > walkBudget {
+					p.rebuildAllLRUsLocked(0)
+					rebuilt = true
+				}
+				continue
+			}
+			if stale == nil {
+				stale = make([]*previewTransportPool, 0, min(len(p.pools), 16))
+			}
+			p.removePoolLocked(candidate)
 			stale = append(stale, candidate)
 		}
 	}
-	for _, candidate := range stale {
-		p.removePoolLocked(candidate)
-	}
+	p.publishDirtyShardsLocked()
 	p.poolMu.Unlock()
 	for _, old := range stale {
 		old.transport.CloseIdleConnections()
@@ -727,13 +1079,13 @@ func (p *previewProxy) verifyPoolGeneration(pool *previewTransportPool, route pr
 		return false
 	}
 	if _, curFP := loadClientCertSnapshot(p.o.GetClientCertificate, &p.o.ClientCert, &p.certCache); curFP != pool.key.certFP {
-		pool.invalidated.Store(true)
+		p.markPoolInvalidated(pool)
 		return false
 	}
 	if gp, ok := p.o.Streams.(StreamGenerationProvider); ok && !pool.key.disableKeepAlives {
 		tKey := route.tunnelKey()
 		if tKey != pool.key.tunnelKey || gp.StreamGeneration(tKey) != pool.key.tunnelGen {
-			pool.invalidated.Store(true)
+			p.markPoolInvalidated(pool)
 			return false
 		}
 	}
