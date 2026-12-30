@@ -24,102 +24,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock/clocktest"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errModelSweepersBatchQueued = errors.New("test: sqlc query queued into model sweepers read batch")
-
-type modelSweepersCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type modelSweepersCaptureDBTX struct {
-	queries []modelSweepersCapturedQuery
-}
-
-func (c *modelSweepersCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, modelSweepersCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errModelSweepersBatchQueued
-}
-
-func (c *modelSweepersCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, modelSweepersCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errModelSweepersBatchQueued
-}
-
-func (c *modelSweepersCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, modelSweepersCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return modelSweepersCaptureRow{}
-}
-
-type modelSweepersCaptureRow struct{}
-
-func (modelSweepersCaptureRow) Scan(_ ...any) error { return errModelSweepersBatchQueued }
-
-type modelSweepersReplayDBTX struct {
-	db       *modelSweepersFakeDB
-	captured []modelSweepersCapturedQuery
-	used     int
-}
-
-func (r *modelSweepersReplayDBTX) nextCaptured(sql string, args []any) (modelSweepersCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return modelSweepersCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	if q.sql != sql {
-		return modelSweepersCapturedQuery{}, fmt.Errorf("replay SQL mismatch: got %q, captured %q", sql, q.sql)
-	}
-	if !reflect.DeepEqual(q.args, args) {
-		return modelSweepersCapturedQuery{}, fmt.Errorf("replay args mismatch: got %#v, captured %#v", args, q.args)
-	}
-	return q, nil
-}
-
-func (r *modelSweepersReplayDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *modelSweepersReplayDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *modelSweepersReplayDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return modelSweepersRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type modelSweepersCountingDBTX struct {
-	db     *modelSweepersFakeDB
-	onCall func()
-}
-
-func (c *modelSweepersCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *modelSweepersCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *modelSweepersCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type modelSweepersRow struct {
 	val any
@@ -139,8 +45,7 @@ type modelSweepersListCall struct {
 }
 
 type modelSweepersFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	dueSyncRows []sqlc.ListDueModelSyncProvidersRow
 	listSyncErr error
@@ -183,9 +88,9 @@ func (d *modelSweepersFakeDB) Exec(ctx context.Context, sql string, args ...any)
 		d.mu.Lock()
 		hook := d.onRecordTest
 		err := d.recordTestErr
-		if !d.skipHistory {
-			d.recordedTestPairs = append(d.recordedTestPairs, tenantID+"/"+providerID)
-		}
+
+		d.recordedTestPairs = append(d.recordedTestPairs, tenantID+"/"+providerID)
+
 		d.mu.Unlock()
 		if hook != nil {
 			if hookErr := hook(ctx, tenantID, providerID); hookErr != nil {
@@ -213,9 +118,9 @@ func (d *modelSweepersFakeDB) Query(_ context.Context, sql string, args ...any) 
 		dueBefore, _ := args[0].(pgtype.Timestamptz)
 		pageLimit, _ := args[1].(int32)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.syncListCalls = append(d.syncListCalls, modelSweepersListCall{dueBefore: dueBefore, pageLimit: pageLimit})
-		}
+
+		d.syncListCalls = append(d.syncListCalls, modelSweepersListCall{dueBefore: dueBefore, pageLimit: pageLimit})
+
 		err := d.listSyncErr
 		rows := append([]sqlc.ListDueModelSyncProvidersRow(nil), d.dueSyncRows...)
 		d.mu.Unlock()
@@ -232,9 +137,9 @@ func (d *modelSweepersFakeDB) Query(_ context.Context, sql string, args ...any) 
 		dueBefore, _ := args[0].(pgtype.Timestamptz)
 		pageLimit, _ := args[1].(int32)
 		d.mu.Lock()
-		if !d.skipHistory {
-			d.testListCalls = append(d.testListCalls, modelSweepersListCall{dueBefore: dueBefore, pageLimit: pageLimit})
-		}
+
+		d.testListCalls = append(d.testListCalls, modelSweepersListCall{dueBefore: dueBefore, pageLimit: pageLimit})
+
 		err := d.listTestErr
 		rows := append([]sqlc.ListDueModelProviderTestsRow(nil), d.dueTestRows...)
 		d.mu.Unlock()
@@ -297,9 +202,9 @@ func (d *modelSweepersFakeDB) QueryRow(_ context.Context, sql string, args ...an
 			p.LastSyncTruncated = truncated
 		}
 		d.gwProviders[key] = p
-		if !d.skipHistory {
-			d.syncedProviders = append(d.syncedProviders, key)
-		}
+
+		d.syncedProviders = append(d.syncedProviders, key)
+
 		d.mu.Unlock()
 		return modelSweepersRow{val: p}
 
@@ -322,9 +227,7 @@ func (d *modelSweepersFakeDB) QueryRow(_ context.Context, sql string, args ...an
 }
 
 type modelSweepersBaseStore struct {
-	db          *modelSweepersFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *modelSweepersFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -340,42 +243,39 @@ type modelSweepersBaseStore struct {
 
 func (s *modelSweepersBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *modelSweepersBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
 
 func (s *modelSweepersBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.addRTT(1)
-	err := fn(sqlc.New(&modelSweepersCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *modelSweepersBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&modelSweepersCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
 
 func (s *modelSweepersBaseStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.withTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withTxScopes = append(s.withTxScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withTxScopes = append(s.withTxScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&modelSweepersCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	s.addRTT(1)
 	return err
 }
@@ -394,54 +294,16 @@ func (s *modelSweepersBatchStore) WithScopeReadBatch(_ context.Context, scope st
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &modelSweepersCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errModelSweepersBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &modelSweepersReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type modelSweepersStoreMode struct {

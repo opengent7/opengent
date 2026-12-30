@@ -26,97 +26,24 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
 
-var errConnectBatchQueued = errors.New("test: sqlc query queued into connect batch")
-
-type connectCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type connectCaptureDBTX struct {
-	queries []connectCapturedQuery
-}
-
-func (c *connectCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, connectCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errConnectBatchQueued
-}
-
-func (c *connectCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, connectCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errConnectBatchQueued
-}
-
-func (c *connectCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, connectCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return connectCaptureRow{}
-}
-
-type connectCaptureRow struct{}
-
-func (connectCaptureRow) Scan(_ ...any) error { return errConnectBatchQueued }
-
-type connectReplayDBTX struct {
+type connectScopedDBTX struct {
 	db       *connectBatchFakeDB
 	readOnly bool
-	captured []connectCapturedQuery
-	used     int
 }
 
-func (r *connectReplayDBTX) next() (connectCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return connectCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *connectReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.next()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.exec(ctx, r.readOnly, q.sql, q.args...)
-}
-
-func (r *connectReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.next()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.query(ctx, r.readOnly, q.sql, q.args...)
-}
-
-func (r *connectReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.next()
-	if err != nil {
-		return instanceErrorRow{err: err}
-	}
-	return r.db.queryRow(ctx, r.readOnly, q.sql, q.args...)
-}
-
-type connectCountingDBTX struct {
-	db       *connectBatchFakeDB
-	readOnly bool
-	onCall   func()
-}
-
-func (c *connectCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
+func (c *connectScopedDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
 	return c.db.exec(ctx, c.readOnly, sql, args...)
 }
 
-func (c *connectCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
+func (c *connectScopedDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
 	return c.db.query(ctx, c.readOnly, sql, args...)
 }
 
-func (c *connectCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
+func (c *connectScopedDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
 	return c.db.queryRow(ctx, c.readOnly, sql, args...)
 }
 
@@ -186,11 +113,11 @@ func (tx *connectFakeTx) QueryRow(ctx context.Context, sql string, args ...any) 
 
 func (tx *connectFakeTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
 	tx.store.sendBatchCalls.Add(1)
-	if !tx.store.skipHistory {
-		tx.store.mu.Lock()
-		tx.store.sendBatchSizes = append(tx.store.sendBatchSizes, b.Len())
-		tx.store.mu.Unlock()
-	}
+
+	tx.store.mu.Lock()
+	tx.store.sendBatchSizes = append(tx.store.sendBatchSizes, b.Len())
+	tx.store.mu.Unlock()
+
 	tx.store.addRTT(1)
 	return &connectFakeBatchResults{
 		ctx:      ctx,
@@ -233,7 +160,6 @@ type connectBatchFakeDB struct {
 	deleteTicketErr       error
 	createTicketErr       error
 	auditErr              error
-	skipHistory           bool
 
 	queries             atomic.Int64
 	getInstanceCalls    atomic.Int64
@@ -305,11 +231,10 @@ func defaultConnectFakeDB() *connectBatchFakeDB {
 
 func (db *connectBatchFakeDB) recordSQL(query string) {
 	db.queries.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.executedSQLs = append(db.executedSQLs, query)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.executedSQLs = append(db.executedSQLs, query)
+	db.mu.Unlock()
 }
 
 func (db *connectBatchFakeDB) exec(ctx context.Context, readOnly bool, query string, args ...any) (pgconn.CommandTag, error) {
@@ -332,7 +257,7 @@ func (db *connectBatchFakeDB) exec(ctx context.Context, readOnly bool, query str
 		if db.createTicketErr != nil {
 			return pgconn.CommandTag{}, db.createTicketErr
 		}
-		if !db.skipHistory && len(args) > 0 {
+		if len(args) > 0 {
 			db.mu.Lock()
 			db.lastCreatedTicketID, _ = args[0].(string)
 			db.mu.Unlock()
@@ -343,7 +268,7 @@ func (db *connectBatchFakeDB) exec(ctx context.Context, readOnly bool, query str
 		if db.auditErr != nil {
 			return pgconn.CommandTag{}, db.auditErr
 		}
-		if !db.skipHistory && len(args) >= 11 {
+		if len(args) >= 11 {
 			db.mu.Lock()
 			db.lastAuditAction, _ = args[7].(string)
 			db.lastAuditResourceID, _ = args[9].(string)
@@ -567,9 +492,7 @@ func (db *connectBatchFakeDB) QueryRow(ctx context.Context, sql string, args ...
 }
 
 type connectBatchBaseStore struct {
-	db          *connectBatchFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *connectBatchFakeDB
 
 	mu               sync.Mutex
 	withScopeScopes  []store.Scope
@@ -589,13 +512,10 @@ type connectBatchBaseStore struct {
 
 func (s *connectBatchBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *connectBatchBaseStore) Queries() *sqlc.Queries {
-	return sqlc.New(&connectCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }})
+	return sqlc.New(&storetest.CountingDBTX{DB: &connectScopedDBTX{db: s.db}, OnCall: func() { s.addRTT(1) }})
 }
 
 func (s *connectBatchBaseStore) WithTx(ctx context.Context, fn func(q *sqlc.Queries) error) error {
@@ -607,13 +527,13 @@ func (s *connectBatchBaseStore) WithScope(ctx context.Context, scope store.Scope
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&connectCountingDBTX{db: s.db, readOnly: scope.ReadOnly, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: &connectScopedDBTX{db: s.db, readOnly: scope.ReadOnly}, OnCall: func() { s.addRTT(1) }}))
 	if err != nil {
 		s.txRollbacks.Add(1)
 		return err
@@ -632,11 +552,11 @@ func (s *connectBatchStore) WithScopeTx(ctx context.Context, scope store.Scope, 
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScope = append(s.withScopeTxScope, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeTxScope = append(s.withScopeTxScope, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
 	s.addRTT(1)
 	tx := &connectFakeTx{store: &s.connectBatchBaseStore, readOnly: scope.ReadOnly}
@@ -654,54 +574,29 @@ func (s *connectBatchStore) WithScopeReadBatch(ctx context.Context, scope store.
 		return nil
 	}
 	scope.ReadOnly = true
-	capDB := &connectCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+	dispatched := false
+	err := storetest.RunReadBatch(&connectScopedDBTX{db: s.db, readOnly: true}, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
 		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errConnectBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.readBatchCalls.Add(1)
-	if !s.skipHistory {
+		dispatched = true
+		s.readBatchCalls.Add(1)
 		s.mu.Lock()
 		s.readBatchScopes = append(s.readBatchScopes, scope)
 		s.readBatchSteps = append(s.readBatchSteps, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
-
-	repDB := &connectReplayDBTX{db: s.db, readOnly: true, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
+		s.addRTT(1)
+		return nil
+	}, steps...)
+	if err != nil {
+		if dispatched {
 			s.txRollbacks.Add(1)
-			return err
 		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
+		return err
 	}
-	s.txCommits.Add(1)
+	if dispatched {
+		s.txCommits.Add(1)
+	}
 	return nil
 }
 
@@ -714,13 +609,13 @@ func (s *connectFallbackStore) WithScopeTx(ctx context.Context, scope store.Scop
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScope = append(s.withScopeTxScope, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeTxScope = append(s.withScopeTxScope, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&connectCountingDBTX{db: s.db, readOnly: scope.ReadOnly, onCall: func() { s.addRTT(1) }}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: &connectScopedDBTX{db: s.db, readOnly: scope.ReadOnly}, OnCall: func() { s.addRTT(1) }}), nil)
 	if err != nil {
 		s.txRollbacks.Add(1)
 		return err

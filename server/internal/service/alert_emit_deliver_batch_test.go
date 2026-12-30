@@ -27,41 +27,12 @@ import (
 	"github.com/opengent7/opengent/server/internal/secret"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errAlertFlowBatchQueued = errors.New("test: sqlc query queued into alert flow read batch")
 
 type alertFlowFixedClock struct{ now time.Time }
 
 func (c alertFlowFixedClock) Now() time.Time { return c.now }
-
-type alertFlowCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type alertFlowCaptureDBTX struct {
-	queries []alertFlowCapturedQuery
-}
-
-func (c *alertFlowCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, alertFlowCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errAlertFlowBatchQueued
-}
-
-func (c *alertFlowCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, alertFlowCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errAlertFlowBatchQueued
-}
-
-func (c *alertFlowCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, alertFlowCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return alertFlowCaptureRow{}
-}
-
-type alertFlowCaptureRow struct{}
-
-func (alertFlowCaptureRow) Scan(_ ...any) error { return errAlertFlowBatchQueued }
 
 type alertFlowErrorRow struct{ err error }
 
@@ -86,45 +57,6 @@ func (r alertFlowDeliveryRow) Scan(dest ...any) error {
 	*dest[8].(*pgtype.Timestamptz) = r.row.CreatedAt
 	*dest[9].(*pgtype.Timestamptz) = r.row.DeliveredAt
 	return nil
-}
-
-type alertFlowReplayDBTX struct {
-	db       *alertFlowFakeDB
-	captured []alertFlowCapturedQuery
-	used     int
-}
-
-func (r *alertFlowReplayDBTX) nextCaptured() (alertFlowCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return alertFlowCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *alertFlowReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *alertFlowReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *alertFlowReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return alertFlowErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
 }
 
 type alertFlowTxDBTX struct {
@@ -178,7 +110,6 @@ type alertFlowFakeDB struct {
 	insertAuditErr        error
 
 	onUpdateDelivery func(params sqlc.UpdateAlertDeliveryResultParams)
-	skipHistory      bool
 
 	queries           atomic.Int64
 	listEnabledParams []sqlc.ListEnabledAlertChannelsForEventParams
@@ -204,10 +135,9 @@ func (db *alertFlowFakeDB) commitTx(tx *alertFlowTxDBTX) {
 	defer db.mu.Unlock()
 	db.channels = tx.channels
 	db.deliveries = tx.deliveries
-	if !db.skipHistory {
-		db.audits = append(db.audits, tx.audits...)
-		db.deliveryUpdates = append(db.deliveryUpdates, tx.updates...)
-	}
+
+	db.audits = append(db.audits, tx.audits...)
+	db.deliveryUpdates = append(db.deliveryUpdates, tx.updates...)
 }
 
 func (db *alertFlowFakeDB) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -335,11 +265,11 @@ func (db *alertFlowFakeDB) queryOnState(ctx context.Context, tx *alertFlowTxDBTX
 			TenantID: args[0].(string),
 			Column2:  args[1].(string),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.listEnabledParams = append(db.listEnabledParams, params)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.listEnabledParams = append(db.listEnabledParams, params)
+		db.mu.Unlock()
+
 		if db.listEnabledErr != nil {
 			return nil, db.listEnabledErr
 		}
@@ -371,11 +301,11 @@ func (db *alertFlowFakeDB) queryRowOnState(ctx context.Context, tx *alertFlowTxD
 			TenantID: args[0].(string),
 			ID:       args[1].(string),
 		}
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.getChannelParams = append(db.getChannelParams, params)
-			db.mu.Unlock()
-		}
+
+		db.mu.Lock()
+		db.getChannelParams = append(db.getChannelParams, params)
+		db.mu.Unlock()
+
 		if db.getChannelErr != nil {
 			return alertFlowErrorRow{err: db.getChannelErr}
 		}
@@ -474,10 +404,10 @@ func (db *alertFlowFakeDB) queryRowOnState(ctx context.Context, tx *alertFlowTxD
 			CreatedAt:    pgtype.Timestamptz{Time: time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC), Valid: true},
 			DeliveredAt:  args[8].(pgtype.Timestamptz),
 		}
-		if !db.skipHistory {
-			tx.deliveries = append(tx.deliveries, d)
-			tx.mutated = true
-		}
+
+		tx.deliveries = append(tx.deliveries, d)
+		tx.mutated = true
+
 		return alertFlowDeliveryRow{row: d}
 
 	default:
@@ -487,9 +417,7 @@ func (db *alertFlowFakeDB) queryRowOnState(ctx context.Context, tx *alertFlowTxD
 
 type alertFlowBaseStore struct {
 	db            *alertFlowFakeDB
-	rttDelay      time.Duration
 	extraWriteRTT int64
-	skipHistory   bool
 
 	mu                sync.Mutex
 	withScopeScopes   []store.Scope
@@ -508,9 +436,6 @@ type alertFlowBaseStore struct {
 
 func (s *alertFlowBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *alertFlowBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -524,11 +449,11 @@ func (s *alertFlowBaseStore) WithScope(ctx context.Context, scope store.Scope, f
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	beginRTTs := int64(1)
 	if !scope.ReadOnly && s.extraWriteRTT > 0 {
 		beginRTTs += s.extraWriteRTT
@@ -549,11 +474,11 @@ func (s *alertFlowBaseStore) WithScopeTx(ctx context.Context, scope store.Scope,
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScopes = append(s.withScopeTxScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeTxScopes = append(s.withScopeTxScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(2)
 	tx := s.db.beginTx(func() { s.addRTT(1) })
 	if err := fn(sqlc.New(tx), nil); err != nil {
@@ -584,56 +509,31 @@ func (s *alertFlowBatchStore) WithScopeReadBatch(ctx context.Context, scope stor
 		s.batchCompleted.Store(true)
 	}()
 
-	capDB := &alertFlowCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
+	wrapped := make([]func(q *sqlc.Queries) error, len(steps))
 	for i, step := range steps {
 		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
+			continue
 		}
-		before := len(capDB.queries)
-		s.batchStepRuns.Add(1)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errAlertFlowBatchQueued) {
-			return err
+		wrapped[i] = func(q *sqlc.Queries) error {
+			s.batchStepRuns.Add(1)
+			return step(q)
 		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
-		return nil
 	}
 
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	s.batchCalls.Add(1)
-	if !s.skipHistory {
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("begin tx: %w", err)
+		}
+		s.batchCalls.Add(1)
+
 		s.mu.Lock()
 		s.batchScopes = append(s.batchScopes, scope)
 		s.batchStepCounts = append(s.batchStepCounts, len(steps))
 		s.mu.Unlock()
-	}
-	s.addRTT(1)
 
-	repDB := &alertFlowReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		s.batchStepRuns.Add(1)
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+		s.addRTT(1)
+		return nil
+	}, wrapped...)
 }
 
 type alertFlowStoreMode struct {
@@ -1131,7 +1031,7 @@ func TestAlertServiceDeliverAlertJob_ReadBatchAndFallbackParity(t *testing.T) {
 				if !errors.Is(err, dbErr) {
 					t.Fatalf("expected errors.Is(err, dbErr), got %v", err)
 				}
-				if errors.Is(err, errAlertFlowBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("internal batch sentinel leaked: %v", err)
 				}
 				if len(db.deliveryUpdates) != 0 {
@@ -1427,7 +1327,7 @@ func TestAlertServiceTestChannel_ReadBatchAndFallbackParity(t *testing.T) {
 				if !strings.HasPrefix(err.Error(), "test alert channel: ") {
 					t.Fatalf("error %q missing prefix %q", err.Error(), "test alert channel: ")
 				}
-				if errors.Is(err, errAlertFlowBatchQueued) {
+				if errors.Is(err, storetest.ErrBatchQueued) {
 					t.Fatalf("internal batch sentinel leaked: %v", err)
 				}
 				if base.withScopeTxCalls.Load() != 0 {

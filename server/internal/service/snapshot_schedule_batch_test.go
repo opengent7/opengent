@@ -23,76 +23,8 @@ import (
 	"github.com/opengent7/opengent/server/internal/runtimeagent"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errSnapSchedBatchQueued = errors.New("snapshot schedule test: query queued into batch")
-
-type snapSchedCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type snapSchedCaptureDBTX struct {
-	queries []snapSchedCapturedQuery
-}
-
-func (c *snapSchedCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, snapSchedCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errSnapSchedBatchQueued
-}
-
-func (c *snapSchedCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, snapSchedCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errSnapSchedBatchQueued
-}
-
-func (c *snapSchedCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, snapSchedCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return snapSchedCaptureRow{}
-}
-
-type snapSchedCaptureRow struct{}
-
-func (snapSchedCaptureRow) Scan(_ ...any) error { return errSnapSchedBatchQueued }
-
-type snapSchedReplayDBTX struct {
-	db       *snapSchedFakeDB
-	captured []snapSchedCapturedQuery
-	used     int
-}
-
-func (r *snapSchedReplayDBTX) next() (snapSchedCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return snapSchedCapturedQuery{}, fmt.Errorf("snapshot schedule replay: consumed past %d captured queries", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *snapSchedReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.next()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *snapSchedReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.next()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *snapSchedReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.next()
-	if err != nil {
-		return errRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
 
 type snapSchedFakeDB struct {
 	mu                    sync.Mutex
@@ -324,31 +256,9 @@ func (db *snapSchedFakeDB) QueryRow(_ context.Context, query string, args ...any
 	}
 }
 
-type snapSchedCountingDBTX struct {
-	db     *snapSchedFakeDB
-	addRTT func(int64)
-}
-
-func (c *snapSchedCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.addRTT(1)
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *snapSchedCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.addRTT(1)
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *snapSchedCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.addRTT(1)
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type snapSchedBaseStore struct {
 	Store
 	db             *snapSchedFakeDB
-	rttDelay       time.Duration
-	skipHistory    bool
 	rtts           atomic.Int64
 	batchCalls     atomic.Int64
 	withScopeCalls atomic.Int64
@@ -364,9 +274,6 @@ type snapSchedBaseStore struct {
 
 func (s *snapSchedBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 && n > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *snapSchedBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
@@ -374,13 +281,13 @@ func (s *snapSchedBaseStore) WithScope(_ context.Context, scope store.Scope, fn 
 	if !scope.ReadOnly {
 		s.rwTxCalls.Add(1)
 	}
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&snapSchedCountingDBTX{db: s.db, addRTT: s.addRTT}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -390,13 +297,13 @@ func (s *snapSchedBaseStore) WithScopeTx(_ context.Context, scope store.Scope, f
 	if !scope.ReadOnly {
 		s.rwTxCalls.Add(1)
 	}
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.txScopes = append(s.txScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.txScopes = append(s.txScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(2)
-	err := fn(sqlc.New(&snapSchedCountingDBTX{db: s.db, addRTT: s.addRTT}), nil)
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}), nil)
 	s.addRTT(1)
 	return err
 }
@@ -415,54 +322,16 @@ func (s *snapSchedBatchStore) WithScopeReadBatch(_ context.Context, scope store.
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &snapSchedCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errSnapSchedBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.addRTT(1)
 		return nil
-	}
-
-	s.addRTT(1)
-
-	repDB := &snapSchedReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type snapRemoveRecorderStore struct {

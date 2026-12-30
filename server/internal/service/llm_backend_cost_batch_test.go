@@ -28,77 +28,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errBackendCostBatchQueued = errors.New("test: sqlc query queued into backend cost read batch")
-
-type backendCostCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type backendCostCaptureDBTX struct {
-	queries []backendCostCapturedQuery
-}
-
-func (c *backendCostCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, backendCostCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errBackendCostBatchQueued
-}
-
-func (c *backendCostCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, backendCostCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errBackendCostBatchQueued
-}
-
-func (c *backendCostCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, backendCostCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return backendCostCaptureRow{}
-}
-
-type backendCostCaptureRow struct{}
-
-func (backendCostCaptureRow) Scan(_ ...any) error { return errBackendCostBatchQueued }
-
-type backendCostReplayDBTX struct {
-	db       *backendCostFakeDB
-	captured []backendCostCapturedQuery
-	used     int
-}
-
-func (r *backendCostReplayDBTX) nextCaptured() (backendCostCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return backendCostCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *backendCostReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *backendCostReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *backendCostReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return backendCostErrorRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
 
 type backendCostErrorRow struct{ err error }
 
@@ -193,8 +125,6 @@ type backendCostFakeDB struct {
 	failBatchOnCall   int
 	failBatchErr      error
 	onBatchCall       func(callNum int)
-	skipRecording     bool
-	perQueryRTT       time.Duration
 	onPerQueryRTTCall func()
 
 	mu            sync.Mutex
@@ -206,20 +136,6 @@ type backendCostFakeDB struct {
 	auditCalls    []backendCostAuditCall
 	listCalls     []backendCostListCall
 	sumCalls      []backendCostSumCall
-}
-
-func sleepOrCancel(ctx context.Context, d time.Duration) error {
-	if d <= 0 {
-		return ctx.Err()
-	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-t.C:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
 }
 
 func queryOpName(sql string) string {
@@ -235,9 +151,6 @@ func queryOpName(sql string) string {
 
 func (db *backendCostFakeDB) recordOp(op string) {
 	db.queries.Add(1)
-	if db.skipRecording {
-		return
-	}
 	db.mu.Lock()
 	db.ops = append(db.ops, op)
 	db.mu.Unlock()
@@ -247,7 +160,7 @@ func (db *backendCostFakeDB) maybeWaitPerQuery(ctx context.Context) error {
 	if db.onPerQueryRTTCall != nil {
 		db.onPerQueryRTTCall()
 	}
-	return sleepOrCancel(ctx, db.perQueryRTT)
+	return ctx.Err()
 }
 
 func (db *backendCostFakeDB) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
@@ -261,25 +174,23 @@ func (db *backendCostFakeDB) Exec(ctx context.Context, sql string, args ...any) 
 		callNum := 0
 		db.mu.Lock()
 		callNum = len(db.batchCalls) + 1
-		if !db.skipRecording {
-			db.batchCalls = append(db.batchCalls, backendCostUpsertBatchCall{
-				IDs:             slices.Clone(args[0].([]string)),
-				TenantID:        args[1].(string),
-				ProviderID:      args[2].(string),
-				RequestIDs:      slices.Clone(args[3].([]string)),
-				AttemptIDs:      slices.Clone(args[4].([]string)),
-				BackendTraceIDs: slices.Clone(args[5].([]string)),
-				StartedAts:      slices.Clone(args[6].([]pgtype.Timestamptz)),
-				RawUnits:        slices.Clone(args[7].([]string)),
-				CostCurrencies:  slices.Clone(args[8].([]string)),
-				ActualAmounts:   slices.Clone(args[9].([]pgtype.Numeric)),
-				StandardAmounts: slices.Clone(args[10].([]pgtype.Numeric)),
-				ActualUsds:      slices.Clone(args[11].([]pgtype.Numeric)),
-				QuotaPerUnits:   slices.Clone(args[12].([]string)),
-				EstimateAmounts: slices.Clone(args[13].([]pgtype.Numeric)),
-				SyncedAt:        args[14].(pgtype.Timestamptz),
-			})
-		}
+		db.batchCalls = append(db.batchCalls, backendCostUpsertBatchCall{
+			IDs:             slices.Clone(args[0].([]string)),
+			TenantID:        args[1].(string),
+			ProviderID:      args[2].(string),
+			RequestIDs:      slices.Clone(args[3].([]string)),
+			AttemptIDs:      slices.Clone(args[4].([]string)),
+			BackendTraceIDs: slices.Clone(args[5].([]string)),
+			StartedAts:      slices.Clone(args[6].([]pgtype.Timestamptz)),
+			RawUnits:        slices.Clone(args[7].([]string)),
+			CostCurrencies:  slices.Clone(args[8].([]string)),
+			ActualAmounts:   slices.Clone(args[9].([]pgtype.Numeric)),
+			StandardAmounts: slices.Clone(args[10].([]pgtype.Numeric)),
+			ActualUsds:      slices.Clone(args[11].([]pgtype.Numeric)),
+			QuotaPerUnits:   slices.Clone(args[12].([]string)),
+			EstimateAmounts: slices.Clone(args[13].([]pgtype.Numeric)),
+			SyncedAt:        args[14].(pgtype.Timestamptz),
+		})
 		db.mu.Unlock()
 		if db.onBatchCall != nil {
 			db.onBatchCall(callNum)
@@ -289,34 +200,28 @@ func (db *backendCostFakeDB) Exec(ctx context.Context, sql string, args ...any) 
 		}
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	case "UpsertLLMBackendCost":
-		if !db.skipRecording {
-			db.mu.Lock()
-			db.singleUpserts++
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.singleUpserts++
+		db.mu.Unlock()
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	case "TouchModelGatewayBackendCostsSynced":
-		if !db.skipRecording {
-			db.mu.Lock()
-			db.touchCalls++
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.touchCalls++
+		db.mu.Unlock()
 		return pgconn.NewCommandTag("UPDATE 1"), nil
 	case "InsertAuditLog":
-		if !db.skipRecording {
-			var params map[string]any
-			if raw, ok := args[10].([]byte); ok && len(raw) > 0 {
-				_ = json.Unmarshal(raw, &params)
-			}
-			db.mu.Lock()
-			db.auditCalls = append(db.auditCalls, backendCostAuditCall{
-				Action:       args[7].(string),
-				ResourceType: args[8].(string),
-				ResourceID:   args[9].(string),
-				Params:       params,
-			})
-			db.mu.Unlock()
+		var params map[string]any
+		if raw, ok := args[10].([]byte); ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &params)
 		}
+		db.mu.Lock()
+		db.auditCalls = append(db.auditCalls, backendCostAuditCall{
+			Action:       args[7].(string),
+			ResourceType: args[8].(string),
+			ResourceID:   args[9].(string),
+			Params:       params,
+		})
+		db.mu.Unlock()
 		return pgconn.NewCommandTag("INSERT 0 1"), nil
 	default:
 		return pgconn.CommandTag{}, fmt.Errorf("unexpected Exec %s", op)
@@ -373,11 +278,9 @@ func (db *backendCostFakeDB) Query(ctx context.Context, sql string, args ...any)
 			CursorID:   args[5].(pgtype.Text),
 			RowLimit:   args[6].(int32),
 		}
-		if !db.skipRecording {
-			db.mu.Lock()
-			db.listCalls = append(db.listCalls, call)
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.listCalls = append(db.listCalls, call)
+		db.mu.Unlock()
 		if db.failListErr != nil {
 			return nil, db.failListErr
 		}
@@ -426,11 +329,9 @@ func (db *backendCostFakeDB) Query(ctx context.Context, sql string, args ...any)
 			Until:      args[2].(pgtype.Timestamptz),
 			ProviderID: args[3].(pgtype.Text),
 		}
-		if !db.skipRecording {
-			db.mu.Lock()
-			db.sumCalls = append(db.sumCalls, call)
-			db.mu.Unlock()
-		}
+		db.mu.Lock()
+		db.sumCalls = append(db.sumCalls, call)
+		db.mu.Unlock()
 		if db.failSumErr != nil {
 			return nil, db.failSumErr
 		}
@@ -483,9 +384,7 @@ func (db *backendCostFakeDB) QueryRow(ctx context.Context, sql string, _ ...any)
 }
 
 type backendCostBaseStore struct {
-	db            *backendCostFakeDB
-	rttDelay      time.Duration
-	skipRecording bool
+	db *backendCostFakeDB
 
 	mu             sync.Mutex
 	withScopeCalls atomic.Int64
@@ -499,25 +398,20 @@ type backendCostBaseStore struct {
 
 func (s *backendCostBaseStore) waitRTT(ctx context.Context) error {
 	s.rtts.Add(1)
-	return sleepOrCancel(ctx, s.rttDelay)
+	return ctx.Err()
 }
 
 func (s *backendCostBaseStore) runWithScope(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
-	if !s.skipRecording {
-		s.mu.Lock()
-		s.scopes = append(s.scopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.scopes = append(s.scopes, scope)
+	s.mu.Unlock()
 	if err := s.waitRTT(ctx); err != nil {
 		return err
 	}
-	prevDelay := s.db.perQueryRTT
 	prevHook := s.db.onPerQueryRTTCall
-	s.db.perQueryRTT = s.rttDelay
 	s.db.onPerQueryRTTCall = func() { s.rtts.Add(1) }
 	defer func() {
-		s.db.perQueryRTT = prevDelay
 		s.db.onPerQueryRTTCall = prevHook
 	}()
 	if err := fn(sqlc.New(s.db)); err != nil {
@@ -538,23 +432,18 @@ func (s *backendCostBaseStore) WithScope(ctx context.Context, scope store.Scope,
 
 func (s *backendCostBaseStore) WithScopeTx(ctx context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.txCalls.Add(1)
-	if !s.skipRecording {
-		s.mu.Lock()
-		s.txScopes = append(s.txScopes, scope)
-		s.mu.Unlock()
-	}
+	s.mu.Lock()
+	s.txScopes = append(s.txScopes, scope)
+	s.mu.Unlock()
 	if err := s.waitRTT(ctx); err != nil {
 		return err
 	}
 	if err := s.waitRTT(ctx); err != nil {
 		return err
 	}
-	prevDelay := s.db.perQueryRTT
 	prevHook := s.db.onPerQueryRTTCall
-	s.db.perQueryRTT = s.rttDelay
 	s.db.onPerQueryRTTCall = func() { s.rtts.Add(1) }
 	defer func() {
-		s.db.perQueryRTT = prevDelay
 		s.db.onPerQueryRTTCall = prevHook
 	}()
 	if err := fn(sqlc.New(s.db), nil); err != nil {
@@ -574,58 +463,17 @@ type backendCostBatchStore struct {
 func (s *backendCostBatchStore) WithScopeReadBatch(ctx context.Context, scope store.Scope, steps ...func(q *sqlc.Queries) error) error {
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipRecording {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.mu.Unlock()
-	}
-	if len(steps) == 0 {
-		return nil
-	}
-	capDB := &backendCostCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errBackendCostBatchQueued) {
-			return err
-		}
-		after := len(capDB.queries)
-		if after-before > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, after-before)
-		}
-		capturedCounts[i] = after - before
-	}
-	if len(capDB.queries) == 0 {
-		return nil
-	}
-	if err := s.waitRTT(ctx); err != nil {
-		return err
-	}
-	prevDelay := s.db.perQueryRTT
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.mu.Unlock()
 	prevHook := s.db.onPerQueryRTTCall
-	s.db.perQueryRTT = 0
 	s.db.onPerQueryRTTCall = nil
 	defer func() {
-		s.db.perQueryRTT = prevDelay
 		s.db.onPerQueryRTTCall = prevHook
 	}()
-	repDB := &backendCostReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	return nil
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		return s.waitRTT(ctx)
+	}, steps...)
 }
 
 type fakeBackendCostManager struct {

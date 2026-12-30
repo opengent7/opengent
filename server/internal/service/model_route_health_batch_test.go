@@ -25,97 +25,9 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 	"github.com/opengent7/opengent/server/internal/tenant"
 )
-
-var errRouteHealthBatchQueued = errors.New("test: sqlc query queued into model route health read batch")
-
-type routeHealthCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type routeHealthCaptureDBTX struct {
-	queries []routeHealthCapturedQuery
-}
-
-func (c *routeHealthCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, routeHealthCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errRouteHealthBatchQueued
-}
-
-func (c *routeHealthCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, routeHealthCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errRouteHealthBatchQueued
-}
-
-func (c *routeHealthCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, routeHealthCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return routeHealthCaptureRow{}
-}
-
-type routeHealthCaptureRow struct{}
-
-func (routeHealthCaptureRow) Scan(_ ...any) error { return errRouteHealthBatchQueued }
-
-type routeHealthReplayDBTX struct {
-	db       *routeHealthBatchFakeDB
-	captured []routeHealthCapturedQuery
-	used     int
-}
-
-func (r *routeHealthReplayDBTX) nextCaptured() (routeHealthCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return routeHealthCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	return q, nil
-}
-
-func (r *routeHealthReplayDBTX) Exec(ctx context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *routeHealthReplayDBTX) Query(ctx context.Context, _ string, _ ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *routeHealthReplayDBTX) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	q, err := r.nextCaptured()
-	if err != nil {
-		return errRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type routeHealthCountingDBTX struct {
-	db     *routeHealthBatchFakeDB
-	onCall func()
-}
-
-func (c *routeHealthCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *routeHealthCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *routeHealthCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
 
 type routeHealthStructRow[T any] struct {
 	val T
@@ -156,8 +68,7 @@ func flattenStructValues(rv reflect.Value) []reflect.Value {
 }
 
 type routeHealthBatchFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	groups    []sqlc.ModelRouteGroup
 	revisions []sqlc.ModelRouteRevision
@@ -186,9 +97,7 @@ type routeHealthBatchFakeDB struct {
 
 func (d *routeHealthBatchFakeDB) recordQuery(name, sql string) {
 	d.queries.Add(1)
-	if d.skipHistory {
-		return
-	}
+
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.queryOrder = append(d.queryOrder, name)
@@ -199,9 +108,6 @@ func (d *routeHealthBatchFakeDB) recordQuery(name, sql string) {
 }
 
 func (d *routeHealthBatchFakeDB) recordProviderIDs(name string, ids []string) {
-	if d.skipHistory {
-		return
-	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.lastProviderIDs == nil {
@@ -420,9 +326,7 @@ func (d *routeHealthBatchFakeDB) Query(_ context.Context, sql string, args ...an
 }
 
 type routeHealthBatchBaseStore struct {
-	db          *routeHealthBatchFakeDB
-	rttDelay    time.Duration
-	skipHistory bool
+	db *routeHealthBatchFakeDB
 
 	mu              sync.Mutex
 	withScopeScopes []store.Scope
@@ -437,9 +341,6 @@ type routeHealthBatchBaseStore struct {
 
 func (s *routeHealthBatchBaseStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *routeHealthBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -447,7 +348,7 @@ func (s *routeHealthBatchBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.
 func (s *routeHealthBatchBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Queries) error) error {
 	s.txs.Add(1)
 	s.addRTT(1)
-	err := fn(sqlc.New(&routeHealthCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -455,13 +356,13 @@ func (s *routeHealthBatchBaseStore) WithTx(_ context.Context, fn func(q *sqlc.Qu
 func (s *routeHealthBatchBaseStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
 	s.txs.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
-	err := fn(sqlc.New(&routeHealthCountingDBTX{db: s.db, onCall: func() { s.addRTT(1) }}))
+	err := fn(sqlc.New(&storetest.CountingDBTX{DB: s.db, OnCall: func() { s.addRTT(1) }}))
 	s.addRTT(1)
 	return err
 }
@@ -486,55 +387,17 @@ func (s *routeHealthBatchStore) WithScopeReadBatch(_ context.Context, scope stor
 	}
 	scope.ReadOnly = true
 	s.batchCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.mu.Unlock()
-	}
 
-	capDB := &routeHealthCaptureDBTX{}
-	capQ := sqlc.New(capDB)
-	capturedCounts := make([]int, len(steps))
-	totalQueued := 0
-	for i, step := range steps {
-		if step == nil {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
-		}
-		before := len(capDB.queries)
-		err := step(capQ)
-		if err != nil && !errors.Is(err, errRouteHealthBatchQueued) {
-			return err
-		}
-		delta := len(capDB.queries) - before
-		if delta > 1 {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
-		}
-		capturedCounts[i] = delta
-		totalQueued += delta
-	}
-	if totalQueued == 0 {
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.mu.Unlock()
+
+	return storetest.RunReadBatch(s.db, func(_ []storetest.CapturedQuery) error {
+		s.txs.Add(1)
+		s.addRTT(1)
 		return nil
-	}
-
-	s.txs.Add(1)
-	s.addRTT(1)
-
-	repDB := &routeHealthReplayDBTX{db: s.db, captured: capDB.queries}
-	repQ := sqlc.New(repDB)
-	for i, step := range steps {
-		usedBefore := repDB.used
-		if err := step(repQ); err != nil {
-			return err
-		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
-			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
-		}
-	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
-	}
-	return nil
+	}, steps...)
 }
 
 type routeHealthStoreMode struct {

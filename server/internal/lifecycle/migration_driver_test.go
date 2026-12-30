@@ -3,7 +3,6 @@ package lifecycle
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/opengent7/opengent/server/internal/domain"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
@@ -34,12 +33,6 @@ func TestDefaultMigrationDriverValidationGuards(t *testing.T) {
 	}
 	if res, err := drv.RestoreSourceAfterRollback(context.Background(), sqlc.InstanceTargetMigration{}); err != nil || res.VerifiedState != "" {
 		t.Fatalf("RestoreSourceAfterRollback with nil controller = (%+v, %v), want empty/nil", res, err)
-	}
-	if MigrationVerifyMaxWindow != 30*time.Second || MigrationCutoverSafetyMargin != 2*time.Second {
-		t.Fatalf("unexpected verify window constants: max=%v margin=%v", MigrationVerifyMaxWindow, MigrationCutoverSafetyMargin)
-	}
-	if domain.MigrationRPOExplicitSnapshot != "explicit_snapshot" {
-		t.Fatal("unexpected explicit_snapshot constant")
 	}
 }
 

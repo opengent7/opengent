@@ -20,37 +20,8 @@ import (
 
 	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
+	"github.com/opengent7/opengent/server/internal/store/storetest"
 )
-
-var errWhenIdleBatchQueued = errors.New("test: sqlc query queued into when-idle image sweeper read batch")
-
-type whenIdleCapturedQuery struct {
-	sql  string
-	args []any
-}
-
-type whenIdleCaptureDBTX struct {
-	queries []whenIdleCapturedQuery
-}
-
-func (c *whenIdleCaptureDBTX) Exec(_ context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.queries = append(c.queries, whenIdleCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return pgconn.CommandTag{}, errWhenIdleBatchQueued
-}
-
-func (c *whenIdleCaptureDBTX) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.queries = append(c.queries, whenIdleCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return nil, errWhenIdleBatchQueued
-}
-
-func (c *whenIdleCaptureDBTX) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
-	c.queries = append(c.queries, whenIdleCapturedQuery{sql: sql, args: append([]any(nil), args...)})
-	return whenIdleCaptureRow{}
-}
-
-type whenIdleCaptureRow struct{}
-
-func (whenIdleCaptureRow) Scan(_ ...any) error { return errWhenIdleBatchQueued }
 
 type whenIdleRow struct {
 	val any
@@ -95,71 +66,6 @@ func (r *whenIdleAgentInstanceRows) Scan(dest ...any) error {
 	return scanStructFields(r.rows[r.idx-1], dest...)
 }
 
-type whenIdleReplayDBTX struct {
-	db       *whenIdleFakeDB
-	captured []whenIdleCapturedQuery
-	used     int
-}
-
-func (r *whenIdleReplayDBTX) nextCaptured(sql string, args []any) (whenIdleCapturedQuery, error) {
-	if r.used >= len(r.captured) {
-		return whenIdleCapturedQuery{}, fmt.Errorf("replay issued more queries than captured (%d)", len(r.captured))
-	}
-	q := r.captured[r.used]
-	r.used++
-	if q.sql != sql {
-		return whenIdleCapturedQuery{}, fmt.Errorf("replay SQL mismatch: got %q, captured %q", sql, q.sql)
-	}
-	if !reflect.DeepEqual(q.args, args) {
-		return whenIdleCapturedQuery{}, fmt.Errorf("replay args mismatch: got %#v, captured %#v", args, q.args)
-	}
-	return q, nil
-}
-
-func (r *whenIdleReplayDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return pgconn.CommandTag{}, err
-	}
-	return r.db.Exec(ctx, q.sql, q.args...)
-}
-
-func (r *whenIdleReplayDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return nil, err
-	}
-	return r.db.Query(ctx, q.sql, q.args...)
-}
-
-func (r *whenIdleReplayDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	q, err := r.nextCaptured(sql, args)
-	if err != nil {
-		return whenIdleRow{err: err}
-	}
-	return r.db.QueryRow(ctx, q.sql, q.args...)
-}
-
-type whenIdleCountingDBTX struct {
-	db     *whenIdleFakeDB
-	onCall func()
-}
-
-func (c *whenIdleCountingDBTX) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	c.onCall()
-	return c.db.Exec(ctx, sql, args...)
-}
-
-func (c *whenIdleCountingDBTX) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	c.onCall()
-	return c.db.Query(ctx, sql, args...)
-}
-
-func (c *whenIdleCountingDBTX) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	c.onCall()
-	return c.db.QueryRow(ctx, sql, args...)
-}
-
 type whenIdleListCall struct {
 	TenantID string
 	AfterID  string
@@ -167,8 +73,7 @@ type whenIdleListCall struct {
 }
 
 type whenIdleFakeDB struct {
-	mu          sync.Mutex
-	skipHistory bool
+	mu sync.Mutex
 
 	candidates        []sqlc.AgentInstance
 	listErrOnPage     map[int]error
@@ -210,11 +115,11 @@ func (db *whenIdleFakeDB) Query(ctx context.Context, query string, args ...any) 
 		MaxRows:  args[2].(int32),
 	}
 	page := int(db.listCallsN.Add(1))
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.listCalls = append(db.listCalls, call)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.listCalls = append(db.listCalls, call)
+	db.mu.Unlock()
+
 	if db.onListPage != nil {
 		db.onListPage(page, call)
 	}
@@ -256,11 +161,11 @@ func (db *whenIdleFakeDB) QueryRow(ctx context.Context, query string, args ...an
 	tenantID := args[0].(string)
 	instID := args[1].(string)
 	db.lockCallsN.Add(1)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.lockedIDs = append(db.lockedIDs, tenantID+"/"+instID)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.lockedIDs = append(db.lockedIDs, tenantID+"/"+instID)
+	db.mu.Unlock()
+
 	if db.onLockInstance != nil {
 		if err := db.onLockInstance(tenantID, instID); err != nil {
 			return whenIdleRow{err: err}
@@ -285,8 +190,6 @@ func (db *whenIdleFakeDB) listCallsSnapshot() []whenIdleListCall {
 
 type whenIdleBaseStore struct {
 	db             *whenIdleFakeDB
-	rttDelay       time.Duration
-	skipHistory    bool
 	onAfterCapture func(page int)
 
 	mu                sync.Mutex
@@ -307,9 +210,6 @@ type whenIdleBaseStore struct {
 
 func (s *whenIdleBaseStore) addReadRTT(n int64) {
 	s.readRTTs.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *whenIdleBaseStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -323,15 +223,15 @@ func (s *whenIdleBaseStore) WithScope(ctx context.Context, scope store.Scope, fn
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addReadRTT(1)
-	err := fn(sqlc.New(&whenIdleCountingDBTX{
-		db:     s.db,
-		onCall: func() { s.addReadRTT(1) },
+	err := fn(sqlc.New(&storetest.CountingDBTX{
+		DB:     s.db,
+		OnCall: func() { s.addReadRTT(1) },
 	}))
 	if err != nil {
 		return err
@@ -345,11 +245,11 @@ func (s *whenIdleBaseStore) WithScopeTx(ctx context.Context, scope store.Scope, 
 		return fmt.Errorf("begin tx: %w", err)
 	}
 	s.withScopeTxCalls.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScopes = append(s.withScopeTxScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeTxScopes = append(s.withScopeTxScopes, scope)
+	s.mu.Unlock()
+
 	return fn(sqlc.New(s.db), nil)
 }
 
@@ -367,7 +267,7 @@ func (s *whenIdleBatchStore) WithScopeReadBatch(ctx context.Context, scope store
 	}
 	scope.ReadOnly = true
 
-	capDB := &whenIdleCaptureDBTX{}
+	capDB := &storetest.CaptureDBTX{}
 	capQ := sqlc.New(capDB)
 	capturedCounts := make([]int, len(steps))
 	totalQueued := 0
@@ -375,18 +275,18 @@ func (s *whenIdleBatchStore) WithScopeReadBatch(ctx context.Context, scope store
 		if step == nil {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d is nil", i)
 		}
-		before := len(capDB.queries)
+		before := len(capDB.Queries)
 		s.capturePasses.Add(1)
 		err := step(capQ)
 		if err != nil {
-			if !errors.Is(err, errWhenIdleBatchQueued) {
+			if !errors.Is(err, storetest.ErrBatchQueued) {
 				return err
 			}
-			if err == errWhenIdleBatchQueued {
+			if err == storetest.ErrBatchQueued {
 				s.captureReturnedSentinel.Add(1)
 			}
 		}
-		delta := len(capDB.queries) - before
+		delta := len(capDB.Queries) - before
 		if delta > 1 {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d queued %d queries (max 1)", i, delta)
 		}
@@ -404,33 +304,33 @@ func (s *whenIdleBatchStore) WithScopeReadBatch(ctx context.Context, scope store
 	if s.onAfterCapture != nil {
 		s.onAfterCapture(page)
 	}
-	if !s.skipHistory {
-		capturedSQL := make([]string, len(capDB.queries))
-		for i, q := range capDB.queries {
-			capturedSQL[i] = q.sql
-		}
-		s.mu.Lock()
-		s.batchScopes = append(s.batchScopes, scope)
-		s.batchStepCounts = append(s.batchStepCounts, len(steps))
-		s.batchCapturedSQL = append(s.batchCapturedSQL, capturedSQL)
-		s.mu.Unlock()
+
+	capturedSQL := make([]string, len(capDB.Queries))
+	for i, q := range capDB.Queries {
+		capturedSQL[i] = q.SQL
 	}
+	s.mu.Lock()
+	s.batchScopes = append(s.batchScopes, scope)
+	s.batchStepCounts = append(s.batchStepCounts, len(steps))
+	s.batchCapturedSQL = append(s.batchCapturedSQL, capturedSQL)
+	s.mu.Unlock()
+
 	s.addReadRTT(1)
 
-	repDB := &whenIdleReplayDBTX{db: s.db, captured: capDB.queries}
+	repDB := &storetest.ReplayDBTX{DB: s.db, Captured: capDB.Queries}
 	repQ := sqlc.New(repDB)
 	for i, step := range steps {
-		usedBefore := repDB.used
+		usedBefore := repDB.Used
 		s.replayPasses.Add(1)
 		if err := step(repQ); err != nil {
 			return err
 		}
-		if consumed := repDB.used - usedBefore; consumed != capturedCounts[i] {
+		if consumed := repDB.Used - usedBefore; consumed != capturedCounts[i] {
 			return fmt.Errorf("store.WithScopeReadBatch: step %d consumed %d queries on replay, want %d", i, consumed, capturedCounts[i])
 		}
 	}
-	if repDB.used != totalQueued {
-		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.used, totalQueued)
+	if repDB.Used != totalQueued {
+		return fmt.Errorf("store.WithScopeReadBatch: consumed %d queries on replay, want %d", repDB.Used, totalQueued)
 	}
 	return nil
 }
@@ -871,7 +771,7 @@ func TestSweepWhenIdleImages_DBErrorPropagation(t *testing.T) {
 					if !errors.Is(err, tc.wantErr) {
 						t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErr, err)
 					}
-					if errors.Is(err, errWhenIdleBatchQueued) {
+					if errors.Is(err, storetest.ErrBatchQueued) {
 						t.Fatalf("internal batch-queued sentinel leaked: %v", err)
 					}
 					if !strings.HasPrefix(err.Error(), "list when-idle image instances: ") {
@@ -1119,7 +1019,7 @@ func TestSweepWhenIdleImages_CaptureReplaySafety(t *testing.T) {
 		if !errors.Is(err, replayErr) {
 			t.Fatalf("expected errors.Is(err, %v), got %v", replayErr, err)
 		}
-		if errors.Is(err, errWhenIdleBatchQueued) {
+		if errors.Is(err, storetest.ErrBatchQueued) {
 			t.Fatalf("capture sentinel leaked: %v", err)
 		}
 		if got := st.capturePasses.Load(); got != 1 {

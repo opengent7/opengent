@@ -70,7 +70,6 @@ type heartbeatTestDB struct {
 	mu                 sync.Mutex
 	instances          map[string]*sqlc.GetInstanceTunnelIdentityRow
 	identityErr        error
-	rttDelay           time.Duration
 	rtts               atomic.Int64
 	queries            atomic.Int64
 	instanceMsgQueries atomic.Int64
@@ -86,9 +85,7 @@ func (db *heartbeatTestDB) Query(ctx context.Context, query string, args ...any)
 		db.instanceMsgQueries.Add(1)
 	}
 	db.rtts.Add(1)
-	if db.rttDelay > 0 {
-		time.Sleep(db.rttDelay)
-	}
+
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	if !strings.Contains(query, "-- name: ListInstanceTunnelIdentitiesByIDs ") {
@@ -121,9 +118,7 @@ func (db *heartbeatTestDB) QueryRow(ctx context.Context, query string, args ...a
 		db.instanceMsgQueries.Add(1)
 	}
 	db.rtts.Add(1)
-	if db.rttDelay > 0 {
-		time.Sleep(db.rttDelay)
-	}
+
 	db.mu.Lock()
 	defer db.mu.Unlock()
 	switch {
@@ -196,7 +191,6 @@ func (r heartbeatFuncRow) Scan(dest ...any) error {
 
 type heartbeatTestStore struct {
 	db             *heartbeatTestDB
-	rttDelay       time.Duration
 	txs            atomic.Int64
 	instanceMsgTxs atomic.Int64
 	rtts           atomic.Int64
@@ -214,16 +208,12 @@ func (s *heartbeatTestStore) WithScope(ctx context.Context, _ store.Scope, fn fu
 		s.instanceMsgTxs.Add(1)
 	}
 	s.rtts.Add(1)
-	if s.rttDelay > 0 {
-		time.Sleep(s.rttDelay)
-	}
+
 	if err := fn(sqlc.New(s.db)); err != nil {
 		return err
 	}
 	s.rtts.Add(1)
-	if s.rttDelay > 0 {
-		time.Sleep(s.rttDelay)
-	}
+
 	return nil
 }
 

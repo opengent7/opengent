@@ -65,8 +65,6 @@ type acpDeliveryFakeDB struct {
 	setResolvedErr         error
 	insertAuditErr         error
 
-	skipHistory bool
-
 	queries          atomic.Int64
 	sqlNames         []string
 	tenantIDArgs     []string
@@ -86,11 +84,11 @@ func acpSQLName(query string) string {
 func (db *acpDeliveryFakeDB) recordSQL(query string) string {
 	db.queries.Add(1)
 	name := acpSQLName(query)
-	if !db.skipHistory {
-		db.mu.Lock()
-		db.sqlNames = append(db.sqlNames, name)
-		db.mu.Unlock()
-	}
+
+	db.mu.Lock()
+	db.sqlNames = append(db.sqlNames, name)
+	db.mu.Unlock()
+
 	return name
 }
 
@@ -101,7 +99,7 @@ func (db *acpDeliveryFakeDB) Exec(_ context.Context, query string, args ...any) 
 		if db.emitEventErr != nil {
 			return pgconn.CommandTag{}, db.emitEventErr
 		}
-		if !db.skipHistory && len(args) >= 6 {
+		if len(args) >= 6 {
 			var payload map[string]any
 			if raw, ok := args[5].([]byte); ok && len(raw) > 0 {
 				_ = json.Unmarshal(raw, &payload)
@@ -123,7 +121,7 @@ func (db *acpDeliveryFakeDB) Exec(_ context.Context, query string, args ...any) 
 		if db.insertAuditErr != nil {
 			return pgconn.CommandTag{}, db.insertAuditErr
 		}
-		if !db.skipHistory && len(args) >= 10 {
+		if len(args) >= 10 {
 			db.mu.Lock()
 			db.auditActions = append(db.auditActions, fmt.Sprint(args[7]))
 			if resID, ok := args[9].(pgtype.Text); ok && resID.Valid {
@@ -150,7 +148,7 @@ func (db *acpDeliveryFakeDB) Query(_ context.Context, query string, args ...any)
 		return &structRows[sqlc.AgentDefinition]{rows: slices.Clone(db.agents), idx: -1}, nil
 
 	case "ListTenantAgents":
-		if !db.skipHistory && len(args) > 0 {
+		if len(args) > 0 {
 			db.mu.Lock()
 			db.tenantIDArgs = append(db.tenantIDArgs, fmt.Sprint(args[0]))
 			db.mu.Unlock()
@@ -167,7 +165,7 @@ func (db *acpDeliveryFakeDB) Query(_ context.Context, query string, args ...any)
 		return &structRows[sqlc.AgentVersion]{rows: slices.Clone(db.agentVersions), idx: -1}, nil
 
 	case "ListTenantProviders":
-		if !db.skipHistory && len(args) > 0 {
+		if len(args) > 0 {
 			db.mu.Lock()
 			db.tenantIDArgs = append(db.tenantIDArgs, fmt.Sprint(args[0]))
 			db.mu.Unlock()
@@ -226,24 +224,19 @@ func (db *acpDeliveryFakeDB) QueryRow(_ context.Context, query string, args ...a
 		tenantID := fmt.Sprint(args[1])
 		instID := fmt.Sprint(args[2])
 		var updated sqlc.AgentInstance
-		if !db.skipHistory {
-			db.mu.Lock()
-			db.resolvedUpdates = append(db.resolvedUpdates, sqlc.SetInstanceResolvedAgentVersionsParams{
-				ResolvedAgentVersions: append([]byte(nil), raw...),
-				TenantID:              tenantID,
-				ID:                    instID,
-			})
-			if db.persistedInstance != nil {
-				db.persistedInstance.ResolvedAgentVersions = append([]byte(nil), raw...)
-				updated = *db.persistedInstance
-			} else {
-				updated = sqlc.AgentInstance{ID: instID, TenantID: tenantID, ResolvedAgentVersions: append([]byte(nil), raw...)}
-			}
-			db.mu.Unlock()
-		} else if db.persistedInstance != nil {
+		db.mu.Lock()
+		db.resolvedUpdates = append(db.resolvedUpdates, sqlc.SetInstanceResolvedAgentVersionsParams{
+			ResolvedAgentVersions: append([]byte(nil), raw...),
+			TenantID:              tenantID,
+			ID:                    instID,
+		})
+		if db.persistedInstance != nil {
+			db.persistedInstance.ResolvedAgentVersions = append([]byte(nil), raw...)
 			updated = *db.persistedInstance
-			updated.ResolvedAgentVersions = append([]byte(nil), raw...)
+		} else {
+			updated = sqlc.AgentInstance{ID: instID, TenantID: tenantID, ResolvedAgentVersions: append([]byte(nil), raw...)}
 		}
+		db.mu.Unlock()
 		return funcRow{scan: func(dest ...any) error {
 			return scanStructFields(updated, dest...)
 		}}
@@ -254,10 +247,8 @@ func (db *acpDeliveryFakeDB) QueryRow(_ context.Context, query string, args ...a
 }
 
 type acpDeliveryBatchStore struct {
-	db          *acpDeliveryFakeDB
-	enableTx    bool
-	rttDelay    time.Duration
-	skipHistory bool
+	db       *acpDeliveryFakeDB
+	enableTx bool
 
 	mu               sync.Mutex
 	withScopeScopes  []store.Scope
@@ -278,9 +269,6 @@ type acpDeliveryBatchStore struct {
 
 func (s *acpDeliveryBatchStore) addRTT(n int64) {
 	s.rtts.Add(n)
-	if s.rttDelay > 0 {
-		time.Sleep(time.Duration(n) * s.rttDelay)
-	}
 }
 
 func (s *acpDeliveryBatchStore) Queries() *sqlc.Queries { return sqlc.New(s.db) }
@@ -292,11 +280,11 @@ func (s *acpDeliveryBatchStore) WithTx(ctx context.Context, fn func(q *sqlc.Quer
 func (s *acpDeliveryBatchStore) WithScope(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries) error) error {
 	s.withScopeCalls.Add(1)
 	txID := s.nextTxID.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeScopes = append(s.withScopeScopes, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeScopes = append(s.withScopeScopes, scope)
+	s.mu.Unlock()
+
 	s.addRTT(1)
 	err := fn(sqlc.New(&acpDirectDBTX{store: s, txID: txID}))
 	s.addRTT(1)
@@ -306,11 +294,11 @@ func (s *acpDeliveryBatchStore) WithScope(_ context.Context, scope store.Scope, 
 func (s *acpDeliveryBatchStore) WithScopeTx(_ context.Context, scope store.Scope, fn func(q *sqlc.Queries, tx pgx.Tx) error) error {
 	s.withScopeTxCalls.Add(1)
 	txID := s.nextTxID.Add(1)
-	if !s.skipHistory {
-		s.mu.Lock()
-		s.withScopeTxScope = append(s.withScopeTxScope, scope)
-		s.mu.Unlock()
-	}
+
+	s.mu.Lock()
+	s.withScopeTxScope = append(s.withScopeTxScope, scope)
+	s.mu.Unlock()
+
 	s.addRTT(2)
 	var err error
 	if s.enableTx {
@@ -332,16 +320,15 @@ func (d *acpDirectDBTX) onDirect(query string) {
 	d.store.directQueries.Add(1)
 	d.store.queryStages.Add(1)
 	d.store.addRTT(1)
-	if !d.store.skipHistory {
-		name := acpSQLName(query)
-		d.store.mu.Lock()
-		d.store.events = append(d.store.events, acpBatchEvent{
-			txID:       d.txID,
-			kind:       "direct",
-			queryNames: []string{name},
-		})
-		d.store.mu.Unlock()
-	}
+
+	name := acpSQLName(query)
+	d.store.mu.Lock()
+	d.store.events = append(d.store.events, acpBatchEvent{
+		txID:       d.txID,
+		kind:       "direct",
+		queryNames: []string{name},
+	})
+	d.store.mu.Unlock()
 }
 
 func (d *acpDirectDBTX) Exec(ctx context.Context, query string, args ...any) (pgconn.CommandTag, error) {
@@ -382,20 +369,20 @@ func (t *acpBatchTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResul
 	t.store.queryStages.Add(1)
 	t.store.openBatches.Add(1)
 	t.store.addRTT(1)
-	if !t.store.skipHistory {
-		names := make([]string, 0, len(b.QueuedQueries))
-		for _, qq := range b.QueuedQueries {
-			names = append(names, acpSQLName(qq.SQL))
-		}
-		t.store.mu.Lock()
-		t.store.batchQueryNames = append(t.store.batchQueryNames, names)
-		t.store.events = append(t.store.events, acpBatchEvent{
-			txID:       t.txID,
-			kind:       "batch",
-			queryNames: names,
-		})
-		t.store.mu.Unlock()
+
+	names := make([]string, 0, len(b.QueuedQueries))
+	for _, qq := range b.QueuedQueries {
+		names = append(names, acpSQLName(qq.SQL))
 	}
+	t.store.mu.Lock()
+	t.store.batchQueryNames = append(t.store.batchQueryNames, names)
+	t.store.events = append(t.store.events, acpBatchEvent{
+		txID:       t.txID,
+		kind:       "batch",
+		queryNames: names,
+	})
+	t.store.mu.Unlock()
+
 	return &acpBatchResults{
 		ctx:     ctx,
 		store:   t.store,

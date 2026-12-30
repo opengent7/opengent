@@ -1,7 +1,6 @@
 package telemetry
 
 import (
-	"encoding/json"
 	"strconv"
 	"testing"
 	"time"
@@ -55,54 +54,6 @@ func makeBenchmarkSpanEvents(n int) []LLMSpanEvent {
 		}
 	}
 	return events
-}
-
-func BenchmarkBuildTracesPayload_64Spans(b *testing.B) {
-	events := makeBenchmarkSpanEvents(64)
-	b.ReportAllocs()
-	for b.Loop() {
-		p := BuildTracesPayload("opengent-gateway", events, false)
-		raw, err := json.Marshal(p)
-		if err != nil || len(raw) == 0 {
-			b.Fatalf("marshal traces failed: err=%v len=%d", err, len(raw))
-		}
-	}
-}
-
-func BenchmarkBuildTracesPayload_512Spans(b *testing.B) {
-	events := makeBenchmarkSpanEvents(512)
-	b.ReportAllocs()
-	for b.Loop() {
-		p := BuildTracesPayload("opengent-gateway", events, false)
-		raw, err := json.Marshal(p)
-		if err != nil || len(raw) == 0 {
-			b.Fatalf("marshal traces failed: err=%v len=%d", err, len(raw))
-		}
-	}
-}
-
-func BenchmarkBuildMetricsPayload_64Spans(b *testing.B) {
-	events := makeBenchmarkSpanEvents(64)
-	b.ReportAllocs()
-	for b.Loop() {
-		p := BuildMetricsPayload("opengent-gateway", events)
-		raw, err := json.Marshal(p)
-		if err != nil || len(raw) == 0 {
-			b.Fatalf("marshal metrics failed: err=%v len=%d", err, len(raw))
-		}
-	}
-}
-
-func BenchmarkBuildMetricsPayload_512Spans(b *testing.B) {
-	events := makeBenchmarkSpanEvents(512)
-	b.ReportAllocs()
-	for b.Loop() {
-		p := BuildMetricsPayload("opengent-gateway", events)
-		raw, err := json.Marshal(p)
-		if err != nil || len(raw) == 0 {
-			b.Fatalf("marshal metrics failed: err=%v len=%d", err, len(raw))
-		}
-	}
 }
 
 func BenchmarkBuildTracesPayload_64Spans_Direct(b *testing.B) {

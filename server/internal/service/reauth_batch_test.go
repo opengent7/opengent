@@ -60,8 +60,6 @@ type reauthFakeDB struct {
 	tokenErr error
 	imageErr error
 
-	rttDelay time.Duration
-
 	queries          []string
 	queryRTTs        int
 	txRTTs           int
@@ -134,25 +132,10 @@ func (d *reauthFakeDB) snapshotCounters() reauthCounters {
 	}
 }
 
-func (d *reauthFakeDB) sleepRTT(ctx context.Context) {
-	if d.rttDelay <= 0 {
-		return
-	}
-	timer := time.NewTimer(d.rttDelay)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-	case <-timer.C:
-	}
-}
-
-func (d *reauthFakeDB) recordTxRTT(ctx context.Context, count int) {
-	for range count {
-		d.sleepRTT(ctx)
-		d.mu.Lock()
-		d.txRTTs++
-		d.mu.Unlock()
-	}
+func (d *reauthFakeDB) recordTxRTT(_ context.Context, count int) {
+	d.mu.Lock()
+	d.txRTTs += count
+	d.mu.Unlock()
 }
 
 func parseSQLQueryName(query string) string {
@@ -171,8 +154,7 @@ func parseSQLQueryName(query string) string {
 	return strings.TrimSpace(line)
 }
 
-func (d *reauthFakeDB) Exec(ctx context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
-	d.sleepRTT(ctx)
+func (d *reauthFakeDB) Exec(_ context.Context, sql string, _ ...any) (pgconn.CommandTag, error) {
 	d.mu.Lock()
 	d.queryRTTs++
 	d.queries = append(d.queries, parseSQLQueryName(sql))
@@ -180,16 +162,14 @@ func (d *reauthFakeDB) Exec(ctx context.Context, sql string, _ ...any) (pgconn.C
 	return pgconn.NewCommandTag("OK"), nil
 }
 
-func (d *reauthFakeDB) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
-	d.sleepRTT(ctx)
+func (d *reauthFakeDB) QueryRow(_ context.Context, sql string, args ...any) pgx.Row {
 	d.mu.Lock()
 	d.queryRTTs++
 	d.mu.Unlock()
 	return d.execQueryRow(sql, args...)
 }
 
-func (d *reauthFakeDB) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	d.sleepRTT(ctx)
+func (d *reauthFakeDB) Query(_ context.Context, sql string, args ...any) (pgx.Rows, error) {
 	d.mu.Lock()
 	d.queryRTTs++
 	d.mu.Unlock()
@@ -404,11 +384,10 @@ type reauthBatchTx struct {
 	onSendBatch func()
 }
 
-func (t *reauthBatchTx) SendBatch(ctx context.Context, b *pgx.Batch) pgx.BatchResults {
+func (t *reauthBatchTx) SendBatch(_ context.Context, b *pgx.Batch) pgx.BatchResults {
 	if t.onSendBatch != nil {
 		t.onSendBatch()
 	}
-	t.db.sleepRTT(ctx)
 	t.db.mu.Lock()
 	t.db.queryRTTs++
 	t.db.batches++
