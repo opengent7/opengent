@@ -2,6 +2,8 @@ package route
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -406,5 +408,132 @@ func TestPaceDrainSnapshotMarksDrainActive(t *testing.T) {
 	snaps = s.SnapshotCandidates("mrr_pd", StrategyPaceDrain, specs)
 	if snaps[0].DrainActive || !snaps[1].DrainActive {
 		t.Fatalf("expected pace_drain to advance active candidate after exhaustion, got %+v", snaps)
+	}
+}
+
+func TestSnapshotCandidatesLargePoolLongKeysAndRPMBoundaries(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)}
+	reg := NewRegistry(Options{Clock: clk})
+	s := reg.Tenant("tnt_large")
+
+	const n = 48
+	specs := make([]CandidateHealthSpec, n)
+	cands := make([]Candidate, n)
+	longProv := "mgw_" + strings.Repeat("p", 120)
+	longModel := "model_" + strings.Repeat("m", 120)
+	now := clk.Now()
+	cutoff := now.Add(-rpmWindow)
+
+	s.rpms.mu.Lock()
+	s.rpms.m = make(map[string][]time.Time, n)
+	s.rpms.mu.Unlock()
+
+	for i := range n {
+		prov := fmt.Sprintf("mgw_%02d", i/4)
+		model := "claude-sonnet-4-5"
+		if i == n-1 {
+			prov = longProv
+			model = longModel
+		}
+		acct := fmt.Sprintf("acc_%03d", i)
+		specs[i] = CandidateHealthSpec{
+			SnapshotIndex: i,
+			Priority:      int32(i + 1),
+			Usable:        true,
+			ProviderID:    prov,
+			AccountID:     acct,
+			BackendModel:  model,
+			Protocol:      wire.Anthropic,
+		}
+		cands[i] = Candidate{
+			Member:           i,
+			SnapshotIndex:    i,
+			HasSnapshotIndex: true,
+			ProviderID:       prov,
+			AccountID:        acct,
+			BackendModel:     model,
+			Protocol:         wire.Anthropic,
+		}
+
+		ts := []time.Time{
+			cutoff.Add(-time.Second),
+			cutoff,
+			cutoff.Add(time.Nanosecond),
+			now.Add(-time.Duration(i+1) * time.Millisecond),
+			now,
+			now.Add(time.Nanosecond),
+		}
+		s.rpms.mu.Lock()
+		s.rpms.m[specs[i].Who()] = ts
+		s.rpms.mu.Unlock()
+
+		s.RecordUsage(cands[i], int64((i+1)*100))
+		s.RecordSpeed(cands[i], time.Duration(100+i)*time.Millisecond, 100, time.Second)
+		if i == n-1 {
+			s.failedWithScope(cands[i], modelgateway.ErrorRateLimited, 429, 45*time.Second, true)
+			s.recordSlowStart(cands[i])
+		}
+	}
+
+	s.MarkQuotaExhausted("mrr_large", cands[0], cands)
+	snaps := s.SnapshotCandidates("mrr_large", StrategyDrain, specs)
+	if len(snaps) != n {
+		t.Fatalf("len=%d want %d", len(snaps), n)
+	}
+	for i := range n {
+		if snaps[i].RecentRPM != 3 {
+			t.Fatalf("cand %d RecentRPM=%d want 3", i, snaps[i].RecentRPM)
+		}
+		if snaps[i].DecayedTokens != int64((i+1)*100) {
+			t.Fatalf("cand %d DecayedTokens=%d want %d", i, snaps[i].DecayedTokens, (i+1)*100)
+		}
+		if snaps[i].TTFTMS == nil || *snaps[i].TTFTMS != int64(100+i) {
+			t.Fatalf("cand %d TTFTMS=%v want %d", i, snaps[i].TTFTMS, 100+i)
+		}
+	}
+	if !snaps[1].DrainActive || snaps[0].DrainActive {
+		t.Fatalf("drain did not advance to candidate 1: c0=%v c1=%v", snaps[0].DrainActive, snaps[1].DrainActive)
+	}
+	last := snaps[n-1]
+	if last.Cooldown == nil || last.Cooldown.Scope != CooldownScopeModel || last.SlowStarts != 1 {
+		t.Fatalf("long-key candidate health mismatch: %+v", last)
+	}
+}
+
+func TestSnapshotCandidatesFreshStateZeroWhoAllocs(t *testing.T) {
+	clk := &fakeClock{now: time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)}
+	s := NewRegistry(Options{Clock: clk}).Tenant("tnt_fresh_zero_who")
+
+	specs := make([]CandidateHealthSpec, 32)
+	for i := range specs {
+		specs[i] = CandidateHealthSpec{
+			SnapshotIndex: i,
+			Priority:      int32(i + 1),
+			Usable:        true,
+			ProviderID:    fmt.Sprintf("mgw_%02d", i/4),
+			AccountID:     fmt.Sprintf("acc_%03d", i),
+			BackendModel:  "claude-sonnet-4-5",
+			Protocol:      wire.Anthropic,
+		}
+	}
+
+	orderAllocs := testing.AllocsPerRun(50, func() {
+		snaps := s.SnapshotCandidates("grp_fresh", StrategyOrder, specs)
+		if len(snaps) != len(specs) {
+			t.Fatalf("len=%d want %d", len(snaps), len(specs))
+		}
+	})
+	if orderAllocs != 1 {
+		t.Fatalf("fresh State StrategyOrder allocated %.1f allocs/run, want 1 (output slice only)", orderAllocs)
+	}
+
+	drainAllocs := testing.AllocsPerRun(50, func() {
+		snaps := s.SnapshotCandidates("grp_fresh", StrategyDrain, specs)
+		if len(snaps) != len(specs) || !snaps[0].DrainActive {
+			t.Fatalf("unexpected fresh drain snapshot: len=%d drain0=%v", len(snaps), snaps[0].DrainActive)
+		}
+	})
+	if drainAllocs != 1 {
+		t.Fatalf("fresh State StrategyDrain (empty drains) allocated %.1f allocs/run, want 1 (output slice only)", drainAllocs)
 	}
 }

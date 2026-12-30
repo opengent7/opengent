@@ -180,6 +180,96 @@ func BenchmarkEvaluate(b *testing.B) {
 			}
 		}
 	})
+
+	sharedDLP50 := make([]domain.ModelGatewayPolicy, 50)
+	for i := range sharedDLP50 {
+		sharedDLP50[i] = domain.ModelGatewayPolicy{
+			ID:       fmt.Sprintf("mgpol_dlp_%02d", i),
+			Name:     fmt.Sprintf("dlp-%d", i),
+			Enabled:  true,
+			Priority: (i + 1) * 10,
+			Mode:     domain.PolicyModeEnforce,
+			Conditions: domain.ModelGatewayPolicyConditions{
+				PromptRegexes: []string{
+					`(?i)(?:secret|token|apikey)-[a-z0-9]{16,}`,
+					`(?i)confidential\s+project\s+[0-9]{4}`,
+					`(?i)BEGIN\s+(?:RSA|EC|OPENSSH)\s+PRIVATE\s+KEY`,
+				},
+			},
+			Actions: domain.ModelGatewayPolicyActions{Deny: true},
+		}
+	}
+	b.Run("SharedDLP50x3_64KBPrompt_NoMatch", func(b *testing.B) {
+		b.SetBytes(int64(len(regexIn.PromptText)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			res := Evaluate(sharedDLP50, regexIn)
+			if res.Denied {
+				b.Fatal("unexpected deny")
+			}
+		}
+	})
+
+	singleRegexPolicy := regexPolicies[:1]
+	b.Run("SingleRegex1x3_64KBPrompt_NoMatch", func(b *testing.B) {
+		b.SetBytes(int64(len(regexIn.PromptText)))
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			res := Evaluate(singleRegexPolicy, regexIn)
+			if res.Denied {
+				b.Fatal("unexpected deny")
+			}
+		}
+	})
+}
+
+func BenchmarkCompilePromptRegex(b *testing.B) {
+	for _, n := range []int{256, 1050, 2000} {
+		pats := make([]string, n)
+		for i := range n {
+			pats[i] = fmt.Sprintf(`(?i)tenant_%04d_(?:secret|token)-[a-z0-9]{8,}`, i)
+		}
+
+		b.Run(fmt.Sprintf("Distinct_%d_Seq", n), func(b *testing.B) {
+			for _, p := range pats {
+				if re, ok := compilePromptRegex(p); !ok || re == nil {
+					b.Fatalf("compile failed for %q", p)
+				}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				for _, p := range pats {
+					re, ok := compilePromptRegex(p)
+					if !ok || re == nil {
+						b.Fatalf("compile failed for %q", p)
+					}
+				}
+			}
+		})
+
+		b.Run(fmt.Sprintf("Distinct_%d_Parallel", n), func(b *testing.B) {
+			for _, p := range pats {
+				if re, ok := compilePromptRegex(p); !ok || re == nil {
+					b.Fatalf("compile failed for %q", p)
+				}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			b.RunParallel(func(pb *testing.PB) {
+				for pb.Next() {
+					for _, p := range pats {
+						re, ok := compilePromptRegex(p)
+						if !ok || re == nil {
+							b.Fatalf("compile failed for %q", p)
+						}
+					}
+				}
+			})
+		})
+	}
 }
 
 func buildHugeAgentPayload(proto wire.Protocol, targetBytes int, toolCount int) []byte {

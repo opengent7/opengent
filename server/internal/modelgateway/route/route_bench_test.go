@@ -2,6 +2,7 @@ package route
 
 import (
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -200,6 +201,169 @@ func TestOrderWithPolicyFastPathBoundaryAndConcurrency(t *testing.T) {
 			t.Fatalf("unexpected sink order: got [%s, %s, %s], want [%s, %s, %s]",
 				out[0].AccountID, out[1].AccountID, out[2].AccountID,
 				cFresh.AccountID, cOld.AccountID, cMid.AccountID)
+		}
+	})
+}
+
+func BenchmarkSnapshotCandidates(b *testing.B) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+
+	b.Run("FreshState_Order32", func(b *testing.B) {
+		st := newState(Options{Clock: fixedClock(now)}.withDefaults())
+		specs := make([]CandidateHealthSpec, 32)
+		for i := range specs {
+			specs[i] = CandidateHealthSpec{
+				SnapshotIndex: i,
+				Priority:      int32(i / 8),
+				Usable:        true,
+				ProviderID:    fmt.Sprintf("prv_%03d", i/4),
+				AccountID:     fmt.Sprintf("acc_%04d", i),
+				BackendModel:  "claude-sonnet-4-5",
+				Protocol:      wire.Anthropic,
+			}
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			snaps := st.SnapshotCandidates("grp_1", StrategyOrder, specs)
+			if len(snaps) != len(specs) {
+				b.Fatalf("len=%d", len(snaps))
+			}
+		}
+	})
+
+	cases := []struct {
+		name     string
+		accounts int
+		rpm      int
+	}{
+		{"Accounts10_RPM50", 10, 50},
+		{"Accounts500_RPM5000", 500, 5000},
+		{"Accounts500_RPM10000", 500, 10000},
+	}
+
+	for _, tc := range cases {
+		b.Run(tc.name, func(b *testing.B) {
+			st := newState(Options{Clock: fixedClock(now)}.withDefaults())
+			specs := make([]CandidateHealthSpec, tc.accounts)
+			st.rpms.m = make(map[string][]time.Time, tc.accounts)
+			for i := range tc.accounts {
+				sp := CandidateHealthSpec{
+					SnapshotIndex: i,
+					Priority:      int32(i / 10),
+					Usable:        true,
+					ProviderID:    fmt.Sprintf("prv_%03d", i/5),
+					AccountID:     fmt.Sprintf("acc_%04d", i),
+					BackendModel:  "claude-sonnet-4-5",
+					Protocol:      wire.Anthropic,
+				}
+				specs[i] = sp
+				ts := make([]time.Time, tc.rpm)
+				step := (65 * time.Second) / time.Duration(max(tc.rpm, 1))
+				start := now.Add(-62 * time.Second)
+				for j := range tc.rpm {
+					ts[j] = start.Add(time.Duration(j) * step)
+				}
+				st.rpms.m[sp.Who()] = ts
+				c := Candidate{
+					Member:       i,
+					ProviderID:   sp.ProviderID,
+					AccountID:    sp.AccountID,
+					BackendModel: sp.BackendModel,
+					Protocol:     sp.Protocol,
+				}
+				if i%10 == 0 {
+					st.Failed(c, modelgateway.ErrorRateLimited, 60*time.Second)
+				}
+				st.RecordUsage(c, 1000)
+				st.RecordSpeed(c, 250*time.Millisecond, 100, time.Second)
+			}
+
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				snaps := st.SnapshotCandidates("grp_1", StrategyOrder, specs)
+				if len(snaps) != tc.accounts || snaps[0].RecentRPM == 0 {
+					b.Fatalf("unexpected snaps len=%d rpm0=%d", len(snaps), snaps[0].RecentRPM)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkRPMGiveBack(b *testing.B) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	who := "prv_001/acc_0001"
+
+	b.Run("RPM50_ReserveAndGiveBack", func(b *testing.B) {
+		var l rpms
+		l.m = map[string][]time.Time{who: make([]time.Time, 50, 64)}
+		for i := range 50 {
+			l.m[who][i] = now.Add(-time.Duration(50-i) * time.Second)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			at, err := l.reserve(who, 50, 5*time.Minute, now)
+			if err != nil {
+				b.Fatalf("reserve: %v", err)
+			}
+			l.giveBack(who, at)
+		}
+	})
+
+	b.Run("RPM5000_ReserveAndGiveBack", func(b *testing.B) {
+		var l rpms
+		l.m = map[string][]time.Time{who: make([]time.Time, 5000, 5064)}
+		for i := range 5000 {
+			l.m[who][i] = now.Add(-50*time.Second + time.Duration(i)*10*time.Millisecond)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			at, err := l.reserve(who, 5000, 5*time.Minute, now)
+			if err != nil {
+				b.Fatalf("reserve: %v", err)
+			}
+			l.giveBack(who, at)
+		}
+	})
+
+	b.Run("RPM5000_5kCancelledWaits", func(b *testing.B) {
+		const activeN = 5000
+		const cancelN = 5000
+		template := make([]time.Time, activeN+cancelN)
+		for i := range activeN {
+			template[i] = now.Add(-50*time.Second + time.Duration(i)*10*time.Millisecond)
+		}
+		cancels := make([]time.Time, cancelN)
+		for i := range cancelN {
+			t := now.Add(time.Duration(i+1) * time.Millisecond)
+			template[activeN+i] = t
+			cancels[i] = t
+		}
+		cancelOrder := make([]time.Time, cancelN)
+		for i := range cancelN {
+			if i%2 == 0 {
+				cancelOrder[i] = cancels[cancelN-1-i/2]
+			} else {
+				cancelOrder[i] = cancels[i/2]
+			}
+		}
+
+		b.ReportAllocs()
+		b.ResetTimer()
+		for range b.N {
+			b.StopTimer()
+			var l rpms
+			l.m = map[string][]time.Time{who: slices.Clone(template)}
+			b.StartTimer()
+			for _, at := range cancelOrder {
+				l.giveBack(who, at)
+			}
+			if len(l.m[who]) != activeN {
+				b.Fatalf("len=%d want %d", len(l.m[who]), activeN)
+			}
 		}
 	})
 }

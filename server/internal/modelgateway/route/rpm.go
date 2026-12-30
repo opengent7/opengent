@@ -33,12 +33,52 @@ type rpms struct {
 	m  map[string][]time.Time
 }
 
+func firstAfter(ts []time.Time, target time.Time) int {
+	idx, _ := slices.BinarySearchFunc(ts, target, func(at, t time.Time) int {
+		if at.After(t) {
+			return 1
+		}
+		return -1
+	})
+	return idx
+}
+
+func countRPMWindow(ts []time.Time, cutoff, now time.Time) int {
+	n := len(ts)
+	if n == 0 || !now.After(cutoff) {
+		return 0
+	}
+	if !ts[n-1].After(cutoff) || ts[0].After(now) {
+		return 0
+	}
+	lo := 0
+	if !ts[0].After(cutoff) {
+		lo = firstAfter(ts, cutoff)
+		if lo >= n {
+			return 0
+		}
+	}
+	if !ts[n-1].After(now) {
+		return n - lo
+	}
+	return firstAfter(ts[lo:], now)
+}
+
 func (l *rpms) prune(who string, now time.Time) []time.Time {
 	ts := l.m[who]
-	i := 0
-	for i < len(ts) && !ts[i].After(now.Add(-rpmSpan)) {
-		i++
+	if len(ts) == 0 {
+		delete(l.m, who)
+		return nil
 	}
+	cutoff := now.Add(-rpmSpan)
+	if ts[0].After(cutoff) {
+		return ts
+	}
+	if !ts[len(ts)-1].After(cutoff) {
+		delete(l.m, who)
+		return nil
+	}
+	i := firstAfter(ts, cutoff)
 	ts = ts[i:]
 	if len(ts) == 0 {
 		delete(l.m, who)
@@ -65,9 +105,7 @@ func (l *rpms) reserve(who string, limit int, longest time.Duration, now time.Ti
 	if len(ts) == 0 || !at.Before(ts[len(ts)-1]) {
 		ts = append(ts, at)
 	} else {
-		idx, _ := slices.BinarySearchFunc(ts, at, func(a, b time.Time) int {
-			return a.Compare(b)
-		})
+		idx, _ := slices.BinarySearchFunc(ts, at, time.Time.Compare)
 		ts = slices.Insert(ts, idx, at)
 	}
 	l.m[who] = ts
@@ -78,14 +116,26 @@ func (l *rpms) giveBack(who string, at time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	ts := l.m[who]
-	for i := len(ts) - 1; i >= 0; i-- {
-		if ts[i].Equal(at) {
-			l.m[who] = append(ts[:i:i], ts[i+1:]...)
-			break
-		}
-	}
-	if len(l.m[who]) == 0 {
+	n := len(ts)
+	if n == 0 {
 		delete(l.m, who)
+		return
+	}
+	idx := -1
+	if ts[n-1].Equal(at) {
+		idx = n - 1
+	} else if i := firstAfter(ts, at) - 1; i >= 0 && ts[i].Equal(at) {
+		idx = i
+	}
+	if idx >= 0 {
+		copy(ts[idx:], ts[idx+1:])
+		ts[n-1] = time.Time{}
+		ts = ts[:n-1]
+		if len(ts) == 0 {
+			delete(l.m, who)
+		} else {
+			l.m[who] = ts
+		}
 	}
 }
 
