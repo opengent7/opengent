@@ -197,6 +197,66 @@ func (q *Queries) CreateAgentVersionIfNotExists(ctx context.Context, arg CreateA
 	return i, err
 }
 
+const createAgentVersionsBatchIfNotExists = `-- name: CreateAgentVersionsBatchIfNotExists :many
+INSERT INTO agent_versions (id, agent_id, version, compatible_runtime, packages, upstream_published_at)
+SELECT unnest($1::text[]),
+       $2::text,
+       unnest($3::text[]),
+       '',
+       unnest($4::text[])::jsonb,
+       unnest($5::timestamptz[])
+ON CONFLICT (agent_id, version) DO NOTHING
+RETURNING id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at, upstream_published_at
+`
+
+type CreateAgentVersionsBatchIfNotExistsParams struct {
+	Ids                  []string
+	AgentID              string
+	Versions             []string
+	Packages             []string
+	UpstreamPublishedAts []pgtype.Timestamptz
+}
+
+func (q *Queries) CreateAgentVersionsBatchIfNotExists(ctx context.Context, arg CreateAgentVersionsBatchIfNotExistsParams) ([]AgentVersion, error) {
+	rows, err := q.db.Query(ctx, createAgentVersionsBatchIfNotExists,
+		arg.Ids,
+		arg.AgentID,
+		arg.Versions,
+		arg.Packages,
+		arg.UpstreamPublishedAts,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentVersion{}
+	for rows.Next() {
+		var i AgentVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.Version,
+			&i.Status,
+			&i.Channel,
+			&i.Packages,
+			&i.CompatibleRuntime,
+			&i.Verification,
+			&i.ReleasedAt,
+			&i.BlockedReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UpstreamPublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createRuntimeVersion = `-- name: CreateRuntimeVersion :one
 INSERT INTO runtime_versions (id, version, image_ref, t3_version, runtime_agent_version, min_client_version, agent_constraints, features, installed_clis, manifest_source, cli_order)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8::text[], $9::jsonb, $10, COALESCE($11::text[], '{}'::text[]))
@@ -983,6 +1043,65 @@ func (q *Queries) LockRuntimeVersionByID(ctx context.Context, id string) (Runtim
 		&i.MetadataSources,
 	)
 	return i, err
+}
+
+const publishAgentVersionsBatch = `-- name: PublishAgentVersionsBatch :many
+UPDATE agent_versions
+SET status = $1,
+    channel = $2,
+    released_at = coalesce(released_at, $3),
+    updated_at = now()
+WHERE agent_id = $4
+  AND id = ANY($5::text[])
+RETURNING id, agent_id, version, status, channel, packages, compatible_runtime, verification, released_at, blocked_reason, created_at, updated_at, upstream_published_at
+`
+
+type PublishAgentVersionsBatchParams struct {
+	Status     string
+	Channel    pgtype.Text
+	ReleasedAt pgtype.Timestamptz
+	AgentID    string
+	Ids        []string
+}
+
+func (q *Queries) PublishAgentVersionsBatch(ctx context.Context, arg PublishAgentVersionsBatchParams) ([]AgentVersion, error) {
+	rows, err := q.db.Query(ctx, publishAgentVersionsBatch,
+		arg.Status,
+		arg.Channel,
+		arg.ReleasedAt,
+		arg.AgentID,
+		arg.Ids,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []AgentVersion{}
+	for rows.Next() {
+		var i AgentVersion
+		if err := rows.Scan(
+			&i.ID,
+			&i.AgentID,
+			&i.Version,
+			&i.Status,
+			&i.Channel,
+			&i.Packages,
+			&i.CompatibleRuntime,
+			&i.Verification,
+			&i.ReleasedAt,
+			&i.BlockedReason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.UpstreamPublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setDefaultRuntimeVersion = `-- name: SetDefaultRuntimeVersion :one

@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -19,10 +18,14 @@ import (
 	"github.com/opengent7/opengent/server/internal/pkg/clock"
 	"github.com/opengent7/opengent/server/internal/pkg/errs"
 	"github.com/opengent7/opengent/server/internal/pkg/ids"
+	"github.com/opengent7/opengent/server/internal/store"
 	"github.com/opengent7/opengent/server/internal/store/sqlc"
 )
 
-const agentVersionSyncActor = "agent-version-sync"
+const (
+	agentVersionSyncActor          = "agent-version-sync"
+	agentVersionSyncBatchChunkSize = 500
+)
 
 type UpstreamVersionDiscoverer interface {
 	DiscoverVersions(ctx context.Context, pkg, platformRange string, existing map[string]bool, needTimes bool) ([]agentartifact.DiscoveredNPMVersion, int, error)
@@ -237,12 +240,18 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 	}
 
 	binaryOnly := a.Kind == domain.AgentKindBuiltin && npmPkg == ""
-	err = s.store.WithTx(ctx, func(q *sqlc.Queries) error {
+	var candidates []preparedUpstreamAgentVersion
+	if len(discoveredItems) > 0 {
+		spec, err := ACPSpecOf(a)
+		if err != nil {
+			return AgentUpstreamSyncResult{}, err
+		}
+		candidates = make([]preparedUpstreamAgentVersion, 0, len(discoveredItems))
+		var seenVersions map[string]struct{}
+		if len(discoveredItems) > 1 {
+			seenVersions = make(map[string]struct{}, len(discoveredItems))
+		}
 		for _, item := range discoveredItems {
-			spec, err := ACPSpecOf(a)
-			if err != nil {
-				return err
-			}
 			normPkgs, err := domain.NormalizeAgentPackagesForDefinition(a.Kind, npmPkg, binaryOnly, item.version, item.packages)
 			if err != nil {
 				if spec != nil && a.Kind == domain.AgentKindACP {
@@ -251,69 +260,108 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 				res.SkippedCount++
 				continue
 			}
+			if seenVersions != nil {
+				if _, dup := seenVersions[item.version]; dup {
+					res.SkippedCount++
+					continue
+				}
+			}
 			rawPkgs, err := json.Marshal(normPkgs)
 			if err != nil {
-				return err
+				return AgentUpstreamSyncResult{}, err
+			}
+			if seenVersions != nil {
+				seenVersions[item.version] = struct{}{}
 			}
 			var upTS pgtype.Timestamptz
 			if item.publishedAt != nil {
 				upTS = ts(*item.publishedAt)
 			}
-			created, err := q.CreateAgentVersionIfNotExists(ctx, sqlc.CreateAgentVersionIfNotExistsParams{
-				ID:                  ids.New(ids.AgentVersion),
-				AgentID:             a.ID,
-				Version:             item.version,
-				CompatibleRuntime:   "",
-				Packages:            rawPkgs,
-				UpstreamPublishedAt: upTS,
+			candidates = append(candidates, preparedUpstreamAgentVersion{
+				id:          ids.New(ids.AgentVersion),
+				version:     item.version,
+				normPkgs:    normPkgs,
+				rawPkgs:     string(rawPkgs),
+				publishedAt: upTS,
 			})
-			if errors.Is(err, pgx.ErrNoRows) {
-				res.SkippedCount++
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			res.Discovered = append(res.Discovered, created.Version)
-			auditParams := map[string]any{
-				"agent":         a.Key,
-				"version":       created.Version,
-				"auto_discover": true,
-			}
-			if normPkgs.NPM != "" {
-				auditParams["npm"] = normPkgs.NPM
-			}
-			if len(normPkgs.Binary) > 0 {
-				platforms := make([]string, 0, len(normPkgs.Binary))
-				for p := range normPkgs.Binary {
-					platforms = append(platforms, p)
+		}
+	}
+
+	autoPublish := policy.AutoPublish == domain.AgentAutoPublishBeta || policy.AutoPublish == domain.AgentAutoPublishStable
+	if len(candidates) == 0 && !autoPublish && !manual {
+		return res, nil
+	}
+
+	err = s.store.WithScopeTx(ctx, store.Scope{}, func(q *sqlc.Queries, tx pgx.Tx) error {
+		var pendingAudits []audit.Entry
+
+		if len(candidates) > 0 {
+			chunkCap := min(len(candidates), agentVersionSyncBatchChunkSize)
+			idsArg := make([]string, 0, chunkCap)
+			versionsArg := make([]string, 0, chunkCap)
+			packagesArg := make([]string, 0, chunkCap)
+			publishedAtsArg := make([]pgtype.Timestamptz, 0, chunkCap)
+
+			for start := 0; start < len(candidates); start += agentVersionSyncBatchChunkSize {
+				end := min(start+agentVersionSyncBatchChunkSize, len(candidates))
+				chunk := candidates[start:end]
+
+				idsArg = idsArg[:0]
+				versionsArg = versionsArg[:0]
+				packagesArg = packagesArg[:0]
+				publishedAtsArg = publishedAtsArg[:0]
+				for _, c := range chunk {
+					idsArg = append(idsArg, c.id)
+					versionsArg = append(versionsArg, c.version)
+					packagesArg = append(packagesArg, c.rawPkgs)
+					publishedAtsArg = append(publishedAtsArg, c.publishedAt)
 				}
-				slices.Sort(platforms)
-				auditParams["binary_platforms"] = platforms
-				if manifestKey != "" {
-					auditParams["manifest"] = manifestKey
+
+				createdRows, err := q.CreateAgentVersionsBatchIfNotExists(ctx, sqlc.CreateAgentVersionsBatchIfNotExistsParams{
+					Ids:                  idsArg,
+					AgentID:              a.ID,
+					Versions:             versionsArg,
+					Packages:             packagesArg,
+					UpstreamPublishedAts: publishedAtsArg,
+				})
+				if err != nil {
+					return err
 				}
-			}
-			entry := audit.Entry{
-				Action:       "createAgentVersion",
-				ResourceType: "agent_version",
-				ResourceID:   created.ID,
-				Params:       auditParams,
-			}
-			if !manual {
-				entry.ActorType, entry.ActorID = audit.ActorSystem, agentVersionSyncActor
-			}
-			if err := s.audit.Record(ctx, q, entry); err != nil {
-				return err
+				if len(createdRows) == 0 {
+					res.SkippedCount += len(chunk)
+					continue
+				}
+
+				if len(chunk) == 1 && len(createdRows) == 1 && createdRows[0].Version == chunk[0].version {
+					created := createdRows[0]
+					res.Discovered = append(res.Discovered, created.Version)
+					pendingAudits = append(pendingAudits, buildCreateAgentVersionAudit(a.Key, manifestKey, created, chunk[0].normPkgs, manual))
+					continue
+				}
+
+				createdByVersion := make(map[string]sqlc.AgentVersion, len(createdRows))
+				for _, row := range createdRows {
+					createdByVersion[row.Version] = row
+				}
+				for _, c := range chunk {
+					created, ok := createdByVersion[c.version]
+					if !ok {
+						res.SkippedCount++
+						continue
+					}
+					res.Discovered = append(res.Discovered, created.Version)
+					pendingAudits = append(pendingAudits, buildCreateAgentVersionAudit(a.Key, manifestKey, created, c.normPkgs, manual))
+				}
 			}
 		}
 
-		if policy.AutoPublish == domain.AgentAutoPublishBeta || policy.AutoPublish == domain.AgentAutoPublishStable {
+		if autoPublish {
 			allRows, err := q.ListAgentVersions(ctx, a.ID)
 			if err != nil {
 				return err
 			}
 			cooldown := time.Duration(policy.CooldownHours) * time.Hour
+			eligible := make([]sqlc.AgentVersion, 0, len(allRows))
 			for _, v := range allRows {
 				if v.Status != domain.AgentVersionDiscovered && v.Status != domain.AgentVersionVerified {
 					continue
@@ -332,36 +380,57 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 				if err != nil || pkgs.Empty() {
 					continue
 				}
-				updated, err := q.UpdateAgentVersionStatus(ctx, sqlc.UpdateAgentVersionStatusParams{
-					ID:            v.ID,
-					Status:        domain.AgentVersionPublished,
-					Channel:       text(policy.AutoPublish),
-					BlockedReason: v.BlockedReason,
-					ReleasedAt:    ts(now),
-				})
-				if err != nil {
-					return err
-				}
-				res.Published = append(res.Published, updated.Version)
-				entry := audit.Entry{
-					Action:       "publishAgentVersion",
-					ResourceType: "agent_version",
-					ResourceID:   updated.ID,
-					Params: map[string]any{
-						"agent":          a.Key,
-						"version":        updated.Version,
-						"from":           v.Status,
-						"to":             updated.Status,
-						"channel":        policy.AutoPublish,
-						"auto_publish":   true,
-						"cooldown_hours": policy.CooldownHours,
-					},
-				}
-				if !manual {
-					entry.ActorType, entry.ActorID = audit.ActorSystem, agentVersionSyncActor
-				}
-				if err := s.audit.Record(ctx, q, entry); err != nil {
-					return err
+				eligible = append(eligible, v)
+			}
+
+			if len(eligible) > 0 {
+				publishIDs := make([]string, 0, min(len(eligible), agentVersionSyncBatchChunkSize))
+				channelArg := text(policy.AutoPublish)
+				releasedAtArg := ts(now)
+
+				for start := 0; start < len(eligible); start += agentVersionSyncBatchChunkSize {
+					end := min(start+agentVersionSyncBatchChunkSize, len(eligible))
+					chunk := eligible[start:end]
+
+					publishIDs = publishIDs[:0]
+					for _, v := range chunk {
+						publishIDs = append(publishIDs, v.ID)
+					}
+
+					updatedRows, err := q.PublishAgentVersionsBatch(ctx, sqlc.PublishAgentVersionsBatchParams{
+						Status:     domain.AgentVersionPublished,
+						Channel:    channelArg,
+						ReleasedAt: releasedAtArg,
+						AgentID:    a.ID,
+						Ids:        publishIDs,
+					})
+					if err != nil {
+						return err
+					}
+
+					if len(chunk) == 1 && len(updatedRows) == 1 && updatedRows[0].ID == chunk[0].ID {
+						updated := updatedRows[0]
+						res.Published = append(res.Published, updated.Version)
+						pendingAudits = append(pendingAudits, buildPublishAgentVersionAudit(
+							a.Key, chunk[0].Status, updated, policy.AutoPublish, policy.CooldownHours, manual,
+						))
+						continue
+					}
+
+					updatedByID := make(map[string]sqlc.AgentVersion, len(updatedRows))
+					for _, row := range updatedRows {
+						updatedByID[row.ID] = row
+					}
+					for _, v := range chunk {
+						updated, ok := updatedByID[v.ID]
+						if !ok {
+							return pgx.ErrNoRows
+						}
+						res.Published = append(res.Published, updated.Version)
+						pendingAudits = append(pendingAudits, buildPublishAgentVersionAudit(
+							a.Key, v.Status, updated, policy.AutoPublish, policy.CooldownHours, manual,
+						))
+					}
 				}
 			}
 		}
@@ -380,19 +449,136 @@ func (s *AgentVersionSyncer) syncAgentDefinition(ctx context.Context, a sqlc.Age
 			if manifestKey != "" {
 				params["manifest"] = manifestKey
 			}
-			return s.audit.Record(ctx, q, audit.Entry{
+			pendingAudits = append(pendingAudits, audit.Entry{
 				Action:       "syncAgentUpstreamVersions",
 				ResourceType: "agent",
 				ResourceID:   a.ID,
 				Params:       params,
 			})
 		}
-		return nil
+
+		return s.recordAuditBatch(ctx, tx, q, pendingAudits)
 	})
 	if err != nil {
 		return AgentUpstreamSyncResult{}, err
 	}
 	return res, nil
+}
+
+type preparedUpstreamAgentVersion struct {
+	id          string
+	version     string
+	normPkgs    domain.AgentPackages
+	rawPkgs     string
+	publishedAt pgtype.Timestamptz
+}
+
+func buildCreateAgentVersionAudit(agentKey, manifestKey string, created sqlc.AgentVersion, normPkgs domain.AgentPackages, manual bool) audit.Entry {
+	auditParams := map[string]any{
+		"agent":         agentKey,
+		"version":       created.Version,
+		"auto_discover": true,
+	}
+	if normPkgs.NPM != "" {
+		auditParams["npm"] = normPkgs.NPM
+	}
+	if len(normPkgs.Binary) > 0 {
+		platforms := make([]string, 0, len(normPkgs.Binary))
+		for p := range normPkgs.Binary {
+			platforms = append(platforms, p)
+		}
+		slices.Sort(platforms)
+		auditParams["binary_platforms"] = platforms
+		if manifestKey != "" {
+			auditParams["manifest"] = manifestKey
+		}
+	}
+	entry := audit.Entry{
+		Action:       "createAgentVersion",
+		ResourceType: "agent_version",
+		ResourceID:   created.ID,
+		Params:       auditParams,
+	}
+	if !manual {
+		entry.ActorType, entry.ActorID = audit.ActorSystem, agentVersionSyncActor
+	}
+	return entry
+}
+
+func buildPublishAgentVersionAudit(agentKey, prevStatus string, updated sqlc.AgentVersion, channel string, cooldownHours int, manual bool) audit.Entry {
+	entry := audit.Entry{
+		Action:       "publishAgentVersion",
+		ResourceType: "agent_version",
+		ResourceID:   updated.ID,
+		Params: map[string]any{
+			"agent":          agentKey,
+			"version":        updated.Version,
+			"from":           prevStatus,
+			"to":             updated.Status,
+			"channel":        channel,
+			"auto_publish":   true,
+			"cooldown_hours": cooldownHours,
+		},
+	}
+	if !manual {
+		entry.ActorType, entry.ActorID = audit.ActorSystem, agentVersionSyncActor
+	}
+	return entry
+}
+
+type auditReplayWriter struct {
+	q *sqlc.Queries
+}
+
+func (w auditReplayWriter) InsertAuditLog(ctx context.Context, arg sqlc.InsertAuditLogParams) error {
+	return w.q.InsertAuditLog(ctx, arg)
+}
+
+func (s *AgentVersionSyncer) recordAuditBatch(ctx context.Context, tx pgx.Tx, q *sqlc.Queries, entries []audit.Entry) error {
+	if len(entries) == 0 {
+		return nil
+	}
+	if tx == nil || len(entries) == 1 {
+		for _, entry := range entries {
+			if err := s.audit.Record(ctx, q, entry); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	for start := 0; start < len(entries); start += agentVersionSyncBatchChunkSize {
+		end := min(start+agentVersionSyncBatchChunkSize, len(entries))
+		chunk := entries[start:end]
+		if len(chunk) == 1 {
+			if err := s.audit.Record(ctx, q, chunk[0]); err != nil {
+				return err
+			}
+			continue
+		}
+		steps := make([]func(bq *sqlc.Queries) error, len(chunk))
+		for i, entry := range chunk {
+			captured := false
+			steps[i] = func(bq *sqlc.Queries) error {
+				if !captured {
+					captured = true
+					return s.audit.Record(ctx, bq, entry)
+				}
+				// external: store.Batch invokes each step twice (capture then replay) and replay ignores SQL args, so avoid re-marshaling params and regenerating ULIDs while preserving error wrapping and audit.Tracker marking.
+				return s.audit.Record(ctx, auditReplayWriter{q: bq}, audit.Entry{
+					ID:        "replay",
+					TenantID:  "replay",
+					ActorType: audit.ActorSystem,
+					ActorID:   "replay",
+					Action:    entry.Action,
+					Result:    entry.Result,
+				})
+			}
+		}
+		if err := store.Batch(ctx, tx, q, steps...); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func agentNPMPackageOf(a sqlc.AgentDefinition) string {
