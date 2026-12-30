@@ -140,6 +140,7 @@ type Agent struct {
 
 	mu          sync.Mutex
 	sender      Sender
+	senderGen   uint64
 	locks       map[string]*instanceLock
 	wgMu        sync.Mutex
 	wg          sync.WaitGroup
@@ -316,6 +317,7 @@ func (a *Agent) SetSender(s Sender) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.sender = s
+	a.senderGen++
 	a.migRejectSenderWedged = false
 }
 
@@ -644,6 +646,7 @@ func (a *Agent) dispatchMigrationReject(sessionCtx context.Context, msg *tunnelv
 	maxRejectBacklog := a.migrationRejectQueueLimit()
 	if len(a.migRejectQueue)-a.migRejectHead >= maxRejectBacklog {
 		s := a.sender
+		gen := a.senderGen
 		wedged := a.migRejectSenderWedged
 		fallbackTimeout := a.migrationRejectFallbackTimeout()
 		a.mu.Unlock()
@@ -664,7 +667,7 @@ func (a *Agent) dispatchMigrationReject(sessionCtx context.Context, msg *tunnelv
 				return
 			}
 			a.mu.Lock()
-			if a.sender == s {
+			if a.senderGen == gen {
 				a.migRejectSenderWedged = true
 			}
 			a.mu.Unlock()

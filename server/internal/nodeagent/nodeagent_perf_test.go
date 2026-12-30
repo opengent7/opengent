@@ -2893,3 +2893,168 @@ func TestMigrationControlSenderPanicNoDuplicateReplyAndFallbackSafe(t *testing.T
 		}
 	})
 }
+
+type uncomparableValueSenderState struct {
+	mu            sync.Mutex
+	msgs          []*tunnelv1.AgentMessage
+	blockFirst    bool
+	firstBlocked  bool
+	entered       chan struct{}
+	release       chan struct{}
+	fallbackErr   atomic.Bool
+	fallbackPanic atomic.Bool
+	reconnects    atomic.Int64
+}
+
+type uncomparableValueSender struct {
+	tag   []byte
+	state *uncomparableValueSenderState
+}
+
+func (s uncomparableValueSender) Send(ctx context.Context, msg *tunnelv1.AgentMessage) error {
+	st := s.state
+	st.mu.Lock()
+	if st.blockFirst && !st.firstBlocked {
+		st.firstBlocked = true
+		if st.entered != nil {
+			close(st.entered)
+		}
+		st.mu.Unlock()
+		select {
+		case <-st.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		st.mu.Lock()
+		st.msgs = append(st.msgs, msg)
+		st.mu.Unlock()
+		return nil
+	}
+	st.mu.Unlock()
+
+	if st.fallbackPanic.Load() {
+		panic("simulated uncomparable value sender panic")
+	}
+	if st.fallbackErr.Load() {
+		return errors.New("simulated uncomparable value sender error")
+	}
+	st.mu.Lock()
+	st.msgs = append(st.msgs, msg)
+	st.mu.Unlock()
+	return nil
+}
+
+func (s uncomparableValueSender) Reconnect() bool {
+	s.state.reconnects.Add(1)
+	return true
+}
+
+func TestMigrationControlUncomparableValueSenderNeverPanics(t *testing.T) {
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	for _, tc := range []struct {
+		name         string
+		triggerPanic bool
+	}{
+		{name: "fallback_returns_error", triggerPanic: false},
+		{name: "fallback_panics", triggerPanic: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := New(newFake(), "", logger)
+			a.migControlLimit = 1
+			a.migRejectLimit = 2
+			a.migRejectFallbackTimeout = 50 * time.Millisecond
+
+			st := &uncomparableValueSenderState{
+				blockFirst: true,
+				entered:    make(chan struct{}),
+				release:    make(chan struct{}),
+			}
+			sender := uncomparableValueSender{tag: []byte("uncomparable"), state: st}
+			a.SetSender(sender)
+			a.SetSender(uncomparableValueSender{tag: []byte("uncomparable-2"), state: st})
+			a.SetMigrationHandlers(&fakeNodeProber{}, nil)
+
+			a.HandleControl(ctx, &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+					ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+						RequestId:  "uncomp-blk",
+						InstanceId: "",
+					},
+				},
+			})
+			<-st.entered
+
+			for i := range 2 {
+				a.HandleControl(ctx, &tunnelv1.ControlMessage{
+					Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+						ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+							RequestId:  fmt.Sprintf("uncomp-q-%d", i),
+							InstanceId: "",
+						},
+					},
+				})
+			}
+
+			if tc.triggerPanic {
+				st.fallbackPanic.Store(true)
+			} else {
+				st.fallbackErr.Store(true)
+			}
+
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("HandleControl panicked on uncomparable value Sender (%s): %v", tc.name, r)
+					}
+				}()
+				a.HandleControl(ctx, &tunnelv1.ControlMessage{
+					Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+						SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+							RequestId:         "uncomp-overflow-sync",
+							InstanceId:        "",
+							MigrationLeaseId:  "nml_1",
+							MigrationFenceSeq: 1,
+						},
+					},
+				})
+			}()
+
+			if drops := a.MigrationRejectDrops(); drops != 1 {
+				t.Fatalf("expected 1 MigrationRejectDrops, got %d", drops)
+			}
+			if rc := st.reconnects.Load(); rc != 1 {
+				t.Fatalf("expected 1 Reconnect() call, got %d", rc)
+			}
+
+			st.fallbackErr.Store(false)
+			st.fallbackPanic.Store(false)
+			close(st.release)
+			a.Wait()
+
+			a.SetSender(uncomparableValueSender{tag: []byte("uncomparable-3"), state: st})
+			a.HandleControl(ctx, &tunnelv1.ControlMessage{
+				Payload: &tunnelv1.ControlMessage_ProbeInstanceStorageSeal{
+					ProbeInstanceStorageSeal: &tunnelv1.ProbeInstanceStorageSealRequest{
+						RequestId:  "uncomp-post-ok",
+						InstanceId: "ins_uncomp_ok",
+					},
+				},
+			})
+			a.Wait()
+
+			var sawPostOK bool
+			st.mu.Lock()
+			for _, m := range st.msgs {
+				if r := m.GetProbeInstanceStorageSealResult(); r != nil && r.GetRequestId() == "uncomp-post-ok" && r.GetOk() {
+					sawPostOK = true
+				}
+			}
+			st.mu.Unlock()
+			if !sawPostOK {
+				t.Fatalf("subsequent probe did not succeed after uncomparable value Sender %s", tc.name)
+			}
+		})
+	}
+}
