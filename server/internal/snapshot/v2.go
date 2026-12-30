@@ -2,6 +2,7 @@ package snapshot
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/cipher"
 	"crypto/hkdf"
@@ -14,33 +15,39 @@ import (
 	"hash"
 	"io"
 	"runtime"
+	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/klauspost/compress/zstd"
 )
 
 const (
-	FormatV1                = 1
-	FormatV2                = 2
-	DefaultPackSize         = 64 << 20
-	MaxPackSize             = 128 << 20
-	idSize                  = 32
-	nonceSize               = 12
-	indexMagic              = "OGIDX2\n"
-	maxPipelineWorkers      = 4
-	maxRestoreFetchWorkers  = 8
-	maxBackupSealInFlight   = 32 << 20
-	maxBackupPackInFlight   = 128 << 20
-	maxRestoreInFlightBytes = 48 << 20
-	restoreWindowChunks     = 256
+	FormatV1                  = 1
+	FormatV2                  = 2
+	DefaultPackSize           = 64 << 20
+	MaxPackSize               = 128 << 20
+	idSize                    = 32
+	nonceSize                 = 12
+	indexMagic                = "OGIDX2\n"
+	maxPipelineWorkers        = 4
+	maxRestoreFetchWorkers    = 8
+	maxBackupSealInFlight     = 32 << 20
+	maxBackupPackInFlight     = 128 << 20
+	maxRestoreInFlightBytes   = 48 << 20
+	restoreWindowChunks       = 256
+	maxRestoreCacheBytes      = 32 << 20
+	maxRestoreCacheEntryBytes = ChunkMax + ChunkMax/8 + 1024
 )
 
 var (
-	ErrChunkCorrupt       = errors.New("snapshot: chunk is corrupt or was tampered with")
-	ErrIndexCorrupt       = errors.New("snapshot: index is corrupt or was tampered with")
-	ErrPackExhausted      = errors.New("snapshot: more packs than upload slots")
-	ErrPackSizeTooLarge   = errors.New("snapshot: pack size exceeds maximum")
-	backupPackBudgetBytes = int64(maxBackupPackInFlight)
+	ErrChunkCorrupt           = errors.New("snapshot: chunk is corrupt or was tampered with")
+	ErrIndexCorrupt           = errors.New("snapshot: index is corrupt or was tampered with")
+	ErrPackExhausted          = errors.New("snapshot: more packs than upload slots")
+	ErrPackSizeTooLarge       = errors.New("snapshot: pack size exceeds maximum")
+	backupPackBudgetBytes     = int64(maxBackupPackInFlight)
+	restoreCacheBudgetBytes   = int64(maxRestoreCacheBytes)
+	restoreCacheMaxEntryBytes = int64(maxRestoreCacheEntryBytes)
 )
 
 type Keys struct {
@@ -876,6 +883,245 @@ type decodeJob struct {
 	idx   int
 	entry IndexEntry
 	blob  []byte
+	cache *restoreCacheEntry
+}
+
+type restoreChunkKey struct {
+	pack   string
+	offset uint64
+	length uint32
+}
+
+type restoreCache struct {
+	entries   map[restoreChunkKey]*restoreCacheEntry
+	liveBytes atomic.Int64
+	peakBytes atomic.Int64
+}
+
+type restoreCacheEntry struct {
+	done      chan struct{}
+	data      []byte
+	size      int64
+	remaining atomic.Int64
+	cache     *restoreCache
+}
+
+func (e *restoreCacheEntry) publish(data []byte) {
+	e.data = data
+	if e.cache != nil {
+		cur := e.cache.liveBytes.Add(e.size)
+		for {
+			prev := e.cache.peakBytes.Load()
+			if cur <= prev || e.cache.peakBytes.CompareAndSwap(prev, cur) {
+				break
+			}
+		}
+	}
+	close(e.done)
+}
+
+func (e *restoreCacheEntry) release(pool *sync.Pool, maxKeep int) {
+	if e.remaining.Add(-1) == 0 {
+		data := e.data
+		e.data = nil
+		if e.cache != nil {
+			e.cache.liveBytes.Add(-e.size)
+		}
+		if pool != nil && data != nil {
+			putPooledBytes(pool, data, maxKeep)
+		}
+	}
+}
+
+type restorePlan struct {
+	fetchSpans []restoreSpan
+	cacheSpans []restoreSpan
+	entryCache []*restoreCacheEntry
+	cache      *restoreCache
+	cacheBytes int64
+}
+
+func planRestore(entries []IndexEntry, maxBytes, maxEntryBytes int64) *restorePlan {
+	if len(entries) < 2 || maxBytes <= 0 || maxEntryBytes <= 0 {
+		return &restorePlan{fetchSpans: buildRestoreSpans(entries)}
+	}
+
+	counts := make(map[restoreChunkKey]int, len(entries))
+	hasDup := false
+	for _, e := range entries {
+		if e.Length == 0 {
+			continue
+		}
+		k := restoreChunkKey{pack: e.Pack, offset: e.Offset, length: e.Length}
+		counts[k]++
+		if counts[k] == 2 {
+			hasDup = true
+		}
+	}
+	if !hasDup {
+		return &restorePlan{fetchSpans: buildRestoreSpans(entries)}
+	}
+
+	type chunkCandidate struct {
+		key      restoreChunkKey
+		count    int
+		firstIdx int
+		savings  int64
+	}
+	firstSeen := make(map[restoreChunkKey]int, len(counts))
+	candidates := make([]chunkCandidate, 0, len(counts))
+	for i, e := range entries {
+		if e.Length == 0 || int64(e.Length) > maxEntryBytes {
+			continue
+		}
+		k := restoreChunkKey{pack: e.Pack, offset: e.Offset, length: e.Length}
+		c := counts[k]
+		if c < 2 {
+			continue
+		}
+		if _, ok := firstSeen[k]; ok {
+			continue
+		}
+		firstSeen[k] = i
+		candidates = append(candidates, chunkCandidate{
+			key:      k,
+			count:    c,
+			firstIdx: i,
+			savings:  int64(c-1) * int64(e.Length),
+		})
+	}
+	if len(candidates) == 0 {
+		return &restorePlan{fetchSpans: buildRestoreSpans(entries)}
+	}
+
+	slices.SortFunc(candidates, func(a, b chunkCandidate) int {
+		if c := cmp.Compare(b.savings, a.savings); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(b.count, a.count); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.firstIdx, b.firstIdx)
+	})
+
+	admitted := make(map[restoreChunkKey]int, len(candidates))
+	var admittedBytes int64
+	for _, cand := range candidates {
+		sz := int64(cand.key.length)
+		if admittedBytes+sz > maxBytes {
+			continue
+		}
+		admitted[cand.key] = cand.firstIdx
+		admittedBytes += sz
+	}
+	if len(admitted) == 0 {
+		return &restorePlan{fetchSpans: buildRestoreSpans(entries)}
+	}
+
+	isHit := func(idx int) (restoreChunkKey, bool) {
+		e := entries[idx]
+		if e.Length == 0 {
+			return restoreChunkKey{}, false
+		}
+		k := restoreChunkKey{pack: e.Pack, offset: e.Offset, length: e.Length}
+		first, ok := admitted[k]
+		return k, ok && idx > first
+	}
+
+	rawSpans := buildRestoreSpans(entries)
+	fetchSpans := make([]restoreSpan, 0, len(rawSpans))
+	var cacheSpans []restoreSpan
+	hitCounts := make(map[restoreChunkKey]int, len(admitted))
+
+	appendCacheSpan := func(start, end int) {
+		if start >= end {
+			return
+		}
+		if n := len(cacheSpans); n > 0 && cacheSpans[n-1].end == start {
+			cacheSpans[n-1].end = end
+			return
+		}
+		cacheSpans = append(cacheSpans, restoreSpan{start: start, end: end})
+	}
+
+	for _, sp := range rawSpans {
+		leadEnd := sp.start
+		for leadEnd < sp.end {
+			k, ok := isHit(leadEnd)
+			if !ok {
+				break
+			}
+			hitCounts[k]++
+			leadEnd++
+		}
+		appendCacheSpan(sp.start, leadEnd)
+		if leadEnd == sp.end {
+			continue
+		}
+
+		trailStart := sp.end
+		for trailStart > leadEnd {
+			k, ok := isHit(trailStart - 1)
+			if !ok {
+				break
+			}
+			hitCounts[k]++
+			trailStart--
+		}
+
+		var spanLen uint64
+		for k := leadEnd; k < trailStart; k++ {
+			spanLen += uint64(entries[k].Length)
+		}
+		fetchSpans = append(fetchSpans, restoreSpan{
+			start:  leadEnd,
+			end:    trailStart,
+			pack:   entries[leadEnd].Pack,
+			offset: entries[leadEnd].Offset,
+			length: spanLen,
+		})
+		appendCacheSpan(trailStart, sp.end)
+	}
+
+	if len(cacheSpans) == 0 {
+		return &restorePlan{fetchSpans: rawSpans}
+	}
+
+	cache := &restoreCache{
+		entries: make(map[restoreChunkKey]*restoreCacheEntry, len(hitCounts)),
+	}
+	entryCache := make([]*restoreCacheEntry, len(entries))
+	var plannedBytes int64
+	for k, hits := range hitCounts {
+		if hits <= 0 {
+			continue
+		}
+		firstIdx := admitted[k]
+		ce := &restoreCacheEntry{
+			done:  make(chan struct{}),
+			size:  int64(k.length),
+			cache: cache,
+		}
+		ce.remaining.Store(int64(1 + hits))
+		cache.entries[k] = ce
+		entryCache[firstIdx] = ce
+		plannedBytes += int64(k.length)
+	}
+	for _, sp := range cacheSpans {
+		for i := sp.start; i < sp.end; i++ {
+			e := entries[i]
+			k := restoreChunkKey{pack: e.Pack, offset: e.Offset, length: e.Length}
+			entryCache[i] = cache.entries[k]
+		}
+	}
+
+	return &restorePlan{
+		fetchSpans: fetchSpans,
+		cacheSpans: cacheSpans,
+		entryCache: entryCache,
+		cache:      cache,
+		cacheBytes: plannedBytes,
+	}
 }
 
 func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys *Keys, fetch ContextRangeFetcher, o RestoreOptions) error {
@@ -883,18 +1129,18 @@ func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys 
 	if len(entries) == 0 {
 		return nil
 	}
-	var abortOnce sync.Once
-	triggerAbort := func(err error) {
-		abortOnce.Do(func() {
-			if o.OnAbort != nil {
-				o.OnAbort(err)
-			}
-			if pw, ok := w.(*io.PipeWriter); ok {
-				_ = pw.CloseWithError(err)
-			}
-		})
-	}
 	if len(entries) == 1 {
+		var abortOnce sync.Once
+		triggerAbort := func(err error) {
+			abortOnce.Do(func() {
+				if o.OnAbort != nil {
+					o.OnAbort(err)
+				}
+				if pw, ok := w.(*io.PipeWriter); ok {
+					_ = pw.CloseWithError(err)
+				}
+			})
+		}
 		if err := ctx.Err(); err != nil {
 			triggerAbort(err)
 			return err
@@ -932,7 +1178,24 @@ func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys 
 		return nil
 	}
 
-	spans := buildRestoreSpans(entries)
+	plan := planRestore(entries, restoreCacheBudgetBytes, restoreCacheMaxEntryBytes)
+	return restoreContextWithPlan(ctx, w, entries, keys, fetch, o, plan)
+}
+
+func restoreContextWithPlan(ctx context.Context, w io.Writer, entries []IndexEntry, keys *Keys, fetch ContextRangeFetcher, o RestoreOptions, plan *restorePlan) error {
+	var abortOnce sync.Once
+	triggerAbort := func(err error) {
+		abortOnce.Do(func() {
+			if o.OnAbort != nil {
+				o.OnAbort(err)
+			}
+			if pw, ok := w.(*io.PipeWriter); ok {
+				_ = pw.CloseWithError(err)
+			}
+		})
+	}
+
+	spans := plan.fetchSpans
 	workers := min(maxPipelineWorkers, max(1, runtime.GOMAXPROCS(0)))
 	fetchWorkers := min(maxRestoreFetchWorkers, len(spans))
 	decodeWorkers := min(workers, len(entries))
@@ -1013,7 +1276,14 @@ func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys 
 					e := entries[k]
 					cost := max(int64(e.Length)+int64(e.PlainLength), 1)
 					mu.Lock()
-					for firstErr == nil && (k-nextToEmit >= restoreWindowChunks || (k != nextToEmit && inFlightBytes+cost > maxRestoreInFlightBytes)) {
+					for firstErr == nil {
+						limit := int64(maxRestoreInFlightBytes)
+						if len(plan.cacheSpans) > 0 && k-nextToEmit >= decodeWorkers*2 {
+							limit = maxRestoreInFlightBytes / 2
+						}
+						if k-nextToEmit < restoreWindowChunks && (k == nextToEmit || inFlightBytes+cost <= limit) {
+							break
+						}
 						cond.Wait()
 					}
 					if firstErr != nil {
@@ -1025,6 +1295,10 @@ func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys 
 					ring[k%restoreWindowChunks].cost = cost
 					mu.Unlock()
 
+					var ce *restoreCacheEntry
+					if plan.entryCache != nil {
+						ce = plan.entryCache[k]
+					}
 					blob := getPooledBytes(&blobPool, int(e.Length))
 					if _, err := io.ReadFull(rc, blob); err != nil {
 						putPooledBytes(&blobPool, blob, maxKeepBlob)
@@ -1032,10 +1306,17 @@ func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys 
 						fail(fmt.Errorf("read pack %s: %w", e.Pack, err))
 						return
 					}
+					if ce != nil {
+						ce.publish(blob)
+					}
 					select {
-					case decodeCh <- decodeJob{idx: k, entry: e, blob: blob}:
+					case decodeCh <- decodeJob{idx: k, entry: e, blob: blob, cache: ce}:
 					case <-runCtx.Done():
-						putPooledBytes(&blobPool, blob, maxKeepBlob)
+						if ce != nil {
+							ce.release(&blobPool, maxKeepBlob)
+						} else {
+							putPooledBytes(&blobPool, blob, maxKeepBlob)
+						}
 						_ = rc.Close()
 						return
 					}
@@ -1045,10 +1326,59 @@ func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys 
 		}()
 	}
 
+	if len(plan.cacheSpans) > 0 {
+		fetchWG.Add(1)
+		go func() {
+			defer fetchWG.Done()
+			for _, sp := range plan.cacheSpans {
+				for k := sp.start; k < sp.end; k++ {
+					ce := plan.entryCache[k]
+					select {
+					case <-ce.done:
+					case <-runCtx.Done():
+						return
+					}
+					if runCtx.Err() != nil {
+						return
+					}
+					blob := ce.data
+					e := entries[k]
+					cost := max(int64(e.Length)+int64(e.PlainLength), 1)
+					mu.Lock()
+					for firstErr == nil && (k-nextToEmit >= restoreWindowChunks || (k != nextToEmit && inFlightBytes+cost > maxRestoreInFlightBytes)) {
+						cond.Wait()
+					}
+					if firstErr != nil {
+						mu.Unlock()
+						return
+					}
+					inFlightBytes += cost
+					ring[k%restoreWindowChunks].cost = cost
+					mu.Unlock()
+
+					select {
+					case decodeCh <- decodeJob{idx: k, entry: e, blob: blob, cache: ce}:
+					case <-runCtx.Done():
+						ce.release(&blobPool, maxKeepBlob)
+						return
+					}
+				}
+			}
+		}()
+	}
+
 	go func() {
 		fetchWG.Wait()
 		close(decodeCh)
 	}()
+
+	releaseJobBlob := func(job decodeJob) {
+		if job.cache != nil {
+			job.cache.release(&blobPool, maxKeepBlob)
+		} else {
+			putPooledBytes(&blobPool, job.blob, maxKeepBlob)
+		}
+	}
 
 	var decodeWG sync.WaitGroup
 	for range decodeWorkers {
@@ -1065,13 +1395,13 @@ func RestoreContextWithOptions(ctx context.Context, w io.Writer, x *Index, keys 
 			var decBuf []byte
 			for job := range decodeCh {
 				if runCtx.Err() != nil {
-					putPooledBytes(&blobPool, job.blob, maxKeepBlob)
+					releaseJobBlob(job)
 					continue
 				}
 				plainBuf := getPooledBytes(&plainPool, int(job.entry.PlainLength))
 				var plain []byte
 				plain, decBuf, err = keys.openChunkWith(dec, h, decBuf, job.entry.ID, job.blob, int(job.entry.PlainLength), plainBuf[:0])
-				putPooledBytes(&blobPool, job.blob, maxKeepBlob)
+				releaseJobBlob(job)
 				if err != nil {
 					putPooledBytes(&plainPool, plainBuf, maxKeepPlain)
 					fail(err)
