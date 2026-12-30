@@ -104,7 +104,9 @@
     "selected": "指定项目",
     "none": "还没有项目",
     "pickOne": "请至少选择一个项目，或切换到「全部项目」",
-    "searchPlaceholder": "搜索项目…"
+    "searchPlaceholder": "搜索项目…",
+    "selectAll": "全选",
+    "clearSelection": "清空已选"
   },
   "modelDefaults": {
     "title": "项目默认模型覆盖",
