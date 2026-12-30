@@ -25,11 +25,11 @@ vi.mock("@tanstack/react-router", () => ({
 
 type ReapplyItem = components["schemas"]["EgressReapplyItem"];
 
-function makeItems(count: number): ReapplyItem[] {
+function makeItems(count: number, prefix = "box"): ReapplyItem[] {
   const statuses: ReapplyItem["status"][] = ["applied", "not_running", "unsupported", "failed"];
   return Array.from({ length: count }, (_, i) => ({
-    instance_id: `ins_${i}`,
-    name: `box-${i}`,
+    instance_id: `${prefix}_${i}`,
+    name: `${prefix}-${i}`,
     state: i % 4 === 1 ? "stopped" : "running",
     status: statuses[i % statuses.length]!,
     message: i % 4 === 3 ? `err-${i}` : "",
@@ -81,7 +81,7 @@ describe("EgressReapplyCard", () => {
     expect(container.querySelectorAll("tbody tr[aria-hidden='true']")).toHaveLength(0);
     expect(screen.getByRole("link", { name: "box-0" })).toHaveAttribute(
       "href",
-      "/t/acme/instances/ins_0",
+      "/t/acme/instances/box_0",
     );
   });
 
@@ -126,5 +126,47 @@ describe("EgressReapplyCard", () => {
     });
     expect(screen.queryByText("box-0")).toBeNull();
     expect(container.querySelectorAll("tbody tr[aria-hidden='true']").length).toBeGreaterThan(0);
+  });
+
+  it("resets scrollTop and virtual window to row 0 on consecutive > 50-item results", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(api.targets, "reapplySandboxEgress")
+      .mockResolvedValueOnce({
+        target_id: "tgt_1",
+        driver: "docker",
+        supported: true,
+        items: makeItems(200, "run1"),
+      })
+      .mockResolvedValueOnce({
+        target_id: "tgt_1",
+        driver: "docker",
+        supported: true,
+        items: makeItems(200, "run2"),
+      });
+
+    const { container } = setup();
+    const button = screen.getByRole("button", { name: i18n.t("sandboxSwitches:reapply.action") });
+    await user.click(button);
+    expect(await screen.findByText("run1-0")).toBeVisible();
+
+    const firstScroller = container.querySelector(
+      "[data-slot='table-container']",
+    ) as HTMLDivElement;
+    Object.defineProperty(firstScroller, "scrollTop", { value: 180 * 48, writable: true });
+    fireEvent.scroll(firstScroller);
+    await vi.waitFor(() => {
+      expect(screen.getByText("run1-185")).toBeVisible();
+    });
+    expect(screen.queryByText("run1-0")).toBeNull();
+
+    await user.click(button);
+    expect(await screen.findByText("run2-0")).toBeVisible();
+    expect(screen.queryByText("run2-185")).toBeNull();
+    expect(screen.queryByText("run1-185")).toBeNull();
+
+    const nextScroller = container.querySelector("[data-slot='table-container']") as HTMLDivElement;
+    expect(nextScroller.scrollTop).toBe(0);
+    const spacerRows = container.querySelectorAll("tbody tr[aria-hidden='true']");
+    expect(spacerRows).toHaveLength(1);
   });
 });

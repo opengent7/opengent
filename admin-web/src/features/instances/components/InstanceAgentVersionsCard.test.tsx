@@ -19,7 +19,10 @@ import {
   instanceSecretBindingsQuery,
   instanceSnapshotsQuery,
 } from "~/features/instances/api";
-import { InstanceAgentVersionsCard } from "~/features/instances/components/InstanceAgentVersionsCard";
+import {
+  InstanceAgentVersionsCard,
+  mergeUpdatedInstance,
+} from "~/features/instances/components/InstanceAgentVersionsCard";
 import { i18n } from "~/i18n";
 import { renderWithQueryClient } from "~/test/render";
 
@@ -241,5 +244,305 @@ describe("InstanceAgentVersionsCard", () => {
     expect(listEvents).toHaveBeenCalledTimes(0);
     expect(listCapabilities).toHaveBeenCalledTimes(0);
     expect(listSecretBindings).toHaveBeenCalledTimes(0);
+  });
+
+  it.each([
+    {
+      name: "uses updated when cache is empty",
+      prev: undefined,
+      updated: { ...INSTANCE, revision: 2, state: "running" as const },
+      expectedState: "running",
+      expectedRevision: 2,
+    },
+    {
+      name: "keeps strictly newer cached revision",
+      prev: { ...INSTANCE, revision: 3, state: "stopped" as const },
+      updated: { ...INSTANCE, revision: 2, state: "running" as const },
+      expectedState: "stopped",
+      expectedRevision: 3,
+    },
+    {
+      name: "replaces older cached revision with upgrade response",
+      prev: { ...INSTANCE, revision: 1, state: "running" as const },
+      updated: {
+        ...INSTANCE,
+        revision: 2,
+        state: "running" as const,
+        resolved_agent_versions: { codex: "0.162.1" },
+      },
+      expectedState: "running",
+      expectedRevision: 2,
+    },
+    {
+      name: "keeps strictly newer updated_at on equal revision",
+      prev: {
+        ...INSTANCE,
+        revision: 2,
+        state: "stopped" as const,
+        updated_at: "2026-10-10T09:00:00Z",
+      },
+      updated: {
+        ...INSTANCE,
+        revision: 2,
+        state: "running" as const,
+        updated_at: "2026-10-10T08:00:00Z",
+      },
+      expectedState: "stopped",
+      expectedRevision: 2,
+    },
+    {
+      name: "accepts updated on equal revision and equal or newer updated_at",
+      prev: {
+        ...INSTANCE,
+        revision: 2,
+        state: "stopped" as const,
+        updated_at: "2026-10-10T08:00:00Z",
+      },
+      updated: {
+        ...INSTANCE,
+        revision: 2,
+        state: "running" as const,
+        updated_at: "2026-10-10T08:00:00Z",
+      },
+      expectedState: "running",
+      expectedRevision: 2,
+    },
+    {
+      name: "falls back to updated_at when revision is absent",
+      prev: {
+        ...INSTANCE,
+        revision: undefined,
+        state: "stopped" as const,
+        updated_at: "2026-10-10T09:00:00Z",
+      },
+      updated: {
+        ...INSTANCE,
+        revision: undefined,
+        state: "running" as const,
+        updated_at: "2026-10-10T08:00:00Z",
+      },
+      expectedState: "stopped",
+      expectedRevision: undefined,
+    },
+  ])("mergeUpdatedInstance: $name", ({ prev, updated, expectedState, expectedRevision }) => {
+    const merged = mergeUpdatedInstance(prev, updated);
+    expect(merged.state).toBe(expectedState);
+    expect(merged.revision).toBe(expectedRevision);
+  });
+
+  it("never rolls back a newer cached Instance arriving before or during agent-versions refresh", async () => {
+    const user = userEvent.setup();
+    let resolveVersionsRefresh!: () => void;
+    let versionsCalls = 0;
+    const versionsPayload = {
+      member_version_choice: true,
+      applies: true,
+      runtime_version: "0.4.0",
+      agents: [
+        {
+          agent_key: "claude-code",
+          display_name: "Claude Code",
+          selected_version: "",
+          default_version: "2.1.340",
+          resolved_version: "2.1.300",
+          latest_version: "2.1.340",
+          upgrade_available: true,
+          versions: [],
+        },
+      ],
+    };
+    vi.spyOn(api.instances, "getAgentVersions").mockImplementation(async () => {
+      versionsCalls += 1;
+      if (versionsCalls === 1) return versionsPayload;
+      await new Promise<void>((resolve) => {
+        resolveVersionsRefresh = resolve;
+      });
+      return {
+        ...versionsPayload,
+        agents: [{ ...versionsPayload.agents[0]!, upgrade_available: false }],
+      };
+    });
+
+    const olderCached: Instance = { ...INSTANCE, revision: 1, state: "running" };
+    const upgradedResp: Instance = {
+      ...INSTANCE,
+      revision: 2,
+      state: "running",
+      resolved_agent_versions: { codex: "0.162.1" },
+    };
+    const newerCached: Instance = {
+      ...INSTANCE,
+      revision: 3,
+      state: "stopped",
+      resolved_agent_versions: { codex: "0.162.1" },
+    };
+    vi.spyOn(api.instances, "upgradeAgentVersions").mockResolvedValue(upgradedResp);
+
+    const detailKey = instanceKeys.detail("acme", INSTANCE.id);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    client.setQueryData(detailKey, olderCached);
+
+    render(
+      <QueryClientProvider client={client}>
+        <InstanceAgentVersionsCard tenant="acme" instance={olderCached} canManage isOwner={false} />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Claude Code")).toBeVisible();
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("instances:agentVersions.upgradeOne") }),
+    );
+    await waitFor(() => expect(client.getQueryData<Instance>(detailKey)).toEqual(upgradedResp));
+
+    client.setQueryData(detailKey, newerCached);
+    resolveVersionsRefresh();
+
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: i18n.t("instances:agentVersions.upgradeOne") }),
+      ).toBeNull(),
+    );
+    expect(client.getQueryData<Instance>(detailKey)).toEqual(newerCached);
+  });
+
+  it("preserves a newer cached Instance that arrived before upgradeAgentVersions resolved", async () => {
+    const user = userEvent.setup();
+    let resolveUpgrade!: (inst: Instance) => void;
+    vi.spyOn(api.instances, "getAgentVersions").mockResolvedValue({
+      member_version_choice: true,
+      applies: true,
+      runtime_version: "0.4.0",
+      agents: [
+        {
+          agent_key: "claude-code",
+          display_name: "Claude Code",
+          selected_version: "",
+          default_version: "2.1.340",
+          resolved_version: "2.1.300",
+          latest_version: "2.1.340",
+          upgrade_available: true,
+          versions: [],
+        },
+      ],
+    });
+    vi.spyOn(api.instances, "upgradeAgentVersions").mockImplementation(
+      () =>
+        new Promise<Instance>((resolve) => {
+          resolveUpgrade = resolve;
+        }),
+    );
+
+    const detailKey = instanceKeys.detail("acme", INSTANCE.id);
+    const newerCached: Instance = { ...INSTANCE, revision: 3, state: "stopped" };
+    const staleUpgradeResp: Instance = {
+      ...INSTANCE,
+      revision: 2,
+      state: "running",
+      resolved_agent_versions: { codex: "0.162.1" },
+    };
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    client.setQueryData(detailKey, { ...INSTANCE, revision: 1, state: "running" });
+
+    render(
+      <QueryClientProvider client={client}>
+        <InstanceAgentVersionsCard
+          tenant="acme"
+          instance={{ ...INSTANCE, revision: 1, state: "running" }}
+          canManage
+          isOwner={false}
+        />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Claude Code")).toBeVisible();
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("instances:agentVersions.upgradeOne") }),
+    );
+    client.setQueryData(detailKey, newerCached);
+    resolveUpgrade(staleUpgradeResp);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: i18n.t("instances:agentVersions.upgradeOne") }),
+      ).toBeEnabled(),
+    );
+    expect(client.getQueryData<Instance>(detailKey)).toEqual(newerCached);
+  });
+
+  it("cancels an older in-flight detail query so it cannot clobber the upgrade response", async () => {
+    const user = userEvent.setup();
+    const staleDetail: Instance = {
+      ...INSTANCE,
+      revision: 1,
+      resolved_agent_versions: { "claude-code": "2.1.300", codex: "0.162.1" },
+    };
+    const upgradedResp: Instance = {
+      ...INSTANCE,
+      revision: 2,
+      resolved_agent_versions: { codex: "0.162.1" },
+    };
+
+    let detailAborted = false;
+    let resolveInFlightDetail!: (inst: Instance) => void;
+    vi.spyOn(api.instances, "get").mockImplementation(
+      ({ signal }) =>
+        new Promise<Instance>((resolve, reject) => {
+          resolveInFlightDetail = resolve;
+          signal?.addEventListener("abort", () => {
+            detailAborted = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          });
+        }),
+    );
+    vi.spyOn(api.instances, "getAgentVersions").mockResolvedValue({
+      member_version_choice: true,
+      applies: true,
+      runtime_version: "0.4.0",
+      agents: [
+        {
+          agent_key: "claude-code",
+          display_name: "Claude Code",
+          selected_version: "",
+          default_version: "2.1.340",
+          resolved_version: "2.1.300",
+          latest_version: "2.1.340",
+          upgrade_available: true,
+          versions: [],
+        },
+      ],
+    });
+    vi.spyOn(api.instances, "upgradeAgentVersions").mockResolvedValue(upgradedResp);
+
+    function WithDetailObserver() {
+      useQuery(instanceQuery("acme", INSTANCE.id));
+      return (
+        <InstanceAgentVersionsCard tenant="acme" instance={staleDetail} canManage isOwner={false} />
+      );
+    }
+
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <WithDetailObserver />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Claude Code")).toBeVisible();
+
+    await user.click(
+      screen.getByRole("button", { name: i18n.t("instances:agentVersions.upgradeOne") }),
+    );
+    const detailKey = instanceKeys.detail("acme", INSTANCE.id);
+    await waitFor(() => expect(client.getQueryData<Instance>(detailKey)).toEqual(upgradedResp));
+    expect(detailAborted).toBe(true);
+
+    resolveInFlightDetail(staleDetail);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(client.getQueryData<Instance>(detailKey)).toEqual(upgradedResp);
   });
 });
