@@ -143,8 +143,6 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
 	}
 	prevRec := t.instances[instanceID].clone()
-	prevOrder := append([]string(nil), t.order...)
-	prevTombOrder := append([]string(nil), t.tombstoneOrder...)
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
 		return err
@@ -173,7 +171,7 @@ func (t *opTracker) recordCompletedSameStop(instanceID, opID string, fenceSeq ui
 	rec.PendingResult = &pendCopy
 	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
 		if pathRestored {
-			t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
+			t.rollbackRecordMutationLocked(instanceID, prevRec, mut)
 		}
 		return err
 	}
@@ -274,8 +272,6 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 		}
 	}
 	prevRec := t.instances[instanceID].clone()
-	prevOrder := append([]string(nil), t.order...)
-	prevTombOrder := append([]string(nil), t.tombstoneOrder...)
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
 		return err
@@ -303,7 +299,7 @@ func (t *opTracker) recordPreDispatchStopRejection(instanceID, opID string, fenc
 	}
 	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
 		if pathRestored {
-			t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
+			t.rollbackRecordMutationLocked(instanceID, prevRec, mut)
 		}
 		return err
 	}
@@ -687,15 +683,13 @@ func (t *opTracker) beginWithMeta(instanceID, kind, opID, expectedRunOpID string
 		return fmt.Errorf("node op state is corrupted (corrupt file preserved): %w", t.corruptErr)
 	}
 	prevRec := t.instances[instanceID].clone()
-	prevOrder := append([]string(nil), t.order...)
-	prevTombOrder := append([]string(nil), t.tombstoneOrder...)
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
 		return err
 	}
 	if kind == "ensure" {
 		if err := bindDataAuthorization(rec, ensure, grant); err != nil {
-			t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
+			t.rollbackRecordMutationLocked(instanceID, prevRec, mut)
 			return err
 		}
 	}
@@ -749,7 +743,7 @@ func (t *opTracker) beginWithMeta(instanceID, kind, opID, expectedRunOpID string
 	}
 	if pathRestored, err := t.persistTransactionalLocked(); err != nil {
 		if pathRestored {
-			t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
+			t.rollbackRecordMutationLocked(instanceID, prevRec, mut)
 		}
 		return err
 	}
@@ -775,8 +769,6 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 		return fmt.Errorf("node op state is corrupted: %w", t.corruptErr)
 	}
 	prevRec := t.instances[instanceID].clone()
-	prevOrder := append([]string(nil), t.order...)
-	prevTombOrder := append([]string(nil), t.tombstoneOrder...)
 	rec, mut, err := t.ensureRecordLocked(instanceID)
 	if err != nil {
 		return err
@@ -856,7 +848,7 @@ func (t *opTracker) record(instanceID, kind, opID string, fenceSeq uint64, res *
 		}
 	}
 	if err := t.persistLocked(); err != nil {
-		t.rollbackRecordMutationLocked(instanceID, prevRec, mut, prevOrder, prevTombOrder)
+		t.rollbackRecordMutationLocked(instanceID, prevRec, mut)
 		if isDefRejection {
 			t.corrupted = true
 			t.corruptErr = fmt.Errorf("%w: persist definitive stop rejection %s failed: %v", errUncertainPersist, opID, err)
@@ -928,8 +920,7 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 			return "", nil
 		}
 		prevRec := rec.clone()
-		prevOrder := append([]string(nil), t.order...)
-		t.touchOrderLocked(instanceID)
+		touchUndo := t.touchOrderWithUndoLocked(instanceID)
 		recFence := rec.PendingStopFences[opID]
 		if recFence == 0 {
 			recFence = rec.MaxFenceSeq
@@ -965,7 +956,7 @@ func (t *opTracker) reconcileStopped(instanceID, state, detail, liveToken string
 		rec.PendingResult = &pendCopy
 		if perr := t.persistLocked(); perr != nil {
 			t.instances[instanceID] = prevRec
-			t.order = prevOrder
+			t.orderList.rollbackTouch(&t.order, touchUndo)
 			if errors.Is(perr, errUncertainPersist) {
 				t.corrupted = true
 				t.corruptErr = perr

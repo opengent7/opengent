@@ -94,6 +94,7 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	if len(sender.msgs) != 1 || !sender.msgs[0].GetSyncMigrationLeaseResult().GetOk() {
 		t.Fatalf("expected sync lease ok, got %+v", sender.msgs)
 	}
@@ -119,6 +120,7 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	if sender.msgs[1].GetSyncMigrationLeaseResult().GetOk() {
 		t.Fatalf("expected stale fence seq to be rejected")
 	}
@@ -137,6 +139,7 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	res := sender.msgs[2].GetResult()
 	if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_VOLUME_MODIFIED_POST_CUTOVER" {
 		t.Fatalf("expected SOURCE_VOLUME_MODIFIED_POST_CUTOVER, got %+v", res)
@@ -157,6 +160,7 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	if sender.msgs[3].GetSyncMigrationLeaseResult().GetOk() {
 		t.Fatalf("expected stale revoke with lower fence to be rejected")
 	}
@@ -173,6 +177,7 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	if !sender.msgs[4].GetSyncMigrationLeaseResult().GetOk() {
 		t.Fatalf("expected valid revoke to succeed")
 	}
@@ -189,6 +194,7 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	if sender.msgs[5].GetSyncMigrationLeaseResult().GetOk() {
 		t.Fatalf("expected stale sync at/below revoked fence to be rejected")
 	}
@@ -206,6 +212,7 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	revRes := sender.msgs[6].GetResult()
 	if revRes == nil || revRes.GetOk() || revRes.GetErrorCode() != "STALE_MIGRATION_FENCE_SEQ" {
 		t.Fatalf("expected STALE_MIGRATION_FENCE_SEQ for revoked lease release, got %+v", revRes)
@@ -230,6 +237,7 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 			},
 		},
 	})
+	a.Wait()
 	for _, tc := range []struct {
 		gen    int32
 		owner  string
@@ -257,6 +265,7 @@ func TestMigrationLeaseWALAndSealVerification(t *testing.T) {
 				},
 			},
 		})
+		a.Wait()
 		res := sender.msgs[before].GetResult()
 		if res == nil || res.GetOk() || res.GetErrorCode() != "SOURCE_IDENTITY_MISMATCH" {
 			t.Fatalf("expected SOURCE_IDENTITY_MISMATCH for %+v, got %+v", tc, res)
@@ -428,35 +437,39 @@ func TestNodeAgentMigrationDeleteSerializationAndErrorMetadata(t *testing.T) {
 		t.Fatal("delete did not enter provider")
 	}
 
-	revokeDone := make(chan struct{})
-	go func() {
-		defer close(revokeDone)
-		a.HandleControl(ctx, &tunnelv1.ControlMessage{
-			Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
-				SyncMigrationLease: &tunnelv1.SyncMigrationLease{
-					RequestId:         "sync-race-revoke",
-					InstanceId:        "ins_race",
-					MigrationId:       "mig_race",
-					MigrationLeaseId:  "nml_race",
-					MigrationFenceSeq: 4,
-					Revoke:            true,
-				},
+	a.HandleControl(ctx, &tunnelv1.ControlMessage{
+		Payload: &tunnelv1.ControlMessage_SyncMigrationLease{
+			SyncMigrationLease: &tunnelv1.SyncMigrationLease{
+				RequestId:         "sync-race-revoke",
+				InstanceId:        "ins_race",
+				MigrationId:       "mig_race",
+				MigrationLeaseId:  "nml_race",
+				MigrationFenceSeq: 4,
+				Revoke:            true,
 			},
-		})
-	}()
+		},
+	})
 
-	select {
-	case <-revokeDone:
+	revokeApplied := func() bool {
+		sender.mu.Lock()
+		defer sender.mu.Unlock()
+		for _, msg := range sender.msgs {
+			if r := msg.GetSyncMigrationLeaseResult(); r != nil && r.GetRequestId() == "sync-race-revoke" {
+				return true
+			}
+		}
+		return false
+	}
+
+	time.Sleep(50 * time.Millisecond)
+	if revokeApplied() {
 		t.Fatal("revoke must block on instance op lock until in-flight migration delete finishes")
-	case <-time.After(50 * time.Millisecond):
 	}
 	close(prov.release)
-	select {
-	case <-revokeDone:
-	case <-time.After(2 * time.Second):
+	a.Wait()
+	if !revokeApplied() {
 		t.Fatal("revoke did not complete after delete released lock")
 	}
-	a.wg.Wait()
 
 	a.HandleControl(ctx, &tunnelv1.ControlMessage{
 		Payload: &tunnelv1.ControlMessage_Delete{
@@ -978,6 +991,7 @@ func TestNodeAgentSetStateDirBadDirFailsClosedOnMigrationLeaseSync(t *testing.T)
 			},
 		},
 	})
+	a.Wait()
 	if len(sender.msgs) != 1 {
 		t.Fatalf("expected 1 sync result message, got %d", len(sender.msgs))
 	}
@@ -1182,6 +1196,7 @@ func TestNodeAgentProbeNilProberFailsClosedAndExplicitProberSucceeds(t *testing.
 			},
 		},
 	})
+	a.Wait()
 	if len(sender.msgs) != 1 {
 		t.Fatalf("expected 1 probe response, got %d", len(sender.msgs))
 	}
@@ -1208,6 +1223,7 @@ func TestNodeAgentProbeNilProberFailsClosedAndExplicitProberSucceeds(t *testing.
 			},
 		},
 	})
+	a.Wait()
 	if len(sender.msgs) != 2 {
 		t.Fatalf("expected 2 probe responses, got %d", len(sender.msgs))
 	}

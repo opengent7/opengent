@@ -119,8 +119,10 @@ func (t *opTracker) loadFromDir(dir string) error {
 	}
 	t.instances = st.Instances
 	t.order = st.Order
+	t.orderList.rebuildFromSlice(&t.order)
 	t.deletedTombstones = st.DeletedTombstones
 	t.tombstoneOrder = st.TombstoneOrder
+	t.tombList.rebuildFromSlice(&t.tombstoneOrder)
 	if normalized {
 		if perr := t.persistLocked(); perr != nil {
 			t.corrupted = true
@@ -655,12 +657,21 @@ func (t *opTracker) restoreFromTxLocked(dir, txPath string, prevRaw []byte, hadP
 }
 
 func (t *opTracker) encodeAndPrepareWAL() ([]byte, string, error) {
-	raw, err := json.Marshal(persistedOpState{
+	t.orderList.materialize(&t.order)
+	t.tombList.materialize(&t.tombstoneOrder)
+	st := persistedOpState{
 		Instances:         t.instances,
 		Order:             t.order,
 		DeletedTombstones: t.deletedTombstones,
 		TombstoneOrder:    t.tombstoneOrder,
-	})
+	}
+	if len(st.DeletedTombstones) > 0 && len(st.TombstoneOrder) == 0 {
+		st.TombstoneOrder = sortTombstoneKeysOldestFirst(st.DeletedTombstones)
+	}
+	if err := validatePersistedOpStateWithCaps(&st, t.instanceCap(), t.tombstoneCap()); err != nil {
+		return nil, "", fmt.Errorf("validate node op state before write: %w", err)
+	}
+	raw, err := json.Marshal(st)
 	if err != nil {
 		return nil, "", fmt.Errorf("encode node op state: %w", err)
 	}
