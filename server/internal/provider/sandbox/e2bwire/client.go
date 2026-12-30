@@ -1042,18 +1042,22 @@ func (c *Client) confirmTemplateAbsent(ctx context.Context, t sandbox.Target, tp
 	return err
 }
 
+var errTemplateInUseFound = errors.New("e2bwire: template in use")
+
 func (c *Client) TemplateInUse(ctx context.Context, t sandbox.Target, templateID, name string) (bool, error) {
-	inUse := false
 	err := c.list(ctx, t, "", func(item Listed) error {
 		if item.TemplateID == "" && strings.TrimSpace(item.Alias) == "" || item.TemplateID != "" && !ValidID(item.TemplateID) {
 			return sandbox.ErrTemplateIdentity
 		}
 		if templateID != "" && item.TemplateID == templateID || name != "" && item.Alias == name {
-			inUse = true
+			return errTemplateInUseFound
 		}
 		return nil
 	})
-	return inUse, err
+	if errors.Is(err, errTemplateInUseFound) {
+		return true, nil
+	}
+	return false, err
 }
 
 func (c *Client) StartRuntime(ctx context.Context, t sandbox.Target, inst provider.Instance, sess Session, script string, env map[string]string, pins []string, token string) error {
