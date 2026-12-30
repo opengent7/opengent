@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,141 @@ const (
 type SnapshotObjects interface {
 	List(ctx context.Context, scope objectstore.Scope, prefix string) ([]objectstore.ObjectInfo, error)
 	Delete(ctx context.Context, scope objectstore.Scope, key string) error
+}
+
+type objectDeleter interface {
+	Delete(ctx context.Context, scope objectstore.Scope, key string) error
+}
+
+type batchObjectDeleter interface {
+	DeleteBatch(ctx context.Context, scope objectstore.Scope, keys []string) error
+}
+
+const fallbackObjectDeleteConcurrency = 16
+
+func deleteObjectsBatch(ctx context.Context, objects objectDeleter, scope objectstore.Scope, keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if b, ok := objects.(batchObjectDeleter); ok {
+		return b.DeleteBatch(ctx, scope, keys)
+	}
+	if len(keys) == 1 {
+		return objects.Delete(ctx, scope, keys[0])
+	}
+	unique := dedupObjectKeys(keys)
+	if len(unique) == 1 {
+		return objects.Delete(ctx, scope, unique[0])
+	}
+	eg, gctx := errgroup.WithContext(ctx)
+	eg.SetLimit(fallbackObjectDeleteConcurrency)
+	for _, k := range unique {
+		if gctx.Err() != nil {
+			break
+		}
+		key := k
+		eg.Go(func() error {
+			if err := gctx.Err(); err != nil {
+				return err
+			}
+			return objects.Delete(gctx, scope, key)
+		})
+	}
+	return eg.Wait()
+}
+
+func deleteObjectsBatchPartial(ctx context.Context, objects objectDeleter, scope objectstore.Scope, keys []string) (map[string]error, error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if b, ok := objects.(batchObjectDeleter); ok {
+		err := b.DeleteBatch(ctx, scope, keys)
+		if err == nil {
+			return nil, nil
+		}
+		var batchErr *objectstore.DeleteBatchError
+		if errors.As(err, &batchErr) && hasAnyFailedKey(batchErr.Failed, keys) {
+			return batchErr.Failed, nil
+		}
+		return nil, err
+	}
+	if len(keys) == 1 {
+		if err := objects.Delete(ctx, scope, keys[0]); err != nil {
+			return map[string]error{keys[0]: err}, nil
+		}
+		return nil, nil
+	}
+	unique := dedupObjectKeys(keys)
+	if len(unique) == 1 {
+		if err := objects.Delete(ctx, scope, unique[0]); err != nil {
+			return map[string]error{unique[0]: err}, nil
+		}
+		return nil, nil
+	}
+	var (
+		mu     sync.Mutex
+		failed map[string]error
+		eg     errgroup.Group
+	)
+	recordFailed := func(k string, err error) {
+		mu.Lock()
+		if failed == nil {
+			failed = make(map[string]error)
+		}
+		failed[k] = err
+		mu.Unlock()
+	}
+	eg.SetLimit(fallbackObjectDeleteConcurrency)
+	for _, k := range unique {
+		key := k
+		if err := ctx.Err(); err != nil {
+			recordFailed(key, err)
+			continue
+		}
+		eg.Go(func() error {
+			if err := ctx.Err(); err != nil {
+				recordFailed(key, err)
+				return nil
+			}
+			if err := objects.Delete(ctx, scope, key); err != nil {
+				recordFailed(key, err)
+			}
+			return nil
+		})
+	}
+	_ = eg.Wait()
+	return failed, nil
+}
+
+func dedupObjectKeys(keys []string) []string {
+	seen := make(map[string]struct{}, len(keys))
+	unique := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if _, dup := seen[k]; dup {
+			continue
+		}
+		seen[k] = struct{}{}
+		unique = append(unique, k)
+	}
+	return unique
+}
+
+func hasAnyFailedKey(failed map[string]error, keys []string) bool {
+	if len(failed) == 0 {
+		return false
+	}
+	for _, k := range keys {
+		if failed[k] != nil {
+			return true
+		}
+	}
+	return false
 }
 
 type SnapshotService struct {
@@ -249,10 +385,12 @@ func (s *SnapshotService) remove(ctx context.Context, scope store.Scope, snap sq
 		if err != nil {
 			return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
 		}
-		for _, o := range objs {
-			if err := s.objects.Delete(ctx, os, o.Key); err != nil {
-				return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
-			}
+		keys := make([]string, len(objs))
+		for i, o := range objs {
+			keys[i] = o.Key
+		}
+		if err := deleteObjectsBatch(ctx, s.objects, os, keys); err != nil {
+			return errs.Wrap(errs.CodeUnavailable, "could not delete the snapshot from object storage; try again", err)
 		}
 		if snap.FormatVersion == snapshot.FormatV2 {
 			if err := s.deleteUnregisteredPacks(ctx, os, scope, snap); err != nil {
@@ -302,15 +440,14 @@ func (s *SnapshotService) deleteUnregisteredPacks(ctx context.Context, os object
 	if err != nil {
 		return err
 	}
+	var keys []string
 	for _, o := range objs {
 		name := strings.TrimPrefix(o.Key, prefix+"/")
 		if strings.HasPrefix(name, snap.ID+"-") && !registered[name] {
-			if err := s.objects.Delete(ctx, os, o.Key); err != nil {
-				return err
-			}
+			keys = append(keys, o.Key)
 		}
 	}
-	return nil
+	return deleteObjectsBatch(ctx, s.objects, os, keys)
 }
 
 func requireSnapshotDeletionIdle(ctx context.Context, q *sqlc.Queries, inst sqlc.AgentInstance, snap sqlc.Snapshot) error {
@@ -408,39 +545,24 @@ func (s *SnapshotService) collectPacks(ctx context.Context, scope store.Scope, i
 	if err != nil {
 		return err
 	}
-	const packDeleteConcurrency = 8
-	deleted := make([]bool, len(orphans))
-	delErrs := make([]error, len(orphans))
-	if len(orphans) == 1 {
-		if err := s.objects.Delete(ctx, os, orphans[0].ObjectKey); err != nil {
-			delErrs[0] = err
-		} else {
-			deleted[0] = true
-		}
-	} else {
-		var eg errgroup.Group
-		eg.SetLimit(packDeleteConcurrency)
-		for i, p := range orphans {
-			idx, pack := i, p
-			eg.Go(func() error {
-				if err := s.objects.Delete(ctx, os, pack.ObjectKey); err != nil {
-					delErrs[idx] = err
-				} else {
-					deleted[idx] = true
-				}
-				return nil
-			})
-		}
-		_ = eg.Wait()
+	keys := make([]string, len(orphans))
+	for i, p := range orphans {
+		keys[i] = p.ObjectKey
+	}
+	failed, fatalErr := deleteObjectsBatchPartial(ctx, s.objects, os, keys)
+	if fatalErr != nil {
+		return fatalErr
 	}
 	succeededIDs := make([]string, 0, len(orphans))
 	var firstErr error
-	for i, p := range orphans {
-		if deleted[i] {
-			succeededIDs = append(succeededIDs, p.ID)
-		} else if firstErr == nil && delErrs[i] != nil {
-			firstErr = delErrs[i]
+	for _, p := range orphans {
+		if delErr, isFailed := failed[p.ObjectKey]; isFailed {
+			if firstErr == nil {
+				firstErr = delErr
+			}
+			continue
 		}
+		succeededIDs = append(succeededIDs, p.ID)
 	}
 	if len(succeededIDs) > 0 {
 		if err := s.store.WithScope(ctx, scope, func(q *sqlc.Queries) error {

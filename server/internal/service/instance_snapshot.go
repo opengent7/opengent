@@ -566,12 +566,7 @@ func (s *SnapshotStorage) DeleteKeys(ctx context.Context, tenantID string, keys 
 	if err != nil {
 		return err
 	}
-	for _, k := range keys {
-		if err := s.objects.Delete(ctx, scope, k); err != nil {
-			return err
-		}
-	}
-	return nil
+	return deleteObjectsBatch(ctx, s.objects, scope, keys)
 }
 
 func (s *SnapshotStorage) ListKeys(ctx context.Context, tenantID, prefix string) ([]string, error) {

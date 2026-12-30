@@ -203,11 +203,17 @@ func (s *TenantDeletionService) purge(ctx context.Context, t sqlc.Tenant) error 
 		return err
 	}
 	for _, id := range snapshots {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := s.snapshots.RemoveSystem(ctx, t.ID, id, "tenant deleted"); err != nil {
 			return err
 		}
 	}
 	if s.objects != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		os, err := objectstore.TenantScope(t.ID)
 		if err != nil {
 			return err
@@ -216,10 +222,12 @@ func (s *TenantDeletionService) purge(ctx context.Context, t sqlc.Tenant) error 
 		if err != nil {
 			return fmt.Errorf("list tenant objects: %w", err)
 		}
-		for _, o := range objs {
-			if err := s.objects.Delete(ctx, os, o.Key); err != nil {
-				return fmt.Errorf("delete tenant object: %w", err)
-			}
+		keys := make([]string, len(objs))
+		for i, o := range objs {
+			keys[i] = o.Key
+		}
+		if err := deleteObjectsBatch(ctx, s.objects, os, keys); err != nil {
+			return fmt.Errorf("delete tenant object: %w", err)
 		}
 	}
 	err := s.store.WithScopeTx(ctx, store.Scope{Platform: true}, func(q *sqlc.Queries, tx pgx.Tx) error {

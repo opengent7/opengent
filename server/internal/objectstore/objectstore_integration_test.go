@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -197,6 +198,46 @@ func compatibility(t *testing.T, s *Store) {
 		}
 		if _, err := s.Stat(ctx, scope, key); !errors.Is(err, ErrNotFound) {
 			t.Fatalf("stat after delete: %v", err)
+		}
+	})
+	t.Run("delete batch removes multiple objects, stays idempotent, and fails closed across tenants", func(t *testing.T) {
+		batchKeys := make([]string, 5)
+		for i := range batchKeys {
+			k, kerr := scope.Key("instances", "ins_test", "packs", fmt.Sprintf("batch_%02d.pack", i))
+			if kerr != nil {
+				t.Fatal(kerr)
+			}
+			batchKeys[i] = k
+			if _, perr := s.Put(ctx, scope, k, strings.NewReader("pack-data"), int64(len("pack-data")), "application/octet-stream"); perr != nil {
+				t.Fatal(perr)
+			}
+			uploadedKey := k
+			t.Cleanup(func() {
+				cleanupCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+				defer cancel()
+				if cerr := s.Delete(cleanupCtx, scope, uploadedKey); cerr != nil && !errors.Is(cerr, ErrNotFound) {
+					t.Errorf("cleanup delete %s: %v", uploadedKey, cerr)
+				}
+			})
+		}
+		otherKey, _ := other.Key("instances", "ins_other", "packs", "secret.pack")
+		if err := s.DeleteBatch(ctx, scope, append(append([]string(nil), batchKeys...), otherKey)); !errors.Is(err, ErrOutOfScope) {
+			t.Fatalf("cross-tenant DeleteBatch = %v, want ErrOutOfScope", err)
+		}
+		if _, err := s.Stat(ctx, scope, batchKeys[0]); err != nil {
+			t.Fatalf("cross-tenant DeleteBatch must not delete any own object: %v", err)
+		}
+		missingKey, _ := scope.Key("instances", "ins_test", "packs", "already_missing.pack")
+		if err := s.DeleteBatch(ctx, scope, append(append([]string(nil), batchKeys...), missingKey)); err != nil {
+			t.Fatalf("DeleteBatch: %v", err)
+		}
+		if err := s.DeleteBatch(ctx, scope, batchKeys); err != nil {
+			t.Fatalf("idempotent second DeleteBatch: %v", err)
+		}
+		for _, k := range batchKeys {
+			if _, err := s.Stat(ctx, scope, k); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("stat %s after DeleteBatch: %v, want ErrNotFound", k, err)
+			}
 		}
 	})
 }

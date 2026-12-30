@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -107,6 +108,7 @@ func (f *fakeProjectSnapshotCleaner) CollectInstancePacks(_ context.Context, _, 
 }
 
 type fakeSnapshotObjects struct {
+	mu      sync.Mutex
 	listed  []objectstore.ObjectInfo
 	deleted []string
 	delErr  error
@@ -117,7 +119,9 @@ func (f *fakeSnapshotObjects) List(_ context.Context, _ objectstore.Scope, _ str
 }
 
 func (f *fakeSnapshotObjects) Delete(_ context.Context, _ objectstore.Scope, key string) error {
+	f.mu.Lock()
 	f.deleted = append(f.deleted, key)
+	f.mu.Unlock()
 	return f.delErr
 }
 
